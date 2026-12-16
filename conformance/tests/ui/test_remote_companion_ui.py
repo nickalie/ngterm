@@ -6,12 +6,13 @@ shows in a panel over the row. The origin is another instance of the build behin
 import pytest
 from agterm_conformance.match import assert_ok, find_session, session_ids, sessions
 from agterm_conformance.plugin import Ctl
-from agterm_conformance.remote_origin import ssh_bound_request
+from agterm_conformance.remote_origin import BOTH_ORIGINS, ssh_bound_request
 from agterm_conformance.wait import wait_until
 
 pytestmark = [
-    pytest.mark.requires("posix-command-line", reason="the private sshd uses a POSIX shell"),
+    pytest.mark.requires("posix-origin", reason="the origin is behind a real sshd"),
     pytest.mark.requires("live-sessions", "live-any-shell", any=True, reason="the origin's sessions must be Live"),
+    BOTH_ORIGINS,
 ]
 
 # A change that goes over ssh, and a pane that it mounts on the origin or attaches on the viewer, with room for a

@@ -43,7 +43,7 @@ PARITY_LEVEL = "0.45.0"
 BASE_CAPABILITIES = frozenset(
     {
         "posix-shell", "posix-command-line", "untitled-panes", "osc-answers", "window-geometry", "window-minimize",
-        "sidebar-min-width", "ui-string-values",
+        "sidebar-min-width", "ui-string-values", "posix-origin", "desktop-origin",
     }
 )  # fmt: skip
 LAUNCH_MODES = ("uitest", "plain")

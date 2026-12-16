@@ -79,11 +79,27 @@ Without OpenSSH's server or the staged `ngterm-headless`, the tests skip with a 
 A CLI installed on sshd's bare PATH also stops the tests. Under `CI`, these cases end the run with exit 2.
 Only the Rust build has `ngterm-headless`: a `"headless"` param must require `live-any-shell` alone, not in an `any`
 group, so that a build without it skips the case. Collection refuses a param without it.
-Windows runs no unprivileged sshd. There the viewer's ssh is a stand-in (`ssh_stand_in.LocalOriginSsh`) that runs the
+A test of a real sshd requires `posix-origin`, and one whose origin is the desktop app requires `desktop-origin`.
+
+Windows runs no unprivileged sshd. A Windows viewer reaches a real one in a Linux guest, with
+`CONFORMANCE_GUEST_ORIGIN` set to the command that starts `agterm_conformance.guest_origin` there (in CI, through
+`wsl.exe`). The guest runs the same `sshd` and `ngterm-headless` as on Linux and relays the sshd and
+the origin's control socket to the address of `--interface` (in WSL 2 `eth0`, by default loopback). The viewer uses Windows' own `ssh.exe`, and `sever()` and `unanswered()` work as on Linux. The guest has
+no display, so a desktop origin skips. On Linux the variable can name a plain local command, which checks the route
+without Windows:
+
+```sh
+CONFORMANCE_GUEST_ORIGIN="env PYTHONPATH=$PWD/conformance python3 -m agterm_conformance.guest_origin --stage $PWD/target/conformance-stage" \
+  conformance/tools/run-linux.sh --stage target/conformance-stage -- --only-requiring posix-origin
+```
+
+`--only-requiring CAPABILITY` runs only the tests that require it, as a partial run.
+
+Without the variable, the viewer's ssh on Windows is a stand-in (`ssh_stand_in.LocalOriginSsh`) that runs the
 remote command in Git Bash with the origin's environment, so a Windows viewer reaches a Windows origin whose login
 shell is Git Bash. The commands take the POSIX forms, so the `ngtermctl origin-run` form of a cmd.exe or PowerShell
-login is not covered. It has no proxy and no sshd: a test that severs links, stops sshd or stops the origin with
-SIGSTOP requires `posix-command-line`, so Windows skips it as unsupported.
+login is not covered. It has no proxy and no sshd: a test that needs one requires `posix-origin`, so this route skips
+it as unsupported.
 
 ## Markers
 

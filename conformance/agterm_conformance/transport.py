@@ -12,6 +12,9 @@ The socket path is the identity on every OS (`NGTERM_CONTROL_SOCKET`, `--socket`
 `close`, a context manager), raising what a socket raises: `TimeoutError` past the timeout, `FileNotFoundError` (an
 `OSError`) when nothing serves, `BrokenPipeError` on a write the server no longer reads, and `b""` from `recv` once the
 server closed. `Listener` is the server side, for the self-tests' fakes.
+
+`relay` puts a TCP endpoint behind a path: the control socket of an origin in another OS (`guest_origin`), which
+no process here can open.
 """
 
 from __future__ import annotations
@@ -97,8 +100,21 @@ class Connection(Protocol):
     def __exit__(self, *exc: object) -> None: ...
 
 
+_RELAYS: dict[str, tuple[str, int]] = {}
+
+
+def relay(socket_path: str | os.PathLike[str], endpoint: tuple[str, int] | None) -> None:
+    """From now on `connect` reaches `socket_path` at `endpoint`, an address and a port; None ends that."""
+    if endpoint is None:
+        _RELAYS.pop(os.fspath(socket_path), None)
+    else:
+        _RELAYS[os.fspath(socket_path)] = endpoint
+
+
 def connect(socket_path: str | os.PathLike[str], timeout: float | None) -> Connection:
     """A connection to the server of `socket_path`; `timeout` bounds the connect and is the connection's timeout."""
+    if (endpoint := _RELAYS.get(os.fspath(socket_path))) is not None:
+        return socket.create_connection(endpoint, timeout=timeout)
     if WINDOWS:
         return PipeConnection.open(control_pipe_path(socket_path), timeout)
     sock = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)

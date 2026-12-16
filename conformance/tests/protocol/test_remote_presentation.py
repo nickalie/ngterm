@@ -19,12 +19,18 @@ from agterm_conformance.match import (
     sessions,
 )
 from agterm_conformance.plugin import Ctl
-from agterm_conformance.remote_origin import ssh_bound_request, wait_hands_over
+from agterm_conformance.remote_origin import (
+    BOTH_ORIGINS,
+    DESKTOP_ORIGIN,
+    HEADLESS_ORIGIN,
+    ssh_bound_request,
+    wait_hands_over,
+)
 from agterm_conformance.wait import wait_until
 
 pytestmark = [
     pytest.mark.since("0.43.0"),
-    pytest.mark.requires("posix-command-line", reason="the private sshd uses a POSIX shell"),
+    pytest.mark.requires("posix-origin", reason="the origin is behind a real sshd"),
     pytest.mark.requires("live-sessions", "live-any-shell", any=True, reason="the origin's sessions must be Live"),
 ]
 
@@ -33,11 +39,6 @@ pytestmark = [
 OVER_SSH = 30.0
 # The viewer asks an origin that did not answer again on its reconnect schedule.
 ANSWERED_LATER = 90.0
-HEADLESS = pytest.param(
-    "headless",
-    marks=pytest.mark.requires("live-any-shell", reason="ngterm-headless runs every session Live, in any login shell"),
-)
-BOTH_ORIGINS = pytest.mark.parametrize("remote_origin", ["instance", HEADLESS], indirect=True)
 
 
 def _listed(origin, *sids):
@@ -145,9 +146,9 @@ def test_a_program_overlay_runs_on_the_origin_and_shows_on_the_viewer_until_the_
 
 @BOTH_ORIGINS
 @pytest.mark.covers("session.overlay.open", "session.overlay.result", "field:result.exitCode")
-def test_a_program_that_ends_gives_the_origin_its_status_and_closes_on_the_viewer(presented, tmp_path):
+def test_a_program_that_ends_gives_the_origin_its_status_and_closes_on_the_viewer(presented):
     origin, viewer, sid, local = presented
-    go = tmp_path / "go"
+    go = origin.instance.root / f"go-{sid}"
     script = f"until test -e {shlex.quote(str(go))}; do sleep 0.2; done; exit 7"
     assert_ok(origin.request("session.overlay.open", sid, command=f"sh -c {shlex.quote(script)}"))
     _covered(viewer, local)
@@ -167,10 +168,10 @@ def test_a_program_that_ends_gives_the_origin_its_status_and_closes_on_the_viewe
 @pytest.mark.covers("session.overlay.open", "session.overlay.close", "session.close",
                     "field:tree.session.remoteOverlays")
 def test_a_program_overlay_or_its_row_closed_on_the_viewer_ends_the_program_on_the_origin(
-    presented, tmp_path, ending
+    presented, ending
 ):
     origin, viewer, sid, local = presented
-    ended = tmp_path / "ended"
+    ended = origin.instance.root / f"ended-{sid}"
     script = f"trap 'touch {shlex.quote(str(ended))}; exit 0' HUP TERM; echo shown; while :; do sleep 0.2; done"
     assert_ok(origin.request("session.overlay.open", sid, command=f"sh -c {shlex.quote(script)}"))
     _covered(viewer, local)
@@ -239,7 +240,11 @@ def test_a_pane_overlay_on_the_origin_covers_the_same_pane_on_the_viewer(remote_
 
 @pytest.mark.parametrize(
     ("remote_origin", "style"),
-    [("instance", "terminal"), ("instance", "gui"), pytest.param("headless", "gui", marks=HEADLESS.marks)],
+    [
+        pytest.param("instance", "terminal", marks=DESKTOP_ORIGIN.marks),
+        pytest.param("instance", "gui", marks=DESKTOP_ORIGIN.marks),
+        pytest.param("headless", "gui", marks=HEADLESS_ORIGIN.marks),
+    ],
     indirect=["remote_origin"],
 )
 @pytest.mark.covers("ask.open", "ask.result", "session.close", "field:tree.session.ask")

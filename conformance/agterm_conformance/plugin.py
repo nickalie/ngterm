@@ -153,6 +153,12 @@ def pytest_addoption(parser: pytest.Parser) -> None:
         metavar="CAPABILITY",
         help="fail the run unless every collected test requiring CAPABILITY ran and passed (none collected fails too)",
     )
+    group.addoption(
+        "--only-requiring",
+        default=None,
+        metavar="CAPABILITY",
+        help="run only the tests that require CAPABILITY; the nodeid report says partial",
+    )
     group.addoption("--catalog", type=Path, default=None, help="coverage gate: catalog.yaml (default: <rootdir>/)")
     group.addoption(
         "--ui-ids",
@@ -258,6 +264,12 @@ def pytest_configure(config: pytest.Config) -> None:
         if unknown := sorted(set(must_pass) - set(CAPABILITIES)):
             raise pytest.UsageError(f"--must-pass: unknown capability {', '.join(unknown)}")
         config.pluginmanager.register(MustPass(frozenset(must_pass), config), "agterm-must-pass")
+    if (capability := config.getoption("only_requiring")) is not None:
+        from agterm_conformance.impls.base import CAPABILITIES
+
+        if capability not in CAPABILITIES:
+            raise pytest.UsageError(f"--only-requiring: unknown capability {capability}")
+        config.pluginmanager.register(selection.OnlyRequiring(capability), "agterm-only-requiring")
     shard, weights = config.getoption("shard"), config.getoption("shard_weights")
     if shard is None and weights is not None:
         raise pytest.UsageError("--shard-weights needs --shard")
@@ -1298,12 +1310,17 @@ def remote_origin(
     adapter: Adapter, request: pytest.FixtureRequest, tmp_path_factory: pytest.TempPathFactory
 ) -> Iterator[RemoteOrigin]:
     """Another machine on loopback the module's viewers attach from, reached as `remote_origin.host` over the
-    harness's own sshd, or on Windows over its stand-in ssh (`agterm_conformance.remote_origin`): another instance of the build with Live on, or, parametrized indirectly with
-    `"headless"`, the staged `ngterm-headless`. Stopped, its sessions reaped through its own server, after the module."""
-    from agterm_conformance.remote_origin import RemoteOrigin
+    harness's own sshd, or on Windows over its stand-in ssh (`agterm_conformance.remote_origin`): another instance of the
+    build with Live on, or, parametrized indirectly with `"headless"`, the staged `ngterm-headless`. With
+    `CONFORMANCE_GUEST_ORIGIN` it is that server in another OS of this machine (`agterm_conformance.guest_origin`). Stopped, its sessions reaped through its own server, after the module."""
+    from agterm_conformance.guest_origin import configured_command, make_origin
 
-    origin = RemoteOrigin(
-        adapter, tmp_path_factory.mktemp("remote-origin"), getattr(request, "param", "instance"), launch_options(request)
+    origin = make_origin(
+        adapter,
+        tmp_path_factory.mktemp("remote-origin"),
+        getattr(request, "param", "instance"),
+        launch_options(request),
+        configured_command(),
     )
     try:
         yield origin.start()

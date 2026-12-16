@@ -1,5 +1,6 @@
 """Another machine on loopback: an unprivileged `sshd` of the test's own and the viewer side's ssh client set up to
-reach it, so the instance under test runs its real ssh against a real server (POSIX hosts only).
+reach it, so the instance under test runs its real ssh against a real server. The server is POSIX only. The client also
+runs on Windows, with the inbox OpenSSH, against a server in a guest OS (`guest_origin`).
 
 The server (`LoopbackMachine`) listens on 127.0.0.1 alone on a free port, takes one generated key and nothing else, and
 reads only the files written here (its config, host key, `authorized_keys`), never the account's `~/.ssh` or the
@@ -12,26 +13,34 @@ ported from the mobile e2e test's support code (`crates/ngterm-mobile/tests/supp
 The client side (`SshClient`) is a directory holding an `ssh` first on the instance's PATH: OpenSSH reads the account's
 `~/.ssh` from the password database, not from HOME, so the isolated HOME alone cannot hold its config. The stand-in runs
 the system's ssh with `-F` and a config naming each machine by its alias, its known host key and its identity, with no
-agent, no connection sharing and nothing read from the account's own files.
+agent, no connection sharing and nothing read from the account's own files. On Windows it is the `.exe` that
+`ssh_stand_in` makes, which ends its ssh when the viewer ends it.
 """
 
 from __future__ import annotations
 
 import contextlib
+import getpass
 import os
 import shlex
 import shutil
 import signal
 import socket
 import subprocess
+import sys
 import time
 from collections.abc import Iterator, Mapping
 from pathlib import Path
+from typing import Protocol
 
 import pytest
 
 from agterm_conformance import clock
+from agterm_conformance.ssh_stand_in import install_program
 
+WINDOWS = sys.platform == "win32"
+# Windows' own OpenSSH client, not the one Git for Windows puts on PATH
+INBOX_OPENSSH = os.path.join(os.environ.get("SystemRoot", r"C:\Windows"), "System32", "OpenSSH")
 SSHD_DIRECTORIES = ("/usr/sbin", "/usr/local/sbin", "/usr/bin", "/sbin")
 READY_TIMEOUT = 15.0
 # the PATH sshd gives a login
@@ -52,17 +61,21 @@ def find_program(name: str, extra: tuple[str, ...] = ()) -> str | None:
     return None
 
 
-def find_openssh() -> tuple[dict[str, str | None], str | None]:
-    """sshd, ssh and ssh-keygen by name (None where missing), and why the loopback machine cannot run, or None."""
-    found = {
-        "sshd": find_program("sshd", SSHD_DIRECTORIES),
-        "ssh": find_program("ssh"),
-        "ssh-keygen": find_program("ssh-keygen"),
-    }
+def _find_client(name: str) -> str | None:
+    return shutil.which(name, path=INBOX_OPENSSH) if WINDOWS else find_program(name)
+
+
+def find_openssh(server: bool = True) -> tuple[dict[str, str | None], str | None]:
+    """sshd (with `server`), ssh and ssh-keygen by name (None where missing), and why the loopback machine cannot run,
+    or None."""
+    found = {name: _find_client(name) for name in ("ssh", "ssh-keygen")}
+    if server:
+        found = {"sshd": find_program("sshd", SSHD_DIRECTORIES), **found}
     missing = [name for name, path in found.items() if path is None]
     if not missing:
         return found, None
-    return found, f"no {', '.join(missing)} on this machine: the loopback machine needs OpenSSH's server and client"
+    needed = "server and client" if server else "client"
+    return found, f"no {', '.join(missing)} on this machine: the loopback machine needs OpenSSH's {needed}"
 
 
 def require_openssh() -> tuple[str, str, str]:
@@ -88,7 +101,7 @@ def _keygen(keygen: str, path: Path, comment: str) -> str:
 
 def new_key(path: Path, comment: str) -> str:
     """A fresh ed25519 key pair at `path` (and `path`.pub) that no machine knows; its public line."""
-    keygen = find_program("ssh-keygen")
+    keygen = _find_client("ssh-keygen")
     if keygen is None:
         raise RuntimeError("no ssh-keygen on this machine")
     return _keygen(keygen, path, comment)
@@ -121,6 +134,28 @@ def _config_word(path: Path | str) -> str:
     return '"' + text.replace("\\", "\\\\").replace('"', '\\"') + '"'
 
 
+def _lock_to_account(directory: Path) -> None:
+    """Windows' ssh refuses a private key that others can read, and a file a test writes here inherits the directory's
+    access list."""
+    subprocess.run(
+        ["icacls", os.fspath(directory), "/inheritance:r", "/grant:r", f"{getpass.getuser()}:(OI)(CI)F"],
+        check=True, stdin=subprocess.DEVNULL, capture_output=True,
+    )
+
+
+class Machine(Protocol):
+    """What the client's config names of a machine: one of this host's, or a guest's (`guest_origin.GuestMachine`)."""
+
+    @property
+    def alias(self) -> str: ...
+    @property
+    def port(self) -> int: ...
+    @property
+    def host_public(self) -> str: ...
+    @property
+    def user(self) -> str: ...
+
+
 class LoopbackMachine:
     """One machine: its sshd, its HOME and what its forced command exports. Stop it with `stop`."""
 
@@ -144,6 +179,10 @@ class LoopbackMachine:
     @property
     def log(self) -> Path:
         return self.directory / "sshd.log"
+
+    @property
+    def user(self) -> str:
+        return _account().pw_name
 
     def log_text(self) -> str:
         try:
@@ -267,20 +306,50 @@ class LoopbackMachine:
         )
 
 
+# The Windows client's body: `{harness}`, `{calls}`, `{ssh}` and `{config}` are filled in.
+_WINDOWS_SSH = """\
+import os
+import sys
+
+sys.path.insert(0, {harness!r})
+from agterm_conformance import winproc
+
+words = sys.argv[1:]
+with open({calls!r}, "a", encoding="utf-8", newline="\\n") as out:
+    out.write("\\t".join(words) + "\\n")
+sys.exit(winproc.run_held([{ssh!r}, "-F", {config!r}, *words], dict(os.environ), None))
+"""
+
+
 class SshClient:
     """The viewer side: a key, a config naming each machine and an `ssh` stand-in that reads only that config."""
 
     def __init__(self, root: Path, ssh: str, keygen: str) -> None:
         self.directory = root / "ssh-client"
         self.bin = self.directory / "bin"
-        self.bin.mkdir(parents=True)
+        if WINDOWS:
+            self.directory.mkdir(parents=True)
+            _lock_to_account(self.directory)
+        else:
+            self.bin.mkdir(parents=True)
         self.identity = self.directory / "id_ed25519"
         self.public_key = _keygen(keygen, self.identity, "loopback-viewer")
         self.config = self.directory / "config"
         self.known_hosts = self.directory / "known_hosts"
         self.calls = self.directory / "calls"
-        self._machines: list[tuple[LoopbackMachine, int | None]] = []
-        wrapper = self.bin / "ssh"
+        self._machines: list[tuple[Machine, int | None]] = []
+        self.program = self.bin / ("ssh.exe" if WINDOWS else "ssh")
+        if WINDOWS:
+            harness = os.fspath(Path(__file__).resolve().parents[1])
+            install_program(self.directory, _WINDOWS_SSH.format(
+                harness=harness, calls=os.fspath(self.calls), ssh=ssh, config=os.fspath(self.config)
+            ))
+        else:
+            self._write_wrapper(ssh)
+        self._write()
+
+    def _write_wrapper(self, ssh: str) -> None:
+        wrapper = self.program
         wrapper.write_text(
             "#!/bin/sh\n"
             # one line per invocation, its words tab-joined, so a test can tell what the app ran
@@ -288,20 +357,24 @@ class SshClient:
             f"exec {shlex.quote(ssh)} -F {shlex.quote(os.fspath(self.config))} \"$@\"\n"
         )
         wrapper.chmod(0o755)
-        self._write()
 
-    def add(self, machine: LoopbackMachine, port: int | None = None) -> None:
+    def _environment(self) -> dict[str, str]:
+        if WINDOWS:
+            return dict(os.environ)
+        return {"PATH": CLIENT_PATH, "HOME": os.fspath(self.directory)}
+
+    def add(self, machine: Machine, port: int | None = None) -> None:
         """`port` reaches the machine through something in front of its sshd (a proxy), by default its sshd itself."""
         self._machines.append((machine, port))
         self._write()
 
-    def warm(self, machine: LoopbackMachine) -> None:
+    def warm(self, machine: Machine) -> None:
         """One login to `machine` before a test asks anything of it, so the first answer a test reads does not pay for
         the host's cold start of ssh, sshd and the account's shell."""
         clock.run(
-            [os.fspath(self.bin / "ssh"), "-T", "-o", "BatchMode=yes", machine.alias, "true"],
+            [os.fspath(self.program), "-T", "-o", "BatchMode=yes", machine.alias, "true"],
             120,
-            env={"PATH": CLIENT_PATH, "HOME": os.fspath(self.directory)},
+            env=self._environment(),
             stdin=subprocess.DEVNULL,
             capture_output=True,
         ).check_returncode()
@@ -310,9 +383,9 @@ class SshClient:
     def stop_master(self, host: str, control_path: str) -> subprocess.CompletedProcess[str]:
         """`ssh -O stop` on the master at `control_path`: it takes no new channels, its open ones run on."""
         return clock.run(
-            [os.fspath(self.bin / "ssh"), "-O", "stop", "-o", f"ControlPath={control_path}", host],
+            [os.fspath(self.program), "-O", "stop", "-o", f"ControlPath={control_path}", host],
             30,
-            env={"PATH": CLIENT_PATH, "HOME": os.fspath(self.directory)},
+            env=self._environment(),
             stdin=subprocess.DEVNULL,
             capture_output=True,
             text=True,
@@ -326,12 +399,11 @@ class SshClient:
         return [line.split("\t") for line in lines]
 
     def _write(self) -> None:
-        user = _account().pw_name
         blocks = [
             f"Host {machine.alias}\n"
             "  HostName 127.0.0.1\n"
             f"  Port {port or machine.port}\n"
-            f"  User {user}\n"
+            f"  User {machine.user}\n"
             f"  HostKeyAlias {machine.alias}\n"
             f"  IdentityFile {_config_word(self.identity)}\n"
             "  IdentitiesOnly yes\n"
@@ -341,7 +413,7 @@ class SshClient:
         common = (
             "Host *\n"
             f"  UserKnownHostsFile {_config_word(self.known_hosts)}\n"
-            "  GlobalKnownHostsFile /dev/null\n"
+            f"  GlobalKnownHostsFile {os.devnull}\n"
             "  StrictHostKeyChecking yes\n"
             "  UpdateHostKeys no\n"
             "  ControlMaster no\n"

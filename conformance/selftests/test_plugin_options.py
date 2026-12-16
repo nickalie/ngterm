@@ -358,6 +358,31 @@ def test_must_pass_excuses_only_the_installer_case_of_the_other_hosts(
     assert result.ret == pytest.ExitCode.OK
 
 
+def test_only_requiring_runs_the_capabilitys_tests_and_reports_a_partial_run(pytester: pytest.Pytester) -> None:
+    pytester.makepyfile(
+        """
+        import pytest
+
+        @pytest.mark.requires("posix-origin")
+        def test_attach():
+            pass
+
+        @pytest.mark.requires("live-sessions")
+        def test_live():
+            pass
+
+        def test_plain():
+            pass
+        """
+    )
+    result = pytester.runpytest("--only-requiring", "posix-origin", "--nodeid-report", "records.jsonl")
+    result.assert_outcomes(passed=1, deselected=2)
+    header, *records = [json.loads(line) for line in (pytester.path / "records.jsonl").read_text().splitlines()]
+    assert header["partial"] is True
+    assert [record["nodeid"].partition("::")[2] for record in records] == ["test_attach"]
+    assert pytester.runpytest("--only-requiring", "posix-orgin").ret == pytest.ExitCode.USAGE_ERROR
+
+
 def test_scrub_environ_prefixes() -> None:
     environ = {
         "AGTERM_SOCKET": "/s",

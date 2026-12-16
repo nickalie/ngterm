@@ -31,8 +31,9 @@ PASSING = frozenset({"passed", "xpassed"})
 SKIP_CATEGORIES = frozenset({"unsupported", "not-yet-at-level", "other"})
 # The run header's `mode` (agterm_conformance.selection.MODES): full, ratchet-only (`--ratchet-only`) or partial.
 MODES = frozenset({"full", "ratchet-only", "partial"})
-# Capabilities a build has or lacks depending on the host it runs on, not on the build.
-HOST_DEPENDENT = frozenset({"live-sessions", "live-any-shell"})
+# Capabilities a build has or lacks depending on the host it runs on, not on the build. `posix-origin`: one Windows job
+# has the guest origin, and holds its tests with `--must-pass`.
+HOST_DEPENDENT = frozenset({"live-sessions", "live-any-shell", "posix-origin"})
 _CAPABILITY = re.compile(r"unsupported: \S+ lacks ([A-Za-z0-9-]+)")
 
 

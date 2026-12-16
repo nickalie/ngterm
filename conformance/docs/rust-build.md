@@ -136,6 +136,8 @@ share is asserted directly, with no capability.
 | `sidebar-min-width` | yes | `sidebar.width` narrows the sidebar down to the 160-point floor and reads that back |
 | `hidden-split-holds-focus` |  | `session.focus` on a hidden split reads back as `splitFocused`; upstream's shown left pane takes the focus back while its window is key |
 | `posix-command-line` | yes | a command line (an overlay's program, a scratch pane's command, a hook, a custom command) runs through `/bin/sh -c`, so a test's POSIX line runs as written; Windows runs it through `cmd.exe` |
+| `posix-origin` | yes | `remote_origin` is a POSIX machine behind a real sshd, whose links a test cuts; a Windows host has one only with a guest origin (`CONFORMANCE_GUEST_ORIGIN`: `ngterm-headless` in WSL 2) |
+| `desktop-origin` | yes | `remote_origin` can be the desktop app, which a guest origin has no display for |
 | `cmd-command-line` |  | Rust-only, Windows: a command line (an overlay's program, a scratch pane's command, a hook, a custom command) runs as `cmd.exe`'s command text (`%ComSpec% /D /S /C`), so a test's `cmd` line runs as written where `posix-command-line` is not claimed |
 | `untitled-panes` | yes | a pane has no title until a program sets one; Windows' console host titles each pane with its program's path |
 | `osc-answers` | yes | a pane's program reads the terminal's OSC answers; Windows' pseudoconsole lets DCS and CSI answers through to it and drops OSC and APC ones |
@@ -383,7 +385,7 @@ gets the second view upstream gives it. Their tests are in
 `tests/behaviors/test_auto_follow.py` and `tests/cli/test_live_attach_select.py`. The build claims all three on every
 OS (`CAPABILITIES` in `ngterm-gpui`'s `app.rs`), and the three Linux legs run with
 `--must-pass auto-follow-skips-ended --must-pass live-attach-no-select --must-pass live-attach-one-row`. The remote
-tests need the private sshd, so Windows skips them (no `posix-command-line`), and no CI job runs this build's suite on
+tests still require `posix-command-line`, so Windows skips them, and no CI job runs this build's suite on
 macOS: the Linux legs are the only check of the three capabilities. No event shows the keyboard focus of a new row, so the core's unit tests check
 that `--no-select` keeps it.
 
@@ -910,7 +912,8 @@ On Windows `conformance/tools/run-windows.sh` does the same from Git Bash, again
 binaries (GPUI build below), into `conformance/reports/rust-windows/`, and holds its own list,
 `conformance/rust-passing-windows.txt`, with the same checker and rules (`check_ratchet.py --list`). The `windows`
 jobs of `.github/workflows/cross-platform.yml` run it, sharded the same way, on every PR, push to main and push to a
-`ci/**` branch.
+`ci/**` branch. The `posix-origin` tests run in a job of their own, `windows-origin`, against an origin in WSL 2; its
+report is a partial run judged by the same list, and the shards skip those ids as not run on this host.
 
 The historical ratchet ID `test_points_are_refused_for_an_overlay_a_presenter_shows` now checks the older-presenter
 downgrade rather than an obsolete origin refusal. The replica-local refusal is in the core presenter tests and in

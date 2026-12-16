@@ -6,6 +6,7 @@ end sent to its hidden window (base.py's module docs)."""
 
 from __future__ import annotations
 
+import dataclasses
 import json
 import os
 import shutil
@@ -164,10 +165,14 @@ class RustAdapter(Adapter):
     def _profiled(self, instance: Instance) -> Instance:
         if self._profile is None:
             try:
-                self._profile = profile_from_version(instance.version)
+                profile = profile_from_version(instance.version)
             except ProfileError:
                 self.stop(instance)
                 raise
+            if profile != NO_PROFILE:
+                capabilities = profile.capabilities | base.origin_capabilities()
+                profile = dataclasses.replace(profile, capabilities=capabilities)
+            self._profile = profile
         return instance
 
     def default_ctl(self) -> Path | None:

@@ -178,6 +178,9 @@ REAP_KILLS = 3
 LEFTOVER_GRACE = 5.0
 POLL_INTERVAL = 0.05
 
+# The command that serves a remote origin in another OS of this machine (`agterm_conformance.guest_origin`).
+GUEST_ORIGIN_VARIABLE = "CONFORMANCE_GUEST_ORIGIN"
+
 # The capability vocabulary `requires(...)` and `Adapter.has(...)` may name. A reason for each absence lives on the
 # test marker, or beside the branch a test takes on `has`.
 CAPABILITIES: Mapping[str, str] = {
@@ -244,6 +247,9 @@ CAPABILITIES: Mapping[str, str] = {
     "left pane takes the focus back while its window is key",
     "posix-command-line": "a command line (an overlay's program, a scratch pane's command, a hook, a custom command) "
     "runs through `/bin/sh -c`, so a test's POSIX line runs as written; Windows runs it through `cmd.exe`",
+    "posix-origin": "`remote_origin` is a POSIX machine behind a real sshd, whose links a test cuts; a Windows host has one "
+    "only with a guest origin (`CONFORMANCE_GUEST_ORIGIN`: `ngterm-headless` in WSL 2)",
+    "desktop-origin": "`remote_origin` can be the desktop app, which a guest origin has no display for",
     "cmd-command-line": "Rust-only, Windows: a command line (an overlay's program, a scratch pane's command, a hook, a "
     "custom command) runs as `cmd.exe`'s command text (`%ComSpec% /D /S /C`), so a test's `cmd` line runs as written "
     "where `posix-command-line` is not claimed",
@@ -264,6 +270,13 @@ CAPABILITIES: Mapping[str, str] = {
     "them (AccessKit exposes Text on labels and text fields only, Value only as a number), so the Linux build's tests "
     "read that state back through the protocol",
 }
+
+
+def origin_capabilities(environ: Mapping[str, str] | None = None) -> frozenset[str]:
+    """The remote origins this host gives a test: the harness's own, whatever the build claims."""
+    if (os.environ if environ is None else environ).get(GUEST_ORIGIN_VARIABLE):
+        return frozenset({"posix-origin"})
+    return frozenset() if WINDOWS else frozenset({"posix-origin", "desktop-origin"})
 
 
 class LaunchError(Exception):

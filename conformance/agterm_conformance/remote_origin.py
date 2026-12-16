@@ -60,12 +60,15 @@ LIVE_SETTINGS = {"restoreMode": "live"}
 ACCEPT_POLL = 0.2
 CONNECT_TIMEOUT = 5.0
 BUFFER = 16 * 1024
-# `@BOTH_ORIGINS` runs a test against each kind of origin.
+DESKTOP_ORIGIN = pytest.param(
+    "instance", marks=pytest.mark.requires("desktop-origin", reason="the origin is the desktop app")
+)
 HEADLESS_ORIGIN = pytest.param(
     "headless",
     marks=pytest.mark.requires("live-any-shell", reason="ngterm-headless runs every session Live, in any login shell"),
 )
-BOTH_ORIGINS = pytest.mark.parametrize("remote_origin", ["instance", HEADLESS_ORIGIN], indirect=True)
+# `@BOTH_ORIGINS` runs a test against each kind of origin.
+BOTH_ORIGINS = pytest.mark.parametrize("remote_origin", [DESKTOP_ORIGIN, HEADLESS_ORIGIN], indirect=True)
 # A request whose reply waits on ssh, past the client's default wait. The longest contracts: `window.remote.open`
 # (20 s); `live.attach`, `live.attach.group` and a page outcome of a host (ssh's connect timeout and 10 s for the
 # listing, then the connect timeout and 30 s for each page that they hand over, one after the other); a remote window's
@@ -121,8 +124,18 @@ def show_another(origin: Any, *sids: str) -> None:
         assert_ok(origin.request("session.select", others[0]))
 
 
-def _connect_target(port: int) -> socket.socket:
-    stream = socket.create_connection(("127.0.0.1", port), timeout=CONNECT_TIMEOUT)
+def _connect_target(target: int | tuple[str, int] | Path) -> socket.socket:
+    if not isinstance(target, Path):
+        endpoint = ("127.0.0.1", target) if isinstance(target, int) else target
+        stream = socket.create_connection(endpoint, timeout=CONNECT_TIMEOUT)
+    else:
+        stream = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+        try:
+            stream.settimeout(CONNECT_TIMEOUT)
+            stream.connect(os.fspath(target))
+        except OSError:
+            stream.close()
+            raise
     stream.settimeout(None)
     return stream
 
@@ -135,13 +148,14 @@ def _shut(stream: socket.socket) -> None:
 
 
 class SeveringProxy:
-    """A TCP proxy on a free port of 127.0.0.1 in front of `target`'s: `sever` cuts every connection open through it,
-    while the target and later connections carry on. `stop` closes it."""
+    """A TCP proxy on a free port of `address` in front of `target`, which is a port of 127.0.0.1, an address with a
+    port, or a Unix socket: `sever` cuts every connection open through it, while the target and later connections carry
+    on. `stop` closes it."""
 
-    def __init__(self, target: int) -> None:
+    def __init__(self, target: int | tuple[str, int] | Path, address: str = "127.0.0.1") -> None:
         self.target = target
         self._listener = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
-        self._listener.bind(("127.0.0.1", 0))
+        self._listener.bind((address, 0))
         self._listener.listen()
         # polled, so `stop` ends the accept loop without relying on a close waking a blocked accept
         self._listener.settimeout(ACCEPT_POLL)
@@ -307,6 +321,8 @@ class RemoteOrigin:
         self.kind = kind
         self.launch_options = launch_options or {}
         self.host = ORIGIN_HOST
+        # public keys a login is also taken with: a viewer's on another OS (`guest_origin`)
+        self.authorized: list[str] = []
         self.instance: Instance | None = None
         self.client: SshClient | LocalOriginSsh | None = None
         self.machine: LoopbackMachine | None = None
@@ -361,7 +377,11 @@ class RemoteOrigin:
         self._launch(program)
         assert self.instance is not None
         self.machine = LoopbackMachine(
-            self.root, ORIGIN_HOST, self.client.public_key, env=self.login_env(), home=self.instance.home
+            self.root,
+            ORIGIN_HOST,
+            "\n".join([self.client.public_key, *self.authorized]),
+            env=self.login_env(),
+            home=self.instance.home,
         )
         self._install_ctl(ctl)
         self.machine.start(sshd, keygen)

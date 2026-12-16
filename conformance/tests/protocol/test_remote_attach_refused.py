@@ -12,12 +12,13 @@ import pytest
 from agterm_conformance.loopback_ssh import new_key
 from agterm_conformance.match import assert_ok, sessions
 from agterm_conformance.plugin import Cli, Ctl
-from agterm_conformance.remote_origin import ssh_bound_request
+from agterm_conformance.remote_origin import BOTH_ORIGINS, ssh_bound_request
 from agterm_conformance.wait import PAGE_LIMIT
 
 pytestmark = [
-    pytest.mark.requires("posix-command-line", reason="the private sshd uses a POSIX shell"),
+    pytest.mark.requires("posix-origin", reason="the origin is behind a real sshd"),
     pytest.mark.requires("live-sessions", "live-any-shell", any=True, reason="the origin's sessions must be Live"),
+    BOTH_ORIGINS,
 ]
 
 AUTH_REFUSED = "Permission denied (publickey)."

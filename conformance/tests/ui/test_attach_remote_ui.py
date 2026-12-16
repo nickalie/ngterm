@@ -15,10 +15,7 @@ from agterm_conformance.remote_origin import ssh_bound_request
 from agterm_conformance.wait import wait_until
 
 pytestmark = [
-    pytest.mark.requires(
-        "posix-command-line",
-        reason="the remote origin's sshd is POSIX only, and a Windows viewer runs a remote pane through viewer-run",
-    ),
+    pytest.mark.requires("posix-origin", reason="the origin is behind a real sshd"),
     pytest.mark.requires("live-any-shell", reason="the origin's sessions must be Live in any login shell"),
     pytest.mark.parametrize("remote_origin", ["headless"], indirect=True),
 ]

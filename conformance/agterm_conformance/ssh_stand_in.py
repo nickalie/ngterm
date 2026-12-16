@@ -113,7 +113,7 @@ sys.exit(status if status >= 0 else 255)
 _REPLACE_PATIENCE = 2.0
 
 
-def _install(directory: Path, body: str) -> Path:
+def install_program(directory: Path, body: str) -> Path:
     """`body` as the `ssh` in `directory / "bin"`, which it makes: a script on POSIX, distlib's launcher on Windows."""
     folder = directory / "bin"
     folder.mkdir(parents=True)
@@ -154,7 +154,7 @@ class SshStandIn:
         self.answers = self.directory / "answers.json"
         self.answer()
         body = _SCRIPT.format(calls=os.fspath(self.calls), answers=os.fspath(self.answers))
-        self.bin = _install(self.directory, body)
+        self.bin = install_program(self.directory, body)
 
     def answer(self, *answers: tuple[str, str, int]) -> None:
         """Each `(contains, stdout, status)`: a remote command holding `contains` prints `stdout` and exits with
@@ -191,7 +191,7 @@ class LocalOriginSsh:
         config.write_text(json.dumps({"host": host, "shell": shell, "env": dict(env)}), encoding="utf-8")
         harness = os.fspath(Path(__file__).resolve().parents[1])
         body = _RELAY.format(calls=os.fspath(self.calls), config=os.fspath(config), harness=harness)
-        self.bin = _install(self.directory, body)
+        self.bin = install_program(self.directory, body)
 
     def invocations(self) -> list[list[str]]:
         return _invocations(self.calls)

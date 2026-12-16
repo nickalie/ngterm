@@ -25,6 +25,22 @@ from upstream_adapter import UpstreamVocabularyAdapter
 
 pytestmark = pytest.mark.skipif(sys.platform == "win32", reason="the remote origin is POSIX only")
 
+@pytest.mark.skipif(sys.platform != "linux", reason="only Linux has all of 127.0.0.0/8")
+def test_a_proxy_listens_on_its_address_alone_and_reaches_a_target_with_an_address() -> None:
+    with socket.create_server(("127.0.0.3", 0)) as server:
+        proxy = SeveringProxy(server.getsockname(), "127.0.0.2")
+        try:
+            with socket.create_connection(("127.0.0.2", proxy.port), timeout=5) as client:
+                client.sendall(b"x")
+                accepted, _ = server.accept()
+                with accepted:
+                    assert accepted.recv(1) == b"x"
+            with pytest.raises(ConnectionRefusedError):
+                socket.create_connection(("127.0.0.1", proxy.port), timeout=5)
+        finally:
+            proxy.stop()
+
+
 def _keygen() -> str:
     keygen = shutil.which("ssh-keygen")
     if keygen is None:

@@ -6,13 +6,14 @@ import pytest
 from agterm_conformance import cli_format
 from agterm_conformance.match import assert_ok, find_session
 from agterm_conformance.plugin import Cli, Ctl
-from agterm_conformance.remote_origin import ssh_bound_request
+from agterm_conformance.remote_origin import BOTH_ORIGINS, ssh_bound_request
 from agterm_conformance.wait import PAGE_LIMIT
 
 pytestmark = [
     pytest.mark.since("0.42.0"),
-    pytest.mark.requires("posix-command-line", reason="the private sshd uses a POSIX shell"),
-    pytest.mark.requires("live-sessions", reason="the origin session must be Live"),
+    pytest.mark.requires("posix-origin", reason="the origin is behind a real sshd"),
+    pytest.mark.requires("live-sessions", "live-any-shell", any=True, reason="the origin session must be Live"),
+    BOTH_ORIGINS,
 ]
 
 

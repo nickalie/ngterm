@@ -2,7 +2,7 @@
 # Sourced by run-linux.sh and run-windows.sh: reads the PYTEST_ARGS after `--` (the runner's `extra`) and sets
 #   narrowed     the paths and node ids among them, each absolute, its `::` part kept;
 #   pytest_args  the rest, options and their values, with --narrowed when narrowed is not empty;
-#   partial      1 when they select a part of the suite (-k, -m, or a path or node id).
+#   partial      1 when they select a part of the suite (-k, -m, --only-requiring, or a path or node id).
 # Paths and node ids replace the layers, which pytest would otherwise run whole beside them. pytest reads every
 # argument that is not an option or an option's value as a path, so each one must be there. Each is spelled as the
 # list's ids are (from the suite's root), with conformance/ in front (from the repo's root), absolute, or from the
@@ -18,17 +18,19 @@ value_options=(
     --confcutdir --import-mode --doctest-report --doctest-glob --config-file --rootdir --basetemp --debug
     --override-ini --assert --log-level --log-format --log-date-format --log-cli-level --log-cli-format
     --log-cli-date-format --log-file --log-file-mode --log-file-level --log-file-format --log-file-date-format
-    --log-auto-indent --log-disable --trace-mode --trace-dir --impl --bin --ctl --macos-launch-mode --must-pass
+    --log-auto-indent --log-disable --trace-mode --trace-dir --impl --bin --ctl --macos-launch-mode --must-pass --only-requiring
     --catalog --ui-ids --coverage-baseline --nodeid-report --ratchet-only --also --also-k --shard --shard-weights
     --force-reruns --only-rerun --reruns --reruns-delay --reruns-delay-backoff-factor --rerun-except
     --rerun-exclude-path --reruns-mode --max-suite-reruns
 )
 
 # A short option takes its value attached (-ktwo) or as the next argument, also at the end of a cluster (-vk two), as
-# argparse reads it. Sets value_of when the next argument is the value, and selects when it is -k or -m.
+# argparse reads it. Sets value_of when the next argument is the value, and selects when it is -k, -m or
+# --only-requiring.
 read_option() {
     local arg="$1" letter i
     if [[ "$arg" == --* ]]; then
+        if [[ "$arg" == --only-requiring* ]]; then selects=1; fi
         if [[ " ${value_options[*]} " == *" $arg "* ]]; then value_of=1; fi
         return
     fi

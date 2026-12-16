@@ -7,25 +7,13 @@ its status and leaves its badge to `session seen`."""
 import pytest
 from agterm_conformance.match import assert_ok, find_session
 from agterm_conformance.plugin import Ctl
-from agterm_conformance.remote_origin import ssh_bound_request
+from agterm_conformance.remote_origin import BOTH_ORIGINS, ssh_bound_request
 
 pytestmark = [
     pytest.mark.since("0.43.0"),
-    pytest.mark.requires("posix-command-line", reason="the private sshd uses a POSIX shell"),
+    pytest.mark.requires("posix-origin", reason="the origin is behind a real sshd"),
     pytest.mark.requires("live-sessions", "live-any-shell", any=True, reason="the origin's session must be Live"),
-    pytest.mark.parametrize(
-        "remote_origin",
-        [
-            "instance",
-            pytest.param(
-                "headless",
-                marks=pytest.mark.requires(
-                    "live-any-shell", reason="ngterm-headless runs every session Live, in any login shell"
-                ),
-            ),
-        ],
-        indirect=True,
-    ),
+    BOTH_ORIGINS,
 ]
 
 

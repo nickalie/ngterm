@@ -141,6 +141,7 @@ def test_teardown_error_after_a_passing_call_breaks(
         "unsupported: rust lacks live-sessions",
         "unsupported: rust lacks live-sessions on this host: ngterm-session is not staged",
         "unsupported: rust lacks live-any-shell (restores any shell)",
+        "unsupported: rust lacks posix-origin (the origin is behind a real sshd)",
     ],
 )
 def test_host_dependent_unsupported_skip_is_not_run(

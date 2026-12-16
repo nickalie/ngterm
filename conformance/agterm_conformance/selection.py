@@ -56,6 +56,23 @@ def compile_keywords(expressions: Sequence[str]) -> list[Expression]:
     return compiled
 
 
+class OnlyRequiring:
+    """`--only-requiring`: keeps the tests that require `capability`, and deselects the rest."""
+
+    def __init__(self, capability: str) -> None:
+        self.capability = capability
+
+    @pytest.hookimpl(trylast=True)
+    def pytest_collection_modifyitems(self, config: pytest.Config, items: list[pytest.Item]) -> None:
+        def wanted(item: pytest.Item) -> bool:
+            return any(self.capability in marker.args for marker in item.iter_markers("requires"))
+
+        dropped = [item for item in items if not wanted(item)]
+        if dropped:
+            config.hook.pytest_deselected(items=dropped)
+        items[:] = [item for item in items if wanted(item)]
+
+
 class RatchetOnly:
     """Keeps the listed ids and the `--also`/`--also-k` selections; deselects the rest."""
 
