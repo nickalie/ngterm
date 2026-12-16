@@ -1,0 +1,132 @@
+"""The bytes that a program reads for the keys a person presses: Ghostty's key encoder at the libghostty-vt pin
+(`input/key_encode.zig`, `function_keys.zig` and `kitty.zig`).
+
+On Windows the pseudoconsole stands between the terminal and the program. It knows no Kitty keyboard protocol, so those
+tests do not run there (`test_pane_keys`)."""
+
+import sys
+
+import pytest
+from agterm_conformance.match import assert_ok
+from agterm_conformance.recording_program import RecordingProgram
+
+WINDOWS = sys.platform == "win32"
+KITTY = pytest.mark.skipif(WINDOWS, reason="the pseudoconsole drops the Kitty keyboard protocol")
+
+
+@pytest.fixture(autouse=True)
+def _platform():
+    if sys.platform == "darwin":
+        pytest.skip("the chords are those that Linux and Windows leave to the program")
+
+
+@pytest.fixture
+def program(ctl, ui):
+    recording = RecordingProgram(ctl, ui)
+    sid = assert_ok(ctl.request("session.new", command=recording.command))["id"]
+    try:
+        ctl.wait_mounted(sid, "left")
+        yield recording
+    finally:
+        ctl.request("session.close", sid)
+
+
+# Chords that neither ngterm nor Ghostty binds by default.
+LEGACY = {
+    "functions": {
+        "f1": b"\x1bOP", "f2": b"\x1bOQ", "f3": b"\x1bOR", "f4": b"\x1bOS", "f5": b"\x1b[15~", "f6": b"\x1b[17~",
+        "f7": b"\x1b[18~", "f8": b"\x1b[19~", "f9": b"\x1b[20~", "f10": b"\x1b[21~", "f12": b"\x1b[24~",
+    },
+    "modified-functions": {
+        "shift+f1": b"\x1b[1;2P", "ctrl+f2": b"\x1b[1;5Q", "alt+f5": b"\x1b[15;3~", "ctrl+shift+f6": b"\x1b[17;6~",
+        "ctrl+alt+shift+f12": b"\x1b[24;8~",
+    },
+    "cursor": {
+        "up": b"\x1b[A", "down": b"\x1b[B", "right": b"\x1b[C", "left": b"\x1b[D", "home": b"\x1b[H",
+        "end": b"\x1b[F", "page-up": b"\x1b[5~", "page-down": b"\x1b[6~", "forward-delete": b"\x1b[3~",
+    },
+    "modified-cursor": {
+        "ctrl+up": b"\x1b[1;5A", "alt+left": b"\x1b[1;3D", "ctrl+right": b"\x1b[1;5C", "ctrl+home": b"\x1b[1;5H",
+        "alt+page-down": b"\x1b[6;3~", "ctrl+forward-delete": b"\x1b[3;5~", "alt+shift+right": b"\x1b[1;4C",
+    },
+    "control": {
+        "ctrl+a": b"\x01", "ctrl+z": b"\x1a", "ctrl+space": b"\x00", "ctrl+\\": b"\x1c", "alt+b": b"\x1bb",
+        "alt+shift+b": b"\x1bB", "ctrl+alt+b": b"\x1b\x02", "return": b"\r", "tab": b"\t", "shift+tab": b"\x1b[Z",
+        "escape": b"\x1b", "delete": b"\x7f", "ctrl+delete": b"\x08", "alt+delete": b"\x1b\x7f",
+    },
+}  # fmt: skip
+
+
+@pytest.mark.covers("session.new", "behavior:pane.typing")
+@pytest.mark.parametrize("group", LEGACY)
+def test_a_program_reads_the_legacy_bytes_of_a_key(program, group):
+    program.write("ready")
+    assert program.keys_read(LEGACY[group]) == LEGACY[group]
+
+
+@pytest.mark.covers("session.new", "behavior:pane.typing")
+def test_application_cursor_keys_change_the_plain_keys_only(program):
+    expected = {"up": b"\x1bOA", "left": b"\x1bOD", "home": b"\x1bOH", "end": b"\x1bOF", "ctrl+up": b"\x1b[1;5A"}
+    program.write("\x1b[?1h")
+    assert program.keys_read(expected) == expected
+    program.write("\x1b[?1l")
+    assert program.keys_read(["up", "home"]) == {"up": b"\x1b[A", "home": b"\x1b[H"}
+
+
+# The flags of the Kitty protocol: 1 disambiguates, 2 reports releases, 4 the shifted key, 8 each key, 16 its text.
+KITTY_KEYS = {
+    1: {
+        "escape": b"\x1b[27u", "ctrl+a": b"\x1b[97;5u", "alt+b": b"\x1b[98;3u", "ctrl+alt+shift+b": b"\x1b[98;8u",
+        "shift+tab": b"\x1b[9;2u", "alt+return": b"\x1b[13;3u", "return": b"\r", "tab": b"\t", "delete": b"\x7f",
+        "a": b"a", "shift+a": b"A", "up": b"\x1b[A", "ctrl+up": b"\x1b[1;5A", "f1": b"\x1b[P", "f3": b"\x1b[13~",
+        "shift+f5": b"\x1b[15;2~", "page-up": b"\x1b[5~",
+    },
+    5: {"ctrl+shift+b": b"\x1b[98:66;6u", "ctrl+a": b"\x1b[97;5u"},
+}  # fmt: skip
+
+
+@KITTY
+@pytest.mark.covers("session.new", "behavior:pane.typing")
+@pytest.mark.parametrize("flags", KITTY_KEYS)
+def test_a_program_reads_the_kitty_bytes_of_a_key(program, flags):
+    program.write(f"\x1b[>{flags}u")
+    assert program.keys_read(KITTY_KEYS[flags]) == KITTY_KEYS[flags]
+
+
+# With these flags each key is more than its own byte: the bytes of all the presses together.
+EVENTS = {
+    "releases": (3, ("a", "up", "return"), b"a\x1b[97;1:3u\x1b[1;1:1A\x1b[1;1:3A\r"),
+    # the key and its modifier go up together
+    "releases-of-chords": (3, ("ctrl+b", "shift+b"), b"\x1b[98;5u\x1b[98;5:3uB\x1b[98;2:3u"),
+    "every-key": (9, ("a", "return", "tab"), b"\x1b[97u\x1b[13u\x1b[9u"),
+    "every-key-with-text": (25, ("a", "return"), b"\x1b[97;;97u\x1b[13u"),
+}
+
+
+@KITTY
+@pytest.mark.covers("session.new", "behavior:pane.typing")
+@pytest.mark.parametrize("case", EVENTS)
+def test_a_program_reads_the_kitty_events_that_it_asked_for(program, case):
+    flags, chords, expected = EVENTS[case]
+    program.write(f"\x1b[>{flags}u")
+    # Escape ends the keys, and has this start with each of these flags
+    program.ui.press(*chords, "escape")
+    program.wait_received(rb"\x1b\[27u")
+    assert program.received().partition(b"\x1b[27u")[0] == expected
+
+
+@KITTY
+@pytest.mark.covers("session.new", "behavior:pane.typing")
+def test_a_program_that_pops_the_kitty_flags_reads_the_legacy_bytes_again(program):
+    program.write("\x1b[>1u")
+    assert program.keys_read(["escape", "ctrl+a"]) == {"escape": b"\x1b[27u", "ctrl+a": b"\x1b[97;5u"}
+    program.write("\x1b[<u")
+    assert program.keys_read(["escape", "ctrl+a"]) == {"escape": b"\x1b", "ctrl+a": b"\x01"}
+
+
+@KITTY
+@pytest.mark.covers("session.new", "behavior:pane.typing")
+def test_modify_other_keys_reports_the_modifiers_of_a_letter(program):
+    expected = {"ctrl+a": b"\x1b[27;5;97~", "alt+b": b"\x1b[27;3;98~", "a": b"a"}
+    program.write("\x1b[>4;2m")
+    assert program.keys_read(expected) == expected

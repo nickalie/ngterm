@@ -609,6 +609,10 @@ class AtspiDriver(Driver):
 
     def _post_chord(self, chord: Chord):
         self._activate()
+        self._post_keys(chord)
+
+    def _post_keys(self, chord: Chord):
+        self.instance.ui.check(self.instance.env, self.instance.root)
         self._keys(key_symbol(chord.key), modifier_symbols(chord))
 
     def _type_text(self, text):

@@ -315,6 +315,16 @@ class Driver(ABC):
         for chord in parsed:
             self._post_chord(chord)
 
+    @action
+    def press_in_front(self, *chords: str) -> None:
+        """Posts each chord to the window that has the keyboard, which can be another program's. `press` gives the app
+        the keyboard first."""
+        for chord in [parse_chord(chord) for chord in chords]:
+            self._post_keys(chord)
+
+    def _post_keys(self, chord: Chord) -> None:
+        raise DriverError(f"the {self.name} driver cannot press keys in another program")
+
     def _live_element(self, element: Element, timeout: float | None) -> Element:
         if self._live(element):
             return element
@@ -500,8 +510,8 @@ class Driver(ABC):
 
     @contextlib.contextmanager
     def holding(self, modifier: str) -> Iterator[None]:
-        """`modifier` stays down for the block, for pointer input under it. The window must have the keyboard, which a
-        `move` over it gives."""
+        """`modifier` stays down for the block, for pointer input and presses under it. The window must have the
+        keyboard, which a `move` over it or a `press` gives."""
         if modifier not in MODIFIERS:
             raise ValueError(f"unknown modifier {modifier!r}")
         self._modifier(MODIFIERS[modifier], True)

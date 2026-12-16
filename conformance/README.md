@@ -171,7 +171,10 @@ compiled regex; the waits dump the inventory on timeout) and act on snapshots:
   `window` the app's first window, a target for points the protocol locates (a split divider);
 - a pointer action reads the element's bounds at action time and finds a stale element again once, by id and name
   (role and name without an id), else fails with `ElementNotFound`; nothing retries after input went out.
-- `holding("ctrl")` keeps a modifier down for a `with` block, for pointer input under it (`atspi` and `uia`).
+- `holding("ctrl")` keeps a modifier down for a `with` block, for pointer input and presses under it (`atspi` and
+  `uia`).
+- `press_in_front` posts a chord to the window that has the keyboard, which can be another program's (`atspi` and
+  `uia`). `press` gives the app the keyboard first.
 - `wait.wait_cursor` waits on a pane's cursor, `wait.wait_text` on its text.
 
 A test of what the window paints uses two helpers on Linux and Windows. `painted_pane.PaintedPane` draws the test's own
@@ -182,6 +185,14 @@ compare a full window with a stored picture.
 
 A test of input, a selection or a program's question uses `recording_program.RecordingProgram`: a raw program that writes
 what the test gives it, keeps each byte that it reads, and finds its cells on the window for the pointer.
+
+Three helpers stand in for the rest of the desktop:
+
+- `other_app.OtherApp` is a window of another program that can take the keyboard from the app (Linux and Windows);
+- `notification_server.NotificationServer` is the notification server on the instance's own session bus. It keeps the
+  banners and clicks them (Linux);
+- `x11_input_method.InputMethod` is an input source that composes Chinese characters (Linux). Start it before the app,
+  and name it in the app's `XMODIFIERS`.
 
 A test that reads or fills the clipboard takes the `clipboard` fixture and the `clipboard` marker
 (`agterm_conformance/clipboard.py`); the fixture without the marker is a usage error. On Linux `clipboard(ctl)` is the

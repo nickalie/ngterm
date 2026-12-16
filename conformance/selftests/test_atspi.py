@@ -171,6 +171,16 @@ def test_a_held_modifier_is_down_for_the_block_and_up_after_a_failure():
         pass
 
 
+def test_only_a_press_gives_the_app_the_keyboard():
+    driver, events = input_driver()
+    driver.pid, activated = 1, []
+    driver._activate = lambda: activated.append(len(events))
+    driver.press_in_front('a')
+    assert activated == [] and [args for args, _ in events] == [(2, 97), (3, 97)]
+    driver.press('a')
+    assert activated == [2] and len(events) == 4
+
+
 def test_pointer_and_wheel_event_directions():
     driver, events = input_driver()
     driver._pointer_move(10.4, 20.7)

@@ -1,8 +1,11 @@
 """The answers no protocol command gives: an ask's button, a picked row, and the palettes and switcher a person opens.
 Each test closes what it opened, since a pending ask or pick holds its window's modal slot."""
 
+import contextlib
+
 import pytest
 from agterm_conformance.match import active_session_id, assert_ok, session_ids
+from agterm_conformance.other_app import OtherApp
 from agterm_conformance.wait import wait_until
 
 YES_NO = [{"id": "yes", "label": "Yes"}, {"id": "no", "label": "No"}]
@@ -130,19 +133,73 @@ def test_the_view_menu_opens_each_membership_editor_with_its_hint(ctl, ui, palet
     ui.absent("command-palette")
 
 
+@contextlib.contextmanager
+def _control_held(ui):
+    """Control stays down for the block. The macOS driver posts the flags of a chord with no key of their own, so there
+    no release ends the walk: yields the chord that walks."""
+    if ui.name == "ax":
+        yield "ctrl+tab"
+        return
+    with ui.holding("ctrl"):
+        yield "tab"
+
+
 @pytest.mark.covers("ui:session-switcher")
 def test_ctrl_tab_opens_the_session_switcher_and_escape_keeps_the_session(app, ctl, ui):
-    if ui.name in ("atspi", "uia"):
-        # XTest and SendInput press and release Control around the chord as a keyboard does, and the release commits
-        # the walk (upstream's), so the switcher never stays up for Escape; AX posts the chord's flags with no Control
-        # key.
-        pytest.skip(f"{ui.name}: a posted chord releases Control, which ends the Ctrl-Tab walk at once")
+    if ui.name == "uia":
+        pytest.skip("uia: Windows opens the Start menu for Ctrl+Esc")
     (first,) = session_ids(ctl.tree())
     ctl.wait_mounted(first, "left")
     second = _new(ctl)
-    # No Ctrl release is posted, so the switcher stays up until Escape.
-    ui.press("ctrl+tab")
-    ui.find("session-switcher")
-    ui.press("escape")
-    ui.absent("session-switcher")
+    with _control_held(ui) as walk:
+        ui.press(walk)
+        ui.find("session-switcher")
+        ui.press("escape")
+        ui.absent("session-switcher")
     assert active_session_id(ctl.tree()) == second
+
+
+@pytest.mark.covers("ui:session-switcher")
+def test_a_walk_ends_with_no_choice_when_another_program_takes_the_keyboard(app, ctl, ui):
+    if ui.name == "ax":
+        pytest.skip("ax: no window of another program")
+    (first,) = session_ids(ctl.tree())
+    ctl.wait_mounted(first, "left")
+    second = _new(ctl)
+    with OtherApp(ui) as other, ui.holding("ctrl"):
+        ui.press("tab")
+        ui.find("session-switcher")
+        other.take_keyboard()
+        ui.absent("session-switcher")
+    assert active_session_id(ctl.tree()) == second
+
+
+@pytest.mark.covers("ui:session-switcher", "behavior:pane.typing")
+def test_ctrl_tab_walks_the_recent_sessions_until_control_goes_up(app, ctl, ui):
+    """Each Tab moves one session back in the order of the last visits, and Shift+Tab moves forward. The release of
+    Control selects the session, and the keys go to it."""
+    if ui.name == "ax":
+        pytest.skip("ax: a posted chord has no Control key that can go up")
+    (first,) = session_ids(ctl.tree())
+    ctl.wait_mounted(first, "left")
+    second, third = _new(ctl), _new(ctl)
+
+    def walked(*presses, to):
+        before = active_session_id(ctl.tree())
+        with ui.holding("ctrl"):
+            for press in presses:
+                ui.press(press)
+                ui.find("session-switcher")
+            assert active_session_id(ctl.tree()) == before
+        ctl.wait_tree(lambda tree: active_session_id(tree) == to)
+        ui.absent("session-switcher")
+
+    walked("tab", "tab", to=first)
+    # the order is now first, third, second
+    walked("tab", to=third)
+    # third, first, second
+    walked("tab", "tab", "tab", "shift+tab", to=second)
+    # second, third, first
+    walked("tab", "tab", "shift+tab", to=third)
+    ui.press("e", "c", "h", "o", "space", "w", "a", "l", "k", "e", "d", "return")
+    ctl.wait_text(third, r"(?m)^walked\s*$")

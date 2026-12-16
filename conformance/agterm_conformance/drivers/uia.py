@@ -632,11 +632,16 @@ class UiaDriver(Driver):
         self._send(wheel_inputs(dx, dy))
 
     def _modifier(self, modifier: str, down: bool) -> None:
-        self._activate(self._key_window())
+        if down:
+            self._activate(self._key_window())
+        # it must go up whichever window is in front now, or each later key is a chord
         self._send([key_input(MODIFIER_KEYS[modifier], down)])
 
     def _post_chord(self, chord: Chord) -> None:
         self._activate(self._key_window())
+        self._post_keys(chord)
+
+    def _post_keys(self, chord: Chord) -> None:
         self._send(chord_inputs(chord))
 
     def _type_text(self, text: str) -> None:

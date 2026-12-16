@@ -178,6 +178,24 @@ def test_a_held_modifier_goes_to_the_apps_window_and_comes_up_after_a_failure():
     assert keys == [(0x11, 0), (0x11, uia.KEYEVENTF_KEYUP)] and set(activated) == {0x50}
 
 
+def test_a_held_modifier_comes_up_when_another_window_took_the_foreground():
+    activated, keys = [], []
+    driver = _bare_driver(_key_window=lambda: 0x50, _activate=activated.append,
+                          _send=lambda inputs: keys.extend((item.ki.wVk, item.ki.dwFlags) for item in inputs))
+    with driver.holding("ctrl"):
+        driver._activate = lambda hwnd: pytest.fail("the release waits for the app's window")
+    assert activated == [0x50] and keys[-1] == (0x11, uia.KEYEVENTF_KEYUP)
+
+
+def test_only_a_press_gives_the_app_the_foreground():
+    activated, sent = [], []
+    driver = _bare_driver(_key_window=lambda: 0x50, _activate=activated.append, _send=sent.append)
+    driver.press_in_front("a")
+    assert activated == [] and len(sent) == 1
+    driver.press("a")
+    assert activated == [0x50] and len(sent) == 2
+
+
 def test_drag_moves_presses_steps_and_releases():
     driver = _bare_driver(_point=lambda target, offset: (100.0, 100.0))
     driver.drag_by("src", 100, 200, steps=2)

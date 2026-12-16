@@ -13,6 +13,7 @@ from __future__ import annotations
 import os
 import re
 import sys
+from collections.abc import Iterable
 from pathlib import Path
 from typing import Any
 
@@ -146,6 +147,21 @@ class RecordingProgram:
         wait_until(arrived)
         return self.received().rpartition(key.encode())[0]
 
+    def keys_read(self, chords: Iterable[str], mark: str = "x") -> dict[str, bytes]:
+        """What the program reads for each chord. The plain key `mark` after each one ends its bytes, so no chord may
+        send that byte."""
+        chords, seen = list(chords), len(self.received())
+        for chord in chords:
+            self.ui.press(chord, mark)
+
+        def read() -> list[bytes]:
+            parts = self.received()[seen:].split(mark.encode())
+            assert len(parts) > len(chords), f"the program read {parts} for {chords}"
+            return parts
+
+        read.__qualname__ = "the bytes of each chord"
+        return dict(zip(chords, wait_until(read), strict=False))
+
     # -- where its cells are
 
     def _point(self, col: int, row: int, across: float) -> tuple[float, float]:
@@ -157,6 +173,24 @@ class RecordingProgram:
     def cell_size(self) -> tuple[int, int]:
         assert self._grid is not None, "show something first"
         return self._grid.cell_width, self._grid.cell_height
+
+    def inked(self, cells: Iterable[tuple[int, int]]) -> list[bool]:
+        """If each cell (from 0) shows more than one color: a character, not an empty cell."""
+        assert self._grid is not None, "show something first"
+        picture = Picture.of_window(self.ui)
+        boxes = [self._grid.box(*cell) for cell in cells]
+        return [picture.share(picture.color(box), box) < 1.0 for box in boxes]
+
+    def wait_inked(self, cells: Iterable[tuple[int, int]], expected: list[bool]) -> None:
+        cells = list(cells)
+
+        def shown() -> bool:
+            found = self.inked(cells)
+            assert found == expected, f"the cells {cells} show a character: {found}"
+            return True
+
+        shown.__qualname__ = f"a character in each of the cells {cells}: {expected}"
+        wait_until(shown, self.timeout)
 
     def offset(self, col: int, row: int, across: float = 0.5) -> tuple[float, float]:
         """The cell (from 0) as a pointer offset in the window, `across` of the way through its width."""
