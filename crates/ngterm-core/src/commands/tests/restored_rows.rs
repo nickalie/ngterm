@@ -1003,6 +1003,56 @@ fn a_row_id_saved_in_two_windows_does_not_keep_the_check_running() {
     }
 }
 
+#[test]
+fn the_second_copy_of_a_row_id_starts_no_local_shell_in_either_pane() {
+    let (main, split) = (pane_id(60), pane_id(61));
+    let mut launch = Launch::new(|workspace, rows| vec![terminal(1, "one", workspace, rows[0], 0)]);
+    launch.start_pane(1);
+    let mut copy = launch.store().snapshot();
+    let saved = &mut copy.remote_sessions.as_mut().unwrap()[0];
+    let view = row(saved);
+    view.pane_identity = Some(main);
+    view.split_pane_identity = Some(split);
+    view.has_split = Some(true);
+    view.is_split = Some(true);
+    saved.panes = Some(vec![
+        RemotePaneSnapshot {
+            pane: main,
+            daemon: daemon(60),
+        },
+        RemotePaneSnapshot {
+            pane: split,
+            daemon: daemon(61),
+        },
+    ]);
+    let core = &mut launch.fixture.core;
+    let second = core.library_mut().new_window(None);
+    let store = core.library_mut().store_mut(second).unwrap();
+    store.restore(&copy, true);
+    let damaged = store.session_mut(row_id(1)).expect("the second copy");
+    for (pane, role) in [(main, StatusPane::Left), (split, StatusPane::Right)] {
+        damaged
+            .pane_slot_mut(role)
+            .replace(Box::new(FakeSurface::new(wire(pane))));
+    }
+    core.reattach_saved_remotes();
+
+    for pane in [main, split] {
+        let seed = core.request_pane_spawn(row_id(1), &wire(pane)).expect("a seed");
+        assert_eq!(
+            seed.command,
+            Some(crate::remote::ssh::ended_command("studio")),
+            "{pane}"
+        );
+        assert!(seed.wait_after_command);
+    }
+    let first = core
+        .request_pane_spawn(row_id(1), &wire(pane_id(1)))
+        .expect("the first copy attaches");
+    let command = crate::remote::viewer_run::readable(first.command.as_deref().unwrap());
+    assert!(command.contains(&daemon(1)), "{command}");
+}
+
 // MARK: - pages
 
 fn page_launch() -> Launch {

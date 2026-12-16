@@ -150,7 +150,8 @@ pub(crate) struct AttachRequest {
     pub(crate) select: bool,
     /// Where a row that stands alone goes instead of the window's current workspace.
     pub(crate) workspace: Option<AttachWorkspace>,
-    /// The restored rows that waited for the host as it was asked: one that shows the session answers it.
+    /// The restored rows that waited for the host as it was asked: a page row among them that shows the session answers
+    /// it ([`Core::restored_page_row`]).
     pub(crate) waited: Vec<Uuid>,
 }
 

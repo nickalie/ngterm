@@ -34,6 +34,7 @@ use crate::command_restore::PaneForeground;
 use crate::commands::live::launch::{cached_foreground_group, live_foreground_group, pane_seed};
 use crate::model::{AppStore, Session, StatusPane, SurfaceSlot, WindowLibrary};
 use crate::persist::RestoreMode;
+use crate::remote::ssh::ended_command;
 use crate::restore::capture::{CaptureKind, ForegroundReader, capture_foreground_commands};
 use crate::restore::mode::{RestoreLaunchDecision, captures_on_exit};
 use crate::restore::spawn_plan::{LaunchSeed, LaunchSeedPolicy};
@@ -187,7 +188,8 @@ impl Core {
     /// The terminal of `session`'s pane carrying `token` is ready to spawn: its seed when it may spawn now, consuming
     /// the slots the launch armed for it; `None` while its session is dormant, a pending close holds it, or a remote
     /// pane has nothing to attach. [`Core::take_spawn_grants`] later hands it back on a wake, an undo, or as that
-    /// pane's error receipt. One no session holds any more spawns a plain shell.
+    /// pane's error receipt. One no session holds any more spawns a plain shell, but the pane of a remote row that a lookup
+    /// by `session` does not find (a damaged file can put one id in two windows) never does.
     pub fn request_pane_spawn(&mut self, session: Uuid, token: &str) -> Option<LaunchSeed> {
         let policy = self.seed_policy();
         let Some((role, key, disposed, dormant)) = self.find_session(session).and_then(|session| {
@@ -201,7 +203,7 @@ impl Core {
                 self.restore.held.insert(key);
                 return None;
             }
-            return Some(LaunchSeed::default());
+            return Some(self.unfound_pane_seed(session, token));
         };
         if dormant {
             self.restore.parked.insert(key);
@@ -213,6 +215,26 @@ impl Core {
         let window = self.library.window_holding_session(session)?;
         let session = self.library.store_mut(window)?.session_mut(session)?;
         Some(pane_seed(&mut self.live, session, role, &policy, disposed))
+    }
+
+    /// The seed of the pane carrying `token` that a lookup by `session` did not find.
+    fn unfound_pane_seed(&self, session: Uuid, token: &str) -> LaunchSeed {
+        let host = self
+            .library()
+            .all_open_sessions()
+            .into_iter()
+            .filter(|row| row.id() == session)
+            .find(|row| {
+                row.pane_role_for_token(token)
+                    .and_then(|role| pane_key(row, role))
+                    .is_some()
+            })
+            .and_then(Session::remote_host);
+        host.map_or_else(LaunchSeed::default, |host| LaunchSeed {
+            command: Some(ended_command(host)),
+            wait_after_command: true,
+            ..LaunchSeed::default()
+        })
     }
 
     /// Wakes `session` (upstream's `expediteSpawn`, which jumps a paced launch queue): it is on screen, or a command
