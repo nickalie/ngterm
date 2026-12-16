@@ -11,7 +11,7 @@ use std::rc::Rc;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
-use gpui_kit::{AppContext as _, Bounds, Entity, TestAppContext, VisualTestContext, point, px, size};
+use gpui_kit::{AppContext as _, Bounds, Entity, RenderImage, TestAppContext, VisualTestContext, point, px, size};
 use ngterm_term::{
     KittyFormat, KittyImage, KittyImageKey, KittyLayer, KittyPlacement, KittyView, Pane, PaneCommand, PaneConfig,
     PlacementRect, SourceRect,
@@ -249,6 +249,17 @@ fn a_texture_repeats_its_edges_outside_the_placement() {
     );
 }
 
+/// The texels of `image` without its border.
+fn inside_border(image: &RenderImage) -> Vec<u8> {
+    let width = usize::try_from(image.size(0).width.0).unwrap();
+    let rows: Vec<&[u8]> = image.as_bytes(0).unwrap().chunks(4 * width).collect();
+    rows[1..rows.len() - 1]
+        .iter()
+        .flat_map(|row| &row[4..row.len() - 4])
+        .copied()
+        .collect()
+}
+
 fn with_pixels(format: KittyFormat, pixels: &[u8], width: u32, height: u32) -> KittyImage {
     KittyImage {
         format,
@@ -262,7 +273,7 @@ fn with_pixels(format: KittyFormat, pixels: &[u8], width: u32, height: u32) -> K
 #[test]
 fn pixels_become_bgra_with_straight_alpha() {
     let bgra = |format, pixels: &[u8], width, height| {
-        textures::bgra(&with_pixels(format, pixels, width, height)).map(|(pixels, _)| pixels)
+        textures::render_image(&with_pixels(format, pixels, width, height)).map(|image| inside_border(&image))
     };
     assert_eq!(bgra(KittyFormat::Rgba, &[1, 2, 3, 4], 1, 1), Some(vec![3, 2, 1, 4]));
     assert_eq!(bgra(KittyFormat::Rgb, &[1, 2, 3], 1, 1), Some(vec![3, 2, 1, 255]));
@@ -280,9 +291,13 @@ fn pixels_become_bgra_with_straight_alpha() {
 #[test]
 fn a_texture_stays_within_the_atlas_side_and_the_pixel_budget() {
     // libghostty-vt takes up to 10000 px a side
-    let (width, height) = texture_size(10_000, 10);
-    assert!((MAX_TEXTURE_SIDE - 1..=MAX_TEXTURE_SIDE).contains(&width));
-    assert_eq!(height, 8);
+    assert_eq!(texture_size(10_000, 10), (MAX_TEXTURE_SIDE, 8));
+    let long = textures::render_image(&with_pixels(KittyFormat::Gray, &[7; 10_000], 10_000, 1)).unwrap();
+    let width = u32::try_from(long.size(0).width.0).unwrap();
+    assert!(
+        (MAX_TEXTURE_SIDE - 1..=MAX_TEXTURE_SIDE).contains(&width),
+        "{width} with the border"
+    );
     let (width, height) = texture_size(10_000, 6400);
     assert!(u64::from(width) * u64::from(height) <= MAX_TEXTURE_PIXELS);
     assert_eq!((width, height), (5120, 3276));
@@ -302,7 +317,8 @@ fn a_texture_stays_within_the_atlas_side_and_the_pixel_budget() {
 fn a_large_image_converts_into_a_bounded_texture() {
     // 6000x3000 gray: 18 Mpx, over the budget
     let large = with_pixels(KittyFormat::Gray, &vec![200; 6000 * 3000], 6000, 3000);
-    let (pixels, (width, height)) = textures::bgra(&large).unwrap();
+    let pixels = inside_border(&textures::render_image(&large).unwrap());
+    let (width, height) = texture_size(6000, 3000);
     assert!(u64::from(width) * u64::from(height) <= MAX_TEXTURE_PIXELS);
     assert_eq!(pixels.len(), usize::try_from(width * height * 4).unwrap());
     assert_eq!(&pixels[..4], &[200, 200, 200, 255]);
@@ -384,7 +400,7 @@ fn settle(cx: &mut VisualTestContext, mut done: impl FnMut(&mut VisualTestContex
     }
 }
 
-fn drawn(view: &Entity<TerminalView>, cx: &mut VisualTestContext) -> Vec<Arc<gpui_kit::RenderImage>> {
+fn drawn(view: &Entity<TerminalView>, cx: &mut VisualTestContext) -> Vec<Arc<RenderImage>> {
     view.read_with(cx, |view, _| view.images().drawn())
 }
 

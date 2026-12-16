@@ -3,8 +3,8 @@
 //!
 //! A program can transmit a 10000 px image (libghostty-vt's limit), so nothing about an image's size is paid on the
 //! main thread: a new `(id, generation)` is converted on the background executor while placements of it draw nothing,
-//! and its texture is at most [`MAX_TEXTURE_SIDE`] a side and [`MAX_TEXTURE_PIXELS`] in all, sampled straight from the
-//! stored pixels into one buffer of that size (no full-size intermediate). The stored pixels themselves reach the
+//! and its texture is at most [`MAX_TEXTURE_SIDE`] a side and [`MAX_TEXTURE_PIXELS`] in all (its border aside), sampled
+//! straight from the stored pixels into one buffer (no full-size intermediate). The stored pixels themselves reach the
 //! frame without a copy on the main thread too: `ngterm-term` copies a new image out of the terminal on the pane's IO
 //! thread after the batch that completed it, and the paint's capture only shares that copy (an image a paint catches
 //! in the middle of a batch is the exception, copied at that capture).
@@ -23,8 +23,8 @@ use crate::terminal::Shared;
 const BORDER: u32 = 1;
 
 /// The widest or tallest texture an image becomes: wgpu's default `max_texture_dimension_2d`, which every adapter
-/// GPUI renders with supports, less the border of a Kitty image's texture.
-pub const MAX_TEXTURE_SIDE: u32 = 8192 - 2 * BORDER;
+/// GPUI renders with supports.
+pub const MAX_TEXTURE_SIDE: u32 = 8192;
 
 /// The most pixels a texture holds (64 MB of BGRA): larger images are scaled down to it.
 pub const MAX_TEXTURE_PIXELS: u64 = 4096 * 4096;
@@ -33,8 +33,13 @@ pub const MAX_TEXTURE_PIXELS: u64 = 4096 * 4096;
 /// [`MAX_TEXTURE_SIDE`] and [`MAX_TEXTURE_PIXELS`].
 #[must_use]
 pub fn texture_size(width: u32, height: u32) -> (u32, u32) {
+    fitted(width, height, MAX_TEXTURE_SIDE)
+}
+
+/// [`texture_size`] with `max_side` as the longest side.
+fn fitted(width: u32, height: u32, max_side: u32) -> (u32, u32) {
     let (w, h) = (f64::from(width.max(1)), f64::from(height.max(1)));
-    let side = f64::from(MAX_TEXTURE_SIDE) / w.max(h);
+    let side = f64::from(max_side) / w.max(h);
     #[expect(clippy::cast_precision_loss, reason = "the pixel budget is far below 2^52")]
     let area = (MAX_TEXTURE_PIXELS as f64 / (w * h)).sqrt();
     let scale = side.min(area).min(1.0);
@@ -58,8 +63,20 @@ pub fn texture_size(width: u32, height: u32) -> (u32, u32) {
 pub fn resample(
     pixels: &[u8],
     channels: usize,
+    size: (u32, u32),
+    target: (u32, u32),
+    convert: impl Fn(&[u8]) -> [u8; 4],
+) -> Option<Vec<u8>> {
+    sample(pixels, channels, size, target, 0, convert)
+}
+
+/// [`resample`] into a buffer with `border` more pixels on each side, which repeat the target's edges.
+fn sample(
+    pixels: &[u8],
+    channels: usize,
     (width, height): (u32, u32),
     (target_width, target_height): (u32, u32),
+    border: u32,
     convert: impl Fn(&[u8]) -> [u8; 4],
 ) -> Option<Vec<u8>> {
     let count = usize::try_from(u64::from(width) * u64::from(height)).ok()?;
@@ -68,15 +85,15 @@ pub fn resample(
     }
     let row_stride = usize::try_from(width).ok()? * channels;
     let map = |target: u32, size: u32, target_size: u32| {
+        let target = target.saturating_sub(border).min(target_size - 1);
         // the source pixel under the target pixel's center
         let source = (2 * u64::from(target) + 1) * u64::from(size) / (2 * u64::from(target_size));
         usize::try_from(source.min(u64::from(size) - 1)).unwrap_or(0)
     };
-    let columns: Vec<usize> = (0..target_width)
-        .map(|x| map(x, width, target_width) * channels)
-        .collect();
-    let mut out = Vec::with_capacity(usize::try_from(u64::from(target_width) * u64::from(target_height) * 4).ok()?);
-    for y in 0..target_height {
+    let (out_width, out_height) = (target_width + 2 * border, target_height + 2 * border);
+    let columns: Vec<usize> = (0..out_width).map(|x| map(x, width, target_width) * channels).collect();
+    let mut out = Vec::with_capacity(usize::try_from(u64::from(out_width) * u64::from(out_height) * 4).ok()?);
+    for y in 0..out_height {
         let row = &pixels[map(y, height, target_height) * row_stride..][..row_stride];
         for &column in &columns {
             out.extend_from_slice(&convert(&row[column..column + channels]));
@@ -105,39 +122,23 @@ fn channels(format: KittyFormat) -> usize {
     }
 }
 
-/// The image's pixels as BGRA at its [`texture_size`]; `None` when they do not hold `width * height` pixels of its
-/// format.
+/// The image as a GPUI image (BGRA) with a [`BORDER`] that repeats its edges; `None` when its pixels do not match its
+/// size and format. GPUI samples a scaled image linearly from an atlas it shares, where Ghostty clamps each image's own
+/// texture to its edge. Without the border the edges blend into what lies beside the image in the atlas, a seam between
+/// images placed side by side.
 #[must_use]
-pub fn bgra(image: &KittyImage) -> Option<(Vec<u8>, (u32, u32))> {
-    let target = texture_size(image.width, image.height);
-    let pixels = resample(
+pub fn render_image(image: &KittyImage) -> Option<RenderImage> {
+    let (width, height) = fitted(image.width, image.height, MAX_TEXTURE_SIDE - 2 * BORDER);
+    let pixels = sample(
         &image.pixels,
         channels(image.format),
         (image.width, image.height),
-        target,
+        (width, height),
+        BORDER,
         to_bgra(image.format),
     )?;
-    Some((pixels, target))
-}
-
-/// `pixels` (`width` x `height`, BGRA) inside a border that repeats the pixels at its edges.
-fn bordered(pixels: Vec<u8>, (width, height): (u32, u32)) -> Option<image::RgbaImage> {
-    let inner = image::RgbaImage::from_raw(width, height, pixels)?;
-    let inside = |at: u32, side: u32| at.saturating_sub(BORDER).min(side - 1);
-    Some(image::RgbaImage::from_fn(
-        width + 2 * BORDER,
-        height + 2 * BORDER,
-        |x, y| *inner.get_pixel(inside(x, width), inside(y, height)),
-    ))
-}
-
-/// The image as a GPUI image (see [`bgra`]), with a border that repeats its edges: GPUI samples a scaled image
-/// linearly from an atlas it shares, where Ghostty clamps each image's own texture to its edge. Without the border the
-/// edges blend into what lies beside the image in the atlas, a seam between images placed side by side.
-#[must_use]
-pub fn render_image(image: &KittyImage) -> Option<RenderImage> {
-    let (pixels, size) = bgra(image)?;
-    Some(RenderImage::new(vec![image::Frame::new(bordered(pixels, size)?)]))
+    let buffer = image::RgbaImage::from_raw(width + 2 * BORDER, height + 2 * BORDER, pixels)?;
+    Some(RenderImage::new(vec![image::Frame::new(buffer)]))
 }
 
 /// One image converted for GPUI, with the size its placements' source rectangles are in.

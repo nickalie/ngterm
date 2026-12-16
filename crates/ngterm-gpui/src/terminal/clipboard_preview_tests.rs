@@ -89,6 +89,8 @@ fn tall_images_are_clamped_to_the_preview_height_and_small_ones_kept() {
 
 #[test]
 fn oversized_images_are_refused_rather_than_decoded() {
+    let widest = decode_image(&png(8192, 1));
+    assert!(matches!(widest, Some(Body::Image { width: 8192, .. })), "{widest:?}");
     let huge = png(MAX_TEXTURE_SIDE + 1, 1);
     assert!(decode_image(&huge).is_none());
     assert!(matches!(body("image/png", &huge), Body::NoPreview(_)));
