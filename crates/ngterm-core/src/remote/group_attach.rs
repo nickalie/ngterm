@@ -86,6 +86,7 @@ pub(crate) fn begin(core: &mut Core, request: &Request) -> Dispatched {
         window: trimmed(args.and_then(|args| args.window.as_deref())).map(str::to_owned),
         select: args.and_then(|args| args.no_select) != Some(true),
         workspace,
+        waited: core.rows_waiting_for_host(host),
     };
     match start(core, request) {
         Ok(run) => drive(core, run),
@@ -159,7 +160,7 @@ pub(crate) fn step(core: &mut Core, mut run: GroupRun) -> GroupStep {
                 }
             }
             while attached.outcomes.len() < attached.members.len() {
-                if let Some(page) = next_member(core, &run.request.host, &mut attached) {
+                if let Some(page) = next_member(core, &run.request, &mut attached) {
                     attached.page = Some(page);
                     run.state = State::Attaching(attached);
                     return GroupStep::Pending(run, POLL);
@@ -205,7 +206,8 @@ fn discovered(
         let page = core
             .start_page_attach(&remote.id, &request.host, spot, Some(origin), request.select)
             .map_err(ControlError::rejected)?
-            .listing_companions(&remote);
+            .listing_companions(&remote)
+            .asked_by(request);
         return Ok(State::Rooting(Box::new(Rooting { tree, remote, page })));
     }
     let result = core.attach_standalone(&remote, &tree, &request.host, (window, &destination), request.select)?;
@@ -217,7 +219,8 @@ fn discovered(
     Ok(State::Attaching(Box::new(Attached::new(tree, &remote, parent))))
 }
 
-fn next_member(core: &mut Core, host: &str, attached: &mut Attached) -> Option<PageAttach> {
+fn next_member(core: &mut Core, request: &AttachRequest, attached: &mut Attached) -> Option<PageAttach> {
+    let host = request.host.as_str();
     let member = &attached.members[attached.outcomes.len()];
     let Some(placement) = Placement::under(core.library(), attached.parent, false) else {
         attached.record(Err(CLOSED.to_owned()));
@@ -234,7 +237,7 @@ fn next_member(core: &mut Core, host: &str, attached: &mut Attached) -> Option<P
             session_name: row.name.clone(),
         };
         match core.start_page_attach(&row.id, host, PageSpot::Companion(attached.parent), Some(origin), false) {
-            Ok(page) => return Some(page),
+            Ok(page) => return Some(page.asked_by(request)),
             Err(reason) => Err(reason),
         }
     } else {

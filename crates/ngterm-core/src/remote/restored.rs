@@ -11,8 +11,8 @@
 //!
 //! A row can be saved with an endpoint its machine no longer has. Every listing an attach or a check reads moves the
 //! rows that wait for that machine to the endpoint it names ([`Core::apply_listing`]), before its reader looks for a row
-//! that shows a session. A page that arrives for any attach goes to the row that waits for it
-//! ([`Core::row_waiting_for_page`]). An attach by hand thus makes no second row.
+//! that shows a session. A page that arrives for any attach goes to the row that waits for it, or that waited when the
+//! attach began ([`Core::restored_page_row`]). An attach by hand thus makes no second row.
 
 use std::collections::HashSet;
 use std::time::Instant;
@@ -107,7 +107,8 @@ impl Core {
         }
     }
 
-    /// Every restored row of an open window that still waits for its origin, with its machine and app.
+    /// Every restored row of an open window that still waits for its origin, with its machine and app. A damaged file can
+    /// put one id in two windows: only the row a lookup by that id finds counts, as nothing can settle the other.
     fn restored_rows(&self) -> Vec<(Uuid, String, RemotePeer)> {
         let library = self.library();
         library
@@ -116,6 +117,11 @@ impl Core {
             .filter_map(|window| library.store(window))
             .flat_map(AppStore::sessions)
             .filter(|row| row.awaits_origin_check())
+            .filter(|row| {
+                library
+                    .held_session(row.id())
+                    .is_some_and(|found| std::ptr::eq(found, *row))
+            })
             .filter_map(|row| {
                 let host = row.remote_host()?;
                 Some((row.id(), host.to_owned(), self.remote_row_peer(row.id(), host)))
@@ -413,12 +419,39 @@ impl Core {
         self.reconcile_companions(row);
     }
 
-    /// The restored row that still waits for the page of `origin_session` from `peer` on `host`.
-    pub(super) fn row_waiting_for_page(&self, host: &str, peer: RemotePeer, origin_session: &str) -> Option<Uuid> {
-        self.rows_waiting_on(host, peer)
+    /// The restored rows that wait for `host`, as an attach from it begins: the check can settle them before the page it
+    /// asks for arrives ([`Core::restored_page_row`]).
+    pub(crate) fn rows_waiting_for_host(&self, host: &str) -> Vec<Uuid> {
+        self.restored_rows()
             .into_iter()
-            .find(|waiting| waiting.page && waiting.origin_session.eq_ignore_ascii_case(origin_session))
-            .map(|waiting| waiting.row)
+            .filter(|(_, waits_on, _)| waits_on == host)
+            .map(|(row, ..)| row)
+            .collect()
+    }
+
+    /// The restored row, still in the tree, of the page `origin_session` from `peer` on `host` that waits now or is one
+    /// of `waited`.
+    pub(super) fn restored_page_row(
+        &self,
+        waited: &[Uuid],
+        (host, peer): (&str, RemotePeer),
+        origin_session: &str,
+    ) -> Option<Uuid> {
+        let shows = |row: &Uuid| {
+            let store = self.library().store_for_session(*row);
+            store.and_then(|store| store.session(*row)).is_some_and(|found| {
+                found.content() == SessionContent::Page
+                    && found.remote_host() == Some(host)
+                    && found
+                        .remote_session_id()
+                        .is_some_and(|id| id.eq_ignore_ascii_case(origin_session))
+            }) && self.remote_row_peer(*row, host) == peer
+        };
+        waited
+            .iter()
+            .copied()
+            .chain(self.rows_waiting_for_host(host))
+            .find(shows)
     }
 
     fn start_restored_page(

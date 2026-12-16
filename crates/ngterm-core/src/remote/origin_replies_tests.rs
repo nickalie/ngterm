@@ -365,11 +365,13 @@ fn the_wait_lists_at_once_within_the_tree_deadline() {
 fn a_listing_without_the_session_pauses_before_the_next() {
     let now = Instant::now();
     let mut wait = ListingWait::new(CREATED.to_owned(), now);
-    assert!(wait.listed(&listing(&[]), HOST, now).is_none());
+    assert!(wait.listed(read_peer_tree(&listing(&[]), HOST), now).is_none());
     assert_eq!(wait.next(now), WaitStep::Wait);
     assert_eq!(wait.next(now + Duration::from_millis(999)), WaitStep::Wait);
     assert!(matches!(wait.next(now + PAUSE), WaitStep::List(_)));
-    let (session, tree) = wait.listed(&listing(&[created_session()]), HOST, now + PAUSE).unwrap();
+    let (session, tree) = wait
+        .listed(read_peer_tree(&listing(&[created_session()]), HOST), now + PAUSE)
+        .unwrap();
     assert_eq!(session.id, CREATED);
     assert_eq!(tree.host.as_deref(), Some(HOST));
 }
@@ -380,10 +382,10 @@ fn a_spent_budget_gives_up_with_the_last_reason() {
     let mut wait = ListingWait::new(CREATED.to_owned(), now);
     let end = now + READY_BUDGET;
     assert_eq!(wait.next(end), WaitStep::GiveUp(NOT_ATTACHABLE.to_owned()));
-    assert!(wait.listed(&lost(), HOST, now).is_none());
+    assert!(wait.listed(read_peer_tree(&lost(), HOST), now).is_none());
     assert_eq!(wait.next(end), WaitStep::GiveUp("ssh: connection lost".to_owned()));
     // a listing that answers without the session keeps the reason a failed one gave
-    assert!(wait.listed(&listing(&[]), HOST, now + PAUSE).is_none());
+    assert!(wait.listed(read_peer_tree(&listing(&[]), HOST), now + PAUSE).is_none());
     assert_eq!(wait.next(end), WaitStep::GiveUp("ssh: connection lost".to_owned()));
     assert_eq!(
         wait.unattached(HOST, "ssh: connection lost"),

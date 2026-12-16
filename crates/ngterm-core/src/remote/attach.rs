@@ -128,6 +128,7 @@ pub(crate) fn begin_attach(core: &mut Core, request: &Request) -> Dispatched {
         Ok(answer) => poll_attach(
             answer,
             AttachRequest {
+                waited: core.rows_waiting_for_host(&host),
                 host,
                 session,
                 window,
@@ -149,6 +150,8 @@ pub(crate) struct AttachRequest {
     pub(crate) select: bool,
     /// Where a row that stands alone goes instead of the window's current workspace.
     pub(crate) workspace: Option<AttachWorkspace>,
+    /// The restored rows that waited for the host as it was asked: one that shows the session answers it.
+    pub(crate) waited: Vec<Uuid>,
 }
 
 fn poll_attach(answer: Answer, request: AttachRequest) -> Dispatched {
@@ -1178,6 +1181,7 @@ impl Core {
         }
         self.attach_progress(&mut flow, &format!("attaching {label}…"));
         let request = AttachRequest {
+            waited: self.rows_waiting_for_host(&host),
             host,
             session,
             window: Some(uuid_string(flow.window)),
@@ -1224,6 +1228,7 @@ impl Core {
             Ok(answer) => {
                 flow.step = Step::Attaching {
                     request: AttachRequest {
+                        waited: self.rows_waiting_for_host(&host),
                         host,
                         session,
                         window: Some(uuid_string(flow.window)),

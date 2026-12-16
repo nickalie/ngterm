@@ -215,7 +215,7 @@ enum Stage {
     /// A created page companion is being attached.
     Page {
         created: String,
-        attach: PageAttach,
+        attach: Box<PageAttach>,
     },
 }
 
@@ -265,6 +265,8 @@ pub(crate) struct PageAttach {
     /// can race for one new companion set it, a headless origin's handover and this machine's own create; a
     /// `live attach` of a shown page shows it again, as upstream's does.
     reuse_shown: bool,
+    /// The restored rows that waited for the host when the attach was asked for ([`AttachRequest::waited`]).
+    waited: Vec<Uuid>,
     /// The origin's companions of a page root, listed when it was attached: the row's baseline.
     companions: Option<Vec<String>>,
     answer: Answer,
@@ -278,6 +280,14 @@ impl PageAttach {
                 .companions
                 .as_ref()
                 .map(|members| members.iter().map(|member| member.id.clone()).collect()),
+            ..self
+        }
+    }
+
+    /// The attach as `request` asked for it, which began with the listing before the page was asked for.
+    pub(super) fn asked_by(self, request: &AttachRequest) -> Self {
+        Self {
+            waited: request.waited.clone(),
             ..self
         }
     }
@@ -349,7 +359,7 @@ pub(crate) fn begin_page_row_attach(
         session_name: remote.name.clone(),
     };
     match core.start_page_attach(&remote.id, host, spot, Some(origin), request.select) {
-        Ok(attach) => drive_page(attach.listing_companions(remote)),
+        Ok(attach) => drive_page(attach.listing_companions(remote).asked_by(request)),
         Err(error) => Dispatched::done(Err(ControlError::rejected(error))),
     }
 }
@@ -581,9 +591,12 @@ impl Core {
                 reason,
                 read,
             } => self.wait_attachable(flow, created, deadline, reason, read),
-            Stage::Page { created, attach } => match self.step_page_attach(attach) {
+            Stage::Page { created, attach } => match self.step_page_attach(*attach) {
                 Step::Pending(attach, after) => {
-                    flow.stage = Stage::Page { created, attach };
+                    flow.stage = Stage::Page {
+                        created,
+                        attach: Box::new(attach),
+                    };
                     Step::Pending(flow, after)
                 }
                 Step::Done(done) => {
@@ -664,7 +677,10 @@ impl Core {
                 // a headless origin's handover of the same companion may attach it first
                 Ok(attach) => {
                     let attach = attach.reusing_shown();
-                    flow.stage = Stage::Page { created, attach };
+                    flow.stage = Stage::Page {
+                        created,
+                        attach: Box::new(attach),
+                    };
                     Step::Pending(flow, POLL)
                 }
                 Err(reason) => {
@@ -808,6 +824,7 @@ impl Core {
             peer,
             select,
             reuse_shown: false,
+            waited: Vec::new(),
             companions: None,
             answer,
         })
@@ -833,6 +850,11 @@ impl Core {
         handed_under: Option<&str>,
     ) -> Result<ControlResult, String> {
         let attach = &self.aimed_now(attach);
+        if let PageSpot::Existing(row) = attach.spot
+            && let Some(shown) = self.shown_page(row)
+        {
+            return Ok(self.answer_with_restored_page(attach, row, shown));
+        }
         let host = attach.host.as_str();
         self.check_origin_page(host, page)?;
         if let Some(parent) = attach.parent() {
@@ -875,23 +897,35 @@ impl Core {
         self.register_page_outcome(local);
         self.follow_companion_replica(local, row, origin, host, &serve);
         self.follow_page_row(attach, row, local, handed_under);
-        if restored && attach.select {
-            self.reuse_attached_row(row, true);
+        if restored {
+            return Ok(self.answer_with_restored_page(attach, row, local));
         }
-        let parent = attach.parent().or_else(|| self.library().parent_of_session(row));
         Ok(ControlResult {
             page_id: Some(uuid_string(local)),
-            parent: parent.map(uuid_string),
+            parent: attach.parent().map(uuid_string),
             ..ControlResult::id(uuid_string(row))
         })
     }
 
-    /// `attach` as it goes now: a restored row that still waits for this page takes it before a new row would, and keeps
-    /// the companions it handled.
+    fn answer_with_restored_page(&mut self, attach: &PageAttach, row: Uuid, page: Uuid) -> ControlResult {
+        ControlResult {
+            page_id: Some(uuid_string(page)),
+            ..self.reuse_attached_row(row, attach.select)
+        }
+    }
+
+    /// The page that row `row` shows.
+    fn shown_page(&self, row: Uuid) -> Option<Uuid> {
+        self.library().held_session(row)?.overlay.page().map(|page| page.id)
+    }
+
+    /// `attach` as it goes now: a restored row of this page answers it before a new row would, and keeps the companions
+    /// it handled.
     fn aimed_now(&self, attach: &PageAttach) -> PageAttach {
         let mut attach = attach.clone();
         if !matches!(attach.spot, PageSpot::Existing(_))
-            && let Some(row) = self.row_waiting_for_page(&attach.host, attach.peer, &attach.origin_session)
+            && let Some(row) =
+                self.restored_page_row(&attach.waited, (&attach.host, attach.peer), &attach.origin_session)
         {
             attach.spot = PageSpot::Existing(row);
             attach.companions = None;

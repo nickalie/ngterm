@@ -336,6 +336,7 @@ fn attach_next(
             window: Some(uuid_string(target)),
             select: true,
             workspace: None,
+            waited: core.rows_waiting_for_host(&item.host),
         };
         let attached = core.attach_listed(&tree, &request);
         return then(core, attached, move |core, reply| {

@@ -9,13 +9,14 @@ use std::time::{Duration, Instant};
 
 use ngterm_host::fakes::FakeSurface;
 use ngterm_proto::command::{LiveCmd, RecentCmd};
-use ngterm_proto::{Args, Command, ControlLiveEndpoint};
+use ngterm_proto::{Args, Command, ControlLiveEndpoint, Request};
 use serde_json::{Value, json};
 use uuid::Uuid;
 
 use super::remote_follow_companions::{Launcher, PageHost};
 use super::viewer::{Transport, attach, inventory};
 use super::{Fixture, answered_id, args, wire};
+use crate::dispatch::Dispatched;
 use crate::live::daemon_name;
 use crate::live::lead::LeadNotice;
 use crate::model::{AppStore, RemoteConnection, Session, SessionContent, SplitAxis, StatusPane};
@@ -25,6 +26,9 @@ use crate::persist::{
 use crate::remote::tree::{RemoteCommandResult, RemoteCommandRunner};
 
 const UNREACHABLE: &str = "ssh: connect to host studio port 22: Network is unreachable";
+
+/// The session the machine makes when asked for one.
+const CREATED: u128 = 5;
 
 // MARK: - fakes
 
@@ -48,6 +52,8 @@ fn unreachable() -> RemoteCommandResult {
 /// drives the ticks.
 struct Studio {
     held: AtomicBool,
+    /// A page asked for meanwhile returns only when a test clears this.
+    page_held: AtomicBool,
     tree: Mutex<RemoteCommandResult>,
     list: Mutex<RemoteCommandResult>,
     page: Mutex<RemoteCommandResult>,
@@ -58,23 +64,42 @@ impl RemoteCommandRunner for Studio {
     fn run(&self, argv: &[String], _deadline: Duration) -> RemoteCommandResult {
         let line = argv.last().cloned().unwrap_or_default();
         let line = crate::remote::viewer_run::readable(&line);
+        let fixed = |value: Value| Mutex::new(answered(&value));
+        let restore = fixed(
+            json!({"ok": true, "result": {"restore": {"configured": "live", "requestedAtLaunch": "live",
+            "active": "live", "restartRequired": false}}}),
+        );
+        let created = fixed(json!({"ok": true, "result": {"id": origin(CREATED)}}));
         let answer = match kind(&line) {
             "page-attach" => &self.page,
             "live list" => &self.list,
+            "restore mode" => &restore,
+            "session new" => &created,
             _ => &self.tree,
+        };
+        // what the machine answers is settled when it is asked
+        let answer = answer.lock().unwrap().clone();
+        let held = if kind(&line) == "page-attach" {
+            &self.page_held
+        } else {
+            &self.held
         };
         self.lines.lock().unwrap().push(kind(&line).to_owned());
         let limit = Instant::now() + Duration::from_secs(10);
-        while self.held.load(Ordering::Relaxed) && Instant::now() < limit {
+        while held.load(Ordering::Relaxed) && Instant::now() < limit {
             std::thread::sleep(Duration::from_millis(2));
         }
-        answer.lock().unwrap().clone()
+        answer
     }
 }
 
 fn kind(line: &str) -> &'static str {
     if line.contains("page-attach") {
         "page-attach"
+    } else if line.contains("--no-select") {
+        "session new"
+    } else if line.contains("restore") {
+        "restore mode"
     } else if super::viewer::is_listing(line) {
         "live list"
     } else {
@@ -212,6 +237,7 @@ impl Launch {
         );
         let studio = Arc::new(Studio {
             held: AtomicBool::new(true),
+            page_held: AtomicBool::new(false),
             tree: Mutex::new(unreachable()),
             list: Mutex::new(unreachable()),
             page: Mutex::new(unreachable()),
@@ -947,6 +973,36 @@ fn a_companion_attached_by_hand_finds_its_parents_row_that_still_waits_when_the_
     }
 }
 
+#[test]
+fn the_listing_of_a_session_just_created_moves_the_rows_that_wait_to_the_new_endpoint() {
+    let mut launch = Launch::new(|workspace, rows| vec![terminal(1, "one", workspace, rows[0], 0)]);
+    launch.end_pane(1);
+    launch.lists_moved_to_others(&moved_tree(&[(1, "one"), (CREATED, "fresh")]));
+    let window = launch.fixture.window;
+    assert!(launch.fixture.core.begin_new_remote_session(window, row_id(1)));
+    launch.drive("the new session attaches", |launch| {
+        launch.rows_showing(CREATED).len() == 1
+    });
+    let again = launch.attached_again();
+    assert_eq!(again.len(), 1, "the ended pane of the waiting row is back: {again:?}");
+    assert!(again[0].contains("/v2/ngterm-session"), "{again:?}");
+}
+
+#[test]
+fn a_row_id_saved_in_two_windows_does_not_keep_the_check_running() {
+    for saved in [terminal, page] {
+        let mut launch = Launch::new(|workspace, rows| vec![saved(9, "nine", workspace, rows[0], 0)]);
+        let copy = launch.store().snapshot();
+        let library = launch.fixture.core.library_mut();
+        let second = library.new_window(None);
+        library.store_mut(second).unwrap().restore(&copy, true);
+        launch.fixture.core.reattach_saved_remotes();
+        *launch.studio.page.lock().unwrap() = answered(&handover());
+        launch.answers(&[(9, "nine")], &[]);
+        launch.settled();
+    }
+}
+
 // MARK: - pages
 
 fn page_launch() -> Launch {
@@ -1102,13 +1158,116 @@ fn a_page_row_filled_by_hand_keeps_its_page_when_the_checks_request_is_refused()
     listed["result"]["remote"]["sessions"][0]["content"] = json!("page");
     *launch.studio.tree.lock().unwrap() = answered(&listed);
     *launch.studio.page.lock().unwrap() = answered(&json!({"ok": false, "error": "no page session"}));
+    launch.studio.page_held.store(true, Ordering::Relaxed);
     launch.drive("the check asks for the page", |launch| launch.runs("page-attach") == 1);
-    // long enough for the refusal to arrive, which the next tick reads
-    std::thread::sleep(Duration::from_millis(50));
+    launch.studio.page_held.store(false, Ordering::Relaxed);
     *launch.studio.page.lock().unwrap() = answered(&handover());
     let reply = attach(&mut launch.fixture.core, Some("studio"), Some(&origin(9)));
     assert_eq!(answered_id(&reply), Some(row_id(9)), "{reply:?}");
     launch.settled();
     assert!(launch.shows_page(9));
     assert_eq!(launch.failure(9), None);
+}
+
+#[test]
+fn a_page_the_check_shows_while_an_attach_by_hand_runs_adds_no_second_row() {
+    type Begin = fn(&mut crate::Core, &Request) -> Dispatched;
+    let attaches: [(LiveCmd, Begin); 2] = [
+        (LiveCmd::Attach, crate::remote::attach::begin_attach),
+        (LiveCmd::AttachGroup, crate::remote::group_attach::begin),
+    ];
+    for (command, begin) in attaches {
+        let mut launch = Launch::new(|workspace, rows| {
+            vec![
+                page(9, "report", workspace, rows[0], 0),
+                under(page(8, "notes", workspace, rows[0], 1), 9),
+            ]
+        });
+        let mut listed = tree(&[(9, "report"), (8, "notes")]);
+        let sessions = &mut listed["result"]["remote"]["sessions"];
+        sessions[0]["content"] = json!("page");
+        sessions[1]["content"] = json!("page");
+        sessions[1]["parent"] = json!(origin(9));
+        launch.answers(&[], &[]);
+        *launch.studio.tree.lock().unwrap() = answered(&listed);
+        *launch.studio.page.lock().unwrap() = answered(&handover());
+        let before = launch.rows();
+        let request = Request {
+            cmd: Command::Live(command),
+            target: Some(origin(9)),
+            args: Some(args(|args| args.host = Some("studio".to_owned()))),
+        };
+        let pending = begin(&mut launch.fixture.core, &request);
+        launch.settled();
+        assert!(launch.shows_page(9) && launch.shows_page(8));
+        let shown = launch.session(9).overlay.page().unwrap().id;
+
+        let reply = pending.finish_now(&mut launch.fixture.core);
+        launch.fixture.core.commit();
+        assert_eq!(answered_id(&reply), Some(row_id(9)), "{reply:?}");
+        if command == LiveCmd::Attach {
+            assert_eq!(
+                reply.result.as_ref().unwrap()["pageID"],
+                json!(wire(shown)),
+                "{reply:?}"
+            );
+        }
+        assert_eq!(launch.rows(), before);
+        assert_eq!(launch.fixture.selected(), Some(row_id(9)), "an attach selects its row");
+        assert_eq!(launch.session(9).overlay.page().unwrap().id, shown);
+    }
+}
+
+#[test]
+fn a_page_attached_by_hand_after_its_row_closed_gets_its_own_row() {
+    let mut launch = page_launch();
+    let mut listed = tree(&[(9, "report")]);
+    listed["result"]["remote"]["sessions"][0]["content"] = json!("page");
+    launch.lists_moved_to_others(&listed);
+    *launch.studio.page.lock().unwrap() = answered(&handover());
+    let request = Request {
+        cmd: Command::Live(LiveCmd::Attach),
+        target: Some(origin(9)),
+        args: Some(args(|args| args.host = Some("studio".to_owned()))),
+    };
+    let pending = crate::remote::attach::begin_attach(&mut launch.fixture.core, &request);
+    launch.fixture.store_mut().unwrap().close_session(row_id(9));
+    let reply = pending.finish_now(&mut launch.fixture.core);
+    let added = answered_id(&reply).expect("a row");
+    assert_ne!(added, row_id(9));
+    assert_eq!(launch.rows_showing(9), [added]);
+}
+
+#[test]
+fn a_page_row_keeps_the_companions_it_handled_so_a_new_one_still_attaches() {
+    for by_hand in [false, true] {
+        let mut launch = Launch::new(|workspace, rows| {
+            let mut report = page(9, "report", workspace, rows[0], 0);
+            report.companions_baselined = Some(true);
+            report.followed_companions = Some(vec![origin(7)]);
+            vec![report]
+        });
+        let mut listed = tree(&[(9, "report")]);
+        let session = &mut listed["result"]["remote"]["sessions"][0];
+        session["content"] = json!("page");
+        session["companions"] = json!([{"id": origin(7), "name": "old"}, {"id": origin(8), "name": "new"}]);
+        *launch.studio.page.lock().unwrap() = answered(&handover());
+        if by_hand {
+            launch.lists_moved_to_others(&listed);
+            let reply = attach(&mut launch.fixture.core, Some("studio"), Some(&origin(9)));
+            assert_eq!(answered_id(&reply), Some(row_id(9)), "{reply:?}");
+        } else {
+            launch.answers(&[], &[]);
+            *launch.studio.tree.lock().unwrap() = answered(&listed);
+            launch.settled();
+        }
+        assert!(launch.shows_page(9), "by hand: {by_hand}");
+        let saved = launch.store().snapshot().remote_sessions.unwrap();
+        assert_eq!(
+            saved[0].followed_companions,
+            Some(vec![origin(7)]),
+            "by hand: {by_hand}"
+        );
+        assert_eq!(saved[0].companions_baselined, Some(true), "by hand: {by_hand}");
+    }
 }

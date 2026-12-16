@@ -38,7 +38,7 @@ use ngterm_core::remote::origin::{self, OriginForm, OriginShell};
 use ngterm_core::remote::origin_replies::{
     COMPANION_DEADLINE, ListingWait, NEW_SESSION_ARGUMENTS, PAUSE, RESTORE_MODE_ARGUMENTS, WaitStep,
     check_restore_mode, command_failure, duplicate_session_arguments, end_failure, end_session_arguments,
-    pickable_sessions, read_remote_tree, rename_session_arguments, session_created,
+    pickable_sessions, read_peer_tree, read_remote_tree, rename_session_arguments, session_created,
 };
 use ngterm_core::remote::ssh::{control_tail, control_tail_with_operands, tree_tail_for};
 use ngterm_core::remote::tree::{
@@ -531,7 +531,7 @@ async fn make<C: Connection, S: AsRef<str>>(
                     Ok(result) => result,
                     Err(reason) => return Err(phone_wording(wait.unattached(host, &reason))),
                 };
-                if let Some(listed) = wait.listed(&result, host, now()) {
+                if let Some(listed) = wait.listed(read_peer_tree(&result, host), now()) {
                     return Ok(listed);
                 }
             }

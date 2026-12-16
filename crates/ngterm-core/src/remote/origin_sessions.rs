@@ -22,7 +22,8 @@ use super::connect_timeout::after_connect;
 use super::origin_replies::COMPANION_DEADLINE;
 use super::origin_replies::{
     ListingWait, NEW_SESSION_ARGUMENTS, RESTORE_MODE_ARGUMENTS, WaitStep, check_restore_mode,
-    duplicate_session_arguments, end_failure, end_session_arguments, session_created, terminate_session_arguments,
+    duplicate_session_arguments, end_failure, end_session_arguments, read_peer_tree, session_created,
+    terminate_session_arguments,
 };
 use super::peer::RemotePeer;
 use super::ssh::control_command;
@@ -308,7 +309,8 @@ impl Core {
             waiting.read = Some(answer);
             return Ok(None);
         };
-        Ok(waiting.wait.listed(&result, host, now))
+        let listing = self.apply_listing(host, read_peer_tree(&result, host));
+        Ok(waiting.wait.listed(listing, now))
     }
 
     fn created_session_placement(

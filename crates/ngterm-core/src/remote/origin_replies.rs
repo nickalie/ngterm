@@ -329,15 +329,14 @@ impl ListingWait {
         WaitStep::List(remaining.min(self.listing_cap))
     }
 
-    /// A listing of `host` finished at `now`: the created session and the listing once it is there; otherwise the
-    /// next listing is due after a [`PAUSE`], and a failed one is the reason a give-up names.
+    /// `listing` finished at `now`: the created session and the listing once it is there; otherwise the next listing is
+    /// due after a [`PAUSE`], and a failed one is the reason a give-up names.
     pub fn listed(
         &mut self,
-        result: &RemoteCommandResult,
-        host: &str,
+        listing: Result<ControlRemoteTree, String>,
         now: Instant,
     ) -> Option<(ControlRemoteSession, ControlRemoteTree)> {
-        match read_peer_tree(result, host) {
+        match listing {
             Ok(tree) => {
                 if let Some(session) = tree.sessions.iter().find(|session| session.id == self.created) {
                     return Some((session.clone(), tree));

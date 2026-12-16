@@ -122,7 +122,7 @@ enum AttemptStep {
         read: Option<Answer>,
         next_read: Instant,
     },
-    Page(PageAttach),
+    Page(Box<PageAttach>),
     /// Its answer was taken.
     Settled,
 }
@@ -530,7 +530,7 @@ impl Core {
                     session_name: child.clone(),
                 };
                 match self.start_page_attach(&child, &key.host, PageSpot::Companion(row), Some(origin), false) {
-                    Ok(attach) => AttemptStep::Page(attach),
+                    Ok(attach) => AttemptStep::Page(Box::new(attach)),
                     Err(reason) => {
                         tracing::info!(%row, child, reason, "a followed page companion waits");
                         let attempt = Attempt {
