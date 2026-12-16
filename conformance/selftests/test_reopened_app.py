@@ -9,7 +9,7 @@ from collections.abc import Callable
 from pathlib import Path
 
 import pytest
-from agterm_conformance import adopted_process, winproc
+from agterm_conformance import adopted_process, clock, winproc
 from agterm_conformance.impls import base
 from agterm_conformance.impls.base import Adapter, Instance, LeftoverProcesses, NotServing
 from agterm_conformance.impls.rust import RustAdapter
@@ -115,6 +115,7 @@ def test_an_adopt_of_an_app_that_nothing_starts_again_fails_and_stops(adapter: A
         winproc.ask_to_end(instance.pid, "ngterm-system-window")
     else:
         instance.process.terminate()
+    clock.wait_process(instance.process, 30)
     with pytest.raises(NotServing, match="nothing opened .* again within 0.5s of the quit"):
         adapter.adopt(instance, timeout=0.5)
     assert _of(instance) == []
