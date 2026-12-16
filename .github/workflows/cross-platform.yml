@@ -442,7 +442,8 @@ jobs:
   #   The setup of WSL 2 fails or hangs on some runners, so a job whose setup did not end ready is tried again on a fresh
   #   runner. `began` is set, and its artifact kept, between the setup and the first test: an attempt that began is never
   #   tried again. Each is `continue-on-error`, as windows-origin-report gives the verdict.
-  # - windows-origin-report: the ratchet and `--must-pass` on the first attempt that began (tools/origin_attempt.py).
+  # - windows-origin-report: the ratchet, `--must-pass` and the runner's exit status on the first attempt that began
+  #   (tools/origin_attempt.py).
   origin-build:
     runs-on: ubuntu-24.04
     timeout-minutes: 45
@@ -518,12 +519,13 @@ jobs:
       - name: unpack the viewer's stage
         run: |
           conformance/tools/stage-archive.sh unpack target/conformance-stage-cov.tar target/conformance-stage-cov
-          date -u > target/began
+          date -u > "target/began-$GITHUB_RUN_ATTEMPT-$ATTEMPT"
       - name: mark the begin of the tests
         uses: actions/upload-artifact@v7
         with:
-          name: windows-origin-began-${{ env.ATTEMPT }}
-          path: target/began
+          name: windows-origin-began-${{ github.run_attempt }}-${{ env.ATTEMPT }}
+          path: target/began-*
+          if-no-files-found: error
           retention-days: 3
       - id: began
         run: echo began=true >> "$GITHUB_OUTPUT"
@@ -537,7 +539,7 @@ jobs:
         if: ${{ !cancelled() && steps.began.outputs.began == 'true' }}
         uses: actions/upload-artifact@v7
         with:
-          name: windows-origin-report-${{ env.ATTEMPT }}
+          name: windows-origin-report-${{ github.run_attempt }}-${{ env.ATTEMPT }}
           path: conformance/reports/windows-origin/
           retention-days: 5
           if-no-files-found: warn
@@ -590,6 +592,10 @@ jobs:
           report="$(conformance/tools/origin_attempt.py attempts)"
           cat "$report/report.md" >> "$GITHUB_STEP_SUMMARY"
           conformance/tools/check_ratchet.py --report "$report/nodeids.jsonl" --list conformance/rust-passing-windows.txt
+          if ! grep -qx -- '- exit status: 0' "$report/report.md"; then
+            echo "::error::run-windows.sh failed although the ratchet holds: see its exit status and report above"
+            exit 1
+          fi
 
   windows-report:
     name: windows (${{ matrix.out }})

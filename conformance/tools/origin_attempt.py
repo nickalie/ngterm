@@ -3,11 +3,15 @@
 
     origin_attempt.py DIR
 
-The job runs on up to three runners, as the setup of WSL 2 fails on some. DIR holds the artifacts of the attempts:
-`windows-origin-began-N`, uploaded after the setup and before the first test, and `windows-origin-report-N`, the report
-directory. The first attempt that began its tests is the one that counts, whatever a later one did: a test that fails,
-or a run that ends with no report, never gets a second try. Prints that report's directory. Exits 2 when no attempt
-began, or when the one that counts left no report.
+The job runs on up to three runners, as the setup of WSL 2 fails on some. DIR holds the artifacts of the attempts, where
+R is the workflow's run attempt and N the job's number: the file `began-R-N`, uploaded after the setup and before the
+first test, and the report directory `windows-origin-report-R-N`. The marker is found by its file name, because
+download-artifact puts an artifact that is alone directly into DIR.
+
+A partial re-run of the workflow keeps the artifacts of the earlier ones, so only the last run attempt that began tests
+counts. In it the first job that began its tests is the one that counts, whatever a later one did: a test that fails, or
+a run that ends with no report, never gets a second try. Prints that report's directory. Exits 2 when no attempt began,
+or when the one that counts left no report.
 """
 
 from __future__ import annotations
@@ -16,7 +20,7 @@ import re
 import sys
 from pathlib import Path
 
-BEGAN, REPORT = "windows-origin-began-", "windows-origin-report-"
+BEGAN = re.compile(r"began-(\d+)-(\d+)")
 
 
 class NoReport(Exception):
@@ -24,15 +28,17 @@ class NoReport(Exception):
 
 
 def choose(directory: Path) -> Path:
-    began = sorted(
-        int(match.group(1)) for entry in directory.glob(f"{BEGAN}*")
-        if (match := re.fullmatch(rf"{BEGAN}(\d+)", entry.name))
-    )
+    began = [
+        (int(match.group(1)), int(match.group(2)))
+        for entry in (*directory.glob("began-*"), *directory.glob("*/began-*"))
+        if (match := BEGAN.fullmatch(entry.name))
+    ]
     if not began:
         raise NoReport("no attempt set up its WSL 2 origin: the runners failed, and no test ran")
-    report = directory / f"{REPORT}{began[0]}"
+    run, number = min(began, key=lambda attempt: (-attempt[0], attempt[1]))
+    report = directory / f"windows-origin-report-{run}-{number}"
     if not (report / "nodeids.jsonl").is_file():
-        raise NoReport(f"attempt {began[0]} began its tests and left no report")
+        raise NoReport(f"attempt {number} of run attempt {run} began its tests and left no report")
     return report
 
 

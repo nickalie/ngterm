@@ -2221,7 +2221,8 @@ The setup of WSL 2 fails or hangs on some runners, so the job has up to three at
 - An attempt marks that it began after the setup and before the first test. The next one starts only when no earlier
   attempt began. So a failed setup gets another runner, and a failed test, a hung test or a lost report never does.
 - `windows-origin-report` judges the first attempt that began (`conformance/tools/origin_attempt.py`). It is red when
-  that attempt left no report, or when no attempt began.
+  that attempt left no report, when `run-windows.sh` failed in it, or when no attempt began. After a partial re-run of
+  the workflow, it judges the last run attempt that began tests.
 - The attempts are `continue-on-error`: look at `windows-origin-report` for the verdict.
 
 The tests run on the instrumented stage, and `windows-report-cov` joins their coverage to the shards'.
