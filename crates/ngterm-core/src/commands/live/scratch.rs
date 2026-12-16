@@ -8,7 +8,7 @@
 //!   live session named like a pane's ([`crate::live::daemon_name`]), which the snapshot saves, the claims, the reap
 //!   and the Live reset count as a pane's, and the session's close, the scratch's own close or a replacement ends.
 
-use ngterm_host::KillOutcome;
+use ngterm_host::{KillOutcome, Surface};
 use uuid::Uuid;
 
 use crate::Core;
@@ -36,6 +36,13 @@ impl Core {
                 .all_open_sessions()
                 .iter()
                 .any(|session| session.scratch_identity == Some(identity))
+    }
+
+    /// Whether `surface` is a running server scratch whose first attach is unanswered, so its live session may not exist.
+    pub(crate) fn server_scratch_attaching(&self, surface: &dyn Surface) -> bool {
+        surface.is_live_session()
+            && !surface.live_session_answered()
+            && Uuid::parse_str(surface.pane_token()).is_ok_and(|identity| self.is_server_scratch(identity))
     }
 
     /// The seed of the server scratch `identity`: an attach that creates its live session, running `command` once in

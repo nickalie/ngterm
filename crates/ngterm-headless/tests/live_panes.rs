@@ -11,12 +11,12 @@
 
 #![cfg(unix)]
 
-use std::io::{BufRead, BufReader, Write};
+use std::io::{BufRead, BufReader, Read, Write};
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
 use std::time::{Duration, Instant};
 
-use ngterm_server::endpoint;
+use ngterm_server::endpoint::{self, Connection};
 use serde_json::{Value, json};
 
 mod support;
@@ -99,14 +99,17 @@ impl Fixture {
     }
 
     fn control(&self, request: &Value) -> TestResult<Value> {
+        answer_on(self.send(request)?)
+    }
+
+    /// Sends `request` on a connection of its own, which the answer comes on.
+    fn send(&self, request: &Value) -> TestResult<Connection> {
         let mut stream = endpoint::connect(&self.socket())?;
         stream.set_read_timeout(Some(PATIENCE))?;
         let mut bytes = serde_json::to_vec(request)?;
         bytes.push(b'\n');
         stream.write_all(&bytes)?;
-        let mut line = String::new();
-        BufReader::new(stream).read_line(&mut line)?;
-        Ok(serde_json::from_str(&line)?)
+        Ok(stream)
     }
 
     /// `request`'s result; a refusal fails the test.
@@ -247,6 +250,12 @@ fn sessions(value: &Value) -> Vec<Value> {
         Value::Array(items) => items.iter().flat_map(sessions).collect(),
         _ => Vec::new(),
     }
+}
+
+fn answer_on(stream: Connection) -> TestResult<Value> {
+    let mut line = String::new();
+    BufReader::new(stream).read_line(&mut line)?;
+    Ok(serde_json::from_str(&line)?)
 }
 
 fn eventually<T>(what: &str, mut read: impl FnMut() -> Option<T>) -> T {
@@ -410,20 +419,35 @@ fn parent_of(pid: i32) -> TestResult<i32> {
     Ok(String::from_utf8(output.stdout)?.trim().parse()?)
 }
 
-/// The session server is stopped while the scratch opens, so the text comes before the scratch has a live session.
+/// The session server is stopped while the scratch opens, so the first text comes before the scratch has a live session.
 #[test]
-fn text_typed_before_a_scratch_has_its_live_session_reaches_its_shell() -> TestResult {
+fn text_typed_before_a_scratch_has_its_live_session_comes_before_later_text() -> TestResult {
     let fixture = Fixture::start()?;
     let (id, _) = fixture.job_session("scratched", 6103)?;
     let server = parent_of(shell_of(&fixture, &pane_token(&fixture, &id)?)?)?;
     let typed = fixture.root.path().join("typed");
+    let line = |word: &str| {
+        json!({"cmd": "session.type", "target": id,
+               "args": {"pane": "scratch", "text": format!("echo {word} >> '{}'\n", typed.display())}})
+    };
     let stopped = Stopped::new(server);
     fixture.ok(&json!({"cmd": "session.scratch", "target": id, "args": {"mode": "on"}}))?;
-    fixture.ok(&json!({"cmd": "session.type", "target": id,
-                       "args": {"pane": "scratch", "text": format!("echo typed > '{}'\n", typed.display())}}))?;
+    let mut first = fixture.send(&line("first"))?;
+    first.set_read_timeout(Some(Duration::from_millis(300)))?;
+    assert!(
+        first.read(&mut [0]).is_err(),
+        "the command answered before the scratch had a shell to type into"
+    );
     drop(stopped);
-    eventually("the typed command's file", || {
-        std::fs::read_to_string(&typed).ok().filter(|text| text == "typed\n")
+    first.set_read_timeout(Some(PATIENCE))?;
+    let answer = answer_on(first)?;
+    assert_eq!(answer["ok"], true, "{answer}");
+    fixture.ok(&line("second"))?;
+    let lines = eventually("both typed commands' lines", || {
+        std::fs::read_to_string(&typed)
+            .ok()
+            .filter(|text| text.lines().count() == 2)
     });
+    assert_eq!(lines, "first\nsecond\n");
     Ok(())
 }

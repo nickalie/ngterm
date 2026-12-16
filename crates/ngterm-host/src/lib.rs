@@ -89,9 +89,8 @@ pub trait Surface {
     /// Whether the pane is attached through a [`SessionHost`] daemon rather than owning its shell.
     fn is_live_session(&self) -> bool;
 
-    /// Whether the daemon of a live pane answered the pane's first attach: until then the daemon may not exist, and
-    /// what is typed into the terminal waits for it. An attach that failed is answered too. False for a pane that is
-    /// not live.
+    /// Whether the daemon of a live pane answered the pane's first attach: until then the daemon may not exist.
+    /// An attach that failed is answered too. False for a pane that is not live.
     fn live_session_answered(&self) -> bool;
 
     /// Reassigns a split survivor to the primary role, so its pwd and title reports reach the session's main fields.

@@ -5,7 +5,9 @@
 //! created moments ago may not have its terminal yet: the command then optionally selects the session and probes
 //! again every [`POLL_INTERVAL`], [`ATTEMPTS`] times, before answering `session not realized`. A `--pane-id` the
 //! wait follows into whichever slot holds that terminal at each probe, so a swap cannot hand the keystrokes to
-//! another one.
+//! another one. The server's scratch is waited for too, until its live session exists ([`type_into_scratch`]).
+
+use std::time::Duration;
 
 use ngterm_proto::{ControlResult, Request, Response};
 use uuid::Uuid;
@@ -21,12 +23,14 @@ use crate::model::{PaneAddress, StatusPane, StatusReset};
 
 /// How many times the main pane is probed after the first miss (upstream's 12 × 0.03 s).
 pub(crate) const ATTEMPTS: u32 = 12;
+/// How long the server's scratch may take to get its live session: its attach may start the session server.
+const SCRATCH_ATTACH_WAIT: Duration = Duration::from_secs(10);
 
 /// A `session.type` waiting for its pane's terminal.
 struct TypeJob {
     session: Uuid,
     text: String,
-    /// The pane id the pane was resolved from, followed at each probe.
+    /// The pane id the pane was resolved from, followed at each probe; a scratch's always.
     token: Option<String>,
     reset: StatusReset,
 }
@@ -59,21 +63,25 @@ fn start(core: &mut Core, request: &Request) -> Result<Dispatched, ControlError>
         .clone()
         .filter(|token| session.pane_role_for_pane_id(token).is_some());
     match pane {
-        Some(pane @ (StatusPane::Right | StatusPane::Scratch)) => {
-            if !session.pane_slot(pane).is_present() {
-                return Err(if pane == StatusPane::Right {
-                    missing_split(session)
-                } else {
-                    no_scratch()
-                });
+        Some(StatusPane::Scratch) => {
+            let scratch = session.scratch_surface.get().ok_or_else(no_scratch)?;
+            let job = TypeJob {
+                session: id,
+                text,
+                token: Some(scratch.pane_token().to_owned()),
+                reset,
+            };
+            Ok(type_into_scratch(core, job, 0))
+        }
+        Some(StatusPane::Right) => {
+            if !session.split_surface.is_present() {
+                return Err(missing_split(session));
             }
-            if type_into(core, id, pane, &text, reset)? {
-                return Ok(Dispatched::done(Ok(answer(id, pane))));
+            if type_into(core, id, StatusPane::Right, &text, reset)? {
+                return Ok(Dispatched::done(Ok(answer(id, StatusPane::Right))));
             }
             // a dormant split spawns now; there being no poll for it, this call still fails fast on it
-            if pane == StatusPane::Right {
-                core.wake_session(id);
-            }
+            core.wake_session(id);
             Ok(Dispatched::done(Err(not_realized())))
         }
         None | Some(StatusPane::Left) => {
@@ -96,6 +104,36 @@ fn start(core: &mut Core, request: &Request) -> Result<Dispatched, ControlError>
             Ok(wait(job, 0))
         }
     }
+}
+
+/// Types into the scratch terminal `job` was resolved to. The server's scratch takes typing through its live session
+/// only, so the command waits until that exists: text given to the terminal meanwhile would go to the session on
+/// another connection than the next command's, and could arrive after it.
+fn type_into_scratch(core: &mut Core, job: TypeJob, attempt: u32) -> Dispatched {
+    let scratch = core
+        .library()
+        .store_for_session(job.session)
+        .and_then(|store| store.session(job.session))
+        .and_then(|session| session.scratch_surface.get())
+        .filter(|surface| job.token.as_deref() == Some(surface.pane_token()));
+    let Some(scratch) = scratch else {
+        return Dispatched::done(Err(no_scratch()));
+    };
+    if core.server_scratch_attaching(scratch) {
+        if POLL_INTERVAL * attempt >= SCRATCH_ATTACH_WAIT {
+            return Dispatched::done(Err(not_realized()));
+        }
+        return Dispatched::Pending {
+            after: POLL_INTERVAL,
+            resume: Box::new(move |core: &mut Core| type_into_scratch(core, job, attempt + 1)),
+        };
+    }
+    let typed = type_into(core, job.session, StatusPane::Scratch, &job.text, job.reset);
+    Dispatched::done(typed.and_then(|typed| {
+        typed
+            .then(|| answer(job.session, StatusPane::Scratch))
+            .ok_or_else(not_realized)
+    }))
 }
 
 /// `{"id": id, "pane": pane}`.

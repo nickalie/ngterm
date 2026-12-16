@@ -2,11 +2,12 @@
 //! its seed and its end over a [`FakeSessionHost`], its catalog entry, and the operation pinned to it.
 
 use std::sync::Arc;
+use std::time::Duration;
 
 use ngterm_host::KillOutcome;
-use ngterm_host::fakes::{FakeSessionHost, FakeSurface};
-use ngterm_proto::Command;
+use ngterm_host::fakes::{FakeSessionHost, FakeSurface, FakeSurfaceProbe};
 use ngterm_proto::command::SessionCmd;
+use ngterm_proto::{Command, Request, Response};
 use uuid::Uuid;
 
 use super::catalog_receipts::{receipt_of, serve};
@@ -14,6 +15,7 @@ use super::catalog_served::{entry, served, subscribed};
 use super::live::{install, live, resources};
 use super::{Fixture, args, wire};
 use crate::catalog::operations::outcome;
+use crate::dispatch::Dispatched;
 use crate::live::{daemon_name, scratch_daemon_name};
 use crate::pane_env::uuid_string;
 use crate::persist::RestoreMode;
@@ -382,29 +384,100 @@ fn the_servers_scratch_is_read_and_typed_into_through_its_live_session() {
     assert_eq!(host.session(&name).unwrap().typed, b"ls");
 }
 
-/// `session scratch on`, then `session type` at once: the scratch's live session is not there yet, so its terminal
-/// takes the text and keeps it for the attach.
-#[test]
-fn text_typed_before_the_servers_scratch_has_its_live_session_goes_to_its_terminal() {
-    let mut fixture = server();
+/// A server whose scratch has a terminal and an attach with no answer yet, its live session in `host`.
+fn attaching() -> (Fixture, Arc<FakeSessionHost>, String, FakeSurfaceProbe) {
+    let mut fixture = served(0);
+    let host = Arc::new(FakeSessionHost::new());
+    let resources = resources();
+    install(&mut fixture.core, &host, resources.path(), RestoreMode::Live);
     let identity = Uuid::new_v4();
+    let name = scratch_daemon_name(identity);
+    host.insert(name.clone(), "");
+    scratch(&mut fixture, identity, true);
     let surface = FakeSurface::new(uuid_string(identity)).with_live_session(true);
     let probe = surface.probe();
     probe.set_live_session_answered(false);
-    scratch(&mut fixture, identity, true);
     let session = fixture.sessions[0];
     let found = fixture.store_mut().unwrap().session_mut(session).unwrap();
     found.scratch_surface.replace(Box::new(surface));
+    (fixture, host, name, probe)
+}
 
-    let typed = fixture.send(
-        Command::Session(SessionCmd::Type),
-        Some(&wire(session)),
-        args(|a| {
+fn begin_typing(fixture: &mut Fixture, text: &str) -> Dispatched {
+    let target = wire(fixture.sessions[0]);
+    fixture.core.begin(&Request {
+        cmd: Command::Session(SessionCmd::Type),
+        target: Some(target),
+        args: Some(args(|a| {
             a.pane = Some("scratch".into());
-            a.text = Some("ls\n".into());
-        }),
-    );
+            a.text = Some(text.into());
+        })),
+    })
+}
 
-    assert!(typed.ok, "{typed:?}");
-    assert_eq!(probe.typed(), ["ls\n"]);
+fn probe_again(fixture: &mut Fixture, waiting: Dispatched) -> Dispatched {
+    let Dispatched::Pending { resume, .. } = waiting else {
+        panic!("the command did not wait");
+    };
+    resume(&mut fixture.core)
+}
+
+fn answered(dispatched: Dispatched) -> Response {
+    let Dispatched::Done(response) = dispatched else {
+        panic!("still pending");
+    };
+    response
+}
+
+/// `session scratch on`, then `session type` at once: the text goes the same way as the text of every later command,
+/// so neither can pass the other.
+#[test]
+fn typing_waits_until_the_servers_scratch_has_its_live_session() {
+    let (mut fixture, host, name, probe) = attaching();
+
+    let waiting = begin_typing(&mut fixture, "first\n");
+    let waiting = probe_again(&mut fixture, waiting);
+    assert_eq!(host.session(&name).unwrap().typed, b"");
+    probe.set_live_session_answered(true);
+    let first = answered(probe_again(&mut fixture, waiting));
+    let second = answered(begin_typing(&mut fixture, "second\n"));
+
+    assert!(first.ok, "{first:?}");
+    assert_eq!(first.result.unwrap()["pane"], "scratch");
+    assert!(second.ok, "{second:?}");
+    assert_eq!(host.session(&name).unwrap().typed, b"first\rsecond\r");
+    assert!(probe.typed().is_empty());
+}
+
+#[test]
+fn typing_gives_up_on_a_scratch_that_never_gets_its_live_session() {
+    let (mut fixture, host, name, probe) = attaching();
+
+    let mut dispatched = begin_typing(&mut fixture, "ls\n");
+    let mut waited = Duration::ZERO;
+    while let Dispatched::Pending { after, resume } = dispatched {
+        waited += after;
+        assert!(waited < Duration::from_secs(60), "the command never gave up");
+        dispatched = resume(&mut fixture.core);
+    }
+
+    assert_eq!(answered(dispatched).error.as_deref(), Some("session not realized"));
+    assert_eq!(host.session(&name).unwrap().typed, b"");
+    assert!(probe.typed().is_empty());
+}
+
+/// The text was for the scratch that went away, not for the one that took its place.
+#[test]
+fn typing_that_waits_for_a_scratch_does_not_reach_its_replacement() {
+    let (mut fixture, host, _, _) = attaching();
+    let waiting = begin_typing(&mut fixture, "ls\n");
+    let replacement = Uuid::new_v4();
+    let name = scratch_daemon_name(replacement);
+    host.insert(name.clone(), "");
+    scratch(&mut fixture, replacement, true);
+
+    let response = answered(probe_again(&mut fixture, waiting));
+
+    assert_eq!(response.error.as_deref(), Some("session has no scratch terminal"));
+    assert_eq!(host.session(&name).unwrap().typed, b"");
 }
