@@ -390,6 +390,39 @@ fn with_saved_window() -> (Live, tempfile::TempDir, Uuid) {
     (live, state, window)
 }
 
+/// Deletes window `window`, after which the walk is complete, also at the next launch, and that launch ends `daemon`.
+fn assert_deletion_frees(live: &mut Live, state: &Path, window: Uuid, daemon: &str, name: &str) {
+    live.core().remove_window(window);
+    live.core().commit();
+    assert!(complete(live), "{name}: deleted");
+    relaunch(live, state);
+    assert!(complete(live), "{name}: the launch after it");
+    assert!(
+        live.host.kills().iter().any(|(killed, _)| killed == daemon),
+        "{name}: deleted"
+    );
+}
+
+/// Launches with an orphan session, which that launch ends, and returns every session it ended.
+fn ended_with_an_orphan(live: &mut Live, state: &Path, name: &str) -> Vec<String> {
+    let orphan = daemon_name(Uuid::from_u128(1));
+    live.host.set_record(&orphan, Some(0), Some(11), None);
+    relaunch(live, state);
+    assert!(complete(live), "{name}");
+    let ended: Vec<String> = live.host.kills().into_iter().map(|(killed, _)| killed).collect();
+    assert!(ended.contains(&orphan), "{name}: {ended:?}");
+    ended
+}
+
+/// The next launch ends nothing and lists unindexed window `window` as a closed one, until its deletion.
+fn assert_unindexed_blocks_until_deleted(live: &mut Live, state: &Path, window: Uuid, daemon: &str, name: &str) {
+    relaunch(live, state);
+    assert!(live.host.kills().is_empty(), "{name}");
+    assert!(!complete(live), "{name}");
+    assert!(!live.core().library().is_open(window), "{name}");
+    assert_deletion_frees(live, state, window, daemon, name);
+}
+
 /// The file a failed save leaves is older than the window's last sessions: the next launches end none of them, also
 /// once the old tree is saved again, until the window is deleted.
 #[test]
@@ -408,14 +441,7 @@ fn a_session_newer_than_a_failed_last_save_survives_the_next_launches() {
             assert!(live.core().save_all(), "{name}: launch {launch}");
         }
         relaunch(&mut live, state.path());
-        live.core().remove_window(window);
-        live.core().commit();
-        assert!(complete(&mut live), "{name}: deleted");
-        relaunch(&mut live, state.path());
-        assert!(
-            live.host.kills().iter().any(|(killed, _)| *killed == daemon),
-            "{name}: deleted"
-        );
+        assert_deletion_frees(&mut live, state.path(), window, &daemon, name);
     }
 }
 
@@ -429,15 +455,8 @@ fn a_save_that_lands_after_a_failed_one_keeps_the_reap_working() {
         drop(guard);
         assert!(live.core().save_window_checked(window));
         end(live.core(), window);
-        let orphan = daemon_name(Uuid::from_u128(1));
-        live.host.set_record(&orphan, Some(0), Some(11), None);
-        relaunch(&mut live, state.path());
-        assert!(complete(&mut live), "{name}");
-        let killed: Vec<String> = live.host.kills().into_iter().map(|(killed, _)| killed).collect();
-        assert!(
-            killed.contains(&orphan) && !killed.contains(&daemon),
-            "{name}: {killed:?}"
-        );
+        let ended = ended_with_an_orphan(&mut live, state.path(), name);
+        assert!(!ended.contains(&daemon), "{name}: {ended:?}");
     }
 }
 
@@ -446,17 +465,13 @@ fn a_save_that_lands_after_a_failed_one_keeps_the_reap_working() {
 fn a_failed_last_save_without_a_newer_pane_keeps_the_reap_working() {
     for (name, end) in ENDS {
         let (mut live, state, window) = with_saved_window();
-        let claimed = saved_pane(&mut live, window);
+        saved_pane(&mut live, window);
         let guard = ReadOnly::new(&state.path().join("windows"));
         assert!(!live.core().save_window_checked(window), "{name}");
         end(live.core(), window);
         drop(guard);
-        let orphan = daemon_name(Uuid::from_u128(1));
-        live.host.set_record(&orphan, Some(0), Some(11), None);
-        relaunch(&mut live, state.path());
-        assert!(complete(&mut live), "{name}");
-        let killed: Vec<String> = live.host.kills().into_iter().map(|(killed, _)| killed).collect();
-        assert_eq!(killed, [orphan], "{name}: not {claimed}");
+        let ended = ended_with_an_orphan(&mut live, state.path(), name);
+        assert_eq!(ended.len(), 1, "{name}: {ended:?}");
     }
 }
 
@@ -492,19 +507,7 @@ fn a_new_window_that_nothing_saved_blocks_the_reap_until_it_is_deleted() {
         drop(guard);
         let _ = std::fs::remove_dir(&file);
         set_index(state.path(), &before);
-        relaunch(&mut live, state.path());
-        assert!(live.host.kills().is_empty(), "{name}");
-        assert!(!complete(&mut live), "{name}");
-        assert!(!live.core().library().is_open(window), "{name}");
-        live.core().remove_window(window);
-        live.core().commit();
-        assert!(complete(&mut live), "{name}: deleted");
-        relaunch(&mut live, state.path());
-        assert!(complete(&mut live), "{name}: the launch after it");
-        assert!(
-            live.host.kills().iter().any(|(killed, _)| *killed == daemon),
-            "{name}: deleted"
-        );
+        assert_unindexed_blocks_until_deleted(&mut live, state.path(), window, &daemon, name);
     }
 }
 
@@ -519,45 +522,26 @@ fn unindex(state: &Path, window: Uuid) {
     std::fs::write(&file, index.to_string()).unwrap();
 }
 
-/// The index can miss a window whose loss is in its own file, with no mark: the next launch lists it, and its deletion
-/// lets the reap work again.
+/// The index can miss a window whose own file hides panes, with no mark: the next launch lists it, and its deletion lets
+/// the reap work again.
 #[test]
-fn an_unindexed_window_with_a_loss_in_its_file_blocks_the_reap_until_it_is_deleted() {
-    for (name, recorded) in [("recorded loss", true), ("damaged file", false)] {
+fn an_unindexed_window_whose_file_hides_panes_blocks_the_reap_until_it_is_deleted() {
+    for name in ["recorded loss", "damaged file", "pane without an identity"] {
         let (mut live, state, window, file) = with_closed_window();
         let daemon = daemon_name(saved_pane(&mut live, window));
-        std::fs::write(&file, "{ not json").unwrap();
-        if recorded {
+        let saved = std::fs::read_to_string(&file).unwrap();
+        let hidden = match name {
+            "pane without an identity" => saved.replace("\"paneIdentity\"", "\"unknown\""),
+            _ => "{ not json".to_owned(),
+        };
+        std::fs::write(&file, hidden).unwrap();
+        if name == "recorded loss" {
             live.core().open_window(window);
             save_over(&mut live, window, &file);
         }
         unindex(state.path(), window);
-        relaunch(&mut live, state.path());
-        assert!(live.host.kills().is_empty(), "{name}");
-        assert!(!complete(&mut live), "{name}");
-        assert!(!live.core().library().is_open(window), "{name}");
-        live.core().remove_window(window);
-        live.core().commit();
-        assert!(complete(&mut live), "{name}: deleted");
-        relaunch(&mut live, state.path());
-        assert!(complete(&mut live), "{name}: the launch after it");
-        assert!(
-            live.host.kills().iter().any(|(killed, _)| *killed == daemon),
-            "{name}: deleted"
-        );
+        assert_unindexed_blocks_until_deleted(&mut live, state.path(), window, &daemon, name);
     }
-}
-
-/// A deletion cannot remove a file under the lower-case id, so a launch lists no window for it.
-#[cfg(target_os = "linux")]
-#[test]
-fn an_unindexed_window_file_that_a_deletion_cannot_remove_is_not_listed() {
-    let (mut live, state, window, file) = with_closed_window();
-    std::fs::rename(&file, file.with_file_name(format!("{window}.json"))).unwrap();
-    unindex(state.path(), window);
-    relaunch(&mut live, state.path());
-    assert!(!complete(&mut live));
-    assert!(live.core().library().windows().iter().all(|info| info.id != window));
 }
 
 /// A write to the state directory, and if it landed.

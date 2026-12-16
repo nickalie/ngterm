@@ -162,14 +162,6 @@ impl LibraryPersistence {
         }
     }
 
-    /// Writes what the disk refused before, now that a write shows that it takes writes again.
-    fn retry_refused(&mut self, library: &WindowLibrary) {
-        self.retry_marks();
-        if self.index_unsaved {
-            self.save_index(library);
-        }
-    }
-
     fn retry_marks(&mut self) {
         for id in std::mem::take(&mut self.unmarked) {
             self.mark_unsaved(id);
@@ -311,30 +303,24 @@ impl LibraryPersistence {
         library
     }
 
-    /// Lists each window with a loss but no index entry as a closed one: only a listed window can be deleted, and its
-    /// loss stops every reap until then.
+    /// Lists each unindexed window that makes the claim walk incomplete as a closed one: only a listed window can be
+    /// deleted, and it stops every reap until then.
     fn list_lost_windows(&self, library: &mut WindowLibrary) {
         let indexed = library.windows().iter().map(|info| info.id).collect();
-        let strays = match self.stray_window_ids(&indexed) {
-            Ok(strays) => strays,
-            Err(error) => {
-                tracing::warn!(%error, "listing the windows with a loss failed");
-                return;
-            }
-        };
+        let strays = self.stray_window_ids(&indexed).unwrap_or_else(|error| {
+            tracing::warn!(%error, "listing the windows with a loss failed");
+            Vec::new()
+        });
         for id in strays {
-            if self.has_removable_loss(id) {
+            let hides_panes = match self.read_window_checked(id) {
+                Ok(saved) => saved.lost_tree.is_some() || saved.claimed_panes().any(|pane| pane.is_none()),
+                // a file under another spelling of the id would come back after each deletion
+                Err(_) => self.is_marked_unsaved(id) || self.window_path(id).exists(),
+            };
+            if hides_panes {
                 let name = library.default_window_name();
                 library.insert_window(WindowInfo { id, name });
             }
-        }
-    }
-
-    /// Whether window `id` has a loss that its deletion removes; a file under another spelling of the id stays.
-    fn has_removable_loss(&self, id: Uuid) -> bool {
-        match self.read_window_checked(id) {
-            Ok(snapshot) => snapshot.lost_tree.is_some(),
-            Err(_) => self.is_marked_unsaved(id) || self.window_path(id).exists(),
         }
     }
 
@@ -629,7 +615,7 @@ impl LibraryPersistence {
         landed
     }
 
-    /// Writes an open window's snapshot now, cancelling its debounced write, without touching its unsaved mark.
+    /// Writes an open window's snapshot now, cancelling its debounced write, and leaves [`Self::snapshot_unsaved`] alone.
     /// Whether it landed; `None` for a closed window.
     fn write_window(&mut self, library: &WindowLibrary, id: Uuid) -> Option<bool> {
         self.pending.remove(&id);
@@ -639,30 +625,29 @@ impl LibraryPersistence {
             if !store.catalog_mirrored {
                 return Some(true);
             }
-            let saved = RemoteWindowViewState::capture_with_leads(store, library.saved_leads())
-                .save(&self.remote_view_path(id));
-            if let Err(error) = &saved {
+            if let Err(error) =
+                RemoteWindowViewState::capture_with_leads(store, library.saved_leads()).save(&self.remote_view_path(id))
+            {
                 tracing::warn!(%error, window = %id, "saving a remote window's view state failed");
-            } else {
-                self.retry_refused(library);
+                return Some(false);
             }
-            return Some(saved.is_ok());
-        }
-        let snapshot = store.snapshot_with_leads(library.saved_leads());
-        match self.window_store(id).save(&snapshot) {
-            Ok(()) => {
-                self.clear_unsaved(id);
-                self.retry_refused(library);
-                Some(true)
-            }
-            Err(error) => {
+        } else {
+            let snapshot = store.snapshot_with_leads(library.saved_leads());
+            if let Err(error) = self.window_store(id).save(&snapshot) {
                 tracing::warn!(%error, window = %id, "saving the window failed");
                 if !self.lists_panes_of(id, &snapshot) {
                     self.mark_unsaved(id);
                 }
-                Some(false)
+                return Some(false);
             }
+            self.clear_unsaved(id);
         }
+        // the disk takes writes again, so what it refused before gets its retry
+        self.retry_marks();
+        if self.index_unsaved {
+            self.save_index(library);
+        }
+        Some(true)
     }
 
     /// Writes `windows.json`: the window list with open flags, and the frontmost window. Whether it landed.
