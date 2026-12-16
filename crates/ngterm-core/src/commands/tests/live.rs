@@ -14,7 +14,7 @@ use ngterm_proto::{Args, Command, ControlLiveEndpoint, Request, Response};
 use serde_json::{Value, json};
 use uuid::Uuid;
 
-use super::{Fixture, UNKNOWN, args, failure, wire};
+use super::{Fixture, UNKNOWN, args, failure, logged, wire};
 use crate::commands::live::DAEMON_END_PROBE_TIMEOUT;
 use crate::dispatch::Dispatched;
 use crate::live::daemon_name;
@@ -209,6 +209,154 @@ fn the_list_joins_claims_against_the_observed_daemons() {
     assert_eq!(
         live.send(LiveCmd::List, None, |_| {}),
         failure("could not read the live session list")
+    );
+}
+
+// MARK: - closed windows in the claim walk
+
+/// What one answer of `live.list` says about its inventory.
+fn complete(live: &mut Live) -> bool {
+    result(&live.send(LiveCmd::List, None, |_| {}))["live"]["inventoryComplete"] == json!(true)
+}
+
+/// A live launch with a state directory and one more window, local and closed, whose snapshot file is at the path.
+fn with_closed_window() -> (Live, tempfile::TempDir, Uuid, std::path::PathBuf) {
+    let (mut live, state) = persisted();
+    let core = live.core();
+    let closed = core.library_mut().new_window(Some("closed"));
+    core.commit();
+    core.close_window(closed);
+    core.commit();
+    let file = core.persistence.as_ref().unwrap().window_path(closed);
+    (live, state, closed, file)
+}
+
+fn persisted() -> (Live, tempfile::TempDir) {
+    let mut live = live();
+    let state = tempfile::tempdir().unwrap();
+    live.core().persistence = Some(crate::persist::LibraryPersistence::new(state.path()));
+    (live, state)
+}
+
+/// A remote window's panes are its server's and no file holds them, so a closed one hides nothing from the walk.
+#[test]
+fn a_closed_remote_window_keeps_the_inventory_complete_and_logs_nothing() {
+    let (mut live, _state) = persisted();
+    let core = live.core();
+    let (window, _) = core.library_mut().new_remote_window("box");
+    core.commit();
+    core.close_window(window);
+    core.commit();
+    assert!(!core.library().is_open(window));
+    let orphan = daemon_name(Uuid::from_u128(1));
+    live.host.set_record(&orphan, Some(0), Some(11), None);
+    live.host.set_record(&daemon_name(live.left), Some(0), Some(12), None);
+    let log = logged(|| {
+        assert!(complete(&mut live));
+        assert_eq!(result(&live.send(LiveCmd::Prune, None, |_| {}))["affected"], json!(1));
+    });
+    assert_eq!(live.host.kills(), [(orphan, false)]);
+    assert!(!log.contains("claim walk"), "{log}");
+}
+
+#[test]
+fn a_launch_with_a_closed_remote_window_still_reaps_the_orphans() {
+    let (mut live, _state) = persisted();
+    let core = live.core();
+    let (window, _) = core.library_mut().new_remote_window("box");
+    core.close_window(window);
+    core.commit();
+    let orphan = daemon_name(Uuid::from_u128(1));
+    live.host.set_record(&orphan, Some(0), Some(11), None);
+    live.host.set_record(&daemon_name(live.left), Some(0), Some(12), None);
+    live.core().run_live_launch();
+    let killed: Vec<String> = live.host.kills().into_iter().map(|(name, _)| name).collect();
+    assert_eq!(killed, [orphan]);
+}
+
+/// A local window always has a file, so a missing, damaged or unreadable one hides panes: their live sessions are
+/// never taken for orphans.
+#[test]
+fn a_closed_local_window_without_a_readable_file_blocks_the_prune_and_the_reap() {
+    type Break = fn(&Path);
+    let breaks: [(&str, Break); 4] = [
+        ("missing", |file| std::fs::remove_file(file).unwrap()),
+        ("damaged", |file| std::fs::write(file, "{ not json").unwrap()),
+        ("another version", |file| {
+            std::fs::write(file, r#"{"version": 999, "workspaces": []}"#).unwrap();
+        }),
+        ("unreadable", |file| {
+            std::fs::remove_file(file).unwrap();
+            std::fs::create_dir(file).unwrap();
+        }),
+    ];
+    for (name, break_file) in breaks {
+        let (mut live, _state, closed, file) = with_closed_window();
+        let saved = live
+            .core()
+            .persistence
+            .as_ref()
+            .unwrap()
+            .read_window_checked(closed)
+            .unwrap();
+        let pane = saved.workspaces[0].sessions[0].pane_identity.unwrap();
+        live.host.set_record(&daemon_name(pane), Some(0), Some(11), None);
+        assert!(complete(&mut live), "{name}");
+        break_file(&file);
+        let listed = result(&live.send(LiveCmd::List, None, |_| {}));
+        assert_eq!(listed["live"]["inventoryComplete"], json!(false), "{name}");
+        let row = listed["live"]["entries"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|row| row["daemon"] == json!(daemon_name(pane)))
+            .unwrap();
+        assert_eq!(row["state"], json!("unknown"), "{name}");
+        assert!(!live.send(LiveCmd::Prune, None, |_| {}).ok, "{name}");
+        live.core().run_live_launch();
+        assert!(live.host.kills().is_empty(), "{name}");
+    }
+}
+
+#[test]
+fn an_unreadable_window_is_logged_once_until_its_state_changes() {
+    let (mut live, _state, closed, file) = with_closed_window();
+    let good = std::fs::read(&file).unwrap();
+    let lines = |live: &mut Live| {
+        logged(|| {
+            for _ in 0..3 {
+                complete(live);
+            }
+        })
+        .lines()
+        .filter(|line| line.contains("could not read the window") && line.contains(&closed.to_string()))
+        .count()
+    };
+    assert_eq!(lines(&mut live), 0);
+    std::fs::write(&file, "{ not json").unwrap();
+    assert_eq!(lines(&mut live), 1);
+    assert_eq!(lines(&mut live), 0);
+    std::fs::remove_file(&file).unwrap();
+    assert_eq!(lines(&mut live), 1, "another failure is another state");
+    std::fs::write(&file, &good).unwrap();
+    assert_eq!(lines(&mut live), 0);
+    std::fs::remove_file(&file).unwrap();
+    assert_eq!(lines(&mut live), 1, "a file that failed again after a good read");
+}
+
+#[test]
+fn an_unlisted_windows_directory_is_logged_once() {
+    let (mut live, state) = persisted();
+    std::fs::write(state.path().join("windows"), "not a directory").unwrap();
+    let log = logged(|| {
+        for _ in 0..3 {
+            assert!(!complete(&mut live));
+        }
+    });
+    assert_eq!(
+        log.matches("could not enumerate the windows directory").count(),
+        1,
+        "{log}"
     );
 }
 

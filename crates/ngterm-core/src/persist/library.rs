@@ -176,8 +176,10 @@ impl LibraryPersistence {
             Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Some(Vec::new()),
             Err(_) => return None,
         };
+        // an entry the listing failed on may be a stray
+        let entries: Vec<fs::DirEntry> = entries.collect::<Result<_, _>>().ok()?;
         let mut strays: Vec<Uuid> = entries
-            .filter_map(Result::ok)
+            .into_iter()
             .filter_map(|entry| {
                 let path = entry.path();
                 if path.extension().and_then(|extension| extension.to_str()) != Some("json") {

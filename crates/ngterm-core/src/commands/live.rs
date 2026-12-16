@@ -106,6 +106,7 @@ pub(crate) struct LiveRuntime {
     pub(crate) leads: LeadBook,
     /// The daemons' leader pids behind the live panes' foreground reads.
     pub(crate) leaders: RefCell<launch::LeaderCache>,
+    walk_faults: RefCell<claims::WalkFaults>,
     /// The Live sessions reset confirmed this run, and the outcome the launch's consumption left.
     pub(crate) reset: live_reset::ResetState,
     /// A pane whose daemon a command already destroyed: its removal must not ask the host to kill a name that is gone.

@@ -1,9 +1,11 @@
 //! Every pane expecting a live-session daemon (upstream's `WindowLibrary.paneClaims`), read without writing anything:
 //! the open windows' sessions and the sessions their pending closes hold, then each closed window's file, then the
 //! window files the index does not list. A pane with no identity to claim makes the walk incomplete rather than being
-//! repaired here, since a read must not rewrite window files.
+//! repaired here, since a read must not rewrite window files. A closed remote window (the index names its server) has
+//! no file and no pane of this machine, so it is passed over; a closed local one always has a file, so a missing one is
+//! a failed read like a damaged one.
 
-use std::collections::HashSet;
+use std::collections::{BTreeMap, HashSet};
 
 use uuid::Uuid;
 
@@ -19,6 +21,27 @@ use crate::persist::Snapshot;
 pub(crate) struct HeldPanes {
     pub(crate) panes: HashSet<Uuid>,
     pub(crate) sessions: HashSet<Uuid>,
+}
+
+/// What the last walk could not read, so the next one logs only what changed.
+#[derive(Debug, Default, PartialEq, Eq)]
+pub(super) struct WalkFaults {
+    /// Why each window's file could not be read.
+    windows: BTreeMap<Uuid, String>,
+    directory: bool,
+}
+
+impl WalkFaults {
+    fn log_changes_since(&self, previous: &Self) {
+        for (window, error) in &self.windows {
+            if previous.windows.get(window) != Some(error) {
+                tracing::warn!(%window, %error, "the live-session claim walk could not read the window");
+            }
+        }
+        if self.directory && !previous.directory {
+            tracing::warn!("the live-session claim walk could not enumerate the windows directory");
+        }
+    }
 }
 
 /// Which window a claim came from.
@@ -60,6 +83,14 @@ impl Site<'_> {
 impl Core {
     /// Every pane claim of every window, and whether the walk could account for all of them.
     pub(crate) fn pane_claims(&self) -> ClaimWalk {
+        let mut faults = WalkFaults::default();
+        let walk = self.walk_claims(&mut faults);
+        faults.log_changes_since(&self.live.walk_faults.borrow());
+        self.live.walk_faults.replace(faults);
+        walk
+    }
+
+    fn walk_claims(&self, faults: &mut WalkFaults) -> ClaimWalk {
         let mut walk = ClaimWalk {
             claims: Vec::new(),
             complete: true,
@@ -79,8 +110,8 @@ impl Core {
             };
             if open {
                 self.live_claims(&origin, &mut walk);
-            } else {
-                self.persisted_claims(&origin, &mut walk);
+            } else if !self.library().is_remote_window(info.id) {
+                self.persisted_claims(&origin, &mut walk, faults);
             }
         }
         let Some(persistence) = self.persistence.as_ref() else {
@@ -88,7 +119,7 @@ impl Core {
         };
         // an unenumerable directory hides unindexed panes entirely, so the silence must not read as "none"
         let Some(strays) = persistence.stray_window_ids(&indexed) else {
-            tracing::warn!("the live-session claim walk could not enumerate the windows directory");
+            faults.directory = true;
             walk.complete = false;
             return walk;
         };
@@ -98,7 +129,7 @@ impl Core {
                 name: None,
                 state: OwnerWindowState::Unindexed,
             };
-            self.persisted_claims(&origin, &mut walk);
+            self.persisted_claims(&origin, &mut walk, faults);
         }
         walk
     }
@@ -139,17 +170,22 @@ impl Core {
         }
     }
 
-    fn persisted_claims(&self, origin: &Origin, walk: &mut ClaimWalk) {
-        let snapshot = self
-            .persistence
-            .as_ref()
-            .and_then(|persistence| persistence.read_window_checked(origin.id).ok());
-        let Some(snapshot) = snapshot else {
-            tracing::warn!(window = %origin.id, "the live-session claim walk could not read the window");
-            walk.complete = false;
-            return;
-        };
-        claim_snapshot(origin, &snapshot, walk);
+    fn persisted_claims(&self, origin: &Origin, walk: &mut ClaimWalk, faults: &mut WalkFaults) {
+        let read = self.persistence.as_ref().map_or_else(
+            || Err("this instance keeps no window files".to_owned()),
+            |persistence| {
+                persistence
+                    .read_window_checked(origin.id)
+                    .map_err(|error| error.to_string())
+            },
+        );
+        match read {
+            Ok(snapshot) => claim_snapshot(origin, &snapshot, walk),
+            Err(error) => {
+                faults.windows.insert(origin.id, error);
+                walk.complete = false;
+            }
+        }
     }
 }
 
