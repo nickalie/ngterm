@@ -514,18 +514,19 @@ def test_unknown_workspace_target(ctl, cmd, args):
 
 
 @pytest.mark.covers("workspace.focus", "workspace.filter", "session.close", "field:tree.session.active")
-def test_a_close_passes_over_a_neighbor_that_the_focus_filter_hides(ctl):
-    """Nobody selected the two other sessions yet, so the sidebar's order decides, and the nearest one is hidden."""
+def test_a_close_passes_over_a_session_that_the_focus_filter_hides(ctl):
+    """Nobody selected the two other sessions yet, so the sidebar's order decides, and the first one is hidden."""
     _clear_focus(ctl)
-    created = [assert_ok(ctl.request("workspace.new", name=name))["id"] for name in ("first", "hidden", "last")]
-    first, _, last = (
+    created = [assert_ok(ctl.request("workspace.new", name=name))["id"] for name in ("hidden", "first", "last")]
+    _, first, last = (
         assert_ok(ctl.request("session.new", workspace=wid, noSelect=True))["id"] for wid in created
     )
     try:
-        for wid in (created[0], created[2]):
+        # selected before the filter is on, which else selects the first session it shows
+        assert_ok(ctl.request("session.select", last))
+        for wid in created[1:]:
             assert_ok(ctl.request("workspace.focus", wid, mode="add"))
         assert_ok(ctl.request("workspace.filter", mode="on"))
-        assert_ok(ctl.request("session.select", last))
         assert_ok(ctl.request("session.close", last))
         assert active_session_id(ctl.tree()) == first
     finally:

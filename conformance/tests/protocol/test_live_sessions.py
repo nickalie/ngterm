@@ -2913,3 +2913,47 @@ def test_a_presenters_answer_is_taken_only_when_the_ask_could_give_it(live):
                 assert got == {"result": "escaped"}, name
             else:
                 assert_subset(got, {"result": "answered", **expected})
+
+
+@LIVE_IN_ANY_SHELL
+@pytest.mark.covers(
+    "session.overlay.job.run",
+    "session.overlay.open",
+    "session.overlay.close",
+    "session.overlay.result",
+    streams=("session.overlay.job.run",),
+)
+def test_a_presenters_overlay_that_never_exits_leaves_why_it_ended(live):
+    with _page_presenter(live) as (sid, presenter, gen):
+        rev = itertools.count(2)
+
+        def opened():
+            assert_ok(live.request("session.overlay.open", sid, command="true"))
+            return wait_frame(presenter.read, "overlay.request", presenter.send)["overlay"]["job"]
+
+        def ended(why):
+            live.wait_tree(lambda tree: "remoteOverlays" not in find_session(tree, sid))
+            assert_error(live.request("session.overlay.result", sid), f"overlay ended: {why}")
+
+        # the presenter cannot show it
+        presenter.send({"kind": "overlay.rejected", "gen": gen, "rev": next(rev), "overlay": {"job": opened()}})
+        ended("launch-failed")
+
+        for line, why in (
+            ({"kind": "launch-failed", "reason": "no such program"}, "launch-failed"),
+            ({"kind": "canceled"}, "canceled"),
+            # the helper never told how the program ended: its connection closes on a frame that only the origin sends
+            ({"kind": "cancel"}, "unknown"),
+        ):
+            with live.stream("session.overlay.job.run", opened()) as helper:
+                assert helper.read()["kind"] == "context"
+                helper.send({"kind": "started"})
+                helper.send(line)
+                ended(why)
+
+        # a close tells the helper to stop its program
+        with live.stream("session.overlay.job.run", opened()) as helper:
+            assert helper.read()["kind"] == "context"
+            helper.send({"kind": "started"})
+            assert_ok(live.request("session.overlay.close", sid))
+            assert wait_frame(helper.read, "cancel", helper.send) == {"kind": "cancel"}
