@@ -252,6 +252,7 @@ fn an_unstarted_surface_refuses_io_and_reports_no_terminal_geometry() {
     assert_eq!(surface.pane_token(), "waiting");
     assert!(!surface.is_realized());
     assert!(!surface.is_live_session());
+    assert!(!surface.live_session_answered());
     assert!(!surface.type_text("hello\n"));
     assert!(!surface.binding_action("text:hello"));
     assert_eq!(surface.read_text(TextScope::Screen), None);
@@ -914,6 +915,7 @@ fn a_catalog_sync_returns_once_its_live_terminals_first_attach_is_answered() {
     let surface = scratch_surface(&panes, session, &token);
     let pane = surface.0.pane.borrow().clone().expect("the live terminal started");
     assert!(pane.wait_first_attach(std::time::Duration::ZERO));
+    assert!(surface.live_session_answered());
     assert!(
         panes.take_unsettled(),
         "the mount changed the model, which the caller settles"
@@ -962,6 +964,8 @@ fn a_catalog_sync_gives_up_on_a_daemon_that_never_answers() {
         !pane.wait_first_attach(std::time::Duration::ZERO),
         "the silent server answered"
     );
+    assert!(surface.is_live_session());
+    assert!(!surface.live_session_answered());
     panes.teardown_all();
     drop(silent);
 }

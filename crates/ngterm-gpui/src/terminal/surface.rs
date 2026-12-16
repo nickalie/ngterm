@@ -91,6 +91,13 @@ impl Surface for TerminalSurface {
         self.shared.is_live() && self.shared.is_realized()
     }
 
+    fn live_session_answered(&self) -> bool {
+        self.shared.is_live()
+            && self
+                .pane()
+                .is_some_and(|pane| pane.wait_first_attach(std::time::Duration::ZERO))
+    }
+
     /// As in the GTK build: the reports of every pane already reach the session.
     fn promote_to_primary(&mut self) {}
 

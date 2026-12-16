@@ -146,6 +146,10 @@ impl Surface for HeadlessSurface {
         self.0.live.get() && self.is_realized()
     }
 
+    fn live_session_answered(&self) -> bool {
+        self.0.live.get() && self.pane().is_some_and(|pane| pane.wait_first_attach(Duration::ZERO))
+    }
+
     fn promote_to_primary(&mut self) {}
 
     /// The keyboard's path, as the GPUI surface's `type_text`: each run as key text, each line ending as Return, a

@@ -207,12 +207,12 @@ impl Core {
     /// Where a pane carrying `token` reads and types: the daemon once its attach reported a role, the surface for the
     /// viewport of a pane that leads (`viewport`: a plain `session.text`, the one read whose meaning is the pane's own
     /// scrolled view). The server's scratch attaches with no lead, so no role says when a viewer sizes it: its daemon
-    /// always answers.
+    /// answers from its first attach on. Before that the daemon may not exist, and the surface keeps what is typed.
     pub(crate) fn pane_source(&self, surface: &dyn Surface, viewport: bool) -> PaneSource {
         let Ok(identity) = Uuid::parse_str(surface.pane_token()) else {
             return PaneSource::Surface;
         };
-        if surface.is_live_session() && self.is_server_scratch(identity) {
+        if surface.live_session_answered() && self.is_server_scratch(identity) {
             return PaneSource::Daemon(scratch_daemon_name(identity));
         }
         let covered = self.live.leads.covered(identity);

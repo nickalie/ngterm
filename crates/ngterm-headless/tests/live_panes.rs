@@ -386,3 +386,44 @@ fn a_stopped_session_leaves_another_sessions_program_readable() -> TestResult {
     assert_eq!(saved["foregroundCommand"], json!(program), "the quit capture: {saved}");
     Ok(())
 }
+
+/// A stopped process, which goes on when this is dropped.
+struct Stopped(i32);
+
+impl Stopped {
+    fn new(pid: i32) -> Self {
+        signal(pid, libc::SIGSTOP);
+        Self(pid)
+    }
+}
+
+impl Drop for Stopped {
+    fn drop(&mut self) {
+        signal(self.0, libc::SIGCONT);
+    }
+}
+
+fn parent_of(pid: i32) -> TestResult<i32> {
+    let output = Command::new("ps")
+        .args(["-o", "ppid=", "-p", &pid.to_string()])
+        .output()?;
+    Ok(String::from_utf8(output.stdout)?.trim().parse()?)
+}
+
+/// The session server is stopped while the scratch opens, so the text comes before the scratch has a live session.
+#[test]
+fn text_typed_before_a_scratch_has_its_live_session_reaches_its_shell() -> TestResult {
+    let fixture = Fixture::start()?;
+    let (id, _) = fixture.job_session("scratched", 6103)?;
+    let server = parent_of(shell_of(&fixture, &pane_token(&fixture, &id)?)?)?;
+    let typed = fixture.root.path().join("typed");
+    let stopped = Stopped::new(server);
+    fixture.ok(&json!({"cmd": "session.scratch", "target": id, "args": {"mode": "on"}}))?;
+    fixture.ok(&json!({"cmd": "session.type", "target": id,
+                       "args": {"pane": "scratch", "text": format!("echo typed > '{}'\n", typed.display())}}))?;
+    drop(stopped);
+    eventually("the typed command's file", || {
+        std::fs::read_to_string(&typed).ok().filter(|text| text == "typed\n")
+    });
+    Ok(())
+}

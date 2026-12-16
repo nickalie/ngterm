@@ -139,6 +139,7 @@ impl<S: 'static> MainLoop<S> for FakeMainLoop<S> {
 #[derive(Debug, Default)]
 struct SurfaceState {
     realized: bool,
+    attach_unanswered: bool,
     unreadable: bool,
     lines: Vec<String>,
     selection: Option<String>,
@@ -241,6 +242,11 @@ impl FakeSurfaceProbe {
         self.state.borrow_mut().realized = realized;
     }
 
+    /// Sets whether the daemon of a live pane answered its first attach; a new surface's did.
+    pub fn set_live_session_answered(&self, answered: bool) {
+        self.state.borrow_mut().attach_unanswered = !answered;
+    }
+
     /// Sets whether [`Surface::read_text`] fails while realized, as a failed buffer read does.
     pub fn set_unreadable(&self, unreadable: bool) {
         self.state.borrow_mut().unreadable = unreadable;
@@ -302,6 +308,10 @@ impl Surface for FakeSurface {
 
     fn is_live_session(&self) -> bool {
         self.live_session
+    }
+
+    fn live_session_answered(&self) -> bool {
+        self.live_session && !self.state.borrow().attach_unanswered
     }
 
     fn promote_to_primary(&mut self) {

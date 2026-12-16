@@ -1297,6 +1297,7 @@ fn an_unrealized_surface_does_nothing(cx: &mut TestAppContext) {
     assert_eq!(surface.pane_token(), "pane-token");
     assert!(!surface.is_realized());
     assert!(!surface.is_live_session());
+    assert!(!surface.live_session_answered());
     assert!(!surface.type_text("x"));
     assert_eq!(surface.read_text(TextScope::Screen), None);
     assert_eq!(surface.read_selection(), None);

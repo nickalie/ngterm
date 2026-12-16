@@ -381,3 +381,30 @@ fn the_servers_scratch_is_read_and_typed_into_through_its_live_session() {
     assert!(typed.ok, "{typed:?}");
     assert_eq!(host.session(&name).unwrap().typed, b"ls");
 }
+
+/// `session scratch on`, then `session type` at once: the scratch's live session is not there yet, so its terminal
+/// takes the text and keeps it for the attach.
+#[test]
+fn text_typed_before_the_servers_scratch_has_its_live_session_goes_to_its_terminal() {
+    let mut fixture = server();
+    let identity = Uuid::new_v4();
+    let surface = FakeSurface::new(uuid_string(identity)).with_live_session(true);
+    let probe = surface.probe();
+    probe.set_live_session_answered(false);
+    scratch(&mut fixture, identity, true);
+    let session = fixture.sessions[0];
+    let found = fixture.store_mut().unwrap().session_mut(session).unwrap();
+    found.scratch_surface.replace(Box::new(surface));
+
+    let typed = fixture.send(
+        Command::Session(SessionCmd::Type),
+        Some(&wire(session)),
+        args(|a| {
+            a.pane = Some("scratch".into());
+            a.text = Some("ls\n".into());
+        }),
+    );
+
+    assert!(typed.ok, "{typed:?}");
+    assert_eq!(probe.typed(), ["ls\n"]);
+}
