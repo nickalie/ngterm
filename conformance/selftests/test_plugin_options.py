@@ -305,6 +305,59 @@ def test_on_windows_only_the_mirror_cases_that_stop_the_server_skip_and_must_pas
     assert problems and not [problem for problem in problems if any(stop in problem for stop in stops)], problems
 
 
+@pytest.mark.parametrize(
+    ("platform", "claimed", "lacking", "skipped"),
+    [
+        ("win32", "cmd-command-line", "posix-command-line", "test_help_links_the_command_line_tool"),
+        ("linux", "posix-command-line", "cmd-command-line", "test_help_leaves_the_user_path"),
+    ],
+)
+def test_must_pass_excuses_only_the_installer_case_of_the_other_hosts(
+    pytester: pytest.Pytester, monkeypatch: pytest.MonkeyPatch, bin_path: Path,
+    platform: str, claimed: str, lacking: str, skipped: str,
+) -> None:
+    host = Profile(parity_level="999.0.0", capabilities=frozenset({"agent-chat", claimed}))
+    monkeypatch.setattr(RustAdapter, "profile", property(lambda _: host))
+    source = Path(__file__).resolve().parents[1] / "tests/ui/test_agent_installers.py"
+    installers = pytester.makepyfile(test_agent_installers=source.read_text(encoding="utf-8"))
+    pytester.makeconftest(
+        """
+        import pytest
+
+        @pytest.fixture
+        def launch(impl_options):
+            pass
+
+        @pytest.fixture
+        def ui_for():
+            pass
+        """
+    )
+
+    class Host:
+        @pytest.hookimpl(tryfirst=True)
+        def pytest_pycollect_makemodule(self, module_path: Path, parent: pytest.Collector):
+            if module_path != installers:
+                return None
+            module = pytest.Module.from_parent(parent, path=module_path)
+            with monkeypatch.context() as patch:
+                patch.setattr("sys.platform", platform)
+                _ = module.obj
+            return module
+
+        # No app runs: a case that is not skipped passes.
+        @pytest.hookimpl(tryfirst=True)
+        def pytest_pyfunc_call(self) -> bool:
+            return True
+
+    result = pytester.runpytest(
+        "--impl", "rust", "--bin", str(bin_path), "--must-pass", "agent-chat", "-v", "-rs", plugins=[Host()]
+    )
+    result.assert_outcomes(passed=7, skipped=1)
+    result.stdout.fnmatch_lines([f"*::{skipped}* SKIPPED*", f"*unsupported: rust lacks {lacking}*"])
+    assert result.ret == pytest.ExitCode.OK
+
+
 def test_scrub_environ_prefixes() -> None:
     environ = {
         "AGTERM_SOCKET": "/s",

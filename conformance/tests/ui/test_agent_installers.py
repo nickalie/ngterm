@@ -242,7 +242,10 @@ def test_the_welcome_installs_only_what_stays_checked(launch, ui_for, picked):
     assert (home / PACKAGE).is_dir() == (picked == "hooks")
 
 
-@pytest.mark.skipif(WINDOWS, reason="Windows puts the folder of the tool on the PATH and links nothing")
+# Not a skipif marker, here and below: `--must-pass agent-chat` excuses only a skip for a capability the build lacks.
+@pytest.mark.requires(
+    "posix-command-line", reason="Windows puts the folder of the tool on the PATH and links nothing"
+)
 def test_help_links_the_command_line_tool_once_and_keeps_a_file_of_the_user(adapter, launch, ui_for):
     ctl = launch()
     ui = ui_for(ctl)
@@ -267,7 +270,7 @@ def test_help_links_the_command_line_tool_once_and_keeps_a_file_of_the_user(adap
     assert link.read_text() == "mine\n"
 
 
-@pytest.mark.skipif(not WINDOWS, reason="the user PATH of Windows")
+@pytest.mark.requires("cmd-command-line", reason="the user PATH of Windows")
 def test_help_leaves_the_user_path_when_the_folder_of_the_tool_is_on_it(adapter, launch, ui_for):
     """The folder is on the PATH of the app, so the install must not write the account's own `PATH` value. The write
     itself has no private place to go: `ngterm-app` tests it on a registry key of its own."""

@@ -1234,21 +1234,6 @@ fn a_skill_that_cannot_be_replaced_stays_whole() {
     }
 }
 
-/// Makes a file at `path` that no copy can read: a dangling link, or on Windows a file held open by the returned handle.
-fn uncopyable(path: &Path) -> Option<fs::File> {
-    #[cfg(unix)]
-    {
-        symlink("nowhere", path).unwrap();
-        None
-    }
-    #[cfg(windows)]
-    {
-        use std::os::windows::fs::OpenOptionsExt;
-        let mut options = fs::OpenOptions::new();
-        Some(options.write(true).create_new(true).share_mode(0).open(path).unwrap())
-    }
-}
-
 /// A copy that fails part way, after some files landed, leaves the earlier skill and nothing beside it.
 #[test]
 fn a_skill_copy_that_fails_leaves_the_earlier_skill() {
@@ -1260,7 +1245,16 @@ fn a_skill_copy_that_fails_leaves_the_earlier_skill() {
     fs::create_dir_all(broken.join("last")).unwrap();
     fs::write(broken.join("SKILL.md"), skill::MARKER).unwrap();
     fs::write(broken.join("last/good.md"), "x").unwrap();
-    let _held = uncopyable(&broken.join("last/bad.md"));
+    // no copy can read it: a dangling link, or on Windows a file held open
+    let bad = broken.join("last/bad.md");
+    #[cfg(unix)]
+    symlink("nowhere", &bad).unwrap();
+    #[cfg(windows)]
+    let _held = {
+        use std::os::windows::fs::OpenOptionsExt;
+        let mut options = fs::OpenOptions::new();
+        options.write(true).create_new(true).share_mode(0).open(&bad).unwrap()
+    };
     home.env.skill = Some(broken);
 
     let report = skill::apply(&skill::plan(&home.env, None).unwrap());
