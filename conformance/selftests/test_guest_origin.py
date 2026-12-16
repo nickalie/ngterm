@@ -10,11 +10,11 @@ import time
 from pathlib import Path
 
 import pytest
-from agterm_conformance import guest_origin, loopback_ssh, transport
+from agterm_conformance import guest_origin, transport
 from agterm_conformance.guest_origin import GuestError, GuestOrigin, GuestPath, configured_command, make_origin
 from agterm_conformance.impls import base
 from agterm_conformance.impls.rust import RustAdapter
-from agterm_conformance.remote_origin import ORIGIN_HOST, RemoteOrigin
+from agterm_conformance.remote_origin import ORIGIN_HOST, RemoteOrigin, require_login_host
 
 pytestmark = pytest.mark.skipif(not sys.platform.startswith("linux"), reason="the guest is Linux")
 
@@ -34,18 +34,16 @@ def stage(tmp_path: Path, fake_bin: Path) -> Path:
 
 
 @pytest.fixture
-def command(stage: Path) -> list[str]:
-    _, reason = loopback_ssh.find_openssh()
-    if reason is not None:
-        pytest.skip(reason)
+def command(stage: Path, monkeypatch: pytest.MonkeyPatch) -> list[str]:
+    monkeypatch.delenv("CI", raising=False)
+    require_login_host(RustAdapter.ctl_name)
     return [
         "env", f"PYTHONPATH={SUITE}", sys.executable, "-m", "agterm_conformance.guest_origin", "--stage", str(stage),
     ]
 
 
 @pytest.fixture
-def origin(command: list[str], tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
-    monkeypatch.delenv("CI", raising=False)
+def origin(command: list[str], tmp_path: Path):
     started = GuestOrigin(RustAdapter(None), tmp_path / "viewer", command)
     try:
         yield started.start()
