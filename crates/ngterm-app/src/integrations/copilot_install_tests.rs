@@ -347,7 +347,7 @@ fn copilot_hooks_replace_the_cookbook_recipe_file() {
     );
     assert!(outcome.text().contains(
         "Copilot CLI hooks are set up in ~/.copilot/hooks/ngterm-status.json, and the cookbook recipe's \
-         ~/.copilot/hooks/copilot-status-hooks.json was moved to .bak. Restart Copilot to load them."
+         ~/.copilot/hooks/copilot-status-hooks.json was moved to a .bak file beside it. Restart Copilot to load them."
     ));
 }
 
@@ -455,6 +455,8 @@ fn a_moved_recipe_keeps_a_backup_of_the_user() {
     assert_eq!(outcome.copilot, CopilotResult::ReplacedCookbook);
     assert_eq!(home.read(backup), "mine");
     assert_eq!(home.read(&format!("{backup}.1")), COOKBOOK_FILE);
+    let text = outcome.text();
+    assert!(text.contains("was moved to a .bak file beside it."), "{text}");
 }
 
 #[test]

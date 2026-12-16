@@ -671,6 +671,32 @@ fn the_old_pi_extension_goes_only_when_it_is_ours() {
     }
 }
 
+#[test]
+fn read_only_old_plugins_stay() {
+    let home = Home::new();
+    home.mkdir(".pi/agent");
+    let config = home.path(".config/opencode");
+    let (plugin, marker) = Version::V1.legacy_plugin(&config);
+    let kept = [
+        (home.path(OLD_PLUGINS[0]), config::LEGACY_PI_EXTENSION_MARKER),
+        (plugin, marker),
+    ];
+    for (path, marker) in &kept {
+        fs::create_dir_all(path.parent().unwrap()).unwrap();
+        fs::write(path, old_plugin(marker, OUR_DIR)).unwrap();
+        set_read_only(path, true);
+    }
+
+    let outcome = home.install_hooks(&OpenCodeStart::Install(Version::V2), Some(&opencode_v2(&config)));
+
+    assert_eq!(outcome.pi, PiResult::Installed);
+    assert!(matches!(outcome.opencode, OpenCodeResult::Installed(Version::V2, _)));
+    for (path, marker) in &kept {
+        assert_eq!(fs::read_to_string(path).unwrap(), old_plugin(marker, OUR_DIR));
+        set_read_only(path, false);
+    }
+}
+
 /// A symlinked old v2 plugin folder goes by itself, the link only: nothing inside its target is removed, in the
 /// `OpenCode` configuration and in the script directory alike.
 #[cfg(unix)]
@@ -1304,7 +1330,8 @@ fn the_skill_installs_idempotently_for_omp_and_preserves_a_users_skill() {
     assert_eq!(user_owned.read(".omp/agent/skills/ngterm/SKILL.md"), contents);
 }
 
-/// A link to nowhere, and one to a skill that an install made: the link, its target and the text there stay.
+/// A skill directory, a `SKILL.md` or a deeper file that is a link, also to a text with our marker: the link, its target
+/// and the text there stay.
 #[cfg(unix)]
 #[test]
 fn a_symlink_at_the_skill_destination_is_the_users() {
@@ -1319,6 +1346,19 @@ fn a_symlink_at_the_skill_destination_is_the_users() {
         assert!(report.installed.is_empty() && report.is_warning(), "{report:?}");
         assert_eq!(fs::read_link(&link).unwrap(), target);
         fs::remove_file(&link).unwrap();
+    }
+    for linked in ["SKILL.md", "examples/one.md"] {
+        home.write(".claude/skills/ngterm/SKILL.md", marked);
+        home.mkdir(".claude/skills/ngterm/examples");
+        let file = link.join(linked);
+        let _ = fs::remove_file(&file);
+        symlink(home.path("dotfiles/skill/SKILL.md"), &file).unwrap();
+        let before = home.snapshot();
+        let report = skill::apply(&skill::plan(&home.env, None).unwrap());
+        assert!(report.installed.is_empty() && report.is_warning(), "{report:?}");
+        assert_eq!(fs::read_link(&file).unwrap(), home.path("dotfiles/skill/SKILL.md"));
+        assert_eq!(home.snapshot(), before);
+        fs::remove_dir_all(&link).unwrap();
     }
     assert_eq!(home.read("dotfiles/skill/SKILL.md"), marked);
 }

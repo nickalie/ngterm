@@ -108,7 +108,7 @@ COPILOT_HOME_ABSENT = (
 )
 COPILOT_REPLACED = (
     "Copilot CLI hooks are set up in {root}/hooks/ngterm-status.json, and the cookbook recipe's "
-    "{root}/hooks/copilot-status-hooks.json was moved to .bak. Restart Copilot to load them."
+    "{root}/hooks/copilot-status-hooks.json was moved to a .bak file beside it. Restart Copilot to load them."
 )
 COPILOT_KEPT = (
     "Copilot CLI hooks are set up in {root}/hooks/ngterm-status.json, but {root}/hooks/copilot-status-hooks.json was "

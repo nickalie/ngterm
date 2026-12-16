@@ -49,10 +49,11 @@ Linux build unless it names another OS.
   custom OMP config directories and named profiles need manual installation into their own `extensions/` and
   `skills/` directories. The resource is maintained in `build/patches/agent-status/0012-oh-my-pi.patch`.
 - The installers keep more of the user's files than upstream's. A read-only file that needs a change stays, where
-  upstream replaces it: for the Claude Code and Codex configs this stops the install, for the others it is a warning.
-  A skill directory that is a symlink, and a skill whose `SKILL.md` the user made read-only, are skipped with a
-  message. A backup replaces no earlier one: the next goes to `.bak.1`, and so on. A skill update is made in the
-  folder `.ngterm-update` beside the skill, and the next update settles one that a crash stopped.
+  upstream replaces it: for the Claude Code and Codex configs this stops the install, for the others it is a warning,
+  and for a plugin from before the rename only a log line. A skill that is or holds a symlink, and a skill whose
+  `SKILL.md` the user made read-only, are skipped with a message. A backup replaces no earlier one: the next goes to
+  `.bak.1`, and so on. A skill update is made in the folder `.ngterm-update` beside the skill, and the next update
+  settles one that a crash stopped.
 - Another extension beyond upstream: Install Agent Status Hooks… also wires a restore adapter
   (`resources/agent-status/ngterm-agent-restore.sh`) into Claude Code's `SessionStart` and `SessionEnd` hooks (Claude
   Code only: Codex gets no restore hooks). On every session start it pins the pane's `session restore` line to the
@@ -599,8 +600,8 @@ and how this build does it where the OS matters:
   login-shell probe, else `~/.copilot`; a missing `COPILOT_HOME` gets no fallback), the installer writes the hooks
   file `hooks/ngterm-status.json` there (upstream's name is `agterm-status.json`). It rewrites that file only while
   each hook in it runs the adapter with one action. An unchanged copy of the cookbook recipe's
-  `hooks/copilot-status-hooks.json` that calls ngterm's status wrapper moves to `.bak`; a changed or read-only one
-  stays and is reported. On Windows the file's commands are `powershell` ones that start
+  `hooks/copilot-status-hooks.json` that calls ngterm's status wrapper moves to a `.bak` file; a changed or
+  read-only one stays and is reported. On Windows the file's commands are `powershell` ones that start
   `ngterm-copilot-status.ps1` with the 10 s timeout of the PowerShell form, and that adapter shares the ancestor walk in `agent-owner.ps1`
   (`build/patches/agent-status/0016-copilot-windows.patch`). As upstream, a Copilot question (`elicitation_dialog`)
   is not mapped, so it shows as active.

@@ -68,6 +68,13 @@ pub fn symlink_target(path: &Path) -> Option<PathBuf> {
     Some(path.parent().map_or_else(|| link.clone(), |parent| parent.join(&link)))
 }
 
+/// Whether `path` or anything in the tree under it is a symlink. [`copy_tree`] makes none, so each is the user's.
+#[must_use]
+pub fn holds_symlink(path: &Path) -> bool {
+    symlink_target(path).is_some()
+        || fs::read_dir(path).is_ok_and(|entries| entries.flatten().any(|entry| holds_symlink(&entry.path())))
+}
+
 /// Writes `text` to `path` atomically (a sibling temp renamed over it) with `mode` when given, so a rewrite keeps a
 /// restrictive mode instead of the fresh file's default (upstream's `AgentHooksInstall.writeFile`). The temp carries
 /// that mode before any contents reach it, so a chmod-600 file's text is never readable more widely, not even for the
@@ -166,6 +173,16 @@ pub fn check_writable(path: &Path) -> io::Result<()> {
     Ok(())
 }
 
+/// Removes the user's file at `path`, or the link there and never its target, unless [`check_writable`] refuses.
+///
+/// # Errors
+///
+/// The file is read-only or could not be removed.
+pub fn remove_writable(path: &Path) -> io::Result<()> {
+    check_writable(path)?;
+    fs::remove_file(path)
+}
+
 /// Saves `text` as the backup `path`, or under the first free numbered name (`<path>.1`, …) when other contents are
 /// there: an earlier backup, or a file of the user's, stays. A backup that already holds `text` is enough.
 ///
@@ -234,17 +251,24 @@ pub fn copy_tree(source: &Path, destination: &Path) -> io::Result<()> {
         if entry.file_type()?.is_dir() {
             copy_tree(&from, &to)?;
         } else {
-            if entry_exists(&to) && !to.is_dir() {
-                fs::remove_file(&to)?;
-            }
-            fs::copy(&from, &to)?;
-            // after a power loss, a rename can outlive the contents of a file that was not synced
-            if let Ok(copy) = fs::OpenOptions::new().write(true).open(&to) {
-                copy.sync_all()?;
-            }
+            copy_file(&from, &to)?;
         }
     }
     Ok(())
+}
+
+/// Copies the file `from` over the file or absence at `to`. The contents are on the disk before this returns: after a
+/// power loss, a later rename can outlive contents that were not synced. The mode comes last, because a read-only copy
+/// cannot be opened again for the sync.
+fn copy_file(from: &Path, to: &Path) -> io::Result<()> {
+    let mut source = fs::File::open(from)?;
+    if entry_exists(to) && !to.is_dir() {
+        fs::remove_file(to)?;
+    }
+    let mut copy = fs::File::create_new(to)?;
+    io::copy(&mut source, &mut copy)?;
+    copy.sync_all()?;
+    copy.set_permissions(source.metadata()?.permissions())
 }
 
 /// Removes whatever is at `path`: a symlink or file is unlinked, a directory removed with its contents. Absent is fine.

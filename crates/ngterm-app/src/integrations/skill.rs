@@ -3,7 +3,7 @@
 //! (`$CODEX_HOME/skills/ngterm`, default `~/.codex/skills/ngterm`) and Oh My Pi (`~/.omp/agent/skills/ngterm`), Claude
 //! Code's when none is present.
 //! Idempotent, and a same-named skill the user wrote (`SKILL.md` absent, unreadable or unmarked) is never overwritten,
-//! nor is a skill directory that is a symlink or a `SKILL.md` that the user made read-only.
+//! nor is a skill that is or holds a symlink, or one whose `SKILL.md` the user made read-only.
 //!
 //! The skill is named `ngterm`, not upstream's `agterm`: upstream installs its own `agterm` skill into the same agents'
 //! directories, and that one drives agterm through its `agtermctl`. This build's skill drives it through `ngtermctl`
@@ -147,13 +147,10 @@ pub fn plan(env: &Environment, probe: Option<&Probe>) -> Result<SkillPlan, Insta
             if target.agent == "Codex" {
                 target.skill_directory = codex_directory.join("skills").join(SKILL_NAME);
             }
-            // a symlink there, dangling or not, is the user's, whatever its target holds (upstream replaces a live one)
             let directory_exists = files::entry_exists(&target.skill_directory);
-            let existing = match files::symlink_target(&target.skill_directory) {
-                Some(_) => None,
-                None => fs::read_to_string(target.skill_directory.join("SKILL.md")).ok(),
-            };
-            if !may_overwrite(directory_exists, existing.as_deref()) {
+            let existing = fs::read_to_string(target.skill_directory.join("SKILL.md")).ok();
+            // a skill with a symlink is the user's, whatever the text says (upstream replaces it)
+            if files::holds_symlink(&target.skill_directory) || !may_overwrite(directory_exists, existing.as_deref()) {
                 return TargetPlan::UserOwned(target);
             }
             let fresh_skills_dir = !target.skill_directory.parent().is_some_and(Path::exists);

@@ -7,7 +7,8 @@
 //! include the restore adapter's (an ngterm extension: [`config::RESTORE_WRAPPER_NAME`]) and the mail adapter's
 //! ([`config::MAIL_WRAPPER_NAME`]); Codex gets neither (its mail goes through its lifecycle adapter). Claude, Codex
 //! and agy configs get a `.bak` first (the Copilot hooks file is ngterm's alone and gets none), and an earlier backup
-//! stays; every rewrite keeps a symlinked file's link and its target's mode, and no read-only file is replaced.
+//! stays; every rewrite keeps a symlinked file's link and its target's mode, and no read-only file of the user's is
+//! replaced or removed.
 //! Idempotent: a second run refreshes the baked path and changes nothing else. An install over one in
 //! [`legacy_script_dir`] (this build's before it had its own) moves every reference onto the new directory instead
 //! of adding a second set.
@@ -139,7 +140,7 @@ pub enum CopilotPlan {
 pub enum CopilotCookbook {
     /// No such file, or one that runs nothing of ngterm's.
     None,
-    /// The recipe exactly as published: saved beside itself as `.bak`, which Copilot does not load, then removed.
+    /// The recipe exactly as published: saved beside itself as a `.bak` file, which Copilot does not load, then removed.
     Move { path: PathBuf, contents: String },
     /// A file that runs ngterm's scripts but differs from the recipe, or could not be read: left in place.
     Kept,
@@ -289,7 +290,7 @@ impl AgyResult {
 pub enum CopilotResult {
     Installed,
     AlreadyConfigured,
-    /// The hooks file is in place, and the cookbook recipe's file moved to `.bak`.
+    /// The hooks file is in place, and the cookbook recipe's file moved to a `.bak` file beside it.
     ReplacedCookbook,
     /// The hooks file is in place, but a cookbook file that runs ngterm's scripts stayed: it differs from the recipe,
     /// is read-only, or could not be read, backed up or removed.
@@ -542,8 +543,8 @@ pub fn copilot_text(copilot: CopilotResult, copilot_home: Option<&Path>) -> Stri
         CopilotResult::Installed => format!("Copilot CLI hooks installed to {file}. Restart Copilot to load them."),
         CopilotResult::AlreadyConfigured => format!("Copilot CLI hooks are already present in {file}."),
         CopilotResult::ReplacedCookbook => format!(
-            "Copilot CLI hooks are set up in {file}, and the cookbook recipe's {cookbook} was moved to .bak. \
-             Restart Copilot to load them."
+            "Copilot CLI hooks are set up in {file}, and the cookbook recipe's {cookbook} was moved to a .bak file \
+             beside it. Restart Copilot to load them."
         ),
         CopilotResult::CookbookKept => format!(
             "Copilot CLI hooks are set up in {file}, but {cookbook} was left in place because it differs from the \
@@ -846,14 +847,14 @@ fn is_link(path: &Path) -> bool {
     fs::symlink_metadata(path).is_ok_and(|metadata| metadata.file_type().is_symlink())
 }
 
-/// Removes `stale`: a file or link itself (never a link's target), a directory only when empty. A failure only logs:
-/// what replaces them is already in place.
+/// Removes `stale`: a file or link itself (never a link's target), a directory only when empty. A read-only file
+/// stays. A failure only logs: what replaces them is already in place.
 fn remove_stale<'a>(stale: impl IntoIterator<Item = &'a PathBuf>) {
     for path in stale {
         let removed = match fs::symlink_metadata(path) {
             Err(err) if err.kind() == std::io::ErrorKind::NotFound => continue,
             Ok(metadata) if metadata.is_dir() => fs::remove_dir(path),
-            _ => fs::remove_file(path),
+            _ => files::remove_writable(path),
         };
         if let Err(err) = removed {
             tracing::warn!(path = %path.display(), %err, "agent hooks: a file from before the rename was left");
@@ -1228,7 +1229,7 @@ fn apply_copilot(copilot: &CopilotPlan) -> CopilotResult {
             let backup = PathBuf::from(config::backup_path(&path.to_string_lossy()));
             let moved = files::check_writable(path)
                 .and_then(|()| files::write_backup(contents, &backup, mode))
-                .and_then(|()| fs::remove_file(path));
+                .and_then(|()| files::remove_writable(path));
             match moved {
                 Ok(()) => CopilotResult::ReplacedCookbook,
                 Err(_) => CopilotResult::CookbookKept,
@@ -1284,8 +1285,7 @@ fn remove_managed_v1_plugin(configuration_directory: &Path) -> Option<OpenCodeRe
     if !Version::V1.may_overwrite(true, Some(&existing)) {
         return Some(OpenCodeResult::V1CleanupUserOwned(destination));
     }
-    files::check_writable(&destination)
-        .and_then(|()| fs::remove_file(&destination))
+    files::remove_writable(&destination)
         .err()
         .map(|_| OpenCodeResult::V1CleanupFailed(destination))
 }
