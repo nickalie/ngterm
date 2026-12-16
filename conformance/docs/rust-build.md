@@ -282,8 +282,8 @@ echo it gets `page.closed` with upstream's `channel-lost` reason, and an agterm 
 page to that. This build's origin parks a page for that reason too. A close of the page alone sends a plain
 `page.closed`. When the row goes, an origin that echoes `page.detached` hears nothing, and each other origin gets a
 plain `page.closed`. The end of the stream or of the app sends nothing. The end of the page's channel can arrive before
-the viewer's `page.closed`. The `offer` number of the request, which each report echoes, lets that late close end the
-parked page. A close without it (a viewer of v0.2.15 or older) leaves the page parked. After the next presenter takes
+the viewer's `page.closed`. The `offer` number of the request, which each report of the page's state or end echoes,
+lets that late close end the parked page. A close without it (a viewer of v0.2.15 or older) leaves the page parked. After the next presenter takes
 the page, a late close of the earlier one changes nothing, where upstream ends the page. Its tests are in
 `tests/protocol/test_live_sessions.py` (`PAGES_SURVIVE`): a presenter that goes and the next one that attaches, and a
 page closed meanwhile that is not handed on; the upstream test of a helper that goes branches on the claim. They need
