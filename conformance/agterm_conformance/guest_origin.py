@@ -266,14 +266,14 @@ class Channel:
 
 
 class GuestPath(PurePosixPath):
-    """A path in the guest: its text is the guest's, and its file calls go through the channel."""
+    """A path in the guest: its text is the guest's, and its file calls go through the channel. The channel is an
+    attribute of the class, because Python 3.11 gives a derived path (`path / name`) only the class of its origin."""
 
-    def __init__(self, *segments: str | os.PathLike[str], channel: Channel) -> None:
-        super().__init__(*segments)
-        self.channel = channel
+    channel: Channel
 
-    def with_segments(self, *segments: str | os.PathLike[str]) -> GuestPath:
-        return GuestPath(*segments, channel=self.channel)
+    @classmethod
+    def over(cls, channel: Channel) -> type[GuestPath]:
+        return type(cls.__name__, (cls,), {"channel": channel})
 
     def exists(self) -> bool:
         return self.channel.open and self.channel.call("exists", path=str(self))
@@ -379,7 +379,7 @@ class GuestOrigin:
         self.instance = self._instance(self.channel, facts)
         self.machine = GuestMachine(
             ORIGIN_HOST, facts["sshPort"], facts["hostKey"], facts["user"], self.instance.home,
-            GuestPath(facts["sshdLog"], channel=self.channel),
+            GuestPath.over(self.channel)(facts["sshdLog"]),
         )
         self.proxy = SeveringProxy((facts["address"], facts["sshPort"]))
         self.client.add(self.machine, port=self.proxy.port)
@@ -387,14 +387,15 @@ class GuestOrigin:
         return self
 
     def _instance(self, channel: Channel, facts: dict[str, Any]) -> GuestInstance:
-        root = GuestPath(facts["root"], channel=channel)
+        path = GuestPath.over(channel)
+        root = path(facts["root"])
         control = self.root / "control.sock"
         transport.relay(control, (facts["address"], facts["controlPort"]))
         return GuestInstance(
             process=channel.process,
             root=root,
-            state_dir=GuestPath(facts["state"], channel=channel),
-            home=GuestPath(facts["home"], channel=channel),
+            state_dir=path(facts["state"]),
+            home=path(facts["home"]),
             socket=control,
             env={},
             log=root / "app.log",

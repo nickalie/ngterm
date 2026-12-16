@@ -100,7 +100,7 @@ def test_a_test_writes_and_reads_the_origins_files_by_the_guests_paths(origin: G
 
 
 def test_the_guest_refuses_a_path_outside_the_origins_roots(origin: GuestOrigin, tmp_path: Path) -> None:
-    outside = GuestPath(str(tmp_path / "outside"), channel=origin.channel)
+    outside = GuestPath.over(origin.channel)(str(tmp_path / "outside"))
     with pytest.raises(GuestError, match="not under the origin's roots"):
         outside.write_text("x")
     with pytest.raises(GuestError, match="not under the origin's roots"):
