@@ -17,6 +17,7 @@ from pathlib import Path
 import pytest
 from agterm_conformance.command_line import login_shell_print
 from agterm_conformance.match import assert_ok, find_session, session_ids
+from agterm_conformance.recording_program import RecordingProgram
 from agterm_conformance.wait import wait_until
 
 LIVE_ANY_SHELL = pytest.mark.requires(
@@ -258,3 +259,32 @@ def test_a_new_session_server_removes_the_copies_that_no_server_runs(launch):
     wait_until(lambda: not unused.exists() and not unfinished.exists())
     _wait_observation(ctl, sid, running=True)
     assert recent.is_dir(), "a copy that another start can still write was removed"
+
+
+def _colors(ctl, config, original, background, foreground):
+    config.write_text(original + f"background = {background}\nforeground = {foreground}\n", encoding="utf-8")
+    assert assert_ok(ctl.request("config.reload")) == {"count": 0}
+
+
+@LIVE_ANY_SHELL
+@pytest.mark.covers("config.reload")
+def test_a_running_live_program_hears_of_a_config_reload_and_reads_the_new_colors(launch):
+    ctl = launch(settings={"restoreMode": "live"})
+    config = ctl.instance.state_dir / "config" / "ghostty.conf"
+    original = config.read_text(encoding="utf-8")
+    _colors(ctl, config, original, "#12569a", "#c0ffee")
+    program = RecordingProgram(ctl, None)
+    sid = assert_ok(ctl.request("session.new", command=program.command))["id"]
+    ctl.wait_mounted(sid, "left")
+    program.write("\x1b]10;?\x1b\\\x1b]11;?\x1b\\")
+    program.wait_received(rb"\x1b\]11;rgb:1212/5656/9a9a")
+    program.wait_received(rb"\x1b\]10;rgb:c0c0/ffff/eeee")
+
+    # the program asks for color scheme reports (mode 2031), and a reload sends one even when the scheme is the same
+    program.write("\x1b[?2031h\x1b[?996n")
+    program.wait_received(rb"\x1b\[\?997;[12]n")
+    _colors(ctl, config, original, "#fedcba", "#010203")
+    program.wait_received(rb"\x1b\[\?997;[12]n.*\x1b\[\?997;[12]n")
+    program.write("\x1b]10;?\x1b\\\x1b]11;?\x1b\\")
+    program.wait_received(rb"\x1b\]11;rgb:fefe/dcdc/baba")
+    program.wait_received(rb"\x1b\]10;rgb:0101/0202/0303")

@@ -12,7 +12,7 @@ from __future__ import annotations
 import os
 import sys
 import uuid
-from collections.abc import Mapping
+from collections.abc import Mapping, Sequence
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, Protocol
 
@@ -46,13 +46,15 @@ def leading_client(
     claim: bool = True,
     reclaim: str | None = None,
     detach_key: bool = False,
+    program: Sequence[str] | None = None,
 ) -> PtyProcess | PipedProcess:
     """`ngterm-session attach <session>` claiming the lead, so the pane's own client in `instance` follows.
 
     `endpoint` is the `live.tree` read-back; one naming another instance's namespace is refused. `nonce` is the attach's
     token (a fresh one by default); without `claim` it does not claim, and `reclaim` names the token of an attach whose
     lead it takes back as a viewer's reconnect after a dropped link does. With `detach_key` Ctrl+\\ detaches, as it
-    does for a person who attaches from a terminal; the app's own viewer sends it to the program.
+    does for a person who attaches from a terminal; the app's own viewer sends it to the program. A session that does
+    not exist is created to run `program`, by default the guard.
     """
     executable, directory = endpoint["executable"], endpoint["socketDirectory"]
     if directory != instance.live_dir:
@@ -79,8 +81,8 @@ def leading_client(
         env[llvm_profiles.PROFILE_VARIABLE] = profile
     llvm_profiles.apply(env)
     if sys.platform == "win32":
-        return PipedProcess([executable, "attach", session, *WINDOWS_GONE_GUARD], env)
+        return PipedProcess([executable, "attach", session, *(program or WINDOWS_GONE_GUARD)], env)
     # Late: POSIX-only, and this module loads on Windows too.
     from agterm_conformance.pty_process import PtyProcess
 
-    return PtyProcess([executable, "attach", session, "/bin/sh", "-c", GONE_GUARD], env)
+    return PtyProcess([executable, "attach", session, *(program or ("/bin/sh", "-c", GONE_GUARD))], env)

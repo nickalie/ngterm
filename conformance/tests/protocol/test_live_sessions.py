@@ -2834,3 +2834,82 @@ def test_a_presenters_typing_clears_the_origins_status_by_the_origins_status_res
         assert_ok(live.request("session.close", sid))
     finally:
         adapter.stop(instance)
+
+
+# -- what a presenter answers to an ask
+
+CHOICES = [{"id": name, "label": name.title()} for name in ("red", "green", "blue")]
+OK_CANCEL = {"buttons": [{"id": "ok", "label": "OK"}, {"id": "no", "label": "Cancel"}], "cancelButton": "no"}
+# name: (what `ask.open` adds, the answers that change nothing, the answer taken, the result's own fields)
+PRESENTED_ASKS = {
+    "buttons": (
+        {},
+        [{"button": "other"}, {"button": "ok", "text": "x"}, {"button": "ok", "selected": []}, {"text": "x"}],
+        {"button": "ok"},
+        {"id": "ok", "label": "OK", "index": 0},
+    ),
+    "cancel-button": ({}, [{"button": "no", "text": "x"}], {"button": "no"}, None),
+    "dismissed": ({}, [{"selected": ["red"]}], {}, None),
+    "input": (
+        {"input": "line"},
+        [{"button": "ok"}, {"button": "ok", "text": "a\nb"}, {"button": "ok", "text": "a", "selected": []}],
+        {"button": "ok", "text": "typed"},
+        {"id": "ok", "text": "typed"},
+    ),
+    "one-of-a-list": (
+        {"choices": CHOICES},
+        [
+            {"button": "ok"},
+            {"button": "ok", "selected": []},
+            {"button": "ok", "selected": ["red", "blue"]},
+            {"button": "ok", "selected": ["pink"]},
+            {"button": "ok", "selected": ["red"], "text": "x"},
+        ],
+        {"button": "ok", "selected": ["green"]},
+        {"id": "ok", "selected": ["green"]},
+    ),
+    "many-of-a-list": (
+        {"choices": CHOICES, "multiple": True, "other": "Other"},
+        [
+            {"button": "ok", "selected": ["blue", "red"]},
+            {"button": "ok", "selected": ["red"], "text": "  "},
+            {"button": "ok", "selected": ["red"], "text": "a\tb"},
+        ],
+        {"button": "ok", "selected": ["red", "blue"], "text": "mauve"},
+        {"id": "ok", "selected": ["red", "blue"], "text": "mauve"},
+    ),
+}
+
+
+@LIVE_IN_ANY_SHELL
+@pytest.mark.covers("ask.open", "ask.result", "field:result.ask", "live.present", streams=("live.present",))
+def test_a_presenters_answer_is_taken_only_when_the_ask_could_give_it(live):
+    kinds = [*PAGE_PRESENTER_KINDS, "ask.request", "ask.dismiss"]
+    with _page_presenter(live, kinds) as (sid, presenter, gen):
+        rev = itertools.count(2)
+        for name, (form, refused, taken, expected) in PRESENTED_ASKS.items():
+            ask = assert_ok(live.request("ask.open", sid, title="Proceed?", style="terminal", **OK_CANCEL, **form))["id"]
+            request = wait_frame(presenter.read, "ask.request", presenter.send)["ask"]
+            assert request["id"] == ask, name
+            about = {key: request[key] for key in ("id", "owner", "offer") if key in request}
+
+            def answer(about=about, **values):
+                presenter.send({"kind": "ask.resolve", "gen": gen, "rev": next(rev), "ask": {**about, **values}})
+
+            # an answer under another hand-over is late
+            answer(about={**about, "owner": about["owner"] + 1}, **taken)
+            for values in refused:
+                answer(**values)
+            # frames are applied in order, so the answer to a ping comes after all of them
+            presenter.send({"kind": "ping", "gen": gen, "rev": next(rev)})
+            wait_frame(presenter.read, "ack", presenter.send)
+            assert assert_ok(live.request("ask.result", ask))["ask"]["result"] == "pending", name
+            answer(**taken)
+            result = live.wait_response(
+                "ask.result", ask, lambda reply: assert_ok(reply)["ask"]["result"] != "pending"
+            )
+            got = assert_ok(result)["ask"]
+            if expected is None:
+                assert got == {"result": "escaped"}, name
+            else:
+                assert_subset(got, {"result": "answered", **expected})

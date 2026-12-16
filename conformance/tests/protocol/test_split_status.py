@@ -89,3 +89,62 @@ def test_an_idle_from_the_pane_the_row_shows_falls_back_to_the_other_panes_work(
         assert_subset(_row(ctl, sid), {"status": "active", "statusPane": "left", "activePanes": ["left"]})
     finally:
         _close(ctl, sid)
+
+
+def _promoted(ctl, sid):
+    """Ends the left pane's shell, and waits until the right pane took its place."""
+    survivor = next(s["paneID"] for s in _row(ctl, sid)["surfaces"] if s["kind"] == "right")
+    assert_ok(ctl.request("session.type", sid, text="exit\n", pane="left"))
+
+    def alone(tree):
+        surfaces = find_session(tree, sid)["surfaces"]
+        assert [(s["kind"], s["paneID"]) for s in surfaces] == [("left", survivor)], surfaces
+        return True
+
+    ctl.wait_tree(alone)
+
+
+@pytest.mark.since("0.43.0")
+@pytest.mark.covers("session.status", "field:tree.session.statusPane", "field:tree.session.activePanes")
+def test_the_pane_that_takes_the_place_of_an_ended_one_brings_its_status_along(ctl):
+    sid = _split(ctl)
+    try:
+        ctl.wait_mounted(sid, "right")
+        assert_ok(ctl.request("session.status", sid, status="active", pane="left"))
+        assert_ok(ctl.request("session.status", sid, status="blocked", pane="right", color="#ff8800"))
+        _promoted(ctl, sid)
+        row = _row(ctl, sid)
+        assert_subset(row, {"status": "blocked", "statusPane": "left", "statusColor": "#ff8800"})
+        assert not row.get("activePanes"), row
+    finally:
+        _close(ctl, sid)
+
+
+@pytest.mark.since("0.43.0")
+@pytest.mark.covers("session.status", "field:tree.session.statusPane", "field:tree.session.activePanes")
+def test_an_ended_panes_block_ends_with_it_and_shows_the_other_panes_work(ctl):
+    sid = _split(ctl)
+    try:
+        ctl.wait_mounted(sid, "right")
+        assert_ok(ctl.request("session.status", sid, status="active", pane="right"))
+        assert_ok(ctl.request("session.status", sid, status="blocked", pane="left"))
+        _promoted(ctl, sid)
+        assert_subset(_row(ctl, sid), {"status": "active", "statusPane": "left", "activePanes": ["left"]})
+    finally:
+        _close(ctl, sid)
+
+
+@pytest.mark.since("0.43.0")
+@pytest.mark.covers("session.swap", "session.status", "field:tree.session.statusPane")
+def test_a_swap_moves_each_panes_status_with_it(ctl):
+    sid = _split(ctl)
+    try:
+        ctl.wait_mounted(sid, "right")
+        assert_ok(ctl.request("session.status", sid, status="active", pane="right"))
+        assert_ok(ctl.request("session.status", sid, status="blocked", pane="left"))
+        assert_ok(ctl.request("session.swap", sid))
+        assert_subset(_row(ctl, sid), {"status": "blocked", "statusPane": "right", "activePanes": ["left"]})
+        assert_ok(ctl.request("session.swap", sid))
+        assert_subset(_row(ctl, sid), {"status": "blocked", "statusPane": "left", "activePanes": ["right"]})
+    finally:
+        _close(ctl, sid)

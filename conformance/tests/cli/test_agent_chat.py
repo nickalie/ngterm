@@ -17,7 +17,7 @@ import uuid
 from pathlib import Path
 
 import pytest
-from agterm_conformance.match import assert_ok, find_session, program_argv
+from agterm_conformance.match import assert_error, assert_ok, find_session, program_argv
 from agterm_conformance.wait import wait_until
 
 AGENT_CHAT = pytest.mark.requires(
@@ -343,5 +343,143 @@ def test_a_report_the_record_cannot_take_is_refused(cli, ctl, agents):
         usage = cli("agent", "hook", "gemini", "SessionStart", "--target", sid, input="{}")
         assert usage.returncode == 64 and "unknown agent: gemini (claude|codex)" in usage.stderr
         wait_until(lambda: _no_record(ctl, sid))
+    finally:
+        assert_ok(ctl.request("session.close", sid))
+
+
+def _blocked_approval(cli, ctl, agents, sid):
+    """The pane's live approval: Claude's permission prompt while the pane is blocked. Returns its chat event's id."""
+    _hook(cli, sid, "claude", "SessionStart", agents.payload("claude", "01-SessionStart.json"))
+    _hook(cli, sid, "claude", "PermissionRequest", agents.payload("claude", "33-PermissionRequest.json"))
+    assert_ok(ctl.request("session.status", sid, status="blocked", pane="left"))
+    since = _record(ctl, sid)["approval"]["since"]
+    return f"approval-{int(since) if since == int(since) else repr(since)}"
+
+
+@pytest.mark.parametrize(("status", "blink"), [("active", True), ("idle", None)])
+def test_an_answered_prompt_moves_its_pane_off_blocked(cli, ctl, agents, status, blink):
+    sid = _running_pane(ctl)
+    try:
+        approval = _blocked_approval(cli, ctl, agents, sid)
+        # a word about another prompt changes nothing
+        answered = ("agent", "answered", "--target", sid, *(["--working"] if status == "active" else []))
+        late = cli(*answered, "--approval", "approval-1")
+        assert (late.returncode, late.stdout) == (0, ""), late
+        assert _record(ctl, sid)["approval"]
+        assert find_session(ctl.tree(), sid)["status"] == "blocked"
+
+        told = cli(*answered, "--approval", approval)
+        assert (told.returncode, told.stdout) == (0, ""), told
+        node = find_session(ctl.tree(), sid)
+        assert (node.get("status", "idle"), node.get("statusBlink")) == (status, blink), node
+        assert "approval" not in _record(ctl, sid)
+
+        # the prompt is over: the same word once more does not undo the hooks' next write
+        assert_ok(ctl.request("session.status", sid, status="completed", pane="left"))
+        assert cli(*answered, "--approval", approval).returncode == 0
+        assert find_session(ctl.tree(), sid)["status"] == "completed"
+    finally:
+        assert_ok(ctl.request("session.close", sid))
+
+
+def test_a_stopped_turn_clears_only_its_own_panes_active_status(cli, ctl):
+    sid = _running_pane(ctl)
+    try:
+        assert_ok(ctl.request("session.split", sid, mode="on"))
+        ctl.wait_mounted(sid, "right")
+        assert_ok(ctl.request("session.status", sid, status="active", pane="right"))
+        assert cli("agent", "interrupted", "--target", sid, "--pane", "left").returncode == 0
+        assert find_session(ctl.tree(), sid)["status"] == "active"
+        assert cli("agent", "interrupted", "--target", sid, "--pane", "right").returncode == 0
+        assert find_session(ctl.tree(), sid).get("status", "idle") == "idle"
+        # a status the hooks advanced stays
+        assert_ok(ctl.request("session.status", sid, status="completed", pane="right"))
+        assert cli("agent", "interrupted", "--target", sid, "--pane", "right").returncode == 0
+        assert find_session(ctl.tree(), sid)["status"] == "completed"
+    finally:
+        assert_ok(ctl.request("session.close", sid))
+
+
+def test_a_split_pane_keeps_a_record_of_its_own(ctl, agents):
+    sid = assert_ok(ctl.request("session.new"))["id"]
+    try:
+        ctl.wait_mounted(sid, "left")
+        assert_ok(ctl.request("session.split", sid, mode="on"))
+        ctl.wait_mounted(sid, "right")
+        assert_ok(ctl.request("session.type", sid, text="sleep 600\n", pane="right"))
+        ctl.wait_tree(lambda tree: program_argv(find_session(tree, sid).get("splitForeground")) == ["sleep", "600"])
+        right = next(s["paneID"] for s in find_session(ctl.tree(), sid)["surfaces"] if s["kind"] == "right")
+        report = {
+            "agent": "claude",
+            "event": "SessionStart",
+            "transcriptPath": str(agents.claude_transcript),
+            "conversationId": CLAUDE_ID,
+        }
+        assert_ok(ctl.request("agent.report", sid, paneID=right, report=report))
+        # the pane's own id wins over the role beside it, and an id of no pane falls back to that role
+        for selector in ({"pane": "right"}, {"paneID": right, "pane": "left"}, {"paneID": "gone", "pane": "right"}):
+            record = assert_ok(ctl.request("agent.get", sid, **selector))["agent"]
+            assert (record["pane"], record["conversationId"]) == ("right", CLAUDE_ID)
+        _no_record(ctl, sid)
+    finally:
+        assert_ok(ctl.request("session.close", sid))
+
+
+REPORT = {"agent": "claude", "event": "SessionStart"}
+
+
+@pytest.mark.parametrize(
+    ("command", "args", "error"),
+    [
+        pytest.param("agent.answered", {"status": "active"}, "agent.answered requires an approval", id="no-approval"),
+        pytest.param(
+            "agent.answered",
+            {"approval": "approval-1", "status": "blocked"},
+            "agent.answered requires a status (active|idle)",
+            id="answered-status",
+        ),
+        pytest.param("agent.get", {"paneID": "gone"}, "unknown pane id: gone", id="pane-id"),
+        pytest.param(
+            "agent.get", {"pane": "scratch"}, "an agent record is kept for the left or right pane", id="scratch"
+        ),
+        pytest.param("agent.get", {}, NO_AGENT, id="no-record"),
+        pytest.param("agent.report", {}, "agent.report requires a report", id="no-report"),
+        pytest.param(
+            "agent.report", {"report": {**REPORT, "agent": "gemini"}}, "invalid agent: gemini (claude|codex)", id="agent"
+        ),
+        pytest.param(
+            "agent.report",
+            {"report": REPORT},
+            "agent.report SessionStart requires transcriptPath and conversationId",
+            id="no-conversation",
+        ),
+        pytest.param(
+            "agent.report",
+            {"report": {**REPORT, "event": "PermissionRequest"}},
+            "agent.report PermissionRequest requires an approval",
+            id="no-prompt",
+        ),
+        pytest.param(
+            "agent.report",
+            {"report": {**REPORT, "event": "PermissionRequest", "approval": {"tool": "Bash", "title": "ls"}}},
+            NO_AGENT,
+            id="prompt-without-a-record",
+        ),
+        pytest.param(
+            "agent.report",
+            {"report": {**REPORT, "event": "SessionEnd"}},
+            "agent.report SessionEnd requires a conversationId",
+            id="end-of-nothing",
+        ),
+        pytest.param("agent.locate", {}, "agent.locate requires a report", id="locate-nothing"),
+        pytest.param(
+            "agent.locate", {"report": {**REPORT, "agent": "gemini"}}, "invalid agent: gemini (claude|codex)", id="locate-agent"
+        ),
+    ],
+)
+def test_agent_command_refusals(ctl, command, args, error):
+    sid = assert_ok(ctl.request("session.new"))["id"]
+    try:
+        assert_error(ctl.request(command, sid, **args), error)
     finally:
         assert_ok(ctl.request("session.close", sid))

@@ -6,7 +6,15 @@ import time
 import uuid
 
 import pytest
-from agterm_conformance.match import assert_error, assert_ok, assert_subset, find_session, session_ids
+from agterm_conformance.match import (
+    assert_error,
+    assert_ok,
+    assert_subset,
+    find_session,
+    named_workspaces,
+    session_ids,
+    workspaces,
+)
 
 COMPANION_WITHOUT_PARENT = "parent session is not open or in Recent Closed"
 UNREADABLE_PAGE = "the saved page names no file or http(s) URL this version can open"
@@ -76,3 +84,97 @@ def test_a_page_session_whose_saved_page_this_build_cannot_open_reopens_as_a_pag
     assert_error(ctl.request("session.overlay.navigate", row, to="back"), "no page to go back to")
     assert_error(ctl.request("session.overlay.navigate", row, to="browser"), UNREADABLE_IN_BROWSER)
     assert_error(ctl.request("session.overlay.navigate", row, to="finder"), "show in Finder requires a file page")
+
+
+def _saved(name, **fields):
+    return {"id": _id(), "customName": name, "cwd": "/tmp", **fields}
+
+
+def _workspace_entry(sessions, *, selected=None, member=None, workspace=None):
+    snapshot = {"id": workspace or _id(), "name": "project", "sessions": sessions}
+    closed = {"snapshot": snapshot, "selectedSessionID": selected, "focusMember": member}
+    kept = {key: value for key, value in closed.items() if value is not None}
+    return {"id": _id(), "kind": "workspace", "title": "project", "closedAt": 0, "workspace": kept}
+
+
+def _relaunched_on(launch, ctl, items):
+    def write():
+        (ctl.instance.state_dir / "recent-closed.json").write_text(json.dumps({"version": 1, "items": items}))
+
+    return launch.relaunch(ctl, between=write)
+
+
+def _workspace(tree, wid):
+    return next((node for node in workspaces(tree) if node["id"] == wid), None)
+
+
+def _recent_ids(ctl):
+    return [item["id"] for item in assert_ok(ctl.request("recent.list"))["recent"]]
+
+
+@pytest.mark.covers("recent.open", "recent.list", "field:tree.workspace.focused")
+def test_a_closed_workspace_reopens_at_the_end_with_its_sessions_selection_and_focus(launch):
+    ctl = launch()
+    first, second = _saved("first"), _saved("second", flagged=True)
+    entry = _workspace_entry([first, second], selected=second["id"], member=True)
+    ctl = _relaunched_on(launch, ctl, [entry])
+    before = [node["id"] for node in named_workspaces(ctl.tree())]
+
+    assert_ok(ctl.request("recent.open", entry["id"]))
+
+    tree = ctl.tree()
+    reopened = entry["workspace"]["snapshot"]["id"]
+    assert [node["id"] for node in named_workspaces(tree)] == [*before, reopened]
+    node = _workspace(tree, reopened)
+    assert (node["name"], node["focused"], node["active"]) == ("project", True, True)
+    assert [session["id"] for session in node["sessions"]] == [first["id"], second["id"]]
+    assert find_session(tree, second["id"])["active"] is True
+    assert tree["tree"]["flaggedOrder"] == [second["id"]]
+    assert _recent_ids(ctl) == []
+
+
+@pytest.mark.covers("recent.open", "recent.list")
+def test_a_closed_workspace_merges_what_is_missing_into_the_one_that_is_open(launch):
+    ctl = launch()
+    (workspace,) = [node["id"] for node in workspaces(ctl.tree()) if node["sessions"]]
+    (present,) = session_ids(ctl.tree())
+    missing = _saved("missing")
+    entry = _workspace_entry([{**_saved("present"), "id": present}, missing], member=True, workspace=workspace)
+    ctl = _relaunched_on(launch, ctl, [entry])
+
+    assert_ok(ctl.request("recent.open", entry["id"]))
+
+    tree = ctl.tree()
+    node = _workspace(tree, workspace)
+    assert [session["id"] for session in node["sessions"]] == [present, missing["id"]]
+    assert node["focused"] is True
+    # the entry names no selection, so the workspace's first session takes it
+    assert find_session(tree, present)["active"] is True
+    assert _recent_ids(ctl) == []
+
+
+@pytest.mark.covers("recent.open", "recent.list")
+def test_a_closed_workspace_whose_sessions_live_elsewhere_selects_one_and_rebuilds_the_rest(launch):
+    ctl = launch()
+    (present,) = session_ids(ctl.tree())
+    moved = {**_saved("moved"), "id": present}
+    missing = _saved("missing")
+    placed, partly = _workspace_entry([moved]), _workspace_entry([moved, missing])
+    ctl = _relaunched_on(launch, ctl, [placed, partly])
+    other = assert_ok(ctl.request("session.new"))["id"]
+    assert find_session(ctl.tree(), other)["active"] is True
+    count = len(workspaces(ctl.tree()))
+
+    # every session of it is in the tree: one is selected, and no workspace comes back
+    assert_ok(ctl.request("recent.open", placed["id"]))
+    tree = ctl.tree()
+    assert find_session(tree, present)["active"] is True
+    assert len(workspaces(tree)) == count
+
+    # only what is missing is rebuilt, in the workspace's own place
+    assert_ok(ctl.request("recent.open", partly["id"]))
+    tree = ctl.tree()
+    node = _workspace(tree, partly["workspace"]["snapshot"]["id"])
+    assert [session["id"] for session in node["sessions"]] == [missing["id"]]
+    assert session_ids(tree).count(present) == 1
+    assert _recent_ids(ctl) == []

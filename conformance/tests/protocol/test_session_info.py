@@ -140,3 +140,55 @@ def test_info_markup_takes_the_new_names_but_no_hex(ctl):
         assert find_session(ctl.tree(), sid)["info"] == source
     finally:
         assert_ok(ctl.request("session.close", sid))
+
+
+# Whether an attribute is read as one shows in the answer alone: a read one has its color checked.
+UNKNOWN_COLOR = (
+    "session.info: unknown info color: no (red|orange|yellow|green|blue|purple|gray|teal|pink|brown|indigo|mint)"
+)
+INVALID_MARKUP = 'session.info: invalid info markdown; quote attribute values: ^[text](color: "green")'
+
+
+@pytest.mark.covers("session.info", "field:tree.session.info")
+@pytest.mark.parametrize("source", [
+    pytest.param('`^[a](color: "no")`', id="code"),
+    pytest.param('``a ` ^[b](color: "no")``', id="code-with-a-tick-inside"),
+    pytest.param('\\^[a](color: "no")', id="escaped"),
+    pytest.param('<https://example.com/a> ^[b](color: "red")', id="after-an-autolink"),
+    pytest.param('[^[a](color: "red")](https://example.com)', id="inside-a-link-label"),
+    pytest.param('^[a ^[b](dim: false)](color: "red", dim: true)', id="nested"),
+    pytest.param('^[a \\] `]` [b]](color: "red")', id="brackets-in-the-label"),
+    pytest.param("^[a](color: 'Blue')", id="single-quotes-and-case"),
+    pytest.param('^[a](color: "r\\ed")', id="escape-in-the-value"),
+    pytest.param('^[a](colour: "no")', id="unknown-key"),
+    pytest.param("~~a~~ **b** *c* [d](https://example.com) ![e](x.png)", id="inline"),
+])
+def test_info_markup_takes_what_is_no_attribute_or_a_good_one(ctl, source):
+    sid = assert_ok(ctl.request("session.new"))["id"]
+    try:
+        assert_ok(ctl.request("session.info", sid, mode="set", text=source, markdown=True))
+        assert_subset(find_session(ctl.tree(), sid), {"info": source, "infoMarkdown": True})
+    finally:
+        assert_ok(ctl.request("session.close", sid))
+
+
+@pytest.mark.covers("session.info")
+@pytest.mark.parametrize(("source", "error"), [
+    pytest.param('`a` ^[b](color: "no")', UNKNOWN_COLOR, id="after-code"),
+    pytest.param('a ` ^[b](color: "no")', UNKNOWN_COLOR, id="after-a-lone-tick"),
+    pytest.param('[^[a](color: "no")](https://example.com)', UNKNOWN_COLOR, id="inside-a-link-label"),
+    pytest.param('^[a](dim: "true")', INVALID_MARKUP, id="quoted-dim"),
+    pytest.param("^[a](color)", INVALID_MARKUP, id="no-value"),
+    pytest.param("^[a](color:)", INVALID_MARKUP, id="empty-value"),
+    pytest.param('^[a](color: "red" dim: true)', INVALID_MARKUP, id="no-comma"),
+    pytest.param("x&#x9b;y", "session.info: info text contains a control character", id="hex-control-character"),
+    pytest.param("a&#x2028;b", "session.info: info text must be one line", id="hex-line-separator"),
+    pytest.param("a\nb", "session.info: info text must be one line", id="line-break"),
+])
+def test_info_markup_refuses_a_bad_attribute_wherever_one_is_read(ctl, source, error):
+    sid = assert_ok(ctl.request("session.new"))["id"]
+    try:
+        assert_error(ctl.request("session.info", sid, mode="set", text=source, markdown=True), error)
+        assert_absent(find_session(ctl.tree(), sid), "info", "infoMarkdown")
+    finally:
+        assert_ok(ctl.request("session.close", sid))
