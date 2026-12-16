@@ -353,6 +353,49 @@ fn while_disconnected_structural_commands_are_refused_and_nothing_is_queued() {
 }
 
 #[test]
+fn a_new_session_in_a_window_that_never_connected_is_refused_as_not_connected() {
+    let mut remote = Remote::opened(&server_version());
+    let link = remote.link();
+    remote.close(&link, "ssh exited");
+    assert!(remote.store().workspaces().is_empty());
+    let window = wire(remote.window);
+    let mut refusal = |configure: fn(&mut Args)| {
+        let mut args = args(configure);
+        args.window = Some(window.clone());
+        let response = remote.fixture.send(session_cmd(SessionCmd::New), None, args);
+        response.error.expect("a refusal")
+    };
+    let placements: [fn(&mut Args); 5] = [
+        |_| {},
+        |a| a.tint = Some("red".to_owned()),
+        |a| a.workspace = Some("w".to_owned()),
+        |a| a.after = Some("a".to_owned()),
+        |a| a.before = Some("a".to_owned()),
+    ];
+    for configure in placements {
+        assert_eq!(refusal(configure), "box is not connected");
+    }
+    assert_eq!(
+        refusal(|a| a.create_workspace = Some(true)),
+        "--create-workspace requires --workspace-name"
+    );
+    assert!(remote.runner.operations().is_empty());
+}
+
+#[test]
+fn a_new_session_in_a_connected_window_names_the_workspace_it_lacks() {
+    let mut remote = Remote::opened(&server_version());
+    remote.snapshot(snapshot(vec![]));
+    assert_eq!(remote.state(), CatalogState::Connected);
+    let window = wire(remote.window);
+    let response = remote
+        .fixture
+        .send(session_cmd(SessionCmd::New), None, args(|a| a.window = Some(window)));
+    assert_eq!(response.error.as_deref(), Some("no such workspace: active"));
+    assert!(remote.runner.operations().is_empty());
+}
+
+#[test]
 fn the_sidebar_sends_its_row_changes_to_the_server() {
     let (a, b, w, other) = (session("a"), session("b"), Uuid::new_v4(), Uuid::new_v4());
     let mut remote = Remote::opened(&server_version());

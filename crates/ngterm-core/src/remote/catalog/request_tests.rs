@@ -49,6 +49,7 @@ impl Rows {
         let view = CatalogView {
             sessions: &sessions,
             catalog: self.catalog.as_ref(),
+            not_connected: None,
         };
         parse(&request, &self.store, &view)
     }
@@ -315,6 +316,7 @@ fn a_close_reaches_a_session_the_catalog_lists_beyond_the_rows() {
     let view = CatalogView {
         sessions: &[rows.first, hidden],
         catalog: None,
+        not_connected: None,
     };
     let parsed = parse(&request, &rows.store, &view);
     assert_eq!(parsed, Ok((RemoteOperation::close(hidden), false)));
@@ -782,7 +784,8 @@ fn an_unknown_target_is_refused_with_the_resolvers_error() {
             &rows.store,
             &CatalogView {
                 sessions: &[],
-                catalog: None
+                catalog: None,
+                not_connected: None,
             }
         ),
         Err("no such session: zzzz".to_owned())

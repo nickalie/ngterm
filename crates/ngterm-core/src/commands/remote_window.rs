@@ -233,6 +233,7 @@ fn send_route(core: &Core, request: &Request, window: Uuid) -> Option<Route> {
     let view = request::CatalogView {
         sessions: &sessions,
         catalog: core.window_catalog(window),
+        not_connected: core.not_connected_refusal(window),
     };
     Some(match request::parse(request, store, &view) {
         Ok((operation, select)) => Route::Send {

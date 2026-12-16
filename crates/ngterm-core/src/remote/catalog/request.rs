@@ -68,6 +68,16 @@ pub(crate) fn runs_locally(request: &Request, owns_flags: bool) -> bool {
 pub(crate) struct CatalogView<'a> {
     pub(crate) sessions: &'a [Uuid],
     pub(crate) catalog: Option<&'a CatalogSnapshot>,
+    /// The refusal while the window is not connected, when its rows may not be the server's.
+    pub(crate) not_connected: Option<String>,
+}
+
+impl CatalogView<'_> {
+    /// The refusal of a place that does not resolve: the connection's, as only a connected window knows what the
+    /// server lacks.
+    fn unresolved(&self, error: String) -> String {
+        self.not_connected.clone().unwrap_or(error)
+    }
 }
 
 /// A request read as an operation, with whether its created row is selected once the window shows it; the refusal
@@ -111,7 +121,7 @@ fn parse_session(
         shell.tint = creation_tint(args).map_err(|error| error.to_string())?;
     }
     match cmd {
-        SessionCmd::New => new_session(args, store, shell, select),
+        SessionCmd::New => new_session(args, store, view, shell, select),
         SessionCmd::Duplicate => {
             let id = session(target, store)?;
             Ok((super::gestures::duplicate(store, id).ok_or("no such session")?, true))
@@ -160,7 +170,13 @@ fn parse_session(
     }
 }
 
-fn new_session(args: &Args, store: &AppStore, shell: RemoteShellOptions, select: bool) -> Parsed {
+fn new_session(
+    args: &Args,
+    store: &AppStore,
+    view: &CatalogView<'_>,
+    shell: RemoteShellOptions,
+    select: bool,
+) -> Parsed {
     if args.after.is_some() && args.before.is_some() {
         return Err("use either --after or --before, not both".to_owned());
     }
@@ -182,7 +198,7 @@ fn new_session(args: &Args, store: &AppStore, shell: RemoteShellOptions, select:
         ));
     }
     let Some(anchor) = args.after.as_deref().or(args.before.as_deref()) else {
-        let workspace = workspace(args.workspace.as_deref(), store)?;
+        let workspace = workspace(args.workspace.as_deref(), store).map_err(|error| view.unresolved(error))?;
         return Ok((
             RemoteOperation::NewSession {
                 workspace,
@@ -192,7 +208,7 @@ fn new_session(args: &Args, store: &AppStore, shell: RemoteShellOptions, select:
             select,
         ));
     };
-    let id = session(Some(anchor), store)?;
+    let id = session(Some(anchor), store).map_err(|error| view.unresolved(error))?;
     let workspace = workspace_of(store, id)?;
     let anchor = Some(if args.after.is_some() {
         RemoteSessionPlacement::After(id)

@@ -188,6 +188,11 @@ impl Core {
                 .is_some_and(|run| *run.stream.state() == super::CatalogState::Connected)
     }
 
+    /// The refusal of a command for remote window `window`'s server while its connection is down.
+    pub(crate) fn not_connected_refusal(&self, window: Uuid) -> Option<String> {
+        (!self.structural_actions_enabled(window)).then(|| super::actions::not_connected(&self.remote_host(window)))
+    }
+
     /// Swap Panes (`swap`) or Close Split from the menu or the palette on remote window `window`'s row `session`
     /// (upstream's `swapActiveSessionPanes` and `closeSplit`): a shown scratch is hidden first, so the panes come
     /// into view before Close Split ends one.
