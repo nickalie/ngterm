@@ -240,38 +240,25 @@ fn persisted() -> (Live, tempfile::TempDir) {
 
 /// A remote window's panes are its server's and no file holds them, so a closed one hides nothing from the walk.
 #[test]
-fn a_closed_remote_window_keeps_the_inventory_complete_and_logs_nothing() {
+fn a_closed_remote_window_keeps_the_prune_and_the_reap_working_and_logs_nothing() {
     let (mut live, _state) = persisted();
     let core = live.core();
     let (window, _) = core.library_mut().new_remote_window("box");
-    core.commit();
     core.close_window(window);
     core.commit();
     assert!(!core.library().is_open(window));
     let orphan = daemon_name(Uuid::from_u128(1));
-    live.host.set_record(&orphan, Some(0), Some(11), None);
     live.host.set_record(&daemon_name(live.left), Some(0), Some(12), None);
     let log = logged(|| {
+        live.host.set_record(&orphan, Some(0), Some(11), None);
         assert!(complete(&mut live));
         assert_eq!(result(&live.send(LiveCmd::Prune, None, |_| {}))["affected"], json!(1));
+        live.host.set_record(&orphan, Some(0), Some(11), None);
+        live.core().run_live_launch();
     });
-    assert_eq!(live.host.kills(), [(orphan, false)]);
-    assert!(!log.contains("claim walk"), "{log}");
-}
-
-#[test]
-fn a_launch_with_a_closed_remote_window_still_reaps_the_orphans() {
-    let (mut live, _state) = persisted();
-    let core = live.core();
-    let (window, _) = core.library_mut().new_remote_window("box");
-    core.close_window(window);
-    core.commit();
-    let orphan = daemon_name(Uuid::from_u128(1));
-    live.host.set_record(&orphan, Some(0), Some(11), None);
-    live.host.set_record(&daemon_name(live.left), Some(0), Some(12), None);
-    live.core().run_live_launch();
     let killed: Vec<String> = live.host.kills().into_iter().map(|(name, _)| name).collect();
-    assert_eq!(killed, [orphan]);
+    assert_eq!(killed, [orphan.clone(), orphan]);
+    assert!(!log.contains("claim walk"), "{log}");
 }
 
 type Break = fn(&Path);
@@ -330,10 +317,19 @@ fn a_closed_local_window_without_a_readable_file_blocks_the_prune_and_the_reap()
     }
 }
 
-/// A window whose file did not load opens empty, and its empty tree says nothing about the panes the file held: not in
-/// that launch, and not in the later ones, which load the empty tree from the file.
+/// Opens the library from the state directory again, as the next launch does, and runs that launch's live steps.
+fn relaunch(live: &mut Live, state: &Path) {
+    let core = live.core();
+    let mut persistence = crate::persist::LibraryPersistence::new(state);
+    core.library = persistence.bootstrap("/home/u");
+    core.persistence = Some(persistence);
+    core.run_live_launch();
+}
+
+/// A window whose file did not load opens empty, and that tree is saved over the file. It says nothing about the panes
+/// the file held: not in that launch, not in the next one, and not while the window is closed.
 #[test]
-fn no_launch_reaps_after_an_open_window_lost_its_saved_tree() {
+fn a_window_that_lost_its_saved_tree_blocks_the_reap_and_the_prune_until_it_is_deleted() {
     for (name, break_file) in BREAKS {
         let (mut live, state, window, file) = with_closed_window();
         saved_pane(&mut live, window);
@@ -344,33 +340,13 @@ fn no_launch_reaps_after_an_open_window_lost_its_saved_tree() {
         assert!(core.persistence.as_mut().unwrap().save_all_checked(library), "{name}");
         break_file(&file);
         for launch in 1..=3 {
-            let core = live.core();
-            let mut persistence = crate::persist::LibraryPersistence::new(state.path());
-            core.library = persistence.bootstrap("/home/u");
-            core.persistence = Some(persistence);
-            assert!(core.library().is_open(window), "{name}");
-            core.run_live_launch();
+            relaunch(&mut live, state.path());
+            assert!(live.core().library().is_open(window), "{name}");
             assert!(live.host.kills().is_empty(), "{name}: launch {launch}");
             save_over(&mut live, window, &file);
         }
-    }
-}
-
-/// The empty tree is saved over the lost one, so neither that save nor the next close makes the window readable.
-#[test]
-fn a_window_opened_without_its_file_blocks_the_prune_until_it_is_deleted() {
-    for (name, break_file) in BREAKS {
-        let (mut live, _state, window, file) = with_closed_window();
-        saved_pane(&mut live, window);
-        break_file(&file);
-        let core = live.core();
-        core.open_window(window);
-        core.commit();
-        assert!(!live.send(LiveCmd::Prune, None, |_| {}).ok, "{name}: open");
-        save_over(&mut live, window, &file);
-        let core = live.core();
-        core.close_window(window);
-        core.commit();
+        live.core().close_window(window);
+        live.core().commit();
         assert!(!live.send(LiveCmd::Prune, None, |_| {}).ok, "{name}: closed");
         assert!(live.host.kills().is_empty(), "{name}");
         live.core().remove_window(window);
@@ -401,6 +377,7 @@ fn a_window_opened_without_its_file_is_logged_once() {
         live.core().commit();
     });
     assert_eq!(opened, 1);
+    assert!(!live.send(LiveCmd::Prune, None, |_| {}).ok);
     let closed = walk_lines(&mut live, window, |live| {
         save_over(live, window, &file);
         live.core().close_window(window);
