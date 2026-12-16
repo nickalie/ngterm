@@ -35,7 +35,7 @@ fn log_new_faults(faults: &WalkFaults, previous: &WalkFaults) {
         if let Some(window) = window {
             tracing::warn!(%window, %error, "the live-session claim walk could not read the window");
         } else {
-            tracing::warn!("the live-session claim walk could not enumerate the windows directory");
+            tracing::warn!(%error, "the live-session claim walk could not enumerate the windows directory");
         }
     }
 }
@@ -117,9 +117,12 @@ impl Core {
             return (walk, faults);
         };
         // an unenumerable directory hides unindexed panes entirely, so the silence must not read as "none"
-        let Some(strays) = persistence.stray_window_ids(&indexed) else {
-            faults.insert(None, "the listing failed".to_owned());
-            return (walk, faults);
+        let strays = match persistence.stray_window_ids(&indexed) {
+            Ok(strays) => strays,
+            Err(error) => {
+                faults.insert(None, error.to_string());
+                return (walk, faults);
+            }
         };
         for id in strays {
             let origin = Origin {
@@ -169,7 +172,7 @@ impl Core {
         store.lost_tree.clone()
     }
 
-    /// Claims the panes of a window's file, and returns why they are not all there.
+    /// Claims the panes of a window's file, and returns why its saved tree could not be read.
     fn persisted_claims(&self, origin: &Origin, walk: &mut ClaimWalk) -> Option<String> {
         let Some(persistence) = self.persistence.as_ref() else {
             return Some("this instance keeps no window files".to_owned());

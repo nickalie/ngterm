@@ -167,19 +167,22 @@ impl LibraryPersistence {
     }
 
     /// The window files on disk the index does not list, sorted by id: a stale index hides a surviving window's file,
-    /// whose panes would otherwise read as unclaimed. `None` when the directory or one of its entries cannot be read,
-    /// which is not the answer "none". A missing directory holds none, and a removed window's leftover file is none.
-    #[must_use]
-    pub fn stray_window_ids(&self, indexed: &std::collections::HashSet<Uuid>) -> Option<Vec<Uuid>> {
+    /// whose panes would otherwise read as unclaimed. A missing directory holds none, and a removed window's leftover
+    /// file is none.
+    ///
+    /// # Errors
+    ///
+    /// The directory or one of its entries could not be read, which is not the answer "none".
+    pub fn stray_window_ids(&self, indexed: &std::collections::HashSet<Uuid>) -> std::io::Result<Vec<Uuid>> {
         let entries = match fs::read_dir(self.windows_directory()) {
             Ok(entries) => entries,
-            Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Some(Vec::new()),
-            Err(_) => return None,
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(Vec::new()),
+            Err(error) => return Err(error),
         };
-        let mut strays = listed_window_ids(entries.map(|entry| entry.map(|entry| entry.path()))).ok()?;
+        let mut strays = listed_window_ids(entries.map(|entry| entry.map(|entry| entry.path())))?;
         strays.retain(|id| !indexed.contains(id) && !self.removed.contains(id));
         strays.sort_by_key(|id| uuid_string(*id));
-        Some(strays)
+        Ok(strays)
     }
 
     /// Whether the last index write failed and no later one landed.

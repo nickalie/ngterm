@@ -406,7 +406,9 @@ fn an_unreadable_window_is_logged_once_until_its_state_changes() {
 #[test]
 fn an_unlisted_windows_directory_is_logged_once() {
     let (mut live, state) = persisted();
-    std::fs::write(state.path().join("windows"), "not a directory").unwrap();
+    let windows = state.path().join("windows");
+    std::fs::write(&windows, "not a directory").unwrap();
+    let error = std::fs::read_dir(&windows).unwrap_err().to_string();
     let log = logged(|| {
         for _ in 0..3 {
             assert!(!complete(&mut live));
@@ -417,6 +419,7 @@ fn an_unlisted_windows_directory_is_logged_once() {
         1,
         "{log}"
     );
+    assert!(log.contains(&error), "{log}");
 }
 
 // MARK: - live.prune
