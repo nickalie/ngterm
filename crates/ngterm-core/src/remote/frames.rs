@@ -839,8 +839,8 @@ pub struct PresentationPageChange {
 }
 
 impl PresentationPageChange {
-    /// The reason of a page taken back while it stays open, and of the viewer's answer to that (upstream's
-    /// `channelLost`): nobody closed the page.
+    /// The reason of a page taken back while it stays open, of the viewer's answer to that, and of a page whose helper
+    /// ended on a viewer (upstream's `channelLost`): nobody closed the page.
     pub const CHANNEL_LOST: &str = "channel-lost";
 
     #[must_use]
@@ -850,6 +850,12 @@ impl PresentationPageChange {
             reason: None,
             offer: None,
         }
+    }
+
+    /// Whether the page left its viewer without a close of the page.
+    #[must_use]
+    pub fn channel_lost(&self) -> bool {
+        self.reason.as_deref() == Some(Self::CHANNEL_LOST)
     }
 }
 

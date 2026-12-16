@@ -537,7 +537,7 @@ fn the_origin_reads_its_own_address_back_from_a_forwarded_page() {
 }
 
 #[test]
-fn a_forward_that_ends_before_it_is_up_refuses_the_page_with_why() {
+fn a_forward_that_ends_before_it_is_up_tells_the_origin_that_the_page_is_lost() {
     let mut replica = Replica::new();
     let index = replica.request_loopback("http://127.0.0.1:47231/");
 
@@ -545,9 +545,10 @@ fn a_forward_that_ends_before_it_is_up_refuses_the_page_with_why() {
 
     assert!(replica.session().overlay.page().is_none());
     assert_eq!(
-        replica.rejections(),
-        [json!({"page": ORIGIN, "reason": "the forward to origin ended: exit status 255"})]
+        replica.payloads("page.closed"),
+        [json!({"page": ORIGIN, "reason": "channel-lost"})]
     );
+    assert!(replica.rejections().is_empty());
     assert!(replica.launch(index).helper.0.borrow().stopped);
 }
 
@@ -1785,9 +1786,15 @@ fn every_report_about_a_page_echoes_its_offer() {
     replica.commit();
     assert_eq!(
         replica.payloads("page.closed"),
-        [lost],
+        std::slice::from_ref(&lost),
         "an agterm origin ends the page on a close without the reason"
     );
+
+    let mut replica = Replica::origin(false);
+    replica.request(offered(Replica::url("http://localhost:8000/")));
+    replica.tunnel_closed(0, "ssh exited");
+    assert_eq!(replica.payloads("page.closed"), [lost], "its forward never came up");
+    assert!(replica.rejections().is_empty());
 
     let mut replica = Replica::origin(true);
     let mut text = text_page("/tmp/a.txt", None);
@@ -1840,8 +1847,8 @@ fn a_close_of_the_page_sends_page_closed_to_any_origin() {
     }
 }
 
-/// The helper's end (the page channel's, one that could not start, or a loopback page's forward) sends `page.detached`
-/// to an origin that speaks it, which parks the page while the stream lives on; an older origin gets `page.closed` with
+/// The helper's end (the page channel's, one that could not start, or a loopback page's forward, up or not yet) sends
+/// `page.detached` to an origin that speaks it, which parks the page while the stream lives on; an older origin gets `page.closed` with
 /// the reason of a lost channel.
 #[test]
 fn the_helpers_end_detaches_the_page_from_an_origin_that_speaks_it() {
@@ -1867,6 +1874,14 @@ fn the_helpers_end_detaches_the_page_from_an_origin_that_speaks_it() {
             notices(detaching, show_forwarded, forward_ends),
             expected,
             "forward, {detaching}"
+        );
+        let waits = |replica: &mut Replica| {
+            replica.request_loopback("http://127.0.0.1:47231/");
+        };
+        assert_eq!(
+            notices(detaching, waits, forward_ends),
+            expected,
+            "forward not up yet, {detaching}"
         );
     }
 }
@@ -1910,10 +1925,9 @@ fn the_row_leaving_and_the_quit_tell_an_origin_that_speaks_page_detached_nothing
     }
 }
 
-/// A loopback page whose forward is not up yet leaves as a shown page does: the row leaving refuses it only to an
-/// origin that predates `page.detached`, and its forward ending detaches it from one that speaks it.
+/// The row leaving refuses a loopback page whose forward is not up yet only to an origin that predates `page.detached`.
 #[test]
-fn a_page_waiting_for_its_forward_is_let_go_as_a_shown_page_is() {
+fn the_row_leaving_refuses_a_page_waiting_for_its_forward_to_an_older_origin_alone() {
     for detaching in [true, false] {
         let mut replica = Replica::origin(detaching);
         let index = replica.request_loopback("http://127.0.0.1:47231/");
@@ -1923,22 +1937,6 @@ fn a_page_waiting_for_its_forward_is_let_go_as_a_shown_page_is() {
         assert!(replica.launch(index).helper.0.borrow().stopped);
         let refused = usize::from(!detaching);
         assert_eq!(replica.rejections().len(), refused, "row left, detaching: {detaching}");
-
-        let mut replica = Replica::origin(detaching);
-        let index = replica.request_loopback("http://127.0.0.1:47231/");
-        replica.tunnel_closed(index, "exit status 255");
-        assert!(replica.session().overlay.page().is_none());
-        assert_eq!(
-            replica.rejections().len(),
-            refused,
-            "forward ended, detaching: {detaching}"
-        );
-        let detached = if detaching {
-            vec![json!({"page": ORIGIN})]
-        } else {
-            vec![]
-        };
-        assert_eq!(replica.payloads(PAGE_DETACHED_KIND), detached, "detaching: {detaching}");
     }
 }
 

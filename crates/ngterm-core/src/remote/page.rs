@@ -562,8 +562,9 @@ impl Core {
     }
 
     /// Applies what viewer `from` reported about one of `session`'s pages (upstream's `receiveRemotePageFrame`): a state
-    /// is mirrored, a rejection or close ends the page, a detach parks it. Of a page parked meanwhile only its last
-    /// holder's own close or rejection counts, which the end of the page's channel overtook.
+    /// is mirrored, a rejection or close ends the page, a loss (`page.detached`, or the `channel-lost` reason) parks it.
+    /// Of a page parked meanwhile only its last holder's own close or rejection counts, which the end of the page's
+    /// channel overtook.
     pub(super) fn receive_remote_page_frame(&mut self, session: Uuid, from: i64, body: &Body) {
         let (page, offer) = match body {
             Body::PageState(state) => (&state.page, state.offer),
@@ -581,14 +582,20 @@ impl Core {
                     store.apply_remote_page_state(session, state);
                 }
             }
-            (Body::PageDetached(change), PageReport::Holder) => self.detach_remote_page(session, &change.page),
-            (Body::PageRejected(change) | Body::PageClosed(change), report) => {
-                let taken_back = change.reason.as_deref() == Some(PresentationPageChange::CHANNEL_LOST);
-                if report == PageReport::Holder || !taken_back {
-                    self.end_reported_page(session, body, change, report);
-                }
+            (Body::PageDetached(_), _) => self.lose_reported_page(session, page, report),
+            (Body::PageRejected(change) | Body::PageClosed(change), _) if change.channel_lost() => {
+                self.lose_reported_page(session, page, report);
+            }
+            (Body::PageRejected(change) | Body::PageClosed(change), _) => {
+                self.end_reported_page(session, body, change, report);
             }
             _ => {}
+        }
+    }
+
+    fn lose_reported_page(&mut self, session: Uuid, page: &str, report: PageReport) {
+        if report == PageReport::Holder {
+            self.detach_remote_page(session, page);
         }
     }
 
@@ -737,7 +744,7 @@ impl Core {
             .collect()
     }
 
-    /// The presenter of `session` let page `job` go without closing it (`page.detached`: its helper ended there): a page
+    /// The presenter of `session` let page `job` go without closing it (its helper ended there): a page
     /// it shows is parked as for a helper lost here and its channel shut, telling the presenter nothing, as it holds no
     /// replica any more. It waits for the next presenter; a page already parked, or handed to another presenter, is
     /// left as it is.

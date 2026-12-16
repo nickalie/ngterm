@@ -791,6 +791,25 @@ fn a_close_or_refusal_its_channels_end_overtook_still_ends_the_page() {
     }
 }
 
+/// Upstream's viewer reports its lost helper so, and that report can arrive before the channel's end.
+#[test]
+fn a_lost_channel_that_the_viewer_reports_first_parks_the_page() {
+    for kind in ["page.closed", "page.rejected"] {
+        let mut served = Served::new();
+        let page = served.open_file(true);
+        let offer = served.offer();
+        let channel = served.channel(&page);
+        served.report(kind, &page, &offer, Some("channel-lost"));
+        served.assert_parked(&page);
+        served.close(&channel);
+        served.assert_parked(&page);
+        served.origin.lose_presenter();
+        served.origin.reattach(&SUPPORTED_KINDS);
+        let handed = served.origin.presenter.last("page.request").unwrap();
+        assert_eq!(handed["page"]["page"], json!(page));
+    }
+}
+
 #[test]
 fn the_answer_to_a_page_taken_back_leaves_it_parked() {
     let mut served = Served::new();

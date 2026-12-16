@@ -290,11 +290,10 @@ fn a_late_close_of_a_waiting_pane_page_hands_on_what_it_held_back() {
         .fixture
         .core
         .presentation_line(serial, &frame(&desktop, &closed));
-    // read before a commit, which hands pages on by itself
+    origin.live.fixture.core.commit();
     let requests = desktop.frames("page.request");
     assert_eq!(requests.len(), 3);
     assert_eq!(requests[2]["page"]["page"], json!(cover));
-    origin.live.fixture.core.commit();
     assert_eq!(origin.outcome(&left)["outcome"], "dismissed");
 }
 
