@@ -746,7 +746,7 @@ def test_ui_for_drives_the_instance_it_is_given(
 
 
 @pytest.mark.parametrize("button", ["left", "right"])
-def test_pointer_click_and_double_click(button):
+def test_pointer_click_double_click_and_triple_click(button):
     el = Element("add-session", "button", enabled=True)
     driver = FakeDriver([el])
     driver.mouse_click(el, button=button, offset=(0, 1))
@@ -755,6 +755,9 @@ def test_pointer_click_and_double_click(button):
     driver.mouse_double_click(el, button=button)
     assert driver.events == [("move", 60, 40), (button, True), (button, False),
                              (button, True), (button, False)]
+    driver.events.clear()
+    driver.mouse_triple_click(el, button=button)
+    assert driver.events == [("move", 60, 40), *[(button, True), (button, False)] * 3]
 
 
 def test_pointer_bounds_are_read_at_action_time_and_stale_identity_is_preserved():
@@ -1021,7 +1024,7 @@ def test_ax_pointer_primitives_emit_drag_click_counts_and_scroll(monkeypatch):
     driver._pointer_button("left", True)
     driver._pointer_move(30, 40)
     driver._pointer_button("left", False)
-    driver._double_click("right")
+    driver._multi_click("right", 2)
     driver._wheel(2, -3)
     assert [event["kind"] for _, event in q.events[:4]] == ["move", "left-down", "left-drag", "left-up"]
     assert q.events[3][1]["point"] == (30, 40)

@@ -2,14 +2,16 @@
 owner that offers files (`text/uri-list`), text or a PNG, as a file manager or an image viewer does when it copies,
 and a drag source that drops files on a point of the screen through the XDND protocol, as a file manager's drag does.
 
-Each runs as a child process of its own (`python -m agterm_conformance.x11_transfer`), on the display it is given:
+Each runs as a child process of its own (`python -m agterm_conformance.x11_transfer`), on the display it is given, as
+does the reader of what the app copied:
 
 - `ClipboardOwner(display, offers)` owns CLIPBOARD and answers each request until it is closed.
 - `drop_files(display, x, y, paths)` warps the pointer to the root point (x, y), where the receiver reads the drop's
   position, finds the XdndAware window under it, and goes through enter, position, the receiver's read of the data,
   drop and the receiver's finish.
+- `read_clipboard(display, target)` asks CLIPBOARD's owner for `target`, as a program that pastes does.
 
-Both use python-xlib, which the atspi driver already needs."""
+All use python-xlib, which the atspi driver already needs."""
 
 from __future__ import annotations
 
@@ -25,6 +27,9 @@ PNG = "image/png"
 TEXT = ("UTF8_STRING", "text/plain;charset=utf-8")
 XDND_VERSION = 5
 DROP_TIMEOUT = 30.0
+READ_TIMEOUT = 10.0
+# the reader's exit code for a clipboard that has no owner or does not offer the target
+NOT_OFFERED = 3
 READY = "owner"
 
 
@@ -87,6 +92,16 @@ def drop_files(display: str, x: int, y: int, paths: Sequence[Path]) -> None:
         raise RuntimeError(f"the drop failed: {result.stdout}{result.stderr}")
 
 
+def read_clipboard(display: str, target: str) -> bytes | None:
+    """What CLIPBOARD's owner on `display` gives for `target`; None when it has no owner or does not offer it."""
+    result = subprocess.run(_command("read", target), env=_env(display), capture_output=True, timeout=READ_TIMEOUT + 5)
+    if result.returncode == NOT_OFFERED:
+        return None
+    if result.returncode != 0:
+        raise RuntimeError(f"the clipboard read failed: {result.stderr.decode(errors='replace')}")
+    return result.stdout
+
+
 # -- the child process
 
 
@@ -131,6 +146,33 @@ def _own_clipboard(args: Sequence[str]) -> None:
             _answer(display, request, offers)
         elif request.type == X.SelectionClear:
             return
+
+
+def _read_clipboard(args: Sequence[str]) -> None:
+    from Xlib import X, display as xdisplay
+
+    display = xdisplay.Display()
+    window = display.screen().root.create_window(0, 0, 1, 1, 0, X.CopyFromParent)
+    result = display.intern_atom("CONFORMANCE_READ")
+    window.convert_selection(display.intern_atom("CLIPBOARD"), display.intern_atom(args[0]), result, X.CurrentTime)
+    display.flush()
+    end = time.monotonic() + READ_TIMEOUT
+    while time.monotonic() < end:
+        if not display.pending_events():
+            time.sleep(0.01)
+            continue
+        answer = display.next_event()
+        if answer.type != X.SelectionNotify:
+            continue
+        if answer.property == X.NONE:
+            raise SystemExit(NOT_OFFERED)
+        found = window.get_full_property(result, X.AnyPropertyType)
+        if found.property_type == display.intern_atom("INCR"):
+            raise SystemExit("the owner sends the data in parts, which this reader does not take")
+        value = found.value
+        sys.stdout.buffer.write(value.encode("latin-1") if isinstance(value, str) else bytes(value))
+        return
+    raise SystemExit("the clipboard's owner did not answer")
 
 
 def _aware_window_at(display, window, x: int, y: int):
@@ -212,4 +254,4 @@ def _drop(args: Sequence[str]) -> None:
 
 
 if __name__ == "__main__":
-    {"clipboard": _own_clipboard, "drop": _drop}[sys.argv[1]](sys.argv[2:])
+    {"clipboard": _own_clipboard, "read": _read_clipboard, "drop": _drop}[sys.argv[1]](sys.argv[2:])

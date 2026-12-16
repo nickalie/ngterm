@@ -306,8 +306,8 @@ class AxDriver(Driver):
     def _pointer_button(self, button: str, down: bool) -> None:
         self._mouse_button(button, down, 1)
 
-    def _double_click(self, button: str) -> None:
-        for clicks in (1, 2):
+    def _multi_click(self, button: str, count: int) -> None:
+        for clicks in range(1, count + 1):
             self._mouse_button(button, True, clicks)
             self._mouse_button(button, False, clicks)
 

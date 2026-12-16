@@ -16,6 +16,7 @@ from typing import TYPE_CHECKING, Any, Self
 
 import pytest
 
+from agterm_conformance import clipboard as clipboards
 from agterm_conformance import clock, coverage, llvm_profiles, selection, shards, wait
 from agterm_conformance.drivers import trace
 from agterm_conformance.client import Response, SocketOutsideRoot, Stream, check_under_root
@@ -63,6 +64,10 @@ MARKERS = (
     (
         "upstream_bug(name, reason=...): the test asserts the correct behavior where upstream has a named bug; on "
         "the reference (swift-macos) it is an expected failure, not strict, and every other implementation must pass"
+    ),
+    (
+        "clipboard: the test writes or reads the clipboard of its instance; where the desktop has only one (Windows), "
+        "it runs alone among all runs on the machine, and only on a throwaway desktop (agterm_conformance.clipboard)"
     ),
 )
 COVERS_KWARGS = frozenset({"streams"})
@@ -611,7 +616,16 @@ def check_markers(item: pytest.Item) -> None:
                 raise pytest.UsageError(
                     f"{item.nodeid}: unknown capability {capability!r} (known: {', '.join(sorted(CAPABILITIES))})"
                 )
+    check_clipboard(item)
     check_headless_origin(item)
+
+
+def check_clipboard(item: pytest.Item) -> None:
+    marker = item.get_closest_marker(clipboards.MARKER)
+    if marker is not None and (marker.args or marker.kwargs):
+        raise pytest.UsageError(f"{item.nodeid}: clipboard takes no arguments")
+    if marker is None and clipboards.FIXTURE in getattr(item, "fixturenames", ()):
+        raise pytest.UsageError(f"{item.nodeid}: a test that uses the clipboard fixture needs the clipboard marker")
 
 
 def check_headless_origin(item: pytest.Item) -> None:
@@ -791,6 +805,8 @@ def pytest_runtest_setup(item: pytest.Item) -> None:
         reason = _held_reason(item, adapter)
     if reason is None and UI_FIXTURES.intersection(getattr(item, "fixturenames", ())):
         reason = ui_skip_reason(adapter)
+    if reason is None and item.get_closest_marker(clipboards.MARKER) is not None:
+        reason = clipboards.refusal()
     if reason is not None:
         # What pytest's own skip marker raises, so `-rs` points at the test, not this hook.
         raise pytest.skip.Exception(reason, _use_item_location=True)
@@ -1372,6 +1388,31 @@ def ui_for(request: pytest.FixtureRequest, adapter: Adapter, impl_options: ImplO
         return driver
 
     return driver
+
+
+@pytest.fixture(autouse=True)
+def _clipboard_alone(request: pytest.FixtureRequest) -> Iterator[None]:
+    """A `clipboard` test holds the desktop's clipboard from its first fixture to its last teardown."""
+    if request.node.get_closest_marker(clipboards.MARKER) is None or not clipboards.is_shared():
+        yield
+        return
+    with clipboards.alone():
+        yield
+
+
+@pytest.fixture
+def clipboard(tmp_path: Path) -> Iterator[Callable[[Ctl | Instance], clipboards.Clipboard]]:
+    """`clipboard(ctl)` is the clipboard that instance copies to and pastes from (marker `clipboard`)."""
+    opened: list[clipboards.Clipboard] = []
+
+    def of(target: Ctl | Instance) -> clipboards.Clipboard:
+        instance = target.instance if isinstance(target, Ctl) else target
+        opened.append(clipboards.of_instance(instance, tmp_path))
+        return opened[-1]
+
+    yield of
+    for one in opened:
+        one.close()
 
 
 @pytest.fixture

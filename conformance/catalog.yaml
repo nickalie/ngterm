@@ -532,13 +532,12 @@ behaviors:
   pane.typing: {status: uncovered}
   pane.binding-actions: {status: uncovered}
   pane.wheel-scroll: {status: uncovered}
+  pane.mouse-selection: {status: uncovered}
+  pane.mouse-reports: {status: uncovered}
+  pane.paste: {status: uncovered}
+  pane.program-clipboard: {status: uncovered}
 exemptions:
   debug.appearance: refused outside UI-test mode; a UI-test-only hook with no CLI subcommand
-  session.paste: a successful paste reads the desktop's own clipboard, which an isolated GUI instance shares with the user's
-    session and which no test may seed without overwriting the user's; its refusals are still tested, and a build whose
-    clipboard is its own (private-clipboard) pastes an image-only clipboard
-  session.overlay.copy: no protocol command makes a selection inside an overlay terminal (session.selectall acts on the panes
-    underneath); its refusals are still tested
   live.reset: a confirmed reset quits the app and relaunches it through `open -n` outside the harness (LiveResetRelauncher),
     a process the harness may neither start nor stop. Its --force refusal is still tested
   field:result.liveReset: written only by a confirmed live.reset, exempted above
@@ -546,9 +545,6 @@ exemptions:
   field:tree.session.liveHostStale: true only for a pane whose session host was started by an earlier helper build or login
     session, which needs an app update or a second login under the running panes; the harness starts one build in one login
   field:tree.session.splitLiveHostStale: the split pane's form of field:tree.session.liveHostStale, exempted with it
-  cli:session paste: a successful paste reads the desktop clipboard, exempted with session.paste; its refusals are still tested
-  cli:session overlay copy: no command makes a selection inside an overlay terminal, exempted with session.overlay.copy; its
-    refusals are still tested
   cli:live reset: a confirmed reset quits the app and relaunches it outside the harness, exempted with live.reset; its --force
     refusal is still tested
   ui:palette-subtitle: never exposed by the reference, since its row's `palette-item-{item}` identifier overrides those of

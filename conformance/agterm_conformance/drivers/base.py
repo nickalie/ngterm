@@ -417,7 +417,15 @@ class Driver(ABC):
         self.move(target, offset)
         self._wait_out_multi_click()
         self._settle_pointer()
-        self._double_click(button)
+        self._multi_click(button, 2)
+
+    @action
+    def mouse_triple_click(self, target: str | Element, button="left", offset=(0.5, 0.5)) -> None:
+        self._check_button(button)
+        self.move(target, offset)
+        self._wait_out_multi_click()
+        self._settle_pointer()
+        self._multi_click(button, 3)
 
     @staticmethod
     def _check_steps(steps: int) -> None:
@@ -512,9 +520,9 @@ class Driver(ABC):
             raise ValueError("type_text needs printable text")
         self._type_text(text)
 
-    def _double_click(self, button: str) -> None:
+    def _multi_click(self, button: str, count: int) -> None:
         # Platforms with explicit click counts override this (CGEvent on macOS).
-        for _ in range(2):
+        for _ in range(count):
             self._press(button)
             self._pointer_button(button, False)
 

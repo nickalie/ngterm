@@ -163,7 +163,8 @@ compiled regex; the waits dump the inventory on timeout) and act on snapshots:
   `choose` presses an open menu's item and waits for its menu to close, so pointer input after it reaches the app;
   `dismiss` closes the open menu that holds an item with Escape and waits for it to close, as `choose` does;
   `texts` reads the words an element and its descendants show, for a container whose words sit on an unnamed child;
-- pointer input has its own names: `move`, `mouse_click` (`button="left"|"right"`), `mouse_double_click`, `drag`,
+- pointer input has its own names: `move`, `mouse_click` (`button="left"|"right"`), `mouse_double_click`,
+  `mouse_triple_click`, `drag`,
   `drag_by`, `scroll`; all but `scroll` (which acts at the element's center) take an `offset` within the element,
   `drag` one per end (`src_offset`, `dst_offset`); `wheel` turns the wheel where the pointer rests, with no move
   first (a move resets the app's mouse modality, so a wheel after typing needs it); `frame` reads an element's screen rectangle and
@@ -178,6 +179,15 @@ frames in a pane and waits until each frame is on the screen: the frame ends wit
 own, which also gives the cell size. `drivers/pixels.py` reads the window's pixels cell by cell. Put each check in
 `PaintedPane.until`, which repeats it until it holds or names the last reading. Do not sleep for a paint, and do not
 compare a full window with a stored picture.
+
+A test of input, a selection or a program's question uses `recording_program.RecordingProgram`: a raw program that writes
+what the test gives it, keeps each byte that it reads, and finds its cells on the window for the pointer.
+
+A test that reads or fills the clipboard takes the `clipboard` fixture and the `clipboard` marker
+(`agterm_conformance/clipboard.py`); the fixture without the marker is a usage error. On Linux `clipboard(ctl)` is the
+clipboard of the instance's own Xvfb. Windows has one clipboard for the desktop: a marked test holds a lock there, so
+that two runs on the machine never use it at the same time. It skips unless `CI` is set or
+`CONFORMANCE_DESKTOP_CLIPBOARD=1` says that the desktop is a throwaway.
 
 On Linux every instance a `tests/ui` module launches (its module fixtures, `launch()`, `relaunch`) runs on X11 on an
 Xvfb of its own, all of them on one a11y bus the run starts (docs/rust-build.md > Launch contract); the other layers
