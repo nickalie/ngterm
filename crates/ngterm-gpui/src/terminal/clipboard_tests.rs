@@ -176,6 +176,8 @@ fn denied_reads_release_the_pane_without_pasting_clipboard_data(cx: &mut gpui_ki
 /// A stream pane (no child shell, so every host runs it) in a window, driven through the production GPUI adapter.
 struct Stream<'a> {
     cx: &'a mut gpui_kit::VisualTestContext,
+    /// Outlives the window, as the quick terminal does its panel.
+    _terminal: gpui_kit::Entity<Terminal>,
     feed: ngterm_term::StreamFeed,
     out: ngterm_term::StreamOut,
     bytes: Vec<u8>,
@@ -209,6 +211,7 @@ impl<'a> Stream<'a> {
         };
         Self {
             cx,
+            _terminal: terminal,
             feed,
             out,
             bytes: Vec::new(),
@@ -462,6 +465,24 @@ fn the_multipart_write_previews_every_part_never_trusts_its_name_and_a_remembere
     assert!(stream.pump(|_| false), "granted: no prompt");
     assert_eq!(stream.take(), "\x1b]5522;type=write:status=DONE\x1b\\\x1b[0n");
     assert_eq!(Fake::System.contents(), [part("text/plain", b"again")]);
+}
+
+#[gpui_kit::test]
+fn a_window_that_goes_by_itself_denies_the_kitty_requests_it_asks_about(cx: &mut gpui_kit::TestAppContext) {
+    let write = transaction("", &[part("text/plain", b"no")]);
+    for (request, denial) in [
+        (write, "\x1b]5522;type=write:status=EPERM\x1b\\\x1b[0n"),
+        (query("text/plain", ""), "\x1b]5522;type=read:status=EPERM\x1b\\\x1b[0n"),
+    ] {
+        Fake::System.write(vec![part("text/plain", b"before")]);
+        let mut stream = Stream::new(cx, ConfigAccess::Ask, ConfigAccess::Ask);
+        stream.deliver(&request);
+        stream.prompt();
+        stream.cx.update(|window, _| window.remove_window());
+        assert!(stream.pump(|_| false));
+        assert_eq!(stream.take(), denial);
+        assert_eq!(Fake::System.contents(), [part("text/plain", b"before")]);
+    }
 }
 
 #[gpui_kit::test]

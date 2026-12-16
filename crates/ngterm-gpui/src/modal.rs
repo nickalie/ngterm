@@ -14,8 +14,8 @@
 //!   it dims the window, takes every click and keeps every key while it is up (the key monitor leaves an `NgtermAlert`
 //!   context alone). Alerts of one window queue: the next comes up once the front one is answered. The window's view
 //!   draws the front one ([`alert_layer`]); the [`Alerts`] registry tells observers when one opens or closes, which is
-//!   how the window gives the keyboard back to the shown terminal once the last one is answered. A window that closes
-//!   cancels its alerts ([`dismiss_alerts`]).
+//!   how the window gives the keyboard back to the shown terminal once the last one is answered. A window that goes,
+//!   closed by the app or by the system, cancels its alerts.
 
 use std::collections::HashMap;
 
@@ -25,7 +25,7 @@ use gpui_kit::{
     AnyElement, AnyWindowHandle, App, AppContext as _, BorrowAppContext as _, Context, Entity, FocusHandle,
     Focusable as _, FontWeight, Global, Hsla, InteractiveElement as _, IntoElement, KeyDownEvent, Keystroke,
     MouseButton, ParentElement as _, Render, SharedString, StatefulInteractiveElement as _, Styled as _, Subscription,
-    Window, div, px,
+    Window, WindowId, div, px,
 };
 use ngterm_core::chrome::{ChromeColors, Rgb};
 
@@ -498,8 +498,8 @@ pub struct AlertAnswer {
     pub text: Option<String>,
 }
 
-/// What runs once with the answer.
-pub type AlertDone = Box<dyn FnOnce(AlertAnswer, &mut Window, &mut App)>;
+/// What runs once with the answer; no window when the alert's window went and cancelled it.
+pub type AlertDone = Box<dyn FnOnce(AlertAnswer, Option<&mut Window>, &mut App)>;
 
 /// One alert (module docs).
 pub struct Alert {
@@ -667,6 +667,10 @@ impl Alert {
     /// Ends the alert with `button`: it leaves the window's queue (the next one takes the keyboard) and the answer
     /// runs. A second answer does nothing.
     pub fn answer(&mut self, button: usize, window: &mut Window, cx: &mut Context<Self>) {
+        self.finish(button, Some(window), cx);
+    }
+
+    fn finish(&mut self, button: usize, mut window: Option<&mut Window>, cx: &mut Context<Self>) {
         if self.spec.buttons.get(button).is_some_and(|button| !button.enabled) {
             return;
         }
@@ -682,11 +686,13 @@ impl Alert {
         let id = cx.entity_id();
         let handle = self.window;
         let next = cx.update_default_global::<Alerts, _>(|alerts, _| alerts.remove(handle, id));
-        if let Some(next) = next {
-            let focus = next.read(cx).focus_handle(cx);
-            window.focus(&focus, cx);
+        if let Some(window) = window.as_deref_mut() {
+            if let Some(next) = next {
+                let focus = next.read(cx).focus_handle(cx);
+                window.focus(&focus, cx);
+            }
+            window.refresh();
         }
-        window.refresh();
         done(answer, window, cx);
     }
 
@@ -869,6 +875,7 @@ impl Render for Alert {
 #[derive(Default)]
 pub struct Alerts {
     queues: HashMap<AnyWindowHandle, Vec<Entity<Alert>>>,
+    closed: Option<Subscription>,
 }
 
 impl Global for Alerts {}
@@ -891,7 +898,7 @@ impl Alerts {
 pub fn open_alert(
     window: &mut Window,
     spec: AlertSpec,
-    done: impl FnOnce(AlertAnswer, &mut Window, &mut App) + 'static,
+    done: impl FnOnce(AlertAnswer, Option<&mut Window>, &mut App) + 'static,
     cx: &mut App,
 ) -> Entity<Alert> {
     open_alert_with(window, spec, None, done, cx)
@@ -902,12 +909,15 @@ pub fn open_alert_with(
     window: &mut Window,
     spec: AlertSpec,
     extra: Option<gpui_kit::AnyView>,
-    done: impl FnOnce(AlertAnswer, &mut Window, &mut App) + 'static,
+    done: impl FnOnce(AlertAnswer, Option<&mut Window>, &mut App) + 'static,
     cx: &mut App,
 ) -> Entity<Alert> {
     let handle = window.window_handle();
     let alert = cx.new(|cx| Alert::new(spec, extra, Box::new(done), window, cx));
-    let front = cx.update_default_global::<Alerts, _>(|alerts, _| {
+    let front = cx.update_default_global::<Alerts, _>(|alerts, cx| {
+        alerts
+            .closed
+            .get_or_insert_with(|| cx.on_window_closed(|cx, window| cancel_alerts(window, cx)));
         let queue = alerts.queues.entry(handle).or_default();
         queue.push(alert.clone());
         queue.len() == 1
@@ -920,23 +930,26 @@ pub fn open_alert_with(
     alert
 }
 
-/// Answers every alert `window` shows or queues with its cancel button, as a dialog closed with its window responds
-/// with its close response (the GTK build's `adw::AlertDialog`): the window is going, and what waits on an answer (a
-/// clipboard prompt's program) is denied rather than left waiting. An alert without a cancel button goes unanswered.
-pub fn dismiss_alerts(window: &mut Window, cx: &mut App) {
-    let handle = window.window_handle();
-    if !cx
-        .try_global::<Alerts>()
-        .is_some_and(|alerts| alerts.queues.contains_key(&handle))
-    {
+/// Answers every alert of closed window `closed` with its cancel button, as a dialog closed with its window responds
+/// with its close response (the GTK build's `adw::AlertDialog`): what waits on an answer (a clipboard prompt's program)
+/// is denied rather than left waiting. An alert without a cancel button goes unanswered.
+fn cancel_alerts(closed: WindowId, cx: &mut App) {
+    let queued = |alerts: &Alerts| {
+        alerts
+            .queues
+            .keys()
+            .find(|window| window.window_id() == closed)
+            .copied()
+    };
+    let Some(window) = cx.try_global::<Alerts>().and_then(queued) else {
         return;
-    }
+    };
     let queue = cx
-        .update_default_global::<Alerts, _>(|alerts, _| alerts.queues.remove(&handle))
+        .update_default_global::<Alerts, _>(|alerts, _| alerts.queues.remove(&window))
         .unwrap_or_default();
     for alert in queue {
         if let Some(cancel) = alert.read(cx).spec.cancel_button() {
-            alert.update(cx, |alert, cx| alert.answer(cancel, window, cx));
+            alert.update(cx, |alert, cx| alert.finish(cancel, None, cx));
         }
     }
 }

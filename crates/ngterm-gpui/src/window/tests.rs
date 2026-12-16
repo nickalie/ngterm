@@ -246,7 +246,7 @@ fn the_shell_titles_its_window_and_keeps_its_modal_layers_in_order(cx: &mut Test
 
     let workspace = core.library().store(window).unwrap().workspaces()[0].id();
     keymap_renames_reach_the_sidebar(cx, &view, &keys, (window, session.unwrap(), workspace));
-    view.update_in(cx, |view, root, cx| view.close(root, cx));
+    view.update_in(cx, |view, root, _| view.close(root));
     assert_eq!(crate::keymap_dispatch::window_of(origin), None);
     assert!(!crate::keymap_dispatch::holds_keyboard(Some(handle)));
 }
@@ -879,7 +879,7 @@ fn a_closing_window_cancels_its_alerts(cx: &mut TestAppContext) {
     open_prompt(&mut s, &answers);
     let handle = s.cx.update(|window, _| window.window_handle());
     let view = s.view.clone();
-    view.update_in(s.cx, |view, window, cx| view.close(window, cx));
+    view.update_in(s.cx, |view, window, _| view.close(window));
     assert_eq!(
         answers.borrow().as_slice(),
         [0, 0],
@@ -1809,7 +1809,7 @@ fn the_settings_popup_follows_the_core_gives_way_to_an_alert_and_goes_with_its_w
     // the window closing takes it down
     let popup = s.settings().unwrap().downgrade();
     let view = s.view.clone();
-    view.update_in(s.cx, |view, window, cx| view.close(window, cx));
+    view.update_in(s.cx, |view, window, _| view.close(window));
     s.cx.run_until_parked();
     assert!(popup.upgrade().is_none(), "gone with its window");
 }
@@ -1989,7 +1989,7 @@ fn the_window_managers_close_request_is_confirmed_then_the_model_closes_the_wind
     assert_eq!(work.window_closes.len(), 1);
     assert_eq!(work.window_closes[0].window, s.window);
     let view = s.view.clone();
-    view.update_in(s.cx, |view, window, cx| view.close(window, cx));
+    view.update_in(s.cx, |view, window, _| view.close(window));
     assert!(s.cx.cx.update(|cx| cx.windows().is_empty()));
 }
 

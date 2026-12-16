@@ -506,7 +506,7 @@ mod tests {
             cx.simulate_keystrokes("escape");
         }
         remote_close_answers_run_their_own_action(&mut state, (window, workspace), &keys, &queue, cx);
-        view.update_in(cx, |view, root, cx| view.close(root, cx));
+        view.update_in(cx, |view, root, _| view.close(root));
         queue.drain(&mut state);
         assert!(state.core.library().store(window).unwrap().session(session).is_some());
     }

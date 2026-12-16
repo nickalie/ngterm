@@ -273,9 +273,9 @@ impl Windows {
         for id in &plan.close {
             if let Some(ui) = self.shown.remove(id) {
                 core.set_window_state(*id, None);
-                let closed = ui.handle.update(cx, |view, window, cx| {
+                let closed = ui.handle.update(cx, |view, window, _| {
                     let frame = crate::window::frame_of(window);
-                    view.close(window, cx);
+                    view.close(window);
                     frame
                 });
                 if let Ok(frame) = closed {

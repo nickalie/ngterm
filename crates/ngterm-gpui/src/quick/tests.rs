@@ -896,3 +896,34 @@ fn hiding_the_panel_denies_the_prompt_it_shows(cx: &mut TestAppContext) {
     assert!(h.panel.window().is_none());
     assert_eq!(*answers.borrow(), [0]);
 }
+
+/// The compositor closes the panel with its output: the window goes while the panel is not closing it.
+#[gpui_kit::test]
+#[cfg_attr(windows, ignore = "drives its pane with a POSIX sh script")]
+fn a_panel_the_compositor_closes_denies_its_prompt_and_the_next_request_asks_again(cx: &mut TestAppContext) {
+    let script = "stty raw -echo; printf 'ready'; for turn in first second; do \
+                  dd bs=1 count=1 >/dev/null 2>&1; printf '\\033]52;c;?\\007%s-released' $turn; done; exec cat";
+    let mut h = harness_running(cx, script);
+    let shows = |text: &'static str| move |h: &mut Harness<'_>| h.quick_text().is_some_and(|seen| seen.contains(text));
+    let prompted = |h: &mut Harness<'_>| {
+        let window = h.window().into();
+        h.cx.update(|cx| crate::modal::alert_open(window, cx))
+    };
+    h.state.core.toggle_quick_terminal();
+    h.until("the program", shows("ready"));
+    h.panel.shared().unwrap().pane().unwrap().write(b"x").unwrap();
+    h.until("the first prompt", prompted);
+    assert!(!shows("first-released")(&mut h), "the request waits for the answer");
+
+    let closed = h.window();
+    h.cx.update(|cx| closed.update(cx, |_, window, _| window.remove_window()))
+        .unwrap();
+    h.until("the denial", shows("first-released"));
+    assert!(h.panel.window().is_none() && !h.state.core.quick_visible());
+
+    h.state.core.toggle_quick_terminal();
+    h.turn();
+    h.panel.shared().unwrap().pane().unwrap().write(b"x").unwrap();
+    h.until("the second prompt", prompted);
+    assert!(!shows("second-released")(&mut h), "the request waits for the answer");
+}

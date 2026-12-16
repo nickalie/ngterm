@@ -184,6 +184,26 @@ fn escape_answers_with_the_cancel_button_and_the_next_alert_comes_up(cx: &mut Te
 }
 
 #[gpui_kit::test]
+fn a_window_that_goes_cancels_every_alert_it_queues_and_no_other_windows(cx: &mut TestAppContext) {
+    let kept = Answers::default();
+    let mut other = host(cx).clone();
+    open(&mut other, AlertSpec::confirm("kept", "", "Close"), &kept);
+    let cx = host(cx);
+    let answers = Answers::default();
+    open(cx, AlertSpec::confirm("first", "", "Close"), &answers);
+    open(cx, AlertSpec::info("second", ""), &answers);
+    let gone = cx.update(|window, _| {
+        window.remove_window();
+        window.window_handle()
+    });
+    let buttons: Vec<usize> = answers.borrow().iter().map(|answer| answer.button).collect();
+    assert_eq!(buttons, [0, 0]);
+    assert!(!cx.cx.update(|cx| alert_open(gone, cx)));
+    assert!(kept.borrow().is_empty());
+    assert!(other.update(|window, cx| alert_open(window.window_handle(), cx)));
+}
+
+#[gpui_kit::test]
 fn the_check_rides_on_the_answer(cx: &mut TestAppContext) {
     let cx = host(cx);
     let answers = Answers::default();

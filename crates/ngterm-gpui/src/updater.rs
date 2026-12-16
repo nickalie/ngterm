@@ -438,7 +438,7 @@ fn show_status(window: &mut Window, cx: &mut App) {
                 }
                 cx.refresh_windows();
             }
-            if ready && answer.button == 1 {
+            if let Some(window) = window.filter(|_| ready && answer.button == 1) {
                 restart(window, cx);
             } else if (ready && answer.button == 2) || (failed && answer.button == 1) {
                 cx.open_url(RELEASES_URL);

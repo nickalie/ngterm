@@ -882,12 +882,11 @@ impl WindowView {
 
     /// Closes the window for good: the model closed it, and its terminals with it. Its alerts are cancelled and its
     /// Settings popup goes with it.
-    pub fn close(&mut self, window: &mut Window, cx: &mut App) {
+    pub fn close(&mut self, window: &mut Window) {
         crate::keymap_dispatch::unregister_window(window.window_handle());
         self.closing.set(true);
         self.settings = None;
         self.layers.retain(|(layer, _)| *layer != Layer::Settings);
-        crate::modal::dismiss_alerts(window, cx);
         window.remove_window();
     }
 
