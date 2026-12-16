@@ -190,6 +190,8 @@ pub struct AppStore {
     /// The app-run bus, shared with the window library. Never persisted.
     pub(crate) messages: crate::messages::MessageBus,
     pub(crate) workspaces: Vec<Workspace>,
+    /// Why the saved tree that this one replaced could not be read. Persisted.
+    pub(crate) lost_tree: Option<String>,
     pub(crate) selected_session_id: Option<Uuid>,
     /// True while a reload runs: a reload is not a selection, so it emits no `session.selected`.
     pub(crate) restoring_selection: bool,

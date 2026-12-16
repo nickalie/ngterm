@@ -80,6 +80,7 @@ impl AppStore {
             session_recency: Some(recency),
             flagged_order: (!flagged_order.is_empty()).then_some(flagged_order),
             remote_sessions,
+            lost_tree: self.lost_tree.clone(),
             ..Snapshot::default()
         }
     }
@@ -119,6 +120,7 @@ impl AppStore {
             session.teardown_surfaces();
         }
         self.workspaces = restored_workspaces(snapshot, launch_restore, &self.home);
+        self.lost_tree.clone_from(&snapshot.lost_tree);
         // here and not in `session_from_snapshot`, which also rebuilds Recent Closed rows whose daemons were ended
         self.restored_leads = snapshot
             .workspaces

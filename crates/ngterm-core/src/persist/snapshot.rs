@@ -92,6 +92,10 @@ pub struct Snapshot {
     /// The rows attached from other machines, which the next launch attaches again; `None` is none. A Rust-only key.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub remote_sessions: Option<Vec<RemoteSessionSnapshot>>,
+    /// Why the tree this one replaced could not be read: live sessions of its panes can remain, and nothing lists
+    /// them. A Rust-only key.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub lost_tree: Option<String>,
 }
 
 impl Default for Snapshot {
@@ -108,6 +112,7 @@ impl Default for Snapshot {
             session_recency: None,
             flagged_order: None,
             remote_sessions: None,
+            lost_tree: None,
         }
     }
 }
@@ -140,6 +145,8 @@ struct RawSnapshot {
     flagged_order: Option<Vec<Uuid>>,
     #[serde(default, deserialize_with = "lossy_entries")]
     remote_sessions: Option<Vec<RemoteSessionSnapshot>>,
+    #[serde(default, deserialize_with = "lossy")]
+    lost_tree: Option<String>,
 }
 
 impl From<RawSnapshot> for Snapshot {
@@ -161,6 +168,7 @@ impl From<RawSnapshot> for Snapshot {
             session_recency: raw.session_recency,
             flagged_order: raw.flagged_order,
             remote_sessions: raw.remote_sessions,
+            lost_tree: raw.lost_tree,
         }
     }
 }

@@ -81,9 +81,6 @@ pub struct LibraryPersistence {
     launch_unchecked: HashSet<Uuid>,
     /// The windows removed for good: a file whose best-effort delete failed is not a stray that still holds panes.
     removed: HashSet<Uuid>,
-    /// Why each local window opened without its saved tree. A later save puts the empty tree in the file, so only the
-    /// removal of the window ends this.
-    unloaded: HashMap<Uuid, String>,
     /// The live debounced write of each window, by token.
     pending: HashMap<Uuid, u64>,
     next_token: u64,
@@ -101,7 +98,6 @@ impl LibraryPersistence {
             snapshot_unsaved: HashSet::new(),
             launch_unchecked: HashSet::new(),
             removed: HashSet::new(),
-            unloaded: HashMap::new(),
             pending: HashMap::new(),
             next_token: 0,
             #[cfg(test)]
@@ -196,12 +192,6 @@ impl LibraryPersistence {
     #[must_use]
     pub fn snapshot_unsaved(&self, id: Uuid) -> bool {
         self.snapshot_unsaved.contains(&id)
-    }
-
-    /// Why window `id` opened without its saved tree in this run, if it did: the panes of that tree are unknown.
-    #[must_use]
-    pub(crate) fn unloaded(&self, id: Uuid) -> Option<&str> {
-        self.unloaded.get(&id).map(String::as_str)
     }
 
     // MARK: - Bootstrap
@@ -378,14 +368,17 @@ impl LibraryPersistence {
     }
 
     /// Window `id`'s tree, and whether its file may be rewritten: it decoded or does not exist yet. An unreadable file
-    /// loads as an empty tree and marks the window [`Self::unloaded`].
-    fn loaded_window(&mut self, id: Uuid) -> (Snapshot, bool) {
+    /// loads as an empty tree that records the loss ([`Snapshot::lost_tree`]), so the save over the file keeps it.
+    fn loaded_window(&self, id: Uuid) -> (Snapshot, bool) {
         let file = self.window_store(id);
         match file.load_checked() {
             Ok(snapshot) => (snapshot, true),
             Err(error) => {
-                self.unloaded.insert(id, error.to_string());
-                (Snapshot::default(), !file.path().exists())
+                let empty = Snapshot {
+                    lost_tree: Some(error.to_string()),
+                    ..Snapshot::default()
+                };
+                (empty, !file.path().exists())
             }
         }
     }
@@ -639,7 +632,6 @@ impl LibraryPersistence {
         }
         self.pending.remove(&id);
         self.snapshot_unsaved.remove(&id);
-        self.unloaded.remove(&id);
         // a closed window's sessions are destroyed for good too, so their rendered text goes now, read from its file;
         // an open window's leave through the library's effects
         if !library.is_open(id) {

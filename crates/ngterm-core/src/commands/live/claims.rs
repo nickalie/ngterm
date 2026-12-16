@@ -3,7 +3,8 @@
 //! window files the index does not list. A pane with no identity to claim makes the walk incomplete rather than being
 //! repaired here, since a read must not rewrite window files. A closed remote window (the index names its server) has
 //! no file and no pane of this machine, so it is passed over; a closed local one always has a file, so a missing one is
-//! a failed read like a damaged one. A window that opened without its saved tree hides that tree's panes from then on.
+//! a failed read like a damaged one. A window that opened without its saved tree hides that tree's panes until it is
+//! removed: its own tree records the loss ([`Snapshot::lost_tree`]), in memory and in its file.
 
 use std::collections::{BTreeMap, HashSet};
 
@@ -32,6 +33,10 @@ pub(super) struct WalkFaults {
 }
 
 impl WalkFaults {
+    fn note(&mut self, window: Uuid, error: Option<String>) {
+        self.windows.extend(error.map(|error| (window, error)));
+    }
+
     fn log_changes_since(&self, previous: &Self) {
         for (window, error) in &self.windows {
             if previous.windows.get(window) != Some(error) {
@@ -84,7 +89,8 @@ impl Core {
     /// Every pane claim of every window, and whether the walk could account for all of them.
     pub(crate) fn pane_claims(&self) -> ClaimWalk {
         let mut faults = WalkFaults::default();
-        let walk = self.walk_claims(&mut faults);
+        let mut walk = self.walk_claims(&mut faults);
+        walk.complete &= faults == WalkFaults::default();
         faults.log_changes_since(&self.live.walk_faults.borrow());
         self.live.walk_faults.replace(faults);
         walk
@@ -109,14 +115,9 @@ impl Core {
                 },
             };
             if open {
-                self.live_claims(&origin, &mut walk);
+                self.live_claims(&origin, &mut walk, faults);
             } else if !self.library().is_remote_window(info.id) {
                 self.persisted_claims(&origin, &mut walk, faults);
-            }
-            let unloaded = self.persistence.as_ref().and_then(|files| files.unloaded(info.id));
-            if let Some(error) = unloaded {
-                faults.windows.insert(info.id, error.to_owned());
-                walk.complete = false;
             }
         }
         let Some(persistence) = self.persistence.as_ref() else {
@@ -125,7 +126,6 @@ impl Core {
         // an unenumerable directory hides unindexed panes entirely, so the silence must not read as "none"
         let Some(strays) = persistence.stray_window_ids(&indexed) else {
             faults.directory = true;
-            walk.complete = false;
             return walk;
         };
         for id in strays {
@@ -150,10 +150,11 @@ impl Core {
         held
     }
 
-    fn live_claims(&self, origin: &Origin, walk: &mut ClaimWalk) {
+    fn live_claims(&self, origin: &Origin, walk: &mut ClaimWalk, faults: &mut WalkFaults) {
         let Some(store) = self.library().store(origin.id) else {
             return;
         };
+        faults.note(origin.id, store.lost_tree.clone());
         let site = |workspace_id, workspace_name: &str, session: &Session, pending_close| Site {
             origin,
             workspace_id,
@@ -185,11 +186,11 @@ impl Core {
             },
         );
         match read {
-            Ok(snapshot) => claim_snapshot(origin, &snapshot, walk),
-            Err(error) => {
-                faults.windows.insert(origin.id, error);
-                walk.complete = false;
+            Ok(snapshot) => {
+                claim_snapshot(origin, &snapshot, walk);
+                faults.note(origin.id, snapshot.lost_tree);
             }
+            Err(error) => faults.note(origin.id, Some(error)),
         }
     }
 }

@@ -298,6 +298,14 @@ fn saved_pane(live: &mut Live, closed: Uuid) -> Uuid {
     pane
 }
 
+/// Saves open window `window` over the file that one of [`BREAKS`] broke.
+fn save_over(live: &mut Live, window: Uuid, file: &Path) {
+    if file.is_dir() {
+        std::fs::remove_dir(file).unwrap();
+    }
+    assert!(live.core().save_window_checked(window));
+}
+
 /// A local window always has a file, so a missing, damaged or unreadable one hides panes: their live sessions are
 /// never taken for orphans.
 #[test]
@@ -322,9 +330,10 @@ fn a_closed_local_window_without_a_readable_file_blocks_the_prune_and_the_reap()
     }
 }
 
-/// A window whose file did not load opens empty, and its empty tree says nothing about the panes the file held.
+/// A window whose file did not load opens empty, and its empty tree says nothing about the panes the file held: not in
+/// that launch, and not in the later ones, which load the empty tree from the file.
 #[test]
-fn a_launch_that_could_not_load_an_open_window_reaps_nothing() {
+fn no_launch_reaps_after_an_open_window_lost_its_saved_tree() {
     for (name, break_file) in BREAKS {
         let (mut live, state, window, file) = with_closed_window();
         saved_pane(&mut live, window);
@@ -334,12 +343,16 @@ fn a_launch_that_could_not_load_an_open_window_reaps_nothing() {
         let library = &core.library;
         assert!(core.persistence.as_mut().unwrap().save_all_checked(library), "{name}");
         break_file(&file);
-        let mut persistence = crate::persist::LibraryPersistence::new(state.path());
-        core.library = persistence.bootstrap("/home/u");
-        core.persistence = Some(persistence);
-        assert!(core.library().is_open(window), "{name}");
-        core.run_live_launch();
-        assert!(live.host.kills().is_empty(), "{name}");
+        for launch in 1..=3 {
+            let core = live.core();
+            let mut persistence = crate::persist::LibraryPersistence::new(state.path());
+            core.library = persistence.bootstrap("/home/u");
+            core.persistence = Some(persistence);
+            assert!(core.library().is_open(window), "{name}");
+            core.run_live_launch();
+            assert!(live.host.kills().is_empty(), "{name}: launch {launch}");
+            save_over(&mut live, window, &file);
+        }
     }
 }
 
@@ -354,11 +367,8 @@ fn a_window_opened_without_its_file_blocks_the_prune_until_it_is_deleted() {
         core.open_window(window);
         core.commit();
         assert!(!live.send(LiveCmd::Prune, None, |_| {}).ok, "{name}: open");
-        if file.is_dir() {
-            std::fs::remove_dir(&file).unwrap();
-        }
+        save_over(&mut live, window, &file);
         let core = live.core();
-        assert!(core.save_window_checked(window), "{name}");
         core.close_window(window);
         core.commit();
         assert!(!live.send(LiveCmd::Prune, None, |_| {}).ok, "{name}: closed");
@@ -369,20 +379,41 @@ fn a_window_opened_without_its_file_blocks_the_prune_until_it_is_deleted() {
     }
 }
 
+/// How many lines the walks log about `window` in `steps` and in three lists after it.
+fn walk_lines(live: &mut Live, window: Uuid, steps: impl FnOnce(&mut Live)) -> usize {
+    logged(|| {
+        steps(live);
+        for _ in 0..3 {
+            complete(live);
+        }
+    })
+    .lines()
+    .filter(|line| line.contains("could not read the window") && line.contains(&window.to_string()))
+    .count()
+}
+
+#[test]
+fn a_window_opened_without_its_file_is_logged_once() {
+    let (mut live, _state, window, file) = with_closed_window();
+    std::fs::write(&file, "{ not json").unwrap();
+    let opened = walk_lines(&mut live, window, |live| {
+        live.core().open_window(window);
+        live.core().commit();
+    });
+    assert_eq!(opened, 1);
+    let closed = walk_lines(&mut live, window, |live| {
+        save_over(live, window, &file);
+        live.core().close_window(window);
+        live.core().commit();
+    });
+    assert_eq!(closed, 0, "the same loss, now read from the file");
+}
+
 #[test]
 fn an_unreadable_window_is_logged_once_until_its_state_changes() {
     let (mut live, _state, closed, file) = with_closed_window();
     let good = std::fs::read(&file).unwrap();
-    let lines = |live: &mut Live| {
-        logged(|| {
-            for _ in 0..3 {
-                complete(live);
-            }
-        })
-        .lines()
-        .filter(|line| line.contains("could not read the window") && line.contains(&closed.to_string()))
-        .count()
-    };
+    let lines = |live: &mut Live| walk_lines(live, closed, |_| {});
     assert_eq!(lines(&mut live), 0);
     std::fs::write(&file, "{ not json").unwrap();
     assert_eq!(lines(&mut live), 1);
