@@ -201,13 +201,23 @@ class AxDriver(Driver):
         label = self.attribute(handle, "AXTitleUIElement")
         if label is None:
             return None
-        return self.attribute(label, "AXValue") or self.attribute(label, "AXTitle") or None
+        try:
+            return self.attribute(label, "AXValue") or self.attribute(label, "AXTitle") or None
+        except ElementGone as gone:
+            # The control lives, so it must not read as gone.
+            raise ReadFailed(str(gone)) from gone
 
     def _elements(self, ui_id: str) -> list[Element]:
         return [self.snapshot(handle) for handle in self.walk() if self._walked(handle, "AXIdentifier") == ui_id]
 
     def _all_elements(self) -> list[Element]:
-        return [self.snapshot(handle) for handle in self.walk()]
+        elements: list[Element] = []
+        for handle in self.walk():
+            try:
+                elements.append(self.snapshot(handle))
+            except ElementGone:
+                continue
+        return elements
 
     def _identified(self) -> list[Element]:
         return [self.snapshot(handle) for handle in self.walk() if self._walked(handle, "AXIdentifier")]

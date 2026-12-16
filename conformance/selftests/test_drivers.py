@@ -548,13 +548,21 @@ def test_ax_treats_a_vanished_child_as_absent_but_not_a_vanished_app(monkeypatch
 
 
 class VanishingAx(FakeAx):
-    """The app drops `gone` (the control, or the label it links) after `gone_after` reads of it."""
+    """The app drops `gone` (the control, or the label it links) after `gone_after` reads of it. A sibling after the
+    control lives on."""
 
     def __init__(self, gone: str, gone_after: int, **attributes: Any) -> None:
         super().__init__([], **attributes)
         self.gone, self.reads_left = getattr(self, gone), gone_after
+        self.sibling = object()
 
     def AXUIElementCopyAttributeValue(self, handle: object, name: str, out: None) -> tuple[int, Any]:
+        if handle is self.app and name == "AXChildren":
+            return ax.AX_SUCCESS, [self.dialog, self.sibling]
+        if handle is self.sibling:
+            role = self.shown.get("AXRole", "AXButton")
+            value = {"AXIdentifier": "sibling", "AXRole": role, "AXTitle": "Sibling"}.get(name)
+            return (ax.AX_SUCCESS, value) if value is not None else (ax.AX_NO_VALUE, None)
         if handle is self.gone:
             if self.reads_left == 0:
                 return ax.AX_INVALID_ELEMENT, None
@@ -616,6 +624,36 @@ def test_ax_texts_and_actions_of_a_dropped_element_are_retryable_not_empty(monke
     driver = fake_ax_driver(monkeypatch, VanishingAx("dialog", 0))
     with pytest.raises(ReadFailed, match="AXError -25202"):
         driver.actions(Element("add-session", "button", handle=driver.ax.dialog))
+
+
+@pytest.mark.parametrize(("role", "search"), [("AXMenuItem", "menu_item"), ("AXButton", "tab")])
+def test_ax_a_search_by_title_passes_a_dropped_element(monkeypatch: pytest.MonkeyPatch, role: str, search: str) -> None:
+    def found(driver: ax.AxDriver) -> str | None:
+        return getattr(driver, search)("Sibling").ui_id
+
+    outcomes = outcomes_by_reads(monkeypatch, found, shown={**SHOWN, "AXRole": role})
+    assert set(outcomes) == {"sibling"}
+
+
+def test_ax_a_miss_lists_the_elements_beside_a_dropped_one(monkeypatch: pytest.MonkeyPatch) -> None:
+    driver = fake_ax_driver(monkeypatch, VanishingAx("dialog", 0))
+    with pytest.raises(ElementNotFound, match="identified now: sibling"):
+        driver.find("htmlOverlay.back", timeout=0.1)
+
+
+def test_ax_a_dump_leaves_out_a_dropped_element_and_keeps_the_others(monkeypatch: pytest.MonkeyPatch) -> None:
+    outcomes = outcomes_by_reads(monkeypatch, lambda driver: driver.tree_dump(), shown=SHOWN)
+    rest, whole = outcomes[0], outcomes[-1]
+    assert "Sibling" in rest and "Add session" not in rest
+    assert "Sibling" in whole and "Add session" in whole
+    assert all(outcome in (rest, whole) for outcome in outcomes), outcomes
+
+
+def test_ax_a_dump_never_leaves_out_a_control_whose_title_element_is_dropped(monkeypatch: pytest.MonkeyPatch) -> None:
+    label = {"AXTitle": "Confirm before quitting"}
+    outcomes = outcomes_by_reads(monkeypatch, lambda driver: driver.tree_dump(), gone="label", label=label)
+    assert outcomes[0] == "retry"
+    assert all(outcome == "retry" or "Confirm before quitting" in outcome for outcome in outcomes), outcomes
 
 
 def test_ax_reads_a_failing_display_attribute_as_no_value_but_not_a_failing_identifier(

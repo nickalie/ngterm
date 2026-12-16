@@ -142,7 +142,8 @@ def _framed_for_drifted_dock(ui):
     """The one panel misses the target frame of its visible frame, but is the target frame of that visible frame with
     the bottom Dock edge moved by at most `DOCK_DRIFT`: the app framed it in a visible frame it read while the Dock
     resized."""
-    windows = _quick_windows(ui)
+    # A failed read says nothing about the Dock, so it is tried again; no panel is an answer.
+    (windows,) = wait_until(lambda: (_quick_windows(ui),))
     if len(windows) != 1:
         return False
     ((frame, _),) = windows
