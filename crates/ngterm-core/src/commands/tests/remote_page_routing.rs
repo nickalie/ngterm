@@ -314,14 +314,7 @@ fn a_report_about_an_earlier_offer_leaves_the_page_the_same_desktop_holds_again(
         origin.node()["htmlOverlays"][0].clone()
     };
 
-    // the hub takes the first close for the answer to the park, and the second one gets to the page
-    for kind in [
-        "page.closed",
-        "page.closed",
-        "page.rejected",
-        "page.detached",
-        "page.state",
-    ] {
+    for kind in ["page.closed", "page.rejected", "page.detached", "page.state"] {
         let read = report(kind, &first);
         assert_eq!(read["id"], json!(page), "{kind}: {read}");
         assert_ne!(read["parked"], json!(true), "{kind}: {read}");

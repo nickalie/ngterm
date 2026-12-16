@@ -82,7 +82,6 @@ const NO_SESSION: &str = "no such session";
 const INVALID_PAGE: &str = "invalid page id";
 const INVALID_URL: &str = "invalid url";
 const NO_HELPER: &str = "no page helper";
-/// A loopback page whose row here left before its forward was up, told to an origin that predates `page.detached`.
 /// The MIME type of an answer that named none.
 const OCTET_STREAM: &str = "application/octet-stream";
 /// The most a log tail's answer carries: the tail window and the byte before it.
