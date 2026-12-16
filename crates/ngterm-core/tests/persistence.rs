@@ -693,7 +693,8 @@ fn recovery_skips_a_window_file_not_spelled_upper_case() {
     );
     write_window(dir.path(), kept, &tree(vec![workspace("alpha", Vec::new())])).unwrap();
     let lower = dir.path().join("windows/0bbbbbbb-0000-4000-8000-00000000000b.json");
-    fs::write(&lower, "{}").unwrap();
+    let empty_tree = r#"{"version": 1, "workspaces": []}"#;
+    fs::write(&lower, empty_tree).unwrap();
     let (_, library) = launch(dir.path());
     assert_eq!(library.windows().iter().map(|info| info.id).collect::<Vec<_>>(), [kept]);
     assert_eq!(names(&library), ["window 1"]);
@@ -701,7 +702,7 @@ fn recovery_skips_a_window_file_not_spelled_upper_case() {
     assert!(!library.windows().iter().any(|info| info.id == skipped));
     assert_eq!(
         fs::read_to_string(&lower).unwrap(),
-        "{}",
+        empty_tree,
         "the skipped file is left untouched"
     );
 }
