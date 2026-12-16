@@ -547,6 +547,77 @@ def test_ax_treats_a_vanished_child_as_absent_but_not_a_vanished_app(monkeypatch
         driver.attribute(driver.app, "AXChildren")
 
 
+class VanishingAx(FakeAx):
+    """The app drops `gone` (the control, or the label it links) after `gone_after` reads of it."""
+
+    def __init__(self, gone: str, gone_after: int, **attributes: Any) -> None:
+        super().__init__([], **attributes)
+        self.gone, self.reads_left = getattr(self, gone), gone_after
+
+    def AXUIElementCopyAttributeValue(self, handle: object, name: str, out: None) -> tuple[int, Any]:
+        if handle is self.gone:
+            if self.reads_left == 0:
+                return ax.AX_INVALID_ELEMENT, None
+            self.reads_left -= 1
+        return super().AXUIElementCopyAttributeValue(handle, name, out)
+
+    def AXUIElementCopyActionNames(self, handle: object, out: None) -> tuple[int, Any]:
+        if handle is self.gone and self.reads_left == 0:
+            return ax.AX_INVALID_ELEMENT, None
+        return ax.AX_SUCCESS, ["AXPress"]
+
+
+SHOWN = {"AXTitle": "Add session", "AXValue": "1", "AXEnabled": True, "AXHelp": "Opens a session"}
+WHOLE = Element("add-session", "button", "Add session", "1", True, description="Opens a session")
+
+
+def outcomes_by_reads(monkeypatch: pytest.MonkeyPatch, read: Any, gone: str = "dialog", **attributes: Any) -> list[Any]:
+    """What `read(driver)` gives when the element goes after 0, 1, 2... reads, up to one that outlives the read."""
+    outcomes: list[Any] = []
+    for gone_after in range(50):
+        bindings = VanishingAx(gone, gone_after, **attributes)
+        try:
+            outcomes.append(read(fake_ax_driver(monkeypatch, bindings)))
+        except ReadFailed:
+            outcomes.append("retry")
+        if bindings.reads_left:
+            return outcomes
+    raise AssertionError("the read never ends")
+
+
+def test_ax_an_element_dropped_while_it_is_read_is_retryable_not_an_element_without_a_name(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    outcomes = outcomes_by_reads(monkeypatch, lambda driver: driver.all("add-session"), shown=SHOWN)
+    assert outcomes[0] == [], "gone before its id was read"
+    assert "retry" in outcomes
+    assert outcomes[-1] == [WHOLE]
+    assert all(outcome in ([], "retry", [WHOLE]) for outcome in outcomes), outcomes
+
+
+def test_ax_a_dropped_title_element_is_retryable_not_a_control_without_a_name(monkeypatch: pytest.MonkeyPatch) -> None:
+    def names(driver: ax.AxDriver) -> list[str | None]:
+        return [element.name for element in driver.all("add-session")]
+
+    label = {"AXTitle": "Confirm before quitting"}
+    outcomes = outcomes_by_reads(monkeypatch, names, gone="label", label=label)
+    assert outcomes[0] == "retry"
+    assert all(outcome in ("retry", ["Confirm before quitting"]) for outcome in outcomes), outcomes
+    assert outcomes[-1] == ["Confirm before quitting"]
+
+
+def test_ax_texts_and_actions_of_a_dropped_element_are_retryable_not_empty(monkeypatch: pytest.MonkeyPatch) -> None:
+    def texts(driver: ax.AxDriver) -> list[str]:
+        return driver.texts(Element("add-session", "button", handle=driver.ax.dialog))
+
+    outcomes = outcomes_by_reads(monkeypatch, texts, shown=SHOWN)
+    assert set(map(str, outcomes)) == {"retry", "['1']"}
+
+    driver = fake_ax_driver(monkeypatch, VanishingAx("dialog", 0))
+    with pytest.raises(ReadFailed, match="AXError -25202"):
+        driver.actions(Element("add-session", "button", handle=driver.ax.dialog))
+
+
 def test_ax_reads_a_failing_display_attribute_as_no_value_but_not_a_failing_identifier(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:

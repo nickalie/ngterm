@@ -89,6 +89,10 @@ def trust() -> dict[str, bool]:
     }
 
 
+class ElementGone(ReadFailed):
+    """The app dropped the element: it has no attributes to read, unlike one that lives and has no such value."""
+
+
 class AxDriver(Driver):
     name = "ax"
 
@@ -109,20 +113,33 @@ class AxDriver(Driver):
         self.ax.AXUIElementSetMessagingTimeout(self.app, MESSAGING_TIMEOUT)
 
     def attribute(self, handle: Any, name: str) -> Any:
-        """None when the element has no such value or has gone; ReadFailed when the app did not answer."""
+        """None when the element has no such value; ElementGone when the app dropped it, ReadFailed when the app did not
+        answer."""
         error, value = self.ax.AXUIElementCopyAttributeValue(handle, name, None)
         if error == AX_SUCCESS:
             return value
         if error in (AX_ATTRIBUTE_UNSUPPORTED, AX_NO_VALUE):
             return None
-        if handle is not self.app and (
-            error == AX_INVALID_ELEMENT or (error == AX_FAILURE and name in DISPLAY_ATTRIBUTES)
-        ):
+        if handle is not self.app and error == AX_FAILURE and name in DISPLAY_ATTRIBUTES:
             return None
-        raise ReadFailed(f"{self.name}: reading {name} in pid {self.pid} failed: AXError {error}")
+        raise self._read_error(handle, name, error)
+
+    def _read_error(self, handle: Any, what: str, error: int) -> ReadFailed:
+        kind = ElementGone if error == AX_INVALID_ELEMENT and handle is not self.app else ReadFailed
+        return kind(f"{self.name}: reading {what} in pid {self.pid} failed: AXError {error}")
+
+    def _walked(self, handle: Any, name: str) -> Any:
+        """`attribute` of a handle from `walk`, None also for one that went after its parent listed it: it is no longer
+        in the tree, so no search finds it."""
+        try:
+            return self.attribute(handle, name)
+        except ElementGone:
+            return None
 
     def actions(self, element: Element) -> list[str]:
         error, names = self.ax.AXUIElementCopyActionNames(element.handle, None)
+        if error == AX_INVALID_ELEMENT:
+            raise self._read_error(element.handle, "the actions", error)
         return list(names or []) if error == AX_SUCCESS else []
 
     def perform(self, element: Element, action: str) -> int:
@@ -157,9 +174,9 @@ class AxDriver(Driver):
         while queue:
             handle, depth = queue.popleft()
             yield handle
-            if depth >= MAX_DEPTH or self.attribute(handle, "AXRole") == MENU_BAR_ROLE:
+            if depth >= MAX_DEPTH or self._walked(handle, "AXRole") == MENU_BAR_ROLE:
                 continue
-            queue.extend((child, depth + 1) for child in self.attribute(handle, "AXChildren") or ())
+            queue.extend((child, depth + 1) for child in self._walked(handle, "AXChildren") or ())
 
     def snapshot(self, handle: Any) -> Element:
         role = self.attribute(handle, "AXRole")
@@ -187,17 +204,17 @@ class AxDriver(Driver):
         return self.attribute(label, "AXValue") or self.attribute(label, "AXTitle") or None
 
     def _elements(self, ui_id: str) -> list[Element]:
-        return [self.snapshot(handle) for handle in self.walk() if self.attribute(handle, "AXIdentifier") == ui_id]
+        return [self.snapshot(handle) for handle in self.walk() if self._walked(handle, "AXIdentifier") == ui_id]
 
     def _all_elements(self) -> list[Element]:
         return [self.snapshot(handle) for handle in self.walk()]
 
     def _identified(self) -> list[Element]:
-        return [self.snapshot(handle) for handle in self.walk() if self.attribute(handle, "AXIdentifier")]
+        return [self.snapshot(handle) for handle in self.walk() if self._walked(handle, "AXIdentifier")]
 
     def _menu_item(self, name: str) -> Element | None:
         for handle in self.walk():
-            if self.attribute(handle, "AXRole") == "AXMenuItem" and self.attribute(handle, "AXTitle") == name:
+            if self._walked(handle, "AXRole") == "AXMenuItem" and self._walked(handle, "AXTitle") == name:
                 return self.snapshot(handle)
         return None
 
@@ -218,7 +235,7 @@ class AxDriver(Driver):
 
     def _tab(self, name: str) -> Element | None:
         for handle in self.walk():
-            if self.attribute(handle, "AXRole") in TAB_ROLES and self.attribute(handle, "AXTitle") == name:
+            if self._walked(handle, "AXRole") in TAB_ROLES and self._walked(handle, "AXTitle") == name:
                 return self.snapshot(handle)
         return None
 
