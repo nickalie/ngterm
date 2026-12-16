@@ -35,6 +35,9 @@ def stage(tmp_path: Path, fake_bin: Path) -> Path:
 
 @pytest.fixture
 def command(stage: Path) -> list[str]:
+    _, reason = loopback_ssh.find_openssh()
+    if reason is not None:
+        pytest.skip(reason)
     return [
         "env", f"PYTHONPATH={SUITE}", sys.executable, "-m", "agterm_conformance.guest_origin", "--stage", str(stage),
     ]
@@ -43,9 +46,6 @@ def command(stage: Path) -> list[str]:
 @pytest.fixture
 def origin(command: list[str], tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
     monkeypatch.delenv("CI", raising=False)
-    _, reason = loopback_ssh.find_openssh()
-    if reason is not None:
-        pytest.skip(reason)
     started = GuestOrigin(RustAdapter(None), tmp_path / "viewer", command)
     try:
         yield started.start()
