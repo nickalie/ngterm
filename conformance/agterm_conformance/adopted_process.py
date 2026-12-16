@@ -1,5 +1,5 @@
 """A process that the harness did not start, with the part of `subprocess.Popen` that an instance needs: the app that
-the update helper opens again after Install Update. Linux and Windows."""
+a helper opens again after Install Update or a live sessions reset. Linux and Windows."""
 
 from __future__ import annotations
 
@@ -15,6 +15,7 @@ from agterm_conformance import winproc
 
 WINDOWS = sys.platform == "win32"
 PROC_ROOT = Path("/proc")
+SUPPORTED = WINDOWS or sys.platform.startswith("linux")
 
 
 class AdoptedProcess:
@@ -88,8 +89,52 @@ def running(program: str | os.PathLike[str]) -> list[int]:
     return sorted(pid for pid, parent in parents.items() if parent not in parents)
 
 
+def reopened_on(state: str, program: str | os.PathLike[str]) -> list[int]:
+    """The pids that have `state`, an environment entry (`NAME=value`) of one instance's own, and run `program` or have
+    it as an argument. The second is the helper that becomes the app, thus the pid is the same before and after. Linux."""
+    entry_wanted = os.fsencode(state)
+    real = os.path.realpath(program)
+    names = {os.fsencode(program), os.fsencode(real)}
+    found = []
+    for entry in PROC_ROOT.iterdir():
+        if entry.name.isdigit():
+            try:
+                if entry_wanted not in (entry / "environ").read_bytes().split(b"\0"):
+                    continue
+                words = (entry / "cmdline").read_bytes().split(b"\0")
+                if os.readlink(entry / "exe") == real or names.intersection(words):
+                    found.append(int(entry.name))
+            except OSError:
+                pass  # gone, or another user's process
+    return sorted(found)
+
+
+def reopened_in(job: winproc.Job, argv: list[str], helper_flag: str, timeout: float) -> list[int]:
+    """The pids in `job` whose command line is `argv`, after the wait for the helper that starts it: the program with
+    `helper_flag`. A process's environment is not readable on Windows, thus the instance's own job finds them."""
+    deadline = time.monotonic() + timeout
+    while True:
+        lines = {pid: winproc.command_line(pid) for pid in job.process_ids()}
+        if found := sorted(pid for pid, line in lines.items() if line and _same_command(line, argv)):
+            return found
+        # a process with no readable line ends now; the next list shows what it started
+        if not any(line is None or helper_flag in line for line in lines.values()) or time.monotonic() >= deadline:
+            return []
+        time.sleep(0.05)
+
+
+def _same_command(line: list[str], argv: list[str]) -> bool:
+    def path(word: str) -> str:
+        return os.path.normcase(os.path.realpath(word))
+
+    return path(line[0]) == path(argv[0]) and line[1:] == argv[1:]
+
+
 def given(argument: str | os.PathLike[str]) -> list[int]:
-    """The pids with `argument` as one whole argument of their command line. Linux."""
+    """The pids with `argument` as one whole argument of their command line."""
+    if WINDOWS:
+        wanted_word = os.fspath(argument)
+        return [p.pid for p in winproc.processes() if wanted_word in (winproc.command_line(p.pid) or ())]
     wanted = os.fsencode(argument)
     found = []
     for entry in PROC_ROOT.iterdir():

@@ -1251,7 +1251,7 @@ def shared_app(adapter: Adapter, request: pytest.FixtureRequest) -> Iterator[Ins
 class Launcher:
     """`launch(settings={...})` starts a further instance; `launch.relaunch(ctl)` quits one and starts it again on
     the same state directory; `launch.serving(ctl)` waits for a `first_run` launch's socket; `launch.adopt(ctl)`
-    takes the app that Install Update opens again; `launch.stop(ctl)` stops one instance early, and the teardown then
+    takes the app that Install Update or a live sessions reset opens again; `launch.stop(ctl)` stops one instance early, and the teardown then
     skips it. Every instance still running is stopped at teardown."""
 
     def __init__(self, adapter: Adapter, **options: Any) -> None:
@@ -1274,7 +1274,8 @@ class Launcher:
         return Ctl(self.launched[index])
 
     def adopt(self, ctl: Ctl) -> Ctl:
-        """Takes the app that Install Update opens again in place of `ctl`'s, which quits by itself."""
+        """Takes the app that Install Update or a live sessions reset opens again in place of `ctl`'s, which quits by
+        itself."""
         index = self.launched.index(ctl.instance)
         # Out of the list first, as in `relaunch`: a failed wait has stopped the process and keeps the root.
         old = self.launched.pop(index)

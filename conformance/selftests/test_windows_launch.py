@@ -36,8 +36,8 @@ class FakeRust(RustAdapter):
         return [PYTHON, os.fspath(FAKE_APP)]
 
 
-@pytest.fixture
-def adapter(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> FakeRust:
+def fake_rust(request: pytest.FixtureRequest) -> FakeRust:
+    tmp_path, monkeypatch = request.getfixturevalue("tmp_path"), request.getfixturevalue("monkeypatch")
     shell = tmp_path / "Git" / "bin" / "sh.exe"
     shell.parent.mkdir(parents=True)
     shell.write_bytes(b"")
@@ -48,6 +48,11 @@ def adapter(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> FakeRust:
     fake = FakeRust(tmp_path / "stage" / "bin" / "ngterm.exe")
     fake._profile = base.NO_PROFILE
     return fake
+
+
+@pytest.fixture
+def adapter(request: pytest.FixtureRequest) -> FakeRust:
+    return fake_rust(request)
 
 
 @pytest.fixture

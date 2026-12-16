@@ -50,6 +50,10 @@ PRIVATE_INSTALL_DIR = "install"
 RELEASE_INSTALL_DIR = "release"
 # The helper waits up to 60 seconds for the app to quit; after that it moves two directories.
 INSTALLER_TIMEOUT = 30.0
+# The argument of the process that starts the app again after a live sessions reset on Windows
+# (crates/ngterm-gpui/src/live_runtime.rs), and how long it gets once the app is gone.
+RELAUNCH_FLAG = "--relaunch-after"
+RELAUNCH_TIMEOUT = 10.0
 # The release packaging's marker that enables updates, relative to the install root (`ngterm-update`'s `MARKER`).
 UPDATE_MARKER = Path("share/ngterm/update-format")
 # The AppImage file that an updatable private install on Linux names, in the instance root.
@@ -200,6 +204,18 @@ class RustAdapter(Adapter):
             raise LaunchError(f"{self.name}: no binary to launch")
         release_fixture.lay_out(_stage_of(Path(self.bin)), release_root(root))
 
+    def reopened(self, instance: Instance) -> list[int]:
+        if _release_program(instance) is not None:
+            return super().reopened(instance)
+        argv = [os.fspath(word) for word in instance.process.args]
+        if sys.platform == "win32":
+            if instance.job is None:
+                return []
+            return adopted_process.reopened_in(instance.job, argv, RELAUNCH_FLAG, RELAUNCH_TIMEOUT)
+        if not sys.platform.startswith("linux"):
+            return []
+        return adopted_process.reopened_on(f"{self.variable('STATE_DIR')}={instance.state_dir}", argv[0])
+
     def stop_helpers(self, instance: Instance) -> str | None:
         problems = [self.wait_for_installer(instance), *_end_installer(instance)]
         return "; ".join(filter(None, problems)) or None
@@ -252,6 +268,12 @@ def release_root(root: Path) -> Path:
     return root / RELEASE_INSTALL_DIR / release_fixture.ROOT_NAME
 
 
+def _release_program(instance: Instance) -> Path | None:
+    """The program of an instance that runs from a release install, by its path: an update takes the directory away."""
+    program = Path(os.path.realpath(instance.process.args[0]))
+    return program if program.is_relative_to(os.path.realpath(release_root(instance.root))) else None
+
+
 def _installers(root: Path) -> list[int]:
     """The update helpers of the install at `root`: the live owners of its stages. On Linux also each process that has
     the install as an argument: the helper removes its stage before it ends or becomes the app (`exec`)."""
@@ -265,8 +287,7 @@ def _end_installer(instance: Instance) -> list[str | None]:
     """Ends the update helper that still runs, or the app that it opened again and no `adopt` took. The two are one
     process: `exec` keeps the pid, and the path of the program, in the instance's own root, is an argument of both. On
     Windows the instance's job ends them."""
-    program = Path(os.path.realpath(instance.process.args[0]))
-    if not sys.platform.startswith("linux") or not program.is_relative_to(os.path.realpath(release_root(instance.root))):
+    if not sys.platform.startswith("linux") or (program := _release_program(instance)) is None:
         return []
     problems = []
     for pid in adopted_process.given(program):

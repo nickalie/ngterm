@@ -492,6 +492,12 @@ that could reach it:
 - URI and file launches go to a no-op handler through the isolated `mimeapps.list` and `BROWSER=true`.
   The ghostty config turns off copy-on-select and clipboard writes.
 - `cli` gives every `agtermctl` call the instance's `--socket`; a call without one must resolve under the root.
+- An app can quit and start itself again (Reset Live Sessions, Install Update). `launch.adopt(ctl)` waits for the new
+  process and drives it. A stop also finds that process when no test adopted it, for example after a failure. It looks
+  for the program with the instance's own state directory in its environment, or in the instance's job on Windows. It
+  never looks for a name. `agterm_conformance.live_reset` makes the sessions that a reset takes.
+- `adapter.launch_again(instance, *arguments)` starts the binary a second time with the app id of `instance`, and waits
+  for its end: the second launch gives its request to the running app.
 - Stopping reaps Live daemons over the protocol (`live.kill`, in the adapter's vocabulary,
   [docs/rust-build.md](docs/rust-build.md)), SIGTERMs only the launched pid, and fails on the Rust build's session
   server (`ngterm-session server <its namespace>`) or a process left with its `NGTERM_LIVE_DIR`, once the server's idle

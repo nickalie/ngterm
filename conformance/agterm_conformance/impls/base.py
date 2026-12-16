@@ -176,6 +176,8 @@ REAP_SETTLE = 8.0
 # Kills of one daemon name while reaping: its first leader, a respawn, and one spare.
 REAP_KILLS = 3
 LEFTOVER_GRACE = 5.0
+# How many times a stop ends an app that a helper opened again: once for a reset before the stop, once for one after it.
+REOPENS = 3
 POLL_INTERVAL = 0.05
 
 # The command that serves a remote origin in another OS of this machine (`agterm_conformance.guest_origin`).
@@ -944,24 +946,35 @@ class Adapter:
         return self._serving(relaunched, timeout)
 
     def adopt(self, instance: Instance, timeout: float = LAUNCH_TIMEOUT) -> Instance:
-        """Takes the app that a helper opens again after `instance` quit by itself (Install Update), once it serves.
-        The returned instance replaces `instance`, whose root, environment and app id it has."""
-        # not `instance_executable`: the install is not on disk while the helper replaces it
-        program = os.fspath(instance.process.args[0])
+        """Takes the app that a helper opens again after `instance` quit by itself (Install Update, a live sessions
+        reset), once it serves. The returned instance replaces `instance`, whose root, environment and app id it has."""
         try:
             clock.wait_process(instance.process, timeout)
             deadline = clock.monotonic() + timeout
-            while not (found := adopted_process.running(program)):
+            while (adopted := self._reopened_instance(instance)) is None:
                 if clock.monotonic() >= deadline:
-                    raise NotServing(f"nothing opened {program} again within {timeout}s of the quit")
+                    raise NotServing(f"nothing opened {instance.process.args[0]} again within {timeout}s of the quit")
                 threading.Event().wait(POLL_INTERVAL)
-            process = AdoptedProcess(found[0], program)
         except BaseException:
             self.stop(instance, cleanup=False)
             raise
-        created = winproc.creation_time(process.pid) if WINDOWS else None
-        adopted = replace(instance, process=process, version={}, launched=[*instance.launched, (process, created)])
         return self._serving(adopted, timeout)
+
+    def reopened(self, instance: Instance) -> list[int]:
+        """Hook: the pids of the app that a helper opened again, or opens now, for `instance`, whose process ended."""
+        # not `instance_executable`: the install is not on disk while the helper replaces it
+        return adopted_process.running(instance.process.args[0]) if adopted_process.SUPPORTED else []
+
+    def _reopened_instance(self, instance: Instance) -> Instance | None:
+        for pid in self.reopened(instance):
+            try:
+                process = AdoptedProcess(pid, instance.process.args[0])
+            except ProcessLookupError:
+                continue  # it ended after the search
+            process.args = [os.fspath(word) for word in instance.process.args]
+            created = winproc.creation_time(process.pid) if WINDOWS else None
+            return replace(instance, process=process, version={}, launched=[*instance.launched, (process, created)])
+        return None
 
     def _reap_after_between(self, instance: Instance, failed: Exception, timeout: float) -> NoReturn:
         """Stops the app a relaunch started after its `between` raised `failed`, reaping the live sessions through
@@ -974,16 +987,22 @@ class Adapter:
 
     def launch_beside(self, instance: Instance, timeout: float = LAUNCH_TIMEOUT) -> Beside:
         """Run the binary once more on `instance`'s root and state directory, with an app id and a control socket of
-        its own (so neither the single-instance forwarding nor the socket lock stops it first), and wait for it to exit.
-
-        For a launch expected to stop at once (a state directory another instance owns): one still running after
-        `timeout` loses its process group to SIGKILL (on Windows its process tree, by pid) and reports a `returncode`
-        of None.
-        """
+        its own (so neither the single-instance forwarding nor the socket lock stops it first), and wait for it to exit
+        (`_run_beside`): a state directory another instance owns."""
         env = dict(instance.env)
         env[self.variable("CONTROL_SOCKET")] = os.fspath(instance.root / "beside.sock")
         if self.needs_app_id:
             env[self.variable("APP_ID")] = unique_app_id()
+        return self._run_beside(instance, env, (), timeout)
+
+    def launch_again(self, instance: Instance, *arguments: str, timeout: float = LAUNCH_TIMEOUT) -> Beside:
+        """Run the binary once more as `instance` was started, with `arguments`, as a person who opens the app a second
+        time, and wait for it to exit (`_run_beside`): the second launch gives its request to the running app."""
+        return self._run_beside(instance, dict(instance.env), arguments, timeout)
+
+    def _run_beside(self, instance: Instance, env: dict[str, str], arguments: Sequence[str], timeout: float) -> Beside:
+        """Runs a launch that stops at once: one still running after `timeout` loses its process group to SIGKILL (on
+        Windows its process tree, by pid) and reports a `returncode` of None."""
         check_launch_env(
             env,
             instance.root,
@@ -997,7 +1016,7 @@ class Adapter:
         job = _new_job() if WINDOWS else None
         try:
             process = _popen(
-                self.instance_executable(instance.root),
+                [*self.instance_executable(instance.root), *arguments],
                 job,
                 env=env,
                 cwd=env["HOME"],
@@ -1067,6 +1086,8 @@ class Adapter:
         """Reap daemons, SIGTERM the launched pid, end what `stop_helpers` owns, then require no live-session process
         left (`find_leftovers`); on Windows the app's process tree is then reaped by pid (`reap_process_tree`).
 
+        An app that a helper opened again, before the stop or as its quit, is stopped in the same way (`reopened`).
+
         The compositor and session bus go last, once the app is gone, and must leave no process of their own.
         """
         from agterm_conformance.drivers.trace import before_stop
@@ -1074,16 +1095,9 @@ class Adapter:
         headless_problem: str | None = None
         try:
             steps: list[str] = []
-            try:
-                if (code := instance.process.poll()) is not None:
-                    steps = [f"the app had already exited with {code}"]
-                elif find_leftovers(instance.live_dir, instance.vocabulary) or _lists_daemons(instance):
-                    # Listed too: a daemon still starting has no process yet and would outlive the quit.
-                    steps = reap_live_sessions(instance)
-                else:
-                    steps = ["nothing listed or running to reap before the quit"]
-            finally:
-                problem = _terminate_app(instance)
+            problem = self._quit(instance, steps)
+            instance, again = self._quit_reopened(instance, steps)
+            problem = problem or again
             helper_problem = self.stop_helpers(instance)
             leftovers = _leftovers_error(instance.live_dir, steps, instance.vocabulary)
             reap_process_tree(instance)
@@ -1102,6 +1116,36 @@ class Adapter:
         if cleanup:
             _remove_root(instance.root)
             remove_live_dir(instance.live_dir)
+
+    def _quit(self, instance: Instance, steps: list[str]) -> str | None:
+        """Reaps the live sessions, then ends the app; adds to `steps` what it did. The StopError message or None."""
+        try:
+            if (code := instance.process.poll()) is not None:
+                steps.append(f"the app had already exited with {code}")
+            elif find_leftovers(instance.live_dir, instance.vocabulary) or _lists_daemons(instance):
+                # Listed too: a daemon still starting has no process yet and would outlive the quit.
+                steps += reap_live_sessions(instance)
+            else:
+                steps.append("nothing listed or running to reap before the quit")
+        finally:
+            problem = _terminate_app(instance)
+        return problem
+
+    def _quit_reopened(self, instance: Instance, steps: list[str]) -> tuple[Instance, str | None]:
+        """Ends each app that a helper opened again for `instance`, its live sessions first through its own server.
+        The last instance, and the StopError message or None."""
+        problem = None
+        for _ in range(REOPENS):
+            if (again := self._reopened_instance(instance)) is None:
+                return instance, problem
+            instance = again
+            steps.append(f"the app had started again as pid {instance.pid}")
+            try:
+                wait_for_socket(instance, LAUNCH_TIMEOUT)
+            except LaunchError as error:
+                steps.append(f"pid {instance.pid} served no socket: {error}")
+            problem = self._quit(instance, steps) or problem
+        return instance, problem or f"the app started again {REOPENS} times"
 
     def stop_helpers(self, instance: Instance) -> str | None:
         """Hook: end a helper the implementation detaches on purpose once the app is gone, with what that helper

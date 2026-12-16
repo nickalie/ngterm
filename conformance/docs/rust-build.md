@@ -420,7 +420,7 @@ workflow.
 A test gives a launch the feed with `launch(release_feed=...)` (`releases_api.StandIn`). `release_install=True` runs
 the instance from the tree of a release archive, which an update replaces. The fixture `next_release` is the same stage
 packed as 99.0.0, thus an install shows in `version`'s `installed`. `launch.adopt(ctl)` takes the app that Install
-Update opens again. The tests are `tests/behaviors/test_update.py`, `test_release_check.py` and
+Update, or a live sessions reset, opens again. The tests are `tests/behaviors/test_update.py`, `test_release_check.py` and
 `test_web_engine_download.py`, and `tests/ui/test_update_install.py` and `test_update_check.py`. The three Linux legs
 and the Windows job run with `--must-pass e2e-feed`, and the Linux legs with `--must-pass e2e-web-engine` too.
 

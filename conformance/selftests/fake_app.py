@@ -19,6 +19,9 @@ change from a timer after the reply, as an app does work after acknowledging a c
 On Windows it serves the named pipe the socket path names (agterm_conformance.transport) and opens a hidden top-level
 window of the class FAKE_QUIT_WINDOW_CLASS (default: the Rust build's `ngterm-system-window`) whose `WM_ENDSESSION`
 quits it with 0, as the app's does; in ignore-term mode it records `ENDSESSION` in `fake-signals` and keeps running.
+`fake.reset {gate?}` quits the app after its reply and starts it again as the Rust build's live sessions reset does
+(crates/ngterm-gpui/src/live_runtime.rs): on Linux a detached `sh` waits for the exit, and for the file `gate`, then
+becomes the app; on Windows the app's own program waits with `--relaunch-after`. FAKE_TERM=reset: SIGTERM does it too.
 FAKE_CHILD=1 starts a child that sleeps, its pid written to `fake-child`, for the stop's process-tree reap;
 FAKE_CHILD=orphan starts it through a launcher that leaves at once, its pid written to `fake-grandchild`.
 """
@@ -31,12 +34,25 @@ import sys
 import threading
 import uuid
 
+if sys.argv[1:2] == ["--relaunch-after"]:
+    import subprocess
+
+    from agterm_conformance import winproc
+
+    app = winproc.Process(int(sys.argv[2]), 0, "", None)
+    while winproc.alive(app) or (sys.argv[3] and not os.path.exists(sys.argv[3])):
+        threading.Event().wait(0.05)
+    subprocess.Popen([sys.executable, sys.argv[0]])
+    sys.exit(0)
+
 mode = os.environ.get("FAKE_APP_MODE", "serve")
 # The adapter's prefix: upstream's AGTERM_, the Rust build's NGTERM_.
 PREFIX = "NGTERM_" if "NGTERM_STATE_DIR" in os.environ else "AGTERM_"
 state = os.environ[PREFIX + "STATE_DIR"]
 with open(os.path.join(state, "fake-env.json"), "w") as sink:
     json.dump(dict(os.environ), sink)
+with open(os.path.join(state, "fake-arguments"), "w") as sink:
+    sink.write(" ".join(sys.argv[1:]))
 
 if mode == "exit":
     print("fake app: refusing to start", file=sys.stderr)
@@ -129,6 +145,25 @@ if os.environ.get("FAKE_CHILD") == "orphan":
     )
     subprocess.Popen([sys.executable, "-c", launcher]).wait()
 
+RELAUNCH = """
+while kill -0 "$1" 2>/dev/null; do sleep 0.05; done
+[ -z "$3" ] || until [ -e "$3" ]; do sleep 0.05; done
+exec "$2"
+"""
+
+
+def relaunch(gate: str = "") -> None:
+    import subprocess
+
+    if WINDOWS:
+        command = [sys.executable, sys.argv[0], "--relaunch-after", str(os.getpid()), gate]
+        subprocess.Popen(command, creationflags=subprocess.CREATE_NEW_PROCESS_GROUP)
+    else:
+        command = ["/bin/sh", "-c", RELAUNCH, "fake-live-reset", str(os.getpid()), sys.argv[0], gate]
+        subprocess.Popen(command, start_new_session=True, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    os._exit(0)
+
+
 if mode == "ignore-term" and not WINDOWS:
 
     def record(signum: int, frame: object) -> None:
@@ -145,6 +180,17 @@ if mode == "ignore-term" and not WINDOWS:
 if os.environ.get("FAKE_TERM") == "quit" and not WINDOWS:
     # the app's quit on SIGTERM: an orderly exit with a status, as `exit_now` ends it (writing its coverage profile)
     signal.signal(signal.SIGTERM, lambda signum, frame: os._exit(0))
+
+if os.environ.get("FAKE_TERM") == "reset" and not WINDOWS:
+
+    def reset_once(signum: int, frame: object) -> None:
+        marker = os.path.join(state, "fake-reset")
+        if os.path.exists(marker):
+            os._exit(0)
+        open(marker, "w").close()
+        relaunch()
+
+    signal.signal(signal.SIGTERM, reset_once)
 
 daemons: list[dict] = []
 lock = threading.Lock()
@@ -221,6 +267,9 @@ def handle(request: dict) -> dict:
         return {"ok": True}
     if cmd == "events.read":
         return read_events(args)
+    if cmd == "fake.reset":
+        threading.Timer(0.1, relaunch, [args.get("gate", "")]).start()
+        return {"ok": True}
     if cmd == "fake.adopt":
         pid = int(args["pid"])
         daemons.append(
