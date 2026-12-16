@@ -2326,13 +2326,18 @@ def test_a_point_resize_of_an_auto_sized_image_merges_on_the_presenter(live, tmp
         wait_frame(presenter.read, "page.close", presenter.send)
 
 
+def _lost_page(adapter, page_id):
+    """The `page.close` of a page whose channel was lost: an origin that keeps the page says that nobody closed it."""
+    return {"page": page_id, **({"reason": "channel-lost"} if adapter.has("pages-survive") else {})}
+
+
 @LIVE_IN_ANY_SHELL
 @pytest.mark.covers("session.overlay.page.serve", streams=("session.overlay.page.serve",))
 def test_losing_the_page_helper_takes_only_the_page_off_its_presenter(live, adapter, tmp_path):
     with _page_presenter(live) as (sid, presenter, _):
         page_id, _, _, helper = _claimed_page(live, sid, presenter, tmp_path)
         helper.close()
-        assert wait_frame(presenter.read, "page.close", presenter.send)["page"] == {"page": page_id}
+        assert wait_frame(presenter.read, "page.close", presenter.send)["page"] == _lost_page(adapter, page_id)
         if adapter.has("pages-survive"):
             # the page waits, parked, for the next presenter, and still closes for good here
             parked = [{"pageID": page_id, "parked": True}]
@@ -2362,7 +2367,7 @@ def test_a_page_helper_that_stops_reading_loses_its_channel(live, adapter, tmp_p
             # the origin started to serve the file; the helper reads nothing more of it
             assert helper.read()["kind"] == "head"
             closed = wait_frame(presenter.read, "page.close", presenter.send, timeout=30)
-            assert closed["page"] == {"page": page_id}
+            assert closed["page"] == _lost_page(adapter, page_id)
             kinds = _until_ended(helper)
             # Windows' pipe disconnect discards what the helper left unread; a socket's close keeps it readable.
             assert set(kinds) <= {"chunk"}, kinds
