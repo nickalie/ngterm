@@ -31,6 +31,10 @@ if ($Worker) {
             Write-Output "$(Get-Date -Format T) download"
             curl.exe -fsSL --retry 3 --retry-all-errors --connect-timeout 20 -o $file $image
             if ((Get-FileHash $file -Algorithm SHA256).Hash -ne $imageSha256) { throw "$image has another sha256" }
+            # else WSL opens its welcome window at the first install, on the desktop that the UI tests use
+            $lxss = 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Lxss'
+            if (-not (Test-Path $lxss)) { New-Item $lxss -Force | Out-Null }
+            Set-ItemProperty $lxss OOBEComplete 1 -Type DWord
             Write-Output "$(Get-Date -Format T) install"
             wsl.exe --install --from-file $file --name $Name --no-launch
             Remove-Item $file

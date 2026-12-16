@@ -46,10 +46,18 @@ def _origin_sessions(remote_origin, *names):
 
 
 def _viewer(launch, remote_origin):
+    """A viewer that has the origin in `remotes.conf` from its start: Attach Remote ignores a chord until the app has
+    read a host there."""
     viewer = launch(path_prefix=remote_origin.viewer_path)
-    (viewer.instance.state_dir / "config").mkdir(exist_ok=True)
-    (viewer.instance.state_dir / "config" / "remotes.conf").write_text(f"{remote_origin.host} Origin\n")
-    return viewer
+    remotes = viewer.instance.state_dir / "config" / "remotes.conf"
+    return launch.relaunch(viewer, between=lambda: remotes.write_text(f"{remote_origin.host} Origin\n"))
+
+
+def _shown(ui_for, viewer):
+    """The viewer's driver once its window shows a row."""
+    ui = ui_for(viewer)
+    ui.find("session-row")
+    return ui
 
 
 def _remote_rows(ctl):
@@ -79,7 +87,8 @@ def _palette_runs(ui, title):
 
 def _first_palette_row_reads(ui, title):
     rows = re.findall(r"^(palette-item-[^(]+)\(", ui.tree_dump(), re.MULTILINE)
-    return bool(rows) and ui.texts(rows[0])[:1] == [title]
+    # unwaited: the filter can remove the row after the dump
+    return bool(rows) and [ui.texts(row)[:1] for row in ui.all(rows[0])] == [[title]]
 
 
 def _shipped_chord(ctl, action):
@@ -134,7 +143,7 @@ def _wait_attached(viewer, names):
 def test_a_host_with_no_sessions_offers_new_session_first_and_no_attach_all(launch, remote_origin, ui_for):
     with _origin_sessions(remote_origin):
         viewer = _viewer(launch, remote_origin)
-        ui = ui_for(viewer)
+        ui = _shown(ui_for, viewer)
         _open_picker(ui, NEW_SESSION)
         assert ui.text(ui.find(_item(ui, NEW_SESSION))) == "New Session"
         assert not ui.all(_item(ui, ATTACH_ALL)), ui.tree_dump()
@@ -150,7 +159,7 @@ def test_attach_all_and_new_session_come_first_and_enter_attaches_every_session(
     choosing it attaches nothing and shows no error."""
     with _origin_sessions(remote_origin, "alpha", "beta", "gamma") as made:
         viewer = _viewer(launch, remote_origin)
-        ui = ui_for(viewer)
+        ui = _shown(ui_for, viewer)
         _open_picker(ui, ATTACH_ALL, NEW_SESSION, *made.values())
         order = [ATTACH_ALL, NEW_SESSION, *made.values()]
         assert _rows_top_down(ui, order)[:2] == [ATTACH_ALL, NEW_SESSION]
@@ -177,7 +186,7 @@ def test_attach_all_offers_the_one_session_not_attached_here(launch, remote_orig
         viewer = _viewer(launch, remote_origin)
         assert_ok(ssh_bound_request(viewer, "live.attach", made["kept"], host=remote_origin.host))
         _wait_attached(viewer, ["kept"])
-        ui = ui_for(viewer)
+        ui = _shown(ui_for, viewer)
         _open_picker(ui, ATTACH_ALL, NEW_SESSION)
         assert _subtitles(ui, 1)[0] == "1 session not attached here"
         ui.press("return")
@@ -189,7 +198,7 @@ def test_attach_all_offers_the_one_session_not_attached_here(launch, remote_orig
 def test_a_typed_session_name_and_enter_attach_that_session_alone(launch, remote_origin, ui_for):
     with _origin_sessions(remote_origin, "build", "deploy") as made:
         viewer = _viewer(launch, remote_origin)
-        ui = ui_for(viewer)
+        ui = _shown(ui_for, viewer)
         _open_picker(ui, ATTACH_ALL, made["deploy"])
         ui.type_text("deploy")
         wait_until(lambda: not ui.all(_item(ui, ATTACH_ALL)), timeout=ui.timeout)
@@ -203,7 +212,7 @@ def test_a_typed_session_name_and_enter_attach_that_session_alone(launch, remote
 def test_the_palette_command_and_the_shipped_chord_open_the_picker_and_attach(launch, remote_origin, ui_for, opener):
     with _origin_sessions(remote_origin, "solo"):
         viewer = _viewer(launch, remote_origin)
-        ui = ui_for(viewer)
+        ui = _shown(ui_for, viewer)
         if opener == "palette":
             _palette_runs(ui, "Attach Remote…")
         else:
