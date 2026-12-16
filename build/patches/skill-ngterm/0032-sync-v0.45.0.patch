@@ -10,7 +10,7 @@ desktop, not only a Mac, shows server rows and their mail. A relaunch
 shows the attached rows at once under their ids, and a page row that its machine refuses says why. The
 frontmatter description stays within 1024 characters. Applied after 0031-remote-ended-panel.patch.
 diff --git a/SKILL.md b/SKILL.md
-index fca78ab..6288f38 100644
+index fca78ab..970ab1f 100644
 --- a/SKILL.md
 +++ b/SKILL.md
 @@ -1,16 +1,15 @@
@@ -69,6 +69,15 @@ index fca78ab..6288f38 100644
  `remoteSessionID` (the origin's id for the session an attached row shows, the id `live attach` takes; on a remote window's row it equals the row's `id`; omitted for a local session),
  `presentation` (attached session only: the mirroring stream's `state` - `connecting`, `connected`,
  `unsupported` (also a page row from another Mac, which reads `followsCompanions`), or `failed` with `error` - not the ssh connection's - plus `mode`, `presenter` while its stream holds that role, else `mirror`),
+@@ -507,7 +505,7 @@ omitted when expanded).
+   title bar: a PR number, an issue, the task in hand. Use it when you
+   start work a session's name cannot describe. Exactly one of TEXT or `--clear`; a blank TEXT is an error,
+   not a second way to clear. Trimmed; max 256 UTF-8 bytes; no control characters (tabs included) or line
+-  breaks. Persists across a relaunch for local sessions. On an attached row, a local value overrides the
++  breaks. Persists across a relaunch, also as the local value on an attached row, which overrides the
+   origin's mirrored context; `--clear` removes that override and reveals the origin's latest value.
+   The mirrored value is never persisted. Read the shown value from the tree node's `context` field;
+   setting the text already shown emits no `tree.changed` event.
 @@ -762,7 +760,7 @@ Custom commands opt into a failure panel with `command "Build" [chord] --error-h
  with `--error-position POS` and `--error-pane left|right`; see
  [keymap.conf format](reference.md#keymapconf-format) for the parsing rules and defaults.

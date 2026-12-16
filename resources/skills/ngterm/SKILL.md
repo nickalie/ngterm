@@ -505,7 +505,7 @@ omitted when expanded).
   title bar: a PR number, an issue, the task in hand. Use it when you
   start work a session's name cannot describe. Exactly one of TEXT or `--clear`; a blank TEXT is an error,
   not a second way to clear. Trimmed; max 256 UTF-8 bytes; no control characters (tabs included) or line
-  breaks. Persists across a relaunch for local sessions. On an attached row, a local value overrides the
+  breaks. Persists across a relaunch, also as the local value on an attached row, which overrides the
   origin's mirrored context; `--clear` removes that override and reveals the origin's latest value.
   The mirrored value is never persisted. Read the shown value from the tree node's `context` field;
   setting the text already shown emits no `tree.changed` event.
