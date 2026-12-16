@@ -442,8 +442,8 @@ jobs:
   #   The setup of WSL 2 fails or hangs on some runners, so a job whose setup did not end ready is tried again on a fresh
   #   runner. `began` is set, and its artifact kept, between the setup and the first test: an attempt that began is never
   #   tried again. Each is `continue-on-error`, as windows-origin-report gives the verdict.
-  # - windows-origin-report: the ratchet, `--must-pass` and the runner's exit status on the first attempt that began
-  #   (tools/origin_attempt.py).
+  # - windows-origin-report: the exit status of run-windows.sh, which holds the ratchet and `--must-pass`, in the first
+  #   attempt that began (tools/origin_attempt.py).
   origin-build:
     runs-on: ubuntu-24.04
     timeout-minutes: 45
@@ -586,16 +586,12 @@ jobs:
         with:
           pattern: windows-origin-*
           path: attempts
-      - name: hold the ratchet on the attempt that counts
+      - name: judge the attempt that counts
         run: |
           mkdir -p attempts
           report="$(conformance/tools/origin_attempt.py attempts)"
-          cat "$report/report.md" >> "$GITHUB_STEP_SUMMARY"
-          conformance/tools/check_ratchet.py --report "$report/nodeids.jsonl" --list conformance/rust-passing-windows.txt
-          if ! grep -qx -- '- exit status: 0' "$report/report.md"; then
-            echo "::error::run-windows.sh failed although the ratchet holds: see its exit status and report above"
-            exit 1
-          fi
+          tee -a "$GITHUB_STEP_SUMMARY" < "$report/report.md"
+          grep -qx -- '- exit status: 0' "$report/report.md" || { echo "::error::run-windows.sh failed: see its report"; exit 1; }
 
   windows-report:
     name: windows (${{ matrix.out }})
