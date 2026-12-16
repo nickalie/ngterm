@@ -9,7 +9,7 @@ import pytest
 from agterm_conformance import clock
 from agterm_conformance.match import assert_ok, find_session, session_ids, sessions
 from agterm_conformance.plugin import Ctl
-from agterm_conformance.remote_origin import ssh_bound_request
+from agterm_conformance.remote_origin import BOTH_ORIGINS, ssh_bound_request
 from agterm_conformance.wait import wait_until
 
 pytestmark = [
@@ -23,11 +23,6 @@ pytestmark = [
 OVER_SSH = 30.0
 # How long a follow that should not happen has to show a row.
 SETTLE = 5.0
-HEADLESS = pytest.param(
-    "headless",
-    marks=pytest.mark.requires("live-any-shell", reason="ngterm-headless runs every session Live, in any login shell"),
-)
-BOTH_ORIGINS = pytest.mark.parametrize("remote_origin", ["instance", HEADLESS], indirect=True)
 
 
 def _listed(origin, *sids):

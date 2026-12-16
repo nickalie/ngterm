@@ -13,7 +13,7 @@ import uuid
 import pytest
 from agterm_conformance.match import assert_ok, find_session, session_ids, sessions
 from agterm_conformance.plugin import Ctl
-from agterm_conformance.remote_origin import BOTH_ORIGINS, ssh_bound_request
+from agterm_conformance.remote_origin import BOTH_ORIGINS, HEADLESS_ORIGIN, ssh_bound_request
 from agterm_conformance.wait import wait_until
 
 # The origin's close grace (upstream's 3 s): the row is checked well inside it, with room for a loaded host.
@@ -32,12 +32,6 @@ pytestmark = [
     pytest.mark.requires("live-sessions", "live-any-shell", any=True, reason="the origin's session must be Live"),
     pytest.mark.requires("posix-shell", reason="the test types `exit` into the origin pane's shell"),
 ]
-
-
-HEADLESS = pytest.param(
-    "headless",
-    marks=pytest.mark.requires("live-any-shell", reason="ngterm-headless runs every session Live, in any login shell"),
-)
 
 
 def _presents(remote_origin, sid):
@@ -154,7 +148,7 @@ def test_a_reopen_in_the_grace_keeps_the_row_attached(remote_origin, remote_view
 
 
 @pytest.mark.since("0.43.0")
-@pytest.mark.parametrize("remote_origin", [HEADLESS], indirect=True)
+@pytest.mark.parametrize("remote_origin", [HEADLESS_ORIGIN], indirect=True)
 @pytest.mark.covers("live.attach", "session.close", "field:tree.session.remoteSessionID")
 def test_a_relaunch_drops_a_saved_row_whose_session_its_origin_closed_with_no_banner(remote_origin, launch):
     """The origin closes one session while the viewer cannot hear its `ended`; the viewer relaunches and lists the

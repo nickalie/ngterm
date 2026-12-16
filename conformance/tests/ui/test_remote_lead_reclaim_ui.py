@@ -97,7 +97,7 @@ def _cover(ui, pane):
 
 
 def _origin_tells_the_lead(remote_origin, pane):
-    """A headless origin attaches its scratch with no lead to report (upstream's `scratchAttachCommand`)."""
+    """A headless origin's scratch attach has no lead to report (`Core::scratch_seed`, upstream's `ServerPanes`)."""
     return remote_origin.kind == "instance" or pane != "scratch"
 
 

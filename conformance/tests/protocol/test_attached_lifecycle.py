@@ -5,7 +5,7 @@ own CLI over ssh, and the viewer shows what the origin did."""
 import pytest
 from agterm_conformance.match import assert_error, assert_ok, find_session, sessions
 from agterm_conformance.plugin import Ctl
-from agterm_conformance.remote_origin import ssh_bound_request
+from agterm_conformance.remote_origin import BOTH_ORIGINS, HEADLESS_ORIGIN, ssh_bound_request
 from agterm_conformance.wait import wait_until
 
 pytestmark = [
@@ -17,11 +17,6 @@ pytestmark = [
 # A change that goes over ssh, and a pane that it mounts on the origin or attaches on the viewer, with room for a
 # loaded host.
 OVER_SSH = 30.0
-HEADLESS = pytest.param(
-    "headless",
-    marks=pytest.mark.requires("live-any-shell", reason="ngterm-headless runs every session Live, in any login shell"),
-)
-BOTH_ORIGINS = pytest.mark.parametrize("remote_origin", ["instance", HEADLESS], indirect=True)
 TERMINATE_LOSES_TO_ENDED = pytest.mark.upstream_bug(
     "attached-terminate-loses-to-ended",
     reason="the origin's `ended` frame comes before the ssh reply of `session close` (`runTerminate`, "
@@ -222,7 +217,7 @@ def test_restore_set_on_an_attached_row_pins_the_origin_pane(remote_origin, remo
         _close_if_open(origin, sid)
 
 
-@pytest.mark.parametrize("remote_origin", [HEADLESS], indirect=True)
+@pytest.mark.parametrize("remote_origin", [HEADLESS_ORIGIN], indirect=True)
 @pytest.mark.covers("session.restore")
 def test_restore_on_a_row_from_ngterm_headless_is_refused(remote_origin, remote_viewer):
     origin = Ctl(remote_origin.instance)
@@ -427,7 +422,7 @@ def test_two_rows_of_one_origin_session_each_attach_its_scratch_under_a_key_of_t
         _close_if_open(origin, sid)
 
 
-@pytest.mark.parametrize("remote_origin", [HEADLESS], indirect=True)
+@pytest.mark.parametrize("remote_origin", [HEADLESS_ORIGIN], indirect=True)
 @pytest.mark.covers("session.companion.move", "field:tree.session.parent")
 def test_a_companion_move_on_an_attached_row_moves_it_on_the_origin_then_here(remote_origin, remote_viewer):
     """The attached companion goes under another row attached from the same origin: the origin moves its own
@@ -450,7 +445,7 @@ def test_a_companion_move_on_an_attached_row_moves_it_on_the_origin_then_here(re
         _close_if_open(origin, companion, sid, other)
 
 
-@pytest.mark.parametrize("remote_origin", [HEADLESS], indirect=True)
+@pytest.mark.parametrize("remote_origin", [HEADLESS_ORIGIN], indirect=True)
 @pytest.mark.covers("session.companion.move")
 def test_a_companion_move_of_an_attached_row_under_a_local_session_is_refused_here(remote_origin, remote_viewer):
     """A session of this machine cannot take a companion of another: the refusal comes before any ssh call."""

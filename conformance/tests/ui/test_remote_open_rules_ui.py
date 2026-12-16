@@ -2,9 +2,9 @@
 `RemoteOpeners` and `PendingOpenerClicks`): the viewer's own rule runs on a private copy of the origin's file, under
 the viewer's state directory, and `opener.run` names the host. A copy that fails (the file gone or changed before the
 read, the helper that cannot reach the host) shows "the file from HOST could not be copied here" and runs nothing; a
-file no rule takes opens its page as before. The origin is another instance of the build behind the harness's own sshd
-(`remote_origin`); the viewer's `ssh` is the client's, behind a wrapper that can remove or change the file, or fail,
-when the viewer claims its copy. Clicks are XTest input on the viewer's private Xvfb."""
+file no rule takes opens its page as before. The origin is a second instance of the build or the headless app, behind
+the harness's own sshd (`remote_origin`); the viewer's `ssh` is the client's, behind a wrapper that can remove or change
+the file, or fail, when the viewer claims its copy. Clicks are XTest input on the viewer's private Xvfb."""
 
 import os
 import sys
