@@ -122,11 +122,8 @@ class AxDriver(Driver):
             return None
         if handle is not self.app and error == AX_FAILURE and name in DISPLAY_ATTRIBUTES:
             return None
-        raise self._read_error(handle, name, error)
-
-    def _read_error(self, handle: Any, what: str, error: int) -> ReadFailed:
-        kind = ElementGone if error == AX_INVALID_ELEMENT and handle is not self.app else ReadFailed
-        return kind(f"{self.name}: reading {what} in pid {self.pid} failed: AXError {error}")
+        kind = ElementGone if handle is not self.app and error == AX_INVALID_ELEMENT else ReadFailed
+        raise kind(f"{self.name}: reading {name} in pid {self.pid} failed: AXError {error}")
 
     def _walked(self, handle: Any, name: str) -> Any:
         """`attribute` of a handle from `walk`, None also for one that went after its parent listed it: it is no longer
@@ -135,12 +132,6 @@ class AxDriver(Driver):
             return self.attribute(handle, name)
         except ElementGone:
             return None
-
-    def actions(self, element: Element) -> list[str]:
-        error, names = self.ax.AXUIElementCopyActionNames(element.handle, None)
-        if error == AX_INVALID_ELEMENT:
-            raise self._read_error(element.handle, "the actions", error)
-        return list(names or []) if error == AX_SUCCESS else []
 
     def perform(self, element: Element, action: str) -> int:
         """The AXError of `action`; a menu-opening press reports cannot-complete once the timeout passes."""
@@ -201,24 +192,21 @@ class AxDriver(Driver):
         label = self.attribute(handle, "AXTitleUIElement")
         if label is None:
             return None
-        try:
-            return self.attribute(label, "AXValue") or self.attribute(label, "AXTitle") or None
-        except ElementGone as gone:
-            # A control that lives must not read as gone: this read raises ElementGone only if it went with its label.
-            self.attribute(handle, "AXRole")
-            raise ReadFailed(str(gone)) from gone
+        return self.attribute(label, "AXValue") or self.attribute(label, "AXTitle") or None
 
     def _elements(self, ui_id: str) -> list[Element]:
         return [self.snapshot(handle) for handle in self.walk() if self._walked(handle, "AXIdentifier") == ui_id]
 
     def _snapshots(self, handles: Iterable[Any]) -> list[Element]:
-        """The elements of `handles`, without those that the app drops before they are read."""
+        """The elements of `handles`, without those that the app drops before they are read. ElementGone when only the
+        label of a control went: the list never leaves out a control that lives."""
         elements: list[Element] = []
         for handle in handles:
             try:
                 elements.append(self.snapshot(handle))
             except ElementGone:
-                continue
+                if self.ax.AXUIElementCopyAttributeValue(handle, "AXRole", None)[0] != AX_INVALID_ELEMENT:
+                    raise
         return elements
 
     def _all_elements(self) -> list[Element]:

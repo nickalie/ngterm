@@ -570,11 +570,6 @@ class VanishingAx(FakeAx):
             self.reads_left -= 1
         return super().AXUIElementCopyAttributeValue(handle, name, out)
 
-    def AXUIElementCopyActionNames(self, handle: object, out: None) -> tuple[int, Any]:
-        if handle in self.gone and self.reads_left == 0:
-            return ax.AX_INVALID_ELEMENT, None
-        return ax.AX_SUCCESS, ["AXPress"]
-
 
 SHOWN = {"AXTitle": "Add session", "AXValue": "1", "AXEnabled": True, "AXHelp": "Opens a session"}
 WHOLE = Element("add-session", "button", "Add session", "1", True, description="Opens a session")
@@ -615,16 +610,12 @@ def test_ax_a_dropped_title_element_is_retryable_not_a_control_without_a_name(mo
     assert outcomes[-1] == ["Confirm before quitting"]
 
 
-def test_ax_texts_and_actions_of_a_dropped_element_are_retryable_not_empty(monkeypatch: pytest.MonkeyPatch) -> None:
+def test_ax_texts_of_a_dropped_element_are_retryable_not_empty(monkeypatch: pytest.MonkeyPatch) -> None:
     def texts(driver: ax.AxDriver) -> list[str]:
         return driver.texts(Element("add-session", "button", handle=driver.ax.dialog))
 
     outcomes = outcomes_by_reads(monkeypatch, texts, shown=SHOWN)
     assert set(map(str, outcomes)) == {"retry", "['1']"}
-
-    driver = fake_ax_driver(monkeypatch, VanishingAx("dialog", 0))
-    with pytest.raises(ReadFailed, match="AXError -25202"):
-        driver.actions(Element("add-session", "button", handle=driver.ax.dialog))
 
 
 @pytest.mark.parametrize(("role", "search"), [("AXMenuItem", "menu_item"), ("AXButton", "tab")])
@@ -636,21 +627,14 @@ def test_ax_a_search_by_title_passes_a_dropped_element(monkeypatch: pytest.Monke
     assert set(outcomes) == {"sibling"}
 
 
-def test_ax_a_miss_lists_the_elements_beside_a_dropped_one(monkeypatch: pytest.MonkeyPatch) -> None:
-    outcomes = outcomes_by_reads(monkeypatch, lambda driver: driver._present(), shown=SHOWN)
-    rest, whole = outcomes[0], outcomes[-1]
-    assert rest.startswith("identified now: sibling")
-    assert "add-session" in whole and "sibling" in whole
-    assert all(outcome in (rest, whole) for outcome in outcomes), outcomes
-
-
+@pytest.mark.parametrize("read", [ax.AxDriver.tree_dump, ax.AxDriver._present])
 @pytest.mark.parametrize(
     ("gone", "attributes"), [("dialog", {"shown": SHOWN}), ("both", {"label": {"AXTitle": "Add session"}})]
 )
-def test_ax_a_dump_leaves_out_a_dropped_element_and_keeps_the_others(
-    monkeypatch: pytest.MonkeyPatch, gone: str, attributes: dict[str, Any]
+def test_ax_the_dump_and_the_list_of_a_miss_leave_out_only_a_dropped_element(
+    monkeypatch: pytest.MonkeyPatch, gone: str, attributes: dict[str, Any], read: Any
 ) -> None:
-    outcomes = outcomes_by_reads(monkeypatch, lambda driver: driver.tree_dump(), gone=gone, **attributes)
+    outcomes = outcomes_by_reads(monkeypatch, read, gone=gone, **attributes)
     rest, whole = outcomes[0], outcomes[-1]
     assert "Sibling" in rest and "Add session" not in rest
     assert "Sibling" in whole and "Add session" in whole
