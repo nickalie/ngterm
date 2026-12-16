@@ -578,3 +578,26 @@ def test_a_timed_ask_ends_cancelled(ctl):
     with _cancelled(ctl, "ask.cancel", _ask(ctl, sid, timeout=0.5)["id"]) as ask_id:
         _ends_cancelled(ctl, "ask.result", ask_id)
         assert_absent(_node(ctl, sid), "ask")
+
+
+@pytest.mark.covers("pick.open", "pick.result", "pick.cancel")
+@pytest.mark.parametrize("bound", ["window", pytest.param("session", marks=pytest.mark.since("0.42.0"))])
+def test_a_pick_named_with_a_window_is_known_only_in_its_own(ctl, bound):
+    """A pick, pending or ended, answers under `--window` of the window it is in, and no other."""
+    first = assert_ok(ctl.request("window.list"))["windows"][0]["id"]
+    sid = _new(ctl)
+    second = assert_ok(ctl.request("window.new", name="other"))["id"]
+    try:
+        args = {"window": first} if bound == "window" else {}
+        target = sid if bound == "session" else None
+        pick_id = assert_ok(ctl.request("pick.open", target, items=ITEMS, **args))["id"]
+        for expected in ("pending", "cancelled"):
+            assert assert_ok(ctl.request("pick.result", pick_id, window=first))["pick"] == {"result": expected}
+            for cmd in ("pick.result", "pick.cancel"):
+                assert_error(ctl.request(cmd, pick_id, window=second), f"unknown pick: {pick_id}")
+            assert assert_ok(ctl.request("pick.result", pick_id))["pick"] == {"result": expected}
+            if expected == "pending":
+                assert_ok(ctl.request("pick.cancel", pick_id, window=first))
+    finally:
+        assert_ok(ctl.request("window.delete", second))
+        assert_ok(ctl.request("session.close", sid))

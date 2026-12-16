@@ -514,6 +514,26 @@ def test_a_failed_commands_panel_shows_its_last_line_without_escape_residue(ctl,
         ctl.request("session.close", sid)
 
 
+@pytest.mark.since("0.42.0")
+@pytest.mark.covers("keymap.run", "field:tree.session.hud")
+def test_a_failed_commands_panel_covers_the_session_when_its_pane_is_not_there(ctl, keymap):
+    keymap.write_text('command "fails" --error-hud --error-pane right exit 3\n')
+    assert assert_ok(ctl.request("keymap.reload")) == {"count": 0}
+    sid = _new(ctl)
+    try:
+        for split in (False, True):
+            if split:
+                assert_ok(ctl.request("session.hud.close", sid))
+                assert_ok(ctl.request("session.split", sid, mode="on"))
+                ctl.wait_mounted(sid, "right")
+            assert_ok(ctl.request("keymap.run", sid, name="fails"))
+            tree = ctl.wait_tree(lambda tree: find_session(tree, sid).get("hud"))
+            hud = find_session(tree, sid)["hud"]
+            assert (hud["message"], hud.get("pane")) == ("fails: exit 3", "right" if split else None)
+    finally:
+        ctl.request("session.close", sid)
+
+
 # -- hooks
 
 

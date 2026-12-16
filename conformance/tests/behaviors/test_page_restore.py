@@ -90,6 +90,17 @@ def test_every_kind_of_page_opens_again_in_its_slot_after_a_relaunch(launch):
     assert after["left"]["id"] != before["left"]["id"]
 
 
+def _write_pages(ctl, pages):
+    """Puts `pages` into the saved sessions of those names, while no app runs."""
+    (path,) = (ctl.instance.state_dir / "windows").glob("*.json")
+    window = json.loads(path.read_text(encoding="utf-8"))
+    named = [s for workspace in window["workspaces"] for s in workspace["sessions"] if s.get("customName") in pages]
+    assert len(named) == len(pages)
+    for session in named:
+        session["pages"] = pages[session["customName"]]
+    path.write_text(json.dumps(window), encoding="utf-8")
+
+
 def _saved_page(slot="session", **source):
     flags = {key: source.pop(key) for key in ("persistent", "browse", "chromeless", "navigation", "javascript") if key in source}
     return {"slot": slot, "source": source, **flags}
@@ -124,20 +135,46 @@ def test_a_saved_page_that_no_longer_checks_out_is_not_opened(launch):
     }
     sessions = {name: assert_ok(ctl.request("session.new", name=name))["id"] for name in saved}
 
-    def write_pages():
-        (path,) = (ctl.instance.state_dir / "windows").glob("*.json")
-        window = json.loads(path.read_text(encoding="utf-8"))
-        found = 0
-        for workspace in window["workspaces"]:
-            for session in workspace["sessions"]:
-                if session.get("customName") in saved:
-                    session["pages"] = [saved[session["customName"]]]
-                    found += 1
-        assert found == len(saved)
-        path.write_text(json.dumps(window), encoding="utf-8")
-
-    ctl = launch.relaunch(ctl, between=write_pages)
+    ctl = launch.relaunch(ctl, between=lambda: _write_pages(ctl, {name: [page] for name, page in saved.items()}))
     assert _pages(ctl, sessions.pop("kept"))["left"]["document"] == page
     tree = ctl.tree()
     opened = {name: pages for name, sid in sessions.items() if (pages := find_session(tree, sid).get("htmlOverlays"))}
     assert opened == {}
+
+
+@pytest.mark.covers(
+    "behavior:restore.relaunch-keeps-layout",
+    "field:tree.session.remoteOverlays",
+    "field:tree.session.htmlOverlays",
+)
+def test_a_page_the_sessions_viewer_held_waits_parked_after_a_relaunch(launch):
+    """A saved page that a viewer showed is not opened here: its slot waits for the next viewer. A log page is never
+    handed over, so it is not kept."""
+    ctl = launch()
+    page = _file(ctl.instance.root, "held.html", "<!doctype html><p>held</p>")
+    log = _file(ctl.instance.root, "held.log", "one\n")
+    source = {"kind": "file", "path": page}
+    pages = {
+        "whole": [{"slot": "session", "source": source, "viewer": True, "sizePercent": 70, "hidden": True}],
+        "pane": [{"slot": "left", "source": source, "viewer": True, "sizePercent": 70}],
+        "log": [{"slot": "session", "source": {"kind": "text", "path": log, "tail": 5}, "viewer": True}],
+    }
+    sessions = {name: assert_ok(ctl.request("session.new", name=name))["id"] for name in pages}
+
+    ctl = launch.relaunch(ctl, between=lambda: _write_pages(ctl, pages))
+
+    tree = ctl.tree()
+    held = {name: find_session(tree, sid).get("remoteOverlays") for name, sid in sessions.items()}
+    ids = {name: slots[0].pop("pageID") for name, slots in held.items() if slots}
+    assert held == {
+        "whole": [{"sizePercent": 70, "parked": True}],
+        "pane": [{"pane": "left", "parked": True}],
+        "log": None,
+    }
+    for name, page_id in ids.items():
+        (shown,) = find_session(tree, sessions[name])["htmlOverlays"]
+        assert_subset(shown, {"id": page_id, "file": page, "remote": True, "parked": True})
+    assert find_session(tree, sessions["whole"])["overlay"] is False
+    assert find_session(tree, sessions["whole"])["hiddenOverlays"] == ["session"]
+    assert_ok(ctl.request("session.overlay.close", sessions["pane"], pane="left"))
+    assert_absent(find_session(ctl.tree(), sessions["pane"]), "remoteOverlays", "htmlOverlays")

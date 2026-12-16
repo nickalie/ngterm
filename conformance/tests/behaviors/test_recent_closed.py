@@ -178,3 +178,42 @@ def test_a_closed_workspace_whose_sessions_live_elsewhere_selects_one_and_rebuil
     assert [session["id"] for session in node["sessions"]] == [missing["id"]]
     assert session_ids(tree).count(present) == 1
     assert _recent_ids(ctl) == []
+
+
+def _session_entry(session):
+    place = {"workspaceID": _id(), "workspaceName": "gone", "workspaceIndex": 0, "sessionIndex": 0}
+    closed = {**place, "snapshot": session}
+    return {"id": _id(), "kind": "session", "title": session["customName"], "closedAt": 0, "session": closed}
+
+
+@pytest.mark.since("0.42.0")
+@pytest.mark.covers("recent.open", "recent.list", "field:tree.session.parent")
+def test_a_closed_companion_reopens_the_entry_that_holds_its_parent_first(launch):
+    """One companion's parent is in a closed workspace. The other's parent was itself a companion when it closed, so the
+    reopen walks to the entry of that parent's parent."""
+    ctl = launch()
+    parent = _saved("parent")
+    child = _saved("child", parentID=parent["id"])
+    root = _saved("root")
+    middle = _saved("middle", parentID=root["id"])
+    leaf = _saved("leaf", parentID=middle["id"])
+    workspace, *entries = _workspace_entry([parent]), *map(_session_entry, (child, leaf, middle, root))
+    one, other = _saved("one"), _saved("other")
+    one["parentID"], other["parentID"] = other["id"], one["id"]
+    loop = [_session_entry(one), _session_entry(other)]
+    ctl = _relaunched_on(launch, ctl, [*entries, workspace, *loop])
+
+    assert_ok(ctl.request("recent.open", entries[0]["id"]))
+    tree = ctl.tree()
+    assert find_session(tree, child["id"])["parent"] == parent["id"]
+    assert "parent" not in find_session(tree, parent["id"])
+
+    assert_ok(ctl.request("recent.open", entries[1]["id"]))
+    tree = ctl.tree()
+    for row in (leaf, middle):
+        assert find_session(tree, row["id"])["parent"] == root["id"]
+    assert "parent" not in find_session(tree, root["id"])
+
+    # two entries that name each other hold no parent to start from
+    assert_error(ctl.request("recent.open", loop[0]["id"]), COMPANION_WITHOUT_PARENT)
+    assert _recent_ids(ctl) == [entry["id"] for entry in loop]

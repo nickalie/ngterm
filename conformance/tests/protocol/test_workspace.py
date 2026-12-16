@@ -511,3 +511,24 @@ def test_workspace_tint_takes_a_hex(ctl):
 )
 def test_unknown_workspace_target(ctl, cmd, args):
     assert_error(ctl.request(cmd, UNKNOWN, **args), f"no such workspace: {UNKNOWN}")
+
+
+@pytest.mark.covers("workspace.focus", "workspace.filter", "session.close", "field:tree.session.active")
+def test_a_close_passes_over_a_neighbor_that_the_focus_filter_hides(ctl):
+    """Nobody selected the two other sessions yet, so the sidebar's order decides, and the nearest one is hidden."""
+    _clear_focus(ctl)
+    created = [assert_ok(ctl.request("workspace.new", name=name))["id"] for name in ("first", "hidden", "last")]
+    first, _, last = (
+        assert_ok(ctl.request("session.new", workspace=wid, noSelect=True))["id"] for wid in created
+    )
+    try:
+        for wid in (created[0], created[2]):
+            assert_ok(ctl.request("workspace.focus", wid, mode="add"))
+        assert_ok(ctl.request("workspace.filter", mode="on"))
+        assert_ok(ctl.request("session.select", last))
+        assert_ok(ctl.request("session.close", last))
+        assert active_session_id(ctl.tree()) == first
+    finally:
+        _clear_focus(ctl)
+        for wid in created:
+            assert_ok(ctl.request("workspace.delete", wid))

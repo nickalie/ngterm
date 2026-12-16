@@ -5,6 +5,8 @@ parent's respawn also runs on an instance of its own under Live sessions."""
 import itertools
 import os
 import shlex
+import shutil
+import sys
 
 import pytest
 from agterm_conformance.match import (
@@ -799,3 +801,62 @@ def test_a_converted_session_keeps_its_name_and_flag_and_ends_selected(ctl):
     assert active_session_id(tree) == task
     assert_ok(ctl.request("session.flag", task, mode="off"))
     assert_ok(ctl.request("workspace.delete", wid))
+
+
+def _refused_copy(ctl, sid, error):
+    """The copy of `sid` is refused with `error` and creates nothing."""
+    before = session_ids(ctl.tree())
+    assert_error(ctl.request("session.companion.duplicate", sid), error)
+    assert session_ids(ctl.tree()) == before
+
+
+@POSIX_SHELL
+@pytest.mark.covers("session.companion.duplicate")
+def test_duplicate_as_companion_refuses_a_program_whose_arguments_hold_a_backslash(ctl):
+    sid = assert_ok(ctl.request("session.new", cwd=str(_work(ctl))))["id"]
+    try:
+        ctl.wait_mounted(sid, "left")
+        assert_ok(ctl.request("session.type", sid, text="cat 'a\\b' -\n"))
+        _runs(ctl, sid, "cat")
+        _refused_copy(
+            ctl,
+            sid,
+            "left pane: the foreground program's arguments contain a backslash, which cannot be copied; nothing was "
+            "created",
+        )
+    finally:
+        assert_ok(ctl.request("session.close", sid))
+
+
+@POSIX_SHELL
+@pytest.mark.skipif(sys.platform != "linux", reason="Linux alone tells that a running program's file is gone")
+@pytest.mark.covers("session.companion.duplicate", "field:tree.session.foreground")
+def test_duplicate_as_companion_finds_the_program_the_pane_started(ctl):
+    """A program started by a path below the pane's directory runs again by its whole path. Once its file is gone, a
+    path names nothing to start, and a bare name starts the next program of that name in the pane's own `PATH`."""
+    work = _work(ctl)
+    first, second = work / "first", work / "second"
+    for folder in (first, second):
+        folder.mkdir()
+        shutil.copy2(shutil.which("cat"), folder / "copied-cat")
+    wid = assert_ok(ctl.request("workspace.new"))["id"]
+    try:
+        by_path, by_name = (
+            assert_ok(ctl.request("session.new", workspace=wid, cwd=str(work)))["id"] for _ in range(2)
+        )
+        for sid, line in ((by_path, "./first/copied-cat"), (by_name, f"PATH='{first}:{second}':$PATH; copied-cat")):
+            ctl.wait_mounted(sid, "left")
+            assert_ok(ctl.request("session.type", sid, text=f"{line}\n"))
+            _runs(ctl, sid, "copied-cat")
+        copy = _duplicate(ctl, by_path, noSelect=True)["id"]
+        assert _runs(ctl, copy, "copied-cat") == [str(first / "copied-cat")]
+        assert_ok(ctl.request("session.close", copy))
+
+        (first / "copied-cat").unlink()
+        _refused_copy(
+            ctl, by_path, "left pane: the foreground program's executable path cannot be read; nothing was created"
+        )
+        copy = _duplicate(ctl, by_name, noSelect=True)["id"]
+        assert _runs(ctl, copy, "copied-cat") == [str(second / "copied-cat")]
+    finally:
+        assert_ok(ctl.request("workspace.delete", wid))

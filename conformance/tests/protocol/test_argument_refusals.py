@@ -69,6 +69,13 @@ def test_a_command_without_a_target_refuses_bad_arguments(ctl, command, args, er
         _case(
             "session.background", {"mode": "text", "text": "x", "color": "red"}, "invalid color: red (#rrggbb)", "color"
         ),
+        _case(
+            "session.move",
+            {"to": "top", "targets": ["a", "b"]},
+            "session.move --target can be repeated only with a workspace or --after/--before",
+            "move-many-in-a-direction",
+        ),
+        _case("session.move", {"workspace": "w", "targets": []}, "session.move requires at least one --target", "move-none"),
         _case("session.search", {"to": "last"}, "session.search --to must be next|prev|close", "search-to"),
     ],
 )

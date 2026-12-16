@@ -288,3 +288,35 @@ def test_a_running_live_program_hears_of_a_config_reload_and_reads_the_new_color
     program.write("\x1b]10;?\x1b\\\x1b]11;?\x1b\\")
     program.wait_received(rb"\x1b\]11;rgb:fefe/dcdc/baba")
     program.wait_received(rb"\x1b\]10;rgb:0101/0202/0303")
+
+
+STUBBORN = r"""
+import os, signal, sys, time
+
+signal.signal(signal.SIGHUP, signal.SIG_IGN)
+signal.signal(signal.SIGTERM, signal.SIG_IGN)
+with open(sys.argv[1], "w") as file:
+    file.write(str(os.getpid()))
+time.sleep(600)
+"""
+
+
+@LIVE_ANY_SHELL
+@pytest.mark.requires("posix-shell", reason="a program that ignores the hangup of its terminal")
+@pytest.mark.covers("session.restart", "field:result.restart")
+def test_a_restart_ends_a_program_that_ignores_the_hangup_of_its_shell(launch):
+    ctl = launch(settings={"restoreMode": "live"})
+    (sid,) = session_ids(ctl.tree())
+    ctl.wait_mounted(sid, "left")
+    old = wait_until(lambda: _daemon_row(ctl, sid).get("leaderPID"))
+    script, pid_file = ctl.instance.root / "stubborn.py", ctl.instance.root / "stubborn.pid"
+    script.write_text(STUBBORN)
+    assert_ok(ctl.request("session.type", sid, text=f"'{sys.executable}' -I '{script}' '{pid_file}'; :\n"))
+    pid = int(wait_until(lambda: pid_file.exists() and pid_file.read_text()))
+
+    receipt = assert_ok(ctl.request("session.restart", sid, pane="left", command=LONG_COMMAND))["restart"]
+
+    assert receipt["oldPid"] == old != receipt["newPid"]
+    with pytest.raises(ProcessLookupError):
+        os.kill(pid, 0)
+    ctl.wait_tree(lambda tree: _runs(find_session(tree, sid).get("foreground"), LONG_PROGRAM))

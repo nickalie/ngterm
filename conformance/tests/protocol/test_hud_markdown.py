@@ -102,3 +102,36 @@ def test_a_table_that_opens_a_list_item_carries_the_marker_once(ctl, sid):
         ["1. ┌───┐", "   │ a │", "   ├───┤", "   │ b │", "   └───┘"],
         "1. | a |\n   |---|\n   | b |",
     )
+
+
+def _rows(ctl, sid, message, **args):
+    """The rows a markdown HUD shows of `message`, once it shows any."""
+    assert_ok(ctl.request("session.hud.open", sid, message=message, markdown=True, **args))
+    reply = ctl.wait_response("session.hud.text", sid, lambda reply: _block(assert_ok(reply)["text"]))
+    rows = _block(assert_ok(reply)["text"])
+    assert_ok(ctl.request("session.hud.close", sid))
+    return rows
+
+
+@pytest.mark.covers("session.hud.open")
+def test_words_wrap_at_the_panels_width_and_a_longer_word_is_cut(ctl, sid):
+    words = [f"word{number:02}" for number in range(40)]
+    rows = _rows(ctl, sid, " ".join(words), sizePercent=40)
+    assert len(rows) > 1
+    assert " ".join(rows) == " ".join(words)
+
+    word = "".join(f"{number:04}" for number in range(60))
+    rows = _rows(ctl, sid, f"a {word} z", sizePercent=40)
+    assert rows[0] == "a"
+    *full, last = rows[1:]
+    assert len({len(row) for row in full}) == 1 and len(full) > 1, rows
+    assert "".join([*full, last]) == f"{word} z"
+
+
+@pytest.mark.covers("session.hud.open")
+def test_a_message_taller_than_the_pane_ends_in_the_count_of_its_hidden_rows(ctl, sid):
+    items = 120
+    rows = _rows(ctl, sid, "\n".join(f"- item {number}" for number in range(items)))
+    *shown, last = rows
+    assert shown == [f"\N{BULLET} item {number}" for number in range(len(shown))]
+    assert last.strip() == f"\N{HORIZONTAL ELLIPSIS} {items - len(shown)} more"
