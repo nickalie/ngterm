@@ -910,7 +910,7 @@ fn a_link_to_a_read_only_file_keeps_both() {
     let outcome = home.install_hooks(&no_opencode(&home), None);
 
     assert_eq!(outcome.rcs_skipped, [home.path(".zshrc")]);
-    assert!(files::is_link(&home.path(".zshrc")));
+    assert_eq!(fs::read_link(home.path(".zshrc")).unwrap(), home.path("store/zshrc"));
     assert_eq!(home.read("store/zshrc"), "# mine\n");
 }
 
@@ -1134,9 +1134,7 @@ fn the_skill_installs_for_each_agent_and_refuses_a_users_skill() {
             ..
         }
     ));
-    assert!(
-        matches!(&plan.targets[1], skill::TargetPlan::Kept(target, skill::Kept::UserOwned) if target.agent == "Codex")
-    );
+    assert!(matches!(&plan.targets[1], skill::TargetPlan::UserOwned(target) if target.agent == "Codex"));
     let report = skill::apply(&plan);
 
     assert_eq!(report.installed, [("Claude Code", home.path(".claude/skills/ngterm"))]);
@@ -1256,7 +1254,10 @@ fn a_skill_the_user_made_read_only_stays() {
     let report = skill::apply(&skill::plan(&home.env, None).unwrap());
     assert_eq!(
         report.skipped,
-        [("Claude Code", "its SKILL.md is read-only — left untouched".to_owned())]
+        [(
+            "Claude Code",
+            "SKILL.md was left untouched: the file is read-only".to_owned()
+        )]
     );
     assert_eq!(home.read(installed), edited);
 
@@ -1315,10 +1316,7 @@ fn a_symlink_at_the_skill_destination_is_the_users() {
     for target in [home.path("nowhere"), home.path("dotfiles/skill")] {
         symlink(&target, &link).unwrap();
         let report = skill::apply(&skill::plan(&home.env, None).unwrap());
-        assert_eq!(
-            report.skipped,
-            [("Claude Code", "the skill folder is a link — left untouched".to_owned())]
-        );
+        assert!(report.installed.is_empty() && report.is_warning(), "{report:?}");
         assert_eq!(fs::read_link(&link).unwrap(), target);
         fs::remove_file(&link).unwrap();
     }

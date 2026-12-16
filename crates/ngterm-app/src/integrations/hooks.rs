@@ -794,7 +794,7 @@ fn legacy_leftovers(home: &Path, script_dir: &Path, pi: &PiPlan, opencode: &Open
     let package = LEGACY_PACKAGE_ENTRIES
         .iter()
         .map(|relative| join_relative(script_dir, relative))
-        .filter(|path| files::entry_exists(path) && !path.parent().is_some_and(files::is_link))
+        .filter(|path| files::entry_exists(path) && !path.parent().is_some_and(is_link))
         .collect();
     let pi = matches!(pi, PiPlan::Install(_) | PiPlan::Current)
         .then(|| config::legacy_pi_extension_path(home))
@@ -823,7 +823,7 @@ fn legacy_opencode_plugins(home: &Path, configuration_directory: &Path) -> Vec<P
                 continue;
             }
             match plugin.parent().filter(|_| version == Version::V2) {
-                Some(folder) if files::is_link(folder) => plugins.push(folder.to_path_buf()),
+                Some(folder) if is_link(folder) => plugins.push(folder.to_path_buf()),
                 Some(folder) => plugins.extend([plugin.clone(), folder.to_path_buf()]),
                 None => plugins.push(plugin),
             }
@@ -839,6 +839,11 @@ fn ours(path: &Path, marker: &str) -> bool {
     fs::read_to_string(path).is_ok_and(|text| {
         text.contains(marker) && config::LEGACY_PLUGIN_SCRIPT_DIRS.iter().any(|dir| text.contains(dir))
     })
+}
+
+/// Whether `path` is itself a symlink (lstat).
+fn is_link(path: &Path) -> bool {
+    fs::symlink_metadata(path).is_ok_and(|metadata| metadata.file_type().is_symlink())
 }
 
 /// Removes `stale`: a file or link itself (never a link's target), a directory only when empty. A failure only logs:
@@ -888,25 +893,20 @@ fn plan_shell_rcs(home: &Path, script_dir: &str) -> (Vec<FileWrite>, Vec<PathBuf
         if script == config::FISH_INTEGRATION_RELATIVE_PATH && !path.parent().is_some_and(Path::exists) {
             continue;
         }
-        let Ok(existing) = files::read_existing(&path) else {
-            tracing::warn!(path = %path.display(), "agent hooks: the rc file is unreadable, left untouched");
-            skipped.push(path);
-            continue;
-        };
-        let (contents, changed) = config::append_shell_rc(existing.as_deref().unwrap_or_default(), script_dir, script);
-        if !changed {
-            continue;
+        let merged = files::read_existing(&path)
+            .map(|existing| config::append_shell_rc(existing.as_deref().unwrap_or_default(), script_dir, script));
+        match merged {
+            Ok((_, false)) => {}
+            Ok((contents, true)) if files::check_writable(&path).is_ok() => writes.push(FileWrite {
+                path,
+                contents,
+                backup: None,
+            }),
+            _ => {
+                tracing::warn!(path = %path.display(), "agent hooks: the rc file is unreadable or read-only, left untouched");
+                skipped.push(path);
+            }
         }
-        if files::is_read_only(&path) {
-            tracing::warn!(path = %path.display(), "agent hooks: the rc file is read-only, left untouched");
-            skipped.push(path);
-            continue;
-        }
-        writes.push(FileWrite {
-            path,
-            contents,
-            backup: None,
-        });
     }
     (writes, skipped)
 }
@@ -1140,10 +1140,7 @@ fn write_with_backup(write: &FileWrite, create_parent: bool) -> Result<(), Insta
     if create_parent && let Some(parent) = write.path.parent() {
         fs::create_dir_all(parent).map_err(failed("create", parent))?;
     }
-    if files::is_read_only(&write.path) {
-        let read_only = std::io::Error::new(std::io::ErrorKind::PermissionDenied, "the file is read-only");
-        return Err(failed("write", &write.path)(read_only));
-    }
+    files::check_writable(&write.path).map_err(failed("write", &write.path))?;
     if let Some(previous) = &write.backup {
         let mode = files::posix_mode(&files::write_target(&write.path));
         let backup = PathBuf::from(config::backup_path(&write.path.to_string_lossy()));
@@ -1227,12 +1224,12 @@ fn apply_copilot(copilot: &CopilotPlan) -> CopilotResult {
         CopilotCookbook::None => done,
         CopilotCookbook::Kept => CopilotResult::CookbookKept,
         CopilotCookbook::Move { path, contents } => {
-            if files::is_read_only(path) {
-                return CopilotResult::CookbookKept;
-            }
             let mode = files::posix_mode(&files::write_target(path));
             let backup = PathBuf::from(config::backup_path(&path.to_string_lossy()));
-            match files::write_backup(contents, &backup, mode).and_then(|()| fs::remove_file(path)) {
+            let moved = files::check_writable(path)
+                .and_then(|()| files::write_backup(contents, &backup, mode))
+                .and_then(|()| fs::remove_file(path));
+            match moved {
                 Ok(()) => CopilotResult::ReplacedCookbook,
                 Err(_) => CopilotResult::CookbookKept,
             }
@@ -1287,10 +1284,8 @@ fn remove_managed_v1_plugin(configuration_directory: &Path) -> Option<OpenCodeRe
     if !Version::V1.may_overwrite(true, Some(&existing)) {
         return Some(OpenCodeResult::V1CleanupUserOwned(destination));
     }
-    if files::is_read_only(&destination) {
-        return Some(OpenCodeResult::V1CleanupFailed(destination));
-    }
-    fs::remove_file(&destination)
+    files::check_writable(&destination)
+        .and_then(|()| fs::remove_file(&destination))
         .err()
         .map(|_| OpenCodeResult::V1CleanupFailed(destination))
 }
