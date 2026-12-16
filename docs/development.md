@@ -101,7 +101,9 @@ Linux build unless it names another OS.
   (`crates/ngterm-core/src/remote/restored.rs`). A terminal row attaches without the lead claim, and each pane names the
   lead it saved, so it takes back a lead that another attach filled and did not use (#1082).
   - This build adds two things to the check. A listed row takes the name that its machine lists. It also takes the
-    endpoint that its machine lists, and a pane that ended on the old endpoint attaches again.
+    endpoint that its machine lists: a pane that could not attach on the old endpoint attaches again, and one that has
+    no terminal yet starts on the new one. A listing that an attach by hand reads does the same, so that attach finds
+    the row and does not add a second one.
   - A file from an older build has no rows to show. Those rows wait for the listing of their machine, for up to a week,
     and a banner names one that cannot attach (`crates/ngterm-core/src/remote/relaunch.rs`).
 - Another extension beyond upstream, which forgets it: a split's focused pane survives a relaunch (`splitFocused` in
@@ -504,7 +506,7 @@ and how this build does it where the OS matters:
 - Page sessions (v0.42): `session overlay open --html FILE --page` (or `--url`) makes a top-level page row that holds
   companions as a session does. Page rows are saved and restored in each restore mode, Open Recent brings back a page
   group whole, and another machine attaches a page row with its companions. A page row that another machine serves is
-  never saved.
+  saved with the attached rows, and asks its machine for the page again after a relaunch.
 - Session-bound picks (v0.42): `pick --session S` binds a picker to a session, so it shows where that session is
   presented, on another machine or a phone too. `pick --timeout SEC` and `ask open --timeout SEC` cancel a picker or
   a dialog that nobody answered.

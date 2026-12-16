@@ -822,7 +822,7 @@ keeps the frontmost window unchanged; an invalid or closed target fails. Takes t
 listing, not the name, and resolves the remote again first, so a session that has gone fails instead of
 handing back a fresh shell wearing its name. Closing it here ends only this side's connection and forgets the
 row; a row still open at quit shows again at once on the next launch, where it stood, and connects when that machine
-answers; one whose session is gone from the origin closes.
+answers; a terminal row whose session is gone from the origin closes, and a page row stays with the reason.
 Add `--companions` to attach the group; companions created or moved under the session on the origin later attach
 under a top-level row by themselves; see [details](reference.md#restore). An attached page row from another Mac
 shows the origin's page over its page channel and mirrors

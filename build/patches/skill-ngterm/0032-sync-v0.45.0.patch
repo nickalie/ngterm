@@ -10,7 +10,7 @@ desktop, not only a Mac, shows server rows and their mail. A relaunch
 shows the attached rows at once under their ids, and a page row that its machine refuses says why. The
 frontmatter description stays within 1024 characters. Applied after 0031-remote-ended-panel.patch.
 diff --git a/SKILL.md b/SKILL.md
-index fca78ab..12e44f5 100644
+index fca78ab..6288f38 100644
 --- a/SKILL.md
 +++ b/SKILL.md
 @@ -1,16 +1,15 @@
@@ -84,7 +84,7 @@ index fca78ab..12e44f5 100644
  handing back a fresh shell wearing its name. Closing it here ends only this side's connection and forgets the
 -row; a row still open at quit is attached again on the next launch, where it stood, once that machine answers.
 +row; a row still open at quit shows again at once on the next launch, where it stood, and connects when that machine
-+answers; one whose session is gone from the origin closes.
++answers; a terminal row whose session is gone from the origin closes, and a page row stays with the reason.
  Add `--companions` to attach the group; companions created or moved under the session on the origin later attach
  under a top-level row by themselves; see [details](reference.md#restore). An attached page row from another Mac
  shows the origin's page over its page channel and mirrors
@@ -102,7 +102,7 @@ index fca78ab..12e44f5 100644
  origin id from an attached session is not translated.
  
 diff --git a/reference.md b/reference.md
-index c37ec54..083667c 100644
+index c37ec54..3da9837 100644
 --- a/reference.md
 +++ b/reference.md
 @@ -178,7 +178,7 @@ split; these describe attribution, not permission grants),
@@ -208,7 +208,7 @@ index c37ec54..083667c 100644
  
    ```text
    open *.md,*.markdown --error-hud glow-page.sh "$AGT_PATH"
-@@ -2911,14 +2917,14 @@ be typed.
+@@ -2911,14 +2917,15 @@ be typed.
  
  Closing a remote session here ends only this side's connection: the far-side processes keep running, and only End
  Session on HOST… in the row's menu ends them from this end. Its terminal is never written to disk, but each window's
@@ -222,7 +222,8 @@ index c37ec54..083667c 100644
 -Attaching the session by hand meanwhile takes the saved row over; closing the row is what forgets it.
 +file keeps its attached rows whatever the restore mode is, and the next launch shows them at once, before any machine
 +answers: each under the same id, in its place, with its name, selection, flag, tint, split and companions. `tree` reads
-+`presentation.state` `connecting` until the machine answers. A reopened window does the same, and a pane this Mac led
++`presentation.state` `connecting` at first, and `failed` with the reason in `error` after a try that got no answer;
++ngterm tries again by itself, so neither is final. A reopened window does the same, and a pane this Mac led
 +takes the lead back under the reconnect rule below. A machine that does not answer (asleep, offline, ssh refused) is
 +asked again on the reconnect schedule, with no limit. A terminal row closes, with no banner, only when that machine's
 +complete `live list` has no claim for its session; its companions stay at the top level. A page row asks for its page,
@@ -231,7 +232,7 @@ index c37ec54..083667c 100644
  
  The pane reports the far side's working directory, and the local launches that would inherit it pick
  their start directory by one rule: the reported path when it exists here as a directory, else local
-@@ -2993,8 +2999,8 @@ holds its session id there. A list with no remote entries carries no `host` fiel
+@@ -2993,8 +3000,8 @@ holds its session id there. A list with no remote entries carries no `host` fiel
  with no id. The session returns under its original id. It goes to `--window` or the frontmost window,
  unless another window already holds its session or workspace; the window is not raised. Returns
  `result.recentOpen`: `item` (the entry, as `list` shows it), `window` (where it went) and `complete`,
@@ -242,7 +243,7 @@ index c37ec54..083667c 100644
  anything is restored. Without `--window`, a server window frontmost refuses it with
  `recent.open is not available in a remote window`. Errors: `no recently closed items`, `no such recent item: ID`, ambiguous prefix.
  A lone companion comes back under its parent, reopening the parent's entry (or the removed workspace
-@@ -3086,14 +3092,15 @@ connection.
+@@ -3086,14 +3093,15 @@ connection.
  
  ## update
  

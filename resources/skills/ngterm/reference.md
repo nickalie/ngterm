@@ -2919,7 +2919,8 @@ Closing a remote session here ends only this side's connection: the far-side pro
 Session on HOST… in the row's menu ends them from this end. Its terminal is never written to disk, but each window's
 file keeps its attached rows whatever the restore mode is, and the next launch shows them at once, before any machine
 answers: each under the same id, in its place, with its name, selection, flag, tint, split and companions. `tree` reads
-`presentation.state` `connecting` until the machine answers. A reopened window does the same, and a pane this Mac led
+`presentation.state` `connecting` at first, and `failed` with the reason in `error` after a try that got no answer;
+ngterm tries again by itself, so neither is final. A reopened window does the same, and a pane this Mac led
 takes the lead back under the reconnect rule below. A machine that does not answer (asleep, offline, ssh refused) is
 asked again on the reconnect schedule, with no limit. A terminal row closes, with no banner, only when that machine's
 complete `live list` has no claim for its session; its companions stay at the top level. A page row asks for its page,
