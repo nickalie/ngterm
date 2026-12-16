@@ -171,6 +171,7 @@ impl AppStore {
             .and_then(|session| session.remote_presentation.as_mut())
         {
             state.held_panes.remove(&local);
+            state.old_endpoint_panes.remove(&local);
         }
     }
 }

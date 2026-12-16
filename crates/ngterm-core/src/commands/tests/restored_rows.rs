@@ -14,9 +14,10 @@ use serde_json::{Value, json};
 use uuid::Uuid;
 
 use super::remote_follow_companions::{Launcher, PageHost};
-use super::viewer::{Transport, inventory};
-use super::{Fixture, wire};
+use super::viewer::{Transport, attach, inventory};
+use super::{Fixture, answered_id, wire};
 use crate::live::daemon_name;
+use crate::live::lead::LeadNotice;
 use crate::model::{AppStore, RemoteConnection, Session, SessionContent, SplitAxis, StatusPane};
 use crate::persist::{RemotePaneSnapshot, RemoteSessionSnapshot, SessionSnapshot, Snapshot};
 use crate::remote::tree::{RemoteCommandResult, RemoteCommandRunner};
@@ -97,6 +98,13 @@ fn tree(sessions: &[(u128, &str)]) -> Value {
         })
         .collect();
     json!({"ok": true, "result": {"remote": {"endpoint": endpoint(), "presentation": 1, "sessions": sessions}}})
+}
+
+/// `tree`, from a machine whose ngterm moved since the rows were saved.
+fn moved_tree(sessions: &[(u128, &str)]) -> Value {
+    let mut moved = tree(sessions);
+    moved["result"]["remote"]["endpoint"]["executable"] = json!("/v2/ngterm-session");
+    moved
 }
 
 fn handover() -> Value {
@@ -292,17 +300,42 @@ impl Launch {
             .expect("the restored row")
     }
 
-    /// The ssh of terminal row `number` ended for good and its terminal holds.
-    fn end_pane(&mut self, number: u128) {
-        let token = wire(pane_id(number));
+    /// The terminal of terminal row `number` runs its attach.
+    fn start_pane(&mut self, number: u128) {
         let store = self.fixture.store_mut().unwrap();
         store
             .session_mut(row_id(number))
             .unwrap()
             .pane_slot_mut(StatusPane::Left)
-            .replace(Box::new(FakeSurface::new(token.clone())));
-        self.fixture.core.pane_held(row_id(number), &token);
+            .replace(Box::new(FakeSurface::new(wire(pane_id(number)))));
+    }
+
+    /// The ssh of terminal row `number` ended for good and its terminal holds.
+    fn end_pane(&mut self, number: u128) {
+        self.start_pane(number);
+        self.fixture.core.pane_held(row_id(number), &wire(pane_id(number)));
         self.fixture.core.commit();
+    }
+
+    /// The machine answers from now on from its new endpoint, and its next check is due.
+    fn answers_moved(&mut self, sessions: &[(u128, &str)]) {
+        self.answers(sessions, &[]);
+        *self.studio.tree.lock().unwrap() = answered(&moved_tree(sessions));
+    }
+
+    fn settled(&mut self) {
+        self.drive("the machine answers", |launch| {
+            launch.fixture.core.origin_checks_pending().is_none()
+        });
+    }
+
+    /// The attach of each pane asked to attach again since the last call.
+    fn attached_again(&mut self) -> Vec<String> {
+        let replacements = self.fixture.core.take_pane_replacements();
+        replacements
+            .iter()
+            .map(|replacement| crate::remote::viewer_run::readable(&replacement.command))
+            .collect()
     }
 
     fn notice(&self, number: u128) -> Option<String> {
@@ -525,6 +558,24 @@ fn a_host_ssh_cannot_be_given_keeps_its_row_and_starts_no_local_shell() {
     assert_eq!(launch.runs("live tree"), 0);
 }
 
+#[test]
+fn a_saved_row_with_a_bad_pane_or_endpoint_starts_no_local_shell_and_the_next_row_attaches() {
+    let launch = Launch::new(|workspace, rows| {
+        let mut pane = terminal(1, "one", workspace, rows[0], 0);
+        pane.panes.as_mut().unwrap()[0].daemon = "x; sh".to_owned();
+        let mut path = terminal(2, "two", workspace, rows[0], 1);
+        path.endpoint.as_mut().unwrap().executable = "/ngterm\u{1b}-session".to_owned();
+        vec![pane, path, terminal(3, "three", workspace, rows[0], 2)]
+    });
+    for bad in [1, 2] {
+        assert_eq!(
+            launch.session(bad).launch.command.as_deref(),
+            Some(crate::remote::ssh::ended_command("studio").as_str())
+        );
+    }
+    assert!(launch.command(3).contains(&daemon(3)));
+}
+
 // MARK: - the machine's answer
 
 #[test]
@@ -622,22 +673,140 @@ fn a_pane_that_ended_shows_its_notice_only_once_the_machine_still_has_the_sessio
 
 #[test]
 fn a_pane_that_ended_on_the_machines_old_endpoint_attaches_again_on_the_one_it_lists() {
-    let mut launch = Launch::new(|workspace, rows| vec![terminal(1, "one", workspace, rows[0], 0)]);
-    launch.end_pane(1);
-    launch.answers(&[(1, "one")], &[]);
-    let mut moved = tree(&[(1, "one")]);
-    moved["result"]["remote"]["endpoint"]["executable"] = json!("/v2/ngterm-session");
-    *launch.studio.tree.lock().unwrap() = answered(&moved);
-    launch.drive("the machine answers", |launch| {
-        launch.fixture.core.origin_checks_pending().is_none()
+    let mut launch = Launch::new(|workspace, rows| {
+        let mut one = terminal(1, "one", workspace, rows[0], 0);
+        one.leads = Some(BTreeMap::from([(daemon(1), "lead-1".to_owned())]));
+        vec![one]
     });
-    let replacements = launch.fixture.core.take_pane_replacements();
-    assert_eq!(replacements.len(), 1);
-    let command = crate::remote::viewer_run::readable(&replacements[0].command);
-    assert!(command.contains("/v2/ngterm-session"), "{command}");
+    launch.end_pane(1);
+    assert!(
+        launch
+            .relaunch()
+            .command(1)
+            .contains("NGTERM_LIVE_MANAGED_RECLAIM=lead-1"),
+        "a quit before the answer keeps the lead"
+    );
+    launch.answers_moved(&[(1, "one")]);
+    launch.settled();
+    let attaches = launch.attached_again();
+    assert_eq!(attaches.len(), 1);
+    assert!(attaches[0].contains("/v2/ngterm-session"), "{attaches:?}");
+    assert!(
+        attaches[0].contains("NGTERM_LIVE_MANAGED_RECLAIM=lead-1"),
+        "{attaches:?}"
+    );
     assert_eq!(launch.notice(1), None);
     let saved = launch.store().snapshot().remote_sessions.unwrap();
     assert_eq!(saved[0].endpoint.as_ref().unwrap().executable, "/v2/ngterm-session");
+}
+
+#[test]
+fn a_pane_that_fails_on_the_old_endpoint_after_the_answer_attaches_again_once() {
+    let mut launch = Launch::new(|workspace, rows| {
+        let mut one = terminal(1, "one", workspace, rows[0], 0);
+        one.leads = Some(BTreeMap::from([(daemon(1), "lead-1".to_owned())]));
+        vec![one]
+    });
+    launch.start_pane(1);
+    launch.answers_moved(&[(1, "one")]);
+    launch.settled();
+    assert_eq!(
+        launch.attached_again(),
+        Vec::<String>::new(),
+        "its attach can still be up"
+    );
+
+    launch.end_pane(1);
+    let attaches = launch.attached_again();
+    assert_eq!(attaches.len(), 1);
+    assert!(attaches[0].contains("/v2/ngterm-session"), "{attaches:?}");
+    assert!(
+        attaches[0].contains("NGTERM_LIVE_MANAGED_RECLAIM=lead-1"),
+        "{attaches:?}"
+    );
+    assert_eq!(launch.notice(1), None);
+
+    launch.end_pane(1);
+    assert_eq!(launch.attached_again(), Vec::<String>::new());
+    assert_eq!(launch.notice(1).as_deref(), Some("one on studio ended"));
+}
+
+#[test]
+fn a_pane_that_got_through_on_the_old_endpoint_shows_its_end() {
+    let mut launch = Launch::new(|workspace, rows| vec![terminal(1, "one", workspace, rows[0], 0)]);
+    launch.start_pane(1);
+    launch.answers_moved(&[(1, "one")]);
+    launch.settled();
+    let nonce = launch.fixture.core.live.leads.nonce(pane_id(1)).unwrap().to_owned();
+    let leader = LeadNotice::parse(&format!("{}{nonce}:leader:1", LeadNotice::PREFIX)).unwrap();
+    launch.fixture.core.lead_reported(row_id(1), &wire(pane_id(1)), &leader);
+    launch.end_pane(1);
+    assert_eq!(launch.attached_again(), Vec::<String>::new());
+    assert_eq!(launch.notice(1).as_deref(), Some("one on studio ended"));
+}
+
+#[test]
+fn a_pane_not_started_when_the_machine_lists_a_new_endpoint_starts_on_that_one() {
+    let mut launch = Launch::new(|workspace, rows| {
+        let mut one = terminal(1, "one", workspace, rows[0], 0);
+        let view = row(&mut one);
+        view.split_pane_identity = Some(pane_id(50));
+        view.has_split = Some(true);
+        view.is_split = Some(false);
+        one.panes.as_mut().unwrap().push(RemotePaneSnapshot {
+            pane: pane_id(50),
+            daemon: daemon(50),
+        });
+        one.leads = Some(BTreeMap::from([(daemon(50), "lead-50".to_owned())]));
+        vec![one]
+    });
+    launch.start_pane(1);
+    launch.answers_moved(&[(1, "one")]);
+    launch.settled();
+    let split = launch.session(1).split_launch.command.as_deref().unwrap();
+    let split = crate::remote::viewer_run::readable(split);
+    assert!(split.contains("/v2/ngterm-session"), "{split}");
+    assert!(split.contains(&daemon(50)), "{split}");
+    assert!(split.contains("NGTERM_LIVE_MANAGED_RECLAIM=lead-50"), "{split}");
+}
+
+#[test]
+fn an_attach_by_hand_uses_the_row_that_still_connects_when_the_endpoint_changed() {
+    let mut launch = Launch::new(|workspace, rows| vec![terminal(1, "one", workspace, rows[0], 0)]);
+    launch.end_pane(1);
+    launch.answers_moved(&[(1, "one")]);
+    let before = launch.rows();
+    let reply = attach(&mut launch.fixture.core, Some("studio"), Some(&origin(1)));
+    launch.fixture.core.commit();
+    assert_eq!(answered_id(&reply), Some(row_id(1)), "{reply:?}");
+    assert_eq!(launch.rows(), before);
+    assert_eq!(launch.attached_again().len(), 1, "its ended pane is back");
+
+    launch.settled();
+    assert_eq!(launch.rows(), before);
+    assert_eq!(launch.store().snapshot().remote_sessions.unwrap().len(), 1);
+}
+
+#[test]
+fn a_companion_attached_by_hand_finds_its_parents_row_that_still_waits_when_the_endpoint_changed() {
+    for page_parent in [false, true] {
+        let mut launch = Launch::new(|workspace, rows| {
+            let parent = if page_parent { page } else { terminal };
+            vec![parent(1, "one", workspace, rows[0], 0)]
+        });
+        launch.answers(&[(1, "one")], &[]);
+        let mut listed = moved_tree(&[(1, "one"), (2, "logs")]);
+        listed["result"]["remote"]["sessions"][1]["parent"] = json!(origin(1));
+        *launch.studio.tree.lock().unwrap() = answered(&listed);
+        let reply = attach(&mut launch.fixture.core, Some("studio"), Some(&origin(2)));
+        launch.fixture.core.commit();
+        let added = answered_id(&reply).expect("a row");
+        assert_eq!(
+            launch.store().session(added).unwrap().parent_id(),
+            Some(row_id(1)),
+            "{reply:?}"
+        );
+    }
 }
 
 // MARK: - pages

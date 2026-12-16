@@ -8,6 +8,10 @@
 //! companions stay at the top level, and Open Recent gets no entry. A page has no live session, so its row asks for
 //! the page and shows the machine's refusal. A machine that does not answer is checked again on the reconnect schedule
 //! for as long as a row waits: the rows are in the tree, so the user closes the ones they no longer want.
+//!
+//! A listing read for an attach here settles the rows it lists too ([`Core::read_listing`]), before the attach looks
+//! for a row that shows the session: a row saved under an older endpoint of its machine is then found at the endpoint
+//! listed now, and the attach makes no second row.
 
 use std::collections::HashSet;
 use std::time::Instant;
@@ -17,7 +21,7 @@ use uuid::Uuid;
 
 use super::companions::{PageAttach, PageHandover, PageSpot};
 use super::ended_rows::live_inventory;
-use super::origin_replies::read_peer_tree;
+use super::origin_replies::{read_peer_tree, read_remote_tree};
 use super::peer::RemotePeer;
 use super::reconnect::retry_delay;
 use super::ssh::{attach_pane_command, control_command, ended_command};
@@ -118,10 +122,11 @@ impl Core {
             .collect()
     }
 
-    fn rows_waiting_on(&self, check: &OriginCheck) -> Vec<Waiting> {
+    /// The restored rows that wait for `peer` on `host`.
+    fn rows_waiting_on(&self, host: &str, peer: RemotePeer) -> Vec<Waiting> {
         self.restored_rows()
             .into_iter()
-            .filter(|(_, host, peer)| *host == check.host && *peer == check.peer)
+            .filter(|(_, waits_on, app)| waits_on == host && *app == peer)
             .filter_map(|(row, ..)| {
                 let found = self.library().held_session(row)?;
                 Some(Waiting {
@@ -165,24 +170,28 @@ impl Core {
         if found.content() == SessionContent::Page || found.launch.command.is_some() {
             return;
         }
-        let Some(binding) = found.remote_presentation().map(|state| state.binding.clone()) else {
-            return;
-        };
-        let Some(origin) = binding.origin.as_ref() else {
-            return;
-        };
         for pane in [Some(found.pane_identity), found.split_pane_identity]
             .into_iter()
             .flatten()
         {
-            if let Some(daemon) = binding.daemon(pane) {
-                self.attach_restored_pane(row, pane, daemon, origin);
-            }
+            self.attach_restored_pane(row, pane);
         }
     }
 
-    fn attach_restored_pane(&mut self, row: Uuid, pane: Uuid, daemon: &str, origin: &RemoteOrigin) {
-        let lead = LeadAttachment::reclaiming(self.live.leads.pending_reclaim(pane));
+    /// Gives `pane` of `row`, which has no terminal yet, the attach it starts with at the row's endpoint.
+    fn attach_restored_pane(&mut self, row: Uuid, pane: Uuid) {
+        let binding = self
+            .library()
+            .held_session(row)
+            .and_then(Session::remote_presentation)
+            .map(|state| &state.binding);
+        let Some((daemon, origin)) =
+            binding.and_then(|binding| Some((binding.daemon(pane)?, binding.origin.as_ref()?)))
+        else {
+            return;
+        };
+        let origin = origin.clone();
+        let lead = LeadAttachment::reclaiming(self.live.leads.saved_lead(pane, None));
         let attach = attach_pane_command(&origin.host, &origin.endpoint, daemon, Some(&lead));
         let attaches = attach.is_ok();
         let command = attach.unwrap_or_else(|_| ended_command(&origin.host));
@@ -226,7 +235,7 @@ impl Core {
     pub(super) fn tick_origin_checks(&mut self, now: Instant) {
         for mut check in std::mem::take(&mut self.remote.viewer.origin_checks) {
             // the rows closed meanwhile, or their window did: a reopen checks the machine again
-            let waiting = self.rows_waiting_on(&check);
+            let waiting = self.rows_waiting_on(&check.host, check.peer);
             if waiting.is_empty() {
                 continue;
             }
@@ -237,7 +246,7 @@ impl Core {
                 }
             }
             self.step_origin_check(&mut check, now);
-            if !self.rows_waiting_on(&check).is_empty() {
+            if !self.rows_waiting_on(&check.host, check.peer).is_empty() {
                 self.remote.viewer.origin_checks.push(check);
             }
         }
@@ -279,18 +288,19 @@ impl Core {
     }
 
     fn origin_listed(&mut self, check: &mut OriginCheck, result: &RemoteCommandResult, now: Instant) {
-        let waiting = self.rows_waiting_on(check);
         let tree = match read_peer_tree(result, &check.host) {
             Ok(tree) => tree,
             Err(error) => {
                 // a terminal row goes on attaching by itself
+                let waiting = self.rows_waiting_on(&check.host, check.peer);
                 for page in waiting.iter().filter(|waiting| waiting.page) {
                     self.set_remote_connection(page.row, RemoteConnection::Failed(error.clone()));
                 }
                 return check.retry(now, &error);
             }
         };
-        if waiting.iter().all(|row| row.page || listed(&tree, row).is_some()) {
+        self.settle_listed_rows(&check.host, &tree);
+        if self.rows_waiting_on(&check.host, check.peer).iter().all(|row| row.page) {
             return self.settle_origin(check, &tree, None, now);
         }
         let read = control_command(&check.host, check.peer, &["live", "list"])
@@ -302,8 +312,40 @@ impl Core {
         }
     }
 
-    /// Settles every terminal row from `tree` and `claimed`, the sessions its complete inventory claims (`None` when
-    /// the inventory cannot tell), and asks for each page row's page.
+    /// [`read_remote_tree`] for an attach here, which also settles the restored rows that the listing names.
+    ///
+    /// # Errors
+    ///
+    /// As [`read_remote_tree`].
+    pub(super) fn read_listing(
+        &mut self,
+        result: &RemoteCommandResult,
+        host: &str,
+    ) -> Result<ControlRemoteTree, String> {
+        let tree = read_remote_tree(result, host)?;
+        for app in tree.apps() {
+            self.settle_listed_rows(host, app);
+        }
+        Ok(tree)
+    }
+
+    /// Settles the restored terminal rows of `host` that `tree` lists. A listed page row takes the endpoint and goes on
+    /// waiting for its page.
+    pub(super) fn settle_listed_rows(&mut self, host: &str, tree: &ControlRemoteTree) {
+        for waiting in self.rows_waiting_on(host, tree.endpoint.peer()) {
+            let Some(remote) = listed(tree, &waiting) else {
+                continue;
+            };
+            if !waiting.page {
+                self.settle_restored_row(waiting.row, Some((remote, tree)));
+            } else if let Some(store) = self.library_mut().store_for_session_mut(waiting.row) {
+                store.move_remote_endpoint(waiting.row, &tree.endpoint);
+            }
+        }
+    }
+
+    /// Settles every terminal row that `tree` leaves out from `claimed`, the sessions its complete inventory claims
+    /// (`None` when the inventory cannot tell), and asks for each page row's page.
     fn settle_origin(
         &mut self,
         check: &mut OriginCheck,
@@ -313,8 +355,9 @@ impl Core {
     ) {
         let mut attaches = Vec::new();
         let mut unanswered = false;
-        for waiting in self.rows_waiting_on(check) {
-            let listed = listed(tree, &waiting);
+        // the rows restored while the inventory was read
+        self.settle_listed_rows(&check.host, tree);
+        for waiting in self.rows_waiting_on(&check.host, check.peer) {
             if waiting.page {
                 match self.start_restored_page(&waiting, &check.host, tree) {
                     Ok(attach) => attaches.push((waiting.row, attach)),
@@ -323,12 +366,10 @@ impl Core {
                         self.set_remote_connection(waiting.row, RemoteConnection::Failed(error));
                     }
                 }
-            } else if listed.is_none()
-                && claimed.is_some_and(|claimed| !claimed.contains(&waiting.origin_session.to_ascii_lowercase()))
-            {
+            } else if claimed.is_some_and(|claimed| !claimed.contains(&waiting.origin_session.to_ascii_lowercase())) {
                 self.close_gone_row(waiting.row);
             } else {
-                self.settle_restored_row(waiting.row, listed.map(|remote| (remote, tree)));
+                self.settle_restored_row(waiting.row, None);
             }
         }
         self.step_restored_pages(check, attaches, unanswered, now);
@@ -344,8 +385,7 @@ impl Core {
     }
 
     /// The origin still has terminal row `row`'s session: what its panes' ends held back shows. The row takes the name
-    /// the origin lists, and a row saved under an older endpoint of its machine takes the one listed now, the panes
-    /// that ended on the old one attached again.
+    /// the origin lists, and a row saved under an older endpoint of its machine moves to the one listed now.
     fn settle_restored_row(&mut self, row: Uuid, listed: Option<(&ControlRemoteSession, &ControlRemoteTree)>) {
         let Some(store) = self.library_mut().store_for_session_mut(row) else {
             return;
@@ -354,19 +394,68 @@ impl Core {
         if let Some((remote, _)) = listed {
             store.apply_remote_name(&remote.name, row);
         }
-        let held = listed
-            .filter(|(_, tree)| store.move_remote_endpoint(row, &tree.endpoint))
-            .and_then(|_| store.session(row))
-            .map(Session::held_remote_panes)
-            .unwrap_or_default();
-        for pane in held {
-            if self.remote.viewer.reconnects.entry(pane).is_none() {
-                let lead = LeadAttachment::reclaiming(self.live.leads.saved_lead(pane, None));
-                self.reattach_remote_pane(row, pane, lead, true);
-            }
+        let moved = listed.is_some_and(|(_, tree)| store.move_remote_endpoint(row, &tree.endpoint));
+        if moved {
+            self.move_restored_panes(row);
         }
         self.prune_pane_ends();
         self.resolve_remote_end(row);
+    }
+
+    /// Row `row` has a new endpoint, and the attach of each of its panes names the old one: a pane that ended on it
+    /// attaches again, and one with no terminal yet gets a new attach. One whose attach still runs can be up, so it is
+    /// left alone until it ends ([`Core::restored_pane_held`]).
+    fn move_restored_panes(&mut self, row: Uuid) {
+        let Some(found) = self.library().held_session(row) else {
+            return;
+        };
+        let held = found.held_remote_panes();
+        let panes = [
+            Some((found.pane_identity, found.surface.is_present())),
+            found
+                .split_pane_identity
+                .map(|split| (split, found.split_surface.is_present())),
+        ];
+        for (pane, started) in panes.into_iter().flatten() {
+            if held.contains(&pane) {
+                if self.remote.viewer.reconnects.entry(pane).is_none() {
+                    let lead = LeadAttachment::reclaiming(self.live.leads.saved_lead(pane, None));
+                    self.reattach_remote_pane(row, pane, lead, true);
+                }
+            } else if !started {
+                self.attach_restored_pane(row, pane);
+            } else if let Some(store) = self.library_mut().store_for_session_mut(row) {
+                store.mark_old_endpoint_pane(pane, row);
+            }
+        }
+    }
+
+    /// The attach of `pane` of `row` ended. `reclaim` is the lead it held or was taking back, and `reported` is whether
+    /// it ever reached its live session. A row that waits for its origin keeps the lead for the pane's next attach. A
+    /// pane that never got through on its row's old endpoint attaches again, once, on the new one. Whether it did.
+    pub(crate) fn restored_pane_held(
+        &mut self,
+        row: Uuid,
+        pane: Uuid,
+        reported: bool,
+        reclaim: Option<String>,
+    ) -> bool {
+        let Some(state) = self
+            .library_mut()
+            .held_session_mut(row)
+            .and_then(|session| session.remote_presentation.as_mut())
+        else {
+            return false;
+        };
+        if state.awaits_origin_check {
+            self.live.leads.arm(reclaim.map(|lead| (pane, lead)));
+            return false;
+        }
+        let old_endpoint = state.old_endpoint_panes.remove(&pane);
+        old_endpoint
+            && !reported
+            && self.remote.viewer.reconnects.entry(pane).is_none()
+            && self.reattach_remote_pane(row, pane, LeadAttachment::reclaiming(reclaim), true)
     }
 
     fn start_restored_page(

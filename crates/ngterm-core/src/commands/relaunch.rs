@@ -14,8 +14,9 @@
 //! seeds and captured commands on the session, so a quit still saves them for the next launch and a live pane's
 //! daemon runs on unattached. [`Core::wake_session`] wakes a session: it is on screen ([`Core::wake_shown_sessions`],
 //! the selected session, a zoom, a dashboard cell) or a command needs its terminal. A session made at runtime spawns
-//! at once, shown or not. With only the shown sessions spawning, upstream's launch spawn pacer has nothing to pace,
-//! and the build has none.
+//! at once, shown or not, and so does a restored row attached from another machine (`remote::restored`): as in
+//! upstream, its attach at launch is what connects the row. With no other unshown session that spawns, upstream's
+//! launch spawn pacer has nothing to pace, and the build has none.
 
 use std::collections::HashSet;
 use std::fmt;

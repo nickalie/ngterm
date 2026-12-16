@@ -11,7 +11,6 @@ use uuid::Uuid;
 
 use super::attach::{AttachRequest, Placement, start_tree_read};
 use super::companions::{PageAttach, PageSpot, Step};
-use super::origin_replies::read_remote_tree;
 use super::tree;
 use super::viewer::{Answer, take_answer};
 use crate::Core;
@@ -175,7 +174,9 @@ fn discovered(
     request: &AttachRequest,
     result: &super::tree::RemoteCommandResult,
 ) -> Result<State, ControlError> {
-    let tree = read_remote_tree(result, &request.host).map_err(ControlError::rejected)?;
+    let tree = core
+        .read_listing(result, &request.host)
+        .map_err(ControlError::rejected)?;
     let tree = tree.listing(&request.session).clone();
     let remote = tree
         .sessions

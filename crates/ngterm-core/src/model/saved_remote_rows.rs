@@ -1,12 +1,12 @@
 //! The rows attached from other machines as a window's snapshot keeps them (upstream's `AppStore+AttachedRestore.swift`
 //! and `AttachedSnapshot.swift`). A restore puts each back in the tree at once, bound to the origin session it showed,
-//! and the core attaches it (`remote::relaunch`). An entry written by a build that saved no row (`row` absent) cannot
+//! and the core attaches it (`remote::restored`). An entry written by a build that saved no row (`row` absent) cannot
 //! be shown before its machine lists the session: it is held here until it attaches or is dropped, and written again as
 //! read.
 //!
 //! A row is placed by the local row before it, which a restore brings back under the same id, and by its order among
-//! the remote rows after that one: an index would count rows a restore never brings back (pages, other remote rows)
-//! and shift whenever another saved row is dropped.
+//! the attached rows after that one. Older builds read these two keys, and an index would shift whenever another saved
+//! row is dropped.
 
 use std::collections::{BTreeMap, HashMap, HashSet};
 
@@ -130,10 +130,9 @@ impl AppStore {
         self.reattached_places.insert(row, place);
     }
 
-    /// Where saved top-level row `row` goes back among its workspace's rows: after the local row it followed (at the
-    /// workspace's start when it followed none, at its end when that row is gone), past the rows no restore brings
-    /// back that follow it, but before a row attached again from the same run with a later order. `None` when its
-    /// workspace is gone.
+    /// Where saved row `row` goes back among its workspace's rows: after the local row it followed (at the workspace's
+    /// start when it followed none, at its end when that row is gone), past the attached rows already placed after it,
+    /// but before one of the same run with a later order. `None` when its workspace is gone.
     pub(crate) fn saved_remote_row_index(&self, row: &RemoteSessionSnapshot) -> Option<usize> {
         let sessions = &self.workspace(row.workspace_id)?.sessions;
         let mut at = match row.after_session_id {
