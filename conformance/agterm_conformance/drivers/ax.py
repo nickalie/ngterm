@@ -10,7 +10,7 @@ from __future__ import annotations
 
 import time
 from collections import deque
-from collections.abc import Iterator, Mapping
+from collections.abc import Iterable, Iterator, Mapping
 from typing import Any
 
 from agterm_conformance.drivers.base import Chord, Driver, DriverError, Element, ReadFailed, UiIds
@@ -204,23 +204,28 @@ class AxDriver(Driver):
         try:
             return self.attribute(label, "AXValue") or self.attribute(label, "AXTitle") or None
         except ElementGone as gone:
-            # The control lives, so it must not read as gone.
+            # A control that lives must not read as gone: this read raises ElementGone only if it went with its label.
+            self.attribute(handle, "AXRole")
             raise ReadFailed(str(gone)) from gone
 
     def _elements(self, ui_id: str) -> list[Element]:
         return [self.snapshot(handle) for handle in self.walk() if self._walked(handle, "AXIdentifier") == ui_id]
 
-    def _all_elements(self) -> list[Element]:
+    def _snapshots(self, handles: Iterable[Any]) -> list[Element]:
+        """The elements of `handles`, without those that the app drops before they are read."""
         elements: list[Element] = []
-        for handle in self.walk():
+        for handle in handles:
             try:
                 elements.append(self.snapshot(handle))
             except ElementGone:
                 continue
         return elements
 
+    def _all_elements(self) -> list[Element]:
+        return self._snapshots(self.walk())
+
     def _identified(self) -> list[Element]:
-        return [self.snapshot(handle) for handle in self.walk() if self._walked(handle, "AXIdentifier")]
+        return self._snapshots(handle for handle in self.walk() if self._walked(handle, "AXIdentifier"))
 
     def _menu_item(self, name: str) -> Element | None:
         for handle in self.walk():

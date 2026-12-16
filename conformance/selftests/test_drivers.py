@@ -548,12 +548,13 @@ def test_ax_treats_a_vanished_child_as_absent_but_not_a_vanished_app(monkeypatch
 
 
 class VanishingAx(FakeAx):
-    """The app drops `gone` (the control, or the label it links) after `gone_after` reads of it. A sibling after the
-    control lives on."""
+    """The app drops `gone` (the control, the label it links, or "both") after `gone_after` reads of it. A sibling after
+    the control lives on."""
 
     def __init__(self, gone: str, gone_after: int, **attributes: Any) -> None:
         super().__init__([], **attributes)
-        self.gone, self.reads_left = getattr(self, gone), gone_after
+        self.gone = (self.dialog, self.label) if gone == "both" else (getattr(self, gone),)
+        self.reads_left = gone_after
         self.sibling = object()
 
     def AXUIElementCopyAttributeValue(self, handle: object, name: str, out: None) -> tuple[int, Any]:
@@ -563,14 +564,14 @@ class VanishingAx(FakeAx):
             role = self.shown.get("AXRole", "AXButton")
             value = {"AXIdentifier": "sibling", "AXRole": role, "AXTitle": "Sibling"}.get(name)
             return (ax.AX_SUCCESS, value) if value is not None else (ax.AX_NO_VALUE, None)
-        if handle is self.gone:
+        if handle in self.gone:
             if self.reads_left == 0:
                 return ax.AX_INVALID_ELEMENT, None
             self.reads_left -= 1
         return super().AXUIElementCopyAttributeValue(handle, name, out)
 
     def AXUIElementCopyActionNames(self, handle: object, out: None) -> tuple[int, Any]:
-        if handle is self.gone and self.reads_left == 0:
+        if handle in self.gone and self.reads_left == 0:
             return ax.AX_INVALID_ELEMENT, None
         return ax.AX_SUCCESS, ["AXPress"]
 
@@ -636,13 +637,20 @@ def test_ax_a_search_by_title_passes_a_dropped_element(monkeypatch: pytest.Monke
 
 
 def test_ax_a_miss_lists_the_elements_beside_a_dropped_one(monkeypatch: pytest.MonkeyPatch) -> None:
-    driver = fake_ax_driver(monkeypatch, VanishingAx("dialog", 0))
-    with pytest.raises(ElementNotFound, match="identified now: sibling"):
-        driver.find("htmlOverlay.back", timeout=0.1)
+    outcomes = outcomes_by_reads(monkeypatch, lambda driver: driver._present(), shown=SHOWN)
+    rest, whole = outcomes[0], outcomes[-1]
+    assert rest.startswith("identified now: sibling")
+    assert "add-session" in whole and "sibling" in whole
+    assert all(outcome in (rest, whole) for outcome in outcomes), outcomes
 
 
-def test_ax_a_dump_leaves_out_a_dropped_element_and_keeps_the_others(monkeypatch: pytest.MonkeyPatch) -> None:
-    outcomes = outcomes_by_reads(monkeypatch, lambda driver: driver.tree_dump(), shown=SHOWN)
+@pytest.mark.parametrize(
+    ("gone", "attributes"), [("dialog", {"shown": SHOWN}), ("both", {"label": {"AXTitle": "Add session"}})]
+)
+def test_ax_a_dump_leaves_out_a_dropped_element_and_keeps_the_others(
+    monkeypatch: pytest.MonkeyPatch, gone: str, attributes: dict[str, Any]
+) -> None:
+    outcomes = outcomes_by_reads(monkeypatch, lambda driver: driver.tree_dump(), gone=gone, **attributes)
     rest, whole = outcomes[0], outcomes[-1]
     assert "Sibling" in rest and "Add session" not in rest
     assert "Sibling" in whole and "Add session" in whole
