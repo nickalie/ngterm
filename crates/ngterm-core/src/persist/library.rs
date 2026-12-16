@@ -20,7 +20,8 @@
 //! When the save of a local window fails and its file does not list all its panes, the empty file `<ID>.unsaved` in the
 //! state directory records that, because only the disk can tell the next launch. The next save that lands removes it.
 //! While it is there, the snapshot file reads as a tree with a loss ([`Snapshot::lost_tree`]), so no live session is
-//! taken for an orphan. It stays out of `windows/`, whose own permissions can be why the save failed.
+//! taken for an orphan. It stays out of `windows/`, whose own permissions can be why the save failed. A launch lists a
+//! window that only its mark names as a closed one, so the user can delete it and the mark with it.
 
 use std::collections::{HashMap, HashSet};
 use std::fs;
@@ -161,6 +162,20 @@ impl LibraryPersistence {
         }
     }
 
+    /// Writes what the disk refused before, now that a write shows that it takes writes again.
+    fn retry_refused(&mut self, library: &WindowLibrary) {
+        self.retry_marks();
+        if self.index_unsaved {
+            self.save_index(library);
+        }
+    }
+
+    fn retry_marks(&mut self) {
+        for id in std::mem::take(&mut self.unmarked) {
+            self.mark_unsaved(id);
+        }
+    }
+
     fn clear_unsaved(&mut self, id: Uuid) {
         self.unmarked.remove(&id);
         if let Err(error) = fs::remove_file(self.unsaved_path(id))
@@ -291,8 +306,28 @@ impl LibraryPersistence {
         } else if !self.recover_orphaned_windows(&mut library) && !self.migrate_legacy(&mut library) {
             library.new_window(None);
         }
+        self.list_marked_windows(&mut library);
         self.write_launch_saves(&mut library);
         library
+    }
+
+    /// Lists each window that has a mark but no index entry as a closed one: only a listed window can be deleted, and
+    /// its mark stops every reap until then.
+    fn list_marked_windows(&self, library: &mut WindowLibrary) {
+        let mut marked = match window_ids_in(&self.directory, UNSAVED_EXTENSION) {
+            Ok(marked) => marked,
+            Err(error) => {
+                tracing::warn!(%error, "listing the windows with a failed save failed");
+                return;
+            }
+        };
+        marked.sort_by_key(|id| uuid_string(*id));
+        for id in marked {
+            if !library.windows().iter().any(|info| info.id == id) {
+                let name = library.default_window_name();
+                library.insert_window(WindowInfo { id, name });
+            }
+        }
     }
 
     /// Writes what the launch asked for, then the index. A failed write marks its window as upstream's
@@ -600,8 +635,8 @@ impl LibraryPersistence {
                 .save(&self.remote_view_path(id));
             if let Err(error) = &saved {
                 tracing::warn!(%error, window = %id, "saving a remote window's view state failed");
-            } else if self.index_unsaved {
-                self.save_index(library);
+            } else {
+                self.retry_refused(library);
             }
             return Some(saved.is_ok());
         }
@@ -609,12 +644,7 @@ impl LibraryPersistence {
         match self.window_store(id).save(&snapshot) {
             Ok(()) => {
                 self.clear_unsaved(id);
-                for other in std::mem::take(&mut self.unmarked) {
-                    self.mark_unsaved(other);
-                }
-                if self.index_unsaved {
-                    self.save_index(library);
-                }
+                self.retry_refused(library);
                 Some(true)
             }
             Err(error) => {
@@ -647,6 +677,7 @@ impl LibraryPersistence {
         match super::json::save_json(&self.index_path(), &index) {
             Ok(()) => {
                 self.index_unsaved = false;
+                self.retry_marks();
                 true
             }
             Err(error) => {

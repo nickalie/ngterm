@@ -460,43 +460,88 @@ fn a_failed_last_save_without_a_newer_pane_keeps_the_reap_working() {
     }
 }
 
-/// A new window whose file and index entry both failed is known only by its failed save.
+/// Puts the index of the state directory in a state, given what it held before.
+type SetIndex = fn(&Path, &[u8]);
+
+/// A new window whose file and index entry both failed is known only by its failed save: the next launch ends nothing
+/// and lists it, and its deletion lets the reap work again.
 #[test]
-fn a_new_window_that_nothing_saved_still_blocks_the_next_reap() {
-    let (mut live, state, _) = with_saved_window();
-    let index = state.path().join("windows.json");
-    let before = std::fs::read(&index).unwrap();
-    let guard = ReadOnly::new(&state.path().join("windows"));
-    let window = live.core().library_mut().new_window(Some("new"));
-    let file = live.core().persistence.as_ref().unwrap().window_path(window);
-    // the Windows guard covers only files that exist
-    std::fs::create_dir(&file).ok();
-    newer_session(&mut live, window);
-    live.core().save_all();
-    drop(guard);
-    let _ = std::fs::remove_dir(&file);
-    std::fs::write(&index, before).unwrap();
-    relaunch(&mut live, state.path());
-    assert!(!live.core().library().windows().iter().any(|info| info.id == window));
-    assert!(live.host.kills().is_empty());
+fn a_new_window_that_nothing_saved_blocks_the_reap_until_it_is_deleted() {
+    let indexes: [(&str, SetIndex); 3] = [
+        ("old index", |state, before| {
+            std::fs::write(state.join("windows.json"), before).unwrap();
+        }),
+        ("no index", |state, _| {
+            std::fs::remove_file(state.join("windows.json")).unwrap();
+        }),
+        ("nothing else", |state, _| {
+            std::fs::remove_file(state.join("windows.json")).unwrap();
+            std::fs::remove_dir_all(state.join("windows")).unwrap();
+        }),
+    ];
+    for (name, set_index) in indexes {
+        let (mut live, state, _) = with_saved_window();
+        let before = std::fs::read(state.path().join("windows.json")).unwrap();
+        let guard = ReadOnly::new(&state.path().join("windows"));
+        let window = live.core().library_mut().new_window(Some("new"));
+        let file = live.core().persistence.as_ref().unwrap().window_path(window);
+        // the Windows guard covers only files that exist
+        std::fs::create_dir(&file).ok();
+        let daemon = newer_session(&mut live, window);
+        live.core().save_all();
+        drop(guard);
+        let _ = std::fs::remove_dir(&file);
+        set_index(state.path(), &before);
+        relaunch(&mut live, state.path());
+        assert!(live.host.kills().is_empty(), "{name}");
+        assert!(!complete(&mut live), "{name}");
+        assert!(!live.core().library().is_open(window), "{name}");
+        live.core().remove_window(window);
+        live.core().commit();
+        assert!(complete(&mut live), "{name}: deleted");
+        relaunch(&mut live, state.path());
+        assert!(complete(&mut live), "{name}: the launch after it");
+        assert!(
+            live.host.kills().iter().any(|(killed, _)| *killed == daemon),
+            "{name}: deleted"
+        );
+    }
 }
 
-/// The disk refuses every write at the close: this run still knows, and records it once the disk takes writes again.
+/// A write to the state directory, and if it landed.
+#[cfg(unix)]
+type Write = fn(&mut Core) -> bool;
+
+/// The disk refuses every write at the close: this run still knows, and records it with the next write of any kind
+/// that lands.
 #[cfg(unix)]
 #[test]
-fn a_failed_save_the_disk_could_not_record_is_recorded_with_the_next_save() {
-    let (mut live, state, window) = with_saved_window();
-    let guards = [state.path().join("windows"), state.path().to_owned()].map(|dir| ReadOnly::new(&dir));
-    newer_session(&mut live, window);
-    live.core().close_window(window);
-    live.core().commit();
-    assert!(!complete(&mut live));
-    assert!(!live.send(LiveCmd::Prune, None, |_| {}).ok);
-    drop(guards);
-    assert!(live.core().save_all());
-    relaunch(&mut live, state.path());
-    assert!(!complete(&mut live));
-    assert!(live.host.kills().is_empty());
+fn a_failed_save_the_disk_could_not_record_is_recorded_with_the_next_write() {
+    let writes: [(&str, Write); 3] = [
+        ("every window", Core::save_all),
+        ("a remote window", |core| {
+            let (remote, _) = core.library_mut().new_remote_window("box");
+            core.library_mut().store_mut(remote).unwrap().catalog_mirrored = true;
+            core.save_window_checked(remote)
+        }),
+        ("the index", |core| {
+            core.persistence.as_mut().unwrap().save_index(&core.library)
+        }),
+    ];
+    for (name, write) in writes {
+        let (mut live, state, window) = with_saved_window();
+        let guards = [state.path().join("windows"), state.path().to_owned()].map(|dir| ReadOnly::new(&dir));
+        newer_session(&mut live, window);
+        live.core().close_window(window);
+        live.core().commit();
+        assert!(!complete(&mut live), "{name}");
+        assert!(!live.send(LiveCmd::Prune, None, |_| {}).ok, "{name}");
+        drop(guards);
+        assert!(write(live.core()), "{name}");
+        relaunch(&mut live, state.path());
+        assert!(!complete(&mut live), "{name}");
+        assert!(live.host.kills().is_empty(), "{name}");
+    }
 }
 
 /// How many lines the walks log about `window` in `steps` and in three lists after it.
