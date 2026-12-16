@@ -496,7 +496,11 @@ fn present(key: PromptKey, id: u64, cx: &mut App) {
                 crate::modal::open_alert(
                     window,
                     spec,
-                    move |reply, _, cx| answer(key, id, Some(reply.button) == allow, reply.checked, cx),
+                    move |reply, window, cx| {
+                        // without a window, the user did not choose the answer
+                        let remember = reply.checked && window.is_some();
+                        answer(key, id, Some(reply.button) == allow, remember, cx);
+                    },
                     cx,
                 );
             })

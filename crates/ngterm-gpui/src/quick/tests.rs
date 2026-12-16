@@ -901,8 +901,10 @@ fn hiding_the_panel_denies_the_prompt_it_shows(cx: &mut TestAppContext) {
 #[gpui_kit::test]
 #[cfg_attr(windows, ignore = "drives its pane with a POSIX sh script")]
 fn a_panel_the_compositor_closes_denies_its_prompt_and_the_next_request_asks_again(cx: &mut TestAppContext) {
+    // the second `dd` takes the denial's 8 bytes, which would else end the next turn's wait
     let script = "stty raw -echo; printf 'ready'; for turn in first second; do \
-                  dd bs=1 count=1 >/dev/null 2>&1; printf '\\033]52;c;?\\007%s-released' $turn; done; exec cat";
+                  dd bs=1 count=1 >/dev/null 2>&1; printf '\\033]52;c;?\\007'; \
+                  dd bs=1 count=8 >/dev/null 2>&1; printf '%s-released' $turn; done; exec cat";
     let mut h = harness_running(cx, script);
     let shows = |text: &'static str| move |h: &mut Harness<'_>| h.quick_text().is_some_and(|seen| seen.contains(text));
     let prompted = |h: &mut Harness<'_>| {

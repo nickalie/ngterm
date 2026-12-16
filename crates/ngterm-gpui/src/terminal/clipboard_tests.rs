@@ -486,6 +486,22 @@ fn a_window_that_goes_by_itself_denies_the_kitty_requests_it_asks_about(cx: &mut
 }
 
 #[gpui_kit::test]
+fn a_ticked_check_is_not_remembered_when_the_window_goes_before_the_answer(cx: &mut gpui_kit::TestAppContext) {
+    for _terminal in ["the one that goes", "another"] {
+        let mut stream = Stream::new(cx, ConfigAccess::Ask, ConfigAccess::Ask);
+        stream.deliver(b"\x1b]52;c;?\x07");
+        assert!(!stream.pump(|stream| stream.front().is_some()), "the request prompts");
+        let alert = stream.front().unwrap();
+        stream.cx.update(|window, cx| {
+            alert.update(cx, |alert, cx| alert.set_checked(true, cx));
+            window.remove_window();
+        });
+        assert!(stream.pump(|_| false));
+        assert_eq!(stream.take(), "\x1b]52;c;\x07\x1b[0n", "denied");
+    }
+}
+
+#[gpui_kit::test]
 fn a_denial_is_never_remembered(cx: &mut gpui_kit::TestAppContext) {
     let mut stream = Stream::new(cx, ConfigAccess::Ask, ConfigAccess::Ask);
     stream.deliver(&transaction("other", &[part("text/plain", b"no")]));
