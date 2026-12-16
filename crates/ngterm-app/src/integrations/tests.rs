@@ -24,7 +24,7 @@ fn resources() -> PathBuf {
 
 /// A temp home with the checkout's bundled resources and a fake bundled `ngtermctl`.
 struct Home {
-    _dir: tempfile::TempDir,
+    dir: tempfile::TempDir,
     env: Environment,
 }
 
@@ -44,7 +44,7 @@ impl Home {
                 bundled_cli: Some(tool),
                 vars: HashMap::new(),
             },
-            _dir: dir,
+            dir,
         }
     }
 
@@ -747,7 +747,7 @@ fn files_the_install_cannot_safely_change_are_left_alone() {
     let text = outcome.text();
     assert!(
         text.contains(&format!(
-            "Except {}: it couldn't be read, so ngterm left it untouched",
+            "Except {}: it couldn't be read or is read-only, so ngterm left it untouched",
             home.path(".zshrc").display()
         )),
         "{text}"
@@ -788,6 +788,97 @@ fn a_failed_write_names_the_path_it_stopped_on() {
         "{}",
         err.0
     );
+}
+
+/// Makes the file at `path` read-only, or writable again: a read-only file in a temp home cannot be removed on Windows.
+fn set_read_only(path: &Path, read_only: bool) {
+    let mut permissions = fs::metadata(path).unwrap().permissions();
+    #[cfg(unix)]
+    permissions.set_mode(if read_only { 0o444 } else { 0o644 });
+    #[cfg(not(unix))]
+    permissions.set_readonly(read_only);
+    fs::set_permissions(path, permissions).unwrap();
+}
+
+#[test]
+fn a_read_only_agent_config_stops_the_install_and_stays_as_it_was() {
+    for (config, text) in [
+        (".claude/settings.json", "{\"model\": \"opus\"}\n"),
+        (".codex/config.toml", "model = \"mine\" # my note\n"),
+    ] {
+        let home = Home::new();
+        home.write(config, text);
+        let path = home.path(config);
+        set_read_only(&path, true);
+
+        let result = hooks::apply(&hooks::plan(&home.env, &no_opencode(&home), None).unwrap());
+        set_read_only(&path, false);
+
+        assert_eq!(
+            result.unwrap_err().0,
+            format!("Could not write {}: the file is read-only", path.display())
+        );
+        assert_eq!(home.read(config), text);
+        assert!(
+            !home.path(&format!("{config}.bak")).exists(),
+            "no backup of a write that cannot land"
+        );
+    }
+}
+
+#[test]
+fn a_read_only_rc_file_is_skipped_with_a_warning_and_the_rest_installs() {
+    let home = Home::new();
+    home.write(".zshrc", "# mine\n");
+    home.mkdir(".codex");
+    set_read_only(&home.path(".zshrc"), true);
+
+    let outcome = home.install_hooks(&no_opencode(&home), None);
+    set_read_only(&home.path(".zshrc"), false);
+
+    assert_eq!(outcome.rcs_skipped, [home.path(".zshrc")]);
+    assert!(outcome.is_warning());
+    assert_eq!(home.read(".zshrc"), "# mine\n");
+    assert_eq!(outcome.codex, CodexResult::Merged);
+}
+
+#[test]
+fn a_read_only_rc_file_that_has_the_line_is_no_warning() {
+    let home = Home::new();
+    home.install_hooks(&no_opencode(&home), None);
+    set_read_only(&home.path(".zshrc"), true);
+    let outcome = home.install_hooks(&no_opencode(&home), None);
+    set_read_only(&home.path(".zshrc"), false);
+    assert!(!outcome.is_warning(), "{}", outcome.text());
+}
+
+#[test]
+fn read_only_agent_files_that_only_warn_stay_as_they_were() {
+    let home = Home::new();
+    let agy = "{\"mine\": {}}\n";
+    let recipe = serde_json::to_string(&config::copilot_cookbook_recipe()).unwrap();
+    home.write(".gemini/config/hooks.json", agy);
+    home.write(".copilot/hooks/copilot-status-hooks.json", &recipe);
+    let files = [
+        home.path(".gemini/config/hooks.json"),
+        home.path(".copilot/hooks/copilot-status-hooks.json"),
+    ];
+    for file in &files {
+        set_read_only(file, true);
+    }
+
+    let outcome = home.install_hooks(&no_opencode(&home), None);
+    for file in &files {
+        set_read_only(file, false);
+    }
+
+    assert_eq!(outcome.agy, hooks::AgyResult::WriteFailed);
+    assert_eq!(outcome.copilot, hooks::CopilotResult::CookbookKept);
+    assert_eq!(home.read(".gemini/config/hooks.json"), agy);
+    assert_eq!(home.read(".copilot/hooks/copilot-status-hooks.json"), recipe);
+    for file in files {
+        assert!(!PathBuf::from(config::backup_path(&file.to_string_lossy())).exists());
+    }
 }
 
 #[cfg(unix)]
@@ -1041,6 +1132,48 @@ fn a_second_skill_install_replaces_its_own_copy() {
     let first = home.snapshot();
     let _ = skill::apply(&skill::plan(&home.env, None).unwrap());
     assert_eq!(home.snapshot(), first);
+}
+
+/// The folder that holds the skill refuses the new copy: the installed skill must not be half gone, since a later run
+/// would take what is left for the user's.
+#[cfg(unix)]
+#[test]
+fn a_skill_that_cannot_be_replaced_stays_whole() {
+    let home = Home::new();
+    home.mkdir(".claude");
+    assert!(!skill::apply(&skill::plan(&home.env, None).unwrap()).is_warning());
+    let before = home.snapshot();
+    let skills = home.path(".claude/skills");
+    fs::set_permissions(&skills, fs::Permissions::from_mode(0o555)).unwrap();
+    // root writes anywhere: there is nothing to refuse then
+    let refused = fs::write(skills.join("probe"), "").is_err();
+
+    let report = skill::apply(&skill::plan(&home.env, None).unwrap());
+    fs::set_permissions(&skills, fs::Permissions::from_mode(0o755)).unwrap();
+
+    if refused {
+        assert!(report.installed.is_empty() && report.is_warning(), "{report:?}");
+        assert_eq!(home.snapshot(), before);
+    }
+}
+
+/// A copy that fails part way puts the earlier skill back.
+#[cfg(unix)]
+#[test]
+fn a_skill_copy_that_fails_puts_the_earlier_skill_back() {
+    let mut home = Home::new();
+    home.mkdir(".claude");
+    assert!(!skill::apply(&skill::plan(&home.env, None).unwrap()).is_warning());
+    let before = home.snapshot();
+    let broken = home.dir.path().join("broken skill");
+    fs::create_dir(&broken).unwrap();
+    symlink(home.dir.path().join("nowhere"), broken.join("SKILL.md")).unwrap();
+    home.env.skill = Some(broken);
+
+    let report = skill::apply(&skill::plan(&home.env, None).unwrap());
+
+    assert!(report.installed.is_empty() && report.is_warning(), "{report:?}");
+    assert_eq!(home.snapshot(), before);
 }
 
 #[test]

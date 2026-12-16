@@ -177,7 +177,8 @@ pub struct SkillReport {
     pub fresh_skills_dir: bool,
 }
 
-/// Carries `plan` out: each target's prior ngterm install is replaced by a fresh copy; a failure skips that target.
+/// Carries `plan` out: each target's prior ngterm install is replaced by a fresh copy; a failure skips that target and
+/// leaves its prior install whole.
 #[must_use]
 pub fn apply(plan: &SkillPlan) -> SkillReport {
     let mut report = SkillReport::default();
@@ -215,8 +216,7 @@ fn install_one(source: &Path, destination: &Path) -> std::io::Result<()> {
     if let Some(skills) = destination.parent() {
         fs::create_dir_all(skills)?;
     }
-    files::remove_entry(destination)?;
-    files::copy_tree(source, destination)
+    files::replace_tree(source, destination)
 }
 
 impl SkillReport {

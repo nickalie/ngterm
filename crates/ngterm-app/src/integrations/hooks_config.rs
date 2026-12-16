@@ -837,7 +837,7 @@ pub fn copilot_calls_ngterm_wrapper(text: &str) -> bool {
 }
 
 /// The cookbook recipe's hooks file under this build's names: the status wrapper straight from each event.
-fn copilot_cookbook_recipe() -> Value {
+pub(super) fn copilot_cookbook_recipe() -> Value {
     let handler = |arguments: &str, matcher: Option<&str>| {
         let mut entry = serde_json::json!({
             "type": "command",

@@ -142,6 +142,45 @@ pub fn write_target(path: &Path) -> PathBuf {
     symlink_target(path).unwrap_or_else(|| path.to_path_buf())
 }
 
+/// Whether the file a write of `path` lands on is read-only. The rename of [`write_file`] would replace it on Unix all
+/// the same, so a write of a user's file asks first.
+#[must_use]
+pub fn is_read_only(path: &Path) -> bool {
+    fs::metadata(path).is_ok_and(|metadata| metadata.permissions().readonly())
+}
+
+/// Replaces the directory, link or absence at `destination` with a copy of `source`. What was there stays, whole, when
+/// the copy fails: it waits beside `destination` until the copy is complete.
+///
+/// # Errors
+///
+/// What was there could not be moved aside, or the copy failed.
+pub fn replace_tree(source: &Path, destination: &Path) -> io::Result<()> {
+    let name = destination
+        .file_name()
+        .ok_or_else(|| io::Error::new(io::ErrorKind::InvalidInput, "no file name"))?;
+    let mut aside_name = std::ffi::OsString::from(".");
+    aside_name.push(name);
+    aside_name.push(".ngterm-old");
+    let aside = destination.with_file_name(aside_name);
+    let replaces = entry_exists(destination);
+    if replaces {
+        remove_entry(&aside)?;
+        fs::rename(destination, &aside)?;
+    }
+    if let Err(err) = copy_tree(source, destination) {
+        let _ = remove_entry(destination);
+        if replaces {
+            fs::rename(&aside, destination)?;
+        }
+        return Err(err);
+    }
+    if replaces && let Err(err) = remove_entry(&aside) {
+        tracing::warn!(path = %aside.display(), %err, "the replaced copy was left");
+    }
+    Ok(())
+}
+
 /// Copies the directory tree `source` into `destination`, replacing every file the source ships and keeping any other
 /// file already there. Modes travel with the files, so the scripts stay executable.
 ///

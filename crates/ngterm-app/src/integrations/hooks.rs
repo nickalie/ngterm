@@ -167,7 +167,7 @@ pub struct HooksPlan {
     pub claude: ClaudePlan,
     /// The rc files that gain the `source` block, with their new contents.
     pub shell_rcs: Vec<FileWrite>,
-    /// The rc files that could not be read, left untouched.
+    /// The rc files that could not be read or are read-only, left untouched.
     pub rcs_skipped: Vec<PathBuf>,
     pub codex: CodexPlan,
     /// The custom Codex root, when `CODEX_HOME` selects one.
@@ -341,7 +341,7 @@ impl OpenCodeResult {
 pub struct HooksOutcome {
     pub script_dir: PathBuf,
     pub settings_skipped: bool,
-    /// The rc files that could not be read and did not get the `source` line.
+    /// The rc files that could not be read or are read-only and did not get the `source` line.
     pub rcs_skipped: Vec<PathBuf>,
     pub codex: CodexResult,
     /// The custom Codex root, when `CODEX_HOME` selects one.
@@ -368,7 +368,7 @@ impl HooksOutcome {
             || self.opencode.is_warning()
     }
 
-    /// The shell line: upstream's, plus the rc files left untouched because they could not be read.
+    /// The shell line: upstream's, plus the rc files left untouched because they could not be read or are read-only.
     fn shell_text(&self) -> String {
         let added = "The source line was added to ~/.zshrc, ~/.bashrc (and ~/.config/fish/config.fish if fish is \
                      installed).";
@@ -377,7 +377,8 @@ impl HooksOutcome {
         }
         let skipped: Vec<String> = self.rcs_skipped.iter().map(|path| path.display().to_string()).collect();
         format!(
-            "{added} Except {}: it couldn't be read, so ngterm left it untouched; add the source line there by hand.",
+            "{added} Except {}: it couldn't be read or is read-only, so ngterm left it untouched; add the source line \
+             there by hand.",
             skipped.join(", ")
         )
     }
@@ -876,7 +877,8 @@ fn plan_claude(home: &Path, script_dir: &str) -> ClaudePlan {
 }
 
 /// The rc files gaining the block: `~/.zshrc` and `~/.bashrc` always, `config.fish` only with `~/.config/fish`
-/// present. An unreadable rc file is left untouched rather than replaced, and returned second for the alert.
+/// present. An rc file that is unreadable, or read-only without the block, is left untouched rather than replaced, and
+/// returned second for the alert.
 fn plan_shell_rcs(home: &Path, script_dir: &str) -> (Vec<FileWrite>, Vec<PathBuf>) {
     let mut writes = Vec::new();
     let mut skipped = Vec::new();
@@ -895,13 +897,19 @@ fn plan_shell_rcs(home: &Path, script_dir: &str) -> (Vec<FileWrite>, Vec<PathBuf
             continue;
         };
         let (contents, changed) = config::append_shell_rc(existing.as_deref().unwrap_or_default(), script_dir, script);
-        if changed {
-            writes.push(FileWrite {
-                path,
-                contents,
-                backup: None,
-            });
+        if !changed {
+            continue;
         }
+        if files::is_read_only(&path) {
+            tracing::warn!(path = %path.display(), "agent hooks: the rc file is read-only, left untouched");
+            skipped.push(path);
+            continue;
+        }
+        writes.push(FileWrite {
+            path,
+            contents,
+            backup: None,
+        });
     }
     (writes, skipped)
 }
@@ -1129,10 +1137,15 @@ fn failed(action: &'static str, path: &Path) -> impl FnOnce(std::io::Error) -> I
 }
 
 /// Writes `write` through a symlink with the target's mode, backing the previous contents up beside the link (never
-/// into a dotfiles directory the link resolves into) with that same mode.
+/// into a dotfiles directory the link resolves into) with that same mode. A read-only file is the user's choice: it
+/// stays, with no backup.
 fn write_with_backup(write: &FileWrite, create_parent: bool) -> Result<(), InstallError> {
     if create_parent && let Some(parent) = write.path.parent() {
         fs::create_dir_all(parent).map_err(failed("create", parent))?;
+    }
+    if files::is_read_only(&write.path) {
+        let read_only = std::io::Error::new(std::io::ErrorKind::PermissionDenied, "the file is read-only");
+        return Err(failed("write", &write.path)(read_only));
     }
     if let Some(previous) = &write.backup {
         let mode = files::posix_mode(&files::write_target(&write.path));
@@ -1217,6 +1230,9 @@ fn apply_copilot(copilot: &CopilotPlan) -> CopilotResult {
         CopilotCookbook::None => done,
         CopilotCookbook::Kept => CopilotResult::CookbookKept,
         CopilotCookbook::Move { path, contents } => {
+            if files::is_read_only(path) {
+                return CopilotResult::CookbookKept;
+            }
             let mode = files::posix_mode(&files::write_target(path));
             let backup = PathBuf::from(config::backup_path(&path.to_string_lossy()));
             match files::write_file(contents, &backup, mode).and_then(|()| fs::remove_file(path)) {
