@@ -101,6 +101,8 @@ def _click(ui, program, cell=FROM):
 @pytest.mark.covers("session.new", "behavior:pane.mouse-reports")
 @pytest.mark.parametrize("form", FORMATS)
 def test_a_click_is_reported_in_the_format_that_the_program_chose(ctl, ui, program, form):
+    if form == "utf8" and sys.platform == "win32":
+        pytest.skip("Windows' pseudoconsole drops U+0080, the column of this click, as a C1 control")
     choose, cell, expected = FORMATS[form]
     # cells so small that the terminal has the column `FAR`
     for _ in range(5):
