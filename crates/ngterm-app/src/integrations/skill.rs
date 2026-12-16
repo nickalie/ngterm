@@ -2,7 +2,8 @@
 //! skills directory of every coding agent present: Claude Code (`~/.claude/skills/ngterm`), Codex
 //! (`$CODEX_HOME/skills/ngterm`, default `~/.codex/skills/ngterm`) and Oh My Pi (`~/.omp/agent/skills/ngterm`), Claude
 //! Code's when none is present.
-//! Idempotent, and a same-named skill the user wrote (`SKILL.md` absent, unreadable or unmarked) is never overwritten.
+//! Idempotent, and what the user chose is never overwritten ([`Kept`]): a same-named skill they wrote (`SKILL.md`
+//! absent, unreadable or unmarked), a skill directory that is a symlink, a `SKILL.md` they made read-only.
 //!
 //! The skill is named `ngterm`, not upstream's `agterm`: upstream installs its own `agterm` skill into the same agents'
 //! directories, and that one drives agterm through its `agtermctl`. This build's skill drives it through `ngtermctl`
@@ -104,10 +105,49 @@ fn names_this_skill(text: &str) -> bool {
 pub enum TargetPlan {
     /// Copy the skill there; `fresh_skills_dir` when the agent's `skills/` does not exist yet.
     Install { target: Target, fresh_skills_dir: bool },
-    /// A different `ngterm` skill is there: left untouched.
-    UserOwned(Target),
+    /// The user's choice is there: left untouched.
+    Kept(Target, Kept),
     /// The custom Codex root does not exist.
     MissingCodex(PathBuf),
+}
+
+/// Why an installed skill stays. The last two are ngterm's own: upstream replaces a link and a read-only file.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Kept {
+    /// A different `ngterm` skill.
+    UserOwned,
+    /// The skill directory is a symlink, dangling or not: the user keeps the skill elsewhere.
+    Linked,
+    /// A `SKILL.md` of ngterm's that the user made read-only.
+    ReadOnly,
+}
+
+impl Kept {
+    fn reason(self) -> String {
+        match self {
+            Self::UserOwned => format!("a different '{SKILL_NAME}' skill is already there — left untouched"),
+            Self::Linked => "the skill folder is a link — left untouched".to_owned(),
+            Self::ReadOnly => "its SKILL.md is read-only — left untouched".to_owned(),
+        }
+    }
+}
+
+/// Why the skill at `directory` stays, `None` when the one in `source` may replace it. A read-only bundle makes
+/// read-only copies, so only under a writable one is the mode the user's doing.
+fn kept(source: &Path, directory: &Path) -> Option<Kept> {
+    let installed = directory.join("SKILL.md");
+    if files::is_link(directory) {
+        return Some(Kept::Linked);
+    }
+    if !may_overwrite(
+        files::entry_exists(directory),
+        fs::read_to_string(&installed).ok().as_deref(),
+    ) {
+        return Some(Kept::UserOwned);
+    }
+    let bundle_read_only =
+        fs::metadata(source.join("SKILL.md")).is_ok_and(|metadata| metadata.permissions().readonly());
+    (files::is_read_only(&installed) && !bundle_read_only).then_some(Kept::ReadOnly)
 }
 
 /// The plan: the bundled source and one step per target.
@@ -146,11 +186,8 @@ pub fn plan(env: &Environment, probe: Option<&Probe>) -> Result<SkillPlan, Insta
             if target.agent == "Codex" {
                 target.skill_directory = codex_directory.join("skills").join(SKILL_NAME);
             }
-            // lstat: a symlink there, dangling or not, counts as present, so the wipe never deletes the user's link
-            let directory_exists = files::entry_exists(&target.skill_directory);
-            let existing = fs::read_to_string(target.skill_directory.join("SKILL.md")).ok();
-            if !may_overwrite(directory_exists, existing.as_deref()) {
-                return TargetPlan::UserOwned(target);
+            if let Some(kept) = kept(&source, &target.skill_directory) {
+                return TargetPlan::Kept(target, kept);
             }
             let fresh_skills_dir = !target.skill_directory.parent().is_some_and(Path::exists);
             TargetPlan::Install {
@@ -184,7 +221,7 @@ pub fn apply(plan: &SkillPlan) -> SkillReport {
     let mut report = SkillReport::default();
     for step in &plan.targets {
         let prefix = match step {
-            TargetPlan::Install { target, .. } | TargetPlan::UserOwned(target)
+            TargetPlan::Install { target, .. } | TargetPlan::Kept(target, _)
                 if target.agent == "Codex" && plan.codex_home.is_some() =>
             {
                 format!("{}: ", target.skill_directory.display())
@@ -193,10 +230,11 @@ pub fn apply(plan: &SkillPlan) -> SkillReport {
         };
         match step {
             TargetPlan::MissingCodex(path) => report.skipped.push(("Codex", format!("no {} found", path.display()))),
-            TargetPlan::UserOwned(target) => report.skipped.push((
-                target.agent,
-                format!("{prefix}a different '{SKILL_NAME}' skill is already there — left untouched"),
-            )),
+            TargetPlan::Kept(target, kept) => {
+                report
+                    .skipped
+                    .push((target.agent, format!("{prefix}{}", kept.reason())));
+            }
             TargetPlan::Install {
                 target,
                 fresh_skills_dir,

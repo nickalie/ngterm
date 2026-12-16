@@ -360,8 +360,8 @@ def test_read_only_files_stay_as_they_were_and_the_alert_names_them(launch, ui_f
     try:
         for path in locked:
             path.chmod(stat.S_IREAD)
-        # Claude Code's and Codex's configs stop the install, as upstream's do. The next one gets its turn when the
-        # user makes the file writable.
+        # A failed write of Claude Code's or Codex's config stops the install, as upstream's does; the refusal of a
+        # read-only file is ngterm's own. The next one gets its turn when the user makes the file writable.
         for relative in (CLAUDE, CODEX):
             path = home / relative
             assert _install(ui, HOOKS_ITEM, FAILED) == f"Could not write {path}: the file is read-only"

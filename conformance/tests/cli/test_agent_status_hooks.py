@@ -112,8 +112,8 @@ COPILOT_REPLACED = (
 )
 COPILOT_KEPT = (
     "Copilot CLI hooks are set up in {root}/hooks/ngterm-status.json, but {root}/hooks/copilot-status-hooks.json was "
-    "left in place because it differs from the published recipe or could not be read or moved; remove ngterm's hooks "
-    "from it, then restart Copilot."
+    "left in place because it differs from the published recipe, is read-only or could not be read or moved; remove "
+    "ngterm's hooks from it, then restart Copilot."
 )
 COPILOT_USER_OWNED = "{root}/hooks/ngterm-status.json holds hooks ngterm did not write, so ngterm left it untouched."
 COPILOT_INVALID = (
@@ -121,8 +121,8 @@ COPILOT_INVALID = (
     "again."
 )
 COPILOT_WRITE_FAILED = (
-    "Copilot CLI hooks couldn't be written to {root}/hooks/ (check its permissions, or its link's target), so they "
-    "were skipped."
+    "Copilot CLI hooks couldn't be written to {root}/hooks/ (check the permissions of that directory and its "
+    "ngterm-status.json, or its link's target), so they were skipped."
 )
 COPILOT_EVENTS = {
     "userPromptSubmitted": "work",

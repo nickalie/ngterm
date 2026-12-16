@@ -142,43 +142,138 @@ pub fn write_target(path: &Path) -> PathBuf {
     symlink_target(path).unwrap_or_else(|| path.to_path_buf())
 }
 
-/// Whether the file a write of `path` lands on is read-only. The rename of [`write_file`] would replace it on Unix all
-/// the same, so a write of a user's file asks first.
+/// Whether `path` is itself a symlink (lstat).
 #[must_use]
-pub fn is_read_only(path: &Path) -> bool {
-    fs::metadata(path).is_ok_and(|metadata| metadata.permissions().readonly())
+pub fn is_link(path: &Path) -> bool {
+    fs::symlink_metadata(path).is_ok_and(|metadata| metadata.file_type().is_symlink())
 }
 
-/// Replaces the directory, link or absence at `destination` with a copy of `source`. What was there stays, whole, when
-/// the copy fails: it waits beside `destination` until the copy is complete.
+/// Whether the file a write of `path` lands on is read-only: its mode says so, or this user may not write it. The
+/// rename of [`write_file`] would replace it on Unix all the same, so a write of a user's file asks first. This is
+/// ngterm's own rule: upstream's `writeFile` replaces such a file.
+#[must_use]
+pub fn is_read_only(path: &Path) -> bool {
+    fs::metadata(path).is_ok_and(|metadata| {
+        metadata.permissions().readonly()
+            || (metadata.is_file()
+                && fs::OpenOptions::new().write(true).open(path).is_err_and(|err| {
+                    matches!(
+                        err.kind(),
+                        io::ErrorKind::PermissionDenied | io::ErrorKind::ReadOnlyFilesystem
+                    )
+                }))
+    })
+}
+
+/// Saves `text` as the backup `path`, or under the first free numbered name (`<path>.1`, …) when other contents are
+/// there: an earlier backup, or a file of the user's, stays. A backup that already holds `text` is enough.
 ///
 /// # Errors
 ///
-/// What was there could not be moved aside, or the copy failed.
+/// As [`write_file`].
+pub fn write_backup(text: &str, path: &Path, mode: Option<u32>) -> io::Result<()> {
+    let mut backup = path.to_path_buf();
+    let mut number = 0;
+    while entry_exists(&backup) {
+        if read_existing(&backup) == Ok(Some(text.to_owned())) {
+            return Ok(());
+        }
+        number += 1;
+        backup = numbered(path, number);
+    }
+    write_file(text, &backup, mode)
+}
+
+/// `path` with `.<number>` after its name.
+fn numbered(path: &Path, number: u32) -> PathBuf {
+    let mut name = path.as_os_str().to_owned();
+    name.push(format!(".{number}"));
+    name.into()
+}
+
+/// What a work folder of [`replace_tree`] holds: the new copy, the tree it replaces, and a lock that lives as long as
+/// the process that updates.
+const UPDATE_NEW: &str = "new";
+const UPDATE_OLD: &str = "old";
+const UPDATE_LOCK: &str = "lock";
+const UPDATE_SUFFIX: &str = ".ngterm-update";
+
+/// Replaces the directory or absence at `destination` with a copy of `source`. `destination` is a whole tree at each
+/// moment but the one between two renames: the copy is made in a work folder beside it. A failed update puts the old
+/// tree back, and an update that a crash stopped is settled by the next one.
+///
+/// # Errors
+///
+/// The copy failed, or a tree could not be moved.
 pub fn replace_tree(source: &Path, destination: &Path) -> io::Result<()> {
     let name = destination
         .file_name()
         .ok_or_else(|| io::Error::new(io::ErrorKind::InvalidInput, "no file name"))?;
-    let mut aside_name = std::ffi::OsString::from(".");
-    aside_name.push(name);
-    aside_name.push(".ngterm-old");
-    let aside = destination.with_file_name(aside_name);
-    let replaces = entry_exists(destination);
-    if replaces {
-        remove_entry(&aside)?;
-        fs::rename(destination, &aside)?;
+    let mut hidden = std::ffi::OsString::from(".");
+    hidden.push(name);
+    hidden.push(UPDATE_SUFFIX);
+    let work_base = destination.with_file_name(hidden);
+    for work in abandoned_updates(&work_base)? {
+        settle_update(&work, destination);
     }
-    if let Err(err) = copy_tree(source, destination) {
-        let _ = remove_entry(destination);
-        if replaces {
-            fs::rename(&aside, destination)?;
+    let (work, lock) = begin_update(&work_base)?;
+    let replaced = copy_tree(source, &work.join(UPDATE_NEW)).and_then(|()| {
+        if entry_exists(destination) {
+            fs::rename(destination, work.join(UPDATE_OLD))?;
         }
-        return Err(err);
+        fs::rename(work.join(UPDATE_NEW), destination)
+    });
+    // Windows does not remove a folder with an open file
+    drop(lock);
+    settle_update(&work, destination);
+    replaced
+}
+
+/// A new work folder under the first free name, and its lock.
+fn begin_update(work_base: &Path) -> io::Result<(PathBuf, fs::File)> {
+    let mut number = 0;
+    let work = loop {
+        let work = numbered(work_base, number);
+        match fs::create_dir(&work) {
+            Err(err) if err.kind() == io::ErrorKind::AlreadyExists => number += 1,
+            created => break created.map(|()| work)?,
+        }
+    };
+    let lock = fs::File::create_new(work.join(UPDATE_LOCK))?;
+    // a file system without locks only loses the guard against a second installer
+    let _ = lock.try_lock();
+    Ok((work, lock))
+}
+
+/// The work folders whose process is gone: nothing holds their lock.
+fn abandoned_updates(work_base: &Path) -> io::Result<Vec<PathBuf>> {
+    let prefix = format!("{}.", work_base.file_name().unwrap_or_default().to_string_lossy());
+    let mut abandoned = Vec::new();
+    for entry in fs::read_dir(work_base.parent().unwrap_or(Path::new(".")))? {
+        let entry = entry?;
+        let held = || {
+            fs::File::open(entry.path().join(UPDATE_LOCK))
+                .is_ok_and(|lock| matches!(lock.try_lock(), Err(fs::TryLockError::WouldBlock)))
+        };
+        if entry.file_name().to_string_lossy().starts_with(&prefix) && !held() {
+            abandoned.push(entry.path());
+        }
     }
-    if replaces && let Err(err) = remove_entry(&aside) {
-        tracing::warn!(path = %aside.display(), %err, "the replaced copy was left");
+    Ok(abandoned)
+}
+
+/// Ends the update in `work`: the old tree goes back when nothing took its place, then the folder goes. A failure only
+/// logs, and the folder stays for the next update.
+fn settle_update(work: &Path, destination: &Path) {
+    let old = work.join(UPDATE_OLD);
+    let settled = if entry_exists(&old) && !entry_exists(destination) {
+        fs::rename(&old, destination)
+    } else {
+        Ok(())
+    };
+    if let Err(err) = settled.and_then(|()| fs::remove_dir_all(work)) {
+        tracing::warn!(path = %work.display(), %err, "the work folder of an update was left");
     }
-    Ok(())
 }
 
 /// Copies the directory tree `source` into `destination`, replacing every file the source ships and keeping any other
@@ -200,23 +295,13 @@ pub fn copy_tree(source: &Path, destination: &Path) -> io::Result<()> {
                 fs::remove_file(&to)?;
             }
             fs::copy(&from, &to)?;
+            // after a power loss, a rename can outlive the contents of a file that was not synced
+            if let Ok(copy) = fs::OpenOptions::new().write(true).open(&to) {
+                copy.sync_all()?;
+            }
         }
     }
     Ok(())
-}
-
-/// Removes whatever is at `path`: a symlink or file is unlinked, a directory removed with its contents. Absent is fine.
-///
-/// # Errors
-///
-/// `path` could not be inspected or removed.
-pub fn remove_entry(path: &Path) -> io::Result<()> {
-    match fs::symlink_metadata(path) {
-        Err(err) if err.kind() == io::ErrorKind::NotFound => Ok(()),
-        Err(err) => Err(err),
-        Ok(meta) if meta.is_dir() => fs::remove_dir_all(path),
-        Ok(_) => fs::remove_file(path),
-    }
 }
 
 /// Every regular file under `root`, relative to it, sorted: what a package comparison walks.
@@ -413,50 +498,139 @@ mod tests {
         );
     }
 
+    /// Root writes any file: there is nothing to refuse then.
+    #[cfg(unix)]
     #[test]
-    fn remove_entry_removes_files_and_folders_and_accepts_absent() {
+    fn a_file_of_another_user_is_read_only() {
+        use std::os::unix::fs::MetadataExt;
         let dir = tempfile::tempdir().unwrap();
-        let file = dir.path().join("file");
-        fs::write(&file, "x").unwrap();
-        let folder = dir.path().join("folder");
-        fs::create_dir_all(folder.join("nested")).unwrap();
-        fs::write(folder.join("nested/file"), "x").unwrap();
-        for path in [&file, &folder] {
-            remove_entry(path).unwrap();
-            assert!(!entry_exists(path), "{}", path.display());
+        let own = dir.path().join("own");
+        fs::write(&own, "x").unwrap();
+        let root = fs::metadata(&own).unwrap().uid() == 0;
+        let others = Path::new("/etc/passwd");
+        assert!(!fs::metadata(others).unwrap().permissions().readonly());
+        assert_eq!(is_read_only(others), !root);
+        assert!(!is_read_only(&own));
+        assert_eq!(fs::read_to_string(&own).unwrap(), "x", "the question writes nothing");
+        assert!(!is_read_only(&dir.path().join("absent")));
+    }
+
+    #[test]
+    fn a_backup_keeps_each_earlier_one() {
+        let dir = tempfile::tempdir().unwrap();
+        let backup = dir.path().join("settings.json.bak");
+        let first = dir.path().join("settings.json.bak.1");
+        fs::write(&backup, "the user's").unwrap();
+        for _ in 0..2 {
+            write_backup("one", &backup, None).unwrap();
         }
-        remove_entry(&dir.path().join("absent")).unwrap();
-        #[cfg(unix)]
-        {
-            // the link itself goes, its target stays
-            let target = dir.path().join("target");
-            fs::write(&target, "kept").unwrap();
-            let link = dir.path().join("link");
-            symlink(&target, &link).unwrap();
-            remove_entry(&link).unwrap();
-            assert!(!entry_exists(&link));
-            assert_eq!(fs::read_to_string(&target).unwrap(), "kept");
+        write_backup("two", &backup, None).unwrap();
+        assert_eq!(fs::read_to_string(&backup).unwrap(), "the user's");
+        assert_eq!(fs::read_to_string(&first).unwrap(), "one");
+        assert_eq!(
+            fs::read_to_string(dir.path().join("settings.json.bak.2")).unwrap(),
+            "two"
+        );
+        assert_eq!(fs::read_dir(dir.path()).unwrap().count(), 3);
+    }
+
+    /// A new tree, the folder of the installed one, and the work folder of an update beside it.
+    struct Update {
+        dir: tempfile::TempDir,
+        source: PathBuf,
+        destination: PathBuf,
+        work: PathBuf,
+    }
+
+    impl Update {
+        fn new() -> Self {
+            let dir = tempfile::tempdir().unwrap();
+            let source = dir.path().join("source");
+            fs::create_dir(&source).unwrap();
+            fs::write(source.join("SKILL.md"), "new").unwrap();
+            let skills = dir.path().join("skills");
+            fs::create_dir(&skills).unwrap();
+            Self {
+                source,
+                destination: skills.join("ngterm"),
+                work: skills.join(".ngterm.ngterm-update.0"),
+                dir,
+            }
+        }
+
+        fn tree(path: &Path, text: &str) {
+            fs::create_dir_all(path).unwrap();
+            fs::write(path.join("SKILL.md"), text).unwrap();
+        }
+
+        fn installed(&self) -> String {
+            fs::read_to_string(self.destination.join("SKILL.md")).unwrap()
+        }
+
+        /// What `skills` holds.
+        fn names(&self) -> Vec<String> {
+            let mut names: Vec<_> = fs::read_dir(self.dir.path().join("skills"))
+                .unwrap()
+                .map(|entry| entry.unwrap().file_name().into_string().unwrap())
+                .collect();
+            names.sort();
+            names
         }
     }
 
-    /// An entry that cannot be inspected is not taken for absent: its removal fails.
-    #[cfg(unix)]
+    /// Each place where a crash can stop an update: the next one finishes and leaves nothing beside the tree.
     #[test]
-    fn an_entry_that_cannot_be_inspected_is_not_removed() {
-        let dir = tempfile::tempdir().unwrap();
-        let folder = dir.path().join("locked");
-        fs::create_dir(&folder).unwrap();
-        let file = folder.join("file");
-        fs::write(&file, "x").unwrap();
-        fs::set_permissions(&folder, fs::Permissions::from_mode(0o000)).unwrap();
-        // root looks up any path: there is nothing to refuse then
-        let searchable = fs::symlink_metadata(&file).is_ok();
-        let removed = remove_entry(&file);
-        fs::set_permissions(&folder, fs::Permissions::from_mode(0o700)).unwrap();
-        if !searchable {
-            assert_eq!(removed.unwrap_err().kind(), io::ErrorKind::PermissionDenied);
-            assert!(entry_exists(&file));
+    fn an_update_after_a_crash_installs_and_clears_the_work_folder() {
+        for (installed, old) in [(true, false), (false, true), (true, true), (false, false)] {
+            let update = Update::new();
+            Update::tree(&update.work.join(UPDATE_NEW), "half");
+            fs::write(update.work.join(UPDATE_LOCK), "").unwrap();
+            if installed {
+                Update::tree(&update.destination, "installed");
+            }
+            if old {
+                Update::tree(&update.work.join(UPDATE_OLD), "old");
+            }
+            replace_tree(&update.source, &update.destination).unwrap();
+            assert_eq!(update.installed(), "new");
+            assert_eq!(update.names(), ["ngterm"]);
         }
+    }
+
+    /// A crash between the two renames, then a copy that cannot start: the old tree is back all the same.
+    #[test]
+    fn a_failed_update_after_a_crash_still_brings_the_old_tree_back() {
+        let update = Update::new();
+        Update::tree(&update.work.join(UPDATE_OLD), "old");
+        assert!(replace_tree(&update.dir.path().join("absent"), &update.destination).is_err());
+        assert_eq!(update.installed(), "old");
+        assert_eq!(update.names(), ["ngterm"]);
+    }
+
+    #[test]
+    fn an_update_leaves_the_work_folder_of_a_running_one() {
+        let update = Update::new();
+        let (work, lock) = begin_update(&update.work.with_file_name(".ngterm.ngterm-update")).unwrap();
+        assert_eq!(work, update.work);
+        Update::tree(&work.join(UPDATE_NEW), "theirs");
+
+        replace_tree(&update.source, &update.destination).unwrap();
+
+        assert_eq!(update.installed(), "new");
+        assert_eq!(
+            fs::read_to_string(work.join(UPDATE_NEW).join("SKILL.md")).unwrap(),
+            "theirs"
+        );
+        drop(lock);
+        replace_tree(&update.source, &update.destination).unwrap();
+        assert_eq!(update.names(), ["ngterm"]);
+    }
+
+    #[test]
+    fn a_tree_without_a_file_name_is_not_replaced() {
+        let update = Update::new();
+        let error = replace_tree(&update.source, &update.dir.path().join("..")).unwrap_err();
+        assert_eq!(error.kind(), io::ErrorKind::InvalidInput);
     }
 
     #[test]

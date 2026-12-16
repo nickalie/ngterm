@@ -21,7 +21,7 @@ use ngterm_app::integrations::cli;
 use ngterm_app::integrations::cli::LinkStatus;
 use ngterm_app::integrations::hooks::{ClaudePlan, OpenCodePlan};
 use ngterm_app::integrations::hooks_config::{RC_MARKER_BEGIN, WRAPPER_NAME};
-use ngterm_app::integrations::skill::{MARKER, TargetPlan};
+use ngterm_app::integrations::skill::{Kept, MARKER, TargetPlan};
 use ngterm_app::integrations::{files, skill};
 use ngterm_host::fakes::write_executable;
 
@@ -314,7 +314,7 @@ fn users_skill_left_alone(cx: &mut VisualTestContext, home: &Home) {
     let users = "---\nname: ngterm\n---\nmine\n";
     let skill = home.path(".codex/skills/ngterm/SKILL.md");
     fs::write(&skill, users).unwrap();
-    assert!(matches!(&home.skill_status()[1], TargetPlan::UserOwned(target) if target.agent == "Codex"));
+    assert!(matches!(&home.skill_status()[1], TargetPlan::Kept(target, Kept::UserOwned) if target.agent == "Codex"));
     start(cx, run_skill);
     let alert = shown(cx);
     assert_eq!(alert.heading, "Agent Skill Installed");

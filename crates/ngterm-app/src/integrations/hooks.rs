@@ -6,10 +6,11 @@
 //! `$COPILOT_HOME/hooks` (default `~/.copilot`) where Copilot is, plus `OpenCode`'s plugin. The Claude Code hooks
 //! include the restore adapter's (an ngterm extension: [`config::RESTORE_WRAPPER_NAME`]) and the mail adapter's
 //! ([`config::MAIL_WRAPPER_NAME`]); Codex gets neither (its mail goes through its lifecycle adapter). Claude, Codex
-//! and agy configs get a `.bak` first (the Copilot hooks file is ngterm's alone and gets none); every rewrite keeps a
-//! symlinked file's link and its target's mode. Idempotent: a second run refreshes the baked path and changes nothing
-//! else. An install over one in [`legacy_script_dir`] (this build's before it had its own) moves every reference onto
-//! the new directory instead of adding a second set.
+//! and agy configs get a `.bak` first (the Copilot hooks file is ngterm's alone and gets none), and an earlier backup
+//! stays; every rewrite keeps a symlinked file's link and its target's mode, and no read-only file is replaced.
+//! Idempotent: a second run refreshes the baked path and changes nothing else. An install over one in
+//! [`legacy_script_dir`] (this build's before it had its own) moves every reference onto the new directory instead
+//! of adding a second set.
 //!
 //! [`plan`] reads the home and decides every step (what each agent has, what is current, what is the user's) without
 //! writing; [`apply`] carries the plan out and reports upstream's outcomes.
@@ -291,7 +292,7 @@ pub enum CopilotResult {
     /// The hooks file is in place, and the cookbook recipe's file moved to `.bak`.
     ReplacedCookbook,
     /// The hooks file is in place, but a cookbook file that runs ngterm's scripts stayed: it differs from the recipe,
-    /// or it could not be read, backed up or removed.
+    /// is read-only, or could not be read, backed up or removed.
     CookbookKept,
     UserOwned,
     Unparseable,
@@ -472,8 +473,8 @@ pub fn pi_text(pi: PiResult) -> &'static str {
             "~/.pi/agent/extensions/ngterm-status.ts exists but could not be read, so ngterm left it untouched."
         }
         PiResult::WriteFailed => {
-            "Pi's lifecycle extension couldn't be written to ~/.pi/agent/extensions/ (check that directory's \
-             permissions), so it was skipped."
+            "Pi's lifecycle extension couldn't be written to ~/.pi/agent/extensions/ (check the permissions \
+             of that directory and its ngterm-status.ts), so it was skipped."
         }
         PiResult::NoPi => {
             "No ~/.pi/agent found, so Pi's lifecycle extension was skipped. Start Pi once, then run this again."
@@ -496,8 +497,8 @@ pub fn omp_text(omp: OmpResult) -> &'static str {
             "~/.omp/agent/extensions/ngterm-status.ts exists but could not be read, so ngterm left it untouched."
         }
         OmpResult::WriteFailed => {
-            "OMP's lifecycle extension couldn't be written to ~/.omp/agent/extensions/ (check that directory's \
-             permissions), so it was skipped."
+            "OMP's lifecycle extension couldn't be written to ~/.omp/agent/extensions/ (check the permissions \
+             of that directory and its ngterm-status.ts), so it was skipped."
         }
         OmpResult::NoOmp => {
             "No ~/.omp/agent found, so OMP's lifecycle extension was skipped. Start OMP once, then run this again."
@@ -546,7 +547,8 @@ pub fn copilot_text(copilot: CopilotResult, copilot_home: Option<&Path>) -> Stri
         ),
         CopilotResult::CookbookKept => format!(
             "Copilot CLI hooks are set up in {file}, but {cookbook} was left in place because it differs from the \
-             published recipe or could not be read or moved; remove ngterm's hooks from it, then restart Copilot."
+             published recipe, is read-only or could not be read or moved; remove ngterm's hooks from it, then restart \
+             Copilot."
         ),
         CopilotResult::UserOwned => format!("{file} holds hooks ngterm did not write, so ngterm left it untouched."),
         CopilotResult::Unparseable => {
@@ -554,8 +556,8 @@ pub fn copilot_text(copilot: CopilotResult, copilot_home: Option<&Path>) -> Stri
         }
         CopilotResult::Unreadable => format!("Your {file} exists but couldn't be read, so ngterm left it untouched."),
         CopilotResult::WriteFailed => format!(
-            "Copilot CLI hooks couldn't be written to {directory}/hooks/ (check its permissions, or its link's \
-             target), so they were skipped."
+            "Copilot CLI hooks couldn't be written to {directory}/hooks/ (check the permissions of that \
+             directory and its ngterm-status.json, or its link's target), so they were skipped."
         ),
         CopilotResult::NoCopilot if copilot_home.is_some() => format!(
             "No {directory} found (your COPILOT_HOME), so Copilot CLI hooks were skipped. \
@@ -792,7 +794,7 @@ fn legacy_leftovers(home: &Path, script_dir: &Path, pi: &PiPlan, opencode: &Open
     let package = LEGACY_PACKAGE_ENTRIES
         .iter()
         .map(|relative| join_relative(script_dir, relative))
-        .filter(|path| files::entry_exists(path) && !path.parent().is_some_and(is_link))
+        .filter(|path| files::entry_exists(path) && !path.parent().is_some_and(files::is_link))
         .collect();
     let pi = matches!(pi, PiPlan::Install(_) | PiPlan::Current)
         .then(|| config::legacy_pi_extension_path(home))
@@ -821,7 +823,7 @@ fn legacy_opencode_plugins(home: &Path, configuration_directory: &Path) -> Vec<P
                 continue;
             }
             match plugin.parent().filter(|_| version == Version::V2) {
-                Some(folder) if is_link(folder) => plugins.push(folder.to_path_buf()),
+                Some(folder) if files::is_link(folder) => plugins.push(folder.to_path_buf()),
                 Some(folder) => plugins.extend([plugin.clone(), folder.to_path_buf()]),
                 None => plugins.push(plugin),
             }
@@ -837,11 +839,6 @@ fn ours(path: &Path, marker: &str) -> bool {
     fs::read_to_string(path).is_ok_and(|text| {
         text.contains(marker) && config::LEGACY_PLUGIN_SCRIPT_DIRS.iter().any(|dir| text.contains(dir))
     })
-}
-
-/// Whether `path` is itself a symlink (lstat).
-fn is_link(path: &Path) -> bool {
-    fs::symlink_metadata(path).is_ok_and(|metadata| metadata.file_type().is_symlink())
 }
 
 /// Removes `stale`: a file or link itself (never a link's target), a directory only when empty. A failure only logs:
@@ -1150,7 +1147,7 @@ fn write_with_backup(write: &FileWrite, create_parent: bool) -> Result<(), Insta
     if let Some(previous) = &write.backup {
         let mode = files::posix_mode(&files::write_target(&write.path));
         let backup = PathBuf::from(config::backup_path(&write.path.to_string_lossy()));
-        files::write_file(previous, &backup, mode).map_err(failed("write", &backup))?;
+        files::write_backup(previous, &backup, mode).map_err(failed("write", &backup))?;
     }
     files::write_preserving_symlink(&write.contents, &write.path).map_err(failed("write", &write.path))
 }
@@ -1235,7 +1232,7 @@ fn apply_copilot(copilot: &CopilotPlan) -> CopilotResult {
             }
             let mode = files::posix_mode(&files::write_target(path));
             let backup = PathBuf::from(config::backup_path(&path.to_string_lossy()));
-            match files::write_file(contents, &backup, mode).and_then(|()| fs::remove_file(path)) {
+            match files::write_backup(contents, &backup, mode).and_then(|()| fs::remove_file(path)) {
                 Ok(()) => CopilotResult::ReplacedCookbook,
                 Err(_) => CopilotResult::CookbookKept,
             }
@@ -1276,7 +1273,7 @@ fn apply_opencode(opencode: &OpenCodePlan) -> OpenCodeResult {
 }
 
 /// `OpenCode` 2 would load both plugins, so a v2 install removes the managed v1 plugin beside it: the entry itself
-/// only, never a symlink's target; an unmarked or unreadable one is left with a warning.
+/// only, never a symlink's target; an unmarked, unreadable or read-only one is left with a warning.
 fn remove_managed_v1_plugin(configuration_directory: &Path) -> Option<OpenCodeResult> {
     let destination = Version::V1.plugin_path(configuration_directory);
     match fs::symlink_metadata(&destination) {
@@ -1289,6 +1286,9 @@ fn remove_managed_v1_plugin(configuration_directory: &Path) -> Option<OpenCodeRe
     };
     if !Version::V1.may_overwrite(true, Some(&existing)) {
         return Some(OpenCodeResult::V1CleanupUserOwned(destination));
+    }
+    if files::is_read_only(&destination) {
+        return Some(OpenCodeResult::V1CleanupFailed(destination));
     }
     fs::remove_file(&destination)
         .err()

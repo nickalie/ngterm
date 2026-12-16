@@ -308,7 +308,7 @@ but not when agy exits first: press Esc or Ctrl-C in that pane, or clear the sta
 `NGTERM_AGY_IGNORE_BACKGROUND=1` before starting agy to complete each turn regardless.
 For GitHub Copilot CLI, restart it to load `~/.copilot/hooks/ngterm-status.json` (under `COPILOT_HOME` when set); it
 installs only after Copilot has created that directory. A cookbook `copilot-status-hooks.json` beside it reports every
-status twice; the installer moves an unchanged one aside.
+status twice; the installer moves an unchanged, writable one aside.
 The installed wrapper resolves the bundled `ngtermctl` itself; a bare development build instead needs `ngtermctl` on
 `PATH`. Moving or replacing the app invalidates the path the installer baked in — the wrapper then falls back to
 `ngtermctl` on `PATH`, and with nothing there the glyph silently stops updating. Re-run Help ▸ Install Agent Status Hooks… after moving the app, or install the CLI with

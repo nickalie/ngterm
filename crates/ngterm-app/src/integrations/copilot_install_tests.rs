@@ -389,7 +389,7 @@ fn copilot_hooks_keep_a_changed_or_unreadable_cookbook_file() {
         assert!(home.path(HOOKS_FILE).is_file());
         assert!(outcome.text().contains(
             "~/.copilot/hooks/copilot-status-hooks.json was left in place because it differs from the published \
-             recipe or could not be read or moved; remove ngterm's hooks from it, then restart Copilot."
+             recipe, is read-only or could not be read or moved; remove ngterm's hooks from it, then restart Copilot."
         ));
     }
     let home = Home::new();
@@ -421,6 +421,40 @@ fn a_recipe_that_cannot_be_moved_is_kept() {
     assert!(outcome.is_warning());
     assert_eq!(home.read(COOKBOOK), COOKBOOK_FILE);
     assert!(!home.path(".copilot/hooks/copilot-status-hooks.json.bak").exists());
+}
+
+#[test]
+fn read_only_copilot_files_stay() {
+    let home = Home::new();
+    home.write(COOKBOOK, COOKBOOK_FILE);
+    set_read_only(&home.path(COOKBOOK), true);
+    let outcome = home.install_hooks(&no_opencode(&home), None);
+    set_read_only(&home.path(COOKBOOK), false);
+    assert_eq!(outcome.copilot, CopilotResult::CookbookKept);
+    assert_eq!(home.read(COOKBOOK), COOKBOOK_FILE);
+    assert!(!home.path(".copilot/hooks/copilot-status-hooks.json.bak").exists());
+
+    let older = home.read(HOOKS_FILE).replace("\"timeoutSec\": ", "\"timeoutSec\": 1");
+    assert_ne!(older, home.read(HOOKS_FILE));
+    home.write(HOOKS_FILE, &older);
+    set_read_only(&home.path(HOOKS_FILE), true);
+    let outcome = home.install_hooks(&no_opencode(&home), None);
+    set_read_only(&home.path(HOOKS_FILE), false);
+    assert_eq!(outcome.copilot, CopilotResult::WriteFailed);
+    assert_eq!(home.read(HOOKS_FILE), older);
+}
+
+/// A backup the user made under the same name stays beside the recipe's.
+#[test]
+fn a_moved_recipe_keeps_a_backup_of_the_user() {
+    let home = Home::new();
+    let backup = ".copilot/hooks/copilot-status-hooks.json.bak";
+    home.write(COOKBOOK, COOKBOOK_FILE);
+    home.write(backup, "mine");
+    let outcome = home.install_hooks(&no_opencode(&home), None);
+    assert_eq!(outcome.copilot, CopilotResult::ReplacedCookbook);
+    assert_eq!(home.read(backup), "mine");
+    assert_eq!(home.read(&format!("{backup}.1")), COOKBOOK_FILE);
 }
 
 #[test]
@@ -499,8 +533,8 @@ fn a_copilot_write_failure_leaves_the_rest_of_the_install() {
     assert_eq!(outcome.codex, CodexResult::Merged, "the other steps still run");
     assert!(!home.path(HOOKS_FILE).exists());
     assert!(outcome.text().contains(
-        "Copilot CLI hooks couldn't be written to ~/.copilot/hooks/ (check its permissions, or its link's target), so \
-         they were skipped."
+        "Copilot CLI hooks couldn't be written to ~/.copilot/hooks/ (check the permissions of that directory and its \
+         ngterm-status.json, or its link's target), so they were skipped."
     ));
 }
 

@@ -855,30 +855,74 @@ fn a_read_only_rc_file_that_has_the_line_is_no_warning() {
 #[test]
 fn read_only_agent_files_that_only_warn_stay_as_they_were() {
     let home = Home::new();
-    let agy = "{\"mine\": {}}\n";
-    let recipe = serde_json::to_string(&config::copilot_cookbook_recipe()).unwrap();
-    home.write(".gemini/config/hooks.json", agy);
-    home.write(".copilot/hooks/copilot-status-hooks.json", &recipe);
-    let files = [
-        home.path(".gemini/config/hooks.json"),
-        home.path(".copilot/hooks/copilot-status-hooks.json"),
+    let kept = [
+        (".gemini/config/hooks.json", "{\"mine\": {}}\n".to_owned()),
+        (
+            ".pi/agent/extensions/ngterm-status.ts",
+            format!("// {}\n// an older one\n", config::PI_EXTENSION_MARKER),
+        ),
+        (
+            ".omp/agent/extensions/ngterm-status.ts",
+            format!("// {}\n// an older one\n", config::OMP_EXTENSION_MARKER),
+        ),
+        (
+            ".config/opencode/plugins/ngterm-status.js",
+            format!("// {}\n// an older one\n", Version::V1.marker()),
+        ),
     ];
-    for file in &files {
-        set_read_only(file, true);
+    for (relative, text) in &kept {
+        home.write(relative, text);
+        set_read_only(&home.path(relative), true);
     }
 
-    let outcome = home.install_hooks(&no_opencode(&home), None);
-    for file in &files {
-        set_read_only(file, false);
+    let outcome = home.install_hooks(&OpenCodeStart::Install(Version::V1), None);
+    for (relative, _) in &kept {
+        set_read_only(&home.path(relative), false);
     }
 
     assert_eq!(outcome.agy, hooks::AgyResult::WriteFailed);
-    assert_eq!(outcome.copilot, hooks::CopilotResult::CookbookKept);
-    assert_eq!(home.read(".gemini/config/hooks.json"), agy);
-    assert_eq!(home.read(".copilot/hooks/copilot-status-hooks.json"), recipe);
-    for file in files {
-        assert!(!PathBuf::from(config::backup_path(&file.to_string_lossy())).exists());
+    assert_eq!(outcome.pi, PiResult::WriteFailed);
+    assert_eq!(outcome.omp, OmpResult::WriteFailed);
+    let plugin = home.path(kept[3].0);
+    assert_eq!(outcome.opencode, OpenCodeResult::WriteFailed(Version::V1, plugin));
+    for agent in ["pi", "omp"] {
+        let advice = format!(
+            "couldn't be written to ~/.{agent}/agent/extensions/ (check the permissions of that directory and its \
+             ngterm-status.ts)"
+        );
+        assert!(outcome.text().contains(&advice), "{}", outcome.text());
     }
+    for (relative, text) in &kept {
+        assert_eq!(&home.read(relative), text);
+        assert!(!home.path(&format!("{relative}.bak")).exists());
+    }
+}
+
+/// The mode of a link is not the mode of its file: the target decides, and both stay.
+#[cfg(unix)]
+#[test]
+fn a_link_to_a_read_only_file_keeps_both() {
+    let home = Home::new();
+    home.write("store/zshrc", "# mine\n");
+    set_read_only(&home.path("store/zshrc"), true);
+    symlink(home.path("store/zshrc"), home.path(".zshrc")).unwrap();
+
+    let outcome = home.install_hooks(&no_opencode(&home), None);
+
+    assert_eq!(outcome.rcs_skipped, [home.path(".zshrc")]);
+    assert!(files::is_link(&home.path(".zshrc")));
+    assert_eq!(home.read("store/zshrc"), "# mine\n");
+}
+
+/// The `.bak` the user made stays, and so does the copy of the config from before ngterm.
+#[test]
+fn a_config_backup_replaces_no_earlier_one() {
+    let home = Home::new();
+    home.write(".claude/settings.json", "{\"model\": \"opus\"}\n");
+    home.write(".claude/settings.json.bak", "mine");
+    home.install_hooks(&no_opencode(&home), None);
+    assert_eq!(home.read(".claude/settings.json.bak"), "mine");
+    assert_eq!(home.read(".claude/settings.json.bak.1"), "{\"model\": \"opus\"}\n");
 }
 
 #[cfg(unix)]
@@ -980,6 +1024,13 @@ fn opencode_v2_removes_the_managed_v1_plugin_and_keeps_a_users() {
     );
     assert!(!legacy.exists());
     assert!(hooks::opencode_text(&outcome.opencode).contains(&config.display().to_string()));
+
+    fs::write(&legacy, "// ngterm-opencode-status-plugin\n").unwrap();
+    set_read_only(&legacy, true);
+    let outcome = home.install_hooks(&start, Some(&probe));
+    set_read_only(&legacy, false);
+    assert_eq!(outcome.opencode, OpenCodeResult::V1CleanupFailed(legacy.clone()));
+    assert!(legacy.exists());
 
     fs::write(&legacy, "user-owned").unwrap();
     let outcome = home.install_hooks(&start, Some(&probe));
@@ -1083,7 +1134,9 @@ fn the_skill_installs_for_each_agent_and_refuses_a_users_skill() {
             ..
         }
     ));
-    assert!(matches!(&plan.targets[1], skill::TargetPlan::UserOwned(target) if target.agent == "Codex"));
+    assert!(
+        matches!(&plan.targets[1], skill::TargetPlan::Kept(target, skill::Kept::UserOwned) if target.agent == "Codex")
+    );
     let report = skill::apply(&plan);
 
     assert_eq!(report.installed, [("Claude Code", home.path(".claude/skills/ngterm"))]);
@@ -1157,23 +1210,68 @@ fn a_skill_that_cannot_be_replaced_stays_whole() {
     }
 }
 
-/// A copy that fails part way puts the earlier skill back.
-#[cfg(unix)]
+/// Makes a file at `path` that no copy can read: a dangling link, or on Windows a file held open by the returned handle.
+fn uncopyable(path: &Path) -> Option<fs::File> {
+    #[cfg(unix)]
+    {
+        symlink("nowhere", path).unwrap();
+        None
+    }
+    #[cfg(windows)]
+    {
+        use std::os::windows::fs::OpenOptionsExt;
+        let mut options = fs::OpenOptions::new();
+        Some(options.write(true).create_new(true).share_mode(0).open(path).unwrap())
+    }
+}
+
+/// A copy that fails part way, after some files landed, leaves the earlier skill and nothing beside it.
 #[test]
-fn a_skill_copy_that_fails_puts_the_earlier_skill_back() {
+fn a_skill_copy_that_fails_leaves_the_earlier_skill() {
     let mut home = Home::new();
     home.mkdir(".claude");
     assert!(!skill::apply(&skill::plan(&home.env, None).unwrap()).is_warning());
     let before = home.snapshot();
     let broken = home.dir.path().join("broken skill");
-    fs::create_dir(&broken).unwrap();
-    symlink(home.dir.path().join("nowhere"), broken.join("SKILL.md")).unwrap();
+    fs::create_dir_all(broken.join("last")).unwrap();
+    fs::write(broken.join("SKILL.md"), skill::MARKER).unwrap();
+    fs::write(broken.join("last/good.md"), "x").unwrap();
+    let _held = uncopyable(&broken.join("last/bad.md"));
     home.env.skill = Some(broken);
 
     let report = skill::apply(&skill::plan(&home.env, None).unwrap());
 
     assert!(report.installed.is_empty() && report.is_warning(), "{report:?}");
     assert_eq!(home.snapshot(), before);
+    assert_eq!(fs::read_dir(home.path(".claude/skills")).unwrap().count(), 1);
+}
+
+#[test]
+fn a_skill_the_user_made_read_only_stays() {
+    let mut home = Home::new();
+    let edited = "<!-- ngterm-skill -->\nmy edit\n";
+    let installed = ".claude/skills/ngterm/SKILL.md";
+    home.write(installed, edited);
+    set_read_only(&home.path(installed), true);
+    let report = skill::apply(&skill::plan(&home.env, None).unwrap());
+    assert_eq!(
+        report.skipped,
+        [("Claude Code", "its SKILL.md is read-only — left untouched".to_owned())]
+    );
+    assert_eq!(home.read(installed), edited);
+
+    // a read-only bundle makes read-only copies, which its next version replaces
+    let bundle = home.dir.path().join("bundle");
+    fs::create_dir(&bundle).unwrap();
+    fs::write(bundle.join("SKILL.md"), skill::MARKER).unwrap();
+    set_read_only(&bundle.join("SKILL.md"), true);
+    home.env.skill = Some(bundle.clone());
+    let report = skill::apply(&skill::plan(&home.env, None).unwrap());
+    for file in [bundle.join("SKILL.md"), home.path(installed)] {
+        set_read_only(&file, false);
+    }
+    assert!(!report.is_warning(), "{report:?}");
+    assert_eq!(home.read(installed), skill::MARKER);
 }
 
 #[test]
@@ -1205,18 +1303,26 @@ fn the_skill_installs_idempotently_for_omp_and_preserves_a_users_skill() {
     assert_eq!(user_owned.read(".omp/agent/skills/ngterm/SKILL.md"), contents);
 }
 
+/// A link to nowhere, and one to a skill that an install made: the link, its target and the text there stay.
 #[cfg(unix)]
 #[test]
 fn a_symlink_at_the_skill_destination_is_the_users() {
     let home = Home::new();
     home.mkdir(".claude/skills");
-    symlink(home.path("nowhere"), home.path(".claude/skills/ngterm")).unwrap();
-    let report = skill::apply(&skill::plan(&home.env, None).unwrap());
-    assert!(report.installed.is_empty());
-    assert!(
-        fs::symlink_metadata(home.path(".claude/skills/ngterm")).is_ok(),
-        "the dangling link survives"
-    );
+    let marked = "<!-- ngterm-skill -->\nmy edit\n";
+    home.write("dotfiles/skill/SKILL.md", marked);
+    let link = home.path(".claude/skills/ngterm");
+    for target in [home.path("nowhere"), home.path("dotfiles/skill")] {
+        symlink(&target, &link).unwrap();
+        let report = skill::apply(&skill::plan(&home.env, None).unwrap());
+        assert_eq!(
+            report.skipped,
+            [("Claude Code", "the skill folder is a link — left untouched".to_owned())]
+        );
+        assert_eq!(fs::read_link(&link).unwrap(), target);
+        fs::remove_file(&link).unwrap();
+    }
+    assert_eq!(home.read("dotfiles/skill/SKILL.md"), marked);
 }
 
 #[test]
