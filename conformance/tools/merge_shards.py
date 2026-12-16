@@ -1,7 +1,8 @@
 #!/usr/bin/env python3
 """Join the reports of a run's shards into the report of the whole run, and judge the ratchet on it.
 
-    merge_shards.py --out DIR [--list RATCHET] [--title NAME] [--coverage APP PLATFORM] SHARD_DIR...
+    merge_shards.py --out DIR [--list RATCHET] [--title NAME] [--coverage APP PLATFORM [--lcov FILE]...]
+                    SHARD_DIR...
 
 Each SHARD_DIR is one shard's report directory (`run-linux.sh --shard I/N --out SHARD_DIR`, or the Windows runner's).
 The shards must be one split, whole: the same N, every index of it once, the same collection size and file-to-shard
@@ -19,8 +20,8 @@ Into DIR it writes what a whole run's runner writes:
 - `traces/` and `instances/`: the shards' joined. Everything else of a shard (its own `report.md`, `coverage/`,
   `lost-profiles.txt`) goes to `shards/I/`.
 - with `--coverage APP PLATFORM`, `coverage/`: the app's e2e report joined from the shards' `coverage/lcov.info`
-  (agterm_conformance/code_coverage.py e2e: a line run in any shard counts as run), which `check_coverage.py` then
-  holds against the floor.
+  (agterm_conformance/code_coverage.py e2e: a line run in any shard counts as run, or in an `--lcov` file
+  of another job of the same build), which `check_coverage.py` then holds against the floor.
 - `report.md`: the counts, each shard's share, the failures, the ratchet verdict, the coverage and the ui ids a
   passing test exercised.
 
@@ -257,12 +258,14 @@ def failure_summary(report: ShardReport) -> list[str]:
     return [] if start is None else lines[start + 1:]
 
 
-def join_coverage(reports: list[ShardReport], app: str, platform: str, repo: Path, out: Path) -> str | None:
+def join_coverage(
+    reports: list[ShardReport], app: str, platform: str, repo: Path, out: Path, also: list[Path]
+) -> str | None:
     """The app's e2e report joined from the shards' lcov files into `out/coverage`; the reason when there is none."""
-    lcovs = [report.directory / "coverage" / "lcov.info" for report in reports]
+    lcovs = [report.directory / "coverage" / "lcov.info" for report in reports] + also
     missing = [str(path) for path in lcovs if not path.is_file()]
     if missing:
-        return f"no coverage report from a shard: {', '.join(missing)}"
+        return f"no coverage report: {', '.join(missing)}"
     command = [sys.executable, "-m", "agterm_conformance.code_coverage", "e2e", "--app", app, "--platform", platform,
                "--repo", str(repo.resolve()), "--out", str((out / "coverage").resolve())]
     for path in lcovs:
@@ -342,6 +345,8 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--title", default="rust", help="the report's title (default: rust)")
     parser.add_argument("--coverage", nargs=2, metavar=("APP", "PLATFORM"), default=None,
                         help="join the shards' e2e coverage of APP on PLATFORM into OUT/coverage")
+    parser.add_argument("--lcov", type=Path, action="append", default=[], metavar="FILE",
+                        help="with --coverage: join this report of another job of the same build too (repeatable)")
     parser.add_argument("--repo", type=Path, default=CONFORMANCE.parent, help="the checkout (default: this one)")
     args = parser.parse_args(argv)
     try:
@@ -369,7 +374,7 @@ def main(argv: list[str] | None = None) -> int:
         print(ratchet_log)
     coverage = None
     if args.coverage is not None:
-        error = join_coverage(reports, args.coverage[0], args.coverage[1], args.repo, args.out)
+        error = join_coverage(reports, args.coverage[0], args.coverage[1], args.repo, args.out, args.lcov)
         coverage = (error, args.out / "coverage")
         if error is not None:
             status = 2

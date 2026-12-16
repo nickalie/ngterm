@@ -2056,7 +2056,8 @@ already holds changes no file, so the path-filtered workflows don't start on it.
   agterm-peer`), held by `rust-passing-windows.txt`; the report
   and the stage are kept as artifacts; `coverage-windows`, the suite on the instrumented build; and `windows-report`
   and `windows-report-cov`, which join the two, the second judging the instrumented run by
-  `conformance/coverage/e2e-floor-desktop-windows.txt` only ([Sharded suite](#sharded-suite)); and `msi`: the MSI
+  `conformance/coverage/e2e-floor-desktop-windows.txt` only ([Sharded suite](#sharded-suite)); `windows-origin-1` to
+  `-3` and `windows-origin-report`: Attach Remote from a Windows viewer ([Windows viewer](#windows-viewer)); and `msi`: the MSI
   built with the pinned WiX from `windows-build`'s release stage (the suite's, with the feature `e2e-feed`, which a shipped build never has), and
   one of the next patch version, then `scripts/check-msi.ps1` installs, checks, upgrades and uninstalls it on the
   runner; the MSI is kept as the `ngterm-msi-e2e` artifact, for tests only.
@@ -2151,7 +2152,7 @@ The vendor sizes estimate the budget after the Zig object files leave the cache:
 | cargo `conformance-windows` | `cross-platform.yml` `windows build (release)` | `release.yml`'s Windows build | 0.7 GB |
 | cargo `android` | `android.yml` `app` | `emulator`, `release.yml`'s Android build | 0.7 GB |
 | cargo `ios` | `ios.yml` `core` | `core-tests`, `ios-release.yml`, `release.yml`'s iOS build | 0.6 GB |
-| vendor `ubuntu-26.04` | `linux.yml` `linux` | `headless-e2e`, `cross-platform.yml`'s Ubuntu leg | about 0.17 GB |
+| vendor `ubuntu-26.04` | `linux.yml` `linux` | `headless-e2e`, `cross-platform.yml`'s Ubuntu leg and `origin-build` | about 0.17 GB |
 | vendor `arch` | `linux.yml` `wpe` | the other jobs in its container | about 0.17 GB |
 | pacman `arch-packages` | `linux.yml` `wpe`, on every ref | the other jobs in its container | about 0.26 GB |
 | the WPE bindings' inputs | `linux.yml` `wpe`, on every ref | | about 0.01 GB |
@@ -2208,6 +2209,22 @@ A job that reads another job's vendor cache builds its other targets again in ea
 and `ios-release.yml` save no cache: a tag's caches serve only that tag. Before a job saves another cache, make sure
 that it fits: `gh api 'repos/{owner}/{repo}/actions/cache/usage'` after a main run gives the total, `gh api
 'repos/{owner}/{repo}/actions/caches'` each entry.
+
+### Windows viewer
+
+The suite's `posix-origin` tests attach a Windows viewer to a Linux origin: `ngterm-headless` of the same commit, built
+by `origin-build`, behind an `sshd` in WSL 2 (`conformance/tools/setup-wsl-origin.ps1`). The harness's side is in
+conformance/README.md.
+
+The setup of WSL 2 fails or hangs on some runners, so the job has up to three attempts, each on a fresh runner:
+
+- An attempt marks that it began after the setup and before the first test. The next one starts only when no earlier
+  attempt began. So a failed setup gets another runner, and a failed test, a hung test or a lost report never does.
+- `windows-origin-report` judges the first attempt that began (`conformance/tools/origin_attempt.py`). It is red when
+  that attempt left no report, or when no attempt began.
+- The attempts are `continue-on-error`: look at `windows-origin-report` for the verdict.
+
+The tests run on the instrumented stage, and `windows-report-cov` joins their coverage to the shards'.
 
 ### Sharded suite
 

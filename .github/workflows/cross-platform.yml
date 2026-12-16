@@ -434,6 +434,163 @@ jobs:
           retention-days: 3
           if-no-files-found: warn
 
+  # The Attach Remote tests of a Windows viewer against a Linux origin (the suite's `posix-origin` tests): ngterm-headless
+  # in WSL 2 behind an sshd, reached through Windows' own ssh.exe (conformance/agterm_conformance/guest_origin.py).
+  #
+  # - origin-build: the origin's programs on Ubuntu 24.04, the guest's release, whose glibc they then fit.
+  # - windows-origin-1 to -3: the tests on the instrumented stage, which gives one job both the verdict and the coverage.
+  #   The setup of WSL 2 fails or hangs on some runners, so a job whose setup did not end ready is tried again on a fresh
+  #   runner. `began` is set, and its artifact kept, between the setup and the first test: an attempt that began is never
+  #   tried again. Each is `continue-on-error`, as windows-origin-report gives the verdict.
+  # - windows-origin-report: the ratchet and `--must-pass` on the first attempt that began (tools/origin_attempt.py).
+  origin-build:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v7
+      - name: rust toolchain (rust-toolchain.toml), the only one installed
+        run: scripts/ci-rust-toolchain.sh
+      # linux.yml's linux job saves it: the library in it targets glibc 2.39, this image's
+      - uses: actions/cache/restore@v6
+        with:
+          path: |
+            ~/.cache/ngterm/vendor/*
+            !~/.cache/ngterm/vendor/zig-cache-*
+            ~/.cache/ngterm/vendor/zig-cache-*/p
+          key: vendor-ngterm-ubuntu-26.04-${{ runner.arch }}-${{ hashFiles('build/pins.env', 'build/patches/ghostty-vt/**', 'scripts/lib/native.sh', 'crates/ngterm-ghostty-vt-sys/zig_build.rs', 'crates/ngterm-ghostty-vt-sys/build.rs', 'crates/ngterm-ghostty-vt-sys/lib_store.rs', 'crates/ngterm-ghostty-vt-sys/sdk.rs', 'crates/ngterm-ghostty-vt-sys/windows_sdk.ps1', '.cargo/config.toml') }}
+      - name: libghostty-vt prefix
+        run: scripts/build-ghostty-vt.sh
+      - name: build and stage
+        run: |
+          cargo build --locked --release -p ngterm-headless -p ngterm-ctl -p ngterm-session
+          scripts/stage.sh target/linux-origin-stage
+          conformance/tools/stage-archive.sh pack target/linux-origin-stage target/linux-origin-stage.tar
+      - name: upload the stage
+        uses: actions/upload-artifact@v7
+        with:
+          name: linux-origin-stage
+          path: target/linux-origin-stage.tar
+          retention-days: 1
+          if-no-files-found: error
+
+  windows-origin-1:
+    needs: [windows-build-cov, origin-build]
+    runs-on: windows-2025
+    timeout-minutes: 25
+    continue-on-error: true
+    outputs: &windows-origin-outputs
+      began: ${{ steps.began.outputs.began }}
+    env:
+      ATTEMPT: 1
+      # Git Bash rewrites what looks like a POSIX path in a Windows program's environment
+      MSYS2_ENV_CONV_EXCL: CONFORMANCE_GUEST_ORIGIN
+      CONFORMANCE_GUEST_ORIGIN: &guest-origin >-
+        wsl.exe -d ngterm-origin -u origin -e env PYTHONPATH=/home/origin/suite
+        python3 -m agterm_conformance.guest_origin --stage /home/origin/linux-origin-stage
+        --interface eth0
+    steps: &windows-origin-steps
+      - uses: actions/checkout@v7
+      - name: download the origin's stage
+        uses: actions/download-artifact@v8
+        with:
+          name: linux-origin-stage
+          path: target
+      - name: the origin's guest in WSL 2
+        timeout-minutes: 7
+        shell: pwsh
+        run: conformance\tools\setup-wsl-origin.ps1 -Stage target\linux-origin-stage.tar
+      - name: rust toolchain (rust-toolchain.toml) with llvm-tools
+        run: |
+          rustup toolchain install
+          rustup component add llvm-tools
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.14"
+      - name: install the suite
+        run: |
+          python -m venv .venv
+          .venv/Scripts/python.exe -m pip install -e conformance
+      - name: download the viewer's stage
+        uses: actions/download-artifact@v8
+        with:
+          name: rust-windows-stage-cov
+          path: target
+      - name: unpack the viewer's stage
+        run: |
+          conformance/tools/stage-archive.sh unpack target/conformance-stage-cov.tar target/conformance-stage-cov
+          date -u > target/began
+      - name: mark the begin of the tests
+        uses: actions/upload-artifact@v7
+        with:
+          name: windows-origin-began-${{ env.ATTEMPT }}
+          path: target/began
+          retention-days: 3
+      - id: began
+        run: echo began=true >> "$GITHUB_OUTPUT"
+      - name: the Attach Remote tests
+        run: >-
+          CONFORMANCE_KEEP_LOGS="$(cygpath -w "$PWD/conformance/reports/windows-origin/instances")"
+          conformance/tools/run-windows.sh --coverage --stage "$PWD/target/conformance-stage-cov"
+          --out conformance/reports/windows-origin
+          -- --only-requiring posix-origin --must-pass posix-origin
+      - name: upload the report
+        if: ${{ !cancelled() && steps.began.outputs.began == 'true' }}
+        uses: actions/upload-artifact@v7
+        with:
+          name: windows-origin-report-${{ env.ATTEMPT }}
+          path: conformance/reports/windows-origin/
+          retention-days: 5
+          if-no-files-found: warn
+
+  windows-origin-2:
+    needs: [windows-build-cov, origin-build, windows-origin-1]
+    if: >-
+      ${{ !cancelled() && needs.windows-build-cov.result == 'success' && needs.origin-build.result == 'success'
+      && needs.windows-origin-1.outputs.began != 'true' }}
+    runs-on: windows-2025
+    timeout-minutes: 25
+    continue-on-error: true
+    outputs: *windows-origin-outputs
+    env:
+      ATTEMPT: 2
+      MSYS2_ENV_CONV_EXCL: CONFORMANCE_GUEST_ORIGIN
+      CONFORMANCE_GUEST_ORIGIN: *guest-origin
+    steps: *windows-origin-steps
+
+  windows-origin-3:
+    needs: [windows-build-cov, origin-build, windows-origin-1, windows-origin-2]
+    if: >-
+      ${{ !cancelled() && needs.windows-build-cov.result == 'success' && needs.origin-build.result == 'success'
+      && needs.windows-origin-1.outputs.began != 'true' && needs.windows-origin-2.outputs.began != 'true' }}
+    runs-on: windows-2025
+    timeout-minutes: 25
+    continue-on-error: true
+    outputs: *windows-origin-outputs
+    env:
+      ATTEMPT: 3
+      MSYS2_ENV_CONV_EXCL: CONFORMANCE_GUEST_ORIGIN
+      CONFORMANCE_GUEST_ORIGIN: *guest-origin
+    steps: *windows-origin-steps
+
+  windows-origin-report:
+    needs: [windows-build-cov, origin-build, windows-origin-1, windows-origin-2, windows-origin-3]
+    if: ${{ !cancelled() && needs.windows-build-cov.result == 'success' && needs.origin-build.result == 'success' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v7
+      - name: download the attempts' reports
+        uses: actions/download-artifact@v8
+        with:
+          pattern: windows-origin-*
+          path: attempts
+      - name: hold the ratchet on the attempt that counts
+        run: |
+          mkdir -p attempts
+          report="$(conformance/tools/origin_attempt.py attempts)"
+          cat "$report/report.md" >> "$GITHUB_STEP_SUMMARY"
+          conformance/tools/check_ratchet.py --report "$report/nodeids.jsonl" --list conformance/rust-passing-windows.txt
+
   windows-report:
     name: windows (${{ matrix.out }})
     needs: windows
@@ -466,13 +623,22 @@ jobs:
           python conformance/tools/merge_shards.py --title rust-windows
           --list conformance/rust-passing-windows.txt
           --out conformance/reports/${{ matrix.out }} shards/*
+      - name: download the Attach Remote tests' reports
+        if: matrix.coverage
+        uses: actions/download-artifact@v8
+        with:
+          pattern: windows-origin-*
+          path: attempts
       # Only a run without a coverage report (exit 2) fails here: the ratchet is the entry above's to judge.
       - name: join the shards and their coverage
         if: matrix.coverage
         run: |
+          mkdir -p attempts
+          origin="$(conformance/tools/origin_attempt.py attempts)"
           status=0
           env -u GITHUB_STEP_SUMMARY python conformance/tools/merge_shards.py --title rust-windows \
             --list conformance/rust-passing-windows.txt --coverage desktop windows \
+            --lcov "$origin/coverage/lcov.info" \
             --out conformance/reports/${{ matrix.out }} shards/* || status=$?
           if ((status == 2)); then exit 2; fi
           echo "merge_shards.py exited $status (the ratchet is not judged here)"
@@ -506,7 +672,7 @@ jobs:
 
   windows-report-cov:
     name: windows (${{ matrix.out }})
-    needs: coverage-windows
+    needs: [coverage-windows, windows-origin-report]
     if: ${{ !cancelled() && needs.coverage-windows.result != 'skipped' }}
     runs-on: ubuntu-latest
     timeout-minutes: 15

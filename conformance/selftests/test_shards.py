@@ -414,7 +414,31 @@ def test_the_merge_joins_the_shards_coverage(pytester: pytest.Pytester, tmp_path
     assert "ui ids" in (root / "joined" / "report.md").read_text().split("### catalog coverage")[1]
     (directories[1] / "coverage" / "lcov.info").unlink()
     done = merge("--out", out, "--coverage", "desktop", "linux", "--repo", repo, *directories)
-    assert done.returncode == 2 and "no coverage report from a shard" in done.stderr
+    assert done.returncode == 2 and "no coverage report: " in done.stderr
+
+
+def test_the_merge_joins_the_coverage_of_another_job(pytester: pytest.Pytester, tmp_path: Path) -> None:
+    pytester.makepyfile(test_one="def test_one():\n    pass\n", test_two="def test_two():\n    pass\n")
+    directories = run_shards(pytester, 2)
+    repo = tmp_path / "repo"
+    source = repo / "crates" / "ngterm-core" / "src" / "lib.rs"
+    source.parent.mkdir(parents=True)
+    source.write_text("fn one() {}\nfn two() {}\n")
+    (source.parents[1] / "Cargo.toml").write_text('[package]\nname = "ngterm-core"\n')
+    (repo / "conformance" / "coverage").mkdir(parents=True)
+    (repo / "conformance" / "coverage" / "apps.toml").write_text('[desktop.windows]\nbinaries = ["ngterm"]\n')
+    lcov = "SF:crates/ngterm-core/src/lib.rs\nDA:1,{}\nDA:2,{}\nend_of_record\n"
+    for directory in directories:
+        (directory / "coverage").mkdir()
+        (directory / "coverage" / "lcov.info").write_text(lcov.format(1, 0))
+    other = tmp_path / "origin.info"
+    arguments = ("--out", tmp_path / "merged", "--coverage", "desktop", "windows", "--lcov", other, "--repo", repo)
+    done = merge(*arguments, *directories)
+    assert done.returncode == 2 and str(other) in done.stderr
+    other.write_text(lcov.format(0, 1))
+    done = merge(*arguments, *directories)
+    assert done.returncode == 0, done.stdout + done.stderr
+    assert "**Total: 100.00% of lines (2/2)" in (tmp_path / "merged" / "coverage" / "summary.md").read_text()
 
 
 # -- the weights
