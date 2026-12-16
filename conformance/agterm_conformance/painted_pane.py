@@ -78,7 +78,8 @@ class PaintedPane:
         self.count += 1
         key = KEYS[self.count % len(KEYS)]
         shown = "" if cursor is None else f"{at(*cursor)}\x1b[?25h"
-        frame = (f"\x1b[?25l\x1b[0m{'\x1b[H\x1b[2J' if clear else ''}{content}\x1b[0m"
+        wipe = "\x1b[H\x1b[2J" if clear else ""
+        frame = (f"\x1b[?25l\x1b[0m{wipe}{content}\x1b[0m"
                  f"{fill(*KEY_AT, *KEY_SPAN, key)}{shown}")
         target = self._stem.with_name(f"{self._stem.name}-{self.count}")
         partial = target.with_suffix(".part")
