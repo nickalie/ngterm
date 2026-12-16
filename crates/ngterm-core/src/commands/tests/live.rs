@@ -508,6 +508,58 @@ fn a_new_window_that_nothing_saved_blocks_the_reap_until_it_is_deleted() {
     }
 }
 
+/// Removes window `window` from the index of the state directory.
+fn unindex(state: &Path, window: Uuid) {
+    let file = state.join("windows.json");
+    let mut index: Value = serde_json::from_slice(&std::fs::read(&file).unwrap()).unwrap();
+    let windows = index["windows"].as_array_mut().unwrap();
+    let before = windows.len();
+    windows.retain(|entry| entry["id"] != json!(uuid_string(window)));
+    assert_eq!(windows.len(), before - 1);
+    std::fs::write(&file, index.to_string()).unwrap();
+}
+
+/// The index can miss a window whose loss is in its own file, with no mark: the next launch lists it, and its deletion
+/// lets the reap work again.
+#[test]
+fn an_unindexed_window_with_a_loss_in_its_file_blocks_the_reap_until_it_is_deleted() {
+    for (name, recorded) in [("recorded loss", true), ("damaged file", false)] {
+        let (mut live, state, window, file) = with_closed_window();
+        let daemon = daemon_name(saved_pane(&mut live, window));
+        std::fs::write(&file, "{ not json").unwrap();
+        if recorded {
+            live.core().open_window(window);
+            save_over(&mut live, window, &file);
+        }
+        unindex(state.path(), window);
+        relaunch(&mut live, state.path());
+        assert!(live.host.kills().is_empty(), "{name}");
+        assert!(!complete(&mut live), "{name}");
+        assert!(!live.core().library().is_open(window), "{name}");
+        live.core().remove_window(window);
+        live.core().commit();
+        assert!(complete(&mut live), "{name}: deleted");
+        relaunch(&mut live, state.path());
+        assert!(complete(&mut live), "{name}: the launch after it");
+        assert!(
+            live.host.kills().iter().any(|(killed, _)| *killed == daemon),
+            "{name}: deleted"
+        );
+    }
+}
+
+/// A deletion cannot remove a file under the lower-case id, so a launch lists no window for it.
+#[cfg(target_os = "linux")]
+#[test]
+fn an_unindexed_window_file_that_a_deletion_cannot_remove_is_not_listed() {
+    let (mut live, state, window, file) = with_closed_window();
+    std::fs::rename(&file, file.with_file_name(format!("{window}.json"))).unwrap();
+    unindex(state.path(), window);
+    relaunch(&mut live, state.path());
+    assert!(!complete(&mut live));
+    assert!(live.core().library().windows().iter().all(|info| info.id != window));
+}
+
 /// A write to the state directory, and if it landed.
 #[cfg(unix)]
 type Write = fn(&mut Core) -> bool;

@@ -21,7 +21,7 @@
 //! state directory records that, because only the disk can tell the next launch. The next save that lands removes it.
 //! While it is there, the snapshot file reads as a tree with a loss ([`Snapshot::lost_tree`]), so no live session is
 //! taken for an orphan. It stays out of `windows/`, whose own permissions can be why the save failed. A launch lists a
-//! window that only its mark names as a closed one, so the user can delete it and the mark with it.
+//! window with a loss that the index does not name as a closed one, so the user can delete it and the loss with it.
 
 use std::collections::{HashMap, HashSet};
 use std::fs;
@@ -306,27 +306,35 @@ impl LibraryPersistence {
         } else if !self.recover_orphaned_windows(&mut library) && !self.migrate_legacy(&mut library) {
             library.new_window(None);
         }
-        self.list_marked_windows(&mut library);
+        self.list_lost_windows(&mut library);
         self.write_launch_saves(&mut library);
         library
     }
 
-    /// Lists each window that has a mark but no index entry as a closed one: only a listed window can be deleted, and
-    /// its mark stops every reap until then.
-    fn list_marked_windows(&self, library: &mut WindowLibrary) {
-        let mut marked = match window_ids_in(&self.directory, UNSAVED_EXTENSION) {
-            Ok(marked) => marked,
+    /// Lists each window with a loss but no index entry as a closed one: only a listed window can be deleted, and its
+    /// loss stops every reap until then.
+    fn list_lost_windows(&self, library: &mut WindowLibrary) {
+        let indexed = library.windows().iter().map(|info| info.id).collect();
+        let strays = match self.stray_window_ids(&indexed) {
+            Ok(strays) => strays,
             Err(error) => {
-                tracing::warn!(%error, "listing the windows with a failed save failed");
+                tracing::warn!(%error, "listing the windows with a loss failed");
                 return;
             }
         };
-        marked.sort_by_key(|id| uuid_string(*id));
-        for id in marked {
-            if !library.windows().iter().any(|info| info.id == id) {
+        for id in strays {
+            if self.has_removable_loss(id) {
                 let name = library.default_window_name();
                 library.insert_window(WindowInfo { id, name });
             }
+        }
+    }
+
+    /// Whether window `id` has a loss that its deletion removes; a file under another spelling of the id stays.
+    fn has_removable_loss(&self, id: Uuid) -> bool {
+        match self.read_window_checked(id) {
+            Ok(snapshot) => snapshot.lost_tree.is_some(),
+            Err(_) => self.is_marked_unsaved(id) || self.window_path(id).exists(),
         }
     }
 
