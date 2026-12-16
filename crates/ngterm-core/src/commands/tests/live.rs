@@ -274,33 +274,37 @@ fn a_launch_with_a_closed_remote_window_still_reaps_the_orphans() {
     assert_eq!(killed, [orphan]);
 }
 
+type Break = fn(&Path);
+
+/// The ways a window's file fails to load.
+const BREAKS: [(&str, Break); 4] = [
+    ("missing", |file| std::fs::remove_file(file).unwrap()),
+    ("damaged", |file| std::fs::write(file, "{ not json").unwrap()),
+    ("another version", |file| {
+        std::fs::write(file, r#"{"version": 999, "workspaces": []}"#).unwrap();
+    }),
+    ("unreadable", |file| {
+        std::fs::remove_file(file).unwrap();
+        std::fs::create_dir(file).unwrap();
+    }),
+];
+
+/// Gives the pane that closed window `closed` saved a live session with no client, and returns the pane.
+fn saved_pane(live: &mut Live, closed: Uuid) -> Uuid {
+    let persistence = live.core().persistence.as_ref().unwrap();
+    let saved = persistence.read_window_checked(closed).unwrap();
+    let pane = saved.workspaces[0].sessions[0].pane_identity.unwrap();
+    live.host.set_record(&daemon_name(pane), Some(0), Some(11), None);
+    pane
+}
+
 /// A local window always has a file, so a missing, damaged or unreadable one hides panes: their live sessions are
 /// never taken for orphans.
 #[test]
 fn a_closed_local_window_without_a_readable_file_blocks_the_prune_and_the_reap() {
-    type Break = fn(&Path);
-    let breaks: [(&str, Break); 4] = [
-        ("missing", |file| std::fs::remove_file(file).unwrap()),
-        ("damaged", |file| std::fs::write(file, "{ not json").unwrap()),
-        ("another version", |file| {
-            std::fs::write(file, r#"{"version": 999, "workspaces": []}"#).unwrap();
-        }),
-        ("unreadable", |file| {
-            std::fs::remove_file(file).unwrap();
-            std::fs::create_dir(file).unwrap();
-        }),
-    ];
-    for (name, break_file) in breaks {
+    for (name, break_file) in BREAKS {
         let (mut live, _state, closed, file) = with_closed_window();
-        let saved = live
-            .core()
-            .persistence
-            .as_ref()
-            .unwrap()
-            .read_window_checked(closed)
-            .unwrap();
-        let pane = saved.workspaces[0].sessions[0].pane_identity.unwrap();
-        live.host.set_record(&daemon_name(pane), Some(0), Some(11), None);
+        let pane = saved_pane(&mut live, closed);
         assert!(complete(&mut live), "{name}");
         break_file(&file);
         let listed = result(&live.send(LiveCmd::List, None, |_| {}));
@@ -315,6 +319,53 @@ fn a_closed_local_window_without_a_readable_file_blocks_the_prune_and_the_reap()
         assert!(!live.send(LiveCmd::Prune, None, |_| {}).ok, "{name}");
         live.core().run_live_launch();
         assert!(live.host.kills().is_empty(), "{name}");
+    }
+}
+
+/// A window whose file did not load opens empty, and its empty tree says nothing about the panes the file held.
+#[test]
+fn a_launch_that_could_not_load_an_open_window_reaps_nothing() {
+    for (name, break_file) in BREAKS {
+        let (mut live, state, window, file) = with_closed_window();
+        saved_pane(&mut live, window);
+        let core = live.core();
+        core.open_window(window);
+        core.commit();
+        let library = &core.library;
+        assert!(core.persistence.as_mut().unwrap().save_all_checked(library), "{name}");
+        break_file(&file);
+        let mut persistence = crate::persist::LibraryPersistence::new(state.path());
+        core.library = persistence.bootstrap("/home/u");
+        core.persistence = Some(persistence);
+        assert!(core.library().is_open(window), "{name}");
+        core.run_live_launch();
+        assert!(live.host.kills().is_empty(), "{name}");
+    }
+}
+
+/// The empty tree is saved over the lost one, so neither that save nor the next close makes the window readable.
+#[test]
+fn a_window_opened_without_its_file_blocks_the_prune_until_it_is_deleted() {
+    for (name, break_file) in BREAKS {
+        let (mut live, _state, window, file) = with_closed_window();
+        saved_pane(&mut live, window);
+        break_file(&file);
+        let core = live.core();
+        core.open_window(window);
+        core.commit();
+        assert!(!live.send(LiveCmd::Prune, None, |_| {}).ok, "{name}: open");
+        if file.is_dir() {
+            std::fs::remove_dir(&file).unwrap();
+        }
+        let core = live.core();
+        assert!(core.save_window_checked(window), "{name}");
+        core.close_window(window);
+        core.commit();
+        assert!(!live.send(LiveCmd::Prune, None, |_| {}).ok, "{name}: closed");
+        assert!(live.host.kills().is_empty(), "{name}");
+        live.core().remove_window(window);
+        live.core().commit();
+        assert!(complete(&mut live), "{name}: deleted");
     }
 }
 

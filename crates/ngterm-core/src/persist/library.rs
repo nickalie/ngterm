@@ -81,6 +81,9 @@ pub struct LibraryPersistence {
     launch_unchecked: HashSet<Uuid>,
     /// The windows removed for good: a file whose best-effort delete failed is not a stray that still holds panes.
     removed: HashSet<Uuid>,
+    /// Why each local window opened without its saved tree. A later save puts the empty tree in the file, so only the
+    /// removal of the window ends this.
+    unloaded: HashMap<Uuid, String>,
     /// The live debounced write of each window, by token.
     pending: HashMap<Uuid, u64>,
     next_token: u64,
@@ -98,6 +101,7 @@ impl LibraryPersistence {
             snapshot_unsaved: HashSet::new(),
             launch_unchecked: HashSet::new(),
             removed: HashSet::new(),
+            unloaded: HashMap::new(),
             pending: HashMap::new(),
             next_token: 0,
             #[cfg(test)]
@@ -167,8 +171,8 @@ impl LibraryPersistence {
     }
 
     /// The window files on disk the index does not list, sorted by id: a stale index hides a surviving window's file,
-    /// whose panes would otherwise read as unclaimed. `None` when the directory itself cannot be read, which is not
-    /// the answer "none". A missing directory holds none, and a removed window's leftover file is none.
+    /// whose panes would otherwise read as unclaimed. `None` when the directory or one of its entries cannot be read,
+    /// which is not the answer "none". A missing directory holds none, and a removed window's leftover file is none.
     #[must_use]
     pub fn stray_window_ids(&self, indexed: &std::collections::HashSet<Uuid>) -> Option<Vec<Uuid>> {
         let entries = match fs::read_dir(self.windows_directory()) {
@@ -176,19 +180,8 @@ impl LibraryPersistence {
             Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Some(Vec::new()),
             Err(_) => return None,
         };
-        // an entry the listing failed on may be a stray
-        let entries: Vec<fs::DirEntry> = entries.collect::<Result<_, _>>().ok()?;
-        let mut strays: Vec<Uuid> = entries
-            .into_iter()
-            .filter_map(|entry| {
-                let path = entry.path();
-                if path.extension().and_then(|extension| extension.to_str()) != Some("json") {
-                    return None;
-                }
-                parse_uuid_string(path.file_stem()?.to_str()?)
-            })
-            .filter(|id| !indexed.contains(id) && !self.removed.contains(id))
-            .collect();
+        let mut strays = listed_window_ids(entries.map(|entry| entry.map(|entry| entry.path()))).ok()?;
+        strays.retain(|id| !indexed.contains(id) && !self.removed.contains(id));
         strays.sort_by_key(|id| uuid_string(*id));
         Some(strays)
     }
@@ -203,6 +196,12 @@ impl LibraryPersistence {
     #[must_use]
     pub fn snapshot_unsaved(&self, id: Uuid) -> bool {
         self.snapshot_unsaved.contains(&id)
+    }
+
+    /// Why window `id` opened without its saved tree in this run, if it did: the panes of that tree are unknown.
+    #[must_use]
+    pub(crate) fn unloaded(&self, id: Uuid) -> Option<&str> {
+        self.unloaded.get(&id).map(String::as_str)
     }
 
     // MARK: - Bootstrap
@@ -379,12 +378,15 @@ impl LibraryPersistence {
     }
 
     /// Window `id`'s tree, and whether its file may be rewritten: it decoded or does not exist yet. An unreadable file
-    /// loads as an empty tree.
-    fn loaded_window(&self, id: Uuid) -> (Snapshot, bool) {
+    /// loads as an empty tree and marks the window [`Self::unloaded`].
+    fn loaded_window(&mut self, id: Uuid) -> (Snapshot, bool) {
         let file = self.window_store(id);
         match file.load_checked() {
             Ok(snapshot) => (snapshot, true),
-            Err(_) => (Snapshot::default(), !file.path().exists()),
+            Err(error) => {
+                self.unloaded.insert(id, error.to_string());
+                (Snapshot::default(), !file.path().exists())
+            }
         }
     }
 
@@ -637,6 +639,7 @@ impl LibraryPersistence {
         }
         self.pending.remove(&id);
         self.snapshot_unsaved.remove(&id);
+        self.unloaded.remove(&id);
         // a closed window's sessions are destroyed for good too, so their rendered text goes now, read from its file;
         // an open window's leave through the library's effects
         if !library.is_open(id) {
@@ -704,6 +707,16 @@ fn disarm_captures(store: &mut AppStore) -> bool {
     stripped
 }
 
+/// The ids of the window files among `paths`; the first path the listing failed on fails the whole, as it may be one.
+fn listed_window_ids(paths: impl Iterator<Item = std::io::Result<PathBuf>>) -> std::io::Result<Vec<Uuid>> {
+    let paths: Vec<PathBuf> = paths.collect::<Result<_, _>>()?;
+    Ok(paths
+        .iter()
+        .filter(|path| path.extension().and_then(|extension| extension.to_str()) == Some("json"))
+        .filter_map(|path| parse_uuid_string(path.file_stem()?.to_str()?))
+        .collect())
+}
+
 /// The ids of the UUID-named `.json` files in the windows directory, in file name order; `None` when the directory
 /// cannot be read.
 ///
@@ -743,6 +756,16 @@ pub fn arm_debounced_saves<S: 'static>(
 mod tests {
     use super::super::snapshot::{SessionSnapshot, WorkspaceSnapshot};
     use super::*;
+
+    #[test]
+    fn an_entry_the_listing_failed_on_fails_the_whole_listing() {
+        let id = Uuid::new_v4();
+        let file = || Ok(PathBuf::from(format!("windows/{}.json", uuid_string(id))));
+        let other = || Ok(PathBuf::from("windows/notes.txt"));
+        assert_eq!(listed_window_ids([file(), other()].into_iter()).unwrap(), [id]);
+        let failed = Err(std::io::Error::other("bad entry"));
+        assert!(listed_window_ids([file(), failed].into_iter()).is_err());
+    }
 
     /// Recovery rewrites a window whose captures it disarmed after the strip landed (upstream's `store.save()` in
     /// `recoverOrphanedWindows`), so that write failing marks the window. The strip and the rewrite hit one file, so

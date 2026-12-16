@@ -3,7 +3,7 @@
 //! window files the index does not list. A pane with no identity to claim makes the walk incomplete rather than being
 //! repaired here, since a read must not rewrite window files. A closed remote window (the index names its server) has
 //! no file and no pane of this machine, so it is passed over; a closed local one always has a file, so a missing one is
-//! a failed read like a damaged one.
+//! a failed read like a damaged one. A window that opened without its saved tree hides that tree's panes from then on.
 
 use std::collections::{BTreeMap, HashSet};
 
@@ -26,7 +26,7 @@ pub(crate) struct HeldPanes {
 /// What the last walk could not read, so the next one logs only what changed.
 #[derive(Debug, Default, PartialEq, Eq)]
 pub(super) struct WalkFaults {
-    /// Why each window's file could not be read.
+    /// Why each window's saved tree could not be read.
     windows: BTreeMap<Uuid, String>,
     directory: bool,
 }
@@ -112,6 +112,11 @@ impl Core {
                 self.live_claims(&origin, &mut walk);
             } else if !self.library().is_remote_window(info.id) {
                 self.persisted_claims(&origin, &mut walk, faults);
+            }
+            let unloaded = self.persistence.as_ref().and_then(|files| files.unloaded(info.id));
+            if let Some(error) = unloaded {
+                faults.windows.insert(info.id, error.to_owned());
+                walk.complete = false;
             }
         }
         let Some(persistence) = self.persistence.as_ref() else {
