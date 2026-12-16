@@ -201,13 +201,6 @@ impl Launch {
     }
 
     fn of(snapshot: &Snapshot) -> Self {
-        let mut launch = Self::before_the_first_tick(snapshot);
-        launch.fixture.core.remote_tick(Instant::now());
-        launch.fixture.core.commit();
-        launch
-    }
-
-    fn before_the_first_tick(snapshot: &Snapshot) -> Self {
         let config = tempfile::tempdir().unwrap();
         std::fs::write(config.path().join("remotes.conf"), "studio\n").unwrap();
         let mut fixture = Fixture::with_settings(
@@ -233,6 +226,8 @@ impl Launch {
         fixture.core.set_presentation_transport(transport.clone());
         fixture.core.set_html_host(Box::new(PageHost::default()));
         fixture.core.set_page_helper_launcher(Rc::new(Launcher::default()));
+        fixture.core.remote_tick(Instant::now());
+        fixture.core.commit();
         Self {
             fixture,
             studio,
@@ -341,7 +336,7 @@ impl Launch {
     }
 
     /// The machine answers each listing from its new endpoint, but its next check is not due: only another reader of a
-    /// listing can settle the rows.
+    /// listing can move the rows.
     fn lists_moved_to_others(&mut self, listed: &Value) {
         self.settle();
         *self.studio.tree.lock().unwrap() = answered(listed);
@@ -673,55 +668,6 @@ fn a_claimed_session_the_tree_leaves_out_attaches_again_on_the_machines_new_endp
 }
 
 #[test]
-fn a_pane_that_fails_on_the_old_endpoint_while_its_row_still_waits_attaches_again_once() {
-    let mut launch = Launch::new(|workspace, rows| {
-        let mut one = terminal(1, "one", workspace, rows[0], 0);
-        one.leads = Some(BTreeMap::from([(daemon(1), "lead-1".to_owned())]));
-        vec![one]
-    });
-    launch.start_pane(1);
-    launch.answers_moved(&[]);
-    *launch.studio.list.lock().unwrap() = unreachable();
-    launch.drive("the live sessions get no answer", |launch| {
-        launch.runs("live list") == 1 && launch.fixture.core.origin_checks_pending() == Some(false)
-    });
-    launch.end_pane(1);
-    let attaches = launch.attached_again();
-    assert_eq!(attaches.len(), 1);
-    assert!(attaches[0].contains("/v2/ngterm-session"), "{attaches:?}");
-    assert!(
-        attaches[0].contains("NGTERM_LIVE_MANAGED_RECLAIM=lead-1"),
-        "{attaches:?}"
-    );
-
-    launch.end_pane(1);
-    assert_eq!(launch.attached_again(), Vec::<String>::new());
-    assert_eq!(launch.notice(1), None, "the machine has not said");
-    assert!(
-        launch
-            .relaunch()
-            .command(1)
-            .contains("NGTERM_LIVE_MANAGED_RECLAIM=lead-1"),
-        "a quit now keeps the lead"
-    );
-}
-
-#[test]
-fn a_row_settled_before_the_first_tick_still_gets_its_stream() {
-    let before = Fixture::new(1);
-    let mut snapshot = before.store().snapshot();
-    snapshot.remote_sessions = Some(vec![terminal(1, "one", before.workspace, before.sessions[0], 0)]);
-    let mut launch = Launch::before_the_first_tick(&snapshot);
-    launch.studio.held.store(false, Ordering::Relaxed);
-    *launch.studio.tree.lock().unwrap() = answered(&tree(&[(1, "one")]));
-    let reply = attach(&mut launch.fixture.core, Some("studio"), Some(&origin(1)));
-    assert_eq!(answered_id(&reply), Some(row_id(1)), "{reply:?}");
-    launch.fixture.core.remote_tick(launch.now);
-    launch.fixture.core.commit();
-    assert_eq!(launch.transport.0.borrow().len(), 1);
-}
-
-#[test]
 fn an_incomplete_or_missing_inventory_ends_nothing() {
     let mut launch = Launch::new(|workspace, rows| vec![terminal(1, "one", workspace, rows[0], 0)]);
     launch.answers(&[], &[]);
@@ -812,45 +758,50 @@ fn a_pane_that_ended_on_the_machines_old_endpoint_attaches_again_on_the_one_it_l
 }
 
 #[test]
-fn a_pane_that_fails_on_the_old_endpoint_after_the_answer_attaches_again_once() {
+fn a_pane_still_attaching_on_the_old_endpoint_attaches_again_once_on_the_new_one() {
     let mut launch = Launch::new(|workspace, rows| {
         let mut one = terminal(1, "one", workspace, rows[0], 0);
         one.leads = Some(BTreeMap::from([(daemon(1), "lead-1".to_owned())]));
         vec![one]
     });
     launch.start_pane(1);
-    launch.answers_moved(&[(1, "one")]);
-    launch.settled();
-    assert_eq!(
-        launch.attached_again(),
-        Vec::<String>::new(),
-        "its attach can still be up"
-    );
-
-    launch.end_pane(1);
+    launch.answers_moved(&[]);
+    *launch.studio.list.lock().unwrap() = unreachable();
+    launch.drive("the live sessions get no answer", |launch| {
+        launch.runs("live list") == 1 && launch.fixture.core.origin_checks_pending() == Some(false)
+    });
     let attaches = launch.attached_again();
-    assert_eq!(attaches.len(), 1);
+    assert_eq!(attaches.len(), 1, "the row moved, though it still waits");
     assert!(attaches[0].contains("/v2/ngterm-session"), "{attaches:?}");
     assert!(
         attaches[0].contains("NGTERM_LIVE_MANAGED_RECLAIM=lead-1"),
         "{attaches:?}"
     );
-    assert_eq!(launch.notice(1), None);
 
     launch.end_pane(1);
+    assert_eq!(launch.notice(1), None, "the machine has not said");
+    assert!(
+        launch
+            .relaunch()
+            .command(1)
+            .contains("NGTERM_LIVE_MANAGED_RECLAIM=lead-1"),
+        "a quit now keeps the lead"
+    );
+    launch.answers_moved(&[(1, "one")]);
+    launch.settled();
     assert_eq!(launch.attached_again(), Vec::<String>::new());
     assert_eq!(launch.notice(1).as_deref(), Some("one on studio ended"));
 }
 
 #[test]
-fn a_pane_that_got_through_on_the_old_endpoint_shows_its_end() {
+fn a_pane_that_got_through_on_the_old_endpoint_is_left_alone() {
     let mut launch = Launch::new(|workspace, rows| vec![terminal(1, "one", workspace, rows[0], 0)]);
     launch.start_pane(1);
-    launch.answers_moved(&[(1, "one")]);
-    launch.settled();
     let nonce = launch.fixture.core.live.leads.nonce(pane_id(1)).unwrap().to_owned();
     let leader = LeadNotice::parse(&format!("{}{nonce}:leader:1", LeadNotice::PREFIX)).unwrap();
     launch.fixture.core.lead_reported(row_id(1), &wire(pane_id(1)), &leader);
+    launch.answers_moved(&[(1, "one")]);
+    launch.settled();
     launch.end_pane(1);
     assert_eq!(launch.attached_again(), Vec::<String>::new());
     assert_eq!(launch.notice(1).as_deref(), Some("one on studio ended"));

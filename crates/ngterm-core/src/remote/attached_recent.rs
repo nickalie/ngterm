@@ -14,7 +14,7 @@ use uuid::Uuid;
 use super::attach::AttachRequest;
 use super::attached::AttachedOrigin;
 use super::connect_timeout::after_connect;
-use super::origin_replies::{COMPANION_DEADLINE, reply_of};
+use super::origin_replies::{COMPANION_DEADLINE, read_remote_tree, reply_of};
 use super::ssh::control_command_with_operands;
 use super::tree::tree_deadline;
 use super::viewer::{Answer, run_off_thread, take_answer};
@@ -536,7 +536,7 @@ fn await_tree(
         resume: Box::new(move |core: &mut Core| match take_answer(&answer) {
             None => await_tree(answer, host, next),
             Some(result) => {
-                let tree = core.read_listing(&result, &host);
+                let tree = core.apply_listing(&host, read_remote_tree(&result, &host));
                 next(core, tree)
             }
         }),

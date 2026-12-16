@@ -322,12 +322,18 @@ impl Core {
     /// `onExitHeld` and `remotePaneStopped`): no client is left to report a role and a cover would hide the line saying
     /// what happened, so the pane's lead state is forgotten and its reads go to the terminal it keeps; a replica the
     /// origin removed closes now ([`Core::remote_pane_held`]). A pane whose restored row waits for its origin keeps its
-    /// lead armed for its next attach ([`Core::restored_pane_held`]). Whether the tree changed.
+    /// lead armed for its next attach. Whether the tree changed.
     pub fn pane_held(&mut self, session: Uuid, token: &str) -> bool {
         let identity = Uuid::parse_str(token).ok();
-        let reported = identity.is_some_and(|identity| self.live.leads.role(identity).is_some());
-        let reclaim = identity.and_then(|identity| self.live.leads.saved_lead(identity, None));
+        let waits = self
+            .library()
+            .held_session(session)
+            .is_some_and(Session::awaits_origin_check);
+        let reclaim = identity
+            .filter(|_| waits)
+            .and_then(|identity| Some((identity, self.live.leads.saved_lead(identity, None)?)));
         let stopped = identity.is_some_and(|identity| self.live.leads.forget(identity));
+        self.live.leads.arm(reclaim);
         if let Some(identity) = identity {
             self.pane_attach_settled(session, identity);
         }
@@ -336,9 +342,7 @@ impl Core {
             self.live.leaders.borrow_mut().note_lifecycle_change();
         }
         let changed = self.remote_pane_held(session, token) || stopped;
-        let attaches_again = self.respawn_pane_held(session, token)
-            || identity.is_some_and(|identity| self.restored_pane_held(session, identity, reported, reclaim));
-        if !attaches_again {
+        if !self.respawn_pane_held(session, token) {
             self.note_remote_pane_ended(session, token);
         }
         self.check_ended_row(session, crate::remote::ended_rows::READS);

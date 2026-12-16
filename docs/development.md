@@ -101,9 +101,9 @@ Linux build unless it names another OS.
   (`crates/ngterm-core/src/remote/restored.rs`). A terminal row attaches without the lead claim, and each pane names the
   lead it saved, so it takes back a lead that another attach filled and did not use (#1082).
   - This build adds two things to the check. A listed row takes the name that its machine lists. Each row takes the
-    endpoint that its machine answers from: a pane that could not attach on the old endpoint attaches again, and one
-    that has no terminal yet starts on the new one. Every other listing read here does the same, so an attach by hand
-    finds the row and does not add a second one. An attached page fills the row that still waits for it.
+    endpoint that its machine answers from, and each pane that did not get through on the old endpoint attaches on the
+    new one. The listing that an attach by hand reads moves the row too, so the attach does not add a second row. An
+    attached page fills the row that still waits for it.
   - A file from an older build has no rows to show. Those rows wait for the listing of their machine, for up to a week,
     and a banner names one that cannot attach (`crates/ngterm-core/src/remote/relaunch.rs`).
 - Another extension beyond upstream, which forgets it: a split's focused pane survives a relaunch (`splitFocused` in

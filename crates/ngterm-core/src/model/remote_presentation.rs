@@ -161,8 +161,6 @@ pub struct RemotePresentationState {
     /// A row restored from the snapshot whose origin this machine has not asked about yet (upstream's
     /// `awaitsOriginCheck`): its origin may no longer have the session, so an ended pane tells nothing meanwhile.
     pub(crate) awaits_origin_check: bool,
-    /// Panes whose running attach names the endpoint the row had before its origin listed another.
-    pub(crate) old_endpoint_panes: HashSet<Uuid>,
     /// Whether the glyph on the row is the bridge's. A flag rather than a comparison of values: a pane swap rewrites
     /// the indicator without changing who set it, and a local write of the very same value does. Every local write
     /// clears it.
@@ -219,7 +217,6 @@ impl RemotePresentationState {
             held_panes: HashSet::new(),
             origin_ended: false,
             awaits_origin_check: false,
-            old_endpoint_panes: HashSet::new(),
             status_bridged: false,
             status_owner_resolved: true,
             active_panes: None,
@@ -283,14 +280,6 @@ impl RemotePresentationState {
 }
 
 impl Session {
-    /// The panes whose ssh ended and whose terminals hold.
-    #[must_use]
-    pub(crate) fn held_remote_panes(&self) -> Vec<Uuid> {
-        self.remote_presentation()
-            .map(|state| state.held_panes.iter().copied().collect())
-            .unwrap_or_default()
-    }
-
     /// Whether the row was restored and its origin has not answered for it yet.
     #[must_use]
     pub(crate) fn awaits_origin_check(&self) -> bool {
@@ -533,16 +522,6 @@ impl AppStore {
         origin.endpoint = endpoint.clone();
         self.save();
         true
-    }
-
-    /// Records that the running attach of `pane` names the endpoint row `id` had before.
-    pub(crate) fn mark_old_endpoint_pane(&mut self, pane: Uuid, id: Uuid) {
-        if let Some(state) = self
-            .session_mut(id)
-            .and_then(|session| session.remote_presentation.as_mut())
-        {
-            state.old_endpoint_panes.insert(pane);
-        }
     }
 
     /// The origin of restored row `id` answered: nothing holds its ended notices back any more.

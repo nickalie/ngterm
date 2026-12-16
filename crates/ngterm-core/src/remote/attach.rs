@@ -19,7 +19,7 @@ use uuid::Uuid;
 
 use super::attach_workspace::{AttachWorkspace, Destination};
 use super::frames;
-use super::origin_replies::{is_pickable, pickable_sessions};
+use super::origin_replies::{is_pickable, pickable_sessions, read_remote_tree};
 use super::origin_sessions::{CreateRun, NEW_SESSION, NEW_SESSION_ID};
 use super::peer::RemotePeer;
 use super::remotes::{RemoteEntry, diagnostics_banner_body};
@@ -191,7 +191,7 @@ impl Core {
     /// `live.attach` once its host's list arrived: a page attaches through [`super::companions`], a top-level page as a
     /// top-level row and a page companion under the one row here showing its parent; a terminal companion joins its unique matching parent in this window.
     fn attach_answered(&mut self, result: &RemoteCommandResult, request: &AttachRequest) -> Dispatched {
-        match self.read_listing(result, &request.host) {
+        match self.apply_listing(&request.host, read_remote_tree(result, &request.host)) {
             Ok(tree) => self.attach_listed(&tree, request),
             Err(error) => Dispatched::done(Err(ControlError::rejected(error))),
         }
@@ -214,7 +214,7 @@ impl Core {
     /// `attachRemoteSession`).
     pub(crate) fn finish_attach(&mut self, result: &RemoteCommandResult, request: &AttachRequest) -> Outcome {
         let remote_tree = self
-            .read_listing(result, &request.host)
+            .apply_listing(&request.host, read_remote_tree(result, &request.host))
             .map_err(ControlError::rejected)?;
         self.attach_from(remote_tree.listing(&request.session), request)
     }
@@ -974,7 +974,7 @@ impl Core {
 
     /// The listing arrived: the window's picker asks which session to attach.
     fn listed(&mut self, mut flow: AttachFlow, host: &str, result: &RemoteCommandResult) -> Option<AttachFlow> {
-        let remote = match self.read_listing(result, host) {
+        let remote = match self.apply_listing(host, read_remote_tree(result, host)) {
             Ok(remote) => remote,
             Err(error) => {
                 self.attach_failed(&mut flow, &format!("{host}: {error}"));
@@ -1089,7 +1089,7 @@ impl Core {
         result: &RemoteCommandResult,
         unattached: usize,
     ) {
-        let report = match self.read_listing(result, host) {
+        let report = match self.apply_listing(host, read_remote_tree(result, host)) {
             Ok(tree) => self.attach_all(&tree, host, flow.window),
             Err(error) => {
                 self.attach_failed(flow, &format!("{host}: {error}"));

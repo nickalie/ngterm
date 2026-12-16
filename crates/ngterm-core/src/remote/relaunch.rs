@@ -18,6 +18,7 @@ use uuid::Uuid;
 
 use super::attach::{Placement, RowLead};
 use super::frames;
+use super::origin_replies::read_peer_tree;
 use super::peer::RemotePeer;
 use super::reconnect::retry_delay;
 use super::tree;
@@ -163,7 +164,7 @@ impl Core {
         let Some(result) = take_answer(answer) else {
             return Some(read);
         };
-        match self.read_peer_listing(&result, &read.host) {
+        match self.apply_listing(&read.host, read_peer_tree(&result, &read.host)) {
             Ok(tree) => {
                 self.reattach_from(&tree, &read);
                 None
