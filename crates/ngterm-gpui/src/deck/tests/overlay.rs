@@ -10,6 +10,7 @@ use ngterm_proto::Response;
 
 use super::*;
 use crate::overlay::ProgramPlacement;
+use crate::terminal::kitty::textures::BORDER;
 use ngterm_core::model::PanelSizing;
 
 /// Runs each launch's command through `/bin/sh -c` in its directory with its variables, the idle program
@@ -341,9 +342,10 @@ fn show_image_draws_its_image_in_a_pty_overlay_and_closes_on_enter(cx: &mut Test
         !view.read_with(h.cx, |view, _| view.images().drawn()).is_empty()
     });
     let image = view.read_with(h.cx, |view, _| view.images().drawn()).remove(0);
+    let bordered = |side: u32| i32::try_from(side + 2 * BORDER).unwrap();
     assert_eq!(
         (image.size(0).width.0, image.size(0).height.0),
-        (4, 2),
+        (bordered(4), bordered(2)),
         "the PNG decoded"
     );
     assert!(h.cx.update(|window, _| window.has_image_atlas_entry(&image)));

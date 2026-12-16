@@ -20,7 +20,7 @@ use super::{image_bounds, narrow};
 use crate::terminal::Shared;
 
 /// The texels around an image's own in its texture ([`render_image`]).
-const BORDER: u32 = 1;
+pub const BORDER: u32 = 1;
 
 /// The widest or tallest texture an image becomes: wgpu's default `max_texture_dimension_2d`, which every adapter
 /// GPUI renders with supports.
