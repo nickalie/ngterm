@@ -753,8 +753,10 @@ impl PresentationHub {
         self.send(body, id)
     }
 
-    /// Tells viewer `owner` to drop its replica of `page`, which stays open here to be handed on. Its answer to this
-    /// close never reaches the page, which may be handed back to it before that answer arrives.
+    /// Tells viewer `owner` to drop its replica of `page`, which stays open here to be handed on. An answer to
+    /// this close that names no offer never reaches the page, which may be handed back to it before that answer arrives.
+    /// One that names its offer does: the page's owner tells it from a real close by the offer and the `channel-lost`
+    /// reason.
     pub fn drop_page_replica(&mut self, page: String, owner: i64) -> bool {
         let id = SubscriberId(owner);
         let close = Body::PageClose(PresentationPageChange {

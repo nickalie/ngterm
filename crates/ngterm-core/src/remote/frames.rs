@@ -809,7 +809,8 @@ pub struct PresentationPage {
     /// its first render and report.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub text_seed: Option<PresentationTextState>,
-    /// The hand-over's number under `offer.id` ([`super::hub::OFFER_ID_KIND`]), which every report about it echoes.
+    /// The hand-over's number under `offer.id` ([`super::hub::OFFER_ID_KIND`]), which every
+    /// report of its state or end echoes.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub offer: Option<i64>,
 }
@@ -1062,6 +1063,9 @@ pub struct PresentationPageResult {
     pub error: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub state: Option<PresentationTextState>,
+    /// The number of the hand-over `state` is of under `offer.id` ([`super::hub::OFFER_ID_KIND`]).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub offer: Option<i64>,
 }
 
 impl PresentationPageResult {
@@ -1090,6 +1094,7 @@ impl PresentationPageResult {
             text,
             error,
             state,
+            offer: None,
         }
     }
 }
@@ -2563,8 +2568,6 @@ mod tests {
         }
     }
 
-    /// Upstream's `aMarkdownPageFromAnOriginWithoutLinkGrantsDecodesWithNone` and `aPageWithoutALinkGrantSendsNoGrantKey`:
-    /// the grant is an optional `markdownLinks` object of its path and root.
     #[test]
     fn a_pages_offer_travels_both_ways_and_is_left_out_without_one() {
         let url = PresentationPageSource::Url {
@@ -2585,6 +2588,15 @@ mod tests {
                     ..page_state(false)
                 }),
                 Body::PageClosed(change),
+                Body::PageResult(PresentationPageResult {
+                    page: "p1".to_owned(),
+                    seq: 1,
+                    ok: true,
+                    text: None,
+                    error: None,
+                    state: None,
+                    offer,
+                }),
             ]
         };
         for offer in [Some(7), None] {
@@ -2602,6 +2614,8 @@ mod tests {
         }
     }
 
+    /// Upstream's `aMarkdownPageFromAnOriginWithoutLinkGrantsDecodesWithNone` and `aPageWithoutALinkGrantSendsNoGrantKey`:
+    /// the grant is an optional `markdownLinks` object of its path and root.
     #[test]
     fn a_link_grant_travels_as_an_optional_object() {
         let older = br#"{"kind":"page.request","gen":1,"rev":1,"page":{"page":"p1","token":"t1","source":{"markdown":{"path":"/tmp/a.md"}},"identity":"a.md","chromeless":false,"javascript":false,"navigation":true,"browse":false,"persistent":false,"follow":false}}"#;

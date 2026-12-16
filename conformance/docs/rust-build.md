@@ -278,9 +278,10 @@ outcome pending (`parked: true` in `htmlOverlays` and `remoteOverlays`), tells a
 hands it again, as a fresh `page.request` under a new claim token, to the next presenter granted the session that
 lists the page kinds. A presenter whose own helper for the page ends sends `page.detached`, a presentation kind of
 this build listed in its hello and echoed by the origin, which parks the page the same way; toward an origin that
-does not echo it the presenter keeps sending `page.closed`, and it sends `page.closed` for a close of the page alone,
-nothing when its row, its stream or the app goes. The end of the page's channel can arrive before that `page.closed`.
-The `offer` number of the request, which the presenter echoes in each report, lets the late close end the parked page.
+does not echo it the presenter sends `page.closed` with upstream's `channel-lost` reason, which an agterm origin does
+not take for a close. It sends a plain `page.closed` for a close of the page alone, and nothing when its row, its stream
+or the app goes. The end of the page's channel can arrive before that `page.closed`. The `offer` number of the request,
+which the presenter echoes in each report of the page's state or end, lets the late close end the parked page.
 A report without it (a viewer of v0.2.15 or older) changes nothing on a parked page. After the next presenter takes the
 page, a late close of the earlier one also changes nothing, where upstream ends the page. Its tests are in `tests/protocol/test_live_sessions.py` (`PAGES_SURVIVE`): a presenter that
 goes and the next one that attaches, and a page closed meanwhile that is not handed on; the upstream test of a helper

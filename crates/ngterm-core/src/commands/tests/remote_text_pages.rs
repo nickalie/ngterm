@@ -305,6 +305,28 @@ fn a_page_handed_to_another_presenter_while_an_action_waits_answers_the_viewer_i
     assert!(origin.fixture().core.remote.text_waits_empty(), "the wait is dropped");
 }
 
+/// Upstream's offer check: a result about an earlier hand-over answers its action, but its state is not the page's.
+#[test]
+fn a_result_about_an_earlier_offer_answers_without_mirroring_its_state() {
+    let files = Files::new();
+    let (mut origin, _) = text_origin(&files, "a.txt", &SUPPORTED_KINDS);
+    let offer = origin.presenter.last("page.request").unwrap()["page"]["offer"]
+        .as_i64()
+        .unwrap();
+    for (offer, wrapped) in [(offer - 1, false), (offer, true)] {
+        let waiting = begin(&mut origin, SessionCmd::OverlayWrap, |a| a.mode = Some("on".to_owned()));
+        let command = last_command(&origin);
+        let state = json!({"revision": 0, "wrap": true});
+        answer(
+            &mut origin,
+            &command,
+            &json!({"ok": true, "state": state, "offer": offer}),
+        );
+        assert!(answered(step(&mut origin.fixture().core, waiting)).ok);
+        assert_eq!(text_node(&mut origin)["wrap"] == json!(true), wrapped, "offer {offer}");
+    }
+}
+
 /// Upstream's capability split: a presenter that does not list `page.text` is sent nothing and the local refusal
 /// answers.
 #[test]

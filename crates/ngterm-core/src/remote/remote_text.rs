@@ -366,16 +366,19 @@ impl Core {
     }
 
     /// Applies the state a presenter's result carries, then hands the result to the action waiting for it (upstream's
-    /// `receiveRemoteTextResult`). A result from a presenter that no longer holds the page is dropped.
+    /// `receiveRemoteTextResult`). A result from a presenter that no longer holds the page is dropped, and the state of
+    /// an earlier hand-over is not mirrored.
     pub(super) fn receive_remote_text_result(&mut self, session: Uuid, result: &PresentationPageResult) {
         let held = self
             .presented_session(session)
             .and_then(|found| found.remote_overlays().slot_of_job(&result.page))
-            .is_some_and(|slot| self.page_shown_by_owner(slot));
-        if !held {
+            .filter(|slot| self.page_shown_by_owner(slot));
+        let Some(page) = held.and_then(|slot| slot.page.as_ref()) else {
             return;
-        }
-        if let Some(state) = &result.state
+        };
+        let current = result.offer.is_none() || result.offer == page.offer;
+        if current
+            && let Some(state) = &result.state
             && let Some(store) = self.library_mut().store_for_session_mut(session)
         {
             store.mirror_remote_text(session, &result.page, state);

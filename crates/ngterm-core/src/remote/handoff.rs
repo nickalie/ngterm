@@ -256,7 +256,7 @@ impl Core {
     }
 
     /// Applies what viewer `from` sent about work it was handed (upstream's `receivePresenterFrame`): an overlay or page
-    /// report counts only from the viewer that owns what it names.
+    /// report counts only from the viewer that owns what it names, or from the last holder of a parked page.
     pub(crate) fn receive_presenter_frame(&mut self, session: Uuid, from: i64, body: Body) {
         if !self.sender_owns(session, from, &body) {
             return;

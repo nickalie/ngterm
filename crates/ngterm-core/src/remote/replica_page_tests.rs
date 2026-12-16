@@ -261,7 +261,10 @@ fn requests_after_helper_exit_fail_once_before_the_page_sweep() {
     // The sweep tells the origin once, and a page already released says nothing more.
     core.replica_page_released(key.page);
     core.replica_page_released(key.page);
-    assert_eq!(origin.heard("page.closed"), [json!({"page": request.page})]);
+    assert_eq!(
+        origin.heard("page.closed"),
+        [json!({"page": request.page, "reason": "channel-lost"})]
+    );
     assert!(origin.heard("page.detached").is_empty());
 }
 

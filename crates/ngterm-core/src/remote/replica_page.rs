@@ -23,9 +23,9 @@
 //!   (`offer`). A departure that leaves the page open (an extension beyond upstream, where each of them sends
 //!   `page.closed` too) tells an origin whose hello answer lists [`PAGE_DETACHED_KIND`] less: the helper's end sends
 //!   `page.detached`, so the origin parks the page while the stream lives on, and the stream's loss, the row leaving
-//!   and the quit send nothing, as the stream's end parks it there. An older origin still hears `page.closed` for the
-//!   helper's end and the row leaving (`page.rejected` for a loopback page whose forward is not up yet); on the
-//!   stream's loss and the quit no link is left to carry it.
+//!   and the quit send nothing, as the stream's end parks it there. An older origin hears `page.closed`, with
+//!   the `channel-lost` reason for the helper's end and plain for the row leaving (`page.rejected` for a loopback page
+//!   whose forward is not up yet); on the stream's loss and the quit no link is left to carry it.
 //!
 //! The viewer's hello lists the page kinds only when this build can show a page (the web views are built in and can
 //! run), where upstream's hello lists them always: an origin then keeps its own refusal instead of handing over a page
@@ -327,7 +327,7 @@ enum Departure {
 struct ReplicaRecord {
     session: Uuid,
     origin: Uuid,
-    /// The hand-over's number, which every report about the page echoes.
+    /// The hand-over's number, which every report of the page's state or end echoes.
     offer: Option<i64>,
     link: Option<PageLink>,
     /// The last origin command applied.
@@ -1181,7 +1181,11 @@ impl Core {
         let state = self
             .replica_page_slot(local)
             .and_then(|(_, page)| remote_text::text_state(page));
-        let result = PresentationPageResult::new(command, outcome, state);
+        let record = self.remote.viewer.pages.records.get(&local);
+        let result = PresentationPageResult {
+            offer: record.and_then(|record| record.offer),
+            ..PresentationPageResult::new(command, outcome, state)
+        };
         self.answer_origin(session, Body::PageResult(result));
     }
 
@@ -1306,9 +1310,11 @@ impl Core {
         }
     }
 
-    /// What the origin of `record` hears as it leaves: `page.closed` for a close of the page, and for any departure
-    /// toward an origin that predates `page.detached` (or for a page companion's own page, kept as it was); otherwise
-    /// `page.detached` for the helper's end and nothing when the row, the stream or the app went.
+    /// What the origin of `record` hears as it leaves: `page.closed` for a close of the page, and with the
+    /// `channel-lost` reason for a page the origin took back, whatever the origin speaks. The helper's end sends
+    /// `page.detached`, and the row, the stream or the app going sends nothing. An origin that predates `page.detached`
+    /// (or a page companion's own page) hears `page.closed` for these two as from upstream's viewer: with the
+    /// `channel-lost` reason for the helper's end, plain when the row went.
     fn replica_release_notice(&self, record: &ReplicaRecord) -> Option<Body> {
         let mut change = PresentationPageChange {
             offer: record.offer,
@@ -1316,14 +1322,14 @@ impl Core {
         };
         let detaching = record.companion.is_none() && self.origin_speaks(record.session, PAGE_DETACHED_KIND);
         match record.departure {
-            Some(Departure::Detached) if detaching => Some(Body::PageDetached(change)),
-            Some(Departure::Gone) if detaching => None,
-            Some(Departure::TakenBack) => {
+            Some(Departure::Detached) if detaching => return Some(Body::PageDetached(change)),
+            Some(Departure::Gone) if detaching => return None,
+            Some(Departure::Detached | Departure::TakenBack) => {
                 change.reason = Some(PresentationPageChange::CHANNEL_LOST.to_owned());
-                Some(Body::PageClosed(change))
             }
-            _ => Some(Body::PageClosed(change)),
+            Some(Departure::Gone) | None => {}
         }
+        Some(Body::PageClosed(change))
     }
 
     /// Brings every replica in line after a commit: requests made for a load the page left are withdrawn, and each

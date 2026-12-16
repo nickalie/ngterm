@@ -243,6 +243,61 @@ fn a_late_answer_to_the_park_leaves_the_page_handed_back_to_the_same_desktop_ope
     assert!(origin.node()["htmlOverlays"][0].is_null());
 }
 
+/// The desktop user's close can cross the park that the phone's leave makes: it still ends the page.
+#[test]
+fn a_close_that_crosses_the_phone_leaving_ends_the_parked_page() {
+    let phone = phone_kinds();
+    let mut origin = Origin::new(false, &listed(&phone));
+    let (serial, desktop) = attach(&mut origin, &SUPPORTED_KINDS);
+    let page = page_id(&open_page(&mut origin));
+    let offer = desktop.last("page.request").unwrap()["page"]["offer"].clone();
+    origin.live.fixture.core.presentation_closed(origin.serial);
+    origin.live.fixture.core.commit();
+    assert_eq!(origin.node()["htmlOverlays"][0]["parked"], json!(true));
+
+    let closed = json!({"kind": "page.closed", "page": {"page": page, "offer": offer}});
+    origin
+        .live
+        .fixture
+        .core
+        .presentation_line(serial, &frame(&desktop, &closed));
+    origin.live.fixture.core.commit();
+    assert!(origin.node()["htmlOverlays"][0].is_null());
+    assert_eq!(origin.outcome(&page)["outcome"], "dismissed");
+}
+
+/// A pane page that waits for its pane holds the pages after it back; its last holder's late close hands them on.
+#[test]
+fn a_late_close_of_a_waiting_pane_page_hands_on_what_it_held_back() {
+    let phone = phone_kinds();
+    let mut origin = Origin::new(true, &listed(&phone));
+    let (serial, desktop) = attach(&mut origin, &SUPPORTED_KINDS);
+    let left = page_id(&origin.open("https://example.com/", |a| a.pane = Some("left".to_owned())));
+    let offer = desktop.last("page.request").unwrap()["page"]["offer"].clone();
+    let cover = page_id(&origin.open(FILE, |a| a.size_percent = Some(60)));
+    origin.live.fixture.core.presentation_closed(origin.serial);
+    let session = origin.session();
+    let store = origin.live.fixture.store_mut().unwrap();
+    store.set_split_focus(session, true);
+    store.set_split_visibility(session, false, None);
+    origin.live.fixture.core.commit();
+    attach(&mut origin, &listed(&phone));
+    assert_eq!(desktop.frames("page.request").len(), 2, "both pages wait");
+
+    let closed = json!({"kind": "page.closed", "page": {"page": left, "offer": offer}});
+    origin
+        .live
+        .fixture
+        .core
+        .presentation_line(serial, &frame(&desktop, &closed));
+    // read before a commit, which hands pages on by itself
+    let requests = desktop.frames("page.request");
+    assert_eq!(requests.len(), 3);
+    assert_eq!(requests[2]["page"]["page"], json!(cover));
+    origin.live.fixture.core.commit();
+    assert_eq!(origin.outcome(&left)["outcome"], "dismissed");
+}
+
 /// A viewer that echoes the offer names the hand-over it reports on: its real close of the first replica can arrive with
 /// no answer to the park behind it, and nothing about the first hand-over touches the second.
 #[test]
