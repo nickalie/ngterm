@@ -90,7 +90,7 @@ without Windows:
 
 ```sh
 CONFORMANCE_GUEST_ORIGIN="env PYTHONPATH=$PWD/conformance python3 -m agterm_conformance.guest_origin --stage $PWD/target/conformance-stage" \
-  conformance/tools/run-linux.sh --stage target/conformance-stage -- --only-requiring posix-origin
+  conformance/tools/run-linux.sh --stage target/conformance-stage -- --only-requiring posix-origin -k headless
 ```
 
 `--only-requiring CAPABILITY` runs only the tests that require it, as a partial run.
