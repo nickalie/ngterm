@@ -278,15 +278,13 @@ outcome pending (`parked: true` in `htmlOverlays` and `remoteOverlays`), tells a
 hands it again, as a fresh `page.request` under a new claim token, to the next presenter granted the session that
 lists the page kinds. A presenter whose own helper for the page ends sends `page.detached`, a presentation kind of
 this build listed in its hello and echoed by the origin, which parks the page the same way. An origin that does not
-echo it gets `page.closed` with upstream's `channel-lost` reason instead. An agterm origin applies its own rule for a
-lost page to it: it offers a loaded page again, and can end a page that was lost before it loaded. This build's origin
-parks a page for that reason too. A close of the page alone sends a plain `page.closed`. When the row goes, an origin
-that echoes `page.detached` hears nothing. Each other origin gets a plain `page.closed`, or `page.rejected` for a
-loopback page whose forward is not up yet. The end of the stream or of the app sends nothing to any origin. The end of
-the page's channel can arrive before a viewer's plain `page.closed`. The `offer` number of the request, which the
-presenter echoes in each report of the page's state or end, lets the late close end the parked page. A report without
-it (a viewer of v0.2.15 or older) changes nothing on a parked page. After the next presenter takes the page, a late
-close of the earlier one also changes nothing, where upstream ends the page. Its tests are in
+echo it gets `page.closed` with upstream's `channel-lost` reason, and an agterm origin applies its own rule for a lost
+page to that. This build's origin parks a page for that reason too. A close of the page alone sends a plain
+`page.closed`. When the row goes, an origin that echoes `page.detached` hears nothing, and each other origin gets a
+plain `page.closed`. The end of the stream or of the app sends nothing. The end of the page's channel can arrive before
+the viewer's `page.closed`. The `offer` number of the request, which each report echoes, lets that late close end the
+parked page. A close without it (a viewer of v0.2.15 or older) leaves the page parked. After the next presenter takes
+the page, a late close of the earlier one changes nothing, where upstream ends the page. Its tests are in
 `tests/protocol/test_live_sessions.py` (`PAGES_SURVIVE`): a presenter that goes and the next one that attaches, and a
 page closed meanwhile that is not handed on; the upstream test of a helper that goes branches on the claim. They need
 Live sessions too, so the zsh and fish legs run with `--must-pass pages-survive`. The build claims it on every OS

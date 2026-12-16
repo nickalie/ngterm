@@ -25,8 +25,7 @@
 //!   `page.detached`, so the origin parks the page while the stream lives on, and the stream's loss, the row leaving
 //!   and the quit send nothing, as the stream's end parks it there. An older origin hears `page.closed`, with
 //!   the `channel-lost` reason for the helper's end and plain for the row leaving; on the stream's loss and the quit no
-//!   link is left to carry it. A loopback page that waits for its forward follows the same rule, but an older origin
-//!   hears `page.rejected` for it when the row leaves.
+//!   link is left to carry it. A loopback page that waits for its forward follows the same rule.
 //!
 //! The viewer's hello lists the page kinds only when this build can show a page (the web views are built in and can
 //! run), where upstream's hello lists them always: an origin then keeps its own refusal instead of handing over a page
@@ -84,7 +83,6 @@ const INVALID_PAGE: &str = "invalid page id";
 const INVALID_URL: &str = "invalid url";
 const NO_HELPER: &str = "no page helper";
 /// A loopback page whose row here left before its forward was up, told to an origin that predates `page.detached`.
-const ROW_LEFT: &str = "the session's row on the presenting machine closed";
 /// The MIME type of an answer that named none.
 const OCTET_STREAM: &str = "application/octet-stream";
 /// The most a log tail's answer carries: the tail window and the byte before it.
@@ -619,23 +617,27 @@ impl Core {
             .replica_page_slot(local)
             .and_then(|(_, overlay)| overlay.replica_of)
             .ok_or(NOT_SHOWN)?;
-        self.follow_replica(local, session, origin, None);
-        if let Some(record) = self.remote.viewer.pages.records.get_mut(&local) {
-            record.offer = page.offer;
-        }
+        self.follow_replica(local, session, origin, page.offer, None);
         Ok(local)
     }
 
     /// Follows page `local`, which session `session` shows for page `origin`; `companion` is the origin's host for a
     /// page companion's own page.
-    fn follow_replica(&mut self, local: Uuid, session: Uuid, origin: Uuid, companion: Option<String>) {
+    fn follow_replica(
+        &mut self,
+        local: Uuid,
+        session: Uuid,
+        origin: Uuid,
+        offer: Option<i64>,
+        companion: Option<String>,
+    ) {
         self.track_page(local);
         self.remote.viewer.pages.records.insert(
             local,
             ReplicaRecord {
                 session,
                 origin,
-                offer: None,
+                offer,
                 link: None,
                 applied_seq: 0,
                 reported: None,
@@ -664,7 +666,7 @@ impl Core {
         host: &str,
         serve: &[String],
     ) {
-        self.follow_replica(local, row, origin, Some(host.to_owned()));
+        self.follow_replica(local, row, origin, None, Some(host.to_owned()));
         self.start_page_helper(local, serve);
     }
 
@@ -678,7 +680,7 @@ impl Core {
         origin: Uuid,
         serve: super::catalog::page::ServeCommand,
     ) {
-        self.follow_replica(local, row, origin, None);
+        self.follow_replica(local, row, origin, None, None);
         if let Some(record) = self.remote.viewer.pages.records.get_mut(&local) {
             record.lease = serve.lease;
         }
@@ -829,7 +831,7 @@ impl Core {
     }
 
     /// A forward's helper ended: the origin of a page that waits for it hears what it hears for a shown page
-    /// ([`Core::departure_notice`]), a page loading through it closes. Whether `key` names a forward.
+    /// ([`Core::report_departure`]), a page loading through it closes. Whether `key` names a forward.
     fn tunnel_closed(&mut self, key: HelperKey, reason: &str) -> bool {
         let pages = &mut self.remote.viewer.pages;
         if pages
@@ -838,9 +840,8 @@ impl Core {
             .is_some_and(|pending| pending.tunnel.key == key)
         {
             if let Some(pending) = pages.pending.remove(&key.page) {
-                pending.tunnel.stop();
                 tracing::info!(host = %pending.host, %reason, "a page's forward ended before the page was placed");
-                self.report_waiting_page(pending, Some(Departure::Detached));
+                self.waiting_page_left(pending, Some(Departure::Detached));
             }
             return true;
         }
@@ -858,7 +859,7 @@ impl Core {
         true
     }
 
-    fn reject_page(&mut self, session: Uuid, page: PresentationPage, reason: String) {
+    pub(super) fn reject_page(&mut self, session: Uuid, page: PresentationPage, reason: String) {
         self.answer_origin(
             session,
             Body::PageRejected(PresentationPageChange {
@@ -869,38 +870,32 @@ impl Core {
         );
     }
 
-    /// Tells the origin that a page whose forward was not up yet left, as it hears of a shown page.
-    fn report_waiting_page(&mut self, pending: PendingTunnel, departure: Option<Departure>) {
-        let PendingTunnel { page, session, .. } = pending;
+    /// Stops the forward of a page that was not placed yet; its origin hears what it hears for a shown page.
+    fn waiting_page_left(&mut self, pending: PendingTunnel, departure: Option<Departure>) {
+        pending.tunnel.stop();
         let change = PresentationPageChange {
-            offer: page.offer,
-            ..PresentationPageChange::page(page.page)
+            offer: pending.page.offer,
+            ..PresentationPageChange::page(pending.page.page)
         };
-        let detaching = self.origin_speaks(session, PAGE_DETACHED_KIND);
-        if let Some(notice) = Self::departure_notice(change, departure, detaching) {
-            self.answer_origin(session, notice);
-        }
+        let detaching = self.origin_speaks(pending.session, PAGE_DETACHED_KIND);
+        self.report_departure(pending.session, change, departure, detaching);
     }
 
-    /// Stops the forwards waiting for `session`'s pages, or for its page `origin` alone, and returns their pages. The
-    /// origin hears nothing of it here.
-    fn cancel_pending_tunnels(&mut self, session: Option<Uuid>, origin: Option<&str>) -> Vec<PendingTunnel> {
+    /// Lets the pages of `session` that wait for their forwards go, or its page `origin` alone.
+    fn cancel_pending_tunnels(&mut self, session: Uuid, origin: Option<&str>, departure: Option<Departure>) {
         let pages = &mut self.remote.viewer.pages;
         let cancelled: Vec<Uuid> = pages
             .pending
             .iter()
-            .filter(|(_, pending)| session.is_none_or(|session| pending.session == session))
+            .filter(|(_, pending)| pending.session == session)
             .filter(|(_, pending)| origin.is_none_or(|origin| pending.page.page == origin))
             .map(|(id, _)| *id)
             .collect();
-        let stopped: Vec<PendingTunnel> = cancelled
-            .into_iter()
-            .filter_map(|id| pages.pending.remove(&id))
-            .collect();
-        for pending in &stopped {
-            pending.tunnel.stop();
+        for id in cancelled {
+            if let Some(pending) = self.remote.viewer.pages.pending.remove(&id) {
+                self.waiting_page_left(pending, departure);
+            }
         }
-        stopped
     }
 
     /// Whether page `local` still has its channel: a helper that did not start closed it before the reply.
@@ -978,11 +973,8 @@ impl Core {
     pub(crate) fn close_replica_page(&mut self, close: &PresentationPageChange, session: Uuid) {
         let origin = close.page.as_str();
         let departure = close.channel_lost().then_some(Departure::TakenBack);
-        let waited = self.cancel_pending_tunnels(Some(session), Some(origin));
+        self.cancel_pending_tunnels(session, Some(origin), departure);
         let Some((pane, local)) = self.replica_local(origin, session) else {
-            for pending in waited {
-                self.report_waiting_page(pending, departure);
-            }
             return;
         };
         if let Some(departure) = departure {
@@ -998,15 +990,9 @@ impl Core {
 
     /// Takes down every page `session` shows for its origin (upstream's `closeReplicaPages`), as its stream or its row
     /// goes: none of them is closed, so an origin that speaks `page.detached` keeps them for the next presenter, a
-    /// loopback page still waiting for its forward included (an older origin hears that one refused). A session an
-    /// undoable close holds included.
+    /// loopback page still waiting for its forward included. A session an undoable close holds included.
     pub(crate) fn close_replica_pages(&mut self, session: Uuid) {
-        let waited = self.cancel_pending_tunnels(Some(session), None);
-        if !self.origin_speaks(session, PAGE_DETACHED_KIND) {
-            for pending in waited {
-                self.reject_page(session, pending.page, ROW_LEFT.to_owned());
-            }
-        }
+        self.cancel_pending_tunnels(session, None, Some(Departure::Gone));
         let Some(found) = self.library_mut().held_session_mut(session) else {
             return;
         };
@@ -1291,9 +1277,7 @@ impl Core {
             ..PresentationPageChange::page(uuid_string(record.origin))
         };
         let detaching = record.companion.is_none() && self.origin_speaks(record.session, PAGE_DETACHED_KIND);
-        if let Some(notice) = Self::departure_notice(change, record.departure, detaching) {
-            self.answer_origin(record.session, notice);
-        }
+        self.report_departure(record.session, change, record.departure, detaching);
         for command in std::mem::take(&mut record.text_actions) {
             self.refuse_text_action(&command, record.session, NOT_SHOWN);
         }
@@ -1311,25 +1295,28 @@ impl Core {
         }
     }
 
-    /// What the origin hears as the page `change` names leaves: `page.closed` for a close of the page, and with the
-    /// `channel-lost` reason for a page the origin took back, whatever the origin speaks. The helper's end sends
-    /// `page.detached`, and the row, the stream or the app going sends nothing. When not `detaching` (an origin that
-    /// predates `page.detached`, or a page companion's own page), it hears `page.closed` for these two as from
-    /// upstream's viewer: with the `channel-lost` reason for the helper's end, plain when the row went.
-    fn departure_notice(
+    /// Tells the origin that the page `change` names left this machine, the one rule for every departure: `page.closed`
+    /// for a close of the page, and with the `channel-lost` reason for a page the origin took back. An origin that is
+    /// `detaching` hears `page.detached` for the helper's end and nothing when the row, the stream or the app went. Each
+    /// other one (and a page companion's own page) hears what upstream's viewer sends: `page.closed`, with the
+    /// `channel-lost` reason for the helper's end.
+    fn report_departure(
+        &self,
+        session: Uuid,
         mut change: PresentationPageChange,
         departure: Option<Departure>,
         detaching: bool,
-    ) -> Option<Body> {
-        match departure {
-            Some(Departure::Detached) if detaching => return Some(Body::PageDetached(change)),
-            Some(Departure::Gone) if detaching => return None,
+    ) {
+        let notice = match departure {
+            Some(Departure::Gone) if detaching => return,
+            Some(Departure::Detached) if detaching => Body::PageDetached(change),
+            Some(Departure::Gone) | None => Body::PageClosed(change),
             Some(Departure::Detached | Departure::TakenBack) => {
                 change.reason = Some(PresentationPageChange::CHANNEL_LOST.to_owned());
+                Body::PageClosed(change)
             }
-            Some(Departure::Gone) | None => {}
-        }
-        Some(Body::PageClosed(change))
+        };
+        self.answer_origin(session, notice);
     }
 
     /// Brings every replica in line after a commit: requests made for a load the page left are withdrawn, and each
@@ -1368,7 +1355,9 @@ impl Core {
     /// Closes every replica's channel and stops its helper (the quit path); what still waits on one fails. No page is
     /// closed by it, so an origin that speaks `page.detached` keeps each for the next presenter.
     pub(crate) fn shutdown_replica_channels(&mut self) {
-        self.cancel_pending_tunnels(None, None);
+        for (_, pending) in self.remote.viewer.pages.pending.drain() {
+            pending.tunnel.stop();
+        }
         for record in self.remote.viewer.pages.records.values_mut() {
             record.departure.get_or_insert(Departure::Gone);
             if let Some(tunnel) = record.tunnel.take() {

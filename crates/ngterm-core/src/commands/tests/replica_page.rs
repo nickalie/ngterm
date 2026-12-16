@@ -537,22 +537,6 @@ fn the_origin_reads_its_own_address_back_from_a_forwarded_page() {
 }
 
 #[test]
-fn a_forward_that_ends_before_it_is_up_tells_the_origin_that_the_page_is_lost() {
-    let mut replica = Replica::new();
-    let index = replica.request_loopback("http://127.0.0.1:47231/");
-
-    replica.tunnel_closed(index, "exit status 255");
-
-    assert!(replica.session().overlay.page().is_none());
-    assert_eq!(
-        replica.payloads("page.closed"),
-        [json!({"page": ORIGIN, "reason": "channel-lost"})]
-    );
-    assert!(replica.rejections().is_empty());
-    assert!(replica.launch(index).helper.0.borrow().stopped);
-}
-
-#[test]
 fn a_forward_that_ends_later_closes_its_page_and_tells_the_origin() {
     let mut replica = Replica::new();
     let index = replica.request_loopback("http://127.0.0.1:47231/");
@@ -614,22 +598,6 @@ fn the_origin_closing_a_page_still_waiting_for_its_forward_drops_the_forward() {
     assert!(
         replica.session().overlay.page().is_none(),
         "a page its origin closed is never placed"
-    );
-}
-
-#[test]
-fn the_row_leaving_before_the_forward_is_up_ends_it_and_refuses_the_page() {
-    let mut replica = Replica::new();
-    let index = replica.request_loopback("http://127.0.0.1:47231/");
-    let id = replica.id();
-
-    replica.viewer.fixture.store_mut().unwrap().close_session(id);
-    replica.commit();
-
-    assert!(replica.launch(index).helper.0.borrow().stopped);
-    assert_eq!(
-        replica.rejections(),
-        [json!({"page": ORIGIN, "reason": "the session's row on the presenting machine closed"})]
     );
 }
 
@@ -1733,96 +1701,52 @@ fn show_forwarded(replica: &mut Replica) {
     assert!(replica.session().html_overlay_active());
 }
 
-/// Upstream's offer echo: each report names the hand-over it is about, and the answer to a page the origin took back
+/// Upstream's offer echo: each report names the hand-over it is about. The answer to a page the origin took back also
 /// says so, which tells it from a close made here.
 #[test]
 fn every_report_about_a_page_echoes_its_offer() {
-    let offered = |source: Value| {
+    type Act = fn(&mut Replica);
+    let file = || Replica::file(None);
+    let loopback = || Replica::url("http://localhost:8000/");
+    let nothing: Act = |_| {};
+    let taken_back: Act = |replica| {
+        replica.origin_frame("page.close", json!({"page": ORIGIN, "reason": "channel-lost"}));
+    };
+    let helper_ends: Act = |replica| replica.tunnel_closed(0, "ssh exited");
+    let hidden: Act = |replica| {
+        replica.origin_frame("page.command", json!({"page": ORIGIN, "seq": 1, "action": "hide"}));
+    };
+    let closed: Act = |replica| {
+        let id = replica.id();
+        replica.viewer.fixture.store_mut().unwrap().close_overlay(id);
+        replica.commit();
+    };
+    let wrapped: Act = |replica| {
+        text_command(replica, 1, &json!({"action": "wrap", "toggle": "on"}));
+        run_text_steps(replica);
+    };
+    let text = || text_page("/tmp/a.txt", None)["source"].clone();
+    let lost = json!("channel-lost");
+    for (source, act, kind, reason) in [
+        (file(), hidden, "page.state", Value::Null),
+        (file(), closed, "page.closed", Value::Null),
+        (file(), taken_back, "page.closed", lost.clone()),
+        (file(), helper_ends, PAGE_DETACHED_KIND, Value::Null),
+        (loopback(), taken_back, "page.closed", lost),
+        (loopback(), helper_ends, PAGE_DETACHED_KIND, Value::Null),
+        (text(), wrapped, "page.result", Value::Null),
+        (Replica::url("http://"), nothing, "page.rejected", json!("invalid url")),
+    ] {
+        let mut replica = Replica::origin(true);
         let mut page = Replica::page(source);
         page["offer"] = json!(7);
-        page
-    };
-    let shown = |replica: &mut Replica| replica.request(offered(Replica::file(None)));
-
-    let mut replica = Replica::origin(true);
-    shown(&mut replica);
-    replica.origin_frame("page.command", json!({"page": ORIGIN, "seq": 1, "action": "hide"}));
-    assert_eq!(replica.states().last().unwrap()["offer"], json!(7));
-    let id = replica.id();
-    replica.viewer.fixture.store_mut().unwrap().close_overlay(id);
-    replica.commit();
-    assert_eq!(replica.payloads("page.closed"), [json!({"page": ORIGIN, "offer": 7})]);
-
-    let lost = json!({"page": ORIGIN, "reason": "channel-lost", "offer": 7});
-    let close = json!({"page": ORIGIN, "reason": "channel-lost"});
-    let mut replica = Replica::origin(true);
-    shown(&mut replica);
-    replica.origin_frame("page.close", close.clone());
-    assert_eq!(replica.payloads("page.closed"), std::slice::from_ref(&lost));
-
-    let mut replica = Replica::origin(true);
-    replica.request(offered(Replica::url("http://localhost:8000/")));
-    replica.origin_frame("page.close", close);
-    assert_eq!(
-        replica.payloads("page.closed"),
-        std::slice::from_ref(&lost),
-        "its forward is not up yet"
-    );
-
-    let mut replica = Replica::origin(true);
-    shown(&mut replica);
-    let key = replica.launch(0).key;
-    replica.viewer.fixture.core.page_helper_closed(key, "helper exited");
-    replica.commit();
-    assert_eq!(
-        replica.payloads(PAGE_DETACHED_KIND),
-        [json!({"page": ORIGIN, "offer": 7})]
-    );
-
-    let mut replica = Replica::origin(false);
-    shown(&mut replica);
-    let key = replica.launch(0).key;
-    replica.viewer.fixture.core.page_helper_closed(key, "helper exited");
-    replica.commit();
-    assert_eq!(
-        replica.payloads("page.closed"),
-        std::slice::from_ref(&lost),
-        "an agterm origin ends the page on a close without the reason"
-    );
-
-    let mut replica = Replica::origin(false);
-    replica.request(offered(Replica::url("http://localhost:8000/")));
-    replica.tunnel_closed(0, "ssh exited");
-    assert_eq!(replica.payloads("page.closed"), [lost], "its forward never came up");
-    assert!(replica.rejections().is_empty());
-
-    let mut replica = Replica::origin(true);
-    let mut text = text_page("/tmp/a.txt", None);
-    text["offer"] = json!(7);
-    replica.request(text);
-    text_command(&mut replica, 1, &json!({"action": "wrap", "toggle": "on"}));
-    run_text_steps(&mut replica);
-    assert_eq!(results(&replica)[0]["offer"], json!(7));
-
-    let mut replica = Replica::origin(true);
-    replica.request(offered(Replica::url("http://localhost:8000/")));
-    let key = replica.launch(0).key;
-    replica.viewer.fixture.core.page_helper_closed(key, "ssh exited");
-    replica.commit();
-    assert_eq!(
-        replica.payloads(PAGE_DETACHED_KIND),
-        [json!({"page": ORIGIN, "offer": 7})]
-    );
-
-    let mut replica = Replica::origin(true);
-    replica.host.0.borrow_mut().unavailable = Some("no GPU".to_owned());
-    shown(&mut replica);
-    assert_eq!(replica.rejections()[0]["offer"], json!(7));
-
-    let mut replica = Replica::origin(true);
-    *replica.launcher.refuse.borrow_mut() = true;
-    replica.request(offered(Replica::url("http://localhost:8000/")));
-    assert_eq!(replica.rejections()[0]["offer"], json!(7));
+        replica.request(page);
+        act(&mut replica);
+        let reports = replica.payloads(kind);
+        assert_eq!(reports.len(), 1, "{kind}: {reports:?}");
+        assert_eq!(reports[0]["offer"], json!(7), "{kind}");
+        assert_eq!(reports[0]["reason"], reason, "{kind}");
+    }
 }
 
 /// A close of the page itself sends `page.closed` to an origin that speaks `page.detached` too: a close here, and the
@@ -1847,8 +1771,8 @@ fn a_close_of_the_page_sends_page_closed_to_any_origin() {
     }
 }
 
-/// The helper's end (the page channel's, one that could not start, or a loopback page's forward, up or not yet) sends
-/// `page.detached` to an origin that speaks it, which parks the page while the stream lives on; an older origin gets `page.closed` with
+/// The helper's end (the page channel's, one that could not start, or a loopback page's forward) sends `page.detached`
+/// to an origin that speaks it, which parks the page while the stream lives on; an older origin gets `page.closed` with
 /// the reason of a lost channel.
 #[test]
 fn the_helpers_end_detaches_the_page_from_an_origin_that_speaks_it() {
@@ -1874,14 +1798,6 @@ fn the_helpers_end_detaches_the_page_from_an_origin_that_speaks_it() {
             notices(detaching, show_forwarded, forward_ends),
             expected,
             "forward, {detaching}"
-        );
-        let waits = |replica: &mut Replica| {
-            replica.request_loopback("http://127.0.0.1:47231/");
-        };
-        assert_eq!(
-            notices(detaching, waits, forward_ends),
-            expected,
-            "forward not up yet, {detaching}"
         );
     }
 }
@@ -1925,9 +1841,9 @@ fn the_row_leaving_and_the_quit_tell_an_origin_that_speaks_page_detached_nothing
     }
 }
 
-/// The row leaving refuses a loopback page whose forward is not up yet only to an origin that predates `page.detached`.
+/// A loopback page whose forward is not up yet leaves as a shown page does, for the row leaving and the forward ending.
 #[test]
-fn the_row_leaving_refuses_a_page_waiting_for_its_forward_to_an_older_origin_alone() {
+fn a_page_waiting_for_its_forward_is_let_go_as_a_shown_page_is() {
     for detaching in [true, false] {
         let mut replica = Replica::origin(detaching);
         let index = replica.request_loopback("http://127.0.0.1:47231/");
@@ -1935,8 +1851,29 @@ fn the_row_leaving_refuses_a_page_waiting_for_its_forward_to_an_older_origin_alo
         replica.viewer.fixture.store_mut().unwrap().close_session(id);
         replica.commit();
         assert!(replica.launch(index).helper.0.borrow().stopped);
-        let refused = usize::from(!detaching);
-        assert_eq!(replica.rejections().len(), refused, "row left, detaching: {detaching}");
+        let closed = if detaching {
+            vec![]
+        } else {
+            vec![json!({"page": ORIGIN})]
+        };
+        assert_eq!(
+            replica.payloads("page.closed"),
+            closed,
+            "row left, detaching: {detaching}"
+        );
+
+        let mut replica = Replica::origin(detaching);
+        let index = replica.request_loopback("http://127.0.0.1:47231/");
+        replica.tunnel_closed(index, "exit status 255");
+        assert!(replica.session().overlay.page().is_none());
+        assert!(replica.launch(index).helper.0.borrow().stopped);
+        let (kind, notice) = if detaching {
+            (PAGE_DETACHED_KIND, json!({"page": ORIGIN}))
+        } else {
+            ("page.closed", json!({"page": ORIGIN, "reason": "channel-lost"}))
+        };
+        assert_eq!(replica.payloads(kind), [notice], "detaching: {detaching}");
+        assert!(replica.rejections().is_empty());
     }
 }
 

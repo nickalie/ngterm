@@ -810,8 +810,9 @@ fn a_lost_channel_that_the_viewer_reports_first_parks_the_page() {
     }
 }
 
+/// The answer to the take-back, a loss, a state, and a close of another hand-over.
 #[test]
-fn the_answer_to_a_page_taken_back_leaves_it_parked() {
+fn a_parked_page_takes_no_report_but_its_own_end() {
     let mut served = Served::new();
     let page = served.open_file(true);
     let offer = served.offer();
@@ -820,20 +821,8 @@ fn the_answer_to_a_page_taken_back_leaves_it_parked() {
     let close = served.origin.presenter.last("page.close").unwrap()["page"].clone();
     assert_eq!(close["reason"], "channel-lost");
     served.report("page.closed", &page, &offer, Some("channel-lost"));
-    served.assert_parked(&page);
-    served.report("page.closed", &page, &json!(i64::MAX), None);
-    served.assert_parked(&page);
     served.report("page.detached", &page, &offer, None);
-    served.assert_parked(&page);
-}
-
-#[test]
-fn a_state_its_channels_end_overtook_changes_nothing_on_the_parked_page() {
-    let mut served = Served::new();
-    let page = served.open_file(true);
-    let offer = served.offer();
-    let channel = served.channel(&page);
-    served.close(&channel);
+    served.report("page.closed", &page, &json!(i64::MAX), None);
     let state = json!({"page": page, "offer": offer, "load": "loaded", "canGoBack": false, "canGoForward": false,
         "hidden": true, "appliedSeq": 0});
     assert_eq!(served.origin.report(&json!({"kind": "page.state", "page": state})), 0);

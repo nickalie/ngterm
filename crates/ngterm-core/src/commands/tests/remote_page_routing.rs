@@ -34,6 +34,12 @@ fn attach(origin: &mut Origin, kinds: &[&str]) -> (u64, Viewer) {
     (serial, viewer)
 }
 
+fn send(origin: &mut Origin, serial: u64, viewer: &Viewer, body: &serde_json::Value) {
+    let core = &mut origin.live.fixture.core;
+    core.presentation_line(serial, &frame(viewer, body));
+    core.commit();
+}
+
 fn mode(viewer: &Viewer) -> &'static str {
     match viewer.kinds().iter().rev().find(|kind| kind.starts_with("presenter.")) {
         Some(kind) if kind == "presenter.granted" => "presenter",
@@ -256,12 +262,7 @@ fn a_close_that_crosses_the_phone_leaving_ends_the_parked_page() {
     assert_eq!(origin.node()["htmlOverlays"][0]["parked"], json!(true));
 
     let closed = json!({"kind": "page.closed", "page": {"page": page, "offer": offer}});
-    origin
-        .live
-        .fixture
-        .core
-        .presentation_line(serial, &frame(&desktop, &closed));
-    origin.live.fixture.core.commit();
+    send(&mut origin, serial, &desktop, &closed);
     assert!(origin.node()["htmlOverlays"][0].is_null());
     assert_eq!(origin.outcome(&page)["outcome"], "dismissed");
 }
@@ -285,20 +286,14 @@ fn a_late_close_of_a_waiting_pane_page_hands_on_what_it_held_back() {
     assert_eq!(desktop.frames("page.request").len(), 2, "both pages wait");
 
     let closed = json!({"kind": "page.closed", "page": {"page": left, "offer": offer}});
-    origin
-        .live
-        .fixture
-        .core
-        .presentation_line(serial, &frame(&desktop, &closed));
-    origin.live.fixture.core.commit();
+    send(&mut origin, serial, &desktop, &closed);
     let requests = desktop.frames("page.request");
     assert_eq!(requests.len(), 3);
     assert_eq!(requests[2]["page"]["page"], json!(cover));
     assert_eq!(origin.outcome(&left)["outcome"], "dismissed");
 }
 
-/// A viewer that echoes the offer names the hand-over it reports on: its real close of the first replica can arrive with
-/// no answer to the park behind it, and nothing about the first hand-over touches the second.
+/// Nothing about the first hand-over touches the second one to the same desktop.
 #[test]
 fn a_report_about_an_earlier_offer_leaves_the_page_the_same_desktop_holds_again() {
     let phone = phone_kinds();
@@ -312,15 +307,14 @@ fn a_report_about_an_earlier_offer_leaves_the_page_the_same_desktop_holds_again(
     attach(&mut origin, &listed(&phone));
     let second = offer();
     assert_ne!(first, second);
-    let mut send = |kind: &str, offer: &serde_json::Value| {
+    let mut report = |kind: &str, offer: &serde_json::Value| {
         let body = json!({"kind": kind, "page": {"page": page, "offer": offer, "load": "loaded", "canGoBack": false,
             "canGoForward": false, "hidden": true, "appliedSeq": 0}});
-        let core = &mut origin.live.fixture.core;
-        core.presentation_line(serial, &frame(&desktop, &body));
-        core.commit();
+        send(&mut origin, serial, &desktop, &body);
         origin.node()["htmlOverlays"][0].clone()
     };
 
+    // the hub takes the first close for the answer to the park, and the second one gets to the page
     for kind in [
         "page.closed",
         "page.closed",
@@ -328,13 +322,13 @@ fn a_report_about_an_earlier_offer_leaves_the_page_the_same_desktop_holds_again(
         "page.detached",
         "page.state",
     ] {
-        let read = send(kind, &first);
+        let read = report(kind, &first);
         assert_eq!(read["id"], json!(page), "{kind}: {read}");
         assert_ne!(read["parked"], json!(true), "{kind}: {read}");
         assert_ne!(read["hidden"], json!(true), "{kind}: {read}");
     }
-    assert_eq!(send("page.state", &second)["hidden"], json!(true));
-    assert!(send("page.closed", &second).is_null());
+    assert_eq!(report("page.state", &second)["hidden"], json!(true));
+    assert!(report("page.closed", &second).is_null());
 }
 
 /// Each close of a page dropped twice before the desktop answered takes its own answer, in whichever order its two

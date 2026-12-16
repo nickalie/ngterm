@@ -93,15 +93,6 @@ pub(crate) enum RemotePageCommand {
     Refused(&'static str),
 }
 
-/// How a viewer's report stands to the page it names.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum PageReport {
-    /// The viewer holds the page.
-    Holder,
-    /// The page was parked on the viewer before the report arrived, and nobody holds it since.
-    Overtaken,
-}
-
 /// A page's full source on the wire (upstream's `presentationSource`): a replica, itself shown for another machine, is
 /// never handed on, and an image only with its probed size, `image_pixels`.
 pub(crate) fn presentation_source(
@@ -546,75 +537,68 @@ impl Core {
         }
     }
 
-    /// How what viewer `from` reports about page `job` under `offer` stands to the page now; `None` for a stale report,
-    /// which changes nothing. A viewer that echoes no offer is matched by its token alone, and its late close cannot be
-    /// told from its answer to the park.
-    fn page_report(&self, session: Uuid, from: i64, job: &str, offer: Option<i64>) -> Option<PageReport> {
-        let slot = self.presented_session(session)?.remote_overlays().slot_of_job(job)?;
-        let page = slot.page.as_ref()?;
-        if offer.is_some() && offer != page.offer {
-            return None;
+    /// Whether a report of viewer `from` under `offer` is about the hand-over `slot`'s page is in now. A parked page is
+    /// still in its last one: the end of its channel can overtake the viewer's close. A report without an offer counts
+    /// only from the holder, as it cannot be told from the answer to the park.
+    fn reports_current_hand_over(slot: &RemoteOverlaySlot, page: &RemotePage, from: i64, offer: Option<i64>) -> bool {
+        match offer {
+            Some(_) if offer != page.offer => false,
+            Some(_) if page.parked => true,
+            _ => !page.parked && slot.owner == from,
         }
-        if !page.parked {
-            return (slot.owner == from).then_some(PageReport::Holder);
-        }
-        (offer.is_some() && page.parked_from == Some(from)).then_some(PageReport::Overtaken)
     }
 
     /// Applies what viewer `from` reported about one of `session`'s pages (upstream's `receiveRemotePageFrame`): a state
     /// is mirrored, a rejection or close ends the page, a loss (`page.detached`, or the `channel-lost` reason) parks it.
-    /// Of a page parked meanwhile only its last holder's own close or rejection counts, which the end of the page's
-    /// channel overtook.
+    /// A parked page only ends.
     pub(super) fn receive_remote_page_frame(&mut self, session: Uuid, from: i64, body: &Body) {
-        let (page, offer) = match body {
+        let (job, offer) = match body {
             Body::PageState(state) => (&state.page, state.offer),
             Body::PageRejected(change) | Body::PageClosed(change) | Body::PageDetached(change) => {
                 (&change.page, change.offer)
             }
             _ => return,
         };
-        let Some(report) = self.page_report(session, from, page, offer) else {
+        let parked = self
+            .presented_session(session)
+            .and_then(|found| found.remote_overlays().slot_of_job(job))
+            .and_then(|slot| slot.page.as_ref().map(|page| (slot, page)))
+            .filter(|(slot, page)| Self::reports_current_hand_over(slot, page, from, offer))
+            .map(|(_, page)| page.parked);
+        let Some(parked) = parked else {
             return;
         };
-        match (body, report) {
-            (Body::PageState(state), PageReport::Holder) => {
+        match body {
+            Body::PageState(state) if !parked => {
                 if let Some(store) = self.library_mut().store_for_session_mut(session) {
                     store.apply_remote_page_state(session, state);
                 }
             }
-            (Body::PageDetached(_), _) => self.lose_reported_page(session, page, report),
-            (Body::PageRejected(change) | Body::PageClosed(change), _) if change.channel_lost() => {
-                self.lose_reported_page(session, page, report);
+            Body::PageDetached(_) => self.detach_remote_page(session, job),
+            Body::PageRejected(change) | Body::PageClosed(change) if change.channel_lost() => {
+                self.detach_remote_page(session, job);
             }
-            (Body::PageRejected(change) | Body::PageClosed(change), _) => {
-                self.end_reported_page(session, body, change, report);
+            Body::PageRejected(change) => {
+                tracing::info!(
+                    reason = change.reason.as_deref().unwrap_or(""),
+                    "the presenter refused a page"
+                );
+                self.end_reported_page(session, job, parked);
             }
+            Body::PageClosed(_) => self.end_reported_page(session, job, parked),
             _ => {}
         }
     }
 
-    fn lose_reported_page(&mut self, session: Uuid, page: &str, report: PageReport) {
-        if report == PageReport::Holder {
-            self.detach_remote_page(session, page);
-        }
-    }
-
-    fn end_reported_page(&mut self, session: Uuid, body: &Body, change: &PresentationPageChange, report: PageReport) {
-        if matches!(body, Body::PageRejected(_)) {
-            tracing::info!(
-                reason = change.reason.as_deref().unwrap_or(""),
-                "the presenter refused a page"
-            );
-        }
+    fn end_reported_page(&mut self, session: Uuid, job: &str, parked: bool) {
         let ended = self
             .library_mut()
             .store_for_session_mut(session)
-            .and_then(|store| store.end_remote_page(session, &change.page));
-        let Some(page) = ended else {
-            return;
-        };
-        self.remote_page_ended(page);
-        if report == PageReport::Overtaken {
+            .and_then(|store| store.end_remote_page(session, job));
+        if let Some(page) = ended {
+            self.remote_page_ended(page);
+        }
+        if parked {
             // a parked pane page waiting for its pane may have held the pages after it back
             self.hand_on_parked_pages(session);
         }
@@ -892,10 +876,8 @@ impl Core {
         }
         let deadline = Instant::now() + PAGE_CLAIM_WINDOW;
         let Some(handed) = self.library_mut().store_for_session_mut(session).and_then(|store| {
-            store.present_remote_page_links(session, &slot.job, &overlay);
-            let handed = store.hand_on_remote_page(session, &slot.job, owner, token, deadline)?;
-            store.offer_remote_page(session, &slot.job, offer);
-            Some(handed)
+            store.present_remote_page(session, &slot.job, &overlay, offer);
+            store.hand_on_remote_page(session, &slot.job, owner, token, deadline)
         }) else {
             return;
         };

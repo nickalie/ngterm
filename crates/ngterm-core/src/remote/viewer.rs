@@ -19,7 +19,7 @@ use super::catalog::pool::{PooledTransport, SshConnectionPool, pane_user, presen
 use super::client::{ClientEffect, LinkKey, PresentationClient, PresentationTransport};
 use super::frames::{
     Body, PresentationAsk, PresentationAskAnswer, PresentationAskRef, PresentationHud, PresentationNotify,
-    PresentationOverlay, PresentationOverlayChange, PresentationPageChange, PresentationPickRef, PresentationSound,
+    PresentationOverlay, PresentationOverlayChange, PresentationPickRef, PresentationSound,
 };
 use super::origin_line::OriginLine;
 use super::reconnect::{ReconnectBook, RemoteLinkNotice, Wait};
@@ -714,14 +714,7 @@ impl Core {
             ClientEffect::OverlayResize(change) => self.resize_replica_overlay(&change, session),
             ClientEffect::PageRequest(page) => {
                 if let Err(reason) = self.show_replica_page(&page, session) {
-                    self.answer_origin(
-                        session,
-                        Body::PageRejected(PresentationPageChange {
-                            page: page.page,
-                            reason: Some(reason),
-                            offer: page.offer,
-                        }),
-                    );
+                    self.reject_page(session, page, reason);
                 }
             }
             ClientEffect::PageClose(change) => self.close_replica_page(&change, session),

@@ -164,8 +164,8 @@ impl Subscriber {
     }
 
     /// Whether `body` answers a close of a replica it was told to drop, each close answered once; what it sends about
-    /// the page after its last answer is about the page handed to it again. One that names its offer says itself which
-    /// hand-over it is about, and a real close can be among them, so the page's owner judges it.
+    /// the page after its last answer is about the page handed to it again. One that names its offer goes on to
+    /// the page, which judges it by that offer.
     fn answers_dropped_page(&mut self, body: &Body) -> bool {
         let (Body::PageRejected(change) | Body::PageClosed(change) | Body::PageDetached(change)) = body else {
             return false;
@@ -753,10 +753,9 @@ impl PresentationHub {
         self.send(body, id)
     }
 
-    /// Tells viewer `owner` to drop its replica of `page`, which stays open here to be handed on. An answer to
-    /// this close that names no offer never reaches the page, which may be handed back to it before that answer arrives.
-    /// One that names its offer does: the page's owner tells it from a real close by the offer and the `channel-lost`
-    /// reason.
+    /// Tells viewer `owner` to drop its replica of `page`, which stays open here to be handed on. Its answer to
+    /// this close never reaches the page, which may be handed back to it before that answer arrives, unless it names its
+    /// offer: its `channel-lost` reason then tells it from a close of the page.
     pub fn drop_page_replica(&mut self, page: String, owner: i64) -> bool {
         let id = SubscriberId(owner);
         let close = Body::PageClose(PresentationPageChange {
