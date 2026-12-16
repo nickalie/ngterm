@@ -4,6 +4,7 @@ from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
+from agterm_conformance import llvm_profiles
 from agterm_conformance.live_client import GONE_GUARD, WINDOWS_GONE_GUARD, leading_client
 from agterm_conformance.piped_process import PipedProcess
 from agterm_conformance.wait import wait_until
@@ -24,7 +25,7 @@ def _printed(process: PtyProcess | PipedProcess, text: str) -> None:
 
 @pytest.fixture
 def instance(tmp_path: Path) -> SimpleNamespace:
-    return SimpleNamespace(live_dir=str(tmp_path / "ngterm-live-x"), home=tmp_path / "home")
+    return SimpleNamespace(live_dir=str(tmp_path / "ngterm-live-x"), home=tmp_path / "home", env={})
 
 
 def test_leading_client_attaches_under_the_attach_contract_claiming_the_lead(
@@ -67,6 +68,18 @@ def test_a_client_with_the_detach_key_attaches_without_the_variable_that_turns_i
     endpoint = {"executable": str(fake), "socketDirectory": instance.live_dir}
     with leading_client(instance, endpoint, "x-abc", detach_key=True) as client:
         _printed(client, "detach []")
+
+
+@pytest.mark.parametrize("pool", ["conformance", "headless"])
+def test_leading_client_writes_its_profile_into_the_instances_pool(
+    tmp_path: Path, instance: SimpleNamespace, monkeypatch: pytest.MonkeyPatch, pool: str
+) -> None:
+    monkeypatch.setenv("CONFORMANCE_COVERAGE_DIR", str(tmp_path / "profiles"))
+    (llvm_profiles.apply_headless if pool == "headless" else llvm_profiles.apply)(instance.env)
+    fake = _script(tmp_path, 'echo "profile $LLVM_PROFILE_FILE"\nexec cat\n')
+    endpoint = {"executable": str(fake), "socketDirectory": instance.live_dir}
+    with leading_client(instance, endpoint, "ngterm-abc") as client:
+        _printed(client, f"/{pool}-%4m.profraw")
 
 
 def test_leading_client_refuses_another_instances_namespace(instance: SimpleNamespace) -> None:

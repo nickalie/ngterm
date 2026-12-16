@@ -260,7 +260,7 @@ if [[ -n "$coverage" ]]; then
             fi
             "$python" -m agterm_conformance.code_coverage e2e --app desktop --platform windows \
                 --profiles "$(win "$cov_target")" --stage-bin "$stage_bin" --release-dir "$(win "$release_dir")" \
-                --repo "$(win "$repo")" --out "$coverage_out" 2>&1 >/dev/null
+                --repo "$(win "$repo")" --out "$coverage_out" --pool conformance 2>&1 >/dev/null
         )"; then
             status=2
             echo "$coverage_error" >&2

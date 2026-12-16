@@ -415,11 +415,11 @@ The headless app has its own e2e report, made outside the suite by `scripts/test
 profiles pooled per binary into `target/llvm-cov-target/headless-e2e/`, `code_coverage.py e2e --app headless
 --platform linux` into `DIR` (docs/development.md > Test).
 
-The suite's headless origins count toward the same app. The processes of a headless origin write their profiles into
-the pool `headless` (`llvm_profiles.apply_headless`), and a Linux coverage run reads that pool alone into
-`coverage-headless/`. The desktop report reads every profile, this pool too. CI's `conformance-report-cov` joins the
-shards' `coverage-headless/lcov.info` with the `headless-e2e` job's report and holds the result by
-`conformance/coverage/e2e-floor-headless-linux.txt`. It uploads the result as `e2e-coverage-headless-linux`. Raise
+The suite's headless origins count toward the same app. The processes of a headless origin write their profiles into the
+pool `headless` (`llvm_profiles.apply_headless`), and a Linux coverage run reads that pool alone into
+`coverage-headless/`. The desktop report leaves this pool out. CI's `conformance-report-cov` joins the shards'
+`coverage-headless/lcov.info` with the `headless-e2e` job's report, refuses a shard that has none, and holds the result
+by `conformance/coverage/e2e-floor-headless-linux.txt`. It uploads the result as `e2e-coverage-headless-linux`. Raise
 this floor from the `summary.md` of that artifact, never from one part alone.
 
 A crate whose % moves between runs of one build has code the suite runs only on some timing. `coverage_diff.py` names

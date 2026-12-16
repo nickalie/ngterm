@@ -32,8 +32,9 @@
 # (agterm_conformance/code_coverage.py e2e --app desktop --platform linux: lcov.info, lcov-measured.info, summary.json
 # and summary.md, the total line % and its distance to 90%, the share the e2e-coverage markers exclude, per crate);
 # a run that left no profile, or a stage that is not the instrumented build, exits 2 with the reason.
-# When a test ran a headless origin, the profiles of its processes alone (the pool `headless`) are read against the
-# headless app's programs too, into DIR/coverage-headless: CI joins the shards' with the headless-e2e job's report.
+# When a test ran a headless origin, the profiles of its processes (the pool `headless`, which the desktop's report
+# leaves out) are read against the headless app's programs, into DIR/coverage-headless: CI joins the shards' with the
+# headless-e2e job's report.
 # Without the app's binary in the stage every test skips and parity reads 0%.
 # Paths and node ids among the PYTEST_ARGS run instead of the layers (a path that is not there exits 2); -k and the
 # rest narrow what runs. --ratchet-only takes its extra paths and node ids with --also, never after --.
@@ -79,7 +80,7 @@ while (($#)); do
         --coverage) coverage=1; shift ;;
         --build-only) build_only=1; shift ;;
         --shard) shard="$2"; shift 2 ;;
-        -h|--help) sed -n '2,45s/^# \{0,1\}//p' "${BASH_SOURCE[0]}"; exit 0 ;;
+        -h|--help) sed -n '2,48s/^# \{0,1\}//p' "${BASH_SOURCE[0]}"; exit 0 ;;
         *) echo "unknown argument: $1" >&2; exit 2 ;;
     esac
 done
@@ -313,7 +314,8 @@ fi
 # --coverage: the desktop app's e2e report of this run's profiles against the instrumented build
 # (agterm_conformance/code_coverage.py e2e) into DIR/coverage; no profiles or a stage that is not that build exits 2
 # with the reason.
-coverage_error=""
+desktop_error=""
+headless_error=""
 e2e_report() ( # APP OUT ARGS...: the reason on stdout when there is no report
     cd "$repo" || exit 2
     export CARGO_TARGET_DIR="$cov_target"
@@ -335,11 +337,14 @@ if [[ -n "$coverage" ]]; then
     # checkout path: with this checkout elsewhere the report finds no app code and the run exits 2
     release_dir="$cov_target/release"
     [[ -d "$release_dir" ]] || release_dir="$stage_bin"
-    if ! coverage_error="$(e2e_report desktop "$coverage_out")" \
-        || { compgen -G "$cov_target/headless-*.profraw" >/dev/null \
-            && ! coverage_error="$(e2e_report headless "$coverage_out-headless" --pool headless)"; }; then
+    if ! desktop_error="$(e2e_report desktop "$coverage_out" --pool conformance)"; then
         status=2
-        echo "$coverage_error" >&2
+        echo "$desktop_error" >&2
+    fi
+    if compgen -G "$cov_target/headless-*.profraw" >/dev/null \
+        && ! headless_error="$(e2e_report headless "$coverage_out-headless" --pool headless)"; then
+        status=2
+        echo "$headless_error" >&2
     fi
 fi
 # The ui ids a passing test of this run exercised (agterm_conformance/coverage.py), counted against the catalog
@@ -402,16 +407,19 @@ if [[ -n "$(git -C "$repo" status --porcelain)" ]]; then build_commit+=" (dirty)
         echo
         echo "### code coverage"
         echo
-        if [[ -z "$coverage_error" ]]; then
+        if [[ -z "$desktop_error" ]]; then
             cat "$out/coverage/summary.md"
             echo
             echo "lcov: \`$out/coverage/lcov.info\`, after the markers: \`$out/coverage/lcov-measured.info\`"
-            if [[ -f "$out/coverage-headless/summary.md" ]]; then
-                echo
-                grep -F '**Total: ' "$out/coverage-headless/summary.md" | sed 's/^\*\*Total/**Headless origins/'
-            fi
         else
-            echo "no report: ${coverage_error#code coverage: }"
+            echo "no report: ${desktop_error#code coverage: }"
+        fi
+        if [[ -n "$headless_error" ]]; then
+            echo
+            echo "no headless report: ${headless_error#code coverage: }"
+        elif [[ -f "$out/coverage-headless/summary.md" ]]; then
+            echo
+            grep -F '**Total: ' "$out/coverage-headless/summary.md" | sed 's/^\*\*Total/**Headless origins/'
         fi
     fi
     echo

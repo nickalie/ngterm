@@ -399,6 +399,7 @@ def test_one_ratchet_list_holds_the_build() -> None:
     assert not (conformance / "rust-gpui-passing.txt").exists()
     help_text = subprocess.run([str(SCRIPT), "--help"], capture_output=True, text=True, check=True).stdout
     assert "conformance/rust-passing.txt" in help_text and "--frontend" not in help_text
+    assert "every checkout. It does not hold back a stand-alone cargo run." in help_text, "the header's last line"
 
 
 def test_a_red_unlisted_test_does_not_fail_the_run(tmp_path: Path, stage: Path, layers: Path) -> None:
@@ -1104,17 +1105,19 @@ def test_a_coverage_run_reports_code_and_catalog_coverage(
     assert re.search(r"^ui ids exercised by a passing test: \d+/\d+ \(\d+\.\d%\)$", catalog, re.MULTILINE), catalog
 
 
+# The probe of `PROFILE_WRITING_TEST`, with a headless origin's profile too.
+HEADLESS_PROFILE_WRITING_TEST = PROFILE_WRITING_TEST.replace(
+    '"conformance-1_0.profraw").write_bytes(b"raw")\n',
+    '"conformance-1_0.profraw").write_bytes(b"raw")\n'
+    '    (Path(app.env["LLVM_PROFILE_FILE"]).parent / "headless-1_0.profraw").write_bytes(b"raw")\n',
+)
+
+
 def test_a_coverage_run_with_a_headless_origin_reports_the_headless_app_too(
     tmp_path: Path, stage: Path, layers: Path, fake_cargo: Path
 ) -> None:
     instrument(stage / "bin" / "ngterm")
-    (layers / "protocol" / "test_probe.py").write_text(
-        PROFILE_WRITING_TEST.replace(
-            '"conformance-1_0.profraw").write_bytes(b"raw")\n',
-            '"conformance-1_0.profraw").write_bytes(b"raw")\n'
-            '    (Path(app.env["LLVM_PROFILE_FILE"]).parent / "headless-1_0.profraw").write_bytes(b"raw")\n',
-        )
-    )
+    (layers / "protocol" / "test_probe.py").write_text(HEADLESS_PROFILE_WRITING_TEST)
     target = tmp_path / "target"
     release = built(stage, target).parent
     shutil.copy2(stage / "bin" / "ngtermctl", stage / "bin" / "ngterm-headless")
@@ -1128,8 +1131,27 @@ def test_a_coverage_run_with_a_headless_origin_reports_the_headless_app_too(
     assert summary["app"] == "headless"
     assert summary["binaries"] == ["ngterm-headless", "ngtermctl", "ngterm-session"]
     assert "Profiles read: 1 pooled" in (tmp_path / "report" / "coverage-headless" / "summary.md").read_text()
-    assert "Profiles read: 2 pooled" in (tmp_path / "report" / "coverage" / "summary.md").read_text()
+    assert "Profiles read: 1 pooled" in (tmp_path / "report" / "coverage" / "summary.md").read_text()
     assert "**Headless origins: 25.00% of lines (2/8)" in report
+
+
+def test_a_failed_headless_report_exits_2_beside_the_desktops(
+    tmp_path: Path, stage: Path, layers: Path, fake_cargo: Path
+) -> None:
+    instrument(stage / "bin" / "ngterm")
+    (layers / "protocol" / "test_probe.py").write_text(HEADLESS_PROFILE_WRITING_TEST)
+    target = tmp_path / "target"
+    release = built(stage, target).parent
+    shutil.copy2(stage / "bin" / "ngtermctl", stage / "bin" / "ngterm-headless")
+    (release / "ngterm-headless").write_bytes(b"another build")
+    completed, report = run(
+        tmp_path, stage, layers, ratchet(tmp_path, PROBE_ID), "--coverage",
+        LAUNCH_PROBE=str(tmp_path / "launch.txt"), CARGO_TARGET_DIR=str(target), FAKE_TERM="quit",
+    )
+    assert completed.returncode == 2, completed.stdout + completed.stderr
+    assert "**Total: 25.00% of lines (2/8)" in report
+    assert "\nno headless report: binary mismatch: " in report
+    assert "\nno report: " not in report
 
 
 def test_a_coverage_run_on_a_stage_from_another_machine_reads_the_staged_programs(
@@ -1162,8 +1184,8 @@ def test_a_coverage_run_without_profiles_exits_2_with_the_reason(
     )
     assert completed.returncode == 2, completed.stdout + completed.stderr
     profiles = target / "llvm-cov-target"
-    assert f"code coverage: no profiles in {profiles}" in completed.stderr
-    assert f"no report: no profiles in {profiles}" in report
+    assert f"code coverage: no `conformance` profiles in {profiles}" in completed.stderr
+    assert f"no report: no `conformance` profiles in {profiles}" in report
     assert "ratchet holds" in report and "### catalog coverage" in report
 
 

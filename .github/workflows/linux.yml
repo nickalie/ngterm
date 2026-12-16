@@ -947,6 +947,7 @@ jobs:
           --out conformance/reports/${{ matrix.out }} shards/*
       # Only a run without a coverage report (exit 2) fails here: the ratchet is the entries above's to judge.
       - name: join the shards and their coverage
+        id: shards
         if: matrix.coverage
         run: |
           status=0
@@ -974,12 +975,16 @@ jobs:
         with:
           name: headless-e2e-coverage-linux
           path: headless-e2e-coverage
-      # a shard set with no headless origin leaves the glob as it is, which the join refuses
+      # a part of the shards gives a total that is too low, so each shard must have its report
       - name: join the headless app's coverage
-        if: ${{ matrix.coverage && !cancelled() && hashFiles('headless-e2e-coverage/lcov.info') != '' }}
+        if: ${{ matrix.coverage && !cancelled() && steps.shards.outcome == 'success' && hashFiles('headless-e2e-coverage/lcov.info') != '' }}
         run: |
           inputs=(--lcov headless-e2e-coverage/lcov.info)
-          for lcov in shards/*/coverage-headless/lcov.info; do inputs+=(--lcov "$lcov"); done
+          for shard in shards/*/; do
+            lcov="${shard}coverage-headless/lcov.info"
+            if [[ ! -f "$lcov" ]]; then echo "::error::no headless coverage report from $shard"; exit 1; fi
+            inputs+=(--lcov "$lcov")
+          done
           python -m agterm_conformance.code_coverage e2e --app headless --platform linux --repo . \
             --out coverage-headless "${inputs[@]}"
           cat coverage-headless/summary.md >> "$GITHUB_STEP_SUMMARY"

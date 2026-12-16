@@ -297,7 +297,7 @@ def test_a_coverage_report_waits_until_the_last_process_of_the_build_ends(
     assert not running_after, "the report was read while the writer still ran"
     # the report was read once the writer ended: here it finds no profile, as the probe's writer writes none
     assert "would write into the profile pool" not in completed.stderr
-    assert "no report: no profiles in" in report, completed.stdout + completed.stderr
+    assert "no report: no `conformance` profiles in" in report, completed.stdout + completed.stderr
 
 
 def test_help_prints_the_whole_header(git_bash: Path) -> None:
