@@ -160,7 +160,8 @@ class AxDriver(Driver):
         self.ax.AXUIElementSetAttributeValue(self.app, "AXFrontmost", True)
 
     def walk(self) -> Iterator[Any]:
-        """Breadth first from the application element, skipping the menu bar."""
+        """Breadth first from the application element, skipping the menu bar. ReadFailed at the end when the app itself
+        went: its elements then read as gone, and the walk would pass for a whole one."""
         queue: deque[tuple[Any, int]] = deque([(self.app, 0)])
         while queue:
             handle, depth = queue.popleft()
@@ -168,6 +169,7 @@ class AxDriver(Driver):
             if depth >= MAX_DEPTH or self._walked(handle, "AXRole") == MENU_BAR_ROLE:
                 continue
             queue.extend((child, depth + 1) for child in self._walked(handle, "AXChildren") or ())
+        self.attribute(self.app, "AXRole")
 
     def snapshot(self, handle: Any) -> Element:
         role = self.attribute(handle, "AXRole")
@@ -195,6 +197,14 @@ class AxDriver(Driver):
         return self.attribute(label, "AXValue") or self.attribute(label, "AXTitle") or None
 
     def _elements(self, ui_id: str) -> list[Element]:
+        """Walks once more when the app drops an element during its read: `all` has no wait that tries again, and the
+        new tree holds the element that replaced it."""
+        try:
+            return self._carrying(ui_id)
+        except ElementGone:
+            return self._carrying(ui_id)
+
+    def _carrying(self, ui_id: str) -> list[Element]:
         return [self.snapshot(handle) for handle in self.walk() if self._walked(handle, "AXIdentifier") == ui_id]
 
     def _snapshots(self, handles: Iterable[Any]) -> list[Element]:

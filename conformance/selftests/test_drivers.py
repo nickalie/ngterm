@@ -542,32 +542,36 @@ def test_ax_retries_a_failed_read(monkeypatch: pytest.MonkeyPatch) -> None:
 
 def test_ax_treats_a_vanished_child_as_absent_but_not_a_vanished_app(monkeypatch: pytest.MonkeyPatch) -> None:
     fake_ax_driver(monkeypatch, FakeAx([], child_error=ax.AX_INVALID_ELEMENT)).absent("add-session")
-    driver = fake_ax_driver(monkeypatch, FakeAx([ax.AX_INVALID_ELEMENT]))
-    with pytest.raises(ReadFailed, match="AXError -25202"):
-        driver.attribute(driver.app, "AXChildren")
+    driver = fake_ax_driver(monkeypatch, FakeAx([ax.AX_INVALID_ELEMENT] * 1000))
+    with pytest.raises(AssertionError, match="still present.*AXError -25202"):
+        driver.absent("add-session", timeout=0.1)
 
 
 class VanishingAx(FakeAx):
-    """The app drops `gone` (the control, the label it links, or "both") after `gone_after` reads of it. A sibling after
-    the control lives on."""
+    """The app drops `gone` (the control, the label it links, "both", or with "app" everything) after `gone_after` reads
+    of it. A sibling after the control lives on. With `replaced`, the tree then lists a new control in its place."""
 
-    def __init__(self, gone: str, gone_after: int, **attributes: Any) -> None:
+    def __init__(self, gone: str, gone_after: int, replaced: bool = False, **attributes: Any) -> None:
         super().__init__([], **attributes)
-        self.gone = (self.dialog, self.label) if gone == "both" else (getattr(self, gone),)
-        self.reads_left = gone_after
         self.sibling = object()
+        self.gone = {
+            "both": (self.dialog, self.label),
+            "app": (self.app, self.dialog, self.label, self.sibling),
+        }.get(gone) or (getattr(self, gone),)
+        self.reads_left = gone_after
+        self.replacement = object() if replaced else self.dialog
 
     def AXUIElementCopyAttributeValue(self, handle: object, name: str, out: None) -> tuple[int, Any]:
-        if handle is self.app and name == "AXChildren":
-            return ax.AX_SUCCESS, [self.dialog, self.sibling]
-        if handle is self.sibling:
-            role = self.shown.get("AXRole", "AXButton")
-            value = {"AXIdentifier": "sibling", "AXRole": role, "AXTitle": "Sibling"}.get(name)
-            return (ax.AX_SUCCESS, value) if value is not None else (ax.AX_NO_VALUE, None)
         if handle in self.gone:
             if self.reads_left == 0:
                 return ax.AX_INVALID_ELEMENT, None
             self.reads_left -= 1
+        if handle is self.app and name == "AXChildren":
+            return ax.AX_SUCCESS, [self.dialog if self.reads_left else self.replacement, self.sibling]
+        if handle is self.sibling:
+            role = self.shown.get("AXRole", "AXButton")
+            value = {"AXIdentifier": "sibling", "AXRole": role, "AXTitle": "Sibling"}.get(name)
+            return (ax.AX_SUCCESS, value) if value is not None else (ax.AX_NO_VALUE, None)
         return super().AXUIElementCopyAttributeValue(handle, name, out)
 
 
@@ -589,14 +593,23 @@ def outcomes_by_reads(monkeypatch: pytest.MonkeyPatch, read: Any, gone: str = "d
     raise AssertionError("the read never ends")
 
 
-def test_ax_an_element_dropped_while_it_is_read_is_retryable_not_an_element_without_a_name(
-    monkeypatch: pytest.MonkeyPatch,
+@pytest.mark.parametrize(("replaced", "dropped"), [(False, []), (True, [WHOLE])])
+def test_ax_all_reads_the_tree_again_when_an_element_is_dropped_while_it_is_read(
+    monkeypatch: pytest.MonkeyPatch, replaced: bool, dropped: list[Element]
 ) -> None:
-    outcomes = outcomes_by_reads(monkeypatch, lambda driver: driver.all("add-session"), shown=SHOWN)
-    assert outcomes[0] == [], "gone before its id was read"
-    assert "retry" in outcomes
+    outcomes = outcomes_by_reads(monkeypatch, lambda driver: driver.all("add-session"), shown=SHOWN, replaced=replaced)
+    assert outcomes[0] == dropped
     assert outcomes[-1] == [WHOLE]
-    assert all(outcome in ([], "retry", [WHOLE]) for outcome in outcomes), outcomes
+    assert all(outcome in (dropped, [WHOLE]) for outcome in outcomes), outcomes
+
+
+@pytest.mark.parametrize("read", [ax.AxDriver.tree_dump, lambda driver: driver.all("add-session")])
+def test_ax_a_walk_that_the_app_does_not_outlive_is_never_a_whole_tree(
+    monkeypatch: pytest.MonkeyPatch, read: Any
+) -> None:
+    outcomes = outcomes_by_reads(monkeypatch, read, gone="app", shown=SHOWN)
+    assert outcomes[0] == "retry"
+    assert all(outcome in ("retry", outcomes[-1]) for outcome in outcomes), outcomes
 
 
 def test_ax_a_dropped_title_element_is_retryable_not_a_control_without_a_name(monkeypatch: pytest.MonkeyPatch) -> None:
