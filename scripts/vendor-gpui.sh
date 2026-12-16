@@ -29,7 +29,8 @@
 #                  refresh sink tests, launcher/portal token sink tests (Ghostty v1.4.0 parity, 0007); per-MIME clipboard and primary selection reads, writes and
 #                  type listings for the Kitty clipboard protocol on Wayland and X11 (0008); a modifier change
 #                  on X11 noted while no window has the keyboard, so its release reaches the window focused since (0009); XKB's
-#                  detectable autorepeat on X11, so a loaded server's autorepeats stay repeats (0010)
+#                  detectable autorepeat on X11, so a loaded server's autorepeats stay repeats (0010); each key release on X11,
+#                  also one right before another (0011)
 #   gpui-pre-windows the native key behind each key event GPUI dispatches on Windows (its scan code, the layout's
 #                  unshifted character, the modifiers with Shift and those the layout used up, the text before Ctrl
 #                  transformations), which GPUI's `Keystroke` drops, for the terminal's physical-key bindings and the

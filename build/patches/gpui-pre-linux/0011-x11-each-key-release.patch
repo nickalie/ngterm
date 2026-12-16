@@ -1,0 +1,57 @@
+The X11 event pump holds back a KeyRelease until it sees the next event, to drop the release of an autorepeat pair. A
+second KeyRelease in the same batch took its place and the first one was lost: the release of `b` in Ctrl+B, when
+Control went up right after it. The app never heard that the key went up. The pump now passes the first one on.
+
+diff -ruN a/src/linux/x11/client.rs b/src/linux/x11/client.rs
+--- a/src/linux/x11/client.rs
++++ b/src/linux/x11/client.rs
+@@ -703,7 +703,7 @@
+                                     events.push(last_keymap_change_event);
+                                 }
+ 
+-                                last_key_release = Some(event);
++                                hold_release(&mut events, &mut last_key_release, event);
+                             }
+                             Event::KeyPress(key_press) => {
+                                 if let Some(last_keymap_change_event) =
+@@ -3386,6 +3386,40 @@
+     focused
+ }
+ 
++/// Holds `release` back until the event after it is known: an autorepeat's press drops it.
++fn hold_release(events: &mut Vec<Event>, held: &mut Option<Event>, release: Event) {
++    events.extend(held.replace(release));
++}
++
++#[cfg(test)]
++mod release_tests {
++    use super::*;
++
++    #[test]
++    fn a_release_right_after_another_one_keeps_both() {
++        let release = |detail| {
++            Event::KeyRelease(xproto::KeyReleaseEvent {
++                response_type: xproto::KEY_RELEASE_EVENT,
++                detail,
++                ..Default::default()
++            })
++        };
++        let (mut events, mut held) = (Vec::new(), None);
++        hold_release(&mut events, &mut held, release(56));
++        assert!(events.is_empty(), "the next event can be the press of an autorepeat");
++        hold_release(&mut events, &mut held, release(37));
++        events.extend(held);
++        let released: Vec<u8> = events
++            .iter()
++            .filter_map(|event| match event {
++                Event::KeyRelease(release) => Some(release.detail),
++                _ => None,
++            })
++            .collect();
++        assert_eq!(released, [56, 37]);
++    }
++}
++
+ #[cfg(test)]
+ mod modifier_tests {
+     use super::*;
