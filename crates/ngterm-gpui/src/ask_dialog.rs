@@ -317,13 +317,10 @@ pub fn shown_scope(session: &Session, shown: bool) -> Option<AskScope> {
     (session.renders_overlay_pane(pane) && !session.scratch_active).then_some(AskScope::Pane(Slot::of_overlay(pane)))
 }
 
-/// Whether a shown terminal ask takes the keyboard (upstream's `wantsFocus`): nothing else holds it and, for a pane
-/// ask, its pane is the focused one.
+/// Whether a shown terminal ask takes the keyboard from the terminal it covers (upstream's `wantsFocus`): for a pane
+/// ask, its pane is the focused one. The deck gives no keyboard while a dialog or the quick terminal holds it.
 #[must_use]
-pub fn wants_focus(session: &Session, focus_blocked: bool) -> bool {
-    if focus_blocked {
-        return false;
-    }
+pub fn wants_focus(session: &Session) -> bool {
     match session.ask_target_pane() {
         None => true,
         Some(pane) => {

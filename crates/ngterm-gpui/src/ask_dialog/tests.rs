@@ -297,8 +297,7 @@ fn a_session_ask_shows_over_its_whole_page() {
         Some(AskScope::Session),
         "a session ask covers the scratch"
     );
-    assert!(wants_focus(session, false));
-    assert!(!wants_focus(session, true));
+    assert!(wants_focus(session));
     let (library, window, id) = store_with(ask(AskStyle::Terminal), Over::Gone);
     let gone = session_of(library.store(window).unwrap(), id);
     assert_eq!(shown_scope(gone, true), None, "a pane that is gone");
@@ -329,14 +328,14 @@ fn a_pane_ask_shows_over_its_pane_while_it_is_laid_out() {
     let session = session_of(store, id);
     assert!(session.split.focused, "a new split focuses right");
     assert_eq!(shown_scope(session, true), None, "its pane is not laid out");
-    assert!(!wants_focus(session, false), "the other pane holds the focus");
+    assert!(!wants_focus(session), "the other pane holds the focus");
     store.set_split_visibility(id, true, None);
     assert_eq!(
         shown_scope(session_of(store, id), true),
         Some(AskScope::Pane(Slot::Primary))
     );
     store.set_split_focus(id, false);
-    assert!(wants_focus(session_of(store, id), false));
+    assert!(wants_focus(session_of(store, id)));
 }
 
 #[test]

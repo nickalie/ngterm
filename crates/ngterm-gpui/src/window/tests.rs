@@ -2717,3 +2717,61 @@ fn the_terminal_has_the_keyboard_as_soon_as_an_alert_is_gone(cx: &mut TestAppCon
     // before the window's next sync: a key typed now must not be lost
     assert!(s.terminal_focused(), "the terminal has the keyboard back");
 }
+
+#[gpui_kit::test]
+fn a_terminal_ask_gets_the_keys_typed_as_soon_as_an_alert_over_it_is_gone(cx: &mut TestAppContext) {
+    let mut s = shell(cx);
+    let session = s.session("var").unwrap();
+    let response = s.state.core.dispatch(&ngterm_proto::Request {
+        cmd: ngterm_proto::Command::Ask(ngterm_proto::command::AskCmd::Open),
+        target: Some(session.to_string()),
+        args: Some(ngterm_proto::Args {
+            title: Some("Deploy?".to_owned()),
+            buttons: Some(vec![ngterm_proto::AskButton {
+                id: "yes".to_owned(),
+                label: "Yes".to_owned(),
+                hotkey: Some("y".to_owned()),
+            }]),
+            ..ngterm_proto::Args::default()
+        }),
+    });
+    assert!(response.ok, "{response:?}");
+    s.state.settle();
+    s.settle();
+    let pending = |s: &Shell<'_>| {
+        let store = s.state.core.library().store(s.window).unwrap();
+        store
+            .session(session)
+            .unwrap()
+            .ask()
+            .map(|pending| pending.ask.id.clone())
+    };
+    let id = pending(&s).expect("the ask waits");
+    open_prompt(&mut s, &Rc::default());
+    s.cx.simulate_keystrokes("escape y");
+    s.settle();
+    assert_eq!(pending(&s), None, "the key answered the ask");
+    assert_eq!(gui_ask_result(&mut s, &id).id.as_deref(), Some("yes"));
+}
+
+#[gpui_kit::test]
+fn the_settings_popup_has_the_keyboard_as_soon_as_an_alert_over_it_is_gone(cx: &mut TestAppContext) {
+    let mut s = shell(cx);
+    s.open_settings();
+    open_prompt(&mut s, &Rc::default());
+    s.cx.simulate_keystrokes("escape");
+    assert!(!s.alert_open());
+    assert!(s.settings_held());
+}
+
+#[gpui_kit::test]
+fn an_alert_that_closes_over_an_open_menu_leaves_the_terminal_without_the_keyboard(cx: &mut TestAppContext) {
+    let mut s = shell(cx);
+    s.click("app-menu-button");
+    s.settle();
+    open_prompt(&mut s, &Rc::default());
+    assert!(s.menu_open() && s.alert_open());
+    s.cx.simulate_keystrokes("escape");
+    assert!(!s.alert_open());
+    assert!(s.menu_open() && !s.terminal_focused());
+}

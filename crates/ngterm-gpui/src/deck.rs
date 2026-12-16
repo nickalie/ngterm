@@ -526,9 +526,6 @@ struct PageSync {
     look: Look,
     /// The session whose page shows.
     shown: Option<Uuid>,
-    /// Something else holds the keyboard: the window's picker, GUI ask, palette, an alert or a popover, or the quick
-    /// terminal's panel.
-    focus_blocked: bool,
     ask_look: ask_dialog::Look,
 }
 
@@ -773,7 +770,6 @@ impl Deck {
             zoom,
             look: self.look,
             shown,
-            focus_blocked: modal,
             ask_look: ask_dialog::Look::current(core, &self.env.config()),
         };
         let ids: Vec<Uuid> = self.order.clone();
@@ -1676,7 +1672,7 @@ fn sync_ask(
     page.ask = Some(PageAsk {
         dialog,
         scope,
-        wants_focus: ask_dialog::wants_focus(session, sync.focus_blocked),
+        wants_focus: ask_dialog::wants_focus(session),
     });
 }
 
