@@ -10,6 +10,7 @@ import dataclasses
 import json
 import os
 import shutil
+import subprocess
 import sys
 import threading
 from collections.abc import Mapping, Sequence
@@ -54,6 +55,7 @@ INSTALLER_TIMEOUT = 30.0
 # (crates/ngterm-gpui/src/live_runtime.rs), and how long it gets once the app is gone.
 RELAUNCH_FLAG = "--relaunch-after"
 RELAUNCH_TIMEOUT = 10.0
+LEFTOVER_REAP_TIMEOUT = 20.0
 # The release packaging's marker that enables updates, relative to the install root (`ngterm-update`'s `MARKER`).
 UPDATE_MARKER = Path("share/ngterm/update-format")
 # The AppImage file that an updatable private install on Linux names, in the instance root.
@@ -215,6 +217,24 @@ class RustAdapter(Adapter):
         if not sys.platform.startswith("linux"):
             return []
         return adopted_process.reopened_on(f"{self.variable('STATE_DIR')}={instance.state_dir}", argv[0])
+
+    def reap_leftovers(self, instance: Instance) -> str | None:
+        suffix = ".exe" if sys.platform == "win32" else ""
+        server = Path(self.executable()[0]).with_name(f"{self.vocabulary.server}{suffix}")
+        if not server.is_file():
+            return None
+        env = {**instance.env, self.vocabulary.directory_variable: instance.live_dir}
+
+        def run(*arguments: str) -> str:
+            done = clock.run([os.fspath(server), *arguments], LEFTOVER_REAP_TIMEOUT, env=env, stdin=subprocess.DEVNULL,
+                             capture_output=True, text=True, errors="replace")
+            return done.stdout
+
+        try:
+            names = run("list", "--short").split()
+            return run("kill", "--force", *names).strip() if names else None
+        except (OSError, subprocess.TimeoutExpired) as error:
+            return f"the session server did not end them: {error}"
 
     def stop_helpers(self, instance: Instance) -> str | None:
         problems = [self.wait_for_installer(instance), *_end_installer(instance)]

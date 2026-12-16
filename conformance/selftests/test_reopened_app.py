@@ -3,6 +3,7 @@ instance's own state directory (by its own job on Windows) and ends it, with or 
 (fake_app.py) stands in for the Rust build."""
 
 import os
+import subprocess
 import sys
 from collections.abc import Callable
 from pathlib import Path
@@ -10,10 +11,11 @@ from pathlib import Path
 import pytest
 from agterm_conformance import adopted_process, winproc
 from agterm_conformance.impls import base
-from agterm_conformance.impls.base import Adapter, Instance, NotServing
+from agterm_conformance.impls.base import Adapter, Instance, LeftoverProcesses, NotServing
 from agterm_conformance.impls.rust import RustAdapter
 from agterm_conformance.plugin import Launcher
 from agterm_conformance.wait import wait_until
+from sleeper import install_sleeper
 
 pytestmark = pytest.mark.skipif(sys.platform == "darwin", reason="no process adoption on macOS")
 
@@ -131,3 +133,29 @@ def test_a_second_launch_gets_the_environment_of_the_instance_and_its_arguments(
         assert instance.request("version").ok
     finally:
         adapter.stop(instance)
+
+
+@pytest.mark.skipif(WINDOWS, reason="the stand-in server is a POSIX script")
+def test_a_stop_ends_the_sessions_of_an_app_that_is_gone_through_their_server_and_reports_them(
+    adapter: Adapter, roots: list[Path], fake_bin: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(base, "LEFTOVER_GRACE", 0)
+    instance = adapter.launch()
+    left = tmp_path / "left"
+    session = subprocess.Popen(install_sleeper(left) + ["120"], env={**os.environ, "NGTERM_LIVE_DIR": instance.live_dir})
+    server = fake_bin.with_name("ngterm-session")
+    server.write_text(
+        f'#!/bin/sh\n[ "$NGTERM_LIVE_DIR" = "{instance.live_dir}" ] || exit 1\n'
+        f'case "$*" in "list --short") echo one;; "kill --force one") kill {session.pid}; echo killed session one;; esac\n'
+    )
+    server.chmod(0o755)
+    try:
+        instance.process.kill()
+        instance.process.wait(10)
+        with pytest.raises(LeftoverProcesses, match=rf"{session.pid} ") as raised:
+            adapter.stop(instance)
+        assert raised.value.__notes__ == ["killed session one"]
+        assert session.wait(10) != 0
+    finally:
+        session.kill()
+        session.wait()

@@ -1100,6 +1100,8 @@ class Adapter:
             problem = problem or again
             helper_problem = self.stop_helpers(instance)
             leftovers = _leftovers_error(instance.live_dir, steps, instance.vocabulary)
+            if leftovers is not None and (ended := self.reap_leftovers(instance)):
+                leftovers.add_note(ended)
             reap_process_tree(instance)
         finally:
             _release_app_id(instance.app_id)
@@ -1146,6 +1148,11 @@ class Adapter:
                 steps.append(f"pid {instance.pid} served no socket: {error}")
             problem = self._quit(instance, steps) or problem
         return instance, problem or f"the app started again {REOPENS} times"
+
+    def reap_leftovers(self, instance: Instance) -> str | None:
+        """Hook: end the live sessions that an app left when it is gone, through their own server; gives what it did.
+        The stop still reports them."""
+        return None
 
     def stop_helpers(self, instance: Instance) -> str | None:
         """Hook: end a helper the implementation detaches on purpose once the app is gone, with what that helper
