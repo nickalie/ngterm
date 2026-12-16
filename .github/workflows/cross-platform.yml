@@ -274,6 +274,7 @@ jobs:
           conformance/selftests/test_uia.py conformance/selftests/test_read_written.py
           conformance/selftests/test_ssh_stand_in.py conformance/selftests/test_clock.py
           conformance/selftests/test_llvm_profiles.py conformance/selftests/test_update_fixtures.py
+          conformance/selftests/test_clipboard.py
       - name: build and stage
         run: conformance/tools/run-windows.sh ${{ matrix.flag }} --build-only
       # the own profile of a program in a job that kills on close (ngterm_core::coverage::own_profile_in_killing_job),
