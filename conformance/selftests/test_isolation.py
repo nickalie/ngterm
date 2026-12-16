@@ -91,6 +91,11 @@ def test_every_location_a_launch_env_names_is_under_the_root(
         "NGTERM_LIVE_DIR": "/tmp/ngterm-live-0000000000000000",
         # upstream's attach contract, which the Swift reference's CLI reads (plugin.SCRUB_PREFIXES)
         "ZMX_DIR": "/tmp/agterm-zmx-0000000000000000",
+        # the agents' own configurations, which the app's installers write
+        "CLAUDE_CONFIG_DIR": "/home/user/.claude",
+        "CODEX_HOME": "/home/user/.codex",
+        "COPILOT_HOME": "/home/user/.copilot",
+        "OPENCODE_CONFIG_DIR": "/home/user/.config/opencode",
         **{xdg: f"/home/user/{xdg.lower()}" for xdg in XDG_HOMES},
     }.items():
         monkeypatch.setenv(variable, value)
@@ -112,6 +117,7 @@ def test_every_location_a_launch_env_names_is_under_the_root(
         assert Path(env["DBUS_SESSION_BUS_ADDRESS"].removeprefix("unix:path=")).is_relative_to(root)
         assert not {"DISPLAY", "AT_SPI_BUS_ADDRESS"} & env.keys()
     assert not {"AGTERM_SOCKET", "NGTERM_SOCKET", "NGTERM_LIVE_DIR", "ZMX_DIR"} & env.keys()
+    assert not {"CLAUDE_CONFIG_DIR", "CODEX_HOME", "COPILOT_HOME", "OPENCODE_CONFIG_DIR"} & env.keys()
     assert env[state] == str(root / "state")
     # The app derives its live-session socket directory from the state dir: per root, never the live one.
     namespace = adapter.vocabulary.socket_directory

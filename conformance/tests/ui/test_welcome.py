@@ -1,4 +1,4 @@
-"""The first-run welcome dialog. Install is found, never pressed: it runs the installers."""
+"""The first-run welcome dialog and its Later button; `test_agent_installers.py` presses Install."""
 
 import pytest
 from agterm_conformance.match import session_ids

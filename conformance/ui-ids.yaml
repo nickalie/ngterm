@@ -147,6 +147,8 @@ manual:
   remote-connection: {status: uncovered, site: 'agterm/Views/RemoteConnectionStrip.swift:identifier', from: line 11}
   remote-unknown: {status: uncovered, site: 'agterm/Views/RemoteConnectionStrip.swift:identifier', from: line 437}
 rust:
+  alert-heading: {status: uncovered, site: crates/ngterm-gpui/src/modal.rs}
+  alert-body: {status: uncovered, site: crates/ngterm-gpui/src/modal.rs}
   settings-shell-profile: {status: uncovered, site: crates/ngterm-gpui/src/settings/general.rs}
   settings-shell-profile-hint: {status: uncovered, site: crates/ngterm-gpui/src/settings/general.rs}
   settings-shell-profile-missing: {status: uncovered, site: crates/ngterm-gpui/src/settings/general.rs}

@@ -81,6 +81,9 @@ WINDOWS_APP_DATA = {"LOCALAPPDATA": "AppData/Local", "APPDATA": "AppData/Roaming
 # The startup variables a Live pane's shell integration hands on to the login shell (zsh's ZDOTDIR, bash's ENV and
 # HISTFILE), which would point the pane at the user's real startup and history files.
 SHELL_STARTUP_VARIABLES = ("ZDOTDIR", "GHOSTTY_ZSH_ZDOTDIR", "ENV", "BASH_ENV", "GHOSTTY_BASH_ENV", "HISTFILE")
+# Where a coding agent keeps its configuration when one of these names it: an inherited one points at the user's own,
+# which the app's installers write (`CODEX_HOME`, `COPILOT_HOME`, `OPENCODE_CONFIG_DIR`). Without them each is under HOME.
+AGENT_HOME_VARIABLES = ("CLAUDE_CONFIG_DIR", "CODEX_HOME", "COPILOT_HOME", "OPENCODE_CONFIG_DIR")
 DEFAULT_APP_ID = "com.nickalie.ngterm"
 # Upstream's macOS session host, which the Swift reference's vocabulary counts among its leftovers.
 SESSION_HOST = "agterm-session-host"
@@ -691,7 +694,7 @@ class Adapter:
         env = scrubbed_environ()
         # A Live pane's zsh restores an inherited ZDOTDIR (as GHOSTTY_ZSH_ZDOTDIR) and sources the user's startup
         # files from it, a bash one its ENV and HISTFILE; without them they read the isolated HOME.
-        for name in SHELL_STARTUP_VARIABLES:
+        for name in (*SHELL_STARTUP_VARIABLES, *AGENT_HOME_VARIABLES):
             env.pop(name, None)
         env.update(
             HOME=os.fspath(home),
