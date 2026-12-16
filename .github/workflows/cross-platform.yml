@@ -476,7 +476,7 @@ jobs:
   windows-origin-1:
     needs: [windows-build-cov, origin-build]
     runs-on: windows-2025
-    timeout-minutes: 25
+    timeout-minutes: 20
     continue-on-error: true
     outputs: &windows-origin-outputs
       began: ${{ steps.began.outputs.began }}
@@ -548,7 +548,7 @@ jobs:
       ${{ !cancelled() && needs.windows-build-cov.result == 'success' && needs.origin-build.result == 'success'
       && needs.windows-origin-1.outputs.began != 'true' }}
     runs-on: windows-2025
-    timeout-minutes: 25
+    timeout-minutes: 20
     continue-on-error: true
     outputs: *windows-origin-outputs
     env:
@@ -563,7 +563,7 @@ jobs:
       ${{ !cancelled() && needs.windows-build-cov.result == 'success' && needs.origin-build.result == 'success'
       && needs.windows-origin-1.outputs.began != 'true' && needs.windows-origin-2.outputs.began != 'true' }}
     runs-on: windows-2025
-    timeout-minutes: 25
+    timeout-minutes: 20
     continue-on-error: true
     outputs: *windows-origin-outputs
     env:

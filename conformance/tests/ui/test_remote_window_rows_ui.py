@@ -104,7 +104,8 @@ def test_close_session_detaches_a_row_the_menu_brings_back_and_terminate_ends_it
 
     ui.menu("File", "Detached Sessions…")
     ui.find("pick-palette")
-    ui.click(ui.ui_ids.expand("palette-item-{item}", item=sid))
+    # the row is selected from the start, and Windows' accessibility press does nothing on a selected row
+    ui.mouse_click(ui.ui_ids.expand("palette-item-{item}", item=sid))
     wait_until(lambda: sid in session_ids(_tree(viewer, window)), timeout=OVER_SSH)
     assert "detachedSessions" not in _remote(viewer, window)
 
