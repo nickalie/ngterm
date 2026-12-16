@@ -18,7 +18,8 @@
 //! A headless origin shows no page itself, so it hands each page companion created under a presented row to this
 //! machine (`companion.page`, this build's addition), which attaches it as `live attach` would
 //! ([`Core::attach_handed_companion`]). One shown here already, by this machine's own create too, is never shown twice
-//! by these two; `live attach` of a page shown here still shows it again, as upstream's does.
+//! by these two; `live attach` of a page shown here still shows it again, as upstream's does. A row that a relaunch
+//! restored and that still waits for its page shows nothing yet, so any of these attaches fills that row.
 
 use std::collections::HashMap;
 use std::time::{Duration, Instant};
@@ -33,8 +34,7 @@ use super::connect_timeout::after_connect;
 use super::frames::{self, PresentationCompanion, PresentationPage};
 use super::origin_line::OriginLine;
 use super::origin_replies::{
-    COMPANION_DEADLINE, NOT_ATTACHABLE, PAUSE, READY_BUDGET, option_argument, origin_created, read_peer_tree, reply_of,
-    unattached,
+    COMPANION_DEADLINE, NOT_ATTACHABLE, PAUSE, READY_BUDGET, option_argument, origin_created, reply_of, unattached,
 };
 use super::replica_page;
 use super::ssh::{control_command, page_serve_command};
@@ -250,6 +250,16 @@ pub(crate) enum PageSpot {
     Existing(Uuid),
 }
 
+impl PageSpot {
+    /// The row the page goes under; `None` for a top-level page and a row that is here already.
+    fn parent(&self) -> Option<Uuid> {
+        match self {
+            Self::Companion(parent) => Some(*parent),
+            Self::Root { .. } | Self::Existing(_) => None,
+        }
+    }
+}
+
 /// One attachment of a page session of another machine being shown here (upstream's `attachRemotePage`).
 #[derive(Debug)]
 pub(crate) struct PageAttach {
@@ -284,14 +294,6 @@ impl PageAttach {
     /// The answer of a follower's page attach, once it arrived.
     pub(crate) fn handover(&self) -> Option<PageHandover> {
         take_answer(&self.answer).map(|result| page_handover(&result, &self.host))
-    }
-
-    /// The row the page goes under; `None` for a top-level page.
-    fn parent(&self) -> Option<Uuid> {
-        match self.spot {
-            PageSpot::Companion(parent) => Some(parent),
-            PageSpot::Root { .. } | PageSpot::Existing(_) => None,
-        }
     }
 
     /// This attach answers with a row already showing its companion ([`PageAttach::reuse_shown`]).
@@ -600,7 +602,7 @@ impl Core {
         create: OriginLine,
     ) -> Step<CompanionFlow> {
         let host = flow.host.clone();
-        let tree = match read_peer_tree(result, &host) {
+        let tree = match self.read_peer_listing(result, &host) {
             Ok(tree) => tree,
             Err(error) => return Step::done(Err(error)),
         };
@@ -723,7 +725,7 @@ impl Core {
             };
             return Step::Pending(flow, POLL);
         };
-        let listed = read_peer_tree(&result, &host);
+        let listed = self.read_peer_listing(&result, &host);
         let remote = match &listed {
             Ok(tree) => tree.sessions.iter().find(|session| session.id == created),
             Err(error) => {
@@ -833,7 +835,8 @@ impl Core {
     ) -> Result<ControlResult, String> {
         let host = attach.host.as_str();
         self.check_origin_page(host, page)?;
-        if let Some(parent) = attach.parent() {
+        let spot = self.page_spot_now(attach);
+        if let Some(parent) = spot.parent() {
             if self.library().store_for_session(parent).is_none() {
                 return Err(PARENT_CLOSED.to_owned());
             }
@@ -854,8 +857,8 @@ impl Core {
             background_color: page.background_color.clone(),
             remote_session_id: Some(attach.origin_session.clone()),
         };
-        let row = self.place_origin_page(attach, seed)?;
-        let restored = matches!(attach.spot, PageSpot::Existing(_));
+        let row = self.place_origin_page(attach, &spot, seed)?;
+        let restored = matches!(spot, PageSpot::Existing(_));
         if let Some(store) = self.library_mut().store_for_session_mut(row) {
             let binding = RemoteBinding::new(
                 attach.origin_session.clone(),
@@ -872,8 +875,11 @@ impl Core {
         // its outcome is the other machine's, copied in when that machine ends the page; a close here dismisses it
         self.register_page_outcome(local);
         self.follow_companion_replica(local, row, origin, host, &serve);
-        self.follow_page_row(attach, row, local, handed_under);
-        let parent = attach.parent().or_else(|| self.library().parent_of_session(row));
+        self.follow_page_row(attach, &spot, (row, local), handed_under);
+        if restored && attach.select {
+            self.reuse_attached_row(row, true);
+        }
+        let parent = spot.parent().or_else(|| self.library().parent_of_session(row));
         Ok(ControlResult {
             page_id: Some(uuid_string(local)),
             parent: parent.map(uuid_string),
@@ -881,15 +887,31 @@ impl Core {
         })
     }
 
-    /// A page root takes its listed companions as handled and observes its origin's membership; a page companion is
-    /// handled on every copy of the origin session the handover names as its parent.
-    fn follow_page_row(&mut self, attach: &PageAttach, row: Uuid, local: Uuid, handed_under: Option<&str>) {
-        // a restored companion keeps what it and its group handled
-        if matches!(attach.spot, PageSpot::Existing(_)) && self.library().parent_of_session(row).is_some() {
+    /// Where the page of `attach` goes now: a restored row that still waits for it takes it before a new row would.
+    fn page_spot_now(&self, attach: &PageAttach) -> PageSpot {
+        if matches!(attach.spot, PageSpot::Existing(_)) {
+            return attach.spot.clone();
+        }
+        self.row_waiting_for_page(&attach.host, attach.peer, &attach.origin_session)
+            .map_or_else(|| attach.spot.clone(), PageSpot::Existing)
+    }
+
+    /// Follows the page `local` shown in `row`: a page root takes its listed companions as handled and observes its
+    /// origin's membership; a page companion is handled on every copy of the origin session the handover names as its
+    /// parent. A restored row keeps what it and its group handled.
+    fn follow_page_row(
+        &mut self,
+        attach: &PageAttach,
+        spot: &PageSpot,
+        (row, local): (Uuid, Uuid),
+        handed_under: Option<&str>,
+    ) {
+        let restored = matches!(spot, PageSpot::Existing(_));
+        if restored && self.library().parent_of_session(row).is_some() {
             return;
         }
-        if attach.parent().is_none() {
-            if let Some(companions) = &attach.companions
+        if spot.parent().is_none() {
+            if let Some(companions) = attach.companions.as_ref().filter(|_| !restored)
                 && let Some(store) = self.library_mut().store_for_session_mut(row)
             {
                 store.baseline_companions(companions.iter().map(String::as_str), row);
@@ -922,16 +944,20 @@ impl Core {
         replica_page::refuse_unusable_store(web, page)
     }
 
-    /// Adds the row showing `seed` at the attach's spot, read only now: the ssh wait lets the parent row, the window
-    /// or the workspace close.
-    fn place_origin_page(&mut self, attach: &PageAttach, seed: ReplicaPageSeed) -> Result<Uuid, String> {
+    /// Shows `seed` at `spot`, read only now: the ssh wait lets the parent row, the window or the workspace close.
+    fn place_origin_page(
+        &mut self,
+        attach: &PageAttach,
+        spot: &PageSpot,
+        seed: ReplicaPageSeed,
+    ) -> Result<Uuid, String> {
         let home = self.library().home().to_owned();
         let refused = |refusal: ReplicaPageRefusal| {
             refusal
                 .message(|failure| crate::commands::overlay_page::open_failure(failure, None))
                 .to_owned()
         };
-        match attach.spot {
+        match *spot {
             PageSpot::Companion(parent) => {
                 let parent = self.group_root_of(parent);
                 self.library_mut()
@@ -1009,18 +1035,6 @@ impl Core {
         })
     }
 
-    /// Whether a restored row under `parent` waits for the page of `origin_session`.
-    fn restored_page_companion(&self, parent: Uuid, origin_session: &str) -> bool {
-        self.library().store_for_session(parent).is_some_and(|store| {
-            store.companions(parent).into_iter().any(|row| {
-                row.awaits_origin_check()
-                    && row
-                        .remote_presentation()
-                        .is_some_and(|state| state.binding.remote_session_id == origin_session)
-            })
-        })
-    }
-
     /// Answers an attach of a page companion already shown here with that row, selected when the attach asked to be.
     fn reuse_page_companion(&mut self, attach: &PageAttach, (row, page): (Uuid, Uuid)) -> ControlResult {
         if attach.select
@@ -1030,7 +1044,7 @@ impl Core {
         }
         ControlResult {
             page_id: Some(uuid_string(page)),
-            parent: attach.parent().map(uuid_string),
+            parent: attach.spot.parent().map(uuid_string),
             ..ControlResult::id(uuid_string(row))
         }
     }
@@ -1048,11 +1062,8 @@ impl Core {
             .viewer
             .handed_companions
             .iter()
-            .any(|attach| attach.parent() == Some(row) && attach.origin_session == origin_session);
+            .any(|attach| attach.spot.parent() == Some(row) && attach.origin_session == origin_session);
         if pending || self.shown_page_companion(row, origin_session).is_some() {
-            return;
-        }
-        if self.restored_page_companion(row, origin_session) {
             return;
         }
         let host = self
@@ -1069,6 +1080,10 @@ impl Core {
         let Some(host) = host else {
             return;
         };
+        let peer = self.remote_row_peer(row, &host);
+        if self.row_waiting_for_page(&host, peer, origin_session).is_some() {
+            return;
+        }
         let origin = self.companion_origin(row, origin_session);
         match self.start_page_attach(origin_session, &host, PageSpot::Companion(row), origin, false) {
             Ok(attach) => self.remote.viewer.handed_companions.push(attach.reusing_shown()),
@@ -1079,7 +1094,7 @@ impl Core {
     /// Moves every handed-over page companion's attach on.
     pub(crate) fn advance_handed_companions(&mut self) {
         for attach in std::mem::take(&mut self.remote.viewer.handed_companions) {
-            let (row, host) = (attach.parent(), attach.host.clone());
+            let (row, host) = (attach.spot.parent(), attach.host.clone());
             match self.step_page_attach(attach) {
                 Step::Pending(attach, _) => self.remote.viewer.handed_companions.push(attach),
                 Step::Done(done) => {

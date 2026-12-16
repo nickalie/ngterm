@@ -8,18 +8,20 @@ use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use ngterm_host::fakes::FakeSurface;
-use ngterm_proto::command::RecentCmd;
+use ngterm_proto::command::{LiveCmd, RecentCmd};
 use ngterm_proto::{Args, Command, ControlLiveEndpoint};
 use serde_json::{Value, json};
 use uuid::Uuid;
 
 use super::remote_follow_companions::{Launcher, PageHost};
 use super::viewer::{Transport, attach, inventory};
-use super::{Fixture, answered_id, wire};
+use super::{Fixture, answered_id, args, wire};
 use crate::live::daemon_name;
 use crate::live::lead::LeadNotice;
 use crate::model::{AppStore, RemoteConnection, Session, SessionContent, SplitAxis, StatusPane};
-use crate::persist::{RemotePaneSnapshot, RemoteSessionSnapshot, SessionSnapshot, Snapshot};
+use crate::persist::{
+    AppSettings, RecentClosedState, RemotePaneSnapshot, RemoteSessionSnapshot, SessionSnapshot, Snapshot,
+};
 use crate::remote::tree::{RemoteCommandResult, RemoteCommandRunner};
 
 const UNREACHABLE: &str = "ssh: connect to host studio port 22: Network is unreachable";
@@ -178,6 +180,7 @@ struct Launch {
     transport: Rc<Transport>,
     /// The time the ticks run at.
     now: Instant,
+    _config: tempfile::TempDir,
 }
 
 impl Launch {
@@ -198,7 +201,22 @@ impl Launch {
     }
 
     fn of(snapshot: &Snapshot) -> Self {
-        let mut fixture = Fixture::new(0);
+        let mut launch = Self::before_the_first_tick(snapshot);
+        launch.fixture.core.remote_tick(Instant::now());
+        launch.fixture.core.commit();
+        launch
+    }
+
+    fn before_the_first_tick(snapshot: &Snapshot) -> Self {
+        let config = tempfile::tempdir().unwrap();
+        std::fs::write(config.path().join("remotes.conf"), "studio\n").unwrap();
+        let mut fixture = Fixture::with_settings(
+            0,
+            AppSettings {
+                config_directory: Some(config.path().to_string_lossy().into_owned()),
+                ..AppSettings::default()
+            },
+        );
         let studio = Arc::new(Studio {
             held: AtomicBool::new(true),
             tree: Mutex::new(unreachable()),
@@ -215,13 +233,12 @@ impl Launch {
         fixture.core.set_presentation_transport(transport.clone());
         fixture.core.set_html_host(Box::new(PageHost::default()));
         fixture.core.set_page_helper_launcher(Rc::new(Launcher::default()));
-        fixture.core.remote_tick(Instant::now());
-        fixture.core.commit();
         Self {
             fixture,
             studio,
             transport,
             now: Instant::now(),
+            _config: config,
         }
     }
 
@@ -321,6 +338,36 @@ impl Launch {
     fn answers_moved(&mut self, sessions: &[(u128, &str)]) {
         self.answers(sessions, &[]);
         *self.studio.tree.lock().unwrap() = answered(&moved_tree(sessions));
+    }
+
+    /// The machine answers each listing from its new endpoint, but its next check is not due: only another reader of a
+    /// listing can settle the rows.
+    fn lists_moved_to_others(&mut self, listed: &Value) {
+        self.settle();
+        *self.studio.tree.lock().unwrap() = answered(listed);
+    }
+
+    /// Picks `id` in the picker that opens next, once it is there.
+    fn pick(&mut self, id: &str) {
+        let window = self.fixture.window;
+        self.drive("the picker opens", |launch| {
+            let slot = launch.fixture.core.modal_slot(window);
+            slot.is_some_and(|slot| slot.pending().is_some())
+        });
+        let slot = self.fixture.core.modal_slot(window).unwrap();
+        let pick = slot.pending().unwrap().clone();
+        let at = pick.items.iter().position(|item| item.id == id).unwrap();
+        self.fixture
+            .core
+            .resolve_pick(window, &pick.id, pick.picked(at).unwrap());
+        self.drive("the attach ends", |launch| {
+            launch.fixture.core.remote.viewer.attach_flows.is_empty()
+        });
+    }
+
+    fn rows_showing(&self, number: u128) -> Vec<Uuid> {
+        let shown = |row: &&Session| row.remote_session_id() == Some(origin(number).as_str());
+        self.store().sessions().filter(shown).map(Session::id).collect()
     }
 
     fn settled(&mut self) {
@@ -611,6 +658,70 @@ fn a_session_the_tree_leaves_out_is_kept_while_the_machine_still_claims_it() {
 }
 
 #[test]
+fn a_claimed_session_the_tree_leaves_out_attaches_again_on_the_machines_new_endpoint() {
+    let mut launch = Launch::new(|workspace, rows| vec![terminal(1, "one", workspace, rows[0], 0)]);
+    launch.end_pane(1);
+    launch.answers_moved(&[]);
+    *launch.studio.list.lock().unwrap() = inventory(&[&origin(1)]);
+    launch.settled();
+    let attaches = launch.attached_again();
+    assert_eq!(attaches.len(), 1);
+    assert!(attaches[0].contains("/v2/ngterm-session"), "{attaches:?}");
+    assert_eq!(launch.notice(1), None);
+    let saved = launch.store().snapshot().remote_sessions.unwrap();
+    assert_eq!(saved[0].endpoint.as_ref().unwrap().executable, "/v2/ngterm-session");
+}
+
+#[test]
+fn a_pane_that_fails_on_the_old_endpoint_while_its_row_still_waits_attaches_again_once() {
+    let mut launch = Launch::new(|workspace, rows| {
+        let mut one = terminal(1, "one", workspace, rows[0], 0);
+        one.leads = Some(BTreeMap::from([(daemon(1), "lead-1".to_owned())]));
+        vec![one]
+    });
+    launch.start_pane(1);
+    launch.answers_moved(&[]);
+    *launch.studio.list.lock().unwrap() = unreachable();
+    launch.drive("the live sessions get no answer", |launch| {
+        launch.runs("live list") == 1 && launch.fixture.core.origin_checks_pending() == Some(false)
+    });
+    launch.end_pane(1);
+    let attaches = launch.attached_again();
+    assert_eq!(attaches.len(), 1);
+    assert!(attaches[0].contains("/v2/ngterm-session"), "{attaches:?}");
+    assert!(
+        attaches[0].contains("NGTERM_LIVE_MANAGED_RECLAIM=lead-1"),
+        "{attaches:?}"
+    );
+
+    launch.end_pane(1);
+    assert_eq!(launch.attached_again(), Vec::<String>::new());
+    assert_eq!(launch.notice(1), None, "the machine has not said");
+    assert!(
+        launch
+            .relaunch()
+            .command(1)
+            .contains("NGTERM_LIVE_MANAGED_RECLAIM=lead-1"),
+        "a quit now keeps the lead"
+    );
+}
+
+#[test]
+fn a_row_settled_before_the_first_tick_still_gets_its_stream() {
+    let before = Fixture::new(1);
+    let mut snapshot = before.store().snapshot();
+    snapshot.remote_sessions = Some(vec![terminal(1, "one", before.workspace, before.sessions[0], 0)]);
+    let mut launch = Launch::before_the_first_tick(&snapshot);
+    launch.studio.held.store(false, Ordering::Relaxed);
+    *launch.studio.tree.lock().unwrap() = answered(&tree(&[(1, "one")]));
+    let reply = attach(&mut launch.fixture.core, Some("studio"), Some(&origin(1)));
+    assert_eq!(answered_id(&reply), Some(row_id(1)), "{reply:?}");
+    launch.fixture.core.remote_tick(launch.now);
+    launch.fixture.core.commit();
+    assert_eq!(launch.transport.0.borrow().len(), 1);
+}
+
+#[test]
 fn an_incomplete_or_missing_inventory_ends_nothing() {
     let mut launch = Launch::new(|workspace, rows| vec![terminal(1, "one", workspace, rows[0], 0)]);
     launch.answers(&[], &[]);
@@ -771,20 +882,96 @@ fn a_pane_not_started_when_the_machine_lists_a_new_endpoint_starts_on_that_one()
 }
 
 #[test]
-fn an_attach_by_hand_uses_the_row_that_still_connects_when_the_endpoint_changed() {
-    let mut launch = Launch::new(|workspace, rows| vec![terminal(1, "one", workspace, rows[0], 0)]);
-    launch.end_pane(1);
-    launch.answers_moved(&[(1, "one")]);
-    let before = launch.rows();
-    let reply = attach(&mut launch.fixture.core, Some("studio"), Some(&origin(1)));
-    launch.fixture.core.commit();
-    assert_eq!(answered_id(&reply), Some(row_id(1)), "{reply:?}");
-    assert_eq!(launch.rows(), before);
-    assert_eq!(launch.attached_again().len(), 1, "its ended pane is back");
+fn every_attach_uses_the_row_that_still_connects_when_the_endpoint_changed() {
+    type Attach = fn(&mut Launch);
+    let paths: [(&str, Attach); 5] = [
+        ("live attach", |launch| {
+            let reply = attach(&mut launch.fixture.core, Some("studio"), Some(&origin(1)));
+            assert_eq!(answered_id(&reply), Some(row_id(1)), "{reply:?}");
+        }),
+        ("live attach --group", |launch| {
+            let host = args(|args| args.host = Some("studio".to_owned()));
+            let reply = launch
+                .fixture
+                .send(Command::Live(LiveCmd::AttachGroup), Some(&origin(1)), host);
+            assert_eq!(answered_id(&reply), Some(row_id(1)), "{reply:?}");
+        }),
+        ("the picker", |launch| {
+            launch.fixture.core.attach_remote(launch.fixture.window);
+            launch.pick(&origin(1));
+        }),
+        ("Attach All", |launch| {
+            launch.fixture.core.attach_remote(launch.fixture.window);
+            launch.pick("attach-all");
+        }),
+        ("Open Recent", |launch| {
+            let entry = wire(Uuid::from_u128(0x400));
+            let item = json!({"id": entry, "closedAt": 1.0, "host": "studio", "originSessionID": origin(1),
+                "name": "one", "placement": {"workspaceID": wire(launch.fixture.workspace), "workspaceName": "work",
+                "workspaceIndex": 0, "sessionIndex": 0}});
+            let items = vec![serde_json::from_value(item).unwrap()];
+            let library = launch.fixture.core.library_mut();
+            library.set_recent_closed_state(RecentClosedState::with_remote(Vec::new(), items));
+            let reply = launch
+                .fixture
+                .send(Command::Recent(RecentCmd::Open), Some(&entry), Args::default());
+            assert!(reply.ok, "{reply:?}");
+        }),
+    ];
+    for (path, attach_by) in paths {
+        let mut launch = Launch::new(|workspace, rows| vec![terminal(1, "one", workspace, rows[0], 0)]);
+        launch.end_pane(1);
+        launch.lists_moved_to_others(&moved_tree(&[(1, "one")]));
+        let before = launch.rows();
+        attach_by(&mut launch);
+        launch.fixture.core.commit();
+        assert_eq!(launch.rows(), before, "{path}");
+        assert_eq!(launch.attached_again().len(), 1, "{path}: its ended pane is back");
+        assert_eq!(launch.store().snapshot().remote_sessions.unwrap().len(), 1, "{path}");
+    }
+}
 
-    launch.settled();
-    assert_eq!(launch.rows(), before);
-    assert_eq!(launch.store().snapshot().remote_sessions.unwrap().len(), 1);
+#[test]
+fn a_row_an_older_build_saved_of_a_session_shown_already_adds_no_second_row_when_the_endpoint_changed() {
+    let mut launch = Launch::new(|workspace, rows| {
+        let mut older = terminal(1, "one", workspace, rows[0], 1);
+        older.row = None;
+        vec![terminal(1, "one", workspace, rows[0], 0), older]
+    });
+    launch.answers_moved(&[(1, "one")]);
+    launch.drive("both saved entries are settled", |launch| {
+        launch.fixture.core.origin_checks_pending().is_none() && launch.store().saved_remote_rows().is_empty()
+    });
+    assert_eq!(launch.rows_showing(1), [row_id(1)]);
+}
+
+#[test]
+fn a_followed_companion_attaches_after_its_parents_row_moved_to_the_new_endpoint() {
+    let mut launch = Launch::new(|workspace, rows| {
+        let mut one = terminal(1, "one", workspace, rows[0], 0);
+        one.companions_baselined = Some(true);
+        vec![one]
+    });
+    let mut listed = moved_tree(&[(1, "one"), (2, "logs")]);
+    listed["result"]["remote"]["sessions"][1]["parent"] = json!(origin(1));
+    launch.lists_moved_to_others(&listed);
+    let key = launch.transport.0.borrow()[0].0.borrow().key.unwrap();
+    for frame in [
+        json!({"kind": "hello", "gen": 5, "rev": 0,
+            "hello": {"version": 1, "kinds": ["status", "companions"], "mode": "presenter"}}),
+        json!({"kind": "snapshot", "gen": 5, "rev": 1,
+            "snapshot": {"companions": {"members": [{"id": origin(2), "kind": "terminal"}]}}}),
+    ] {
+        let line = serde_json::to_vec(&frame).unwrap();
+        launch.fixture.core.viewer_line(key, &line);
+        launch.fixture.core.commit();
+    }
+    launch.drive("the follower ends", |launch| {
+        launch.fixture.core.remote.viewer.follows.is_idle()
+    });
+    let added = launch.rows_showing(2);
+    assert_eq!(added.len(), 1);
+    assert_eq!(launch.store().session(added[0]).unwrap().parent_id(), Some(row_id(1)));
 }
 
 #[test]
@@ -899,4 +1086,78 @@ fn a_page_that_cannot_be_shown_here_says_why_and_keeps_its_row() {
     });
     let failure = launch.failure(9).expect("a reason");
     assert!(failure.contains("loopback"), "{failure}");
+}
+
+#[test]
+fn a_page_attached_by_hand_fills_the_row_that_waits_for_it() {
+    for companion in [false, true] {
+        let mut launch = Launch::new(|workspace, rows| {
+            let report = page(9, "report", workspace, rows[0], 1);
+            if companion {
+                vec![terminal(1, "one", workspace, rows[0], 0), under(report, 1)]
+            } else {
+                vec![report]
+            }
+        });
+        let mut listed = moved_tree(&[(1, "one"), (9, "report")]);
+        listed["result"]["remote"]["sessions"][1]["content"] = json!("page");
+        if companion {
+            listed["result"]["remote"]["sessions"][1]["parent"] = json!(origin(1));
+        }
+        launch.lists_moved_to_others(&listed);
+        *launch.studio.page.lock().unwrap() = answered(&handover());
+        let before = launch.rows();
+        let reply = attach(&mut launch.fixture.core, Some("studio"), Some(&origin(9)));
+        launch.fixture.core.commit();
+        assert_eq!(answered_id(&reply), Some(row_id(9)), "{reply:?}");
+        assert!(launch.shows_page(9));
+        assert_eq!(launch.fixture.selected(), Some(row_id(9)), "an attach selects its row");
+        assert_eq!(launch.rows(), before);
+        assert_eq!(launch.session(9).parent_id(), companion.then(|| row_id(1)));
+    }
+}
+
+#[test]
+fn a_group_attach_fills_the_page_rows_that_wait() {
+    let mut launch = Launch::new(|workspace, rows| {
+        vec![
+            page(9, "report", workspace, rows[0], 0),
+            under(page(8, "notes", workspace, rows[0], 1), 9),
+        ]
+    });
+    let mut listed = moved_tree(&[(9, "report"), (8, "notes")]);
+    let sessions = &mut listed["result"]["remote"]["sessions"];
+    sessions[0]["content"] = json!("page");
+    sessions[1]["content"] = json!("page");
+    sessions[1]["parent"] = json!(origin(9));
+    launch.lists_moved_to_others(&listed);
+    *launch.studio.page.lock().unwrap() = answered(&handover());
+    let before = launch.rows();
+    let host = args(|args| args.host = Some("studio".to_owned()));
+    let reply = launch
+        .fixture
+        .send(Command::Live(LiveCmd::AttachGroup), Some(&origin(9)), host);
+    launch.fixture.core.commit();
+    assert_eq!(answered_id(&reply), Some(row_id(9)), "{reply:?}");
+    assert!(launch.shows_page(9) && launch.shows_page(8));
+    assert_eq!(launch.rows(), before);
+}
+
+#[test]
+fn a_page_row_filled_by_hand_keeps_its_page_when_the_checks_request_is_refused() {
+    let mut launch = page_launch();
+    launch.answers(&[(9, "report")], &[]);
+    let mut listed = tree(&[(9, "report")]);
+    listed["result"]["remote"]["sessions"][0]["content"] = json!("page");
+    *launch.studio.tree.lock().unwrap() = answered(&listed);
+    *launch.studio.page.lock().unwrap() = answered(&json!({"ok": false, "error": "no page session"}));
+    launch.drive("the check asks for the page", |launch| launch.runs("page-attach") == 1);
+    // long enough for the refusal to arrive, which the next tick reads
+    std::thread::sleep(Duration::from_millis(50));
+    *launch.studio.page.lock().unwrap() = answered(&handover());
+    let reply = attach(&mut launch.fixture.core, Some("studio"), Some(&origin(9)));
+    assert_eq!(answered_id(&reply), Some(row_id(9)), "{reply:?}");
+    launch.settled();
+    assert!(launch.shows_page(9));
+    assert_eq!(launch.failure(9), None);
 }

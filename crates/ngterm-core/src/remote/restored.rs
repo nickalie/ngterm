@@ -9,14 +9,16 @@
 //! the page and shows the machine's refusal. A machine that does not answer is checked again on the reconnect schedule
 //! for as long as a row waits: the rows are in the tree, so the user closes the ones they no longer want.
 //!
-//! A listing read for an attach here settles the rows it lists too ([`Core::read_listing`]), before the attach looks
-//! for a row that shows the session: a row saved under an older endpoint of its machine is then found at the endpoint
-//! listed now, and the attach makes no second row.
+//! Every listing read here answers for the rows that wait for its machine ([`Core::read_listing`],
+//! [`Core::read_peer_listing`]), before its reader looks for a row that shows a session. Each of them moves to the
+//! endpoint that the listing names, also one whose session it leaves out, and each listed terminal row is settled. An
+//! attach by hand thus finds the row and makes no second one. A page that arrives for any attach goes to the row that
+//! waits for it ([`Core::row_waiting_for_page`]).
 
 use std::collections::HashSet;
 use std::time::Instant;
 
-use ngterm_proto::{ControlRemoteSession, ControlRemoteTree};
+use ngterm_proto::{ControlLiveEndpoint, ControlRemoteSession, ControlRemoteTree};
 use uuid::Uuid;
 
 use super::companions::{PageAttach, PageHandover, PageSpot};
@@ -288,7 +290,7 @@ impl Core {
     }
 
     fn origin_listed(&mut self, check: &mut OriginCheck, result: &RemoteCommandResult, now: Instant) {
-        let tree = match read_peer_tree(result, &check.host) {
+        let tree = match self.read_peer_listing(result, &check.host) {
             Ok(tree) => tree,
             Err(error) => {
                 // a terminal row goes on attaching by itself
@@ -299,7 +301,6 @@ impl Core {
                 return check.retry(now, &error);
             }
         };
-        self.settle_listed_rows(&check.host, &tree);
         if self.rows_waiting_on(&check.host, check.peer).iter().all(|row| row.page) {
             return self.settle_origin(check, &tree, None, now);
         }
@@ -312,7 +313,7 @@ impl Core {
         }
     }
 
-    /// [`read_remote_tree`] for an attach here, which also settles the restored rows that the listing names.
+    /// [`read_remote_tree`], which also answers for the restored rows that wait for the machine.
     ///
     /// # Errors
     ///
@@ -323,23 +324,35 @@ impl Core {
         host: &str,
     ) -> Result<ControlRemoteTree, String> {
         let tree = read_remote_tree(result, host)?;
-        for app in tree.apps() {
-            self.settle_listed_rows(host, app);
-        }
+        self.waiting_rows_answered(host, &tree);
         Ok(tree)
     }
 
-    /// Settles the restored terminal rows of `host` that `tree` lists. A listed page row takes the endpoint and goes on
-    /// waiting for its page.
-    pub(super) fn settle_listed_rows(&mut self, host: &str, tree: &ControlRemoteTree) {
-        for waiting in self.rows_waiting_on(host, tree.endpoint.peer()) {
-            let Some(remote) = listed(tree, &waiting) else {
-                continue;
-            };
-            if !waiting.page {
-                self.settle_restored_row(waiting.row, Some((remote, tree)));
-            } else if let Some(store) = self.library_mut().store_for_session_mut(waiting.row) {
-                store.move_remote_endpoint(waiting.row, &tree.endpoint);
+    /// [`read_peer_tree`], which also answers for the restored rows that wait for the machine.
+    ///
+    /// # Errors
+    ///
+    /// As [`read_peer_tree`].
+    pub(super) fn read_peer_listing(
+        &mut self,
+        result: &RemoteCommandResult,
+        host: &str,
+    ) -> Result<ControlRemoteTree, String> {
+        let tree = read_peer_tree(result, host)?;
+        self.waiting_rows_answered(host, &tree);
+        Ok(tree)
+    }
+
+    /// Moves every restored row that waits for an app of `tree` to that app's endpoint, and settles each terminal row
+    /// it lists, under the name listed there. One it leaves out waits for the live sessions, and a page row for its
+    /// page.
+    fn waiting_rows_answered(&mut self, host: &str, tree: &ControlRemoteTree) {
+        for app in tree.apps() {
+            for waiting in self.rows_waiting_on(host, app.endpoint.peer()) {
+                self.move_restored_row(waiting.row, &app.endpoint);
+                if let Some(remote) = listed(app, &waiting).filter(|_| !waiting.page) {
+                    self.settle_restored_row(waiting.row, Some(&remote.name));
+                }
             }
         }
     }
@@ -356,7 +369,7 @@ impl Core {
         let mut attaches = Vec::new();
         let mut unanswered = false;
         // the rows restored while the inventory was read
-        self.settle_listed_rows(&check.host, tree);
+        self.waiting_rows_answered(&check.host, tree);
         for waiting in self.rows_waiting_on(&check.host, check.peer) {
             if waiting.page {
                 match self.start_restored_page(&waiting, &check.host, tree) {
@@ -384,28 +397,31 @@ impl Core {
         }
     }
 
-    /// The origin still has terminal row `row`'s session: what its panes' ends held back shows. The row takes the name
-    /// the origin lists, and a row saved under an older endpoint of its machine moves to the one listed now.
-    fn settle_restored_row(&mut self, row: Uuid, listed: Option<(&ControlRemoteSession, &ControlRemoteTree)>) {
-        let Some(store) = self.library_mut().store_for_session_mut(row) else {
-            return;
-        };
-        store.origin_checked(row);
-        if let Some((remote, _)) = listed {
-            store.apply_remote_name(&remote.name, row);
+    /// The origin still has terminal row `row`'s session, under `name` if it lists it: what its panes' ends held back
+    /// shows, and its stream starts if the check did not start it yet.
+    fn settle_restored_row(&mut self, row: Uuid, name: Option<&str>) {
+        if let Some(store) = self.library_mut().store_for_session_mut(row) {
+            store.origin_checked(row);
+            if let Some(name) = name {
+                store.apply_remote_name(name, row);
+            }
         }
-        let moved = listed.is_some_and(|(_, tree)| store.move_remote_endpoint(row, &tree.endpoint));
-        if moved {
-            self.move_restored_panes(row);
-        }
+        self.start_remote_presentation(row);
         self.prune_pane_ends();
         self.resolve_remote_end(row);
     }
 
-    /// Row `row` has a new endpoint, and the attach of each of its panes names the old one: a pane that ended on it
-    /// attaches again, and one with no terminal yet gets a new attach. One whose attach still runs can be up, so it is
-    /// left alone until it ends ([`Core::restored_pane_held`]).
-    fn move_restored_panes(&mut self, row: Uuid) {
+    /// Points row `row` at `endpoint`. If that is a new one, the attach of each of its panes names the old one: a pane
+    /// that ended on it attaches again, and one with no terminal yet gets a new attach. One whose attach still runs can
+    /// be up, so it is left alone until it ends ([`Core::restored_pane_held`]).
+    fn move_restored_row(&mut self, row: Uuid, endpoint: &ControlLiveEndpoint) {
+        let moved = self
+            .library_mut()
+            .store_for_session_mut(row)
+            .is_some_and(|store| store.move_remote_endpoint(row, endpoint));
+        if !moved {
+            return;
+        }
         let Some(found) = self.library().held_session(row) else {
             return;
         };
@@ -431,8 +447,9 @@ impl Core {
     }
 
     /// The attach of `pane` of `row` ended. `reclaim` is the lead it held or was taking back, and `reported` is whether
-    /// it ever reached its live session. A row that waits for its origin keeps the lead for the pane's next attach. A
-    /// pane that never got through on its row's old endpoint attaches again, once, on the new one. Whether it did.
+    /// it ever reached its live session. A pane that never got through on its row's old endpoint attaches again, once,
+    /// on the new one. Any other pane of a row that waits for its origin keeps the lead for its next attach. Whether it
+    /// attaches again.
     pub(crate) fn restored_pane_held(
         &mut self,
         row: Uuid,
@@ -447,15 +464,26 @@ impl Core {
         else {
             return false;
         };
-        if state.awaits_origin_check {
-            self.live.leads.arm(reclaim.map(|lead| (pane, lead)));
-            return false;
-        }
-        let old_endpoint = state.old_endpoint_panes.remove(&pane);
-        old_endpoint
-            && !reported
+        let awaits = state.awaits_origin_check;
+        let missed = state.old_endpoint_panes.remove(&pane) && !reported;
+        if missed
             && self.remote.viewer.reconnects.entry(pane).is_none()
-            && self.reattach_remote_pane(row, pane, LeadAttachment::reclaiming(reclaim), true)
+            && self.reattach_remote_pane(row, pane, LeadAttachment::reclaiming(reclaim.clone()), true)
+        {
+            return true;
+        }
+        if awaits {
+            self.live.leads.arm(reclaim.map(|lead| (pane, lead)));
+        }
+        false
+    }
+
+    /// The restored row that still waits for the page of `origin_session` from `peer` on `host`.
+    pub(super) fn row_waiting_for_page(&self, host: &str, peer: RemotePeer, origin_session: &str) -> Option<Uuid> {
+        self.rows_waiting_on(host, peer)
+            .into_iter()
+            .find(|waiting| waiting.page && waiting.origin_session.eq_ignore_ascii_case(origin_session))
+            .map(|waiting| waiting.row)
     }
 
     fn start_restored_page(
@@ -512,8 +540,16 @@ impl Core {
         }
     }
 
-    /// Shows the page handed over for page row `row`, or why there is none; false when the machine gave no answer.
+    /// Shows the page handed over for page row `row`, or why there is none; false when the machine gave no answer. A
+    /// row that another attach filled meanwhile keeps that page.
     fn fill_restored_page(&mut self, row: Uuid, attach: &PageAttach, handover: PageHandover) -> bool {
+        let waits = self
+            .library()
+            .held_session(row)
+            .is_some_and(Session::awaits_origin_check);
+        if !waits {
+            return true;
+        }
         let failure = match handover {
             PageHandover::Unanswered(reason) => {
                 self.set_remote_connection(row, RemoteConnection::Failed(reason));

@@ -24,8 +24,8 @@ pub(crate) struct LeadBook {
     states: HashMap<Uuid, LeadState>,
     /// Panes whose attach started without the claim this machine owes them; the first role report takes it.
     claims: HashSet<Uuid>,
-    /// The saved leads a restore armed, by pane identity, until that pane's next attach begins (upstream's
-    /// `pendingReclaims`).
+    /// The armed leads, by pane identity, until that pane's next attach begins (upstream's `pendingReclaims`). A
+    /// restore arms the saved one, and the end of a pane whose restored row waits for its origin arms the one it held.
     pending_reclaims: HashMap<Uuid, String>,
 }
 
@@ -44,7 +44,7 @@ impl LeadBook {
         self.states.remove(&pane).is_some()
     }
 
-    /// Stages saved leads, by pane identity, for each pane's first attach after a restore.
+    /// Stages leads, by pane identity, for each pane's next attach.
     pub(crate) fn arm(&mut self, leads: impl IntoIterator<Item = (Uuid, String)>) {
         self.pending_reclaims.extend(leads);
     }
@@ -56,8 +56,7 @@ impl LeadBook {
     }
 
     /// What a save keeps for `pane` (upstream's `savedLead`): its attachment's [`LeadState::reclaim_after_drop`], else
-    /// the armed lead of a pane not attached since the restore, else `parked`, the lead a pane waiting to reconnect
-    /// takes back.
+    /// the armed lead of a pane with no attachment, else `parked`, the lead a pane waiting to reconnect takes back.
     #[must_use]
     pub(crate) fn saved_lead(&self, pane: Uuid, parked: Option<&str>) -> Option<String> {
         if let Some(state) = self.states.get(&pane) {
@@ -322,7 +321,8 @@ impl Core {
     /// The attach of the pane carrying `token` of `session` stopped on its exit prompt, its terminal held (upstream's
     /// `onExitHeld` and `remotePaneStopped`): no client is left to report a role and a cover would hide the line saying
     /// what happened, so the pane's lead state is forgotten and its reads go to the terminal it keeps; a replica the
-    /// origin removed closes now ([`Core::remote_pane_held`]). Whether the tree changed.
+    /// origin removed closes now ([`Core::remote_pane_held`]). A pane whose restored row waits for its origin keeps its
+    /// lead armed for its next attach ([`Core::restored_pane_held`]). Whether the tree changed.
     pub fn pane_held(&mut self, session: Uuid, token: &str) -> bool {
         let identity = Uuid::parse_str(token).ok();
         let reported = identity.is_some_and(|identity| self.live.leads.role(identity).is_some());

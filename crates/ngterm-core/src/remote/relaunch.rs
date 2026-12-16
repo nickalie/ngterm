@@ -18,7 +18,6 @@ use uuid::Uuid;
 
 use super::attach::{Placement, RowLead};
 use super::frames;
-use super::origin_replies::read_peer_tree;
 use super::peer::RemotePeer;
 use super::reconnect::retry_delay;
 use super::tree;
@@ -164,7 +163,7 @@ impl Core {
         let Some(result) = take_answer(answer) else {
             return Some(read);
         };
-        match read_peer_tree(&result, &read.host) {
+        match self.read_peer_listing(&result, &read.host) {
             Ok(tree) => {
                 self.reattach_from(&tree, &read);
                 None
@@ -214,7 +213,6 @@ impl Core {
     /// finds its parent's row, and drops the rest.
     fn reattach_from(&mut self, tree: &ControlRemoteTree, read: &RelaunchRead) {
         let host = read.host.as_str();
-        self.settle_listed_rows(host, tree);
         let mut rows = self.rows_attached_from(host, &tree.endpoint);
         let mut failed: Vec<String> = Vec::new();
         for window in self.library().open_ids() {

@@ -100,10 +100,10 @@ Linux build unless it names another OS.
   (`crates/ngterm-core/src/model/saved_remote_rows.rs`). One check for each machine then settles the rows
   (`crates/ngterm-core/src/remote/restored.rs`). A terminal row attaches without the lead claim, and each pane names the
   lead it saved, so it takes back a lead that another attach filled and did not use (#1082).
-  - This build adds two things to the check. A listed row takes the name that its machine lists. It also takes the
-    endpoint that its machine lists: a pane that could not attach on the old endpoint attaches again, and one that has
-    no terminal yet starts on the new one. A listing that an attach by hand reads does the same, so that attach finds
-    the row and does not add a second one.
+  - This build adds two things to the check. A listed row takes the name that its machine lists. Each row takes the
+    endpoint that its machine answers from: a pane that could not attach on the old endpoint attaches again, and one
+    that has no terminal yet starts on the new one. Every other listing read here does the same, so an attach by hand
+    finds the row and does not add a second one. An attached page fills the row that still waits for it.
   - A file from an older build has no rows to show. Those rows wait for the listing of their machine, for up to a week,
     and a banner names one that cannot attach (`crates/ngterm-core/src/remote/relaunch.rs`).
 - Another extension beyond upstream, which forgets it: a split's focused pane survives a relaunch (`splitFocused` in
@@ -134,7 +134,8 @@ Linux build unless it names another OS.
   Ghostty's theme catalog only, so a fresh install starts on Ghostty's built-in colors (the "default ghostty" row),
   and a settings file that still names `agterm` (a build from before the rename seeded it) loads on them too.
 - One behavior differs from upstream by choice: restore is lazy. A launch (or a window reopened from its
-  file) spawns only each window's selected session; every other restored session starts its shell, re-runs its
+  file) spawns only each window's selected session and the rows attached from other machines, which attach at once as
+  upstream's do; every other restored session starts its shell, re-runs its
   command or attaches to its live session once it is first shown (selected, zoomed, in the dashboard) or a command
   needs its terminal (`session.type`, `paste`, `selectall`, `font.*`, `session.search`, `session.restart`,
   `live.present`). Until then the tree reports it `realized: false` and reads (`session.text`, `copy`) answer
@@ -146,8 +147,8 @@ Linux build unless it names another OS.
   the terminal. Its pin stays saved, its captured command carries over to the next launch through a clean
   quit (not a crash: the launch takes a capture off disk so it replays only once), and its live session keeps
   running in the session server, so the tree still reports it `backedByLive`. Sessions made at runtime start at
-  once, shown or not. With only the shown sessions spawning, upstream's launch spawn pacer has nothing to pace, and
-  the build has none.
+  once, shown or not. With no other unshown session that spawns, upstream's launch spawn pacer has nothing to pace,
+  and the build has none.
 - Behavior is checked by the black-box suite in [conformance/](../conformance/README.md), held by a ratchet.
 
 ## Downloads and releases

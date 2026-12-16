@@ -22,7 +22,7 @@ use uuid::Uuid;
 use super::attach::{Placement, RowLead};
 use super::companions::{PageAttach, PageHandover, PageSpot};
 use super::frames::{self, CompanionMemberKind, PresentationCompanionMember, PresentationCompanions};
-use super::origin_replies::{PAUSE, READY_BUDGET, read_peer_tree};
+use super::origin_replies::{PAUSE, READY_BUDGET};
 use super::tree::tree_deadline;
 use super::viewer::{Answer, take_answer};
 use crate::Core;
@@ -395,10 +395,18 @@ impl Core {
 
     fn advance_pass(&mut self, row: Uuid, now: Instant) {
         if let Some(mut attempt) = self.take_attempt(row) {
-            let Some(outcome) = self.step_attempt(row, &mut attempt, now) else {
+            let Some(mut outcome) = self.step_attempt(row, &mut attempt, now) else {
                 self.put_attempt(row, attempt);
                 return;
             };
+            // a listing moved the restored row to its machine's new endpoint meanwhile: the member is tried again there
+            if outcome != FollowOutcome::Handled
+                && self.follow_target(row).is_some_and(|key| key != attempt.key)
+                && let Some(state) = self.remote.viewer.follows.rows.get_mut(&row)
+            {
+                state.dirty = true;
+                outcome = FollowOutcome::Dropped;
+            }
             self.settle(row, outcome, &attempt, now);
         }
         loop {
@@ -604,7 +612,7 @@ impl Core {
         let result = take_answer(answer)?;
         *read = None;
         *next_read = now + PAUSE;
-        let Ok(tree) = read_peer_tree(&result, &host) else {
+        let Ok(tree) = self.read_peer_listing(&result, &host) else {
             *last = FollowOutcome::Retry;
             return None;
         };

@@ -274,7 +274,7 @@ impl Core {
 
     /// The row here that already shows the origin session, in whichever window holds it: a second row would run a
     /// second presentation stream and post every origin notification twice.
-    fn reuse_attached_row(&mut self, row: Uuid, select: bool) -> ControlResult {
+    pub(super) fn reuse_attached_row(&mut self, row: Uuid, select: bool) -> ControlResult {
         let window = self.library().window_holding_session(row);
         let parent = self.library().parent_of_session(row);
         if select && let Some(window) = window {
