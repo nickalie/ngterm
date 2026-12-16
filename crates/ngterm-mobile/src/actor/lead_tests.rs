@@ -45,14 +45,22 @@ impl Stream {
     }
 
     fn deliver(&mut self, body: Body) {
-        self.rev += 1;
-        let line = frames::encode(&PresentationFrame {
-            generation: 1,
-            rev: self.rev,
-            body,
-        })
-        .unwrap();
-        send(&self.peer, &line);
+        self.deliver_together([body]);
+    }
+
+    /// Delivers `bodies` as one chunk.
+    fn deliver_together<const N: usize>(&mut self, bodies: [Body; N]) {
+        let mut lines = Vec::new();
+        for body in bodies {
+            self.rev += 1;
+            let frame = PresentationFrame {
+                generation: 1,
+                rev: self.rev,
+                body,
+            };
+            lines.extend(frames::encode(&frame).unwrap());
+        }
+        send(&self.peer, &lines);
     }
 
     /// What the core sent down the stream until one frame `matches`, that one included.
@@ -179,8 +187,8 @@ fn a_session_the_origin_ends_ahead_of_its_answer_closes_with_no_notice_and_no_li
 
     exit_after_the_gone_guard(opened);
     stream.until(|body| *body == Body::Ping);
-    stream.deliver(Body::Ended);
-    stream.deliver(Body::Ack);
+    // one chunk: the core closes the stream at `ended`, and a later chunk can find no reader
+    stream.deliver_together([Body::Ended, Body::Ack]);
 
     fixture.next(|event| matches!(event, MobileEvent::SessionEnded { .. }).then_some(()));
     let ended = fixture.next(|event| match event {
