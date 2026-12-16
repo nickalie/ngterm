@@ -8,11 +8,16 @@ The host picks the shell (the password database's), so every line typed here is 
 Windows the login shell is PowerShell (`ngterm-session`'s `windows_shell.rs`), which gets lines of its own."""
 
 import ntpath
+import os
 import sys
+import time
 import uuid
+from pathlib import Path
 
 import pytest
+from agterm_conformance.command_line import login_shell_print
 from agterm_conformance.match import assert_ok, find_session, session_ids
+from agterm_conformance.wait import wait_until
 
 LIVE_ANY_SHELL = pytest.mark.requires(
     "live-any-shell",
@@ -213,3 +218,43 @@ def _assert_the_configs_data_dirs(ctl, sid):
     entries = ctl.wait_text(sid, rf"(?m)^{marker}\|([^|\n]*)\|$").group(1).split(":")
     assert entries[-1] == "/conf/share", entries
     assert not any(entry.rstrip("/").endswith("shell-integration") for entry in entries), entries
+
+
+@LIVE_ANY_SHELL
+@pytest.mark.covers("config.reload", "behavior:restore.live-session-survives-relaunch")
+def test_a_config_reload_keeps_the_shell_of_a_live_pane(launch):
+    ctl = launch(settings={"restoreMode": "live"})
+    (sid,) = session_ids(ctl.tree())
+    ctl.wait_mounted(sid, "left")
+    _wait_observation(ctl, sid, running=True)
+    before = _daemon_row(ctl, sid)
+    config = ctl.instance.state_dir / "config" / "ghostty.conf"
+    config.write_text(config.read_text() + "scrollback-limit = 4000000\n")
+    assert assert_ok(ctl.request("config.reload")) == {"count": 0}
+    marker = _marker()
+    assert_ok(ctl.request("session.type", sid, text=login_shell_print(marker)))
+    ctl.wait_text(sid, rf"(?m)^{marker}$")
+    after = _daemon_row(ctl, sid)
+    assert (after["daemon"], after["leaderPID"]) == (before["daemon"], before["leaderPID"])
+
+
+@pytest.mark.skipif(not WINDOWS, reason="only Windows runs the session server from a copy of its program")
+@LIVE_ANY_SHELL
+def test_a_new_session_server_removes_the_copies_that_no_server_runs(launch):
+    ctl = launch()
+    images = Path(ctl.instance.live_dir) / "run"
+    unused = images / "1-1-1"
+    unfinished, recent = images / ".unfinished", images / ".recent"
+    for image in (unused, unfinished, recent):
+        (image / "bin").mkdir(parents=True)
+        (image / "bin" / "ngterm-session.exe").write_bytes(b"an old copy")
+    two_minutes_ago = time.time() - 120
+    os.utime(unfinished, (two_minutes_ago, two_minutes_ago))
+    assert_ok(ctl.request("restore.mode", mode="live"))
+
+    ctl = launch.relaunch(ctl)
+    (sid,) = session_ids(ctl.tree())
+    ctl.wait_mounted(sid, "left")
+    wait_until(lambda: not unused.exists() and not unfinished.exists())
+    _wait_observation(ctl, sid, running=True)
+    assert recent.is_dir(), "a copy that another start can still write was removed"

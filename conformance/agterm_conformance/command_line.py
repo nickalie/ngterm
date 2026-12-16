@@ -42,6 +42,15 @@ POSIX = "posix-command-line"
 CMD = "cmd-command-line"
 
 
+def login_shell_print(text: str, powershell: bool = sys.platform == "win32") -> str:
+    """A line that prints `text` on a line of its own, typed into the login shell of a Live pane: PowerShell on Windows,
+    a POSIX shell or fish elsewhere. Typed in two halves, thus the echoed line never matches `text`."""
+    head, tail = text[: len(text) // 2], text[len(text) // 2 :]
+    if powershell:
+        return f"Write-Output ('{head}' + '{tail}')\n"
+    return f"printf '%s%s\\n' {head} {tail}\n"
+
+
 def env_has_argv0(env: str = "/usr/bin/env") -> bool:
     """Whether `env` takes `--argv0` (GNU env does, macOS's does not)."""
     try:

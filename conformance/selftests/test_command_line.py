@@ -1,9 +1,10 @@
 """The host probes of `command_line`."""
 
+import subprocess
 import sys
 
 import pytest
-from agterm_conformance.command_line import env_has_argv0, root_reads_no_ghostty_terminfo
+from agterm_conformance.command_line import env_has_argv0, login_shell_print, root_reads_no_ghostty_terminfo
 
 pytestmark = pytest.mark.skipif(sys.platform == "win32", reason="the probe runs a POSIX env")
 
@@ -47,3 +48,10 @@ def test_root_without_tput_reads_no_ghostty_terminfo(tmp_path, monkeypatch):
 def test_a_user_reads_terminfo(tmp_path, monkeypatch):
     monkeypatch.setattr("os.geteuid", lambda: 1000)
     assert not root_reads_no_ghostty_terminfo(_env(tmp_path, "exit 3"))
+
+
+def test_a_line_for_a_login_shell_prints_text_that_the_line_itself_does_not_show() -> None:
+    line = login_shell_print("MARKER12", powershell=False)
+    assert "MARKER12" not in line
+    assert subprocess.run(["sh", "-c", line], capture_output=True, text=True, check=True).stdout == "MARKER12\n"
+    assert login_shell_print("MARKER12", powershell=True) == "Write-Output ('MARK' + 'ER12')\n"

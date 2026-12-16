@@ -11,6 +11,7 @@ import uuid
 
 import pytest
 from agterm_conformance import clock
+from agterm_conformance.command_line import login_shell_print
 from agterm_conformance.match import (
     assert_absent,
     assert_error,
@@ -449,7 +450,7 @@ def _shown_live_scratch(ctl, sid):
     return find_session(ctl.tree(), sid)["scratchPaneID"], _running_scratch(ctl, sid)
 
 
-@LIVE
+@LIVE_IN_ANY_SHELL
 @pytest.mark.since("0.43.0")
 @pytest.mark.covers("behavior:restore.live-session-survives-relaunch", "field:tree.session.scratchPaneID")
 def test_a_live_scratch_comes_back_hidden_and_shows_the_same_shell_after_a_relaunch(launch):
@@ -457,7 +458,7 @@ def test_a_live_scratch_comes_back_hidden_and_shows_the_same_shell_after_a_relau
     sid = _new(ctl)
     pane, before = _shown_live_scratch(ctl, sid)
     marker = _marker()
-    assert_ok(ctl.request("session.type", sid, pane="scratch", text=f"printf '%s%s\\n' {marker[:4]} {marker[4:]}\n"))
+    assert_ok(ctl.request("session.type", sid, pane="scratch", text=login_shell_print(marker)))
     ctl.wait_text(sid, rf"(?m)^{marker}$", pane="scratch")
 
     ctl = launch.relaunch(ctl)

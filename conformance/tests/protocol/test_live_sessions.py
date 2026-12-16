@@ -11,8 +11,8 @@ line (`LIVE_IN_ANY_SHELL`) also run where the Rust build wraps a bash or PowerSh
 it opens, which ends their daemons; the harness's stop then finds no process left in the instance's namespace (under the
 vocabulary's directory variable, or the session server of the namespace).
 
-`live.reset` is refused here without `--force` only: a confirmed reset quits the app and relaunches it outside the
-harness (see the catalog exemption)."""
+`live.reset` is refused here without `--force` only: a confirmed reset quits the app, which starts again by itself
+(`behaviors/test_live_reset.py`, the Rust build only)."""
 
 import base64
 import concurrent.futures
@@ -29,6 +29,7 @@ import uuid
 import pytest
 from agterm_conformance import clock
 from agterm_conformance.client import ClientTimeout, NoResponse
+from agterm_conformance.command_line import login_shell_print
 from agterm_conformance.match import (
     WINDOWS,
     assert_absent,
@@ -347,13 +348,12 @@ def test_live_panes_run_in_claimed_daemons(live):
         _gone(live, rows[pane]["daemon"])
 
 
-@LIVE
+@LIVE_IN_ANY_SHELL
 @pytest.mark.covers("live.screen", "field:result.text")
 def test_screen_reads_the_daemon_grid(live):
     sid = _live_session(live)
     marker = f"ZMARK{next(_markers)}"
-    # The command line carries the marker split in two, so only the printed line matches it.
-    assert_ok(live.request("session.type", sid, text=f"printf '%s%s\\n' {marker[:5]} {marker[5:]}\n"))
+    assert_ok(live.request("session.type", sid, text=login_shell_print(marker)))
     live.wait_text(sid, rf"(?m)^{marker}$")
     daemon = _entries(live, sid)["left"]["daemon"]
     screen = assert_ok(live.request(live.vocabulary.command("live.screen"), name=daemon))
@@ -375,13 +375,13 @@ def _pane_id(live, sid):
     return next(s for s in find_session(live.tree(), sid)["surfaces"] if s["kind"] == "left")["paneID"]
 
 
-@LIVE
+@LIVE_IN_ANY_SHELL
 @pytest.mark.covers("session.restart", "field:result.restart", "field:result.pane")
 def test_restart_replaces_the_pane_shell(live):
     sid = _live_session(live)
     before = _entries(live, sid)["left"]
     pane_id = _pane_id(live, sid)
-    result = assert_ok(live.request("session.restart", sid, pane="left", command="cat"))
+    result = assert_ok(live.request("session.restart", sid, pane="left", command=RESTART_COMMAND))
     assert_subset(result, {"id": sid, "pane": "left", "restart": {"paneID": pane_id, "oldPid": before["leaderPID"]}})
     new_pid = result["restart"]["newPid"]
     assert new_pid != before["leaderPID"]
@@ -394,7 +394,7 @@ def test_restart_replaces_the_pane_shell(live):
     )
     # Closed only once the pane runs the new program: a close racing the restart has left upstream's daemon
     # orphaned rather than ended.
-    live.wait_tree(lambda tree: find_session(tree, sid).get("foreground") == ["cat"])
+    live.wait_tree(lambda tree: program_argv(find_session(tree, sid).get("foreground")) == RESTART_ARGV)
     assert_ok(live.request("session.close", sid))
     _gone(live, before["daemon"])
 
@@ -405,7 +405,7 @@ def _pane_layout(live, sid):
     return node.get("split"), node.get("splitFocused"), panes
 
 
-@LIVE
+@LIVE_IN_ANY_SHELL
 @pytest.mark.parametrize(
     ("focus", "restarted"), [("left", "left"), ("right", "left"), ("left", "right"), ("right", "right")]
 )
@@ -419,13 +419,13 @@ def test_restart_keeps_a_hidden_split_on_its_shown_pane(live, focus, restarted):
         before = _pane_layout(live, sid)
         assert before[0] is False and before[2][focus] == (True, True), before
         # the answer comes once the window holds the new terminal
-        assert_ok(live.request("session.restart", sid, pane=restarted, command="cat"))
+        assert_ok(live.request("session.restart", sid, pane=restarted, command=RESTART_COMMAND))
         assert _pane_layout(live, sid) == before
     finally:
         assert_ok(live.request("session.close", sid))
 
 
-@LIVE
+@LIVE_IN_ANY_SHELL
 @pytest.mark.covers("session.restart", "session.restore", "field:tree.session.splitFocused")
 def test_a_pinned_restart_by_pane_id_keeps_a_hidden_split_on_the_main_pane(live):
     """A program that restarts its own main pane with a new pin (`session restore --pane-id`, then `session restart
@@ -438,10 +438,10 @@ def test_a_pinned_restart_by_pane_id_keeps_a_hidden_split_on_the_main_pane(live)
         before = _pane_layout(live, sid)
         assert before == (False, False, {"left": (True, True), "right": (False, False)}), before
         pane_id = _pane_id(live, sid)
-        line = "sleep 600"
+        line = RESTART_COMMAND
         assert_ok(live.request("session.restore", sid, mode="set", command=line, paneID=pane_id))
         assert_ok(live.request("session.restart", sid, paneID=pane_id, command=line))
-        live.wait_tree(lambda tree: find_session(tree, sid).get("foreground") == ["sleep", "600"])
+        live.wait_tree(lambda tree: program_argv(find_session(tree, sid).get("foreground")) == RESTART_ARGV)
         for _ in range(10):
             assert _pane_layout(live, sid) == before
             time.sleep(0.3)
@@ -474,13 +474,36 @@ def test_restart_without_a_command_replays_the_foreground_program(live, tmp_path
     _gone(live, daemon)
 
 
-@LIVE
+@LIVE_IN_ANY_SHELL
+@RESTART_OUTPUT_MISSING
+@pytest.mark.covers("session.restart", "field:result.restart")
+def test_restart_without_a_command_starts_the_foreground_program_again(live):
+    """In each login shell: the program gets a new process under a new shell."""
+    sid = _live_session(live)
+    daemon = _entries(live, sid)["left"]["daemon"]
+
+    def runs(tree):
+        return program_argv(find_session(tree, sid).get("foreground")) == RESTART_ARGV
+
+    assert_ok(live.request("session.restart", sid, pane="left", command=RESTART_COMMAND))
+    live.wait_tree(runs)
+    shell = _entries(live, sid)["left"]["leaderPID"]
+    receipt = assert_ok(live.request("session.restart", sid, pane="left"))["restart"]
+    assert program_argv(receipt["replayedArgv"]) == RESTART_ARGV
+    assert receipt["oldPid"] == shell != receipt["newPid"]
+    live.wait_tree(runs)
+    assert _entries(live, sid)["left"]["leaderPID"] == receipt["newPid"]
+    assert_ok(live.request("session.close", sid))
+    _gone(live, daemon)
+
+
+@LIVE_IN_ANY_SHELL
 @pytest.mark.covers("session.restart")
 def test_restart_replay_refuses_a_shell_at_its_prompt(live):
     sid = _live_session(live)
     marker = f"ZMARK{next(_markers)}"
     # Once the marker prints, the pane's own shell is back at its prompt.
-    assert_ok(live.request("session.type", sid, text=f"printf '%s%s\\n' {marker[:5]} {marker[5:]}\n"))
+    assert_ok(live.request("session.type", sid, text=login_shell_print(marker)))
     live.wait_text(sid, rf"(?m)^{marker}$")
     before = _entries(live, sid)["left"]
     response = live.request("session.restart", sid, paneID=_pane_id(live, sid))

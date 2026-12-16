@@ -538,15 +538,15 @@ behaviors:
   pane.program-clipboard: {status: uncovered}
 exemptions:
   debug.appearance: refused outside UI-test mode; a UI-test-only hook with no CLI subcommand
-  live.reset: a confirmed reset quits the app and relaunches it through `open -n` outside the harness (LiveResetRelauncher),
-    a process the harness may neither start nor stop. Its --force refusal is still tested
-  field:result.liveReset: written only by a confirmed live.reset, exempted above
-  field:tree.liveReset: reports a reset live.reset armed or a launch consumed, exempted above
+  live.reset: a confirmed reset of the reference quits the app and starts it again through `open -n` outside the harness
+    (LiveResetRelauncher), a process the harness may neither start nor stop. Its --force refusal is still tested, and the
+    Rust build's whole reset on Linux and Windows, where the harness adopts the new process
+  field:result.liveReset: written only by a confirmed live.reset, exempted above for the reference
+  field:tree.liveReset: reports a reset live.reset armed or a launch consumed, exempted above for the reference
   field:tree.session.liveHostStale: true only for a pane whose session host was started by an earlier helper build or login
     session, which needs an app update or a second login under the running panes; the harness starts one build in one login
   field:tree.session.splitLiveHostStale: the split pane's form of field:tree.session.liveHostStale, exempted with it
-  cli:live reset: a confirmed reset quits the app and relaunches it outside the harness, exempted with live.reset; its --force
-    refusal is still tested
+  cli:live reset: exempted with live.reset for the reference; its --force refusal is still tested
   ui:palette-subtitle: never exposed by the reference, since its row's `palette-item-{item}` identifier overrides those of
     the row's texts; the pick test accepts the subtitle under either id, but no reference exercises this one
   ui:palette-badge: never exposed by the reference, for the reason given for ui:palette-subtitle

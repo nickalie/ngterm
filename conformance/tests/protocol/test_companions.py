@@ -8,6 +8,7 @@ import shlex
 
 import pytest
 from agterm_conformance.match import (
+    WINDOWS,
     active_session_id,
     assert_absent,
     assert_error,
@@ -17,7 +18,7 @@ from agterm_conformance.match import (
     program_argv,
     session_ids,
 )
-from agterm_conformance.command_line import CommandLines
+from agterm_conformance.command_line import CommandLines, login_shell_print
 from agterm_conformance.plugin import Ctl
 from agterm_conformance.wait import wait_until
 
@@ -30,6 +31,12 @@ MOVE_REFUSED = (
 
 LIVE = pytest.mark.requires(
     "live-sessions", reason="needs panes in live sessions, which upstream creates only for a zsh or fish login shell"
+)
+LIVE_IN_ANY_SHELL = pytest.mark.requires(
+    "live-sessions",
+    "live-any-shell",
+    any=True,
+    reason="needs panes in live sessions, which upstream creates only for a zsh or fish login shell",
 )
 _markers = itertools.count(1)
 
@@ -202,9 +209,12 @@ def _prints(ctl, sid, **pane):
     """Types a marker line into `sid` (its `pane=` one) until its shell prints it: between an exit and the fresh shell
     the pane has no terminal to type into, and a line typed into the exiting one is lost with it."""
     marker = f"CMARK{next(_markers)}"
+    # on Windows a plain pane runs the harness's POSIX shell, and a Live one the login shell
+    live = assert_ok(ctl.request("restore.mode"))["restore"]["active"] == "live"
+    line = login_shell_print(marker, powershell=WINDOWS and live)
 
     def printed():
-        typed = ctl.request("session.type", sid, text=f"printf '%s%s\\n' {marker[:5]} {marker[5:]}\n", **pane)
+        typed = ctl.request("session.type", sid, text=line, **pane)
         if not typed.ok:
             return False
         try:
@@ -238,7 +248,7 @@ RESTARTED_SHELL_STALLS = pytest.mark.upstream_bug(
 )
 
 
-@pytest.mark.parametrize("shells", ["plain", pytest.param("live", marks=LIVE)], indirect=True)
+@pytest.mark.parametrize("shells", ["plain", pytest.param("live", marks=LIVE_IN_ANY_SHELL)], indirect=True)
 @pytest.mark.covers("session.companion.new")
 def test_a_parent_whose_shell_exits_restarts_it(shells):
     """A parent whose last pane exits while it has companions restarts a plain login shell in place, keeping its pane."""

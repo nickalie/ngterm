@@ -15,7 +15,7 @@ from pathlib import Path
 
 import pytest
 from agterm_conformance import cli_format, clock
-from agterm_conformance.command_line import CommandLines
+from agterm_conformance.command_line import CommandLines, login_shell_print
 from agterm_conformance.match import (
     assert_absent,
     assert_ok,
@@ -1694,7 +1694,7 @@ def _live_session(ctl):
     return sid
 
 
-@LIVE
+@LIVE_IN_ANY_SHELL
 @pytest.mark.covers("cli:live list", "cli:live screen", "cli:session lead", "cli:session restart", "cli:live kill")
 def test_live_pane_commands(cli, live):
     cli = cli.on(live.instance)
@@ -1710,7 +1710,7 @@ def test_live_pane_commands(cli, live):
     live.wait_response(vocabulary.command("live.list"), None, settled)
     daemon = _live_rows(live, sid)["left"]["daemon"]
     marker = f"LIVE{uuid.uuid4().hex[:8].upper()}"
-    assert_ok(live.request("session.type", sid, text=f"printf '%s%s\\n' {marker[:4]} {marker[4:]}\n"))
+    assert_ok(live.request("session.type", sid, text=login_shell_print(marker)))
     live.wait_text(sid, rf"(?m)^{marker}$")
     screen = _json(cli(*vocabulary.cli("live", "screen", daemon, "--json")))
     assert f"\n{marker}\n" in f"\n{screen['text']}\n"
@@ -1823,7 +1823,7 @@ def test_live_present_into_a_reader_that_stops_is_dropped(cli, live):
     assert_ok(live.request("session.close", sid))
 
 
-@LIVE
+@LIVE_IN_ANY_SHELL
 @pytest.mark.covers("cli:session overlay run-job")
 def test_live_run_job_runs_the_handed_over_program(cli, live):
     cli = cli.on(live.instance)
