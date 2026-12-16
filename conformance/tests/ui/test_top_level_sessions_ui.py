@@ -9,10 +9,10 @@ a top-level parent's companion is one level in. In a server window, New Top-Leve
 and `AppActions+RemoteCatalogTests` ones, read back through the tree. Every test on the shared instance closes the
 sessions and deletes the workspaces it made."""
 
-import re
 from collections import Counter
 
 import pytest
+from agterm_conformance.drivers.palette import first_row_reads
 from agterm_conformance.match import assert_ok, find_session, named_workspaces, session_ids, workspaces
 from agterm_conformance.plugin import Ctl
 from agterm_conformance.remote_origin import ORIGIN_HOST, ssh_bound_request
@@ -272,7 +272,7 @@ def test_the_command_palettes_new_top_level_session_row_creates_one(launch, ui_f
     ui.press("ctrl+shift+p")
     ui.set_text(ui.find("command-palette", role="text-field"), "New Top-Level Session")
     # the blank query lists the row too, below New Session, so only the filtered list puts it first
-    wait_until(lambda: _first_palette_row_reads(ui, "New Top-Level Session"), timeout=ui.timeout)
+    wait_until(lambda: first_row_reads(ui, "New Top-Level Session"), timeout=ui.timeout)
     ui.press("return")
     ui.absent("command-palette")
     tree = ctl.wait_tree(lambda tree: len(_root_ids(tree)) == 1)
@@ -295,12 +295,6 @@ def test_view_focus_top_level_sessions_while_a_top_level_session_is_selected(ctl
     finally:
         ctl.request("workspace.focus", "root", mode="off")
         _close_root_sessions(ctl, made)
-
-
-def _first_palette_row_reads(ui, title):
-    """The builds give a catalog row different ids (the command's, the title), so this reads the row by place."""
-    rows = re.findall(r"^(palette-item-[^(]+)\(", ui.tree_dump(), re.MULTILINE)
-    return bool(rows) and ui.texts(rows[0])[:1] == [title]
 
 
 def _remote_connected(viewer, window):

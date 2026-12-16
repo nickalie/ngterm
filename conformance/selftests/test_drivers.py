@@ -21,6 +21,7 @@ from agterm_conformance.drivers.base import (
     make_driver,
     parse_chord,
 )
+from agterm_conformance.drivers.palette import first_row_reads
 from agterm_conformance.wait import WaitTimeout
 from upstream_adapter import UpstreamVocabularyAdapter
 
@@ -33,6 +34,7 @@ IDS = UiIds(
         "settings-status-reset",
         "pane-lead-cover-{pane}",
         "htmlOverlay.back",
+        "palette-item-{item}",
     ]
 )
 
@@ -1177,3 +1179,43 @@ def test_ax_missing_pointer_geometry_is_retryable_but_hover_error_unchanged(monk
         driver._bounds(el)
     with pytest.raises(DriverError, match=missing):
         driver._hover(el)
+
+
+# -- the palette's first row
+
+
+def _palette_row(item: str, title: str) -> Element:
+    return Element(f"palette-item-{item}", "row", title, title)
+
+
+class FilteringDriver(FakeDriver):
+    """Its filter removes every row but `kept` right after the first dump."""
+
+    def __init__(self, elements: list[Element], kept: Element) -> None:
+        super().__init__(elements)
+        self.kept = kept
+
+    def tree_dump(self) -> str:
+        dump = super().tree_dump()
+        self.elements = [self.kept]
+        return dump
+
+
+def test_a_palette_row_that_the_filter_removes_after_the_dump_is_not_waited_for() -> None:
+    close = _palette_row("closeSplit", "Close Split")
+    driver = FilteringDriver([_palette_row("resetFontSize", "Reset Font Size"), close], kept=close)
+    assert first_row_reads(driver, "Close Split") is False
+    assert first_row_reads(driver, "Close Split") is True
+
+
+def test_the_palettes_first_row_is_read_by_place() -> None:
+    new, root = _palette_row("New Session", "New Session"), _palette_row("newRoot", "New Top-Level Session")
+    assert first_row_reads(FakeDriver([]), "New Session") is False
+    assert first_row_reads(FakeDriver([new, root]), "New Top-Level Session") is False
+    assert first_row_reads(FakeDriver([root, new]), "New Top-Level Session") is True
+
+
+def test_a_palette_badge_with_its_rows_id_does_not_hide_the_row() -> None:
+    row = _palette_row("closeSplit", "Close Split")
+    badge = Element("palette-item-closeSplit", "text", "custom", "custom")
+    assert first_row_reads(FakeDriver([row, badge]), "Close Split") is True

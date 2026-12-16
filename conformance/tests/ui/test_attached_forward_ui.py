@@ -3,9 +3,8 @@ user drives them (upstream's `AppActions.forwardAttached`, #999): the row moves 
 refusal from the origin shows over the row. The origin is another instance of the build behind the harness's own sshd
 (`remote_origin`); each test opens its own viewer and ends the origin sessions it made."""
 
-import re
-
 import pytest
+from agterm_conformance.drivers.palette import first_row_reads
 from agterm_conformance.match import assert_ok, find_session, sessions
 from agterm_conformance.plugin import Ctl
 from agterm_conformance.remote_origin import ssh_bound_request
@@ -56,14 +55,9 @@ def _palette(ui, title):
     ui.press("ctrl+shift+p")
     ui.set_text(ui.find("command-palette", role="text-field"), title)
     # Return runs the first row, so the filtered list must show the title first
-    wait_until(lambda: _first_palette_row_reads(ui, title), timeout=ui.timeout)
+    wait_until(lambda: first_row_reads(ui, title), timeout=ui.timeout)
     ui.press("return")
     ui.absent("command-palette")
-
-
-def _first_palette_row_reads(ui, title):
-    rows = re.findall(r"^(palette-item-[^(]+)\(", ui.tree_dump(), re.MULTILINE)
-    return bool(rows) and ui.texts(rows[0])[:1] == [title]
 
 
 def _panel(viewer, local, wanted):
