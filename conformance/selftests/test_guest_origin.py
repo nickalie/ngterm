@@ -41,8 +41,7 @@ def command(stage: Path) -> list[str]:
 
 
 @pytest.fixture
-def origin(command: list[str], tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
-    monkeypatch.delenv("CI", raising=False)
+def origin(command: list[str], tmp_path: Path):
     started = GuestOrigin(RustAdapter(None), tmp_path / "viewer", command)
     try:
         yield started.start()
@@ -137,7 +136,9 @@ def test_a_guest_that_lacks_a_program_skips_the_viewers_test_and_ends_a_ci_run(
 ) -> None:
     """`origin` has started, so this host lacks nothing else. The guest has no `CI`, as in WSL."""
     (stage / "bin" / "ngterm-headless").unlink()
-    if ci is not None:
+    if ci is None:
+        monkeypatch.delenv("CI", raising=False)
+    else:
         monkeypatch.setenv("CI", ci)
     started = GuestOrigin(RustAdapter(None), tmp_path / "second-viewer", ["env", "-u", "CI", *command])
     try:
