@@ -41,6 +41,8 @@ from dataclasses import dataclass, field
 from pathlib import Path, PurePosixPath
 from typing import IO, TYPE_CHECKING, Any
 
+import pytest
+
 from agterm_conformance import transport
 from agterm_conformance.impls import base
 from agterm_conformance.impls.rust import RustAdapter
@@ -168,7 +170,9 @@ def serve(stage: Path, root: Path, address: str, requests: IO[str], replies: IO[
                 if name not in REQUESTS:
                     raise ValueError(f"unknown request {name!r}")
                 reply = {"value": getattr(served, name)(**request)}
-            except BaseException as error:  # noqa: BLE001 - pytest's skip and exit are no Exception, and are told too
+            except pytest.skip.Exception as error:
+                reply = {"skip": str(error)}
+            except BaseException as error:  # noqa: BLE001 - pytest's exit is no Exception, and is told too
                 reply = {"error": f"{type(error).__name__}: {error}"}
             replies.write(json.dumps(reply) + "\n")
             replies.flush()
@@ -243,6 +247,7 @@ class Channel:
             raise GuestError(f"{op}: the guest answered {line!r}: {self._log_tail()}") from None
         if "error" in reply:
             raise GuestError(f"{op}: {reply['error']}")
+        require(f"{op} in the guest", reply.get("skip"))
         return reply["value"]
 
     def close(self) -> None:

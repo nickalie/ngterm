@@ -89,17 +89,6 @@ def require(step: str, reason: str | None) -> None:
     pytest.skip(message)
 
 
-def require_login_host(ctl_name: str) -> dict[str, str | None]:
-    """The OpenSSH programs of a POSIX host that can take the origin's logins: it has them all, and no installed CLI that
-    a login finds before the build's."""
-    found, reason = find_openssh()
-    require("start the origin's sshd", reason)
-    installed = shutil.which(ctl_name, path=LOGIN_PATH)
-    shadowed = f"{installed} comes before the origin's ~/.local/bin on a login's PATH: uninstall it to test the build's"
-    require(f"install {ctl_name} on the origin", None if installed is None else shadowed)
-    return found
-
-
 def ssh_bound_request(ctl: Any, cmd: str, target: str | None = None, **args: Any) -> Response:
     """`ctl.request` given the wait of a request that waits on ssh (`SSH_BOUND_REPLY`). A `live.*` name goes through the
     instance's vocabulary, so the reference gets its own name."""
@@ -349,13 +338,18 @@ class RemoteOrigin:
         shell = self._git_bash() if WINDOWS else None
         found: dict[str, str | None] = {}
         if not WINDOWS:
-            found = require_login_host(self.adapter.ctl_name)
+            found, reason = find_openssh()
+            require("start the origin's sshd", reason)
         ctl = self.adapter.ctl_path
         require(
             f"install {self.adapter.ctl_name} on the origin",
             None if ctl is not None else f"{self.adapter.name} has no {self.adapter.ctl_name}: pass --ctl",
         )
         assert ctl
+        if not WINDOWS:
+            installed = shutil.which(self.adapter.ctl_name, path=LOGIN_PATH)
+            shadowed = f"{installed} comes before the origin's ~/.local/bin on a login's PATH: uninstall it to test {ctl}"
+            require(f"install {self.adapter.ctl_name} on the origin", None if installed is None else shadowed)
         program = None
         if self.kind == "headless":
             program = headless_program(self.adapter)

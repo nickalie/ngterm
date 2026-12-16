@@ -14,7 +14,7 @@ from agterm_conformance import guest_origin, transport
 from agterm_conformance.guest_origin import GuestError, GuestOrigin, GuestPath, configured_command, make_origin
 from agterm_conformance.impls import base
 from agterm_conformance.impls.rust import RustAdapter
-from agterm_conformance.remote_origin import ORIGIN_HOST, RemoteOrigin, require_login_host
+from agterm_conformance.remote_origin import ORIGIN_HOST, RemoteOrigin
 
 pytestmark = pytest.mark.skipif(not sys.platform.startswith("linux"), reason="the guest is Linux")
 
@@ -34,16 +34,15 @@ def stage(tmp_path: Path, fake_bin: Path) -> Path:
 
 
 @pytest.fixture
-def command(stage: Path, monkeypatch: pytest.MonkeyPatch) -> list[str]:
-    monkeypatch.delenv("CI", raising=False)
-    require_login_host(RustAdapter.ctl_name)
+def command(stage: Path) -> list[str]:
     return [
         "env", f"PYTHONPATH={SUITE}", sys.executable, "-m", "agterm_conformance.guest_origin", "--stage", str(stage),
     ]
 
 
 @pytest.fixture
-def origin(command: list[str], tmp_path: Path):
+def origin(command: list[str], tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
+    monkeypatch.delenv("CI", raising=False)
     started = GuestOrigin(RustAdapter(None), tmp_path / "viewer", command)
     try:
         yield started.start()
@@ -132,11 +131,17 @@ def test_an_ended_viewer_leaves_no_origin_and_an_ended_guest_fails_the_stop(orig
         origin.stop()
 
 
-def test_a_guest_that_cannot_start_names_the_reason(tmp_path: Path, command: list[str], stage: Path) -> None:
+@pytest.mark.parametrize(("ci", "ends"), [(None, pytest.skip.Exception), ("1", pytest.exit.Exception)])
+def test_a_guest_that_lacks_a_program_skips_the_viewers_test_and_ends_a_ci_run(
+    origin: GuestOrigin, tmp_path: Path, command: list[str], stage: Path, monkeypatch: pytest.MonkeyPatch, ci, ends
+) -> None:
+    """`origin` has started, so this host lacks nothing else. The guest has no `CI`, as in WSL."""
     (stage / "bin" / "ngterm-headless").unlink()
-    started = GuestOrigin(RustAdapter(None), tmp_path / "viewer", command)
+    if ci is not None:
+        monkeypatch.setenv("CI", ci)
+    started = GuestOrigin(RustAdapter(None), tmp_path / "second-viewer", ["env", "-u", "CI", *command])
     try:
-        with pytest.raises(GuestError, match="no executable ngterm-headless"):
+        with pytest.raises(ends, match="no executable ngterm-headless"):
             started.start()
     finally:
         started.stop()
