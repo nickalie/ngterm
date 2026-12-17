@@ -19,6 +19,7 @@ use std::time::Instant;
 use ngterm_proto::tree::ControlReconnect;
 use uuid::Uuid;
 
+use super::ended_rows::READS;
 use crate::Core;
 use crate::model::Session;
 
@@ -44,6 +45,8 @@ pub(crate) struct PaneEnd {
     /// A row of a remote window: a key on its ended pane attaches again or does nothing, so the notice names no key.
     pub catalog: bool,
     meaning: Meaning,
+    /// The inventories that may still list the pane not running before it shows ended.
+    reads_left: u32,
 }
 
 /// The panel along the bottom of a remote pane whose attach ended (upstream's `RemotePaneNotice.Kind`).
@@ -118,11 +121,29 @@ impl PaneEndBook {
         waits
     }
 
-    /// The origin listed `panes` not running: they show so after the check's `last` read, and settle until then.
-    pub(super) fn stopped(&mut self, panes: &[Uuid], last: bool) {
+    /// The origin listed `panes` not running: each shows so after its last read, and settles until then. Whether one
+    /// of them still settles.
+    pub(super) fn stopped(&mut self, panes: &[Uuid]) -> bool {
+        let mut settles = false;
         for pane in panes {
             if let Some(end) = self.entries.get_mut(pane).filter(|end| end.meaning != Meaning::Ended) {
-                end.meaning = if last { Meaning::Ended } else { Meaning::Settling };
+                end.reads_left = end.reads_left.saturating_sub(1);
+                settles |= end.reads_left > 0;
+                end.meaning = if end.reads_left > 0 {
+                    Meaning::Settling
+                } else {
+                    Meaning::Ended
+                };
+            }
+        }
+        settles
+    }
+
+    /// Something new happened to `session`: each pane of it not shown ended gets all of [`READS`] again.
+    pub(super) fn settle_again(&mut self, session: Uuid) {
+        for end in self.entries.values_mut().filter(|end| end.session == session) {
+            if end.meaning != Meaning::Ended {
+                end.reads_left = READS;
             }
         }
     }
@@ -212,6 +233,7 @@ impl Core {
             name: found.display_name(),
             catalog,
             meaning: if catalog { Meaning::Ended } else { Meaning::Settling },
+            reads_left: READS,
         };
         self.remote.viewer.pane_ends.put(pane, end);
     }
@@ -313,6 +335,7 @@ mod tests {
             name: "build".to_owned(),
             catalog: false,
             meaning: Meaning::Settling,
+            reads_left: READS,
         }
     }
 

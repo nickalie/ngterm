@@ -1956,6 +1956,37 @@ fn a_pane_its_origin_cannot_read_waits_until_the_origin_can_tell() {
 }
 
 #[test]
+fn reads_that_cannot_tell_leave_a_pane_all_of_its_settling_reads() {
+    let unreadable = |viewer: &Viewer| {
+        listed(&[
+            json!({"daemon": daemon_name(viewer.origin.0), "state": "claimed", "observation": "unreadable",
+            "sessionID": ORIGIN_SESSION}),
+        ])
+    };
+    let mut viewer = viewer_with(false);
+    let token = viewer.waits_for_word(unreadable(&viewer));
+    let mut at = Instant::now();
+    for _ in 0..=crate::remote::ended_rows::READS {
+        at += Duration::from_secs(301);
+        viewer.fixture.core.remote_tick(at);
+        viewer.settle_checks(at);
+    }
+
+    *viewer.runner.list.lock().unwrap() = inventory(&[ORIGIN_SESSION]);
+    assert!(viewer.fixture.core.retry_pane_reconnect(&token));
+    viewer.read_once();
+    assert!(
+        viewer.fixture.core.pane_notice(&token, Instant::now()).is_none(),
+        "the restart gap of the origin ends nothing"
+    );
+    assert!(!viewer.fixture.core.held_exit_closes(&token));
+
+    viewer.origin_runs(&[viewer.origin.0]);
+    viewer.settle_checks(Instant::now() + Duration::from_secs(2));
+    assert_eq!(viewer.attached_again(), [token]);
+}
+
+#[test]
 fn a_pane_listed_stopped_ends_while_the_origin_cannot_read_the_rows_other_pane() {
     let mut viewer = viewer_with(true);
     viewer.connect(&json!({}));
@@ -1969,13 +2000,13 @@ fn a_pane_listed_stopped_ends_while_the_origin_cannot_read_the_rows_other_pane()
     );
     viewer.pane_ends(pane);
     viewer.pane_ends(split);
-    let mut at = viewer.settle_checks(Instant::now());
-    for _ in 0..=crate::remote::ended_rows::READS {
-        at += Duration::from_secs(301);
-        viewer.fixture.core.remote_tick(at);
-        at = viewer.settle_checks(at);
-    }
+    let start = Instant::now();
+    let at = viewer.settle_checks(start);
 
+    assert!(
+        at - start < crate::remote::origin_replies::PAUSE * (crate::remote::ended_rows::READS + 2),
+        "the stopped pane settles on the pause of an origin that answers"
+    );
     let notice = viewer.fixture.core.pane_notice(&wire(pane), at).unwrap();
     assert_eq!(
         notice.title(),
