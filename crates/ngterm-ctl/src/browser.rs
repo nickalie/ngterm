@@ -131,11 +131,18 @@ impl RequestCommand for Links {
     long_about = "A session shown from another machine (Attach Remote) opens the address in that machine's browser; a \
                   localhost address opens through a forward to this host. Else this machine's browser opens it. \
                   ngterm-headless refuses it when no viewer shows the session. Panes run it through BROWSER and, \
-                  where the system has none, an xdg-open of ngterm's own, with --target set to their session."
+                  where the system has none, an xdg-open of ngterm's own, with --target and --pane-id set to their \
+                  session and pane."
 )]
 pub struct Open {
     #[arg(help = "The http or https address.")]
     url: String,
+
+    #[arg(
+        long = "pane-id",
+        help = "Stable pane token of the pane that opens it (NGTERM_PANE_ID); the session's primary pane without one."
+    )]
+    pane_id: Option<String>,
 
     #[command(flatten)]
     target: TargetOptions,
@@ -152,6 +159,7 @@ impl RequestCommand for Open {
     fn make_request(&self) -> Request {
         let args = Args {
             url: Some(self.url.clone()),
+            pane_id: self.pane_id.clone(),
             ..Args::default()
         };
         Request {
@@ -218,11 +226,13 @@ mod tests {
                 "s1",
                 "--window",
                 "w1",
+                "--pane-id",
+                "p1",
                 "--",
                 "https://example.com/a?b=1"
             ])
             .unwrap(),
-            json!({"cmd": "browser.open", "target": "s1", "args": {"url": "https://example.com/a?b=1", "window": "w1"}})
+            json!({"cmd": "browser.open", "target": "s1", "args": {"url": "https://example.com/a?b=1", "paneID": "p1", "window": "w1"}})
         );
         assert!(outcome(&["open"]).is_err(), "an address is required");
     }

@@ -441,10 +441,11 @@ every OS (`CAPABILITIES` in `ngterm-gpui`'s `app.rs`), and the three Linux legs 
 `webbrowser`) runs `xdg-open` or `BROWSER` there, which has no display, so upstream's viewer never sees the address.
 This build's panes get `BROWSER` set to an opener script in the state directory, when they would get none, and that
 script's directory last on `PATH`, so a machine with no `xdg-open` runs this one and a system `xdg-open` with no
-display runs `BROWSER` (`ngterm-term`'s `opener`). The script runs `ngtermctl browser open` for the pane's session,
-and the origin hands the address to the viewer that leads the session over the `url.open` kind (below), else opens it
-in its own browser; ngterm-headless refuses it when no such viewer shows the session, so the program prints the
-address itself. The viewer opens a loopback address through a forward to the origin, as a click on it. Its test is
+display runs `BROWSER` (`ngterm-term`'s `opener`). For an http or https address in a session pane the script runs
+`ngtermctl browser open` for that pane, and the origin hands the address to the viewer that leads the pane over the
+`url.open` kind (below), else opens it in its own browser; ngterm-headless refuses it when no such viewer shows the
+session. The script gives anything else, and a refused address, to the machine's own opener (the next `xdg-open` on
+`PATH`, `open` on macOS), and fails when there is none, so the program prints the address itself. The viewer opens a loopback address through a forward to the origin, as a click on it. Its test is
 `tests/protocol/test_remote_open_url.py`, which needs the Linux harness's browser stand-in; the build claims it on
 Linux, and the zsh and fish legs run with `--must-pass viewer-opens-urls`. macOS and Windows panes get only `BROWSER`
 (macOS) or nothing (Windows): their programs open addresses through `open` and `start`, which no stand-in on `PATH`
@@ -495,13 +496,14 @@ of the machine that shows it (`ngterm-core`'s `commands::browser`, the `viewer-o
 
 A Rust-only presentation kind is a `live.present` frame kind upstream's stream does not have. It is opt-in
 (`OPT_IN_KINDS` in `ngterm-core`'s `remote/hub.rs`): sent, published state included, only to a viewer whose hello lists
-it, so desktop Attach Remote and upstream's viewers, which do not, get the stream they always got. Today there are
+it, so upstream's viewers and older desktops, which list none, get the stream they always got; today's desktop lists
+only `url.open`. Today there are
 three: `agent`, what each pane runs (`{pane, agent, conversationId}`, `agent` null for none), from the agent record
 above, for the Android chat view (`remote::agents`); and `overlay.none`, which names no frame: the mobile apps list it
 as they refuse every program overlay, and a presenter listing it keeps its asks and sounds while the origin hands
 program overlays to a viewer beside it that shows them (`PresentationHub::surface_holder`); and `url.open`
-(`{url}`), a web address a program on the origin opened (`browser.open`), handed to the viewer that leads the session,
-which desktop lists and opens in its browser (`remote::link_forward`); the phones do not list it, so the origin keeps
+(`{url}`), a web address a program on the origin opened (`browser.open`), handed to the viewer that leads the pane
+that opened it, which a desktop that is not headless lists and opens in its browser (`remote::link_forward`); the phones do not list it, so the origin keeps
 the address.
 
 Upstream's `link.click` (#923), a path clicked in an attached pane forwarded to the origin, is listed only by a viewer

@@ -70,7 +70,7 @@ impl Viewer {
             .cloned()
     }
 
-    fn closed(&self) -> bool {
+    pub(super) fn closed(&self) -> bool {
         self.0.borrow().closed
     }
 

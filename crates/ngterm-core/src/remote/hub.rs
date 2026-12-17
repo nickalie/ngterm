@@ -430,7 +430,7 @@ pub const URL_OPEN_KIND: &str = "url.open";
 
 /// The kinds this build adds that a viewer's hello lists beside [`SUPPORTED_KINDS`], and the hub's answer echoes back
 /// when both sides speak them. A frame kind goes only to a viewer whose hello lists it, published state included, so a
-/// viewer that predates it (desktop Attach Remote, upstream's) gets the stream it always got; a frameless one
+/// viewer that predates it (upstream's, an older desktop) gets the stream it always got; a frameless one
 /// ([`NO_OVERLAYS_KIND`]) only says what the viewer refuses.
 pub const OPT_IN_KINDS: [&str; 3] = [AGENT_KIND, NO_OVERLAYS_KIND, URL_OPEN_KIND];
 

@@ -8,7 +8,7 @@ use serde_json::{Value, json};
 
 use super::link_forwards::Launcher;
 use super::live::{Live, live};
-use super::remote::{Viewer, frame, presented_listing, subscribe_listing};
+use super::remote::{Viewer, frame, presented_listing, set_lead, subscribe_listing};
 use super::viewer::{viewer_built, viewer_with};
 use super::{failure, wire};
 use crate::commands::browser::{OPEN_NEEDS_URL, OPEN_NO_VIEWER};
@@ -21,12 +21,17 @@ fn listing_url_open() -> Vec<&'static str> {
 }
 
 fn open(live: &mut Live, url: &str) -> Response {
+    open_in(live, None, url)
+}
+
+fn open_in(live: &mut Live, pane_id: Option<&str>, url: &str) -> Response {
     let target = wire(live.session);
     live.fixture.send(
         Command::Browser(BrowserCmd::Open),
         Some(&target),
         Args {
             url: Some(url.to_owned()),
+            pane_id: pane_id.map(str::to_owned),
             ..Args::default()
         },
     )
@@ -77,11 +82,51 @@ fn a_headless_origin_refuses_the_address_when_no_viewer_opens_it() {
     live.fixture.core.set_presenter_only();
     assert_eq!(open(&mut live, ADDRESS), failure(OPEN_NO_VIEWER));
     assert!(handed(&presenter).is_empty());
-    assert!(!presenter.kinds().is_empty(), "the presenter stays connected");
+    assert!(!presenter.closed(), "the presenter stays connected");
     let mut alone = super::live::live();
     alone.fixture.core.set_presenter_only();
     assert_eq!(open(&mut alone, ADDRESS), failure(OPEN_NO_VIEWER));
     assert!(alone.fixture.core.take_link_urls().is_empty());
+}
+
+#[test]
+fn the_address_goes_to_the_viewer_leading_the_pane_that_opens_it() {
+    let mut live = live();
+    let session = live.session;
+    let (left, right) = (live.left, live.split());
+    set_lead(&mut live.fixture.core, left, "leader");
+    set_lead(&mut live.fixture.core, right, "follower");
+    let (serial, presenter) = subscribe_listing(&mut live.fixture.core, session, "presenter", &listing_url_open());
+    let acquire = frame(&presenter, &json!({"kind": "presenter.acquire"}));
+    live.fixture.core.presentation_line(serial, &acquire);
+    live.fixture.core.commit();
+    let token = |pane| crate::pane_env::uuid_string(pane);
+
+    assert!(open_in(&mut live, Some(&token(right)), ADDRESS).ok);
+    live.fixture.core.commit();
+    assert_eq!(
+        handed(&presenter),
+        [json!({"url": ADDRESS})],
+        "the split follows the viewer"
+    );
+    assert!(live.fixture.core.take_link_urls().is_empty());
+
+    for pane_id in [Some(token(left)), None, Some("gone".to_owned())] {
+        assert!(open_in(&mut live, pane_id.as_deref(), ADDRESS).ok);
+        live.fixture.core.commit();
+        assert_eq!(handed(&presenter).len(), 1, "{pane_id:?}: the primary pane leads here");
+        assert_eq!(live.fixture.core.take_link_urls(), [ADDRESS], "{pane_id:?}");
+    }
+}
+
+#[test]
+fn a_headless_viewer_lists_no_url_open() {
+    let viewer = viewer_built(false, |fixture| fixture.core.set_presenter_only());
+    let kinds = viewer.sent("hello")[0]["hello"]["kinds"].clone();
+    assert!(
+        !kinds.as_array().unwrap().iter().any(|kind| kind == URL_OPEN_KIND),
+        "{kinds}"
+    );
 }
 
 #[test]

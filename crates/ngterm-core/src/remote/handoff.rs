@@ -141,14 +141,20 @@ impl Core {
         self.remote.hub.send_to_owner(Body::Sound(sound), owner)
     }
 
-    /// Hands a web address a program in `session` asked to open to the viewer leading the session's primary pane, else
-    /// its presenter ([`Self::remote_recipient`]), to open in that machine's browser: only while the session presents
-    /// remotely and that viewer's hello listed [`super::hub::URL_OPEN_KIND`]. False when no viewer took it.
-    pub(crate) fn present_url_remotely(&mut self, session: Uuid, url: &str) -> bool {
-        let Some(owner) = self
-            .presented_session(session)
-            .and_then(|found| self.remote_recipient(found, None))
-        else {
+    /// Hands a web address a program in `session` asked to open to the viewer leading the pane `pane_id` names (the
+    /// primary pane when it names none of the session's; the whole session for the scratch pane), else the presenter
+    /// ([`Self::remote_recipient`]), to open in that machine's browser: only while that pane presents remotely and that
+    /// viewer's hello listed [`super::hub::URL_OPEN_KIND`]. False when no viewer took it.
+    pub(crate) fn present_url_remotely(&mut self, session: Uuid, pane_id: Option<&str>, url: &str) -> bool {
+        let Some(found) = self.presented_session(session) else {
+            return false;
+        };
+        let role = pane_id.and_then(|token| found.pane_role_for_pane_id(token));
+        let identity = match presentation_status_pane(role, found) {
+            PresentationPane::Identity(identity) => Some(identity),
+            PresentationPane::Scratch => None,
+        };
+        let Some(owner) = self.remote_recipient(found, identity) else {
             return false;
         };
         let open = Body::UrlOpen(super::frames::PresentationUrlOpen { url: url.to_owned() });

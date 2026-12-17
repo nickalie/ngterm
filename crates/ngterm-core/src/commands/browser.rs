@@ -26,7 +26,7 @@ pub const OPEN_NEEDS_URL: &str = "browser.open requires a URL";
 /// `browser.open` on a headless origin whose session no viewer that opens addresses shows.
 pub const OPEN_NO_VIEWER: &str = "browser.open: no viewer shows this session to open the address in";
 
-/// Refuses a target or `--window`: the browser commands are app-global.
+/// Refuses a target or `--window`: `browser.links` and `browser.clear` are app-global.
 fn refuse_scope(cmd: BrowserCmd, request: &Request) -> Result<(), ControlError> {
     if request.target.is_some() || args_of(request).window.is_some() {
         return Err(ControlError::rejected(format!(
@@ -54,9 +54,9 @@ pub(crate) fn links(core: &mut Core, request: &Request) -> Outcome {
     Ok(ControlResult::text(core.settings().effective_link_open_mode().raw()))
 }
 
-/// `browser.open URL`: opens an absolute http or https address for the session the target names (the caller's, as
-/// `ngtermctl` sends it) in the browser of the machine that shows it: the viewer's for a session that presents
-/// remotely, else this machine's; a headless origin with no such viewer refuses it. Answers the session's id.
+/// `browser.open URL`: opens an absolute http or https address for the session the target names and its pane
+/// `--pane-id` names (the caller's, as the opener sends them; else the primary pane) in the browser of the machine that
+/// shows that pane: the viewer's for a pane that presents remotely, else this machine's; a headless origin with no such viewer refuses it. Answers the session's id.
 pub(crate) fn open(core: &mut Core, request: &Request) -> Outcome {
     let args = args_of(request);
     let raw = args
@@ -69,7 +69,7 @@ pub(crate) fn open(core: &mut Core, request: &Request) -> Outcome {
     let session = Resolver::new(core.library())
         .session(request.target.as_deref(), args.window.as_deref())?
         .session;
-    if core.present_url_remotely(session, url.as_str()) {
+    if core.present_url_remotely(session, args.pane_id.as_deref(), url.as_str()) {
         return Ok(super::with_id(session));
     }
     if core.presenter_only() {

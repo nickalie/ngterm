@@ -623,7 +623,8 @@ impl Core {
         client.set_shows_picks(true);
         client.set_takes_held(true);
         client.set_echoes_offers(true);
-        client.set_opens_urls(true);
+        // a headless viewer has no browser to open one in
+        client.set_opens_urls(!self.presenter_only());
         let Some(transport) = self.remote.viewer.transport.clone() else {
             tracing::debug!(%session, "no presentation transport installed");
             return;

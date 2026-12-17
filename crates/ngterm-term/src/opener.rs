@@ -1,12 +1,16 @@
 //! The browser opener a pane's programs reach: a POSIX `xdg-open` stand-in that runs `ngtermctl browser open` for
-//! the pane's session, so a web address a program opens shows in the browser of the machine that shows the session
-//! (the viewer's, for a session attached from another machine; `ngterm_core::commands::browser`).
+//! the pane's session and pane, so a web address a program opens shows in the browser of the machine that shows that
+//! pane (the viewer's, for a pane led from another machine; `ngterm_core::commands::browser`).
 //!
 //! - [`Host`](crate::Host) appends its directory to `PATH` after ngterm's own, so a system `xdg-open` still wins: on
 //!   a desktop it opens the address there, and on a machine with no display it runs `BROWSER`, which names this
 //!   script. A machine with no `xdg-open` at all (a headless server) gets this one.
 //! - `BROWSER` is set only when the pane would get none and the script's path has no white space, as `xdg-open` and
 //!   Python split the variable on it.
+//! - Only an http or https address in a session goes to ngterm. Anything else (a file `cargo doc --open` names, an
+//!   address in the quick terminal), and an address ngterm refuses, goes to the machine's own opener: the next
+//!   `xdg-open` on `PATH`, or `open` on macOS, with `BROWSER` unset when it names this script, so the two never
+//!   call each other.
 //! - Windows and macOS programs open addresses through their own system calls (`start`, `open`), which a stand-in on
 //!   `PATH` does not reach; only programs that read `BROWSER` use it there, and Windows gets no script.
 
@@ -14,23 +18,54 @@ use std::io;
 use std::path::{Path, PathBuf};
 
 /// The stand-in's file name, the command programs on Linux and the BSDs run to open an address.
-pub const OPENER_NAME: &str = "xdg-open";
+const OPENER_NAME: &str = "xdg-open";
 /// The directory under the state directory that holds the stand-in.
-pub const OPENER_DIR: &str = "opener";
+const OPENER_DIR: &str = "opener";
+/// The machine's own opener on macOS, which has no `xdg-open`.
+const MACOS_OPENER: &str = "/usr/bin/open";
 
-/// The stand-in's text for the `ngtermctl` at `ctl`: the pane's socket and session, when it has them, go on the line.
-#[must_use]
-pub fn script(ctl: &Path) -> String {
-    let quoted = ctl.to_string_lossy().replace('\'', r"'\''");
+fn quoted(path: &Path) -> String {
+    format!("'{}'", path.to_string_lossy().replace('\'', r"'\''"))
+}
+
+/// The stand-in at `own` for the `ngtermctl` at `ctl`; what it cannot hand to ngterm goes to `system`, else to the
+/// next `xdg-open` on `PATH` after `own`'s directory.
+fn script(own: &Path, ctl: &Path, system: Option<&Path>) -> String {
+    let dir = own.parent().unwrap_or(own);
+    let fallback = match system {
+        Some(system) => format!("exec {} \"$url\"\n", quoted(system)),
+        None => format!(
+            r#"set -f
+IFS=:
+for dir in $PATH; do
+	if [ -n "$dir" ] && [ "$dir" != {dir} ] && [ -x "$dir/{OPENER_NAME}" ]; then exec "$dir/{OPENER_NAME}" "$url"; fi
+done
+"#,
+            dir = quoted(dir)
+        ),
+    };
     format!(
         r#"#!/bin/sh
-# Written by ngterm: opens a web address in the browser of the machine that shows this terminal session.
+# Written by ngterm: opens a web address in the browser of the machine that shows this terminal pane.
 url=$1
-shift $#
-if [ -n "${{NGTERM_SOCKET:-}}" ]; then set -- "$@" --socket "$NGTERM_SOCKET"; fi
-if [ -n "${{NGTERM_SESSION_ID:-}}" ]; then set -- "$@" --target "$NGTERM_SESSION_ID"; fi
-exec '{quoted}' browser open "$@" -- "$url"
-"#
+refused=
+case $url in
+http://* | https://*)
+	if [ -n "${{NGTERM_SESSION_ID:-}}" ]; then
+		set -- --target "$NGTERM_SESSION_ID"
+		if [ -n "${{NGTERM_SOCKET:-}}" ]; then set -- "$@" --socket "$NGTERM_SOCKET"; fi
+		if [ -n "${{NGTERM_PANE_ID:-}}" ]; then set -- "$@" --pane-id "$NGTERM_PANE_ID"; fi
+		refused=$({ctl} browser open "$@" -- "$url" 2>&1 >/dev/null) && exit 0
+	fi
+	;;
+esac
+if [ "${{BROWSER:-}}" = {own} ]; then unset BROWSER; fi
+{fallback}if [ -n "$refused" ]; then printf '%s\n' "$refused" >&2; fi
+printf '%s\n' "{OPENER_NAME}: no opener for $url" >&2
+exit 3
+"#,
+        ctl = quoted(ctl),
+        own = quoted(own),
     )
 }
 
@@ -45,7 +80,8 @@ pub fn installed(state_dir: &Path, bin_dir: Option<&Path>) -> Option<PathBuf> {
     if !ctl.is_file() {
         return None;
     }
-    match install(&state_dir.join(OPENER_DIR), &ctl) {
+    let system = cfg!(target_os = "macos").then(|| Path::new(MACOS_OPENER));
+    match install(&state_dir.join(OPENER_DIR), &ctl, system) {
         Ok(path) => Some(path),
         Err(error) => {
             tracing::warn!(%error, "the browser opener for panes cannot be written");
@@ -56,13 +92,9 @@ pub fn installed(state_dir: &Path, bin_dir: Option<&Path>) -> Option<PathBuf> {
 
 /// Writes the stand-in for `ctl` into `dir` (mode 0755) unless it already holds that text, through a file renamed into
 /// place, so a program never runs it half written.
-///
-/// # Errors
-///
-/// Creating `dir`, writing or renaming the file.
-pub fn install(dir: &Path, ctl: &Path) -> io::Result<PathBuf> {
+fn install(dir: &Path, ctl: &Path, system: Option<&Path>) -> io::Result<PathBuf> {
     let path = dir.join(OPENER_NAME);
-    let text = script(ctl);
+    let text = script(&path, ctl, system);
     if std::fs::read_to_string(&path).is_ok_and(|held| held == text) {
         return Ok(path);
     }
@@ -81,69 +113,174 @@ pub fn install(dir: &Path, ctl: &Path) -> io::Result<PathBuf> {
 #[cfg(test)]
 #[cfg(unix)]
 mod tests {
-    use std::process::Command;
+    use std::process::{Command, Output};
 
     use super::*;
 
-    /// A fake `ngtermctl` that prints its arguments one per line.
-    fn echo_ctl(dir: &Path) -> PathBuf {
+    /// A fake `ngtermctl` that writes its arguments to `ctl.args`, prints `ok` as the real one does, and refuses when
+    /// `CTL_REFUSES` is set.
+    fn fake_ctl(dir: &Path) -> PathBuf {
         let ctl = dir.join("bin").join("ngtermctl");
         std::fs::create_dir_all(ctl.parent().unwrap()).unwrap();
-        ngterm_host::fakes::write_executable(&ctl, "#!/bin/sh\nfor a in \"$@\"; do printf '%s\\n' \"$a\"; done\n")
-            .unwrap();
+        let log = dir.join("ctl.args");
+        let text = format!(
+            "#!/bin/sh\nprintf '%s\\n' \"$@\" > {}\nif [ -n \"$CTL_REFUSES\" ]; then echo refused >&2; exit 1; fi\necho ok\n",
+            quoted(&log)
+        );
+        ngterm_host::fakes::write_executable(&ctl, &text).unwrap();
         ctl
     }
 
-    fn run(opener: &Path, env: &[(&str, &str)], url: &str) -> Vec<String> {
-        let output = Command::new(opener)
-            .arg(url)
-            .env_clear()
-            .env("PATH", "/usr/bin:/bin")
-            .envs(env.iter().copied())
-            .output()
-            .unwrap();
-        assert!(output.status.success(), "{output:?}");
-        String::from_utf8(output.stdout)
-            .unwrap()
-            .lines()
-            .map(str::to_owned)
-            .collect()
+    /// A fake system opener at `dir/name` that writes its argument and the `BROWSER` it saw to `dir/opened`.
+    fn fake_system(dir: &Path, name: &str) -> PathBuf {
+        std::fs::create_dir_all(dir).unwrap();
+        let path = dir.join(name);
+        let text = format!(
+            "#!/bin/sh\nprintf '%s\\n' \"$1\" \"BROWSER=${{BROWSER-unset}}\" > {}\n",
+            quoted(&dir.join("opened"))
+        );
+        ngterm_host::fakes::write_executable(&path, &text).unwrap();
+        path
     }
 
-    #[test]
-    fn the_opener_runs_browser_open_for_the_panes_socket_and_session() {
+    fn lines(path: &Path) -> Vec<String> {
+        std::fs::read_to_string(path)
+            .map(|text| text.lines().map(str::to_owned).collect())
+            .unwrap_or_default()
+    }
+
+    fn run(opener: &Path, path: &str, env: &[(&str, &str)], url: &str) -> Output {
+        Command::new(opener)
+            .arg(url)
+            .env_clear()
+            .env("PATH", path)
+            .envs(env.iter().copied())
+            .output()
+            .unwrap()
+    }
+
+    struct Setup {
+        _dir: tempfile::TempDir,
+        root: PathBuf,
+        opener: PathBuf,
+        path: String,
+    }
+
+    /// An opener with a fake `ngtermctl`, and a fake system `xdg-open` after the opener's own directory on `PATH`.
+    fn setup(name: &str) -> Setup {
         let dir = tempfile::tempdir().unwrap();
-        let ctl = echo_ctl(dir.path());
+        let root = dir.path().join(name);
+        let ctl = fake_ctl(&root);
+        let opener = install(&root.join(OPENER_DIR), &ctl, None).unwrap();
+        fake_system(&root.join("system"), OPENER_NAME);
+        let path = format!(
+            "{}:{}:/usr/bin:/bin",
+            opener.parent().unwrap().display(),
+            root.join("system").display()
+        );
+        Setup {
+            _dir: dir,
+            root,
+            opener,
+            path,
+        }
+    }
+
+    type Vars<'a> = &'a [(&'a str, &'a str)];
+
+    const SESSION: [(&str, &str); 3] = [
+        ("NGTERM_SOCKET", "/s/ngterm.sock"),
+        ("NGTERM_SESSION_ID", "ABC"),
+        ("NGTERM_PANE_ID", "PANE"),
+    ];
+
+    #[test]
+    fn a_web_address_in_a_session_goes_to_ngterm_for_its_pane_and_prints_nothing() {
+        let dir = tempfile::tempdir().unwrap();
+        let ctl = fake_ctl(dir.path());
         let opener = installed(dir.path(), ctl.parent()).unwrap();
         assert_eq!(opener, dir.path().join("opener/xdg-open"));
-        let env = [("NGTERM_SOCKET", "/s/ngterm.sock"), ("NGTERM_SESSION_ID", "ABC")];
+        let output = run(&opener, "/usr/bin:/bin", &SESSION, "http://localhost:8791/a b?c=1");
+        assert!(output.status.success(), "{output:?}");
+        assert!(output.stdout.is_empty() && output.stderr.is_empty(), "{output:?}");
         assert_eq!(
-            run(&opener, &env, "http://localhost:8791/a b?c=1"),
+            lines(&dir.path().join("ctl.args")),
             [
                 "browser",
                 "open",
-                "--socket",
-                "/s/ngterm.sock",
                 "--target",
                 "ABC",
+                "--socket",
+                "/s/ngterm.sock",
+                "--pane-id",
+                "PANE",
                 "--",
                 "http://localhost:8791/a b?c=1"
             ]
         );
-        // outside a session the command's own defaults apply
+    }
+
+    #[test]
+    fn anything_but_a_web_address_in_a_session_goes_to_the_machines_own_opener() {
+        let it = setup("plain");
+        let opened = it.root.join("system/opened");
+        let own = it.opener.to_string_lossy().into_owned();
+        let browser_own = [("BROWSER", own.as_str())];
+        let cases: [(Vars<'_>, &str, &str); 4] = [
+            (&SESSION, "/tmp/doc/index.html", "BROWSER=unset"),
+            (&[], "https://example.com/", "BROWSER=unset"),
+            (&browser_own, "https://example.com/", "BROWSER=unset"),
+            (&[("BROWSER", "firefox")], "mailto:a@b", "BROWSER=firefox"),
+        ];
+        for (env, url, browser) in cases {
+            std::fs::remove_file(&opened).ok();
+            let output = run(&it.opener, &it.path, env, url);
+            assert!(output.status.success(), "{url}: {output:?}");
+            assert_eq!(lines(&opened), [url, browser], "{url}");
+        }
+        assert!(!it.root.join("ctl.args").exists(), "ngterm is never asked");
+    }
+
+    #[test]
+    fn a_refused_address_goes_to_the_machines_opener_and_with_none_fails_with_the_refusal() {
+        let it = setup("refused");
+        let refuses = [SESSION[0], SESSION[1], ("CTL_REFUSES", "1")];
+        let output = run(&it.opener, &it.path, &refuses, "http://x/");
+        assert!(output.status.success(), "{output:?}");
+        assert_eq!(lines(&it.root.join("system/opened")), ["http://x/", "BROWSER=unset"]);
+
+        let alone = format!("{}:/usr/bin:/bin", it.opener.parent().unwrap().display());
+        let output = run(&it.opener, &alone, &refuses, "http://x/");
+        assert_eq!(output.status.code(), Some(3), "{output:?}");
+        let stderr = String::from_utf8(output.stderr).unwrap();
+        assert!(stderr.starts_with("refused\n"), "{stderr}");
+    }
+
+    #[test]
+    fn a_named_system_opener_takes_what_ngterm_does_not() {
+        let dir = tempfile::tempdir().unwrap();
+        let ctl = fake_ctl(dir.path());
+        let system = fake_system(&dir.path().join("system"), "open");
+        let opener = install(&dir.path().join(OPENER_DIR), &ctl, Some(&system)).unwrap();
+        let output = run(&opener, "/usr/bin:/bin", &[], "/tmp/f.html");
+        assert!(output.status.success(), "{output:?}");
         assert_eq!(
-            run(&opener, &[], "https://example.com"),
-            ["browser", "open", "--", "https://example.com"]
+            lines(&dir.path().join("system/opened")),
+            ["/tmp/f.html", "BROWSER=unset"]
         );
     }
 
     #[test]
-    fn a_quote_in_the_ctl_path_stays_one_word() {
-        let dir = tempfile::tempdir().unwrap();
-        let quoted = dir.path().join("it's here");
-        let ctl = echo_ctl(&quoted);
-        let opener = installed(&quoted, ctl.parent()).unwrap();
-        assert_eq!(run(&opener, &[], "http://x"), ["browser", "open", "--", "http://x"]);
+    fn a_quote_in_the_paths_stays_one_word() {
+        let it = setup("it's here");
+        let output = run(&it.opener, &it.path, &SESSION, "http://x");
+        assert!(output.status.success(), "{output:?}");
+        assert_eq!(
+            lines(&it.root.join("ctl.args")).last().map(String::as_str),
+            Some("http://x")
+        );
+        assert!(run(&it.opener, &it.path, &[], "/f").status.success());
+        assert_eq!(lines(&it.root.join("system/opened"))[0], "/f");
     }
 
     #[test]
@@ -151,21 +288,21 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         assert_eq!(installed(dir.path(), Some(dir.path())), None);
         assert_eq!(installed(dir.path(), None), None);
-        let ctl = echo_ctl(dir.path());
-        let first = install(&dir.path().join("o"), &ctl).unwrap();
+        let ctl = fake_ctl(dir.path());
+        let first = install(&dir.path().join("o"), &ctl, None).unwrap();
         let modified = std::fs::metadata(&first).unwrap().modified().unwrap();
         std::thread::sleep(std::time::Duration::from_millis(20));
-        assert_eq!(install(&dir.path().join("o"), &ctl).unwrap(), first);
+        assert_eq!(install(&dir.path().join("o"), &ctl, None).unwrap(), first);
         assert_eq!(std::fs::metadata(&first).unwrap().modified().unwrap(), modified);
         let other = dir.path().join("elsewhere/ngtermctl");
-        install(&dir.path().join("o"), &other).unwrap();
+        install(&dir.path().join("o"), &other, None).unwrap();
         assert!(std::fs::read_to_string(&first).unwrap().contains("elsewhere/ngtermctl"));
     }
 
     #[test]
     fn an_unwritable_directory_gives_no_opener() {
         let dir = tempfile::tempdir().unwrap();
-        let ctl = echo_ctl(dir.path());
+        let ctl = fake_ctl(dir.path());
         let blocked = dir.path().join("state");
         std::fs::write(&blocked, "a file, not a directory").unwrap();
         assert_eq!(installed(&blocked, ctl.parent()), None);
