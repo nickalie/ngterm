@@ -15,9 +15,16 @@ pub struct Prepared {
     pub(crate) candidate: PathBuf,
     /// The verified checksum of the release asset, kept in memory where a package on disk cannot change it.
     pub(crate) sha256: String,
+    pub(crate) sessions: crate::SessionFacts,
 }
 
 impl Prepared {
+    /// What the release says of its session server.
+    #[must_use]
+    pub fn sessions(&self) -> &crate::SessionFacts {
+        &self.sessions
+    }
+
     /// How to install this update through the system's installer; `None` for an installation the app replaces itself.
     #[must_use]
     pub fn privileged(&self) -> Option<PrivilegedInstall> {

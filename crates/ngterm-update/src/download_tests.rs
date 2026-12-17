@@ -578,3 +578,19 @@ fn prepare_refuses_an_archive_the_manifest_or_the_release_does_not_vouch_for() {
     server.route("/download/v0.2.0/SHA256SUMS", "503 Service Unavailable", "");
     assert_eq!(prepare(), "http status: 503");
 }
+
+#[test]
+fn a_manifests_comments_state_the_releases_session_server() {
+    let sums = format!("{}  ngterm.tar.gz\n", "a".repeat(64));
+    let stated = format!("# session-protocol: 8\n# libghostty-vt: 0123 4567\n{sums}");
+    assert_eq!(
+        SessionFacts::read(&stated),
+        SessionFacts {
+            protocol: Some(8),
+            libghostty_vt: Some("0123 4567".to_owned()),
+        }
+    );
+    assert_eq!(checksum(&stated, "ngterm.tar.gz").unwrap(), "a".repeat(64));
+    assert_eq!(SessionFacts::read(&sums), SessionFacts::default());
+    assert_eq!(SessionFacts::read("# session-protocol: next\n").protocol, None);
+}

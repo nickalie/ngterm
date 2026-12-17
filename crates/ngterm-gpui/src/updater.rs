@@ -1,7 +1,9 @@
 //! The app-wide release updater: one worker at a time, automatic checks every six hours, one button to install. An installation
 //! the system owns installs through its own installer while the app is open: a password popup, or `sudo` in a new
 //! session where the desktop cannot show one, and the app restarts only once that has succeeded. `update.check` reaches
-//! it through [`control`].
+//! it through [`control`]. A release that the running live sessions cannot continue in
+//! (`ngterm_session::handover`) installs only from its alert, which says so: not at a press of the button, and not on
+//! an ordinary quit.
 use std::cell::RefCell;
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
@@ -20,6 +22,9 @@ use ngterm_core::chrome::ChromeColors;
 use ngterm_core::paths::{self, ProcessEnv};
 use ngterm_proto::command::SessionCmd;
 use ngterm_proto::{Args, Command, Request};
+use ngterm_session::client::Client;
+use ngterm_session::handover::{self, Obstacle};
+use ngterm_session::server::spawn::StartOptions;
 use ngterm_update::{
     Installation, Prepared, PrivilegedInstall, PromptOutcome, RELEASES_URL, Source, TerminalInstall, TerminalStatus,
     Trust,
@@ -36,6 +41,8 @@ const INTERVAL: Duration = Duration::from_hours(6);
 const RETRY_MARGIN: Duration = Duration::from_secs(30);
 /// How often a terminal pane's install is checked on.
 const PANE_POLL: Duration = Duration::from_millis(250);
+/// How long the session server has to say whether its sessions can continue in an update.
+const SESSIONS_TIMEOUT: Duration = Duration::from_secs(1);
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 enum Status {
@@ -377,9 +384,48 @@ fn finish_check(
     }
 }
 
+/// Why the live sessions cannot continue in the prepared update; `None` when they can, or none runs.
+fn sessions_obstacle(cx: &App) -> Option<Obstacle> {
+    let updater = cx.global::<Updater>();
+    let release = updater.prepared.as_ref()?.sessions();
+    let state = updater.state.upgrade()?;
+    let endpoint = state.read(cx).core.live_endpoint()?;
+    let build = StartOptions::new(&endpoint.executable).build;
+    let client = Client::new(&endpoint.socket_directory).with_timeout(SESSIONS_TIMEOUT);
+    handover::obstacle(
+        &client,
+        build.as_deref(),
+        release.protocol,
+        release.libghostty_vt.as_deref(),
+    )
+}
+
+/// The alert of an update that the live sessions cannot continue in.
+fn ends_sessions_alert(version: &str, obstacle: &Obstacle) -> AlertSpec {
+    AlertSpec {
+        buttons: vec![
+            AlertButton::cancel("Later").as_default(),
+            AlertButton::plain("Install Update"),
+            AlertButton::plain("Release Notes"),
+        ],
+        ..AlertSpec::info(
+            "Update ends live sessions",
+            format!(
+                "ngterm {version} has been downloaded and verified, but your live sessions cannot continue in it: {obstacle}. If you install it now, their panes stay detached until you reset the live sessions, which ends their programs. Other shells close and restore according to your session settings."
+            ),
+        )
+    }
+}
+
 /// The alert of the update's status.
 fn status_alert(cx: &App) -> AlertSpec {
-    match cx.global::<Updater>().display_status() {
+    let status = cx.global::<Updater>().display_status();
+    if let Status::Ready(version) = &status
+        && let Some(obstacle) = sessions_obstacle(cx)
+    {
+        return ends_sessions_alert(version, &obstacle);
+    }
+    match status {
         Status::Ready(version) => AlertSpec {
             buttons: vec![
                 AlertButton::cancel("Later").as_default(),
@@ -586,9 +632,11 @@ fn not_installed(version: &str, reason: Option<String>, host: AnyWindowHandle, c
     }
 }
 
-/// The titlebar's update button: a ready update installs at a press; anything else opens its status.
+/// The titlebar's update button: a ready update installs at a press, unless it would end live sessions; anything else
+/// opens its status.
 fn press_button(window: &mut Window, cx: &mut App) {
-    if matches!(cx.global::<Updater>().display_status(), Status::Ready(_)) {
+    let ready = matches!(cx.global::<Updater>().display_status(), Status::Ready(_));
+    if ready && sessions_obstacle(cx).is_none() {
         restart(window, cx);
     } else {
         show_status(window, cx);
@@ -625,11 +673,15 @@ pub fn button(colors: ChromeColors, cx: &App) -> Option<impl gpui_kit::IntoEleme
 }
 
 /// Called once after the quit save. Installs a ready update without reopening on ordinary quits, unless it needs the
-/// system's installer, which would have to ask for a password. A live reset has
-/// its own relauncher, so that quit discards the update to avoid racing it.
+/// system's installer, which would have to ask for a password, or would end live sessions, which a quit has no way to
+/// ask about. A live reset has its own relauncher, so that quit discards the update to avoid racing it.
 pub fn on_quit(live_reset: bool, cx: &mut App) {
     if cx.try_global::<Updater>().is_none() {
         return;
+    }
+    let obstacle = if live_reset { None } else { sessions_obstacle(cx) };
+    if let Some(obstacle) = &obstacle {
+        tracing::info!(%obstacle, "the quit does not install the update: the live sessions cannot continue in it");
     }
     let updater = cx.global_mut::<Updater>();
     updater.polling.take();
@@ -643,6 +695,7 @@ pub fn on_quit(live_reset: bool, cx: &mut App) {
         .take()
         .filter(|prepared| prepared.privileged().is_none());
     if !live_reset
+        && obstacle.is_none()
         && let Some(prepared) = prepared
         && let Err(error) = install(prepared, false, cx)
     {
@@ -1943,6 +1996,183 @@ mod tests {
             "Application state is unavailable."
         );
         assert!(fixture.stages().is_empty());
+    }
+
+    /// A session server in the test process with one live session, as the app's live endpoint: the core to show it to.
+    #[cfg(target_os = "linux")]
+    struct LiveServer {
+        _root: tempfile::TempDir,
+        directory: PathBuf,
+        session: ngterm_session::client::AttachWriter,
+        thread: Option<std::thread::JoinHandle<()>>,
+    }
+
+    #[cfg(target_os = "linux")]
+    impl LiveServer {
+        fn start() -> Self {
+            use ngterm_session::protocol::{AttachRequest, GridSize, ReplyMetadata, SessionSpec};
+            use ngterm_session::server::{ServerConfig, lifecycle::Graces, run};
+            let root = tempfile::Builder::new().prefix("agup-").tempdir_in("/tmp").unwrap();
+            let directory = root.path().join("live");
+            let config = ServerConfig {
+                build: ngterm_session::build_id::built().to_owned(),
+                graces: Graces {
+                    startup: Duration::from_secs(20),
+                    idle: Duration::from_millis(100),
+                },
+                ..ServerConfig::default()
+            };
+            let serving = directory.clone();
+            let thread = std::thread::spawn(move || {
+                run(&serving, &config).unwrap();
+            });
+            let client = Client::new(&directory);
+            let deadline = std::time::Instant::now() + Duration::from_secs(20);
+            while !matches!(client.api(), Ok(Some(_))) {
+                assert!(std::time::Instant::now() < deadline, "no session server");
+                std::thread::sleep(Duration::from_millis(10));
+            }
+            let attached = client
+                .attach(AttachRequest {
+                    name: "session".to_owned(),
+                    create: Some(SessionSpec {
+                        argv: ["/bin/sh", "-c", "printf '\\033[?1049h'; exec sleep 600"]
+                            .map(str::to_owned)
+                            .to_vec(),
+                        env: vec![("PATH".to_owned(), "/usr/bin:/bin".to_owned())],
+                        cwd: None,
+                        tracked_env: Vec::new(),
+                        hold: None,
+                    }),
+                    size: GridSize { cols: 80, rows: 24 },
+                    managed: None,
+                    metadata: ReplyMetadata::default(),
+                })
+                .unwrap();
+            while !client
+                .api()
+                .unwrap()
+                .unwrap()
+                .screen("session", false)
+                .unwrap()
+                .alternate
+            {
+                assert!(std::time::Instant::now() < deadline, "no full-screen program");
+                std::thread::sleep(Duration::from_millis(10));
+            }
+            Self {
+                _root: root,
+                directory,
+                session: attached.writer,
+                thread: Some(thread),
+            }
+        }
+
+        fn install(&self, state: &Entity<AppState>, cx: &mut App) {
+            let endpoint = ngterm_proto::ControlLiveEndpoint {
+                peer: None,
+                attach_bridge: None,
+                executable: "/nonexistent/ngterm-session".to_owned(),
+                socket_directory: self.directory.display().to_string(),
+            };
+            state.update(cx, |state, _| {
+                state.core.install_live_sessions(ngterm_core::LiveInstall {
+                    host: Arc::new(ngterm_host::fakes::FakeSessionHost::new()),
+                    endpoint,
+                    wrap: ngterm_core::live::support::Inputs::default(),
+                    state_dir: self.directory.clone(),
+                    outdated_before: None,
+                });
+            });
+        }
+    }
+
+    #[cfg(target_os = "linux")]
+    impl Drop for LiveServer {
+        fn drop(&mut self) {
+            if let Ok(Some(mut api)) = Client::new(&self.directory).api() {
+                let _ = api.kill(&["session".to_owned()], true);
+            }
+            self.session.close();
+            if let Some(thread) = self.thread.take() {
+                let _ = thread.join();
+            }
+        }
+    }
+
+    /// [`Fixture::newer`] whose release says `facts` of its session server, with a full-screen program in a live
+    /// session.
+    #[cfg(target_os = "linux")]
+    fn ready_beside_a_session<'a>(
+        facts: &str,
+        server: &LiveServer,
+        cx: &'a mut TestAppContext,
+    ) -> (Fixture, Entity<AppState>, &'a mut VisualTestContext) {
+        let fixture = Fixture::new();
+        let archive = fakes::archive(NEWER).unwrap();
+        let asset = fakes::asset(NEWER);
+        let mut sums = facts.as_bytes().to_vec();
+        sums.extend(fakes::manifest(&[(asset.as_str(), archive.as_slice())]));
+        fixture
+            .server
+            .publish(NEWER, &[(asset.as_str(), &archive), ("SHA256SUMS", &sums)]);
+        let cx = host(cx);
+        let state = cx.update(|_, cx| fixture.start(true, cx));
+        cx.update(|_, cx| server.install(&state, cx));
+        cx.run_until_parked();
+        assert_eq!(status(cx), Status::Ready(NEWER.into()));
+        (fixture, state, cx)
+    }
+
+    #[gpui_kit::test]
+    #[cfg(target_os = "linux")]
+    fn an_update_that_would_end_live_sessions_says_so_and_installs_only_from_its_alert(cx: &mut TestAppContext) {
+        let server = LiveServer::start();
+        let (fixture, _state, cx) =
+            ready_beside_a_session("# session-protocol: 999\n# libghostty-vt: other\n", &server, cx);
+        cx.update(press_button);
+        cx.run_until_parked();
+        let alert = front(cx).expect("the press asks first");
+        assert_eq!(alert.heading.as_str(), "Update ends live sessions");
+        assert!(
+            alert.body.contains("one of them runs a full-screen program"),
+            "{}",
+            alert.body
+        );
+        assert_eq!(labels(&alert), ["Later", "Install Update", "Release Notes"]);
+        press(cx, "Later");
+        assert_eq!(fixture.stages().len(), 1, "the update still waits");
+
+        cx.update(|_, cx| on_quit(false, cx));
+        assert!(fixture.stages().is_empty(), "a quit installs nothing and discards it");
+        assert!(!error_file(&fixture.state_dir()).exists(), "nothing went wrong");
+    }
+
+    #[gpui_kit::test]
+    #[cfg(target_os = "linux")]
+    fn the_alert_of_an_update_that_ends_live_sessions_still_installs_it(cx: &mut TestAppContext) {
+        let server = LiveServer::start();
+        let (fixture, _state, cx) = ready_beside_a_session("", &server, cx);
+        std::fs::remove_dir_all(fixture.root()).unwrap();
+        cx.update(show_status);
+        cx.run_until_parked();
+        assert_eq!(front(cx).unwrap().heading.as_str(), "Update ends live sessions");
+        press(cx, "Install Update");
+        assert!(
+            matches!(status(cx), Status::Failed(_)),
+            "the install ran, and found no installation"
+        );
+    }
+
+    #[gpui_kit::test]
+    #[cfg(target_os = "linux")]
+    fn an_update_that_the_live_sessions_continue_in_reads_as_before(cx: &mut TestAppContext) {
+        let server = LiveServer::start();
+        let facts = format!("# session-protocol: {}\n", ngterm_session::protocol::PROTOCOL_VERSION);
+        let (_fixture, _state, cx) = ready_beside_a_session(&facts, &server, cx);
+        cx.update(show_status);
+        cx.run_until_parked();
+        assert_eq!(front(cx).expect("the status is up").heading.as_str(), "Update ready");
     }
 
     /// A `.deb` installation of 0.1.0 with a newer package published, whose password popup runs `prompt`.

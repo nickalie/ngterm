@@ -17,7 +17,10 @@ pins its runtime's size and hash, so a published archive is never replaced: `web
   ids MANIFEST...                                 print the artifact ids, comma-separated (download-artifact's input)
   check DIR MANIFEST...                           DIR holds exactly the manifests' files, with their digests
   assets MANIFEST...                              print the release asset names, one per line
-  sums DIR MANIFEST...                            print SHA256SUMS over the release assets and runtimes, after `check`
+  sums DIR MANIFEST...                            print SHA256SUMS over the release assets and runtimes, after `check`,
+                                                  below the comment lines of `session-facts`
+  session-facts                                   print what an installed app must know about this source's session
+                                                  server before it updates to it (`ngterm-update`'s `SessionFacts`)
   extract TARBALL DEST                            unpack a build tarball, refusing absolute paths, `..`, links that
                                                   point outside DEST, and device files
   web-engine-fetch KEY ARCH DIR                   print `reuse` after downloading the published runtime into DIR,
@@ -46,6 +49,7 @@ from pathlib import Path, PurePosixPath
 
 APP_TAG = re.compile(r"v(\d+)\.(\d+)\.(\d+)")
 WEB_ENGINE_ARCHIVE = re.compile(r"ngterm-web-engine-([0-9a-f]{64})-linux-(x86_64|aarch64)\.tar\.zst")
+REPO = Path(__file__).resolve().parent.parent
 MANIFEST_KEYS = {"artifact_id", "files", "assets", "web_engine"}
 
 
@@ -144,12 +148,28 @@ def assets(manifests):
     return sorted(name for value in parsed for name in value["assets"])
 
 
+def session_facts():
+    """Comment lines, which `sha256sum --check` and the updaters before them skip."""
+    source = (REPO / "crates/ngterm-session/src/protocol.rs").read_text(encoding="utf-8")
+    protocol = re.search(r"^pub const PROTOCOL_VERSION: u32 = (\d+);$", source, re.MULTILINE)
+    pins = (REPO / "build/pins.env").read_text(encoding="utf-8")
+    revision = re.search(r'^LIBGHOSTTY_VT_REV="([0-9a-f]+)"$', pins, re.MULTILINE)
+    if not protocol or not revision:
+        raise ArtifactError("no PROTOCOL_VERSION or no LIBGHOSTTY_VT_REV in the source")
+    # `ngterm_ghostty_vt_sys::PIN` (zig_build.rs): the revision, and an FNV-1a hash of the patches' stamp lines
+    patches = 14695981039346656037
+    for patch in sorted((REPO / "build/patches/ghostty-vt").glob("*.patch")):
+        for byte in f"patch={patch.name} {sha256(patch)}\n".encode():
+            patches = ((patches ^ byte) * 1099511628211) % 2**64
+    return f"# session-protocol: {protocol[1]}\n# libghostty-vt: {revision[1]} {patches:016x}\n"
+
+
 def sums(directory, manifests):
     check(directory, manifests)
     parsed = parse(manifests)
     files = union(parsed)
     listed = sorted([*assets(manifests), *(name for value in parsed for name in value["web_engine"])])
-    return "".join(f"{files[name]}  {name}\n" for name in listed)
+    return session_facts() + "".join(f"{files[name]}  {name}\n" for name in listed)
 
 
 def web_engine_parts(name):
@@ -336,7 +356,11 @@ def self_test():
                 (merged / path.name).write_bytes(path.read_bytes())
         check(merged, [first, second])
         listed = sums(merged, [first, second, ""])
+        facts = session_facts().splitlines()
+        assert re.fullmatch(r"# session-protocol: \d+", facts[0]), facts
+        assert re.fullmatch(r"# libghostty-vt: [0-9a-f]{40} [0-9a-f]{16}", facts[1]), facts
         assert listed.splitlines() == [
+            *facts,
             f"{hashlib.sha256(b'b').hexdigest()}  a.deb",
             f"{hashlib.sha256(b'a').hexdigest()}  a.tar.gz",
             f"{hashlib.sha256(b'c').hexdigest()}  w.msi",
@@ -364,6 +388,7 @@ def self_test():
         assert with_engine["assets"] == ["b.deb"] and with_engine["web_engine"] == [archive], with_engine
         assert assets([json.dumps(with_engine)]) == ["b.deb"]
         assert sums(runtime, [json.dumps(with_engine)]).splitlines() == [
+            *facts,
             f"{hashlib.sha256(b'e').hexdigest()}  b.deb",
             f"{hashlib.sha256(b'engine').hexdigest()}  {archive}",
         ]
@@ -431,6 +456,8 @@ def main(argv):
         check(args[0], args[1:])
     elif command == "assets" and args:
         print("\n".join(assets(args)))
+    elif command == "session-facts" and not args:
+        sys.stdout.write(session_facts())
     elif command == "sums" and len(args) >= 2:
         sys.stdout.write(sums(args[0], args[1:]))
     elif command == "extract" and len(args) == 2:

@@ -57,6 +57,7 @@ fn containment_resolves_existing_and_future_directories_before_every_install() {
         let stage = work.path().to_path_buf();
         let prepared = Prepared {
             sha256: String::new(),
+            sessions: crate::SessionFacts::default(),
             installation: install.clone(),
             candidate: work.path().join("unused"),
             work,

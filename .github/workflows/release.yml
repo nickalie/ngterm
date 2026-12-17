@@ -1132,11 +1132,12 @@ jobs:
           fi
           scripts/apt-install.sh minisign
           scripts/sign-sums.sh "$RUNNER_TEMP/dist/SHA256SUMS" "$VERSION"
-      # Every release asset and web engine runtime (the lines of SHA256SUMS, checked above), SHA256SUMS and its signature
+      # Every release asset and web engine runtime (the lines of SHA256SUMS, checked above, without its comments, which
+      # the attestation refuses), SHA256SUMS and its signature
       - name: Attestation subjects
         if: needs.version.outputs.publishing == 'true'
         run: |
-          cp "$RUNNER_TEMP/dist/SHA256SUMS" "$RUNNER_TEMP/attested"
+          grep -v '^#' "$RUNNER_TEMP/dist/SHA256SUMS" > "$RUNNER_TEMP/attested"
           subjects=(SHA256SUMS)
           [[ ! -f "$RUNNER_TEMP/dist/SHA256SUMS.minisig" ]] || subjects+=(SHA256SUMS.minisig)
           (cd "$RUNNER_TEMP/dist" && sha256sum -- "${subjects[@]}") >> "$RUNNER_TEMP/attested"

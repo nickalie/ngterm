@@ -182,8 +182,11 @@ Every official release checks GitHub for stable updates at launch and every six 
 (`crates/ngterm-update/trust/minisign.pub`). Choose **Install Update** in the titlebar, or **Help → Check for Updates…**, to install after the
 normal quit save and reopen ngterm. Ready updates also install on an ordinary quit, without reopening the app.
 Live sessions reconnect; other shells close and follow the configured restore
-mode. A failed archive replacement restores the previous installation. Windows MSI updates use Windows Installer
-without forcing other ngterm processes to close; busy files can require closing those processes and retrying.
+mode. If the live sessions cannot continue in the release, its alert says so and why, the titlebar button opens that
+alert, and an ordinary quit does not install it (`crates/ngterm-session/src/handover.rs`). The release states its
+session protocol and libghostty-vt pin in comment lines of `SHA256SUMS` (`scripts/release-artifacts.py session-facts`).
+A failed archive replacement restores the previous installation. Windows MSI updates use Windows Installer without
+forcing other ngterm processes to close; busy files can require closing those processes and retrying.
 Interrupted downloads are cleaned up on a later launch or check. Backups needed for recovery are retained.
 Installations the system owns (`.deb`, `.rpm`, Arch packages and a root-owned `/Applications/ngterm.app` from the PKG)
 download the matching package into the state directory and install it through apt, dnf, zypper, rpm, pacman or
@@ -1222,6 +1225,17 @@ panes keep a PTY of their own, and an instance with live sessions off starts no 
   with their terminals: the PTYs pass to the new server (descriptors on Linux and macOS; on Windows the ConPTY handles,
   only on the Windows builds the handoff was proven on). A failed handoff rolls back, the sessions stay with the old
   server, and the app offers the Live sessions reset.
+- A refused attach: a server of another protocol that keeps its sessions refuses the panes of the new build. Their
+  programs run on, so the rows stay. Each pane shows the reason, takes no input, and tries again (after 2 s, then at
+  longer intervals up to 30 s) until it attaches. The same applies to a server that does not answer, and to one that
+  cannot start. A pane ends only when its session is gone, its server is gone after the pane was attached, or its
+  program cannot start. The app lists and ends the sessions of a server back to protocol 5 (`LIST_AND_KILL_SINCE`), so
+  `live list`, `live prune`, the launch reap and the reset work on them.
+- Recent Closed and the reap: a close ends the live sessions of its row. If one still runs, its program outlived the
+  row (a kill that failed, a row that an earlier update lost). The launch reap and `live prune` keep it while a Recent
+  Closed entry can reopen it, and end it after the entry goes. If the list cannot be read, they end nothing. The reset
+  ends the outdated ones too and its dialog says so, because one of them alone keeps an old session server up. Upstream
+  has no such claim: there each session is a process of its own, which no update can refuse.
 - An earlier login (macOS): a forced logout ends the app but can leave its detached server, whose new sessions then
   fail in the dead login (upstream's #971). Each welcome carries the audit session id of the GUI login the server
   runs in; a client of another GUI login asks a server that holds no session to retire, and starts its own. A process
@@ -1230,13 +1244,14 @@ panes keep a PTY of their own, and an instance with live sessions off starts no 
   ends them as `staleHost`. When the earlier server then holds no other session, the next start retires it and the
   panes reopen under the current login; until then, new panes join it. Linux and Windows have no such failure, and
   report no login.
-- Versions: a connection opens with a JSON control frame whose operations are stable (a new field is optional,
-  unknown ones are ignored), then speaks postcard messages of one protocol version (`PROTOCOL_VERSION` in
+- Versions: a connection opens with a JSON control frame whose operations are stable (a new field is optional, unknown
+  ones are ignored), then speaks postcard messages of one protocol version (`PROTOCOL_VERSION` in
   `crates/ngterm-session/src/protocol.rs`, which lists each bump: 5 since the Kitty clipboard's lazy attach paste
-  bridge). API and attach connections need the exact version and refuse any other with `protocol_mismatch`, so a
-  viewer or `ngterm-session attach` of another build upgrades to the server's; a control connection is taken at any
-  version, which is how a new build asks an older server for the handoff. The handoff sends binary terminal
-  snapshots only between equal libghostty-vt pins, else the formatter's VT replay.
+  bridge). A bump that changes the list or the kill request raises `LIST_AND_KILL_SINCE` too. API and attach
+  connections need the exact version and refuse any other with `protocol_mismatch`, so a viewer or `ngterm-session
+  attach` of another build upgrades to the server's; a control connection is taken at any version, which is how a new
+  build asks an older server for the handoff. The handoff sends binary terminal snapshots only between equal
+  libghostty-vt pins, else the formatter's VT replay.
 - Across the rename: a server from before the build took the name ngterm runs as `agterm-session`, its sessions named
   `agterm-<id>`; the handoff to `ngterm-session` renames them `ngterm-<id>`, so the panes find them. Their programs
   keep the environment they started with (`AGTERM_*`), and the shells among them keep reporting agent status

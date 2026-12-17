@@ -45,6 +45,7 @@ pub mod cli;
 pub mod client;
 pub mod coverage;
 pub mod endpoint;
+pub mod handover;
 pub mod host;
 pub mod job;
 pub mod launch;

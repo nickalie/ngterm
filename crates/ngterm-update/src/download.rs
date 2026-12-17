@@ -306,6 +306,33 @@ pub(crate) fn checksum(manifest: &str, name: &str) -> Result<String, Error> {
     Ok(hash.to_ascii_lowercase())
 }
 
+/// What the installed app must know about a release's session server before it installs that release: whether the
+/// running server's sessions can move to it. Comment lines of the signed `SHA256SUMS` carry it
+/// (`scripts/release-artifacts.py session-facts`), so every format has it before anything is unpacked; a release from
+/// before those lines has none.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct SessionFacts {
+    /// The protocol its clients speak.
+    pub protocol: Option<u32>,
+    /// Its libghostty-vt pin.
+    pub libghostty_vt: Option<String>,
+}
+
+impl SessionFacts {
+    pub(crate) fn read(manifest: &str) -> Self {
+        let fact = |name: &str| {
+            manifest
+                .lines()
+                .find_map(|line| line.strip_prefix("# ")?.strip_prefix(name)?.strip_prefix(": "))
+                .map(str::trim)
+        };
+        Self {
+            protocol: fact("session-protocol").and_then(|protocol| protocol.parse().ok()),
+            libghostty_vt: fact("libghostty-vt").map(str::to_owned),
+        }
+    }
+}
+
 impl Source {
     /// Streams and hashes a download, then prepares the complete replacement beside the current installation so the
     /// eventual rename stays on one filesystem. With a trusted signing key, the checksum manifest is verified against
@@ -369,6 +396,7 @@ impl Source {
             work,
             candidate,
             sha256: expected,
+            sessions: SessionFacts::read(&manifest),
         })
     }
 }

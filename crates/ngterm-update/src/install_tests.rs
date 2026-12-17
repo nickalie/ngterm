@@ -153,6 +153,7 @@ fn failed_helper_script_write_drops_the_prepared_stage() {
     let stage = work.path().to_owned();
     let prepared = Prepared {
         sha256: String::new(),
+        sessions: crate::SessionFacts::default(),
         installation: installation(&root),
         candidate: work.path().join("unused"),
         work,
@@ -244,6 +245,7 @@ fn launch_child(fixture: &Path) {
     fs::set_permissions(&executable, fs::Permissions::from_mode(0o755)).unwrap();
     let prepared = Prepared {
         sha256: String::new(),
+        sessions: crate::SessionFacts::default(),
         installation: install,
         work,
         candidate,
@@ -303,6 +305,7 @@ fn failed_ownership_transfer_stops_the_helper_and_removes_its_stage() {
     let stage = work.path().to_owned();
     let prepared = Prepared {
         sha256: String::new(),
+        sessions: crate::SessionFacts::default(),
         installation: installation(&root),
         candidate: work.path().join("unused"),
         work,
@@ -529,6 +532,7 @@ fn an_empty_error_file_path_refuses_the_launch_and_drops_the_stage() {
     let stage = work.path().to_owned();
     let prepared = Prepared {
         sha256: String::new(),
+        sessions: crate::SessionFacts::default(),
         installation: installation(&root),
         candidate: work.path().join("unused"),
         work,
@@ -607,6 +611,7 @@ fn a_system_package_stays_as_downloaded_and_never_goes_to_the_tree_helper() {
 
     let prepared = Prepared {
         sha256: "sum".into(),
+        sessions: crate::SessionFacts::default(),
         installation: install,
         candidate: asset.clone(),
         work,
@@ -633,6 +638,7 @@ fn an_installation_the_app_replaces_itself_has_no_privileged_install() {
     let work = tempfile::tempdir().unwrap();
     let prepared = Prepared {
         sha256: String::new(),
+        sessions: crate::SessionFacts::default(),
         installation: installation(fixture.path()),
         candidate: fixture.path().join("unused"),
         work,
