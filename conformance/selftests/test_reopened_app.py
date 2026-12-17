@@ -202,6 +202,27 @@ def test_the_search_for_a_reopened_app_leaves_out_a_child_that_has_its_state_and
         parent.wait()
 
 
+@pytest.mark.skipif(WINDOWS, reason="a process's environment is not readable on Windows")
+def test_the_search_for_a_reopened_app_finds_the_helper_while_it_becomes_the_app(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The kernel shows no environment and no arguments during an `exec`: this program does one after the other."""
+    program = tmp_path / "ngterm"
+    program.write_text('#!/bin/sh\nexec "$0"\n')
+    program.chmod(0o755)
+    process = subprocess.Popen([program], env={**os.environ, "NGTERM_STATE_DIR": os.fspath(tmp_path)})
+    # a /proc with this process only makes each search fast
+    (tmp_path / "proc").mkdir()
+    (tmp_path / "proc" / str(process.pid)).symlink_to(f"/proc/{process.pid}")
+    monkeypatch.setattr(adopted_process, "PROC_ROOT", tmp_path / "proc")
+    try:
+        found = [adopted_process.reopened_on(f"NGTERM_STATE_DIR={tmp_path}", program) for _ in range(500)]
+        assert found.count([process.pid]) == len(found)
+    finally:
+        process.kill()
+        process.wait()
+
+
 def test_an_adopt_of_an_app_that_nothing_starts_again_fails_and_stops(adapter: Adapter, roots: list[Path]) -> None:
     instance = adapter.launch()
     if WINDOWS:

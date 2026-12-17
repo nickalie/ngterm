@@ -15,6 +15,7 @@ from agterm_conformance import winproc
 
 WINDOWS = sys.platform == "win32"
 PROC_ROOT = Path("/proc")
+EXEC_WAIT = 0.5  # how long a search reads a process again that can be in an `exec`
 SUPPORTED = WINDOWS or sys.platform.startswith("linux")
 
 
@@ -95,22 +96,51 @@ def _without_forks(parents: dict[int, int]) -> list[int]:
 def reopened_on(state: str, program: str | os.PathLike[str]) -> list[int]:
     """The pids that have `state`, an environment entry (`NAME=value`) of one instance's own, and run `program` or have
     it as an argument. The second is the helper that becomes the app, thus the pid is the same before and after. A
-    child of one of them is left out, as in `running`. Linux."""
-    entry_wanted = os.fsencode(state)
+    child of one of them is left out, as in `running`. A process in an `exec` shows neither, or a part of its
+    environment, for a moment, thus it is read again. Linux."""
+    # a shell that starts puts a NUL on the `=` of each variable for a moment
+    entry_wanted = b"\0%b\0" % os.fsencode(state).replace(b"=", b"\0")
     real = os.path.realpath(program)
     names = {os.fsencode(program), os.fsencode(real)}
     parents = {}
-    for entry in PROC_ROOT.iterdir():
-        if entry.name.isdigit():
+    started = int(_stat(Path("/proc/self"))[19])
+    deadline = time.monotonic() + EXEC_WAIT
+    pending = [entry for entry in PROC_ROOT.iterdir() if entry.name.isdigit()]
+    while pending:
+        unread = []
+        for entry in pending:
             try:
-                if entry_wanted not in (entry / "environ").read_bytes().split(b"\0"):
-                    continue
-                words = (entry / "cmdline").read_bytes().split(b"\0")
-                if os.readlink(entry / "exe") == real or names.intersection(words):
+                environ = _readable(entry / "environ")
+                found = entry_wanted in b"\0" + environ.replace(b"=", b"\0")
+                words = _readable(entry / "cmdline") if found else b""
+                if not environ.endswith(b"\0") or (found and not words):
+                    if _can_be_in_exec(entry, started):
+                        unread.append(entry)
+                elif found and (names.intersection(words.split(b"\0")) or os.readlink(entry / "exe") == real):
                     parents[int(entry.name)] = int(_stat(entry)[1])
             except (OSError, IndexError):
-                pass  # gone, or another user's process
+                pass  # gone
+        if not unread or time.monotonic() >= deadline:
+            break
+        time.sleep(0.005)
+        pending = unread
     return _without_forks(parents)
+
+
+def _readable(file: Path) -> bytes:
+    try:
+        return file.read_bytes()
+    except PermissionError:  # another user's process, or one in an `exec`
+        return b""
+
+
+def _can_be_in_exec(entry: Path, started: int) -> bool:
+    """Whether a process that is not readable runs as this user and started after the harness (`started`)."""
+    fields = _stat(entry)
+    if fields[0] in ("Z", "X") or int(fields[19]) < started:
+        return False
+    # not the owner of `entry`: during an `exec` that can be root
+    return int((entry / "status").read_text().split("\nUid:", 1)[1].split()[0]) == os.getuid()
 
 
 def reopened_in(job: winproc.Job, argv: list[str], helper_flag: str, timeout: float) -> list[int]:
