@@ -1,8 +1,10 @@
 //! The session server's build id: what a server reports in its welcome and a client compares with the build it would
 //! start, to hand a running server's sessions over to that build (`crate::server::handoff`).
 //!
-//! The id is the hash of the staged `ngterm-session` binary, which the stager writes beside it once the binary is in
-//! place, as `share/ngterm/`[`STAGED_FILE`] of the staged root (`bin/` holding the binary):
+//! The id is the one staged beside the `ngterm-session` binary, else the one it was built with ([`built`]).
+//!
+//! The staged id is the hash of the binary, which the stager writes once the binary is in place, as [`STAGED_FILE`] of
+//! the staged root (`bin/` holding the binary):
 //!
 //! ```text
 //! <id>
@@ -20,8 +22,8 @@
 //! same-sized builds. Hashing the binary at run time would close that, at the cost of reading the whole binary at
 //! every start (debug builds are about 100 MB).
 //!
-//! An executable with no staged id beside it reports the id it was built with ([`built`]): its version, its protocol and
-//! the commit it recorded. The release packages and installers carry no staged id, because an install keeps no
+//! An executable with no staged id beside it reports the id it was built with ([`built`]): its version, its protocol
+//! and the commit it recorded. The release packages and installers carry no staged id, because an install keeps no
 //! modification time to the nanosecond, and a cargo build run in place has none. A client starting such an executable
 //! expects its own built id, because the app and the `ngterm-session` beside it come from one build. Thus an update
 //! between two releases hands the sessions over. Two builds of one version, protocol and commit pass for each other.
@@ -125,6 +127,12 @@ impl Staged {
         Self::parse(&fs::read_to_string(staged_file(executable)?).ok()?)
     }
 
+    /// The id, when it was written for `binary`.
+    #[must_use]
+    pub fn id_of(self, binary: Stat) -> Option<String> {
+        (self.binary == binary).then_some(self.id)
+    }
+
     /// Write `id` beside `executable` for the binary as it is now (what a stager does once the binary is in place),
     /// through a temporary file renamed into place.
     ///
@@ -158,12 +166,13 @@ fn staged_file(executable: &Path) -> Option<PathBuf> {
 /// The build a client expects of a server started from `executable`: the staged id when it is the one written for that
 /// binary as it is now, and [`built`] without a staged id. `None` when the executable cannot be read (no build check),
 /// or when the staged id was written for another binary (an update caught halfway: no check this time, rather than a
-/// handoff to a build the id does not name).
+/// handoff to a build the id does not name). [`built`] is the id of the calling process, so only a client that comes
+/// from one build with `executable` can ask: a server never takes it as the id of a replacement.
 #[must_use]
 pub fn expected(executable: &Path) -> Option<String> {
     let binary = Stat::of(executable).ok()?;
     match Staged::beside(executable) {
-        Some(staged) => (binary == staged.binary).then_some(staged.id),
+        Some(staged) => staged.id_of(binary),
         None => Some(built().to_owned()),
     }
 }

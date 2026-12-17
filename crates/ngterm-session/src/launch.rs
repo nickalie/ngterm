@@ -5,8 +5,8 @@
 //! and Windows have no supervising session host (macOS's `agterm-session-host`), so no configuration names one.
 //!
 //! The staged session host is this crate's server, the `ngterm-session` binary ([`EXECUTABLE_FILE`], upstream's
-//! bundled zmx), with its build id staged beside it ([`BUILD_ID_PATH`], [`crate::build_id`]); a debug build reads
-//! another executable from [`EXECUTABLE_OVERRIDE`] (upstream's `AGTERM_ZMX_PATH`).
+//! bundled zmx), with its build id staged beside it ([`BUILD_ID_PATH`]) or built in ([`crate::build_id`]); a debug
+//! build reads another executable from [`EXECUTABLE_OVERRIDE`] (upstream's `AGTERM_ZMX_PATH`).
 //!
 //! The login shell is the password database's on Unix ([`login_shell`]); Windows has none, so there it is PowerShell:
 //! the first launchable `pwsh.exe` on `PATH` (an image, or the App Execution Alias of an MSIX install), else

@@ -19,15 +19,15 @@
 //!
 //! # Builds
 //!
-//! A client expects the build staged beside the executable it would start ([`StartOptions::build`],
-//! [`crate::build_id`]). A server of another build found, the client asks it once, on a control connection, to hand
-//! its sessions over to that executable ([`crate::server::handoff`]), then connects again; [`Connected::handoff`]
-//! says how that went, and a failed attempt is what the caller's reset offer stands on (`ngterm-core`'s
-//! `build_record`). A server whose protocol refuses the client's role is asked the same; when that fails the call
-//! fails ([`StartError::HandoffFailed`]). Once means once per process for that server and that expected build: a
-//! failed attempt is remembered, and later calls report it without asking again, since every attempt disconnects
-//! the server's clients (`attempts.rs`). Another client process asking again is answered at once by the server, which
-//! does not run a handoff it failed again and disconnects nobody for it ([`crate::server::handoff`]).
+//! A client expects the build staged beside the executable it would start, else the one it was built with itself
+//! ([`StartOptions::build`], [`crate::build_id`]). A server of another build found, the client asks it once, on a
+//! control connection, to hand its sessions over to that executable ([`crate::server::handoff`]), then connects again;
+//! [`Connected::handoff`] says how that went, and a failed attempt is what the caller's reset offer stands on
+//! (`ngterm-core`'s `build_record`). A server whose protocol refuses the client's role is asked the same; when that
+//! fails the call fails ([`StartError::HandoffFailed`]). Once means once per process for that server and that expected
+//! build: a failed attempt is remembered, and later calls report it without asking again, since every attempt
+//! disconnects the server's clients (`attempts.rs`). Another client process asking again is answered at once by the
+//! server, which does not run a handoff it failed again and disconnects nobody for it ([`crate::server::handoff`]).
 //!
 //! # Logins
 //!
@@ -1094,8 +1094,9 @@ pub fn spawn_import(executable: &Path, directory: &Path, channel: &Path, token: 
 const IMAGES: &str = "run";
 
 /// A private copy of `executable` in the namespace `directory` (module docs): `run\<size>-<mtime>-<id hash>\bin\
-/// <file>`, with the id a client expects of the executable ([`crate::build_id::expected`]) staged beside it for the
-/// copy, when there is one.
+/// <file>`, with the staged id beside it, written for the copy, when that id is the executable's own. A copy without
+/// one reports the id it was built with. This process can be of another build (the old server of a handoff), so it
+/// never writes an id of its own there.
 /// An existing copy of the same binary is reused; copies no server runs any more are removed first. A copy is made
 /// under a temporary name and renamed into place, so racing starts each end up with a whole one; one made while the
 /// executable changed (between the stat taken before its id was read and the one after the copy) is thrown away and
@@ -1106,7 +1107,7 @@ const IMAGES: &str = "run";
 /// The executable could not be read or copied (or kept changing).
 #[cfg(any(windows, test))]
 fn private_image(executable: &Path, directory: &Path) -> io::Result<PathBuf> {
-    use crate::build_id::{Stat, expected};
+    use crate::build_id::{Staged, Stat};
 
     let images = directory.join(IMAGES);
     let file = executable
@@ -1116,7 +1117,7 @@ fn private_image(executable: &Path, directory: &Path) -> io::Result<PathBuf> {
         // the stat first: the id read, the copy made and the stat after all fall in one window where the binary
         // stayed the same, so the id written beside the copy is the copied binary's
         let before = Stat::of(executable)?;
-        let id = expected(executable);
+        let id = Staged::beside(executable).and_then(|staged| staged.id_of(before));
         let key = format!(
             "{}-{}-{}",
             before.size,
@@ -1566,7 +1567,7 @@ mod tests {
     }
 
     #[test]
-    fn an_image_of_an_unverified_binary_carries_no_id_and_one_of_an_unstaged_binary_the_built_id() {
+    fn an_image_of_an_unverified_or_unstaged_binary_carries_no_id() {
         let (_root, executable) = staged_root(b"build a", Some("a"));
         // the binary replaced, its id not
         std::fs::write(&executable, b"build b, longer").unwrap();
@@ -1580,8 +1581,9 @@ mod tests {
         let (_unstaged, plain) = staged_root(b"plain", None);
         let image = private_image(&plain, namespace.path()).unwrap();
         assert_eq!(
-            crate::build_id::expected(&image).as_deref(),
-            Some(crate::build_id::built())
+            crate::build_id::Staged::beside(&image),
+            None,
+            "the id of this process is not written for a binary of another build"
         );
     }
 

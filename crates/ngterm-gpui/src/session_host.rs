@@ -62,7 +62,7 @@ pub fn install(core: &mut Core, runtime: &Runtime) {
         socket_directory: directory.clone(),
     };
     // the build every client of this host expects: the one staged for the executable it starts (the debug override's
-    // when one is set), as the host's own calls and each pane's attach expect it
+    // when one is set), else the built id, as the host's own calls and each pane's attach expect it
     let options = StartOptions::new(&runtime.executable);
     let bundled = options.build.clone();
     update(runtime, &directory, &options);
@@ -82,11 +82,12 @@ pub fn install(core: &mut Core, runtime: &Runtime) {
 /// running in `directory` is asked to hand its sessions over to the staged `ngterm-session`, and a committed handoff is
 /// recorded, so the sessions it carried over are not offered for reset as predating this build
 /// ([`record_handoff`]); a failed one records nothing, and the reset offer stands. Nothing without a running server
-/// or an expected build (an executable that cannot be read, or a staged id written for another binary). Before any pane attaches: after a committed handoff each pane's
-/// `ngterm-session attach` finds the staged build and asks for nothing; after a failed one each asks the old server
-/// once more (a process of its own, it never saw this attempt), which answers with the same failure at once and
-/// disconnects nobody, and the pane attaches to it (to its session the old server holds under the name from before the
-/// build's rename, when it holds that one: `Client::legacy_stand_in`, whose host lists it under the pane's name).
+/// or an expected build (an executable that cannot be read, or a staged id written for another binary). Before any
+/// pane attaches: after a committed handoff each pane's `ngterm-session attach` finds the staged build and asks for
+/// nothing; after a failed one each asks the old server once more (a process of its own, it never saw this attempt),
+/// which answers with the same failure at once and disconnects nobody, and the pane attaches to it (to its session the
+/// old server holds under the name from before the build's rename, when it holds that one: `Client::legacy_stand_in`,
+/// whose host lists it under the pane's name).
 fn update(runtime: &Runtime, directory: &str, options: &StartOptions) {
     let Some(bundled) = options.build.as_deref() else {
         return;

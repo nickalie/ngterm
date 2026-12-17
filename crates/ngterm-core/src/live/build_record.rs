@@ -1,8 +1,8 @@
 //! When this state directory first launched the session server build it names (upstream's `ZmxBuildRecord.swift`,
 //! there the bundled zmx's). Live sessions keep running through app updates, so a session created before the recorded
 //! change predates that launch and Reset Live Sessions offers it as outdated. The bundled build id is the one staged
-//! beside the `ngterm-session` binary (`share/ngterm/session-BUILD`, `scripts/stage.sh`), as
-//! `ngterm_session::build_id` reads it.
+//! beside the `ngterm-session` binary (`share/ngterm/session-BUILD`, `scripts/stage.sh`), else the one it was built
+//! with, as `ngterm_session::build_id` gives it. A release install has no staged id.
 //!
 //! Unlike upstream's zmx, the session server hands its sessions over to a server of the new build (its update
 //! handoff): once that handoff committed ([`record_handoff`]), the sessions created before the launch run in the

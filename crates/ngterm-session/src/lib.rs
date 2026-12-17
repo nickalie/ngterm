@@ -15,7 +15,8 @@
 //!   into them and read a shell's foreground job ([`server::api`]), what `SessionHost` and `ngtermctl clipboard set`
 //!   need; and it hands every session over to a server of another build without ending them (its update handoff,
 //!   [`server::handoff`]);
-//! - [`build_id`]: the build a server reports and a client expects, the hash of the staged binary;
+//! - [`build_id`]: the build a server reports and a client expects: the id staged beside the binary, else the
+//!   one it was built with (version, protocol, commit);
 //! - [`login`]: the login session a server runs in, which tells a server left from an earlier macOS login;
 //! - [`launch`]: what a live launch reads of this host (the session host executable, its build id, the login shell,
 //!   the Ghostty resources, the namespace's state directory) and the wrap configuration of a pane over it;

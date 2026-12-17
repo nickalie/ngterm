@@ -599,7 +599,7 @@ pub enum Role {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Hello {
     pub role: Role,
-    /// The client's build id (a hash of its staged binary).
+    /// The client's build id ([`crate::build_id`]).
     pub build: String,
     pub capabilities: Vec<String>,
 }
@@ -607,7 +607,7 @@ pub struct Hello {
 /// The server's answer to a hello. Its protocol is the frame header's.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Welcome {
-    /// The server's build id (a hash of its staged binary).
+    /// The server's build id ([`crate::build_id`]).
     pub build: String,
     /// What the server implements; a client ignores names it does not know.
     pub capabilities: Vec<String>,
