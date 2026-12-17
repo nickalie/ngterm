@@ -2481,6 +2481,26 @@ mod tests {
     }
 
     #[gpui_kit::test]
+    #[cfg(target_os = "linux")]
+    fn a_quit_for_a_live_reset_does_not_ask_the_session_server(cx: &mut TestAppContext) {
+        let fixture = Fixture::newer();
+        let app = cx.update(|cx| fixture.start(true, cx));
+        cx.run_until_parked();
+        let root = tempfile::Builder::new().prefix("agup-").tempdir_in("/tmp").unwrap();
+        let directory = root.path().join("live");
+        let _silent = ngterm_session::endpoint::Endpoint::new(&directory).bind().unwrap();
+        cx.update(|cx| install_live_endpoint(&directory, &app, cx));
+        let started = std::time::Instant::now();
+        cx.update(|cx| on_quit(true, cx));
+        assert!(
+            started.elapsed() < SESSIONS_TIMEOUT,
+            "the quit waited: {:?}",
+            started.elapsed()
+        );
+        assert!(fixture.stages().is_empty(), "a live reset discards the update");
+    }
+
+    #[gpui_kit::test]
     fn the_titlebar_button_opens_the_status_of_anything_not_ready(cx: &mut TestAppContext) {
         let dir = tempfile::tempdir().unwrap();
         let cx = host(cx);

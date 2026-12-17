@@ -3,7 +3,7 @@ a daemon that Recent Closed can reopen, and a live reset ends such a daemon of a
 the live sessions cannot continue in, or whose session server does not answer, shows "Update ends live sessions":
 the title bar's Install Update opens that alert, and a quit does not install it. Applied after 0032-sync-v0.45.0.patch.
 diff --git a/SKILL.md b/SKILL.md
-index 970ab1f..bd3c0de 100644
+index 970ab1f..4e8501d 100644
 --- a/SKILL.md
 +++ b/SKILL.md
 @@ -186,7 +186,11 @@ background session that id can be another session's (see "Am I inside ngterm?").
