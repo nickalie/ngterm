@@ -107,7 +107,7 @@ def test_an_attached_pane_follows_a_restart_its_origin_does_not_announce(remote_
             origin.vocabulary.command("live.tree"), None,
             lambda response: any(row["id"] == sid for row in assert_ok(response)["remote"]["sessions"]),
         )
-        with remote_origin.client.without_frame("pane.respawn"):
+        with remote_origin.client.without_respawns():
             local = _attach(remote_viewer, remote_origin.host, sid, pane)
             remote_viewer.wait_tree(
                 lambda tree: find_session(tree, local).get("presentation", {}).get("state") == "connected"

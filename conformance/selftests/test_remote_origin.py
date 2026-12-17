@@ -211,6 +211,30 @@ def test_the_viewers_ssh_reads_only_the_origins_private_files(origin, adapter):
     assert not [line for line in resolved if own_ssh in line]
 
 
+def test_a_stream_without_respawns_loses_the_frames_and_the_counts_of_its_snapshot(tmp_path):
+    snapshot = '{"kind":"snapshot","snapshot":{"respawns":{"epoch":"e1","generations":{"ngterm-a":2}},"title":"t"}}'
+    frames = [snapshot, '{"kind":"pane.respawn","respawn":{"epoch":"e1"}}', '{"kind":"status"}', "not a frame"]
+    sent = tmp_path / "sent"
+    sent.write_text("".join(f"{frame}\n" for frame in frames))
+    ssh = tmp_path / "far-ssh"
+    ssh.write_text(f"#!/bin/sh\ncat '{sent}'\n")
+    ssh.chmod(0o755)
+    client = loopback_ssh.SshClient(tmp_path, os.fspath(ssh), _keygen())
+
+    def stream(command: str) -> list[str]:
+        run = subprocess.run(
+            [client.program, "origin", f"ngtermctl {command} a"], capture_output=True, text=True, timeout=30, check=True
+        )
+        return run.stdout.splitlines()
+
+    with client.without_respawns():
+        first, *rest = stream("present")
+        assert json.loads(first)["snapshot"] == {"respawns": {"epoch": "e1", "generations": {}}, "title": "t"}
+        assert rest == ['{"kind":"status"}', "not a frame"]
+        assert stream("attach") == frames, "only a presentation stream is filtered"
+    assert stream("present") == frames
+
+
 def _listen() -> socket.socket:
     listener = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
     listener.bind(("127.0.0.1", 0))
