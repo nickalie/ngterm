@@ -5,7 +5,10 @@
 //!   a hangup of the shell's own group does not reach;
 //! - upstream #1043 and #1101: with another session's shell and program stopped (SIGSTOP), the tree's foreground,
 //!   Duplicate as Companion, a restart, a close's hangup and the quit capture still read a session's program, since
-//!   the session server keeps each pane's child itself and no listing waits on a stopped one.
+//!   the session server keeps each pane's child itself and no listing waits on a stopped one;
+//! - the update of a release install: a server of a release before the built id (`ngterm-session 0.2.14`) hands its
+//!   sessions over to a relaunch on a session binary in the release layout, with no staged id. The debug build's
+//!   `NGTERM_SESSION_PATH` names each build's copy.
 //!
 //! Unix only: Windows has no process groups or SIGSTOP, and a pane's console ends with its job object.
 
@@ -28,17 +31,32 @@ const PATIENCE: Duration = Duration::from_secs(30);
 struct Fixture {
     root: tempfile::TempDir,
     server: Option<Child>,
+    /// The `ngterm-session` the debug build's override names, else the one beside `ngterm-headless`.
+    session: Option<PathBuf>,
+}
+
+/// The `ngterm-session` built beside `ngterm-headless`.
+fn built_session() -> PathBuf {
+    let session = support::binary().with_file_name("ngterm-session");
+    assert!(
+        session.is_file(),
+        "no {} beside ngterm-headless (build it with `cargo build -p ngterm-session`, or test with the workspace)",
+        session.display()
+    );
+    session
 }
 
 impl Fixture {
     /// A headless instance serving its private socket, its live panes on the `ngterm-session` beside it.
     fn start() -> TestResult<Self> {
-        let session = support::binary().with_file_name("ngterm-session");
-        assert!(
-            session.is_file(),
-            "no {} beside ngterm-headless (build it with `cargo build -p ngterm-session`, or test with the workspace)",
-            session.display()
-        );
+        built_session();
+        let mut fixture = Self::prepare()?;
+        fixture.launch()?;
+        Ok(fixture)
+    }
+
+    /// The private root of an instance, not started yet.
+    fn prepare() -> TestResult<Self> {
         let root = tempfile::tempdir()?;
         let integration = root.path().join("ghostty/shell-integration");
         for file in [
@@ -50,8 +68,18 @@ impl Fixture {
             std::fs::create_dir_all(path.parent().ok_or("no parent")?)?;
             std::fs::write(path, "")?;
         }
+        std::fs::create_dir_all(root.path().join("home"))?;
+        Ok(Self {
+            root,
+            server: None,
+            session: None,
+        })
+    }
+
+    /// Starts the instance and waits until it serves its control socket.
+    fn launch(&mut self) -> TestResult {
+        let root = &self.root;
         let home = root.path().join("home");
-        std::fs::create_dir_all(&home)?;
         let mut command = Command::new(support::binary());
         command
             .arg("--skip-agent-setup")
@@ -67,23 +95,24 @@ impl Fixture {
             .stderr(Stdio::null());
         // child profiles belong to the same measurement as this test's profile
         command.envs(std::env::var_os("LLVM_PROFILE_FILE").map(|profile| ("LLVM_PROFILE_FILE", profile)));
-        let server = command.spawn()?;
-        let mut fixture = Self {
-            root,
-            server: Some(server),
-        };
+        command.envs(
+            self.session
+                .as_ref()
+                .map(|session| (ngterm_session::launch::EXECUTABLE_OVERRIDE, session)),
+        );
+        self.server = Some(command.spawn()?);
         let deadline = Instant::now() + PATIENCE;
-        while endpoint::connect(&fixture.socket()).is_err() {
-            let exited = fixture.server.as_mut().map(Child::try_wait).transpose()?.flatten();
-            assert!(exited.is_none(), "headless exited before serving: {}", fixture.log());
+        while endpoint::connect(&self.socket()).is_err() {
+            let exited = self.server.as_mut().map(Child::try_wait).transpose()?.flatten();
+            assert!(exited.is_none(), "headless exited before serving: {}", self.log());
             assert!(
                 Instant::now() < deadline,
                 "the control socket never opened: {}",
-                fixture.log()
+                self.log()
             );
             std::thread::sleep(Duration::from_millis(20));
         }
-        Ok(fixture)
+        Ok(())
     }
 
     fn socket(&self) -> PathBuf {
@@ -449,5 +478,95 @@ fn text_typed_before_a_scratch_has_its_live_session_comes_before_later_text() ->
             .filter(|text| text.lines().count() == 2)
     });
     assert_eq!(lines, "first\nsecond\n");
+    Ok(())
+}
+
+/// A copy of `session` as `<root>/<name>/bin/ngterm-session`, renamed into place, with `id` staged beside it as
+/// `scripts/stage.sh` stages it, or none, as the release packages carry none; the copy. A child writes it, so no child
+/// another test forks meanwhile holds it open for writing (`fakes::copy_executable`).
+fn copy_build(root: &Path, name: &str, session: &Path, id: Option<&str>) -> TestResult<PathBuf> {
+    let copy = root.join(name).join("bin/ngterm-session");
+    std::fs::create_dir_all(copy.parent().ok_or("no parent")?)?;
+    let temporary = copy.with_extension("new");
+    ngterm_host::fakes::copy_executable(session, &temporary)?;
+    std::fs::rename(&temporary, &copy)?;
+    if let Some(id) = id {
+        ngterm_session::build_id::Staged::write_beside(&copy, id)?;
+    }
+    Ok(copy)
+}
+
+/// The pid and build of the namespace's running server.
+fn serving(fixture: &Fixture) -> TestResult<(u32, String)> {
+    let api = ngterm_session::client::Client::new(fixture.namespace())
+        .api()?
+        .ok_or("no live session server")?;
+    Ok((api.welcome.pid, api.welcome.build))
+}
+
+/// Waits until session `id`'s screen holds `needle`.
+fn screen_shows(fixture: &Fixture, id: &str, needle: &str) {
+    eventually(&format!("{needle:?} on the screen of {id}"), || {
+        let text = fixture.ok(&json!({"cmd": "session.text", "target": id})).ok()?;
+        text["text"].as_str()?.contains(needle).then_some(())
+    });
+}
+
+#[test]
+fn an_update_to_a_release_install_hands_the_live_sessions_over_with_the_alternate_screen() -> TestResult {
+    const OLD_RELEASE: &str = "ngterm-session 0.2.14";
+    if !cfg!(debug_assertions) {
+        eprintln!("skipped: only a debug build reads NGTERM_SESSION_PATH");
+        return Ok(());
+    }
+    let mut fixture = Fixture::prepare()?;
+    let builds = fixture.root.path().to_owned();
+    fixture.session = Some(copy_build(&builds, "old", &built_session(), Some(OLD_RELEASE))?);
+    let new = copy_build(&builds, "release", &built_session(), None)?;
+    fixture.launch()?;
+    let pid_file = builds.join("kept.pid");
+    let script = builds.join("kept.sh");
+    std::fs::write(
+        &script,
+        format!(
+            "#!/bin/sh\nMARK=kept-over\necho $$ > '{}'\nprintf '\\033[?1049h\\033[Hon-the-alternate-screen\\n'\n\
+             read line\necho \"got:$MARK:$line\"\nexec sleep 600\n",
+            pid_file.display()
+        ),
+    )?;
+    std::fs::set_permissions(&script, std::os::unix::fs::PermissionsExt::from_mode(0o755))?;
+    let created =
+        fixture.ok(&json!({"cmd": "session.new", "args": {"name": "kept", "command": script.to_string_lossy()}}))?;
+    let id = created["id"].as_str().ok_or("no session id")?.to_owned();
+    let program: i32 = eventually("the program's pid", || {
+        std::fs::read_to_string(&pid_file).ok()?.trim().parse().ok()
+    });
+    screen_shows(&fixture, &id, "on-the-alternate-screen");
+    let (old_server, build) = serving(&fixture)?;
+    assert_eq!(build, OLD_RELEASE);
+    fixture.quit()?;
+
+    fixture.session = Some(new);
+    fixture.launch()?;
+    let handed = eventually("the handoff in the log", || {
+        fixture
+            .log()
+            .lines()
+            .find(|line| line.contains("live sessions handed over to this build"))
+            .map(str::to_owned)
+    });
+    assert!(handed.contains(&format!("from={OLD_RELEASE}")), "{handed}");
+    let (new_server, build) = serving(&fixture)?;
+    assert_ne!(new_server, old_server, "a server of the new build runs the sessions");
+    assert_eq!(build, ngterm_session::build_id::built());
+    assert!(runs(program), "the program runs on");
+    let record: Value = serde_json::from_slice(&std::fs::read(fixture.root.path().join("state/session-build.json"))?)?;
+    assert_eq!(
+        (&record["id"], &record["handedOver"]),
+        (&json!(ngterm_session::build_id::built()), &json!(true))
+    );
+    screen_shows(&fixture, &id, "on-the-alternate-screen");
+    fixture.ok(&json!({"cmd": "session.type", "target": id, "args": {"text": "typed\r"}}))?;
+    screen_shows(&fixture, &id, "got:kept-over:typed");
     Ok(())
 }
