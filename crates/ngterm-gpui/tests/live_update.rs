@@ -43,7 +43,7 @@ use ngterm_session::client::Client;
 use ngterm_session::protocol::{AttachRequest, GridSize, ReplyMetadata, SessionSpec};
 use ngterm_session::server::spawn::StartOptions;
 use serde_json::{Value, json};
-use support::live::{Sessions, call, eventually, find, ghostty_resources, session_executable};
+use support::live::{Sessions, call, eventually, find, ghostty_resources, session_executable, session_host};
 use support::{GPUI, NO_SEATED_WESTON, Sandbox, TestResult, have, lavapipe_icd, seated_weston};
 
 /// How long a quit may take.
@@ -269,7 +269,7 @@ fn app_tools() -> Result<(PathBuf, PathBuf), String> {
 struct OldInstall {
     // the guards end the sessions first, then the stub lets the endpoint go
     front: Sessions,
-    _real: Sessions,
+    real: Sessions,
     older: older::OlderServer,
     sandbox: Sandbox,
     app: usize,
@@ -307,7 +307,7 @@ impl OldInstall {
         assert!(ngterm_session::host::ServerHost::new(&build_a, &real.dir).kill_batch(&[keeper]));
         Ok(Self {
             front,
-            _real: real,
+            real,
             older,
             sandbox,
             app,
@@ -324,6 +324,7 @@ impl OldInstall {
         self.sandbox
             .set_env(ngterm_session::launch::EXECUTABLE_OVERRIDE, build_b.to_string_lossy());
         self.front.executable = build_b;
+        next_second()?;
         self.app = self.sandbox.start_gpui_primary("second.log")?;
         Ok(())
     }
@@ -360,7 +361,7 @@ fn close_with_its_daemon_running(sandbox: &Sandbox, dir: &str, executable: &Path
 }
 
 #[test]
-fn an_update_from_an_older_protocol_hands_every_row_over() -> TestResult {
+fn an_update_from_an_older_protocol_hands_every_row_and_the_closed_session_over() -> TestResult {
     let tools = match app_tools() {
         Ok(tools) => tools,
         Err(reason) => skip!("{reason}"),
@@ -377,6 +378,7 @@ fn an_update_from_an_older_protocol_hands_every_row_over() -> TestResult {
         shows(&install.sandbox, sid, marker)?;
         print_marker(&install.sandbox, sid, "afterupdate")?;
     }
+    reopen_closed(&install.sandbox, &install.front, &install.closed)?;
     quit(&mut install.sandbox, install.app, "second.log")
 }
 
@@ -410,6 +412,7 @@ fn an_update_that_the_old_server_refuses_keeps_every_row_and_its_program_until_a
     install.sandbox.wait_exit(install.app, QUIT_DEADLINE)?;
     let reopened = Reopened::find(&install.sandbox, app)?;
     support::wait_for_socket(&install.sandbox.path("state/ngterm.sock"))?;
+    stopped(&install.real.dir)?;
     for (sid, before) in &install.rows {
         call(&install.sandbox, "session.select", Some(sid), json!({}))?;
         let new = eventually("the row on a new session", || {
@@ -422,6 +425,54 @@ fn an_update_that_the_old_server_refuses_keeps_every_row_and_its_program_until_a
     }
     drop(reopened);
     Ok(())
+}
+
+/// Reopens the newest Recent Closed entry and checks that its pane attaches to the session `closed`, whose program
+/// still runs from before the update.
+fn reopen_closed(sandbox: &Sandbox, sessions: &Sessions, closed: &str) -> TestResult {
+    let leader = session_host(&sessions.executable, &sessions.dir)
+        .list()?
+        .into_iter()
+        .find(|record| record.name == closed)
+        .and_then(|record| record.leader_pid)
+        .ok_or("the closed session's program does not run")?;
+    call(sandbox, "recent.open", None, json!({}))?;
+    let row = eventually("the reopened row on its session", || {
+        let listing = call(sandbox, "live.list", None, json!({})).ok()?;
+        listing["live"]["entries"]
+            .as_array()?
+            .iter()
+            .find(|row| {
+                row["daemon"] == json!(closed) && row["state"] == json!("claimed") && row["clients"] == json!(1)
+            })
+            .cloned()
+    })?;
+    assert_eq!(row["leaderPID"], json!(leader), "{row}");
+    Ok(())
+}
+
+/// Waits for the next second of the clock: the build record dates a build's first launch to the second, and only a
+/// session created before that second predates the build.
+fn next_second() -> TestResult {
+    let now = || {
+        SystemTime::now()
+            .duration_since(SystemTime::UNIX_EPOCH)
+            .map(|since| since.as_secs())
+    };
+    let second = now()?;
+    while now()? == second {
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    Ok(())
+}
+
+/// Waits until the server of the namespace `dir` stopped, which holds the namespace's lock while it listens. It asks the
+/// server nothing: a client keeps an empty server from stopping.
+fn stopped(dir: &str) -> TestResult {
+    eventually("the old server stopped", || {
+        let lock = std::fs::File::open(Path::new(dir).join(ngterm_session::endpoint::LOCK_FILE_NAME)).ok()?;
+        lock.try_lock().is_ok().then_some(())
+    })
 }
 
 /// A session no pane claims, in the app's namespace and named as its panes' are, is pruned; the claimed session of
