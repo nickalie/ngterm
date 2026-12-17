@@ -85,17 +85,21 @@ def running(program: str | os.PathLike[str]) -> list[int]:
     """The pids that run the file `program`, without a child of one of them: for a moment after a fork, a child still
     runs its parent's program."""
     wanted = os.path.normcase(os.path.realpath(program))
-    parents = dict(_windows_matches(wanted) if WINDOWS else _proc_matches(wanted))
+    return _without_forks(dict(_windows_matches(wanted) if WINDOWS else _proc_matches(wanted)))
+
+
+def _without_forks(parents: dict[int, int]) -> list[int]:
     return sorted(pid for pid, parent in parents.items() if parent not in parents)
 
 
 def reopened_on(state: str, program: str | os.PathLike[str]) -> list[int]:
     """The pids that have `state`, an environment entry (`NAME=value`) of one instance's own, and run `program` or have
-    it as an argument. The second is the helper that becomes the app, thus the pid is the same before and after. Linux."""
+    it as an argument. The second is the helper that becomes the app, thus the pid is the same before and after. A
+    child of one of them is left out, as in `running`. Linux."""
     entry_wanted = os.fsencode(state)
     real = os.path.realpath(program)
     names = {os.fsencode(program), os.fsencode(real)}
-    found = []
+    parents = {}
     for entry in PROC_ROOT.iterdir():
         if entry.name.isdigit():
             try:
@@ -103,10 +107,10 @@ def reopened_on(state: str, program: str | os.PathLike[str]) -> list[int]:
                     continue
                 words = (entry / "cmdline").read_bytes().split(b"\0")
                 if os.readlink(entry / "exe") == real or names.intersection(words):
-                    found.append(int(entry.name))
-            except OSError:
+                    parents[int(entry.name)] = int(_stat(entry)[1])
+            except (OSError, IndexError):
                 pass  # gone, or another user's process
-    return sorted(found)
+    return _without_forks(parents)
 
 
 def reopened_in(job: winproc.Job, argv: list[str], helper_flag: str, timeout: float) -> list[int]:

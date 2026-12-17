@@ -176,7 +176,8 @@ REAP_SETTLE = 8.0
 # Kills of one daemon name while reaping: its first leader, a respawn, and one spare.
 REAP_KILLS = 3
 LEFTOVER_GRACE = 5.0
-# How many times a stop ends an app that a helper opened again: once for a reset before the stop, once for one after it.
+# How many times a stop quits an app that a helper opened again: once for a reset before the stop, once for one after
+# it, and one spare. It kills one that starts after that.
 REOPENS = 3
 POLL_INTERVAL = 0.05
 
@@ -1147,6 +1148,11 @@ class Adapter:
             except LaunchError as error:
                 steps.append(f"pid {instance.pid} served no socket: {error}")
             problem = self._quit(instance, steps) or problem
+        # killed, not quit: a quit of this build starts the app again
+        while (again := self._reopened_instance(instance)) is not None:
+            steps.append(f"the app had started again as pid {again.pid}: killed")
+            again.process.kill()
+            clock.wait_process(again.process, STOP_TIMEOUT)
         return instance, problem or f"the app started again {REOPENS} times"
 
     def reap_leftovers(self, instance: Instance) -> str | None:

@@ -11,7 +11,7 @@ from pathlib import Path
 import pytest
 from agterm_conformance import adopted_process, clock, winproc
 from agterm_conformance.impls import base
-from agterm_conformance.impls.base import Adapter, Instance, LeftoverProcesses, NotServing
+from agterm_conformance.impls.base import Adapter, Instance, LeftoverProcesses, NotServing, StopError
 from agterm_conformance.impls.rust import RustAdapter
 from agterm_conformance.plugin import Launcher
 from agterm_conformance.wait import wait_until
@@ -109,6 +109,17 @@ def test_a_stop_ends_the_app_that_its_own_quit_starts_again(
     assert _of(instance) == [] and not instance.root.exists()
 
 
+@pytest.mark.skipif(WINDOWS, reason="the fake's quit window only ends it")
+def test_a_stop_kills_an_app_that_each_quit_starts_again_and_reports_it(
+    adapter: Adapter, roots: list[Path], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setenv("FAKE_TERM", "reset-always")
+    instance = adapter.launch()
+    with pytest.raises(StopError, match=f"the app started again {base.REOPENS} times"):
+        adapter.stop(instance)
+    assert _of(instance) == []
+
+
 def test_an_adopt_of_an_app_that_nothing_starts_again_fails_and_stops(adapter: Adapter, roots: list[Path]) -> None:
     instance = adapter.launch()
     if WINDOWS:
@@ -157,6 +168,31 @@ def test_a_stop_ends_the_sessions_of_an_app_that_is_gone_through_their_server_an
             adapter.stop(instance)
         assert raised.value.__notes__ == ["killed session one"]
         assert session.wait(10) != 0
+    finally:
+        session.kill()
+        session.wait()
+
+
+@pytest.mark.skipif(WINDOWS, reason="the stand-in server is a POSIX script")
+def test_a_stop_reports_why_the_server_did_not_end_the_sessions_of_an_app_that_is_gone(
+    adapter: Adapter, roots: list[Path], fake_bin: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(base, "LEFTOVER_GRACE", 0)
+    instance = adapter.launch()
+    session = subprocess.Popen(
+        install_sleeper(tmp_path / "left") + ["120"], env={**os.environ, "NGTERM_LIVE_DIR": instance.live_dir}
+    )
+    server = fake_bin.with_name("ngterm-session")
+    server.write_text('#!/bin/sh\necho "the server refused the client" >&2\nexit 1\n')
+    server.chmod(0o755)
+    try:
+        instance.process.kill()
+        instance.process.wait(10)
+        with pytest.raises(LeftoverProcesses, match=rf"{session.pid} ") as raised:
+            adapter.stop(instance)
+        assert raised.value.__notes__ == [
+            "the session server did not end them: list exited with 1: the server refused the client"
+        ]
     finally:
         session.kill()
         session.wait()

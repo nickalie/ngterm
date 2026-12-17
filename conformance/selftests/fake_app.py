@@ -21,7 +21,8 @@ window of the class FAKE_QUIT_WINDOW_CLASS (default: the Rust build's `ngterm-sy
 quits it with 0, as the app's does; in ignore-term mode it records `ENDSESSION` in `fake-signals` and keeps running.
 `fake.reset {gate?}` quits the app after its reply and starts it again as the Rust build's live sessions reset does
 (crates/ngterm-gpui/src/live_runtime.rs): on Linux a detached `sh` waits for the exit, and for the file `gate`, then
-becomes the app; on Windows the app's own program waits with `--relaunch-after`. FAKE_TERM=reset: SIGTERM does it too.
+becomes the app; on Windows the app's own program waits with `--relaunch-after`. FAKE_TERM=reset: SIGTERM does it too,
+once; FAKE_TERM=reset-always: on each SIGTERM.
 FAKE_CHILD=1 starts a child that sleeps, its pid written to `fake-child`, for the stop's process-tree reap;
 FAKE_CHILD=orphan starts it through a launcher that leaves at once, its pid written to `fake-grandchild`.
 """
@@ -181,11 +182,11 @@ if os.environ.get("FAKE_TERM") == "quit" and not WINDOWS:
     # the app's quit on SIGTERM: an orderly exit with a status, as `exit_now` ends it (writing its coverage profile)
     signal.signal(signal.SIGTERM, lambda signum, frame: os._exit(0))
 
-if os.environ.get("FAKE_TERM") == "reset" and not WINDOWS:
+if os.environ.get("FAKE_TERM", "").startswith("reset") and not WINDOWS:
 
     def reset_once(signum: int, frame: object) -> None:
         marker = os.path.join(state, "fake-reset")
-        if os.path.exists(marker):
+        if os.path.exists(marker) and os.environ["FAKE_TERM"] == "reset":
             os._exit(0)
         open(marker, "w").close()
         relaunch()

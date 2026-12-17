@@ -228,6 +228,8 @@ class RustAdapter(Adapter):
         def run(*arguments: str) -> str:
             done = clock.run([os.fspath(server), *arguments], LEFTOVER_REAP_TIMEOUT, env=env, stdin=subprocess.DEVNULL,
                              capture_output=True, text=True, errors="replace")
+            if done.returncode != 0:
+                raise OSError(f"{arguments[0]} exited with {done.returncode}: {(done.stdout + done.stderr).strip()}")
             return done.stdout
 
         try:

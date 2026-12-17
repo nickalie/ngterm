@@ -494,8 +494,9 @@ that could reach it:
 - `cli` gives every `agtermctl` call the instance's `--socket`; a call without one must resolve under the root.
 - An app can quit and start itself again (Reset Live Sessions, Install Update). `launch.adopt(ctl)` waits for the new
   process and drives it. A stop also finds that process when no test adopted it, for example after a failure. It looks
-  for the program with the instance's own state directory in its environment, or in the instance's job on Windows. It
-  never looks for a name. When the app is gone and its live sessions still run, the stop ends them
+  for the program with the instance's own state directory in its environment, or in the instance's job on Windows; an
+  app that Install Update opened again, by its program file in the instance's own release install. It never looks for
+  a name. When the app is gone and its live sessions still run, the stop ends them
   through their own server (`ngterm-session kill`) and reports them. `agterm_conformance.live_reset` makes the sessions that a reset takes.
 - `adapter.launch_again(instance, *arguments)` starts the binary a second time with the app id of `instance`, and waits
   for its end: the second launch gives its request to the running app.
