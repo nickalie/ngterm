@@ -213,16 +213,26 @@ impl Core {
     /// Reports a click that was not carried out with a panel that hides itself, as a failed attach does, or with the
     /// alert sound when that panel would replace another HUD or not be seen (upstream's `refuseRemoteLinkClick`).
     pub(crate) fn refuse_remote_link_click(&mut self, session: Uuid, reason: RemoteLinkRefusal) {
+        self.refuse_remote_link_naming(session, reason, None);
+    }
+
+    /// As [`Self::refuse_remote_link_click`], the panel's text followed by `address` when it is given.
+    pub(crate) fn refuse_remote_link_naming(
+        &mut self,
+        session: Uuid,
+        reason: RemoteLinkRefusal,
+        address: Option<&str>,
+    ) {
         if reason != RemoteLinkRefusal::Hidden
             && !self.remote_link_page_hidden(session)
-            && self.open_link_refusal_hud(session, reason)
+            && self.open_link_refusal_hud(session, reason, address)
         {
             return;
         }
         self.play_status_sound("default".to_owned());
     }
 
-    fn open_link_refusal_hud(&mut self, session: Uuid, reason: RemoteLinkRefusal) -> bool {
+    fn open_link_refusal_hud(&mut self, session: Uuid, reason: RemoteLinkRefusal, address: Option<&str>) -> bool {
         let Some(host) = self
             .library()
             .store_for_session(session)
@@ -233,7 +243,10 @@ impl Core {
         };
         let spec = HudSpec {
             hide_after: Some(super::attach::ERROR_SECONDS),
-            ..HudSpec::new(reason.message(&host))
+            ..HudSpec::new(match address {
+                Some(address) => format!("{}: {address}", reason.message(&host)),
+                None => reason.message(&host),
+            })
         };
         let placement = crate::commands::hud::Placement::default();
         if crate::commands::hud::open(self, Some(&uuid_string(session)), None, spec, &placement).is_err() {

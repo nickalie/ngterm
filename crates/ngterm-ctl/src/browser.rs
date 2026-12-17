@@ -130,9 +130,10 @@ impl RequestCommand for Links {
     about = "Open an http or https address in the browser of the machine that shows the session.",
     long_about = "A session shown from another machine (Attach Remote) opens the address in that machine's browser; a \
                   localhost address opens through a forward to this host. Else this machine's browser opens it. \
-                  ngterm-headless refuses it when no viewer shows the session. Panes run it through BROWSER and, \
-                  where the system has none, an xdg-open of ngterm's own, with --target and --pane-id set to their \
-                  session and pane."
+                  ngterm-headless refuses it when no viewer that opens addresses (a desktop) leads the pane. Panes \
+                  run it through an xdg-open of ngterm's own where the system has none, and as BROWSER when they \
+                  inherit none on a machine with no display, with --target and --pane-id set to their session and \
+                  pane."
 )]
 pub struct Open {
     #[arg(help = "The http or https address.")]

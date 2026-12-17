@@ -242,6 +242,12 @@ pub fn launch_host(app: &AppConfig, resources: Option<PathBuf>) -> Host {
     Host::new(&app.config, shell, resources, bin_dir())
 }
 
+/// The host that replaces `old` on a config reload: `launch_host` for `app`, with `old`'s browser opener.
+#[must_use]
+pub fn reloaded_host(old: &Host, app: &AppConfig, resources: Option<PathBuf>) -> Host {
+    launch_host(app, resources).with_opener(old.opener.clone())
+}
+
 /// The directory of this executable, where `ngtermctl` sits.
 #[must_use]
 pub fn bin_dir() -> Option<PathBuf> {
@@ -291,6 +297,22 @@ mod tests {
             None,
             "an empty value resets it"
         );
+    }
+
+    #[test]
+    fn a_reloaded_host_keeps_the_opener_and_takes_the_new_config() {
+        let opener = Some(PathBuf::from("/state/opener/xdg-open"));
+        let app = |command: &str| AppConfig {
+            config: GhosttyConfig::default(),
+            command: Some(command.to_owned()),
+            diagnostics: 0,
+            dark: false,
+        };
+        let old = launch_host(&app("/bin/bash"), None).with_opener(opener.clone());
+        let app = app("/bin/sh");
+        let reloaded = reloaded_host(&old, &app, None);
+        assert_eq!(reloaded.opener, opener);
+        assert_eq!(reloaded.shell, "/bin/sh");
     }
 
     #[test]

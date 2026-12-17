@@ -16,7 +16,8 @@
 //!   a server of this machine's own on `[::1]`. A page that keys cookies, OAuth redirects or a certificate to
 //!   `localhost` sees another origin.
 //! - A forward whose ssh fails, or that cannot start, refuses each click waiting for it on its row
-//!   ([`RemoteLinkRefusal::ForwardFailed`]); the next click starts another. A row that goes away first gets no page.
+//!   ([`RemoteLinkRefusal::ForwardFailed`]), with the address when a program on the origin handed it over
+//!   ([`LinkUse::Handed`]); the next click starts another. A row that goes away first gets no page.
 
 use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
@@ -37,6 +38,9 @@ pub enum LinkUse {
     Browser,
     /// A web overlay over `session` at `size_percent` of it, or the browser when the overlay cannot take it.
     Overlay { session: Uuid, size_percent: Option<i64> },
+    /// The desktop's browser, for an address that a program on the origin handed over: no pane shows it, so a refusal
+    /// names it.
+    Handed,
 }
 
 /// One loopback port on one host. A remote window's forward is that window's, so `window` keeps it apart from an
@@ -111,7 +115,7 @@ impl Core {
             .and_then(|store| store.session(row))
             .and_then(|found| found.remote_host().map(str::to_owned))
         else {
-            self.refuse_remote_link_click(row, RemoteLinkRefusal::ForwardFailed);
+            self.refuse_forward(row, address, then);
             return true;
         };
         let window = self
@@ -141,7 +145,7 @@ impl Core {
         }
         if let Err(reason) = self.start_link_forward(key, waiter) {
             tracing::info!(%reason, "a clicked loopback link's forward did not start");
-            self.refuse_remote_link_click(row, RemoteLinkRefusal::ForwardFailed);
+            self.refuse_forward(row, address, then);
         }
         true
     }
@@ -183,7 +187,7 @@ impl Core {
                 LinkUse::Overlay { session, size_percent } => {
                     self.open_link_overlay(local.clone(), session, size_percent)
                 }
-                LinkUse::Browser => false,
+                LinkUse::Browser | LinkUse::Handed => false,
             };
             if !shown {
                 self.queue_browser_url(local.into());
@@ -222,9 +226,15 @@ impl Core {
         }
         let named = !ended.is_empty();
         for waiter in ended.into_iter().flat_map(|(_, forward)| forward.waiters) {
-            self.refuse_remote_link_click(waiter.row, RemoteLinkRefusal::ForwardFailed);
+            self.refuse_forward(waiter.row, &waiter.address, waiter.then);
         }
         named
+    }
+
+    /// Refuses `address` on row `row`, as its forward failed; the refusal names a handed address.
+    fn refuse_forward(&mut self, row: Uuid, address: &str, then: LinkUse) {
+        let named = (then == LinkUse::Handed).then_some(address);
+        self.refuse_remote_link_naming(row, RemoteLinkRefusal::ForwardFailed, named);
     }
 
     /// Row `row` went away: its clicks still waiting open nothing, and an attached row's forward ends once no row uses
@@ -275,7 +285,7 @@ impl Core {
             tracing::debug!(%row, "an address from the origin is not opened");
             return;
         }
-        if !self.forward_loopback_link(row, address, LinkUse::Browser) {
+        if !self.forward_loopback_link(row, address, LinkUse::Handed) {
             self.queue_browser_url(address.to_owned());
         }
     }

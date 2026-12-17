@@ -451,9 +451,8 @@ impl Windows {
         let config = self.config.as_ref()?;
         config.dark.set(dark);
         let app = AppConfig::load(&ngterm_core::paths::ProcessEnv, config.resources.as_deref(), dark);
-        let opener = config.host.borrow().opener.clone();
-        *config.host.borrow_mut() =
-            crate::session_host::launch_host(&app, config.resources.clone()).with_opener(opener);
+        let host = crate::session_host::reloaded_host(&config.host.borrow(), &app, config.resources.clone());
+        *config.host.borrow_mut() = host;
         self.set_config(&app.terminal(), keep_zoom, cx);
         Some(app.diagnostics)
     }

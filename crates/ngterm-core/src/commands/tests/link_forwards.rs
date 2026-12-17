@@ -277,6 +277,42 @@ fn a_failed_forward_is_refused_on_the_row_and_the_next_click_starts_another() {
     assert_eq!(forwards.urls().len(), 1);
 }
 
+/// An address that a program on the origin handed over is in the refusal of its failed forward, as no pane shows it;
+/// one that cannot start is refused the same way.
+#[test]
+fn a_failed_forward_of_a_handed_address_names_the_address() {
+    let mut forwards = Forwards::new();
+    let row = forwards.row();
+    forwards
+        .viewer
+        .fixture
+        .core
+        .open_presented_url(row, "http://localhost:3000/a");
+    forwards.viewer.fixture.core.commit();
+    forwards.closed(0, "channel 2: open failed: connect failed: Connection refused");
+    let named = format!(
+        "{}: http://localhost:3000/a",
+        RemoteLinkRefusal::ForwardFailed.message("origin")
+    );
+    assert!(forwards.urls().is_empty());
+    assert_eq!(forwards.hud_message(), Some(named));
+
+    *forwards.launcher.refuse.borrow_mut() = true;
+    forwards
+        .viewer
+        .fixture
+        .core
+        .open_presented_url(row, "http://localhost:4000/b");
+    forwards.viewer.fixture.core.commit();
+    assert_eq!(
+        forwards.hud_message(),
+        Some(format!(
+            "{}: http://localhost:4000/b",
+            RemoteLinkRefusal::ForwardFailed.message("origin")
+        ))
+    );
+}
+
 /// A forward that cannot start is refused on the row at once.
 #[test]
 fn a_forward_that_cannot_start_is_refused_on_the_row() {
