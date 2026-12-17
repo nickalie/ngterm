@@ -377,7 +377,7 @@ fn take_foreground(handle: WindowHandle<QuickView>, cx: &mut App) {
     let hwnd = handle.update(cx, |_, window, _| crate::window::hwnd(window).filter(|_| alt_held));
     match hwnd {
         Ok(Some(hwnd)) => {
-            // the activation that SetForegroundWindow sends at once needs the App, which this update holds
+            // the activation that SetForegroundWindow sends at once needs the App, which every caller's `&mut App` borrows
             cx.spawn(async move |cx| {
                 // SAFETY: GPUI's window handle; a window gone since gives a refusal.
                 if unsafe { SetForegroundWindow(hwnd) } == 0 {

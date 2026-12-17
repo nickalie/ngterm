@@ -509,13 +509,12 @@ class Driver(ABC):
         self._wheel(dx, dy)
 
     def holding(self, modifier: str) -> contextlib.AbstractContextManager[None]:
-        """`modifier` stays down for the block, for pointer input and presses under it. The window must have the
-        keyboard, which a `move` over it or a `press` gives."""
+        """`modifier` stays down for the block, for pointer input and presses under it. The app's window takes the
+        keyboard first."""
         return self._held(modifier, self._modifier)
 
     def holding_in_front(self, modifier: str) -> contextlib.AbstractContextManager[None]:
-        """`modifier` stays down for the block in the window that has the keyboard, which can be another program's.
-        `holding` gives the app the keyboard first."""
+        """`modifier` stays down for the block in the window that has the keyboard, which can be another program's."""
         return self._held(modifier, self._modifier_in_front)
 
     @contextlib.contextmanager

@@ -602,13 +602,16 @@ class AtspiDriver(Driver):
             self.connection.sync()
 
     def _modifier(self, modifier, down):
+        if down:
+            self._activate()
+        # it must go up whichever window has the keyboard now, or each later key is a chord
+        self._modifier_in_front(modifier, down)
+
+    def _modifier_in_front(self, modifier, down):
         self.instance.ui.check(self.instance.env, self.instance.root)
         self.xtest.fake_input(self.connection, self.X.KeyPress if down else self.X.KeyRelease,
                               self._keycode(MOD_SYMBOLS[modifier]))
         self.connection.sync()
-
-    # XTEST's keys go to the window that has the keyboard: a hold never moves it
-    _modifier_in_front = _modifier
 
     def _post_chord(self, chord: Chord):
         self._activate()
