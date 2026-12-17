@@ -329,16 +329,28 @@ fn group_of(pid: i32) -> i32 {
 
 /// The pid of the live session `token`'s shell, from the namespace's own server.
 fn shell_of(fixture: &Fixture, token: &str) -> TestResult<i32> {
-    let name = ngterm_core::live::daemon_name(uuid::Uuid::parse_str(token)?);
-    let mut api = ngterm_session::client::Client::new(fixture.namespace())
-        .api()?
-        .ok_or("no live session server")?;
+    let (mut api, name) = live_session(fixture, token)?;
     let record = api
         .list()?
         .into_iter()
         .find(|record| record.name == name)
         .ok_or("the session is not listed")?;
     Ok(record.leader_pid.ok_or("no shell")?)
+}
+
+/// The namespace's session server and the name of the live session behind pane `token`.
+fn live_session(fixture: &Fixture, token: &str) -> TestResult<(ngterm_session::client::Api, String)> {
+    let name = ngterm_core::live::daemon_name(uuid::Uuid::parse_str(token)?);
+    let api = ngterm_session::client::Client::new(fixture.namespace())
+        .api()?
+        .ok_or("no live session server")?;
+    Ok((api, name))
+}
+
+/// Session `id`'s screen as its live session server holds it.
+fn server_screen(fixture: &Fixture, id: &str) -> TestResult<ngterm_session::protocol::Screen> {
+    let (mut api, name) = live_session(fixture, &pane_token(fixture, id)?)?;
+    Ok(api.screen(&name, false)?)
 }
 
 fn pane_token(fixture: &Fixture, id: &str) -> TestResult<String> {
@@ -542,6 +554,10 @@ fn an_update_to_a_release_install_hands_the_live_sessions_over_with_the_alternat
         std::fs::read_to_string(&pid_file).ok()?.trim().parse().ok()
     });
     screen_shows(&fixture, &id, "on-the-alternate-screen");
+    assert!(
+        server_screen(&fixture, &id)?.alternate,
+        "the program runs on the alternate screen"
+    );
     let (old_server, build) = serving(&fixture)?;
     assert_eq!(build, OLD_RELEASE);
     fixture.quit()?;
@@ -566,6 +582,10 @@ fn an_update_to_a_release_install_hands_the_live_sessions_over_with_the_alternat
         (&json!(ngterm_session::build_id::built()), &json!(true))
     );
     screen_shows(&fixture, &id, "on-the-alternate-screen");
+    assert!(
+        server_screen(&fixture, &id)?.alternate,
+        "the handoff keeps the alternate screen"
+    );
     fixture.ok(&json!({"cmd": "session.type", "target": id, "args": {"text": "typed\r"}}))?;
     screen_shows(&fixture, &id, "got:kept-over:typed");
     Ok(())

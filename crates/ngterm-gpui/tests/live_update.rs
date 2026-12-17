@@ -13,11 +13,12 @@
 //!   `live.reset --force` quits the app, which reopens itself, and the reopened instance ends the old session and
 //!   starts the pane on a new one.
 //!
-//! Everything runs in a [`support::Sandbox`] (private bus, state, live-session namespace and Xvfb); the live sessions
-//! are killed through their own namespace's server at the end, and a reopened instance is stopped. Without Xvfb,
-//! lavapipe and Ghostty's shell integration it skips (fails under `NGTERM_REQUIRE_DISPLAY_TESTS`).
+//! Everything runs in a [`support::Sandbox`] (private bus, state, live-session namespace and Xvfb, else a headless
+//! weston); the live sessions are killed through their own namespace's server at the end, and a reopened instance is
+//! stopped. Without Xvfb or a seated weston, lavapipe and Ghostty's shell integration it skips (fails under
+//! `NGTERM_REQUIRE_DISPLAY_TESTS`).
 //!
-//! Linux only: the app on a private Xvfb with lavapipe, stopped by SIGTERM.
+//! Linux only: the app on a private Xvfb or headless weston with lavapipe, stopped by SIGTERM.
 
 #![cfg(target_os = "linux")]
 
@@ -191,7 +192,7 @@ fn an_update_to_a_release_install_with_no_staged_id_hands_the_live_sessions_over
 /// layout without a staged id when `None`.
 fn update_across_a_relaunch(id_a: &str, id_b: Option<&str>) -> TestResult {
     if !have_display() {
-        skip!("no Xvfb, and no {NO_SEATED_WESTON}");
+        skip!("no Xvfb, and {NO_SEATED_WESTON}");
     }
     let Some(lavapipe) = lavapipe_icd() else {
         skip!("no lavapipe ICD (scripts/fetch-lavapipe.sh)");
@@ -396,7 +397,7 @@ fn the_reopened_guard_stops_only_the_sandboxs_app() -> TestResult {
 #[test]
 fn a_confirmed_reset_reopens_the_app_on_new_sessions() -> TestResult {
     if !have_display() {
-        skip!("no Xvfb, and no {NO_SEATED_WESTON}");
+        skip!("no Xvfb, and {NO_SEATED_WESTON}");
     }
     let Some(lavapipe) = lavapipe_icd() else {
         skip!("no lavapipe ICD (scripts/fetch-lavapipe.sh)");
