@@ -1865,6 +1865,7 @@ fn a_pane_whose_origin_gives_no_answer_waits_until_something_asks_again() {
 
         viewer.origin_runs(&[viewer.origin.0]);
         ask(&mut viewer);
+        assert_eq!(viewer.node()["surfaces"][0]["reconnect"], json!({"failures": 0}));
         viewer.fixture.core.remote_tick(Instant::now());
         viewer.settle_checks(Instant::now());
         assert_eq!(viewer.attached_again(), [token]);

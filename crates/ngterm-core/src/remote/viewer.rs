@@ -703,6 +703,7 @@ impl Core {
                 self.companion_stream_changed(&connection, session);
                 self.set_remote_connection(session, connection);
                 if connected {
+                    self.remote.viewer.pane_ends.retry(Some(session));
                     self.check_held_panes(session);
                     self.retry_restored_row_now(session);
                 }

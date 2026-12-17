@@ -807,6 +807,31 @@ fn a_waiting_panes_count_grows_once_per_failed_check_and_a_wake_starts_it_over()
 }
 
 #[test]
+fn a_pane_that_ends_while_the_machine_check_backs_off_waits_from_a_count_of_one() {
+    let mut launch = Launch::new(|workspace, rows| vec![terminal(1, "one", workspace, rows[0], 0)]);
+    launch.settle();
+    let asked = launch.runs("live tree");
+    launch.now += Duration::from_secs(600);
+    launch.drive("the machine is asked again", |launch| launch.runs("live tree") > asked);
+    launch.settle();
+
+    launch.end_pane(1);
+    for _ in 0..5 {
+        launch.fixture.core.remote_tick(launch.now);
+    }
+    assert_eq!(
+        launch.node(1)["surfaces"][0].get("reconnect"),
+        None,
+        "the pane settles until a check fails"
+    );
+    let asked = launch.runs("live tree");
+    launch.now += Duration::from_secs(600);
+    launch.drive("the machine is asked again", |launch| launch.runs("live tree") > asked);
+    launch.settle();
+    assert_eq!(launch.node(1)["surfaces"][0]["reconnect"], json!({"failures": 1}));
+}
+
+#[test]
 fn a_waiting_pane_whose_rows_stream_is_back_asks_the_machine_again() {
     let mut launch = Launch::new(|workspace, rows| vec![terminal(1, "one", workspace, rows[0], 0)]);
     launch.end_pane(1);
