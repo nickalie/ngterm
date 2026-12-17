@@ -1,6 +1,7 @@
 //! Live sessions through the app across its relaunches: an update handoff, a prune and a confirmed reset. The GPUI
-//! build in Live mode on a private Xvfb (lavapipe) runs a staged `ngterm-session` (a copy of the cargo-built one with
-//! a build id staged beside it, as `scripts/stage.sh` stages it, named by the debug build's `NGTERM_SESSION_PATH`):
+//! build in Live mode on a private Xvfb, else a headless weston (lavapipe), runs a staged `ngterm-session` (a copy of
+//! the cargo-built one with a build id staged beside it, as `scripts/stage.sh` stages it, named by the debug build's
+//! `NGTERM_SESSION_PATH`):
 //!
 //! - **The update**: the app quits with a live session running under build A and is relaunched on build B, staged
 //!   with an id or in the release layout with none (its built id). Its launch
@@ -34,7 +35,7 @@ use ngterm_session::protocol::{AttachRequest, GridSize, ReplyMetadata, SessionSp
 use ngterm_session::server::spawn::StartOptions;
 use serde_json::{Value, json};
 use support::live::{Sessions, call, eventually, find, ghostty_resources, session_executable};
-use support::{GPUI, Sandbox, TestResult, have, lavapipe_icd};
+use support::{GPUI, NO_SEATED_WESTON, Sandbox, TestResult, have, lavapipe_icd, seated_weston};
 
 /// How long a quit may take.
 const QUIT_DEADLINE: Duration = Duration::from_secs(10);
@@ -61,10 +62,14 @@ fn server(dir: &str) -> Option<(String, u32)> {
     Some((api.welcome.build, api.welcome.pid))
 }
 
-/// A sandbox ready for a Live primary on a private Xvfb (lavapipe) running the staged session server `staged`, and
-/// the guard of its namespace's sessions.
+/// A sandbox ready for a Live primary on a private Xvfb, else a headless weston (lavapipe), running the staged session
+/// server `staged`, and the guard of its namespace's sessions.
 fn live_sandbox(lavapipe: &Path, resources: &Path, staged: &Path, sandbox: &mut Sandbox) -> TestResult<Sessions> {
-    sandbox.start_xvfb()?;
+    if have("Xvfb") {
+        sandbox.start_xvfb()?;
+    } else {
+        sandbox.start_weston()?;
+    }
     sandbox.use_software_rendering(lavapipe);
     sandbox.set_env("GHOSTTY_RESOURCES_DIR", resources.to_string_lossy());
     sandbox.set_env(ngterm_session::launch::EXECUTABLE_OVERRIDE, staged.to_string_lossy());
@@ -73,6 +78,11 @@ fn live_sandbox(lavapipe: &Path, resources: &Path, staged: &Path, sandbox: &mut 
         executable: staged.to_owned(),
         dir: ngterm_core::live::socket_directory(&sandbox.path("state")),
     })
+}
+
+/// A private display the app can run on: Xvfb, as CI has it, else a headless weston with a seat.
+fn have_display() -> bool {
+    have("Xvfb") || seated_weston().is_some()
 }
 
 /// A new session, once its pane runs in a live session; its id.
@@ -180,8 +190,8 @@ fn an_update_to_a_release_install_with_no_staged_id_hands_the_live_sessions_over
 /// The app quits with a live session on build `id_a` and relaunches on build B: staged with `id_b`, or in the release
 /// layout without a staged id when `None`.
 fn update_across_a_relaunch(id_a: &str, id_b: Option<&str>) -> TestResult {
-    if !have("Xvfb") {
-        skip!("no Xvfb");
+    if !have_display() {
+        skip!("no Xvfb, and no {NO_SEATED_WESTON}");
     }
     let Some(lavapipe) = lavapipe_icd() else {
         skip!("no lavapipe ICD (scripts/fetch-lavapipe.sh)");
@@ -385,8 +395,8 @@ fn the_reopened_guard_stops_only_the_sandboxs_app() -> TestResult {
 
 #[test]
 fn a_confirmed_reset_reopens_the_app_on_new_sessions() -> TestResult {
-    if !have("Xvfb") {
-        skip!("no Xvfb");
+    if !have_display() {
+        skip!("no Xvfb, and no {NO_SEATED_WESTON}");
     }
     let Some(lavapipe) = lavapipe_icd() else {
         skip!("no lavapipe ICD (scripts/fetch-lavapipe.sh)");
