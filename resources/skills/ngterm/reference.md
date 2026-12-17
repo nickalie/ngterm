@@ -2639,9 +2639,8 @@ clients. That is the resting state after you close a window, not a leak, which i
 state is its own column. A claim's `pane` is `left`, `right`, or `scratch` for a Live scratch's daemon. `unknown` means the pane inventory was incomplete, so no row can be called an orphan.
 The header also carries `endpoint.executable` and `endpoint.socketDirectory`, which is what another machine
 needs to reach these daemons; a server older than remote sessions omits the key. A row whose daemon was
-created before the recorded first launch with this session host build, or runs under a session server of another
-build or an older protocol (an update handoff that failed or was never asked for), carries `outdated: true`
-(omitted otherwise).
+created before the recorded first launch with this session host build, or runs under a session server of an older
+protocol (an update handoff that failed or was never asked for), carries `outdated: true` (omitted otherwise).
 
 `ngtermctl live screen NAME [--all|--lines N]` — print one daemon's screen as plain text. NAME is the
 daemon name `live list` prints, not a session id, so it reaches a pane whose window is closed;

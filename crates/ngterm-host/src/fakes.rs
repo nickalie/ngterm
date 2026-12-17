@@ -539,7 +539,7 @@ impl FakeSessionHost {
         }
     }
 
-    /// Marks the daemon `name` as running under a session server of another build or an older protocol, or not.
+    /// Marks the daemon `name` as running under a session server of an older protocol, or not.
     pub fn set_outdated_server(&self, name: &str, outdated: bool) {
         if let Some(session) = lock(&self.sessions).get_mut(name) {
             session.record.outdated_server = outdated;

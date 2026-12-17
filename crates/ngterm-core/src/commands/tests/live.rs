@@ -3216,10 +3216,10 @@ fn a_confirmed_reset_moves_the_panes_on_a_server_of_an_earlier_login() {
     assert_eq!(live.core().live.reset.last.clone().unwrap().panes.killed, 1);
 }
 
-/// A failed update handoff (or none asked for) leaves the sessions on a server of another build, which refuses the
+/// A failed update handoff (or none asked for) leaves the sessions on a server of an older protocol, which refuses the
 /// panes: `live.list` and the reset take them as outdated, made in the cutoff's own second or with no cutoff at all.
 #[test]
-fn a_reset_ends_the_sessions_of_a_server_of_another_build_whatever_the_cutoff() {
+fn a_reset_ends_the_sessions_of_a_server_of_an_older_protocol_whatever_the_cutoff() {
     for cutoff in [Some(50), None] {
         let mut live = live();
         live.core().save_restore_mode(RestoreMode::Live);

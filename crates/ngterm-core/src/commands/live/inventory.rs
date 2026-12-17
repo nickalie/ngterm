@@ -16,7 +16,7 @@ use crate::error::ControlError;
 use crate::live::inventory::{
     ClaimState, DaemonObservation, InventoryResult, InventoryRow, PaneRole, join, names_to_prune,
 };
-use crate::live::reset::is_outdated;
+use crate::live::reset::is_daemon_outdated;
 use crate::live::screen::last_lines;
 use crate::model::StatusPane;
 use crate::pane_env::uuid_string;
@@ -93,7 +93,7 @@ fn entry(row: &InventoryRow, outdated_before: Option<u64>) -> ControlLiveEntry {
         session_id: claim.map(|claim| uuid_string(claim.session_id)),
         session_name: claim.and_then(|claim| claim.session_name.clone()),
         pane: claim.map(|claim| text(claim.pane.into())),
-        outdated: (row.outdated_server || is_outdated(row.created_at, outdated_before)).then_some(true),
+        outdated: is_daemon_outdated(row.outdated_server, row.created_at, outdated_before).then_some(true),
     }
 }
 

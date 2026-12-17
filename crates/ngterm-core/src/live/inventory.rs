@@ -98,7 +98,7 @@ pub struct InventoryRow {
     /// `None` for a foreign daemon, an orphan and a conflicted name: no single pane owns any of them.
     pub claim: Option<PaneClaim>,
     pub created_at: Option<u64>,
-    /// Its session server is of another build or an older protocol ([`LiveSessionRecord::outdated_server`]).
+    /// Its session server is of an older protocol ([`LiveSessionRecord::outdated_server`]).
     pub outdated_server: bool,
 }
 

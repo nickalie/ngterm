@@ -104,32 +104,6 @@ fn the_listing_asks_only_for_the_list_and_keeps_every_field() -> TestResult {
     Ok(())
 }
 
-/// A failed or skipped update handoff leaves the sessions on a server of another build: the listing says so whatever
-/// their creation time, and only against the build the host expects.
-#[test]
-fn the_listing_marks_the_sessions_of_a_server_of_another_build() -> TestResult {
-    let (peer, _) = api_peer(|_| {
-        Answer::Reply(Ok(ApiResponse::Sessions(vec![SessionRecord {
-            name: NAME.to_owned(),
-            clients: 1,
-            leader_pid: Some(41),
-            created_at: 1_700_000_000,
-        }])))
-    })?;
-    for (expected, outdated) in [
-        (None, false),
-        (Some("peer"), false),
-        (Some("ngterm-session 0.2.14"), true),
-    ] {
-        let host = host(peer.directory())?.with_expected_build(expected.map(str::to_owned));
-        for records in [host.list()?, host.list_within(Duration::from_secs(1))?] {
-            let marks: Vec<bool> = records.iter().map(|record| record.outdated_server).collect();
-            assert_eq!(marks, [outdated], "{expected:?}");
-        }
-    }
-    Ok(())
-}
-
 #[test]
 fn an_empty_namespace_is_an_answer_and_a_failure_is_not() -> TestResult {
     let (empty, _) = api_peer(|_| Answer::Reply(Ok(ApiResponse::Sessions(Vec::new()))))?;

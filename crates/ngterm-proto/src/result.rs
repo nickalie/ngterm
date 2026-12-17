@@ -257,7 +257,8 @@ pub struct ControlLiveEntry {
     /// `left` or `right`.
     #[serde(default)]
     pub pane: Option<String>,
-    /// True when the daemon was created before the launch's recorded live-session build change; omitted otherwise.
+    /// True when the daemon was created before the launch's recorded live-session build change, or runs under a
+    /// session server of an older protocol (`LiveSessionRecord::outdated_server`); omitted otherwise.
     #[serde(default)]
     pub outdated: Option<bool>,
 }
@@ -468,7 +469,8 @@ pub struct ControlLiveResetStatus {
     pub sessions: u32,
     pub panes: u32,
     pub pending: bool,
-    /// How many of `sessions` predate the recorded live-session build change; omitted when none.
+    /// How many of `sessions` predate the recorded live-session build change or run under a session server of an
+    /// older protocol (`LiveSessionRecord::outdated_server`); omitted when none.
     #[serde(default)]
     pub outdated: Option<u32>,
     /// How many of `sessions` run under a session server of an earlier login; omitted when none.

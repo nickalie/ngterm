@@ -10,9 +10,9 @@
 //! failed records nothing, so the sessions stay outdated and the reset offer stands.
 //!
 //! The cutoff is whole seconds, as a session's `created` time is, so a session made in the second of the launch is
-//! not older than it. The session host marks every session of a server of another build or an older protocol
+//! not older than it. The session host marks every session of a server of an older protocol
 //! (`LiveSessionRecord::outdated_server`), and that mark makes the old server's sessions outdated exactly
-//! (`reset::is_record_outdated`). The record keeps its format, which older builds read.
+//! (`reset::is_daemon_outdated`). The record keeps its format, which older builds read.
 
 use std::fs;
 use std::path::Path;
@@ -71,8 +71,8 @@ impl BuildRecord {
     }
 }
 
-/// This launch's outdated cutoff in whole seconds: `None` without a bundled id, which turns the outdated reset reason
-/// off, and `None` once the sessions were handed over to the bundled build ([`record_handoff`]). The record is saved
+/// This launch's outdated cutoff in whole seconds: `None` without a bundled id, which turns the time-based outdated
+/// reset reason off (the session host's server mark still applies), and `None` once the sessions were handed over to the bundled build ([`record_handoff`]). The record is saved
 /// when it changed; one that cannot be saved still yields this launch's cutoff, and the next launch dates the change
 /// again.
 #[must_use]

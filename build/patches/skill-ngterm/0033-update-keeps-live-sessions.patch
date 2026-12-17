@@ -20,10 +20,20 @@ index 970ab1f..4e8501d 100644
  from Fresh shells or Re-run commands to Live sessions, the current shells end at the first clean quit. The
  first Live launch starts captured foreground commands again where possible; shell state is lost.
 diff --git a/reference.md b/reference.md
-index 3da9837..853816a 100644
+index 3da9837..96282ff 100644
 --- a/reference.md
 +++ b/reference.md
-@@ -2652,8 +2652,8 @@ attaches nothing, opens no window and changes no pane's size. A name with no rea
+@@ -2639,7 +2639,8 @@ clients. That is the resting state after you close a window, not a leak, which i
+ state is its own column. A claim's `pane` is `left`, `right`, or `scratch` for a Live scratch's daemon. `unknown` means the pane inventory was incomplete, so no row can be called an orphan.
+ The header also carries `endpoint.executable` and `endpoint.socketDirectory`, which is what another machine
+ needs to reach these daemons; a server older than remote sessions omits the key. A row whose daemon was
+-created before the recorded first launch with this session host build carries `outdated: true` (omitted otherwise).
++created before the recorded first launch with this session host build, or runs under a session server of an older
++protocol (an update handoff that failed or was never asked for), carries `outdated: true` (omitted otherwise).
+ 
+ `ngtermctl live screen NAME [--all|--lines N]` — print one daemon's screen as plain text. NAME is the
+ daemon name `live list` prints, not a session id, so it reaches a pane whose window is closed;
+@@ -2652,8 +2653,8 @@ attaches nothing, opens no window and changes no pane's size. A name with no rea
  `ngtermctl live prune` — kill the daemons no pane claims and nothing is attached to. It refuses outright on
  an incomplete or conflicted inventory. The gate is checked and revalidated rather than atomic: the session host has no
  kill-if-detached, so prune re-lists immediately before killing and drops anything that gained a client,
@@ -34,7 +44,7 @@ index 3da9837..853816a 100644
  not reach, and that daemon may still be running.
  
  `ngtermctl live kill --target ID --pane left|right --force` — destroy one pane's daemon and the process in
-@@ -2674,7 +2674,8 @@ before the session host existed keeps its own macOS permission identity, so ever
+@@ -2674,7 +2675,8 @@ before the session host existed keeps its own macOS permission identity, so ever
  it asks for the microphone again; the reset ends those sessions' processes at the next launch and recreates
  them under the host, starting their captured commands again where possible. It also covers every session
  whose daemon predates the recorded first launch with this session host build: live sessions keep the session host they started
@@ -44,7 +54,7 @@ index 3da9837..853816a 100644
  the session host of an earlier ngterm build or login, which can block microphone or local network access
  after an update, to the current host; at every launch ngterm asks each earlier host to stop, and one stops once no live session runs under it. ngterm quits and reopens itself
  right after answering, so running work in the affected sessions stops and agent conversations may need to be
-@@ -3095,7 +3096,7 @@ connection.
+@@ -3095,7 +3097,7 @@ connection.
  
  `ngtermctl update check` — asks the app serving the socket's release feed for a newer version with no alert,
  and brings up the update only when there is one: ngterm downloads and verifies it first, then shows its "Update

@@ -79,7 +79,7 @@ pub enum Reason {
     #[default]
     Unsupervised,
     /// Its daemon was created before this state directory's recorded session server build change, or runs under a
-    /// session server of another build or an older protocol ([`LiveSessionRecord::outdated_server`]).
+    /// session server of an older protocol ([`LiveSessionRecord::outdated_server`]).
     Outdated,
     /// Its daemon runs under a session server of an earlier login ([`LiveSessionRecord::earlier_host`]).
     StaleHost,
@@ -171,10 +171,11 @@ impl Selection {
     }
 }
 
-/// The panes to offer: one created before `outdated_before` or on a server of another build ([`is_record_outdated`]) as
-/// outdated whatever its attribution, else an orphaned or
-/// app-attributed one as unsupervised, else one on a session server of an earlier login as stale host; a pane without a
-/// readable leader is never offered. `None` cutoff selects no outdated pane. `classify` attributes a daemon's leader.
+/// The panes to offer: one created before `outdated_before` or on a server of an older protocol
+/// ([`is_daemon_outdated`]) as outdated whatever its attribution, else an orphaned or app-attributed one as
+/// unsupervised, else one on a session server of an earlier login as stale host; a pane without a readable leader is
+/// never offered. A `None` cutoff dates no pane; only the server mark makes one outdated then. `classify` attributes a
+/// daemon's leader.
 /// Upstream offers a stale-host pane only when its leader attributes to its host; here the session server is the
 /// parent of every session it lists, so its listing places the pane.
 #[must_use]
@@ -228,11 +229,12 @@ pub fn is_outdated(created: Option<u64>, cutoff: Option<u64>) -> bool {
     matches!((created, cutoff), (Some(created), Some(cutoff)) if created < cutoff)
 }
 
-/// Whether the listed daemon `record` predates the session server change: it runs under a server of another build or
-/// an older protocol, which is exact, or it was created before `cutoff` ([`is_outdated`], whole seconds).
+/// Whether a daemon predates the session server change: it runs under a server of an older protocol
+/// (`outdated_server`, [`LiveSessionRecord::outdated_server`]), which is exact, or it was created before `cutoff`
+/// ([`is_outdated`], whole seconds).
 #[must_use]
-pub fn is_record_outdated(record: &LiveSessionRecord, cutoff: Option<u64>) -> bool {
-    record.outdated_server || is_outdated(record.created_at, cutoff)
+pub fn is_daemon_outdated(outdated_server: bool, created: Option<u64>, cutoff: Option<u64>) -> bool {
+    outdated_server || is_outdated(created, cutoff)
 }
 
 fn earlier_hosts(records: &[LiveSessionRecord]) -> BTreeSet<String> {
@@ -243,7 +245,7 @@ fn earlier_hosts(records: &[LiveSessionRecord]) -> BTreeSet<String> {
         .collect()
 }
 
-/// The names whose first listed record is outdated ([`is_record_outdated`]).
+/// The names whose first listed record is outdated ([`is_daemon_outdated`]).
 fn outdated_records(records: &[LiveSessionRecord], cutoff: Option<u64>) -> BTreeSet<String> {
     let mut first = BTreeMap::new();
     for record in records {
@@ -251,7 +253,7 @@ fn outdated_records(records: &[LiveSessionRecord], cutoff: Option<u64>) -> BTree
     }
     first
         .into_iter()
-        .filter(|(_, record)| is_record_outdated(record, cutoff))
+        .filter(|(_, record)| is_daemon_outdated(record.outdated_server, record.created_at, cutoff))
         .map(|(name, _)| name.to_owned())
         .collect()
 }
@@ -287,8 +289,8 @@ impl Narrowed {
     }
 }
 
-/// Re-checks `marker`: an outdated target still outdated ([`is_record_outdated`] against `outdated_before`), an unsupervised one still orphaned,
-/// and a stale-host one still on a session server of an earlier login (or orphaned), are killed when still claimed and
+/// Re-checks `marker`: an outdated target still outdated ([`is_daemon_outdated`] against `outdated_before`), an
+/// unsupervised one still orphaned, and a stale-host one still on a session server of an earlier login (or orphaned), are killed when still claimed and
 /// listed with the same leader; a target whose daemon is gone is `gone`;
 /// everything else is skipped. Without a listing or the claims nothing is killed (`records == None` is an inventory
 /// failure).
@@ -323,7 +325,9 @@ pub fn narrow(
             } else if let Some(record) = by_name.get(target.daemon.as_str()) {
                 let qualifies = record.leader_pid == Some(target.leader_pid)
                     && match target.reason {
-                        Reason::Outdated => is_record_outdated(record, outdated_before),
+                        Reason::Outdated => {
+                            is_daemon_outdated(record.outdated_server, record.created_at, outdated_before)
+                        }
                         Reason::Unsupervised => classify(&target.daemon, target.leader_pid) == Attribution::Orphaned,
                         Reason::StaleHost => {
                             record.earlier_host || classify(&target.daemon, target.leader_pid) == Attribution::Orphaned

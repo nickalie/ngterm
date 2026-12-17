@@ -121,10 +121,10 @@ fn select_takes_a_pane_created_before_the_cutoff_as_outdated_whatever_its_attrib
     }
 }
 
-/// A session of a server of another build predates the build exactly: in the cutoff's own second, and without a
+/// A session of a server of an older protocol predates the build exactly: in the cutoff's own second, and without a
 /// cutoff at all (no expected build), where the time cannot tell.
 #[test]
-fn select_and_narrow_take_a_pane_on_a_server_of_another_build_as_outdated_whatever_its_time() {
+fn select_and_narrow_take_a_pane_on_a_server_of_an_older_protocol_as_outdated_whatever_its_time() {
     let claims = walk(vec![claim(PANE_A, PaneRole::Left, SESSION_A)], true);
     let outdated = target(PANE_A, SESSION_A, 10, Reason::Outdated);
     for cutoff in [Some(CUTOFF), None] {

@@ -176,9 +176,8 @@ pub struct LiveSessionRecord {
     /// The daemon runs under a session host of an earlier login than this process's (upstream's `staleHost`
     /// placement): new sessions there fail on macOS, and a reset moves it to the current one.
     pub earlier_host: bool,
-    /// The daemon runs under a session server of another build than this host's clients expect, or of an older
-    /// protocol that refuses their attach: it predates the session server change whatever its creation time, so a
-    /// reset offers it as outdated.
+    /// The daemon runs under a session server of an older protocol, which refuses this host's attach: it predates the
+    /// session server change whatever its creation time, so a reset offers it as outdated.
     pub outdated_server: bool,
 }
 

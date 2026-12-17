@@ -190,7 +190,7 @@ fn install_live(core: &mut Core, runtime: &Runtime) {
     start_live(
         core,
         LiveInstall {
-            host: Arc::new(ServerHost::new(runtime.executable.clone(), directory).with_expected_build(bundled)),
+            host: Arc::new(ServerHost::new(runtime.executable.clone(), directory)),
             endpoint,
             wrap: Inputs {
                 executable: runtime.executable.clone(),
