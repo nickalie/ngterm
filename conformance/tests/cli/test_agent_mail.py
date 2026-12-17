@@ -7,6 +7,9 @@ Code's asyncRewake hook) it waits for mail, turns the session's status back to a
 stderr. Only the pane's interactive agent takes mail: a subagent's event, a Claude Code that is not the CLI, or a
 Codex rollout not created by its TUI leave it in the mailbox.
 
+Pi has no hooks: its extension runs `agent mail pi --wait`, which prints the mail as JSON and removes nothing, and
+`--ack` with the ids when Pi records the message.
+
 A Codex payload's run is also refused by the argv of a headless Codex among the hook's ancestors (Linux and macOS):
 the suite run under `codex exec` would see its Codex tests refuse."""
 
@@ -308,3 +311,113 @@ def test_a_waiter_ends_quietly_once_its_pane_is_gone(cli, ctl):
     finally:
         waiter.close()
     assert (result.returncode, result.stdout, result.stderr) == (0, "", ""), result
+
+
+def _pi_waiter(pane: Pane, *extra: str, env: dict[str, str] | None = None) -> CliProcess:
+    argv = [str(pane.cli.ctl_path), "agent", "mail", "pi", "--wait", *extra, "--socket", str(pane.cli.instance.socket)]
+    return CliProcess(argv, pane.env(entrypoint=None) if env is None else env, pane.cli.instance.home, None, False,
+                      pane.cli.program)
+
+
+def test_pis_waiter_hands_the_mail_over_and_keeps_it_until_the_ack(pane, ctl):
+    """Pi's extension reads with `--wait` and removes the mail with `--ack` only when Pi records the message."""
+    sender = Pane(pane.cli, ctl)
+    try:
+        waiter = _pi_waiter(pane)
+        try:
+            pane.send("review the patch", sender=sender.address)
+            result = waiter.finish(timeout=WAITER_TIMEOUT)
+        finally:
+            waiter.close()
+        assert (result.returncode, result.stderr) == (0, ""), result
+        delivery = json.loads(result.stdout)
+        assert delivery["text"] == _one(sender.address, "review the patch")
+        assert len(delivery["ids"]) == 1
+        # Pi has not recorded it yet: a stop or a refusal here must not lose it
+        assert pane.waiting() == ["review the patch"]
+        acked = pane.cli.local(
+            "agent", "mail", "pi", "--ack", *delivery["ids"], "--socket", str(pane.cli.instance.socket),
+            env=pane.env(entrypoint=None),
+        )
+        assert (acked.returncode, acked.stdout, acked.stderr) == (0, "", ""), acked
+        assert pane.waiting() == []
+        # a second ack of the same id, as after a reload of Pi, is no error
+        again = pane.cli.local(
+            "agent", "mail", "pi", "--ack", *delivery["ids"], "--socket", str(pane.cli.instance.socket),
+            env=pane.env(entrypoint=None),
+        )
+        assert (again.returncode, again.stdout, again.stderr) == (0, "", ""), again
+    finally:
+        sender.close()
+
+
+def test_pis_waiter_hands_over_every_waiting_message_at_once(pane):
+    pane.send("first")
+    pane.send("second")
+    waiter = _pi_waiter(pane)
+    try:
+        result = waiter.finish(timeout=WAITER_TIMEOUT)
+    finally:
+        waiter.close()
+    assert (result.returncode, result.stderr) == (0, ""), result
+    delivery = json.loads(result.stdout)
+    assert len(delivery["ids"]) == 2
+    assert delivery["text"] == (
+        "ngterm mail: 2 messages arrived in this pane's mailbox (sent with `ngtermctl msg send`).\n\n"
+        "Message 1 of 2, from outside ngterm:\nfirst\n\n"
+        "Message 2 of 2, from outside ngterm:\nsecond"
+    )
+    assert pane.waiting() == ["first", "second"]
+
+
+def test_pis_waiter_ends_quietly_when_its_pi_ends(pane, ctl):
+    other = Pane(pane.cli, ctl)
+    # a stand-in for Pi: a process of the suite's own that runs until the suite stops it
+    pi = other.waiter()
+    waiter = _pi_waiter(pane, "--agent-pid", str(pi.process.pid))
+    try:
+        wait_until(_claim(pane).exists)
+        pi.close()
+        result = waiter.finish(timeout=WAITER_TIMEOUT)
+    finally:
+        waiter.close()
+        pi.close()
+        other.close()
+    assert (result.returncode, result.stdout, result.stderr) == (0, "", ""), result
+    assert not _claim(pane).exists()
+    pane.send("after the end")
+    assert pane.waiting() == ["after the end"]
+
+
+def test_pis_waiter_outside_a_pane_takes_nothing(pane):
+    pane.send("for the agent")
+    waiter = _pi_waiter(pane, env=pane.env(entrypoint=None, in_pane=False))
+    try:
+        result = waiter.finish(timeout=WAITER_TIMEOUT)
+    finally:
+        waiter.close()
+    assert (result.returncode, result.stdout, result.stderr) == (0, "", ""), result
+    assert pane.waiting() == ["for the agent"]
+
+
+@pytest.mark.parametrize(
+    ("extra", "error"),
+    [
+        pytest.param((), "pi takes mail with --wait or --ack", id="no mode"),
+        pytest.param(("--wait", "--ack", "x"), "--wait and --ack cannot be used together", id="both modes"),
+    ],
+)
+def test_pi_mail_needs_one_mode(pane, extra, error):
+    result = pane.cli.local(
+        "agent", "mail", "pi", *extra, "--socket", str(pane.cli.instance.socket), env=pane.env(entrypoint=None),
+    )
+    assert result.returncode == 64 and result.stdout == "", result
+    assert error in result.stderr, result
+
+
+def test_the_ack_is_for_pi_only(pane):
+    pane.send("for claude")
+    result = pane.mail("claude", {"hook_event_name": "Stop"}, extra=("--ack", "x"))
+    assert result.returncode == 64 and result.stdout == "", result
+    assert "--ack and --agent-pid are for pi only" in result.stderr, result
+    assert pane.waiting() == ["for claude"]
