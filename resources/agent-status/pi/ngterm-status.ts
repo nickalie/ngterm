@@ -62,8 +62,9 @@ const RETRY_MS = 1_000;
 const MAX_RETRY_MS = 30_000;
 const REFUSAL_MS = 3_000;
 const STARTUP_MS = 5_000;
+const PARKED_MS = 30_000;
 
-type Delivery = { ids: string[]; text: string; parked?: boolean };
+type Delivery = { ids: string[]; text: string };
 
 function mail(pi: ExtensionAPI, [program, prefix]: [string, string[]], windows: boolean) {
   const inPane = Boolean(process.env.NGTERM_SESSION_ID && process.env.NGTERM_PANE_ID);
@@ -141,13 +142,13 @@ function mail(pi: ExtensionAPI, [program, prefix]: [string, string[]], windows: 
 
   // An idle Pi that refuses the text (no model, a compaction) starts no run, so no event tells it. Pi is not idle
   // while it compacts, thus the check repeats until Pi records the text or is idle without it.
-  function check(delivery: Delivery) {
+  function check(delivery: Delivery, delay = REFUSAL_MS) {
     clearTimeout(refusal);
     refusal = setTimeout(() => {
-      if (inFlight !== delivery || delivery.parked) return;
+      if (inFlight !== delivery) return;
       if (idle()) dropped();
-      else check(delivery);
-    }, REFUSAL_MS);
+      else check(delivery, delay);
+    }, delay);
   }
 
   function dropped() {
@@ -181,10 +182,10 @@ function mail(pi: ExtensionAPI, [program, prefix]: [string, string[]], windows: 
   });
 
   // Esc puts a queued steer in the editor, and the user sends it or deletes it: it does not go again at once. A run
-  // that ends without the steer gives it back, and it goes again.
+  // that ends without the steer, or a Pi idle for PARKED_MS without it, gives it back, and it goes again.
   pi.on("agent_settled", (event) => {
     if (!inFlight) return;
-    if (event.aborted) inFlight.parked = true;
+    if (event.aborted) check(inFlight, PARKED_MS);
     else dropped();
   });
 

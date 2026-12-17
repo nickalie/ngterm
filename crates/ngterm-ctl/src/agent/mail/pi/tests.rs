@@ -181,6 +181,32 @@ fn pi_mail_outside_a_pane_does_nothing() {
     }
 }
 
+#[cfg(unix)]
+const WAITING_MAIL: &str =
+    r#"{"ok":true,"result":{"messages":[{"id":"m","from":"D:p1","to":"S:P","ts":1,"body":"steer"}],"remaining":0}}"#;
+
+/// The waiter of a live Pi reads the mail and prints it.
+#[cfg(unix)]
+#[test]
+fn the_wait_reads_the_mail_while_the_agent_pid_names_a_live_process() {
+    use crate::messages::tests::run_command;
+    let pid = std::process::id().to_string();
+    let (output, requests) = run_command(
+        &["agent", "mail", "pi", "--wait", "--agent-pid", &pid, "--as", "S:P"],
+        b"",
+        &[],
+        &[WAITING_MAIL],
+    );
+    assert_eq!(requests.len(), 1);
+    assert_eq!(requests[0]["cmd"], "msg.read");
+    assert!(String::from_utf8(output.stdout).unwrap().contains(r#"{"ids":["m"],"#));
+    assert!(
+        String::from_utf8(output.stderr)
+            .unwrap()
+            .contains("PROBE_RESULT:Ok(())")
+    );
+}
+
 /// The mail waits, but the waiter of a Pi that ended never reads it: the fake server sees no request.
 #[cfg(unix)]
 #[test]
@@ -194,8 +220,6 @@ fn the_wait_ends_without_a_read_when_the_agent_pid_names_an_ended_process() {
         &["agent", "mail", "pi", "--wait", "--agent-pid", &pid, "--as", "S:P"],
         b"",
         &[],
-        &[
-            r#"{"ok":true,"result":{"messages":[{"id":"m","from":"D:p1","to":"S:P","ts":1,"body":"steer"}],"remaining":0}}"#,
-        ],
+        &[WAITING_MAIL],
     );
 }
