@@ -167,24 +167,20 @@ impl QuickPanel {
             size_percent: core.settings().effective_quick_terminal_size_percent(),
             zoomed: core.quick_zoomed(),
         };
-        let summoned = cfg!(windows) && self.shown.is_none() && !core.quick_pinned();
+        let opens = cfg!(windows) && self.shown.is_none();
         self.show(fit, quick, cx);
-        if summoned {
+        if opens {
             self.take_foreground(cx);
         }
     }
 
     /// Windows keeps the keyboard with the program in front when one in the background opens a window, and the global
-    /// hotkey summons the panel from there.
+    /// hotkey or a script shows the panel from there; upstream's panel takes the keyboard on each show.
     fn take_foreground(&self, cx: &mut App) {
         let Some(shown) = &self.shown else {
             return;
         };
-        if shown
-            .handle
-            .update(cx, |_, window, _| window.activate_window())
-            .is_err()
-        {
+        if shown.handle.update(cx, |_, window, _| activate(window)).is_err() {
             tracing::debug!("quick terminal: the window is gone before it takes the foreground");
         }
     }
@@ -369,6 +365,29 @@ impl QuickPanel {
         crate::window::check_keyboard_left(cx);
         tracing::info!("quick terminal: hidden");
     }
+}
+
+/// GPUI's activation taps Alt to earn the foreground, which ends an Alt that the user still holds on the hotkey's chord,
+/// so its next key goes to the shell without Alt. The hotkey's press already lets this process take the foreground.
+#[cfg(windows)]
+fn activate(window: &mut gpui_kit::Window) {
+    use windows_sys::Win32::UI::Input::KeyboardAndMouse::{GetAsyncKeyState, VK_MENU};
+    use windows_sys::Win32::UI::WindowsAndMessaging::SetForegroundWindow;
+
+    // SAFETY: a plain query of the keyboard's state.
+    let alt_held = unsafe { GetAsyncKeyState(i32::from(VK_MENU)) } < 0;
+    match crate::window::hwnd(window) {
+        Some(hwnd) if alt_held => {
+            // SAFETY: GPUI's live window handle.
+            unsafe { SetForegroundWindow(hwnd) };
+        }
+        _ => window.activate_window(),
+    }
+}
+
+#[cfg(not(windows))]
+fn activate(window: &mut gpui_kit::Window) {
+    window.activate_window();
 }
 
 /// An opened panel window and what it shares with the panel; `None` when there was no frame for it.
