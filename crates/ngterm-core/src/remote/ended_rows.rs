@@ -15,8 +15,9 @@
 //! and a complete inventory no longer has the session. That is the read, not `live tree`: `live tree` leaves out
 //! whatever cannot be attached right now, a session being restarted too. A session still there with the pane not running
 //! proves nothing at first: the origin may not have noticed yet, or restarts the pane, so a pane that just held is read
-//! a few times; a read that cannot tell if it runs does not count. The end of a stream reads once, and only when no check of its row goes on. A stream that
-//! ends with "no such session" proves nothing alone either: an origin app that restarts lists the same sessions again.
+//! a few times; a read that cannot tell if it runs does not count. The end of a stream reads once, and only when no
+//! check of its row goes on. A stream that ends with "no such session" proves nothing alone either: an origin app that
+//! restarts lists the same sessions again.
 //! The ended notice of a held pane waits for the last read ([`super::pane_end`]).
 //!
 //! Only the origin's word ends a pane. A read tells nothing when the machine does not answer, the read misses its
@@ -38,6 +39,7 @@ use ngterm_proto::ControlLiveInventory;
 use uuid::Uuid;
 
 use super::origin_replies::{PAUSE, reply_of};
+use super::pane_end::Need;
 use super::reconnect::retry_delay;
 use super::ssh::control_command;
 use super::tree::{RemoteCommandResult, tree_deadline};
@@ -92,11 +94,21 @@ impl EndedCheck {
         }
     }
 
-    /// A read told nothing about a pane that waits: the next one backs off.
-    fn told_nothing(mut self, now: Instant) -> Self {
-        self.failures += 1;
-        self.due = now + retry_delay(self.failures).max(UNANSWERED_PAUSE);
-        self
+    /// Plans the next read for what the held panes need: a settling pane reads after [`PAUSE`], a waiting one backs off,
+    /// and with neither the check ends.
+    fn next(mut self, need: Need, now: Instant) -> Option<Self> {
+        match need {
+            Need::Settle => {
+                self.failures = 0;
+                self.due = now + PAUSE;
+            }
+            Need::Wait => {
+                self.failures += 1;
+                self.due = now + retry_delay(self.failures).max(UNANSWERED_PAUSE);
+            }
+            Need::Nothing => return None,
+        }
+        Some(self)
     }
 
     /// Something new happened to the row: the next read now.
@@ -269,7 +281,8 @@ impl Core {
                 let argv = control_command(&check.host, peer, &["live", "list"]).ok()?;
                 check.read = run_off_thread(&self.remote.runner, argv, tree_deadline(&check.host));
                 if check.read.is_none() {
-                    return self.unanswered_check(check, now);
+                    let need = self.remote.viewer.pane_ends.unanswered(check.row);
+                    return check.next(need, now);
                 }
             }
             return Some(check);
@@ -283,14 +296,14 @@ impl Core {
             return None;
         }
         let Some(inventory) = live_inventory(&result) else {
-            return self.unanswered_check(check, now);
+            let need = self.remote.viewer.pane_ends.unanswered(check.row);
+            return check.next(need, now);
         };
-        let (mut stopped, mut untold) = (Vec::new(), Vec::new());
+        let mut need = Need::Nothing;
         for (pane, daemon) in held.panes {
             match runs(&inventory, &daemon) {
                 Some(true) => self.reattach_running(check.row, pane, &check.host, now),
-                Some(false) => stopped.push(pane),
-                None => untold.push(pane),
+                told => need = need.max(self.remote.viewer.pane_ends.told(pane, told.is_some())),
             }
         }
         // every held pane attaches again
@@ -301,21 +314,7 @@ impl Core {
             self.end_gone_row(check.row, ending);
             return None;
         }
-        let ends = &mut self.remote.viewer.pane_ends;
-        let settles = ends.stopped(&stopped);
-        let waits = ends.untold(&untold);
-        if settles {
-            check.failures = 0;
-            check.due = now + PAUSE;
-            return Some(check);
-        }
-        waits.then(|| check.told_nothing(now))
-    }
-
-    /// A read of `check` told nothing: it goes on while a pane of its row waits for the origin's word.
-    fn unanswered_check(&mut self, check: EndedCheck, now: Instant) -> Option<EndedCheck> {
-        let waits = self.remote.viewer.pane_ends.unanswered(check.row);
-        waits.then(|| check.told_nothing(now))
+        check.next(need, now)
     }
 
     /// The origin no longer has the session of row `row`.

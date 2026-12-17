@@ -26,8 +26,9 @@ use crate::model::Session;
 /// What the end of an attach means, as far as the origin told.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Meaning {
-    /// The origin is asked: nothing paints.
-    Settling,
+    /// The origin is asked: nothing paints. `reads_left` inventories may still list the pane not running before it
+    /// shows ended.
+    Settling { reads_left: u32 },
     /// The origin told nothing yet, and is asked again.
     Unanswered,
     /// The pane does not run there.
@@ -45,8 +46,17 @@ pub(crate) struct PaneEnd {
     /// A row of a remote window: a key on its ended pane attaches again or does nothing, so the notice names no key.
     pub catalog: bool,
     meaning: Meaning,
-    /// The inventories that may still list the pane not running before it shows ended.
-    reads_left: u32,
+}
+
+/// What the check of a row still does for its held panes, least first.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+pub(super) enum Need {
+    /// Every pane shows ended.
+    Nothing,
+    /// A pane waits for an origin that told nothing.
+    Wait,
+    /// A pane listed not running has reads left.
+    Settle,
 }
 
 /// The panel along the bottom of a remote pane whose attach ended (upstream's `RemotePaneNotice.Kind`).
@@ -108,57 +118,51 @@ impl PaneEndBook {
         }
     }
 
-    /// The origin told nothing about `session`. Whether a pane of it still waits for its word: a pane shown ended stays
-    /// so.
-    pub(super) fn unanswered(&mut self, session: Uuid) -> bool {
-        let mut waits = false;
-        for end in self.entries.values_mut().filter(|end| end.session == session) {
-            if end.meaning != Meaning::Ended {
-                end.meaning = Meaning::Unanswered;
-                waits = true;
-            }
+    /// The origin's word on pane `pane`: `stopped` when it lists the pane not running, else it could not tell. A pane
+    /// shown ended stays so, and one that waited settles from the start.
+    pub(super) fn told(&mut self, pane: Uuid, stopped: bool) -> Need {
+        let Some(end) = self.entries.get_mut(&pane) else {
+            return Need::Nothing;
+        };
+        end.meaning = match (end.meaning, stopped) {
+            (Meaning::Ended, _) | (Meaning::Settling { reads_left: 1 }, true) => Meaning::Ended,
+            (Meaning::Settling { reads_left }, true) => Meaning::Settling {
+                reads_left: reads_left - 1,
+            },
+            (Meaning::Unanswered, true) => Meaning::Settling { reads_left: READS - 1 },
+            (_, false) => Meaning::Unanswered,
+        };
+        match end.meaning {
+            Meaning::Settling { .. } => Need::Settle,
+            Meaning::Unanswered => Need::Wait,
+            Meaning::Ended => Need::Nothing,
         }
-        waits
     }
 
-    /// The origin listed `panes` not running: each shows so after its last read, and settles until then. Whether one
-    /// of them still settles.
-    pub(super) fn stopped(&mut self, panes: &[Uuid]) -> bool {
-        let mut settles = false;
-        for pane in panes {
-            if let Some(end) = self.entries.get_mut(pane).filter(|end| end.meaning != Meaning::Ended) {
-                end.reads_left = end.reads_left.saturating_sub(1);
-                settles |= end.reads_left > 0;
-                end.meaning = if end.reads_left > 0 {
-                    Meaning::Settling
-                } else {
-                    Meaning::Ended
-                };
-            }
-        }
-        settles
+    /// The origin told nothing about `session`: what its panes need.
+    pub(super) fn unanswered(&mut self, session: Uuid) -> Need {
+        let panes: Vec<Uuid> = self.panes_of(session).collect();
+        panes
+            .into_iter()
+            .map(|pane| self.told(pane, false))
+            .max()
+            .unwrap_or(Need::Nothing)
     }
 
-    /// Something new happened to `session`: each pane of it not shown ended gets all of [`READS`] again.
+    /// Something new happened to `session`: each of its settling panes gets all of [`READS`] again.
     pub(super) fn settle_again(&mut self, session: Uuid) {
         for end in self.entries.values_mut().filter(|end| end.session == session) {
-            if end.meaning != Meaning::Ended {
-                end.reads_left = READS;
+            if let Meaning::Settling { reads_left } = &mut end.meaning {
+                *reads_left = READS;
             }
         }
     }
 
-    /// The origin could not tell if `panes` run. Whether one of them still waits for its word: a pane shown ended stays
-    /// so.
-    pub(super) fn untold(&mut self, panes: &[Uuid]) -> bool {
-        let mut waits = false;
-        for pane in panes {
-            if let Some(end) = self.entries.get_mut(pane).filter(|end| end.meaning != Meaning::Ended) {
-                end.meaning = Meaning::Unanswered;
-                waits = true;
-            }
-        }
-        waits
+    fn panes_of(&self, session: Uuid) -> impl Iterator<Item = Uuid> + '_ {
+        self.entries
+            .iter()
+            .filter(move |(_, end)| end.session == session)
+            .map(|(pane, _)| *pane)
     }
 
     /// The ended notice of pane `pane`; `None` until its origin told that it ended.
@@ -232,8 +236,11 @@ impl Core {
             host: host.to_owned(),
             name: found.display_name(),
             catalog,
-            meaning: if catalog { Meaning::Ended } else { Meaning::Settling },
-            reads_left: READS,
+            meaning: if catalog {
+                Meaning::Ended
+            } else {
+                Meaning::Settling { reads_left: READS }
+            },
         };
         self.remote.viewer.pane_ends.put(pane, end);
     }
@@ -334,8 +341,7 @@ mod tests {
             host: "box".to_owned(),
             name: "build".to_owned(),
             catalog: false,
-            meaning: Meaning::Settling,
-            reads_left: READS,
+            meaning: Meaning::Settling { reads_left: READS },
         }
     }
 
@@ -356,5 +362,28 @@ mod tests {
         book.resolved(other);
         book.retain(|pane, _| pane != beside);
         assert!(book.notice(beside).is_none());
+    }
+
+    #[test]
+    fn a_pane_that_waited_settles_through_all_of_its_reads_again() {
+        let mut book = PaneEndBook::default();
+        let (row, pane) = (Uuid::new_v4(), Uuid::new_v4());
+        book.put(pane, end(row));
+        for _ in 1..READS {
+            assert_eq!(book.told(pane, true), Need::Settle);
+        }
+        assert_eq!(
+            book.unanswered(row),
+            Need::Wait,
+            "an untold read keeps the pane off its notice"
+        );
+        for _ in 1..READS {
+            assert_eq!(book.told(pane, true), Need::Settle);
+        }
+        assert!(book.notice(pane).is_none());
+        assert_eq!(book.told(pane, true), Need::Nothing);
+        assert!(book.notice(pane).is_some(), "the last read shows it ended");
+        assert_eq!(book.told(pane, false), Need::Nothing, "a pane shown ended stays so");
+        assert_eq!(book.told(Uuid::new_v4(), true), Need::Nothing);
     }
 }
