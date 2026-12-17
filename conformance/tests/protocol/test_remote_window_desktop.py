@@ -196,3 +196,40 @@ def test_recent_and_its_clear_in_a_desktop_window_are_that_windows_own(remote_or
         _gone(origin, other)
         assert_ok(origin.request("recent.clear"))
         assert_ok(viewer.request("recent.clear"))
+
+
+@pytest.mark.covers("recent.open", "recent.list", "workspace.delete")
+def test_an_entry_whose_workspace_went_to_another_window_is_not_reopened_from_its_own(remote_origin, remote_viewer):
+    """The row was closed in the window shown here. Its workspace was then deleted and reopened in the origin's other
+    window, where a reopen would put the row."""
+    origin, viewer = Ctl(remote_origin.instance), remote_viewer
+    shown = _shown(origin)
+    other = _second_window(origin, "reopened-into")
+    window = None
+    try:
+        workspace = assert_ok(origin.request("workspace.new", name="travels", window=shown["id"]))["id"]
+        closed, kept = (
+            assert_ok(origin.request("session.new", name=name, workspace=workspace, window=shown["id"]))["id"]
+            for name in ("closed-first", "kept")
+        )
+        entry = assert_ok(origin.request("session.close", closed))["recentID"]
+        assert_ok(origin.request("workspace.delete", workspace, window=shown["id"]))
+        (deleted,) = [
+            item["id"] for item in assert_ok(origin.request("recent.list"))["recent"] if item["title"] == "travels"
+        ]
+        assert_ok(origin.request("recent.open", deleted, window=other))
+        assert kept in session_ids(assert_ok(origin.request("tree", window=other)))
+
+        window = _open(viewer, originWindow=shown["id"])
+        assert_error(
+            ssh_bound_request(viewer, "recent.open", entry, window=window),
+            "the entry's workspace or parent session is in another window; reopen it from that window",
+        )
+        assert any(item["id"] == entry for item in assert_ok(origin.request("recent.list"))["recent"])
+        assert closed not in session_ids(assert_ok(origin.request("tree", window=shown["id"])))
+        assert closed not in session_ids(assert_ok(origin.request("tree", window=other)))
+    finally:
+        if window:
+            assert_ok(viewer.request("window.close", window))
+        _gone(origin, other)
+        assert_ok(origin.request("recent.clear"))
