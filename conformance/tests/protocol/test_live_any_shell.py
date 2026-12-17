@@ -221,7 +221,7 @@ def _assert_the_configs_data_dirs(ctl, sid):
 
 
 @LIVE_ANY_SHELL
-@pytest.mark.covers("config.reload", "behavior:restore.live-session-survives-relaunch")
+@pytest.mark.covers("config.reload")
 def test_a_config_reload_keeps_the_shell_of_a_live_pane(launch):
     ctl = launch(settings={"restoreMode": "live"})
     (sid,) = session_ids(ctl.tree())

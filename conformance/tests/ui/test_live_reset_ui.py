@@ -4,7 +4,7 @@ why there is nothing to reset. Reset quits the app, which starts again by itself
 import sys
 
 import pytest
-from agterm_conformance import adopted_process
+from agterm_conformance.adopted_process import AdoptedProcess
 from agterm_conformance.live_reset import relaunch_with_older_sessions
 from agterm_conformance.match import assert_ok, session_ids
 from agterm_conformance.wait import wait_until
@@ -42,10 +42,11 @@ def test_the_menu_asks_and_cancel_keeps_the_shell_and_reset_starts_the_app_again
     ctl = launch(settings={"restoreMode": "live"})
     (sid,) = session_ids(ctl.tree())
     ctl.wait_mounted(sid, "left")
-    wait_until(lambda: _leader(ctl, sid))
+    leader = wait_until(lambda: _leader(ctl, sid))
     ctl = relaunch_with_older_sessions(launch, ctl)
     ctl.wait_mounted(sid, "left")
-    old, shell = ctl.instance, wait_until(lambda: _leader(ctl, sid))
+    assert wait_until(lambda: _leader(ctl, sid)) == leader, "the relaunch did not keep the shell"
+    old, shell = ctl.instance, AdoptedProcess(leader, "shell")
 
     ui = ui_for(ctl)
     ui.menu("ngterm", ITEM)
@@ -54,7 +55,7 @@ def test_the_menu_asks_and_cancel_keeps_the_shell_and_reset_starts_the_app_again
     # Cancel has the focus: Return must not reset
     ui.press("return")
     _gone(ui, QUESTION)
-    assert old.process.poll() is None and _leader(ctl, sid) == shell
+    assert old.process.poll() is None and _leader(ctl, sid) == leader
 
     ui.menu("ngterm", ITEM)
     _shown(ui, QUESTION)
@@ -63,8 +64,8 @@ def test_the_menu_asks_and_cancel_keeps_the_shell_and_reset_starts_the_app_again
     assert ctl.instance.pid != old.pid
     assert session_ids(ctl.tree()) == [sid]
     ctl.wait_mounted(sid, "left")
-    assert wait_until(lambda: _leader(ctl, sid)) != shell
-    assert not adopted_process.alive(shell), "the old shell still runs"
+    wait_until(lambda: _leader(ctl, sid))
+    assert shell.poll() is not None, "the old shell still runs"
 
     ui = ui_for(ctl)
     ui.menu("ngterm", ITEM)

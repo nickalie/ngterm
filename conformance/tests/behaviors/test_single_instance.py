@@ -40,7 +40,7 @@ def _second_launch(adapter, ctl, *arguments):
 
 
 @pytest.mark.covers("behavior:app.state-dir-owned")
-def test_a_second_launch_raises_the_running_app_and_ends(launch, adapter):
+def test_a_second_launch_asks_the_running_app_to_raise_its_window_and_ends(launch, adapter):
     ctl = launch()
     (sid,) = session_ids(ctl.tree())
     ctl.wait_mounted(sid, "left")
@@ -64,8 +64,7 @@ def test_a_second_launch_with_a_session_link_selects_that_session(launch, adapte
 
 
 @pytest.mark.covers("behavior:app.state-dir-owned")
-def test_a_session_link_waits_for_its_session_and_leaves_the_selection(launch, adapter):
-    """A link whose session is in no window is kept until it expires, and a later link replaces it."""
+def test_a_link_to_an_unknown_session_leaves_the_selection_and_a_later_link_still_works(launch, adapter):
     ctl = launch()
     (first,) = session_ids(ctl.tree())
     ctl.wait_mounted(first, "left")

@@ -7,7 +7,7 @@ The reference starts itself again through `open -n`, outside the harness (the ca
 import sys
 
 import pytest
-from agterm_conformance import adopted_process
+from agterm_conformance.adopted_process import AdoptedProcess
 from agterm_conformance.live_reset import relaunch_with_older_sessions
 from agterm_conformance.match import assert_error, assert_ok, find_session, session_ids
 from agterm_conformance.wait import wait_until
@@ -60,6 +60,7 @@ def two_sessions(launch):
 def test_a_confirmed_reset_starts_the_app_again_with_new_shells_in_the_same_sessions(launch, two_sessions):
     ctl, first, second, panes = two_sessions
     before = _wait_daemons(ctl, *panes)
+    shells = {pane: AdoptedProcess(row["leaderPID"], "shell") for pane, row in before.items()}
     old = ctl.instance
 
     reply = assert_ok(ctl.request("live.reset", force=True))
@@ -69,13 +70,12 @@ def test_a_confirmed_reset_starts_the_app_again_with_new_shells_in_the_same_sess
     assert ctl.instance.pid != old.pid and ctl.instance.socket == old.socket
     tree = ctl.tree()
     assert session_ids(tree) == [first, second] and find_session(tree, second)["name"] == "second"
-    for pane, row in before.items():
-        assert not adopted_process.alive(row["leaderPID"]), f"the old shell of {pane} still runs"
+    for pane, shell in shells.items():
+        assert shell.poll() is not None, f"the old shell of {pane} still runs"
     _show(ctl, first, "left")
     _show(ctl, second, "left", "right")
     after = _wait_daemons(ctl, *panes)
     assert {pane: after[pane]["daemon"] for pane in panes} == {pane: before[pane]["daemon"] for pane in panes}
-    assert not {after[pane]["leaderPID"] for pane in panes} & {row["leaderPID"] for row in before.values()}
 
     outcome = tree["tree"]["liveReset"]["last"]
     assert outcome["panes"] == {"confirmed": 3, "killed": 3, "gone": 0, "skipped": 0}, outcome
@@ -93,7 +93,7 @@ def test_the_cli_tells_what_it_resets_and_the_app_starts_again(launch, cli):
     _wait_daemons(ctl, (sid, "left"))
     ctl = relaunch_with_older_sessions(launch, ctl)
     ctl.wait_mounted(sid, "left")
-    shell = _wait_daemons(ctl, (sid, "left"))[sid, "left"]["leaderPID"]
+    shell = AdoptedProcess(_wait_daemons(ctl, (sid, "left"))[sid, "left"]["leaderPID"], "shell")
 
     answer = cli.on(ctl.instance)(*ctl.vocabulary.cli("live", "reset", "--force"))
     assert answer.returncode == 0, answer.stderr
@@ -102,5 +102,5 @@ def test_the_cli_tells_what_it_resets_and_the_app_starts_again(launch, cli):
     ctl = launch.adopt(ctl)
     assert session_ids(ctl.tree()) == [sid]
     ctl.wait_mounted(sid, "left")
-    assert _wait_daemons(ctl, (sid, "left"))[sid, "left"]["leaderPID"] != shell
-    assert not adopted_process.alive(shell)
+    _wait_daemons(ctl, (sid, "left"))
+    assert shell.poll() is not None, "the old shell still runs"
