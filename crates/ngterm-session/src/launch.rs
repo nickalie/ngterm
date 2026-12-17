@@ -151,8 +151,8 @@ impl Runtime {
 
 /// The staged session host's build id beside an executable in `exe_dir`: the id staged for the `ngterm-session` there
 /// as it is now, else the built id ([`crate::build_id::expected`]), which a server it starts reports; `None` without an
-/// executable, or with an id staged for another binary (an update caught halfway), which turns the outdated reset
-/// reason off.
+/// executable, or with an id staged for another binary (an update caught halfway): no build record dates a session
+/// then, and only the server mark (`LiveSessionRecord::outdated_server`) makes one outdated.
 #[must_use]
 pub fn bundled_build_id(exe_dir: &Path) -> Option<String> {
     crate::build_id::expected(&exe_dir.join(EXECUTABLE_FILE))
@@ -484,7 +484,7 @@ mod tests {
     }
 
     #[test]
-    fn a_build_id_staged_for_another_binary_turns_the_outdated_reason_off_and_a_blank_one_is_the_built_id() {
+    fn a_build_id_staged_for_another_binary_expects_no_build_and_a_blank_one_is_the_built_id() {
         let root = staged();
         let bin = root.path().join("bin");
         assert_eq!(bundled_build_id(&bin).as_deref(), Some("0123abcd"));
