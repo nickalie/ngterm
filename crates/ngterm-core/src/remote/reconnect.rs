@@ -72,6 +72,8 @@ pub struct ReconnectEntry {
     pub cover: bool,
     /// The nonce of the attach that led when the link dropped, which the fresh attach takes the lead back from.
     pub reclaim: Option<String>,
+    /// See [`Wait::lost`]; a failed probe sets it.
+    pub lost: bool,
     failures: u32,
     /// Failed probes in this wait: unlike `failures`, a retry on demand keeps them; a wait after a probe answered starts
     /// over, as the host did answer.
@@ -89,6 +91,9 @@ pub struct ReconnectEntry {
 pub struct Wait {
     pub cover: bool,
     pub reclaim: Option<String>,
+    /// The link is lost, which the pane shows. Else its host answers and the wait is only the backoff of an attach that
+    /// ended: the pane shows nothing until a probe fails.
+    pub lost: bool,
 }
 
 /// Panes that wait to be attached again, keyed by pane identity (upstream's `RemoteReconnectBook`): their ssh lost the
@@ -111,6 +116,12 @@ impl ReconnectBook {
         self.entries.contains_key(&pane)
     }
 
+    /// The entry of a waiting pane whose link is lost.
+    #[must_use]
+    pub fn lost(&self, pane: Uuid) -> Option<&ReconnectEntry> {
+        self.entry(pane).filter(|entry| entry.lost)
+    }
+
     /// The entry of a waiting pane.
     #[must_use]
     pub fn entry(&self, pane: Uuid) -> Option<&ReconnectEntry> {
@@ -127,6 +138,7 @@ impl ReconnectBook {
             host: host.to_owned(),
             cover: wait.cover,
             reclaim: wait.reclaim,
+            lost: wait.lost,
             failures: 0,
             attempts: 0,
             reason: None,
@@ -180,6 +192,7 @@ impl ReconnectBook {
         let entry = self.entries.get_mut(&pane).filter(|entry| entry.probing)?;
         if !ok {
             entry.probing = false;
+            entry.lost = true;
             entry.failures += 1;
             entry.attempts += 1;
             entry.reason = reason(stderr);
@@ -191,10 +204,10 @@ impl ReconnectBook {
         Some(entry)
     }
 
-    /// The tree's view of a waiting pane, `None` for one that is not waiting.
+    /// The tree's view of a pane whose link is lost, `None` for any other.
     #[must_use]
     pub fn readback(&self, pane: Uuid) -> Option<ControlReconnect> {
-        self.entries.get(&pane).map(|entry| ControlReconnect {
+        self.lost(pane).map(|entry| ControlReconnect {
             failures: i64::from(entry.failures),
             reason: entry.reason.clone(),
         })
@@ -315,7 +328,11 @@ mod tests {
     }
 
     fn waiting(cover: bool) -> Wait {
-        Wait { cover, reclaim: None }
+        Wait {
+            cover,
+            reclaim: None,
+            lost: true,
+        }
     }
 
     struct Fixture {
@@ -533,12 +550,32 @@ mod tests {
         let reclaim = |nonce: &str| Wait {
             cover: true,
             reclaim: Some(nonce.to_owned()),
+            lost: true,
         };
         book.wait(f.pane, f.session, "mini", reclaim("n1"), f.t0);
         book.wait(f.pane, f.session, "mini", reclaim("n2"), f.t0);
         book.due(f.t0);
         let entry = book.finished(f.pane, true, "", f.t0).unwrap();
         assert_eq!(entry.reclaim.as_deref(), Some("n1"));
+    }
+
+    #[test]
+    fn a_wait_on_a_host_that_answers_reads_lost_only_once_a_probe_fails() {
+        let f = Fixture::new();
+        let mut book = ReconnectBook::default();
+        book.resumed(f.pane, f.t0);
+        let backoff = Wait {
+            cover: true,
+            reclaim: None,
+            lost: false,
+        };
+        book.wait(f.pane, f.session, "mini", backoff, f.t0);
+        assert!(book.waiting(f.pane));
+        assert!(book.lost(f.pane).is_none() && book.readback(f.pane).is_none());
+        assert!(book.due(f.at(0.5)).is_empty(), "it backs off all the same");
+        assert_eq!(book.due(f.at(1.0)), [f.pane]);
+        book.finished(f.pane, false, "", f.at(1.0));
+        assert!(book.lost(f.pane).is_some() && book.readback(f.pane).is_some());
     }
 
     #[test]

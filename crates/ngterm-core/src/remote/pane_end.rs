@@ -303,11 +303,11 @@ impl Core {
     }
 
     /// The panel over the pane carrying `token` at `now`: reconnecting while it waits to be attached again, else
-    /// its ended notice.
+    /// its ended notice. A pane that only backs off from a host that answers shows none.
     #[must_use]
     pub fn pane_notice(&self, token: &str, now: Instant) -> Option<PaneNotice> {
         let pane = Uuid::parse_str(token).ok()?;
-        if let Some(entry) = self.remote.viewer.reconnects.entry(pane) {
+        if let Some(entry) = self.remote.viewer.reconnects.lost(pane) {
             return Some(PaneNotice::Reconnecting {
                 host: entry.host.clone(),
                 note: self.remote.viewer.reconnects.note(pane, now),

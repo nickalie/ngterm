@@ -366,13 +366,15 @@ impl Core {
     }
 
     /// Attaches the held `pane` of `session` again, as `host` lists it running ([`super::ended_rows`]). One whose last
-    /// attach ended soon after it started waits as after a lost link, so attaches that keep ending back off.
+    /// attach started a short time ago waits first, so attaches that keep ending back off. The origin answered, so the
+    /// pane does not show a lost link.
     pub(super) fn reattach_running(&mut self, session: Uuid, pane: Uuid, host: &str, now: Instant) {
         let viewer = &mut self.remote.viewer;
         if viewer.reconnects.resumed_lately(pane, now) {
             let wait = Wait {
                 cover: true,
                 reclaim: None,
+                lost: false,
             };
             viewer.reconnects.wait(pane, session, host, wait, now);
             viewer.pane_ends.clear_pane(pane);

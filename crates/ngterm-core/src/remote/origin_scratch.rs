@@ -180,6 +180,7 @@ impl Core {
         let wait = Wait {
             cover: false,
             reclaim: self.live.leads.reclaim_after_drop(client),
+            lost: true,
         };
         self.remote.viewer.reconnects.wait(client, session, &host, wait, now);
         true

@@ -1295,6 +1295,7 @@ impl Core {
         let wait = Wait {
             cover: self.live.leads.role(pane).is_some() || self.live.leads.reattaching(pane),
             reclaim: self.live.leads.reclaim_after_drop(pane),
+            lost: true,
         };
         let library = self.library();
         let Some(found) = library.held_session(session) else {
@@ -1384,6 +1385,7 @@ impl Core {
         let wait = Wait {
             cover: entry.cover,
             reclaim: entry.reclaim,
+            lost: entry.lost,
         };
         self.remote
             .viewer

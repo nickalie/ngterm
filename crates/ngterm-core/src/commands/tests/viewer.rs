@@ -2124,6 +2124,36 @@ fn a_running_pane_whose_attaches_keep_ending_backs_off() {
 }
 
 #[test]
+fn a_pane_that_backs_off_reads_as_lost_only_once_its_host_does_not_answer() {
+    let mut viewer = viewer_with(false);
+    viewer.connect(&json!({}));
+    viewer.origin_runs(&[viewer.origin.0]);
+    let pane = viewer.session().pane_identity;
+    let token = wire(pane);
+    for _ in 0..2 {
+        viewer.pane_ends(pane);
+        viewer.settle_checks(Instant::now());
+    }
+    assert!(viewer.fixture.core.reconnect_waiting(&token), "the second attach waits");
+    assert!(viewer.fixture.core.pane_notice(&token, Instant::now()).is_none());
+    let surface = viewer.node()["surfaces"][0].clone();
+    assert!(surface.get("reconnect").is_none() && surface.get("attachEnded").is_none());
+    assert!(!viewer.fixture.core.held_exit_closes(&token));
+
+    *viewer.runner.probe_status.lock().unwrap() = 255;
+    assert!(viewer.fixture.core.retry_pane_reconnect(&token), "a key asks again");
+    for _ in 0..200 {
+        viewer.fixture.core.remote_tick(Instant::now());
+        if viewer.fixture.core.pane_notice(&token, Instant::now()).is_some() {
+            break;
+        }
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    viewer.assert_waits(&token);
+    assert_eq!(viewer.node()["surfaces"][0]["reconnect"]["failures"].as_i64(), Some(1));
+}
+
+#[test]
 fn a_new_shell_ends_the_wait_of_a_pane_that_backs_off() {
     let mut viewer = viewer_with(false);
     viewer.connect(&json!({}));
