@@ -24,7 +24,7 @@ from http.server import BaseHTTPRequestHandler
 from pathlib import Path
 
 import pytest
-from agterm_conformance import clock, loopback, transport
+from agterm_conformance import adopted_process, clock, loopback, transport
 from agterm_conformance.match import assert_ok, find_session
 from agterm_conformance.plugin import CliProcess
 from agterm_conformance.wait import wait_until
@@ -472,7 +472,7 @@ class StubModel(BaseHTTPRequestHandler):
         self.server.requests.append(messages)
         role, text = messages[-1]
         if role == "user" and "SLOW" in text:
-            call = {"name": "bash", "arguments": json.dumps({"command": f"sleep {PI_TIMEOUT:.0f}"})}
+            call = {"name": "bash", "arguments": json.dumps({"command": self.server.tool})}
             delta = {"role": "assistant", "tool_calls": [{"index": 0, "id": "call", "type": "function", "function": call}]}
             reason = "tool_calls"
         else:
@@ -541,8 +541,16 @@ class RealPi:
 
     def start(self, *args: str) -> None:
         """Starts Pi and returns when its waiter reads the mailbox, which is after its editor takes text."""
+        # The waiter of a Pi that quit leaves its claim file.
+        _claim(self.pane).unlink(missing_ok=True)
         self.type(shlex.join(["sh", str(self.start_script), *args]) + "\n")
         wait_until(_claim(self.pane).exists, timeout=PI_TIMEOUT)
+
+    def waiter_pid(self) -> int:
+        """The process that the claim names, when the claim is written."""
+        claim = _claim(self.pane)
+        wait_until(lambda: claim.exists() and "-" in claim.read_text(encoding="utf-8"), timeout=PI_TIMEOUT)
+        return int(claim.read_text(encoding="utf-8").split("-")[0])
 
     def quit(self) -> None:
         self.type("/quit\n")
@@ -555,6 +563,7 @@ class RealPi:
 def stub_model():
     with loopback.serve(StubModel) as server:
         server.requests = []
+        server.tool = f"sleep {PI_TIMEOUT:.0f}"
         yield server
 
 
@@ -577,10 +586,64 @@ def _copies(messages: list[tuple[str, str]]) -> int:
 
 @pytest.mark.requires("posix-shell", reason="the pane's shell starts pi")
 class TestRealPi:
-    """Mail that Pi records after the abort of a turn, so that no model answers it in that session."""
+    """Mail that wakes an idle Pi or goes into its turn, and mail that Pi records after the abort of a turn, so that no
+    model answers it in that session."""
 
     # Not a skip: CI has no pi, and `--must-pass agent-chat` fails a run for each skipped test of this module.
     __test__ = PI is not None
+
+    def test_mail_wakes_an_idle_pi_one_time(self, pane, ctl, tmp_path, stub_model):
+        sender = Pane(pane.cli, ctl)
+        try:
+            pi = RealPi(pane, tmp_path, PI, stub_model.server_port)
+            pi.start()
+            pane.send("wake up", sender=sender.address)
+            wait_until(lambda: stub_model.requests, timeout=PI_TIMEOUT)
+            assert stub_model.requests[0] == [("user", _one(sender.address, "wake up"))]
+            wait_until(lambda: pane.waiting() == [], timeout=PI_TIMEOUT)
+            settled = clock.monotonic() + PI_SETTLE
+            wait_until(lambda: clock.monotonic() >= settled)
+            assert len(stub_model.requests) == 1
+            waiter = pi.waiter_pid()
+            assert adopted_process.alive(waiter)
+            pi.quit()
+            wait_until(lambda: not adopted_process.alive(waiter), timeout=PI_TIMEOUT)
+        finally:
+            sender.close()
+
+    def test_mail_goes_into_the_turn_of_pi_after_the_tool_call(self, pane, tmp_path, stub_model):
+        gate = tmp_path / "gate"
+        stub_model.tool = f"until [ -e {shlex.quote(str(gate))} ]; do sleep 0.1; done; echo tool ended"
+        pi = _pi_with_mail_in_a_turn(pane, tmp_path, stub_model)
+        assert pane.waiting() == ["held mail"]
+        gate.touch()
+        wait_until(lambda: len(stub_model.requests) > 1, timeout=PI_TIMEOUT)
+        tool, mail = stub_model.requests[1][-2:]
+        assert (tool[0], tool[1].strip()) == ("tool", "tool ended")
+        assert mail == ("user", _one_outside("held mail"))
+        assert _copies(stub_model.requests[1]) == 1
+        wait_until(lambda: pane.waiting() == [], timeout=PI_TIMEOUT)
+        pi.type("go on\n")
+        wait_until(lambda: len(stub_model.requests) > 2, timeout=PI_TIMEOUT)
+        assert _copies(stub_model.requests[2]) == 1
+        pi.quit()
+
+    @pytest.mark.parametrize("args", [("-p",), ("--mode", "json")], ids=["print", "json"])
+    def test_a_pi_that_is_not_interactive_takes_no_mail(self, pane, tmp_path, stub_model, args):
+        gate = tmp_path / "gate"
+        stub_model.tool = f"until [ -e {shlex.quote(str(gate))} ]; do sleep 0.1; done"
+        pi = RealPi(pane, tmp_path, PI, stub_model.server_port)
+        pane.send("for the interactive pi")
+        pi.type(shlex.join(["sh", str(pi.start_script), *args, "SLOW: run the tool"]) + "\n")
+        wait_until(lambda: stub_model.requests, timeout=PI_TIMEOUT)
+        settled = clock.monotonic() + PI_SETTLE
+        wait_until(lambda: clock.monotonic() >= settled)
+        assert not _claim(pane).exists()
+        gate.touch()
+        wait_until(lambda: "PI-ENDED" in pi.screen(), timeout=PI_TIMEOUT)
+        assert len(stub_model.requests) == 2
+        assert all("ngterm mail:" not in text for request in stub_model.requests for _, text in request)
+        assert pane.waiting() == ["for the interactive pi"]
 
     def test_a_new_session_of_pi_gets_the_mail_that_no_model_answered(self, pane, tmp_path, stub_model):
         pi = _pi_with_mail_in_a_turn(pane, tmp_path, stub_model)
