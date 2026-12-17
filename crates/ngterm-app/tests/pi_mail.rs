@@ -29,11 +29,12 @@ async function fire(delay) {
 }
 
 const letter = (ids, text) => JSON.stringify({ ids, text }) + '\n';
+const answer = (stopReason = 'stop') => ({ message: { role: 'assistant', content: [], stopReason } });
 const user = text => ({ message: { role: 'user', content: [{ type: 'text', text }] } });
 
 // One Pi in a pane. `exec` fakes the adapters: a mail waiter holds until the test answers it or its signal aborts it,
 // an acknowledgement exits with the next code of `ackCodes` (0 when none is left).
-function setup({ mode = 'tui', owner, pane = 'pane-1', session = 'session-1', throws = false, ackCodes = [], carry = false } = {}) {
+function setup({ mode = 'tui', owner, pane = 'pane-1', session = 'session-1', throws = false, ackCodes = [], carry = false, branch = [] } = {}) {
   timers.clear();
   if (!carry) delete globalThis[Symbol.for('ngterm-agent-mail.unacked')];
   delete process.env.NGTERM_PI_MAIL_PID;
@@ -61,12 +62,13 @@ function setup({ mode = 'tui', owner, pane = 'pane-1', session = 'session-1', th
         pi.waits.push(wait);
       });
     },
+    appendEntry(customType, data) { branch.push({ type: 'custom', customType, data }); },
     sendUserMessage(text, options) {
       if (pi.refuse) throw new Error('refused');
       pi.sent.push({ text, options });
     },
   });
-  const ctx = { mode, isIdle: () => pi.idle, ui: { getEditorText: () => pi.editor } };
+  const ctx = { mode, isIdle: () => pi.idle, ui: { getEditorText: () => pi.editor }, sessionManager: { getBranch: () => branch } };
   pi.emit = (type, event = {}) => Promise.all((handlers.get(type) ?? []).map(handler => Promise.resolve(handler({ type, ...event }, ctx))));
   pi.start = async (reason = 'new') => { await pi.emit('session_start', { reason }); await flush(); };
   return pi;
@@ -84,7 +86,7 @@ for (const platform of ['linux', 'darwin', 'win32']) {
     ? ['powershell.exe', ['-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-File', adapter.replace(/\.sh$/, '.ps1')]]
     : [adapter, []];
 
-  // Point 1: in a turn the mail goes in as a steer; it is removed only after Pi records it.
+  // Point 1: in a turn the mail goes in as a steer; it is removed only after a model answers it.
   const turn = setup();
   assert.equal(process.env.NGTERM_PI_MAIL_PID, String(process.pid), 'the Pi of the pane marks its children');
   await turn.start();
@@ -104,6 +106,7 @@ for (const platform of ['linux', 'darwin', 'win32']) {
   await turn.emit('message_start', { message: { role: 'assistant', content: [{ type: 'text', text: 'ngterm mail: 2 messages' }] } });
   assert.deepEqual(delays(), [3000]);
   await turn.emit('message_start', user('ngterm mail: 2 messages'));
+  await turn.emit('message_end', answer());
   await fire(0);
   assert.deepEqual(turn.acks, [['m1', 'm2']]);
   assert.equal(turn.calls.at(-1).program, program);
@@ -119,6 +122,7 @@ for (const platform of ['linux', 'darwin', 'win32']) {
   assert.deepEqual(wake.sent, [{ text: 'ngterm mail: wake', options: { deliverAs: 'steer' } }]);
   assert.deepEqual(delays(), [10000], 'Pi stays idle while it checks the auth of the steer');
   await wake.emit('message_start', user('ngterm mail: wake'));
+  await wake.emit('message_end', answer());
   await fire(0);
   assert.deepEqual(wake.acks, [['m3']]);
 
@@ -148,6 +152,7 @@ for (const platform of ['linux', 'darwin', 'win32']) {
   refused.waits[3].answer(letter(['m4'], 'ngterm mail: refused'));
   await flush();
   await refused.emit('message_start', user('ngterm mail: refused'));
+  await refused.emit('message_end', answer());
   await fire(0);
   assert.deepEqual(refused.acks, [['m4']], 'the mail is acknowledged one time');
   await fire(0);
@@ -181,6 +186,7 @@ for (const platform of ['linux', 'darwin', 'win32']) {
   escaped.idle = true;
   assert.deepEqual(delays(), [30000], 'after Esc the mail does not go again at once');
   await escaped.emit('message_start', user('ngterm mail: esc\n\nand the words of the user'));
+  await escaped.emit('message_end', answer());
   await fire(0);
   assert.deepEqual(escaped.acks, [['e1']], 'the user sent the mail from the editor');
   assert.equal(escaped.sent.length, 1);
@@ -217,6 +223,78 @@ for (const platform of ['linux', 'darwin', 'win32']) {
   await fire(30000);
   assert.deepEqual(delays(), [1000], 'a run without the mail gives it back');
 
+  // Pi records the queued steer after an abort, so no model gets it. The mail waits for the session that comes next.
+  const recordUnanswered = async (pi, id, stopReason = 'aborted') => {
+    await pi.start();
+    await fire(0);
+    pi.idle = false;
+    pi.waits[0].answer(letter([id], `ngterm mail: ${id}`));
+    await flush();
+    await pi.emit('message_start', user(`ngterm mail: ${id}`));
+    assert.deepEqual(delays(), [3000]);
+    await fire(3000);
+    assert.equal(pi.waits.length, 1, 'no waiter runs between the record and the answer');
+    await pi.emit('message_end', answer(stopReason));
+    pi.idle = true;
+    await pi.emit('agent_settled', { aborted: stopReason === 'aborted' });
+    assert.deepEqual(pi.acks, [], 'mail that no model answered stays in the mailbox');
+  };
+  const oldBranch = [];
+  const replaced = setup({ branch: oldBranch });
+  await recordUnanswered(replaced, 'n1');
+  await replaced.emit('session_shutdown', { reason: 'new' });
+  assert.deepEqual(replaced.acks, [], 'a new session does not remove the mail of the old one');
+  assert.deepEqual(delays(), []);
+  const fresh = setup({ owner: String(process.pid), carry: true });
+  await fresh.start('new');
+  await fire(0);
+  assert.equal(fresh.waits[0].args.includes('--except'), false, 'the new session gets the mail');
+  fresh.waits[0].answer(letter(['n1'], 'ngterm mail: n1'));
+  await flush();
+  assert.equal(fresh.sent.length, 1);
+  await fresh.emit('message_start', user('ngterm mail: n1'));
+  await fresh.emit('message_end', answer('toolUse'));
+  await fire(0);
+  assert.deepEqual(fresh.acks, [['n1']]);
+
+  // The old session has the mail: a Pi that continues it does not get a second copy.
+  const resumed = setup({ branch: oldBranch });
+  await resumed.start('startup');
+  await fire(5000);
+  assert.deepEqual(resumed.waits[0].args.slice(-2), ['--except', 'n1']);
+  await resumed.emit('message_end', answer());
+  assert.equal(resumed.waits[0].options.signal.aborted, true);
+  await fire(0);
+  assert.deepEqual(resumed.acks, [['n1']]);
+
+  // After Esc or a model error, the session stays: new mail wakes Pi, and the next answer removes both.
+  for (const stopReason of ['aborted', 'error']) {
+    const kept = setup();
+    await recordUnanswered(kept, 'k1', stopReason);
+    await fire(0);
+    assert.deepEqual(kept.waits[1].args.slice(-2), ['--except', 'k1']);
+    kept.waits[1].answer(letter(['k2'], 'ngterm mail: k2'));
+    await flush();
+    assert.equal(kept.sent.length, 2);
+    await kept.emit('message_end', answer());
+    assert.deepEqual(delays(), [10000], 'an answer does not disturb the mail in flight');
+    await kept.emit('message_start', user('ngterm mail: k2'));
+    await kept.emit('message_end', answer());
+    await fire(0);
+    assert.deepEqual(kept.acks, [['k1', 'k2']]);
+  }
+
+  // /tree goes to a branch without the mail.
+  const treeBranch = [];
+  const moved = setup({ branch: treeBranch });
+  await recordUnanswered(moved, 'b1');
+  await fire(0);
+  treeBranch.length = 0;
+  await moved.emit('session_tree');
+  assert.equal(moved.waits[1].options.signal.aborted, true);
+  await fire(0);
+  assert.equal(moved.waits[2].args.includes('--except'), false, 'the branch without the mail gets it');
+
   // Another extension adds a prefix to the input: the recorded text holds the mail.
   const transformed = setup();
   await transformed.start();
@@ -224,6 +302,7 @@ for (const platform of ['linux', 'darwin', 'win32']) {
   transformed.waits[0].answer(letter(['t1'], 'ngterm mail: t'));
   await flush();
   await transformed.emit('message_start', user('[12:00] ngterm mail: t'));
+  await transformed.emit('message_end', answer());
   await fire(0);
   assert.deepEqual(transformed.acks, [['t1']]);
 
@@ -260,6 +339,7 @@ for (const platform of ['linux', 'darwin', 'win32']) {
   failedAck.waits[0].answer(letter(['m6'], 'ngterm mail: ack'));
   await flush();
   await failedAck.emit('message_start', user('ngterm mail: ack'));
+  await failedAck.emit('message_end', answer());
   await fire(0);
   assert.equal(failedAck.waits.length, 1, 'no waiter reads the mail again while its ack is open');
   await fire(1000);
@@ -273,6 +353,7 @@ for (const platform of ['linux', 'darwin', 'win32']) {
   stopped.waits[0].answer(letter(['m7'], 'ngterm mail: one'));
   await flush();
   await stopped.emit('message_start', user('ngterm mail: one'));
+  await stopped.emit('message_end', answer());
   await fire(0);
   stopped.holdAcks = true;
   const stopping = stopped.emit('session_shutdown', { reason: 'reload' });
@@ -358,7 +439,7 @@ for (const platform of ['linux', 'darwin', 'win32']) {
   const held = setup();
   await held.start();
   await fire(0);
-  for (const type of ['session_start', 'agent_start', 'message_start', 'agent_settled', 'session_shutdown']) {
+  for (const type of ['session_start', 'agent_start', 'message_start', 'message_end', 'agent_settled', 'session_tree', 'session_shutdown']) {
     assert.equal(await settles(held.emit(type, user('x'))), true, `${type} waits on the mail`);
   }
 }

@@ -1,7 +1,8 @@
 Pi takes the mail of its pane. The Pi extension waits for mail with `ngterm-agent-mail pi --wait --agent-pid PID`,
 which reads the mailbox and removes nothing, and gives the text to Pi as a steer: in a turn Pi adds it after the tool
-calls, and an idle Pi starts a turn with it. When Pi records the user message, the extension removes the mail with
-`ngterm-agent-mail pi --ack ID...`. Thus mail that Pi refuses, or drops when it stops, stays in the mailbox. Only the
+calls, and an idle Pi starts a turn with it. When a model answers the message, the extension removes the mail with
+`ngterm-agent-mail pi --ack ID...`. Thus mail that Pi refuses, drops when it stops, or leaves in an old session with no
+answer, stays in the mailbox. A session entry and `--except` keep it from the session that has it already. Only the
 interactive Pi of the pane takes mail. The mail adapters name the pi forms, and the PowerShell form runs them without
 a payload. Upstream has no agent mail.
 Applied after 0016-copilot-windows.patch.
@@ -51,7 +52,7 @@ index e7307cbf0..ba6ef0bdf 100644
  if ([Console]::IsInputRedirected) {
    try {
 diff --git a/ngterm-agent-mail.sh b/ngterm-agent-mail.sh
-index 08671ea6f..83b4049d6 100755
+index 08671ea6f..e42613bee 100755
 --- a/ngterm-agent-mail.sh
 +++ b/ngterm-agent-mail.sh
 @@ -1,8 +1,10 @@
@@ -62,12 +63,12 @@ index 08671ea6f..83b4049d6 100755
  #   ngterm-agent-mail.sh claude          # Claude Code PostToolUse: the mail as added context
  #   ngterm-agent-mail.sh claude --wait   # Claude Code SessionStart and Stop, asyncRewake: wake an idle agent
 +#   ngterm-agent-mail.sh pi --wait --agent-pid PID   # the Pi extension: wait, print the mail as JSON, remove nothing
-+#   ngterm-agent-mail.sh pi --ack ID...              # the Pi extension: remove the messages that Pi recorded
++#   ngterm-agent-mail.sh pi --ack ID...              # the Pi extension: remove the messages that a model answered
  #
  # Installed by ngterm's Help ▸ Install Agent Status Hooks command. An ngterm extension beyond upstream, whose agents
  # read their mailbox (`ngtermctl msg read`) only when they decide to.
 diff --git a/pi/ngterm-status.ts b/pi/ngterm-status.ts
-index 1c57a624f..7baa3e5d3 100644
+index 1c57a624f..fbc59b80a 100644
 --- a/pi/ngterm-status.ts
 +++ b/pi/ngterm-status.ts
 @@ -1,28 +1,30 @@
@@ -82,8 +83,9 @@ index 1c57a624f..7baa3e5d3 100644
  
  import { homedir } from "node:os";
 -import { join } from "node:path";
+-import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
 +import { dirname, join } from "node:path";
- import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
++import type { ExtensionAPI, ExtensionContext } from "@earendil-works/pi-coding-agent";
  
  export default function (pi: ExtensionAPI) {
    const wrapper = join(homedir(), ".config", "ngterm", "agent-status", "ngterm-agent-status.sh");
@@ -111,7 +113,7 @@ index 1c57a624f..7baa3e5d3 100644
    let last: Promise<void> = Promise.resolve();
    function report(args: string[]): Promise<void> {
      if (!process.env.NGTERM_SESSION_ID) return Promise.resolve();
-@@ -44,4 +46,161 @@ export default function (pi: ExtensionAPI) {
+@@ -44,4 +46,203 @@ export default function (pi: ExtensionAPI) {
    pi.on("agent_settled", async () => {
      await report(["completed", "--auto-reset"]);
    });
@@ -121,10 +123,13 @@ index 1c57a624f..7baa3e5d3 100644
 +
 +// The mail of the pane (`ngtermctl msg send`) goes to the interactive Pi of the pane as a user message. A waiter
 +// (`ngterm-agent-mail pi --wait`) reads the mailbox and removes nothing. The text goes to Pi as a steer: in a turn Pi
-+// adds it after the tool calls, and an idle Pi starts a turn with it. When Pi records the message, `--ack` removes it.
-+// Thus mail that Pi refuses, or drops when it stops, stays in the mailbox. No handler waits for the mail.
++// adds it after the tool calls, and an idle Pi starts a turn with it. When a model answers the message, `--ack` removes
++// it. Thus mail that Pi refuses, or drops when it stops, or records in a session that the user leaves before an answer,
++// stays in the mailbox for the next session. No handler waits for the mail.
 +const OWNER = "NGTERM_PI_MAIL_PID";
-+// The ids that Pi recorded and the mailbox still holds. They stay in the process, so the next session of the same Pi
++// The session entry with the ids of recorded mail that no model answered: a session that the user resumes has that mail.
++const TAKEN_ENTRY = "ngterm-agent-mail";
++// The ids that a model answered and the mailbox still holds. They stay in the process, so the next session of the same Pi
 +// removes them before it reads the mailbox again.
 +const UNACKED = Symbol.for("ngterm-agent-mail.unacked");
 +const RETRY_MS = 1_000;
@@ -154,6 +159,8 @@ index 1c57a624f..7baa3e5d3 100644
 +  // The one timer: the next read, or the check of the delivery in flight.
 +  let timer: ReturnType<typeof setTimeout> | undefined;
 +  let inFlight: Delivery | undefined;
++  // The ids that this session recorded and no model answered.
++  let taken: string[] = [];
 +  let retry = 0;
 +
 +  const unacked = () => store[UNACKED] ?? [];
@@ -193,6 +200,11 @@ index 1c57a624f..7baa3e5d3 100644
 +  // Pi holds a delivery while it runs or compacts, and while its editor holds the text: Esc puts a queued steer there.
 +  const holds = (delivery: Delivery) => !idle() || editorText().includes(delivery.text);
 +
++  function stopWaiter() {
++    waiter?.abort();
++    waiter = undefined;
++  }
++
 +  // A delivery is in flight until Pi records it or gives it back. An idle Pi that refuses the text (no model) starts
 +  // no run, so no event tells it. Thus the check repeats until Pi no longer holds it.
 +  async function next() {
@@ -201,9 +213,11 @@ index 1c57a624f..7baa3e5d3 100644
 +    if (!active || waiter) return;
 +    if (inFlight) return holds(inFlight) ? later(CHECK_MS) : giveBack();
 +    if (unacked().length > 0) return (await acknowledge()) ? later(0) : backOff();
++    if (taken.length > 0 && !idle()) return later(CHECK_MS);
 +    const controller = new AbortController();
 +    waiter = controller;
-+    const result = await run(["--wait", "--agent-pid", String(process.pid)], { signal: controller.signal });
++    const except = taken.length > 0 ? ["--except", ...taken] : [];
++    const result = await run(["--wait", "--agent-pid", String(process.pid), ...except], { signal: controller.signal });
 +    if (waiter !== controller) return;
 +    waiter = undefined;
 +    inFlight = result?.code === 0 ? parse(result.stdout) : undefined;
@@ -223,6 +237,7 @@ index 1c57a624f..7baa3e5d3 100644
 +    active = true;
 +    idle = () => ctx.isIdle();
 +    editorText = () => ctx.ui.getEditorText();
++    taken = takenIn(ctx);
 +    starting = event.reason === "startup";
 +    later(starting ? STARTUP_MS : 0);
 +  });
@@ -234,27 +249,56 @@ index 1c57a624f..7baa3e5d3 100644
 +  // Another extension can change the text of the input, for example add a prefix. The recorded text then holds it.
 +  pi.on("message_start", (event) => {
 +    if (!inFlight || event.message.role !== "user" || !textOf(event.message.content).includes(inFlight.text)) return;
-+    store[UNACKED] = [...unacked(), ...inFlight.ids];
++    taken = [...taken, ...inFlight.ids];
 +    inFlight = undefined;
 +    retry = 0;
++    later(CHECK_MS);
++  });
++
++  pi.on("message_end", (event) => {
++    if (!active || taken.length === 0 || event.message.role !== "assistant") return;
++    if (event.message.stopReason === "aborted" || event.message.stopReason === "error") return;
++    store[UNACKED] = [...unacked(), ...taken];
++    taken = [];
++    if (inFlight) return;
++    stopWaiter();
 +    later(0);
 +  });
 +
 +  // After Esc the user sends the steer from the editor or deletes it: a deleted steer goes again after PARKED_MS.
-+  pi.on("agent_settled", (event) => {
++  pi.on("agent_settled", (event, ctx) => {
 +    if (inFlight && event.aborted) later(PARKED_MS);
++    if (!active || taken.length === 0) return;
++    if (!inFlight) later(0);
++    const known = takenIn(ctx);
++    const ids = taken.filter((id) => !known.includes(id));
++    if (ids.length > 0) pi.appendEntry(TAKEN_ENTRY, { ids });
++  });
++
++  // The user can go to a branch of the session that does not have the mail.
++  pi.on("session_tree", (_event, ctx) => {
++    if (!active) return;
++    taken = takenIn(ctx);
++    if (inFlight) return;
++    stopWaiter();
++    later(0);
 +  });
 +
 +  // Pi waits for this handler, so it quits or starts its next session only after the ack.
 +  pi.on("session_shutdown", async () => {
 +    active = false;
 +    starting = false;
-+    waiter?.abort();
-+    waiter = undefined;
++    stopWaiter();
 +    clearTimeout(timer);
 +    inFlight = undefined;
 +    if (unacked().length > 0) await acknowledge();
 +  });
++}
++
++function takenIn(ctx: ExtensionContext): string[] {
++  return ctx.sessionManager
++    .getBranch()
++    .flatMap((entry) => (entry.type === "custom" && entry.customType === TAKEN_ENTRY ? (entry.data as Delivery).ids : []));
 +}
 +
 +function parse(stdout: string): Delivery | undefined {

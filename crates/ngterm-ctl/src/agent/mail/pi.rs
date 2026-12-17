@@ -3,8 +3,9 @@
 //!
 //! `--wait` reads the mailbox and removes nothing. When mail waits, it prints one JSON line `{"ids": [...], "text":
 //! "..."}` and exits 0. The text has the same form as the mail of Claude Code ([`render`]). The extension gives the
-//! text to Pi as a user message. When Pi records that message, the extension runs `--ack` with the ids. Thus a message
-//! that Pi refuses, or loses when it stops, stays in the mailbox for the next delivery.
+//! text to Pi as a user message. When a model answers that message, the extension runs `--ack` with the ids. Thus a
+//! message that Pi refuses, or loses when it stops or changes its session, stays in the mailbox for the next delivery.
+//! `--except` names the messages that the session of Pi has and no model answered: the waiter leaves them out.
 //!
 //! A waiter stops with no output when a newer waiter claims the pane, when the pane or the app is gone, and when the
 //! process that `--agent-pid` names ends (Pi on each system: on Windows a PowerShell adapter is between the two).
@@ -44,14 +45,14 @@ pub(super) fn run(mail: &Mail, env: &dyn Env) -> Result<(), Failure> {
         let reply = client::send_within(&socket, &ack_request(identity, mail.ack.clone()), READ_DEADLINE)?;
         return acked(&reply).map(|_| ());
     }
-    if let Some(messages) = wait(&socket, &identity, mail.agent_pid) {
+    if let Some(messages) = wait(&socket, &identity, mail.agent_pid, &mail.except) {
         println!("{}", output(&messages));
     }
     Ok(())
 }
 
 /// Waits for mail in the pane's mailbox, holding the pane's claim; `None` when the waiter must stop.
-fn wait(socket: &Path, identity: &str, agent: Option<u32>) -> Option<Vec<BusMessage>> {
+fn wait(socket: &Path, identity: &str, agent: Option<u32>, except: &[String]) -> Option<Vec<BusMessage>> {
     let claim = Claim::take(socket, identity);
     let mut waiting = LiveWaiting {
         socket: socket.to_owned(),
@@ -60,7 +61,7 @@ fn wait(socket: &Path, identity: &str, agent: Option<u32>) -> Option<Vec<BusMess
         parent: parent_pid(),
         agent,
     };
-    let mail = poll_mail(&mut waiting, FIRST_READ_DELAY, peeked);
+    let mail = poll_mail(&mut waiting, FIRST_READ_DELAY, |reply| peeked(reply, except));
     if let Some(claim) = &claim {
         claim.release();
     }
@@ -108,9 +109,11 @@ fn result_of(reply: &Reply) -> Result<ControlResult, Failure> {
     Ok(response.result.unwrap_or_default())
 }
 
-/// The messages that a read without removal found.
-fn peeked(reply: &Reply) -> Result<Vec<BusMessage>, Failure> {
-    Ok(result_of(reply)?.messages.unwrap_or_default())
+/// The messages that a read without removal found, without those that `except` names.
+fn peeked(reply: &Reply, except: &[String]) -> Result<Vec<BusMessage>, Failure> {
+    let mut messages = result_of(reply)?.messages.unwrap_or_default();
+    messages.retain(|message| !except.contains(&message.id));
+    Ok(messages)
 }
 
 /// The ids that an acknowledgement removed. An id that is already gone is not an error, as for `msg ack`.

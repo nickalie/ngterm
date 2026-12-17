@@ -8,18 +8,23 @@ stderr. Only the pane's interactive agent takes mail: a subagent's event, a Clau
 Codex rollout not created by its TUI leave it in the mailbox.
 
 Pi has no hooks: its extension runs `agent mail pi --wait`, which prints the mail as JSON and removes nothing, and
-`--ack` with the ids when Pi records the message.
+`--ack` with the ids when a model of Pi answers the message. The tests of the extension itself run the installed one in a
+real `pi` (from PATH) with a model of the test's own, and are not collected where there is no `pi`.
 
 A Codex payload's run is also refused by the argv of a headless Codex among the hook's ancestors (Linux and macOS):
 the suite run under `codex exec` would see its Codex tests refuse."""
 
 import json
+import os
+import shlex
+import shutil
 import threading
 import uuid
+from http.server import BaseHTTPRequestHandler
 from pathlib import Path
 
 import pytest
-from agterm_conformance import clock, transport
+from agterm_conformance import clock, loopback, transport
 from agterm_conformance.match import assert_ok, find_session
 from agterm_conformance.plugin import CliProcess
 from agterm_conformance.wait import wait_until
@@ -31,6 +36,9 @@ pytestmark = pytest.mark.requires(
 
 # How long a waiter may take: it holds its first read a second and reads every half second.
 WAITER_TIMEOUT = 20.0
+# How long a real Pi may take for one step. Its long tool runs for as long, so only an abort ends it.
+PI_TIMEOUT = 60.0
+PI = shutil.which("pi")
 
 
 class Pane:
@@ -370,6 +378,27 @@ def test_pis_waiter_hands_over_every_waiting_message_at_once(pane):
     assert pane.waiting() == ["first", "second"]
 
 
+def test_pis_waiter_leaves_out_the_messages_that_pi_has(pane):
+    pane.send("recorded")
+    held = json.loads(_finished(_pi_waiter(pane)).stdout)["ids"]
+    waiter = _pi_waiter(pane, "--except", *held)
+    wait_until(lambda: _claimed_by(_claim(pane), waiter))
+    pane.send("new")
+    delivery = json.loads(_finished(waiter).stdout)
+    assert delivery["text"] == _one_outside("new")
+    assert set(delivery["ids"]).isdisjoint(held)
+    assert pane.waiting() == ["recorded", "new"]
+
+
+def _finished(waiter: CliProcess):
+    try:
+        result = waiter.finish(timeout=WAITER_TIMEOUT)
+    finally:
+        waiter.close()
+    assert (result.returncode, result.stderr) == (0, ""), result
+    return result
+
+
 def test_pis_waiter_ends_quietly_when_its_pi_ends(pane, ctl):
     other = Pane(pane.cli, ctl)
     # a stand-in for Pi: a process of the suite's own that runs until the suite stops it
@@ -419,5 +448,158 @@ def test_the_ack_is_for_pi_only(pane):
     pane.send("for claude")
     result = pane.mail("claude", {"hook_event_name": "Stop"}, extra=("--ack", "x"))
     assert result.returncode == 64 and result.stdout == "", result
-    assert "--ack and --agent-pid are for pi only" in result.stderr, result
+    assert "--ack, --agent-pid and --except are for pi only" in result.stderr, result
     assert pane.waiting() == ["for claude"]
+
+
+class StubModel(BaseHTTPRequestHandler):
+    """An OpenAI chat endpoint: a prompt that says SLOW gets a long tool call, any other request a short answer."""
+
+    def do_POST(self) -> None:
+        request = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
+        messages = [(m["role"], _text(m.get("content"))) for m in request["messages"] if m["role"] != "system"]
+        self.server.requests.append(messages)
+        role, text = messages[-1]
+        if role == "user" and "SLOW" in text:
+            call = {"name": "bash", "arguments": json.dumps({"command": f"sleep {PI_TIMEOUT:.0f}"})}
+            delta = {"role": "assistant", "tool_calls": [{"index": 0, "id": "call", "type": "function", "function": call}]}
+            reason = "tool_calls"
+        else:
+            delta, reason = {"role": "assistant", "content": "stub answer"}, "stop"
+        self.send_response(200)
+        self.send_header("Content-Type", "text/event-stream")
+        self.end_headers()
+        for choice in ({"delta": delta}, {"delta": {}, "finish_reason": reason}):
+            chunk = {"id": "c", "object": "chat.completion.chunk", "created": 0, "model": "stub",
+                     "choices": [{"index": 0, **choice}]}
+            self.wfile.write(f"data: {json.dumps(chunk)}\n\n".encode())
+        self.wfile.write(b"data: [DONE]\n\n")
+
+    def log_message(self, *_args) -> None:
+        pass
+
+
+def _text(content) -> str:
+    return content if isinstance(content, str) else "".join(part.get("text", "") for part in content or [])
+
+
+class RealPi:
+    """The `pi` on PATH in a pane, with a home of the test's own that holds the installed extension."""
+
+    def __init__(self, pane: Pane, root: Path, program: str, port: int) -> None:
+        self.pane = pane
+        self.home = root / "home"
+        agent = self.home / ".pi" / "agent"
+        agent.mkdir(parents=True)
+        model = {"baseUrl": f"http://127.0.0.1:{port}/v1", "api": "openai-completions", "apiKey": "stub",
+                 "models": [{"id": "stub"}]}
+        (agent / "models.json").write_text(json.dumps({"providers": {"stub": model}}), encoding="utf-8")
+        (agent / "settings.json").write_text(json.dumps({"defaultProvider": "stub", "defaultModel": "stub"}),
+                                             encoding="utf-8")
+        self._install()
+        assert "ngterm-agent-mail" in (agent / "extensions" / "ngterm-status.ts").read_text(encoding="utf-8")
+        work = root / "work"
+        work.mkdir()
+        self.start_script = root / "start-pi"
+        self.start_script.write_text(
+            f"cd {shlex.quote(str(work))}\n"
+            f"export HOME={shlex.quote(str(self.home))} PATH={shlex.quote(os.environ['PATH'])} PI_OFFLINE=1\n"
+            f"export NGTERMCTL={shlex.quote(str(pane.cli.ctl_path))}\n"
+            "unset XDG_CONFIG_HOME PI_CODING_AGENT_DIR\n"
+            f'{shlex.quote(program)} "$@"\n'
+            "echo PI''-ENDED\n",
+            encoding="utf-8",
+        )
+
+    def _install(self) -> None:
+        ctl = Path(self.pane.cli.ctl_path)
+        env = dict(self.pane.cli.instance.env, HOME=str(self.home), XDG_CONFIG_HOME=str(self.home / ".config"))
+        process = CliProcess([str(ctl.with_name("ngterm-headless" + ctl.suffix)), "--install-agent-hooks"], env,
+                             self.pane.cli.instance.home, None, False, self.pane.cli.program)
+        try:
+            done = process.finish(timeout=PI_TIMEOUT)
+        finally:
+            process.close()
+        assert done.returncode == 0, done
+
+    def type(self, text: str) -> None:
+        assert_ok(self.pane.ctl.request("session.type", self.pane.sid, text=text))
+
+    def screen(self) -> str:
+        return assert_ok(self.pane.ctl.request("session.text", self.pane.sid))["text"]
+
+    def start(self, *args: str) -> None:
+        """Starts Pi and returns when its waiter reads the mailbox, which is after its editor takes text."""
+        self.type(shlex.join(["sh", str(self.start_script), *args]) + "\n")
+        wait_until(_claim(self.pane).exists, timeout=PI_TIMEOUT)
+
+    def quit(self) -> None:
+        self.type("/quit\n")
+        wait_until(lambda: "PI-ENDED" in self.screen(), timeout=PI_TIMEOUT)
+        self.type("clear\n")
+        wait_until(lambda: "PI-ENDED" not in self.screen(), timeout=PI_TIMEOUT)
+
+
+@pytest.fixture
+def stub_model():
+    with loopback.serve(StubModel) as server:
+        server.requests = []
+        yield server
+
+
+def _pi_with_mail_in_a_turn(pane: Pane, root: Path, model) -> RealPi:
+    """A Pi whose turn runs a long tool and holds mail: Pi records the mail only after the abort of that turn."""
+    pi = RealPi(pane, root, PI, model.server_port)
+    pi.start()
+    pi.type("SLOW: run the tool\n")
+    wait_until(lambda: model.requests, timeout=PI_TIMEOUT)
+    pane.send("held mail")
+    # Pi shows the first line of a steer in its queue
+    wait_until(lambda: "ngterm mail:" in pi.screen(), timeout=PI_TIMEOUT)
+    assert len(model.requests) == 1
+    return pi
+
+
+def _copies(messages: list[tuple[str, str]]) -> int:
+    return sum(text.count("held mail") for role, text in messages if role == "user")
+
+
+@pytest.mark.requires("posix-shell", reason="the pane's shell starts pi")
+class TestRealPi:
+    """Mail that Pi records after the abort of a turn, so that no model answers it in that session."""
+
+    # Not a skip: CI has no pi, and `--must-pass agent-chat` fails a run for each skipped test of this module.
+    __test__ = PI is not None
+
+    def test_a_new_session_of_pi_gets_the_mail_that_no_model_answered(self, pane, tmp_path, stub_model):
+        pi = _pi_with_mail_in_a_turn(pane, tmp_path, stub_model)
+        pi.type("/new\n")
+        wait_until(lambda: len(stub_model.requests) > 1, timeout=PI_TIMEOUT)
+        assert stub_model.requests[1] == [("user", _one_outside("held mail"))]
+        wait_until(lambda: pane.waiting() == [], timeout=PI_TIMEOUT)
+        pi.type("go on\n")
+        wait_until(lambda: len(stub_model.requests) > 2, timeout=PI_TIMEOUT)
+        assert _copies(stub_model.requests[2]) == 1
+        pi.quit()
+
+    def test_a_pi_that_continues_its_session_has_the_unanswered_mail_one_time(self, pane, tmp_path, stub_model):
+        pi = _pi_with_mail_in_a_turn(pane, tmp_path, stub_model)
+        pi.quit()
+        assert pane.waiting() == ["held mail"]
+        pi.start("-c")
+        pi.type("go on\n")
+        wait_until(lambda: len(stub_model.requests) > 1, timeout=PI_TIMEOUT)
+        assert _copies(stub_model.requests[1]) == 1
+        assert stub_model.requests[1][-1] == ("user", "go on")
+        wait_until(lambda: pane.waiting() == [], timeout=PI_TIMEOUT)
+        assert len(stub_model.requests) == 2
+        pi.quit()
+
+    def test_a_pi_that_starts_a_fresh_session_gets_the_unanswered_mail(self, pane, tmp_path, stub_model):
+        pi = _pi_with_mail_in_a_turn(pane, tmp_path, stub_model)
+        pi.quit()
+        pi.start()
+        wait_until(lambda: len(stub_model.requests) > 1, timeout=PI_TIMEOUT)
+        assert stub_model.requests[1] == [("user", _one_outside("held mail"))]
+        wait_until(lambda: pane.waiting() == [], timeout=PI_TIMEOUT)
+        pi.quit()

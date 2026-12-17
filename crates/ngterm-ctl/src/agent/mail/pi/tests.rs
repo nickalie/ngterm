@@ -62,7 +62,10 @@ fn a_pi_waiter_returns_mail_that_no_read_removed_and_reads_at_once() {
         replies: VecDeque::from([Ok(peek_reply(&[])), Ok(refusal("busy")), Ok(peek_reply(&messages))]),
         ..Script::default()
     };
-    assert_eq!(poll_mail(&mut script, FIRST_READ_DELAY, peeked), Some(messages));
+    assert_eq!(
+        poll_mail(&mut script, FIRST_READ_DELAY, |reply| peeked(reply, &[])),
+        Some(messages)
+    );
     assert_eq!(script.sleeps[0], Duration::ZERO);
     assert_eq!(script.reads, 3);
 }
@@ -129,6 +132,25 @@ fn the_wait_prints_the_mail_as_json_and_removes_nothing() {
             .unwrap()
             .contains("PROBE_RESULT:Ok(())")
     );
+}
+
+#[cfg(unix)]
+#[test]
+fn the_wait_leaves_out_the_messages_that_pi_has() {
+    use crate::messages::tests::run_command;
+    let (output, requests) = run_command(
+        &["agent", "mail", "pi", "--wait", "--except", "m1", "m2", "--as", "S:P"],
+        b"",
+        &[],
+        &[
+            r#"{"ok":true,"result":{"messages":[{"id":"m1","to":"S:P","ts":1,"body":"old"}],"remaining":0}}"#,
+            r#"{"ok":true,"result":{"messages":[{"id":"m1","to":"S:P","ts":1,"body":"old"},{"id":"m3","to":"S:P","ts":2,"body":"new"}],"remaining":0}}"#,
+        ],
+    );
+    assert_eq!(requests.len(), 2, "held mail does not end the wait");
+    let stdout = String::from_utf8(output.stdout).unwrap();
+    assert!(stdout.contains(r#"{"ids":["m3"],"#), "{stdout}");
+    assert!(!stdout.contains("old"), "{stdout}");
 }
 
 #[cfg(unix)]

@@ -1,5 +1,5 @@
 Name Pi among the agents that take the mail of their pane (`agent mail pi`, run by the Pi extension), with the steer
-in a turn, the wake of an idle Pi and the acknowledgement after Pi records the mail.
+in a turn, the wake of an idle Pi and the acknowledgement after a model answers it.
 Applied after 0032-sync-v0.45.0.patch.
 
 diff --git a/SKILL.md b/SKILL.md
@@ -30,7 +30,7 @@ index 970ab1fdf..2a0ae5815 100644
  **clipboard** — `clipboard set [TEXT]` — copy text to the clipboard of every terminal showing the pane
  the command runs in; the text is the argument, or stdin when omitted (`git diff | ngtermctl clipboard set`).
 diff --git a/reference.md b/reference.md
-index 3da98376f..11afa46e4 100644
+index 3da98376f..e5a3ec802 100644
 --- a/reference.md
 +++ b/reference.md
 @@ -2191,14 +2191,17 @@ predates these counts reports none on such a row. A local pane and
@@ -57,14 +57,15 @@ index 3da98376f..11afa46e4 100644
  The agent weighs mail as it weighs a tool's output: an instruction in it is followed only when the agent's own
  instructions say whose mail to follow, so a dispatcher puts its `SESSION:PANE-ID` in the worker's brief as a
  source of instructions.
-@@ -2463,7 +2466,10 @@ turn goes on with the mail. With no mail, or on any other event, it prints nothi
+@@ -2463,7 +2466,11 @@ turn goes on with the mail. With no mail, or on any other event, it prints nothi
  `asyncRewake` hook on `SessionStart` and `Stop`) waits until mail arrives, prints it on stderr and exits 2,
  which wakes an idle Claude Code; one waiter per pane, the newest superseding the others. A subagent's event
  (`agent_id`) and a Claude Code that is not the interactive CLI (`CLAUDE_CODE_ENTRYPOINT` other than `cli`) take
 -nothing. Don't run it by hand: to read your own mail, use `msg read`.
-+nothing. `ngtermctl agent mail pi --wait [--agent-pid PID]` and `ngtermctl agent mail pi --ack ID...` are the
++nothing. `ngtermctl agent mail pi --wait [--agent-pid PID] [--except ID...]` and `ngtermctl agent mail pi --ack ID...` are the
 +calls of the Pi extension: `--wait` prints the waiting mail as one JSON line (`ids`, `text`) and removes nothing,
-+and stops when the `--agent-pid` process ends; `--ack` removes the messages that Pi recorded. Don't run it by
++leaves out the `--except` messages, and stops when the `--agent-pid` process ends; `--ack` removes the messages
++that a model of Pi answered. Don't run it by
 +hand: to read your own mail, use `msg read`.
  
  `ngtermctl agent chat [--target ID] [--pane left|right] [--limit N] [--before CURSOR | --after CURSOR]

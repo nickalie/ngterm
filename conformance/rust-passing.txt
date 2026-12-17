@@ -217,6 +217,7 @@ tests/cli/test_agent_mail.py::test_pi_mail_needs_one_mode[no mode]
 tests/cli/test_agent_mail.py::test_pis_waiter_ends_quietly_when_its_pi_ends
 tests/cli/test_agent_mail.py::test_pis_waiter_hands_over_every_waiting_message_at_once
 tests/cli/test_agent_mail.py::test_pis_waiter_hands_the_mail_over_and_keeps_it_until_the_ack
+tests/cli/test_agent_mail.py::test_pis_waiter_leaves_out_the_messages_that_pi_has
 tests/cli/test_agent_mail.py::test_pis_waiter_outside_a_pane_takes_nothing
 tests/cli/test_agent_mail.py::test_the_ack_is_for_pi_only
 tests/cli/test_agent_spawned.py::test_an_agent_another_agent_started_leaves_the_panes_status_alone[a-codex-exec-alone-is-silent]

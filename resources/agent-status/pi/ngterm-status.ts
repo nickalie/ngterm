@@ -6,7 +6,7 @@
 
 import { homedir } from "node:os";
 import { dirname, join } from "node:path";
-import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
+import type { ExtensionAPI, ExtensionContext } from "@earendil-works/pi-coding-agent";
 
 export default function (pi: ExtensionAPI) {
   const wrapper = join(homedir(), ".config", "ngterm", "agent-status", "ngterm-agent-status.sh");
@@ -52,10 +52,13 @@ export default function (pi: ExtensionAPI) {
 
 // The mail of the pane (`ngtermctl msg send`) goes to the interactive Pi of the pane as a user message. A waiter
 // (`ngterm-agent-mail pi --wait`) reads the mailbox and removes nothing. The text goes to Pi as a steer: in a turn Pi
-// adds it after the tool calls, and an idle Pi starts a turn with it. When Pi records the message, `--ack` removes it.
-// Thus mail that Pi refuses, or drops when it stops, stays in the mailbox. No handler waits for the mail.
+// adds it after the tool calls, and an idle Pi starts a turn with it. When a model answers the message, `--ack` removes
+// it. Thus mail that Pi refuses, or drops when it stops, or records in a session that the user leaves before an answer,
+// stays in the mailbox for the next session. No handler waits for the mail.
 const OWNER = "NGTERM_PI_MAIL_PID";
-// The ids that Pi recorded and the mailbox still holds. They stay in the process, so the next session of the same Pi
+// The session entry with the ids of recorded mail that no model answered: a session that the user resumes has that mail.
+const TAKEN_ENTRY = "ngterm-agent-mail";
+// The ids that a model answered and the mailbox still holds. They stay in the process, so the next session of the same Pi
 // removes them before it reads the mailbox again.
 const UNACKED = Symbol.for("ngterm-agent-mail.unacked");
 const RETRY_MS = 1_000;
@@ -85,6 +88,8 @@ function mail(pi: ExtensionAPI, [program, prefix]: [string, string[]], windows: 
   // The one timer: the next read, or the check of the delivery in flight.
   let timer: ReturnType<typeof setTimeout> | undefined;
   let inFlight: Delivery | undefined;
+  // The ids that this session recorded and no model answered.
+  let taken: string[] = [];
   let retry = 0;
 
   const unacked = () => store[UNACKED] ?? [];
@@ -124,6 +129,11 @@ function mail(pi: ExtensionAPI, [program, prefix]: [string, string[]], windows: 
   // Pi holds a delivery while it runs or compacts, and while its editor holds the text: Esc puts a queued steer there.
   const holds = (delivery: Delivery) => !idle() || editorText().includes(delivery.text);
 
+  function stopWaiter() {
+    waiter?.abort();
+    waiter = undefined;
+  }
+
   // A delivery is in flight until Pi records it or gives it back. An idle Pi that refuses the text (no model) starts
   // no run, so no event tells it. Thus the check repeats until Pi no longer holds it.
   async function next() {
@@ -132,9 +142,11 @@ function mail(pi: ExtensionAPI, [program, prefix]: [string, string[]], windows: 
     if (!active || waiter) return;
     if (inFlight) return holds(inFlight) ? later(CHECK_MS) : giveBack();
     if (unacked().length > 0) return (await acknowledge()) ? later(0) : backOff();
+    if (taken.length > 0 && !idle()) return later(CHECK_MS);
     const controller = new AbortController();
     waiter = controller;
-    const result = await run(["--wait", "--agent-pid", String(process.pid)], { signal: controller.signal });
+    const except = taken.length > 0 ? ["--except", ...taken] : [];
+    const result = await run(["--wait", "--agent-pid", String(process.pid), ...except], { signal: controller.signal });
     if (waiter !== controller) return;
     waiter = undefined;
     inFlight = result?.code === 0 ? parse(result.stdout) : undefined;
@@ -154,6 +166,7 @@ function mail(pi: ExtensionAPI, [program, prefix]: [string, string[]], windows: 
     active = true;
     idle = () => ctx.isIdle();
     editorText = () => ctx.ui.getEditorText();
+    taken = takenIn(ctx);
     starting = event.reason === "startup";
     later(starting ? STARTUP_MS : 0);
   });
@@ -165,27 +178,56 @@ function mail(pi: ExtensionAPI, [program, prefix]: [string, string[]], windows: 
   // Another extension can change the text of the input, for example add a prefix. The recorded text then holds it.
   pi.on("message_start", (event) => {
     if (!inFlight || event.message.role !== "user" || !textOf(event.message.content).includes(inFlight.text)) return;
-    store[UNACKED] = [...unacked(), ...inFlight.ids];
+    taken = [...taken, ...inFlight.ids];
     inFlight = undefined;
     retry = 0;
+    later(CHECK_MS);
+  });
+
+  pi.on("message_end", (event) => {
+    if (!active || taken.length === 0 || event.message.role !== "assistant") return;
+    if (event.message.stopReason === "aborted" || event.message.stopReason === "error") return;
+    store[UNACKED] = [...unacked(), ...taken];
+    taken = [];
+    if (inFlight) return;
+    stopWaiter();
     later(0);
   });
 
   // After Esc the user sends the steer from the editor or deletes it: a deleted steer goes again after PARKED_MS.
-  pi.on("agent_settled", (event) => {
+  pi.on("agent_settled", (event, ctx) => {
     if (inFlight && event.aborted) later(PARKED_MS);
+    if (!active || taken.length === 0) return;
+    if (!inFlight) later(0);
+    const known = takenIn(ctx);
+    const ids = taken.filter((id) => !known.includes(id));
+    if (ids.length > 0) pi.appendEntry(TAKEN_ENTRY, { ids });
+  });
+
+  // The user can go to a branch of the session that does not have the mail.
+  pi.on("session_tree", (_event, ctx) => {
+    if (!active) return;
+    taken = takenIn(ctx);
+    if (inFlight) return;
+    stopWaiter();
+    later(0);
   });
 
   // Pi waits for this handler, so it quits or starts its next session only after the ack.
   pi.on("session_shutdown", async () => {
     active = false;
     starting = false;
-    waiter?.abort();
-    waiter = undefined;
+    stopWaiter();
     clearTimeout(timer);
     inFlight = undefined;
     if (unacked().length > 0) await acknowledge();
   });
+}
+
+function takenIn(ctx: ExtensionContext): string[] {
+  return ctx.sessionManager
+    .getBranch()
+    .flatMap((entry) => (entry.type === "custom" && entry.customType === TAKEN_ENTRY ? (entry.data as Delivery).ids : []));
 }
 
 function parse(stdout: string): Delivery | undefined {

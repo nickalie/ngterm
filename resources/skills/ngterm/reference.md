@@ -2466,9 +2466,10 @@ turn goes on with the mail. With no mail, or on any other event, it prints nothi
 `asyncRewake` hook on `SessionStart` and `Stop`) waits until mail arrives, prints it on stderr and exits 2,
 which wakes an idle Claude Code; one waiter per pane, the newest superseding the others. A subagent's event
 (`agent_id`) and a Claude Code that is not the interactive CLI (`CLAUDE_CODE_ENTRYPOINT` other than `cli`) take
-nothing. `ngtermctl agent mail pi --wait [--agent-pid PID]` and `ngtermctl agent mail pi --ack ID...` are the
+nothing. `ngtermctl agent mail pi --wait [--agent-pid PID] [--except ID...]` and `ngtermctl agent mail pi --ack ID...` are the
 calls of the Pi extension: `--wait` prints the waiting mail as one JSON line (`ids`, `text`) and removes nothing,
-and stops when the `--agent-pid` process ends; `--ack` removes the messages that Pi recorded. Don't run it by
+leaves out the `--except` messages, and stops when the `--agent-pid` process ends; `--ack` removes the messages
+that a model of Pi answered. Don't run it by
 hand: to read your own mail, use `msg read`.
 
 `ngtermctl agent chat [--target ID] [--pane left|right] [--limit N] [--before CURSOR | --after CURSOR]

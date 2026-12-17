@@ -388,8 +388,9 @@ and how this build does it where the OS matters:
   Codex or Pi reaches the agent by itself (`ngtermctl agent mail`, run by the hooks and the Pi extension): after each
   tool call, at the end of a turn (which then goes on), with Codex's next prompt, and an idle Claude Code is woken by
   an `asyncRewake` waiter. The Pi extension waits for mail with `agent mail pi --wait`, gives it to Pi as a steer
-  (in a turn after the tool calls, and an idle Pi starts a turn with it) and removes it with `--ack` only after Pi
-  records it. Only the pane's interactive agent takes it, never a subagent, a `claude -p` worker, a `codex exec` run,
+  (in a turn after the tool calls, and an idle Pi starts a turn with it) and removes it with `--ack` only after a
+  model answers it. If the user leaves the session before an answer, the next session gets the mail. A session entry
+  (`ngterm-agent-mail`) holds the ids of unanswered mail, so a Pi that continues that session gets no second copy. Only the pane's interactive agent takes it, never a subagent, a `claude -p` worker, a `codex exec` run,
   a Pi in print, JSON or RPC mode, or a Pi that a Pi of the pane started. An agent weighs mail like any text it did
   not get from the user, so tell it whose mail to follow.
 - Session info (v0.40): `ngtermctl session info TEXT [--markdown] [--hide-after SEC]` draws an activity line below
@@ -659,6 +660,9 @@ and how this build does it where the OS matters:
   Node.js 22.6+ with TypeScript stripping. Each test loads the real extension. It checks the lifecycle status reports,
   the POSIX/Windows command forms and timeouts, the order of slow calls, and that a Windows turn does not wait for a
   call. `pi_mail.rs` checks the delivery, the acknowledgement and the stops of Pi's mail.
+  `TestRealPi` in `conformance/tests/cli/test_agent_mail.py` runs the installed extension in the real `pi` with a
+  local model. pytest collects it only where `pi` is on `PATH`, which CI does not have: run it after a change of the
+  extension.
   A Node capability probe checks the required flags. A missing or incompatible Node skips the test unless
   `NGTERM_REQUIRE_NODE_TESTS` is set, which makes it fail instead.
 - For native OMP end-to-end tests (`crates/ngterm-gpui/tests/omp.rs`): the real `omp` executable (a release binary,

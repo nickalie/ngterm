@@ -1,4 +1,4 @@
-//! `ngtermctl agent mail <claude|codex|pi> [--wait | --ack ID...] [--agent-pid PID]` (an ngterm extension): carries
+//! `ngtermctl agent mail <claude|codex|pi> [--wait | --ack ID...] [--agent-pid PID] [--except ID...]` (an ngterm extension): carries
 //! the pane's mailbox (`msg`) into the conversation of the coding agent running in it, so another agent's `ngtermctl
 //! msg send` reaches it without anyone typing into its composer. For Claude Code and Codex, the agent-status hooks run
 //! it with the hook's payload on standard input: Claude Code's through `ngterm-agent-mail.sh` (or its PowerShell
@@ -30,8 +30,8 @@
 //! at most once, as `msg read --ack` is: a message an agent then drops (its hook timed out, it quit) is gone.
 //!
 //! Pi has no hooks: its extension (`resources/agent-status/pi/ngterm-status.ts`) runs `pi --wait`, which reads the
-//! mailbox without removing anything and prints the mail as JSON, and `pi --ack ID...` after Pi recorded that mail
-//! as a user message ([`pi`]). Thus the mail of a Pi is removed only after Pi has it.
+//! mailbox without removing anything and prints the mail as JSON, and `pi --ack ID...` after a model of Pi
+//! answered that mail ([`pi`]). Thus mail that Pi drops stays in the mailbox.
 
 use std::fmt::Write as _;
 use std::fs;
@@ -106,6 +106,15 @@ pub struct Mail {
     )]
     agent_pid: Option<u32>,
 
+    #[arg(
+        long,
+        num_args = 1..,
+        value_name = "ID",
+        requires = "wait",
+        help = "With --wait, leave out these messages, which Pi has and no model answered (pi only)."
+    )]
+    except: Vec<String>,
+
     #[command(flatten)]
     identity: Identity,
 
@@ -119,8 +128,8 @@ impl Mail {
             return pi::validate(self.wait, &self.ack);
         }
         let agent = parse_mail_agent(&self.agent)?;
-        if !self.ack.is_empty() || self.agent_pid.is_some() {
-            return Err("--ack and --agent-pid are for pi only".to_owned());
+        if !self.ack.is_empty() || self.agent_pid.is_some() || !self.except.is_empty() {
+            return Err("--ack, --agent-pid and --except are for pi only".to_owned());
         }
         if self.wait && agent != AgentKind::Claude {
             return Err("--wait is Claude Code's asyncRewake hook: codex has no way to be woken".to_owned());
@@ -317,7 +326,7 @@ fn wait_for_mail(waiting: &mut dyn Waiting) -> Option<Vec<BusMessage>> {
 fn poll_mail(
     waiting: &mut dyn Waiting,
     first_delay: Duration,
-    messages_of: fn(&Reply) -> Result<Vec<BusMessage>, Failure>,
+    messages_of: impl Fn(&Reply) -> Result<Vec<BusMessage>, Failure>,
 ) -> Option<Vec<BusMessage>> {
     waiting.sleep(first_delay);
     let mut failures = 0;

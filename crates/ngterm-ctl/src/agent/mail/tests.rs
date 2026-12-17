@@ -71,10 +71,15 @@ fn wait_is_claude_codes_alone() {
     );
     assert_eq!(mail(&["pi", "--wait", "--agent-pid", "7"]).validate(), Ok(()));
     assert_eq!(mail(&["pi", "--ack", "m1", "m2"]).validate(), Ok(()));
-    for argv in [&["claude", "--ack", "m1"][..], &["codex", "--agent-pid", "7"]] {
+    assert_eq!(mail(&["pi", "--wait", "--except", "m1", "m2"]).validate(), Ok(()));
+    for argv in [
+        &["claude", "--ack", "m1"][..],
+        &["codex", "--agent-pid", "7"],
+        &["claude", "--wait", "--except", "m1"],
+    ] {
         assert_eq!(
             mail(argv).validate(),
-            Err("--ack and --agent-pid are for pi only".to_owned())
+            Err("--ack, --agent-pid and --except are for pi only".to_owned())
         );
     }
 }
