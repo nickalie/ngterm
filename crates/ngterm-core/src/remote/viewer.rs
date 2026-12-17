@@ -703,6 +703,7 @@ impl Core {
                 self.set_remote_connection(session, connection);
                 if connected {
                     self.check_held_panes(session);
+                    self.retry_restored_row_now(session);
                 }
             }
             ClientEffect::Ended => self.remote_origin_ended(session),

@@ -784,6 +784,34 @@ fn a_pane_that_ended_shows_its_notice_only_once_the_machine_still_has_the_sessio
 }
 
 #[test]
+fn a_waiting_pane_whose_rows_stream_is_back_asks_the_machine_again() {
+    let mut launch = Launch::new(|workspace, rows| vec![terminal(1, "one", workspace, rows[0], 0)]);
+    launch.end_pane(1);
+    launch.settle();
+    assert_eq!(launch.node(1)["surfaces"][0]["reconnect"], json!({"failures": 1}));
+    let asked = launch.runs("live tree");
+
+    let key = launch.transport.0.borrow()[0].0.borrow().key.unwrap();
+    for frame in [
+        json!({"kind": "hello", "gen": 5, "rev": 0,
+            "hello": {"version": 1, "kinds": ["status"], "mode": "presenter"}}),
+        json!({"kind": "snapshot", "gen": 5, "rev": 1, "snapshot": {}}),
+    ] {
+        launch
+            .fixture
+            .core
+            .viewer_line(key, &serde_json::to_vec(&frame).unwrap());
+        launch.fixture.core.commit();
+    }
+
+    assert_eq!(launch.node(1)["surfaces"][0]["reconnect"], json!({"failures": 0}));
+    launch.now = Instant::now();
+    launch.drive("the stream's return asks the machine again", |launch| {
+        launch.runs("live tree") > asked
+    });
+}
+
+#[test]
 fn a_pane_that_ended_on_the_machines_old_endpoint_attaches_again_on_the_one_it_lists() {
     let mut launch = Launch::new(|workspace, rows| {
         let mut one = terminal(1, "one", workspace, rows[0], 0);

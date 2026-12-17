@@ -1927,7 +1927,7 @@ fn keys_do_not_hurry_the_reads_of_an_origin_that_answers_again() {
         std::thread::sleep(Duration::from_millis(5));
     }
     assert_eq!(viewer.lists(), reads + 1, "the pause between two answers stays");
-    viewer.assert_waits(&token);
+    assert!(!viewer.fixture.core.held_exit_closes(&token), "the pane still settles");
 }
 
 /// An agterm origin whose zmx daemon hangs lists it as `unreadable`: its program may run.
@@ -1953,6 +1953,53 @@ fn a_pane_its_origin_cannot_read_waits_until_the_origin_can_tell() {
     viewer.fixture.core.remote_tick(at + Duration::from_secs(301));
     viewer.settle_checks(at + Duration::from_secs(301));
     assert_eq!(viewer.attached_again(), [token]);
+}
+
+#[test]
+fn a_pane_listed_stopped_ends_while_the_origin_cannot_read_the_rows_other_pane() {
+    let mut viewer = viewer_with(true);
+    viewer.connect(&json!({}));
+    *viewer.runner.list.lock().unwrap() = listed(&[
+        json!({"daemon": daemon_name(viewer.origin.1), "state": "claimed", "observation": "unreadable",
+        "sessionID": ORIGIN_SESSION}),
+    ]);
+    let (pane, split) = (
+        viewer.session().pane_identity,
+        viewer.session().split_pane_identity.unwrap(),
+    );
+    viewer.pane_ends(pane);
+    viewer.pane_ends(split);
+    let mut at = viewer.settle_checks(Instant::now());
+    for _ in 0..=crate::remote::ended_rows::READS {
+        at += Duration::from_secs(301);
+        viewer.fixture.core.remote_tick(at);
+        at = viewer.settle_checks(at);
+    }
+
+    let notice = viewer.fixture.core.pane_notice(&wire(pane), at).unwrap();
+    assert_eq!(
+        notice.title(),
+        format!("{} on origin ended", viewer.session().display_name())
+    );
+    assert!(viewer.fixture.core.held_exit_closes(&wire(pane)));
+    viewer.assert_waits(&wire(split));
+}
+
+#[test]
+fn a_waiting_pane_settles_again_once_its_origin_lists_it_stopped() {
+    let mut viewer = viewer_with(false);
+    let token = viewer.waits_for_word(no_answer(1));
+    *viewer.runner.list.lock().unwrap() = inventory(&[ORIGIN_SESSION]);
+    assert!(viewer.fixture.core.retry_pane_reconnect(&token));
+    viewer.read_once();
+
+    assert!(
+        viewer.fixture.core.pane_notice(&token, Instant::now()).is_none(),
+        "nothing paints while it settles"
+    );
+    assert_eq!(viewer.node()["surfaces"][0].get("reconnect"), None);
+    viewer.settle_checks(Instant::now());
+    assert_eq!(viewer.node()["surfaces"][0]["attachEnded"], json!(true));
 }
 
 #[test]
@@ -2223,6 +2270,8 @@ fn a_pane_that_ends_while_its_row_is_hidden_for_undo_is_asked_about_once_it_is_b
     viewer.fixture.core.commit();
     viewer.fixture.core.pane_held(session, &wire(pane));
     viewer.fixture.core.remote_tick(Instant::now());
+    // a read runs off thread: give one started by mistake the time to be recorded
+    std::thread::sleep(Duration::from_millis(50));
     assert_eq!(viewer.lists(), 0, "a hidden row asks nothing");
 
     assert!(viewer.fixture.store_mut().unwrap().undo_pending_close(None));

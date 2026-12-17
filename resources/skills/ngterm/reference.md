@@ -310,13 +310,15 @@ next ask, overlay or page goes to an attached Mac (see Remote sessions), omitted
 or `unowned`: whether this Mac's window size is the one the pane's program sees. A pane that does not
 lead is covered. Absent until the pane's terminal reports one (see Remote sessions).
 `attachEnded` is `true` while a remote pane shows the "SESSION on HOST ended" panel, omitted otherwise.
-It comes only after the origin's `live list` shows the pane stopped, or when the origin's CLI has no such command.
+On an attached session it comes only after the origin's `live list` shows the pane stopped, or when the origin's CLI
+has no such command; a remote window's pane shows it at once, as its catalog decides there.
 `reconnect` is present on a remote pane that waits to be attached again: its ssh lost the connection, its attaches keep
 ending while the origin runs it, or its attach ended and the origin cannot tell yet if the pane still runs (its app is
 down, say).
 `failures` is the retry streak, the probes of its host that failed in a row plus one for a link
 that dropped again soon after attaching, or the reads of `live list` that told nothing; it is started over by a key on
-the pane, a click on its panel, a wake or a network change,
+the pane, a click on its panel, a wake or a network change, and for the reads also by the return of the row's
+presentation stream,
 and `reason` is what ssh said on the last failed probe, omitted
 when it said nothing and for a read of `live list`. Its message can help distinguish an offline host from a refused login. It goes
 when the pane is attached again, shows the ended panel, or is closed.

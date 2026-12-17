@@ -252,6 +252,17 @@ impl Core {
         }
     }
 
+    /// Restored row `row` is reachable again: the machine it waits for is checked now, its backoff over.
+    pub(super) fn retry_restored_row_now(&mut self, row: Uuid) {
+        if self
+            .library()
+            .held_session(row)
+            .is_some_and(Session::awaits_origin_check)
+        {
+            self.retry_origin_check_now(row, Instant::now());
+        }
+    }
+
     /// The failed checks in a row of the machine that restored row `row` waits for.
     pub(super) fn origin_check_failures(&self, row: Uuid) -> u32 {
         self.origin_check_of(row)

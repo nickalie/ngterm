@@ -22,10 +22,11 @@
 //! Only the origin's word ends a pane. A read tells nothing when the machine does not answer, the read misses its
 //! deadline, the origin's app refuses while it restarts, or the inventory cannot tell if the pane runs. The panes then
 //! show that they wait, and the origin is asked on the reconnect schedule until it tells; a key on the pane, the
-//! stream's return and a network change start that schedule over. A row hidden for undo is asked about once it is back.
-//! An origin whose CLI has no such listing never tells, so its pane shows ended. A stream that connects again also asks
-//! about the panes shown ended: an origin that moved its live sessions to a server of another protocol ended their
-//! attaches, while their programs run on.
+//! stream's return and a network change start that schedule over. Each pane goes by its own answer: the others of its
+//! row settle while one waits. A row hidden for undo is asked about once it is back. An origin whose CLI has no such
+//! listing never tells, so its pane shows ended. A stream that connects again also asks about the panes shown ended: an
+//! origin that moved its live sessions to a server of another protocol ended their attaches, while their programs run
+//! on.
 //!
 //! Closing a remote row only detaches it, so this can end nothing on the origin. A row with a stream ends as on
 //! `ended`, and a local scratch or overlay on it closes with it; only a companion row with no stream keeps its local
@@ -91,6 +92,13 @@ impl EndedCheck {
             self.failures = 0;
             self.due = self.due.min(now);
         }
+    }
+
+    /// A read told nothing about a pane that waits: the next one backs off.
+    fn told_nothing(mut self, now: Instant) -> Self {
+        self.failures += 1;
+        self.due = now + retry_delay(self.failures).max(UNANSWERED_PAUSE);
+        self
     }
 
     /// Something new happened to the row: all of [`READS`] again, the first now.
@@ -280,12 +288,12 @@ impl Core {
         let Some(inventory) = live_inventory(&result) else {
             return self.unanswered_check(check, now);
         };
-        let mut untold = false;
+        let (mut stopped, mut untold) = (Vec::new(), Vec::new());
         for (pane, daemon) in held.panes {
             match runs(&inventory, &daemon) {
                 Some(true) => self.reattach_running(check.row, pane, &check.host, now),
-                Some(false) => {}
-                None => untold = true,
+                Some(false) => stopped.push(pane),
+                None => untold.push(pane),
             }
         }
         // every held pane attaches again
@@ -296,21 +304,21 @@ impl Core {
             self.end_gone_row(check.row, ending);
             return None;
         }
-        if untold {
-            return self.unanswered_check(check, now);
+        check.reads_left = check.reads_left.saturating_sub(1);
+        let ends = &mut self.remote.viewer.pane_ends;
+        ends.stopped(&stopped, check.reads_left == 0);
+        if ends.untold(&untold) {
+            return Some(check.told_nothing(now));
         }
         check.failures = 0;
-        check.reads_left = check.reads_left.saturating_sub(1);
         check.due = now + PAUSE;
         (check.reads_left > 0).then_some(check)
     }
 
     /// A read of `check` told nothing: it goes on while a pane of its row waits for the origin's word.
-    fn unanswered_check(&mut self, mut check: EndedCheck, now: Instant) -> Option<EndedCheck> {
-        check.failures += 1;
-        check.due = now + retry_delay(check.failures).max(UNANSWERED_PAUSE);
+    fn unanswered_check(&mut self, check: EndedCheck, now: Instant) -> Option<EndedCheck> {
         let waits = self.remote.viewer.pane_ends.unanswered(check.row);
-        waits.then_some(check)
+        waits.then(|| check.told_nothing(now))
     }
 
     /// The origin no longer has the session of row `row`.

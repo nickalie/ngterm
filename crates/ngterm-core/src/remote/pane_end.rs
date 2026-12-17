@@ -118,6 +118,28 @@ impl PaneEndBook {
         waits
     }
 
+    /// The origin listed `panes` not running: they show so after the check's `last` read, and settle until then.
+    pub(super) fn stopped(&mut self, panes: &[Uuid], last: bool) {
+        for pane in panes {
+            if let Some(end) = self.entries.get_mut(pane).filter(|end| end.meaning != Meaning::Ended) {
+                end.meaning = if last { Meaning::Ended } else { Meaning::Settling };
+            }
+        }
+    }
+
+    /// The origin could not tell if `panes` run. Whether one of them still waits for its word: a pane shown ended stays
+    /// so.
+    pub(super) fn untold(&mut self, panes: &[Uuid]) -> bool {
+        let mut waits = false;
+        for pane in panes {
+            if let Some(end) = self.entries.get_mut(pane).filter(|end| end.meaning != Meaning::Ended) {
+                end.meaning = Meaning::Unanswered;
+                waits = true;
+            }
+        }
+        waits
+    }
+
     /// The ended notice of pane `pane`; `None` until its origin told that it ended.
     pub(crate) fn notice(&self, pane: Uuid) -> Option<&PaneEnd> {
         self.entries.get(&pane).filter(|end| end.meaning == Meaning::Ended)
