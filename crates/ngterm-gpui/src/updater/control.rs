@@ -12,8 +12,8 @@ use gpui_kit::{AnyWindowHandle, App, Entity};
 use ngterm_core::persist::settings::InterfaceElement;
 use ngterm_core::{CheckAnswer, UpdateHost};
 
-use super::{Origin, Status, Updater, current_installation, show_status, start_check, status_alert};
-use crate::modal::spec_queued;
+use super::{Origin, Status, Updater, current_installation, open_status, start_check, status_alert, with_obstacle};
+use crate::modal::{AlertSpec, spec_queued};
 use crate::quick::QuickView;
 use crate::state::AppState;
 use crate::window::WindowView;
@@ -115,20 +115,22 @@ pub(super) fn checked(cx: &mut App) {
 /// Brings the update's status up in the window that already holds it, else in the ngterm window in front: never in the
 /// quick terminal, which shows no alerts.
 pub(super) fn present(cx: &mut App) {
-    if let Some(window) = presenting_window(cx) {
-        let _ = window.update(cx, |_, window, cx| show_status(window, cx));
-    }
+    with_obstacle(cx, |obstacle, cx| {
+        let alert = status_alert(obstacle.as_ref(), cx);
+        if let Some(window) = presenting_window(&alert, cx) {
+            let _ = window.update(cx, |_, window, cx| open_status(alert, window, cx));
+        }
+    });
 }
 
 /// The window the status alert goes to: one that shows or queues it, the focused one, the model's frontmost (which
 /// stays known while another app has the focus), else the first one open.
-fn presenting_window(cx: &App) -> Option<AnyWindowHandle> {
+fn presenting_window(alert: &AlertSpec, cx: &App) -> Option<AnyWindowHandle> {
     let windows: Vec<_> = cx
         .windows()
         .into_iter()
         .filter(|handle| handle.downcast::<QuickView>().is_none())
         .collect();
-    let alert = status_alert(cx);
     let frontmost = || {
         let state = cx.global::<Updater>().state.upgrade()?;
         let id = state.read(cx).core.library().active_window_id()?;
@@ -142,7 +144,7 @@ fn presenting_window(cx: &App) -> Option<AnyWindowHandle> {
     windows
         .iter()
         .copied()
-        .find(|&handle| spec_queued(handle, &alert, cx))
+        .find(|&handle| spec_queued(handle, alert, cx))
         .or_else(|| cx.active_window().filter(|handle| windows.contains(handle)))
         .or_else(frontmost)
         .or_else(|| windows.first().copied())

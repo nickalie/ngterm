@@ -384,20 +384,66 @@ fn finish_check(
     }
 }
 
-/// Why the live sessions cannot continue in the prepared update; `None` when they can, or none runs.
-fn sessions_obstacle(cx: &App) -> Option<Obstacle> {
+/// The question whether the live sessions can continue in the prepared update, which answers why not; `None` when no
+/// update or no live session server is there to ask about.
+fn sessions_probe(cx: &App) -> Option<impl FnOnce() -> Option<Obstacle> + Send + 'static> {
     let updater = cx.global::<Updater>();
-    let release = updater.prepared.as_ref()?.sessions();
+    let release = updater.prepared.as_ref()?.sessions().clone();
     let state = updater.state.upgrade()?;
     let endpoint = state.read(cx).core.live_endpoint()?;
     let build = StartOptions::new(&endpoint.executable).build;
     let client = Client::new(&endpoint.socket_directory).with_timeout(SESSIONS_TIMEOUT);
-    handover::obstacle(
-        &client,
-        build.as_deref(),
-        release.protocol,
-        release.libghostty_vt.as_deref(),
-    )
+    Some(move || {
+        handover::obstacle(
+            &client,
+            build.as_deref(),
+            release.protocol,
+            release.libghostty_vt.as_deref(),
+        )
+    })
+}
+
+/// [`sessions_probe`] while an update is ready.
+fn ready_probe(cx: &App) -> Option<impl FnOnce() -> Option<Obstacle> + Send + 'static> {
+    matches!(cx.global::<Updater>().display_status(), Status::Ready(_))
+        .then(|| sessions_probe(cx))
+        .flatten()
+}
+
+/// Runs `ask` on a background thread, as a slow session server would freeze the windows, then `then` with its answer.
+fn spawn_probe(
+    ask: impl FnOnce() -> Option<Obstacle> + Send + 'static,
+    cx: &mut App,
+    then: impl FnOnce(Option<Obstacle>, &mut App) + 'static,
+) {
+    cx.spawn(async move |cx| {
+        let obstacle = cx.background_spawn(async move { ask() }).await;
+        cx.update(|cx| then(obstacle, cx));
+    })
+    .detach();
+}
+
+/// Runs `then` with why the live sessions cannot continue in a ready update: at once when there is nothing to ask.
+fn with_obstacle(cx: &mut App, then: impl FnOnce(Option<Obstacle>, &mut App) + 'static) {
+    match ready_probe(cx) {
+        Some(ask) => spawn_probe(ask, cx, then),
+        None => then(None, cx),
+    }
+}
+
+/// [`with_obstacle`] in `window`.
+fn with_obstacle_in(
+    window: &mut Window,
+    cx: &mut App,
+    then: impl FnOnce(Option<Obstacle>, &mut Window, &mut App) + 'static,
+) {
+    let Some(ask) = ready_probe(cx) else {
+        return then(None, window, cx);
+    };
+    let host = window.window_handle();
+    spawn_probe(ask, cx, move |obstacle, cx| {
+        let _ = host.update(cx, |_, window, cx| then(obstacle, window, cx));
+    });
 }
 
 /// The alert of an update that the live sessions cannot continue in.
@@ -417,13 +463,13 @@ fn ends_sessions_alert(version: &str, obstacle: &Obstacle) -> AlertSpec {
     }
 }
 
-/// The alert of the update's status.
-fn status_alert(cx: &App) -> AlertSpec {
+/// The alert of the update's status, given why the live sessions cannot continue in a ready update.
+fn status_alert(obstacle: Option<&Obstacle>, cx: &App) -> AlertSpec {
     let status = cx.global::<Updater>().display_status();
     if let Status::Ready(version) = &status
-        && let Some(obstacle) = sessions_obstacle(cx)
+        && let Some(obstacle) = obstacle
     {
-        return ends_sessions_alert(version, &obstacle);
+        return ends_sessions_alert(version, obstacle);
     }
     match status {
         Status::Ready(version) => AlertSpec {
@@ -464,10 +510,16 @@ fn status_alert(cx: &App) -> AlertSpec {
 
 /// Opens the alert of the update's status in `window`, unless that window already holds the same alert.
 fn show_status(window: &mut Window, cx: &mut App) {
+    with_obstacle_in(window, cx, |obstacle, window, cx| {
+        open_status(status_alert(obstacle.as_ref(), cx), window, cx);
+    });
+}
+
+/// Opens `alert`, the update's status alert, in `window`, unless that window already holds it.
+fn open_status(alert: AlertSpec, window: &mut Window, cx: &mut App) {
     let status = cx.global::<Updater>().display_status();
     let ready = matches!(status, Status::Ready(_));
     let failed = matches!(status, Status::Failed(_));
-    let alert = status_alert(cx);
     if spec_queued(window.window_handle(), &alert, cx) {
         return;
     }
@@ -636,11 +688,13 @@ fn not_installed(version: &str, reason: Option<String>, host: AnyWindowHandle, c
 /// opens its status.
 fn press_button(window: &mut Window, cx: &mut App) {
     let ready = matches!(cx.global::<Updater>().display_status(), Status::Ready(_));
-    if ready && sessions_obstacle(cx).is_none() {
-        restart(window, cx);
-    } else {
-        show_status(window, cx);
+    if !ready {
+        return show_status(window, cx);
     }
+    with_obstacle_in(window, cx, |obstacle, window, cx| match obstacle {
+        None => restart(window, cx),
+        Some(obstacle) => open_status(status_alert(Some(&obstacle), cx), window, cx),
+    });
 }
 
 /// Persistent titlebar feedback while an update downloads, waits to be installed or installs. A waiting update is
@@ -679,7 +733,12 @@ pub fn on_quit(live_reset: bool, cx: &mut App) {
     if cx.try_global::<Updater>().is_none() {
         return;
     }
-    let obstacle = if live_reset { None } else { sessions_obstacle(cx) };
+    // the app quits once this returns, so the quit waits for the answer
+    let obstacle = if live_reset {
+        None
+    } else {
+        sessions_probe(cx).and_then(|ask| ask())
+    };
     if let Some(obstacle) = &obstacle {
         tracing::info!(%obstacle, "the quit does not install the update: the live sessions cannot continue in it");
     }
@@ -2067,24 +2126,26 @@ mod tests {
                 thread: Some(thread),
             }
         }
+    }
 
-        fn install(&self, state: &Entity<AppState>, cx: &mut App) {
-            let endpoint = ngterm_proto::ControlLiveEndpoint {
-                peer: None,
-                attach_bridge: None,
-                executable: "/nonexistent/ngterm-session".to_owned(),
-                socket_directory: self.directory.display().to_string(),
-            };
-            state.update(cx, |state, _| {
-                state.core.install_live_sessions(ngterm_core::LiveInstall {
-                    host: Arc::new(ngterm_host::fakes::FakeSessionHost::new()),
-                    endpoint,
-                    wrap: ngterm_core::live::support::Inputs::default(),
-                    state_dir: self.directory.clone(),
-                    outdated_before: None,
-                });
+    /// Points the app's live sessions at the session server in `directory`.
+    #[cfg(target_os = "linux")]
+    fn install_live_endpoint(directory: &Path, state: &Entity<AppState>, cx: &mut App) {
+        let endpoint = ngterm_proto::ControlLiveEndpoint {
+            peer: None,
+            attach_bridge: None,
+            executable: "/nonexistent/ngterm-session".to_owned(),
+            socket_directory: directory.display().to_string(),
+        };
+        state.update(cx, |state, _| {
+            state.core.install_live_sessions(ngterm_core::LiveInstall {
+                host: Arc::new(ngterm_host::fakes::FakeSessionHost::new()),
+                endpoint,
+                wrap: ngterm_core::live::support::Inputs::default(),
+                state_dir: directory.to_owned(),
+                outdated_before: None,
             });
-        }
+        });
     }
 
     #[cfg(target_os = "linux")]
@@ -2100,12 +2161,11 @@ mod tests {
         }
     }
 
-    /// [`Fixture::newer`] whose release says `facts` of its session server, with a full-screen program in a live
-    /// session.
+    /// [`Fixture::newer`] whose release says `facts` of its session server, the live sessions served from `directory`.
     #[cfg(target_os = "linux")]
     fn ready_beside_a_session<'a>(
         facts: &str,
-        server: &LiveServer,
+        directory: &Path,
         cx: &'a mut TestAppContext,
     ) -> (Fixture, Entity<AppState>, &'a mut VisualTestContext) {
         let fixture = Fixture::new();
@@ -2118,7 +2178,7 @@ mod tests {
             .publish(NEWER, &[(asset.as_str(), &archive), ("SHA256SUMS", &sums)]);
         let cx = host(cx);
         let state = cx.update(|_, cx| fixture.start(true, cx));
-        cx.update(|_, cx| server.install(&state, cx));
+        cx.update(|_, cx| install_live_endpoint(directory, &state, cx));
         cx.run_until_parked();
         assert_eq!(status(cx), Status::Ready(NEWER.into()));
         (fixture, state, cx)
@@ -2128,8 +2188,11 @@ mod tests {
     #[cfg(target_os = "linux")]
     fn an_update_that_would_end_live_sessions_says_so_and_installs_only_from_its_alert(cx: &mut TestAppContext) {
         let server = LiveServer::start();
-        let (fixture, _state, cx) =
-            ready_beside_a_session("# session-protocol: 999\n# libghostty-vt: other\n", &server, cx);
+        let (fixture, _state, cx) = ready_beside_a_session(
+            "# session-protocol: 999\n# libghostty-vt: other\n",
+            &server.directory,
+            cx,
+        );
         cx.update(press_button);
         cx.run_until_parked();
         let alert = front(cx).expect("the press asks first");
@@ -2150,9 +2213,29 @@ mod tests {
 
     #[gpui_kit::test]
     #[cfg(target_os = "linux")]
+    fn a_press_does_not_wait_for_a_session_server_that_does_not_answer(cx: &mut TestAppContext) {
+        let root = tempfile::Builder::new().prefix("agup-").tempdir_in("/tmp").unwrap();
+        let directory = root.path().join("live");
+        let _silent = ngterm_session::endpoint::Endpoint::new(&directory).bind().unwrap();
+        let (fixture, _state, cx) = ready_beside_a_session("", &directory, cx);
+        let started = std::time::Instant::now();
+        cx.update(press_button);
+        assert!(
+            started.elapsed() < SESSIONS_TIMEOUT,
+            "the press waited: {:?}",
+            started.elapsed()
+        );
+        cx.run_until_parked();
+        let alert = front(cx).expect("the press asks first");
+        assert!(alert.body.contains("did not answer"), "{}", alert.body);
+        assert_eq!(fixture.stages().len(), 1, "the update still waits");
+    }
+
+    #[gpui_kit::test]
+    #[cfg(target_os = "linux")]
     fn the_alert_of_an_update_that_ends_live_sessions_still_installs_it(cx: &mut TestAppContext) {
         let server = LiveServer::start();
-        let (fixture, _state, cx) = ready_beside_a_session("", &server, cx);
+        let (fixture, _state, cx) = ready_beside_a_session("", &server.directory, cx);
         std::fs::remove_dir_all(fixture.root()).unwrap();
         cx.update(show_status);
         cx.run_until_parked();
@@ -2169,7 +2252,7 @@ mod tests {
     fn an_update_that_the_live_sessions_continue_in_reads_as_before(cx: &mut TestAppContext) {
         let server = LiveServer::start();
         let facts = format!("# session-protocol: {}\n", ngterm_session::protocol::PROTOCOL_VERSION);
-        let (_fixture, _state, cx) = ready_beside_a_session(&facts, &server, cx);
+        let (_fixture, _state, cx) = ready_beside_a_session(&facts, &server.directory, cx);
         cx.update(show_status);
         cx.run_until_parked();
         assert_eq!(front(cx).expect("the status is up").heading.as_str(), "Update ready");

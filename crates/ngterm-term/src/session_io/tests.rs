@@ -901,6 +901,36 @@ fn a_broken_stream_keeps_the_pane_and_attaches_again() {
     assert_eq!(server.creates(), [true, false]);
 }
 
+/// The snapshot of each new connection clears the screen, so a stream that breaks again says so again.
+#[test]
+fn a_stream_that_breaks_after_a_good_reattach_shows_its_notice_again() {
+    let broken = |text: &str| {
+        let mut messages = showing(text);
+        messages.push(wire::AttachServerMessage::Output {
+            offset: 999,
+            data: b"gap".to_vec(),
+        });
+        messages
+    };
+    let server = FakeServer::start([
+        Turn::Answer(broken("before")),
+        Turn::Answer(broken("middle")),
+        Turn::Answer(showing_then_exit("after")),
+    ]);
+    let pane = crate::Pane::attach_live(Ok(server.prepared()), &crate::PaneConfig::new(SIZE)).unwrap();
+    let deadline = Instant::now() + Duration::from_secs(20);
+    loop {
+        let screen = wait_screen(&pane, "middle");
+        if screen.contains("stays open") {
+            break;
+        }
+        assert!(Instant::now() < deadline, "no notice after the second break:\n{screen}");
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    let status = wait_exit(&pane, &mut Vec::new());
+    assert_eq!(status.code, 0, "{status:?}");
+}
+
 #[test]
 fn a_program_that_could_not_start_ends_its_pane() {
     let server = FakeServer::start([Turn::Answer(vec![wire::AttachServerMessage::Refused {

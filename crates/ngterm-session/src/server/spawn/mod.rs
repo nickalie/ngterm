@@ -455,7 +455,7 @@ fn hand_over(
 }
 
 /// Whether the server of `welcome` takes handoff requests.
-fn takes_handoff(welcome: &Welcome) -> bool {
+pub(crate) fn takes_handoff(welcome: &Welcome) -> bool {
     welcome
         .capabilities
         .iter()

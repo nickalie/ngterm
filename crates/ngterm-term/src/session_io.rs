@@ -750,6 +750,7 @@ impl Reader {
             let Attachment { reader, writer, .. } = attachment;
             self.live.install(connection, writer);
             let fresh = connection == 1 && refusals.notice.is_none();
+            refusals = Refusals::default();
             match self.read(reader, &session, connection, fresh, &mut role) {
                 Ended::Exit(ExitStatus::Exited { code, signal }) => return self.end(Some(code), signal),
                 Ended::Exit(ExitStatus::Unknown) => return self.end(None, None),
@@ -760,10 +761,7 @@ impl Reader {
                         return;
                     }
                 }
-                Ended::Lost => {
-                    self.live.lost();
-                    refusals = Refusals::default();
-                }
+                Ended::Lost => self.live.lost(),
             }
             claim = Claim::IfLed(role);
         }

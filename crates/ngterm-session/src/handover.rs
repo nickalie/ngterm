@@ -7,10 +7,8 @@ use std::fmt;
 use ngterm_ghostty_vt::PIN;
 
 use crate::client::{Client, ClientError};
-use crate::protocol::{
-    ApiRequest, ApiResponse, CAPABILITY_HANDOFF_REQUEST, ErrorCode, PROTOCOL_VERSION, SessionRecord,
-};
-use crate::server::spawn::StartError;
+use crate::protocol::{ApiRequest, ApiResponse, ErrorCode, PROTOCOL_VERSION, SessionRecord};
+use crate::server::spawn::{StartError, takes_handoff};
 
 /// What stands between the running server's sessions and a new release.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -74,12 +72,7 @@ fn find(
     if sessions.is_empty() {
         return Ok(None);
     }
-    let takes_handoff = api
-        .welcome
-        .capabilities
-        .iter()
-        .any(|capability| capability == CAPABILITY_HANDOFF_REQUEST);
-    if !takes_handoff {
+    if !takes_handoff(&api.welcome) {
         return Ok(Some(Obstacle::NoHandoff));
     }
     if build.is_some_and(|build| build != api.welcome.build) {

@@ -3096,7 +3096,7 @@ connection.
 
 `ngtermctl update check` — asks the app serving the socket's release feed for a newer version with no alert,
 and brings up the update only when there is one: ngterm downloads and verifies it first, then shows its "Update
-ready" alert. App-global: no target, no `--window`. The reply waits for the feed and names the machine that checks
+ready" alert, or "Update ends live sessions" when the live sessions cannot continue in it (SKILL.md, Upgrading). App-global: no target, no `--window`. The reply waits for the feed and names the machine that checks
 in `result.text` (`this machine` when it has no host name):
 
 - `ngterm X is available on HOST; opening the update window` — the update downloads, then its alert offers it.
