@@ -1,6 +1,6 @@
 //! The session server of one namespace: `ngterm-session server <namespace directory>`, started on demand by the first
 //! client that finds none ([`spawn::connect_or_start`]), detached from it, and stopped by itself once it holds no
-//! session and no client, or at once when a client of a later login asks an empty server to retire ([`lifecycle`]).
+//! session and no client, or at once when a client asks an empty server to retire ([`lifecycle`]).
 //!
 //! herdr: `src/server/headless/bootstrap.rs` (`run_server`: bind, then serve until stopped; a second server under a
 //! taken endpoint gives up), `src/server/client_accept.rs` and `src/api/server.rs` (the accept loop and a thread per
@@ -743,7 +743,7 @@ fn retire(stream: &mut Stream, shared: &Arc<Shared>) -> Result<(), FramingError>
     });
     let stopping = retired.is_ok();
     if stopping {
-        tracing::info!("retired by a client of a later login");
+        tracing::info!("retired by a client of a later login or another build");
     }
     let answered = write_control(stream, &Control::RetireResult(RetireResult(retired)));
     if stopping {

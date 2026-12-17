@@ -1224,7 +1224,8 @@ panes keep a PTY of their own, and an instance with live sessions off starts no 
   from its build, and an update from any earlier release hands the sessions over. The programs keep running
   with their terminals: the PTYs pass to the new server (descriptors on Linux and macOS; on Windows the ConPTY handles,
   only on the Windows builds the handoff was proven on). A failed handoff rolls back, the sessions stay with the old
-  server, and the app offers the Live sessions reset.
+  server, and the app offers the Live sessions reset. When that server holds no session, as after the reset, the next
+  start retires it, so the panes start on a server of the new build.
 - A refused attach: a server of another protocol that keeps its sessions refuses the panes of the new build. Their
   programs run on, so the rows stay. Each pane shows the reason, takes no input, and tries again (after 2 s, then at
   longer intervals up to 30 s) until it attaches. The same applies to a server that does not answer, and to one that
@@ -1234,8 +1235,9 @@ panes keep a PTY of their own, and an instance with live sessions off starts no 
   that answers at an older protocol as outdated (`LiveSessionRecord::outdated_server`). Thus the reset ends each
   session that such a server refuses, also when the session was made in the second of the new build's first launch
   (the build record holds whole seconds), and also when no build is expected (a staged id written for another binary)
-  and there is no cutoff. A server of another build at this protocol takes the panes and their new sessions, so only
-  the build record dates its sessions: a mark there would offer the reset again after each reset.
+  and there is no cutoff. A server of another build at this protocol takes the panes, and new sessions
+  while it still holds one, so only the build record dates its sessions: a mark there would offer the reset again for
+  the new ones.
 - Recent Closed and the reap: a close ends the live sessions of its row. If one still runs, its program outlived the
   row (a kill that failed, a row that an earlier update lost). The launch reap and `live prune` keep it while a Recent
   Closed entry can reopen it, and end it after the entry goes. If the list cannot be read, they end nothing. The reset

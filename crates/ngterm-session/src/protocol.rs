@@ -613,8 +613,8 @@ pub enum Control {
     /// The outcome of a handoff request.
     #[serde(rename = "handoff.result.v1")]
     HandoffResult(HandoffResult),
-    /// On a control connection: stop now, if the server holds no session (a client of a later login retires a server
-    /// of an earlier one, [`crate::login`]).
+    /// On a control connection: stop now, if the server holds no session (a client retires one of
+    /// an earlier login, or of another build whose handoff failed: `crate::server::spawn`).
     #[serde(rename = "retire.request.v1")]
     RetireRequest,
     /// The outcome of a retire request: `Ok` once the server decided to stop.

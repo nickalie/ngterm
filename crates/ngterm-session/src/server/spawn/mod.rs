@@ -29,12 +29,13 @@
 //! disconnects the server's clients (`attempts.rs`). Another client process asking again is answered at once by the
 //! server, which does not run a handoff it failed again and disconnects nobody for it ([`crate::server::handoff`]).
 //!
-//! # Logins
+//! # Servers to retire
 //!
-//! A server of an earlier login than the client's ([`crate::login`], macOS only) that holds no session is asked, on a
-//! control connection, to retire, and the client starts its own: sessions it would create in the earlier login fail
-//! there. One that holds sessions is connected to as it is, once per call, and its sessions' panes read as on an
-//! earlier host (`crate::host`).
+//! A server that holds no session is asked, on a control connection, to retire, and the client starts its own, when
+//! the server is of an earlier login than the client's ([`crate::login`], macOS only: sessions it would create there
+//! fail), or of another build whose handoff failed: the session a reset ended comes back on the expected build. One
+//! that holds sessions is connected to as it is, asked once per call; the sessions of one of an earlier login read as
+//! on an earlier host (`crate::host`).
 //!
 //! # A launchd job on macOS 27 and later
 //!
@@ -147,7 +148,7 @@ impl StartOptions {
 pub const HANDOFF_TIMEOUT: Duration = super::handoff::ANSWER_WITHIN.saturating_add(Duration::from_secs(30));
 
 /// A handoff a call asked a server of another build for. The call's connection is to the server it found last: a later
-/// server's when the one asked was of an earlier login and retired after the handoff.
+/// server's when the one asked retired after the handoff.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum HandoffAttempt {
     /// The server of build `from` handed its sessions over to a replacement of the expected build.
@@ -280,19 +281,24 @@ pub enum StartError {
 ///
 /// Every [`StartError`]; a [`StartError::Refused`] carries the server's welcome.
 pub fn connect_or_start(endpoint: &Endpoint, hello: &Hello, options: &StartOptions) -> Result<Connected, StartError> {
-    past_earlier_logins(
+    past_retired(
         options.login,
         || of_any_build(endpoint, hello, options),
         |pid| match request_retire(endpoint, options, pid) {
-            Ok(()) => tracing::info!(pid, "retired a live session server of an earlier login"),
-            Err(reason) => tracing::warn!(pid, %reason, "a live session server of an earlier login stays"),
+            Ok(()) => tracing::info!(
+                pid,
+                "retired a live session server of an earlier login or another build"
+            ),
+            Err(reason) => {
+                tracing::warn!(pid, %reason, "a live session server of an earlier login or another build stays");
+            }
         },
     )
 }
 
-/// The connection `look` makes once a server [`stays`], having asked each one of an earlier login than `own` to
-/// `retire` on the way; a handoff and the servers started on a pass left behind are the returned call's too.
-fn past_earlier_logins(
+/// The connection `look` makes once a server [`stays`], having asked each other one to `retire` on the way; a committed
+/// handoff and the servers started on a pass left behind are the returned call's too.
+fn past_retired(
     own: Option<i64>,
     mut look: impl FnMut() -> Result<Connected, StartError>,
     mut retire: impl FnMut(u32),
@@ -303,13 +309,17 @@ fn past_earlier_logins(
     loop {
         let mut connected = look()?;
         let pid = connected.welcome.pid;
-        if stays(&connected.welcome, connected.started_here().is_some(), retired, own) {
+        if stays(&connected, retired, own) {
             connected.spawned = spawned.into_iter().chain(connected.spawned).collect();
             connected.handoff = connected.handoff.or(handoff);
             return Ok(connected);
         }
         spawned.append(&mut connected.spawned);
-        handoff = handoff.or(connected.handoff.take());
+        // a failed one is the next look's to report, when its server stays
+        handoff = handoff.or(connected
+            .handoff
+            .take()
+            .filter(|attempt| matches!(attempt, HandoffAttempt::Committed { .. })));
         // a retired server takes no connection after its decision, so a later look finds the next server; one that
         // refused is taken as it is
         drop(connected.stream);
@@ -318,10 +328,13 @@ fn past_earlier_logins(
     }
 }
 
-/// Whether the server of `welcome` is kept rather than asked to retire: it is of this login, was asked once already
-/// (`retired`), or was `started_here`, which a launchd job may do in another login than `own`.
-fn stays(welcome: &Welcome, started_here: bool, retired: Option<u32>, own: Option<i64>) -> bool {
-    retired == Some(welcome.pid) || started_here || !crate::login::is_earlier(welcome.login, own)
+/// Whether the server of `connected` is kept rather than asked to retire: it was asked once already (`retired`), this
+/// call started it (a launchd job may do so in another login than `own`), or it is of this login and its handoff did
+/// not fail.
+fn stays(connected: &Connected, retired: Option<u32>, own: Option<i64>) -> bool {
+    let replaceable = crate::login::is_earlier(connected.welcome.login, own)
+        || matches!(connected.handoff, Some(HandoffAttempt::Failed { .. }));
+    retired == Some(connected.welcome.pid) || connected.started_here().is_some() || !replaceable
 }
 
 /// [`connect_or_start`] without the login check.

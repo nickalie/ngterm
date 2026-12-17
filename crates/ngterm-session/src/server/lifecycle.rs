@@ -44,7 +44,7 @@ pub enum StopReason {
     Idle,
     /// It handed its sessions over to a server of another build (`crate::server::handoff`).
     HandedOver,
-    /// A client of a later login asked it to stop while it held no session (`crate::login`).
+    /// A client of a later login or another build asked it to stop while it held no session (`super::spawn`).
     Retired,
 }
 
@@ -53,7 +53,7 @@ impl fmt::Display for StopReason {
         match self {
             Self::Idle => f.write_str("no session and no client left"),
             Self::HandedOver => f.write_str("its sessions were handed over to another server"),
-            Self::Retired => f.write_str("a client of a later login retired it"),
+            Self::Retired => f.write_str("a client of a later login or another build retired it"),
         }
     }
 }
@@ -153,7 +153,7 @@ impl Lifecycle {
         }
     }
 
-    /// A client of a later login asks the server to stop: it stops now when it holds no session, whatever clients it
+    /// A client asks the server to stop: it stops now when it holds no session, whatever clients it
     /// has (they reconnect to the next server), and the decision holds. `Err` with the sessions it holds otherwise. A
     /// server that has already decided to stop answers `Ok`.
     ///
@@ -335,7 +335,10 @@ mod tests {
         handed.hand_over();
         assert_eq!(handed.retire(), Ok(()));
         assert_eq!(handed.stopped(), Some(StopReason::HandedOver));
-        assert_eq!(StopReason::Retired.to_string(), "a client of a later login retired it");
+        assert_eq!(
+            StopReason::Retired.to_string(),
+            "a client of a later login or another build retired it"
+        );
     }
 
     #[test]

@@ -205,9 +205,11 @@ fn serve(mut stream: Stream, endpoint: &Endpoint, script: &Script, seen: &Mutex<
     if write_control(&mut stream, &Control::Welcome(welcome)).is_err() || refusal.is_some() {
         return;
     }
-    if hello.role == Role::Control
-        && let Ok(Control::HandoffRequest(request)) = read_frame(&mut stream).and_then(|frame| frame.control())
-    {
+    if hello.role == Role::Control {
+        // another request closes the connection, as a server that predates it does
+        let Ok(Control::HandoffRequest(request)) = read_frame(&mut stream).and_then(|frame| frame.control()) else {
+            return;
+        };
         seen.lock()
             .unwrap_or_else(PoisonError::into_inner)
             .requests
@@ -487,8 +489,9 @@ fn a_caller_racing_a_handoff_attempt_waits_for_it_and_asks_nothing() -> TestResu
     assert_eq!(of_another_build.requests().len(), 1, "asked once");
     assert_eq!(
         of_another_build.hellos().len(),
-        5,
-        "each caller connects again: the asking one after its request, the waiting one once the attempt settled"
+        9,
+        "each caller connects again, the asking one after its request, the waiting one once the attempt settled; then \
+         each asks the server to retire and connects to it as it stays"
     );
 
     let of_another_protocol = Fake::start(Script {

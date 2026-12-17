@@ -15,7 +15,8 @@
 //!   gives each row a new session once the old server stopped.
 //! - **The reset**: with every session predating the build's record (seeded: a handoff that failed leaves sessions so),
 //!   `live.reset --force` quits the app, which reopens itself, and the reopened instance ends the old session and
-//!   starts the pane on a new one.
+//!   starts the pane on a new one. After a handoff that failed at the same protocol, that session runs under a server
+//!   of the new build, and a second reset finds nothing.
 //!
 //! Everything runs in a [`support::Sandbox`] (private bus, state, live-session namespace and Xvfb, else a headless
 //! weston); the live sessions are killed through their own namespace's server at the end, and a reopened instance is
@@ -41,7 +42,7 @@ use ngterm_host::SessionHost as _;
 use ngterm_session::build_id::Staged;
 use ngterm_session::client::Client;
 use ngterm_session::protocol::{AttachRequest, GridSize, ReplyMetadata, SessionSpec};
-use ngterm_session::server::spawn::StartOptions;
+use ngterm_session::server::spawn::{HandoffAttempt, StartOptions};
 use serde_json::{Value, json};
 use support::live::{Sessions, call, eventually, find, ghostty_resources, session_executable, session_host};
 use support::{GPUI, NO_SEATED_WESTON, Sandbox, TestResult, have, lavapipe_icd, seated_weston};
@@ -663,6 +664,72 @@ fn the_reopened_guard_stops_only_the_sandboxs_app() -> TestResult {
     });
     assert!(!running(app.id()), "the guard left the sandbox's app running");
     app.wait()?;
+    Ok(())
+}
+
+/// The old server takes the new build's panes after its handoff failed, so the rows keep their programs; the reset ends
+/// them and starts the rows under a server of the new build.
+#[test]
+fn a_reset_after_a_failed_handoff_moves_the_row_to_the_new_build() -> TestResult {
+    let (lavapipe, resources) = match app_tools() {
+        Ok(tools) => tools,
+        Err(reason) => skip!("{reason}"),
+    };
+    let (id_a, id_b) = ("live-update-test build a", "live-update-test build b");
+    let executable = session_executable()?;
+    let mut sandbox = Sandbox::new()?;
+    let build_a = stage(&sandbox, &executable, "stage-a", Some(id_a))?;
+    let build_b = stage(&sandbox, &executable, "stage-b", Some(id_b))?;
+    let mut sessions = live_sandbox(&lavapipe, &resources, &build_a, &mut sandbox)?;
+    let first = sandbox.start_gpui_primary("first.log")?;
+    let sid = live_session(&sandbox, "first.log")?;
+    let before = running_row(&sandbox, &sid)?;
+    quit(&mut sandbox, first, "first.log")?;
+    // the server answers the app's own request for this build with the failure of this one
+    let unstartable = StartOptions {
+        executable: sandbox.path("no-such-ngterm-session"),
+        ..StartOptions::new(&build_b)
+    };
+    let failed = Client::new(&sessions.dir).update(&unstartable)?;
+    assert!(matches!(failed, Some(HandoffAttempt::Failed { .. })), "{failed:?}");
+    // the build record holds whole seconds: the session predates the launch by one
+    std::thread::sleep(Duration::from_secs(1));
+
+    sandbox.set_env(ngterm_session::launch::EXECUTABLE_OVERRIDE, build_b.to_string_lossy());
+    sessions.executable.clone_from(&build_b);
+    let second = sandbox.start_gpui_primary("second.log")?;
+    sandbox.wait_log("second.log", "the live sessions stay with the older build")?;
+    backed(&sandbox, &sid)?;
+    let kept = running_row(&sandbox, &sid)?;
+    assert_eq!(
+        (&kept["leaderPID"], &kept["outdated"]),
+        (&before["leaderPID"], &json!(true))
+    );
+    assert_eq!(server(&sessions.dir).ok_or("no server runs")?.0, id_a);
+
+    let app = sandbox.child(second).id();
+    call(&sandbox, "live.reset", None, json!({ "force": true }))?;
+    sandbox.wait_exit(second, QUIT_DEADLINE)?;
+    let reopened = Reopened::find(&sandbox, app)?;
+    support::wait_for_socket(&sandbox.path("state/ngterm.sock"))?;
+    let after = eventually("the pane on a new session", || {
+        running_row(&sandbox, &sid)
+            .ok()
+            .filter(|row| row["leaderPID"] != before["leaderPID"])
+    })?;
+    assert_eq!(after["outdated"], json!(null), "{after}");
+    assert_eq!(server(&sessions.dir).ok_or("no server runs")?.0, id_b);
+    let refused = call(&sandbox, "live.reset", None, json!({ "force": true }))
+        .err()
+        .ok_or("a second reset found sessions to reset")?;
+    assert!(
+        refused
+            .to_string()
+            .contains("live.reset found no live session to reset"),
+        "{refused}"
+    );
+    drop(reopened);
+    drop(sessions);
     Ok(())
 }
 

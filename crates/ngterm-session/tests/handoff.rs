@@ -450,6 +450,44 @@ fn a_failed_handoff_is_not_asked_again_and_the_clients_stay_attached() -> TestRe
     Ok(())
 }
 
+/// After a failed handoff the old server keeps its sessions, and takes no new one once they ended: the next client of
+/// the new build retires it and creates its session on a server of its own build.
+#[test]
+fn a_server_whose_handoff_failed_is_retired_once_it_holds_no_session() -> TestResult {
+    let namespace = Namespace::new()?;
+    let staged = tempfile::tempdir()?;
+    let old = StartOptions::new(exe());
+    let mut before = Client::attach(&namespace, &old, "reset", Some(shell()))?;
+    let missing = staged.path().join("no-such-ngterm-session");
+    assert!(namespace.hand_over(&missing, "build-b")?.is_err());
+    before.closed()?;
+
+    let new = StartOptions::new(stage(staged.path(), "build-b")?);
+    let held = connect_or_start(&namespace.endpoint, &hello(Role::Api), &new)?;
+    assert_eq!(
+        held.welcome.build,
+        build_id::built(),
+        "a server that holds a session stays"
+    );
+    assert!(
+        matches!(held.handoff, Some(HandoffAttempt::Failed { .. })),
+        "{:?}",
+        held.handoff
+    );
+
+    // `held` stays connected, so the empty server does not stop by itself
+    let kill = ApiRequest::Kill {
+        names: vec!["reset".to_owned()],
+        force: true,
+    };
+    namespace.api(&looking(), kill)?;
+    assert_eq!(namespace.sessions()?, (Vec::new(), held.welcome.pid));
+    let fresh = connect_or_start(&namespace.endpoint, &hello(Role::Api), &new)?;
+    assert_eq!(fresh.welcome.build, "build-b");
+    assert_eq!(fresh.handoff, None, "no session stays with the old server");
+    Ok(())
+}
+
 /// A handoff the server failed, asked for again by a client that never saw it (another process, each pane's attach
 /// one: no memo of its own), is answered at once with the same failure, and the client attached since stays attached;
 /// another protocol of that build is a handoff of its own, which disconnects it.

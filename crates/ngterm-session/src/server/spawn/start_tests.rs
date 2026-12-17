@@ -211,20 +211,39 @@ fn a_caller_that_keeps_the_spawn_loads_no_job() {
 }
 
 #[test]
-fn only_a_server_of_an_earlier_login_found_here_is_asked_to_retire() {
-    let welcome = Welcome {
-        build: "b".to_owned(),
-        capabilities: Vec::new(),
-        pid: 42,
-        error: None,
-        login: Some(100_001),
-        job: None,
+fn only_a_server_of_an_earlier_login_or_a_failed_handoff_found_here_is_asked_to_retire() {
+    let namespace = Namespace::new();
+    namespace.endpoint.prepare_directory().unwrap();
+    let listener = namespace.endpoint.bind().unwrap();
+    let mut connected = Connected {
+        stream: namespace.endpoint.connect().unwrap(),
+        welcome: Welcome {
+            build: "b".to_owned(),
+            capabilities: Vec::new(),
+            pid: 42,
+            error: None,
+            login: Some(100_001),
+            job: None,
+        },
+        spawned: Vec::new(),
+        handoff: None,
     };
-    assert!(!stays(&welcome, false, None, Some(100_002)));
-    assert!(stays(&welcome, false, Some(42), Some(100_002)), "asked once already");
-    assert!(stays(&welcome, false, None, Some(100_001)), "of this login");
-    assert!(stays(&welcome, false, None, None), "of an unknown login");
-    assert!(stays(&welcome, true, None, Some(100_002)), "started by this call");
+    let _accepted = listener.accept().unwrap();
+    assert!(!stays(&connected, None, Some(100_002)));
+    assert!(stays(&connected, Some(42), Some(100_002)), "asked once already");
+    assert!(stays(&connected, None, Some(100_001)), "of this login");
+    assert!(stays(&connected, None, None), "of an unknown login");
+    connected.handoff = Some(HandoffAttempt::Failed {
+        from: "b".to_owned(),
+        reason: "failed".to_owned(),
+    });
+    assert!(!stays(&connected, None, Some(100_001)), "its handoff failed");
+    assert!(stays(&connected, Some(42), Some(100_001)), "asked once already");
+    connected.spawned.push(Started {
+        pid: 42,
+        path: SpawnPath::Detached,
+    });
+    assert!(stays(&connected, None, Some(100_002)), "started by this call");
 }
 
 #[test]
@@ -244,7 +263,7 @@ fn a_handoff_and_the_servers_started_on_a_retired_pass_are_the_returned_calls() 
         (7, Some(100_001), vec![started(5)], Some(committed.clone())),
     ];
     let mut retired = Vec::new();
-    let connected = past_earlier_logins(
+    let connected = past_retired(
         Some(100_002),
         || {
             let (pid, login, spawned, handoff) = passes.pop().unwrap();
