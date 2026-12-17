@@ -496,14 +496,15 @@ that could reach it:
   process and drives it. A stop also finds that process when no test adopted it, for example after a failure. It looks
   for the program with the instance's own state directory in its environment, or in the instance's job on Windows; an
   app that Install Update opened again, by its program file in the instance's own release install. It never looks for
-  a name. When the app is gone and its live sessions still run, the stop ends them
+  a name. On Linux, after that process ends, the stop also sends SIGKILL to what is left in the process group that it
+  led, for example the `sleep` of the helper. When the app is gone and its live sessions still run, the stop ends them
   through their own server (`ngterm-session kill`) and reports them. `agterm_conformance.live_reset` makes the sessions that a reset takes.
 - `adapter.launch_again(instance, *arguments)` starts the binary a second time with the app id of `instance`, and waits
   for its end: the second launch gives its request to the running app.
 - Stopping reaps Live daemons over the protocol (`live.kill`, in the adapter's vocabulary,
-  [docs/rust-build.md](docs/rust-build.md)), SIGTERMs only the launched pid, and fails on the Rust build's session
-  server (`ngterm-session server <its namespace>`) or a process left with its `NGTERM_LIVE_DIR`, once the server's idle
-  grace has passed, or on any of the reference's daemon or session-host processes left with its directory variable.
+  [docs/rust-build.md](docs/rust-build.md)), SIGTERMs only the launched pid and the app that started again, and fails
+  on the Rust build's session server (`ngterm-session server <its namespace>`) or a process left with its
+  `NGTERM_LIVE_DIR`, once the server's idle grace has passed, or on any of the reference's daemon or session-host processes left with its directory variable.
   The macOS session host outlives the app by design: the harness ends only the one started from the instance's own
   bundle copy, by exact pid, re-checking ownership before each signal.
   After Install Update, the harness also ends the app that the update helper opened again. It finds that app by the

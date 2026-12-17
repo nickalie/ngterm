@@ -100,6 +100,45 @@ def test_a_stop_ends_the_helper_that_has_not_started_the_app_yet(
     assert _of(instance) == [] and not instance.root.exists()
 
 
+def test_an_adopt_of_a_helper_that_never_starts_the_app_fails_and_ends_what_the_helper_started(
+    adapter: Adapter, roots: list[Path], tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr("agterm_conformance.impls.rust.RELAUNCH_TIMEOUT", 0.5)
+    instance = adapter.launch()
+    _reset(instance, gate=tmp_path / "never")
+    instance.process.wait(10)
+    with pytest.raises(NotServing):
+        adapter.adopt(instance, timeout=0.5)
+    assert _of(instance) == []
+
+
+@pytest.mark.skipif(not sys.platform.startswith("linux"), reason="only Linux ends the process group of a helper")
+def test_a_stop_reports_the_app_and_the_group_member_that_outlive_it_and_records_each_once(
+    adapter: Adapter, roots: list[Path], tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    lost = tmp_path / "llvm-cov-target"
+    monkeypatch.setenv("FAKE_APP_MODE", "ignore-term")
+    monkeypatch.setenv("FAKE_GROUP", "1")
+    first = adapter.launch()
+    _reset(first)
+    second = adapter.adopt(first)
+    member = int((second.state_dir / "fake-group").read_text())
+    second.process.args = ["/stage/bin/ngterm"]  # the fake is a script, not a program of the build
+    monkeypatch.setenv(llvm_profiles.COVERAGE_DIR_VARIABLE, os.fspath(lost))
+    monkeypatch.setattr(base, "STOP_TIMEOUT", 0.5)
+    monkeypatch.setattr(base, "ABORT_GRACE", 0.2)
+    monkeypatch.setattr(adopted_process, "image", lambda pid: "/stage/bin/ngterm")
+    # no test can make a process outlive SIGKILL
+    monkeypatch.setattr(adopted_process, "in_group", lambda group: [second.pid, member])
+    with pytest.raises(StopError) as raised:
+        adapter.stop(second)
+    assert not adopted_process.alive(member)
+    assert f"pid {second.pid} did not exit within 0.5s of SIGTERM" in str(raised.value)
+    assert f"[{member}] of process group {second.pid} outlived SIGKILL by 0.5s" in str(raised.value)
+    recorded = [int(line.split()[0]) for line in (lost / llvm_profiles.LOST_FILE).read_text().splitlines()]
+    assert recorded == [second.pid, member]
+
+
 @pytest.mark.skipif(WINDOWS, reason="the fake's quit window only ends it")
 def test_a_stop_ends_the_app_that_its_own_quit_starts_again(
     adapter: Adapter, roots: list[Path], monkeypatch: pytest.MonkeyPatch
@@ -116,6 +155,7 @@ def test_a_stop_kills_an_app_that_each_quit_starts_again_and_reports_it(
     adapter: Adapter, roots: list[Path], monkeypatch: pytest.MonkeyPatch
 ) -> None:
     monkeypatch.setenv("FAKE_TERM", "reset-always")
+    monkeypatch.setenv("FAKE_GROUP", "1")
     instance = adapter.launch()
     with pytest.raises(StopError, match=f"the app started again {base.REOPENS} times"):
         adapter.stop(instance)
@@ -129,15 +169,19 @@ def test_an_app_killed_after_it_starts_again_too_often_is_recorded_as_a_lost_pro
     lost = tmp_path / "llvm-cov-target"
     monkeypatch.setenv(llvm_profiles.COVERAGE_DIR_VARIABLE, os.fspath(lost))
     monkeypatch.setenv("FAKE_TERM", "reset-always")
+    monkeypatch.setenv("FAKE_GROUP", "1")
     # the fake is a script: its image is the interpreter, not a program of the build
     monkeypatch.setattr(adopted_process, "image", lambda pid: "/stage/bin/ngterm")
     instance = adapter.launch()
     with pytest.raises(StopError):
         adapter.stop(instance)
     lines = (lost / llvm_profiles.LOST_FILE).read_text().splitlines()
-    killed = [re.fullmatch(r"(\d+) ngterm: stop: killed after it started again too often", line) for line in lines]
-    assert lines and all(killed)
-    assert instance.pid not in [int(match[1]) for match in killed if match] and _of(instance) == []
+    *earlier, last = (instance.state_dir / "fake-group").read_text().split()
+    assert len(earlier) == base.REOPENS
+    assert lines[:-2] == [f"{pid} ngterm: stop: killed with the helper that started the app again" for pid in earlier]
+    killed = [re.fullmatch(r"(\d+) ngterm: stop: killed after it started again too often", line) for line in lines[-2:]]
+    app, member = [match[1] for match in killed if match]
+    assert member == last and app not in (last, str(instance.pid)) and _of(instance) == []
 
 
 @pytest.mark.skipif(WINDOWS, reason="a process's environment is not readable on Windows")

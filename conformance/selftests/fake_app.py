@@ -23,7 +23,7 @@ quits it with 0, as the app's does; in ignore-term mode it records `ENDSESSION` 
 (crates/ngterm-gpui/src/live_runtime.rs): on Linux a detached `sh` in a process group of its own waits for the exit,
 and for the file `gate` with a long `sleep` that a stop must end with it, then becomes the app; on Windows the app's
 own program waits with `--relaunch-after`. FAKE_TERM=reset: SIGTERM does it too, once; FAKE_TERM=reset-always: on each
-SIGTERM.
+SIGTERM. FAKE_GROUP=1 (Linux): each helper gets a long `sleep` in its process group, the pid added to `fake-group`.
 FAKE_CHILD=1 starts a child that sleeps, its pid written to `fake-child`, for the stop's process-tree reap;
 FAKE_CHILD=orphan starts it through a launcher that leaves at once, its pid written to `fake-grandchild`.
 """
@@ -162,7 +162,12 @@ def relaunch(gate: str = "") -> None:
         subprocess.Popen(command, creationflags=subprocess.CREATE_NEW_PROCESS_GROUP)
     else:
         command = ["/bin/sh", "-c", RELAUNCH, "fake-live-reset", str(os.getpid()), sys.argv[0], gate]
-        subprocess.Popen(command, start_new_session=True, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        quiet = {"stdout": subprocess.DEVNULL, "stderr": subprocess.DEVNULL}
+        helper = subprocess.Popen(command, process_group=0, **quiet)
+        if os.environ.get("FAKE_GROUP") == "1":
+            member = subprocess.Popen(["sleep", "30"], process_group=helper.pid, **quiet)
+            with open(os.path.join(state, "fake-group"), "a") as sink:
+                sink.write(f"{member.pid}\n")
     os._exit(0)
 
 
