@@ -17,7 +17,7 @@
 //!   `localhost` sees another origin.
 //! - A forward whose ssh fails, or that cannot start, refuses each click waiting for it on its row
 //!   ([`RemoteLinkRefusal::ForwardFailed`]), with the address when a program on the origin handed it over
-//!   ([`LinkUse::Handed`]); the next click starts another. A row that goes away first gets no page.
+//!   ([`LinkUse::Handed`]) and the refusal panel can show; the next click starts another. A row that goes away first gets no page.
 
 use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
@@ -39,7 +39,7 @@ pub enum LinkUse {
     /// A web overlay over `session` at `size_percent` of it, or the browser when the overlay cannot take it.
     Overlay { session: Uuid, size_percent: Option<i64> },
     /// The desktop's browser, for an address that a program on the origin handed over: no pane shows it, so a refusal
-    /// names it.
+    /// panel names it when one can show.
     Handed,
 }
 
