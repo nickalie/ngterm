@@ -10,6 +10,7 @@
 //! offers those on a session server of an earlier login (`staleHost`, which the server's listing tells).
 
 use std::collections::BTreeSet;
+use std::fmt::Write as _;
 use std::thread;
 use std::time::{Duration, Instant, SystemTime};
 
@@ -113,7 +114,7 @@ impl Core {
         let host = self.live.host()?;
         let records = host.list().ok()?;
         Some(select(
-            &self.pane_claims(),
+            &self.reset_claims(),
             &records,
             self.live.outdated_before,
             classify,
@@ -128,12 +129,41 @@ impl Core {
     /// The first [`ResetRefusal`] that applies.
     pub fn prepare_live_reset(&self) -> Result<ResetPrompt, ResetRefusal> {
         let selection = self.checked_live_reset_selection()?;
-        let (title, body) = dialog_text(
+        Ok(self.reset_prompt(&selection))
+    }
+
+    /// Upstream's dialog, with a sentence for the closed sessions of the selection, which come back only at a reopen.
+    fn reset_prompt(&self, selection: &Selection) -> ResetPrompt {
+        let (title, mut body) = dialog_text(
             selection.session_count(),
             selection.outdated_session_count(),
             selection.stale_host_session_count(),
         );
-        Ok(ResetPrompt { title, body })
+        let open: BTreeSet<_> = self
+            .pane_claims()
+            .claims
+            .iter()
+            .map(|claim| claim.pane_identity)
+            .collect();
+        let closed: BTreeSet<_> = selection
+            .targets
+            .iter()
+            .filter(|target| !open.contains(&target.pane_identity))
+            .map(|target| target.session_id)
+            .collect();
+        match closed.len() {
+            0 => {}
+            1 => {
+                body.push_str(" 1 of them is closed: its programs end, and Recent Closed opens it again without them.");
+            }
+            count => {
+                let _ = write!(
+                    body,
+                    " {count} of them are closed: their programs end, and Recent Closed opens them again without them."
+                );
+            }
+        }
+        ResetPrompt { title, body }
     }
 
     /// The dialog confirmed: selects again and holds the selection for the quit, which the caller then requests.
@@ -206,7 +236,7 @@ impl Core {
             }
         };
         let deadline = Instant::now() + self.live.reset.consume_budget;
-        let walk = self.pane_claims();
+        let walk = self.reset_claims();
         let claimed: Option<BTreeSet<uuid::Uuid>> = walk
             .complete
             .then(|| walk.claims.iter().map(|claim| claim.pane_identity).collect());
@@ -280,7 +310,7 @@ pub(crate) fn reset(core: &mut Core, args: &Args) -> Outcome {
         outdated: (outdated > 0).then(|| count(outdated)),
         stale_host: (stale_host > 0).then(|| count(stale_host)),
     };
-    let (_, body) = dialog_text(selection.session_count(), outdated, stale_host);
+    let body = core.reset_prompt(&selection).body;
     core.live.reset.pending = Some(selection);
     core.request_live_quit(LiveQuit { relaunch: true });
     Ok(ControlResult {

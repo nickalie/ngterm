@@ -601,10 +601,10 @@ fn attaching_again_without_a_server_gives_up_after_its_wait() {
     let root = tempfile::tempdir().unwrap();
     let directory = root.path().join("live");
     let started = Instant::now();
-    let outcome = attach_again(&directory, || Some(reattach("x"))).unwrap_err();
+    let error = attach_again(&directory, || Some(reattach("x"))).unwrap_err();
     assert!(started.elapsed() >= REATTACH_WAIT, "{:?}", started.elapsed());
     assert_eq!(
-        outcome,
+        reattach_failure("x", &error),
         Outcome::failed(format!(
             "lost the connection to the live session server: no live session server runs at {}",
             crate::endpoint::Endpoint::new(&directory)

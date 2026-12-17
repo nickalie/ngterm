@@ -99,12 +99,18 @@ fn entry(row: &InventoryRow, outdated_before: Option<u64>) -> ControlLiveEntry {
 
 /// `live.prune`: kills the daemons the inventory shows as unclaimed and detached. The gate is checked and revalidated,
 /// never atomic: the host has no kill-if-detached, so this re-lists right before it kills and drops any candidate
-/// that gained a client in between.
+/// that gained a client in between. A daemon a Recent Closed entry reopens is kept ([`Core::recent_closed_daemons`]).
 fn prune(core: &mut Core) -> Outcome {
     let inventory = core.inventory()?;
-    let candidates = names_to_prune(&inventory).ok_or_else(|| ControlError::rejected(INCOMPLETE_INVENTORY))?;
+    let mut candidates = names_to_prune(&inventory).ok_or_else(|| ControlError::rejected(INCOMPLETE_INVENTORY))?;
+    let recent = core
+        .recent_closed_daemons()
+        .map_err(|error| ControlError::rejected(format!("could not read the recent closed list: {error}")))?;
+    let orphans = candidates.len();
+    candidates.retain(|name| !recent.contains(name));
+    let kept = orphans - candidates.len();
     if candidates.is_empty() {
-        return Ok(pruned("no orphan daemons", 0));
+        return Ok(pruned(&with_kept("no orphan daemons".to_owned(), kept), 0));
     }
     let host = core.live.require_host()?;
     let recheck = host
@@ -129,7 +135,16 @@ fn prune(core: &mut Core) -> Outcome {
         .filter(|(_, outcome)| *outcome == KillOutcome::Killed)
         .count();
     core.live.leaders.borrow_mut().note_lifecycle_change();
-    Ok(pruned(&prune_report(&outcomes), killed))
+    Ok(pruned(&with_kept(prune_report(&outcomes), kept), killed))
+}
+
+/// `text`, naming the `kept` daemons the prune left to Recent Closed, when there are any.
+fn with_kept(text: String, kept: usize) -> String {
+    if kept == 0 {
+        text
+    } else {
+        format!("{text}; kept {kept} that Recent Closed can reopen")
+    }
 }
 
 fn pruned(text: &str, affected: usize) -> ControlResult {

@@ -177,6 +177,12 @@ impl Core {
         self.live.outdated_before = install.outdated_before;
     }
 
+    /// The session host executable and the namespace this instance's live sessions run in; `None` without a host.
+    #[must_use]
+    pub const fn live_endpoint(&self) -> Option<&ControlLiveEndpoint> {
+        self.live.endpoint()
+    }
+
     /// The probes of this launch's Live sessions, for one command; none in a launch that runs none.
     pub(crate) fn daemon_probes(&self) -> crate::live::probe::DaemonProbes {
         let live = self.restore_launch().active == crate::persist::RestoreMode::Live;

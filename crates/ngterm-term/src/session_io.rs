@@ -27,9 +27,14 @@
 //!   follows it through the mailbox: a pane uncovered on the report has the session's state, its Kitty keyboard
 //!   flags too, as the attach CLI's does.
 //! - **End**: the session's exit ends the pane under its [`crate::ExitPolicy`], as the attach CLI's exit with the
-//!   program's status did; an attach that fails (no session to reattach, the server refusing, a broken contract)
-//!   writes why and ends it with the CLI's status. A first attach whose connection the server closed before its answer
-//!   is tried again first, as the CLI's is ([`attach_first`]). Dropping the pane detaches it, leaving the session running.
+//!   program's status did; an attach that can never succeed ([`is_final`]: the session or its server is gone, its
+//!   program could not start, a broken attach contract) writes why and ends it with the CLI's status. A first attach
+//!   whose connection the server closed before its answer is tried again first, as the CLI's is ([`attach_first`]).
+//!   Dropping the pane detaches it, leaving the session running.
+//! - **Refused** ([`Reader::connect`]): any other failed attach (a server of another protocol that did not hand its
+//!   sessions over, one that does not answer, a broken stream) says nothing about the session, whose program may run
+//!   on. The pane stays with the reason on its screen, takes no input, and tries again until it attaches or leaves. An
+//!   exit there would close its row, and with it end the session.
 //!
 //! The snapshot is the server's formatter snapshot, the one the CLI and remote attaches take, not libghostty-vt's
 //! binary codec: the codec decodes into a new terminal of the server's settings (the pane's has the frontend's theme,
@@ -40,20 +45,21 @@ use std::collections::{HashMap, VecDeque};
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Condvar, Mutex, PoisonError};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use ngterm_core::live::support::LiveAttach;
 use ngterm_session::cli::{
-    Contract, Origin, Outcome, Prepared, attach_again, attach_first, prepare, process_environment, same_variable,
-    variable,
+    Contract, Origin, Outcome, Prepared, attach_again, attach_first, prepare, process_environment, reattach_failure,
+    same_variable, variable,
 };
 use ngterm_session::client::{
     AttachEvent, AttachReader, AttachWriter, Attachment, Barrier, Client, ClientError, Delegated,
 };
 use ngterm_session::protocol::{
-    self as wire, AttachRequest, DelegatedReply, ExitStatus, LeadRole, Managed, ReplyMetadata, SessionSpec,
+    self as wire, AttachRefusal, AttachRequest, DelegatedReply, ExitStatus, LeadRole, Managed, ReplyMetadata,
+    SessionSpec,
 };
-use ngterm_session::server::spawn::StartOptions;
+use ngterm_session::server::spawn::{StartError, StartOptions};
 use ngterm_session::server::{lead, snapshot};
 
 use crate::effects::{ClipboardAnswer, ClipboardLocation, ColorScheme, PaneEvent};
@@ -63,6 +69,9 @@ use crate::{GridSize, PaneCommand, PaneError};
 
 /// How long the reader waits on the mailbox's resume before it looks again (a resume wakes it at once).
 const PAUSE_POLL: Duration = Duration::from_millis(100);
+/// How long a refused pane waits before it attaches again, doubled after each refusal up to [`RETRY_MAX`].
+const RETRY_MIN: Duration = Duration::from_secs(2);
+const RETRY_MAX: Duration = Duration::from_secs(30);
 /// The Kitty graphics answers kept for the next barrier at most (the server ends a barrier past 1 MiB held anyway).
 const KITTY_ANSWERS_LIMIT: usize = 1024 * 1024;
 /// What starts a Kitty graphics answer (`ESC _ G`), the one reply of the pane's terminal a live pane sends.
@@ -210,9 +219,19 @@ struct Outbox {
     writer: Option<(u64, AttachWriter)>,
     /// The pane left: nothing more is sent.
     closed: bool,
+    /// The last attach was refused: input is refused until the next connection.
+    refused: bool,
 }
 
 impl Outbox {
+    /// Queues `message`, which is not input, for the next connection, in place of an older one of its kind: a refused
+    /// pane can wait for days.
+    fn supersede(&mut self, message: Message) {
+        let kind = std::mem::discriminant(&message);
+        self.queue.retain(|queued| std::mem::discriminant(queued) != kind);
+        self.queue.push_back(message);
+    }
+
     /// The first message queued and the current connection, while there is one.
     fn take(&mut self) -> Option<(Message, u64, AttachWriter)> {
         let (connection, writer) = self.writer.clone()?;
@@ -236,7 +255,7 @@ pub(crate) struct Live {
     pause: ReadPause,
     resumed: (Mutex<()>, Condvar),
     leaving: AtomicBool,
-    /// No attach reached the session (the first, or one after a connection ended without its exit): the session was lost.
+    /// No attach can reach the session (the first, or one after a connection ended without its exit): the session was lost.
     session_lost: AtomicBool,
     /// The most input bytes queued before [`Live::input`] refuses more.
     write_limit: usize,
@@ -292,6 +311,12 @@ impl Live {
         if outbox.closed {
             return;
         }
+        if outbox.refused {
+            if !matches!(message, Message::Input(_)) {
+                outbox.supersede(message);
+            }
+            return;
+        }
         outbox.queue.push_back(message);
         drop(outbox);
         self.outbox_changed.notify_all();
@@ -300,7 +325,7 @@ impl Live {
     /// Queue input for the session's program; never blocks.
     pub(crate) fn input(&self, data: &[u8]) -> Result<(), PaneError> {
         let mut outbox = lock(&self.outbox);
-        if outbox.closed {
+        if outbox.closed || outbox.refused {
             return Err(PaneError::Closed);
         }
         if outbox.input > 0 && outbox.input + data.len() > self.write_limit {
@@ -327,7 +352,7 @@ impl Live {
     ) -> Result<(), PaneError> {
         let bytes = contents.iter().map(|content| content.data.len()).sum::<usize>();
         let mut outbox = lock(&self.outbox);
-        if outbox.closed {
+        if outbox.closed || outbox.refused {
             return Err(PaneError::Closed);
         }
         if outbox.input != 0 && outbox.input.saturating_add(bytes) > self.write_limit {
@@ -468,6 +493,7 @@ impl Live {
             let _ = writer.detach();
             return;
         }
+        outbox.refused = false;
         outbox.writer = Some((connection, writer));
         drop(outbox);
         self.outbox_changed.notify_all();
@@ -477,6 +503,35 @@ impl Live {
     fn lost(&self) {
         lock(&self.outbox).writer = None;
         lock(&self.pending).clear();
+    }
+
+    /// The attach was refused: what was typed for the session is dropped, not kept for whenever it attaches.
+    fn refused(&self) {
+        let mut outbox = lock(&self.outbox);
+        outbox.refused = true;
+        outbox.input = 0;
+        outbox
+            .queue
+            .retain(|message| !matches!(message, Message::Input(_) | Message::Paste { .. }));
+    }
+
+    /// A refused pane's wait before it attaches again; false once the pane left.
+    fn wait_retry(&self, wait: Duration) -> bool {
+        let until = Instant::now() + wait;
+        let mut guard = lock(&self.resumed.0);
+        while !self.leaving() {
+            let left = until.saturating_duration_since(Instant::now());
+            if left.is_zero() {
+                return true;
+            }
+            guard = self
+                .resumed
+                .1
+                .wait_timeout(guard, left)
+                .unwrap_or_else(PoisonError::into_inner)
+                .0;
+        }
+        false
     }
 
     /// The `pane-live-out` thread: the queue in order, each message on the connection current when it is sent; an
@@ -616,6 +671,56 @@ enum Ended {
     Failed(String),
 }
 
+/// Whether an attach that failed with `error` can never reach the session: it, or the server that ran it, is gone, or
+/// its program could not start.
+fn is_final(error: &ClientError) -> bool {
+    matches!(
+        error,
+        ClientError::NoServer(_)
+            | ClientError::Refused {
+                reason: AttachRefusal::Gone | AttachRefusal::CreateFailed,
+                ..
+            }
+    )
+}
+
+/// What a pane refused with `error` shows.
+fn notice(error: &ClientError) -> String {
+    let other_build = match error {
+        ClientError::Start(StartError::HandoffFailed { .. }) => true,
+        ClientError::Start(StartError::Refused { error, .. }) => error.code == wire::ErrorCode::ProtocolMismatch,
+        _ => false,
+    };
+    if other_build {
+        format!(
+            "{error}\r\n\r\nThe live session still runs in that server. This pane attaches again when the server is \
+             of this build. To end the session and start it again, use Reset Live Sessions… or ngtermctl live reset."
+        )
+    } else {
+        retrying(&error.to_string())
+    }
+}
+
+fn retrying(reason: &str) -> String {
+    format!("{reason}\r\n\r\nThis pane stays open and tries to attach to its live session again.")
+}
+
+/// A pane's refused attaches since its last good connection.
+#[derive(Debug, Default)]
+struct Refusals {
+    /// The notice on its screen.
+    notice: Option<String>,
+    last_wait: Option<Duration>,
+}
+
+impl Refusals {
+    fn next_wait(&mut self) -> Duration {
+        let wait = self.last_wait.map_or(RETRY_MIN, |last| (last * 2).min(RETRY_MAX));
+        self.last_wait = Some(wait);
+        wait
+    }
+}
+
 /// The `pane-live` thread's work: attach, read, attach again, end the pane.
 pub(crate) struct Reader {
     pub live: Arc<Live>,
@@ -632,40 +737,80 @@ impl Reader {
                 return self.live.first_answered();
             }
         };
-        let client = Client::new(&session.directory).starting(StartOptions::new(&session.executable));
-        let attached = attach_first(&client, || {
-            (!self.live.leaving()).then(|| self.request(&session, Some(session.spec.clone()), Claim::AsAsked))
-        });
-        let mut attachment = match attached {
-            Ok(Some(attachment)) => attachment,
-            Ok(None) => return self.live.first_answered(),
-            Err(error) => {
-                self.lose(&Outcome::failed(error.to_string()));
-                return self.live.first_answered();
-            }
-        };
-        self.live.first_answered();
+        let mut refusals = Refusals::default();
         let mut role = None;
+        let mut claim = Claim::AsAsked;
         let mut connection = 0;
         loop {
+            let Some(attachment) = self.connect(&session, claim, &mut refusals) else {
+                return self.live.first_answered();
+            };
+            self.live.first_answered();
             connection += 1;
             let Attachment { reader, writer, .. } = attachment;
             self.live.install(connection, writer);
-            match self.read(reader, &session, connection, &mut role) {
+            let fresh = connection == 1 && refusals.notice.is_none();
+            match self.read(reader, &session, connection, fresh, &mut role) {
                 Ended::Exit(ExitStatus::Exited { code, signal }) => return self.end(Some(code), signal),
                 Ended::Exit(ExitStatus::Unknown) => return self.end(None, None),
                 Ended::Left => return,
-                Ended::Failed(message) => return self.fail(&Outcome::failed(message)),
-                Ended::Lost => {
+                Ended::Failed(message) => {
                     self.live.lost();
-                    match self.reattach(&session, role) {
-                        Ok(Some(next)) => attachment = next,
-                        Ok(None) => return,
-                        Err(refusal) => return self.lose(&refusal),
+                    if !self.wait_refused(&mut refusals, retrying(&message)) {
+                        return;
                     }
                 }
+                Ended::Lost => {
+                    self.live.lost();
+                    refusals = Refusals::default();
+                }
+            }
+            claim = Claim::IfLed(role);
+        }
+    }
+
+    /// Attaches to the session: the pane's first attach, or again under the lead it held, as `claim` says. A refusal that is
+    /// not final is shown and tried again (module docs); `None` once the pane left or ended.
+    fn connect(&self, session: &Prepared, claim: Claim, refusals: &mut Refusals) -> Option<Attachment> {
+        loop {
+            let error = match self.attach(session, claim) {
+                Ok(attachment) => return attachment,
+                Err(error) => error,
+            };
+            if is_final(&error) {
+                self.lose(&match claim {
+                    Claim::AsAsked => Outcome::failed(error.to_string()),
+                    Claim::IfLed(_) => reattach_failure(&session.name, &error),
+                });
+                return None;
+            }
+            if !self.wait_refused(refusals, notice(&error)) {
+                return None;
             }
         }
+    }
+
+    fn attach(&self, session: &Prepared, claim: Claim) -> Result<Option<Attachment>, ClientError> {
+        let request = |create| (!self.live.leaving()).then(|| self.request(session, create, claim));
+        match claim {
+            Claim::AsAsked => {
+                let client = Client::new(&session.directory).starting(StartOptions::new(&session.executable));
+                attach_first(&client, || request(Some(session.spec.clone())))
+            }
+            Claim::IfLed(_) => attach_again(&session.directory, || request(None)),
+        }
+    }
+
+    /// Keeps the pane without its session, `notice` on its screen, until the next try is due; false once the pane left.
+    fn wait_refused(&self, refusals: &mut Refusals, notice: String) -> bool {
+        self.live.refused();
+        self.live.first_answered();
+        if refusals.notice.as_ref() != Some(&notice) {
+            tracing::warn!(%notice, "a live pane is not attached to its session and tries again");
+            self.shared.mailbox().deliver(format!("\r\n{notice}\r\n").as_bytes());
+            refusals.notice = Some(notice);
+        }
+        self.live.wait_retry(refusals.next_wait())
     }
 
     /// The attach request for `session` at the pane's grid and facts, a managed one claiming the lead as `claim` says.
@@ -692,17 +837,20 @@ impl Reader {
         }
     }
 
-    /// Read connection `connection`'s stream into the pane until it ends.
+    /// Read connection `connection`'s stream into the pane, whose terminal is `fresh` until it shows something, until
+    /// it ends.
     fn read(
         &self,
         mut reader: AttachReader,
         session: &Prepared,
         connection: u64,
+        fresh: bool,
         role: &mut Option<LeadRole>,
     ) -> Ended {
         let mailbox = self.shared.mailbox();
-        // a reattach's first snapshot starts over from a fresh terminal, as a resync's does
-        let mut reset = connection > 1;
+        // the first snapshot over an earlier connection's screen, or a notice, starts from a reset terminal, as a
+        // resync's does
+        let mut reset = !fresh;
         let mut role_hold = RoleHold::default();
         let mut output_filter = ngterm_session::attach_tty::filter::OutputFilter::clipboard_only();
         loop {
@@ -768,13 +916,6 @@ impl Reader {
                 AttachEvent::Shutdown(_) => return Ended::Lost,
             }
         }
-    }
-
-    /// Attach again after a connection ended (module docs); `None` once the pane left.
-    fn reattach(&self, session: &Prepared, role: Option<LeadRole>) -> Result<Option<Attachment>, Outcome> {
-        attach_again(&session.directory, || {
-            (!self.live.leaving()).then(|| self.request(session, None, Claim::IfLed(role)))
-        })
     }
 
     /// End the pane with `outcome` as one whose session no attach reached.

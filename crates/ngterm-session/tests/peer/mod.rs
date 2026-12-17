@@ -22,7 +22,7 @@ use crate::support::{PATIENCE, TestResult};
 
 /// A private namespace directory under a temporary root: short on Unix, where a socket path holds about a hundred
 /// bytes.
-fn namespace() -> TestResult<(tempfile::TempDir, PathBuf)> {
+pub fn namespace() -> TestResult<(tempfile::TempDir, PathBuf)> {
     #[cfg(unix)]
     let root = tempfile::Builder::new().prefix("agcl-").tempdir_in("/tmp")?;
     #[cfg(windows)]

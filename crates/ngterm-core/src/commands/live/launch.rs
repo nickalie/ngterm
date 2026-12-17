@@ -195,17 +195,23 @@ impl Core {
         } else if let Some(markers) = &self.live.markers {
             markers.remove();
         }
-        let walk = self.pane_claims();
-        let known: Option<BTreeSet<String>> = walk.complete.then(|| {
-            walk.claims
-                .iter()
-                .map(|claim| daemon_name(claim.pane_identity))
-                .collect()
-        });
+        let known = self.daemons_to_keep();
         if let Some(alive) = reap(host.as_ref(), known.as_ref(), decision.requested) {
             tracing::debug!(alive = alive.len(), "live reap");
         }
         self.live.leaders.borrow_mut().note_lifecycle_change();
+    }
+
+    /// The daemons the launch reap leaves in Live mode: the panes' and those a Recent Closed entry reopens
+    /// ([`Core::recent_closed_daemons`]). `None` when either could not be read in full.
+    fn daemons_to_keep(&self) -> Option<BTreeSet<String>> {
+        let walk = self.pane_claims();
+        let mut keep = self
+            .recent_closed_daemons()
+            .inspect_err(|error| tracing::warn!(%error, "no live reap: the recent closed list could not be read"))
+            .ok()?;
+        keep.extend(walk.claims.iter().map(|claim| daemon_name(claim.pane_identity)));
+        walk.complete.then_some(keep)
     }
 }
 

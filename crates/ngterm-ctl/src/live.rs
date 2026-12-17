@@ -167,7 +167,8 @@ impl RequestCommand for Screen {
     about = "Kill the daemons no pane claims and nothing is attached to.",
     long_about = "Acts only on rows `live list` shows as orphan with no clients, so you can see what is eligible \
                   before running it. It refuses outright when the pane inventory is incomplete or two panes claim one \
-                  daemon, since neither answer can be acted on safely.\n\
+                  daemon, since neither answer can be acted on safely. It keeps a daemon that Recent Closed can reopen, \
+                  and says how many it kept.\n\
                   \n\
                   The check is not atomic. The session host has no kill-if-detached, so this re-lists immediately \
                   before it kills and drops anything that gained a client in between; a client attaching from outside \

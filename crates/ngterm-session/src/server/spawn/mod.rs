@@ -81,7 +81,7 @@ use std::time::{Duration, Instant};
 use crate::endpoint::{Endpoint, Stream, is_connection_closed_error};
 use crate::protocol::{
     CAPABILITY_HANDOFF_REQUEST, Control, ControlError, ErrorCode, FramingError, HandoffRequest, HandoffResult, Hello,
-    PROTOCOL_VERSION, RetireResult, Role, Welcome, read_frame, write_control,
+    PROTOCOL_VERSION, RetireResult, Role, Welcome, read_frame, write_control, write_control_at,
 };
 
 use super::{CAPABILITY_DETACHED, EXIT_STOPPED, EXIT_TAKEN, HANDSHAKE_TIMEOUT};
@@ -227,6 +227,8 @@ pub enum StartError {
         endpoint: String,
         error: ControlError,
         welcome: Box<Welcome>,
+        /// The server's protocol.
+        protocol: u32,
     },
     /// The executable could not be started.
     #[error("could not start the ngterm-session server {executable}: {source}")]
@@ -371,6 +373,7 @@ fn of_build(
             endpoint: at,
             error,
             welcome,
+            ..
         }) if error.code == ErrorCode::ProtocolMismatch && welcome.build != build => {
             match ATTEMPTS.claim(attempt_key(endpoint, &welcome, build)) {
                 Claim::Ask(ticket) => hand_over(endpoint, hello, options, build, &welcome, ticket).map(Some),
@@ -436,6 +439,7 @@ fn hand_over(
             endpoint: at,
             error,
             welcome,
+            ..
         }) if error.code == ErrorCode::ProtocolMismatch && welcome.build != build => {
             let reason = requested.err().unwrap_or_else(|| still_reports(&welcome.build));
             ticket.fail(reason.clone());
@@ -689,9 +693,23 @@ pub fn connect_existing(
     hello: &Hello,
     timeout: Duration,
 ) -> Result<Option<Connected>, StartError> {
+    connect_existing_at(endpoint, hello, PROTOCOL_VERSION, timeout)
+}
+
+/// [`connect_existing`] with the hello in a frame of `protocol`, which the caller then speaks on the connection.
+///
+/// # Errors
+///
+/// As [`connect_existing`].
+pub(crate) fn connect_existing_at(
+    endpoint: &Endpoint,
+    hello: &Hello,
+    protocol: u32,
+    timeout: Duration,
+) -> Result<Option<Connected>, StartError> {
     let deadline = Instant::now() + timeout;
     loop {
-        match probe(endpoint, hello, deadline) {
+        match probe_at(endpoint, hello, protocol, deadline) {
             Probe::Ready(stream, welcome) => {
                 return Ok(Some(Connected {
                     stream,
@@ -796,6 +814,11 @@ enum Probe {
 
 /// Connects and exchanges the hello, each step cut to the time left before `deadline` ([`probe_wait`]).
 fn probe(endpoint: &Endpoint, hello: &Hello, deadline: Instant) -> Probe {
+    probe_at(endpoint, hello, PROTOCOL_VERSION, deadline)
+}
+
+/// [`probe`] with the hello in a frame of `protocol`.
+fn probe_at(endpoint: &Endpoint, hello: &Hello, protocol: u32, deadline: Instant) -> Probe {
     let stream = match endpoint.connect_timeout(probe_wait(deadline, CONNECT_TIMEOUT)) {
         Ok(stream) => stream,
         Err(error) if is_absent(&error) => return Probe::Absent(error.to_string()),
@@ -807,13 +830,14 @@ fn probe(endpoint: &Endpoint, hello: &Hello, deadline: Instant) -> Probe {
             }));
         }
     };
-    match handshake(stream, hello, probe_wait(deadline, HANDSHAKE_TIMEOUT)) {
-        Ok((stream, welcome)) => match welcome.error.clone() {
+    match handshake(stream, hello, protocol, probe_wait(deadline, HANDSHAKE_TIMEOUT)) {
+        Ok((stream, (welcome, protocol))) => match welcome.error.clone() {
             None => Probe::Ready(stream, Box::new(welcome)),
             Some(error) => Probe::Failed(Box::new(StartError::Refused {
                 endpoint: endpoint.to_string(),
                 error,
                 welcome: Box::new(welcome),
+                protocol,
             })),
         },
         Err(error) if is_stopping(&error) => Probe::Busy(format!("the server closed the connection: {error}")),
@@ -831,12 +855,17 @@ fn probe_wait(deadline: Instant, cap: Duration) -> Duration {
         .clamp(MIN_PROBE_WAIT, cap)
 }
 
-/// Sends `hello` and reads the welcome, giving up after `timeout` (a hung server, or another process holding the
+/// Sends `hello` in a frame of `protocol` and reads the welcome and the server's protocol, giving up after `timeout` (a hung server, or another process holding the
 /// endpoint) with an I/O error a stopping server's also gives ([`is_stopping`]), with [`exchange_within`]'s late
 /// window on Unix.
-fn handshake(stream: Stream, hello: &Hello, timeout: Duration) -> Result<(Stream, Welcome), FramingError> {
+fn handshake(
+    stream: Stream,
+    hello: &Hello,
+    protocol: u32,
+    timeout: Duration,
+) -> Result<(Stream, (Welcome, u32)), FramingError> {
     let hello = hello.clone();
-    exchange_within(stream, timeout, move |stream| exchange_hello(stream, &hello))
+    exchange_within(stream, timeout, move |stream| exchange_hello(stream, &hello, protocol))
 }
 
 /// Runs `exchange` on `stream` within `timeout`, the whole exchange together however many reads and writes it makes:
@@ -957,12 +986,12 @@ impl io::Write for Deadlined {
     }
 }
 
-/// Sends `hello` and reads the welcome.
-fn exchange_hello(stream: &mut Exchanging, hello: &Hello) -> Result<Welcome, FramingError> {
-    write_control(stream, &Control::Hello(hello.clone()))?;
+/// Sends `hello` in a frame of `protocol` and reads the welcome and the server's protocol.
+fn exchange_hello(stream: &mut Exchanging, hello: &Hello, protocol: u32) -> Result<(Welcome, u32), FramingError> {
+    write_control_at(stream, &Control::Hello(hello.clone()), protocol)?;
     let frame = read_frame(stream)?;
     match frame.control()? {
-        Control::Welcome(welcome) => Ok(welcome),
+        Control::Welcome(welcome) => Ok((welcome, frame.protocol)),
         other => Err(FramingError::Malformed(format!("expected welcome.v1, got {other:?}"))),
     }
 }

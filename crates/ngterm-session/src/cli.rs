@@ -59,7 +59,7 @@ use crate::server::{EXIT_FAILED, EXIT_USAGE};
 
 mod attach;
 
-pub use attach::{Origin, Outcome, Prepared, REATTACH_WAIT, attach_again, attach_first, prepare};
+pub use attach::{Origin, Outcome, Prepared, REATTACH_WAIT, attach_again, attach_first, prepare, reattach_failure};
 
 /// The prefix put before every session name a command is given.
 pub const PREFIX_VARIABLE: &str = "NGTERM_LIVE_SESSION_PREFIX";

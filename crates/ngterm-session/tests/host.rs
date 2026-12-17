@@ -14,6 +14,9 @@ mod support;
 #[expect(dead_code, reason = "the helpers serve the client and host tests alike")]
 mod peer;
 
+#[path = "support/older.rs"]
+mod older;
+
 use std::sync::{Arc, Mutex, PoisonError};
 use std::thread;
 use std::time::{Duration, Instant};
@@ -526,6 +529,37 @@ fn the_host_lists_reads_types_into_and_kills_a_real_session() -> TestResult {
         "nothing was left to kill"
     );
     drop(host);
+    assert_eq!(server.stopped()?, StopReason::Idle);
+    Ok(())
+}
+
+/// A server that an update left behind refuses the new build's attach and its other calls, and its sessions can still be
+/// listed and ended: the launch reap, `live.list` and the reset work on them.
+#[test]
+fn the_host_lists_and_kills_the_sessions_of_a_server_that_predates_the_protocol() -> TestResult {
+    let server = Server::start()?;
+    create_detached(&server, NAME, shell())?;
+    let (_root, front) = peer::namespace()?;
+    let older = older::OlderServer::start(&front, server.directory())?;
+    older.grow_old(false)?;
+    let host = host(&front)?;
+
+    let refused = Client::new(&front).attach(AttachRequest {
+        name: NAME.to_owned(),
+        create: None,
+        size: SIZE,
+        managed: None,
+        metadata: ReplyMetadata::default(),
+    });
+    assert!(refused.is_err_and(|error| error.to_string().contains("predates this build")));
+    let typed = host_error(host.type_input(NAME, b"x"));
+    assert!(typed.contains("predates this build"), "{typed}");
+
+    let record = listed(&host, NAME)?;
+    assert!(record.leader_pid.is_some_and(|pid| pid > 0));
+    assert_eq!(host.kill(NAME, true), KillOutcome::Killed);
+    unlisted(&host, NAME)?;
+    drop(older);
     assert_eq!(server.stopped()?, StopReason::Idle);
     Ok(())
 }

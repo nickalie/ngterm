@@ -6,11 +6,13 @@
 //! too, and so is a file that misses panes because a later save failed. A closed remote window (the index names its
 //! server) has no file and no pane of this machine.
 
-use std::collections::{BTreeMap, HashSet};
+use std::collections::{BTreeMap, BTreeSet, HashSet};
+use std::io;
 
 use uuid::Uuid;
 
 use crate::Core;
+use crate::live::daemon_name;
 use crate::live::inventory::{ClaimWalk, OwnerWindowState, PaneClaim, PaneRole};
 use crate::model::Session;
 use crate::persist::Snapshot;
@@ -146,6 +148,66 @@ impl Core {
             held.sessions.insert(claim.session_id);
         }
         held
+    }
+
+    /// The panes a Recent Closed entry reopens under their live sessions. They are no claims of the inventory, and
+    /// `live.list` shows their daemons as orphans, as upstream does, but the launch reap and the prune leave them: a
+    /// close ends its daemons itself, so one still running is a program the user did not choose to end (a close whose
+    /// kill failed, a row an update lost).
+    ///
+    /// # Errors
+    ///
+    /// The list is there and could not be read, so which panes it holds is unknown.
+    pub(super) fn recent_closed_claims(&self) -> io::Result<Vec<PaneClaim>> {
+        if let Some(persistence) = &self.persistence {
+            persistence.recent_closed_store().try_load_state()?;
+        }
+        let items = self.library().recent_closed_items();
+        Ok(items
+            .iter()
+            .flat_map(|item| {
+                item.claimed_panes().map(|(session, pane, identity)| PaneClaim {
+                    pane_identity: identity,
+                    pane,
+                    pending_close: false,
+                    window_id: item.window.unwrap_or_default(),
+                    window_name: None,
+                    window_state: OwnerWindowState::Closed,
+                    workspace_id: None,
+                    workspace_name: None,
+                    session_id: session.id,
+                    session_name: None,
+                })
+            })
+            .collect())
+    }
+
+    /// The daemons of [`Core::recent_closed_claims`].
+    ///
+    /// # Errors
+    ///
+    /// As [`Core::recent_closed_claims`].
+    pub(super) fn recent_closed_daemons(&self) -> io::Result<BTreeSet<String>> {
+        let claims = self.recent_closed_claims()?;
+        Ok(claims.iter().map(|claim| daemon_name(claim.pane_identity)).collect())
+    }
+
+    /// What a Live sessions reset covers: the panes, and the closed ones that Recent Closed holds. A session of
+    /// either keeps an old session server up, which then refuses every pane of this build.
+    pub(super) fn reset_claims(&self) -> ClaimWalk {
+        let mut walk = self.pane_claims();
+        let claimed: HashSet<Uuid> = walk.claims.iter().map(|claim| claim.pane_identity).collect();
+        match self.recent_closed_claims() {
+            Ok(closed) => walk.claims.extend(
+                closed
+                    .into_iter()
+                    .filter(|claim| !claimed.contains(&claim.pane_identity)),
+            ),
+            Err(error) => {
+                tracing::warn!(%error, "the reset leaves out the recent closed list, which could not be read");
+            }
+        }
+        walk
     }
 
     /// Claims an open window's panes, and returns why its saved tree could not be read when it opened.

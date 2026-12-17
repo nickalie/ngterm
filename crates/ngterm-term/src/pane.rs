@@ -681,7 +681,8 @@ impl Pane {
     }
 
     /// Waits up to `timeout` for a live pane's first attach to be answered: its session then runs on the session
-    /// server (created by this attach or found), or the attach failed and the pane's exit is queued. Whether it was
+    /// server (created by this attach or found), or the attach failed: the pane's exit is queued, or it stays and
+    /// tries again. Whether it was
     /// answered; true at once for every other pane.
     #[cfg(feature = "local")]
     #[must_use]
@@ -692,7 +693,7 @@ impl Pane {
         }
     }
 
-    /// Whether a live pane's session was lost (no attach reached it: the first, or one after its connection ended)
+    /// Whether a live pane's session was lost (no attach can reach it: the first, or one after its connection ended)
     /// rather than its program ending: read once [`PaneEvent::Exited`] came. False for every other pane.
     #[must_use]
     pub fn session_lost(&self) -> bool {

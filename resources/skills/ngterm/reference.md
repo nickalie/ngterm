@@ -2652,8 +2652,8 @@ attaches nothing, opens no window and changes no pane's size. A name with no rea
 `ngtermctl live prune` — kill the daemons no pane claims and nothing is attached to. It refuses outright on
 an incomplete or conflicted inventory. The gate is checked and revalidated rather than atomic: the session host has no
 kill-if-detached, so prune re-lists immediately before killing and drops anything that gained a client,
-but a client attaching from outside ngterm in the remaining gap can still be terminated. It reports each
-daemon separately, and a "cleaned up a stale socket" line is NOT a kill: the session host unlinked a socket it could
+but a client attaching from outside ngterm in the remaining gap can still be terminated. It keeps a daemon that
+Recent Closed can reopen, and says how many it kept. It reports each daemon separately, and a "cleaned up a stale socket" line is NOT a kill: the session host unlinked a socket it could
 not reach, and that daemon may still be running.
 
 `ngtermctl live kill --target ID --pane left|right --force` — destroy one pane's daemon and the process in
@@ -2674,7 +2674,8 @@ before the session host existed keeps its own macOS permission identity, so ever
 it asks for the microphone again; the reset ends those sessions' processes at the next launch and recreates
 them under the host, starting their captured commands again where possible. It also covers every session
 whose daemon predates the recorded first launch with this session host build: live sessions keep the session host they started
-with through updates, so they miss a session host change until recreated. It also moves every session still under
+with through updates, so they miss a session host change until recreated. That includes a closed session that Recent Closed
+holds, if its daemon still runs: its programs end, and a reopen starts new ones. It also moves every session still under
 the session host of an earlier ngterm build or login, which can block microphone or local network access
 after an update, to the current host; at every launch ngterm asks each earlier host to stop, and one stops once no live session runs under it. ngterm quits and reopens itself
 right after answering, so running work in the affected sessions stops and agent conversations may need to be

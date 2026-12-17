@@ -275,12 +275,12 @@ fn first_pane_settled(fixture: &Fixture) {
     loop {
         let log = fixture.log();
         let started = log.contains("this launch runs live") && log.contains("live=true");
-        if !started || log.contains("a live pane's attach failed") {
+        if !started || log.contains("a live pane is not attached to its session") {
             return;
         }
         assert!(
             Instant::now() < deadline,
-            "the first live pane never failed its attach: {log}"
+            "the first live pane's attach was never refused: {log}"
         );
         std::thread::sleep(Duration::from_millis(10));
     }

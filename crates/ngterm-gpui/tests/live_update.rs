@@ -9,6 +9,10 @@
 //!   pid), the pane reattaches with its screen and takes input, the build record says the sessions were handed over,
 //!   so a reset finds none predating the build. Before the quit, an orphan session no pane claims is pruned and the
 //!   claimed one stays.
+//! - **The update from an older protocol**: as the update, from a server that refuses this build's protocol
+//!   (`OlderServer`, v0.2.14's). It hands its sessions over, or takes no handoff: then every row stays with the reason
+//!   on its screen while its program runs on, the launch reap keeps the session that Recent Closed holds, and a reset
+//!   gives each row a new session once the old server stopped.
 //! - **The reset**: with every session predating the build's record (seeded: a handoff that failed leaves sessions so),
 //!   `live.reset --force` quits the app, which reopens itself, and the reopened instance ends the old session and
 //!   starts the pane on a new one.
@@ -26,10 +30,14 @@
 #[expect(dead_code, reason = "the sandbox serves the process tests too")]
 mod support;
 
+#[path = "../../ngterm-session/tests/support/older.rs"]
+mod older;
+
 use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::time::{Duration, Instant, SystemTime};
 
+use ngterm_host::SessionHost as _;
 use ngterm_session::build_id::Staged;
 use ngterm_session::client::Client;
 use ngterm_session::protocol::{AttachRequest, GridSize, ReplyMetadata, SessionSpec};
@@ -244,6 +252,175 @@ fn update_across_a_relaunch(id_a: &str, id_b: Option<&str>) -> TestResult {
     );
     quit(&mut sandbox, second, "second.log")?;
     drop(sessions);
+    Ok(())
+}
+
+/// The lavapipe ICD and Ghostty's resources, once a display the app can run on is there too; else what is missing.
+fn app_tools() -> Result<(PathBuf, PathBuf), String> {
+    if !have_display() {
+        return Err(format!("no Xvfb, and {NO_SEATED_WESTON}"));
+    }
+    let lavapipe = lavapipe_icd().ok_or("no lavapipe ICD (scripts/fetch-lavapipe.sh)")?;
+    let resources = ghostty_resources().ok_or("no Ghostty shell integration (scripts/build-ghostty-vt.sh)")?;
+    Ok((lavapipe, resources))
+}
+
+/// An app of build A with its sessions on a server that an [`older::OlderServer`] stands before, and what each row had.
+struct OldInstall {
+    // the guards end the sessions first, then the stub lets the endpoint go
+    front: Sessions,
+    _real: Sessions,
+    older: older::OlderServer,
+    sandbox: Sandbox,
+    app: usize,
+    rows: Vec<(String, Value)>,
+    /// The daemon a Recent Closed entry holds, running.
+    closed: String,
+}
+
+impl OldInstall {
+    fn start((lavapipe, resources): &(PathBuf, PathBuf)) -> TestResult<Self> {
+        let mut sandbox = Sandbox::new()?;
+        let build_a = stage(
+            &sandbox,
+            &session_executable()?,
+            "stage-a",
+            Some("ngterm-session 0.2.14"),
+        )?;
+        let front = live_sandbox(lavapipe, resources, &build_a, &mut sandbox)?;
+        let real = Sessions {
+            executable: build_a.clone(),
+            dir: ngterm_core::live::socket_directory(&sandbox.path("real")),
+        };
+        let keeper = format!("{}-keeper", ngterm_core::live::daemon_name(uuid::Uuid::nil()));
+        orphan(&real.dir, &build_a, &keeper)?;
+        let older = older::OlderServer::start(Path::new(&front.dir), Path::new(&real.dir))?;
+        let app = sandbox.start_gpui_primary("first.log")?;
+        let mut rows = Vec::new();
+        for marker in ["firstbefore", "secondbefore"] {
+            let sid = live_session(&sandbox, "first.log")?;
+            print_marker(&sandbox, &sid, marker)?;
+            let row = running_row(&sandbox, &sid)?;
+            rows.push((sid, row));
+        }
+        let closed = close_with_its_daemon_running(&sandbox, &real.dir, &build_a)?;
+        assert!(ngterm_session::host::ServerHost::new(&build_a, &real.dir).kill_batch(&[keeper]));
+        Ok(Self {
+            front,
+            _real: real,
+            older,
+            sandbox,
+            app,
+            rows,
+            closed,
+        })
+    }
+
+    /// Quits the app, turns its server into an old one and starts the app again in the release layout.
+    fn update(&mut self, hands_over: bool) -> TestResult {
+        quit(&mut self.sandbox, self.app, "first.log")?;
+        self.older.grow_old(hands_over)?;
+        let build_b = stage(&self.sandbox, &session_executable()?, "stage-b", None)?;
+        self.sandbox
+            .set_env(ngterm_session::launch::EXECUTABLE_OVERRIDE, build_b.to_string_lossy());
+        self.front.executable = build_b;
+        self.app = self.sandbox.start_gpui_primary("second.log")?;
+        Ok(())
+    }
+
+    /// Every row is there, its program the one from before the update.
+    fn check_rows(&self) -> TestResult {
+        let tree = call(&self.sandbox, "tree", None, json!({}))?;
+        for (sid, before) in &self.rows {
+            assert!(find(&tree, sid).is_some(), "the update lost the row {sid}: {tree}");
+            let after = running_row(&self.sandbox, sid)?;
+            assert_eq!(
+                (&after["daemon"], &after["leaderPID"]),
+                (&before["daemon"], &before["leaderPID"])
+            );
+        }
+        Ok(())
+    }
+}
+
+/// Closes a new session and starts its daemon again, as a row that an update lost leaves it; the daemon's name.
+fn close_with_its_daemon_running(sandbox: &Sandbox, dir: &str, executable: &Path) -> TestResult<String> {
+    let sid = live_session(sandbox, "first.log")?;
+    let daemon = running_row(sandbox, &sid)?["daemon"]
+        .as_str()
+        .ok_or("no daemon")?
+        .to_owned();
+    call(sandbox, "session.close", Some(&sid), json!({}))?;
+    eventually("the closed session's daemon gone", || {
+        let names = support::live::session_host(executable, dir).list().ok()?;
+        names.iter().all(|record| record.name != daemon).then_some(())
+    })?;
+    orphan(dir, executable, &daemon)?;
+    Ok(daemon)
+}
+
+#[test]
+fn an_update_from_an_older_protocol_hands_every_row_over() -> TestResult {
+    let tools = match app_tools() {
+        Ok(tools) => tools,
+        Err(reason) => skip!("{reason}"),
+    };
+    let mut install = OldInstall::start(&tools)?;
+    install.update(true)?;
+    install
+        .sandbox
+        .wait_log("second.log", "live sessions handed over to this build")?;
+    install.check_rows()?;
+    let names = install.front.names()?;
+    assert!(names.contains(&install.closed), "{names:?}");
+    for ((sid, _), marker) in install.rows.iter().zip(["firstbefore", "secondbefore"]) {
+        shows(&install.sandbox, sid, marker)?;
+        print_marker(&install.sandbox, sid, "afterupdate")?;
+    }
+    quit(&mut install.sandbox, install.app, "second.log")
+}
+
+#[test]
+fn an_update_that_the_old_server_refuses_keeps_every_row_and_its_program_until_a_reset() -> TestResult {
+    let tools = match app_tools() {
+        Ok(tools) => tools,
+        Err(reason) => skip!("{reason}"),
+    };
+    let mut install = OldInstall::start(&tools)?;
+    let stray = ngterm_core::live::daemon_name(uuid::Uuid::new_v4());
+    orphan(&install.front.dir, &install.front.executable, &stray)?;
+    install.update(false)?;
+    for (sid, _) in &install.rows {
+        // a restored row starts its terminal once it is shown
+        call(&install.sandbox, "session.select", Some(sid), json!({}))?;
+        eventually(&format!("the refusal on the screen of {sid}"), || {
+            let text = call(&install.sandbox, "session.text", Some(sid), json!({})).ok()?;
+            let unwrapped = text["text"].as_str()?.replace('\n', "");
+            unwrapped.contains("ngtermctl live reset").then_some(())
+        })?;
+    }
+    install.check_rows()?;
+    let names = install.front.names()?;
+    assert!(names.contains(&install.closed), "Recent Closed holds it: {names:?}");
+    assert!(!names.contains(&stray), "nothing holds it: {names:?}");
+
+    let app = install.sandbox.child(install.app).id();
+    let reset = call(&install.sandbox, "live.reset", None, json!({ "force": true }))?;
+    assert_eq!(reset["liveReset"]["pending"], json!(true), "{reset}");
+    install.sandbox.wait_exit(install.app, QUIT_DEADLINE)?;
+    let reopened = Reopened::find(&install.sandbox, app)?;
+    support::wait_for_socket(&install.sandbox.path("state/ngterm.sock"))?;
+    for (sid, before) in &install.rows {
+        call(&install.sandbox, "session.select", Some(sid), json!({}))?;
+        let new = eventually("the row on a new session", || {
+            running_row(&install.sandbox, sid)
+                .ok()
+                .filter(|row| row["leaderPID"] != before["leaderPID"])
+        })?;
+        assert_eq!(new["daemon"], before["daemon"]);
+        print_marker(&install.sandbox, sid, "afterreset")?;
+    }
+    drop(reopened);
     Ok(())
 }
 

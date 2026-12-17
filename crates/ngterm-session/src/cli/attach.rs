@@ -318,31 +318,42 @@ fn closed(error: &ClientError) -> bool {
 ///
 /// # Errors
 ///
-/// The outcome the client ends with: the session is gone, or no try succeeded in time.
+/// [`AttachRefusal::Gone`] at once, or why the last try in that time failed.
 pub fn attach_again(
     directory: &Path,
     mut request: impl FnMut() -> Option<AttachRequest>,
-) -> Result<Option<Attachment>, Outcome> {
+) -> Result<Option<Attachment>, ClientError> {
     let client = Client::new(directory);
     let deadline = Instant::now() + REATTACH_WAIT;
     loop {
         let Some(request) = request() else {
             return Ok(None);
         };
-        let name = request.name.clone();
         match client.attach(request) {
             Ok(attachment) => return Ok(Some(attachment)),
-            Err(ClientError::Refused {
-                reason: AttachRefusal::Gone,
-                ..
-            }) => return Err(gone(&name)),
-            Err(error) if Instant::now() >= deadline => {
-                return Err(Outcome::failed(format!(
-                    "lost the connection to the live session server: {error}"
-                )));
-            }
+            Err(error) if is_gone(&error) || Instant::now() >= deadline => return Err(error),
             Err(_) => thread::sleep(REATTACH_POLL),
         }
+    }
+}
+
+fn is_gone(error: &ClientError) -> bool {
+    matches!(
+        error,
+        ClientError::Refused {
+            reason: AttachRefusal::Gone,
+            ..
+        }
+    )
+}
+
+/// The outcome of a client whose [`attach_again`] to the session `name` failed with `error`.
+#[must_use]
+pub fn reattach_failure(name: &str, error: &ClientError) -> Outcome {
+    if is_gone(error) {
+        gone(name)
+    } else {
+        Outcome::failed(format!("lost the connection to the live session server: {error}"))
     }
 }
 
@@ -903,7 +914,10 @@ impl<'a> Loop<'a> {
                 metadata: self.relay.attach_metadata(),
             })
         })
-        .map_err(|outcome| self.ending.reattach_failed(outcome))?;
+        .map_err(|error| {
+            self.ending
+                .reattach_failed(reattach_failure(&self.session.name, &error))
+        })?;
         if let Some(attachment) = attachment {
             self.relay.reattached();
             drop_lazy_pastes(&mut self.waiting);

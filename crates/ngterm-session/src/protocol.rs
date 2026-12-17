@@ -78,6 +78,11 @@ pub const MAGIC: [u8; 4] = *b"AGLS";
 /// 7: [`SessionSpec::hold`], a created session's program held until another client leads).
 pub const PROTOCOL_VERSION: u32 = 7;
 
+/// The oldest protocol whose [`ApiRequest::List`] and [`ApiRequest::Kill`], with their replies, have this build's
+/// layout, so a client can list and end the sessions of a server that predates it ([`crate::client::Client::call`]).
+/// Raised to the protocol that changes one of them.
+pub const LIST_AND_KILL_SINCE: u32 = 5;
+
 /// The size of a frame's header: magic, protocol, kind, length.
 pub const HEADER_LEN: usize = 16;
 
@@ -240,6 +245,11 @@ impl Frame {
 /// when its JSON exceeds [`MAX_CONTROL_SIZE`] (a long capability list, a long `import_exe`);
 /// [`FramingError::Malformed`] when it does not serialize.
 pub fn encode_control(control: &Control) -> Result<Vec<u8>, FramingError> {
+    encode_control_at(control, PROTOCOL_VERSION)
+}
+
+/// [`encode_control`] in a frame of `protocol`.
+fn encode_control_at(control: &Control, protocol: u32) -> Result<Vec<u8>, FramingError> {
     if matches!(control, Control::Unknown) {
         return Err(FramingError::Unencodable(
             "an unknown control operation cannot be sent".to_owned(),
@@ -247,7 +257,7 @@ pub fn encode_control(control: &Control) -> Result<Vec<u8>, FramingError> {
     }
     let mut frame = header_placeholder();
     serde_json::to_writer(&mut frame, control).map_err(|error| FramingError::Malformed(error.to_string()))?;
-    finish_frame(frame, FrameKind::Control)
+    finish_frame(frame, FrameKind::Control, protocol)
 }
 
 /// `message` as the frames of this build's protocol that carry it: one message frame, or for a postcard longer than
@@ -259,7 +269,12 @@ pub fn encode_control(control: &Control) -> Result<Vec<u8>, FramingError> {
 /// [`FramingError::Malformed`] when the message does not serialize; [`FramingError::Oversized`] when its postcard
 /// exceeds [`MAX_MESSAGE_SIZE`], with its whole length as `claimed`.
 pub fn encode_message<M: Serialize>(message: &M) -> Result<Vec<u8>, FramingError> {
-    postcard::serialize_with_flavor(message, FrameSink::new())
+    encode_message_at(message, PROTOCOL_VERSION)
+}
+
+/// [`encode_message`] in frames of `protocol`.
+fn encode_message_at<M: Serialize>(message: &M, protocol: u32) -> Result<Vec<u8>, FramingError> {
+    postcard::serialize_with_flavor(message, FrameSink::new(protocol))
         .map_err(|error| FramingError::Malformed(error.to_string()))?
         .finish()
 }
@@ -271,6 +286,28 @@ pub fn encode_message<M: Serialize>(message: &M) -> Result<Vec<u8>, FramingError
 /// As [`encode_control`] (nothing is written then), or the write failed.
 pub fn write_control<W: Write>(writer: &mut W, control: &Control) -> Result<(), FramingError> {
     write_frame_bytes(writer, &encode_control(control)?)
+}
+
+/// [`write_control`] in a frame of `protocol`: a client's hello to a server of that protocol.
+///
+/// # Errors
+///
+/// As [`write_control`].
+pub(crate) fn write_control_at<W: Write>(writer: &mut W, control: &Control, protocol: u32) -> Result<(), FramingError> {
+    write_frame_bytes(writer, &encode_control_at(control, protocol)?)
+}
+
+/// [`write_message`] in frames of `protocol`, for a message whose layout that protocol shares.
+///
+/// # Errors
+///
+/// As [`write_message`].
+pub(crate) fn write_message_at<W: Write, M: Serialize>(
+    writer: &mut W,
+    message: &M,
+    protocol: u32,
+) -> Result<(), FramingError> {
+    write_frame_bytes(writer, &encode_message_at(message, protocol)?)
 }
 
 /// Writes `message`'s frames ([`encode_message`]) with one `write_all` and flushes. Writers that share a stream
@@ -388,7 +425,7 @@ fn header_placeholder() -> Vec<u8> {
 }
 
 /// Fills in the header of `frame`, whose payload follows the placeholder.
-fn finish_frame(mut frame: Vec<u8>, kind: FrameKind) -> Result<Vec<u8>, FramingError> {
+fn finish_frame(mut frame: Vec<u8>, kind: FrameKind, protocol: u32) -> Result<Vec<u8>, FramingError> {
     let length = frame.len() - HEADER_LEN;
     if length > kind.limit() {
         return Err(FramingError::Oversized {
@@ -396,18 +433,18 @@ fn finish_frame(mut frame: Vec<u8>, kind: FrameKind) -> Result<Vec<u8>, FramingE
             max: kind.limit(),
         });
     }
-    fill_header(&mut frame, kind, length)?;
+    fill_header(&mut frame, kind, length, protocol)?;
     Ok(frame)
 }
 
-/// Writes the header of a frame of this build's protocol at the start of `frame`.
-fn fill_header(frame: &mut [u8], kind: FrameKind, length: usize) -> Result<(), FramingError> {
+/// Writes the header of a frame of `protocol` at the start of `frame`.
+fn fill_header(frame: &mut [u8], kind: FrameKind, length: usize, protocol: u32) -> Result<(), FramingError> {
     let length = u32::try_from(length).map_err(|_| FramingError::Oversized {
         claimed: length,
         max: kind.limit(),
     })?;
     frame[..4].copy_from_slice(&MAGIC);
-    frame[4..8].copy_from_slice(&PROTOCOL_VERSION.to_le_bytes());
+    frame[4..8].copy_from_slice(&protocol.to_le_bytes());
     frame[8..12].copy_from_slice(&kind.number().to_le_bytes());
     frame[12..16].copy_from_slice(&length.to_le_bytes());
     Ok(())
@@ -422,11 +459,13 @@ struct FrameSink {
     current: usize,
     /// The message's postcard bytes so far, stored or not.
     length: usize,
+    protocol: u32,
 }
 
 impl FrameSink {
-    fn new() -> Self {
+    fn new(protocol: u32) -> Self {
         Self {
+            protocol,
             frames: header_placeholder(),
             current: 0,
             length: 0,
@@ -441,7 +480,12 @@ impl FrameSink {
             });
         }
         let last = self.frames.len() - self.current - HEADER_LEN;
-        fill_header(&mut self.frames[self.current..], FrameKind::Message, last)?;
+        fill_header(
+            &mut self.frames[self.current..],
+            FrameKind::Message,
+            last,
+            self.protocol,
+        )?;
         Ok(self.frames)
     }
 
@@ -452,7 +496,8 @@ impl FrameSink {
 
     /// Closes the full current frame as a part and opens the next one.
     fn start_part(&mut self) -> postcard::Result<()> {
-        fill_header(&mut self.frames[self.current..], FrameKind::MessagePart, MAX_FRAME_SIZE)
+        let part = &mut self.frames[self.current..];
+        fill_header(part, FrameKind::MessagePart, MAX_FRAME_SIZE, self.protocol)
             .map_err(|_| postcard::Error::SerializeBufferFull)?;
         self.current = self.frames.len();
         self.frames.extend_from_slice(&[0; HEADER_LEN]);

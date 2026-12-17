@@ -618,66 +618,72 @@ fn a_role_report_mail_is_the_panes_title_event() {
     assert_eq!(titles, ["ngterm-live-role;n1:leader:1"]);
 }
 
-/// A fake session server in a private namespace: it welcomes each attach connection, closes the first `drops` of them
-/// unread, as a server whose handshake timeout ran out does, and plays `answer` on the next one after its request; also
-/// how many attach connections it took.
-struct DroppingServer {
-    _root: tempfile::TempDir,
-    directory: PathBuf,
-    taken: Arc<std::sync::atomic::AtomicUsize>,
+/// What a [`FakeServer`] does with an attach connection.
+enum Turn {
+    /// Closes it unread, as a server whose handshake timeout ran out does.
+    Drop,
+    /// Refuses its protocol, as a server of another build does; the turn lasts until [`FakeServer::take_attaches`].
+    Refuse,
+    /// Takes the request, sends these messages, then closes.
+    Answer(Vec<wire::AttachServerMessage>),
 }
 
-impl DroppingServer {
-    fn start(drops: usize, answer: Vec<wire::AttachServerMessage>) -> Self {
+/// A fake session server in a private namespace: one [`Turn`] for each attach connection, the last one repeated; also
+/// how many attach connections it took and the requests it read.
+struct FakeServer {
+    _root: tempfile::TempDir,
+    directory: PathBuf,
+    script: Arc<FakeScript>,
+}
+
+struct FakeScript {
+    turns: Mutex<VecDeque<Turn>>,
+    refusing: AtomicBool,
+    taken: std::sync::atomic::AtomicUsize,
+    requests: Mutex<Vec<wire::AttachClientMessage>>,
+}
+
+impl FakeServer {
+    fn start(turns: impl IntoIterator<Item = Turn>) -> Self {
         #[cfg(unix)]
         let root = tempfile::Builder::new().prefix("agpn-").tempdir_in("/tmp").unwrap();
         #[cfg(windows)]
         let root = tempfile::tempdir().unwrap();
         let directory = root.path().join("live");
         let listener = ngterm_session::endpoint::Endpoint::new(&directory).bind().unwrap();
-        let taken = Arc::new(std::sync::atomic::AtomicUsize::new(0));
-        let counter = Arc::clone(&taken);
-        let answer = Mutex::new(Some(answer));
+        let script = Arc::new(FakeScript {
+            turns: Mutex::new(turns.into_iter().collect()),
+            refusing: AtomicBool::new(true),
+            taken: std::sync::atomic::AtomicUsize::new(0),
+            requests: Mutex::default(),
+        });
+        let served = Arc::clone(&script);
         std::thread::spawn(move || {
             while let Ok(stream) = listener.accept() {
-                Self::serve(stream, &counter, drops, &answer);
+                served.serve(stream);
             }
         });
         Self {
             _root: root,
             directory,
-            taken,
+            script,
         }
     }
 
-    /// Welcome `stream`; an attach is counted, then closed while `counter` was under `drops`, else played `answer`.
-    fn serve(
-        mut stream: ngterm_session::endpoint::Stream,
-        counter: &std::sync::atomic::AtomicUsize,
-        drops: usize,
-        answer: &Mutex<Option<Vec<wire::AttachServerMessage>>>,
-    ) {
-        use ngterm_session::protocol::{Control, read_frame, welcome, write_control, write_message};
-        let Ok(frame) = read_frame(&mut stream) else { return };
-        let Ok(Control::Hello(hello)) = frame.control() else {
-            return;
-        };
-        let welcomed = welcome(&hello, frame.protocol, "fake", &[]);
-        if write_control(&mut stream, &Control::Welcome(welcomed)).is_err() || hello.role != wire::Role::Attach {
-            return;
-        }
-        if counter.fetch_add(1, Ordering::SeqCst) < drops {
-            return;
-        }
-        let Some(answer) = lock(answer).take() else { return };
-        if read_frame(&mut stream).is_ok() {
-            for message in answer {
-                if write_message(&mut &stream, &message).is_err() {
-                    break;
-                }
-            }
-        }
-        ngterm_session::endpoint::close(&stream);
+    /// The server speaks the client's protocol from now on.
+    fn take_attaches(&self) {
+        self.script.refusing.store(false, Ordering::SeqCst);
+    }
+
+    /// The requests read, each as whether it may create the session.
+    fn creates(&self) -> Vec<bool> {
+        lock(&self.script.requests)
+            .iter()
+            .map(|message| match message {
+                wire::AttachClientMessage::Attach(request) => request.create.is_some(),
+                other => panic!("not an attach: {other:?}"),
+            })
+            .collect()
     }
 
     fn prepared(&self) -> Prepared {
@@ -699,30 +705,106 @@ impl DroppingServer {
     }
 
     fn taken(&self) -> usize {
-        self.taken.load(Ordering::SeqCst)
+        self.script.taken.load(Ordering::SeqCst)
+    }
+}
+
+impl FakeScript {
+    fn next_turn(&self) -> Turn {
+        let mut turns = lock(&self.turns);
+        if matches!(turns.front(), Some(Turn::Refuse)) {
+            if self.refusing.load(Ordering::SeqCst) {
+                return Turn::Refuse;
+            }
+            turns.pop_front();
+        }
+        match turns.pop_front() {
+            Some(Turn::Drop) if turns.is_empty() => {
+                turns.push_back(Turn::Drop);
+                Turn::Drop
+            }
+            turn => turn.unwrap_or(Turn::Drop),
+        }
+    }
+
+    fn serve(&self, mut stream: ngterm_session::endpoint::Stream) {
+        use ngterm_session::protocol::{Control, read_frame, welcome, write_control, write_message};
+        let Ok(frame) = read_frame(&mut stream) else { return };
+        let Ok(Control::Hello(hello)) = frame.control() else {
+            return;
+        };
+        let attach = hello.role == wire::Role::Attach;
+        let turn = if attach { self.next_turn() } else { Turn::Drop };
+        let mut welcomed = welcome(&hello, frame.protocol, "fake", &[]);
+        if matches!(turn, Turn::Refuse) {
+            welcomed.error = Some(wire::ControlError::new(
+                wire::ErrorCode::ProtocolMismatch,
+                "the fake predates this build",
+            ));
+        }
+        if write_control(&mut stream, &Control::Welcome(welcomed)).is_err() || !attach {
+            return;
+        }
+        self.taken.fetch_add(1, Ordering::SeqCst);
+        let Turn::Answer(answer) = turn else { return };
+        if let Ok(frame) = read_frame(&mut stream) {
+            lock(&self.requests).push(frame.message(wire::PROTOCOL_VERSION).unwrap());
+            for message in answer {
+                if write_message(&mut &stream, &message).is_err() {
+                    break;
+                }
+            }
+        }
+        ngterm_session::endpoint::close(&stream);
+    }
+}
+
+/// A stream from its first snapshot: `text` as output.
+fn showing(text: &str) -> Vec<wire::AttachServerMessage> {
+    vec![
+        wire::AttachServerMessage::SnapshotBegin {
+            epoch: 1,
+            offset: 0,
+            size: grid(SIZE),
+        },
+        wire::AttachServerMessage::SnapshotEnd { epoch: 1 },
+        wire::AttachServerMessage::Output {
+            offset: 0,
+            data: text.as_bytes().to_vec(),
+        },
+    ]
+}
+
+/// [`showing`] `text`, then the program's exit.
+fn showing_then_exit(text: &str) -> Vec<wire::AttachServerMessage> {
+    let mut messages = showing(text);
+    messages.push(wire::AttachServerMessage::Exit {
+        status: wire::ExitStatus::Exited { code: 0, signal: None },
+    });
+    messages
+}
+
+/// The pane's screen once it holds `needle`, with no exit before it.
+fn wait_screen(pane: &crate::Pane, needle: &str) -> String {
+    let deadline = Instant::now() + Duration::from_secs(20);
+    loop {
+        let events = pane.take_events();
+        assert!(
+            !events.iter().any(|event| matches!(event, PaneEvent::Exited(_))),
+            "the pane ended before {needle}: {events:?}"
+        );
+        let text = pane.read_text(crate::TextRegion::All).unwrap();
+        if text.contains(needle) {
+            return text;
+        }
+        assert!(Instant::now() < deadline, "no {needle} in:\n{text}");
+        std::thread::sleep(Duration::from_millis(5));
     }
 }
 
 #[test]
 fn a_live_panes_first_attach_whose_connection_the_server_closed_attaches_on_a_new_one() {
-    let server = DroppingServer::start(
-        1,
-        vec![
-            wire::AttachServerMessage::SnapshotBegin {
-                epoch: 1,
-                offset: 0,
-                size: grid(SIZE),
-            },
-            wire::AttachServerMessage::SnapshotEnd { epoch: 1 },
-            wire::AttachServerMessage::Output {
-                offset: 0,
-                data: b"attached".to_vec(),
-            },
-            wire::AttachServerMessage::Exit {
-                status: wire::ExitStatus::Exited { code: 0, signal: None },
-            },
-        ],
-    );
+    let server = FakeServer::start([Turn::Drop, Turn::Answer(showing_then_exit("attached"))]);
     let pane = crate::Pane::attach_live(Ok(server.prepared()), &crate::PaneConfig::new(SIZE)).unwrap();
     let status = wait_exit(&pane, &mut Vec::new());
     assert_eq!((status.code, status.signal.as_deref()), (0, None), "{status:?}");
@@ -732,7 +814,7 @@ fn a_live_panes_first_attach_whose_connection_the_server_closed_attaches_on_a_ne
 
 #[test]
 fn a_live_pane_that_left_stops_trying_its_first_attach_again() {
-    let server = DroppingServer::start(usize::MAX, Vec::new());
+    let server = FakeServer::start([Turn::Drop]);
     let pane = pane();
     let live = Arc::new(Live::new(ReadPause::new(), 1024, true));
     let reader = Reader {
@@ -753,4 +835,110 @@ fn a_live_pane_that_left_stops_trying_its_first_attach_again() {
         !live.session_lost.load(Ordering::Acquire),
         "a pane that left lost no session"
     );
+}
+
+/// An update whose handoff failed: the old server refuses the new build, and its program runs on.
+#[test]
+fn a_refused_first_attach_keeps_the_pane_until_the_server_takes_it() {
+    let server = FakeServer::start([Turn::Refuse, Turn::Answer(showing_then_exit("attached"))]);
+    let pane = crate::Pane::attach_live(Ok(server.prepared()), &crate::PaneConfig::new(SIZE)).unwrap();
+    let notice = wait_screen(&pane, "ngtermctl live reset");
+    assert!(notice.contains("the fake predates this build"), "{notice}");
+    assert!(
+        pane.wait_first_attach(Duration::ZERO),
+        "a refusal answers the first attach"
+    );
+    assert_eq!(
+        pane.write(b"rm -rf x\r"),
+        Err(PaneError::Closed),
+        "no input is kept for later"
+    );
+    pane.resize(GridSize { cols: 70, ..SIZE }).unwrap();
+    server.take_attaches();
+    let mut events = Vec::new();
+    let status = wait_exit(&pane, &mut events);
+    assert_eq!(status.code, 0, "{status:?}");
+    assert!(!pane.session_lost());
+    assert_eq!(
+        server.creates(),
+        [true],
+        "the first attach still may create the session"
+    );
+    let screen = pane.read_text(crate::TextRegion::All).unwrap();
+    assert!(screen.contains("attached") && !screen.contains("predates"), "{screen}");
+}
+
+/// A connected pane whose server stops for one of another build.
+#[test]
+fn a_refused_reattach_keeps_the_pane_until_the_server_takes_it() {
+    let server = FakeServer::start([
+        Turn::Answer(showing("before")),
+        Turn::Refuse,
+        Turn::Answer(showing_then_exit("after")),
+    ]);
+    let pane = crate::Pane::attach_live(Ok(server.prepared()), &crate::PaneConfig::new(SIZE)).unwrap();
+    let notice = wait_screen(&pane, "ngtermctl live reset");
+    assert!(notice.contains("before"), "the last screen stays: {notice}");
+    server.take_attaches();
+    let status = wait_exit(&pane, &mut Vec::new());
+    assert_eq!(status.code, 0, "{status:?}");
+    assert_eq!(server.creates(), [true, false], "a reattach never creates a session");
+}
+
+/// The stream breaks, which says nothing about the program: the pane stays and attaches again.
+#[test]
+fn a_broken_stream_keeps_the_pane_and_attaches_again() {
+    let mut broken = showing("before");
+    broken.push(wire::AttachServerMessage::Output {
+        offset: 999,
+        data: b"gap".to_vec(),
+    });
+    let server = FakeServer::start([Turn::Answer(broken), Turn::Answer(showing_then_exit("after"))]);
+    let pane = crate::Pane::attach_live(Ok(server.prepared()), &crate::PaneConfig::new(SIZE)).unwrap();
+    wait_screen(&pane, "stays open");
+    let status = wait_exit(&pane, &mut Vec::new());
+    assert_eq!(status.code, 0, "{status:?}");
+    assert_eq!(server.creates(), [true, false]);
+}
+
+#[test]
+fn a_program_that_could_not_start_ends_its_pane() {
+    let server = FakeServer::start([Turn::Answer(vec![wire::AttachServerMessage::Refused {
+        reason: AttachRefusal::CreateFailed,
+        message: "no such program".to_owned(),
+    }])]);
+    let pane = crate::Pane::attach_live(Ok(server.prepared()), &crate::PaneConfig::new(SIZE)).unwrap();
+    let status = wait_exit(&pane, &mut Vec::new());
+    assert_eq!(status.code, u32::from(EXIT_FAILED));
+    assert!(pane.session_lost());
+}
+
+#[test]
+fn a_refused_pane_keeps_only_the_newest_facts_for_its_next_connection() {
+    let live = Live::new(ReadPause::new(), 1024, true);
+    live.input(b"typed before").unwrap();
+    live.refused();
+    assert_eq!(live.queued(), 0);
+    assert_eq!(live.input(b"x"), Err(PaneError::Closed));
+    live.program_input(b"\x0c");
+    for cols in [70, 71, 72] {
+        live.resize(GridSize { cols, ..SIZE });
+    }
+    let queue = std::mem::take(&mut lock(&live.outbox).queue);
+    assert!(
+        matches!(queue.as_slices().0, [Message::Resize(size)] if size.cols == 72),
+        "{queue:?}"
+    );
+}
+
+#[test]
+fn the_wait_between_tries_grows_to_its_limit_and_ends_when_the_pane_leaves() {
+    let mut refusals = Refusals::default();
+    let waits: Vec<u64> = (0..6).map(|_| refusals.next_wait().as_secs()).collect();
+    assert_eq!(waits, [2, 4, 8, 16, 30, 30]);
+    let live = Arc::new(Live::new(ReadPause::new(), 1024, true));
+    let waiting = Arc::clone(&live);
+    let waiter = std::thread::spawn(move || waiting.wait_retry(Duration::from_secs(600)));
+    live.leave();
+    assert!(!waiter.join().unwrap());
 }

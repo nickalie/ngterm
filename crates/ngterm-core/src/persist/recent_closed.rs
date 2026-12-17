@@ -16,6 +16,8 @@ use uuid::Uuid;
 
 use ngterm_proto::RemotePeer;
 
+use crate::live::inventory::PaneRole;
+
 use super::snapshot::{SessionSnapshot, WorkspaceSnapshot};
 use super::{json, upper};
 
@@ -228,6 +230,22 @@ impl RecentClosedItem {
     }
 }
 
+impl RecentClosedItem {
+    /// The panes a reopen brings back under their live sessions' names, each with its session.
+    pub(crate) fn claimed_panes(&self) -> impl Iterator<Item = (&SessionSnapshot, PaneRole, Uuid)> + '_ {
+        let session = self
+            .session
+            .iter()
+            .flat_map(|closed| std::iter::once(&closed.snapshot).chain(closed.companions.iter().flatten()));
+        let workspace = self.workspace.iter().flat_map(|closed| &closed.snapshot.sessions);
+        session.chain(workspace).flat_map(|session| {
+            session
+                .claimed_panes()
+                .filter_map(move |(role, pane)| Some((session, role, pane?)))
+        })
+    }
+}
+
 /// Records `item` at the front of a newest-first list, dropping the entries it supersedes, and keeps at most `limit`
 /// (at least one). The one rule both the file and the model's in-memory list follow.
 pub fn record_recent_closed(items: &mut Vec<RecentClosedItem>, item: RecentClosedItem, limit: usize) {
@@ -282,20 +300,30 @@ impl RecentClosedStore {
     /// Both lists, each at most the limit.
     #[must_use]
     pub fn load_state(&self) -> RecentClosedState {
-        let Ok(data) = std::fs::read(&self.path) else {
-            return RecentClosedState::new(Vec::new());
+        self.try_load_state()
+            .unwrap_or_else(|_| RecentClosedState::new(Vec::new()))
+    }
+
+    /// [`RecentClosedStore::load_state`], with a file that is there but cannot be read as an error.
+    ///
+    /// # Errors
+    ///
+    /// The file could not be read or decoded, or is of another version.
+    pub(crate) fn try_load_state(&self) -> io::Result<RecentClosedState> {
+        let data = match std::fs::read(&self.path) {
+            Ok(data) => data,
+            Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(RecentClosedState::new(Vec::new())),
+            Err(error) => return Err(error),
         };
-        let Ok(state) = serde_json::from_slice::<RecentClosedState>(&data) else {
-            return RecentClosedState::new(Vec::new());
-        };
+        let state: RecentClosedState = serde_json::from_slice(&data)?;
         if state.version != RECENT_CLOSED_VERSION {
-            return RecentClosedState::new(Vec::new());
+            return Err(io::Error::other(format!("version {} is not known", state.version)));
         }
         let mut items = state.items;
         items.truncate(self.limit);
         let mut remote = state.remote_items.unwrap_or_default();
         remote.truncate(self.limit);
-        RecentClosedState::with_remote(items, remote)
+        Ok(RecentClosedState::with_remote(items, remote))
     }
 
     /// Records `item` as the newest entry, dropping the entries it supersedes.

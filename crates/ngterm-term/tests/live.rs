@@ -703,7 +703,7 @@ fn a_live_pane_whose_server_dies_ends_with_its_session_lost() -> TestResult {
 }
 
 #[test]
-fn a_live_attach_that_cannot_reach_its_socket_directory_ends_its_pane() -> TestResult {
+fn a_live_attach_that_cannot_reach_its_socket_directory_keeps_its_pane_and_attaches_once_it_can() -> TestResult {
     let live = Live::new()?;
     let blocked = tempfile::NamedTempFile::new()?;
     let mut launch = live.launch(&live.configuration()?);
@@ -713,16 +713,22 @@ fn a_live_attach_that_cannot_reach_its_socket_directory_ends_its_pane() -> TestR
         blocked.path().display().to_string(),
     ));
     let pane = Pane::launch(&launch, &live.host, &PaneConfig::new(SIZE))?;
-    let status = exit_of(&pane);
-    assert!(status.code != 0 && !status.held, "{status:?}");
-    assert!(pane.session_lost(), "no attach reached the session");
-    #[cfg(target_os = "linux")]
-    assert!(processes_in(&blocked.path().display().to_string()).is_empty());
+    wait_text(&pane, "This pane stays open");
+    assert!(pane.write(b"x").is_err(), "nothing takes the input");
+    let directory = blocked.path().to_path_buf();
+    blocked.close()?;
+    wait_frame(&pane, prompt_painted);
+    assert!(!pane.session_lost());
+    let directory = directory.display().to_string();
+    reap(
+        &ServerHost::new(live.runtime.executable.clone(), &directory),
+        &directory,
+    );
     Ok(())
 }
 
 #[test]
-fn a_missing_session_server_cannot_wrap_and_its_attach_ends_the_pane() -> TestResult {
+fn a_missing_session_server_cannot_wrap_and_its_attach_keeps_the_pane() -> TestResult {
     let state = tempfile::tempdir()?;
     let resources = tempfile::tempdir()?;
     let missing = Path::new("/nonexistent/ngterm-test").join(ngterm_session::launch::EXECUTABLE_FILE);
@@ -736,7 +742,7 @@ fn a_missing_session_server_cannot_wrap_and_its_attach_ends_the_pane() -> TestRe
         runtime.configuration(Uuid::new_v4(), BTreeMap::new(), None),
         Err(LiveRejection::ExecutablePathNotAbsolute | LiveRejection::ExecutableUnavailable)
     ));
-    // a seed made while the server was there, run once it is gone: the attach cannot start a server and the pane ends
+    // a seed made while the server was there, run once it is gone: the attach cannot start a server and the pane stays
     let socket_directory = ngterm_core::live::socket_directory(&runtime.state_dir);
     let launch = Launch {
         command: Some("unused".to_owned()),
@@ -762,9 +768,14 @@ fn a_missing_session_server_cannot_wrap_and_its_attach_ends_the_pane() -> TestRe
         &Host::from_runtime(&GhosttyConfig::default(), &runtime, None),
         &PaneConfig::new(SIZE),
     )?;
-    let status = exit_of(&pane);
-    assert!(status.code != 0 && !status.held, "{status:?}");
-    assert!(pane.session_lost(), "no attach reached the session");
+    wait_text(&pane, "This pane stays open");
+    assert!(
+        !pane
+            .take_events()
+            .iter()
+            .any(|event| matches!(event, PaneEvent::Exited(_))),
+        "the pane ended"
+    );
     let _ = std::fs::remove_dir_all(&socket_directory);
     Ok(())
 }

@@ -9,7 +9,7 @@ use ngterm_host::fakes::{FakeProcessTable, FakeSessionHost, FakeSurface, FakeSur
 use ngterm_host::{
     HostError, KillOutcome, LiveScreen, LiveSessionRecord, ProcessRecord, ProcessStat, SessionHost, Surface,
 };
-use ngterm_proto::command::{LiveCmd, SessionCmd};
+use ngterm_proto::command::{LiveCmd, RecentCmd, SessionCmd};
 use ngterm_proto::{Args, Command, ControlLiveEndpoint, Request, Response};
 use serde_json::{Value, json};
 use uuid::Uuid;
@@ -678,6 +678,164 @@ fn prune_kills_only_detached_orphans_and_reports_each() {
     );
     // never forced, and never the claimed pane's or an attached one
     assert_eq!(live.host.kills(), [(orphan, false), (stale, false)]);
+}
+
+/// Closes the live session for good, with a split, a scratch-less companion and another workspace's session, and lists
+/// each one's daemon as still running: what a close leaves when its kill did not reach the server. The daemons, the
+/// closed session's own first.
+fn closed_with_their_daemons_running(live: &mut Live) -> Vec<String> {
+    let split = live.split();
+    let (session, left) = (live.session, live.left);
+    let store = live.fixture.store_mut().unwrap();
+    let companion = store
+        .add_companion(session, CompanionOptions::default(), "/home/u")
+        .unwrap();
+    let companion = store.session(companion).unwrap().pane_identity;
+    let workspace = store.add_workspace("other");
+    let other = store.add_session(workspace, NewSession::at_cwd("/tmp")).unwrap();
+    let other = store.session(other).unwrap().pane_identity;
+    assert!(store.close_session(session).is_some());
+    assert!(store.remove_workspace(workspace).is_some());
+    live.core().commit();
+    let daemons = [left, split, companion, other].map(daemon_name).to_vec();
+    for daemon in &daemons {
+        live.host.set_record(daemon, Some(0), Some(11), None);
+    }
+    daemons
+}
+
+fn killed(live: &Live) -> std::collections::BTreeSet<String> {
+    live.host.kills().into_iter().map(|(name, _)| name).collect()
+}
+
+/// A row that an update lost sits in Recent Closed while its program runs on: the next launch and a prune leave it, so
+/// a reopen finds the program.
+#[test]
+fn the_reap_and_the_prune_keep_the_sessions_that_recent_closed_reopens() {
+    let (mut live, state) = persisted();
+    closed_with_their_daemons_running(&mut live);
+    let before = live.host.kills().len();
+    relaunch(&mut live, state.path());
+    let orphan = daemon_name(Uuid::from_u128(1));
+    live.host.set_record(&orphan, Some(0), Some(12), None);
+    assert_eq!(
+        result(&live.send(LiveCmd::Prune, None, |_| {})),
+        json!({"text": format!("killed {orphan}; kept 4 that Recent Closed can reopen"), "affected": 1})
+    );
+    assert_eq!(
+        result(&live.send(LiveCmd::Prune, None, |_| {})),
+        json!({"text": "no orphan daemons; kept 4 that Recent Closed can reopen", "affected": 0})
+    );
+    assert_eq!(live.host.kills()[before..], [(orphan, false)]);
+
+    let entry = live
+        .core()
+        .library()
+        .recent_closed_items()
+        .into_iter()
+        .find(|item| item.session.is_some())
+        .unwrap()
+        .id;
+    let opened = live
+        .fixture
+        .send(Command::Recent(RecentCmd::Open), Some(&wire(entry)), Args::default());
+    assert!(opened.ok, "{opened:?}");
+    let left = live.left;
+    let library = live.core().library();
+    let reopened = library
+        .windows()
+        .iter()
+        .filter_map(|window| library.store(window.id))
+        .flat_map(crate::model::AppStore::sessions)
+        .any(|session| session.pane_identity == left);
+    assert!(reopened, "the reopened row attaches to the same session");
+}
+
+#[test]
+fn the_reap_ends_a_closed_session_once_recent_closed_lets_it_go() {
+    let (mut live, state) = persisted();
+    let daemons = closed_with_their_daemons_running(&mut live);
+    let cleared = live
+        .fixture
+        .send(Command::Recent(RecentCmd::Clear), None, Args::default());
+    assert!(cleared.ok, "{cleared:?}");
+    relaunch(&mut live, state.path());
+    let killed = killed(&live);
+    assert!(daemons.iter().all(|daemon| killed.contains(daemon)), "{killed:?}");
+}
+
+/// A session that only Recent Closed holds keeps an outdated session server up, so a reset ends it too and says so.
+#[test]
+fn a_reset_ends_the_outdated_sessions_that_recent_closed_holds() {
+    let (mut live, state) = persisted();
+    let daemons = closed_with_their_daemons_running(&mut live);
+    for daemon in &daemons {
+        live.host.set_record(daemon, Some(0), Some(11), Some(50));
+    }
+    live.core().save_restore_mode(RestoreMode::Live);
+    live.core().live.outdated_before = Some(100);
+    let response = live.send(LiveCmd::Reset, None, |a| a.force = Some(true));
+    let reply = result(&response);
+    assert_eq!(reply["liveReset"]["panes"], json!(daemons.len()));
+    let body = reply["text"].as_str().unwrap();
+    assert!(
+        body.ends_with(" 3 of them are closed: their programs end, and Recent Closed opens them again without them."),
+        "{body}"
+    );
+    assert!(live.core().arm_live_reset_on_quit());
+    relaunch(&mut live, state.path());
+    let killed = killed(&live);
+    assert!(daemons.iter().all(|daemon| killed.contains(daemon)), "{killed:?}");
+}
+
+#[test]
+fn the_reset_dialog_counts_a_closed_session_and_leaves_out_a_current_one() {
+    let (mut live, _state) = persisted();
+    let daemons = closed_with_their_daemons_running(&mut live);
+    live.core().save_restore_mode(RestoreMode::Live);
+    live.core().live.outdated_before = Some(100);
+    assert_eq!(
+        live.core().prepare_live_reset(),
+        Err(crate::ResetRefusal::NothingToReset)
+    );
+    live.host.set_record(&daemons[3], Some(0), Some(11), Some(50));
+    let body = live.core().prepare_live_reset().unwrap().body;
+    assert!(
+        body.ends_with(" 1 of them is closed: its programs end, and Recent Closed opens it again without them."),
+        "{body}"
+    );
+}
+
+/// The list that cannot be read may hold any daemon.
+#[test]
+fn an_unreadable_recent_closed_list_blocks_the_reap_and_the_prune() {
+    for (name, break_file) in &BREAKS[1..] {
+        let (mut live, state) = persisted();
+        let orphan = daemon_name(Uuid::from_u128(1));
+        live.core().commit();
+        let file = live
+            .core()
+            .persistence
+            .as_ref()
+            .unwrap()
+            .recent_closed_store()
+            .path()
+            .to_path_buf();
+        std::fs::write(&file, "").unwrap();
+        break_file(&file);
+        relaunch(&mut live, state.path());
+        live.host.set_record(&orphan, Some(0), Some(11), None);
+        live.core().run_live_launch();
+        let refused = live.send(LiveCmd::Prune, None, |_| {});
+        assert!(
+            refused
+                .error
+                .as_deref()
+                .is_some_and(|error| error.starts_with("could not read the recent closed list")),
+            "{name}: {refused:?}"
+        );
+        assert!(live.host.kills().is_empty(), "{name}");
+    }
 }
 
 // MARK: - live.kill

@@ -54,8 +54,8 @@ use crate::endpoint::{self, Endpoint, Stream, is_connection_closed_error};
 use crate::protocol::{
     ApiCall, ApiError, ApiReply, ApiRequest, ApiResponse, AttachClientMessage, AttachRefusal, AttachRequest,
     AttachServerMessage, DelegatedReply, DelegatedRequest, ErrorCode, ExitStatus, FramingError, GridSize, Hello,
-    JobProcess, KillResult, LeadRole, PROTOCOL_VERSION, ReplyMetadata, Role, Screen, SessionRecord, Welcome,
-    read_frame, write_message,
+    JobProcess, KillResult, LIST_AND_KILL_SINCE, LeadRole, PROTOCOL_VERSION, ReplyMetadata, Role, Screen,
+    SessionRecord, Welcome, read_frame, write_message, write_message_at,
 };
 use crate::server;
 use crate::server::spawn::{self, Connected, HandoffAttempt, StartError, StartOptions};
@@ -190,16 +190,39 @@ impl Client {
     ///
     /// Connecting failed ([`ClientError::Start`]).
     pub fn api(&self) -> Result<Option<Api>, ClientError> {
-        Ok(self.connect_existing(Role::Api, self.timeout)?.map(|connected| Api {
+        self.api_at(PROTOCOL_VERSION)
+    }
+
+    /// [`Client::api`] speaking `protocol`.
+    fn api_at(&self, protocol: u32) -> Result<Option<Api>, ClientError> {
+        let hello = self.hello(Role::Api);
+        let connected = spawn::connect_existing_at(&self.endpoint, &hello, protocol, self.timeout)?;
+        Ok(connected.map(|connected| Api {
             welcome: connected.welcome,
             stream: Some(connected.stream),
             next: 1,
             timeout: self.timeout,
+            protocol,
         }))
     }
 
+    /// [`Client::api`] for `request`, at the protocol of an older server when that one can answer it.
+    fn api_for(&self, request: &ApiRequest) -> Result<Option<Api>, ClientError> {
+        match self.api() {
+            Err(ClientError::Start(StartError::Refused { error, protocol, .. }))
+                if error.code == ErrorCode::ProtocolMismatch
+                    && (LIST_AND_KILL_SINCE..PROTOCOL_VERSION).contains(&protocol)
+                    && matches!(request, ApiRequest::List | ApiRequest::Kill { .. }) =>
+            {
+                self.api_at(protocol)
+            }
+            api => api,
+        }
+    }
+
     /// `request` on a connection of its own, the connect and the call within the client's timeout together; `None`
-    /// when no server runs.
+    /// when no server runs. A list or a kill also reaches a server that predates this build's protocol
+    /// ([`LIST_AND_KILL_SINCE`]), so its sessions can be seen and reset.
     ///
     /// # Errors
     ///
@@ -215,7 +238,7 @@ impl Client {
     /// As [`Client::call`].
     pub fn call_welcomed(&self, request: ApiRequest) -> Result<Option<(Welcome, ApiResponse)>, ClientError> {
         let deadline = Instant::now() + within(&request, self.timeout);
-        let Some(mut api) = self.api()? else {
+        let Some(mut api) = self.api_for(&request)? else {
             return Ok(None);
         };
         let left = deadline.saturating_duration_since(Instant::now()).max(MIN_WAIT);
@@ -337,6 +360,7 @@ pub struct Api {
     stream: Option<Stream>,
     next: u64,
     timeout: Duration,
+    protocol: u32,
 }
 
 impl Api {
@@ -361,9 +385,10 @@ impl Api {
         let stream = self.stream.take().ok_or(ClientError::Disconnected)?;
         let id = self.next;
         self.next += 1;
+        let protocol = self.protocol;
         let (stream, reply) = spawn::exchange_within(stream, timeout.max(MIN_WAIT), move |stream| {
-            write_message(stream, &ApiCall { id, request })?;
-            read_frame(stream)?.message::<ApiReply>(PROTOCOL_VERSION)
+            write_message_at(stream, &ApiCall { id, request }, protocol)?;
+            read_frame(stream)?.message::<ApiReply>(protocol)
         })?;
         if reply.id != id {
             return Err(ClientError::Unexpected {
