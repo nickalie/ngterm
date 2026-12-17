@@ -29,8 +29,8 @@ enum Meaning {
     /// The origin is asked: nothing paints. `reads_left` inventories may still list the pane not running before it
     /// shows ended.
     Settling { reads_left: u32 },
-    /// The origin told nothing yet, and is asked again.
-    Unanswered,
+    /// The origin told nothing yet, and is asked again; `untold` reads in a row told nothing, since the last retry.
+    Unanswered { untold: u32 },
     /// The pane does not run there.
     Ended,
 }
@@ -129,12 +129,13 @@ impl PaneEndBook {
             (Meaning::Settling { reads_left }, true) => Meaning::Settling {
                 reads_left: reads_left - 1,
             },
-            (Meaning::Unanswered, true) => Meaning::Settling { reads_left: READS - 1 },
-            (_, false) => Meaning::Unanswered,
+            (Meaning::Unanswered { .. }, true) => Meaning::Settling { reads_left: READS - 1 },
+            (Meaning::Unanswered { untold }, false) => Meaning::Unanswered { untold: untold + 1 },
+            (Meaning::Settling { .. }, false) => Meaning::Unanswered { untold: 1 },
         };
         match end.meaning {
             Meaning::Settling { .. } => Need::Settle,
-            Meaning::Unanswered => Need::Wait,
+            Meaning::Unanswered { .. } => Need::Wait,
             Meaning::Ended => Need::Nothing,
         }
     }
@@ -149,11 +150,33 @@ impl PaneEndBook {
             .unwrap_or(Need::Nothing)
     }
 
-    /// Something new happened to `session`: each of its settling panes gets all of [`READS`] again.
+    /// The check of a restored row `session` failed `untold` times in a row: its panes that do not show ended wait.
+    pub(super) fn wait(&mut self, session: Uuid, untold: u32) {
+        for end in self.entries.values_mut().filter(|end| end.session == session) {
+            if end.meaning != Meaning::Ended {
+                end.meaning = Meaning::Unanswered { untold };
+            }
+        }
+    }
+
+    /// Something new happened to `session`: each of its settling panes gets all of [`READS`] again, and the count of
+    /// each waiting one starts over.
     pub(super) fn settle_again(&mut self, session: Uuid) {
         for end in self.entries.values_mut().filter(|end| end.session == session) {
-            if let Meaning::Settling { reads_left } = &mut end.meaning {
-                *reads_left = READS;
+            match &mut end.meaning {
+                Meaning::Settling { reads_left } => *reads_left = READS,
+                Meaning::Unanswered { untold } => *untold = 0,
+                Meaning::Ended => {}
+            }
+        }
+    }
+
+    /// The origins are asked again now: the count of each pane of `session`, or of every row, that waits starts over.
+    pub(super) fn retry(&mut self, session: Option<Uuid>) {
+        let ends = self.entries.values_mut();
+        for end in ends.filter(|end| session.is_none_or(|session| end.session == session)) {
+            if let Meaning::Unanswered { untold } = &mut end.meaning {
+                *untold = 0;
             }
         }
     }
@@ -172,7 +195,9 @@ impl PaneEndBook {
 
     /// The end of pane `pane` while it waits for an origin that told nothing.
     fn waiting(&self, pane: Uuid) -> Option<&PaneEnd> {
-        self.entries.get(&pane).filter(|end| end.meaning == Meaning::Unanswered)
+        self.entries
+            .get(&pane)
+            .filter(|end| matches!(end.meaning, Meaning::Unanswered { .. }))
     }
 
     /// Drops the notice of pane `pane`, attached again.
@@ -267,9 +292,11 @@ impl Core {
 
     /// The `reconnect` read-back of pane `pane` while it waits for its origin's word.
     pub(super) fn end_readback(&self, pane: Uuid) -> Option<ControlReconnect> {
-        let end = self.remote.viewer.pane_ends.waiting(pane)?;
+        let Meaning::Unanswered { untold } = self.remote.viewer.pane_ends.waiting(pane)?.meaning else {
+            return None;
+        };
         Some(ControlReconnect {
-            failures: i64::from(self.untold_reads(end.session)),
+            failures: i64::from(untold),
             reason: None,
         })
     }

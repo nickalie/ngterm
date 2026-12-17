@@ -247,8 +247,14 @@ impl Core {
 
     /// The machine that restored row `row` waits for is checked now.
     pub(super) fn retry_origin_check_now(&mut self, row: Uuid, now: Instant) {
-        if let Some(at) = self.origin_check_of(row) {
-            self.remote.viewer.origin_checks[at].retry_now(now);
+        let Some(at) = self.origin_check_of(row) else {
+            return;
+        };
+        let check = &mut self.remote.viewer.origin_checks[at];
+        check.retry_now(now);
+        let (host, peer) = (check.host.clone(), check.peer);
+        for waiting in self.rows_waiting_on(&host, peer) {
+            self.remote.viewer.pane_ends.retry(Some(waiting.row));
         }
     }
 
@@ -261,12 +267,6 @@ impl Core {
         {
             self.retry_origin_check_now(row, Instant::now());
         }
-    }
-
-    /// The failed checks in a row of the machine that restored row `row` waits for.
-    pub(super) fn origin_check_failures(&self, row: Uuid) -> u32 {
-        self.origin_check_of(row)
-            .map_or(0, |at| self.remote.viewer.origin_checks[at].failures)
     }
 
     fn origin_check_of(&self, row: Uuid) -> Option<usize> {
@@ -292,7 +292,7 @@ impl Core {
             self.step_origin_check(&mut check, now);
             if check.failures > 0 {
                 for waiting in &waiting {
-                    self.remote.viewer.pane_ends.unanswered(waiting.row);
+                    self.remote.viewer.pane_ends.wait(waiting.row, check.failures);
                 }
             }
             if !self.rows_waiting_on(&check.host, check.peer).is_empty() {

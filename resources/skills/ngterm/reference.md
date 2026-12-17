@@ -321,7 +321,9 @@ the pane, a click on its panel, a wake or a network change, and for the reads al
 presentation stream,
 and `reason` is what ssh said on the last failed probe, omitted
 when it said nothing and for a read of `live list`. Its message can help distinguish an offline host from a refused login. It goes
-when the pane is attached again, shows the ended panel, or is closed.
+when the pane is attached again, shows the ended panel, or is closed. It also goes while the origin's `live list` shows
+the pane stopped, for the few seconds before the ended panel shows: then neither `reconnect` nor `attachEnded` is
+present, and `reconnect` comes back if a later read cannot tell.
 The surface `id` is the address for `surface zoom`; hidden-but-alive split/scratch surfaces are included
 so a script can zoom them without changing split/scratch visibility first. A pane under a running
 overlay is addressable the same way: zooming it shows the session while the overlay keeps running, and

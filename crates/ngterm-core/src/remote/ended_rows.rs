@@ -76,7 +76,7 @@ pub(crate) struct EndedCheck {
     origin_session: String,
     read: Option<Answer>,
     due: Instant,
-    /// The reads that told nothing since the last one that did, or since the last retry on demand.
+    /// The reads in a row that left a pane waiting and no pane settling, or since the last retry on demand: the backoff.
     failures: u32,
 }
 
@@ -242,16 +242,11 @@ impl Core {
 
     /// Row `row`, which waits for its origin's word, is asked about now.
     pub(super) fn retry_ended_row_now(&mut self, row: Uuid, now: Instant) {
+        self.remote.viewer.pane_ends.retry(Some(row));
         match self.ended_check(row) {
             Some(check) => check.retry_now(now),
             None => self.retry_origin_check_now(row, now),
         }
-    }
-
-    /// How often in a row the origin of `row` told nothing.
-    pub(super) fn untold_reads(&self, row: Uuid) -> u32 {
-        let check = self.remote.viewer.ended_rows.iter().find(|check| check.row == row);
-        check.map_or_else(|| self.origin_check_failures(row), |check| check.failures)
     }
 
     /// Moves every check on; a row attached again or closed here meanwhile drops out. A check that ends leaves the panes

@@ -431,6 +431,7 @@ impl Core {
     pub fn retry_remote_links_now(&mut self, now: Instant) {
         self.remote.viewer.reconnects.retry_all_now(now);
         self.retry_relaunch_now(now);
+        self.remote.viewer.pane_ends.retry(None);
         self.retry_ended_rows_now(now);
         self.retry_origin_checks_now(now);
         for client in self.remote.viewer.clients.values_mut() {

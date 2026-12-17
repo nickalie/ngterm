@@ -2014,6 +2014,14 @@ fn a_pane_listed_stopped_ends_while_the_origin_cannot_read_the_rows_other_pane()
     );
     assert!(viewer.fixture.core.held_exit_closes(&wire(pane)));
     viewer.assert_waits(&wire(split));
+    let node = viewer.node();
+    let surfaces = node["surfaces"].as_array().unwrap();
+    let waiting = surfaces.iter().find(|surface| surface["paneID"] == json!(wire(split)));
+    assert_eq!(
+        waiting.unwrap()["reconnect"]["failures"].as_i64(),
+        Some(i64::try_from(viewer.lists()).unwrap()),
+        "the reads of the other pane leave the count of this one as it is"
+    );
 }
 
 #[test]
@@ -2311,6 +2319,34 @@ fn a_pane_that_ends_while_its_row_is_hidden_for_undo_is_asked_about_once_it_is_b
     viewer.settle_checks(Instant::now());
     assert!(viewer.fixture.core.pane_notice(&wire(pane), Instant::now()).is_some());
     assert!(viewer.fixture.core.held_exit_closes(&wire(pane)));
+}
+
+#[test]
+fn a_pane_respawned_while_its_row_is_hidden_for_undo_waits_for_its_origin_once_it_is_back() {
+    let mut viewer = viewer_with(false);
+    viewer.connect(&json!({}));
+    *viewer.runner.list.lock().unwrap() = no_answer(1);
+    let (session, pane) = (viewer.session, viewer.session().pane_identity);
+    let token = wire(pane);
+    let generations = json!({daemon_name(viewer.origin.0): 1});
+    viewer.frame(json!({"kind": "pane.respawn", "respawn": {"epoch": "e1", "generations": generations}}));
+    assert!(viewer.fixture.store_mut().unwrap().soft_close_session(session));
+    viewer.fixture.core.commit();
+    viewer.fixture.core.pane_held(session, &token);
+
+    assert!(viewer.fixture.store_mut().unwrap().undo_pending_close(None));
+    viewer.fixture.core.commit();
+    assert!(
+        !viewer.fixture.core.held_exit_closes(&token),
+        "a key closes nothing before the origin is asked"
+    );
+    viewer.settle_checks(Instant::now());
+    viewer.assert_waits(&token);
+
+    viewer.origin_runs(&[viewer.origin.0]);
+    assert!(viewer.fixture.core.retry_pane_reconnect(&token));
+    viewer.settle_checks(Instant::now());
+    assert!(viewer.attached_again().contains(&token));
 }
 
 #[test]
