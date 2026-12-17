@@ -23,11 +23,11 @@ beside it (`agtermctl`, the Rust build's `ngtermctl`: the adapter's `ctl_name`).
 
 ```sh
 # upstream macOS release (a bundle or its executable); fetch_reference.py downloads and caches it by tag
-bundle=$(.venv/bin/python conformance/tools/fetch_reference.py --tag v0.45.0 | sed -n 's/^bundle=//p')
+bundle=$(.venv/bin/python conformance/tools/fetch_reference.py --tag v0.47.2 | sed -n 's/^bundle=//p')
 .venv/bin/python -m pytest conformance/tests --impl swift-macos --bin "$bundle"
 
 # upstream's agterm-server for Linux, the origin of the agterm peer tests, into the same cache
-.venv/bin/python conformance/tools/fetch_reference.py --server --tag v0.45.0
+.venv/bin/python conformance/tools/fetch_reference.py --server --tag v0.47.2
 
 # the Rust build; without --bin every test skips and parity reads 0%
 .venv/bin/python -m pytest conformance/tests --impl rust --bin <rust-binary>
@@ -103,7 +103,7 @@ it as unsupported.
 
 ## Markers
 
-- `since("0.45.0")`: skipped as `not-yet-at-level` when the build's parity level is lower. A `pytest.param`, test,
+- `since("0.47.2")`: skipped as `not-yet-at-level` when the build's parity level is lower. A `pytest.param`, test,
   class or module may each carry one; the latest of an item's levels gates it.
   `ported_ahead(case)` (`agterm_conformance/ported_ahead.py`) collects a since-marked case again without its `since`
   for a command the Rust build ports before it raises its level: the copy runs below the level, so the e2e coverage
@@ -391,7 +391,7 @@ PR and push to main. A partial run finds newly passing ids only among what it se
 from an upstream tag:
 
 ```sh
-.venv/bin/python conformance/tools/gen_catalog.py --tag v0.45.0 --repo ../agterm   # or --source <extracted tree>
+.venv/bin/python conformance/tools/gen_catalog.py --tag v0.47.2 --repo ../agterm   # or --source <extracted tree>
 ```
 
 Generated sections are replaced and statuses survive; `behaviors` and `exemptions` are hand-maintained, and so is
