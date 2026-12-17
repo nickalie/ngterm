@@ -302,7 +302,7 @@ time.sleep(600)
 
 
 @LIVE_ANY_SHELL
-@pytest.mark.requires("posix-shell", reason="a program that ignores the hangup of its terminal")
+@pytest.mark.requires("posix-command-line", reason="the program ignores POSIX signals, which Windows lacks")
 @pytest.mark.covers("session.restart", "field:result.restart")
 def test_a_restart_ends_a_program_that_ignores_the_hangup_of_its_shell(launch):
     ctl = launch(settings={"restoreMode": "live"})

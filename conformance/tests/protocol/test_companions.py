@@ -811,6 +811,7 @@ def _refused_copy(ctl, sid, error):
 
 
 @POSIX_SHELL
+@pytest.mark.skipif(sys.platform == "win32", reason="a Windows path in an argument holds backslashes, and is copied")
 @pytest.mark.covers("session.companion.duplicate")
 def test_duplicate_as_companion_refuses_a_program_whose_arguments_hold_a_backslash(ctl):
     sid = assert_ok(ctl.request("session.new", cwd=str(_work(ctl))))["id"]
