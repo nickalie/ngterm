@@ -7,8 +7,8 @@
   the attach under the origin's login shell, so this holds on each login shell: the ended attach reaches the viewer as
   a status, not as ssh's lost link (255).
 - The pane's attach ends and the origin cannot tell if the pane runs on (its CLI is gone): the reconnecting panel shows,
-  the tree reports `reconnect`, the pane prints no exit line, and a key keeps the row. When the origin can tell again, a
-  key asks at once and the pane attaches again.
+  the tree reports `reconnect`, the pane prints no exit line, and a key keeps the row and clears the backoff. When the
+  origin can tell again, the pane attaches again.
 - The pane's attach ends and the origin lists the pane stopped: the ended panel shows, the tree reports `attachEnded`,
   the pane prints no exit line, and a key closes the row while the origin keeps its session. An attach that ends so
   while its pane is hidden shows the same panel when the pane shows again.
@@ -172,9 +172,10 @@ def test_an_attach_that_ends_while_the_origin_cannot_tell_waits_and_a_key_keeps_
             ui.find(notice, role="group", name=re.compile(rf"^Connection to .+ lost, {LOST_WORDS}"))
             text = assert_ok(remote_viewer.request("session.text", local, all=True))["text"]
             assert not any(line in text for line in EXIT_LINES), text
-            failures = _reconnect(remote_viewer, local)["failures"]
+            wait_until(lambda: _reconnect(remote_viewer, local).get("failures", 0) >= 3, timeout=OVER_SSH)
             ui.press("x")
-            wait_until(lambda: _reconnect(remote_viewer, local).get("failures", 0) > failures, timeout=OVER_SSH)
+            # only a key, a click or a network change lowers the count
+            wait_until(lambda: _reconnect(remote_viewer, local).get("failures", 3) < 3)
             assert "attachEnded" not in _left(remote_viewer.tree(), local)
 
         ui.press("x")

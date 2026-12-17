@@ -55,7 +55,7 @@ pub(crate) struct OriginCheck {
     host: String,
     peer: RemotePeer,
     stage: Stage,
-    /// The checks in a row that left a row waiting.
+    /// The checks in a row that left a row waiting, since the last retry on demand.
     failures: u32,
 }
 
@@ -69,6 +69,14 @@ impl OriginCheck {
             "restored remote rows wait"
         );
         self.stage = Stage::Due(now + retry_delay(self.failures));
+    }
+
+    /// Checks again now, the backoff over.
+    fn retry_now(&mut self, now: Instant) {
+        self.failures = 0;
+        if let Stage::Due(at) = &mut self.stage {
+            *at = now.min(*at);
+        }
     }
 }
 
@@ -233,10 +241,28 @@ impl Core {
     /// Every machine waiting for its next check is checked now.
     pub(super) fn retry_origin_checks_now(&mut self, now: Instant) {
         for check in &mut self.remote.viewer.origin_checks {
-            if let Stage::Due(at) = &mut check.stage {
-                *at = now.min(*at);
-            }
+            check.retry_now(now);
         }
+    }
+
+    /// The machine that restored row `row` waits for is checked now.
+    pub(super) fn retry_origin_check_now(&mut self, row: Uuid, now: Instant) {
+        if let Some(at) = self.origin_check_of(row) {
+            self.remote.viewer.origin_checks[at].retry_now(now);
+        }
+    }
+
+    /// The failed checks in a row of the machine that restored row `row` waits for.
+    pub(super) fn origin_check_failures(&self, row: Uuid) -> u32 {
+        self.origin_check_of(row)
+            .map_or(0, |at| self.remote.viewer.origin_checks[at].failures)
+    }
+
+    fn origin_check_of(&self, row: Uuid) -> Option<usize> {
+        let host = self.library().held_session(row)?.remote_host()?;
+        let peer = self.remote_row_peer(row, host);
+        let checks = &self.remote.viewer.origin_checks;
+        checks.iter().position(|check| check.host == host && check.peer == peer)
     }
 
     pub(super) fn tick_origin_checks(&mut self, now: Instant) {
@@ -255,7 +281,7 @@ impl Core {
             self.step_origin_check(&mut check, now);
             if check.failures > 0 {
                 for waiting in &waiting {
-                    self.remote.viewer.pane_ends.unanswered(waiting.row, check.failures);
+                    self.remote.viewer.pane_ends.unanswered(waiting.row);
                 }
             }
             if !self.rows_waiting_on(&check.host, check.peer).is_empty() {
@@ -392,7 +418,7 @@ impl Core {
             }
         }
         self.prune_pane_ends();
-        self.check_ended_row(row, super::ended_rows::READS);
+        self.check_held_panes(row);
     }
 
     /// Points row `row` at `endpoint`. If that is a new one, each of its panes attaches again there, unless its attach

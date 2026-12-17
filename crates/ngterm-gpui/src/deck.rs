@@ -1216,7 +1216,7 @@ impl Deck {
         if let TerminalEvent::Pane(ngterm_term::PaneEvent::Exited(status)) = event
             && status.held
         {
-            // a held exit closes on the next key, as libghostty's prompt did
+            // a held exit waits for the next key, as libghostty's prompt did
             pane.exit_held.store(true, Ordering::Relaxed);
             refresh_hold(pane, &self.env.poster, session);
         }
@@ -2028,7 +2028,8 @@ fn take_lead(state: &mut AppState, session: Uuid, token: &str) {
 }
 
 /// Marks every terminal of `page` holding its keys or not: covered or waiting to be attached again (a key press asks
-/// the core to take the pane over or retry), or its program's exit held (a key press closes the pane).
+/// the core to take the pane over or retry), or its program's exit held (a key press closes the pane, or retries a
+/// remote one whose origin may still run it).
 fn hold_keys(page: &Page, poster: &Poster) {
     for pane in &page.panes {
         let cover = page.cover(pane.token());

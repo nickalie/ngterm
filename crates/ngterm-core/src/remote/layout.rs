@@ -140,22 +140,6 @@ impl AppStore {
             .collect()
     }
 
-    /// Records that the ssh of the mapped replica `local` ended and its terminal holds, for a later removal frame
-    /// (upstream's `remotePaneHeld`).
-    pub fn remote_pane_held(&mut self, local: Uuid, id: Uuid) {
-        let Some(session) = self.session_mut(id) else {
-            return;
-        };
-        if session.pane_role_for_identity(local).is_none() {
-            return;
-        }
-        if let Some(state) = session.remote_presentation.as_mut()
-            && state.binding.remote_pane(local).is_some()
-        {
-            state.held_panes.insert(local);
-        }
-    }
-
     /// Whether a held exit was recorded for the replica `local`.
     #[must_use]
     pub fn remote_pane_is_held(&self, local: Uuid, id: Uuid) -> bool {
@@ -326,10 +310,10 @@ impl Core {
         let Ok(local) = Uuid::parse_str(token) else {
             return false;
         };
-        let Some(store) = self.library_mut().store_for_session_mut(session) else {
-            return false;
-        };
-        store.remote_pane_held(local, session);
+        // a row hidden for undo too, whose panes run on
+        if let Some(row) = self.library_mut().held_session_mut(session) {
+            row.hold_remote_pane(local);
+        }
         self.close_removed_and_add(local, session)
     }
 
@@ -559,7 +543,7 @@ mod tests {
         let id = store.add_session(workspace, spec).unwrap();
         let pane = store.session(id).unwrap().pane_identity;
 
-        store.remote_pane_held(pane, id);
+        store.session_mut(id).unwrap().hold_remote_pane(pane);
 
         assert!(!store.remote_pane_is_held(pane, id));
         assert!(!store.can_close_removed_remote_pane(pane, id));
@@ -570,7 +554,7 @@ mod tests {
     fn a_replica_that_attached_again_is_no_longer_held() {
         let mut a = attached();
         let primary = a.store.session(a.id).unwrap().pane_identity;
-        a.store.remote_pane_held(primary, a.id);
+        a.store.session_mut(a.id).unwrap().hold_remote_pane(primary);
         assert!(a.store.remote_pane_is_held(primary, a.id));
         a.store.remote_pane_resumed(primary, a.id);
         assert!(!a.store.remote_pane_is_held(primary, a.id));
@@ -611,8 +595,7 @@ mod tests {
         assert!(a.store.follow_remote_layout(&good, Uuid::new_v4(), true).is_empty());
         let missing = Uuid::new_v4();
         assert!(!a.store.can_close_removed_remote_pane(missing, missing));
-        a.store.remote_pane_held(missing, missing);
-        a.store.remote_pane_held(missing, a.id);
+        a.store.session_mut(a.id).unwrap().hold_remote_pane(missing);
         assert!(!a.store.remote_pane_is_held(missing, a.id));
     }
 

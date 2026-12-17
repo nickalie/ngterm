@@ -305,6 +305,17 @@ impl Session {
         layout.scratch
     }
 
+    /// Records that the ssh of the mapped replica `pane` ended and its terminal holds, for a later removal frame
+    /// (upstream's `remotePaneHeld`).
+    pub(crate) fn hold_remote_pane(&mut self, pane: Uuid) {
+        if self.pane_role_for_identity(pane).is_some()
+            && let Some(state) = self.remote_presentation.as_mut()
+            && state.binding.remote_pane(pane).is_some()
+        {
+            state.held_panes.insert(pane);
+        }
+    }
+
     /// Whether this row came from another machine and every pane of it holds its exit: nothing of the origin runs
     /// here now.
     #[must_use]

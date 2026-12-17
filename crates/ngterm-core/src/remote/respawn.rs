@@ -351,11 +351,7 @@ impl Core {
                     Some(StatusPane::Left | StatusPane::Right)
                 )
         });
-        let respawned = remote && self.remote.viewer.respawns.held(pane, session);
-        if respawned {
-            self.reattach_respawned(session, pane);
-        }
-        respawned
+        remote && self.remote.viewer.respawns.held(pane, session) && self.reattach_respawned(session, pane)
     }
 
     /// Drops the entries of panes no open or soft-closed row holds any more (upstream's `pruneRespawnBook`); run from

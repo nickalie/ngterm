@@ -7,6 +7,7 @@
 //! running ngterm); the test launcher runs `exec cat` whatever the launch asked, the live session host is a fake.
 
 use std::path::Path;
+use std::sync::atomic::AtomicUsize;
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
@@ -15,6 +16,7 @@ use ngterm_core::live::support::Inputs;
 use ngterm_core::model::NewSession;
 use ngterm_core::pane_env::uuid_string;
 use ngterm_core::persist::RestoreMode;
+use ngterm_core::remote::tree::{RemoteCommandResult, RemoteCommandRunner};
 use ngterm_core::restore::mode::RestoreLaunchDecision;
 use ngterm_core::{CoreConfig, CoreState, LiveInstall};
 use ngterm_host::fakes::FakeSessionHost;
@@ -1216,6 +1218,21 @@ fn a_held_exit_closes_its_pane_on_the_next_key(cx: &mut TestAppContext) {
     );
 }
 
+/// Counts the commands an origin was sent; it refuses each.
+#[derive(Default)]
+struct RefusingOrigin(AtomicUsize);
+
+impl RemoteCommandRunner for RefusingOrigin {
+    fn run(&self, _argv: &[String], _deadline: Duration) -> RemoteCommandResult {
+        self.0.fetch_add(1, Ordering::Relaxed);
+        RemoteCommandResult {
+            status: 1,
+            stdout: String::new(),
+            stderr: String::new(),
+        }
+    }
+}
+
 #[gpui_kit::test]
 fn a_key_closes_no_remote_pane_until_its_origin_settled_what_its_exit_means(cx: &mut TestAppContext) {
     let (mut library, window, _) = three_sessions();
@@ -1231,6 +1248,10 @@ fn a_key_closes_no_remote_pane_until_its_origin_settled_what_its_exit_means(cx: 
     store.select_session(Some(session));
     let mut h = harness(cx, core_of(library), window);
     h.until("the pane to start", |h| h.realized(session, StatusPane::Left));
+    // the remote tick arms itself again for as long as the origin is asked
+    *h.posted.1.lock().unwrap() = Some(Vec::new());
+    let runner = Arc::new(RefusingOrigin::default());
+    h.state.core.set_remote_runner(Arc::clone(&runner) as _);
     let token = h.token(session, StatusPane::Left);
     let pane = Uuid::parse_str(&token).unwrap();
     let origin = ngterm_core::model::RemoteOrigin {
@@ -1265,6 +1286,23 @@ fn a_key_closes_no_remote_pane_until_its_origin_settled_what_its_exit_means(cx: 
     h.turn();
     let held = |h: &Harness<'_>| h.state.core.library().store(window).unwrap().session(session).is_some();
     assert!(held(&h), "the origin may still run the pane");
+
+    // the clock runs ahead, so only a key makes a read due at the real time
+    let mut ahead = Instant::now() + Duration::from_secs(600);
+    h.until("the origin to refuse", |h| {
+        ahead += Duration::from_millis(1);
+        h.state.core.remote_tick(ahead);
+        h.state.core.pane_notice(&token, ahead).is_some()
+    });
+    let asked = runner.0.load(Ordering::Relaxed);
+    h.state.core.remote_tick(Instant::now());
+    h.cx.simulate_keystrokes("x");
+    h.turn();
+    h.until("the key to ask the origin again", |h| {
+        h.state.core.remote_tick(Instant::now());
+        runner.0.load(Ordering::Relaxed) > asked
+    });
+    assert!(held(&h), "the key closed nothing");
 
     let store = h.state.core.library_mut().store_mut(window).unwrap();
     store.remote_pane_resumed(pane, session);

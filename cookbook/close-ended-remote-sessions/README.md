@@ -6,7 +6,7 @@ Author: [@nickalie](https://github.com/nickalie)
 
 ## What it does
 
-A session attached from another machine (`live attach`, File ▸ Attach Remote…) can stay in the sidebar after its attach ends: ngterm closes the row by itself once the other machine says the session is gone, but while that machine cannot say (asleep, or its link failed), the pane shows a "SESSION on HOST ended" panel and the row's cloud is slashed. A machine that runs many short sessions, review agents for example, leaves a column of these behind.
+A session attached from another machine (`live attach`, File ▸ Attach Remote…) can stay in the sidebar after its attach ends: ngterm closes the row by itself only once the other machine says the session is gone. A pane that stopped while its machine still lists the session shows a "SESSION on HOST ended" panel, and the row's cloud is slashed when its link fails too. While the machine cannot say (asleep, or its ngterm is down), the pane shows the "Connection to HOST lost" panel instead, and this recipe leaves the row alone. A machine that runs many short sessions, review agents for example, leaves a column of these behind.
 
 `close-ended-remote-sessions.sh` finds those rows in every open window and closes them, a batch per window, then prints what it closed and how many. Fired from a chord it also shows the count in a HUD for three seconds. `--dry-run` prints the rows it would close and closes nothing.
 
@@ -97,6 +97,6 @@ A row with a scratch terminal or an overlay open, even hidden, is kept. Close th
 
 A row that has not drawn its terminal yet (`realized: false`, a relaunch waiting for its machine) shows no ended panel and is left alone.
 
-A row whose panes ngterm has not marked `attachEnded` yet (a pane whose end ngterm still checks with its machine) is left alone; run the script again a moment later.
+A row whose panes ngterm has not marked `attachEnded` yet (a pane whose end ngterm still checks with its machine) is left alone. The check takes a few seconds, or until the machine answers: run the script again then.
 
 Rows in closed windows are not touched.

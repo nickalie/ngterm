@@ -345,7 +345,7 @@ impl Core {
         if !self.respawn_pane_held(session, token) {
             self.note_remote_pane_ended(session, token);
         }
-        self.check_ended_row(session, crate::remote::ended_rows::READS);
+        self.check_held_panes(session);
         changed
     }
 

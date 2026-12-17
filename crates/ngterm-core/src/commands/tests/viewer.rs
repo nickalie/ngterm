@@ -1825,10 +1825,17 @@ fn a_restarted_pane_attaches_again_while_the_rows_other_pane_runs() {
 }
 
 /// The app of an origin that updates itself refuses the listing until it serves again, a machine that restarts does not
-/// answer, and a session server that hangs lets the listing miss its deadline.
+/// answer, and a session server that hangs lets the listing miss its deadline. A key, the stream's return and the
+/// network's return each ask before the next read is due.
 #[test]
-fn a_pane_whose_origin_gives_no_answer_waits_and_a_key_asks_again() {
-    for status in [1, 255, -1] {
+fn a_pane_whose_origin_gives_no_answer_waits_until_something_asks_again() {
+    let key: fn(&mut Viewer) = |viewer| {
+        let token = wire(viewer.session().pane_identity);
+        assert!(viewer.fixture.core.retry_pane_reconnect(&token));
+    };
+    let stream: fn(&mut Viewer) = |viewer| viewer.connect(&json!({}));
+    let network: fn(&mut Viewer) = |viewer| viewer.fixture.core.retry_remote_links_now(Instant::now());
+    for (status, ask) in [(1, key), (255, stream), (-1, network)] {
         let mut viewer = viewer_with(false);
         viewer.connect(&json!({}));
         *viewer.runner.list.lock().unwrap() = no_answer(status);
@@ -1841,7 +1848,10 @@ fn a_pane_whose_origin_gives_no_answer_waits_and_a_key_asks_again() {
                 .fixture
                 .core
                 .remote_tick(start + Duration::from_millis(250) * step);
-            viewer.bridge_ends("exit 1");
+            // the stream launched after these ends is the one that comes back
+            if step < 120 {
+                viewer.bridge_ends("exit 1");
+            }
             std::thread::sleep(Duration::from_millis(2));
         }
         let reads = viewer.lists();
@@ -1854,12 +1864,94 @@ fn a_pane_whose_origin_gives_no_answer_waits_and_a_key_asks_again() {
         assert_eq!(surface.get("attachEnded"), None);
 
         viewer.origin_runs(&[viewer.origin.0]);
-        assert!(viewer.fixture.core.retry_pane_reconnect(&token));
+        ask(&mut viewer);
         viewer.fixture.core.remote_tick(Instant::now());
         viewer.settle_checks(Instant::now());
         assert_eq!(viewer.attached_again(), [token]);
         assert!(viewer.has_row());
     }
+}
+
+impl Viewer {
+    /// The primary pane's attach ends while the origin answers `list`, read until the pane waits for the origin's word.
+    fn waits_for_word(&mut self, list: RemoteCommandResult) -> String {
+        self.connect(&json!({}));
+        *self.runner.list.lock().unwrap() = list;
+        let pane = self.session().pane_identity;
+        self.pane_ends(pane);
+        self.settle_checks(Instant::now());
+        self.assert_waits(&wire(pane));
+        wire(pane)
+    }
+
+    fn assert_waits(&self, token: &str) {
+        let notice = self.fixture.core.pane_notice(token, Instant::now());
+        let title = notice.map(|notice| notice.title());
+        assert_eq!(title.as_deref(), Some("Connection to origin lost"));
+        assert!(!self.fixture.core.held_exit_closes(token), "the pane may still run");
+    }
+}
+
+#[test]
+fn a_retry_starts_the_backoff_of_a_waiting_pane_over() {
+    let mut viewer = viewer_with(false);
+    let token = viewer.waits_for_word(no_answer(1));
+    let mut at = Instant::now();
+    while viewer.node()["surfaces"][0]["reconnect"]["failures"].as_i64() < Some(6) {
+        at += Duration::from_secs(60);
+        viewer.fixture.core.remote_tick(at);
+        viewer.settle_checks(at);
+    }
+
+    assert!(viewer.fixture.core.retry_pane_reconnect(&token));
+    assert_eq!(viewer.node()["surfaces"][0]["reconnect"], json!({"failures": 0}));
+    let at = viewer.settle_checks(at);
+    let reads = viewer.lists();
+    viewer.fixture.core.remote_tick(at + Duration::from_secs(4));
+    viewer.settle_checks(at + Duration::from_secs(4));
+    assert_eq!(viewer.lists(), reads + 1, "the next read follows soon again");
+}
+
+#[test]
+fn keys_do_not_hurry_the_reads_of_an_origin_that_answers_again() {
+    let mut viewer = viewer_with(false);
+    let token = viewer.waits_for_word(no_answer(1));
+    *viewer.runner.list.lock().unwrap() = inventory(&[ORIGIN_SESSION]);
+    assert!(viewer.fixture.core.retry_pane_reconnect(&token));
+    let at = Instant::now();
+    let reads = viewer.lists();
+    for _ in 0..60 {
+        viewer.fixture.core.remote_tick(at);
+        viewer.fixture.core.retry_pane_reconnect(&token);
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    assert_eq!(viewer.lists(), reads + 1, "the pause between two answers stays");
+    viewer.assert_waits(&token);
+}
+
+/// An agterm origin whose zmx daemon hangs lists it as `unreadable`: its program may run.
+#[test]
+fn a_pane_its_origin_cannot_read_waits_until_the_origin_can_tell() {
+    let unreadable = |viewer: &Viewer| {
+        listed(&[
+            json!({"daemon": daemon_name(viewer.origin.0), "state": "claimed", "observation": "unreadable",
+            "sessionID": ORIGIN_SESSION}),
+        ])
+    };
+    let mut viewer = viewer_with(false);
+    let token = viewer.waits_for_word(unreadable(&viewer));
+    let mut at = Instant::now();
+    for _ in 0..=crate::remote::ended_rows::READS {
+        at += Duration::from_secs(301);
+        viewer.fixture.core.remote_tick(at);
+        viewer.settle_checks(at);
+    }
+    viewer.assert_waits(&token);
+
+    viewer.origin_runs(&[viewer.origin.0]);
+    viewer.fixture.core.remote_tick(at + Duration::from_secs(301));
+    viewer.settle_checks(at + Duration::from_secs(301));
+    assert_eq!(viewer.attached_again(), [token]);
 }
 
 #[test]
@@ -2122,16 +2214,42 @@ fn a_row_hidden_for_undo_keeps_waiting_with_the_lead_it_takes_back() {
 }
 
 #[test]
-fn a_pane_that_ends_while_its_row_is_hidden_for_undo_closes_on_a_key_once_it_is_back() {
+fn a_pane_that_ends_while_its_row_is_hidden_for_undo_is_asked_about_once_it_is_back() {
     let mut viewer = viewer_with(false);
     viewer.connect(&json!({}));
     let (session, pane) = (viewer.session, viewer.session().pane_identity);
     assert!(viewer.fixture.store_mut().unwrap().soft_close_session(session));
+    viewer.fixture.core.commit();
     viewer.fixture.core.pane_held(session, &wire(pane));
+    viewer.fixture.core.remote_tick(Instant::now());
+    assert_eq!(viewer.lists(), 0, "a hidden row asks nothing");
+
     assert!(viewer.fixture.store_mut().unwrap().undo_pending_close(None));
+    viewer.fixture.core.commit();
+    assert!(!viewer.fixture.core.held_exit_closes(&wire(pane)));
     viewer.settle_checks(Instant::now());
     assert!(viewer.fixture.core.pane_notice(&wire(pane), Instant::now()).is_some());
     assert!(viewer.fixture.core.held_exit_closes(&wire(pane)));
+}
+
+#[test]
+fn a_waiting_pane_still_waits_after_a_close_and_its_undo() {
+    let mut viewer = viewer_with(false);
+    let token = viewer.waits_for_word(no_answer(255));
+    let session = viewer.session;
+    assert!(viewer.fixture.store_mut().unwrap().soft_close_session(session));
+    viewer.fixture.core.commit();
+    viewer.fixture.core.remote_tick(Instant::now());
+
+    assert!(viewer.fixture.store_mut().unwrap().undo_pending_close(None));
+    viewer.fixture.core.commit();
+    viewer.fixture.core.remote_tick(Instant::now());
+    viewer.assert_waits(&token);
+
+    viewer.origin_runs(&[viewer.origin.0]);
+    assert!(viewer.fixture.core.retry_pane_reconnect(&token));
+    viewer.settle_checks(Instant::now());
+    assert_eq!(viewer.attached_again(), [token]);
 }
 
 // MARK: - File ▸ Attach Remote

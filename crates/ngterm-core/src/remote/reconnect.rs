@@ -68,7 +68,7 @@ pub const REASON_LIMIT: usize = 200;
 pub struct ReconnectEntry {
     pub session: Uuid,
     pub host: String,
-    /// The origin reported lead roles, so the fresh attach will too and may be covered until it does.
+    /// The fresh attach is covered until its first report: the origin reported lead roles, or it lists the pane running.
     pub cover: bool,
     /// The nonce of the attach that led when the link dropped, which the fresh attach takes the lead back from.
     pub reclaim: Option<String>,
@@ -91,8 +91,8 @@ pub struct Wait {
     pub reclaim: Option<String>,
 }
 
-/// Panes whose ssh lost the connection and wait to be attached again, keyed by pane identity (upstream's
-/// `RemoteReconnectBook`).
+/// Panes that wait to be attached again, keyed by pane identity (upstream's `RemoteReconnectBook`): their ssh lost the
+/// connection, or their attaches keep ending while the origin runs them (`super::respawn`).
 #[derive(Debug, Default)]
 pub struct ReconnectBook {
     entries: HashMap<Uuid, ReconnectEntry>,

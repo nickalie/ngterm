@@ -344,7 +344,7 @@ impl Core {
         };
         let effects = client.link_closed(key.launch, reason, Instant::now());
         self.apply_client_effects(key.session, effects);
-        self.check_ended_row(key.session, 1);
+        self.check_ended_stream(key.session);
     }
 
     /// The remote tick (upstream's `startRemoteTick` body): every client reconnects or goes stale on its schedule, the
@@ -431,7 +431,8 @@ impl Core {
     pub fn retry_remote_links_now(&mut self, now: Instant) {
         self.remote.viewer.reconnects.retry_all_now(now);
         self.retry_relaunch_now(now);
-        self.ask_origins_now(now);
+        self.retry_ended_rows_now(now);
+        self.retry_origin_checks_now(now);
         for client in self.remote.viewer.clients.values_mut() {
             client.retry_now(now);
         }
@@ -476,11 +477,8 @@ impl Core {
 
     /// The `reconnect` read-back of the pane `pane`.
     pub(crate) fn reconnect_readback(&self, pane: Uuid) -> Option<ngterm_proto::tree::ControlReconnect> {
-        let viewer = &self.remote.viewer;
-        viewer
-            .reconnects
-            .readback(pane)
-            .or_else(|| viewer.pane_ends.readback(pane))
+        let waiting = self.remote.viewer.reconnects.readback(pane);
+        waiting.or_else(|| self.end_readback(pane))
     }
 
     /// The terminal of session `session`'s overlay at generation `generation`, over `pane` (`None` for the
@@ -704,7 +702,7 @@ impl Core {
                 self.companion_stream_changed(&connection, session);
                 self.set_remote_connection(session, connection);
                 if connected {
-                    self.check_ended_row(session, super::ended_rows::READS);
+                    self.check_held_panes(session);
                 }
             }
             ClientEffect::Ended => self.remote_origin_ended(session),

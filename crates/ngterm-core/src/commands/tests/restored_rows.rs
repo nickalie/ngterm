@@ -769,7 +769,9 @@ fn a_pane_that_ended_shows_its_notice_only_once_the_machine_still_has_the_sessio
     let token = wire(pane_id(1));
     assert!(!launch.fixture.core.held_exit_closes(&token), "the pane may still run");
     let asked = launch.runs("live tree");
+    assert_eq!(launch.node(1)["surfaces"][0]["reconnect"], json!({"failures": 1}));
     assert!(launch.fixture.core.retry_pane_reconnect(&token));
+    assert_eq!(launch.node(1)["surfaces"][0]["reconnect"], json!({"failures": 0}));
     launch.now = Instant::now();
     launch.drive("a key asks the machine again", |launch| {
         launch.runs("live tree") > asked

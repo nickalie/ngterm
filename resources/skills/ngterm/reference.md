@@ -310,12 +310,16 @@ next ask, overlay or page goes to an attached Mac (see Remote sessions), omitted
 or `unowned`: whether this Mac's window size is the one the pane's program sees. A pane that does not
 lead is covered. Absent until the pane's terminal reports one (see Remote sessions).
 `attachEnded` is `true` while a remote pane shows the "SESSION on HOST ended" panel, omitted otherwise.
-`reconnect` is present on a remote pane whose ssh lost its connection while ngterm waits to attach it
-again: `failures` is the retry streak, the probes of its host that failed in a row plus one for a link
-that dropped again soon after attaching, started over by a key on the pane, a click on its panel, a wake or a network change,
+It comes only after the origin's `live list` shows the pane stopped, or when the origin's CLI has no such command.
+`reconnect` is present on a remote pane that waits to be attached again: its ssh lost the connection, its attaches keep
+ending while the origin runs it, or its attach ended and the origin cannot tell yet if the pane still runs (its app is
+down, say).
+`failures` is the retry streak, the probes of its host that failed in a row plus one for a link
+that dropped again soon after attaching, or the reads of `live list` that told nothing; it is started over by a key on
+the pane, a click on its panel, a wake or a network change,
 and `reason` is what ssh said on the last failed probe, omitted
-when it said nothing. Its message can help distinguish an offline host from a refused login. It goes
-when the pane is attached again or closed.
+when it said nothing and for a read of `live list`. Its message can help distinguish an offline host from a refused login. It goes
+when the pane is attached again, shows the ended panel, or is closed.
 The surface `id` is the address for `surface zoom`; hidden-but-alive split/scratch surfaces are included
 so a script can zoom them without changing split/scratch visibility first. A pane under a running
 overlay is addressable the same way: zooming it shows the session while the overlay keeps running, and
@@ -2746,8 +2750,10 @@ new local session's `id`; read `remoteHost` and `remoteSessionID` on its tree no
 is created, so a session that has gone since the listing fails and creates nothing. A connection that
 starts and later drops is an ordinary pane exit, reported in a panel over the pane rather than as terminal text: ssh's own 255 shows a
 "Connection to HOST lost" panel over the pane and reconnects by itself, with ssh's last failed-probe message in the
-panel and on the pane's `reconnect` in `tree`; any other exit shows a "SESSION on HOST ended" panel, read back as
-`attachEnded: true` on the surface node, and any key closes the pane. A session its origin closes closes the row
+panel and on the pane's `reconnect` in `tree`. After any other exit ngterm first reads the remote's `live list`. A pane
+that still runs there attaches again. While the remote cannot tell, the pane shows the "Connection to HOST lost" panel
+and `reconnect`, and a key asks again and closes nothing. A pane that stopped there shows a "SESSION on HOST ended"
+panel, read back as `attachEnded: true` on the surface node, and any key closes the pane. A session its origin closes closes the row
 here with no panel.
 ngterm adds ssh keepalive (`ServerAliveInterval 5`, `ServerAliveCountMax 2`) to the pane's ssh unless the
 user's config sets a nonzero interval, so a dead link is noticed within about fifteen seconds. When the
