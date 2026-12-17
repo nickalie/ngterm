@@ -9,6 +9,7 @@ import ctypes
 import os
 import subprocess
 import sys
+from collections.abc import Callable
 from typing import Any
 
 from agterm_conformance.wait import wait_until
@@ -25,7 +26,7 @@ class OtherApp:
             self._process = subprocess.Popen([sys.executable, "-c", BOX, title])
             find = ui.user32.FindWindowW
             find.argtypes, find.restype = [ctypes.c_wchar_p, ctypes.c_wchar_p], ctypes.c_void_p
-            self._hwnd = wait_until(lambda: find(None, title))
+            self._hwnd = self._opened(lambda: find(None, title))
             return
         from Xlib import X
         from Xlib import display as xdisplay
@@ -37,7 +38,15 @@ class OtherApp:
             0, 0, 200, 100, 0, screen.root_depth, background_pixel=screen.white_pixel, event_mask=X.StructureNotifyMask)
         self._window.map()
         self._display.sync()
-        wait_until(lambda: self._window.get_attributes().map_state == X.IsViewable)
+        self._opened(lambda: self._window.get_attributes().map_state == X.IsViewable)
+
+    def _opened(self, shown: Callable[[], Any]) -> Any:
+        """Waits until the window shows, and closes it if it does not: no later test may find it in front."""
+        try:
+            return wait_until(shown)
+        except BaseException:
+            self.close()
+            raise
 
     def take_keyboard(self) -> None:
         """Makes this window the one that gets the keys."""
