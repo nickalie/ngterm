@@ -3,6 +3,7 @@ a helper opens again after Install Update or a live sessions reset. Linux and Wi
 
 from __future__ import annotations
 
+import contextlib
 import os
 import select
 import signal
@@ -15,7 +16,7 @@ from agterm_conformance import winproc
 
 WINDOWS = sys.platform == "win32"
 PROC_ROOT = Path("/proc")
-EXEC_WAIT = 0.5  # how long a search reads a process again that can be in an `exec`
+EXEC_WAIT = 0.5  # the longest time that a search waits for processes in an `exec`
 SUPPORTED = WINDOWS or sys.platform.startswith("linux")
 
 
@@ -27,18 +28,20 @@ class AdoptedProcess:
         self.pid = pid
         self.args = [os.fspath(program)]
         self.returncode: int | None = None
+        self._with_group = False
         if WINDOWS:
             self._seen = winproc.Process(pid, 0, os.path.basename(self.args[0]), winproc.creation_time(pid))
         else:
             self._fd = os.pidfd_open(pid)
 
     def _ended(self, timeout: float) -> bool:
+        deadline = time.monotonic() + timeout
         if not WINDOWS:
             poller = select.poll()
             poller.register(self._fd, select.POLLIN)
-            return bool(poller.poll(timeout * 1000))
-        deadline = time.monotonic() + timeout
-        while winproc.alive(self._seen):
+            if not poller.poll(timeout * 1000):
+                return False
+        while winproc.alive(self._seen) if WINDOWS else self._with_group and _group_runs(self.pid):
             if time.monotonic() >= deadline:
                 return False
             time.sleep(0.05)
@@ -65,15 +68,21 @@ class AdoptedProcess:
         return self.returncode
 
     def send_signal(self, number: int) -> None:
+        """On Linux, a helper that is not `program` yet gets the signal with its whole process group, and then ends when
+        that group does: the child it waits on (its `sleep`) would outlive it."""
         if self.poll() is not None:
             return
         if WINDOWS:
             winproc.terminate(self._seen)
-        else:
-            try:
+            return
+        with contextlib.suppress(ProcessLookupError):
+            if not self._with_group:
+                leads = os.getpgid(self.pid) == self.pid
+                self._with_group = leads and image(self.pid) != os.path.realpath(self.args[0])
+            if self._with_group:
+                os.killpg(self.pid, number)
+            else:
                 signal.pidfd_send_signal(self._fd, number)
-            except ProcessLookupError:
-                pass
 
     def terminate(self) -> None:
         self.send_signal(signal.SIGTERM)
@@ -96,51 +105,41 @@ def _without_forks(parents: dict[int, int]) -> list[int]:
 def reopened_on(state: str, program: str | os.PathLike[str]) -> list[int]:
     """The pids that have `state`, an environment entry (`NAME=value`) of one instance's own, and run `program` or have
     it as an argument. The second is the helper that becomes the app, thus the pid is the same before and after. A
-    child of one of them is left out, as in `running`. A process in an `exec` shows neither, or a part of its
-    environment, for a moment, thus it is read again. Linux."""
+    child of one of them is left out, as in `running`. Linux."""
     # a shell that starts puts a NUL on the `=` of each variable for a moment
     entry_wanted = b"\0%b\0" % os.fsencode(state).replace(b"=", b"\0")
     real = os.path.realpath(program)
     names = {os.fsencode(program), os.fsencode(real)}
     parents = {}
-    started = int(_stat(Path("/proc/self"))[19])
     deadline = time.monotonic() + EXEC_WAIT
-    pending = [entry for entry in PROC_ROOT.iterdir() if entry.name.isdigit()]
-    while pending:
-        unread = []
-        for entry in pending:
+    for entry in PROC_ROOT.iterdir():
+        if entry.name.isdigit():
             try:
-                environ = _readable(entry / "environ")
-                found = entry_wanted in b"\0" + environ.replace(b"=", b"\0")
-                words = _readable(entry / "cmdline") if found else b""
-                if not environ.endswith(b"\0") or (found and not words):
-                    if _can_be_in_exec(entry, started):
-                        unread.append(entry)
-                elif found and (names.intersection(words.split(b"\0")) or os.readlink(entry / "exe") == real):
+                environ, words = _environ_and_words(entry, deadline)
+                if entry_wanted not in b"\0" + environ.replace(b"=", b"\0"):
+                    continue
+                if names.intersection(words.split(b"\0")) or os.readlink(entry / "exe") == real:
                     parents[int(entry.name)] = int(_stat(entry)[1])
             except (OSError, IndexError):
-                pass  # gone
-        if not unread or time.monotonic() >= deadline:
-            break
-        time.sleep(0.005)
-        pending = unread
+                pass  # gone, or another user's process
     return _without_forks(parents)
 
 
-def _readable(file: Path) -> bytes:
-    try:
-        return file.read_bytes()
-    except PermissionError:  # another user's process, or one in an `exec`
-        return b""
-
-
-def _can_be_in_exec(entry: Path, started: int) -> bool:
-    """Whether a process that is not readable runs as this user and started after the harness (`started`)."""
-    fields = _stat(entry)
-    if fields[0] in ("Z", "X") or int(fields[19]) < started:
-        return False
-    # not the owner of `entry`: during an `exec` that can be root
-    return int((entry / "status").read_text().split("\nUid:", 1)[1].split()[0]) == os.getuid()
+def _environ_and_words(entry: Path, deadline: float) -> tuple[bytes, bytes]:
+    """The environment and the command line of a process. An `exec` hides them for a moment, or cuts the environment:
+    they are read again until `deadline` if the process is of this user and started after the harness."""
+    while True:
+        with contextlib.suppress(PermissionError):
+            environ, words = (entry / "environ").read_bytes(), (entry / "cmdline").read_bytes()
+            if environ.endswith(b"\0") and words:
+                return environ, words
+        state, *_, started = _stat(entry)[:20]
+        # not the owner of `entry`: during an `exec` that can be root
+        user = int((entry / "status").read_text().split("\nUid:", 1)[1].split()[0])
+        own = user == os.getuid() and int(started) >= int(_stat(Path("/proc/self"))[19])
+        if not own or state in ("Z", "X") or time.monotonic() >= deadline:
+            return b"", b""
+        time.sleep(0.005)
 
 
 def reopened_in(job: winproc.Job, argv: list[str], helper_flag: str, timeout: float) -> list[int]:
@@ -218,20 +217,13 @@ def _stat(entry: Path) -> list[str]:
     return (entry / "stat").read_text().rsplit(")", 1)[1].split()
 
 
-def in_group(pgid: int) -> list[int]:
-    """The pids in process group `pgid` that still run, a zombie left out as in `alive`. Linux; elsewhere none."""
-    if not sys.platform.startswith("linux"):
-        return []
-    found = []
+def _group_runs(leader: int) -> bool:
+    """Whether a process of the group that `leader` led still runs. Linux."""
     for entry in PROC_ROOT.iterdir():
-        if entry.name.isdigit():
-            try:
-                state, _, group = _stat(entry)[:3]
-                if int(group) == pgid and state not in ("Z", "X"):
-                    found.append(int(entry.name))
-            except (OSError, ValueError):
-                pass  # gone
-    return sorted(found)
+        with contextlib.suppress(ValueError, ProcessLookupError):
+            if os.getpgid(int(entry.name)) == leader and alive(int(entry.name)):
+                return True
+    return False
 
 
 def alive(pid: int) -> bool:

@@ -1121,10 +1121,7 @@ class Adapter:
             remove_live_dir(instance.live_dir)
 
     def _quit(self, instance: Instance, steps: list[str]) -> str | None:
-        """Reaps the live sessions, then ends the app, with the process group that an adopted one leads; adds to
-        `steps` what it did. The StopError message or None."""
-        # an adopted process that ended earlier can have given its pid to another group
-        leads = isinstance(instance.process, AdoptedProcess) and instance.process.poll() is None
+        """Reaps the live sessions, then ends the app; adds to `steps` what it did. The StopError message or None."""
         try:
             if (code := instance.process.poll()) is not None:
                 steps.append(f"the app had already exited with {code}")
@@ -1135,9 +1132,6 @@ class Adapter:
                 steps.append("nothing listed or running to reap before the quit")
         finally:
             problem = _terminate_app(instance)
-            if leads:
-                left = _kill_rest_of_group(instance.pid, "stop: killed with the helper that started the app again")
-                problem = _joined(problem, left)
         return problem
 
     def _quit_reopened(self, instance: Instance, steps: list[str]) -> tuple[Instance, str | None]:
@@ -1153,7 +1147,7 @@ class Adapter:
                 wait_for_socket(instance, LAUNCH_TIMEOUT)
             except LaunchError as error:
                 steps.append(f"pid {instance.pid} served no socket: {error}")
-            problem = _joined(problem, self._quit(instance, steps))
+            problem = self._quit(instance, steps) or problem
         # killed, not quit: a quit of this build starts the app again
         while (again := self._reopened_instance(instance)) is not None:
             steps.append(f"the app had started again as pid {again.pid}: killed")
@@ -1163,9 +1157,7 @@ class Adapter:
             clock.wait_process(again.process, STOP_TIMEOUT)
             if ran is not None:
                 llvm_profiles.record_lost(again.pid, ran, "stop: killed after it started again too often")
-            left = _kill_rest_of_group(again.pid, "stop: killed after it started again too often")
-            problem = _joined(problem, left)
-        return instance, _joined(problem, f"the app started again {REOPENS} times")
+        return instance, problem or f"the app started again {REOPENS} times"
 
     def reap_leftovers(self, instance: Instance) -> str | None:
         """Hook: end the live sessions that an app left when it is gone, through their own server; gives what it did.
@@ -1713,31 +1705,6 @@ def _terminate(process: subprocess.Popen[bytes]) -> bool:
         process.kill()
         clock.wait_process(process, STOP_TIMEOUT)
         return True
-
-
-def _joined(*problems: str | None) -> str | None:
-    return "; ".join(filter(None, problems)) or None
-
-
-def _kill_rest_of_group(leader: int, how: str) -> str | None:
-    """SIGKILLs what is left of the process group that `leader` led and waits for it to end: a helper that opens the app
-    again leads a group of its own, and the child it waits on (its `sleep`) outlives it. The caller ends `leader` itself
-    first, and reports and records it. Each program of the build that this kills is recorded as lost (`how`). The
-    StopError message when a process outlives STOP_TIMEOUT. A no-op on Windows, where the instance's job ends what a
-    helper starts (`reap_process_tree`)."""
-    killed: set[int] = set()
-    deadline = clock.monotonic() + STOP_TIMEOUT
-    while members := [pid for pid in adopted_process.in_group(leader) if pid != leader]:
-        for pid in members:
-            if pid not in killed and (program := adopted_process.image(pid)) is not None:
-                llvm_profiles.record_lost(pid, program, how)
-        killed.update(members)
-        with contextlib.suppress(ProcessLookupError):
-            os.killpg(leader, signal.SIGKILL)
-        if clock.monotonic() >= deadline:
-            return f"{members} of process group {leader} outlived SIGKILL by {STOP_TIMEOUT}s"
-        threading.Event().wait(POLL_INTERVAL)
-    return None
 
 
 def _terminate_app(instance: Instance) -> str | None:
