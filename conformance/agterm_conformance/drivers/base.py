@@ -317,8 +317,7 @@ class Driver(ABC):
 
     @action
     def press_in_front(self, *chords: str) -> None:
-        """Posts each chord to the window that has the keyboard, which can be another program's. `press` gives the app
-        the keyboard first."""
+        """Posts each chord to the window that has the keyboard, which can be another program's."""
         for chord in [parse_chord(chord) for chord in chords]:
             self._post_keys(chord)
 

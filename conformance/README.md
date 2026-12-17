@@ -173,8 +173,9 @@ compiled regex; the waits dump the inventory on timeout) and act on snapshots:
   (role and name without an id), else fails with `ElementNotFound`; nothing retries after input went out.
 - `holding("ctrl")` keeps a modifier down for a `with` block, for pointer input and presses under it (`atspi` and
   `uia`).
-- `press` and `holding` give the app's window the keyboard first. `press_in_front` posts a chord to the window that
-  has the keyboard, which can be another program's, and `holding_in_front` holds a modifier there (`atspi` and `uia`).
+- On `atspi` and `uia`, `press` and `holding` give the app's window the keyboard first. `press_in_front` and
+  `holding_in_front` send to the window that has the keyboard, which can be another program's. On `ax`, `press` posts to
+  the app's process and does not bring the app to the front, and the other three are not available.
 - `wait.wait_cursor` waits on a pane's cursor, `wait.wait_text` on its text.
 
 A test of what the window paints uses two helpers on Linux and Windows. `painted_pane.PaintedPane` draws the test's own
