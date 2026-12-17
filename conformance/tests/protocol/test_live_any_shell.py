@@ -266,25 +266,52 @@ def _colors(ctl, config, original, background, foreground):
     assert assert_ok(ctl.request("config.reload")) == {"count": 0}
 
 
+def _recording_session(ctl):
+    program = RecordingProgram(ctl, None)
+    sid = assert_ok(ctl.request("session.new", command=program.command))["id"]
+    ctl.wait_mounted(sid, "left")
+    return program
+
+
+def _ask_for_scheme_reports(program):
+    program.write("\x1b[?2031h\x1b[?996n")
+    program.wait_received(rb"\x1b\[\?997;[12]n")
+
+
+def _wait_reload_report(program):
+    """The report of the reload, after the answer that `_ask_for_scheme_reports` read."""
+    program.wait_received(rb"\x1b\[\?997;[12]n.*\x1b\[\?997;[12]n")
+
+
 @LIVE_ANY_SHELL
+@pytest.mark.covers("config.reload")
+def test_a_running_live_program_hears_of_a_reload_that_changes_nothing(launch):
+    ctl = launch(settings={"restoreMode": "live"})
+    program = _recording_session(ctl)
+    _ask_for_scheme_reports(program)
+    assert assert_ok(ctl.request("config.reload")) == {"count": 0}
+    _wait_reload_report(program)
+
+
+@LIVE_ANY_SHELL
+@pytest.mark.requires(
+    "osc-answers", reason="the program reads its colors as OSC answers, which Windows' pseudoconsole drops"
+)
 @pytest.mark.covers("config.reload")
 def test_a_running_live_program_hears_of_a_config_reload_and_reads_the_new_colors(launch):
     ctl = launch(settings={"restoreMode": "live"})
     config = ctl.instance.state_dir / "config" / "ghostty.conf"
     original = config.read_text(encoding="utf-8")
     _colors(ctl, config, original, "#12569a", "#c0ffee")
-    program = RecordingProgram(ctl, None)
-    sid = assert_ok(ctl.request("session.new", command=program.command))["id"]
-    ctl.wait_mounted(sid, "left")
+    program = _recording_session(ctl)
     program.write("\x1b]10;?\x1b\\\x1b]11;?\x1b\\")
     program.wait_received(rb"\x1b\]11;rgb:1212/5656/9a9a")
     program.wait_received(rb"\x1b\]10;rgb:c0c0/ffff/eeee")
 
-    # the program asks for color scheme reports (mode 2031), and a reload sends one even when the scheme is the same
-    program.write("\x1b[?2031h\x1b[?996n")
-    program.wait_received(rb"\x1b\[\?997;[12]n")
+    # the report says that the reload reached the session server, so the next query reads the new colors
+    _ask_for_scheme_reports(program)
     _colors(ctl, config, original, "#fedcba", "#010203")
-    program.wait_received(rb"\x1b\[\?997;[12]n.*\x1b\[\?997;[12]n")
+    _wait_reload_report(program)
     program.write("\x1b]10;?\x1b\\\x1b]11;?\x1b\\")
     program.wait_received(rb"\x1b\]11;rgb:fefe/dcdc/baba")
     program.wait_received(rb"\x1b\]10;rgb:0101/0202/0303")

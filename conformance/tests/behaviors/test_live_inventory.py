@@ -6,7 +6,6 @@ import sys
 import uuid
 
 import pytest
-from agterm_conformance import live_client
 from agterm_conformance.match import assert_error, assert_ok, assert_subset, session_ids
 
 pytestmark = pytest.mark.requires(
@@ -41,10 +40,6 @@ def _row(ctl, daemon):
     return next((row for row in _inventory(ctl)["entries"] if row["daemon"] == daemon), None)
 
 
-def _window_files(ctl):
-    return list((ctl.instance.state_dir / "windows").glob("*.json"))
-
-
 @pytest.mark.requires("live-any-shell", reason="starts the orphan with the Rust build's own session program")
 @pytest.mark.covers("live.prune", "live.list", "field:result.affected", "field:result.text")
 def test_prune_kills_only_the_detached_daemon_no_pane_owns(launch):
@@ -64,7 +59,7 @@ def test_prune_kills_only_the_detached_daemon_no_pane_owns(launch):
 
         ctl.wait_response(listing, None, reads)
 
-    with live_client.leading_client(ctl.instance, endpoint, orphan, program=PROGRAM):
+    with ctl.vocabulary.leading_client(ctl.instance, endpoint, orphan, program=PROGRAM):
         observed(1)
         # somebody looks at it, so it is not for the prune
         assert assert_ok(ctl.request(prune)) == {"text": "no orphan daemons", "affected": 0}
@@ -79,7 +74,7 @@ def test_prune_kills_only_the_detached_daemon_no_pane_owns(launch):
     assert _row(ctl, kept_daemon)["observation"] == "running"
 
 
-@pytest.mark.covers("live.prune", "live.kill", "live.list", "field:result.live")
+@pytest.mark.covers("live.prune", "live.list", "field:result.live")
 def test_a_window_file_the_index_does_not_list_owns_its_panes_and_an_unreadable_one_stops_the_prune(launch):
     ctl = launch(settings={"restoreMode": "live"})
     (shown,) = session_ids(ctl.tree())

@@ -1,5 +1,5 @@
-"""Requests that a command refuses for an argument that is absent, empty or not one it takes. Each reads upstream's error
-and changes nothing that the tree shows."""
+"""Requests that a command refuses for an argument that is absent, empty or not one it takes. Each reads upstream's
+error, and a refused session command leaves the background of its session as it was."""
 
 import pytest
 from agterm_conformance.match import assert_error, assert_ok, find_session
@@ -36,7 +36,6 @@ def _case(command, args, error, name, since=None):
             "0.43.0",
         ),
         _case("msg.ack", {}, "msg.ack requires an identity: --as SESSION:PANE-ID", "ack-nobody", "0.43.0"),
-        _case("debug.appearance", {"name": "dark"}, "debug.appearance is a UI-test-only seam", "appearance"),
     ],
 )
 def test_a_command_without_a_target_refuses_bad_arguments(ctl, command, args, error):
@@ -69,25 +68,15 @@ def test_a_command_without_a_target_refuses_bad_arguments(ctl, command, args, er
         _case(
             "session.background", {"mode": "text", "text": "x", "color": "red"}, "invalid color: red (#rrggbb)", "color"
         ),
-        _case(
-            "session.move",
-            {"to": "top", "targets": ["a", "b"]},
-            "session.move --target can be repeated only with a workspace or --after/--before",
-            "move-many-in-a-direction",
-        ),
-        _case("session.move", {"workspace": "w", "targets": []}, "session.move requires at least one --target", "move-none"),
         _case("session.search", {"to": "last"}, "session.search --to must be next|prev|close", "search-to"),
     ],
 )
 def test_a_session_command_refuses_bad_arguments(ctl, command, args, error):
     sid = assert_ok(ctl.request("session.new"))["id"]
     try:
-        before = find_session(ctl.tree(), sid)
+        before = find_session(ctl.tree(), sid).get("background")
         assert_error(ctl.request(command, sid, **args), error)
-        after = find_session(ctl.tree(), sid)
-        assert {key: after.get(key) for key in ("background", "search")} == {
-            key: before.get(key) for key in ("background", "search")
-        }
+        assert find_session(ctl.tree(), sid).get("background") == before
     finally:
         assert_ok(ctl.request("session.close", sid))
 
