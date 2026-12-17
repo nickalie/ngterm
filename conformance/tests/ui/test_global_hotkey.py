@@ -47,7 +47,7 @@ def _take_panel(ctl, ui):
         # a window manager gives a new window the keyboard, and Xvfb has none
         ui._activate(panel)
     else:
-        wait_until(lambda: (ui.user32.GetForegroundWindow() or 0) in [hwnd for _, hwnd in ui._windows()])
+        wait_until(lambda: (ui.user32.GetForegroundWindow() or 0) == panel.handle.hwnd)
     # a terminal that has not started takes no key
     ctl.wait_response("quick.text", None, lambda response: response.ok and response.result["text"].strip())
 
@@ -124,7 +124,9 @@ def test_a_second_tap_with_the_modifiers_still_held_hides_the_quick_terminal(ctl
     _press_until(ctl, ui, other, "ctrl+alt+u", True)
     ui.press_in_front("ctrl+alt+u")
     _shown(ctl, False)
-    with ui.holding("ctrl"), ui.holding("alt"):
+    other.take_keyboard()
+    wait_until(other.has_keyboard)
+    with ui.holding_in_front("ctrl"), ui.holding_in_front("alt"):
         ui.press_in_front("u")
         _take_panel(ctl, ui)
         # the panel took the keyboard with no Alt of its own, which would end the held one

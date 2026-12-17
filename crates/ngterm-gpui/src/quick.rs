@@ -177,11 +177,8 @@ impl QuickPanel {
     /// Windows keeps the keyboard with the program in front when one in the background opens a window, and the global
     /// hotkey or a script shows the panel from there; upstream's panel takes the keyboard on each show.
     fn take_foreground(&self, cx: &mut App) {
-        let Some(shown) = &self.shown else {
-            return;
-        };
-        if shown.handle.update(cx, |_, window, _| activate(window)).is_err() {
-            tracing::debug!("quick terminal: the window is gone before it takes the foreground");
+        if let Some(shown) = &self.shown {
+            take_foreground(shown.handle, cx);
         }
     }
 
@@ -368,26 +365,42 @@ impl QuickPanel {
 }
 
 /// GPUI's activation taps Alt to earn the foreground, which ends an Alt that the user still holds on the hotkey's chord,
-/// so its next key goes to the shell without Alt. The hotkey's press already lets this process take the foreground.
+/// so its next key goes to the shell without Alt. The press of that chord usually lets this process take the foreground
+/// without the tap; when Windows refuses it, GPUI's activation takes the foreground.
 #[cfg(windows)]
-fn activate(window: &mut gpui_kit::Window) {
+fn take_foreground(handle: WindowHandle<QuickView>, cx: &mut App) {
     use windows_sys::Win32::UI::Input::KeyboardAndMouse::{GetAsyncKeyState, VK_MENU};
     use windows_sys::Win32::UI::WindowsAndMessaging::SetForegroundWindow;
 
     // SAFETY: a plain query of the keyboard's state.
     let alt_held = unsafe { GetAsyncKeyState(i32::from(VK_MENU)) } < 0;
-    match crate::window::hwnd(window) {
-        Some(hwnd) if alt_held => {
-            // SAFETY: GPUI's live window handle.
-            unsafe { SetForegroundWindow(hwnd) };
+    let hwnd = handle.update(cx, |_, window, _| crate::window::hwnd(window).filter(|_| alt_held));
+    match hwnd {
+        Ok(Some(hwnd)) => {
+            // the activation that SetForegroundWindow sends at once needs the App, which this update holds
+            cx.spawn(async move |cx| {
+                // SAFETY: GPUI's window handle; a window gone since gives a refusal.
+                if unsafe { SetForegroundWindow(hwnd) } == 0 {
+                    tracing::warn!("quick terminal: Windows refused the foreground with Alt held");
+                    activate_window(handle, cx);
+                }
+            })
+            .detach();
         }
-        _ => window.activate_window(),
+        Ok(None) => activate_window(handle, cx),
+        Err(_) => tracing::debug!("quick terminal: the window is gone before it takes the foreground"),
     }
 }
 
 #[cfg(not(windows))]
-fn activate(window: &mut gpui_kit::Window) {
-    window.activate_window();
+fn take_foreground(handle: WindowHandle<QuickView>, cx: &mut App) {
+    activate_window(handle, cx);
+}
+
+fn activate_window(handle: WindowHandle<QuickView>, cx: &mut impl gpui_kit::AppContext) {
+    if handle.update(cx, |_, window, _| window.activate_window()).is_err() {
+        tracing::debug!("quick terminal: the window is gone before it takes the foreground");
+    }
 }
 
 /// An opened panel window and what it shares with the panel; `None` when there was no frame for it.

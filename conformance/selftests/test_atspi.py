@@ -171,6 +171,14 @@ def test_a_held_modifier_is_down_for_the_block_and_up_after_a_failure():
         pass
 
 
+def test_a_modifier_held_in_front_is_down_for_the_block():
+    driver, events = input_driver()
+    driver._activate = lambda: pytest.fail("a hold in front moves no keyboard")
+    with driver.holding_in_front('ctrl'):
+        driver._post_keys(Chord('u', frozenset()))
+    assert [args for args, _ in events] == [(2, 0xffe3), (2, 117), (3, 117), (3, 0xffe3)]
+
+
 def test_only_a_press_gives_the_app_the_keyboard():
     driver, events = input_driver()
     driver.pid, activated = 1, []

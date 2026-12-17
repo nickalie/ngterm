@@ -187,6 +187,17 @@ def test_a_held_modifier_comes_up_when_another_window_took_the_foreground():
     assert activated == [0x50] and keys[-1] == (0x11, uia.KEYEVENTF_KEYUP)
 
 
+def test_a_modifier_held_in_front_leaves_the_foreground_where_it_is():
+    keys = []
+    driver = _bare_driver(_key_window=lambda: 0x50,
+                          _activate=lambda hwnd: pytest.fail("a hold in front moves no foreground"),
+                          _send=lambda inputs: keys.extend((item.ki.wVk, item.ki.dwFlags) for item in inputs))
+    with pytest.raises(RuntimeError), driver.holding_in_front("alt"):
+        assert keys == [(0x12, 0)]
+        raise RuntimeError
+    assert keys == [(0x12, 0), (0x12, uia.KEYEVENTF_KEYUP)]
+
+
 def test_only_a_press_gives_the_app_the_foreground():
     activated, sent = [], []
     driver = _bare_driver(_key_window=lambda: 0x50, _activate=activated.append, _send=sent.append)

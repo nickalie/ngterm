@@ -607,6 +607,9 @@ class AtspiDriver(Driver):
                               self._keycode(MOD_SYMBOLS[modifier]))
         self.connection.sync()
 
+    # XTEST's keys go to the window that has the keyboard: a hold never moves it
+    _modifier_in_front = _modifier
+
     def _post_chord(self, chord: Chord):
         self._activate()
         self._post_keys(chord)

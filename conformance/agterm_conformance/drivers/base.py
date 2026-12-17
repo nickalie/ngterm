@@ -508,20 +508,31 @@ class Driver(ABC):
             raise ValueError("scroll distances must be integer wheel ticks")
         self._wheel(dx, dy)
 
-    @contextlib.contextmanager
-    def holding(self, modifier: str) -> Iterator[None]:
+    def holding(self, modifier: str) -> contextlib.AbstractContextManager[None]:
         """`modifier` stays down for the block, for pointer input and presses under it. The window must have the
         keyboard, which a `move` over it or a `press` gives."""
+        return self._held(modifier, self._modifier)
+
+    def holding_in_front(self, modifier: str) -> contextlib.AbstractContextManager[None]:
+        """`modifier` stays down for the block in the window that has the keyboard, which can be another program's.
+        `holding` gives the app the keyboard first."""
+        return self._held(modifier, self._modifier_in_front)
+
+    @contextlib.contextmanager
+    def _held(self, modifier: str, send: Callable[[str, bool], None]) -> Iterator[None]:
         if modifier not in MODIFIERS:
             raise ValueError(f"unknown modifier {modifier!r}")
-        self._modifier(MODIFIERS[modifier], True)
+        send(MODIFIERS[modifier], True)
         try:
             yield
         finally:
-            self._modifier(MODIFIERS[modifier], False)
+            send(MODIFIERS[modifier], False)
 
     def _modifier(self, modifier: str, down: bool) -> None:
         raise DriverError(f"the {self.name} driver cannot hold a modifier")
+
+    def _modifier_in_front(self, modifier: str, down: bool) -> None:
+        raise DriverError(f"the {self.name} driver cannot hold a modifier in another program")
 
     @action
     def type_text(self, text: str) -> None:

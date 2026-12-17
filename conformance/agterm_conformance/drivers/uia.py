@@ -635,6 +635,9 @@ class UiaDriver(Driver):
         if down:
             self._activate(self._key_window())
         # it must go up whichever window is in front now, or each later key is a chord
+        self._modifier_in_front(modifier, down)
+
+    def _modifier_in_front(self, modifier: str, down: bool) -> None:
         self._send([key_input(MODIFIER_KEYS[modifier], down)])
 
     def _post_chord(self, chord: Chord) -> None:
