@@ -235,12 +235,14 @@ impl Remote {
         }
     }
 
-    /// Runs the remote tick until `done` or five seconds passed.
+    /// Runs the remote tick on a fast clock until `done` or five seconds passed.
     fn tick_until(&mut self, mut done: impl FnMut(&Self) -> bool) {
         let deadline = Instant::now() + Duration::from_secs(5);
+        let mut now = Instant::now() + Duration::from_secs(60);
         while !done(self) && Instant::now() < deadline {
             std::thread::sleep(Duration::from_millis(10));
-            self.fixture.core.remote_tick(Instant::now() + Duration::from_secs(60));
+            now += Duration::from_millis(100);
+            self.fixture.core.remote_tick(now);
             self.fixture.core.commit();
         }
     }
@@ -1203,6 +1205,13 @@ impl Remote {
         self.fixture.core.commit();
     }
 
+    /// Ticks until the first `live list` answer is applied: the next one is asked for only after that.
+    fn listing_applied(&mut self) {
+        let calls = self.runner.calls().len();
+        self.tick_until(|remote| remote.runner.calls().len() > calls + 1);
+        assert!(self.runner.calls().len() > calls + 1, "the listing was never applied");
+    }
+
     fn hold_primary(&mut self, row: Uuid) {
         let pane = self.fixture.store().session(row).unwrap().pane_identity;
         self.hold_pane(row, pane);
@@ -1283,14 +1292,7 @@ fn a_held_companion_still_there_keeps_its_row_after_a_few_reads() {
     remote.script(vec![inventory(&[ORIGIN, CREATED]); reads]);
 
     remote.hold_primary(companion);
-    let mut now = Instant::now();
-    let deadline = now + Duration::from_secs(5);
-    while !remote.fixture.core.remote.viewer.ended_rows.is_empty() && Instant::now() < deadline {
-        std::thread::sleep(Duration::from_millis(10));
-        now += Duration::from_secs(1);
-        remote.fixture.core.remote_tick(now);
-        remote.fixture.core.commit();
-    }
+    remote.tick_until(|remote| remote.fixture.core.remote.viewer.ended_rows.is_empty());
     remote.ticks(3);
 
     assert_eq!(remote.companions(), [companion]);
@@ -1314,10 +1316,9 @@ fn a_held_companion_whose_origin_does_not_answer_keeps_its_row() {
     remote.script(vec![result(255, "", "ssh: connect to host buildbox: timed out")]);
 
     remote.hold_primary(companion);
-    remote.tick_until(|remote| remote.fixture.core.remote.viewer.ended_rows.is_empty());
+    remote.listing_applied();
 
     assert_eq!(remote.companions(), [companion]);
-    assert_eq!(remote.runner.calls().len(), 4);
 }
 
 #[test]
@@ -1329,7 +1330,7 @@ fn a_held_parent_with_no_stream_keeps_its_row_once_its_session_is_gone() {
         RemoteBinding::new(ORIGIN, HashMap::from([(pane, daemon_name(Uuid::new_v4()))]), None, None),
         row,
     );
-    remote.script(vec![inventory(&[])]);
+    remote.script(vec![inventory(&[]); crate::remote::ended_rows::READS as usize]);
 
     remote.hold_pane(row, pane);
     remote.tick_until(|remote| remote.fixture.core.remote.viewer.ended_rows.is_empty());
@@ -1364,7 +1365,7 @@ fn a_companion_with_a_pane_still_running_keeps_its_row() {
     remote.script(vec![inventory(&[ORIGIN])]);
 
     remote.hold_pane(companion, primary);
-    remote.ticks(2);
+    remote.listing_applied();
 
     assert_eq!(remote.companions(), [companion]);
 }
@@ -1388,7 +1389,7 @@ fn an_incomplete_inventory_without_the_session_proves_nothing() {
     remote.script(vec![inventory_of(&[ORIGIN], false, "running")]);
 
     remote.hold_primary(companion);
-    remote.tick_until(|remote| remote.fixture.core.remote.viewer.ended_rows.is_empty());
+    remote.listing_applied();
 
     assert_eq!(remote.companions(), [companion]);
 }
@@ -1400,7 +1401,7 @@ fn a_refused_inventory_proves_nothing() {
     remote.script(vec![result(1, &refused, "")]);
 
     remote.hold_primary(companion);
-    remote.tick_until(|remote| remote.fixture.core.remote.viewer.ended_rows.is_empty());
+    remote.listing_applied();
 
     assert_eq!(remote.companions(), [companion]);
 }
@@ -1414,7 +1415,7 @@ fn a_companion_with_a_local_scratch_shell_keeps_its_row() {
     remote.script(vec![inventory(&[ORIGIN])]);
 
     remote.hold_primary(companion);
-    remote.ticks(2);
+    remote.listing_applied();
 
     assert_eq!(
         remote.companions(),
@@ -1434,7 +1435,7 @@ fn a_companion_with_a_local_overlay_program_keeps_its_row() {
     remote.script(vec![inventory(&[ORIGIN])]);
 
     remote.hold_primary(companion);
-    remote.ticks(2);
+    remote.listing_applied();
 
     assert_eq!(remote.companions(), [companion], "closing it would end the program");
 }

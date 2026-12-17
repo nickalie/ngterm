@@ -6,19 +6,32 @@
 //!   split keeps the row.
 //! - A held exit the removal path does not close is settled before anything paints, and until then a key closes
 //!   nothing: the attach ends when the origin restarts the pane too. The origin's listing settles it
-//!   ([`super::ended_rows`]): a pane that runs there attaches again, and one that does not, or an origin that cannot
-//!   tell, shows "SESSION on HOST ended". An `ended` closes the row, before the notice or after it. Upstream asks only
-//!   for an `ended` still on its way, and shows the notice over a pane that runs on.
-//! - A restored row holds its notices back until its origin answered for it ([`super::restored`]).
+//!   ([`super::ended_rows`]): a pane that runs there attaches again, and one that does not shows "SESSION on HOST
+//!   ended", which a key closes. While the origin gives no answer, the pane shows the reconnecting panel, and a key asks
+//!   again. An `ended` closes the row, before the notice or after it. Upstream asks only for an `ended` still on its
+//!   way, and shows the notice over a pane that runs on.
+//! - The check of a restored row settles its ends in the same way ([`super::restored`]).
 //! - A notice clears when its pane attaches again, its row's origin ends the session, or its pane is gone.
 
 use std::collections::HashMap;
 use std::time::Instant;
 
+use ngterm_proto::tree::ControlReconnect;
 use uuid::Uuid;
 
 use crate::Core;
 use crate::model::Session;
+
+/// What the end of an attach means, as far as the origin told.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Meaning {
+    /// The origin is asked: nothing paints.
+    Settling,
+    /// The origin gave no answer `failures` times, and is asked again.
+    Unanswered { failures: u32 },
+    /// The pane does not run there.
+    Ended,
+}
 
 /// One remote pane whose attach ended.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -30,13 +43,14 @@ pub(crate) struct PaneEnd {
     pub name: String,
     /// A row of a remote window: a key on its ended pane attaches again or does nothing, so the notice names no key.
     pub catalog: bool,
-    shown: bool,
+    meaning: Meaning,
 }
 
 /// The panel along the bottom of a remote pane whose attach ended (upstream's `RemotePaneNotice.Kind`).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum PaneNotice {
-    /// Waiting to be attached again; `note` is the failed probes, the next one's countdown and what ssh said last.
+    /// Waiting to be attached again, or for its origin to tell if it still runs; `note` is the failed probes, the next
+    /// one's countdown and what ssh said last.
     Reconnecting { host: String, note: Option<String> },
     /// The session ended on its origin. `key_closes` is false on a remote window's row, whose ended pane a key
     /// attaches again or leaves as it is.
@@ -84,21 +98,45 @@ impl PaneEndBook {
         self.entries.insert(pane, end);
     }
 
-    /// Shows every notice of `session` still settling: its origin answered without ending it, or could not say.
+    /// Every pane of `session` that ended shows so.
     fn resolved(&mut self, session: Uuid) {
         for end in self.entries.values_mut().filter(|end| end.session == session) {
-            end.shown = true;
+            end.meaning = Meaning::Ended;
         }
     }
 
-    /// The notice pane `pane` shows; `None` while it settles or has none.
-    pub(crate) fn notice(&self, pane: Uuid) -> Option<&PaneEnd> {
-        self.entries.get(&pane).filter(|end| end.shown)
+    /// The origin gave no answer about `session` `failures` times in a row. Whether a pane of it still waits for one: a
+    /// pane shown ended stays so.
+    pub(super) fn unanswered(&mut self, session: Uuid, failures: u32) -> bool {
+        let mut waits = false;
+        for end in self.entries.values_mut().filter(|end| end.session == session) {
+            if end.meaning != Meaning::Ended {
+                end.meaning = Meaning::Unanswered { failures };
+                waits = true;
+            }
+        }
+        waits
     }
 
-    /// Whether pane `pane` ended and its origin has not settled what that means.
-    fn settling(&self, pane: Uuid) -> bool {
-        self.entries.get(&pane).is_some_and(|end| !end.shown)
+    /// The ended notice of pane `pane`; `None` until its origin told that it ended.
+    pub(crate) fn notice(&self, pane: Uuid) -> Option<&PaneEnd> {
+        self.entries.get(&pane).filter(|end| end.meaning == Meaning::Ended)
+    }
+
+    /// The host of pane `pane` and the answers it did not give, while the pane waits for one.
+    fn waiting(&self, pane: Uuid) -> Option<(&str, u32)> {
+        self.entries.get(&pane).and_then(|end| match end.meaning {
+            Meaning::Unanswered { failures } => Some((end.host.as_str(), failures)),
+            Meaning::Settling | Meaning::Ended => None,
+        })
+    }
+
+    /// The `reconnect` read-back of pane `pane` while it waits for its origin's answer.
+    pub(super) fn readback(&self, pane: Uuid) -> Option<ControlReconnect> {
+        self.waiting(pane).map(|(_, failures)| ControlReconnect {
+            failures: i64::from(failures),
+            reason: None,
+        })
     }
 
     /// Drops the notice of pane `pane`, attached again.
@@ -162,7 +200,7 @@ impl Core {
             host: host.to_owned(),
             name: found.display_name(),
             catalog,
-            shown: catalog,
+            meaning: if catalog { Meaning::Ended } else { Meaning::Settling },
         };
         self.remote.viewer.pane_ends.put(pane, end);
     }
@@ -171,10 +209,24 @@ impl Core {
     /// run it.
     #[must_use]
     pub fn held_exit_closes(&self, token: &str) -> bool {
-        Uuid::parse_str(token).map_or(true, |pane| !self.remote.viewer.pane_ends.settling(pane))
+        let viewer = &self.remote.viewer;
+        Uuid::parse_str(token).map_or(true, |pane| {
+            let end = viewer.pane_ends.entries.get(&pane);
+            !viewer.reconnects.waiting(pane) && end.is_none_or(|end| end.meaning == Meaning::Ended)
+        })
     }
 
-    /// Shows the notices row `session` holds back: its origin was asked. A restored row's wait for its own check.
+    /// Asks the origins again now if pane `pane` waits for the answer of its own. Whether it does.
+    pub(crate) fn ask_about_end(&mut self, pane: Uuid, now: Instant) -> bool {
+        let waits = self.remote.viewer.pane_ends.waiting(pane).is_some();
+        if waits {
+            self.ask_origins_now(now);
+        }
+        waits
+    }
+
+    /// Shows the panes of row `session` that ended: its origin told so, or there is nothing to ask. A restored row's
+    /// wait for its own check.
     pub(super) fn resolve_remote_end(&mut self, session: Uuid) {
         if self
             .library()
@@ -197,7 +249,14 @@ impl Core {
                 note: self.remote.viewer.reconnects.note(pane, now),
             });
         }
-        self.remote.viewer.pane_ends.notice(pane).map(|end| PaneNotice::Ended {
+        let ends = &self.remote.viewer.pane_ends;
+        if let Some((host, _)) = ends.waiting(pane) {
+            return Some(PaneNotice::Reconnecting {
+                host: host.to_owned(),
+                note: None,
+            });
+        }
+        ends.notice(pane).map(|end| PaneNotice::Ended {
             name: end.name.clone(),
             host: end.host.clone(),
             key_closes: !end.catalog,
@@ -233,7 +292,7 @@ mod tests {
             host: "box".to_owned(),
             name: "build".to_owned(),
             catalog: false,
-            shown: false,
+            meaning: Meaning::Settling,
         }
     }
 

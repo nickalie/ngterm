@@ -584,8 +584,8 @@ impl<C: Connection> Presentations<C> {
     }
 
     /// Asks the origin of `check`'s session whether it ended the session, when its stream is connected to an origin
-    /// that sends `ended` (desktop's `note_remote_pane_ended`): an `ended` queued ahead of the answer comes first. Whether it
-    /// asked; the answer, a lost link or a stop hands the check back ([`Presentations::take_unended`]).
+    /// that sends `ended`: an `ended` queued ahead of the answer comes first. Whether it asked; the answer,
+    /// a lost link or a stop hands the check back ([`Presentations::take_unended`]).
     pub(crate) fn ask_ended(&mut self, check: GoneCheck) -> bool {
         let Some(index) = self.find(&check.machine_id, &check.session_id) else {
             return false;

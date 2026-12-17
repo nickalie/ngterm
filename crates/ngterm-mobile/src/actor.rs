@@ -1752,10 +1752,9 @@ async fn pane_notes<T: Transport>(state: Weak<State<T>>, mut inbox: mpsc::Unboun
     }
 }
 
-/// Tells whether a pane whose attach printed the gone guard's line lost its session (desktop's
-/// `note_remote_pane_ended`): a session its origin ended ends unseen; otherwise an origin that sends `ended` is asked
-/// first, and an `ended` it queued ahead of its answer ends the session unseen ([`State::presented`]); its answer, or
-/// no such stream, leaves it to the listing ([`list_gone`]).
+/// Tells whether a pane whose attach printed the gone guard's line lost its session: a session its origin ended ends
+/// unseen; otherwise an origin that sends `ended` is asked first, and an `ended` it queued ahead of its answer ends the
+/// session unseen ([`State::presented`]); its answer, or no such stream, leaves it to the listing ([`list_gone`]).
 fn check_gone<T: Transport>(state: &Rc<State<T>>, check: GoneCheck) {
     if state.presentations.borrow().ended(&check.machine_id, &check.session_id) {
         let events = state.panes.borrow_mut().gone_checked(check.key, GoneOutcome::Ended);

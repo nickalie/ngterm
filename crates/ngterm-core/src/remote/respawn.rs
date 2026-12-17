@@ -19,6 +19,7 @@ use uuid::Uuid;
 
 use super::attached_route::HeldClaim;
 use super::frames::{Body, PresentationRespawns};
+use super::reconnect::Wait;
 use crate::Core;
 use crate::live::daemon_name;
 use crate::live::lead::LeadAttachment;
@@ -142,15 +143,6 @@ impl RemoteRespawnBook {
             mark: entry.latest.clone(),
         });
         entry.held = false;
-    }
-
-    /// Whether the held `pane`, which its origin lists as running, is attached again: not while an attach is on its way,
-    /// nor after [`Self::MAX_ATTEMPTS`] of them ended before reporting a role.
-    #[must_use]
-    pub fn attaches_running(&self, pane: Uuid) -> bool {
-        self.entries
-            .get(&pane)
-            .is_some_and(|entry| entry.held && entry.attempt.is_none() && entry.failures < Self::MAX_ATTEMPTS)
     }
 
     /// Moves the baseline to the mark the reporting attachment started against, never past it.
@@ -377,19 +369,33 @@ impl Core {
         });
     }
 
-    /// Attaches the held `pane` of `session` again, as its origin lists it running ([`super::ended_rows`]).
-    pub(super) fn reattach_running(&mut self, session: Uuid, pane: Uuid) {
-        if self.remote.viewer.respawns.attaches_running(pane) {
-            self.reattach_respawned(session, pane);
+    /// Attaches the held `pane` of `session` again, as `host` lists it running ([`super::ended_rows`]). One whose last
+    /// attach ended soon after it started waits as after a lost link, so attaches that keep ending back off.
+    pub(super) fn reattach_running(&mut self, session: Uuid, pane: Uuid, host: &str, now: Instant) {
+        let viewer = &mut self.remote.viewer;
+        if viewer.reconnects.resumed_lately(pane, now) {
+            let wait = Wait {
+                cover: true,
+                reclaim: None,
+            };
+            viewer.reconnects.wait(pane, session, host, wait, now);
+            viewer.pane_ends.clear_pane(pane);
+        } else if self.reattach_respawned(session, pane) {
+            self.remote.viewer.reconnects.resumed(pane, now);
         }
     }
 
     /// Attaches the respawned `pane` again, attach-only; the new attach records its own attempt. One that could not
     /// even start leaves the exit prompt. A restart from here that asked an `ngterm-headless` origin to hold its
-    /// program claims the lead.
-    fn reattach_respawned(&mut self, session: Uuid, pane: Uuid) {
+    /// program claims the lead. Whether it attaches.
+    fn reattach_respawned(&mut self, session: Uuid, pane: Uuid) -> bool {
         let claim = self.remote.viewer.held_claims.remove(&HeldClaim::Pane(pane));
-        self.reattach_remote_pane(session, pane, LeadAttachment::new(claim), true);
+        let attaches = self.reattach_remote_pane(session, pane, LeadAttachment::new(claim), true);
+        if attaches {
+            // it needs no reconnect any more
+            self.remote.viewer.reconnects.cancel(pane);
+        }
+        attaches
     }
 }
 

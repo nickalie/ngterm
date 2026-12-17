@@ -402,15 +402,17 @@ impl Core {
     }
 
     /// A click on the reconnect panel of the pane carrying `token` (upstream's `noticeClicked`): a waiting pane's next
-    /// probe is due now, and nothing claims the lead. Whether it was waiting.
+    /// probe is due now, and nothing claims the lead. A pane that waits for its origin to tell if it still runs asks
+    /// again now. Whether it was waiting.
     pub fn retry_pane_reconnect(&mut self, token: &str) -> bool {
         let Ok(identity) = Uuid::parse_str(token) else {
             return false;
         };
+        let now = std::time::Instant::now();
         if !self.remote.viewer.reconnects.waiting(identity) {
-            return false;
+            return self.ask_about_end(identity, now);
         }
-        self.retry_reconnect(identity, std::time::Instant::now());
+        self.retry_reconnect(identity, now);
         true
     }
 

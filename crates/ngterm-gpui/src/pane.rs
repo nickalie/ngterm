@@ -269,11 +269,18 @@ impl ExitClaim {
 
 /// Posts a key on the pane carrying `token` of `session`, whose terminal with claim `claim` holds its exit while `held`:
 /// the first one closes the pane, unless the claim was taken by the time it runs. A key on a remote pane whose origin
-/// may still run it does nothing, and the next key is asked again.
+/// may still run it closes nothing: it retries what the pane waits for, and the next key is asked again.
 pub fn post_held_key(poster: &Poster, session: Uuid, token: &str, claim: &ExitClaim, held: &Arc<AtomicBool>) {
     let (token, claim, held) = (token.to_owned(), claim.clone(), Arc::clone(held));
     post(poster, move |state: &mut AppState| {
-        if !claim.is_claimed() && state.core.held_exit_closes(&token) && held.swap(false, Ordering::Relaxed) {
+        if claim.is_claimed() {
+            return;
+        }
+        if !state.core.held_exit_closes(&token) {
+            if state.core.retry_pane_reconnect(&token) {
+                state.settle();
+            }
+        } else if held.swap(false, Ordering::Relaxed) {
             state.pane_exited(session, &token);
         }
     });

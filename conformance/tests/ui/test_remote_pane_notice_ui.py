@@ -6,9 +6,12 @@
   origin: the next key takes the lead, and the ones after it go to the program. sshd runs
   the attach under the origin's login shell, so this holds on each login shell: the ended attach reaches the viewer as
   a status, not as ssh's lost link (255).
-- The pane's attach ends and the origin cannot tell if the pane runs on (its CLI is gone): the panel shows, the tree
-  reports `attachEnded`, the pane prints no exit line, and a key closes the row while the origin keeps its session. An
-  attach that ends so while its pane is hidden shows the same panel when the pane shows again.
+- The pane's attach ends and the origin cannot tell if the pane runs on (its CLI is gone): the reconnecting panel shows,
+  the tree reports `reconnect`, the pane prints no exit line, and a key keeps the row. When the origin can tell again, a
+  key asks at once and the pane attaches again.
+- The pane's attach ends and the origin lists the pane stopped: the ended panel shows, the tree reports `attachEnded`,
+  the pane prints no exit line, and a key closes the row while the origin keeps its session. An attach that ends so
+  while its pane is hidden shows the same panel when the pane shows again.
 - The link drops while the origin still answers (the connection is cut, or the origin's sshd for it ends): the pane
   attaches again and never shows "ended".
 - The connection is lost and the origin does not answer: the panel shows, the tree reports the failed probes and what
@@ -23,6 +26,7 @@ accessible press, as a screen reader does, and with the pointer."""
 import contextlib
 import os
 import re
+import shlex
 import signal
 
 import pytest
@@ -72,6 +76,20 @@ def _no_cli(remote_origin):
         yield
     finally:
         away.rename(cli)
+
+
+@contextlib.contextmanager
+def _panes_listed_stopped(remote_origin):
+    """The origin's `live list` shows each pane stopped meanwhile, as before a restart starts the new program."""
+    cli = remote_origin.machine.home / ".local" / "bin" / remote_origin.adapter.ctl_name
+    with _no_cli(remote_origin):
+        real = shlex.quote(os.fspath(cli.with_name("away")))
+        stopped = r"""sed -E 's/("observation": ?)"running"/\1"absent"/g'"""
+        cli.write_text(
+            f"""#!/bin/sh\ncase "$*" in *'live list'*) {real} "$@" | {stopped};; *) exec {real} "$@";; esac\n"""
+        )
+        cli.chmod(0o755)
+        yield
 
 
 def _login_sshd(pid: int) -> int:
@@ -133,8 +151,45 @@ def test_an_attach_that_ends_while_its_program_runs_on_attaches_again(remote_ori
         wait_until(lambda: sid not in session_ids(origin.tree()))
 
 
+@pytest.mark.upstream_bug(
+    "ended-attach-of-a-running-pane-closes-on-a-key",
+    reason="ControlServer+RemoteReconnect.swift attaches a pane again only after ssh's own 255, so the attach of a pane "
+    "that runs on shows the ended panel, and the next key closes the row",
+)
 @pytest.mark.covers("live.attach", "tree", "ui:remote-pane-notice-{pane}")
-def test_an_attach_that_ends_while_the_origin_cannot_tell_shows_ended_and_a_key_closes_the_row(
+def test_an_attach_that_ends_while_the_origin_cannot_tell_waits_and_a_key_keeps_the_row(
+    remote_origin, remote_viewer, ui_for
+):
+    origin, sid, local = _attach(remote_origin, remote_viewer, "notice-unknown")
+    try:
+        ui = ui_for(remote_viewer)
+        notice = ui.ui_ids.expand("remote-pane-notice-{pane}", pane="left")
+        ui.absent(notice)
+
+        with _no_cli(remote_origin):
+            before = _end_attaches(remote_origin)
+            remote_viewer.wait_tree(lambda tree: "reconnect" in _left(tree, local), timeout=OVER_SSH)
+            ui.find(notice, role="group", name=re.compile(rf"^Connection to .+ lost, {LOST_WORDS}"))
+            text = assert_ok(remote_viewer.request("session.text", local, all=True))["text"]
+            assert not any(line in text for line in EXIT_LINES), text
+            failures = _reconnect(remote_viewer, local)["failures"]
+            ui.press("x")
+            wait_until(lambda: _reconnect(remote_viewer, local).get("failures", 0) > failures, timeout=OVER_SSH)
+            assert "attachEnded" not in _left(remote_viewer.tree(), local)
+
+        ui.press("x")
+        wait_until(lambda: set(attach_clients(remote_origin.machine.home)) - set(before), timeout=OVER_SSH)
+        remote_viewer.wait_tree(lambda tree: _left(tree, local).get("lead") is not None, timeout=OVER_SSH)
+        ui.absent(notice)
+        assert local in session_ids(remote_viewer.tree())
+    finally:
+        remote_viewer.request("session.close", local)
+        origin.request("session.close", sid)
+        wait_until(lambda: sid not in session_ids(origin.tree()))
+
+
+@pytest.mark.covers("live.attach", "tree", "ui:remote-pane-notice-{pane}")
+def test_an_attach_that_ends_with_its_pane_stopped_shows_ended_and_a_key_closes_the_row(
     remote_origin, remote_viewer, ui_for
 ):
     origin, sid, local = _attach(remote_origin, remote_viewer, "notice-ended")
@@ -144,7 +199,7 @@ def test_an_attach_that_ends_while_the_origin_cannot_tell_shows_ended_and_a_key_
         ui.absent(notice)
         assert _left(remote_viewer.tree(), local).get("attachEnded") is None
 
-        with _no_cli(remote_origin):
+        with _panes_listed_stopped(remote_origin):
             _end_attaches(remote_origin)
             remote_viewer.wait_tree(lambda tree: _left(tree, local).get("attachEnded") is True, timeout=OVER_SSH)
         ui.find(notice, role="group", name=re.compile(r"^notice-ended on .+ ended, Any key closes$"))
@@ -218,7 +273,7 @@ def test_an_attach_that_ends_while_its_pane_is_hidden_shows_ended_when_the_pane_
         assert_ok(remote_viewer.request("session.select", other))
         remote_viewer.wait_mounted(other, "left")
 
-        with _no_cli(remote_origin):
+        with _panes_listed_stopped(remote_origin):
             _end_attaches(remote_origin)
             remote_viewer.wait_tree(lambda tree: _left(tree, local).get("attachEnded") is True, timeout=OVER_SSH)
 

@@ -142,6 +142,19 @@ impl ReconnectBook {
         self.entries.insert(pane, entry);
     }
 
+    /// Records that `pane` attached again at `now` with no probe, as its origin lists it running.
+    pub fn resumed(&mut self, pane: Uuid, now: Instant) {
+        self.resumed.insert(pane, (now, 0));
+    }
+
+    /// Whether `pane` attached again less than [`SETTLE`] ago.
+    #[must_use]
+    pub fn resumed_lately(&self, pane: Uuid, now: Instant) -> bool {
+        self.resumed
+            .get(&pane)
+            .is_some_and(|(at, _)| now.saturating_duration_since(*at) < SETTLE)
+    }
+
     /// The panes to probe now, marked so a slow probe is not started twice.
     pub fn due(&mut self, now: Instant) -> Vec<Uuid> {
         self.resumed

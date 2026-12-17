@@ -253,6 +253,11 @@ impl Core {
                 }
             }
             self.step_origin_check(&mut check, now);
+            if check.failures > 0 {
+                for waiting in &waiting {
+                    self.remote.viewer.pane_ends.unanswered(waiting.row, check.failures);
+                }
+            }
             if !self.rows_waiting_on(&check.host, check.peer).is_empty() {
                 self.remote.viewer.origin_checks.push(check);
             }

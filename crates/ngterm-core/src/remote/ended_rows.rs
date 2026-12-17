@@ -19,9 +19,12 @@
 //! ends with "no such session" proves nothing alone either: an origin app that restarts lists the same sessions again.
 //! The ended notice of a held pane waits for the last read ([`super::pane_end`]).
 //!
-//! An origin whose app restarts refuses the read until the app serves again, so a refusal is read again too; a machine
-//! that does not answer ends the check. A stream that connects again asks about the panes still held: an origin that
-//! moved its live sessions to a server of another protocol ended their attaches, while their programs run on.
+//! A read with no inventory tells nothing: the machine does not answer, the read misses its deadline, or the origin's
+//! app refuses while it restarts. The panes then show that they wait, and the origin is asked on the reconnect schedule
+//! until it answers; a key, the stream's return and a network change ask at once. An origin whose CLI has no such
+//! listing never tells, so its pane shows ended. A stream that connects again also asks about the panes shown ended: an
+//! origin that moved its live sessions to a server of another protocol ended their attaches, while their programs run
+//! on.
 //!
 //! Closing a remote row only detaches it, so this can end nothing on the origin. A row with a stream ends as on
 //! `ended`, and a local scratch or overlay on it closes with it; only a companion row with no stream keeps its local
@@ -33,10 +36,10 @@ use ngterm_proto::ControlLiveInventory;
 use uuid::Uuid;
 
 use super::origin_replies::{PAUSE, reply_of};
+use super::reconnect::retry_delay;
 use super::ssh::control_command;
 use super::tree::{RemoteCommandResult, tree_deadline};
 use super::viewer::{Answer, run_off_thread, take_answer};
-use super::viewer_run::SSH_LOST;
 use crate::Core;
 use crate::model::Session;
 
@@ -45,10 +48,9 @@ use crate::model::Session;
 /// the stream retries on its own backoff, and each of its ends reads again.
 pub(crate) const READS: u32 = 8;
 
-/// A refused read waits longer and takes more of [`READS`]: while its session server hangs, an origin's app stands still
-/// for each read.
-const REFUSAL_COST: u32 = 2;
-const REFUSAL_PAUSE: Duration = Duration::from_secs(3);
+/// The first pause after a read with no answer: while its session server hangs, an origin's app stands still for each
+/// read.
+const UNANSWERED_PAUSE: Duration = Duration::from_secs(3);
 
 /// The inventory's observation of a live session that answers.
 const RUNNING: &str = "running";
@@ -70,6 +72,15 @@ pub(crate) struct EndedCheck {
     read: Option<Answer>,
     due: Instant,
     reads_left: u32,
+    /// The reads in a row that gave no answer.
+    failures: u32,
+}
+
+impl EndedCheck {
+    /// Whether the next step is near, not a wait for an origin that gives no answer.
+    pub(crate) fn active(&self) -> bool {
+        self.read.is_some() || self.failures == 0
+    }
 }
 
 /// A remote row with a pane held, as its check reads it.
@@ -140,7 +151,11 @@ fn session_exists(inventory: &ControlLiveInventory, origin_session: &str) -> Opt
 impl Core {
     fn held_row_of(&self, row: Uuid) -> Option<HeldRow> {
         let store = self.library().store_for_session(row)?;
-        held_row(store.session(row)?, self.remote.viewer.streams(row))
+        let viewer = &self.remote.viewer;
+        let mut held = held_row(store.session(row)?, viewer.streams(row))?;
+        // the reconnect of a pane brings it back by itself
+        held.panes.retain(|(pane, _)| !viewer.reconnects.waiting(*pane));
+        (!held.panes.is_empty()).then_some(held)
     }
 
     /// A pane of row `row` was held, or the row's stream ended: starts checking its origin, up to `reads` times, when
@@ -148,8 +163,11 @@ impl Core {
     pub(crate) fn check_ended_row(&mut self, row: Uuid, reads: u32) {
         let running = self.remote.viewer.ended_rows.iter_mut().find(|check| check.row == row);
         if let Some(check) = running {
-            check.reads_left = check.reads_left.max(reads);
-            check.due = check.due.min(Instant::now());
+            // a stream that fails to connect says nothing new: the check keeps its pause
+            if reads == READS {
+                check.reads_left = READS;
+                check.due = check.due.min(Instant::now());
+            }
             return;
         }
         let Some(held) = self.held_row_of(row) else {
@@ -163,7 +181,16 @@ impl Core {
             read: None,
             due: Instant::now(),
             reads_left: reads,
+            failures: 0,
         });
+    }
+
+    /// Every row that waits for its origin's answer is asked about now.
+    pub(super) fn ask_origins_now(&mut self, now: Instant) {
+        for check in &mut self.remote.viewer.ended_rows {
+            check.due = check.due.min(now);
+        }
+        self.retry_origin_checks_now(now);
     }
 
     /// Moves every check on; a row attached again or closed here meanwhile drops out. A check that ends leaves the panes
@@ -188,7 +215,10 @@ impl Core {
             if check.due <= now {
                 let peer = self.remote_row_peer(check.row, &check.host);
                 let argv = control_command(&check.host, peer, &["live", "list"]).ok()?;
-                check.read = Some(run_off_thread(&self.remote.runner, argv, tree_deadline(&check.host))?);
+                check.read = run_off_thread(&self.remote.runner, argv, tree_deadline(&check.host));
+                if check.read.is_none() {
+                    return self.unanswered_check(check, now);
+                }
             }
             return Some(check);
         };
@@ -196,29 +226,38 @@ impl Core {
             check.read = Some(answer);
             return Some(check);
         };
-        if let Some(inventory) = live_inventory(&result) {
-            for (pane, daemon) in held.panes {
-                if runs(&inventory, &daemon) {
-                    self.reattach_running(check.row, pane);
-                }
-            }
-            // every held pane attached again
-            self.held_row_of(check.row)?;
-            if session_exists(&inventory, &check.origin_session) == Some(false)
-                && let Some(ending) = held.ending
-            {
-                self.end_gone_row(check.row, ending);
-                return None;
-            }
-            check.reads_left = check.reads_left.saturating_sub(1);
-            check.due = now + PAUSE;
-        } else if result.status == SSH_LOST {
+        // a CLI with no such command never tells
+        if result.refused_arguments() {
             return None;
-        } else {
-            check.reads_left = check.reads_left.saturating_sub(REFUSAL_COST);
-            check.due = now + REFUSAL_PAUSE;
         }
+        let Some(inventory) = live_inventory(&result) else {
+            return self.unanswered_check(check, now);
+        };
+        check.failures = 0;
+        for (pane, daemon) in held.panes {
+            if runs(&inventory, &daemon) {
+                self.reattach_running(check.row, pane, &check.host, now);
+            }
+        }
+        // every held pane attaches again
+        self.held_row_of(check.row)?;
+        if session_exists(&inventory, &check.origin_session) == Some(false)
+            && let Some(ending) = held.ending
+        {
+            self.end_gone_row(check.row, ending);
+            return None;
+        }
+        check.reads_left = check.reads_left.saturating_sub(1);
+        check.due = now + PAUSE;
         (check.reads_left > 0).then_some(check)
+    }
+
+    /// A read of `check` gave no answer: it goes on while a pane of its row waits for one.
+    fn unanswered_check(&mut self, mut check: EndedCheck, now: Instant) -> Option<EndedCheck> {
+        check.failures += 1;
+        check.due = now + retry_delay(check.failures).max(UNANSWERED_PAUSE);
+        let waits = self.remote.viewer.pane_ends.unanswered(check.row, check.failures);
+        waits.then_some(check)
     }
 
     /// The origin no longer has the session of row `row`.

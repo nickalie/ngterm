@@ -763,12 +763,21 @@ fn a_session_gone_from_its_machine_closes_its_row_and_leaves_its_companion_and_n
 fn a_pane_that_ended_shows_its_notice_only_once_the_machine_still_has_the_session() {
     let mut launch = Launch::new(|workspace, rows| vec![terminal(1, "one", workspace, rows[0], 0)]);
     launch.end_pane(1);
+    assert_eq!(launch.notice(1), None, "the machine is asked");
     launch.settle();
-    assert_eq!(launch.notice(1), None, "the machine has not said");
+    assert_eq!(launch.notice(1).as_deref(), Some("Connection to studio lost"));
+    let token = wire(pane_id(1));
+    assert!(!launch.fixture.core.held_exit_closes(&token), "the pane may still run");
+    let asked = launch.runs("live tree");
+    assert!(launch.fixture.core.retry_pane_reconnect(&token));
+    launch.now = Instant::now();
+    launch.drive("a key asks the machine again", |launch| {
+        launch.runs("live tree") > asked
+    });
     launch.answers(&[(1, "one")], &[1]);
     launch.settled();
-    assert_eq!(launch.notice(1), None, "the pane may still run");
     launch.ends_settled();
+    assert!(launch.fixture.core.held_exit_closes(&token));
     assert_eq!(launch.notice(1).as_deref(), Some("one on studio ended"));
 }
 

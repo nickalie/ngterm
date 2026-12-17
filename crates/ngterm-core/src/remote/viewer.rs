@@ -405,7 +405,7 @@ impl Core {
             || !viewer.attached_forwards.is_empty()
             || !viewer.split_layouts.is_empty()
             || !viewer.page_endings.is_empty()
-            || !viewer.ended_rows.is_empty()
+            || viewer.ended_rows.iter().any(super::ended_rows::EndedCheck::active)
             || !viewer.attached_recent.is_idle()
             || !viewer.follows.is_idle()
             || self.remote.respawns.waiting()
@@ -421,6 +421,7 @@ impl Core {
             || catalogs
             || !viewer.clients.is_empty()
             || !viewer.reconnects.is_empty()
+            || !viewer.ended_rows.is_empty()
             || !viewer.respawns.is_empty()
             || !viewer.openers.is_idle())
         .then_some(TICK)
@@ -430,7 +431,7 @@ impl Core {
     pub fn retry_remote_links_now(&mut self, now: Instant) {
         self.remote.viewer.reconnects.retry_all_now(now);
         self.retry_relaunch_now(now);
-        self.retry_origin_checks_now(now);
+        self.ask_origins_now(now);
         for client in self.remote.viewer.clients.values_mut() {
             client.retry_now(now);
         }
@@ -475,7 +476,11 @@ impl Core {
 
     /// The `reconnect` read-back of the pane `pane`.
     pub(crate) fn reconnect_readback(&self, pane: Uuid) -> Option<ngterm_proto::tree::ControlReconnect> {
-        self.remote.viewer.reconnects.readback(pane)
+        let viewer = &self.remote.viewer;
+        viewer
+            .reconnects
+            .readback(pane)
+            .or_else(|| viewer.pane_ends.readback(pane))
     }
 
     /// The terminal of session `session`'s overlay at generation `generation`, over `pane` (`None` for the
