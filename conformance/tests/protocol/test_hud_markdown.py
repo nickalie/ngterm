@@ -27,19 +27,24 @@ def _block(text):
     return [row[margin:] for row in rows]
 
 
-def _shows(ctl, sid, expected, message, **args):
+def _shows(ctl, sid, check, message, **args):
+    """A markdown HUD of `message` comes to show rows that `check` accepts. The first paint can wrap at another width:
+    the app sizes the panel from the pane's font, and again from the panel's own cell once that is drawn."""
     assert_ok(ctl.request("session.hud.open", sid, message=message, markdown=True, **args))
-    last = None
 
     def painted():
-        nonlocal last
-        response = ctl.request("session.hud.text", sid)
-        last = _block(response.result["text"]) if response.ok else response.error
-        assert last == expected
+        check(_block(assert_ok(ctl.request("session.hud.text", sid))["text"]))
         return True
 
     wait_until(painted)
     assert_ok(ctl.request("session.hud.close", sid))
+
+
+def _shows_rows(ctl, sid, expected, message):
+    def check(rows):
+        assert rows == expected
+
+    _shows(ctl, sid, check, message)
 
 
 @pytest.mark.covers("session.hud.open")
@@ -64,12 +69,12 @@ def _shows(ctl, sid, expected, message, **args):
     ],
 )
 def test_each_kind_of_block_paints_its_rows(ctl, sid, message, rows):
-    _shows(ctl, sid, rows, message)
+    _shows_rows(ctl, sid, rows, message)
 
 
 @pytest.mark.covers("session.hud.open")
 def test_a_table_is_drawn_in_a_frame_with_aligned_columns(ctl, sid):
-    _shows(
+    _shows_rows(
         ctl,
         sid,
         [
@@ -86,7 +91,7 @@ def test_a_table_is_drawn_in_a_frame_with_aligned_columns(ctl, sid):
 
 @pytest.mark.covers("session.hud.open")
 def test_a_table_without_a_header_has_no_header_rule_and_drops_its_empty_last_row(ctl, sid):
-    _shows(
+    _shows_rows(
         ctl,
         sid,
         ["┌───┬───┐", "│ a │ b │", "│ c │   │", "└───┴───┘"],
@@ -96,7 +101,7 @@ def test_a_table_without_a_header_has_no_header_rule_and_drops_its_empty_last_ro
 
 @pytest.mark.covers("session.hud.open")
 def test_a_table_that_opens_a_list_item_carries_the_marker_once(ctl, sid):
-    _shows(
+    _shows_rows(
         ctl,
         sid,
         ["1. ┌───┐", "   │ a │", "   ├───┤", "   │ b │", "   └───┘"],
@@ -104,34 +109,35 @@ def test_a_table_that_opens_a_list_item_carries_the_marker_once(ctl, sid):
     )
 
 
-def _rows(ctl, sid, message, **args):
-    """The rows a markdown HUD shows of `message`, once it shows any."""
-    assert_ok(ctl.request("session.hud.open", sid, message=message, markdown=True, **args))
-    reply = ctl.wait_response("session.hud.text", sid, lambda reply: _block(assert_ok(reply)["text"]))
-    rows = _block(assert_ok(reply)["text"])
-    assert_ok(ctl.request("session.hud.close", sid))
-    return rows
-
-
 @pytest.mark.covers("session.hud.open")
 def test_words_wrap_at_the_panels_width_and_a_longer_word_is_cut(ctl, sid):
-    words = [f"word{number:02}" for number in range(40)]
-    rows = _rows(ctl, sid, " ".join(words), sizePercent=40)
-    assert len(rows) > 1
-    assert " ".join(rows) == " ".join(words)
+    words = " ".join(f"word{number:02}" for number in range(40))
+
+    def wraps(rows):
+        assert len(rows) > 1
+        assert " ".join(rows) == words
+
+    _shows(ctl, sid, wraps, words, sizePercent=40)
 
     word = "".join(f"{number:04}" for number in range(60))
-    rows = _rows(ctl, sid, f"a {word} z", sizePercent=40)
-    assert rows[0] == "a"
-    *full, last = rows[1:]
-    assert len({len(row) for row in full}) == 1 and len(full) > 1, rows
-    assert "".join([*full, last]) == f"{word} z"
+
+    def cuts(rows):
+        assert rows[:1] == ["a"] and len(rows) > 3, rows
+        *full, last = rows[1:]
+        assert len({len(row) for row in full}) == 1, rows
+        assert "".join([*full, last]) == f"{word} z"
+
+    _shows(ctl, sid, cuts, f"a {word} z", sizePercent=40)
 
 
 @pytest.mark.covers("session.hud.open")
 def test_a_message_taller_than_the_pane_ends_in_the_count_of_its_hidden_rows(ctl, sid):
     items = 120
-    rows = _rows(ctl, sid, "\n".join(f"- item {number}" for number in range(items)))
-    *shown, last = rows
-    assert shown == [f"\N{BULLET} item {number}" for number in range(len(shown))]
-    assert last.strip() == f"\N{HORIZONTAL ELLIPSIS} {items - len(shown)} more"
+
+    def counts(rows):
+        assert len(rows) > 1
+        *shown, last = rows
+        assert shown == [f"\N{BULLET} item {number}" for number in range(len(shown))]
+        assert last.strip() == f"\N{HORIZONTAL ELLIPSIS} {items - len(shown)} more"
+
+    _shows(ctl, sid, counts, "\n".join(f"- item {number}" for number in range(items)))
