@@ -238,7 +238,7 @@ def test_a_config_reload_keeps_the_shell_of_a_live_pane(launch):
     assert (after["daemon"], after["leaderPID"]) == (before["daemon"], before["leaderPID"])
 
 
-@pytest.mark.skipif(not WINDOWS, reason="only Windows runs the session server from a copy of its program")
+@pytest.mark.requires("cmd-command-line", reason="only Windows runs the session server from a copy of its program")
 @LIVE_ANY_SHELL
 def test_a_new_session_server_removes_the_copies_that_no_server_runs(launch):
     ctl = launch()
