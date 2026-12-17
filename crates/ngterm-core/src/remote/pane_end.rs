@@ -150,23 +150,11 @@ impl PaneEndBook {
             .unwrap_or(Need::Nothing)
     }
 
-    /// The check of a restored row `session` failed `untold` times in a row: its panes that do not show ended wait.
-    pub(super) fn wait(&mut self, session: Uuid, untold: u32) {
-        for end in self.entries.values_mut().filter(|end| end.session == session) {
-            if end.meaning != Meaning::Ended {
-                end.meaning = Meaning::Unanswered { untold };
-            }
-        }
-    }
-
-    /// Something new happened to `session`: each of its settling panes gets all of [`READS`] again, and the count of
-    /// each waiting one starts over.
+    /// Something new happened to `session`: each of its settling panes gets all of [`READS`] again.
     pub(super) fn settle_again(&mut self, session: Uuid) {
         for end in self.entries.values_mut().filter(|end| end.session == session) {
-            match &mut end.meaning {
-                Meaning::Settling { reads_left } => *reads_left = READS,
-                Meaning::Unanswered { untold } => *untold = 0,
-                Meaning::Ended => {}
+            if let Meaning::Settling { reads_left } = &mut end.meaning {
+                *reads_left = READS;
             }
         }
     }
@@ -193,11 +181,13 @@ impl PaneEndBook {
         self.entries.get(&pane).filter(|end| end.meaning == Meaning::Ended)
     }
 
-    /// The end of pane `pane` while it waits for an origin that told nothing.
-    fn waiting(&self, pane: Uuid) -> Option<&PaneEnd> {
-        self.entries
-            .get(&pane)
-            .filter(|end| matches!(end.meaning, Meaning::Unanswered { .. }))
+    /// The end of pane `pane` and its `untold` count while it waits for an origin that told nothing.
+    fn waiting(&self, pane: Uuid) -> Option<(&PaneEnd, u32)> {
+        let end = self.entries.get(&pane)?;
+        match end.meaning {
+            Meaning::Unanswered { untold } => Some((end, untold)),
+            _ => None,
+        }
     }
 
     /// Drops the notice of pane `pane`, attached again.
@@ -283,7 +273,7 @@ impl Core {
 
     /// Asks the origin of pane `pane` again now if the pane waits for its word. Whether it does.
     pub(crate) fn ask_about_end(&mut self, pane: Uuid, now: Instant) -> bool {
-        let Some(row) = self.remote.viewer.pane_ends.waiting(pane).map(|end| end.session) else {
+        let Some(row) = self.remote.viewer.pane_ends.waiting(pane).map(|(end, _)| end.session) else {
             return false;
         };
         self.retry_ended_row_now(row, now);
@@ -292,9 +282,7 @@ impl Core {
 
     /// The `reconnect` read-back of pane `pane` while it waits for its origin's word.
     pub(super) fn end_readback(&self, pane: Uuid) -> Option<ControlReconnect> {
-        let Meaning::Unanswered { untold } = self.remote.viewer.pane_ends.waiting(pane)?.meaning else {
-            return None;
-        };
+        let (_, untold) = self.remote.viewer.pane_ends.waiting(pane)?;
         Some(ControlReconnect {
             failures: i64::from(untold),
             reason: None,
@@ -326,7 +314,7 @@ impl Core {
             });
         }
         let ends = &self.remote.viewer.pane_ends;
-        if let Some(end) = ends.waiting(pane) {
+        if let Some((end, _)) = ends.waiting(pane) {
             return Some(PaneNotice::Reconnecting {
                 host: end.host.clone(),
                 note: None,
@@ -389,6 +377,21 @@ mod tests {
         book.resolved(other);
         book.retain(|pane, _| pane != beside);
         assert!(book.notice(beside).is_none());
+    }
+
+    #[test]
+    fn only_a_retry_starts_the_count_of_a_waiting_pane_over() {
+        let mut book = PaneEndBook::default();
+        let (row, pane) = (Uuid::new_v4(), Uuid::new_v4());
+        book.put(pane, end(row));
+        book.told(pane, false);
+        book.told(pane, false);
+        book.settle_again(row);
+        assert_eq!(book.waiting(pane).map(|(_, untold)| untold), Some(2));
+        book.retry(Some(Uuid::new_v4()));
+        assert_eq!(book.waiting(pane).map(|(_, untold)| untold), Some(2));
+        book.retry(None);
+        assert_eq!(book.waiting(pane).map(|(_, untold)| untold), Some(0));
     }
 
     #[test]

@@ -1913,6 +1913,21 @@ fn a_retry_starts_the_backoff_of_a_waiting_pane_over() {
 }
 
 #[test]
+fn a_wake_starts_the_count_of_a_waiting_pane_over() {
+    let mut viewer = viewer_with(false);
+    viewer.waits_for_word(no_answer(1));
+    let mut at = Instant::now();
+    while viewer.node()["surfaces"][0]["reconnect"]["failures"].as_i64() < Some(3) {
+        at += Duration::from_secs(60);
+        viewer.fixture.core.remote_tick(at);
+        viewer.settle_checks(at);
+    }
+
+    viewer.fixture.core.retry_remote_links_now(Instant::now());
+    assert_eq!(viewer.node()["surfaces"][0]["reconnect"], json!({"failures": 0}));
+}
+
+#[test]
 fn keys_do_not_hurry_the_reads_of_an_origin_that_answers_again() {
     let mut viewer = viewer_with(false);
     let token = viewer.waits_for_word(no_answer(1));

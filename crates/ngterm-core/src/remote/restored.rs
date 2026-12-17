@@ -289,13 +289,15 @@ impl Core {
                     self.start_remote_presentation(terminal.row);
                 }
             }
+            let failures = check.failures;
             self.step_origin_check(&mut check, now);
-            if check.failures > 0 {
+            let waiting = self.rows_waiting_on(&check.host, check.peer);
+            if check.failures > failures {
                 for waiting in &waiting {
-                    self.remote.viewer.pane_ends.wait(waiting.row, check.failures);
+                    self.remote.viewer.pane_ends.unanswered(waiting.row);
                 }
             }
-            if !self.rows_waiting_on(&check.host, check.peer).is_empty() {
+            if !waiting.is_empty() {
                 self.remote.viewer.origin_checks.push(check);
             }
         }
