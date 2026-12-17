@@ -9,7 +9,7 @@
 //!
 //! On a viewer, [`RemoteRespawnBook`] joins what an origin reports with each local pane's held exit: a clean exit the
 //! origin has respawned since the pane's baseline is attached again, attach-only; one with no respawn keeps its exit
-//! prompt.
+//! prompt, unless the origin lists the pane as running ([`super::ended_rows`]).
 
 use std::collections::{BTreeMap, HashMap};
 use std::sync::{Arc, Mutex, PoisonError};
@@ -142,6 +142,15 @@ impl RemoteRespawnBook {
             mark: entry.latest.clone(),
         });
         entry.held = false;
+    }
+
+    /// Whether the held `pane`, which its origin lists as running, is attached again: not while an attach is on its way,
+    /// nor after [`Self::MAX_ATTEMPTS`] of them ended before reporting a role.
+    #[must_use]
+    pub fn attaches_running(&self, pane: Uuid) -> bool {
+        self.entries
+            .get(&pane)
+            .is_some_and(|entry| entry.held && entry.attempt.is_none() && entry.failures < Self::MAX_ATTEMPTS)
     }
 
     /// Moves the baseline to the mark the reporting attachment started against, never past it.
@@ -366,6 +375,13 @@ impl Core {
                 .held_session(session)
                 .is_some_and(|row| row.pane_identity == pane || row.split_pane_identity == Some(pane))
         });
+    }
+
+    /// Attaches the held `pane` of `session` again, as its origin lists it running ([`super::ended_rows`]).
+    pub(super) fn reattach_running(&mut self, session: Uuid, pane: Uuid) {
+        if self.remote.viewer.respawns.attaches_running(pane) {
+            self.reattach_respawned(session, pane);
+        }
     }
 
     /// Attaches the respawned `pane` again, attach-only; the new attach records its own attempt. One that could not

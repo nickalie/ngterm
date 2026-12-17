@@ -357,7 +357,8 @@ impl Launch {
 
     /// The machine answers from now on from its new endpoint, and its next check is due.
     fn answers_moved(&mut self, sessions: &[(u128, &str)]) {
-        self.answers(sessions, &[]);
+        let claimed: Vec<u128> = sessions.iter().map(|(number, _)| *number).collect();
+        self.answers(sessions, &claimed);
         *self.studio.tree.lock().unwrap() = answered(&moved_tree(sessions));
     }
 
@@ -395,6 +396,21 @@ impl Launch {
         self.drive("the machine answers", |launch| {
             launch.fixture.core.origin_checks_pending().is_none()
         });
+    }
+
+    /// Ticks until the machine was asked what each pane that ended means.
+    fn ends_settled(&mut self) {
+        let deadline = Instant::now() + Duration::from_secs(5);
+        while !self.fixture.core.remote.viewer.ended_rows.is_empty() {
+            assert!(
+                Instant::now() < deadline,
+                "the machine's live sessions were never read to the end"
+            );
+            self.now += Duration::from_secs(1);
+            self.fixture.core.remote_tick(self.now);
+            self.fixture.core.commit();
+            std::thread::sleep(Duration::from_millis(5));
+        }
     }
 
     /// The attach of each pane asked to attach again since the last call.
@@ -749,8 +765,10 @@ fn a_pane_that_ended_shows_its_notice_only_once_the_machine_still_has_the_sessio
     launch.end_pane(1);
     launch.settle();
     assert_eq!(launch.notice(1), None, "the machine has not said");
-    launch.answers(&[(1, "one")], &[]);
-    launch.drive("the notice shows", |launch| launch.notice(1).is_some());
+    launch.answers(&[(1, "one")], &[1]);
+    launch.settled();
+    assert_eq!(launch.notice(1), None, "the pane may still run");
+    launch.ends_settled();
     assert_eq!(launch.notice(1).as_deref(), Some("one on studio ended"));
 }
 
@@ -815,6 +833,7 @@ fn a_pane_still_attaching_on_the_old_endpoint_attaches_again_once_on_the_new_one
     );
     launch.answers_moved(&[(1, "one")]);
     launch.settled();
+    launch.ends_settled();
     assert_eq!(launch.attached_again(), Vec::<String>::new());
     assert_eq!(launch.notice(1).as_deref(), Some("one on studio ended"));
 }
@@ -829,6 +848,7 @@ fn a_pane_that_got_through_on_the_old_endpoint_is_left_alone() {
     launch.answers_moved(&[(1, "one")]);
     launch.settled();
     launch.end_pane(1);
+    launch.ends_settled();
     assert_eq!(launch.attached_again(), Vec::<String>::new());
     assert_eq!(launch.notice(1).as_deref(), Some("one on studio ended"));
 }

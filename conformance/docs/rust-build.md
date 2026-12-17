@@ -693,8 +693,8 @@ Recorded divergences:
   End Session detaches a session that the origin attached from a third machine, where the desktop ends it.
 - Upstream bugs with a named reference-only allowance, which the tests keep on this build: `close-split-after-viewer-swap`,
   `attached-terminate-loses-to-ended`, `undo-close-chord-needs-a-local-pending-close`,
-  `ended-leader-daemon-read-refused`, `reopened-pane-recreates-its-daemon-after-the-close` and
-  `detach-waits-for-the-terminal`.
+  `ended-leader-daemon-read-refused`, `reopened-pane-recreates-its-daemon-after-the-close`,
+  `detach-waits-for-the-terminal` and `ended-attach-of-a-running-pane-closes-on-a-key`.
 
 ## Pane messaging identity
 

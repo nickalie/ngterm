@@ -377,8 +377,8 @@ impl Core {
         }
     }
 
-    /// The origin still has terminal row `row`'s session, under `name` if it lists it: what its panes' ends held back
-    /// shows.
+    /// The origin still has terminal row `row`'s session, under `name` if it lists it: whether its panes that ended
+    /// still run there is asked now.
     fn settle_restored_row(&mut self, row: Uuid, name: Option<&str>) {
         if let Some(store) = self.library_mut().store_for_session_mut(row) {
             store.origin_checked(row);
@@ -387,7 +387,7 @@ impl Core {
             }
         }
         self.prune_pane_ends();
-        self.resolve_remote_end(row);
+        self.check_ended_row(row, super::ended_rows::READS);
     }
 
     /// Points row `row` at `endpoint`. If that is a new one, each of its panes attaches again there, unless its attach

@@ -1217,6 +1217,64 @@ fn a_held_exit_closes_its_pane_on_the_next_key(cx: &mut TestAppContext) {
 }
 
 #[gpui_kit::test]
+fn a_key_closes_no_remote_pane_until_its_origin_settled_what_its_exit_means(cx: &mut TestAppContext) {
+    let (mut library, window, _) = three_sessions();
+    let store = library.store_mut(window).unwrap();
+    let workspace = store.workspaces()[0].id();
+    let row = NewSession {
+        remote_host: Some("build.example".to_owned()),
+        command: Some("attach".to_owned()),
+        wait: true,
+        ..NewSession::at_cwd("/srv")
+    };
+    let session = store.add_session(workspace, row).unwrap();
+    store.select_session(Some(session));
+    let mut h = harness(cx, core_of(library), window);
+    h.until("the pane to start", |h| h.realized(session, StatusPane::Left));
+    let token = h.token(session, StatusPane::Left);
+    let pane = Uuid::parse_str(&token).unwrap();
+    let origin = ngterm_core::model::RemoteOrigin {
+        host: "build.example".to_owned(),
+        endpoint: ControlLiveEndpoint {
+            peer: None,
+            attach_bridge: None,
+            executable: "/opt/ngterm/bin/ngterm-session".to_owned(),
+            socket_directory: "/tmp/ngterm-live-test".to_owned(),
+        },
+        session_name: "build".to_owned(),
+    };
+    let daemons = HashMap::from([(pane, "ngterm-0000000000000000000000000000002a".to_owned())]);
+    let binding = ngterm_core::model::RemoteBinding::new("ORIGIN", daemons, Some(1), Some(origin));
+    h.state
+        .core
+        .library_mut()
+        .store_mut(window)
+        .unwrap()
+        .bind_remote(binding, session);
+    let status = ngterm_term::ExitStatus {
+        code: 1,
+        signal: None,
+        held: true,
+    };
+    h.deck.update_in(h.cx, |deck, window, cx| {
+        let event = TerminalEvent::Pane(ngterm_term::PaneEvent::Exited(status));
+        deck.terminal_event(session, &token, &event, window, cx);
+    });
+    h.turn();
+    h.cx.simulate_keystrokes("x");
+    h.turn();
+    let held = |h: &Harness<'_>| h.state.core.library().store(window).unwrap().session(session).is_some();
+    assert!(held(&h), "the origin may still run the pane");
+
+    let store = h.state.core.library_mut().store_mut(window).unwrap();
+    store.remote_pane_resumed(pane, session);
+    h.state.core.remote_tick(Instant::now());
+    h.cx.simulate_keystrokes("x");
+    h.turn();
+    assert!(!held(&h), "a later key is asked again");
+}
+
+#[gpui_kit::test]
 fn a_replaced_terminals_queued_exit_leaves_the_pane_to_its_successor(cx: &mut TestAppContext) {
     // A restart ends the pane's shell and replaces its terminal; the dying terminal's exit can reach the deck while
     // the restart's step that installs the replacement already waits on the main loop. Its report, queued behind

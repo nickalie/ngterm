@@ -306,6 +306,19 @@ def relaunch_headless(adapter: Adapter, instance: Instance, program: Path) -> In
     return relaunched
 
 
+def attach_clients(home: Path) -> list[int]:
+    """The pids of the origin's attach clients: processes of the origin's logins (HOME is the origin's) that run
+    `<program> attach|attach-bridge <daemon> ...`. POSIX only: Windows gives no process's environment."""
+    from agterm_conformance.impls.base import processes
+
+    marker = f"HOME={home}"
+    return [
+        pid
+        for pid, _, _, words in processes()
+        if len(words) > 1 and words[1] in ("attach", "attach-bridge") and marker in words
+    ]
+
+
 class RemoteOrigin:
     """The origin (`kind`: one of `KINDS`), its sshd, the proxy in front of it and the viewer's ssh client, under
     `root`. `start` brings them up; `stop` ends whatever started, also after a failed `start`. An instance origin

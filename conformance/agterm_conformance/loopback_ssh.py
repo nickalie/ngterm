@@ -337,6 +337,7 @@ class SshClient:
         self.config = self.directory / "config"
         self.known_hosts = self.directory / "known_hosts"
         self.calls = self.directory / "calls"
+        self.hidden_frame = self.directory / "hidden-frame"
         self._machines: list[tuple[Machine, int | None]] = []
         self.program = self.bin / ("ssh.exe" if WINDOWS else "ssh")
         if WINDOWS:
@@ -350,13 +351,30 @@ class SshClient:
 
     def _write_wrapper(self, ssh: str) -> None:
         wrapper = self.program
+        run = f"{shlex.quote(ssh)} -F {shlex.quote(os.fspath(self.config))} \"$@\""
+        hidden = shlex.quote(os.fspath(self.hidden_frame))
         wrapper.write_text(
             "#!/bin/sh\n"
             # one line per invocation, its words tab-joined, so a test can tell what the app ran
             f"(IFS='\t'; printf '%s\\n' \"$*\") >> {shlex.quote(os.fspath(self.calls))}\n"
-            f"exec {shlex.quote(ssh)} -F {shlex.quote(os.fspath(self.config))} \"$@\"\n"
+            f"if [ -f {hidden} ]; then case \"$*\" in *' present '*)\n"
+            f"  {run} | grep --line-buffered -vFf {hidden}; exit;;\n"
+            "esac; fi\n"
+            f"exec {run}\n"
         )
         wrapper.chmod(0o755)
+
+    @contextlib.contextmanager
+    def without_frame(self, kind: str) -> Iterator[None]:
+        """The presentation streams started meanwhile lose their frames of `kind`, as from an origin whose build does not
+        send them yet."""
+        if WINDOWS:
+            raise NotImplementedError("the Windows ssh stand-in filters no stream")
+        self.hidden_frame.write_text(f'"kind":"{kind}"\n')
+        try:
+            yield
+        finally:
+            self.hidden_frame.unlink()
 
     def _environment(self) -> dict[str, str]:
         if WINDOWS:

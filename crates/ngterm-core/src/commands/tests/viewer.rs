@@ -1719,23 +1719,28 @@ fn a_local_split_keeps_the_row_its_origin_ended() {
 }
 
 #[test]
-fn a_held_exit_pings_an_origin_that_sends_ended_and_its_ack_shows_the_notice() {
+fn a_held_exit_shows_the_notice_once_the_origin_lists_its_pane_stopped() {
     let mut viewer = viewer_with(false);
     viewer.connect_listing(&ENDING_KINDS, &json!({}));
+    *viewer.runner.list.lock().unwrap() = inventory(&[ORIGIN_SESSION]);
     let pane = viewer.session().pane_identity;
     let token = wire(pane);
     viewer.pane_ends(pane);
-    assert_eq!(viewer.sent("ping").len(), 1, "the viewer asks the origin first");
     assert!(
         viewer.fixture.core.pane_notice(&token, Instant::now()).is_none(),
         "nothing paints while it settles"
     );
-    viewer.frame(json!({"kind": "ack"}));
+    assert!(
+        !viewer.fixture.core.held_exit_closes(&token),
+        "a key closes nothing while it settles"
+    );
+    viewer.settle_checks(Instant::now());
+    assert!(viewer.fixture.core.held_exit_closes(&token));
     let notice = viewer
         .fixture
         .core
         .pane_notice(&token, Instant::now())
-        .expect("the ack shows the notice");
+        .expect("the last read shows the notice");
     assert_eq!(
         notice.title(),
         format!("{} on origin ended", viewer.session().display_name())
@@ -1748,7 +1753,7 @@ fn a_held_exit_pings_an_origin_that_sends_ended_and_its_ack_shows_the_notice() {
 }
 
 #[test]
-fn an_ended_queued_ahead_of_the_ack_closes_the_row_unseen() {
+fn an_ended_before_the_origins_listing_closes_the_row_unseen() {
     let mut viewer = viewer_with(false);
     viewer.connect_listing(&ENDING_KINDS, &json!({}));
     let pane = viewer.session().pane_identity;
@@ -1759,26 +1764,164 @@ fn an_ended_queued_ahead_of_the_ack_closes_the_row_unseen() {
 }
 
 #[test]
-fn a_held_exit_over_an_origin_without_ended_shows_the_notice_at_once() {
+fn a_held_exit_over_an_origin_that_cannot_tell_shows_the_notice() {
     let mut viewer = viewer_with(false);
-    viewer.connect(&json!({}));
+    viewer.connect_listing(&ENDING_KINDS, &json!({}));
+    *viewer.runner.list.lock().unwrap() = RemoteCommandResult {
+        status: 255,
+        stdout: String::new(),
+        stderr: "ssh: connect to host origin port 22: Connection refused\n".to_owned(),
+    };
     let pane = viewer.session().pane_identity;
     viewer.pane_ends(pane);
-    assert!(viewer.sent("ping").is_empty(), "an older origin is not asked");
+    viewer.bridge_ends("exit 255");
+    assert!(viewer.fixture.core.pane_notice(&wire(pane), Instant::now()).is_none());
+    viewer.settle_checks(Instant::now());
     assert!(viewer.fixture.core.pane_notice(&wire(pane), Instant::now()).is_some());
     assert_eq!(viewer.node()["surfaces"][0]["attachEnded"], json!(true));
 }
 
+// MARK: - a pane its origin still runs
+
+impl Viewer {
+    /// The origin lists `panes` of its session running, as it does once a restart started their new shell.
+    fn origin_runs(&self, panes: &[Uuid]) {
+        let entries: Vec<Value> = panes
+            .iter()
+            .map(|pane| {
+                json!({"daemon": daemon_name(*pane), "state": "claimed", "observation": "running", "leaderPID": 21,
+                    "sessionID": ORIGIN_SESSION})
+            })
+            .collect();
+        *self.runner.list.lock().unwrap() = listed(&entries);
+    }
+
+    /// The tokens of the remote panes attached again since the last call.
+    fn attached_again(&mut self) -> Vec<String> {
+        let replacements = self.fixture.core.take_pane_replacements();
+        replacements
+            .into_iter()
+            .filter(|replacement| replacement.remote)
+            .map(|replacement| replacement.token)
+            .collect()
+    }
+}
+
+/// `session.restart` on the origin ends the attach of the pane. An origin before v0.2.10 says nothing of it: its
+/// listing shows the pane running, and the pane attaches again.
 #[test]
-fn a_held_exit_whose_link_fails_before_the_ack_shows_the_notice() {
+fn a_pane_restarted_by_an_origin_that_does_not_announce_it_attaches_again() {
     let mut viewer = viewer_with(false);
-    viewer.connect_listing(&ENDING_KINDS, &json!({}));
+    viewer.connect(&json!({}));
+    *viewer.runner.list.lock().unwrap() = inventory(&[ORIGIN_SESSION]);
+    let pane = viewer.session().pane_identity;
+    let token = wire(pane);
+    viewer.pane_ends(pane);
+    viewer.read_once();
+    assert!(viewer.attached_again().is_empty(), "the new shell is not there yet");
+    assert!(!viewer.fixture.core.held_exit_closes(&token));
+
+    viewer.origin_runs(&[viewer.origin.0]);
+    viewer.settle_checks(Instant::now() + Duration::from_secs(2));
+
+    assert_eq!(viewer.attached_again(), std::slice::from_ref(&token));
+    assert!(viewer.fixture.core.pane_notice(&token, Instant::now()).is_none());
+    assert!(viewer.has_row());
+}
+
+#[test]
+fn a_restarted_pane_attaches_again_while_the_rows_other_pane_runs() {
+    let mut viewer = viewer_with(true);
+    viewer.connect(&json!({}));
+    viewer.origin_runs(&[viewer.origin.0, viewer.origin.1]);
+    let split = viewer.session().split_pane_identity.unwrap();
+
+    viewer.pane_ends(split);
+    viewer.settle_checks(Instant::now());
+
+    assert_eq!(viewer.attached_again(), [wire(split)]);
+}
+
+/// The app of an origin that updates itself refuses the listing until it serves again.
+#[test]
+fn a_pane_whose_origin_refuses_the_listing_for_a_while_attaches_again() {
+    let mut viewer = viewer_with(false);
+    viewer.connect(&json!({}));
+    *viewer.runner.list.lock().unwrap() = RemoteCommandResult {
+        status: 1,
+        stdout: String::new(),
+        stderr: "Error: ngterm may be stopped or unable to accept connections\n".to_owned(),
+    };
     let pane = viewer.session().pane_identity;
     viewer.pane_ends(pane);
-    let key = viewer.link().0.borrow().key.unwrap();
-    viewer.fixture.core.viewer_closed(key, "exit 255");
-    viewer.fixture.core.commit();
+    viewer.read_once();
+    assert!(!viewer.fixture.core.held_exit_closes(&wire(pane)));
+
+    viewer.origin_runs(&[viewer.origin.0]);
+    viewer.settle_checks(Instant::now() + Duration::from_secs(2));
+
+    assert_eq!(viewer.attached_again(), [wire(pane)]);
+    assert!(viewer.has_row());
+}
+
+/// An origin whose session server hangs stands still for each listing, so the viewer asks it only a few times.
+#[test]
+fn an_origin_that_refuses_every_listing_is_asked_four_times() {
+    let mut viewer = viewer_with(false);
+    viewer.connect(&json!({}));
+    *viewer.runner.list.lock().unwrap() = RemoteCommandResult {
+        status: 1,
+        stdout: String::new(),
+        stderr: "Error: could not read the live session list\n".to_owned(),
+    };
+    let pane = viewer.session().pane_identity;
+    viewer.pane_ends(pane);
+    viewer.settle_checks(Instant::now());
+    assert_eq!(viewer.lists(), 4);
+    assert!(viewer.fixture.core.held_exit_closes(&wire(pane)));
+}
+
+#[test]
+fn a_pane_shown_ended_attaches_again_once_its_origins_stream_is_back() {
+    let mut viewer = viewer_with(false);
+    viewer.connect(&json!({}));
+    *viewer.runner.list.lock().unwrap() = RemoteCommandResult {
+        status: 255,
+        stdout: String::new(),
+        stderr: "ssh: connect to host origin port 22: Connection refused\n".to_owned(),
+    };
+    let pane = viewer.session().pane_identity;
+    viewer.pane_ends(pane);
+    viewer.bridge_ends("exit 0");
+    let now = viewer.settle_checks(Instant::now());
+    assert!(viewer.fixture.core.pane_notice(&wire(pane), now).is_some());
+
+    viewer.origin_runs(&[viewer.origin.0]);
+    viewer.fixture.core.remote_tick(now + Duration::from_secs(600));
+    viewer.connect(&json!({}));
+    viewer.settle_checks(now + Duration::from_secs(600));
+
+    assert_eq!(viewer.attached_again(), [wire(pane)]);
+    assert!(viewer.fixture.core.pane_notice(&wire(pane), now).is_none());
+    assert!(viewer.has_row());
+}
+
+/// The origin lists the pane running, but each attach to it ends at once: the pane stops attaching and shows its end.
+#[test]
+fn a_running_pane_whose_attaches_all_fail_ends() {
+    let mut viewer = viewer_with(false);
+    viewer.connect(&json!({}));
+    viewer.origin_runs(&[viewer.origin.0]);
+    let pane = viewer.session().pane_identity;
+    let mut attached = 0;
+    for _ in 0..10 {
+        viewer.pane_ends(pane);
+        viewer.settle_checks(Instant::now());
+        attached += viewer.attached_again().len();
+    }
+    assert_eq!(attached, 3);
     assert!(viewer.fixture.core.pane_notice(&wire(pane), Instant::now()).is_some());
+    assert!(viewer.has_row(), "the origin still has the session");
 }
 
 // MARK: - reconnecting
@@ -1947,6 +2090,19 @@ fn a_row_hidden_for_undo_keeps_waiting_with_the_lead_it_takes_back() {
         command.contains(&format!("NGTERM_LIVE_MANAGED_RECLAIM={nonce}")),
         "{command}"
     );
+}
+
+#[test]
+fn a_pane_that_ends_while_its_row_is_hidden_for_undo_closes_on_a_key_once_it_is_back() {
+    let mut viewer = viewer_with(false);
+    viewer.connect(&json!({}));
+    let (session, pane) = (viewer.session, viewer.session().pane_identity);
+    assert!(viewer.fixture.store_mut().unwrap().soft_close_session(session));
+    viewer.fixture.core.pane_held(session, &wire(pane));
+    assert!(viewer.fixture.store_mut().unwrap().undo_pending_close(None));
+    viewer.settle_checks(Instant::now());
+    assert!(viewer.fixture.core.pane_notice(&wire(pane), Instant::now()).is_some());
+    assert!(viewer.fixture.core.held_exit_closes(&wire(pane)));
 }
 
 // MARK: - File ▸ Attach Remote
@@ -2444,6 +2600,11 @@ pub(super) fn inventory(sessions: &[&str]) -> RemoteCommandResult {
             "sessionID": id})
         })
         .collect();
+    listed(&entries)
+}
+
+/// The origin's complete `live list` with `entries`.
+fn listed(entries: &[Value]) -> RemoteCommandResult {
     let restore =
         json!({"configured": "live", "requestedAtLaunch": "live", "active": "live", "restartRequired": false});
     let live = json!({"restore": restore, "inventoryComplete": true, "entries": entries});
@@ -2501,6 +2662,22 @@ impl Viewer {
             self.fixture.core.remote.viewer.pane_ends.is_empty(),
             "no ended notice is left"
         );
+    }
+
+    /// Runs the remote tick until one `live list` read more is applied.
+    fn read_once(&mut self) {
+        let reads = self.lists();
+        let deadline = Instant::now() + Duration::from_secs(5);
+        // the second read starts only once the first one is applied
+        while self.lists() < reads + 2 {
+            assert!(Instant::now() < deadline, "the origin's listing was never read");
+            std::thread::sleep(Duration::from_millis(5));
+            let passed = if self.lists() > reads { 2 } else { 0 };
+            self.fixture
+                .core
+                .remote_tick(Instant::now() + Duration::from_secs(passed));
+            self.fixture.core.commit();
+        }
     }
 
     /// Runs the remote tick from `now` until no ended-row check is left, letting each `live list` read finish and the
@@ -2672,18 +2849,16 @@ fn a_row_whose_origin_still_lists_the_session_or_does_not_answer_keeps_retrying(
     }
 }
 
-/// A row whose pane still runs is not read, and its stream keeps retrying.
+/// A row whose other pane still runs stays, whatever its origin lists, and its stream keeps retrying.
 #[test]
-fn a_row_with_a_pane_still_running_is_not_read() {
+fn a_row_with_a_pane_still_running_stays() {
     let mut viewer = viewer_with(true);
     *viewer.runner.list.lock().unwrap() = inventory(&[]);
     viewer.primary_ends_gone();
     viewer.bridge_ends("exit 1");
-    let now = Instant::now();
-    viewer.fixture.core.remote_tick(now);
+    let now = viewer.settle_checks(Instant::now());
 
-    assert!(viewer.fixture.core.remote.viewer.ended_rows.is_empty());
-    assert_eq!(viewer.lists(), 0);
+    assert!(viewer.has_row());
     viewer.fixture.core.remote_tick(now + Duration::from_secs(600));
-    assert_eq!(viewer.launches(), 2, "the stream still retries");
+    assert!(viewer.launches() >= 2, "the stream still retries");
 }

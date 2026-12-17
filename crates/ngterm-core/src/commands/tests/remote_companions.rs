@@ -1279,15 +1279,22 @@ fn a_held_companion_a_terminate_closes_waits_for_its_reply_and_is_counted() {
 #[test]
 fn a_held_companion_still_there_keeps_its_row_after_a_few_reads() {
     let (mut remote, companion) = Remote::attached_companion();
-    let listed = || inventory(&[ORIGIN, CREATED]);
-    remote.script(vec![listed(), listed(), listed()]);
+    let reads = crate::remote::ended_rows::READS as usize;
+    remote.script(vec![inventory(&[ORIGIN, CREATED]); reads]);
 
     remote.hold_primary(companion);
-    remote.tick_until(|remote| remote.fixture.core.remote.viewer.ended_rows.is_empty());
+    let mut now = Instant::now();
+    let deadline = now + Duration::from_secs(5);
+    while !remote.fixture.core.remote.viewer.ended_rows.is_empty() && Instant::now() < deadline {
+        std::thread::sleep(Duration::from_millis(10));
+        now += Duration::from_secs(1);
+        remote.fixture.core.remote_tick(now);
+        remote.fixture.core.commit();
+    }
     remote.ticks(3);
 
     assert_eq!(remote.companions(), [companion]);
-    assert_eq!(remote.runner.calls().len(), 6, "three reads, then it stops asking");
+    assert_eq!(remote.runner.calls().len(), 3 + reads, "then it stops asking");
 }
 
 #[test]
@@ -1314,7 +1321,7 @@ fn a_held_companion_whose_origin_does_not_answer_keeps_its_row() {
 }
 
 #[test]
-fn a_held_parent_is_never_checked() {
+fn a_held_parent_with_no_stream_keeps_its_row_once_its_session_is_gone() {
     let (mut remote, _) = Remote::attached_companion();
     let row = remote.row;
     let pane = remote.fixture.store().session(row).unwrap().pane_identity;
@@ -1322,11 +1329,12 @@ fn a_held_parent_is_never_checked() {
         RemoteBinding::new(ORIGIN, HashMap::from([(pane, daemon_name(Uuid::new_v4()))]), None, None),
         row,
     );
+    remote.script(vec![inventory(&[])]);
 
     remote.hold_pane(row, pane);
-    remote.ticks(2);
+    remote.tick_until(|remote| remote.fixture.core.remote.viewer.ended_rows.is_empty());
 
-    assert_eq!(remote.runner.calls().len(), 3, "a top-level row keeps its exit line");
+    assert!(remote.fixture.core.held_exit_closes(&wire(pane)), "a key closes it");
     assert!(remote.fixture.store().session(row).is_some());
 }
 
@@ -1345,7 +1353,7 @@ fn a_companion_attached_again_before_its_read_keeps_its_row() {
 }
 
 #[test]
-fn a_companion_with_a_pane_still_running_is_not_checked() {
+fn a_companion_with_a_pane_still_running_keeps_its_row() {
     let (mut remote, companion) = Remote::attached_companion();
     let store = remote.fixture.store_mut().unwrap();
     let primary = store.session(companion).unwrap().pane_identity;
@@ -1359,15 +1367,14 @@ fn a_companion_with_a_pane_still_running_is_not_checked() {
     remote.ticks(2);
 
     assert_eq!(remote.companions(), [companion]);
-    assert_eq!(remote.runner.calls().len(), 3);
 }
 
 #[test]
 fn a_companion_being_restarted_on_its_origin_keeps_its_row() {
     let (mut remote, companion) = Remote::attached_companion();
     // its daemon is being rebuilt: `live tree` would leave the session out, the inventory still has its claim
-    let restarting = || inventory_of(&[ORIGIN, CREATED], true, "absent");
-    remote.script(vec![restarting(), restarting(), restarting()]);
+    let restarting = inventory_of(&[ORIGIN, CREATED], true, "absent");
+    remote.script(vec![restarting; crate::remote::ended_rows::READS as usize]);
 
     remote.hold_primary(companion);
     remote.tick_until(|remote| remote.fixture.core.remote.viewer.ended_rows.is_empty());
@@ -1399,7 +1406,7 @@ fn a_refused_inventory_proves_nothing() {
 }
 
 #[test]
-fn a_companion_with_a_local_scratch_shell_is_not_checked() {
+fn a_companion_with_a_local_scratch_shell_keeps_its_row() {
     let (mut remote, companion) = Remote::attached_companion();
     let store = remote.fixture.store_mut().unwrap();
     let scratch = Box::new(ngterm_host::fakes::FakeSurface::new("scratch"));
@@ -1414,11 +1421,10 @@ fn a_companion_with_a_local_scratch_shell_is_not_checked() {
         [companion],
         "closing it would kill the scratch shell"
     );
-    assert_eq!(remote.runner.calls().len(), 3);
 }
 
 #[test]
-fn a_companion_with_a_local_overlay_program_is_not_checked() {
+fn a_companion_with_a_local_overlay_program_keeps_its_row() {
     let (mut remote, companion) = Remote::attached_companion();
     let program = crate::model::OverlayProgram {
         command: "top".to_owned(),
@@ -1431,5 +1437,4 @@ fn a_companion_with_a_local_overlay_program_is_not_checked() {
     remote.ticks(2);
 
     assert_eq!(remote.companions(), [companion], "closing it would end the program");
-    assert_eq!(remote.runner.calls().len(), 3);
 }

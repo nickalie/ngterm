@@ -201,7 +201,7 @@ pub(crate) struct ViewerRuntime {
     pub(crate) page_endings: Vec<super::companions::PageEnding>,
     /// The remote panes whose attach ended, and the notice each shows ([`super::pane_end`]).
     pub(crate) pane_ends: super::pane_end::PaneEndBook,
-    /// Remote rows with every pane held, waiting for their origin's listing ([`super::ended_rows`]).
+    /// Remote rows with a pane held, waiting for their origin's listing ([`super::ended_rows`]).
     pub(crate) ended_rows: Vec<super::ended_rows::EndedCheck>,
     /// The machines whose rows saved by an older build wait to attach again ([`super::relaunch`]).
     pub(crate) relaunch_reads: Vec<super::relaunch::RelaunchRead>,
@@ -327,7 +327,7 @@ impl Core {
         self.apply_client_effects(key.session, effects);
     }
 
-    /// A bridge ended with `reason`: a row with every pane held checks whether its origin still has the session
+    /// A bridge ended with `reason`: a row with a pane held checks whether its origin still has the session
     /// ([`super::ended_rows`]). Commit afterwards.
     pub fn viewer_closed(&mut self, key: LinkKey, reason: &str) {
         if self.remote_catalog_closed(key, reason) {
@@ -653,8 +653,6 @@ impl Core {
     }
 
     pub(crate) fn stop_remote_presentation(&mut self, session: Uuid) {
-        // nothing will answer a pending ping now, so its notice shows
-        self.resolve_remote_end(session);
         self.forget_companion_follow(session);
         if let Some(mut client) = self.remote.viewer.clients.remove(&session) {
             client.stop();
@@ -695,14 +693,16 @@ impl Core {
             }
             ClientEffect::Connection(connection) => {
                 if matches!(connection, RemoteConnection::Failed(_)) {
-                    self.resolve_remote_end(session);
                     self.renew_opener_connection(session);
                 }
+                let connected = connection == RemoteConnection::Connected;
                 self.companion_stream_changed(&connection, session);
                 self.set_remote_connection(session, connection);
+                if connected {
+                    self.check_ended_row(session, super::ended_rows::READS);
+                }
             }
             ClientEffect::Ended => self.remote_origin_ended(session),
-            ClientEffect::Acked => self.resolve_remote_end(session),
             ClientEffect::Hud(hud) => self.show_remote_hud(hud.as_ref(), session),
             ClientEffect::Notify(notify) => self.mirror_notification(session, &notify),
             ClientEffect::Sound(sound) => self.play_remote_sound(session, sound),
@@ -742,7 +742,8 @@ impl Core {
             ClientEffect::LinkSnapshot(snapshot) => self.receive_link_snapshot(session, &snapshot),
             ClientEffect::Warn(reason) => tracing::warn!(%session, %reason, "presentation stream"),
             // desktop shows no agent chat, so its hello never lists the kind
-            ClientEffect::Agent(_) => {}
+            // `Acked`: only the mobile core pings
+            ClientEffect::Acked | ClientEffect::Agent(_) => {}
             ClientEffect::Companions(list) => self.apply_origin_companions(list, session),
         }
     }
@@ -1479,6 +1480,7 @@ impl Core {
         if let Some(store) = self.library_mut().store_for_session_mut(session) {
             store.remote_pane_resumed(pane, session);
         }
+        self.remote.viewer.pane_ends.clear_pane(pane);
         // a stream stopped because the session was gone from its origin follows the pane back
         self.start_remote_presentation(session);
         true

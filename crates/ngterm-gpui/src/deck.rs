@@ -252,7 +252,7 @@ pub struct PaneTerminal {
     ran: RanCell,
     /// The key press that a lead cover or reconnect wait asks for, and whether a held exit closes on the next key.
     cover_holds: Rc<Cell<bool>>,
-    exit_held: Rc<Cell<bool>>,
+    exit_held: Arc<AtomicBool>,
     /// Taken when a replacement takes the pane: the exits this terminal posted are not the pane's any more.
     exit_claim: ExitClaim,
     /// Set once a grant hands the terminal its launch: an ask it posted before is not run then, so it starts no second
@@ -1217,7 +1217,7 @@ impl Deck {
             && status.held
         {
             // a held exit closes on the next key, as libghostty's prompt did
-            pane.exit_held.set(true);
+            pane.exit_held.store(true, Ordering::Relaxed);
             refresh_hold(pane, &self.env.poster, session);
         }
         let focus = NotifyFocus {
@@ -1862,7 +1862,7 @@ fn mount_with(
         shared,
         ran,
         cover_holds: Rc::new(Cell::new(false)),
-        exit_held: Rc::new(Cell::new(false)),
+        exit_held: Arc::default(),
         exit_claim: ExitClaim::default(),
         seeded,
         lead_nonce,
@@ -2043,12 +2043,10 @@ fn hold_keys(page: &Page, poster: &Poster) {
 fn refresh_hold(pane: &PaneTerminal, poster: &Poster, session: Uuid) {
     let token = pane.token().to_owned();
     let poster = poster.clone();
-    let hold: Option<KeyHold> = if pane.exit_held.get() {
-        let (held, claim) = (Rc::clone(&pane.exit_held), pane.exit_claim.clone());
+    let hold: Option<KeyHold> = if pane.exit_held.load(Ordering::Relaxed) {
+        let (held, claim) = (Arc::clone(&pane.exit_held), pane.exit_claim.clone());
         Some(Rc::new(move || {
-            if held.replace(false) {
-                pane::post_exit(&poster, session, &token, &claim);
-            }
+            pane::post_held_key(&poster, session, &token, &claim, &held);
         }))
     } else if pane.cover_holds.get() {
         Some(Rc::new(move || {

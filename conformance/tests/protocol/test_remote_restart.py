@@ -1,6 +1,7 @@
 """A pane of a session attached from another machine, restarted on its origin with `session.restart`, through the
 private loopback sshd: the viewer's pane attaches to the new shell by itself, with no detach and no new attach, and
-what the viewer types runs there. A viewer that attaches after the restart reads the new shell too."""
+what the viewer types runs there. A viewer that attaches after the restart reads the new shell too. An origin before
+ngterm v0.2.10 does not announce the restart on the presentation stream: the viewer's pane follows it all the same."""
 
 import pytest
 from agterm_conformance.match import assert_ok, find_session
@@ -84,6 +85,41 @@ def test_an_attached_pane_follows_a_restart_on_its_origin(remote_origin, remote_
         assert_ok(remote_viewer.request("session.close", local))
         local = _attach(remote_viewer, remote_origin.host, sid, pane)
         remote_viewer.wait_text(local, ECHOED if replay else r"(?m)^after-restart$", pane=pane)
+    finally:
+        if local is not None:
+            assert_ok(remote_viewer.request("session.close", local))
+        assert_ok(origin.request("session.close", sid))
+
+
+@BOTH_ORIGINS
+@pytest.mark.parametrize("pane", ["left", "right"])
+@pytest.mark.covers("live.attach", "session.restart", "session.lead", "session.type")
+def test_an_attached_pane_follows_a_restart_its_origin_does_not_announce(remote_origin, remote_viewer, pane):
+    origin = Ctl(remote_origin.instance)
+    sid = assert_ok(origin.request("session.new", name=f"unannounced-{pane}"))["id"]
+    local = None
+    try:
+        origin.wait_mounted(sid, "left")
+        if pane == "right":
+            assert_ok(origin.request("session.split", sid, mode="on"))
+            origin.wait_mounted(sid, "right")
+        origin.wait_response(
+            origin.vocabulary.command("live.tree"), None,
+            lambda response: any(row["id"] == sid for row in assert_ok(response)["remote"]["sessions"]),
+        )
+        with remote_origin.client.without_frame("pane.respawn"):
+            local = _attach(remote_viewer, remote_origin.host, sid, pane)
+            remote_viewer.wait_tree(
+                lambda tree: find_session(tree, local).get("presentation", {}).get("state") == "connected"
+            )
+            assert_ok(origin.request("session.restart", sid, pane=pane, command=RESTARTED))
+            _follow_restart(remote_viewer, local, pane)
+        remote_viewer.wait_text(local, r"(?m)^restarted-7$", pane=pane)
+        assert_ok(remote_viewer.request("session.type", local, text=f"{TYPED}\n", pane=pane))
+        origin.wait_text(sid, r"(?m)^after-restart$", pane=pane)
+        node = find_session(remote_viewer.tree(), local)
+        assert node["remoteSessionID"] == sid, "the viewer's row was replaced"
+        assert not any(surface.get("attachEnded") for surface in node["surfaces"]), node
     finally:
         if local is not None:
             assert_ok(remote_viewer.request("session.close", local))

@@ -4,10 +4,11 @@
 //! - The origin's `ended` frame stops the row's stream for good, and the row closes without a notice: each replica
 //!   through the removal path ([`Core::close_removed_remote_pane`]), the last one once its ssh exits, while a local
 //!   split keeps the row.
-//! - A held exit the removal path does not close is settled before anything paints: over a stream up to an origin
-//!   that speaks `ended`, the viewer pings, and an `ended` the origin queued ahead of its `ack` closes the row unseen;
-//!   the `ack`, a failed link or a stopped stream shows "SESSION on HOST ended". With no such stream the notice shows
-//!   at once. A later `ended` still closes the row.
+//! - A held exit the removal path does not close is settled before anything paints, and until then a key closes
+//!   nothing: the attach ends when the origin restarts the pane too. The origin's listing settles it
+//!   ([`super::ended_rows`]): a pane that runs there attaches again, and one that does not, or an origin that cannot
+//!   tell, shows "SESSION on HOST ended". An `ended` closes the row, before the notice or after it. Upstream asks only
+//!   for an `ended` still on its way, and shows the notice over a pane that runs on.
 //! - A restored row holds its notices back until its origin answered for it ([`super::restored`]).
 //! - A notice clears when its pane attaches again, its row's origin ends the session, or its pane is gone.
 
@@ -16,7 +17,6 @@ use std::time::Instant;
 
 use uuid::Uuid;
 
-use super::hub::ENDED_KIND;
 use crate::Core;
 use crate::model::Session;
 
@@ -84,8 +84,7 @@ impl PaneEndBook {
         self.entries.insert(pane, end);
     }
 
-    /// Shows every notice of `session` still settling: its origin answered without ending it, or the link failed
-    /// before it said.
+    /// Shows every notice of `session` still settling: its origin answered without ending it, or could not say.
     fn resolved(&mut self, session: Uuid) {
         for end in self.entries.values_mut().filter(|end| end.session == session) {
             end.shown = true;
@@ -95,6 +94,16 @@ impl PaneEndBook {
     /// The notice pane `pane` shows; `None` while it settles or has none.
     pub(crate) fn notice(&self, pane: Uuid) -> Option<&PaneEnd> {
         self.entries.get(&pane).filter(|end| end.shown)
+    }
+
+    /// Whether pane `pane` ended and its origin has not settled what that means.
+    fn settling(&self, pane: Uuid) -> bool {
+        self.entries.get(&pane).is_some_and(|end| !end.shown)
+    }
+
+    /// Drops the notice of pane `pane`, attached again.
+    pub(super) fn clear_pane(&mut self, pane: Uuid) {
+        self.entries.remove(&pane);
     }
 
     fn clear_session(&mut self, session: Uuid) {
@@ -129,7 +138,7 @@ impl Core {
     }
 
     /// The attach of remote pane `token` of row `session` ended, and nothing closed or reattached it: the ended notice
-    /// shows over it, settled first by a ping to an origin that sends `ended`.
+    /// shows over it once its origin's listing settled it. A remote window's shows at once: its catalog decides there.
     pub(crate) fn note_remote_pane_ended(&mut self, session: Uuid, token: &str) {
         let Ok(pane) = Uuid::parse_str(token) else {
             return;
@@ -148,32 +157,24 @@ impl Core {
             return;
         }
         let catalog = state.binding.catalog_owned;
-        let unchecked = found.awaits_origin_check();
         let end = PaneEnd {
             session,
             host: host.to_owned(),
             name: found.display_name(),
             catalog,
-            shown: true,
+            shown: catalog,
         };
-        let pinged = !catalog
-            && !unchecked
-            && self
-                .remote
-                .viewer
-                .client(session)
-                .is_some_and(|client| client.link_speaks(ENDED_KIND) && client.ping());
-        self.remote.viewer.pane_ends.put(
-            pane,
-            PaneEnd {
-                shown: !pinged && !unchecked,
-                ..end
-            },
-        );
+        self.remote.viewer.pane_ends.put(pane, end);
     }
 
-    /// Shows the notices row `session` holds back: nothing will end it unseen now. A restored row's wait for its
-    /// origin's check.
+    /// Whether a key closes the pane carrying `token` while it holds its exit: not a remote one whose origin may still
+    /// run it.
+    #[must_use]
+    pub fn held_exit_closes(&self, token: &str) -> bool {
+        Uuid::parse_str(token).map_or(true, |pane| !self.remote.viewer.pane_ends.settling(pane))
+    }
+
+    /// Shows the notices row `session` holds back: its origin was asked. A restored row's wait for its own check.
     pub(super) fn resolve_remote_end(&mut self, session: Uuid) {
         if self
             .library()

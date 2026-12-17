@@ -560,8 +560,11 @@ and how this build does it where the OS matters:
   upstream moves it with the lead).
 - Ended sessions (v0.43): a session that its origin ends for good closes its attached row with no message, also after
   a relaunch. A lost link or an ended pane shows one panel at the bottom of the pane; a click on "Reconnecting…" tries
-  again at once. `tree` reports `attachEnded`. The Android and iOS apps close such a session and show the same panels,
-  with a tap to retry.
+  again at once. `tree` reports `attachEnded`. When the attach of a desktop pane ends, the viewer first reads the
+  origin's `live list` for a few seconds. A pane that the origin still runs, such as one that `session restart`
+  restarted, attaches again, and a key closes nothing until the read is done. An origin whose app restarts refuses the
+  read, so the viewer reads again, and once more when the row's stream is back. Upstream shows the ended panel at once.
+  The Android and iOS apps close such a session and show the same panels, with a tap to retry.
 - Top-level sessions (v0.44): sessions can sit in no workspace, above the first workspace row (File ▸ New Top-Level
   Session, a drop above the first workspace, Move to ▸ Top-Level Sessions). `tree` shows them in a workspace node with
   `root: true`; `--workspace root` addresses them; the last named workspace can be deleted. The Android and iOS apps
