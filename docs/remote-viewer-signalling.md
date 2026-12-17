@@ -33,15 +33,14 @@ and never part of a snapshot, so a viewer that connects later doesn't see it.
 ## Web addresses that programs open
 
 A program on the origin that opens a web address (Claude Code on a click, `gh auth login`, Python's `webbrowser`) runs
-`xdg-open` or `BROWSER` there. ngterm puts an opener script's directory last on `PATH`, as an `xdg-open` for a machine
-that has none, and sets `BROWSER` to the script in a pane that inherits no `BROWSER`. For an http or https address in
-a session pane, the script runs `ngtermctl browser open` for that pane. The origin hands the address in a `url.open`
-frame to the viewer that leads the pane, or on `ngterm-headless` to the session's presenter, when that viewer lists
-`url.open` (a desktop that is not headless). The viewer opens it in its browser, a `localhost` address through an ssh
-forward to the origin. Otherwise a desktop origin opens the address in its own browser, and `ngterm-headless` refuses
-it. The script gives anything else (a file, an address outside a session, a refused address) to the machine's own
-opener: the next `xdg-open` on `PATH`, or `open` on macOS. When there is none, it fails and the program prints the
-address.
+`xdg-open` or `BROWSER` there. On Linux, ngterm puts an opener script's directory last on `PATH`, as an `xdg-open`
+for a machine that has none, and sets `BROWSER` to the script when the pane inherits no `BROWSER` and the machine has
+no display. For an http or https address in a session pane, the script runs `ngtermctl browser open` for that pane.
+The origin hands the address in a `url.open` frame to the viewer that leads the pane, or on `ngterm-headless` to the
+session's presenter, when that viewer lists `url.open` (a desktop that is not headless). The viewer opens it in its
+browser, a `localhost` address through an ssh forward to the origin. Otherwise a desktop origin opens the address in
+its own browser, and `ngterm-headless` refuses it. The script runs no other opener: it fails on anything else (a file,
+an address outside a session, a refused address), and the program prints the address.
 
 ## Remote companions, without changing ngterm
 

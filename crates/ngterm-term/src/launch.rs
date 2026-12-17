@@ -115,7 +115,7 @@ pub struct Host {
     /// The directory of ngterm's executable: `GHOSTTY_BIN_DIR`, and the last entry of `PATH` but the opener's.
     pub bin_dir: Option<PathBuf>,
     /// The browser opener's stand-in ([`crate::opener`]): its directory last on `PATH`, and the script as `BROWSER` when
-    /// the pane gets none.
+    /// the pane gets none and the machine has no display.
     pub opener: Option<PathBuf>,
     /// `shell-integration-features`, the ssh wrappers ngterm cannot serve dropped.
     pub shell_features: ShellIntegrationFeatures,
@@ -417,7 +417,9 @@ impl Host {
             vars.set("GHOSTTY_BIN_DIR", bin.to_string_lossy().into_owned());
         }
         if let Some(opener) = self.opener.as_deref().map(Path::to_string_lossy)
-            && env.var("BROWSER").is_none_or(|value| value.is_empty())
+            && ["BROWSER", "DISPLAY", "WAYLAND_DISPLAY"]
+                .into_iter()
+                .all(|name| env.var(name).is_none_or(|value| value.is_empty()))
             && !opener.contains(char::is_whitespace)
         {
             vars.set("BROWSER", opener.into_owned());
@@ -1753,7 +1755,7 @@ mod tests {
     }
 
     #[test]
-    fn the_opener_comes_last_on_path_and_is_the_browser_a_pane_lacks() {
+    fn the_opener_comes_last_on_path_and_is_the_browser_of_a_machine_with_none() {
         let launch = Launch::default();
         let opener = host(None).with_opener(Some(PathBuf::from("/state/opener/xdg-open")));
         let inherited = MapEnv::new().with("PATH", "/usr/bin");
@@ -1769,9 +1771,14 @@ mod tests {
         );
         let both = MapEnv::new().with("PATH", format!("/state/opener{PATH_SEPARATOR}/opt/ngterm/bin"));
         assert!(!set(&opener.prepare(&launch, &both)).contains_key("PATH"));
-        // a browser of the user's own stays
-        let chosen = inherited.clone().with("BROWSER", "firefox");
-        assert!(!set(&opener.prepare(&launch, &chosen)).contains_key("BROWSER"));
+        for (name, value) in [
+            ("BROWSER", "firefox"),
+            ("DISPLAY", ":0"),
+            ("WAYLAND_DISPLAY", "wayland-0"),
+        ] {
+            let own = inherited.clone().with(name, value);
+            assert!(!set(&opener.prepare(&launch, &own)).contains_key("BROWSER"), "{name}");
+        }
         let spaced = host(None).with_opener(Some(PathBuf::from("/Application Support/opener/xdg-open")));
         let vars = set(&spaced.prepare(&launch, &inherited));
         assert!(!vars.contains_key("BROWSER"));

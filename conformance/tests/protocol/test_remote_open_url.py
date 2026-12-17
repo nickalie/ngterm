@@ -1,6 +1,6 @@
 """A web address that a program in a session of another machine opens shows in the browser of the machine that presents
 the session (`browser.open`, a Rust-only extension, `viewer-opens-urls`). A pane gets ngterm's opener as an `xdg-open`
-on `PATH` after ngterm's bin dir (for a machine that has none), and as `BROWSER` when it inherits none; the opener
+on `PATH` after ngterm's bin dir (for a machine that has none), and as `BROWSER` when it inherits none on a machine with no display; the opener
 sends the address to the origin, which hands it to the viewer over the presentation stream. The viewer opens a loopback
 address through a forward to the origin, as a click on it.
 

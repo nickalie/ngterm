@@ -439,17 +439,16 @@ every OS (`CAPABILITIES` in `ngterm-gpui`'s `app.rs`), and the three Linux legs 
 
 `viewer-opens-urls`: a program on a remote origin that opens a web address (Claude Code on a click, `gh`, Python's
 `webbrowser`) runs `xdg-open` or `BROWSER` there, which has no display, so upstream's viewer never sees the address.
-This build's panes get `BROWSER` set to an opener script in the state directory, when they would get none, and that
-script's directory last on `PATH`, so a machine with no `xdg-open` runs this one and a system `xdg-open` with no
-display runs `BROWSER` (`ngterm-term`'s `opener`). For an http or https address in a session pane the script runs
-`ngtermctl browser open` for that pane, and the origin hands the address to the viewer that leads the pane over the
-`url.open` kind (below), else opens it in its own browser; ngterm-headless refuses it when no such viewer shows the
-session. The script gives anything else, and a refused address, to the machine's own opener (the next `xdg-open` on
-`PATH`, `open` on macOS), and fails when there is none, so the program prints the address itself. The viewer opens a loopback address through a forward to the origin, as a click on it. Its test is
-`tests/protocol/test_remote_open_url.py`, which needs the Linux harness's browser stand-in; the build claims it on
-Linux, and the zsh and fish legs run with `--must-pass viewer-opens-urls`. macOS and Windows panes get only `BROWSER`
-(macOS) or nothing (Windows): their programs open addresses through `open` and `start`, which no stand-in on `PATH`
-reaches.
+This build's Linux panes get an opener script's directory last on `PATH`, so only a machine with no `xdg-open` runs
+it, and the script as `BROWSER` only when they would get none and the machine has no display (`ngterm-term`'s
+`opener`). For an http or https address in a session pane the script runs `ngtermctl browser open` for that pane, and
+the origin hands the address to the viewer that leads the pane over the `url.open` kind (below), else opens it in its
+own browser; ngterm-headless refuses it when no such viewer shows the session. The script runs no other opener: it
+fails on anything else and on a refused address, so the program prints the address itself. The viewer opens a loopback
+address through a forward to the origin, as a click on it. Its test is `tests/protocol/test_remote_open_url.py`, which
+needs the Linux harness's browser stand-in; the build claims it on Linux, and the zsh and fish legs run with
+`--must-pass viewer-opens-urls`. macOS and Windows panes get no opener: their programs open addresses through `open`
+and `start`, which no stand-in reaches.
 
 ### Commands
 
