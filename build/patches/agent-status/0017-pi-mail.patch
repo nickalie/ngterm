@@ -7,7 +7,7 @@ a payload. Upstream has no agent mail.
 Applied after 0016-copilot-windows.patch.
 
 diff --git a/ngterm-agent-mail.ps1 b/ngterm-agent-mail.ps1
-index e7307cbf0..9f62edd64 100644
+index e7307cbf0..ba6ef0bdf 100644
 --- a/ngterm-agent-mail.ps1
 +++ b/ngterm-agent-mail.ps1
 @@ -1,7 +1,12 @@
@@ -30,7 +30,7 @@ index e7307cbf0..9f62edd64 100644
  
 +if ($args.Count -gt 0 -and $args[0] -eq 'pi') {
 +  $piStatus = 1
-+  # the console of the pane keeps this code page after the adapter, so the adapter sets the old one again
++  # finally sets the old code page again, but not when Pi kills the waiter: then the pane keeps 65001
 +  $piEncoding = $null
 +  try {
 +    $piEncoding = [Console]::OutputEncoding

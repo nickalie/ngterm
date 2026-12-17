@@ -54,7 +54,7 @@ if ($env:NGTERMCTL) {
 
 if ($args.Count -gt 0 -and $args[0] -eq 'pi') {
   $piStatus = 1
-  # the console of the pane keeps this code page after the adapter, so the adapter sets the old one again
+  # finally sets the old code page again, but not when Pi kills the waiter: then the pane keeps 65001
   $piEncoding = $null
   try {
     $piEncoding = [Console]::OutputEncoding
