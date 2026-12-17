@@ -1095,18 +1095,18 @@ impl X11Client {
                 drop(state);
                 self.enable_ime();
             }
-            Event::FocusOut(event) if !focus_moved(event.mode) => {
-                // the release of a held key goes to the client with the grab
-                self.0.borrow_mut().held_key = None;
-            }
             Event::FocusOut(event) => {
+                let mut state = self.0.borrow_mut();
+                if !note_focus_out(&mut state.held_key, event.mode) {
+                    return Some(());
+                }
+                drop(state);
                 let window = self.get_window(event.event)?;
                 window.set_active(false);
                 let mut state = self.0.borrow_mut();
                 // Set last scroll values to `None` so that a large delta isn't created if scrolling is done outside the window (the valuator is global)
                 reset_all_pointer_device_scroll_positions(&mut state.pointer_device_states);
                 state.keyboard_focused_window = None;
-                state.held_key = None;
                 if let Some(compose_state) = state.compose_state.as_mut() {
                     compose_state.reset();
                 }
@@ -1236,7 +1236,7 @@ impl X11Client {
                     keystroke
                 };
                 let mut native = native_key(&key_event_state, modifiers, code, &keystroke, composing);
-                native.repeat = state.held_key.replace(code.raw()) == Some(code.raw());
+                native.repeat = press_repeats(&mut state.held_key, code.raw());
                 drop(state);
                 let _native = NativeScope::enter(Some(NativeInput::Key(native)));
                 window.handle_input(PlatformInput::KeyDown(gpui::KeyDownEvent {
@@ -3400,6 +3400,18 @@ fn focus_moved(mode: xproto::NotifyMode) -> bool {
     !matches!(mode, xproto::NotifyMode::GRAB | xproto::NotifyMode::UNGRAB)
 }
 
+/// Whether the press of `code` is an autorepeat of the key `held` down; `code` is held down after it.
+fn press_repeats(held: &mut Option<u32>, code: u32) -> bool {
+    held.replace(code) == Some(code)
+}
+
+/// Forgets the key `held` down, as its release goes elsewhere, also to the client with a grab, and tells whether the
+/// focus moved.
+fn note_focus_out(held: &mut Option<u32>, mode: xproto::NotifyMode) -> bool {
+    *held = None;
+    focus_moved(mode)
+}
+
 #[cfg(test)]
 mod focus_tests {
     use super::*;
@@ -3410,6 +3422,17 @@ mod focus_tests {
         assert!(!focus_moved(xproto::NotifyMode::UNGRAB));
         assert!(focus_moved(xproto::NotifyMode::NORMAL));
         assert!(focus_moved(xproto::NotifyMode::WHILE_GRABBED));
+    }
+
+    #[test]
+    fn a_key_held_when_another_client_grabs_the_keyboard_is_pressed_anew_after_the_ungrab() {
+        let mut held = None;
+        assert!(!press_repeats(&mut held, 38));
+        assert!(press_repeats(&mut held, 38), "X11 sends no release between autorepeats");
+        assert!(!note_focus_out(&mut held, xproto::NotifyMode::GRAB), "a grab moves no focus");
+        assert!(!press_repeats(&mut held, 38), "the release went to the client with the grab");
+        assert!(note_focus_out(&mut held, xproto::NotifyMode::NORMAL));
+        assert!(!press_repeats(&mut held, 38));
     }
 }
 
