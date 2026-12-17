@@ -3,13 +3,15 @@ instance's own state directory (by its own job on Windows) and ends it, with or 
 (fake_app.py) stands in for the Rust build."""
 
 import os
+import re
+import signal
 import subprocess
 import sys
 from collections.abc import Callable
 from pathlib import Path
 
 import pytest
-from agterm_conformance import adopted_process, clock, winproc
+from agterm_conformance import adopted_process, clock, llvm_profiles, winproc
 from agterm_conformance.impls import base
 from agterm_conformance.impls.base import Adapter, Instance, LeftoverProcesses, NotServing, StopError
 from agterm_conformance.impls.rust import RustAdapter
@@ -118,6 +120,42 @@ def test_a_stop_kills_an_app_that_each_quit_starts_again_and_reports_it(
     with pytest.raises(StopError, match=f"the app started again {base.REOPENS} times"):
         adapter.stop(instance)
     assert _of(instance) == []
+
+
+@pytest.mark.skipif(WINDOWS, reason="the fake's quit window only ends it")
+def test_an_app_killed_after_it_starts_again_too_often_is_recorded_as_a_lost_profile(
+    adapter: Adapter, roots: list[Path], tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    lost = tmp_path / "llvm-cov-target"
+    monkeypatch.setenv(llvm_profiles.COVERAGE_DIR_VARIABLE, os.fspath(lost))
+    monkeypatch.setenv("FAKE_TERM", "reset-always")
+    # the fake is a script: its image is the interpreter, not a program of the build
+    monkeypatch.setattr(adopted_process, "image", lambda pid: "/stage/bin/ngterm")
+    instance = adapter.launch()
+    with pytest.raises(StopError):
+        adapter.stop(instance)
+    lines = (lost / llvm_profiles.LOST_FILE).read_text().splitlines()
+    killed = [re.fullmatch(r"(\d+) ngterm: stop: killed after it started again too often", line) for line in lines]
+    assert lines and all(killed)
+    assert instance.pid not in [int(match[1]) for match in killed if match] and _of(instance) == []
+
+
+@pytest.mark.skipif(WINDOWS, reason="a process's environment is not readable on Windows")
+def test_the_search_for_a_reopened_app_leaves_out_a_child_that_has_its_state_and_program(tmp_path: Path) -> None:
+    state = f"NGTERM_STATE_DIR={tmp_path / 'state'}"
+    program = tmp_path / "ngterm"
+    program.touch()
+    forks = "import os, time\nchild = os.fork()\nif child: print(child, flush=True)\ntime.sleep(60)"
+    env = {**os.environ, "NGTERM_STATE_DIR": state.split("=", 1)[1]}
+    parent = subprocess.Popen([sys.executable, "-c", forks, os.fspath(program)], env=env, stdout=subprocess.PIPE)
+    assert parent.stdout is not None
+    child = int(parent.stdout.readline())
+    try:
+        assert adopted_process.reopened_on(state, program) == [parent.pid]
+    finally:
+        os.kill(child, signal.SIGKILL)
+        parent.kill()
+        parent.wait()
 
 
 def test_an_adopt_of_an_app_that_nothing_starts_again_fails_and_stops(adapter: Adapter, roots: list[Path]) -> None:

@@ -1151,8 +1151,12 @@ class Adapter:
         # killed, not quit: a quit of this build starts the app again
         while (again := self._reopened_instance(instance)) is not None:
             steps.append(f"the app had started again as pid {again.pid}: killed")
+            # the helper that becomes the app has the program only as an argument
+            ran = adopted_process.image(again.pid)
             again.process.kill()
             clock.wait_process(again.process, STOP_TIMEOUT)
+            if ran is not None:
+                llvm_profiles.record_lost(again.pid, ran, "stop: killed after it started again too often")
         return instance, problem or f"the app started again {REOPENS} times"
 
     def reap_leftovers(self, instance: Instance) -> str | None:

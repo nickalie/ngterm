@@ -173,6 +173,16 @@ def _proc_matches(wanted: str) -> list[tuple[int, int]]:
     return found
 
 
+def image(pid: int) -> str | None:
+    """The file that `pid` runs, or None when it is gone or not readable."""
+    if WINDOWS:
+        return winproc.image_path(pid)
+    try:
+        return os.readlink(PROC_ROOT / str(pid) / "exe")
+    except OSError:
+        return None
+
+
 def _stat(entry: Path) -> list[str]:
     # the name in parentheses can hold spaces; the state and the parent's pid come after it
     return (entry / "stat").read_text().rsplit(")", 1)[1].split()
