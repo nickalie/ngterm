@@ -4,8 +4,8 @@
 //! once the web engine is done, polling as upstream awaits `removeData`.
 //!
 //! `browser.open` is this build's addition: a program in a session (through `BROWSER` or the `xdg-open` stand-in a
-//! pane gets, `ngterm_term::opener`) opens a web address in the browser of the machine that shows the session. A
-//! session that presents remotely hands it to its viewer over the presentation stream
+//! pane gets, `ngterm_term::opener`) opens a web address in the browser of the machine that shows the pane it
+//! runs in. A pane that presents remotely hands it to the viewer that leads that pane, over the presentation stream
 //! ([`Core::present_url_remotely`]); else this machine's browser opens it, and a headless origin, which has none,
 //! refuses it so the program can print the address itself.
 

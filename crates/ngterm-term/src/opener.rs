@@ -8,9 +8,10 @@
 //! - `BROWSER` is set only when the pane would get none and the script's path has no white space, as `xdg-open` and
 //!   Python split the variable on it.
 //! - Only an http or https address in a session goes to ngterm. Anything else (a file `cargo doc --open` names, an
-//!   address in the quick terminal), and an address ngterm refuses, goes to the machine's own opener: the next
-//!   `xdg-open` on `PATH`, or `open` on macOS, with `BROWSER` unset when it names this script, so the two never
-//!   call each other.
+//!   address in the quick terminal), and an address ngterm refuses, goes to the machine's own opener: the first
+//!   `xdg-open` on `PATH` that is not an ngterm stand-in, or `open` on macOS, with `BROWSER` unset when it names
+//!   an ngterm stand-in. A pane of an ngterm started inside another ngterm's pane has both stand-ins, so each one
+//!   knows any stand-in by its [`MARKER`] line, not only itself, and the two never call each other.
 //! - Windows and macOS programs open addresses through their own system calls (`start`, `open`), which a stand-in on
 //!   `PATH` does not reach; only programs that read `BROWSER` use it there, and Windows gets no script.
 
@@ -23,30 +24,31 @@ const OPENER_NAME: &str = "xdg-open";
 const OPENER_DIR: &str = "opener";
 /// The machine's own opener on macOS, which has no `xdg-open`.
 const MACOS_OPENER: &str = "/usr/bin/open";
+/// The start of the stand-in's second line, by which every ngterm stand-in, of any instance, knows the others.
+const MARKER: &str = "# Written by ngterm: ";
 
 fn quoted(path: &Path) -> String {
     format!("'{}'", path.to_string_lossy().replace('\'', r"'\''"))
 }
 
-/// The stand-in at `own` for the `ngtermctl` at `ctl`; what it cannot hand to ngterm goes to `system`, else to the
-/// next `xdg-open` on `PATH` after `own`'s directory.
-fn script(own: &Path, ctl: &Path, system: Option<&Path>) -> String {
-    let dir = own.parent().unwrap_or(own);
+/// The stand-in for the `ngtermctl` at `ctl`; what it cannot hand to ngterm goes to `system`, else to the first
+/// `xdg-open` on `PATH` that is not an ngterm stand-in.
+fn script(ctl: &Path, system: Option<&Path>) -> String {
     let fallback = match system {
         Some(system) => format!("exec {} \"$url\"\n", quoted(system)),
         None => format!(
             r#"set -f
 IFS=:
 for dir in $PATH; do
-	if [ -n "$dir" ] && [ "$dir" != {dir} ] && [ -x "$dir/{OPENER_NAME}" ]; then exec "$dir/{OPENER_NAME}" "$url"; fi
+	if [ -n "$dir" ] && [ -x "$dir/{OPENER_NAME}" ] && ! stand_in "$dir/{OPENER_NAME}"; then exec "$dir/{OPENER_NAME}" "$url"; fi
 done
-"#,
-            dir = quoted(dir)
+"#
         ),
     };
     format!(
         r#"#!/bin/sh
-# Written by ngterm: opens a web address in the browser of the machine that shows this terminal pane.
+{MARKER}opens a web address in the browser of the machine that shows this terminal pane.
+stand_in() {{ {{ read -r _ && read -r line; }} <"$1" 2>/dev/null && case $line in "{MARKER}"*) true ;; *) false ;; esac; }}
 url=$1
 refused=
 case $url in
@@ -59,13 +61,12 @@ http://* | https://*)
 	fi
 	;;
 esac
-if [ "${{BROWSER:-}}" = {own} ]; then unset BROWSER; fi
+if [ -n "${{BROWSER:-}}" ] && stand_in "$BROWSER"; then unset BROWSER; fi
 {fallback}if [ -n "$refused" ]; then printf '%s\n' "$refused" >&2; fi
 printf '%s\n' "{OPENER_NAME}: no opener for $url" >&2
 exit 3
 "#,
         ctl = quoted(ctl),
-        own = quoted(own),
     )
 }
 
@@ -94,7 +95,7 @@ pub fn installed(state_dir: &Path, bin_dir: Option<&Path>) -> Option<PathBuf> {
 /// place, so a program never runs it half written.
 fn install(dir: &Path, ctl: &Path, system: Option<&Path>) -> io::Result<PathBuf> {
     let path = dir.join(OPENER_NAME);
-    let text = script(&path, ctl, system);
+    let text = script(ctl, system);
     if std::fs::read_to_string(&path).is_ok_and(|held| held == text) {
         return Ok(path);
     }
@@ -149,8 +150,11 @@ mod tests {
             .unwrap_or_default()
     }
 
+    /// Runs the stand-in through `sh`: an exec of the file could meet a write descriptor that a parallel test's fork
+    /// copied from `install` (`ETXTBSY`).
     fn run(opener: &Path, path: &str, env: &[(&str, &str)], url: &str) -> Output {
-        Command::new(opener)
+        Command::new("/bin/sh")
+            .arg(opener)
             .arg(url)
             .env_clear()
             .env("PATH", path)
@@ -196,10 +200,13 @@ mod tests {
 
     #[test]
     fn a_web_address_in_a_session_goes_to_ngterm_for_its_pane_and_prints_nothing() {
+        use std::os::unix::fs::PermissionsExt;
+
         let dir = tempfile::tempdir().unwrap();
         let ctl = fake_ctl(dir.path());
         let opener = installed(dir.path(), ctl.parent()).unwrap();
         assert_eq!(opener, dir.path().join("opener/xdg-open"));
+        assert_eq!(std::fs::metadata(&opener).unwrap().permissions().mode() & 0o777, 0o755);
         let output = run(&opener, "/usr/bin:/bin", &SESSION, "http://localhost:8791/a b?c=1");
         assert!(output.status.success(), "{output:?}");
         assert!(output.stdout.is_empty() && output.stderr.is_empty(), "{output:?}");
@@ -249,11 +256,42 @@ mod tests {
         assert!(output.status.success(), "{output:?}");
         assert_eq!(lines(&it.root.join("system/opened")), ["http://x/", "BROWSER=unset"]);
 
-        let alone = format!("{}:/usr/bin:/bin", it.opener.parent().unwrap().display());
+        let alone = it.opener.parent().unwrap().display().to_string();
         let output = run(&it.opener, &alone, &refuses, "http://x/");
         assert_eq!(output.status.code(), Some(3), "{output:?}");
         let stderr = String::from_utf8(output.stderr).unwrap();
         assert!(stderr.starts_with("refused\n"), "{stderr}");
+    }
+
+    #[test]
+    fn two_instances_stand_ins_never_call_each_other() {
+        let it = setup("nested");
+        let inner = install(&it.root.join("inner"), &fake_ctl(&it.root.join("i")), None).unwrap();
+        let outer = it.opener.to_string_lossy().into_owned();
+        let dirs = format!(
+            "{}:{}",
+            it.opener.parent().unwrap().display(),
+            inner.parent().unwrap().display()
+        );
+        let refuses = [
+            SESSION[0],
+            SESSION[1],
+            ("CTL_REFUSES", "1"),
+            ("BROWSER", outer.as_str()),
+        ];
+        for url in ["http://x/", "/tmp/doc/index.html"] {
+            let started = std::time::Instant::now();
+            let output = run(&inner, &dirs, &refuses, url);
+            assert_eq!(output.status.code(), Some(3), "{url}: {output:?}");
+            assert!(started.elapsed() < std::time::Duration::from_secs(5), "{url}");
+
+            let opened = it.root.join("system/opened");
+            std::fs::remove_file(&opened).ok();
+            let with_system = format!("{dirs}:{}:/usr/bin:/bin", it.root.join("system").display());
+            let output = run(&inner, &with_system, &refuses, url);
+            assert!(output.status.success(), "{url}: {output:?}");
+            assert_eq!(lines(&opened), [url, "BROWSER=unset"], "{url}");
+        }
     }
 
     #[test]

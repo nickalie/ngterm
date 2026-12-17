@@ -151,9 +151,10 @@ machine first, then types their paths there. The other machine needs an ngterm w
 types its path.
 
 A web address that a program on the other machine opens (a login link, a local dev server) opens in your desktop's
-browser; a `localhost` address opens through a forward to that machine. Only sessions started after the other
-machine's ngterm got this feature do it. In an older session, Ctrl+Shift+click (Cmd+Shift+click on macOS) on the link
-opens it on your desktop.
+browser when that machine has no browser of its own, such as a server, or when the program opens it through
+`BROWSER`; a `localhost` address opens through a forward to that machine. A machine with its own desktop opens the
+address there. Only sessions started after the other machine's ngterm got this feature do it. In the other cases, or
+in an older session, Ctrl+Shift+click (Cmd+Shift+click on macOS) on the link opens it on your desktop.
 
 You can attach to Linux, macOS and Windows machines, from any desktop or the phone app. A Windows machine needs
 Windows' OpenSSH server, with key-based ssh set up for your account. A Windows desktop connects with the `ssh` on its
