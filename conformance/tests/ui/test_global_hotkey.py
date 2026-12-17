@@ -112,6 +112,24 @@ def test_a_reload_moves_the_global_hotkey(ctl, ui, other, hotkey):
     _press_elsewhere(ui, other, "ctrl+alt+u")
     ui.press_in_front("f8")
     _shown(ctl, True)
+    # a show and a hide of the old chord and the new one would end hidden: a panel that runs a line is past both
+    _take_panel(ctl, ui)
+    _run(ctl, ui, "after-the-reload")
+    _shown(ctl, True)
+
+
+@pytest.mark.covers("keymap.reload", "field:tree.quickVisible")
+def test_a_second_tap_with_the_modifiers_still_held_hides_the_quick_terminal(ctl, ui, other, hotkey):
+    hotkey("ctrl+alt+u")
+    _press_until(ctl, ui, other, "ctrl+alt+u", True)
+    ui.press_in_front("ctrl+alt+u")
+    _shown(ctl, False)
+    with ui.holding("ctrl"), ui.holding("alt"):
+        ui.press_in_front("u")
+        _take_panel(ctl, ui)
+        # the panel took the keyboard with no Alt of its own, which would end the held one
+        ui.press_in_front("u")
+        _shown(ctl, False)
 
 
 @pytest.mark.covers("ui:quick-terminal", "quick.text", "field:tree.quickVisible")
