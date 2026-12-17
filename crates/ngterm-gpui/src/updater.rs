@@ -733,15 +733,6 @@ pub fn on_quit(live_reset: bool, cx: &mut App) {
     if cx.try_global::<Updater>().is_none() {
         return;
     }
-    // the app quits once this returns, so the quit waits for the answer
-    let obstacle = if live_reset {
-        None
-    } else {
-        sessions_probe(cx).and_then(|ask| ask())
-    };
-    if let Some(obstacle) = &obstacle {
-        tracing::info!(%obstacle, "the quit does not install the update: the live sessions cannot continue in it");
-    }
     let updater = cx.global_mut::<Updater>();
     updater.polling.take();
     if let Some(cancelled) = updater.cancelled.take() {
@@ -749,13 +740,20 @@ pub fn on_quit(live_reset: bool, cx: &mut App) {
     }
     updater.job.take();
     // a package needs a password, which a quit has no way to ask for: it is downloaded again next launch
-    let prepared = updater
-        .prepared
-        .take()
-        .filter(|prepared| prepared.privileged().is_none());
-    if !live_reset
-        && obstacle.is_none()
-        && let Some(prepared) = prepared
+    if live_reset
+        || updater
+            .prepared
+            .as_ref()
+            .is_some_and(|prepared| prepared.privileged().is_some())
+    {
+        updater.prepared = None;
+    }
+    // the app quits once this returns, so the quit waits for the answer
+    if let Some(obstacle) = sessions_probe(cx).and_then(|ask| ask()) {
+        tracing::info!(%obstacle, "the quit does not install the update: the live sessions cannot continue in it");
+        cx.global_mut::<Updater>().prepared = None;
+    }
+    if let Some(prepared) = cx.global_mut::<Updater>().prepared.take()
         && let Err(error) = install(prepared, false, cx)
     {
         tracing::error!(%error, "could not start the update installer on quit");
@@ -2460,6 +2458,26 @@ mod tests {
         cx.update(|_, cx| on_quit(false, cx));
         assert!(!stage.exists(), "no helper took the package over");
         assert!(!error_file(&fixture.state_dir()).exists(), "and nothing went wrong");
+    }
+
+    #[gpui_kit::test]
+    #[cfg(target_os = "linux")]
+    fn a_quit_does_not_ask_the_session_server_about_a_package_it_leaves(cx: &mut TestAppContext) {
+        let fixture = package_fixture("exit 0");
+        let (cx, app) = package_ready(&fixture, cx);
+        let root = tempfile::Builder::new().prefix("agup-").tempdir_in("/tmp").unwrap();
+        let directory = root.path().join("live");
+        let _silent = ngterm_session::endpoint::Endpoint::new(&directory).bind().unwrap();
+        cx.update(|_, cx| install_live_endpoint(&directory, &app, cx));
+        let stage = package_stage(&fixture);
+        let started = std::time::Instant::now();
+        cx.update(|_, cx| on_quit(false, cx));
+        assert!(
+            started.elapsed() < SESSIONS_TIMEOUT,
+            "the quit waited: {:?}",
+            started.elapsed()
+        );
+        assert!(!stage.exists(), "no helper took the package over");
     }
 
     #[gpui_kit::test]

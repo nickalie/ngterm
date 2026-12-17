@@ -186,11 +186,11 @@ background session that id can be another session's (see "Am I inside ngterm?").
 Upgrading: a release build updates itself (Help ▸ Check for Updates…, the title bar's Install Update, or
 `ngtermctl update check`) and restarts once the update is installed; with Live sessions already active, local
 primary and split panes reattach to the same processes after it, as after installing by hand, quitting and
-reopening. When the live sessions cannot continue in the release (their session server is from an older version or
-cannot hand them over, or a full-screen program runs under a different libghostty-vt), the alert is "Update ends
-live sessions" and says why: the title bar's Install Update then opens that alert and does not install, and a quit
-does not install the update. If you install it from that alert, those panes stay detached until a live reset ends
-their programs. `ngtermctl version` adds an
+reopening. When the live sessions cannot continue in the release (their session server is from an older version,
+cannot hand them over or does not answer, or a full-screen program runs under a different libghostty-vt), the alert
+is "Update ends live sessions" and says why: the title bar's Install Update then opens that alert and does not
+install, and a quit does not install the update. If you install it from that alert, those panes stay detached until
+a live reset ends their programs. `ngtermctl version` adds an
 `installed:` line when the installed version or recorded commit differs from the running app. When switching
 from Fresh shells or Re-run commands to Live sessions, the current shells end at the first clean quit. The
 first Live launch starts captured foreground commands again where possible; shell state is lost.

@@ -1,7 +1,7 @@
 Say what the fix for an update that the old session server refuses brought: `live prune` and the launch reap keep
 a daemon that Recent Closed can reopen, and a live reset ends such a daemon of an outdated session. An update that
-the live sessions cannot continue in shows "Update ends live sessions": the title bar's Install Update opens that
-alert, and a quit does not install it. Applied after 0032-sync-v0.45.0.patch.
+the live sessions cannot continue in, or whose session server does not answer, shows "Update ends live sessions":
+the title bar's Install Update opens that alert, and a quit does not install it. Applied after 0032-sync-v0.45.0.patch.
 diff --git a/SKILL.md b/SKILL.md
 index 970ab1f..bd3c0de 100644
 --- a/SKILL.md
@@ -11,11 +11,11 @@ index 970ab1f..bd3c0de 100644
  `ngtermctl update check`) and restarts once the update is installed; with Live sessions already active, local
  primary and split panes reattach to the same processes after it, as after installing by hand, quitting and
 -reopening. `ngtermctl version` adds an
-+reopening. When the live sessions cannot continue in the release (their session server is from an older version or
-+cannot hand them over, or a full-screen program runs under a different libghostty-vt), the alert is "Update ends
-+live sessions" and says why: the title bar's Install Update then opens that alert and does not install, and a quit
-+does not install the update. If you install it from that alert, those panes stay detached until a live reset ends
-+their programs. `ngtermctl version` adds an
++reopening. When the live sessions cannot continue in the release (their session server is from an older version,
++cannot hand them over or does not answer, or a full-screen program runs under a different libghostty-vt), the alert
++is "Update ends live sessions" and says why: the title bar's Install Update then opens that alert and does not
++install, and a quit does not install the update. If you install it from that alert, those panes stay detached until
++a live reset ends their programs. `ngtermctl version` adds an
  `installed:` line when the installed version or recorded commit differs from the running app. When switching
  from Fresh shells or Re-run commands to Live sessions, the current shells end at the first clean quit. The
  first Live launch starts captured foreground commands again where possible; shell state is lost.
