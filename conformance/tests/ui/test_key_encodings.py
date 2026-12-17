@@ -2,7 +2,10 @@
 (`input/key_encode.zig`, `function_keys.zig` and `kitty.zig`).
 
 On Windows the pseudoconsole stands between the terminal and the program. It knows no Kitty keyboard protocol, so those
-tests do not run there (`test_pane_keys`)."""
+tests do not run there (`test_pane_keys`).
+
+A test sets each mode with `show`, which waits until the window draws what comes after it: a key goes to the terminal
+on a path of its own, and can come before a mode that the program only wrote."""
 
 import sys
 
@@ -67,9 +70,9 @@ def test_a_program_reads_the_legacy_bytes_of_a_key(program, group):
 @pytest.mark.covers("session.new", "behavior:pane.typing")
 def test_application_cursor_keys_change_the_plain_keys_only(program):
     expected = {"up": b"\x1bOA", "left": b"\x1bOD", "home": b"\x1bOH", "end": b"\x1bOF", "ctrl+up": b"\x1b[1;5A"}
-    program.write("\x1b[?1h")
+    program.show("\x1b[?1h")
     assert program.keys_read(expected) == expected
-    program.write("\x1b[?1l")
+    program.show("\x1b[?1l")
     assert program.keys_read(["up", "home"]) == {"up": b"\x1b[A", "home": b"\x1b[H"}
 
 
@@ -89,7 +92,7 @@ KITTY_KEYS = {
 @pytest.mark.covers("session.new", "behavior:pane.typing")
 @pytest.mark.parametrize("flags", KITTY_KEYS)
 def test_a_program_reads_the_kitty_bytes_of_a_key(program, flags):
-    program.write(f"\x1b[>{flags}u")
+    program.show(f"\x1b[>{flags}u")
     assert program.keys_read(KITTY_KEYS[flags]) == KITTY_KEYS[flags]
 
 
@@ -108,7 +111,7 @@ EVENTS = {
 @pytest.mark.parametrize("case", EVENTS)
 def test_a_program_reads_the_kitty_events_that_it_asked_for(program, case):
     flags, chords, expected = EVENTS[case]
-    program.write(f"\x1b[>{flags}u")
+    program.show(f"\x1b[>{flags}u")
     # Escape ends the keys, and has this start with each of these flags
     program.ui.press(*chords, "escape")
     program.wait_received(rb"\x1b\[27u")
@@ -118,9 +121,9 @@ def test_a_program_reads_the_kitty_events_that_it_asked_for(program, case):
 @KITTY
 @pytest.mark.covers("session.new", "behavior:pane.typing")
 def test_a_program_that_pops_the_kitty_flags_reads_the_legacy_bytes_again(program):
-    program.write("\x1b[>1u")
+    program.show("\x1b[>1u")
     assert program.keys_read(["escape", "ctrl+a"]) == {"escape": b"\x1b[27u", "ctrl+a": b"\x1b[97;5u"}
-    program.write("\x1b[<u")
+    program.show("\x1b[<u")
     assert program.keys_read(["escape", "ctrl+a"]) == {"escape": b"\x1b", "ctrl+a": b"\x01"}
 
 
@@ -128,5 +131,5 @@ def test_a_program_that_pops_the_kitty_flags_reads_the_legacy_bytes_again(progra
 @pytest.mark.covers("session.new", "behavior:pane.typing")
 def test_modify_other_keys_reports_the_modifiers_of_a_letter(program):
     expected = {"ctrl+a": b"\x1b[27;5;97~", "alt+b": b"\x1b[27;3;98~", "a": b"a"}
-    program.write("\x1b[>4;2m")
+    program.show("\x1b[>4;2m")
     assert program.keys_read(expected) == expected
