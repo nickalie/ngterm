@@ -1,0 +1,53 @@
+A keyboard grab on X11, such as the press of a global hotkey, sends FocusOut and FocusIn of the modes NotifyGrab and
+NotifyUngrab, also to a window that only has the pointer over it. The focus does not move. GPUI took each one for a change
+of the focus: the quick terminal lost the keyboard and hid on the press of its own hotkey, and the hotkey then showed it
+again. The client now takes only the events of a focus that moved.
+
+diff -ruN a/src/linux/x11/client.rs b/src/linux/x11/client.rs
+--- a/src/linux/x11/client.rs
++++ b/src/linux/x11/client.rs
+@@ -1084,7 +1084,7 @@
+                     .context("X11: Failed to handle property notify")
+                     .log_err();
+             }
+-            Event::FocusIn(event) => {
++            Event::FocusIn(event) if focus_moved(event.mode) => {
+                 let window = self.get_window(event.event)?;
+                 window.set_active(true);
+                 let mut state = self.0.borrow_mut();
+@@ -1095,6 +1095,10 @@
+                 drop(state);
+                 self.enable_ime();
+             }
++            Event::FocusOut(event) if !focus_moved(event.mode) => {
++                // the release of a held key goes to the client with the grab
++                self.0.borrow_mut().held_key = None;
++            }
+             Event::FocusOut(event) => {
+                 let window = self.get_window(event.event)?;
+                 window.set_active(false);
+@@ -3391,6 +3395,24 @@
+     events.extend(held.replace(release));
+ }
+ 
++/// False for the events that a keyboard grab, such as a hotkey's, sends while the focus stays where it is.
++fn focus_moved(mode: xproto::NotifyMode) -> bool {
++    !matches!(mode, xproto::NotifyMode::GRAB | xproto::NotifyMode::UNGRAB)
++}
++
++#[cfg(test)]
++mod focus_tests {
++    use super::*;
++
++    #[test]
++    fn a_keyboard_grab_moves_no_focus_but_a_change_under_it_does() {
++        assert!(!focus_moved(xproto::NotifyMode::GRAB));
++        assert!(!focus_moved(xproto::NotifyMode::UNGRAB));
++        assert!(focus_moved(xproto::NotifyMode::NORMAL));
++        assert!(focus_moved(xproto::NotifyMode::WHILE_GRABBED));
++    }
++}
++
+ #[cfg(test)]
+ mod release_tests {
+     use super::*;

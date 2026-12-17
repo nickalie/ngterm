@@ -151,6 +151,23 @@ def test_the_quick_terminal_hides_when_it_loses_the_keyboard_and_keeps_its_shell
 
 
 @pytest.mark.covers("ui:quick-terminal", "field:tree.quickVisible")
+def test_the_quick_terminal_stays_while_another_program_grabs_the_keyboard(ctl, ui, other):
+    """The press of a hotkey is such a grab: a panel that hid on it would show again on the toggle."""
+    if ui.name != "atspi":
+        pytest.skip("a keyboard grab of X11")
+    try:
+        ui.press("ctrl+`")
+        _take_panel(ctl, ui)
+        with other.grabbing_keyboard():
+            pass
+        # a panel that hid reads no line
+        _run(ctl, ui, "after-the-grab")
+        _shown(ctl, True)
+    finally:
+        ctl.request("quick", mode="hide")
+
+
+@pytest.mark.covers("ui:quick-terminal", "field:tree.quickVisible")
 def test_the_chord_in_the_quick_terminal_hides_it(ctl, ui):
     try:
         ui.press("ctrl+`")

@@ -1084,7 +1084,7 @@ impl X11Client {
                     .context("X11: Failed to handle property notify")
                     .log_err();
             }
-            Event::FocusIn(event) => {
+            Event::FocusIn(event) if focus_moved(event.mode) => {
                 let window = self.get_window(event.event)?;
                 window.set_active(true);
                 let mut state = self.0.borrow_mut();
@@ -1094,6 +1094,10 @@ impl X11Client {
                 }
                 drop(state);
                 self.enable_ime();
+            }
+            Event::FocusOut(event) if !focus_moved(event.mode) => {
+                // the release of a held key goes to the client with the grab
+                self.0.borrow_mut().held_key = None;
             }
             Event::FocusOut(event) => {
                 let window = self.get_window(event.event)?;
@@ -3389,6 +3393,24 @@ fn note_modifiers<W>(
 /// Holds `release` back until the event after it is known: an autorepeat's press drops it.
 fn hold_release(events: &mut Vec<Event>, held: &mut Option<Event>, release: Event) {
     events.extend(held.replace(release));
+}
+
+/// False for the events that a keyboard grab, such as a hotkey's, sends while the focus stays where it is.
+fn focus_moved(mode: xproto::NotifyMode) -> bool {
+    !matches!(mode, xproto::NotifyMode::GRAB | xproto::NotifyMode::UNGRAB)
+}
+
+#[cfg(test)]
+mod focus_tests {
+    use super::*;
+
+    #[test]
+    fn a_keyboard_grab_moves_no_focus_but_a_change_under_it_does() {
+        assert!(!focus_moved(xproto::NotifyMode::GRAB));
+        assert!(!focus_moved(xproto::NotifyMode::UNGRAB));
+        assert!(focus_moved(xproto::NotifyMode::NORMAL));
+        assert!(focus_moved(xproto::NotifyMode::WHILE_GRABBED));
+    }
 }
 
 #[cfg(test)]

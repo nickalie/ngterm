@@ -5,11 +5,12 @@ message box, which runs its own message loop, so Windows gives it the foreground
 
 from __future__ import annotations
 
+import contextlib
 import ctypes
 import os
 import subprocess
 import sys
-from collections.abc import Callable
+from collections.abc import Callable, Iterator
 from typing import Any
 
 from agterm_conformance.wait import wait_until
@@ -60,6 +61,18 @@ class OtherApp:
         if self._process is not None:
             return (self._ui.user32.GetForegroundWindow() or 0) == self._hwnd
         return self._display.get_input_focus().focus == self._window
+
+    @contextlib.contextmanager
+    def grabbing_keyboard(self) -> Iterator[None]:
+        """X11: each key goes to this program for the block, as for a hotkey of its own. The focus stays where it is."""
+        root = self._display.screen().root
+        status = root.grab_keyboard(False, self._x.GrabModeAsync, self._x.GrabModeAsync, self._x.CurrentTime)
+        assert status == self._x.GrabSuccess, f"no keyboard grab: {status}"
+        try:
+            yield
+        finally:
+            self._display.ungrab_keyboard(self._x.CurrentTime)
+            self._display.sync()
 
     def close(self) -> None:
         if self._process is not None:
