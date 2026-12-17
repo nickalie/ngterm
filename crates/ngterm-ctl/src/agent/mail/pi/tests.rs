@@ -3,8 +3,8 @@ use std::time::Duration;
 
 use serde_json::json;
 
-use super::super::Waiting as _;
 use super::super::tests::{Script, message, refusal};
+use super::super::{Waiting as _, process_alive};
 use super::*;
 
 fn peek_reply(messages: &[BusMessage]) -> Reply {
@@ -179,4 +179,23 @@ fn pi_mail_outside_a_pane_does_nothing() {
                 .contains("PROBE_RESULT:Ok(())")
         );
     }
+}
+
+/// The mail waits, but the waiter of a Pi that ended never reads it: the fake server sees no request.
+#[cfg(unix)]
+#[test]
+#[should_panic(expected = "command did not consume its scripted replies")]
+fn the_wait_ends_without_a_read_when_the_agent_pid_names_an_ended_process() {
+    use crate::messages::tests::run_command;
+    let mut child = std::process::Command::new("true").spawn().unwrap();
+    let pid = child.id().to_string();
+    child.wait().unwrap();
+    run_command(
+        &["agent", "mail", "pi", "--wait", "--agent-pid", &pid, "--as", "S:P"],
+        b"",
+        &[],
+        &[
+            r#"{"ok":true,"result":{"messages":[{"id":"m","from":"D:p1","to":"S:P","ts":1,"body":"steer"}],"remaining":0}}"#,
+        ],
+    );
 }

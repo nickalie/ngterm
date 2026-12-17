@@ -33,14 +33,15 @@ const user = text => ({ message: { role: 'user', content: [{ type: 'text', text 
 
 // One Pi in a pane. `exec` fakes the adapters: a mail waiter holds until the test answers it or its signal aborts it,
 // an acknowledgement exits with the next code of `ackCodes` (0 when none is left).
-function setup({ mode = 'tui', owner, pane = 'pane-1', session = 'session-1', throws = false, ackCodes = [] } = {}) {
+function setup({ mode = 'tui', owner, pane = 'pane-1', session = 'session-1', throws = false, ackCodes = [], carry = false } = {}) {
   timers.clear();
+  if (!carry) delete globalThis[Symbol.for('ngterm-agent-mail.unacked')];
   delete process.env.NGTERM_PI_MAIL_PID;
   if (owner !== undefined) process.env.NGTERM_PI_MAIL_PID = owner;
   if (pane) process.env.NGTERM_PANE_ID = pane; else delete process.env.NGTERM_PANE_ID;
   if (session) process.env.NGTERM_SESSION_ID = session; else delete process.env.NGTERM_SESSION_ID;
   const handlers = new Map();
-  const pi = { calls: [], waits: [], acks: [], sent: [], idle: true, refuse: false };
+  const pi = { calls: [], waits: [], acks: [], held: [], sent: [], idle: true, refuse: false, holdAcks: false };
   extension({
     on(event, handler) { handlers.set(event, [...(handlers.get(event) ?? []), handler]); },
     exec(program, args, options) {
@@ -50,7 +51,9 @@ function setup({ mode = 'tui', owner, pane = 'pane-1', session = 'session-1', th
       const tail = args.slice(args.indexOf('pi'));
       if (tail[1] === '--ack') {
         pi.acks.push(tail.slice(2));
-        return Promise.resolve({ stdout: '', stderr: '', code: ackCodes.shift() ?? 0, killed: false });
+        const done = () => ({ stdout: '', stderr: '', code: ackCodes.shift() ?? 0, killed: false });
+        if (pi.holdAcks) return new Promise(resolve => pi.held.push(() => resolve(done())));
+        return Promise.resolve(done());
       }
       return new Promise(resolve => {
         const wait = { args: tail, options, answer: (stdout, code = 0) => resolve({ stdout, stderr: '', code, killed: false }) };
@@ -65,7 +68,7 @@ function setup({ mode = 'tui', owner, pane = 'pane-1', session = 'session-1', th
   });
   const ctx = { mode, isIdle: () => pi.idle };
   pi.emit = (type, event = {}) => Promise.all((handlers.get(type) ?? []).map(handler => Promise.resolve(handler({ type, ...event }, ctx))));
-  pi.start = async () => { await pi.emit('session_start', { reason: 'startup' }); await flush(); };
+  pi.start = async (reason = 'new') => { await pi.emit('session_start', { reason }); await flush(); };
   return pi;
 }
 
@@ -96,9 +99,10 @@ for (const platform of ['linux', 'darwin', 'win32']) {
   assert.equal(turn.waits.length, 1, 'no second waiter while mail is in flight');
   await fire(3000);
   assert.deepEqual(turn.acks, [], 'a busy Pi keeps its steer queued');
+  assert.deepEqual(delays(), [3000], 'the check repeats while Pi is busy');
   await turn.emit('message_start', user('a prompt of the user'));
   await turn.emit('message_start', { message: { role: 'assistant', content: [{ type: 'text', text: 'ngterm mail: 2 messages' }] } });
-  assert.deepEqual(delays(), []);
+  assert.deepEqual(delays(), [3000]);
   await turn.emit('message_start', user('ngterm mail: 2 messages'));
   await fire(0);
   assert.deepEqual(turn.acks, [['m1', 'm2']]);
@@ -124,20 +128,98 @@ for (const platform of ['linux', 'darwin', 'win32']) {
   refused.waits[0].answer(letter(['m4'], 'ngterm mail: refused'));
   await flush();
   await fire(3000);
+  assert.deepEqual(delays(), [1000]);
   await fire(1000);
   assert.equal(refused.waits.length, 2, 'the mail goes again after a refusal');
   refused.waits[1].answer(letter(['m4'], 'ngterm mail: refused'));
   await flush();
-  assert.equal(refused.sent.length, 2);
-  refused.idle = false;
-  await refused.emit('agent_settled');
-  assert.deepEqual(refused.acks, [], 'a dropped steer is not acknowledged');
-  await fire(1000);
+  await fire(3000);
+  assert.deepEqual(delays(), [2000], 'each refusal of the same mail waits longer');
+  await fire(2000);
   refused.waits[2].answer(letter(['m4'], 'ngterm mail: refused'));
+  await flush();
+  assert.equal(refused.sent.length, 3);
+  refused.idle = false;
+  await refused.emit('agent_settled', { aborted: false });
+  assert.deepEqual(refused.acks, [], 'a dropped steer is not acknowledged');
+  assert.deepEqual(delays(), [4000]);
+  await fire(4000);
+  refused.waits[3].answer(letter(['m4'], 'ngterm mail: refused'));
   await flush();
   await refused.emit('message_start', user('ngterm mail: refused'));
   await fire(0);
   assert.deepEqual(refused.acks, [['m4']], 'the mail is acknowledged one time');
+  await fire(0);
+  refused.idle = true;
+  refused.waits[4].answer(letter(['m9'], 'ngterm mail: next'));
+  await flush();
+  await fire(3000);
+  assert.deepEqual(delays(), [1000], 'a recorded message resets the delay');
+
+  // Pi refuses a prompt while it compacts and is not idle then: the check repeats until the compaction ends.
+  const compacting = setup();
+  await compacting.start();
+  await fire(0);
+  compacting.idle = false;
+  compacting.waits[0].answer(letter(['c1'], 'ngterm mail: compact'));
+  await flush();
+  await fire(3000);
+  await fire(3000);
+  assert.deepEqual(delays(), [3000], 'the check repeats while Pi compacts');
+  compacting.idle = true;
+  await fire(3000);
+  assert.deepEqual(delays(), [1000], 'the refused mail goes again after the compaction');
+
+  // Esc puts the queued steer in the editor: the mail does not go again, and the user sends it from there.
+  const escaped = setup();
+  await escaped.start();
+  await fire(0);
+  escaped.idle = false;
+  escaped.waits[0].answer(letter(['e1'], 'ngterm mail: esc'));
+  await flush();
+  await escaped.emit('agent_settled', { aborted: true });
+  escaped.idle = true;
+  await fire(3000);
+  assert.deepEqual(delays(), [], 'after Esc the mail does not go again');
+  await escaped.emit('message_start', user('ngterm mail: esc\n\nand the words of the user'));
+  await fire(0);
+  assert.deepEqual(escaped.acks, [['e1']], 'the user sent the mail from the editor');
+  assert.equal(escaped.sent.length, 1);
+  const deleted = setup();
+  await deleted.start();
+  await fire(0);
+  deleted.idle = false;
+  deleted.waits[0].answer(letter(['e2'], 'ngterm mail: deleted'));
+  await flush();
+  await deleted.emit('agent_settled', { aborted: true });
+  await deleted.emit('message_start', user('other words'));
+  await deleted.emit('agent_settled', { aborted: false });
+  assert.deepEqual(delays(), [1000], 'a run without the mail gives it back');
+
+  // Another extension adds a prefix to the input: the recorded text holds the mail.
+  const transformed = setup();
+  await transformed.start();
+  await fire(0);
+  transformed.waits[0].answer(letter(['t1'], 'ngterm mail: t'));
+  await flush();
+  await transformed.emit('message_start', user('[12:00] ngterm mail: t'));
+  await fire(0);
+  assert.deepEqual(transformed.acks, [['t1']]);
+
+  // At startup the mail waits for the prompt of the command line, then goes into its run.
+  const startup = setup();
+  await startup.start('startup');
+  assert.deepEqual(delays(), [5000], 'the prompt of the command line goes first');
+  await startup.emit('agent_start');
+  assert.deepEqual(delays(), [0], 'the mail goes into the first run as a steer');
+  await fire(0);
+  assert.equal(startup.waits.length, 1);
+  await startup.emit('agent_start');
+  assert.deepEqual(delays(), []);
+  const bare = setup();
+  await bare.start('startup');
+  await fire(5000);
+  assert.equal(bare.waits.length, 1, 'a Pi without a prompt reads the mail after the delay');
 
   const thrown = setup();
   await thrown.start();
@@ -164,16 +246,27 @@ for (const platform of ['linux', 'darwin', 'win32']) {
   await fire(0);
   assert.equal(failedAck.waits.length, 2);
 
-  const stopped = setup({ ackCodes: [1] });
+  const stopped = setup({ ackCodes: [1, 1] });
   await stopped.start();
   await fire(0);
   stopped.waits[0].answer(letter(['m7'], 'ngterm mail: one'));
   await flush();
   await stopped.emit('message_start', user('ngterm mail: one'));
   await fire(0);
-  await stopped.emit('session_shutdown', { reason: 'reload' });
+  stopped.holdAcks = true;
+  const stopping = stopped.emit('session_shutdown', { reason: 'reload' });
+  assert.equal(await settles(stopping), false, 'Pi waits for the ack before it stops');
   assert.deepEqual(stopped.acks, [['m7'], ['m7']], 'a stop sends the open ack one more time');
+  stopped.held[0]();
+  assert.equal(await settles(stopping), true);
   assert.deepEqual(delays(), []);
+  const next = setup({ owner: String(process.pid), carry: true });
+  await next.start();
+  await fire(0);
+  assert.deepEqual(next.acks, [['m7']], 'the next session of the Pi removes the mail that the last one recorded');
+  assert.equal(next.waits.length, 0, 'no waiter reads the mailbox before that ack');
+  await fire(0);
+  assert.equal(next.waits.length, 1);
 
   const queued = setup();
   await queued.start();

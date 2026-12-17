@@ -86,7 +86,7 @@ pub struct Mail {
 
     #[arg(
         long,
-        help = "Wait for mail and exit 2 with it on stderr (Claude Code's asyncRewake hook)."
+        help = "Wait for mail: claude exits 2 with it on stderr (the asyncRewake hook), pi prints it as JSON on stdout."
     )]
     wait: bool,
 
@@ -300,7 +300,7 @@ fn render(messages: &[BusMessage]) -> String {
 
 /// What a waiter needs from the world, faked in the tests.
 trait Waiting {
-    /// One read+ack of the pane's mailbox.
+    /// One read of the pane's mailbox, with or without its removal, as the request says.
     fn read(&mut self) -> Result<Reply, ClientError>;
     fn sleep(&mut self, delay: Duration);
     /// Whether this waiter still holds the pane and its agent still runs.
@@ -408,7 +408,7 @@ impl Waiting for LiveWaiting<'_> {
     }
 
     fn current(&mut self) -> bool {
-        self.claim.is_none_or(Claim::held) && parent_pid() == self.parent && self.agent.is_none_or(pi::process_alive)
+        self.claim.is_none_or(Claim::held) && parent_pid() == self.parent && self.agent.is_none_or(process_alive)
     }
 }
 
@@ -490,10 +490,41 @@ fn parent_pid() -> Option<u32> {
     u32::try_from(unsafe { libc::getppid() }).ok()
 }
 
-/// Windows has no re-parenting to watch: a waiter there ends with its claim, its pane, its app or the hook's timeout.
+/// Windows has no re-parenting to watch: a waiter there ends with its claim, its pane, its app, the process that
+/// `--agent-pid` names or the hook's timeout.
 #[cfg(not(unix))]
 fn parent_pid() -> Option<u32> {
     None
+}
+
+/// Whether the process `pid` still runs.
+#[cfg(unix)]
+fn process_alive(pid: u32) -> bool {
+    let Ok(pid) = libc::pid_t::try_from(pid) else {
+        return false;
+    };
+    // SAFETY: signal 0 only checks that the process exists and that this process may signal it.
+    if unsafe { libc::kill(pid, 0) } == 0 {
+        return true;
+    }
+    std::io::Error::last_os_error().raw_os_error() == Some(libc::EPERM)
+}
+
+/// Whether the process `pid` still runs.
+#[cfg(windows)]
+fn process_alive(pid: u32) -> bool {
+    use std::os::windows::io::{AsRawHandle as _, FromRawHandle as _, OwnedHandle};
+    use windows_sys::Win32::Foundation::{FALSE, WAIT_TIMEOUT};
+    use windows_sys::Win32::System::Threading::{OpenProcess, PROCESS_SYNCHRONIZE, WaitForSingleObject};
+    // SAFETY: plain arguments; a process that is gone fails the call.
+    let raw = unsafe { OpenProcess(PROCESS_SYNCHRONIZE, FALSE, pid) };
+    if raw.is_null() {
+        return false;
+    }
+    // SAFETY: `raw` is the process handle just opened, owned by nothing else.
+    let process = unsafe { OwnedHandle::from_raw_handle(raw) };
+    // SAFETY: the handle is open with the access a wait needs; a zero timeout only polls.
+    (unsafe { WaitForSingleObject(process.as_raw_handle(), 0) }) == WAIT_TIMEOUT
 }
 
 mod codex_process;

@@ -934,6 +934,61 @@ printf '%s' \"$PPID\" > \"$OUT/ppid\"\n(IFS='\t'; printf '%s' \"$*\") > \"$OUT/a
     );
 }
 
+/// The Pi extension starts the pi forms of the PowerShell mail adapter with no payload on stdin. The adapter hands the
+/// arguments and the socket to the CLI, and the bytes of its stdout and its exit status back to Pi.
+#[cfg(windows)]
+#[test]
+fn the_powershell_mail_adapter_runs_the_pi_forms() {
+    let stub = Stub::new();
+    let ctl = stub.path("pi-ctl.ps1");
+    fs::write(
+        &ctl,
+        "[IO.File]::WriteAllText((Join-Path $PSScriptRoot 'pi-argv'), ($args -join \"`t\"))\r\n\
+         $line = '{\"ids\":[\"m1\"],\"text\":\"ngterm mail: h' + [char]0x00E9 + 'llo ' + [char]0x2713 + '\"}' + \"`n\"\r\n\
+         $bytes = [Text.Encoding]::UTF8.GetBytes($line)\r\n\
+         $out = [Console]::OpenStandardOutput()\r\n\
+         $out.Write($bytes, 0, $bytes.Length)\r\n\
+         $out.Flush()\r\n\
+         exit 3\r\n",
+    )
+    .unwrap();
+    for shell in powershells() {
+        for (args, argv) in [
+            (
+                &["pi", "--wait", "--agent-pid", "7"][..],
+                "agent\tmail\tpi\t--wait\t--agent-pid\t7",
+            ),
+            (&["pi", "--ack", "m1", "m2"], "agent\tmail\tpi\t--ack\tm1\tm2"),
+        ] {
+            let _ = fs::remove_file(stub.path("pi-argv"));
+            let mut command = powershell_file(shell, &resources().join("ngterm-agent-mail.ps1"), args);
+            scrub(&mut command);
+            let output = command
+                .env("NGTERMCTL", &ctl)
+                .env("NGTERM_SESSION_ID", "S")
+                .envs(pane_vars(&[]))
+                .stdin(std::process::Stdio::null())
+                .output()
+                .unwrap();
+            assert_eq!(
+                output.status.code(),
+                Some(3),
+                "{shell}: {args:?}: the CLI's exit status"
+            );
+            assert_eq!(
+                String::from_utf8_lossy(&output.stdout),
+                "{\"ids\":[\"m1\"],\"text\":\"ngterm mail: héllo ✓\"}\n",
+                "{shell}: {args:?}"
+            );
+            assert_eq!(
+                fs::read_to_string(stub.path("pi-argv")).unwrap_or_default(),
+                format!("{argv}\t--socket\t{SOCKET}"),
+                "{shell}: {args:?}"
+            );
+        }
+    }
+}
+
 /// Codex fires a subagent's events in the parent with its `agent_id` and the subagent's transcript: its prompt never
 /// re-points the record, its permission prompt is reported.
 #[test]

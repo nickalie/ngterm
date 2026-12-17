@@ -22,10 +22,11 @@ pub const CLAUDE_WRAPPER_NAME: &str = "ngterm-claude-status.sh";
 /// and on a deliberate exit it clears the pin, so a rerun launch brings every pane back to its latest conversation.
 pub const RESTORE_WRAPPER_NAME: &str = "ngterm-agent-restore.sh";
 
-/// The mail adapter (an ngterm extension beyond upstream, whose agents read their mailbox only when they choose to),
-/// wired to Claude Code alone: it runs `ngtermctl agent mail claude`, which hands the pane's `msg` mailbox to the agent,
-/// as added context after each tool and, from an `asyncRewake` waiter started on each session start and turn end, by
-/// waking an idle agent. Codex's mail goes through its lifecycle adapter, whose hook lines Codex has already trusted.
+/// The mail adapter (an ngterm extension beyond upstream, whose agents read their mailbox only when they choose to).
+/// Claude Code's hooks run it as `ngtermctl agent mail claude`, which hands the pane's `msg` mailbox to the agent, as
+/// added context after each tool and, from an `asyncRewake` waiter started on each session start and turn end, by
+/// waking an idle agent. The Pi extension runs it by this file name for `agent mail pi`. Codex's mail goes through its
+/// lifecycle adapter, whose hook lines Codex has already trusted.
 pub const MAIL_WRAPPER_NAME: &str = "ngterm-agent-mail.sh";
 
 /// The Windows forms of the generic wrapper, the Claude adapter and the restore adapter: PowerShell scripts beside the

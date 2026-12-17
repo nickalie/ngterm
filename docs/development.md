@@ -655,9 +655,10 @@ and how this build does it where the OS matters:
 - For the OpenCode plugin's tests (`crates/ngterm-app/tests/opencode_status.rs`): Node.js 22.7+ (or 20.19+ on the 20.x
   line), which imports the plugin's bare ES module. A missing or older one skips them (`SKIPPED:`) unless
   `NGTERM_REQUIRE_NODE_TESTS` is set, as CI sets it, which fails them instead.
-- For the Oh My Pi and Pi extensions' tests (`crates/ngterm-app/tests/omp_status.rs`, `pi_status.rs`): Node.js 22.6+
-  with TypeScript stripping. Each test loads the real extension. It checks the lifecycle status reports, the
-  POSIX/Windows command forms and timeouts, the order of slow calls, and that a Windows turn does not wait for a call.
+- For the Oh My Pi and Pi extensions' tests (`crates/ngterm-app/tests/omp_status.rs`, `pi_status.rs`, `pi_mail.rs`):
+  Node.js 22.6+ with TypeScript stripping. Each test loads the real extension. It checks the lifecycle status reports,
+  the POSIX/Windows command forms and timeouts, the order of slow calls, and that a Windows turn does not wait for a
+  call. `pi_mail.rs` checks the delivery, the acknowledgement and the stops of Pi's mail.
   A Node capability probe checks the required flags. A missing or incompatible Node skips the test unless
   `NGTERM_REQUIRE_NODE_TESTS` is set, which makes it fail instead.
 - For native OMP end-to-end tests (`crates/ngterm-gpui/tests/omp.rs`): the real `omp` executable (a release binary,

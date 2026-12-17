@@ -118,35 +118,5 @@ fn acked(reply: &Reply) -> Result<Vec<String>, Failure> {
     Ok(result_of(reply)?.acked.unwrap_or_default())
 }
 
-/// Whether the process `pid` still runs.
-#[cfg(unix)]
-pub(super) fn process_alive(pid: u32) -> bool {
-    let Ok(pid) = libc::pid_t::try_from(pid) else {
-        return false;
-    };
-    // SAFETY: signal 0 only checks that the process exists and that this process may signal it.
-    if unsafe { libc::kill(pid, 0) } == 0 {
-        return true;
-    }
-    std::io::Error::last_os_error().raw_os_error() == Some(libc::EPERM)
-}
-
-/// Whether the process `pid` still runs.
-#[cfg(windows)]
-pub(super) fn process_alive(pid: u32) -> bool {
-    use std::os::windows::io::{AsRawHandle as _, FromRawHandle as _, OwnedHandle};
-    use windows_sys::Win32::Foundation::{FALSE, WAIT_TIMEOUT};
-    use windows_sys::Win32::System::Threading::{OpenProcess, PROCESS_SYNCHRONIZE, WaitForSingleObject};
-    // SAFETY: plain arguments; a process that is gone fails the call.
-    let raw = unsafe { OpenProcess(PROCESS_SYNCHRONIZE, FALSE, pid) };
-    if raw.is_null() {
-        return false;
-    }
-    // SAFETY: `raw` is the process handle just opened, owned by nothing else.
-    let process = unsafe { OwnedHandle::from_raw_handle(raw) };
-    // SAFETY: the handle is open with the access a wait needs; a zero timeout only polls.
-    (unsafe { WaitForSingleObject(process.as_raw_handle(), 0) }) == WAIT_TIMEOUT
-}
-
 #[cfg(test)]
 mod tests;

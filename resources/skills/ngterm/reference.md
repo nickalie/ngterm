@@ -2191,9 +2191,9 @@ predates these counts reports none on such a row. A local pane and
 a server pane cannot message each other yet: a Mac send to a server row is rejected `unknown pane` with detail
 `remote session`, a server send to a Mac session `unknown pane`, and a server row as `--as` is refused.
 
-A pane running Claude Code or Codex with this build's agent-status hooks installed reads its mailbox by
-itself, through [`agent mail`](#agent): every message waiting is taken (read and acknowledged) and handed to
-the agent as `ngterm mail: …`, naming each sender's `SESSION:PANE-ID` to answer with `msg send --to`. Claude
+A pane running Claude Code, Codex or Pi with this build's agent-status hooks installed reads its mailbox by
+itself, through [`agent mail`](#agent): the hooks of Claude Code and Codex take every message waiting (read and
+acknowledged) and hand it to the agent as `ngterm mail: …`, naming each sender's `SESSION:PANE-ID` to answer with `msg send --to`. Claude
 Code gets it after each tool call, and a waiter its hooks start on each session start and turn end wakes it
 when it is idle; Codex gets it after each tool call, with its next prompt, and at the end of a turn, which
 then goes on. An idle Codex is not woken: mail waits for its next prompt. Pi gets it through its ngterm
@@ -2458,7 +2458,7 @@ its shell. Prints nothing on success. Don't run it by hand: it is the hooks' cal
 only after the hooks are reinstalled from this build and a new agent process starts; an ngterm restarted
 under a running agent learns it at the agent's next prompt.
 
-`ngtermctl agent mail claude|codex|pi [--wait] [--as SESSION:PANE-ID]` — run by the installed agent-status hooks
+`ngtermctl agent mail claude|codex [--wait] [--as SESSION:PANE-ID]` — run by the installed agent-status hooks
 with the hook's JSON payload on stdin, to hand the pane's mailbox ([msg](#msg)) to its agent. It takes every
 waiting message in one read+ack and answers in the hook protocol: on `PostToolUse` and `UserPromptSubmit` as
 added context (`hookSpecificOutput.additionalContext`), on `Stop` as `{"decision":"block","reason":…}` so the
