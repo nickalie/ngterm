@@ -8,6 +8,11 @@
 //! handoff): once that handoff committed ([`record_handoff`]), the sessions created before the launch run in the
 //! bundled build, and the outdated reason is off for that build ([`launch_cutoff`] gives no cutoff). A handoff that
 //! failed records nothing, so the sessions stay outdated and the reset offer stands.
+//!
+//! The cutoff is whole seconds, as a session's `created` time is, so a session made in the second of the launch is
+//! not older than it. The session host marks every session of a server of another build or an older protocol
+//! (`LiveSessionRecord::outdated_server`), and that mark makes the old server's sessions outdated exactly
+//! (`reset::is_record_outdated`). The record keeps its format, which older builds read.
 
 use std::fs;
 use std::path::Path;

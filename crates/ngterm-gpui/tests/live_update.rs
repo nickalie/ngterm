@@ -316,15 +316,46 @@ impl OldInstall {
         })
     }
 
-    /// Quits the app, turns its server into an old one and starts the app again in the release layout.
-    fn update(&mut self, hands_over: bool) -> TestResult {
+    /// Quits the app, turns its server into an old one and starts the app again on build B, as `layout` stages it.
+    fn update(&mut self, hands_over: bool, layout: Layout) -> TestResult {
         quit(&mut self.sandbox, self.app, "first.log")?;
         self.older.grow_old(hands_over)?;
-        let build_b = stage(&self.sandbox, &session_executable()?, "stage-b", None)?;
+        let executable = session_executable()?;
+        let build_b = match layout {
+            Layout::Release => stage(&self.sandbox, &executable, "stage-b", None)?,
+            Layout::Halfway => {
+                let staged = stage(&self.sandbox, &executable, "stage-b", Some("live-update-test build b"))?;
+                let mut written = Staged::beside(&staged).ok_or("no staged id")?;
+                written.binary.size += 1;
+                std::fs::write(
+                    self.sandbox.path("stage-b").join(ngterm_session::build_id::STAGED_FILE),
+                    written.render(),
+                )?;
+                assert_eq!(
+                    ngterm_session::build_id::expected(&staged),
+                    None,
+                    "no build is expected"
+                );
+                staged
+            }
+            Layout::ReleaseInTheSessionsSecond => {
+                let staged = stage(&self.sandbox, &executable, "stage-b", None)?;
+                let newest = session_host(&self.real.executable, &self.real.dir)
+                    .list()?
+                    .iter()
+                    .filter_map(|record| record.created_at)
+                    .max()
+                    .ok_or("no session to date")?;
+                std::fs::write(
+                    self.sandbox.path("state/session-build.json"),
+                    json!({ "id": ngterm_session::build_id::built(), "changedAt": newest }).to_string(),
+                )?;
+                staged
+            }
+        };
         self.sandbox
             .set_env(ngterm_session::launch::EXECUTABLE_OVERRIDE, build_b.to_string_lossy());
         self.front.executable = build_b;
-        next_second()?;
         self.app = self.sandbox.start_gpui_primary("second.log")?;
         Ok(())
     }
@@ -342,6 +373,19 @@ impl OldInstall {
         }
         Ok(())
     }
+}
+
+/// How build B is staged for an update from an old server.
+#[derive(Clone, Copy)]
+enum Layout {
+    /// The release layout: no staged id, the built id is expected.
+    Release,
+    /// As [`Layout::Release`], its build record dated to the second of the newest session, as a first launch in the
+    /// second the old sessions were made dates it: no session predates it by its time.
+    ReleaseInTheSessionsSecond,
+    /// A staged id written for another binary (an update caught halfway): no build is expected, so no handoff is
+    /// asked for and no build record dates the change.
+    Halfway,
 }
 
 /// Closes a new session and starts its daemon again, as a row that an update lost leaves it; the daemon's name.
@@ -367,7 +411,7 @@ fn an_update_from_an_older_protocol_hands_every_row_and_the_closed_session_over(
         Err(reason) => skip!("{reason}"),
     };
     let mut install = OldInstall::start(&tools)?;
-    install.update(true)?;
+    install.update(true, Layout::Release)?;
     install
         .sandbox
         .wait_log("second.log", "live sessions handed over to this build")?;
@@ -382,8 +426,23 @@ fn an_update_from_an_older_protocol_hands_every_row_and_the_closed_session_over(
     quit(&mut install.sandbox, install.app, "second.log")
 }
 
+/// The old sessions were made in the second the new build first launched: the reset still ends every one of them, since
+/// the old server runs them.
 #[test]
 fn an_update_that_the_old_server_refuses_keeps_every_row_and_its_program_until_a_reset() -> TestResult {
+    refused_until_a_reset(Layout::ReleaseInTheSessionsSecond)
+}
+
+/// An update caught halfway expects no build: every row shows the reset notice, and the reset ends the sessions that
+/// the old server refuses.
+#[test]
+fn an_update_caught_halfway_keeps_every_row_until_a_reset_ends_the_refused_sessions() -> TestResult {
+    refused_until_a_reset(Layout::Halfway)
+}
+
+/// An update to build B staged as `layout` that the old server refuses: every row keeps its program and the reset
+/// notice, and a reset gives each row a new session.
+fn refused_until_a_reset(layout: Layout) -> TestResult {
     let tools = match app_tools() {
         Ok(tools) => tools,
         Err(reason) => skip!("{reason}"),
@@ -391,7 +450,7 @@ fn an_update_that_the_old_server_refuses_keeps_every_row_and_its_program_until_a
     let mut install = OldInstall::start(&tools)?;
     let stray = ngterm_core::live::daemon_name(uuid::Uuid::new_v4());
     orphan(&install.front.dir, &install.front.executable, &stray)?;
-    install.update(false)?;
+    install.update(false, layout)?;
     for (sid, _) in &install.rows {
         // a restored row starts its terminal once it is shown
         call(&install.sandbox, "session.select", Some(sid), json!({}))?;
@@ -448,21 +507,6 @@ fn reopen_closed(sandbox: &Sandbox, sessions: &Sessions, closed: &str) -> TestRe
             .cloned()
     })?;
     assert_eq!(row["leaderPID"], json!(leader), "{row}");
-    Ok(())
-}
-
-/// Waits for the next second of the clock: the build record dates a build's first launch to the second, and only a
-/// session created before that second predates the build.
-fn next_second() -> TestResult {
-    let now = || {
-        SystemTime::now()
-            .duration_since(SystemTime::UNIX_EPOCH)
-            .map(|since| since.as_secs())
-    };
-    let second = now()?;
-    while now()? == second {
-        std::thread::sleep(Duration::from_millis(20));
-    }
     Ok(())
 }
 

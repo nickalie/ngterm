@@ -97,6 +97,7 @@ mod tests {
             leader_pid,
             created_at,
             earlier_host: false,
+            outdated_server: false,
         }
     }
 

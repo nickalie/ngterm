@@ -25,6 +25,10 @@
 //! - **An earlier login.** A listing marks every session [`LiveSessionRecord::earlier_host`] when the server's welcome
 //!   names a login other than this process's ([`crate::login`], macOS only): the tree's `liveHostStale` and the reset's
 //!   `staleHost` read it.
+//! - **A server of another build.** A listing marks every session [`LiveSessionRecord::outdated_server`] when the
+//!   server answered at an older protocol (it refuses this build's attach) or names a build other than the one this
+//!   host's clients expect ([`ServerHost::with_expected_build`]): a server whose update handoff failed or was never
+//!   asked for. The reset offers those sessions as outdated whatever their creation time.
 //! - **Sessions named before the rename.** A server from before the build's rename whose update handoff failed still
 //!   holds the panes' sessions as `agterm-<id>` (`ngterm_core::live::LEGACY_NAME_PREFIX`). The host lists such a
 //!   session under the name its pane claims, `ngterm-<id>`, when no session of that name runs beside it
@@ -45,9 +49,9 @@ use std::time::Duration;
 use ngterm_core::live::{self, support::is_executable_file};
 use ngterm_host::{HostError, KillOutcome, LiveScreen, LiveSessionRecord, ProcessRecord, SessionHost};
 
-use crate::client::{Client, ClientError, unexpected};
+use crate::client::{Client, ClientError, Welcomed, unexpected};
 use crate::job::{Signal, Sweeper};
-use crate::protocol::{ApiErrorKind, ApiRequest, ApiResponse, KillResult, SessionRecord};
+use crate::protocol::{ApiErrorKind, ApiRequest, ApiResponse, KillResult, PROTOCOL_VERSION, SessionRecord};
 
 /// The session host over the server of one namespace.
 pub struct ServerHost {
@@ -56,6 +60,8 @@ pub struct ServerHost {
     sweeper: Sweeper,
     /// This process's login session ([`crate::login`]), which the server's is compared with.
     login: Option<i64>,
+    /// The build this host's clients expect of the server ([`crate::build_id::expected`]).
+    expected: Option<String>,
 }
 
 impl ServerHost {
@@ -67,7 +73,16 @@ impl ServerHost {
             client: Client::new(directory),
             sweeper: Sweeper::live(),
             login: crate::login::current(),
+            expected: None,
         }
+    }
+
+    /// This host expecting a server of `build`: a listing marks the sessions of a server of another build
+    /// [`LiveSessionRecord::outdated_server`]. `None` expects no build, and only an older protocol marks them.
+    #[must_use]
+    pub fn with_expected_build(mut self, build: Option<String>) -> Self {
+        self.expected = build;
+        self
     }
 
     /// This host taking `login` as this process's login session.
@@ -190,21 +205,30 @@ fn failed(operation: &str, name: Option<&str>, error: &ClientError) -> HostError
 }
 
 /// Every session of `client`'s namespace, each marked [`LiveSessionRecord::earlier_host`] when the server's login is
-/// earlier than `login`; none without a server.
-fn list_through(client: &Client, login: Option<i64>) -> Result<Vec<LiveSessionRecord>, HostError> {
-    let listed = client
-        .call_welcomed(ApiRequest::List)
-        .map(|answer| answer.map(|(welcome, reply)| (reply, crate::login::is_earlier(welcome.login, login))));
-    match listed {
+/// earlier than `login`, and [`LiveSessionRecord::outdated_server`] when the server answered at an older protocol or
+/// is of another build than `expected`; none without a server.
+fn list_through(
+    client: &Client,
+    login: Option<i64>,
+    expected: Option<&str>,
+) -> Result<Vec<LiveSessionRecord>, HostError> {
+    match client.call_welcomed(ApiRequest::List) {
         Ok(None) => Ok(Vec::new()),
-        Ok(Some((ApiResponse::Sessions(sessions), earlier))) => {
+        Ok(Some(Welcomed {
+            welcome,
+            protocol,
+            response: ApiResponse::Sessions(sessions),
+        })) => {
+            let earlier = crate::login::is_earlier(welcome.login, login);
+            let outdated = protocol != PROTOCOL_VERSION || expected.is_some_and(|expected| expected != welcome.build);
             let mut records = as_claimed(sessions);
             for record in &mut records {
                 record.earlier_host = earlier;
+                record.outdated_server = outdated;
             }
             Ok(records)
         }
-        Ok(Some((other, _))) => Err(failed("list", None, &unexpected("a list", &other))),
+        Ok(Some(other)) => Err(failed("list", None, &unexpected("a list", &other.response))),
         Err(error) => Err(failed("list", None, &error)),
     }
 }
@@ -215,12 +239,16 @@ impl SessionHost for ServerHost {
     }
 
     fn list(&self) -> Result<Vec<LiveSessionRecord>, HostError> {
-        list_through(&self.client, self.login)
+        list_through(&self.client, self.login, self.expected.as_deref())
     }
 
     /// The listing on a client bounded by `timeout`, connecting included.
     fn list_within(&self, timeout: Duration) -> Result<Vec<LiveSessionRecord>, HostError> {
-        list_through(&self.client.clone().with_timeout(timeout), self.login)
+        list_through(
+            &self.client.clone().with_timeout(timeout),
+            self.login,
+            self.expected.as_deref(),
+        )
     }
 
     /// One session killed; without a server, or without a session of that name, nothing was left to kill.

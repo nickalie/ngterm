@@ -93,7 +93,7 @@ fn entry(row: &InventoryRow, outdated_before: Option<u64>) -> ControlLiveEntry {
         session_id: claim.map(|claim| uuid_string(claim.session_id)),
         session_name: claim.and_then(|claim| claim.session_name.clone()),
         pane: claim.map(|claim| text(claim.pane.into())),
-        outdated: is_outdated(row.created_at, outdated_before).then_some(true),
+        outdated: (row.outdated_server || is_outdated(row.created_at, outdated_before)).then_some(true),
     }
 }
 

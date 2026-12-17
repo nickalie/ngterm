@@ -976,6 +976,7 @@ impl From<SessionRecord> for ngterm_host::LiveSessionRecord {
             created_at: Some(record.created_at),
             // the server's welcome tells, not the record (`host::ServerHost`)
             earlier_host: false,
+            outdated_server: false,
         }
     }
 }

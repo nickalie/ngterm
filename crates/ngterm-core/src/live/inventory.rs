@@ -98,6 +98,8 @@ pub struct InventoryRow {
     /// `None` for a foreign daemon, an orphan and a conflicted name: no single pane owns any of them.
     pub claim: Option<PaneClaim>,
     pub created_at: Option<u64>,
+    /// Its session server is of another build or an older protocol ([`LiveSessionRecord::outdated_server`]).
+    pub outdated_server: bool,
 }
 
 /// The joined inventory. `inventory_complete` is false when the claim walk could not account for everything or two
@@ -155,6 +157,7 @@ struct Facts {
     clients: Option<u32>,
     leader_pid: Option<i32>,
     created_at: Option<u64>,
+    outdated_server: bool,
 }
 
 impl Facts {
@@ -169,6 +172,7 @@ impl Facts {
             clients: record.clients,
             leader_pid: record.leader_pid,
             created_at: record.created_at,
+            outdated_server: record.outdated_server,
         }
     }
 
@@ -179,6 +183,7 @@ impl Facts {
             clients: None,
             leader_pid: None,
             created_at: None,
+            outdated_server: false,
         }
     }
 
@@ -212,6 +217,7 @@ impl Facts {
             leader_pid: self.leader_pid,
             claim,
             created_at: self.created_at,
+            outdated_server: self.outdated_server,
         }
     }
 }
@@ -270,6 +276,7 @@ mod tests {
             leader_pid,
             created_at: None,
             earlier_host: false,
+            outdated_server: false,
         }
     }
 

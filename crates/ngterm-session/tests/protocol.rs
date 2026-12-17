@@ -1058,6 +1058,7 @@ fn the_api_replies_are_the_session_hosts_types_field_for_field() {
             leader_pid: Some(4242),
             created_at: Some(1_760_000_000),
             earlier_host: false,
+            outdated_server: false,
         }
     );
     // the session-gone outcome is the host's stale socket: the kill that killed nothing

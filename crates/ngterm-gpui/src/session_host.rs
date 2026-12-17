@@ -69,7 +69,7 @@ pub fn install(core: &mut Core, runtime: &Runtime) {
     let outdated_before = launch_cutoff(bundled.as_deref(), &runtime.state_dir, SystemTime::now());
     let wrap = wrap_inputs(runtime);
     core.install_live_sessions(LiveInstall {
-        host: Arc::new(ServerHost::new(runtime.executable.clone(), directory)),
+        host: Arc::new(ServerHost::new(runtime.executable.clone(), directory).with_expected_build(bundled)),
         endpoint,
         wrap,
         state_dir: runtime.state_dir.clone(),

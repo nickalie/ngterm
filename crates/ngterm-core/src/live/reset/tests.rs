@@ -36,6 +36,7 @@ fn record(pane: Uuid, leader: Option<i32>, created: Option<u64>) -> LiveSessionR
         leader_pid: leader,
         created_at: created,
         earlier_host: false,
+        outdated_server: false,
     }
 }
 
@@ -117,6 +118,51 @@ fn select_takes_a_pane_created_before_the_cutoff_as_outdated_whatever_its_attrib
             always(attribution),
         );
         assert_eq!(selection.targets, [target(PANE_A, SESSION_A, 10, Reason::Outdated)]);
+    }
+}
+
+/// A session of a server of another build predates the build exactly: in the cutoff's own second, and without a
+/// cutoff at all (no expected build), where the time cannot tell.
+#[test]
+fn select_and_narrow_take_a_pane_on_a_server_of_another_build_as_outdated_whatever_its_time() {
+    let claims = walk(vec![claim(PANE_A, PaneRole::Left, SESSION_A)], true);
+    let outdated = target(PANE_A, SESSION_A, 10, Reason::Outdated);
+    for cutoff in [Some(CUTOFF), None] {
+        let current = record(PANE_A, Some(10), Some(CUTOFF));
+        let on_old = LiveSessionRecord {
+            outdated_server: true,
+            ..current.clone()
+        };
+        let selection = select(
+            &claims,
+            std::slice::from_ref(&on_old),
+            cutoff,
+            always(Attribution::Unknown),
+        );
+        assert_eq!(selection.targets, std::slice::from_ref(&outdated), "{cutoff:?}");
+        assert_eq!(selection.outdated_session_count(), 1);
+        assert!(
+            select(
+                &claims,
+                std::slice::from_ref(&current),
+                cutoff,
+                always(Attribution::Unknown)
+            )
+            .targets
+            .is_empty(),
+            "{cutoff:?}"
+        );
+        let narrowed = |listed: LiveSessionRecord| {
+            narrow(
+                &marker(vec![outdated.clone()]),
+                Some(&claimed(&[PANE_A])),
+                Some(&[listed]),
+                cutoff,
+                always(Attribution::Unknown),
+            )
+        };
+        assert_eq!(narrowed(on_old).kill(), std::slice::from_ref(&outdated), "{cutoff:?}");
+        assert_eq!(narrowed(current).dispositions[&outdated], Disposition::Skipped);
     }
 }
 

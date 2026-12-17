@@ -3216,6 +3216,43 @@ fn a_confirmed_reset_moves_the_panes_on_a_server_of_an_earlier_login() {
     assert_eq!(live.core().live.reset.last.clone().unwrap().panes.killed, 1);
 }
 
+/// A failed update handoff (or none asked for) leaves the sessions on a server of another build, which refuses the
+/// panes: `live.list` and the reset take them as outdated, made in the cutoff's own second or with no cutoff at all.
+#[test]
+fn a_reset_ends_the_sessions_of_a_server_of_another_build_whatever_the_cutoff() {
+    for cutoff in [Some(50), None] {
+        let mut live = live();
+        live.core().save_restore_mode(RestoreMode::Live);
+        live.core().live.outdated_before = cutoff;
+        let daemon = daemon_name(live.left);
+        live.host.set_record(&daemon, Some(1), Some(100), Some(50));
+        assert_eq!(
+            live.core().prepare_live_reset(),
+            Err(crate::ResetRefusal::NothingToReset),
+            "{cutoff:?}"
+        );
+        live.host.set_outdated_server(&daemon, true);
+        let listed = result(&live.send(LiveCmd::List, None, |_| {}));
+        let row = listed["live"]["entries"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|row| row["daemon"] == json!(daemon))
+            .cloned()
+            .unwrap();
+        assert_eq!(row["outdated"], json!(true), "{cutoff:?}");
+        let response = live.send(LiveCmd::Reset, None, |a| a.force = Some(true));
+        assert_eq!(result(&response)["liveReset"]["outdated"], json!(1), "{cutoff:?}");
+        assert!(live.core().arm_live_reset_on_quit());
+        live.core()
+            .set_process_table(Box::new(FakeProcessTable::default()), None);
+        live.core().live.reset.consume_budget = std::time::Duration::from_millis(50);
+        let host = Arc::clone(&live.host);
+        live.core().consume_live_reset(host.as_ref());
+        assert_eq!(host.kills(), [(daemon, true)], "{cutoff:?}");
+    }
+}
+
 #[test]
 fn a_relauncher_that_did_not_start_disarms_the_reset() {
     let mut live = live();

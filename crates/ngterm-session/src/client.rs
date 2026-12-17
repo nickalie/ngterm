@@ -228,22 +228,26 @@ impl Client {
     ///
     /// Connecting or the call failed; [`ClientError::Api`] for the server's refusal of the request.
     pub fn call(&self, request: ApiRequest) -> Result<Option<ApiResponse>, ClientError> {
-        Ok(self.call_welcomed(request)?.map(|(_, response)| response))
+        Ok(self.call_welcomed(request)?.map(|answer| answer.response))
     }
 
-    /// [`Client::call`], with the welcome of the server that answered.
+    /// [`Client::call`], with the welcome of the server that answered and the protocol the call spoke.
     ///
     /// # Errors
     ///
     /// As [`Client::call`].
-    pub fn call_welcomed(&self, request: ApiRequest) -> Result<Option<(Welcome, ApiResponse)>, ClientError> {
+    pub fn call_welcomed(&self, request: ApiRequest) -> Result<Option<Welcomed>, ClientError> {
         let deadline = Instant::now() + within(&request, self.timeout);
         let Some(mut api) = self.api_for(&request)? else {
             return Ok(None);
         };
         let left = deadline.saturating_duration_since(Instant::now()).max(MIN_WAIT);
         let response = api.call_within(request, left)?;
-        Ok(Some((api.welcome, response)))
+        Ok(Some(Welcomed {
+            welcome: api.welcome,
+            protocol: api.protocol,
+            response,
+        }))
     }
 
     /// An update: asks the namespace's running server, when it is of another build than `options` expects, to hand
@@ -349,6 +353,15 @@ impl Client {
         }
         Ok(Attachment::new(connected.welcome, name, stream, first))
     }
+}
+
+/// A server's answer to a call ([`Client::call_welcomed`]), with what that server told of itself.
+#[derive(Debug, Clone)]
+pub struct Welcomed {
+    pub welcome: Welcome,
+    /// The protocol the call spoke: [`PROTOCOL_VERSION`], or an older server's own ([`LIST_AND_KILL_SINCE`]).
+    pub protocol: u32,
+    pub response: ApiResponse,
 }
 
 /// An api connection: calls answered in order, each by id.

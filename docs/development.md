@@ -1230,7 +1230,11 @@ panes keep a PTY of their own, and an instance with live sessions off starts no 
   longer intervals up to 30 s) until it attaches. The same applies to a server that does not answer, and to one that
   cannot start. A pane ends only when its session is gone, its server is gone after the pane was attached, or its
   program cannot start. The app lists and ends the sessions of a server back to protocol 5 (`LIST_AND_KILL_SINCE`), so
-  `live list`, `live prune`, the launch reap and the reset work on them.
+  `live list`, `live prune`, the launch reap and the reset work on them. The listing marks every session of a server
+  that answers at an older protocol, or of another build than the app expects, as outdated
+  (`LiveSessionRecord::outdated_server`). Thus the reset ends each session that such a server refuses, also when the
+  session was made in the second of the new build's first launch (the build record holds whole seconds), and also
+  when no build is expected (a staged id written for another binary) and there is no cutoff.
 - Recent Closed and the reap: a close ends the live sessions of its row. If one still runs, its program outlived the
   row (a kill that failed, a row that an earlier update lost). The launch reap and `live prune` keep it while a Recent
   Closed entry can reopen it, and end it after the entry goes. If the list cannot be read, they end nothing. The reset

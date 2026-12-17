@@ -491,6 +491,7 @@ impl FakeSessionHost {
                 leader_pid: None,
                 created_at: None,
                 earlier_host: false,
+                outdated_server: false,
             },
             screen: screen.into(),
             scrollback: String::new(),
@@ -515,6 +516,7 @@ impl FakeSessionHost {
                 leader_pid: None,
                 created_at: None,
                 earlier_host: false,
+                outdated_server: false,
             },
             screen: String::new(),
             scrollback: String::new(),
@@ -526,6 +528,7 @@ impl FakeSessionHost {
             leader_pid,
             created_at,
             earlier_host: false,
+            outdated_server: false,
         };
     }
 
@@ -533,6 +536,13 @@ impl FakeSessionHost {
     pub fn set_earlier_host(&self, name: &str, earlier: bool) {
         if let Some(session) = lock(&self.sessions).get_mut(name) {
             session.record.earlier_host = earlier;
+        }
+    }
+
+    /// Marks the daemon `name` as running under a session server of another build or an older protocol, or not.
+    pub fn set_outdated_server(&self, name: &str, outdated: bool) {
+        if let Some(session) = lock(&self.sessions).get_mut(name) {
+            session.record.outdated_server = outdated;
         }
     }
 
