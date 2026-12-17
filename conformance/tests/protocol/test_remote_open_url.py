@@ -9,15 +9,20 @@ nothing connects."""
 
 import os
 import re
+import shutil
+import sys
 from contextlib import contextmanager
+from http.server import BaseHTTPRequestHandler
 from pathlib import Path
 from urllib.parse import urlsplit
+from urllib.request import urlopen
 
 import pytest
-from agterm_conformance.impls.base import NOOP_DESKTOP_ID
+from agterm_conformance.impls.base import MINIMAL_PATH, NOOP_DESKTOP_ID
+from agterm_conformance.loopback import serve
 from agterm_conformance.match import assert_ok, find_session
 from agterm_conformance.plugin import Ctl
-from agterm_conformance.remote_origin import BOTH_ORIGINS, show_another, ssh_bound_request
+from agterm_conformance.remote_origin import BOTH_ORIGINS, DESKTOP_ORIGIN, HEADLESS_ORIGIN, show_another, ssh_bound_request
 from agterm_conformance.wait import wait_until
 
 pytestmark = [
@@ -29,20 +34,27 @@ pytestmark = [
 OVER_SSH = 30.0
 
 
-@pytest.fixture
-def browser(remote_viewer):
-    """The addresses the viewer hands its browser, one per line."""
-    received = remote_viewer.instance.root / f"browser-{os.urandom(4).hex()}.txt"
+@contextmanager
+def _recorded_browser(instance):
+    """The addresses `instance` hands its browser, one per line."""
+    received = instance.root / f"browser-{os.urandom(4).hex()}.txt"
     handler = received.with_suffix(".sh")
     handler.write_text(f"#!/bin/sh\nprintf '%s\\n' \"$1\" >> '{received}'\n")
     handler.chmod(0o755)
-    entry = Path(remote_viewer.instance.env["XDG_DATA_HOME"]) / "applications" / NOOP_DESKTOP_ID
+    entry = Path(instance.env["XDG_DATA_HOME"]) / "applications" / NOOP_DESKTOP_ID
     original = entry.read_text()
     entry.write_text(re.sub(r"^Exec=.*$", f"Exec={handler} %u", original, flags=re.M))
     try:
         yield lambda: received.read_text().splitlines() if received.exists() else []
     finally:
         entry.write_text(original)
+
+
+@pytest.fixture
+def browser(remote_viewer):
+    """The addresses the viewer hands its browser, one per line."""
+    with _recorded_browser(remote_viewer.instance) as opened:
+        yield opened
 
 
 def _follows(tree, sid):
@@ -113,3 +125,119 @@ def test_an_address_a_program_on_the_origin_opens_shows_in_the_viewers_browser(r
             "y=2",
         )
         assert local_address.port not in (None, 25), local_address
+
+
+BODY = b"served on the origin"
+
+
+def _handler(seen):
+    class Recorder(BaseHTTPRequestHandler):
+        def do_GET(self):
+            seen.append(self.path)
+            self.send_response(200)
+            self.send_header("Content-Type", "text/plain")
+            self.send_header("Content-Length", str(len(BODY)))
+            self.end_headers()
+            self.wfile.write(BODY)
+
+        def log_message(self, *args):
+            pass
+
+    return Recorder
+
+
+def _no_opener_of_its_own(instance):
+    """A script that runs a program as on a machine with no `xdg-open` of its own: it first prints the `xdg-open` the
+    pane finds (`first-ngterm` or `first-system`), then drops every `PATH` entry whose `xdg-open` is not ngterm's, and runs
+    `xdg-open` on its first argument and the one after (printing each status as `xdg-open-N`), then a program that
+    reads `BROWSER` (Python's `webbrowser`) on the third, with `BROWSER` naming the `xdg-open` found, as ngterm
+    sets it on a machine with no display."""
+    script = instance.root / f"bare-{os.urandom(4).hex()}.sh"
+    script.write_text(
+        "if grep -q 'Written by ngterm' \"$(command -v xdg-open)\"; then echo first-ngterm; else echo first-system; fi\n"
+        "kept=\n"
+        "for dir in $(printf '%s' \"$PATH\" | tr ':' ' '); do\n"
+        "  if [ -x \"$dir/xdg-open\" ] && ! grep -q 'Written by ngterm' \"$dir/xdg-open\"; then continue; fi\n"
+        "  kept=${kept:+$kept:}$dir\n"
+        "done\n"
+        "PATH=$kept\n"
+        "export PATH\n"
+        "xdg-open \"$1\"; echo \"xdg-open-$?\"\n"
+        "[ -n \"$2\" ] && { xdg-open \"$2\"; echo \"xdg-open-$?\"; }\n"
+        "[ -n \"$3\" ] && BROWSER=$(command -v xdg-open) "
+        f"'{sys.executable}' -I -c 'import sys, webbrowser; print(\"reader-%s\" % webbrowser.open(sys.argv[1]))' \"$3\"\n"
+        "echo bare-done\n"
+    )
+    return script
+
+
+def _system_opener():
+    return shutil.which("xdg-open", path=MINIMAL_PATH)
+
+
+@BOTH_ORIGINS
+def test_an_origin_with_no_opener_of_its_own_opens_what_its_programs_open_in_the_viewers_browser(
+    remote_origin, remote_viewer, browser
+):
+    """The user's case: Claude Code on a dev box with no desktop runs `xdg-open` on a server's address. A loopback
+    address opens on the viewer through a forward that reaches the origin's server; a LAN address opens as it is; a
+    program that reads `BROWSER` gets there too."""
+    origin = Ctl(remote_origin.instance)
+    script = _no_opener_of_its_own(remote_origin.instance)
+    seen = []
+    with serve(_handler(seen)) as server, _presented(origin, remote_viewer, remote_origin.host) as (sid, local):
+        port = server.server_port
+        loopback = f"http://127.0.0.1:{port}/from-xdg-open?a=1"
+        lan = "http://100.64.0.7:25/on-the-lan"
+        reader = f"http://localhost:{port}/from-browser?b=2"
+        assert_ok(origin.request("session.type", sid, text=f"sh {script} '{loopback}' '{lan}' '{reader}'\n"))
+        screen = remote_viewer.wait_text(local, r"bare-done", timeout=OVER_SSH).string
+        first = "first-system" if _system_opener() else "first-ngterm"
+        assert re.search(rf"(?m)^{first}$", screen), (first, screen)
+        assert re.findall(r"(?m)^xdg-open-\d+$", screen) == ["xdg-open-0", "xdg-open-0"], screen
+        assert re.search(r"(?m)^reader-True$", screen), screen
+
+        # a loopback address opens once its forward is up, so after one that opens as it is
+        opened = wait_until(lambda: (lambda got: got if len(got) == 3 else None)(browser()), timeout=OVER_SSH)
+        assert lan in opened, opened
+        forwarded = {urlsplit(address).path: address for address in opened if address != lan}
+        assert sorted(forwarded) == ["/from-browser", "/from-xdg-open"], opened
+        for path, query in (("/from-xdg-open", "a=1"), ("/from-browser", "b=2")):
+            local_address = urlsplit(forwarded[path])
+            assert (local_address.hostname, local_address.query) == ("127.0.0.1", query), opened
+            assert local_address.port != port, opened
+            with urlopen(forwarded[path], timeout=OVER_SSH) as reply:
+                assert reply.read() == BODY, opened
+        assert sorted(seen) == ["/from-browser?b=2", "/from-xdg-open?a=1"], seen
+
+
+@pytest.mark.parametrize(
+    ("remote_origin", "where"),
+    [
+        pytest.param("instance", "browser", marks=DESKTOP_ORIGIN.marks, id="instance"),
+        pytest.param("headless", "refused", marks=HEADLESS_ORIGIN.marks, id="headless"),
+    ],
+    indirect=["remote_origin"],
+)
+def test_a_session_no_viewer_shows_opens_on_a_desktop_origin_and_a_headless_one_refuses(remote_origin, where):
+    """With no viewer, a desktop origin opens the address in its own browser; `ngterm-headless` has none, so the
+    opener fails with the reason and the program prints the address itself."""
+    origin = Ctl(remote_origin.instance)
+    script = _no_opener_of_its_own(remote_origin.instance)
+    address = "http://127.0.0.1:25/nobody-shows-it"
+    sid = assert_ok(origin.request("session.new", noSelect=True))["id"]
+    try:
+        origin.wait_mounted(sid, "left")
+        if where == "browser":
+            with _recorded_browser(remote_origin.instance) as opened:
+                assert_ok(origin.request("session.type", sid, text=f"sh {script} '{address}'\n"))
+                screen = origin.wait_text(sid, r"bare-done", timeout=OVER_SSH).string
+                assert re.search(r"(?m)^xdg-open-0$", screen), screen
+                wait_until(lambda: opened() == [address], timeout=OVER_SSH)
+        else:
+            assert_ok(origin.request("session.type", sid, text=f"sh {script} '{address}'\n"))
+            screen = origin.wait_text(sid, r"bare-done", timeout=OVER_SSH).string
+            assert "no viewer shows this session to open the address in" in screen.replace("\n", ""), screen
+            assert re.search(r"(?m)^xdg-open-3$", screen), screen
+    finally:
+        assert_ok(origin.request("session.close", sid))

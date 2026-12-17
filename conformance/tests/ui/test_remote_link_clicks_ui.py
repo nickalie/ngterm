@@ -3,7 +3,9 @@
 scratch's own directory, also on a mirror that leads that scratch and a pane (#1012), a session link there selects the
 row of the origin's session, and a loopback web link in a remote pane or an origin scratch opens through an ssh forward
 to that host, which a second click reuses. A forward whose ssh cannot reach the host shows its failure over the row, and
-the next click tries again. A local pane opens a loopback link as typed. The origin is another instance of the build, or
+the next click tries again. In a remote pane whose program keeps the mouse, a Ctrl-click goes to the program and a
+Ctrl+Shift-click opens the link on the viewer, a loopback one through a forward. A local pane opens a loopback link as
+typed. The origin is another instance of the build, or
 `ngterm-headless`, behind the harness's own sshd (`remote_origin`); clicks are XTest input on the viewer's private
 Xvfb."""
 
@@ -13,9 +15,12 @@ import socket
 import sys
 from contextlib import contextmanager
 from http.server import BaseHTTPRequestHandler
+from pathlib import Path
 from urllib.parse import urlsplit
+from urllib.request import urlopen
 
 import pytest
+from agterm_conformance.impls.base import NOOP_DESKTOP_ID
 from agterm_conformance.loopback import serve
 from agterm_conformance.match import assert_ok, find_session
 from agterm_conformance.plugin import Ctl
@@ -474,3 +479,99 @@ def test_a_loopback_link_clicked_in_a_local_pane_opens_as_typed(ctl, ui, request
             assert seen == ["/path?q"], seen
         finally:
             ctl.request("session.close", sid)
+
+
+SHIFT = 0xFFE1
+CAPTURING_PROBE = r"""
+import os, sys, tty
+
+tty.setraw(0)
+cols, rows = os.get_terminal_size()
+link = "\x1b]8;;" + sys.argv[1] + "\x1b\\"
+end = "\x1b]8;;\x1b\\"
+os.write(1, b"\x1b[?1000h\x1b[?1006h\x1b[2J\x1b[H")
+for row in range(rows - 1):
+    os.write(1, (link + "L" * (cols - 1) + end + "\r\n").encode())
+os.write(1, b"probe-ready")
+with open(sys.argv[2], "wb", buffering=0) as output:
+    while data := os.read(0, 4096):
+        output.write(data)
+"""
+
+
+@contextmanager
+def _recorded_browser(instance):
+    """The addresses `instance` hands its browser, one per line."""
+    received = instance.root / f"browser-{os.urandom(4).hex()}.txt"
+    handler = received.with_suffix(".sh")
+    handler.write_text(f"#!/bin/sh\nprintf '%s\\n' \"$1\" >> '{received}'\n")
+    handler.chmod(0o755)
+    entry = Path(instance.env["XDG_DATA_HOME"]) / "applications" / NOOP_DESKTOP_ID
+    original = entry.read_text()
+    entry.write_text(re.sub(r"^Exec=.*$", f"Exec={handler} %u", original, flags=re.M))
+    try:
+        yield lambda: received.read_text().splitlines() if received.exists() else []
+    finally:
+        entry.write_text(original)
+
+
+def _click(ui, frame, *keys):
+    """A click with `keys` held near the left edge of `frame`, a third of the way down, after a move from elsewhere."""
+    window = ui.window()
+    wx, wy, ww, wh = ui.frame(window)
+    x, y, w, h = frame
+    ui.move(window, offset=(0.9, 0.05))
+    ui.move(window, offset=((x + INTO_LINE - wx) / ww, (y + h / 3 - wy) / wh))
+    try:
+        _post(ui, *keys, "down", "up")
+    finally:
+        _post(ui, *(-key for key in reversed(keys)))
+
+
+@pytest.mark.parametrize("remote_origin", ORIGINS, indirect=True)
+@pytest.mark.covers("browser.links")
+def test_ctrl_shift_click_on_a_link_in_a_remote_program_that_keeps_the_mouse_opens_it_on_the_viewer(
+    remote_origin, remote_viewer, ui_for, request
+):
+    origin = Ctl(remote_origin.instance)
+    sid = _origin_session(origin)
+    local = None
+    try:
+        local = _attach(remote_viewer, remote_origin, sid)
+        assert_ok(remote_viewer.request("session.select", local))
+        assert_ok(remote_viewer.request("browser.links", mode="browser"))
+        ui = ui_for(remote_viewer)
+        frame = _pane_frame(ui)
+        with _server() as (server, seen), _recorded_browser(remote_viewer.instance) as opened:
+            port = server.server_port
+            probe = origin.instance.root / f"capture-{os.urandom(4).hex()}.py"
+            probe.write_text(CAPTURING_PROBE, encoding="utf-8")
+            captured = probe.with_suffix(".input")
+            words = [sys.executable, "-I", os.fspath(probe), _link(port), os.fspath(captured)]
+            assert all(" " not in word for word in words)
+            assert_ok(remote_viewer.request("session.type", local, text=" ".join(words) + "\n"))
+            remote_viewer.wait_text(local, "probe-ready", timeout=OVER_SSH)
+
+            _click(ui, frame, CTRL)
+            ui.press("x")
+            wait_until(lambda: captured.exists() and captured.read_bytes().endswith(b"x"), timeout=OVER_SSH)
+            reports = captured.read_bytes()
+            assert re.fullmatch(rb"\x1b\[<16;(\d+);(\d+)M\x1b\[<16;\1;\2mx", reports), reports
+            assert opened() == [], "a Ctrl-click goes to the program, not to the browser"
+
+            _click(ui, frame, CTRL, SHIFT)
+            (address,) = wait_until(lambda: opened() or None, timeout=OVER_SSH)
+            _shot(ui, f"ctrl-shift-{request.node.callspec.id}")
+            forwarded = urlsplit(address)
+            assert (forwarded.hostname, forwarded.path, forwarded.query) == ("127.0.0.1", "/path", "q"), address
+            assert forwarded.port != port, address
+            with urlopen(address, timeout=OVER_SSH) as reply:
+                assert reply.read() == BODY
+            assert seen == ["/path?q"], seen
+            ui.press("y")
+            wait_until(lambda: captured.read_bytes().endswith(b"y"), timeout=OVER_SSH)
+            assert captured.read_bytes() == reports + b"y", "the program gets no report of the Ctrl+Shift-click"
+    finally:
+        if local:
+            remote_viewer.request("session.close", local)
+        origin.request("session.close", sid)

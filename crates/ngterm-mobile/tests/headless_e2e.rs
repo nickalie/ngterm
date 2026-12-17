@@ -13,7 +13,9 @@
 //! Before that, in the pane the phone leads ([`links`]): a key it types clears the badge a notification raised on the
 //! origin, in the main pane and in the split pane, the row of the split session stays active while the agent of either
 //! pane works, a program's color scheme query gets the phone's appearance and a mode 2031 program its flip, and a
-//! session link names the listed session it links to and nothing for any other link.
+//! session link names the listed session it links to and nothing for any other link. A web address a program opens
+//! through the `BROWSER` ngterm gives the pane is refused, as a phone does not open addresses, and the program learns
+//! that it failed.
 //!
 //! Once the phone has read, led and reconnected, a fake agent (`support/fake_agent.py`, a stand-in Claude Code run
 //! by the system's `python3`) takes the pane's foreground: it replays Task 1's recorded idle screen, writes a
@@ -188,6 +190,7 @@ fn the_mobile_core_drives_a_real_headless_machine_over_ssh() {
     links::typing_in_the_split_pane_clears_the_origins_badge(&world, &mut first, &session);
     links::the_program_gets_the_apps_appearance(&mut first);
     links::a_session_link_names_its_session(&world, &mut first);
+    links::an_address_a_program_opens_is_refused_for_a_phone(&mut first);
     // the steps below look for the line's output, which the links pushed off the screen
     first.run_line();
 
