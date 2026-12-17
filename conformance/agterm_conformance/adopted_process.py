@@ -16,13 +16,15 @@ from agterm_conformance import winproc
 
 WINDOWS = sys.platform == "win32"
 PROC_ROOT = Path("/proc")
-EXEC_WAIT = 0.5  # the longest time that a search waits for processes in an `exec`
+EXEC_WAIT = 0.5  # the longest time that a search waits for one process in an `exec`
+UNREADABLE_AFTER = 5  # reads in a row that show a command line but no environment: no `exec` explains them
 SUPPORTED = WINDOWS or sys.platform.startswith("linux")
 
 
 class AdoptedProcess:
     """Process `pid`, which runs `program`. It is no child of the harness, so its exit status is not known: after its
-    end `returncode` is 0. A pid used again is never taken for it (a pidfd on Linux, the creation time on Windows)."""
+    end `returncode` is 0. A pid used again is never taken for it (a pidfd on Linux, the creation time on Windows).
+    The process group of a helper has only its number, which stays its own while a member lives."""
 
     def __init__(self, pid: int, program: str | os.PathLike[str]) -> None:
         self.pid = pid
@@ -78,7 +80,8 @@ class AdoptedProcess:
         with contextlib.suppress(ProcessLookupError):
             if not self._with_group:
                 leads = os.getpgid(self.pid) == self.pid
-                self._with_group = leads and image(self.pid) != os.path.realpath(self.args[0])
+                # no image: an `exec` or the end of the process, and a helper waits on no child then
+                self._with_group = leads and image(self.pid) not in (None, os.path.realpath(self.args[0]))
             if self._with_group:
                 os.killpg(self.pid, number)
             else:
@@ -111,11 +114,10 @@ def reopened_on(state: str, program: str | os.PathLike[str]) -> list[int]:
     real = os.path.realpath(program)
     names = {os.fsencode(program), os.fsencode(real)}
     parents = {}
-    deadline = time.monotonic() + EXEC_WAIT
     for entry in PROC_ROOT.iterdir():
         if entry.name.isdigit():
             try:
-                environ, words = _environ_and_words(entry, deadline)
+                environ, words = _environ_and_words(entry)
                 if entry_wanted not in b"\0" + environ.replace(b"=", b"\0"):
                     continue
                 if names.intersection(words.split(b"\0")) or os.readlink(entry / "exe") == real:
@@ -125,21 +127,31 @@ def reopened_on(state: str, program: str | os.PathLike[str]) -> list[int]:
     return _without_forks(parents)
 
 
-def _environ_and_words(entry: Path, deadline: float) -> tuple[bytes, bytes]:
-    """The environment and the command line of a process. An `exec` hides them for a moment, or cuts the environment:
-    they are read again until `deadline` if the process is of this user and started after the harness."""
-    while True:
+def _environ_and_words(entry: Path) -> tuple[bytes, bytes]:
+    """The environment and the command line of a process, read again while an `exec` hides or cuts them. An `exec` hides
+    the command line too, thus a process that shows it and no environment is soon left out: an ssh login is never
+    readable."""
+    deadline = time.monotonic() + EXEC_WAIT
+    unreadable = 0
+    while unreadable < UNREADABLE_AFTER and time.monotonic() < deadline:
+        words, environ = (entry / "cmdline").read_bytes(), b""
         with contextlib.suppress(PermissionError):
-            environ, words = (entry / "environ").read_bytes(), (entry / "cmdline").read_bytes()
-            if environ.endswith(b"\0") and words:
-                return environ, words
-        state, *_, started = _stat(entry)[:20]
-        # not the owner of `entry`: during an `exec` that can be root
-        user = int((entry / "status").read_text().split("\nUid:", 1)[1].split()[0])
-        own = user == os.getuid() and int(started) >= int(_stat(Path("/proc/self"))[19])
-        if not own or state in ("Z", "X") or time.monotonic() >= deadline:
-            return b"", b""
+            environ = (entry / "environ").read_bytes()
+        if words and environ.endswith(b"\0"):
+            return environ, words
+        if not _own_and_newer(entry):
+            break
+        unreadable = unreadable + 1 if words else 0
         time.sleep(0.005)
+    return b"", b""
+
+
+def _own_and_newer(entry: Path) -> bool:
+    """Whether a process runs, is of this user and started after the harness."""
+    state, *_, started = _stat(entry)[:20]
+    # not the owner of `entry`: during an `exec` that can be root
+    user = int((entry / "status").read_text().split("\nUid:", 1)[1].split()[0])
+    return state not in ("Z", "X") and user == os.getuid() and int(started) >= int(_stat(Path("/proc/self"))[19])
 
 
 def reopened_in(job: winproc.Job, argv: list[str], helper_flag: str, timeout: float) -> list[int]:
@@ -203,11 +215,11 @@ def _proc_matches(wanted: str) -> list[tuple[int, int]]:
 
 
 def image(pid: int) -> str | None:
-    """The file that `pid` runs, or None when it is gone or not readable."""
+    """The file that `pid` runs, also after its removal, or None when it is gone or not readable."""
     if WINDOWS:
         return winproc.image_path(pid)
     try:
-        return os.readlink(PROC_ROOT / str(pid) / "exe")
+        return os.readlink(PROC_ROOT / str(pid) / "exe").removesuffix(" (deleted)")
     except OSError:
         return None
 

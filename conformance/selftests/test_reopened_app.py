@@ -5,9 +5,11 @@ instance's own state directory (by its own job on Windows) and ends it, with or 
 import contextlib
 import os
 import re
+import shutil
 import signal
 import subprocess
 import sys
+import time
 from collections.abc import Callable
 from pathlib import Path
 
@@ -120,6 +122,27 @@ def test_a_helper_ends_only_when_what_it_started_ends(tmp_path: Path) -> None:
             os.killpg(helper.pid, signal.SIGKILL)
 
 
+@pytest.mark.skipif(WINDOWS, reason="a signal ends one process on Windows")
+@pytest.mark.parametrize("seen", ["running", "removed", "unreadable"])
+def test_a_signal_to_the_app_leaves_its_children_alone(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, seen: str
+) -> None:
+    program = tmp_path / "ngterm"
+    shutil.copy(os.path.realpath("/bin/sh"), program)
+    app = subprocess.Popen([program, "-c", "sleep 30 & echo $!; wait"], stdout=subprocess.PIPE, process_group=0)
+    assert app.stdout is not None
+    child = int(app.stdout.readline())
+    if seen == "removed":
+        program.unlink()
+    if seen == "unreadable":
+        monkeypatch.setattr(adopted_process, "image", lambda pid: None)
+    try:
+        adopted_process.AdoptedProcess(app.pid, program).terminate()
+        assert app.wait(10) == -signal.SIGTERM and adopted_process.alive(child)
+    finally:
+        os.killpg(app.pid, signal.SIGKILL)
+
+
 @pytest.mark.skipif(WINDOWS, reason="the fake's quit window only ends it")
 def test_a_stop_ends_the_app_that_its_own_quit_starts_again(
     adapter: Adapter, roots: list[Path], monkeypatch: pytest.MonkeyPatch
@@ -178,6 +201,44 @@ def test_the_search_for_a_reopened_app_leaves_out_a_child_that_has_its_state_and
         parent.wait()
 
 
+def _proc_of_only(pid: int, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, **files: bytes) -> None:
+    """A /proc with this process only, and with `files` in place of its own ones."""
+    entry = tmp_path / "proc" / str(pid)
+    entry.mkdir(parents=True)
+    for name in ("cmdline", "environ", "exe", "stat", "status"):
+        if name in files:
+            (entry / name).write_bytes(files[name])
+        else:
+            (entry / name).symlink_to(f"/proc/{pid}/{name}")
+    monkeypatch.setattr(adopted_process, "PROC_ROOT", tmp_path / "proc")
+
+
+@pytest.mark.skipif(WINDOWS, reason="a process's environment is not readable on Windows")
+def test_the_search_for_a_reopened_app_reads_the_environment_that_a_shell_splits_at_its_start(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A shell puts a NUL on the `=` of each variable for a moment."""
+    files = {"environ": b"HOME\0/\0NGTERM_STATE_DIR\0/state\0", "cmdline": b"sh\0/ngterm\0"}
+    _proc_of_only(os.getpid(), tmp_path, monkeypatch, **files)
+    assert adopted_process.reopened_on("NGTERM_STATE_DIR=/state", "/ngterm") == [os.getpid()]
+    assert adopted_process.reopened_on("NGTERM_STATE_DIR=/stat", "/ngterm") == []
+
+
+@pytest.mark.skipif(WINDOWS, reason="a process's environment is not readable on Windows")
+@pytest.mark.parametrize(
+    ("cmdline", "exec_wait"), [(b"sshd-session\0", 60), (b"", 0.1)], ids=["never readable", "long exec"]
+)
+def test_the_search_for_a_reopened_app_does_not_wait_for_a_process_that_stays_unreadable(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, cmdline: bytes, exec_wait: float
+) -> None:
+    monkeypatch.setattr(adopted_process, "EXEC_WAIT", exec_wait)
+    _proc_of_only(os.getpid(), tmp_path, monkeypatch, environ=b"", cmdline=cmdline)
+    (tmp_path / "proc" / str(os.getpid()) / "environ").chmod(0)
+    start = time.monotonic()
+    assert adopted_process.reopened_on("NGTERM_STATE_DIR=/state", "/ngterm") == []
+    assert time.monotonic() - start < 10
+
+
 @pytest.mark.skipif(WINDOWS, reason="a process's environment is not readable on Windows")
 def test_the_search_for_a_reopened_app_finds_the_helper_while_it_becomes_the_app(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
@@ -187,10 +248,7 @@ def test_the_search_for_a_reopened_app_finds_the_helper_while_it_becomes_the_app
     program.write_text('#!/bin/sh\nexec "$0"\n')
     program.chmod(0o755)
     process = subprocess.Popen([program], env={**os.environ, "NGTERM_STATE_DIR": os.fspath(tmp_path)})
-    # a /proc with this process only makes each search fast
-    (tmp_path / "proc").mkdir()
-    (tmp_path / "proc" / str(process.pid)).symlink_to(f"/proc/{process.pid}")
-    monkeypatch.setattr(adopted_process, "PROC_ROOT", tmp_path / "proc")
+    _proc_of_only(process.pid, tmp_path, monkeypatch)
     try:
         found = [adopted_process.reopened_on(f"NGTERM_STATE_DIR={tmp_path}", program) for _ in range(500)]
         assert found.count([process.pid]) == len(found)
