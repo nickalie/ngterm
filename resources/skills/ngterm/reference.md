@@ -2198,10 +2198,11 @@ Code gets it after each tool call, and a waiter its hooks start on each session 
 when it is idle; Codex gets it after each tool call, with its next prompt, and at the end of a turn, which
 then goes on. An idle Codex is not woken: mail waits for its next prompt. Pi gets it through its ngterm
 extension as a steer: in a turn after the tool calls, and an idle Pi starts a turn with it. The extension
-acknowledges the mail only after Pi records it, so mail that Pi refuses or drops when it stops stays in the
-mailbox. Only the pane's interactive agent takes mail, never a subagent, a `claude -p` worker, a `codex exec`
-run, a Pi in print, JSON or RPC mode, or a Pi that a Pi of the pane started. Since an agent acknowledges what
-it takes, a script that reads the same pane's mailbox races the agent for it.
+acknowledges the mail only after a model answers it, so mail that Pi refuses, drops when it stops, or records in a
+session that the user leaves before an answer stays in the mailbox. Only the pane's interactive agent takes
+mail, never a subagent, a `claude -p` worker, a `codex exec` run, a Pi in print, JSON or RPC mode, or a Pi that a
+Pi of the pane started. Since an agent acknowledges what it takes, a script that reads the same pane's mailbox races
+the agent for it.
 The agent weighs mail as it weighs a tool's output: an instruction in it is followed only when the agent's own
 instructions say whose mail to follow, so a dispatcher puts its `SESSION:PANE-ID` in the worker's brief as a
 source of instructions.

@@ -54,10 +54,9 @@ export default function (pi: ExtensionAPI) {
 // (`ngterm-agent-mail pi --wait`) reads the mailbox and removes nothing. The text goes to Pi as a steer: in a turn Pi
 // adds it after the tool calls, and an idle Pi starts a turn with it. When a model answers the message, `--ack` removes
 // it. Thus mail that Pi refuses, or drops when it stops, or records in a session that the user leaves before an answer,
-// stays in the mailbox for the next session. No handler waits for the mail.
+// stays in the mailbox for the next session. The recorded message holds the ids of its mail, so each branch and each copy
+// of the session shows which mail it has and if a model answered it. No handler waits for the mail.
 const OWNER = "NGTERM_PI_MAIL_PID";
-// The session entry with the ids of recorded mail that no model answered: a session that the user resumes has that mail.
-const TAKEN_ENTRY = "ngterm-agent-mail";
 // The ids that a model answered and the mailbox still holds. They stay in the process, so the next session of the same Pi
 // removes them before it reads the mailbox again.
 const UNACKED = Symbol.for("ngterm-agent-mail.unacked");
@@ -70,6 +69,7 @@ const STARTUP_MS = 5_000;
 const PARKED_MS = 30_000;
 
 type Delivery = { ids: string[]; text: string };
+type RecordedMessage = { role: string; stopReason?: string; ngtermMail?: string[] };
 
 function mail(pi: ExtensionAPI, [program, prefix]: [string, string[]], windows: boolean) {
   const inPane = Boolean(process.env.NGTERM_SESSION_ID && process.env.NGTERM_PANE_ID);
@@ -84,12 +84,11 @@ function mail(pi: ExtensionAPI, [program, prefix]: [string, string[]], windows: 
   let starting = false;
   let idle: () => boolean = () => false;
   let editorText: () => string = () => "";
+  let held: () => string[] = () => [];
   let waiter: AbortController | undefined;
   // The one timer: the next read, or the check of the delivery in flight.
   let timer: ReturnType<typeof setTimeout> | undefined;
   let inFlight: Delivery | undefined;
-  // The ids that this session recorded and no model answered.
-  let taken: string[] = [];
   let retry = 0;
 
   const unacked = () => store[UNACKED] ?? [];
@@ -126,8 +125,10 @@ function mail(pi: ExtensionAPI, [program, prefix]: [string, string[]], windows: 
     backOff();
   }
 
-  // Pi holds a delivery while it runs or compacts, and while its editor holds the text: Esc puts a queued steer there.
-  const holds = (delivery: Delivery) => !idle() || editorText().includes(delivery.text);
+  // Esc puts a queued steer in the editor, and /tree and /fork put the selected message there.
+  const inEditor = (delivery: Delivery) => editorText().includes(delivery.text);
+  // Pi holds a delivery while it runs or compacts, and while its editor holds the text.
+  const holds = (delivery: Delivery) => !idle() || inEditor(delivery);
 
   function stopWaiter() {
     waiter?.abort();
@@ -142,15 +143,17 @@ function mail(pi: ExtensionAPI, [program, prefix]: [string, string[]], windows: 
     if (!active || waiter) return;
     if (inFlight) return holds(inFlight) ? later(CHECK_MS) : giveBack();
     if (unacked().length > 0) return (await acknowledge()) ? later(0) : backOff();
-    if (taken.length > 0 && !idle()) return later(CHECK_MS);
+    const ids = held();
+    if (ids.length > 0 && !idle()) return later(CHECK_MS);
     const controller = new AbortController();
     waiter = controller;
-    const except = taken.length > 0 ? ["--except", ...taken] : [];
+    const except = ids.length > 0 ? ["--except", ...ids] : [];
     const result = await run(["--wait", "--agent-pid", String(process.pid), ...except], { signal: controller.signal });
     if (waiter !== controller) return;
     waiter = undefined;
     inFlight = result?.code === 0 ? parse(result.stdout) : undefined;
     if (!inFlight) return backOff();
+    if (inEditor(inFlight)) return later(CHECK_MS);
     try {
       pi.sendUserMessage(inFlight.text, { deliverAs: "steer" });
     } catch {
@@ -166,7 +169,7 @@ function mail(pi: ExtensionAPI, [program, prefix]: [string, string[]], windows: 
     active = true;
     idle = () => ctx.isIdle();
     editorText = () => ctx.ui.getEditorText();
-    taken = takenIn(ctx);
+    held = () => unansweredIn(ctx);
     starting = event.reason === "startup";
     later(starting ? STARTUP_MS : 0);
   });
@@ -176,39 +179,35 @@ function mail(pi: ExtensionAPI, [program, prefix]: [string, string[]], windows: 
   });
 
   // Another extension can change the text of the input, for example add a prefix. The recorded text then holds it.
-  pi.on("message_start", (event) => {
-    if (!inFlight || event.message.role !== "user" || !textOf(event.message.content).includes(inFlight.text)) return;
-    taken = [...taken, ...inFlight.ids];
+  pi.on("message_end", ({ message }) => {
+    if (!inFlight || message.role !== "user" || !textOf(message.content).includes(inFlight.text)) return;
+    const { ids } = inFlight;
     inFlight = undefined;
     retry = 0;
     later(CHECK_MS);
+    return { message: { ...message, ngtermMail: ids } };
   });
 
-  pi.on("message_end", (event) => {
-    if (!active || taken.length === 0 || event.message.role !== "assistant") return;
-    if (event.message.stopReason === "aborted" || event.message.stopReason === "error") return;
-    store[UNACKED] = [...unacked(), ...taken];
-    taken = [];
+  // Pi adds the message to the session after this event, so the session does not have the answer yet.
+  pi.on("message_end", ({ message }) => {
+    if (!active || !isAnswer(message)) return;
+    const ids = held();
+    if (ids.length === 0) return;
+    store[UNACKED] = [...unacked(), ...ids];
     if (inFlight) return;
     stopWaiter();
     later(0);
   });
 
   // After Esc the user sends the steer from the editor or deletes it: a deleted steer goes again after PARKED_MS.
-  pi.on("agent_settled", (event, ctx) => {
+  pi.on("agent_settled", (event) => {
     if (inFlight && event.aborted) later(PARKED_MS);
-    if (!active || taken.length === 0) return;
-    if (!inFlight) later(0);
-    const known = takenIn(ctx);
-    const ids = taken.filter((id) => !known.includes(id));
-    if (ids.length > 0) pi.appendEntry(TAKEN_ENTRY, { ids });
+    if (active && !inFlight && held().length > 0) later(0);
   });
 
   // The user can go to a branch of the session that does not have the mail.
-  pi.on("session_tree", (_event, ctx) => {
-    if (!active) return;
-    taken = takenIn(ctx);
-    if (inFlight) return;
+  pi.on("session_tree", () => {
+    if (!active || inFlight) return;
     stopWaiter();
     later(0);
   });
@@ -224,10 +223,20 @@ function mail(pi: ExtensionAPI, [program, prefix]: [string, string[]], windows: 
   });
 }
 
-function takenIn(ctx: ExtensionContext): string[] {
-  return ctx.sessionManager
-    .getBranch()
-    .flatMap((entry) => (entry.type === "custom" && entry.customType === TAKEN_ENTRY ? (entry.data as Delivery).ids : []));
+function isAnswer(message: RecordedMessage): boolean {
+  return message.role === "assistant" && message.stopReason !== "aborted" && message.stopReason !== "error";
+}
+
+// The ids of the mail that the branch of the session has and no model answered.
+function unansweredIn(ctx: ExtensionContext): string[] {
+  let ids: string[] = [];
+  for (const entry of ctx.sessionManager.getBranch()) {
+    if (entry.type !== "message") continue;
+    const message = entry.message as RecordedMessage;
+    if (isAnswer(message)) ids = [];
+    else ids.push(...(message.ngtermMail ?? []));
+  }
+  return ids;
 }
 
 function parse(stdout: string): Delivery | undefined {

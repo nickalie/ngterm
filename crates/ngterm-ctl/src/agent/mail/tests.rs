@@ -85,6 +85,14 @@ fn wait_is_claude_codes_alone() {
 }
 
 #[test]
+fn except_is_for_the_wait_only() {
+    let argv = ["ngtermctl", "agent", "mail", "pi", "--ack", "m1", "--except", "m2"];
+    let error = Ngtermctl::try_parse_from(argv).unwrap_err();
+    assert_eq!(error.kind(), clap::error::ErrorKind::MissingRequiredArgument);
+    assert!(error.to_string().contains("--wait"), "{error}");
+}
+
+#[test]
 fn only_the_panes_interactive_agent_takes_mail() {
     let cli = MapEnv::default().with("CLAUDE_CODE_ENTRYPOINT", "cli");
     let headless = MapEnv::default().with("CLAUDE_CODE_ENTRYPOINT", "sdk-cli");

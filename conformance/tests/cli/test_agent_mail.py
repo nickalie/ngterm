@@ -36,8 +36,12 @@ pytestmark = pytest.mark.requires(
 
 # How long a waiter may take: it holds its first read a second and reads every half second.
 WAITER_TIMEOUT = 20.0
+# The most messages one read returns.
+MAX_BATCH = 32
 # How long a real Pi may take for one step. Its long tool runs for as long, so only an abort ends it.
 PI_TIMEOUT = 60.0
+# How long to look for a run that Pi must not start: more than a read of the waiter and the send take.
+PI_SETTLE = 3.0
 PI = shutil.which("pi")
 
 
@@ -328,7 +332,8 @@ def _pi_waiter(pane: Pane, *extra: str, env: dict[str, str] | None = None) -> Cl
 
 
 def test_pis_waiter_hands_the_mail_over_and_keeps_it_until_the_ack(pane, ctl):
-    """Pi's extension reads with `--wait` and removes the mail with `--ack` only when Pi records the message."""
+    """Pi's extension reads with `--wait` and removes the mail with `--ack` only when a model of Pi
+    answers the message."""
     sender = Pane(pane.cli, ctl)
     try:
         waiter = _pi_waiter(pane)
@@ -341,7 +346,7 @@ def test_pis_waiter_hands_the_mail_over_and_keeps_it_until_the_ack(pane, ctl):
         delivery = json.loads(result.stdout)
         assert delivery["text"] == _one(sender.address, "review the patch")
         assert len(delivery["ids"]) == 1
-        # Pi has not recorded it yet: a stop or a refusal here must not lose it
+        # No model has answered it yet: a stop or a refusal here must not lose it
         assert pane.waiting() == ["review the patch"]
         acked = pane.cli.local(
             "agent", "mail", "pi", "--ack", *delivery["ids"], "--socket", str(pane.cli.instance.socket),
@@ -379,15 +384,21 @@ def test_pis_waiter_hands_over_every_waiting_message_at_once(pane):
 
 
 def test_pis_waiter_leaves_out_the_messages_that_pi_has(pane):
-    pane.send("recorded")
+    # a full batch: the app leaves the held messages out before it limits the batch
+    recorded = [f"recorded {number}" for number in range(MAX_BATCH)]
+    for body in recorded:
+        pane.send(body)
     held = json.loads(_finished(_pi_waiter(pane)).stdout)["ids"]
+    assert len(held) == MAX_BATCH
     waiter = _pi_waiter(pane, "--except", *held)
     wait_until(lambda: _claimed_by(_claim(pane), waiter))
     pane.send("new")
     delivery = json.loads(_finished(waiter).stdout)
     assert delivery["text"] == _one_outside("new")
     assert set(delivery["ids"]).isdisjoint(held)
-    assert pane.waiting() == ["recorded", "new"]
+    acked = pane.cli("msg", "ack", *delivery["ids"], "--as", pane.address)
+    assert acked.returncode == 0, acked
+    assert pane.waiting() == recorded
 
 
 def _finished(waiter: CliProcess):
@@ -591,6 +602,27 @@ class TestRealPi:
         wait_until(lambda: len(stub_model.requests) > 1, timeout=PI_TIMEOUT)
         assert _copies(stub_model.requests[1]) == 1
         assert stub_model.requests[1][-1] == ("user", "go on")
+        wait_until(lambda: pane.waiting() == [], timeout=PI_TIMEOUT)
+        assert len(stub_model.requests) == 2
+        pi.quit()
+
+    def test_mail_that_the_user_selects_in_the_tree_waits_in_the_editor(self, pane, tmp_path, stub_model):
+        pi = _pi_with_mail_in_a_turn(pane, tmp_path, stub_model)
+        pi.quit()
+        pi.start("-c")
+        pi.type("/tree\n")
+        wait_until(lambda: "Session Tree" in pi.screen(), timeout=PI_TIMEOUT)
+        pi.type("\x1b[A")
+        pi.type("\n")
+        wait_until(lambda: "Summarize branch?" in pi.screen(), timeout=PI_TIMEOUT)
+        pi.type("\n")
+        wait_until(lambda: "Navigated to selected point" in pi.screen(), timeout=PI_TIMEOUT)
+        settled = clock.monotonic() + PI_SETTLE
+        wait_until(lambda: clock.monotonic() >= settled)
+        assert len(stub_model.requests) == 1
+        pi.type("\n")
+        wait_until(lambda: len(stub_model.requests) > 1, timeout=PI_TIMEOUT)
+        assert _copies(stub_model.requests[1]) == 1
         wait_until(lambda: pane.waiting() == [], timeout=PI_TIMEOUT)
         assert len(stub_model.requests) == 2
         pi.quit()

@@ -389,10 +389,11 @@ and how this build does it where the OS matters:
   tool call, at the end of a turn (which then goes on), with Codex's next prompt, and an idle Claude Code is woken by
   an `asyncRewake` waiter. The Pi extension waits for mail with `agent mail pi --wait`, gives it to Pi as a steer
   (in a turn after the tool calls, and an idle Pi starts a turn with it) and removes it with `--ack` only after a
-  model answers it. If the user leaves the session before an answer, the next session gets the mail. A session entry
-  (`ngterm-agent-mail`) holds the ids of unanswered mail, so a Pi that continues that session gets no second copy. Only the pane's interactive agent takes it, never a subagent, a `claude -p` worker, a `codex exec` run,
-  a Pi in print, JSON or RPC mode, or a Pi that a Pi of the pane started. An agent weighs mail like any text it did
-  not get from the user, so tell it whose mail to follow.
+  model answers it. If the user leaves the session before an answer, the next session gets the mail. The recorded message
+  holds the ids of its mail (`ngtermMail`), so a Pi that continues that session, or a branch or copy of it that has the
+  message, gets no second copy. Only the pane's interactive agent takes it, never a subagent, a `claude -p` worker, a
+  `codex exec` run, a Pi in print, JSON or RPC mode, or a Pi that a Pi of the pane started. An agent weighs mail like
+  any text it did not get from the user, so tell it whose mail to follow.
 - Session info (v0.40): `ngtermctl session info TEXT [--markdown] [--hide-after SEC]` draws an activity line below
   the sidebar row; `--clear` removes it. Inline bold, italic, code, `^[text](color: "green")` and
   `^[text](dim: true)` are supported. A positive expiry restarts on every successful set, even with identical text;

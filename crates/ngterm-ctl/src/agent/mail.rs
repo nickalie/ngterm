@@ -79,7 +79,7 @@ const SESSION_META_CAP: u64 = 4 * 1024 * 1024;
                   wakes an idle Claude Code. Only the pane's interactive agent takes mail: a subagent's event, a \
                   `claude -p` worker or a `codex exec` run takes nothing. Prints nothing when there is no mail. \
                   For pi (its extension runs it): --wait prints the waiting mail as JSON and removes nothing, and \
-                  --ack removes the messages that Pi took."
+                  --ack removes the messages that a model of Pi answered."
 )]
 pub struct Mail {
     #[arg(help = "The agent: claude, codex or pi.")]
@@ -95,7 +95,7 @@ pub struct Mail {
         long,
         num_args = 1..,
         value_name = "ID",
-        help = "Remove these messages, which Pi took (pi only)."
+        help = "Remove these messages, which a model of Pi answered (pi only)."
     )]
     ack: Vec<String>,
 
