@@ -82,7 +82,7 @@ pub fn install(core: &mut Core, runtime: &Runtime) {
 /// running in `directory` is asked to hand its sessions over to the staged `ngterm-session`, and a committed handoff is
 /// recorded, so the sessions it carried over are not offered for reset as predating this build
 /// ([`record_handoff`]); a failed one records nothing, and the reset offer stands. Nothing without a running server
-/// or a staged id (an unstaged build checks no build). Before any pane attaches: after a committed handoff each pane's
+/// or an expected build (an executable that cannot be read, or a staged id written for another binary). Before any pane attaches: after a committed handoff each pane's
 /// `ngterm-session attach` finds the staged build and asks for nothing; after a failed one each asks the old server
 /// once more (a process of its own, it never saw this attempt), which answers with the same failure at once and
 /// disconnects nobody, and the pane attaches to it (to its session the old server holds under the name from before the

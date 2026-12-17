@@ -84,9 +84,6 @@ use lifecycle::{Graces, Lifecycle, StopReason};
 use pane::{Limits, Panes};
 use upkeep::{UPKEEP_INTERVAL, UPKEEP_POLL, Upkeep};
 
-/// The build id a server without a staged id reports in its welcome ([`crate::build_id::UNSTAGED`]).
-pub const BUILD_ID: &str = crate::build_id::UNSTAGED;
-
 /// The capability of a server that runs detached from whoever started it ([`spawn::current_process_is_detached`]),
 /// so it outlives its launcher.
 pub const CAPABILITY_DETACHED: &str = "server.detached.v1";
@@ -130,7 +127,7 @@ pub struct ServerConfig {
 impl Default for ServerConfig {
     fn default() -> Self {
         Self {
-            build: BUILD_ID.to_owned(),
+            build: crate::build_id::built().to_owned(),
             graces: Graces::default(),
             client_queue_limit: clients::DEFAULT_QUEUE_LIMIT,
             resync_budget: ResyncBudget::default(),
@@ -948,8 +945,7 @@ mod tests {
     #[test]
     fn the_default_config_reports_the_crate_build() {
         let config = ServerConfig::default();
-        assert_eq!(config.build, BUILD_ID);
-        assert!(BUILD_ID.starts_with("ngterm-session "));
+        assert_eq!(config.build, crate::build_id::built());
         assert_eq!(config.graces, Graces::default());
         assert_eq!(config.client_queue_limit, clients::DEFAULT_QUEUE_LIMIT);
         assert_eq!(config.resync_budget, ResyncBudget::default());

@@ -20,21 +20,44 @@
 //! same-sized builds. Hashing the binary at run time would close that, at the cost of reading the whole binary at
 //! every start (debug builds are about 100 MB).
 //!
-//! An executable with no staged id beside it (a cargo build run in place, as the tests do) reports [`UNSTAGED`], and a
-//! client starting one expects no build: no handoff is ever started for it.
+//! An executable with no staged id beside it reports the id it was built with ([`built`]): its version, its protocol and
+//! the commit it recorded. The release packages and installers carry no staged id, because an install keeps no
+//! modification time to the nanosecond, and a cargo build run in place has none. A client starting such an executable
+//! expects its own built id, because the app and the `ngterm-session` beside it come from one build. Thus an update
+//! between two releases hands the sessions over. Two builds of one version, protocol and commit pass for each other.
 //!
 //! A stager publishes the binary by renaming it into place, then the id file the same way (Task 25's `stage.sh`).
 
 use std::fs;
 use std::io;
 use std::path::{Path, PathBuf};
+use std::sync::OnceLock;
 use std::time::UNIX_EPOCH;
 
 /// The staged id, relative to the staged root.
 pub const STAGED_FILE: &str = "share/ngterm/session-BUILD";
 
-/// The id of an executable with no staged id beside it.
-pub const UNSTAGED: &str = concat!("ngterm-session ", env!("CARGO_PKG_VERSION"));
+/// The id of an executable with no staged id beside it: `ngterm-session <version> protocol <protocol>`, then
+/// ` commit <commit>` when the build recorded one (`NGTERM_BUILD_COMMIT`, which every release build sets).
+#[must_use]
+pub fn built() -> &'static str {
+    static BUILT: OnceLock<String> = OnceLock::new();
+    BUILT.get_or_init(|| built_id(option_env!("NGTERM_BUILD_COMMIT")))
+}
+
+/// [`built`] for the recorded `commit`; a blank one counts as none.
+fn built_id(commit: Option<&str>) -> String {
+    let mut id = format!(
+        "ngterm-session {} protocol {}",
+        env!("CARGO_PKG_VERSION"),
+        crate::protocol::PROTOCOL_VERSION
+    );
+    if let Some(commit) = commit.map(str::trim).filter(|commit| !commit.is_empty()) {
+        id.push_str(" commit ");
+        id.push_str(commit);
+    }
+    id
+}
 
 /// The staged id beside a binary, with the binary's stat it was written for.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -133,32 +156,36 @@ fn staged_file(executable: &Path) -> Option<PathBuf> {
 }
 
 /// The build a client expects of a server started from `executable`: the staged id when it is the one written for that
-/// binary as it is now; `None` without one (no build check), or when it was written for another binary (an update
-/// caught halfway: no check this time, rather than a handoff to a build the id does not name).
+/// binary as it is now, and [`built`] without a staged id. `None` when the executable cannot be read (no build check),
+/// or when the staged id was written for another binary (an update caught halfway: no check this time, rather than a
+/// handoff to a build the id does not name).
 #[must_use]
 pub fn expected(executable: &Path) -> Option<String> {
-    let staged = Staged::beside(executable)?;
-    (Stat::of(executable).ok()? == staged.binary).then_some(staged.id)
+    let binary = Stat::of(executable).ok()?;
+    match Staged::beside(executable) {
+        Some(staged) => (binary == staged.binary).then_some(staged.id),
+        None => Some(built().to_owned()),
+    }
 }
 
-/// The id of a server process that failed to verify its staged id (`<UNSTAGED> unverified <pid>`): unique to the
+/// The id of a server process that failed to verify its staged id (`<built> unverified <pid>`): unique to the
 /// process, so it equals no build a client expects.
 #[must_use]
 pub fn unverified(pid: u32) -> String {
-    format!("{UNSTAGED} unverified {pid}")
+    format!("{} unverified {pid}", built())
 }
 
 /// This process's build id, read once at its start: the staged id beside its executable when it verifies (the
-/// executable's stat before and after reading it, and on Linux the running image, all match it), [`UNSTAGED`] without
+/// executable's stat before and after reading it, and on Linux the running image, all match it), [`built`] without
 /// one, else [`unverified`].
 #[must_use]
 pub fn of_this_process() -> String {
     let Ok(executable) = std::env::current_exe() else {
-        return UNSTAGED.to_owned();
+        return built().to_owned();
     };
     let before = Stat::of(&executable).ok();
     let Some(staged) = Staged::beside(&executable) else {
-        return UNSTAGED.to_owned();
+        return built().to_owned();
     };
     let after = Stat::of(&executable).ok();
     let verified = before == Some(staged.binary) && after == before && is_running_image(&executable);
@@ -226,7 +253,11 @@ mod tests {
         let executable = root.path().join("bin").join("ngterm-session");
         fs::create_dir_all(executable.parent().unwrap()).unwrap();
         fs::write(&executable, b"build a").unwrap();
-        assert_eq!(expected(&executable), None, "nothing staged: no check");
+        assert_eq!(
+            expected(&executable).as_deref(),
+            Some(built()),
+            "nothing staged: the built id"
+        );
         let written = Staged::write_beside(&executable, "a").unwrap();
         assert_eq!(Staged::beside(&executable), Some(written));
         assert_eq!(expected(&executable), Some("a".to_owned()));
@@ -247,13 +278,33 @@ mod tests {
     #[test]
     fn an_unverified_id_is_its_process_own() {
         assert_ne!(unverified(1), unverified(2));
-        assert!(unverified(7).starts_with(UNSTAGED));
-        assert!(UNSTAGED.starts_with("ngterm-session "));
+        assert!(unverified(7).starts_with(built()));
     }
 
     #[test]
-    fn this_unstaged_test_binary_reports_the_unstaged_id() {
-        assert_eq!(of_this_process(), UNSTAGED);
+    fn the_built_id_names_the_version_the_protocol_and_a_recorded_commit() {
+        let version = env!("CARGO_PKG_VERSION");
+        let protocol = crate::protocol::PROTOCOL_VERSION;
+        assert_eq!(built_id(None), format!("ngterm-session {version} protocol {protocol}"));
+        assert_eq!(built_id(Some(" ")), built_id(None), "a blank commit is none");
+        assert_eq!(
+            built_id(Some("1234abcd")),
+            format!("ngterm-session {version} protocol {protocol} commit 1234abcd")
+        );
+        assert_eq!(built(), built_id(option_env!("NGTERM_BUILD_COMMIT")));
+        // what a release before the built id reported, `ngterm-session <version>`, is never a build's id now
+        assert_ne!(built_id(None), format!("ngterm-session {version}"));
+    }
+
+    #[test]
+    fn this_unstaged_test_binary_reports_the_built_id() {
+        assert_eq!(of_this_process(), built());
+    }
+
+    #[test]
+    fn an_executable_that_cannot_be_read_is_expected_to_be_no_build() {
+        let root = tempfile::tempdir().unwrap();
+        assert_eq!(expected(&root.path().join("bin").join("ngterm-session")), None);
     }
 
     #[cfg(target_os = "linux")]

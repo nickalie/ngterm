@@ -2,7 +2,8 @@
 //! build in Live mode on a private Xvfb (lavapipe) runs a staged `ngterm-session` (a copy of the cargo-built one with
 //! a build id staged beside it, as `scripts/stage.sh` stages it, named by the debug build's `NGTERM_SESSION_PATH`):
 //!
-//! - **The update**: the app quits with a live session running under build A and is relaunched on build B. Its launch
+//! - **The update**: the app quits with a live session running under build A and is relaunched on build B, staged
+//!   with an id or in the release layout with none (its built id). Its launch
 //!   asks A's server to hand the sessions over (`session_host::update`): B's server runs the same shell (its leader
 //!   pid), the pane reattaches with its screen and takes input, the build record says the sessions were handed over,
 //!   so a reset finds none predating the build. Before the quit, an orphan session no pane claims is pruned and the
@@ -39,15 +40,18 @@ use support::{GPUI, Sandbox, TestResult, have, lavapipe_icd};
 const QUIT_DEADLINE: Duration = Duration::from_secs(10);
 
 /// A staged root `<sandbox>/<name>` holding a copy of `executable` as `bin/ngterm-session` with the build `id` staged
-/// beside it, renamed into place as `scripts/stage.sh` does; the staged executable. A child writes the copy, so no
-/// child another test forks meanwhile holds it open for writing when it starts (`fakes::copy_executable`).
-fn stage(sandbox: &Sandbox, executable: &Path, name: &str, id: &str) -> TestResult<PathBuf> {
+/// beside it, renamed into place as `scripts/stage.sh` does, or with none, as a release package has it; the staged
+/// executable. A child writes the copy, so no child another test forks meanwhile holds it open for writing when it
+/// starts (`fakes::copy_executable`).
+fn stage(sandbox: &Sandbox, executable: &Path, name: &str, id: Option<&str>) -> TestResult<PathBuf> {
     let staged = sandbox.path(name).join("bin/ngterm-session");
     std::fs::create_dir_all(staged.parent().ok_or("no parent")?)?;
     let temporary = staged.with_extension("new");
     ngterm_host::fakes::copy_executable(executable, &temporary)?;
     std::fs::rename(&temporary, &staged)?;
-    Staged::write_beside(&staged, id)?;
+    if let Some(id) = id {
+        Staged::write_beside(&staged, id)?;
+    }
     Ok(staged)
 }
 
@@ -163,6 +167,19 @@ fn quit(sandbox: &mut Sandbox, index: usize, log: &str) -> TestResult {
 
 #[test]
 fn an_update_hands_the_live_sessions_over_to_the_new_build_across_a_relaunch() -> TestResult {
+    update_across_a_relaunch("live-update-test build a", Some("live-update-test build b"))
+}
+
+/// The release packages carry no staged id (`scripts/package-release.sh`): the new build is the binary alone, and its
+/// id is the one it was built with. The old build's id is what a release before that id reported.
+#[test]
+fn an_update_to_a_release_install_with_no_staged_id_hands_the_live_sessions_over() -> TestResult {
+    update_across_a_relaunch("ngterm-session 0.2.14", None)
+}
+
+/// The app quits with a live session on build `id_a` and relaunches on build B: staged with `id_b`, or in the release
+/// layout without a staged id when `None`.
+fn update_across_a_relaunch(id_a: &str, id_b: Option<&str>) -> TestResult {
     if !have("Xvfb") {
         skip!("no Xvfb");
     }
@@ -174,15 +191,16 @@ fn an_update_hands_the_live_sessions_over_to_the_new_build_across_a_relaunch() -
     };
     let executable = session_executable()?;
     let mut sandbox = Sandbox::new()?;
-    let build_a = stage(&sandbox, &executable, "stage-a", "live-update-test build a")?;
-    let build_b = stage(&sandbox, &executable, "stage-b", "live-update-test build b")?;
+    let build_a = stage(&sandbox, &executable, "stage-a", Some(id_a))?;
+    let build_b = stage(&sandbox, &executable, "stage-b", id_b)?;
+    let id_b = id_b.unwrap_or(ngterm_session::build_id::built());
     let mut sessions = live_sandbox(&lavapipe, &resources, &build_a, &mut sandbox)?;
     let first = sandbox.start_gpui_primary("first.log")?;
     let sid = live_session(&sandbox, "first.log")?;
     print_marker(&sandbox, &sid, "beforeupdate")?;
     let before = running_row(&sandbox, &sid)?;
     let (build, old_server) = server(&sessions.dir).ok_or("no server runs")?;
-    assert_eq!(build, "live-update-test build a");
+    assert_eq!(build, id_a);
     prune_an_orphan(&sandbox, &sessions, &before)?;
     quit(&mut sandbox, first, "first.log")?;
 
@@ -191,7 +209,7 @@ fn an_update_hands_the_live_sessions_over_to_the_new_build_across_a_relaunch() -
     let second = sandbox.start_gpui_primary("second.log")?;
     sandbox.wait_log("second.log", "live sessions handed over to this build")?;
     let (build, new_server) = server(&sessions.dir).ok_or("no server runs after the update")?;
-    assert_eq!(build, "live-update-test build b");
+    assert_eq!(build, id_b);
     assert_ne!(new_server, old_server, "a server of the new build runs the sessions");
     backed(&sandbox, &sid)?;
     let after = running_row(&sandbox, &sid)?;
@@ -203,10 +221,7 @@ fn an_update_hands_the_live_sessions_over_to_the_new_build_across_a_relaunch() -
     shows(&sandbox, &sid, "beforeupdate")?;
     print_marker(&sandbox, &sid, "afterupdate")?;
     let record: Value = serde_json::from_slice(&std::fs::read(sandbox.path("state/session-build.json"))?)?;
-    assert_eq!(
-        (&record["id"], &record["handedOver"]),
-        (&json!("live-update-test build b"), &json!(true))
-    );
+    assert_eq!((&record["id"], &record["handedOver"]), (&json!(id_b), &json!(true)));
     let refused = call(&sandbox, "live.reset", None, json!({ "force": true }))
         .err()
         .ok_or("a reset after a committed handoff found sessions to reset")?;
@@ -382,7 +397,7 @@ fn a_confirmed_reset_reopens_the_app_on_new_sessions() -> TestResult {
     let executable = session_executable()?;
     let mut sandbox = Sandbox::new()?;
     let id = "live-reset-test build";
-    let staged = stage(&sandbox, &executable, "stage", id)?;
+    let staged = stage(&sandbox, &executable, "stage", Some(id))?;
     let sessions = live_sandbox(&lavapipe, &resources, &staged, &mut sandbox)?;
     // this build's record dated after every session the test starts: they predate it, as a failed handoff leaves them
     let changed_at = SystemTime::now().duration_since(SystemTime::UNIX_EPOCH)?.as_secs() + 3600;

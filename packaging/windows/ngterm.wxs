@@ -26,10 +26,10 @@
     the folder while the shared shortcut component uses it, and no later uninstall removes it: each upgrade would leave
     one folder. The one an upgrade from a release with that icon leaves is kept, as the pins made then use its icon.
 
-  Not installed: share\ngterm\session-BUILD, the session server's build id, which names the staged binary's size and
-  modification time to the nanosecond (crates/ngterm-session/src/build_id.rs): an installed file gets the install's
-  time, so the id would never match; without it the installed server runs as an unstaged one (no outdated reason, no
-  handoff), as `cargo run` does.
+  Not installed: share\ngterm\session-BUILD, the session server's staged build id, which names the staged binary's
+  size and modification time to the nanosecond (crates/ngterm-session/src/build_id.rs): an installed file gets the
+  install's time, so the id would never match. Without it the installed server reports the id it was built with
+  (version, protocol, commit), so an upgrade hands the live sessions over to the new version.
 
   Upgrades are major upgrades under the one UpgradeCode below (never change it): the new version is installed over the
   earlier one, which is removed after it (RemoveExistingProducts after InstallExecute). WiX derives each component's

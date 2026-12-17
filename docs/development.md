@@ -1213,8 +1213,12 @@ panes keep a PTY of their own, and an instance with live sessions off starts no 
   client (the `NGTERM_LIVE_*` variables), which the remote path and a terminal outside the app run;
   `ngtermctl clipboard set` writes through `ngterm-session print`. `ngterm-session --help` lists the rest (`list`,
   `kill`, `screen`, `type`, `version`).
-- The update handoff: a launch that finds a server of another build than the staged one (its id in
-  `share/ngterm/session-BUILD`) asks it to hand every session over to the staged binary. The programs keep running
+- The update handoff: a launch that finds a server of another build than the staged one asks it to hand every
+  session over to the staged binary. A build's id is the one in `share/ngterm/session-BUILD`, which `scripts/stage.sh`
+  writes for the binary's size and modification time. Without that file it is the id the binary was built with: its
+  version, protocol and recorded commit (`ngterm_session::build_id::built`). The release packages and installers
+  carry no such file, because an install keeps no modification time to the nanosecond. Thus a release's id comes
+  from its build, and an update from any earlier release hands the sessions over. The programs keep running
   with their terminals: the PTYs pass to the new server (descriptors on Linux and macOS; on Windows the ConPTY handles,
   only on the Windows builds the handoff was proven on). A failed handoff rolls back, the sessions stay with the old
   server, and the app offers the Live sessions reset.
@@ -1830,10 +1834,11 @@ the staged `ngterm`'s Cargo version unless `--version` gives one; an install of 
 one (a major upgrade, installed over it, so that a taskbar pin keeps its target and its icon), in the folder it is
 installed in unless `INSTALLFOLDER` names another. An upgrade that moves the app to another folder removes the earlier
 folder's `PATH` entry. The uninstall removes its files, shortcut, `PATH` entry and the
-application id's registration, and leaves the state and config dirs. The session server's build id
-(`share\ngterm\session-BUILD`) is not installed, so an installed session server hands no sessions over to a new build
-after an upgrade (the .wxs header says why). `scripts/check-msi.ps1` installs an MSI for the current user, checks what
-it installed, upgrades and uninstalls it, on a throwaway machine or account only, as CI does.
+application id's registration, and leaves the state and config dirs. The session server's staged build id
+(`share\ngterm\session-BUILD`) is not installed (the .wxs header says why). Thus the installed session server reports
+the id it was built with, and an upgrade hands its sessions over to the new build ([Live sessions](#live-sessions)).
+`scripts/check-msi.ps1` installs an MSI for the current user, checks what it installed, upgrades and uninstalls it, on
+a throwaway machine or account only, as CI does.
 
 Tests, from Git Bash. The crates as CI runs them ([CI](#ci)), then the suite, which builds the release app, stages it
 into `target/conformance-stage` and runs the protocol, cli, behaviors and ui layers against it (the ui layer drives the

@@ -73,6 +73,7 @@ done
 [[ -z "$(tail -n +3 "$stage/share/ngterm/app-BUILD")" ]] || die "the staged ngterm is a test build, not a release"
 cp -R "$stage" "$work/stage"
 stage="$work/stage"
+# an install keeps no nanosecond mtime, so a staged id never matches: the session server reports its built id
 rm -f "$stage/share/ngterm/session-BUILD"
 if [[ "$(host_os)" != windows ]]; then
   fonts="$(fonts_prefix)"

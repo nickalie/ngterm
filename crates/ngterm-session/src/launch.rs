@@ -150,8 +150,9 @@ impl Runtime {
 }
 
 /// The staged session host's build id beside an executable in `exe_dir`: the id staged for the `ngterm-session` there
-/// as it is now ([`crate::build_id::expected`]), which a server it starts reports; `None` without one (unstaged, or
-/// staged for another binary: an update caught halfway), which turns the outdated reset reason off.
+/// as it is now, else the built id ([`crate::build_id::expected`]), which a server it starts reports; `None` without an
+/// executable, or with an id staged for another binary (an update caught halfway), which turns the outdated reset
+/// reason off.
 #[must_use]
 pub fn bundled_build_id(exe_dir: &Path) -> Option<String> {
     crate::build_id::expected(&exe_dir.join(EXECUTABLE_FILE))
@@ -483,7 +484,7 @@ mod tests {
     }
 
     #[test]
-    fn a_build_id_staged_for_another_binary_or_blank_turns_the_outdated_reason_off() {
+    fn a_build_id_staged_for_another_binary_turns_the_outdated_reason_off_and_a_blank_one_is_the_built_id() {
         let root = staged();
         let bin = root.path().join("bin");
         assert_eq!(bundled_build_id(&bin).as_deref(), Some("0123abcd"));
@@ -491,8 +492,8 @@ mod tests {
         fs::write(bin.join(EXECUTABLE_FILE), "#!/bin/sh\n# another build\n").unwrap();
         assert_eq!(bundled_build_id(&bin), None);
         fs::write(root.path().join(BUILD_ID_PATH), " \n").unwrap();
-        assert_eq!(bundled_build_id(&bin), None);
-        assert_eq!(bundled_build_id(Path::new("/")), None, "no staged root above");
+        assert_eq!(bundled_build_id(&bin).as_deref(), Some(crate::build_id::built()));
+        assert_eq!(bundled_build_id(Path::new("/")), None, "no executable");
     }
 
     #[cfg(unix)]

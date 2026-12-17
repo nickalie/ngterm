@@ -1,7 +1,6 @@
 use std::collections::HashMap;
 
 use super::*;
-use crate::server::BUILD_ID;
 
 fn contract(pairs: &[(&str, &str)]) -> Contract {
     let map: HashMap<String, OsString> = pairs
@@ -260,7 +259,7 @@ fn version_and_help_need_no_namespace() {
     );
     let text = String::from_utf8_lossy(&out);
     assert!(text.contains(&format!("protocol\t{PROTOCOL_VERSION}")), "{text}");
-    assert!(text.contains(BUILD_ID), "{text}");
+    assert!(text.contains(crate::build_id::built()), "{text}");
     let mut out = Vec::new();
     assert_eq!(
         execute(

@@ -127,7 +127,7 @@ pub struct StartOptions {
 
 impl StartOptions {
     /// Start `executable`, waiting up to [`READY_TIMEOUT`], expecting the build staged beside it
-    /// ([`crate::build_id::expected`]; none for an unstaged executable).
+    /// ([`crate::build_id::expected`]: the built id for an executable with no staged id).
     #[must_use]
     pub fn new(executable: impl Into<PathBuf>) -> Self {
         let executable = executable.into();
@@ -1094,8 +1094,8 @@ pub fn spawn_import(executable: &Path, directory: &Path, channel: &Path, token: 
 const IMAGES: &str = "run";
 
 /// A private copy of `executable` in the namespace `directory` (module docs): `run\<size>-<mtime>-<id hash>\bin\
-/// <file>`, with the staged id beside it, written for the copy, when that id is the executable's own
-/// ([`crate::build_id::expected`]).
+/// <file>`, with the id a client expects of the executable ([`crate::build_id::expected`]) staged beside it for the
+/// copy, when there is one.
 /// An existing copy of the same binary is reused; copies no server runs any more are removed first. A copy is made
 /// under a temporary name and renamed into place, so racing starts each end up with a whole one; one made while the
 /// executable changed (between the stat taken before its id was read and the one after the copy) is thrown away and
@@ -1566,16 +1566,23 @@ mod tests {
     }
 
     #[test]
-    fn an_image_of_an_unverified_binary_carries_no_id() {
+    fn an_image_of_an_unverified_binary_carries_no_id_and_one_of_an_unstaged_binary_the_built_id() {
         let (_root, executable) = staged_root(b"build a", Some("a"));
         // the binary replaced, its id not
         std::fs::write(&executable, b"build b, longer").unwrap();
         let namespace = tempfile::tempdir().unwrap();
         let image = private_image(&executable, namespace.path()).unwrap();
-        assert_eq!(crate::build_id::expected(&image), None);
+        assert_eq!(
+            crate::build_id::Staged::beside(&image),
+            None,
+            "the stale id is not carried"
+        );
         let (_unstaged, plain) = staged_root(b"plain", None);
         let image = private_image(&plain, namespace.path()).unwrap();
-        assert_eq!(crate::build_id::expected(&image), None);
+        assert_eq!(
+            crate::build_id::expected(&image).as_deref(),
+            Some(crate::build_id::built())
+        );
     }
 
     #[test]

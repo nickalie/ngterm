@@ -96,8 +96,8 @@ fn is_identity_hex(body: &str) -> bool {
 
 /// The prefix this app's daemons had before the build took its own name, `agterm-`. A server of that time hands its
 /// sessions over to this build's under those names; the importer renames them ([`renamed_legacy_daemon`]), so the
-/// panes that claim them find them again. When the update handoff fails (or none is asked for: an unstaged build
-/// checks no build), the panes run against that server, which still holds them under the old names: there a session
+/// panes that claim them find them again. When the update handoff fails (or none is asked for: the
+/// executable cannot be read), the panes run against that server, which still holds them under the old names: there a session
 /// listed only under its old name stands in for the daemon its pane claims ([`legacy_stand_in`],
 /// [`stood_in_for`]), which `ngterm-session`'s client attaches to and its session host lists, kills, reads and types
 /// to under the pane's own name. A one-time migration: remove it, its call in the handoff's importer and the stand-ins,

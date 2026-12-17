@@ -176,6 +176,7 @@ else
   cp "$FONTS/share/doc/fonts/"* "$ROOT/share/doc/fonts/"
 fi
 bundle_vc_runtime "$ROOT/bin"
+# an install keeps no nanosecond mtime, so a staged id never matches: the session server reports its built id
 rm -f "$ROOT/share/ngterm/session-BUILD"
 
 # The portable ZIP includes the MSI's binaries, app-local VC++ runtime and resources. Python preserves relative

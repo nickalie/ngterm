@@ -105,7 +105,8 @@ cat > "$bundle/Contents/Info.plist" <<EOF
 <key>NSSupportsAutomaticGraphicsSwitching</key><true/>
 </dict></plist>
 EOF
-# Signing changes helper executables; installed sessions must not trust a staged build-id stamp.
+# Signing changes helper executables, so a staged build-id stamp names no installed binary. The session server
+# reports its built id.
 rm -f "$bundle/Contents/share/ngterm/session-BUILD"
 plutil -lint "$bundle/Contents/Info.plist"
 "$NATIVE_ROOT/scripts/sign-macos.sh" bundle "$bundle" --entitlements "$entitlements"

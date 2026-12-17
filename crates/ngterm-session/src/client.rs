@@ -57,8 +57,8 @@ use crate::protocol::{
     JobProcess, KillResult, LeadRole, PROTOCOL_VERSION, ReplyMetadata, Role, Screen, SessionRecord, Welcome,
     read_frame, write_message,
 };
+use crate::server;
 use crate::server::spawn::{self, Connected, HandoffAttempt, StartError, StartOptions};
-use crate::server::{self, BUILD_ID};
 
 /// How long an api call may take, connecting included (zmx's `DEFAULT_TIMEOUT`, which bounded one invocation).
 pub const DEFAULT_TIMEOUT: Duration = Duration::from_secs(3);
@@ -134,7 +134,7 @@ impl Client {
     pub fn new(directory: impl Into<PathBuf>) -> Self {
         Self {
             endpoint: Endpoint::new(directory),
-            build: BUILD_ID.to_owned(),
+            build: crate::build_id::built().to_owned(),
             timeout: DEFAULT_TIMEOUT,
             start: None,
         }
@@ -226,7 +226,7 @@ impl Client {
     /// An update: asks the namespace's running server, when it is of another build than `options` expects, to hand
     /// its sessions over to `options.executable` ([`spawn::connect_or_start`]'s handoff), as the app launching a new
     /// build does before its first pane. It never starts a server where none runs. `None` when no server runs, it is
-    /// of the expected build, or `options` expects none (an unstaged executable); else how the handoff went
+    /// of the expected build, or `options` expects none; else how the handoff went
     /// ([`HandoffAttempt::Failed`]: the old server kept its sessions, predating the build).
     ///
     /// # Errors

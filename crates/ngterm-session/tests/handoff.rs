@@ -33,7 +33,7 @@ use ngterm_session::protocol::{
 use ngterm_session::server::handoff::Support;
 use ngterm_session::server::lifecycle::Graces;
 use ngterm_session::server::spawn::{Connected, HandoffAttempt, StartOptions, connect_existing, connect_or_start};
-use ngterm_session::server::{self, BUILD_ID, ServerConfig};
+use ngterm_session::server::{self, ServerConfig};
 use support::{PATIENCE, SIZE, TestResult, exe, shell, spec, stage};
 
 /// A server's sessions: each one's name and its program's pid.
@@ -44,6 +44,14 @@ fn hello(role: Role) -> Hello {
         role,
         build: "handoff-test".to_owned(),
         capabilities: Vec::new(),
+    }
+}
+
+/// Options that start the test binary and expect no build, so a test's own look at the server never hands it over.
+fn looking() -> StartOptions {
+    StartOptions {
+        build: None,
+        ..StartOptions::new(exe())
     }
 }
 
@@ -80,7 +88,7 @@ impl Namespace {
             name: name.to_owned(),
             all: true,
         };
-        match self.api(&StartOptions::new(exe()), request)? {
+        match self.api(&looking(), request)? {
             (ApiResponse::Screen(screen), _) => Ok(screen.text),
             (other, _) => Err(format!("a screen read answered {other:?}").into()),
         }
@@ -103,7 +111,7 @@ impl Namespace {
 
     /// The serving server's sessions and pid.
     fn sessions(&self) -> TestResult<(Sessions, u32)> {
-        match self.api(&StartOptions::new(exe()), ApiRequest::List)? {
+        match self.api(&looking(), ApiRequest::List)? {
             (ApiResponse::Sessions(sessions), pid) => Ok((
                 sessions
                     .into_iter()
@@ -120,7 +128,7 @@ impl Namespace {
             name: name.to_owned(),
             data: text.as_bytes().to_vec(),
         };
-        self.api(&StartOptions::new(exe()), request)?;
+        self.api(&looking(), request)?;
         Ok(())
     }
 
@@ -130,7 +138,7 @@ impl Namespace {
             name: name.to_owned(),
             data: format!("{line}{enter}").into_bytes(),
         };
-        self.api(&StartOptions::new(exe()), request)?;
+        self.api(&looking(), request)?;
         Ok(())
     }
 
@@ -172,7 +180,7 @@ impl Drop for Namespace {
             return;
         };
         let names = sessions.into_iter().map(|(name, _)| name).collect();
-        let _ = self.api(&StartOptions::new(exe()), ApiRequest::Kill { names, force: true });
+        let _ = self.api(&looking(), ApiRequest::Kill { names, force: true });
         if pid == std::process::id() {
             return;
         }
@@ -352,7 +360,7 @@ fn a_handoff_keeps_the_shell_its_screen_and_its_scrollback() -> TestResult {
     let (sessions, old) = namespace.sessions()?;
     assert_eq!(sessions.len(), 1, "{sessions:?}");
 
-    assert_eq!(namespace.hand_over(Path::new(exe()), BUILD_ID)?, Ok(()));
+    assert_eq!(namespace.hand_over(Path::new(exe()), build_id::built())?, Ok(()));
 
     // the client attached before is disconnected, and reattaches to the new server
     before.closed()?;
@@ -403,7 +411,7 @@ fn a_failed_handoff_leaves_the_old_server_serving() -> TestResult {
     namespace.type_line("stays", &print_variable("MARK"))?;
     client.expect("got:still-here")?;
     // a replacement that cannot be started fails the same way
-    let missing = namespace.hand_over(&std::env::temp_dir().join("no-such-ngterm-session"), BUILD_ID)?;
+    let missing = namespace.hand_over(&std::env::temp_dir().join("no-such-ngterm-session"), build_id::built())?;
     assert!(missing.is_err());
     assert_eq!(namespace.sessions()?.1, old);
     Ok(())
@@ -424,7 +432,7 @@ fn a_failed_handoff_is_not_asked_again_and_the_clients_stay_attached() -> TestRe
     let Some(HandoffAttempt::Failed { from, reason }) = first.handoff.clone() else {
         return Err(format!("the handoff did not fail: {:?}", first.handoff).into());
     };
-    assert_eq!(from, BUILD_ID);
+    assert_eq!(from, build_id::built());
     assert!(reason.contains("expected build"), "{reason}");
     drop(first);
     // the attempt disconnected the client attached before; it reattaches
@@ -493,7 +501,7 @@ fn a_client_of_another_build_hands_the_server_over_and_the_staged_binary_can_be_
     assert_ne!(connected.welcome.pid, old);
     drop(connected);
     assert_eq!(namespace.sessions()?.0, sessions);
-    let mut client = Client::attach(&namespace, &StartOptions::new(exe()), "carried", None)?;
+    let mut client = Client::attach(&namespace, &looking(), "carried", None)?;
     namespace.type_line("carried", &print_variable("MARK"))?;
     client.expect("got:carried-over")?;
 
@@ -516,10 +524,10 @@ fn an_update_hands_a_running_server_of_another_build_over_and_starts_none() -> T
     let (sessions, old) = namespace.sessions()?;
     // the server's own build: nothing either
     assert_eq!(update.update(&StartOptions::new(&first))?, None);
-    // an unstaged executable expects no build: no handoff asked
-    let mut unstaged = StartOptions::new(exe());
-    unstaged.build = None;
-    assert_eq!(update.update(&unstaged)?, None);
+    // options that expect no build: no handoff asked
+    let mut unchecked = StartOptions::new(exe());
+    unchecked.build = None;
+    assert_eq!(update.update(&unchecked)?, None);
     // the app launching a new build hands the sessions over to it
     let second = stage(staged.path(), "build-b")?;
     assert_eq!(
@@ -532,6 +540,41 @@ fn an_update_hands_a_running_server_of_another_build_over_and_starts_none() -> T
     assert_eq!(now, sessions);
     assert_ne!(pid, old);
     assert_eq!(update.update(&StartOptions::new(&second))?, None, "and once only");
+    Ok(())
+}
+
+#[test]
+fn an_update_to_a_release_install_with_no_staged_id_hands_the_sessions_over() -> TestResult {
+    // what the server of a release before the built id reports: `ngterm-session <version>`
+    const OLD_RELEASE: &str = "ngterm-session 0.2.14";
+    let namespace = Namespace::new()?;
+    let old_install = tempfile::tempdir()?;
+    let old = stage(old_install.path(), OLD_RELEASE)?;
+    let _created = Client::attach(&namespace, &StartOptions::new(&old), "kept", Some(shell()))?;
+    namespace.type_line("kept", &set_variable("MARK", "kept-over"))?;
+    let (sessions, old_pid) = namespace.sessions()?;
+
+    let new_install = tempfile::tempdir()?;
+    let new = support::install(new_install.path())?;
+    let options = StartOptions::new(&new);
+    assert_eq!(options.build.as_deref(), Some(build_id::built()));
+    let update = ngterm_session::client::Client::new(namespace.endpoint.directory());
+    assert_eq!(
+        update.update(&options)?,
+        Some(HandoffAttempt::Committed {
+            from: OLD_RELEASE.to_owned()
+        })
+    );
+    let (now, new_pid) = namespace.sessions()?;
+    assert_eq!(now, sessions);
+    assert_ne!(new_pid, old_pid);
+    let connected = connect_or_start(&namespace.endpoint, &hello(Role::Api), &options)?;
+    assert_eq!(connected.welcome.build, build_id::built());
+    assert_eq!(connected.handoff, None);
+    drop(connected);
+    let mut client = Client::attach(&namespace, &options, "kept", None)?;
+    namespace.type_line("kept", &print_variable("MARK"))?;
+    client.expect("got:kept-over")?;
     Ok(())
 }
 
@@ -560,7 +603,7 @@ fn continuous_output_across_a_handoff_loses_no_byte() -> TestResult {
     };
     let _created = Client::attach(&namespace, &options, "stream", Some(program))?;
     namespace.wait_screen("stream", "n20\n")?;
-    assert_eq!(namespace.hand_over(Path::new(exe()), BUILD_ID)?, Ok(()));
+    assert_eq!(namespace.hand_over(Path::new(exe()), build_id::built())?, Ok(()));
     let screen = namespace.wait_screen("stream", "done")?;
     let numbers: Vec<u32> = screen
         .lines()
@@ -603,7 +646,7 @@ fn a_server_that_does_not_hand_over_refuses_and_keeps_serving() -> TestResult {
         connected.welcome.capabilities
     );
     drop(connected);
-    let refused = namespace.hand_over(Path::new(exe()), BUILD_ID)?.unwrap_err();
+    let refused = namespace.hand_over(Path::new(exe()), build_id::built())?.unwrap_err();
     assert_eq!(refused.code, ErrorCode::HandoffFailed);
     assert!(refused.message.contains("does not hand over"), "{}", refused.message);
     let mut client = Client::attach(&namespace, &options, "refuser", None)?;
@@ -627,6 +670,6 @@ fn this_hosts_server_advertises_its_handoff() -> TestResult {
     assert_eq!(advertised, Support::of_this_host() == Support::Supported);
     // the runners' Windows passes the ConPTY layout gate; one that does not would fail here, naming its ConPTY
     assert_eq!(Support::of_this_host(), Support::Supported);
-    assert_eq!(build_id::of_this_process(), build_id::UNSTAGED);
+    assert_eq!(build_id::of_this_process(), build_id::built());
     Ok(())
 }

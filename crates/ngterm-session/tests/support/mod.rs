@@ -95,6 +95,15 @@ pub fn output_within(mut child: std::process::Child, what: &str) -> TestResult<s
 /// long as the copy takes, to every child another test's thread forks meanwhile, until that child's exec, and starting
 /// the copy before such a child execs fails with ETXTBSY ("Text file busy").
 pub fn stage(root: &Path, id: &str) -> TestResult<PathBuf> {
+    let executable = install(root)?;
+    Staged::write_beside(&executable, id)?;
+    Ok(executable)
+}
+
+/// A root under `root` in the layout of a release package: a copy of the binary in `bin`, with no staged id beside it,
+/// as the packages and installers carry none (`scripts/package-release.sh`); the executable's path. Copied as
+/// [`stage`] copies it.
+pub fn install(root: &Path) -> TestResult<PathBuf> {
     let executable = root
         .join("bin")
         .join(Path::new(exe()).file_name().ok_or("no file name")?);
@@ -102,7 +111,6 @@ pub fn stage(root: &Path, id: &str) -> TestResult<PathBuf> {
     let temporary = executable.with_extension("new");
     copy_executable(Path::new(exe()), &temporary)?;
     std::fs::rename(&temporary, &executable)?;
-    Staged::write_beside(&executable, id)?;
     Ok(executable)
 }
 
