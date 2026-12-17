@@ -6,7 +6,7 @@ address through a forward to the origin, as a click on it.
 
 The browser is the harness's no-op handler, made to write down what it gets: the viewer's, and the origin's when no
 viewer shows the session. An address on port 25 goes nowhere. The test of an origin with no opener of its own serves its
-loopback addresses from a real server, and reads them through the viewer's forward."""
+loopback addresses from a real server, and the viewer's browser loads them through the viewer's forward."""
 
 import os
 import re
@@ -14,15 +14,14 @@ import shutil
 import sys
 from contextlib import contextmanager
 from http.server import BaseHTTPRequestHandler
-from pathlib import Path
 from urllib.parse import urlsplit
-from urllib.request import urlopen
 
 import pytest
-from agterm_conformance.impls.base import MINIMAL_PATH, NOOP_DESKTOP_ID
+from agterm_conformance.impls.base import MINIMAL_PATH
 from agterm_conformance.loopback import serve
 from agterm_conformance.match import assert_ok, find_session
 from agterm_conformance.plugin import Ctl
+from agterm_conformance.recorded_browser import recorded_browser
 from agterm_conformance.remote_origin import BOTH_ORIGINS, DESKTOP_ORIGIN, HEADLESS_ORIGIN, show_another, ssh_bound_request
 from agterm_conformance.wait import wait_until
 
@@ -35,27 +34,11 @@ pytestmark = [
 OVER_SSH = 30.0
 
 
-@contextmanager
-def _recorded_browser(instance):
-    """The addresses `instance` hands its browser, one per line."""
-    received = instance.root / f"browser-{os.urandom(4).hex()}.txt"
-    handler = received.with_suffix(".sh")
-    handler.write_text(f"#!/bin/sh\nprintf '%s\\n' \"$1\" >> '{received}'\n")
-    handler.chmod(0o755)
-    entry = Path(instance.env["XDG_DATA_HOME"]) / "applications" / NOOP_DESKTOP_ID
-    original = entry.read_text()
-    entry.write_text(re.sub(r"^Exec=.*$", f"Exec={handler} %u", original, flags=re.M))
-    try:
-        yield lambda: received.read_text().splitlines() if received.exists() else []
-    finally:
-        entry.write_text(original)
-
-
 @pytest.fixture
 def browser(remote_viewer):
     """The addresses the viewer hands its browser, one per line."""
-    with _recorded_browser(remote_viewer.instance) as opened:
-        yield opened
+    with recorded_browser(remote_viewer.instance) as recorded:
+        yield recorded.opened
 
 
 def _follows(tree, sid):
@@ -178,7 +161,7 @@ def _system_opener():
 
 @BOTH_ORIGINS
 def test_an_origin_with_no_opener_of_its_own_opens_what_its_programs_open_in_the_viewers_browser(
-    remote_origin, remote_viewer, browser
+    remote_origin, remote_viewer
 ):
     """The user's case: Claude Code on a dev box with no desktop runs `xdg-open` on a server's address. A loopback
     address opens on the viewer through a forward that reaches the origin's server; a LAN address opens as it is; a
@@ -186,7 +169,11 @@ def test_an_origin_with_no_opener_of_its_own_opens_what_its_programs_open_in_the
     origin = Ctl(remote_origin.instance)
     script = _no_opener_of_its_own(remote_origin.instance)
     seen = []
-    with serve(_handler(seen)) as server, _presented(origin, remote_viewer, remote_origin.host) as (sid, local):
+    with (
+        recorded_browser(remote_viewer.instance, load=True) as browser,
+        serve(_handler(seen)) as server,
+        _presented(origin, remote_viewer, remote_origin.host) as (sid, local),
+    ):
         port = server.server_port
         loopback = f"http://127.0.0.1:{port}/from-xdg-open?a=1"
         lan = "http://100.64.0.7:25/on-the-lan"
@@ -199,7 +186,7 @@ def test_an_origin_with_no_opener_of_its_own_opens_what_its_programs_open_in_the
         assert re.search(r"(?m)^reader-True$", screen), screen
 
         # a loopback address opens once its forward is up, so after one that opens as it is
-        opened = wait_until(lambda: (lambda got: got if len(got) == 3 else None)(browser()), timeout=OVER_SSH)
+        opened = wait_until(lambda: (lambda got: got if len(got) == 3 else None)(browser.opened()), timeout=OVER_SSH)
         assert lan in opened, opened
         forwarded = {urlsplit(address).path: address for address in opened if address != lan}
         assert sorted(forwarded) == ["/from-browser", "/from-xdg-open"], opened
@@ -207,8 +194,10 @@ def test_an_origin_with_no_opener_of_its_own_opens_what_its_programs_open_in_the
             local_address = urlsplit(forwarded[path])
             assert (local_address.hostname, local_address.query) == ("127.0.0.1", query), opened
             assert local_address.port != port, opened
-            with urlopen(forwarded[path], timeout=OVER_SSH) as reply:
-                assert reply.read() == BODY, opened
+        loaded = wait_until(lambda: (lambda got: got if len(got) == 2 else None)(browser.loaded()), timeout=OVER_SSH)
+        assert {address: entry.get("body") for address, entry in loaded.items()} == {
+            address: BODY.decode() for address in forwarded.values()
+        }, loaded
         assert sorted(seen) == ["/from-browser?b=2", "/from-xdg-open?a=1"], seen
 
 
@@ -230,11 +219,11 @@ def test_a_session_no_viewer_shows_opens_on_a_desktop_origin_and_a_headless_one_
     try:
         origin.wait_mounted(sid, "left")
         if where == "browser":
-            with _recorded_browser(remote_origin.instance) as opened:
+            with recorded_browser(remote_origin.instance) as recorded:
                 assert_ok(origin.request("session.type", sid, text=f"sh {script} '{address}'\n"))
                 screen = origin.wait_text(sid, r"bare-done", timeout=OVER_SSH).string
                 assert re.search(r"(?m)^xdg-open-0$", screen), screen
-                wait_until(lambda: opened() == [address], timeout=OVER_SSH)
+                wait_until(lambda: recorded.opened() == [address], timeout=OVER_SSH)
         else:
             assert_ok(origin.request("session.type", sid, text=f"sh {script} '{address}'\n"))
             screen = origin.wait_text(sid, r"bare-done", timeout=OVER_SSH).string

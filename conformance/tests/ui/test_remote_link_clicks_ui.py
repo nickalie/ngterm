@@ -15,15 +15,13 @@ import socket
 import sys
 from contextlib import contextmanager
 from http.server import BaseHTTPRequestHandler
-from pathlib import Path
 from urllib.parse import urlsplit
-from urllib.request import urlopen
 
 import pytest
-from agterm_conformance.impls.base import NOOP_DESKTOP_ID
 from agterm_conformance.loopback import serve
 from agterm_conformance.match import assert_ok, find_session
 from agterm_conformance.plugin import Ctl
+from agterm_conformance.recorded_browser import recorded_browser
 from agterm_conformance.remote_origin import ssh_bound_request
 from agterm_conformance.wait import wait_until
 
@@ -503,22 +501,6 @@ with open(sys.argv[2], "wb", buffering=0) as output:
 """
 
 
-@contextmanager
-def _recorded_browser(instance):
-    """The addresses `instance` hands its browser, one per line."""
-    received = instance.root / f"browser-{os.urandom(4).hex()}.txt"
-    handler = received.with_suffix(".sh")
-    handler.write_text(f"#!/bin/sh\nprintf '%s\\n' \"$1\" >> '{received}'\n")
-    handler.chmod(0o755)
-    entry = Path(instance.env["XDG_DATA_HOME"]) / "applications" / NOOP_DESKTOP_ID
-    original = entry.read_text()
-    entry.write_text(re.sub(r"^Exec=.*$", f"Exec={handler} %u", original, flags=re.M))
-    try:
-        yield lambda: received.read_text().splitlines() if received.exists() else []
-    finally:
-        entry.write_text(original)
-
-
 @pytest.mark.parametrize("remote_origin", ORIGINS, indirect=True)
 @pytest.mark.covers("browser.links")
 def test_ctrl_shift_click_on_a_link_in_a_remote_program_that_keeps_the_mouse_opens_it_on_the_viewer(
@@ -533,7 +515,7 @@ def test_ctrl_shift_click_on_a_link_in_a_remote_program_that_keeps_the_mouse_ope
         assert_ok(remote_viewer.request("browser.links", mode="browser"))
         ui = ui_for(remote_viewer)
         frame = _pane_frame(ui)
-        with _server() as (server, seen), _recorded_browser(remote_viewer.instance) as opened:
+        with _server() as (server, seen), recorded_browser(remote_viewer.instance, load=True) as browser:
             port = server.server_port
             probe = origin.instance.root / f"capture-{os.urandom(4).hex()}.py"
             probe.write_text(CAPTURING_PROBE, encoding="utf-8")
@@ -544,13 +526,13 @@ def test_ctrl_shift_click_on_a_link_in_a_remote_program_that_keeps_the_mouse_ope
             remote_viewer.wait_text(local, "probe-ready", timeout=OVER_SSH)
 
             _click(ui, frame, CTRL, SHIFT)
-            (address,) = wait_until(lambda: opened() or None, timeout=OVER_SSH)
+            (address,) = wait_until(lambda: browser.opened() or None, timeout=OVER_SSH)
             _shot(ui, f"ctrl-shift-{request.node.callspec.id}")
             forwarded = urlsplit(address)
             assert (forwarded.hostname, forwarded.path, forwarded.query) == ("127.0.0.1", "/path", "q"), address
             assert forwarded.port != port, address
-            with urlopen(address, timeout=OVER_SSH) as reply:
-                assert reply.read() == BODY
+            loaded = wait_until(lambda: browser.loaded().get(address), timeout=OVER_SSH)
+            assert loaded.get("body") == BODY.decode(), loaded
             assert seen == ["/path?q"], seen
 
             # The forward is up now, so a Ctrl-click that opened the link would show before the keystroke's round trip.
@@ -562,7 +544,7 @@ def test_ctrl_shift_click_on_a_link_in_a_remote_program_that_keeps_the_mouse_ope
                 reports,
                 "the Ctrl-click goes to the program, and the Ctrl+Shift-click does not",
             )
-            assert opened() == [address], "a Ctrl-click goes to the program, not to the browser"
+            assert browser.opened() == [address], "a Ctrl-click goes to the program, not to the browser"
     finally:
         if local:
             remote_viewer.request("session.close", local)
