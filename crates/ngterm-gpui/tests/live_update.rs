@@ -338,17 +338,17 @@ impl OldInstall {
                 );
                 staged
             }
-            Layout::ReleaseInTheSessionsSecond => {
+            Layout::ReleaseDatedToTheOldestSession => {
                 let staged = stage(&self.sandbox, &executable, "stage-b", None)?;
-                let newest = session_host(&self.real.executable, &self.real.dir)
+                let oldest = session_host(&self.real.executable, &self.real.dir)
                     .list()?
                     .iter()
                     .filter_map(|record| record.created_at)
-                    .max()
+                    .min()
                     .ok_or("no session to date")?;
                 std::fs::write(
                     self.sandbox.path("state/session-build.json"),
-                    json!({ "id": ngterm_session::build_id::built(), "changedAt": newest }).to_string(),
+                    json!({ "id": ngterm_session::build_id::built(), "changedAt": oldest }).to_string(),
                 )?;
                 staged
             }
@@ -380,9 +380,9 @@ impl OldInstall {
 enum Layout {
     /// The release layout: no staged id, the built id is expected.
     Release,
-    /// As [`Layout::Release`], its build record dated to the second of the newest session, as a first launch in the
+    /// As [`Layout::Release`], its build record dated to the second of the oldest session, as a first launch in the
     /// second the old sessions were made dates it: no session predates it by its time.
-    ReleaseInTheSessionsSecond,
+    ReleaseDatedToTheOldestSession,
     /// A staged id written for another binary (an update caught halfway): no build is expected, so no handoff is
     /// asked for and no build record dates the change.
     Halfway,
@@ -426,11 +426,11 @@ fn an_update_from_an_older_protocol_hands_every_row_and_the_closed_session_over(
     quit(&mut install.sandbox, install.app, "second.log")
 }
 
-/// The old sessions were made in the second the new build first launched: the reset still ends every one of them, since
-/// the old server runs them.
+/// The build record dates the new build to the second of the oldest session, so no old session predates it by its
+/// time: the reset still ends every one of them, since the old server runs them.
 #[test]
 fn an_update_that_the_old_server_refuses_keeps_every_row_and_its_program_until_a_reset() -> TestResult {
-    refused_until_a_reset(Layout::ReleaseInTheSessionsSecond)
+    refused_until_a_reset(Layout::ReleaseDatedToTheOldestSession)
 }
 
 /// An update caught halfway expects no build: every row shows the reset notice, and the reset ends the sessions that
