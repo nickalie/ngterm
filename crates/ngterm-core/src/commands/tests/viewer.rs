@@ -1918,10 +1918,11 @@ fn keys_do_not_hurry_the_reads_of_an_origin_that_answers_again() {
     let token = viewer.waits_for_word(no_answer(1));
     *viewer.runner.list.lock().unwrap() = inventory(&[ORIGIN_SESSION]);
     assert!(viewer.fixture.core.retry_pane_reconnect(&token));
-    let at = Instant::now();
+    let start = Instant::now();
     let reads = viewer.lists();
-    for _ in 0..60 {
-        viewer.fixture.core.remote_tick(at);
+    while start.elapsed() < crate::remote::origin_replies::PAUSE / 2 {
+        // a key stamps its retry with the wall clock: a tick on an earlier clock never sees it due
+        viewer.fixture.core.remote_tick(Instant::now());
         viewer.fixture.core.retry_pane_reconnect(&token);
         std::thread::sleep(Duration::from_millis(5));
     }
