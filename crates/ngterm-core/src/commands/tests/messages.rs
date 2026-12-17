@@ -292,6 +292,28 @@ fn read_ack_require_identity_then_ack_requires_valid_ids() {
 }
 
 #[test]
+fn a_read_leaves_out_the_messages_its_ids_name() {
+    let (mut f, id, panes) = fixture();
+    let target = address(id, panes[0]);
+    let held = send(&mut f, vec![target.clone()]).message_id.unwrap();
+    let new = send(&mut f, vec![target.clone()]).message_id.unwrap();
+    let mut read = |ids: &str| {
+        dispatch(
+            &mut f,
+            MsgCmd::Read,
+            Args {
+                identity: Some(target.clone()),
+                ids: Some(vec![ids.to_owned()]),
+                ..Args::default()
+            },
+        )
+    };
+    let messages = result(read(&held.to_lowercase())).messages.unwrap();
+    assert_eq!(messages.iter().map(|m| m.id.as_str()).collect::<Vec<_>>(), [new]);
+    assert_eq!(read("nope").error.as_deref(), Some("invalid message id: nope"));
+}
+
+#[test]
 fn read_ack_receipts_are_exact_and_ack_matches_ids_case_insensitively() {
     let (mut f, id, panes) = fixture();
     let target = address(id, panes[0]);
@@ -358,7 +380,12 @@ fn broadcast_spans_windows_excludes_sender_and_obeys_workspace_scope() {
     assert_eq!(f.core.library.messages.pending(remote_pane), 0);
     assert_eq!(pending(&f, panes), [0, 1, 1]);
     assert_eq!(
-        f.core.library.messages.read(other_pane, 32, false).messages.unwrap()[0]
+        f.core
+            .library
+            .messages
+            .read(other_pane, 32, false, &[])
+            .messages
+            .unwrap()[0]
             .from
             .as_deref(),
         Some(identity.as_str())

@@ -152,6 +152,7 @@ pub struct Args {
     pub recipients: Option<Vec<String>>,
     pub identity: Option<String>,
     pub ack: Option<bool>,
+    /// `msg.ack`: the messages to remove. `msg.read` (ngterm's own): the messages to leave out.
     pub ids: Option<Vec<String>>,
     /// The top-level session `session.companion.move` puts the target companion under.
     pub parent: Option<String>,

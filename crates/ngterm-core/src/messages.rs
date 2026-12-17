@@ -181,15 +181,22 @@ impl MessageBus {
         })
     }
 
-    pub(crate) fn read(&self, pane: Uuid, limit: usize, ack: bool) -> ControlResult {
+    /// The oldest messages that `except` does not name. `remaining` counts each pending message outside the batch.
+    pub(crate) fn read(&self, pane: Uuid, limit: usize, ack: bool, except: &[Uuid]) -> ControlResult {
+        let except: HashSet<Uuid> = except.iter().copied().collect();
         let mut mailboxes = self.0.borrow_mut();
         let boxes = &mut mailboxes.boxes;
         let mailbox = boxes.entry(pane).or_default();
-        let messages: Vec<BusMessage> = mailbox.iter().take(limit.min(MAX_BATCH)).cloned().collect();
+        let messages: Vec<BusMessage> = mailbox
+            .iter()
+            .filter(|message| !names(&except, message))
+            .take(limit.min(MAX_BATCH))
+            .cloned()
+            .collect();
         let remaining = mailbox.len() - messages.len();
         let acked = ack.then(|| messages.iter().map(|message| message.id.clone()).collect());
         if ack {
-            mailbox.drain(..messages.len());
+            mailbox.retain(|message| !messages.iter().any(|taken| taken.id == message.id));
         }
         ControlResult {
             messages: Some(messages),
@@ -208,7 +215,7 @@ impl MessageBus {
         };
         let mut removed = Vec::new();
         mailbox.retain(|message| {
-            let remove = Uuid::parse_str(&message.id).is_ok_and(|id| wanted.contains(&id));
+            let remove = names(&wanted, message);
             if remove {
                 removed.push(message.id.clone());
             }
@@ -240,6 +247,10 @@ impl MessageBus {
     pub(crate) fn record_generation(&self, pane: Uuid, leader: i32) {
         self.0.borrow_mut().generations.insert(pane, leader);
     }
+}
+
+fn names(ids: &HashSet<Uuid>, message: &BusMessage) -> bool {
+    Uuid::parse_str(&message.id).is_ok_and(|id| ids.contains(&id))
 }
 
 pub(crate) fn validate_body(body: &str) -> Result<(), ControlError> {

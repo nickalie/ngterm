@@ -56,12 +56,12 @@ fn wait(socket: &Path, identity: &str, agent: Option<u32>, except: &[String]) ->
     let claim = Claim::take(socket, identity);
     let mut waiting = LiveWaiting {
         socket: socket.to_owned(),
-        request: peek_request(identity.to_owned()),
+        request: peek_request(identity.to_owned(), except),
         claim: claim.as_ref(),
         parent: parent_pid(),
         agent,
     };
-    let mail = poll_mail(&mut waiting, FIRST_READ_DELAY, |reply| peeked(reply, except));
+    let mail = poll_mail(&mut waiting, FIRST_READ_DELAY, peeked);
     if let Some(claim) = &claim {
         claim.release();
     }
@@ -74,19 +74,20 @@ fn output(messages: &[BusMessage]) -> serde_json::Value {
     json!({"ids": ids, "text": render(messages)})
 }
 
-/// The `msg.read` that reads the pane's mailbox and removes nothing.
-fn peek_request(identity: String) -> Request {
+/// The `msg.read` that reads the pane's mailbox without the messages that `except` names, and removes nothing.
+fn peek_request(identity: String, except: &[String]) -> Request {
     Request {
         cmd: Command::Msg(MsgCmd::Read),
         target: None,
         args: Some(Args {
             identity: Some(identity),
+            ids: (!except.is_empty()).then(|| except.to_vec()),
             ..Args::default()
         }),
     }
 }
 
-/// The `msg.ack` that removes the messages Pi took.
+/// The `msg.ack` that removes the messages that a model of Pi answered.
 fn ack_request(identity: String, ids: Vec<String>) -> Request {
     Request {
         cmd: Command::Msg(MsgCmd::Ack),
@@ -109,11 +110,9 @@ fn result_of(reply: &Reply) -> Result<ControlResult, Failure> {
     Ok(response.result.unwrap_or_default())
 }
 
-/// The messages that a read without removal found, without those that `except` names.
-fn peeked(reply: &Reply, except: &[String]) -> Result<Vec<BusMessage>, Failure> {
-    let mut messages = result_of(reply)?.messages.unwrap_or_default();
-    messages.retain(|message| !except.contains(&message.id));
-    Ok(messages)
+/// The messages that a read without removal found.
+fn peeked(reply: &Reply) -> Result<Vec<BusMessage>, Failure> {
+    Ok(result_of(reply)?.messages.unwrap_or_default())
 }
 
 /// The ids that an acknowledgement removed. An id that is already gone is not an error, as for `msg ack`.

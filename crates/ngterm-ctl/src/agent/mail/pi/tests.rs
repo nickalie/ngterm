@@ -36,7 +36,7 @@ fn pi_takes_mail_only_with_wait_or_ack() {
 #[test]
 fn the_wait_reads_without_removal_and_the_ack_removes_by_id() {
     assert_eq!(
-        serde_json::to_value(peek_request("S:P".to_owned())).unwrap(),
+        serde_json::to_value(peek_request("S:P".to_owned(), &[])).unwrap(),
         json!({"cmd": "msg.read", "args": {"identity": "S:P"}})
     );
     assert_eq!(
@@ -62,10 +62,7 @@ fn a_pi_waiter_returns_mail_that_no_read_removed_and_reads_at_once() {
         replies: VecDeque::from([Ok(peek_reply(&[])), Ok(refusal("busy")), Ok(peek_reply(&messages))]),
         ..Script::default()
     };
-    assert_eq!(
-        poll_mail(&mut script, FIRST_READ_DELAY, |reply| peeked(reply, &[])),
-        Some(messages)
-    );
+    assert_eq!(poll_mail(&mut script, FIRST_READ_DELAY, peeked), Some(messages));
     assert_eq!(script.sleeps[0], Duration::ZERO);
     assert_eq!(script.reads, 3);
 }
@@ -87,7 +84,7 @@ fn a_live_waiter_stops_when_its_agent_process_ends() {
     let pid = child.id();
     let mut waiter = LiveWaiting {
         socket: directory.path().join("ctl.sock"),
-        request: peek_request("S:P".to_owned()),
+        request: peek_request("S:P".to_owned(), &[]),
         claim: None,
         parent: parent_pid(),
         agent: Some(std::process::id()),
@@ -136,21 +133,18 @@ fn the_wait_prints_the_mail_as_json_and_removes_nothing() {
 
 #[cfg(unix)]
 #[test]
-fn the_wait_leaves_out_the_messages_that_pi_has() {
+fn the_wait_asks_the_app_to_leave_out_the_messages_that_pi_has() {
     use crate::messages::tests::run_command;
-    let (output, requests) = run_command(
+    let (_, requests) = run_command(
         &["agent", "mail", "pi", "--wait", "--except", "m1", "m2", "--as", "S:P"],
         b"",
         &[],
-        &[
-            r#"{"ok":true,"result":{"messages":[{"id":"m1","to":"S:P","ts":1,"body":"old"}],"remaining":0}}"#,
-            r#"{"ok":true,"result":{"messages":[{"id":"m1","to":"S:P","ts":1,"body":"old"},{"id":"m3","to":"S:P","ts":2,"body":"new"}],"remaining":0}}"#,
-        ],
+        &[WAITING_MAIL],
     );
-    assert_eq!(requests.len(), 2, "held mail does not end the wait");
-    let stdout = String::from_utf8(output.stdout).unwrap();
-    assert!(stdout.contains(r#"{"ids":["m3"],"#), "{stdout}");
-    assert!(!stdout.contains("old"), "{stdout}");
+    assert_eq!(
+        requests,
+        [json!({"cmd": "msg.read", "args": {"identity": "S:P", "ids": ["m1", "m2"]}})]
+    );
 }
 
 #[cfg(unix)]

@@ -5,6 +5,7 @@ use std::time::SystemTime;
 
 use ngterm_proto::command::MsgCmd;
 use ngterm_proto::{Args, ControlResult, ControlTree, MessageRejection, MessageRejectionReason, Request};
+use uuid::Uuid;
 
 use super::{Outcome, args_of};
 use crate::Core;
@@ -22,10 +23,11 @@ pub(crate) fn dispatch(core: &mut Core, command: MsgCmd, request: &Request) -> O
         MsgCmd::Send => send(core, args),
         MsgCmd::Read => {
             let reader = require_identity(core, args, "msg.read")?;
+            let except = message_ids(args.ids.as_deref().unwrap_or_default())?;
             Ok(core
                 .library
                 .messages
-                .read(reader.pane, MAX_BATCH, args.ack == Some(true)))
+                .read(reader.pane, MAX_BATCH, args.ack == Some(true), &except))
         }
         MsgCmd::Ack => {
             let reader = require_identity(core, args, "msg.ack")?;
@@ -34,18 +36,19 @@ pub(crate) fn dispatch(core: &mut Core, command: MsgCmd, request: &Request) -> O
                 .as_ref()
                 .filter(|ids| !ids.is_empty())
                 .ok_or_else(|| ControlError::rejected("msg.ack requires message ids"))?;
-            let ids = raw
-                .iter()
-                .map(|id| {
-                    parse_uuid_string(id).ok_or_else(|| ControlError::rejected(format!("invalid message id: {id}")))
-                })
-                .collect::<Result<Vec<_>, _>>()?;
+            let ids = message_ids(raw)?;
             Ok(ControlResult {
                 acked: Some(core.library.messages.ack(reader.pane, &ids)),
                 ..ControlResult::default()
             })
         }
     }
+}
+
+fn message_ids(raw: &[String]) -> Result<Vec<Uuid>, ControlError> {
+    raw.iter()
+        .map(|id| parse_uuid_string(id).ok_or_else(|| ControlError::rejected(format!("invalid message id: {id}"))))
+        .collect()
 }
 
 fn resolve(core: &Core, text: &str, identity: bool, probes: &DaemonProbes) -> Result<MessageRecipient, ControlError> {
