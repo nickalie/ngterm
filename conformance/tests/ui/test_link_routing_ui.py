@@ -7,18 +7,16 @@ Every link names port 25, which web engines refuse before they connect, so an ov
 browser is the harness's no-op handler. Clicks and the held modifier are XTest input on the private Xvfb."""
 
 import os
-import re
 import sys
 import time
 from io import BytesIO
-from pathlib import Path
 from urllib.parse import urlsplit
 
 import pytest
 from agterm_conformance.drivers.base import ReadFailed
 from agterm_conformance.ghostty_config import configured
-from agterm_conformance.impls.base import NOOP_DESKTOP_ID
 from agterm_conformance.match import assert_ok, find_session
+from agterm_conformance.recorded_browser import recorded_browser
 from agterm_conformance.wait import WaitTimeout, wait_until
 
 pytestmark = [
@@ -181,17 +179,8 @@ def _close_page(ctl, sid):
 @pytest.fixture
 def browser(ctl):
     """The URLs the desktop hands the browser, one per line: the harness's no-op handler, made to write them down."""
-    received = ctl.instance.root / f"browser-{os.urandom(4).hex()}.txt"
-    handler = received.with_suffix(".sh")
-    handler.write_text(f"#!/bin/sh\nprintf '%s\\n' \"$1\" >> '{received}'\n")
-    handler.chmod(0o755)
-    entry = Path(ctl.instance.env["XDG_DATA_HOME"]) / "applications" / NOOP_DESKTOP_ID
-    original = entry.read_text()
-    entry.write_text(re.sub(r"^Exec=.*$", f"Exec={handler} %u", original, flags=re.M))
-    try:
-        yield lambda: received.read_text().splitlines() if received.exists() else []
-    finally:
-        entry.write_text(original)
+    with recorded_browser(ctl.instance) as recorded:
+        yield recorded.opened
 
 
 @pytest.fixture

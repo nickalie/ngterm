@@ -26,8 +26,8 @@ if urllib.parse.urlsplit(address).hostname not in ("127.0.0.1", "::1", "localhos
 try:
     with urllib.request.urlopen(address, timeout=timeout) as reply:
         result = {"address": address, "body": reply.read().decode("utf-8", "replace")}
-except OSError as error:
-    result = {"address": address, "error": str(error)}
+except Exception as error:
+    result = {"address": address, "error": f"{type(error).__name__}: {error}"}
 with open(record, "a", encoding="utf-8") as out:
     out.write(json.dumps(result) + "\\n")
 """
