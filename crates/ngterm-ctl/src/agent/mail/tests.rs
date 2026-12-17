@@ -17,7 +17,7 @@ fn mail(argv: &[&str]) -> Mail {
     mail
 }
 
-fn message(id: &str, body: &str, from: Option<&str>) -> BusMessage {
+pub(super) fn message(id: &str, body: &str, from: Option<&str>) -> BusMessage {
     BusMessage {
         id: id.to_owned(),
         from: from.map(str::to_owned),
@@ -45,7 +45,7 @@ fn reply(messages: &[BusMessage], confirmed: bool) -> Reply {
     }
 }
 
-fn refusal(error: &str) -> Reply {
+pub(super) fn refusal(error: &str) -> Reply {
     let response = ngterm_proto::Response {
         ok: false,
         result: None,
@@ -67,8 +67,16 @@ fn wait_is_claude_codes_alone() {
     );
     assert_eq!(
         mail(&["gemini"]).validate(),
-        Err("unknown agent: gemini (claude|codex)".to_owned())
+        Err("unknown agent: gemini (claude|codex|pi)".to_owned())
     );
+    assert_eq!(mail(&["pi", "--wait", "--agent-pid", "7"]).validate(), Ok(()));
+    assert_eq!(mail(&["pi", "--ack", "m1", "m2"]).validate(), Ok(()));
+    for argv in [&["claude", "--ack", "m1"][..], &["codex", "--agent-pid", "7"]] {
+        assert_eq!(
+            mail(argv).validate(),
+            Err("--ack and --agent-pid are for pi only".to_owned())
+        );
+    }
 }
 
 #[test]
@@ -218,11 +226,11 @@ fn a_read_that_does_not_confirm_its_removal_takes_nothing() {
 
 /// A scripted waiter: replies in order, whether it is still current before each read, and the sleeps it took.
 #[derive(Default)]
-struct Script {
-    replies: VecDeque<Result<Reply, ClientError>>,
-    current: VecDeque<bool>,
-    sleeps: Vec<Duration>,
-    reads: usize,
+pub(super) struct Script {
+    pub(super) replies: VecDeque<Result<Reply, ClientError>>,
+    pub(super) current: VecDeque<bool>,
+    pub(super) sleeps: Vec<Duration>,
+    pub(super) reads: usize,
 }
 
 impl Waiting for Script {
@@ -240,7 +248,7 @@ impl Waiting for Script {
     }
 }
 
-fn gone() -> ClientError {
+pub(super) fn gone() -> ClientError {
     ClientError {
         message: "connection refused".to_owned(),
         connect_error: Some(std::io::ErrorKind::ConnectionRefused),
@@ -361,6 +369,7 @@ fn a_live_waiter_stops_when_its_parent_or_claim_changes() {
         request: read_request("S:P".to_owned()),
         claim: Some(&claim),
         parent: parent_pid(),
+        agent: None,
     };
     assert!(waiter.current());
     fs::write(&claim.path, "another waiter").unwrap();
@@ -478,7 +487,7 @@ fn mail_outside_a_pane_and_empty_mail_are_quiet_and_bad_payloads_fail() {
     assert!(
         String::from_utf8(output.stderr)
             .unwrap()
-            .contains("unknown agent: gemini (claude|codex)")
+            .contains("unknown agent: gemini (claude|codex|pi)")
     );
 }
 

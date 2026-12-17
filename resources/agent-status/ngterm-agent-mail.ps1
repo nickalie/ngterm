@@ -1,7 +1,12 @@
-# ngterm-agent-mail — hand the pane's mail to the Claude Code that runs in it (Windows).
+# ngterm-agent-mail — hand the pane's mail to the Claude Code or the Pi that runs in it (Windows).
 #
 #   powershell -NoProfile -NonInteractive -ExecutionPolicy Bypass -File ngterm-agent-mail.ps1 claude          # PostToolUse
 #   powershell -NoProfile -NonInteractive -ExecutionPolicy Bypass -File ngterm-agent-mail.ps1 claude --wait   # SessionStart, Stop (asyncRewake)
+#   powershell -NoProfile -NonInteractive -ExecutionPolicy Bypass -File ngterm-agent-mail.ps1 pi --wait --agent-pid PID
+#   powershell -NoProfile -NonInteractive -ExecutionPolicy Bypass -File ngterm-agent-mail.ps1 pi --ack ID...
+#
+# The Pi extension starts the pi forms. They read no payload, and ngtermctl writes the JSON line of the mail as UTF-8.
+# A pi waiter stops when the process that --agent-pid names ends, because this adapter stays between Pi and the CLI.
 #
 # The Windows form of ngterm-agent-mail.sh, for Windows PowerShell 5.1 and PowerShell 7; its header holds what the
 # hooks do. The payload is read and handed on as UTF-8 whatever the console's code page, `ngtermctl agent mail` writes
@@ -45,6 +50,18 @@ if ($env:NGTERMCTL) {
   $ngtermctl = $env:NGTERMCTL
 } elseif ((Get-Variable -Name NgtermctlBaked -ValueOnly -ErrorAction SilentlyContinue)) {
   $ngtermctl = $NgtermctlBaked
+}
+
+if ($args.Count -gt 0 -and $args[0] -eq 'pi') {
+  $piStatus = 1
+  try {
+    [Console]::OutputEncoding = [System.Text.UTF8Encoding]::new($false)
+    $piCli = @('agent', 'mail') + @($args)
+    if ($env:NGTERM_SOCKET) { $piCli += @('--socket', $env:NGTERM_SOCKET) }
+    & $ngtermctl @piCli
+    $piStatus = $LASTEXITCODE
+  } catch { }
+  exit $piStatus
 }
 
 $payload = ''

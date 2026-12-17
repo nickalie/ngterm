@@ -481,8 +481,8 @@ composer's `/` dropdown (`agent/commands.rs`, over `ngterm-core`'s `agent_chat::
 (`agent/answered.rs`, sending `agent.answered`), and `ngtermctl agent interrupted`, which the phone runs after
 chat Stop sent Escape through the live attach (`agent/interrupted.rs`, sending `agent.interrupted`) to clear only
 that pane's active status, and
-`ngtermctl agent mail`, which the hooks run to hand the pane's `msg` mailbox to its agent over upstream's `msg.read`
-(`agent/mail.rs`; it adds no control command), and `ngtermctl agent rerun`, which the Claude hooks of a Claude Code
+`ngtermctl agent mail`, which the hooks and the Pi extension run to hand the pane's `msg` mailbox to its agent over
+upstream's `msg.read` and `msg.ack` (`agent/mail.rs`; it adds no control command), and `ngtermctl agent rerun`, which the Claude hooks of a Claude Code
 background job run themselves through: it asks `agent.locate` for the pane of the payload's conversation and runs
 the hook as that pane, or runs nothing (`agent/rerun.rs`).
 Beside it, `session.hud.text` reads back a HUD's painted text (`ngterm-core`'s `commands::hud`, the `hud-text`

@@ -384,11 +384,14 @@ and how this build does it where the OS matters:
   any other launch outside Live forgets it. The presentation layout (`scratch`, `scratchShown`) and the tree
   (`scratchPaneID`) name it; an attached row reads its origin's scratch mail through it. The Android and iOS apps show
   the primary and the split only and ignore the layout's scratch.
-- Agent mail (this build's own): with the agent-status hooks installed, mail sent to a pane running Claude Code or
-  Codex reaches the agent by itself (`ngtermctl agent mail`, run by the hooks): after each tool call, at the end of a
-  turn (which then goes on), with Codex's next prompt, and an idle Claude Code is woken by an `asyncRewake` waiter.
-  Only the pane's interactive agent takes it, never a subagent, a `claude -p` worker or a `codex exec` run inside the
-  pane. An agent weighs mail like any text it did not get from the user, so tell it whose mail to follow.
+- Agent mail (this build's own): with the agent-status hooks installed, mail sent to a pane running Claude Code,
+  Codex or Pi reaches the agent by itself (`ngtermctl agent mail`, run by the hooks and the Pi extension): after each
+  tool call, at the end of a turn (which then goes on), with Codex's next prompt, and an idle Claude Code is woken by
+  an `asyncRewake` waiter. The Pi extension waits for mail with `agent mail pi --wait`, gives it to Pi as a steer
+  (in a turn after the tool calls, and an idle Pi starts a turn with it) and removes it with `--ack` only after Pi
+  records it. Only the pane's interactive agent takes it, never a subagent, a `claude -p` worker, a `codex exec` run,
+  a Pi in print, JSON or RPC mode, or a Pi that a Pi of the pane started. An agent weighs mail like any text it did
+  not get from the user, so tell it whose mail to follow.
 - Session info (v0.40): `ngtermctl session info TEXT [--markdown] [--hide-after SEC]` draws an activity line below
   the sidebar row; `--clear` removes it. Inline bold, italic, code, `^[text](color: "green")` and
   `^[text](dim: true)` are supported. A positive expiry restarts on every successful set, even with identical text;

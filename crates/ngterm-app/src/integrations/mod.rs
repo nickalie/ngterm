@@ -91,6 +91,10 @@
 //!   (`build/patches/agent-status/0007-agent-mail.patch`); on Windows a Claude Code waiter does not notice its agent's
 //!   exit and ends with the next agent's waiter, its pane, its app or the hook's timeout; the skill documents it
 //!   (`build/patches/skill-ngterm/0020-agent-mail.patch`);
+//! - the Pi extension takes the mail of its pane through the mail adapters: `ngtermctl agent mail pi --wait` reads
+//!   the mailbox without removal, the extension gives the text to Pi as a steer, and `--ack` removes it after Pi
+//!   records it; the waiter ends when Pi ends, on Windows too, through `--agent-pid`
+//!   (`build/patches/agent-status/0017-pi-mail.patch`, `build/patches/skill-ngterm/0033-pi-mail.patch`);
 //! - a Claude Code background job (the daemon process Claude Code carries a conversation on in after `/background`
 //!   or a Left arrow at its empty prompt, `CLAUDE_JOB_DIR` set) has the daemon's `NGTERM_*`, not its conversation's
 //!   pane's: there the Claude status adapter, the mail hook and the restore adapter, in both forms, run themselves

@@ -27,6 +27,10 @@
 //! for the next event. A session keeps the `source` it was created with, so a `codex exec resume` of a TUI session is
 //! also refused by the argv of the Codex process above the hook ([`codex_process`]: Linux and macOS). The read+ack is
 //! at most once, as `msg read --ack` is: a message an agent then drops (its hook timed out, it quit) is gone.
+//!
+//! Pi has no hooks: its extension (`resources/agent-status/pi/ngterm-status.ts`) runs `pi --wait`, which reads the
+//! mailbox without removing anything and prints the mail as JSON, and `pi --ack ID...` after Pi recorded that mail
+//! as a user message ([`pi`]). Thus the mail of a Pi is removed only after Pi has it.
 
 use std::fmt::Write as _;
 use std::fs;
@@ -66,16 +70,18 @@ const SESSION_META_CAP: u64 = 4 * 1024 * 1024;
 /// `ngtermctl agent mail <agent>`: the pane's mail into the agent's conversation, as a hook.
 #[derive(Debug, clap::Args)]
 #[command(
-    about = "Hand the pane's mail to its coding agent (run by the agent-status hooks).",
+    about = "Hand the pane's mail to its coding agent (run by the agent-status hooks and the Pi extension).",
     long_about = "Run by the agent-status hooks with the hook's JSON payload on standard input. Takes the messages \
                   waiting in this pane's mailbox (msg send) and hands them to the agent: as added context on \
                   PostToolUse and UserPromptSubmit, as the reason to keep going on Stop. With --wait (Claude Code's \
                   asyncRewake hook) it waits until mail arrives, prints it on standard error and exits 2, which \
                   wakes an idle Claude Code. Only the pane's interactive agent takes mail: a subagent's event, a \
-                  `claude -p` worker or a `codex exec` run takes nothing. Prints nothing when there is no mail."
+                  `claude -p` worker or a `codex exec` run takes nothing. Prints nothing when there is no mail. \
+                  For pi (its extension runs it): --wait prints the waiting mail as JSON and removes nothing, and \
+                  --ack removes the messages that Pi took."
 )]
 pub struct Mail {
-    #[arg(help = "The agent: claude or codex.")]
+    #[arg(help = "The agent: claude, codex or pi.")]
     agent: String,
 
     #[arg(
@@ -83,6 +89,21 @@ pub struct Mail {
         help = "Wait for mail and exit 2 with it on stderr (Claude Code's asyncRewake hook)."
     )]
     wait: bool,
+
+    #[arg(
+        long,
+        num_args = 1..,
+        value_name = "ID",
+        help = "Remove these messages, which Pi took (pi only)."
+    )]
+    ack: Vec<String>,
+
+    #[arg(
+        long,
+        value_name = "PID",
+        help = "With --wait, stop when this process ends (pi only)."
+    )]
+    agent_pid: Option<u32>,
 
     #[command(flatten)]
     identity: Identity,
@@ -93,7 +114,13 @@ pub struct Mail {
 
 impl Mail {
     pub(super) fn validate(&self) -> Result<(), String> {
-        let agent = parse_agent(&self.agent)?;
+        if self.agent == pi::NAME {
+            return pi::validate(self.wait, &self.ack);
+        }
+        let agent = parse_mail_agent(&self.agent)?;
+        if !self.ack.is_empty() || self.agent_pid.is_some() {
+            return Err("--ack and --agent-pid are for pi only".to_owned());
+        }
         if self.wait && agent != AgentKind::Claude {
             return Err("--wait is Claude Code's asyncRewake hook: codex has no way to be woken".to_owned());
         }
@@ -101,7 +128,10 @@ impl Mail {
     }
 
     pub(super) fn run(&self, env: &dyn Env) -> Result<(), Failure> {
-        let agent = parse_agent(&self.agent).map_err(Failure::Usage)?;
+        if self.agent == pi::NAME {
+            return pi::run(self, env);
+        }
+        let agent = parse_mail_agent(&self.agent).map_err(Failure::Usage)?;
         let payload: Value = serde_json::from_slice(&read_payload("agent mail")?)
             .map_err(|error| Failure::Local(format!("the hook payload is not JSON: {error}")))?;
         if !takes_mail(agent, &payload, env) {
@@ -127,6 +157,11 @@ impl Mail {
         }
         Ok(())
     }
+}
+
+/// The agent of a hook: claude or codex. Pi is not an [`AgentKind`]: [`pi`] handles it before this parse.
+fn parse_mail_agent(name: &str) -> Result<AgentKind, String> {
+    parse_agent(name).map_err(|_| format!("unknown agent: {name} (claude|codex|pi)"))
 }
 
 /// Whether the agent that fired this hook takes the pane's mail: the interactive agent itself, not a subagent of it
@@ -274,13 +309,26 @@ trait Waiting {
 
 /// Waits until a read takes mail, returning it; `None` once the waiter is superseded or its agent, pane or app gone.
 fn wait_for_mail(waiting: &mut dyn Waiting) -> Option<Vec<BusMessage>> {
-    waiting.sleep(FIRST_READ_DELAY);
+    poll_mail(waiting, FIRST_READ_DELAY, taken)
+}
+
+/// [`wait_for_mail`] with its first delay and the check of each reply as arguments.
+fn poll_mail(
+    waiting: &mut dyn Waiting,
+    first_delay: Duration,
+    messages_of: fn(&Reply) -> Result<Vec<BusMessage>, Failure>,
+) -> Option<Vec<BusMessage>> {
+    waiting.sleep(first_delay);
     let mut failures = 0;
     loop {
         if !waiting.current() {
             return None;
         }
-        match waiting.read().map_err(Failure::from).and_then(|reply| taken(&reply)) {
+        match waiting
+            .read()
+            .map_err(Failure::from)
+            .and_then(|reply| messages_of(&reply))
+        {
             Ok(messages) if !messages.is_empty() => return Some(messages),
             Ok(_) => failures = 0,
             Err(_) => {
@@ -302,6 +350,7 @@ fn wait_live(socket: &Path, request: Request, identity: &str, env: &dyn Env) -> 
         request,
         claim: claim.as_ref(),
         parent: parent_pid(),
+        agent: None,
     };
     let mail = wait_for_mail(&mut waiting);
     if let Some(claim) = &claim {
@@ -345,6 +394,8 @@ struct LiveWaiting<'a> {
     request: Request,
     claim: Option<&'a Claim>,
     parent: Option<u32>,
+    /// The agent process to outlive by no more than one poll, when the caller names it (`--agent-pid`).
+    agent: Option<u32>,
 }
 
 impl Waiting for LiveWaiting<'_> {
@@ -357,7 +408,7 @@ impl Waiting for LiveWaiting<'_> {
     }
 
     fn current(&mut self) -> bool {
-        self.claim.is_none_or(Claim::held) && parent_pid() == self.parent
+        self.claim.is_none_or(Claim::held) && parent_pid() == self.parent && self.agent.is_none_or(pi::process_alive)
     }
 }
 
@@ -446,6 +497,7 @@ fn parent_pid() -> Option<u32> {
 }
 
 mod codex_process;
+mod pi;
 
 #[cfg(test)]
 mod tests;

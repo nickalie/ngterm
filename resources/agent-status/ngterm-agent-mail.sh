@@ -1,8 +1,10 @@
 #!/usr/bin/env bash
-# ngterm-agent-mail — hand the pane's mail to the Claude Code that runs in it.
+# ngterm-agent-mail — hand the pane's mail to the Claude Code or the Pi that runs in it.
 #
 #   ngterm-agent-mail.sh claude          # Claude Code PostToolUse: the mail as added context
 #   ngterm-agent-mail.sh claude --wait   # Claude Code SessionStart and Stop, asyncRewake: wake an idle agent
+#   ngterm-agent-mail.sh pi --wait --agent-pid PID   # the Pi extension: wait, print the mail as JSON, remove nothing
+#   ngterm-agent-mail.sh pi --ack ID...              # the Pi extension: remove the messages that Pi recorded
 #
 # Installed by ngterm's Help ▸ Install Agent Status Hooks command. An ngterm extension beyond upstream, whose agents
 # read their mailbox (`ngtermctl msg read`) only when they decide to.
