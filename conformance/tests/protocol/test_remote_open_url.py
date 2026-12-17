@@ -4,8 +4,9 @@ on `PATH` after ngterm's bin dir (for a machine that has none), and as `BROWSER`
 sends the address to the origin, which hands it to the viewer over the presentation stream. The viewer opens a loopback
 address through a forward to the origin, as a click on it.
 
-The viewer's browser is the harness's no-op handler, made to write down what it gets; every address names port 25, so
-nothing connects."""
+The browser is the harness's no-op handler, made to write down what it gets: the viewer's, and the origin's when no
+viewer shows the session. An address on port 25 goes nowhere. The test of an origin with no opener of its own serves its
+loopback addresses from a real server, and reads them through the viewer's forward."""
 
 import os
 import re

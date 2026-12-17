@@ -188,7 +188,7 @@ async fn session_link(
 
 /// A program on a machine with no display opens a web address through the `BROWSER` ngterm gives its pane, as Python's
 /// `webbrowser` and Claude Code's opener do. A phone does not open addresses, so the machine refuses it with the reason
-/// and the program, told it failed, prints the address itself.
+/// and the program, told it failed, prints the address itself. With no `TERM`, Python tries no text browser of the host.
 pub(crate) fn an_address_a_program_opens_is_refused_for_a_phone(client: &mut Client) {
     run(
         client,
@@ -196,7 +196,7 @@ pub(crate) fn an_address_a_program_opens_is_refused_for_a_phone(client: &mut Cli
 err=$("$BROWSER" http://127.0.0.1:8791/from-the-phone 2>&1); rc=$?
 case $err in *"no viewer shows this session"*) echo refused-no-viewer;; esac
 echo "opener-exit-$rc"
-python3 -I -c 'import webbrowser; print("reader-opened-%s" % webbrowser.open("http://127.0.0.1:8791/"))' 2>/dev/null
+env -u TERM python3 -I -c 'import webbrowser; print("reader-opened-%s" % webbrowser.open("http://127.0.0.1:8791/"))' 2>/dev/null
 "#,
     );
     for needle in [

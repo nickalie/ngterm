@@ -174,18 +174,22 @@ def _post(ui, *events):
         connection.sync()
 
 
-def _ctrl_click(ui, frame):
-    """A Ctrl-click near the left edge of `frame` (x, y, width, height), a third of the way down. The pointer comes from
-    elsewhere, as a user's does: the reference (Ghostty's Surface) finds a link only after a move."""
+def _click(ui, frame, *keys):
+    """A click with `keys` held near the left edge of `frame` (x, y, width, height), a third of the way down. The pointer
+    comes from elsewhere, as a user's does: the reference (Ghostty's Surface) finds a link only after a move."""
     window = ui.window()
     wx, wy, ww, wh = ui.frame(window)
     x, y, w, h = frame
     ui.move(window, offset=(0.9, 0.05))
     ui.move(window, offset=((x + INTO_LINE - wx) / ww, (y + h / 3 - wy) / wh))
     try:
-        _post(ui, CTRL, "down", "up")
+        _post(ui, *keys, "down", "up")
     finally:
-        _post(ui, -CTRL)
+        _post(ui, *(-key for key in reversed(keys)))
+
+
+def _ctrl_click(ui, frame):
+    _click(ui, frame, CTRL)
 
 
 def _pane_frame(ui):
@@ -515,19 +519,6 @@ def _recorded_browser(instance):
         entry.write_text(original)
 
 
-def _click(ui, frame, *keys):
-    """A click with `keys` held near the left edge of `frame`, a third of the way down, after a move from elsewhere."""
-    window = ui.window()
-    wx, wy, ww, wh = ui.frame(window)
-    x, y, w, h = frame
-    ui.move(window, offset=(0.9, 0.05))
-    ui.move(window, offset=((x + INTO_LINE - wx) / ww, (y + h / 3 - wy) / wh))
-    try:
-        _post(ui, *keys, "down", "up")
-    finally:
-        _post(ui, *(-key for key in reversed(keys)))
-
-
 @pytest.mark.parametrize("remote_origin", ORIGINS, indirect=True)
 @pytest.mark.covers("browser.links")
 def test_ctrl_shift_click_on_a_link_in_a_remote_program_that_keeps_the_mouse_opens_it_on_the_viewer(
@@ -552,13 +543,6 @@ def test_ctrl_shift_click_on_a_link_in_a_remote_program_that_keeps_the_mouse_ope
             assert_ok(remote_viewer.request("session.type", local, text=" ".join(words) + "\n"))
             remote_viewer.wait_text(local, "probe-ready", timeout=OVER_SSH)
 
-            _click(ui, frame, CTRL)
-            ui.press("x")
-            wait_until(lambda: captured.exists() and captured.read_bytes().endswith(b"x"), timeout=OVER_SSH)
-            reports = captured.read_bytes()
-            assert re.fullmatch(rb"\x1b\[<16;(\d+);(\d+)M\x1b\[<16;\1;\2mx", reports), reports
-            assert opened() == [], "a Ctrl-click goes to the program, not to the browser"
-
             _click(ui, frame, CTRL, SHIFT)
             (address,) = wait_until(lambda: opened() or None, timeout=OVER_SSH)
             _shot(ui, f"ctrl-shift-{request.node.callspec.id}")
@@ -568,9 +552,17 @@ def test_ctrl_shift_click_on_a_link_in_a_remote_program_that_keeps_the_mouse_ope
             with urlopen(address, timeout=OVER_SSH) as reply:
                 assert reply.read() == BODY
             assert seen == ["/path?q"], seen
-            ui.press("y")
-            wait_until(lambda: captured.read_bytes().endswith(b"y"), timeout=OVER_SSH)
-            assert captured.read_bytes() == reports + b"y", "the program gets no report of the Ctrl+Shift-click"
+
+            # The forward is up now, so a Ctrl-click that opened the link would show before the keystroke's round trip.
+            _click(ui, frame, CTRL)
+            ui.press("x")
+            wait_until(lambda: captured.exists() and captured.read_bytes().endswith(b"x"), timeout=OVER_SSH)
+            reports = captured.read_bytes()
+            assert re.fullmatch(rb"\x1b\[<16;(\d+);(\d+)M\x1b\[<16;\1;\2mx", reports), (
+                reports,
+                "the Ctrl-click goes to the program, and the Ctrl+Shift-click does not",
+            )
+            assert opened() == [address], "a Ctrl-click goes to the program, not to the browser"
     finally:
         if local:
             remote_viewer.request("session.close", local)
