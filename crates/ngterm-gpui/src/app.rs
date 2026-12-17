@@ -51,8 +51,9 @@ use crate::windows::{ConfigHost, Windows};
 /// session answering with its row, and `own-updater`, ngterm's own updater, with no update feed outside a release
 /// archive and an "Update needs attention" state, and `hud-text`, `session.hud.text`'s read-back of a HUD's painted
 /// text. Linux alone claims `web-worker-faults`: its pages' engine runs in the `ngterm-web` worker, which a launch can
-/// make misbehave, and `private-clipboard`: its clipboard is its own display's, which macOS and Windows share with the
-/// desktop.
+/// make misbehave, `private-clipboard`: its clipboard is its own display's, which macOS and Windows share with the
+/// desktop, and `viewer-opens-urls`: a program's web address on a remote origin opens in the viewer's browser, which
+/// only the Linux harness can stand in for.
 #[cfg(not(any(windows, target_os = "macos")))]
 pub const CAPABILITIES: &[&str] = &[
     "posix-shell",
@@ -75,6 +76,7 @@ pub const CAPABILITIES: &[&str] = &[
     "hud-text",
     "web-worker-faults",
     "private-clipboard",
+    "viewer-opens-urls",
 ];
 /// The capabilities of the Rust target profile this build implements on macOS (see Linux's above).
 #[cfg(target_os = "macos")]
@@ -459,7 +461,10 @@ fn launch_core(identity: AppIdentity, resources: Option<&Path>, poster: &Poster,
 /// host they launch under, what their shells are told (`context`), Ghostty's `resources`.
 fn windows(context: PaneContext, resources: Option<PathBuf>, dark: bool, poster: &Poster, launch: &Launch) -> Windows {
     let config = AppConfig::load(&ProcessEnv, resources.as_deref(), dark);
-    let host = Rc::new(RefCell::new(session_host::launch_host(&config, resources.clone())));
+    let opener = ngterm_term::opener::installed(&paths::state_dir(&ProcessEnv), session_host::bin_dir().as_deref());
+    let host = Rc::new(RefCell::new(
+        session_host::launch_host(&config, resources.clone()).with_opener(opener),
+    ));
     let overlay_resources = resources.clone();
     let side = Rc::new(Cell::new(dark));
     let overlay_side = Rc::clone(&side);

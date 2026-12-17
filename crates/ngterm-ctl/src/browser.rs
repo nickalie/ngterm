@@ -1,13 +1,14 @@
-//! `ngtermctl browser clear|links` (`agtermctlKit/MiscCommands.swift` `Browser`): the saved browser store of
-//! `--persistent` URL overlays and where a clicked terminal link opens. Both are app-wide, so neither takes `--window`;
-//! `links` prints the effective mode through [`crate::output`]'s `text` branch.
+//! `ngtermctl browser clear|links|open` (`agtermctlKit/MiscCommands.swift` `Browser`): the saved browser store of
+//! `--persistent` URL overlays and where a clicked terminal link opens, both app-wide, so neither takes `--window`;
+//! `links` prints the effective mode through [`crate::output`]'s `text` branch. `open`, this build's addition, opens a
+//! web address for one session, in the browser of the machine that shows it.
 
 use ngterm_core::paths::Env;
 use ngterm_core::persist::settings::LinkOpenMode;
 use ngterm_proto::command::BrowserCmd;
 use ngterm_proto::{Args, Command, Request};
 
-use crate::{BasicOptions, Failure, RequestCommand};
+use crate::{BasicOptions, ClientOptions, Failure, RequestCommand, TargetOptions};
 
 /// `ngtermctl browser <subcommand>`.
 #[derive(Debug, clap::Args)]
@@ -26,6 +27,7 @@ pub struct Browser {
 enum BrowserCommand {
     Clear(Clear),
     Links(Links),
+    Open(Open),
 }
 
 impl Browser {
@@ -34,6 +36,7 @@ impl Browser {
         match &self.command {
             BrowserCommand::Clear(command) => command,
             BrowserCommand::Links(command) => command,
+            BrowserCommand::Open(command) => command,
         }
     }
 
@@ -121,6 +124,44 @@ impl RequestCommand for Links {
     }
 }
 
+/// `ngtermctl browser open URL`: the session's web address for the browser of the machine that shows the session.
+#[derive(Debug, clap::Args)]
+#[command(
+    about = "Open an http or https address in the browser of the machine that shows the session.",
+    long_about = "A session shown from another machine (Attach Remote) opens the address in that machine's browser; a \
+                  localhost address opens through a forward to this host. Else this machine's browser opens it. \
+                  ngterm-headless refuses it when no viewer shows the session. Panes run it through BROWSER and, \
+                  where the system has none, an xdg-open of ngterm's own, with --target set to their session."
+)]
+pub struct Open {
+    #[arg(help = "The http or https address.")]
+    url: String,
+
+    #[command(flatten)]
+    target: TargetOptions,
+
+    #[command(flatten)]
+    options: ClientOptions,
+}
+
+impl RequestCommand for Open {
+    fn options(&self) -> &BasicOptions {
+        &self.options.basic
+    }
+
+    fn make_request(&self) -> Request {
+        let args = Args {
+            url: Some(self.url.clone()),
+            ..Args::default()
+        };
+        Request {
+            cmd: Command::Browser(BrowserCmd::Open),
+            target: Some(self.target.target.clone()),
+            args: self.options.with_window(Some(args)),
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use clap::Parser;
@@ -162,5 +203,27 @@ mod tests {
             );
         }
         assert!(outcome(&["links", "overlay", "--window", "w1"]).is_err());
+    }
+
+    #[test]
+    fn open_sends_the_address_for_the_target_session() {
+        assert_eq!(
+            outcome(&["open", "http://localhost:8791/"]).unwrap(),
+            json!({"cmd": "browser.open", "target": "active", "args": {"url": "http://localhost:8791/"}})
+        );
+        assert_eq!(
+            outcome(&[
+                "open",
+                "--target",
+                "s1",
+                "--window",
+                "w1",
+                "--",
+                "https://example.com/a?b=1"
+            ])
+            .unwrap(),
+            json!({"cmd": "browser.open", "target": "s1", "args": {"url": "https://example.com/a?b=1", "window": "w1"}})
+        );
+        assert!(outcome(&["open"]).is_err(), "an address is required");
     }
 }

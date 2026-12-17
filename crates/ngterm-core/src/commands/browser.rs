@@ -2,6 +2,12 @@
 //! `clearBrowser`): one saved store and one link-open setting serve every window, so a target or `--window` is
 //! refused before anything runs. `browser.clear` empties the saved store through the frontend's web views and answers
 //! once the web engine is done, polling as upstream awaits `removeData`.
+//!
+//! `browser.open` is this build's addition: a program in a session (through `BROWSER` or the `xdg-open` stand-in a
+//! pane gets, `ngterm_term::opener`) opens a web address in the browser of the machine that shows the session. A
+//! session that presents remotely hands it to its viewer over the presentation stream
+//! ([`Core::present_url_remotely`]); else this machine's browser opens it, and a headless origin, which has none,
+//! refuses it so the program can print the address itself.
 
 use ngterm_proto::command::BrowserCmd;
 use ngterm_proto::{Command, ControlResult, Request, Response};
@@ -13,6 +19,12 @@ use crate::dispatch::Dispatched;
 use crate::error::ControlError;
 use crate::html::{ClearProgress, HtmlHost, StoreClear, errors};
 use crate::persist::settings::LinkOpenMode;
+use crate::resolve::Resolver;
+
+/// `browser.open` with no address.
+pub const OPEN_NEEDS_URL: &str = "browser.open requires a URL";
+/// `browser.open` on a headless origin whose session no viewer that opens addresses shows.
+pub const OPEN_NO_VIEWER: &str = "browser.open: no viewer shows this session to open the address in";
 
 /// Refuses a target or `--window`: the browser commands are app-global.
 fn refuse_scope(cmd: BrowserCmd, request: &Request) -> Result<(), ControlError> {
@@ -40,6 +52,31 @@ pub(crate) fn links(core: &mut Core, request: &Request) -> Outcome {
         });
     }
     Ok(ControlResult::text(core.settings().effective_link_open_mode().raw()))
+}
+
+/// `browser.open URL`: opens an absolute http or https address for the session the target names (the caller's, as
+/// `ngtermctl` sends it) in the browser of the machine that shows it: the viewer's for a session that presents
+/// remotely, else this machine's; a headless origin with no such viewer refuses it. Answers the session's id.
+pub(crate) fn open(core: &mut Core, request: &Request) -> Outcome {
+    let args = args_of(request);
+    let raw = args
+        .url
+        .as_deref()
+        .filter(|url| !url.is_empty())
+        .ok_or_else(|| ControlError::rejected(OPEN_NEEDS_URL))?;
+    let url = crate::html::web_url(raw)
+        .ok_or_else(|| ControlError::rejected(format!("browser.open: not an http or https address: {raw}")))?;
+    let session = Resolver::new(core.library())
+        .session(request.target.as_deref(), args.window.as_deref())?
+        .session;
+    if core.present_url_remotely(session, url.as_str()) {
+        return Ok(super::with_id(session));
+    }
+    if core.presenter_only() {
+        return Err(ControlError::rejected(OPEN_NO_VIEWER));
+    }
+    core.queue_browser_url(url.into());
+    Ok(super::with_id(session))
 }
 
 /// `browser.clear`: removes every cookie and all site data the saved store holds. Refused while a clear runs, while

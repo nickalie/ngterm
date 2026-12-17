@@ -186,7 +186,7 @@ impl Core {
                 LinkUse::Browser => false,
             };
             if !shown {
-                self.remote.viewer.link_forwards.urls.push(local.into());
+                self.queue_browser_url(local.into());
             }
         }
     }
@@ -267,7 +267,26 @@ impl Core {
         }
     }
 
-    /// The local addresses of forwarded links for the desktop's browser, taken once.
+    /// Opens `address`, which a program on row `row`'s origin asked for ([`super::frames::Body::UrlOpen`]), in this
+    /// machine's browser: a loopback address through a forward to that host, as a click on it would, and any other
+    /// http or https address as it is. Anything else, and an address for a row gone, opens nothing.
+    pub(crate) fn open_presented_url(&mut self, row: Uuid, address: &str) {
+        if self.presented_session(row).is_none() || crate::html::web_url(address).is_none() {
+            tracing::debug!(%row, "an address from the origin is not opened");
+            return;
+        }
+        if !self.forward_loopback_link(row, address, LinkUse::Browser) {
+            self.queue_browser_url(address.to_owned());
+        }
+    }
+
+    /// Queues `url` for this machine's browser, which the frontend opens at its next settle ([`Self::take_link_urls`]).
+    pub(crate) fn queue_browser_url(&mut self, url: String) {
+        self.remote.viewer.link_forwards.urls.push(url);
+    }
+
+    /// The addresses for the desktop's browser (forwarded links' local ones, and those origins handed over), taken
+    /// once.
     pub fn take_link_urls(&mut self) -> Vec<String> {
         std::mem::take(&mut self.remote.viewer.link_forwards.urls)
     }

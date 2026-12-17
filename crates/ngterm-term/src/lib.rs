@@ -36,8 +36,8 @@
 //! - Search: [`Pane::search`], [`Pane::navigate_search`], [`Pane::search_state`], with
 //!   [`PaneEvent::SearchTotal`] and [`PaneEvent::SearchSelected`] as libghostty reported them.
 //! - Kitty graphics: every [`Frame`] carries a [`KittyView`] of its images and placements.
-//! - A launched pane runs under a `Host` (the terminal identity and shell integration libghostty gave a surface), with
-//!   the [`ExitPolicy`] of a launched pane; [`Pane::foreground_pid`] is the terminal's foreground process group (on
+//! - A launched pane runs under a `Host` (the terminal identity and shell integration libghostty gave a surface, and
+//!   the browser opener of `opener` on `PATH` and in `BROWSER`), with the [`ExitPolicy`] of a launched pane; [`Pane::foreground_pid`] is the terminal's foreground process group (on
 //!   Windows the process that stands in for it, from the program's job).
 //! - Threads and locks: Technical Details > Threads of the GPUI plan; the details are in the `pane` and `effects`
 //!   modules' docs. The IO thread holds the VT lock for one bounded slice of `vt_write` at a time; painting only ever
@@ -64,6 +64,8 @@ mod kitty;
 #[cfg(feature = "local")]
 mod launch;
 mod mailbox;
+#[cfg(feature = "local")]
+pub mod opener;
 mod outlet;
 #[cfg(feature = "local")]
 mod painted;

@@ -424,11 +424,15 @@ pub const AGENT_KIND: &str = "agent";
 /// viewer that predates it shows overlays.
 pub const NO_OVERLAYS_KIND: &str = "overlay.none";
 
+/// A viewer opens a web address a program on the origin asked for in its own browser ([`Body::UrlOpen`]), this build's
+/// addition. Opt-in: a viewer that cannot open one (a phone, upstream's) leaves the address on the origin.
+pub const URL_OPEN_KIND: &str = "url.open";
+
 /// The kinds this build adds that a viewer's hello lists beside [`SUPPORTED_KINDS`], and the hub's answer echoes back
 /// when both sides speak them. A frame kind goes only to a viewer whose hello lists it, published state included, so a
 /// viewer that predates it (desktop Attach Remote, upstream's) gets the stream it always got; a frameless one
 /// ([`NO_OVERLAYS_KIND`]) only says what the viewer refuses.
-pub const OPT_IN_KINDS: [&str; 2] = [AGENT_KIND, NO_OVERLAYS_KIND];
+pub const OPT_IN_KINDS: [&str; 3] = [AGENT_KIND, NO_OVERLAYS_KIND, URL_OPEN_KIND];
 
 /// Whether a hello's kinds decide whether `kind` reaches that viewer.
 fn negotiated(kind: &str) -> bool {

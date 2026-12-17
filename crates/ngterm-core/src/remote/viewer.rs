@@ -623,6 +623,7 @@ impl Core {
         client.set_shows_picks(true);
         client.set_takes_held(true);
         client.set_echoes_offers(true);
+        client.set_opens_urls(true);
         let Some(transport) = self.remote.viewer.transport.clone() else {
             tracing::debug!(%session, "no presentation transport installed");
             return;
@@ -704,6 +705,7 @@ impl Core {
             ClientEffect::Hud(hud) => self.show_remote_hud(hud.as_ref(), session),
             ClientEffect::Notify(notify) => self.mirror_notification(session, &notify),
             ClientEffect::Sound(sound) => self.play_remote_sound(session, sound),
+            ClientEffect::OpenUrl(url) => self.open_presented_url(session, &url),
             ClientEffect::Layout(layout) => self.apply_remote_layout(&layout, session),
             effect @ (ClientEffect::AskRequest(_)
             | ClientEffect::AskDismiss(_)

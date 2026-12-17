@@ -14,6 +14,7 @@ mod attached_recent;
 mod attention_nav;
 mod auto_follow;
 mod background;
+mod browser_open;
 mod catalog_origin;
 mod catalog_receipts;
 mod catalog_served;

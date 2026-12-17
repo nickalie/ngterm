@@ -26,7 +26,7 @@ use super::hub::{
     AGENT_KIND, COMPANION_PAGE_KIND, HELD_KINDS, LEAD_REPORT_KIND, LINK_CLICK_KIND, LINK_SNAPSHOT_KIND,
     NO_OVERLAYS_KIND, OFFER_ID_KIND, OPT_IN_KINDS, PAGE_CONTENT_KIND, PAGE_DETACHED_KIND, PAGE_DOCUMENT_KIND,
     PAGE_EXPAND_KIND, PAGE_FILES_KIND, PAGE_KINDS, PAGE_LINKS_KIND, PAGE_TEXT_KIND, PANE_INPUT_KIND, PICK_KINDS,
-    SUPPORTED_KINDS,
+    SUPPORTED_KINDS, URL_OPEN_KIND,
 };
 use super::peer::RemotePeer;
 use super::peer::agterm::PAGE_FORWARD_KIND;
@@ -132,6 +132,8 @@ pub enum ClientEffect {
     Companions(Option<super::frames::PresentationCompanions>),
     /// A status sound the origin handed over instead of playing it; nothing is sent back.
     Sound(PresentationSound),
+    /// A web address a program on the origin asked to open, for this machine's browser; nothing is sent back.
+    OpenUrl(String),
     Connection(RemoteConnection),
     Context(Option<String>),
     Info(Option<super::frames::PresentationInfo>),
@@ -325,6 +327,12 @@ impl PresentationClient {
     /// so an origin hands them to a viewer beside it that shows them.
     pub fn set_refuses_overlays(&mut self, refuses_overlays: bool) {
         self.set_opt_in(NO_OVERLAYS_KIND, refuses_overlays);
+    }
+
+    /// Whether this viewer opens in its own browser the web addresses programs on the origin ask for (desktop): the
+    /// next hello lists [`URL_OPEN_KIND`], and its frames are reported as [`ClientEffect::OpenUrl`].
+    pub fn set_opens_urls(&mut self, opens_urls: bool) {
+        self.set_opt_in(URL_OPEN_KIND, opens_urls);
     }
 
     fn set_opt_in(&mut self, kind: &'static str, listed: bool) {
@@ -653,6 +661,7 @@ impl PresentationClient {
             Body::LinkRefused(refusal) => effects.push(ClientEffect::LinkRefused(refusal.reason, refusal.click)),
             Body::LinkSnapshot(snapshot) => effects.push(ClientEffect::LinkSnapshot(snapshot)),
             Body::Agent(agent) if self.opt_in.contains(&AGENT_KIND) => effects.push(ClientEffect::Agent(agent)),
+            Body::UrlOpen(open) if self.opt_in.contains(&URL_OPEN_KIND) => effects.push(ClientEffect::OpenUrl(open.url)),
             Body::PendingChunk(chunk) => self.pending.add(&chunk),
             Body::PendingCommit => match self.pending.commit() {
                 Ok(entries) => {
@@ -681,8 +690,9 @@ impl PresentationClient {
             | Body::PageDetached(_)
             | Body::PageState(_)
             | Body::PageResult(_)
-            // listed only when this viewer shows agents, so never sent to another
+            // listed only when this viewer shows agents or opens addresses, so never sent to another
             | Body::Agent(_)
+            | Body::UrlOpen(_)
             | Body::Unknown(_) => {}
         }
     }
@@ -1177,7 +1187,7 @@ mod tests {
             panic!("the first frame is the hello")
         };
         let mut kinds = viewer_kinds(false);
-        kinds.extend(crate::remote::hub::OPT_IN_KINDS.map(str::to_owned));
+        kinds.extend([AGENT_KIND, NO_OVERLAYS_KIND].map(str::to_owned));
         assert_eq!(hello.kinds, kinds, "the opt-in kinds follow the build's own");
         harness.connect(PresentationSnapshot::default(), 7, PresentationMode::Mirror);
         harness.deliver(&line(agent(), 7, 2));
@@ -1186,6 +1196,42 @@ mod tests {
             panic!("the frame is reported")
         };
         assert_eq!(frame.agent.as_deref(), Some("claude"));
+    }
+
+    #[test]
+    fn a_viewer_opening_urls_lists_the_kind_and_reports_its_frames_and_any_other_drops_them() {
+        let open = || {
+            Body::UrlOpen(crate::remote::frames::PresentationUrlOpen {
+                url: "http://localhost:8791/".to_owned(),
+            })
+        };
+        let opened = |harness: &Harness| -> Vec<ClientEffect> {
+            harness
+                .effects
+                .iter()
+                .filter(|effect| matches!(effect, ClientEffect::OpenUrl(_)))
+                .cloned()
+                .collect()
+        };
+
+        let mut harness = Harness::started();
+        harness.connect(PresentationSnapshot::default(), 7, PresentationMode::Mirror);
+        harness.deliver(&line(open(), 7, 2));
+        assert!(opened(&harness).is_empty(), "a viewer that did not ask drops the frame");
+
+        let mut harness = Harness::new(Some(1));
+        harness.client.set_opens_urls(true);
+        harness.start();
+        let Body::Hello(hello) = harness.transport.link(0).0.borrow().sent[0].body.clone() else {
+            panic!("the first frame is the hello")
+        };
+        assert_eq!(hello.kinds.last().map(String::as_str), Some(URL_OPEN_KIND));
+        harness.connect(PresentationSnapshot::default(), 7, PresentationMode::Mirror);
+        harness.deliver(&line(open(), 7, 2));
+        assert_eq!(
+            opened(&harness),
+            [ClientEffect::OpenUrl("http://localhost:8791/".to_owned())]
+        );
     }
 
     #[test]

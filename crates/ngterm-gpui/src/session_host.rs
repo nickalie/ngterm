@@ -239,10 +239,15 @@ fn command_of(loaded: &LoadedConfig) -> Option<String> {
 #[must_use]
 pub fn launch_host(app: &AppConfig, resources: Option<PathBuf>) -> Host {
     let shell = app.command.clone().or_else(ngterm_session::launch::login_shell);
-    let bin_dir = std::env::current_exe()
+    Host::new(&app.config, shell, resources, bin_dir())
+}
+
+/// The directory of this executable, where `ngtermctl` sits.
+#[must_use]
+pub fn bin_dir() -> Option<PathBuf> {
+    std::env::current_exe()
         .ok()
-        .and_then(|exe| exe.parent().map(Path::to_path_buf));
-    Host::new(&app.config, shell, resources, bin_dir)
+        .and_then(|exe| exe.parent().map(Path::to_path_buf))
 }
 
 /// Launches panes under the host `host` holds (replaced on a config reload).

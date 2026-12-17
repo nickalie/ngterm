@@ -4704,6 +4704,8 @@ SUBCOMMANDS:
                           browser store holds.
   links                   Set or read where a clicked web link in a terminal
                           opens (browser|overlay|overlay95|overlay75|overlay50).
+  open                    Open an http or https address in the browser of the
+                          machine that shows the session.
 
   See 'ngtermctl help browser <subcommand>' for detailed help.
 ";

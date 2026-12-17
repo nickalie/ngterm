@@ -66,8 +66,8 @@ group_commands!(
 );
 
 group_commands!(
-    /// `browser.*`: the overlay browser profile.
-    BrowserCmd { Clear = "browser.clear", Links = "browser.links" }
+    /// `browser.*`: the overlay browser profile, where clicked links open, and opening an address for a session.
+    BrowserCmd { Clear = "browser.clear", Links = "browser.links", Open = "browser.open" }
 );
 
 group_commands!(
@@ -446,6 +446,7 @@ pub const RUST_ONLY_COMMANDS: &[&str] = &[
     "agent.answered",
     "agent.interrupted",
     "session.hud.text",
+    "browser.open",
 ];
 
 /// `ngtermctl` subcommand paths (`"live tree"`, as the catalog's `cli` keys them) beyond upstream's `agtermctl`: the
@@ -459,6 +460,7 @@ pub const RUST_ONLY_CLI: &[&str] = &[
     "agent mail",
     "agent rerun",
     "agent upload",
+    "browser open",
 ];
 
 /// A unit command matches only its bare group name, never a dotted name under it.
@@ -616,7 +618,7 @@ mod tests {
     #[test]
     fn every_command_round_trips_through_its_wire_name() {
         let all = Command::all();
-        assert_eq!(all.len(), 162);
+        assert_eq!(all.len(), 163);
         for command in all {
             assert_eq!(command.wire_name().parse(), Ok(command));
             assert_eq!(

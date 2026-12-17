@@ -112,8 +112,11 @@ pub struct Host {
     pub resources_dir: Option<PathBuf>,
     /// The config's `term`, claimed while the terminfo resolves.
     pub term: String,
-    /// The directory of ngterm's executable: `GHOSTTY_BIN_DIR`, and the last entry of `PATH`.
+    /// The directory of ngterm's executable: `GHOSTTY_BIN_DIR`, and the last entry of `PATH` but the opener's.
     pub bin_dir: Option<PathBuf>,
+    /// The browser opener's stand-in ([`crate::opener`]): its directory last on `PATH`, and the script as `BROWSER` when
+    /// the pane gets none.
+    pub opener: Option<PathBuf>,
     /// `shell-integration-features`, the ssh wrappers ngterm cannot serve dropped.
     pub shell_features: ShellIntegrationFeatures,
     /// `cursor-style-blink`, unset counting as on.
@@ -151,6 +154,7 @@ impl Host {
             resources_dir,
             term: config.term.clone(),
             bin_dir,
+            opener: None,
             shell_features: config.shell_integration_features - ShellIntegrationFeatures::UNSUPPORTED,
             cursor_blink: config.cursor.style_blink.unwrap_or(true),
             version: crate::vt::version(),
@@ -166,6 +170,12 @@ impl Host {
             working_directory: config.launch.working_directory.clone(),
             shell_integration: config.launch.shell_integration,
         }
+    }
+
+    /// This host with the browser opener at `opener` ([`crate::opener::installed`]).
+    #[must_use]
+    pub fn with_opener(self, opener: Option<PathBuf>) -> Self {
+        Self { opener, ..self }
     }
 
     /// The host of a live launch's inputs: their login shell, and their resources while the terminfo is beside them.
@@ -393,19 +403,45 @@ impl Host {
             vars.set("LANG", "en_US.UTF-8".to_owned());
         }
         vars.set("COLORTERM", "truecolor".to_owned());
+        let opener_dir = self.opener.as_deref().and_then(Path::parent);
+        let tail: Vec<String> = [self.bin_dir.as_deref(), opener_dir]
+            .into_iter()
+            .flatten()
+            .map(|dir| dir.to_string_lossy().into_owned())
+            .collect();
+        let inherited = env.var("PATH").map(|path| path.to_string_lossy().into_owned());
+        if let Some(path) = appended_path(inherited.as_deref(), &tail) {
+            vars.set("PATH", path);
+        }
         if let Some(bin) = &self.bin_dir {
-            let bin = bin.to_string_lossy().into_owned();
-            let path = env.var("PATH").map(|path| path.to_string_lossy().into_owned());
-            match path.filter(|path| !path.is_empty()) {
-                Some(path) if path.split(PATH_SEPARATOR).any(|entry| entry == bin) => {}
-                Some(path) => vars.set("PATH", format!("{path}{PATH_SEPARATOR}{bin}")),
-                None => vars.set("PATH", bin.clone()),
-            }
-            vars.set("GHOSTTY_BIN_DIR", bin);
+            vars.set("GHOSTTY_BIN_DIR", bin.to_string_lossy().into_owned());
+        }
+        if let Some(opener) = self.opener.as_deref().map(Path::to_string_lossy)
+            && env.var("BROWSER").is_none_or(|value| value.is_empty())
+            && !opener.contains(char::is_whitespace)
+        {
+            vars.set("BROWSER", opener.into_owned());
         }
         vars.set("TERM_PROGRAM", "ghostty".to_owned());
         vars.set("TERM_PROGRAM_VERSION", self.version.clone());
     }
+}
+
+/// `inherited` (`PATH`) with each of `tail` it lacks appended in order; `None` when it lacks none.
+fn appended_path(inherited: Option<&str>, tail: &[String]) -> Option<String> {
+    let inherited = inherited.filter(|path| !path.is_empty());
+    let mut path = inherited.map(str::to_owned);
+    for dir in tail {
+        match &mut path {
+            Some(path) if path.split(PATH_SEPARATOR).any(|entry| entry == dir) => {}
+            Some(path) => {
+                path.push(PATH_SEPARATOR);
+                path.push_str(dir);
+            }
+            None => path = Some(dir.clone()),
+        }
+    }
+    path.filter(|path| Some(path.as_str()) != inherited)
 }
 
 /// What runs `line` in `cwd` (the login shell when `shell`), and the program line the failure report names.
@@ -886,6 +922,7 @@ mod tests {
             resources_dir: resources.map(PathBuf::from),
             term: "xterm-ghostty".to_owned(),
             bin_dir: Some(PathBuf::from("/opt/ngterm/bin")),
+            opener: None,
             shell_features: ShellIntegrationFeatures::PATH,
             cursor_blink: true,
             version: "1.2.3".to_owned(),
@@ -1713,6 +1750,33 @@ mod tests {
         };
         let vars = set(&no_bin.prepare(&launch, &present));
         assert!(!vars.contains_key("PATH") && !vars.contains_key("GHOSTTY_BIN_DIR"));
+    }
+
+    #[test]
+    fn the_opener_comes_last_on_path_and_is_the_browser_a_pane_lacks() {
+        let launch = Launch::default();
+        let opener = host(None).with_opener(Some(PathBuf::from("/state/opener/xdg-open")));
+        let inherited = MapEnv::new().with("PATH", "/usr/bin");
+        let vars = set(&opener.prepare(&launch, &inherited));
+        assert_eq!(
+            vars["PATH"],
+            format!("/usr/bin{PATH_SEPARATOR}/opt/ngterm/bin{PATH_SEPARATOR}/state/opener")
+        );
+        assert_eq!(vars["BROWSER"], "/state/opener/xdg-open");
+        assert_eq!(
+            set(&opener.prepare(&launch, &MapEnv::new()))["PATH"],
+            format!("/opt/ngterm/bin{PATH_SEPARATOR}/state/opener")
+        );
+        let both = MapEnv::new().with("PATH", format!("/state/opener{PATH_SEPARATOR}/opt/ngterm/bin"));
+        assert!(!set(&opener.prepare(&launch, &both)).contains_key("PATH"));
+        // a browser of the user's own stays
+        let chosen = inherited.clone().with("BROWSER", "firefox");
+        assert!(!set(&opener.prepare(&launch, &chosen)).contains_key("BROWSER"));
+        let spaced = host(None).with_opener(Some(PathBuf::from("/Application Support/opener/xdg-open")));
+        let vars = set(&spaced.prepare(&launch, &inherited));
+        assert!(!vars.contains_key("BROWSER"));
+        assert!(vars["PATH"].ends_with("/Application Support/opener"));
+        assert!(!set(&host(None).prepare(&launch, &inherited)).contains_key("BROWSER"));
     }
 
     #[test]

@@ -241,6 +241,9 @@ CAPABILITIES: Mapping[str, str] = {
     "release workflow refuses one that does",
     "e2e-web-engine": "Rust-only, Linux: a build with `e2e-feed` whose pages download their web engine: a launch can "
     "give it a web engine fixture (`launch(web_engine=...)`)",
+    "viewer-opens-urls": "Rust-only, Linux: a program in a session of a remote origin opens a web address through the "
+    "opener a pane gets (`BROWSER`, and an `xdg-open` last on `PATH`), which runs `browser.open`, and the viewer that "
+    "leads the session opens it in its own browser, a loopback address through a forward to the origin",
     "hud-text": "Rust-only: `session.hud.text` reads back the text the HUD's painter drew on the panel's screen "
     "(`session.overlay.text` refuses a HUD, as upstream does), so a test can wait until the panel shows its message",
     "window-geometry": "window x/y position is settable through `window.move`, read back as `geometry` and restored",

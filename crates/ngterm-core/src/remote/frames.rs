@@ -341,6 +341,13 @@ pub struct PresentationSound {
     pub name: Option<String>,
 }
 
+/// A web address a program on the origin asked to open, handed to the viewer leading the session to open in its own
+/// browser ([`super::hub::URL_OPEN_KIND`]): a one-shot event, never part of a snapshot. This build's addition.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct PresentationUrlOpen {
+    pub url: String,
+}
+
 /// Serde for an ask style by its wire spelling.
 mod style_wire {
     use super::{AskStyle, Deserialize, Deserializer, Serializer, de};
@@ -1357,6 +1364,8 @@ pub enum Body {
     /// The session's companion membership; sent only to a viewer listing the kind, when it changed for it.
     Companions(PresentationCompanions),
     Sound(PresentationSound),
+    /// A web address the origin hands its viewer to open in that viewer's browser.
+    UrlOpen(PresentationUrlOpen),
     /// A viewer asking to be the session's sole presenter; sent only after the origin's hello offered it.
     PresenterAcquire,
     PresenterGranted,
@@ -1451,6 +1460,7 @@ impl Body {
             Self::Mail(_) => "mail",
             Self::Companions(_) => super::hub::COMPANIONS_KIND,
             Self::Sound(_) => "sound",
+            Self::UrlOpen(_) => super::hub::URL_OPEN_KIND,
             Self::PresenterAcquire => "presenter.acquire",
             Self::PresenterGranted => "presenter.granted",
             Self::PresenterRefused => "presenter.refused",
@@ -1510,6 +1520,7 @@ impl Body {
             Self::Mail(mail) => entry("mail", serde_json::to_value(mail)),
             Self::Companions(companions) => entry("companions", serde_json::to_value(companions)),
             Self::Sound(sound) => entry("sound", serde_json::to_value(sound)),
+            Self::UrlOpen(open) => entry("url", serde_json::to_value(open)),
             Self::AskRequest(ask) => entry("ask", serde_json::to_value(ask)),
             Self::AskResolve(answer) => entry("ask", serde_json::to_value(answer)),
             Self::AskRejected(reference) | Self::AskDismiss(reference) => entry("ask", serde_json::to_value(reference)),
@@ -1794,6 +1805,7 @@ fn body(kind: &str, object: &mut Map<String, Value>) -> Result<Body, FrameError>
         "mail" => Body::Mail(required(object, "mail")?),
         super::hub::COMPANIONS_KIND => Body::Companions(required(object, "companions")?),
         "sound" => Body::Sound(required(object, "sound")?),
+        super::hub::URL_OPEN_KIND => Body::UrlOpen(required(object, "url")?),
         "presenter.acquire" => Body::PresenterAcquire,
         "presenter.granted" => Body::PresenterGranted,
         "presenter.refused" => Body::PresenterRefused,
@@ -2035,6 +2047,9 @@ mod tests {
                 name: Some("Glass".to_owned()),
             }),
             Body::Sound(PresentationSound { name: None }),
+            Body::UrlOpen(PresentationUrlOpen {
+                url: "http://localhost:8791/a?b=1#c".to_owned(),
+            }),
             Body::AskRequest(PresentationAsk::new(&form_ask(), None, 3)),
             Body::AskResolve(answer("a2", Some("ok"), Some(" mine "), Some(&["a"]))),
             Body::AskRequest(PresentationAsk::new(

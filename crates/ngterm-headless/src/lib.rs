@@ -368,7 +368,8 @@ pub fn run(options: &Options) -> i32 {
         Err(refused) => return refused.exit(),
     };
     let config = terminal_config(env, resources.as_deref());
-    let host = Host::new(&config, runtime.login_shell.clone(), resources, bin_dir());
+    let opener = ngterm_term::opener::installed(&runtime.state_dir, bin_dir().as_deref());
+    let host = Host::new(&config, runtime.login_shell.clone(), resources, bin_dir()).with_opener(opener);
     let environment = PaneEnvironment {
         socket,
         program_version: identity().version,

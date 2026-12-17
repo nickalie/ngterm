@@ -1,7 +1,8 @@
 //! Work handed to the viewer presenting a session, on the origin: asks (upstream's `AppStore+RemoteAsk.swift` and
 //! `ControlServer+Ask.swift`'s `presentAskRemotely`, `takeBackRemoteAsk`, `receivePresenterFrame`), program
 //! overlays (`AppStore+RemoteOverlay.swift`, `ControlServer+OverlayJobs.swift`'s `openRemoteOverlay`) and status
-//! sounds (`AppStore+Presentation.swift`'s `presentStatusSoundRemotely`). Pages have a module of their own
+//! sounds (`AppStore+Presentation.swift`'s `presentStatusSoundRemotely`), and, this build's addition, the web addresses
+//! programs ask to open (`browser.open`), which a viewer opens in its own browser. Pages have a module of their own
 //! ([`super::page`]); their slots share the program overlays' reservations, closes and presenter loss here.
 //!
 //! An ask or an overlay opened on a session that presents remotely ([`Core::presents_remotely`]: its target pane, or
@@ -138,6 +139,20 @@ impl Core {
             return false;
         };
         self.remote.hub.send_to_owner(Body::Sound(sound), owner)
+    }
+
+    /// Hands a web address a program in `session` asked to open to the viewer leading the session's primary pane, else
+    /// its presenter ([`Self::remote_recipient`]), to open in that machine's browser: only while the session presents
+    /// remotely and that viewer's hello listed [`super::hub::URL_OPEN_KIND`]. False when no viewer took it.
+    pub(crate) fn present_url_remotely(&mut self, session: Uuid, url: &str) -> bool {
+        let Some(owner) = self
+            .presented_session(session)
+            .and_then(|found| self.remote_recipient(found, None))
+        else {
+            return false;
+        };
+        let open = Body::UrlOpen(super::frames::PresentationUrlOpen { url: url.to_owned() });
+        self.remote.hub.send_to_owner(open, owner)
     }
 
     /// Tells the viewer of each ended ask to take its dialog down; an ask that never left this instance has none.

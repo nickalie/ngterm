@@ -554,7 +554,8 @@ jobs:
   #   outside a release archive, the title bar's "Update needs attention" state, Rust-only) and `--must-pass hud-text`
   #   (`session.hud.text`, the Rust-only read-back of a HUD's painted text) and `--must-pass e2e-feed` (the updates
   #   from a local feed, which only the suite's stages take) and `--must-pass e2e-web-engine` (the web engine download,
-  #   likewise).
+  #   likewise); the zsh and fish entries also `--must-pass viewer-opens-urls` (a program's address on a remote origin
+  #   opened in the viewer's browser, Rust-only, which needs live sessions).
   # - coverage (the `-cov` jobs): the zsh entry again on the instrumented stage (run-linux.sh --coverage: the
   #   toolchain's llvm-tools read
   #   each shard's profiles against the staged programs), every layer. The report job joins the shards' lcov into the
@@ -740,7 +741,7 @@ jobs:
               --must-pass web-worker-faults --must-pass sidebar-search
               --must-pass auto-follow-skips-ended --must-pass live-attach-no-select
               --must-pass split-focus-survives-relaunch --must-pass live-attach-one-row --must-pass own-updater
-              --must-pass hud-text --must-pass e2e-feed --must-pass e2e-web-engine
+              --must-pass hud-text --must-pass e2e-feed --must-pass e2e-web-engine --must-pass viewer-opens-urls
           - shell: fish
             out: rust-linux-fish
             stage: conformance-stage
@@ -751,7 +752,7 @@ jobs:
               --must-pass web-worker-faults --must-pass sidebar-search
               --must-pass auto-follow-skips-ended --must-pass live-attach-no-select
               --must-pass split-focus-survives-relaunch --must-pass live-attach-one-row --must-pass own-updater
-              --must-pass hud-text --must-pass e2e-feed --must-pass e2e-web-engine
+              --must-pass hud-text --must-pass e2e-feed --must-pass e2e-web-engine --must-pass viewer-opens-urls
     container: *conformance-container
     env: *conformance-env
     steps: &conformance-steps

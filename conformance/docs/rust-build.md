@@ -130,6 +130,7 @@ share is asserted directly, with no capability.
 | `own-updater` |  | Rust-only: ngterm's own updater in place of Sparkle: a build not installed from an official release archive (a source build, the suite's staged one too) has no update feed, so `update check` is refused before any feed is asked and `version` reports no schedule; the title bar's update button also shows the "Update needs attention" state that an earlier failed update leaves in the state directory (`update-error`) |
 | `e2e-feed` |  | Rust-only: a build of the e2e suite's own, with the cargo feature `e2e-feed`: a launch can give it a release feed on 127.0.0.1 with a test signing key (`launch(release_feed=...)`); no release build has it, and the release workflow refuses one that does |
 | `e2e-web-engine` |  | Rust-only, Linux: a build with `e2e-feed` whose pages download their web engine: a launch can give it a web engine fixture (`launch(web_engine=...)`) |
+| `viewer-opens-urls` |  | Rust-only, Linux: a program in a session of a remote origin opens a web address through the opener a pane gets (`BROWSER`, and an `xdg-open` last on `PATH`), which runs `browser.open`, and the viewer that leads the session opens it in its own browser, a loopback address through a forward to the origin |
 | `hud-text` |  | Rust-only: `session.hud.text` reads back the text the HUD's painter drew on the panel's screen (`session.overlay.text` refuses a HUD, as upstream does), so a test can wait until the panel shows its message |
 | `window-geometry` | yes | window x/y position is settable through `window.move`, read back as `geometry` and restored |
 | `window-minimize` | yes | `window.minimize` and `window.new --minimized` take effect and read back as `minimized` |
@@ -194,7 +195,9 @@ never ahead of it. It claims (`CAPABILITIES` in `ngterm-gpui`'s `app.rs`, plus t
 - `e2e-feed`: only in the suite's own stages (the cargo feature of the same name), a release feed on 127.0.0.1, a
   Rust-only extension (below);
 - `e2e-web-engine`: only in those stages on Linux, a web engine fixture, a Rust-only extension (below);
-- `hud-text`: on every OS, `session.hud.text`, the read-back of a HUD's painted text, a Rust-only extension (below).
+- `hud-text`: on every OS, `session.hud.text`, the read-back of a HUD's painted text, a Rust-only extension (below);
+- `viewer-opens-urls`: on Linux, a program's web address opened in the browser of the viewer that leads its session, a
+  Rust-only extension (below).
 
 It does not claim:
 
@@ -239,9 +242,10 @@ ghostty config sets `copy-on-select = false`.
 A Rust-only extension is a capability the reference does not claim, so its tests (`requires` on it) skip as
 `unsupported` on the reference and the reference discipline holds them to nothing there: the Rust CI validates them
 instead, with `--must-pass` on the capability in every job whose host can claim it.
-Today there are sixteen: `live-any-shell`, `agent-chat`, `pages-survive`, `kitty-clipboard`, `agterm-peer`,
+Today there are seventeen: `live-any-shell`, `agent-chat`, `pages-survive`, `kitty-clipboard`, `agterm-peer`,
 `shell-profiles`, `web-worker-faults`, `sidebar-search`, `auto-follow-skips-ended`, `live-attach-no-select`,
-`split-focus-survives-relaunch`, `live-attach-one-row`, `own-updater`, `e2e-feed`, `e2e-web-engine` and `hud-text`. `live-any-shell`: a Live pane runs its shell in its live session (the password database's login
+`split-focus-survives-relaunch`, `live-attach-one-row`, `own-updater`, `e2e-feed`, `e2e-web-engine`, `hud-text` and
+`viewer-opens-urls`. `live-any-shell`: a Live pane runs its shell in its live session (the password database's login
 shell, or the one ghostty `command` names in its place), zsh and fish as upstream, bash and PowerShell as well, each
 started with its shell integration the way libghostty starts a shell it spawns itself (`ZDOTDIR` for zsh, `ENV` in
 POSIX mode for bash, `XDG_DATA_DIRS` for fish, the integration's root merged in front of the pane's own value as
@@ -433,6 +437,19 @@ the painter's frame of that message is never left to timing. Its test is `test_h
 `tests/protocol/test_hud.py`, and the other tests there wait on it where the build claims it. The build claims it on
 every OS (`CAPABILITIES` in `ngterm-gpui`'s `app.rs`), and the three Linux legs run with `--must-pass hud-text`.
 
+`viewer-opens-urls`: a program on a remote origin that opens a web address (Claude Code on a click, `gh`, Python's
+`webbrowser`) runs `xdg-open` or `BROWSER` there, which has no display, so upstream's viewer never sees the address.
+This build's panes get `BROWSER` set to an opener script in the state directory, when they would get none, and that
+script's directory last on `PATH`, so a machine with no `xdg-open` runs this one and a system `xdg-open` with no
+display runs `BROWSER` (`ngterm-term`'s `opener`). The script runs `ngtermctl browser open` for the pane's session,
+and the origin hands the address to the viewer that leads the session over the `url.open` kind (below), else opens it
+in its own browser; ngterm-headless refuses it when no such viewer shows the session, so the program prints the
+address itself. The viewer opens a loopback address through a forward to the origin, as a click on it. Its test is
+`tests/protocol/test_remote_open_url.py`, which needs the Linux harness's browser stand-in; the build claims it on
+Linux, and the zsh and fish legs run with `--must-pass viewer-opens-urls`. macOS and Windows panes get only `BROWSER`
+(macOS) or nothing (Windows): their programs open addresses through `open` and `start`, which no stand-in on `PATH`
+reaches.
+
 ### Commands
 
 A Rust-only command is a control command, or an `ngtermctl` subcommand, that upstream's protocol and `agtermctl` do
@@ -471,16 +488,21 @@ the hook as that pane, or runs nothing (`agent/rerun.rs`).
 Beside it, `session.hud.text` reads back a HUD's painted text (`ngterm-core`'s `commands::hud`, the `hud-text`
 capability above). It has no `ngtermctl` subcommand: `session hud` posts its first argument as a message, so
 `session hud text` already means a HUD that says "text".
+And `browser.open` (`ngtermctl browser open URL`), which opens an http or https address for a session in the browser
+of the machine that shows it (`ngterm-core`'s `commands::browser`, the `viewer-opens-urls` capability above).
 
 ### Presentation kinds
 
 A Rust-only presentation kind is a `live.present` frame kind upstream's stream does not have. It is opt-in
 (`OPT_IN_KINDS` in `ngterm-core`'s `remote/hub.rs`): sent, published state included, only to a viewer whose hello lists
 it, so desktop Attach Remote and upstream's viewers, which do not, get the stream they always got. Today there are
-two: `agent`, what each pane runs (`{pane, agent, conversationId}`, `agent` null for none), from the agent record
+three: `agent`, what each pane runs (`{pane, agent, conversationId}`, `agent` null for none), from the agent record
 above, for the Android chat view (`remote::agents`); and `overlay.none`, which names no frame: the mobile apps list it
 as they refuse every program overlay, and a presenter listing it keeps its asks and sounds while the origin hands
-program overlays to a viewer beside it that shows them (`PresentationHub::surface_holder`).
+program overlays to a viewer beside it that shows them (`PresentationHub::surface_holder`); and `url.open`
+(`{url}`), a web address a program on the origin opened (`browser.open`), handed to the viewer that leads the session,
+which desktop lists and opens in its browser (`remote::link_forward`); the phones do not list it, so the origin keeps
+the address.
 
 Upstream's `link.click` (#923), a path clicked in an attached pane forwarded to the origin, is listed only by a viewer
 that shows handed-over pages (`viewer_kinds` in `remote/client.rs`), as only a page answers it. The Android and iOS

@@ -30,6 +30,19 @@ When something on the origin has to make a viewer act:
 A notify reaches only the viewers attached to that session, once, which is usually the wanted scope. It is a live event
 and never part of a snapshot, so a viewer that connects later doesn't see it.
 
+## Web addresses that programs open
+
+A program on the origin that opens a web address (Claude Code on a click, `gh auth login`, Python's `webbrowser`) runs
+`xdg-open` or `BROWSER` there. ngterm gives each pane `BROWSER` set to an opener script, and puts that script's
+directory last on `PATH` as an `xdg-open` for a machine that has none. The script runs `ngtermctl browser open` for the
+pane's session. The origin hands the address to the viewer that leads the session in a `url.open` frame, and the viewer
+opens it in its browser, a `localhost` address through an ssh forward to the origin. A session that no viewer leads
+opens the address on the origin's desktop; `ngterm-headless` refuses it, and the program then prints the address.
+
+Only sessions started after the update get the opener. A pane that runs an older origin, or a session started before,
+still lets the program fail. Ctrl+Shift+click (Cmd+Shift+click on macOS) on the link in such a program opens it on the
+viewer, as in Ghostty.
+
 ## Remote companions, without changing ngterm
 
 The stream has no frame for a new terminal companion (a headless origin hands over only page companions), so a companion

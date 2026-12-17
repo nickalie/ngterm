@@ -1026,6 +1026,7 @@ impl Core {
             Command::Tree => self.requested_tree(request),
             Command::Restore(cmd) => result_or_success(commands::restore::dispatch_group(self, cmd, request)?),
             Command::Browser(BrowserCmd::Links) => result_of(&commands::browser::links(self, request)?),
+            Command::Browser(BrowserCmd::Open) => result_of(&commands::browser::open(self, request)?),
             Command::Debug(DebugCmd::Appearance) => result_of(&commands::debug::appearance(self, request)?),
             Command::Live(cmd) if commands::live::answers(cmd) => {
                 result_of(&commands::live::dispatch(self, cmd, request)?)
