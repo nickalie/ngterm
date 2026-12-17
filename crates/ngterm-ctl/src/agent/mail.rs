@@ -1,7 +1,8 @@
-//! `ngtermctl agent mail <claude|codex> [--wait]` (an ngterm extension): carries the pane's mailbox (`msg`) into the
-//! conversation of the coding agent running in it, so another agent's `ngtermctl msg send` reaches it without anyone
-//! typing into its composer. The agent-status hooks run it with the hook's payload on standard input: Claude Code's
-//! through `ngterm-agent-mail.sh` (or its PowerShell form), Codex's through its lifecycle adapter.
+//! `ngtermctl agent mail <claude|codex|pi> [--wait | --ack ID...] [--agent-pid PID]` (an ngterm extension): carries
+//! the pane's mailbox (`msg`) into the conversation of the coding agent running in it, so another agent's `ngtermctl
+//! msg send` reaches it without anyone typing into its composer. For Claude Code and Codex, the agent-status hooks run
+//! it with the hook's payload on standard input: Claude Code's through `ngterm-agent-mail.sh` (or its PowerShell
+//! form), Codex's through its lifecycle adapter. The Pi extension runs the pi forms with no payload ([`pi`]).
 //!
 //! Without `--wait` it is a synchronous hook. It takes every message waiting for the pane in one read+ack and answers
 //! in the hook protocol both agents share: `PostToolUse` and `UserPromptSubmit` add the mail to the agent's context

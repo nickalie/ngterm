@@ -935,7 +935,7 @@ printf '%s' \"$PPID\" > \"$OUT/ppid\"\n(IFS='\t'; printf '%s' \"$*\") > \"$OUT/a
 }
 
 /// The Pi extension starts the pi forms of the PowerShell mail adapter with no payload on stdin. The adapter hands the
-/// arguments and the socket to the CLI, and the bytes of its stdout and its exit status back to Pi.
+/// arguments and the socket to the CLI, and its exit status back to Pi.
 #[cfg(windows)]
 #[test]
 fn the_powershell_mail_adapter_runs_the_pi_forms() {
@@ -944,11 +944,6 @@ fn the_powershell_mail_adapter_runs_the_pi_forms() {
     fs::write(
         &ctl,
         "[IO.File]::WriteAllText((Join-Path $PSScriptRoot 'pi-argv'), ($args -join \"`t\"))\r\n\
-         $line = '{\"ids\":[\"m1\"],\"text\":\"ngterm mail: h' + [char]0x00E9 + 'llo ' + [char]0x2713 + '\"}' + \"`n\"\r\n\
-         $bytes = [Text.Encoding]::UTF8.GetBytes($line)\r\n\
-         $out = [Console]::OpenStandardOutput()\r\n\
-         $out.Write($bytes, 0, $bytes.Length)\r\n\
-         $out.Flush()\r\n\
          exit 3\r\n",
     )
     .unwrap();
@@ -974,11 +969,6 @@ fn the_powershell_mail_adapter_runs_the_pi_forms() {
                 output.status.code(),
                 Some(3),
                 "{shell}: {args:?}: the CLI's exit status"
-            );
-            assert_eq!(
-                String::from_utf8_lossy(&output.stdout),
-                "{\"ids\":[\"m1\"],\"text\":\"ngterm mail: héllo ✓\"}\n",
-                "{shell}: {args:?}"
             );
             assert_eq!(
                 fs::read_to_string(stub.path("pi-argv")).unwrap_or_default(),

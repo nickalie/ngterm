@@ -7,7 +7,7 @@ a payload. Upstream has no agent mail.
 Applied after 0016-copilot-windows.patch.
 
 diff --git a/ngterm-agent-mail.ps1 b/ngterm-agent-mail.ps1
-index e7307cbf0..d37ea080b 100644
+index e7307cbf0..9f62edd64 100644
 --- a/ngterm-agent-mail.ps1
 +++ b/ngterm-agent-mail.ps1
 @@ -1,7 +1,12 @@
@@ -24,19 +24,26 @@ index e7307cbf0..d37ea080b 100644
  #
  # The Windows form of ngterm-agent-mail.sh, for Windows PowerShell 5.1 and PowerShell 7; its header holds what the
  # hooks do. The payload is read and handed on as UTF-8 whatever the console's code page, `ngtermctl agent mail` writes
-@@ -47,6 +52,18 @@ if ($env:NGTERMCTL) {
+@@ -47,6 +52,25 @@ if ($env:NGTERMCTL) {
    $ngtermctl = $NgtermctlBaked
  }
  
 +if ($args.Count -gt 0 -and $args[0] -eq 'pi') {
 +  $piStatus = 1
++  # the console of the pane keeps this code page after the adapter, so the adapter sets the old one again
++  $piEncoding = $null
 +  try {
++    $piEncoding = [Console]::OutputEncoding
 +    [Console]::OutputEncoding = [System.Text.UTF8Encoding]::new($false)
++  } catch { }
++  try {
 +    $piCli = @('agent', 'mail') + @($args)
 +    if ($env:NGTERM_SOCKET) { $piCli += @('--socket', $env:NGTERM_SOCKET) }
 +    & $ngtermctl @piCli
 +    $piStatus = $LASTEXITCODE
-+  } catch { }
++  } catch { } finally {
++    if ($piEncoding) { try { [Console]::OutputEncoding = $piEncoding } catch { } }
++  }
 +  exit $piStatus
 +}
 +
@@ -60,7 +67,7 @@ index 08671ea6f..83b4049d6 100755
  # Installed by ngterm's Help ▸ Install Agent Status Hooks command. An ngterm extension beyond upstream, whose agents
  # read their mailbox (`ngtermctl msg read`) only when they decide to.
 diff --git a/pi/ngterm-status.ts b/pi/ngterm-status.ts
-index 1c57a624f..da6c506cc 100644
+index 1c57a624f..7baa3e5d3 100644
 --- a/pi/ngterm-status.ts
 +++ b/pi/ngterm-status.ts
 @@ -1,28 +1,30 @@
@@ -104,7 +111,7 @@ index 1c57a624f..da6c506cc 100644
    let last: Promise<void> = Promise.resolve();
    function report(args: string[]): Promise<void> {
      if (!process.env.NGTERM_SESSION_ID) return Promise.resolve();
-@@ -44,4 +46,157 @@ export default function (pi: ExtensionAPI) {
+@@ -44,4 +46,161 @@ export default function (pi: ExtensionAPI) {
    pi.on("agent_settled", async () => {
      await report(["completed", "--auto-reset"]);
    });
@@ -123,6 +130,8 @@ index 1c57a624f..da6c506cc 100644
 +const RETRY_MS = 1_000;
 +const MAX_RETRY_MS = 30_000;
 +const CHECK_MS = 3_000;
++// Pi stays idle while it runs the input handlers and checks the auth of a sent prompt.
++const SENT_MS = 10_000;
 +const STARTUP_MS = 5_000;
 +const PARKED_MS = 30_000;
 +
@@ -140,6 +149,7 @@ index 1c57a624f..da6c506cc 100644
 +  let active = false;
 +  let starting = false;
 +  let idle: () => boolean = () => false;
++  let editorText: () => string = () => "";
 +  let waiter: AbortController | undefined;
 +  // The one timer: the next read, or the check of the delivery in flight.
 +  let timer: ReturnType<typeof setTimeout> | undefined;
@@ -180,13 +190,16 @@ index 1c57a624f..da6c506cc 100644
 +    backOff();
 +  }
 +
++  // Pi holds a delivery while it runs or compacts, and while its editor holds the text: Esc puts a queued steer there.
++  const holds = (delivery: Delivery) => !idle() || editorText().includes(delivery.text);
++
 +  // A delivery is in flight until Pi records it or gives it back. An idle Pi that refuses the text (no model) starts
-+  // no run, so no event tells it; a compacting Pi is not idle. Thus the check repeats until Pi is idle without it.
++  // no run, so no event tells it. Thus the check repeats until Pi no longer holds it.
 +  async function next() {
 +    timer = undefined;
 +    starting = false;
 +    if (!active || waiter) return;
-+    if (inFlight) return idle() ? giveBack() : later(CHECK_MS);
++    if (inFlight) return holds(inFlight) ? later(CHECK_MS) : giveBack();
 +    if (unacked().length > 0) return (await acknowledge()) ? later(0) : backOff();
 +    const controller = new AbortController();
 +    waiter = controller;
@@ -200,7 +213,7 @@ index 1c57a624f..da6c506cc 100644
 +    } catch {
 +      return giveBack();
 +    }
-+    later(CHECK_MS);
++    later(SENT_MS);
 +  }
 +
 +  // At startup Pi sends the prompt of its command line after this event, and mail that starts a run first makes Pi
@@ -209,6 +222,7 @@ index 1c57a624f..da6c506cc 100644
 +    if (ctx.mode !== "tui") return;
 +    active = true;
 +    idle = () => ctx.isIdle();
++    editorText = () => ctx.ui.getEditorText();
 +    starting = event.reason === "startup";
 +    later(starting ? STARTUP_MS : 0);
 +  });
@@ -226,12 +240,9 @@ index 1c57a624f..da6c506cc 100644
 +    later(0);
 +  });
 +
-+  // Esc puts a queued steer in the editor, and the user sends it or deletes it: it does not go again at once. A run
-+  // that ends without the steer, or a Pi idle for PARKED_MS without it, gives it back, and it goes again.
++  // After Esc the user sends the steer from the editor or deletes it: a deleted steer goes again after PARKED_MS.
 +  pi.on("agent_settled", (event) => {
-+    if (!inFlight) return;
-+    if (event.aborted) later(PARKED_MS);
-+    else giveBack();
++    if (inFlight && event.aborted) later(PARKED_MS);
 +  });
 +
 +  // Pi waits for this handler, so it quits or starts its next session only after the ack.

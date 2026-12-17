@@ -61,6 +61,8 @@ const UNACKED = Symbol.for("ngterm-agent-mail.unacked");
 const RETRY_MS = 1_000;
 const MAX_RETRY_MS = 30_000;
 const CHECK_MS = 3_000;
+// Pi stays idle while it runs the input handlers and checks the auth of a sent prompt.
+const SENT_MS = 10_000;
 const STARTUP_MS = 5_000;
 const PARKED_MS = 30_000;
 
@@ -78,6 +80,7 @@ function mail(pi: ExtensionAPI, [program, prefix]: [string, string[]], windows: 
   let active = false;
   let starting = false;
   let idle: () => boolean = () => false;
+  let editorText: () => string = () => "";
   let waiter: AbortController | undefined;
   // The one timer: the next read, or the check of the delivery in flight.
   let timer: ReturnType<typeof setTimeout> | undefined;
@@ -118,13 +121,16 @@ function mail(pi: ExtensionAPI, [program, prefix]: [string, string[]], windows: 
     backOff();
   }
 
+  // Pi holds a delivery while it runs or compacts, and while its editor holds the text: Esc puts a queued steer there.
+  const holds = (delivery: Delivery) => !idle() || editorText().includes(delivery.text);
+
   // A delivery is in flight until Pi records it or gives it back. An idle Pi that refuses the text (no model) starts
-  // no run, so no event tells it; a compacting Pi is not idle. Thus the check repeats until Pi is idle without it.
+  // no run, so no event tells it. Thus the check repeats until Pi no longer holds it.
   async function next() {
     timer = undefined;
     starting = false;
     if (!active || waiter) return;
-    if (inFlight) return idle() ? giveBack() : later(CHECK_MS);
+    if (inFlight) return holds(inFlight) ? later(CHECK_MS) : giveBack();
     if (unacked().length > 0) return (await acknowledge()) ? later(0) : backOff();
     const controller = new AbortController();
     waiter = controller;
@@ -138,7 +144,7 @@ function mail(pi: ExtensionAPI, [program, prefix]: [string, string[]], windows: 
     } catch {
       return giveBack();
     }
-    later(CHECK_MS);
+    later(SENT_MS);
   }
 
   // At startup Pi sends the prompt of its command line after this event, and mail that starts a run first makes Pi
@@ -147,6 +153,7 @@ function mail(pi: ExtensionAPI, [program, prefix]: [string, string[]], windows: 
     if (ctx.mode !== "tui") return;
     active = true;
     idle = () => ctx.isIdle();
+    editorText = () => ctx.ui.getEditorText();
     starting = event.reason === "startup";
     later(starting ? STARTUP_MS : 0);
   });
@@ -164,12 +171,9 @@ function mail(pi: ExtensionAPI, [program, prefix]: [string, string[]], windows: 
     later(0);
   });
 
-  // Esc puts a queued steer in the editor, and the user sends it or deletes it: it does not go again at once. A run
-  // that ends without the steer, or a Pi idle for PARKED_MS without it, gives it back, and it goes again.
+  // After Esc the user sends the steer from the editor or deletes it: a deleted steer goes again after PARKED_MS.
   pi.on("agent_settled", (event) => {
-    if (!inFlight) return;
-    if (event.aborted) later(PARKED_MS);
-    else giveBack();
+    if (inFlight && event.aborted) later(PARKED_MS);
   });
 
   // Pi waits for this handler, so it quits or starts its next session only after the ack.

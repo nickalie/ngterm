@@ -41,7 +41,7 @@ function setup({ mode = 'tui', owner, pane = 'pane-1', session = 'session-1', th
   if (pane) process.env.NGTERM_PANE_ID = pane; else delete process.env.NGTERM_PANE_ID;
   if (session) process.env.NGTERM_SESSION_ID = session; else delete process.env.NGTERM_SESSION_ID;
   const handlers = new Map();
-  const pi = { calls: [], waits: [], acks: [], held: [], sent: [], idle: true, refuse: false, holdAcks: false };
+  const pi = { calls: [], waits: [], acks: [], held: [], sent: [], idle: true, editor: '', refuse: false, holdAcks: false };
   extension({
     on(event, handler) { handlers.set(event, [...(handlers.get(event) ?? []), handler]); },
     exec(program, args, options) {
@@ -66,7 +66,7 @@ function setup({ mode = 'tui', owner, pane = 'pane-1', session = 'session-1', th
       pi.sent.push({ text, options });
     },
   });
-  const ctx = { mode, isIdle: () => pi.idle };
+  const ctx = { mode, isIdle: () => pi.idle, ui: { getEditorText: () => pi.editor } };
   pi.emit = (type, event = {}) => Promise.all((handlers.get(type) ?? []).map(handler => Promise.resolve(handler({ type, ...event }, ctx))));
   pi.start = async (reason = 'new') => { await pi.emit('session_start', { reason }); await flush(); };
   return pi;
@@ -97,7 +97,7 @@ for (const platform of ['linux', 'darwin', 'win32']) {
   await flush();
   assert.deepEqual(turn.sent, [{ text: 'ngterm mail: 2 messages', options: { deliverAs: 'steer' } }]);
   assert.equal(turn.waits.length, 1, 'no second waiter while mail is in flight');
-  await fire(3000);
+  await fire(10000);
   assert.deepEqual(turn.acks, [], 'a busy Pi keeps its steer queued');
   assert.deepEqual(delays(), [3000], 'the check repeats while Pi is busy');
   await turn.emit('message_start', user('a prompt of the user'));
@@ -117,6 +117,7 @@ for (const platform of ['linux', 'darwin', 'win32']) {
   wake.waits[0].answer(letter(['m3'], 'ngterm mail: wake'));
   await flush();
   assert.deepEqual(wake.sent, [{ text: 'ngterm mail: wake', options: { deliverAs: 'steer' } }]);
+  assert.deepEqual(delays(), [10000], 'Pi stays idle while it checks the auth of the steer');
   await wake.emit('message_start', user('ngterm mail: wake'));
   await fire(0);
   assert.deepEqual(wake.acks, [['m3']]);
@@ -127,20 +128,20 @@ for (const platform of ['linux', 'darwin', 'win32']) {
   await fire(0);
   refused.waits[0].answer(letter(['m4'], 'ngterm mail: refused'));
   await flush();
-  await fire(3000);
+  await fire(10000);
   assert.deepEqual(delays(), [1000]);
   await fire(1000);
   assert.equal(refused.waits.length, 2, 'the mail goes again after a refusal');
   refused.waits[1].answer(letter(['m4'], 'ngterm mail: refused'));
   await flush();
-  await fire(3000);
+  await fire(10000);
   assert.deepEqual(delays(), [2000], 'each refusal of the same mail waits longer');
   await fire(2000);
   refused.waits[2].answer(letter(['m4'], 'ngterm mail: refused'));
   await flush();
   assert.equal(refused.sent.length, 3);
-  refused.idle = false;
   await refused.emit('agent_settled', { aborted: false });
+  await fire(10000);
   assert.deepEqual(refused.acks, [], 'a dropped steer is not acknowledged');
   assert.deepEqual(delays(), [4000]);
   await fire(4000);
@@ -150,10 +151,9 @@ for (const platform of ['linux', 'darwin', 'win32']) {
   await fire(0);
   assert.deepEqual(refused.acks, [['m4']], 'the mail is acknowledged one time');
   await fire(0);
-  refused.idle = true;
   refused.waits[4].answer(letter(['m9'], 'ngterm mail: next'));
   await flush();
-  await fire(3000);
+  await fire(10000);
   assert.deepEqual(delays(), [1000], 'a recorded message resets the delay');
 
   // Pi refuses a prompt while it compacts and is not idle then: the check repeats until the compaction ends.
@@ -163,7 +163,7 @@ for (const platform of ['linux', 'darwin', 'win32']) {
   compacting.idle = false;
   compacting.waits[0].answer(letter(['c1'], 'ngterm mail: compact'));
   await flush();
-  await fire(3000);
+  await fire(10000);
   await fire(3000);
   assert.deepEqual(delays(), [3000], 'the check repeats while Pi compacts');
   compacting.idle = true;
@@ -191,9 +191,13 @@ for (const platform of ['linux', 'darwin', 'win32']) {
   parked.waits[0].answer(letter(['p1'], 'ngterm mail: parked'));
   await flush();
   await parked.emit('agent_settled', { aborted: true });
+  parked.editor = 'ngterm mail: parked\n\na draft of the user';
   await fire(30000);
   assert.deepEqual(delays(), [3000], 'the mail stays in the editor while Pi is busy');
   parked.idle = true;
+  await fire(3000);
+  assert.deepEqual(delays(), [3000], 'the mail stays while the editor holds it');
+  parked.editor = 'a draft of the user';
   await fire(3000);
   assert.deepEqual(delays(), [1000], 'an idle Pi without the parked mail gives it back');
   await fire(1000);
@@ -208,7 +212,9 @@ for (const platform of ['linux', 'darwin', 'win32']) {
   await flush();
   await deleted.emit('agent_settled', { aborted: true });
   await deleted.emit('message_start', user('other words'));
+  deleted.idle = true;
   await deleted.emit('agent_settled', { aborted: false });
+  await fire(30000);
   assert.deepEqual(delays(), [1000], 'a run without the mail gives it back');
 
   // Another extension adds a prefix to the input: the recorded text holds the mail.
