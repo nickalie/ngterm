@@ -20,9 +20,10 @@ On Windows it serves the named pipe the socket path names (agterm_conformance.tr
 window of the class FAKE_QUIT_WINDOW_CLASS (default: the Rust build's `ngterm-system-window`) whose `WM_ENDSESSION`
 quits it with 0, as the app's does; in ignore-term mode it records `ENDSESSION` in `fake-signals` and keeps running.
 `fake.reset {gate?}` quits the app after its reply and starts it again as the Rust build's live sessions reset does
-(crates/ngterm-gpui/src/live_runtime.rs): on Linux a detached `sh` waits for the exit, and for the file `gate`, then
-becomes the app; on Windows the app's own program waits with `--relaunch-after`. FAKE_TERM=reset: SIGTERM does it too,
-once; FAKE_TERM=reset-always: on each SIGTERM.
+(crates/ngterm-gpui/src/live_runtime.rs): on Linux a detached `sh` in a process group of its own waits for the exit,
+and for the file `gate` with a long `sleep` that a stop must end with it, then becomes the app; on Windows the app's
+own program waits with `--relaunch-after`. FAKE_TERM=reset: SIGTERM does it too, once; FAKE_TERM=reset-always: on each
+SIGTERM.
 FAKE_CHILD=1 starts a child that sleeps, its pid written to `fake-child`, for the stop's process-tree reap;
 FAKE_CHILD=orphan starts it through a launcher that leaves at once, its pid written to `fake-grandchild`.
 """
@@ -148,7 +149,7 @@ if os.environ.get("FAKE_CHILD") == "orphan":
 
 RELAUNCH = """
 while kill -0 "$1" 2>/dev/null; do sleep 0.05; done
-[ -z "$3" ] || until [ -e "$3" ]; do sleep 0.05; done
+[ -z "$3" ] || until [ -e "$3" ]; do sleep 30; done
 exec "$2"
 """
 

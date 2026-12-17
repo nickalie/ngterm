@@ -188,6 +188,22 @@ def _stat(entry: Path) -> list[str]:
     return (entry / "stat").read_text().rsplit(")", 1)[1].split()
 
 
+def in_group(pgid: int) -> list[int]:
+    """The pids in process group `pgid` that still run, a zombie left out as in `alive`. Linux; elsewhere none."""
+    if not sys.platform.startswith("linux"):
+        return []
+    found = []
+    for entry in PROC_ROOT.iterdir():
+        if entry.name.isdigit():
+            try:
+                state, _, group = _stat(entry)[:3]
+                if int(group) == pgid and state not in ("Z", "X"):
+                    found.append(int(entry.name))
+            except (OSError, ValueError):
+                pass  # gone
+    return sorted(found)
+
+
 def alive(pid: int) -> bool:
     """Whether `pid` still runs. A zombie does not: a container's first process may never reap one."""
     if WINDOWS:

@@ -1148,6 +1148,7 @@ class Adapter:
             except LaunchError as error:
                 steps.append(f"pid {instance.pid} served no socket: {error}")
             problem = self._quit(instance, steps) or problem
+            problem = _kill_group(instance.pid, "stop: killed with the helper that started the app again") or problem
         # killed, not quit: a quit of this build starts the app again
         while (again := self._reopened_instance(instance)) is not None:
             steps.append(f"the app had started again as pid {again.pid}: killed")
@@ -1157,6 +1158,7 @@ class Adapter:
             clock.wait_process(again.process, STOP_TIMEOUT)
             if ran is not None:
                 llvm_profiles.record_lost(again.pid, ran, "stop: killed after it started again too often")
+            problem = _kill_group(again.pid, "stop: killed after it started again too often") or problem
         return instance, problem or f"the app started again {REOPENS} times"
 
     def reap_leftovers(self, instance: Instance) -> str | None:
@@ -1705,6 +1707,27 @@ def _terminate(process: subprocess.Popen[bytes]) -> bool:
         process.kill()
         clock.wait_process(process, STOP_TIMEOUT)
         return True
+
+
+def _kill_group(pid: int, how: str) -> str | None:
+    """SIGKILLs what is left of the process group that the ended process `pid` led and waits for it to end: a helper
+    that opens the app again leads a group of its own, and the child it waits on (its `sleep`) outlives it. Each program
+    of the build it ends is recorded as lost (`how`). The StopError message when a process outlives STOP_TIMEOUT. A
+    no-op on Windows, where the instance's job ends what a helper starts (`reap_process_tree`)."""
+    ran: dict[int, str | None] = {}
+    deadline = clock.monotonic() + STOP_TIMEOUT
+    while members := adopted_process.in_group(pid):
+        for member in members:
+            ran.setdefault(member, adopted_process.image(member))
+        if clock.monotonic() >= deadline:
+            return f"process group {pid} outlived SIGKILL by {STOP_TIMEOUT}s: {members}"
+        with contextlib.suppress(ProcessLookupError):
+            os.killpg(pid, signal.SIGKILL)
+        threading.Event().wait(POLL_INTERVAL)
+    for member, program in ran.items():
+        if program is not None:
+            llvm_profiles.record_lost(member, program, how)
+    return None
 
 
 def _terminate_app(instance: Instance) -> str | None:
