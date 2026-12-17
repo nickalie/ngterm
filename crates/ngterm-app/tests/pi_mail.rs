@@ -192,9 +192,9 @@ for (const platform of ['linux', 'darwin', 'win32']) {
   await flush();
   await parked.emit('agent_settled', { aborted: true });
   await fire(30000);
-  assert.deepEqual(delays(), [30000], 'the mail stays in the editor while Pi is busy');
+  assert.deepEqual(delays(), [3000], 'the mail stays in the editor while Pi is busy');
   parked.idle = true;
-  await fire(30000);
+  await fire(3000);
   assert.deepEqual(delays(), [1000], 'an idle Pi without the parked mail gives it back');
   await fire(1000);
   parked.waits[1].answer(letter(['p1', 'p2'], 'ngterm mail: parked and new'));

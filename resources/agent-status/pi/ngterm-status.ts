@@ -60,7 +60,7 @@ const OWNER = "NGTERM_PI_MAIL_PID";
 const UNACKED = Symbol.for("ngterm-agent-mail.unacked");
 const RETRY_MS = 1_000;
 const MAX_RETRY_MS = 30_000;
-const REFUSAL_MS = 3_000;
+const CHECK_MS = 3_000;
 const STARTUP_MS = 5_000;
 const PARKED_MS = 30_000;
 
@@ -79,8 +79,8 @@ function mail(pi: ExtensionAPI, [program, prefix]: [string, string[]], windows: 
   let starting = false;
   let idle: () => boolean = () => false;
   let waiter: AbortController | undefined;
+  // The one timer: the next read, or the check of the delivery in flight.
   let timer: ReturnType<typeof setTimeout> | undefined;
-  let refusal: ReturnType<typeof setTimeout> | undefined;
   let inFlight: Delivery | undefined;
   let retry = 0;
 
@@ -113,48 +113,32 @@ function mail(pi: ExtensionAPI, [program, prefix]: [string, string[]], windows: 
     return true;
   }
 
+  function giveBack() {
+    inFlight = undefined;
+    backOff();
+  }
+
+  // A delivery is in flight until Pi records it or gives it back. An idle Pi that refuses the text (no model) starts
+  // no run, so no event tells it; a compacting Pi is not idle. Thus the check repeats until Pi is idle without it.
   async function next() {
     timer = undefined;
     starting = false;
     if (!active || waiter) return;
+    if (inFlight) return idle() ? giveBack() : later(CHECK_MS);
     if (unacked().length > 0) return (await acknowledge()) ? later(0) : backOff();
     const controller = new AbortController();
     waiter = controller;
     const result = await run(["--wait", "--agent-pid", String(process.pid)], { signal: controller.signal });
     if (waiter !== controller) return;
     waiter = undefined;
-    const found = result?.code === 0 ? parse(result.stdout) : undefined;
-    if (found) deliver(found);
-    else backOff();
-  }
-
-  function deliver(delivery: Delivery) {
-    if (!active) return;
-    inFlight = delivery;
+    inFlight = result?.code === 0 ? parse(result.stdout) : undefined;
+    if (!inFlight) return backOff();
     try {
-      pi.sendUserMessage(delivery.text, { deliverAs: "steer" });
+      pi.sendUserMessage(inFlight.text, { deliverAs: "steer" });
     } catch {
-      inFlight = undefined;
-      return backOff();
+      return giveBack();
     }
-    check(delivery);
-  }
-
-  // An idle Pi that refuses the text (no model, a compaction) starts no run, so no event tells it. Pi is not idle
-  // while it compacts, thus the check repeats until Pi records the text or is idle without it.
-  function check(delivery: Delivery, delay = REFUSAL_MS) {
-    clearTimeout(refusal);
-    refusal = setTimeout(() => {
-      if (inFlight !== delivery) return;
-      if (idle()) dropped();
-      else check(delivery, delay);
-    }, delay);
-  }
-
-  function dropped() {
-    inFlight = undefined;
-    clearTimeout(refusal);
-    backOff();
+    later(CHECK_MS);
   }
 
   // At startup Pi sends the prompt of its command line after this event, and mail that starts a run first makes Pi
@@ -176,7 +160,6 @@ function mail(pi: ExtensionAPI, [program, prefix]: [string, string[]], windows: 
     if (!inFlight || event.message.role !== "user" || !textOf(event.message.content).includes(inFlight.text)) return;
     store[UNACKED] = [...unacked(), ...inFlight.ids];
     inFlight = undefined;
-    clearTimeout(refusal);
     retry = 0;
     later(0);
   });
@@ -185,8 +168,8 @@ function mail(pi: ExtensionAPI, [program, prefix]: [string, string[]], windows: 
   // that ends without the steer, or a Pi idle for PARKED_MS without it, gives it back, and it goes again.
   pi.on("agent_settled", (event) => {
     if (!inFlight) return;
-    if (event.aborted) check(inFlight, PARKED_MS);
-    else dropped();
+    if (event.aborted) later(PARKED_MS);
+    else giveBack();
   });
 
   // Pi waits for this handler, so it quits or starts its next session only after the ack.
@@ -196,7 +179,6 @@ function mail(pi: ExtensionAPI, [program, prefix]: [string, string[]], windows: 
     waiter?.abort();
     waiter = undefined;
     clearTimeout(timer);
-    clearTimeout(refusal);
     inFlight = undefined;
     if (unacked().length > 0) await acknowledge();
   });
