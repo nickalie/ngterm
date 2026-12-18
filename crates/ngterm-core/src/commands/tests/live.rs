@@ -1307,44 +1307,52 @@ fn a_confirmed_kill_of_a_dormant_hidden_split_leaves_the_session() {
 /// The settings as each launch finds them, through the store and the decision to the reap.
 #[test]
 fn a_launch_that_cannot_tell_its_restore_mode_ends_no_live_session() {
-    let cases: [(&str, Break, bool); 5] = [
-        ("absent", |_| {}, false),
+    let cases: [(&str, Break, Option<&str>); 5] = [
+        ("absent", |_| {}, None),
         (
             "none",
             |file| std::fs::write(file, r#"{"restoreMode":"none"}"#).unwrap(),
-            false,
+            None,
         ),
-        ("unreadable", |file| std::fs::create_dir(file).unwrap(), true),
+        (
+            "unreadable",
+            |file| std::fs::create_dir(file).unwrap(),
+            Some("could not be read"),
+        ),
         (
             "damaged",
             |file| std::fs::write(file, r#"{"restoreMode":"live",}"#).unwrap(),
-            true,
+            Some("could not be decoded"),
         ),
         (
             "unknown mode",
             |file| std::fs::write(file, r#"{"restoreMode":"Live"}"#).unwrap(),
-            true,
+            Some("unknown restore mode"),
         ),
     ];
-    for (name, write, kept) in cases {
+    for (name, write, skipped) in cases {
         let (mut live, state) = persisted();
         let store = crate::persist::SettingsStore::new(state.path());
         write(&store.path());
         let daemon = daemon_name(live.left);
         live.host.set_record(&daemon, Some(0), Some(11), None);
-        let loaded = store.load_checked();
-        let decision = RestoreLaunchDecision::new(loaded.settings.effective_restore_mode(), None)
-            .with_mode_unknown(loaded.restore_mode_unknown.clone());
+        let settings = store.load();
+        let decision = RestoreLaunchDecision::new(settings.effective_restore_mode(), None)
+            .with_mode_unknown(settings.restore_mode_unknown.map(|unknown| unknown.reason));
         live.core().set_restore_launch(decision);
 
         let log = logged(|| live.core().run_live_launch());
 
-        let expected = if kept { Vec::new() } else { vec![(daemon, true)] };
+        let expected = if skipped.is_some() {
+            Vec::new()
+        } else {
+            vec![(daemon, true)]
+        };
         assert_eq!(live.host.kills(), expected, "{name}");
-        match loaded.restore_mode_unknown {
+        match skipped {
             Some(reason) => assert!(
-                log.contains("skipping the live-session reap"),
-                "{name}: {reason}: {log}"
+                log.contains("skipping the live-session reap") && log.contains(reason),
+                "{name}: {log}"
             ),
             None => assert!(!log.contains("skipping"), "{name}: {log}"),
         }

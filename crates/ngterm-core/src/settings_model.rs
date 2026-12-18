@@ -269,8 +269,7 @@ impl GeneralChange {
             }
             Self::SessionNameFromTerminalTitle(on) => settings.session_name_from_terminal_title = default_off(on),
             Self::RestoreMode(mode) => {
-                settings.restore_mode = Some(mode);
-                settings.restore_running_command = None;
+                settings.choose_restore_mode(mode);
             }
             Self::ConfirmCloseSession(on) => settings.confirm_close_session = default_off(on),
             Self::ConfirmQuit(on) => settings.confirm_quit = default_on(on),
@@ -718,7 +717,8 @@ impl Core {
     /// Commit afterwards.
     pub fn change_settings(&mut self, change: SettingsChange) -> bool {
         if let SettingsChange::General(GeneralChange::RestoreMode(mode)) = change {
-            let changed = self.settings().restore_mode != Some(mode);
+            let settings = self.settings();
+            let changed = settings.restore_mode != Some(mode) || settings.restore_mode_unknown.is_some();
             return self.save_restore_mode(mode) && changed;
         }
         if change.writes_theme_slots() && self.previewed_slots_to_persist().is_some() {

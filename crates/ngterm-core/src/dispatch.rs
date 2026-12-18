@@ -649,8 +649,7 @@ impl Core {
     /// promises a next launch the disk will not deliver. Whether it landed.
     pub fn save_restore_mode(&mut self, mode: crate::persist::RestoreMode) -> bool {
         let before = self.settings.clone();
-        self.settings.restore_mode = Some(mode);
-        self.settings.restore_running_command = None;
+        self.settings.choose_restore_mode(mode);
         let Some(persistence) = &self.persistence else {
             return true;
         };

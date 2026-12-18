@@ -348,6 +348,10 @@ pub struct AppSettings {
     /// Legacy boolean, cleared by the migration before any write.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub restore_running_command: Option<bool>,
+    /// Set when `restore_mode` only stands in for a mode the file could not give. A save keeps the mode unknown until
+    /// [`AppSettings::choose_restore_mode`].
+    #[serde(skip)]
+    pub restore_mode_unknown: Option<UnknownRestoreMode>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub inherit_global_ghostty_config: Option<bool>,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -445,6 +449,13 @@ impl AppSettings {
     pub fn migrate_restore_mode(&mut self) {
         self.restore_mode = Some(self.effective_restore_mode());
         self.restore_running_command = None;
+    }
+
+    /// The user's own choice of the restore mode, which also ends an unknown one.
+    pub fn choose_restore_mode(&mut self, mode: RestoreMode) {
+        self.restore_mode = Some(mode);
+        self.restore_running_command = None;
+        self.restore_mode_unknown = None;
     }
 
     /// Clears a theme slot naming [`AppSettings::LEGACY_DEFAULT_THEME`], so a file a build from before the rename
@@ -610,13 +621,30 @@ impl AppSettings {
     }
 }
 
-/// What [`SettingsStore::load_checked`] read.
-#[derive(Debug, Clone, PartialEq)]
-pub struct LoadedSettings {
-    pub settings: AppSettings,
-    /// Why the file could not give its restore mode: it exists but cannot be read or decoded, or it names a mode this
-    /// build does not know. `None` when the mode is known, a missing file's or key's default included.
-    pub restore_mode_unknown: Option<String>,
+/// A restore mode the settings file could not give: the file exists but cannot be read or decoded, or it names a mode
+/// this build does not know. A missing file or key is the known default.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct UnknownRestoreMode {
+    /// Why, for the log.
+    pub reason: String,
+    /// What a save writes as `restoreMode`: the file's own name, or one that names no mode.
+    stored: String,
+}
+
+impl UnknownRestoreMode {
+    fn unreadable(reason: String) -> Self {
+        Self {
+            reason,
+            stored: "unknown".to_owned(),
+        }
+    }
+
+    fn named(name: String) -> Self {
+        Self {
+            reason: format!("{SETTINGS_FILE_NAME} names an unknown restore mode: {name:?}"),
+            stored: name,
+        }
+    }
 }
 
 /// The stored restore mode as written: [`RestoreMode`]'s own decode hides an unknown one.
@@ -646,29 +674,22 @@ impl SettingsStore {
         self.directory.join(SETTINGS_FILE_NAME)
     }
 
-    /// Loads the settings, migrated; a missing, unreadable or undecodable file reads as the defaults. No theme is
-    /// seeded: upstream starts a fresh install on its bundled `agterm` theme, which this build does not ship, so a
-    /// fresh install, like a file without `theme`, is on ghostty's built-in one.
+    /// Loads the settings, migrated; a missing, unreadable or undecodable file reads as the defaults, the last two with
+    /// [`AppSettings::restore_mode_unknown`] set. No theme is seeded: upstream starts a fresh install on its bundled
+    /// `agterm` theme, which this build does not ship, so a fresh install, like a file without `theme`, is on ghostty's
+    /// built-in one.
     #[must_use]
     pub fn load(&self) -> AppSettings {
-        self.load_checked().settings
-    }
-
-    /// [`SettingsStore::load`], which also tells whether the file gave its restore mode.
-    #[must_use]
-    pub fn load_checked(&self) -> LoadedSettings {
-        let (settings, restore_mode_unknown) = match Self::read(&self.path()) {
-            Ok(Some((settings, unknown))) => (Self::migrated(settings), unknown),
-            Ok(None) => (AppSettings::default(), None),
-            Err(reason) => (AppSettings::default(), Some(reason)),
+        let mut settings = match Self::read(&self.path()) {
+            Ok(Some(settings)) => settings,
+            Ok(None) => return AppSettings::default(),
+            Err(reason) => {
+                return AppSettings {
+                    restore_mode_unknown: Some(UnknownRestoreMode::unreadable(reason)),
+                    ..AppSettings::default()
+                };
+            }
         };
-        LoadedSettings {
-            settings,
-            restore_mode_unknown,
-        }
-    }
-
-    fn migrated(mut settings: AppSettings) -> AppSettings {
         settings.migrate_restore_mode();
         settings.migrate_legacy_theme(&crate::ghostty_config::theme_dirs(&crate::paths::ProcessEnv, None));
         // a malformed default is dropped here, so Settings shows the shell new sessions really get
@@ -679,9 +700,9 @@ impl SettingsStore {
         settings
     }
 
-    /// The decoded file and why its restore mode is unknown; `None` for a missing file. A leading UTF-8 BOM is dropped,
-    /// as in the hand-edited config files (`hooks::read_config_text`).
-    fn read(path: &Path) -> Result<Option<(AppSettings, Option<String>)>, String> {
+    /// The decoded file; `None` for a missing one. A leading UTF-8 BOM is dropped, as in the hand-edited config files
+    /// (`hooks::read_config_text`).
+    fn read(path: &Path) -> Result<Option<AppSettings>, String> {
         let data = match std::fs::read(path) {
             Ok(data) => data,
             Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(None),
@@ -689,16 +710,17 @@ impl SettingsStore {
         };
         let text = data.strip_prefix(b"\xEF\xBB\xBF").unwrap_or(&data);
         let undecodable = |error: serde_json::Error| format!("{SETTINGS_FILE_NAME} could not be decoded: {error}");
-        let settings = serde_json::from_slice(text).map_err(undecodable)?;
+        let mut settings: AppSettings = serde_json::from_slice(text).map_err(undecodable)?;
         let raw: RawRestoreMode = serde_json::from_slice(text).map_err(undecodable)?;
-        let unknown = raw
+        settings.restore_mode_unknown = raw
             .restore_mode
             .filter(|name| RestoreMode::from_wire(name).is_none())
-            .map(|name| format!("{SETTINGS_FILE_NAME} names an unknown restore mode: {name:?}"));
-        Ok(Some((settings, unknown)))
+            .map(UnknownRestoreMode::named);
+        Ok(Some(settings))
     }
 
-    /// Writes the settings, migrated, atomically; creates the directory if needed.
+    /// Writes the settings, migrated, atomically; creates the directory if needed. An unknown restore mode stays unknown
+    /// to the next load, so the launch it decides ends no live session.
     ///
     /// # Errors
     ///
@@ -706,7 +728,11 @@ impl SettingsStore {
     pub fn save(&self, settings: &AppSettings) -> std::io::Result<()> {
         let mut settings = settings.clone();
         settings.migrate_restore_mode();
-        json::save_json(&self.path(), &settings)
+        let mut value = serde_json::to_value(&settings)?;
+        if let Some(unknown) = &settings.restore_mode_unknown {
+            value["restoreMode"] = unknown.stored.clone().into();
+        }
+        json::save_json(&self.path(), &value)
     }
 }
 
@@ -720,6 +746,14 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let store = SettingsStore::new(dir.path());
         (dir, store)
+    }
+
+    /// `settings` without the mark of a mode the file could not give.
+    fn known(settings: AppSettings) -> AppSettings {
+        AppSettings {
+            restore_mode_unknown: None,
+            ..settings
+        }
     }
 
     fn seed(store: &SettingsStore, text: &str) {
@@ -747,7 +781,7 @@ mod tests {
         assert_eq!(store.load(), AppSettings::default());
         assert_eq!(store.load().theme, None);
         seed(&store, "{ not valid json ]");
-        assert_eq!(store.load(), AppSettings::default());
+        assert_eq!(known(store.load()), AppSettings::default());
     }
 
     #[test]
@@ -792,7 +826,7 @@ mod tests {
     fn a_wrong_type_fails_the_whole_decode_like_swift() {
         let (_dir, store) = store();
         seed(&store, r#"{"fontSize": "big", "theme": "x"}"#);
-        assert_eq!(store.load(), AppSettings::default());
+        assert_eq!(known(store.load()), AppSettings::default());
     }
 
     #[test]
@@ -889,7 +923,7 @@ mod tests {
         let (_dir, store) = store();
         for (text, expected) in cases {
             seed(&store, text);
-            let reason = store.load_checked().restore_mode_unknown;
+            let reason = store.load().restore_mode_unknown.map(|unknown| unknown.reason);
             assert_eq!(reason.is_some(), expected.is_some(), "{text}: {reason:?}");
             assert!(
                 reason.unwrap_or_default().contains(expected.unwrap_or_default()),
@@ -901,11 +935,18 @@ mod tests {
     #[test]
     fn a_missing_file_has_a_known_mode_and_an_unreadable_one_has_not() {
         let (_dir, store) = store();
-        assert_eq!(store.load_checked().restore_mode_unknown, None);
+        assert_eq!(store.load().restore_mode_unknown, None);
         fs::create_dir(store.path()).unwrap();
-        let loaded = store.load_checked();
-        assert_eq!(loaded.settings, AppSettings::default());
-        assert!(loaded.restore_mode_unknown.unwrap().contains("could not be read"));
+        let loaded = store.load();
+        assert!(
+            loaded
+                .restore_mode_unknown
+                .as_ref()
+                .unwrap()
+                .reason
+                .contains("could not be read")
+        );
+        assert_eq!(known(loaded), AppSettings::default());
     }
 
     /// The conformance harness seeds `settings.json` with Python's `json.dumps` before launch.

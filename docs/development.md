@@ -1257,7 +1257,9 @@ panes keep a PTY of their own, and an instance with live sessions off starts no 
   the new ones.
 - Broken settings and the reap: when `settings.json` exists but cannot be read or decoded, or names an unknown restore
   mode, the launch opens fresh shells, ends no live session and logs the reason. The next Live launch attaches them
-  again.
+  again. A settings change keeps the mode unknown: it writes the unknown name back, or `unknown` for a file that gave
+  none. Only a choice of a restore mode ends that state. If the file could not be read or decoded, a settings change
+  replaces its other settings with the defaults.
 - Recent Closed and the reap: a close ends the live sessions of its row. If one still runs, its program outlived the
   row (a kill that failed, a row that an earlier update lost). The launch reap and `live prune` keep it while a Recent
   Closed entry can reopen it, and end it after the entry goes. If the list cannot be read, they end nothing. The reset

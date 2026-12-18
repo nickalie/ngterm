@@ -648,6 +648,38 @@ fn the_restore_mode_is_saved_for_the_next_launch() {
     );
 }
 
+/// A settings write in a launch that could not read its restore mode must not read as the user's choice of `none`,
+/// which lets the next launch end the Live shells.
+#[test]
+fn an_unknown_restore_mode_survives_other_changes_until_the_user_chooses_one() {
+    for (text, stored) in [
+        (r#"{"restoreMode":"live",}"#, "unknown"),
+        (r#"{"restoreMode":"future"}"#, "future"),
+    ] {
+        let dir = tempfile::tempdir().unwrap();
+        let store = SettingsStore::new(dir.path());
+        std::fs::write(store.path(), text).unwrap();
+        for on in [true, false] {
+            let mut core = persisted_core(dir.path());
+            assert!(core.change_settings(general(GeneralChange::ConfirmCloseSession(on))));
+            let written = std::fs::read_to_string(store.path()).unwrap();
+            assert!(
+                written.contains(&format!(r#""restoreMode" : "{stored}""#)),
+                "{text}: {written}"
+            );
+            assert!(store.load().restore_mode_unknown.is_some(), "{text}");
+        }
+        let mut core = persisted_core(dir.path());
+        assert!(core.change_settings(general(GeneralChange::RestoreMode(RestoreMode::None))));
+        assert!(!core.change_settings(general(GeneralChange::RestoreMode(RestoreMode::None))));
+        let chosen = store.load();
+        assert_eq!(
+            (chosen.restore_mode, chosen.restore_mode_unknown),
+            (Some(RestoreMode::None), None)
+        );
+    }
+}
+
 #[test]
 fn a_terminal_setting_reloads_the_config_and_a_session_setting_does_not() {
     let dir = tempfile::tempdir().unwrap();

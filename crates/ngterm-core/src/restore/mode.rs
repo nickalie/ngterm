@@ -17,14 +17,15 @@ use crate::persist::RestoreMode;
 /// `RestoreLaunchDecision`).
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub struct RestoreLaunchDecision {
-    /// What `settings.json` held at launch.
+    /// The mode `settings.json` asked for at launch, or the default that stands in for it when `mode_unknown_reason` is
+    /// set.
     pub requested: RestoreMode,
     /// What this launch runs in: `none` when `live` was requested and is unavailable.
     pub active: RestoreMode,
     /// Why `live` cannot run on this host, probed whatever the requested mode.
     pub live_unavailable_reason: Option<String>,
-    /// Why `requested` only stands in for a mode `settings.json` could not give, so nothing may be ended or forgotten on
-    /// its account; `None` when the mode is known.
+    /// Why `settings.json` could not give the mode, so nothing may be ended or forgotten on account of `requested`;
+    /// `None` when the mode is known.
     pub mode_unknown_reason: Option<String>,
 }
 
@@ -47,7 +48,7 @@ impl RestoreLaunchDecision {
     }
 
     /// This decision with why the settings could not give the mode, if they could not
-    /// ([`crate::persist::LoadedSettings::restore_mode_unknown`]).
+    /// ([`crate::persist::AppSettings::restore_mode_unknown`]).
     #[must_use]
     pub fn with_mode_unknown(self, reason: Option<String>) -> Self {
         Self {

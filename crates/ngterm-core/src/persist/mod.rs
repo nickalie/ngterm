@@ -26,7 +26,7 @@ pub use recent_closed::{
     RECENT_CLOSED_FILE_NAME, RECENT_CLOSED_LIMIT, RecentClosedItem, RecentClosedKind, RecentClosedSession,
     RecentClosedState, RecentClosedStore, RecentClosedWorkspace, RemoteRecentClosedItem, RemoteRecentPlacement,
 };
-pub use settings::{AppSettings, LoadedSettings, RestoreMode, SettingsStore};
+pub use settings::{AppSettings, RestoreMode, SettingsStore};
 pub use snapshot::{
     PageSlotSnapshot, PageSnapshot, PageSourceSnapshot, PersistenceStore, RemotePaneSnapshot, RemoteSessionSnapshot,
     SessionContentSnapshot, SessionSnapshot, Snapshot, WindowEntry, WindowSourceEntry, WindowsIndex, WorkspaceSnapshot,
