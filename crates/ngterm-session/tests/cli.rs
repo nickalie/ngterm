@@ -31,7 +31,7 @@ use ngterm_session::protocol::{AttachRequest, GridSize, Role};
 use peer::Peer;
 use support::{TestResult, tagged};
 
-/// The argv of the gone guard (`ngterm-core::remote::ssh`): a session that is gone runs it and fails.
+/// The argv of the gone guard (`ngterm-core::remote::ssh`): an attach to a session that is gone ends as it would.
 fn gone_guard() -> Vec<&'static str> {
     if cfg!(windows) {
         vec!["cmd.exe", "/d", "/c", "echo ngterm: remote session is gone& exit /b 1"]
@@ -288,7 +288,7 @@ fn keys_that_start_like_an_answer_reach_the_program() -> TestResult {
 }
 
 #[test]
-fn a_gone_session_runs_the_guard_and_the_attach_fails() -> TestResult {
+fn an_attach_with_the_guard_to_a_gone_session_fails_with_its_line() -> TestResult {
     let namespace = Namespace::new()?;
     let mut args = vec!["vanished"];
     args.extend(gone_guard());
@@ -306,7 +306,7 @@ fn a_gone_session_runs_the_guard_and_the_attach_fails() -> TestResult {
 /// The far end of an attach from another machine: the line `ngterm-core`'s ssh attach has the far machine's shell run
 /// (the last word of `remote::ssh::attach_command`, run by `sh -c` as sshd runs it), under the attach contract's
 /// variables of a pane the account may carry, attaches the session it names and types into it, its end leaving the
-/// session running; for a session that is gone it runs the guard and fails, creating nothing. Unix only: the line is
+/// session running; for a session that is gone it prints the guard's line and fails, creating nothing. Unix only: the line is
 /// a POSIX shell's, as the far side of an ssh attach is.
 #[cfg(unix)]
 #[test]
@@ -886,6 +886,44 @@ fn a_reattach_to_a_gone_session_fails() -> TestResult {
     if cfg!(unix) {
         // printed as the client exits, which a pseudoconsole may not paint before it closes (Windows)
         client.expect("the live session vanishing is gone");
+    }
+    Ok(())
+}
+
+/// A remote attach asks for no session to be made: one under a lost session's name would end the pane that shows it
+/// with the guard's status. It shows the guard's line and ends with the guard's status itself.
+#[test]
+fn an_attach_with_the_gone_guard_never_asks_to_create_the_session() -> TestResult {
+    use ngterm_session::protocol::{
+        AttachClientMessage, AttachRefusal, AttachServerMessage, PROTOCOL_VERSION, read_frame, write_message,
+    };
+    let (sender, requests) = std::sync::mpsc::channel();
+    let peer = Peer::start(move |mut stream, role| {
+        if role != Role::Attach {
+            return;
+        }
+        if let Ok(AttachClientMessage::Attach(request)) =
+            read_frame(&mut stream).and_then(|frame| frame.message::<AttachClientMessage>(PROTOCOL_VERSION))
+        {
+            let _ = sender.send(request);
+            let refused = AttachServerMessage::Refused {
+                reason: AttachRefusal::Gone,
+                message: "no such session".to_owned(),
+            };
+            let _ = write_message(&mut stream, &refused);
+        }
+    })?;
+    let namespace = Namespace::of_peer(peer.directory());
+    let mut args = vec!["vanished"];
+    args.extend(gone_guard());
+    let mut client = namespace.attach(&args, &[], &Answers::basic())?;
+    assert_eq!(client.wait()?, 1);
+    let request = requests.recv_timeout(Duration::from_secs(5))?;
+    assert_eq!(request.name, "vanished");
+    assert!(request.create.is_none(), "the attach asked to create the session");
+    if cfg!(unix) {
+        // printed as the client exits, which a pseudoconsole may not paint before it closes (Windows)
+        client.expect("ngterm: remote session is gone");
     }
     Ok(())
 }

@@ -28,6 +28,8 @@
 //! read it (`crate::attach_tty` says how the terminal is left).
 //! Creation and attachment are one request: there is no ensure/second-attach gap in which an ended command could
 //! be replaced with a shell. Reconnects explicitly carry no creation payload (`Loop::reattach`).
+//! An attach from another machine carries the gone guard as its argv (`ngterm_core::remote::ssh`). It creates nothing:
+//! a guard run under a lost session's name would give its exit to the pane that attaches to that session again.
 //! A first attach whose connection the server closes before its answer is tried again ([`attach_first`]): the server
 //! drops an attach whose request comes past its handshake timeout, as from a client stopped meanwhile.
 
@@ -41,7 +43,7 @@ use std::time::{Duration, Instant};
 use ngterm_core::live::shell_integration::{
     DATA_DIRS_VARIABLE, FISH_INTEGRATION_VARIABLE, LoginShell, merged_data_dirs,
 };
-use ngterm_core::remote::ssh::ATTACH_FAILED;
+use ngterm_core::remote::ssh::{ATTACH_FAILED, SESSION_GONE, is_gone_guard};
 
 use super::{Contract, EXIT_OK, default_argv, process_environment, same_variable, variable};
 use crate::attach_tty::input::{Held, InputParser, Token};
@@ -215,8 +217,7 @@ pub fn prepare_bridge(contract: &Contract, name: &str, argv: Vec<String>, origin
 /// The attach of `<name> [argv]` under `contract` from `origin`, the session created with `origin`'s environment and
 /// directory and, without an argv, its `SHELL` ([`default_argv`]). A live fish pane's environment gets the fish
 /// integration's root in front of its `XDG_DATA_DIRS` here (`with_fish_data_dirs`): the CLI and the in-process
-/// attach both prepare through this, and a remote attach creates no fish session (its creation argv is a guard that
-/// fails).
+/// attach both prepare through this, and a remote attach creates no session (its argv is the gone guard).
 ///
 /// # Errors
 ///
@@ -652,21 +653,34 @@ impl<'a> Loop<'a> {
 
     fn first_attach(&mut self) -> Result<(), Outcome> {
         let client = Client::new(&self.session.directory).starting(StartOptions::new(&self.session.executable));
+        let guarded = is_gone_guard(&self.session.spec.argv);
         let request = || {
             Some(AttachRequest {
                 name: self.session.name.clone(),
-                create: Some(self.session.spec.clone()),
+                create: (!guarded).then(|| self.session.spec.clone()),
                 size: self.tty.size().grid,
                 managed: self.session.managed.clone(),
                 metadata: self.relay.attach_metadata(),
             })
         };
-        let attachment = attach_first(&client, request)
+        let attached = attach_first(&client, request);
+        if guarded && attached.as_ref().is_err_and(is_gone) {
+            return Err(self.guard_gone());
+        }
+        let attachment = attached
             .map_err(|error| Outcome::failed(error.to_string()))?
             .ok_or_else(|| Outcome::failed("the first attach made no request".to_owned()))?;
         self.connect(attachment);
         self.send_waiting();
         Ok(())
+    }
+
+    /// Ends as the gone guard does, its line on the terminal.
+    fn guard_gone(&mut self) -> Outcome {
+        let mut fx = Effects::default();
+        self.relay.output(CLEAR, &mut fx);
+        self.relay.output(format!("{SESSION_GONE}\r\n").as_bytes(), &mut fx);
+        self.emit(fx).err().unwrap_or_else(|| Outcome::ok(EXIT_FAILED))
     }
 
     /// Takes `attachment` as the current connection: its reader on a thread of its own, its writer here.

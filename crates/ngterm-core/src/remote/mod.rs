@@ -576,8 +576,8 @@ impl Core {
     }
 
     /// The layout `session`'s viewers get: a pane made here stays out of it until its attach here answered. A viewer
-    /// attaches a pane it learns of at once, and one that came first would create the pane's live session with the
-    /// attach's gone guard, which this machine's own attach then joins or replaces (the catalog's rule for a row).
+    /// attaches a pane it learns of at once, and one that came first would find no live session and end as gone (the
+    /// catalog's rule for a row).
     fn published_layout(&self, session: &Session) -> Option<PresentationLayout> {
         presentation_layout(session, self.starting_pane(session))
     }

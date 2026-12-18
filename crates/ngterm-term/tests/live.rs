@@ -644,8 +644,8 @@ fn a_wait_command_keeps_scrollback_after_attached_exit() -> TestResult {
     waiting_command_keeps_output(300)
 }
 
-/// A live pane's first attach is answered once the server runs its session, so a viewer's attach after it (whose gone
-/// guard would otherwise create the session and exit) joins that session.
+/// A live pane's first attach is answered once the server runs its session, so a viewer's attach after it (which
+/// would otherwise find the session gone) joins that session.
 #[test]
 fn a_live_panes_first_attach_is_answered_once_its_session_runs() -> TestResult {
     let live = Live::new()?;
@@ -680,25 +680,81 @@ fn a_live_pane_ends_when_its_session_is_gone() -> TestResult {
     Ok(())
 }
 
-#[cfg(unix)]
+/// Ends `live`'s session server with no chance to tell its clients.
+fn kill_server(live: &Live) -> TestResult {
+    let server = ngterm_session::client::Client::new(&live.socket_directory)
+        .api()?
+        .ok_or("no session server answers")?
+        .welcome
+        .pid
+        .to_string();
+    let killed = if cfg!(windows) {
+        std::process::Command::new("taskkill")
+            .args(["/F", "/PID", &server])
+            .output()?
+    } else {
+        std::process::Command::new("kill").args(["-KILL", &server]).output()?
+    };
+    assert!(killed.status.success(), "{killed:?}");
+    Ok(())
+}
+
 #[test]
 fn a_live_pane_whose_server_dies_ends_with_its_session_lost() -> TestResult {
     let live = Live::new()?;
     let configuration = live.configuration()?;
     let pane = live.pane(&configuration)?;
     wait_frame(&pane, prompt_painted);
-    let server = ngterm_session::client::Client::new(&live.socket_directory)
-        .api()?
-        .ok_or("no session server answers")?
-        .welcome
-        .pid;
-    let killed = std::process::Command::new("kill")
-        .args(["-KILL", &server.to_string()])
-        .status()?;
-    assert!(killed.success());
+    kill_server(&live)?;
     let status = exit_of(&pane);
     assert!(status.code != 0 && !status.held, "{status:?}");
     assert!(pane.session_lost());
+    Ok(())
+}
+
+/// A viewer's attach can reach the namespace before the pane attaches again: it starts a new server, and its gone
+/// guard must not run there under the lost session's name, where the pane would take the guard's exit for its own.
+#[test]
+fn a_live_pane_whose_server_dies_is_lost_also_when_a_viewer_attaches_first() -> TestResult {
+    let live = Live::new()?;
+    let configuration = live.configuration()?;
+    let pane = live.pane(&configuration)?;
+    wait_frame(&pane, prompt_painted);
+    kill_server(&live)?;
+    // a guard slow to end, so a session made of it is there when the pane tries again
+    let guard = if cfg!(windows) {
+        [
+            "cmd.exe",
+            "/d",
+            "/c",
+            "ping -n 3 127.0.0.1 >nul& echo ngterm: remote session is gone& exit 1",
+        ]
+        .as_slice()
+    } else {
+        [
+            "/bin/sh",
+            "-c",
+            "sleep 2; echo 'ngterm: remote session is gone'; exit 1",
+        ]
+        .as_slice()
+    };
+    let mut viewer = std::process::Command::new(&live.runtime.executable);
+    for name in isolation() {
+        viewer.env_remove(name);
+    }
+    let mut viewer = viewer
+        .args(["attach", &configuration.daemon_name])
+        .args(guard)
+        .env(ngterm_core::live::DIRECTORY_VARIABLE, &live.socket_directory)
+        .stdin(std::process::Stdio::piped())
+        .stdout(std::process::Stdio::null())
+        .stderr(std::process::Stdio::null())
+        .spawn()?;
+    let status = exit_of(&pane);
+    let lost = pane.session_lost();
+    let viewer = viewer.wait()?;
+    assert!(lost, "the pane took the guard's exit for its session's: {status:?}");
+    assert_eq!(viewer.code(), Some(1));
     Ok(())
 }
 

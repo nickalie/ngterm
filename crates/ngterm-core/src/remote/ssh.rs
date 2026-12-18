@@ -268,9 +268,16 @@ pub const SESSION_GONE: &str = "ngterm: remote session is gone";
 /// ends so lost its session server or its session.
 pub const ATTACH_FAILED: &str = "ngterm-session attach: ";
 
-/// The create-only guard after the attach: an existing daemon ignores it, a vanished one runs it and fails, so the
-/// attach never hands back a fresh shell wearing the old session's name. It prints [`SESSION_GONE`].
+/// The create-only guard after the attach: an existing daemon ignores it, and a vanished one fails with
+/// [`SESSION_GONE`], so the attach never hands back a fresh shell wearing the old session's name. ngterm's attach
+/// knows it ([`is_gone_guard`]) and fails without running it; an agterm origin's zmx and an older ngterm run it.
 const GONE_GUARD: &str = "printf '%s\\n' 'ngterm: remote session is gone'; exit 1";
+
+/// Whether `argv`, what an attach would create its session with, is a gone guard of any origin's shell.
+#[must_use]
+pub fn is_gone_guard(argv: &[String]) -> bool {
+    argv.last().is_some_and(|script| script.contains(SESSION_GONE))
+}
 
 /// One ssh invocation attaching to `daemon` on `host` for the lifetime of the pane (upstream's `attachCommand`, which
 /// runs the far machine's zmx; here its `ngterm-session attach`, or an agterm endpoint's zmx): `-tt`, as `ngterm-session attach` reads termios and
@@ -832,6 +839,15 @@ mod tests {
             format!("printf '%s\\n' '{SESSION_GONE}'; exit 1"),
             "a viewer reads the guard's line to tell a gone session from a program's exit"
         );
+    }
+
+    #[test]
+    fn an_attach_knows_each_origins_gone_guard_from_a_program() {
+        let argv = |words: &[&str]| words.iter().map(|word| (*word).to_owned()).collect::<Vec<_>>();
+        assert!(is_gone_guard(&argv(&["/bin/sh", "-c", GONE_GUARD])));
+        assert!(is_gone_guard(&argv(&origin::WINDOWS_GONE_GUARD)));
+        assert!(!is_gone_guard(&argv(&["/bin/sh", "-c", "exit 1"])));
+        assert!(!is_gone_guard(&[]));
     }
 
     /// sshd runs the tail with `SHELL -c`: an attach the far side signals must end that shell with a status, which
