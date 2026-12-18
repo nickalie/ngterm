@@ -116,6 +116,8 @@ pub struct ServerConfig {
     pub client_queue_limit: usize,
     /// How often a client that falls behind is resynced before it is disconnected.
     pub resync_budget: ResyncBudget,
+    /// How long a forced kill of a session waits after the hangup before it kills ([`pane::KILL_GRACE`]).
+    pub kill_grace: Duration,
     /// Whether it hands its sessions over when asked ([`Support::of_this_host`]).
     pub handoff: Support,
     /// The login session its welcome reports ([`crate::login::current`]).
@@ -131,6 +133,7 @@ impl Default for ServerConfig {
             graces: Graces::default(),
             client_queue_limit: clients::DEFAULT_QUEUE_LIMIT,
             resync_budget: ResyncBudget::default(),
+            kill_grace: pane::KILL_GRACE,
             handoff: Support::of_this_host(),
             login: crate::login::current(),
             job: None,
@@ -144,6 +147,7 @@ impl ServerConfig {
         Limits {
             client_queue_limit: self.client_queue_limit,
             resync_budget: self.resync_budget,
+            kill_grace: self.kill_grace,
             ..Limits::default()
         }
     }
@@ -431,6 +435,7 @@ struct Shared {
     /// The sessions' client queues and resync budget ([`ServerConfig`]).
     client_queue_limit: usize,
     resync_budget: ResyncBudget,
+    kill_grace: Duration,
     /// Whether it hands its sessions over when asked.
     handoff: Support,
     /// The operation lock (module docs): api and attach operations take it shared, a handoff exclusively.
@@ -497,6 +502,7 @@ impl Shared {
             namespace: endpoint.directory().to_path_buf(),
             client_queue_limit: config.client_queue_limit,
             resync_budget: config.resync_budget,
+            kill_grace: config.kill_grace,
             handoff: config.handoff.clone(),
             ops: RwLock::new(()),
             generation: AtomicU64::new(0),
@@ -949,5 +955,6 @@ mod tests {
         assert_eq!(config.graces, Graces::default());
         assert_eq!(config.client_queue_limit, clients::DEFAULT_QUEUE_LIMIT);
         assert_eq!(config.resync_budget, ResyncBudget::default());
+        assert_eq!(config.kill_grace, pane::KILL_GRACE);
     }
 }

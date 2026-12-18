@@ -215,19 +215,6 @@ impl Sweeper {
         }
     }
 
-    /// Each named shell's foreground job, omitting shells without one; empty when the table cannot be read.
-    #[must_use]
-    pub fn capture(&self, shells: &[(String, i32)]) -> Vec<(String, Vec<ProcessRecord>)> {
-        let Some(table) = (self.table)() else {
-            return Vec::new();
-        };
-        shells
-            .iter()
-            .map(|(name, shell)| (name.clone(), foreground_job(*shell, &table)))
-            .filter(|(_, job)| !job.is_empty())
-            .collect()
-    }
-
     /// One shell's foreground job; `None` when the table cannot be read.
     #[must_use]
     pub fn foreground_job(&self, shell: i32) -> Option<Vec<ProcessRecord>> {

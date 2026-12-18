@@ -303,16 +303,21 @@ impl Server {
 
     /// [`Server::start`], the server reporting the login session `login`.
     pub fn start_in(login: Option<i64>) -> TestResult<Self> {
+        Self::start_with(|config| config.login = login)
+    }
+
+    /// [`Server::start`], its config changed by `adjust`.
+    pub fn start_with(adjust: impl FnOnce(&mut ServerConfig)) -> TestResult<Self> {
         let (root, directory) = namespace()?;
-        let config = ServerConfig {
+        let mut config = ServerConfig {
             build: "client-test".to_owned(),
             graces: Graces {
                 startup: PATIENCE,
                 idle: Duration::from_millis(100),
             },
-            login,
             ..ServerConfig::default()
         };
+        adjust(&mut config);
         let serving = directory.clone();
         let thread = thread::spawn(move || server::run(&serving, &config));
         let client = Client::new(&directory).with_timeout(PATIENCE);

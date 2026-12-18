@@ -2181,7 +2181,7 @@ mod tests {
         let job = || std::fs::read_to_string(&ready).ok()?.trim().parse::<libc::pid_t>().ok();
         until("the job never set its trap", || job().is_some());
         let job = job().unwrap();
-        let _reap = Reap(job);
+        let reap = Reap(job);
         until("the job never got the foreground", || {
             pane.foreground_pid().is_some_and(|group| Some(group) != pane.pid())
         });
@@ -2201,6 +2201,14 @@ mod tests {
         let _master = tty.master.try_clone().unwrap();
         drop(pane);
         until("the job never acted on the hangup", || hung_up.exists());
+        until("the job never ended", || {
+            !read_table()
+                .unwrap_or_default()
+                .iter()
+                .any(|entry| entry.record.pid == job && entry.activity != Activity::Ended)
+        });
+        // its pid may be another process's by now
+        std::mem::forget(reap);
     }
 
     #[test]

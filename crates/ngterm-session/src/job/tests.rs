@@ -1,3 +1,4 @@
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 
 use super::*;
@@ -106,34 +107,31 @@ fn a_sweep_signals_only_the_surviving_job() {
         Box::new(move || Some(reader.lock().unwrap().clone())),
         Box::new(move |signal, record| log.lock().unwrap().push((signal, record.pid))),
     );
-    let shells = [("ngterm-a".to_owned(), 10), ("ngterm-b".to_owned(), 99)];
-    let jobs = if cfg!(windows) {
+    let job = if cfg!(windows) {
         // the descendant rule, over the same pids
         *table.lock().unwrap() = vec![child(10, 1, 1), child(20, 2, 10), child(21, 3, 20)];
-        let jobs = sweeper.capture(&shells);
+        assert_eq!(sweeper.foreground_job(99), Some(Vec::new()));
+        let job = sweeper.foreground_job(10).unwrap();
         *table.lock().unwrap() = vec![child(20, 2, 10)];
-        jobs
+        job
     } else {
-        let jobs = sweeper.capture(&shells);
+        assert_eq!(sweeper.foreground_job(99), Some(Vec::new()));
+        let job = sweeper.foreground_job(10).unwrap();
         // the shell is gone and 21 exited: only 20 is hung up
         *table.lock().unwrap() = vec![grouped(20, 2, 20, 20)];
-        jobs
+        job
     };
-    assert_eq!(jobs.len(), 1);
-    assert_eq!(jobs[0].0, "ngterm-a");
     assert_eq!(
-        jobs[0]
-            .1
-            .iter()
+        job.iter()
             .map(|record| (record.pid, record.started))
             .collect::<Vec<_>>(),
         [(20, 2), (21, 3)]
     );
-    sweeper.send(Signal::HangUp, &jobs[0].1);
+    sweeper.send(Signal::HangUp, &job);
     assert_eq!(*sent.lock().unwrap(), [(Signal::HangUp, 20)]);
-    assert!(sweeper.is_running(&jobs[0].1));
+    assert!(sweeper.is_running(&job));
     table.lock().unwrap().clear();
-    assert!(!sweeper.is_running(&jobs[0].1));
+    assert!(!sweeper.is_running(&job));
 }
 
 #[test]
@@ -148,7 +146,7 @@ fn an_unreadable_table_counts_as_running_and_signals_nothing() {
     assert!(sweeper.is_running(&job));
     assert!(!sweeper.is_running(&[]));
     assert_eq!(sweeper.foreground_job(10), None, "unknown, never \"no job\"");
-    assert!(sweeper.capture(&[("ngterm-a".to_owned(), 10)]).is_empty());
+    assert_eq!(sweeper.hangup(10), None);
     sweeper.send(Signal::Kill, &job);
     assert!(sent.lock().unwrap().is_empty());
 }
@@ -286,9 +284,21 @@ fn a_job_whose_shell_is_gone_is_hung_up_then_continued_before_the_call_returns()
 
 #[test]
 fn a_job_whose_shell_still_ends_is_continued_after_the_call() {
-    let before = Some(vec![running_shell(), stopped(300, 11)]);
-    let (sweeper, sent) = scripted(vec![before.clone(), before, Some(vec![stopped(300, 11)])]);
+    let shell_gone = Arc::new(AtomicBool::new(false));
+    let gone = Arc::clone(&shell_gone);
+    let sent = Arc::new(Mutex::new(Vec::new()));
+    let log = Arc::clone(&sent);
+    let sweeper = Sweeper::new(
+        Box::new(move || {
+            let shell = (!gone.load(Ordering::SeqCst)).then(running_shell);
+            Some(shell.into_iter().chain([stopped(300, 11)]).collect())
+        }),
+        Box::new(move |signal, record| log.lock().unwrap().push((signal, record.pid))),
+    );
     sweeper.hang_up(left());
+    // the shell ends only after the call returned: a call that waited for it would never see that
+    assert_eq!(*sent.lock().unwrap(), [(Signal::HangUp, 300)]);
+    shell_gone.store(true, Ordering::SeqCst);
     let deadline = Instant::now() + Duration::from_secs(60);
     while sent.lock().unwrap().len() < 2 {
         assert!(Instant::now() < deadline, "the stopped job was never continued");

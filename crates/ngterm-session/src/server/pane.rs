@@ -191,6 +191,8 @@ pub struct PaneConfig {
     pub delegation_wait: Duration,
     /// How long a Kitty barrier waits for the reply owner's completion ([`KITTY_WAIT`]).
     pub kitty_wait: Duration,
+    /// How long a forced kill waits after the hangup before it kills ([`KILL_GRACE`]).
+    pub kill_grace: Duration,
     /// What runs a held program on Unix ([`SessionSpec::hold`]): `<runner> held -- <program> <argument>...` waits on
     /// its gate and then runs the program in its place ([`super::held`]). This executable, the session server; `None`
     /// when its path cannot be read, so a held create fails.
@@ -213,6 +215,7 @@ impl PaneConfig {
             metadata: ReplyMetadata::default(),
             delegation_wait: DELEGATION_WAIT,
             kitty_wait: KITTY_WAIT,
+            kill_grace: KILL_GRACE,
             held_runner: std::env::current_exe().ok().map(super::held::runner),
         }
     }
@@ -278,6 +281,7 @@ pub struct Pane {
     tracked_env: Vec<(String, String)>,
     resync_budget: ResyncBudget,
     snapshot_wait: Duration,
+    kill_grace: Duration,
     core: Arc<Core>,
     actor: ActorHandle,
     killer: Killer,
@@ -671,6 +675,7 @@ impl Pane {
             tracked_env: tracked(&env, &config.spec.tracked_env),
             resync_budget: config.resync_budget,
             snapshot_wait: config.snapshot_wait,
+            kill_grace: config.kill_grace,
             name: config.name,
             core,
             actor,
@@ -1254,7 +1259,7 @@ impl Pane {
     }
 
     /// herdr's `shutdown_pane_processes`: a hangup to the program's process group and the rest of its session, up
-    /// to [`KILL_GRACE`] for the program, the PTY and the session's other processes to end (so a job that handles
+    /// to [`PaneConfig::kill_grace`] for the program, the PTY and the session's other processes to end (so a job that handles
     /// the hangup has the grace to, though it let go of the PTY or the tty was revoked, as macOS does when the
     /// session's leader exits), then a kill of both, which ends a process that ignores the hangup, in the program's
     /// group or in one of its own (a job-controlling shell's `nohup` or `disown`ed job). A stopped member of the
@@ -1274,9 +1279,9 @@ impl Pane {
         let hung_up = self.killer.hang_up();
         signal_session(self.pid, crate::job::Signal::HangUp);
         if hung_up.is_ok() {
-            let deadline = Instant::now() + KILL_GRACE;
+            let deadline = Instant::now() + self.kill_grace;
             if let Some(left) = left
-                && self.core.wait_for(KILL_GRACE, |state| state.exited)
+                && self.core.wait_for(self.kill_grace, |state| state.exited)
             {
                 // what is still stopped, the kill below ends
                 let _ = crate::job::Sweeper::live().continue_stopped(&left);

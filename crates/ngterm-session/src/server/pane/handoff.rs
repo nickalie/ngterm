@@ -56,8 +56,9 @@ use ngterm_pty::ActorHandle;
 use ngterm_pty::{Child, Master};
 
 use super::{
-    Condvar, DELEGATION_WAIT, ExitStatus, HELPER_IDLE, KITTY_STORAGE_LIMIT, KITTY_WAIT, Lead, NEXT_PANE, Outlet, Pane,
-    Parts, Replies, SNAPSHOT_WAIT, assemble, configure, server_terminal, snapshot, start_actor, start_helper, vt_error,
+    Condvar, DELEGATION_WAIT, ExitStatus, HELPER_IDLE, KILL_GRACE, KITTY_STORAGE_LIMIT, KITTY_WAIT, Lead, NEXT_PANE,
+    Outlet, Pane, Parts, Replies, SNAPSHOT_WAIT, assemble, configure, server_terminal, snapshot, start_actor,
+    start_helper, vt_error,
 };
 use crate::protocol::GridSize;
 use crate::server::clients::{Clients, DEFAULT_QUEUE_LIMIT, ResyncBudget};
@@ -77,6 +78,7 @@ pub struct Limits {
     pub continuation_limit: usize,
     pub delegation_wait: Duration,
     pub kitty_wait: Duration,
+    pub kill_grace: Duration,
 }
 
 impl Default for Limits {
@@ -88,6 +90,7 @@ impl Default for Limits {
             continuation_limit: snapshot::CONTINUATION_LIMIT,
             delegation_wait: DELEGATION_WAIT,
             kitty_wait: KITTY_WAIT,
+            kill_grace: KILL_GRACE,
         }
     }
 }
@@ -384,6 +387,7 @@ impl Pane {
             tracked_env: state.tracked_env.clone(),
             resync_budget: limits.resync_budget,
             snapshot_wait: limits.snapshot_wait,
+            kill_grace: limits.kill_grace,
             core,
             actor,
             killer,

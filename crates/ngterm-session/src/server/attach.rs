@@ -180,6 +180,7 @@ fn open(shared: &Arc<Shared>, request: &AttachRequest) -> Result<(Arc<Pane>, Att
         config.metadata.clone_from(&request.metadata);
         config.client_queue_limit = shared.client_queue_limit;
         config.resync_budget = shared.resync_budget;
+        config.kill_grace = shared.kill_grace;
         match shared.panes.spawn(config) {
             Ok((pane, attached)) => {
                 let ending = Arc::clone(shared);

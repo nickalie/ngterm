@@ -1097,7 +1097,8 @@ fn kill_with_a_stopped_job(force: bool) -> TestResult {
             ready.display()
         ),
     )?;
-    let server = Server::start()?;
+    // a forced kill's grace that outlasts the trap, so the kill never races it
+    let server = Server::start_with(|config| config.kill_grace = PATIENCE)?;
     let host = host(server.directory())?;
     let executable = std::env::current_exe()?;
     let mut leader = spec(&[
@@ -1116,7 +1117,7 @@ fn kill_with_a_stopped_job(force: bool) -> TestResult {
     let [process] = job[..] else {
         return Err(format!("not one process: {job:?}").into());
     };
-    let _reap = Reap(process.pid);
+    let reap = Reap(process.pid);
     signal(process.pid, libc::SIGSTOP);
     support::wait_for(
         "the job's stop",
@@ -1131,6 +1132,8 @@ fn kill_with_a_stopped_job(force: bool) -> TestResult {
     assert_eq!(host.kill("ngterm-stopped-job", force), KillOutcome::Killed);
     support::wait_for("the job's hangup handler", || hung_up.exists(), |ran| *ran);
     support::wait_for("the job's end", || host.job_running(&job), |running| !running);
+    // its pid may be another process's by now
+    std::mem::forget(reap);
     drop(host);
     assert_eq!(server.stopped()?, StopReason::Idle);
     Ok(())
