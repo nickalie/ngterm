@@ -38,7 +38,8 @@ pytestmark = pytest.mark.requires(
 WAITER_TIMEOUT = 20.0
 # The most messages one read returns.
 MAX_BATCH = 32
-# How long a real Pi may take for one step. Its long tool runs for as long, so only an abort ends it.
+# How long a real Pi may take for one step. The default tool of the stub model runs for as long, so only an abort
+# ends it.
 PI_TIMEOUT = 60.0
 # How long to look for a run that Pi must not start: more than a read of the waiter and the send take.
 PI_SETTLE = 3.0
@@ -568,7 +569,8 @@ def stub_model():
 
 
 def _pi_with_mail_in_a_turn(pane: Pane, root: Path, model) -> RealPi:
-    """A Pi whose turn runs a long tool and holds mail: Pi records the mail only after the abort of that turn."""
+    """A Pi whose turn runs `model.tool` and holds mail. With the default tool, Pi records the mail only after the abort
+    of that turn."""
     pi = RealPi(pane, root, PI, model.server_port)
     pi.start()
     pi.type("SLOW: run the tool\n")
@@ -578,6 +580,11 @@ def _pi_with_mail_in_a_turn(pane: Pane, root: Path, model) -> RealPi:
     wait_until(lambda: "ngterm mail:" in pi.screen(), timeout=PI_TIMEOUT)
     assert len(model.requests) == 1
     return pi
+
+
+def _settle() -> None:
+    settled = clock.monotonic() + PI_SETTLE
+    wait_until(lambda: clock.monotonic() >= settled)
 
 
 def _copies(messages: list[tuple[str, str]]) -> int:
@@ -601,8 +608,7 @@ class TestRealPi:
             wait_until(lambda: stub_model.requests, timeout=PI_TIMEOUT)
             assert stub_model.requests[0] == [("user", _one(sender.address, "wake up"))]
             wait_until(lambda: pane.waiting() == [], timeout=PI_TIMEOUT)
-            settled = clock.monotonic() + PI_SETTLE
-            wait_until(lambda: clock.monotonic() >= settled)
+            _settle()
             assert len(stub_model.requests) == 1
             waiter = pi.waiter_pid()
             assert adopted_process.alive(waiter)
@@ -633,12 +639,13 @@ class TestRealPi:
         gate = tmp_path / "gate"
         stub_model.tool = f"until [ -e {shlex.quote(str(gate))} ]; do sleep 0.1; done"
         pi = RealPi(pane, tmp_path, PI, stub_model.server_port)
-        pane.send("for the interactive pi")
         pi.type(shlex.join(["sh", str(pi.start_script), *args, "SLOW: run the tool"]) + "\n")
         wait_until(lambda: stub_model.requests, timeout=PI_TIMEOUT)
-        settled = clock.monotonic() + PI_SETTLE
-        wait_until(lambda: clock.monotonic() >= settled)
+        _settle()
+        # A waiter that takes mail removes its claim file, so the mailbox is empty until this check.
         assert not _claim(pane).exists()
+        pane.send("for the interactive pi")
+        _settle()
         gate.touch()
         wait_until(lambda: "PI-ENDED" in pi.screen(), timeout=PI_TIMEOUT)
         assert len(stub_model.requests) == 2
@@ -680,8 +687,7 @@ class TestRealPi:
         wait_until(lambda: "Summarize branch?" in pi.screen(), timeout=PI_TIMEOUT)
         pi.type("\n")
         wait_until(lambda: "Navigated to selected point" in pi.screen(), timeout=PI_TIMEOUT)
-        settled = clock.monotonic() + PI_SETTLE
-        wait_until(lambda: clock.monotonic() >= settled)
+        _settle()
         assert len(stub_model.requests) == 1
         pi.type("\n")
         wait_until(lambda: len(stub_model.requests) > 1, timeout=PI_TIMEOUT)
