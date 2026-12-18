@@ -1321,7 +1321,7 @@ fn a_launch_that_cannot_tell_its_restore_mode_ends_no_live_session() {
         ),
         (
             "damaged",
-            |file| std::fs::write(file, r#"{"restoreMode":"live",}"#).unwrap(),
+            |file| std::fs::write(file, r#"{"restoreMode":"live",}x"#).unwrap(),
             Some("could not be decoded"),
         ),
         (
