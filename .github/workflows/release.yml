@@ -765,6 +765,7 @@ jobs:
       - uses: gradle/actions/setup-gradle@e8fca55a592a1b6a1217db26eec54c8faaf5aceb # v6.5.0
         with:
           cache-provider: basic
+          cache-read-only: true
       # setup-android.sh counts a missing sshd (the mobile e2e test's) as not done, so it is installed here too
       - name: Android toolchain (build/pins.env)
         run: |
