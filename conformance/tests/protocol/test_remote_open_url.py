@@ -5,8 +5,8 @@ sends the address to the origin, which hands it to the viewer over the presentat
 address through a forward to the origin, as a click on it.
 
 The browser is the harness's no-op handler, made to write down what it gets: the viewer's, and the origin's when no
-viewer shows the session. An address on port 25 goes nowhere. The tests serve their loopback addresses from a real
-server, and the viewer's browser loads them through the viewer's forward."""
+viewer shows the session. An address on port 25 goes nowhere. The tests with a viewer serve their loopback addresses
+from a real server, and the viewer's browser loads them through the viewer's forward."""
 
 import os
 import re
@@ -169,7 +169,7 @@ def _system_opener():
 
 @BOTH_ORIGINS
 def test_an_origin_with_no_opener_of_its_own_opens_what_its_programs_open_in_the_viewers_browser(
-    remote_origin, remote_viewer
+    remote_origin, remote_viewer, browser
 ):
     """The user's case: Claude Code on a dev box with no desktop runs `xdg-open` on a server's address. A loopback
     address opens on the viewer through a forward that reaches the origin's server; a LAN address opens as it is; a
@@ -177,11 +177,7 @@ def test_an_origin_with_no_opener_of_its_own_opens_what_its_programs_open_in_the
     origin = Ctl(remote_origin.instance)
     script = _no_opener_of_its_own(remote_origin.instance)
     seen = []
-    with (
-        recorded_browser(remote_viewer.instance, load=True) as browser,
-        serve(_handler(seen)) as server,
-        _presented(origin, remote_viewer, remote_origin.host) as (sid, local),
-    ):
+    with serve(_handler(seen)) as server, _presented(origin, remote_viewer, remote_origin.host) as (sid, local):
         port = server.server_port
         loopback = f"http://127.0.0.1:{port}/from-xdg-open?a=1"
         lan = "http://100.64.0.7:25/on-the-lan"
