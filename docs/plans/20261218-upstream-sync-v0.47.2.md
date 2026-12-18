@@ -214,11 +214,11 @@ UTF-8; `since("0.46.0")`.
 **ngterm's own:** the string says "live session", not "zmx daemon" (renamed strings of rust-build.md).
 **Conformance:** ask message of 8 and 9 lines, `since("0.46.0")`; the typing string in the failure case.
 
-- [ ] `session type` says that it could not confirm that the live session queued the input and that the caller must
+- [x] `session type` says that it could not confirm that the live session queued the input and that the caller must
   not retry automatically.
-- [ ] An ask message can have a maximum of 8 lines. Other control characters stay refused. The dialog draws each line.
-- [ ] The help of `session overlay submit --block` says that it prints the outcome JSON.
-- [ ] Checks: `cargo test` and clippy for `ngterm-core`, `ngterm-gpui`, `ngterm-ctl`; new tests for the new code, with
+- [x] An ask message can have a maximum of 8 lines. Other control characters stay refused. The dialog draws each line.
+- [x] The help of `session overlay submit --block` says that it prints the outcome JSON.
+- [x] Checks: `cargo test` and clippy for `ngterm-core`, `ngterm-gpui`, `ngterm-ctl`; new tests for the new code, with
   the Swift cases named above; the conformance cases of the Conformance line; the Windows and macOS jobs of CI for the
   code that is different on these OSes.
 

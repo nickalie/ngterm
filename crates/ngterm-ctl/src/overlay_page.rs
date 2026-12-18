@@ -266,7 +266,7 @@ impl RequestCommand for Reload {
 /// `ngtermctl session overlay submit --value V`.
 #[derive(Debug, clap::Args)]
 #[command(
-    about = "Answer an HTML overlay with a value and close it, as its page would; a waiting --block prints the value."
+    about = "Answer an HTML overlay with a value and close it, as its page would; a waiting --block prints the outcome JSON carrying it."
 )]
 pub struct Submit {
     #[arg(long, help = "The answer handed back to the caller; empty is a real answer.")]

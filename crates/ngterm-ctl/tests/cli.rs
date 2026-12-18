@@ -4418,7 +4418,8 @@ SUBCOMMANDS:
   result                  Print the overlay program's exit status, or with
                           --page an HTML page's outcome.
   submit                  Answer an HTML overlay with a value and close it, as
-                          its page would; a waiting --block prints the value.
+                          its page would; a waiting --block prints the outcome
+                          JSON carrying it.
   copy                    Print the selection made INSIDE the overlay (session
                           copy reads the pane underneath).
   text                    Print the overlay's terminal buffer as plain text (a
