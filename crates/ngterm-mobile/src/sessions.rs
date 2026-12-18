@@ -469,6 +469,20 @@ fn learned_tree<C: Connection>(
     Ok(tree)
 }
 
+/// `peer`'s `live list` on the connection's machine, as it answered: it says which panes run, also those `live tree`
+/// leaves out while they restart.
+///
+/// # Errors
+///
+/// The transport's text when the command never ran.
+pub async fn live_list<C: Connection>(connection: &C, peer: RemotePeer) -> Result<RemoteCommandResult, String> {
+    let form = OriginForm {
+        peer,
+        ..connection.origin_form()
+    };
+    run(connection, &control_tail(form, &["live", "list"]), TREE_DEADLINE).await
+}
+
 /// New Session on `host`, named `name` when given: the created session once it is attachable, and the listing that
 /// showed it. `listing_starts` is called as each listing begins, so the caller knows how recent the last one is.
 ///

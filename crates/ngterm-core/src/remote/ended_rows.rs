@@ -49,11 +49,11 @@ use crate::model::Session;
 
 /// How many inventories, [`PAUSE`] apart, may show the session with a held pane not running before that pane is left
 /// ended: an origin's restart gives the old program 1.5 s to end, then starts the new shell.
-pub(crate) const READS: u32 = 8;
+pub const READS: u32 = 8;
 
 /// The first pause after a read with no answer: while its session server hangs, an origin's app stands still for each
 /// read.
-const UNANSWERED_PAUSE: Duration = Duration::from_secs(3);
+pub const UNANSWERED_PAUSE: Duration = Duration::from_secs(3);
 
 /// The inventory's observation of a live session that answers.
 const RUNNING: &str = "running";
@@ -161,13 +161,15 @@ fn held_row(row: &Session, streams: bool) -> Option<HeldRow> {
 }
 
 /// What an origin's `live list` answered; `None` for no answer or a refusal.
-pub(super) fn live_inventory(result: &RemoteCommandResult) -> Option<ControlLiveInventory> {
+#[must_use]
+pub fn live_inventory(result: &RemoteCommandResult) -> Option<ControlLiveInventory> {
     let reply = reply_of(result).filter(|reply| result.status == 0 && reply.ok)?;
     reply.result?.live
 }
 
 /// Whether `inventory` has the live session `daemon` with a program in it; `None` when it cannot tell.
-fn runs(inventory: &ControlLiveInventory, daemon: &str) -> Option<bool> {
+#[must_use]
+pub fn runs(inventory: &ControlLiveInventory, daemon: &str) -> Option<bool> {
     let entry = inventory.entries.iter().find(|entry| entry.daemon == daemon);
     match entry {
         Some(entry) if entry.observation == UNREADABLE => None,
@@ -177,7 +179,8 @@ fn runs(inventory: &ControlLiveInventory, daemon: &str) -> Option<bool> {
 }
 
 /// Whether `inventory` has the session; `None` when it cannot tell.
-fn session_exists(inventory: &ControlLiveInventory, origin_session: &str) -> Option<bool> {
+#[must_use]
+pub fn session_exists(inventory: &ControlLiveInventory, origin_session: &str) -> Option<bool> {
     let exists = inventory
         .entries
         .iter()

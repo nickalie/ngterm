@@ -23,12 +23,11 @@
 //!   app: that session closes unseen).
 //! - **How an attach ends** ([`PaneEnd`]): a *lost* link covers the pane, and it attaches again into a fresh terminal
 //!   once its machine is connected (at once on reconnect; on the reconnect backoff when only the channel went);
-//!   an *exit* reports the program's status after `end_of_output` and `exited`, and attaches again, attach-only, when
-//!   the origin reports the pane's shell respawned (`RemoteRespawnBook`, fed by the session's presentation stream,
-//!   whose latest counts are kept for a pane shown later);
-//!   an exit 1 after the gone guard's [`SESSION_GONE`] line, or after the attach client's own failure line (its
-//!   session server died under it), is checked against a fresh listing, and a session no longer listed is *gone*:
-//!   final.
+//!   an *exit* says only that the attach ended, as a restart of the pane or of the origin's app ends it too. The pane
+//!   attaches again, attach-only, when the origin reports its shell respawned (`RemoteRespawnBook`, fed by the
+//!   session's presentation stream, whose latest counts are kept for a pane shown later), or lists it running
+//!   (`ends.rs`). Until the origin tells, nothing is reported: then the program's status, or *gone*, which is final,
+//!   for a session the origin no longer has.
 //! - **Clipboard reads and writes** (OSC 52, the Kitty protocol's OSC 5522) stop the pane's output until answered:
 //!   each raises [`MobileEvent::ClipboardReadRequest`] or [`MobileEvent::ClipboardWrite`] under an id of the core's
 //!   own, answered through [`crate::MobileCore::answer_clipboard_read`] or
@@ -41,6 +40,7 @@
 
 mod clipboard;
 mod consent;
+mod ends;
 mod records;
 #[cfg(test)]
 mod tests;
@@ -66,6 +66,8 @@ use uuid::Uuid;
 
 use self::clipboard::{Read, Write};
 pub use self::consent::{ClipboardReadConsent, ClipboardReadFacts, clipboard_read_consent};
+use self::ends::{Asking, Exit, Followed};
+pub(crate) use self::ends::{EndCheck, EndOutcome, Question};
 pub use self::records::{
     ClipboardPart, ClipboardReply, ClipboardWriteStatus, PaneClipboard, PaneEnd, PaneNotice, PaneRef, PaneRole,
 };
@@ -121,27 +123,6 @@ pub(crate) struct Target {
     pub(crate) endpoint: ControlLiveEndpoint,
 }
 
-/// A session listing that must be read before a pane's exit can be called its session's end.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub(crate) struct GoneCheck {
-    pub(crate) key: u64,
-    pub(crate) machine_id: String,
-    pub(crate) session_id: String,
-}
-
-/// What the actor learned about the session of a pane whose attach printed the gone guard's or its failure line
-/// ([`Panes::gone_checked`]).
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) enum GoneOutcome {
-    /// The machine still lists the session: the pane's program just exited 1.
-    Listed,
-    /// The session's origin ended it for this app (its stream's `ended`): gone, and the app closes the session
-    /// without a notice.
-    Ended,
-    /// The machine no longer lists the session: gone, with the ended notice.
-    Gone,
-}
-
 /// Where a shown pane's attach stands ([`Panes::standing`]).
 pub(crate) struct Standing {
     /// The current attach's key: another attach replaced the one an action weighed when it differs.
@@ -161,11 +142,11 @@ pub(crate) struct Standing {
     pub(crate) slot: Arc<PaneSlot>,
 }
 
-/// What handling a note made: events, and a listing the actor is to read ([`Panes::gone_checked`]).
+/// What handling a note made: events, and a listing the actor is to read ([`Panes::end_checked`]).
 #[derive(Debug, Default)]
 pub(crate) struct Handled {
     pub(crate) events: Vec<MobileEvent>,
-    pub(crate) check: Option<GoneCheck>,
+    pub(crate) check: Option<EndCheck>,
 }
 
 impl From<Vec<MobileEvent>> for Handled {
@@ -195,7 +176,7 @@ enum Phase {
     Live,
     /// Its link was lost (or never opened): it attaches again once it can.
     Waiting,
-    /// Its attach exited 1 after the gone guard's or its own failure line; a listing decides.
+    /// Its attach exited: the origin is asked what that means.
     Checking,
     /// Its program exited: the terminal holds the last screen.
     Exited,
@@ -250,6 +231,12 @@ struct Shown<C> {
     /// Links lost in a row on a connection still up, which set the wait before the next attach.
     losses: u32,
     retry: Option<AbortHandle>,
+    /// How its last attach exited.
+    exit: Exit,
+    /// What asks the origin about that exit.
+    asking: Option<Asking>,
+    /// When it last attached again because its origin lists it running.
+    followed: Option<Followed>,
 }
 
 impl<C> Shown<C> {
@@ -284,6 +271,7 @@ impl<C> Shown<C> {
         if let Some(retry) = self.retry.take() {
             retry.abort();
         }
+        self.asking = None;
         self.attachment = None;
         // also the requests the app was never told of, as those the terminal raises after this
         if let Some(terminal) = self.slot.terminal() {
@@ -392,6 +380,9 @@ impl<C: Connection> Panes<C> {
             notice: None,
             losses: 0,
             retry: None,
+            exit: Exit::default(),
+            asking: None,
+            followed: None,
         });
         let events = self.attach(self.shown.len() - 1, LeadAttachment::new(false), false);
         Ok((slot, events))
@@ -513,6 +504,7 @@ impl<C: Connection> Panes<C> {
                 continue;
             }
             shown.connection = Some(Rc::clone(connection));
+            shown.ask_now();
             let on_another = shown
                 .attachment
                 .as_ref()
@@ -552,12 +544,14 @@ impl<C: Connection> Panes<C> {
         self.attach(index, LeadAttachment::new(true), true)
     }
 
-    /// The user asked to try a shown pane again now: one whose link went and waits out its backoff attaches at once.
+    /// The user asked to try a shown pane again now: one that waits out its backoff attaches at once, and one whose
+    /// origin did not tell what its exit means is asked about at once.
     pub(crate) fn retry_now(&mut self, machine_id: &str, session_id: &str, pane: Uuid) -> Vec<MobileEvent> {
         let Some(index) = self.find(machine_id, session_id, pane) else {
             return Vec::new();
         };
         let shown = &mut self.shown[index];
+        shown.ask_now();
         let Some(retry) = shown.retry.take() else {
             return Vec::new();
         };
@@ -662,33 +656,7 @@ impl<C: Connection> Panes<C> {
         }
     }
 
-    /// What a [`GoneCheck`] learned: a session ended or gone ends the pane for good, the ended notice only over one
-    /// gone unseen by its stream; otherwise the pane's program just exited 1.
-    pub(crate) fn gone_checked(&mut self, key: u64, outcome: GoneOutcome) -> Vec<MobileEvent> {
-        let Some(index) = self
-            .by_key(key)
-            .filter(|index| self.shown[*index].phase == Phase::Checking)
-        else {
-            return Vec::new();
-        };
-        if outcome == GoneOutcome::Listed {
-            return self.exited(index, Some(1), None);
-        }
-        let shown = &mut self.shown[index];
-        shown.phase = Phase::Gone;
-        let local = shown.local;
-        let mut events = vec![shown.event(|pane| MobileEvent::PaneEnded {
-            pane,
-            end: PaneEnd::Gone,
-        })];
-        if outcome == GoneOutcome::Gone {
-            events.extend(shown.set_notice(Some(PaneNotice::Ended)));
-        }
-        self.book.prune(|kept, _| kept != local);
-        events
-    }
-
-    /// The keys of `session_id`'s panes whose gone check is still open.
+    /// The keys of `session_id`'s panes whose exit is still asked about.
     pub(crate) fn checking(&self, machine_id: &str, session_id: &str) -> Vec<u64> {
         self.shown
             .iter()
@@ -834,19 +802,10 @@ impl<C: Connection> Panes<C> {
         };
         match end {
             ChannelEnd::Lost(reason) => self.lost(index, reason).into(),
-            ChannelEnd::Exit { code: Some(1), .. } if gone => {
-                let shown = &mut self.shown[index];
-                shown.phase = Phase::Checking;
-                Handled {
-                    events: shown.leave(),
-                    check: Some(GoneCheck {
-                        key,
-                        machine_id: shown.reference.machine_id.clone(),
-                        session_id: shown.reference.session_id.clone(),
-                    }),
-                }
+            ChannelEnd::Exit { code, signal } => {
+                let gone = gone && code == Some(1);
+                self.exited(index, Exit { code, signal, gone })
             }
-            ChannelEnd::Exit { code, signal } => self.exited(index, code, signal).into(),
         }
     }
 
@@ -903,22 +862,6 @@ impl<C: Connection> Panes<C> {
         let cover = shown.lead.is_some();
         let lead = shown.reattachment();
         self.attach(index, lead, cover)
-    }
-
-    /// The program exited: reported, and attached again, attach-only, when the origin respawned it.
-    fn exited(&mut self, index: usize, code: Option<u32>, signal: Option<String>) -> Vec<MobileEvent> {
-        let shown = &mut self.shown[index];
-        let mut events = shown.leave();
-        shown.phase = Phase::Exited;
-        shown.lead = None;
-        events.push(shown.event(|pane| MobileEvent::PaneEnded {
-            pane,
-            end: PaneEnd::Exited { code, signal },
-        }));
-        if self.book.held(shown.local, shown.session) {
-            events.extend(self.attach(index, LeadAttachment::new(false), true));
-        }
-        events
     }
 
     /// The terminal's news: its events, then that it has a frame to draw.

@@ -1,0 +1,299 @@
+//! What the exit of a shown pane's attach means, over the whole core: the origin's `live list` decides, and until it
+//! tells, the app hears of no end.
+
+use std::collections::BTreeMap;
+use std::time::{Duration, Instant};
+
+use futures_lite::future::block_on;
+use ngterm_core::live::daemon_name;
+use ngterm_core::remote::ended_rows::READS;
+use ngterm_core::remote::frames::{
+    self, Body, PresentationFrame, PresentationHello, PresentationMode, PresentationRespawns, PresentationSnapshot,
+};
+use ngterm_core::remote::origin::OriginShell;
+use ngterm_core::remote::origin_replies::PAUSE;
+use ngterm_core::remote::ssh::{SESSION_GONE, present_tail};
+use uuid::Uuid;
+
+use super::pane_tests::{Fixture, LIVE_LIST, MACHINE, PANE, SESSION, daemon, lead_of, listing, reference, send};
+use crate::api::MobileEvent;
+use crate::pane::{PaneEnd, PaneNotice};
+use crate::transport::ChannelEnd;
+use crate::transport::fake::{Opened, Script};
+
+/// The origin's `live list`, with `entries` of (daemon, observation, session).
+fn inventory(entries: &[(&str, &str, &str)]) -> Script {
+    let entries: Vec<_> = entries
+        .iter()
+        .map(|(daemon, observation, session)| {
+            let mut entry = serde_json::json!({
+                "daemon": daemon, "state": "claimed", "observation": observation, "sessionID": session,
+            });
+            if *observation == "running" {
+                entry["leaderPID"] = 4242.into();
+            }
+            entry
+        })
+        .collect();
+    let restore = serde_json::json!({
+        "configured": "live", "requestedAtLaunch": "live", "active": "live", "restartRequired": false,
+    });
+    let live = serde_json::json!({"restore": restore, "inventoryComplete": true, "entries": entries});
+    Script::ok(&serde_json::json!({"ok": true, "result": {"live": live}}).to_string())
+}
+
+fn pane_is(observation: &str) -> Script {
+    inventory(&[(&daemon(), observation, SESSION)])
+}
+
+/// The origin's app refuses, as while it restarts.
+fn refusal() -> Script {
+    Script::failing(1, "cannot connect to ngterm\r\n")
+}
+
+/// A fixture whose origin answers `live list` with `answers` in turn.
+fn fixture(answers: Vec<Script>) -> Fixture {
+    let fixture = Fixture::connected();
+    fixture.transport.script_sequence(&LIVE_LIST, answers);
+    fixture
+}
+
+fn exit(opened: Opened, code: u32) {
+    block_on(opened.peer.end(ChannelEnd::Exit {
+        code: Some(code),
+        signal: None,
+    }));
+}
+
+fn reads(fixture: &Fixture) -> usize {
+    let execs = fixture.transport.execs();
+    execs.iter().filter(|exec| exec.command == *LIVE_LIST).count()
+}
+
+/// Every end and panel the app was told of since the last look.
+fn told(fixture: &Fixture) -> Vec<MobileEvent> {
+    let events = fixture.quiet();
+    events
+        .into_iter()
+        .filter(|event| matches!(event, MobileEvent::PaneEnded { .. } | MobileEvent::PaneNotice { .. }))
+        .collect()
+}
+
+fn panel(fixture: &Fixture) -> Option<PaneNotice> {
+    fixture.next(|event| match event {
+        MobileEvent::PaneNotice { pane, notice } if pane == reference() => Some(notice),
+        _ => None,
+    })
+}
+
+/// The session's presentation stream, connected to an origin that counts `generation` respawns of the pane.
+fn stream(fixture: &mut Fixture, generation: i64) -> Opened {
+    block_on(fixture.core.attach_session(MACHINE.to_owned(), SESSION.to_owned())).unwrap();
+    let stream = fixture.opened(|opened| opened.command == present_tail(OriginShell::Posix, SESSION).unwrap());
+    let hello = Body::Hello(PresentationHello {
+        version: frames::VERSION,
+        kinds: Vec::new(),
+        mode: PresentationMode::Mirror,
+    });
+    let snapshot = Body::Snapshot(PresentationSnapshot {
+        respawns: Some(counts(generation)),
+        ..PresentationSnapshot::default()
+    });
+    send(&stream.peer, &frame(1, hello));
+    send(&stream.peer, &frame(2, snapshot));
+    stream
+}
+
+fn counts(generation: i64) -> PresentationRespawns {
+    PresentationRespawns {
+        epoch: "e1".to_owned(),
+        generations: BTreeMap::from([(daemon(), generation)]),
+    }
+}
+
+fn frame(rev: i64, body: Body) -> Vec<u8> {
+    frames::encode(&PresentationFrame {
+        generation: 1,
+        rev,
+        body,
+    })
+    .unwrap()
+}
+
+#[test]
+fn a_pane_its_origin_restarted_without_a_word_attaches_again_and_never_shows_an_end() {
+    // the old program ended and the new one is not there yet at the first read
+    let mut fixture = fixture(vec![pane_is("absent"), pane_is("running")]);
+    let pane = fixture.show();
+    let first = fixture.attach();
+    fixture.attached();
+    let old = pane.terminal().unwrap();
+
+    exit(first, 1);
+    let again = fixture.attach();
+    assert!(!lead_of(&again.command).claim, "attach-only");
+    assert!(told(&fixture).is_empty(), "the app heard of an end");
+    assert!(
+        !std::sync::Arc::ptr_eq(&old, &pane.terminal().unwrap()),
+        "a fresh terminal"
+    );
+    assert_eq!(reads(&fixture), 2);
+}
+
+#[test]
+fn a_pane_whose_attach_failed_while_its_session_moved_servers_attaches_again() {
+    let mut fixture = fixture(vec![pane_is("running")]);
+    fixture.show();
+    let first = fixture.attach();
+    send(&first.peer, format!("{SESSION_GONE}\r\n").as_bytes());
+    exit(first, 1);
+    let _again = fixture.attach();
+    assert!(told(&fixture).is_empty(), "the app heard of an end");
+}
+
+#[test]
+fn a_program_that_ended_shows_its_exit_after_the_last_read() {
+    let mut fixture = fixture(vec![pane_is("absent")]);
+    fixture.show();
+    let first = fixture.attach();
+    exit(first, 7);
+
+    let started = Instant::now();
+    while started.elapsed() < PAUSE * (READS - 3) {
+        assert!(told(&fixture).is_empty(), "ended before the origin could restart it");
+    }
+    let end = fixture.next(|event| match event {
+        MobileEvent::PaneEnded { end, .. } => Some(end),
+        _ => None,
+    });
+    let exited = PaneEnd::Exited {
+        code: Some(7),
+        signal: None,
+    };
+    assert_eq!(end, exited);
+    assert_eq!(reads(&fixture), READS as usize);
+    assert!(!fixture.attaches_soon(), "an ended program is not attached");
+}
+
+#[test]
+fn a_session_its_origin_no_longer_has_shows_the_ended_panel_at_once() {
+    let other = daemon_name(Uuid::from_u128(0xC1));
+    let mut fixture = Fixture::connected_with(vec![listing(true), listing(false)]);
+    let elsewhere = inventory(&[(&other, "running", "00000000-0000-0000-0000-0000000000A2")]);
+    fixture.transport.script(&LIVE_LIST, elsewhere);
+    fixture.show();
+    let first = fixture.attach();
+    exit(first, 0);
+    let end = fixture.next(|event| match event {
+        MobileEvent::PaneEnded { end, .. } => Some(end),
+        _ => None,
+    });
+    assert_eq!(end, PaneEnd::Gone);
+    assert_eq!(panel(&fixture), Some(PaneNotice::Ended));
+    assert_eq!(reads(&fixture), 1);
+}
+
+#[test]
+fn a_pane_whose_origin_gives_no_answer_shows_reconnecting_until_a_retry_finds_it_running() {
+    let mut fixture = fixture(vec![refusal(), pane_is("unreadable"), pane_is("running")]);
+    fixture.show();
+    let first = fixture.attach();
+    exit(first, 1);
+
+    let reason = "cannot connect to ngterm".to_owned();
+    assert_eq!(panel(&fixture), Some(PaneNotice::Reconnecting { reason }));
+    assert!(!fixture.attaches_soon());
+    let retry = |fixture: &Fixture| {
+        fixture
+            .core
+            .retry_pane(MACHINE.to_owned(), SESSION.to_owned(), PANE.to_owned())
+            .unwrap();
+    };
+    retry(&fixture);
+    let reason = "the live session does not answer".to_owned();
+    assert_eq!(
+        panel(&fixture),
+        Some(PaneNotice::Reconnecting { reason }),
+        "an origin that cannot tell ends nothing"
+    );
+    retry(&fixture);
+    let _again = fixture.attach();
+    let after = told(&fixture);
+    let cleared = MobileEvent::PaneNotice {
+        pane: reference(),
+        notice: None,
+    };
+    assert_eq!(after, [cleared], "the panel goes and no end shows");
+}
+
+#[test]
+fn a_pane_restarted_again_soon_waits_before_it_attaches_and_shows_no_panel() {
+    let mut fixture = fixture(vec![pane_is("running")]);
+    fixture.show();
+    let first = fixture.attach();
+    exit(first, 1);
+    let second = fixture.attach();
+    let before = Instant::now();
+    exit(second, 1);
+    assert!(!fixture.attaches_soon(), "it attached with no pause");
+    let _again = fixture.attach();
+    assert!(before.elapsed() >= Duration::from_millis(900), "{:?}", before.elapsed());
+    assert!(told(&fixture).is_empty(), "its origin answers, so nothing is lost");
+}
+
+#[test]
+fn a_restart_announced_while_the_origin_is_asked_attaches_the_pane_at_once() {
+    let mut fixture = fixture(vec![pane_is("absent")]);
+    let stream = stream(&mut fixture, 0);
+    fixture.show();
+    let first = fixture.attach();
+    exit(first, 1);
+    assert!(!fixture.attaches_soon());
+    send(&stream.peer, &frame(3, Body::Respawn(counts(1))));
+    let _again = fixture.attach();
+    assert!(told(&fixture).is_empty(), "the app heard of an end");
+    let asked = reads(&fixture);
+    std::thread::sleep(PAUSE + Duration::from_millis(300));
+    assert_eq!(reads(&fixture), asked, "an attached pane is asked about no more");
+}
+
+#[test]
+fn a_pane_shown_exited_attaches_when_its_sessions_stream_is_back_and_its_origin_runs_it() {
+    // an origin with no such listing leaves the exit as it is
+    let mut fixture = fixture(vec![Script::failing(64, "unknown subcommand"), pane_is("running")]);
+    fixture.show();
+    let first = fixture.attach();
+    exit(first, 1);
+    fixture.next(|event| {
+        matches!(
+            event,
+            MobileEvent::PaneEnded {
+                end: PaneEnd::Exited { .. },
+                ..
+            }
+        )
+        .then_some(())
+    });
+    assert!(!fixture.attaches_soon());
+
+    let _stream = stream(&mut fixture, 0);
+    let _again = fixture.attach();
+}
+
+#[test]
+fn a_pane_hidden_while_its_origin_is_asked_is_asked_about_no_more() {
+    let mut fixture = fixture(vec![pane_is("absent")]);
+    fixture.show();
+    let first = fixture.attach();
+    exit(first, 1);
+    fixture.quiet();
+    fixture
+        .core
+        .hide_pane(MACHINE.to_owned(), SESSION.to_owned(), PANE.to_owned())
+        .unwrap();
+    fixture.quiet();
+    let asked = reads(&fixture);
+    std::thread::sleep(PAUSE + Duration::from_millis(300));
+    assert_eq!(reads(&fixture), asked);
+    assert!(told(&fixture).is_empty());
+}
