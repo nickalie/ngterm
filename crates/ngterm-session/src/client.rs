@@ -316,6 +316,24 @@ impl Client {
             .collect())
     }
 
+    /// Runs `attach`, which may create the session `name`, and ends that session after it if a forced kill in this
+    /// process reached the session meanwhile ([`creating`]).
+    pub(crate) fn creating<T>(&self, name: &str, attach: impl FnOnce() -> T) -> T {
+        let creating = creating::Creating::begin(self.endpoint.directory(), name);
+        let attached = attach();
+        if creating.ending() {
+            tracing::info!(%name, "a live session was killed while its attach created it, and is ended now");
+            let kill = ApiRequest::Kill {
+                names: vec![name.to_owned()],
+                force: true,
+            };
+            if let Err(error) = self.call(kill) {
+                tracing::warn!(%name, %error, "a live session killed while its attach created it could not be ended");
+            }
+        }
+        attached
+    }
+
     /// Attaches to a session as `request` says, creating it when the request carries a spec, starting the server
     /// when the client was given [`StartOptions`]. An app daemon the server holds only under its old name
     /// ([`Client::legacy_stand_in`], asked once connected: the connect may have handed the sessions over, renamed) is
@@ -327,27 +345,7 @@ impl Client {
     /// [`ClientError::NoServer`] without a server to attach to; [`ClientError::Refused`] for the server's refusal
     /// (gone, the create failed, no snapshot in time); a failed connect or exchange; a failed old-name lookup for a
     /// request carrying a spec.
-    pub fn attach(&self, request: AttachRequest) -> Result<Attachment, ClientError> {
-        if request.create.is_none() {
-            return self.attach_to(request);
-        }
-        let name = request.name.clone();
-        let creating = creating::Creating::begin(self.endpoint.directory(), &name);
-        let attached = self.attach_to(request);
-        if creating.killed() {
-            tracing::info!(%name, "a live session was killed while its attach created it, and is ended now");
-            let kill = ApiRequest::Kill {
-                names: vec![name.clone()],
-                force: true,
-            };
-            if let Err(error) = self.call(kill) {
-                tracing::warn!(%name, %error, "a live session killed while its attach created it could not be ended");
-            }
-        }
-        attached
-    }
-
-    fn attach_to(&self, mut request: AttachRequest) -> Result<Attachment, ClientError> {
+    pub fn attach(&self, mut request: AttachRequest) -> Result<Attachment, ClientError> {
         let hello = self.hello(Role::Attach);
         let connected = match &self.start {
             Some(options) => spawn::connect_or_start(&self.endpoint, &hello, options)?,

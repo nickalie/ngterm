@@ -276,31 +276,36 @@ pub(super) fn with_fish_data_dirs(mut env: Vec<(String, String)>) -> Vec<(String
 /// that the server closed before its answer is tried again for up to [`REATTACH_WAIT`] after it closed, each try with
 /// the request `request` makes; `None` once it makes none (the client left). A create tried again attaches to the
 /// session of the first try while it runs; it starts the session again if it ended, or its server died, between the
-/// tries.
+/// tries. If a forced kill in this process reached the session `name` from before the first request until the last
+/// answer, the session is ended before this returns, which can take up to the timeout of the kill; an attachment is
+/// then that of an ended session.
 ///
 /// # Errors
 ///
 /// The refusal or the failure the last try ended with.
 pub fn attach_first(
     client: &Client,
+    name: &str,
     mut request: impl FnMut() -> Option<AttachRequest>,
 ) -> Result<Option<Attachment>, ClientError> {
-    let mut deadline = None;
-    loop {
-        let Some(request) = request() else {
-            return Ok(None);
-        };
-        match client.attach(request) {
-            Err(error)
-                if closed(&error)
-                    && Instant::now() < *deadline.get_or_insert_with(|| Instant::now() + REATTACH_WAIT) =>
-            {
-                tracing::debug!(%error, "the server closed a first attach's connection; trying again");
-                thread::sleep(REATTACH_POLL);
+    client.creating(name, || {
+        let mut deadline = None;
+        loop {
+            let Some(request) = request() else {
+                return Ok(None);
+            };
+            match client.attach(request) {
+                Err(error)
+                    if closed(&error)
+                        && Instant::now() < *deadline.get_or_insert_with(|| Instant::now() + REATTACH_WAIT) =>
+                {
+                    tracing::debug!(%error, "the server closed a first attach's connection; trying again");
+                    thread::sleep(REATTACH_POLL);
+                }
+                result => return result.map(Some),
             }
-            result => return result.map(Some),
         }
-    }
+    })
 }
 
 /// Whether `error` is a connection that the server closed, not its answer or a timeout.
@@ -654,7 +659,7 @@ impl<'a> Loop<'a> {
                 metadata: self.relay.attach_metadata(),
             })
         };
-        let attachment = attach_first(&client, request)
+        let attachment = attach_first(&client, &self.session.name, request)
             .map_err(|error| Outcome::failed(error.to_string()))?
             .ok_or_else(|| Outcome::failed("the first attach made no request".to_owned()))?;
         self.connect(attachment);

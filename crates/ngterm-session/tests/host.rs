@@ -22,6 +22,7 @@ use std::thread;
 use std::time::{Duration, Instant};
 
 use ngterm_host::{HostError, KillOutcome, LiveScreen, LiveSessionRecord, ProcessRecord, SessionHost};
+use ngterm_session::cli::attach_first;
 use ngterm_session::client::{AttachEvent, Client, KILL_WAIT};
 use ngterm_session::host::ServerHost;
 use ngterm_session::job::{ProcessEntry, Signal, Sweeper};
@@ -540,74 +541,84 @@ fn the_host_lists_reads_types_into_and_kills_a_real_session() -> TestResult {
     Ok(())
 }
 
+/// Answers one call: a kill kills the session if `running`, other calls list nothing.
+fn answer_kill(mut stream: ngterm_session::endpoint::Stream, running: &Mutex<bool>) {
+    let Ok(call) = read_frame(&mut stream).and_then(|frame| frame.message::<ApiCall>(PROTOCOL_VERSION)) else {
+        return;
+    };
+    let response = match call.request {
+        ApiRequest::Kill { names, .. } => {
+            let outcome = if std::mem::take(&mut *lock(running)) {
+                ServerKill::Killed
+            } else {
+                ServerKill::Gone
+            };
+            let results = names.into_iter().map(|name| KillResult {
+                name,
+                outcome: outcome.clone(),
+            });
+            ApiResponse::Killed(results.collect())
+        }
+        _ => ApiResponse::Sessions(Vec::new()),
+    };
+    let _ = write_message(
+        &mut stream,
+        &ApiReply {
+            id: call.id,
+            result: Ok(response),
+        },
+    );
+}
+
 /// A pane closed right after it opened: the close's kill reaches the server before the attach that creates the session,
-/// whose program must not run on with no pane.
+/// whose program must not run on with no pane. Also when the server closed the first try, and the next try creates it.
 #[test]
 fn a_session_killed_while_its_attach_creates_it_does_not_run_on() -> TestResult {
-    for kill in [
+    let kills = [
         (|host: &ServerHost| host.kill_batch(&[NAME.to_owned()])) as fn(&ServerHost) -> bool,
         |host| host.kill(NAME, true) == KillOutcome::StaleSocket,
-    ] {
+    ];
+    for (kill, first_closed) in kills.into_iter().flat_map(|kill| [(kill, false), (kill, true)]) {
         let running = Arc::new(Mutex::new(false));
         let (arrived, attaching) = mpsc::channel();
         let (create, created) = mpsc::channel::<()>();
         let created = Mutex::new(created);
         let sessions = Arc::clone(&running);
+        let first_try = Mutex::new(true);
         let peer = peer::Peer::start(move |mut stream, role| {
-            if role == Role::Attach {
-                let _ = read_frame(&mut stream);
-                let _ = arrived.send(());
-                let _ = lock(&created).recv_timeout(PATIENCE);
-                *lock(&sessions) = true;
-                let first = AttachServerMessage::SnapshotBegin {
-                    epoch: 1,
-                    offset: 0,
-                    size: SIZE,
-                };
-                let _ = write_message(&mut stream, &first);
-                let _ = read_frame(&mut stream);
+            if role != Role::Attach {
+                answer_kill(stream, &sessions);
                 return;
             }
-            let Ok(call) = read_frame(&mut stream).and_then(|frame| frame.message::<ApiCall>(PROTOCOL_VERSION)) else {
-                return;
-            };
-            let response = match call.request {
-                ApiRequest::Kill { names, .. } => {
-                    let outcome = if std::mem::take(&mut *lock(&sessions)) {
-                        ServerKill::Killed
-                    } else {
-                        ServerKill::Gone
-                    };
-                    ApiResponse::Killed(
-                        names
-                            .into_iter()
-                            .map(|name| KillResult {
-                                name,
-                                outcome: outcome.clone(),
-                            })
-                            .collect(),
-                    )
+            let _ = read_frame(&mut stream);
+            if std::mem::take(&mut *lock(&first_try)) {
+                let _ = arrived.send(());
+                let _ = lock(&created).recv_timeout(PATIENCE);
+                if first_closed {
+                    return;
                 }
-                _ => ApiResponse::Sessions(Vec::new()),
+            }
+            *lock(&sessions) = true;
+            let first = AttachServerMessage::SnapshotBegin {
+                epoch: 1,
+                offset: 0,
+                size: SIZE,
             };
-            let _ = write_message(
-                &mut stream,
-                &ApiReply {
-                    id: call.id,
-                    result: Ok(response),
-                },
-            );
+            let _ = write_message(&mut stream, &first);
+            let _ = read_frame(&mut stream);
         })?;
         let client = Client::new(peer.directory());
         let attach = thread::spawn(move || {
-            client
-                .attach(AttachRequest {
+            let request = || {
+                Some(AttachRequest {
                     name: NAME.to_owned(),
                     create: Some(shell()),
                     size: SIZE,
                     managed: None,
                     metadata: ReplyMetadata::default(),
                 })
+            };
+            attach_first(&client, NAME, request)
                 .map(drop)
                 .map_err(|error| error.to_string())
         });
@@ -615,7 +626,10 @@ fn a_session_killed_while_its_attach_creates_it_does_not_run_on() -> TestResult 
         assert!(kill(&host(peer.directory())?), "the server holds no such session yet");
         create.send(())?;
         attach.join().map_err(|_| "the attach panicked")??;
-        assert!(!*lock(&running), "the session runs on with no pane");
+        assert!(
+            !*lock(&running),
+            "the session runs on with no pane (first try closed: {first_closed})"
+        );
     }
     Ok(())
 }
