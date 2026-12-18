@@ -7,6 +7,7 @@ origin is a real `ngterm-headless`, as in test_remote_window_panes.py."""
 import os
 import signal
 import time
+from contextlib import ExitStack
 
 import pytest
 from agterm_conformance.impls import base
@@ -64,15 +65,13 @@ def _live(origin):
 def _guard_attaches(origin, endpoint, daemons):
     """A viewer's attach of each of `daemons` with the gone guard, all at once, in the origin pane's reattach window:
     each prints the guard's line and exits 1."""
-    clients = [origin.vocabulary.leading_client(origin.instance, endpoint, daemon) for daemon in daemons]
-    try:
+    with ExitStack() as stack:
+        start = origin.vocabulary.leading_client
+        clients = [stack.enter_context(start(origin.instance, endpoint, daemon)) for daemon in daemons]
         for client in clients:
             wait_until(lambda client=client: client.process.poll() is not None, timeout=CONNECT)
             wait_until(lambda client=client: GONE in client.output(), timeout=CONNECT)
             assert client.process.returncode == 1, (client.process.args, client.output())
-    finally:
-        for client in clients:
-            client.stop()
 
 
 @pytest.mark.covers("window.remote.open", "live.list", "live.tree", "field:tree.session.ended")
