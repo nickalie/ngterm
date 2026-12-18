@@ -7,8 +7,8 @@
 //! the files its kind may read under its kind's cap ([`content`]; a Markdown page under the link grant it was handed
 //! with), in chunks of at most [`MAX_CHUNK_BYTES`]; a log page's end goes as the raw tail bytes a local page would read
 //! (`log.tail`, upstream's `serveLog`), or `log.unchanged` while the file keeps the stamp the presenter names; a file
-//! page's bridge request runs here against the page's place at that moment, as a local page's request would, and a
-//! content page has no bridge. The helper's
+//! page's bridge request runs here against the page's place at that moment, as a local page's request would, except
+//! `session.close.checked`, which is refused, and a content page has no bridge. The helper's
 //! connection closing parks the page for the next presenter (an extension beyond upstream, which ends it), and sending
 //! what a helper never sends ends the page; either way the presenter stays.
 //!
@@ -75,7 +75,7 @@ const NO_BRIDGE: &str = "this page has no bridge";
 /// What a content page's text files are served as.
 const TEXT_MIME: &str = "text/plain; charset=utf-8";
 const PAGE_CLOSED: &str = "page closed";
-/// The viewer of a page on another machine cannot close this machine's session group.
+/// `session.close.checked` is for local pages only (upstream's `PageServeStream.answer`).
 const NO_CHECKED_CLOSE: &str = "session.close.checked is unavailable from a remote page";
 /// A URL page companion loads on the other machine with no file of this one's, and its bridge is not served.
 const URL_NO_BRIDGE: &str = "a URL page has no bridge";

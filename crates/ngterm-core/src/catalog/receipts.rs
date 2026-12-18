@@ -15,6 +15,11 @@ use crate::Core;
 use crate::dispatch::Dispatched;
 use crate::resolve::Resolver;
 
+/// The refusal of an `opID` sent with `cmd` (upstream's `CatalogOperationBook.operationIDRefusal(for:)`).
+pub(crate) fn operation_id_refusal(cmd: Command) -> Option<Response> {
+    (!RECEIPT_COMMANDS.contains(&cmd)).then(|| Response::failure(format!("{cmd} takes no operation id")))
+}
+
 /// The served structural commands; any other command refuses an `opID`.
 const RECEIPT_COMMANDS: [Command; 30] = [
     Command::Session(SessionCmd::New),
@@ -351,8 +356,8 @@ impl Core {
     /// A command sent with `op_id` to `key`'s catalog: answered from the table when the id is there, refused for
     /// another epoch or a changed target, and otherwise run once; while it runs, its id answers as still running.
     pub(crate) fn begin_operation(&mut self, request: &Request, op_id: &str, key: CatalogKey) -> Dispatched {
-        if !RECEIPT_COMMANDS.contains(&request.cmd) {
-            return Dispatched::Done(Response::failure(format!("{} takes no operation id", request.cmd)));
+        if let Some(refusal) = operation_id_refusal(request.cmd) {
+            return Dispatched::Done(refusal);
         }
         if !CatalogReceipt::is_valid_op_id(op_id) {
             return Dispatched::Done(Response::failure("invalid operation id"));

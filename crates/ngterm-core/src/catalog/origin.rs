@@ -588,8 +588,11 @@ impl Core {
     }
 
     /// A command sent with `op_id` to a desktop app: run in the window its `--window` names, refused before anything
-    /// runs when that window cannot be served.
+    /// runs when the command takes no operation id or that window cannot be served.
     pub(crate) fn begin_origin_operation(&mut self, request: &Request, op_id: &str) -> Dispatched {
+        if let Some(refusal) = super::receipts::operation_id_refusal(request.cmd) {
+            return Dispatched::Done(refusal);
+        }
         let window = request.args.as_ref().and_then(|args| args.window.as_deref());
         let window = match self.origin_window(window) {
             Ok(window) => window,

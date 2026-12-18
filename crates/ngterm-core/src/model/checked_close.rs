@@ -11,7 +11,7 @@ use super::store::AppStore;
 /// What a checked close removed (upstream's `CheckedSessionClose`).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct CheckedClose {
-    /// The session, then its companions in sidebar order.
+    /// The session, then its companions in stored workspace order.
     pub closed: Vec<Uuid>,
     /// The Open Recent entry the close wrote; `None` when it wrote none.
     pub recent: Option<Uuid>,

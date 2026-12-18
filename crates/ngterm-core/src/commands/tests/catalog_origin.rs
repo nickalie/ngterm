@@ -174,6 +174,24 @@ fn without_live_sessions_a_hello_is_refused_for_good() {
     assert!(receipt_of(&rename).is_none());
 }
 
+/// Upstream's `testCheckedCloseRefusesOperationIDsBeforeResolvingAnOriginCatalog`.
+#[test]
+fn a_checked_close_refuses_an_operation_id_before_the_window_is_resolved() {
+    let mut live = live_with(0, RestoreMode::None);
+    live.fixture.core.serve_origin_windows(HOST.to_owned(), None);
+    let target = wire(live.session);
+    let args = args(|a| {
+        a.window = Some(wire(live.fixture.window));
+        a.expect_companions = Some(Vec::new());
+        a.op_id = Some("test-op".into());
+    });
+    let reply = live
+        .fixture
+        .send(Command::Session(SessionCmd::CloseChecked), Some(&target), args);
+    assert_eq!(reply, Response::failure("session.close.checked takes no operation id"));
+    assert!(live.fixture.store().session(live.session).is_some());
+}
+
 /// Upstream's `aHelloWithoutAWindowIsRefusedForGood` and `anUnknownWindowIsRefusedForGood`.
 #[test]
 fn a_hello_naming_no_window_or_an_unknown_one_is_refused_for_good() {
