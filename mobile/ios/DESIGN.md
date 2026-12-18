@@ -650,13 +650,14 @@ compact: the selected pane alone                regular: the origin's split
   pane from build-01."; a tap anywhere tries it again now, "Retry now" for VoiceOver), "Taking control" in its place
   while this device takes the lead, whose tap does nothing; the program exited ("The program exited", the exit code
   or signal, **Detach**); a pane that couldn't be shown (the core's words, **Retry**).
-- **Panels** (`PaneNoticePanel`, upstream's remote pane notice): a pane whose link went or whose session ended is no
-  veil: the last screen stays readable under a light scrim that takes the touches, with a card along the pane's
-  bottom (`secondarySystemBackground`, the medium radius, the glyph at its leading edge), announced as it comes.
-  Reconnecting: `wifi.exclamationmark`, "Connection to build-01 lost", "Reconnecting… · tap to retry now", and ssh's
-  reason in the mono face on one line, cut at its end ("ssh: Connection timed out"); a tap on the card or the scrim
-  tries again now (VoiceOver: a button, "Retries now"). Ended (the session ended on its machine while this app did
-  not end it): `xmark.circle`, "api on build-01 ended", **Close** (detaches it and the view closes).
+- **Panels** (`PaneNoticePanel`, upstream's remote pane notice): a pane whose link went, whose machine does not tell if
+  it still runs, or whose session ended is no veil: the last screen stays readable under a light scrim that
+  takes the touches, with a card along the pane's bottom (`secondarySystemBackground`, the medium radius, the glyph at its leading edge), announced as it comes.
+  Reconnecting: `wifi.exclamationmark`, "Connection to build-01 lost", "Reconnecting… · tap to retry now", and the
+  core's reason (the words of ssh, of the machine or of the core) after a fixed "ssh: ", in the mono face on one line,
+  cut at its end ("ssh: Connection timed out"); a tap on the card or the scrim tries again now (VoiceOver: a button, "Retries now"). Ended (the session ended on its machine, or has no live
+  session there, while this app did not end it; it goes when the pane attaches again): `xmark.circle`, "api
+  on build-01 ended", **Close** (detaches it and the view closes).
 - **States:** "Opening api" (a spinner) before the layout; "build-01's ngterm can't share live sessions" with
   **Detach**; "api is gone" ("It ended on build-01, so there is nothing left to show.", **Close**) once the machine's
   list dropped it while it was open. A session its machine removed for good (the stream's `ended`: closed on the

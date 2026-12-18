@@ -718,14 +718,14 @@ compact                            medium (rail open)               expanded
   - *Attaching* (no screen yet): a spinner, "Attaching", "Reading this pane from build-01." A tap on it tries again
     at once ("Retry now" for TalkBack). While this device takes the pane's lead the title is "Taking control", and a
     tap does nothing.
-  - *Reconnecting* (the link dropped): not a veil. A 40% scrim that takes the touches and a panel along the pane's
-    bottom (`surfaceContainerHigh`, the small shape, 560dp at most, announced politely): the Offline glyph,
-    "Connection to build-01 lost" in bodyMedium semibold, "Reconnecting… · tap to retry now", and ssh's reason as
-    "ssh: Connection refused" in the small mono role, one line, cut at its end. A tap on the panel or the scrim tries
-    again at once (`retry_pane`: the pane attaches now, and its machine reconnects now if it waits); the panel is a
+  - *Reconnecting* (the link dropped, or the machine does not tell if the pane still runs): not a veil. A 40% scrim
+    that takes the touches and a panel along the pane's bottom (`surfaceContainerHigh`, the small shape, 560dp at most, announced politely): the Offline glyph,
+    "Connection to build-01 lost" in bodyMedium semibold, "Reconnecting… · tap to retry now", and the core's reason (the
+    words of ssh, of the machine or of the core) after a fixed "ssh: ", as in "ssh: Connection refused", in the small
+    mono role, one line, cut at its end. A tap on the panel or the scrim tries again at once (`retry_pane`: the pane attaches now, and its machine reconnects now if it waits); the panel is a
     button "Retry now" for TalkBack. The screen stays readable; nothing is typed into it.
-  - *Ended* (the session is gone from its machine while its origin did not end it for this app): not a veil either.
-    The same scrim and panel: the Close glyph, "docs-site on build-01 ended", and **Close** (a text button at the
+  - *Ended* (the session is gone from its machine, or has no live session there, while its origin did not end it for
+    this app): not a veil either. It goes when the pane attaches again. The same scrim and panel: the Close glyph, "docs-site on build-01 ended", and **Close** (a text button at the
     panel's end) that detaches the session and closes the view. A session the machine ended for this app (its stream's
     `ended`: a session closed there) closes without any word: the view goes back to the list, the session leaves the
     attached list and the machine's list, and its pane's last exit ("Exit code 1") never shows.
