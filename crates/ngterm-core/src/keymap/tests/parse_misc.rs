@@ -239,6 +239,63 @@ fn a_hash_glued_to_a_word_is_not_a_comment() {
     assert_eq!(keymap.commands()[0].command, "echo issue#42");
 }
 
+/// Upstream's `hashAfterEscapedQuoteInsideDoubleQuotesIsKept`.
+#[test]
+fn a_hash_after_an_escaped_quote_inside_double_quotes_is_kept() {
+    let (keymap, diagnostics) = parse(r#"command "Commit" cmd+shift+c git commit -m "Fix \"Open #42\"""#);
+    assert!(diagnostics.is_empty(), "{diagnostics:?}");
+    assert_eq!(keymap.commands().len(), 1);
+    assert_eq!(keymap.commands()[0].command, r#"git commit -m "Fix \"Open #42\"""#);
+}
+
+/// Upstream's `backslashInsideACommandNameStaysLiteral`.
+#[test]
+fn a_backslash_inside_a_command_name_stays_literal() {
+    let (keymap, diagnostics) = parse(r#"command "Insert \" echo "Fix #42""#);
+    assert!(diagnostics.is_empty(), "{diagnostics:?}");
+    assert_eq!(keymap.commands()[0].name, r"Insert \");
+    assert_eq!(keymap.commands()[0].command, r#"echo "Fix #42""#);
+}
+
+/// Upstream's `backslashEscapesFollowTheShellRules`.
+#[test]
+fn backslash_escapes_follow_the_shell_rules() {
+    let cases = [
+        (r#"command "X" cmd+shift+x echo "a\"b" # c"#, r#"echo "a\"b""#),
+        (r#"command "X" cmd+shift+x echo "a\\" # c"#, r#"echo "a\\""#),
+        (r#"command "X" cmd+shift+x echo 'a\' # c"#, r"echo 'a\'"),
+        (r#"command "X" cmd+shift+x echo don\'t # c"#, r"echo don\'t"),
+        (
+            r#"command "X" cmd+shift+x echo ticket\ #42 # note"#,
+            r"echo ticket\ #42",
+        ),
+    ];
+    for (line, command) in cases {
+        let (keymap, diagnostics) = parse(line);
+        assert!(diagnostics.is_empty(), "{line}: {diagnostics:?}");
+        assert_eq!(keymap.commands()[0].command, command, "{line}");
+    }
+}
+
+/// The rule is the same on every OS, so a Windows path that ends in a backslash escapes the space before a comment.
+#[test]
+fn a_trailing_backslash_before_a_comment_keeps_the_comment_on_every_os() {
+    let (keymap, _) = parse(r#"command "Dir" cmd+shift+x dir C:\dir\ # x"#);
+    assert_eq!(keymap.commands()[0].command, r"dir C:\dir\ # x");
+    let (keymap, _) = parse(r#"command "Dir" cmd+shift+x dir C:\dir\\ # x"#);
+    assert_eq!(keymap.commands()[0].command, r"dir C:\dir\\");
+    let (keymap, _) = parse(r#"command "Dir" cmd+shift+x dir C:\dir # x"#);
+    assert_eq!(keymap.commands()[0].command, r"dir C:\dir");
+}
+
+/// An escape works on the other verbs too, as `strip_comment` runs before the verb dispatch.
+#[test]
+fn an_escaped_space_keeps_the_hash_on_an_open_line() {
+    let (keymap, diagnostics) = parse(r"open *.md mdview ticket\ #42 # note");
+    assert!(diagnostics.is_empty(), "{diagnostics:?}");
+    assert_eq!(keymap.openers()[0].command.command, r"mdview ticket\ #42");
+}
+
 #[test]
 fn an_unknown_verb_is_diagnosed() {
     let (keymap, diagnostics) = parse("bind cmd+d toggle_split");

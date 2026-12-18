@@ -114,7 +114,7 @@ impl Collected {
 
     /// `"<name>" [chord] [options] <shell...>`. A name already taken skips the line.
     fn parse_command_line(&mut self, rest: &str, line: usize) {
-        let Some((name, after_name)) = rest.strip_prefix('"').and_then(|tail| tail.split_once('"')) else {
+        let Some((name, after_name)) = split_command_name(rest) else {
             self.diagnose(line, "command requires a quoted name");
             return;
         };
@@ -338,15 +338,25 @@ fn after_token(s: &str) -> &str {
     s[first_word(s).len()..].trim_start_matches(char::is_whitespace)
 }
 
-/// The line up to a trailing comment: a `#` starts one only after whitespace (or at the start) and outside a
+/// The line up to a trailing comment: a `#` starts one only after unescaped whitespace (or at the start) and outside a
 /// single- or double-quoted span, so `git commit -m 'fix #42'` keeps its `#`. The two quote states exclude each
-/// other: a `"` inside `'...'` is literal, and vice versa.
+/// other: a `"` inside `'...'` is literal, and vice versa. Outside single quotes a backslash escapes the next
+/// character, so `"Fix \"#42\""` and `ticket\ #42` keep their `#`; a `command` line's quoted name stays literal.
 pub(super) fn strip_comment(line: &str) -> String {
+    let literal_end = raw_command_name_end(line);
     let mut in_single = false;
     let mut in_double = false;
+    let mut escaped = false;
     let mut previous_was_space = true;
     let mut result = String::with_capacity(line.len());
-    for c in line.chars() {
+    for (index, c) in line.char_indices() {
+        let past_name = literal_end.is_none_or(|end| index >= end);
+        if escaped || (c == '\\' && past_name && !in_single) {
+            escaped = !escaped;
+            result.push(c);
+            previous_was_space = false;
+            continue;
+        }
         match c {
             '"' if !in_single => in_double = !in_double,
             '\'' if !in_double => in_single = !in_single,
@@ -357,4 +367,21 @@ pub(super) fn strip_comment(line: &str) -> String {
         previous_was_space = c.is_whitespace();
     }
     result
+}
+
+/// The byte offset past a `command` line's quoted name in the raw `line`; `None` unless the verb is `command`.
+fn raw_command_name_end(line: &str) -> Option<usize> {
+    let body = line.trim_start_matches(char::is_whitespace);
+    let rest = body.strip_prefix("command")?;
+    let name = rest.trim_start_matches(char::is_whitespace);
+    if name.len() == rest.len() {
+        return None;
+    }
+    let (quoted, _) = split_command_name(name)?;
+    Some(line.len() - name.len() + quoted.len() + 2)
+}
+
+/// A `command` name from its opening quote to the first next one, no escapes, and the text after it.
+fn split_command_name(text: &str) -> Option<(&str, &str)> {
+    text.strip_prefix('"').and_then(|tail| tail.split_once('"'))
 }

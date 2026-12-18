@@ -903,9 +903,11 @@ it no longer does:
 | `remote list` help: the entry `that is this Mac`, `reaches this Mac's own sshd` | the same help naming `this machine` (`ngterm-ctl`'s `remote.rs`) |
 | `phone` help: `the agterm iPhone app` | the same help naming `the ngterm phone app`, since ngterm has an Android app too (`ngterm-ctl`'s `phone.rs`) |
 | `ask --agent-question` help: `while nobody is at a Mac` | `while nobody is at a desktop` (`ngterm-ctl`'s `ask.rs`) |
+| `keymap check`: `could not read FILE: ` and Foundation's `localizedDescription` (#1163) | `could not read FILE: ` and the OS's own text for a file that cannot be read, `not UTF-8` for a file that is not UTF-8 (`ngterm-ctl`'s `keymap.rs`) |
+| `keymap.conf`: outside single quotes a backslash escapes the next character, so an escaped space keeps a `#` after it (#1163) | the same rule on every OS, so a Windows path that ends in `\` before a comment keeps the comment: `C:\dir\ # x` is the shell text `C:\dir\ # x`. Write `C:\dir\\ # x` (the shell gets `C:\dir\\`), `C:\dir # x`, or the comment on its own line (`ngterm-core`'s `keymap/parse/lines.rs`) |
 
 Texts with no upstream counterpart, each the build's own: `live.reset is not supported on this platform` (above),
-`keymap check is not supported by this build` and `phone NAME is not supported by this build` (until the feature
+`phone NAME is not supported by this build` (until the feature
 lands; `test_registered_ahead_cli.py` asserts them; until then `phone pair` does not check that the `--sshd` and
 `--sshd-config` files are usable), and on Windows an HTML page's refusal without the WebView2 Runtime,
 `the Microsoft Edge WebView2 Runtime is not installed; get it from <link>` (`ngterm-gpui`'s

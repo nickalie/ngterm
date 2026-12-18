@@ -1,9 +1,11 @@
 //! `ngtermctl keymap reload|list|run|check` (`agtermctlKit/MiscCommands.swift` `Keymap`). `reload` and `list` are
 //! app-global (the frontmost window's settings model), so neither takes `--window`; `run` addresses a session with `--target` and
 //! takes the window selector. `list` prints through [`format_keymap`], `reload` its diagnostic count through
-//! [`crate::output`]'s `count` branch. `check` is local. It is not in this build yet, so it parses its argument
-//! and refuses.
+//! [`crate::output`]'s `count` branch. `check` is local: it parses a file with the app's parser and opens no socket.
 
+use std::process::ExitCode;
+
+use ngterm_core::keymap::{KeymapDiagnostic, ShippedDefaults, parse_keymap};
 use ngterm_core::paths::Env;
 use ngterm_proto::command::KeymapCmd;
 use ngterm_proto::keymap::{ControlKeymap, ControlKeymapCommand, ControlKeymapOpener};
@@ -50,9 +52,9 @@ impl Keymap {
 
     /// Runs the command.
     pub fn execute(&self, env: &dyn Env) -> Result<(), Failure> {
-        match self.command() {
-            Some(command) => command.default_run(env),
-            None => Err(Failure::Local("keymap check is not supported by this build".to_owned())),
+        match (&self.command, self.command()) {
+            (KeymapCommand::Check(check), _) => check.run(),
+            (_, command) => command.map_or(Ok(()), |command| command.default_run(env)),
         }
     }
 }
@@ -114,13 +116,65 @@ impl RequestCommand for Run {
                   unreadable or not UTF-8. The running app is neither needed nor touched, so a change can be checked \
                   before it replaces the live keymap.conf."
 )]
-#[expect(
-    dead_code,
-    reason = "the argument parses, and the check that reads it is not built yet"
-)]
 pub struct Check {
     #[arg(help = "The keymap file to check.")]
     file: String,
+}
+
+impl Check {
+    /// Prints the report; a diagnostic exits 1, and so does a file that cannot be read as UTF-8 text.
+    fn run(&self) -> Result<(), Failure> {
+        let report = check_report(&self.file)?;
+        println!("{}", report.text);
+        if report.clean {
+            Ok(())
+        } else {
+            Err(Failure::Exit(ExitCode::FAILURE))
+        }
+    }
+}
+
+/// What `keymap check` prints, and whether the file has no diagnostic.
+#[derive(Debug, PartialEq, Eq)]
+struct CheckReport {
+    text: String,
+    clean: bool,
+}
+
+/// Parses `file` against this build's shipped defaults (upstream's `Keymap.Check.run`). A missing file fails, unlike
+/// the app's own load: the path was named, so a typo must not read as a clean keymap.
+fn check_report(file: &str) -> Result<CheckReport, Failure> {
+    let bytes = std::fs::read(file)
+        .map_err(|error| Failure::Local(format!("could not read {file}: {}", crate::client::os_message(&error))))?;
+    let text = String::from_utf8(bytes).map_err(|_| Failure::Local(format!("could not read {file}: not UTF-8")))?;
+    Ok(report(&parse_keymap(&text, &ShippedDefaults::shipped()).1))
+}
+
+/// `ok` for no diagnostic, else one line each (upstream's `Keymap.Check.report`).
+fn report(diagnostics: &[KeymapDiagnostic]) -> CheckReport {
+    if diagnostics.is_empty() {
+        return CheckReport {
+            text: "ok".to_owned(),
+            clean: true,
+        };
+    }
+    let lines: Vec<String> = diagnostics
+        .iter()
+        .map(|diagnostic| diagnostic_line(i64::try_from(diagnostic.line).unwrap_or(i64::MAX), &diagnostic.message))
+        .collect();
+    CheckReport {
+        text: lines.join("\n"),
+        clean: false,
+    }
+}
+
+/// A diagnostic as `line N: message`; line 0, the whole-file sentinel, drops its number.
+fn diagnostic_line(line: i64, message: &str) -> String {
+    if line > 0 {
+        format!("line {line}: {message}")
+    } else {
+        message.to_owned()
+    }
 }
 
 /// `ngtermctl keymap reload`: prints the diagnostic count, `ok` for none.
@@ -202,13 +256,12 @@ pub fn format_keymap(keymap: &ControlKeymap) -> String {
     }
     if !keymap.diagnostics.is_empty() {
         lines.extend([String::new(), "diagnostics:".to_owned()]);
-        lines.extend(keymap.diagnostics.iter().map(|diagnostic| {
-            if diagnostic.line > 0 {
-                format!("    line {}: {}", diagnostic.line, diagnostic.message)
-            } else {
-                format!("    {}", diagnostic.message)
-            }
-        }));
+        lines.extend(
+            keymap
+                .diagnostics
+                .iter()
+                .map(|diagnostic| format!("    {}", diagnostic_line(diagnostic.line, &diagnostic.message))),
+        );
     }
     if let Some(menu) = &keymap.menu {
         lines.extend([String::new(), "menu:".to_owned()]);
@@ -313,6 +366,77 @@ mod tests {
              Usage: ngtermctl keymap run <name> [--target <target>] [--socket <socket>] [--json] [--window \
              <window>]\n  See 'ngtermctl keymap run --help' for more information.\n"
         );
+    }
+
+    /// Upstream's `keymapCheckIsNotAControlCommandAndNeedsAFile`.
+    #[test]
+    fn check_is_not_a_control_command_and_needs_a_file() {
+        let parsed = Ngtermctl::try_parse_from(["ngtermctl", "keymap", "check", "/tmp/keymap.conf"]).unwrap();
+        let Cli::Keymap(group) = parsed.command else {
+            panic!("not a keymap command")
+        };
+        assert!(group.command().is_none());
+        assert_eq!(group.check(), Ok(()));
+        assert!(Ngtermctl::try_parse_from(["ngtermctl", "keymap", "check"]).is_err());
+        assert!(Ngtermctl::try_parse_from(["ngtermctl", "keymap", "check", "a.conf", "--socket", "/tmp/s"]).is_err());
+    }
+
+    fn keymap_file(dir: &tempfile::TempDir, bytes: &[u8]) -> String {
+        let path = dir.path().join("keymap.conf");
+        std::fs::write(&path, bytes).unwrap();
+        path.to_string_lossy().into_owned()
+    }
+
+    /// Upstream's `keymapCheckReportsOkForACleanFile`.
+    #[test]
+    fn check_reports_ok_for_a_clean_file() {
+        let dir = tempfile::tempdir().unwrap();
+        let file = keymap_file(
+            &dir,
+            b"map ctrl+shift+e toggle_sidebar\ncommand \"lazy git\" ctrl+a>g lazygit\n",
+        );
+        let expected = CheckReport {
+            text: "ok".to_owned(),
+            clean: true,
+        };
+        assert_eq!(check_report(&file).unwrap(), expected);
+    }
+
+    /// Upstream's `keymapCheckPrintsEachDiagnosticAndFails`.
+    #[test]
+    fn check_prints_each_diagnostic_and_fails() {
+        let diagnostics = [
+            KeymapDiagnostic::new(3, "unknown verb 'mapp'"),
+            KeymapDiagnostic::new(0, "two actions share cmd+d"),
+        ];
+        let expected = CheckReport {
+            text: "line 3: unknown verb 'mapp'\ntwo actions share cmd+d".to_owned(),
+            clean: false,
+        };
+        assert_eq!(report(&diagnostics), expected);
+        let dir = tempfile::tempdir().unwrap();
+        let file = keymap_file(&dir, b"map ctrl+shift+e toggle_sidebar\nmapp ctrl+k clear\n");
+        let expected = CheckReport {
+            text: "line 2: unknown verb 'mapp'".to_owned(),
+            clean: false,
+        };
+        assert_eq!(check_report(&file).unwrap(), expected);
+    }
+
+    /// Upstream's `keymapCheckRefusesAMissingOrNonUTF8File`.
+    #[test]
+    fn check_refuses_a_missing_or_non_utf8_file() {
+        let dir = tempfile::tempdir().unwrap();
+        let missing = dir.path().join("no-such.conf").to_string_lossy().into_owned();
+        let Err(Failure::Local(message)) = check_report(&missing) else {
+            panic!("a missing file was read")
+        };
+        assert!(message.starts_with(&format!("could not read {missing}: ")), "{message}");
+        let binary = keymap_file(&dir, &[0x6d, 0x61, 0x70, 0xff, 0xfe]);
+        let Err(Failure::Local(message)) = check_report(&binary) else {
+            panic!("a file that is not UTF-8 was read")
+        };
+        assert_eq!(message, format!("could not read {binary}: not UTF-8"));
     }
 
     fn action(name: &str, chord: Option<&str>) -> ControlKeymapAction {

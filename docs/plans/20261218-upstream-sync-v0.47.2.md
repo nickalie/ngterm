@@ -196,9 +196,9 @@ in this task and record it in rust-build.md.
 **Conformance:** CLI cases for `keymap check FILE`: `ok`, diagnostics with exit 1, a missing file, a file that is not
 UTF-8; `since("0.46.0")`.
 
-- [ ] Outside single quotes a backslash escapes the next character. The quoted name of a `command` line stays literal.
-- [ ] `keymap check FILE` reads the file with the same parser, needs no socket, and exits 1 on any diagnostic.
-- [ ] Checks: `cargo test` and clippy for `ngterm-core`, `ngterm-ctl`; new tests for the new code, with the Swift
+- [x] Outside single quotes a backslash escapes the next character. The quoted name of a `command` line stays literal.
+- [x] `keymap check FILE` reads the file with the same parser, needs no socket, and exits 1 on any diagnostic.
+- [x] Checks: `cargo test` and clippy for `ngterm-core`, `ngterm-ctl`; new tests for the new code, with the Swift
   cases named above; the conformance cases of the Conformance line.
 
 ### Task 5: Small command text and limit changes

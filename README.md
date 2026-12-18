@@ -114,7 +114,8 @@ download, see [release signing](docs/release-signing.md).
    installer put it on your `PATH`. Everywhere else, choose **Help ▸ Install Command Line Tool…**.
 
 Keys, hooks and the terminal itself are configured in `keymap.conf`, `hooks.conf` and `ghostty.conf`. They live in
-`~/.config/ngterm` on Linux and macOS and in `%APPDATA%\ngterm` on Windows.
+`~/.config/ngterm` on Linux and macOS and in `%APPDATA%\ngterm` on Windows. To find errors in a changed keymap before
+it replaces the live one, run `ngtermctl keymap check FILE`.
 
 ## Script it
 

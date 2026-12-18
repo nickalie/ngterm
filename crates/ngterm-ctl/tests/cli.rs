@@ -1363,6 +1363,47 @@ fn an_app_too_old_for_a_command_is_named_by_each() -> TestResult {
     Ok(())
 }
 
+/// `keymap check` reads its file with no app running: `ok` and exit 0 when clean, one line per diagnostic and exit 1
+/// otherwise, and exit 1 with `Error:` when the file cannot be read as UTF-8 text.
+#[test]
+fn keymap_check_reads_a_file_without_the_app() -> TestResult {
+    let dir = short_dir()?;
+    let good = dir.path().join("good.conf");
+    let bad = dir.path().join("bad.conf");
+    let binary = dir.path().join("binary.conf");
+    let missing = dir.path().join("missing.conf");
+    fs::write(&good, "map ctrl+shift+e toggle_sidebar # a comment\n")?;
+    fs::write(&bad, "map ctrl+shift+e toggle_sidebar\nmapp ctrl+k clear\n")?;
+    fs::write(&binary, [0x6d, 0x61, 0x70, 0xff, 0xfe])?;
+    let check = |file: &Path| {
+        run(
+            dir.path(),
+            &[],
+            [OsStr::new("keymap"), OsStr::new("check"), file.as_os_str()],
+        )
+    };
+    assert_eq!(outcome(&check(&good)?), (Some(0), "ok\n".to_owned(), String::new()));
+    assert_eq!(
+        outcome(&check(&bad)?),
+        (Some(1), "line 2: unknown verb 'mapp'\n".to_owned(), String::new())
+    );
+    let (code, stdout, stderr) = outcome(&check(&missing)?);
+    assert_eq!((code, stdout.as_str()), (Some(1), ""));
+    assert!(
+        stderr.starts_with(&format!("Error: could not read {}: ", missing.display())),
+        "{stderr}"
+    );
+    assert_eq!(
+        outcome(&check(&binary)?),
+        (
+            Some(1),
+            String::new(),
+            format!("Error: could not read {}: not UTF-8\n", binary.display())
+        )
+    );
+    Ok(())
+}
+
 /// The commands registered before their feature: a request reaches the app and prints its refusal, and a local one says
 /// that this build lacks it. Each exits 1.
 #[test]
@@ -1402,8 +1443,7 @@ fn a_command_registered_before_its_feature_says_so_and_exits_1() -> TestResult {
         let error = format!("error: {command} is not supported by this host\n");
         assert_eq!(outcome(&output), (Some(1), String::new(), error), "{argv:?}");
     }
-    let local: [(&[&str], &str); 5] = [
-        (&["keymap", "check", "keymap.conf"], "keymap check"),
+    let local: [(&[&str], &str); 4] = [
         (&["phone", "pair"], "phone pair"),
         (&["phone", "list"], "phone list"),
         (&["phone", "remove", "Pixel"], "phone remove"),

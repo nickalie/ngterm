@@ -104,6 +104,28 @@ def test_keymap_check_reads_a_file_without_the_app(cli, tmp_path):
     _usage(cli.local("keymap", "check"))
 
 
+@pytest.mark.since("0.46.0")
+@pytest.mark.covers("cli:keymap check")
+def test_keymap_check_refuses_a_missing_or_non_utf8_file(cli, tmp_path):
+    """The path was named, so a missing file is an error, not a clean keymap."""
+    missing, binary = tmp_path / "missing.conf", tmp_path / "binary.conf"
+    binary.write_bytes(b"map\xff\xfe")
+    for path in (missing, binary):
+        result = cli.local("keymap", "check", str(path))
+        assert (result.returncode, result.stdout) == (1, ""), result.argv
+        assert result.stderr.startswith(f"Error: could not read {path}: "), result.stderr
+
+
+@pytest.mark.since("0.46.0")
+@pytest.mark.covers("cli:keymap check")
+def test_keymap_check_prints_each_diagnostic_on_its_own_line(cli, tmp_path):
+    bad = tmp_path / "bad.conf"
+    bad.write_text("# header\nmapp cmd+k clear\nmap cmd+shift+e no_such_action\n")
+    result = cli.local("keymap", "check", str(bad))
+    assert (result.returncode, result.stderr) == (1, ""), result.argv
+    assert result.stdout.splitlines() == ["line 2: unknown verb 'mapp'", "line 3: unknown action 'no_such_action'"]
+
+
 @pytest.mark.since("0.47.0")
 @pytest.mark.covers("cli:remote list", "remote.list")
 def test_remote_list_takes_no_window(cli):

@@ -139,7 +139,6 @@ def test_a_server_with_no_window_refuses_a_command_registered_ahead_by_name(
 @pytest.mark.parametrize(
     "argv",
     [
-        pytest.param(["keymap", "check", "keymap.conf"], id="keymap-check"),
         pytest.param(["phone", "pair"], id="phone-pair"),
         pytest.param(["phone", "list"], id="phone-list"),
         pytest.param(["phone", "remove", "Pixel"], id="phone-remove"),
