@@ -1,5 +1,5 @@
 """A process that the harness did not start, with the part of `subprocess.Popen` that an instance needs: the app that
-a helper opens again after Install Update or a live sessions reset. Linux and Windows."""
+a helper opens again after Install Update or a live sessions reset. Linux and Windows; `alive` is for macOS too."""
 
 from __future__ import annotations
 
@@ -239,10 +239,23 @@ def _group_runs(leader: int) -> bool:
 
 
 def alive(pid: int) -> bool:
-    """Whether `pid` still runs. A zombie does not: a container's first process may never reap one."""
+    """Whether `pid` still runs. A zombie does not: a container's first process may never reap one. macOS has no
+    `/proc`, so a zombie counts as a process that runs there."""
     if WINDOWS:
         return winproc.alive(winproc.Process(pid, 0, "", None))
+    if not PROC_ROOT.is_dir():
+        return _takes_signals(pid)
     try:
         return _stat(PROC_ROOT / str(pid))[0] not in ("Z", "X")
     except (OSError, IndexError):
         return False
+
+
+def _takes_signals(pid: int) -> bool:
+    try:
+        os.kill(pid, 0)
+    except ProcessLookupError:
+        return False
+    except PermissionError:
+        pass  # another user's process
+    return True

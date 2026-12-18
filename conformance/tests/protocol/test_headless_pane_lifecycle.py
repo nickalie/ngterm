@@ -3,10 +3,9 @@ here): a kill hangs up the pane's foreground job and runs the pane's exit transi
 outlives its hangup before the new shell starts, `session restart --command` runs the line and returns to the login
 shell, and each of them answers an operation receipt."""
 
-import os
-
 import pytest
 from agterm_conformance import clock
+from agterm_conformance.adopted_process import alive
 from agterm_conformance.match import assert_ok, find_session, session_ids
 from agterm_conformance.plugin import Ctl
 from agterm_conformance.wait import wait_until
@@ -40,21 +39,6 @@ def _session(origin):
     return sid
 
 
-def _alive(pid):
-    """Whether `pid` still runs; a zombie its new parent has not reaped yet has ended."""
-    try:
-        os.kill(pid, 0)
-    except ProcessLookupError:
-        return False
-    if not os.path.exists("/proc/self/stat"):
-        return True
-    try:
-        with open(f"/proc/{pid}/stat") as stat:
-            return stat.read().rsplit(")", 1)[1].split()[0] != "Z"
-    except FileNotFoundError:
-        return False
-
-
 def _job(origin, sid, pidfile, ignores=""):
     """Starts a foreground job in `sid` that ignores the signals `ignores` names, and returns its pid."""
     trap = f"trap '' {ignores}; " if ignores else ""
@@ -77,7 +61,7 @@ def test_a_kill_hangs_up_the_foreground_job_and_closes_the_pane(remote_origin, t
     assert killed["id"] == sid and killed["pane"] == "left", killed
     assert killed["receipt"]["outcome"] == "applied", killed
     origin.wait_tree(lambda tree: sid not in session_ids(tree))
-    wait_until(lambda: not _alive(job))
+    wait_until(lambda: not alive(job))
 
 
 @pytest.mark.covers("session.restart", "field:result.restart", "field:result.receipt")
@@ -96,7 +80,7 @@ def test_a_restart_ends_a_job_that_outlives_its_hangup_then_returns_to_the_login
     )
     assert restarted["restart"]["oldPid"] != restarted["restart"]["newPid"], restarted
     assert restarted["receipt"]["opID"] == "op-restart", restarted
-    assert not _alive(job), "the job that ignored its hangup outlived the restart"
+    assert not alive(job), "the job that ignored its hangup outlived the restart"
     origin.wait_text(sid, r"(?m)^restart-line-ran$")
     assert_ok(origin.request("session.type", sid, text="echo back-at-the-login-shell\n"))
     origin.wait_text(sid, r"(?m)^back-at-the-login-shell$")
