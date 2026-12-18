@@ -6,7 +6,7 @@ real run reads and writes the ssh files of the user."""
 import re
 
 import pytest
-from agterm_conformance.match import assert_ok, window_ids
+from agterm_conformance.match import assert_ok, session_ids, window_ids
 
 NEVER_ISSUED = "6F1F3F0E-4A3B-4C58-9D0E-0D6F3C1F2A10"
 WINDOW = "11111111-2222-4333-8444-555555555555"
@@ -48,6 +48,19 @@ def test_help_lists_the_v046_subcommands(cli):
 )
 def test_the_phone_commands_are_local_and_need_their_arguments(cli, argv):
     _usage(cli.local("phone", *argv))
+
+
+@pytest.mark.since("0.46.0")
+@pytest.mark.covers("cli:phone pair")
+@pytest.mark.parametrize(
+    ("argv", "message"),
+    [
+        pytest.param(["--port", "65536"], "--port must be 1 to 65535", id="port"),
+        pytest.param(["--address", "user@box"], "--address must be one IP address or DNS name", id="address"),
+    ],
+)
+def test_phone_pair_refuses_what_no_phone_can_dial(cli, argv, message):
+    _usage(cli.local("phone", "pair", *argv), message)
 
 
 @pytest.mark.since("0.46.0")
@@ -120,7 +133,8 @@ def test_a_checked_close_prints_ok(cli, ctl):
     sid = assert_ok(ctl.request("session.new"))["id"]
     ctl.wait_mounted(sid, "left")
     result = cli("session", "close", "--target", sid, "--window", window, "--expect-companions", "")
-    assert (result.returncode, result.stderr) == (0, ""), result.argv
+    assert (result.returncode, result.stdout, result.stderr) == (0, "ok\n", ""), result.argv
+    assert sid not in session_ids(ctl.tree())
 
 
 @pytest.mark.since("0.47.1")

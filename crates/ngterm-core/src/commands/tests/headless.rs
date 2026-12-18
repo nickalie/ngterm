@@ -7,7 +7,7 @@
 
 use ngterm_host::ProcessStat;
 use ngterm_host::fakes::{FakeProcessTable, FakeSurface, FakeSurfaceProbe};
-use ngterm_proto::command::{AskCmd, EventsCmd, LiveCmd, PickCmd, SessionCmd, SurfaceCmd};
+use ngterm_proto::command::{AskCmd, EventsCmd, LiveCmd, PickCmd, RemoteCmd, SessionCmd, SidebarCmd, SurfaceCmd};
 use ngterm_proto::{Args, AskButton, Command, PickItem, Response};
 use serde_json::json;
 use uuid::Uuid;
@@ -96,6 +96,28 @@ fn an_unserved_command_is_refused_by_name_on_a_headless_origin() {
     let sid = wire(app.sessions[0]);
     let hud_text = app.send(Command::Session(SessionCmd::HudText), Some(&sid), Args::default());
     assert_eq!(hud_text, failure("no hud"));
+}
+
+/// By name, not through the lists, so a command that leaves its list fails here.
+#[test]
+fn the_v047_desktop_commands_are_refused_on_a_headless_origin() {
+    let mut server = headless(0);
+    for (cmd, refusal) in [
+        (
+            Command::Sidebar(SidebarCmd::WorkspaceWeight),
+            "sidebar.workspace-weight is not available on ngterm-headless: it drives a window on the machine showing it",
+        ),
+        (
+            Command::Session(SessionCmd::CloseChecked),
+            "session.close.checked is not available on ngterm-headless",
+        ),
+        (
+            Command::Remote(RemoteCmd::List),
+            "remote.list is not available on ngterm-headless",
+        ),
+    ] {
+        assert_eq!(server.send(cmd, None, Args::default()), failure(refusal));
+    }
 }
 
 #[test]
