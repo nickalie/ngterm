@@ -63,13 +63,13 @@ use uuid::Uuid;
 
 use self::clipboard::{Read, Write};
 pub use self::consent::{ClipboardReadConsent, ClipboardReadFacts, clipboard_read_consent};
-use self::ends::{Asking, Exit, Followed};
+use self::ends::{Asking, Exit};
 pub(crate) use self::ends::{EndCheck, EndOutcome, Question};
 pub use self::records::{
     ClipboardPart, ClipboardReply, ClipboardWriteStatus, PaneClipboard, PaneEnd, PaneNotice, PaneRef, PaneRole,
 };
 use crate::api::{MobileError, MobileEvent, PaneSlot};
-use crate::presentation::Respawns;
+use crate::presentation::{CONNECTION_DOWN, Respawns};
 use crate::transport::{Channel, ChannelEnd, ChannelOutput, ChannelReader, ChannelWriter, Connection, TransportError};
 
 /// How long a pane's writer waits for something to send before it looks whether it was stopped; stopped, it closes
@@ -233,8 +233,10 @@ struct Shown<C> {
     exit: Exit,
     /// What asks the origin about that exit.
     asking: Option<Asking>,
-    /// When it last attached again because its origin lists it running.
-    followed: Option<Followed>,
+    /// When its last attach began.
+    attached_at: tokio::time::Instant,
+    /// How many times in a row it attached again because its origin lists it running.
+    follows: u32,
 }
 
 impl<C> Shown<C> {
@@ -384,7 +386,8 @@ impl<C: Connection> Panes<C> {
             retry: None,
             exit: Exit::default(),
             asking: None,
-            followed: None,
+            attached_at: tokio::time::Instant::now(),
+            follows: 0,
         });
         let events = self.attach(self.shown.len() - 1, LeadAttachment::new(false), false);
         Ok((slot, events))
@@ -485,16 +488,23 @@ impl<C: Connection> Panes<C> {
         events
     }
 
-    /// `machine_id`'s connection is down: its panes' links end on their own, and wait for it.
-    pub(crate) fn machine_down(&mut self, machine_id: &str) {
+    /// `machine_id`'s connection is down: its panes' links end on their own, and wait for it. A pane that waits out a
+    /// backoff has no link to end, so it shows the "reconnecting" panel from here.
+    pub(crate) fn machine_down(&mut self, machine_id: &str) -> Vec<MobileEvent> {
+        let mut events = Vec::new();
         for shown in &mut self.shown {
-            if shown.reference.machine_id == machine_id {
-                shown.connection = None;
-                if let Some(retry) = shown.retry.take() {
-                    retry.abort();
-                }
+            if shown.reference.machine_id != machine_id {
+                continue;
+            }
+            shown.connection = None;
+            let Some(retry) = shown.retry.take() else { continue };
+            retry.abort();
+            if shown.notice.is_none() {
+                let reason = CONNECTION_DOWN.to_owned();
+                events.extend(shown.set_notice(Some(PaneNotice::Reconnecting { reason })));
             }
         }
+        events
     }
 
     /// `machine_id` is connected on `connection`: each of its panes whose link is gone, or runs on an earlier
@@ -558,6 +568,8 @@ impl<C: Connection> Panes<C> {
             return Vec::new();
         };
         retry.abort();
+        // the waits start over, as desktop's do
+        shown.follows = shown.follows.min(1);
         let key = shown.key;
         self.retry(key)
     }
@@ -697,6 +709,7 @@ impl<C: Connection> Panes<C> {
             return events;
         }
         self.book.attach_started(shown.local, shown.session);
+        shown.attached_at = tokio::time::Instant::now();
         let wake_notes = notes.clone();
         let wake: Wake = Arc::new(move || {
             // An actor that is gone has nothing left to draw.

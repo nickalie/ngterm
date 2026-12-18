@@ -6,23 +6,30 @@ use std::time::{Duration, Instant};
 
 use futures_lite::future::block_on;
 use ngterm_core::live::daemon_name;
-use ngterm_core::remote::ended_rows::READS;
+use ngterm_core::remote::ended_rows::{READS, UNANSWERED_PAUSE};
 use ngterm_core::remote::frames::{
     self, Body, PresentationFrame, PresentationHello, PresentationMode, PresentationRespawns, PresentationSnapshot,
 };
 use ngterm_core::remote::origin::OriginShell;
 use ngterm_core::remote::origin_replies::PAUSE;
-use ngterm_core::remote::ssh::{SESSION_GONE, present_tail};
+use ngterm_core::remote::reconnect::SETTLE;
+use ngterm_core::remote::ssh::{SESSION_GONE, present_tail, tree_tail};
+use tokio::sync::oneshot;
 use uuid::Uuid;
 
-use super::pane_tests::{Fixture, LIVE_LIST, MACHINE, PANE, SESSION, daemon, lead_of, listing, reference, send};
+use super::Command;
+use super::pane_tests::{
+    Fixture, LIVE_LIST, MACHINE, PANE, SESSION, SIZE, WAIT, daemon, lead_of, listing, reference, send,
+};
+use super::presentation_tests::{Actor, local, settle};
 use crate::api::MobileEvent;
 use crate::pane::{PaneEnd, PaneNotice};
+use crate::presentation::CONNECTION_DOWN;
 use crate::transport::ChannelEnd;
 use crate::transport::fake::{Opened, Script};
 
-/// The origin's `live list`, with `entries` of (daemon, observation, session).
-fn inventory(entries: &[(&str, &str, &str)]) -> Script {
+/// The origin's `live list`, `complete` or not, with `entries` of (daemon, observation, session).
+fn inventory(complete: bool, entries: &[(&str, &str, &str)]) -> Script {
     let entries: Vec<_> = entries
         .iter()
         .map(|(daemon, observation, session)| {
@@ -38,12 +45,12 @@ fn inventory(entries: &[(&str, &str, &str)]) -> Script {
     let restore = serde_json::json!({
         "configured": "live", "requestedAtLaunch": "live", "active": "live", "restartRequired": false,
     });
-    let live = serde_json::json!({"restore": restore, "inventoryComplete": true, "entries": entries});
+    let live = serde_json::json!({"restore": restore, "inventoryComplete": complete, "entries": entries});
     Script::ok(&serde_json::json!({"ok": true, "result": {"live": live}}).to_string())
 }
 
 fn pane_is(observation: &str) -> Script {
-    inventory(&[(&daemon(), observation, SESSION)])
+    inventory(true, &[(&daemon(), observation, SESSION)])
 }
 
 /// The origin's app refuses, as while it restarts.
@@ -188,7 +195,7 @@ fn a_program_that_ended_shows_its_exit_after_the_last_read() {
 fn a_session_its_origin_no_longer_has_shows_the_ended_panel_at_once() {
     let other = daemon_name(Uuid::from_u128(0xC1));
     let mut fixture = Fixture::connected_with(vec![listing(true), listing(false)]);
-    let elsewhere = inventory(&[(&other, "running", "00000000-0000-0000-0000-0000000000A2")]);
+    let elsewhere = inventory(true, &[(&other, "running", "00000000-0000-0000-0000-0000000000A2")]);
     fixture.transport.script(&LIVE_LIST, elsewhere);
     fixture.show();
     let first = fixture.attach();
@@ -215,6 +222,7 @@ fn a_pane_whose_origin_gives_no_answer_shows_reconnecting_until_a_retry_finds_it
             .retry_pane(MACHINE.to_owned(), SESSION.to_owned(), PANE.to_owned())
             .unwrap();
     };
+    let asked = Instant::now();
     retry(&fixture);
     let reason = "the live session does not answer".to_owned();
     assert_eq!(
@@ -222,14 +230,49 @@ fn a_pane_whose_origin_gives_no_answer_shows_reconnecting_until_a_retry_finds_it
         Some(PaneNotice::Reconnecting { reason }),
         "an origin that cannot tell ends nothing"
     );
+    assert!(asked.elapsed() < UNANSWERED_PAUSE / 2, "{:?}", asked.elapsed());
     retry(&fixture);
-    let _again = fixture.attach();
+    assert!(fixture.attaches_soon(), "a retry asks at once");
     let after = told(&fixture);
     let cleared = MobileEvent::PaneNotice {
         pane: reference(),
         notice: None,
     };
     assert_eq!(after, [cleared], "the panel goes and no end shows");
+}
+
+#[test]
+fn a_pane_whose_origin_gave_no_answer_is_asked_about_at_once_when_its_stream_or_its_machine_is_back() {
+    for machine_lost in [false, true] {
+        let mut fixture = fixture(vec![refusal(), pane_is("running")]);
+        fixture.show();
+        let first = fixture.attach();
+        exit(first, 1);
+        assert!(matches!(panel(&fixture), Some(PaneNotice::Reconnecting { .. })));
+        let unanswered = Instant::now();
+        let _stream = if machine_lost {
+            fixture.transport.drop_connections(MACHINE);
+            None
+        } else {
+            Some(stream(&mut fixture, 0))
+        };
+        let _again = fixture.attach();
+        assert!(
+            unanswered.elapsed() < UNANSWERED_PAUSE * 5 / 6,
+            "{:?}",
+            unanswered.elapsed()
+        );
+    }
+}
+
+#[test]
+fn a_session_missing_from_an_incomplete_inventory_is_not_gone() {
+    let mut fixture = fixture(vec![inventory(false, &[]), pane_is("running")]);
+    fixture.show();
+    let first = fixture.attach();
+    exit(first, 1);
+    let _again = fixture.attach();
+    assert!(told(&fixture).is_empty(), "the app heard of an end");
 }
 
 #[test]
@@ -253,6 +296,91 @@ fn a_pane_restarted_again_soon_waits_before_it_attaches_and_shows_no_panel() {
         before.elapsed()
     );
     assert!(told(&fixture).is_empty(), "its origin answers, so nothing is lost");
+}
+
+#[test]
+fn a_pane_waiting_after_a_restart_shows_reconnecting_once_its_machine_is_lost() {
+    let mut fixture = fixture(vec![pane_is("running")]);
+    fixture.show();
+    let first = fixture.attach();
+    exit(first, 1);
+    let second = fixture.attach();
+    exit(second, 1);
+    assert!(!fixture.attaches_soon());
+    fixture.transport.drop_connections(MACHINE);
+    let reason = CONNECTION_DOWN.to_owned();
+    assert_eq!(panel(&fixture), Some(PaneNotice::Reconnecting { reason }));
+    let _again = fixture.attach();
+    assert_eq!(panel(&fixture), None, "the panel goes with the next attach");
+}
+
+/// What `found` gives, waited for while the paused clock stands still: the panes' threads run in real time.
+async fn until<T>(mut found: impl FnMut() -> Option<T>) -> T {
+    let deadline = Instant::now() + WAIT;
+    loop {
+        settle().await;
+        if let Some(found) = found() {
+            return found;
+        }
+        assert!(Instant::now() < deadline, "nothing came");
+        std::thread::sleep(Duration::from_millis(1));
+    }
+}
+
+async fn attached_now(actor: &Actor) -> Opened {
+    until(|| {
+        let opened = actor.transport.take_opened();
+        opened.into_iter().find(|opened| opened.pty.is_some())
+    })
+    .await
+}
+
+/// Ends the attach `opened` on an origin that runs the pane, and returns once the pane waits to attach again.
+async fn exit_into_a_wait(actor: &Actor, opened: Opened) {
+    let reads = || {
+        let execs = actor.transport.execs();
+        execs.iter().filter(|exec| exec.command == *LIVE_LIST).count()
+    };
+    let before = reads();
+    exit(opened, 1);
+    until(|| (reads() > before).then_some(())).await;
+    settle().await;
+    assert!(actor.transport.take_opened().is_empty(), "it attached with no pause");
+}
+
+#[test]
+fn a_wait_cut_short_by_a_retry_starts_the_waits_over_and_counts_from_the_attach() {
+    local(async {
+        let actor = Actor::start();
+        actor.transport.script(&tree_tail(OriginShell::Posix), listing(true));
+        actor.transport.script(&LIVE_LIST, pane_is("running"));
+        actor.connect().await;
+        actor.list().await;
+        let (reply, shown) = oneshot::channel();
+        actor.post(Command::ShowPane {
+            machine_id: MACHINE.to_owned(),
+            session_id: SESSION.to_owned(),
+            pane_id: PANE.to_owned(),
+            size: SIZE,
+            reply,
+        });
+        assert!(shown.await.unwrap().is_ok());
+        let retry = || actor.post(Command::RetryPane(reference()));
+
+        exit(attached_now(&actor).await, 1);
+        exit_into_a_wait(&actor, attached_now(&actor).await).await;
+        tokio::time::sleep(Duration::from_secs(1)).await;
+        exit_into_a_wait(&actor, attached_now(&actor).await).await;
+        retry();
+        exit_into_a_wait(&actor, attached_now(&actor).await).await;
+        tokio::time::sleep(Duration::from_secs(1)).await;
+        exit_into_a_wait(&actor, attached_now(&actor).await).await;
+        retry();
+        let settled = attached_now(&actor).await;
+        tokio::time::sleep(SETTLE).await;
+        exit(settled, 1);
+        let _at_once = attached_now(&actor).await;
+    });
 }
 
 #[test]
@@ -311,7 +439,7 @@ fn a_pane_shown_exited_stays_so_while_its_origin_does_not_list_it_running() {
 #[test]
 fn a_pane_shown_exited_is_gone_when_its_origin_no_longer_has_the_session() {
     // the machine's `live tree` still has it, which decides nothing
-    let mut fixture = fixture(vec![Script::failing(64, "unknown subcommand"), inventory(&[])]);
+    let mut fixture = fixture(vec![Script::failing(64, "unknown subcommand"), inventory(true, &[])]);
     shown_exited(&mut fixture);
     let _stream = stream(&mut fixture, 0);
     assert_eq!(pane_end(&fixture), PaneEnd::Gone);

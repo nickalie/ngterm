@@ -961,7 +961,8 @@ async fn watch<T: Transport>(state: Rc<State<T>>, machine_id: String, connection
         .borrow_mut()
         .insert(machine_id.clone(), (link.machine.clone(), link.connection.learned()));
     state.presentations.borrow_mut().machine_down(&machine_id);
-    state.panes.borrow_mut().machine_down(&machine_id);
+    let events = state.panes.borrow_mut().machine_down(&machine_id);
+    state.emit_all(events);
     let events = state.chats.borrow_mut().machine_down(&machine_id);
     state.emit_all(events);
     let lost = format!("the connection to {} was lost", shown_name(&link.machine));
@@ -1041,7 +1042,8 @@ async fn suspend<T: Transport>(state: &State<T>) {
     }
     for (machine_id, machine) in set_aside {
         state.presentations.borrow_mut().suspend_machine(&machine_id);
-        state.panes.borrow_mut().machine_down(&machine_id);
+        let events = state.panes.borrow_mut().machine_down(&machine_id);
+        state.emit_all(events);
         state.chats.borrow_mut().suspend_machine(&machine_id);
         catalogs::stop(state, &machine_id, "the app is in the background");
         state.suspended.borrow_mut().insert(machine_id, machine);

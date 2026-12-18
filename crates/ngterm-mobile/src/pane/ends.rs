@@ -5,8 +5,9 @@
 //! - The origin's `live list` decides, never `live tree`, which leaves out a session whose panes do not run.
 //! - An origin whose CLI has no `live list` cannot tell: the attach's own exit decides at once. Only there `live tree`
 //!   tells if an attach that found no live session lost its session.
-//! - A pane that runs attaches again, attach-only. When it did so less than [`SETTLE`] ago, it waits the next delay of
-//!   the reconnect schedule first. It shows no panel then: its origin answers.
+//! - A pane that runs attaches again, attach-only. When it did so before and its last attach began less than [`SETTLE`]
+//!   ago, it waits the next delay of the reconnect schedule first. It shows no panel then, while its machine is
+//!   connected: its origin answers.
 //! - A pane that does not run is read a few times before it shows its exit: a restart ends the old program before it
 //!   starts the new one.
 //! - While the origin tells nothing, the pane shows the "reconnecting" panel, and a retry asks again at once.
@@ -20,7 +21,6 @@ use ngterm_core::remote::reconnect::{SETTLE, retry_delay};
 use ngterm_proto::RemotePeer;
 use tokio::sync::Notify;
 use tokio::task::AbortHandle;
-use tokio::time::Instant;
 
 use super::{Handled, PaneEnd, PaneNotice, Panes, Phase, Shown};
 use crate::api::MobileEvent;
@@ -82,13 +82,6 @@ impl Drop for Asking {
     fn drop(&mut self) {
         self.task.abort();
     }
-}
-
-/// When a pane last attached again as its origin lists it running, and the waits in a row before that.
-#[derive(Debug, Clone, Copy)]
-pub(super) struct Followed {
-    at: Instant,
-    failures: u32,
 }
 
 impl<C> Shown<C> {
@@ -217,26 +210,21 @@ impl<C: Connection> Panes<C> {
 
     /// The origin runs the pane at `index`: it attaches again, at once or on the backoff.
     fn follow(&mut self, index: usize) -> Vec<MobileEvent> {
-        let now = Instant::now();
         let notes = self.notes.clone();
         let shown = &mut self.shown[index];
-        let lately = shown
-            .followed
-            .filter(|followed| now.saturating_duration_since(followed.at) < SETTLE);
-        let Some(followed) = lately else {
-            shown.followed = Some(Followed { at: now, failures: 0 });
-            return self.attach(index, LeadAttachment::new(false), true);
+        let waits = if shown.attached_at.elapsed() < SETTLE {
+            shown.follows
+        } else {
+            0
         };
+        shown.follows = waits + 1;
+        if waits == 0 {
+            return self.attach(index, LeadAttachment::new(false), true);
+        }
         let mut events = shown.leave();
         shown.phase = Phase::Waiting;
         events.extend(shown.set_notice(None));
-        let failures = followed.failures + 1;
-        let delay = retry_delay(failures);
-        shown.followed = Some(Followed {
-            at: now + delay,
-            failures,
-        });
-        shown.retry_after(delay, notes);
+        shown.retry_after(retry_delay(waits), notes);
         events
     }
 }
