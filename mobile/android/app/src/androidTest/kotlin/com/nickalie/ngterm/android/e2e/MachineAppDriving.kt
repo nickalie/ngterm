@@ -57,5 +57,9 @@ internal fun SessionLinkDriver.driveThePane() {
     if (covered) compose.onAllNodes(driving)[0].performClick()
     // each cover over the pane takes the terminal out of the tree
     compose.waitUntil(CONNECT_WAIT_MS) { nodes(driving) == 0 && nodes(terminal) > 0 }
-    compose.onNode(terminal).performClick()
+    focusTheTerminal()
 }
+
+/** Gives the shown terminal the focus, which a pane that attached again does not keep. */
+internal fun SessionLinkDriver.focusTheTerminal() =
+    compose.onNode(hasContentDescription(text(R.string.terminal_description))).performClick()

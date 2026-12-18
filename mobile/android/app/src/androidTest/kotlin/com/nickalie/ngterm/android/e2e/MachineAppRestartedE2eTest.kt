@@ -17,7 +17,8 @@ import org.junit.runner.RunWith
 /**
  * The machine's app goes away while the phone shows a session, and the pane's attach ends meanwhile, as when an update
  * moves the live sessions to another server: the pane keeps its last screen under the reconnecting panel, never an
- * exit. Once the app is back, a tap on the panel brings the pane back at once, with the same shell in it.
+ * exit. Once the app is back, a tap on the panel brings the pane back at once, with the same shell in it, and the phone
+ * drives it as before with no other tap.
  *
  * A job of the session's own shell stops the app and the attach clients of the private sshd's logins, and starts the
  * app again on the same state a while later. Against a real ngterm machine, as [SessionLinkDriver] says; a class of its
@@ -50,6 +51,7 @@ class MachineAppRestartedE2eTest {
                     text(R.string.session_exited_title),
                     text(R.string.session_gone_title, session),
                     text(R.string.session_notice_ended_title, session, MACHINE),
+                    text(R.string.session_follower_title),
                 )
             val seen = mutableSetOf<String>()
 
@@ -74,21 +76,17 @@ class MachineAppRestartedE2eTest {
             compose.onAllNodesWithText(lost)[0].performClick()
             val tapped = System.currentTimeMillis()
             val attaching = hasText(text(R.string.session_attaching_title))
-            // the app's own attach may lead the pane by now, and its cover hides the screen
-            val driving = hasText(text(R.string.session_follower_title))
             assertTrue(
                 "a tap on the panel did not bring the pane back; seen $seen",
                 watch {
-                    nodes(hasText(lost)) == 0 && nodes(attaching) == 0 &&
-                        (nodes(driving) > 0 || "relaunch-armed" in terminalText())
+                    nodes(hasText(lost)) == 0 && nodes(attaching) == 0 && "relaunch-armed" in terminalText()
                 },
             )
             val took = System.currentTimeMillis() - tapped
             screenshot("app-back")
             assertTrue("a tap on the panel brought the pane back only after ${took}ms", took < RETRY_NOW_WAIT_MS)
 
-            driveThePane()
-            awaitTerminal("relaunch-armed")
+            focusTheTerminal()
             run("echo back-\$((40 + 2))\n")
             awaitTerminal("back-42")
             assertEquals("shown while the app restarted", emptySet<String>(), seen)
