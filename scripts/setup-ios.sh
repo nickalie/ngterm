@@ -335,8 +335,15 @@ boot_simulator() {
 # Intelligence, sirittsd loads Siri's voices, photoanalysisd and newsd index photos and news. On a 7 GB CI Mac one such
 # burst mid-run took free memory from 49% to 25% with 532 MB of swap and stood the Mac still for 83 s; every read of
 # the app's screen failed, and XCTest's in-app query code aborted the app (nightly run 45820517849, 2026-11-26).
+# On image 20261216.0451 the Mac stood still for 30 to 90 min after the boot (load 360-520 on 3 CPUs), and the
+# simulator's maild (up to 200% CPU), rapportd, passd, cloudd, siriknowledged and fitnessintelligenced were among the
+# busiest processes (ui-phone-1 of ios run 50380948072): mail, the device-to-device link, Wallet, iCloud, Siri's
+# knowledge and the fitness model, which no test uses. assetsd (the photo library: the attach button's picker), dasd and
+# locationd keep running.
 QUIET_SERVICES=(com.apple.chronod com.apple.healthappd com.apple.siriactionsd com.apple.intelligenceflowd
-  com.apple.intelligencecontextd com.apple.sirittsd com.apple.photoanalysisd com.apple.newsd)
+  com.apple.intelligencecontextd com.apple.sirittsd com.apple.photoanalysisd com.apple.newsd
+  com.apple.email.maild com.apple.rapportd com.apple.passd com.apple.cloudd com.apple.siriknowledged
+  com.apple.fitnessintelligenced)
 
 # Disable the QUIET_SERVICES in simulator $1 ($2, its UDID), so they do not start again, and stop those that run. A
 # service already disabled is not disabled again, and it is stopped only while it runs (the runner readies its

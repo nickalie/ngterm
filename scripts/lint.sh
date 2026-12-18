@@ -72,6 +72,8 @@ echo "test: .githooks/pre-commit"
 scripts/test-pre-commit-hook.sh || status=1
 echo "test: scripts/ci-host-monitor.sh"
 scripts/test-ci-host-monitor.sh || status=1
+echo "test: scripts/ci-crash-reports.sh"
+scripts/test-ci-crash-reports.sh || status=1
 echo "test: scripts/ios-mac-run.sh"
 scripts/test-ios-mac-run.sh || status=1
 echo "test: scripts/setup-ios.sh's boot helpers"

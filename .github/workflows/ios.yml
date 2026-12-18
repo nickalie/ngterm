@@ -51,7 +51,8 @@
 #   mobile/ios/build/retried-tests.txt) its result bundles are kept, and the failed snapshots' images
 #   (mobile/ios/build/snapshot-failures/) with the failed tests' attachments exported from the result bundles (each
 #   snapshot's reference, failure and difference images, the UI audits' screenshots), and the Mac's load samples with
-#   the runner's own log (mobile/ios/build/host-diagnostics/: scripts/ci-host-monitor.sh). This job gathers what those
+#   the runner's own log and the recent crash reports (mobile/ios/build/host-diagnostics/: scripts/ci-host-monitor.sh,
+#   scripts/ci-crash-reports.sh; core-tests keeps its own too). This job gathers what those
 #   jobs kept into `ios-results` and `ios-failure-diffs`, a directory per job (the jobs' own `ios-results-*` and
 #   `ios-failure-diffs-*` last a day);
 # - `passed`: the run's one verdict. It needs every job above but `results`, and scripts/ios-legs.py checks that each
@@ -128,6 +129,7 @@ on:
       - scripts/ios-legs.py
       - scripts/ios-lint-since.sh
       - scripts/ci-host-monitor.sh
+      - scripts/ci-crash-reports.sh
       - scripts/build-ghostty-vt.sh
       - scripts/lib/native.sh
       - scripts/lib/ios-core-cache.sh
@@ -277,12 +279,29 @@ jobs:
       - &ios-toolchain
         name: iOS toolchain (build/pins.env)
         run: scripts/setup-ios.sh
+      # the Mac's load and the crash reports, as the unit and ui jobs keep them (see there): this job boots the phone
+      # simulator too, and image 20261216.0451 stood it still for an hour (ios run 50380948072)
+      - name: sample the Mac's load in the background
+        run: nohup scripts/ci-host-monitor.sh mobile/ios/build/host-diagnostics/load.log </dev/null >/dev/null 2>&1 &
       - name: the core's Rust tests on the iOS simulator
         run: |
           eval "$(scripts/setup-ios.sh --check)"
           export CARGO_TARGET_AARCH64_APPLE_IOS_SIM_RUNNER="$PWD/scripts/ios-sim-runner.sh"
           cargo test -p ngterm-mobile --lib --target aarch64-apple-ios-sim
           cargo test -p ngterm-ghostty-vt --target aarch64-apple-ios-sim
+      - &crash-reports
+        name: keep the crash reports beside the load samples
+        if: always()
+        timeout-minutes: 5
+        run: scripts/ci-crash-reports.sh mobile/ios/build/host-diagnostics
+      - name: upload the Mac's load samples and crash reports
+        if: failure() || cancelled()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: ios-failure-diffs-core-tests
+          path: mobile/ios/build/host-diagnostics/
+          if-no-files-found: ignore
+          retention-days: 1
 
   unit-phone:
     needs: core
@@ -390,6 +409,9 @@ jobs:
           log show --last 3h --style compact \
             --predicate 'process IN {"CoreSimulatorService", "simdiskimaged", "cryptexd", "mobileassetd"}' \
             >mobile/ios/build/host-diagnostics/simulator-service.log 2>&1 || true
+      # what crashed, by process (scripts/ci-crash-reports.sh): on image 20261216.0451 the host's ReportCrashService
+      # grew to 300 MB twice as the Mac began to stand still, and nothing else named the process
+      - *crash-reports
       - &upload-failure-diffs
         name: upload the failed snapshots and attachments
         if: failure() || cancelled() || hashFiles('mobile/ios/build/retried-tests.txt') != ''
@@ -458,6 +480,7 @@ jobs:
       - *export-attachments
       - *runner-log
       - *simulator-log
+      - *crash-reports
       - *upload-failure-diffs
       # what scripts/ios-ui-idle-watch.py found when XCTest's wait for the app to be idle timed out, on a job that
       # passed too: such a test passes minutes late, and nothing else says why
@@ -556,7 +579,7 @@ jobs:
 
   # what the unit-* and ui jobs kept, under the names a run of one job gave them
   results:
-    needs: [unit-phone, unit-tablet, ui]
+    needs: [core-tests, unit-phone, unit-tablet, ui]
     if: always()
     runs-on: ubuntu-26.04
     timeout-minutes: 30
