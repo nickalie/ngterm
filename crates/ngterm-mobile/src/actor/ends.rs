@@ -1,13 +1,5 @@
-//! Asks the origin what the exit of a shown pane's attach means ([`crate::pane`]'s `ends.rs` has the rules): first the
-//! session's stream, whose `ended` closes the session unseen, then the origin's `live list`.
-//!
-//! - A pane that runs attaches again.
-//! - One listed not running is read [`READS`] times, [`PAUSE`] apart, before it ends: a restart ends the old program
-//!   before it starts the new one.
-//! - No answer, a refusal (the origin's app restarts) or an inventory that cannot tell ends nothing: the origin is asked
-//!   again on the reconnect schedule.
-//! - An origin whose CLI has no `live list` never tells, so the attach's own exit decides.
-//! - A pane already shown exited is read once: it attaches again, or its session is gone, or it stays as it is.
+//! Asks the origin what the exit of a shown pane's attach means, by the rules in `pane/ends.rs`: first the session's
+//! stream, whose `ended` closes the session unseen, then the origin's `live list`.
 
 use std::rc::Rc;
 
@@ -77,14 +69,19 @@ async fn settle<T: Transport>(
     loop {
         match read(state, check, question).await {
             Told::Runs => return EndOutcome::Runs,
-            Told::Stopped { listed: false } => return relist(state, check).await.unwrap_or(EndOutcome::Gone),
+            Told::Stopped { listed: false } => {
+                // so that the app's list drops the session too
+                relist(state, check).await;
+                return EndOutcome::Gone;
+            }
             _ if question.shown_exited => return EndOutcome::Exited,
-            Told::Never if question.gone => return relist(state, check).await.unwrap_or(EndOutcome::Exited),
-            Told::Never => return EndOutcome::Exited,
+            Told::Never => {
+                let gone = question.gone && relist(state, check).await == Some(false);
+                return if gone { EndOutcome::Gone } else { EndOutcome::Exited };
+            }
             Told::Stopped { listed: true } => {
                 stopped += 1;
                 if stopped >= READS {
-                    // not `live tree`, which leaves out a session whose panes do not run
                     return if question.gone {
                         EndOutcome::Missing
                     } else {
@@ -145,7 +142,7 @@ fn refusal(result: &RemoteCommandResult) -> String {
 }
 
 /// Whether the machine's listing still has the session, kept and reported as any other; `None` when it could not be read.
-async fn relist<T: Transport>(state: &Rc<State<T>>, check: &EndCheck) -> Option<EndOutcome> {
+async fn relist<T: Transport>(state: &Rc<State<T>>, check: &EndCheck) -> Option<bool> {
     let link = state
         .connections
         .borrow()
@@ -161,7 +158,7 @@ async fn relist<T: Transport>(state: &Rc<State<T>>, check: &EndCheck) -> Option<
         .apps()
         .any(|app| app.sessions.iter().any(|session| session.id == check.session_id));
     listed(state, &link, &check.machine_id, tree, listing.began);
-    Some(if found { EndOutcome::Exited } else { EndOutcome::Gone })
+    Some(found)
 }
 
 fn unanswered<T: Transport>(state: &State<T>, key: u64, reason: Option<String>) {

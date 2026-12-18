@@ -234,8 +234,7 @@ pub enum MobileEvent {
     },
     /// A shown pane's attach ended, as [`PaneEnd`] says; a pane covered for its role is no longer covered.
     PaneEnded { pane: PaneRef, end: PaneEnd },
-    /// The panel along the bottom of a shown pane whose attach ended ([`PaneNotice`]); `None` takes it down (the pane
-    /// attached again, or its machine answers again).
+    /// The panel along the bottom of a shown pane whose attach ended ([`PaneNotice`]); `None` takes it down.
     PaneNotice { pane: PaneRef, notice: Option<PaneNotice> },
     /// A shown pane's program rang the bell.
     Bell { pane: PaneRef },

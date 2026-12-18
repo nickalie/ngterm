@@ -505,7 +505,7 @@ impl<T: Transport> State<T> {
             self.emit_all(events);
         }
         for (machine_id, session_id) in ended {
-            let keys = self.panes.borrow().checking(&machine_id, &session_id);
+            let keys = self.panes.borrow().exited_panes(&machine_id, &session_id);
             for key in keys {
                 let events = self.panes.borrow_mut().end_checked(key, EndOutcome::Ended);
                 self.emit_all(events);
@@ -1627,8 +1627,7 @@ fn noted_link(pane: &PaneRef, target: Option<&RemoteSession>, relisted: bool) {
     );
 }
 
-/// A waiting pane tried again now: its machine, while it waits to reconnect, and the pane's own backoff or the question
-/// to its origin.
+/// A waiting pane tried again now ([`MobileCore::retry_pane`](crate::MobileCore::retry_pane)).
 fn retry_pane<T: Transport>(state: &Rc<State<T>>, pane: &PaneRef) {
     note!(
         INFO,

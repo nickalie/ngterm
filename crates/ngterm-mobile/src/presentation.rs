@@ -337,11 +337,9 @@ struct Attached<C> {
     /// The picks shown and not yet answered or dismissed, with what their answer echoes.
     picks: HashMap<String, Handover>,
     /// The end checks of the session's panes waiting for the origin's answer to a ping: an `ended` queued ahead of
-    /// it ends the session unseen, the answer itself, a lost link or a stopped stream hands them back, and the
-    /// origin is asked about them.
+    /// it ends the session unseen, the answer itself, a lost link or a stopped stream moves them to `unended`.
     settling: Vec<EndCheck>,
-    /// The end checks the origin answered without ending the session, or whose stream stopped or lost its link
-    /// first: the origin is asked about them.
+    /// The end checks that no `ended` came for ([`Presentations::take_unended`]).
     unended: Vec<EndCheck>,
     /// The respawn counts reported and not yet handed to the panes, each with whether a snapshot carried it.
     respawns: Vec<(PresentationRespawns, bool)>,
@@ -606,7 +604,7 @@ impl<C: Connection> Presentations<C> {
     }
 
     /// The end checks the origin answered without ending their session, or whose stream stopped or lost its link
-    /// first, since the last call: the origin is asked about them.
+    /// first, since the last call.
     pub(crate) fn take_unended(&mut self) -> Vec<EndCheck> {
         self.attached
             .iter_mut()

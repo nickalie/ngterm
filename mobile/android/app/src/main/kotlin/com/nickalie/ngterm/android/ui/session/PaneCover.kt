@@ -23,10 +23,7 @@ sealed interface PaneCover {
         val reason: String? = null,
     ) : PaneCover
 
-    /**
-     * The machine has no live session for it. The core attaches the pane again only if the machine runs it again. The
-     * last screen stays readable.
-     */
+    /** The core's [PaneNotice.Ended] or [PaneEnd.Gone]. The last screen stays readable. */
     data object Ended : PaneCover
 
     /** The program exited with [code] or by [signal]. */
