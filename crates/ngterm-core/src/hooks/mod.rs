@@ -158,8 +158,12 @@ pub fn load_hooks(path: &Path) -> (Hooks, Vec<KeymapDiagnostic>) {
 /// A hand-edited config file's text, a leading UTF-8 BOM dropped: Windows' own tools write one (Windows PowerShell's
 /// `Set-Content -Encoding utf8`, Notepad's "UTF-8 with BOM"), and kept it would glue itself to the first line's
 /// first word. Ghostty's config reader skips it too (`Config.loadReader`). Shared with `keymap.conf`'s and
-/// `remotes.conf`'s loaders.
-pub(crate) fn read_config_text(path: &Path) -> io::Result<String> {
+/// `remotes.conf`'s loaders and `ngtermctl keymap check`.
+///
+/// # Errors
+///
+/// The read's error; a file that is not UTF-8 is [`io::ErrorKind::InvalidData`].
+pub fn read_config_text(path: &Path) -> io::Result<String> {
     let text = fs::read_to_string(path)?;
     Ok(match text.strip_prefix('\u{feff}') {
         Some(rest) => rest.to_owned(),

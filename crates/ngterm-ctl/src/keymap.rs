@@ -3,8 +3,11 @@
 //! takes the window selector. `list` prints through [`format_keymap`], `reload` its diagnostic count through
 //! [`crate::output`]'s `count` branch. `check` is local: it parses a file with the app's parser and opens no socket.
 
+use std::io;
+use std::path::Path;
 use std::process::ExitCode;
 
+use ngterm_core::hooks::read_config_text;
 use ngterm_core::keymap::{KeymapDiagnostic, ShippedDefaults, parse_keymap};
 use ngterm_core::paths::Env;
 use ngterm_proto::command::KeymapCmd;
@@ -52,9 +55,11 @@ impl Keymap {
 
     /// Runs the command.
     pub fn execute(&self, env: &dyn Env) -> Result<(), Failure> {
-        match (&self.command, self.command()) {
-            (KeymapCommand::Check(check), _) => check.run(),
-            (_, command) => command.map_or(Ok(()), |command| command.default_run(env)),
+        match &self.command {
+            KeymapCommand::Reload(command) => command.default_run(env),
+            KeymapCommand::List(command) => command.default_run(env),
+            KeymapCommand::Run(command) => command.default_run(env),
+            KeymapCommand::Check(check) => check.run(),
         }
     }
 }
@@ -141,12 +146,17 @@ struct CheckReport {
     clean: bool,
 }
 
-/// Parses `file` against this build's shipped defaults (upstream's `Keymap.Check.run`). A missing file fails, unlike
-/// the app's own load: the path was named, so a typo must not read as a clean keymap.
+/// Reads `file` as the app's load does, a leading BOM dropped, and parses it against this build's shipped defaults
+/// (upstream's `Keymap.Check.run`). A missing file fails, unlike the app's own load: the path was named, so a typo must not read as a clean keymap.
 fn check_report(file: &str) -> Result<CheckReport, Failure> {
-    let bytes = std::fs::read(file)
-        .map_err(|error| Failure::Local(format!("could not read {file}: {}", crate::client::os_message(&error))))?;
-    let text = String::from_utf8(bytes).map_err(|_| Failure::Local(format!("could not read {file}: not UTF-8")))?;
+    let text = read_config_text(Path::new(file)).map_err(|error| {
+        let reason = if error.kind() == io::ErrorKind::InvalidData {
+            "not UTF-8".to_owned()
+        } else {
+            crate::client::os_message(&error)
+        };
+        Failure::Local(format!("could not read {file}: {reason}"))
+    })?;
     Ok(report(&parse_keymap(&text, &ShippedDefaults::shipped()).1))
 }
 
@@ -399,6 +409,20 @@ mod tests {
             text: "ok".to_owned(),
             clean: true,
         };
+        assert_eq!(check_report(&file).unwrap(), expected);
+    }
+
+    /// The app's load drops a leading UTF-8 BOM, so `check` must too, also before a comment on line 1.
+    #[test]
+    fn check_reports_ok_for_a_clean_file_with_a_bom() {
+        let dir = tempfile::tempdir().unwrap();
+        let expected = CheckReport {
+            text: "ok".to_owned(),
+            clean: true,
+        };
+        let file = keymap_file(&dir, b"\xEF\xBB\xBFmap ctrl+shift+e toggle_sidebar\n");
+        assert_eq!(check_report(&file).unwrap(), expected);
+        let file = keymap_file(&dir, b"\xEF\xBB\xBF# header\nmap ctrl+shift+e toggle_sidebar\n");
         assert_eq!(check_report(&file).unwrap(), expected);
     }
 
