@@ -1455,6 +1455,38 @@ fn focus_follows_the_mouse_into_a_pane_as_a_click_would(cx: &mut TestAppContext)
 }
 
 #[gpui_kit::test]
+fn a_goto_split_key_moves_the_keyboard_to_the_other_pane(cx: &mut TestAppContext) {
+    let (library, window, ids) = three_sessions();
+    let mut h = harness(cx, core_of(library), window);
+    let session = ids[0];
+    h.until("the primary to start", |h| h.realized(session, StatusPane::Left));
+    let primary = h.token(session, StatusPane::Left);
+    let next = "goto_split:next".parse().unwrap();
+    let performed = |h: &mut Harness<'_>, token: &str| {
+        crate::terminal::TerminalSurface::new(h.shared(session, token)).perform(&next)
+    };
+    assert!(
+        !performed(&mut h, &primary),
+        "with no split a performable key goes to the program"
+    );
+
+    h.dispatch(Command::Session(SessionCmd::Split), session, |_| {});
+    h.until("the split pane to start", |h| h.realized(session, StatusPane::Right));
+    let split = h.token(session, StatusPane::Right);
+    h.until("the split pane's focus", |h| h.focused(session, &split));
+    h.cx.simulate_keystrokes("ctrl-alt-left");
+    h.until("goto_split:left", |h| h.focused(session, &primary));
+    assert!(!h.session(session).split.focused, "the model's focus moved");
+    h.cx.simulate_keystrokes("ctrl-alt-right");
+    h.until("goto_split:right", |h| h.focused(session, &split));
+    assert!(h.session(session).split.focused);
+
+    h.dispatch(Command::Session(SessionCmd::SplitClose), session, |_| {});
+    h.turn();
+    assert!(!performed(&mut h, &primary), "the split is gone");
+}
+
+#[gpui_kit::test]
 fn a_session_background_reaches_its_terminals_and_a_pane_override_wins(cx: &mut TestAppContext) {
     use ngterm_core::model::{BackgroundWatermark, WatermarkKind};
     let (library, window, ids) = three_sessions();

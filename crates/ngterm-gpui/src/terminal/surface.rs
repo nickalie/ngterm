@@ -199,9 +199,9 @@ impl Surface for TerminalSurface {
 
 /// The terminal side of Ghostty's `performBindingAction` at `LIBGHOSTTY_VT_REV` (Task 8's action table): every
 /// terminal-scoped action, with libghostty's performed/not-performed answer, which decides whether a `performable:`
-/// binding lets its key through. App-scoped actions and the window, tab and split actions are the frontend's (Task 14
-/// routes them) and are not performed here; so is `copy_title_to_clipboard`, which libghostty hands to the apprt and
-/// neither the GTK build's nor upstream's handles.
+/// binding lets its key through. `goto_split` is handed to the frontend, performed when the session's split has a pane
+/// to go to. App-scoped actions and the other window, tab and split actions are not performed here; neither is
+/// `copy_title_to_clipboard`, which libghostty hands to the apprt and neither the GTK build's nor upstream's handles.
 struct Actions<'a> {
     shared: &'a Shared,
 }
@@ -398,6 +398,9 @@ impl Actions<'_> {
                 let readonly = !self.shared.is_readonly();
                 self.shared.set_readonly(readonly);
                 self.queue(Effect::Emit(TerminalEvent::Readonly(readonly)))
+            }
+            Action::GotoSplit(focus) => {
+                self.shared.split_reaches(*focus) && self.queue(Effect::Emit(TerminalEvent::GotoSplit(*focus)))
             }
             _ => return None,
         })

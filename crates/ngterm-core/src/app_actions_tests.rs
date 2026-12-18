@@ -344,6 +344,56 @@ fn pane_focus_actions_and_previous_session_follow_the_selected_session() {
 }
 
 #[test]
+fn goto_split_moves_the_split_focus_from_the_pane_it_was_typed_in() {
+    use crate::ghostty_config::binds::SplitFocus;
+
+    let mut f = Fixture::new();
+    let (window, session) = (f.window, f.session);
+    f.install(StatusPane::Left);
+    assert!(
+        !f.core.goto_split(window, session, "Left", SplitFocus::Next),
+        "no split"
+    );
+    f.run(BuiltinAction::ToggleSplit);
+    f.install(StatusPane::Right);
+    f.install(StatusPane::Scratch);
+    for (from, focus, second) in [
+        ("Right", SplitFocus::Left, false),
+        ("Left", SplitFocus::Right, true),
+        ("Right", SplitFocus::Next, false),
+        ("Left", SplitFocus::Previous, true),
+    ] {
+        assert!(f.core.goto_split(window, session, from, focus), "{from} {focus:?}");
+        assert_eq!(
+            f.store().session(session).unwrap().split.focused,
+            second,
+            "{from} {focus:?}"
+        );
+    }
+    f.store_mut()
+        .set_split_visibility(session, true, Some(SplitAxis::TopBottom));
+    assert!(f.core.goto_split(window, session, "Right", SplitFocus::Up));
+    assert!(!f.store().session(session).unwrap().split.focused);
+    assert!(f.core.goto_split(window, session, "Left", SplitFocus::Down));
+    assert!(f.store().session(session).unwrap().split.focused);
+
+    assert!(!f.core.goto_split(window, session, "Scratch", SplitFocus::Next));
+    assert!(!f.core.goto_split(window, session, "gone", SplitFocus::Next));
+    f.run(BuiltinAction::ToggleTerminalZoom);
+    assert!(!f.core.goto_split(window, session, "Right", SplitFocus::Next), "zoomed");
+    f.run(BuiltinAction::ToggleTerminalZoom);
+    f.run(BuiltinAction::NewSession);
+    assert!(
+        !f.core.goto_split(window, session, "Right", SplitFocus::Next),
+        "not the active session"
+    );
+    assert!(
+        f.store().session(session).unwrap().split.focused,
+        "the refused moves changed nothing"
+    );
+}
+
+#[test]
 fn close_dismisses_a_terminal_zoom_before_closing_its_session() {
     let mut f = Fixture::new();
     f.run(BuiltinAction::ToggleTerminalZoom);

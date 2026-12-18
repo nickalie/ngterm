@@ -776,6 +776,10 @@ impl Deck {
         for id in ids {
             self.sync_page(core, &sync, id, window, cx);
             if let Some(page) = self.pages.get(&id) {
+                for pane in &page.panes {
+                    pane.shared
+                        .set_split_place(core.split_place(self.window, id, pane.token()));
+                }
                 name_hovered_sessions(core, page, cx);
             }
         }
@@ -1202,6 +1206,15 @@ impl Deck {
             // as a click would: the focus listener reports it (Ghostty's `moveFocus`)
             let handle = pane.focus_handle(cx);
             window.focus(&handle, cx);
+            return;
+        }
+        if let TerminalEvent::GotoSplit(focus) = event {
+            let (owner, token, focus) = (self.window, token.to_owned(), *focus);
+            post(&self.env.poster, move |state: &mut AppState| {
+                if state.core.goto_split(owner, session, &token, focus) {
+                    state.settle();
+                }
+            });
             return;
         }
         let points = pane.shared.font_points();

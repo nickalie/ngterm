@@ -75,6 +75,7 @@ pub mod shell_profiles;
 pub mod sidebar_actions;
 pub mod sidebar_drop;
 pub mod sound_throttle;
+pub mod split_focus;
 pub mod state_lock;
 pub mod terminal_text;
 pub mod theme;

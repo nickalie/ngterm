@@ -60,9 +60,10 @@ use gpui_kit::{
     IntoElement, ModifiersChangedEvent, ParentElement as _, Render, StatefulInteractiveElement as _, Styled as _,
     Subscription, Task, TextSystem, Window, div, px,
 };
-use ngterm_core::ghostty_config::binds::Keybinds;
+use ngterm_core::ghostty_config::binds::{Keybinds, SplitFocus};
 use ngterm_core::ghostty_config::{self, CopyOnSelect, GhosttyConfig};
 use ngterm_core::keymap::SurfaceOwner;
+use ngterm_core::split_focus::SplitPlace;
 use ngterm_term::{
     ClipboardLocation, ColorScheme, CursorDefaults, FormatRegion, Frame, GridSize, Pane, PaneConfig, PaneError,
     PaneEvent, PasteSource, ScrollbackLimits, TextFormat, ThemeColors,
@@ -256,6 +257,8 @@ pub enum TerminalEvent {
     /// in the active window, with no button held. The frontend focuses the pane (Ghostty's `moveFocus`; the deck owns
     /// pane focus); emitted once until the view's focus changes or the pointer leaves it.
     FocusFollowsMouse,
+    /// A `goto_split` binding that finds another pane: the frontend moves the pane focus there.
+    GotoSplit(SplitFocus),
     /// A key press, repeat, or committed text reached the terminal before bindings or the program receive it.
     /// The event controls status glyph and unseen badge resets.
     /// Committed text uses `StatusKeystroke::Other`.
@@ -376,6 +379,8 @@ pub struct Shared {
     paste_sink: RefCell<Option<PasteSink>>,
     /// Another machine leads the pane's live session, so its daemon drops what this terminal sends.
     lead_covered: Cell<bool>,
+    /// Where the pane lies in its session's split, while `goto_split` can leave it.
+    split_place: Cell<Option<SplitPlace>>,
     /// The terminal attached to a live pane under its own nonce, while another window's terminal runs the attachment
     /// the core began (`LaunchSeed::mirror`).
     lead_mirror: Cell<bool>,
@@ -701,6 +706,17 @@ impl Shared {
         self.lead_covered.get()
     }
 
+    /// Sets where the pane lies in its session's split, `None` while `goto_split` cannot leave it.
+    pub fn set_split_place(&self, place: Option<SplitPlace>) {
+        self.split_place.set(place);
+    }
+
+    /// Whether `goto_split` finds another pane from this one.
+    #[must_use]
+    pub fn split_reaches(&self, focus: SplitFocus) -> bool {
+        self.split_place.get().is_some_and(|place| place.reaches(focus))
+    }
+
     /// Marks the terminal a lead mirror: the copy of a live pane whose attachment the core does not read, while another
     /// window's terminal runs the one it began.
     pub fn set_lead_mirror(&self, mirror: bool) {
@@ -975,6 +991,7 @@ impl Terminal {
             paste_tickets: RefCell::new(paste::Tickets::default()),
             paste_sink: RefCell::new(None),
             lead_covered: Cell::new(false),
+            split_place: Cell::new(None),
             lead_mirror: Cell::new(false),
             font_override: Cell::new(None),
             font_underneath: Cell::new(points),
