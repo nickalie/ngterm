@@ -173,7 +173,7 @@ private fun ReconnectingPanel(
     }
 }
 
-// the session has no live session on its machine: Close lets it go
+// the panel of PaneCover.Ended: Close lets the session go
 @Composable
 private fun EndedPanel(
     session: String,

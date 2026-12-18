@@ -2,11 +2,16 @@
 //! ends when the pane's program ends, but also when the origin restarts the pane, or moves its live sessions to another
 //! server while its app restarts. The actor asks the origin (`actor/ends.rs`); here is what each answer does to the pane.
 //!
-//! - A pane its origin runs attaches again, attach-only. When it did so less than [`SETTLE`] ago, it waits the next delay
-//!   of the reconnect schedule first. It shows no panel then: its origin answers.
+//! - The origin's `live list` decides, never `live tree`, which leaves out a session whose panes do not run.
+//! - An origin whose CLI has no `live list` cannot tell: the attach's own exit decides at once. Only there `live tree`
+//!   tells if an attach that found no live session lost its session.
+//! - A pane that runs attaches again, attach-only. When it did so less than [`SETTLE`] ago, it waits the next delay of
+//!   the reconnect schedule first. It shows no panel then: its origin answers.
+//! - A pane that does not run is read a few times before it shows its exit: a restart ends the old program before it
+//!   starts the new one.
 //! - While the origin tells nothing, the pane shows the "reconnecting" panel, and a retry asks again at once.
-//! - Only the origin's word ends the pane, or the attach's own exit when the origin's CLI has no `live list`.
-//! - A pane shown exited is asked about again when its session's stream connects again, and stays exited meanwhile.
+//! - A pane shown exited is read once when its session's stream connects again, and changes only when it runs or its
+//!   session is gone.
 
 use std::rc::Rc;
 
@@ -94,6 +99,11 @@ impl<C> Shown<C> {
         }
     }
 
+    /// Whether its attach exited and its session is not known to be gone: what the origin tells can still change it.
+    fn attach_exited(&self) -> bool {
+        matches!(self.phase, Phase::Checking | Phase::Exited)
+    }
+
     fn check(&self) -> EndCheck {
         EndCheck {
             key: self.key,
@@ -161,7 +171,6 @@ impl<C: Connection> Panes<C> {
         }
         let shown = &mut self.shown[index];
         if outcome == EndOutcome::Exited && shown.phase == Phase::Exited {
-            shown.asking = None;
             return Vec::new();
         }
         let mut events = shown.leave();
@@ -193,19 +202,17 @@ impl<C: Connection> Panes<C> {
             .collect()
     }
 
-    /// The keys of `session_id`'s panes whose exit is still asked about.
-    pub(crate) fn checking(&self, machine_id: &str, session_id: &str) -> Vec<u64> {
+    /// The keys of `session_id`'s panes whose attach exited, which an `ended` of the session makes gone.
+    pub(crate) fn exited_panes(&self, machine_id: &str, session_id: &str) -> Vec<u64> {
         self.shown
             .iter()
-            .filter(|shown| shown.is(machine_id, session_id))
-            .filter(|shown| shown.phase == Phase::Checking || shown.asking.is_some())
+            .filter(|shown| shown.is(machine_id, session_id) && shown.attach_exited())
             .map(|shown| shown.key)
             .collect()
     }
 
     fn checked(&self, key: u64) -> Option<usize> {
-        self.by_key(key)
-            .filter(|index| matches!(self.shown[*index].phase, Phase::Checking | Phase::Exited))
+        self.by_key(key).filter(|index| self.shown[*index].attach_exited())
     }
 
     /// The origin runs the pane at `index`: it attaches again, at once or on the backoff.

@@ -18,17 +18,13 @@
 //!   the lead at the drop (`LeadState::reclaim_after_drop`), so it takes that lead back unless another client used
 //!   the pane since. A program held until a client leads (`--attach-pending`) runs once the phone's attach leads:
 //!   `ngterm-session` releases it.
-//! - **The notice** ([`MobileEvent::PaneNotice`]): a lost link shows "reconnecting" with the transport's reason until
-//!   the next attach's channel opens; so does an exited attach whose origin does not tell what that means, with the
-//!   origin's reason, until it tells (`ends.rs`); a session gone from the machine, or with no live session there, shows
-//!   "ended" (not one its origin ended for this app: that session closes unseen).
+//! - **The notice** ([`MobileEvent::PaneNotice`], whose [`PaneNotice`] says when each shows): a lost link shows
+//!   "reconnecting" until the next attach's channel opens; `ends.rs` has the notices of an exit.
 //! - **How an attach ends** ([`PaneEnd`]): a *lost* link covers the pane, and it attaches again into a fresh terminal
 //!   once its machine is connected (at once on reconnect; on the reconnect backoff when only the channel went);
-//!   an *exit* says only that the attach ended, as a restart of the pane or of the origin's app ends it too. The pane
-//!   attaches again, attach-only, when the origin reports its shell respawned (`RemoteRespawnBook`, fed by the
-//!   session's presentation stream, whose latest counts are kept for a pane shown later), or lists it running
-//!   (`ends.rs`). Until the origin tells, nothing is reported: then the program's status, or *gone*, which is final,
-//!   for a session the origin no longer has.
+//!   an *exit* says only that the attach ended, and the origin tells what that means (`ends.rs`). The pane attaches
+//!   again, attach-only, also when the origin reports its shell respawned (`RemoteRespawnBook`, fed by the session's
+//!   presentation stream, whose latest counts are kept for a pane shown later).
 //! - **Clipboard reads and writes** (OSC 52, the Kitty protocol's OSC 5522) stop the pane's output until answered:
 //!   each raises [`MobileEvent::ClipboardReadRequest`] or [`MobileEvent::ClipboardWrite`] under an id of the core's
 //!   own, answered through [`crate::MobileCore::answer_clipboard_read`] or
@@ -176,8 +172,7 @@ enum Phase {
     Opening,
     /// Its channel is open.
     Live,
-    /// Its link was lost (or never opened), or it exits again and again while its origin runs it: it attaches again
-    /// once it can.
+    /// It attaches again once it can, or after its backoff.
     Waiting,
     /// Its attach exited: the origin is asked what that means.
     Checking,

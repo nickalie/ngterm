@@ -300,15 +300,18 @@ fn a_pane_shown_exited_stays_so_while_its_origin_does_not_list_it_running() {
 
         send(&stream.peer, &frame(3, Body::Ended));
         fixture.next(|event| matches!(event, MobileEvent::SessionEnded { .. }).then_some(()));
-        assert_eq!(told(&fixture), [], "a finished question changes nothing");
+        let gone = MobileEvent::PaneEnded {
+            pane: reference(),
+            end: PaneEnd::Gone,
+        };
+        assert_eq!(told(&fixture), [gone], "the session closes with no panel");
     }
 }
 
 #[test]
 fn a_pane_shown_exited_is_gone_when_its_origin_no_longer_has_the_session() {
-    let mut fixture = Fixture::connected_with(vec![listing(true), listing(false)]);
-    let answers = vec![Script::failing(64, "unknown subcommand"), inventory(&[])];
-    fixture.transport.script_sequence(&LIVE_LIST, answers);
+    // the machine's `live tree` still has it, which decides nothing
+    let mut fixture = fixture(vec![Script::failing(64, "unknown subcommand"), inventory(&[])]);
     shown_exited(&mut fixture);
     let _stream = stream(&mut fixture, 0);
     assert_eq!(pane_end(&fixture), PaneEnd::Gone);
