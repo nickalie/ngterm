@@ -1280,8 +1280,8 @@ fn convert_prints_the_fresh_parent_and_an_app_too_old_is_named() -> TestResult {
     Ok(())
 }
 
-/// The v0.43 to v0.45 forms that send a new wire command name an app that cannot decode it, each with upstream's
-/// words, the raw reply kept under `--json`; `update check` prints a refusal as usual.
+/// The forms that send a newer wire command name an app that cannot decode it, each with upstream's words,
+/// the raw reply kept under `--json`; `update check` prints a refusal as usual.
 #[test]
 fn an_app_too_old_for_a_command_is_named_by_each() -> TestResult {
     let dir = short_dir()?;

@@ -17,7 +17,7 @@ pub const TOO_OLD: &str = "error: the running app is too old for companions";
 pub const TOO_OLD_FOR_PAGES: &str = "error: the running app is too old for page sessions";
 pub const TOO_OLD_FOR_CONVERT: &str = "error: the running app is too old for convert";
 
-/// The same for an app that does not know the v0.43 to v0.45 commands each names (upstream's `tooOld:` texts).
+/// The same for an app that does not know the command each names (upstream's `tooOld:` texts).
 pub const TOO_OLD_FOR_REMOTE_SESSIONS: &str = "error: the running app is too old for remote sessions";
 pub const TOO_OLD_FOR_COMPANION_MOVES: &str = "error: the running app is too old for companion moves";
 pub const TOO_OLD_FOR_COMPANION_PROMOTION: &str = "error: the running app is too old for companion promotion";

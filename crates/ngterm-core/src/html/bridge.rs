@@ -158,7 +158,8 @@ const NOT_SESSION_TARGETED: [Command; 7] = [
     Command::Session(SessionCmd::OverlayJobRun),
     Command::Session(SessionCmd::OverlayPageServe),
 ];
-/// Session commands outside the `session.` names; `ask.open` joins them unless it asks in the window's GUI.
+/// Session commands outside the `session.` names; `ask.open` and `ask.agent` join them unless they ask in the
+/// window's GUI.
 const SESSION_TARGETED: [Command; 5] = [
     Command::Notify,
     Command::Font(FontCmd::Inc),

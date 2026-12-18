@@ -1,10 +1,11 @@
 //! What a headless origin (`ngterm-headless`) refuses before dispatch, as upstream's agterm-server does: the commands
 //! that drive a window on the machine showing it (upstream's `HeadlessCommandPolicy`, `CatalogRoot.swift`), the
-//! selection and clipboard commands of a pane it does not serve and `update.check` (`ServerCommandPolicy.swift`), a
-//! `--wait` it could never end (`ServerActions+Sessions.swift`), and a GUI ask or a pick with no session to bind it to
-//! (`ServerActions+Ask.swift`, `ServerActions+Pick.swift`). It also refuses the Rust-only `session.hud.text`
-//! (`UNSERVED_EXTENSIONS`), because nothing paints a HUD there. Upstream's strings name `ngterm-headless` here
-//! (conformance/docs/rust-build.md > Other strings of the build's own); "a window on the Mac" reads "a window on the machine".
+//! selection and clipboard commands of a pane it does not serve, `update.check`, `session.close.checked` and
+//! `remote.list` (`ServerCommandPolicy.swift`), a `--wait` it could never end (`ServerActions+Sessions.swift`), and a
+//! GUI ask or a pick with no session to bind it to (`ServerActions+Ask.swift`, `ServerActions+Pick.swift`). It also
+//! refuses the Rust-only `session.hud.text` (`UNSERVED_EXTENSIONS`), because nothing paints a HUD there.
+//! Upstream's strings name `ngterm-headless` here (conformance/docs/rust-build.md > Other strings of the build's own);
+//! "a window on the Mac" reads "a window on the machine".
 
 use ngterm_proto::command::{
     BrowserCmd, ConfigCmd, FontCmd, KeymapCmd, QuickCmd, RemoteCmd, SessionCmd, SidebarCmd, SurfaceCmd, ThemeCmd,
