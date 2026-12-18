@@ -1,6 +1,7 @@
 //! The installed session host as the core keeps it: a listing on the main loop, while a restart waits to reply, takes
-//! no longer than that reply has left, so a stalled session server cannot hold the reply past its wait. A listing on
-//! another thread holds no reply and keeps the host's own timeout.
+//! no longer than that reply has left, so a listing that a stalled session server does not answer cannot hold the reply
+//! past its wait. A listing on another thread holds no reply and keeps the host's own timeout. So does each other call
+//! (a screen, typed input, a kill), on the main loop too.
 
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex, PoisonError};

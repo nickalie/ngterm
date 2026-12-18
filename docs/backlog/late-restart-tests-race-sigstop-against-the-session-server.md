@@ -13,7 +13,7 @@ the stop is not deterministic, and two races follow from it:
   every 100 ms. A listing that the server answers before the stop verifies the restart, and the test fails.
 - A stop that comes early: the server has not yet sent the first answer of the replacement attach. The origin's
   attach then gives up after `ATTACH_TIMEOUT` (15 s), the pane is lost and the session ends. The late-shell cases
-  release the server at the reply (about 13 s), so they pass in time. But
+  release the server at the reply (about 10 s), so they pass in time. But
   `test_a_shell_that_starts_past_the_follow_is_not_published` stops the server for more than 60 s: in this race the
   follow ends because the pane is lost, not because of its 60 s deadline. The test passes, but it does not test the
   deadline. A walk in QA 1696 on a headless origin took this path.

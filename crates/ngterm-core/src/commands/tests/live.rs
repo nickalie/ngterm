@@ -2288,7 +2288,13 @@ fn main_loop_listings_during_a_restart_s_wait_take_no_longer_than_the_reply_has_
                     target: None,
                     args: None,
                 };
+                let bounded = host.bounded_listings().len();
                 assert!(core.begin(&request).finish_now(core).ok);
+                assert!(
+                    host.bounded_listings().len() > bounded,
+                    "{:?} made no bounded listing",
+                    request.cmd
+                );
             }
         }
     });
@@ -2298,7 +2304,7 @@ fn main_loop_listings_during_a_restart_s_wait_take_no_longer_than_the_reply_has_
         .split_off(before.expect("the restart launched no replacement"));
     let left = SHORT_WAIT.saturating_sub(INTO_THE_WAIT);
     assert!(
-        listings.len() >= 2 && listings.iter().all(|timeout| *timeout <= left),
+        listings.iter().all(|timeout| *timeout <= left),
         "a main-loop listing could outlast the {left:?} left of the reply's wait: {listings:?}"
     );
 }
