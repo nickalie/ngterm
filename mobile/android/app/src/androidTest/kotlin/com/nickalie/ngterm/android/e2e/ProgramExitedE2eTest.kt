@@ -51,7 +51,10 @@ class ProgramExitedE2eTest {
             // past the app's restart, which the first session's pane stayed attached through
             Thread.sleep((STOP_DELAY_S + APP_START_S) * 1_000L)
             compose.onAllNodesWithText(linked)[0].performClick()
-            compose.waitUntil(CONNECT_WAIT_MS) { nodes(hasContentDescription(text(R.string.terminal_description))) > 0 }
+            // the machine's own attach leads this session, and the cover takes the terminal out of the tree
+            val terminal = hasContentDescription(text(R.string.terminal_description))
+            val driving = hasText(text(R.string.session_follower_title))
+            compose.waitUntil(CONNECT_WAIT_MS) { nodes(terminal) > 0 || nodes(driving) > 0 }
             driveThePane()
             awaitTerminal("program-runs")
             val exited = text(R.string.session_exited_title)
