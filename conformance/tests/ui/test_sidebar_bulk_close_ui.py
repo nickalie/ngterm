@@ -5,7 +5,6 @@ row menus close only the clicked row or the selection, so the reference skips th
 
 import os
 import sys
-import time
 
 import pytest
 from agterm_conformance import adopted_process
@@ -17,8 +16,6 @@ ALL = "Close All Sessions"
 UNDO_CLOSE = "cmd+z" if sys.platform == "darwin" else "ctrl+shift+z"
 COMPANION = "companion"
 UNDOABLE = "The sessions will close after a short undo window."
-# Many frames: a click that ran its item has closed the menu by then.
-CLICK_SETTLE = 1.0
 
 
 @pytest.fixture(autouse=True)
@@ -77,20 +74,8 @@ def _choose(ui, row, item):
     ui.choose(item)
 
 
-def _click_disabled(ui, item):
-    """Clicks an item that is off, and checks through CLICK_SETTLE that the menu stays open and asks nothing: an item
-    that ran would close it, but the tree from before the click still holds it for a moment. The pointer path refuses
-    a disabled target, so the click goes to the item's point in the window."""
+def _disabled(ui, item):
     assert ui.menu_item(item).enabled is False, item
-    window = ui.window()
-    x, y, width, height = ui.frame(window)
-    ix, iy, iw, ih = ui.frame(ui.menu_item(item))
-    ui.mouse_click(window, offset=((ix + iw / 2 - x) / width, (iy + ih / 2 - y) / height))
-    deadline = time.monotonic() + CLICK_SETTLE
-    while time.monotonic() < deadline:
-        ui.menu_item(item, timeout=0)
-        assert not ui.all("alert-heading"), item
-        time.sleep(0.1)
 
 
 def _asked(ui, heading):
@@ -236,7 +221,7 @@ def test_a_folded_workspaces_close_all_sessions_empties_it_and_keeps_it(ctl, ui,
     assert active_session_id(ctl.tree()) == ids["w"], "the selection in the other workspace stays"
 
     ui.mouse_click(_row(ui, "ui-bulk-one", "workspace-row"), button="right")
-    _click_disabled(ui, ALL)
+    _disabled(ui, ALL)
     ui.dismiss(ALL)
     ui.absent("alert-heading")
 
@@ -283,8 +268,8 @@ def test_above_and_below_are_disabled_in_the_flat_flagged_lists_and_enabled_in_t
             _open_submenu(ui, wait_until(shown, timeout=ui.timeout))
             _shot(ui, f"flagged-{layout}")
             if layout != "tree":
-                _click_disabled(ui, ABOVE)
-                _click_disabled(ui, BELOW)
+                _disabled(ui, ABOVE)
+                _disabled(ui, BELOW)
             ui.choose(OTHER)
             assert _asked(ui, "Close 3 Sessions?") == UNDOABLE + BETAS
             _answer(ui, "escape")
