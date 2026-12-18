@@ -23,8 +23,8 @@ fn yes() -> AskReply {
     }
 }
 
-fn check(key: u64) -> GoneCheck {
-    GoneCheck {
+fn check(key: u64) -> EndCheck {
+    EndCheck {
         key,
         machine_id: MACHINE.to_owned(),
         session_id: SESSION.to_owned(),
@@ -35,7 +35,7 @@ fn ask_ended(harness: &Harness, key: u64) -> bool {
     harness.presentations.borrow_mut().ask_ended(check(key))
 }
 
-fn unended(harness: &Harness) -> Vec<GoneCheck> {
+fn unended(harness: &Harness) -> Vec<EndCheck> {
     harness.presentations.borrow_mut().take_unended()
 }
 

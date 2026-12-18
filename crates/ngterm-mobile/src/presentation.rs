@@ -89,7 +89,7 @@ pub use self::records::{
     RemoteAskInput, RemoteHud, RemoteLayout, RemoteNotice, RemotePick, RemotePickItem, RemoteStatus, StreamState,
 };
 use crate::api::{MobileError, MobileEvent};
-use crate::pane::{GoneCheck, PaneRef};
+use crate::pane::{EndCheck, PaneRef};
 use crate::transport::{ChannelEnd, ChannelOutput, Connection};
 
 /// How often the clients are ticked (desktop's one-second remote tick).
@@ -336,12 +336,12 @@ struct Attached<C> {
     asks: HashMap<String, Handover>,
     /// The picks shown and not yet answered or dismissed, with what their answer echoes.
     picks: HashMap<String, Handover>,
-    /// The gone checks of the session's panes waiting for the origin's answer to a ping: an `ended` queued ahead of
+    /// The end checks of the session's panes waiting for the origin's answer to a ping: an `ended` queued ahead of
     /// it ends the session unseen, the answer itself, a lost link or a stopped stream leaves them to the listing.
-    settling: Vec<GoneCheck>,
-    /// The gone checks the origin answered without ending the session, or whose stream stopped or lost its link
-    /// first: the listing decides them.
-    unended: Vec<GoneCheck>,
+    settling: Vec<EndCheck>,
+    /// The end checks the origin answered without ending the session, or whose stream stopped or lost its link
+    /// first: the origin is asked about them.
+    unended: Vec<EndCheck>,
     /// The respawn counts reported and not yet handed to the panes, each with whether a snapshot carried it.
     respawns: Vec<(PresentationRespawns, bool)>,
 }
@@ -586,7 +586,7 @@ impl<C: Connection> Presentations<C> {
     /// Asks the origin of `check`'s session whether it ended the session, when its stream is connected to an origin
     /// that sends `ended`: an `ended` queued ahead of the answer comes first. Whether it asked; the answer,
     /// a lost link or a stop hands the check back ([`Presentations::take_unended`]).
-    pub(crate) fn ask_ended(&mut self, check: GoneCheck) -> bool {
+    pub(crate) fn ask_ended(&mut self, check: EndCheck) -> bool {
         let Some(index) = self.find(&check.machine_id, &check.session_id) else {
             return false;
         };
@@ -604,9 +604,9 @@ impl<C: Connection> Presentations<C> {
             .is_some_and(|index| self.attached[index].ended)
     }
 
-    /// The gone checks the origin answered without ending their session, or whose stream stopped or lost its link
-    /// first, since the last call: the listing decides them.
-    pub(crate) fn take_unended(&mut self) -> Vec<GoneCheck> {
+    /// The end checks the origin answered without ending their session, or whose stream stopped or lost its link
+    /// first, since the last call: the origin is asked about them.
+    pub(crate) fn take_unended(&mut self) -> Vec<EndCheck> {
         self.attached
             .iter_mut()
             .flat_map(|attached| std::mem::take(&mut attached.unended))
@@ -809,13 +809,13 @@ impl<C> Attached<C> {
         }
     }
 
-    /// Stops the stream, reporting nothing; its gone checks go to the listing, as no answer comes now.
+    /// Stops the stream, reporting nothing; its end checks are handed back, as no answer comes now.
     fn stop(&mut self) {
         self.client.stop();
         self.release_settling();
     }
 
-    /// Hands the gone checks waiting for an answer to the listing: the answer came, or the link that would carry it is
+    /// Hands the end checks waiting for an answer back: the answer came, or the link that would carry it is
     /// gone.
     fn release_settling(&mut self) {
         let waiting = std::mem::take(&mut self.settling);

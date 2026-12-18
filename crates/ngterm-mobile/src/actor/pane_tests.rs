@@ -2,7 +2,7 @@
 //! the fake transport's channels driven from the test thread. Each wait is bounded; events are read as they arrive.
 
 use std::sync::mpsc::{self, Receiver, RecvTimeoutError, Sender};
-use std::sync::{Arc, Mutex, PoisonError};
+use std::sync::{Arc, LazyLock, Mutex, PoisonError};
 use std::thread;
 use std::time::{Duration, Instant};
 
@@ -34,6 +34,11 @@ pub(super) const SIZE: PaneSize = PaneSize {
     cell_width: 9,
     cell_height: 18,
 };
+
+/// The command that asks the origin which panes run.
+pub(super) static LIVE_LIST: LazyLock<String> = LazyLock::new(|| {
+    ngterm_core::remote::ssh::control_tail(ngterm_core::remote::origin::OriginShell::Posix, &["live", "list"])
+});
 
 pub(super) struct Recorder(Mutex<Sender<MobileEvent>>);
 
@@ -124,6 +129,8 @@ impl Fixture {
     pub(super) fn connected_timed(listings: Vec<Script>, timing: InputTiming) -> Self {
         let transport = FakeTransport::new();
         transport.script_sequence(&tree_tail(ngterm_core::remote::origin::OriginShell::Posix), listings);
+        // an origin whose CLI has no such listing: an attach's own exit decides
+        transport.script(&LIVE_LIST, Script::failing(64, "unknown subcommand"));
         let (events, received) = mpsc::channel();
         let sink: Arc<dyn EventSink> = Arc::new(Recorder(Mutex::new(events)));
         let core = MobileCore::with_timing(transport.clone(), sink, timing).unwrap();

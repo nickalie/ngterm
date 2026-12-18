@@ -32,6 +32,7 @@
 
 mod catalogs;
 mod chats;
+mod ends;
 mod inputs;
 
 #[cfg(test)]
@@ -42,6 +43,8 @@ mod catalog_tests;
 mod chat_tests;
 #[cfg(test)]
 mod clipboard_tests;
+#[cfg(test)]
+mod end_tests;
 #[cfg(test)]
 mod input_tests;
 #[cfg(test)]
@@ -88,8 +91,8 @@ use crate::catalog::operations::{self, Operation, Settled};
 use crate::chat::input::{Action, AgentInputOutcome, InputTiming};
 use crate::chat::{AgentCommand, ChatEvent, ChatKey, Chats, UploadCancel};
 use crate::note;
-use crate::pane::{self, ClipboardReply, ClipboardWriteStatus, GoneCheck, GoneOutcome, Note, PaneRef, Panes, Target};
-use crate::presentation::{self, AskReply, ChannelLinks, LinkEvent, PickReply, Presentations, Reporter};
+use crate::pane::{self, ClipboardReply, ClipboardWriteStatus, EndOutcome, Note, PaneRef, Panes, Target};
+use crate::presentation::{self, AskReply, ChannelLinks, LinkEvent, PickReply, Presentations, Reporter, StreamState};
 use crate::reconnect::Retry;
 use crate::sessions::{self, RemoteSession};
 use crate::transport::{Connection, Learned, Transport, TransportError};
@@ -480,6 +483,17 @@ impl<T: Transport> State<T> {
                 _ => None,
             })
             .collect();
+        let back: Vec<(String, String)> = events
+            .iter()
+            .filter_map(|event| match event {
+                MobileEvent::SessionConnection {
+                    machine_id,
+                    session_id,
+                    state: StreamState::Connected,
+                } => Some((machine_id.clone(), session_id.clone())),
+                _ => None,
+            })
+            .collect();
         let events = events
             .into_iter()
             .map(|event| catalogs::as_shown(self, event))
@@ -493,13 +507,19 @@ impl<T: Transport> State<T> {
         for (machine_id, session_id) in ended {
             let keys = self.panes.borrow().checking(&machine_id, &session_id);
             for key in keys {
-                let events = self.panes.borrow_mut().gone_checked(key, GoneOutcome::Ended);
+                let events = self.panes.borrow_mut().end_checked(key, EndOutcome::Ended);
                 self.emit_all(events);
+            }
+        }
+        for (machine_id, session_id) in back {
+            let checks = self.panes.borrow_mut().stream_back(&machine_id, &session_id);
+            for check in checks {
+                ends::ask(self, check);
             }
         }
         let unended = self.presentations.borrow_mut().take_unended();
         for check in unended {
-            list_gone(self, check);
+            ends::ask(self, check);
         }
         self.report_leads();
     }
@@ -1746,55 +1766,8 @@ async fn pane_notes<T: Transport>(state: Weak<State<T>>, mut inbox: mpsc::Unboun
         let handled = state.panes.borrow_mut().note(note);
         state.emit_all(handled.events);
         if let Some(check) = handled.check {
-            check_gone(&state, check);
+            ends::check(&state, check);
         }
         state.report_leads();
     }
-}
-
-/// Tells whether a pane whose attach printed the gone guard's line lost its session: a session its origin ended ends
-/// unseen; otherwise an origin that sends `ended` is asked first, and an `ended` it queued ahead of its answer ends the
-/// session unseen ([`State::presented`]); its answer, or no such stream, leaves it to the listing ([`list_gone`]).
-fn check_gone<T: Transport>(state: &Rc<State<T>>, check: GoneCheck) {
-    if state.presentations.borrow().ended(&check.machine_id, &check.session_id) {
-        let events = state.panes.borrow_mut().gone_checked(check.key, GoneOutcome::Ended);
-        state.emit_all(events);
-        return;
-    }
-    if state.presentations.borrow_mut().ask_ended(check.clone()) {
-        return;
-    }
-    list_gone(state, check);
-}
-
-/// Reads the machine's listing to tell whether a pane whose attach printed the gone guard's line lost its session:
-/// gone when the listing no longer holds it. The listing is kept and reported as any other; a machine with no
-/// connection, or a listing that fails, leaves the pane's exit a plain one.
-fn list_gone<T: Transport>(state: &Rc<State<T>>, check: GoneCheck) {
-    let link = state.connections.borrow().get(&check.machine_id).map(|link| OnMachine {
-        connection: Rc::clone(&link.connection),
-        host: shown_name(&link.machine),
-    });
-    let Some(link) = link else {
-        let events = state.panes.borrow_mut().gone_checked(check.key, GoneOutcome::Listed);
-        state.emit_all(events);
-        return;
-    };
-    let state = Rc::clone(state);
-    tokio::task::spawn_local(async move {
-        let listing = state.begin_listing();
-        let outcome = match sessions::list(&*link.connection, &link.host).await {
-            Ok(tree) => {
-                let tree = with_skipped_app(&state, &check.machine_id, tree);
-                let gone = !tree
-                    .apps()
-                    .any(|app| app.sessions.iter().any(|listed| listed.id == check.session_id));
-                listed(&state, &link, &check.machine_id, tree, listing.began);
-                if gone { GoneOutcome::Gone } else { GoneOutcome::Listed }
-            }
-            Err(_) => GoneOutcome::Listed,
-        };
-        let events = state.panes.borrow_mut().gone_checked(check.key, outcome);
-        state.emit_all(events);
-    });
 }

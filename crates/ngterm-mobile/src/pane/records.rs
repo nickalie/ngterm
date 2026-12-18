@@ -39,8 +39,8 @@ pub enum PaneEnd {
     /// terminal on its own, once its machine is connected.
     Lost { reason: String },
     /// The program exited: its status (`None` when unknown or when a signal ended it) and the signal that ended it.
-    /// The terminal keeps the last screen; the pane attaches again by itself only when the machine respawned its
-    /// shell.
+    /// The terminal keeps the last screen; the pane attaches again by itself when the machine respawned its shell, or
+    /// tells later that it runs.
     Exited { code: Option<u32>, signal: Option<String> },
     /// The session is gone from its machine: final, nothing attaches it again.
     Gone,
@@ -50,7 +50,8 @@ pub enum PaneEnd {
 /// `RemotePaneNotice`).
 #[derive(Debug, Clone, PartialEq, Eq, uniffi::Enum)]
 pub enum PaneNotice {
-    /// The link went and the pane waits to attach again: `reason` is why the link went, as the transport said.
+    /// The pane waits to attach again: its link went, or its attach ended and its machine does not tell if it still
+    /// runs. `reason` is why, as the transport or the machine said.
     Reconnecting { reason: String },
     /// The session ended on its machine while its origin did not end it for this app ("SESSION on HOST ended").
     Ended,

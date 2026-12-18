@@ -48,7 +48,7 @@ pub mod client;
 mod companion_page;
 pub(crate) mod companions;
 pub mod connect_timeout;
-pub(crate) mod ended_rows;
+pub mod ended_rows;
 pub(crate) mod follow;
 pub mod frames;
 /// One parent and its freshly discovered companion group.
