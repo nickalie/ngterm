@@ -116,7 +116,9 @@ pub struct ServerConfig {
     pub client_queue_limit: usize,
     /// How often a client that falls behind is resynced before it is disconnected.
     pub resync_budget: ResyncBudget,
-    /// How long a forced kill of a session waits after the hangup before it kills ([`pane::KILL_GRACE`]).
+    /// How long a forced kill of a session waits after the hangup before it kills ([`pane::KILL_GRACE`]). A grace
+    /// longer than the pane's 5 s reap hold lets the program be reaped before the kill, which then does not signal its
+    /// group.
     pub kill_grace: Duration,
     /// Whether it hands its sessions over when asked ([`Support::of_this_host`]).
     pub handoff: Support,

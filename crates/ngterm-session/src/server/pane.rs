@@ -17,7 +17,7 @@
 //! - the shutdown signals the child's process group through `ngterm-pty`'s [`Killer`] and, on Unix, every other
 //!   process of its session (herdr's session process list, [`crate::job::session_members`]), so a job-controlling
 //!   shell's jobs in groups of their own are reached too; on Windows the child's job, its whole tree. A hangup, then
-//!   a kill after [`KILL_GRACE`] or once the child, the PTY and the session's other processes ended (herdr's
+//!   a kill after the pane's grace ([`PaneConfig::kill_grace`]) or once the child, the PTY and the session's other processes ended (herdr's
 //!   terminate step dropped), the child left unreaped meanwhile, so its group and its session, which its id names,
 //!   are still reached once it exited and cannot be reused;
 //! - a kill reports whether the program ended, in place of herdr's grace after the kill: its exit seen within
@@ -144,7 +144,7 @@ pub const SNAPSHOT_WAIT: Duration = Duration::from_secs(2);
 #[cfg(unix)]
 const SESSION_POLL: Duration = Duration::from_millis(20);
 /// How long the waiter holds off reaping the program for a kill under way, which holds it for the hangup, at most
-/// [`KILL_GRACE`] and the kill; past it the program is reaped, and the kill then signals nothing.
+/// [`PaneConfig::kill_grace`] and the kill; past it the program is reaped, and the kill then signals nothing.
 const REAP_HOLD_LIMIT: Duration = Duration::from_secs(5);
 /// How long a kill that saw the program exit waits for its end to be recorded: the most the waiter waits after the
 /// exit, for the PTY's end and for a kill's hold on the reaping. Reached only by a waiter that never records the end.
@@ -191,7 +191,8 @@ pub struct PaneConfig {
     pub delegation_wait: Duration,
     /// How long a Kitty barrier waits for the reply owner's completion ([`KITTY_WAIT`]).
     pub kitty_wait: Duration,
-    /// How long a forced kill waits after the hangup before it kills ([`KILL_GRACE`]).
+    /// How long a forced kill waits after the hangup before it kills ([`KILL_GRACE`]). A grace longer than the 5 s
+    /// reap hold lets the program be reaped before the kill, which then does not signal its group.
     pub kill_grace: Duration,
     /// What runs a held program on Unix ([`SessionSpec::hold`]): `<runner> held -- <program> <argument>...` waits on
     /// its gate and then runs the program in its place ([`super::held`]). This executable, the session server; `None`
@@ -1264,7 +1265,8 @@ impl Pane {
     /// session's leader exits), then a kill of both, which ends a process that ignores the hangup, in the program's
     /// group or in one of its own (a job-controlling shell's `nohup` or `disown`ed job). A stopped member of the
     /// foreground job is continued once the program exited, so it has that grace too. The program is held
-    /// unreaped throughout, so its group and its session, both named by its id, are still reached once it exited.
+    /// unreaped for up to [`REAP_HOLD_LIMIT`], so its group and its session, both named by its id, are still reached
+    /// once it exited.
     /// Nothing once it is being reaped: its id may be reused by then.
     ///
     /// # Errors

@@ -1,5 +1,4 @@
-use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Condvar, Mutex};
 
 use super::*;
 
@@ -284,13 +283,20 @@ fn a_job_whose_shell_is_gone_is_hung_up_then_continued_before_the_call_returns()
 
 #[test]
 fn a_job_whose_shell_still_ends_is_continued_after_the_call() {
-    let shell_gone = Arc::new(AtomicBool::new(false));
+    let shell_gone = Arc::new((Mutex::new(false), Condvar::new()));
     let gone = Arc::clone(&shell_gone);
+    let caller = std::thread::current().id();
     let sent = Arc::new(Mutex::new(Vec::new()));
     let log = Arc::clone(&sent);
     let sweeper = Sweeper::new(
         Box::new(move || {
-            let shell = (!gone.load(Ordering::SeqCst)).then(running_shell);
+            let (flag, changed) = &*gone;
+            let mut ended = flag.lock().unwrap();
+            // the resume thread sees the shell end only once the test says so, however late that is
+            while std::thread::current().id() != caller && !*ended {
+                ended = changed.wait(ended).unwrap();
+            }
+            let shell = (!*ended).then(running_shell);
             Some(shell.into_iter().chain([stopped(300, 11)]).collect())
         }),
         Box::new(move |signal, record| log.lock().unwrap().push((signal, record.pid))),
@@ -298,7 +304,8 @@ fn a_job_whose_shell_still_ends_is_continued_after_the_call() {
     sweeper.hang_up(left());
     // the shell ends only after the call returned: a call that waited for it would never see that
     assert_eq!(*sent.lock().unwrap(), [(Signal::HangUp, 300)]);
-    shell_gone.store(true, Ordering::SeqCst);
+    *shell_gone.0.lock().unwrap() = true;
+    shell_gone.1.notify_all();
     let deadline = Instant::now() + Duration::from_secs(60);
     while sent.lock().unwrap().len() < 2 {
         assert!(Instant::now() < deadline, "the stopped job was never continued");

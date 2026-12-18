@@ -2202,10 +2202,11 @@ mod tests {
         drop(pane);
         until("the job never acted on the hangup", || hung_up.exists());
         until("the job never ended", || {
-            !read_table()
-                .unwrap_or_default()
-                .iter()
-                .any(|entry| entry.record.pid == job && entry.activity != Activity::Ended)
+            read_table().is_some_and(|table| {
+                !table
+                    .iter()
+                    .any(|entry| entry.record.pid == job && entry.activity != Activity::Ended)
+            })
         });
         // its pid may be another process's by now
         std::mem::forget(reap);
