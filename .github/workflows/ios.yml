@@ -479,8 +479,13 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - leg: restarts
-            tests: RestartsOnAMachineTests
+          - leg: restarts-1
+            tests: >-
+              RestartsOnAMachineTests/testAPaneRestartedOnItsMachineShowsTheNewProgramAndNoExit
+              RestartsOnAMachineTests/testAPaneWaitsForItsMachinesAppAndATapBringsItBack
+          - leg: restarts-2
+            tests: >-
+              RestartsOnAMachineTests/testAProgramThatEndsShowsItsExitAfterAFewSeconds
           - leg: notices
             tests: >-
               NoticesOnAMachineTests/testADroppedLinkShowsTheReconnectPanelAndATapOnItRetriesNow
@@ -497,6 +502,7 @@ jobs:
       - *prebuilt-core
       - *host-monitor
       - name: the e2e tests
+        timeout-minutes: 75
         env:
           TESTS: ${{ matrix.tests }}
         run: |
