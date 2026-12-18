@@ -1612,7 +1612,8 @@ def reap_live_sessions(instance: Instance, settle: float = REAP_SETTLE) -> list[
     refuses it outright, so both are waited for until `settle` runs out. A session with companions starts its shell
     again when its last pane exits (upstream's respawn on last pane exit), under the same daemon name with another
     leader, so a daemon listed with a leader not yet killed is killed again, `REAP_KILLS` times at most. A scratch
-    daemon, which `live.kill` refuses, ends with its session, after the panes (`_end_daemon`).
+    daemon, which `live.kill` refuses, ends with its session, after the panes (`_end_daemon`); the scratch of an
+    unindexed window stays for the stop's session-server fallback.
     """
     steps: list[str] = []
     deadline = clock.monotonic() + settle
@@ -1640,15 +1641,24 @@ def reap_live_sessions(instance: Instance, settle: float = REAP_SETTLE) -> list[
 
 def _end_daemon(instance: Instance, entry: dict[str, Any]) -> str:
     """Ends one claimed daemon; the step to report. `live.kill` takes only a left or right pane (upstream's
-    `killArguments`), so a scratch daemon ends with its session, which a single-target `session.close` closes at once."""
+    `killArguments`), so a scratch daemon ends with its session, which a single-target `session.close` closes at once.
+    `session.close` finds a session only in an open window, so a closed one is opened again first."""
     window = {"window": entry["windowID"]} if entry.get("windowID") else {}
     if entry["pane"] in KILLABLE_PANES:
         command = instance.vocabulary.command("live.kill")
         response = instance.request(command, entry["sessionID"], pane=entry["pane"], force=True, **window)
     else:
         command = "session.close"
-        response = instance.request(command, entry["sessionID"], **window)
+        response = _reopen(instance, entry) or instance.request(command, entry["sessionID"], **window)
     return f"{command} {_daemon_key(entry)}: {'ok' if response.ok else response.error}"
+
+
+def _reopen(instance: Instance, entry: dict[str, Any]) -> Response | None:
+    """Opens the closed window of a row; its refusal, else None."""
+    if entry.get("windowState") != "closed" or not entry.get("windowID"):
+        return None
+    response = instance.request("window.select", entry["windowID"])
+    return None if response.ok else response
 
 
 def _listed(instance: Instance) -> str:

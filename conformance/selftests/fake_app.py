@@ -8,11 +8,12 @@ exit 134 instead, without a core). FAKE_TERM=quit: SIGTERM exits 0, as the app's
 JSON for the `version` result. FAKE_LIVE_LIST: JSON replacing the `<group>.list` result. FAKE_LIVE_GROUP: the live-session
 group's name, by default the one of the implementation whose prefix the adapter set (the Rust build's `live`, the
 Swift reference's own under `AGTERM_`); the fake answers `<group>.list` under the result key `<group>`.
-`fake.adopt {pid, session?, pane?, daemon?, respawn?}` makes that pid a claimed daemon (listed as its `leaderPID`)
+`fake.adopt {pid, session?, pane?, daemon?, respawn?, closed?}` makes that pid a claimed daemon (listed as its `leaderPID`)
 which `<group>.kill` terminates; killing a left pane promotes the session's right pane into the left slot, as upstream
 does, and a daemon with `respawn` pids left takes the next one as its leader under the same name, as a session with
 companions starts its shell again. `<group>.kill` refuses any other pane (a `scratch` one) as upstream does;
-`session.close` terminates every daemon of its target session, its scratch's included.
+`session.close` terminates every daemon of its target session, its scratch's included, and refuses one in a
+`closed` window (listed as `windowState: closed`) until `window.select w1` opens it, as the Rust build does.
 `tree` serves a settable tree (`fake.set_tree {tree?, error?, delay?}`); `events.read` serves a ring with
 upstream's cursor semantics, appended to by `fake.emit {kind, session?, payload?, delay?}`. A delay applies the
 change from a timer after the reply, as an app does work after acknowledging a command.
@@ -281,6 +282,7 @@ def handle(request: dict) -> dict:
                 "sessionID": args.get("session", f"s{pid}"),
                 "pane": args.get("pane", "left"),
                 "respawn": [int(pid) for pid in args.get("respawn", [])],
+                "closed": bool(args.get("closed")),
             }
         )
         return {"ok": True}
@@ -296,6 +298,7 @@ def handle(request: dict) -> dict:
                 "sessionID": d["sessionID"],
                 "pane": d["pane"],
                 "windowID": "w1",
+                "windowState": "closed" if d["closed"] else "open",
                 "leaderPID": d["pid"],
             }
             for d in sorted(daemons, key=lambda d: d["daemon"])
@@ -321,9 +324,15 @@ def handle(request: dict) -> dict:
         closed = [d for d in daemons if d["sessionID"] == request.get("target")]
         if not closed:
             return {"ok": False, "error": f"no such session: {request.get('target')}"}
+        if any(d["closed"] for d in closed):
+            return {"ok": False, "error": "window not open — window.select it first"}
         for daemon in closed:
             os.kill(daemon["pid"], signal.SIGTERM)
             daemons.remove(daemon)
+        return {"ok": True}
+    if cmd == "window.select" and request.get("target") == "w1":
+        for daemon in daemons:
+            daemon["closed"] = False
         return {"ok": True}
     return {"ok": False, "error": f"unknown command: {cmd}"}
 

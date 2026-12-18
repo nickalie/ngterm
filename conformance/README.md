@@ -514,8 +514,9 @@ that could reach it:
   through their own server (`ngterm-session kill`) and reports them. `agterm_conformance.live_reset` makes the sessions that a reset takes.
 - `adapter.launch_again(instance, *arguments)` starts the binary a second time with the app id of `instance`, and waits
   for its end: the second launch gives its request to the running app.
-- Stopping reaps Live daemons over the protocol (`live.kill`, in the adapter's vocabulary,
-  [docs/rust-build.md](docs/rust-build.md)), SIGTERMs only the launched pid and an app that started again, and fails on the Rust build's session
+- Stopping reaps Live daemons over the protocol (`live.kill` for a left or right pane, in the adapter's vocabulary,
+  [docs/rust-build.md](docs/rust-build.md), then `session.close` of its session for a scratch, after `window.select`
+  of a closed window), SIGTERMs only the launched pid and an app that started again, and fails on the Rust build's session
   server (`ngterm-session server <its namespace>`) or a process left with its `NGTERM_LIVE_DIR`, once the server's idle
   grace has passed, or on any of the reference's daemon or session-host processes left with its directory variable.
   The macOS session host outlives the app by design: the harness ends only the one started from the instance's own

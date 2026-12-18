@@ -1303,6 +1303,7 @@ def test_a_refused_kill_is_not_retried(roots: list[Path], fake_bin: Path, monkey
     adapter.stop(instance)
 
 
+@pytest.mark.parametrize("closed", [False, True], ids=["open", "closed"])
 @pytest.mark.parametrize("group", ["zmx", "live"])
 def test_a_split_row_with_a_scratch_ends_each_pane_and_closes_the_session_for_its_scratch(
     roots: list[Path],
@@ -1311,6 +1312,7 @@ def test_a_split_row_with_a_scratch_ends_each_pane_and_closes_the_session_for_it
     daemons: list[subprocess.Popen[bytes]],
     monkeypatch: pytest.MonkeyPatch,
     group: str,
+    closed: bool,
 ) -> None:
     monkeypatch.setenv("FAKE_LIVE_GROUP", group)
     adapter = UpstreamVocabularyAdapter(fake_bin) if group == "zmx" else LiveVocabularyAdapter(fake_bin)
@@ -1321,7 +1323,7 @@ def test_a_split_row_with_a_scratch_ends_each_pane_and_closes_the_session_for_it
     for pane, name in (("scratch", "a-scratch"), ("left", "b-left"), ("right", "c-right")):
         pid = spawn_daemon(tmp_path, "zmx" if group == "zmx" else "ngterm-session", instance.live_dir, daemons,
                            variable=variable)
-        assert instance.request("fake.adopt", pid=pid, session="s1", pane=pane, daemon=name).ok
+        assert instance.request("fake.adopt", pid=pid, session="s1", pane=pane, daemon=name, closed=closed).ok
     steps = base.reap_live_sessions(instance, settle=0)
     assert steps[1:4] == [f"{group}.kill b-left: ok", f"{group}.kill c-right: ok", "session.close a-scratch: ok"]
     assert steps[-1] == "left listed: nothing"
