@@ -16,7 +16,7 @@ import org.junit.runner.RunWith
 /**
  * Two restarts of the shown pane on its machine (`ngtermctl session restart`), seconds apart: the same pane shows each
  * new program and takes what the phone types, with no exit, ended or reconnecting word on the way, and the machine's
- * list still has one row for the session.
+ * list still has one row for the session. The phone drives the pane before, so it drives each new program with no tap.
  *
  * A job of the session's own shell asks for the restarts, in a process session of its own, so it outlives the shell.
  * Against a real ngterm machine, as [SessionLinkDriver] says; a class of its own, so it runs in an app process of its
@@ -51,25 +51,23 @@ class PaneRestartedE2eTest {
                     text(R.string.session_gone_title, session),
                     text(R.string.session_notice_ended_title, session, MACHINE),
                     text(R.string.session_notice_lost_title, MACHINE),
+                    text(R.string.session_follower_title),
                 )
             val seen = mutableSetOf<String>()
-            val driving = hasText(text(R.string.session_follower_title))
             listOf("first-42", "second-43").forEach { printed ->
                 val back =
                     runCatching {
                         compose.waitUntil(CONNECT_WAIT_MS) {
                             forbidden.filterTo(seen) { nodes(hasText(it)) > 0 }
-                            nodes(driving) > 0 || printed in terminalText()
+                            printed in terminalText()
                         }
                     }.isSuccess
                 screenshot("restarted-$printed")
                 assertTrue("the pane never came back for $printed; seen $seen:\n${terminalText()}", back)
-                // the machine's own attach leads the new program, and its cover hides the screen
-                driveThePane()
-                awaitTerminal(printed)
             }
             assertEquals("shown over the restarted pane", emptySet<String>(), seen)
 
+            focusTheTerminal()
             run("echo typed-\$((40 + 4))\n")
             awaitTerminal("typed-44")
 
@@ -83,7 +81,7 @@ class PaneRestartedE2eTest {
         /** Past the time the phone takes to show that the script is armed. */
         const val RESTART_DELAY_S = 4
 
-        /** Past the time the phone takes to drive the first program, well inside the minute an attach settles in. */
+        /** Past the time the phone takes to show the first program, well inside the minute an attach settles in. */
         const val BETWEEN_S = 25
     }
 }
