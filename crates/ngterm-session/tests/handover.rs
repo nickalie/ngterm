@@ -10,6 +10,7 @@ mod support;
 #[expect(dead_code, reason = "the helpers serve the client and host tests alike")]
 mod peer;
 
+#[cfg(unix)]
 #[path = "support/older.rs"]
 mod older;
 
