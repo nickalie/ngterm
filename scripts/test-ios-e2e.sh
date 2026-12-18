@@ -130,7 +130,7 @@ for candidate in "$(command -v sshd 2>/dev/null || true)" /usr/sbin/sshd; do
 done
 [[ -n "$SSHD" ]] || die "no sshd on this Mac"
 
-scripts/build-ios.sh --profile "$PROFILE" build
+scripts/build-ios.sh --prebuilt-core --profile "$PROFILE" build
 eval "$(scripts/setup-ios.sh --check)"
 cargo build -p ngterm-headless -p ngterm-ctl -p ngterm-session
 

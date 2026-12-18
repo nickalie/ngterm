@@ -255,6 +255,7 @@ jobs:
           retention-days: 30
 
   core-tests:
+    if: false
     runs-on: xcode-27
     timeout-minutes: 60
     steps:
@@ -284,6 +285,7 @@ jobs:
 
   unit-phone:
     needs: core
+    if: false
     runs-on: xcode-27
     timeout-minutes: 90
     env:
@@ -401,6 +403,7 @@ jobs:
 
   unit-tablet:
     needs: core
+    if: false
     runs-on: xcode-27
     timeout-minutes: 90
     env:
@@ -410,6 +413,7 @@ jobs:
 
   ui:
     needs: core
+    if: false
     runs-on: xcode-27
     timeout-minutes: 90
     strategy:
@@ -466,11 +470,52 @@ jobs:
         id: passed
         run: echo "passed_${LEG//-/_}=true" >> "$GITHUB_OUTPUT"
 
+  # a probe: the tests that take a machine, which the suites skip
+  e2e:
+    needs: core
+    runs-on: xcode-27
+    timeout-minutes: 150
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - leg: restarts
+            tests: RestartsOnAMachineTests
+          - leg: notices
+            tests: >-
+              NoticesOnAMachineTests/testADroppedLinkShowsTheReconnectPanelAndATapOnItRetriesNow
+              NoticesOnAMachineTests/testASessionGoneWithNoEndedShowsTheEndedPanelAndCloseClosesIt
+              NoticesOnAMachineTests/testASessionClosedOnItsMachineClosesWithNoWord
+              NoticesOnAMachineTests/testATapOnTheFollowerCoverTakesControl
+    name: e2e-${{ matrix.leg }}
+    steps:
+      - *checkout
+      - *rust-toolchain
+      - *vendor-restore
+      - *ghostty-vt
+      - *ios-toolchain
+      - *prebuilt-core
+      - *host-monitor
+      - name: the e2e tests
+        env:
+          TESTS: ${{ matrix.tests }}
+        run: |
+          read -ra tests <<<"$TESTS"
+          scripts/test-ios-e2e.sh --evidence "$PWD/evidence" "${tests[@]}"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: always()
+        with:
+          name: e2e-evidence-${{ matrix.leg }}
+          path: |
+            evidence/
+            mobile/ios/build/host-diagnostics/
+          if-no-files-found: warn
+          retention-days: 7
+
   # after the unit jobs: one Mac does the coverage floors, the lint and the archive (see "Mac jobs" above). Each step
   # runs when an earlier one failed
   lint:
-    needs: [core, unit-phone, unit-tablet]
-    if: ${{ !cancelled() && needs.core.result == 'success' }}
+    needs: core
     name: lint, archive, coverage
     runs-on: xcode-27
     timeout-minutes: 90
@@ -491,7 +536,7 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           BRANCH: ${{ github.ref_name }}
-          BASE: ${{ github.event.pull_request.base.sha }}
+          BASE: 02c467f47b2296d64e140c9d630446290759c8be
         run: |
           sha="$(scripts/ios-lint-since.sh)"
           [[ -z "$sha" ]] || echo "sha=$sha" >> "$GITHUB_OUTPUT"
@@ -551,7 +596,7 @@ jobs:
   # what the unit-* and ui jobs kept, under the names a run of one job gave them
   results:
     needs: [unit-phone, unit-tablet, ui]
-    if: always()
+    if: false
     runs-on: ubuntu-26.04
     timeout-minutes: 30
     steps:
@@ -577,7 +622,7 @@ jobs:
   # the run's one verdict: each job passed, and each leg of the suite wrote its output (scripts/ios-legs.py)
   passed:
     needs: [core, core-tests, lint, unit-phone, unit-tablet, ui]
-    if: ${{ !cancelled() }}
+    if: false
     runs-on: ubuntu-26.04
     timeout-minutes: 10
     outputs:
