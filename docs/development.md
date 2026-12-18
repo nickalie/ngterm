@@ -99,7 +99,8 @@ Linux build unless it names another OS.
   the workspace row menu, which keeps the workspace, and a Close Sessions submenu on the session row menu (Close Other
   Sessions, Close Sessions Above, Close Sessions Below, Close All Sessions). The submenu acts on the clicked row's
   workspace, not on the selection, and includes rows that a search, a fold or the flagged view hides. Thus these items
-  always ask first, as Delete Workspace does. The flat flagged lists have their own order, so Above and Below are
+  always ask first, as Delete Workspace does, except in a connected remote window, where rows with nothing left running
+  on the server close with no question. The flat flagged lists have their own order, so Above and Below are
   disabled there. The parent of a clicked companion stays open, except for Close All Sessions.
 - Attached rows show at once after a relaunch, as upstream's do (#999). Each window's file keeps the row itself, so the
   row is back under its id, in its place, before its machine answers
