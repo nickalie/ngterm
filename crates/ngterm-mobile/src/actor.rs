@@ -1627,7 +1627,8 @@ fn noted_link(pane: &PaneRef, target: Option<&RemoteSession>, relisted: bool) {
     );
 }
 
-/// A waiting pane tried again now: its machine, while it waits to reconnect, and the pane's own backoff.
+/// A waiting pane tried again now: its machine, while it waits to reconnect, and the pane's own backoff or the question
+/// to its origin.
 fn retry_pane<T: Transport>(state: &Rc<State<T>>, pane: &PaneRef) {
     note!(
         INFO,

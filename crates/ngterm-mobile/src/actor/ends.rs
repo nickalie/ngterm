@@ -7,6 +7,7 @@
 //! - No answer, a refusal (the origin's app restarts) or an inventory that cannot tell ends nothing: the origin is asked
 //!   again on the reconnect schedule.
 //! - An origin whose CLI has no `live list` never tells, so the attach's own exit decides.
+//! - A pane already shown exited is read once: it attaches again, or its session is gone, or it stays as it is.
 
 use std::rc::Rc;
 
@@ -65,12 +66,19 @@ async fn settle<T: Transport>(state: Rc<State<T>>, check: EndCheck, question: Qu
     loop {
         match read(&state, &check, &question).await {
             Told::Runs => return decide(&state, check.key, EndOutcome::Runs),
-            Told::Never => return conclude(&state, &check, question.gone, EndOutcome::Exited).await,
             Told::Stopped { listed: false } => return conclude(&state, &check, true, EndOutcome::Gone).await,
+            _ if question.shown_exited => return,
+            Told::Never => return conclude(&state, &check, question.gone, EndOutcome::Exited).await,
             Told::Stopped { listed: true } => {
                 stopped += 1;
                 if stopped >= READS {
-                    return conclude(&state, &check, question.gone, EndOutcome::Exited).await;
+                    // not `live tree`, which leaves out a session whose panes do not run
+                    let outcome = if question.gone {
+                        EndOutcome::Missing
+                    } else {
+                        EndOutcome::Exited
+                    };
+                    return decide(&state, check.key, outcome);
                 }
                 failures = 0;
                 unanswered(&state, check.key, None);

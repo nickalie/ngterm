@@ -570,8 +570,9 @@ and how this build does it where the OS matters:
   the pauses over and closes nothing. A row that comes back from an undo keeps this state. When the row's stream comes back, the viewer asks about a pane with the ended
   panel again; the panel stays during that read, and a key still closes it. Upstream shows the ended panel at once.
   The Android and iOS apps close such a session and show the same panels, with a tap to retry. They ask the origin by
-  the same rules when the attach of a pane ends, and show "The program exited" only when the origin tells that the pane
-  does not run.
+  the same rules when the attach of a pane ends, and show "The program exited" when the origin tells that the pane
+  does not run. An origin whose `ngtermctl` has no `live list` cannot tell, so there the end of the attach shows it at
+  once.
 - Top-level sessions (v0.44): sessions can sit in no workspace, above the first workspace row (File ▸ New Top-Level
   Session, a drop above the first workspace, Move to ▸ Top-Level Sessions). `tree` shows them in a workspace node with
   `root: true`; `--workspace root` addresses them; the last named workspace can be deleted. The Android and iOS apps

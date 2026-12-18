@@ -209,8 +209,8 @@ fn dropped_and_back(world: &World, phone: &mut Client, session: &str) -> usize {
 }
 
 /// The phone shows a session and leaves it; while it is away the machine's session server dies, and the machine keeps
-/// the session as ended and sends no `ended` for it. Back on the session, the pane's attach finds it gone: the pane
-/// ends gone and says "ended".
+/// the session as ended and sends no `ended` for it. Back on the session, the pane's attach finds no live session:
+/// the pane says "ended", and is not gone for good, as the machine still has the session.
 fn a_session_gone_from_the_machine_shows_the_ended_panel(world: &World, phone: &mut Client) {
     let session = made_on_the_machine(world, "e2e-gone");
     let pane = show(phone, &session);
@@ -228,13 +228,13 @@ fn a_session_gone_from_the_machine_shows_the_ended_panel(world: &World, phone: &
     let shown = block_on(phone.core.show_pane(MACHINE_ID.to_owned(), session.clone(), pane, GRID))
         .expect("show the pane again");
     phone.terminal = Some(shown);
-    phone.wait("the pane gone", |seen| seen.gone.contains(&session));
     phone.wait("the ended panel", |seen| {
         seen.notices[notices..]
             .iter()
             .any(|(at, notice)| *at == session && *notice == Some(PaneNotice::Ended))
     });
     phone.settle(QUIET);
+    assert!(!phone.seen.gone.contains(&session), "{:?}", phone.seen);
     assert!(
         !phone.seen.ended.contains(&session),
         "the machine ended the session for the phone: {:?}",

@@ -235,7 +235,7 @@ pub enum MobileEvent {
     /// A shown pane's attach ended, as [`PaneEnd`] says; a pane covered for its role is no longer covered.
     PaneEnded { pane: PaneRef, end: PaneEnd },
     /// The panel along the bottom of a shown pane whose attach ended ([`PaneNotice`]); `None` takes it down (the pane
-    /// attached again).
+    /// attached again, or its machine answers again).
     PaneNotice { pane: PaneRef, notice: Option<PaneNotice> },
     /// A shown pane's program rang the bell.
     Bell { pane: PaneRef },
@@ -781,9 +781,9 @@ impl MobileCore {
         }))
     }
 
-    /// Try a waiting pane again now (a tap on its reconnecting panel or on its cover): a pane whose link went attaches
-    /// at once instead of after its backoff, and its machine, while it waits to reconnect, is tried at once. Any other
-    /// pane stays as it is.
+    /// Try a waiting pane again now (a tap on its reconnecting panel or on its cover): a pane that waits out a backoff
+    /// attaches at once, a pane whose machine did not tell what the end of its attach means is asked about at once,
+    /// and its machine, while it waits to reconnect, is tried at once. Any other pane stays as it is.
     ///
     /// # Errors
     ///

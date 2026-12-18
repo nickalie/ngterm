@@ -79,6 +79,18 @@ fn told(fixture: &Fixture) -> Vec<MobileEvent> {
         .collect()
 }
 
+const EXITED_1: PaneEnd = PaneEnd::Exited {
+    code: Some(1),
+    signal: None,
+};
+
+fn pane_end(fixture: &Fixture) -> PaneEnd {
+    fixture.next(|event| match event {
+        MobileEvent::PaneEnded { end, .. } => Some(end),
+        _ => None,
+    })
+}
+
 fn panel(fixture: &Fixture) -> Option<PaneNotice> {
     fixture.next(|event| match event {
         MobileEvent::PaneNotice { pane, notice } if pane == reference() => Some(notice),
@@ -162,10 +174,7 @@ fn a_program_that_ended_shows_its_exit_after_the_last_read() {
     while started.elapsed() < PAUSE * (READS - 3) {
         assert!(told(&fixture).is_empty(), "ended before the origin could restart it");
     }
-    let end = fixture.next(|event| match event {
-        MobileEvent::PaneEnded { end, .. } => Some(end),
-        _ => None,
-    });
+    let end = pane_end(&fixture);
     let exited = PaneEnd::Exited {
         code: Some(7),
         signal: None,
@@ -184,10 +193,7 @@ fn a_session_its_origin_no_longer_has_shows_the_ended_panel_at_once() {
     fixture.show();
     let first = fixture.attach();
     exit(first, 0);
-    let end = fixture.next(|event| match event {
-        MobileEvent::PaneEnded { end, .. } => Some(end),
-        _ => None,
-    });
+    let end = pane_end(&fixture);
     assert_eq!(end, PaneEnd::Gone);
     assert_eq!(panel(&fixture), Some(PaneNotice::Ended));
     assert_eq!(reads(&fixture), 1);
@@ -236,8 +242,16 @@ fn a_pane_restarted_again_soon_waits_before_it_attaches_and_shows_no_panel() {
     let before = Instant::now();
     exit(second, 1);
     assert!(!fixture.attaches_soon(), "it attached with no pause");
-    let _again = fixture.attach();
+    let third = fixture.attach();
     assert!(before.elapsed() >= Duration::from_millis(900), "{:?}", before.elapsed());
+    let before = Instant::now();
+    exit(third, 1);
+    let _again = fixture.attach();
+    assert!(
+        before.elapsed() >= Duration::from_millis(1900),
+        "{:?}",
+        before.elapsed()
+    );
     assert!(told(&fixture).is_empty(), "its origin answers, so nothing is lost");
 }
 
@@ -257,27 +271,63 @@ fn a_restart_announced_while_the_origin_is_asked_attaches_the_pane_at_once() {
     assert_eq!(reads(&fixture), asked, "an attached pane is asked about no more");
 }
 
-#[test]
-fn a_pane_shown_exited_attaches_when_its_sessions_stream_is_back_and_its_origin_runs_it() {
-    // an origin with no such listing leaves the exit as it is
-    let mut fixture = fixture(vec![Script::failing(64, "unknown subcommand"), pane_is("running")]);
+/// Shows the pane, and ends its attach on an origin that has no `live list` yet, which leaves the exit as it is.
+fn shown_exited(fixture: &mut Fixture) {
     fixture.show();
     let first = fixture.attach();
     exit(first, 1);
-    fixture.next(|event| {
-        matches!(
-            event,
-            MobileEvent::PaneEnded {
-                end: PaneEnd::Exited { .. },
-                ..
-            }
-        )
-        .then_some(())
-    });
+    assert_eq!(pane_end(fixture), EXITED_1);
     assert!(!fixture.attaches_soon());
+}
+
+#[test]
+fn a_pane_shown_exited_attaches_when_its_sessions_stream_is_back_and_its_origin_runs_it() {
+    let mut fixture = fixture(vec![Script::failing(64, "unknown subcommand"), pane_is("running")]);
+    shown_exited(&mut fixture);
+    let _stream = stream(&mut fixture, 0);
+    let _again = fixture.attach();
+}
+
+#[test]
+fn a_pane_shown_exited_stays_so_while_its_origin_does_not_list_it_running() {
+    for answer in [refusal(), pane_is("unreadable"), pane_is("absent")] {
+        let mut fixture = fixture(vec![Script::failing(64, "unknown subcommand"), answer]);
+        shown_exited(&mut fixture);
+        let _stream = stream(&mut fixture, 0);
+        std::thread::sleep(PAUSE + Duration::from_millis(300));
+        assert_eq!(told(&fixture), [], "the exit stays the last word");
+        assert_eq!(reads(&fixture), 2, "the stream's return reads once");
+    }
+}
+
+#[test]
+fn a_pane_shown_exited_is_gone_when_its_origin_no_longer_has_the_session() {
+    let mut fixture = Fixture::connected_with(vec![listing(true), listing(false)]);
+    let answers = vec![Script::failing(64, "unknown subcommand"), inventory(&[])];
+    fixture.transport.script_sequence(&LIVE_LIST, answers);
+    shown_exited(&mut fixture);
+    let _stream = stream(&mut fixture, 0);
+    assert_eq!(pane_end(&fixture), PaneEnd::Gone);
+    assert_eq!(panel(&fixture), Some(PaneNotice::Ended));
+}
+
+#[test]
+fn a_stopped_pane_whose_origin_still_has_the_session_is_not_gone_and_attaches_once_it_runs() {
+    // `live tree` leaves out a session whose panes do not run
+    let mut fixture = Fixture::connected_with(vec![listing(true), listing(false)]);
+    let mut answers: Vec<Script> = (0..READS).map(|_| pane_is("absent")).collect();
+    answers.push(pane_is("running"));
+    fixture.transport.script_sequence(&LIVE_LIST, answers);
+    fixture.show();
+    let first = fixture.attach();
+    send(&first.peer, format!("{SESSION_GONE}\r\n").as_bytes());
+    exit(first, 1);
+    assert_eq!(pane_end(&fixture), EXITED_1);
+    assert_eq!(panel(&fixture), Some(PaneNotice::Ended));
 
     let _stream = stream(&mut fixture, 0);
     let _again = fixture.attach();
+    assert_eq!(panel(&fixture), None, "the ended panel goes");
 }
 
 #[test]

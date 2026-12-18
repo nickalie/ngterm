@@ -59,7 +59,7 @@ impl RemoteLinkNotice {
 
 /// A pane that loses the link again this soon after attaching keeps its backoff, so a host that answers the probe but
 /// fails the attach is not retried every second.
-const SETTLE: Duration = Duration::from_secs(60);
+pub const SETTLE: Duration = Duration::from_secs(60);
 /// The longest reason a waiting pane shows, in characters.
 pub const REASON_LIMIT: usize = 200;
 

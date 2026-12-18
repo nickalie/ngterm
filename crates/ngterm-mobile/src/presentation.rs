@@ -337,7 +337,8 @@ struct Attached<C> {
     /// The picks shown and not yet answered or dismissed, with what their answer echoes.
     picks: HashMap<String, Handover>,
     /// The end checks of the session's panes waiting for the origin's answer to a ping: an `ended` queued ahead of
-    /// it ends the session unseen, the answer itself, a lost link or a stopped stream leaves them to the listing.
+    /// it ends the session unseen, the answer itself, a lost link or a stopped stream hands them back, and the
+    /// origin is asked about them.
     settling: Vec<EndCheck>,
     /// The end checks the origin answered without ending the session, or whose stream stopped or lost its link
     /// first: the origin is asked about them.
