@@ -2,7 +2,7 @@
 sessions only and never goes to the origin."""
 
 import pytest
-from agterm_conformance.match import assert_error, assert_ok, session_ids, window_ids
+from agterm_conformance.match import assert_error, assert_ok, session_ids
 from agterm_conformance.plugin import Ctl
 from agterm_conformance.remote_origin import BOTH_ORIGINS, ORIGIN_HOST, ssh_bound_request
 from agterm_conformance.wait import wait_until
@@ -18,8 +18,12 @@ pytestmark = [
 CONNECT = 60.0
 
 
+def _windows(viewer):
+    return assert_ok(viewer.request("window.list"))["windows"]
+
+
 def _state(viewer, window):
-    (node,) = [node for node in assert_ok(viewer.request("window.list"))["windows"] if node["id"] == window]
+    (node,) = [node for node in _windows(viewer) if node["id"] == window]
     return (node.get("remote") or {}).get("state")
 
 
@@ -39,7 +43,8 @@ def test_a_checked_close_refuses_an_attached_row_and_its_origin_keeps_it(remote_
             lambda response: any(row["id"] == sid for row in assert_ok(response)["remote"]["sessions"]),
         )
         local = assert_ok(ssh_bound_request(remote_viewer, "live.attach", sid, host=remote_origin.host))["id"]
-        (window,) = window_ids(remote_viewer.request("window.list"))
+        # a closed remote window stays in the list
+        (window,) = [node["id"] for node in _windows(remote_viewer) if not node.get("remote")]
         refused = remote_viewer.request("session.close.checked", local, window=window, expectCompanions=[])
         assert_error(refused, "session.close.checked requires a local session and local companions")
         assert local in session_ids(remote_viewer.tree())
@@ -54,6 +59,7 @@ def test_a_checked_close_refuses_an_attached_row_and_its_origin_keeps_it(remote_
 def test_a_checked_close_refuses_a_row_of_a_remote_window_and_its_origin_keeps_it(remote_origin, remote_viewer):
     origin = Ctl(remote_origin.instance)
     sid = assert_ok(origin.request("session.new", name="checked-close-window"))["id"]
+    window = None
     try:
         origin.wait_mounted(sid, "left")
         window = assert_ok(ssh_bound_request(remote_viewer, "window.remote.open", host=ORIGIN_HOST))["id"]
@@ -64,4 +70,8 @@ def test_a_checked_close_refuses_a_row_of_a_remote_window_and_its_origin_keeps_i
         assert sid in _rows(remote_viewer, window)
         assert sid in session_ids(origin.tree())
     finally:
-        assert_ok(origin.request("session.close", sid))
+        try:
+            if window is not None:
+                assert_ok(remote_viewer.request("window.close", window))
+        finally:
+            assert_ok(origin.request("session.close", sid))
