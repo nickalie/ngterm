@@ -33,11 +33,12 @@ pub fn hold_clipboard() -> JoinHandle<()> {
         // SAFETY: this thread made it.
         unsafe { DestroyWindow(window) };
     });
-    // A panic in the holder drops the sender, so the test fails here and does not hang.
-    let opened = held.recv_timeout(DEADLINE);
-    assert!(
-        opened.is_ok(),
-        "the holder thread did not open the clipboard: {opened:?}"
-    );
-    holder
+    if held.recv().is_ok() {
+        return holder;
+    }
+    // The holder's deadline is the only one: its panic drops the sender, and the test fails with its OS error.
+    match holder.join() {
+        Err(panic) => std::panic::resume_unwind(panic),
+        Ok(()) => unreachable!("the holder thread sends before it ends"),
+    }
 }
