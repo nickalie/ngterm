@@ -2259,6 +2259,105 @@ pub(super) fn block_kills(live: &mut Live) -> (mpsc::Receiver<()>, mpsc::SyncSen
     (wait, release)
 }
 
+/// How long a listing of a stopped session server takes when nothing bounds it.
+const STALL: std::time::Duration = std::time::Duration::from_secs(5);
+
+/// A session server that stops (SIGSTOP) once `stalled` is set: each listing waits out its timeout, then fails.
+struct StalledListHost {
+    inner: Arc<FakeSessionHost>,
+    stalled: std::sync::atomic::AtomicBool,
+}
+
+impl StalledListHost {
+    fn stall(&self, timeout: std::time::Duration) -> Option<HostError> {
+        if !self.stalled.load(std::sync::atomic::Ordering::SeqCst) {
+            return None;
+        }
+        std::thread::sleep(timeout);
+        Some(HostError("the server did not answer".to_owned()))
+    }
+}
+
+impl SessionHost for StalledListHost {
+    fn is_available(&self) -> bool {
+        self.inner.is_available()
+    }
+
+    fn list(&self) -> Result<Vec<LiveSessionRecord>, HostError> {
+        self.stall(STALL).map_or_else(|| self.inner.list(), Err)
+    }
+
+    fn kill(&self, name: &str, force: bool) -> KillOutcome {
+        self.inner.kill(name, force)
+    }
+
+    fn screen(&self, name: &str, all: bool) -> Result<LiveScreen, HostError> {
+        self.inner.screen(name, all)
+    }
+
+    fn type_input(&self, name: &str, bytes: &[u8]) -> Result<(), HostError> {
+        self.inner.type_input(name, bytes)
+    }
+
+    fn list_within(&self, timeout: std::time::Duration) -> Result<Vec<LiveSessionRecord>, HostError> {
+        self.stall(timeout.min(STALL))
+            .map_or_else(|| self.inner.list_within(timeout), Err)
+    }
+
+    fn kill_batch(&self, names: &[String]) -> bool {
+        ngterm_host::fakes::kill_each(self, names)
+    }
+
+    fn foreground_job(&self, shell: i32) -> Option<Vec<ProcessRecord>> {
+        self.inner.foreground_job(shell)
+    }
+
+    fn job_running(&self, job: &[ProcessRecord]) -> bool {
+        self.inner.job_running(job)
+    }
+
+    fn end_job(&self, job: &[ProcessRecord]) {
+        self.inner.end_job(job);
+    }
+}
+
+/// The reply comes at the end of its wait while the session server is stopped from the new shell's launch on, as on
+/// an overloaded machine: the pane's own attach, which waits on that server too, must not give up first.
+#[test]
+fn a_stalled_session_server_does_not_hold_the_restart_reply_past_its_wait() {
+    let mut live = live();
+    let stalled = Arc::new(StalledListHost {
+        inner: Arc::clone(&live.host),
+        stalled: std::sync::atomic::AtomicBool::new(false),
+    });
+    install(
+        &mut live.fixture.core,
+        &stalled,
+        live.resources.path(),
+        RestoreMode::Live,
+    );
+    let wait = std::time::Duration::from_millis(300);
+    live.core().live.restart_waits = crate::commands::restart_follow::RestartWaits {
+        shell: wait,
+        follow: wait,
+    };
+    let dispatched = begin_restart(&mut live);
+    let mut launched = None;
+    let response = drive(live.core(), dispatched, |core, _| {
+        if !core.take_pane_replacements().is_empty() {
+            stalled.stalled.store(true, std::sync::atomic::Ordering::SeqCst);
+            launched = Some(std::time::Instant::now());
+        }
+        std::thread::sleep(std::time::Duration::from_millis(5));
+    });
+    let answered = launched.expect("the restart launched no replacement").elapsed();
+    assert_eq!(response.error.as_deref(), Some(UNVERIFIED));
+    assert!(
+        answered < STALL,
+        "the reply waited {answered:?} on a stopped session server, past its {wait:?} wait"
+    );
+}
+
 #[test]
 fn a_restart_serves_shutdown_mail_while_the_session_host_kill_is_waiting() {
     use ngterm_proto::command::MsgCmd;

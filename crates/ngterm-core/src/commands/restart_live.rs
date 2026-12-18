@@ -42,6 +42,8 @@ const HANGUP_GRACE: Duration = Duration::from_secs(1);
 const KILL_GRACE: Duration = Duration::from_millis(500);
 /// The pause between probes.
 const POLL: Duration = Duration::from_millis(100);
+/// The longest one listing in the reply's wait holds the main loop: the session client's own call timeout.
+const LISTING: Duration = Duration::from_secs(3);
 
 /// One restart in flight.
 pub(crate) struct Job {
@@ -80,6 +82,19 @@ fn later(step: impl FnOnce(&mut Core) -> Dispatched + Send + 'static) -> Dispatc
 /// The leader pid the listing reports for `daemon` once it differs from `other_than`.
 fn listed_shell(core: &Core, daemon: &str, other_than: Option<i32>) -> Option<i32> {
     let records = core.live.host()?.list().ok()?;
+    records
+        .into_iter()
+        .find(|record| record.name == daemon)?
+        .leader_pid
+        .filter(|pid| Some(*pid) != other_than)
+}
+
+/// [`listed_shell`] within the reply's wait, so a stalled session server cannot hold the reply past `deadline`.
+fn listed_shell_by(core: &Core, daemon: &str, other_than: Option<i32>, deadline: Instant) -> Option<i32> {
+    let left = deadline
+        .checked_duration_since(Instant::now())
+        .filter(|left| !left.is_zero())?;
+    let records = core.live.host()?.list_within(left.min(LISTING)).ok()?;
     records
         .into_iter()
         .find(|record| record.name == daemon)?
@@ -373,7 +388,7 @@ fn await_new_shell(core: &mut Core, job: Job, launched: Launched) -> Dispatched 
     // makes sure no claim outlives the rebuild
     core.live.claimed_exits.remove(&job.token);
     let deadline = launched.at + core.live.restart_waits.shell;
-    let Some(new) = listed_shell(core, &job.daemon, Some(launched.old)) else {
+    let Some(new) = listed_shell_by(core, &job.daemon, Some(launched.old), deadline) else {
         // a replacement whose attach already exited closed the pane: no new shell will show up
         if !pane_held(core, &job, &launched) {
             return unverified(launched.old);
@@ -409,7 +424,7 @@ fn await_new_shell(core: &mut Core, job: Job, launched: Launched) -> Dispatched 
 
 /// A held restart's new shell `new`, announced already, confirmed once it ran its program (upstream's `watch`).
 fn await_held_shell(core: &mut Core, job: Job, launched: Launched, new: i32, deadline: Instant) -> Dispatched {
-    match shell_state(core, &job.daemon, new) {
+    match shell_state(core, &job.daemon, new, deadline) {
         ShellState::Ran => confirmed(job, launched.old, new, launched.replayed),
         ShellState::Held if Instant::now() < deadline && pane_held(core, &job, &launched) => {
             later(move |core| await_held_shell(core, job, launched, new, deadline))
@@ -441,8 +456,9 @@ enum ShellState {
 }
 
 /// Whether the daemon's shell `pid` still waits in its hold (upstream's `shellState`): an unreadable argv counts as run
-/// only while the daemon still names that pid, as a setuid program withholds its argv, and so does a gone pid.
-fn shell_state(core: &Core, daemon: &str, pid: i32) -> ShellState {
+/// only while the daemon still names that pid within the reply's wait, as a setuid program withholds its argv, and so
+/// does a gone pid.
+fn shell_state(core: &Core, daemon: &str, pid: i32, deadline: Instant) -> ShellState {
     if let Some(argv) = core.restore.table().and_then(|table| table.argv(pid)) {
         return if crate::command_restore::is_held_creation(&argv) {
             ShellState::Held
@@ -450,7 +466,7 @@ fn shell_state(core: &Core, daemon: &str, pid: i32) -> ShellState {
             ShellState::Ran
         };
     }
-    if listed_shell(core, daemon, None) == Some(pid) {
+    if listed_shell_by(core, daemon, None, deadline) == Some(pid) {
         ShellState::Ran
     } else {
         ShellState::Gone
