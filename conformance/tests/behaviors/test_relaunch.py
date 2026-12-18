@@ -474,43 +474,99 @@ def test_a_live_scratch_comes_back_hidden_and_shows_the_same_shell_after_a_relau
     assert_ok(ctl.request("session.close", sid))
 
 
-@LIVE_IN_ANY_SHELL
-@pytest.mark.since("0.47.0")
-@pytest.mark.covers("behavior:restore.live-session-survives-relaunch", "field:tree.session.backedByLive")
-@pytest.mark.parametrize(
-    "broken",
-    [pytest.param('{"restoreMode": "live",}', id="damaged"), pytest.param('{"restoreMode": "Live"}', id="unknown-mode")],
-)
-def test_live_shells_outlive_a_launch_on_broken_settings(launch, broken):
-    """A settings file that cannot give the restore mode opens fresh shells and ends nothing (#1211): the next Live
-    launch attaches the pane and the scratch to the shells they had."""
+def _write_settings(text):
+    def write(path):
+        if path.is_dir():
+            path.rmdir()
+        path.write_text(text, encoding="utf-8")
+
+    return write
+
+
+def _unreadable_settings(path):
+    # A directory in the file's place: it exists, yet no platform reads it as a file.
+    path.unlink()
+    path.mkdir()
+
+
+BROKEN_SETTINGS = [
+    pytest.param(_write_settings('{"restoreMode": "live",}'), id="damaged"),
+    pytest.param(_write_settings('{"restoreMode": "Live"}'), id="unknown-mode"),
+    pytest.param(_unreadable_settings, id="unreadable"),
+]
+
+
+def _live_pane_and_scratch(launch):
+    """A Live session whose pane and shown scratch run, and a check that the same two shells still run."""
     ctl = launch(settings={"restoreMode": "live"})
-    settings = ctl.instance.state_dir / "settings.json"
-    backed_key = ctl.vocabulary.backed_key
     sid = _new(ctl)
-    ctl.wait_tree(lambda tree: find_session(tree, sid).get(backed_key) is True)
+    ctl.wait_tree(lambda tree: find_session(tree, sid).get(ctl.vocabulary.backed_key) is True)
     _shown_live_scratch(ctl, sid)
     before = {pane: (row["daemon"], row["leaderPID"]) for pane, row in _live_rows(ctl, sid).items()}
     assert set(before) == {"left", "scratch"}
 
-    def kept():
+    def kept(ctl):
         rows = _live_rows(ctl, sid)
         assert {pane: (row["daemon"], row["leaderPID"]) for pane, row in rows.items()} == before
         assert {row["observation"] for row in rows.values()} == {"running"}
 
-    ctl = launch.relaunch(ctl, between=lambda: settings.write_text(broken, encoding="utf-8"))
+    return ctl, sid, kept
+
+
+def _on_fresh_shells(ctl, sid):
     ctl.wait_mounted(sid, "left")
-    assert find_session(ctl.tree(), sid).get(backed_key) is not True, "a fresh shell"
+    assert find_session(ctl.tree(), sid).get(ctl.vocabulary.backed_key) is not True, "a fresh shell"
     assert_ok(ctl.request("session.scratch", sid, mode="on"))
     ctl.wait_mounted(sid, "scratch")
-    kept()
 
-    ctl = launch.relaunch(ctl, between=lambda: settings.write_text('{"restoreMode": "live"}', encoding="utf-8"))
+
+def _attached_again(launch, ctl, sid, kept):
+    settings = ctl.instance.state_dir / "settings.json"
+    ctl = launch.relaunch(ctl, between=lambda: _write_settings('{"restoreMode": "live"}')(settings))
     ctl.wait_mounted(sid, "left")
-    ctl.wait_tree(lambda tree: find_session(tree, sid).get(backed_key) is True)
+    ctl.wait_tree(lambda tree: find_session(tree, sid).get(ctl.vocabulary.backed_key) is True)
     _shown_live_scratch(ctl, sid)
-    kept()
+    kept(ctl)
     assert_ok(ctl.request("session.close", sid))
+
+
+@LIVE_IN_ANY_SHELL
+@pytest.mark.since("0.47.0")
+@pytest.mark.covers("behavior:restore.live-session-survives-relaunch", "field:tree.session.backedByLive")
+@pytest.mark.parametrize("broken", BROKEN_SETTINGS)
+def test_live_shells_outlive_a_launch_on_broken_settings(launch, broken):
+    """A settings file that cannot give the restore mode opens fresh shells and ends nothing (#1211): the next Live
+    launch attaches the pane and the scratch to the shells they had."""
+    ctl, sid, kept = _live_pane_and_scratch(launch)
+    ctl = launch.relaunch(ctl, between=lambda: broken(ctl.instance.state_dir / "settings.json"))
+    _on_fresh_shells(ctl, sid)
+    kept(ctl)
+    _attached_again(launch, ctl, sid, kept)
+
+
+@LIVE_IN_ANY_SHELL
+@pytest.mark.since("0.47.0")
+@pytest.mark.upstream_bug(
+    "a-settings-change-makes-an-unknown-restore-mode-none",
+    reason="upstream's SettingsStore.save writes the settings that loadChecked gave, whose restoreMode is the default "
+    "`none` when the file could not give the mode, so the next launch takes `none` as the user's choice and ends "
+    "the detached Live shells",
+)
+@pytest.mark.covers("behavior:restore.live-session-survives-relaunch", "sidebar.density")
+@pytest.mark.parametrize("broken", BROKEN_SETTINGS[:2])
+def test_a_settings_change_in_a_launch_on_broken_settings_keeps_the_live_shells(launch, broken):
+    """A setting the user changes while the restore mode is not known saves the settings file, and the next launch
+    still ends no Live shell."""
+    ctl, sid, kept = _live_pane_and_scratch(launch)
+    ctl = launch.relaunch(ctl, between=lambda: broken(ctl.instance.state_dir / "settings.json"))
+    _on_fresh_shells(ctl, sid)
+    assert assert_ok(ctl.request("sidebar.density", mode="compact"))["text"] == "compact"
+
+    ctl = launch.relaunch(ctl)
+    _on_fresh_shells(ctl, sid)
+    assert ctl.tree()["tree"]["sidebarDensity"] == "compact"
+    kept(ctl)
+    _attached_again(launch, ctl, sid, kept)
 
 
 @LIVE_IN_ANY_SHELL
