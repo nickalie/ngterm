@@ -638,6 +638,7 @@ kb_list NEVERBOOTED Shutdown
 kb_run
 check "a simulator with no keyboard preferences yet is no failure" \
   '((status == 0)) && [[ ! -e "$kb_sims/NEVERBOOTED" ]]' || cat "$err" >&2
+
 kb_name=ngterm-missing
 kb_run
 check "no simulator of the name is no failure" '((status == 0)) && [[ ! -s "$work/kb-simctl.log" ]]'
@@ -645,6 +646,55 @@ kb_name=ngterm-odd
 kb_run
 check "a data path that is not <udid>/data is left alone" \
   '((status == 0)) && [[ "$(plist_state "$odd_prefs")" == "$kb_all binary" ]]'
+
+# --- the keyboard introduction written before the boot (ios_sim_preset_keyboard_introduction, lib/native.sh) ----------
+
+# Runs ios_sim_preset_keyboard_introduction "$kb_name" over the stand-in simctl, with the environment $@.
+preset_run() {
+  : >"$work/kb-simctl.log"
+  run env PATH="$kb_bin:$PATH" FAKE_SIMCTL_DEVICES="$work/kb-devices.json" FAKE_SIMCTL_LOG="$work/kb-simctl.log" \
+    "$@" bash "$kb_call" ios_sim_preset_keyboard_introduction "$kb_name"
+}
+# The value of the key $2 in the property list $1.
+plist_value() {
+  python3 -I -c 'import plistlib, sys; print(plistlib.load(open(sys.argv[1], "rb")).get(sys.argv[2]))' "$1" "$2"
+}
+kb_name=ngterm-phone
+kb_list FRESHKB Shutdown
+preset_run
+check "a simulator that never booted gets the preference in a new binary file, and stays shut down" \
+  '((status == 0)) && [[ "$(kb_state FRESHKB)" == "DidShowContinuousPathIntroduction binary" ]] &&
+    [[ "$(plist_value "$(kb_prefs FRESHKB)" DidShowContinuousPathIntroduction)" == True && ! -s "$work/kb-simctl.log" ]]' ||
+  cat "$err" >&2
+make_kb_sim OTHERNAME binary
+make_kb_sim OTHERRUNTIME binary
+python3 -I -c '
+import plistlib, sys
+for path in sys.argv[1:]:
+    prefs = plistlib.load(open(path, "rb"))
+    prefs["DidShowContinuousPathIntroduction"] = False
+    plistlib.dump(prefs, open(path, "wb"), fmt=plistlib.FMT_BINARY)' "$(kb_prefs OTHERNAME)" "$(kb_prefs OTHERRUNTIME)"
+preset_run
+check "a simulator of another name or on another runtime keeps its value" \
+  '[[ "$(plist_value "$(kb_prefs OTHERNAME)" DidShowContinuousPathIntroduction)" == False ]] &&
+    [[ "$(plist_value "$(kb_prefs OTHERRUNTIME)" DidShowContinuousPathIntroduction)" == False ]]'
+make_kb_sim OFFKB xml
+python3 -I -c '
+import plistlib, sys
+prefs = plistlib.load(open(sys.argv[1], "rb"))
+prefs["DidShowContinuousPathIntroduction"] = False
+plistlib.dump(prefs, open(sys.argv[1], "wb"), fmt=plistlib.FMT_XML)' "$(kb_prefs OFFKB)"
+kb_list OFFKB Booted
+preset_run
+check "a booted simulator is shut down first, keeps its other keys, and its XML file stays XML" \
+  '((status == 0)) && [[ "$(cat "$work/kb-simctl.log")" == "shutdown OFFKB" && "$(kb_state OFFKB)" == "$kb_all xml" ]] &&
+    [[ "$(plist_value "$(kb_prefs OFFKB)" DidShowContinuousPathIntroduction)" == True ]]' || cat "$err" >&2
+make_kb_sim FAILKB binary
+rm "$(kb_prefs FAILKB)"
+kb_list FAILKB Booted
+preset_run FAKE_SIMCTL_SHUTDOWN_STATUS=1
+check "a shutdown that fails fails the write, and writes nothing" \
+  '((status == 1)) && [[ ! -e "$(kb_prefs FAILKB)" ]]'
 
 if ((failures)); then
   echo "$failures check(s) failed" >&2
