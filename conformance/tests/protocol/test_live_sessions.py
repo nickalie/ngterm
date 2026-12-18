@@ -2551,6 +2551,7 @@ WINDOW_COMMANDS = (
     "sidebar.mode",
     "sidebar.flagged-layout",
     "sidebar.density",
+    "sidebar.workspace-weight",
     "sidebar.expand",
     "sidebar.collapse",
     "sidebar.width",
@@ -2626,6 +2627,20 @@ def test_a_headless_origin_refuses_an_update_check_and_reports_no_schedule(remot
     origin = Ctl(remote_origin.instance)
     assert_error(origin.request("update.check"), "update.check is not available on ngterm-headless")
     assert_absent(assert_ok(origin.request("version")), "updates")
+
+
+@pytest.mark.requires("live-any-shell", reason="ngterm-headless runs every session Live, in any login shell")
+@pytest.mark.parametrize("remote_origin", ["headless"], indirect=True)
+@pytest.mark.covers("session.close.checked", "remote.list")
+def test_a_headless_origin_refuses_a_checked_close_and_the_remotes_list(remote_origin):
+    """Upstream's `ServerCommandPolicy` (v0.47.0) leaves both out of what the server serves. No `since`: the build
+    gives these answers below that level too."""
+    origin = Ctl(remote_origin.instance)
+    sid = assert_ok(origin.request("session.new"))["id"]
+    for command, target in (("session.close.checked", sid), ("remote.list", None)):
+        assert_error(origin.request(command, target), f"{command} is not available on ngterm-headless")
+    assert sid in session_ids(origin.tree())
+    assert_ok(origin.request("session.close", sid))
 
 
 @headless_origin
