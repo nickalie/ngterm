@@ -173,7 +173,7 @@ private fun ReconnectingPanel(
     }
 }
 
-// the session ended on its machine: nothing comes back, and Close lets it go
+// the session has no live session on its machine: Close lets it go
 @Composable
 private fun EndedPanel(
     session: String,

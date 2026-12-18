@@ -161,6 +161,7 @@ impl<C: Connection> Panes<C> {
         }
         let shown = &mut self.shown[index];
         if outcome == EndOutcome::Exited && shown.phase == Phase::Exited {
+            shown.asking = None;
             return Vec::new();
         }
         let mut events = shown.leave();

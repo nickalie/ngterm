@@ -53,7 +53,8 @@ pub enum PaneNotice {
     /// The pane waits to attach again: its link went, or its attach ended and its machine does not tell if it still
     /// runs. `reason` is why, as the transport or the machine said.
     Reconnecting { reason: String },
-    /// The session ended on its machine while its origin did not end it for this app ("SESSION on HOST ended").
+    /// The session is gone from its machine, or has no live session there, and its origin did not end it for this app
+    /// ("SESSION on HOST ended"). Only [`PaneEnd::Gone`] is final.
     Ended,
 }
 

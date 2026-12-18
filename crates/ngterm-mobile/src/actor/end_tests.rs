@@ -293,10 +293,14 @@ fn a_pane_shown_exited_stays_so_while_its_origin_does_not_list_it_running() {
     for answer in [refusal(), pane_is("unreadable"), pane_is("absent")] {
         let mut fixture = fixture(vec![Script::failing(64, "unknown subcommand"), answer]);
         shown_exited(&mut fixture);
-        let _stream = stream(&mut fixture, 0);
+        let stream = stream(&mut fixture, 0);
         std::thread::sleep(PAUSE + Duration::from_millis(300));
         assert_eq!(told(&fixture), [], "the exit stays the last word");
         assert_eq!(reads(&fixture), 2, "the stream's return reads once");
+
+        send(&stream.peer, &frame(3, Body::Ended));
+        fixture.next(|event| matches!(event, MobileEvent::SessionEnded { .. }).then_some(()));
+        assert_eq!(told(&fixture), [], "a finished question changes nothing");
     }
 }
 
