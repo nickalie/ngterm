@@ -285,3 +285,57 @@ def test_a_hex_tinted_rows_menu_lists_its_custom_entry(ctl, ui):
                       == ("mint", ["name"]))
     finally:
         ctl.request("workspace.delete", wid)
+
+
+@pytest.mark.since("0.38.0")
+@pytest.mark.covers("ui:workspace-row", "workspace.flag", "behavior:sidebar.row-context-menu")
+def test_an_empty_workspaces_flag_all_sessions_reads_as_disabled_until_it_holds_a_session(ctl, ui):
+    """A screen reader hears Flag All Sessions as unavailable on a workspace with no session, and as available once the
+    workspace holds one, where it flags it (`WorkspaceSidebar+ContextMenu.swift`: `workspaceHasSessions`)."""
+    wid = _workspace(ctl, "ui-menu-flag-all")
+    try:
+        ui.mouse_click(_row(ui, "workspace-row", "ui-menu-flag-all"), button="right")
+        assert ui.menu_item("Flag All Sessions").enabled is False
+        new_session = ui.menu_item("New Session")
+        assert new_session.enabled is True
+        ui.choose(new_session)
+        (sid,) = [node["id"] for node in sessions(ctl.wait_tree(lambda tree: len(sessions(tree, wid)) == 1), wid)]
+
+        ui.mouse_click(_row(ui, "workspace-row", "ui-menu-flag-all"), button="right")
+        flag_all = ui.menu_item("Flag All Sessions")
+        assert flag_all.enabled is True
+        ui.choose(flag_all)
+        ctl.wait_tree(lambda tree: find_session(tree, sid).get("flagged") is True)
+    finally:
+        ctl.request("session.flag", mode="clear")
+        ctl.request("workspace.delete", wid)
+
+
+SHOW_ON = {"Icon": ["icon"], "Name": ["name"], "Icon and Name": ["icon", "name"]}
+
+
+@pytest.mark.since("0.41.0")
+@pytest.mark.covers("ui:session-row", "session.tint", "behavior:sidebar.row-context-menu")
+def test_an_untinted_rows_show_on_items_read_as_disabled_and_a_tinted_rows_place_its_tint(ctl, ui):
+    """Show On has no tint to place on an untinted row, so a screen reader hears its items as unavailable; on a tinted
+    row they are available and move the tint (`WorkspaceSidebar+TintMenu.swift`: `allTinted`)."""
+    wid = _workspace(ctl, "ui-menu-show-on")
+    try:
+        sid = _named_sessions(ctl, wid, ["ui-show-on-row"])["ui-show-on-row"]
+        ui.mouse_click(_row(ui, "session-row", "ui-show-on-row"), button="right")
+        _open_submenu(ui, "Tint")
+        assert {item: ui.menu_item(item).enabled for item in SHOW_ON} == dict.fromkeys(SHOW_ON, False)
+        mint = ui.menu_item("Mint")
+        assert mint.enabled is True
+        ui.choose(mint)
+        placed = ctl.wait_tree(lambda tree: find_session(tree, sid).get("tint") == "mint")
+        moved = "Name" if find_session(placed, sid).get("tintOn") != SHOW_ON["Name"] else "Icon"
+
+        ui.mouse_click(_row(ui, "session-row", "ui-show-on-row"), button="right")
+        _open_submenu(ui, "Tint")
+        assert {item: ui.menu_item(item).enabled for item in SHOW_ON} == dict.fromkeys(SHOW_ON, True)
+        ui.choose(moved)
+        ctl.wait_tree(lambda tree: (find_session(tree, sid).get("tint"), find_session(tree, sid).get("tintOn"))
+                      == ("mint", SHOW_ON[moved]))
+    finally:
+        ctl.request("workspace.delete", wid)
