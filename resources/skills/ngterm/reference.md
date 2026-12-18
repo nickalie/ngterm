@@ -312,9 +312,10 @@ lead is covered. Absent until the pane's terminal reports one (see Remote sessio
 `attachEnded` is `true` while a remote pane shows the "SESSION on HOST ended" panel, omitted otherwise.
 On an attached session it comes only after the origin's `live list` shows the pane stopped, or when the origin's CLI
 has no such command; a remote window's pane shows it at once, as its catalog decides there.
-`reconnect` is present on a remote pane that waits to be attached again: its ssh lost the connection, its attaches keep
-ending while the origin runs it, or its attach ended and the origin cannot tell yet if the pane still runs (its app is
-down, say).
+`reconnect` is present on a remote pane that waits to be attached again: its ssh lost the connection, or its attach ended
+and the origin cannot tell yet if the pane still runs (its app is down, say). A pane whose attaches keep ending while
+the origin runs it also waits, but it has neither `reconnect` nor `attachEnded` while its host answers. `reconnect`
+appears after a probe of the host fails.
 `failures` is the retry streak, the probes of its host that failed in a row plus one for a link
 that dropped again soon after attaching, or the reads of `live list` that told nothing; it is started over by a key on
 the pane, a click on its panel, a wake or a network change, and for the reads also by the return of the row's

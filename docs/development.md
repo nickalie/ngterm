@@ -562,10 +562,11 @@ and how this build does it where the OS matters:
   a relaunch. A lost link or an ended pane shows one panel at the bottom of the pane; a click on "Reconnecting…" tries
   again at once. `tree` reports `attachEnded`. When the attach of a desktop pane ends, the viewer first reads the
   origin's `live list`. A pane that the origin still runs, such as one that `session restart` restarted, attaches
-  again. If its attaches keep ending, it waits longer each time, as after a lost link. A pane that does not run there
-  after a few seconds shows the ended panel, and a key closes it. An origin that gives no answer, for example while its
-  app restarts, proves nothing, and neither does one that lists the pane as `unreadable`: the pane shows
-  "Reconnecting…", and the viewer asks until the origin can tell, less often each time. A key then asks at once, starts
+  again. If its attaches keep ending, it waits longer each time. It shows no panel and no `reconnect` in `tree` while
+  the origin answers, and "Reconnecting…" after a probe fails. A pane that does not run there after a few seconds
+  shows the ended panel, and a key closes it. An origin that gives no answer, for example while its app restarts,
+  proves nothing, and neither does one that lists the pane as `unreadable`: the pane shows "Reconnecting…", and the
+  viewer asks until the origin can tell, less often each time. A key then asks at once, starts
   the pauses over and closes nothing. A row that comes back from an undo keeps this state. When the row's stream comes back, the viewer asks about a pane with the ended
   panel again; the panel stays during that read, and a key still closes it. Upstream shows the ended panel at once.
   The Android and iOS apps close such a session and show the same panels, with a tap to retry.
