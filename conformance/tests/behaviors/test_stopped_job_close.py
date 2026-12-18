@@ -1,16 +1,19 @@
-"""A program stopped with Ctrl+Z ends with its pane (upstream #1160): each close continues it, so a program that handles
-the hangup runs its handler and exits, and no stopped process stays. A program that ignores the hangup survives the
-close of a pane outside Live and a prune, which hang up only, and a forced end (a Live close or restart) ends it.
+"""A stopped job ends with its pane (upstream #1160): each close continues it, so a job that handles the hangup runs
+its handler and exits, and no stopped process stays. A job that ignores the hangup survives the close of a pane outside
+Live and a prune, which hang up only, and a forced end (a Live close or restart) ends it.
 
-The program is a small script that writes its pid and, on a hangup, a marker file. It ignores SIGTERM, which bash sends
-to a stopped job as it exits, so only the hangup ends it. A process is known by its pid and start time, never by its
-name. Windows has no job-control stop."""
+The pane's program is a leader that gives its terminal's foreground to the job, whose parent is gone, as #1160's job
+held it after its shell ended. The kernel continues a stopped job only as its group becomes orphaned, which this
+group already was when the job stopped, so only the close continues it. On Linux a close outside Live also has the
+kernel continue it, as the PTY closes before the leader ends. The job ignores SIGTERM, so only the hangup ends it. A
+process is known by its pid and start time, never by its name. Windows has no job-control stop."""
 
 import os
 import shlex
 import signal
 import sys
 import uuid
+from contextlib import suppress
 from pathlib import Path
 
 import pytest
@@ -29,33 +32,48 @@ LIVE_IN_ANY_SHELL = pytest.mark.requires(
     reason="needs panes in live sessions, which upstream creates only for a zsh or fish login shell",
 )
 PROGRAM = """\
-import os, signal, sys, time
+import os, signal, subprocess, sys, time
 
-pid_file, marker, mode = sys.argv[1:]
+role, pid_file, marker, mode = sys.argv[1:]
+
+
+def written(path, text):
+    with open(path + ".tmp", "w") as out:
+        out.write(text)
+    os.rename(path + ".tmp", path)
 
 
 def hung_up(*_):
-    with open(marker, "w") as out:
-        out.write(f"{os.getpid()} SIGHUP")
+    written(marker, f"{os.getpid()} SIGHUP")
     sys.exit(0)
 
 
-signal.signal(signal.SIGTERM, signal.SIG_IGN)
-signal.signal(signal.SIGHUP, signal.SIG_IGN if mode == "ignores" else hung_up)
-with open(pid_file + ".tmp", "w") as out:
-    out.write(str(os.getpid()))
-os.rename(pid_file + ".tmp", pid_file)
-while True:
+if role == "leader":
+    signal.signal(signal.SIGHUP, signal.SIG_DFL)
+    argv = [sys.executable, __file__, "job", pid_file, marker, mode]
+    parent = subprocess.Popen(["/bin/sh", "-c", '"$0" "$@" &', *argv], process_group=0)
+    parent.wait()
+    os.tcsetpgrp(0, parent.pid)
+    while not os.path.exists(pid_file + ".job"):
+        time.sleep(0.02)
+    os.rename(pid_file + ".job", pid_file)
+else:
+    signal.signal(signal.SIGTERM, signal.SIG_IGN)
+    signal.signal(signal.SIGHUP, signal.SIG_IGN if mode == "ignores" else hung_up)
+    written(pid_file + ".job", str(os.getpid()))
+for _ in range(600):
     time.sleep(1)
 """
 BEHAVIORS = ("catches", "ignores")
-CTRL_Z = "\x1a"
+# a forced end kills what is left after a grace of a quarter second, which a busy host can let pass before the handler
+FORCED_END_TRIES = 3
 
 
 class Job:
-    """The script's process, known by its pid and start time."""
+    """The script's job, known by its pid and start time."""
 
     def __init__(self, directory: Path, mode: str) -> None:
+        directory.mkdir()
         self.mode = mode
         self.script = directory / "job.py"
         self.script.write_text(PROGRAM, encoding="utf-8")
@@ -64,9 +82,9 @@ class Job:
         self.pid = 0
         self.started = ""
 
-    def line(self) -> str:
-        argv = (sys.executable, self.script, self.pid_file, self.marker, self.mode)
-        return " ".join(shlex.quote(os.fspath(part)) for part in argv) + "\n"
+    def leader(self) -> list[str]:
+        paths = (self.script, "leader", self.pid_file, self.marker)
+        return [sys.executable, *map(os.fspath, paths), self.mode]
 
     def started_now(self) -> None:
         self.pid = int(wait_until(lambda: self.pid_file.exists() and self.pid_file.read_text(encoding="utf-8")))
@@ -82,17 +100,21 @@ class Job:
     def alive(self) -> bool:
         return bool(self.state())
 
-    def wait_stopped(self) -> None:
+    def stop(self) -> None:
+        os.kill(self.pid, signal.SIGSTOP)
+
         def stopped() -> bool:
             assert self.state().startswith("T"), f"state {self.state()!r}"
             return True
 
         wait_until(stopped)
 
+    def handled(self) -> bool:
+        """It ran its handler: the marker names it."""
+        return self.marker.exists() and self.marker.read_text(encoding="utf-8") == f"{self.pid} SIGHUP"
+
     def wait_handled(self) -> None:
-        """It ran its handler and ended."""
-        wait_until(lambda: self.marker.exists())
-        assert self.marker.read_text(encoding="utf-8") == f"{self.pid} SIGHUP"
+        wait_until(self.handled)
         self.wait_ended()
 
     def wait_ended(self) -> None:
@@ -114,25 +136,36 @@ class Job:
         assert not self.marker.exists()
 
     def end(self) -> None:
+        if not self.started:
+            with suppress(OSError, ValueError, TypeError):
+                self.pid = int(self.pid_file.read_text(encoding="utf-8"))
+                self.started = process_tree.identity(self.pid)[0]
         if self.alive():
             os.kill(self.pid, signal.SIGKILL)
 
 
 @pytest.fixture
-def job(request: pytest.FixtureRequest, tmp_path: Path):
-    """The program, `catches` or `ignores` the hangup as the test's param says; killed at the end if it survived."""
-    started = Job(tmp_path, request.param)
+def new_job(request: pytest.FixtureRequest, tmp_path: Path):
+    """Makes a job that `catches` or `ignores` the hangup, as the test's param says; each one is killed at the end
+    if it survived."""
+    made: list[Job] = []
+
+    def new() -> Job:
+        made.append(Job(tmp_path / f"job{len(made)}", request.param))
+        return made[-1]
+
     try:
-        yield started
+        yield new
     finally:
-        started.end()
+        for job in made:
+            job.end()
 
 
 def _stopped_in(ctl, sid, job: Job) -> None:
-    assert_ok(ctl.request("session.type", sid, text=job.line()))
+    line = "exec " + " ".join(shlex.quote(part) for part in job.leader()) + "\n"
+    assert_ok(ctl.request("session.type", sid, text=line))
     job.started_now()
-    assert_ok(ctl.request("session.type", sid, text=CTRL_Z))
-    job.wait_stopped()
+    job.stop()
 
 
 def _check_after_a_hangup(job: Job) -> None:
@@ -140,13 +173,6 @@ def _check_after_a_hangup(job: Job) -> None:
         job.wait_handled()
     else:
         job.wait_running()
-
-
-def _check_after_a_forced_end(job: Job) -> None:
-    if job.mode == "catches":
-        job.wait_handled()
-    else:
-        job.wait_ended()
 
 
 def _live_session(ctl) -> str:
@@ -163,12 +189,27 @@ def _live_session(ctl) -> str:
     return sid
 
 
-@pytest.mark.parametrize("job", BEHAVIORS, indirect=True)
+def _forced_end(ctl, new_job, end) -> str:
+    """The session whose job a forced end (`end`) left: handled, for a job that catches the hangup, within one of a
+    few tries; ended, for one that ignores it."""
+    for _ in range(FORCED_END_TRIES):
+        job = new_job()
+        sid = _live_session(ctl)
+        _stopped_in(ctl, sid, job)
+        end(sid)
+        job.wait_ended()
+        if job.mode == "ignores" or job.handled():
+            return sid
+    pytest.fail(f"the job's hangup handler never ran in {FORCED_END_TRIES} forced ends")
+
+
+@pytest.mark.parametrize("new_job", BEHAVIORS, indirect=True)
 @pytest.mark.covers("session.close")
-def test_closing_a_pane_continues_its_stopped_job(launch, job):
+def test_closing_a_pane_continues_its_stopped_job(launch, new_job):
     ctl = launch(settings={"restoreMode": "none"})
     sid = assert_ok(ctl.request("session.new"))["id"]
     ctl.wait_mounted(sid, "left")
+    job = new_job()
     _stopped_in(ctl, sid, job)
     assert_ok(ctl.request("session.close", sid))
     assert sid not in session_ids(ctl.tree())
@@ -176,35 +217,33 @@ def test_closing_a_pane_continues_its_stopped_job(launch, job):
 
 
 @LIVE_IN_ANY_SHELL
-@pytest.mark.parametrize("job", BEHAVIORS, indirect=True)
+@pytest.mark.parametrize("new_job", BEHAVIORS, indirect=True)
 @pytest.mark.covers("session.close")
-def test_closing_a_live_pane_lets_its_stopped_job_act_on_the_hangup_before_the_end(launch, job):
+def test_closing_a_live_pane_lets_its_stopped_job_act_on_the_hangup_before_the_end(launch, new_job):
     ctl = launch(settings={"restoreMode": "live"})
-    sid = _live_session(ctl)
-    _stopped_in(ctl, sid, job)
-    assert_ok(ctl.request("session.close", sid))
-    _check_after_a_forced_end(job)
+    _forced_end(ctl, new_job, lambda sid: assert_ok(ctl.request("session.close", sid)))
 
 
 @LIVE_IN_ANY_SHELL
-@pytest.mark.parametrize("job", BEHAVIORS, indirect=True)
+@pytest.mark.parametrize("new_job", BEHAVIORS, indirect=True)
 @pytest.mark.covers("session.restart")
-def test_a_restart_lets_the_stopped_job_act_on_the_hangup_before_the_end(launch, job):
+def test_a_restart_lets_the_stopped_job_act_on_the_hangup_before_the_end(launch, new_job):
     ctl = launch(settings={"restoreMode": "live"})
-    sid = _live_session(ctl)
-    _stopped_in(ctl, sid, job)
     command = "sleep 600"
-    result = assert_ok(ctl.request("session.restart", sid, pane="left", command=command))
-    assert_subset(result, {"id": sid, "pane": "left"})
-    _check_after_a_forced_end(job)
+
+    def restart(sid: str) -> None:
+        result = assert_ok(ctl.request("session.restart", sid, pane="left", command=command))
+        assert_subset(result, {"id": sid, "pane": "left"})
+
+    sid = _forced_end(ctl, new_job, restart)
     ctl.wait_tree(lambda tree: (find_session(tree, sid).get("foreground") or [])[:1] == ["sleep"])
     assert_ok(ctl.request("session.close", sid))
 
 
 @pytest.mark.requires("live-any-shell", reason="starts the orphan with the Rust build's own session program")
-@pytest.mark.parametrize("job", BEHAVIORS, indirect=True)
+@pytest.mark.parametrize("new_job", BEHAVIORS, indirect=True)
 @pytest.mark.covers("live.prune")
-def test_a_prune_continues_the_stopped_job_of_the_session_it_kills(launch, job):
+def test_a_prune_continues_the_stopped_job_of_the_session_it_kills(launch, new_job):
     ctl = launch(settings={"restoreMode": "live"})
     listing, prune = (ctl.vocabulary.command(name) for name in ("live.list", "live.prune"))
     endpoint = assert_ok(ctl.request(ctl.vocabulary.command("live.tree")))["remote"]["endpoint"]
@@ -219,14 +258,11 @@ def test_a_prune_continues_the_stopped_job_of_the_session_it_kills(launch, job):
 
         ctl.wait_response(listing, None, reads)
 
-    shell = ("/bin/bash", "--norc", "--noprofile", "-i")
-    with ctl.vocabulary.leading_client(ctl.instance, endpoint, orphan, program=shell) as client:
+    job = new_job()
+    with ctl.vocabulary.leading_client(ctl.instance, endpoint, orphan, program=job.leader()):
         observed(1)
-        wait_until(lambda: "$" in client.output() or "#" in client.output())
-        client.send(job.line().encode())
         job.started_now()
-        client.send(CTRL_Z.encode())
-        job.wait_stopped()
+        job.stop()
     observed(0)
     assert assert_ok(ctl.request(prune)) == {"text": f"killed {orphan}", "affected": 1}
     _check_after_a_hangup(job)

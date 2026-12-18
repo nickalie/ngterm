@@ -1,5 +1,6 @@
-"""A process's children, parent and identity on Linux and macOS: Linux reads /proc, which macOS does not have, so there
-`ps` reads the process table. Tests reach no process of their own (selftests/test_isolation.py), so they read it here."""
+"""A process's children, parent and identity on Linux and macOS: for the children and the parent Linux reads /proc,
+which macOS does not have, so there `ps` reads the process table; `ps` reads the identity on both. Tests reach no
+process of their own (selftests/test_isolation.py), so they read it here."""
 
 from __future__ import annotations
 
@@ -40,8 +41,9 @@ def parent(pid: int) -> int:
 
 
 def identity(pid: int) -> tuple[str, str] | None:
-    """The start time and state (`ps`'s `lstart` and `stat`, `T…` when stopped) of `pid`; `None` once it is gone. A
-    pid is the same process while its start time is."""
+    """The start time and state (`ps`'s `lstart` and `stat`, `T…` when stopped) of `pid`; `None` once it is gone, a
+    zombie included: a container's first process may never reap one. A pid is the same process while its start time
+    is."""
     listed = subprocess.run(["ps", "-o", "lstart=,stat=", "-p", str(pid)], capture_output=True, text=True, check=False)
     started, _, state = listed.stdout.strip().rpartition(" ")
-    return (started.strip(), state) if started else None
+    return (started.strip(), state) if started and not state.startswith("Z") else None

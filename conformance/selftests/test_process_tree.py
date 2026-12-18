@@ -62,6 +62,8 @@ def test_identity_names_the_start_and_the_state_until_the_end() -> None:
         os.kill(child.pid, signal.SIGSTOP)
         assert wait_until(lambda: process_tree.identity(child.pid)[1].startswith("T"))
         assert process_tree.identity(child.pid)[0] == started
+        child.kill()
+        assert wait_until(lambda: process_tree.identity(child.pid) is None), "a zombie is gone"
     finally:
         child.kill()
         child.wait()
