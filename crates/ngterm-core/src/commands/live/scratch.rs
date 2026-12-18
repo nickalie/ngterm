@@ -92,13 +92,12 @@ impl Core {
             return false;
         };
         let name = scratch_daemon_name(identity);
-        match host.kill(&name, true) {
-            KillOutcome::Killed | KillOutcome::StaleSocket => true,
-            outcome @ KillOutcome::Failed(_) => {
-                tracing::warn!(name, ?outcome, "could not end the scratch's live session");
-                false
-            }
+        // the batch, as for a closed pane: the scratch is gone also when its attach did not create the session yet
+        let ended = host.kill_batch(std::slice::from_ref(&name));
+        if !ended {
+            tracing::warn!(name, "could not end the scratch's live session");
         }
+        ended
     }
 
     /// Ends every listed scratch daemon (upstream's `endUnownedScratches` at a start): a scratch never outlives the

@@ -17,20 +17,18 @@ mod peer;
 #[path = "support/older.rs"]
 mod older;
 
-use std::sync::{Arc, Mutex, MutexGuard, PoisonError, mpsc};
+use std::sync::{Arc, Mutex, PoisonError, mpsc};
 use std::thread;
 use std::time::{Duration, Instant};
 
 use ngterm_host::{HostError, KillOutcome, LiveScreen, LiveSessionRecord, ProcessRecord, SessionHost};
-use ngterm_session::cli::attach_first;
 use ngterm_session::client::creating::Creating;
 use ngterm_session::client::{AttachEvent, Client, KILL_WAIT};
 use ngterm_session::host::ServerHost;
 use ngterm_session::job::{ProcessEntry, Signal, Sweeper};
 use ngterm_session::protocol::{
-    ApiCall, ApiError, ApiErrorKind, ApiReply, ApiRequest, ApiResponse, AttachRequest, AttachServerMessage,
-    KillOutcome as ServerKill, KillResult, PROTOCOL_VERSION, ReplyMetadata, Role, Screen, SessionRecord, SessionSpec,
-    read_frame, write_message,
+    ApiError, ApiErrorKind, ApiRequest, ApiResponse, AttachRequest, KillResult, ReplyMetadata, Screen, SessionRecord,
+    SessionSpec,
 };
 use ngterm_session::server::lifecycle::StopReason;
 use peer::{Answer, Server, api_peer, calls};
@@ -45,10 +43,6 @@ const KEEPER: &str = "keeper";
 /// A host of `directory`'s namespace, whose executable is this test binary.
 fn host(directory: &std::path::Path) -> TestResult<ServerHost> {
     Ok(ServerHost::new(std::env::current_exe()?, directory))
-}
-
-fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
-    mutex.lock().unwrap_or_else(PoisonError::into_inner)
 }
 
 fn refusal(kind: ApiErrorKind, message: &str) -> Answer {
@@ -542,114 +536,102 @@ fn the_host_lists_reads_types_into_and_kills_a_real_session() -> TestResult {
     Ok(())
 }
 
-/// Answers one call: a kill kills the session if `running`, other calls list nothing.
-fn answer_kill(mut stream: ngterm_session::endpoint::Stream, running: &Mutex<bool>) {
-    let Ok(call) = read_frame(&mut stream).and_then(|frame| frame.message::<ApiCall>(PROTOCOL_VERSION)) else {
-        return;
-    };
-    let response = match call.request {
-        ApiRequest::Kill { names, .. } => {
-            let outcome = if std::mem::take(&mut *lock(running)) {
-                ServerKill::Killed
-            } else {
-                ServerKill::Gone
-            };
-            let results = names.into_iter().map(|name| KillResult {
-                name,
-                outcome: outcome.clone(),
-            });
-            ApiResponse::Killed(results.collect())
-        }
-        _ => ApiResponse::Sessions(Vec::new()),
-    };
-    let _ = write_message(
-        &mut stream,
-        &ApiReply {
-            id: call.id,
-            result: Ok(response),
-        },
-    );
+/// A peer that answers every kill of `NAME` with `outcome`.
+fn killing_peer(outcome: ngterm_session::protocol::KillOutcome) -> TestResult<(peer::Peer, peer::Calls)> {
+    api_peer(move |_| {
+        Answer::Reply(Ok(ApiResponse::Killed(vec![KillResult {
+            name: NAME.to_owned(),
+            outcome: outcome.clone(),
+        }])))
+    })
 }
 
-/// A pane closed right after it opened: the close's kill reaches the server before the attach that creates the session,
-/// whose program must not run on with no pane. Also when the server closed the first try, and the next try creates it.
+/// A pane closed before its attach is over: the kill finds nothing, and the attach must end the session it creates. The
+/// caller of a single kill keeps the pane unless the session was killed, so its attach goes on.
 #[test]
-fn a_session_killed_while_its_attach_creates_it_does_not_run_on() -> TestResult {
-    let kills = [
-        (|host: &ServerHost| host.kill_batch(&[NAME.to_owned()])) as fn(&ServerHost) -> bool,
-        |host| host.kill(NAME, true) == KillOutcome::StaleSocket,
-    ];
-    for (kill, first_closed) in kills.into_iter().flat_map(|kill| [(kill, false), (kill, true)]) {
-        let running = Arc::new(Mutex::new(false));
-        let (arrived, attaching) = mpsc::channel();
-        let (create, created) = mpsc::channel::<()>();
-        let created = Mutex::new(created);
-        let sessions = Arc::clone(&running);
-        let first_try = Mutex::new(true);
-        let peer = peer::Peer::start(move |mut stream, role| {
-            if role != Role::Attach {
-                answer_kill(stream, &sessions);
-                return;
-            }
-            let _ = read_frame(&mut stream);
-            if std::mem::take(&mut *lock(&first_try)) {
-                let _ = arrived.send(());
-                let _ = lock(&created).recv_timeout(PATIENCE);
-                if first_closed {
-                    return;
-                }
-            }
-            *lock(&sessions) = true;
-            let first = AttachServerMessage::SnapshotBegin {
-                epoch: 1,
-                offset: 0,
-                size: SIZE,
-            };
-            let _ = write_message(&mut stream, &first);
-            let _ = read_frame(&mut stream);
-        })?;
-        let client = Client::new(peer.directory());
-        let creating = Creating::begin(client.clone(), NAME);
-        let attach = thread::spawn(move || {
-            let request = || {
-                Some(AttachRequest {
-                    name: NAME.to_owned(),
-                    create: Some(shell()),
-                    size: SIZE,
-                    managed: None,
-                    metadata: ReplyMetadata::default(),
-                })
-            };
-            let attached = attach_first(&client, request);
-            creating.finish();
-            attached.map(drop).map_err(|error| error.to_string())
-        });
-        attaching.recv_timeout(PATIENCE)?;
-        assert!(kill(&host(peer.directory())?), "the server holds no such session yet");
-        create.send(())?;
-        attach.join().map_err(|_| "the attach panicked")??;
-        assert!(
-            !*lock(&running),
-            "the session runs on with no pane (first try closed: {first_closed})"
-        );
+fn an_attach_ends_its_session_only_if_the_pane_is_gone() -> TestResult {
+    use ngterm_session::protocol::KillOutcome as Served;
+    let busy = || Served::Failed("busy".to_owned());
+    for (outcome, closed, ends) in [
+        (Served::Gone, true, true),
+        (busy(), true, true),
+        (Served::Killed, false, true),
+        (Served::Gone, false, false),
+        (busy(), false, false),
+    ] {
+        let case = format!("{outcome:?}, pane closed: {closed}");
+        let (peer, log) = killing_peer(outcome)?;
+        let creating = Creating::begin(Client::new(peer.directory()), NAME);
+        let host = host(peer.directory())?;
+        if closed {
+            host.kill_batch(&[NAME.to_owned()]);
+        } else {
+            host.kill(NAME, true);
+        }
+        let before = calls(&log).len();
+        creating.finish();
+        assert_eq!(calls(&log).len() - before, usize::from(ends), "{case}");
     }
     Ok(())
 }
 
-/// The caller of a failed kill keeps the pane, whose attach still creates its session; a failed close's pane is gone.
 #[test]
-fn only_a_failed_close_ends_the_session_that_an_attach_still_creates() -> TestResult {
-    let (peer, log) = api_peer(|_| refusal(ApiErrorKind::Failed, "busy"))?;
+fn the_last_opening_or_close_of_a_session_decides_for_all_its_attaches() -> TestResult {
+    use ngterm_session::protocol::KillOutcome as Served;
+    let (peer, log) = killing_peer(Served::Gone)?;
     let host = host(peer.directory())?;
-    let creating = Creating::begin(Client::new(peer.directory()), NAME);
-    assert!(matches!(host.kill(NAME, true), KillOutcome::Failed(_)));
-    creating.finish();
-    assert_eq!(calls(&log).len(), 1, "the failed kill alone");
+    let begin = |name| Creating::begin(Client::new(peer.directory()), name);
+    let close = || host.kill_batch(&[NAME.to_owned()]);
+    let (first, second, other) = (begin(NAME), begin(NAME), begin("ngterm-other"));
+    close();
+    let reopened = begin(NAME);
+    let before = calls(&log).len();
+    first.finish();
+    assert_eq!(calls(&log).len(), before, "the reopened pane wants the session");
+    close();
+    let before = calls(&log).len();
+    second.finish();
+    reopened.finish();
+    other.finish();
+    assert_eq!(calls(&log).len(), before + 2, "closed again");
+    Ok(())
+}
 
-    let creating = Creating::begin(Client::new(peer.directory()), NAME);
-    assert!(!host.kill_batch(&[NAME.to_owned()]));
-    creating.finish();
-    assert_eq!(calls(&log).len(), 3, "the failed close, and the end of its session");
+#[test]
+fn a_reopened_pane_attaches_only_after_the_earlier_attach_ended_the_session() -> TestResult {
+    let (arrived, ending) = mpsc::channel();
+    let (release, released) = mpsc::channel::<()>();
+    let released = Mutex::new(released);
+    let (peer, _) = api_peer(move |_| {
+        let _ = arrived.send(());
+        let _ = released
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .recv_timeout(PATIENCE);
+        Answer::Close
+    })?;
+    let client = Client::new(peer.directory()).with_timeout(PATIENCE);
+    let closed = Creating::begin(client.clone(), NAME);
+    release.send(())?;
+    host(peer.directory())?.kill_batch(&[NAME.to_owned()]);
+    ending.recv_timeout(PATIENCE)?;
+    let finishing = thread::spawn(move || closed.finish());
+    ending.recv_timeout(PATIENCE)?;
+
+    let reopened = Creating::begin(client, NAME);
+    let (tell, heard) = mpsc::channel();
+    let waiting = thread::spawn(move || {
+        reopened.wait_for_earlier();
+        let _ = tell.send(());
+    });
+    assert!(
+        heard.recv_timeout(Duration::from_millis(200)).is_err(),
+        "it would attach to the session that ends"
+    );
+    release.send(())?;
+    heard.recv_timeout(PATIENCE)?;
+    finishing.join().map_err(|_| "the finish panicked")?;
+    waiting.join().map_err(|_| "the wait panicked")?;
     Ok(())
 }
 

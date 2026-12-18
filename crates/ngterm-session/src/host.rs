@@ -234,7 +234,7 @@ impl SessionHost for ServerHost {
     }
 
     /// One session killed; without a server, or without a session of that name, nothing was left to kill.
-    /// The caller of a failed one keeps the pane, so an attach still to create the session goes on.
+    /// The caller keeps the pane unless the session was killed, so an attach that may still create it goes on then.
     fn kill(&self, name: &str, force: bool) -> KillOutcome {
         let names = vec![name.to_owned()];
         let marks = if force {
@@ -253,15 +253,15 @@ impl SessionHost for ServerHost {
                 KillOutcome::Failed(error.to_string())
             }
         };
-        if matches!(outcome, KillOutcome::Failed(_)) {
+        if outcome != KillOutcome::Killed {
             creating::withdraw(&marks);
         }
         outcome
     }
 
     /// Every distinct name of `names` in one forced kill call; true unless the call failed or a kill failed. Without
-    /// a server, or without a name, nothing is left to kill, which is true. The panes are gone also when it fails, so an
-    /// attach still to create one of the sessions ends it.
+    /// a server, or without a name, nothing is left to kill, which is true. The panes are gone whatever it finds,
+    /// so an attach that may still create one of the sessions ends it.
     fn kill_batch(&self, names: &[String]) -> bool {
         let mut seen = BTreeSet::new();
         let unique: Vec<String> = names

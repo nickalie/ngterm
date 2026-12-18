@@ -758,6 +758,9 @@ impl Reader {
         let mut role = None;
         let mut claim = Claim::AsAsked;
         let mut connection = 0;
+        if let Some(creating) = &self.creating {
+            creating.wait_for_earlier();
+        }
         loop {
             let attachment = self.connect(&session, claim, &mut refusals);
             if let Some(creating) = self.creating.take() {
@@ -813,9 +816,6 @@ impl Reader {
         let request = |create| (!self.live.leaving()).then(|| self.request(session, create, claim));
         match claim {
             Claim::AsAsked => {
-                if let Some(creating) = &self.creating {
-                    creating.wait_for_earlier();
-                }
                 let client = Client::new(&session.directory).starting(StartOptions::new(&session.executable));
                 attach_first(&client, || request(Some(session.spec.clone())))
             }
