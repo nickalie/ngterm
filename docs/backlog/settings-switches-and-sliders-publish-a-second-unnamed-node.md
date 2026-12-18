@@ -16,7 +16,7 @@ increment and decrement also move the knob without the edit a drag makes, becaus
 Surfaced by the Task 6 review of `docs/plans/20261031-e2e-ui-and-coverage.md` (round 1, the "inert slider"
 finding). The fixer made the frame a full slider (value, range, step, steps that send the setting's edit) instead of
 patching the library. The reviewer's suggested fix puts the row's id, name and disabled state on the library's own
-node through a library patch. gpui-base and gpui-component are not vendored, and `gpui_kit::component::slider::Slider`
-offers no accessibility id or label pass-through, so that fix means vendoring both crates (about 9 MB of source) with a
-patch script like `scripts/vendor-accesskit-atspi.sh`. Alternatively, a GPUI patch could let a frame mark its
-subtree as presentational. Either is larger than a review fix.
+node through a library patch. gpui-component is vendored (`scripts/vendor-gpui-component.sh`), but gpui-base is not,
+and `gpui_kit::component::slider::Slider` offers no accessibility id or label pass-through, so that fix means vendoring
+gpui-base with a patch script like `scripts/vendor-gpui-component.sh` and patching both crates. Alternatively, a GPUI
+patch could let a frame mark its subtree as presentational. Either is larger than a review fix.

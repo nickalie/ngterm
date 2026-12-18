@@ -76,8 +76,12 @@ def _choose(ui, row, item):
 
 def _click_disabled(ui, item):
     """Clicks an item that is off. The menu stays open for the next step: an item that ran would have closed it. The
-    accessibility tree does not tell a disabled menu item."""
-    ui.mouse_click(ui.menu_item(item))
+    pointer path refuses a disabled target, so the click goes to the item's point in the window."""
+    assert ui.menu_item(item).enabled is False, item
+    window = ui.window()
+    x, y, width, height = ui.frame(window)
+    ix, iy, iw, ih = ui.frame(ui.menu_item(item))
+    ui.mouse_click(window, offset=((ix + iw / 2 - x) / width, (iy + ih / 2 - y) / height))
     ui.menu_item(item)
 
 
