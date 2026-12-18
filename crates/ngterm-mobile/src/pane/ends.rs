@@ -5,9 +5,9 @@
 //! - The origin's `live list` decides, never `live tree`, which leaves out a session whose panes do not run.
 //! - An origin whose CLI has no `live list` cannot tell: the attach's own exit decides at once. Only there `live tree`
 //!   tells if an attach that found no live session lost its session.
-//! - A pane that runs attaches again, attach-only. When it did so before and its last attach began less than [`SETTLE`]
-//!   ago, it waits the next delay of the reconnect schedule first. It shows no panel then, while its machine is
-//!   connected: its origin answers.
+//! - A pane that runs attaches again, attach-only, and takes back the lead it had as after a lost link. When it did so
+//!   before and its last attach began less than [`SETTLE`] ago, it waits the next delay of the reconnect schedule
+//!   first. It shows no panel then, while its machine is connected: its origin answers.
 //! - A pane that does not run is read a few times before it shows its exit: a restart ends the old program before it
 //!   starts the new one.
 //! - While the origin tells nothing, the pane shows the "reconnecting" panel, and a retry asks again at once.
@@ -16,7 +16,6 @@
 
 use std::rc::Rc;
 
-use ngterm_core::live::lead::LeadAttachment;
 use ngterm_core::remote::reconnect::{SETTLE, retry_delay};
 use ngterm_proto::RemotePeer;
 use tokio::sync::Notify;
@@ -113,11 +112,12 @@ impl<C: Connection> Panes<C> {
         let shown = &mut self.shown[index];
         let events = shown.leave();
         shown.phase = Phase::Checking;
-        shown.lead = None;
+        shown.exited_lead = shown.lead.take().and_then(|lead| lead.reclaim_after_drop());
         shown.exit = exit;
         if self.book.held(shown.local, shown.session) {
             let mut events = events;
-            events.extend(self.attach(index, LeadAttachment::new(false), true));
+            let lead = shown.reattachment();
+            events.extend(self.attach(index, lead, true));
             return events.into();
         }
         Handled {
@@ -219,7 +219,8 @@ impl<C: Connection> Panes<C> {
         };
         shown.follows = waits + 1;
         if waits == 0 {
-            return self.attach(index, LeadAttachment::new(false), true);
+            let lead = shown.reattachment();
+            return self.attach(index, lead, true);
         }
         let mut events = shown.leave();
         shown.phase = Phase::Waiting;

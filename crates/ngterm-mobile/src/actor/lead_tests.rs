@@ -89,7 +89,7 @@ impl Stream {
     }
 }
 
-fn reclaim_of(command: &str) -> Option<String> {
+pub(super) fn reclaim_of(command: &str) -> Option<String> {
     let key = format!("{RECLAIM_VARIABLE}=");
     let at = command.find(&key)? + key.len();
     Some(command[at..].chars().take_while(char::is_ascii_hexdigit).collect())
@@ -103,7 +103,7 @@ fn notice(fixture: &Fixture) -> Option<PaneNotice> {
 }
 
 /// Shows the pane, its attach reporting `role`.
-fn shown_as(fixture: &mut Fixture, role: &str) -> Opened {
+pub(super) fn shown_as(fixture: &mut Fixture, role: &str) -> Opened {
     fixture.show();
     let opened = fixture.attach();
     let nonce = lead_of(&opened.command).nonce;

@@ -5,7 +5,7 @@ use std::fs;
 use std::path::Path;
 use std::time::{Duration, Instant};
 
-use ngterm_mobile::PaneNotice;
+use ngterm_mobile::{PaneNotice, PaneRole};
 
 use crate::catalog::signal;
 use crate::machine::{RESPAWNS_HIDDEN, World};
@@ -51,6 +51,17 @@ impl Before {
         });
     }
 
+    /// [`Self::followed`], on a phone that led the pane: nobody used it since, so the phone leads again with no tap.
+    fn led_again(&self, phone: &mut Client) {
+        self.followed(phone);
+        assert_eq!(
+            phone.seen.roles[self.roles..],
+            [None, Some(PaneRole::Leader)],
+            "the phone lost its lead: {:?}",
+            phone.seen
+        );
+    }
+
     fn never_ended(&self, phone: &Client) {
         assert_eq!(
             phone.seen.exited, self.exited,
@@ -70,7 +81,8 @@ impl Before {
     }
 }
 
-/// `ngtermctl session restart` on a machine that announces no restart: the pane shows the new program and takes input.
+/// `ngtermctl session restart` on a machine that announces no restart, of a pane that the phone only follows: it shows
+/// the new program, follows it too, and takes input once the phone takes control.
 pub(crate) fn a_pane_follows_a_restart_its_machine_does_not_announce(world: &World, phone: &mut Client) {
     fs::write(world.work.join(RESPAWNS_HIDDEN), "").expect("hide the restarts");
     let session = made_on_the_machine(world, "e2e-unannounced");
@@ -91,6 +103,11 @@ pub(crate) fn a_pane_follows_a_restart_its_machine_does_not_announce(world: &Wor
         ])
         .expect("restart the pane");
     before.followed(phone);
+    assert_eq!(
+        phone.seen.role,
+        Some(PaneRole::Follower),
+        "a phone that followed the machine's own attach took the lead"
+    );
     phone.wait_screen(RESTARTED_PRINTED);
     type_after_restart(phone, &session, &pane, AFTER_RESTART);
     machine_reads(world, &session, AFTER_RESTART_PRINTED, 1);
@@ -127,7 +144,7 @@ pub(crate) fn a_pane_follows_its_machines_app_through_a_restart(world: &mut Worl
             private.attach_clients().is_empty().then_some(())
         });
     });
-    before.followed(phone);
+    before.led_again(phone);
     type_after_restart(phone, &session, &pane, "echo \"shell-$marker\"");
     phone.wait_screen("shell-kept");
 
@@ -140,11 +157,12 @@ const AGAIN: &str = "printf 'again-%s\\n' 43";
 const AGAIN_PRINTED: &str = "again-43";
 
 /// Two restarts in a row that the machine does not announce, the second one before the first attach settled: the pane
-/// shows the second program too, with no end and no panel.
+/// shows the second program too, with no end and no panel, and the phone leads each of them again.
 pub(crate) fn a_pane_follows_two_restarts_in_a_row(world: &World, phone: &mut Client) {
     fs::write(world.work.join(RESPAWNS_HIDDEN), "").expect("hide the restarts");
     let session = made_on_the_machine(world, "e2e-twice");
     let pane = show(phone, &session);
+    phone.take_lead(&session, &pane);
     let before = Before::of(phone);
     let started = Instant::now();
 
@@ -155,7 +173,7 @@ pub(crate) fn a_pane_follows_two_restarts_in_a_row(world: &World, phone: &mut Cl
             .headless
             .ctl(&[&arguments[..], &["--command", command]].concat())
             .unwrap_or_else(|error| panic!("restart the pane with {command}: {error}"));
-        last.followed(phone);
+        last.led_again(phone);
         phone.wait_screen(printed);
     }
     let took = started.elapsed();
@@ -297,7 +315,7 @@ pub(crate) fn a_tap_asks_a_machine_that_did_not_answer_again(world: &mut World, 
         .core
         .retry_pane(MACHINE_ID.to_owned(), session.clone(), pane.clone())
         .expect("tap the panel");
-    before.followed(phone);
+    before.led_again(phone);
     let took = tapped.elapsed();
     assert!(took < RETRIED, "a tap brought the pane back only after {took:?}");
     phone.wait("the panel taken down", |seen| {

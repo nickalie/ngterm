@@ -312,7 +312,7 @@ fn stall_on_new_child(server: u32, replied: Arc<AtomicBool>) -> std::thread::Joi
 
 /// Restarts the session's left pane (`command`, or the pane's program again) and waits for the phone to attach
 /// the new shell by itself, with no end shown, and for that attach's own role: a role-less `PaneLead`, then a role.
-/// The old attach's role says nothing of the new one.
+/// The old attach's role says nothing of the new one. The phone led the pane, so it leads the new shell too.
 fn restart_and_follow(world: &World, client: &mut Client, session: &str, command: Option<&str>) {
     client.drain();
     let (exited, attached, roles) = (client.seen.exited, client.seen.attached, client.seen.roles.len());
@@ -333,6 +333,12 @@ fn restart_and_follow(world: &World, client: &mut Client, session: &str, command
             .position(Option::is_none)
             .is_some_and(|at| fresh[at..].iter().any(Option::is_some))
     });
+    assert_eq!(
+        client.seen.role,
+        Some(PaneRole::Leader),
+        "the phone lost its lead to a restart: {:?}",
+        client.seen
+    );
 }
 
 /// What the held program prints once it runs, which its command line doesn't hold.
