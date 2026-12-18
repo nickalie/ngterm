@@ -127,8 +127,10 @@ pub enum Token {
 /// What a cut sequence held may be, which says how long it waits for its end ([`InputParser::held`]).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Held {
-    /// A lone ESC, or ESC and one byte but `[`: a key (Escape, an Alt chord) as likely as the start of a sequence.
+    /// A lone ESC, or ESC and the `]`, `_` or `P` of an answer: a key (Escape, an Alt chord) as likely as its start.
     Key,
+    /// What starts no answer: Alt+O, or Escape or an Alt chord followed by more keys.
+    Typed,
     /// A CSI without a private prefix so far, a bare `ESC [` included: a key's (an arrow with modifiers, a function key)
     /// or an answer's.
     Csi,
@@ -232,15 +234,17 @@ impl InputParser {
             [b']', b'0'..=b'9', ..] | [b'_', b'G' | b'0'..=b'9', ..] | [b'P', b'0'..=b'9' | b'>' | b'!', ..] => {
                 Held::Answer
             }
-            _ => Held::Key,
+            [] | [b']' | b'_' | b'P'] => Held::Key,
+            _ => Held::Typed,
         })
     }
 
     /// The tokens of one read.
     pub fn feed(&mut self, read: &[u8]) -> Vec<Token> {
         let mut tokens = Vec::new();
-        // a key held from an earlier read ends at the detach key; in one read, ESC 0x1C is Ctrl+Alt+\
-        if self.detach_key && read.first() == Some(&CTRL_BACKSLASH) && self.held() == Some(Held::Key) {
+        // an ESC that ended the read before is a key of its own; in one read, ESC 0x1C is Ctrl+Alt+\
+        if self.detach_key && read.first() == Some(&CTRL_BACKSLASH) && self.held.last() == Some(&ESC) {
+            self.clipboard = None;
             push_input(&mut tokens, &std::mem::take(&mut self.held));
         }
         let mut bytes = std::mem::take(&mut self.held);

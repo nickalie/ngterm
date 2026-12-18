@@ -120,7 +120,7 @@ fn a_cut_sequence_is_taken_as_typed_once_flushed() {
     assert_eq!(parser.flush(true), [input(b"\x1b[1;5")]);
     // Escape, `P` and `x` in one read (vim, or keys a slow link bunched): no answer starts so
     assert_eq!(parser.feed(b"\x1bPx"), []);
-    assert_eq!(parser.held(), Some(Held::Key));
+    assert_eq!(parser.held(), Some(Held::Typed));
     assert_eq!(parser.flush(true), [input(b"\x1bPx")]);
 }
 
@@ -281,6 +281,7 @@ fn a_control_ends_what_is_held_as_typed() {
         b"\x1b]52;c;aGVs",
         b"\x1b[?6",
         b"\x1bP1$",
+        b"\x1b]11;x\x1b",
     ] {
         let mut parser = InputParser::new(true);
         assert_eq!(parser.feed(held), []);
@@ -299,6 +300,15 @@ fn a_control_ends_what_is_held_as_typed() {
             [input(fragment), answer(Answer::PrimaryAttributes)]
         );
     }
+}
+
+#[test]
+fn the_detach_key_after_an_esc_in_a_framed_clipboard_answer_detaches() {
+    let mut parser = InputParser::new(true);
+    parser.set_clipboard_due(true);
+    assert_eq!(parser.feed(b"\x1b]52;c;aGVs\x1b"), []);
+    assert_eq!(parser.feed(b"\x1c"), [input(b"\x1b"), Token::Detach]);
+    assert!(!parser.holding());
 }
 
 #[test]

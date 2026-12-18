@@ -1046,7 +1046,7 @@ impl Keys {
             Held::Csi if answering => (ANSWER_QUIET, false),
             Held::Report => (ANSWER_QUIET, answering || relay.awaiting()),
             Held::Answer if relay.awaiting() => (ANSWER_QUIET, true),
-            Held::Key | Held::Csi | Held::Answer => (INPUT_QUIET, false),
+            Held::Key | Held::Typed | Held::Csi | Held::Answer => (INPUT_QUIET, false),
         };
         Some((input_at + wait, dropped))
     }

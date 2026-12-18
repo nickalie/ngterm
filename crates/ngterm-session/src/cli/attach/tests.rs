@@ -467,6 +467,13 @@ fn an_alt_chord_is_typed_at_the_escape_time_when_no_answer_of_its_shape_is_due()
         sim.typed, b"\x1b]1",
         "the appearance is owed, and no answer of it starts so"
     );
+    let mut sim = fenced_only();
+    sim.read(b"\x1b_");
+    sim.idle(PAUSES[0]);
+    assert_eq!(sim.typed, b"", "the start of an answer as much");
+    sim.read(b"f");
+    sim.idle(PAUSES[0]);
+    assert_eq!(sim.typed, b"\x1b_f", "no answer starts so");
     let mut sim = Sim::new(true);
     assert!(sim.ask(1));
     sim.read(b"\x1b[");
