@@ -156,6 +156,10 @@ def test_remote_list_takes_no_window(cli):
         pytest.param(["--target", NEVER_ISSUED], "--expect-companions requires a full UUID for --window", id="no-window"),
         pytest.param(["--target", NEVER_ISSUED, "--window", WINDOW, "--undoable"],
                      "--expect-companions cannot be combined with --undoable or --terminate", id="undoable"),
+        pytest.param(["--target", NEVER_ISSUED, "--window", WINDOW, "--terminate"],
+                     "--expect-companions cannot be combined with --undoable or --terminate", id="terminate"),
+        pytest.param(["--target", NEVER_ISSUED, "--window", WINDOW, "--op-id", "op", "--epoch", "e"],
+                     "--expect-companions cannot be combined with catalog operation options", id="operation"),
     ],
 )
 def test_a_checked_close_refuses_before_sending(cli, argv, message):
@@ -171,6 +175,58 @@ def test_a_checked_close_prints_ok(cli, ctl):
     result = cli("session", "close", "--target", sid, "--window", window, "--expect-companions", "")
     assert (result.returncode, result.stdout, result.stderr) == (0, "ok\n", ""), result.argv
     assert sid not in session_ids(ctl.tree())
+
+
+def _group(ctl, companions):
+    parent = assert_ok(ctl.request("session.new"))["id"]
+    ctl.wait_mounted(parent, "left")
+    return parent, [assert_ok(ctl.request("session.companion.new", parent, noSelect=True))["id"]
+                    for _ in range(companions)]
+
+
+def _checked_close(cli, window, parent, companions):
+    return cli("session", "close", "--target", parent, "--window", window, "--expect-companions", ",".join(companions))
+
+
+def _refused(result, error):
+    assert (result.returncode, result.stdout, result.stderr) == (1, "", f"error: {error}\n"), result.argv
+
+
+@pytest.mark.since("0.47.0")
+@pytest.mark.covers("cli:session close", "session.close.checked", "recent.list")
+@pytest.mark.parametrize("companions", [0, 1, 2])
+def test_a_checked_close_closes_the_group_only_with_its_exact_companions(cli, ctl, companions):
+    """A short or a long list closes nothing; the exact list in any order closes the group into one Open Recent
+    entry."""
+    (window,) = window_ids(ctl.request("window.list"))
+    parent, group = _group(ctl, companions)
+    members = {parent, *group}
+    for wrong in ([*group, NEVER_ISSUED], *([group[1:]] if group else [])):
+        _refused(_checked_close(cli, window, parent, wrong), "session companions changed; read tree before retrying")
+        assert members <= set(session_ids(ctl.tree()))
+
+    before = {entry["id"] for entry in assert_ok(ctl.request("recent.list"))["recent"]}
+    result = _checked_close(cli, window, parent, group[::-1])
+    printed = f"{len(members)} sessions\n" if group else "ok\n"
+    assert (result.returncode, result.stdout, result.stderr) == (0, printed, ""), result.argv
+    assert not members & set(session_ids(ctl.tree()))
+    added = [entry for entry in assert_ok(ctl.request("recent.list"))["recent"] if entry["id"] not in before]
+    assert [set(entry["sessionIDs"]) for entry in added] == [members], added
+
+
+@pytest.mark.since("0.47.0")
+@pytest.mark.covers("cli:session close", "session.close.checked", "session.undo")
+def test_a_checked_close_refuses_a_group_whose_companion_waits_for_undo(cli, ctl):
+    (window,) = window_ids(ctl.request("window.list"))
+    parent, (pending, kept) = _group(ctl, 2)
+    undo = assert_ok(ctl.request("session.close", pending, undoable=True))["undoID"]
+    _refused(_checked_close(cli, window, parent, [kept]), "session group has companions pending undo")
+    assert {parent, kept} <= set(session_ids(ctl.tree()))
+
+    assert_ok(ctl.request("session.undo", undo))
+    result = _checked_close(cli, window, parent, [kept, pending])
+    assert (result.returncode, result.stdout, result.stderr) == (0, "3 sessions\n", ""), result.argv
+    assert not {parent, pending, kept} & set(session_ids(ctl.tree()))
 
 
 @pytest.mark.since("0.47.1")
