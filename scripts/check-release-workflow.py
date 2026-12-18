@@ -661,9 +661,9 @@ def self_test():
         assert any(expected in problem for problem in found), (expected, found)
     called_caught("ios-tests: the called workflow has no output passed",
                   lambda w: w[True]["workflow_call"]["outputs"].pop("passed"))
-    called_caught("ios-tests: the called workflow's output passed reads passed_ui_phone, not passed",
+    called_caught("ios-tests: the called workflow's output passed reads passed_ui_phone_1, not passed",
                   lambda w: w[True]["workflow_call"]["outputs"]["passed"].update(
-                      value="${{ jobs.ui.outputs.passed_ui_phone }}"))
+                      value="${{ jobs.ui.outputs.passed_ui_phone_1 }}"))
     called_caught("ios-tests: the called workflow's results declares no output passed",
                   lambda w: w[True]["workflow_call"]["outputs"]["passed"].update(
                       value="${{ jobs.results.outputs.passed }}"))
@@ -678,8 +678,8 @@ def self_test():
     called_caught("ios-tests: the called workflow's ui: output passed_ui_tablet_2 isn't the step output",
                   lambda w: w["jobs"]["ui"]["outputs"].update(
                       passed_ui_tablet_2="${{ steps.passed.outputs.passed_ui_tablet_1 }}"))
-    called_caught("ios-tests: ios-legs.py checks full legs ['ui-phone', 'ui-tablet-1', 'ui-tablet-2'], the called "
-                  "workflow's ui has ['ui-phone', 'ui-tablet-1', 'ui-tablet-3']",
+    called_caught("ios-tests: ios-legs.py checks full legs ['ui-phone-1', 'ui-phone-2', 'ui-tablet-1', 'ui-tablet-2'], "
+                  "the called workflow's ui has ['ui-phone-1', 'ui-phone-2', 'ui-tablet-1', 'ui-tablet-3']",
                   lambda w: w["jobs"]["ui"]["strategy"]["matrix"].update(include=w["jobs"]["ui"]["strategy"]["matrix"][
                       "include"].replace('"ui-tablet-2"', '"ui-tablet-3"')))
     called_caught("ios-tests: ios-legs.py checks smoke legs",
@@ -711,9 +711,9 @@ def self_test():
     assert any("ios-tests: the called workflow has no output ok" in p for p in found), found
     matrix_job, legs = ios_legs()
     broken = copy.deepcopy(legs)
-    broken["full"]["ui-phone"] = "passed_ui_tablet_1"
+    broken["full"]["ui-phone-1"] = "passed_ui_tablet_1"
     found = check(workflow, ios=(matrix_job, broken))
-    assert any("ios-tests: ios-legs.py gives the leg ui-phone the output passed_ui_tablet_1" in p for p in found), found
+    assert any("ios-tests: ios-legs.py gives the leg ui-phone-1 the output passed_ui_tablet_1" in p for p in found), found
     found = check(workflow, ios=(matrix_job, {"full": legs["full"]}))
     assert any("ios-tests: the called workflow's ui has 2 suites, ios-legs.py 1" in p for p in found), found
     broken = copy.deepcopy(release_legs())

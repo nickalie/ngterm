@@ -22,8 +22,8 @@ MATRIX_JOB = "ui"
 
 # suite -> {leg of the `ui` matrix: the output only that leg writes when it passed}
 LEGS = {
-    "full": {"ui-phone": "passed_ui_phone", "ui-tablet-1": "passed_ui_tablet_1",
-             "ui-tablet-2": "passed_ui_tablet_2"},
+    "full": {"ui-phone-1": "passed_ui_phone_1", "ui-phone-2": "passed_ui_phone_2",
+             "ui-tablet-1": "passed_ui_tablet_1", "ui-tablet-2": "passed_ui_tablet_2"},
     "smoke": {"ui-smoke-phone": "passed_ui_smoke_phone", "ui-smoke-tablet": "passed_ui_smoke_tablet"},
 }
 
