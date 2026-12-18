@@ -255,7 +255,8 @@ internal final class NoticesOnAMachineTests: XCTestCase {
         CatalogDriving.openANewSession(name, in: app)
         // the session runs the user's login shell, whatever it is: the lines below are sh's
         type("exec /bin/sh", in: app)
-        type("echo sh-re\"\"ady", in: app)
+        // macOS's sh takes the host's long prompt again, which a resize draws over the line above it
+        type("PS1='e2e$ '; echo sh-re\"\"ady", in: app)
         expectTerminal("sh-ready", in: app)
         return app
     }
