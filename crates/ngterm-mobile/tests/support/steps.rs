@@ -19,11 +19,11 @@ const AGTERM_TYPED: &str = "echo typed-$((6*7))-on-agterm";
 const AGTERM_PRINTED: &str = "typed-42-on-agterm";
 
 /// The line a restart's new shell runs, and what it prints, which the line itself doesn't hold.
-const RESTARTED: &str = "printf 'restarted-%s\\n' 7";
-const RESTARTED_PRINTED: &str = "restarted-7";
+pub(crate) const RESTARTED: &str = "printf 'restarted-%s\\n' 7";
+pub(crate) const RESTARTED_PRINTED: &str = "restarted-7";
 /// What the phone types into the restarted pane, and the line it reads back on the machine.
-const AFTER_RESTART: &str = "printf 'after-%s\\n' restart";
-const AFTER_RESTART_PRINTED: &str = "after-restart";
+pub(crate) const AFTER_RESTART: &str = "printf 'after-%s\\n' restart";
+pub(crate) const AFTER_RESTART_PRINTED: &str = "after-restart";
 /// The program the pane runs when it is restarted with no command, which the restart runs again.
 const REPLAYED: &str = "cat";
 const REPLAYED_ECHO: &str = "replayed-cat-line";
@@ -255,8 +255,8 @@ pub(crate) fn restart_late(world: &World, client: &mut Client, session: &str, pa
                 .ends_with(") and the replacement was requested but could not be verified in time"),
         "{error}"
     );
-    client.wait("the old shell's exit", |seen| seen.exited > exited);
     client.wait("the pane attached to the late shell", |seen| seen.attached > attached);
+    assert_eq!(client.seen.exited, exited, "a restart showed the program ended");
     client.wait_screen(LATE_PRINTED);
     type_after_restart(client, session, pane, AFTER_RESTART);
     machine_reads(world, session, AFTER_RESTART_PRINTED, 1);
@@ -310,8 +310,8 @@ fn stall_on_new_child(server: u32, replied: Arc<AtomicBool>) -> std::thread::Joi
     })
 }
 
-/// Restarts the session's left pane (`command`, or the pane's program again) and waits for the phone to see the old
-/// shell exit, to attach the new one by itself, and for that attach's own role: a role-less `PaneLead`, then a role.
+/// Restarts the session's left pane (`command`, or the pane's program again) and waits for the phone to attach
+/// the new shell by itself, with no end shown, and for that attach's own role: a role-less `PaneLead`, then a role.
 /// The old attach's role says nothing of the new one.
 fn restart_and_follow(world: &World, client: &mut Client, session: &str, command: Option<&str>) {
     client.drain();
@@ -324,8 +324,8 @@ fn restart_and_follow(world: &World, client: &mut Client, session: &str, command
         .headless
         .ctl(&arguments)
         .unwrap_or_else(|error| panic!("restart the pane with {command:?}: {error}"));
-    client.wait("the old shell's exit", |seen| seen.exited > exited);
     client.wait("the pane attached to the new shell", |seen| seen.attached > attached);
+    assert_eq!(client.seen.exited, exited, "a restart showed the program ended");
     client.wait("the new attach's role", |seen| {
         let fresh = &seen.roles[roles..];
         fresh
@@ -412,7 +412,7 @@ pub(crate) fn a_held_program_runs_once_the_phone_leads(world: &World, client: &m
 }
 
 /// Takes control of the pane when the machine's own attach leads it, then types `line` and Enter.
-fn type_after_restart(client: &mut Client, session: &str, pane: &str, line: &str) {
+pub(crate) fn type_after_restart(client: &mut Client, session: &str, pane: &str, line: &str) {
     if client.seen.role != Some(PaneRole::Leader) {
         client.take_lead(session, pane);
     }
@@ -450,7 +450,7 @@ pub(crate) fn find_session<'a>(node: &'a serde_json::Value, session: &str, found
 }
 
 /// Waits until the machine's own read of the session's left pane holds `needle` on `count` lines.
-fn machine_reads(world: &World, session: &str, needle: &str, count: usize) {
+pub(crate) fn machine_reads(world: &World, session: &str, needle: &str, count: usize) {
     let deadline = std::time::Instant::now() + WAIT;
     loop {
         let text = world

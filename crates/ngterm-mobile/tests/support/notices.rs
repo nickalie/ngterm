@@ -32,7 +32,7 @@ pub(crate) fn notices_leads_and_asks(world: &World, phone: &mut Client, desk: &m
 }
 
 /// A session made through the machine's own socket, which no viewer presents yet.
-fn made_on_the_machine(world: &World, name: &str) -> String {
+pub(crate) fn made_on_the_machine(world: &World, name: &str) -> String {
     let session = world
         .headless
         .ctl(&["session", "new", "--no-select", &format!("--name={name}")])
@@ -51,7 +51,7 @@ fn made_on_the_machine(world: &World, name: &str) -> String {
 }
 
 /// Attaches `session` on `client` and shows its primary pane, which the machine's own attach leads; answers the pane.
-fn show(client: &mut Client, session: &str) -> String {
+pub(crate) fn show(client: &mut Client, session: &str) -> String {
     client.drain();
     client.seen.layout = None;
     let attached = client.seen.attached;
