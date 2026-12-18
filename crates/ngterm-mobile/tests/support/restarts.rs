@@ -1,11 +1,16 @@
-//! The e2e test's origin that does not tell the phone of a restart: the phone keeps its pane all the same.
+//! The e2e test's restarts and program ends on the origin: the phone keeps a pane that still runs there, and shows
+//! the exit of one that does not.
 
 use std::fs;
+use std::path::Path;
+use std::time::{Duration, Instant};
+
+use ngterm_mobile::PaneNotice;
 
 use crate::catalog::signal;
 use crate::machine::{RESPAWNS_HIDDEN, World};
 use crate::notices::{made_on_the_machine, show};
-use crate::phone::{Client, poll};
+use crate::phone::{Client, MACHINE_ID, poll};
 use crate::steps::{
     AFTER_RESTART, AFTER_RESTART_PRINTED, RESTARTED, RESTARTED_PRINTED, machine_reads, type_after_restart,
 };
@@ -126,6 +131,182 @@ pub(crate) fn a_pane_follows_its_machines_app_through_a_restart(world: &mut Worl
     type_after_restart(phone, &session, &pane, "echo \"shell-$marker\"");
     phone.wait_screen("shell-kept");
 
+    before.never_ended(phone);
+    before.same_rows(phone);
+}
+
+/// What the second of two restarts runs, the same in sh, bash, zsh and fish, and what that prints.
+const AGAIN: &str = "printf 'again-%s\\n' 43";
+const AGAIN_PRINTED: &str = "again-43";
+
+/// Two restarts in a row that the machine does not announce, the second one before the first attach settled: the pane
+/// shows the second program too, with no end and no panel.
+pub(crate) fn a_pane_follows_two_restarts_in_a_row(world: &World, phone: &mut Client) {
+    fs::write(world.work.join(RESPAWNS_HIDDEN), "").expect("hide the restarts");
+    let session = made_on_the_machine(world, "e2e-twice");
+    let pane = show(phone, &session);
+    let before = Before::of(phone);
+    let started = Instant::now();
+
+    for (command, printed) in [(RESTARTED, RESTARTED_PRINTED), (AGAIN, AGAIN_PRINTED)] {
+        let last = Before::of(phone);
+        let arguments = ["session", "restart", "--target", &session, "--pane", "left"];
+        world
+            .headless
+            .ctl(&[&arguments[..], &["--command", command]].concat())
+            .unwrap_or_else(|error| panic!("restart the pane with {command}: {error}"));
+        last.followed(phone);
+        phone.wait_screen(printed);
+    }
+    let took = started.elapsed();
+    assert!(
+        took < SETTLED,
+        "the restarts took {took:?}: the second one is no quick one"
+    );
+    type_after_restart(phone, &session, &pane, AFTER_RESTART);
+    machine_reads(world, &session, AFTER_RESTART_PRINTED, 1);
+
+    before.never_ended(phone);
+    assert_eq!(phone.seen.notices[before.notices..], [], "a panel over the pane");
+    before.same_rows(phone);
+}
+
+/// An attach this old has settled: a restart after it is followed at once.
+const SETTLED: Duration = Duration::from_secs(60);
+
+/// The program of a session that stays on its machine exits: the phone keeps the last screen for the time a restart can
+/// take, then shows the exit, with no panel, and still lists the session. A headless machine refuses `--wait`, so its
+/// saved state gets it while the app is away, as a desktop saves it.
+pub(crate) fn a_program_that_ends_shows_its_exit(world: &mut World, phone: &mut Client) {
+    let end = world.work.join("end-the-program");
+    // sh's, whatever the account's login shell is
+    let command = format!(
+        "exec sh -c 'echo program-runs; until [ -e \"{}\" ]; do sleep 0.1; done; exit 3'",
+        end.display()
+    );
+    let session = world
+        .headless
+        .ctl(&[
+            "session",
+            "new",
+            "--no-select",
+            "--name=e2e-exit",
+            "--command",
+            &command,
+        ])
+        .expect("a session that runs a program")
+        .trim()
+        .to_owned();
+    machine_reads(world, &session, "program-runs", 1);
+    let work = world.work.clone();
+    world
+        .headless
+        .relaunch(&work, |private| hold_at_exit(&private.state, &session));
+    show(phone, &session);
+    phone.wait_screen("program-runs");
+    let before = Before::of(phone);
+
+    fs::write(&end, "").expect("end the program");
+    let ended = Instant::now();
+    phone.wait("the program's exit", |seen| seen.exited > before.exited);
+    let took = ended.elapsed();
+    assert!(
+        (Duration::from_secs(5)..Duration::from_secs(20)).contains(&took),
+        "the exit showed after {took:?}"
+    );
+    phone.wait_screen("program-runs");
+    assert_eq!(phone.seen.gone.len(), before.gone, "{:?}", phone.seen);
+    assert_eq!(phone.seen.notices[before.notices..], [], "a panel over the pane");
+    // not every row: the machine's app may still bring back the sessions of a test before this one
+    let rows = phone.list();
+    let listed = rows.iter().filter(|(id, _)| id.eq_ignore_ascii_case(&session));
+    assert_eq!(listed.count(), 1, "{rows:?}");
+}
+
+/// Gives the saved `session` the `--wait` of its command.
+fn hold_at_exit(state: &Path, session: &str) {
+    let saved = fs::read_dir(state.join("windows"))
+        .expect("the saved windows")
+        .flatten();
+    let held = saved.map(|entry| entry.path()).filter(|path| {
+        let Ok(text) = fs::read_to_string(path) else {
+            return false;
+        };
+        let mut window: serde_json::Value = serde_json::from_str(&text).expect("a saved window");
+        let found = saved_session(&mut window, session);
+        let Some(row) = found else {
+            return false;
+        };
+        row["commandWait"] = true.into();
+        fs::write(path, window.to_string()).expect("save the window");
+        true
+    });
+    assert_eq!(held.count(), 1, "no saved window holds {session}");
+}
+
+fn saved_session<'a>(window: &'a mut serde_json::Value, session: &str) -> Option<&'a mut serde_json::Value> {
+    window["workspaces"]
+        .as_array_mut()?
+        .iter_mut()
+        .filter_map(|workspace| workspace["sessions"].as_array_mut())
+        .flatten()
+        .find(|row| row["id"].as_str().is_some_and(|id| id.eq_ignore_ascii_case(session)))
+}
+
+/// How long the machine's app stays away: the phone's own reads are then up to 16 s apart.
+const AWAY: Duration = Duration::from_secs(21);
+/// Well inside the time left to the phone's own next read once the app is back.
+const RETRIED: Duration = Duration::from_secs(6);
+
+/// The machine's app is away when the attach ends, so nothing tells what the end means: the pane shows "reconnecting"
+/// with a reason, never an exit, and a tap on it once the app is back brings the pane back at once.
+pub(crate) fn a_tap_asks_a_machine_that_did_not_answer_again(world: &mut World, phone: &mut Client) {
+    let session = made_on_the_machine(world, "e2e-unanswered");
+    let pane = show(phone, &session);
+    // a pane that follows attaches once more when the app, its leader, goes
+    phone.take_lead(&session, &pane);
+    let before = Before::of(phone);
+
+    let work = world.work.clone();
+    world.headless.relaunch(&work, |private| {
+        for client in private.attach_clients() {
+            signal("-TERM", client);
+        }
+        phone.wait("the reconnecting panel", |seen| {
+            seen.notices[before.notices..].iter().any(|(at, notice)| {
+                *at == session
+                    && matches!(notice, Some(PaneNotice::Reconnecting { reason }) if !reason.trim().is_empty())
+            })
+        });
+        phone.settle(AWAY);
+        assert_eq!(
+            phone.seen.attached, before.attached,
+            "attached with no app to ask: {:?}",
+            phone.seen
+        );
+        before.never_ended(phone);
+    });
+    phone.drain();
+    assert_eq!(
+        phone.seen.attached, before.attached,
+        "the pane came back before the tap"
+    );
+
+    let tapped = Instant::now();
+    phone
+        .core
+        .retry_pane(MACHINE_ID.to_owned(), session.clone(), pane.clone())
+        .expect("tap the panel");
+    before.followed(phone);
+    let took = tapped.elapsed();
+    assert!(took < RETRIED, "a tap brought the pane back only after {took:?}");
+    phone.wait("the panel taken down", |seen| {
+        seen.notices
+            .last()
+            .is_some_and(|(at, notice)| *at == session && notice.is_none())
+    });
+    type_after_restart(phone, &session, &pane, AFTER_RESTART);
+    phone.wait_screen(AFTER_RESTART_PRINTED);
     before.never_ended(phone);
     before.same_rows(phone);
 }
