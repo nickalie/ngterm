@@ -65,8 +65,10 @@ def test_a_program_gets_the_reports_of_its_tracking_mode(ui, program, mode):
     program.drag(FROM, TO)
     program.move(*AWAY)
     ui.wheel(-1)
+    # Windows adds up the wheel turns that wait in the app's queue: one up and one down make none
+    program.received_before_key("x")
     ui.wheel(1)
-    reports = _reports(program.received_before_key())
+    reports = _reports(program.received_before_key("x").replace(b"x", b""))
     runs = [list(run) for _, run in groupby(reports, key=lambda report: (report[0], report[2]))]
     assert [run[-1] for run in runs] == expected, reports
 

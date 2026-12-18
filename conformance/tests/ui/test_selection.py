@@ -10,6 +10,7 @@ import pytest
 from agterm_conformance.match import assert_error, assert_ok
 from agterm_conformance.painted_pane import at
 from agterm_conformance.recording_program import RecordingProgram
+from agterm_conformance.wait import wait_until
 
 pytestmark = pytest.mark.clipboard
 
@@ -69,6 +70,17 @@ SELECTIONS = {
 }
 
 
+def _wait_selected(ctl, sid, text, command="session.copy", **slot):
+    """Until the command reads `text`: a request can overtake the clicks that still wait in the app's input queue."""
+
+    def selected():
+        assert assert_ok(ctl.request(command, sid, **slot)) == {"text": text}
+        return True
+
+    selected.__qualname__ = f"{command} reads {text!r}"
+    wait_until(selected)
+
+
 @pytest.mark.covers("session.copy", "behavior:pane.mouse-selection")
 @pytest.mark.parametrize("selection", SELECTIONS)
 def test_a_mouse_selection_goes_to_the_clipboard_when_it_is_copied(ctl, ui, program, clipboard, selection):
@@ -76,7 +88,7 @@ def test_a_mouse_selection_goes_to_the_clipboard_when_it_is_copied(ctl, ui, prog
     copied = clipboard(ctl)
     copied.set_text(COPIED_BEFORE)
     select(program)
-    assert assert_ok(ctl.request("session.copy", program.sid))["text"] == text
+    _wait_selected(ctl, program.sid, text)
     assert copied.text() == COPIED_BEFORE, "the selection alone reached the clipboard"
     ui.press(COPY)
     copied.wait_text(text)
@@ -97,7 +109,7 @@ def test_a_selection_in_an_overlay_is_copied_from_the_overlay(ctl, ui, cli, clip
         copied.set_text(COPIED_BEFORE)
         assert_error(ctl.request("session.overlay.copy", sid, **slot), "no selection")
         _drag_in_a_line(recording)
-        assert assert_ok(ctl.request("session.overlay.copy", sid, **slot)) == {"text": "beta-gamma"}
+        _wait_selected(ctl, sid, "beta-gamma", "session.overlay.copy", **slot)
         flags = [] if pane is None else ["--pane", pane]
         printed = cli("session", "overlay", "copy", "--target", sid, *flags)
         assert (printed.returncode, printed.stdout.rstrip("\n"), printed.stderr) == (0, "beta-gamma", "")
