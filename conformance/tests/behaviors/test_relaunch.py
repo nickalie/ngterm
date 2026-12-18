@@ -490,7 +490,7 @@ def _unreadable_settings(path):
 
 
 BROKEN_SETTINGS = [
-    pytest.param(_write_settings('{"restoreMode": "live",}'), id="damaged"),
+    pytest.param(_write_settings('{"restoreMode": "live",}x'), id="damaged"),
     pytest.param(_write_settings('{"restoreMode": "Live"}'), id="unknown-mode"),
     pytest.param(_unreadable_settings, id="unreadable"),
 ]
@@ -507,7 +507,8 @@ def _live_pane_and_scratch(launch):
 
     def kept(ctl):
         rows = _live_rows(ctl, sid)
-        assert {pane: (row["daemon"], row["leaderPID"]) for pane, row in rows.items()} == before
+        # An ended session has no leaderPID.
+        assert {pane: (row["daemon"], row.get("leaderPID")) for pane, row in rows.items()} == before
         assert {row["observation"] for row in rows.values()} == {"running"}
 
     return ctl, sid, kept

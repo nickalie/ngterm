@@ -653,7 +653,7 @@ fn the_restore_mode_is_saved_for_the_next_launch() {
 #[test]
 fn an_unknown_restore_mode_survives_other_changes_until_the_user_chooses_one() {
     for (text, stored) in [
-        (r#"{"restoreMode":"live",}"#, "unknown"),
+        (r#"{"restoreMode":"live",}x"#, "unknown"),
         (r#"{"restoreMode":"future"}"#, "future"),
     ] {
         let dir = tempfile::tempdir().unwrap();
