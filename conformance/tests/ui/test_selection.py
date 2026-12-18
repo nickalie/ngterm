@@ -10,7 +10,6 @@ import pytest
 from agterm_conformance.match import assert_error, assert_ok
 from agterm_conformance.painted_pane import at
 from agterm_conformance.recording_program import RecordingProgram
-from agterm_conformance.wait import wait_until
 
 pytestmark = pytest.mark.clipboard
 
@@ -73,12 +72,12 @@ SELECTIONS = {
 def _wait_selected(ctl, sid, text, command="session.copy", **slot):
     """Until the command reads `text`: a request can overtake the clicks that still wait in the app's input queue."""
 
-    def selected():
-        assert assert_ok(ctl.request(command, sid, **slot)) == {"text": text}
+    def selected(response):
+        assert assert_ok(response) == {"text": text}
         return True
 
-    selected.__qualname__ = f"{command} reads {text!r}"
-    wait_until(selected)
+    selected.__qualname__ = f"text {text!r}"
+    ctl.wait_response(command, sid, selected, **slot)
 
 
 @pytest.mark.covers("session.copy", "behavior:pane.mouse-selection")

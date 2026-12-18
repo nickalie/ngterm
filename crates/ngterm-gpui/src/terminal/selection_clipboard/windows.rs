@@ -16,24 +16,27 @@ use windows_sys::Win32::System::Ole::{CF_OEMTEXT, CF_TEXT, CF_UNICODETEXT};
 use super::MimeFailure;
 use super::cf_html::{self, Format};
 
-/// The clipboard, open until dropped. Another program may hold it for a moment: a few short retries.
+/// The clipboard, open until dropped. Another program may hold it for a moment: retries for as long as GPUI's own
+/// clipboard access does (our `gpui-pre-windows` patch).
 struct Open;
+
+const OPEN_DEADLINE: std::time::Duration = std::time::Duration::from_millis(500);
+const OPEN_RETRY: std::time::Duration = std::time::Duration::from_millis(5);
 
 impl Open {
     fn new() -> Result<Self, MimeFailure> {
-        for attempt in 0..10 {
+        let deadline = std::time::Instant::now() + OPEN_DEADLINE;
+        loop {
             // SAFETY: no owner window; closed on drop.
             if unsafe { OpenClipboard(ptr::null_mut()) } != 0 {
                 return Ok(Self);
             }
-            if attempt < 9 {
-                std::thread::sleep(std::time::Duration::from_millis(5));
+            let refused = std::io::Error::last_os_error();
+            if std::time::Instant::now() >= deadline {
+                return Err(MimeFailure::Io(format!("the clipboard is in use: {refused}")));
             }
+            std::thread::sleep(OPEN_RETRY);
         }
-        Err(MimeFailure::Io(format!(
-            "the clipboard is in use: {}",
-            std::io::Error::last_os_error()
-        )))
     }
 }
 
@@ -238,6 +241,10 @@ pub(crate) fn write_mimes(contents: Vec<ClipboardContent>, _: &mut gpui_kit::App
 }
 
 #[cfg(test)]
+#[path = "../../../tests/support/clipboard_holder.rs"]
+mod clipboard_holder;
+
+#[cfg(test)]
 mod tests {
     use super::*;
 
@@ -307,7 +314,9 @@ mod tests {
         );
     }
 
-    /// The one test that touches the real clipboard (the VM's or a CI runner's), so nothing races it.
+    /// The one test in this binary that touches the real clipboard (the VM's or a CI runner's). `tests/clipboard_windows.rs`
+    /// does too: nothing races it, because `cargo test` runs the test binaries one after another. Its first write waits
+    /// for another program that holds the clipboard.
     #[gpui_kit::test]
     fn every_representation_round_trips_through_the_system_clipboard(cx: &mut gpui_kit::TestAppContext) {
         let png = include_bytes!("../../../../ngterm-ghostty-vt/tests/data/clipboard/red.png");
@@ -319,7 +328,9 @@ mod tests {
             part("application/x-ngterm-test", binary),
         ];
         cx.update(|cx| {
+            let holder = super::clipboard_holder::hold_clipboard();
             write_mimes(parts.clone(), cx).unwrap();
+            holder.join().unwrap();
             assert_eq!(
                 mime_types(cx).unwrap(),
                 ["text/plain", "text/html", "image/png", "application/x-ngterm-test"]
