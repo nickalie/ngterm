@@ -59,6 +59,10 @@
 //! a session whose live session is killed on the machine shows the "ended" panel, and one the machine closes ends on
 //! the phone and the desktop with no panel.
 //!
+//! Two more tests restart what the phone shows with no word to it ([`restarts`]): a pane on a machine that announces no
+//! restart, as ngterm before v0.2.10, and the machine's app while the attaches end. Each time the pane attaches again by
+//! itself, never shows its session ended, and the phone lists the same sessions.
+//!
 //! Without `sshd` a test skips with a reason, unless `CI` is set: there it fails.
 //!
 //! Linux only, as the script is: the support code is Unix (file modes, an unprivileged `sshd`), and the other hosts'
@@ -98,6 +102,9 @@ mod phone;
 #[cfg(test)]
 #[path = "support/picks.rs"]
 mod picks;
+#[cfg(test)]
+#[path = "support/restarts.rs"]
+mod restarts;
 #[cfg(test)]
 #[path = "support/sshd.rs"]
 mod sshd;
@@ -345,4 +352,32 @@ fn a_phone_beside_a_desktop_gets_its_panels_its_lead_back_and_the_asks_for_the_p
     phone.connect(world.proxy.port());
     assert_isolated(&world, &phone);
     notices::notices_leads_and_asks(&world, &mut phone, &mut desk);
+}
+
+#[test]
+#[ignore = "needs a staged ngterm-headless and sshd: run scripts/test-mobile-e2e.sh"]
+fn a_phone_keeps_its_pane_through_a_restart_its_machine_does_not_announce() {
+    let Some(binary) = sshd_or_skip() else {
+        return;
+    };
+    let _alone = machine::one_at_a_time();
+    let world = World::start(&binary);
+    let mut phone = Client::new("restart phone", &world);
+    phone.connect(world.proxy.port());
+    assert_isolated(&world, &phone);
+    restarts::a_pane_follows_a_restart_its_machine_does_not_announce(&world, &mut phone);
+}
+
+#[test]
+#[ignore = "needs a staged ngterm-headless and sshd: run scripts/test-mobile-e2e.sh"]
+fn a_phone_keeps_its_pane_through_a_restart_of_its_machines_app() {
+    let Some(binary) = sshd_or_skip() else {
+        return;
+    };
+    let _alone = machine::one_at_a_time();
+    let mut world = World::start(&binary);
+    let mut phone = Client::new("relaunch phone", &world);
+    phone.connect(world.proxy.port());
+    assert_isolated(&world, &phone);
+    restarts::a_pane_follows_its_machines_app_through_a_restart(&mut world, &mut phone);
 }

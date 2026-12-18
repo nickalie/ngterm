@@ -20,6 +20,9 @@ use crate::sshd::{Proxy, Sshd, SshdSetup};
 pub(crate) const STAGE_VARIABLE: &str = "MOBILE_E2E_STAGE";
 /// A scratch directory of the test's own, one per run: the private state dir, home, `sshd` files and logs go under it.
 pub(crate) const WORK_VARIABLE: &str = "MOBILE_E2E_WORK";
+/// A file of the world's scratch directory. While it is there, the presentation streams started tell of no restart,
+/// neither in a `pane.respawn` frame nor in the counts of a snapshot, as from an origin before v0.2.10.
+pub(crate) const RESPAWNS_HIDDEN: &str = "respawns-hidden";
 /// The longest Unix socket path every Unix takes (macOS's `sun_path` holds 104 bytes with the NUL).
 pub(crate) const SOCKET_PATH_MAX: usize = 103;
 
@@ -61,6 +64,8 @@ impl World {
         let user = account();
         let saved = work.join("s");
         fs::create_dir_all(&saved).expect("create the private state dir");
+        // a test before this one in the same directory can leave it behind when it fails
+        let _ = fs::remove_file(work.join(RESPAWNS_HIDDEN));
         seed(&saved);
         let headless = Headless::start(&stage, &work, &user, None);
         let key = generate_key("ngterm-mobile e2e".to_owned()).expect("a client key");
@@ -137,6 +142,48 @@ impl Private {
         command
     }
 
+    /// Starts the app, its log and recorded pid under `work`.
+    fn launch(&self, work: &Path) -> Child {
+        let log = fs::OpenOptions::new()
+            .create(true)
+            .append(true)
+            .open(work.join("headless.log"))
+            .expect("open the headless log");
+        let child = self
+            .command(&self.stage.join("bin/ngterm-headless"))
+            // the private home's shells stay as the test sets them up: no skill, no hooks, no rc line
+            .arg("--skip-agent-setup")
+            .stdin(Stdio::null())
+            .stdout(log.try_clone().expect("the log"))
+            .stderr(log)
+            .spawn()
+            .expect("start ngterm-headless");
+        fs::write(work.join("headless.pid"), child.id().to_string()).expect("record the instance's pid");
+        child
+    }
+
+    /// The attach clients of the machine's logins: the processes with this private home that run
+    /// `ngterm-session attach`.
+    pub(crate) fn attach_clients(&self) -> Vec<u32> {
+        let home = format!("HOME={}", self.home.display());
+        let holds = |path: PathBuf, matches: &dyn Fn(&[&[u8]]) -> bool| {
+            fs::read(path).is_ok_and(|bytes| matches(&bytes.split(|byte| *byte == 0).collect::<Vec<_>>()))
+        };
+        fs::read_dir("/proc")
+            .expect("read /proc")
+            .flatten()
+            .filter_map(|entry| entry.file_name().to_str()?.parse::<u32>().ok())
+            .filter(|pid| {
+                let process = Path::new("/proc").join(pid.to_string());
+                holds(process.join("cmdline"), &|words| {
+                    words
+                        .get(1)
+                        .is_some_and(|word| *word == b"attach" || *word == b"attach-bridge")
+                }) && holds(process.join("environ"), &|words| words.contains(&home.as_bytes()))
+            })
+            .collect()
+    }
+
     pub(crate) fn path(&self) -> String {
         let more = self
             .more
@@ -173,25 +220,28 @@ impl Headless {
             "the control socket path is too long for a Unix socket ({}); give MOBILE_E2E_WORK a shorter path",
             socket.display()
         );
-        let log = fs::File::create(work.join("headless.log")).expect("create the headless log");
-        let child = private
-            .command(&stage.join("bin/ngterm-headless"))
-            // the private home's shells stay as the test sets them up: no skill, no hooks, no rc line
-            .arg("--skip-agent-setup")
-            .stdin(Stdio::null())
-            .stdout(log.try_clone().expect("the log"))
-            .stderr(log)
-            .spawn()
-            .expect("start ngterm-headless");
         // for the script's exit trap, which reaps through the same namespace when the test dies without unwinding
         let namespace = ngterm_core::live::socket_directory(&private.state);
         fs::write(work.join("live-dir"), &namespace).expect("record the live sessions' namespace");
-        fs::write(work.join("headless.pid"), child.id().to_string()).expect("record the instance's pid");
+        let child = private.launch(work);
         let headless = Self { child, private };
-        poll("the private instance's control socket", || {
-            headless.ctl(&["live", "tree", "--json"]).ok()
-        });
+        headless.wait_serving();
         headless
+    }
+
+    /// Stops the instance as an update or a restart of its app does, with its live sessions left to run, calls `between`
+    /// while no app serves, and starts the app again on the same state.
+    pub(crate) fn relaunch(&mut self, work: &Path, between: impl FnOnce(&Private)) {
+        self.stop();
+        between(&self.private);
+        self.child = self.private.launch(work);
+        self.wait_serving();
+    }
+
+    fn wait_serving(&self) {
+        poll("the private instance's control socket", || {
+            self.ctl(&["live", "tree", "--json"]).ok()
+        });
     }
 
     pub(crate) fn socket(&self) -> PathBuf {
@@ -247,7 +297,8 @@ impl Headless {
     }
 
     /// The `sshd`'s forced command: the private environment (with a coverage run's profile destination, so the
-    /// stage's binaries the logins run count too), then the client's command.
+    /// stage's binaries the logins run count too), then the client's command. While [`RESPAWNS_HIDDEN`] is there, a
+    /// presentation stream tells of no restart.
     pub(crate) fn write_force_command(&self, work: &Path) -> PathBuf {
         let path = work.join("force-command.sh");
         let profile = profile_file()
@@ -259,10 +310,17 @@ impl Headless {
              export HOME={home}\n\
              export PATH={path}\n\
              {profile}\
+             if [ -e {hidden} ]; then\n\
+             case \"$SSH_ORIGINAL_COMMAND\" in\n\
+             *\"live present\"*) /bin/sh -c \"$SSH_ORIGINAL_COMMAND\" | sed -u {drop}; exit ;;\n\
+             esac\n\
+             fi\n\
              exec /bin/sh -c \"$SSH_ORIGINAL_COMMAND\"\n",
             state = quoted(&self.private.state.display().to_string()),
             home = quoted(&self.private.home.display().to_string()),
             path = quoted(&self.private.path()),
+            hidden = quoted(&work.join(RESPAWNS_HIDDEN).display().to_string()),
+            drop = quoted(r#"/"kind":"pane.respawn"/d; s/"generations":{[^}]*}/"generations":{}/"#),
         );
         fs::write(&path, script).expect("write the forced command");
         fs::set_permissions(&path, fs::Permissions::from_mode(0o755)).expect("make it executable");
@@ -272,6 +330,11 @@ impl Headless {
     /// Stops the instance (its own child, by its handle) and ends every session left in its namespace through the
     /// namespace's own session server.
     pub(crate) fn reap(&mut self) {
+        self.stop();
+        self.reap_sessions();
+    }
+
+    fn stop(&mut self) {
         let _ = Command::new("kill")
             .args(["-TERM", &self.child.id().to_string()])
             .status();
@@ -281,7 +344,6 @@ impl Headless {
         }
         let _ = self.child.kill();
         let _ = self.child.wait();
-        self.reap_sessions();
     }
 
     /// Kills every session the private namespace's server holds, until the server, left empty, has gone (after its
