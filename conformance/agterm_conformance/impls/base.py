@@ -1648,17 +1648,19 @@ def _end_daemon(instance: Instance, entry: dict[str, Any]) -> str:
         command = instance.vocabulary.command("live.kill")
         response = instance.request(command, entry["sessionID"], pane=entry["pane"], force=True, **window)
     else:
+        if refused := _reopen(instance, entry):
+            return refused
         command = "session.close"
-        response = _reopen(instance, entry) or instance.request(command, entry["sessionID"], **window)
+        response = instance.request(command, entry["sessionID"], **window)
     return f"{command} {_daemon_key(entry)}: {'ok' if response.ok else response.error}"
 
 
-def _reopen(instance: Instance, entry: dict[str, Any]) -> Response | None:
-    """Opens the closed window of a row; its refusal, else None."""
+def _reopen(instance: Instance, entry: dict[str, Any]) -> str | None:
+    """Opens the closed window of a row; the step of its refusal, else None."""
     if entry.get("windowState") != "closed" or not entry.get("windowID"):
         return None
     response = instance.request("window.select", entry["windowID"])
-    return None if response.ok else response
+    return None if response.ok else f"window.select {entry['windowID']} for {_daemon_key(entry)}: {response.error}"
 
 
 def _listed(instance: Instance) -> str:

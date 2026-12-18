@@ -1333,6 +1333,23 @@ def test_a_split_row_with_a_scratch_ends_each_pane_and_closes_the_session_for_it
     assert find_leftovers(instance.live_dir, vocabulary) == []
 
 
+def test_a_refused_reopen_is_the_step_of_the_scratch_and_sends_no_close(
+    roots: list[Path], fake_bin: Path, tmp_path: Path, daemons: list[subprocess.Popen[bytes]]
+) -> None:
+    adapter = UpstreamVocabularyAdapter(fake_bin)
+    instance = adapter.launch()
+    pid = spawn_daemon(tmp_path, "zmx", instance.live_dir, daemons)
+    assert instance.request("fake.adopt", pid=pid, session="s1", pane="scratch", daemon="a-scratch", closed=True,
+                            window="w2").ok
+    steps = base.reap_live_sessions(instance, settle=0)
+    assert steps[1] == "window.select w2 for a-scratch: window not found: w2"
+    assert steps[-1] == "left listed: a-scratch claimed/None"
+    requests = [json.loads(line) for line in (instance.state_dir / "fake-requests.jsonl").read_text().splitlines()]
+    assert "session.close" not in [r["cmd"] for r in requests]
+    with pytest.raises(LeftoverProcesses, match=rf"{pid} .*window\.select w2 for a-scratch"):
+        adapter.stop(instance)
+
+
 class LiveVocabularyAdapter(UpstreamVocabularyAdapter):
     """The fake app driven by the Rust build's names for the live-session group."""
 
