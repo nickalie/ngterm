@@ -50,7 +50,7 @@ use std::time::Duration;
 use ngterm_core::live::{self, support::is_executable_file};
 use ngterm_host::{HostError, KillOutcome, LiveScreen, LiveSessionRecord, ProcessRecord, SessionHost};
 
-use crate::client::{Client, ClientError, Welcomed, unexpected};
+use crate::client::{Client, ClientError, Welcomed, creating, unexpected};
 use crate::job::{Signal, Sweeper};
 use crate::protocol::{ApiErrorKind, ApiRequest, ApiResponse, KillResult, PROTOCOL_VERSION, SessionRecord};
 
@@ -120,6 +120,9 @@ impl ServerHost {
     /// The kill of `names` ([`ServerHost::kill_names`]), each name the server found nothing of killed once more
     /// under the old name it holds that session by ([`Client::legacy_stand_ins`]); the results keep the names asked.
     fn kill_standing_in(&self, names: Vec<String>, force: bool) -> Result<Option<Vec<KillResult>>, ClientError> {
+        if force {
+            creating::kill(self.client.endpoint().directory(), &names);
+        }
         let gone = |result: &KillResult| result.outcome == crate::protocol::KillOutcome::Gone;
         let Some(mut results) = self.kill_names(names, force)? else {
             return Ok(None);

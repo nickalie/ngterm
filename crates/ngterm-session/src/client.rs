@@ -41,6 +41,8 @@
 //!   write waits, and holds the writes after it back. [`AttachWriter::detach`] waits for a write in progress for at
 //!   most [`DETACH_WAIT`] and closes the connection then; [`AttachWriter::close`] is the call that always returns.
 
+pub(crate) mod creating;
+
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError, TryLockError};
@@ -325,7 +327,27 @@ impl Client {
     /// [`ClientError::NoServer`] without a server to attach to; [`ClientError::Refused`] for the server's refusal
     /// (gone, the create failed, no snapshot in time); a failed connect or exchange; a failed old-name lookup for a
     /// request carrying a spec.
-    pub fn attach(&self, mut request: AttachRequest) -> Result<Attachment, ClientError> {
+    pub fn attach(&self, request: AttachRequest) -> Result<Attachment, ClientError> {
+        if request.create.is_none() {
+            return self.attach_to(request);
+        }
+        let name = request.name.clone();
+        let creating = creating::Creating::begin(self.endpoint.directory(), &name);
+        let attached = self.attach_to(request);
+        if creating.killed() {
+            tracing::info!(%name, "a live session was killed while its attach created it, and is ended now");
+            let kill = ApiRequest::Kill {
+                names: vec![name.clone()],
+                force: true,
+            };
+            if let Err(error) = self.call(kill) {
+                tracing::warn!(%name, %error, "a live session killed while its attach created it could not be ended");
+            }
+        }
+        attached
+    }
+
+    fn attach_to(&self, mut request: AttachRequest) -> Result<Attachment, ClientError> {
         let hello = self.hello(Role::Attach);
         let connected = match &self.start {
             Some(options) => spawn::connect_or_start(&self.endpoint, &hello, options)?,

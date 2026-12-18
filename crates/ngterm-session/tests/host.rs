@@ -17,7 +17,7 @@ mod peer;
 #[path = "support/older.rs"]
 mod older;
 
-use std::sync::{Arc, Mutex, PoisonError};
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError, mpsc};
 use std::thread;
 use std::time::{Duration, Instant};
 
@@ -26,8 +26,9 @@ use ngterm_session::client::{AttachEvent, Client, KILL_WAIT};
 use ngterm_session::host::ServerHost;
 use ngterm_session::job::{ProcessEntry, Signal, Sweeper};
 use ngterm_session::protocol::{
-    ApiError, ApiErrorKind, ApiRequest, ApiResponse, AttachRequest, KillResult, ReplyMetadata, Screen, SessionRecord,
-    SessionSpec,
+    ApiCall, ApiError, ApiErrorKind, ApiReply, ApiRequest, ApiResponse, AttachRequest, AttachServerMessage,
+    KillOutcome as ServerKill, KillResult, PROTOCOL_VERSION, ReplyMetadata, Role, Screen, SessionRecord, SessionSpec,
+    read_frame, write_message,
 };
 use ngterm_session::server::lifecycle::StopReason;
 use peer::{Answer, Server, api_peer, calls};
@@ -42,6 +43,10 @@ const KEEPER: &str = "keeper";
 /// A host of `directory`'s namespace, whose executable is this test binary.
 fn host(directory: &std::path::Path) -> TestResult<ServerHost> {
     Ok(ServerHost::new(std::env::current_exe()?, directory))
+}
+
+fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
+    mutex.lock().unwrap_or_else(PoisonError::into_inner)
 }
 
 fn refusal(kind: ApiErrorKind, message: &str) -> Answer {
@@ -532,6 +537,86 @@ fn the_host_lists_reads_types_into_and_kills_a_real_session() -> TestResult {
     );
     drop(host);
     assert_eq!(server.stopped()?, StopReason::Idle);
+    Ok(())
+}
+
+/// A pane closed right after it opened: the close's kill reaches the server before the attach that creates the session,
+/// whose program must not run on with no pane.
+#[test]
+fn a_session_killed_while_its_attach_creates_it_does_not_run_on() -> TestResult {
+    for kill in [
+        (|host: &ServerHost| host.kill_batch(&[NAME.to_owned()])) as fn(&ServerHost) -> bool,
+        |host| host.kill(NAME, true) == KillOutcome::StaleSocket,
+    ] {
+        let running = Arc::new(Mutex::new(false));
+        let (arrived, attaching) = mpsc::channel();
+        let (create, created) = mpsc::channel::<()>();
+        let created = Mutex::new(created);
+        let sessions = Arc::clone(&running);
+        let peer = peer::Peer::start(move |mut stream, role| {
+            if role == Role::Attach {
+                let _ = read_frame(&mut stream);
+                let _ = arrived.send(());
+                let _ = lock(&created).recv_timeout(PATIENCE);
+                *lock(&sessions) = true;
+                let first = AttachServerMessage::SnapshotBegin {
+                    epoch: 1,
+                    offset: 0,
+                    size: SIZE,
+                };
+                let _ = write_message(&mut stream, &first);
+                let _ = read_frame(&mut stream);
+                return;
+            }
+            let Ok(call) = read_frame(&mut stream).and_then(|frame| frame.message::<ApiCall>(PROTOCOL_VERSION)) else {
+                return;
+            };
+            let response = match call.request {
+                ApiRequest::Kill { names, .. } => {
+                    let outcome = if std::mem::take(&mut *lock(&sessions)) {
+                        ServerKill::Killed
+                    } else {
+                        ServerKill::Gone
+                    };
+                    ApiResponse::Killed(
+                        names
+                            .into_iter()
+                            .map(|name| KillResult {
+                                name,
+                                outcome: outcome.clone(),
+                            })
+                            .collect(),
+                    )
+                }
+                _ => ApiResponse::Sessions(Vec::new()),
+            };
+            let _ = write_message(
+                &mut stream,
+                &ApiReply {
+                    id: call.id,
+                    result: Ok(response),
+                },
+            );
+        })?;
+        let client = Client::new(peer.directory());
+        let attach = thread::spawn(move || {
+            client
+                .attach(AttachRequest {
+                    name: NAME.to_owned(),
+                    create: Some(shell()),
+                    size: SIZE,
+                    managed: None,
+                    metadata: ReplyMetadata::default(),
+                })
+                .map(drop)
+                .map_err(|error| error.to_string())
+        });
+        attaching.recv_timeout(PATIENCE)?;
+        assert!(kill(&host(peer.directory())?), "the server holds no such session yet");
+        create.send(())?;
+        attach.join().map_err(|_| "the attach panicked")??;
+        assert!(!*lock(&running), "the session runs on with no pane");
+    }
     Ok(())
 }
 
