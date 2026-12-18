@@ -56,3 +56,42 @@ def test_an_edit_takes_effect_only_on_reload(launch, adapter):
     assert _commands(ctl) == ["second"]
     assert_error(ctl.request("keymap.run", name="first"), "no custom command named first")
     _ran(ctl, "second", second)
+
+
+@pytest.mark.since("0.46.0")
+@pytest.mark.covers("keymap.run", "keymap.list")
+def test_an_escaped_hash_stays_in_the_line_and_the_last_hash_starts_the_comment(launch, adapter):
+    """Outside single quotes a backslash escapes the next character, so `\\ #42` is text; the ` # note` after it is the
+    comment. `sh` reads the escaped space as a space; `cmd.exe` keeps the backslash."""
+    lines = CommandLines.of(adapter, "the custom commands")
+    ctl = launch()
+    marker = ctl.instance.root / "ticket-marker"
+    escaped = "ticket\\ #42"
+    _keymap(ctl).write_text(
+        f'command "ticket" {lines.write(marker, escaped)} # note\n'
+        "open *.md mdview ticket\\ #42 # note\n"
+    )
+    assert assert_ok(ctl.request("keymap.reload")) == {"count": 0}
+    openers = assert_ok(ctl.request("keymap.list"))["keymap"]["openers"]
+    assert [(o["selectors"], o["command"]) for o in openers] == [(["*.md"], "mdview ticket\\ #42")]
+
+    assert assert_ok(ctl.request("keymap.run", name="ticket"))
+    expected = escaped if lines.cmd else "ticket #42"
+    assert wait_until(lambda: marker.exists() and read_written(marker)) == expected
+
+
+@pytest.mark.since("0.46.0")
+@pytest.mark.covers("keymap.run")
+def test_an_escaped_quote_keeps_the_hash_inside_the_double_quotes(launch, adapter):
+    lines = CommandLines.of(adapter, "the custom commands")
+    if lines.cmd:
+        pytest.skip("unsupported: cmd.exe has no backslash escape for a double quote")
+    ctl = launch()
+    marker = ctl.instance.root / "quote-marker"
+    tmp = lines.quote(f"{marker}.tmp")
+    _keymap(ctl).write_text(
+        f'command "commit" printf %s "Fix \\"Open #42\\"" > {tmp} && mv {tmp} {lines.quote(marker)} # note\n'
+    )
+    assert assert_ok(ctl.request("keymap.reload")) == {"count": 0}
+    assert assert_ok(ctl.request("keymap.run", name="commit"))
+    assert wait_until(lambda: marker.exists() and read_written(marker)) == 'Fix "Open #42"'

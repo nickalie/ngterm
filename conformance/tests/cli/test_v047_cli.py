@@ -126,6 +126,21 @@ def test_keymap_check_prints_each_diagnostic_on_its_own_line(cli, tmp_path):
     assert result.stdout.splitlines() == ["line 2: unknown verb 'mapp'", "line 3: unknown action 'no_such_action'"]
 
 
+@pytest.mark.since("0.46.0")
+@pytest.mark.covers("cli:keymap check")
+def test_keymap_check_takes_escapes_before_a_comment_and_refuses_a_socket(cli, tmp_path):
+    escaped = tmp_path / "escaped.conf"
+    escaped.write_text(
+        'command "Commit" ctrl+shift+c git commit -m "Fix \\"Open #42\\"" # note\n'
+        "command \"T\" echo ticket\\ #42 # note\n"
+        "open *.md mdview ticket\\ #42 # note\n"
+        "mapp cmd+k clear \\# not a comment\n"
+    )
+    result = cli.local("keymap", "check", str(escaped))
+    assert (result.returncode, result.stdout, result.stderr) == (1, "line 4: unknown verb 'mapp'\n", ""), result.argv
+    _usage(cli.local("keymap", "check", str(escaped), "--socket", str(tmp_path / "s")))
+
+
 @pytest.mark.since("0.47.0")
 @pytest.mark.covers("cli:remote list", "remote.list")
 def test_remote_list_takes_no_window(cli):
