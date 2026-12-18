@@ -298,6 +298,9 @@ mkdir -p "$WORK/s" "$WORK/home" "$WORK/sshd" "$WORK/bin" "$WORK/client"
 printf '#!/bin/sh\nexec %q -I %q --standalone "$@"\n' "$(command -v python3)" \
   "$NATIVE_ROOT/crates/ngterm-mobile/tests/support/fake_agent.py" >"$WORK/bin/e2e-claude"
 chmod 755 "$WORK/bin/e2e-claude"
+# a prompt that never wraps: after a resize, readline redraws a wrapped one over the line above it, which a test reads
+# (a CI Mac's host name alone is wider than the phone)
+echo "export PS1='e2e\$ '" >"$WORK/home/.bash_profile"
 # `e2e-clip-read <label>`: one OSC 52 read of the clipboard on the session's terminal, its answer printed as
 # R:<label>:<length>:<text> (R:<label>:none:<bytes> when no answer came)
 cat >"$WORK/clip-read.py" <<'EOF'
