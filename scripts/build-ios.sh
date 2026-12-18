@@ -619,8 +619,9 @@ UI_CLASS_DEFAULT_SECONDS=60
 # Each UI test class's share of N ($1), as "<share> <class>" lines: from the slowest class down (by UI_CLASS_SECONDS,
 # then by name), each goes to the share with the least time so far, the lowest such share on a tie.
 ui_class_shares() {
-  ui_test_classes | awk -v table="$UI_CLASS_SECONDS" -v fallback="$UI_CLASS_DEFAULT_SECONDS" '
-    BEGIN { n = split(table, rows, "\n"); for (i = 1; i <= n; i++) if (split(rows[i], f, " ") == 2) t[f[1]] = f[2] }
+  # one line: macOS awk refuses a -v value with a newline in it ("newline in string")
+  ui_test_classes | awk -v table="$(tr '\n' ' ' <<<"$UI_CLASS_SECONDS")" -v fallback="$UI_CLASS_DEFAULT_SECONDS" '
+    BEGIN { n = split(table, f, " "); for (i = 1; i < n; i += 2) t[f[i]] = f[i + 1] }
     NF { print ($1 in t ? t[$1] : fallback), $1 }' |
     LC_ALL=C sort -k1,1nr -k2,2 |
     awk -v shares="$1" '{
