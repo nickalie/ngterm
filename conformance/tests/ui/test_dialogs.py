@@ -55,7 +55,7 @@ def test_an_ask_message_shows_each_of_its_eight_lines(ctl, ui):
     try:
         one_line = _message_height(ctl, ui, sid, "first line")
         eight_lines = _message_height(ctl, ui, sid, "\n".join(f"line {n}" for n in range(1, 9)))
-        assert eight_lines >= 7 * one_line
+        assert eight_lines > 7.5 * one_line
     finally:
         ctl.request("session.close", sid)
 
