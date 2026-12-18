@@ -18,6 +18,7 @@ on the viewer's screen (the report of 2026-12-17: the row showed the old program
 import contextlib
 import re
 from concurrent.futures import ThreadPoolExecutor
+from contextvars import copy_context
 
 import pytest
 from agterm_conformance.match import assert_ok, find_session, session_ids
@@ -107,6 +108,11 @@ def _restart(cli, sid, pane, round_):
         return True
 
     wait_until(restarted, timeout=OVER_SSH)
+
+
+def _submit_restart(pool, cli, sid, pane, round_):
+    """Restarts the pane on a thread of `pool`, with the context of the test, so its trace records the CLI calls."""
+    return pool.submit(copy_context().run, _restart, cli, sid, pane, round_)
 
 
 def _lead_all(viewer, local, panes):
@@ -228,10 +234,13 @@ def test_keys_pressed_while_a_pane_follows_restarts_in_quick_succession_keep_the
         cli = Cli(adapter.ctl_path, remote_origin.instance, adapter.ctl_name)
         _lead_all(remote_viewer, local, ["left"])
         for round_ in range(4):
-            restart = pool.submit(_restart, cli, sid, "left", round_)
-            # a key that the new terminal echoes before the program starts shares the program's line
-            _press_until_led(ui, remote_viewer, local, rf"new-{round_}-program")
-            restart.result()
+            restart = _submit_restart(pool, cli, sid, "left", round_)
+            try:
+                # a key that the new terminal echoes before the program starts shares the program's line
+                _press_until_led(ui, remote_viewer, local, rf"new-{round_}-program", restart)
+            finally:
+                # a failed restart is the cause of what the viewer shows, so its error comes first
+                restart.result()
             _assert_kept(ui, remote_viewer, local, sid, ["left"])
             ui.type_text(f"typed-{round_}")
             ui.press("return")
@@ -239,11 +248,13 @@ def test_keys_pressed_while_a_pane_follows_restarts_in_quick_succession_keep_the
         _assert_kept(ui, remote_viewer, local, sid, ["left"])
 
 
-def _press_until_led(ui, viewer, local, program):
-    """Presses a key again and again until the left pane leads and shows `program`; fails at once when the pane shows
-    a panel or the row goes."""
+def _press_until_led(ui, viewer, local, program, restart):
+    """Presses a key again and again until the left pane leads and shows `program`; fails at once when `restart` fails,
+    the pane shows a panel or the row goes."""
 
     def fault(tree):
+        if restart.done() and (error := restart.exception()):
+            return f"the restart failed: {error}"
         if local not in session_ids(tree):
             return "a key closed the row of a restarted pane"
         surface = _surface(tree, local, "left")
@@ -274,7 +285,7 @@ def test_two_panes_restarted_at_once_on_the_origin_stay_in_the_row_and_take_keys
         cli = Cli(adapter.ctl_path, remote_origin.instance, adapter.ctl_name)
         _lead_all(remote_viewer, local, panes)
         with ThreadPoolExecutor(len(panes)) as pool:
-            for done in [pool.submit(_restart, cli, sid, pane, 0) for pane in panes]:
+            for done in [_submit_restart(pool, cli, sid, pane, 0) for pane in panes]:
                 done.result()
         _wait_followed(remote_viewer, local, panes)
         _assert_kept(ui, remote_viewer, local, sid, panes)
