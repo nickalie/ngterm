@@ -175,6 +175,8 @@ PROC_ROOT = Path("/proc")
 REAP_SETTLE = 8.0
 # Kills of one daemon name while reaping: its first leader, a respawn, and one spare.
 REAP_KILLS = 3
+# The panes `live.kill` takes; any other claimed row (a scratch) ends with its session.
+KILLABLE_PANES = ("left", "right")
 LEFTOVER_GRACE = 5.0
 # How many times a stop quits an app that a helper opened again: once for a reset before the stop, once for one after
 # it, and one spare. It kills one that starts after that.
@@ -1609,7 +1611,8 @@ def reap_live_sessions(instance: Instance, settle: float = REAP_SETTLE) -> list[
     (`observation: absent`, as right after it starts) refuses a kill as not running, and a `pendingClose` one
     refuses it outright, so both are waited for until `settle` runs out. A session with companions starts its shell
     again when its last pane exits (upstream's respawn on last pane exit), under the same daemon name with another
-    leader, so a daemon listed with a leader not yet killed is killed again, `REAP_KILLS` times at most.
+    leader, so a daemon listed with a leader not yet killed is killed again, `REAP_KILLS` times at most. A scratch
+    daemon, which `live.kill` refuses, ends with its session, after the panes (`_end_daemon`).
     """
     steps: list[str] = []
     deadline = clock.monotonic() + settle
@@ -1624,12 +1627,7 @@ def reap_live_sessions(instance: Instance, settle: float = REAP_SETTLE) -> list[
                 threading.Event().wait(POLL_INTERVAL)
                 continue
             tried.add(_kill_key(entry))
-            args: dict[str, Any] = {"pane": entry["pane"], "force": True}
-            if entry.get("windowID"):
-                args["window"] = entry["windowID"]
-            kill = instance.vocabulary.command("live.kill")
-            response = instance.request(kill, entry["sessionID"], **args)
-            steps.append(f"{kill} {_daemon_key(entry)}: {'ok' if response.ok else response.error}")
+            steps.append(_end_daemon(instance, entry))
         prune_command = instance.vocabulary.command("live.prune")
         prune = instance.request(prune_command)
         if not prune.ok:
@@ -1638,6 +1636,19 @@ def reap_live_sessions(instance: Instance, settle: float = REAP_SETTLE) -> list[
     except ClientError as error:
         steps.append(f"reaping: {error}")
     return steps
+
+
+def _end_daemon(instance: Instance, entry: dict[str, Any]) -> str:
+    """Ends one claimed daemon; the step to report. `live.kill` takes only a left or right pane (upstream's
+    `killArguments`), so a scratch daemon ends with its session, which a single-target `session.close` closes at once."""
+    window = {"window": entry["windowID"]} if entry.get("windowID") else {}
+    if entry["pane"] in KILLABLE_PANES:
+        command = instance.vocabulary.command("live.kill")
+        response = instance.request(command, entry["sessionID"], pane=entry["pane"], force=True, **window)
+    else:
+        command = "session.close"
+        response = instance.request(command, entry["sessionID"], **window)
+    return f"{command} {_daemon_key(entry)}: {'ok' if response.ok else response.error}"
 
 
 def _listed(instance: Instance) -> str:
@@ -1669,7 +1680,8 @@ def _next_claimed(instance: Instance, tried: set[str], wait_absent: bool) -> tup
     inventory = _inventory(instance.request(instance.vocabulary.command("live.list")), instance.vocabulary)
     entries = inventory.get("entries") if isinstance(inventory, dict) else None
     waiting = False
-    for entry in entries if isinstance(entries, list) else []:
+    # Panes first: killing a session's last pane can close it, and its scratch daemon with it.
+    for entry in sorted(entries if isinstance(entries, list) else [], key=_scratch_last):
         # A closed session's daemon outlives it for the undo window (3s upstream), then the app kills it.
         if wait_absent and isinstance(entry, dict) and entry.get("state") == "pendingClose":
             waiting = True
@@ -1686,6 +1698,10 @@ def _next_claimed(instance: Instance, tried: set[str], wait_absent: bool) -> tup
                 continue
             return entry, False
     return None, waiting
+
+
+def _scratch_last(entry: Any) -> bool:
+    return isinstance(entry, dict) and entry.get("pane") not in KILLABLE_PANES
 
 
 def _daemon_key(entry: dict[str, Any]) -> str:

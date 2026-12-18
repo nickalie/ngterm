@@ -11,7 +11,8 @@ Swift reference's own under `AGTERM_`); the fake answers `<group>.list` under th
 `fake.adopt {pid, session?, pane?, daemon?, respawn?}` makes that pid a claimed daemon (listed as its `leaderPID`)
 which `<group>.kill` terminates; killing a left pane promotes the session's right pane into the left slot, as upstream
 does, and a daemon with `respawn` pids left takes the next one as its leader under the same name, as a session with
-companions starts its shell again.
+companions starts its shell again. `<group>.kill` refuses any other pane (a `scratch` one) as upstream does;
+`session.close` terminates every daemon of its target session, its scratch's included.
 `tree` serves a settable tree (`fake.set_tree {tree?, error?, delay?}`); `events.read` serves a ring with
 upstream's cursor semantics, appended to by `fake.emit {kind, session?, payload?, delay?}`. A delay applies the
 change from a timer after the reply, as an app does work after acknowledging a command.
@@ -302,6 +303,8 @@ def handle(request: dict) -> dict:
         return {"ok": True, "result": {group: {"entries": entries}}}
     if cmd == f"{group}.kill":
         session, pane = request.get("target"), args.get("pane")
+        if pane not in ("left", "right"):
+            return {"ok": False, "error": f"{group}.kill requires --pane left|right"}
         match = next((d for d in daemons if d["sessionID"] == session and d["pane"] == pane), None)
         if match is None:
             return {"ok": False, "error": f"no {pane} pane daemon for session {session}"}
@@ -311,8 +314,16 @@ def handle(request: dict) -> dict:
             return {"ok": True}
         daemons.remove(match)
         for survivor in daemons:
-            if pane == "left" and survivor["sessionID"] == session:
+            if pane == "left" and survivor["sessionID"] == session and survivor["pane"] == "right":
                 survivor["pane"] = "left"
+        return {"ok": True}
+    if cmd == "session.close":
+        closed = [d for d in daemons if d["sessionID"] == request.get("target")]
+        if not closed:
+            return {"ok": False, "error": f"no such session: {request.get('target')}"}
+        for daemon in closed:
+            os.kill(daemon["pid"], signal.SIGTERM)
+            daemons.remove(daemon)
         return {"ok": True}
     return {"ok": False, "error": f"unknown command: {cmd}"}
 
