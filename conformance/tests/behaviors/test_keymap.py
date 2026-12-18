@@ -1,6 +1,7 @@
-"""When `keymap.conf` takes effect: read at launch, and after an edit only once `keymap.reload` runs. Each test runs
-its own instance; the file is the instance's `<state>/config/keymap.conf`, and every custom command only writes a
-file in the instance root, by absolute path, in the build's command-line dialect (`agterm_conformance.command_line`)."""
+"""When `keymap.conf` takes effect (read at launch, and after an edit only once `keymap.reload` runs), and how the
+escapes and inline comments of its lines reach the shell. Each test runs its own instance; the file is the instance's
+`<state>/config/keymap.conf`, and every custom command only writes a file in the instance root, by absolute path, in
+the build's command-line dialect (`agterm_conformance.command_line`)."""
 
 import pytest
 from agterm_conformance.command_line import CommandLines, read_written
@@ -82,10 +83,9 @@ def test_an_escaped_hash_stays_in_the_line_and_the_last_hash_starts_the_comment(
 
 @pytest.mark.since("0.46.0")
 @pytest.mark.covers("keymap.run")
+@pytest.mark.requires("posix-command-line", reason="cmd.exe has no backslash escape for a double quote")
 def test_an_escaped_quote_keeps_the_hash_inside_the_double_quotes(launch, adapter):
     lines = CommandLines.of(adapter, "the custom commands")
-    if lines.cmd:
-        pytest.skip("unsupported: cmd.exe has no backslash escape for a double quote")
     ctl = launch()
     marker = ctl.instance.root / "quote-marker"
     tmp = lines.quote(f"{marker}.tmp")
