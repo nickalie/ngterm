@@ -329,13 +329,16 @@ def test_an_untinted_rows_show_on_items_read_as_disabled_and_a_tinted_rows_place
         assert mint.enabled is True
         ui.choose(mint)
         placed = ctl.wait_tree(lambda tree: find_session(tree, sid).get("tint") == "mint")
-        moved = "Name" if find_session(placed, sid).get("tintOn") != SHOW_ON["Name"] else "Icon"
+        start = next(item for item, parts in SHOW_ON.items() if parts == find_session(placed, sid).get("tintOn"))
+        moved = "Name" if start != "Name" else "Icon"
 
-        ui.mouse_click(_row(ui, "session-row", "ui-show-on-row"), button="right")
-        _open_submenu(ui, "Tint")
-        assert {item: ui.menu_item(item).enabled for item in SHOW_ON} == dict.fromkeys(SHOW_ON, True)
-        ui.choose(moved)
-        ctl.wait_tree(lambda tree: (find_session(tree, sid).get("tint"), find_session(tree, sid).get("tintOn"))
-                      == ("mint", SHOW_ON[moved]))
+        # A Show On pick is also the app-wide placement of later menu colors: the second pick gives the start back.
+        for pick in (moved, start):
+            ui.mouse_click(_row(ui, "session-row", "ui-show-on-row"), button="right")
+            _open_submenu(ui, "Tint")
+            assert {item: ui.menu_item(item).enabled for item in SHOW_ON} == dict.fromkeys(SHOW_ON, True)
+            ui.choose(pick)
+            ctl.wait_tree(lambda tree, pick=pick: (find_session(tree, sid).get("tint"),
+                                                   find_session(tree, sid).get("tintOn")) == ("mint", SHOW_ON[pick]))
     finally:
         ctl.request("workspace.delete", wid)
