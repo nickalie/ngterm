@@ -36,8 +36,10 @@
 #     manifest that covers the required-reason APIs its binary uses (scripts/ios-privacy-check.sh). The signed
 #     archive, its export and its upload are ios-release.yml's;
 # - `ui`: the UI test plan, in the suite that the trigger selects (see "Suites" below). The full suite is
-#   scripts/build-ios.sh ui, a job per simulator, and the tablet's, the slower, in two shares of the test classes
-#   (--ui-shard, which makes the shares the whole plan). The smoke suite is scripts/build-ios.sh smoke, the smoke set
+#   scripts/build-ios.sh ui, each simulator's in two shares of the test classes (--ui-shard, which makes the shares
+#   the whole plan), a job per share. The phone's whole plan took 49 to 79 min of its job's 90 (2026-12-11 to 12-16),
+#   so a Mac that stood still for half an hour after the simulator's boot, as image 20261216.0451 did (ui-tablet-2 of
+#   run 50302808101: 33 min), ran it out of time; a share leaves that much time. The smoke suite is scripts/build-ios.sh smoke, the smoke set
 #   of the plan (build-ios.sh's UI_SMOKE_TESTS), a job per simulator: a fresh simulator's first minutes start tens of
 #   widget and wallpaper extensions of 230-400 MB each, and the tablet's, after the phone's run on the same runner,
 #   took the 7 GB Mac to 13% free memory, 1 GB of swap and a 220-244 s stall, and the runner lost its job (main run
@@ -343,10 +345,12 @@ jobs:
       # the failed tests' attachments out of the result bundles, so they can be looked at without Xcode: a snapshot's
       # reference, failure and difference images, a UI test's audit screenshots, each plan's manifest.json naming them.
       # A passing test keeps none, so everything is exported: `--only-failures` would miss the snapshots' images,
-      # which Swift Testing records beside the issue rather than on it
+      # which Swift Testing records beside the issue rather than on it. On a Mac that stood still it ran 50 min, to the
+      # job's end, and the job kept no log and none of the steps below ran (ui-phone of run 50302808101): it gets 10
       - &export-attachments
         name: export the failed tests' attachments
         if: failure() || cancelled() || hashFiles('mobile/ios/build/retried-tests.txt') != ''
+        timeout-minutes: 10
         run: |
           eval "$(scripts/setup-ios.sh --check)"
           for bundle in mobile/ios/build/*.xcresult; do
@@ -418,7 +422,8 @@ jobs:
       matrix:
         include: >-
           ${{ fromJSON((github.event_name == 'schedule' || inputs.suite == 'full') && '[
-          {"leg": "ui-phone", "args": "--device phone ui"},
+          {"leg": "ui-phone-1", "args": "--device phone --ui-shard 1/2 ui"},
+          {"leg": "ui-phone-2", "args": "--device phone --ui-shard 2/2 ui"},
           {"leg": "ui-tablet-1", "args": "--device tablet --ui-shard 1/2 ui"},
           {"leg": "ui-tablet-2", "args": "--device tablet --ui-shard 2/2 ui"}
           ]' || '[
@@ -427,7 +432,8 @@ jobs:
           ]') }}
     name: ${{ matrix.leg }}
     outputs:
-      passed_ui_phone: ${{ steps.passed.outputs.passed_ui_phone }}
+      passed_ui_phone_1: ${{ steps.passed.outputs.passed_ui_phone_1 }}
+      passed_ui_phone_2: ${{ steps.passed.outputs.passed_ui_phone_2 }}
       passed_ui_tablet_1: ${{ steps.passed.outputs.passed_ui_tablet_1 }}
       passed_ui_tablet_2: ${{ steps.passed.outputs.passed_ui_tablet_2 }}
       passed_ui_smoke_phone: ${{ steps.passed.outputs.passed_ui_smoke_phone }}
