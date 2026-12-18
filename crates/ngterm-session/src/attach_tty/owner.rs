@@ -164,6 +164,20 @@ enum Fence {
     Stale,
 }
 
+/// Until when the cell size and the appearance asked for may still be answered. The fence does not say: a Windows
+/// console answers DA1 itself, ahead of what the terminal behind it answers.
+#[derive(Debug, Default)]
+struct Owed {
+    cell: Option<Instant>,
+    scheme: Option<Instant>,
+}
+
+impl Owed {
+    fn any(&self, at: Instant) -> bool {
+        [self.cell, self.scheme].into_iter().flatten().any(|until| at < until)
+    }
+}
+
 /// Bytes the client writes of its own, and the fence they end with.
 #[derive(Debug)]
 struct Injection {
@@ -268,6 +282,7 @@ pub struct Relay {
     /// Whether the outer terminal answers fences; `None` while the probe's is awaited.
     fences_work: Option<bool>,
     probe_started: Option<Instant>,
+    owed: Owed,
     /// The outer terminal answered the Kitty graphics query.
     kitty: bool,
     /// Kitty answers read since the last Kitty fence.
@@ -307,6 +322,7 @@ impl Relay {
             fences: VecDeque::new(),
             fences_work: None,
             probe_started: None,
+            owed: Owed::default(),
             kitty: false,
             kitty_answers: Vec::new(),
             outer_read: None,
@@ -336,6 +352,11 @@ impl Relay {
             return;
         }
         self.probe_started = Some(now);
+        let until = Some(now + PROBE_GIVE_UP);
+        self.owed = Owed {
+            cell: until,
+            scheme: until,
+        };
         fx.stdout.extend_from_slice(SCHEME_REPORTS_ON);
         self.filter.after_reset(SCHEME_REPORTS_ON);
         // a bridge viewer's terminal would put the read to its app, holding the output, for nothing the bridge needs
@@ -354,6 +375,13 @@ impl Relay {
         !self.fences.is_empty()
             || self.outer_read.as_ref().is_some_and(|read| read.request.is_some())
             || self.native_clipboard.pending.is_some()
+    }
+
+    /// Whether a fence was awaited, or the cell size or the appearance asked for still unanswered, for input that came
+    /// at `at`: unlike a clipboard read's, these answers come with no wait for the user.
+    #[must_use]
+    pub fn answering(&self, at: Instant) -> bool {
+        !self.fences.is_empty() || self.owed.any(at)
     }
 
     /// Whether a clipboard read was asked of the outer terminal and its answer has not come, whether or not the read
@@ -627,6 +655,7 @@ impl Relay {
             Answer::ClipboardMime(packet) => self.native_answer(packet, now, fx),
             Answer::Bridge(envelope) => self.bridge_answer(envelope, fx),
             Answer::ColorScheme(scheme) => {
+                self.owed.scheme = None;
                 self.draft.scheme = Some(scheme);
                 if self.probing() {
                     return;
@@ -637,6 +666,7 @@ impl Relay {
                 }
             }
             Answer::CellSize { width, height } => {
+                self.owed.cell = None;
                 self.draft.cell = Some((width, height));
                 self.settled_metadata(fx);
             }
@@ -650,6 +680,7 @@ impl Relay {
         self.window_cell = window_cell(grid, pixels);
         if self.window_cell.is_none() && self.fences_work == Some(true) {
             // the cell may have changed with the grid (a font size change): asked again, answered without a fence
+            self.owed.cell = Some(now + PROBE_GIVE_UP);
             self.queue(b"\x1b[16t".to_vec(), None, now, fx);
         }
         self.settled_metadata(fx);

@@ -136,7 +136,8 @@ fn a_cut_answer_waits_longer_and_is_dropped_while_one_is_due() {
     ] {
         let mut parser = InputParser::new(true);
         assert_eq!(parser.feed(cut), []);
-        assert_eq!(parser.held(), Some(Held::Answer), "{:?}", String::from_utf8_lossy(cut));
+        let held = if cut[1] == b'[' { Held::Report } else { Held::Answer };
+        assert_eq!(parser.held(), Some(held), "{:?}", String::from_utf8_lossy(cut));
         assert_eq!(parser.flush(true), [], "{:?}", String::from_utf8_lossy(cut));
         assert!(!parser.holding());
         // with no answer due it was typed: Escape or an Alt chord, then more keys

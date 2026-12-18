@@ -1,7 +1,7 @@
 use super::*;
 use crate::attach_tty::input::Answer;
 use crate::client::Delegated;
-use crate::protocol::{DelegatedReply, DelegatedRequest, GridSize};
+use crate::protocol::{ColorScheme, DelegatedReply, DelegatedRequest, GridSize};
 use crate::server::replies::DELEGATION_WAIT;
 use std::sync::atomic::{AtomicBool, Ordering};
 
@@ -28,7 +28,26 @@ fn a_mime_capable_relay_still_delivers_alt_close_bracket_as_a_key() {
     relay.start(true, now, &mut Effects::default());
     let mut keys = Keys::new(true);
     assert!(keys.read(b"\x1b]", now, &relay).is_empty());
-    assert_eq!(keys.due(now + INPUT_QUIET, &relay), [Token::Input(b"\x1b]".to_vec())]);
+    assert_eq!(
+        keys.due(now + OWED_KEY_QUIET, &relay),
+        [Token::Input(b"\x1b]".to_vec())]
+    );
+    // the next answer gives the key up at once
+    for key in [b"\x1b".as_slice(), b"\x1b]", b"\x1b["] {
+        assert!(keys.read(key, now, &relay).is_empty());
+        assert_eq!(
+            keys.read(b"\x1b[?62c", now, &relay),
+            [Token::Input(key.to_vec()), Token::Answer(Answer::PrimaryAttributes)]
+        );
+    }
+    // with no answer due, the escape time is short
+    relay.answer(Answer::CellSize { width: 8, height: 16 }, now, &mut Effects::default());
+    relay.answer(Answer::ColorScheme(ColorScheme::Dark), now, &mut Effects::default());
+    relay.answer(Answer::PrimaryAttributes, now, &mut Effects::default());
+    for key in [b"\x1b".as_slice(), b"\x1b]", b"\x1b["] {
+        assert!(keys.read(key, now, &relay).is_empty());
+        assert_eq!(keys.due(now + INPUT_QUIET, &relay), [Token::Input(key.to_vec())]);
+    }
 }
 
 #[test]
@@ -237,8 +256,11 @@ impl Sim {
         let mut relay = Relay::new(None, GridSize { cols: 80, rows: 24 }, None);
         let mut fx = Effects::default();
         relay.start(true, now, &mut fx);
+        relay.answer(Answer::CellSize { width: 8, height: 16 }, now, &mut fx);
+        relay.answer(Answer::ColorScheme(ColorScheme::Dark), now, &mut fx);
         relay.answer(Answer::PrimaryAttributes, now, &mut fx);
         assert!(!relay.probing());
+        assert!(!relay.answering(now));
         Self {
             relay,
             keys: Keys::new(detach_key),
@@ -376,6 +398,67 @@ fn a_late_clipboard_answer_cut_by_pauses_is_typed_nowhere_and_the_next_read_is_a
             assert_eq!(sim.typed, b"x", "{what}");
         }
     }
+}
+
+/// Each place `whole` can be cut, with a pause there: what reached the session as typed.
+fn typed_at_each_cut(whole: &[u8], cuts: std::ops::Range<usize>, ask: impl Fn(&mut Sim)) -> Vec<(usize, String)> {
+    cuts.filter_map(|cut| {
+        let mut sim = Sim::new(true);
+        ask(&mut sim);
+        sim.read(&whole[..cut]);
+        sim.idle(PAUSES[0]);
+        sim.read(&whole[cut..]);
+        sim.idle(PAUSES[1]);
+        (!sim.typed.is_empty()).then(|| (cut, String::from_utf8_lossy(&sim.typed).into_owned()))
+    })
+    .collect()
+}
+
+#[test]
+fn a_cell_size_answer_after_a_resize_is_never_typed_wherever_a_pause_cuts_it() {
+    let whole = b"\x1b[6;21;10t";
+    let typed = typed_at_each_cut(whole, 1..whole.len(), |sim| {
+        let mut fx = Effects::default();
+        sim.relay
+            .resize(GridSize { cols: 100, rows: 30 }, None, sim.now, &mut fx);
+        sim.effects(fx);
+    });
+    assert_eq!(typed, []);
+}
+
+#[test]
+fn a_probe_answer_is_never_typed_wherever_a_pause_cuts_it() {
+    for whole in [
+        b"\x1b[?997;2n".as_slice(),
+        b"\x1b[6;21;10t",
+        b"\x1b]11;rgb:0/0/0\x1b\\",
+        b"\x1b[?62;22c",
+    ] {
+        let typed = typed_at_each_cut(whole, 1..whole.len(), |sim| {
+            sim.relay = Relay::new(None, GridSize { cols: 80, rows: 24 }, None);
+            sim.relay.start(true, sim.now, &mut Effects::default());
+        });
+        assert_eq!(typed, [], "{:?}", String::from_utf8_lossy(whole));
+    }
+}
+
+/// A Windows console answers DA1 itself, ahead of what the terminal behind it answers.
+#[test]
+fn an_answer_that_comes_after_the_fence_is_never_typed_wherever_a_pause_cuts_it() {
+    let whole = b"\x1b[6;21;10t\x1b[?997;2n";
+    let typed = typed_at_each_cut(whole, 1..whole.len(), |sim| {
+        sim.relay = Relay::new(None, GridSize { cols: 80, rows: 24 }, None);
+        sim.relay.start(true, sim.now, &mut Effects::default());
+        sim.read(b"\x1b[?61;4;6;7;14;21;22;23;24;28;32;42c");
+        assert!(!sim.relay.probing());
+    });
+    assert_eq!(typed, []);
+}
+
+#[test]
+fn an_appearance_report_nobody_asked_for_is_not_typed_once_its_prefix_came() {
+    let whole = b"\x1b[?997;2n";
+    assert_eq!(typed_at_each_cut(whole, 3..whole.len(), |_| {}), []);
 }
 
 #[test]

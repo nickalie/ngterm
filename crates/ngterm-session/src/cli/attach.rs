@@ -60,9 +60,15 @@ pub const PROBE_WAIT: Duration = Duration::from_millis(500);
 /// How long a cut sequence of the input that may be a key waits for its end before it is taken as typed.
 pub const INPUT_QUIET: Duration = Duration::from_millis(50);
 
+/// [`INPUT_QUIET`] while the outer terminal is answering the client: the start of an answer looks like Escape or an Alt
+/// chord until its third byte. A key is given up sooner when the next answer comes, as every answer starts with an ESC.
+pub const OWED_KEY_QUIET: Duration = Duration::from_millis(250);
+
 /// How long, while an answer of the outer terminal is due, a cut sequence that may be one waits for its end before it
 /// is dropped, and a cut CSI before it is taken as typed: a pause inside an answer (a slow link) is no key. With no
 /// answer due, both wait [`INPUT_QUIET`] and are taken as typed, and so they do once the relay gives the answer up.
+/// A cut CSI with a private prefix waits this long either way: no key starts so, and the terminal reports a new
+/// appearance unasked.
 /// A framed OSC 52 answer waits for its end however long it takes (`attach_tty::input`).
 pub const ANSWER_QUIET: Duration = Duration::from_secs(2);
 
@@ -1028,25 +1034,34 @@ impl Keys {
     }
 
     /// When the cut sequence the input holds is given up (`attach_tty::input`): [`ANSWER_QUIET`] after the last input
-    /// for what may be an answer while one is due, [`INPUT_QUIET`] otherwise, so a hold outlives no answer the relay
-    /// gave up. `None` with none held, or one that waits for good (a cut paste end, a framed clipboard answer).
+    /// for what may be an answer while one is due and for what no key starts as, [`OWED_KEY_QUIET`] for what may be a
+    /// key while the outer terminal is answering, [`INPUT_QUIET`] otherwise. `None` with none held, or one that waits
+    /// for good (a cut paste end, a framed clipboard answer).
     fn quiet(&self, relay: &Relay) -> Option<Instant> {
-        let wait = match self.parser.held()? {
-            Held::Csi | Held::Answer if relay.awaiting() => ANSWER_QUIET,
+        let held = self.parser.held()?;
+        let input_at = self.input_at?;
+        let wait = match held {
+            Held::Report => ANSWER_QUIET,
+            Held::Csi | Held::Answer if answer_due(relay, input_at) => ANSWER_QUIET,
+            Held::Key if relay.answering(input_at) => OWED_KEY_QUIET,
             Held::Key | Held::Csi | Held::Answer => INPUT_QUIET,
         };
-        Some(self.input_at? + wait)
+        Some(input_at + wait)
     }
 
     /// The cut sequence held given up at `now` if its quiet is over: taken as typed, or dropped as a cut answer while
     /// one is still due.
     fn due(&mut self, now: Instant, relay: &Relay) -> Vec<Token> {
-        if self.quiet(relay).is_some_and(|quiet| now >= quiet) {
-            self.parser.flush(relay.awaiting())
-        } else {
-            Vec::new()
+        match (self.input_at, self.quiet(relay)) {
+            (Some(input_at), Some(quiet)) if now >= quiet => self.parser.flush(answer_due(relay, input_at)),
+            _ => Vec::new(),
         }
     }
+}
+
+/// Whether input that came at `at` may hold an answer the client asked for.
+fn answer_due(relay: &Relay, at: Instant) -> bool {
+    relay.awaiting() || relay.answering(at)
 }
 
 /// What is due at `now`, in the attach loop's order: the relay's deadlines (their effects in `fx`), then a cut input

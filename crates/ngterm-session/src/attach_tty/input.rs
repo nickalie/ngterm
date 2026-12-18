@@ -15,9 +15,9 @@
 //!
 //! A sequence cut at the end of a read, a lone ESC included, is held for the next one; [`InputParser::flush`] gives it
 //! up once the input stays quiet, for as long as [`InputParser::held`] says it may be waiting (the attach loop's
-//! escape time for what may be a key, longer for what may be an answer while one is due): what may be a key is then
-//! input, and so is what may be an answer when none is due; a cut answer while one is due is dropped. A cut end of a
-//! bracketed paste is never given up: the paste goes on until its end. An answer can come cut anywhere: a Windows
+//! escape time for what may be a key, longer while an answer is due and for what no key starts as): what may be a key is
+//! then input, and so is what may be an answer when none is due; a cut answer while one is due is dropped. A cut end of
+//! a bracketed paste is never given up: the paste goes on until its end. An answer can come cut anywhere: a Windows
 //! console hands the characters of one over as they are parsed, a few per read.
 //!
 //! No answer holds a control inside it: a C0 byte (but the BEL ending an OSC and the ESC of an ST), DEL, or for a
@@ -127,13 +127,16 @@ pub enum Token {
 /// What a cut sequence held may be, which says how long it waits for its end ([`InputParser::held`]).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Held {
-    /// A lone ESC, or ESC and one byte: a key (Escape, an Alt chord) as likely as the start of a sequence.
+    /// A lone ESC, or ESC and one byte but `[`: a key (Escape, an Alt chord) as likely as the start of a sequence.
     Key,
-    /// A CSI without a private prefix: a key's (an arrow with modifiers, a function key) or an answer's.
+    /// A CSI without a private prefix so far, a bare `ESC [` included: a key's (an arrow with modifiers, a function key)
+    /// or an answer's.
     Csi,
+    /// A CSI with a `?`, `>` or `=` prefix: an answer, or a report the outer terminal sends unasked. No key starts so.
+    Report,
     /// What the outer terminal's answers start with: an OSC with a number, a Kitty graphics APC (`ESC _ G`) or a bridge
-    /// envelope's APC (`ESC _` and a digit), a DCS as a report starts (a digit, `>` or `!`), or a CSI with a `?`, `>` or
-    /// `=` prefix. Typed, it is Escape or an Alt chord followed by more keys, so it is an answer only while one is due.
+    /// envelope's APC (`ESC _` and a digit), or a DCS as a report starts (a digit, `>` or `!`). Typed, it is Escape or an
+    /// Alt chord followed by more keys, so it is an answer only while one is due.
     Answer,
 }
 
@@ -224,12 +227,11 @@ impl InputParser {
         }
         // what follows the ESC a cut sequence starts with
         Some(match &self.held[1..] {
-            [] | [_] => Held::Key,
-            [b'[', b'?' | b'>' | b'=', ..]
-            | [b']', b'0'..=b'9', ..]
-            | [b'_', b'G' | b'0'..=b'9', ..]
-            | [b'P', b'0'..=b'9' | b'>' | b'!', ..] => Held::Answer,
+            [b'[', b'?' | b'>' | b'=', ..] => Held::Report,
             [b'[', ..] => Held::Csi,
+            [b']', b'0'..=b'9', ..] | [b'_', b'G' | b'0'..=b'9', ..] | [b'P', b'0'..=b'9' | b'>' | b'!', ..] => {
+                Held::Answer
+            }
             _ => Held::Key,
         })
     }
@@ -318,7 +320,7 @@ impl InputParser {
         let mut tokens = Vec::new();
         match self.held() {
             None => {}
-            Some(Held::Answer) if answer_due => self.held.clear(),
+            Some(Held::Answer | Held::Report) if answer_due => self.held.clear(),
             Some(_) => push_input(&mut tokens, &std::mem::take(&mut self.held)),
         }
         tokens

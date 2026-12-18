@@ -506,7 +506,13 @@ fn an_appearance_change_is_sent_at_once_and_asks_the_colours_again() {
 
 #[test]
 fn the_cell_size_follows_the_window_and_is_sent_when_it_changes() {
-    let (mut relay, _) = probed(None, vec![Answer::CellSize { width: 8, height: 16 }]);
+    let (mut relay, _) = probed(
+        None,
+        vec![
+            Answer::CellSize { width: 8, height: 16 },
+            Answer::ColorScheme(ColorScheme::Dark),
+        ],
+    );
     let now = Instant::now();
     let mut fx = Effects::default();
     relay.resize(GridSize { cols: 100, rows: 50 }, Some((1000, 1000)), now, &mut fx);
@@ -518,6 +524,8 @@ fn the_cell_size_follows_the_window_and_is_sent_when_it_changes() {
     let mut fx = Effects::default();
     relay.resize(GridSize { cols: 50, rows: 25 }, None, now, &mut fx);
     assert_eq!(fx.stdout, b"\x1b[16t");
+    assert!(relay.answering(now));
+    assert!(!relay.answering(now + PROBE_GIVE_UP), "a terminal that answers none");
     relay.answer(Answer::CellSize { width: 20, height: 40 }, now, &mut fx);
     assert_eq!(
         metadata_sent(&fx)
@@ -525,6 +533,7 @@ fn the_cell_size_follows_the_window_and_is_sent_when_it_changes() {
             .map(|metadata| (metadata.cell_width_px, metadata.cell_height_px)),
         Some((20, 40))
     );
+    assert!(!relay.answering(now));
 }
 
 #[test]
