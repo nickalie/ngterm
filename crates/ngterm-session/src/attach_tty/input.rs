@@ -239,8 +239,19 @@ impl InputParser {
     /// The tokens of one read.
     pub fn feed(&mut self, read: &[u8]) -> Vec<Token> {
         let mut bytes = std::mem::take(&mut self.held);
-        bytes.extend_from_slice(read);
         let mut tokens = Vec::new();
+        // Escape held from an earlier read, then the detach key; in one read, ESC 0x1C is Ctrl+Alt+\
+        if self.detach_key
+            && !self.paste
+            && self.clipboard.is_none()
+            && bytes == [ESC]
+            && read.first() == Some(&CTRL_BACKSLASH)
+        {
+            push_input(&mut tokens, &bytes);
+            tokens.push(Token::Detach);
+            return tokens;
+        }
+        bytes.extend_from_slice(read);
         let mut at = 0;
         while at < bytes.len() {
             if self.paste {
@@ -400,12 +411,12 @@ impl InputParser {
             b'[' => self.csi(bytes),
             b']' | b'P' | b'_' | b'^' | b'X' => string(bytes),
             b'O' => match bytes.get(2) {
+                Some(0x00..=0x1F | 0x7F) => Parsed::Complete(2, Kind::Input),
                 Some(_) => Parsed::Complete(3, Kind::Input),
                 None => Parsed::Incomplete,
             },
             // ESC ESC: the first is a key of its own (Alt+Escape, or Escape before a sequence)
             ESC => Parsed::Complete(1, Kind::Input),
-            CTRL_BACKSLASH if self.detach_key => Parsed::Complete(1, Kind::Input),
             _ => Parsed::Complete(2, Kind::Input),
         }
     }

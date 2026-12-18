@@ -255,6 +255,9 @@ fn a_control_ends_what_is_held_as_typed() {
         b"\x1b[?\r",
         b"\x1b[\xc3\xa9",
         b"\x1bXa\x1b\x1bb",
+        b"\x1bO\r",
+        // Ctrl+Alt+\ in one read: a key, no detach
+        b"\x1b\x1c",
     ] {
         let mut parser = InputParser::new(true);
         let mut tokens = parser.feed(keys);
@@ -271,7 +274,14 @@ fn a_control_ends_what_is_held_as_typed() {
     assert_eq!(parser.feed(b"y\x1b[A"), [input(b"\x1b]11;xy\x1b[A")]);
     assert!(!parser.holding());
     // the detach key after a held fragment detaches, the fragment typed first
-    for held in [b"\x1b_Gab".as_slice(), b"\x1b]52;c;aGVs", b"\x1b[?6", b"\x1bP1$"] {
+    for held in [
+        b"\x1b".as_slice(),
+        b"\x1bO",
+        b"\x1b_Gab",
+        b"\x1b]52;c;aGVs",
+        b"\x1b[?6",
+        b"\x1bP1$",
+    ] {
         let mut parser = InputParser::new(true);
         assert_eq!(parser.feed(held), []);
         assert_eq!(
@@ -282,11 +292,13 @@ fn a_control_ends_what_is_held_as_typed() {
         );
     }
     // an ESC that starts an answer after a typed fragment: the fragment is typed, the answer read
-    let mut parser = InputParser::new(true);
-    assert_eq!(
-        parser.feed(b"\x1b]1\x1b[?62c"),
-        [input(b"\x1b]1"), answer(Answer::PrimaryAttributes)]
-    );
+    for fragment in [b"\x1b]1".as_slice(), b"\x1bO"] {
+        let mut parser = InputParser::new(true);
+        assert_eq!(
+            parser.feed(&[fragment, b"\x1b[?62c"].concat()),
+            [input(fragment), answer(Answer::PrimaryAttributes)]
+        );
+    }
 }
 
 #[test]

@@ -385,12 +385,13 @@ impl Relay {
         self.fences_work.is_none()
     }
 
-    /// Whether an answer of the outer terminal is due: a fence's, or a clipboard read's.
+    /// Whether an answer of the outer terminal is due: a fence's, or a clipboard read's (a bridged one's too).
     #[must_use]
     pub fn awaiting(&self) -> bool {
         !self.fences.is_empty()
             || self.outer_read.as_ref().is_some_and(|read| read.request.is_some())
             || self.native_clipboard.pending.is_some()
+            || self.bridge_pending.is_some()
     }
 
     /// Whether, for input that came at `at`, a fence was awaited or the cell size or the appearance asked for was still

@@ -33,7 +33,7 @@ fn a_mime_capable_relay_still_delivers_alt_close_bracket_as_a_key() {
         [Token::Input(b"\x1b]".to_vec())]
     );
     // the next answer gives the key up at once
-    for key in [b"\x1b".as_slice(), b"\x1b]", b"\x1b["] {
+    for key in [b"\x1b".as_slice(), b"\x1b]", b"\x1b[", b"\x1bO"] {
         assert!(keys.read(key, now, &relay).is_empty());
         assert_eq!(
             keys.read(b"\x1b[?62c", now, &relay),
@@ -491,6 +491,29 @@ fn the_detach_key_after_escape_detaches_while_the_terminal_is_answering() {
     sim.read(b"\x1c");
     assert!(sim.detached);
     assert_eq!(sim.typed, b"\x1b");
+}
+
+#[test]
+fn a_bridged_clipboard_reply_cut_in_its_header_is_never_typed() {
+    let nonce = "n".to_owned();
+    let whole = ngterm_core::attach_bridge::Envelope {
+        version: ngterm_core::attach_bridge::VERSION,
+        nonce: nonce.clone(),
+        message: ngterm_core::attach_bridge::Message::Reply {
+            id: 1,
+            epoch: 1,
+            reply: text("secret"),
+        },
+    }
+    .encode_apc();
+    let header = ngterm_core::attach_bridge::APC_PREFIX.len();
+    // `ESC` and `ESC _` are Escape and Alt+_ as much: a read that waits for the user gives them the escape time
+    let typed = typed_at_each_cut(&whole, 3..header, |sim| {
+        sim.relay.enable_bridge(Some(nonce.clone()));
+        assert!(!sim.ask(1));
+        assert!(sim.relay.awaiting());
+    });
+    assert_eq!(typed, []);
 }
 
 #[test]
