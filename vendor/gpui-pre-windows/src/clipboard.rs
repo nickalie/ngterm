@@ -1,4 +1,5 @@
 use std::sync::LazyLock;
+use std::time::{Duration, Instant};
 
 use anyhow::Result;
 use collections::FxHashMap;
@@ -23,6 +24,10 @@ use gpui::{
 };
 
 const DRAGDROP_GET_FILES_COUNT: u32 = 0xFFFFFFFF;
+
+// Another program, such as a clipboard history that reads each copy, can hold the clipboard for a moment.
+const OPEN_TIMEOUT: Duration = Duration::from_millis(500);
+const OPEN_RETRY_INTERVAL: Duration = Duration::from_millis(5);
 
 static CLIPBOARD_HASH_FORMAT: LazyLock<u32> =
     LazyLock::new(|| register_clipboard_format(windows::core::w!("GPUI internal text hash")));
@@ -346,11 +351,15 @@ struct ClipboardGuard;
 
 impl ClipboardGuard {
     fn open() -> Option<Self> {
-        match unsafe { OpenClipboard(None) } {
-            Ok(()) => Some(Self),
-            Err(e) => {
-                log::error!("Failed to open clipboard: {e}");
-                None
+        let start = Instant::now();
+        loop {
+            match unsafe { OpenClipboard(None) } {
+                Ok(()) => return Some(Self),
+                Err(_) if start.elapsed() < OPEN_TIMEOUT => std::thread::sleep(OPEN_RETRY_INTERVAL),
+                Err(e) => {
+                    log::error!("Failed to open clipboard: {e}");
+                    return None;
+                }
             }
         }
     }
