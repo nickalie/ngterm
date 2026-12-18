@@ -329,7 +329,7 @@ pub(crate) fn refusal(core: &Core, request: &Request) -> Option<ControlError> {
     let refused = match request.cmd {
         Command::Session(SessionCmd::OverlayResize) => args.and_then(|args| args.full) != Some(true),
         Command::Session(cmd) => PAGE_REFUSED.contains(&cmd),
-        Command::Ask(AskCmd::Open) => args.and_then(|args| args.style.as_deref()) != Some("gui"),
+        Command::Ask(AskCmd::Open | AskCmd::Agent) => args.and_then(|args| args.style.as_deref()) != Some("gui"),
         // `active` for these means the window's zoom target, never the selection, and a hide is idempotent
         Command::Surface(SurfaceCmd::Cursor) => names_a_surface(request),
         Command::Surface(SurfaceCmd::Zoom) => {

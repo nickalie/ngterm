@@ -39,7 +39,7 @@ if TYPE_CHECKING:
     from agterm_conformance.live_client import LiveInstance
     from agterm_conformance.pty_process import PtyProcess
 
-PARITY_LEVEL = "0.45.0"
+PARITY_LEVEL = "0.47.2"
 BASE_CAPABILITIES = frozenset(
     {
         "posix-shell", "posix-command-line", "untitled-panes", "osc-answers", "window-geometry", "window-minimize",

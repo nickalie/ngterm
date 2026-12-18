@@ -5,12 +5,13 @@ Commands come from the `Command` enum, fields from the Codable properties of `Co
 workspace, session and window nodes, events from `ControlEventKind`, CLI subcommands from the
 `site/commands.html` synopses (a card whose wire line reads `CLI only: a, b` is a client-side composite: its CLI
 items carry no wire command and list the commands they use; a subcommand whose cards send different commands
-depending on a flag, as `session new --parent`, lists the others under `variants`, keyed by that flag). Generated
+depending on a flag, as `session new --parent`, lists the others under `variants`, keyed by that flag; one card that
+names the commands of more than one flag, as `ask`, has its flags in CARD_VARIANTS). Generated
 sections are replaced; `behaviors` and `exemptions` are kept, except that entries of AUTO_BEHAVIORS /
 AUTO_EXEMPTIONS are re-added when missing (drop one from its table to remove it).
 UI ids (ui-ids.yaml, next to the catalog) come from the `accessibilityIdentifier(...)` and
 `setAccessibilityIdentifier(...)` calls under `agterm/`; an argument that calls a `Self.` helper returning one string
-literal resolves to that literal.
+literal resolves to that literal. A variable, or a literal that starts with one, needs manual entries.
 Names are ngterm's: upstream's live-session group, named after the zmx daemons that host it there, is renamed at
 this boundary (`UPSTREAM_GROUP`, `UPSTREAM_FIELDS`) to the `live` group ngterm hosts in its own session server, so the
 catalog, the tests' `covers(...)` markers and the ratchet speak ngterm's vocabulary.
@@ -406,12 +407,13 @@ def codable_keys(body: TypeBody, problems: list[str], extensions: Sequence[TypeB
 
 # --- commands.html ----------------------------------------------------------------------------------------
 
-_SYNOPSIS_STYLE = ("color: #6d82f3", "font-size: 13.5px")
-_WIRE_STYLE = ("color: #6b727a", "font-size: 11.5px")
+_CARD_CLASSES = {"sig": "synopsis", "wire": "wire"}
 _WORD = re.compile(r"^[a-z][a-z0-9-]*$")
 _ALTERNATION = re.compile(r"^[a-z][a-z0-9-]*(?:\|[a-z][a-z0-9-]*)+$")
 # A composite's wire line: the CLI subcommand sends no command of its own and uses the listed ones.
 _CLI_ONLY = "CLI only:"
+# One card that names several wire commands for one subcommand: the flag that sends each command other than the default.
+CARD_VARIANTS = {"ask": {"--agent-question": "ask.agent"}}
 
 
 class _Cards(html.parser.HTMLParser):
@@ -424,12 +426,8 @@ class _Cards(html.parser.HTMLParser):
         self._current: list[Any] | None = None
 
     def handle_starttag(self, tag: str, attrs: list[tuple[str, str | None]]) -> None:
-        style = dict(attrs).get("style") or ""
-        kind = None
-        if tag == "div" and all(s in style for s in _SYNOPSIS_STYLE):
-            kind = "synopsis"
-        elif tag == "div" and all(s in style for s in _WIRE_STYLE):
-            kind = "wire"
+        classes = (dict(attrs).get("class") or "").split()
+        kind = next((_CARD_CLASSES[c] for c in classes if c in _CARD_CLASSES), None) if tag == "div" else None
         if tag in ("br", "img", "hr", "input", "meta", "link"):
             return
         self._stack.append(kind)
@@ -470,9 +468,7 @@ def _cards(path: Path, text: str, commands: set[str], problems: list[str]) -> li
             problems.append(f"{path}:{line}: wire name without a synopsis: {block}")
             continue
         composite = block.startswith(_CLI_ONLY)
-        separator = "," if composite else "·"
-        body = block.removeprefix(_CLI_ONLY) if composite else block
-        names = [w.strip() for w in body.split(separator) if w.strip()]
+        names = [w.strip() for w in re.split("[,·]", block.removeprefix(_CLI_ONLY)) if w.strip()]
         for name in names:
             if name not in commands:
                 problems.append(f"{path}:{line}: wire name {name} is not in the Command enum")
@@ -493,6 +489,10 @@ def cli_subcommands(path: Path, text: str, commands: set[str], problems: list[st
             continue
         for invocation in invocations:
             for key, wire in _cli_keys(invocation, wires):
+                if key in CARD_VARIANTS and len(wires) > 1:
+                    if (entry := _card_variants(path, key, card, invocation, problems)) is not None:
+                        found.setdefault(key, []).append((entry, invocation, line))
+                    continue
                 if not key:
                     problems.append(f"{path}:{line}: no subcommand in synopsis: {invocation}")
                     continue
@@ -508,6 +508,19 @@ def cli_subcommands(path: Path, text: str, commands: set[str], problems: list[st
         if (entry := _one_entry(path, key, cards, problems)) is not None:
             out[key] = entry
     return out
+
+
+def _card_variants(
+    path: Path, key: str, card: _Card, invocation: str, problems: list[str]
+) -> dict[str, Any] | None:
+    """The item of a card in `CARD_VARIANTS`; a flag, a command or a default that no longer fits it is a problem."""
+    variants = CARD_VARIANTS[key]
+    defaults = [wire for wire in card.wires if wire not in variants.values()]
+    flags = set(_FLAG.findall(invocation))
+    if len(defaults) != 1 or not set(variants.values()) <= set(card.wires) or not set(variants) <= flags:
+        problems.append(f"{path}:{card.line}: `{key}` does not match its CARD_VARIANTS entry: {', '.join(card.wires)}")
+        return None
+    return {"wire": defaults[0], "variants": dict(variants)}
 
 
 _FLAG = re.compile(r"--[a-z][a-z0-9-]*")
@@ -596,7 +609,10 @@ _UI_CALL = re.compile(r"\b(?:setAccessibilityIdentifier|accessibilityIdentifier)
 _STRING_LIT = r'"(?:[^"\\\n]|\\.)*"'
 _TERNARY = re.compile(rf"^([^\"?:]+?)\s+\?\s+({_STRING_LIT})\s*:\s*({_STRING_LIT})$")
 _VARIABLE = re.compile(r"^[A-Za-z_]\w*(?:\.[A-Za-z_]\w*)*$")
-_INTERPOLATION = re.compile(r"\\\(\s*((?:self\.)?([A-Za-z_]\w*)(?:\.[A-Za-z_]\w*)*)\s*\)")
+# a member of the chain can be a method call without arguments (`phone.id.uuidString.lowercased()`)
+_INTERPOLATION = re.compile(r"\\\(\s*((?:self\.)?([A-Za-z_]\w*)(?:\.[A-Za-z_]\w*(?:\(\))?)*)\s*\)")
+# a literal that starts with a variable (`"\(id)-reset"`): the id's first part is known only where the variable is set
+_VARIABLE_PREFIX = re.compile(r'^"\\\([A-Za-z_]\w*\)')
 _UI_ID = re.compile(r"^[\w.{}-]+$")
 _HELPER_CALL = re.compile(r"^Self\.([A-Za-z_]\w*)\s*\(")
 
@@ -681,11 +697,11 @@ def ui_identifiers(path: Path, text: str, gen: Generated) -> None:
             continue
         if (ternary := _TERNARY.match(arg)) is not None:
             literals = [ternary.group(2), ternary.group(3)]
-        elif re.fullmatch(_STRING_LIT, arg):
+        elif re.fullmatch(_STRING_LIT, arg) and not _VARIABLE_PREFIX.match(arg):
             literals = [arg]
         elif (name := _helper_call(arg)) is not None and (helper := _helper_literal(text, match.start(), name)):
             literals = [helper]
-        elif _VARIABLE.match(arg):
+        elif _VARIABLE.match(arg) or re.fullmatch(_STRING_LIT, arg):
             gen.ui_variables.setdefault(f"{path}:{arg}", []).append(where)
             continue
         else:

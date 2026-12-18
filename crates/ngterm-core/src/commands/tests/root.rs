@@ -29,7 +29,7 @@ fn workspace_only_commands_refuse_the_root_by_id_prefix_active_and_root() {
     let root = fixture.root();
     let top = fixture.add_session(root);
     fixture.store_mut().unwrap().select_session(Some(top));
-    let commands = [
+    let commands = vec![
         (WorkspaceCmd::Select, Args::default()),
         (WorkspaceCmd::Rename, args(|a| a.name = Some("x".into()))),
         (WorkspaceCmd::Delete, Args::default()),

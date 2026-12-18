@@ -72,6 +72,7 @@ mod pending_journal;
 mod pick;
 mod quick;
 mod recent;
+mod registered_ahead;
 mod remote;
 mod remote_agent;
 mod remote_ask_form;
@@ -248,6 +249,9 @@ fn send(core: &mut Core, cmd: Command, target: Option<&str>, args: Args) -> Resp
         args: Some(args),
     })
 }
+
+/// What a table of commands does to its arguments, for [`args`].
+type EditArgs = fn(&mut Args);
 
 /// Args with `edit` applied.
 fn args(edit: impl FnOnce(&mut Args)) -> Args {

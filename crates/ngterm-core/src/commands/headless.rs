@@ -7,8 +7,8 @@
 //! (conformance/docs/rust-build.md > Other strings of the build's own); "a window on the Mac" reads "a window on the machine".
 
 use ngterm_proto::command::{
-    BrowserCmd, ConfigCmd, FontCmd, KeymapCmd, QuickCmd, SessionCmd, SidebarCmd, SurfaceCmd, ThemeCmd, UpdateCmd,
-    WindowCmd,
+    BrowserCmd, ConfigCmd, FontCmd, KeymapCmd, QuickCmd, RemoteCmd, SessionCmd, SidebarCmd, SurfaceCmd, ThemeCmd,
+    UpdateCmd, WindowCmd,
 };
 use ngterm_proto::{Command, Request};
 
@@ -17,7 +17,7 @@ use crate::error::ControlError;
 
 /// The commands only a window can carry out (upstream's `physicalWindowCommands`); `surface.cursor` reads a pane's
 /// terminal, which `ngterm-headless` has.
-pub(crate) const PHYSICAL_WINDOW_COMMANDS: [Command; 35] = [
+pub(crate) const PHYSICAL_WINDOW_COMMANDS: [Command; 36] = [
     Command::Window(WindowCmd::New),
     Command::Window(WindowCmd::Select),
     Command::Window(WindowCmd::Go),
@@ -34,6 +34,7 @@ pub(crate) const PHYSICAL_WINDOW_COMMANDS: [Command; 35] = [
     Command::Sidebar(SidebarCmd::Mode),
     Command::Sidebar(SidebarCmd::FlaggedLayout),
     Command::Sidebar(SidebarCmd::Density),
+    Command::Sidebar(SidebarCmd::WorkspaceWeight),
     Command::Sidebar(SidebarCmd::Expand),
     Command::Sidebar(SidebarCmd::Collapse),
     Command::Sidebar(SidebarCmd::Width),
@@ -57,10 +58,11 @@ pub(crate) const PHYSICAL_WINDOW_COMMANDS: [Command; 35] = [
 
 /// The commands upstream's server leaves out of `ServerCommandPolicy.served`: a pane's selection and clipboard commands
 /// (its "Mac selection and clipboard" group), which act on the selection and clipboard of the machine showing the
-/// pane, and `update.check`, which drives the desktop app's own updater. `session.paste.text` is refused for another
-/// reason (upstream's "needs the daemon to report bracketed paste mode"): the server cannot tell whether to frame the
-/// paste.
-pub(crate) const UNSERVED_COMMANDS: [Command; 8] = [
+/// pane, `update.check`, which drives the desktop app's own updater, `session.close.checked`, which closes a session
+/// group a desktop app shows, and `remote.list`, as a server has no `remotes.conf`. `session.paste.text` is refused for
+/// another reason (upstream's "needs the daemon to report bracketed paste mode"): the server cannot tell whether to
+/// frame the paste.
+pub(crate) const UNSERVED_COMMANDS: [Command; 10] = [
     Command::Session(SessionCmd::Copy),
     Command::Session(SessionCmd::Paste),
     Command::Session(SessionCmd::PasteText),
@@ -69,6 +71,8 @@ pub(crate) const UNSERVED_COMMANDS: [Command; 8] = [
     Command::Session(SessionCmd::OverlayCopy),
     Command::Session(SessionCmd::OverlayText),
     Command::Update(UpdateCmd::Check),
+    Command::Session(SessionCmd::CloseChecked),
+    Command::Remote(RemoteCmd::List),
 ];
 
 /// The Rust-only commands a headless origin does not serve: nothing paints a HUD there, so its painted text never

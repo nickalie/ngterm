@@ -35,6 +35,7 @@ pub(crate) fn dispatch(core: &mut Core, cmd: AskCmd, request: &Request) -> Outco
     core.sync_modals();
     match cmd {
         AskCmd::Open => open(core, request.target.as_deref(), args),
+        AskCmd::Agent => Err(ControlError::NotSupported(request.cmd)),
         AskCmd::Result => {
             let id = request
                 .target

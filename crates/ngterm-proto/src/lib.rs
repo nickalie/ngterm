@@ -29,11 +29,13 @@ pub use result::{
     BusMessage, CatalogReceipt, CatalogVersions, ControlAgent, ControlAgentApproval, ControlAskOutcome,
     ControlAskResult, ControlCursor, ControlHtmlPageOutcome, ControlHtmlPageOutcomeState, ControlLiveEndpoint,
     ControlLiveEntry, ControlLiveInventory, ControlLiveResetStatus, ControlPickOutcome, ControlPickResult,
-    ControlRemoteGroup, ControlRemoteGroupMember, ControlRemoteMember, ControlRemoteOperation, ControlRemotePane,
-    ControlRemoteSession, ControlRemoteTree, ControlRemoteWindow, ControlRestartReceipt, ControlRestoreStatus,
-    ControlResult, ControlWindowFrame, ControlWindowNode, MessageRejection, MessageRejectionReason, RemotePeer,
+    ControlRemoteEntry, ControlRemoteGroup, ControlRemoteGroupMember, ControlRemoteList, ControlRemoteMember,
+    ControlRemoteOperation, ControlRemotePane, ControlRemoteSession, ControlRemoteTree, ControlRemoteWindow,
+    ControlRestartReceipt, ControlRestoreStatus, ControlResult, ControlWindowFrame, ControlWindowNode,
+    MessageRejection, MessageRejectionReason, RemotePeer,
 };
 pub use tree::{
-    ControlInteraction, ControlSessionNode, ControlSessionPick, ControlSurfaceNode, ControlTree, ControlWorkspaceNode,
+    ControlInteraction, ControlPaneProgress, ControlSessionNode, ControlSessionPick, ControlSurfaceNode, ControlTree,
+    ControlWorkspaceNode,
 };
 pub use version::{AppIdentity, CATALOG_VERSION, ConformanceProfile, ControlUpdateStatus, PARITY_LEVEL, VersionResult};

@@ -8,7 +8,9 @@
 use ngterm_proto::command::SessionCmd;
 use ngterm_proto::{Args, Command, Request};
 
+use ngterm_core::pane_env::uuid_string;
 use ngterm_core::paths::Env;
+use ngterm_core::persist::parse_uuid_string;
 
 use crate::tint::{SessionTint, TintCreateOptions};
 use crate::{
@@ -61,6 +63,7 @@ impl Session {
             SessionCommand::Flag(command) => command,
             SessionCommand::Context(command) => command,
             SessionCommand::Info(command) => command,
+            SessionCommand::Progress(command) => command,
             SessionCommand::Tint(command) => command,
             SessionCommand::Seen(command) => command,
             SessionCommand::Search(command) => command,
@@ -106,6 +109,7 @@ enum SessionCommand {
     Flag(session_meta::Flag),
     Context(session_meta::Context),
     Info(session_meta::Info),
+    Progress(session_meta::Progress),
     Tint(SessionTint),
     Seen(session_meta::Seen),
     Search(session_io::Search),
@@ -444,6 +448,8 @@ impl RequestCommand for Duplicate {
     }
 }
 
+const CHECKED_NEEDS_TARGET: &str = "--expect-companions requires one --target with a full session UUID";
+
 /// `ngtermctl session close`: one session, or a batch with a repeated `--target`.
 #[derive(Debug, clap::Args)]
 #[command(about = "Close a session.")]
@@ -465,8 +471,22 @@ pub struct Close {
     )]
     terminate: bool,
 
+    #[arg(
+        long,
+        help = "Close one local session if these comma-separated companion UUIDs match. Pass an empty string for none. \
+                Use one full UUID for --target."
+    )]
+    expect_companions: Option<String>,
+
+    #[arg(
+        long,
+        help = "Target window id, unique prefix, or 'active' for ordinary close. Omit to use the usual session \
+                lookup. With --expect-companions, this option is required and takes a full local window UUID."
+    )]
+    window: Option<String>,
+
     #[command(flatten)]
-    options: ClientOptions,
+    options: BasicOptions,
 
     #[command(flatten)]
     operation: crate::catalog::OperationOptions,
@@ -474,7 +494,7 @@ pub struct Close {
 
 impl RequestCommand for Close {
     fn options(&self) -> &BasicOptions {
-        &self.options.basic
+        &self.options
     }
 
     fn validate(&self) -> Result<(), String> {
@@ -482,10 +502,20 @@ impl RequestCommand for Close {
     }
 
     fn invoke(&self, env: &dyn Env) -> Result<(), Failure> {
+        if self.expect_companions.is_some() {
+            return companions::run_naming(self, env, companions::TOO_OLD_FOR_CHECKED_CLOSE);
+        }
         if !self.terminate {
             return self.default_run(env);
         }
         companions::run_naming(self, env, companions::TOO_OLD_FOR_TERMINATE)
+    }
+
+    fn run_request(&self) -> Result<Request, Failure> {
+        match &self.expect_companions {
+            Some(expected) => self.checked_request(expected).map_err(Failure::Usage),
+            None => Ok(self.make_request()),
+        }
     }
 
     fn make_request(&self) -> Request {
@@ -499,15 +529,59 @@ impl Close {
         let args = Args {
             targets: self.target.batch(),
             undoable: flag(self.undoable),
+            window: self.window.clone(),
             ..Args::default()
         };
-        let args = (args != Args::default()).then_some(args);
         let cmd = if self.terminate {
             SessionCmd::Terminate
         } else {
             SessionCmd::Close
         };
-        session_request(cmd, Some(self.target.first()), args, &self.options)
+        Request {
+            cmd: Command::Session(cmd),
+            target: Some(self.target.first()),
+            args: (args != Args::default()).then_some(args),
+        }
+    }
+
+    /// The `session.close.checked` request `--expect-companions` sends (upstream's `checkedRequest`).
+    fn checked_request(&self, expected: &str) -> Result<Request, String> {
+        let [target] = self.target.targets.as_slice() else {
+            return Err(CHECKED_NEEDS_TARGET.to_owned());
+        };
+        if parse_uuid_string(target).is_none() {
+            return Err(CHECKED_NEEDS_TARGET.to_owned());
+        }
+        if self.window.as_deref().and_then(parse_uuid_string).is_none() {
+            return Err("--expect-companions requires a full UUID for --window".to_owned());
+        }
+        if self.undoable || self.terminate {
+            return Err("--expect-companions cannot be combined with --undoable or --terminate".to_owned());
+        }
+        if self.operation.is_set() {
+            return Err("--expect-companions cannot be combined with catalog operation options".to_owned());
+        }
+        let companions = if expected.is_empty() {
+            Some(Vec::new())
+        } else {
+            expected
+                .split(',')
+                .map(|id| parse_uuid_string(id.trim()).map(uuid_string))
+                .collect()
+        };
+        let args = Args {
+            window: self.window.clone(),
+            expect_companions: Some(
+                companions
+                    .ok_or_else(|| "--expect-companions takes full companion UUIDs separated by commas".to_owned())?,
+            ),
+            ..Args::default()
+        };
+        Ok(Request {
+            cmd: Command::Session(SessionCmd::CloseChecked),
+            target: Some(target.clone()),
+            args: Some(args),
+        })
     }
 }
 
@@ -1612,6 +1686,77 @@ mod tests {
             request(&["close", "--terminate", "--target", "a", "--target", "b", "--undoable"]),
             json!({"cmd": "session.terminate", "target": "a", "args": {"targets": ["a", "b"], "undoable": true}})
         );
+    }
+
+    /// Upstream's `SessionCloseCommandsTests`.
+    mod checked_close {
+        use super::*;
+        use crate::Failure;
+
+        const ID: &str = "6F1F3F0E-4A3B-4C58-9D0E-0D6F3C1F2A10";
+        const CHILD: &str = "0B7A61C2-9E0B-4B7A-8C1D-2F3E4D5C6B7A";
+        const WINDOW: &str = "11111111-2222-4333-8444-555555555555";
+
+        fn checked(argv: &[&str]) -> Result<Value, String> {
+            match parsed(&[&["close"][..], argv].concat()).command().run_request() {
+                Ok(request) => Ok(serde_json::to_value(request).unwrap()),
+                Err(Failure::Usage(message)) => Err(message),
+                Err(other) => panic!("{other:?}"),
+            }
+        }
+
+        #[test]
+        fn it_sends_its_own_command_and_keeps_an_empty_expectation() {
+            let list = format!("{}, {ID}", CHILD.to_lowercase());
+            for (list, expected) in [("", json!([])), (&list, json!([CHILD, ID]))] {
+                assert_eq!(
+                    checked(&["--target", ID, "--window", WINDOW, "--expect-companions", list]),
+                    Ok(json!({"cmd": "session.close.checked", "target": ID,
+                              "args": {"expectCompanions": expected, "window": WINDOW}}))
+                );
+            }
+        }
+
+        #[test]
+        fn it_refuses_bad_lists_and_options_that_do_not_go_with_it() {
+            let one_target = "--expect-companions requires one --target with a full session UUID";
+            let window = "--expect-companions requires a full UUID for --window";
+            let combined = "--expect-companions cannot be combined with --undoable or --terminate";
+            let operation = "--expect-companions cannot be combined with catalog operation options";
+            let cases: [(&[&str], &str); 8] = [
+                (&[], one_target),
+                (&["--target", "6F1F3F0E", "--window", WINDOW], one_target),
+                (&["--target", ID, "--target", ID, "--window", WINDOW], one_target),
+                (&["--target", ID], window),
+                (&["--target", ID, "--window", "active"], window),
+                (&["--target", ID, "--window", WINDOW, "--undoable"], combined),
+                (&["--target", ID, "--window", WINDOW, "--terminate"], combined),
+                (
+                    &["--target", ID, "--window", WINDOW, "--op-id", "op", "--epoch", "e"],
+                    operation,
+                ),
+            ];
+            for (argv, message) in cases {
+                assert_eq!(
+                    checked(&[&["--expect-companions", ""][..], argv].concat()),
+                    Err(message.to_owned()),
+                    "{argv:?}"
+                );
+            }
+            for list in [
+                "active",
+                "6F1F3F0E",
+                &format!("{ID},"),
+                &format!(",{ID}"),
+                &format!("{ID},,{ID}"),
+            ] {
+                assert_eq!(
+                    checked(&["--target", ID, "--window", WINDOW, "--expect-companions", list]),
+                    Err("--expect-companions takes full companion UUIDs separated by commas".to_owned()),
+                    "{list}"
+                );
+            }
+        }
     }
 
     /// `session undo` sends the undo id as its target, with `--window` and an operation id when given.

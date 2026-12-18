@@ -899,10 +899,15 @@ it no longer does:
 | `update.check`: `agterm V is available on HOST; opening the update window`, HOST from `gethostname` (`this Mac` without one), and Sparkle's update window (#1029) | `ngterm V is available on HOST; opening the update window`, `this machine` without a host name; ngterm's own updater, no Sparkle or appcast: a find is downloaded and verified first, and its "Update ready" alert comes up then; a check that fails or finds nothing leaves no titlebar button (`ngterm-core`'s `commands/update.rs`, `ngterm-gpui`'s `updater/control.rs`) |
 | `update-available` (#1029), an icon at the title bar's far right while Sparkle leaves a scheduled find to it | the id of ngterm's titlebar update button while an update waits ("Install Update"; `update-status` in its other states); Settings ▸ Interface ▸ Update available hides the button in every state, and an automatic find made while it is hidden opens its alert. "Restart to update?" is not ported: ngterm's Install Update restarts the app itself (`ngterm-gpui`'s `updater.rs`) |
 | `update.check is not available on agterm-server` | the same refusal naming `ngterm-headless` (`ngterm-core`'s `commands/headless.rs`) |
+| `session.close.checked is not available on agterm-server`, `remote.list is not available on agterm-server` | the same refusals naming `ngterm-headless` (`ngterm-core`'s `commands/headless.rs`) |
+| `remote list` help: the entry `that is this Mac`, `reaches this Mac's own sshd` | the same help naming `this machine` (`ngterm-ctl`'s `remote.rs`) |
+| `phone` help: `the agterm iPhone app` | the same help naming `the ngterm phone app`, since ngterm has an Android app too (`ngterm-ctl`'s `phone.rs`) |
+| `ask --agent-question` help: `while nobody is at a Mac` | `while nobody is at a desktop` (`ngterm-ctl`'s `ask.rs`) |
 
 Texts with no upstream counterpart, each the build's own: `live.reset is not supported on this platform` (above),
-and on Windows an HTML page's refusal without the WebView2 Runtime, `the Microsoft Edge WebView2 Runtime is not
-installed; get it from <link>` (`ngterm-gpui`'s `html_overlay/webview2/runtime.rs`). No suite test asserts them.
+`keymap check is not supported by this build` and `phone NAME is not supported by this build` (until the feature
+lands; `test_registered_ahead_cli.py` asserts them), and on Windows an HTML page's refusal without the WebView2 Runtime, `the Microsoft Edge WebView2 Runtime is not
+installed; get it from <link>` (`ngterm-gpui`'s `html_overlay/webview2/runtime.rs`). No suite test asserts the other two.
 
 A request field with no upstream counterpart: `callerDrive`, the drive (`D:`) or share of a Windows `ngtermctl`'s
 directory, sent only with a page companion (`session overlay open --companion`) whose `--html` or `--cwd` is rooted

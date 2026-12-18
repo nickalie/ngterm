@@ -122,7 +122,7 @@ fn new_into_a_workspace_by_id_or_prefix() {
 fn new_rejects_conflicting_arguments_and_unresolved_targets_without_creating() {
     let mut fixture = Fixture::new(1);
     let anchor = wire(fixture.sessions[0]);
-    let cases: [(Args, &str); 8] = [
+    let cases: Vec<(Args, &str)> = vec![
         (
             args(|a| {
                 a.after = Some(anchor.clone());

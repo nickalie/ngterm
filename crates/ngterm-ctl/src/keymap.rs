@@ -1,7 +1,8 @@
-//! `ngtermctl keymap reload|list|run` (`agtermctlKit/MiscCommands.swift` `Keymap`). `reload` and `list` are app-global
-//! (the frontmost window's settings model), so neither takes `--window`; `run` addresses a session with `--target` and
+//! `ngtermctl keymap reload|list|run|check` (`agtermctlKit/MiscCommands.swift` `Keymap`). `reload` and `list` are
+//! app-global (the frontmost window's settings model), so neither takes `--window`; `run` addresses a session with `--target` and
 //! takes the window selector. `list` prints through [`format_keymap`], `reload` its diagnostic count through
-//! [`crate::output`]'s `count` branch.
+//! [`crate::output`]'s `count` branch. `check` is local. It is not in this build yet, so it parses its argument
+//! and refuses.
 
 use ngterm_core::paths::Env;
 use ngterm_proto::command::KeymapCmd;
@@ -28,26 +29,31 @@ enum KeymapCommand {
     Reload(Reload),
     List(List),
     Run(Run),
+    Check(Check),
 }
 
 impl Keymap {
-    /// The subcommand this invocation runs.
-    fn command(&self) -> &dyn RequestCommand {
+    /// The request this invocation sends; `None` for the local `check`.
+    fn command(&self) -> Option<&dyn RequestCommand> {
         match &self.command {
-            KeymapCommand::Reload(command) => command,
-            KeymapCommand::List(command) => command,
-            KeymapCommand::Run(command) => command,
+            KeymapCommand::Reload(command) => Some(command),
+            KeymapCommand::List(command) => Some(command),
+            KeymapCommand::Run(command) => Some(command),
+            KeymapCommand::Check(_) => None,
         }
     }
 
     /// What the parser cannot check, as a usage error's message.
     pub fn check(&self) -> Result<(), String> {
-        self.command().validate()
+        self.command().map_or(Ok(()), RequestCommand::validate)
     }
 
     /// Runs the command.
     pub fn execute(&self, env: &dyn Env) -> Result<(), Failure> {
-        self.command().default_run(env)
+        match self.command() {
+            Some(command) => command.default_run(env),
+            None => Err(Failure::Local("keymap check is not supported by this build".to_owned())),
+        }
     }
 }
 
@@ -97,6 +103,24 @@ impl RequestCommand for Run {
             args: self.options.with_window(Some(args)),
         }
     }
+}
+
+/// `ngtermctl keymap check <file>`.
+#[derive(Debug, clap::Args)]
+#[command(
+    about = "Check a keymap file for errors without loading it.",
+    long_about = "Parses FILE with the parser ngterm itself uses and prints each diagnostic `keymap list` would show \
+                  for it, or `ok` when there are none. Exits 1 on any diagnostic, and when FILE is missing, \
+                  unreadable or not UTF-8. The running app is neither needed nor touched, so a change can be checked \
+                  before it replaces the live keymap.conf."
+)]
+#[expect(
+    dead_code,
+    reason = "the argument parses, and the check that reads it is not built yet"
+)]
+pub struct Check {
+    #[arg(help = "The keymap file to check.")]
+    file: String,
 }
 
 /// `ngtermctl keymap reload`: prints the diagnostic count, `ok` for none.
@@ -248,7 +272,7 @@ mod tests {
             panic!("not a keymap command")
         };
         group.check()?;
-        Ok(serde_json::to_value(group.command().make_request()).unwrap())
+        Ok(serde_json::to_value(group.command().unwrap().make_request()).unwrap())
     }
 
     fn request(argv: &[&str]) -> Value {

@@ -27,10 +27,13 @@ mod overlay_job;
 mod overlay_page;
 mod overlay_text;
 mod paste;
+mod phone;
 mod pick;
+mod question;
 mod quick;
 mod read_wake;
 mod recent;
+mod remote;
 mod restore;
 mod server;
 mod session;
@@ -107,8 +110,11 @@ enum Command {
     Theme(theme::Theme),
     Pick(pick::Pick),
     Ask(ask::Ask),
+    Question(question::Question),
+    Phone(phone::Phone),
     Restore(restore::Restore),
     Recent(recent::Recent),
+    Remote(remote::Remote),
     Live(live::Live),
     Catalog(catalog::Catalog),
     Terminfo(terminfo::Terminfo),
@@ -150,7 +156,9 @@ impl Command {
             Self::Agent(command) => command.check(),
             Self::Pick(command) => command.check(),
             Self::Update(command) => command.check(),
-            Self::Paste(_) | Self::Server(_) | Self::Clipboard(_) | Self::Version(_) => Ok(()),
+            Self::Question(command) => command.check(),
+            Self::Remote(command) => command.check(),
+            Self::Phone(_) | Self::Paste(_) | Self::Server(_) | Self::Clipboard(_) | Self::Version(_) => Ok(()),
         }
     }
 
@@ -175,8 +183,11 @@ impl Command {
             Self::Theme(command) => command.execute(env),
             Self::Pick(command) => command.execute(env),
             Self::Ask(command) => command.execute(env),
+            Self::Question(command) => command.execute(env),
+            Self::Phone(command) => command.execute(),
             Self::Restore(command) => command.execute(env),
             Self::Recent(command) => command.execute(env),
+            Self::Remote(command) => command.execute(env),
             Self::Live(command) => command.execute(env),
             Self::Catalog(command) => command.execute(env),
             Self::Terminfo(command) => command.execute(),
@@ -471,12 +482,13 @@ mod tests {
             &["ngtermctl", "clipboard", "set", "hello"][..],
             &["ngtermctl", "terminfo", "install", "buildbox"],
             &["ngtermctl", "server", "install", "buildbox"],
+            &["ngtermctl", "phone", "list"],
         ] {
             let parsed = Ngtermctl::try_parse_from(argv).unwrap();
             assert!(
                 matches!(
                     parsed.command,
-                    Command::Clipboard(_) | Command::Terminfo(_) | Command::Server(_)
+                    Command::Clipboard(_) | Command::Terminfo(_) | Command::Server(_) | Command::Phone(_)
                 ),
                 "{argv:?}"
             );

@@ -78,6 +78,9 @@ pub struct ControlResult {
     /// `ask.result`: the current or terminal dialog outcome.
     #[serde(default)]
     pub ask: Option<ControlAskResult>,
+    /// A held `ask.agent`: what the same call's next `ask.agent` passes back.
+    #[serde(default)]
+    pub token: Option<String>,
     /// `surface.cursor`: the cursor's column.
     #[serde(default)]
     pub cursor: Option<ControlCursor>,
@@ -153,9 +156,29 @@ pub struct ControlResult {
     /// `live.attach.group`: the membership discovery and companion attach outcomes.
     #[serde(default)]
     pub remote_group: Option<ControlRemoteGroup>,
+    /// `remote.list`: what `remotes.conf` names.
+    #[serde(default)]
+    pub remotes: Option<ControlRemoteList>,
     /// `agent.get` and `agent.locate` (ngterm's own): the pane's agent record.
     #[serde(default)]
     pub agent: Option<ControlAgent>,
+}
+
+/// The entries of `remotes.conf` (upstream's `ControlRemoteList`).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ControlRemoteList {
+    pub entries: Vec<ControlRemoteEntry>,
+}
+
+/// One entry of [`ControlRemoteList`].
+#[skip_serializing_none]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ControlRemoteEntry {
+    pub destination: String,
+    pub label: String,
+    /// True for the entry that is this machine; absent otherwise.
+    #[serde(default, rename = "self")]
+    pub is_self: Option<bool>,
 }
 
 /// The agent a pane runs, as its hooks reported it (`agent.get`, ngterm's own): what the Android chat view follows.
@@ -985,6 +1008,34 @@ mod tests {
         let wire = serde_json::to_value(&unlisted).unwrap();
         assert_eq!(wire["restore"]["active"], "none");
         assert_eq!(serde_json::from_value::<ControlRemoteTree>(wire).unwrap(), unlisted);
+    }
+
+    #[test]
+    fn a_held_question_returns_its_token_after_the_ask() {
+        let result = ControlResult {
+            ask: Some(ControlAskResult::outcome(ControlAskOutcome::Escaped)),
+            token: Some("T".to_owned()),
+            cursor: Some(ControlCursor { column: 3 }),
+            ..ControlResult::default()
+        };
+        let text = serde_json::to_string(&result).unwrap();
+        assert_eq!(
+            text,
+            r#"{"ask":{"result":"escaped"},"token":"T","cursor":{"column":3}}"#
+        );
+        assert_eq!(serde_json::from_str::<ControlResult>(&text).unwrap(), result);
+    }
+
+    #[test]
+    fn a_remote_list_marks_only_the_entry_that_is_this_machine() {
+        let wire = json!({"remotes": {"entries": [
+            {"destination": "studio", "label": "Studio", "self": true},
+            {"destination": "dev@box", "label": "box"}
+        ]}});
+        let result: ControlResult = serde_json::from_value(wire.clone()).unwrap();
+        let entries = &result.remotes.as_ref().unwrap().entries;
+        assert_eq!((entries[0].is_self, entries[1].is_self), (Some(true), None));
+        assert_eq!(serde_json::to_value(&result).unwrap(), wire);
     }
 
     #[test]

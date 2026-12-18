@@ -1,7 +1,7 @@
 //! `ngtermctl sidebar` (`agtermctlKit/MiscCommands.swift` `Sidebar`): the sidebar's visibility, view mode, flagged
-//! layout and density, expanding and collapsing its tree, and its width. `visibility` is the group's default subcommand
+//! layout, density and workspace name weight, expanding and collapsing its tree, and its width. `visibility` is the group's default subcommand
 //! ([`crate::usage::name_default_subcommands`]), so a bare `sidebar [show|hide|toggle]` keeps working. Visibility,
-//! mode, flagged layout and density take no `--window`: they act on the frontmost window, or app-wide.
+//! mode, flagged layout, density and weight take no `--window`: they act on the frontmost window, or app-wide.
 
 use ngterm_core::paths::Env;
 use ngterm_proto::command::SidebarCmd;
@@ -28,6 +28,7 @@ enum SidebarCommand {
     Mode(Mode),
     FlaggedLayout(FlaggedLayout),
     Density(Density),
+    WorkspaceWeight(WorkspaceWeight),
     Expand(Expand),
     Collapse(Collapse),
     Width(Width),
@@ -41,6 +42,7 @@ impl Sidebar {
             SidebarCommand::Mode(command) => command,
             SidebarCommand::FlaggedLayout(command) => command,
             SidebarCommand::Density(command) => command,
+            SidebarCommand::WorkspaceWeight(command) => command,
             SidebarCommand::Expand(command) => command,
             SidebarCommand::Collapse(command) => command,
             SidebarCommand::Width(command) => command,
@@ -188,6 +190,36 @@ impl RequestCommand for Density {
 
     fn make_request(&self) -> Request {
         mode_request(SidebarCmd::Density, &self.density)
+    }
+}
+
+/// `ngtermctl sidebar workspace-weight <weight>`: how heavy every window's sidebar draws its workspace names; app-wide,
+/// so no `--window`.
+#[derive(Debug, clap::Args)]
+#[command(about = "Workspace name weight in the sidebar (light|regular|medium|semibold|bold).")]
+pub struct WorkspaceWeight {
+    #[arg(help = "Weight: light, regular (like session names), medium (default), semibold, or bold.")]
+    weight: String,
+
+    #[command(flatten)]
+    options: BasicOptions,
+}
+
+impl RequestCommand for WorkspaceWeight {
+    fn options(&self) -> &BasicOptions {
+        &self.options
+    }
+
+    fn validate(&self) -> Result<(), String> {
+        if ["light", "regular", "medium", "semibold", "bold"].contains(&self.weight.as_str()) {
+            Ok(())
+        } else {
+            Err("weight must be light, regular, medium, semibold, or bold".to_owned())
+        }
+    }
+
+    fn make_request(&self) -> Request {
+        mode_request(SidebarCmd::WorkspaceWeight, &self.weight)
     }
 }
 
@@ -364,6 +396,21 @@ mod tests {
     }
 
     #[test]
+    fn workspace_weight_needs_a_known_weight() {
+        for weight in ["light", "regular", "medium", "semibold", "bold"] {
+            assert_eq!(
+                request(&["workspace-weight", weight]),
+                json!({"cmd": "sidebar.workspace-weight", "args": {"mode": weight}})
+            );
+        }
+        assert_eq!(
+            outcome(&["workspace-weight", "heavy"]),
+            Err("weight must be light, regular, medium, semibold, or bold".to_owned())
+        );
+        assert!(outcome(&["workspace-weight"]).is_err());
+    }
+
+    #[test]
     fn only_expand_collapse_and_width_take_a_window() {
         assert_eq!(request(&["expand"]), json!({"cmd": "sidebar.expand"}));
         assert_eq!(request(&["collapse"]), json!({"cmd": "sidebar.collapse"}));
@@ -381,6 +428,7 @@ mod tests {
             &["mode", "tree", "--window", "w"],
             &["flagged-layout", "tree", "--window", "w"],
             &["density", "compact", "--window", "w"],
+            &["workspace-weight", "bold", "--window", "w"],
         ] {
             assert!(outcome(argv).is_err(), "{argv:?}");
         }

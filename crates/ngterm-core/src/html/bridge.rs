@@ -4,7 +4,8 @@
 //! resolves exactly as it would over the socket.
 
 use ngterm_proto::command::{
-    AskCmd, BrowserCmd, CatalogCmd, FontCmd, HooksCmd, KeymapCmd, LiveCmd, RecentCmd, SessionCmd, UpdateCmd, WindowCmd,
+    AskCmd, BrowserCmd, CatalogCmd, FontCmd, HooksCmd, KeymapCmd, LiveCmd, RecentCmd, RemoteCmd, SessionCmd, UpdateCmd,
+    WindowCmd,
 };
 use ngterm_proto::{Args, Command, Request, Response};
 use serde_json::Value;
@@ -147,12 +148,13 @@ const REFUSED: [Command; 6] = [
     Command::Live(LiveCmd::Reset),
     Command::Session(SessionCmd::CompanionPageAttach),
 ];
-/// Commands that address no session, or address it some other way than by `target`.
-const NOT_SESSION_TARGETED: [Command; 6] = [
+/// Commands that cannot default to the page's session.
+const NOT_SESSION_TARGETED: [Command; 7] = [
     Command::Session(SessionCmd::New),
     Command::Session(SessionCmd::RemoteNew),
     Command::Session(SessionCmd::Go),
     Command::Session(SessionCmd::Undo),
+    Command::Session(SessionCmd::CloseChecked),
     Command::Session(SessionCmd::OverlayJobRun),
     Command::Session(SessionCmd::OverlayPageServe),
 ];
@@ -195,7 +197,7 @@ const WINDOW_TARGETED: [Command; 9] = [
     Command::Window(WindowCmd::Minimize),
 ];
 /// App-global commands that refuse any window.
-const WINDOWLESS: [Command; 7] = [
+const WINDOWLESS: [Command; 8] = [
     Command::Hooks(HooksCmd::Reload),
     Command::Hooks(HooksCmd::List),
     Command::Browser(BrowserCmd::Clear),
@@ -203,6 +205,7 @@ const WINDOWLESS: [Command; 7] = [
     Command::Recent(RecentCmd::List),
     Command::Recent(RecentCmd::Clear),
     Command::Update(UpdateCmd::Check),
+    Command::Remote(RemoteCmd::List),
 ];
 /// Their ids name something else (a remote session, dashboard cells, a Recent Closed entry), and they still land in a
 /// local window.
@@ -283,10 +286,10 @@ fn with_defaults(mut request: Request, page: &HtmlBridgePage) -> Request {
 }
 
 /// Whether an unaddressed `cmd` acts on the page's own session (upstream's `HtmlBridge.isSessionTargeted`): a
-/// `session.` command that addresses its session by `target`, a session command outside those names, or an `ask.open`
-/// that asks in the terminal rather than the window's GUI.
+/// `session.` command that addresses its session by `target`, a session command outside those names, or an ask that
+/// asks in the terminal rather than the window's GUI.
 fn is_session_targeted(cmd: Command, args: &Args) -> bool {
-    if cmd == Command::Ask(AskCmd::Open) {
+    if matches!(cmd, Command::Ask(AskCmd::Open | AskCmd::Agent)) {
         return args.style.as_deref() != Some("gui");
     }
     (cmd.wire_name().starts_with("session.") && !NOT_SESSION_TARGETED.contains(&cmd)) || SESSION_TARGETED.contains(&cmd)
@@ -539,6 +542,7 @@ mod tests {
             "browser.links",
             "recent.list",
             "recent.clear",
+            "remote.list",
             "update.check",
         ] {
             let built = fixture.request(&format!(r#"{{"cmd":"{cmd}"}}"#));
@@ -548,9 +552,9 @@ mod tests {
     }
 
     #[test]
-    fn a_new_remote_session_or_an_undo_acts_on_the_pages_window_not_its_session() {
+    fn a_new_remote_session_a_checked_close_or_an_undo_acts_on_the_pages_window_not_its_session() {
         let fixture = Fixture::new();
-        for cmd in ["session.remote.new", "session.undo"] {
+        for cmd in ["session.remote.new", "session.close.checked", "session.undo"] {
             let built = fixture.request(&format!(r#"{{"cmd":"{cmd}"}}"#));
             assert_eq!(built.target, None, "{cmd}");
             assert_eq!(window(&built), Some("W1"), "{cmd}");
@@ -613,6 +617,8 @@ mod tests {
         let fixture = Fixture::new();
         let terminal = fixture.request(r#"{"cmd":"ask.open","args":{"title":"t"}}"#);
         assert_eq!(terminal.target, Some(fixture.session_target()));
+        let agent = fixture.request(r#"{"cmd":"ask.agent","args":{"title":"t"}}"#);
+        assert_eq!(agent.target, Some(fixture.session_target()));
         let gui = fixture.request(r#"{"cmd":"ask.open","args":{"title":"t","style":"gui"}}"#);
         assert_eq!(gui.target, None);
         assert_eq!(window(&gui), Some("W1"));

@@ -8,7 +8,35 @@ use std::path::{Path, PathBuf};
 
 /// Catalog ids whose element is not ported yet: each must still be in the catalog and must not be carried yet, so the
 /// change that adds the element also takes its id off this list.
-const PENDING: &[&str] = &[];
+const PENDING: &[&str] = &[
+    "settings-sidebar-workspace-weight",
+    "settings-phones-remote-login",
+    "settings-phones-remove-{phone}",
+    "settings-phones-add",
+    "settings-phones-note",
+    "settings-phones-theme",
+    "settings-phones-idle",
+    "settings-phones-sshd-enabled",
+    "settings-phones-sshd-port",
+    "settings-phones-sshd-problem",
+    "settings-phones-sshd-unanswered",
+    "settings-phones-done",
+    "settings-phones-copy",
+    "settings-phones-address",
+    "settings-phones-qr",
+    "settings-phones-unconfirmed",
+    "settings-phones-ended",
+    "settings-phones-renew",
+    "settings-phones-added",
+    "settings-input-source-mode",
+    "session-progress",
+    "back-button",
+    "forward-button",
+    "settings-phones-sshd-program",
+    "settings-phones-sshd-config",
+    "settings-phones-sshd-program-reset",
+    "settings-phones-sshd-config-reset",
+];
 
 /// The catalog's ids, both the generated (`ids:`) and the hand-maintained (`manual:`) ones.
 fn catalog() -> Vec<String> {

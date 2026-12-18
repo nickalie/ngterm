@@ -358,6 +358,19 @@ fn format_human(event: &ControlEvent, zone: Zone) -> String {
                 .map(|host| format!(" host={host}"))
                 .unwrap_or_default()
         ),
+        EventKind::Progress => {
+            let mut parts = vec![
+                time,
+                kind.to_owned(),
+                name.to_owned(),
+                payload.pane.clone().unwrap_or_else(|| "-".to_owned()),
+                payload.transition.clone().unwrap_or_else(|| "-".to_owned()),
+            ];
+            parts.extend(payload.state.clone());
+            parts.extend(payload.percent.map(|percent| format!("{percent}%")));
+            parts.extend(payload.reason.as_ref().map(|reason| format!("reason={reason}")));
+            parts.join(" ")
+        }
         EventKind::Notify => format!(
             "{time} {kind} {name} {}: {}",
             payload.title.as_deref().unwrap_or(name),
@@ -839,6 +852,24 @@ mod tests {
             (
                 json!({"kind": "opener.run", "payload": {"name": "api", "host": "box"}}),
                 "00:00:00 opener.run api - selector=- path=- host=box",
+            ),
+        ]);
+    }
+
+    #[test]
+    fn the_human_form_of_progress_names_the_pane_and_only_the_set_fields() {
+        assert_human_forms([
+            (
+                json!({"kind": "progress", "payload": {"name": "api", "pane": "left", "state": "set", "transition": "started", "percent": 42}}),
+                "00:00:00 progress api left started set 42%",
+            ),
+            (
+                json!({"kind": "progress", "payload": {"name": "api", "pane": "right", "transition": "cleared", "reason": "expired"}}),
+                "00:00:00 progress api right cleared reason=expired",
+            ),
+            (
+                json!({"kind": "progress", "payload": {"name": "api"}}),
+                "00:00:00 progress api - -",
             ),
         ]);
     }

@@ -595,7 +595,7 @@ fn context_refusals_keep_the_previous_value() {
             .ok
     );
     let oversized = "x".repeat(257);
-    let cases = [
+    let cases = vec![
         (context(None, None), "invalid context mode:  (set|clear)"),
         (context(None, Some("PR #517")), "invalid context mode:  (set|clear)"),
         (

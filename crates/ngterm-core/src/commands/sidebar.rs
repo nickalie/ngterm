@@ -147,6 +147,7 @@ pub(crate) fn dispatch(
             }
             Ok(Some(ControlResult::text(want.raw())))
         }
+        SidebarCmd::WorkspaceWeight => Err(ControlError::NotSupported(request.cmd)),
         SidebarCmd::Expand => {
             let layout = core.settings().effective_flagged_view_layout();
             open_store(core, window)?.expand_all_workspaces(layout);

@@ -173,13 +173,14 @@ def test_a_composite_keeps_its_uses_through_a_merge() -> None:
 
 def _card_html(*cards: tuple[str, str]) -> str:
     """commands.html cards, each a (synopsis, wire line) pair."""
-    synopsis = '<div style="font-size: 13.5px; color: #6d82f3">{}</div>'
-    wire = '<div style="font-size: 11.5px; color: #6b727a">{}</div>'
+    synopsis = '<div class="sig">{}</div>'
+    wire = '<div class="wire">{}</div>'
     return "".join(f"<div>{synopsis.format(s)}{wire.format(w)}</div>" for s, w in cards)
 
 
 def _cli(*cards: tuple[str, str]) -> tuple[dict[str, dict[str, Any]], list[str]]:
     commands = {"session.new", "session.companion.new", "session.overlay.open", "session.companion.page", "tree"}
+    commands |= {"ask.open", "ask.agent", "font.inc", "font.dec"}
     found: list[str] = []
     return gc.cli_subcommands(Path("site/commands.html"), _card_html(*cards), commands, found), found
 
@@ -262,6 +263,43 @@ def test_an_ambiguous_variant_is_reported(cards: list[tuple[str, str]], expected
     assert any(expected in p for p in found), found
 
 
+def test_a_card_is_read_by_its_classes_and_not_by_its_style() -> None:
+    html = (
+        '<div class="card sig">agtermctl tree</div><div class="wire" style="color: red">tree</div>'
+        '<div style="font-size: 13.5px; color: #6d82f3">agtermctl version</div><p class="sig">agtermctl quick</p>'
+    )
+    found: list[str] = []
+    assert gc.cli_subcommands(Path("site/commands.html"), html, {"tree"}, found) == {"tree": {"wire": "tree"}}
+    assert found == []
+
+
+@pytest.mark.parametrize("wires", ["font.inc, font.dec", "font.inc · font.dec"])
+def test_a_comma_or_a_dot_divides_the_wire_names(wires: str) -> None:
+    cli, found = _cli(("agtermctl font inc|dec [--target T]", wires))
+    assert found == []
+    assert cli == {"font inc": {"wire": "font.inc"}, "font dec": {"wire": "font.dec"}}
+
+
+def test_one_card_with_the_commands_of_a_flag_is_a_variant() -> None:
+    cli, found = _cli(("agtermctl ask &lt;title&gt; [--agent-question [--agent-token T]]", "ask.open, ask.agent"))
+    assert found == []
+    assert cli == {"ask": {"wire": "ask.open", "variants": {"--agent-question": "ask.agent"}}}
+
+
+@pytest.mark.parametrize(
+    ("synopsis", "wires"),
+    [
+        ("agtermctl ask [--held]", "ask.open, ask.agent"),  # the flag is gone
+        ("agtermctl ask [--agent-question]", "ask.open, tree"),  # the command is gone
+        ("agtermctl ask [--agent-question]", "ask.open, ask.agent, tree"),  # two defaults
+    ],
+)
+def test_a_card_that_left_its_variants_entry_is_reported(synopsis: str, wires: str) -> None:
+    cli, found = _cli((synopsis, wires))
+    assert "ask" not in cli
+    assert found[0] == f"site/commands.html:1: `ask` does not match its CARD_VARIANTS entry: {wires}", found
+
+
 def test_variants_are_regenerated_through_a_merge() -> None:
     old = {"cli": {"session new": {"status": "covered", "wire": "session.new", "variants": {"--old": "x"}, "n": 1}}}
     entry = {"wire": "session.new", "variants": {"--parent": "session.companion.new"}}
@@ -338,7 +376,7 @@ def test_comments_and_strings_do_not_shift_nesting() -> None:
         (
             Path("site/commands.html"),
             "CLI only: events.read, tree</div>",
-            "CLI only: events.read, tree</div>\n<div style=\"font-size: 11.5px; color: #6b727a\">tree</div>",
+            "CLI only: events.read, tree</div>\n<div class=\"wire\">tree</div>",
             "wire name without a synopsis: tree",
         ),
         (Path("site/commands.html"), "  agtermctl version", "  version", "synopsis does not start with agtermctl"),
@@ -573,14 +611,16 @@ def test_reads_the_tag_with_git_archive_without_touching_the_checkout(
 
 def test_the_committed_catalog_parses_and_names_its_tag() -> None:
     data = yaml.safe_load((TOOLS.parent / "catalog.yaml").read_text())
-    assert data["upstream"] == "v0.45.0"
-    assert len(data["commands"]) == 156
+    assert data["upstream"] == "v0.47.2"
+    assert len(data["commands"]) == 163
     assert data["cli"]["session wait"] == {"status": "uncovered", "uses": ["events.read", "window.list", "tree"]}
     assert data["cli"]["session new"] == {
         "status": "uncovered",
         "wire": "session.new",
         "variants": {"--parent": "session.companion.new", "--remote": "session.remote.new"},
     }
+    assert data["cli"]["ask"]["variants"] == {"--agent-question": "ask.agent"}
+    assert data["cli"]["session close"]["variants"] == {"--expect-companions": "session.close.checked"}
     assert data["commands"]["session.overlay.page.serve"]["mode"] == "page-serve-stream"
     assert set(gc.GENERATED_SECTIONS) | {"upstream", "behaviors", "exemptions"} == set(data)
 
@@ -722,6 +762,25 @@ def _paths(tmp_path: Path) -> tuple[Path, Path, list[str]]:
     return catalog, ui, ["--tag", "v0.36.0", "--catalog", str(catalog)]
 
 
+def test_an_interpolation_can_hold_a_method_call(mini: Path) -> None:
+    (mini / "agterm/Extra.swift").write_text(
+        'let v = Text("x")\n    .accessibilityIdentifier("remove-\\(phone.id.uuidString.lowercased())")\n'
+    )
+    gen = gc.generate(mini)
+    assert gen.problems == []
+    assert gen.ui_ids["remove-{phone}"] == {"at": ["agterm/Extra.swift:2"]}
+
+
+def test_a_literal_that_starts_with_a_variable_needs_a_manual_entry(mini: Path) -> None:
+    (mini / "agterm/Extra.swift").write_text(
+        'let v = Text("x")\n    .accessibilityIdentifier("\\(id)-reset")\n'
+    )
+    gen = gc.generate(mini)
+    assert gen.problems == []
+    assert gen.ui_variables == {'agterm/Extra.swift:"\\(id)-reset"': ["agterm/Extra.swift:2"]}
+    assert "{id}-reset" not in gen.ui_ids
+
+
 def test_a_variable_identifier_needs_a_manual_entry(
     mini: Path, tmp_path: Path, capsys: pytest.CaptureFixture[str]
 ) -> None:
@@ -853,9 +912,9 @@ def test_ui_ids_path_can_be_given(mini: Path, tmp_path: Path) -> None:
 
 def test_the_committed_ui_ids_parse_and_name_their_tag() -> None:
     data = yaml.safe_load((TOOLS.parent / "ui-ids.yaml").read_text())
-    assert data["upstream"] == "v0.45.0"
-    assert len(data["ids"]) == 121
-    assert len(data["manual"]) == 17
+    assert data["upstream"] == "v0.47.2"
+    assert len(data["ids"]) == 144  # 143 of this tag and one removed upstream
+    assert len(data["manual"]) == 21
     assert data["ids"]["ask-choice-{id}"]["at"] == ["agterm/Views/AskFormViews.swift:435"]
     assert all(entry["site"].startswith("agterm/") for entry in data["manual"].values())
     assert not set(data["ids"]) & set(data["manual"])

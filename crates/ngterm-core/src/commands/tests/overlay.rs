@@ -11,7 +11,7 @@ use ngterm_proto::{Args, Command, Response};
 use serde_json::{Value, json};
 use uuid::Uuid;
 
-use super::{Fixture, UNKNOWN, answered_id, args, failure, wire};
+use super::{EditArgs, Fixture, UNKNOWN, answered_id, args, failure, wire};
 use crate::LineChannel;
 use crate::dashboard::DashboardCover;
 use crate::model::{OverlayPane, StatusPane};
@@ -427,19 +427,19 @@ fn open_refusals_check_a_file_page_and_its_grant() {
 #[test]
 fn validation_runs_before_the_target_and_an_unknown_target_is_named() {
     let mut fixture = Fixture::new(1);
-    let unknown = |cmd, edit: fn(&mut Args)| (cmd, args(edit));
-    for (cmd, request) in [
-        unknown(SessionCmd::OverlayOpen, |a| a.command = Some("exec cat".into())),
-        unknown(SessionCmd::OverlayClose, |_| {}),
-        unknown(SessionCmd::OverlayResize, |a| a.size_percent = Some(50)),
-        unknown(SessionCmd::OverlayResult, |_| {}),
-        unknown(SessionCmd::OverlayText, |_| {}),
-        unknown(SessionCmd::OverlaySubmit, |a| a.value = Some("x".into())),
-        unknown(SessionCmd::OverlayReload, |_| {}),
-        unknown(SessionCmd::OverlayCopy, |_| {}),
-    ] {
+    let commands: [(SessionCmd, EditArgs); 8] = [
+        (SessionCmd::OverlayOpen, |a| a.command = Some("exec cat".into())),
+        (SessionCmd::OverlayClose, |_| {}),
+        (SessionCmd::OverlayResize, |a| a.size_percent = Some(50)),
+        (SessionCmd::OverlayResult, |_| {}),
+        (SessionCmd::OverlayText, |_| {}),
+        (SessionCmd::OverlaySubmit, |a| a.value = Some("x".into())),
+        (SessionCmd::OverlayReload, |_| {}),
+        (SessionCmd::OverlayCopy, |_| {}),
+    ];
+    for (cmd, edit) in commands {
         assert_eq!(
-            fixture.session(cmd, Some(UNKNOWN), request),
+            fixture.session(cmd, Some(UNKNOWN), args(edit)),
             failure(&format!("no such session: {UNKNOWN}")),
             "{cmd:?}"
         );

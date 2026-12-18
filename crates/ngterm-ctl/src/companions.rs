@@ -25,6 +25,7 @@ pub const TOO_OLD_FOR_TEXT_PASTE: &str = "error: the running app is too old for 
 pub const TOO_OLD_FOR_SESSION_UNDO: &str = "error: the running app is too old for session undo";
 pub const TOO_OLD_FOR_TERMINATE: &str = "error: the running app is too old for terminate";
 pub const TOO_OLD_FOR_PINNED_KILL: &str = "error: the running app is too old for a pinned pane kill";
+pub const TOO_OLD_FOR_CHECKED_CLOSE: &str = "error: the running app is too old for checked close";
 
 /// Whether `response` is the refusal an app predating `command` gives: it could not decode the command, so it refused
 /// the request before doing anything. Every other error is the server's own.

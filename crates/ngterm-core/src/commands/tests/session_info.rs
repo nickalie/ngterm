@@ -89,7 +89,7 @@ fn validation_precedes_target_resolution_and_keeps_value_and_timer() {
     let id = fixture.sessions[0];
     assert!(set(&mut fixture, id, "kept", |a| a.hide_after = Some(30.0)).ok);
     let timer = fixture.core.take_info_timers()[0];
-    let bad = [
+    let bad = vec![
         (Args::default(), "invalid info mode:  (set|clear)"),
         (
             args(|a| a.mode = Some("other".into())),

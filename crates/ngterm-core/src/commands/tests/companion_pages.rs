@@ -494,6 +494,7 @@ fn a_page_companion_refuses_terminal_commands_and_keeps_ordinary_ones() {
             a.size_percent = Some(50);
         }),
         request(Command::Ask(AskCmd::Open), Some(&id), |_| {}),
+        request(Command::Ask(AskCmd::Agent), Some(&id), |_| {}),
         // ngterm's own: a page runs no agent
         request(Command::Agent(AgentCmd::Report), Some(&id), |_| {}),
         request(Command::Agent(AgentCmd::Get), Some(&id), |_| {}),

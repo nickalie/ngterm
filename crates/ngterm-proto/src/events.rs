@@ -49,6 +49,8 @@ pub enum EventKind {
     Message,
     #[strum(serialize = "opener.run")]
     OpenerRun,
+    #[strum(serialize = "progress")]
+    Progress,
 }
 
 impl EventKind {
@@ -122,6 +124,18 @@ pub struct EventPayload {
     /// `opener.run`: the rule's selector list as `keymap.conf` wrote it.
     #[serde(default)]
     pub selector: Option<String>,
+    /// `progress`: the pane's report state after the change; absent on `cleared`.
+    #[serde(default)]
+    pub state: Option<String>,
+    /// `progress`: `started`, `resumed`, `paused`, `error` or `cleared`.
+    #[serde(default)]
+    pub transition: Option<String>,
+    /// `progress`: the report's percent; absent when it carried none.
+    #[serde(default)]
+    pub percent: Option<i64>,
+    /// `progress`: why the report was cleared.
+    #[serde(default)]
+    pub reason: Option<String>,
 }
 
 /// One immutable ring entry (upstream's `ControlEvent`). The identities are upper-case UUIDs, absent when the event
@@ -203,6 +217,48 @@ mod tests {
             r#"{"name":"api","remoteSessionID":"r1","path":"/tmp/a.md","selector":"*.md"}"#
         );
         assert_eq!(serde_json::from_str::<EventPayload>(&text).unwrap(), payload);
+    }
+
+    /// Upstream's `everyEventKindMatchesGoldenWireShape` `progress` cases, in declaration order rather than sorted.
+    #[test]
+    fn progress_events_match_upstreams_wire_shape() {
+        let event = |seq: u32, payload| ControlEvent {
+            seq: seq.into(),
+            ts: f64::from(seq) + 0.5,
+            kind: EventKind::Progress,
+            window: Some("win".to_owned()),
+            workspace: Some("work".to_owned()),
+            session: Some("sess".to_owned()),
+            payload,
+        };
+        let started = EventPayload {
+            name: Some("api".to_owned()),
+            pane: Some("left".to_owned()),
+            state: Some("set".to_owned()),
+            transition: Some("started".to_owned()),
+            percent: Some(42),
+            ..EventPayload::default()
+        };
+        let cleared = EventPayload {
+            name: Some("api".to_owned()),
+            pane: Some("right".to_owned()),
+            transition: Some("cleared".to_owned()),
+            reason: Some("expired".to_owned()),
+            ..EventPayload::default()
+        };
+        for (event, wire) in [
+            (
+                event(16, started),
+                r#"{"seq":16,"ts":16.5,"kind":"progress","window":"win","workspace":"work","session":"sess","payload":{"name":"api","pane":"left","state":"set","transition":"started","percent":42}}"#,
+            ),
+            (
+                event(17, cleared),
+                r#"{"seq":17,"ts":17.5,"kind":"progress","window":"win","workspace":"work","session":"sess","payload":{"name":"api","pane":"right","transition":"cleared","reason":"expired"}}"#,
+            ),
+        ] {
+            assert_eq!(serde_json::to_string(&event).unwrap(), wire);
+            assert_eq!(serde_json::from_str::<ControlEvent>(wire).unwrap(), event);
+        }
     }
 
     #[test]
@@ -354,6 +410,7 @@ mod tests {
                 "app.launched",
                 "message",
                 "opener.run",
+                "progress",
             ]
         );
     }

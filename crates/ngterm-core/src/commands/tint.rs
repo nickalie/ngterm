@@ -139,7 +139,7 @@ mod tests {
     /// `sessionTintRefusesContradictoryOrUnknownInput`.
     #[test]
     fn contradictory_or_unknown_input_is_refused_with_upstreams_words() {
-        let cases = [
+        let cases = vec![
             (
                 args(|a| a.mode = Some("set".to_owned())),
                 "session.tint set requires a color",

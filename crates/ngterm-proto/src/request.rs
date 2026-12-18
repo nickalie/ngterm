@@ -106,13 +106,16 @@ pub struct Args {
     pub attach_pending: Option<bool>,
     /// How many seconds an `ask.open` or `pick.open` waits for an answer before its origin cancels it.
     pub timeout: Option<f64>,
-    /// The offer token a `session.overlay.job.run` helper claims its job with.
+    /// The offer token a `session.overlay.job.run` helper claims its job with, or the token an earlier `ask.agent` reply
+    /// returned for the same call.
     pub token: Option<String>,
     pub name: Option<String>,
     pub cwd: Option<String>,
     pub targets: Option<Vec<String>>,
     /// `session.close`: ask for the undo grace and a `result.undoable` answer.
     pub undoable: Option<bool>,
+    /// `session.close.checked`: the companions the caller expects the session to have; an empty list expects none.
+    pub expect_companions: Option<Vec<String>>,
     pub workspace: Option<String>,
     pub workspace_name: Option<String>,
     pub create_workspace: Option<bool>,
@@ -158,6 +161,16 @@ pub struct Args {
     pub parent: Option<String>,
     /// The companion's slot among the new parent's companions for `session.companion.move`; absent appends.
     pub index: Option<i64>,
+    /// `question.answer`: the held question it answers.
+    pub question: Option<String>,
+    /// `question.answer`: the button the answer goes out with.
+    pub button: Option<String>,
+    /// `question.answer`: the picked choice ids, in the question's order.
+    pub selected: Option<Vec<String>>,
+    /// `question.presence`: the token of one phone's open pane, fresh for each open.
+    pub viewer: Option<String>,
+    /// `ask.agent`: an excerpt of the agent's text that leads to the question.
+    pub context: Option<String>,
     pub after: Option<String>,
     pub before: Option<String>,
     pub run: Option<String>,
@@ -168,6 +181,8 @@ pub struct Args {
     pub command: Option<String>,
     pub wait: Option<bool>,
     pub size_percent: Option<i64>,
+    /// `session.progress`: the bar's value, 0 to 100.
+    pub percent: Option<i64>,
     pub full: Option<bool>,
     pub follow: Option<bool>,
     pub message: Option<String>,
@@ -583,6 +598,44 @@ mod tests {
                 "ids",
                 "parent",
                 "index"
+            ]
+        );
+    }
+
+    #[test]
+    fn v047_args_round_trip_in_upstreams_order() {
+        let wire = json!({
+            "cmd": "question.answer",
+            "args": {"token": "T", "undoable": true, "expectCompanions": [], "workspace": "w", "index": 1,
+                     "question": "Q", "button": "ok", "selected": ["a", "b"], "viewer": "V", "context": "C",
+                     "sizePercent": 40, "percent": 42, "full": false}
+        });
+        let request: Request = serde_json::from_value(wire.clone()).unwrap();
+        let args = request.args.clone().unwrap();
+        assert_eq!(args.expect_companions, Some(vec![]));
+        assert_eq!(args.percent, Some(42));
+        assert_eq!(args.selected, Some(vec!["a".to_owned(), "b".to_owned()]));
+        assert_eq!(serde_json::to_value(&request).unwrap(), wire);
+        let Value::Object(map) = serde_json::to_value(args).unwrap() else {
+            panic!("args is not an object")
+        };
+        let keys: Vec<&str> = map.keys().map(String::as_str).collect();
+        assert_eq!(
+            keys,
+            [
+                "token",
+                "undoable",
+                "expectCompanions",
+                "workspace",
+                "index",
+                "question",
+                "button",
+                "selected",
+                "viewer",
+                "context",
+                "sizePercent",
+                "percent",
+                "full"
             ]
         );
     }

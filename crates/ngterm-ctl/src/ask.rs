@@ -10,6 +10,7 @@ use ngterm_core::paths::Env;
 use ngterm_proto::command::AskCmd;
 use ngterm_proto::{Args, AskButton, AskChoice, Command, Request};
 
+use crate::client::{ClientError, Reply};
 use crate::modal::{Family, LiveIo, ModalIo, ModalRunner};
 use crate::{BasicOptions, ClientOptions, Failure, RequestCommand};
 
@@ -81,6 +82,10 @@ fn split_pair(token: &str) -> Option<(&str, &str)> {
     long_about = "--input adds a text field and --choice a radio list (checkboxes with --multiple); either form \
                   defaults its buttons to ok=OK and cancel=Cancel, Cancel ending like Esc. The answer carries the \
                   field's text or the selected ids, plus the --other row's text when it is selected."
+)]
+#[expect(
+    clippy::struct_excessive_bools,
+    reason = "each bool is one independent command-line flag"
 )]
 pub struct Open {
     #[arg(help = "Dialog title.")]
@@ -198,8 +203,46 @@ pub struct Open {
     #[arg(long, help = "Print the dialog id and return without waiting.")]
     no_block: bool,
 
+    #[arg(
+        long,
+        help = "Hold as an agent's own question for a paired phone's list while nobody is at a desktop; needs --pane \
+                or --pane-id."
+    )]
+    agent_question: bool,
+
+    #[arg(
+        long,
+        help = "Token of an earlier --agent-question, so the next question of the same call stays on the list."
+    )]
+    agent_token: Option<String>,
+
     #[command(flatten)]
     options: ClientOptions,
+}
+
+/// An [`ModalIo`] that names an app predating `ask.agent`, which refuses it as an unknown command and opens nothing.
+struct AgentIo<'a>(&'a mut dyn ModalIo);
+
+impl ModalIo for AgentIo<'_> {
+    fn send(&mut self, request: &Request) -> Result<Reply, ClientError> {
+        let mut reply = self.0.send(request)?;
+        if reply.response.refuses_unknown(request.cmd) {
+            reply.response.error = Some("the running app is too old for agent questions".to_owned());
+        }
+        Ok(reply)
+    }
+
+    fn sleep(&mut self, delay: std::time::Duration) {
+        self.0.sleep(delay);
+    }
+
+    fn output(&mut self, line: &str) {
+        self.0.output(line);
+    }
+
+    fn error_output(&mut self, line: &str) {
+        self.0.error_output(line);
+    }
 }
 
 impl Open {
@@ -211,6 +254,7 @@ impl Open {
         if self.timeout.is_some_and(|timeout| !is_valid_timeout(timeout)) {
             return Err(TIMEOUT_ERROR.to_owned());
         }
+        self.validate_agent_question()?;
         if self.style == "gui" && (self.pane.is_some() || self.pane_id.is_some()) && self.target.is_none() {
             return Err("--pane requires a session".to_owned());
         }
@@ -231,6 +275,21 @@ impl Open {
         self.parsed_buttons()?;
         self.parsed_choices()?;
         Ok(())
+    }
+
+    fn validate_agent_question(&self) -> Result<(), String> {
+        let refusal = if !self.agent_question {
+            self.agent_token
+                .is_some()
+                .then_some("--agent-token requires --agent-question")
+        } else if self.style != "terminal" {
+            Some("--agent-question takes only the terminal style")
+        } else if self.pane.is_none() && self.pane_id.is_none() {
+            Some("--agent-question requires --pane or --pane-id")
+        } else {
+            self.follow.then_some("--agent-question does not take --follow")
+        };
+        refusal.map_or(Ok(()), |refusal| Err(refusal.to_owned()))
     }
 
     /// `--width` as a percent, refused outside 10...100 or when it is not an integer.
@@ -342,10 +401,15 @@ impl Open {
             title: Some(self.title.clone()),
             width: self.parsed_width().map_err(Failure::Usage)?,
             timeout: self.timeout,
+            token: self.agent_token.clone(),
             ..Args::default()
         };
         Ok(Request {
-            cmd: Command::Ask(AskCmd::Open),
+            cmd: Command::Ask(if self.agent_question {
+                AskCmd::Agent
+            } else {
+                AskCmd::Open
+            }),
             target: self.target.clone(),
             args: self.options.with_window(Some(args)),
         })
@@ -354,9 +418,17 @@ impl Open {
     /// Opens the dialog over `io` and prints its id or, once it resolves, its result.
     fn execute(&self, io: &mut dyn ModalIo) -> Result<(), Failure> {
         let request = self.request()?;
+        let json = self.options.basic.json;
+        let mut agent_io;
+        let io = if self.agent_question && !json {
+            agent_io = AgentIo(io);
+            &mut agent_io
+        } else {
+            io
+        };
         ModalRunner {
             family: Family::Ask,
-            json: self.options.basic.json,
+            json,
             io,
         }
         .open(&request, self.no_block)
@@ -467,6 +539,46 @@ mod tests {
                 parse(&["Choose", "--button", "ok", "--timeout", timeout]).err(),
                 Some(TIMEOUT_ERROR.to_owned()),
                 "{timeout}"
+            );
+        }
+    }
+
+    #[test]
+    fn an_agent_question_sends_its_own_command_with_its_token() {
+        let question = ["Where?", "--button", "a=A", "--agent-question", "--pane-id", "p"];
+        let sent = json!({"buttons": [{"id": "a", "label": "A"}], "style": "terminal", "align": "right",
+                          "paneID": "p", "title": "Where?"});
+        assert_eq!(
+            open_request(&question),
+            json!({"cmd": "ask.agent", "args": sent.clone()})
+        );
+        let mut held = sent;
+        held["token"] = json!("T");
+        assert_eq!(
+            open_request(&[&question[..], &["--agent-token", "T"]].concat()),
+            json!({"cmd": "ask.agent", "args": held})
+        );
+    }
+
+    #[test]
+    fn an_agent_question_refuses_the_options_that_do_not_go_with_it() {
+        let cases: [(&[&str], &str); 4] = [
+            (&["--agent-token", "T"], "--agent-token requires --agent-question"),
+            (
+                &["--agent-question", "--pane-id", "p", "--style", "gui"],
+                "--agent-question takes only the terminal style",
+            ),
+            (&["--agent-question"], "--agent-question requires --pane or --pane-id"),
+            (
+                &["--agent-question", "--pane", "left", "--follow"],
+                "--agent-question does not take --follow",
+            ),
+        ];
+        for (argv, message) in cases {
+            assert_eq!(
+                parse(&[&["Where?", "--button", "a=A"][..], argv].concat()).err(),
+                Some(message.to_owned()),
+                "{argv:?}"
             );
         }
     }

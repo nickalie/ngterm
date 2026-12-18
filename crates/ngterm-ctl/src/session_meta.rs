@@ -1,5 +1,6 @@
 //! The `session` subcommands that set per-session metadata rather than drive a surface
-//! (`agtermctlKit/SessionMetadataCommands.swift`, `Session.Seen`): `status`, `flag`, `context`, `info` and `seen`.
+//! (`agtermctlKit/SessionMetadataCommands.swift`, `Session.Seen`): `status`, `flag`, `context`, `info`, `progress`
+//! and `seen`.
 
 use ngterm_core::hud::HudSpec;
 use ngterm_core::model::{StatusShape, TintColor, is_valid_color_hex};
@@ -313,6 +314,66 @@ impl RequestCommand for Info {
     }
 }
 
+/// `ngtermctl session progress <state> [percent]`: the state, the percent and the pane are the server's to check.
+#[derive(Debug, clap::Args)]
+#[command(
+    about = "Set or clear a terminal's progress bar on its session's sidebar row.",
+    long_about = "Writes the bar a program would set with OSC 9;4, for a caller without the pane's output: an agent's \
+                  tool shell, an event hook, a background job. The program's own reports and these share one bar, and \
+                  the latest of either shows. A bar expires 15 seconds after its last write, so a long job repeats \
+                  its write. Refused while progress-style = false.\nFrom inside a pane, address it with --target \
+                  \"$NGTERM_SESSION_ID\" --pane-id \"$NGTERM_PANE_ID\": --target defaults to the selected session, \
+                  which may change while the job runs."
+)]
+pub struct Progress {
+    #[arg(help = "set (needs PERCENT), pause, error, indeterminate, or clear.")]
+    state: String,
+
+    #[arg(help = "0...100; required by set, optional for pause and error.")]
+    percent: Option<i64>,
+
+    #[arg(
+        long,
+        help = "The terminal: left, right, scratch, overlay, overlay-left or overlay-right. Defaults to left."
+    )]
+    pane: Option<String>,
+
+    #[arg(
+        long = "pane-id",
+        help = "A pane's stable token (the shell's $NGTERM_PANE_ID); replaces --pane. A token that does not resolve \
+                is an error even with --pane."
+    )]
+    pane_id: Option<String>,
+
+    #[command(flatten)]
+    target: TargetOptions,
+
+    #[command(flatten)]
+    options: ClientOptions,
+}
+
+impl RequestCommand for Progress {
+    fn options(&self) -> &BasicOptions {
+        &self.options.basic
+    }
+
+    fn make_request(&self) -> Request {
+        let args = Args {
+            mode: Some(self.state.clone()),
+            percent: self.percent,
+            pane: self.pane.clone(),
+            pane_id: self.pane_id.clone(),
+            ..Args::default()
+        };
+        session_request(
+            SessionCmd::Progress,
+            Some(self.target.target.clone()),
+            Some(args),
+            &self.options,
+        )
+    }
+}
+
 /// `ngtermctl session seen`.
 #[derive(Debug, clap::Args)]
 #[command(about = "Clear a session's unseen-notification badge without changing the selection or focus (idempotent).")]
@@ -413,6 +474,23 @@ mod tests {
         }
         // the state is the server's to check
         assert_eq!(request(&["status", "busy"])["args"]["status"], "busy");
+    }
+
+    #[test]
+    fn progress_sends_the_state_percent_and_pane() {
+        assert_eq!(
+            request(&[
+                "progress", "set", "42", "--pane", "right", "--target", "s1", "--window", "w1"
+            ]),
+            json!({"cmd": "session.progress", "target": "s1",
+                   "args": {"mode": "set", "pane": "right", "percent": 42, "window": "w1"}})
+        );
+        assert_eq!(
+            request(&["progress", "clear", "--pane-id", "T"]),
+            json!({"cmd": "session.progress", "target": "active", "args": {"mode": "clear", "paneID": "T"}})
+        );
+        assert!(Ngtermctl::try_parse_from(["ngtermctl", "session", "progress"]).is_err());
+        assert!(Ngtermctl::try_parse_from(["ngtermctl", "session", "progress", "set", "half"]).is_err());
     }
 
     #[test]

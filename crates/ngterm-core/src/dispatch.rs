@@ -1034,10 +1034,12 @@ impl Core {
             Command::Agent(cmd) => result_of(&commands::agent::dispatch(self, cmd, request)?),
             Command::Catalog(cmd) => commands::catalog::dispatch(self, cmd, request),
             // `browser.clear` and `config.reload` start through `deferred`
-            cmd
-            @ (Command::Browser(BrowserCmd::Clear) | Command::Config(_) | Command::Live(_) | Command::Update(_)) => {
-                Err(ControlError::NotSupported(cmd))
-            }
+            cmd @ (Command::Browser(BrowserCmd::Clear)
+            | Command::Config(_)
+            | Command::Live(_)
+            | Command::Update(_)
+            | Command::Question(_)
+            | Command::Remote(_)) => Err(ControlError::NotSupported(cmd)),
         }
     }
 }

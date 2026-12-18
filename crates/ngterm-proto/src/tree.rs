@@ -40,6 +40,9 @@ pub struct ControlTree {
     /// `default` or `compact` (the read side of `sidebar.density`); app-wide.
     #[serde(default)]
     pub sidebar_density: Option<String>,
+    /// `light` to `bold` (the read side of `sidebar.workspace-weight`); app-wide.
+    #[serde(default)]
+    pub sidebar_workspace_weight: Option<String>,
     /// The window's saved flagged order as session ids (the read side of `session.flag move`); absent when nothing
     /// is flagged.
     #[serde(default)]
@@ -87,6 +90,12 @@ pub struct ControlTree {
     /// True while this window's last `windows/<id>.json` write failed; per window, unlike `index_unsaved`.
     #[serde(default)]
     pub snapshot_unsaved: Option<bool>,
+    /// Whether `session.go --to back` has a target in the window's history; absent from a headless origin.
+    #[serde(default)]
+    pub can_go_back: Option<bool>,
+    /// The same for `session.go --to forward`.
+    #[serde(default)]
+    pub can_go_forward: Option<bool>,
     /// The text of the sidebar's session search field, as typed; absent while it is empty. This build's own, after
     /// upstream's fields.
     #[serde(default)]
@@ -320,6 +329,20 @@ pub struct ControlSessionNode {
     /// `overlay` and `paneOverlays`, which report occupancy.
     #[serde(default)]
     pub hidden_overlays: Option<Vec<String>>,
+    /// Each terminal's progress report, panes then overlays; absent when none reports.
+    #[serde(default)]
+    pub progress: Option<Vec<ControlPaneProgress>>,
+}
+
+/// One terminal's progress report (upstream's `ControlPaneProgress`).
+#[skip_serializing_none]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ControlPaneProgress {
+    /// `left`, `right`, `scratch`, `overlay`, `overlay-left` or `overlay-right`.
+    pub pane: String,
+    pub state: String,
+    #[serde(default)]
+    pub percent: Option<i64>,
 }
 
 impl ControlSessionNode {
@@ -401,6 +424,7 @@ impl ControlSessionNode {
             remote_overlays: None,
             html_overlays: None,
             hidden_overlays: None,
+            progress: None,
         }
     }
 }
@@ -830,6 +854,11 @@ mod tests {
         node.remote_overlays = Some(vec![]);
         node.html_overlays = Some(vec![]);
         node.hidden_overlays = Some(vec![]);
+        node.progress = Some(vec![ControlPaneProgress {
+            pane: "left".to_owned(),
+            state: "set".to_owned(),
+            percent: Some(42),
+        }]);
         let value = serde_json::to_value(&node).unwrap();
         assert_eq!(keys(&value), SESSION_FIELDS);
         let back: ControlSessionNode = serde_json::from_value(value).unwrap();
@@ -878,7 +907,7 @@ mod tests {
     }
 
     /// The catalog's `field:tree.session.*` order (upstream's `backedByZmx` is `backedByLive` here).
-    const SESSION_FIELDS: [&str; 71] = [
+    const SESSION_FIELDS: [&str; 72] = [
         "id",
         "name",
         "cwd",
@@ -950,6 +979,42 @@ mod tests {
         "remoteOverlays",
         "htmlOverlays",
         "hiddenOverlays",
+        "progress",
+    ];
+
+    /// `ControlTree`'s keys in upstream's order.
+    const TOP_LEVEL_FIELDS: [&str; 31] = [
+        "workspaces",
+        "idleMs",
+        "autoFollowMs",
+        "attentionIncludesActive",
+        "attentionNavigationAcrossWindows",
+        "sidebarVisible",
+        "sidebarMode",
+        "sidebarFlaggedLayout",
+        "sidebarDensity",
+        "sidebarWorkspaceWeight",
+        "flaggedOrder",
+        "linkOpenMode",
+        "sidebarWidth",
+        "workspaceFilter",
+        "quickVisible",
+        "zoomedSurface",
+        "dashboardMembers",
+        "dashboardHighlighted",
+        "dashboardFontSize",
+        "dashboardFontMode",
+        "pickPending",
+        "askPending",
+        "app",
+        "remote",
+        "catalogViewers",
+        "liveReset",
+        "indexUnsaved",
+        "snapshotUnsaved",
+        "canGoBack",
+        "canGoForward",
+        "sidebarSearch",
     ];
 
     #[test]
@@ -964,6 +1029,7 @@ mod tests {
             sidebar_mode: Some("tree".to_owned()),
             sidebar_flagged_layout: Some("flat".to_owned()),
             sidebar_density: Some("compact".to_owned()),
+            sidebar_workspace_weight: Some("medium".to_owned()),
             flagged_order: Some(vec!["S".to_owned()]),
             link_open_mode: Some("browser".to_owned()),
             sidebar_width: Some(220.0),
@@ -992,42 +1058,12 @@ mod tests {
             live_reset: Some(json!({})),
             index_unsaved: Some(true),
             snapshot_unsaved: Some(true),
+            can_go_back: Some(true),
+            can_go_forward: Some(false),
             sidebar_search: Some("api".to_owned()),
         };
         let value = serde_json::to_value(&tree).unwrap();
-        assert_eq!(
-            keys(&value),
-            [
-                "workspaces",
-                "idleMs",
-                "autoFollowMs",
-                "attentionIncludesActive",
-                "attentionNavigationAcrossWindows",
-                "sidebarVisible",
-                "sidebarMode",
-                "sidebarFlaggedLayout",
-                "sidebarDensity",
-                "flaggedOrder",
-                "linkOpenMode",
-                "sidebarWidth",
-                "workspaceFilter",
-                "quickVisible",
-                "zoomedSurface",
-                "dashboardMembers",
-                "dashboardHighlighted",
-                "dashboardFontSize",
-                "dashboardFontMode",
-                "pickPending",
-                "askPending",
-                "app",
-                "remote",
-                "catalogViewers",
-                "liveReset",
-                "indexUnsaved",
-                "snapshotUnsaved",
-                "sidebarSearch",
-            ]
-        );
+        assert_eq!(keys(&value), TOP_LEVEL_FIELDS);
         assert_eq!(
             keys(&serde_json::to_value(ControlTree::default()).unwrap()),
             ["workspaces"]

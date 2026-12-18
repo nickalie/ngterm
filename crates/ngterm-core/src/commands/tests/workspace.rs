@@ -8,7 +8,7 @@ use ngterm_proto::{Args, Command, Response};
 use serde_json::json;
 use uuid::Uuid;
 
-use super::{Fixture, UNKNOWN, answered_id, args, core_over, failure, send, wire};
+use super::{EditArgs, Fixture, UNKNOWN, answered_id, args, core_over, failure, send, wire};
 use crate::model::{WindowLibrary, Workspace};
 use crate::persist::AppSettings;
 
@@ -487,17 +487,18 @@ fn collapse_and_expand_persist_and_ask_the_outline_to_follow() {
 #[test]
 fn an_unknown_workspace_target_is_refused_by_every_targeted_command() {
     let mut fixture = Fixture::new(0);
-    for (cmd, edit) in [
-        (WorkspaceCmd::Select, Args::default()),
-        (WorkspaceCmd::Rename, args(|a| a.name = Some("renamed".into()))),
-        (WorkspaceCmd::Delete, Args::default()),
-        (WorkspaceCmd::Move, args(|a| a.to = Some("up".into()))),
-        (WorkspaceCmd::Focus, args(|a| a.mode = Some("on".into()))),
-        (WorkspaceCmd::Collapse, Args::default()),
-        (WorkspaceCmd::Expand, Args::default()),
-        (WorkspaceCmd::Flag, args(|a| a.mode = Some("on".into()))),
-    ] {
-        let response = fixture.workspace(cmd, Some(UNKNOWN), edit);
+    let commands: [(WorkspaceCmd, EditArgs); 8] = [
+        (WorkspaceCmd::Select, |_| {}),
+        (WorkspaceCmd::Rename, |a| a.name = Some("renamed".into())),
+        (WorkspaceCmd::Delete, |_| {}),
+        (WorkspaceCmd::Move, |a| a.to = Some("up".into())),
+        (WorkspaceCmd::Focus, |a| a.mode = Some("on".into())),
+        (WorkspaceCmd::Collapse, |_| {}),
+        (WorkspaceCmd::Expand, |_| {}),
+        (WorkspaceCmd::Flag, |a| a.mode = Some("on".into())),
+    ];
+    for (cmd, edit) in commands {
+        let response = fixture.workspace(cmd, Some(UNKNOWN), args(edit));
         assert_eq!(response, failure(&format!("no such workspace: {UNKNOWN}")), "{cmd:?}");
     }
 }

@@ -566,9 +566,11 @@ SUBCOMMANDS:
   theme                   Theme commands.
   pick                    Open, poll, or cancel a native fuzzy picker.
   ask                     Open, poll, or cancel a themed question dialog.
+  phone                   Phones allowed to reach this host over ssh.
   restore                 Restore-running-command commands.
   recent                  Recently closed sessions and workspaces (File > Open
                           Recent).
+  remote                  Hosts listed in remotes.conf.
   live                    Inspect and manage the daemons behind live sessions.
   catalog                 Carry a catalog to a remote window.
   terminfo                The terminal's terminfo entry on other hosts.
@@ -1281,7 +1283,7 @@ fn convert_prints_the_fresh_parent_and_an_app_too_old_is_named() -> TestResult {
 /// The v0.43 to v0.45 forms that send a new wire command name an app that cannot decode it, each with upstream's
 /// words, the raw reply kept under `--json`; `update check` prints a refusal as usual.
 #[test]
-fn an_app_too_old_for_the_v045_commands_is_named_by_each() -> TestResult {
+fn an_app_too_old_for_a_command_is_named_by_each() -> TestResult {
     let dir = short_dir()?;
     let old = dir.path().join("old.sock");
     let _old = serve(&old, (), |(), request: Request| {
@@ -1291,7 +1293,24 @@ fn an_app_too_old_for_the_v045_commands_is_named_by_each() -> TestResult {
         ))
         .into()
     })?;
-    let cases: [(&[&str], &str); 7] = [
+    let cases: [(&[&str], &str); 9] = [
+        (
+            &[
+                "session",
+                "close",
+                "--target",
+                "6F1F3F0E-4A3B-4C58-9D0E-0D6F3C1F2A10",
+                "--window",
+                "11111111-2222-4333-8444-555555555555",
+                "--expect-companions",
+                "",
+            ],
+            "checked close",
+        ),
+        (
+            &["ask", "Where?", "--button", "a=A", "--agent-question", "--pane-id", "p"],
+            "agent questions",
+        ),
         (&["session", "new", "--remote", "mac"], "remote sessions"),
         (&["session", "close", "--terminate"], "terminate"),
         (
@@ -1341,6 +1360,70 @@ fn an_app_too_old_for_the_v045_commands_is_named_by_each() -> TestResult {
         );
         assert_eq!(outcome(&run_on(dir.path(), &old, argv)?), expected, "{argv:?}");
     }
+    Ok(())
+}
+
+/// The commands registered before their feature: a request reaches the app and prints its refusal, and a local one says
+/// that this build lacks it. Each exits 1.
+#[test]
+fn a_command_registered_before_its_feature_says_so_and_exits_1() -> TestResult {
+    let dir = short_dir()?;
+    let socket = dir.path().join("ngterm.sock");
+    let _server = serve_core(&socket)?;
+    let refusals: [(&[&str], &str); 7] = [
+        (&["session", "progress", "set", "42"], "session.progress"),
+        (
+            &[
+                "session",
+                "close",
+                "--target",
+                "6F1F3F0E-4A3B-4C58-9D0E-0D6F3C1F2A10",
+                "--window",
+                "11111111-2222-4333-8444-555555555555",
+                "--expect-companions",
+                "",
+            ],
+            "session.close.checked",
+        ),
+        (&["sidebar", "workspace-weight", "bold"], "sidebar.workspace-weight"),
+        (
+            &["ask", "Where?", "--button", "a=A", "--agent-question", "--pane-id", "p"],
+            "ask.agent",
+        ),
+        (&["remote", "list"], "remote.list"),
+        (&["question", "answer", "--pane-id", "p"], "question.answer"),
+        (
+            &["question", "presence", "--pane-id", "p", "--viewer", "v"],
+            "question.presence",
+        ),
+    ];
+    for (argv, command) in refusals {
+        let output = run_with_input(dir.path(), &socket, argv, br#"{"id":"q","owner":0,"button":"send"}"#)?;
+        let error = format!("error: {command} is not supported by this host\n");
+        assert_eq!(outcome(&output), (Some(1), String::new(), error), "{argv:?}");
+    }
+    let local: [(&[&str], &str); 5] = [
+        (&["keymap", "check", "keymap.conf"], "keymap check"),
+        (&["phone", "pair"], "phone pair"),
+        (&["phone", "list"], "phone list"),
+        (&["phone", "remove", "Pixel"], "phone remove"),
+        (&["phone", "push", "--key", "k"], "phone push"),
+    ];
+    for (argv, name) in local {
+        let error = format!("Error: {name} is not supported by this build\n");
+        assert_eq!(
+            outcome(&run(dir.path(), &[], argv)?),
+            (Some(1), String::new(), error),
+            "{argv:?}"
+        );
+    }
+    let no_answer = run_with_input(dir.path(), &socket, &["question", "answer", "--pane-id", "p"], b"yes")?;
+    let (code, _, stderr) = outcome(&no_answer);
+    assert_eq!(code, Some(64));
+    assert!(
+        stderr.starts_with("Error: the answer must be a JSON presentation answer naming a button\n"),
+        "{stderr}"
+    );
     Ok(())
 }
 
@@ -1644,6 +1727,8 @@ SUBCOMMANDS:
                           title bar.
   info                    Set or clear the info line drawn under a session's
                           sidebar row.
+  progress                Set or clear a terminal's progress bar on its
+                          session's sidebar row.
   tint                    Tint a session's sidebar row (a color, or clear).
   seen                    Clear a session's unseen-notification badge without
                           changing the selection or focus (idempotent).
@@ -1768,7 +1853,7 @@ OPTIONS:
 const SESSION_CLOSE_HELP: &str = "\
 OVERVIEW: Close a session.
 
-USAGE: ngtermctl session close [--target <target> ...] [--undoable] [--terminate] [--socket <socket>] [--json] [--window <window>] [--op-id <op-id>] [--epoch <epoch>] [--expect-panes <expect-panes>]
+USAGE: ngtermctl session close [--target <target> ...] [--undoable] [--terminate] [--expect-companions <expect-companions>] [--window <window>] [--socket <socket>] [--json] [--op-id <op-id>] [--epoch <epoch>] [--expect-panes <expect-panes>]
 
 OPTIONS:
   --target <target>       Target session id, prefix, or 'active'. Repeat for a
@@ -1779,10 +1864,16 @@ OPTIONS:
   --terminate             End a session attached from another host on that
                           host, not only here; any other session closes as
                           without it.
+  --expect-companions <expect-companions>
+                          Close one local session if these comma-separated
+                          companion UUIDs match. Pass an empty string for none.
+                          Use one full UUID for --target.
+  --window <window>       Target window id, unique prefix, or 'active' for
+                          ordinary close. Omit to use the usual session lookup.
+                          With --expect-companions, this option is required and
+                          takes a full local window UUID.
   --socket <socket>       Override the control socket path.
   --json                  Print the raw JSON response.
-  --window <window>       Target window id, unique prefix, or 'active'
-                          (defaults to the frontmost).
   --op-id <op-id>         Operation id the catalog's host keeps a receipt
                           under; needs --epoch.
   --epoch <epoch>         The catalog epoch the operation was decided at; needs
@@ -4412,6 +4503,8 @@ SUBCOMMANDS:
   mode                    Sidebar view mode (tree|flagged|toggle).
   flagged-layout          Flagged view layout (flat|plain|tree|toggle).
   density                 Sidebar density (default|compact|toggle).
+  workspace-weight        Workspace name weight in the sidebar
+                          (light|regular|medium|semibold|bold).
   expand                  Expand every workspace in the sidebar.
   collapse                Collapse all workspaces except the active one.
   width                   Set the sidebar width in points.

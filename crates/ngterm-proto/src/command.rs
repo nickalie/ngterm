@@ -44,6 +44,8 @@ pub enum Group {
     Catalog,
     Agent,
     Update,
+    Question,
+    Remote,
 }
 
 /// Declares one group's command enum, each variant with its full dotted wire name.
@@ -62,7 +64,7 @@ macro_rules! group_commands {
 
 group_commands!(
     /// `ask.*`: the modal question dialog.
-    AskCmd { Open = "ask.open", Result = "ask.result", Cancel = "ask.cancel" }
+    AskCmd { Open = "ask.open", Agent = "ask.agent", Result = "ask.result", Cancel = "ask.cancel" }
 );
 
 group_commands!(
@@ -131,6 +133,7 @@ group_commands!(
         New = "session.new",
         Duplicate = "session.duplicate",
         Close = "session.close",
+        CloseChecked = "session.close.checked",
         Terminate = "session.terminate",
         Undo = "session.undo",
         Select = "session.select",
@@ -143,6 +146,7 @@ group_commands!(
         Flag = "session.flag",
         Context = "session.context",
         Info = "session.info",
+        Progress = "session.progress",
         Tint = "session.tint",
         Seen = "session.seen",
         Restore = "session.restore",
@@ -214,6 +218,7 @@ group_commands!(
         Mode = "sidebar.mode",
         FlaggedLayout = "sidebar.flagged-layout",
         Density = "sidebar.density",
+        WorkspaceWeight = "sidebar.workspace-weight",
         Expand = "sidebar.expand",
         Collapse = "sidebar.collapse",
         Width = "sidebar.width",
@@ -298,6 +303,16 @@ group_commands!(
 );
 
 group_commands!(
+    /// `question.*`: an agent's question held for a phone.
+    QuestionCmd { Answer = "question.answer", Presence = "question.presence" }
+);
+
+group_commands!(
+    /// `remote.*`: the machines `remotes.conf` names.
+    RemoteCmd { List = "remote.list" }
+);
+
+group_commands!(
     /// `agent.*` (Rust-only): the per-pane agent record the agent-status hooks fill, which the Android chat view reads.
     AgentCmd { Report = "agent.report", Get = "agent.get", Locate = "agent.locate", Answered = "agent.answered", Interrupted = "agent.interrupted" }
 );
@@ -333,6 +348,8 @@ pub enum Command {
     Catalog(CatalogCmd),
     Agent(AgentCmd),
     Update(UpdateCmd),
+    Question(QuestionCmd),
+    Remote(RemoteCmd),
 }
 
 impl Command {
@@ -367,6 +384,8 @@ impl Command {
             Self::Catalog(c) => c.into(),
             Self::Agent(c) => c.into(),
             Self::Update(c) => c.into(),
+            Self::Question(c) => c.into(),
+            Self::Remote(c) => c.into(),
         }
     }
 
@@ -401,6 +420,8 @@ impl Command {
             Self::Catalog(_) => Group::Catalog,
             Self::Agent(_) => Group::Agent,
             Self::Update(_) => Group::Update,
+            Self::Question(_) => Group::Question,
+            Self::Remote(_) => Group::Remote,
         }
     }
 
@@ -431,6 +452,8 @@ impl Command {
         all.extend(CatalogCmd::iter().map(Self::Catalog));
         all.extend(AgentCmd::iter().map(Self::Agent));
         all.extend(UpdateCmd::iter().map(Self::Update));
+        all.extend(QuestionCmd::iter().map(Self::Question));
+        all.extend(RemoteCmd::iter().map(Self::Remote));
         all
     }
 }
@@ -502,6 +525,8 @@ impl FromStr for Command {
             Group::Catalog => CatalogCmd::from_str(name).ok().map(Self::Catalog),
             Group::Agent => AgentCmd::from_str(name).ok().map(Self::Agent),
             Group::Update => UpdateCmd::from_str(name).ok().map(Self::Update),
+            Group::Question => QuestionCmd::from_str(name).ok().map(Self::Question),
+            Group::Remote => RemoteCmd::from_str(name).ok().map(Self::Remote),
         };
         command.ok_or_else(|| UnknownCommand(name.to_owned()))
     }
@@ -592,6 +617,27 @@ mod tests {
     }
 
     #[test]
+    fn parses_the_v047_wire_names() {
+        for (name, command) in [
+            ("session.close.checked", Command::Session(SessionCmd::CloseChecked)),
+            ("session.progress", Command::Session(SessionCmd::Progress)),
+            (
+                "sidebar.workspace-weight",
+                Command::Sidebar(SidebarCmd::WorkspaceWeight),
+            ),
+            ("ask.agent", Command::Ask(AskCmd::Agent)),
+            ("remote.list", Command::Remote(RemoteCmd::List)),
+            ("question.answer", Command::Question(QuestionCmd::Answer)),
+            ("question.presence", Command::Question(QuestionCmd::Presence)),
+        ] {
+            assert_eq!(name.parse(), Ok(command));
+        }
+        for group in ["question", "remote"] {
+            assert!(group.parse::<Command>().is_err(), "{group}");
+        }
+    }
+
+    #[test]
     fn refuses_names_outside_the_protocol() {
         for name in [
             "",
@@ -618,7 +664,7 @@ mod tests {
     #[test]
     fn every_command_round_trips_through_its_wire_name() {
         let all = Command::all();
-        assert_eq!(all.len(), 163);
+        assert_eq!(all.len(), 170);
         for command in all {
             assert_eq!(command.wire_name().parse(), Ok(command));
             assert_eq!(
@@ -629,8 +675,8 @@ mod tests {
     }
 
     #[test]
-    fn has_twenty_seven_groups() {
-        assert_eq!(Group::iter().count(), 27);
+    fn has_twenty_nine_groups() {
+        assert_eq!(Group::iter().count(), 29);
     }
 
     #[test]
