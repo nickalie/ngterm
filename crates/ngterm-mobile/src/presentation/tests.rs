@@ -653,6 +653,30 @@ fn an_ask_is_accepted_and_its_answer_echoes_the_owner() {
 }
 
 #[test]
+fn an_asks_message_reaches_the_app_with_all_its_lines() {
+    local(async {
+        let mut harness = Harness::attached(Some(1)).await;
+        harness
+            .connect(PresentationMode::Mirror, PresentationSnapshot::default())
+            .await;
+        harness.received().await;
+        harness.take_events();
+
+        let message = ["line"; ngterm_core::model::MAX_ASK_MESSAGE_LINES].join("\n");
+        let request = PresentationAsk {
+            message: Some(message.clone()),
+            ..ask("a1", 42)
+        };
+        harness.deliver(Body::AskRequest(request)).await;
+        let events = harness.take_events();
+        let [MobileEvent::Ask { ask: shown, .. }] = events.as_slice() else {
+            panic!("one ask: {events:?}");
+        };
+        assert_eq!(shown.message.as_deref(), Some(message.as_str()));
+    });
+}
+
+#[test]
 fn a_dismissed_ask_is_taken_down_and_no_longer_answered() {
     local(async {
         let mut harness = Harness::attached(Some(1)).await;

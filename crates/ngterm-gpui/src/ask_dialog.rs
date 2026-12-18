@@ -966,6 +966,7 @@ impl AskDialog {
             div()
                 .id("ask-message")
                 .accessibility_id("ask-message")
+                .debug_selector(|| "ask-message".to_owned())
                 .role(gpui_kit::Role::Label)
                 // a label's text is its value (AccessKit's label from value)
                 .aria_value(SharedString::from(message.clone()))

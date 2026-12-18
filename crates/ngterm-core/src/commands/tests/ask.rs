@@ -108,6 +108,18 @@ fn open_refusals_carry_upstreams_strings_in_its_order() {
             "ask text must not contain control characters",
         ),
         (
+            ask_args(|a| a.message = Some("a\r\nb".into())),
+            "ask text must not contain control characters",
+        ),
+        (
+            ask_args(|a| a.message = Some("\n".repeat(8))),
+            "ask message must be at most 8 lines",
+        ),
+        (
+            ask_args(|a| a.message = Some("\t\n".repeat(8))),
+            "ask text must not contain control characters",
+        ),
+        (
             ask_args(|a| a.default_button = Some("maybe".into())),
             "unknown default button: maybe",
         ),
@@ -141,6 +153,25 @@ fn open_refusals_carry_upstreams_strings_in_its_order() {
     }
     assert!(node(&mut fixture, id).get("ask").is_none());
     assert!(tree(&mut fixture).get("askPending").is_none());
+}
+
+/// Upstream's `PendingAsk.maxMessageLines`, in both styles; blank lines count.
+#[test]
+fn a_message_keeps_up_to_eight_lines() {
+    let message = "one\n\nthree\nfour\nfive\nsix\nseven\n";
+    for style in ["terminal", "gui"] {
+        let mut fixture = Fixture::new(0);
+        let id = fixture.sessions[0];
+        let ask_id = opened_id(&open(&mut fixture, Some(id), |a| {
+            a.message = Some(message.into());
+            a.style = Some(style.into());
+        }));
+        assert_eq!(outcome(&mut fixture, &ask_id), json!({"result": "pending"}), "{style}");
+        if style == "terminal" {
+            let shown = fixture.store().session(id).unwrap().ask().unwrap().ask.message.clone();
+            assert_eq!(shown.as_deref(), Some(message));
+        }
+    }
 }
 
 #[test]

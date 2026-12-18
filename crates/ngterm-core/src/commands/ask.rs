@@ -18,7 +18,7 @@ use crate::error::ControlError;
 use crate::modal::{AskOwner, TIMEOUT_ERROR, is_valid_timeout};
 use crate::model::{
     AskAlignment, AskAnchor, AskChoiceForm, AskForm, AskInputForm, AskInputMode, AskStyle, MAX_ASK_BUTTONS,
-    MAX_ASK_CHOICES, OverlayPane, PendingAsk,
+    MAX_ASK_CHOICES, MAX_ASK_MESSAGE_LINES, OverlayPane, PendingAsk,
 };
 use crate::pane_env::uuid_string;
 use crate::remote::AskPlacement;
@@ -176,7 +176,8 @@ fn validated_buttons(args: &Args, form: Option<&AskForm>, title: &str) -> Result
     })
 }
 
-/// The button list's own checks, and the control-character check over every text the dialog shows.
+/// The button list's own checks, then the control-character check over the dialog's title, message and labels, of which
+/// the message alone takes line feeds, up to its line cap.
 fn validate_button_list(buttons: &[AskButton], title: &str, message: Option<&str>) -> Result<(), ControlError> {
     if buttons.is_empty() {
         return Err(ControlError::rejected("ask.open requires at least one button"));
@@ -193,11 +194,17 @@ fn validate_button_list(buttons: &[AskButton], title: &str, message: Option<&str
     if !buttons.iter().all(|button| ids.insert(button.id.as_str())) {
         return Err(ControlError::rejected("ask button ids must be unique"));
     }
+    let message = message.unwrap_or_default();
     if contains_control_characters(title)
-        || contains_control_characters(message.unwrap_or_default())
+        || has_controls_besides_line_feeds(message)
         || buttons.iter().any(|button| contains_control_characters(&button.label))
     {
         return Err(control_characters());
+    }
+    if message.split('\n').count() > MAX_ASK_MESSAGE_LINES {
+        return Err(ControlError::rejected(format!(
+            "ask message must be at most {MAX_ASK_MESSAGE_LINES} lines"
+        )));
     }
     Ok(())
 }
@@ -283,10 +290,7 @@ fn validate_choices(list: &AskChoiceForm) -> Result<(), ControlError> {
     }
     if list.choices.iter().any(|choice| {
         contains_control_characters(&choice.label)
-            || choice
-                .subtitle
-                .as_deref()
-                .is_some_and(|subtitle| subtitle.chars().any(|ch| ch != '\n' && is_control(ch)))
+            || choice.subtitle.as_deref().is_some_and(has_controls_besides_line_feeds)
     }) {
         return Err(control_characters());
     }
@@ -328,6 +332,10 @@ fn validate_hotkeys(buttons: &[AskButton]) -> Result<(), ControlError> {
 /// Whether `text` carries a C0 control character or DEL (upstream's `containsControlCharacters`).
 pub(crate) fn contains_control_characters(text: &str) -> bool {
     text.chars().any(is_control)
+}
+
+fn has_controls_besides_line_feeds(text: &str) -> bool {
+    text.chars().any(|ch| ch != '\n' && is_control(ch))
 }
 
 fn is_control(ch: char) -> bool {

@@ -53,7 +53,10 @@ mod workspace;
 #[cfg(test)]
 mod tests;
 
-pub use ask::{AskAlignment, AskAnchor, AskNavigation, AskStyle, EndedAsk, MAX_ASK_BUTTONS, PendingAsk, SessionAsk};
+pub use ask::{
+    AskAlignment, AskAnchor, AskNavigation, AskStyle, EndedAsk, MAX_ASK_BUTTONS, MAX_ASK_MESSAGE_LINES, PendingAsk,
+    SessionAsk,
+};
 pub use ask_form::{AskChoiceForm, AskDraft, AskForm, AskInputForm, AskInputMode, MAX_ASK_CHOICES};
 pub use background::{
     BackdropWashRegion, BackgroundWatermark, PaneBackgrounds, WatermarkFit, WatermarkKind, WatermarkPosition,

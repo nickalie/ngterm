@@ -169,6 +169,50 @@ fn in_view(h: &mut Harness<'_>, id: &'static str) -> bool {
     viewport.top() <= item.top() && item.bottom() <= viewport.bottom()
 }
 
+// MARK: - the message
+
+/// Upstream's `testAMessageOfSeveralLinesKeepsThemAndItsButtonsStayReachableInANarrowPane`.
+#[gpui_kit::test]
+fn a_message_of_eight_lines_draws_each_and_its_buttons_stay_reachable(cx: &mut TestAppContext) {
+    let (mut h, session) = form_harness(cx);
+    let height = |h: &mut Harness<'_>, message: &str| {
+        let id = open(h, session, |args| {
+            args.message = Some(message.to_owned());
+            args.buttons = Some(
+                [("no", "No"), ("yes", "Yes")]
+                    .map(|(id, label)| AskButton {
+                        id: id.to_owned(),
+                        label: label.to_owned(),
+                        hotkey: None,
+                    })
+                    .to_vec(),
+            );
+        });
+        let message = h.cx.debug_bounds("ask-message").expect("the message is laid out");
+        (id, f32::from(message.size.height))
+    };
+    let (_, one) = height(&mut h, "line");
+    h.cx.simulate_keystrokes("escape");
+    h.turn();
+    let (id, eight) = height(&mut h, &["line"; 8].join("\n"));
+    assert!((eight - 8. * one).abs() < 1., "{eight} for eight lines, {one} for one");
+    assert!(in_view(&mut h, "ask-button-yes"), "the whole dialog fits");
+
+    h.cx.simulate_resize(size(px(803.), px(180.)));
+    frames(&mut h);
+    assert!(!in_view(&mut h, "ask-button-yes"), "the dialog is taller than the pane");
+    h.cx.simulate_keystrokes("right");
+    h.turn();
+    frames(&mut h);
+    assert!(
+        in_view(&mut h, "ask-button-yes"),
+        "the highlight scrolls its button into view"
+    );
+    h.cx.simulate_keystrokes("enter");
+    h.turn();
+    assert_eq!(result(&mut h, &id), answered("yes", "Yes", 1));
+}
+
 // MARK: - an input ask
 
 /// Upstream's `testInputAskFocusesItsEditorAtOpenAndKeepsInputOwnership` and

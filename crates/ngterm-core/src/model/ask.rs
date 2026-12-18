@@ -15,6 +15,8 @@ use crate::remote::frames::PresentationAskAnswer;
 
 /// The most buttons one dialog takes (upstream's `ControlAskButton.maxButtons`).
 pub const MAX_ASK_BUTTONS: usize = 6;
+/// The most lines an ask's message takes (upstream's `PendingAsk.maxMessageLines`).
+pub const MAX_ASK_MESSAGE_LINES: usize = 8;
 
 /// Who owns a dialog and how it looks (upstream's `ControlAskStyle`): a terminal ask waits on its session in the
 /// terminal's colors, a GUI ask holds its window's modal slot with native buttons.

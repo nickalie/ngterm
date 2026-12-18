@@ -244,6 +244,14 @@ def test_pick_accepts_item_status(ctl):
 # -- refusals
 
 
+@pytest.mark.since("0.46.0")
+@pytest.mark.covers("ask.open")
+def test_an_ask_message_takes_eight_lines(ctl):
+    sid = _new(ctl)
+    with _cancelled(ctl, "ask.cancel", _ask(ctl, sid, message="\n".join("12345678"))["id"]) as ask_id:
+        assert _node(ctl, sid)["ask"] == {"id": ask_id}
+
+
 @pytest.mark.covers("ask.open")
 @pytest.mark.parametrize(
     ("args", "error"),
@@ -272,6 +280,12 @@ def test_pick_accepts_item_status(ctl):
             {"title": "Q", "message": "a\tb", "buttons": YES_NO},
             "ask text must not contain control characters",
             id="message-control",
+        ),
+        pytest.param(
+            {"title": "Q", "message": "\n".join("123456789"), "buttons": YES_NO},
+            "ask message must be at most 8 lines",
+            id="message-nine-lines",
+            marks=pytest.mark.since("0.46.0"),
         ),
         pytest.param(
             {"title": "Q", "defaultButton": "maybe", "buttons": YES_NO}, "unknown default button: maybe", id="default"
