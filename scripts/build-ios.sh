@@ -502,6 +502,20 @@ bound_wallpaper_cache() {
 # run, twice went silent until its job timeout (d0bd06ee, 9a986aa3), and a build beside a simulator in its first
 # minutes took a UI leg to a load of 800, 1 GB of swap and a 97 s stall (ui-tablet-1 of ios run 44064367405). Each run
 # writes its own result bundle, $1-<simulator>.xcresult (CI uploads it if the job ends before the merge);
+# Writes the keyboard introduction's preference again in the booted simulator $1, as the system's own process does, in
+# case the boot rewrote the file written before it. Tried twice, each try for KEYBOARD_SPAWN_SECONDS: on a Mac that
+# stands still after the boot the spawn can't end in time (ui-phone-1 of run 50380948072), and a failure is only a
+# warning, since the file has it from before the boot.
+KEYBOARD_SPAWN_SECONDS=60
+quiet_keyboard_after_boot() {
+  local try
+  for try in 1 2; do
+    SIMCTL_SECONDS="$KEYBOARD_SPAWN_SECONDS" ios_sim_quiet_keyboard_introduction "$1" && return 0
+    echo "build-ios.sh: simulator $1's keyboard preferences: try $try failed" >&2
+  done
+  echo "build-ios.sh: simulator $1 keeps the keyboard preferences written before its boot" >&2
+}
+
 # xcresulttool merges two into $1.xcresult, and one is moved there.
 run_test_plan() {
   local plan="$1" name udid booted="" status=0 bundle bundles=() start
@@ -524,6 +538,7 @@ run_test_plan() {
         die "couldn't shut down simulator $booted before the next one boots"
     fi
     ios_sim_forget_hardware_keyboard "$name" || die "couldn't clear simulator $name's hardware keyboard state"
+    ios_sim_preset_keyboard_introduction "$name" || die "couldn't write simulator $name's keyboard preferences"
     bound_wallpaper_cache "$name"
     # found, made again when it is gone, and booted right before the run: a CI Mac's simulators can still come and go
     udid="$("$NATIVE_ROOT/scripts/setup-ios.sh" --simulator "$name")" ||
@@ -531,7 +546,7 @@ run_test_plan() {
     booted="$udid"
     # the simulator whose apps ios-ui-idle-watch.py examines
     echo "$udid" >"$BUILD_DIR/booted-simulator"
-    ios_sim_quiet_keyboard_introduction "$udid" || die "couldn't set simulator $udid's keyboard preferences"
+    quiet_keyboard_after_boot "$udid"
     bundle="$BUILD_DIR/$plan-$name.xcresult"
     start=$SECONDS
     project_xcodebuild test-without-building -scheme NgTerm -configuration Debug -testPlan "$plan" \

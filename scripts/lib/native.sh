@@ -135,6 +135,50 @@ ios_sim_forget_hardware_keyboard() {
   done <<<"$devices"
 }
 
+# Sets the keys $2... of the property list $1 to true, and keeps its format (binary or XML). A missing file and its
+# directory are made, as binary. A file with them all true already stays as it is.
+IOS_SIM_PLIST_SET_TRUE_PY='
+import os
+import plistlib
+import sys
+
+path = sys.argv[1]
+raw = b""
+prefs = {}
+if os.path.exists(path):
+    with open(path, "rb") as file:
+        raw = file.read()
+    prefs = plistlib.loads(raw)
+if all(prefs.get(key) is True for key in sys.argv[2:]):
+    sys.exit(0)
+prefs.update({key: True for key in sys.argv[2:]})
+os.makedirs(os.path.dirname(path), exist_ok=True)
+fmt = plistlib.FMT_XML if raw and not raw.startswith(b"bplist") else plistlib.FMT_BINARY
+with open(path + ".ngterm-new", "wb") as file:
+    plistlib.dump(prefs, file, fmt=fmt)
+os.replace(path + ".ngterm-new", path)
+'
+
+# Writes into the shut-down simulator named $1 (on the pinned iOS runtime) that its keyboard's slide-to-type
+# introduction was shown (see ios_sim_quiet_keyboard_introduction), before its boot, as setup-ios.sh writes
+# PosterBoard's KEYNOTE_MODE: on image 20261216.0451 the Mac can stand still for half an hour after a boot, and a
+# `simctl spawn` that writes it then can't end in time. A booted simulator is shut down first. A simulator that never
+# booted gets the file.
+ios_sim_preset_keyboard_introduction() {
+  local devices udid state data
+  devices="$(simctl_bounded "$SIMCTL_SECONDS" list -j devices)" || return 1
+  devices="$(IOS_SIM_NAME="$1" IOS_SIM_RUNTIME="com.apple.CoreSimulator.SimRuntime.iOS-${IOS_SIMULATOR_RUNTIME//./-}" \
+    python3 -I -c "$IOS_SIM_DEVICES_PY" <<<"$devices")" || return 1
+  while IFS=$'\t' read -r udid state data; do
+    [[ -n "$udid" ]] || continue
+    if [[ "$state" != Shutdown ]]; then
+      simctl_bounded "$SIMCTL_SECONDS" shutdown "$udid" || return 1
+    fi
+    python3 -I -c "$IOS_SIM_PLIST_SET_TRUE_PY" \
+      "$data/Library/Preferences/com.apple.keyboard.preferences.plist" DidShowContinuousPathIntroduction || return 1
+  done <<<"$devices"
+}
+
 # Tells the keyboard of the booted simulator $1 that its slide-to-type introduction was shown. A new simulator shows
 # it the first time a keyboard that can slide to type comes up, over the soft keyboard's lower half and the extra
 # keys, and it stays until its Continue is tapped: the taps the UI tests make there land on it, and the keys type

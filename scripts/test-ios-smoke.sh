@@ -7,13 +7,15 @@ trap 'rm -rf "${work:?}"' EXIT
 
 sed -n '/^ui_test_classes() {/,/^action_coverage() {/p' "$source_root/scripts/build-ios.sh" |
   sed '$d' >"$work/functions.sh"
-sed -n '/^run_test_plan() {/,/^}/p' "$source_root/scripts/build-ios.sh" >"$work/run-test-plan.sh"
+sed -n '/^KEYBOARD_SPAWN_SECONDS=/,/^}/p;/^run_test_plan() {/,/^}/p' "$source_root/scripts/build-ios.sh" \
+  >"$work/run-test-plan.sh"
 cat >"$work/run.sh" <<'EOF'
 set -euo pipefail
 source "$1"
 IOS_DIR="$2"
 BUILD_DIR="$3"
 DEVICE=phone
+CASE="$4"
 UI_SHARD=""
 ONLY=()
 die() { echo "$*" >&2; exit 1; }
@@ -83,7 +85,7 @@ time.sleep(60)' "$BUILD_DIR/ready" "$4" &
     pkill -P "$watchdog" 2>/dev/null || true
     kill "$watchdog" 2>/dev/null || true
     ;;
-  booted)
+  booted | keyboard-spawn-fails | keyboard-preset-fails)
     # the real run_test_plan, with the Mac's tools replaced: xcodebuild notes the simulator file as it starts
     source "$5"
     NATIVE_ROOT="$BUILD_DIR/native"
@@ -98,8 +100,13 @@ time.sleep(60)' "$BUILD_DIR/ready" "$4" &
     build_test_plan() { return 0; }
     simctl_bounded() { return 0; }
     ios_sim_forget_hardware_keyboard() { return 0; }
+    ios_sim_preset_keyboard_introduction() { [[ "$CASE" != keyboard-preset-fails ]]; }
     bound_wallpaper_cache() { return 0; }
-    ios_sim_quiet_keyboard_introduction() { return 0; }
+    # each try names its time limit
+    ios_sim_quiet_keyboard_introduction() {
+      echo "spawn $SIMCTL_SECONDS" >>"$BUILD_DIR/keyboard-tries"
+      [[ "$CASE" != keyboard-spawn-fails ]]
+    }
     report_test_counts() { return 0; }
     project_xcodebuild() { cat "$BUILD_DIR/booted-simulator" 2>/dev/null || echo "no simulator file"; }
     run_test_plan UI
@@ -234,6 +241,25 @@ check "the last share skips the other shares' classes" test "$out" = \
 out="$(run shard-1-of-3)"
 check "the slowest class runs alone in a share when that is the shortest" test "$out" = \
   $'-only-testing:NgTermUITests/SlowerTests'
+rm -rf "$work/build"
+status=0
+out="$(run keyboard-spawn-fails 2>"$work/err")" || status=$?
+check "a keyboard spawn that fails twice only warns, and the run goes on" \
+  test "$status" -eq 0 -a "$out" = booted-udid
+check "the keyboard spawn is tried twice, each for 60 s" \
+  test "$(cat "$work/build/keyboard-tries")" = $'spawn 60\nspawn 60'
+check "the keyboard spawn's failure is named" \
+  grep -q "simulator booted-udid keeps the keyboard preferences written before its boot" "$work/err"
+rm -rf "$work/build"
+status=0
+out="$(run keyboard-preset-fails 2>"$work/err")" || status=$?
+check "a keyboard preference that can't be written before the boot fails the run before the tests" \
+  test "$status" -ne 0 -a -z "$out"
+check "that failure is named" grep -q "couldn't write simulator phone's keyboard preferences" "$work/err"
+rm -rf "$work/build"
+status=0
+out="$(run booted)" || status=$?
+check "a keyboard spawn that works is tried once" test "$(cat "$work/build/keyboard-tries")" = "spawn 60"
 for invalid in wrong-class missing-class missing-method; do
   status=0
   run "$invalid" >"$work/out" 2>"$work/err" || status=$?
