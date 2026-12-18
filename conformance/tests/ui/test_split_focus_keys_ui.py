@@ -298,25 +298,40 @@ def test_goto_split_moves_nothing_from_a_terminal_over_the_split(ctl, ui, cat, a
     _Keyboard(ctl, ui, cat).is_in("right", "the cover closed")
 
 
+@contextlib.contextmanager
+def _dashboard(ctl, ui, sid):
+    assert_ok(ctl.request("dashboard", targets=[sid]))
+    try:
+        ui.find("dashboard")
+        yield "dashboard"
+    finally:
+        ctl.request("dashboard", close=True)
+
+
+@contextlib.contextmanager
+def _command_palette(ctl, ui, sid):
+    ui.press("ctrl+shift+p")
+    try:
+        ui.find("command-palette", role="text-field")
+        yield "command-palette"
+    finally:
+        # with the palette closed, Escape goes to the program of the pane
+        if ui.all("command-palette"):
+            ui.press("escape")
+            ui.absent("command-palette")
+
+
 @pytest.mark.covers(
     "behavior:pane.binding-actions", "dashboard", "ui:dashboard", "ui:command-palette",
     "field:tree.session.splitFocused",
 )  # fmt: skip
-@pytest.mark.parametrize("cover", ["dashboard", "command-palette"])
+@pytest.mark.parametrize("cover", [_dashboard, _command_palette], ids=["dashboard", "command-palette"])
 def test_goto_split_moves_nothing_under_the_dashboard_or_a_picker(ctl, ui, cat, cover):
     _split(ctl, cat)
-    if cover == "dashboard":
-        assert_ok(ctl.request("dashboard", targets=[cat]))
-    else:
-        ui.press("ctrl+shift+p")
-    try:
-        ui.find(cover, **({} if cover == "dashboard" else {"role": "text-field"}))
+    with cover(ctl, ui, cat) as ui_id:
         ui.press(GOTO_LEFT)
-        shot(ui, f"under-{cover}")
+        shot(ui, f"under-{ui_id}")
         # Escape follows the key in the same input queue: a closed cover is past both
         ui.press("escape")
-        ui.absent(cover)
-    finally:
-        if cover == "dashboard":
-            ctl.request("dashboard", close=True)
-    _Keyboard(ctl, ui, cat).is_in("right", f"{GOTO_LEFT} under the {cover}")
+        ui.absent(ui_id)
+    _Keyboard(ctl, ui, cat).is_in("right", f"{GOTO_LEFT} under the {ui_id}")
