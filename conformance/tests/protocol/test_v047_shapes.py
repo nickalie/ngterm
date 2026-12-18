@@ -1,0 +1,168 @@
+"""The commands, fields and refusals upstream added from v0.46.0 to v0.47.2, as an app with windows answers them with
+no second machine and no paired phone: what each new command checks before it acts, and what the tree and the events
+carry. Each feature task of the v0.47.2 sync builds the rest of its command's cases beside these. The module shares one
+instance; every test builds the sessions it needs."""
+
+import pytest
+from agterm_conformance.match import assert_absent, assert_error, assert_ok, find_session, session_ids, window_ids
+
+NEVER_ISSUED = "6F1F3F0E-4A3B-4C58-9D0E-0D6F3C1F2A10"
+BUTTONS = [{"id": "a", "label": "A"}]
+
+
+@pytest.fixture
+def session(ctl):
+    sid = assert_ok(ctl.request("session.new"))["id"]
+    ctl.wait_mounted(sid, "left")
+    yield sid
+    if sid in session_ids(ctl.tree()):
+        assert_ok(ctl.request("session.close", sid))
+
+
+# -- session.progress
+
+
+@pytest.mark.since("0.46.0")
+@pytest.mark.covers("session.progress", "field:tree.session.progress", "event:progress")
+def test_a_progress_write_shows_in_the_tree_and_emits_its_transitions(ctl, session):
+    cursor = ctl.events_baseline()
+    assert assert_ok(ctl.request("session.progress", session, mode="set", percent=42)) == {"id": session, "pane": "left"}
+    assert find_session(ctl.tree(), session)["progress"] == [{"pane": "left", "state": "set", "percent": 42}]
+    started = {"pane": "left", "state": "set", "transition": "started", "percent": 42}
+    ctl.wait_event(cursor, "progress", {"session": session, "payload": started})
+
+    assert_ok(ctl.request("session.progress", session, mode="clear"))
+    assert_absent(find_session(ctl.tree(), session), "progress")
+    ctl.wait_event(cursor, "progress", {"session": session, "payload": {"pane": "left", "transition": "cleared"}})
+
+
+@pytest.mark.since("0.46.0")
+@pytest.mark.covers("session.progress")
+@pytest.mark.parametrize(
+    ("args", "error"),
+    [
+        pytest.param({}, "invalid mode:  (set|pause|error|indeterminate|clear)", id="no-mode"),
+        pytest.param({"mode": "set"}, "set requires a percent", id="set-without-percent"),
+        pytest.param({"mode": "set", "percent": 101}, "percent must be 0...100", id="over-100"),
+        pytest.param({"mode": "clear", "percent": 1}, "clear takes no percent", id="clear-with-percent"),
+        pytest.param({"mode": "clear", "pane": "top"},
+                     "invalid pane: top (left|right|scratch|overlay|overlay-left|overlay-right)", id="pane"),
+    ],
+)
+def test_a_progress_write_checks_its_arguments_first(ctl, session, args, error):
+    assert_error(ctl.request("session.progress", session, **args), f"session.progress: {error}")
+    assert_absent(find_session(ctl.tree(), session), "progress")
+
+
+# -- ask.agent and the held questions
+
+
+@pytest.mark.since("0.46.0")
+@pytest.mark.covers("ask.agent")
+@pytest.mark.parametrize(
+    ("args", "error"),
+    [
+        pytest.param({}, "ask.agent requires a title", id="no-title"),
+        pytest.param({"title": "t"}, "ask.agent requires buttons", id="no-buttons"),
+        pytest.param({"title": "t", "buttons": BUTTONS, "style": "gui", "pane": "left"},
+                     "ask.agent takes only the terminal style", id="gui"),
+        pytest.param({"title": "t", "buttons": BUTTONS}, "ask.agent requires a pane", id="no-pane"),
+    ],
+)
+def test_an_agent_question_checks_its_arguments_first(ctl, session, args, error):
+    assert_error(ctl.request("ask.agent", session, **args), error)
+
+
+@pytest.mark.since("0.46.0")
+@pytest.mark.covers("question.answer", "question.presence")
+@pytest.mark.parametrize(
+    ("command", "args", "error"),
+    [
+        pytest.param("question.answer", {}, "question.answer requires a pane id", id="answer-no-pane"),
+        pytest.param("question.answer", {"paneID": NEVER_ISSUED}, "question.answer requires a question and a button",
+                     id="answer-no-button"),
+        pytest.param("question.answer", {"paneID": NEVER_ISSUED, "question": "q", "button": "b"}, "question ended",
+                     id="answer-ended"),
+        pytest.param("question.presence", {"paneID": "zzz"}, "question.presence requires a pane id",
+                     id="presence-no-pane"),
+        pytest.param("question.presence", {"paneID": NEVER_ISSUED}, "question.presence requires a viewer",
+                     id="presence-no-viewer"),
+    ],
+)
+def test_a_phones_question_command_checks_its_arguments_first(ctl, command, args, error):
+    assert_error(ctl.request(command, **args), error)
+
+
+# -- the window's history
+
+
+@pytest.mark.since("0.46.1")
+@pytest.mark.covers("field:tree.canGoBack", "field:tree.canGoForward")
+def test_the_tree_says_where_the_history_can_go(ctl):
+    tree = assert_ok(ctl.request("tree"))["tree"]
+    assert (type(tree["canGoBack"]), type(tree["canGoForward"])) == (bool, bool), tree
+
+
+# -- session.close.checked
+
+
+@pytest.mark.since("0.47.0")
+@pytest.mark.covers("session.close.checked")
+def test_a_checked_close_closes_only_with_the_companions_it_names(ctl, session):
+    (window,) = window_ids(ctl.request("window.list"))
+    companion = assert_ok(ctl.request("session.companion.new", session, noSelect=True))["id"]
+    stale = ctl.request("session.close.checked", session, window=window, expectCompanions=[])
+    assert_error(stale, "session companions changed; read tree before retrying")
+    assert {session, companion} <= set(session_ids(ctl.tree()))
+
+    closed = assert_ok(ctl.request("session.close.checked", session, window=window, expectCompanions=[companion]))
+    assert (closed["id"], closed["affected"], set(closed["closed"])) == (session, 2, {session, companion}), closed
+    assert not {session, companion} & set(session_ids(ctl.tree()))
+
+
+@pytest.mark.since("0.47.0")
+@pytest.mark.covers("session.close.checked")
+@pytest.mark.parametrize(
+    ("target", "args", "error"),
+    [
+        pytest.param("active", {"expectCompanions": []}, "requires one full target UUID", id="target"),
+        pytest.param(NEVER_ISSUED, {}, "requires expectCompanions (use [] for none)", id="no-companions"),
+        pytest.param(NEVER_ISSUED, {"expectCompanions": [], "undoable": True},
+                     "does not support batch or undoable close", id="undoable"),
+        pytest.param(NEVER_ISSUED, {"expectCompanions": [], "window": "active"}, "requires a full UUID for --window",
+                     id="window"),
+        pytest.param(NEVER_ISSUED, {"expectCompanions": ["zzz"], "window": NEVER_ISSUED},
+                     "requires full UUIDs in expectCompanions", id="companions"),
+    ],
+)
+def test_a_checked_close_checks_its_arguments_first(ctl, target, args, error):
+    assert_error(ctl.request("session.close.checked", target, **args), f"session.close.checked {error}")
+
+
+# -- remote.list
+
+
+@pytest.mark.since("0.47.0")
+@pytest.mark.covers("remote.list", "field:result.remotes")
+def test_remote_list_is_empty_without_a_remotes_file(ctl):
+    assert assert_ok(ctl.request("remote.list")) == {"remotes": {"entries": []}}
+    for target, args in [("active", {}), (None, {"window": "active"})]:
+        assert_error(ctl.request("remote.list", target, **args), "remote.list takes no target or --window")
+
+
+# -- sidebar.workspace-weight
+
+
+@pytest.mark.since("0.47.1")
+@pytest.mark.covers("sidebar.workspace-weight", "field:tree.sidebarWorkspaceWeight")
+def test_the_workspace_weight_is_set_and_read_back(ctl):
+    before = assert_ok(ctl.request("tree"))["tree"]["sidebarWorkspaceWeight"]
+    try:
+        for weight in ("light", "regular", "medium", "semibold", "bold"):
+            assert assert_ok(ctl.request("sidebar.workspace-weight", mode=weight)) == {"text": weight}
+            assert assert_ok(ctl.request("tree"))["tree"]["sidebarWorkspaceWeight"] == weight
+        for args, named in [({}, "none"), ({"mode": "heavy"}, "heavy")]:
+            assert_error(ctl.request("sidebar.workspace-weight", **args),
+                         f"invalid workspace weight: {named}, want light|regular|medium|semibold|bold")
+    finally:
+        assert_ok(ctl.request("sidebar.workspace-weight", mode=before))

@@ -126,16 +126,16 @@ create `crates/ngterm-ctl/src/{question.rs,remote.rs,phone.rs}`.
 **Conformance:** the regenerated catalog (163 commands, 180 fields, 15 events, 162 CLI entries, 144 ui ids);
 registered-ahead cases in `test_registered_ahead_cli.py`; new ids `PENDING`.
 
-- [ ] Correct `gen_catalog.py` for v0.47.2: the synopsis and wire lines are `class="sig"` and `class="wire"`; an
+- [x] Correct `gen_catalog.py` for v0.47.2: the synopsis and wire lines are `class="sig"` and `class="wire"`; an
   interpolation can hold a method call (`phone.id.uuidString.lowercased()`); a comma can divide wire names (`ask.open,
   ask.agent`); `ask.agent` is a variant of `ask open` under `--agent-question`; the id helper of
   `PhonesSettingsView.swift` gets manual entries. Each rule gets a selftest.
-- [ ] Register the 7 new commands (`session.close.checked`, `session.progress`, `sidebar.workspace-weight`,
+- [x] Register the 7 new commands (`session.close.checked`, `session.progress`, `sidebar.workspace-weight`,
   `ask.agent`, `remote.list`, `question.answer`, `question.presence`) with the not-supported refusal, the 6 new
   fields, the `progress` event and the 10 new CLI entries. A CLI entry whose command is not built yet says so and
   exits 1.
-- [ ] Put the 24 new ui ids in `PENDING`. Keep `PARITY_LEVEL` of the Rust build at 0.45.0.
-- [ ] Checks: `cargo test` and clippy for `ngterm-proto`, `ngterm-core`, `ngterm-ctl`, `ngterm-gpui`; new tests for
+- [x] Put the 24 new ui ids in `PENDING`. Keep `PARITY_LEVEL` of the Rust build at 0.45.0.
+- [x] Checks: `cargo test` and clippy for `ngterm-proto`, `ngterm-core`, `ngterm-ctl`, `ngterm-gpui`; new tests for
   the new code, with the Swift cases named above; `conformance/selftests`; the conformance cases of the Conformance
   line; the Windows and macOS jobs of CI for the code that is different on these OSes.
 
