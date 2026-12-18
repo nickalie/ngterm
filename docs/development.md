@@ -95,6 +95,12 @@ Linux build unless it names another OS.
   hidden sidebar. Return opens the cursor's match and gives its terminal the keyboard, the text kept. Escape empties
   the field and gives the terminal the keyboard back. The text survives a hidden sidebar but not a restart. The tree
   reads it back as `sidebarSearch`, Rust-only capability `sidebar-search` (`crates/ngterm-core/src/model/sidebar_search.rs`).
+- Another extension beyond upstream, whose row menus close only the clicked row or the selection: Close All Sessions on
+  the workspace row menu, which keeps the workspace, and a Close Sessions submenu on the session row menu (Close Other
+  Sessions, Close Sessions Above, Close Sessions Below, Close All Sessions). The submenu acts on the clicked row's
+  workspace, not on the selection, and includes rows that a search, a fold or the flagged view hides. Thus these items
+  always ask first, as Delete Workspace does. The flat flagged lists have their own order, so Above and Below are
+  disabled there. The parent of a clicked companion stays open, except for Close All Sessions.
 - Attached rows show at once after a relaunch, as upstream's do (#999). Each window's file keeps the row itself, so the
   row is back under its id, in its place, before its machine answers
   (`crates/ngterm-core/src/model/saved_remote_rows.rs`). One check for each machine then settles the rows

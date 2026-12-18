@@ -2776,6 +2776,90 @@ fn the_workspace_row_menu_folds_the_clicked_workspace_with_chevrons_hidden_and_r
     assert!(h.store().workspace(two).unwrap().is_expanded);
 }
 
+/// A scope takes in rows the user may not see, so it asks with the close confirmation off, as Delete Workspace does.
+#[gpui_kit::test]
+fn a_bulk_close_asks_first_with_the_close_confirmation_off(cx: &mut TestAppContext) {
+    let (library, srv, _) = library_with_companions(&["log"]);
+    let settings = AppSettings {
+        confirm_close_session: Some(false),
+        close_grace_undo_enabled: Some(false),
+        ..AppSettings::default()
+    };
+    let (mut h, cx) = harness(cx, library, settings);
+    let first = h.store().workspaces()[0].id();
+    let before = session_count(&h);
+    let other = MenuAction::CloseInWorkspace {
+        clicked: srv,
+        workspace: first,
+        scope: menu::CloseScope::Other,
+    };
+    for (action, heading) in [
+        (MenuAction::CloseWorkspaceSessions(first), "Close 2 Sessions?"),
+        (other, "Close 2 Sessions?"),
+    ] {
+        perform(&mut h, cx, action);
+        assert_eq!(front_alert(cx).map(|(heading, _)| heading).as_deref(), Some(heading));
+        assert!(cx.update(|window, cx| crate::modal::answer_front_alert(window, "Cancel", cx)));
+        h.settle(cx);
+        assert_eq!(session_count(&h), before);
+    }
+    perform(&mut h, cx, MenuAction::CloseWorkspaceSessions(first));
+    assert!(cx.update(|window, cx| crate::modal::answer_front_alert(window, "Close", cx)));
+    h.settle(cx);
+    assert_workspace_session_ids(&h, first, &[]);
+
+    perform(&mut h, cx, MenuAction::CloseWorkspaceSessions(first));
+    assert_eq!(front_alert(cx), None, "an empty workspace has nothing to ask about");
+}
+
+/// The flat flagged lists keep their own order across workspaces, so Above and Below are off there only.
+#[gpui_kit::test]
+fn the_flat_flagged_lists_offer_no_close_above_or_below(cx: &mut TestAppContext) {
+    let (mut library, srv, _) = library_with_companions(&["log"]);
+    let window = library.active_window_id().unwrap();
+    let store = library.store_mut(window).unwrap();
+    let first = store.workspaces()[0].id();
+    store.add_session(first, NewSession::at_cwd("/tmp")).unwrap();
+    store.set_flag(true, srv);
+    let (mut h, cx) = harness(cx, library, AppSettings::default());
+    let enabled = |h: &Harness, cx: &mut VisualTestContext| {
+        let entries = h.view.read_with(cx, |sidebar, _| sidebar.menu_entries(srv));
+        entries
+            .into_iter()
+            .find_map(|entry| match entry {
+                MenuEntry::Submenu { label, items } if label == "Close Sessions" => Some(items),
+                _ => None,
+            })
+            .expect("the row has a Close Sessions submenu")
+            .into_iter()
+            .filter_map(|entry| match entry {
+                MenuEntry::Item(item) if item.enabled => Some(item.label),
+                _ => None,
+            })
+            .collect::<Vec<_>>()
+    };
+    let all = [
+        "Close Other Sessions",
+        "Close Sessions Above",
+        "Close Sessions Below",
+        "Close All Sessions",
+    ];
+    h.settle(cx);
+    assert_eq!(enabled(&h, cx), all);
+    h.store_mut().set_sidebar_mode(SidebarMode::Flagged);
+    for (layout, expected) in [
+        (FlaggedViewLayout::Flat, &[all[0], all[3]][..]),
+        (FlaggedViewLayout::Plain, &[all[0], all[3]]),
+        (FlaggedViewLayout::Tree, &all),
+    ] {
+        h.state
+            .core
+            .update_settings(|settings| settings.flagged_view_layout = Some(layout.raw().to_owned()));
+        h.settle(cx);
+        assert_eq!(enabled(&h, cx), expected, "{layout:?}");
+    }
+}
+
 #[gpui_kit::test]
 fn the_workspace_row_menu_closes_only_its_sessions(cx: &mut TestAppContext) {
     let (library, srv, companions) = library_with_companions(&["log"]);
@@ -2821,7 +2905,7 @@ fn the_workspace_row_menu_closes_only_its_sessions(cx: &mut TestAppContext) {
     assert_eq!(h.store().selected_session_id(), Some(var));
     let entries = h.view.read_with(cx, |sidebar, _| sidebar.menu_entries(first));
     assert!(entries.iter().any(|entry| {
-        matches!(entry, MenuEntry::Item(item) if item.label == "Close all Sessions" && !item.enabled)
+        matches!(entry, MenuEntry::Item(item) if item.label == "Close All Sessions" && !item.enabled)
     }));
 
     assert!(h.store_mut().undo_pending_close(None));

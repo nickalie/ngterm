@@ -680,9 +680,7 @@ impl Sidebar {
                 scope,
             } => {
                 let ids: Vec<_> = self.context.menu.close_targets(clicked, workspace, scope).collect();
-                if !ids.is_empty() {
-                    self.close_sessions(ids, window, cx);
-                }
+                self.close_in_bulk(ids, window, cx);
             }
             MenuAction::NewSession(workspace) => self.act(SidebarAction::NewSession { workspace }),
             MenuAction::OpenDirectory(workspace) => self.open_directory(workspace, window, cx),
@@ -694,9 +692,7 @@ impl Sidebar {
             MenuAction::ToggleWorkspaceFlags(id) => self.act(SidebarAction::ToggleWorkspaceFlags(id)),
             MenuAction::CloseWorkspaceSessions(id) => {
                 let ids = self.context.menu.moves.top_level(id);
-                if !ids.is_empty() {
-                    self.close_sessions(ids, window, cx);
-                }
+                self.close_in_bulk(ids, window, cx);
             }
             MenuAction::DeleteWorkspace(id) => self.delete_workspace(id, window, cx),
             MenuAction::Tint { sessions, choice } => self.act(SidebarAction::TintSessions { sessions, choice }),
@@ -728,6 +724,18 @@ impl Sidebar {
     /// remote window the core decides whatever the setting says: it closes ended rows with nothing running at once and
     /// else asks Detach / Terminate / Cancel ([`ngterm_core::Core::close_remote_sessions`]).
     pub fn close_sessions(&mut self, ids: Vec<Uuid>, window: &mut Window, cx: &mut Context<Self>) {
+        self.close_asking(ids, self.context.confirm_close, window, cx);
+    }
+
+    /// Closes every session of a menu item's scope. It asks first whatever the setting says, as Delete Workspace does:
+    /// the scope takes in rows a search, a fold or the flagged view hides.
+    fn close_in_bulk(&mut self, ids: Vec<Uuid>, window: &mut Window, cx: &mut Context<Self>) {
+        if !ids.is_empty() {
+            self.close_asking(ids, true, window, cx);
+        }
+    }
+
+    fn close_asking(&mut self, ids: Vec<Uuid>, ask: bool, window: &mut Window, cx: &mut Context<Self>) {
         if self.context.menu.remote.is_some() {
             let id = self.window;
             state::post(&self.poster, move |state: &mut AppState| {
@@ -735,7 +743,7 @@ impl Sidebar {
             });
             return;
         }
-        if !self.context.confirm_close {
+        if !ask {
             self.act(SidebarAction::CloseSessions(ids));
             return;
         }

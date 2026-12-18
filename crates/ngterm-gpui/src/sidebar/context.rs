@@ -75,13 +75,17 @@ impl SidebarContext {
         let shows = |element| !settings.is_interface_element_hidden(element);
         let flagged_mode = store.sidebar().mode == SidebarMode::Flagged;
         let has_flagged = store.sessions().any(|session| session.flagged);
+        let drop = drop_context(store, settings);
         Self {
             shell_profiles: ngterm_core::shell_profiles::available(
                 settings.shell_profiles.as_deref().unwrap_or_default(),
             ),
             live_restore: settings.effective_restore_mode() == ngterm_core::persist::RestoreMode::Live,
-            menu: menu_context(store, tint_placement),
-            drop: drop_context(store, settings),
+            menu: MenuContext {
+                flat_list: drop.view == DropView::FlaggedList,
+                ..menu_context(store, tint_placement)
+            },
+            drop,
             footer: FooterState {
                 new_workspace: shows(InterfaceElement::NewWorkspace),
                 new_session: shows(InterfaceElement::NewSession),
@@ -154,6 +158,7 @@ fn menu_context(store: &AppStore, tint_placement: TintParts) -> MenuContext {
         root: store.root_workspace_id(),
         can_remove_workspace: store.can_remove_workspace(),
         moves: MoveTree::of(store),
+        flat_list: false,
         tint_placement,
         remote: None,
     }
