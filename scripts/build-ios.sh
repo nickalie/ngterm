@@ -69,9 +69,9 @@
 #                    `--no-xcode` over the same sources (step 7 still writes the fixture and the fonts);
 #   --device         the test plans run on that simulator alone. The coverage floors are for both simulators'
 #                    profiles together, so coverage, and test's floor check, take no --device;
-#   --ui-shard K/N   the UI plan runs the K-th of N shares of its test classes (mobile/ios/NgTermUITests, in name
-#                    order, dealt out one by one). The last share is told what the others run and skips it, so a
-#                    class this script doesn't find still runs there, and the N shares are the whole plan.
+#   --ui-shard K/N   the UI plan runs the K-th of N shares of its test classes (mobile/ios/NgTermUITests), shared
+#                    out by their time in UI_CLASS_SECONDS. The last share is told what the others run and skips it,
+#                    so a class this script doesn't find still runs there, and the N shares are the whole plan.
 #
 #   --analyze-since REV  lint's analyzer reads only the Swift sources that changed since the commit REV, with the
 #                    analyzer rules that check one file at a time: unused_declaration needs every source, else a
@@ -587,21 +587,64 @@ ui_test_classes() {
   sed -nE 's/^[a-z ]*class ([A-Za-z0-9_]+): XCTestCase.*/\1/p' "$IOS_DIR"/NgTermUITests/*.swift | LC_ALL=C sort -u
 }
 
-# xcodebuild's options that keep the UI plan to --ui-shard's share (K/N), one per line: the classes are dealt out in
-# name order, the i-th to share i mod N; a share but the last runs only its own, and the last skips the others'.
+# Each UI test class's time in seconds on the tablet simulator, as CI's UI legs report it ("its slowest test
+# classes": ios runs 50024345322 and 50302808101, 2026-12-17/18). Dealt out in name order, the first share got the
+# seven slowest classes and took 31 to 53 min, the second 24 to 40. A class not listed counts UI_CLASS_DEFAULT_SECONDS.
+UI_CLASS_SECONDS="
+ExportKeyTests 517
+SettingsTests 448
+ChatViewSettingTests 414
+AgtermTests 382
+SessionViewTests 354
+LogsTests 331
+ChatTests 322
+EndedScratchRowTests 309
+KeyPassphraseOfferTests 282
+SessionSearchTests 208
+ChatTerminalKeyboardTests 159
+DuplicateSessionTests 154
+SessionsTests 138
+AskTests 123
+KeyboardTests 109
+SessionKeyboardTests 94
+FirstConnectTests 79
+ClipboardReadTests 67
+ScreenReadTests 59
+LaunchTests 57
+FirstRunTests 42
+CatalogRefusedTests 38
+"
+UI_CLASS_DEFAULT_SECONDS=60
+
+# Each UI test class's share of N ($1), as "<share> <class>" lines: from the slowest class down (by UI_CLASS_SECONDS,
+# then by name), each goes to the share with the least time so far, the lowest such share on a tie.
+ui_class_shares() {
+  ui_test_classes | awk -v table="$UI_CLASS_SECONDS" -v fallback="$UI_CLASS_DEFAULT_SECONDS" '
+    BEGIN { n = split(table, rows, "\n"); for (i = 1; i <= n; i++) if (split(rows[i], f, " ") == 2) t[f[1]] = f[2] }
+    NF { print ($1 in t ? t[$1] : fallback), $1 }' |
+    LC_ALL=C sort -k1,1nr -k2,2 |
+    awk -v shares="$1" '{
+      best = 1
+      for (s = 2; s <= shares; s++) if (load[s] < load[best]) best = s
+      load[best] += $1
+      print best, $2
+    }'
+}
+
+# xcodebuild's options that keep the UI plan to --ui-shard's share (K/N), one per line (see ui_class_shares): a share
+# but the last runs only its own classes, and the last skips the others'.
 ui_shard_options() {
   [[ -n "$UI_SHARD" ]] || return 0
-  local share="${UI_SHARD%/*}" shares="${UI_SHARD#*/}" classes class index=0
-  classes="$(ui_test_classes)"
-  while IFS= read -r class; do
+  local share="${UI_SHARD%/*}" shares="${UI_SHARD#*/}" owner class index=0
+  while read -r owner class; do
     [[ -n "$class" ]] || continue
-    if ((share < shares && index % shares == share - 1)); then
+    if ((share < shares && owner == share)); then
       echo "-only-testing:NgTermUITests/$class"
-    elif ((share == shares && index % shares != share - 1)); then
+    elif ((share == shares && owner != share)); then
       echo "-skip-testing:NgTermUITests/$class"
     fi
     index=$((index + 1))
-  done <<<"$classes"
+  done <<<"$(ui_class_shares "$shares")"
   ((index >= shares)) || die "build-ios.sh: --ui-shard $UI_SHARD, but there are $index UI test classes"
 }
 
