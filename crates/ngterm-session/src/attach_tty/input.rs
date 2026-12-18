@@ -405,6 +405,7 @@ impl InputParser {
             },
             // ESC ESC: the first is a key of its own (Alt+Escape, or Escape before a sequence)
             ESC => Parsed::Complete(1, Kind::Input),
+            CTRL_BACKSLASH if self.detach_key => Parsed::Complete(1, Kind::Input),
             _ => Parsed::Complete(2, Kind::Input),
         }
     }
@@ -437,6 +438,8 @@ impl InputParser {
         };
         let numbers = numbers(params);
         match (final_byte, prefix) {
+            // Alt+[ and a key: every answer of these has parameters
+            (b'n' | b't', None) if params.is_empty() => Kind::Input,
             (b'c', Some(b'?')) => Kind::Answer(Answer::PrimaryAttributes),
             (b'c', Some(b'>' | b'=')) | (b'u', Some(b'?')) | (b'n', None) => Kind::Dropped,
             (b'n', Some(b'?')) => match numbers.as_slice() {

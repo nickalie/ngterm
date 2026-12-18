@@ -427,6 +427,73 @@ fn a_cell_size_answer_after_a_resize_is_never_typed_wherever_a_pause_cuts_it() {
 }
 
 #[test]
+fn a_second_cell_size_answer_is_never_typed_wherever_a_pause_cuts_it() {
+    let whole = b"\x1b[6;20;10t";
+    let typed = typed_at_each_cut(whole, 1..whole.len(), |sim| {
+        let mut fx = Effects::default();
+        for cols in [100, 120] {
+            sim.relay.resize(GridSize { cols, rows: 30 }, None, sim.now, &mut fx);
+        }
+        sim.effects(fx);
+        sim.read(b"\x1b[6;21;10t");
+    });
+    assert_eq!(typed, []);
+}
+
+/// A client whose probe only the fence answered, as a Windows console does.
+fn fenced_only() -> Sim {
+    let mut sim = Sim::new(true);
+    sim.relay = Relay::new(None, GridSize { cols: 80, rows: 24 }, None);
+    sim.relay.start(true, sim.now, &mut Effects::default());
+    sim.read(b"\x1b[?62c");
+    assert!(!sim.relay.probing());
+    assert!(!sim.relay.awaiting());
+    sim
+}
+
+#[test]
+fn a_cut_report_is_dropped_while_its_answer_is_owed_and_typed_once_it_is_not() {
+    let mut sim = fenced_only();
+    sim.read(b"\x1b[?99");
+    sim.idle(PAUSES[1]);
+    assert_eq!(sim.typed, b"");
+    let mut sim = Sim::new(true);
+    sim.read(b"\x1b[?99");
+    sim.idle(PAUSES[0]);
+    assert_eq!(sim.typed, b"", "no key starts so");
+    sim.idle(PAUSES[1]);
+    assert_eq!(sim.typed, b"\x1b[?99");
+}
+
+#[test]
+fn an_alt_chord_is_typed_at_the_escape_time_when_no_answer_of_its_shape_is_due() {
+    let mut sim = fenced_only();
+    sim.read(b"\x1b]1");
+    sim.idle(PAUSES[0]);
+    assert_eq!(
+        sim.typed, b"\x1b]1",
+        "the appearance is owed, and no answer of it starts so"
+    );
+    let mut sim = Sim::new(true);
+    assert!(sim.ask(1));
+    sim.read(b"\x1b[");
+    sim.idle(PAUSES[0]);
+    assert_eq!(sim.typed, b"\x1b[", "a clipboard answer never starts so");
+}
+
+#[test]
+fn the_detach_key_after_escape_detaches_while_the_terminal_is_answering() {
+    let mut sim = Sim::new(true);
+    sim.relay = Relay::new(None, GridSize { cols: 80, rows: 24 }, None);
+    sim.relay.start(true, sim.now, &mut Effects::default());
+    sim.read(b"\x1b");
+    sim.idle(INPUT_QUIET.saturating_add(Duration::from_millis(50)));
+    sim.read(b"\x1c");
+    assert!(sim.detached);
+    assert_eq!(sim.typed, b"\x1b");
+}
+
+#[test]
 fn a_probe_answer_is_never_typed_wherever_a_pause_cuts_it() {
     for whole in [
         b"\x1b[?997;2n".as_slice(),

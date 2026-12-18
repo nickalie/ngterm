@@ -505,6 +505,18 @@ fn an_appearance_change_is_sent_at_once_and_asks_the_colours_again() {
 }
 
 #[test]
+fn a_fence_never_answered_stops_counting_as_answering_after_the_give_up() {
+    let (mut relay, _) = probed(None, vec![Answer::CellSize { width: 8, height: 16 }]);
+    let now = Instant::now();
+    let mut fx = Effects::default();
+    relay.answer(Answer::ColorScheme(ColorScheme::Light), now, &mut fx);
+    assert!(fx.stdout.ends_with(FENCE), "the colours asked again");
+    assert!(relay.answering(now));
+    assert!(!relay.answering(now + PROBE_GIVE_UP));
+    assert!(relay.awaiting());
+}
+
+#[test]
 fn the_cell_size_follows_the_window_and_is_sent_when_it_changes() {
     let (mut relay, _) = probed(
         None,
@@ -526,13 +538,16 @@ fn the_cell_size_follows_the_window_and_is_sent_when_it_changes() {
     assert_eq!(fx.stdout, b"\x1b[16t");
     assert!(relay.answering(now));
     assert!(!relay.answering(now + PROBE_GIVE_UP), "a terminal that answers none");
+    relay.resize(GridSize { cols: 50, rows: 25 }, None, now, &mut fx);
     relay.answer(Answer::CellSize { width: 20, height: 40 }, now, &mut fx);
+    assert!(relay.answering(now), "the second query's answer is still due");
     assert_eq!(
         metadata_sent(&fx)
             .last()
             .map(|metadata| (metadata.cell_width_px, metadata.cell_height_px)),
         Some((20, 40))
     );
+    relay.answer(Answer::CellSize { width: 20, height: 40 }, now, &mut fx);
     assert!(!relay.answering(now));
 }
 

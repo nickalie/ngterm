@@ -125,6 +125,15 @@ fn a_cut_sequence_is_taken_as_typed_once_flushed() {
 }
 
 #[test]
+fn alt_open_bracket_and_n_or_t_are_keys() {
+    let mut parser = InputParser::new(true);
+    for keys in [b"\x1b[n".as_slice(), b"\x1b[t"] {
+        assert_eq!(parser.feed(keys), [input(keys)]);
+    }
+    assert_eq!(parser.feed(b"\x1b[5n\x1b[48;1;2t"), []);
+}
+
+#[test]
 fn a_cut_answer_waits_longer_and_is_dropped_while_one_is_due() {
     for cut in [
         b"\x1b]52;c;aGVs".as_slice(),

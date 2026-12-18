@@ -164,15 +164,34 @@ enum Fence {
     Stale,
 }
 
-/// Until when the cell size and the appearance asked for may still be answered. The fence does not say: a Windows
-/// console answers DA1 itself, ahead of what the terminal behind it answers.
+/// Until when the answers asked for may still come, each for [`PROBE_GIVE_UP`] at most. The fence does not end the
+/// cell size's and the appearance's: a Windows console answers DA1 itself, ahead of what the terminal behind it answers.
 #[derive(Debug, Default)]
 struct Owed {
+    /// The last fence written.
+    fence: Option<Instant>,
     cell: Option<Instant>,
+    /// The `CSI 16 t` written and not answered: a resize asks again before the last answer came.
+    cells: u32,
     scheme: Option<Instant>,
 }
 
 impl Owed {
+    fn cell_asked(&mut self, now: Instant) {
+        if self.cell.is_none_or(|until| now >= until) {
+            self.cells = 0;
+        }
+        self.cells += 1;
+        self.cell = Some(now + PROBE_GIVE_UP);
+    }
+
+    fn cell_answered(&mut self) {
+        self.cells = self.cells.saturating_sub(1);
+        if self.cells == 0 {
+            self.cell = None;
+        }
+    }
+
     fn any(&self, at: Instant) -> bool {
         [self.cell, self.scheme].into_iter().flatten().any(|until| at < until)
     }
@@ -352,11 +371,8 @@ impl Relay {
             return;
         }
         self.probe_started = Some(now);
-        let until = Some(now + PROBE_GIVE_UP);
-        self.owed = Owed {
-            cell: until,
-            scheme: until,
-        };
+        self.owed.cell_asked(now);
+        self.owed.scheme = Some(now + PROBE_GIVE_UP);
         fx.stdout.extend_from_slice(SCHEME_REPORTS_ON);
         self.filter.after_reset(SCHEME_REPORTS_ON);
         // a bridge viewer's terminal would put the read to its app, holding the output, for nothing the bridge needs
@@ -377,11 +393,12 @@ impl Relay {
             || self.native_clipboard.pending.is_some()
     }
 
-    /// Whether a fence was awaited, or the cell size or the appearance asked for still unanswered, for input that came
-    /// at `at`: unlike a clipboard read's, these answers come with no wait for the user.
+    /// Whether, for input that came at `at`, a fence was awaited or the cell size or the appearance asked for was still
+    /// unanswered, each for [`PROBE_GIVE_UP`] at most: unlike a clipboard read's, these answers come with no wait for
+    /// the user.
     #[must_use]
     pub fn answering(&self, at: Instant) -> bool {
-        !self.fences.is_empty() || self.owed.any(at)
+        (!self.fences.is_empty() && self.owed.fence.is_some_and(|until| at < until)) || self.owed.any(at)
     }
 
     /// Whether a clipboard read was asked of the outer terminal and its answer has not come, whether or not the read
@@ -666,7 +683,7 @@ impl Relay {
                 }
             }
             Answer::CellSize { width, height } => {
-                self.owed.cell = None;
+                self.owed.cell_answered();
                 self.draft.cell = Some((width, height));
                 self.settled_metadata(fx);
             }
@@ -680,7 +697,7 @@ impl Relay {
         self.window_cell = window_cell(grid, pixels);
         if self.window_cell.is_none() && self.fences_work == Some(true) {
             // the cell may have changed with the grid (a font size change): asked again, answered without a fence
-            self.owed.cell = Some(now + PROBE_GIVE_UP);
+            self.owed.cell_asked(now);
             self.queue(b"\x1b[16t".to_vec(), None, now, fx);
         }
         self.settled_metadata(fx);
@@ -822,6 +839,9 @@ impl Relay {
     }
 
     fn inject(&mut self, injection: Injection, now: Instant, fx: &mut Effects) {
+        if injection.fence.is_some() {
+            self.owed.fence = Some(now + PROBE_GIVE_UP);
+        }
         self.pending.push(injection);
         self.waiting_since.get_or_insert(now);
         if self.filter.can_inject() {
