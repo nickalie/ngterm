@@ -147,13 +147,13 @@ internal final class RestartsOnAMachineTests: XCTestCase {
         expectTerminal("program-runs", in: app)
         expectTerminal("program-ends", in: app)
         let ended = Date()
-        let exited = FakeApp.element(containing: Self.exited, in: app)
-        XCTAssertFalse(exited.exists, "the exit showed at once")
+        let exitCover = FakeApp.element(containing: Self.exited, in: app)
+        XCTAssertFalse(exitCover.exists, "the exit showed at once")
         FakeApp.attachScreen("program-ended")
         var seen: Set<String> = []
         ScreenRead.expect("the exit never showed", lasting: CatalogDriving.wait) {
             seen.formUnion(covers(of: name, in: app))
-            return ScreenRead.isShown(exited)
+            return ScreenRead.isShown(exitCover)
         }
         let took = Date().timeIntervalSince(ended)
         FakeApp.attachScreen("program-exited")
