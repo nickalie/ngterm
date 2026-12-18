@@ -451,6 +451,24 @@ fn the_close_confirmation_names_hidden_overlays_only_when_there_are_any() {
 }
 
 #[test]
+fn the_close_confirmation_counts_what_open_recent_still_holds_after_the_close() {
+    let mut fixture = Fixture::new(22);
+    let ids = fixture.sessions.clone();
+    let sessions: Vec<_> = ids.iter().map(|id| fixture.store().session(*id).unwrap()).collect();
+    let text = close_confirmation_text(&sessions, &[], false);
+    let store = fixture.store_mut().unwrap();
+    for id in &ids {
+        store.close_session(*id);
+    }
+    let kept = store.recent_closed_items().len();
+    assert!(kept < ids.len());
+    assert_eq!(
+        text,
+        format!("The sessions will close immediately, and only {kept} can be reopened from File > Open Recent.")
+    );
+}
+
+#[test]
 fn the_close_confirmation_names_the_companions_closing_with_a_parent() {
     let mut fixture = Fixture::new(1);
     let (parent, other) = (fixture.sessions[0], fixture.sessions[1]);

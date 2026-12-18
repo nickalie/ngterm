@@ -359,6 +359,54 @@ fn a_parents_close_confirmation_names_the_companions_not_chosen_with_it() {
 }
 
 #[test]
+fn a_close_confirmation_promises_only_what_open_recent_keeps() {
+    let facts = |parent: Option<Uuid>, remote_host: Option<&str>| menu::SessionFacts {
+        name: "row".into(),
+        workspace: Uuid::nil(),
+        flagged: false,
+        has_status: false,
+        cwd: "/".into(),
+        hidden_overlays: false,
+        companions: Vec::new(),
+        tint: None,
+        content: ngterm_core::model::SessionContent::Terminal,
+        remote_host: remote_host.map(str::to_owned),
+        parent,
+    };
+    let mut context = SidebarContext::default();
+    let mut add = |count: usize, parent: Option<Uuid>, host: Option<&str>| -> Vec<Uuid> {
+        let ids: Vec<Uuid> = (0..count).map(|_| Uuid::new_v4()).collect();
+        for id in &ids {
+            context.menu.sessions.insert(*id, facts(parent, host));
+        }
+        ids
+    };
+    let local = add(23, None, None);
+    let companions = add(3, Some(local[0]), None);
+    let attached = add(21, None, Some("studio"));
+    context.close_grace = false;
+    let body = |ids: &[Uuid]| close_confirmation(&context, ids).1;
+    let all = "The sessions will close immediately and can be reopened from File > Open Recent.";
+    let only = |kept: usize| {
+        format!("The sessions will close immediately, and only {kept} can be reopened from File > Open Recent.")
+    };
+    assert_eq!(body(&local[..20]), all, "the list holds 20");
+    assert_eq!(body(&local[..21]), only(20));
+    assert_eq!(body(&local), only(20));
+    assert_eq!(
+        body(&[&local[..20], &companions[..]].concat()),
+        all,
+        "a companion comes back with its parent"
+    );
+    assert_eq!(
+        body(&[&local[..20], &attached[..20]].concat()),
+        all,
+        "attached rows have a list of their own"
+    );
+    assert_eq!(body(&[&local[..5], &attached[..]].concat()), only(25));
+}
+
+#[test]
 fn the_look_paints_the_chromes_colors_in_the_font_setting() {
     let plain = Look::of(crate::chrome::default_colors(), &AppSettings::default());
     assert_eq!(plain, Look::default());

@@ -1135,7 +1135,24 @@ fn close_confirmation(context: &SidebarContext, ids: &[Uuid]) -> (String, String
         .filter_map(facts)
         .map(|facts| facts.name.clone())
         .collect();
-    let body = ngterm_core::app_actions::close_confirmation_body(ids.len() > 1, &names, hidden, context.close_grace);
+    let attached = |id: &&Uuid| facts(id).is_some_and(|facts| facts.remote_host.is_some());
+    let local = ids
+        .iter()
+        .filter(|id| !attached(id))
+        .filter(|id| {
+            facts(id)
+                .and_then(|facts| facts.parent)
+                .is_none_or(|parent| !ids.contains(&parent))
+        })
+        .count();
+    let remote = ids.iter().chain(&companions).filter(attached).count();
+    let body = ngterm_core::app_actions::close_confirmation_body(
+        ids.len() > 1,
+        &names,
+        hidden,
+        context.close_grace,
+        ngterm_core::app_actions::partly_reopenable(local, remote),
+    );
     if let [id] = ids {
         let name = context.menu.sessions.get(id).map_or("", |facts| facts.name.as_str());
         return (format!("Close “{name}”?"), body);

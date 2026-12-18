@@ -21,6 +21,7 @@ use crate::model::{AgentIndicator, AppStore, Session, SessionNavigation, Sidebar
 use crate::palette::PaletteMode;
 use crate::palette_catalog::{PaletteCommand, PaletteContext, PaletteFacts};
 use crate::pane_env::uuid_string;
+use crate::persist::RECENT_CLOSED_LIMIT;
 use crate::persist::settings::FlaggedViewLayout;
 use crate::remote::catalog::RemoteCloseAsk;
 use crate::remote::catalog::operation::RemoteOperation;
@@ -1135,21 +1136,43 @@ pub fn close_confirmation_text(sessions: &[&Session], companions: &[&Session], c
         .chain(companions)
         .any(|session| !session.hidden_overlay_names().is_empty());
     let names: Vec<String> = companions.iter().map(|companion| companion.display_name()).collect();
-    close_confirmation_body(sessions.len() > 1, &names, hidden, close_grace)
+    let chosen: Vec<Uuid> = sessions.iter().map(|session| session.id()).collect();
+    let attached = |session: &&&Session| session.remote_host().is_some();
+    let local = sessions
+        .iter()
+        .filter(|session| !attached(session))
+        .filter(|session| session.parent_id().is_none_or(|parent| !chosen.contains(&parent)))
+        .count();
+    let remote = sessions.iter().chain(companions).filter(attached).count();
+    let reopenable = partly_reopenable(local, remote);
+    close_confirmation_body(sessions.len() > 1, &names, hidden, close_grace, reopenable)
+}
+
+/// How many of a close's Open Recent entries stay in the list, when it cannot hold them all; `None` when it can. The
+/// list keeps [`RECENT_CLOSED_LIMIT`] `local` entries (a companion rides in its parent's) and as many of rows
+/// `attached` from another machine, each of which has its own.
+#[must_use]
+pub fn partly_reopenable(local: usize, attached: usize) -> Option<usize> {
+    let kept = local.min(RECENT_CLOSED_LIMIT) + attached.min(RECENT_CLOSED_LIMIT);
+    (kept < local + attached).then_some(kept)
 }
 
 /// [`close_confirmation_text`] from what a frontend's snapshot keeps of the closing sessions: whether there are
-/// several, the names of the companions closing with them, and whether any of them all has a hidden overlay.
+/// several, the names of the companions closing with them, whether any of them all has a hidden overlay, and what
+/// [`partly_reopenable`] says of them. A single close keeps upstream's sentence whatever that is.
 #[must_use]
 pub fn close_confirmation_body(
     plural: bool,
     companions: &[String],
     hidden_overlays: bool,
     close_grace: bool,
+    reopenable: Option<usize>,
 ) -> String {
     let noun = if plural { "sessions" } else { "session" };
     let mut text = if close_grace {
         format!("The {noun} will close after a short undo window.")
+    } else if let Some(kept) = reopenable.filter(|_| plural) {
+        format!("The sessions will close immediately, and only {kept} can be reopened from File > Open Recent.")
     } else {
         format!("The {noun} will close immediately and can be reopened from File > Open Recent.")
     };
