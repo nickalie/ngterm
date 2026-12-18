@@ -164,8 +164,8 @@ enum Fence {
     Stale,
 }
 
-/// Until when the answers asked for may still come, each for [`PROBE_GIVE_UP`] at most. The fence does not end the
-/// cell size's and the appearance's: a Windows console answers DA1 itself, ahead of what the terminal behind it answers.
+/// Until when the answers asked for may still come: [`PROBE_GIVE_UP`] after the last ask of each kind. The fence does not
+/// end the cell size's and the appearance's: a Windows console answers DA1 itself, ahead of the terminal behind it.
 #[derive(Debug, Default)]
 struct Owed {
     /// The last fence written.
@@ -395,8 +395,8 @@ impl Relay {
     }
 
     /// Whether, for input that came at `at`, a fence was awaited or the cell size or the appearance asked for was still
-    /// unanswered, each for [`PROBE_GIVE_UP`] at most: unlike a clipboard read's, these answers come with no wait for
-    /// the user.
+    /// unanswered, until [`PROBE_GIVE_UP`] after the last ask of each kind: unlike a clipboard read's, these answers
+    /// come with no wait for the user.
     #[must_use]
     pub fn answering(&self, at: Instant) -> bool {
         (!self.fences.is_empty() && self.owed.fence.is_some_and(|until| at < until)) || self.owed.any(at)

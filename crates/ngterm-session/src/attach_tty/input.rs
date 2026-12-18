@@ -238,19 +238,12 @@ impl InputParser {
 
     /// The tokens of one read.
     pub fn feed(&mut self, read: &[u8]) -> Vec<Token> {
-        let mut bytes = std::mem::take(&mut self.held);
         let mut tokens = Vec::new();
-        // Escape held from an earlier read, then the detach key; in one read, ESC 0x1C is Ctrl+Alt+\
-        if self.detach_key
-            && !self.paste
-            && self.clipboard.is_none()
-            && bytes == [ESC]
-            && read.first() == Some(&CTRL_BACKSLASH)
-        {
-            push_input(&mut tokens, &bytes);
-            tokens.push(Token::Detach);
-            return tokens;
+        // a key held from an earlier read ends at the detach key; in one read, ESC 0x1C is Ctrl+Alt+\
+        if self.detach_key && read.first() == Some(&CTRL_BACKSLASH) && self.held() == Some(Held::Key) {
+            push_input(&mut tokens, &std::mem::take(&mut self.held));
         }
+        let mut bytes = std::mem::take(&mut self.held);
         bytes.extend_from_slice(read);
         let mut at = 0;
         while at < bytes.len() {

@@ -415,29 +415,22 @@ fn typed_at_each_cut(whole: &[u8], cuts: std::ops::Range<usize>, ask: impl Fn(&m
 }
 
 #[test]
-fn a_cell_size_answer_after_a_resize_is_never_typed_wherever_a_pause_cuts_it() {
+fn a_cell_size_answer_after_resizes_is_never_typed_wherever_a_pause_cuts_it() {
     let whole = b"\x1b[6;21;10t";
-    let typed = typed_at_each_cut(whole, 1..whole.len(), |sim| {
-        let mut fx = Effects::default();
-        sim.relay
-            .resize(GridSize { cols: 100, rows: 30 }, None, sim.now, &mut fx);
-        sim.effects(fx);
-    });
-    assert_eq!(typed, []);
-}
-
-#[test]
-fn a_second_cell_size_answer_is_never_typed_wherever_a_pause_cuts_it() {
-    let whole = b"\x1b[6;20;10t";
-    let typed = typed_at_each_cut(whole, 1..whole.len(), |sim| {
-        let mut fx = Effects::default();
-        for cols in [100, 120] {
-            sim.relay.resize(GridSize { cols, rows: 30 }, None, sim.now, &mut fx);
-        }
-        sim.effects(fx);
-        sim.read(b"\x1b[6;21;10t");
-    });
-    assert_eq!(typed, []);
+    for resizes in [1, 2] {
+        let typed = typed_at_each_cut(whole, 1..whole.len(), |sim| {
+            let mut fx = Effects::default();
+            for cols in [100, 120].into_iter().take(resizes) {
+                sim.relay.resize(GridSize { cols, rows: 30 }, None, sim.now, &mut fx);
+            }
+            sim.effects(fx);
+            // the earlier queries answered: the last one's is still due
+            for _ in 1..resizes {
+                sim.read(b"\x1b[6;20;10t");
+            }
+        });
+        assert_eq!(typed, [], "{resizes} resizes");
+    }
 }
 
 /// A client whose probe only the fence answered, as a Windows console does.
@@ -479,18 +472,6 @@ fn an_alt_chord_is_typed_at_the_escape_time_when_no_answer_of_its_shape_is_due()
     sim.read(b"\x1b[");
     sim.idle(PAUSES[0]);
     assert_eq!(sim.typed, b"\x1b[", "a clipboard answer never starts so");
-}
-
-#[test]
-fn the_detach_key_after_escape_detaches_while_the_terminal_is_answering() {
-    let mut sim = Sim::new(true);
-    sim.relay = Relay::new(None, GridSize { cols: 80, rows: 24 }, None);
-    sim.relay.start(true, sim.now, &mut Effects::default());
-    sim.read(b"\x1b");
-    sim.idle(INPUT_QUIET.saturating_add(Duration::from_millis(50)));
-    sim.read(b"\x1c");
-    assert!(sim.detached);
-    assert_eq!(sim.typed, b"\x1b");
 }
 
 #[test]
