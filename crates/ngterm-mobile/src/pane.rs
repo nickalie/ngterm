@@ -19,8 +19,9 @@
 //!   the pane since. A program held until a client leads (`--attach-pending`) runs once the phone's attach leads:
 //!   `ngterm-session` releases it.
 //! - **The notice** ([`MobileEvent::PaneNotice`]): a lost link shows "reconnecting" with the transport's reason until
-//!   the next attach's channel opens; a session gone from the machine shows "ended" (not one its origin ended for this
-//!   app: that session closes unseen).
+//!   the next attach's channel opens; so does an exited attach whose origin does not tell what that means, with the
+//!   origin's reason, until it tells (`ends.rs`); a session gone from the machine, or with no live session there, shows
+//!   "ended" (not one its origin ended for this app: that session closes unseen).
 //! - **How an attach ends** ([`PaneEnd`]): a *lost* link covers the pane, and it attaches again into a fresh terminal
 //!   once its machine is connected (at once on reconnect; on the reconnect backoff when only the channel went);
 //!   an *exit* says only that the attach ended, as a restart of the pane or of the origin's app ends it too. The pane
@@ -104,7 +105,7 @@ pub(crate) enum Note {
     /// The attach's channel ended; `gone` when its output ended with the gone guard's line or the attach client's own
     /// failure line ([`Tail::is_gone`]).
     Ended { key: u64, end: ChannelEnd, gone: bool },
-    /// A lost attach's wait before it attaches again is over.
+    /// A pane's wait before it attaches again is over.
     Retry(u64),
     /// The view gave a grid to the shown pane with this id while it held no terminal.
     Sized(u64),
@@ -142,7 +143,8 @@ pub(crate) struct Standing {
     pub(crate) slot: Arc<PaneSlot>,
 }
 
-/// What handling a note made: events, and a listing the actor is to read ([`Panes::end_checked`]).
+/// What handling a note made: events, and a pane whose origin the actor is to ask what its exit means
+/// ([`Panes::end_checked`]).
 #[derive(Debug, Default)]
 pub(crate) struct Handled {
     pub(crate) events: Vec<MobileEvent>,
@@ -174,7 +176,8 @@ enum Phase {
     Opening,
     /// Its channel is open.
     Live,
-    /// Its link was lost (or never opened): it attaches again once it can.
+    /// Its link was lost (or never opened), or it exits again and again while its origin runs it: it attaches again
+    /// once it can.
     Waiting,
     /// Its attach exited: the origin is asked what that means.
     Checking,
@@ -288,7 +291,11 @@ impl<C> Shown<C> {
     /// Attaches again after the backoff of one more loss.
     fn retry_later(&mut self, notes: Notes) {
         self.losses += 1;
-        let (delay, key) = (retry_delay(self.losses), self.key);
+        self.retry_after(retry_delay(self.losses), notes);
+    }
+
+    fn retry_after(&mut self, delay: Duration, notes: Notes) {
+        let key = self.key;
         let retry = tokio::task::spawn_local(async move {
             tokio::time::sleep(delay).await;
             let _ = notes.send(Note::Retry(key));
@@ -654,15 +661,6 @@ impl<C: Connection> Panes<C> {
             Note::Retry(key) => self.retry(key).into(),
             Note::Sized(id) => self.sized(id).into(),
         }
-    }
-
-    /// The keys of `session_id`'s panes whose exit is still asked about.
-    pub(crate) fn checking(&self, machine_id: &str, session_id: &str) -> Vec<u64> {
-        self.shown
-            .iter()
-            .filter(|shown| shown.is(machine_id, session_id) && shown.phase == Phase::Checking)
-            .map(|shown| shown.key)
-            .collect()
     }
 
     /// The origin panes of `session_id` this app leads now (desktop's `origin_leads`), which its stream reports.
