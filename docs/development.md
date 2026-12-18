@@ -587,7 +587,7 @@ and how this build does it where the OS matters:
   the CLI's "viewed by"). When the presenter leaves, the other viewers take its role. An attach after a dropped link, a
   relaunch or a reopened window takes back the lead it had, if nobody used the pane in the meantime; the cover reads
   "Reconnecting…" while it waits, and a key, a click or `session lead` takes the lead at once. The Android and iOS apps
-  report their leads and take them back the same way. An open page stays with the viewer that shows it (an open gap:
+  report their leads and take them back the same way, also after a restart of the pane or of the origin's app. An open page stays with the viewer that shows it (an open gap:
   upstream moves it with the lead).
 - Ended sessions (v0.43): a session that its origin ends for good closes its attached row with no message, also after
   a relaunch. A lost link or an ended pane shows one panel at the bottom of the pane; a click on "Reconnecting…" tries
@@ -1514,7 +1514,7 @@ for the next viewer shows when the phone presents the session. A tap on an ended
 that scratch. The app draws the checkmark status shape, opens `ngterm://session/<id>` links to sessions of the same
 machine, reports its light or dark appearance to programs that ask for the color scheme, and each key typed there
 clears the session's unseen badge by the origin's Badge reset rule. Since v0.45 (the core `ngterm-mobile`, so the
-iOS app too) it reports the panes it leads, takes a lead back after a lost link, and holds an ask or pick that it
+iOS app too) it reports the panes it leads, takes a lead back after a lost link or a restart, and holds an ask or pick that it
 cannot show yet; a session that its machine ends for good closes with no message; a lost link or an ended pane shows
 a panel at the bottom of the pane, and a tap on it or on a waiting pane's cover tries again at once; top-level
 sessions come first, under "Top-level sessions"; and a split session stays active while either pane works. Its

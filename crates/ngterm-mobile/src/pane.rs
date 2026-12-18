@@ -14,9 +14,9 @@
 //!   role reports arrive as titles under a reserved prefix (`LeadNotice::is_reserved`: this build's, or agterm's
 //!   zmx's for a pane attached from one): filtered through the pane's `LeadState` into
 //!   [`MobileEvent::PaneLead`], never shown as a title. A follower is covered; an unowned pane attaches again. An
-//!   attach after a lost link, or once the view gives a grid, passes the token of the attach that led or was taking
-//!   the lead at the drop (`LeadState::reclaim_after_drop`), so it takes that lead back unless another client used
-//!   the pane since. A program held until a client leads (`--attach-pending`) runs once the phone's attach leads:
+//!   attach after a lost link, after a restart on the origin, or once the view gives a grid, passes the token of the
+//!   attach that led or was taking the lead then (`LeadState::reclaim_after_drop`), so it takes that lead back unless
+//!   another client used the pane since. A program held until a client leads (`--attach-pending`) runs once the phone's attach leads:
 //!   `ngterm-session` releases it.
 //! - **The notice** ([`MobileEvent::PaneNotice`], whose [`PaneNotice`] says when each shows): a lost link shows
 //!   "reconnecting" until the next attach's channel opens; `ends.rs` has the notices of an exit.
@@ -221,6 +221,8 @@ struct Shown<C> {
     phase: Phase,
     /// The current attach's lead; `None` once its program exited.
     lead: Option<LeadState>,
+    /// The token of the lead that its exited attach held or was taking, which the next attach takes back.
+    exited_lead: Option<String>,
     attachment: Option<Attachment<C>>,
     reads: Vec<Read>,
     writes: Vec<Write>,
@@ -254,9 +256,12 @@ impl<C> Shown<C> {
     }
 
     /// The attachment that takes back the lead this pane's last attach held or was taking when its link dropped
-    /// (upstream's `reclaimAfterDrop`), claiming nothing.
+    /// (upstream's `reclaimAfterDrop`) or when it exited, claiming nothing.
     fn reattachment(&self) -> LeadAttachment {
-        LeadAttachment::reclaiming(self.lead.as_ref().and_then(LeadState::reclaim_after_drop))
+        LeadAttachment::reclaiming(match &self.lead {
+            Some(lead) => lead.reclaim_after_drop(),
+            None => self.exited_lead.clone(),
+        })
     }
 
     fn lead_event(&self) -> MobileEvent {
@@ -378,6 +383,7 @@ impl<C: Connection> Panes<C> {
             key: 0,
             phase: Phase::Waiting,
             lead: None,
+            exited_lead: None,
             attachment: None,
             reads: Vec::new(),
             writes: Vec::new(),
@@ -596,7 +602,10 @@ impl<C: Connection> Panes<C> {
             }
         }
         due.into_iter()
-            .flat_map(|index| self.attach(index, LeadAttachment::new(false), true))
+            .flat_map(|index| {
+                let lead = self.shown[index].reattachment();
+                self.attach(index, lead, true)
+            })
             .collect()
     }
 

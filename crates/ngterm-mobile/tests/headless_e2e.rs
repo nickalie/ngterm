@@ -61,7 +61,8 @@
 //!
 //! Two more tests restart what the phone shows with no word to it ([`restarts`]): a pane on a machine that announces no
 //! restart, as ngterm before v0.2.10, and the machine's app while the attaches end. Each time the pane attaches again by
-//! itself, never shows its session ended, and the phone lists the same sessions.
+//! itself, never shows its session ended, and the phone lists the same sessions. A phone that led the pane leads it
+//! again with no tap, and one that followed still follows.
 //!
 //! Without `sshd` a test skips with a reason, unless `CI` is set: there it fails.
 //!

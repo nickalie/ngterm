@@ -18,6 +18,7 @@ use tokio::sync::oneshot;
 use uuid::Uuid;
 
 use super::Command;
+use super::lead_tests::{reclaim_of, shown_as};
 use super::pane_tests::{
     Fixture, LIVE_LIST, MACHINE, PANE, SESSION, SIZE, WAIT, daemon, lead_of, listing, reference, send,
 };
@@ -157,6 +158,62 @@ fn a_pane_its_origin_restarted_without_a_word_attaches_again_and_never_shows_an_
         "a fresh terminal"
     );
     assert_eq!(reads(&fixture), 2);
+}
+
+#[test]
+fn a_restarted_pane_takes_back_the_lead_it_had_also_when_it_restarts_again_before_its_role_came() {
+    let mut fixture = fixture(vec![pane_is("running")]);
+    let first = shown_as(&mut fixture, "leader");
+    let led = lead_of(&first.command).nonce;
+
+    exit(first, 1);
+    let second = fixture.attach();
+    assert_eq!(reclaim_of(&second.command), Some(led.clone()));
+    assert!(
+        !lead_of(&second.command).claim,
+        "a lead somebody uses since is not taken"
+    );
+
+    exit(second, 1);
+    let third = fixture.attach();
+    assert_eq!(reclaim_of(&third.command), Some(led), "after the wait too");
+}
+
+#[test]
+fn a_pane_whose_restart_the_origin_announces_takes_back_the_lead_it_had() {
+    for announced_first in [false, true] {
+        let mut fixture = fixture(vec![pane_is("absent")]);
+        let stream = stream(&mut fixture, 0);
+        let first = shown_as(&mut fixture, "leader");
+        let led = lead_of(&first.command).nonce;
+        let announce = || send(&stream.peer, &frame(3, Body::Respawn(counts(1))));
+        if announced_first {
+            announce();
+            fixture.quiet();
+            exit(first, 1);
+        } else {
+            exit(first, 1);
+            assert!(!fixture.attaches_soon());
+            announce();
+        }
+        let again = fixture.attach();
+        assert_eq!(
+            reclaim_of(&again.command),
+            Some(led),
+            "announced first: {announced_first}"
+        );
+        assert!(!lead_of(&again.command).claim);
+    }
+}
+
+#[test]
+fn a_restarted_pane_that_did_not_lead_takes_no_lead() {
+    let mut fixture = fixture(vec![pane_is("running")]);
+    let first = shown_as(&mut fixture, "follower");
+    exit(first, 1);
+    let again = fixture.attach();
+    assert_eq!(reclaim_of(&again.command), None);
+    assert!(!lead_of(&again.command).claim);
 }
 
 #[test]
