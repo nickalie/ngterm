@@ -118,6 +118,18 @@ LateTests 150
 SmallTests 50
 "
     UI_CLASS_DEFAULT_SECONDS=60
+    # as macOS awk does: a -v value with a newline in it is an error
+    awk() {
+      local arg previous=""
+      for arg; do
+        if [[ "$previous" == -v && "$arg" == *$'\n'* ]]; then
+          echo "awk: newline in string" >&2
+          return 2
+        fi
+        previous="$arg"
+      done
+      command awk "$@"
+    }
     case "$4" in
       shard-1) UI_SHARD=1/2 ;;
       shard-2) UI_SHARD=2/2 ;;
