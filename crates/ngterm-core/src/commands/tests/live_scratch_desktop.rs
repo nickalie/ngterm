@@ -128,6 +128,21 @@ fn a_requested_live_fallback_runs_a_plain_shell_and_keeps_the_saved_scratch() {
 }
 
 #[test]
+fn a_launch_on_broken_settings_runs_a_plain_shell_and_keeps_the_saved_scratch() {
+    let mut live = live();
+    let identity = Uuid::new_v4();
+    record(&mut live, identity);
+    live.fixture.core.set_restore_launch(
+        RestoreLaunchDecision::new(RestoreMode::None, None)
+            .with_mode_unknown(Some("settings.json could not be decoded".into())),
+    );
+
+    assert!(live.fixture.core.live_scratch_launch(live.session, None).is_none());
+
+    assert_eq!(saved(&live), Some(identity));
+}
+
+#[test]
 fn a_remote_row_records_no_scratch_and_runs_none_live() {
     let mut live = live();
     let workspace = live.fixture.store().workspaces()[0].id();

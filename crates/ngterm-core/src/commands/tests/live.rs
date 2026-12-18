@@ -1304,6 +1304,53 @@ fn a_confirmed_kill_of_a_dormant_hidden_split_leaves_the_session() {
     assert_eq!(live.host.kills(), [(daemon, true)], "only the split's daemon");
 }
 
+/// The settings as each launch finds them, through the store and the decision to the reap.
+#[test]
+fn a_launch_that_cannot_tell_its_restore_mode_ends_no_live_session() {
+    let cases: [(&str, Break, bool); 5] = [
+        ("absent", |_| {}, false),
+        (
+            "none",
+            |file| std::fs::write(file, r#"{"restoreMode":"none"}"#).unwrap(),
+            false,
+        ),
+        ("unreadable", |file| std::fs::create_dir(file).unwrap(), true),
+        (
+            "damaged",
+            |file| std::fs::write(file, r#"{"restoreMode":"live",}"#).unwrap(),
+            true,
+        ),
+        (
+            "unknown mode",
+            |file| std::fs::write(file, r#"{"restoreMode":"Live"}"#).unwrap(),
+            true,
+        ),
+    ];
+    for (name, write, kept) in cases {
+        let (mut live, state) = persisted();
+        let store = crate::persist::SettingsStore::new(state.path());
+        write(&store.path());
+        let daemon = daemon_name(live.left);
+        live.host.set_record(&daemon, Some(0), Some(11), None);
+        let loaded = store.load_checked();
+        let decision = RestoreLaunchDecision::new(loaded.settings.effective_restore_mode(), None)
+            .with_mode_unknown(loaded.restore_mode_unknown.clone());
+        live.core().set_restore_launch(decision);
+
+        let log = logged(|| live.core().run_live_launch());
+
+        let expected = if kept { Vec::new() } else { vec![(daemon, true)] };
+        assert_eq!(live.host.kills(), expected, "{name}");
+        match loaded.restore_mode_unknown {
+            Some(reason) => assert!(
+                log.contains("skipping the live-session reap"),
+                "{name}: {reason}: {log}"
+            ),
+            None => assert!(!log.contains("skipping"), "{name}: {log}"),
+        }
+    }
+}
+
 #[test]
 fn a_fallback_or_ordinary_launch_runs_a_plain_shell() {
     for (requested, reason) in [

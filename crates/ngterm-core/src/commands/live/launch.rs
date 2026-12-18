@@ -16,6 +16,7 @@ use crate::live::support::{self, Configuration, LaunchDisposition, launch_dispos
 use crate::live::{daemon_name, pane_identity};
 use crate::model::{Session, StatusPane};
 use crate::persist::RestoreMode;
+use crate::restore::mode::RestoreLaunchDecision;
 use crate::restore::spawn_plan::{LaunchSeed, LaunchSeedPolicy, resolve_live_seed, resolve_seed};
 
 /// The daemons' leader pids as last listed (upstream's `ZmxForegroundResolver`): refreshed when a lifecycle change
@@ -182,8 +183,8 @@ impl Core {
 
     /// The launch steps that follow one another before any window mounts (upstream's `LaunchOrchestration.run`): a
     /// Live sessions reset marker is consumed by a launch that got live and discarded by any other, then the reap ends
-    /// the zero-client daemons no pane restores (every app daemon outside a live request). A no-op without a session
-    /// host.
+    /// the zero-client daemons no pane restores (every app daemon outside a live request, none when the mode is not
+    /// known). A no-op without a session host.
     pub fn run_live_launch(&mut self) {
         let Some(host) = self.live.host().cloned() else {
             return;
@@ -196,7 +197,7 @@ impl Core {
             markers.remove();
         }
         let known = self.daemons_to_keep();
-        if let Some(alive) = reap(host.as_ref(), known.as_ref(), decision.requested) {
+        if let Some(alive) = reap(host.as_ref(), known.as_ref(), &decision) {
             tracing::debug!(alive = alive.len(), "live reap");
         }
         self.live.leaders.borrow_mut().note_lifecycle_change();
@@ -324,12 +325,18 @@ pub(crate) fn pane_seed(
 
 /// The launch reap (upstream's `ZmxClient.reap`): the names of every daemon whose client count the listing could
 /// read, alive with or without a client, after killing the zero-client app daemons [`names_to_kill`] picks. `None`
-/// when the live inventory is incomplete (nothing is listed or killed) or the listing failed.
+/// when the restore mode is not known or the live inventory is incomplete (nothing is listed or killed), or the listing
+/// failed.
 pub(crate) fn reap(
     host: &dyn SessionHost,
     known_names: Option<&BTreeSet<String>>,
-    requested: RestoreMode,
+    decision: &RestoreLaunchDecision,
 ) -> Option<BTreeSet<String>> {
+    if let Some(reason) = &decision.mode_unknown_reason {
+        tracing::error!(reason, "skipping the live-session reap: the restore mode is not known");
+        return None;
+    }
+    let requested = decision.requested;
     if requested == RestoreMode::Live && known_names.is_none() {
         tracing::error!("skipping the live-session reap: the pane inventory is incomplete");
         return None;
@@ -374,6 +381,10 @@ mod tests {
         daemon_name(Uuid::from_u128(n))
     }
 
+    fn known(mode: RestoreMode) -> RestoreLaunchDecision {
+        RestoreLaunchDecision::new(mode, None)
+    }
+
     #[test]
     fn the_live_reap_ends_only_unclaimed_detached_daemons_and_reports_the_running_ones() {
         let host = FakeSessionHost::new();
@@ -381,8 +392,8 @@ mod tests {
         host.set_record(&app_name(2), Some(0), Some(11), None);
         host.set_record(&app_name(3), Some(1), Some(12), None);
         host.set_record("notes", Some(0), Some(13), None);
-        let known = BTreeSet::from([app_name(1)]);
-        let running = reap(&host, Some(&known), RestoreMode::Live).unwrap();
+        let claimed = BTreeSet::from([app_name(1)]);
+        let running = reap(&host, Some(&claimed), &known(RestoreMode::Live)).unwrap();
         assert_eq!(host.kills(), [(app_name(2), true)]);
         // read from the listing before the kill, as upstream's reap: a pacing hint only
         assert_eq!(
@@ -396,11 +407,12 @@ mod tests {
         let host = FakeSessionHost::new();
         host.set_record(&app_name(1), Some(0), Some(10), None);
         host.set_record(&app_name(2), Some(1), Some(11), None);
-        let _ = reap(&host, None, RestoreMode::None);
+        let _ = reap(&host, None, &known(RestoreMode::None));
         assert_eq!(host.kills(), [(app_name(1), true)]);
         let rerun = FakeSessionHost::new();
         rerun.set_record(&app_name(4), Some(0), Some(10), None);
-        let _ = reap(&rerun, Some(&BTreeSet::from([app_name(4)])), RestoreMode::Rerun);
+        let claimed = BTreeSet::from([app_name(4)]);
+        let _ = reap(&rerun, Some(&claimed), &known(RestoreMode::Rerun));
         assert_eq!(rerun.kills(), [(app_name(4), true)]);
     }
 
@@ -408,9 +420,9 @@ mod tests {
     fn an_incomplete_live_inventory_or_a_failed_listing_reaps_nothing() {
         let host = FakeSessionHost::new();
         host.set_record(&app_name(1), Some(0), Some(10), None);
-        assert_eq!(reap(&host, None, RestoreMode::Live), None);
+        assert_eq!(reap(&host, None, &known(RestoreMode::Live)), None);
         host.fail_list("down");
-        assert_eq!(reap(&host, Some(&BTreeSet::new()), RestoreMode::Live), None);
+        assert_eq!(reap(&host, Some(&BTreeSet::new()), &known(RestoreMode::Live)), None);
         assert!(host.kills().is_empty());
     }
 }

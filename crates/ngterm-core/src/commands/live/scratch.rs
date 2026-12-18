@@ -57,8 +57,9 @@ impl Core {
 
     /// The launch of `session`'s desktop scratch (upstream's `liveScratch`): in Live sessions mode an attach to its
     /// live session, which `command` creates when it is gone, under the identity its terminal carries; the session
-    /// records it, so a relaunch adopts it. `None` outside Live, where a launch that did not request Live also forgets
-    /// a saved scratch and a requested-Live fallback keeps it for the next Live launch, and for a remote row.
+    /// records it, so a relaunch adopts it. `None` outside Live, where a launch whose known mode is not Live also forgets
+    /// a saved scratch, while a requested-Live fallback or an unknown mode keeps it for the next Live launch, and for a
+    /// remote row.
     pub fn live_scratch_launch(&mut self, session: Uuid, command: Option<&str>) -> Option<(Uuid, LaunchSeed)> {
         let window = self.library.window_holding_session(session)?;
         let saved = self
@@ -68,7 +69,7 @@ impl Core {
             .filter(|found| found.remote_host().is_none() && found.content() == SessionContent::Terminal)
             .map(|found| found.live_scratch_identity)?;
         if self.restore.decision.active != RestoreMode::Live {
-            if self.restore.decision.requested != RestoreMode::Live
+            if self.restore.decision.drops_live_sessions()
                 && let Some(store) = self.library.store_mut(window)
             {
                 store.forget_saved_scratch(session);

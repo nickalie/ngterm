@@ -18,7 +18,7 @@ use gpui_kit::{App, AppContext, Entity, QuitMode};
 use ngterm_app::launch_trace::{self, Stage};
 use ngterm_core::first_run::FirstRunWelcome;
 use ngterm_core::paths::{self, Env, ProcessEnv};
-use ngterm_core::persist::{LibraryPersistence, SettingsStore};
+use ngterm_core::persist::{LibraryPersistence, LoadedSettings, SettingsStore};
 use ngterm_core::{Core, CoreConfig, CoreState};
 use ngterm_host::MainLoop;
 use ngterm_proto::{AppIdentity, Request};
@@ -181,18 +181,23 @@ pub fn advertised_socket(server: &ControlServer) -> String {
     server.advertised_path().to_string_lossy().into_owned()
 }
 
-/// The model as the last run left it in the state dir (upstream's launch bootstrap), with the settings.
-fn load_state(env: &dyn Env) -> CoreState {
+/// The model as the last run left it in the state dir (upstream's launch bootstrap), with the settings, and why the
+/// settings file could not give its restore mode, if it could not.
+fn load_state(env: &dyn Env) -> (CoreState, Option<String>) {
     let state_dir = paths::state_dir(env);
     let home = paths::home_dir(env).map_or_else(|| "/".to_owned(), |home| home.to_string_lossy().into_owned());
-    let settings = SettingsStore::new(&state_dir).load();
+    let LoadedSettings {
+        settings,
+        restore_mode_unknown,
+    } = SettingsStore::new(&state_dir).load_checked();
     let mut persistence = LibraryPersistence::new(&state_dir);
     let library = persistence.bootstrap_with_flagged_layout(&home, settings.effective_flagged_view_layout());
-    CoreState {
+    let state = CoreState {
         library,
         settings,
         persistence: Some(persistence),
-    }
+    };
+    (state, restore_mode_unknown)
 }
 
 /// The process seam of the hooks and custom commands: children start through [`SystemLauncher`], and each exit comes
@@ -218,7 +223,13 @@ fn process_host(poster: &Poster, socket: String) -> ngterm_core::ProcessHost {
 }
 
 /// What the core reaches the host through, and the launch decisions frozen before the first terminal.
-fn install_launch_hosts(core: &mut Core, runtime: &Runtime, poster: &Poster, socket: String) {
+fn install_launch_hosts(
+    core: &mut Core,
+    restore_mode_unknown: Option<String>,
+    runtime: &Runtime,
+    poster: &Poster,
+    socket: String,
+) {
     // `version`'s `installed`: the build on disk where this executable was started from, re-read on every request
     core.set_installed_source(
         std::env::current_exe()
@@ -227,7 +238,8 @@ fn install_launch_hosts(core: &mut Core, runtime: &Runtime, poster: &Poster, soc
     );
     core.set_config_locator(paths::ConfigLocator::capture(&ProcessEnv));
     core.set_ui_test_launch(ngterm_core::is_ui_test_launch(&ProcessEnv));
-    let decision = ngterm_app::restore_launch::launch_decision(core.settings(), runtime, &ProcessEnv);
+    let decision =
+        ngterm_app::restore_launch::launch_decision(core.settings(), restore_mode_unknown, runtime, &ProcessEnv);
     core.set_restore_launch(decision);
     core.load_restore_denylist_at_launch();
     core.set_process_table(
@@ -437,12 +449,13 @@ fn launch_core(identity: AppIdentity, resources: Option<&Path>, poster: &Poster,
     // the live launch's inputs, the shell ghostty `command` names among them, captured once: the claims, the restore
     // decision and the wrap all read this capture, which no config reload replaces
     let runtime = Runtime::capture(&ProcessEnv);
+    let (state, restore_mode_unknown) = load_state(&ProcessEnv);
     let mut core = Core::new(
         CoreConfig {
             app: identity,
             capabilities: capabilities(&session_host::claims(&runtime, &ProcessEnv)),
         },
-        load_state(&ProcessEnv),
+        state,
     );
     core.set_theme_paths(
         session_host::themes_dir(resources),
@@ -451,7 +464,7 @@ fn launch_core(identity: AppIdentity, resources: Option<&Path>, poster: &Poster,
     // the windows draw Settings ▸ Appearance ▸ Window's translucency themselves (`chrome::Translucency`)
     core.set_translucent_host(true);
     core.write_settings_config();
-    install_launch_hosts(&mut core, &runtime, poster, socket);
+    install_launch_hosts(&mut core, restore_mode_unknown, &runtime, poster, socket);
     core.set_hud_body_dir(paths::hud_body_dir(&ProcessEnv));
     core.set_cell_estimator(crate::hud::cell_estimator(Arc::clone(cx.text_system())));
     core
@@ -820,6 +833,17 @@ mod tests {
         assert_eq!(identity().version, env!("CARGO_PKG_VERSION"));
     }
 
+    #[test]
+    fn the_loaded_state_tells_a_broken_settings_file() {
+        let dir = tempfile::tempdir().unwrap();
+        let env = MapEnv::new()
+            .with("NGTERM_STATE_DIR", dir.path().as_os_str())
+            .with("HOME", "/home/u");
+        assert_eq!(load_state(&env).1, None, "an absent file");
+        std::fs::write(dir.path().join("settings.json"), "{ not json").unwrap();
+        assert!(load_state(&env).1.is_some());
+    }
+
     /// A shell with a private persisted model, a real GPUI loop, and a launcher that starts no process.
     fn test_shell(dir: &Path, cx: &mut App) -> Shell {
         gpui_kit::init(cx);
@@ -835,7 +859,7 @@ mod tests {
                 app: identity(),
                 capabilities: Vec::new(),
             },
-            load_state(&env),
+            load_state(&env).0,
         );
         let state = cx.new(|_| AppState::new(core));
         state.update(cx, |state, _| state.attach(poster.clone()));

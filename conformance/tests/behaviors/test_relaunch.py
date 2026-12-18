@@ -475,6 +475,45 @@ def test_a_live_scratch_comes_back_hidden_and_shows_the_same_shell_after_a_relau
 
 
 @LIVE_IN_ANY_SHELL
+@pytest.mark.since("0.47.0")
+@pytest.mark.covers("behavior:restore.live-session-survives-relaunch", "field:tree.session.backedByLive")
+@pytest.mark.parametrize(
+    "broken",
+    [pytest.param('{"restoreMode": "live",}', id="damaged"), pytest.param('{"restoreMode": "Live"}', id="unknown-mode")],
+)
+def test_live_shells_outlive_a_launch_on_broken_settings(launch, broken):
+    """A settings file that cannot give the restore mode opens fresh shells and ends nothing (#1211): the next Live
+    launch attaches the pane and the scratch to the shells they had."""
+    ctl = launch(settings={"restoreMode": "live"})
+    settings = ctl.instance.state_dir / "settings.json"
+    backed_key = ctl.vocabulary.backed_key
+    sid = _new(ctl)
+    ctl.wait_tree(lambda tree: find_session(tree, sid).get(backed_key) is True)
+    _shown_live_scratch(ctl, sid)
+    before = {pane: (row["daemon"], row["leaderPID"]) for pane, row in _live_rows(ctl, sid).items()}
+    assert set(before) == {"left", "scratch"}
+
+    def kept():
+        rows = _live_rows(ctl, sid)
+        assert {pane: (row["daemon"], row["leaderPID"]) for pane, row in rows.items()} == before
+        assert {row["observation"] for row in rows.values()} == {"running"}
+
+    ctl = launch.relaunch(ctl, between=lambda: settings.write_text(broken, encoding="utf-8"))
+    ctl.wait_mounted(sid, "left")
+    assert find_session(ctl.tree(), sid).get(backed_key) is not True, "a fresh shell"
+    assert_ok(ctl.request("session.scratch", sid, mode="on"))
+    ctl.wait_mounted(sid, "scratch")
+    kept()
+
+    ctl = launch.relaunch(ctl, between=lambda: settings.write_text('{"restoreMode": "live"}', encoding="utf-8"))
+    ctl.wait_mounted(sid, "left")
+    ctl.wait_tree(lambda tree: find_session(tree, sid).get(backed_key) is True)
+    _shown_live_scratch(ctl, sid)
+    kept()
+    assert_ok(ctl.request("session.close", sid))
+
+
+@LIVE_IN_ANY_SHELL
 @pytest.mark.since("0.43.0")
 @pytest.mark.covers("behavior:restore.live-session-survives-relaunch", "session.lead")
 def test_a_relaunch_without_live_gives_a_plain_scratch_and_forgets_the_live_one(launch):

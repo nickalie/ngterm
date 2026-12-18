@@ -380,8 +380,8 @@ and how this build does it where the OS matters:
   pane's. The window saves it, and a relaunch brings it back hidden and attaches it again on its next show. The claims,
   the launch reap and Live reset count it as a pane's (`live list` reads it back as pane `scratch`), and `session lead
   --pane scratch` takes its lead back. Its shell's exit, its session's close and `session scratch --command` end it.
-  A requested Live launch that fell back runs a plain scratch shell and keeps the saved one for the next Live launch;
-  any other launch outside Live forgets it. The presentation layout (`scratch`, `scratchShown`) and the tree
+  A requested Live launch that fell back, or one that could not read its restore mode, runs a plain scratch shell and
+  keeps the saved one for the next Live launch; any other launch outside Live forgets it. The presentation layout (`scratch`, `scratchShown`) and the tree
   (`scratchPaneID`) name it; an attached row reads its origin's scratch mail through it. The Android and iOS apps show
   the primary and the split only and ignore the layout's scratch.
 - Agent mail (this build's own): with the agent-status hooks installed, mail sent to a pane running Claude Code,
@@ -1255,6 +1255,9 @@ panes keep a PTY of their own, and an instance with live sessions off starts no 
   and there is no cutoff. A server of another build at this protocol takes the panes, and new sessions
   while it still holds one, so only the build record dates its sessions: a mark there would offer the reset again for
   the new ones.
+- Broken settings and the reap: when `settings.json` exists but cannot be read or decoded, or names an unknown restore
+  mode, the launch opens fresh shells, ends no live session and logs the reason. The next Live launch attaches them
+  again.
 - Recent Closed and the reap: a close ends the live sessions of its row. If one still runs, its program outlived the
   row (a kill that failed, a row that an earlier update lost). The launch reap and `live prune` keep it while a Recent
   Closed entry can reopen it, and end it after the entry goes. If the list cannot be read, they end nothing. The reset

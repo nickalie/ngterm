@@ -153,13 +153,13 @@ tests:** `SettingsStoreTests.swift`, `RestoreModeTests.swift` at `ba69349f`.
 **Conformance:** a behavior case: a Live shell stays after a launch on a broken `settings.json`, `since("0.47.0")`.
 The fix does not wait for the claim: unit tests show it at once.
 
-- [ ] This is a data-loss bug that ngterm has now. `SettingsStore::load` gives the defaults for a file that it cannot
+- [x] This is a data-loss bug that ngterm has now. `SettingsStore::load` gives the defaults for a file that it cannot
   read or decode, and an unknown mode decodes as none. `names_to_kill` then gets a request that is not Live and ends
   each daemon with no client.
-- [ ] The load tells if the restore mode is known. When it is not known, the launch does not kill a daemon, it
+- [x] The load tells if the restore mode is known. When it is not known, the launch does not kill a daemon, it
   keeps the saved daemon of a scratch, and it logs the reason.
-- [ ] Tests: an unreadable file, invalid JSON, an unknown mode, an absent file (the usual behavior stays).
-- [ ] Checks: `cargo test` and clippy for `ngterm-core`, `ngterm-app`; new tests for the new code, with the Swift
+- [x] Tests: an unreadable file, invalid JSON, an unknown mode, an absent file (the usual behavior stays).
+- [x] Checks: `cargo test` and clippy for `ngterm-core`, `ngterm-app`; new tests for the new code, with the Swift
   cases named above; the conformance cases of the Conformance line; the Windows and macOS jobs of CI for the code that
   is different on these OSes.
 

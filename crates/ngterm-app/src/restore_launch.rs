@@ -11,14 +11,24 @@ use ngterm_core::restore::mode::RestoreLaunchDecision;
 use ngterm_session::launch::Runtime;
 
 /// The decision for this launch: the settings' mode, `live` falling back to fresh shells with the probe of the launch's
-/// capture `runtime`'s reason. Capture it after libghostty's resources dir is exported.
-pub fn launch_decision(settings: &AppSettings, runtime: &Runtime, env: &dyn Env) -> RestoreLaunchDecision {
+/// capture `runtime`'s reason. `mode_unknown` is why the settings file could not give that mode
+/// ([`LoadedSettings::restore_mode_unknown`]). Capture the runtime after libghostty's resources dir is exported.
+///
+/// [`LoadedSettings::restore_mode_unknown`]: ngterm_core::persist::LoadedSettings::restore_mode_unknown
+pub fn launch_decision(
+    settings: &AppSettings,
+    mode_unknown: Option<String>,
+    runtime: &Runtime,
+    env: &dyn Env,
+) -> RestoreLaunchDecision {
     let probe = runtime.live_probe(env);
-    let decision = RestoreLaunchDecision::new(settings.effective_restore_mode(), probe.unavailable_reason());
+    let decision = RestoreLaunchDecision::new(settings.effective_restore_mode(), probe.unavailable_reason())
+        .with_mode_unknown(mode_unknown);
     tracing::info!(
         requested = decision.requested.wire_name(),
         active = decision.active.wire_name(),
         reason = decision.live_unavailable_reason.as_deref().unwrap_or(""),
+        mode_unknown = decision.mode_unknown_reason.as_deref().unwrap_or(""),
         command_shell = runtime.command_shell.as_deref().unwrap_or(""),
         "restore mode for this launch"
     );
@@ -46,12 +56,22 @@ mod tests {
             ..AppSettings::default()
         };
         let env = MapEnv::new();
-        let decision = launch_decision(&settings, &Runtime::capture(&env), &env);
+        let decision = launch_decision(&settings, None, &Runtime::capture(&env), &env);
         assert_eq!(decision.active, RestoreMode::None);
         assert_eq!(
             decision.live_unavailable_reason.as_deref(),
             Some("the live-session executable is unavailable")
         );
+    }
+
+    #[test]
+    fn settings_that_could_not_give_their_mode_mark_the_decision() {
+        let env = MapEnv::new();
+        let reason = Some("settings.json could not be decoded".to_owned());
+        let decision = launch_decision(&AppSettings::default(), reason.clone(), &Runtime::capture(&env), &env);
+        assert_eq!(decision.active, RestoreMode::None);
+        assert_eq!(decision.mode_unknown_reason, reason);
+        assert!(!decision.drops_live_sessions());
     }
 
     /// The decision is the handed capture's: a capture live only through the shell ghostty `command` names (#895) goes
@@ -86,14 +106,14 @@ mod tests {
             restore_mode: Some(RestoreMode::Live),
             ..AppSettings::default()
         };
-        let decision = launch_decision(&settings, &capture, &env);
+        let decision = launch_decision(&settings, None, &capture, &env);
         assert_eq!(
             (decision.active, decision.live_unavailable_reason),
             (RestoreMode::Live, None)
         );
         capture.command_shell = None;
         assert_eq!(
-            launch_decision(&settings, &capture, &env)
+            launch_decision(&settings, None, &capture, &env)
                 .live_unavailable_reason
                 .as_deref(),
             Some(ngterm_core::restore::mode::UNSUPPORTED_LOGIN_SHELL)

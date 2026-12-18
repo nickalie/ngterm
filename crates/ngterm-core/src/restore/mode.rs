@@ -23,6 +23,9 @@ pub struct RestoreLaunchDecision {
     pub active: RestoreMode,
     /// Why `live` cannot run on this host, probed whatever the requested mode.
     pub live_unavailable_reason: Option<String>,
+    /// Why `requested` only stands in for a mode `settings.json` could not give, so nothing may be ended or forgotten on
+    /// its account; `None` when the mode is known.
+    pub mode_unknown_reason: Option<String>,
 }
 
 impl RestoreLaunchDecision {
@@ -39,7 +42,24 @@ impl RestoreLaunchDecision {
             requested,
             active,
             live_unavailable_reason,
+            mode_unknown_reason: None,
         }
+    }
+
+    /// This decision with why the settings could not give the mode, if they could not
+    /// ([`crate::persist::LoadedSettings::restore_mode_unknown`]).
+    #[must_use]
+    pub fn with_mode_unknown(self, reason: Option<String>) -> Self {
+        Self {
+            mode_unknown_reason: reason,
+            ..self
+        }
+    }
+
+    /// Whether the user's mode is known and is not `live`, so the live sessions an earlier launch kept are not wanted.
+    #[must_use]
+    pub fn drops_live_sessions(&self) -> bool {
+        self.mode_unknown_reason.is_none() && self.requested != RestoreMode::Live
     }
 
     /// Whether this launch replays captured commands and pins (`rerun`).
@@ -187,6 +207,20 @@ mod tests {
         let rerun = RestoreLaunchDecision::new(RestoreMode::Rerun, reason);
         assert_eq!(rerun.active, RestoreMode::Rerun);
         assert!(rerun.replays());
+    }
+
+    #[test]
+    fn only_a_known_mode_other_than_live_drops_the_live_sessions() {
+        let broken = Some("settings.json could not be decoded".to_owned());
+        for (mode, unknown, drops) in [
+            (RestoreMode::None, None, true),
+            (RestoreMode::Rerun, None, true),
+            (RestoreMode::Live, None, false),
+            (RestoreMode::None, broken, false),
+        ] {
+            let decision = RestoreLaunchDecision::new(mode, None).with_mode_unknown(unknown);
+            assert_eq!(decision.drops_live_sessions(), drops, "{decision:?}");
+        }
     }
 
     #[test]
