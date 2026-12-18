@@ -381,3 +381,45 @@ fn a_phone_keeps_its_pane_through_a_restart_of_its_machines_app() {
     assert_isolated(&world, &phone);
     restarts::a_pane_follows_its_machines_app_through_a_restart(&mut world, &mut phone);
 }
+
+#[test]
+#[ignore = "needs a staged ngterm-headless and sshd: run scripts/test-mobile-e2e.sh"]
+fn a_phone_keeps_its_pane_through_two_restarts_in_a_row() {
+    let Some(binary) = sshd_or_skip() else {
+        return;
+    };
+    let _alone = machine::one_at_a_time();
+    let world = World::start(&binary);
+    let mut phone = Client::new("twice phone", &world);
+    phone.connect(world.proxy.port());
+    assert_isolated(&world, &phone);
+    restarts::a_pane_follows_two_restarts_in_a_row(&world, &mut phone);
+}
+
+#[test]
+#[ignore = "needs a staged ngterm-headless and sshd: run scripts/test-mobile-e2e.sh"]
+fn a_phone_shows_the_exit_of_a_program_that_ends_while_its_session_stays() {
+    let Some(binary) = sshd_or_skip() else {
+        return;
+    };
+    let _alone = machine::one_at_a_time();
+    let mut world = World::start(&binary);
+    let mut phone = Client::new("exit phone", &world);
+    phone.connect(world.proxy.port());
+    assert_isolated(&world, &phone);
+    restarts::a_program_that_ends_shows_its_exit(&mut world, &mut phone);
+}
+
+#[test]
+#[ignore = "needs a staged ngterm-headless and sshd: run scripts/test-mobile-e2e.sh"]
+fn a_tap_on_a_pane_whose_machine_did_not_answer_asks_it_again() {
+    let Some(binary) = sshd_or_skip() else {
+        return;
+    };
+    let _alone = machine::one_at_a_time();
+    let mut world = World::start(&binary);
+    let mut phone = Client::new("unanswered phone", &world);
+    phone.connect(world.proxy.port());
+    assert_isolated(&world, &phone);
+    restarts::a_tap_asks_a_machine_that_did_not_answer_again(&mut world, &mut phone);
+}
