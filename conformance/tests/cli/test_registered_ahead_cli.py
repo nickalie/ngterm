@@ -9,6 +9,7 @@ import re
 
 import pytest
 from agterm_conformance.match import assert_ok, find_session, session_ids, window_ids, workspace_ids
+from agterm_conformance.plugin import Cli, Ctl
 
 LEVEL = "0.46.0"
 ANSWER = '{"id":"q1","owner":0,"button":"send"}'
@@ -106,6 +107,39 @@ def test_a_command_registered_ahead_of_its_feature_is_refused_by_name(cli, ctl, 
     assert (raw.returncode, raw.stderr) == (1, ""), raw
     assert raw.json() == {"ok": False, "error": refusal}
     assert _holds(ctl) == before
+
+
+@pytest.mark.requires("live-any-shell", reason="ngterm-headless runs every session Live, in any login shell")
+@pytest.mark.parametrize("remote_origin", ["headless"], indirect=True)
+def test_a_server_with_no_window_refuses_each_command_by_name_and_keeps_its_session(adapter, remote_origin):
+    """A script on a server runs the same commands against `ngterm-headless`. A command that the server never serves
+    names the server; the others give the desktop's answer."""
+    cli, origin = Cli(adapter.ctl_path, remote_origin.instance, adapter.ctl_name), Ctl(remote_origin.instance)
+    sid = assert_ok(origin.request("session.new"))["id"]
+    tree = origin.wait_mounted(sid, "left")
+    (pane,) = [node["paneID"] for node in find_session(tree, sid)["surfaces"] if node["kind"] == "left"]
+    unserved = "is not available on ngterm-headless"
+    unbuilt = "is not supported by this host"
+    window = "11111111-2222-4333-8444-555555555555"
+    before = session_ids(tree)
+    for argv, refusal, stdin in (
+        (["sidebar", "workspace-weight", "bold"],
+         f"sidebar.workspace-weight {unserved}: it drives a window on the machine showing it", None),
+        (["session", "close", "--target", sid, "--window", window, "--expect-companions", ""],
+         f"session.close.checked {unserved}", None),
+        (["remote", "list"], f"remote.list {unserved}", None),
+        (["session", "progress", "set", "42", "--target", sid], f"session.progress {unbuilt}", None),
+        (["ask", "Where?", "--button", "a=A", "--agent-question", "--pane-id", pane], f"ask.agent {unbuilt}", None),
+        (["question", "answer", "--pane-id", pane], f"question.answer {unbuilt}", ANSWER),
+        (["question", "presence", "--pane-id", pane, "--viewer", "v"], f"question.presence {unbuilt}", None),
+    ):
+        plain = cli(*argv, input=stdin)
+        assert (plain.returncode, plain.stdout, plain.stderr) == (1, "", f"error: {refusal}\n"), plain.argv
+        raw = cli(*argv, "--json", input=stdin)
+        assert (raw.returncode, raw.stderr) == (1, ""), raw
+        assert raw.json() == {"ok": False, "error": refusal}
+    assert session_ids(origin.tree()) == before
+    assert_ok(origin.request("session.close", sid))
 
 
 @pytest.mark.parametrize(
