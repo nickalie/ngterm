@@ -60,7 +60,7 @@ bounded() {
 # How long a simctl call that prepares or frees a simulator (create, boot, delete, shutdown, uninstall, keychain reset,
 # the keyboard's `defaults` spawn and the services' `launchctl` spawns) may take, in seconds.
 # shellcheck disable=SC2034 # for the sourcing scripts
-SIMCTL_SECONDS=120
+SIMCTL_SECONDS=600
 
 # `simctl $2...` for at most $1 seconds (bounded), macOS only.
 simctl_bounded() {

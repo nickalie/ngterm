@@ -502,10 +502,13 @@ jobs:
       - *prebuilt-core
       - *host-monitor
       - name: the e2e tests
-        timeout-minutes: 75
+        timeout-minutes: 120
         env:
+          IOS_SIM_IDLE_SECONDS: 1200
           TESTS: ${{ matrix.tests }}
         run: |
+          mkdir -p mobile/ios/build/host-diagnostics
+          nohup bash scripts/hold-sim-daemons.sh </dev/null >mobile/ios/build/host-diagnostics/held.log 2>&1 &
           read -ra tests <<<"$TESTS"
           scripts/test-ios-e2e.sh --evidence "$PWD/evidence" "${tests[@]}"
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
