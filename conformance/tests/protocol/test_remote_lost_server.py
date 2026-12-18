@@ -1,7 +1,8 @@
-"""Two windows on one origin whose session server dies: every row reads ended in both windows and on the origin, and
-no session runs again under a lost session's name, also when a viewer attaches before the origin's own pane does. A
-program that exits with code 1 is an exit: its row closes and does not read ended. The origin is a real
-`ngterm-headless`, as in test_remote_window_panes.py."""
+"""Two windows on one origin whose session server dies: every row reads ended in both windows and on the origin, also
+when a viewer's guard attach comes before the origin's own pane attaches again. That attach prints the guard's line
+and exits 1. The ngterm-session test `cli.rs` checks that it creates no session: a guard session ends too fast for a
+sample here to see it. A program that exits with code 1 is an exit: its row closes and does not read ended. The
+origin is a real `ngterm-headless`, as in test_remote_window_panes.py."""
 
 import os
 import signal
@@ -25,7 +26,7 @@ pytestmark = [
 CONNECT = 60.0
 # What a viewer's gone guard prints (`ngterm_core::remote::ssh::SESSION_GONE`).
 GONE = "ngterm: remote session is gone"
-# Longer than a few rounds of the viewers' attach retries, so a guard session they made would show in it.
+# Longer than the origin pane's reattach window, so a pane that took a guard's exit for its own would close its row.
 SETTLE = 10.0
 
 
@@ -60,8 +61,22 @@ def _live(origin):
     return assert_ok(origin.request(vocabulary.command("live.list")))[vocabulary.result_key]["entries"]
 
 
-@pytest.mark.covers("window.remote.open", "live.list", "field:tree.session.ended")
-def test_a_dead_session_server_ends_every_row_in_two_windows_and_runs_no_session_under_a_lost_name(
+def _guard_attaches(origin, endpoint, daemons):
+    """A viewer's attach of each of `daemons` with the gone guard, all at once, in the origin pane's reattach window:
+    each prints the guard's line and exits 1."""
+    clients = [origin.vocabulary.leading_client(origin.instance, endpoint, daemon) for daemon in daemons]
+    try:
+        for client in clients:
+            wait_until(lambda client=client: client.process.poll() is not None, timeout=CONNECT)
+            wait_until(lambda client=client: GONE in client.output(), timeout=CONNECT)
+            assert client.process.returncode == 1, (client.process.args, client.output())
+    finally:
+        for client in clients:
+            client.stop()
+
+
+@pytest.mark.covers("window.remote.open", "live.list", "live.tree", "field:tree.session.ended")
+def test_a_dead_session_server_ends_every_row_in_two_windows_also_after_a_guard_attach(
     remote_origin, remote_viewer, launch
 ):
     origin, first = Ctl(remote_origin.instance), remote_viewer
@@ -78,20 +93,20 @@ def test_a_dead_session_server_ends_every_row_in_two_windows_and_runs_no_session
             return sum(entry["observation"] == "running" for entry in entries) == 4 and entries
 
         lost = {entry["daemon"] for entry in wait_until(running, timeout=CONNECT)}
-        calls = len(remote_origin.client.invocations())
-        for pid in base.session_servers(remote_origin.instance.live_dir, origin.vocabulary):
+        endpoint = assert_ok(origin.request(origin.vocabulary.command("live.tree")))["remote"]["endpoint"]
+        servers = base.session_servers(remote_origin.instance.live_dir, origin.vocabulary)
+        for pid in servers:
             # Windows has no SIGKILL: os.kill there ends the process with TerminateProcess
             os.kill(pid, getattr(signal, "SIGKILL", signal.SIGTERM))
-
+        wait_until(
+            lambda: not {*servers} & {*base.session_servers(remote_origin.instance.live_dir, origin.vocabulary)},
+            timeout=CONNECT,
+        )
+        _guard_attaches(origin, endpoint, lost)
         for viewer, window in windows:
             _rows(viewer, window, sids, ended=True)
-        guarded = [argv for argv in remote_origin.client.invocations()[calls:] if GONE in " ".join(argv)]
-        assert guarded, "no viewer attached with the gone guard after the server died"
         deadline = time.monotonic() + SETTLE
         while time.monotonic() < deadline:
-            # the origin keeps listing a lost session's claim, observed absent
-            again = [entry for entry in _live(origin) if entry["daemon"] in lost and entry["observation"] != "absent"]
-            assert not again, f"a session runs again under a lost name: {again}"
             for sid in sids:
                 assert find_session(origin.tree(), sid).get("ended") is True, sid
             time.sleep(0.5)
