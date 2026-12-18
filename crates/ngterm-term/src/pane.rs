@@ -1021,18 +1021,38 @@ impl Pane {
 
 impl Drop for Pane {
     /// Stop the worker (a clipboard wait included), hang up the child's tree (Unix: `SIGHUP` to its process group;
-    /// Windows: its job ends), close the PTY (on Unix the kernel hangs up the child's session), join the worker. A
+    /// Windows: its job ends), close the PTY (on Unix the kernel hangs up the child's session), join the worker. What
+    /// of the foreground job is stopped is continued once the child ended, on a thread the close does not wait for. A
     /// live pane detaches instead, leaving its session running.
     fn drop(&mut self) {
         self.shared.mailbox.shutdown();
         lock(&self.shared.status_file).take();
         match &self.io {
             #[cfg(feature = "local")]
-            Io::Pty { actor, killer, .. } => {
+            Io::Pty {
+                actor,
+                killer,
+                #[cfg(unix)]
+                tty,
+                ..
+            } => {
+                #[cfg(unix)]
+                let sweeper = ngterm_session::job::Sweeper::live();
+                // read before the hangup, and only when the child does not hold its own foreground: it reads the
+                // whole process table
+                #[cfg(unix)]
+                let left = self
+                    .pid
+                    .filter(|pid| tty.foreground_pid().is_some_and(|group| group != *pid))
+                    .and_then(|pid| sweeper.hangup(i32::try_from(pid).ok()?));
                 if let Err(err) = killer.hang_up() {
                     tracing::debug!(%err, "hanging up the pane's child failed");
                 }
                 actor.shutdown();
+                #[cfg(unix)]
+                if let Some(left) = left {
+                    sweeper.continue_later(left);
+                }
             }
             #[cfg(feature = "local")]
             Io::Live(live) => live.leave(),
@@ -2080,6 +2100,107 @@ mod tests {
             assert!(closing.elapsed() < Duration::from_secs(1), "no hangup within a second");
             std::thread::sleep(Duration::from_millis(10));
         }
+    }
+
+    /// Names the job's script to [`orphaned_job_helper_leads_a_terminal`].
+    #[cfg(unix)]
+    const ORPHANED_JOB: &str = "T_ORPHANED_JOB";
+
+    /// Not a test of its own: the child of the test below. It gives its terminal's foreground to a job whose parent is
+    /// gone, which the kernel does not continue as the child ends.
+    #[cfg(unix)]
+    #[test]
+    #[ignore = "the stopped job test's child"]
+    fn orphaned_job_helper_leads_a_terminal() {
+        use std::os::unix::process::CommandExt as _;
+
+        let Some(script) = std::env::var_os(ORPHANED_JOB) else {
+            return;
+        };
+        let mut parent = std::process::Command::new("/bin/sh")
+            .args(["-c", "/bin/sh \"$0\" &"])
+            .arg(script)
+            .process_group(0)
+            .spawn()
+            .unwrap();
+        let group = libc::pid_t::try_from(parent.id()).unwrap();
+        parent.wait().unwrap();
+        // SAFETY: `tcsetpgrp` takes no memory; the group is this session's, held by the job.
+        assert_eq!(unsafe { libc::tcsetpgrp(0, group) }, 0);
+        loop {
+            std::thread::sleep(Duration::from_secs(60));
+        }
+    }
+
+    /// Ends the job when the test does, however it ends.
+    #[cfg(unix)]
+    struct Reap(libc::pid_t);
+
+    #[cfg(unix)]
+    impl Drop for Reap {
+        fn drop(&mut self) {
+            // SAFETY: the signal targets only this test's own job.
+            unsafe { libc::kill(self.0, libc::SIGKILL) };
+        }
+    }
+
+    /// Upstream's #1160: a stopped job keeps the close's hangup pending, so it sat stopped and orphaned.
+    #[cfg(unix)]
+    #[test]
+    fn dropping_a_pane_continues_its_stopped_foreground_job() {
+        use ngterm_session::job::{Activity, read_table};
+
+        fn until(what: &str, done: impl Fn() -> bool) {
+            let deadline = Instant::now() + Duration::from_secs(60);
+            while !done() {
+                assert!(Instant::now() < deadline, "{what}");
+                std::thread::sleep(Duration::from_millis(10));
+            }
+        }
+
+        let dir = tempfile::tempdir().unwrap();
+        let (script, ready) = (dir.path().join("job.sh"), dir.path().join("ready"));
+        let hung_up = dir.path().join("hup");
+        std::fs::write(
+            &script,
+            format!(
+                "trap ': > \"{}\"; exit 0' HUP\necho $$ > \"{}\"\nwhile :; do :; done\n",
+                hung_up.display(),
+                ready.display()
+            ),
+        )
+        .unwrap();
+        let child = PaneCommand::new(std::env::current_exe().unwrap())
+            .args([
+                "--ignored",
+                "--exact",
+                "pane::tests::orphaned_job_helper_leads_a_terminal",
+            ])
+            .env(ORPHANED_JOB, &script);
+        let pane = Pane::spawn(&child, &PaneConfig::new(SIZE)).unwrap();
+        let job = || std::fs::read_to_string(&ready).ok()?.trim().parse::<libc::pid_t>().ok();
+        until("the job never set its trap", || job().is_some());
+        let job = job().unwrap();
+        let _reap = Reap(job);
+        until("the job never got the foreground", || {
+            pane.foreground_pid().is_some_and(|group| Some(group) != pane.pid())
+        });
+        // SAFETY: signals the test's own job, by its id; no memory is passed.
+        assert_eq!(unsafe { libc::kill(job, libc::SIGSTOP) }, 0);
+        until("the job never stopped", || {
+            read_table()
+                .unwrap_or_default()
+                .iter()
+                .any(|entry| entry.record.pid == job && entry.activity == Activity::Stopped)
+        });
+        // a PTY that closes before the child ends has Linux continue the job itself: hold it open past the child's end,
+        // as a close does whose child ends first
+        let Io::Pty { tty, .. } = &pane.io else {
+            panic!("a pane on a PTY");
+        };
+        let _master = tty.master.try_clone().unwrap();
+        drop(pane);
+        until("the job never acted on the hangup", || hung_up.exists());
     }
 
     #[test]

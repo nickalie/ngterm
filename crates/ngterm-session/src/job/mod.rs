@@ -10,11 +10,14 @@
 //!   group when the shell is not in it ([`group_job`]); on Windows, which has no job control, the shell's live
 //!   descendants ([`descendant_job`], herdr's process snapshot). Both rules are pure and tested on every OS.
 //! - [`session_members`] reads, on Unix, every process of a session, which a live pane's forced end signals.
-//! - [`signal`] sends a [`Signal`] to a [`ProcessRecord`]: `SIGHUP` or `SIGKILL` to its pid on Unix; on Windows both
-//!   terminate the process, since a console that goes away ends what it ran as well, and only once the handle opened
-//!   to end it names the process the record was taken of (its creation time).
+//! - [`signal`] sends a [`Signal`] to a [`ProcessRecord`]: `SIGHUP`, `SIGCONT` or `SIGKILL` to its pid on Unix; on
+//!   Windows a hangup and a kill both terminate the process, since a console that goes away ends what it ran as well,
+//!   and only once the handle opened to end it names the process the record was taken of (its creation time).
 //! - [`Sweeper`] puts them together for the session hosts: the job captured before a kill, signalled after it, and
 //!   matched on pid AND start time, so a recycled pid is never signalled.
+//! - A stopped process that catches `SIGHUP` keeps it pending until it is continued, so once the shell ended, the
+//!   job's members still stopped are continued (upstream's `ProcessResume`). Not before: a job continued while its
+//!   terminal still lives can be stopped by it again. Windows has no job-control stop, so nothing is continued there.
 //!
 //! herdr: `src/platform/{linux,macos,windows}.rs` (`foreground_job`, `process_start_token`, `snapshot_processes`,
 //! `descendant_entries`, `process_creation_time`, `session_processes`, `signal_processes`) at `HERDR_REV` (`build/pins.env`), licensed under
@@ -37,11 +40,29 @@ use macos as sys;
 use windows as sys;
 
 use std::collections::{HashMap, HashSet, VecDeque};
+use std::sync::Arc;
+use std::time::{Duration, Instant};
 
 use ngterm_core::live::sweep;
 use ngterm_host::ProcessRecord;
 
-/// One process of the table: what a sweep matches it by, and its parent, which Windows' job rule walks.
+/// How long a hung-up job waits for its shell to end before it is left as it is (upstream's limit).
+const RESUME_LIMIT: Duration = Duration::from_secs(3);
+/// How often that wait reads the process table (upstream's poll).
+const RESUME_POLL: Duration = Duration::from_millis(50);
+
+/// Whether a process of the table runs.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum Activity {
+    Running,
+    /// Stopped by a signal (Unix job control).
+    Stopped,
+    /// Ended and not reaped yet (a zombie).
+    Ended,
+}
+
+/// One process of the table: what a sweep matches it by, its parent, which Windows' job rule walks, and whether it
+/// runs.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub struct ProcessEntry {
     /// Its pid, start time, process group and terminal foreground group. On Windows a process stands in for its own
@@ -49,6 +70,16 @@ pub struct ProcessEntry {
     pub record: ProcessRecord,
     /// Its parent's pid; zero when it has none.
     pub parent: i32,
+    /// Always [`Activity::Running`] on Windows.
+    pub activity: Activity,
+}
+
+/// A shell's foreground job read before the shell's kill, with the shell's own record, whose end the job's resumption
+/// waits for (upstream's `Hangup`).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Hangup {
+    pub shell: ProcessRecord,
+    pub job: Vec<ProcessRecord>,
 }
 
 /// What [`signal`] sends.
@@ -56,6 +87,8 @@ pub struct ProcessEntry {
 pub enum Signal {
     /// A terminal's hangup: `SIGHUP` on Unix; on Windows the process is terminated.
     HangUp,
+    /// `SIGCONT` on Unix; nothing on Windows.
+    Continue,
     /// `SIGKILL` on Unix; on Windows the process is terminated.
     Kill,
 }
@@ -92,6 +125,28 @@ pub fn foreground_job(shell: i32, table: &[ProcessEntry]) -> Vec<ProcessRecord> 
     } else {
         group_job(shell, table)
     }
+}
+
+/// The foreground job of `shell` with the shell's record; `None` when it has no job or is not in `table`.
+#[must_use]
+pub fn hangup(shell: i32, table: &[ProcessEntry]) -> Option<Hangup> {
+    let record = table.iter().find(|entry| entry.record.pid == shell)?.record;
+    let job = foreground_job(shell, table);
+    (!job.is_empty()).then_some(Hangup { shell: record, job })
+}
+
+/// The members of `hangup`'s job that `table` shows stopped, matched on pid and start time; `None` while its shell
+/// still runs.
+#[must_use]
+pub fn stopped_survivors(hangup: &Hangup, table: &[ProcessEntry]) -> Option<Vec<ProcessRecord>> {
+    let with = |wanted: fn(Activity) -> bool| -> Vec<ProcessEntry> {
+        table.iter().filter(|entry| wanted(entry.activity)).copied().collect()
+    };
+    let alive = with(|activity| activity != Activity::Ended);
+    if !survivors(&[hangup.shell], &alive).is_empty() {
+        return None;
+    }
+    Some(survivors(&hangup.job, &with(|activity| activity == Activity::Stopped)))
 }
 
 /// The Unix rule: the members of the terminal's foreground process group when `shell` is not in it, the job the
@@ -139,9 +194,10 @@ pub type TableReader = Box<dyn Fn() -> Option<Vec<ProcessEntry>> + Send + Sync>;
 pub type Signaller = Box<dyn Fn(Signal, &ProcessRecord) + Send + Sync>;
 
 /// Reads the process table and signals what is left of a job (upstream's `ProcessSweeper`).
+#[derive(Clone)]
 pub struct Sweeper {
-    table: TableReader,
-    signal: Signaller,
+    table: Arc<TableReader>,
+    signal: Arc<Signaller>,
 }
 
 impl Sweeper {
@@ -153,7 +209,10 @@ impl Sweeper {
 
     #[must_use]
     pub fn new(table: TableReader, signal: Signaller) -> Self {
-        Self { table, signal }
+        Self {
+            table: Arc::new(table),
+            signal: Arc::new(signal),
+        }
     }
 
     /// Each named shell's foreground job, omitting shells without one; empty when the table cannot be read.
@@ -173,6 +232,54 @@ impl Sweeper {
     #[must_use]
     pub fn foreground_job(&self, shell: i32) -> Option<Vec<ProcessRecord>> {
         (self.table)().map(|table| foreground_job(shell, &table))
+    }
+
+    /// One shell's foreground job with the shell's record, for [`Sweeper::hang_up`]; `None` without a job, or when the
+    /// table cannot be read.
+    #[must_use]
+    pub fn hangup(&self, shell: i32) -> Option<Hangup> {
+        (self.table)().and_then(|table| hangup(shell, &table))
+    }
+
+    /// Hangs up the job a killed shell left, then continues what of it is stopped: at once when the shell is gone,
+    /// so a server that stops with its last session still does it, else as [`Sweeper::continue_later`].
+    pub fn hang_up(&self, hangup: Hangup) {
+        self.send(Signal::HangUp, &hangup.job);
+        if !self.continue_stopped(&hangup) {
+            self.continue_later(hangup);
+        }
+    }
+
+    /// Continues the stopped members of `hangup`'s job; `false`, with nothing sent, while its shell still runs or
+    /// the table cannot be read.
+    #[must_use]
+    pub fn continue_stopped(&self, hangup: &Hangup) -> bool {
+        let Some(stopped) = (self.table)().and_then(|table| stopped_survivors(hangup, &table)) else {
+            return false;
+        };
+        for record in &stopped {
+            (self.signal)(Signal::Continue, record);
+        }
+        true
+    }
+
+    /// [`Sweeper::continue_stopped`] on a thread of its own, once the shell ended within [`RESUME_LIMIT`]; a job whose
+    /// shell outlives that is left alone. A process that exits meanwhile takes the wait with it, as upstream's quit.
+    pub fn continue_later(&self, hangup: Hangup) {
+        let sweeper = self.clone();
+        let started = std::thread::Builder::new()
+            .name("ngterm-job-resume".to_owned())
+            .spawn(move || sweeper.continue_within(&hangup, RESUME_LIMIT, RESUME_POLL));
+        if let Err(error) = started {
+            tracing::warn!(%error, "no thread to continue a closed pane's stopped job");
+        }
+    }
+
+    fn continue_within(&self, hangup: &Hangup, limit: Duration, poll: Duration) {
+        let deadline = Instant::now() + limit;
+        while !self.continue_stopped(hangup) && Instant::now() < deadline {
+            std::thread::sleep(poll);
+        }
     }
 
     /// Whether any process of `job` still runs; an unreadable table counts as running.

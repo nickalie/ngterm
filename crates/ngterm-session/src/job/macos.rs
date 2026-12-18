@@ -12,7 +12,11 @@ use std::mem::{offset_of, size_of};
 
 use ngterm_host::ProcessRecord;
 
-use super::{ProcessEntry, Signal};
+use super::{Activity, ProcessEntry, Signal};
+
+/// `p_stat`'s values (xnu's `bsd/sys/proc.h`), which the `libc` crate does not define for Apple.
+const SSTOP: i8 = 4;
+const SZOMB: i8 = 5;
 
 pub(super) fn read_table() -> Option<Vec<ProcessEntry>> {
     // every table holds this process at least, so an empty one is a failed read
@@ -37,6 +41,7 @@ pub(super) fn session_members(session: i32) -> Option<Vec<ProcessRecord>> {
 pub(super) fn signal(signal: Signal, record: &ProcessRecord) {
     let number = match signal {
         Signal::HangUp => libc::SIGHUP,
+        Signal::Continue => libc::SIGCONT,
         Signal::Kill => libc::SIGKILL,
     };
     // SAFETY: `kill` has no memory preconditions. The pid comes from a table read a moment ago (the sweep's match on
@@ -139,6 +144,11 @@ impl KinfoProc {
                 foreground: self.terminal_foreground(),
             },
             parent: self.parent(),
+            activity: match self.kp_proc.p_stat {
+                SSTOP => Activity::Stopped,
+                SZOMB => Activity::Ended,
+                _ => Activity::Running,
+            },
         }
     }
 }
@@ -159,7 +169,7 @@ struct ExternProc {
     _p_vmspace: usize,
     _p_sigacts: usize,
     _p_flag: i32,
-    _p_stat: i8,
+    p_stat: i8,
     p_pid: i32,
     _p_oppid: i32,
     _p_dupfd: i32,
@@ -232,6 +242,7 @@ struct Eproc {
 const _: () = {
     assert!(size_of::<KinfoProc>() == 648);
     assert!(size_of::<ExternProc>() == 296);
+    assert!(offset_of!(ExternProc, p_stat) == 36);
     assert!(offset_of!(ExternProc, p_pid) == 40);
     assert!(offset_of!(ExternProc, _p_comm) == 243);
     assert!(offset_of!(Eproc, e_ppid) == 264);

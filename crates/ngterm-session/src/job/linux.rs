@@ -47,6 +47,7 @@ pub(super) fn session_members_at(root: &Path, session: i32) -> Option<Vec<Proces
 pub(super) fn signal(signal: Signal, record: &ProcessRecord) {
     let number = match signal {
         Signal::HangUp => libc::SIGHUP,
+        Signal::Continue => libc::SIGCONT,
         Signal::Kill => libc::SIGKILL,
     };
     // SAFETY: `kill` has no memory preconditions. The pid comes from a table read a moment ago (the sweep's match on

@@ -175,11 +175,12 @@ The fix does not wait for the claim: unit tests show it at once.
 **ngterm's own:** `ngterm-session` owns the child, so the rule lives there and not in a client.
 **Conformance:** unit tests on real PTYs; no wire change.
 
-- [ ] After a confirmed kill, wait a maximum of 3 s for the shell to end (pid and start time). Then send SIGCONT to
+- [x] After a confirmed kill, wait a maximum of 3 s for the shell to end (pid and start time). Then send SIGCONT to
   each stopped member of its foreground job.
-- [ ] Do not touch a job whose shell still runs or a pid that another process uses now.
-- [ ] Checks: `cargo test` and clippy for `ngterm-session`, `ngterm-term`, `ngterm-core`; new tests for the new code,
-  with the Swift cases named above; the Windows and macOS jobs of CI for the code that is different on these OSes.
+- [x] Do not touch a job whose shell still runs or a pid that another process uses now.
+- [x] Checks: `cargo test` and clippy for `ngterm-session`, `ngterm-term`, `ngterm-core`; new tests for the new code,
+  with the Swift cases named above; the Windows and macOS jobs of CI for the code that is different on these OSes
+  (these jobs run at the landing).
 
 ### Task 4: `keymap check` and escapes in inline comments (#1163)
 

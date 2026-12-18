@@ -1257,7 +1257,8 @@ impl Pane {
     /// to [`KILL_GRACE`] for the program, the PTY and the session's other processes to end (so a job that handles
     /// the hangup has the grace to, though it let go of the PTY or the tty was revoked, as macOS does when the
     /// session's leader exits), then a kill of both, which ends a process that ignores the hangup, in the program's
-    /// group or in one of its own (a job-controlling shell's `nohup` or `disown`ed job). The program is held
+    /// group or in one of its own (a job-controlling shell's `nohup` or `disown`ed job). A stopped member of the
+    /// foreground job is continued once the program exited, so it has that grace too. The program is held
     /// unreaped throughout, so its group and its session, both named by its id, are still reached once it exited.
     /// Nothing once it is being reaped: its id may be reused by then.
     ///
@@ -1268,11 +1269,20 @@ impl Pane {
         if !still_the_program(self) || !self.core.hold_reap() {
             return Ok(());
         }
+        // read before the hangup: the terminal names its foreground group only while the program runs
+        let left = foreground_left(self.pid);
         let hung_up = self.killer.hang_up();
         signal_session(self.pid, crate::job::Signal::HangUp);
         if hung_up.is_ok() {
             let deadline = Instant::now() + KILL_GRACE;
-            self.core.wait_for(KILL_GRACE, |state| state.exited && state.pty_ended);
+            if let Some(left) = left
+                && self.core.wait_for(KILL_GRACE, |state| state.exited)
+            {
+                // what is still stopped, the kill below ends
+                let _ = crate::job::Sweeper::live().continue_stopped(&left);
+            }
+            let rest = deadline.saturating_duration_since(Instant::now());
+            self.core.wait_for(rest, |state| state.exited && state.pty_ended);
             wait_for_session(self.pid, deadline);
         }
         let killed = self.killer.kill_tree();
@@ -1339,6 +1349,18 @@ fn still_the_program(pane: &Pane) -> bool {
         let _ = pane;
         true
     }
+}
+
+/// The foreground job of the terminal the program `pid` leads, which a hangup of the program leaves. Nothing on
+/// Windows, whose job ends the tree at once.
+#[cfg(unix)]
+fn foreground_left(pid: u32) -> Option<crate::job::Hangup> {
+    crate::job::Sweeper::live().hangup(i32::try_from(pid).ok()?)
+}
+
+#[cfg(windows)]
+fn foreground_left(_pid: u32) -> Option<crate::job::Hangup> {
+    None
 }
 
 /// `signal` to every process of the session the program `pid` leads (ngterm-pty starts it in a session of its own,

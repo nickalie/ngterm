@@ -16,6 +16,7 @@ fn grouped(pid: i32, started: u64, group: i32, foreground: i32) -> ProcessEntry 
     ProcessEntry {
         record: record(pid, started, group, foreground),
         parent: 1,
+        activity: Activity::Running,
     }
 }
 
@@ -24,6 +25,7 @@ fn child(pid: i32, started: u64, parent: i32) -> ProcessEntry {
     ProcessEntry {
         record: record(pid, started, pid, 0),
         parent,
+        activity: Activity::Running,
     }
 }
 
@@ -164,4 +166,133 @@ fn the_live_table_holds_this_test_process_with_its_parent() {
     // the parent outlives the test and started before it
     let parent = table.iter().find(|entry| entry.record.pid == own.parent).unwrap();
     assert!(parent.record.started <= own.record.started, "{parent:?} {own:?}");
+}
+
+/// The shell 100, whose job 300 and 301 was read before its kill.
+fn left() -> Hangup {
+    Hangup {
+        shell: record(100, 10, 100, 300),
+        job: vec![record(300, 11, 300, 300), record(301, 12, 300, 300)],
+    }
+}
+
+fn with(activity: Activity, entry: ProcessEntry) -> ProcessEntry {
+    ProcessEntry { activity, ..entry }
+}
+
+fn stopped(pid: i32, started: u64) -> ProcessEntry {
+    with(Activity::Stopped, grouped(pid, started, 300, 300))
+}
+
+fn running_shell() -> ProcessEntry {
+    grouped(100, 10, 100, 300)
+}
+
+/// The signals a sweeper sent, each with the pid it went to.
+type Sent = Arc<Mutex<Vec<(Signal, i32)>>>;
+
+/// A sweeper whose reads give `tables` in turn, the last one again and again, and the signals it sends.
+fn scripted(tables: Vec<Option<Vec<ProcessEntry>>>) -> (Sweeper, Sent) {
+    let sent = Arc::new(Mutex::new(Vec::new()));
+    let log = Arc::clone(&sent);
+    let tables = Mutex::new(VecDeque::from(tables));
+    let sweeper = Sweeper::new(
+        Box::new(move || {
+            let mut tables = tables.lock().unwrap();
+            if tables.len() > 1 {
+                tables.pop_front().unwrap()
+            } else {
+                tables.front().cloned().flatten()
+            }
+        }),
+        Box::new(move |signal, record| log.lock().unwrap().push((signal, record.pid))),
+    );
+    (sweeper, sent)
+}
+
+#[test]
+fn a_hangup_carries_the_shell_beside_its_foreground_job() {
+    let table = if cfg!(windows) {
+        [child(100, 10, 1), child(300, 11, 100), child(400, 13, 1)]
+    } else {
+        [running_shell(), grouped(300, 11, 300, 300), grouped(400, 13, 400, 400)]
+    };
+    let left = hangup(100, &table).unwrap();
+    assert_eq!(left.shell, table[0].record);
+    assert_eq!(left.job, [table[1].record]);
+    assert_eq!(hangup(400, &table), None, "a shell running nothing");
+    assert_eq!(hangup(999, &table), None, "a shell the table does not hold");
+}
+
+#[test]
+fn nothing_is_resumable_while_the_shell_still_runs() {
+    assert_eq!(stopped_survivors(&left(), &[running_shell(), stopped(300, 11)]), None);
+    let shell = with(Activity::Stopped, running_shell());
+    assert_eq!(stopped_survivors(&left(), &[shell, stopped(300, 11)]), None);
+}
+
+#[test]
+fn once_the_shell_is_gone_only_stopped_survivors_are_resumable() {
+    // 100 is another process by now, 301 runs, 400 was never of the job
+    let table = [
+        grouped(100, 77, 100, 100),
+        stopped(300, 11),
+        grouped(301, 12, 300, 300),
+        stopped(400, 13),
+    ];
+    assert_eq!(
+        stopped_survivors(&left(), &table),
+        Some(vec![record(300, 11, 300, 300)])
+    );
+    assert_eq!(
+        stopped_survivors(&left(), &[stopped(300, 99)]),
+        Some(Vec::new()),
+        "a stopped process that took the job's pid"
+    );
+    let unreaped = with(Activity::Ended, running_shell());
+    assert_eq!(
+        stopped_survivors(&left(), &[unreaped, stopped(300, 11)]),
+        Some(vec![record(300, 11, 300, 300)]),
+        "a shell that ended and is not reaped"
+    );
+}
+
+#[test]
+fn a_stopped_job_is_continued_once_its_shell_exits() {
+    let before = Some(vec![running_shell(), stopped(300, 11)]);
+    let (sweeper, sent) = scripted(vec![before.clone(), None, before, Some(vec![stopped(300, 11)])]);
+    sweeper.continue_within(&left(), Duration::from_secs(60), Duration::ZERO);
+    assert_eq!(*sent.lock().unwrap(), [(Signal::Continue, 300)]);
+}
+
+#[test]
+fn a_job_is_left_alone_when_its_shells_exit_is_not_seen() {
+    for table in [Some(vec![running_shell(), stopped(300, 11)]), None] {
+        let (sweeper, sent) = scripted(vec![table]);
+        sweeper.continue_within(&left(), Duration::ZERO, Duration::ZERO);
+        assert!(sent.lock().unwrap().is_empty());
+    }
+}
+
+#[test]
+fn a_job_whose_shell_is_gone_is_hung_up_then_continued_before_the_call_returns() {
+    let (sweeper, sent) = scripted(vec![Some(vec![stopped(300, 11), grouped(301, 12, 300, 300)])]);
+    sweeper.hang_up(left());
+    assert_eq!(
+        *sent.lock().unwrap(),
+        [(Signal::HangUp, 300), (Signal::HangUp, 301), (Signal::Continue, 300)]
+    );
+}
+
+#[test]
+fn a_job_whose_shell_still_ends_is_continued_after_the_call() {
+    let before = Some(vec![running_shell(), stopped(300, 11)]);
+    let (sweeper, sent) = scripted(vec![before.clone(), before, Some(vec![stopped(300, 11)])]);
+    sweeper.hang_up(left());
+    let deadline = Instant::now() + Duration::from_secs(60);
+    while sent.lock().unwrap().len() < 2 {
+        assert!(Instant::now() < deadline, "the stopped job was never continued");
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    assert_eq!(*sent.lock().unwrap(), [(Signal::HangUp, 300), (Signal::Continue, 300)]);
 }

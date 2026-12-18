@@ -37,7 +37,7 @@ impl From<WriteError> for PaneError {
 #[derive(Debug)]
 pub(crate) struct Tty {
     #[cfg(unix)]
-    master: std::os::fd::OwnedFd,
+    pub(crate) master: std::os::fd::OwnedFd,
     /// The pane's program and the job its tree runs in, never held open from here.
     #[cfg(windows)]
     child: (u32, ngterm_pty::JobView),

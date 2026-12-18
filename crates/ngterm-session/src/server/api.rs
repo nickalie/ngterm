@@ -19,7 +19,8 @@
 //!   order. Without `force` its program's process group is hung up (on Windows its job ended); with `force`, the
 //!   hangup, then a kill of the group and of every other process of its session ([`Pane::kill`]). [`KillOutcome::Killed`]
 //!   only once the program's end is recorded; then the foreground job its shell had left is hung up as well, read
-//!   before the kill (upstream's `ProcessSweeper`, which `ZmxClient` ran on the client side). A name with no running
+//!   before the kill, and continued where it is stopped, so it acts on the hangup (upstream's `ProcessSweeper`, which
+//!   `ZmxClient` ran on the client side; [`Sweeper::hang_up`]). A name with no running
 //!   session is [`KillOutcome::Gone`], which `SessionHost` reports as `StaleSocket`; a program that outlived the
 //!   hangup, or a signal that failed, is [`KillOutcome::Failed`] with the reason.
 //! - [`ApiRequest::Screen`]: the session's own terminal, which always has the leader's layout, read with its revision
@@ -213,19 +214,19 @@ fn kill(panes: &Panes, names: &[String], force: bool, jobs: &Sweeper) -> Vec<Kil
         .collect()
 }
 
-/// The session `name` killed ([`Pane::kill`]); once it ended, the foreground job its shell left hung up.
+/// The session `name` killed ([`Pane::kill`]); once it ended, the foreground job its shell left hung up and, where
+/// stopped, continued.
 fn kill_one(panes: &Panes, name: &str, force: bool, jobs: &Sweeper) -> KillOutcome {
     let Ok(pane) = running(panes, name) else {
         return KillOutcome::Gone;
     };
     // read before the kill: the shell's terminal names its foreground group only while the shell runs
-    let job = i32::try_from(pane.pid())
-        .ok()
-        .and_then(|shell| jobs.foreground_job(shell))
-        .unwrap_or_default();
+    let left = i32::try_from(pane.pid()).ok().and_then(|shell| jobs.hangup(shell));
     match pane.kill(force) {
         Ok(true) => {
-            jobs.send(Signal::HangUp, &job);
+            if let Some(left) = left {
+                jobs.hang_up(left);
+            }
             KillOutcome::Killed
         }
         Ok(false) => KillOutcome::Failed(format!(
@@ -380,7 +381,7 @@ mod tests {
     use std::sync::{Arc, Mutex, PoisonError};
 
     use super::*;
-    use crate::job::ProcessEntry;
+    use crate::job::{Activity, ProcessEntry};
 
     fn terminal() -> vt::Terminal {
         vt::Terminal::new(80, 24).unwrap()
@@ -491,6 +492,7 @@ mod tests {
                 foreground,
             },
             parent,
+            activity: Activity::Running,
         }
     }
 

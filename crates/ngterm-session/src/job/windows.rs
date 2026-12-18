@@ -25,7 +25,7 @@ use windows_sys::Win32::System::Threading::{
     PROCESS_TERMINATE, TerminateProcess,
 };
 
-use super::{ProcessEntry, Signal};
+use super::{Activity, ProcessEntry, Signal};
 
 /// The exit code a terminated job process gets, herdr's.
 const TERMINATED: u32 = 1;
@@ -41,10 +41,14 @@ pub(super) fn read_table() -> Option<Vec<ProcessEntry>> {
     Some(snapshot()?.into_iter().filter_map(entry).collect())
 }
 
-/// Ends the process of `record`: Windows has no hangup to send, and a console that closes ends what it ran. A
+/// Ends the process of `record`, but for a [`Signal::Continue`], which does nothing: Windows stops no job. Windows has
+/// no hangup to send either, and a console that closes ends what it ran. A
 /// process that now holds the record's pid but was created at another time is a later one, and is left alone; the
 /// handle checked is the handle ended, so the pid cannot change hands in between.
-pub(super) fn signal(_signal: Signal, record: &ProcessRecord) {
+pub(super) fn signal(signal: Signal, record: &ProcessRecord) {
+    if signal == Signal::Continue {
+        return;
+    }
     let Some(process) = u32::try_from(record.pid)
         .ok()
         .and_then(|pid| open(pid, PROCESS_TERMINATE | PROCESS_QUERY_LIMITED_INFORMATION))
@@ -72,6 +76,7 @@ fn entry(process: Snapshotted) -> Option<ProcessEntry> {
             foreground: 0,
         },
         parent: parent(&handle)?,
+        activity: Activity::Running,
     })
 }
 
@@ -214,6 +219,7 @@ mod tests {
                 ..record
             },
         );
+        signal(Signal::Continue, &record);
         assert_eq!(child.try_wait().unwrap(), None, "still running");
         signal(Signal::Kill, &record);
         assert_eq!(child.wait().unwrap().code(), Some(i32::try_from(TERMINATED).unwrap()));

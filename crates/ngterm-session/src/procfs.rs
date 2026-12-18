@@ -8,7 +8,7 @@
 
 use ngterm_host::{ProcessRecord, ProcessStat};
 
-use crate::job::ProcessEntry;
+use crate::job::{Activity, ProcessEntry};
 
 /// The pid before a stat line's command name and the fields after it: `state(0) ppid(1) pgrp(2) session(3) tty_nr(4)
 /// tpgid(5) ... starttime(19)`. `None` for a malformed line.
@@ -40,13 +40,19 @@ pub fn parse_record(line: &[u8]) -> Option<ProcessRecord> {
     })
 }
 
-/// The job table's entry in a stat line: [`parse_record`]'s record and the parent. `None` for a malformed line.
+/// The job table's entry in a stat line: [`parse_record`]'s record, the parent and the state (`T` is a job-control
+/// stop, `Z` and `X` a process that ended; a tracer's `t` is no stop a `SIGCONT` ends). `None` for a malformed line.
 #[must_use]
 pub fn parse_entry(line: &[u8]) -> Option<ProcessEntry> {
     let (_, fields) = split_stat(line)?;
     Some(ProcessEntry {
         record: parse_record(line)?,
         parent: field(&fields, 1)?,
+        activity: match *fields.first()? {
+            "T" => Activity::Stopped,
+            "Z" | "X" => Activity::Ended,
+            _ => Activity::Running,
+        },
     })
 }
 
@@ -250,7 +256,12 @@ mod tests {
             foreground: 4260,
         };
         assert_eq!(parse_record(LINE), Some(record));
-        assert_eq!(parse_entry(LINE), Some(ProcessEntry { record, parent: 4200 }));
+        let entry = ProcessEntry {
+            record,
+            parent: 4200,
+            activity: Activity::Running,
+        };
+        assert_eq!(parse_entry(LINE), Some(entry));
         assert_eq!(parse_record(b"17 (x) S 1 17 17 0 -1"), None);
         assert_eq!(parse_entry(b"17 (x) S 1 17 17 0 -1"), None);
         assert_eq!(parse_record(b""), None);
@@ -328,7 +339,27 @@ mod tests {
             foreground: 20,
         };
         assert_eq!(parse_record(cut), Some(record));
-        assert_eq!(parse_entry(cut), Some(ProcessEntry { record, parent: 1 }));
+        let entry = ProcessEntry {
+            record,
+            parent: 1,
+            activity: Activity::Running,
+        };
+        assert_eq!(parse_entry(cut), Some(entry));
+    }
+
+    #[test]
+    fn a_stat_lines_state_tells_a_stopped_process_from_a_running_and_an_ended_one() {
+        let activity = |state: &str| {
+            let line = format!("9 (a) T) {state} 1 9 9 34817 9 4194560 0 0 0 0 1 2 0 0 20 0 1 0 77 0 0");
+            parse_entry(line.as_bytes()).map(|entry| entry.activity)
+        };
+        assert_eq!(activity("T"), Some(Activity::Stopped));
+        for running in ["R", "S", "D", "t"] {
+            assert_eq!(activity(running), Some(Activity::Running), "{running}");
+        }
+        for ended in ["Z", "X"] {
+            assert_eq!(activity(ended), Some(Activity::Ended), "{ended}");
+        }
     }
 
     #[test]

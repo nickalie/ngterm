@@ -25,7 +25,7 @@ use ngterm_host::{HostError, KillOutcome, LiveScreen, LiveSessionRecord, Process
 use ngterm_session::client::creating::Creating;
 use ngterm_session::client::{AttachEvent, Client, KILL_WAIT};
 use ngterm_session::host::ServerHost;
-use ngterm_session::job::{ProcessEntry, Signal, Sweeper};
+use ngterm_session::job::{Activity, ProcessEntry, Signal, Sweeper};
 use ngterm_session::protocol::{
     ApiError, ApiErrorKind, ApiRequest, ApiResponse, AttachRequest, KillResult, ReplyMetadata, Screen, SessionRecord,
     SessionSpec,
@@ -404,10 +404,12 @@ fn job_table() -> Vec<ProcessEntry> {
         ProcessEntry {
             record: shell,
             parent: 1,
+            activity: Activity::Running,
         },
         ProcessEntry {
             record: job,
             parent: 10,
+            activity: Activity::Running,
         },
     ]
 }
@@ -1036,6 +1038,116 @@ fn a_stopped_session_leaves_the_others_leaders_and_jobs_readable() -> TestResult
     drop(host);
     assert_eq!(server.stopped()?, StopReason::Idle);
     Ok(())
+}
+
+/// Names the job's script to [`orphaned_job_helper_leads_a_terminal`].
+#[cfg(unix)]
+const ORPHANED_JOB: &str = "T_ORPHANED_JOB";
+
+/// Not a test of its own: the program of [`kill_with_a_stopped_job`]'s session. It gives its terminal's foreground to
+/// a job whose parent is gone. The kernel continues a stopped job only as its group becomes orphaned, so a stop of
+/// this one lasts past the program's end, as the stop in upstream's #1160 did.
+#[cfg(unix)]
+#[test]
+#[ignore = "the stopped job tests' session leader"]
+fn orphaned_job_helper_leads_a_terminal() {
+    use std::os::unix::process::CommandExt as _;
+
+    let Some(script) = std::env::var_os(ORPHANED_JOB) else {
+        return;
+    };
+    let mut parent = std::process::Command::new("/bin/sh")
+        .args(["-c", "/bin/sh \"$0\" &"])
+        .arg(script)
+        .process_group(0)
+        .spawn()
+        .unwrap();
+    let group = libc::pid_t::try_from(parent.id()).unwrap();
+    parent.wait().unwrap();
+    // SAFETY: `tcsetpgrp` takes no memory; the group is this session's, held by the job.
+    assert_eq!(unsafe { libc::tcsetpgrp(0, group) }, 0);
+    loop {
+        thread::sleep(PATIENCE);
+    }
+}
+
+/// Ends the job when the test does, however it ends.
+#[cfg(unix)]
+struct Reap(i32);
+
+#[cfg(unix)]
+impl Drop for Reap {
+    fn drop(&mut self) {
+        // SAFETY: the signal targets only this test's own job, which nothing reaps while the test runs it.
+        unsafe { libc::kill(self.0, libc::SIGKILL) };
+    }
+}
+
+/// Kills a session whose foreground job is stopped and catches `SIGHUP`: the job gets to run its handler.
+#[cfg(unix)]
+fn kill_with_a_stopped_job(force: bool) -> TestResult {
+    let root = tempfile::tempdir()?;
+    let (script, ready) = (root.path().join("job.sh"), root.path().join("ready"));
+    let hung_up = root.path().join("hup");
+    std::fs::write(
+        &script,
+        format!(
+            "trap ': > \"{}\"; exit 0' HUP\n: > \"{}\"\nwhile :; do :; done\n",
+            hung_up.display(),
+            ready.display()
+        ),
+    )?;
+    let server = Server::start()?;
+    let host = host(server.directory())?;
+    let executable = std::env::current_exe()?;
+    let mut leader = spec(&[
+        executable.to_str().ok_or("the test's path is not UTF-8")?,
+        "--ignored",
+        "--exact",
+        "orphaned_job_helper_leads_a_terminal",
+    ]);
+    leader
+        .env
+        .push((ORPHANED_JOB.to_owned(), script.to_string_lossy().into_owned()));
+    create_detached(&server, "ngterm-stopped-job", leader)?;
+    let shell = listed(&host, "ngterm-stopped-job")?.leader_pid.ok_or("no leader")?;
+    support::wait_for("the job's trap", || ready.exists(), |set| *set);
+    let job = running_job(&host, shell);
+    let [process] = job[..] else {
+        return Err(format!("not one process: {job:?}").into());
+    };
+    let _reap = Reap(process.pid);
+    signal(process.pid, libc::SIGSTOP);
+    support::wait_for(
+        "the job's stop",
+        || ngterm_session::job::read_table().unwrap_or_default(),
+        |table| {
+            table
+                .iter()
+                .any(|entry| entry.record.pid == process.pid && entry.activity == Activity::Stopped)
+        },
+    );
+
+    assert_eq!(host.kill("ngterm-stopped-job", force), KillOutcome::Killed);
+    support::wait_for("the job's hangup handler", || hung_up.exists(), |ran| *ran);
+    support::wait_for("the job's end", || host.job_running(&job), |running| !running);
+    drop(host);
+    assert_eq!(server.stopped()?, StopReason::Idle);
+    Ok(())
+}
+
+/// Upstream's #1160: a stopped job keeps the hangup pending, so it sat stopped and orphaned.
+#[cfg(unix)]
+#[test]
+fn a_kill_continues_the_stopped_job_its_shell_left() -> TestResult {
+    kill_with_a_stopped_job(false)
+}
+
+/// The same within the grace before a forced kill ends the whole session.
+#[cfg(unix)]
+#[test]
+fn a_forced_kill_lets_a_stopped_job_act_on_the_hangup() -> TestResult {
+    kill_with_a_stopped_job(true)
 }
 
 #[cfg(unix)]

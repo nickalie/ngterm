@@ -228,7 +228,8 @@ pub struct ProcessRecord {
 ///
 /// A confirmed [`SessionHost::kill`] or [`SessionHost::kill_batch`] also hangs up the foreground job the killed
 /// daemon's shell leaves running, as closing a terminal would have (upstream's `ProcessSweeper`): the daemon signals
-/// only the shell's own process group, and a pane's program runs in another.
+/// only the shell's own process group, and a pane's program runs in another. A member of that job that is stopped is
+/// then continued, so it acts on the hangup (upstream's `ProcessResume`).
 pub trait SessionHost: Send + Sync {
     /// Whether the host binary is staged and usable.
     fn is_available(&self) -> bool;
