@@ -906,8 +906,10 @@ it no longer does:
 
 Texts with no upstream counterpart, each the build's own: `live.reset is not supported on this platform` (above),
 `keymap check is not supported by this build` and `phone NAME is not supported by this build` (until the feature
-lands; `test_registered_ahead_cli.py` asserts them), and on Windows an HTML page's refusal without the WebView2 Runtime, `the Microsoft Edge WebView2 Runtime is not
-installed; get it from <link>` (`ngterm-gpui`'s `html_overlay/webview2/runtime.rs`). No suite test asserts the other two.
+lands; `test_registered_ahead_cli.py` asserts them; until then `phone pair` does not check that the `--sshd` and
+`--sshd-config` files are usable), and on Windows an HTML page's refusal without the WebView2 Runtime,
+`the Microsoft Edge WebView2 Runtime is not installed; get it from <link>` (`ngterm-gpui`'s
+`html_overlay/webview2/runtime.rs`). No suite test asserts the other two.
 
 A request field with no upstream counterpart: `callerDrive`, the drive (`D:`) or share of a Windows `ngtermctl`'s
 directory, sent only with a page companion (`session overlay open --companion`) whose `--html` or `--cwd` is rooted

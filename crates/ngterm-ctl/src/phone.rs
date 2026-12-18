@@ -2,6 +2,8 @@
 //! Local-only: it never opens the control socket, so it has no `--socket`. The pairing is not in this build yet, so
 //! each subcommand parses and refuses.
 
+use std::net::IpAddr;
+
 use crate::Failure;
 
 /// `ngtermctl phone <subcommand>`.
@@ -26,6 +28,14 @@ enum PhoneCommand {
 }
 
 impl Phone {
+    /// What the parser cannot check, as a usage error's message.
+    pub fn check(&self) -> Result<(), String> {
+        match &self.command {
+            PhoneCommand::Pair(pair) => pair.validate(),
+            PhoneCommand::List(_) | PhoneCommand::Remove(_) | PhoneCommand::Push(_) => Ok(()),
+        }
+    }
+
     /// Runs the command.
     pub fn execute(&self) -> Result<(), Failure> {
         let name = match &self.command {
@@ -40,7 +50,20 @@ impl Phone {
 
 /// `ngtermctl phone pair`.
 #[derive(Debug, clap::Args)]
-#[command(about = "Show a code the ngterm phone app scans to pair, and confirm the phone that scans it.")]
+#[command(
+    about = "Show a code the ngterm phone app scans to pair, and confirm the phone that scans it.",
+    long_about = "The code holds a throwaway login that sshd accepts for five minutes, only to ask for the phone's \
+                  own key as one restricted entry in ~/.ssh/authorized_keys; the first phone to do so uses it up. The \
+                  phone is added only once you confirm it here, after checking that the phone shows the same six \
+                  digits; any other answer, no answer within two minutes, or Ctrl-C declines it. Needs a terminal. \
+                  Refused when sshd runs a ForceCommand for this user; a ForceCommand matching only some client \
+                  addresses cannot be seen here, so pair only through an sshd without one. Only the sshd on the \
+                  code's port is checked: any other sshd reading the same keys file must also honor the code's \
+                  command and refuse it tunnels. For an ssh server other than the system one, such as Homebrew's \
+                  OpenSSH, name it with --sshd and, when it runs with -f, its --sshd-config; pass --port when its \
+                  port comes from -p or a ListenAddress. Pairing checks the policy of the config named, so it must \
+                  be the one the listener runs, with no -o overriding it."
+)]
 #[expect(
     dead_code,
     reason = "the options parse, and the pairing that reads them is not built yet"
@@ -72,6 +95,31 @@ pub struct Pair {
         help = "Also print the code as text, for a phone without a camera; it stays in the terminal's scrollback."
     )]
     show_code: bool,
+}
+
+impl Pair {
+    /// Upstream's `validate()`, without its checks of the `--sshd` and `--sshd-config` files.
+    fn validate(&self) -> Result<(), String> {
+        if self.port.is_some_and(|port| !(1..=65535).contains(&port)) {
+            return Err("--port must be 1 to 65535".to_owned());
+        }
+        if self.address.as_deref().is_some_and(|address| !is_dialable(address)) {
+            return Err("--address must be one IP address or DNS name".to_owned());
+        }
+        Ok(())
+    }
+}
+
+/// If `address` is one IP address or one DNS name (upstream's `PairingCode.isDialable`).
+fn is_dialable(address: &str) -> bool {
+    address.parse::<IpAddr>().is_ok()
+        || address.len() <= 253
+            && address.split('.').all(|label| {
+                (1..=63).contains(&label.len())
+                    && !label.starts_with('-')
+                    && !label.ends_with('-')
+                    && label.bytes().all(|byte| byte.is_ascii_alphanumeric() || byte == b'-')
+            })
 }
 
 /// `ngtermctl phone list`.
@@ -165,6 +213,51 @@ mod tests {
             assert_eq!(
                 refusal(argv),
                 Some(format!("phone {name} is not supported by this build"))
+            );
+        }
+    }
+
+    #[test]
+    fn pair_refuses_a_port_or_an_address_no_phone_can_dial() {
+        let check = |option: &str, value: &str| {
+            Ngtermctl::try_parse_from(["ngtermctl", "phone", "pair", option, value])
+                .unwrap()
+                .command
+                .validate()
+        };
+        for port in ["1", "65535"] {
+            assert_eq!(check("--port", port), Ok(()), "{port}");
+        }
+        for port in ["0", "65536"] {
+            assert_eq!(
+                check("--port", port),
+                Err("--port must be 1 to 65535".to_owned()),
+                "{port}"
+            );
+        }
+        let label = "a".repeat(63);
+        let longest = [label.as_str(), &label, &label, &label[..61]].join(".");
+        for address in ["10.0.0.1", "fe80::1", "box", "my-box.example.com", &longest] {
+            assert_eq!(check("--address", address), Ok(()), "{address}");
+        }
+        let (long_label, long_name) = ("a".repeat(64), format!("{longest}a"));
+        for address in [
+            "",
+            "a b",
+            "user@box",
+            "box:22",
+            "box.",
+            "a..b",
+            "box-",
+            "a.-b",
+            "bücher.de",
+            &long_label,
+            &long_name,
+        ] {
+            assert_eq!(
+                check("--address", address),
+                Err("--address must be one IP address or DNS name".to_owned()),
+                "{address}"
             );
         }
     }

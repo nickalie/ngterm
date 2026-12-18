@@ -158,7 +158,8 @@ impl Command {
             Self::Update(command) => command.check(),
             Self::Question(command) => command.check(),
             Self::Remote(command) => command.check(),
-            Self::Phone(_) | Self::Paste(_) | Self::Server(_) | Self::Clipboard(_) | Self::Version(_) => Ok(()),
+            Self::Phone(command) => command.check(),
+            Self::Paste(_) | Self::Server(_) | Self::Clipboard(_) | Self::Version(_) => Ok(()),
         }
     }
 
