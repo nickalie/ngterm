@@ -12,13 +12,13 @@
 //! attaches again. A new leader not listed within the reply's wait answers unverified, and a follow
 //! ([`super::restart_follow`]) publishes it if it shows up later.
 
-use std::collections::HashSet;
+use std::collections::HashMap;
 use std::path::Path;
 use std::sync::mpsc::{self, Receiver, TryRecvError};
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::{Duration, Instant};
 
-use ngterm_host::{KillOutcome, ProcessRecord, Surface};
+use ngterm_host::{KillOutcome, LiveSessionRecord, ProcessRecord, Surface};
 use ngterm_proto::{ControlRestartReceipt, ControlResult, Response};
 use uuid::Uuid;
 
@@ -42,8 +42,6 @@ const HANGUP_GRACE: Duration = Duration::from_secs(1);
 const KILL_GRACE: Duration = Duration::from_millis(500);
 /// The pause between probes.
 const POLL: Duration = Duration::from_millis(100);
-/// The longest one listing in the reply's wait holds the main loop: the session client's own call timeout.
-const LISTING: Duration = Duration::from_secs(3);
 
 /// One restart in flight.
 pub(crate) struct Job {
@@ -79,9 +77,8 @@ fn later(step: impl FnOnce(&mut Core) -> Dispatched + Send + 'static) -> Dispatc
     }
 }
 
-/// The leader pid the listing reports for `daemon` once it differs from `other_than`.
-fn listed_shell(core: &Core, daemon: &str, other_than: Option<i32>) -> Option<i32> {
-    let records = core.live.host()?.list().ok()?;
+/// The leader pid `records` report for `daemon` once it differs from `other_than`.
+pub(crate) fn leader_in(records: Vec<LiveSessionRecord>, daemon: &str, other_than: Option<i32>) -> Option<i32> {
     records
         .into_iter()
         .find(|record| record.name == daemon)?
@@ -89,17 +86,10 @@ fn listed_shell(core: &Core, daemon: &str, other_than: Option<i32>) -> Option<i3
         .filter(|pid| Some(*pid) != other_than)
 }
 
-/// [`listed_shell`] within the reply's wait, so a stalled session server cannot hold the reply past `deadline`.
-fn listed_shell_by(core: &Core, daemon: &str, other_than: Option<i32>, deadline: Instant) -> Option<i32> {
-    let left = deadline
-        .checked_duration_since(Instant::now())
-        .filter(|left| !left.is_zero())?;
-    let records = core.live.host()?.list_within(left.min(LISTING)).ok()?;
-    records
-        .into_iter()
-        .find(|record| record.name == daemon)?
-        .leader_pid
-        .filter(|pid| Some(*pid) != other_than)
+/// [`leader_in`] the main loop's listing, which no stalled session server holds past a restart's reply.
+fn listed_shell(core: &Core, daemon: &str, other_than: Option<i32>) -> Option<i32> {
+    let host = core.live.host()?;
+    leader_in(core.live.list_on_main_loop(&**host).ok()?, daemon, other_than)
 }
 
 fn find_old_shell(core: &mut Core, job: Job, deadline: Instant) -> Dispatched {
@@ -110,7 +100,7 @@ fn find_old_shell(core: &mut Core, job: Job, deadline: Instant) -> Dispatched {
         .restarting
         .lock()
         .unwrap_or_else(PoisonError::into_inner)
-        .contains(&job.token);
+        .contains_key(&job.token);
     let old = if busy || core.live.claimed_exits.contains(&job.token) {
         None
     } else {
@@ -131,7 +121,7 @@ fn find_old_shell(core: &mut Core, job: Job, deadline: Instant) -> Dispatched {
 /// them.
 struct RestartGuard {
     token: String,
-    active: Arc<Mutex<HashSet<String>>>,
+    active: Arc<Mutex<HashMap<String, Option<Instant>>>>,
     _hold: RestartHold,
 }
 
@@ -141,7 +131,7 @@ impl RestartGuard {
         active
             .lock()
             .unwrap_or_else(PoisonError::into_inner)
-            .insert(token.clone());
+            .insert(token.clone(), None);
         let hold = core.live.restart_holds.hold(identity);
         Self {
             token,
@@ -370,6 +360,15 @@ fn rebuild(core: &mut Core, mut job: Job, ending: &Ending) -> Dispatched {
             .held_session(job.session)
             .map(crate::model::Session::primary_respawns),
     };
+    if let Some(due) = core
+        .live
+        .restarting
+        .lock()
+        .unwrap_or_else(PoisonError::into_inner)
+        .get_mut(&job.token)
+    {
+        *due = Some(launched.at + core.live.restart_waits.shell);
+    }
     later(move |core| await_new_shell(core, job, launched))
 }
 
@@ -388,7 +387,7 @@ fn await_new_shell(core: &mut Core, job: Job, launched: Launched) -> Dispatched 
     // makes sure no claim outlives the rebuild
     core.live.claimed_exits.remove(&job.token);
     let deadline = launched.at + core.live.restart_waits.shell;
-    let Some(new) = listed_shell_by(core, &job.daemon, Some(launched.old), deadline) else {
+    let Some(new) = listed_shell(core, &job.daemon, Some(launched.old)) else {
         // a replacement whose attach already exited closed the pane: no new shell will show up
         if !pane_held(core, &job, &launched) {
             return unverified(launched.old);
@@ -424,7 +423,7 @@ fn await_new_shell(core: &mut Core, job: Job, launched: Launched) -> Dispatched 
 
 /// A held restart's new shell `new`, announced already, confirmed once it ran its program (upstream's `watch`).
 fn await_held_shell(core: &mut Core, job: Job, launched: Launched, new: i32, deadline: Instant) -> Dispatched {
-    match shell_state(core, &job.daemon, new, deadline) {
+    match shell_state(core, &job.daemon, new) {
         ShellState::Ran => confirmed(job, launched.old, new, launched.replayed),
         ShellState::Held if Instant::now() < deadline && pane_held(core, &job, &launched) => {
             later(move |core| await_held_shell(core, job, launched, new, deadline))
@@ -456,9 +455,8 @@ enum ShellState {
 }
 
 /// Whether the daemon's shell `pid` still waits in its hold (upstream's `shellState`): an unreadable argv counts as run
-/// only while the daemon still names that pid within the reply's wait, as a setuid program withholds its argv, and so
-/// does a gone pid.
-fn shell_state(core: &Core, daemon: &str, pid: i32, deadline: Instant) -> ShellState {
+/// only while the daemon still names that pid, as a setuid program withholds its argv, and so does a gone pid.
+fn shell_state(core: &Core, daemon: &str, pid: i32) -> ShellState {
     if let Some(argv) = core.restore.table().and_then(|table| table.argv(pid)) {
         return if crate::command_restore::is_held_creation(&argv) {
             ShellState::Held
@@ -466,7 +464,7 @@ fn shell_state(core: &Core, daemon: &str, pid: i32, deadline: Instant) -> ShellS
             ShellState::Ran
         };
     }
-    if listed_shell_by(core, daemon, None, deadline) == Some(pid) {
+    if listed_shell(core, daemon, None) == Some(pid) {
         ShellState::Ran
     } else {
         ShellState::Gone
@@ -582,7 +580,7 @@ mod tests {
         let expired = Instant::now();
         let waiter = find_old_shell(&mut core, job(), expired);
         assert!(!waiter.finish_now(&mut core).ok);
-        assert!(core.live.restarting.lock().unwrap().contains(&job().token));
+        assert!(core.live.restarting.lock().unwrap().contains_key(&job().token));
         let launched = Launched {
             old: 100,
             replayed: None,

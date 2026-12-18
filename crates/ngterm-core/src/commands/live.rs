@@ -26,10 +26,10 @@ use std::cell::RefCell;
 use std::collections::{HashMap, HashSet};
 use std::fmt;
 use std::path::PathBuf;
-use std::sync::{Arc, Mutex};
-use std::time::Instant;
+use std::sync::{Arc, Mutex, PoisonError};
+use std::time::{Duration, Instant};
 
-use ngterm_host::SessionHost;
+use ngterm_host::{HostError, LiveSessionRecord, SessionHost};
 use ngterm_proto::command::LiveCmd;
 use ngterm_proto::{Command, ControlLiveEndpoint};
 use uuid::Uuid;
@@ -115,8 +115,9 @@ pub(crate) struct LiveRuntime {
     pub(crate) claimed_exits: HashSet<String>,
     /// Only while a restart's host kill runs: the first claimed exit, replayed if the kill is not confirmed.
     pub(crate) pending_kill_exits: HashMap<String, Option<(Uuid, Instant)>>,
-    /// Restarts holding a pane until their final reply, independently of the old terminal's exit claim.
-    pub(crate) restarting: Arc<Mutex<HashSet<String>>>,
+    /// Restarts holding a pane until their final reply, independently of the old terminal's exit claim, with the time
+    /// each reply is due once its new terminal is requested.
+    pub(crate) restarting: Arc<Mutex<HashMap<String, Option<Instant>>>>,
     /// Each pane's restart holds, which list it running in the origin catalog while its shell is replaced.
     pub(crate) restart_holds: super::restart_follow::RestartHolds,
     /// Each pane's restart still looking for its new shell past the reply.
@@ -141,7 +142,31 @@ impl fmt::Debug for LiveRuntime {
     }
 }
 
+/// The longest one main-loop listing holds a restart's reply: the session client's own call timeout.
+const LISTING: Duration = Duration::from_secs(3);
+
 impl LiveRuntime {
+    /// Lists `host`'s daemons on the main loop. While a restart waits to reply, the listing takes no longer than that
+    /// reply has left, so a stalled session server cannot hold the reply past its wait.
+    pub(crate) fn list_on_main_loop(&self, host: &dyn SessionHost) -> Result<Vec<LiveSessionRecord>, HostError> {
+        let due = self
+            .restarting
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .values()
+            .flatten()
+            .min()
+            .copied();
+        let Some(due) = due else {
+            return host.list();
+        };
+        let left = due.saturating_duration_since(Instant::now());
+        if left.is_zero() {
+            return Err(HostError("a restart's reply is due".to_owned()));
+        }
+        host.list_within(left.min(LISTING))
+    }
+
     /// The installed host; `None` when this instance has no session host.
     pub(crate) fn host(&self) -> Option<&Arc<dyn SessionHost>> {
         self.host.as_ref()

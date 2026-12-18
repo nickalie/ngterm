@@ -149,13 +149,10 @@ impl Core {
                     if halt.load(Ordering::Relaxed) {
                         return;
                     }
-                    let listed = host.list().ok().and_then(|records| {
-                        records
-                            .into_iter()
-                            .find(|record| record.name == name)
-                            .and_then(|record| record.leader_pid)
-                            .filter(|pid| *pid != old)
-                    });
+                    let listed = host
+                        .list()
+                        .ok()
+                        .and_then(|records| super::restart_live::leader_in(records, &name, Some(old)));
                     if let Some(pid) = listed {
                         break FollowEnd::Leader(pid);
                     }
@@ -232,7 +229,7 @@ impl Core {
             .restarting
             .lock()
             .unwrap_or_else(PoisonError::into_inner)
-            .contains(token)
+            .contains_key(token)
     }
 
     pub(crate) fn restart_follows_waiting(&self) -> bool {
