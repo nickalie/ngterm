@@ -57,37 +57,48 @@ pub(super) fn ask<T: Transport>(state: &Rc<State<T>>, check: EndCheck) {
     };
     let key = check.key;
     let hurry = Rc::new(Notify::new());
-    let task = tokio::task::spawn_local(settle(Rc::clone(state), check, question, Rc::clone(&hurry)));
+    let task = {
+        let (state, hurry) = (Rc::clone(state), Rc::clone(&hurry));
+        tokio::task::spawn_local(async move {
+            let outcome = settle(&state, &check, &question, &hurry).await;
+            decide(&state, check.key, outcome);
+        })
+    };
     state.panes.borrow_mut().asks(key, task.abort_handle(), hurry);
 }
 
-async fn settle<T: Transport>(state: Rc<State<T>>, check: EndCheck, question: Question, hurry: Rc<Notify>) {
+async fn settle<T: Transport>(
+    state: &Rc<State<T>>,
+    check: &EndCheck,
+    question: &Question,
+    hurry: &Notify,
+) -> EndOutcome {
     let (mut stopped, mut failures) = (0, 0);
     loop {
-        match read(&state, &check, &question).await {
-            Told::Runs => return decide(&state, check.key, EndOutcome::Runs),
-            Told::Stopped { listed: false } => return conclude(&state, &check, true, EndOutcome::Gone).await,
-            _ if question.shown_exited => return,
-            Told::Never => return conclude(&state, &check, question.gone, EndOutcome::Exited).await,
+        match read(state, check, question).await {
+            Told::Runs => return EndOutcome::Runs,
+            Told::Stopped { listed: false } => return relist(state, check).await.unwrap_or(EndOutcome::Gone),
+            _ if question.shown_exited => return EndOutcome::Exited,
+            Told::Never if question.gone => return relist(state, check).await.unwrap_or(EndOutcome::Exited),
+            Told::Never => return EndOutcome::Exited,
             Told::Stopped { listed: true } => {
                 stopped += 1;
                 if stopped >= READS {
                     // not `live tree`, which leaves out a session whose panes do not run
-                    let outcome = if question.gone {
+                    return if question.gone {
                         EndOutcome::Missing
                     } else {
                         EndOutcome::Exited
                     };
-                    return decide(&state, check.key, outcome);
                 }
                 failures = 0;
-                unanswered(&state, check.key, None);
+                unanswered(state, check.key, None);
                 tokio::time::sleep(PAUSE).await;
             }
             Told::Nothing(reason) => {
                 stopped = 0;
                 failures += 1;
-                unanswered(&state, check.key, Some(reason));
+                unanswered(state, check.key, Some(reason));
                 let pause = retry_delay(failures).max(UNANSWERED_PAUSE);
                 if tokio::time::timeout(pause, hurry.notified()).await.is_ok() {
                     failures = 0;
@@ -131,13 +142,6 @@ fn refusal(result: &RemoteCommandResult) -> String {
     let said = said.as_deref().unwrap_or(&result.stderr);
     let line = said.lines().map(str::trim).rfind(|line| !line.is_empty());
     line.unwrap_or("no answer").to_owned()
-}
-
-/// Ends the pane. With `list`, the machine's listing is read first: a session it leaves out is gone, and `unread` is
-/// what a listing that fails leaves.
-async fn conclude<T: Transport>(state: &Rc<State<T>>, check: &EndCheck, list: bool, unread: EndOutcome) {
-    let outcome = if list { relist(state, check).await } else { None };
-    decide(state, check.key, outcome.unwrap_or(unread));
 }
 
 /// Whether the machine's listing still has the session, kept and reported as any other; `None` when it could not be read.
