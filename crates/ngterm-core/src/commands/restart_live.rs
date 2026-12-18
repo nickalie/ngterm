@@ -12,10 +12,9 @@
 //! attaches again. A new leader not listed within the reply's wait answers unverified, and a follow
 //! ([`super::restart_follow`]) publishes it if it shows up later.
 
-use std::collections::HashMap;
 use std::path::Path;
 use std::sync::mpsc::{self, Receiver, TryRecvError};
-use std::sync::{Arc, Mutex, PoisonError};
+use std::sync::{Arc, PoisonError};
 use std::time::{Duration, Instant};
 
 use ngterm_host::{KillOutcome, LiveSessionRecord, ProcessRecord, Surface};
@@ -78,18 +77,17 @@ fn later(step: impl FnOnce(&mut Core) -> Dispatched + Send + 'static) -> Dispatc
 }
 
 /// The leader pid `records` report for `daemon` once it differs from `other_than`.
-pub(crate) fn leader_in(records: Vec<LiveSessionRecord>, daemon: &str, other_than: Option<i32>) -> Option<i32> {
+pub(crate) fn leader_in(records: &[LiveSessionRecord], daemon: &str, other_than: Option<i32>) -> Option<i32> {
     records
-        .into_iter()
+        .iter()
         .find(|record| record.name == daemon)?
         .leader_pid
         .filter(|pid| Some(*pid) != other_than)
 }
 
-/// [`leader_in`] the main loop's listing, which no stalled session server holds past a restart's reply.
+/// [`leader_in`] the host's listing; `None` also when the listing failed.
 fn listed_shell(core: &Core, daemon: &str, other_than: Option<i32>) -> Option<i32> {
-    let host = core.live.host()?;
-    leader_in(core.live.list_on_main_loop(&**host).ok()?, daemon, other_than)
+    leader_in(&core.live.host()?.list().ok()?, daemon, other_than)
 }
 
 fn find_old_shell(core: &mut Core, job: Job, deadline: Instant) -> Dispatched {
@@ -121,7 +119,7 @@ fn find_old_shell(core: &mut Core, job: Job, deadline: Instant) -> Dispatched {
 /// them.
 struct RestartGuard {
     token: String,
-    active: Arc<Mutex<HashMap<String, Option<Instant>>>>,
+    active: super::live::main_loop_host::Restarting,
     _hold: RestartHold,
 }
 
@@ -455,7 +453,8 @@ enum ShellState {
 }
 
 /// Whether the daemon's shell `pid` still waits in its hold (upstream's `shellState`): an unreadable argv counts as run
-/// only while the daemon still names that pid, as a setuid program withholds its argv, and so does a gone pid.
+/// only while the daemon still names that pid, as a setuid program withholds its argv, and so does a gone pid. A
+/// listing that failed (another restart's reply due, a stalled server) tells nothing yet: the shell counts as held.
 fn shell_state(core: &Core, daemon: &str, pid: i32) -> ShellState {
     if let Some(argv) = core.restore.table().and_then(|table| table.argv(pid)) {
         return if crate::command_restore::is_held_creation(&argv) {
@@ -464,10 +463,10 @@ fn shell_state(core: &Core, daemon: &str, pid: i32) -> ShellState {
             ShellState::Ran
         };
     }
-    if listed_shell(core, daemon, None) == Some(pid) {
-        ShellState::Ran
-    } else {
-        ShellState::Gone
+    match core.live.host().map(|host| host.list()) {
+        Some(Err(_)) => ShellState::Held,
+        Some(Ok(records)) if leader_in(&records, daemon, None) == Some(pid) => ShellState::Ran,
+        _ => ShellState::Gone,
     }
 }
 

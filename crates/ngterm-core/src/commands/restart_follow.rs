@@ -152,7 +152,7 @@ impl Core {
                     let listed = host
                         .list()
                         .ok()
-                        .and_then(|records| super::restart_live::leader_in(records, &name, Some(old)));
+                        .and_then(|records| super::restart_live::leader_in(&records, &name, Some(old)));
                     if let Some(pid) = listed {
                         break FollowEnd::Leader(pid);
                     }

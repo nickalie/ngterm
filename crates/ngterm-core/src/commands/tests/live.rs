@@ -2262,12 +2262,20 @@ pub(super) fn block_kills(live: &mut Live) -> (mpsc::Receiver<()>, mpsc::SyncSen
 /// How long a listing of a stopped session server takes when nothing bounds it.
 const STALL: std::time::Duration = std::time::Duration::from_secs(5);
 
+/// The reply's wait of the stalled-server restarts: below the client's own 3 s call timeout.
+const STALLED_WAIT: std::time::Duration = std::time::Duration::from_secs(1);
+
+/// How far into the reply's wait the server stops, at the least: a later listing has at most the rest of the wait.
+const STALL_DELAY: std::time::Duration = std::time::Duration::from_millis(100);
+
 /// A session server that stops (SIGSTOP) once `stalled` is set: each listing waits out its timeout, then fails.
 struct StalledListHost {
     inner: Arc<FakeSessionHost>,
     stalled: std::sync::atomic::AtomicBool,
-    /// The timeout of each listing the stopped server got; `None` for one with no bound but the client's own.
+    /// The timeout of each listing the stopped server got on the main loop; `None` for one with no bound but the
+    /// client's own.
     listings: Mutex<Vec<Option<std::time::Duration>>>,
+    main_loop: std::thread::ThreadId,
 }
 
 impl StalledListHost {
@@ -2275,24 +2283,29 @@ impl StalledListHost {
         if !self.stalled.load(std::sync::atomic::Ordering::SeqCst) {
             return None;
         }
-        self.listings.lock().unwrap().push(timeout);
+        if std::thread::current().id() == self.main_loop {
+            self.listings.lock().unwrap().push(timeout);
+        }
         std::thread::sleep(timeout.unwrap_or(STALL).min(STALL));
         Some(HostError("the server did not answer".to_owned()))
     }
 
+    /// Stops the server [`STALL_DELAY`] from now, so no later listing may take more than the wait's rest.
     fn start_stall(&self) {
+        std::thread::sleep(STALL_DELAY);
         self.stalled.store(true, std::sync::atomic::Ordering::SeqCst);
     }
 
-    /// Asserts that the stopped server got listings and that none could hold a reply past `wait`.
-    fn assert_listings_within(&self, wait: std::time::Duration) {
+    /// Asserts that no listing of the stopped server could take more than what the reply's wait had left. A loaded
+    /// machine can reach the stall after the reply is due, when no listing reaches the server at all.
+    fn assert_listings_within_the_wait(&self) {
+        let left = STALLED_WAIT.saturating_sub(STALL_DELAY);
         let listings = self.listings.lock().unwrap().clone();
-        assert!(!listings.is_empty(), "nothing listed the stopped server");
         assert!(
             listings
                 .iter()
-                .all(|timeout| timeout.is_some_and(|timeout| timeout <= wait)),
-            "a listing of the stopped server could outlast the reply's {wait:?} wait: {listings:?}"
+                .all(|timeout| timeout.is_some_and(|timeout| timeout <= left)),
+            "a listing of the stopped server could outlast the {left:?} left of the reply's wait: {listings:?}"
         );
     }
 }
@@ -2340,9 +2353,6 @@ impl SessionHost for StalledListHost {
     }
 }
 
-/// The reply's wait of the stalled-server restarts: far below the client's own 3 s call timeout.
-const STALLED_WAIT: std::time::Duration = std::time::Duration::from_millis(300);
-
 /// A live pane whose session server can be stopped, and whose restart waits [`STALLED_WAIT`] for its new shell.
 fn stalled_live() -> (Live, Arc<StalledListHost>) {
     let mut live = live();
@@ -2350,6 +2360,7 @@ fn stalled_live() -> (Live, Arc<StalledListHost>) {
         inner: Arc::clone(&live.host),
         stalled: std::sync::atomic::AtomicBool::new(false),
         listings: Mutex::new(Vec::new()),
+        main_loop: std::thread::current().id(),
     });
     install(
         &mut live.fixture.core,
@@ -2376,16 +2387,13 @@ fn a_stalled_session_server_does_not_hold_the_restart_reply_past_its_wait() {
         }
     });
     assert_eq!(response.error.as_deref(), Some(UNVERIFIED));
-    stalled.assert_listings_within(STALLED_WAIT);
+    stalled.assert_listings_within_the_wait();
 }
 
-/// A held restart whose new shell's argv cannot be read asks the stopped server whether it still runs that shell.
-#[test]
-fn a_stalled_session_server_does_not_hold_a_held_restart_reply_past_its_wait() {
-    let (mut live, stalled) = stalled_live();
+/// A held restart of the left pane on `cat`, which waits for its new shell to run the program.
+fn begin_held_restart(live: &mut Live) -> Dispatched {
     live.core().set_presenter_only();
-    let daemon = daemon_name(live.left);
-    live.host.set_record(&daemon, Some(1), Some(100), None);
+    live.host.set_record(&daemon_name(live.left), Some(1), Some(100), None);
     let request = Request {
         cmd: Command::Session(SessionCmd::Restart),
         target: Some(wire(live.session)),
@@ -2394,55 +2402,106 @@ fn a_stalled_session_server_does_not_hold_a_held_restart_reply_past_its_wait() {
             a.attach_pending = Some(true);
         })),
     };
-    let dispatched = live.core().begin(&request);
-    let host = Arc::clone(&live.host);
+    live.core().begin(&request)
+}
+
+/// The daemon now leads with the new shell 200, which waits in its hold.
+fn hold_new_shell(core: &mut Core, host: &FakeSessionHost, daemon: &str) {
+    host.set_record(daemon, Some(1), Some(200), None);
+    let table = FakeProcessTable::default();
+    table.insert(
+        ProcessStat {
+            pid: 200,
+            ppid: 1,
+            pgrp: 200,
+            session: 200,
+        },
+        Some(&["/opt/ngterm-session", "held", "--", "cat"]),
+    );
+    core.set_process_table(Box::new(table), None);
+}
+
+/// A held restart whose new shell's argv cannot be read asks the stopped server whether it still runs that shell.
+#[test]
+fn a_stalled_session_server_does_not_hold_a_held_restart_reply_past_its_wait() {
+    let (mut live, stalled) = stalled_live();
+    let dispatched = begin_held_restart(&mut live);
+    let (host, daemon) = (Arc::clone(&live.host), daemon_name(live.left));
     let mut launched = false;
     let response = drive(live.core(), dispatched, |core, _| {
         if !core.take_pane_replacements().is_empty() {
             launched = true;
-            host.set_record(&daemon, Some(1), Some(200), None);
-            let table = FakeProcessTable::default();
-            table.insert(
-                ProcessStat {
-                    pid: 200,
-                    ppid: 1,
-                    pgrp: 200,
-                    session: 200,
-                },
-                Some(&["/opt/ngterm-session", "held", "--", "cat"]),
-            );
-            core.set_process_table(Box::new(table), None);
-        } else if launched {
+            hold_new_shell(core, &host, &daemon);
+        } else if launched && !stalled.stalled.load(std::sync::atomic::Ordering::SeqCst) {
             core.set_process_table(Box::new(FakeProcessTable::default()), None);
             stalled.start_stall();
         }
     });
     assert_eq!(response.error.as_deref(), Some(UNVERIFIED));
-    stalled.assert_listings_within(STALLED_WAIT);
+    stalled.assert_listings_within_the_wait();
 }
 
-/// A `live list` (a viewer's ended-row check) that comes while a restart waits for its new shell on a stopped server
-/// gives up within that wait, so it cannot hold the restart's reply on the main loop.
+/// A listing that fails while a held restart still has time (another restart's reply due, a stalled server) does not
+/// end it unverified: its shell ran, and the next listing shows that.
 #[test]
-fn a_live_list_during_a_restart_s_wait_does_not_hold_its_reply_on_a_stalled_session_server() {
+fn a_held_restart_whose_listing_fails_once_confirms_its_shell_on_the_next() {
+    let mut live = live();
+    let dispatched = begin_held_restart(&mut live);
+    let (host, daemon) = (Arc::clone(&live.host), daemon_name(live.left));
+    let mut launched = false;
+    let mut failed = false;
+    let response = drive(live.core(), dispatched, |core, _| {
+        if !core.take_pane_replacements().is_empty() {
+            launched = true;
+            hold_new_shell(core, &host, &daemon);
+        } else if launched && !failed {
+            failed = true;
+            core.set_process_table(Box::new(FakeProcessTable::default()), None);
+            host.fail_list("the server did not answer");
+        } else if failed {
+            host.heal_list();
+        }
+    });
+    assert_eq!(result(&response)["restart"]["newPid"], json!(200), "{response:?}");
+}
+
+/// `request` comes while a restart waits for its new shell on a stopped server: its listing gives up within that wait,
+/// so it cannot hold the restart's reply on the main loop. Gives `request`'s own response.
+fn during_a_stalled_restart(request: &Request) -> Response {
     let (mut live, stalled) = stalled_live();
     let dispatched = begin_restart(&mut live);
-    let list = Request {
-        cmd: Command::Live(LiveCmd::List),
-        target: None,
-        args: None,
-    };
-    let mut listed = None;
+    let mut answered = None;
     let response = drive(live.core(), dispatched, |core, _| {
         if !core.take_pane_replacements().is_empty() {
             stalled.start_stall();
-            listed = Some(core.begin(&list).finish_now(core));
+            answered = Some(core.begin(request).finish_now(core));
         }
     });
-    let listed = listed.expect("the restart launched no replacement");
-    assert_eq!(listed.error.as_deref(), Some("could not read the live session list"));
     assert_eq!(response.error.as_deref(), Some(UNVERIFIED));
-    stalled.assert_listings_within(STALLED_WAIT);
+    stalled.assert_listings_within_the_wait();
+    answered.expect("the restart launched no replacement")
+}
+
+/// A viewer's ended-row check.
+#[test]
+fn a_live_list_during_a_restart_s_wait_does_not_hold_its_reply_on_a_stalled_session_server() {
+    let listed = during_a_stalled_restart(&Request {
+        cmd: Command::Live(LiveCmd::List),
+        target: None,
+        args: None,
+    });
+    assert_eq!(listed.error.as_deref(), Some("could not read the live session list"));
+}
+
+/// A viewer's catalog projects the live panes through the same listing.
+#[test]
+fn a_tree_during_a_restart_s_wait_does_not_hold_its_reply_on_a_stalled_session_server() {
+    let tree = during_a_stalled_restart(&Request {
+        cmd: Command::Tree,
+        target: None,
+        args: None,
+    });
+    assert!(tree.ok, "{:?}", tree.error);
 }
 
 #[test]

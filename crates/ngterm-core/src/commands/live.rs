@@ -12,6 +12,7 @@
 //! - [`launch`]: a pane's launch disposition and the live seed, the leader cache behind a live pane's foreground, and
 //!   the launch reap;
 //! - [`live_reset`]: `live.reset`, its marker at quit and its consumption at the next launch.
+//! - [`main_loop_host`]: the installed host, whose main-loop listings no stalled server holds past a restart's reply.
 //! - [`scratch`]: the server's scratch as a live session of its own, its seed and its end.
 
 mod claims;
@@ -20,16 +21,17 @@ pub(crate) mod launch;
 mod lead;
 mod lead_saves;
 mod live_reset;
+pub(crate) mod main_loop_host;
 mod scratch;
 
 use std::cell::RefCell;
 use std::collections::{HashMap, HashSet};
 use std::fmt;
 use std::path::PathBuf;
-use std::sync::{Arc, Mutex, PoisonError};
-use std::time::{Duration, Instant};
+use std::sync::Arc;
+use std::time::Instant;
 
-use ngterm_host::{HostError, LiveSessionRecord, SessionHost};
+use ngterm_host::SessionHost;
 use ngterm_proto::command::LiveCmd;
 use ngterm_proto::{Command, ControlLiveEndpoint};
 use uuid::Uuid;
@@ -117,7 +119,7 @@ pub(crate) struct LiveRuntime {
     pub(crate) pending_kill_exits: HashMap<String, Option<(Uuid, Instant)>>,
     /// Restarts holding a pane until their final reply, independently of the old terminal's exit claim, with the time
     /// each reply is due once its new terminal is requested.
-    pub(crate) restarting: Arc<Mutex<HashMap<String, Option<Instant>>>>,
+    pub(crate) restarting: main_loop_host::Restarting,
     /// Each pane's restart holds, which list it running in the origin catalog while its shell is replaced.
     pub(crate) restart_holds: super::restart_follow::RestartHolds,
     /// Each pane's restart still looking for its new shell past the reply.
@@ -142,31 +144,7 @@ impl fmt::Debug for LiveRuntime {
     }
 }
 
-/// The longest one main-loop listing holds a restart's reply: the session client's own call timeout.
-const LISTING: Duration = Duration::from_secs(3);
-
 impl LiveRuntime {
-    /// Lists `host`'s daemons on the main loop. While a restart waits to reply, the listing takes no longer than that
-    /// reply has left, so a stalled session server cannot hold the reply past its wait.
-    pub(crate) fn list_on_main_loop(&self, host: &dyn SessionHost) -> Result<Vec<LiveSessionRecord>, HostError> {
-        let due = self
-            .restarting
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
-            .values()
-            .flatten()
-            .min()
-            .copied();
-        let Some(due) = due else {
-            return host.list();
-        };
-        let left = due.saturating_duration_since(Instant::now());
-        if left.is_zero() {
-            return Err(HostError("a restart's reply is due".to_owned()));
-        }
-        host.list_within(left.min(LISTING))
-    }
-
     /// The installed host; `None` when this instance has no session host.
     pub(crate) fn host(&self) -> Option<&Arc<dyn SessionHost>> {
         self.host.as_ref()
@@ -196,7 +174,10 @@ impl Core {
     /// Installs the live-session host and the wrap inputs, before the first terminal (upstream's `restoredRuntime`).
     pub fn install_live_sessions(&mut self, install: LiveInstall) {
         self.live.markers = Some(MarkerStore::new(&install.state_dir));
-        self.live.host = Some(install.host);
+        self.live.host = Some(Arc::new(main_loop_host::MainLoopHost::new(
+            install.host,
+            Arc::clone(&self.live.restarting),
+        )));
         self.live.endpoint = Some(install.endpoint);
         self.live.wrap = Some(install.wrap);
         self.live.outdated_before = install.outdated_before;

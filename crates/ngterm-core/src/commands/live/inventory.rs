@@ -48,10 +48,7 @@ impl Core {
     /// listing failed.
     fn inventory(&self) -> Result<InventoryResult, ControlError> {
         let host = self.live.require_host()?;
-        let observed = self
-            .live
-            .list_on_main_loop(&*host)
-            .map_err(|_| ControlError::rejected(LIST_FAILED))?;
+        let observed = host.list().map_err(|_| ControlError::rejected(LIST_FAILED))?;
         let walk = self.pane_claims();
         Ok(join(&observed, &walk.claims, walk.complete))
     }
