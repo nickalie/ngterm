@@ -657,8 +657,10 @@ impl FakeServer {
         });
         let served = Arc::clone(&script);
         std::thread::spawn(move || {
+            // One thread per connection, as the real server: a Windows close waits until the client read the stream.
             while let Ok(stream) = listener.accept() {
-                served.serve(stream);
+                let served = Arc::clone(&served);
+                std::thread::spawn(move || served.serve(stream));
             }
         });
         Self {
