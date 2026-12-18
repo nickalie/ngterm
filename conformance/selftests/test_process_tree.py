@@ -1,4 +1,5 @@
 import os
+import signal
 import subprocess
 import sys
 from pathlib import Path
@@ -6,6 +7,7 @@ from pathlib import Path
 import pytest
 
 from agterm_conformance import adopted_process, process_tree
+from agterm_conformance.wait import wait_until
 
 pytestmark = pytest.mark.skipif(sys.platform == "win32", reason="reads the POSIX process tree")
 
@@ -50,3 +52,17 @@ def test_a_process_is_alive_until_its_end(proc: bool, tmp_path: Path, monkeypatc
         child.kill()
         child.wait()
     assert not adopted_process.alive(child.pid)
+
+
+def test_identity_names_the_start_and_the_state_until_the_end() -> None:
+    child = subprocess.Popen([sys.executable, "-c", "import time; time.sleep(30)"])
+    try:
+        started, state = process_tree.identity(child.pid)
+        assert started and not state.startswith("T")
+        os.kill(child.pid, signal.SIGSTOP)
+        assert wait_until(lambda: process_tree.identity(child.pid)[1].startswith("T"))
+        assert process_tree.identity(child.pid)[0] == started
+    finally:
+        child.kill()
+        child.wait()
+    assert process_tree.identity(child.pid) is None
