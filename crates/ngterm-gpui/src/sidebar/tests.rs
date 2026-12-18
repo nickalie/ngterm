@@ -384,6 +384,14 @@ fn a_close_confirmation_promises_only_what_open_recent_keeps() {
     let local = add(23, None, None);
     let companions = add(3, Some(local[0]), None);
     let attached = add(21, None, Some("studio"));
+    let attached_parents = add(15, None, Some("studio"));
+    let attached_companions: Vec<Uuid> = attached_parents
+        .iter()
+        .flat_map(|parent| add(1, Some(*parent), Some("studio")))
+        .collect();
+    for (parent, companion) in attached_parents.iter().zip(&attached_companions) {
+        context.menu.sessions.get_mut(parent).unwrap().companions = vec![*companion];
+    }
     context.close_grace = false;
     let body = |ids: &[Uuid]| close_confirmation(&context, ids).1;
     let all = "The sessions will close immediately and can be reopened from File > Open Recent.";
@@ -404,6 +412,14 @@ fn a_close_confirmation_promises_only_what_open_recent_keeps() {
         "attached rows have a list of their own"
     );
     assert_eq!(body(&[&local[..5], &attached[..]].concat()), only(25));
+    assert!(
+        body(&attached_parents[..10]).starts_with(all),
+        "10 attached parents and their companions fill the list"
+    );
+    assert!(
+        body(&attached_parents).starts_with(&only(20)),
+        "an attached companion has an entry of its own"
+    );
 }
 
 #[test]
