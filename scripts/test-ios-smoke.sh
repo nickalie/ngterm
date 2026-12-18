@@ -104,6 +104,27 @@ time.sleep(60)' "$BUILD_DIR/ready" "$4" &
     project_xcodebuild() { cat "$BUILD_DIR/booted-simulator" 2>/dev/null || echo "no simulator file"; }
     run_test_plan UI
     ;;
+  shard-1 | shard-2 | shard-1-of-3)
+    # SlowTests and SlowerTests are listed in the table, NewTests is not; Late, Mid and Small get the table's times too
+    IOS_DIR="$BUILD_DIR/shard-ios"
+    mkdir -p "$IOS_DIR/NgTermUITests"
+    printf 'final class %s: XCTestCase {}\n' SlowerTests SlowTests NewTests LateTests MidTests SmallTests \
+      >"$IOS_DIR/NgTermUITests/All.swift"
+    UI_CLASS_SECONDS="
+SlowerTests 500
+SlowTests 400
+MidTests 200
+LateTests 150
+SmallTests 50
+"
+    UI_CLASS_DEFAULT_SECONDS=60
+    case "$4" in
+      shard-1) UI_SHARD=1/2 ;;
+      shard-2) UI_SHARD=2/2 ;;
+      shard-1-of-3) UI_SHARD=1/3 ;;
+    esac
+    ui_shard_options
+    ;;
   wrong-class)
     UI_SMOKE_TESTS=(FirstRunTests/testLaunchesOnTheFakeCore)
     action_smoke
@@ -189,6 +210,18 @@ read -r took pid <<<"$(run stop-ignored)"
 check "a process that ignores TERM is killed after 10 s" test "$took" -ge 9 -a "$took" -lt 15
 process_gone() { ! ps -p "$1" >/dev/null; }
 check "a process that ignores TERM is gone after" process_gone "$pid"
+# slowest first, each to the share with less time: Slower (500) to 1, Slow (400) to 2, Mid (200) to 2, Late (150)
+# to 1, New (60, not listed) to 2, Small (50) to 1: 700 and 660 s. Name order would give 1 Late, Mid, Slower (850)
+# and 2 New, Slow, Small (510)
+out="$(run shard-1)"
+check "a share runs the classes the split by time gives it" test "$out" = \
+  $'-only-testing:NgTermUITests/SlowerTests\n-only-testing:NgTermUITests/LateTests\n-only-testing:NgTermUITests/SmallTests'
+out="$(run shard-2)"
+check "the last share skips the other shares' classes" test "$out" = \
+  $'-skip-testing:NgTermUITests/SlowerTests\n-skip-testing:NgTermUITests/LateTests\n-skip-testing:NgTermUITests/SmallTests'
+out="$(run shard-1-of-3)"
+check "the slowest class runs alone in a share when that is the shortest" test "$out" = \
+  $'-only-testing:NgTermUITests/SlowerTests'
 for invalid in wrong-class missing-class missing-method; do
   status=0
   run "$invalid" >"$work/out" 2>"$work/err" || status=$?
