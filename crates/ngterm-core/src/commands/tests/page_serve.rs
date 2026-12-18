@@ -627,6 +627,27 @@ fn a_bridge_reply_is_the_raw_response_and_a_refusal_comes_back_as_a_failure() {
     );
 }
 
+/// Upstream's `testARemoteHtmlOverlayCannotSendCheckedClose`.
+#[test]
+fn a_remote_html_overlay_cannot_send_a_checked_close() {
+    let mut served = Served::new();
+    let page = served.open_file(true);
+    let channel = served.channel(&page);
+    let session = served.origin.session();
+    let window = served.origin.fixture().window;
+    let request = json!({"cmd": "session.close.checked", "target": wire(session),
+                         "args": {"window": wire(window), "expectCompanions": []}});
+    served.send(&channel, &bridge(4, &request.to_string()));
+    assert_eq!(
+        channel.fake.frame(),
+        Some(PageServeFrame::Failure {
+            id: 4,
+            error: "session.close.checked is unavailable from a remote page".to_owned()
+        })
+    );
+    assert!(served.origin.fixture().store().session(session).is_some());
+}
+
 #[test]
 fn a_call_the_frontend_drops_answers_control_unavailable() {
     let mut served = Served::new();

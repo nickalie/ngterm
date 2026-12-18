@@ -1411,21 +1411,8 @@ fn a_command_registered_before_its_feature_says_so_and_exits_1() -> TestResult {
     let dir = short_dir()?;
     let socket = dir.path().join("ngterm.sock");
     let _server = serve_core(&socket)?;
-    let refusals: [(&[&str], &str); 7] = [
+    let refusals: [(&[&str], &str); 6] = [
         (&["session", "progress", "set", "42"], "session.progress"),
-        (
-            &[
-                "session",
-                "close",
-                "--target",
-                "6F1F3F0E-4A3B-4C58-9D0E-0D6F3C1F2A10",
-                "--window",
-                "11111111-2222-4333-8444-555555555555",
-                "--expect-companions",
-                "",
-            ],
-            "session.close.checked",
-        ),
         (&["sidebar", "workspace-weight", "bold"], "sidebar.workspace-weight"),
         (
             &["ask", "Where?", "--button", "a=A", "--agent-question", "--pane-id", "p"],

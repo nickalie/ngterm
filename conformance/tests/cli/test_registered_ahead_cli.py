@@ -108,8 +108,6 @@ def test_help_lists_the_v047_subcommands_and_options(cli):
     ("argv", "command", "stdin"),
     [
         *UNBUILT_EVERYWHERE,
-        pytest.param(["session", "close", "--target", "SESSION", "--window", "WINDOW", "--expect-companions", ""],
-                     "session.close.checked", None, id="checked-close"),
         pytest.param(["sidebar", "workspace-weight", "bold"], "sidebar.workspace-weight", None, id="workspace-weight"),
         pytest.param(["remote", "list"], "remote.list", None, id="remote-list"),
     ],

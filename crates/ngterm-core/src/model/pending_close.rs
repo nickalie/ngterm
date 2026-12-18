@@ -807,8 +807,14 @@ impl AppStore {
     /// Makes final the pending close of every companion of `parents`, which are closing for good: undone, one would
     /// come back with no parent to sit under.
     pub(crate) fn finalize_parked_companions(&mut self, parents: &[Uuid]) {
-        let parked: Vec<Uuid> = self
-            .pending_close_members()
+        for session in self.parked_companions(parents) {
+            self.finalize_pending_close_of_session(session);
+        }
+    }
+
+    /// The companions of `parents` a pending close holds.
+    pub(super) fn parked_companions(&self, parents: &[Uuid]) -> Vec<Uuid> {
+        self.pending_close_members()
             .into_iter()
             .filter(|member| {
                 member
@@ -817,10 +823,7 @@ impl AppStore {
                     .is_some_and(|parent| parents.contains(&parent))
             })
             .map(|member| member.session.id())
-            .collect();
-        for session in parked {
-            self.finalize_pending_close_of_session(session);
-        }
+            .collect()
     }
 
     fn finalize_pending_member(&mut self, session: Uuid) -> bool {

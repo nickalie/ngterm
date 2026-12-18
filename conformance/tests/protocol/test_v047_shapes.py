@@ -126,6 +126,7 @@ def test_a_checked_close_closes_only_with_the_companions_it_names(ctl, session):
     ("target", "args", "error"),
     [
         pytest.param("active", {"expectCompanions": []}, "requires one full target UUID", id="target"),
+        pytest.param(NEVER_ISSUED[:8], {"expectCompanions": []}, "requires one full target UUID", id="prefix"),
         pytest.param(NEVER_ISSUED, {}, "requires expectCompanions (use [] for none)", id="no-companions"),
         pytest.param(NEVER_ISSUED, {"expectCompanions": [], "undoable": True},
                      "does not support batch or undoable close", id="undoable"),
@@ -137,6 +138,30 @@ def test_a_checked_close_closes_only_with_the_companions_it_names(ctl, session):
 )
 def test_a_checked_close_checks_its_arguments_first(ctl, target, args, error):
     assert_error(ctl.request("session.close.checked", target, **args), f"session.close.checked {error}")
+
+
+@pytest.mark.since("0.47.0")
+@pytest.mark.covers("session.close.checked", "session.overlay.submit")
+def test_a_page_must_name_the_session_of_its_checked_close(ctl, session):
+    """The other commands of a page fill in its own session. The page submits the refusal that it gets."""
+    path = ctl.instance.root / "checked-close.html"
+    path.write_text(
+        "<!doctype html><title>Close</title><script>"
+        "ngterm.request('session.close.checked', {args: {expectCompanions: []}})"
+        ".then(() => 'closed', (error) => error.message)"
+        ".then((value) => ngterm.request('session.overlay.submit', {args: {value}}))"
+        "</script>",
+        encoding="utf-8",
+    )
+    page = assert_ok(ctl.request("session.overlay.open", session, html=str(path), javascript=True))["pageID"]
+    submitted = {
+        "pageID": page, "outcome": "submitted", "value": "session.close.checked requires one full target UUID",
+    }
+    ctl.wait_response(
+        "session.overlay.result", None,
+        lambda response: assert_ok(response)["pageOutcome"] == submitted, page=page,
+    )
+    assert session in session_ids(ctl.tree())
 
 
 # -- remote.list

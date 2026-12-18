@@ -18,6 +18,7 @@ mod browser_open;
 mod catalog_origin;
 mod catalog_receipts;
 mod catalog_served;
+mod checked_close;
 mod clicked_documents;
 mod clicked_page;
 mod companion_convert;

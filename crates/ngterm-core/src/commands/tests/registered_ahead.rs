@@ -5,8 +5,7 @@ use ngterm_proto::command::{AskCmd, EventsCmd, QuestionCmd, RemoteCmd, SidebarCm
 
 use super::*;
 
-const AHEAD: [Command; 7] = [
-    Command::Session(SessionCmd::CloseChecked),
+const AHEAD: [Command; 6] = [
     Command::Session(SessionCmd::Progress),
     Command::Sidebar(SidebarCmd::WorkspaceWeight),
     Command::Ask(AskCmd::Agent),
@@ -27,7 +26,6 @@ fn each_command_of_a_later_feature_refuses_by_name_and_changes_nothing() {
         a.mode = Some("set".into());
         a.percent = Some(42);
         a.window = Some(wire(fixture.window));
-        a.expect_companions = Some(Vec::new());
         a.pane_id = Some("p".into());
         a.question = Some("q".into());
         a.button = Some("send".into());

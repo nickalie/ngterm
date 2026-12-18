@@ -29,7 +29,8 @@ use std::time::Duration;
 
 use base64::Engine as _;
 use base64::engine::general_purpose::STANDARD;
-use ngterm_proto::{Request, Response};
+use ngterm_proto::command::SessionCmd;
+use ngterm_proto::{Command, Request, Response};
 use serde::Deserialize as _;
 use serde_json::Value;
 use uuid::Uuid;
@@ -74,6 +75,8 @@ const NO_BRIDGE: &str = "this page has no bridge";
 /// What a content page's text files are served as.
 const TEXT_MIME: &str = "text/plain; charset=utf-8";
 const PAGE_CLOSED: &str = "page closed";
+/// The viewer of a page on another machine cannot close this machine's session group.
+const NO_CHECKED_CLOSE: &str = "session.close.checked is unavailable from a remote page";
 /// A URL page companion loads on the other machine with no file of this one's, and its bridge is not served.
 const URL_NO_BRIDGE: &str = "a URL page has no bridge";
 const ANSWER_TOO_LARGE: &str = "answer too large for the channel";
@@ -1205,6 +1208,10 @@ impl Core {
             pane: place.pane,
         };
         match bridge::request(request.as_bytes(), &origin) {
+            Ok(request) if request.cmd == Command::Session(SessionCmd::CloseChecked) => {
+                stream.reply(failure(id, NO_CHECKED_CLOSE));
+                None
+            }
             Ok(request) => Some(PageServeCall {
                 request,
                 reply: BridgeReply {

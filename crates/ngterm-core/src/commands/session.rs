@@ -8,6 +8,7 @@
 //! (`focusActiveSession`); here the frontend's deck focuses the selected session whenever it settles, so the core does
 //! nothing for it.
 
+use std::collections::HashSet;
 use std::path::{Path, PathBuf};
 
 use ngterm_proto::command::SessionCmd;
@@ -16,12 +17,16 @@ use uuid::Uuid;
 
 use super::companions::COMPANION_MOVE_ERROR;
 use super::{
-    Outcome, args_of, in_placement_store, session_batch_store, session_in, session_store, with_affected, with_id,
+    Outcome, args_of, in_placement_store, not_found, session_batch_store, session_in, session_store, with_affected,
+    with_id,
 };
 use crate::Core;
 use crate::error::{ControlError, Noun};
-use crate::model::{AppStore, NewSession, ReorderDirection, Session, SessionLocation, SessionNavigation, Workspace};
+use crate::model::{
+    AppStore, CheckedCloseRefusal, NewSession, ReorderDirection, Session, SessionLocation, SessionNavigation, Workspace,
+};
 use crate::pane_env::uuid_string;
+use crate::persist::parse_uuid_string;
 use crate::remote::attached::AttachedOrigin;
 use crate::resolve::{ACTIVE, Resolver, TargetResolution, resolution_error};
 use crate::sidebar_drop::{DropIndex, SessionDropTarget, SessionSource, resolve_relative, resolve_sessions};
@@ -35,6 +40,7 @@ pub(crate) fn dispatch(core: &mut Core, cmd: SessionCmd, request: &Request) -> O
         SessionCmd::New => new(core, args),
         SessionCmd::Duplicate => duplicate(core, target, window),
         SessionCmd::Close => close(core, target, args),
+        SessionCmd::CloseChecked => close_checked(core, target, args),
         SessionCmd::Terminate => terminate(core, target, args),
         SessionCmd::Select => {
             let (store, id) = session_store(core, target, window)?;
@@ -214,6 +220,88 @@ fn close(core: &mut Core, target: Option<&str>, args: &Args) -> Outcome {
         result.undo_id = None;
     }
     Ok(result)
+}
+
+/// `session.close.checked`: closes one local session and its companions for good, only while `expectCompanions` names
+/// exactly those companions. Its own command makes an older app refuse it rather than close unchecked.
+fn close_checked(core: &mut Core, target: Option<&str>, args: &Args) -> Outcome {
+    let CheckedForm {
+        session,
+        window,
+        expected,
+    } = CheckedForm::parse(target, args)?;
+    let library = core.library_mut();
+    if !library.windows().iter().any(|info| info.id == window) {
+        return Err(not_found(Noun::Window, &uuid_string(window)));
+    }
+    let remote = library.is_remote_window(window);
+    let store = library.store_mut(window).ok_or(ControlError::WindowNotOpen)?;
+    if remote {
+        return Err(checked_refusal(session, CheckedCloseRefusal::Remote));
+    }
+    let done = store
+        .close_session_checked(session, &expected)
+        .map_err(|refusal| checked_refusal(session, refusal))?;
+    let mut result = with_id(session);
+    result.affected = (done.closed.len() > 1).then(|| i64::try_from(done.closed.len()).unwrap_or(i64::MAX));
+    result.closed = Some(done.closed.into_iter().map(uuid_string).collect());
+    result.recent_id = done.recent.map(uuid_string);
+    Ok(result)
+}
+
+fn checked_refusal(session: Uuid, refusal: CheckedCloseRefusal) -> ControlError {
+    ControlError::rejected(match refusal {
+        CheckedCloseRefusal::NoSuchSession => return not_found(Noun::Session, &uuid_string(session)),
+        CheckedCloseRefusal::Remote => "session.close.checked requires a local session and local companions",
+        CheckedCloseRefusal::CompanionsChanged => "session companions changed; read tree before retrying",
+        CheckedCloseRefusal::Ambiguous => "a session or companion UUID is duplicated in the selected window",
+        CheckedCloseRefusal::ParkedCompanions => "session group has companions pending undo",
+    })
+}
+
+/// The arguments of `session.close.checked`, which takes full UUIDs only.
+struct CheckedForm {
+    session: Uuid,
+    window: Uuid,
+    expected: HashSet<Uuid>,
+}
+
+impl CheckedForm {
+    fn parse(target: Option<&str>, args: &Args) -> Result<Self, ControlError> {
+        let refused = |reason: &str| ControlError::rejected(format!("session.close.checked {reason}"));
+        let session = target
+            .and_then(parse_uuid_string)
+            .ok_or_else(|| refused("requires one full target UUID"))?;
+        let companions = args
+            .expect_companions
+            .as_ref()
+            .ok_or_else(|| refused("requires expectCompanions (use [] for none)"))?;
+        if args.targets.is_some() || args.undoable == Some(true) {
+            return Err(refused("does not support batch or undoable close"));
+        }
+        if names_catalog_operation(args) {
+            return Err(refused("does not support catalog operation arguments"));
+        }
+        let window = args
+            .window
+            .as_deref()
+            .and_then(parse_uuid_string)
+            .ok_or_else(|| refused("requires a full UUID for --window"))?;
+        let expected = companions
+            .iter()
+            .map(|id| parse_uuid_string(id))
+            .collect::<Option<_>>()
+            .ok_or_else(|| refused("requires full UUIDs in expectCompanions"))?;
+        Ok(Self {
+            session,
+            window,
+            expected,
+        })
+    }
+}
+
+fn names_catalog_operation(args: &Args) -> bool {
+    args.op_id.is_some() || args.epoch.is_some() || args.rev.is_some() || args.panes.is_some() || args.scratch.is_some()
 }
 
 /// A close's reply with the ids it closed.

@@ -2,6 +2,7 @@
 //! `WindowLibraryTests`.
 
 mod ask_draft;
+mod checked_close;
 mod companion_close;
 mod companion_convert;
 mod companion_duplicate;

@@ -238,11 +238,11 @@ UTF-8; `since("0.46.0")`.
 **Conformance:** full UUID checks, a different companion set, a remote session, a page that must name its session;
 `since("0.47.0")`.
 
-- [ ] The close occurs only when the live companions are exactly the given set. The list order has no effect. A
+- [x] The close occurs only when the live companions are exactly the given set. The list order has no effect. A
   refusal changes nothing.
-- [ ] The refusals use upstream's strings. The flag does not combine with `--undoable`, `--terminate` or the catalog
+- [x] The refusals use upstream's strings. The flag does not combine with `--undoable`, `--terminate` or the catalog
   options.
-- [ ] Checks: `cargo test` and clippy for `ngterm-core`, `ngterm-ctl`; new tests for the new code, with the Swift
+- [x] Checks: `cargo test` and clippy for `ngterm-core`, `ngterm-ctl`; new tests for the new code, with the Swift
   cases named above; the conformance cases of the Conformance line.
 
 ### Task 7: Reopened companions go under their live parent (#1214)

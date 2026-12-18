@@ -790,6 +790,35 @@ fn a_url_attachment_has_a_channel_and_no_bridge() {
     );
 }
 
+/// Upstream's `testARemoteFilePageCannotCloseAnExactCompanionGroup`.
+#[test]
+fn a_remote_file_page_cannot_close_an_exact_companion_group() {
+    let docs = Docs::new();
+    let (mut fixture, parent, page) = served(&docs);
+    let attached = token(&attach(&mut fixture, page));
+    let (fake, stream) = adopt(&mut fixture, &attached);
+    let request = json!({"cmd": "session.close.checked", "target": wire(parent),
+                         "args": {"window": wire(fixture.window), "expectCompanions": [wire(page)]}});
+    let mut line = crate::remote::page_serve::encode(&PageServeFrame::Bridge {
+        id: 4,
+        request: request.to_string(),
+    })
+    .unwrap();
+    line.pop();
+
+    let work = stream.take(&line).expect("a bridge call goes to the main loop");
+
+    assert!(fixture.core.page_serve_work(work).is_none());
+    assert_eq!(
+        fake.frame(),
+        Some(PageServeFrame::Failure {
+            id: 4,
+            error: "session.close.checked is unavailable from a remote page".to_owned()
+        })
+    );
+    assert!(fixture.store().session(parent).is_some() && fixture.store().session(page).is_some());
+}
+
 // MARK: - a headless origin
 
 /// A headless origin (no web views, pages always the presenter's) whose session a viewer listing `kinds` presents.

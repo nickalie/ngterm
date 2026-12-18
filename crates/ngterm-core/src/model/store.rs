@@ -1097,9 +1097,15 @@ impl AppStore {
     /// [`AppStore::close_session`] answering the id of the Open Recent entry it wrote; `None` when it wrote none (no such
     /// session, or one that is not persistable).
     pub fn close_session_recording(&mut self, id: Uuid) -> Option<Uuid> {
+        let companions = self.companions(id).into_iter().map(Session::id).collect();
+        self.close_group_recording(id, companions)
+    }
+
+    /// [`AppStore::close_session_recording`] for the group the caller read.
+    pub(super) fn close_group_recording(&mut self, id: Uuid, companions: Vec<Uuid>) -> Option<Uuid> {
         let recorded = self.session(id).is_some_and(Session::is_persistable);
         let entry = Uuid::new_v4();
-        self.close_session_as(id, Some(entry))?;
+        self.close_group_as(id, companions, Some(entry))?;
         recorded.then_some(entry)
     }
 
@@ -1111,13 +1117,21 @@ impl AppStore {
     }
 
     fn close_session_as(&mut self, id: Uuid, entry: Option<Uuid>) -> Option<Session> {
-        let companions: Vec<Uuid> = self.companions(id).into_iter().map(Session::id).collect();
+        let companions = self.companions(id).into_iter().map(Session::id).collect();
+        self.close_group_as(id, companions, entry)
+    }
+
+    fn close_group_as(&mut self, id: Uuid, companions: Vec<Uuid>, entry: Option<Uuid>) -> Option<Session> {
         // released first, so no companion writes a page its viewer holds, as the parent writes none
         for companion in &companions {
             self.release_leaving_session(*companion);
         }
         // written before they close, since closing a page companion drops its page
-        let recorded = super::recent_closed::recorded_companions(&self.companions(id));
+        let members: Vec<&Session> = companions
+            .iter()
+            .filter_map(|companion| self.session(*companion))
+            .collect();
+        let recorded = super::recent_closed::recorded_companions(&members);
         for companion in companions.iter().rev() {
             self.close_one_session(*companion, None, entry.is_some());
         }
