@@ -41,7 +41,7 @@
 //!   write waits, and holds the writes after it back. [`AttachWriter::detach`] waits for a write in progress for at
 //!   most [`DETACH_WAIT`] and closes the connection then; [`AttachWriter::close`] is the call that always returns.
 
-pub(crate) mod creating;
+pub mod creating;
 
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
@@ -314,24 +314,6 @@ impl Client {
             .iter()
             .filter_map(|name| Some((name.clone(), live::legacy_stand_in(name, listed())?)))
             .collect())
-    }
-
-    /// Runs `attach`, which may create the session `name`, and ends that session after it if a forced kill in this
-    /// process reached the session meanwhile ([`creating`]).
-    pub(crate) fn creating<T>(&self, name: &str, attach: impl FnOnce() -> T) -> T {
-        let creating = creating::Creating::begin(self.endpoint.directory(), name);
-        let attached = attach();
-        if creating.ending() {
-            tracing::info!(%name, "a live session was killed while its attach created it, and is ended now");
-            let kill = ApiRequest::Kill {
-                names: vec![name.to_owned()],
-                force: true,
-            };
-            if let Err(error) = self.call(kill) {
-                tracing::warn!(%name, %error, "a live session killed while its attach created it could not be ended");
-            }
-        }
-        attached
     }
 
     /// Attaches to a session as `request` says, creating it when the request carries a spec, starting the server

@@ -52,6 +52,7 @@ use ngterm_session::cli::{
     Contract, Origin, Outcome, Prepared, attach_again, attach_first, prepare, process_environment, reattach_failure,
     same_variable, variable,
 };
+use ngterm_session::client::creating::Creating;
 use ngterm_session::client::{
     AttachEvent, AttachReader, AttachWriter, Attachment, Barrier, Client, ClientError, Delegated,
 };
@@ -723,13 +724,29 @@ impl Refusals {
 
 /// The `pane-live` thread's work: attach, read, attach again, end the pane.
 pub(crate) struct Reader {
-    pub live: Arc<Live>,
-    pub shared: Arc<Shared>,
-    pub session: Result<Prepared, Outcome>,
+    live: Arc<Live>,
+    shared: Arc<Shared>,
+    session: Result<Prepared, Outcome>,
+    /// The first attach, until it is over: all its tries and the waits between them.
+    creating: Option<Creating>,
 }
 
 impl Reader {
-    pub(crate) fn run(self) {
+    /// Make it where the pane opens, before a close of the pane can kill its session ([`Creating::begin`]).
+    pub(crate) fn new(live: Arc<Live>, shared: Arc<Shared>, session: Result<Prepared, Outcome>) -> Self {
+        let creating = session
+            .as_ref()
+            .ok()
+            .map(|session| Creating::begin(Client::new(&session.directory), &session.name));
+        Self {
+            live,
+            shared,
+            session,
+            creating,
+        }
+    }
+
+    pub(crate) fn run(mut self) {
         let session = match &self.session {
             Ok(session) => session.clone(),
             Err(refusal) => {
@@ -742,7 +759,11 @@ impl Reader {
         let mut claim = Claim::AsAsked;
         let mut connection = 0;
         loop {
-            let Some(attachment) = self.connect(&session, claim, &mut refusals) else {
+            let attachment = self.connect(&session, claim, &mut refusals);
+            if let Some(creating) = self.creating.take() {
+                creating.finish();
+            }
+            let Some(attachment) = attachment else {
                 return self.live.first_answered();
             };
             self.live.first_answered();
@@ -792,8 +813,11 @@ impl Reader {
         let request = |create| (!self.live.leaving()).then(|| self.request(session, create, claim));
         match claim {
             Claim::AsAsked => {
+                if let Some(creating) = &self.creating {
+                    creating.wait_for_earlier();
+                }
                 let client = Client::new(&session.directory).starting(StartOptions::new(&session.executable));
-                attach_first(&client, &session.name, || request(Some(session.spec.clone())))
+                attach_first(&client, || request(Some(session.spec.clone())))
             }
             Claim::IfLed(_) => attach_again(&session.directory, || request(None)),
         }

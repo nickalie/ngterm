@@ -1,14 +1,27 @@
-//! The attaches of this process that may be creating their session now, so that a forced kill of a session also ends one
-//! that the server does not hold yet. A pane closed right after it opened is killed while its attach is on the way: the
-//! kill finds nothing, and the session that the attach then creates would run with no pane.
+//! The first attaches of this process that may still create their session, so that a forced kill of a session also ends
+//! one that the server does not hold yet. A pane closed right after it opened is killed while its attach is on the way:
+//! the kill finds nothing, and the session that the attach then creates would run with no pane.
+//!
+//! A pane registers its first attach when it opens ([`Creating::begin`]), on the thread that also opens and closes the
+//! other panes, so the registrations and the kills have the order of the user's acts. The last act on a name wins: an
+//! opening clears the kills before it, and a kill marks every attach registered before it.
 
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Condvar, Mutex, MutexGuard, PoisonError};
 
-static IN_FLIGHT: Mutex<Vec<InFlight>> = Mutex::new(Vec::new());
+use super::Client;
+use crate::protocol::ApiRequest;
+
+static ATTACHES: Mutex<Attaches> = Mutex::new(Attaches {
+    next: 0,
+    in_flight: Vec::new(),
+});
 static ENDED: Condvar = Condvar::new();
-static NEXT: AtomicU64 = AtomicU64::new(0);
+
+struct Attaches {
+    next: u64,
+    in_flight: Vec<InFlight>,
+}
 
 #[derive(Clone, Copy, PartialEq)]
 enum State {
@@ -30,42 +43,85 @@ impl InFlight {
     }
 }
 
-fn in_flight() -> MutexGuard<'static, Vec<InFlight>> {
-    IN_FLIGHT.lock().unwrap_or_else(PoisonError::into_inner)
+fn attaches() -> MutexGuard<'static, Attaches> {
+    ATTACHES.lock().unwrap_or_else(PoisonError::into_inner)
 }
 
-/// An attach that may create the session `name` of a namespace, until it is dropped.
-pub(crate) struct Creating(u64);
+/// A first attach that may create its session, registered until it is finished or dropped.
+#[derive(Debug)]
+pub struct Creating {
+    id: u64,
+    client: Client,
+    name: String,
+}
 
 impl Creating {
-    /// A later attach to the same session takes over its life from the earlier ones. It waits while an earlier one ends
-    /// the session, so that it creates a new one and does not attach to the one that is ended.
-    pub(crate) fn begin(directory: &Path, name: &str) -> Self {
-        let id = NEXT.fetch_add(1, Ordering::Relaxed);
-        let mut attaches = in_flight();
-        while attaches
-            .iter()
-            .any(|earlier| earlier.is(directory, name) && earlier.state == State::Ending)
-        {
-            attaches = ENDED.wait(attaches).unwrap_or_else(PoisonError::into_inner);
+    /// Registers the first attach to the session `name` of `client`'s namespace. It never blocks. The session is wanted
+    /// again: the earlier attaches to it that were killed do not end it, except one that ends it already.
+    #[must_use]
+    pub fn begin(client: Client, name: &str) -> Self {
+        let directory = client.endpoint.directory();
+        let mut attaches = attaches();
+        for earlier in &mut attaches.in_flight {
+            if earlier.is(directory, name) && earlier.state == State::Killed {
+                earlier.state = State::Wanted;
+            }
         }
-        for earlier in attaches.iter_mut().filter(|earlier| earlier.is(directory, name)) {
-            earlier.state = State::Wanted;
-        }
-        attaches.push(InFlight {
+        let id = attaches.next;
+        attaches.next += 1;
+        attaches.in_flight.push(InFlight {
             id,
             directory: directory.to_owned(),
             name: name.to_owned(),
             state: State::Wanted,
         });
-        Self(id)
+        drop(attaches);
+        Self {
+            id,
+            client,
+            name: name.to_owned(),
+        }
     }
 
-    /// Whether the session was killed since this attach began, with no later attach to it. If so, the caller must end
-    /// the session before it drops `self`: the later attaches to it wait until then.
-    pub(crate) fn ending(&self) -> bool {
-        let mut attaches = in_flight();
-        let Some(attach) = attaches.iter_mut().find(|attach| attach.id == self.0) else {
+    /// Waits while an earlier attach ends the session, so that this one creates a new session and does not attach to the
+    /// one that is ended. Call it before the attach.
+    pub fn wait_for_earlier(&self) {
+        let directory = self.client.endpoint.directory();
+        let ending = |attaches: &mut Attaches| {
+            attaches.in_flight.iter().any(|earlier| {
+                earlier.id < self.id && earlier.is(directory, &self.name) && earlier.state == State::Ending
+            })
+        };
+        drop(
+            ENDED
+                .wait_while(attaches(), ending)
+                .unwrap_or_else(PoisonError::into_inner),
+        );
+    }
+
+    /// The attach was answered, or no try comes after the last one: ends the session if it was killed since
+    /// [`Creating::begin`], which can take up to the timeout of the kill.
+    pub fn finish(self) {
+        if !self.ending() {
+            return;
+        }
+        tracing::info!(
+            name = self.name,
+            "ending a live session that was killed before its attach created it"
+        );
+        let kill = ApiRequest::Kill {
+            names: vec![self.name.clone()],
+            force: true,
+        };
+        if let Err(error) = self.client.call(kill) {
+            tracing::warn!(name = self.name, %error, "a live session killed before its attach created it could not be ended");
+        }
+    }
+
+    /// Whether the session must be ended; the later attaches to it then wait until `self` is dropped.
+    fn ending(&self) -> bool {
+        let mut attaches = attaches();
+        let Some(attach) = attaches.in_flight.iter_mut().find(|attach| attach.id == self.id) else {
             return false;
         };
         if attach.state == State::Killed {
@@ -77,17 +133,29 @@ impl Creating {
 
 impl Drop for Creating {
     fn drop(&mut self) {
-        in_flight().retain(|attach| attach.id != self.0);
+        attaches().in_flight.retain(|attach| attach.id != self.id);
         ENDED.notify_all();
     }
 }
 
-/// Marks the attaches in flight to the sessions `names` of `directory`: each ends its session once it is answered. Call
-/// it before the kill itself. An attach that begins after the kill is not marked.
-pub(crate) fn kill(directory: &Path, names: &[String]) {
-    for attach in in_flight().iter_mut() {
+/// Marks the attaches registered to the sessions `names` of `directory`: each ends its session when it finishes. Call it
+/// before the kill itself. The marks it made, for [`withdraw`].
+pub(crate) fn kill(directory: &Path, names: &[String]) -> Vec<u64> {
+    let mut marks = Vec::new();
+    for attach in &mut attaches().in_flight {
         if attach.directory == directory && names.contains(&attach.name) && attach.state == State::Wanted {
             attach.state = State::Killed;
+            marks.push(attach.id);
+        }
+    }
+    marks
+}
+
+/// Takes the `marks` of a kill back that failed and whose caller keeps the pane.
+pub(crate) fn withdraw(marks: &[u64]) {
+    for attach in &mut attaches().in_flight {
+        if marks.contains(&attach.id) && attach.state == State::Killed {
+            attach.state = State::Wanted;
         }
     }
 }
@@ -100,43 +168,65 @@ mod tests {
 
     use super::*;
 
-    #[test]
-    fn a_kill_reaches_the_newest_attach_in_flight_to_that_session_only() {
-        let (here, there) = (Path::new("/creating/here"), Path::new("/creating/there"));
-        let names = ["a".to_owned()];
-        let earlier = Creating::begin(here, "a");
-        let other_name = Creating::begin(here, "b");
-        let other_place = Creating::begin(there, "a");
-        kill(here, &names);
+    fn begin(directory: &Path, name: &str) -> Creating {
+        Creating::begin(Client::new(directory), name)
+    }
 
-        let later = Creating::begin(here, "a");
-        assert!(!earlier.ending(), "the later attach wants the session");
-        assert!(!later.ending(), "the kill came before it");
-        assert!(!other_name.ending() && !other_place.ending());
-        kill(here, &names);
-        assert!(later.ending());
+    fn kill_a(creating: &Creating) -> Vec<u64> {
+        kill(creating.client.endpoint.directory(), &["a".to_owned()])
     }
 
     #[test]
-    fn a_later_attach_waits_until_the_earlier_one_ended_the_session() {
+    fn the_last_kill_or_opening_of_a_session_decides_and_reaches_that_session_only() {
+        let (here, there) = (Path::new("/creating/here"), Path::new("/creating/there"));
+        let earlier = begin(here, "a");
+        let other_name = begin(here, "b");
+        let other_place = begin(there, "a");
+        kill_a(&earlier);
+
+        let later = begin(here, "a");
+        assert!(!earlier.ending(), "the later attach wants the session");
+        assert!(!later.ending(), "the kill came before it");
+        kill_a(&earlier);
+        assert!(earlier.ending() && later.ending(), "closed again");
+        assert!(!other_name.ending() && !other_place.ending());
+    }
+
+    #[test]
+    fn a_kill_that_failed_takes_only_its_own_marks_back() {
+        let place = Path::new("/creating/withdraws");
+        let closed = begin(place, "a");
+        kill_a(&closed);
+        withdraw(&kill_a(&closed));
+        assert!(closed.ending(), "the first kill holds");
+
+        let kept = begin(place, "a");
+        withdraw(&kill_a(&kept));
+        assert!(!kept.ending());
+    }
+
+    #[test]
+    fn a_later_attach_waits_until_the_earlier_one_ended_the_session_and_a_kill_reaches_it_meanwhile() {
         let place = Path::new("/creating/waits");
-        let earlier = Creating::begin(place, "a");
-        kill(place, &["a".to_owned()]);
+        let earlier = begin(place, "a");
+        kill_a(&earlier);
         assert!(earlier.ending());
 
+        let later = begin(place, "a");
         let (tell, heard) = mpsc::channel();
-        let later = thread::spawn(move || {
-            let later = Creating::begin(place, "a");
+        let waiting = thread::spawn(move || {
+            later.wait_for_earlier();
             tell.send(()).unwrap();
             later.ending()
         });
         assert!(
             heard.recv_timeout(Duration::from_millis(200)).is_err(),
-            "the later attach must not begin while the session ends"
+            "the later attach must not start while the session ends"
         );
         assert!(earlier.ending(), "a later attach that waits takes nothing over");
+        kill_a(&earlier);
         drop(earlier);
         heard.recv_timeout(Duration::from_secs(10)).unwrap();
-        assert!(!later.join().unwrap());
+        assert!(waiting.join().unwrap(), "the kill during the wait is lost");
     }
 }

@@ -559,12 +559,7 @@ fn a_pane_that_left_is_not_ended_by_its_attach_failing() {
         pane.wait_first_attach(std::time::Duration::ZERO),
         "a pane with no session has no attach to wait for"
     );
-    Reader {
-        live,
-        shared: Arc::clone(pane.shared()),
-        session: Err(Outcome::failed("refused")),
-    }
-    .run();
+    Reader::new(live, Arc::clone(pane.shared()), Err(Outcome::failed("refused"))).run();
     // the complaint is written, but nothing ends the pane that is going away
     let deadline = std::time::Instant::now() + std::time::Duration::from_secs(20);
     while !pane.frame().frame.lines().iter().any(|line| line == "refused") {
@@ -641,6 +636,8 @@ struct FakeScript {
     refusing: AtomicBool,
     taken: std::sync::atomic::AtomicUsize,
     requests: Mutex<Vec<wire::AttachClientMessage>>,
+    /// The names of each kill call read, which the fake leaves without an answer.
+    kills: Mutex<Vec<Vec<String>>>,
 }
 
 impl FakeServer {
@@ -656,6 +653,7 @@ impl FakeServer {
             refusing: AtomicBool::new(true),
             taken: std::sync::atomic::AtomicUsize::new(0),
             requests: Mutex::default(),
+            kills: Mutex::default(),
         });
         let served = Arc::clone(&script);
         std::thread::spawn(move || {
@@ -704,6 +702,20 @@ impl FakeServer {
         }
     }
 
+    /// A close of the pane kills its session, as the core does before it drops the pane.
+    fn close(&self) {
+        use ngterm_host::SessionHost as _;
+        let host = ngterm_session::host::ServerHost::new("/nonexistent/ngterm-session", &self.directory);
+        host.kill_batch(&["dropped".to_owned()]);
+    }
+
+    fn kills(&self) -> usize {
+        lock(&self.script.kills)
+            .iter()
+            .filter(|names| *names == &["dropped"])
+            .count()
+    }
+
     fn taken(&self) -> usize {
         self.script.taken.load(Ordering::SeqCst)
     }
@@ -742,7 +754,18 @@ impl FakeScript {
                 "the fake predates this build",
             ));
         }
-        if write_control(&mut stream, &Control::Welcome(welcomed)).is_err() || !attach {
+        if write_control(&mut stream, &Control::Welcome(welcomed)).is_err() {
+            return;
+        }
+        if !attach {
+            let call = read_frame(&mut stream).and_then(|frame| frame.message::<wire::ApiCall>(wire::PROTOCOL_VERSION));
+            if let Ok(wire::ApiCall {
+                request: wire::ApiRequest::Kill { names, .. },
+                ..
+            }) = call
+            {
+                lock(&self.kills).push(names);
+            }
             return;
         }
         self.taken.fetch_add(1, Ordering::SeqCst);
@@ -817,11 +840,7 @@ fn a_live_pane_that_left_stops_trying_its_first_attach_again() {
     let server = FakeServer::start([Turn::Drop]);
     let pane = pane();
     let live = Arc::new(Live::new(ReadPause::new(), 1024, true));
-    let reader = Reader {
-        live: Arc::clone(&live),
-        shared: Arc::clone(pane.shared()),
-        session: Ok(server.prepared()),
-    };
+    let reader = Reader::new(Arc::clone(&live), Arc::clone(pane.shared()), Ok(server.prepared()));
     let started = std::time::Instant::now();
     let running = std::thread::spawn(move || reader.run());
     while server.taken() < 2 {
@@ -835,6 +854,34 @@ fn a_live_pane_that_left_stops_trying_its_first_attach_again() {
         !live.session_lost.load(Ordering::Acquire),
         "a pane that left lost no session"
     );
+}
+
+#[test]
+fn a_pane_closed_before_its_thread_attaches_ends_the_session_it_creates() {
+    let server = FakeServer::start([Turn::Answer(showing_then_exit("created"))]);
+    let pane = pane();
+    let live = Arc::new(Live::new(ReadPause::new(), 1024, true));
+    let reader = Reader::new(live, Arc::clone(pane.shared()), Ok(server.prepared()));
+    server.close();
+    assert_eq!(server.kills(), 1);
+    reader.run();
+    assert_eq!((server.creates(), server.kills()), (vec![true], 2));
+}
+
+/// The try before the wait can have reached a slow server, which then creates the session after the close's kill.
+#[test]
+fn a_pane_closed_while_its_refused_first_attach_waits_ends_its_session() {
+    let server = FakeServer::start([Turn::Refuse]);
+    let pane = crate::Pane::attach_live(Ok(server.prepared()), &crate::PaneConfig::new(SIZE)).unwrap();
+    wait_screen(&pane, "ngtermctl live reset");
+    server.close();
+    assert_eq!(server.kills(), 1);
+    drop(pane);
+    let deadline = Instant::now() + Duration::from_secs(20);
+    while server.kills() < 2 {
+        assert!(Instant::now() < deadline, "the session may run on with no pane");
+        std::thread::sleep(Duration::from_millis(5));
+    }
 }
 
 /// An update whose handoff failed: the old server refuses the new build, and its program runs on.

@@ -120,9 +120,6 @@ impl ServerHost {
     /// The kill of `names` ([`ServerHost::kill_names`]), each name the server found nothing of killed once more
     /// under the old name it holds that session by ([`Client::legacy_stand_ins`]); the results keep the names asked.
     fn kill_standing_in(&self, names: Vec<String>, force: bool) -> Result<Option<Vec<KillResult>>, ClientError> {
-        if force {
-            creating::kill(self.client.endpoint().directory(), &names);
-        }
         let gone = |result: &KillResult| result.outcome == crate::protocol::KillOutcome::Gone;
         let Some(mut results) = self.kill_names(names, force)? else {
             return Ok(None);
@@ -237,8 +234,15 @@ impl SessionHost for ServerHost {
     }
 
     /// One session killed; without a server, or without a session of that name, nothing was left to kill.
+    /// The caller of a failed one keeps the pane, so an attach still to create the session goes on.
     fn kill(&self, name: &str, force: bool) -> KillOutcome {
-        match self.kill_standing_in(vec![name.to_owned()], force) {
+        let names = vec![name.to_owned()];
+        let marks = if force {
+            creating::kill(self.client.endpoint().directory(), &names)
+        } else {
+            Vec::new()
+        };
+        let outcome = match self.kill_standing_in(names, force) {
             Ok(None) => KillOutcome::StaleSocket,
             Ok(Some(results)) => results.into_iter().find(|result| result.name == name).map_or_else(
                 || KillOutcome::Failed(format!("the live session server answered no kill result for {name}")),
@@ -248,11 +252,16 @@ impl SessionHost for ServerHost {
                 tracing::error!(name, %error, "live session kill failed");
                 KillOutcome::Failed(error.to_string())
             }
+        };
+        if matches!(outcome, KillOutcome::Failed(_)) {
+            creating::withdraw(&marks);
         }
+        outcome
     }
 
     /// Every distinct name of `names` in one forced kill call; true unless the call failed or a kill failed. Without
-    /// a server, or without a name, nothing is left to kill, which is true.
+    /// a server, or without a name, nothing is left to kill, which is true. The panes are gone also when it fails, so an
+    /// attach still to create one of the sessions ends it.
     fn kill_batch(&self, names: &[String]) -> bool {
         let mut seen = BTreeSet::new();
         let unique: Vec<String> = names
@@ -263,6 +272,7 @@ impl SessionHost for ServerHost {
         if unique.is_empty() {
             return true;
         }
+        creating::kill(self.client.endpoint().directory(), &unique);
         match self.kill_standing_in(unique, true) {
             Ok(None) => true,
             Ok(Some(results)) => {

@@ -23,6 +23,7 @@ use std::time::{Duration, Instant};
 
 use ngterm_host::{HostError, KillOutcome, LiveScreen, LiveSessionRecord, ProcessRecord, SessionHost};
 use ngterm_session::cli::attach_first;
+use ngterm_session::client::creating::Creating;
 use ngterm_session::client::{AttachEvent, Client, KILL_WAIT};
 use ngterm_session::host::ServerHost;
 use ngterm_session::job::{ProcessEntry, Signal, Sweeper};
@@ -608,6 +609,7 @@ fn a_session_killed_while_its_attach_creates_it_does_not_run_on() -> TestResult 
             let _ = read_frame(&mut stream);
         })?;
         let client = Client::new(peer.directory());
+        let creating = Creating::begin(client.clone(), NAME);
         let attach = thread::spawn(move || {
             let request = || {
                 Some(AttachRequest {
@@ -618,9 +620,9 @@ fn a_session_killed_while_its_attach_creates_it_does_not_run_on() -> TestResult 
                     metadata: ReplyMetadata::default(),
                 })
             };
-            attach_first(&client, NAME, request)
-                .map(drop)
-                .map_err(|error| error.to_string())
+            let attached = attach_first(&client, request);
+            creating.finish();
+            attached.map(drop).map_err(|error| error.to_string())
         });
         attaching.recv_timeout(PATIENCE)?;
         assert!(kill(&host(peer.directory())?), "the server holds no such session yet");
@@ -631,6 +633,23 @@ fn a_session_killed_while_its_attach_creates_it_does_not_run_on() -> TestResult 
             "the session runs on with no pane (first try closed: {first_closed})"
         );
     }
+    Ok(())
+}
+
+/// The caller of a failed kill keeps the pane, whose attach still creates its session; a failed close's pane is gone.
+#[test]
+fn only_a_failed_close_ends_the_session_that_an_attach_still_creates() -> TestResult {
+    let (peer, log) = api_peer(|_| refusal(ApiErrorKind::Failed, "busy"))?;
+    let host = host(peer.directory())?;
+    let creating = Creating::begin(Client::new(peer.directory()), NAME);
+    assert!(matches!(host.kill(NAME, true), KillOutcome::Failed(_)));
+    creating.finish();
+    assert_eq!(calls(&log).len(), 1, "the failed kill alone");
+
+    let creating = Creating::begin(Client::new(peer.directory()), NAME);
+    assert!(!host.kill_batch(&[NAME.to_owned()]));
+    creating.finish();
+    assert_eq!(calls(&log).len(), 3, "the failed close, and the end of its session");
     Ok(())
 }
 

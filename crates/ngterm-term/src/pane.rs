@@ -563,11 +563,7 @@ impl Pane {
         if let Err(err) = spawn_thread("pane-live-out", move || sender.send_loop()) {
             return Err(stop(err, Some(worker)));
         }
-        let reader = session_io::Reader {
-            live: Arc::clone(&live),
-            shared: Arc::clone(&shared),
-            session,
-        };
+        let reader = session_io::Reader::new(Arc::clone(&live), Arc::clone(&shared), session);
         if let Err(err) = spawn_thread("pane-live", move || reader.run()) {
             return Err(stop(err, Some(worker)));
         }
