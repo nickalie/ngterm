@@ -5,6 +5,8 @@ on the viewer's screen (the report of 2026-12-17: the row showed the old program
   prints no exit line. The next key takes the lead and shows the new program, and the keys after it reach it. This holds
   over three restarts in a row, from an origin that announces the restart (`pane.respawn`) and from one that does not
   (before ngterm v0.2.10).
+- Restarts in quick succession while the user presses keys: the pane can then wait before it attaches again, and no key
+  closes the row or shows a panel.
 - Both panes of a split, restarted at the same time by two CLI calls, come back in the same row, and each one takes
   keys.
 - A restart while the origin does not answer (the link is cut, and its sshd takes no new login): the pane waits on the
@@ -208,6 +210,52 @@ def test_a_cli_restart_on_the_origin_keeps_the_row_and_keys_reach_the_new_progra
             _assert_kept(ui, remote_viewer, local, sid, ["left"])
             _keys_reach(ui, remote_viewer, origin, local, sid, "left", round_, f"typed-{round_}")
             _assert_kept(ui, remote_viewer, local, sid, ["left"])
+
+
+@NO_RESPAWN
+@BOTH_ORIGINS
+@ANNOUNCED
+@pytest.mark.covers("live.attach", "session.restart", "tree", "ui:remote-pane-notice-{pane}")
+def test_keys_pressed_while_a_pane_follows_restarts_in_quick_succession_keep_the_row(
+    adapter, remote_origin, remote_viewer, ui_for, announced
+):
+    with (
+        _frames(remote_origin, announced),
+        _attached(remote_origin, remote_viewer, f"keys-restart-{announced}", ["left"]) as (origin, sid, local),
+        ThreadPoolExecutor(1) as pool,
+    ):
+        ui = ui_for(remote_viewer)
+        cli = Cli(adapter.ctl_path, remote_origin.instance, adapter.ctl_name)
+        _lead_all(remote_viewer, local, ["left"])
+        for round_ in range(4):
+            restart = pool.submit(_restart, cli, sid, "left", round_)
+            # a key that the new terminal echoes before the program starts shares the program's line
+            _press_until_led(ui, remote_viewer, local, rf"new-{round_}-program")
+            restart.result()
+            _assert_kept(ui, remote_viewer, local, sid, ["left"])
+            ui.type_text(f"typed-{round_}")
+            ui.press("return")
+            origin.wait_text(sid, rf"(?m)typed-{round_}\s*\n\S*typed-{round_}\s*$", pane="left", timeout=OVER_SSH)
+        _assert_kept(ui, remote_viewer, local, sid, ["left"])
+
+
+def _press_until_led(ui, viewer, local, program):
+    """Presses a key again and again until the left pane leads and shows `program`; fails at once when the pane shows
+    a panel or the row goes."""
+
+    def fault(tree):
+        if local not in session_ids(tree):
+            return "a key closed the row of a restarted pane"
+        surface = _surface(tree, local, "left")
+        return f"the pane showed a panel after a restart on its origin: {surface}" if _shows_panel(surface) else None
+
+    def led(tree):
+        if _surface(tree, local, "left").get("lead") == "leader" and re.search(program, _text(viewer, local, "left")):
+            return True
+        ui.press("x")
+        return False
+
+    _wait_without(viewer, fault, led)
 
 
 @NO_RESPAWN
