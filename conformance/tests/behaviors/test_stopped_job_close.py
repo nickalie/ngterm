@@ -23,7 +23,7 @@ from agterm_conformance.wait import wait_until
 
 pytestmark = [
     pytest.mark.since("0.46.0"),
-    pytest.mark.skipif(sys.platform == "win32", reason="Windows has no job-control stop"),
+    pytest.mark.requires("posix-command-line", reason="the job stops and hangs up as POSIX job control does"),
 ]
 LIVE_IN_ANY_SHELL = pytest.mark.requires(
     "live-sessions",
