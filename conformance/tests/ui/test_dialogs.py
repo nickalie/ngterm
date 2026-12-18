@@ -38,6 +38,28 @@ def test_ask_button_answers_the_ask(ctl, ui):
         ctl.request("session.close", sid)
 
 
+def _message_height(ctl, ui, sid, message):
+    ask = assert_ok(ctl.request("ask.open", sid, title="Lines", message=message, buttons=YES_NO, style="gui"))["id"]
+    try:
+        assert ui.text("ask-message") == message
+        return ui.frame("ask-message")[3]
+    finally:
+        ctl.request("ask.cancel", ask)
+        ui.absent("ask-dialog")
+
+
+@pytest.mark.since("0.46.0")
+@pytest.mark.covers("ui:ask-dialog", "ui:ask-message")
+def test_an_ask_message_shows_each_of_its_eight_lines(ctl, ui):
+    sid = _new(ctl)
+    try:
+        one_line = _message_height(ctl, ui, sid, "first line")
+        eight_lines = _message_height(ctl, ui, sid, "\n".join(f"line {n}" for n in range(1, 9)))
+        assert eight_lines >= 7 * one_line
+    finally:
+        ctl.request("session.close", sid)
+
+
 @pytest.mark.covers("ui:ask-input", "ui:ask-choice-{id}", "ui:ask-other")
 def test_ask_form_fields_answer_with_their_input(ctl, ui):
     sid = _new(ctl)
