@@ -2193,6 +2193,7 @@ fn a_lost_link_waits_probes_with_backoff_and_attaches_the_pane_again() {
     let lost = crate::PaneReport::Title(RemoteLinkNotice::title(&nonce));
     assert!(viewer.fixture.core.report_pane(session, &token, &lost));
     assert!(viewer.fixture.core.reconnect_waiting(&token));
+    viewer.assert_waits(&token);
     let probe = |viewer: &mut Viewer, _: Duration| {
         for _ in 0..200 {
             viewer.fixture.core.remote_tick(Instant::now());

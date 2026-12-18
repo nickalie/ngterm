@@ -120,21 +120,36 @@ def _lead_all(viewer, local, panes):
     )
 
 
+def _shows_panel(surface):
+    return surface.get("attachEnded") or "reconnect" in surface
+
+
+def _wait_without(viewer, fault, done):
+    """Waits until `done` takes the viewer's tree; fails at once with the text that `fault` gives for a tree. The
+    assertion is outside the wait, which tries again after one, and an upstream allowance excuses only an assertion."""
+
+    def settled():
+        tree = viewer.tree()
+        found = fault(tree)
+        return (found,) if found or done(tree) else None
+
+    (found,) = wait_until(settled, timeout=OVER_SSH)
+    assert not found, found
+
+
 def _wait_followed(viewer, local, panes):
     """Waits until each pane follows the new program, as the origin's new attach leads it; fails at once when a pane
     shows ended or a lost connection, or the row goes."""
 
-    def followed():
-        tree = viewer.tree()
+    def fault(tree):
         if local not in session_ids(tree):
-            pytest.fail("the viewer closed the row of a restarted pane")
-        for pane in panes:
-            surface = _surface(tree, local, pane)
-            if surface.get("attachEnded") or "reconnect" in surface:
-                pytest.fail(f"the {pane} pane showed a panel after a restart on its origin: {surface}")
-        return all(_surface(tree, local, pane).get("lead") == "follower" for pane in panes)
+            return "the viewer closed the row of a restarted pane"
+        shown = [surface for pane in panes if _shows_panel(surface := _surface(tree, local, pane))]
+        return f"a pane showed a panel after a restart on its origin: {shown}" if shown else None
 
-    wait_until(followed, timeout=OVER_SSH)
+    _wait_without(
+        viewer, fault, lambda tree: all(_surface(tree, local, pane).get("lead") == "follower" for pane in panes)
+    )
 
 
 def _text(viewer, local, pane):
@@ -266,16 +281,15 @@ def _waits_until(viewer, local, reached):
     """Waits until `reached` takes the count of failed probes of the waiting left pane; fails at once when the row goes
     or the pane stops waiting."""
 
-    def probed():
-        tree = viewer.tree()
+    def fault(tree):
         if local not in session_ids(tree):
-            pytest.fail("the viewer closed the row while its origin did not answer")
+            return "the viewer closed the row while its origin did not answer"
         surface = _surface(tree, local, "left")
         if surface.get("attachEnded") or "reconnect" not in surface:
-            pytest.fail(f"the pane stopped waiting while its origin did not answer: {surface}")
-        return reached(surface["reconnect"]["failures"])
+            return f"the pane stopped waiting while its origin did not answer: {surface}"
+        return None
 
-    wait_until(probed, timeout=OVER_SSH)
+    _wait_without(viewer, fault, lambda tree: reached(_surface(tree, local, "left")["reconnect"]["failures"]))
 
 
 @BOTH_ORIGINS
@@ -289,17 +303,18 @@ def test_a_program_that_ends_on_the_origin_closes_its_pane_on_the_viewer_with_no
         ui = ui_for(remote_viewer)
         assert_ok(origin.request("session.type", sid, text="exit\n", pane=pane))
 
-        def gone():
-            tree = remote_viewer.tree()
+        def fault(tree):
             if local not in session_ids(tree):
-                return pane == "left"
-            surfaces = find_session(tree, local)["surfaces"]
-            for surface in surfaces:
-                if surface.get("attachEnded") or "reconnect" in surface:
-                    pytest.fail(f"the {surface['kind']} pane showed a panel for a program that ended on its origin")
-            return pane == "right" and [surface["kind"] for surface in surfaces] == ["left"]
+                return "the viewer closed the row of a split that keeps a pane" if pane == "right" else None
+            shown = [surface for surface in find_session(tree, local)["surfaces"] if _shows_panel(surface)]
+            return f"a pane showed a panel for a program that ended on its origin: {shown}" if shown else None
 
-        wait_until(gone, timeout=OVER_SSH)
+        def gone(tree):
+            if pane == "left":
+                return local not in session_ids(tree)
+            return [surface["kind"] for surface in find_session(tree, local)["surfaces"]] == ["left"]
+
+        _wait_without(remote_viewer, fault, gone)
         if pane == "left":
             wait_until(lambda: sid not in session_ids(origin.tree()))
         else:

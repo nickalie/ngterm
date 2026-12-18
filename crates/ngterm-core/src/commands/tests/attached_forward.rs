@@ -1255,7 +1255,14 @@ fn a_stopped_origin_scratch_waits_to_attach_again_while_the_origin_lists_it() {
     let client = stop_origin_scratch(&mut viewer);
     let row = viewer.session;
     assert!(viewer.session().scratch_active && viewer.session().scratch_surface.is_present());
-    assert!(viewer.fixture.core.remote.viewer.reconnects.entry(client).is_some());
+    let notice = viewer
+        .fixture
+        .core
+        .pane_notice(&uuid_string(client), std::time::Instant::now());
+    assert_eq!(
+        notice.expect("the panel, before any probe").title(),
+        "Connection to origin lost"
+    );
     assert!(viewer.fixture.core.replace_origin_scratch_attachment(row, None));
     let reattached = viewer.session();
     assert!(!reattached.scratch_surface.is_present() && reattached.scratch_active);
