@@ -610,9 +610,11 @@ and how this build does it where the OS matters:
   (`confirmQuit`). A theme preview stays out of a setting saved while it shows, and File ▸ Edit Keymap…, Edit Hooks…
   and Edit ghostty.conf… show a hidden overlay that holds their slot.
 - Split focus from `ghostty.conf`, beyond upstream: a `goto_split:DIRECTION` keybind moves the focus between the panes
-  of a split, as `keymap.conf`'s `focus_left_pane` and `focus_right_pane` do. Ghostty's default binds for it
-  (Ctrl+Alt+arrows, Ctrl+Super+[ and ]) work on every OS. As in Ghostty, a direction with no pane wraps around on Linux
-  and Windows and does nothing on macOS. Without a split, the default keys go to the program.
+  of a split, as `keymap.conf`'s `focus_left_pane` and `focus_right_pane` do. Every OS gets Ghostty's Linux default
+  binds for it (Ctrl+Alt+arrows, Ctrl+Super+[ and ]); its macOS defaults (⌘[, ⌘], ⌥⌘arrows) are not bound to it. On
+  macOS the keymap takes Ctrl+⌥+Up and Down for attention navigation first, so there only Ctrl+⌥+Left and Right and
+  Ctrl+⌘+[ and ] reach `goto_split`. As in Ghostty, a direction with no pane wraps around on Linux and Windows and does
+  nothing on macOS. With a hidden split, the keys switch which pane shows; with no split, they go to the program.
 - App Nap (v0.45): on macOS the app stays out of App Nap while its control socket is bound; Linux and Windows have no
   such throttle ([docs/macos.md](macos.md)).
 - Selecting text stays off the system clipboard ([The selection clipboard](#the-selection-clipboard)).

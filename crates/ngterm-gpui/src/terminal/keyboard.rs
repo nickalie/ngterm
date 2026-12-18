@@ -5,8 +5,9 @@
 //!   performed through [`TerminalSurface::perform`]), then `ngterm-term`'s encoder (legacy or Kitty per the
 //!   terminal's modes). Every key the terminal gets is the terminal's, an `ignore`d one too (the window's keymap
 //!   already passed it, and GPUI's input handler would otherwise type its text); only a key while the input method
-//!   composes, or a key for a terminal with no pane, goes back to the window. Ghostty's app, window, tab and split
-//!   actions stay unperformed, as libghostty's apprt callbacks left them in the GTK build.
+//!   composes, or a key for a terminal with no pane, goes back to the window. Ghostty's app, window and tab actions, and
+//!   its split actions except `goto_split` (the deck moves the pane focus), stay unperformed, as libghostty's apprt
+//!   callbacks left them in the GTK build.
 //! - Releases come through the view's key-up listener: the binds consume the release of a press they consumed, the
 //!   encoder reports the rest only under the Kitty protocol's event reporting.
 //! - The input method: the owner view is GPUI's input handler while focused. A composition is the terminal's preedit
