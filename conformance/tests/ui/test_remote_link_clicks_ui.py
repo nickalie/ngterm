@@ -521,8 +521,10 @@ def test_ctrl_shift_click_on_a_link_in_a_remote_program_that_keeps_the_mouse_ope
             probe.write_text(CAPTURING_PROBE, encoding="utf-8")
             captured = probe.with_suffix(".input")
             words = [sys.executable, "-I", os.fspath(probe), _link(port), os.fspath(captured)]
-            assert all(" " not in word for word in words)
-            assert_ok(remote_viewer.request("session.type", local, text=" ".join(words) + "\n"))
+            # quoted, so that no login shell (bash, zsh, fish) expands the ? and # of the link
+            assert all(not re.search(r"['\\\s]", word) for word in words), words
+            command = " ".join(f"'{word}'" for word in words)
+            assert_ok(remote_viewer.request("session.type", local, text=command + "\n"))
             remote_viewer.wait_text(local, "probe-ready", timeout=OVER_SSH)
 
             _click(ui, frame, CTRL, SHIFT)

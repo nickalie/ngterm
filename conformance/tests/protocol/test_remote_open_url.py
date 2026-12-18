@@ -5,8 +5,8 @@ sends the address to the origin, which hands it to the viewer over the presentat
 address through a forward to the origin, as a click on it.
 
 The browser is the harness's no-op handler, made to write down what it gets: the viewer's, and the origin's when no
-viewer shows the session. An address on port 25 goes nowhere. The test of an origin with no opener of its own serves its
-loopback addresses from a real server, and the viewer's browser loads them through the viewer's forward."""
+viewer shows the session. An address on port 25 goes nowhere. The tests serve their loopback addresses from a real
+server, and the viewer's browser loads them through the viewer's forward."""
 
 import os
 import re
@@ -36,9 +36,9 @@ OVER_SSH = 30.0
 
 @pytest.fixture
 def browser(remote_viewer):
-    """The addresses the viewer hands its browser, one per line."""
-    with recorded_browser(remote_viewer.instance) as recorded:
-        yield recorded.opened
+    """The viewer's browser: the addresses it gets, and the loopback pages it loads."""
+    with recorded_browser(remote_viewer.instance, load=True) as recorded:
+        yield recorded
 
 
 def _follows(tree, sid):
@@ -88,27 +88,35 @@ def _opener_script(instance):
 def test_an_address_a_program_on_the_origin_opens_shows_in_the_viewers_browser(remote_origin, remote_viewer, browser):
     origin = Ctl(remote_origin.instance)
     script = _opener_script(remote_origin.instance)
-    with _presented(origin, remote_viewer, remote_origin.host) as (sid, local):
+    seen = []
+    with serve(_handler(seen)) as server, _presented(origin, remote_viewer, remote_origin.host) as (sid, local):
         address = "http://192.0.2.10:25/from-the-origin?x=1#top"
         # through sh, as the login shell may be fish
         assert_ok(origin.request("session.type", sid, text=f"sh {script} '{address}'\n"))
         remote_viewer.wait_text(local, r"(?m)^opener-after-bin$", timeout=OVER_SSH)
-        wait_until(lambda: browser() == [address], timeout=OVER_SSH)
+        wait_until(lambda: browser.opened() == [address], timeout=OVER_SSH)
 
-        assert_ok(origin.request("session.type", sid, text=f"sh {script} 'http://localhost:25/on-the-origin?y=2'\n"))
+        port = server.server_port
+        on_the_origin = f"http://localhost:{port}/on-the-origin?y=2"
+        assert_ok(origin.request("session.type", sid, text=f"sh {script} '{on_the_origin}'\n"))
 
         def forwarded():
-            opened = browser()
+            opened = browser.opened()
             assert len(opened) == 2, opened
-            return urlsplit(opened[1])
+            return opened[1]
 
-        local_address = wait_until(forwarded, timeout=OVER_SSH)
+        forwarded_address = wait_until(forwarded, timeout=OVER_SSH)
+        local_address = urlsplit(forwarded_address)
         assert (local_address.hostname, local_address.path, local_address.query) == (
             "127.0.0.1",
             "/on-the-origin",
             "y=2",
         )
-        assert local_address.port not in (None, 25), local_address
+        # the origin's server holds its port here too, so only a forward can answer on another one
+        assert local_address.port != port, forwarded_address
+        loaded = wait_until(lambda: browser.loaded().get(forwarded_address), timeout=OVER_SSH)
+        assert loaded.get("body") == BODY.decode(), loaded
+        assert seen == ["/on-the-origin?y=2"], seen
 
 
 BODY = b"served on the origin"
