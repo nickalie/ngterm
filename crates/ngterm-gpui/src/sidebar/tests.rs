@@ -4,6 +4,7 @@
 //! hover "+", the footer's toggles, the close confirmation, the divider, and the status glyph's states. The sidebar's
 //! posts land on a recording loop the test runs against the app state, then the sidebar syncs as the window would.
 
+use std::collections::HashMap;
 use std::sync::{Arc, Mutex};
 
 use gpui_kit::{
@@ -2921,6 +2922,38 @@ fn the_flat_flagged_lists_offer_no_close_above_or_below(cx: &mut TestAppContext)
             .update_settings(|settings| settings.flagged_view_layout = Some(layout.raw().to_owned()));
         h.settle(cx);
         assert_eq!(enabled(&h, cx), expected, "{layout:?}");
+    }
+}
+
+/// Whether each menu item in the tree the window last sent to assistive technology is disabled, by its label.
+fn published_menu_items(cx: &mut VisualTestContext) -> HashMap<String, bool> {
+    let tree = cx.a11y_tree_update().expect("the window sent its accessibility tree");
+    tree.nodes
+        .iter()
+        .filter(|(_, node)| node.role() == gpui_kit::Role::MenuItem)
+        .filter_map(|(_, node)| Some((node.label()?.to_owned(), node.is_disabled())))
+        .collect()
+}
+
+/// A row menu's disabled item reads as disabled to assistive technology, as upstream's disabled `NSMenuItem` does,
+/// and its enabled items as enabled.
+#[gpui_kit::test]
+fn a_row_menus_disabled_item_reads_as_disabled_to_assistive_technology(cx: &mut TestAppContext) {
+    let (mut library, _) = library();
+    let window = library.active_window_id().unwrap();
+    library.store_mut(window).unwrap().add_workspace("empty");
+    let (h, cx) = harness(cx, library, AppSettings::default());
+    cx.activate_a11y();
+    right_click(cx, "row:empty");
+    assert!(menu_open(&h, cx));
+    let items = published_menu_items(cx);
+    for (label, disabled) in [
+        ("New Session", false),
+        ("Flag All Sessions", true),
+        ("Close All Sessions", true),
+        ("Delete Workspace", false),
+    ] {
+        assert_eq!(items.get(label), Some(&disabled), "{label}");
     }
 }
 

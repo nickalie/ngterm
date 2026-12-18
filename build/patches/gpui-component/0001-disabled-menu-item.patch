@@ -1,0 +1,18 @@
+A disabled menu item reports its disabled state to assistive technology.
+
+`MenuItemElement` greys a disabled item and drops its click, but it does not call `aria_disabled`, so AT-SPI, UIA and
+macOS report the item as enabled (QA of PR 35 found it on Close Sessions Above and Below). Upstream agterm's disabled
+NSMenuItem reports `AXEnabled` false. With this patch the item's node is disabled, as gpui-pre's `aria_disabled`
+publishes it on each platform. It can go when gpui-component sets the disabled state itself.
+
+diff -ruN a/src/menu/menu_item.rs b/src/menu/menu_item.rs
+--- a/src/menu/menu_item.rs
++++ b/src/menu/menu_item.rs
+@@ -108,6 +108,7 @@
+             .role(Role::MenuItem)
+             .when_some(self.aria_label, |this, label| this.aria_label(label))
+             .aria_selected(self.selected)
++            .aria_disabled(self.disabled)
+             .when_some(self.checked, |this, checked| {
+                 this.aria_toggled(if checked {
+                     Toggled::True

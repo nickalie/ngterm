@@ -872,7 +872,9 @@ session server's update handoff) is
 the same, through `scripts/vendor-portable-pty.sh` (`--check`, `--diff`), and so is
 `vendor/accesskit_atspi_common` (AccessKit's AT-SPI mapping: a disabled control without Enabled, a menu button's
 role), through `scripts/vendor-accesskit-atspi.sh`, and `vendor/accesskit_windows` (AccessKit's UI Automation
-mapping: a highlighted menu item keeps its Invoke pattern), through `scripts/vendor-accesskit-windows.sh`.
+mapping: a highlighted menu item keeps its Invoke pattern), through `scripts/vendor-accesskit-windows.sh`, and
+`vendor/gpui-component` (gpui-kit's widgets: a disabled menu item reports its disabled state to assistive
+technology), through `scripts/vendor-gpui-component.sh`.
 
 ### macOS and Windows
 
@@ -1955,6 +1957,7 @@ scripts/vendor-gpui.sh --check
 scripts/vendor-portable-pty.sh --check
 scripts/vendor-accesskit-atspi.sh --check
 scripts/vendor-accesskit-windows.sh --check
+scripts/vendor-gpui-component.sh --check
 cargo clippy --workspace --all-targets --all-features -- -D warnings
 cargo clippy -p ngterm-gpui --no-default-features --all-targets -- -D warnings   # the app without HTML overlays
 scripts/lint-report.sh                      # complexity #[expect]s with their reasons; refuses inner #![allow]
