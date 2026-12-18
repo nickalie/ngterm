@@ -259,8 +259,8 @@ def _added_once_running(origin, stream, request):
 @pytest.mark.covers("catalog.subscribe", "session.new", "session.split", "session.scratch", "live.list",
                     streams=("catalog.subscribe",))
 def test_while_a_viewer_subscribes_a_new_pane_answers_and_is_listed_once_its_live_session_runs(remote_origin):
-    """A viewer attaches each pane the catalog lists, and an attach that finds no live session makes one that only
-    says the remote session is gone. So while a viewer subscribes, a command that adds a pane (a session, a split, a
+    """A viewer attaches each pane the catalog lists, and an attach that finds no live session creates none: it says
+    the remote session is gone and ends. So while a viewer subscribes, a command that adds a pane (a session, a split, a
     scratch) answers, and the catalog lists the pane, only once the pane's live session runs."""
     origin = Ctl(remote_origin.instance)
     with origin.stream("catalog.subscribe") as stream:

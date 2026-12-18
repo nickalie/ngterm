@@ -25,8 +25,9 @@ if TYPE_CHECKING:
 
 # `ngterm_core::remote::ssh`'s `GONE_GUARD`: the viewer's program when the session is gone, in the Rust build's name.
 GONE_GUARD = "printf '%s\\n' 'ngterm: remote session is gone'; exit 1"
-# The same guard in Windows' own command interpreter, which every Windows has.
-WINDOWS_GONE_GUARD = ("cmd.exe", "/d", "/c", "echo ngterm: remote session is gone& exit /b 1")
+# The same guard in Windows' own command interpreter, which every Windows has (`remote::origin`'s
+# `WINDOWS_GONE_GUARD`): the Rust build's attach knows each form only as it is written there.
+WINDOWS_GONE_GUARD = ("cmd.exe", "/d", "/s", "/c", "echo ngterm: remote session is gone& exit 1")
 
 
 class LiveInstance(Protocol):
@@ -54,7 +55,8 @@ def leading_client(
     token (a fresh one by default); without `claim` it does not claim, and `reclaim` names the token of an attach whose
     lead it takes back as a viewer's reconnect after a dropped link does. With `detach_key` Ctrl+\\ detaches, as it
     does for a person who attaches from a terminal; the app's own viewer sends it to the program. A session that does
-    not exist is created to run `program`, by default the guard.
+    not exist is created to run an explicit `program`. With the default guard the attach creates nothing: it prints the
+    guard's line and exits 1.
     """
     executable, directory = endpoint["executable"], endpoint["socketDirectory"]
     if directory != instance.live_dir:

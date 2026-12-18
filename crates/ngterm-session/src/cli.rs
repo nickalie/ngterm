@@ -34,9 +34,10 @@
 //!
 //! `attach <name> [argv]` is create-only: a session that exists is attached to and the argv ignored; one that does not
 //! is created running the argv (the login shell without one), in the client's working directory and environment (a live
-//! fish pane's with the fish integration's root put in front of its `XDG_DATA_DIRS`, `attach::with_fish_data_dirs`). An
-//! attach whose argv is a guard (`/bin/sh -c "printf '…gone'; exit 1"`, `ngterm-core::remote::ssh`) so never hands
-//! back a fresh program under a session's name that went away.
+//! fish pane's with the fish integration's root put in front of its `XDG_DATA_DIRS`, `attach::with_fish_data_dirs`).
+//! The exception is an argv that is a gone guard (`ngterm_core::live::support::gone_guard_line`: a remote attach's or
+//! a pane's reattach): that attach asks for no session, and for one that does not exist prints the guard's line and
+//! exits 1 without running the guard. So it never hands back a fresh program under a session's name that went away.
 //!
 //! # Exit status
 //!

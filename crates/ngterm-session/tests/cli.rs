@@ -34,13 +34,9 @@ use support::{TestResult, tagged};
 /// The argv of the gone guard (`ngterm-core::remote::ssh`): an attach to a session that is gone ends as it would.
 fn gone_guard() -> Vec<&'static str> {
     if cfg!(windows) {
-        vec!["cmd.exe", "/d", "/c", "echo ngterm: remote session is gone& exit /b 1"]
+        ngterm_core::remote::origin::WINDOWS_GONE_GUARD.to_vec()
     } else {
-        vec![
-            "/bin/sh",
-            "-c",
-            "printf '%s\\n' 'ngterm: remote session is gone'; exit 1",
-        ]
+        vec!["/bin/sh", "-c", ngterm_core::remote::ssh::GONE_GUARD]
     }
 }
 

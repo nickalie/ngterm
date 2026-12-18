@@ -37,7 +37,7 @@ pub const WINDOWS_PROBE_DEADLINE: Duration = Duration::from_secs(10);
 
 /// What a Windows origin's attach prints before it exits 1, the POSIX form's guard in `cmd.exe`'s words (`cmd.exe`
 /// because it is in every Windows and starts at once).
-pub(crate) const WINDOWS_GONE_GUARD: [&str; 5] = [
+pub const WINDOWS_GONE_GUARD: [&str; 5] = [
     "cmd.exe",
     "/d",
     "/s",

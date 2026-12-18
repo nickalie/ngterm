@@ -32,7 +32,9 @@ use std::time::{Duration, Instant};
 
 use ngterm_core::ghostty_config::GhosttyConfig;
 use ngterm_core::live::lead::LeadAttachment;
-use ngterm_core::live::support::{Configuration, Creation, LiveAttach, attach_line, live_attach, settled};
+use ngterm_core::live::support::{
+    Configuration, Creation, LiveAttach, REATTACH_GONE_GUARD, attach_line, live_attach, settled,
+};
 use ngterm_core::paths::MapEnv;
 use ngterm_core::restore::mode::LiveRejection;
 use ngterm_core::restore::spawn_plan::LaunchSeed;
@@ -680,6 +682,32 @@ fn a_live_pane_ends_when_its_session_is_gone() -> TestResult {
     Ok(())
 }
 
+/// A pane's reattach (`Core::reattach_pane`) to a session gone meanwhile asks for none: the pane ends lost, and no
+/// session runs the guard under the lost name.
+#[test]
+fn a_reattach_to_a_gone_session_ends_the_pane_lost_and_creates_nothing() -> TestResult {
+    let live = Live::new()?;
+    let configuration = live.configuration()?;
+    let attach = LiveAttach {
+        argv: REATTACH_GONE_GUARD.map(str::to_owned).to_vec(),
+        ..live_attach(&configuration, None, None, &[] as &[&str])
+    };
+    let mut launch = live.launch(&configuration);
+    launch.live = configuration.in_process(attach);
+    let pane = Pane::launch(&launch, &live.host, &PaneConfig::new(SIZE))?;
+    let status = exit_of(&pane);
+    assert!(
+        pane.session_lost(),
+        "the pane took a guard's exit for its session's: {status:?}"
+    );
+    let listed = live.session_host().list()?;
+    assert!(
+        !listed.iter().any(|record| record.name == configuration.daemon_name),
+        "{listed:?}"
+    );
+    Ok(())
+}
+
 /// Ends `live`'s session server with no chance to tell its clients.
 fn kill_server(live: &Live) -> TestResult {
     let server = ngterm_session::client::Client::new(&live.socket_directory)
@@ -721,22 +749,10 @@ fn a_live_pane_whose_server_dies_is_lost_also_when_a_viewer_attaches_first() -> 
     let pane = live.pane(&configuration)?;
     wait_frame(&pane, prompt_painted);
     kill_server(&live)?;
-    // a guard slow to end, so a session made of it is there when the pane tries again
     let guard = if cfg!(windows) {
-        [
-            "cmd.exe",
-            "/d",
-            "/c",
-            "ping -n 3 127.0.0.1 >nul& echo ngterm: remote session is gone& exit 1",
-        ]
-        .as_slice()
+        ngterm_core::remote::origin::WINDOWS_GONE_GUARD.to_vec()
     } else {
-        [
-            "/bin/sh",
-            "-c",
-            "sleep 2; echo 'ngterm: remote session is gone'; exit 1",
-        ]
-        .as_slice()
+        vec!["/bin/sh", "-c", ngterm_core::remote::ssh::GONE_GUARD]
     };
     let mut viewer = std::process::Command::new(&live.runtime.executable);
     for name in isolation() {

@@ -397,7 +397,7 @@ impl Core {
     /// Runs `prepare` before each catalog refresh while a viewer subscribes, and before a new subscriber's snapshot.
     /// `ngterm-headless` starts the daemons of the panes the model added there, so no viewer is shown a pane before its
     /// daemon runs, as upstream's server starts it inside the command (`ServerPanes.start`): a viewer's attach that
-    /// came first would create the daemon with its gone guard, which exits at once.
+    /// came first would find no daemon and end as gone, creating nothing.
     pub fn set_catalog_preparer(&mut self, prepare: CatalogPreparer) {
         self.catalog.prepare = Some(prepare);
     }

@@ -426,9 +426,9 @@ impl Core {
     }
 
     /// Replaces the live pane carrying `token` with a fresh attach to its daemon (upstream's `reattachPane` and
-    /// `PaneReattach.launch`), covered until its first report. The attach never creates: its trailing `/bin/sh -c`
-    /// runs only when the daemon is gone, and fails, so a vanished session ends the pane rather than handing back a
-    /// fresh shell under the old identity. A remote replica (not a live client here) is attached again over ssh
+    /// `PaneReattach.launch`), covered until its first report. The attach never creates: its argv is the gone guard
+    /// ([`crate::live::support::REATTACH_GONE_GUARD`]), so a vanished session ends the pane as lost rather than
+    /// handing back a fresh shell under the old identity. A remote replica (not a live client here) is attached again over ssh
     /// instead ([`Core::reattach_remote_pane`]), and so is an attached row's origin scratch
     /// ([`Core::reattach_origin_scratch`]). False when the pane is neither a live one of an open window's tree
     /// this instance can wrap nor a replica its binding can attach again: a session a pending close holds has no page
@@ -460,14 +460,10 @@ impl Core {
         let Some(configuration) = self.wrap_configuration(identity, Some(attachment.clone())) else {
             return false;
         };
-        // a session gone meanwhile is created only to say so and end
         let attach = crate::live::support::LiveAttach {
             executable: configuration.executable.clone(),
             session: configuration.daemon_name.clone(),
-            argv: ["/bin/sh", "-c", "printf '%s\\n' 'ngterm: session is gone'; exit 1"]
-                .into_iter()
-                .map(str::to_owned)
-                .collect(),
+            argv: crate::live::support::REATTACH_GONE_GUARD.map(str::to_owned).to_vec(),
             hold: false,
         };
         self.begin_replacement_lead(token, identity, attachment, true);

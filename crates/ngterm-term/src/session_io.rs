@@ -817,7 +817,7 @@ impl Reader {
         match claim {
             Claim::AsAsked => {
                 let client = Client::new(&session.directory).starting(StartOptions::new(&session.executable));
-                attach_first(&client, || request(Some(session.spec.clone())))
+                attach_first(&client, || request(session.creation()))
             }
             Claim::IfLed(_) => attach_again(&session.directory, || request(None)),
         }

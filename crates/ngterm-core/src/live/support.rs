@@ -483,6 +483,34 @@ pub struct LiveAttach {
     pub hold: bool,
 }
 
+/// What a pane's reattach creates its session with: the reattach never creates, and a session gone meanwhile ends the
+/// pane rather than handing back a fresh shell under the old identity (upstream's `PaneLead` gone guard).
+pub const REATTACH_GONE_GUARD: [&str; 3] = ["/bin/sh", "-c", "printf '%s\\n' 'ngterm: session is gone'; exit 1"];
+
+/// What [`REATTACH_GONE_GUARD`] prints before it exits 1.
+pub const REATTACH_GONE: &str = "ngterm: session is gone";
+
+/// The line the gone guard `argv` prints, when an attach's argv is one: the reattach's ([`REATTACH_GONE_GUARD`]) or a
+/// remote attach's in a POSIX or a Windows origin's shell (`remote::ssh`). An attach with a guard asks for no session,
+/// so no guard runs under a lost session's name and gives its exit to the pane that attaches to that name again. Only
+/// the last word is matched in full, as a Windows command line can carry the program in other words.
+#[must_use]
+pub fn gone_guard_line(argv: &[String]) -> Option<&'static str> {
+    let posix_remote = ["/bin/sh", "-c", crate::remote::ssh::GONE_GUARD];
+    let guards: [(&[&str], &'static str); 3] = [
+        (&posix_remote, crate::remote::ssh::SESSION_GONE),
+        (
+            &crate::remote::origin::WINDOWS_GONE_GUARD,
+            crate::remote::ssh::SESSION_GONE,
+        ),
+        (&REATTACH_GONE_GUARD, REATTACH_GONE),
+    ];
+    guards
+        .into_iter()
+        .find(|(guard, _)| guard.len() == argv.len() && guard.last().copied() == argv.last().map(String::as_str))
+        .map(|(_, line)| line)
+}
+
 /// How long a program held for a viewer's attach waits at most (upstream's `ServerPanes.attachHoldSeconds`).
 pub const ATTACH_HOLD: std::time::Duration = std::time::Duration::from_secs(30);
 
@@ -609,6 +637,25 @@ mod tests {
     use super::*;
 
     const NO_DENYLIST: [&str; 0] = [];
+
+    #[test]
+    fn an_attach_knows_each_gone_guard_and_no_program_that_only_names_its_line() {
+        let argv = |words: &[&str]| words.iter().map(|word| (*word).to_owned()).collect::<Vec<_>>();
+        let remote = crate::remote::ssh::SESSION_GONE;
+        let posix = ["/bin/sh", "-c", crate::remote::ssh::GONE_GUARD];
+        assert_eq!(gone_guard_line(&argv(&posix)), Some(remote));
+        assert_eq!(
+            gone_guard_line(&argv(&crate::remote::origin::WINDOWS_GONE_GUARD)),
+            Some(remote)
+        );
+        assert_eq!(gone_guard_line(&argv(&REATTACH_GONE_GUARD)), Some(REATTACH_GONE));
+        assert!(REATTACH_GONE_GUARD[2].contains(REATTACH_GONE));
+        let named = format!("grep '{remote}' log");
+        assert_eq!(gone_guard_line(&argv(&["/bin/sh", "-c", &named])), None);
+        assert_eq!(gone_guard_line(&argv(&["grep", "-r", remote, "."])), None);
+        assert_eq!(gone_guard_line(&argv(&["/bin/sh", "-c", "exit 1"])), None);
+        assert_eq!(gone_guard_line(&[]), None);
+    }
 
     fn variables(pairs: &[(&str, &str)]) -> BTreeMap<String, String> {
         pairs
