@@ -51,7 +51,7 @@ internal final class RestartsOnAMachineTests: XCTestCase {
         let restart = #"ngtermctl session restart --target $NGTERM_SESSION_ID --pane left --command"#
         CatalogDriving.type(
             [
-                "export R='\(restart)'",
+                "export R=\"\(restart)\"",
                 "nohup sh -c 'sleep \(Self.armDelay); $R \"echo first-4\"2; sleep \(Self.between); "
                     + "$R \"echo second-4\"3' >/dev/null 2>&1 &",
                 #"clear; echo restarts-ar""med"#,
@@ -172,7 +172,8 @@ internal final class RestartsOnAMachineTests: XCTestCase {
         CatalogDriving.addMachine(machine, in: app)
         CatalogDriving.openTheMachine(in: app)
         CatalogDriving.openANewSession(name, in: app)
-        CatalogDriving.type(["exec /bin/sh", #"echo sh-re""ady"#], in: app)
+        // macOS's sh takes the host's long prompt again, which a resize draws over the line above it
+        CatalogDriving.type(["exec /bin/sh", #"PS1='e2e$ '; echo sh-re""ady"#], in: app)
         expectTerminal("sh-ready", in: app)
         return app
     }
