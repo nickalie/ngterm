@@ -152,7 +152,7 @@ fn answer(id: Uuid, pane: StatusPane) -> ControlResult {
 ///
 /// # Errors
 ///
-/// The daemon refused the input, or the pane may not be driven from here.
+/// The daemon did not confirm the input, or the pane may not be driven from here.
 fn type_into(
     core: &mut Core,
     id: Uuid,
@@ -193,11 +193,15 @@ fn type_into(
 }
 
 /// Types `text` into daemon `name`: the head at once, the final Return of a submitted line after
-/// [`SUBMIT_GAP`](crate::keystrokes::SUBMIT_GAP). A failed final Return does not prove it was dropped: the daemon queues
+/// [`SUBMIT_GAP`](crate::keystrokes::SUBMIT_GAP). A failure does not prove the input was dropped: the daemon queues
 /// before it answers.
 fn type_through_daemon(core: &Core, name: &str, text: &str) -> Result<(), ControlError> {
-    let refused = || ControlError::rejected("the pane's live session did not accept the input");
-    let host = core.live.host().ok_or_else(refused)?;
+    let unconfirmed = || {
+        ControlError::rejected(
+            "could not confirm that the pane's live session queued the input; do not retry automatically",
+        )
+    };
+    let host = core.live.host().ok_or_else(unconfirmed)?;
     let paced = keystrokes::paced(text);
     let bytes: Vec<u8> = paced
         .head
@@ -208,7 +212,7 @@ fn type_through_daemon(core: &Core, name: &str, text: &str) -> Result<(), Contro
         })
         .collect();
     if !bytes.is_empty() {
-        host.type_input(name, &bytes).map_err(|_| refused())?;
+        host.type_input(name, &bytes).map_err(|_| unconfirmed())?;
     }
     if paced.paced_return {
         std::thread::sleep(keystrokes::SUBMIT_GAP);

@@ -22,12 +22,13 @@ import itertools
 import json
 import os
 import shlex
+import signal
 import socket
 import time
 import uuid
 
 import pytest
-from agterm_conformance import clock
+from agterm_conformance import clock, process_tree
 from agterm_conformance.client import ClientTimeout, NoResponse
 from agterm_conformance.command_line import login_shell_print
 from agterm_conformance.match import (
@@ -368,6 +369,29 @@ def test_lead_on_a_pane_that_already_leads(live):
     sid = _live_session(live)
     _wait_leads(live, sid)
     assert assert_ok(live.request("session.lead", sid)) == {"id": sid}
+    assert_ok(live.request("session.close", sid))
+
+
+# a stopped server never answers, so the app's own limit on the call (3 s) ends the request
+@pytest.mark.since("0.46.0")
+@pytest.mark.requires("posix-command-line", reason="the case stops the server with SIGSTOP, a POSIX signal")
+@LIVE_IN_ANY_SHELL
+@pytest.mark.covers("session.type")
+def test_input_the_live_session_does_not_confirm_is_not_for_a_retry(live):
+    sid = _live_session(live)
+    _wait_leads(live, sid)
+    server = process_tree.parent(_entries(live, sid)["left"]["leaderPID"])
+    os.kill(server, signal.SIGSTOP)
+    try:
+        response = live.request("session.type", sid, text="x")
+    finally:
+        os.kill(server, signal.SIGCONT)
+    assert_error(
+        response,
+        live.vocabulary.text(
+            "could not confirm that the pane's live session queued the input; do not retry automatically"
+        ),
+    )
     assert_ok(live.request("session.close", sid))
 
 

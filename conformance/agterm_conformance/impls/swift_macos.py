@@ -178,6 +178,9 @@ ZMX_TEXTS: Mapping[str, str] = {
     "could not read the live session screen of {name}": "could not read the zmx screen of {name}",
     "could not read the live session list": "could not read the zmx session list",
     "live sessions are unavailable in this instance": "zmx is unavailable in this instance",
+    "could not confirm that the pane's live session queued the input; do not retry automatically": (
+        "could not confirm that the pane's zmx daemon queued the input; do not retry automatically"
+    ),
     "this pane has no live session; run it in a main or split pane started under Live sessions": (
         "this pane has no zmx daemon; run it in a main or split pane started under Live sessions"
     ),

@@ -738,7 +738,7 @@ Every other field, every semantic and every error string that names no zmx is up
 | `could not re-read the zmx session list before pruning` | `could not re-read the live session list before pruning` |
 | `could not read the zmx screen of NAME` | `could not read the live session screen of NAME` |
 | `NAME did not confirm the kill; zmx cleaned up a stale socket and the daemon may still be running` | `… the session host cleaned up a stale socket …` |
-| `the pane's zmx daemon did not accept the input` | `the pane's live session did not accept the input` |
+| `could not confirm that the pane's zmx daemon queued the input; do not retry automatically` | `could not confirm that the pane's live session queued the input; do not retry automatically` |
 | `the remote agterm is too old to report its zmx endpoint` | `… its live-session endpoint` |
 | `the zmx executable path is not absolute`, `the zmx executable is unavailable` (`restore.mode`'s `unavailableReason`) | `the live-session executable path is not absolute`, `the live-session executable is unavailable` |
 | `this pane has no zmx daemon; run it in a main or split pane started under Live sessions` (`clipboard set`) | `this pane has no live session; run it in a main or split pane started under Live sessions` |

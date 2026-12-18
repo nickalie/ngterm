@@ -3568,7 +3568,7 @@ fn a_search_refuses_a_pane_covered_while_it_waits() {
 }
 
 #[test]
-fn typing_to_a_missing_live_daemon_reports_refusal_without_writing_to_the_surface() {
+fn typing_to_a_missing_live_daemon_reports_unconfirmed_input_without_writing_to_the_surface() {
     let mut live = live();
     let token = uuid_string(live.left);
     let nonce = spawn_live(&mut live);
@@ -3580,7 +3580,7 @@ fn typing_to_a_missing_live_daemon_reports_refusal_without_writing_to_the_surfac
             Some(&sid),
             args(|a| a.text = Some("hello".to_owned()))
         ),
-        failure("the pane's live session did not accept the input")
+        failure("could not confirm that the pane's live session queued the input; do not retry automatically")
     );
     assert!(live.probe.typed().is_empty());
 }
