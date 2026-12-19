@@ -39,9 +39,10 @@
 #   scripts/build-ios.sh ui, each simulator's in two shares of the test classes (--ui-shard, which makes the shares
 #   the whole plan), a job per share. The phone's whole plan took 49 to 79 min of its job's 90 (2026-12-11 to 12-16),
 #   so a Mac that stood still for half an hour after the simulator's boot, as image 20261216.0451 did (ui-tablet-2 of
-#   run 50302808101: 33 min), ran it out of time; a share leaves that much time. The smoke suite is scripts/build-ios.sh smoke, the smoke set
-#   of the plan (build-ios.sh's UI_SMOKE_TESTS), a job per simulator: a fresh simulator's first minutes start tens of
-#   widget and wallpaper extensions of 230-400 MB each, and the tablet's, after the phone's run on the same runner,
+#   run 50302808101: 33 min), ran it out of time; a share leaves that much time. The smoke suite is
+#   scripts/build-ios.sh smoke, the smoke set of the plan (build-ios.sh's UI_SMOKE_TESTS), a job per simulator: a
+#   fresh simulator's first minutes start tens of widget and wallpaper extensions of 230-400 MB each, and the
+#   tablet's, after the phone's run on the same runner,
 #   took the 7 GB Mac to 13% free memory, 1 GB of swap and a 220-244 s stall, and the runner lost its job (main run
 #   45143684401, both attempts). In each suite,
 #   a UI test that fails runs once more, and each that passed on its retry is named with what failed it: a warning
@@ -258,12 +259,13 @@ jobs:
           # as long as "re-run failed jobs" is offered: that rerun skips this job and needs its artifact
           retention-days: 30
 
-  # 90 min, as the unit and ui jobs: its tests took 13 to 17 min on image 20261123.0387 (2026-12-11 to 12-17), and on
-  # 20261216.0451 the Mac stands still for 15 to 50 min around the simulator's boot (28 and 37 min passed, three runs
-  # ran out of 60; a unit-tablet boot took 3092 s in ios run 50408742045)
+  # 150 min for each job that boots a simulator (this one, unit-*, ui): on image 20261216.0451 the Mac stands still for
+  # up to 51 min around the boot (a unit-tablet boot took 3092 s, and `simctl bootstatus` printed nothing for 46 min:
+  # ios run 50408742045), on top of the work, which took up to 79 min on 20261123.0387 (ui-phone, 2026-12-11). With
+  # 90 min, ui-phone-2 and unit-phone ran out in that run, and core-tests (13 to 17 min of work) ran out of 60 in three
   core-tests:
     runs-on: xcode-27
-    timeout-minutes: 90
+    timeout-minutes: 150
     steps:
       - *checkout
       - name: rust toolchain (rust-toolchain.toml), the only one installed
@@ -286,9 +288,9 @@ jobs:
       # simulator too, and image 20261216.0451 stood it still for an hour (ios run 50380948072)
       - name: sample the Mac's load in the background
         run: nohup scripts/ci-host-monitor.sh mobile/ios/build/host-diagnostics/load.log </dev/null >/dev/null 2>&1 &
-      # 80 of the job's 90 min, so the crash reports and the load samples are kept and uploaded when it runs out
+      # 140 of the job's 150 min, so the crash reports and the load samples are kept and uploaded when it runs out
       - name: the core's Rust tests on the iOS simulator
-        timeout-minutes: 80
+        timeout-minutes: 140
         run: |
           eval "$(scripts/setup-ios.sh --check)"
           export CARGO_TARGET_AARCH64_APPLE_IOS_SIM_RUNNER="$PWD/scripts/ios-sim-runner.sh"
@@ -311,7 +313,7 @@ jobs:
   unit-phone:
     needs: core
     runs-on: xcode-27
-    timeout-minutes: 90
+    timeout-minutes: 150 # the stall around a simulator's boot: see core-tests
     env:
       LEG: unit-phone
       DEVICE: phone
@@ -433,7 +435,7 @@ jobs:
   unit-tablet:
     needs: core
     runs-on: xcode-27
-    timeout-minutes: 90
+    timeout-minutes: 150 # the stall around a simulator's boot: see core-tests
     env:
       LEG: unit-tablet
       DEVICE: tablet
@@ -442,7 +444,7 @@ jobs:
   ui:
     needs: core
     runs-on: xcode-27
-    timeout-minutes: 90
+    timeout-minutes: 150 # the stall around a simulator's boot: see core-tests
     strategy:
       fail-fast: false
       # the legs of the suite (see "Suites" above), each with the arguments of its scripts/build-ios.sh run
