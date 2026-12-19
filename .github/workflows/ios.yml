@@ -258,9 +258,12 @@ jobs:
           # as long as "re-run failed jobs" is offered: that rerun skips this job and needs its artifact
           retention-days: 30
 
+  # 90 min, as the unit and ui jobs: its tests took 13 to 17 min on image 20261123.0387 (2026-12-11 to 12-17), and on
+  # 20261216.0451 the Mac stands still for 15 to 50 min around the simulator's boot (28 and 37 min passed, three runs
+  # ran out of 60; a unit-tablet boot took 3092 s in ios run 50408742045)
   core-tests:
     runs-on: xcode-27
-    timeout-minutes: 60
+    timeout-minutes: 90
     steps:
       - *checkout
       - name: rust toolchain (rust-toolchain.toml), the only one installed
@@ -283,7 +286,9 @@ jobs:
       # simulator too, and image 20261216.0451 stood it still for an hour (ios run 50380948072)
       - name: sample the Mac's load in the background
         run: nohup scripts/ci-host-monitor.sh mobile/ios/build/host-diagnostics/load.log </dev/null >/dev/null 2>&1 &
+      # 80 of the job's 90 min, so the crash reports and the load samples are kept and uploaded when it runs out
       - name: the core's Rust tests on the iOS simulator
+        timeout-minutes: 80
         run: |
           eval "$(scripts/setup-ios.sh --check)"
           export CARGO_TARGET_AARCH64_APPLE_IOS_SIM_RUNNER="$PWD/scripts/ios-sim-runner.sh"
