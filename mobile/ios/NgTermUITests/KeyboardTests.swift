@@ -20,6 +20,11 @@ internal final class KeyboardTests: XCTestCase {
     private static let settle: TimeInterval = 1
     // longer than the soft keyboard a chord hides takes to come back (about 1 s)
     private static let steadyWait: TimeInterval = 4
+    // the reads of one text in a row that make a line settled: `steadyWait` at `readBeat`
+    private static let settledReads = 20
+    // how long a line gets to settle: a loaded simulator showed the soft keyboard again more than `steadyWait` after a
+    // chord hid it (ui-tablet-1 of ios run 50408742045)
+    private static let settleWait: TimeInterval = 30
     // how long the system gets to take a swipe from the screen's foot and show the Home Screen
     private static let awayWait: TimeInterval = 3
     // a short swipe inside a key, from one side to the other: more than 10 points on every key
@@ -57,6 +62,28 @@ internal final class KeyboardTests: XCTestCase {
     private static func expect(_ line: String, reads text: String, in app: XCUIApplication) {
         let label = read(line, in: app) { $0 == text }
         XCTAssertEqual(label, text, "\(line) reads '\(label ?? "nothing: no read found it")', not '\(text)'")
+    }
+
+    // Reads the bench's `line` a beat apart until `settledReads` reads in a row found one text, for up to
+    // `settleWait`, and returns that text: nil when no text held so long.
+    @MainActor
+    private static func settled(_ line: String, in app: XCUIApplication) -> String? {
+        let element = app.staticTexts[line]
+        var last: String?
+        var same = 0
+        let polled = ScreenRead.Wait(reads: 1, lasting: settleWait, beat: readBeat).poll {
+            ScreenRead.shows(element) { snapshot in
+                same = snapshot.label == last ? same + 1 : 1
+                last = snapshot.label
+                return same >= settledReads
+            }
+        }
+        return polled.held ? last : nil
+    }
+
+    // the columns of a bench-grid text ("151x27": 151)
+    private static func columns(_ grid: String) -> Int? {
+        grid.split(separator: "x").first.flatMap { Int($0) }
     }
 
     // reads the bench's `line` a beat apart for `steadyWait`, and fails on a read that is not `text`, on a read that
@@ -314,11 +341,16 @@ internal final class KeyboardTests: XCTestCase {
         app.typeKey(XCUIKeyboardKey.leftArrow.rawValue, modifierFlags: [])
         Self.expect("bench-typed", reads: "e", in: app)
         Self.expect("bench-keys", reads: "key_c/2 arrow_left/0", in: app)
-        let grid = app.staticTexts["bench-grid"].label
+        // the grid the chords leave once the soft keyboard is back: it has fewer rows than while the keyboard is away
+        guard let grid = Self.settled("bench-grid", in: app), let wide = Self.columns(grid) else {
+            XCTFail("bench-grid did not settle in \(Self.settleWait) s after the chords")
+            return
+        }
         app.typeKey("=", modifierFlags: .command)
-        let bigger = Self.read("bench-grid", in: app) { $0 != grid }
+        // bigger text has fewer columns; the rows change with the keyboard too, so they tell nothing
+        let bigger = Self.read("bench-grid", in: app) { (Self.columns($0) ?? wide) < wide }
         XCTAssertNotNil(bigger, "no read found bench-grid after ⌘=")
-        XCTAssertNotEqual(bigger ?? grid, grid, "⌘= made the text no bigger")
+        XCTAssertLessThan(Self.columns(bigger ?? grid) ?? wide, wide, "⌘= made the text no bigger: \(bigger ?? grid)")
         app.typeKey("0", modifierFlags: .command)
         Self.expect("bench-grid", reads: grid, in: app)
         Self.expectSteady("bench-grid", reads: grid, in: app)
