@@ -261,7 +261,7 @@ fn an_unknown_agent_or_event_is_a_usage_error() -> TestResult {
     for (args, message) in [
         (
             ["agent", "hook", "gemini", "SessionStart"],
-            "unknown agent: gemini (claude|codex)",
+            "unknown agent: gemini (claude|codex|pi)",
         ),
         (
             ["agent", "hook", "codex", "Stop"],

@@ -1,5 +1,6 @@
 package com.nickalie.ngterm.android.ui.chat
 
+import com.nickalie.ngterm.android.R
 import com.nickalie.ngterm.core.ffi.ChatQuestion
 import com.nickalie.ngterm.core.ffi.ChatQuestionItem
 import com.nickalie.ngterm.core.ffi.ChatQuestionOption
@@ -182,5 +183,14 @@ class ChatPartsTest {
             genericApprovalLabels("codex"),
         )
         assertEquals(listOf("Yes", "No"), genericApprovalLabels(null))
+    }
+
+    @Test
+    fun eachAgentHasItsNameAndAnUnknownOneHasNone() {
+        assertEquals(R.string.chat_agent_claude, agentName("claude"))
+        assertEquals(R.string.chat_agent_codex, agentName("codex"))
+        assertEquals(R.string.chat_agent_pi, agentName("pi"))
+        assertEquals(R.string.chat_agent_unknown, agentName("gemini"))
+        assertEquals(R.string.chat_agent_unknown, agentName(null))
     }
 }

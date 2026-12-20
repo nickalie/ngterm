@@ -14,6 +14,8 @@ const CLAUDE_TRANSCRIPT: &str =
 const CODEX_MAIN: &str = "01a1a300-e2e3-76a1-abcf-961cbbb2eb3c";
 const CODEX_TRANSCRIPT: &str =
     "/home/user/.codex/sessions/2026/11/03/rollout-2026-11-03T23-01-46-01a1a300-e2e3-76a1-abcf-961cbbb2eb3c.jsonl";
+const PI_MAIN: &str = "01a2936e-fa51-75fb-b85c-4c57163b25be";
+const PI_TRANSCRIPT: &str = "/home/user/.pi/agent/sessions/--home-user-project--/2026-12-20T12-30-53-521Z_01a2936e-fa51-75fb-b85c-4c57163b25be.jsonl";
 
 fn hooks(dir: &str) -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR"))
@@ -171,6 +173,26 @@ fn codex_events_carry_the_thread_and_its_rollout() {
     );
 }
 
+/// The payload ngterm's Pi extension writes, with and without the end's reason.
+#[test]
+fn pi_events_carry_the_session_and_its_file() {
+    use HookEvent::{SessionEnd, SessionStart, UserPromptSubmit};
+    for (event, reason) in [
+        (SessionStart, None),
+        (UserPromptSubmit, None),
+        (SessionEnd, Some("quit")),
+    ] {
+        let mut payload = json!({"session_id": PI_MAIN, "transcript_path": PI_TRANSCRIPT, "cwd": "/home/user/project"});
+        if let Some(reason) = reason {
+            payload["reason"] = json!(reason);
+        }
+        assert_eq!(
+            report(AgentKind::Pi, event, payload.to_string().as_bytes()),
+            Ok(Some(conversation(AgentKind::Pi, event, PI_TRANSCRIPT, PI_MAIN)))
+        );
+    }
+}
+
 #[test]
 fn a_codex_subagents_events_leave_the_record_and_keep_its_permission_prompt() {
     let codex = AgentKind::Codex;
@@ -294,6 +316,11 @@ fn a_transcript_outside_the_agents_tree_is_refused() {
             "/tmp/rollout.jsonl",
             "transcript path is outside a Codex sessions/ tree: /tmp/rollout.jsonl",
         ),
+        (
+            AgentKind::Pi,
+            "/home/user/notes/s.jsonl",
+            "transcript path is outside a Pi sessions/ tree: /home/user/notes/s.jsonl",
+        ),
     ] {
         assert_eq!(check_transcript(agent, path), Err(error.to_owned()), "{path}");
     }
@@ -315,6 +342,10 @@ fn the_config_dir_is_the_trees_parent() {
     assert_eq!(
         config_dir(AgentKind::Codex, Path::new(CODEX_TRANSCRIPT)),
         Some(PathBuf::from("/home/user/.codex"))
+    );
+    assert_eq!(
+        config_dir(AgentKind::Pi, Path::new(PI_TRANSCRIPT)),
+        Some(PathBuf::from("/home/user/.pi/agent"))
     );
     // a subagent's file is not a conversation's transcript
     let subagent = "/home/user/.claude/projects/-home-user-project/f559ab9f/subagents/agent-a.jsonl";

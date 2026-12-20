@@ -35,8 +35,8 @@ public struct AppSettings: Codable, Hashable, Sendable {
     public var extraKeys: ExtraKeysChoice
     /// Whether the screen stays on while an attached session is open.
     public var keepScreenOn: Bool
-    /// Whether a pane running Claude Code or Codex shows as a chat (Agent chat view); a session's More menu sets its
-    /// own.
+    /// Whether a pane running Claude Code, Codex or Pi shows as a chat (Agent chat view); a session's More menu sets
+    /// its own.
     public var agentChat: Bool
     /// The seconds a connect may take to reach a machine that sets none of its own, within ``connectTimeouts``.
     public var connectTimeout: Int

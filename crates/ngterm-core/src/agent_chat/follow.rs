@@ -62,7 +62,9 @@ use super::approvals::is_call;
 #[cfg(doc)]
 use super::event::LINE_CAP;
 use super::event::OVERSIZED;
-use super::{AgentKind, Approval, ChatEvent, ClaudeParser, CodexParser, EventBody, TranscriptParser, line_id, unknown};
+use super::{
+    AgentKind, Approval, ChatEvent, ClaudeParser, CodexParser, EventBody, PiParser, TranscriptParser, line_id, unknown,
+};
 
 /// The events a backlog holds by default: the phone's first screenful and some.
 pub const BACKLOG: usize = 200;
@@ -463,11 +465,12 @@ impl Spec {
             (AgentKind::Claude, Some(parent)) => Kind::Claude(Box::new(ClaudeParser::subagent(parent.clone()))),
             (AgentKind::Codex, None) => Kind::Codex(Box::new(CodexParser::new())),
             (AgentKind::Codex, Some(parent)) => Kind::Codex(Box::new(CodexParser::subagent(parent.clone()))),
+            (AgentKind::Pi, _) => Kind::Pi(Box::new(PiParser::new())),
         };
         let kind = match (kind, &self.source) {
             (Kind::Claude(parser), Some(source)) => Kind::Claude(Box::new(parser.source(source.clone()))),
             (Kind::Codex(parser), Some(source)) => Kind::Codex(Box::new(parser.source(source.clone()))),
-            (kind, None) => kind,
+            (kind, _) => kind,
         };
         Parser {
             kind,
@@ -477,9 +480,9 @@ impl Spec {
     }
 
     /// A Codex rollout's first line names its thread and, for a subagent, where the parent's history it starts with
-    /// ends: a window that starts later reads that line first.
+    /// ends; a Pi session's names its conversation: a window that starts later reads that line first.
     fn primed(&self) -> bool {
-        self.agent == AgentKind::Codex
+        matches!(self.agent, AgentKind::Codex | AgentKind::Pi)
     }
 }
 
@@ -495,6 +498,7 @@ struct Parser {
 enum Kind {
     Claude(Box<ClaudeParser>),
     Codex(Box<CodexParser>),
+    Pi(Box<PiParser>),
 }
 
 impl Parser {
@@ -508,13 +512,14 @@ impl Parser {
         match &mut self.kind {
             Kind::Claude(parser) => parser.parse_line(bytes, line.cursor),
             Kind::Codex(parser) => parser.parse_line(bytes, line.cursor),
+            Kind::Pi(parser) => parser.parse_line(bytes, line.cursor),
         }
     }
 
     /// The subagents a Codex conversation spawned: each thread and its task tool's id.
     fn spawned(&self) -> Vec<(String, String)> {
         match &self.kind {
-            Kind::Claude(_) => Vec::new(),
+            Kind::Claude(_) | Kind::Pi(_) => Vec::new(),
             Kind::Codex(parser) => parser
                 .spawned_threads()
                 .map(|(thread, task)| (thread.to_owned(), task.to_owned()))

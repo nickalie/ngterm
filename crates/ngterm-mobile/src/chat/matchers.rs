@@ -1,7 +1,7 @@
 //! What an agent's TUI shows in a pane, read from the rows of its terminal: the per-agent screen matchers the chat's
-//! actions check before they send a key ([`crate::chat::input`]). Each reads the bottom of the screen, where both TUIs
-//! keep their prompt and their dialogs, against the layout Claude Code 2.1.317 and Codex 0.166 (its question picker:
-//! 0.167.2) draw (the PTY captures in `tests/fixtures/agent_screens`, described in
+//! actions check before they send a key ([`crate::chat::input`]). Each reads the bottom of the screen, where the TUIs
+//! keep their prompt and their dialogs, against the layout Claude Code 2.1.317, Codex 0.166 (its question picker:
+//! 0.167.2) and Pi 1.10.0 draw (the PTY captures in `tests/fixtures/agent_screens`, described in
 //! `crates/ngterm-core/tests/fixtures/agent_chat/README.md`):
 //!
 //! - **Claude's prompt**: a rule the screen's whole width (in a session with a name, from `-n` or `/rename`, the
@@ -25,9 +25,10 @@
 //!   or a `1. …` line in the text is still the composer's. Working while a line above it says `esc to interrupt`
 //!   (`• Working (0s • esc to interrupt)`).
 //! - **Claude's input rows** are the rows between the box's rules, whatever they hold (blank lines, `1. …`).
-//! - **What a prompt holds**: the text of its input rows after the mark, faint cells left out. Both TUIs draw the
-//!   placeholder of an empty prompt faint (Claude's `Try "…"`, Codex's `Ask Codex to do anything`) and typed or
-//!   pasted text in a plain style, so an empty prompt holds nothing and a draft left at the terminal shows.
+//! - **What a prompt holds**: the text of its input rows after the mark, faint cells left out. Claude and Codex
+//!   draw the placeholder of an empty prompt faint (Claude's `Try "…"`, Codex's `Ask Codex to do anything`) and
+//!   typed or pasted text in a plain style, so an empty prompt holds nothing and a draft left at the terminal
+//!   shows.
 //! - **Codex's approval**: what it asks about (`Would you like to run the following command?`, the reason, then the
 //!   command as `$ curl …`), the numbered options (`›` marks the picked one), each ending with its key in parentheses
 //!   (`(y)`, `(p)`, `(esc)`), and as the last line `Press enter to confirm or esc to cancel`.
@@ -36,10 +37,17 @@
 //!   the highlighted one) ending with `None of the above`, the notes row when Tab opened it (`› Add notes`, faint, or
 //!   the note typed), then the hints, one saying `enter to submit answer` (`… all` on the last question). Those hints
 //!   are a dialog's words: the user's own `›` message above the picker is never read as a composer holding it.
+//! - **Pi's prompt**: a rule the screen's whole width, the input rows from the first column on, another rule, then the
+//!   footer. During a turn the upper rule holds a spinner (`── ⠸ Working ───`); a draft taller than the box scrolls,
+//!   and the rule counts the rows gone off its top (`─── ↑ 3 more ───`). Pi asks no permissions of its own. A dialog of
+//!   an extension (`Which color?`, its options, the keys) takes the input rows' place between the same rules, with a
+//!   blank row at each end, or lies over the screen and leaves the box in view; Pi's own selectors (`/settings`) take
+//!   that place with no blank rows. No words tell them all, so the box is the prompt only while it has the focus: Pi
+//!   keeps the terminal's cursor, hidden or not, on the highlighted cell its editor types at.
 //!
 //! Anything else is [`Screen::Unknown`]: a dialog half drawn, scrolled away or quoted in a shell's output, another
 //! agent's screen, a follower's screen laid out for another grid. A prompt is only read as one when no dialog's marks
-//! are left near it, so a dialog the matcher can't read is never taken for a prompt to type into. Its own input rows
+//! are left near it (Pi's: while its box has the focus), so a dialog the matcher can't read is never taken for a prompt to type into. Its own input rows
 //! (found by their frame first: Claude's between its rules, Codex's from the footer up) are left out of that search, so
 //! a prompt that quotes a dialog's words (`Explain Esc to cancel.`) is still read, and sent, as one; the rows around
 //! them are searched as before. One shape stays out: a Codex composer whose `›` row reads as an option while a row of
@@ -48,13 +56,14 @@
 use std::ops::Range;
 use std::sync::Arc;
 
-use ngterm_term::{CellFlags, CellWidth, Frame, Row};
+use ngterm_term::{CellFlags, CellWidth, Cursor, Frame, Row};
 
 /// An agent the matchers know.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum Agent {
     Claude,
     Codex,
+    Pi,
 }
 
 impl Agent {
@@ -63,6 +72,7 @@ impl Agent {
         match name {
             "claude" => Some(Self::Claude),
             "codex" => Some(Self::Codex),
+            "pi" => Some(Self::Pi),
             _ => None,
         }
     }
@@ -73,6 +83,7 @@ impl Agent {
         match self {
             Self::Claude => claude(&rows.without_closing_title()),
             Self::Codex => codex(&rows),
+            Self::Pi => pi(&rows),
         }
     }
 
@@ -80,7 +91,7 @@ impl Agent {
     /// its dialog words them, so a tap still finds its option once the screen is read.
     pub(crate) fn fallback_labels(self) -> Vec<String> {
         let labels: &[&str] = match self {
-            Self::Claude => &["Yes", "No"],
+            Self::Claude | Self::Pi => &["Yes", "No"],
             Self::Codex => &["Yes, proceed", "No, and tell Codex what to do differently"],
         };
         labels.iter().map(|label| (*label).to_owned()).collect()
@@ -229,8 +240,9 @@ impl Picker {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) enum Screen {
     /// The prompt, taking input: idle, or `working` on a turn; `composer` is what its input rows hold (rows joined with
-    /// `\n`, the placeholder left out), empty when nothing was typed.
-    Prompt { working: bool, composer: String },
+    /// `\n`, the placeholder left out), empty when nothing was typed. `cut` when the box scrolled the rows above those
+    /// out of view.
+    Prompt { working: bool, composer: String, cut: bool },
     /// A permission dialog.
     Permission(Dialog),
     /// The question picker at a question's tab.
@@ -246,7 +258,7 @@ impl Screen {
     /// working and whether it holds a draft, never the draft.
     pub(crate) fn class(&self) -> &'static str {
         match self {
-            Self::Prompt { working, composer } => match (*working, composer.is_empty()) {
+            Self::Prompt { working, composer, .. } => match (*working, composer.is_empty()) {
                 (false, true) => "prompt-idle",
                 (false, false) => "prompt-idle-with-draft",
                 (true, true) => "prompt-working",
@@ -341,6 +353,7 @@ struct Rows {
     lines: Vec<String>,
     cols: usize,
     cells: Vec<Arc<Row>>,
+    cursor: Cursor,
 }
 
 impl Rows {
@@ -349,14 +362,20 @@ impl Rows {
             lines: frame.lines(),
             cols: usize::from(frame.cols),
             cells: frame.rows.clone(),
+            cursor: frame.cursor,
         }
     }
 
     /// What the input rows `from..to` hold after the prompt's mark: their text from the second column on, a faint
     /// (placeholder) or hidden cell taken as blank, each row trimmed, blank rows dropped.
     fn typed(&self, from: usize, to: usize) -> String {
+        self.typed_past(1, from, to)
+    }
+
+    /// [`typed`](Self::typed) for a prompt whose mark takes the first `mark` columns.
+    fn typed_past(&self, mark: usize, from: usize, to: usize) -> String {
         let lines: Vec<String> = (from..to.min(self.cells.len()))
-            .map(|index| plain(&self.cells[index]))
+            .map(|index| plain(&self.cells[index], mark))
             .filter(|line| !line.is_empty())
             .collect();
         lines.join("\n")
@@ -421,6 +440,23 @@ impl Rows {
             })
     }
 
+    /// A rule of Pi's prompt box: the screen's whole width, with or without a label after its start (`── ⠸ Working ──`,
+    /// `─── ↑ 3 more ──`).
+    fn pi_rule(&self, index: usize) -> bool {
+        self.get(index).starts_with("──") && self.ends_at_edge(index, "─")
+    }
+
+    /// Whether the terminal's cursor is in `rows` at the cell Pi's focused editor types at: a highlighted one, or where
+    /// the cursor itself shows.
+    fn typing_in(&self, rows: Range<usize>) -> bool {
+        self.cursor.position.is_some_and(|at| {
+            let (row, column) = (usize::from(at.row), usize::from(at.column));
+            let cell = self.cells.get(row).and_then(|row| row.cells().get(column));
+            rows.contains(&row)
+                && (self.cursor.visible || cell.is_some_and(|cell| cell.flags.contains(CellFlags::INVERSE)))
+        })
+    }
+
     /// Whether row `index` has `text` in the screen's last column.
     fn ends_at_edge(&self, index: usize, text: &str) -> bool {
         let last = self.cols.checked_sub(1);
@@ -464,11 +500,11 @@ fn marks(line: &str) -> bool {
     DIALOG_MARKS.iter().any(|mark| line.contains(mark))
 }
 
-/// `row`'s text from its second column on, trimmed: a faint (placeholder) or hidden cell is blank, a spacer cell (the
+/// `row`'s text from column `from` on, trimmed: a faint (placeholder) or hidden cell is blank, a spacer cell (the
 /// rest of a wide glyph) nothing.
-fn plain(row: &Row) -> String {
+fn plain(row: &Row, from: usize) -> String {
     let mut text = String::new();
-    for (column, cell) in row.cells().iter().enumerate().skip(1) {
+    for (column, cell) in row.cells().iter().enumerate().skip(from) {
         if matches!(cell.width, CellWidth::SpacerTail | CellWidth::SpacerHead) {
             continue;
         }
@@ -576,6 +612,7 @@ fn claude(rows: &Rows) -> Screen {
     claude_prompt(rows).map_or(Screen::Unknown, |(working, composer)| Screen::Prompt {
         working,
         composer,
+        cut: false,
     })
 }
 
@@ -782,6 +819,32 @@ fn codex(rows: &Rows) -> Screen {
     codex_prompt(rows).map_or(Screen::Unknown, |(working, composer)| Screen::Prompt {
         working,
         composer,
+        cut: false,
+    })
+}
+
+/// Pi's prompt box, or `Unknown` when the box is not the screen's bottom or a dialog or the suggestions take the keys.
+fn pi(rows: &Rows) -> Screen {
+    pi_prompt(rows).unwrap_or(Screen::Unknown)
+}
+
+fn pi_prompt(rows: &Rows) -> Option<Screen> {
+    let last = rows.last()?;
+    let lower = (last.saturating_sub(FOOTER_ROWS)..last)
+        .rev()
+        .find(|index| rows.pi_rule(*index))?;
+    let upper = (0..lower).rev().find(|index| rows.pi_rule(*index))?;
+    let (first, end) = (upper + 1, lower.checked_sub(1)?);
+    let dialog = first < end && rows.blank(first) && rows.blank(end);
+    let menu = (lower + 1..=last).any(|index| rows.get(index).trim_start().starts_with("→ "));
+    if first > end || dialog || menu || !rows.typing_in(first..lower) {
+        return None;
+    }
+    let rule = rows.get(upper);
+    Some(Screen::Prompt {
+        working: rule.chars().any(|c| ('\u{2801}'..='\u{28ff}').contains(&c)),
+        composer: rows.typed_past(0, first, lower),
+        cut: rule.contains('↑'),
     })
 }
 

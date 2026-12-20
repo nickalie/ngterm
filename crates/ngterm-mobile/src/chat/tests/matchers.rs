@@ -437,6 +437,7 @@ fn empty(working: bool) -> Screen {
     Screen::Prompt {
         working,
         composer: String::new(),
+        cut: false,
     }
 }
 
@@ -492,7 +493,8 @@ fn a_slash_commands_popup_two_rows_an_entry_on_a_phone_is_still_under_the_prompt
         Agent::Claude.read(&term.frame()),
         Screen::Prompt {
             working: false,
-            composer: "/context".to_owned()
+            composer: "/context".to_owned(),
+            cut: false,
         }
     );
 }
@@ -510,6 +512,7 @@ fn a_box_left_over_other_output_or_too_far_up_is_no_prompt() {
     let idle = Screen::Prompt {
         working: false,
         composer: String::new(),
+        cut: false,
     };
     assert_eq!(read("  ⏵⏵ auto mode on (shift+tab to cycle)\r\n"), idle, "its footer");
     // Claude exited and the shell went on under the box it left
@@ -538,7 +541,8 @@ fn a_draft_in_the_prompt_is_read_and_a_faint_hint_is_not() {
                     agent.read(&term.frame()),
                     Screen::Prompt {
                         working,
-                        composer: "draft /comp".to_owned()
+                        composer: "draft /comp".to_owned(),
+                        cut: false,
                     },
                     "{capture_name} {state}"
                 );
@@ -572,7 +576,8 @@ fn a_draft_in_the_prompt_is_read_and_a_faint_hint_is_not() {
         Capture::read_term(&term, Agent::Claude),
         Screen::Prompt {
             working: false,
-            composer: "two\nlines".to_owned()
+            composer: "two\nlines".to_owned(),
+            cut: false,
         }
     );
 }
@@ -863,7 +868,8 @@ fn a_draft_with_blank_lines_option_shaped_lines_or_long_wrapped_lines_is_read_wh
                         agent.read(&term.frame()),
                         Screen::Prompt {
                             working,
-                            composer: held.clone()
+                            composer: held.clone(),
+                            cut: false,
                         },
                         "{capture_name} {state} {draft:?}:\n{}",
                         term.frame().lines().join("\n")
@@ -902,7 +908,8 @@ fn a_codex_composer_shaped_like_its_approval_is_not_read() {
                     Agent::Claude.read(&term.frame()),
                     Screen::Prompt {
                         working,
-                        composer: held
+                        composer: held,
+                        cut: false,
                     },
                     "{capture_name} {state} {draft:?}"
                 );
@@ -953,7 +960,8 @@ fn a_draft_quoting_a_dialog_is_read_as_the_prompt_it_is() {
                         agent.read(&term.frame()),
                         Screen::Prompt {
                             working,
-                            composer: held.clone()
+                            composer: held.clone(),
+                            cut: false,
                         },
                         "{capture_name} {state} {draft:?}:\n{}",
                         term.frame().lines().join("\n")
@@ -1385,6 +1393,7 @@ fn a_named_sessions_prompt_is_read_under_the_rule_that_holds_its_name() {
         Screen::Prompt {
             working: false,
             composer: "draft left here".to_owned(),
+            cut: false,
         }
     );
 }
@@ -1445,5 +1454,87 @@ fn a_named_sessions_rule_is_read_by_its_cells_whatever_its_names_characters_take
             matches!(screen, Screen::Prompt { working: false, .. }),
             "{name}: {screen:?}"
         );
+    }
+}
+
+#[test]
+fn pis_prompt_reads_idle_working_and_with_a_draft_at_every_width() {
+    let prompt = |working: bool, composer: &str| Screen::Prompt {
+        working,
+        composer: composer.to_owned(),
+        cut: false,
+    };
+    for (name, capture) in captures("pi") {
+        for state in ["idle", "idle_cleared", "idle_cleared_2", "aborted", "idle_after"] {
+            assert_eq!(capture.read(Agent::Pi, state), prompt(false, ""), "{name} {state}");
+        }
+        for (state, screen) in [
+            ("draft", prompt(false, "a draft\n1. of three rows")),
+            ("long_paste", prompt(false, "[paste #1 +30 lines]")),
+            ("working", prompt(true, "")),
+            ("working_draft", prompt(true, "typed ahead")),
+        ] {
+            assert_eq!(capture.read(Agent::Pi, state), screen, "{name} {state}");
+        }
+    }
+}
+
+/// A draft taller than Pi's box shows its end alone, and says that its start scrolled away.
+#[test]
+fn a_pi_draft_that_scrolled_reads_as_cut() {
+    let line = |index: usize| {
+        let text = format!("line {index} {}", "of a draft taller than the box ".repeat(4));
+        squeeze(&text[..115])
+    };
+    let whole: String = (0..8).map(line).collect();
+    for (name, capture) in captures("pi") {
+        let Screen::Prompt { working, composer, cut } = capture.read(Agent::Pi, "scrolled") else {
+            panic!("{name}: not a prompt");
+        };
+        let shown = squeeze(&composer);
+        assert!(
+            !working && shown.len() > 100 && whole.ends_with(&shown),
+            "{name}: {composer}"
+        );
+        assert_eq!(cut, shown != whole, "{name}");
+        assert_eq!(cut, !name.contains("160x48"), "{name}: the widest grid holds it all");
+    }
+}
+
+/// An extension's dialog takes the prompt's place between the same rules, or lies over the screen with the prompt's
+/// box in view: either has the focus, so the box is never taken for a prompt to type into. The editor's suggestions
+/// take Escape and Enter too.
+#[test]
+fn a_dialog_of_a_pi_extension_is_not_a_prompt() {
+    for (name, capture) in captures("pi") {
+        for state in [
+            "select",
+            "confirm",
+            "overlay",
+            "working_overlay",
+            "slash_menu",
+            "working_menu",
+        ] {
+            assert_eq!(capture.read(Agent::Pi, state), Screen::Unknown, "{name} {state}");
+        }
+    }
+}
+
+#[test]
+fn another_agents_screen_takes_no_keys_as_pis() {
+    for (agent, kind) in [("claude", Agent::Claude), ("codex", Agent::Codex)] {
+        for (name, capture) in captures(agent) {
+            for state in ["idle", "working", "permission"] {
+                // Claude's box reads as a draft (its `❯`), which takes neither a prompt nor Stop
+                let takes_keys = match capture.read(Agent::Pi, state) {
+                    Screen::Prompt { working, composer, .. } => working || composer.is_empty(),
+                    screen => screen != Screen::Unknown,
+                };
+                assert!(!takes_keys, "{name} {state}");
+            }
+        }
+        for (name, capture) in captures("pi") {
+            assert_eq!(capture.read(kind, "idle"), Screen::Unknown, "{name}");
+        }
     }
 }

@@ -36,7 +36,7 @@
 //!   (`build/patches/agent-status/0016-copilot-windows.patch`);
 //! - the package adds a restore adapter, `ngterm-agent-restore.sh`, which upstream has no counterpart for (it ships the
 //!   idea as its `claude-session-resume` cookbook recipe and the `SessionStart`-pin pattern in its skill): the
-//!   installer wires it to Claude Code's `SessionStart` and `SessionEnd` only (Codex gets no restore hooks), and it
+//!   installer wires it to Claude Code's `SessionStart` and `SessionEnd` (Codex gets no restore hooks), and it
 //!   keeps the pane's `session restore` pin on the live conversation (`claude --resume <id>`), clearing it on a
 //!   deliberate exit, so a rerun launch reattaches each pane to its latest Claude Code conversation; the script's
 //!   header holds what it pins, what it skips and why (`build/patches/agent-status/0003-restore-adapter.patch`), and
@@ -77,7 +77,7 @@
 //!   limitation (umputun/agterm#711): `build/patches/agent-status/0005-codex-own-process.patch`, with the PowerShell
 //!   form in this build's own `resources/shell-integration/pwsh/ngterm.ps1`;
 //! - the adapters keep the pane's agent record for the Android chat view, which upstream has no counterpart for: the
-//!   four events the record needs pipe their payload to `ngtermctl agent hook <claude|codex> <event>` (Claude Code's
+//!   four events the record needs pipe their payload to `ngtermctl agent hook <claude|codex|pi> <event>` (Claude Code's
 //!   `SessionStart` and `SessionEnd` through the restore adapter, its `UserPromptSubmit` and `PermissionRequest`
 //!   through the Claude status adapter, which reads a payload's head for the event its state stands for; Codex's
 //!   `SessionStart`, `UserPromptSubmit` and `PermissionRequest` through its adapter), under the worker and subagent
@@ -95,6 +95,9 @@
 //!   the mailbox without removal, the extension gives the text to Pi as a steer, and `--ack` removes it after a
 //!   model answers it; the waiter ends when Pi ends, on Windows too, through `--agent-pid`
 //!   (`build/patches/agent-status/0017-pi-mail.patch`, `build/patches/skill-ngterm/0033-pi-mail.patch`);
+//! - the Pi extension keeps the pane's restore pin and agent record through the restore adapter (`pi start`,
+//!   `pi prompt`, `pi end`), and reports `blocked` while a dialog of an extension holds a turn
+//!   (`build/patches/agent-status/0018-pi-session.patch`, `build/patches/skill-ngterm/0034-pi-session.patch`);
 //! - a Claude Code background job (the daemon process Claude Code carries a conversation on in after `/background`
 //!   or a Left arrow at its empty prompt, `CLAUDE_JOB_DIR` set) has the daemon's `NGTERM_*`, not its conversation's
 //!   pane's: there the Claude status adapter, the mail hook and the restore adapter, in both forms, run themselves

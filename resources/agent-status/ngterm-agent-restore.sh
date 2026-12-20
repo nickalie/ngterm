@@ -1,8 +1,11 @@
 #!/usr/bin/env bash
-# ngterm-agent-restore — keep a pane's restore pin on the Claude Code conversation it is in.
+# ngterm-agent-restore — keep a pane's restore pin on the Claude Code conversation or the Pi session it is in.
 #
 #   ngterm-agent-restore.sh claude start   # Claude Code SessionStart
 #   ngterm-agent-restore.sh claude end     # Claude Code SessionEnd
+#   ngterm-agent-restore.sh pi start       # the Pi extension: a session started, resumed, forked or reloaded
+#   ngterm-agent-restore.sh pi prompt      # the Pi extension: a turn started
+#   ngterm-agent-restore.sh pi end         # the Pi extension: the session ended
 #
 # Installed by ngterm's Help ▸ Install Agent Status Hooks command. An ngterm extension beyond upstream, which
 # ships this only as a cookbook recipe (claude-session-resume) and as the SessionStart-pin pattern in its skill.
@@ -34,6 +37,20 @@
 # before any hook fires. A payload with an `agent_id` comes from inside a subagent. SessionEnd clears the pin only on
 # a deliberate exit (reason `prompt_input_exit` or `logout`); a killed process (SIGHUP when ngterm quits) ends with
 # `other`, and `clear` and `resume` are followed by a SessionStart that re-pins, so all three keep it.
+#
+# Pi: its extension writes a payload of the same shape and calls only from the interactive Pi of the pane. The pin is
+#
+#   pi --session '<session file>' <flags> || pi <flags>
+#
+# by the file, as Pi finds an id only among the sessions of the directory it starts in, and asks whether to fork
+# another directory's. The payload is JSON, so a path it escapes (a quote, a backslash), or one with a quote that ends
+# a string in one of the shells, is pinned by its UUID instead. Pi writes the file at the first message, and starts an
+# empty session at a path not written yet. The flags are those of Pi's command line that limit its tools, resources and
+# instructions (`--no-tools`), quoted by the extension: a session must not come back with more access than it had. With
+# flags that cannot be quoted, or a pin that ngterm refuses, the pane has no pin. A Pi that another agent of the pane
+# started (agent-owner.sh) does nothing here.
+# Only the user's own quit (/quit, Ctrl-C twice, Ctrl-D: reason `quit`) clears the pin; the extension tells a Pi that a
+# signal or a lost terminal ended as `killed`.
 #
 # ngterm's chat view: the pane's agent record follows the conversation the same way. Each start and each end (whatever
 # its reason) pipes the payload to `ngtermctl agent hook claude SessionStart|SessionEnd`, under the same guards: the
@@ -88,12 +105,12 @@ restore() {
   local args=(session restore "$@" --target "$NGTERM_SESSION_ID")
   [ -n "${NGTERM_PANE_ID:-}" ] && args+=(--pane-id "$NGTERM_PANE_ID")
   [ -n "${NGTERM_SOCKET:-}" ] && args+=(--socket "$NGTERM_SOCKET")
-  "${NGTERMCTL:-ngtermctl}" "${args[@]}" </dev/null || true
+  "${NGTERMCTL:-ngtermctl}" "${args[@]}" </dev/null
 }
 
-# Pipes the payload to `ngtermctl agent hook claude <event>`, the pane addressed as the status hooks address it.
+# Pipes the payload to `ngtermctl agent hook <agent> <event>`, the pane addressed as the status hooks address it.
 agent_hook() {
-  local args=(agent hook claude "$1" --target "$NGTERM_SESSION_ID")
+  local args=(agent hook "$agent" "$1" --target "$NGTERM_SESSION_ID")
   [ -n "${NGTERM_PANE:-}" ] && args+=(--pane "$NGTERM_PANE")
   [ -n "${NGTERM_PANE_ID:-}" ] && args+=(--pane-id "$NGTERM_PANE_ID")
   [ -n "${NGTERM_SOCKET:-}" ] && args+=(--socket "$NGTERM_SOCKET")
@@ -131,7 +148,45 @@ claude_hook() {
   esac
 }
 
+# Whether single quotes hold `$1` in each shell that can read the pin. PowerShell ends a string also at U+2018 to
+# U+201B, named by their bytes: bash 3.2 has no `\u`.
+quotable() {
+  case "$1" in
+    *\'* | *$'\xe2\x80\x98'* | *$'\xe2\x80\x99'* | *$'\xe2\x80\x9a'* | *$'\xe2\x80\x9b'*) return 1 ;;
+  esac
+}
+
+pi_hook() {
+  local file name flags owner
+  owner=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)/agent-owner.sh
+  if [ -r "$owner" ]; then
+    . "$owner"
+    spawned_by_agent && return 0
+  fi
+  case "$event" in
+    start)
+      agent_hook SessionStart
+      if file=$(string_field transcript_path) && [ -n "$file" ] && quotable "$file"; then
+        name="'$file'"
+      else
+        name=$(session_id) || return 0
+      fi
+      if flags=$(string_field flags); then
+        flags=${flags:+ $flags}
+        restore "pi --session $name$flags || pi$flags" && return 0
+      fi
+      restore --clear
+      ;;
+    prompt) agent_hook UserPromptSubmit ;;
+    end)
+      agent_hook SessionEnd
+      [ "$(string_field reason)" = quit ] && restore --clear
+      ;;
+  esac
+}
+
 case "$agent" in
   claude) claude_hook ;;
+  pi) pi_hook ;;
 esac
 exit 0

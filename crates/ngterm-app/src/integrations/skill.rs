@@ -1,7 +1,7 @@
 //! The agent skill installer (upstream's `SkillInstall.swift` and `SkillInstaller.swift`): the bundled skill into the
 //! skills directory of every coding agent present: Claude Code (`~/.claude/skills/ngterm`), Codex
-//! (`$CODEX_HOME/skills/ngterm`, default `~/.codex/skills/ngterm`) and Oh My Pi (`~/.omp/agent/skills/ngterm`), Claude
-//! Code's when none is present.
+//! (`$CODEX_HOME/skills/ngterm`, default `~/.codex/skills/ngterm`), Pi (`~/.pi/agent/skills/ngterm`) and Oh My Pi
+//! (`~/.omp/agent/skills/ngterm`), Claude Code's when none is present.
 //! Idempotent, and a same-named skill the user wrote (`SKILL.md` absent, unreadable or unmarked) is never overwritten,
 //! nor is a skill that is or holds a symlink, or one whose `SKILL.md` the user made read-only.
 //!
@@ -44,6 +44,8 @@ pub enum Agent {
     Claude,
     /// Codex, configured under `$CODEX_HOME` (default `~/.codex`).
     Codex,
+    /// Pi, configured under `~/.pi/agent`.
+    Pi,
     /// Oh My Pi, configured under `~/.omp/agent`.
     Omp,
 }
@@ -53,6 +55,7 @@ impl Agent {
         match self {
             Self::Claude => ".claude",
             Self::Codex => ".codex",
+            Self::Pi => ".pi/agent",
             Self::Omp => ".omp/agent",
         }
     }
@@ -62,6 +65,7 @@ impl Agent {
             agent: match self {
                 Self::Claude => "Claude Code",
                 Self::Codex => "Codex",
+                Self::Pi => "Pi",
                 Self::Omp => "Oh My Pi",
             },
             skill_directory: join_relative(home, self.config_directory())
@@ -135,7 +139,7 @@ pub fn plan(env: &Environment, probe: Option<&Probe>) -> Result<SkillPlan, Insta
     let home = &env.home;
     let codex_home = env.codex_home(probe);
     let codex_directory = codex_home.clone().unwrap_or_else(|| home.join(".codex"));
-    let agents = [Agent::Claude, Agent::Codex, Agent::Omp]
+    let agents = [Agent::Claude, Agent::Codex, Agent::Pi, Agent::Omp]
         .into_iter()
         .filter(|agent| match agent {
             Agent::Codex => codex_directory.exists(),
@@ -293,6 +297,11 @@ mod tests {
             agent: "Codex",
             skill_directory: "/h/.codex/skills/ngterm".into(),
         };
+        let pi = Target {
+            agent: "Pi",
+            skill_directory: "/h/.pi/agent/skills/ngterm".into(),
+        };
+        assert_eq!(install_targets(home, [Agent::Pi, Agent::Codex]), [pi, codex.clone()]);
         let omp = Target {
             agent: "Oh My Pi",
             skill_directory: "/h/.omp/agent/skills/ngterm".into(),

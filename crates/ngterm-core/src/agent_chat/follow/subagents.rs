@@ -62,6 +62,7 @@ pub(crate) fn find(
     match agent {
         AgentKind::Claude => claude(main, known),
         AgentKind::Codex => codex(main, spawned, known, look),
+        AgentKind::Pi => Vec::new(),
     }
 }
 

@@ -602,7 +602,7 @@ compact: the selected pane alone                regular: the origin's split
 - **Pane switcher** (two panes or more): the panes' numbers in the origin's order, 44 pt each; the selected one bold,
   underlined and in the tint (weight and the line carry it, not color alone). VoiceOver reads "Pane 1 of 2" and the
   title its program set, and which is selected.
-- **The view switch** (`ViewSwitch`): while the selected pane runs Claude Code or Codex (its origin announces the
+- **The view switch** (`ViewSwitch`): while the selected pane runs Claude Code, Codex or Pi (its origin announces the
   agent) and its session's chat view is on, the pane shows as a chat (The chat, below) and the toolbar has one more
   button, named for what a tap does: "Show terminal" (`terminal`) over a chat, "Show chat" (`text.bubble`) over the
   terminal. Picking the terminal holds for that pane until its agent starts its next conversation; picking the chat
@@ -666,7 +666,7 @@ compact: the selected pane alone                regular: the origin's split
 
 ### The chat (`Chat/`)
 
-A pane running Claude Code or Codex, read as a conversation (The view switch, above). Underneath it is still the
+A pane running Claude Code, Codex or Pi, read as a conversation (The view switch, above). Underneath it is still the
 agent's TUI in the pane, so the chat is a second reading of the terminal, not a messenger: everything the agent typed
 or ran is in the terminal's face (`chatCode`, `chatOutput`), and only what people and the agent wrote as prose is in
 SF Pro. The behavior is Android's (`ui/chat/`); the look is the system's grounds, SF Symbols and the app's tokens.
@@ -836,7 +836,7 @@ that it still reads, and the app ends ("parentEnvironment != nil").
   the palette's ground with its eight normal ANSI colors (88 × 20 pt, decorative).
 - **Appearance:** System, Light or Dark. It is the window's own style (`overrideUserInterfaceStyle`, `appAppearance`),
   so everything in a window follows, sheets and the theme's terminal palette included, every window alike.
-- **Agents:** Agent chat view, a switch, on by default: a pane running Claude Code or Codex shows as a chat. On, a
+- **Agents:** Agent chat view, a switch, on by default: a pane running Claude Code, Codex or Pi shows as a chat. On, a
   session's More menu sets its own (Chat view, above); off, every pane shows its terminal and no menu has Chat view.
 - **Extra keys:** Fit to the width, Always two lines, or Hidden (the soft keyboard alone, which on an iPhone has no
   key that closes it; the note says so). A session's bar follows a change at once.

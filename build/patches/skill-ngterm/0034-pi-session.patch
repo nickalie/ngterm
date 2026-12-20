@@ -1,0 +1,80 @@
+The skill says that the agent-status hooks keep the restore pin of Pi too, and that the `agent` group covers Pi: its
+record, its chat and its commands. Upstream has neither.
+Applied after the 0033 patches.
+
+diff --git a/SKILL.md b/SKILL.md
+index d9659ba..c5338c8 100644
+--- a/SKILL.md
++++ b/SKILL.md
+@@ -541,8 +541,8 @@ omitted when expanded).
+   `claude --resume … --fork-session` (which mints a new session on every restart), a Claude Code
+   `SessionStart` hook rewrites the override to the live id on every start so the next restart reattaches
+   instead of forking. The pinned value is shell code stored in the state file and readable via `tree`, so
+-  it must not carry secrets. See examples.md. For Claude Code the installed agent-status hooks already
+-  keep this pin on the live conversation (`ngterm-agent-restore.sh`): don't hand-write one for it.
++  it must not carry secrets. See examples.md. For Claude Code and Pi the installed agent-status hooks
++  already keep this pin on the live conversation (`ngterm-agent-restore.sh`): don't hand-write one for them.
+ - `session background image <path> [--opacity F] [--fit contain|cover|stretch|none] [--position P] [--repeat]` ·
+   `session background text <text> [--color #rrggbb] [--opacity F] [--fit ...] [--position ...]` ·
+   `session background color <#rrggbb>` · `session background clear`, each `[--pane left|right|scratch]` — composite an
+@@ -850,7 +850,7 @@ host and attaches it into the window's current workspace (File ▸ New Remote Se
+ `session new --remote`.
+ 
+ **agent** - this build's own, with no upstream counterpart: the record behind the Android app's chat view of
+-a pane running Claude Code or Codex. Nothing in it drives the app. `agent hook claude|codex EVENT` is what the
++a pane running Claude Code, Codex or Pi. Nothing in it drives the app. `agent hook claude|codex|pi EVENT` is what the
+ installed agent-status hooks run, the hook's payload on stdin; it tells ngterm, in memory only, which agent the
+ pane runs and where its transcript is, so never call it yourself. `agent chat [--target S] [--pane left|right]`
+ prints that pane's conversation as NDJSON chat events and follows it until stdin closes; `agent commands
+diff --git a/examples.md b/examples.md
+index 23d3f3f..b26f5f3 100644
+--- a/examples.md
++++ b/examples.md
+@@ -160,9 +160,10 @@ start it pins `claude --resume <id> || claude` for the pane, so after /clear, /r
+ reattaches to the conversation the pane was in last; a deliberate exit (`/exit`) clears the pin, and an ngterm quit
+ keeps it. It skips `claude -p`, SDK runs and subagents. Do not write the hook below by hand for Claude Code: a second
+ hook pinning the same pane fights the adapter. Write it for another agent or another line; for Codex, nothing is
+-installed. On POSIX, an ngswap Claude launch instead pins helper-prepared resume and fresh commands to preserve
+-the account and configuration paths. This optional branch needs python3 and the ngswap profile recipe; Windows
+-keeps the ordinary pin form.
++installed. Pi's extension does the same through the adapter: it pins `pi --session '<session file>' || pi` at each
++session start, and only the user's own quit clears it. On POSIX, an ngswap Claude launch instead
++pins helper-prepared resume and fresh commands to preserve the account and configuration paths. This optional branch
++needs python3 and the ngswap profile recipe; Windows keeps the ordinary pin form.
+ 
+ `claude --resume <id> --fork-session` mints a NEW claude session on every ngterm restart, so restoring it
+ verbatim never reattaches the session you were in. Fix it by rewriting the override to the LIVE session id
+diff --git a/reference.md b/reference.md
+index 303c040..c2563d6 100644
+--- a/reference.md
++++ b/reference.md
+@@ -2456,14 +2456,14 @@ Both are app-global and refuse a target or `--window`.
+ ## agent
+ 
+ This build's own group, with no upstream counterpart: what the Android app's chat view reads about a pane
+-running Claude Code or Codex. It changes nothing in the app and has no UI; the tree and the snapshot never
++running Claude Code, Codex or Pi. It changes nothing in the app and has no UI; the tree and the snapshot never
+ show it.
+ 
+-`ngtermctl agent hook claude|codex EVENT [--target ID] [--pane P] [--pane-id TOKEN]` — run by the installed
++`ngtermctl agent hook claude|codex|pi EVENT [--target ID] [--pane P] [--pane-id TOKEN]` — run by the installed
+ agent-status hooks on `SessionStart`, `UserPromptSubmit`, `PermissionRequest` and Claude's `SessionEnd`, with
+-the hook's JSON payload on stdin. It sends `agent.report`, which keeps per pane, in memory only, the agent,
+-its conversation id and transcript path, and the last permission prompt (shown as an approval only while the
+-session's status is `blocked`). `SessionEnd` clears the record, as does the pane's foreground going back to
++the hook's JSON payload on stdin; Pi's extension runs it for all but `PermissionRequest`, which
++Pi does not have. It sends `agent.report`, which keeps per pane, in memory only, the agent, its conversation id and
++transcript path, and the last permission prompt (shown as an approval only while the session's status is `blocked`). `SessionEnd` clears the record, as does the pane's foreground going back to
+ its shell. Prints nothing on success. Don't run it by hand: it is the hooks' call, and a pane gets a record
+ only after the hooks are reinstalled from this build and a new agent process starts; an ngterm restarted
+ under a running agent learns it at the agent's next prompt.
+@@ -2497,7 +2497,8 @@ limit is used (`email`; `weekly` with `used_percent` and `resets_at`, epoch seco
+ JSON array of `{name, description, kind, argument_hint}` (`kind`: `builtin`, `skill`, `command` or
+ `plugin`): the built-ins, the user's and the project's skills and custom commands, and those of each enabled
+ plugin, read from the agent's own config dir (the one its transcript lies in). A Codex skill is named as
+-Codex mentions it, `$name`.
++Codex mentions it, `$name`, and a Pi one `skill:name`; Pi's prompt templates are in the list, the commands of its
++extensions and packages are not.
+ 
+ Both read the record through `agent.get` and fail with `no agent in this pane` when it has none.
+ 

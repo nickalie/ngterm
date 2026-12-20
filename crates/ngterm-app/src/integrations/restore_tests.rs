@@ -53,7 +53,7 @@ impl Bench {
         "ngtermctl.ps1",
         "if ($args[0] -ceq 'agent') {\r\n\
          [IO.File]::WriteAllText((Join-Path $PSScriptRoot 'agent-stdin'), (@($input) -join \"`n\"))\r\n}\r\n\
-         Add-Content -LiteralPath (Join-Path $PSScriptRoot 'calls') -Value ($args -join \"`t\")\r\n",
+         Add-Content -LiteralPath (Join-Path $PSScriptRoot 'calls') -Value ($args -join \"`t\")\r\nexit 0\r\n",
     );
 
     fn new() -> Self {
@@ -466,4 +466,102 @@ fn a_worker_or_a_subagent_makes_no_agent_call() {
     let subagent = claude_payload("SessionStart", r#","agent_id":"a1b2","agent_type":"Explore""#);
     bench.claude("start", &subagent, &[CLI]);
     assert_eq!(bench.all_calls(), Vec::<Vec<String>>::new());
+}
+
+fn pi_payload(file: &str, reason: &str) -> String {
+    serde_json::json!({"session_id": ID, "transcript_path": file, "cwd": "/p", "flags": "", "reason": reason})
+        .to_string()
+}
+
+/// The pin of the session `name`, with `flags` (each after a space): on Windows one command, which PowerShell and Git
+/// Bash both take.
+fn pi_line(name: &str, flags: &str) -> String {
+    if cfg!(windows) {
+        format!("pi --session {name}{flags}")
+    } else {
+        format!("pi --session {name}{flags} || pi{flags}")
+    }
+}
+
+/// The pin names the file, also one with spaces or shell syntax; a file the quotes cannot hold is named by its id.
+#[test]
+fn a_pi_start_pins_the_session_file() {
+    for (file, name) in [
+        (
+            "/h/.pi/agent/sessions/--p--/s.jsonl",
+            "'/h/.pi/agent/sessions/--p--/s.jsonl'",
+        ),
+        ("/h/my $(touch x) dir/s.jsonl", "'/h/my $(touch x) dir/s.jsonl'"),
+        ("/h/it's/s.jsonl", ID),
+        ("/h/x\u{2019}; touch y; \u{2018}/s.jsonl", ID),
+        ("/h/\u{201a}/s.jsonl", ID),
+        ("/h/\u{201b}/s.jsonl", ID),
+        ("/h/caf\u{e9} \u{201c}/s.jsonl", "'/h/caf\u{e9} \u{201c}/s.jsonl'"),
+    ] {
+        let bench = Bench::new();
+        bench.run(&[], &[], &["pi", "start"], &pi_payload(file, "startup"));
+        assert_eq!(bench.calls(), [pin(&pi_line(name, ""))], "{file}");
+        assert_eq!(bench.agent_calls()[0][..4], ["agent", "hook", "pi", "SessionStart"]);
+        assert_eq!(bench.agent_stdin().trim_end(), pi_payload(file, "startup"));
+    }
+}
+
+#[test]
+fn a_pi_pin_repeats_the_flags_that_limit_pi() {
+    let file = "/h/s.jsonl";
+    let payload = serde_json::json!({
+        "session_id": ID, "transcript_path": file, "cwd": "/p", "flags": "--no-tools --skill 'a b'",
+    });
+    let bench = Bench::new();
+    bench.run(&[], &[], &["pi", "start"], &payload.to_string());
+    assert_eq!(
+        bench.calls(),
+        [pin(&pi_line("'/h/s.jsonl'", " --no-tools --skill 'a b'"))]
+    );
+
+    // flags the extension could not quote: no pin at all, rather than one without the limits
+    let unquoted = serde_json::json!({"session_id": ID, "transcript_path": file, "cwd": "/p"});
+    let bench = Bench::new();
+    bench.run(&[], &[], &["pi", "start"], &unquoted.to_string());
+    assert_eq!(bench.calls(), [clear()]);
+}
+
+/// A pin ngterm refuses (too long) must not leave the one of the session before it.
+#[cfg(unix)]
+#[test]
+fn a_refused_pi_pin_clears_the_one_before_it() {
+    let bench = Bench::new();
+    let refusing = bench.path("refusing");
+    let text = format!("{}[ \"$3\" = --clear ] || [ \"$1\" != session ]\n", Bench::STUB.1);
+    ngterm_host::fakes::write_executable(&refusing, &text).unwrap();
+    bench.run(
+        &[("NGTERMCTL", refusing.to_str().unwrap())],
+        &[],
+        &["pi", "start"],
+        &pi_payload("/h/s.jsonl", "startup"),
+    );
+    assert_eq!(bench.calls(), [pin(&pi_line("'/h/s.jsonl'", "")), clear()]);
+}
+
+#[test]
+fn a_pi_turn_reports_the_session_and_leaves_the_pin() {
+    let bench = Bench::new();
+    bench.run(&[], &[], &["pi", "prompt"], &pi_payload("/h/s.jsonl", ""));
+    assert_eq!(bench.calls(), Vec::<Vec<String>>::new());
+    assert_eq!(bench.agent_calls()[0][..4], ["agent", "hook", "pi", "UserPromptSubmit"]);
+}
+
+#[test]
+fn a_pi_end_clears_the_pin_only_when_the_user_quits() {
+    for (reason, calls) in [
+        ("quit", vec![clear()]),
+        ("killed", vec![]),
+        ("new", vec![]),
+        ("reload", vec![]),
+    ] {
+        let bench = Bench::new();
+        bench.run(&[], &[], &["pi", "end"], &pi_payload("/h/s.jsonl", reason));
+        assert_eq!(bench.calls(), calls, "{reason}");
+        assert_eq!(bench.agent_calls()[0][..4], ["agent", "hook", "pi", "SessionEnd"]);
+    }
 }

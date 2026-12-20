@@ -87,12 +87,13 @@ val ChatToolKind.word: Int
             ChatToolKind.OTHER -> R.string.chat_kind_other
         }
 
-/** The agent's name as people know it, from its wire name (`claude`, `codex`). */
+/** The agent's name as people know it, from its wire name (`claude`, `codex`, `pi`). */
 @StringRes
 fun agentName(agent: String?): Int =
     when (agent) {
         "claude" -> R.string.chat_agent_claude
         "codex" -> R.string.chat_agent_codex
+        "pi" -> R.string.chat_agent_pi
         else -> R.string.chat_agent_unknown
     }
 

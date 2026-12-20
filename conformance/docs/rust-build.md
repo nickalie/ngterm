@@ -116,7 +116,7 @@ share is asserted directly, with no capability.
 | `posix-shell` | yes | panes run /bin/sh, so `session type` + `session.text` round-trips are deterministic |
 | `live-sessions` | host | restoreMode live keeps panes in live sessions that outlive the app (upstream's per-session daemons; the Rust build's one session server per instance, ngterm-session) |
 | `live-any-shell` |  | Rust-only: Live sessions in a bash or PowerShell login shell as well as upstream's zsh and fish, each started with its shell integration (Ghostty's, ngterm's own for PowerShell); claimed where the pane shell (the password-database login shell, or the one ghostty `command` names in its place) is one of them and ngterm-session is staged |
-| `agent-chat` |  | Rust-only: the agent record behind the Android chat view: `ngtermctl agent hook` keeps a pane's Claude Code or Codex conversation from its hook payload, `agent.get` reads it back, `ngtermctl agent chat` streams its transcript as chat events, `ngtermctl agent commands` lists the agent's slash commands and `ngtermctl agent upload` stores a file the chat attaches |
+| `agent-chat` |  | Rust-only: the agent record behind the Android chat view: `ngtermctl agent hook` keeps a pane's Claude Code, Codex or Pi conversation from its hook payload, `agent.get` reads it back, `ngtermctl agent chat` streams its transcript as chat events, `ngtermctl agent commands` lists the agent's slash commands and `ngtermctl agent upload` stores a file the chat attaches |
 | `pages-survive` |  | Rust-only: an HTML page lives until it is closed: a page handed to the viewer presenting a session is parked, its slot reserved and its outcome pending, when that presenter or its page helper goes, and handed again to the next presenter that speaks pages |
 | `kitty-clipboard` |  | Rust-only: a program's Kitty clipboard protocol (OSC 5522) reads and writes per MIME type, refused under `clipboard-read`/`clipboard-write = deny`, asked about with a preview of their data under `ask`, a listing answered without a prompt, in a plain pane and in a Live one through the session server |
 | `agterm-peer` |  | Rust-only: a Mac running upstream agterm is a remote origin too: `live tree HOST` and `live attach HOST ID` reach its `agtermctl zmx`, its panes attach through its own zmx, `agterm:HOST` and `ngterm:HOST` pin the app, and the listing and the title bar name what agterm lacks; `window remote open agterm:HOST` mirrors an agterm-server's catalog |
@@ -268,7 +268,7 @@ trip through a real `pwsh` where one is installed.
 `agent-chat`: the origin's per-pane agent record behind the Android chat view and its commands (Commands below).
 Its tests are in `tests/cli/`. Those of `test_agent_chat.py` pipe the recorded hook payloads of `ngterm-core`'s parser
 tests (`crates/ngterm-core/tests/fixtures/agent_chat`) to `ngtermctl agent hook` for a pane running `sleep`, read
-the record with `agent.get`, stream the recorded Claude and Codex transcripts (subagents included) with `ngtermctl
+the record with `agent.get`, stream the recorded Claude, Codex and Pi transcripts (subagents included) with `ngtermctl
 agent chat` (its backlog, following, an older page, a resume, a cursor of another conversation, the end once the
 pane is back at its shell) and list a config tree's skills, commands and plugins with `ngtermctl agent commands`.
 Those of `test_agent_mail.py` pipe hook payloads to `ngtermctl agent mail` and check what it takes from a pane's

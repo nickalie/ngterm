@@ -2456,14 +2456,14 @@ Both are app-global and refuse a target or `--window`.
 ## agent
 
 This build's own group, with no upstream counterpart: what the Android app's chat view reads about a pane
-running Claude Code or Codex. It changes nothing in the app and has no UI; the tree and the snapshot never
+running Claude Code, Codex or Pi. It changes nothing in the app and has no UI; the tree and the snapshot never
 show it.
 
-`ngtermctl agent hook claude|codex EVENT [--target ID] [--pane P] [--pane-id TOKEN]` — run by the installed
+`ngtermctl agent hook claude|codex|pi EVENT [--target ID] [--pane P] [--pane-id TOKEN]` — run by the installed
 agent-status hooks on `SessionStart`, `UserPromptSubmit`, `PermissionRequest` and Claude's `SessionEnd`, with
-the hook's JSON payload on stdin. It sends `agent.report`, which keeps per pane, in memory only, the agent,
-its conversation id and transcript path, and the last permission prompt (shown as an approval only while the
-session's status is `blocked`). `SessionEnd` clears the record, as does the pane's foreground going back to
+the hook's JSON payload on stdin; Pi's extension runs it for all but `PermissionRequest`, which
+Pi does not have. It sends `agent.report`, which keeps per pane, in memory only, the agent, its conversation id and
+transcript path, and the last permission prompt (shown as an approval only while the session's status is `blocked`). `SessionEnd` clears the record, as does the pane's foreground going back to
 its shell. Prints nothing on success. Don't run it by hand: it is the hooks' call, and a pane gets a record
 only after the hooks are reinstalled from this build and a new agent process starts; an ngterm restarted
 under a running agent learns it at the agent's next prompt.
@@ -2497,7 +2497,8 @@ limit is used (`email`; `weekly` with `used_percent` and `resets_at`, epoch seco
 JSON array of `{name, description, kind, argument_hint}` (`kind`: `builtin`, `skill`, `command` or
 `plugin`): the built-ins, the user's and the project's skills and custom commands, and those of each enabled
 plugin, read from the agent's own config dir (the one its transcript lies in). A Codex skill is named as
-Codex mentions it, `$name`.
+Codex mentions it, `$name`, and a Pi one `skill:name`; Pi's prompt templates are in the list, the commands of its
+extensions and packages are not.
 
 Both read the record through `agent.get` and fail with `no agent in this pane` when it has none.
 

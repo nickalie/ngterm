@@ -58,7 +58,7 @@ const GET_DEADLINE: Duration = Duration::from_secs(5);
 #[derive(Debug, clap::Args)]
 #[command(
     about = "The coding agent a pane runs, for the Android chat view.",
-    long_about = "The instance keeps, in memory, which agent (Claude Code or Codex) each pane runs and where its \
+    long_about = "The instance keeps, in memory, which agent (Claude Code, Codex or Pi) each pane runs and where its \
                   conversation's transcript is: the agent-status hooks fill it through `hook` (reinstall them to get \
                   the call, then start a new agent process), and the Android app runs `chat`, `commands` and \
                   `upload` on this machine over ssh. An ngterm extension: upstream's protocol has no agent group.",
@@ -116,13 +116,13 @@ impl Agent {
 #[derive(Debug, clap::Args)]
 #[command(
     about = "Report an agent hook's payload (on stdin) to the pane's agent record.",
-    long_about = "Run by the agent-status hooks: reads the JSON payload Claude Code or Codex writes on a hook's \
-                  standard input and sends what the pane's agent record keeps (the conversation, its transcript, a \
+    long_about = "Run by the agent-status hooks: reads the JSON payload Claude Code, Codex or Pi's ngterm \
+                  extension writes on a hook's standard input and sends what the pane's agent record keeps (the conversation, its transcript, a \
                   permission prompt). A payload with nothing for the record (a subagent's event, a thread with no \
                   transcript) sends nothing. Prints nothing on success."
 )]
 pub struct Hook {
-    #[arg(help = "The agent: claude or codex.")]
+    #[arg(help = "The agent: claude, codex or pi.")]
     agent: String,
 
     #[arg(help = "The hook event: SessionStart, UserPromptSubmit, PermissionRequest or SessionEnd.")]
@@ -226,7 +226,7 @@ fn validate_pane_side(pane: Option<&str>) -> Result<(), String> {
 }
 
 fn parse_agent(name: &str) -> Result<AgentKind, String> {
-    AgentKind::from_name(name).ok_or_else(|| format!("unknown agent: {name} (claude|codex)"))
+    AgentKind::from_name(name).ok_or_else(|| format!("unknown agent: {name} ({})", AgentKind::NAMES))
 }
 
 /// The hook payload on standard input, read to its end for `command` (`agent hook`, `agent mail`, `agent rerun`),
@@ -331,7 +331,7 @@ mod tests {
     fn an_unknown_agent_event_or_pane_is_a_usage_error() {
         assert_eq!(
             hook(&["gemini", "SessionStart"]).validate(),
-            Err("unknown agent: gemini (claude|codex)".to_owned())
+            Err("unknown agent: gemini (claude|codex|pi)".to_owned())
         );
         assert_eq!(
             hook(&["claude", "Stop"]).validate(),

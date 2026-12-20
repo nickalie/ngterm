@@ -113,7 +113,7 @@ internal fun ConnectionsSection(
 }
 
 /**
- * How a pane running Claude Code or Codex shows: on ([chatOn]), as a chat with its terminal one switch away in the
+ * How a pane running Claude Code, Codex or Pi shows: on ([chatOn]), as a chat with its terminal one switch away in the
  * session's bar; off, always as its terminal, with no switch.
  */
 @Composable

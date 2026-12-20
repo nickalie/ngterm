@@ -541,8 +541,8 @@ omitted when expanded).
   `claude --resume … --fork-session` (which mints a new session on every restart), a Claude Code
   `SessionStart` hook rewrites the override to the live id on every start so the next restart reattaches
   instead of forking. The pinned value is shell code stored in the state file and readable via `tree`, so
-  it must not carry secrets. See examples.md. For Claude Code the installed agent-status hooks already
-  keep this pin on the live conversation (`ngterm-agent-restore.sh`): don't hand-write one for it.
+  it must not carry secrets. See examples.md. For Claude Code and Pi the installed agent-status hooks
+  already keep this pin on the live conversation (`ngterm-agent-restore.sh`): don't hand-write one for them.
 - `session background image <path> [--opacity F] [--fit contain|cover|stretch|none] [--position P] [--repeat]` ·
   `session background text <text> [--color #rrggbb] [--opacity F] [--fit ...] [--position ...]` ·
   `session background color <#rrggbb>` · `session background clear`, each `[--pane left|right|scratch]` — composite an
@@ -850,7 +850,7 @@ host and attaches it into the window's current workspace (File ▸ New Remote Se
 `session new --remote`.
 
 **agent** - this build's own, with no upstream counterpart: the record behind the Android app's chat view of
-a pane running Claude Code or Codex. Nothing in it drives the app. `agent hook claude|codex EVENT` is what the
+a pane running Claude Code, Codex or Pi. Nothing in it drives the app. `agent hook claude|codex|pi EVENT` is what the
 installed agent-status hooks run, the hook's payload on stdin; it tells ngterm, in memory only, which agent the
 pane runs and where its transcript is, so never call it yourself. `agent chat [--target S] [--pane left|right]`
 prints that pane's conversation as NDJSON chat events and follows it until stdin closes; `agent commands

@@ -607,7 +607,7 @@ fn a_report_is_checked_before_it_is_kept() {
     for (report, error) in [
         (
             conversation("gemini", "SessionStart", CLAUDE_A, "aaaa"),
-            "invalid agent: gemini (claude|codex)",
+            "invalid agent: gemini (claude|codex|pi)",
         ),
         (
             conversation("claude", "Stop", CLAUDE_A, "aaaa"),
@@ -973,7 +973,7 @@ fn a_locate_is_checked_and_another_agents_record_is_not_its_conversation() {
     let unknown = args(|a| a.report = Some(Box::new(conversation("gemini", "SessionStart", CLAUDE_A, "aaaa"))));
     assert_eq!(
         fixture.send(Command::Agent(AgentCmd::Locate), None, unknown),
-        failure("invalid agent: gemini (claude|codex)")
+        failure("invalid agent: gemini (claude|codex|pi)")
     );
     let codex = conversation("codex", "SessionStart", CODEX_A, "aaaa");
     assert!(send_report(&mut fixture, session, pane_args(&token, "left"), codex).ok);

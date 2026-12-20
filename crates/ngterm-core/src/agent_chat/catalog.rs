@@ -12,6 +12,11 @@
 //!   `.claude/settings.local.json`), found through `<config>/plugins/installed_plugins.json`, as `plugin:name`.
 //! - **Codex** ([`codex`]): the curated built-ins ([`CODEX_BUILTINS`]) and the skills in `<home>/skills/*/SKILL.md`,
 //!   named `$name`, the mention Codex invokes a skill with. Codex 0.166 offers no custom prompts.
+//! - **Pi** ([`pi`]): the built-ins ([`PI_BUILTINS`]); the prompt templates (`<cwd>/.pi/prompts/*.md`, then
+//!   `<agent dir>/prompts`); and the skills, named `skill:name` as Pi runs them, at any depth ([`PiSkills`]) of
+//!   `<cwd>/.pi/skills`, the `.agents/skills` of the cwd and of each directory above it up to the repository's root,
+//!   `<agent dir>/skills` and the `.agents/skills` of the home that holds a default `.pi/agent`. The commands and
+//!   resources of Pi's extensions and packages are known only to the running Pi, and are left out.
 //!
 //! A name is what follows the `/` the user types, except a Codex skill's, which is inserted as it stands (`$name`).
 //! A skill's name and description come from its frontmatter, falling back to its directory's name and the body's first
@@ -24,7 +29,7 @@
 //! **Duplicates** keep the first, in the order Claude Code documents for its skills: a built-in, then a personal
 //! skill over a project one, and a skill over a command of the same name. A plugin's names carry its prefix
 //! (`plugin:name`), which a nested command can still make (`<config>/commands/plugin/name.md`): plugins come last, so
-//! the command keeps the name.
+//! the command keeps the name. Pi takes a project's template or skill over the user's, so its project comes first.
 
 use std::collections::{BTreeMap, HashSet};
 use std::fs;
@@ -36,13 +41,16 @@ use serde_json::Value;
 use serde_with::skip_serializing_none;
 
 use super::hook::{config_dir, outside_tree};
-use super::{AgentKind, ClaudeParser, CodexParser, EventBody, TranscriptParser};
+use super::{AgentKind, ClaudeParser, CodexParser, EventBody, PiParser, TranscriptParser};
 
 /// The Claude Code version [`CLAUDE_BUILTINS`] was checked against (the fixtures' recording).
 pub const CLAUDE_VERSION: &str = "2.1.317";
 
 /// The Codex CLI version [`CODEX_BUILTINS`] was checked against (the fixtures' recording).
 pub const CODEX_VERSION: &str = "0.166.0";
+
+/// The Pi version [`PI_BUILTINS`] was checked against (its `docs/slash-commands.md`).
+pub const PI_VERSION: &str = "1.10.0";
 
 /// The most of a skill or command file read: its frontmatter and first line are near its start.
 const FILE_CAP: u64 = 64 * 1024;
@@ -235,7 +243,50 @@ pub const CODEX_BUILTINS: &[Builtin] = &[
     ("usage", "view account usage or use a usage limit reset", None),
 ];
 
-/// The catalog of the agent whose transcript is `transcript`: its config dir and (for Claude) its cwd come from it.
+/// Pi's built-in slash commands, as of [`PI_VERSION`].
+pub const PI_BUILTINS: &[Builtin] = &[
+    (
+        "bug",
+        "Prepare a private bug report for the Pi developers",
+        Some("[description]"),
+    ),
+    ("changelog", "Show changelog entries", None),
+    ("clone", "Duplicate the current session at its current position", None),
+    ("compact", "Compact the current context", Some("[instructions]")),
+    ("copy", "Copy the last assistant message", None),
+    ("export", "Export the session as HTML or JSONL", Some("[path]")),
+    ("fork", "Create a new session from an earlier user message", None),
+    ("hotkeys", "Show active keyboard shortcuts", None),
+    ("import", "Import a JSONL session", Some("<path>")),
+    ("llama", "Manage models on the configured llama.cpp router", None),
+    ("login", "Add provider authentication", Some("[provider]")),
+    ("logout", "Remove provider authentication", None),
+    ("mcp", "Manage MCP servers", None),
+    ("model", "Select a model", Some("[provider/model]")),
+    ("name", "Set the session display name", Some("[name]")),
+    ("new", "Start a new session", None),
+    ("quit", "Quit Pi", None),
+    (
+        "reload",
+        "Reload keybindings, extensions, skills, templates, themes, and context files",
+        None,
+    ),
+    ("resume", "Resume another session", None),
+    (
+        "scoped-models",
+        "Configure the models used by interactive cycling",
+        None,
+    ),
+    ("session", "Show current session information and statistics", None),
+    ("settings", "Open settings", None),
+    ("share", "Upload the session and return a viewer link", None),
+    ("thinking", "Set the thinking level", Some("[level]")),
+    ("tree", "Navigate the session tree", None),
+    ("trust", "Save a project trust decision for future Pi processes", None),
+];
+
+/// The catalog of the agent whose transcript is `transcript`: its config dir and (for Claude and Pi) its cwd come from
+/// it.
 ///
 /// # Errors
 ///
@@ -247,6 +298,7 @@ pub fn catalog(agent: AgentKind, transcript: &Path) -> Result<Vec<SlashCommand>,
     Ok(match agent {
         AgentKind::Claude => claude(&config, transcript_cwd(agent, transcript).as_deref()),
         AgentKind::Codex => codex(&config),
+        AgentKind::Pi => pi(&config, transcript_cwd(agent, transcript).as_deref()),
     })
 }
 
@@ -279,6 +331,113 @@ pub fn codex(home: &Path) -> Vec<SlashCommand> {
     first_of_each(found)
 }
 
+/// Pi's catalog for agent directory `config`, with the project's templates and skills when `cwd` is known.
+#[must_use]
+pub fn pi(config: &Path, cwd: Option<&Path>) -> Vec<SlashCommand> {
+    const SKILL: &str = "skill:";
+    let shared = |directory: &Path| directory.join(".agents/skills");
+    let home = config.ancestors().nth(2).filter(|_| config.ends_with(".pi/agent"));
+    let mut found = builtins(PI_BUILTINS);
+    found.extend(cwd.into_iter().flat_map(|cwd| templates(&cwd.join(".pi/prompts"))));
+    found.extend(templates(&config.join("prompts")));
+    if let Some(cwd) = cwd {
+        found.extend(PiSkills::of(&cwd.join(".pi/skills"), PiSkills::OWN, SKILL));
+        for directory in up_to_repository(cwd).filter(|directory| Some(*directory) != home) {
+            found.extend(PiSkills::of(&shared(directory), PiSkills::SHARED, SKILL));
+        }
+    }
+    found.extend(PiSkills::of(&config.join("skills"), PiSkills::OWN, SKILL));
+    found.extend(
+        home.into_iter()
+            .flat_map(|home| PiSkills::of(&shared(home), PiSkills::SHARED, SKILL)),
+    );
+    first_of_each(found)
+}
+
+/// `cwd` and the directories above it, up to the one that holds `.git`, else to the file system's root.
+fn up_to_repository(cwd: &Path) -> impl Iterator<Item = &Path> {
+    let root = cwd.ancestors().find(|directory| directory.join(".git").exists());
+    cwd.ancestors()
+        .take_while(move |directory| root.is_none_or(|root| directory.starts_with(root)))
+}
+
+/// Pi's walk of a skills directory: a directory with a `SKILL.md` is one skill, and any other is searched further. A
+/// Markdown file with a description is a skill too, at the top of Pi's own directories and below it in shared ones.
+struct PiSkills {
+    own: bool,
+    walked: HashSet<PathBuf>,
+    left: usize,
+    found: Vec<SlashCommand>,
+}
+
+impl PiSkills {
+    const OWN: bool = true;
+    const SHARED: bool = false;
+
+    fn of(directory: &Path, own: bool, prefix: &str) -> Vec<SlashCommand> {
+        let mut walk = Self {
+            own,
+            walked: HashSet::new(),
+            left: COMMAND_ENTRIES,
+            found: Vec::new(),
+        };
+        walk.directory(directory, prefix, 0);
+        walk.found.sort_by(|a, b| a.name.cmp(&b.name));
+        walk.found
+    }
+
+    fn directory(&mut self, directory: &Path, prefix: &str, depth: usize) {
+        let Ok(real) = fs::canonicalize(directory) else {
+            return;
+        };
+        if depth > COMMAND_DEPTH || !self.walked.insert(real) {
+            return;
+        }
+        if regular(&directory.join("SKILL.md")).is_some() {
+            self.take(&directory.join("SKILL.md"), prefix);
+            return;
+        }
+        for (name, path) in entries(directory) {
+            let Some(left) = self.left.checked_sub(1) else {
+                return;
+            };
+            self.left = left;
+            if path.is_dir() {
+                if name != "node_modules" {
+                    self.directory(&path, prefix, depth + 1);
+                }
+            } else if self.own == (depth == 0) && Path::new(&name).extension().is_some_and(|end| end == "md") {
+                self.take(&path, prefix);
+            }
+        }
+    }
+
+    fn take(&mut self, file: &Path, prefix: &str) {
+        let Some(doc) = Doc::read(file) else {
+            return;
+        };
+        if doc.field("description").is_none_or(str::is_empty) {
+            return;
+        }
+        let directory = file.parent().and_then(Path::file_name).and_then(|name| name.to_str());
+        if let Some(name) = doc.field("name").filter(|name| !name.is_empty()).or(directory) {
+            self.found
+                .push(doc.command(format!("{prefix}{name}"), CommandKind::Skill));
+        }
+    }
+}
+
+/// Pi's prompt templates in `dir/*.md`, by name.
+fn templates(dir: &Path) -> Vec<SlashCommand> {
+    entries(dir)
+        .into_iter()
+        .filter_map(|(name, path)| {
+            let name = name.strip_suffix(".md").filter(|name| !name.is_empty())?;
+            Some(Doc::read(&path)?.command(name.to_owned(), CommandKind::Command))
+        })
+        .collect()
+}
+
 /// The working directory the transcript's conversation names, from the first lines that announce it.
 #[must_use]
 pub fn transcript_cwd(agent: AgentKind, transcript: &Path) -> Option<PathBuf> {
@@ -287,6 +446,7 @@ pub fn transcript_cwd(agent: AgentKind, transcript: &Path) -> Option<PathBuf> {
     let mut parser: Box<dyn TranscriptParser> = match agent {
         AgentKind::Claude => Box::new(ClaudeParser::new()),
         AgentKind::Codex => Box::new(CodexParser::new()),
+        AgentKind::Pi => Box::new(PiParser::new()),
     };
     let (mut line, mut cursor) = (Vec::new(), 0_u64);
     loop {

@@ -9,7 +9,7 @@ use tempfile::TempDir;
 
 use crate::agent_chat::AgentKind;
 use crate::agent_chat::catalog::{
-    CLAUDE_BUILTINS, CODEX_BUILTINS, CommandKind, SlashCommand, catalog, claude, codex, transcript_cwd,
+    CLAUDE_BUILTINS, CODEX_BUILTINS, CommandKind, PI_BUILTINS, SlashCommand, catalog, claude, codex, pi, transcript_cwd,
 };
 
 fn write(path: &Path, text: impl AsRef<[u8]>) {
@@ -497,7 +497,7 @@ fn the_builtins_lead_once_each_and_serialize_as_the_phone_reads_them() {
     let tree = tree();
     let found = claude(&tree.config, None);
     assert_eq!(found.len(), CLAUDE_BUILTINS.len());
-    for list in [CLAUDE_BUILTINS, CODEX_BUILTINS] {
+    for list in [CLAUDE_BUILTINS, CODEX_BUILTINS, PI_BUILTINS] {
         let mut names: Vec<&str> = list.iter().map(|builtin| builtin.0).collect();
         names.sort_unstable();
         names.dedup();
@@ -516,4 +516,138 @@ fn the_builtins_lead_once_each_and_serialize_as_the_phone_reads_them() {
         serde_json::to_value(entry(&found, "help")).unwrap(),
         json!({"name": "help", "description": "Show help and available commands", "kind": "builtin"})
     );
+}
+
+#[test]
+fn pi_lists_its_templates_and_its_skills_from_the_home_and_the_project() {
+    let tree = tree();
+    let home = tree.config.join("home");
+    let config = home.join(".pi/agent");
+    write(
+        &config.join("prompts/review.md"),
+        "---\ndescription: Review a change\nargument-hint: \"<pr>\"\n---\nReview $1\n",
+    );
+    write(&config.join("prompts/nested/deep.md"), "Pi reads the top level only\n");
+    write(&config.join("prompts/notes.txt"), "not a template\n");
+    write(&config.join("prompts/ship.md"), "the user's own\n");
+    write(&tree.project.join(".pi/prompts/ship.md"), "Ship it\n");
+    let greet = "---\nname: greet\ndescription: Say hello\n---\n";
+    skill(&config.join("skills"), "greet", greet);
+    for (dir, name) in [
+        (home.join(".agents/skills"), "shared"),
+        (tree.project.join(".pi/skills"), "local"),
+        (tree.project.join(".agents/skills"), "team"),
+    ] {
+        skill(&dir, name, &greet.replace("greet", name));
+    }
+
+    let found = pi(&config, Some(&tree.project));
+    assert_eq!(
+        names(&found),
+        [
+            "ship",
+            "review",
+            "skill:local",
+            "skill:team",
+            "skill:greet",
+            "skill:shared"
+        ]
+    );
+    assert_eq!(
+        entry(&found, "ship"),
+        command("ship", "Ship it", CommandKind::Command, None),
+        "Pi runs the project's template over the user's"
+    );
+    assert_eq!(
+        entry(&found, "review"),
+        command("review", "Review a change", CommandKind::Command, Some("<pr>"))
+    );
+    assert_eq!(
+        entry(&found, "skill:greet"),
+        command("skill:greet", "Say hello", CommandKind::Skill, None)
+    );
+    assert_eq!(
+        names(&pi(&config, None)),
+        ["review", "ship", "skill:greet", "skill:shared"]
+    );
+
+    let transcript = config.join("sessions/--p--/s.jsonl");
+    write(
+        &transcript,
+        format!(
+            "{}\n",
+            json!({"type": "session", "version": 3, "id": "i", "cwd": tree.project})
+        ),
+    );
+    assert_eq!(
+        transcript_cwd(AgentKind::Pi, &transcript).as_deref(),
+        Some(tree.project.as_path())
+    );
+    assert_eq!(catalog(AgentKind::Pi, &transcript).unwrap(), found);
+}
+
+#[test]
+fn pi_finds_skills_at_any_depth_and_shared_ones_up_to_the_repositorys_root() {
+    let tree = tree();
+    let text = |name: &str, about: &str| format!("---\nname: {name}\ndescription: {about}\n---\n");
+    let repository = tree.project.join("repo");
+    let cwd = repository.join("crates/foo");
+    fs::create_dir_all(repository.join(".git")).unwrap();
+    let own = cwd.join(".pi/skills");
+    write(&own.join("team/review/SKILL.md"), text("review", "The project's"));
+    write(
+        &own.join("team/review/more/SKILL.md"),
+        text("inner", "Under a skill, not one"),
+    );
+    write(&own.join("node_modules/dep/SKILL.md"), text("dep", "A dependency's"));
+    write(&own.join("top.md"), text("top", "A file at the top"));
+    write(&own.join("team/deep.md"), text("deep", "A file below it"));
+    write(&own.join("notes.md"), "no description\n");
+    write(&own.join("silent/SKILL.md"), "---\nname: silent\n---\n");
+    write(&cwd.join(".agents/skills/note.md"), text("note", "A file at the top"));
+    write(&cwd.join(".agents/skills/set/low.md"), text("low", "A file below it"));
+    skill(
+        &repository.join(".agents/skills"),
+        "root",
+        &text("root", "The repository's"),
+    );
+    skill(
+        &tree.project.join(".agents/skills"),
+        "outside",
+        &text("outside", "Above it"),
+    );
+    let config = tree.config.join("home/.pi/agent");
+    skill(&config.join("skills"), "review", &text("review", "The user's"));
+
+    let found = pi(&config, Some(&cwd));
+    assert_eq!(names(&found), ["skill:review", "skill:top", "skill:low", "skill:root"]);
+    assert_eq!(entry(&found, "skill:review").description, "The project's");
+}
+
+#[cfg(unix)]
+#[test]
+fn a_link_cycle_in_pis_skills_ends() {
+    let tree = tree();
+    let skills = tree.config.join("skills");
+    skill(&skills.join("set"), "one", "---\ndescription: The one\n---\n");
+    std::os::unix::fs::symlink(&skills, skills.join("set/again")).unwrap();
+    assert_eq!(names(&pi(&tree.config, None)), ["skill:one"]);
+}
+
+/// An agent directory of another layout (`PI_CODING_AGENT_DIR`) says nothing about where the home is.
+#[test]
+fn a_pi_directory_outside_the_default_layout_takes_no_shared_skills() {
+    let tree = tree();
+    skill(
+        &tree.config.join(".agents/skills"),
+        "shared",
+        "---\nname: shared\ndescription: Shared\n---\n",
+    );
+    let config = tree.config.join("a/custom");
+    skill(
+        &config.join("skills"),
+        "own",
+        "---\nname: own\ndescription: Its own\n---\n",
+    );
+    assert_eq!(names(&pi(&config, None)), ["skill:own"]);
 }

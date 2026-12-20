@@ -678,7 +678,7 @@ compact                            medium (rail open)               expanded
   focus (a split) has the copper number and the bus bar under it. On a phone a swipe across the terminal pages
   between the panes too: a mostly sideways drag of 64dp or more, or a fast sideways fling, goes to the next or
   previous pane; other drags scroll the terminal.
-- **The view switch** (`SessionBar`, `ui/chat/PaneChats.kt`): while the focused pane runs Claude Code or Codex (its
+- **The view switch** (`SessionBar`, `ui/chat/PaneChats.kt`): while the focused pane runs Claude Code, Codex or Pi (its
   origin announces the agent) and its session's chat view is on (Chat view, below), the pane shows as a chat and the bar has one more
   48dp icon button, between the pane switcher and More. It names what a tap does: "Show terminal" with the Sessions
   glyph over a chat, "Show chat" with `ic_chat` over the terminal; TalkBack reads those words. Picking the terminal
@@ -861,7 +861,7 @@ shape, and the session's own status says it needs you.
 
 ### The chat (`ui/chat/`)
 
-A pane running Claude Code or Codex, read as a conversation (The view switch, above). Underneath it is still the
+A pane running Claude Code, Codex or Pi, read as a conversation (The view switch, above). Underneath it is still the
 agent's TUI in the pane, so the chat is a second reading of the terminal, not a messenger: everything the agent typed
 or ran is in the terminal's own face (JetBrains Mono, `ChatType`), and only what people and the agent wrote as prose is
 in the chrome's.
@@ -1190,8 +1190,8 @@ The plan, reviewed against the brief:
 - **Connections:** Connection timeout, a slider of whole seconds (3-60, 10 by default) drawn as Text size is, with
   the value in mono beside the label: how long a machine may take to answer a connect. A machine's own value in its
   form wins. The core takes it from the next connect or reconnect.
-- **Agents:** Agent chat view, a switch, on by default: a pane running Claude Code or Codex shows as a chat, with the
-  terminal one tap away in the session's bar (The view switch, above). Off, a session's panes show their terminal and
+- **Agents:** Agent chat view, a switch, on by default: a pane running Claude Code, Codex or Pi shows as a chat, with
+  the terminal one tap away in the session's bar (The view switch, above). Off, a session's panes show their terminal and
   its bar has no switch, and no menu has Chat view. On, a session's More menu sets its own (Chat view, above).
 - **Notifications:** a switch per kind (Questions, Waiting for you, Finished, Agent notifications, Lost machines;
   with Questions off, a question shows only as its sheet while its session is on screen), in the GitHub build App

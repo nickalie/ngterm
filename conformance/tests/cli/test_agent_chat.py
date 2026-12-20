@@ -1,7 +1,7 @@
 """The origin's agent record behind the Android chat view: a Rust-only extension (capability `agent-chat`).
 
-The agent-status hooks pipe Claude Code's and Codex's hook payloads to `ngtermctl agent hook`, which keeps the pane's
-agent record in the app (`agent.report`); `agent.get` reads it back; `ngtermctl agent chat` streams the conversation
+The agent-status hooks pipe Claude Code's and Codex's hook payloads, and Pi's extension one like them, to `ngtermctl
+agent hook`, which keeps the pane's agent record in the app (`agent.report`); `agent.get` reads it back; `ngtermctl agent chat` streams the conversation
 its transcript holds as NDJSON chat events, and `ngtermctl agent commands` lists the agent's slash commands and skills
 (conformance/docs/rust-build.md > Rust-only extensions). Upstream has no such group, so the reference skips these
 tests as unsupported; the Rust CI runs them with `--must-pass agent-chat`.
@@ -34,14 +34,16 @@ CLAUDE_ID = "f559ab9f-a5bd-4b2f-91e5-72590d662bf4"
 CODEX_ID = "01a1a300-e2e3-76a1-abcf-961cbbb2eb3c"
 CODEX_DAY = ("2026", "11", "03")
 CODEX_ROLLOUT = f"rollout-2026-11-03T23-01-46-{CODEX_ID}.jsonl"
+PI_ID = "01a2936e-fa51-75fb-b85c-4c57163b25be"
+PI_SESSION = "2026-12-20T12-30-53-521Z_01a2936e-fa51-75fb-b85c-4c57163b25be.jsonl"
 NO_AGENT = "no agent in this pane"
 # How long a stream's next line may take: the follower polls every 250 ms and reads the record again each second.
 STREAM_WAIT = 20.0
 
 
 class Agents:
-    """The two agents' config trees under `root`: Claude's (`claude/`, its `projects/`) and Codex's (`codex/`, its
-    `sessions/`), and the project both ran in (`project/`)."""
+    """The agents' config trees under `root`: Claude's (`claude/`, its `projects/`), Codex's (`codex/`, its `sessions/`)
+    and Pi's (`pi/`, its `sessions/`), and the project they ran in (`project/`)."""
 
     def __init__(self, root: Path) -> None:
         self.root = root
@@ -49,9 +51,11 @@ class Agents:
         self.project.mkdir()
         self.claude = root / "claude"
         self.codex = root / "codex"
+        self.pi = root / "pi"
         skip = shutil.ignore_patterns("*.golden.ndjson")
         shutil.copytree(FIXTURES / "claude" / "projects", self.claude / "projects", ignore=skip)
         shutil.copytree(FIXTURES / "codex" / "sessions", self.codex / "sessions", ignore=skip)
+        shutil.copytree(FIXTURES / "pi" / "sessions", self.pi / "sessions", ignore=skip)
         recorded = json.dumps(RECORDED_PROJECT)[1:-1]
         ours = json.dumps(str(self.project))[1:-1]
         for transcript in root.rglob("*.jsonl"):
@@ -59,6 +63,7 @@ class Agents:
             transcript.write_text(text.replace(recorded, ours), encoding="utf-8", newline="\n")
         self.claude_transcript = self.claude / "projects" / "-home-user-project" / f"{CLAUDE_ID}.jsonl"
         self.codex_transcript = self.codex / "sessions" / Path(*CODEX_DAY) / CODEX_ROLLOUT
+        self.pi_transcript = self.pi / "sessions" / "--home-user-project--" / PI_SESSION
 
     def payload(self, agent: str, hook: str, **fields) -> str:
         """The recorded hook payload `hook` (a file under the agent's `hooks/`) naming the copied transcript and
@@ -287,6 +292,30 @@ def test_the_chat_streams_a_codex_rollout_with_its_subagent(cli, ctl, agents):
         assert_ok(ctl.request("session.close", sid))
 
 
+def test_the_chat_streams_a_pi_session_and_lists_its_commands(cli, ctl, agents):
+    _write(agents.pi / "prompts" / "tidy.md", "---\ndescription: Tidies the code\n---\nTidy up.\n")
+    _skill(agents.project / ".pi" / "skills", "review", "Reviews the change")
+    payload = json.dumps({"session_id": PI_ID, "transcript_path": str(agents.pi_transcript), "cwd": str(agents.project)})
+    sid = _running_pane(ctl)
+    try:
+        _hook(cli, sid, "pi", "SessionStart", payload)
+        record = _record(ctl, sid)
+        assert (record["agent"], record["conversationId"]) == ("pi", PI_ID)
+        stream = cli.spawn("agent", "chat", "--target", sid, interactive=True)
+        try:
+            backlog = _until_live(stream)
+        finally:
+            _end(stream)
+        kinds = {event["type"] for event in backlog}
+        assert {"conversation", "user", "assistant", "tool"} <= kinds, kinds
+        listed = {entry["name"]: entry["kind"] for entry in cli("agent", "commands", "--target", sid).json()}
+        assert (listed["compact"], listed["tidy"], listed["skill:review"]) == ("builtin", "command", "skill"), listed
+        _hook(cli, sid, "pi", "SessionEnd", payload)
+        _no_record(ctl, sid)
+    finally:
+        assert_ok(ctl.request("session.close", sid))
+
+
 def _write(path: Path, text: str) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_text(text, encoding="utf-8", newline="\n")
@@ -341,7 +370,7 @@ def test_a_report_the_record_cannot_take_is_refused(cli, ctl, agents):
         not_json = cli("agent", "hook", "codex", "SessionStart", "--target", sid, input="nope")
         assert not_json.returncode == 1 and "hook payload is not a JSON object" in not_json.stderr
         usage = cli("agent", "hook", "gemini", "SessionStart", "--target", sid, input="{}")
-        assert usage.returncode == 64 and "unknown agent: gemini (claude|codex)" in usage.stderr
+        assert usage.returncode == 64 and "unknown agent: gemini (claude|codex|pi)" in usage.stderr
         wait_until(lambda: _no_record(ctl, sid))
     finally:
         assert_ok(ctl.request("session.close", sid))
@@ -445,7 +474,7 @@ REPORT = {"agent": "claude", "event": "SessionStart"}
         pytest.param("agent.get", {}, NO_AGENT, id="no-record"),
         pytest.param("agent.report", {}, "agent.report requires a report", id="no-report"),
         pytest.param(
-            "agent.report", {"report": {**REPORT, "agent": "gemini"}}, "invalid agent: gemini (claude|codex)", id="agent"
+            "agent.report", {"report": {**REPORT, "agent": "gemini"}}, "invalid agent: gemini (claude|codex|pi)", id="agent"
         ),
         pytest.param(
             "agent.report",
@@ -473,7 +502,7 @@ REPORT = {"agent": "claude", "event": "SessionStart"}
         ),
         pytest.param("agent.locate", {}, "agent.locate requires a report", id="locate-nothing"),
         pytest.param(
-            "agent.locate", {"report": {**REPORT, "agent": "gemini"}}, "invalid agent: gemini (claude|codex)", id="locate-agent"
+            "agent.locate", {"report": {**REPORT, "agent": "gemini"}}, "invalid agent: gemini (claude|codex|pi)", id="locate-agent"
         ),
     ],
 )

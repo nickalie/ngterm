@@ -1,7 +1,8 @@
-# ngterm-agent-restore — keep a pane's restore pin on the Claude Code conversation it is in (Windows).
+# ngterm-agent-restore — keep a pane's restore pin on the Claude Code conversation or the Pi session it is in (Windows).
 #
 #   powershell -NoProfile -ExecutionPolicy Bypass -File ngterm-agent-restore.ps1 claude start   # Claude Code SessionStart
 #   powershell -NoProfile -ExecutionPolicy Bypass -File ngterm-agent-restore.ps1 claude end     # Claude Code SessionEnd
+#   powershell -NoProfile -ExecutionPolicy Bypass -File ngterm-agent-restore.ps1 pi start|prompt|end   # Pi
 #
 # The Windows form of ngterm-agent-restore.sh, for Windows PowerShell 5.1 and PowerShell 7; that script's header
 # holds what it pins, what it skips and why. One difference: the pin is typed into the pane's login shell, which on
@@ -9,11 +10,14 @@
 #
 #   claude --resume <session_id>; if (-not $?) { claude }
 #
-# which both PowerShells take: `$?` is false after a native command that exits non-zero.
+# which both PowerShells take: `$?` is false after a native command that exits non-zero. Pi's is
+# `pi --session '<session file>' <flags>`, which Git Bash takes too: Pi starts a new session itself when the file is
+# gone. A path with a quote PowerShell ends a string at (`'`, or U+2018 to U+201B) is pinned by the session's UUID
+# instead, which Pi does not find when the session got no message.
 #
 # ngterm's chat view: each start and each end also pipe the payload to `ngtermctl agent hook claude SessionStart|SessionEnd`
-# under the same guards, as the POSIX form does. The payload is read and handed on as UTF-8 whatever the console's code
-# page, so a path arrives as the agent wrote it.
+# (Pi's also UserPromptSubmit) under the same guards, as the POSIX form does. The payload is read and handed on as
+# UTF-8 whatever the console's code page, so a path arrives as the agent wrote it.
 #
 # As a hook it must never disturb the agent: no output, always exit 0, and outside ngterm (NGTERM_SESSION_ID unset)
 # it does nothing. The payload is matched with a regular expression, as the POSIX form does with bash's.
@@ -89,13 +93,17 @@ function Invoke-Restore([string[]] $restoreArgs) {
   $cli = @('session', 'restore') + $restoreArgs + @('--target', $env:NGTERM_SESSION_ID)
   if ($env:NGTERM_PANE_ID) { $cli += @('--pane-id', $env:NGTERM_PANE_ID) }
   if ($env:NGTERM_SOCKET) { $cli += @('--socket', $env:NGTERM_SOCKET) }
-  try { $null | & $ngtermctl @cli *> $null } catch { }
+  $script:restored = $false
+  try {
+    $null | & $ngtermctl @cli *> $null
+    $script:restored = $LASTEXITCODE -eq 0
+  } catch { }
 }
 
-# Pipes the payload to `ngtermctl agent hook claude <event>`, the pane addressed as the status hooks address it.
+# Pipes the payload to `ngtermctl agent hook <agent> <event>`, the pane addressed as the status hooks address it.
 function Send-AgentHook([string] $agentEvent) {
   $ngtermctl = Get-Ngtermctl
-  $cli = @('agent', 'hook', 'claude', $agentEvent, '--target', $env:NGTERM_SESSION_ID)
+  $cli = @('agent', 'hook', $agent, $agentEvent, '--target', $env:NGTERM_SESSION_ID)
   if ($env:NGTERM_PANE) { $cli += @('--pane', $env:NGTERM_PANE) }
   if ($env:NGTERM_PANE_ID) { $cli += @('--pane-id', $env:NGTERM_PANE_ID) }
   if ($env:NGTERM_SOCKET) { $cli += @('--socket', $env:NGTERM_SOCKET) }
@@ -123,9 +131,37 @@ function Invoke-ClaudeHook {
   }
 }
 
+function Invoke-PiHook {
+  . (Join-Path $PSScriptRoot 'agent-owner.ps1')
+  if (Test-Worker) { return }
+  switch -CaseSensitive ($hookEvent) {
+    'start' {
+      Send-AgentHook 'SessionStart'
+      # A Windows path is escaped in the JSON, so the field is decoded, not matched
+      $session = $payload | ConvertFrom-Json
+      $file = $session.transcript_path
+      # escapes, as Windows PowerShell 5.1 misreads such a character in a file with no byte order mark
+      $name = if ($file -and $file -notmatch "['\u2018-\u201b]") { "'$file'" } else { Get-SessionId }
+      if (-not $name) { return }
+      if ($null -ne $session.flags) {
+        $flags = if ($session.flags) { " $($session.flags)" } else { '' }
+        Invoke-Restore @("pi --session $name$flags")
+        if ($script:restored) { return }
+      }
+      Invoke-Restore @('--clear')
+    }
+    'prompt' { Send-AgentHook 'UserPromptSubmit' }
+    'end' {
+      Send-AgentHook 'SessionEnd'
+      if ((Get-StringField 'reason') -ceq 'quit') { Invoke-Restore @('--clear') }
+    }
+  }
+}
+
 try {
   switch -CaseSensitive ($agent) {
     'claude' { Invoke-ClaudeHook *> $null }
+    'pi' { Invoke-PiHook *> $null }
   }
 } catch { }
 exit 0

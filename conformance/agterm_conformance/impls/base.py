@@ -197,7 +197,7 @@ CAPABILITIES: Mapping[str, str] = {
     "shell (the password-database login shell, or the one ghostty `command` names in its place) is one of them and "
     "ngterm-session is staged",
     "agent-chat": "Rust-only: the agent record behind the Android chat view: `ngtermctl agent hook` keeps a pane's "
-    "Claude Code or Codex conversation from its hook payload, `agent.get` reads it back, `ngtermctl agent chat` "
+    "Claude Code, Codex or Pi conversation from its hook payload, `agent.get` reads it back, `ngtermctl agent chat` "
     "streams its transcript as chat events, `ngtermctl agent commands` lists the agent's slash commands and "
     "`ngtermctl agent upload` stores a file the chat attaches",
     "pages-survive": "Rust-only: an HTML page lives until it is closed: a page handed to the viewer presenting a "

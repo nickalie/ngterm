@@ -1,0 +1,34 @@
+{"id":"conversation","cursor":0,"type":"conversation","agent":"pi","conversation_id":"01a2936e-fa51-75fb-b85c-4c57163b25be","cwd":"/home/user/project"}
+{"id":"conversation","cursor":141,"type":"conversation","agent":"pi","conversation_id":"01a2936e-fa51-75fb-b85c-4c57163b25be","cwd":"/home/user/project","model":"stub"}
+{"id":"58511d45","cursor":616,"type":"user","text":"SLOW please"}
+{"id":"call_1","cursor":813,"type":"tool","name":"bash","kind":"shell","title":"echo RUNNING_MARK; sleep 120","status":"running"}
+{"id":"call_1","cursor":1393,"type":"tool","name":"bash","kind":"shell","title":"echo RUNNING_MARK; sleep 120","status":"error","output":"RUNNING_MARK\n\n\nCommand aborted"}
+{"id":"78802d3d","cursor":1704,"type":"notice","kind":"interrupt","text":"Operation aborted"}
+{"id":"33337f55","cursor":2170,"type":"user","text":"ASK please"}
+{"id":"call_4","cursor":2366,"type":"tool","name":"ask","kind":"other","title":"ask","status":"running"}
+{"id":"call_4","cursor":2904,"type":"tool","name":"ask","kind":"other","title":"ask","status":"ok","output":"Red true"}
+{"id":"77223e36#0","cursor":3190,"type":"assistant","text":"stub answer"}
+{"id":"622bf7fa","cursor":3694,"type":"user","text":"THINK then EDIT the notes"}
+{"id":"1b3b4e18#0","cursor":3905,"type":"thinking","text":"Weighing the request."}
+{"id":"call_8","cursor":3905,"type":"tool","name":"write","kind":"edit","title":"notes.txt","status":"running","diff":"--- notes.txt\n+++ notes.txt\n@@ -0,0 +1,3 @@\n+one\n+two\n+three\n"}
+{"id":"call_8","cursor":4588,"type":"tool","name":"write","kind":"edit","title":"notes.txt","status":"ok","output":"Successfully wrote to notes.txt","diff":"--- notes.txt\n+++ notes.txt\n@@ -0,0 +1,3 @@\n+one\n+two\n+three\n"}
+{"id":"c0d99549#0","cursor":4883,"type":"thinking","text":"Weighing the request."}
+{"id":"call_10","cursor":4883,"type":"tool","name":"edit","kind":"edit","title":"notes.txt","status":"running","diff":"--- notes.txt\n+++ notes.txt\n@@ -1 +1 @@\n-two\n+2\n"}
+{"id":"call_10","cursor":5578,"type":"tool","name":"edit","kind":"edit","title":"notes.txt","status":"ok","output":"Successfully replaced 1 block(s) in notes.txt.","diff":"--- notes.txt\n+++ notes.txt\n@@ -1,3 +1,3 @@\n one\n-two\n+2\n three\n"}
+{"id":"57e09ece#0","cursor":6043,"type":"thinking","text":"Weighing the request."}
+{"id":"call_12","cursor":6043,"type":"tool","name":"read","kind":"read","title":"notes.txt","status":"running"}
+{"id":"call_12","cursor":6696,"type":"tool","name":"read","kind":"read","title":"notes.txt","status":"ok","output":"one\n2\nthree\n"}
+{"id":"de416360#0","cursor":6975,"type":"thinking","text":"Weighing the request."}
+{"id":"call_14","cursor":6975,"type":"tool","name":"bash","kind":"shell","title":"cat missing.txt","status":"running"}
+{"id":"call_14","cursor":7637,"type":"tool","name":"bash","kind":"shell","title":"cat missing.txt","status":"error","output":"cat: missing.txt: No such file or directory\n\n\nCommand exited with code 1"}
+{"id":"b4a83fdd#0","cursor":7975,"type":"thinking","text":"Weighing the request."}
+{"id":"b4a83fdd#1","cursor":7975,"type":"assistant","text":"stub answer"}
+{"id":"dbef94dd","cursor":8574,"type":"user","text":"QUESTION please"}
+{"id":"call_18","cursor":8775,"type":"question","questions":[{"question":"Which color?","header":"Color","multi_select":false,"options":[{"label":"Red","description":"warm"},{"label":"Green","description":"calm"}]}],"status":"running"}
+{"id":"call_18","cursor":9474,"type":"question","questions":[{"question":"Which color?","header":"Color","multi_select":false,"options":[{"label":"Red","description":"warm"},{"label":"Green","description":"calm"}]}],"status":"ok","output":"Which color?: Red"}
+{"id":"444e6616#0","cursor":9784,"type":"assistant","text":"stub answer"}
+{"id":"2754906f","cursor":10288,"type":"tool","name":"bash","kind":"shell","title":"echo from the user","status":"ok","output":"from the user\n"}
+{"id":"1213cc53","cursor":10579,"type":"user","text":"/skill:greet warmly"}
+{"id":"e057017c#0","cursor":10940,"type":"assistant","text":"stub answer"}
+{"id":"528ba564","cursor":11444,"type":"user","text":"after the compaction"}
+{"id":"a3a89bcb#0","cursor":11650,"type":"assistant","text":"stub answer"}

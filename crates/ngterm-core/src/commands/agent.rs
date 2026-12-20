@@ -337,7 +337,7 @@ fn locate_conversation(core: &mut Core, request: &Request) -> Outcome {
         .as_ref()
         .ok_or_else(|| ControlError::rejected("agent.locate requires a report"))?;
     let agent = AgentKind::from_name(&report.agent)
-        .ok_or_else(|| ControlError::rejected(format!("invalid agent: {} (claude|codex)", report.agent)))?;
+        .ok_or_else(|| ControlError::rejected(format!("invalid agent: {} ({})", report.agent, AgentKind::NAMES)))?;
     let (transcript, conversation) = conversation_of(report, "agent.locate")?;
     check_transcript(agent, transcript).map_err(ControlError::rejected)?;
     core.sync_agent_records();
@@ -409,7 +409,7 @@ fn report(core: &mut Core, request: &Request) -> Outcome {
         .as_ref()
         .ok_or_else(|| ControlError::rejected("agent.report requires a report"))?;
     let agent = AgentKind::from_name(&report.agent)
-        .ok_or_else(|| ControlError::rejected(format!("invalid agent: {} (claude|codex)", report.agent)))?;
+        .ok_or_else(|| ControlError::rejected(format!("invalid agent: {} ({})", report.agent, AgentKind::NAMES)))?;
     let event = HookEvent::parse(&report.event).map_err(ControlError::rejected)?;
     if let Some(transcript) = report.transcript_path.as_deref() {
         check_transcript(agent, transcript).map_err(ControlError::rejected)?;

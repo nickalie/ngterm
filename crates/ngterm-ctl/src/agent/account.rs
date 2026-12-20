@@ -77,6 +77,8 @@ pub(super) fn read_account(source: &Source, io: &dyn Io) -> Account {
             email: io.read(&config.join("auth.json")).and_then(|auth| codex_email(&auth)),
             weekly: io.tail(&source.transcript, TAIL).and_then(|tail| codex_weekly(&tail)),
         },
+        // Pi runs on any provider's key or plan, so there is no one account to name.
+        AgentKind::Pi => Account::default(),
     }
 }
 

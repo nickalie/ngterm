@@ -11,8 +11,8 @@ internal struct AgentsSection: View {
                     String(localized: "Agent chat view"),
                     note: String(
                         localized: """
-                            Show a pane running Claude Code or Codex as a chat. A session's More menu sets its own, \
-                            and its toolbar switches a pane to the terminal and back.
+                            Show a pane running Claude Code, Codex or Pi as a chat. A session's More menu sets its \
+                            own, and its toolbar switches a pane to the terminal and back.
                             """
                     )
                 )

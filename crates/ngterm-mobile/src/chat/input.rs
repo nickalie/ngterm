@@ -34,11 +34,12 @@
 //! The keys (Task 1's recordings, `crates/ngterm-core/tests/fixtures/agent_chat/README.md`):
 //!
 //! - **Prompt**: a bracketed paste of the whole text, then Enter; `/name args` and Codex's `$skill` go the same way,
-//!   since both TUIs run a pasted command. It needs the prompt on screen, empty (a draft left in it at the terminal
+//!   since every TUI runs a pasted command. It needs the prompt on screen, empty (a draft left in it at the terminal
 //!   would be sent along: [`AgentInputOutcome::NotOnScreen`]), and no dialog ([`AgentInputOutcome::DialogOpen`]).
 //!   The Enter goes only once the prompt holds the text pasted, or the stand-in a TUI shows for a long paste
-//!   (Claude's `[Pasted text #1 +12 lines]`, Codex's `[Pasted Content 1200 chars]`), and nothing else; if it does not
-//!   by the confirm deadline, the paste is left unsent ([`AgentInputOutcome::Unconfirmed`]).
+//!   (Claude's `[Pasted text #1 +12 lines]`, Codex's `[Pasted Content 1200 chars]`, Pi's `[paste #1 +12 lines]`), and
+//!   nothing else (of a text taller than Pi's box, which scrolls: the text's end); if it does not by the confirm
+//!   deadline, the paste is left unsent ([`AgentInputOutcome::Unconfirmed`]).
 //! - **Stop**: Escape, while a turn is running.
 //! - **Approval**: the option whose label is the card's, by its key: Claude's digit, Codex's letter or Escape; only to
 //!   the dialog that asks about the card's call (`Dialog::asks` of what
@@ -443,13 +444,19 @@ impl Plan {
         match (&self.step, screen) {
             (Step::Start, Screen::Prompt { composer, .. }) if composer.is_empty() => {
                 self.step = Step::Pasted;
+                // Pi reads Enter after a backslash as a new line, and trims the space
+                let end = if self.agent == Agent::Pi && text.ends_with('\\') {
+                    " "
+                } else {
+                    ""
+                };
                 Next::Send {
-                    keys: vec![Key::Paste(text)],
+                    keys: vec![Key::Paste(text + end)],
                     look: true,
                 }
             }
             (Step::Start, screen) if screen.is_dialog() => Next::Done(AgentInputOutcome::DialogOpen),
-            (Step::Pasted, Screen::Prompt { composer, .. }) if holds_paste(composer, &text) => Next::Send {
+            (Step::Pasted, Screen::Prompt { composer, cut, .. }) if holds_paste(composer, *cut, &text) => Next::Send {
                 keys: vec![Key::Enter],
                 look: false,
             },
@@ -778,21 +785,23 @@ fn untouched(row: &str) -> bool {
 }
 
 /// Where a TUI's stand-in for a long paste starts in `squeezed` (Claude's `[Pasted text #1 +12 lines]`, Codex's
-/// `[Pasted Content 1200 chars]`, whitespace aside).
+/// `[Pasted Content 1200 chars]`, Pi's `[paste #1 +12 lines]`, whitespace aside).
 fn stand_in(squeezed: &str) -> Option<usize> {
-    ["[Pastedtext#", "[PastedContent"]
+    ["[Pastedtext#", "[PastedContent", "[paste#"]
         .iter()
         .find_map(|start| squeezed.find(start))
 }
 
 /// Whether a prompt that was empty before the paste holds `text` now: the text itself (the screen wraps it where it
-/// likes), or nothing but a stand-in for it.
-fn holds_paste(composer: &str, text: &str) -> bool {
-    let shown = squeeze(composer);
+/// likes), its end in a box that scrolled its start away (`cut`), or nothing but a stand-in for it.
+fn holds_paste(composer: &str, cut: bool, text: &str) -> bool {
+    let (shown, text) = (squeeze(composer), squeeze(text));
     if shown.is_empty() {
         return false;
     }
-    shown == squeeze(text) || (stand_in(&shown) == Some(0) && shown.ends_with(']') && shown.matches('[').count() == 1)
+    shown == text
+        || (cut && text.ends_with(&shown))
+        || (stand_in(&shown) == Some(0) && shown.ends_with(']') && shown.matches('[').count() == 1)
 }
 
 /// Claude's tools whose dialog names the file they write, by its path relative to the agent's working directory.

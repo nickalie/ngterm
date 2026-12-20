@@ -52,24 +52,30 @@ pub struct ChatEvent {
 pub enum AgentKind {
     Claude,
     Codex,
+    Pi,
 }
 
 impl AgentKind {
-    /// The wire spelling: `claude` or `codex`.
+    /// Every agent, in the order the messages list them.
+    pub const ALL: [Self; 3] = [Self::Claude, Self::Codex, Self::Pi];
+
+    /// The wire spellings, as a refusal lists them.
+    pub const NAMES: &str = "claude|codex|pi";
+
+    /// The wire spelling: `claude`, `codex` or `pi`.
     #[must_use]
     pub fn name(self) -> &'static str {
         match self {
             Self::Claude => "claude",
             Self::Codex => "codex",
+            Self::Pi => "pi",
         }
     }
 
     /// Parses the wire spelling; `None` for anything else.
     #[must_use]
     pub fn from_name(name: &str) -> Option<Self> {
-        [Self::Claude, Self::Codex]
-            .into_iter()
-            .find(|agent| agent.name() == name)
+        Self::ALL.into_iter().find(|agent| agent.name() == name)
     }
 }
 

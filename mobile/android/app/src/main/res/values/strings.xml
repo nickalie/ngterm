@@ -399,7 +399,7 @@
   <string name="settings_connect_timeout_note">How long a machine may take to answer before the connection fails. A machine\'s own value, in its editor, wins.</string>
   <string name="settings_agents">Agents</string>
   <string name="settings_agent_chat">Agent chat view</string>
-  <string name="settings_agent_chat_note">Show a pane running Claude Code or Codex as a chat. A session\'s More menu sets its own, and its bar switches a pane to the terminal and back.</string>
+  <string name="settings_agent_chat_note">Show a pane running Claude Code, Codex or Pi as a chat. A session\'s More menu sets its own, and its bar switches a pane to the terminal and back.</string>
   <string name="settings_notifications">Notifications</string>
   <string name="settings_notifications_off">ngterm can\'t post notifications. Turn them on to hear about agents while you\'re away.</string>
   <string name="settings_notifications_turn_on">Turn on</string>
@@ -505,9 +505,10 @@
   <string name="settings_about">About</string>
   <string name="settings_about_name">ngterm for Android</string>
 
-  <!-- the chat (ui/chat/): a pane running Claude Code or Codex, read as a conversation -->
+  <!-- the chat (ui/chat/): a pane running Claude Code, Codex or Pi, read as a conversation -->
   <string name="chat_agent_claude">Claude Code</string>
   <string name="chat_agent_codex">Codex</string>
+  <string name="chat_agent_pi">Pi</string>
   <string name="chat_agent_unknown">The agent</string>
   <string name="chat_description">Chat with %1$s</string>
   <string name="chat_loading">Reading the conversation from %1$s</string>

@@ -67,7 +67,7 @@ function setup({ mode = 'tui', owner, pane = 'pane-1', session = 'session-1', th
       pi.sent.push({ text, options });
     },
   });
-  const ctx = { mode, isIdle: () => pi.idle, ui: { getEditorText: () => pi.editor }, sessionManager: { getBranch: () => branch } };
+  const ctx = { mode, isIdle: () => pi.idle, ui: { getEditorText: () => pi.editor }, sessionManager: { getBranch: () => branch, getSessionFile: () => undefined } };
   pi.emit = (type, event = {}) => Promise.all((handlers.get(type) ?? []).map(handler => Promise.resolve(handler({ type, ...event }, ctx))));
   // Pi adds a message to the session after its message_end handlers, which can replace it.
   pi.record = async event => {

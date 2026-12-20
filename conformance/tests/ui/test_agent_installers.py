@@ -40,7 +40,7 @@ PI = ".pi/agent/extensions/ngterm-status.ts"
 OMP = ".omp/agent/extensions/ngterm-status.ts"
 OPENCODE_V1 = ".config/opencode/plugins/ngterm-status.js"
 OPENCODE_V2 = ".config/opencode/plugins/ngterm-v2/tui.js"
-SKILLS = (".claude/skills/ngterm", ".codex/skills/ngterm", ".omp/agent/skills/ngterm")
+SKILLS = (".claude/skills/ngterm", ".codex/skills/ngterm", ".pi/agent/skills/ngterm", ".omp/agent/skills/ngterm")
 SKILL_MARKER = "<!-- ngterm-skill -->"
 RC_FILES = (".zshrc", ".bashrc", ".config/fish/config.fish")
 # What the installers write in. The app's own state and caches, which change by themselves, are elsewhere.
@@ -182,7 +182,7 @@ def test_the_welcomes_install_merges_into_each_agent_and_a_second_install_change
     ui = ui_for(ctl)
     ui.click("welcome-install")
 
-    _says(_alert(ui, SKILL_DONE), "• Claude Code: ", "• Codex: ", "• Oh My Pi: ")
+    _says(_alert(ui, SKILL_DONE), "• Claude Code: ", "• Codex: ", "• Pi: ", "• Oh My Pi: ")
     assert not (home / PACKAGE).exists(), "the hooks wait for the first alert"
     _dismiss(ui, SKILL_DONE)
     _says(
@@ -206,7 +206,7 @@ def test_the_welcomes_install_merges_into_each_agent_and_a_second_install_change
         assert SKILL_MARKER in _read(home, f"{skill}/SKILL.md"), skill
 
     installed = _snapshot(home)
-    _says(_install(ui, SKILL_ITEM, SKILL_DONE), "• Claude Code: ", "• Codex: ", "• Oh My Pi: ")
+    _says(_install(ui, SKILL_ITEM, SKILL_DONE), "• Claude Code: ", "• Codex: ", "• Pi: ", "• Oh My Pi: ")
     _says(
         _install(ui, HOOKS_ITEM, HOOKS_DONE),
         "Codex lifecycle hooks are already present in ~/.codex/config.toml.",

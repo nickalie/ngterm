@@ -438,7 +438,7 @@ def test_locate_refuses_what_names_no_pane(hooks, conversations, panes, ctl):
     # the same conversation is another agent's record
     assert refusal(report=conversations.report(conversation, agent="codex")).startswith("transcript path is outside")
     assert refusal() == "agent.locate requires a report"
-    assert refusal(report=conversations.report(conversation, agent="gemini")) == "invalid agent: gemini (claude|codex)"
+    assert refusal(report=conversations.report(conversation, agent="gemini")) == "invalid agent: gemini (claude|codex|pi)"
     for missing in ("transcriptPath", "conversationId"):
         report = conversations.report(conversation)
         del report[missing]
@@ -508,7 +508,7 @@ def test_rerun_refuses_an_unknown_agent_and_a_missing_hook(conversations, cli):
     payload = json.dumps(conversations.tool(conversations.new()))
     unknown = cli("agent", "rerun", "gemini", "--", sys.executable, "-c", "print('ran')", input=payload)
     assert unknown.returncode == 64 and unknown.stdout == "", unknown
-    assert "unknown agent: gemini (claude|codex)" in unknown.stderr
+    assert "unknown agent: gemini (claude|codex|pi)" in unknown.stderr
     missing = cli("agent", "rerun", "claude", input=payload)
     assert missing.returncode == 64 and missing.stdout == "", missing
     assert missing.stderr.startswith("Error: Missing expected argument '<hook> ...'\n"), missing

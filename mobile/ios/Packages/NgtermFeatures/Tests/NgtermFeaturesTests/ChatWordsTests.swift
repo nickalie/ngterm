@@ -72,6 +72,7 @@ internal struct ChatWordsTests {
     internal func agentWords() {
         #expect(ChatStyle.agentName("claude") == "Claude Code")
         #expect(ChatStyle.agentName("codex") == "Codex")
+        #expect(ChatStyle.agentName("pi") == "Pi")
         #expect(ChatStyle.agentName("gemini") == "The agent")
         #expect(ChatStyle.agentName(nil) == "The agent")
         let codex = ["Yes, proceed", "No, and tell Codex what to do differently"]

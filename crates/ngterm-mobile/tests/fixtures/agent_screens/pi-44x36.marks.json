@@ -1,0 +1,22 @@
+{
+  "cols": 44,
+  "marks": {
+    "aborted": 89795,
+    "confirm": 100455,
+    "draft": 3332,
+    "idle": 2921,
+    "idle_after": 105808,
+    "idle_cleared": 3654,
+    "idle_cleared_2": 3861,
+    "long_paste": 3758,
+    "overlay": 106257,
+    "scrolled": 4707,
+    "select": 93752,
+    "slash_menu": 127743,
+    "working": 20797,
+    "working_draft": 34928,
+    "working_menu": 62786,
+    "working_overlay": 122126
+  },
+  "rows": 36
+}

@@ -30,7 +30,8 @@ Linux build unless it names another OS.
 - The CLI is `ngtermctl` (upstream's is `agtermctl`), and the Help menu's installers use this build's names too:
   Install Command Line Tool… links the bundled `ngtermctl` into `~/.local/bin` (an `agtermctl` there is left alone),
   and Install Agent Skill… installs the `ngterm` skill, which drives the app through `ngtermctl`, into
-  `~/.claude/skills/ngterm`, `~/.codex/skills/ngterm` and `~/.omp/agent/skills/ngterm` for the agents present
+  `~/.claude/skills/ngterm`, `~/.codex/skills/ngterm`, `~/.pi/agent/skills/ngterm` and `~/.omp/agent/skills/ngterm`
+  for the agents present
   (an `agterm` skill there is left alone).
 - One extension beyond upstream: Live sessions in bash and PowerShell login shells too (upstream: zsh and fish),
   under the Rust-only capability `live-any-shell`; PowerShell gets ngterm's own shell integration
@@ -55,14 +56,28 @@ Linux build unless it names another OS.
   `.bak.1`, and so on. A skill update is made in the folder `.ngterm-update` beside the skill, and the next update
   settles one that a crash stopped.
 - Another extension beyond upstream: Install Agent Status Hooks… also wires a restore adapter
-  (`resources/agent-status/ngterm-agent-restore.sh`) into Claude Code's `SessionStart` and `SessionEnd` hooks (Claude
-  Code only: Codex gets no restore hooks). On every session start it pins the pane's `session restore` line to the
-  live conversation (`claude --resume <id> || claude`), so a rerun launch brings each pane back to the conversation it
+  (`resources/agent-status/ngterm-agent-restore.sh`) into Claude Code's `SessionStart` and `SessionEnd` hooks (Codex
+  gets no restore hooks; Pi's are in the next item). On every session start it pins the pane's `session restore`
+  line to the live conversation (`claude --resume <id> || claude`), so a rerun launch brings each pane back to the conversation it
   was in last, through /clear, /resume and forks; a deliberate exit clears the pin, an ngterm quit keeps it. It skips
   `claude -p`, SDK runs and subagents. Upstream ships the idea only as its `claude-session-resume` cookbook recipe;
   the script's header holds the details. On POSIX, an ngswap Claude launch uses helper-prepared resume and fresh
   commands instead of bare `claude`, preserving the account and configuration paths. That optional branch needs
   python3 and the ngswap profile recipe; Windows retains the ordinary pin form.
+- The Pi extension (`resources/agent-status/pi/ngterm-status.ts`) goes beyond upstream's, which reports a turn's start
+  and end. It reports `blocked` while an extension's dialog holds a turn and `idle` when the interactive Pi ends. It
+  also runs the restore adapter for the pane's own interactive Pi: at a session's start (`pi start`) the pane is
+  pinned to `pi --session '<session file>' || pi` (on Windows without the `|| pi`, so that PowerShell and Git Bash
+  both take it), each turn (`pi prompt`) tells the agent record again, and the session's end (`pi end`) clears the pin
+  only for the user's own quit. Pi gives the reason `quit` also when a signal or a lost terminal ends it, so the
+  extension listens for those and reports `killed`. Both commands of the pin repeat the flags Pi was started with that
+  limit or change its tools, resources and instructions (`--no-tools`, `-e FILE`, an extension's own flags) or name
+  its directories; with a flag that no shell quoting holds, the pane is not pinned. A Pi that another agent started in
+  the pane changes neither the pin nor the record, except on Windows, where Pi runs as `node` and the ancestor walk
+  does not count it. An ephemeral session (`--no-session`) gets neither pin nor record. The chat needs the session
+  file at `<dir>/sessions/<project>/<file>.jsonl`, so a custom `--session-dir` of another layout gets the pin and no
+  chat. The chat shows every branch of a session's tree, and its command list has no commands of Pi's extensions and
+  packages.
 - Another extension beyond upstream: the Codex status hook reports only for the pane's own interactive Codex. A
   Codex another agent started inside the pane inherits the pane's `NGTERM_*`, so the hook stays silent with a second
   agent above its Codex (the walk of `resources/agent-status/agent-owner.sh`, which upstream also runs for Codex since
@@ -119,7 +134,7 @@ Linux build unless it names another OS.
   the left pane on screen (`crates/ngterm-core/src/model/snapshot.rs`, `crates/ngterm-gpui/src/split.rs`).
 - Another extension beyond upstream, which has no mobile app: Android and iOS apps that view and drive another
   machine's live sessions over ssh ([Android](#android), [iOS](#ios)); both also have a chat view of a pane running
-  Claude Code or Codex. The origin serves the chat through the Rust-only `agent.*` commands (`ngtermctl
+  Claude Code, Codex or Pi. The origin serves the chat through the Rust-only `agent.*` commands (`ngtermctl
   agent`, capability `agent-chat`) and an opt-in `agent` kind on the presentation stream, with no desktop UI. Each key
   typed on a phone, and each key of a chat action that went (each counted as the same key typed there), reach the
   origin as `pane.input`, this build's presentation kind, sent only to an origin that lists it; the origin clears
@@ -1562,7 +1577,7 @@ publishing. A Windows machine can't be reached, as from Attach Remote.
 
 ### Agent chat view
 
-A pane running Claude Code or Codex shows as a chat instead of its terminal (Settings ▸ Agents ▸ Agent chat view, on
+A pane running Claude Code, Codex or Pi shows as a chat instead of its terminal (Settings ▸ Agents ▸ Agent chat view, on
 by default; while it is on, a session's More ▸ Chat view sets its own, and while it is off no session has a chat).
 The agent stays a regular TUI in its pane, which the origin and every other viewer see as before; the chat is a
 second view of it, read from the agent's transcript on the origin (`ngtermctl agent chat` on an exec channel, open
@@ -1585,7 +1600,7 @@ only while the pane shows as a chat):
 - the account the agent is signed in with and how much of its weekly limit is used, over the rows: Claude Code's
   email from its global config and its limit from the usage endpoint its `/usage` asks, with its own sign-in
   (`.credentials.json`, or the macOS Keychain); Codex's from its `auth.json` and the rate limits its rollout records.
-  What the origin can't read is left out;
+  Pi signs in per provider, so its chat shows none. What the origin can't read is left out;
 - the session bar's Show terminal / Show chat switch for the focused pane: picking the terminal holds for that pane
   until its agent's next conversation (or until the chat is picked again, there or with More ▸ Chat view), and the
   agent ending returns it to the terminal. A prompt being written stays with the pane through the switch. A notification about the pane

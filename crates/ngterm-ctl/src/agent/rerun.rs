@@ -41,7 +41,7 @@ pub const LOCATED: &str = "NGTERM_AGENT_LOCATED";
                   pane it runs nothing, prints nothing and exits 0."
 )]
 pub struct Rerun {
-    #[arg(help = "The agent: claude or codex.")]
+    #[arg(help = "The agent: claude, codex or pi.")]
     agent: String,
 
     #[arg(last = true, required = true, value_name = "HOOK", help = "The hook's command line.")]
@@ -320,7 +320,7 @@ mod tests {
         assert_eq!(read, "{\"session_id\":\"aaaa\"}");
         assert_eq!(
             rerun(&["gemini", "--", "hook"]).validate(),
-            Err("unknown agent: gemini (claude|codex)".to_owned())
+            Err("unknown agent: gemini (claude|codex|pi)".to_owned())
         );
     }
 }

@@ -1296,32 +1296,28 @@ fn a_skill_the_user_made_read_only_stays() {
 }
 
 #[test]
-fn the_skill_installs_idempotently_for_omp_and_preserves_a_users_skill() {
-    let home = Home::new();
-    home.mkdir(".omp/agent");
+fn the_skill_installs_idempotently_for_pi_and_omp_and_preserves_a_users_skill() {
+    for (agent, config) in [("Pi", ".pi/agent"), ("Oh My Pi", ".omp/agent")] {
+        let home = Home::new();
+        home.mkdir(config);
+        let installed = [(agent, home.path(&format!("{config}/skills/ngterm")))];
+        let report = skill::apply(&skill::plan(&home.env, None).unwrap());
+        assert_eq!(report.installed, installed);
+        let first = home.snapshot();
+        let report = skill::apply(&skill::plan(&home.env, None).unwrap());
+        assert_eq!(report.installed, installed);
+        assert_eq!(home.snapshot(), first);
 
-    let plan = skill::plan(&home.env, None).unwrap();
-    assert!(matches!(
-        &plan.targets[0],
-        skill::TargetPlan::Install { target, .. }
-            if target.agent == "Oh My Pi"
-                && target.skill_directory == home.path(".omp/agent/skills/ngterm")
-    ));
-    let report = skill::apply(&plan);
-    assert_eq!(report.installed, [("Oh My Pi", home.path(".omp/agent/skills/ngterm"))]);
-    let first = home.snapshot();
-    let report = skill::apply(&skill::plan(&home.env, None).unwrap());
-    assert_eq!(report.installed, [("Oh My Pi", home.path(".omp/agent/skills/ngterm"))]);
-    assert_eq!(home.snapshot(), first);
-
-    let user_owned = Home::new();
-    user_owned.mkdir(".omp/agent");
-    let contents = "---\nname: ngterm\n---\nmy skill\n";
-    user_owned.write(".omp/agent/skills/ngterm/SKILL.md", contents);
-    let report = skill::apply(&skill::plan(&user_owned.env, None).unwrap());
-    assert!(report.installed.is_empty());
-    assert_eq!(report.skipped.len(), 1);
-    assert_eq!(user_owned.read(".omp/agent/skills/ngterm/SKILL.md"), contents);
+        let user_owned = Home::new();
+        user_owned.mkdir(config);
+        let contents = "---\nname: ngterm\n---\nmy skill\n";
+        let file = format!("{config}/skills/ngterm/SKILL.md");
+        user_owned.write(&file, contents);
+        let report = skill::apply(&skill::plan(&user_owned.env, None).unwrap());
+        assert!(report.installed.is_empty());
+        assert_eq!(report.skipped.len(), 1);
+        assert_eq!(user_owned.read(&file), contents);
+    }
 }
 
 /// A skill directory, a `SKILL.md` or a deeper file that is a link, also to a text with our marker: the link, its target

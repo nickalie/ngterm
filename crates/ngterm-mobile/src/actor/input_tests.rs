@@ -1087,7 +1087,7 @@ fn is_dialog(screen: &Screen) -> bool {
 }
 
 fn is_idle(screen: &Screen) -> bool {
-    matches!(screen, Screen::Prompt { working: false, composer } if composer.is_empty())
+    matches!(screen, Screen::Prompt { working: false, composer, .. } if composer.is_empty())
 }
 
 fn is_working(screen: &Screen) -> bool {
@@ -1106,6 +1106,7 @@ fn scrolled(agent: Agent, capture: &str, old: State, live: State) -> Agents {
     let name = match agent {
         Agent::Claude => "claude",
         Agent::Codex => "codex",
+        Agent::Pi => "pi",
     };
     let mut agents = Agents::start(name, capture);
     agents.first_is("leader");

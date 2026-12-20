@@ -127,7 +127,7 @@ impl Mail {
         if self.agent == pi::NAME {
             return pi::validate(self.wait, &self.ack);
         }
-        let agent = parse_mail_agent(&self.agent)?;
+        let agent = parse_agent(&self.agent)?;
         if !self.ack.is_empty() || self.agent_pid.is_some() || !self.except.is_empty() {
             return Err("--ack, --agent-pid and --except are for pi only".to_owned());
         }
@@ -141,7 +141,7 @@ impl Mail {
         if self.agent == pi::NAME {
             return pi::run(self, env);
         }
-        let agent = parse_mail_agent(&self.agent).map_err(Failure::Usage)?;
+        let agent = parse_agent(&self.agent).map_err(Failure::Usage)?;
         let payload: Value = serde_json::from_slice(&read_payload("agent mail")?)
             .map_err(|error| Failure::Local(format!("the hook payload is not JSON: {error}")))?;
         if !takes_mail(agent, &payload, env) {
@@ -169,11 +169,6 @@ impl Mail {
     }
 }
 
-/// The agent of a hook: claude or codex. Pi is not an [`AgentKind`]: [`pi`] handles it before this parse.
-fn parse_mail_agent(name: &str) -> Result<AgentKind, String> {
-    parse_agent(name).map_err(|_| format!("unknown agent: {name} (claude|codex|pi)"))
-}
-
 /// Whether the agent that fired this hook takes the pane's mail: the interactive agent itself, not a subagent of it
 /// nor a headless Claude Code or Codex run started inside the pane.
 fn takes_mail(agent: AgentKind, payload: &Value, env: &dyn Env) -> bool {
@@ -189,6 +184,8 @@ fn takes_mail(agent: AgentKind, payload: &Value, env: &dyn Env) -> bool {
         AgentKind::Codex => {
             created_by_codexs_tui(payload) && !parent_pid().is_some_and(codex_process::headless_codex_above)
         }
+        // Pi's extension takes its mail through [`pi`].
+        AgentKind::Pi => false,
     }
 }
 

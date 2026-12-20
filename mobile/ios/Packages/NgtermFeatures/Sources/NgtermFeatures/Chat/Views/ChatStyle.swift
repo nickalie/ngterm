@@ -22,7 +22,7 @@ internal enum ChatStyle {
     /// The rule a subagent's steps and a reply's quote sit behind.
     internal static let ruleWidth: CGFloat = 2
 
-    /// The agent's name as people know it, from its wire name (`claude`, `codex`).
+    /// The agent's name as people know it, from its wire name (`claude`, `codex`, `pi`).
     internal static func agentName(_ agent: String?) -> String {
         switch agent {
         case "claude":
@@ -30,6 +30,9 @@ internal enum ChatStyle {
 
         case "codex":
             String(localized: "Codex")
+
+        case "pi":
+            String(localized: "Pi")
 
         default:
             String(localized: "The agent")

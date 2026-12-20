@@ -190,6 +190,7 @@ tests/cli/test_agent_chat.py::test_an_answered_prompt_moves_its_pane_off_blocked
 tests/cli/test_agent_chat.py::test_an_answered_prompt_moves_its_pane_off_blocked[idle-None]
 tests/cli/test_agent_chat.py::test_the_chat_ends_once_the_pane_is_back_at_its_shell
 tests/cli/test_agent_chat.py::test_the_chat_streams_a_codex_rollout_with_its_subagent
+tests/cli/test_agent_chat.py::test_the_chat_streams_a_pi_session_and_lists_its_commands
 tests/cli/test_agent_chat.py::test_the_chat_streams_the_claude_transcript_and_follows_it
 tests/cli/test_agent_chat.py::test_the_commands_list_the_agents_own_and_installed_ones
 tests/cli/test_agent_mail.py::test_a_claude_that_is_not_the_panes_agent_takes_nothing[a claude -p worker]

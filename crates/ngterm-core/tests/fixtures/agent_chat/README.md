@@ -1,6 +1,6 @@
 # agent_chat fixtures
 
-Real Claude Code and Codex sessions, recorded for the agent chat view (`docs/plans/20261103-android-agent-chat.md`):
+Real Claude Code, Codex and Pi sessions, recorded for the agent chat view (`docs/plans/20261103-android-agent-chat.md`):
 the transcripts the `agent_chat` parsers read, the hook payloads `ngtermctl agent hook` parses, and (in
 `crates/ngterm-mobile/tests/fixtures/agent_screens/`) the PTY bytes the phone's screen matchers read.
 
@@ -11,8 +11,10 @@ the transcripts the `agent_chat` parsers read, the hook payloads `ngtermctl agen
 | Claude Code | 2.1.317 | `claude-sonnet-5-5` (`--model sonnet`), `claude -p --model haiku` for the worker |
 | Codex CLI | 0.166.0 | `gpt-5.6-luna`, reasoning effort low, `model_reasoning_summary = "detailed"` |
 | Codex CLI | 0.167.2 | `gpt-6.1-sol` (Plan mode for the questions): the questions session only |
+| Pi | 1.10.0 | a stub server of the OpenAI completions API (`stub`), so its replies are scripted |
 
-Recorded on Linux on 2026-11-03; the Codex 0.167.2 questions session on 2026-11-12.
+Recorded on Linux on 2026-11-03; the Codex 0.167.2 questions session on 2026-11-12; Pi on
+2026-12-20.
 
 ## Layout
 
@@ -28,7 +30,8 @@ codex/sessions/2026/11/03/rollout-….jsonl  a CODEX_HOME's sessions/ tree (see 
 codex/sessions/2026/11/12/rollout-….jsonl  Codex 0.167.2's questions session (see "Codex questions session")
 codex/hooks/main/NN-<Event>.json(.env)   the main session's hook payloads (and its resume)
 codex/hooks/auto-review/…                a separate session run with Auto Review
-record/                                  the tools that made all this
+pi/sessions/--home-user-project--/….jsonl  a Pi agent dir's sessions/ tree (see "Pi session")
+record/                                  the tools that made the Claude and Codex sessions
 ```
 
 Beside each transcript, `<name>.golden.ndjson` holds the chat events `ngterm-core::agent_chat` makes of it; the
@@ -48,6 +51,13 @@ In order: a plain answer; one turn with `Bash ls -la`, `Read`, `Bash grep` (Clau
 single-select and a multi-select question; a `Bash` approval allowed, one denied with "No", one dismissed with Esc; a
 reply interrupted mid-stream with Esc; `/compact keep it short`; a `claude -p` worker (approved, run through `Bash`);
 `/clear` (continues in `2897645c`); then the CLI exited and `claude --resume f559ab9f…` appended one more turn.
+
+### Pi session (`01a2936e-fa51`)
+
+Run in a sandbox whose home is `/home/user`. In order: a turn with a slow `bash` call stopped with Esc; a call of an
+extension's tool that opens a select and a confirm dialog; a turn with thinking and `write`, `edit` (a diff), `read`
+and a failed `bash`; an `ask_user_question` call of an extension; a `!echo` of the user's own; `/skill:greet warmly`;
+one more prompt. `tests/pi.rs` covers by hand-made lines what the session has not (a compaction among them).
 
 ### Codex session (`01a1a300-e2e3`)
 

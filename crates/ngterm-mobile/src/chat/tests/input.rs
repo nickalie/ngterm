@@ -34,10 +34,12 @@ fn send(key: Key, look: bool) -> Next {
 const IDLE: Screen = Screen::Prompt {
     working: false,
     composer: String::new(),
+    cut: false,
 };
 const WORKING: Screen = Screen::Prompt {
     working: true,
     composer: String::new(),
+    cut: false,
 };
 
 /// The prompt holding `composer`.
@@ -45,6 +47,7 @@ fn holding(composer: &str, working: bool) -> Screen {
     Screen::Prompt {
         working,
         composer: composer.to_owned(),
+        cut: false,
     }
 }
 
@@ -190,6 +193,63 @@ fn a_draft_in_the_prompt_gets_nothing_and_a_paste_that_did_not_land_gets_no_ente
             send(Key::Enter, false),
             "{shown:?}"
         );
+    }
+}
+
+#[test]
+fn a_paste_taller_than_the_box_is_entered_by_its_end() {
+    let cut = |composer: &str| Screen::Prompt {
+        working: false,
+        composer: composer.to_owned(),
+        cut: true,
+    };
+    let text = "the first words\nof a text that ends here";
+    for (shown, next) in [
+        (cut("a text that\nends here"), send(Key::Enter, false)),
+        (cut("a text that"), Next::Wait),
+        (cut(""), Next::Wait),
+        // the same rows with nothing above them: the paste's start is missing, not hidden
+        (holding("a text that\nends here", false), Next::Wait),
+    ] {
+        let mut plan = Plan::new(Action::Prompt(text.to_owned()), Agent::Pi);
+        step(&mut plan, &IDLE);
+        assert_eq!(step(&mut plan, &shown), next, "{shown:?}");
+    }
+}
+
+/// Pi's Enter after a backslash is a new line, so a space goes between them.
+#[test]
+fn a_text_that_ends_in_a_backslash_is_submitted_to_pi() {
+    for (agent, text, pasted) in [
+        (Agent::Pi, r"look in C:\dir\", r"look in C:\dir\ "),
+        (Agent::Pi, r"C:\dir", r"C:\dir"),
+        (Agent::Codex, r"C:\dir\", r"C:\dir\"),
+    ] {
+        let mut plan = Plan::new(Action::Prompt(text.to_owned()), agent);
+        assert_eq!(step(&mut plan, &IDLE), send(Key::Paste(pasted.to_owned()), true));
+        assert_eq!(
+            step(&mut plan, &holding(pasted, false)),
+            send(Key::Enter, false),
+            "{text}"
+        );
+    }
+}
+
+/// With an extension's overlay or the editor's suggestions up, neither a prompt nor Stop sends a key: they would take it.
+#[test]
+fn nothing_goes_to_what_covers_pis_prompt() {
+    for (name, state, action) in [
+        ("pi-44x36", "overlay", Action::Prompt("hi".to_owned())),
+        ("pi-44x36", "working_overlay", Action::Interrupt),
+        ("pi-44x36", "working_menu", Action::Interrupt),
+    ] {
+        let mut plan = Plan::new(action, Agent::Pi);
+        assert_eq!(
+            step(&mut plan, &screen(name, Agent::Pi, state)),
+            Next::Done(AgentInputOutcome::NotOnScreen),
+            "{state}"
+        );
+        assert!(!plan.sent());
     }
 }
 

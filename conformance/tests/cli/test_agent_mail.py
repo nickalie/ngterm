@@ -591,6 +591,70 @@ def _copies(messages: list[tuple[str, str]]) -> int:
     return sum(text.count("held mail") for role, text in messages if role == "user")
 
 
+def _pin(pane: Pane) -> str | None:
+    return find_session(pane.ctl.tree(), pane.sid).get("restoreCommand")
+
+
+def _pinned_file(pane: Pane, other_than: str | None = None, flags: str = "") -> str:
+    """The session file that the pane is pinned to with `flags`, once that is not `other_than`."""
+
+    def file() -> str | None:
+        words = shlex.split(_pin(pane) or "")
+        return words[2] if words[:2] == ["pi", "--session"] and words[2] != other_than else None
+
+    wait_until(file, timeout=PI_TIMEOUT)
+    assert _pin(pane) == f"pi --session '{file()}'{flags} || pi{flags}"
+    return file()
+
+
+def _transcript(pane: Pane) -> str | None:
+    response = pane.ctl.request("agent.get", pane.sid, pane="left")
+    if not response.ok:
+        return None
+    record = assert_ok(response)["agent"]
+    assert record["agent"] == "pi", record
+    return record["transcriptPath"]
+
+
+@pytest.mark.requires("posix-shell", reason="the pane's shell starts pi")
+class TestRealPiSession:
+    """The pane's restore pin and agent record follow the session of the Pi in it."""
+
+    # Not a skip, as for TestRealPi.
+    __test__ = PI is not None
+
+    def test_the_pin_and_the_record_follow_the_session_until_the_user_quits(self, pane, tmp_path, stub_model):
+        pi = RealPi(pane, tmp_path, PI, stub_model.server_port)
+        pi.start()
+        first = _pinned_file(pane)
+        wait_until(lambda: _transcript(pane) == first, timeout=PI_TIMEOUT)
+        pi.type("remember this\n")
+        wait_until(lambda: Path(first).exists(), timeout=PI_TIMEOUT)
+        wait_until(lambda: "stub answer" in pi.screen(), timeout=PI_TIMEOUT)
+        pi.type("/new\n")
+        second = _pinned_file(pane, other_than=first)
+        wait_until(lambda: _transcript(pane) == second, timeout=PI_TIMEOUT)
+
+        # A signal ends Pi in a turn, as the close of its terminal does: the pin stays.
+        stub_model.tool = "kill -HUP $PPID; sleep 60"
+        pi.type("SLOW: end\n")
+        wait_until(lambda: "PI-ENDED" in pi.screen(), timeout=PI_TIMEOUT)
+        _settle()
+        assert _pinned_file(pane) == second
+
+        pi.type("clear\n")
+        wait_until(lambda: "PI-ENDED" not in pi.screen(), timeout=PI_TIMEOUT)
+        pi.start("--session", first, "--no-tools")
+        assert _pinned_file(pane, other_than=second, flags=" --no-tools") == first
+        sent = len(stub_model.requests)
+        pi.type("and now\n")
+        wait_until(lambda: len(stub_model.requests) > sent, timeout=PI_TIMEOUT)
+        users = [text for role, text in stub_model.requests[-1] if role == "user"]
+        assert users == ["remember this", "and now"]
+        pi.quit()
+        wait_until(lambda: _pin(pane) is None, timeout=PI_TIMEOUT)
+
+
 @pytest.mark.requires("posix-shell", reason="the pane's shell starts pi")
 class TestRealPi:
     """Mail that wakes an idle Pi or goes into its turn, and mail that Pi records after the abort of a turn, so that no

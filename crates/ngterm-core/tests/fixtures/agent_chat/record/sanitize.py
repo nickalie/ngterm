@@ -27,7 +27,8 @@ REDACTED = "<redacted>"
 CLAUDE_STUB_TYPES = {"api-request-shape", "api-request-blob", "api-request"}
 CLAUDE_STUB_KEEP = ("type", "sessionId", "id", "timestamp", "querySource")
 # Keys holding prompts, schemas or account data, anywhere in a line.
-REDACT_KEYS = {"base_instructions", "developer_instructions", "instructions", "encrypted_content", "signature"}
+REDACT_KEYS = {"base_instructions", "developer_instructions", "instructions", "encrypted_content",
+               "signature", "sections", "toolsAdded"}
 ID_KEYS = {"accountUuid", "organizationUuid", "creator_account_id", "account_id", "organization_id"}
 USER_ID_KEYS = {"creator_user_id", "user_id", "chatgpt_user_id"}
 

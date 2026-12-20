@@ -1291,6 +1291,32 @@ fn wrapper_under(chain: &str, vars: &[(&str, &str)]) -> Option<String> {
     fs::read_to_string(&call).ok()
 }
 
+/// A Pi that another agent started in the pane leaves the pane's pin and record alone.
+#[cfg(unix)]
+#[test]
+fn the_restore_adapter_takes_only_the_panes_own_pi() {
+    let calls = |chain: &str| {
+        let stub = Stub::new();
+        let (ngtermctl, calls) = (stub.path("restore-ctl"), stub.path("restore-calls"));
+        let script = "#!/bin/sh\necho \"$1 $2\" >> \"$CALL\"\n[ \"$1\" = session ] || cat >/dev/null\n";
+        ngterm_host::fakes::write_executable(&ngtermctl, script).unwrap();
+        let mut command = Command::new("sh");
+        scrub(&mut command);
+        command
+            .env("CALL", &calls)
+            .env("NGTERMCTL", &ngtermctl)
+            .env("NGTERM_SESSION_ID", "S");
+        let payload = r#"{"session_id":"i","transcript_path":"/h/s.jsonl","flags":""}"#;
+        let adapter = resources().join("ngterm-agent-restore.sh");
+        run_under(&stub, command, chain, &adapter, &["pi", "start"], payload);
+        fs::read_to_string(&calls).unwrap_or_default()
+    };
+    assert_eq!(calls("ngterm-session shell pi"), "agent hook\nsession restore\n");
+    for outer in ["claude", "codex"] {
+        assert_eq!(calls(&format!("ngterm-session shell {outer} shell pi")), "", "{outer}");
+    }
+}
+
 /// Pi, Oh My Pi and `OpenCode` report through the shared wrapper alone, and a run of one of them (`pi -p`, `omp`,
 /// `opencode run`) that another agent started inside a pane inherits the pane's `NGTERM_*`: the wrapper's own ancestor
 /// walk keeps it silent, with the Claude adapter's rule and pane boundary. An adapter that has already walked says so.

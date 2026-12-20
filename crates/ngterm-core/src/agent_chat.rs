@@ -1,9 +1,11 @@
 //! The agent chat view's transcript reading: an agent's on-disk conversation (Claude Code's `projects/…/*.jsonl`,
-//! Codex's rollout) turned into [`ChatEvent`]s, the NDJSON `ngtermctl agent chat` prints for the phone.
+//! Codex's rollout, Pi's session file) turned into [`ChatEvent`]s, the NDJSON `ngtermctl agent chat` prints for the
+//! phone.
 //!
 //! - [`event`]: the event model and its NDJSON form.
 //! - [`claude`]: Claude Code's transcript lines.
 //! - [`codex`]: Codex's rollout lines.
+//! - [`pi`]: Pi's session file lines.
 //! - [`follow`]: reading a transcript file for the chat: the backlog, older pages and following.
 //! - [`hook`]: an agent's hook payload, read for the origin's per-pane agent record (`agent.report`).
 //! - [`approvals`]: the permission prompts the chat interleaves with a transcript's events.
@@ -25,6 +27,7 @@ pub mod event;
 pub mod follow;
 pub mod hook;
 pub mod moved;
+pub mod pi;
 pub mod upload;
 
 pub use claude::ClaudeParser;
@@ -34,6 +37,7 @@ pub use event::{
     ToolStatus,
 };
 pub use follow::Follower;
+pub use pi::PiParser;
 
 /// `agent.get`'s refusal for a pane with no agent record; `agent chat` ends quietly on it once following.
 pub const NO_AGENT: &str = "no agent in this pane";
@@ -191,8 +195,8 @@ fn unified(path: &str, old: &str, new: &str) -> String {
         .to_string()
 }
 
-/// A question tool's input (Claude's `AskUserQuestion`, Codex's `request_user_input`): its questions, open. Codex
-/// writes no `multiSelect`: its questions are single-select.
+/// A question tool's input (Claude's `AskUserQuestion`, Codex's `request_user_input`, a Pi extension's
+/// `ask_user_question`): its questions, open. Codex writes no `multiSelect`: its questions are single-select.
 pub(crate) fn question(input: &Value) -> Question {
     let questions = input
         .get("questions")
@@ -250,6 +254,7 @@ mod tests {
     mod codex;
     mod follow;
     mod hook;
+    mod pi;
     mod support;
     mod upload;
 }

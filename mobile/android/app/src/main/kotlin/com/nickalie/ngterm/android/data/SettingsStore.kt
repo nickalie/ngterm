@@ -50,7 +50,7 @@ data class AppSettings(
     /** Keeps the screen on while an attached session is open. */
     val keepScreenOn: Boolean = false,
     /**
-     * Shows a pane running Claude Code or Codex as a chat (`ui/chat/`), with the terminal one switch away. Off, no
+     * Shows a pane running Claude Code, Codex or Pi as a chat (`ui/chat/`), with the terminal one switch away. Off, no
      * session has a chat; on, a session's More menu sets its own ([SessionChatViews]).
      */
     val agentChat: Boolean = true,

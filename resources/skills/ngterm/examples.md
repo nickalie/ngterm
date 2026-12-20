@@ -160,9 +160,10 @@ start it pins `claude --resume <id> || claude` for the pane, so after /clear, /r
 reattaches to the conversation the pane was in last; a deliberate exit (`/exit`) clears the pin, and an ngterm quit
 keeps it. It skips `claude -p`, SDK runs and subagents. Do not write the hook below by hand for Claude Code: a second
 hook pinning the same pane fights the adapter. Write it for another agent or another line; for Codex, nothing is
-installed. On POSIX, an ngswap Claude launch instead pins helper-prepared resume and fresh commands to preserve
-the account and configuration paths. This optional branch needs python3 and the ngswap profile recipe; Windows
-keeps the ordinary pin form.
+installed. Pi's extension does the same through the adapter: it pins `pi --session '<session file>' || pi` at each
+session start, and only the user's own quit clears it. On POSIX, an ngswap Claude launch instead
+pins helper-prepared resume and fresh commands to preserve the account and configuration paths. This optional branch
+needs python3 and the ngswap profile recipe; Windows keeps the ordinary pin form.
 
 `claude --resume <id> --fork-session` mints a NEW claude session on every ngterm restart, so restoring it
 verbatim never reattaches the session you were in. Fix it by rewriting the override to the LIVE session id

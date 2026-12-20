@@ -13,8 +13,11 @@
 //!   so the prompt carries them for the chat's question card.
 //!
 //! A transcript path is checked against the agent's tree ([`config_dir`]): Claude writes
-//! `<config>/projects/<project>/<id>.jsonl`, Codex `<home>/sessions/<y>/<m>/<d>/rollout-….jsonl`. A path outside such
-//! a tree is refused, since the origin later reads the file it names for the phone.
+//! `<config>/projects/<project>/<id>.jsonl`, Codex `<home>/sessions/<y>/<m>/<d>/rollout-….jsonl`, Pi
+//! `<agent dir>/sessions/<project>/<time>_<id>.jsonl`. A path outside such a tree is refused, since the origin later
+//! reads the file it names for the phone.
+//!
+//! Pi has no hooks: its ngterm extension writes a payload of this shape itself.
 
 use std::path::{Component, Path, PathBuf};
 
@@ -170,7 +173,7 @@ impl From<&AgentQuestion> for QuestionItem {
 ///
 /// # Errors
 ///
-/// `transcript path is outside a Claude projects/ tree: <path>`, or the Codex `sessions/` form.
+/// `transcript path is outside a Claude projects/ tree: <path>`, or the Codex or Pi `sessions/` form.
 pub fn check_transcript(agent: AgentKind, transcript: &str) -> Result<(), String> {
     if config_dir(agent, Path::new(transcript)).is_some() {
         return Ok(());
@@ -183,15 +186,17 @@ pub(super) fn outside_tree(agent: AgentKind, transcript: &str) -> String {
     let tree = match agent {
         AgentKind::Claude => "a Claude projects/",
         AgentKind::Codex => "a Codex sessions/",
+        AgentKind::Pi => "a Pi sessions/",
     };
     format!("transcript path is outside {tree} tree: {transcript}")
 }
 
 /// The agent's config directory a transcript lies in, which holds its skills and commands too: for Claude the
 /// directory above `projects/<project>/<id>.jsonl` (`CLAUDE_CONFIG_DIR`), for Codex the one above the nearest
-/// `sessions/` (`CODEX_HOME`). Deriving it from the transcript keeps the agent's own environment, which a process
-/// under another login's environment (`ngtermctl` under ssh) does not see. `None` for a path that is not rooted, has a
-/// `.` or `..` component, is not a `.jsonl` file, or lies outside such a tree.
+/// `sessions/` (`CODEX_HOME`), for Pi the one above `sessions/<project>/<file>.jsonl` (`PI_CODING_AGENT_DIR`).
+/// Deriving it from the transcript keeps the agent's own environment, which a process under another login's
+/// environment (`ngtermctl` under ssh) does not see. `None` for a path that is not rooted, has a `.` or `..` component,
+/// is not a `.jsonl` file, or lies outside such a tree.
 #[must_use]
 pub fn config_dir(agent: AgentKind, transcript: &Path) -> Option<PathBuf> {
     let plain = transcript
@@ -203,6 +208,7 @@ pub fn config_dir(agent: AgentKind, transcript: &Path) -> Option<PathBuf> {
     let tree = match agent {
         AgentKind::Claude => transcript.parent()?.parent().filter(|dir| named(dir, "projects"))?,
         AgentKind::Codex => transcript.ancestors().skip(1).find(|dir| named(dir, "sessions"))?,
+        AgentKind::Pi => transcript.parent()?.parent().filter(|dir| named(dir, "sessions"))?,
     };
     tree.parent().map(Path::to_path_buf)
 }
