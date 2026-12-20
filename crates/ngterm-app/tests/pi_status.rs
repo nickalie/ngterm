@@ -250,7 +250,8 @@ const DIR = 'PI_CODING_AGENT_DIR';
 assert.equal(await named(DIR, '/other/agent'), `-ne --agent-dir '/other/agent'`);
 assert.equal(await named(DIR, '~/work pi'), `-ne --agent-dir '${homedir()}/work pi'`);
 assert.equal(await named(DIR, relative('.', '/other')), `-ne --agent-dir '/other'`);
-for (const usual of ['~/.pi/agent', join(homedir(), '.pi', 'agent')]) assert.equal(await named(DIR, usual), '-ne');
+assert.equal(await named(DIR, '~/.pi/agent'), `-ne --agent-dir '${homedir()}/.pi/agent'`);
+assert.equal(await named(DIR, ''), '-ne');
 
 // Windows: double quotes, which Command Prompt takes too, unless the word has a character they expand or end at.
 const system = process.platform;

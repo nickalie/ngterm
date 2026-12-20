@@ -215,7 +215,7 @@ index 27781bf..c295e1e 100755
  esac
  exit 0
 diff --git a/pi/ngterm-status.ts b/pi/ngterm-status.ts
-index e7c676f..0ccb54e 100644
+index e7c676f..13dd63e 100644
 --- a/pi/ngterm-status.ts
 +++ b/pi/ngterm-status.ts
 @@ -1,11 +1,13 @@
@@ -395,12 +395,12 @@ index e7c676f..0ccb54e 100644
 +  return quoted.includes(undefined) ? undefined : quoted.join(" ");
 +}
 +
-+// The directory of Pi's settings and credentials when it is not the default one.
++// The directory of Pi's settings and credentials when one is named, also the default one: the shell of the restored pane
++// can export another.
 +function agentDirectory(): string | undefined {
 +  const named = process.env.PI_CODING_AGENT_DIR;
 +  if (!named) return undefined;
-+  const directory = resolve(named.replace(/^~(?=$|[\\/])/, homedir()));
-+  return directory === join(homedir(), ".pi", "agent") ? undefined : directory;
++  return resolve(named.replace(/^~(?=$|[\\/])/, homedir()));
 +}
 +
 +// On Windows the pane can run PowerShell, Git Bash or Command Prompt. Only double quotes hold a word in each of them, so
