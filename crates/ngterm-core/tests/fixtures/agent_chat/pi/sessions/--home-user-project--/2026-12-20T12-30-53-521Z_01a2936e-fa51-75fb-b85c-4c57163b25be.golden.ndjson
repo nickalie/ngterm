@@ -24,8 +24,8 @@
 {"id":"b4a83fdd#0","cursor":7975,"type":"thinking","text":"Weighing the request."}
 {"id":"b4a83fdd#1","cursor":7975,"type":"assistant","text":"stub answer"}
 {"id":"dbef94dd","cursor":8574,"type":"user","text":"QUESTION please"}
-{"id":"call_18","cursor":8775,"type":"question","questions":[{"question":"Which color?","header":"Color","multi_select":false,"options":[{"label":"Red","description":"warm"},{"label":"Green","description":"calm"}]}],"status":"running"}
-{"id":"call_18","cursor":9474,"type":"question","questions":[{"question":"Which color?","header":"Color","multi_select":false,"options":[{"label":"Red","description":"warm"},{"label":"Green","description":"calm"}]}],"status":"ok","output":"Which color?: Red"}
+{"id":"call_18","cursor":8775,"type":"tool","name":"ask_user_question","kind":"other","title":"Which color?","status":"running"}
+{"id":"call_18","cursor":9474,"type":"tool","name":"ask_user_question","kind":"other","title":"Which color?","status":"ok","output":"Which color?: Red"}
 {"id":"444e6616#0","cursor":9784,"type":"assistant","text":"stub answer"}
 {"id":"2754906f","cursor":10288,"type":"tool","name":"bash","kind":"shell","title":"echo from the user","status":"ok","output":"from the user\n"}
 {"id":"1213cc53","cursor":10579,"type":"user","text":"/skill:greet warmly"}

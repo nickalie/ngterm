@@ -286,19 +286,21 @@ pub const PI_BUILTINS: &[Builtin] = &[
 ];
 
 /// The catalog of the agent whose transcript is `transcript`: its config dir and (for Claude and Pi) its cwd come from
-/// it.
+/// it. Until the transcript names a cwd (Pi writes the file at the first message), `reported` is the cwd: the one the
+/// agent's hook gave.
 ///
 /// # Errors
 ///
 /// The path lies outside the agent's tree ([`check_transcript`](super::hook::check_transcript)'s refusal).
-pub fn catalog(agent: AgentKind, transcript: &Path) -> Result<Vec<SlashCommand>, String> {
+pub fn catalog(agent: AgentKind, transcript: &Path, reported: Option<&Path>) -> Result<Vec<SlashCommand>, String> {
     let Some(config) = config_dir(agent, transcript) else {
         return Err(outside_tree(agent, &transcript.to_string_lossy()));
     };
+    let cwd = || transcript_cwd(agent, transcript).or_else(|| reported.map(Path::to_path_buf));
     Ok(match agent {
-        AgentKind::Claude => claude(&config, transcript_cwd(agent, transcript).as_deref()),
+        AgentKind::Claude => claude(&config, cwd().as_deref()),
         AgentKind::Codex => codex(&config),
-        AgentKind::Pi => pi(&config, transcript_cwd(agent, transcript).as_deref()),
+        AgentKind::Pi => pi(&config, cwd().as_deref()),
     })
 }
 

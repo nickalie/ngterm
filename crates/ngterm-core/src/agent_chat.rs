@@ -195,8 +195,8 @@ fn unified(path: &str, old: &str, new: &str) -> String {
         .to_string()
 }
 
-/// A question tool's input (Claude's `AskUserQuestion`, Codex's `request_user_input`, a Pi extension's
-/// `ask_user_question`): its questions, open. Codex writes no `multiSelect`: its questions are single-select.
+/// A question tool's input (Claude's `AskUserQuestion`, Codex's `request_user_input`): its questions, open. Codex writes
+/// no `multiSelect`: its questions are single-select.
 pub(crate) fn question(input: &Value) -> Question {
     let questions = input
         .get("questions")

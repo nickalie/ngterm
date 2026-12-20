@@ -7,7 +7,7 @@
 
 import { spawn } from "node:child_process";
 import { homedir } from "node:os";
-import { dirname, join } from "node:path";
+import { dirname, join, resolve } from "node:path";
 import type { ExtensionAPI, ExtensionContext } from "@earendil-works/pi-coding-agent";
 
 export default function (pi: ExtensionAPI) {
@@ -40,16 +40,24 @@ export default function (pi: ExtensionAPI) {
     return windows ? Promise.resolve() : last;
   }
 
+  // `ctx.isIdle()` is also false during a manual /compact, which is no turn and ends with no `agent_settled`.
+  let running = false;
   let prompting = false;
+  const inTurn = (ctx: ExtensionContext) => running && !ctx.isIdle();
+
+  pi.on("before_agent_start", () => {
+    running = true;
+  });
 
   pi.on("agent_start", async () => {
+    running = true;
     prompting = false;
     await report(["active", "--blink"]);
   });
 
   // An extension's dialog holds the turn until the user answers it. One that the user opened between turns does not.
   pi.on("ui_prompt_start", async (_event, ctx) => {
-    if (ctx.isIdle()) return;
+    if (!inTurn(ctx)) return;
     prompting = true;
     await report(["blocked"]);
   });
@@ -57,18 +65,22 @@ export default function (pi: ExtensionAPI) {
   pi.on("ui_prompt_end", async (_event, ctx) => {
     if (!prompting) return;
     prompting = false;
-    if (!ctx.isIdle()) await report(["active", "--blink"]);
+    if (inTurn(ctx)) await report(["active", "--blink"]);
   });
 
   // `agent_settled` waits for automatic retries, compaction retries, and queued continuations.
   pi.on("agent_settled", async () => {
+    running = false;
     prompting = false;
     await report(["completed", "--auto-reset"]);
   });
 
-  // A `pi -p` keeps its `completed`, which says that the run ended.
+  // A `pi -p` keeps its `completed`, which says that the run ended. Pi exits after this handler, so it waits for the
+  // calls on Windows too.
   pi.on("session_shutdown", async (event, ctx) => {
-    if (event.reason === "quit" && ctx.mode === "tui") await report(["idle"]);
+    if (event.reason !== "quit" || ctx.mode !== "tui") return;
+    void report(["idle"]);
+    await last;
   });
 
   const owns = ownsPane();
@@ -137,27 +149,26 @@ function session(pi: ExtensionAPI, [program, prefix]: [string, string[]], window
 
 // The flags of the command line that a resumed Pi must have too: without them it has other tools, resources or
 // instructions, possibly more access, or looks in another directory. This is Pi's own list for its resume command, with
-// the two directories that command also names and `--offline`. The flag of an extension can limit Pi too, so each flag
-// that is in none of these lists is repeated.
+// the session directory that command also names. The flag of an extension can limit Pi too, so each flag that is in none
+// of these lists is repeated. `--offline` and `--agent-dir` come from the variables that Pi sets for them, which the user
+// can also set for one Pi alone.
 const words = (list: string) => new Set(list.split(" "));
 const FLAGS = words(
   "--no-tools -nt --no-builtin-tools -nbt --no-extensions -ne --no-mcp --no-skills -ns --no-prompt-templates -np " +
-    "--no-themes --no-context-files -nc --approve -a --no-approve -na --offline",
+    "--no-themes --no-context-files -nc --approve -a --no-approve -na",
 );
 const VALUE_FLAGS = words(
   "--tools -t --exclude-tools -xt --extension -e --skill --prompt-template --theme --system-prompt " +
-    "--append-system-prompt --models --agent-dir --session-dir",
+    "--append-system-prompt --models --session-dir",
 );
-const DROPPED = words("--help --version --continue --resume --no-session --print --verbose --list-models");
+const DROPPED = words("--help --version --continue --resume --no-session --print --verbose --list-models --offline");
 const DROPPED_WITH_VALUE = words(
   "--mode --provider --model --api-key --name -n --session --session-id --fork --thinking --export --tui-mode " +
-    "--use-theme",
+    "--use-theme --agent-dir",
 );
 
-// The flags as text for the shell of the pane, or undefined when one has a character that single quotes do not hold in
-// each shell (PowerShell also ends a string at a typographic quote).
+// The flags as text for the shell of the pane, or undefined when no quotes hold one of them.
 function launchFlags(args: string[], windows: boolean): string | undefined {
-  const unsafe = windows ? /['\u2018-\u201b"\p{Cc}]/u : /['\u2018-\u201b"\\\p{Cc}]/u;
   const kept: string[] = [];
   for (let at = 0; at < args.length && args[at] !== "--"; at++) {
     const flag = args[at];
@@ -177,8 +188,28 @@ function launchFlags(args: string[], windows: boolean): string | undefined {
       at++;
     }
   }
-  if (kept.some((word) => unsafe.test(word))) return undefined;
-  return kept.map((word) => (/^--?[\w-]+$/.test(word) ? word : `'${word}'`)).join(" ");
+  if (/^(1|true|yes)$/i.test(process.env.PI_OFFLINE ?? "")) kept.push("--offline");
+  const directory = agentDirectory();
+  if (directory) kept.push("--agent-dir", directory);
+  const quoted = kept.map((word) => (/^--?[\w-]+$/.test(word) ? word : quote(word, windows)));
+  return quoted.includes(undefined) ? undefined : quoted.join(" ");
+}
+
+// The directory of Pi's settings and credentials when it is not the default one.
+function agentDirectory(): string | undefined {
+  const named = process.env.PI_CODING_AGENT_DIR;
+  if (!named) return undefined;
+  const directory = resolve(named.replace(/^~(?=$|[\\/])/, homedir()));
+  return directory === join(homedir(), ".pi", "agent") ? undefined : directory;
+}
+
+// On Windows the pane can run PowerShell, Git Bash or Command Prompt. Only double quotes hold a word in each of them, so
+// single quotes, which Command Prompt does not know, are for a word with a character that double quotes expand or end
+// at. PowerShell takes typographic quotes as quotes too.
+function quote(word: string, windows: boolean): string | undefined {
+  if (/["\p{Cc}]/u.test(word)) return undefined;
+  if (windows && !/[$`%!\u201c-\u201e]|\\\\|\\$/.test(word)) return `"${word}"`;
+  return (windows ? /['\u2018-\u201b]/ : /['\u2018-\u201b\\]/).test(word) ? undefined : `'${word}'`;
 }
 
 function feed(program: string, args: string[], input: string, timeout: number): Promise<void> {

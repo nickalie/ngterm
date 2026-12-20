@@ -112,6 +112,7 @@ pub fn report(agent: AgentKind, event: HookEvent, payload: &[u8]) -> Result<Opti
     let conversation = non_empty(&payload, "/session_id").ok_or_else(|| "hook payload has no session_id".to_owned())?;
     report.transcript_path = Some(transcript.clone());
     report.conversation_id = Some(conversation.to_owned());
+    report.cwd = non_empty(&payload, "/cwd").map(str::to_owned);
     Ok(Some(report))
 }
 

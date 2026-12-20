@@ -23,6 +23,7 @@ fn conversation(agent: &str, event: &str, transcript: &str, id: &str) -> AgentRe
         event: event.to_owned(),
         transcript_path: Some(transcript.to_owned()),
         conversation_id: Some(id.to_owned()),
+        cwd: None,
         approval: None,
     }
 }
@@ -110,6 +111,28 @@ fn split(fixture: &mut Fixture, session: Uuid) -> String {
     assert!(response.ok, "{response:?}");
     let identity = fixture.store().session(session).and_then(|s| s.split_pane_identity);
     wire(identity.expect("a split pane"))
+}
+
+/// A session with no transcript yet has its working directory from the hook alone; a later hook can name one the agent
+/// went to, which is not the project's.
+#[test]
+fn the_record_keeps_the_first_cwd_a_conversations_hooks_gave() {
+    let (mut fixture, session, token) = one_pane();
+    let left = || pane_args(&token, "left");
+    let hook = |event: &str, id: &str, cwd: Option<&str>| AgentReport {
+        cwd: cwd.map(str::to_owned),
+        ..conversation("claude", event, CLAUDE_A, id)
+    };
+    for (report, kept) in [
+        (hook("SessionStart", "aaaa", None), None),
+        (hook("UserPromptSubmit", "aaaa", Some("/p")), Some("/p")),
+        (hook("UserPromptSubmit", "aaaa", Some("/p/sub")), Some("/p")),
+        (hook("SessionStart", "bbbb", Some("/q")), Some("/q")),
+    ] {
+        assert!(send_report(&mut fixture, session, left(), report).ok);
+        let record = agent_of(&get(&mut fixture, session, left()));
+        assert_eq!(record.get("cwd").and_then(Value::as_str), kept, "{record}");
+    }
 }
 
 #[test]

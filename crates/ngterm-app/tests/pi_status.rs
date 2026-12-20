@@ -79,8 +79,11 @@ for (const platform of ['linux', 'darwin', 'win32']) {
   }
 
   // An extension's dialog blocks the turn it came up in; one the user opened between turns, or one that the end of its
-  // turn closed, changes nothing.
+  // turn closed, changes nothing. During a manual /compact, which is no turn, Pi is not idle either.
   const asked = setup();
+  await asked.emit('ui_prompt_start');
+  await asked.emit('ui_prompt_end');
+  await asked.emit('before_agent_start');
   await asked.emit('ui_prompt_start');
   await asked.emit('ui_prompt_end');
   await asked.emit('ui_prompt_start');
@@ -90,6 +93,8 @@ for (const platform of ['linux', 'darwin', 'win32']) {
   await asked.emit('ui_prompt_start');
   await asked.emit('ui_prompt_end');
   idle = false;
+  await asked.emit('ui_prompt_start');
+  await asked.emit('ui_prompt_end');
   await drained();
   assert.deepEqual(statuses(asked.calls), [['blocked'], ['active', '--blink'], ['blocked'], ['completed', '--auto-reset']]);
 
@@ -120,6 +125,17 @@ for (const platform of ['linux', 'darwin', 'win32']) {
   slow.finish();
   assert.equal(await settles(settled), true);
 
+  // Pi exits once its shutdown handlers return, so the last status must be out by then on each system.
+  const quitting = setup('hold');
+  void quitting.emit('agent_settled');
+  const quit = quitting.emit('session_shutdown');
+  assert.equal(await settles(quit), false, 'Pi can exit before its idle status is out');
+  quitting.finish();
+  assert.equal(await settles(quit), false, 'Pi can exit while its idle status is on its way');
+  assert.deepEqual(statuses(quitting.calls), [['completed', '--auto-reset'], ['idle']]);
+  quitting.finish();
+  assert.equal(await settles(quit), true);
+
   delete process.env.NGTERM_SESSION_ID;
   const outside = setup();
   await outside.emit('agent_start');
@@ -135,11 +151,15 @@ console.log('Pi lifecycle: active, completed, failures, slow calls, outside ngte
 const SESSION_HARNESS: &str = r"import assert from 'node:assert/strict';
 import { readFileSync, rmSync } from 'node:fs';
 import { homedir } from 'node:os';
-import { join } from 'node:path';
+import { join, relative } from 'node:path';
 import { pathToFileURL } from 'node:url';
 const { default: extension } = await import(pathToFileURL(process.env.EXTENSION).href);
 const log = join(homedir(), 'log');
 const argv = process.argv.slice(0, 2);
+// where the stand-in for Windows' powershell.exe is
+process.env.PATH = `${homedir()}:${process.env.PATH}`;
+delete process.env.PI_OFFLINE;
+delete process.env.PI_CODING_AGENT_DIR;
 
 // One Pi process; each `emit` runs the handlers as Pi does. Returns what reached the adapter.
 async function run({ mode = 'tui', file = '/h/s.jsonl', owner, pane = 'P', args = [] }, steps) {
@@ -206,7 +226,7 @@ assert.equal(
   await started(['--no-tools', '-e', './my ext.ts', '--model', '--no-mcp', '--api-key', 'k', '--session-dir', '/s', 'say -nt']),
   `--no-tools -e './my ext.ts' --session-dir '/s'`);
 assert.equal(await started(['-t', 'read,$(x)', '--', '--no-mcp']), `-t 'read,$(x)'`);
-assert.equal(await started(['--offline', '--verbose', '--use-theme', 'dark', '-c']), '--offline');
+assert.equal(await started(['--offline', '--agent-dir', 'a', '--verbose', '--use-theme', 'dark', '-c']), '');
 // An extension's flags, with their values as Pi reads them.
 assert.equal(
   await started(['--preset', 'plan', '--ssh=u@h', '--careful', '--no-mcp', '--deep', '@file', 'go']),
@@ -215,6 +235,44 @@ assert.equal(await started(['--preset', `it's`]), undefined);
 for (const value of [`it's`, 'a\u2019b', 'a\x22b', 'a\\b', 'a\nb']) {
   assert.equal(await started(['--system-prompt', value]), undefined, JSON.stringify(value));
 }
+
+// Pi sets these variables for --offline and --agent-dir, and the user can set them for one Pi alone.
+const named = async (name, value) => {
+  process.env[name] = value;
+  const flags = await started(['-ne']);
+  delete process.env[name];
+  return flags;
+};
+assert.equal(await named('PI_OFFLINE', '1'), '-ne --offline');
+assert.equal(await named('PI_OFFLINE', 'Yes'), '-ne --offline');
+assert.equal(await named('PI_OFFLINE', '0'), '-ne');
+const DIR = 'PI_CODING_AGENT_DIR';
+assert.equal(await named(DIR, '/other/agent'), `-ne --agent-dir '/other/agent'`);
+assert.equal(await named(DIR, '~/work pi'), `-ne --agent-dir '${homedir()}/work pi'`);
+assert.equal(await named(DIR, relative('.', '/other')), `-ne --agent-dir '/other'`);
+for (const usual of ['~/.pi/agent', join(homedir(), '.pi', 'agent')]) assert.equal(await named(DIR, usual), '-ne');
+
+// Windows: double quotes, which Command Prompt takes too, unless the word has a character they expand or end at.
+const system = process.platform;
+Object.defineProperty(process, 'platform', { value: 'win32', configurable: true });
+for (const [value, quoted] of [
+  ['C:\\my exts\\a.ts', `\x22C:\\my exts\\a.ts\x22`],
+  [`it's`, `\x22it's\x22`],
+  ['a\u2019b', '\x22a\u2019b\x22'],
+  ['100%', `'100%'`],
+  ['$x', `'$x'`],
+  ['a`b', `'a\`b'`],
+  ['go!', `'go!'`],
+  ['a\u201cb', `'a\u201cb'`],
+  ['\\\\host\\a.ts', `'\\\\host\\a.ts'`],
+  ['C:\\', `'C:\\'`],
+]) {
+  assert.equal(await started(['-e', value]), `-e ${quoted}`, value);
+}
+for (const value of ['a\x22b', 'a\nb', `it's 100%`]) {
+  assert.equal(await started(['-e', value]), undefined, JSON.stringify(value));
+}
+Object.defineProperty(process, 'platform', { value: system, configurable: true });
 
 // A killed Pi keeps its listeners until it exits. Pi's own listeners take the errors of its terminal's streams.
 for (const stream of [process.stdin, process.stdout, process.stderr]) stream.on('error', () => {});
@@ -243,6 +301,11 @@ fn pi_tells_the_restore_adapter_its_session_and_how_it_ended() -> Result<(), Box
     ngterm_host::fakes::write_executable(
         &adapters.join("ngterm-agent-restore.sh"),
         "#!/bin/sh\nprintf '%s\\t%s\\n' \"$*\" \"$(cat)\" >> \"$HOME/log\"\n",
+    )?;
+    // runs the script after `-File`, as the real one does
+    ngterm_host::fakes::write_executable(
+        &home.path().join("powershell.exe"),
+        "#!/bin/sh\nwhile [ \"$1\" != -File ]; do shift; done\nscript=${2%.ps1}.sh\nshift 2\nexec \"$script\" \"$@\"\n",
     )?;
     run(SESSION_HARNESS, home.path())
 }

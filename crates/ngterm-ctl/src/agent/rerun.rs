@@ -155,6 +155,7 @@ fn conversation(agent: AgentKind, payload: &[u8]) -> Option<AgentReport> {
         event: "SessionStart".to_owned(),
         transcript_path: Some(field("transcript_path")?),
         conversation_id: Some(field("session_id")?),
+        cwd: field("cwd"),
         approval: None,
     })
 }

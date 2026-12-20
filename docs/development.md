@@ -67,17 +67,19 @@ Linux build unless it names another OS.
 - The Pi extension (`resources/agent-status/pi/ngterm-status.ts`) goes beyond upstream's, which reports a turn's start
   and end. It reports `blocked` while an extension's dialog holds a turn and `idle` when the interactive Pi ends. It
   also runs the restore adapter for the pane's own interactive Pi: at a session's start (`pi start`) the pane is
-  pinned to `pi --session '<session file>' || pi` (on Windows without the `|| pi`, so that PowerShell and Git Bash
-  both take it), each turn (`pi prompt`) tells the agent record again, and the session's end (`pi end`) clears the pin
-  only for the user's own quit. Pi gives the reason `quit` also when a signal or a lost terminal ends it, so the
-  extension listens for those and reports `killed`. Both commands of the pin repeat the flags Pi was started with that
-  limit or change its tools, resources and instructions (`--no-tools`, `-e FILE`, an extension's own flags) or name
-  its directories; with a flag that no shell quoting holds, the pane is not pinned. A Pi that another agent started in
-  the pane changes neither the pin nor the record, except on Windows, where Pi runs as `node` and the ancestor walk
-  does not count it. An ephemeral session (`--no-session`) gets neither pin nor record. The chat needs the session
-  file at `<dir>/sessions/<project>/<file>.jsonl`, so a custom `--session-dir` of another layout gets the pin and no
-  chat. The chat shows every branch of a session's tree, and its command list has no commands of Pi's extensions and
-  packages.
+  pinned to `pi --session '<session file>' || pi` (on Windows to `pi --session "<session file>"`, which PowerShell,
+  Git Bash and Command Prompt all take; a path with a character that double quotes expand, as `%` or `$`, goes into
+  single quotes, which Command Prompt does not take), each turn (`pi prompt`) tells the agent record again, and the
+  session's end (`pi end`) clears the pin only for the user's own quit. Pi gives the reason `quit` also when a signal
+  or a lost terminal ends it, so the extension listens for those and reports `killed`. Both commands of the pin repeat
+  the flags Pi was started with that limit or change its tools, resources and instructions (`--no-tools`, `-e FILE`,
+  an extension's own flags) or name its directories, also when `PI_OFFLINE` or `PI_CODING_AGENT_DIR` set them; with a
+  flag that no shell quoting holds, the pane is not pinned. A Pi that another agent started in the pane changes
+  neither the pin nor the record, except on Windows, where Pi runs as `node` and the ancestor walk does not count it.
+  An ephemeral session (`--no-session`) gets neither pin nor record. The chat needs the session file at
+  `<dir>/sessions/<project>/<file>.jsonl`, so a custom `--session-dir` of another layout gets the pin and no chat. An
+  extension's question (`ask_user_question`) shows as a tool call, as only the terminal can answer it. The chat shows
+  every branch of a session's tree, and its command list has no commands of Pi's extensions and packages.
 - Another extension beyond upstream: the Codex status hook reports only for the pane's own interactive Codex. A
   Codex another agent started inside the pane inherits the pane's `NGTERM_*`, so the hook stays silent with a second
   agent above its Codex (the walk of `resources/agent-status/agent-owner.sh`, which upstream also runs for Codex since
@@ -696,10 +698,11 @@ and how this build does it where the OS matters:
 - For the Oh My Pi and Pi extensions' tests (`crates/ngterm-app/tests/omp_status.rs`, `pi_status.rs`, `pi_mail.rs`):
   Node.js 22.6+ with TypeScript stripping. Each test loads the real extension. It checks the lifecycle status reports,
   the POSIX/Windows command forms and timeouts, the order of slow calls, and that a Windows turn does not wait for a
-  call. `pi_mail.rs` checks the delivery, the acknowledgement and the stops of Pi's mail.
-  `TestRealPi` in `conformance/tests/cli/test_agent_mail.py` runs the installed extension in the real `pi` with a
-  local model. pytest collects it only where `pi` is on `PATH`, which CI does not have: run it after a change of the
-  extension.
+  call. `pi_status.rs` also checks what Pi tells the restore adapter: the session, the flags of the pin, and a quit or a
+  killed Pi. `pi_mail.rs` checks the delivery, the acknowledgement and the stops of Pi's mail.
+  `TestRealPi` (the mail) and `TestRealPiSession` (the restore pin and the agent record) in
+  `conformance/tests/cli/test_agent_mail.py` run the installed extension in the real `pi` with a local model. pytest
+  collects them only where `pi` is on `PATH`, which CI does not have: run both after a change of the extension.
   A Node capability probe checks the required flags. A missing or incompatible Node skips the test unless
   `NGTERM_REQUIRE_NODE_TESTS` is set, which makes it fail instead.
 - For native OMP end-to-end tests (`crates/ngterm-gpui/tests/omp.rs`): the real `omp` executable (a release binary,

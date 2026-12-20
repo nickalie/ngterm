@@ -317,7 +317,7 @@ pub struct AskChoice {
 #[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
 #[serde(remote = "Self", rename_all = "camelCase")]
 pub struct AgentReport {
-    /// `claude` or `codex`.
+    /// `claude`, `codex` or `pi`.
     pub agent: String,
     /// The hook event: `SessionStart`, `UserPromptSubmit`, `PermissionRequest` or `SessionEnd`.
     pub event: String,
@@ -326,6 +326,8 @@ pub struct AgentReport {
     pub transcript_path: Option<String>,
     /// The conversation's id (the payload's `session_id`).
     pub conversation_id: Option<String>,
+    /// The agent's working directory (the payload's `cwd`).
+    pub cwd: Option<String>,
     /// `PermissionRequest`: the permission prompt the agent asks for.
     pub approval: Option<AgentApproval>,
 }

@@ -186,13 +186,16 @@ pub struct ControlRemoteEntry {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ControlAgent {
-    /// `claude` or `codex`.
+    /// `claude`, `codex` or `pi`.
     pub agent: String,
     /// The pane's role now: `left` or `right`.
     pub pane: String,
     /// The conversation's transcript file.
     pub transcript_path: String,
     pub conversation_id: String,
+    /// The agent's working directory when the conversation was set, which a transcript not written yet cannot name.
+    #[serde(default)]
+    pub cwd: Option<String>,
     /// When the conversation was last set (a new transcript or id), epoch seconds; an approval coming or going leaves
     /// it unchanged.
     pub updated_at: f64,

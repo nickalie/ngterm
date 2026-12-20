@@ -16,10 +16,10 @@ use std::collections::HashMap;
 
 use serde_json::Value;
 
-use super::event::{CONVERSATION_ID, DIFF_CAP, OUTPUT_CAP};
+use super::event::{CONVERSATION_ID, DIFF_CAP};
 use super::{
     AgentKind, ChatEvent, EventBody, Line, NoticeKind, Out, Tool, ToolKind, ToolStatus, TranscriptParser, cap,
-    compaction, decode_line, finish, non_empty, notice, question, str_at, title_line, unified, untitled_tool,
+    compaction, decode_line, finish, non_empty, notice, str_at, title_line, unified, untitled_tool,
 };
 
 /// Line types the chat has no use for.
@@ -35,7 +35,8 @@ const IGNORED: &[&str] = &[
 /// Message roles the chat has no use for: the prompt and tools, and what other line types already show.
 const IGNORED_ROLES: &[&str] = &["branchSummary", "compactionSummary", "custom", "system"];
 
-/// The question tool Pi's extensions offer under this name, its input Claude's `AskUserQuestion`'s.
+/// The question tool Pi's extensions offer under this name. It is a tool row, not a [`EventBody::Question`]: the phones
+/// answer that on the agent's screen, and nothing there reads an extension's dialog.
 const ASK_USER_QUESTION: &str = "ask_user_question";
 
 /// Reads a Pi session file, one line at a time.
@@ -43,7 +44,7 @@ const ASK_USER_QUESTION: &str = "ask_user_question";
 pub struct PiParser {
     conversation: Option<Conversation>,
     /// Calls with no result yet, by id.
-    pending: HashMap<String, EventBody>,
+    pending: HashMap<String, Tool>,
 }
 
 #[derive(Debug)]
@@ -183,15 +184,9 @@ impl PiParser {
         } else {
             ToolStatus::Running
         };
-        let body = if name == ASK_USER_QUESTION {
-            let mut question = question(input);
-            question.status = status;
-            EventBody::Question(question)
-        } else {
-            EventBody::Tool(called(name, input, status))
-        };
-        self.pending.insert(id.to_owned(), body.clone());
-        out.push(id, body);
+        let tool = called(name, input, status);
+        self.pending.insert(id.to_owned(), tool.clone());
+        out.push(id, EventBody::Tool(tool));
     }
 
     /// Completes a call, or shows its result alone when the call is not in the window.
@@ -206,19 +201,10 @@ impl PiParser {
         };
         let output = text_of(message);
         let name = str_at(message, "/toolName").unwrap_or_default();
-        let mut tool = match self.pending.remove(id) {
-            Some(EventBody::Question(mut question)) => {
-                question.status = status;
-                question.output = Some(cap(&output, OUTPUT_CAP).0);
-                out.push(id, EventBody::Question(question));
-                return;
-            }
-            Some(EventBody::Tool(tool)) => tool,
-            _ => Tool {
-                name: name.to_owned(),
-                ..untitled_tool(tool_kind(name), status)
-            },
-        };
+        let mut tool = self.pending.remove(id).unwrap_or_else(|| Tool {
+            name: name.to_owned(),
+            ..untitled_tool(tool_kind(name), status)
+        });
         finish(&mut tool, status, &output);
         // The patch `edit` made has the file's own line numbers, which its input does not.
         if let Some(patch) = non_empty(message, "/details/patch") {
@@ -296,9 +282,13 @@ fn called(name: &str, input: &Value, status: ToolStatus) -> Tool {
         ToolKind::Web => &["url", "query"],
         ToolKind::Task | ToolKind::Other => &[],
     };
-    let subject = fields
-        .iter()
-        .find_map(|field| input.get(*field).and_then(Value::as_str));
+    let subject = if name == ASK_USER_QUESTION {
+        str_at(input, "/questions/0/question")
+    } else {
+        fields
+            .iter()
+            .find_map(|field| input.get(*field).and_then(Value::as_str))
+    };
     let mut tool = Tool {
         name: name.to_owned(),
         title: title_line(subject.unwrap_or(name)),

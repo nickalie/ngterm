@@ -125,7 +125,8 @@ fn hook_sends_the_payloads_report_addressed_as_the_status_hooks_address_theirs()
         "a hook prints nothing"
     );
     assert_eq!(server.count(), 1);
-    let report = json!({"agent": "claude", "event": "SessionStart", "transcriptPath": CLAUDE_TRANSCRIPT, "conversationId": CLAUDE_ID});
+    let report = json!({"agent": "claude", "event": "SessionStart", "transcriptPath": CLAUDE_TRANSCRIPT,
+        "conversationId": CLAUDE_ID, "cwd": "/home/user/project"});
     let sent =
         json!({"cmd": "agent.report", "target": "S", "args": {"pane": "right", "paneID": "P", "report": report}});
     assert_eq!(server.last()?, sent);

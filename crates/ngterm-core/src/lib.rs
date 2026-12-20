@@ -4,7 +4,7 @@
 //! sidebar's drag-and-drop index math ([`sidebar_drop`]) and its gestures ([`sidebar_actions`]), state-dir and socket
 //! path resolution ([`paths`]), the state directory's owner lock ([`state_lock`]), the environment of spawned shells
 //! ([`pane_env`]), what the core and the frontend exchange about on-screen windows ([`windows`]), and the Android chat
-//! view's agent side ([`agent_chat`]: Claude Code's and Codex's transcripts as chat events, their hook payloads and
+//! view's agent side ([`agent_chat`]: Claude Code's, Codex's and Pi's transcripts as chat events, their hook payloads and
 //! slash-command catalogs, which `ngtermctl agent` serves). The command groups' handlers live in the private
 //! `commands` module, the Rust-only `agent.*` group's in `commands::agent`: the per-pane agent record the hooks fill,
 //! kept in memory only and offered to the presentation stream's opt-in `agent` kind ([`remote`]).

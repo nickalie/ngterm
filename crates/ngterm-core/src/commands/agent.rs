@@ -82,6 +82,8 @@ struct AgentRecord {
     agent: AgentKind,
     transcript: String,
     conversation: String,
+    /// The agent's working directory when the conversation was set.
+    cwd: Option<String>,
     /// When the conversation was last set.
     updated_at: SystemTime,
     candidate: Option<Candidate>,
@@ -101,6 +103,13 @@ struct Candidate {
 impl AgentRecord {
     fn holds(&self, agent: AgentKind, transcript: &str, conversation: &str) -> bool {
         self.agent == agent && self.transcript == transcript && self.conversation == conversation
+    }
+
+    /// Takes the first working directory reported: a later hook of the conversation can name one the agent went to.
+    fn learn_cwd(&mut self, report: &AgentReport) {
+        if self.cwd.is_none() {
+            self.cwd.clone_from(&report.cwd);
+        }
     }
 
     /// The candidate against the pane's status now: held while its pane holds the block, it ends when the status
@@ -366,6 +375,7 @@ fn locate_conversation(core: &mut Core, request: &Request) -> Outcome {
         conversation,
         SystemTime::now(),
     );
+    record.learn_cwd(report);
     Ok(ControlResult {
         agent: Some(control_agent(record, role, None, Some(uuid_string(identity)))),
         ..with_id(session)
@@ -384,6 +394,7 @@ fn control_agent(
         pane: role.as_str().to_owned(),
         transcript_path: record.transcript.clone(),
         conversation_id: record.conversation.clone(),
+        cwd: record.cwd.clone(),
         updated_at: epoch_seconds(record.updated_at),
         approval,
         pane_id,
@@ -423,7 +434,9 @@ fn report(core: &mut Core, request: &Request) -> Outcome {
     match event {
         HookEvent::SessionStart | HookEvent::UserPromptSubmit => {
             let (transcript, conversation) = conversation_of(report, &command)?;
-            set_conversation(records, pane.identity, agent, transcript, conversation, now).candidate = None;
+            let record = set_conversation(records, pane.identity, agent, transcript, conversation, now);
+            record.learn_cwd(report);
+            record.candidate = None;
         }
         HookEvent::PermissionRequest => {
             let approval = report
@@ -432,7 +445,7 @@ fn report(core: &mut Core, request: &Request) -> Outcome {
                 .ok_or_else(|| ControlError::rejected("agent.report PermissionRequest requires an approval"))?;
             if report.transcript_path.is_some() || report.conversation_id.is_some() {
                 let (transcript, conversation) = conversation_of(report, &command)?;
-                set_conversation(records, pane.identity, agent, transcript, conversation, now);
+                set_conversation(records, pane.identity, agent, transcript, conversation, now).learn_cwd(report);
             }
             let record = records
                 .get_mut(&pane.identity)
@@ -472,6 +485,7 @@ fn set_conversation<'a>(
         agent,
         transcript: transcript.to_owned(),
         conversation: conversation.to_owned(),
+        cwd: None,
         updated_at: now,
         candidate: None,
     };

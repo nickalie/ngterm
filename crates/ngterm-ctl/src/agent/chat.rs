@@ -491,6 +491,7 @@ mod tests {
             pane: "left".to_owned(),
             transcript_path: path.to_string_lossy().into_owned(),
             conversation_id: "c1".to_owned(),
+            cwd: None,
             updated_at: 1.0,
             approval: None,
             pane_id: None,

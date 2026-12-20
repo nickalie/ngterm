@@ -406,7 +406,7 @@ fn the_config_dir_and_cwd_come_from_the_transcript() {
     skill(&project.join(".claude/skills"), "ours", "---\nname: ours\n---\n");
     assert_eq!(transcript_cwd(AgentKind::Claude, &transcript), Some(project.clone()));
     assert_eq!(
-        names(&catalog(AgentKind::Claude, &transcript).unwrap()),
+        names(&catalog(AgentKind::Claude, &transcript, None).unwrap()),
         ["mine", "ours"]
     );
 
@@ -417,12 +417,12 @@ fn the_config_dir_and_cwd_come_from_the_transcript() {
     write(&rollout, format!("{meta}\n"));
     skill(&home.join("skills"), "greet", "---\nname: greet\n---\n");
     assert_eq!(transcript_cwd(AgentKind::Codex, &rollout), Some(project));
-    assert_eq!(names(&catalog(AgentKind::Codex, &rollout).unwrap()), ["$greet"]);
+    assert_eq!(names(&catalog(AgentKind::Codex, &rollout, None).unwrap()), ["$greet"]);
 
     // a path outside such a tree is refused, as the record refuses it
     let stray = root.path().join("stray.jsonl");
     write(&stray, "");
-    let refused = catalog(AgentKind::Claude, &stray).unwrap_err();
+    let refused = catalog(AgentKind::Claude, &stray, None).unwrap_err();
     assert!(
         refused.starts_with("transcript path is outside a Claude projects/ tree"),
         "{refused}"
@@ -571,7 +571,9 @@ fn pi_lists_its_templates_and_its_skills_from_the_home_and_the_project() {
         ["review", "ship", "skill:greet", "skill:shared"]
     );
 
+    // until Pi writes the file, the cwd its extension reported; the file's own once it is there
     let transcript = config.join("sessions/--p--/s.jsonl");
+    assert_eq!(catalog(AgentKind::Pi, &transcript, Some(&tree.project)).unwrap(), found);
     write(
         &transcript,
         format!(
@@ -583,7 +585,8 @@ fn pi_lists_its_templates_and_its_skills_from_the_home_and_the_project() {
         transcript_cwd(AgentKind::Pi, &transcript).as_deref(),
         Some(tree.project.as_path())
     );
-    assert_eq!(catalog(AgentKind::Pi, &transcript).unwrap(), found);
+    let elsewhere = Some(Path::new("/elsewhere"));
+    assert_eq!(catalog(AgentKind::Pi, &transcript, elsewhere).unwrap(), found);
 }
 
 #[test]

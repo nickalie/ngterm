@@ -54,11 +54,13 @@ fn the_recorded_session_reads_as_it_went() {
     );
     let failed = tool(last(&events, "call_14"));
     assert_eq!((failed.kind, failed.status), (ToolKind::Shell, ToolStatus::Error));
-    let EventBody::Question(question) = &last(&events, "call_18").body else {
-        panic!("not a question");
-    };
-    assert_eq!(question.questions[0].options[1].label, "Green");
-    assert_eq!(question.output.as_deref(), Some("Which color?: Red"));
+    // an extension's question is answered in the terminal, so it opens no question card
+    let asked = tool(last(&events, "call_18"));
+    assert_eq!(
+        (asked.name.as_str(), asked.title.as_str()),
+        ("ask_user_question", "Which color?")
+    );
+    assert_eq!(asked.output.as_deref(), Some("Which color?: Red"));
     let prompts: Vec<&str> = events
         .iter()
         .filter_map(|event| match &event.body {

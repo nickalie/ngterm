@@ -53,7 +53,7 @@ impl Bench {
         "ngtermctl.ps1",
         "if ($args[0] -ceq 'agent') {\r\n\
          [IO.File]::WriteAllText((Join-Path $PSScriptRoot 'agent-stdin'), (@($input) -join \"`n\"))\r\n}\r\n\
-         Add-Content -LiteralPath (Join-Path $PSScriptRoot 'calls') -Value ($args -join \"`t\")\r\nexit 0\r\n",
+         [IO.File]::AppendAllText((Join-Path $PSScriptRoot 'calls'), ($args -join \"`t\") + \"`n\")\r\nexit 0\r\n",
     );
 
     fn new() -> Self {
@@ -473,8 +473,8 @@ fn pi_payload(file: &str, reason: &str) -> String {
         .to_string()
 }
 
-/// The pin of the session `name`, with `flags` (each after a space): on Windows one command, which PowerShell and Git
-/// Bash both take.
+/// The pin of the session `name`, with `flags` (each after a space): on Windows one command, which PowerShell, Git Bash
+/// and Command Prompt all take.
 fn pi_line(name: &str, flags: &str) -> String {
     if cfg!(windows) {
         format!("pi --session {name}{flags}")
@@ -483,10 +483,25 @@ fn pi_line(name: &str, flags: &str) -> String {
     }
 }
 
-/// The pin names the file, also one with spaces or shell syntax; a file the quotes cannot hold is named by its id.
-#[test]
-fn a_pi_start_pins_the_session_file() {
-    for (file, name) in [
+/// Session files with the name the pin gives each: quoted, or the session's id where no quotes hold the path.
+const PI_FILES: &[(&str, &str)] = if cfg!(windows) {
+    &[
+        (
+            r"C:\Users\me\.pi\agent\sessions\--p--\s.jsonl",
+            r#""C:\Users\me\.pi\agent\sessions\--p--\s.jsonl""#,
+        ),
+        ("C:\\it's caf\u{e9}\\s.jsonl", "\"C:\\it's caf\u{e9}\\s.jsonl\""),
+        ("C:\\x\u{2019}\\s.jsonl", "\"C:\\x\u{2019}\\s.jsonl\""),
+        (r"C:\my $(x) dir\s.jsonl", r"'C:\my $(x) dir\s.jsonl'"),
+        (r"C:\100%\s.jsonl", r"'C:\100%\s.jsonl'"),
+        (r"C:\a`b!\s.jsonl", r"'C:\a`b!\s.jsonl'"),
+        ("C:\\\u{201c}\\s.jsonl", "'C:\\\u{201c}\\s.jsonl'"),
+        (r"\\host\p\s.jsonl", r"'\\host\p\s.jsonl'"),
+        (r"C:\it's 100%\s.jsonl", ID),
+        ("C:\\\u{201b}\u{201c}\\s.jsonl", ID),
+    ]
+} else {
+    &[
         (
             "/h/.pi/agent/sessions/--p--/s.jsonl",
             "'/h/.pi/agent/sessions/--p--/s.jsonl'",
@@ -497,7 +512,20 @@ fn a_pi_start_pins_the_session_file() {
         ("/h/\u{201a}/s.jsonl", ID),
         ("/h/\u{201b}/s.jsonl", ID),
         ("/h/caf\u{e9} \u{201c}/s.jsonl", "'/h/caf\u{e9} \u{201c}/s.jsonl'"),
-    ] {
+    ]
+};
+
+/// The session file of the tests about something else, as the pin quotes it.
+const PI_FILE: &str = if cfg!(windows) {
+    "\"/h/s.jsonl\""
+} else {
+    "'/h/s.jsonl'"
+};
+
+/// The pin names the file, also one with spaces or shell syntax; a file the quotes cannot hold is named by its id.
+#[test]
+fn a_pi_start_pins_the_session_file() {
+    for (file, name) in PI_FILES {
         let bench = Bench::new();
         bench.run(&[], &[], &["pi", "start"], &pi_payload(file, "startup"));
         assert_eq!(bench.calls(), [pin(&pi_line(name, ""))], "{file}");
@@ -509,15 +537,17 @@ fn a_pi_start_pins_the_session_file() {
 #[test]
 fn a_pi_pin_repeats_the_flags_that_limit_pi() {
     let file = "/h/s.jsonl";
+    let flags = if cfg!(windows) {
+        r#" --no-tools --skill "a b" -e "C:\x\y.ts""#
+    } else {
+        " --no-tools --skill 'a b'"
+    };
     let payload = serde_json::json!({
-        "session_id": ID, "transcript_path": file, "cwd": "/p", "flags": "--no-tools --skill 'a b'",
+        "session_id": ID, "transcript_path": file, "cwd": "/p", "flags": flags.trim_start(),
     });
     let bench = Bench::new();
     bench.run(&[], &[], &["pi", "start"], &payload.to_string());
-    assert_eq!(
-        bench.calls(),
-        [pin(&pi_line("'/h/s.jsonl'", " --no-tools --skill 'a b'"))]
-    );
+    assert_eq!(bench.calls(), [pin(&pi_line(PI_FILE, flags))]);
 
     // flags the extension could not quote: no pin at all, rather than one without the limits
     let unquoted = serde_json::json!({"session_id": ID, "transcript_path": file, "cwd": "/p"});
@@ -540,7 +570,35 @@ fn a_refused_pi_pin_clears_the_one_before_it() {
         &["pi", "start"],
         &pi_payload("/h/s.jsonl", "startup"),
     );
-    assert_eq!(bench.calls(), [pin(&pi_line("'/h/s.jsonl'", "")), clear()]);
+    assert_eq!(bench.calls(), [pin(&pi_line(PI_FILE, "")), clear()]);
+}
+
+/// Windows PowerShell 5.1 drops the double quotes of an argument on its way to a native program, as the real `ngtermctl`
+/// is and the stub is not.
+#[cfg(windows)]
+#[test]
+fn a_native_ngtermctl_gets_the_quotes_of_a_pi_pin() {
+    let bench = Bench::new();
+    let program = bench.path("native.exe");
+    let source = "using System; using System.IO; class Stub { static void Main(string[] args) { \
+                  File.AppendAllText(Path.Combine(AppDomain.CurrentDomain.BaseDirectory, \"calls\"), \
+                  string.Join(\"\\t\", args) + \"\\n\"); } }";
+    let compiled = Command::new("powershell.exe")
+        .args(["-NoProfile", "-NonInteractive", "-Command"])
+        .arg("Add-Type -TypeDefinition $env:SOURCE -OutputAssembly $env:PROGRAM -OutputType ConsoleApplication")
+        .env("SOURCE", source)
+        .env("PROGRAM", &program)
+        .output()
+        .unwrap();
+    assert!(compiled.status.success(), "{compiled:?}");
+    let file = r"C:\my pi\s.jsonl";
+    bench.run(
+        &[("NGTERMCTL", program.to_str().unwrap())],
+        &[],
+        &["pi", "start"],
+        &pi_payload(file, "startup"),
+    );
+    assert_eq!(bench.calls(), [pin(r#"pi --session "C:\my pi\s.jsonl""#)]);
 }
 
 #[test]

@@ -310,6 +310,11 @@ def test_the_chat_streams_a_pi_session_and_lists_its_commands(cli, ctl, agents):
         assert {"conversation", "user", "assistant", "tool"} <= kinds, kinds
         listed = {entry["name"]: entry["kind"] for entry in cli("agent", "commands", "--target", sid).json()}
         assert (listed["compact"], listed["tidy"], listed["skill:review"]) == ("builtin", "command", "skill"), listed
+        # A new session, whose file Pi has not written: the project is the one the hook names.
+        unwritten = json.loads(payload) | {"transcript_path": str(agents.pi_transcript.with_name("new.jsonl"))}
+        _hook(cli, sid, "pi", "SessionStart", json.dumps(unwritten))
+        fresh = {entry["name"] for entry in cli("agent", "commands", "--target", sid).json()}
+        assert {"tidy", "skill:review"} <= fresh, fresh
         _hook(cli, sid, "pi", "SessionEnd", payload)
         _no_record(ctl, sid)
     finally:

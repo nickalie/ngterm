@@ -11,9 +11,10 @@
 #   claude --resume <session_id>; if (-not $?) { claude }
 #
 # which both PowerShells take: `$?` is false after a native command that exits non-zero. Pi's is
-# `pi --session '<session file>' <flags>`, which Git Bash takes too: Pi starts a new session itself when the file is
-# gone. A path with a quote PowerShell ends a string at (`'`, or U+2018 to U+201B) is pinned by the session's UUID
-# instead, which Pi does not find when the session got no message.
+# `pi --session "<session file>" <flags>`, which Git Bash and Command Prompt take too: Pi starts a new session itself
+# when the file is gone. A path with a character that double quotes expand or end at in one of the three goes into
+# single quotes, which Command Prompt does not know. A path that those do not hold either is pinned by the session's
+# UUID, which Pi does not find when the session got no message.
 #
 # ngterm's chat view: each start and each end also pipe the payload to `ngtermctl agent hook claude SessionStart|SessionEnd`
 # (Pi's also UserPromptSubmit) under the same guards, as the POSIX form does. The payload is read and handed on as
@@ -88,8 +89,17 @@ function Get-Ngtermctl {
   return 'ngtermctl'
 }
 
+# A native program gets the quotes of an argument only escaped, which Windows PowerShell 5.1 leaves to its caller.
+function Protect-Quotes([string] $program, [string[]] $words) {
+  $passing = Get-Variable -Name PSNativeCommandArgumentPassing -ValueOnly -ErrorAction SilentlyContinue
+  $native = (Get-Command $program -ErrorAction SilentlyContinue).CommandType -eq 'Application'
+  if (-not $native -or ($passing -and $passing -ne 'Legacy')) { return $words }
+  return $words -replace '"', '\"'
+}
+
 function Invoke-Restore([string[]] $restoreArgs) {
   $ngtermctl = Get-Ngtermctl
+  $restoreArgs = Protect-Quotes $ngtermctl $restoreArgs
   $cli = @('session', 'restore') + $restoreArgs + @('--target', $env:NGTERM_SESSION_ID)
   if ($env:NGTERM_PANE_ID) { $cli += @('--pane-id', $env:NGTERM_PANE_ID) }
   if ($env:NGTERM_SOCKET) { $cli += @('--socket', $env:NGTERM_SOCKET) }
@@ -141,7 +151,9 @@ function Invoke-PiHook {
       $session = $payload | ConvertFrom-Json
       $file = $session.transcript_path
       # escapes, as Windows PowerShell 5.1 misreads such a character in a file with no byte order mark
-      $name = if ($file -and $file -notmatch "['\u2018-\u201b]") { "'$file'" } else { Get-SessionId }
+      $name = if ($file -and $file -notmatch '[$`%!"\u201c-\u201e]|\\\\') { '"' + $file + '"' }
+      elseif ($file -and $file -notmatch "['\u2018-\u201b]") { "'$file'" }
+      else { Get-SessionId }
       if (-not $name) { return }
       if ($null -ne $session.flags) {
         $flags = if ($session.flags) { " $($session.flags)" } else { '' }

@@ -55,6 +55,7 @@ fn report(live: &mut Live, identity: Uuid, role: &str, event: &str, agent: &str,
         event: event.to_owned(),
         transcript_path: Some(conversation.0.to_owned()),
         conversation_id: Some(conversation.1.to_owned()),
+        cwd: None,
         approval: None,
     }));
     let response = live

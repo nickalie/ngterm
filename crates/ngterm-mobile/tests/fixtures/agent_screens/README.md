@@ -5,7 +5,7 @@ grid, with the byte offsets (`*.marks.json`) at which the idle prompt, a working
 Claude's `AskUserQuestion` picker were on screen. How they were recorded and what each state shows:
 `crates/ngterm-core/tests/fixtures/agent_chat/README.md`.
 
-`pi-*` is Pi 1.10.0 at the same grids. Its marks: `idle`, `draft` (two rows), `long_paste` (its stand-in), `working`,
+`pi-*` is Pi 1.10.0 at the same grids. Its marks: `idle`, `draft` (three rows, the middle one blank), `long_paste` (its stand-in), `working`,
 `working_draft` (typed during the turn), `aborted` (idle after Esc), `select` and `confirm` (dialogs of an extension),
 `idle_after`, `slash_menu` and `working_menu` (the suggestions for a typed `/`, idle and in a turn), `idle_cleared`
 and `idle_cleared_2` (idle once a draft was cleared), `scrolled` (a draft of eight lines, taller than the box at 44x36

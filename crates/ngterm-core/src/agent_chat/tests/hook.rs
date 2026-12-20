@@ -37,6 +37,7 @@ fn conversation(agent: AgentKind, event: HookEvent, transcript: &str, id: &str) 
         event: event.name().to_owned(),
         transcript_path: Some(transcript.to_owned()),
         conversation_id: Some(id.to_owned()),
+        cwd: Some("/home/user/project".to_owned()),
         approval: None,
     }
 }

@@ -44,7 +44,8 @@ impl Commands {
         };
         let agent = AgentKind::from_name(&record.agent)
             .ok_or_else(|| Failure::Local(format!("unknown agent: {}", record.agent)))?;
-        let commands = catalog(agent, Path::new(&record.transcript_path)).map_err(Failure::Local)?;
+        let cwd = record.cwd.as_deref().map(Path::new);
+        let commands = catalog(agent, Path::new(&record.transcript_path), cwd).map_err(Failure::Local)?;
         // a `SlashCommand` holds only strings and enums: serializing it cannot fail
         let json = serde_json::to_string(&commands).unwrap_or_default();
         let mut stdout = io::stdout().lock();

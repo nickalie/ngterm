@@ -596,7 +596,9 @@ def _pin(pane: Pane) -> str | None:
 
 
 def _pinned_file(pane: Pane, other_than: str | None = None, flags: str = "") -> str:
-    """The session file that the pane is pinned to with `flags`, once that is not `other_than`."""
+    """The session file that the pane is pinned to with `flags`, once that is not `other_than`. The start script sets
+    PI_OFFLINE, which each pin repeats as its flag."""
+    flags += " --offline"
 
     def file() -> str | None:
         words = shlex.split(_pin(pane) or "")
