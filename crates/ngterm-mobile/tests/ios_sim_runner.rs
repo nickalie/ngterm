@@ -19,8 +19,8 @@
 //! samples, and the wait for an idle Mac needs no quiet time (`IOS_SIM_IDLE_QUIET_SECONDS=0`). The
 //! real runner on a real simulator is what `cargo test --target aarch64-apple-ios-sim` uses (Task 2 of the iOS plan).
 //! Unix hosts only: the scripts are macOS-only, and the stub `uname` lets Linux run them too. They use the host's `jq`
-//! in `/usr/bin`: macOS has it, and a Linux host needs it installed (the `unit-coverage` job of `linux.yml` installs
-//! it).
+//! and `python3` in `/usr/bin`: macOS has `jq`, and its `python3` comes with Xcode. A Linux host needs both installed
+//! (the `unit-coverage` job of `linux.yml` installs them).
 #![cfg(unix)]
 
 /// The stubs, the scratch directory and the runs of the scripts.
@@ -263,6 +263,8 @@ exit 0
             ),
         );
         write_stub(&stubs, "xcrun", &xcrun_stub(world));
+        // macOS's python3 is an Xcode shim, which fails on the scratch developer directory
+        write_stub(&stubs, "python3", "unset DEVELOPER_DIR\nexec /usr/bin/python3 \"$@\"\n");
         write_top(scratch.path(), world);
         let simctl_dir = developer_dir.join("usr/bin");
         fs::create_dir_all(&simctl_dir).unwrap();
