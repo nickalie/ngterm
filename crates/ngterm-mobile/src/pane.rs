@@ -22,9 +22,9 @@
 //!   "reconnecting" until the next attach's channel opens; `ends.rs` has the notices of an exit.
 //! - **How an attach ends** ([`PaneEnd`]): a *lost* link covers the pane, and it attaches again into a fresh terminal
 //!   once its machine is connected (at once on reconnect; on the reconnect backoff when only the channel went);
-//!   an *exit* says only that the attach ended, and the origin tells what that means (`ends.rs`). The pane attaches
-//!   again, attach-only, also when the origin reports its shell respawned (`RemoteRespawnBook`, fed by the session's
-//!   presentation stream, whose latest counts are kept for a pane shown later).
+//!   an *exit* says only that the attach ended, and the origin tells what that means (`ends.rs`). A respawn that the
+//!   origin reports (`RemoteRespawnBook`, fed by the session's presentation stream, whose latest counts are kept for a
+//!   pane shown later) makes the app ask at once, and the answer decides if the pane attaches again, attach-only.
 //! - **Clipboard reads and writes** (OSC 52, the Kitty protocol's OSC 5522) stop the pane's output until answered:
 //!   each raises [`MobileEvent::ClipboardReadRequest`] or [`MobileEvent::ClipboardWrite`] under an id of the core's
 //!   own, answered through [`crate::MobileCore::answer_clipboard_read`] or

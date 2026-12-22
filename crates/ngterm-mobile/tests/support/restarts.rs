@@ -186,22 +186,17 @@ pub(crate) fn a_pane_follows_two_restarts_in_a_row(world: &World, phone: &mut Cl
     before.same_rows(phone);
 }
 
-/// How close the two restarts of [`a_pane_follows_two_restarts_at_once`] come, with room for a slow host.
-const AT_ONCE: Duration = Duration::from_secs(5);
-
 /// Two restarts one right after the other, which the machine announces: the phone ends on the second program, leads it
-/// with no tap, and shows no end and no panel on the way.
+/// with no tap, and shows no end and no panel on the way. On a slow host it can reach the known gap of
+/// `docs/backlog/a-phone-can-attach-between-two-programs-when-its-wait-ends.md`.
 pub(crate) fn a_pane_follows_two_restarts_at_once(world: &World, phone: &mut Client) {
     let session = made_on_the_machine(world, "e2e-at-once");
     let pane = show(phone, &session);
     phone.take_lead(&session, &pane);
     let before = Before::of(phone);
 
-    let started = Instant::now();
     restart_with(world, &session, RESTARTED);
     restart_with(world, &session, AGAIN);
-    let took = started.elapsed();
-    assert!(took < AT_ONCE, "the restarts took {took:?}");
     before.followed(phone);
     phone.wait_screen(AGAIN_PRINTED);
     phone.wait("the lead of the second program", |seen| {

@@ -59,11 +59,18 @@
 //! a session whose live session is killed on the machine shows the "ended" panel, and one the machine closes ends on
 //! the phone and the desktop with no panel.
 //!
-//! Two more tests restart what the phone shows with no word to it ([`restarts`]): a pane on a machine that announces no
-//! restart, as ngterm before v0.2.10, and the machine's app while the attaches end. Each time the pane attaches again by
-//! itself, never shows its session ended, and the phone lists the same sessions. A phone that led the pane leads it
-//! again with no tap, and one that followed still follows. The same holds for two restarts at once, and for a restart
-//! while the phone is offline.
+//! The tests of [`restarts`] each start a machine of their own and end the attach of the pane that the phone shows. In
+//! five of them the pane runs again on the machine:
+//!
+//! - one restart, or two in a row, on a machine that announces no restart, as ngterm before v0.2.10;
+//! - two restarts at once that the machine announces;
+//! - a restart while the phone is offline, which shows the "reconnecting" panel until the link is back;
+//! - a restart of the machine's app while the attaches end.
+//!
+//! The pane then attaches again by itself and never shows an end, and the phone lists the same sessions. A phone that
+//! led the pane leads it again with no tap, and one that followed still follows. In the other two tests the pane does
+//! not attach by itself: a program that really ends shows its exit with no panel, and a machine whose app is away gives
+//! no answer, so the pane shows the "reconnecting" panel until a tap asks again.
 //!
 //! Without `sshd` a test skips with a reason, unless `CI` is set: there it fails.
 //!
