@@ -8,7 +8,12 @@ import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
+import com.nickalie.ngterm.android.update.AppUpdates
+import com.nickalie.ngterm.android.update.UpdatesOwner
 import com.nickalie.ngterm.core.ffi.coreVersion
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withTimeout
 import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
@@ -35,8 +40,23 @@ class LaunchSmokeTest {
             }
         }
 
+    // GitHub's answer makes Settings' update panel taller, which moves the version below it off the screen.
+    private val noUpdateCheck =
+        object : ExternalResource() {
+            override fun before() = setAutomaticUpdates(false)
+
+            override fun after() = setAutomaticUpdates(true)
+        }
+
     @get:Rule
-    val rules: RuleChain = RuleChain.outerRule(freshInstall).around(compose)
+    val rules: RuleChain = RuleChain.outerRule(freshInstall).around(noUpdateCheck).around(compose)
+
+    private fun setAutomaticUpdates(on: Boolean) {
+        val app = InstrumentationRegistry.getInstrumentation().targetContext.applicationContext
+        val updates: AppUpdates = (app as UpdatesOwner).updates ?: return
+        updates.setAutomatic(on)
+        runBlocking { withTimeout(WAIT_MS) { updates.automatic.first { it == on } } }
+    }
 
     private fun awaitText(text: String) =
         compose.waitUntil(WAIT_MS) { compose.onAllNodesWithText(text).fetchSemanticsNodes().isNotEmpty() }
