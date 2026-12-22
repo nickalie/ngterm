@@ -384,6 +384,7 @@ def test_new_remote_session_runs_its_command_on_the_server_once_attached(origin,
     local = made.stdout.strip()
     (sid,) = session_ids(origin.tree())
     assert find_session(viewer.tree(), local)["remoteSessionID"] == sid
+    viewer.wait_mounted(local, "left", timeout=OVER_SSH)
     viewer.wait_text(local, r"(?m)^command-ran$", timeout=OVER_SSH)
     _wait_lead(viewer, local)
     _type(viewer, local, "to-the-command")
