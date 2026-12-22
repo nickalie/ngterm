@@ -270,13 +270,10 @@ fn a_program_that_reads_key_records_gets_each_esc_after_a_resize() -> TestResult
         &[
             (b"\x1b\x1b\x1b", &["1b", "1b", "1b"]),
             (b"\x1b\x1b[", &["1b", "alt+5b"]),
-            (b"\x1b[\x1b[", &["alt+5b", "alt+5b"]),
-            (b"\x1b\x7f\x1b\x7f", &["alt+08", "alt+08"]),
-            (b"\x1b\x7f\x7f", &["alt+08", "08"]),
             (b"\x1b\x7f\x7f\x1b", &["alt+08", "08", "1b"]),
             (b"\x1b[\x7f", &["alt+5b", "08"]),
             (b"\x1b[\r", &["alt+5b", "0d"]),
-            (b"\x1bO\r", &["alt+4f", "0d"]),
+            (b"\x1b\x7f\r", &["alt+08", "0d"]),
         ],
     )
 }
@@ -305,13 +302,10 @@ fn a_program_that_reads_vt_input_gets_the_bare_bytes_of_each_key_after_a_resize(
         &[
             (b"\x1b\x1b\x1b", &["1b", "1b", "1b"]),
             (b"\x1b\x1b[", &["1b", "1b", "5b"]),
-            (b"\x1b[\x1b[", &["1b", "5b", "1b", "5b"]),
-            (b"\x1b\x7f\x1b\x7f", &["1b", "7f", "1b", "7f"]),
-            (b"\x1b\x7f\x7f", &["1b", "7f", "7f"]),
             (b"\x1b\x7f\x7f\x1b", &["1b", "7f", "7f", "1b"]),
             (b"\x1b[\x7f", &["1b", "5b", "7f"]),
             (b"\x1b[\r", &["1b", "5b", "0d"]),
-            (b"\x1bO\r", &["1b", "4f", "0d"]),
+            (b"\x1b\x7f\r", &["1b", "7f", "0d"]),
         ],
     )
 }

@@ -21,16 +21,17 @@
 //! resize its giver did not lead. Only a console host that asked for win32-input-mode gets the key-up, as only it
 //! reads the sequence.
 //!
-//! After the console host parsed one win32-input-mode sequence (the key-up is one), it holds a write that ends in an
-//! ESC, in an ESC and a character that starts a longer sequence (Alt+[, Alt+O), or in an ESC and a DEL
-//! (Alt+Backspace), as a sequence cut in two, for the life of the console (`StateMachine::ProcessString`,
-//! `_EventEscape` and `EncounteredWin32InputModeSequence` in microsoft/terminal, src/terminal/parser). Control
-//! characters after such a key (a Backspace, an Enter) do not end the hold. The next win32-input-mode sequence drops
-//! what it holds. Thus from the first key-up on, all such keys at the end of a write go as their own win32-input-mode
-//! press and release, and the control characters after them stay bare ([`split_held_keys`]). A program that reads VT
-//! input gets the bare bytes. A program that reads key records gets the same character with Alt, but with the key code
-//! of the US layout and with no records of the Alt and Shift keys. Alt+Esc goes as two Esc, as the console host drops
-//! its win32-input-mode form. A handoff needs no state for this: the new owner's first write leads with a key-up.
+//! After the console host parsed one win32-input-mode sequence (the key-up is one), it takes a write that ends inside
+//! a possible sequence for one cut in two: it holds the bytes, and the next win32-input-mode sequence drops them
+//! (`StateMachine::ProcessString` and `_EnterGround` in microsoft/terminal, src/terminal/parser). Esc, Alt+[, Alt+O
+//! and Alt+Backspace are such ends, also with control characters after them. Thus from the first key-up on, no write
+//! ends in a bare key that the console host can hold: [`free_held_keys`] sends these keys as win32-input-mode. A key
+//! with a printable character after it in the same write stays bare, as its bytes are also those of a sequence.
+//!
+//! A program that reads VT input gets the bare bytes. A program that reads key records gets the same character with
+//! Alt, but with the key code of the US layout and with no records of the Alt and Shift keys. Alt+Esc goes as two Esc,
+//! as the console host drops its win32-input-mode form. A handoff needs no state for this: the new owner's first
+//! write leads with a key-up.
 
 use std::fs::File;
 use std::io::{self, Read, Write};
@@ -170,12 +171,16 @@ impl Win32InputWatch {
     }
 }
 
-/// Alt and `character` as win32-input-mode's press and release, for the characters after an ESC that the console host
-/// holds (module docs); the key codes are the US layout's.
-fn alt_key(character: u8) -> Option<Vec<u8>> {
+/// The key whose bare bytes are an ESC and `after_esc`, as win32-input-mode's press and release with the control
+/// characters after it; `None` for bytes that are not a key the console host can hold (module docs). The key codes
+/// are the US layout's.
+fn held_key(after_esc: &[u8]) -> Option<Vec<u8>> {
     const ALT: u8 = 0x02;
     const ALT_SHIFT: u8 = 0x12;
     const BACKSPACE: u8 = 0x08;
+    let Some((&character, controls)) = after_esc.split_first() else {
+        return Some(ESC_KEY.to_vec());
+    };
     let (key, scan, unit, state) = match character {
         b'[' => (0xDB, 26, character, ALT),
         b']' => (0xDD, 27, character, ALT),
@@ -187,46 +192,26 @@ fn alt_key(character: u8) -> Option<Vec<u8>> {
         0x7f => (BACKSPACE, 14, BACKSPACE, ALT),
         _ => return None,
     };
-    let event = |down: u8| format!("\x1b[{key};{scan};{unit};{down};{state};1_");
-    Some([event(1), event(0)].concat().into_bytes())
-}
-
-/// Whether the console host still holds an ESC and `character` after it read `next`, a control character.
-fn holds_through(character: u8, next: u8) -> bool {
-    const BEL: u8 = 0x07;
-    const CAN: u8 = 0x18;
-    const SUB: u8 = 0x1a;
-    match (character, next) {
-        (_, 0x7f) => true,
-        (0x7f, _) | (_, CAN | SUB) | (b']', BEL) => false,
-        _ => next < 0x20,
-    }
-}
-
-/// `chunk` without the last key that the console host would hold (module docs), and that key as win32-input-mode with
-/// the control characters after it; `None` if the host holds no key at its end.
-fn split_last_held_key(chunk: &[u8]) -> Option<(&[u8], Vec<u8>)> {
-    let (rest, held) = chunk.split_at(chunk.iter().rposition(|byte| *byte == 0x1b)?);
-    let [character, controls @ ..] = &held[1..] else {
-        return Some((rest, ESC_KEY.to_vec()));
-    };
-    if !controls.iter().all(|next| holds_through(*character, *next)) {
+    if !controls.iter().all(u8::is_ascii_control) {
         return None;
     }
-    Some((rest, [&alt_key(*character)?, controls].concat()))
+    let event = |down: u8| format!("\x1b[{key};{scan};{unit};{down};{state};1_").into_bytes();
+    Some([&event(1), &event(0), controls].concat())
 }
 
-/// `chunk` without all the held keys at its end, and those keys as win32-input-mode with the control characters after
-/// them, in their order.
-fn split_held_keys(chunk: &[u8]) -> (&[u8], Vec<u8>) {
+/// `chunk` with each [`held_key`] at its end as win32-input-mode.
+fn free_held_keys(chunk: &[u8]) -> Vec<u8> {
     let mut rest = chunk;
     let mut keys = Vec::new();
-    while let Some((before, key)) = split_last_held_key(rest) {
-        rest = before;
+    while let Some(esc) = rest.iter().rposition(|byte| *byte == 0x1b)
+        && let Some(key) = held_key(&rest[esc + 1..])
+    {
         keys.push(key);
+        rest = &rest[..esc];
     }
+    keys.push(rest.to_vec());
     keys.reverse();
-    (rest, keys.concat())
+    keys.concat()
 }
 
 /// What the handles and the two threads share beside the outbox.
@@ -792,23 +777,18 @@ fn next_chunk(shared: &Shared) -> Option<Vec<u8>> {
 }
 
 /// Write the outbox into the console's input pipe, a chunk at a time, until it closes or a write fails; a chunk
-/// after a resize leads with [`Inner::resize_lead`], and from the first lead on, the keys at its end go as
-/// [`split_held_keys`] says.
+/// after a resize leads with [`Inner::resize_lead`], and each chunk from the first lead on goes through
+/// [`free_held_keys`].
 fn write_loop(shared: &Shared, inner: &Inner) {
     let mut sent_key_up = false;
     while let Some(chunk) = next_chunk(shared) {
         let mut writer = &inner.input;
         let lead = inner.resize_lead();
         sent_key_up |= !lead.is_empty();
-        let (bytes, keys) = if sent_key_up {
-            split_held_keys(&chunk)
-        } else {
-            (chunk.as_slice(), Vec::new())
-        };
+        let chunk = if sent_key_up { free_held_keys(&chunk) } else { chunk };
         let result = writer
             .write_all(&lead)
-            .and_then(|()| writer.write_all(bytes))
-            .and_then(|()| writer.write_all(&keys))
+            .and_then(|()| writer.write_all(&chunk))
             .and_then(|()| writer.flush());
         shared.outbox().busy = false;
         shared.outbox_changed.notify_all();
@@ -1508,50 +1488,39 @@ mod tests {
     }
 
     #[test]
-    fn only_the_keys_a_console_host_holds_leave_the_end_of_a_write() {
+    fn only_the_keys_a_console_host_holds_at_the_end_of_a_write_go_as_win32_keys() {
         let alt_bracket = &b"\x1b[219;26;91;1;2;1_\x1b[219;26;91;0;2;1_"[..];
         let alt_backspace = &b"\x1b[8;14;8;1;2;1_\x1b[8;14;8;0;2;1_"[..];
-        for (chunk, rest, keys) in [
-            (&b"\x1b"[..], &b""[..], &[ESC_KEY][..]),
-            (b"text\x1b", b"text", &[ESC_KEY]),
-            (b"\x1b\x1b", b"", &[ESC_KEY; 2]),
-            (b"\x1b\x1b\x1b", b"", &[ESC_KEY; 3]),
-            (b"\x1b[", b"", &[alt_bracket]),
-            (b"\x1b]", b"", &[b"\x1b[221;27;93;1;2;1_\x1b[221;27;93;0;2;1_"]),
-            (b"text\x1bO", b"text", &[b"\x1b[79;24;79;1;18;1_\x1b[79;24;79;0;18;1_"]),
-            (b"\x1bP", b"", &[b"\x1b[80;25;80;1;18;1_\x1b[80;25;80;0;18;1_"]),
-            (b"\x1bX", b"", &[b"\x1b[88;45;88;1;18;1_\x1b[88;45;88;0;18;1_"]),
-            (b"\x1b^", b"", &[b"\x1b[54;7;94;1;18;1_\x1b[54;7;94;0;18;1_"]),
-            (b"\x1b_", b"", &[b"\x1b[189;12;95;1;18;1_\x1b[189;12;95;0;18;1_"]),
-            (b"\x1b\x7f", b"", &[alt_backspace]),
-            (b"\x1b\x1b[", b"", &[ESC_KEY, alt_bracket]),
-            (b"\x1b[\x1b", b"", &[alt_bracket, ESC_KEY]),
-            (b"a\x1b[\x1b\x7f", b"a", &[alt_bracket, alt_backspace]),
-            (b"\x1b\x7f\x7f", b"", &[alt_backspace, b"\x7f"]),
-            (b"\x1b\x7f\x7f\x1b", b"", &[alt_backspace, b"\x7f", ESC_KEY]),
-            (b"\x1b\x1b\x7f\x7f", b"", &[ESC_KEY, alt_backspace, b"\x7f"]),
-            (b"\x1b[\x7f\x7f", b"", &[alt_bracket, b"\x7f\x7f"]),
-            (b"\x1b[\r\x1b[\t", b"", &[alt_bracket, b"\r", alt_bracket, b"\t"]),
+        let alt_close = &b"\x1b[221;27;93;1;2;1_\x1b[221;27;93;0;2;1_"[..];
+        for (chunk, written) in [
+            (&b"text\x1b"[..], &[b"text", ESC_KEY][..]),
+            (b"\x1b\x1b\x1b", &[ESC_KEY; 3]),
+            (b"\x1b[", &[alt_bracket]),
+            (b"\x1b]", &[alt_close]),
+            (b"\x1bO", &[b"\x1b[79;24;79;1;18;1_\x1b[79;24;79;0;18;1_"]),
+            (b"\x1bP", &[b"\x1b[80;25;80;1;18;1_\x1b[80;25;80;0;18;1_"]),
+            (b"\x1bX", &[b"\x1b[88;45;88;1;18;1_\x1b[88;45;88;0;18;1_"]),
+            (b"\x1b^", &[b"\x1b[54;7;94;1;18;1_\x1b[54;7;94;0;18;1_"]),
+            (b"\x1b_", &[b"\x1b[189;12;95;1;18;1_\x1b[189;12;95;0;18;1_"]),
+            (b"\x1b\x7f", &[alt_backspace]),
+            (b"a\x1b[\x1b\x7f", &[b"a", alt_bracket, alt_backspace]),
+            (b"\x1b\x7f\x7f\x1b", &[alt_backspace, b"\x7f", ESC_KEY]),
+            (b"\x1b[\r\x1b\x7f\r", &[alt_bracket, b"\r", alt_backspace, b"\r"]),
+            (b"\x1b]\x07\x1b[\x18", &[alt_close, b"\x07", alt_bracket, b"\x18"]),
         ] {
-            assert_eq!(split_held_keys(chunk), (rest, keys.concat()), "{chunk:?}");
+            assert_eq!(free_held_keys(chunk), written.concat(), "{chunk:?}");
         }
         for chunk in [
             &b""[..],
-            b"a",
-            b"\x7f",
-            b"\x1ba",
+            b"a\x7f",
+            b"\x1ba\x7f",
             b"\x1b\r",
-            b"\x1b[A",
+            b"\x1b[A\r",
             b"\x1bOP",
             b"\x1b[200~x\x1b[201~",
             b"\x1b_e30=\x1b\\",
-            b"\x1ba\x7f",
-            b"\x1b[A\r",
-            b"\x1b\x7f\r",
-            b"\x1b]\x07",
-            b"\x1b[\x18",
         ] {
-            assert_eq!(split_held_keys(chunk), (chunk, Vec::new()), "{chunk:?}");
+            assert_eq!(free_held_keys(chunk), chunk, "{chunk:?}");
         }
     }
 }
