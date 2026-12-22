@@ -580,9 +580,9 @@ impl<C: Connection> Panes<C> {
         self.retry(key)
     }
 
-    /// What the session's origin reported about respawning its panes: an exited pane the origin respawned attaches
-    /// again, attach-only (desktop's `apply_remote_respawns`).
-    pub(crate) fn respawns(&mut self, reported: &Respawns) -> Vec<MobileEvent> {
+    /// What the session's origin reported about respawning its panes: an exited pane it can have respawned is to be
+    /// asked about now, and one that already waits to attach again attaches at once.
+    pub(crate) fn respawns(&mut self, reported: &Respawns) -> (Vec<MobileEvent>, Vec<EndCheck>) {
         self.keep_counts(reported);
         let mut due = Vec::new();
         for (index, shown) in self.shown.iter().enumerate() {
@@ -601,12 +601,16 @@ impl<C: Connection> Panes<C> {
                 due.push(index);
             }
         }
-        due.into_iter()
-            .flat_map(|index| {
+        let (mut events, mut checks) = (Vec::new(), Vec::new());
+        for index in due {
+            if let Some(check) = self.shown[index].respawn_reported() {
+                checks.push(check);
+            } else {
                 let lead = self.shown[index].reattachment();
-                self.attach(index, lead, true)
-            })
-            .collect()
+                events.extend(self.attach(index, lead, true));
+            }
+        }
+        (events, checks)
     }
 
     /// Keeps the session's latest counts: a snapshot's replace them, a respawn frame's update them (or replace them,

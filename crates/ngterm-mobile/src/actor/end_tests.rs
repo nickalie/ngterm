@@ -195,6 +195,7 @@ fn a_pane_whose_restart_the_origin_announces_takes_back_the_lead_it_had() {
         } else {
             exit(first, 1);
             assert!(!fixture.attaches_soon());
+            fixture.transport.script(&LIVE_LIST, pane_is("running"));
             announce();
         }
         let again = fixture.attach();
@@ -223,6 +224,51 @@ fn a_restart_announced_after_the_pane_followed_it_starts_no_attach_ahead_of_the_
     let third = fixture.attach();
     assert_eq!(reads(&fixture), 3, "it attached before its origin ran the next program");
     assert_eq!(reclaim_of(&third.command), Some(nonce));
+}
+
+#[test]
+fn a_late_word_of_a_followed_restart_attaches_no_program_that_ended_since() {
+    for told_before_the_exit in [true, false] {
+        let mut fixture = fixture(vec![pane_is("running"), pane_is("absent")]);
+        let stream = stream(&mut fixture, 0);
+        exit(shown_as(&mut fixture, "leader"), 1);
+        let second = fixture.attach();
+        if told_before_the_exit {
+            send(&stream.peer, &frame(3, Body::Respawn(counts(1))));
+        }
+        fixture.quiet();
+
+        exit(second, 7);
+        let again = PresentationSnapshot {
+            respawns: Some(counts(1)),
+            ..PresentationSnapshot::default()
+        };
+        fixture.quiet();
+        send(&stream.peer, &frame(4, Body::Snapshot(again.clone())));
+        assert!(!fixture.attaches_soon(), "it attached while its origin was asked");
+        let exited = PaneEnd::Exited {
+            code: Some(7),
+            signal: None,
+        };
+        assert_eq!(pane_end(&fixture), exited);
+
+        send(&stream.peer, &frame(5, Body::Snapshot(again)));
+        assert!(!fixture.attaches_soon(), "it attached to a program that ended");
+        assert_eq!(told(&fixture), [], "the exit stays the last word");
+    }
+}
+
+#[test]
+fn a_pane_shown_exited_and_then_restarted_attaches_once_its_busy_origin_answers() {
+    let absent = (0..READS).map(|_| pane_is("absent"));
+    let mut fixture = fixture(absent.chain([refusal(), pane_is("running")]).collect());
+    let stream = stream(&mut fixture, 0);
+    fixture.show();
+    exit(fixture.attach(), 1);
+    assert_eq!(pane_end(&fixture), EXITED_1);
+    send(&stream.peer, &frame(3, Body::Respawn(counts(1))));
+    let _again = fixture.attach();
+    assert_eq!(told(&fixture), [], "the exit stays on the screen until the attach");
 }
 
 #[test]
@@ -497,15 +543,20 @@ fn a_wait_cut_short_by_a_retry_starts_the_waits_over_and_counts_from_the_attach(
 
 #[test]
 fn a_restart_announced_while_the_origin_is_asked_attaches_the_pane_at_once() {
-    let mut fixture = fixture(vec![pane_is("absent")]);
+    let mut fixture = fixture(vec![refusal(), pane_is("running")]);
     let stream = stream(&mut fixture, 0);
     fixture.show();
     let first = fixture.attach();
     exit(first, 1);
-    assert!(!fixture.attaches_soon());
+    assert!(matches!(panel(&fixture), Some(PaneNotice::Reconnecting { .. })));
     send(&stream.peer, &frame(3, Body::Respawn(counts(1))));
+    assert!(fixture.attaches_soon(), "it waited for its next read");
     let _again = fixture.attach();
-    assert!(told(&fixture).is_empty(), "the app heard of an end");
+    let cleared = MobileEvent::PaneNotice {
+        pane: reference(),
+        notice: None,
+    };
+    assert_eq!(told(&fixture), [cleared], "the panel goes and no end shows");
     let asked = reads(&fixture);
     std::thread::sleep(PAUSE + Duration::from_millis(300));
     assert_eq!(reads(&fixture), asked, "an attached pane is asked about no more");

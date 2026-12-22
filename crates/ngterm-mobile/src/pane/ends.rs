@@ -3,12 +3,11 @@
 //! server while its app restarts. The actor asks the origin (`actor/ends.rs`); here is what each answer does to the pane.
 //!
 //! - The origin's `live list` decides, never `live tree`, which leaves out a session whose panes do not run.
-//! - A respawn that the origin reported before the exit can be of the program that just ended, so it starts no attach:
-//!   an attach that comes before the new program makes a session of the gone guard under the pane's name, which the
-//!   origin's own attach then joins and ends with.
-//! - An origin whose CLI has no `live list` cannot tell: a respawn reported before the exit attaches the pane again,
-//!   else the attach's own exit decides at once. Only there `live tree` tells if an attach that found no live session
-//!   lost its session.
+//! - A respawn that the origin reports, before the exit or after it, only makes the app ask at once, unlike on desktop,
+//!   where it attaches the pane: it can be of the program that just ended. An attach that comes before the new program
+//!   makes a session of the gone guard under the pane's name, which the origin's own attach then joins and ends with.
+//! - An origin whose CLI has no `live list` cannot tell: a reported respawn attaches the pane again, else the attach's
+//!   own exit decides at once. Only there `live tree` tells if an attach that found no live session lost its session.
 //! - A pane that runs attaches again, attach-only, and takes back the lead it had as after a lost link. When it did so
 //!   before and its last attach began less than [`SETTLE`] ago, it waits the next delay of the reconnect schedule
 //!   first. It shows no panel then, while its machine is connected: its origin answers.
@@ -16,7 +15,7 @@
 //!   starts the new one.
 //! - While the origin tells nothing, the pane shows the "reconnecting" panel, and a retry asks again at once.
 //! - A pane shown exited is read once when its session's stream connects again, and changes only when it runs or its
-//!   session is gone.
+//!   session is gone. After a reported respawn it is read until the origin tells, and shows no panel meanwhile.
 
 use std::rc::Rc;
 
@@ -75,7 +74,7 @@ pub(super) struct Exit {
     pub(super) signal: Option<String>,
     /// Its output ended with the gone guard's line or the attach client's own failure line.
     pub(super) gone: bool,
-    /// The origin reported a respawn, of this program or of the next one, before the exit.
+    /// The origin reported a respawn that no attach followed yet, of this program or of the next one.
     pub(super) respawned: bool,
 }
 
@@ -102,6 +101,12 @@ impl<C> Shown<C> {
     /// Whether its attach exited and its session is not known to be gone: what the origin tells can still change it.
     fn attach_exited(&self) -> bool {
         matches!(self.phase, Phase::Checking | Phase::Exited)
+    }
+
+    /// The origin reported a respawn of the pane: what to ask about it now, when its attach exited.
+    pub(super) fn respawn_reported(&mut self) -> Option<EndCheck> {
+        self.exit.respawned = true;
+        self.attach_exited().then(|| self.check())
     }
 
     fn check(&self) -> EndCheck {
@@ -148,11 +153,15 @@ impl<C: Connection> Panes<C> {
         }
     }
 
-    /// The origin told nothing about the pane, for `reason`, or (`None`) answers again.
+    /// The origin told nothing about the pane, for `reason`, or (`None`) answers again. A pane shown exited stays as it
+    /// is.
     pub(crate) fn unanswered(&mut self, key: u64, reason: Option<String>) -> Vec<MobileEvent> {
         let Some(index) = self.checked(key) else {
             return Vec::new();
         };
+        if self.shown[index].phase == Phase::Exited {
+            return Vec::new();
+        }
         let notice = reason.map(|reason| PaneNotice::Reconnecting { reason });
         self.shown[index].set_notice(notice).into_iter().collect()
     }

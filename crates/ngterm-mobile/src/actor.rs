@@ -501,8 +501,11 @@ impl<T: Transport> State<T> {
         self.observed(events);
         let respawns = self.presentations.borrow_mut().take_respawns();
         for reported in respawns {
-            let events = self.panes.borrow_mut().respawns(&reported);
+            let (events, checks) = self.panes.borrow_mut().respawns(&reported);
             self.emit_all(events);
+            for check in checks {
+                ends::ask(self, check);
+            }
         }
         for (machine_id, session_id) in ended {
             let keys = self.panes.borrow().exited_panes(&machine_id, &session_id);
