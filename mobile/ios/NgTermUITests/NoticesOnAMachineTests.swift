@@ -94,7 +94,7 @@ internal final class NoticesOnAMachineTests: XCTestCase {
                 + "else echo no-ser\"\"ver; fi",
             in: app
         )
-        expectTerminal("kill-armed or no-server", in: app) { $0.contains("kill-armed") || $0.contains("no-server") }
+        expectTerminal("kill-armed", "no-server", in: app)
         XCTAssertFalse(terminalText(in: app).contains("no-server"), "no session server above the shell")
         let ended = FakeApp.element(containing: "\(name) on \(Self.label) ended", in: app)
         let exited = FakeApp.element(containing: "The program exited", in: app)
@@ -328,17 +328,16 @@ internal final class NoticesOnAMachineTests: XCTestCase {
 
     // any terminal view: after a reattach the pane's new view may not be the first one the tree lists
     @MainActor
-    private func expectTerminal(_ text: String, in app: XCUIApplication) {
-        let showing = app.textViews.matching(NSPredicate(format: "value CONTAINS %@", text)).firstMatch
-        FakeApp.expect(showing, "the terminal showing \(text)", lasting: Self.wait)
-    }
-
-    @MainActor
-    private func expectTerminal(_ what: String, in app: XCUIApplication, shows: @escaping (String) -> Bool) {
-        let terminal = app.textViews.firstMatch
-        ScreenRead.expect("the terminal never showed \(what)", lasting: Self.wait) {
-            ScreenRead.shows(terminal) { shows(($0.value as? String) ?? "") }
-        }
+    private func expectTerminal(_ texts: String..., in app: XCUIApplication) {
+        // by a query: a snapshot's value misses the end of a long screen
+        let shows = NSCompoundPredicate(
+            orPredicateWithSubpredicates: texts.map { NSPredicate(format: "value CONTAINS %@", $0) }
+        )
+        FakeApp.expect(
+            app.textViews.matching(shows).firstMatch,
+            "the terminal showing \(texts.joined(separator: " or "))",
+            lasting: Self.wait
+        )
     }
 
     @MainActor
