@@ -22,14 +22,12 @@
 //! reads the sequence.
 //!
 //! After the console host parsed one win32-input-mode sequence (the key-up is one), it takes a write that ends inside
-//! a possible sequence for one cut in two: it holds the bytes, and the next win32-input-mode sequence drops them
-//! (`StateMachine::ProcessString` and `_EnterGround` in microsoft/terminal, src/terminal/parser). Esc, Alt+[, Alt+O
-//! and Alt+Backspace are such ends, also with control characters after them. Thus from the first key-up on, no write
-//! ends in a bare key that the console host can hold: [`HostParser::free_held_keys`] sends these keys as
-//! win32-input-mode. A key with a printable character after it in the same write stays bare, as its bytes are also
-//! those of a sequence. If such bytes leave a sequence open, in this write or in one before it, the keys after them
-//! stay bare too: a win32-input-mode key would drop the open bytes, but after a bare key the console host passes them
-//! all on, late, to a program that reads VT input.
+//! a possible sequence for one cut in two: it holds the bytes, and the program does not get the key
+//! (`StateMachine::ProcessString` in microsoft/terminal, src/terminal/parser). Esc, Alt+[, Alt+O and Alt+Backspace
+//! are such ends, also with control characters after them. Thus from the first key-up on, no write ends in a bare key
+//! that the console host can hold: [`free_held_keys`] sends these keys as win32-input-mode. A key with a printable
+//! character after it in the same write stays bare, as its bytes are also those of a sequence. If such bytes leave a
+//! sequence open, the next Esc loses them in each form, but arrives itself only as win32-input-mode.
 //!
 //! A program that reads VT input gets the bare bytes. A program that reads key records gets the same character with
 //! Alt, but with the key code of the US layout and with no records of the Alt and Shift keys. Alt+Esc goes as two Esc,
@@ -203,57 +201,19 @@ fn held_key(after_esc: &[u8]) -> Option<Vec<u8>> {
     Some([&event(1), &event(0), controls].concat())
 }
 
-/// Where the bytes sent so far leave the console host's input parser (`StateMachine::ProcessCharacter`): on the
-/// ground, or in a sequence that is still open.
-#[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
-enum HostParser {
-    #[default]
-    Ground,
-    Escape,
-    Csi,
-    Ss3,
-    Osc,
-    /// A DCS, SOS, PM or APC string.
-    Text,
-}
-
-impl HostParser {
-    fn after(self, bytes: &[u8]) -> Self {
-        bytes.iter().fold(self, |state, &byte| match (state, byte) {
-            (_, 0x1b) => Self::Escape,
-            (_, 0x18 | 0x1a) | (Self::Osc, 0x07) => Self::Ground,
-            (Self::Escape, b'[') => Self::Csi,
-            (Self::Escape, b'O') => Self::Ss3,
-            (Self::Escape, b']') => Self::Osc,
-            (Self::Escape, b'P' | b'X' | b'^' | b'_') => Self::Text,
-            (Self::Escape | Self::Csi | Self::Ss3, 0x7f)
-            | (Self::Csi, 0..0x40)
-            | (Self::Ss3, 0..0x20 | b'0'..=b';')
-            | (Self::Osc | Self::Text, _) => state,
-            _ => Self::Ground,
-        })
+/// `chunk` with each [`held_key`] at its end as win32-input-mode.
+fn free_held_keys(chunk: &[u8]) -> Vec<u8> {
+    let mut rest = chunk;
+    let mut keys = Vec::new();
+    while let Some(esc) = rest.iter().rposition(|byte| *byte == 0x1b)
+        && let Some(key) = held_key(&rest[esc + 1..])
+    {
+        keys.push(key);
+        rest = &rest[..esc];
     }
-
-    /// `chunk` with each [`held_key`] at its end as win32-input-mode, or as it is if the bytes before these keys
-    /// leave a sequence open.
-    fn free_held_keys(&mut self, chunk: Vec<u8>) -> Vec<u8> {
-        let mut rest = &chunk[..];
-        let mut keys = Vec::new();
-        while let Some(esc) = rest.iter().rposition(|byte| *byte == 0x1b)
-            && let Some(key) = held_key(&rest[esc + 1..])
-        {
-            keys.push(key);
-            rest = &rest[..esc];
-        }
-        if self.after(rest) != Self::Ground {
-            *self = self.after(&chunk);
-            return chunk;
-        }
-        *self = Self::Ground;
-        keys.push(rest.to_vec());
-        keys.reverse();
-        keys.concat()
-    }
+    keys.push(rest.to_vec());
+    keys.reverse();
+    keys.concat()
 }
 
 /// What the handles and the two threads share beside the outbox.
@@ -820,19 +780,14 @@ fn next_chunk(shared: &Shared) -> Option<Vec<u8>> {
 
 /// Write the outbox into the console's input pipe, a chunk at a time, until it closes or a write fails; a chunk
 /// after a resize leads with [`Inner::resize_lead`], and each chunk from the first lead on goes through
-/// [`HostParser::free_held_keys`].
+/// [`free_held_keys`].
 fn write_loop(shared: &Shared, inner: &Inner) {
-    let mut host = None;
+    let mut sent_key_up = false;
     while let Some(chunk) = next_chunk(shared) {
         let mut writer = &inner.input;
         let lead = inner.resize_lead();
-        if !lead.is_empty() {
-            host = Some(HostParser::Ground);
-        }
-        let chunk = match &mut host {
-            Some(host) => host.free_held_keys(chunk),
-            None => chunk,
-        };
+        sent_key_up |= !lead.is_empty();
+        let chunk = if sent_key_up { free_held_keys(&chunk) } else { chunk };
         let result = writer
             .write_all(&lead)
             .and_then(|()| writer.write_all(&chunk))
@@ -1556,8 +1511,9 @@ mod tests {
             (b"\x1b]\x07\x1b[\x18", &[alt_close, b"\x07", alt_bracket, b"\x18"]),
             (b"\x1b\x1b\r", &[ESC_KEY, b"\x1b\r"]),
             (b"\x1b[\x1b\r\x1b", &[alt_bracket, b"\x1b\r", ESC_KEY]),
+            (b"\x1b^ifoo\x1b", &[b"\x1b^ifoo", ESC_KEY]),
         ] {
-            assert_eq!(freed(&[chunk]), written.concat(), "{chunk:?}");
+            assert_eq!(free_held_keys(chunk), written.concat(), "{chunk:?}");
         }
         for chunk in [
             &b""[..],
@@ -1569,61 +1525,7 @@ mod tests {
             b"\x1b[200~x\x1b[201~",
             b"\x1b_e30=\x1b\\",
         ] {
-            assert_eq!(freed(&[chunk]), chunk, "{chunk:?}");
-        }
-    }
-
-    /// What goes to a console host with no open sequence for these writes.
-    fn freed(writes: &[&[u8]]) -> Vec<u8> {
-        let mut host = HostParser::default();
-        writes
-            .iter()
-            .flat_map(|write| host.free_held_keys(write.to_vec()))
-            .collect()
-    }
-
-    #[test]
-    fn a_key_after_an_open_sequence_stays_bare_until_the_sequence_ends() {
-        for open in [
-            &b"\x1b^ifoo"[..],
-            b"\x1bPj",
-            b"\x1bXa\x07",
-            b"\x1b_e30=",
-            b"\x1b]5",
-            b"\x1b[5",
-            b"\x1b[?1;\r2 ",
-            b"\x1bO5\x7f",
-        ] {
-            for key in [&b"\x1b"[..], b"\x1b[", b"\x1b\x7f", b"\x1b\x1b"] {
-                let bare = [open, key].concat();
-                assert_eq!(freed(&[&bare]), bare, "{bare:?}");
-                assert_eq!(freed(&[open, key]), bare, "{open:?}, then {key:?}");
-            }
-            for end in [&b"\x1b\\"[..], b"\x1bz", b"\x18"] {
-                let ended = [open, end].concat();
-                assert_eq!(freed(&[&ended, b"\x1b"]), [&ended, ESC_KEY].concat(), "{ended:?}");
-            }
-        }
-        assert_eq!(
-            freed(&[b"\x1b_e30=\x1b", b"\\", b"\x1b"]),
-            [b"\x1b_e30=\x1b\\", ESC_KEY].concat()
-        );
-        for ended in [&b"\x1b]5;x\x07"[..], b"\x1b[5~", b"\x1bOP", b"\x1bO ", b"\x1b\x7fa"] {
-            assert_eq!(freed(&[ended, b"\x1b"]), [ended, ESC_KEY].concat(), "{ended:?}");
-        }
-    }
-
-    #[test]
-    fn a_key_up_ends_an_open_sequence() {
-        let (actor, pipes) = win32_input_actor();
-        for cols in [100, 101] {
-            actor.handle.try_resize(Size::cells(30, cols)).expect("a resize");
-            std::thread::sleep(RESIZE_SETTLE * 2);
-            actor.handle.write_input(b"\x1b").expect("queued");
-            assert_eq!(pipes.written(KEY_UP.len() + ESC_KEY.len()), [KEY_UP, ESC_KEY].concat());
-            actor.handle.write_input(b"\x1b[5").expect("queued");
-            actor.handle.write_input(b"\x1b").expect("queued");
-            assert_eq!(pipes.written(4), b"\x1b[5\x1b");
+            assert_eq!(free_held_keys(chunk), chunk, "{chunk:?}");
         }
     }
 }
