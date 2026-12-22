@@ -133,6 +133,7 @@ on:
       - scripts/lib/native.sh
       - scripts/lib/ios-core-cache.sh
       - scripts/lib/ios-sim-cache.sh
+      - scripts/lib/ios-quiet-services.txt
       - scripts/ci-rust-toolchain.sh
       - build/pins.env
       - build/patches/ghostty-vt/**

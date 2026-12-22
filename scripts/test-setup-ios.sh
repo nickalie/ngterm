@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Tests of scripts/setup-ios.sh's boot helpers on a fake simctl and a fake top: PosterBoard's wallpaper work turned off
-# in a shut-down simulator before its boot, the wait for an idle Mac after a boot, and which boots get that wait. Runs
+# and the services no test uses disabled in a shut-down simulator before its boot, the wait for an idle Mac after a boot, and which boots get that wait. Runs
 # on any host (GNU or BSD tools).
 set -euo pipefail
 
@@ -28,8 +28,9 @@ fail() {
 # runs $1 in a shell with the helpers and the fakes: the fake simctl lists file $LISTING, or fails without one; the
 # fake top gives the idle percentages of file $IDLE
 run() {
-  bash -c '
+  ROOT="$source_root" bash -c '
     set -euo pipefail
+    NATIVE_ROOT="$ROOT"
     source "$1"
     SIMCTL_SECONDS=1
     RUNTIME_ID=com.apple.CoreSimulator.SimRuntime.iOS-27-0
@@ -105,6 +106,40 @@ for case in "" "$work/b.json"; do
     fail "a failed listing warns (${case:-no listing}): $out"
 done
 
+# before a boot, each quiet service is disabled in launchd's overrides, and the other entries stay
+overrides="$work/launchd/com.apple.CoreSimulator.SimDevice.A/disabled.plist"
+mkdir -p "$(dirname "$overrides")"
+python3 -I -c 'import plistlib, sys
+with open(sys.argv[1], "wb") as f: plistlib.dump({"com.apple.other": False, "com.apple.newsd": False}, f)' "$overrides"
+printf '# a comment\n\ncom.apple.chronod\ncom.apple.newsd\n' >"$work/services"
+out="$(SIM_LAUNCHD_ROOT="$work/launchd" QUIET_SERVICES_FILE="$work/services" run \
+  'disable_services_before_boot ngterm-tablet A' 2>&1)"
+[[ "$(plist "$overrides")" == \
+  "[('com.apple.chronod', True), ('com.apple.newsd', True), ('com.apple.other', False)]" ]] ||
+  fail "the quiet services are disabled: $(plist "$overrides")"
+[[ "$out" == "simulator ngterm-tablet (A): boots without 2 services no test uses" ]] || fail "it says how many: $out"
+
+# overrides that can't be written, or no list of services, only warn, and the boot goes on
+printf 'not a plist' >"$overrides"
+for services in "$work/services" "$work/missing"; do
+  out="$(SIM_LAUNCHD_ROOT="$work/launchd" QUIET_SERVICES_FILE="$services" run \
+    'disable_services_before_boot ngterm-tablet A; echo went-on' 2>&1)"
+  [[ "$out" == *"(A): couldn't disable its services; it boots with them"*went-on ]] || fail "it warns: $out"
+done
+
+# after a boot, only the quiet services that run are stopped
+# shellcheck disable=SC2016 # expanded by the inner shell
+out="$(QUIET_SERVICES_FILE="$work/services" CALLS="$work/calls" run '
+  simctl_bounded() {
+    shift 3
+    [[ "$*" != "launchctl list" ]] || { printf "PID\tStatus\tLabel\n12\t0\tcom.apple.newsd\n-\t0\tcom.apple.chronod\n9\t0\tcom.apple.x\n"; return; }
+    echo "$*" >>"$CALLS"
+  }
+  quiet_simulator ngterm-tablet A' 2>&1)"
+[[ "$(cat "$work/calls")" == "launchctl disable system/com.apple.newsd"$'\n'"launchctl bootout system/com.apple.newsd" ]] ||
+  fail "only a quiet service that runs is stopped: $(cat "$work/calls")"
+[[ "$out" == *"ran and were stopped: com.apple.newsd" ]] || fail "what was stopped is said: $out"
+
 # the idle percentage is that of top's second sample
 printf '84.21\n' >"$work/idle"
 [[ "$(IDLE="$work/idle" run 'host_cpu_idle')" == 84 ]] || fail "host_cpu_idle reads the second sample"
@@ -153,6 +188,7 @@ ready() {
     simulator_udid() { echo "U${2:+ $(cat "$STATE")}"; }
     boot_steps() { cat; }
     skip_wallpaper_work() { step wallpaper; }
+    disable_services_before_boot() { step disable; }
     quiet_simulator() { step quiet; }
     settle_after_boot() { step settle; }
     simctl_bounded() {
@@ -165,12 +201,12 @@ ready() {
   echo "$udid: $(tr '\n' ' ' <"$work/steps")"
 }
 
-# a boot of a shut-down simulator turns off the wallpaper work first, and the Mac settles after it
+# a boot of a shut-down simulator turns off the wallpaper work and the services first, and the Mac settles after it
 out="$(ready Shutdown 1)"
-[[ "$out" == "U: wallpaper boot quiet bootstatus quiet settle " ]] || fail "a boot settles after it: $out"
+[[ "$out" == "U: wallpaper disable boot bootstatus quiet settle " ]] || fail "a boot settles after it: $out"
 # a boot call that fails while bootstatus boots the simulator still settles
 out="$(ready Shutdown 0)"
-[[ "$out" == "U: wallpaper boot bootstatus quiet settle " ]] || fail "a boot by bootstatus settles: $out"
+[[ "$out" == "U: wallpaper disable boot bootstatus quiet settle " ]] || fail "a boot by bootstatus settles: $out"
 # a simulator that is up already does not wait
 out="$(ready Booted 0)"
 [[ "$out" == "U: wallpaper boot bootstatus quiet " ]] || fail "a simulator that is up does not settle: $out"

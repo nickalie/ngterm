@@ -1141,10 +1141,10 @@ piece is missing. Before it looks at the runtime, it waits until no runtime disk
 verifying, ...): a CI Mac mounts them for minutes after it starts, and until then the runtime and its simulators can
 disappear. An image that stays unusable does not stop it. `--simulator <name>`
 does the same right before a test run: it creates the simulator again if it is gone, boots it, prints how long the
-boot took, disables the simulator's own services that no test uses and that start processes of hundreds of MB at times
-of their own (widgets, Health, Shortcuts, Apple Intelligence, Siri's voices: `QUIET_SERVICES`) while it boots, before
-the widgets start, and again once it is up, and prints its UDID
-(`build-ios.sh`, `ios-sim-runner.sh` and `test-ios-e2e.sh` call it). Before a boot, it turns off PosterBoard's wallpaper
+boot took and prints its UDID (`build-ios.sh`, `ios-sim-runner.sh` and `test-ios-e2e.sh` call it). The simulator boots
+without its services that no test uses (widgets, mail, Siri, Health, iCloud: `scripts/lib/ios-quiet-services.txt`),
+which can stand a CI Mac still for up to an hour: the script disables them in the simulator's launchd overrides before
+the boot, and stops those that run all the same after it. A new test that needs one takes it off that list. Before a boot, it turns off PosterBoard's wallpaper
 work in the shut-down simulator: a new simulator renders about 400 MB of wallpaper snapshots in its first minutes, which
 took a CI Mac's render server to 5 GB of its 7 GB. PosterBoard skips that work while its `KEYNOTE_MODE` switch is on,
 and its first start would delete the switch unless the state it stashes (build, device type, file protections) is there
@@ -1153,7 +1153,7 @@ the Mac's CPUs are idle (`IOS_SIM_IDLE_PERCENT`, default 10, for `IOS_SIM_IDLE_Q
 `IOS_SIM_IDLE_SECONDS`, default 300) before it prints the UDID, so the tests do not start in the boot's own work; it
 prints each sample's idle percentage. It skips the wait when `top` gives no idle percentage at the start (not macOS's
 top); a later sample that it can't read counts as busy. `scripts/test-setup-ios.sh` tests both on a fake simctl and
-top, and `scripts/lint.sh` runs it. The wait for a boot has 15 minutes, after the boot call and the quieting while it boots; the boot time that it prints includes both. A boot that fails or runs out
+top, and `scripts/lint.sh` runs it. The wait for a boot has 15 minutes, after the boot call; the boot time that it prints includes both. A boot that fails or runs out
 of time prints the simulators' state and the Mac's load, and the simulator is made again and booted once more. The
 simctl calls that prepare or free a simulator (create, boot, delete, shutdown, uninstall, keychain reset, the
 keyboard's `defaults` spawn and the services' `launchctl` spawns) have 2 minutes each; the spawn of a test binary in

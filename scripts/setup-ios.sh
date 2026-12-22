@@ -39,19 +39,19 @@
 #        scripts/setup-ios.sh --simulator <name>
 #                                       make simulator <name> (IOS_SIM_PHONE_NAME or IOS_SIM_TABLET_NAME) ready for a
 #                                       run: wait for the runtime disk images, create the simulator again when it is
-#                                       gone, boot it, disable the simulator's services that no test uses
-#                                       (QUIET_SERVICES) while it boots and again once it is up, then print its UDID
-#                                       (build-ios.sh, ios-sim-runner.sh and test-ios-e2e.sh call it right before
-#                                       each test run).
+#                                       gone, disable the services that no test uses
+#                                       (lib/ios-quiet-services.txt) before its boot, boot it, stop those that run all
+#                                       the same, then print its UDID (build-ios.sh, ios-sim-runner.sh and
+#                                       test-ios-e2e.sh call it right before each test run).
 #                                       Before the boot of a shut-down simulator it writes PosterBoard's preferences
 #                                       that turn off its wallpaper work (POSTERBOARD_PY). After a boot that this run
 #                                       made, it waits until the Mac's CPUs are IOS_SIM_IDLE_PERCENT (10) idle for
 #                                       IOS_SIM_IDLE_QUIET_SECONDS (15) in a row, for up to IOS_SIM_IDLE_SECONDS
 #                                       (300); a wait that runs out only says so.
 #                                       It prints how long the boot took. A boot that fails, or whose wait is not
-#                                       done 15 minutes after the boot call and the quieting (IOS_SIM_BOOT_SECONDS sets
-#                                       another limit), prints the simulators' state and the Mac's load, and the
-#                                       simulator is deleted, made again and booted once more
+#                                       done 15 minutes after the boot call (IOS_SIM_BOOT_SECONDS sets another limit),
+#                                       prints the simulators' state and the Mac's load, and the simulator is
+#                                       deleted, made again and booted once more
 set -euo pipefail
 
 CHECK=0
@@ -308,16 +308,14 @@ BOOTED_HERE=0
 
 # Boot simulator $1 ($2, its UDID) and wait until it is up, for up to BOOT_SECONDS; say how long it took.
 boot_simulator() {
-  local name="$1" udid="$2" start=$SECONDS status=0
+  local name="$1" udid="$2" start=$SECONDS status=0 state
   echo "simulator $name ($udid): booting" >&2
   # set from the state before the boot: `bootstatus -b` boots the simulator also when the boot call fails or runs out
-  [[ "$(simulator_udid "$name" --state)" == "$udid Booted" ]] || BOOTED_HERE=1
+  state="$(simulator_udid "$name" --state)"
+  [[ "$state" == "$udid Booted" ]] || BOOTED_HERE=1
   skip_wallpaper_work "$name" "$udid"
-  # quieted while the boot migrates its data, before SpringBoard starts the widgets: after that the burst holds up each
-  # spawn for minutes and stood a CI Mac still for 243 s, long enough for the runner to lose its job (run 45969582599)
-  if simctl_bounded "$SIMCTL_SECONDS" boot "$udid" >/dev/null 2>&1; then
-    quiet_simulator "$name" "$udid"
-  fi
+  [[ "$state" != "$udid Shutdown" ]] || disable_services_before_boot "$name" "$udid"
+  simctl_bounded "$SIMCTL_SECONDS" boot "$udid" >/dev/null 2>&1 || true
   simctl_bounded "$BOOT_SECONDS" bootstatus "$udid" -b | boot_steps >&2 || status=$?
   if ((status == 124)); then
     echo "simulator $name ($udid): not up after $BOOT_SECONDS s" >&2
@@ -329,63 +327,75 @@ boot_simulator() {
   return "$status"
 }
 
-# The simulator's own services that no test uses and that start processes of 300-500 MB each at times of their own:
-# chronod renders the widgets (Health, Maps, News, Wallet, Calendar), healthappd and siriactionsd run Health and
-# Shortcuts work (BackgroundShortcutRunner, intents_helper), intelligenceflowd and intelligencecontextd Apple
-# Intelligence, sirittsd loads Siri's voices, photoanalysisd and newsd index photos and news. On a 7 GB CI Mac one such
-# burst mid-run took free memory from 49% to 25% with 532 MB of swap and stood the Mac still for 83 s; every read of
-# the app's screen failed, and XCTest's in-app query code aborted the app (nightly run 45820517849, 2026-11-26).
-QUIET_SERVICES=(com.apple.chronod com.apple.healthappd com.apple.siriactionsd com.apple.intelligenceflowd
-  com.apple.intelligencecontextd com.apple.sirittsd com.apple.photoanalysisd com.apple.newsd)
-
-# Disable the QUIET_SERVICES in simulator $1 ($2, its UDID), so they do not start again, and stop those that run. A
-# service already disabled is not disabled again, and it is stopped only while it runs (the runner readies its
-# simulator once per test binary, and a stop that fails mid-boot after its disable worked is tried again). A service
-# that this pass disables is always stopped, as it can load after the list is read. A service that the runtime does not
-# have or that does not run is left as it is: the run goes on without it. When launchctl does not list what runs, each
-# service counts as running. The simulator keeps no disabled service on disk to write before
-# its boot, so this runs once the boot starts and again once it is done (a spawn refused mid-boot). A spawn can take a
-# minute on a busy Mac, so the services are quieted side by side.
-quiet_simulator() {
-  local name="$1" udid="$2" label quieted="" stopped="" done_dir
-  done_dir="$(mktemp -d)"
-  # read from files, not pipes: a spawned launchctl that hangs could keep a pipe open after its simctl is stopped
-  simctl_bounded "$SIMCTL_SECONDS" spawn "$udid" launchctl print-disabled system >"$done_dir/disabled" 2>/dev/null ||
-    : >"$done_dir/disabled" &
-  simctl_bounded "$SIMCTL_SECONDS" spawn "$udid" launchctl list >"$done_dir/running" 2>/dev/null ||
-    rm -f "$done_dir/running" &
-  wait
-  for label in "${QUIET_SERVICES[@]}"; do
-    {
-      if grep -qF "\"$label\" => disabled" "$done_dir/disabled"; then
-        touch "$done_dir/$label"
-        ! service_runs "$done_dir/running" "$label" || stop_service "$udid" "$label" "$done_dir"
-      elif simctl_bounded "$SIMCTL_SECONDS" spawn "$udid" launchctl disable "system/$label" >/dev/null 2>&1; then
-        touch "$done_dir/$label"
-        stop_service "$udid" "$label" "$done_dir"
-      fi
-    } &
-  done
-  wait
-  for label in "${QUIET_SERVICES[@]}"; do
-    [[ ! -e "$done_dir/$label" ]] || quieted+="${quieted:+ }$label"
-    [[ ! -e "$done_dir/$label.stopped" ]] || stopped+="${stopped:+ }$label"
-  done
-  rm -rf "$done_dir"
-  echo "simulator $name ($udid): disabled ${quieted:-none} of ${#QUIET_SERVICES[@]} services no test uses;" \
-    "stopped ${stopped:-none}" >&2
+# The simulator's own services that no test uses, one launchd label a line. A booted iOS 27 simulator starts about 260
+# processes: widgets, mail, Siri, Health, iCloud. On a 3-CPU, 7 GB CI Mac they stood the Mac still for up to an hour on
+# image 20261216.0451 (load 360-600; actions/runner-images#15553), and before that image for 83 s mid-run (nightly run
+# 45820517849).
+QUIET_SERVICES_FILE="${QUIET_SERVICES_FILE:-$NATIVE_ROOT/scripts/lib/ios-quiet-services.txt}"
+quiet_services() {
+  grep '^com\.' "$QUIET_SERVICES_FILE"
 }
 
-# Stop service $2 in simulator $1 and mark it stopped in directory $3.
-stop_service() {
-  if simctl_bounded "$SIMCTL_SECONDS" spawn "$1" launchctl bootout "system/$2" >/dev/null 2>&1; then
-    touch "$3/$2.stopped"
+# Where a simulator's launchd keeps what `launchctl disable` turned off, and reads it when the simulator boots. Apple
+# does not document the path, so quiet_simulator checks after the boot what runs all the same.
+SIM_LAUNCHD_ROOT="${SIM_LAUNCHD_ROOT:-/private/var/tmp}"
+
+# Reads labels on stdin and marks each disabled in launchd's overrides file $1; its other entries stay.
+DISABLE_SERVICES_PY='
+import os
+import plistlib
+import sys
+
+path = sys.argv[1]
+labels = sys.stdin.read().split()
+if not labels:
+    sys.exit("no services to disable")
+current = {}
+if os.path.exists(path):
+    with open(path, "rb") as file:
+        current = plistlib.load(file)
+current.update(dict.fromkeys(labels, True))
+os.makedirs(os.path.dirname(path), exist_ok=True)
+with open(path + ".ngterm-new", "wb") as file:
+    plistlib.dump(current, file)
+os.replace(path + ".ngterm-new", path)
+print(len(labels))
+'
+
+# Disable the quiet services of the shut-down simulator $1 ($2, its UDID), so its boot never starts them: once it
+# boots, a `simctl spawn` of launchctl takes minutes. A failure only warns: quiet_simulator stops them after the boot.
+disable_services_before_boot() {
+  local name="$1" udid="$2" count
+  if count="$(quiet_services | python3 -I -c "$DISABLE_SERVICES_PY" \
+    "$SIM_LAUNCHD_ROOT/com.apple.CoreSimulator.SimDevice.$udid/disabled.plist")"; then
+    echo "simulator $name ($udid): boots without $count services no test uses" >&2
+  else
+    echo "simulator $name ($udid): couldn't disable its services; it boots with them" >&2
   fi
 }
 
-# Whether `launchctl list` output $1 lists service $2, or is missing (the list could not be read).
-service_runs() {
-  [[ ! -e "$1" ]] || awk -v label="$2" '$NF == label { found = 1 } END { exit !found }' "$1"
+# Disable and stop the quiet services that run in the booted simulator $1 ($2, its UDID): none when it booted without
+# them. A listing or a stop that fails only says so.
+quiet_simulator() {
+  local name="$1" udid="$2" label running="" work
+  work="$(mktemp -d)"
+  # read from a file, not a pipe: a spawned launchctl that hangs could keep a pipe open after its simctl is stopped
+  if ! simctl_bounded "$SIMCTL_SECONDS" spawn "$udid" launchctl list >"$work/list" 2>/dev/null; then
+    rm -rf "${work:?}"
+    echo "simulator $name ($udid): can't list its services; those that run stay" >&2
+    return 0
+  fi
+  while read -r label; do
+    awk -v label="$label" '$NF == label && $1 ~ /^[0-9]+$/ { found = 1 } END { exit !found }' "$work/list" || continue
+    running+="${running:+ }$label"
+    {
+      simctl_bounded "$SIMCTL_SECONDS" spawn "$udid" launchctl disable "system/$label" </dev/null >/dev/null 2>&1 || true
+      simctl_bounded "$SIMCTL_SECONDS" spawn "$udid" launchctl bootout "system/$label" </dev/null >/dev/null 2>&1 || true
+    } &
+  done < <(quiet_services)
+  wait
+  rm -rf "${work:?}"
+  echo "simulator $name ($udid): services no test uses that ran and were stopped: ${running:-none}" >&2
 }
 
 # PosterBoard's switch that skips its wallpaper work ("Keynote mode is enabled; we aren't going to prewarm anything",

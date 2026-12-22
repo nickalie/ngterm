@@ -1,0 +1,176 @@
+# The iOS simulator's own services that no test uses: scripts/setup-ios.sh disables them before a simulator boots.
+# One launchd label a line; a label that the runtime does not have is ignored.
+#
+# From simslim's default profile (https://github.com/MobAI-App/simslim v0.9.0, MIT: see NOTICE), without:
+# - what the app's tests use: assetsd (the photo picker), bird (the file importer);
+# - PosterBoard, whose work setup-ios.sh turns off with its own switch;
+# - its `store` and `web` categories, except passd (Wallet).
+# simslim leaves out what stalls a simulator when it is off, so do not add: routined, biomed, biomesyncd,
+# nanoprefsyncd.2, gamed (an XCUITest launch waits for it), assistantd.
+
+# widgets (chronod starts every widget extension)
+com.apple.chronod
+com.apple.liveactivitiesd
+com.apple.navd
+
+# Siri, Apple Intelligence, speech, on-device models
+com.apple.assistant_cdmd
+com.apple.assistant_service
+com.apple.corespeechd
+com.apple.generativeexperiencesd
+com.apple.intelligencecontextd
+com.apple.intelligenceflowd
+com.apple.intelligenceplatformd
+com.apple.intelligencetasksd
+com.apple.knowledgeconstructiond
+com.apple.mlhostd
+com.apple.mlruntimed
+com.apple.modelcatalogd
+com.apple.modelmanagerd
+com.apple.naturallanguaged
+com.apple.parsec-fbf
+com.apple.parsecd
+com.apple.proactiveeventtrackerd
+com.apple.siri.acousticsignature
+com.apple.siri.context.service
+com.apple.siriactionsd
+com.apple.siriinferenced
+com.apple.siriknowledged
+com.apple.sirittsd
+com.apple.speechmodeltrainingd
+com.apple.suggestd
+com.apple.textunderstandingd
+com.apple.voicebankingd
+com.apple.voiced
+
+# Spotlight
+com.apple.corespotlightservice
+com.apple.searchd
+com.apple.searchtoold
+com.apple.spotlightknowledged
+com.apple.spotlightknowledged.updater
+
+# iCloud and the Apple Account
+com.apple.SecureBackupDaemon
+com.apple.TrustedPeersHelper
+com.apple.akd
+com.apple.appleaccountd
+com.apple.appleaccounttransparencyd
+com.apple.appleidsetupd
+com.apple.cdpd
+com.apple.ckdiscretionaryd
+com.apple.cloudd
+com.apple.cloudphotod
+com.apple.cloudsettingssyncagent
+com.apple.communicationtrustd
+com.apple.icloudmailagent
+com.apple.icloudsubscriptionoptimizerd
+com.apple.protectedcloudstorage.protectedcloudkeysyncing
+com.apple.sosd
+com.apple.syncdefaultsd
+
+# Mail, Calendar, Contacts
+com.apple.calaccessd
+com.apple.contacts.postersyncd
+com.apple.contactsd
+com.apple.dataaccess.dataaccessd
+com.apple.email.maild
+com.apple.exchangesyncd
+com.apple.peopled
+com.apple.remindd
+
+# Family and Screen Time
+com.apple.FamilyControlsAgent
+com.apple.ScreenTimeAgent
+com.apple.ScreenTimeSettingsAgent
+com.apple.UsageTrackingAgent
+com.apple.askpermissiond
+com.apple.asktod
+com.apple.familycircled
+com.apple.familynotification
+
+# Health, Home, Fitness
+com.apple.activityawardsd
+com.apple.activitysharingd
+com.apple.finhealthd
+com.apple.fitcore
+com.apple.fitcore.session
+com.apple.fitnesscoachingd
+com.apple.fitnessintelligenced
+com.apple.healthappd
+com.apple.healthcontentd
+com.apple.healthd
+com.apple.healtheventsd
+com.apple.healthrecordsd
+com.apple.homed
+com.apple.homeeventsd
+
+# photo and media analysis
+com.apple.mediaanalysisd
+com.apple.mediaanalysisd.service
+com.apple.medialibraryd
+com.apple.mediastream.mstreamd
+com.apple.photoanalysisd
+com.apple.photosface
+
+# News, Weather, Maps, games
+com.apple.GameController.gamecontrollerd
+com.apple.MapKit.SnapshotService
+com.apple.Maps.geocorrectiond
+com.apple.Maps.mapspushd
+com.apple.Maps.mapssyncd
+com.apple.gamesaved
+com.apple.jetpackassetd
+com.apple.maps.destinationd
+com.apple.newsd
+com.apple.tipsd
+com.apple.weatherd
+
+# Messages and FaceTime
+com.apple.facetimemessagestored
+com.apple.identityservicesd
+com.apple.ids_simd
+com.apple.imautomatichistorydeletionagent
+com.apple.imcore.imtransferagent
+com.apple.imdpersistence.IMDPersistenceAgent
+com.apple.telephonyutilities.callservicesd
+
+# sharing and nearby devices
+com.apple.announced
+com.apple.avatarsd
+com.apple.carkitd
+com.apple.companiond
+com.apple.findmy.findmylocated
+com.apple.rapportd
+com.apple.sociallayerd
+com.apple.stickersd
+com.apple.tvremoted
+com.apple.wcd
+
+# ads, diagnostics, telemetry
+com.apple.ap.adprivacyd
+com.apple.ap.promotedcontentd
+com.apple.devicecheckd
+com.apple.diagnosticextensionsd
+com.apple.feedbackd
+com.apple.followupd
+com.apple.geoanalyticsd
+com.apple.purplebuddy.budd
+com.apple.rtcreportingd
+com.apple.securityuploadd
+com.apple.triald
+
+# others
+com.apple.StatusKitAgent
+com.apple.businessservicesd
+com.apple.coreidvd
+com.apple.countryd
+com.apple.deviceaccessd
+com.apple.ind
+com.apple.linkd
+com.apple.managedconfiguration.passcodenagd
+com.apple.merchantd
+com.apple.mobileassetd
+com.apple.replicatord
+com.apple.storagedatad
+com.apple.passd
