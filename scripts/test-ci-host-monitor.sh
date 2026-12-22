@@ -1,8 +1,8 @@
 #!/usr/bin/env bash
 # Tests scripts/ci-host-monitor.sh on stand-ins for the macOS tools it reads (sysctl, vm_stat, memory_pressure, df, ps,
 # top), on any host: each line has its load and memory, the first line and each line under the free limit name the
-# processes with the largest footprint (top's MEM, compressed pages included) and the most CPU, and the other lines
-# name none.
+# processes with the largest footprint (top's MEM, compressed pages included) and the most CPU and count the processes
+# by name, and the other lines name none.
 #
 # Usage: scripts/test-ci-host-monitor.sh
 set -euo pipefail
@@ -40,7 +40,13 @@ echo $((n + 1)) >"$count"
 free=(53 25 54)
 echo "System-wide memory free percentage: ${free[n]:-54}%"
 STUB
+# `ps -axo comm=` lists the processes' paths; `ps -axo %cpu=,comm=` their CPU too
 stub ps <<'STUB'
+if [[ "$2" == comm= ]]; then
+  printf "/usr/libexec/maild\n/usr/libexec/maild\n/usr/libexec/maild\n/usr/libexec/diagnosticd\n/Applications/Siri AI\n"
+  printf "/Applications/Siri AI\nlaunchd\n"
+  exit 0
+fi
 printf " 12.0 /usr/libexec/diagnosticd\n 49.1 /System/Library/ReportCrashService\n"
 STUB
 stub top <<'STUB'
@@ -83,6 +89,7 @@ ends_with() { [[ "$1" == *"$2" ]]; }
 lists_none() { [[ "$1" != *"|"* ]]; }
 processes=" | mem: NgTerm=1712M BackgroundShortc=415M healthappd=2048M logd=0M"
 processes+=" | cpu: ReportCrashService=49.1% diagnosticd=12.0%"
+processes+=" | procs: 7 maild=3 Siri AI=2 diagnosticd=1 launchd=1"
 
 check "the log starts with the machine" \
   has "$(head -n1 "$work/load.log")" "host: memory 7168 MB, 3 CPUs, disk free 35829 MB"

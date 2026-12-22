@@ -7,7 +7,8 @@
 # come round, which is how long the whole machine stood still (a sleeping shell is the last thing to be held up); the
 # load averages; memory_pressure's free percentage; the swap in use; and the pages paged, swapped and compressed
 # since the last line (vm_stat's pageins, pageouts, swapins, swapouts, compressions, decompressions). Every sixth line,
-# and each line whose free percentage is below LOW_FREE, adds the processes with the most memory and the most CPU. A
+# and each line whose free percentage is below LOW_FREE, adds the processes with the most memory and the most CPU, and
+# the number of processes with the names that have the most. A
 # process's memory is top's MEM, its footprint: under pressure the system compresses and swaps a process's pages, so
 # its resident size falls while its footprint does not (a nightly stall showed every process under 200 MB resident at
 # 25% free). It starts with the machine's memory, CPUs and free disk.
@@ -54,6 +55,16 @@ footprints() {
     }'
 }
 
+# the number of processes, then the 5 names with the most processes, as "name=count" pairs: a load of hundreds with
+# no process at full CPU (ios run 50380948072) can be many processes of one name
+process_counts() {
+  local names
+  names="$(ps -axo comm= | awk -F/ '{ print $NF }')"
+  printf ' %d' "$(grep -c . <<<"$names")"
+  LC_ALL=C sort <<<"$names" | uniq -c | LC_ALL=C sort -k1,1nr -k2 | head -5 |
+    awk '{ count = $1; $1 = ""; printf " %s=%d", substr($0, 2), count }'
+}
+
 # whether memory_pressure's free percentage $1 ("25%") is below LOW_FREE
 is_low() {
   [[ "${1%\%}" =~ ^[0-9]+$ ]] && ((${1%\%} < LOW_FREE))
@@ -83,7 +94,7 @@ while :; do
     line+=" $(tr '[:upper:]' '[:lower:]' <<<"$counter")=+$(($(vm_counter "$counter" "$stats") - $(vm_counter "$counter" "$previous")))"
   done
   if ((count % 6 == 0)) || is_low "$free"; then
-    line+=" | mem:$(top_memory) | cpu:$(top_cpu)"
+    line+=" | mem:$(top_memory) | cpu:$(top_cpu) | procs:$(process_counts)"
   fi
   echo "$line" >>"$LOG"
   previous="$stats"

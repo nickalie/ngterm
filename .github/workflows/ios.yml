@@ -51,7 +51,8 @@
 #   mobile/ios/build/retried-tests.txt) its result bundles are kept, and the failed snapshots' images
 #   (mobile/ios/build/snapshot-failures/) with the failed tests' attachments exported from the result bundles (each
 #   snapshot's reference, failure and difference images, the UI audits' screenshots), and the Mac's load samples with
-#   the runner's own log (mobile/ios/build/host-diagnostics/: scripts/ci-host-monitor.sh). This job gathers what those
+#   the runner's own log (mobile/ios/build/host-diagnostics/: scripts/ci-host-monitor.sh; core-tests keeps its load
+#   samples too). This job gathers what those
 #   jobs kept into `ios-results` and `ios-failure-diffs`, a directory per job (the jobs' own `ios-results-*` and
 #   `ios-failure-diffs-*` last a day);
 # - `passed`: the run's one verdict. It needs every job above but `results`, and scripts/ios-legs.py checks that each
@@ -277,12 +278,23 @@ jobs:
       - &ios-toolchain
         name: iOS toolchain (build/pins.env)
         run: scripts/setup-ios.sh
+      # as the unit and ui jobs do (see there): this job boots the phone simulator too
+      - name: sample the Mac's load in the background
+        run: nohup scripts/ci-host-monitor.sh mobile/ios/build/host-diagnostics/load.log </dev/null >/dev/null 2>&1 &
       - name: the core's Rust tests on the iOS simulator
         run: |
           eval "$(scripts/setup-ios.sh --check)"
           export CARGO_TARGET_AARCH64_APPLE_IOS_SIM_RUNNER="$PWD/scripts/ios-sim-runner.sh"
           cargo test -p ngterm-mobile --lib --target aarch64-apple-ios-sim
           cargo test -p ngterm-ghostty-vt --target aarch64-apple-ios-sim
+      - name: upload the Mac's load samples
+        if: failure() || cancelled()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: ios-failure-diffs-core-tests
+          path: mobile/ios/build/host-diagnostics/
+          if-no-files-found: ignore
+          retention-days: 1
 
   unit-phone:
     needs: core
@@ -556,7 +568,7 @@ jobs:
 
   # what the unit-* and ui jobs kept, under the names a run of one job gave them
   results:
-    needs: [unit-phone, unit-tablet, ui]
+    needs: [core-tests, unit-phone, unit-tablet, ui]
     if: always()
     runs-on: ubuntu-26.04
     timeout-minutes: 30
