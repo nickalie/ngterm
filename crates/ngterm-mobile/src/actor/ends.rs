@@ -75,6 +75,7 @@ async fn settle<T: Transport>(
                 return EndOutcome::Gone;
             }
             _ if question.shown_exited => return EndOutcome::Exited,
+            Told::Never if question.respawned => return EndOutcome::Runs,
             Told::Never => {
                 let gone = question.gone && relist(state, check).await == Some(false);
                 return if gone { EndOutcome::Gone } else { EndOutcome::Exited };

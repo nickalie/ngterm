@@ -3,8 +3,12 @@
 //! server while its app restarts. The actor asks the origin (`actor/ends.rs`); here is what each answer does to the pane.
 //!
 //! - The origin's `live list` decides, never `live tree`, which leaves out a session whose panes do not run.
-//! - An origin whose CLI has no `live list` cannot tell: the attach's own exit decides at once. Only there `live tree`
-//!   tells if an attach that found no live session lost its session.
+//! - A respawn that the origin reported before the exit can be of the program that just ended, so it starts no attach:
+//!   an attach that comes before the new program makes a session of the gone guard under the pane's name, which the
+//!   origin's own attach then joins and ends with.
+//! - An origin whose CLI has no `live list` cannot tell: a respawn reported before the exit attaches the pane again,
+//!   else the attach's own exit decides at once. Only there `live tree` tells if an attach that found no live session
+//!   lost its session.
 //! - A pane that runs attaches again, attach-only, and takes back the lead it had as after a lost link. When it did so
 //!   before and its last attach began less than [`SETTLE`] ago, it waits the next delay of the reconnect schedule
 //!   first. It shows no panel then, while its machine is connected: its origin answers.
@@ -60,6 +64,8 @@ pub(crate) struct Question {
     pub(crate) gone: bool,
     /// The app already shows that its program exited.
     pub(crate) shown_exited: bool,
+    /// See [`Exit::respawned`].
+    pub(crate) respawned: bool,
 }
 
 /// How an attach exited.
@@ -69,6 +75,8 @@ pub(super) struct Exit {
     pub(super) signal: Option<String>,
     /// Its output ended with the gone guard's line or the attach client's own failure line.
     pub(super) gone: bool,
+    /// The origin reported a respawn, of this program or of the next one, before the exit.
+    pub(super) respawned: bool,
 }
 
 /// The task that asks a pane's origin; dropping it stops the task.
@@ -106,20 +114,14 @@ impl<C> Shown<C> {
 }
 
 impl<C: Connection> Panes<C> {
-    /// The attach exited: it attaches again at once when the origin already reported a respawn, else the origin is asked
-    /// what the exit means, and nothing is reported yet.
+    /// The attach exited: the origin is asked what the exit means, and nothing is reported yet.
     pub(super) fn exited(&mut self, index: usize, exit: Exit) -> Handled {
         let shown = &mut self.shown[index];
         let events = shown.leave();
         shown.phase = Phase::Checking;
         shown.exited_lead = shown.lead.take().and_then(|lead| lead.reclaim_after_drop());
         shown.exit = exit;
-        if self.book.held(shown.local, shown.session) {
-            let mut events = events;
-            let lead = shown.reattachment();
-            events.extend(self.attach(index, lead, true));
-            return events.into();
-        }
+        shown.exit.respawned = self.book.held(shown.local, shown.session);
         Handled {
             events,
             check: Some(self.shown[index].check()),
@@ -134,6 +136,7 @@ impl<C: Connection> Panes<C> {
             peer: shown.endpoint.peer(),
             gone: shown.exit.gone,
             shown_exited: shown.phase == Phase::Exited,
+            respawned: shown.exit.respawned,
         })
     }
 

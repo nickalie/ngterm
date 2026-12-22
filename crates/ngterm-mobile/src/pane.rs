@@ -819,7 +819,13 @@ impl<C: Connection> Panes<C> {
             ChannelEnd::Lost(reason) => self.lost(index, reason).into(),
             ChannelEnd::Exit { code, signal } => {
                 let gone = gone && code == Some(1);
-                self.exited(index, Exit { code, signal, gone })
+                let exit = Exit {
+                    code,
+                    signal,
+                    gone,
+                    respawned: false,
+                };
+                self.exited(index, exit)
             }
         }
     }

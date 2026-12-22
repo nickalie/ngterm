@@ -182,7 +182,8 @@ fn a_restarted_pane_takes_back_the_lead_it_had_also_when_it_restarts_again_befor
 #[test]
 fn a_pane_whose_restart_the_origin_announces_takes_back_the_lead_it_had() {
     for announced_first in [false, true] {
-        let mut fixture = fixture(vec![pane_is("absent")]);
+        let listed = if announced_first { "running" } else { "absent" };
+        let mut fixture = fixture(vec![pane_is(listed)]);
         let stream = stream(&mut fixture, 0);
         let first = shown_as(&mut fixture, "leader");
         let led = lead_of(&first.command).nonce;
@@ -204,6 +205,36 @@ fn a_pane_whose_restart_the_origin_announces_takes_back_the_lead_it_had() {
         );
         assert!(!lead_of(&again.command).claim);
     }
+}
+
+#[test]
+fn a_restart_announced_after_the_pane_followed_it_starts_no_attach_ahead_of_the_next_program() {
+    let mut fixture = fixture(vec![pane_is("running"), pane_is("absent"), pane_is("running")]);
+    let stream = stream(&mut fixture, 0);
+    exit(shown_as(&mut fixture, "leader"), 1);
+    let second = fixture.attach();
+    let nonce = lead_of(&second.command).nonce;
+    send(&second.peer, &role_title(&nonce, "leader", 1));
+    while fixture.lead().0 != Some(PaneRole::Leader) {}
+    send(&stream.peer, &frame(3, Body::Respawn(counts(1))));
+    fixture.quiet();
+
+    exit(second, 1);
+    let third = fixture.attach();
+    assert_eq!(reads(&fixture), 3, "it attached before its origin ran the next program");
+    assert_eq!(reclaim_of(&third.command), Some(nonce));
+}
+
+#[test]
+fn a_restart_announced_by_an_origin_with_no_live_list_attaches_the_pane_again() {
+    let mut fixture = fixture(vec![Script::failing(64, "unknown subcommand")]);
+    let stream = stream(&mut fixture, 0);
+    let first = shown_as(&mut fixture, "leader");
+    send(&stream.peer, &frame(3, Body::Respawn(counts(1))));
+    fixture.quiet();
+    exit(first, 1);
+    let _again = fixture.attach();
+    assert!(told(&fixture).is_empty(), "the app heard of an end");
 }
 
 #[test]
