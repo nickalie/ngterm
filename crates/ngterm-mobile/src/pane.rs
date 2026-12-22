@@ -580,12 +580,12 @@ impl<C: Connection> Panes<C> {
         self.retry(key)
     }
 
-    /// What the session's origin reported about respawning its panes: an exited pane it can have respawned is to be
-    /// asked about now, and one that already waits to attach again attaches at once.
-    pub(crate) fn respawns(&mut self, reported: &Respawns) -> (Vec<MobileEvent>, Vec<EndCheck>) {
+    /// What the session's origin reported about respawning its panes: each exited pane it can have respawned is to be
+    /// asked about now.
+    pub(crate) fn respawns(&mut self, reported: &Respawns) -> Vec<EndCheck> {
         self.keep_counts(reported);
-        let mut due = Vec::new();
-        for (index, shown) in self.shown.iter().enumerate() {
+        let mut checks = Vec::new();
+        for shown in &mut self.shown {
             if !shown.is(&reported.machine_id, &reported.session_id) {
                 continue;
             }
@@ -598,19 +598,10 @@ impl<C: Connection> Panes<C> {
                 generation: generation.unwrap_or_default(),
             };
             if self.book.observe(mark, shown.local, shown.session, reported.seed) {
-                due.push(index);
+                checks.push(shown.check_again());
             }
         }
-        let (mut events, mut checks) = (Vec::new(), Vec::new());
-        for index in due {
-            if let Some(check) = self.shown[index].respawn_reported() {
-                checks.push(check);
-            } else {
-                let lead = self.shown[index].reattachment();
-                events.extend(self.attach(index, lead, true));
-            }
-        }
-        (events, checks)
+        checks
     }
 
     /// Keeps the session's latest counts: a snapshot's replace them, a respawn frame's update them (or replace them,
@@ -823,13 +814,7 @@ impl<C: Connection> Panes<C> {
             ChannelEnd::Lost(reason) => self.lost(index, reason).into(),
             ChannelEnd::Exit { code, signal } => {
                 let gone = gone && code == Some(1);
-                let exit = Exit {
-                    code,
-                    signal,
-                    gone,
-                    respawned: false,
-                };
-                self.exited(index, exit)
+                self.exited(index, Exit { code, signal, gone })
             }
         }
     }

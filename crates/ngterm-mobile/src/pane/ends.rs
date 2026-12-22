@@ -3,14 +3,15 @@
 //! server while its app restarts. The actor asks the origin (`actor/ends.rs`); here is what each answer does to the pane.
 //!
 //! - The origin's `live list` decides, never `live tree`, which leaves out a session whose panes do not run.
-//! - A respawn that the origin reports, before the exit or after it, only makes the app ask at once, unlike on desktop,
-//!   where it attaches the pane: it can be of the program that just ended. An attach that comes before the new program
-//!   makes a session of the gone guard under the pane's name, which the origin's own attach then joins and ends with.
+//! - A respawn that the origin reports only makes the app ask at once, unlike on desktop, where it attaches the pane: it
+//!   can be of the program that just ended. An attach that comes before the new program makes a session of the gone guard
+//!   under the pane's name, which the origin's own attach then joins and ends with.
 //! - An origin whose CLI has no `live list` cannot tell: a reported respawn attaches the pane again, else the attach's
 //!   own exit decides at once. Only there `live tree` tells if an attach that found no live session lost its session.
 //! - A pane that runs attaches again, attach-only, and takes back the lead it had as after a lost link. When it did so
 //!   before and its last attach began less than [`SETTLE`] ago, it waits the next delay of the reconnect schedule
-//!   first. It shows no panel then, while its machine is connected: its origin answers.
+//!   first, unless the origin reported a respawn. It shows no panel then, while its machine is connected: its origin
+//!   answers.
 //! - A pane that does not run is read a few times before it shows its exit: a restart ends the old program before it
 //!   starts the new one.
 //! - While the origin tells nothing, the pane shows the "reconnecting" panel, and a retry asks again at once.
@@ -20,9 +21,11 @@
 use std::rc::Rc;
 
 use ngterm_core::remote::reconnect::{SETTLE, retry_delay};
+use ngterm_core::remote::respawn::Entry;
 use ngterm_proto::RemotePeer;
 use tokio::sync::Notify;
 use tokio::task::AbortHandle;
+use uuid::Uuid;
 
 use super::{Handled, PaneEnd, PaneNotice, Panes, Phase, Shown};
 use crate::api::MobileEvent;
@@ -63,7 +66,7 @@ pub(crate) struct Question {
     pub(crate) gone: bool,
     /// The app already shows that its program exited.
     pub(crate) shown_exited: bool,
-    /// See [`Exit::respawned`].
+    /// The origin reported a respawn that no attach followed yet, of this program or of the next one.
     pub(crate) respawned: bool,
 }
 
@@ -74,8 +77,6 @@ pub(super) struct Exit {
     pub(super) signal: Option<String>,
     /// Its output ended with the gone guard's line or the attach client's own failure line.
     pub(super) gone: bool,
-    /// The origin reported a respawn that no attach followed yet, of this program or of the next one.
-    pub(super) respawned: bool,
 }
 
 /// The task that asks a pane's origin; dropping it stops the task.
@@ -103,10 +104,15 @@ impl<C> Shown<C> {
         matches!(self.phase, Phase::Checking | Phase::Exited)
     }
 
-    /// The origin reported a respawn of the pane: what to ask about it now, when its attach exited.
-    pub(super) fn respawn_reported(&mut self) -> Option<EndCheck> {
-        self.exit.respawned = true;
-        self.attach_exited().then(|| self.check())
+    /// What to ask the origin about its exited attach now, also when it already waits to attach again.
+    pub(super) fn check_again(&mut self) -> EndCheck {
+        if self.phase == Phase::Waiting {
+            if let Some(retry) = self.retry.take() {
+                retry.abort();
+            }
+            self.phase = Phase::Checking;
+        }
+        self.check()
     }
 
     fn check(&self) -> EndCheck {
@@ -126,7 +132,7 @@ impl<C: Connection> Panes<C> {
         shown.phase = Phase::Checking;
         shown.exited_lead = shown.lead.take().and_then(|lead| lead.reclaim_after_drop());
         shown.exit = exit;
-        shown.exit.respawned = self.book.held(shown.local, shown.session);
+        self.book.held(shown.local, shown.session);
         Handled {
             events,
             check: Some(self.shown[index].check()),
@@ -141,8 +147,12 @@ impl<C: Connection> Panes<C> {
             peer: shown.endpoint.peer(),
             gone: shown.exit.gone,
             shown_exited: shown.phase == Phase::Exited,
-            respawned: shown.exit.respawned,
+            respawned: self.respawned(shown.local),
         })
+    }
+
+    fn respawned(&self, local: Uuid) -> bool {
+        self.book.entry(local).is_some_and(Entry::due)
     }
 
     /// `task` asks the origin about the pane whose attach was `key`, its wait cut short through `hurry`.
@@ -175,7 +185,7 @@ impl<C: Connection> Panes<C> {
             return self.follow(index);
         }
         let shown = &mut self.shown[index];
-        if outcome == EndOutcome::Exited && shown.phase == Phase::Exited {
+        if matches!(outcome, EndOutcome::Exited | EndOutcome::Missing) && shown.phase == Phase::Exited {
             return Vec::new();
         }
         let mut events = shown.leave();
@@ -223,8 +233,9 @@ impl<C: Connection> Panes<C> {
     /// The origin runs the pane at `index`: it attaches again, at once or on the backoff.
     fn follow(&mut self, index: usize) -> Vec<MobileEvent> {
         let notes = self.notes.clone();
+        let respawned = self.respawned(self.shown[index].local);
         let shown = &mut self.shown[index];
-        let waits = if shown.attached_at.elapsed() < SETTLE {
+        let waits = if !respawned && shown.attached_at.elapsed() < SETTLE {
             shown.follows
         } else {
             0

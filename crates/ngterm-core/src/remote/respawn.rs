@@ -67,7 +67,9 @@ impl Entry {
         }
     }
 
-    fn due(&self) -> bool {
+    /// Whether the origin reported a respawn that no attach of the held pane followed yet.
+    #[must_use]
+    pub fn due(&self) -> bool {
         if !self.held || self.attempt.is_some() || self.failures >= RemoteRespawnBook::MAX_ATTEMPTS {
             return false;
         }
