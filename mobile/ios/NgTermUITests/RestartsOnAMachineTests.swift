@@ -22,8 +22,6 @@ internal final class RestartsOnAMachineTests: XCTestCase {
     private static let appStart = 4
     // well inside the time left to the app's own next read when the test taps
     private static let retryNowWait: TimeInterval = 12
-    // past the time the app takes to leave the first session and open the second
-    private static let programRuns = 90
     // around the 8 reads, 1 s apart, after which the app takes the end for an exit
     private static let exitAfter: ClosedRange<TimeInterval> = 4...25
     private static let coverWait: TimeInterval = 5
@@ -75,8 +73,9 @@ internal final class RestartsOnAMachineTests: XCTestCase {
         CatalogDriving.backToTheList(in: app)
         FakeApp.expect(CatalogDriving.row(name, in: app), "the restarted session's row")
         FakeApp.attachScreen("restarted-list")
-        let rows = app.buttons.matching(NSPredicate(format: "identifier == %@", "session-\(name)"))
-        XCTAssertLessThanOrEqual(rows.count, 1, "the restarted session has a second row")
+        // a session's row reads as one text, not as a button
+        let rows = app.staticTexts.matching(NSPredicate(format: "identifier == %@", "session-\(name)"))
+        XCTAssertEqual(rows.count, 1, "the restarted session's rows")
     }
 
     @MainActor
@@ -129,7 +128,7 @@ internal final class RestartsOnAMachineTests: XCTestCase {
         CatalogDriving.type(
             Self.functions + [
                 "ngtermctl session new --no-select --name \(name) --command "
-                    + "'echo program-runs; sleep \(Self.programRuns); echo program-ends; exit 3'",
+                    + "'sh -c \"echo program-runs; read key; echo program-ends; exit 3\"'",
                 #"(sleep \#(Self.armDelay); down; sed -i '' 's/"initialCommand"/"commandWait":true,&/' "#
                     + #""$W"/s/windows/*.json; up) >/dev/null 2>&1 &"#,
                 #"clear; echo program-ma""de"#,
@@ -145,6 +144,8 @@ internal final class RestartsOnAMachineTests: XCTestCase {
         row.tap()
         driveThePane(in: app)
         expectTerminal("program-runs", in: app)
+        // the program ends once it reads a line
+        CatalogDriving.type([""], in: app)
         expectTerminal("program-ends", in: app)
         let ended = Date()
         let exitCover = FakeApp.element(containing: Self.exited, in: app)

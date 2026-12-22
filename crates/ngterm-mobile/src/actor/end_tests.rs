@@ -20,11 +20,11 @@ use uuid::Uuid;
 use super::Command;
 use super::lead_tests::{reclaim_of, shown_as};
 use super::pane_tests::{
-    Fixture, LIVE_LIST, MACHINE, PANE, SESSION, SIZE, WAIT, daemon, lead_of, listing, reference, send,
+    Fixture, LIVE_LIST, MACHINE, PANE, SESSION, SIZE, WAIT, daemon, lead_of, listing, reference, role_title, send,
 };
 use super::presentation_tests::{Actor, local, settle};
 use crate::api::MobileEvent;
-use crate::pane::{PaneEnd, PaneNotice};
+use crate::pane::{PaneEnd, PaneNotice, PaneRole};
 use crate::presentation::CONNECTION_DOWN;
 use crate::transport::ChannelEnd;
 use crate::transport::fake::{Opened, Script};
@@ -214,6 +214,30 @@ fn a_restarted_pane_that_did_not_lead_takes_no_lead() {
     let again = fixture.attach();
     assert_eq!(reclaim_of(&again.command), None);
     assert!(!lead_of(&again.command).claim);
+}
+
+#[test]
+fn a_pane_that_lost_its_lead_after_a_restart_takes_back_no_lead_later() {
+    let exited = ChannelEnd::Exit {
+        code: Some(1),
+        signal: None,
+    };
+    for end in [exited, ChannelEnd::Lost("the channel was reset".to_owned())] {
+        let mut fixture = fixture(vec![pane_is("running")]);
+        let first = shown_as(&mut fixture, "leader");
+        let led = lead_of(&first.command).nonce;
+        exit(first, 1);
+        let second = fixture.attach();
+        assert_eq!(reclaim_of(&second.command), Some(led));
+        let nonce = lead_of(&second.command).nonce;
+        send(&second.peer, &role_title(&nonce, "follower", 1));
+        while fixture.lead().0 != Some(PaneRole::Follower) {}
+
+        block_on(second.peer.end(end));
+        let third = fixture.attach();
+        assert_eq!(reclaim_of(&third.command), None, "it took back a lead that it lost");
+        assert!(!lead_of(&third.command).claim);
+    }
 }
 
 #[test]

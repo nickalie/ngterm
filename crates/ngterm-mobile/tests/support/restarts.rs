@@ -5,6 +5,7 @@ use std::fs;
 use std::path::Path;
 use std::time::{Duration, Instant};
 
+use ngterm_core::remote::reconnect::SETTLE;
 use ngterm_mobile::{PaneNotice, PaneRole};
 
 use crate::catalog::signal;
@@ -178,7 +179,7 @@ pub(crate) fn a_pane_follows_two_restarts_in_a_row(world: &World, phone: &mut Cl
     }
     let took = started.elapsed();
     assert!(
-        took < SETTLED,
+        took < SETTLE,
         "the restarts took {took:?}: the second one is no quick one"
     );
     type_after_restart(phone, &session, &pane, AFTER_RESTART);
@@ -188,9 +189,6 @@ pub(crate) fn a_pane_follows_two_restarts_in_a_row(world: &World, phone: &mut Cl
     assert_eq!(phone.seen.notices[before.notices..], [], "a panel over the pane");
     before.same_rows(phone);
 }
-
-/// An attach this old has settled: a restart after it is followed at once.
-const SETTLED: Duration = Duration::from_secs(60);
 
 /// The program of a session that stays on its machine exits: the phone keeps the last screen for the time a restart can
 /// take, then shows the exit, with no panel, and still lists the session. A headless machine refuses `--wait`, so its
