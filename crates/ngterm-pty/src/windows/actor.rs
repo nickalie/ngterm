@@ -24,12 +24,13 @@
 //! After the console host parsed one win32-input-mode sequence (the key-up is one), it holds a write that ends in an
 //! ESC, in an ESC and a character that starts a longer sequence (Alt+[, Alt+O), or in an ESC and a DEL
 //! (Alt+Backspace), as a sequence cut in two, for the life of the console (`StateMachine::ProcessString`,
-//! `_EventEscape` and `EncounteredWin32InputModeSequence` in microsoft/terminal, src/terminal/parser). The next
-//! win32-input-mode sequence drops what it holds. Thus from the first key-up on, all such keys at the end of a write
-//! go as their own win32-input-mode press and release ([`split_held_keys`]). A program that reads VT input gets the
-//! bare bytes. A program that reads key records gets the same character with Alt, but with the key code of the US
-//! layout and with no records of the Alt and Shift keys. Alt+Esc goes as two Esc, as the console host drops its
-//! win32-input-mode form. A handoff needs no state for this: the new owner's first write leads with a key-up.
+//! `_EventEscape` and `EncounteredWin32InputModeSequence` in microsoft/terminal, src/terminal/parser). Control
+//! characters after such a key (a Backspace, an Enter) do not end the hold. The next win32-input-mode sequence drops
+//! what it holds. Thus from the first key-up on, all such keys at the end of a write go as their own win32-input-mode
+//! press and release, and the control characters after them stay bare ([`split_held_keys`]). A program that reads VT
+//! input gets the bare bytes. A program that reads key records gets the same character with Alt, but with the key code
+//! of the US layout and with no records of the Alt and Shift keys. Alt+Esc goes as two Esc, as the console host drops
+//! its win32-input-mode form. A handoff needs no state for this: the new owner's first write leads with a key-up.
 
 use std::fs::File;
 use std::io::{self, Read, Write};
@@ -190,17 +191,33 @@ fn alt_key(character: u8) -> Option<Vec<u8>> {
     Some([event(1), event(0)].concat().into_bytes())
 }
 
-/// `chunk` without the key at its end that the console host would hold (module docs), and that key as
-/// win32-input-mode; `None` if its end is no such key.
-fn split_last_held_key(chunk: &[u8]) -> Option<(&[u8], Vec<u8>)> {
-    match chunk {
-        [rest @ .., 0x1b] => Some((rest, ESC_KEY.to_vec())),
-        [rest @ .., 0x1b, character] => Some((rest, alt_key(*character)?)),
-        _ => None,
+/// Whether the console host still holds an ESC and `character` after it read `next`, a control character.
+fn holds_through(character: u8, next: u8) -> bool {
+    const BEL: u8 = 0x07;
+    const CAN: u8 = 0x18;
+    const SUB: u8 = 0x1a;
+    match (character, next) {
+        (_, 0x7f) => true,
+        (0x7f, _) | (_, CAN | SUB) | (b']', BEL) => false,
+        _ => next < 0x20,
     }
 }
 
-/// `chunk` without all the held keys at its end, and those keys as win32-input-mode, in their order.
+/// `chunk` without the last key that the console host would hold (module docs), and that key as win32-input-mode with
+/// the control characters after it; `None` if the host holds no key at its end.
+fn split_last_held_key(chunk: &[u8]) -> Option<(&[u8], Vec<u8>)> {
+    let (rest, held) = chunk.split_at(chunk.iter().rposition(|byte| *byte == 0x1b)?);
+    let [character, controls @ ..] = &held[1..] else {
+        return Some((rest, ESC_KEY.to_vec()));
+    };
+    if !controls.iter().all(|next| holds_through(*character, *next)) {
+        return None;
+    }
+    Some((rest, [&alt_key(*character)?, controls].concat()))
+}
+
+/// `chunk` without all the held keys at its end, and those keys as win32-input-mode with the control characters after
+/// them, in their order.
 fn split_held_keys(chunk: &[u8]) -> (&[u8], Vec<u8>) {
     let mut rest = chunk;
     let mut keys = Vec::new();
@@ -1510,6 +1527,11 @@ mod tests {
             (b"\x1b\x1b[", b"", &[ESC_KEY, alt_bracket]),
             (b"\x1b[\x1b", b"", &[alt_bracket, ESC_KEY]),
             (b"a\x1b[\x1b\x7f", b"a", &[alt_bracket, alt_backspace]),
+            (b"\x1b\x7f\x7f", b"", &[alt_backspace, b"\x7f"]),
+            (b"\x1b\x7f\x7f\x1b", b"", &[alt_backspace, b"\x7f", ESC_KEY]),
+            (b"\x1b\x1b\x7f\x7f", b"", &[ESC_KEY, alt_backspace, b"\x7f"]),
+            (b"\x1b[\x7f\x7f", b"", &[alt_bracket, b"\x7f\x7f"]),
+            (b"\x1b[\r\x1b[\t", b"", &[alt_bracket, b"\r", alt_bracket, b"\t"]),
         ] {
             assert_eq!(split_held_keys(chunk), (rest, keys.concat()), "{chunk:?}");
         }
@@ -1523,6 +1545,11 @@ mod tests {
             b"\x1bOP",
             b"\x1b[200~x\x1b[201~",
             b"\x1b_e30=\x1b\\",
+            b"\x1ba\x7f",
+            b"\x1b[A\r",
+            b"\x1b\x7f\r",
+            b"\x1b]\x07",
+            b"\x1b[\x18",
         ] {
             assert_eq!(split_held_keys(chunk), (chunk, Vec::new()), "{chunk:?}");
         }
