@@ -20,6 +20,14 @@
 //! write goes out leads the next write too, and the first write over a handed-over console leads with a key-up for a
 //! resize its giver did not lead. Only a console host that asked for win32-input-mode gets the key-up, as only it
 //! reads the sequence.
+//!
+//! After the console host parsed one win32-input-mode sequence (the key-up is one), it holds a write that ends in an
+//! ESC, or in an ESC and a character that starts a longer sequence (Alt+[, Alt+O), as a sequence cut in two, for the
+//! life of the console (`StateMachine::ProcessString` and `EncounteredWin32InputModeSequence` in
+//! microsoft/terminal, src/terminal/parser). Thus from the first key-up on, such an end goes as the key's own
+//! win32-input-mode press and release ([`split_held_key`]): the console host makes the same key event of it as of
+//! the bare bytes, so a program that reads VT input gets the bare bytes. Alt+Esc goes as two Esc, as the console host
+//! drops its win32-input-mode form. A handoff needs no state for this: the new owner's first write leads with a key-up.
 
 use std::fs::File;
 use std::io::{self, Read, Write};
@@ -50,6 +58,8 @@ const RESIZE_SETTLE: Duration = Duration::from_millis(50);
 const KEY_UP: &[u8] = b"\x1b[0;0;0;0;0;1_";
 /// The most key-ups one write leads with, however many resizes came before it.
 const MAX_KEY_UPS: u8 = 4;
+/// The Esc key as win32-input-mode's press and release.
+const ESC_KEY: &[u8] = b"\x1b[27;1;27;1;0;1_\x1b[27;1;27;0;0;1_";
 /// What a console host that reads win32-input-mode writes as it starts.
 const WIN32_INPUT_MODE: &[u8] = b"\x1b[?9001h";
 
@@ -154,6 +164,36 @@ impl Win32InputWatch {
         let keep = self.tail.len().saturating_sub(WIN32_INPUT_MODE.len() - 1);
         self.tail.drain(..keep);
         self.seen
+    }
+}
+
+/// Alt and `character` as win32-input-mode's press and release, for the characters that start a longer sequence after
+/// an ESC; the key codes are the US layout's.
+fn alt_key(character: u8) -> Option<Vec<u8>> {
+    const ALT: u8 = 0x02;
+    const ALT_SHIFT: u8 = 0x12;
+    let (key, scan, state) = match character {
+        b'[' => (0xDB, 26, ALT),
+        b']' => (0xDD, 27, ALT),
+        b'O' => (b'O', 24, ALT_SHIFT),
+        b'P' => (b'P', 25, ALT_SHIFT),
+        b'X' => (b'X', 45, ALT_SHIFT),
+        b'^' => (b'6', 7, ALT_SHIFT),
+        b'_' => (0xBD, 12, ALT_SHIFT),
+        _ => return None,
+    };
+    let event = |down: u8| format!("\x1b[{key};{scan};{character};{down};{state};1_");
+    Some([event(1), event(0)].concat().into_bytes())
+}
+
+/// `chunk` without the key at its end that the console host would hold (module docs), and that key as
+/// win32-input-mode.
+fn split_held_key(chunk: &[u8]) -> (&[u8], Vec<u8>) {
+    match chunk {
+        [rest @ .., 0x1b, 0x1b] => (rest, ESC_KEY.repeat(2)),
+        [rest @ .., 0x1b] => (rest, ESC_KEY.to_vec()),
+        [rest @ .., 0x1b, character] => alt_key(*character).map_or((chunk, Vec::new()), |key| (rest, key)),
+        _ => (chunk, Vec::new()),
     }
 }
 
@@ -720,14 +760,23 @@ fn next_chunk(shared: &Shared) -> Option<Vec<u8>> {
 }
 
 /// Write the outbox into the console's input pipe, a chunk at a time, until it closes or a write fails; a chunk
-/// after a resize leads with [`Inner::resize_lead`].
+/// after a resize leads with [`Inner::resize_lead`], and from the first lead on, a key at its end goes as
+/// [`split_held_key`] says.
 fn write_loop(shared: &Shared, inner: &Inner) {
+    let mut sent_key_up = false;
     while let Some(chunk) = next_chunk(shared) {
         let mut writer = &inner.input;
         let lead = inner.resize_lead();
+        sent_key_up |= !lead.is_empty();
+        let (bytes, key) = if sent_key_up {
+            split_held_key(&chunk)
+        } else {
+            (chunk.as_slice(), Vec::new())
+        };
         let result = writer
             .write_all(&lead)
-            .and_then(|()| writer.write_all(&chunk))
+            .and_then(|()| writer.write_all(bytes))
+            .and_then(|()| writer.write_all(&key))
             .and_then(|()| writer.flush());
         shared.outbox().busy = false;
         shared.outbox_changed.notify_all();
@@ -1393,5 +1442,66 @@ mod tests {
         actor.handle.try_resize(Size::cells(30, 100)).expect("a resize");
         actor.handle.write_input(b"a").expect("queued");
         assert_eq!(pipes.written(1), b"a");
+    }
+
+    #[test]
+    fn an_esc_goes_bare_until_a_resize_and_as_a_win32_key_ever_after() {
+        let (actor, pipes) = win32_input_actor();
+        actor.handle.write_input(b"\x1b").expect("queued");
+        assert_eq!(pipes.written(1), b"\x1b");
+        actor.handle.try_resize(Size::cells(30, 100)).expect("a resize");
+        for lead in [KEY_UP, b"", b""] {
+            actor.handle.write_input(b"\x1b").expect("queued");
+            assert_eq!(pipes.written(lead.len() + ESC_KEY.len()), [lead, ESC_KEY].concat());
+        }
+    }
+
+    #[test]
+    fn an_esc_goes_as_a_win32_key_to_a_handed_over_console() {
+        let (mut master, pipes) = piped_master();
+        master.win32_input_mode = true;
+        let actor = start(master, |_| {});
+        actor.handle.write_input(b"\x1b").expect("queued");
+        assert_eq!(pipes.written(KEY_UP.len() + ESC_KEY.len()), [KEY_UP, ESC_KEY].concat());
+    }
+
+    #[test]
+    fn a_console_host_without_win32_input_mode_gets_the_bare_esc() {
+        let (master, pipes) = piped_master();
+        let actor = start(master, |_| {});
+        actor.handle.try_resize(Size::cells(30, 100)).expect("a resize");
+        actor.handle.write_input(b"\x1b").expect("queued");
+        actor.handle.write_input(b"\x1b[").expect("queued");
+        assert_eq!(pipes.written(3), b"\x1b\x1b[");
+    }
+
+    #[test]
+    fn only_a_key_a_console_host_holds_leaves_the_end_of_a_write() {
+        let alt_bracket = b"\x1b[219;26;91;1;2;1_\x1b[219;26;91;0;2;1_";
+        let alt_o = b"\x1b[79;24;79;1;18;1_\x1b[79;24;79;0;18;1_";
+        for (chunk, rest, key) in [
+            (&b"\x1b"[..], &b""[..], ESC_KEY.to_vec()),
+            (b"\x1b\x1b", b"", ESC_KEY.repeat(2)),
+            (b"text\x1b", b"text", ESC_KEY.to_vec()),
+            (b"\x1b[", b"", alt_bracket.to_vec()),
+            (b"text\x1bO", b"text", alt_o.to_vec()),
+        ] {
+            assert_eq!(split_held_key(chunk), (rest, key), "{chunk:?}");
+        }
+        for character in *b"[]OPX^_" {
+            assert!(split_held_key(&[0x1b, character]).0.is_empty(), "{character}");
+        }
+        for chunk in [
+            &b""[..],
+            b"a",
+            b"\x1ba",
+            b"\x1b\r",
+            b"\x1b[A",
+            b"\x1bOP",
+            b"\x1b[200~x\x1b[201~",
+            b"\x1b_e30=\x1b\\",
+        ] {
+            assert_eq!(split_held_key(chunk), (chunk, Vec::new()), "{chunk:?}");
+        }
     }
 }
