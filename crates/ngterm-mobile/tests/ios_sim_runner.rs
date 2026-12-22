@@ -2,9 +2,9 @@
 //! `scripts/setup-ios.sh --simulator`, which the runner and `scripts/build-ios.sh` call right before each test run.
 //!
 //! `--simulator <name>` waits while a runtime disk image is in a transition, creates the simulator on the pinned runtime
-//! again when it is gone, boots it, makes sure that simctl lists it as booted, disables and stops the simulator's
-//! services that no test uses while it boots and again once it is up (a launchctl that refuses one leaves it running and
-//! the run goes on; one already disabled is only stopped while it runs), and prints only its UDID. The runner
+//! again when it is gone, disables the simulator's services that no test uses in its launchd overrides, boots it, makes
+//! sure that simctl lists it as booted, disables and stops those services that run all the same (a list or a stop that
+//! fails leaves them running and the run goes on), and prints only its UDID. The runner
 //! then runs the executable on that phone through `xcrun simctl spawn` with its arguments, forwards `RUST_BACKTRACE`
 //! and `RUST_TEST_*` (as `SIMCTL_CHILD_*`) and nothing else, and exits with the executable's status.
 //!
@@ -12,8 +12,8 @@
 //! that holds nothing else but `/usr/bin` and `/bin`, in a cleared environment, so nothing here needs a simulator. The stub
 //! `xcrun` logs each call and keeps the simulators in a file (its `-f simctl` names a stub `simctl` that calls it
 //! back): `simctl create` adds one, `simctl boot` refuses one that is booted, and `simctl bootstatus` marks one booted
-//! unless the case says the boot does not take. Its `simctl spawn` of launchctl exits with the status the case asks for
-//! it (a `bootout` or `list` fails when the case says so), keeps each service it disables, lists the services that run and
+//! unless the case says the boot does not take; that boot starts no service that the overrides disable. Its
+//! `simctl spawn` of launchctl fails for the verbs that the case names, lists the services that run and
 //! takes out each one it stops; any other `simctl spawn` prints what the spawned process would get and exits with the
 //! status the case asks for. The stub `top` reports the Mac's CPU idle that the case gives, with no 5 s between its
 //! samples, and the wait for an idle Mac needs no quiet time (`IOS_SIM_IDLE_QUIET_SECONDS=0`). The
@@ -100,13 +100,10 @@ mod host {
         pub(super) status: i32,
         /// Whether `xcrun -f simctl` prints the path of simctl, as Xcode's xcrun does.
         pub(super) finds_simctl: bool,
-        /// The exit status of `simctl spawn <udid> launchctl`.
-        pub(super) launchctl_status: i32,
-        /// The services that `launchctl print-disabled system` lists as disabled.
-        pub(super) disabled: Vec<&'static str>,
-        /// The `launchctl` verbs (`bootout`, `list`) that fail, as a spawn that times out mid-boot does.
+        /// The `launchctl` verbs (`disable`, `bootout`, `list`) that fail, as a spawn that times out does.
         pub(super) failing: Vec<&'static str>,
-        /// The services that `launchctl list` lists as running until a `launchctl bootout` stops them.
+        /// The services that `launchctl list` lists as running, unless the overrides disabled them before the boot, until a
+        /// `launchctl bootout` stops them.
         pub(super) running: Vec<&'static str>,
         /// The CPU idle percentage that each `top` call reports, as macOS's top does; the last one repeats. None makes
         /// `top` fail as Linux's does on macOS's options.
@@ -123,8 +120,6 @@ mod host {
                 boots: true,
                 status: 0,
                 finds_simctl: true,
-                launchctl_status: 0,
-                disabled: Vec::new(),
                 failing: Vec::new(),
                 running: QUIET.to_vec(),
                 idle: Some(vec![90]),
@@ -179,7 +174,12 @@ mod host {
         let failing = world.failing.join(" ");
         let boot = if world.boots {
             r#"sed "s/($3) (Shutdown)/($3) (Booted)/" "$STUB_DIR/devices" >"$STUB_DIR/devices.new"
-  mv "$STUB_DIR/devices.new" "$STUB_DIR/devices""#
+  mv "$STUB_DIR/devices.new" "$STUB_DIR/devices"
+  for label in "$STUB_DIR"/running/*; do
+    if grep -qsF "<key>${label##*/}</key>" "$STUB_DIR/launchd/com.apple.CoreSimulator.SimDevice.$3/disabled.plist"; then
+      rm -f "$label"
+    fi
+  done"#
         } else {
             ":"
         };
@@ -207,23 +207,18 @@ case "$1 $2" in
   {boot}
     exit 0 ;;
   'simctl spawn')
-    if [ "$4 $5" = 'launchctl print-disabled' ]; then cat "$STUB_DIR/disabled"; fi
-    if [ "$4 $5 {launchctl_status}" = 'launchctl disable 0' ]; then
-      printf '\t\t"%s" => disabled\n' "${{6#system/}}" >>"$STUB_DIR/disabled"
-    fi
     if [ "$4" = launchctl ]; then case " {failing} " in *" $5 "*) exit 5 ;; esac; fi
     if [ "$4 $5" = 'launchctl list' ]; then
       printf 'PID\tStatus\tLabel\n'
       for label in "$STUB_DIR"/running/*; do [ -e "$label" ] && printf '1\t0\t%s\n' "${{label##*/}}"; done
     fi
-    if [ "$4 $5 {launchctl_status}" = 'launchctl bootout 0' ]; then rm -f "$STUB_DIR/running/${{6#system/}}"; fi
-    if [ "$4" = launchctl ]; then exit {launchctl_status}; fi
+    if [ "$4 $5" = 'launchctl bootout' ]; then rm -f "$STUB_DIR/running/${{6#system/}}"; fi
+    if [ "$4" = launchctl ]; then exit 0; fi
     env | grep '^SIMCTL_CHILD_' | sort; exit {} ;;
 esac
 exit 0
 "#,
             world.status,
-            launchctl_status = world.launchctl_status,
         )
     }
 
@@ -249,14 +244,6 @@ exit 0
         for label in &world.running {
             fs::write(scratch.path().join("running").join(label), "").unwrap();
         }
-        let disabled = world.disabled.iter().fold(String::new(), |listing, label| {
-            listing + "\t\t\"" + label + "\" => disabled\n"
-        });
-        fs::write(
-            scratch.path().join("disabled"),
-            format!("\tdisabled services = {{\n{disabled}\t}}\n"),
-        )
-        .unwrap();
         write_stub(
             &stubs,
             "uname",
@@ -291,6 +278,7 @@ exit 0
             .env("TMPDIR", scratch.path())
             .env("NGTERM_VENDOR", scratch.path().join("vendor"))
             .env("STUB_DIR", scratch.path())
+            .env("SIM_LAUNCHD_ROOT", scratch.path().join("launchd"))
             .env("STUB_DEVELOPER_DIR", &developer_dir)
             .env("IOS_SIM_IDLE_QUIET_SECONDS", "0");
         for (name, value) in env {
@@ -324,8 +312,8 @@ exit 0
         call.starts_with("simctl spawn ") && call.contains(" launchctl ")
     }
 
-    /// The services that `--simulator` disables and stops in simulator `udid`: those whose processes took a CI Mac's
-    /// free memory to 25% mid-run (nightly run 45820517849).
+    /// Some of the services in `scripts/lib/ios-quiet-services.txt`: those whose processes took a CI Mac's free memory to
+    /// 25% mid-run (nightly run 45820517849).
     pub(super) const QUIET: [&str; 8] = [
         "com.apple.chronod",
         "com.apple.healthappd",
@@ -337,40 +325,32 @@ exit 0
         "com.apple.newsd",
     ];
 
-    /// The launchctl calls that quiet simulator `udid` when none of its services is disabled yet and all run, as the
-    /// stub xcrun logs them (sorted): the reads of what is disabled and what runs, then a disable and a stop for each
-    /// service.
+    /// The launchctl calls that quiet the booted simulator `udid` when all of QUIET run, as the stub xcrun logs them
+    /// (sorted): the list of what runs, then a disable and a stop for each service.
     pub(super) fn quieting(udid: &str) -> Vec<String> {
         QUIET
             .iter()
             .flat_map(|label| {
                 ["disable", "bootout"].map(|verb| format!("simctl spawn {udid} launchctl {verb} system/{label}"))
             })
-            .chain(reading(udid))
+            .chain([listing(udid)])
             .collect::<std::collections::BTreeSet<_>>()
             .into_iter()
             .collect()
     }
 
-    /// The launchctl calls that quiet simulator `udid` again when all its services are disabled and none runs, as the
-    /// stub xcrun logs them (sorted): only the reads of what is disabled and what runs.
-    pub(super) fn reading(udid: &str) -> Vec<String> {
-        vec![
-            format!("simctl spawn {udid} launchctl list"),
-            format!("simctl spawn {udid} launchctl print-disabled system"),
-        ]
+    /// The one launchctl call for simulator `udid` when no quiet service runs.
+    pub(super) fn listing(udid: &str) -> String {
+        format!("simctl spawn {udid} launchctl list")
     }
 
-    /// The calls that boot simulator `udid` from shut down: its boot, the quieting while it boots, the wait for the
-    /// boot, then the quieting that finds every service disabled and stopped.
+    /// The calls that boot simulator `udid` from shut down: none of its quiet services starts, so none is stopped.
     pub(super) fn boot_and_quiet(udid: &str) -> Vec<String> {
-        [
-            vec![format!("simctl boot {udid}")],
-            quieting(udid),
-            vec![format!("simctl bootstatus {udid} -b")],
-            reading(udid),
+        vec![
+            format!("simctl boot {udid}"),
+            format!("simctl bootstatus {udid} -b"),
+            listing(udid),
         ]
-        .concat()
     }
 
     /// macOS's `top -l 2 -s 5 -n 0`: two samples, the second with the next idle percentage of `$STUB_DIR/idle`, and no
@@ -412,8 +392,8 @@ printf 'Processes: 1 total\nCPU usage: 1.0%% user, 2.0%% sys, %s.00%% idle\n' "$
 use std::process::Command;
 
 use host::{
-    NEW_UDID, QUIET, UDID, World, boot_and_quiet, images, is_launchctl, pin, quieting, reading, repo_root, runner,
-    runtime_id, runtime_line, simulator,
+    NEW_UDID, UDID, World, boot_and_quiet, images, pin, quieting, repo_root, run_script, runner, runtime_id,
+    runtime_line, simulator,
 };
 
 #[test]
@@ -441,7 +421,7 @@ fn it_runs_the_executable_on_the_pinned_phone_and_forwards_only_rusts_test_varia
             )],
         ]
         .concat(),
-        "boots the pinned runtime's simulator, quiets it, then spawns the executable on it by absolute path"
+        "boots the pinned runtime's simulator without its quiet services, then spawns the executable on it by absolute path"
     );
     let stdout = run.stdout();
     assert_eq!(
@@ -591,30 +571,53 @@ fn simulator_prints_only_the_udid_of_the_booted_simulator() {
     );
 }
 
+/// The pinned phone, up already, with every quiet service running.
+fn booted() -> World {
+    World {
+        devices: host::devices().replace(&format!("({UDID}) (Shutdown)"), &format!("({UDID}) (Booted)")),
+        ..World::ready()
+    }
+}
+
 #[test]
-fn simulator_says_which_services_it_disabled() {
+fn a_shut_down_simulator_boots_without_the_services_no_test_uses() {
     let run = simulator(&World::ready(), &pin("IOS_SIM_PHONE_NAME"));
     assert!(run.output.status.success(), "{}", run.stderr());
+    assert_eq!(run.changes(), boot_and_quiet(UDID));
     let stderr = run.stderr();
-    let all = "com.apple.chronod com.apple.healthappd com.apple.siriactionsd com.apple.intelligenceflowd \
-               com.apple.intelligencecontextd com.apple.sirittsd com.apple.photoanalysisd com.apple.newsd";
-    assert!(
-        stderr.contains(&format!(
-            "({UDID}): disabled {all} of 8 services no test uses; stopped {all}\n"
-        )),
-        "{stderr}"
+    assert!(stderr.contains(&format!("({UDID}): boots without ")), "{stderr}");
+    assert!(stderr.contains("that ran and were stopped: none\n"), "{stderr}");
+}
+
+#[test]
+fn services_that_could_not_be_disabled_before_the_boot_are_stopped_after_it() {
+    let run = run_script(
+        &World::ready(),
+        "setup-ios.sh",
+        &["--simulator", &pin("IOS_SIM_PHONE_NAME")],
+        &[("SIM_LAUNCHD_ROOT", "/dev/null")],
+    );
+    assert!(run.output.status.success(), "{}", run.stderr());
+    assert_eq!(run.stdout(), format!("{UDID}\n"));
+    assert_eq!(
+        run.changes(),
+        [
+            vec![format!("simctl boot {UDID}"), format!("simctl bootstatus {UDID} -b")],
+            quieting(UDID),
+        ]
+        .concat()
     );
     assert!(
-        stderr.contains(&format!(
-            "({UDID}): disabled {all} of 8 services no test uses; stopped none\n"
-        )),
-        "the pass once the simulator is up finds nothing that runs: {stderr}"
+        run.stderr()
+            .contains("couldn't disable its services; it boots with them"),
+        "{}",
+        run.stderr()
     );
 }
 
 #[test]
 fn simulator_disables_each_service_before_it_stops_it() {
-    let run = simulator(&World::ready(), &pin("IOS_SIM_PHONE_NAME"));
+    let run = simulator(&booted(), &pin("IOS_SIM_PHONE_NAME"));
     assert!(run.output.status.success(), "{}", run.stderr());
     let calls: Vec<&str> = run.log.lines().collect();
     let place = |call: &str| calls.iter().position(|line| *line == call);
@@ -626,214 +629,41 @@ fn simulator_disables_each_service_before_it_stops_it() {
             run.log
         );
     }
-    let boot = place(&format!("simctl boot {UDID}")).unwrap();
-    let wait = place(&format!("simctl bootstatus {UDID} -b")).unwrap();
-    let first = calls.iter().position(|line| is_launchctl(line)).unwrap();
-    assert!(
-        boot < first && first < wait,
-        "the services are quieted while the simulator boots, before its widgets start: {}",
-        run.log
-    );
-}
-
-/// Every `launchctl` call of `run`, sorted.
-fn launchctl_calls(run: &host::Run) -> Vec<String> {
-    let mut calls: Vec<String> = run
-        .log
-        .lines()
-        .filter(|call| is_launchctl(call))
-        .map(str::to_owned)
-        .collect();
-    calls.sort();
-    calls
-}
-
-/// `count` of each `verb` call for each service in `labels`.
-fn calls_for(labels: &[&str], verbs: &[(&str, usize)]) -> Vec<String> {
-    labels
-        .iter()
-        .flat_map(|label| {
-            verbs.iter().flat_map(move |&(verb, count)| {
-                std::iter::repeat_n(format!("simctl spawn {UDID} launchctl {verb} system/{label}"), count)
-            })
-        })
-        .collect()
 }
 
 #[test]
-fn simulator_does_not_disable_a_disabled_service_again_and_stops_it_only_while_it_runs() {
-    let run = simulator(
-        &World {
-            disabled: QUIET[..6].to_vec(),
-            ..World::ready()
-        },
-        &pin("IOS_SIM_PHONE_NAME"),
-    );
-    assert!(run.output.status.success(), "{}", run.stderr());
-    let mut expected = [
-        calls_for(&QUIET[..6], &[("bootout", 1)]),
-        calls_for(&QUIET[6..], &[("disable", 1), ("bootout", 1)]),
-        reading(UDID),
-        reading(UDID),
-    ]
-    .concat();
-    expected.sort();
-    assert_eq!(
-        launchctl_calls(&run),
-        expected,
-        "the runner readies its simulator once per test binary"
-    );
-    assert!(
-        run.stderr()
-            .contains(&format!("({UDID}): disabled {} of 8", QUIET.join(" "))),
-        "{}",
-        run.stderr()
-    );
+fn only_a_quiet_service_that_runs_under_its_own_label_is_stopped() {
+    for running in [Vec::new(), vec!["com.apple.chronod.helper", "x.com.apple.newsd"]] {
+        let run = simulator(&World { running, ..booted() }, &pin("IOS_SIM_PHONE_NAME"));
+        assert!(run.output.status.success(), "{}", run.stderr());
+        assert_eq!(
+            run.changes(),
+            boot_and_quiet(UDID),
+            "the runner readies its simulator again for each test binary"
+        );
+    }
 }
 
 #[test]
-fn a_stop_that_fails_mid_boot_is_tried_again_once_the_simulator_is_up() {
-    let run = simulator(
-        &World {
-            failing: vec!["bootout"],
-            ..World::ready()
-        },
-        &pin("IOS_SIM_PHONE_NAME"),
-    );
-    assert!(run.output.status.success(), "{}", run.stderr());
-    let mut expected = [
-        calls_for(&QUIET, &[("disable", 1), ("bootout", 2)]),
-        reading(UDID),
-        reading(UDID),
-    ]
-    .concat();
-    expected.sort();
-    assert_eq!(
-        launchctl_calls(&run),
-        expected,
-        "a disabled service that still runs is stopped on the next pass"
-    );
-    assert!(
-        run.stderr().contains(&format!(
-            "({UDID}): disabled {} of 8 services no test uses; stopped none",
-            QUIET.join(" ")
-        )),
-        "{}",
-        run.stderr()
-    );
-}
-
-#[test]
-fn a_quiet_booted_simulator_is_only_read_again() {
-    let world = World {
-        devices: host::devices().replace(&format!("({UDID}) (Shutdown)"), &format!("({UDID}) (Booted)")),
-        disabled: QUIET.to_vec(),
-        running: Vec::new(),
-        ..World::ready()
-    };
-    let run = simulator(&world, &pin("IOS_SIM_PHONE_NAME"));
-    assert!(run.output.status.success(), "{}", run.stderr());
-    assert_eq!(
-        run.changes(),
-        [
-            vec![format!("simctl boot {UDID}"), format!("simctl bootstatus {UDID} -b"),],
-            reading(UDID),
-        ]
-        .concat(),
-        "the runner readies its simulator again for each test binary"
-    );
-    assert!(
-        run.stderr().contains(&format!(
-            "({UDID}): disabled {} of 8 services no test uses; stopped none\n",
-            QUIET.join(" ")
-        )),
-        "{}",
-        run.stderr()
-    );
-}
-
-#[test]
-fn a_service_counts_as_running_only_when_the_list_shows_its_own_label() {
-    let world = World {
-        devices: host::devices().replace(&format!("({UDID}) (Shutdown)"), &format!("({UDID}) (Booted)")),
-        disabled: QUIET.to_vec(),
-        running: vec!["com.apple.chronod.helper", "x.com.apple.newsd"],
-        ..World::ready()
-    };
-    let run = simulator(&world, &pin("IOS_SIM_PHONE_NAME"));
-    assert!(run.output.status.success(), "{}", run.stderr());
-    assert_eq!(launchctl_calls(&run), reading(UDID));
-    assert!(
-        run.stderr().contains(&format!(
-            "({UDID}): disabled {} of 8 services no test uses; stopped none\n",
-            QUIET.join(" ")
-        )),
-        "{}",
-        run.stderr()
-    );
-}
-
-#[test]
-fn a_service_that_a_pass_disables_is_stopped_also_when_the_list_does_not_show_it() {
-    let run = simulator(
-        &World {
-            running: Vec::new(),
-            ..World::ready()
-        },
-        &pin("IOS_SIM_PHONE_NAME"),
-    );
-    assert!(run.output.status.success(), "{}", run.stderr());
-    let mut expected = [
-        calls_for(&QUIET, &[("disable", 1), ("bootout", 1)]),
-        reading(UDID),
-        reading(UDID),
-    ]
-    .concat();
-    expected.sort();
-    assert_eq!(
-        launchctl_calls(&run),
-        expected,
-        "a service can load after the list is read"
-    );
-}
-
-#[test]
-fn a_list_that_fails_counts_each_disabled_service_as_running() {
-    let world = World {
-        devices: host::devices().replace(&format!("({UDID}) (Shutdown)"), &format!("({UDID}) (Booted)")),
-        disabled: QUIET.to_vec(),
-        running: Vec::new(),
-        failing: vec!["list"],
-        ..World::ready()
-    };
-    let run = simulator(&world, &pin("IOS_SIM_PHONE_NAME"));
-    assert!(run.output.status.success(), "{}", run.stderr());
-    let mut expected = [calls_for(&QUIET, &[("bootout", 1)]), reading(UDID)].concat();
-    expected.sort();
-    assert_eq!(launchctl_calls(&run), expected);
-}
-
-#[test]
-fn a_service_that_launchctl_refuses_leaves_the_simulator_ready() {
-    let run = simulator(
-        &World {
-            launchctl_status: 113,
-            ..World::ready()
-        },
-        &pin("IOS_SIM_PHONE_NAME"),
-    );
-    assert!(run.output.status.success(), "{}", run.stderr());
-    assert_eq!(run.stdout(), format!("{UDID}\n"));
-    assert!(
-        run.stderr().contains(&format!("({UDID}): disabled none of 8")),
-        "{}",
-        run.stderr()
-    );
-    assert!(
-        !run.log.contains("launchctl bootout"),
-        "a service it could not disable is not stopped: {}",
-        run.log
-    );
+fn a_launchctl_that_fails_leaves_the_simulator_ready() {
+    for failing in ["list", "disable", "bootout"] {
+        let run = simulator(
+            &World {
+                failing: vec![failing],
+                ..booted()
+            },
+            &pin("IOS_SIM_PHONE_NAME"),
+        );
+        assert!(run.output.status.success(), "{failing}: {}", run.stderr());
+        assert_eq!(run.stdout(), format!("{UDID}\n"), "{failing}");
+        if failing == "list" {
+            assert!(
+                run.stderr().contains("can't list its services; those that run stay"),
+                "{}",
+                run.stderr()
+            );
+        }
+    }
 }
 
 #[test]
