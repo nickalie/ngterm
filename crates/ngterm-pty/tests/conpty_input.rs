@@ -169,6 +169,9 @@ fn key_probe() {
     }
 }
 
+/// What one write holds, and the keys that [`key_probe`] logs for it.
+type Typed<'a> = (&'a [u8], &'a [&'static str]);
+
 /// A pseudoconsole that runs [`key_probe`].
 struct KeyPane {
     handle: ActorHandle,
@@ -229,11 +232,12 @@ impl KeyPane {
     }
 
     /// Type each input after the last one arrived, before a resize and after each of three; then Esc keys at once.
-    fn type_across_resizes(self, inputs: &[(&[u8], &[&'static str])]) -> TestResult {
+    /// The console host holds `runs`, more than one key in a write, before a resize too: they go only after one.
+    fn type_across_resizes(self, inputs: &[Typed<'_>], runs: &[Typed<'_>]) -> TestResult {
         let mut expected = vec!["ready"];
-        for cols in [80, 100, 90, 110] {
+        for (cols, runs) in [(80, &[][..]), (100, runs), (90, runs), (110, runs)] {
             self.handle.resize(Size::cells(24, cols));
-            for (input, keys) in inputs {
+            for (input, keys) in inputs.iter().chain(runs) {
                 self.handle.write_input(input)?;
                 expected.extend(*keys);
                 self.expect(&format!("{input:?} at {cols} columns"), &expected);
@@ -252,34 +256,52 @@ impl KeyPane {
 
 #[test]
 fn a_program_that_reads_key_records_gets_each_esc_after_a_resize() -> TestResult {
-    KeyPane::start(0)?.type_across_resizes(&[
-        (b"\x1b", &["1b"]),
-        (b"\x1b", &["1b"]),
-        (b"\x1ba", &["alt+61"]),
-        (b"\x1b[", &["alt+5b"]),
-        (b"\x1bO", &["alt+4f"]),
-        (b"b\x1b", &["62", "1b"]),
-        (b"c", &["63"]),
-    ])
+    KeyPane::start(0)?.type_across_resizes(
+        &[
+            (b"\x1b", &["1b"]),
+            (b"\x1b", &["1b"]),
+            (b"\x1ba", &["alt+61"]),
+            (b"\x1b[", &["alt+5b"]),
+            (b"\x1bO", &["alt+4f"]),
+            (b"\x1b\x7f", &["alt+08"]),
+            (b"b\x1b", &["62", "1b"]),
+            (b"c", &["63"]),
+        ],
+        &[
+            (b"\x1b\x1b\x1b", &["1b", "1b", "1b"]),
+            (b"\x1b\x1b[", &["1b", "alt+5b"]),
+            (b"\x1b[\x1b[", &["alt+5b", "alt+5b"]),
+            (b"\x1b\x7f\x1b\x7f", &["alt+08", "alt+08"]),
+        ],
+    )
 }
 
 #[test]
 fn a_program_that_reads_vt_input_gets_the_bare_bytes_of_each_key_after_a_resize() -> TestResult {
     use windows_sys::Win32::System::Console::ENABLE_VIRTUAL_TERMINAL_INPUT;
-    KeyPane::start(ENABLE_VIRTUAL_TERMINAL_INPUT)?.type_across_resizes(&[
-        (b"\x1b", &["1b"]),
-        (b"\x1b", &["1b"]),
-        (b"\x1ba", &["1b", "61"]),
-        (b"\x1b\x1b", &["1b", "1b"]),
-        (b"\x1b[", &["1b", "5b"]),
-        (b"\x1b]", &["1b", "5d"]),
-        (b"\x1bO", &["1b", "4f"]),
-        (b"\x1bP", &["1b", "50"]),
-        (b"\x1bX", &["1b", "58"]),
-        (b"\x1b^", &["1b", "5e"]),
-        (b"\x1b_", &["1b", "5f"]),
-        (b"\x1b[A", &["1b", "5b", "41"]),
-        (b"b\x1b", &["62", "1b"]),
-        (b"c", &["63"]),
-    ])
+    KeyPane::start(ENABLE_VIRTUAL_TERMINAL_INPUT)?.type_across_resizes(
+        &[
+            (b"\x1b", &["1b"]),
+            (b"\x1b", &["1b"]),
+            (b"\x1ba", &["1b", "61"]),
+            (b"\x1b\x1b", &["1b", "1b"]),
+            (b"\x1b[", &["1b", "5b"]),
+            (b"\x1b]", &["1b", "5d"]),
+            (b"\x1bO", &["1b", "4f"]),
+            (b"\x1bP", &["1b", "50"]),
+            (b"\x1bX", &["1b", "58"]),
+            (b"\x1b^", &["1b", "5e"]),
+            (b"\x1b_", &["1b", "5f"]),
+            (b"\x1b\x7f", &["1b", "7f"]),
+            (b"\x1b[A", &["1b", "5b", "41"]),
+            (b"b\x1b", &["62", "1b"]),
+            (b"c", &["63"]),
+        ],
+        &[
+            (b"\x1b\x1b\x1b", &["1b", "1b", "1b"]),
+            (b"\x1b\x1b[", &["1b", "1b", "5b"]),
+            (b"\x1b[\x1b[", &["1b", "5b", "1b", "5b"]),
+            (b"\x1b\x7f\x1b\x7f", &["1b", "7f", "1b", "7f"]),
+        ],
+    )
 }
