@@ -232,7 +232,8 @@ impl KeyPane {
     }
 
     /// Type each input after the last one arrived, before a resize and after each of three; then Esc keys at once.
-    /// The console host holds `runs`, more than one key in a write, before a resize too: they go only after one.
+    /// The console host holds `runs`, more than one key in a write, before a resize too: they go only after one. A
+    /// run with no keys leaves a sequence open, and the run after it brings them all.
     fn type_across_resizes(self, inputs: &[Typed<'_>], runs: &[Typed<'_>]) -> TestResult {
         let mut expected = vec!["ready"];
         for (cols, runs) in [(80, &[][..]), (100, runs), (90, runs), (110, runs)] {
@@ -274,6 +275,7 @@ fn a_program_that_reads_key_records_gets_each_esc_after_a_resize() -> TestResult
             (b"\x1b[\x7f", &["alt+5b", "08"]),
             (b"\x1b[\r", &["alt+5b", "0d"]),
             (b"\x1b\x7f\r", &["alt+08", "0d"]),
+            (b"\x1b\x1b\r", &["1b", "alt+0d"]),
         ],
     )
 }
@@ -306,6 +308,14 @@ fn a_program_that_reads_vt_input_gets_the_bare_bytes_of_each_key_after_a_resize(
             (b"\x1b[\x7f", &["1b", "5b", "7f"]),
             (b"\x1b[\r", &["1b", "5b", "0d"]),
             (b"\x1b\x7f\r", &["1b", "7f", "0d"]),
+            (b"\x1b\x1b\r", &["1b", "1b", "0d"]),
+            (b"\x1b^ifoo\x1b", &[]),
+            (b"z", &["1b", "5e", "69", "66", "6f", "6f", "1b", "7a"]),
+            (b"\x1bPj", &[]),
+            (b"\x1b", &[]),
+            (b"z", &["1b", "50", "6a", "1b", "7a"]),
+            (b"\x1b_a\x1b", &[]),
+            (b"\\", &["1b", "5f", "61", "1b", "5c"]),
         ],
     )
 }
