@@ -169,11 +169,7 @@ pub(crate) fn a_pane_follows_two_restarts_in_a_row(world: &World, phone: &mut Cl
 
     for (command, printed) in [(RESTARTED, RESTARTED_PRINTED), (AGAIN, AGAIN_PRINTED)] {
         let last = Before::of(phone);
-        let arguments = ["session", "restart", "--target", &session, "--pane", "left"];
-        world
-            .headless
-            .ctl(&[&arguments[..], &["--command", command]].concat())
-            .unwrap_or_else(|error| panic!("restart the pane with {command}: {error}"));
+        restart_with(world, &session, command);
         last.led_again(phone);
         phone.wait_screen(printed);
     }
@@ -188,6 +184,76 @@ pub(crate) fn a_pane_follows_two_restarts_in_a_row(world: &World, phone: &mut Cl
     before.never_ended(phone);
     assert_eq!(phone.seen.notices[before.notices..], [], "a panel over the pane");
     before.same_rows(phone);
+}
+
+/// How close the two restarts of [`a_pane_follows_two_restarts_at_once`] come, with room for a slow host.
+const AT_ONCE: Duration = Duration::from_secs(5);
+
+/// Two restarts one right after the other, which the machine announces: the phone ends on the second program, leads it
+/// with no tap, and shows no end and no panel on the way.
+pub(crate) fn a_pane_follows_two_restarts_at_once(world: &World, phone: &mut Client) {
+    let session = made_on_the_machine(world, "e2e-at-once");
+    let pane = show(phone, &session);
+    phone.take_lead(&session, &pane);
+    let before = Before::of(phone);
+
+    let started = Instant::now();
+    restart_with(world, &session, RESTARTED);
+    restart_with(world, &session, AGAIN);
+    let took = started.elapsed();
+    assert!(took < AT_ONCE, "the restarts took {took:?}");
+    before.followed(phone);
+    phone.wait_screen(AGAIN_PRINTED);
+    phone.wait("the lead of the second program", |seen| {
+        seen.role == Some(PaneRole::Leader)
+    });
+    type_after_restart(phone, &session, &pane, AFTER_RESTART);
+    machine_reads(world, &session, AFTER_RESTART_PRINTED, 1);
+
+    before.never_ended(phone);
+    assert_eq!(phone.seen.notices[before.notices..], [], "a panel over the pane");
+    before.same_rows(phone);
+}
+
+/// A restart while the phone has no network: the pane says that it reconnects, and once the network is back it shows
+/// the new program by itself, led by the phone again, with the panel gone and never an end.
+pub(crate) fn a_pane_follows_a_restart_it_was_offline_for(world: &World, phone: &mut Client) {
+    let session = made_on_the_machine(world, "e2e-offline");
+    let pane = show(phone, &session);
+    phone.take_lead(&session, &pane);
+    let before = Before::of(phone);
+
+    world.proxy.cut();
+    phone.wait("the reconnecting panel", |seen| {
+        seen.notices[before.notices..]
+            .iter()
+            .any(|(at, notice)| *at == session && matches!(notice, Some(PaneNotice::Reconnecting { .. })))
+    });
+    restart_with(world, &session, RESTARTED);
+    machine_reads(world, &session, RESTARTED_PRINTED, 1);
+    phone.drain();
+    assert_eq!(phone.seen.attached, before.attached, "attached with no network");
+    world.proxy.mend();
+
+    before.led_again(phone);
+    phone.wait_screen(RESTARTED_PRINTED);
+    phone.wait("the panel taken down", |seen| {
+        seen.notices
+            .last()
+            .is_some_and(|(at, notice)| *at == session && notice.is_none())
+    });
+    type_after_restart(phone, &session, &pane, AFTER_RESTART);
+    machine_reads(world, &session, AFTER_RESTART_PRINTED, 1);
+    before.never_ended(phone);
+    before.same_rows(phone);
+}
+
+fn restart_with(world: &World, session: &str, command: &str) {
+    let arguments = ["session", "restart", "--target", session, "--pane", "left"];
+    world
+        .headless
+        .ctl(&[&arguments[..], &["--command", command]].concat())
+        .unwrap_or_else(|error| panic!("restart the pane with {command}: {error}"));
 }
 
 /// The program of a session that stays on its machine exits: the phone keeps the last screen for the time a restart can

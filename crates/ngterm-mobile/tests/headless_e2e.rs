@@ -62,7 +62,8 @@
 //! Two more tests restart what the phone shows with no word to it ([`restarts`]): a pane on a machine that announces no
 //! restart, as ngterm before v0.2.10, and the machine's app while the attaches end. Each time the pane attaches again by
 //! itself, never shows its session ended, and the phone lists the same sessions. A phone that led the pane leads it
-//! again with no tap, and one that followed still follows.
+//! again with no tap, and one that followed still follows. The same holds for two restarts at once, and for a restart
+//! while the phone is offline.
 //!
 //! Without `sshd` a test skips with a reason, unless `CI` is set: there it fails.
 //!
@@ -395,6 +396,34 @@ fn a_phone_keeps_its_pane_through_two_restarts_in_a_row() {
     phone.connect(world.proxy.port());
     assert_isolated(&world, &phone);
     restarts::a_pane_follows_two_restarts_in_a_row(&world, &mut phone);
+}
+
+#[test]
+#[ignore = "needs a staged ngterm-headless and sshd: run scripts/test-mobile-e2e.sh"]
+fn a_phone_shows_the_second_of_two_restarts_at_once() {
+    let Some(binary) = sshd_or_skip() else {
+        return;
+    };
+    let _alone = machine::one_at_a_time();
+    let world = World::start(&binary);
+    let mut phone = Client::new("at once phone", &world);
+    phone.connect(world.proxy.port());
+    assert_isolated(&world, &phone);
+    restarts::a_pane_follows_two_restarts_at_once(&world, &mut phone);
+}
+
+#[test]
+#[ignore = "needs a staged ngterm-headless and sshd: run scripts/test-mobile-e2e.sh"]
+fn a_phone_offline_during_a_restart_comes_back_to_the_new_program() {
+    let Some(binary) = sshd_or_skip() else {
+        return;
+    };
+    let _alone = machine::one_at_a_time();
+    let world = World::start(&binary);
+    let mut phone = Client::new("offline phone", &world);
+    phone.connect(world.proxy.port());
+    assert_isolated(&world, &phone);
+    restarts::a_pane_follows_a_restart_it_was_offline_for(&world, &mut phone);
 }
 
 #[test]

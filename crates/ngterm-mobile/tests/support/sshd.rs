@@ -12,7 +12,7 @@ use std::net::{Shutdown, TcpListener, TcpStream};
 use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
-use std::sync::{Arc, Mutex, PoisonError};
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::thread;
 use std::time::{Duration, Instant};
 
@@ -215,10 +215,16 @@ fn banner(port: u16) -> bool {
 }
 
 /// A TCP proxy on 127.0.0.1 in front of `sshd`: [`Proxy::sever`] cuts every connection through it, as a lost network
-/// would, while `sshd` and later connections carry on.
+/// would, while `sshd` and later connections carry on; [`Proxy::cut`] also refuses the later ones until [`Proxy::mend`].
 pub struct Proxy {
     port: u16,
-    open: Arc<Mutex<Vec<TcpStream>>>,
+    link: Arc<Mutex<Link>>,
+}
+
+#[derive(Default)]
+struct Link {
+    open: Vec<TcpStream>,
+    down: bool,
 }
 
 impl Proxy {
@@ -230,15 +236,15 @@ impl Proxy {
     pub fn start(target: u16) -> io::Result<Self> {
         let listener = TcpListener::bind("127.0.0.1:0")?;
         let port = listener.local_addr()?.port();
-        let open = Arc::new(Mutex::new(Vec::new()));
-        let shared = Arc::clone(&open);
+        let link = Arc::new(Mutex::new(Link::default()));
+        let shared = Arc::clone(&link);
         // the thread outlives the proxy blocked in accept; the test process ends it
         thread::spawn(move || {
             for client in listener.incoming().flatten() {
                 let _ = forward(client, target, &shared);
             }
         });
-        Ok(Self { port, open })
+        Ok(Self { port, link })
     }
 
     /// The port clients connect to.
@@ -248,9 +254,23 @@ impl Proxy {
 
     /// Cuts every connection open now.
     pub fn sever(&self) {
-        for stream in self.open.lock().unwrap_or_else(PoisonError::into_inner).drain(..) {
-            let _ = stream.shutdown(Shutdown::Both);
-        }
+        sever(&mut self.link());
+    }
+
+    /// Cuts every connection and refuses new ones until [`Self::mend`], as a phone with no network.
+    pub fn cut(&self) {
+        let mut link = self.link();
+        link.down = true;
+        sever(&mut link);
+    }
+
+    /// Takes connections again after [`Self::cut`].
+    pub fn mend(&self) {
+        self.link().down = false;
+    }
+
+    fn link(&self) -> MutexGuard<'_, Link> {
+        self.link.lock().unwrap_or_else(PoisonError::into_inner)
     }
 }
 
@@ -260,12 +280,21 @@ impl Drop for Proxy {
     }
 }
 
-fn forward(client: TcpStream, target: u16, open: &Mutex<Vec<TcpStream>>) -> io::Result<()> {
+fn sever(link: &mut Link) {
+    for stream in link.open.drain(..) {
+        let _ = stream.shutdown(Shutdown::Both);
+    }
+}
+
+fn forward(client: TcpStream, target: u16, link: &Mutex<Link>) -> io::Result<()> {
     let server = TcpStream::connect(("127.0.0.1", target))?;
     {
-        let mut open = open.lock().unwrap_or_else(PoisonError::into_inner);
-        open.push(client.try_clone()?);
-        open.push(server.try_clone()?);
+        let mut link = link.lock().unwrap_or_else(PoisonError::into_inner);
+        if link.down {
+            return Ok(());
+        }
+        link.open.push(client.try_clone()?);
+        link.open.push(server.try_clone()?);
     }
     let (client_in, server_out) = (client.try_clone()?, server.try_clone()?);
     thread::spawn(move || pump(client_in, server_out));
