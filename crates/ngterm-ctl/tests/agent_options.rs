@@ -159,12 +159,13 @@ fn a_restored_codex_gets_the_exact_options_in_each_shell() -> TestResult {
         "--no-daemon",
         "-m",
         "gpt-6",
-        "--sandbox",
-        "workspace-write",
         "-c",
         "model_reasoning_effort=high",
         "--add-dir",
         "/my \u{e9}'s dir",
+        // the `-c` that is left out can be a limit of the sandbox
+        "-s",
+        "read-only",
     ];
     for shell in shells() {
         let pin = pin("codex", shell, &words)?;

@@ -28,7 +28,7 @@ fn repeated_at(place: &Place, agent: AgentKind, now: &[&str], words: &[&str]) ->
 
 fn repeated_now(agent: AgentKind, now: &[&str], words: &[&str]) -> String {
     let place = Place {
-        directory: std::env::current_dir().unwrap(),
+        directory: PathBuf::new(),
         codex_home: "/nonexistent".into(),
     };
     repeated_at(&place, agent, now, words)
@@ -166,11 +166,11 @@ fn a_value_that_can_hold_a_secret_is_never_repeated() {
                 "--mcp-config",
                 "/etc/my mcp.json",
                 json,
-                "conf/b.json",
+                "/etc/b.json",
                 "--settings=/etc/s.json"
             ]
         ),
-        "--mcp-config '/etc/my mcp.json' conf/b.json --settings /etc/s.json"
+        "--mcp-config '/etc/my mcp.json' /etc/b.json --settings /etc/s.json"
     );
     assert_eq!(
         repeated(
@@ -208,22 +208,63 @@ fn a_file_that_a_reboot_removes_is_not_repeated() {
     }
 }
 
+/// The pane can come back in another directory.
 #[test]
-fn a_relative_path_counts_from_the_directory_of_the_agent() {
-    let at = |directory: PathBuf, words: &[&str]| {
+fn a_relative_path_goes_as_a_full_one_or_not_at_all() {
+    let at = |directory: &Path, agent: AgentKind, words: &[&str]| {
         let place = Place {
-            directory,
+            directory: directory.to_owned(),
             codex_home: PathBuf::new(),
         };
-        repeated_at(&place, Claude, &[], words)
+        let kept = command(&[agent.name()]).kept(agent, &argv(words), &place);
+        kept.iter().flat_map(Kept::words).collect::<Vec<_>>()
     };
-    let work = std::env::temp_dir().join("work");
-    for words in [["--plugin-dir", "./guard"], ["--settings", "../s.json"]] {
-        let words = [&words[..], &["--dangerously-skip-permissions"]].concat();
-        assert_eq!(at(work.clone(), &words), "--permission-mode default", "{words:?}");
+    let bypass = "--dangerously-skip-permissions";
+    let normal = argv(&["--permission-mode", "default"]);
+    let root = tempfile::tempdir().unwrap();
+    let work = root.path().join("work");
+    for directory in ["work", "lib"] {
+        std::fs::create_dir(root.path().join(directory)).unwrap();
     }
-    let lasting = std::env::current_dir().unwrap();
-    assert_eq!(at(lasting, &["--settings", "../s.json"]), "--settings ../s.json");
+    std::fs::write(work.join("s.json"), "{}").unwrap();
+    let lib = root.path().join("lib");
+    for (agent, words) in [(Claude, ["--add-dir", "../lib"]), (Codex, ["--add-dir", "./../lib/."])] {
+        assert_eq!(at(&work, agent, &words), argv(&["--add-dir", lib.to_str().unwrap()]));
+        assert_eq!(at(&lib, agent, &["--add-dir", "../gone"]), argv(&[]));
+        assert_eq!(at(Path::new(""), agent, &words), argv(&[]), "no known directory");
+    }
+    // a file that each Unix has and a reboot leaves
+    #[cfg(unix)]
+    assert_eq!(
+        at(Path::new("/usr"), Claude, &["--settings", "../bin/sh", bypass]),
+        argv(&["--settings", "/bin/sh", bypass])
+    );
+    for words in [
+        ["--plugin-dir", "./guard"],
+        ["--settings", "gone.json"],
+        // a reboot removes it
+        ["--settings", "s.json"],
+        ["--settings", ""],
+    ] {
+        let words = [&words[..], &[bypass]].concat();
+        assert_eq!(at(&work, Claude, &words), normal, "{words:?}");
+    }
+}
+
+#[test]
+fn a_path_with_dots_can_be_in_a_directory_that_a_reboot_empties() {
+    let words = ["--settings", "/etc/../tmp/s.json", "--dangerously-skip-permissions"];
+    assert_eq!(repeated(Claude, &words), "--permission-mode default");
+}
+
+#[test]
+fn the_paths_of_claude_code_count_from_where_its_session_started() {
+    use ngterm_core::paths::MapEnv;
+    let directory = |agent, env: MapEnv| Place::of(agent, &env).directory;
+    let project = MapEnv::default().with("CLAUDE_PROJECT_DIR", "/work");
+    assert_eq!(directory(Claude, project.clone()), Path::new("/work"));
+    assert_eq!(directory(Claude, MapEnv::default()), Path::new(""));
+    assert_eq!(directory(Codex, project), std::env::current_dir().unwrap());
 }
 
 #[test]
@@ -321,6 +362,11 @@ fn codex_that_asks_again_does_not_come_back_with_approvals_off() {
         (&[bypass], "bypassPermissions", bypass),
         (&["-a", "never"], "", "-a never"),
         (&["-a", "on-request"], "default", "-a on-request"),
+        (
+            &["-a", "never", "-s", "workspace-write"],
+            "default",
+            "-s workspace-write -a on-request",
+        ),
         (&["--approve-for-me"], "default", "--approve-for-me"),
         (&["-s", "danger-full-access"], "default", "-s danger-full-access"),
         (&["-a", "on-request"], "bypassPermissions", "-a on-request"),
@@ -510,12 +556,18 @@ fn codex_without_a_limit_comes_back_with_no_mode_that_gives_access() {
             let words = [&["-m", "gpt-6"][..], access, lost].concat();
             assert_eq!(repeated(Codex, &words), "-m gpt-6", "{words:?}");
         }
-        for asks in [
-            "-s read-only",
-            "-s workspace-write",
-            "-a on-request",
-            "-c 'approval_policy=on-request'",
+        for writes in [
+            &["-s", "workspace-write"][..],
+            &["-c", "sandbox_mode=\"workspace-write\""],
+            &["-s", "read-only", "-c", "sandbox_mode=workspace-write"],
         ] {
+            assert_eq!(
+                repeated(Codex, &[writes, lost].concat()),
+                "-s read-only",
+                "{writes:?} {lost:?}"
+            );
+        }
+        for asks in ["-s read-only", "-a on-request", "-c 'approval_policy=on-request'"] {
             let words: Vec<&str> = asks.split(' ').map(|word| word.trim_matches('\'')).collect();
             assert_eq!(repeated(Codex, &[&words, lost].concat()), asks, "{lost:?}");
         }
@@ -527,10 +579,10 @@ fn codex_without_a_limit_comes_back_with_no_mode_that_gives_access() {
 fn codex_with_a_profile_and_without_a_limit_comes_back_in_modes_that_ask() {
     for (words, expected) in [
         (&["-a", "never"][..], "-p yolo -a on-request -s read-only"),
-        (&["-s", "workspace-write"], "-p yolo -s workspace-write -a on-request"),
+        (&["-s", "workspace-write"], "-p yolo -s read-only -a on-request"),
         (
             &["-c", "approval_policy=untrusted", "-c", "sandbox_mode=workspace-write"],
-            "-p yolo -c 'approval_policy=untrusted' -c 'sandbox_mode=workspace-write'",
+            "-p yolo -c 'approval_policy=untrusted' -s read-only",
         ),
     ] {
         let words = [&["-p", "yolo", "--disable", "shell_tool"][..], words].concat();
@@ -596,7 +648,7 @@ fn the_profile_of_a_codex_that_asks_does_not_give_its_access_back() {
 #[test]
 fn the_configuration_of_codex_is_in_its_own_home_or_that_of_the_user() {
     use ngterm_core::paths::MapEnv;
-    let home = |env: MapEnv| Place::of(&env).codex_home;
+    let home = |env: MapEnv| Place::of(Codex, &env).codex_home;
     let user = MapEnv::default().with_passwd_home("/home/u");
     assert_eq!(home(user.clone()), Path::new("/home/u/.codex"));
     assert_eq!(home(user.with("CODEX_HOME", "/c")), Path::new("/c"));

@@ -80,8 +80,9 @@ Linux build unless it names another OS.
   and approvals, the options that limit the tools, and the files and directories. A prompt and an option that is not in
   the list are not repeated. A value that can hold a secret is not repeated: `--settings` and `--mcp-config` go only
   with a file path, and `-c` only with a safe key. A file in a temporary directory is left out, because a reboot can
-  remove it. For Claude Code, the permission mode of the last prompt replaces the one of the command line, and so does
-  the model that the hook gets after `/clear` or a compaction. Both stay after a `/clear`, and a new
+  remove it. A relative path goes into the pin as a full path, because the pane can come back in another directory. It
+  counts from `CLAUDE_PROJECT_DIR`, or from the directory of the Codex session. If nothing is there, it is left out.
+  For Claude Code, the permission mode of the last prompt replaces the one of the command line, and so does the model that the hook gets after `/clear` or a compaction. Both stay after a `/clear`, and a new
   process starts with those of its own command line. After a `/resume` the pin has the default mode until the next
   prompt, or plan mode if Claude Code was in it, because the conversation can be in plan mode and the hook gets no mode.
   The pin of a background job has `claude attach <job>` between its two commands: `claude --resume` with options refuses
@@ -95,7 +96,8 @@ Linux build unless it names another OS.
   the normal permission mode (`--permission-mode default`), or in plan mode if it was in it. To keep the mode, put the
   settings in a file outside a temporary directory. For Codex, the options with this effect are also `--enable`, `--disable`,
   `--dangerously-bypass-hook-trust`, `-C` and a `-c` whose key is not a safe key and does not start with `model` or `tui`. Codex then comes back without
-  `-a never`, `--approve-for-me`, `--dangerously-bypass-approvals-and-sandbox` and `-s danger-full-access`. With a
+  `-a never`, `--approve-for-me`, `--dangerously-bypass-approvals-and-sandbox` and `-s danger-full-access`,
+  and with `-s read-only` in place of `-s workspace-write`, because the lost option can be a limit of that sandbox. With a
   `--profile`, whose file can turn the approvals and the sandbox off, it gets `-a on-request` and `-s read-only` if the
   pin names no other. Without a profile, it has the approvals and the sandbox of `config.toml`.
 - A Live launch runs the pin in each pane whose live session is new, thus after a reboot or a lost server, before the

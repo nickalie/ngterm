@@ -8,10 +8,13 @@
 //! - The pin is in the window's state file, so no value that can hold a secret is printed: `--settings` and
 //!   `--mcp-config` go only with the path of a file, and `-c` only with a key of [`SAFE_KEYS`]. A file in a directory
 //!   that a reboot empties is left out too, because the agent does not start without it, or starts without its limits.
+//! - The pane can come back in another directory than the agent's. A relative path is thus printed as a full one, and is
+//!   left out when nothing is there ([`full_path`]).
 //! - An agent never comes back with more access than before. When an option that can hold a limit is left out (an inline
 //!   `--settings`, or an option that the list does not know), so is each mode that gives access ([`gives_access`]).
 //!   Claude Code then gets its default mode by name, because the settings of the user can name another one, and so does a
-//!   Codex with a profile, whose file can give access too.
+//!   Codex with a profile, whose file can give access too. What the `workspace-write` sandbox of Codex permits depends on
+//!   the lost limits, so `read-only` takes its place.
 //! - The pin has the options two times and is at most [`MAX_PIN_BYTES`] long. Options that are too long, or that the shell
 //!   has no quotes for, are printed without the ones that name files and directories, then without the limits too, else
 //!   not at all.
@@ -118,7 +121,7 @@ impl Options {
         let Some(argv) = agent_argv(agent, std::process::id(), argv_of, parent_of) else {
             return Ok(());
         };
-        let place = Place::of(env);
+        let place = Place::of(agent, env);
         let kept = self.kept(agent, &argv, &place);
         let shell = env
             .var(SHELL_VARIABLE)
@@ -154,6 +157,9 @@ impl Options {
         // the user turned the approvals on, and most likely the sandbox with them, which the payload does not tell
         let asks_again =
             agent == AgentKind::Codex && mode.as_deref() == Some("default") && never_asks(&kept, &place.codex_home);
+        if unlimited {
+            drop_workspace(&mut kept);
+        }
         if unlimited || asks_again {
             drop_access(agent, &mut kept);
         }
@@ -167,16 +173,21 @@ impl Options {
 /// Where the agent runs.
 #[derive(Debug, Clone)]
 struct Place {
+    /// Where the agent started, which its relative paths count from. Empty when it is not known.
     directory: PathBuf,
     codex_home: PathBuf,
 }
 
 impl Place {
-    fn of(env: &dyn Env) -> Self {
+    fn of(agent: AgentKind, env: &dyn Env) -> Self {
         let codex_home = env.var("CODEX_HOME").filter(|home| !home.is_empty());
+        let directory = match agent {
+            // a hook of Claude Code runs where the last `cd` of the agent went
+            AgentKind::Claude => env.var("CLAUDE_PROJECT_DIR").map(PathBuf::from),
+            _ => std::env::current_dir().ok(),
+        };
         Self {
-            // a directory that is gone holds no lasting file
-            directory: std::env::current_dir().unwrap_or_else(|_| std::env::temp_dir()),
+            directory: directory.unwrap_or_default(),
             codex_home: codex_home.map_or_else(|| home_dir(env).unwrap_or_default().join(".codex"), PathBuf::from),
         }
     }
@@ -282,19 +293,24 @@ fn options(table: &'static [Spec], argv: &[String], directory: &Path) -> (Vec<Ke
             unlimited |= word.len() > 1 && word.starts_with('-');
             continue;
         };
-        let mut values: Vec<&str> = attached.into_iter().collect();
+        let mut values: Vec<String> = attached.into_iter().map(str::to_owned).collect();
         if attached.is_none() && spec.takes != Takes::Nothing {
-            values.extend(words.next());
+            values.extend(words.next().map(str::to_owned));
             while spec.takes == Takes::Many
                 && let Some(value) = words.next_if(|word| *word == "-" || !word.starts_with('-'))
             {
-                values.push(value);
+                values.push(value.to_owned());
             }
         }
         match spec.keep {
-            Keep::File => values.retain(|value| is_lasting_file(value, directory)),
+            Keep::File => {
+                values.retain(|value| !holds_json(value));
+                values = full_paths(&values, directory);
+                values.retain(|path| is_lasting(path));
+            }
+            Keep::Directory => values = full_paths(&values, directory),
             Keep::Sources => values.retain(|value| names_sources(value)),
-            Keep::Never | Keep::Once | Keep::Each | Keep::Directory => {}
+            Keep::Never | Keep::Once | Keep::Each => {}
         }
         if spec.keep == Keep::Never || (spec.takes == Takes::Nothing) != values.is_empty() {
             unlimited |= spec.limits;
@@ -306,7 +322,7 @@ fn options(table: &'static [Spec], argv: &[String], directory: &Path) -> (Vec<Ke
         kept.push(Kept {
             spec,
             name: name.to_owned(),
-            values: values.into_iter().map(str::to_owned).collect(),
+            values,
         });
     }
     (kept, unlimited)
@@ -335,18 +351,38 @@ fn approvals(option: &Kept) -> Option<&str> {
     }
 }
 
+/// The sandbox that `option` names for Codex.
+fn sandbox(option: &Kept) -> Option<&str> {
+    match option.spec.names[0] {
+        "-s" => Some(&option.values[0]),
+        "-c" => option.values[0].strip_prefix("sandbox_mode="),
+        _ => None,
+    }
+}
+
 /// Whether the agent does more with `option` before it asks the user.
 fn gives_access(option: &Kept) -> bool {
     if let Some(policy) = approvals(option) {
         return !asks(policy);
     }
+    if let Some(sandbox) = sandbox(option) {
+        return sandbox == "danger-full-access";
+    }
     let value = option.values.first().map_or("", String::as_str);
     match option.spec.names[0] {
         "--dangerously-skip-permissions" | "--allow-dangerously-skip-permissions" => true,
         "--permission-mode" => !["plan", "default", "manual"].contains(&value),
-        "-s" => value == "danger-full-access",
-        "-c" => value == "sandbox_mode=danger-full-access",
         _ => false,
+    }
+}
+
+/// Puts `read-only` in place of a sandbox of Codex whose limits (its directory, the network) are lost.
+fn drop_workspace(kept: &mut Vec<Kept>) {
+    let writes =
+        |option: &Kept| sandbox(option).is_some_and(|name| !["read-only", "danger-full-access"].contains(&name));
+    if kept.iter().any(writes) {
+        kept.retain(|option| sandbox(option).is_none());
+        kept.push(Kept::new(&table::SANDBOX, &["read-only"]));
     }
 }
 
@@ -392,16 +428,33 @@ fn profile_asks(codex_home: &Path, name: &str) -> bool {
     named.is_some_and(|policy| policy.is_none_or(|policy| policy.as_str().is_some_and(asks)))
 }
 
-/// Whether the value of an option that takes a file or JSON is the path of a file that a reboot leaves, for an agent in
-/// `directory`.
-fn is_lasting_file(value: &str, directory: &Path) -> bool {
-    let passes = |path: &Path| {
-        path.starts_with(std::env::temp_dir()) || PASSING.iter().any(|directory| path.starts_with(directory))
-    };
-    !value.trim().is_empty()
-        && !value.contains(['{', '}', '"'])
-        && !passes(Path::new(value))
-        && !passes(&without_dots(&directory.join(value)))
+fn holds_json(value: &str) -> bool {
+    value.contains(['{', '}', '"'])
+}
+
+/// Whether a reboot leaves the file `path`.
+fn is_lasting(path: &str) -> bool {
+    let path = without_dots(Path::new(path));
+    !path.starts_with(std::env::temp_dir()) && !PASSING.iter().any(|directory| path.starts_with(directory))
+}
+
+fn full_paths(values: &[String], directory: &Path) -> Vec<String> {
+    values.iter().filter_map(|value| full_path(value, directory)).collect()
+}
+
+/// `value` as a path that does not depend on the directory of the pane. A relative one counts from `directory`, without
+/// its dots as the agents read it. When nothing is there, `directory` is not the one the agent took it from.
+fn full_path(value: &str, directory: &Path) -> Option<String> {
+    if value.trim().is_empty() {
+        return None;
+    }
+    if Path::new(value).has_root() {
+        return Some(value.to_owned());
+    }
+    let path = without_dots(&directory.join(value));
+    (path.has_root() && path.exists())
+        .then(|| path.to_str().map(str::to_owned))
+        .flatten()
 }
 
 fn without_dots(path: &Path) -> PathBuf {
@@ -533,6 +586,7 @@ fn text(agent: AgentKind, kept: &[Kept], quoting: Quoting) -> Option<String> {
     let without = |goes: fn(&Spec) -> bool| {
         let (gone, mut rest): (Vec<Kept>, Vec<Kept>) = kept.iter().cloned().partition(|option| goes(option.spec));
         if gone.iter().any(|option| option.spec.limits) {
+            drop_workspace(&mut rest);
             drop_access(agent, &mut rest);
         }
         rest

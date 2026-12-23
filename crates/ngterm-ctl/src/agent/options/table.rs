@@ -23,7 +23,7 @@ pub(super) enum Keep {
     /// The last one counts.
     Once,
     Each,
-    /// Each, and a pin that is too long goes without it.
+    /// Each, as a full path, and a pin that is too long goes without it.
     Directory,
     /// As `Directory`, and only with a path that a reboot leaves.
     File,
