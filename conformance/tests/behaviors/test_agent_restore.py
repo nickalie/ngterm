@@ -385,14 +385,16 @@ def test_an_agent_the_user_ended_is_not_started_again_by_the_command_of_its_sess
 @pytest.mark.covers("session.restore", "session.new")
 def test_an_agent_the_user_ended_is_not_started_again_by_a_runner_in_the_command_of_its_session(machine):
     """The command names the npm package of the agent, and no word of it is the name of the agent."""
+    # by path: the login shell of macOS puts the directory of an installed Node first
+    binaries = machine.directory / "bin"
     for runner, name in (("node", "claude"), ("npx", "codex")):
-        program = machine.directory / "bin" / runner
-        program.write_text(f'#!/usr/bin/env bash\nshift\nexec {name} "$@"\n')
+        program = binaries / runner
+        program.write_text(f'#!/usr/bin/env bash\nshift\nexec {shlex.quote(str(binaries / name))} "$@"\n')
         program.chmod(0o755)
     script = machine.directory / "lib" / "node_modules" / "@anthropic-ai" / "claude-code" / "cli.js"
     agents = [
-        machine.command_agent("claude", f"node {shlex.quote(str(script))}"),
-        machine.command_agent("codex", "npx @openai/codex"),
+        machine.command_agent("claude", f"{shlex.quote(str(binaries / 'node'))} {shlex.quote(str(script))}"),
+        machine.command_agent("codex", f"{shlex.quote(str(binaries / 'npx'))} @openai/codex@latest"),
     ]
     before = machine.reboot(signal.SIGKILL)
     for sid, _ in agents:
