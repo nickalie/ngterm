@@ -16,7 +16,7 @@ use crate::Core;
 use crate::commands::notify::NotificationEffect;
 use crate::hud::{HudSpec, HudSpinner};
 use crate::modal::PendingPick;
-use crate::palette_catalog::PaletteFacts;
+use crate::palette_catalog::{PaletteCommand, PaletteFacts};
 use crate::persist::AppSettings;
 use crate::remote::tree::{RemoteCommandResult, RemoteCommandRunner};
 use crate::settings_model::SettingsChange;
@@ -546,6 +546,47 @@ fn attach_remote_asks_nothing_when_one_other_machine_is_left() {
     attach.wait_for_runs(1);
     assert_eq!(attach.runner.hosts(), ["studio"]);
     attach.runner.answer(0, refused("no route"));
+}
+
+#[test]
+fn attention_waits_for_the_check_then_asks_for_the_other_machines_in_its_own_scope() {
+    let mut attach = Attach::new(Some("studio\numbp\nmini\n"));
+    let window = attach.fixture.window;
+    let check = GatedCheck::install(attach.core());
+    attach.core().attach_remote_attention(window);
+    attach.idle();
+    assert!(attach.pending().is_none(), "nothing is offered unchecked");
+    check.answer(&["umbp"]);
+    attach.drive("the host picker", |a| a.pending().is_some());
+    let hosts = attach.pending().unwrap();
+    assert_eq!(labels(&hosts), ["studio", "mini"]);
+    attach.resolve(&hosts, hosts.picked(1).unwrap());
+    attach.wait_for_runs(1);
+    assert_eq!(attach.runner.hosts(), ["mini"]);
+    assert_eq!(
+        attach.hud(),
+        Some(panel("Attach Remote Attention", "listing sessions on mini…", true))
+    );
+    attach.runner.answer(0, refused("no route"));
+}
+
+#[test]
+fn attention_is_off_with_this_machine_alone_and_on_after_the_check_of_a_saved_host() {
+    let mut attach = Attach::new(Some("umbp\n"));
+    let window = attach.fixture.window;
+    let enabled = |attach: &Attach| {
+        let context = attach.fixture.core.palette_context(window);
+        [PaletteCommand::AttachRemoteAttention, PaletteCommand::EditRemotes].map(|item| item.is_enabled(&context))
+    };
+    let check = GatedCheck::install(attach.core());
+    check.answer(&["umbp"]);
+    attach.drive("the check ends", |a| !a.fixture.core.remote.remotes.checking());
+    assert_eq!(enabled(&attach), [false, true]);
+    replace(&attach.remotes_file(), "umbp\nstudio\n");
+    attach.core().refresh_remotes(true);
+    assert_eq!(enabled(&attach), [false, true], "the saved host is not checked yet");
+    check.answer(&["umbp"]);
+    attach.drive("the item turns on", |a| enabled(a) == [true, true]);
 }
 
 #[test]

@@ -639,6 +639,7 @@ pub(super) struct ActionPanel<'a> {
 pub(crate) enum HostMenu {
     Attach {
         window: Uuid,
+        scope: AttachScope,
     },
     NewSession {
         window: Uuid,
@@ -836,7 +837,7 @@ impl Core {
         }
         for menu in std::mem::take(&mut self.remote.host_menus) {
             match menu {
-                HostMenu::Attach { window } => self.attach_remote(window),
+                HostMenu::Attach { window, scope } => self.attach_remote_scoped(window, scope),
                 HostMenu::NewSession { window, destination } => self.new_remote_session_at(window, destination),
                 HostMenu::OpenWindow { window } => self.open_remote_window_menu(window),
             }
@@ -887,7 +888,7 @@ impl Core {
     fn attach_remote_scoped(&mut self, window: Uuid, scope: AttachScope) {
         if !self.library().is_open(window)
             || self.modal_pending(window)
-            || (scope == AttachScope::All && self.host_menu_waits(HostMenu::Attach { window }))
+            || self.host_menu_waits(HostMenu::Attach { window, scope })
         {
             return;
         }

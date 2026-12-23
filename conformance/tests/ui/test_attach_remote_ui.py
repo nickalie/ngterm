@@ -361,7 +361,7 @@ def test_the_host_picker_leaves_out_this_machine(launch, remote_origin, ui_for):
     assert ui.all(_item(ui, "127.0.0.1")) == []
 
 
-HOST_MENUS = ("Attach Remote…", "New Remote Session…", "Open Remote Window…")
+HOST_MENUS = ("Attach Remote…", "Attach Remote Attention…", "New Remote Session…", "Open Remote Window…")
 UNREACHABLE = "ngterm-ui-unreachable.invalid"
 
 

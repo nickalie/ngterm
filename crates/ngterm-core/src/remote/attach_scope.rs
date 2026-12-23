@@ -9,7 +9,7 @@ use crate::model::AgentStatus;
 
 /// Which of a host's attachable sessions the picker offers.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(super) enum AttachScope {
+pub(crate) enum AttachScope {
     All,
     /// Only the sessions that report a status.
     Attention,
