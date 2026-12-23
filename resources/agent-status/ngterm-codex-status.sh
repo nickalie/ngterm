@@ -27,8 +27,8 @@
 # ($NGTERM_SHELL). Both commands also repeat the options of a fixed list that this Codex was started with (the model, the
 # sandbox, the approvals and a few more), which `ngtermctl agent options` reads from its argv, never a prompt or a value
 # that can hold a secret. The model of the payload replaces one of the argv, as the user can change it with /model. The
-# permission mode of the payload tells only if Codex asks for approvals: when it does, an argv or a profile that turns them
-# off does not do so in the pin. The payload does not give the sandbox. An argv that cannot be read gives the line without options.
+# permission mode of the payload tells only if Codex asks for approvals: when it does and the argv turns them off, the pin
+# has modes that ask. The payload does not give the sandbox. An argv that cannot be read gives the line without options.
 # A Codex on the shared daemon (or a --remote one) pins nothing, as its hooks do not know their pane.
 # One rule: a pin with `codex resume ` in it belongs to the pane's Codex, and no other pin does. So a prompt
 # replaces it (a /resume of a conversation that is still loaded runs no SessionStart), and the end of that Codex clears

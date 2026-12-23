@@ -11,10 +11,8 @@
 //! - The pane can come back in another directory than the agent's. A relative path is thus printed as a full one, and is
 //!   left out when nothing is there ([`full_path`]).
 //! - An agent never comes back with more access than before. When an option that can hold a limit is left out (an inline
-//!   `--settings`, or an option that the list does not know), so is each mode that gives access ([`gives_access`]).
-//!   Claude Code then gets its default mode by name, because the settings of the user can name another one, and so does a
-//!   Codex with a profile, whose file can give access too. What the `workspace-write` sandbox of Codex permits depends on
-//!   the lost limits, so `read-only` takes its place.
+//!   `--settings`, or an option that the list does not know), each mode, sandbox and approval goes too, and one fixed
+//!   pair takes their place ([`ask`]).
 //! - The pin has the options two times and is at most [`MAX_PIN_BYTES`] long. Options that are too long, or that the shell
 //!   has no quotes for, are printed without the ones that name files and directories, then without the limits too, else
 //!   not at all.
@@ -26,7 +24,7 @@ use std::path::{Component, Path, PathBuf};
 use ngterm_core::agent_chat::AgentKind;
 use ngterm_core::command_restore::{MAX_PIN_BYTES, has_control_character, shell_quoted_line};
 use ngterm_core::pane_env::SHELL_VARIABLE;
-use ngterm_core::paths::{Env, home_dir};
+use ngterm_core::paths::Env;
 use ngterm_core::shell_dialect::{ShellDialect, fish_quoted, powershell_quoted};
 
 use self::table::{Keep, Spec, Takes};
@@ -121,8 +119,7 @@ impl Options {
         let Some(argv) = agent_argv(agent, std::process::id(), argv_of, parent_of) else {
             return Ok(());
         };
-        let place = Place::of(agent, env);
-        let kept = self.kept(agent, &argv, &place);
+        let kept = self.kept(agent, &argv, &directory_of_claude(env));
         let shell = env
             .var(SHELL_VARIABLE)
             .map(|shell| shell.to_string_lossy().into_owned());
@@ -138,59 +135,36 @@ impl Options {
         Ok(())
     }
 
-    /// The options to repeat, of an agent with the arguments `argv` (its program not among them).
-    fn kept(&self, agent: AgentKind, argv: &[String], place: &Place) -> Vec<Kept> {
+    /// The options to repeat, of an agent with the arguments `argv` (its program not among them), whose relative paths
+    /// count from `directory`.
+    fn kept(&self, agent: AgentKind, argv: &[String], directory: &Path) -> Vec<Kept> {
         let given = |value: &Option<String>| value.clone().filter(|value| !value.is_empty());
-        let (mut kept, mut unlimited) = options(table::of(agent), argv, &place.directory);
+        let (mut kept, mut unlimited) = options(table::of(agent), argv, directory);
         if agent == AgentKind::Codex {
             unlimited |= safe_overrides(&mut kept);
         }
-        let mode = given(&self.permission_mode);
-        if agent == AgentKind::Claude
-            && let Some(mode) = &mode
-        {
-            set_mode(&mut kept, mode);
+        if let Some(mode) = given(&self.permission_mode) {
+            if agent == AgentKind::Claude {
+                set_mode(&mut kept, &mode);
+            } else {
+                // the user turned the approvals on, and the payload does not tell the sandbox
+                unlimited |= mode == "default" && kept.iter().any(never_asks);
+            }
         }
         if let Some(model) = given(&self.model) {
             set_model(&mut kept, &model);
         }
-        // the user turned the approvals on, and most likely the sandbox with them, which the payload does not tell
-        let asks_again =
-            agent == AgentKind::Codex && mode.as_deref() == Some("default") && never_asks(&kept, &place.codex_home);
         if unlimited {
-            drop_workspace(&mut kept);
-        }
-        if unlimited || asks_again {
-            drop_access(agent, &mut kept);
-        }
-        if asks_again {
-            name_if_absent(&mut kept, &table::APPROVALS, "approval_policy=", "on-request");
+            ask(agent, &mut kept);
         }
         kept
     }
 }
 
-/// Where the agent runs.
-#[derive(Debug, Clone)]
-struct Place {
-    /// Where the agent started, which its relative paths count from. Empty when it is not known.
-    directory: PathBuf,
-    codex_home: PathBuf,
-}
-
-impl Place {
-    fn of(agent: AgentKind, env: &dyn Env) -> Self {
-        let codex_home = env.var("CODEX_HOME").filter(|home| !home.is_empty());
-        let directory = match agent {
-            // a hook of Claude Code runs where the last `cd` of the agent went
-            AgentKind::Claude => env.var("CLAUDE_PROJECT_DIR").map(PathBuf::from),
-            _ => std::env::current_dir().ok(),
-        };
-        Self {
-            directory: directory.unwrap_or_default(),
-            codex_home: codex_home.map_or_else(|| home_dir(env).unwrap_or_default().join(".codex"), PathBuf::from),
-        }
-    }
+/// Where Claude Code started, which its relative paths count from; empty when it is not known. Its hooks run where the
+/// last `cd` of the agent went. The list has no path of Codex.
+fn directory_of_claude(env: &dyn Env) -> PathBuf {
+    env.var("CLAUDE_PROJECT_DIR").map(PathBuf::from).unwrap_or_default()
 }
 
 /// One option of the command line, with the name it was given by.
@@ -335,97 +309,33 @@ fn names_sources(value: &str) -> bool {
             .all(|source| ["user", "project", "local"].contains(&source.trim()))
 }
 
-/// Whether Codex asks the user under the approval policy `policy`.
-fn asks(policy: &str) -> bool {
-    ["on-request", "untrusted"].contains(&policy)
+/// Whether `option` names a mode, a sandbox or approvals.
+fn sets_access(option: &Kept) -> bool {
+    let is_key = |key: &str| ["approval_policy", "sandbox_mode"].contains(&key);
+    option.spec.access
+        || (option.is("--config") && option.values[0].split_once('=').is_some_and(|(key, _)| is_key(key)))
 }
 
-/// The approval policy that `option` gives Codex.
-fn approvals(option: &Kept) -> Option<&str> {
-    match option.spec.names[0] {
-        "--dangerously-bypass-approvals-and-sandbox" => Some("never"),
-        "--approve-for-me" => Some("for-me"),
-        "-a" => Some(&option.values[0]),
-        "-c" => option.values[0].strip_prefix("approval_policy="),
-        _ => None,
-    }
+/// Whether `option` turns the approvals of Codex off.
+fn never_asks(option: &Kept) -> bool {
+    option.is("--yolo")
+        || (option.is("--ask-for-approval") && option.values[0] == "never")
+        || (option.is("--config") && option.values[0] == "approval_policy=never")
 }
 
-/// The sandbox that `option` names for Codex.
-fn sandbox(option: &Kept) -> Option<&str> {
-    match option.spec.names[0] {
-        "-s" => Some(&option.values[0]),
-        "-c" => option.values[0].strip_prefix("sandbox_mode="),
-        _ => None,
-    }
-}
-
-/// Whether the agent does more with `option` before it asks the user.
-fn gives_access(option: &Kept) -> bool {
-    if let Some(policy) = approvals(option) {
-        return !asks(policy);
-    }
-    if let Some(sandbox) = sandbox(option) {
-        return sandbox == "danger-full-access";
-    }
-    let value = option.values.first().map_or("", String::as_str);
-    match option.spec.names[0] {
-        "--dangerously-skip-permissions" | "--allow-dangerously-skip-permissions" => true,
-        "--permission-mode" => !["plan", "default", "manual"].contains(&value),
-        _ => false,
-    }
-}
-
-/// Puts `read-only` in place of a sandbox of Codex whose limits (its directory, the network) are lost.
-fn drop_workspace(kept: &mut Vec<Kept>) {
-    let writes =
-        |option: &Kept| sandbox(option).is_some_and(|name| !["read-only", "danger-full-access"].contains(&name));
-    if kept.iter().any(writes) {
-        kept.retain(|option| sandbox(option).is_none());
+/// Puts the modes that ask in place of each mode, sandbox and approval, for an agent that comes back without one of its
+/// limits. Named, because the settings or the profile of the user can give access. Plan mode stays.
+fn ask(agent: AgentKind, kept: &mut Vec<Kept>) {
+    let plans = kept
+        .iter()
+        .any(|option| *option.spec == table::MODE && option.values[0] == "plan");
+    kept.retain(|option| !sets_access(option));
+    if agent == AgentKind::Claude {
+        kept.push(Kept::new(&table::MODE, &[if plans { "plan" } else { "default" }]));
+    } else {
+        kept.push(Kept::new(&table::APPROVALS, &["on-request"]));
         kept.push(Kept::new(&table::SANDBOX, &["read-only"]));
     }
-}
-
-/// Leaves out what gives access, for an agent that comes back without one of its limits.
-fn drop_access(agent: AgentKind, kept: &mut Vec<Kept>) {
-    kept.retain(|option| !gives_access(option));
-    if agent == AgentKind::Claude {
-        name_if_absent(kept, &table::MODE, "", "default");
-    } else if kept.iter().any(|option| option.is("--profile")) {
-        name_if_absent(kept, &table::APPROVALS, "approval_policy=", "on-request");
-        name_if_absent(kept, &table::SANDBOX, "sandbox_mode=", "read-only");
-    }
-}
-
-/// Adds `spec` with `value` when neither it nor a `-c` of Codex that starts with `setting` is there.
-fn name_if_absent(kept: &mut Vec<Kept>, spec: &'static Spec, setting: &str, value: &str) {
-    let names =
-        |option: &Kept| *option.spec == *spec || (option.is("--config") && option.values[0].starts_with(setting));
-    if !kept.iter().any(names) {
-        kept.push(Kept::new(spec, &[value]));
-    }
-}
-
-/// Whether the command line turns the approvals of Codex off, or, when it names none, the file of its profile does.
-fn never_asks(kept: &[Kept], codex_home: &Path) -> bool {
-    let named: Vec<&str> = kept.iter().filter_map(approvals).collect();
-    let profile = kept.iter().find(|option| option.is("--profile"));
-    named.contains(&"never")
-        || (named.is_empty() && profile.is_some_and(|profile| !profile_asks(codex_home, &profile.values[0])))
-}
-
-/// Whether Codex asks with the profile `name` (`NAME.config.toml` over `config.toml`). It asks when no file names a
-/// policy. A file that cannot be read counts as one that turns the approvals off.
-fn profile_asks(codex_home: &Path, name: &str) -> bool {
-    let policy = |file: &str| -> Option<Option<toml::Value>> {
-        let text = std::fs::read_to_string(codex_home.join(file)).ok()?;
-        Some(text.parse::<toml::Table>().ok()?.remove("approval_policy"))
-    };
-    let named = match policy(&format!("{name}.config.toml")) {
-        Some(None) if !matches!(std::fs::exists(codex_home.join("config.toml")), Ok(false)) => policy("config.toml"),
-        named => named,
-    };
-    named.is_some_and(|policy| policy.is_none_or(|policy| policy.as_str().is_some_and(asks)))
 }
 
 fn holds_json(value: &str) -> bool {
@@ -586,8 +496,7 @@ fn text(agent: AgentKind, kept: &[Kept], quoting: Quoting) -> Option<String> {
     let without = |goes: fn(&Spec) -> bool| {
         let (gone, mut rest): (Vec<Kept>, Vec<Kept>) = kept.iter().cloned().partition(|option| goes(option.spec));
         if gone.iter().any(|option| option.spec.limits) {
-            drop_workspace(&mut rest);
-            drop_access(agent, &mut rest);
+            ask(agent, &mut rest);
         }
         rest
     };

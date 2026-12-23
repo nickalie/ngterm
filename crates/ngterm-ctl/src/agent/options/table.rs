@@ -38,6 +38,8 @@ pub(super) struct Spec {
     pub keep: Keep,
     /// It can hold a limit of the agent. An agent that comes back without it does not get a mode that gives access.
     pub limits: bool,
+    /// It names a mode, a sandbox or approvals.
+    pub access: bool,
 }
 
 impl Spec {
@@ -52,6 +54,7 @@ const fn spec(names: &'static [&'static str], takes: Takes, keep: Keep) -> Spec 
         takes,
         keep,
         limits: false,
+        access: false,
     }
 }
 
@@ -62,17 +65,24 @@ const fn limit(names: &'static [&'static str], takes: Takes, keep: Keep) -> Spec
     }
 }
 
-pub(super) const MODE: Spec = spec(&["--permission-mode"], Takes::One, Keep::Once);
-pub(super) const ALLOW_BYPASS: Spec = spec(&["--allow-dangerously-skip-permissions"], Takes::Nothing, Keep::Once);
+const fn access(names: &'static [&'static str], takes: Takes) -> Spec {
+    Spec {
+        access: true,
+        ..spec(names, takes, Keep::Once)
+    }
+}
 
-pub(super) const SANDBOX: Spec = spec(&["-s", "--sandbox"], Takes::One, Keep::Once);
-pub(super) const APPROVALS: Spec = spec(&["-a", "--ask-for-approval"], Takes::One, Keep::Once);
+pub(super) const MODE: Spec = access(&["--permission-mode"], Takes::One);
+pub(super) const ALLOW_BYPASS: Spec = access(&["--allow-dangerously-skip-permissions"], Takes::Nothing);
+
+pub(super) const SANDBOX: Spec = access(&["-s", "--sandbox"], Takes::One);
+pub(super) const APPROVALS: Spec = access(&["-a", "--ask-for-approval"], Takes::One);
 
 static CLAUDE: LazyLock<[Spec; 41]> = LazyLock::new(|| {
     [
         spec(&["--model"], Takes::One, Keep::Once),
         MODE,
-        spec(&["--dangerously-skip-permissions"], Takes::Nothing, Keep::Once),
+        access(&["--dangerously-skip-permissions"], Takes::Nothing),
         ALLOW_BYPASS,
         spec(&["--effort"], Takes::One, Keep::Once),
         limit(&["--agent"], Takes::One, Keep::Once),
@@ -142,19 +152,19 @@ static CODEX: LazyLock<[Spec; 20]> = LazyLock::new(|| {
         spec(&["-m", "--model"], Takes::One, Keep::Once),
         SANDBOX,
         APPROVALS,
-        spec(&["--approve-for-me"], Takes::Nothing, Keep::Once),
-        spec(
+        access(&["--approve-for-me"], Takes::Nothing),
+        access(
             // the short name is not in the help
             &["--dangerously-bypass-approvals-and-sandbox", "--yolo"],
             Takes::Nothing,
-            Keep::Once,
         ),
         limit(&["-p", "--profile"], Takes::One, Keep::Once),
         spec(&["-c", "--config"], Takes::One, Keep::Each),
         spec(&["--oss"], Takes::Nothing, Keep::Once),
         spec(&["--local-provider"], Takes::One, Keep::Once),
         spec(&["--search"], Takes::Nothing, Keep::Once),
-        spec(&["--add-dir"], Takes::One, Keep::Directory),
+        // `codex resume` refuses it for a conversation that is not loaded
+        spec(&["--add-dir"], Takes::One, Keep::Never),
         limit(&["-C", "--cd"], Takes::One, Keep::Never),
         limit(&["--enable"], Takes::One, Keep::Never),
         limit(&["--disable"], Takes::One, Keep::Never),

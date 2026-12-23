@@ -886,8 +886,8 @@ program of its shell, so that a hook writes its line in the syntax of that shell
 
 The hooks repeat a fixed list of the options of the agent in both commands of the pin. Upstream has no counterpart:
 the pin of its recipe has only the conversation. `ngtermctl agent options claude|codex` gives them. It adds no control
-command. If an option that can hold a limit is not repeated, for example an inline `--settings`, a mode that gives access
-is not repeated either, and Claude Code comes back in the normal permission mode.
+command. If an option that can hold a limit is not repeated, for example an inline `--settings`, the modes are
+not repeated either, and the agent comes back in fixed modes that ask.
 
 ## Other strings of the build's own
 

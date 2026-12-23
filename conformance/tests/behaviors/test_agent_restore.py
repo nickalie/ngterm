@@ -311,20 +311,22 @@ def test_an_agent_whose_conversation_is_gone_starts_a_new_one_after_a_reboot(mac
 @pytest.mark.covers("session.restore")
 def test_a_restored_agent_has_the_options_it_was_started_with(machine):
     """The second reboot reads them from the agent that the first one started, and starts new conversations. A prompt, a
-    secret and an option that no list has do not come back."""
+    secret and an option that no list has do not come back, and a mode without its limits comes back as one that asks."""
     claude_options = [
-        *("--permission-mode", "plan", "--settings", "/etc/it's my settings.json"),
-        *("--disallowedTools", "Bash(git *)", "Edit", "--model", "opus[1m]"),
+        *("--settings", "/etc/it's my settings.json", "--disallowedTools", "Bash(git *)", "Edit"),
+        *("--model", "opus[1m]", "--permission-mode", "plan"),
     ]
-    codex_options = ["-m", "gpt-6", "--sandbox", "read-only", "-c", "model_reasoning_effort=high", "--add-dir", "/a b"]
+    codex_options = ["-m", "gpt-6", "-c", "model_reasoning_effort=high", "-p", "a b"]
+    codex_asks = ["-a", "on-request", "-s", "read-only"]
     typed = {
         "claude": [
             *("--model", "sonnet", "--append-system-prompt", "--dangerously-skip-permissions", "--future", "x"),
-            *("--mcp-config", '{"env":{"TOKEN":"hunter2"}}', *claude_options[:-2], "--model=opus[1m]", "--", "--effort"),
+            *("--mcp-config", '{"env":{"TOKEN":"hunter2"}}', "--permission-mode", "plan"),
+            *(*claude_options[:-4], "--model=opus[1m]", "--", "--effort"),
         ],
         "codex": [
-            *("-m", "gpt-6", "--sandbox=read-only", "-c", "mcp_servers.x.env.TOKEN=hunter2"),
-            *(*codex_options[4:], "fix --search"),
+            *("--yolo", "-m", "gpt-6", "-c", "mcp_servers.x.env.TOKEN=hunter2", "--add-dir", "/a"),
+            *(*codex_options[2:], "fix --search"),
         ],
     }
     agents = {name: machine.agent(name, f" {shlex.join(words)}") for name, words in typed.items()}
@@ -335,9 +337,9 @@ def test_a_restored_agent_has_the_options_it_was_started_with(machine):
 
     resumed = [
         words("claude", "--resume", agents["claude"][1], *claude_options),
-        words("codex", "resume", agents["codex"][1], "--no-daemon", *codex_options),
+        words("codex", "resume", agents["codex"][1], "--no-daemon", *codex_options, *codex_asks),
     ]
-    fresh = [words("claude", *claude_options), words("codex", "--no-daemon", *codex_options)]
+    fresh = [words("claude", *claude_options), words("codex", "--no-daemon", *codex_options, *codex_asks)]
     for lost, expected in (
         ([], resumed),
         ([conversation for _, conversation in agents.values()], [*resumed, *fresh]),

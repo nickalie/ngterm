@@ -19,24 +19,19 @@ fn command(words: &[&str]) -> Options {
     options
 }
 
-/// What a zsh pane's pin repeats of an agent started with `words` at `place`, with `now` from the payload of the hook.
-fn repeated_at(place: &Place, agent: AgentKind, now: &[&str], words: &[&str]) -> String {
-    let command = command(&[&[agent.name()], now].concat());
-    let quoting = Quoting::of(Some("/bin/zsh"));
-    text(agent, &command.kept(agent, &argv(words), place), quoting).unwrap_or_default()
-}
-
+/// What a zsh pane's pin repeats of an agent started with `words`, with `now` from the payload of the hook.
 fn repeated_now(agent: AgentKind, now: &[&str], words: &[&str]) -> String {
-    let place = Place {
-        directory: PathBuf::new(),
-        codex_home: "/nonexistent".into(),
-    };
-    repeated_at(&place, agent, now, words)
+    let command = command(&[&[agent.name()], now].concat());
+    let kept = command.kept(agent, &argv(words), Path::new(""));
+    text(agent, &kept, Quoting::of(Some("/bin/zsh"))).unwrap_or_default()
 }
 
 fn repeated(agent: AgentKind, words: &[&str]) -> String {
     repeated_now(agent, &[], words)
 }
+
+/// What a Codex that lost a limit gets.
+const ASKING: &str = "-a on-request -s read-only";
 
 #[test]
 fn claude_code_keeps_its_model_its_mode_and_what_limits_it() {
@@ -93,8 +88,8 @@ fn codex_keeps_its_model_its_sandbox_and_its_approvals() {
         ),
         (&["resume", "ID", "-m", "gpt-6", "--no-daemon"], "-m gpt-6"),
         (
-            &["--dangerously-bypass-approvals-and-sandbox", "--add-dir", "/a b"],
-            "--dangerously-bypass-approvals-and-sandbox --add-dir '/a b'",
+            &["-s", "workspace-write", "-a", "untrusted", "-p", "work"],
+            "-s workspace-write -a untrusted -p work",
         ),
         (&["--approve-for-me"], "--approve-for-me"),
         (&["--yolo", "-p", "work"], "--yolo -p work"),
@@ -115,8 +110,8 @@ fn an_option_given_again_counts_as_the_agent_counts_it() {
     );
     assert_eq!(repeated(Codex, &["-m", "a", "resume", "--model", "b"]), "--model b");
     assert_eq!(
-        repeated(Codex, &["--add-dir", "/a", "--add-dir", "/b"]),
-        "--add-dir /a --add-dir /b"
+        repeated(Codex, &["-c", "model=a", "-c", "model=b"]),
+        "-c 'model=a' -c 'model=b'"
     );
 }
 
@@ -141,14 +136,14 @@ fn a_prompt_a_value_and_an_unknown_option_are_never_options() {
     }
     for words in [
         &["--", "-m", "gpt-6"][..],
-        &["-C", "--search"],
         &["-i", "a.png", "b.png"],
-        &["--enable", "--oss"],
         &["--remote-auth-token-env", "TOKEN"],
-        &["--full-auto"],
         &["é"],
     ] {
         assert_eq!(repeated(Codex, words), "", "{words:?}");
+    }
+    for words in [&["-C", "--search"][..], &["--enable", "--oss"], &["--full-auto"]] {
+        assert_eq!(repeated(Codex, words), ASKING, "{words:?}");
     }
 }
 
@@ -184,7 +179,7 @@ fn a_value_that_can_hold_a_secret_is_never_repeated() {
                 "hunter2"
             ]
         ),
-        "-c 'model_reasoning_effort=high'"
+        format!("-c 'model_reasoning_effort=high' {ASKING}")
     );
     assert_eq!(
         repeated(
@@ -211,12 +206,8 @@ fn a_file_that_a_reboot_removes_is_not_repeated() {
 /// The pane can come back in another directory.
 #[test]
 fn a_relative_path_goes_as_a_full_one_or_not_at_all() {
-    let at = |directory: &Path, agent: AgentKind, words: &[&str]| {
-        let place = Place {
-            directory: directory.to_owned(),
-            codex_home: PathBuf::new(),
-        };
-        let kept = command(&[agent.name()]).kept(agent, &argv(words), &place);
+    let at = |directory: &Path, words: &[&str]| {
+        let kept = command(&["claude"]).kept(Claude, &argv(words), directory);
         kept.iter().flat_map(Kept::words).collect::<Vec<_>>()
     };
     let bypass = "--dangerously-skip-permissions";
@@ -228,15 +219,15 @@ fn a_relative_path_goes_as_a_full_one_or_not_at_all() {
     }
     std::fs::write(work.join("s.json"), "{}").unwrap();
     let lib = root.path().join("lib");
-    for (agent, words) in [(Claude, ["--add-dir", "../lib"]), (Codex, ["--add-dir", "./../lib/."])] {
-        assert_eq!(at(&work, agent, &words), argv(&["--add-dir", lib.to_str().unwrap()]));
-        assert_eq!(at(&lib, agent, &["--add-dir", "../gone"]), argv(&[]));
-        assert_eq!(at(Path::new(""), agent, &words), argv(&[]), "no known directory");
+    for words in [["--add-dir", "../lib"], ["--add-dir", "./../lib/."]] {
+        assert_eq!(at(&work, &words), argv(&["--add-dir", lib.to_str().unwrap()]));
+        assert_eq!(at(Path::new(""), &words), argv(&[]), "no known directory");
     }
+    assert_eq!(at(&lib, &["--add-dir", "../gone"]), argv(&[]));
     // a file that each Unix has and a reboot leaves
     #[cfg(unix)]
     assert_eq!(
-        at(Path::new("/usr"), Claude, &["--settings", "../bin/sh", bypass]),
+        at(Path::new("/usr"), &["--settings", "../bin/sh", bypass]),
         argv(&["--settings", "/bin/sh", bypass])
     );
     for words in [
@@ -247,7 +238,7 @@ fn a_relative_path_goes_as_a_full_one_or_not_at_all() {
         ["--settings", ""],
     ] {
         let words = [&words[..], &[bypass]].concat();
-        assert_eq!(at(&work, Claude, &words), normal, "{words:?}");
+        assert_eq!(at(&work, &words), normal, "{words:?}");
     }
 }
 
@@ -260,11 +251,9 @@ fn a_path_with_dots_can_be_in_a_directory_that_a_reboot_empties() {
 #[test]
 fn the_paths_of_claude_code_count_from_where_its_session_started() {
     use ngterm_core::paths::MapEnv;
-    let directory = |agent, env: MapEnv| Place::of(agent, &env).directory;
     let project = MapEnv::default().with("CLAUDE_PROJECT_DIR", "/work");
-    assert_eq!(directory(Claude, project.clone()), Path::new("/work"));
-    assert_eq!(directory(Claude, MapEnv::default()), Path::new(""));
-    assert_eq!(directory(Codex, project), std::env::current_dir().unwrap());
+    assert_eq!(directory_of_claude(&project), Path::new("/work"));
+    assert_eq!(directory_of_claude(&MapEnv::default()), Path::new(""));
 }
 
 #[test]
@@ -349,27 +338,22 @@ fn the_mode_of_the_payload_replaces_the_one_of_the_command_line() {
 fn codex_that_asks_again_does_not_come_back_with_approvals_off() {
     let bypass = "--dangerously-bypass-approvals-and-sandbox";
     for (words, mode, expected) in [
-        (&["-a", "never"][..], "default", "-a on-request"),
+        (&["-a", "never"][..], "default", ASKING),
+        (&["-a", "never", "-s", "danger-full-access"], "default", ASKING),
+        (&["-c", "approval_policy=\"never\""], "default", ASKING),
+        (&["--yolo"], "default", ASKING),
         (
-            &["-a", "never", "-s", "read-only"],
+            &[bypass, "-m", "gpt-6", "-p", "x"],
             "default",
-            "-s read-only -a on-request",
+            "-m gpt-6 -p x -a on-request -s read-only",
         ),
-        (&["-a", "never", "-s", "danger-full-access"], "default", "-a on-request"),
-        (&["-c", "approval_policy=\"never\""], "default", "-a on-request"),
-        (&[bypass, "-m", "gpt-6"], "default", "-m gpt-6 -a on-request"),
-        (&["--yolo"], "default", "-a on-request"),
         (&[bypass], "bypassPermissions", bypass),
         (&["-a", "never"], "", "-a never"),
         (&["-a", "on-request"], "default", "-a on-request"),
-        (
-            &["-a", "never", "-s", "workspace-write"],
-            "default",
-            "-s workspace-write -a on-request",
-        ),
+        (&["-a", "on-request"], "bypassPermissions", "-a on-request"),
         (&["--approve-for-me"], "default", "--approve-for-me"),
         (&["-s", "danger-full-access"], "default", "-s danger-full-access"),
-        (&["-a", "on-request"], "bypassPermissions", "-a on-request"),
+        (&["-p", "x"], "default", "-p x"),
         (&[], "default", ""),
     ] {
         assert_eq!(
@@ -436,7 +420,7 @@ fn options_that_do_not_fit_go_without_their_directories_and_then_without_their_l
 
 #[test]
 fn claude_code_without_a_limit_comes_back_in_a_mode_that_asks() {
-    let long = "d".repeat(500);
+    let long = format!("/{}", "d".repeat(500));
     let json = r#"{"permissions":{"deny":["Bash"]}}"#;
     let bypass = "--dangerously-skip-permissions";
     for lost in [
@@ -465,7 +449,7 @@ fn claude_code_without_a_limit_comes_back_in_a_mode_that_asks() {
             (&["--allow-dangerously-skip-permissions"], "default"),
             (&["--permission-mode", "acceptEdits"], "default"),
             (&["--permission-mode", "auto"], "default"),
-            (&["--permission-mode", "manual"], "manual"),
+            (&["--permission-mode", "manual"], "default"),
             (&["--permission-mode", "plan", bypass], "plan"),
             (&[], "default"),
         ] {
@@ -504,7 +488,8 @@ fn what_holds_no_limit_takes_no_mode_away() {
         &["-c", "model_verbosity=low"],
         &["-i", "a.png"],
         &["resume", "ID", "--no-daemon", "--no-alt-screen"],
-        &["--add-dir", &long],
+        // `codex resume` refuses it
+        &["--add-dir", "/a"],
     ] {
         assert_eq!(repeated(Codex, &[&[bypass][..], words].concat()), bypass, "{words:?}");
     }
@@ -531,7 +516,7 @@ fn claude_code_keeps_its_safe_mode_and_its_setting_sources() {
 }
 
 #[test]
-fn codex_without_a_limit_comes_back_with_no_mode_that_gives_access() {
+fn codex_without_a_limit_comes_back_in_modes_that_ask() {
     let long = "d".repeat(500);
     for lost in [
         &["-c", "sandbox_workspace_write.network_access=false"][..],
@@ -545,113 +530,25 @@ fn codex_without_a_limit_comes_back_with_no_mode_that_gives_access() {
         &["-p", &long],
     ] {
         for access in [
-            &["-a", "never"][..],
-            &["-a", "on-failure"],
+            &[][..],
+            &["-a", "never"],
+            &["-a", "untrusted"],
+            &["-a", "of-a-later-version"],
             &["--approve-for-me"],
             &["--dangerously-bypass-approvals-and-sandbox"],
+            &["--yolo"],
             &["-s", "danger-full-access"],
+            &["-s", "workspace-write", "--add-dir", "/a"],
             &["-c", "approval_policy=\"never\""],
             &["-c", "sandbox_mode=danger-full-access"],
         ] {
             let words = [&["-m", "gpt-6"][..], access, lost].concat();
-            assert_eq!(repeated(Codex, &words), "-m gpt-6", "{words:?}");
-        }
-        for writes in [
-            &["-s", "workspace-write"][..],
-            &["-c", "sandbox_mode=\"workspace-write\""],
-            &["-s", "read-only", "-c", "sandbox_mode=workspace-write"],
-        ] {
-            assert_eq!(
-                repeated(Codex, &[writes, lost].concat()),
-                "-s read-only",
-                "{writes:?} {lost:?}"
-            );
-        }
-        for asks in ["-s read-only", "-a on-request", "-c 'approval_policy=on-request'"] {
-            let words: Vec<&str> = asks.split(' ').map(|word| word.trim_matches('\'')).collect();
-            assert_eq!(repeated(Codex, &[&words, lost].concat()), asks, "{lost:?}");
+            assert_eq!(repeated(Codex, &words), format!("-m gpt-6 {ASKING}"), "{words:?}");
         }
     }
-}
-
-/// The file of the profile can turn the approvals and the sandbox off.
-#[test]
-fn codex_with_a_profile_and_without_a_limit_comes_back_in_modes_that_ask() {
-    for (words, expected) in [
-        (&["-a", "never"][..], "-p yolo -a on-request -s read-only"),
-        (&["-s", "workspace-write"], "-p yolo -s read-only -a on-request"),
-        (
-            &["-c", "approval_policy=untrusted", "-c", "sandbox_mode=workspace-write"],
-            "-p yolo -c 'approval_policy=untrusted' -s read-only",
-        ),
-    ] {
-        let words = [&["-p", "yolo", "--disable", "shell_tool"][..], words].concat();
-        assert_eq!(repeated(Codex, &words), expected, "{words:?}");
-    }
-    assert_eq!(repeated(Codex, &["-p", "yolo"]), "-p yolo");
-}
-
-/// The pin repeats the profile, so its file counts as the command line does.
-#[test]
-fn the_profile_of_a_codex_that_asks_does_not_give_its_access_back() {
-    const YOLO: &str = "approval_policy = \"never\"\nsandbox_mode = \"danger-full-access\"";
-    const STRICT: &str = "approval_policy = \"on-request\"";
-    const ASKING: &str = "-p x -a on-request -s read-only";
-    let asks = &["--permission-mode", "default"][..];
-    for (profile, base, now, words, expected) in [
-        (Some(YOLO), "", asks, &[][..], ASKING),
-        (Some(YOLO), "", asks, &["-a", "never"], ASKING),
-        (
-            Some(YOLO),
-            "",
-            asks,
-            &["-a", "never", "-s", "danger-full-access"],
-            ASKING,
-        ),
-        (Some(YOLO), "", asks, &["--yolo"], ASKING),
-        (Some(YOLO), "", asks, &["-a", "on-request"], "-p x -a on-request"),
-        (
-            Some(YOLO),
-            "",
-            asks,
-            &["-c", "approval_policy=untrusted"],
-            "-p x -c 'approval_policy=untrusted'",
-        ),
-        (Some(YOLO), "", &[], &[], "-p x"),
-        (Some(""), YOLO, asks, &[], ASKING),
-        (Some(""), "", asks, &[], "-p x"),
-        (Some("model = \"gpt-6\""), "", asks, &["-a", "never"], ASKING),
-        (None, "", asks, &[], ASKING),
-        (Some("no toml"), "", asks, &[], ASKING),
-        (Some(""), "no toml", asks, &[], ASKING),
-        (Some(STRICT), YOLO, asks, &[], "-p x"),
-        (Some(STRICT), "", asks, &["-a", "never"], ASKING),
-        (Some("approval_policy = 1"), "", asks, &[], ASKING),
-    ] {
-        let home = tempfile::tempdir().unwrap();
-        if let Some(profile) = profile {
-            std::fs::write(home.path().join("x.config.toml"), profile).unwrap();
-        }
-        if !base.is_empty() {
-            std::fs::write(home.path().join("config.toml"), base).unwrap();
-        }
-        let place = Place {
-            directory: PathBuf::new(),
-            codex_home: home.path().to_owned(),
-        };
-        let words = [&["-p", "x"][..], words].concat();
-        let case = format!("{words:?} {now:?} with {profile:?} over {base:?}");
-        assert_eq!(repeated_at(&place, Codex, now, &words), expected, "{case}");
-    }
-}
-
-#[test]
-fn the_configuration_of_codex_is_in_its_own_home_or_that_of_the_user() {
-    use ngterm_core::paths::MapEnv;
-    let home = |env: MapEnv| Place::of(Codex, &env).codex_home;
-    let user = MapEnv::default().with_passwd_home("/home/u");
-    assert_eq!(home(user.clone()), Path::new("/home/u/.codex"));
-    assert_eq!(home(user.with("CODEX_HOME", "/c")), Path::new("/c"));
+    // the file of the profile can turn the approvals and the sandbox off
+    let words = ["-p", "yolo", "-a", "never", "--disable", "shell_tool"];
+    assert_eq!(repeated(Codex, &words), format!("-p yolo {ASKING}"));
 }
 
 #[test]

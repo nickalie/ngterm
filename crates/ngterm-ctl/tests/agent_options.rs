@@ -28,11 +28,14 @@ fn pin(agent: &str, shell: &str, words: &[&str]) -> TestResult<String> {
     };
     // the origin of the pane ends the walk of the hooks below whoever runs this test, and the `:` keeps bash from
     // handing its process to the hook
-    let agent_script = format!("bash \"$HOOKS/{hook}; :");
+    // in a file, as a `-c` of the stand-in would read as one of Codex
+    let agent_script = dir.path().join("agent.sh");
+    std::fs::write(&agent_script, format!("bash \"$HOOKS/{hook}; :"))?;
     let origin_script = "agent=$1; shift; (exec -a \"$agent\" bash \"$@\"); :";
     let mut child = isolated("bash", dir.path())
         .arg0("ngterm-session")
-        .args(["-c", origin_script, "origin", agent, "-c", &agent_script, "stand-in"])
+        .args(["-c", origin_script, "origin", agent])
+        .arg(&agent_script)
         .args(words)
         .env(
             "HOOKS",
@@ -122,13 +125,13 @@ fn a_restored_claude_gets_the_exact_options_in_each_shell() -> TestResult {
         "--effort",
     ];
     let options = [
-        "--permission-mode",
-        "plan",
         "--add-dir",
         "/it's $(touch x) `y` ; %PATH% !z",
         r"/back\slash",
         "--model",
         "sonnet",
+        "--permission-mode",
+        "plan",
     ];
     for shell in shells() {
         let pin = pin("claude", shell, &words)?;
@@ -152,7 +155,9 @@ fn a_restored_codex_gets_the_exact_options_in_each_shell() -> TestResult {
         "-c",
         "model_reasoning_effort=\"high\"",
         "--add-dir",
-        "/my \u{e9}'s dir",
+        "/a",
+        "--profile",
+        "my \u{e9}'s work",
         "fix --search",
     ];
     let options = [
@@ -161,9 +166,11 @@ fn a_restored_codex_gets_the_exact_options_in_each_shell() -> TestResult {
         "gpt-6",
         "-c",
         "model_reasoning_effort=high",
-        "--add-dir",
-        "/my \u{e9}'s dir",
-        // the `-c` that is left out can be a limit of the sandbox
+        "--profile",
+        "my \u{e9}'s work",
+        // the `-c` that is left out can be a limit
+        "-a",
+        "on-request",
         "-s",
         "read-only",
     ];
