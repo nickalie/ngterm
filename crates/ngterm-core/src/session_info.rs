@@ -159,10 +159,14 @@ fn parse(source: &str) -> Result<Vec<SessionInfoSpan>, String> {
     let marker = format!("ngterm-info-{}-", Uuid::new_v4());
     let mut attributes = Vec::new();
     let source = attribute_source(source, &mut attributes, &marker)?;
+    // Foundation decodes all the spans before upstream reads a color name.
     let attributes = attributes
         .into_iter()
-        .map(DecodedAttributes::resolved)
-        .collect::<Result<Vec<_>, _>>()?;
+        .map(|(color, dim)| {
+            let color = color.map(|name| named_color(&name)).transpose()?;
+            Ok(InfoAttributes { color, dim })
+        })
+        .collect::<Result<Vec<_>, String>>()?;
     // Keep raw line separators in inline events instead of letting the block parser consume blank paragraphs.
     let line_break = format!("{marker}line-break");
     let carriage_return = format!("{marker}carriage-return");
@@ -235,7 +239,11 @@ fn numeric_controls(source: &str) -> Result<(), String> {
 }
 
 /// Converts visible Foundation attribute runs to private inline tags, leaving code and link metadata literal.
-fn attribute_source(source: &str, attributes: &mut Vec<DecodedAttributes>, marker: &str) -> Result<String, String> {
+fn attribute_source(
+    source: &str,
+    attributes: &mut Vec<(Option<String>, Option<bool>)>,
+    marker: &str,
+) -> Result<String, String> {
     let mut out = String::new();
     let mut rest = source;
     let mut code_ticks = 0;
@@ -270,9 +278,8 @@ fn attribute_source(source: &str, attributes: &mut Vec<DecodedAttributes>, marke
             && rest.starts_with("^[")
             && let Some((label_end, end)) = attribute_bounds(rest)
         {
-            let style = parse_attributes(&rest[label_end + 2..end])?;
             let index = attributes.len();
-            attributes.push(style);
+            attributes.push(parse_attributes(&rest[label_end + 2..end]).ok_or(INVALID_MARKDOWN)?);
             let label = attribute_source(&rest[2..label_end], attributes, marker)?;
             let _ = write!(out, "<{marker}{index}>{label}</{marker}{index}>");
             rest = &rest[end + 1..];
@@ -387,24 +394,9 @@ fn attribute_bounds(source: &str) -> Option<(usize, usize)> {
     }
 }
 
-/// Attributes whose color name is not yet looked up: Foundation decodes the whole source before upstream reads a name.
-#[derive(Debug)]
-struct DecodedAttributes {
-    color: Option<String>,
-    dim: Option<bool>,
-}
-
-impl DecodedAttributes {
-    fn resolved(self) -> Result<InfoAttributes, String> {
-        let color = self.color.map(|name| {
-            TintColor::from_wire(&name.to_lowercase())
-                .ok_or_else(|| format!("unknown info color: {name} ({})", TintColor::valid_names_list()))
-        });
-        Ok(InfoAttributes {
-            color: color.transpose()?,
-            dim: self.dim,
-        })
-    }
+fn named_color(name: &str) -> Result<TintColor, String> {
+    TintColor::from_wire(&name.to_lowercase())
+        .ok_or_else(|| format!("unknown info color: {name} ({})", TintColor::valid_names_list()))
 }
 
 #[derive(Debug)]
@@ -438,21 +430,22 @@ fn attribute_event(html: &str, styles: &mut Vec<SessionInfoSpan>, attributes: &[
     true
 }
 
-fn parse_attributes(source: &str) -> Result<DecodedAttributes, String> {
+/// The color name and the dim flag, or `None` for malformed attributes.
+fn parse_attributes(source: &str) -> Option<(Option<String>, Option<bool>)> {
     let object = format!("{{{source}}}");
-    let members = json5::members(&object).ok_or(INVALID_MARKDOWN)?;
+    let members = json5::members(&object)?;
     let first = |name| members.iter().find(|(key, _)| key == name).map(|(_, value)| *value);
     let color = match first("color") {
         None => None,
-        Some(Value::Text(raw)) => Some(json5::decoded(raw).ok_or(INVALID_MARKDOWN)?),
-        Some(_) => return Err(INVALID_MARKDOWN.to_owned()),
+        Some(Value::Text(raw)) => Some(json5::decoded(raw)?),
+        Some(_) => return None,
     };
     let dim = match first("dim") {
         None => None,
         Some(Value::Bool(dim)) => Some(dim),
-        Some(_) => return Err(INVALID_MARKDOWN.to_owned()),
+        Some(_) => return None,
     };
-    Ok(DecodedAttributes { color, dim })
+    Some((color, dim))
 }
 
 #[cfg(test)]

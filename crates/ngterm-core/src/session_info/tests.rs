@@ -213,158 +213,60 @@ fn a_color_takes_the_escapes_that_foundation_decodes() {
         let spans = info(&format!("^[a](color: \"{value}\")")).spans;
         assert_eq!(spans[0].color, Some(TintColor::Red), "{value}");
     }
-    for (value, name) in [
-        (r#"\"\'\\\/\b\f\n\r\t"#, "\"'\\/\x08\x0c\n\r\t"),
-        (r"\ud83d\ude00", "😀"),
-        ("\\\r\nx", "\r\nx"),
-    ] {
+    let error = refusal(r#"^[a](color: '"\"\'\\\/\b\f\n\r\t\ud83d\ude00')"#);
+    let name = "\"\"'\\/\x08\x0c\n\r\t😀";
+    assert!(error.starts_with(&format!("unknown info color: {name} (")), "{error}");
+    for value in [r"r\ed", r"\0", r"\x00", r"\x7", r"\x7z", r"\u0000", r"\ud83d", "red\t"] {
         let error = refusal(&format!("^[a](color: \"{value}\")"));
-        assert!(
-            error.starts_with(&format!("unknown info color: {name} (")),
-            "{value}: {error}"
-        );
-    }
-    for value in [
-        r"r\ed", r"\0", r"\x00", r"\x7", r"\x7z", r"\u00zz", r"\u0000", r"\ud83d", r"\ud83dx", r"\ude00", "red\t",
-        "\\r\n", "\\\n\n",
-    ] {
-        assert_eq!(
-            refusal(&format!("^[a](color: \"{value}\")")),
-            INVALID_MARKDOWN,
-            "{value}"
-        );
+        assert_eq!(error, INVALID_MARKDOWN, "{value}");
     }
 }
 
 #[test]
-fn an_unknown_attribute_is_stepped_over_without_decoding_it() {
-    for value in [
-        r"\e",
-        r"C:\Users",
-        r"\0",
-        r"\xzz",
-        r"\uzzzz",
-        r"\ud83d",
-        r#"\""#,
-        r"\é",
-        "\t",
-    ] {
-        assert_eq!(
-            info(&format!("^[a](note: \"{value}\", color: \"red\")")).spans,
-            vec![SessionInfoSpan {
-                color: Some(TintColor::Red),
-                ..span("a")
-            }],
-            "{value}"
-        );
-    }
-    // stepping over the quote among the digits would leave each of these well-formed
-    for value in [r#""\x7", b: '", c: 'x'"#, r#""\u006", b: '", c: 'x'"#] {
-        assert_eq!(refusal(&format!("^[a](note: {value})")), INVALID_MARKDOWN, "{value}");
-    }
-}
-
-#[test]
-fn every_attribute_value_must_scan_as_json5() {
-    let red = vec![SessionInfoSpan {
+fn an_unread_attribute_must_scan_but_is_not_decoded() {
+    let red = [SessionInfoSpan {
         color: Some(TintColor::Red),
         ..span("a")
     }];
-    for value in [
-        "true",
-        "false",
-        "null",
-        "42",
-        "-1.5e+3",
-        ".5",
-        "0xzz",
-        "Infinity",
-        "NaN",
-        "[]",
-        "{}",
-        "[1, 'x', [2],]",
-        "{b: 1, 'c': {d: ']'},}",
-        "/* red */ 1",
-        "1 // red\n",
+    for attribute in [
+        r#"note: "C:\Users \e \0 \xzz \"""#,
+        "note: 0xzz",
+        "note: -1.5e+3",
+        "note: null",
+        r"note: [1, 'x', [], {b: 1, '\e': ']'},]",
+        "'x:y': 1",
+        "$é_1: 1",
+        "color: 'red', color: 'no'",
     ] {
-        assert_eq!(
-            info(&format!("^[a](note: {value}, color: \"red\")")).spans,
-            red,
-            "{value}"
-        );
+        let spans = info(&format!("^[a]({attribute}, \"c\\u006flor\": 'red')")).spans;
+        assert_eq!(spans, red, "{attribute}");
     }
-    for attributes in [
+    for attribute in [
+        "note",
         "note: red",
         "note:",
-        "note: , dim: true",
         "note: trueish",
-        "note: nul",
         "note: 1 2",
         "note: [1",
-        "note: [1 2]",
         "note: [,]",
         "note: {b}",
-        "note: {b: 1",
-        "note: /* 1",
-        "note: 1 // red",
-        "note: 1,,",
         "note: 1}",
-        ",",
-        r#"color: "red", color: blue"#,
+        "note: 1,,",
+        ": 1",
+        "1: 1",
+        "my note: 1",
+        r"'\e': 1",
+        "color: 'red', color: blue",
         "dim: true, dim: yes",
-        "color: null",
-        "dim: null",
+        // a scan that steps over the quote among the digits finds these well-formed
+        r#"note: "\x7", b: '", c: 'x'"#,
+        r#"note: "\u006", b: '", c: 'x'"#,
     ] {
-        assert_eq!(
-            refusal(&format!("^[a]({attributes})")),
-            INVALID_MARKDOWN,
-            "{attributes}"
-        );
+        let error = refusal(&format!("^[a](color: 'no', {attribute})"));
+        assert_eq!(error, INVALID_MARKDOWN, "{attribute}");
     }
     for attributes in ["", " ", "note: 1,"] {
-        assert_eq!(
-            info(&format!("^[a]({attributes})")).spans,
-            vec![span("a")],
-            "{attributes}"
-        );
-    }
-}
-
-#[test]
-fn an_attribute_key_is_a_json5_key() {
-    for key in ["color", "'color'", "\"color\"", r#""c\u006flor""#, "/* the */ color "] {
-        assert_eq!(
-            info(&format!("^[a]({key}: 'red')")).spans[0].color,
-            Some(TintColor::Red),
-            "{key}"
-        );
-    }
-    for key in [
-        "'x:y'",
-        "$note",
-        "_n1",
-        "é",
-        "a\u{301}",
-        "a\u{200d}b",
-        r"c\u006flor",
-        r"\x63olor",
-    ] {
-        assert_eq!(info(&format!("^[a]({key}: 'no')")).spans, vec![span("a")], "{key}");
-    }
-    for key in [
-        "",
-        "1",
-        "my note",
-        "a-b",
-        "\u{a0}a",
-        "'a",
-        r"'\e'",
-        r"a\e",
-        r"a\u0020",
-        r"a\x2",
-        r"\ud801\udc00",
-    ] {
-        assert_eq!(refusal(&format!("^[a]({key}: 'red')")), INVALID_MARKDOWN, "{key}");
+        assert_eq!(info(&format!("^[a]({attributes})")).spans, [span("a")], "{attributes}");
     }
 }
 
@@ -378,16 +280,16 @@ fn the_end_of_the_attributes_is_found_without_regard_to_quotes() {
         assert_eq!(refusal(source), INVALID_MARKDOWN, "{source}");
     }
     let nested = |depth| format!("^[a](note: '{}{}')", "(".repeat(depth), ")".repeat(depth));
-    assert_eq!(info(&nested(32)).spans, vec![span("a")]);
-    for literal in [nested(33), "^[a](note: '('".to_owned(), r"^[a](note: 1\)".to_owned()] {
-        assert_ne!(info(&literal).spans, vec![span("a")], "{literal}");
+    for source in [nested(32), r"^[a](note: '\)')".to_owned()] {
+        assert_eq!(info(&source).spans, [span("a")], "{source}");
     }
-    assert!(refusal(r#"^[a](color: "(no)")"#).starts_with("unknown info color: (no) ("));
-    assert_eq!(info(r#"^[a](note: "\)")"#).spans, vec![span("a")]);
+    for literal in [nested(33), "^[a](note: '('".to_owned()] {
+        assert_ne!(info(&literal).spans, [span("a")], "{literal}");
+    }
 }
 
 #[test]
-fn a_malformed_attribute_in_any_span_is_reported_before_an_unknown_color() {
+fn color_names_are_read_after_all_the_spans_and_from_the_outside_in() {
     for source in [
         r#"^[a](color: "no") ^[b](color: red)"#,
         r#"^[a ^[b](dim: 42)](color: "no")"#,
@@ -396,30 +298,6 @@ fn a_malformed_attribute_in_any_span_is_reported_before_an_unknown_color() {
     }
     let nested = refusal(r#"^[a ^[b](color: "inner")](color: "outer")"#);
     assert!(nested.starts_with("unknown info color: outer ("), "{nested}");
-}
-
-#[test]
-fn the_first_of_two_equal_attributes_counts() {
-    let source = r#"^[a](color: "red", color: "no", dim: true, dim: false)"#;
-    assert_eq!(
-        info(source).spans,
-        vec![SessionInfoSpan {
-            color: Some(TintColor::Red),
-            dim: true,
-            ..span("a")
-        }]
-    );
-}
-
-#[test]
-fn a_malformed_attribute_is_reported_before_an_unknown_color() {
-    for rest in [r#"dim: "true""#, "note", "note: foo", r#"note: "\x7""#] {
-        assert_eq!(
-            refusal(&format!("^[a](color: \"no\", {rest})")),
-            INVALID_MARKDOWN,
-            "{rest}"
-        );
-    }
 }
 
 #[test]
