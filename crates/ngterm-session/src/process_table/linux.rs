@@ -5,10 +5,16 @@
 use std::cell::OnceCell;
 use std::fs;
 use std::path::{Path, PathBuf};
+use std::thread;
+use std::time::Duration;
 
 use ngterm_host::{ProcessStat, ProcessTable};
 
 use crate::procfs;
+
+/// How many times an empty `cmdline` of a process with an image is read, a [`EXEC_PAUSE`] apart.
+const EXEC_READS: usize = 20;
+const EXEC_PAUSE: Duration = Duration::from_millis(1);
 
 /// The process table read from a procfs mount: `/proc`, or a fake tree in tests.
 #[derive(Debug, Clone)]
@@ -57,6 +63,23 @@ impl ProcTable {
     }
 }
 
+/// The argv that `read` gives of a `cmdline`. The kernel shows an empty one for a moment while a process runs an
+/// `exec`, so it is read again while `has_image` holds, which a zombie and a kernel thread never do.
+fn argv_past_exec(
+    read: impl Fn() -> Option<Vec<u8>>,
+    has_image: impl Fn() -> bool,
+    pause: impl Fn(),
+) -> Option<Vec<String>> {
+    for _ in 1..EXEC_READS {
+        let argv = procfs::parse_cmdline(&read()?);
+        if argv.is_some() || !has_image() {
+            return argv;
+        }
+        pause();
+    }
+    procfs::parse_cmdline(&read()?)
+}
+
 /// The members of group `pgrp` in `listed`, by pid.
 fn group_in(listed: &[ProcessStat], pgrp: i32) -> Vec<ProcessStat> {
     listed.iter().copied().filter(|stat| stat.pgrp == pgrp).collect()
@@ -64,7 +87,11 @@ fn group_in(listed: &[ProcessStat], pgrp: i32) -> Vec<ProcessStat> {
 
 impl ProcessTable for ProcTable {
     fn argv(&self, pid: i32) -> Option<Vec<String>> {
-        procfs::parse_cmdline(&procfs::read(&self.process_file(pid, "cmdline")).ok()?)
+        argv_past_exec(
+            || procfs::read(&self.process_file(pid, "cmdline")).ok(),
+            || fs::read_link(self.process_file(pid, "exe")).is_ok(),
+            || thread::sleep(EXEC_PAUSE),
+        )
     }
 
     fn stat(&self, pid: i32) -> Option<ProcessStat> {
@@ -149,6 +176,8 @@ impl ProcessTable for SharedListing<'_> {
 
 #[cfg(test)]
 mod tests {
+    use std::cell::Cell;
+
     use super::*;
 
     fn stat(pid: i32, parent: i32, pgrp: i32, session: i32) -> ProcessStat {
@@ -158,6 +187,32 @@ mod tests {
             pgrp,
             session,
         }
+    }
+
+    #[test]
+    fn a_process_in_an_exec_answers_its_new_argv() {
+        let argv = |empty: usize, has_image: bool| {
+            let reads = Cell::new(0);
+            let read = || {
+                reads.set(reads.get() + 1);
+                Some(if reads.get() > empty {
+                    b"sleep\x00600\0".to_vec()
+                } else {
+                    Vec::new()
+                })
+            };
+            (argv_past_exec(read, || has_image, || ()), reads.get())
+        };
+        let sleep = Some(vec!["sleep".to_owned(), "600".to_owned()]);
+        assert_eq!(argv(0, true), (sleep.clone(), 1));
+        assert_eq!(argv(3, true), (sleep, 4));
+        assert_eq!(argv(3, false), (None, 1), "a zombie or a kernel thread");
+        assert_eq!(
+            argv(usize::MAX, true),
+            (None, EXEC_READS),
+            "a program that cleared its argv"
+        );
+        assert_eq!(argv_past_exec(|| None, || true, || ()), None, "the process is gone");
     }
 
     #[test]

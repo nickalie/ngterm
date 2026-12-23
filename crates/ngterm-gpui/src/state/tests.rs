@@ -4021,6 +4021,14 @@ fn the_running_commands_autosave_writes_a_panes_program_and_arms_the_next_pass()
         .process_group(0)
         .spawn()
         .unwrap();
+    let pid = i32::try_from(program.id()).unwrap();
+    let table = ngterm_app::process_table::ProcTable::new();
+    let started = std::time::Instant::now();
+    // a spawn returns before the kernel shows the argv of the new program
+    while ngterm_host::ProcessTable::argv(&table, pid).is_none_or(|argv| argv != ["sleep", "600"]) {
+        assert!(started.elapsed() < Duration::from_secs(30), "`sleep` never ran");
+        std::thread::sleep(Duration::from_millis(1));
+    }
     let surface = FakeSurface::new("pane");
     surface.probe().set_realized(true);
     surface.probe().set_foreground_pid(Some(program.id()));
