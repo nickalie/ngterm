@@ -47,6 +47,9 @@
 //! before it reaches the root. The user still has to pick a file in the dialog. A script written by a late
 //! `document.write()` runs before the window's listeners are back, so a capture listener it puts on the window hears a
 //! paste first; and `WebKit` runs these scripts again in the document `document.open()` starts, after the page's own.
+//! Text with an image beside it goes into the field by the engine's own insertion, so on Windows a rich-text field
+//! (`contenteditable`) still shows the page that image, never a path: `beforeinput` carries it, and with no HTML on the
+//! clipboard the engine inserts it as an `<img>` instead of the text.
 
 use std::fmt::Write as _;
 

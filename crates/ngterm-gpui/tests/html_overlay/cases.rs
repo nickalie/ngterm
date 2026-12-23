@@ -29,7 +29,7 @@ pub struct Gpu {
 
 pub type Case = fn(&mut Fixture, &Gpu) -> Result<(), String>;
 
-pub const CASES: [(&str, Case); 36] = [
+pub const CASES: [(&str, Case); 37] = [
     (
         "an_image_document_renders_and_current_reload_rereads_the_source",
         image_document,
@@ -88,6 +88,10 @@ pub const CASES: [(&str, Case); 36] = [
     (
         "the_webview2_guard_keeps_scripted_and_shadowed_clicks_off_file_inputs",
         file_chooser_guard,
+    ),
+    (
+        "the_webview2_guard_lets_only_text_beside_a_copied_image_into_the_field",
+        paste_guard,
     ),
     ("a_granted_file_pages_audio_loads_from_beside_it", granted_audio),
     ("a_granted_file_pages_video_decodes_and_plays", granted_video),
@@ -939,6 +943,41 @@ fn file_chooser_guard(fixture: &mut Fixture, _: &Gpu) -> Result<(), String> {
     })?;
     check(close(seen, GREEN), || {
         "a click on a file input inside a closed shadow root was not cancelled".to_owned()
+    })
+}
+
+/// The same guard on pastes: text beside a copied image, under each name an engine gives one, goes on to the field, while
+/// any other paste with a file is cancelled, and the page hears only the paste of text alone. Red once all hold, blue
+/// otherwise.
+fn paste_guard(fixture: &mut Fixture, _: &Gpu) -> Result<(), String> {
+    const GUARD: &str = include_str!("../../src/html_overlay/webview2/guard.js");
+    const BLUE: [u8; 4] = [0x30, 0x30, 0xc0, 0xff];
+    let page = format!(
+        "<html><body style='margin:0'><input id='field'><script>{GUARD}</script><script>
+           let heard = 0;
+           window.addEventListener('paste', () => {{ heard += 1; }}, true);
+           const goesOn = (text, name) => {{
+             const clipboardData = new DataTransfer();
+             if (name) clipboardData.items.add(new File(['x'], name));
+             if (text) clipboardData.setData('text/plain', text);
+             const paste = new ClipboardEvent('paste', {{clipboardData, bubbles: true, cancelable: true}});
+             return document.getElementById('field').dispatchEvent(paste);
+           }};
+           const images = ['image.png', 'image.jpeg', 'image.gif', 'image.svg'];
+           const held = images.every((name) => goesOn('cells', name) && !goesOn('', name))
+             && !goesOn('cells', 'notes.txt') && !goesOn('cells', 'constructor')
+             && heard === 0 && goesOn('cells', '') && heard === 1;
+           document.body.style.background = held ? '#c03030' : '#3030c0';
+         </script></body></html>"
+    );
+    let element = fixture.show(&page, 320., 240.)?;
+    let mut seen = [0; 4];
+    fixture.until("the guard's answers to the pastes", &element, |_, width, pixels| {
+        seen = pixel(pixels, width, width / 2, 200);
+        close(seen, RED) || close(seen, BLUE)
+    })?;
+    check(close(seen, RED), || {
+        "the guard ended a paste of text beside a copied image, or let another paste of a file through".to_owned()
     })
 }
 

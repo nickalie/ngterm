@@ -53,6 +53,8 @@
   const fileAt = bound(FileList.prototype.item);
   const fileName = bound(Object.getOwnPropertyDescriptor(File.prototype, 'name').get);
   const textOf = bound(DataTransfer.prototype.getData);
+  // Chromium names each copied bitmap image.png, WebKit by its type
+  const copiedImages = {__proto__: null, 'image.png': true, 'image.jpeg': true, 'image.gif': true, 'image.svg': true};
   let report = null;
   let menuPaste = false;
   const guardPaste = (event) => {
@@ -66,8 +68,7 @@
       carries = count(pasted) > 0;
       // a plain-text paste hides the clipboard's files
       unseen = host !== null && types(data).length === 0;
-      // the engines give a copied bitmap this name
-      imageBesideText = count(pasted) === 1 && fileName(fileAt(pasted, 0)) === 'image.png' && textOf(data, 'text/plain') !== '';
+      imageBesideText = count(pasted) === 1 && copiedImages[fileName(fileAt(pasted, 0))] === true && textOf(data, 'text/plain') !== '';
     } catch (error) {}
     if (!carries && !unseen) return;
     if (!imageBesideText) preventDefault(event);
