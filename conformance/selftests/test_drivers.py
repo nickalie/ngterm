@@ -1,6 +1,7 @@
 import re
 import sys
 from pathlib import Path
+from types import SimpleNamespace
 from typing import Any
 
 import pytest
@@ -1156,7 +1157,14 @@ def test_ax_pointer_primitives_emit_drag_click_counts_and_scroll(monkeypatch):
 
 
 def test_ax_held_modifier_is_on_every_pointer_event_and_chord_of_the_block_and_off_after_a_failure(monkeypatch):
-    driver = fake_ax_driver(monkeypatch, FakeAx([]))
+    bindings = FakeAx([], shown={
+        "AXPosition": SimpleNamespace(x=10, y=20),
+        "AXSize": SimpleNamespace(width=30, height=40),
+    })
+    bindings.kAXValueCGPointType = 1
+    bindings.kAXValueCGSizeType = 2
+    bindings.AXValueGetValue = lambda value, kind, out: (True, value)
+    driver = fake_ax_driver(monkeypatch, bindings)
     driver.quartz = q = FakeQuartz()
     driver.activate = lambda: None
     monkeypatch.setattr(ax, "POINTER_REST", 0)
@@ -1171,15 +1179,20 @@ def test_ax_held_modifier_is_on_every_pointer_event_and_chord_of_the_block_and_o
     def click():
         driver.mouse_click("add-session")
 
+    def hover():
+        driver.hover("add-session")
+
     assert flags(click) == {0}
     with pytest.raises(RuntimeError), driver.holding("cmd"):
         assert flags(click) == {ax.FLAGS["cmd"]}
+        assert flags(hover) == {ax.FLAGS["cmd"]}
         assert flags(lambda: driver.wheel(1)) == {ax.FLAGS["cmd"]}
         with driver.holding("shift"):
             assert flags(lambda: driver.press("a")) == {ax.FLAGS["cmd"] | ax.FLAGS["shift"]}
         assert flags(click) == {ax.FLAGS["cmd"]}
         raise RuntimeError
     assert flags(click) == {0}
+    assert flags(hover) == {0}
     assert flags(lambda: driver.press("a")) == {0}
 
 
@@ -1313,7 +1326,6 @@ def test_drag_refreshes_source_while_destination_becomes_ready(source_change):
 
 @pytest.mark.parametrize("missing", ["AXPosition", "AXSize"])
 def test_ax_missing_pointer_geometry_is_retryable_but_hover_error_unchanged(monkeypatch, missing):
-    from types import SimpleNamespace
     bindings = FakeAx([])
     bindings.kAXValueCGPointType = 1
     bindings.kAXValueCGSizeType = 2
