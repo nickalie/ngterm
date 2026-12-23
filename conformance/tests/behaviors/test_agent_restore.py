@@ -361,6 +361,30 @@ def test_an_agent_the_user_ended_is_not_started_again_by_the_command_of_its_sess
         assert machine.started() == []
 
 
+@pytest.mark.covers("session.restore", "session.new")
+def test_the_end_of_an_agent_keeps_the_command_of_a_session_that_runs_another_program(any_mode):
+    """The command gives a shell, as `nix develop` does. The user runs an agent in it and ends it."""
+    machine = any_mode
+    made = machine.directory / "made"
+    develop = machine.directory / "bin" / "develop"
+    develop.write_text(f'#!/usr/bin/env bash\necho "$NGTERM_SESSION_ID" >>{shlex.quote(str(made))}\nexec bash --norc -i\n')
+    develop.chmod(0o755)
+    sids = []
+    for name in ("claude", "codex"):
+        sid = assert_ok(machine.ctl.request("session.new", cwd=str(machine.directory), command="develop"))["id"]
+        machine.show(sid)
+        machine.start(sid, name)
+        machine.quit_agent(sid)
+        sids.append(sid)
+    assert _lines(made) == sids
+    machine.reboot(signal.SIGKILL)
+    for sid in sids:
+        machine.show(sid)
+        machine.at_shell(sid)
+    assert sorted(_lines(made)) == sorted([*sids, *sids])
+    assert machine.started() == []
+
+
 @pytest.mark.covers("session.restore", "restore.capture")
 def test_an_agent_the_user_ended_is_not_started_again_by_its_saved_command(adapter, launch, tmp_path):
     machine = Machine(adapter, launch, tmp_path, False, "rerun")

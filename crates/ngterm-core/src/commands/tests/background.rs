@@ -423,12 +423,14 @@ fn the_end_of_an_agent_drops_its_pin_and_its_saved_command_only_where_the_condit
             .unwrap()
             .session_mut(id)
             .unwrap();
+        session.launch.command = Some("codex --no-daemon".into());
         session.record_foreground_sample(Some(vec!["codex".into()]), "/tmp", StatusPane::Left)
     };
     assert!(slot(&mut fixture));
     let mut end = |before: &str| {
         let response = restore(&mut fixture, id, |a| {
             a.mode = Some("ended".into());
+            a.command = Some("codex".into());
             a.before = Some(before.into());
         });
         assert_eq!(result(&response), json!({"id": wire(id), "pane": "left"}), "no note");

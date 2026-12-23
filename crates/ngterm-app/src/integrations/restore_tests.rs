@@ -229,8 +229,10 @@ fn clear() -> Vec<String> {
     pin("--clear")
 }
 
-fn ended() -> Vec<String> {
-    pin("--ended")
+fn ended(agent: &str) -> Vec<String> {
+    let mut call = pin("--ended");
+    call.insert(3, agent.to_owned());
+    call
 }
 
 /// `line` as the pin of a conversation that got no prompt yet: only for a pane with no pin, or with its own.
@@ -502,7 +504,7 @@ fn a_claude_end_clears_the_pin_only_on_a_deliberate_exit() {
         let payload = claude_payload("SessionEnd", &format!(r#","reason":"{reason}""#));
         bench.claude("end", &payload, &[CLI]);
     }
-    assert_eq!(bench.calls(), [ended(), ended()]);
+    assert_eq!(bench.calls(), [ended("claude"), ended("claude")]);
 }
 
 /// A pane can have the `ngtermctl` of an older ngterm, which does not know `--ended`.
@@ -515,7 +517,7 @@ fn a_deliberate_exit_clears_the_pin_of_an_older_ngterm() {
     ngterm_host::fakes::write_executable(&older, &text).unwrap();
     let exit = claude_payload("SessionEnd", r#","reason":"prompt_input_exit""#);
     bench.claude("end", &exit, &[CLI, ("NGTERMCTL", older.to_str().unwrap())]);
-    assert_eq!(bench.calls(), [ended(), clear()]);
+    assert_eq!(bench.calls(), [ended("claude"), clear()]);
 }
 
 #[test]
@@ -738,7 +740,7 @@ fn a_pi_turn_reports_the_session_and_leaves_the_pin() {
 #[test]
 fn a_pi_end_clears_the_pin_only_when_the_user_quits() {
     for (reason, calls) in [
-        ("quit", vec![ended()]),
+        ("quit", vec![ended("pi")]),
         ("killed", vec![]),
         ("new", vec![]),
         ("reload", vec![]),

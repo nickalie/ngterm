@@ -121,7 +121,7 @@ restore() {
 
 # The user ended the pane's agent. An ngterm from before `--ended` gets the clear it knows.
 agent_ended() {
-  restore --ended || restore --clear
+  restore --ended "$agent" || restore --clear
 }
 
 # Pipes the payload to `ngtermctl agent hook <agent> <event>`, the pane addressed as the status hooks address it.

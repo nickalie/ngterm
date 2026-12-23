@@ -332,7 +332,7 @@ restore_pin() {
 
 # The user ended the pane's Codex, whose pin holds "$1". An ngterm from before `--ended` gets the clear it knows.
 agent_ended() {
-  restore_pin --ended --if-pin "$1" || restore_pin --clear --if-pin "$1"
+  restore_pin --ended codex --if-pin "$1" || restore_pin --clear --if-pin "$1"
 }
 
 # The line that resumes conversation "$1", else starts a new Codex, for the shell that will run it. ngterm's `codex`

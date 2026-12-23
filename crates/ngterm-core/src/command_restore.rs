@@ -471,6 +471,20 @@ fn without_extension<'a>(basename: &'a str, extension: &str) -> Option<&'a str> 
     (basename.is_char_boundary(stem) && basename[stem..].eq_ignore_ascii_case(extension)).then(|| &basename[..stem])
 }
 
+/// Whether a word of the shell text `line` names the program `agent`, by any path and also as its Windows program or
+/// script. A folder with another name (`cd ~/claude-projects`) does not.
+pub(crate) fn names_agent(line: &str, agent: &str) -> bool {
+    line.split(|c: char| c.is_whitespace() || "\"'`;&|(){}<>$".contains(c))
+        .filter_map(|word| word.rsplit(['/', '\\']).next())
+        .any(|name| {
+            [".exe", ".cmd", ".ps1"]
+                .iter()
+                .find_map(|extension| without_extension(name, extension))
+                .unwrap_or(name)
+                .eq_ignore_ascii_case(agent)
+        })
+}
+
 /// The extensions a Windows console runs a program or a script by without its name spelling them (`PATHEXT`'s).
 const WINDOWS_PROGRAM_EXTENSIONS: [&str; 4] = [".exe", ".com", ".bat", ".cmd"];
 
@@ -789,6 +803,35 @@ mod tests {
 
     fn argv(parts: &[&str]) -> Vec<String> {
         parts.iter().map(|part| (*part).to_owned()).collect()
+    }
+
+    #[test]
+    fn an_agent_is_named_by_a_whole_word_and_not_by_a_part_of_one() {
+        for line in [
+            "claude",
+            "/usr/bin/claude --model x",
+            "env A=1 claude",
+            "ngs claude",
+            "cd /srv && (claude; exec fish)",
+            "bash -lc 'claude --model x'",
+            r"C:\Tools\claude.exe",
+            r#""C:\Program Files\claude.CMD" --model x"#,
+            "& ./claude.ps1",
+        ] {
+            assert!(names_agent(line, "claude"), "{line}");
+        }
+        for line in [
+            "",
+            "nix develop",
+            "fish",
+            "codex --no-daemon",
+            "cd ~/claude-projects && nix develop",
+            "/opt/claude/run",
+            "claude.sh",
+            "my-claude",
+        ] {
+            assert!(!names_agent(line, "claude"), "{line}");
+        }
     }
 
     #[test]

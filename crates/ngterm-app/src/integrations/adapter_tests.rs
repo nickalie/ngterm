@@ -1099,7 +1099,7 @@ fn a_codex_pins_its_conversation_and_only_that_conversations_end_clears_the_pin(
     );
     assert_eq!(
         codex_pins_in("/bin/zsh", 1, &[end(CODEX_ID)]),
-        ["--ended\t--if-pin\tcodex resume "],
+        ["--ended\tcodex\t--if-pin\tcodex resume "],
         "the end of the pane's Codex, whichever conversation the pin names"
     );
     for next in [CODEX_ID, OTHER] {
@@ -1205,7 +1205,7 @@ fn a_codex_pins_its_conversation_for_powershell_and_its_end_clears_the_pin() {
         ended
             .lines()
             .nth(1)
-            .is_some_and(|call| call.starts_with(&format!("session\trestore\t--ended\t--if-pin\t{CODEX_ID}"))),
+            .is_some_and(|call| call.starts_with(&format!("session\trestore\t--ended\tcodex\t--if-pin\t{CODEX_ID}"))),
         "{ended}"
     );
 }

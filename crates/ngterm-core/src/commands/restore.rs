@@ -5,7 +5,8 @@
 //! pane's session is gone (`crate::restore::spawn_plan`), so only `none` answers with the note, and a pin
 //! without the text `before` in it is left alone (an ok no-op): an agent's hook must not change another agent's pin.
 //! Also beyond upstream, `ended` is what an agent's hook sends when the user ended the agent: `clear` goes back to the
-//! captured and the creation command, which can start that agent again, so `ended` drops them for the next start.
+//! captured and the creation command, which can start that agent again, so `ended` drops the ones that do. `command`
+//! names the agent.
 //!
 //! `restore.mode`, `restore.capture` and `restore.clear`: the restore policy and the app-global captures (upstream's
 //! `ControlDispatcher+Zmx.swift` `restoreMode` parse and `ControlServer.swift`'s `readRestoreMode`, `setRestoreMode`,
@@ -39,8 +40,8 @@ enum Pin {
     Nothing,
     /// `clear`: no pin, back to the captured foreground.
     Unpin,
-    /// `ended`: the user ended the pane's agent, which nothing may start again.
-    Ended,
+    /// `ended`: the user ended this agent, which nothing may start again. A caller can leave the name out.
+    Ended(Option<String>),
 }
 
 impl Pin {
@@ -49,14 +50,14 @@ impl Pin {
         match self {
             Self::Command(command) => Some(command.clone()),
             Self::Nothing => Some(String::new()),
-            Self::Unpin | Self::Ended => None,
+            Self::Unpin | Self::Ended(_) => None,
         }
     }
 
     /// Writes this to pane `pane` of session `id`; whether anything changed.
     fn apply(&self, store: &mut AppStore, pane: StatusPane, id: Uuid) -> bool {
         match self {
-            Self::Ended => store.end_pane_agent(pane, id),
+            Self::Ended(agent) => store.end_pane_agent(agent.as_deref(), pane, id),
             _ => store.set_restore_command(self.value(), pane, id),
         }
     }
@@ -92,7 +93,7 @@ pub(crate) fn dispatch(core: &mut Core, request: &Request) -> Outcome {
     // a pin is re-typed on every launch, so it is acknowledged only once it is on disk: written now, and put back
     // when the write fails (upstream's `saveChecked` rollback)
     let changed = applies && pin.apply(store, pane, id);
-    if changed && pin == Pin::Ended {
+    if applies && matches!(pin, Pin::Ended(_)) {
         // a sample that still reads would write the ended agent's command back
         core.restore.capture_generation += 1;
     }
@@ -108,7 +109,7 @@ pub(crate) fn dispatch(core: &mut Core, request: &Request) -> Outcome {
             "failed to save the restore override, the previous value is still in effect",
         ));
     }
-    let text = (applies && !matches!(pin, Pin::Unpin | Pin::Ended) && mode == RestoreMode::None).then(|| {
+    let text = (applies && !matches!(pin, Pin::Unpin | Pin::Ended(_)) && mode == RestoreMode::None).then(|| {
         format!(
             "saved for the rerun and live modes; active restore mode is {}",
             mode.wire_name()
@@ -152,7 +153,7 @@ fn parse_pin(mode: Option<&str>, command: Option<&str>) -> Result<Pin, ControlEr
         }
         "none" => Ok(Pin::Nothing),
         "clear" => Ok(Pin::Unpin),
-        "ended" => Ok(Pin::Ended),
+        "ended" => Ok(Pin::Ended(command.filter(|agent| !agent.is_empty()).map(str::to_owned))),
         other => Err(ControlError::rejected(format!(
             "invalid restore mode: {other} (set|none|clear)"
         ))),

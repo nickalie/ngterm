@@ -71,7 +71,8 @@ pub enum RestorePin {
     Set(String),
     None,
     Clear,
-    Ended,
+    /// The agent that the user ended, when the caller named it.
+    Ended(Option<String>),
 }
 
 /// An action on a row attached from another machine, as the origin's own `ngtermctl` arguments.
@@ -217,7 +218,8 @@ impl AttachedForward {
                     RestorePin::Set(_) => {}
                     RestorePin::None => words.push("--none".to_owned()),
                     RestorePin::Clear => words.push("--clear".to_owned()),
-                    RestorePin::Ended => words.push("--ended".to_owned()),
+                    RestorePin::Ended(None) => words.push("--ended".to_owned()),
+                    RestorePin::Ended(Some(agent)) => words.push(format!("--ended={agent}")),
                 }
                 words.extend(if_pin.as_ref().map(|text| format!("--if-pin={text}")));
                 words

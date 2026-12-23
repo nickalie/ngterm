@@ -16,7 +16,7 @@ use crate::{BasicOptions, ClientOptions, RequestCommand, TargetOptions};
     long_about = "session restore \"claude --resume ID\"   pin a shell line for the next launch\n\
                   session restore --none                 pin to nothing (the pane restores a plain shell)\n\
                   session restore --clear                drop the override, back to auto-capture\n\
-                  session restore --ended                the user ended the pane's agent (for the agent's hook)\n\
+                  session restore --ended claude         the user ended this agent in the pane (for the agent's hook)\n\
                   \n\
                   The override is written now and consumed on the NEXT launch — it never touches the running session. \
                   It wins over the pane's captured foreground command and reads back on `tree` as restoreCommand (main \
@@ -52,10 +52,14 @@ pub struct Restore {
 
     #[arg(
         long,
-        help = "For an agent's hook: the user ended the pane's agent. Drops the override and the captured command, and \
-                the next launch starts a plain shell, without the pane's creation command."
+        value_name = "AGENT",
+        num_args = 0..=1,
+        default_missing_value = "",
+        help = "For an agent's hook: the user ended AGENT in the pane. Drops the override, and the captured and the \
+                creation command if they start AGENT. With no AGENT, the captured command goes and the creation \
+                command stays."
     )]
-    ended: bool,
+    ended: Option<String>,
 
     #[arg(
         long,
@@ -92,7 +96,7 @@ impl RequestCommand for Restore {
     }
 
     fn validate(&self) -> Result<(), String> {
-        let forms = [self.command.is_some(), self.none, self.clear, self.ended];
+        let forms = [self.command.is_some(), self.none, self.clear, self.ended.is_some()];
         if forms.iter().filter(|form| **form).count() != 1 {
             return Err("provide exactly one of a COMMAND, --none, or --clear".to_owned());
         }
@@ -104,14 +108,15 @@ impl RequestCommand for Restore {
             "none"
         } else if self.clear {
             "clear"
-        } else if self.ended {
+        } else if self.ended.is_some() {
             "ended"
         } else {
             "set"
         };
+        let agent = self.ended.clone().filter(|agent| !agent.is_empty());
         let args = Args {
             mode: Some(mode.to_owned()),
-            command: self.command.clone(),
+            command: self.command.clone().or(agent),
             before: self.if_pin.clone(),
             pane: self.pane.clone(),
             pane_id: self.pane_id.clone(),
@@ -281,6 +286,11 @@ mod tests {
         let (valid, request) = parse(&["restore", "--ended", "--if-pin", "codex resume "]);
         assert_eq!(valid, Ok(()));
         assert_eq!(request["args"], json!({"mode": "ended", "before": "codex resume "}));
+        for words in [&["restore", "--ended", "codex"][..], &["restore", "--ended=codex"]] {
+            let (valid, request) = parse(words);
+            assert_eq!(valid, Ok(()));
+            assert_eq!(request["args"], json!({"mode": "ended", "command": "codex"}));
+        }
         for words in [
             &["restore"][..],
             &["restore", "--none", "--clear"],

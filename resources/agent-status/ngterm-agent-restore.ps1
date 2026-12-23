@@ -116,7 +116,7 @@ function Invoke-Restore([string[]] $restoreArgs) {
 
 # The user ended the pane's agent. An ngterm from before `--ended` gets the clear it knows.
 function Invoke-Ended {
-  Invoke-Restore @('--ended')
+  Invoke-Restore @('--ended', $agent)
   if (-not $script:restored) { Invoke-Restore @('--clear') }
 }
 

@@ -354,7 +354,7 @@ fn restore_forward(args: &Args, row: &Session, origin: &AttachedOrigin) -> Resul
     let pin = match args.mode.as_deref() {
         Some("set") => RestorePin::Set(args.command.clone().unwrap_or_default()),
         Some("none") => RestorePin::None,
-        Some("ended") => RestorePin::Ended,
+        Some("ended") => RestorePin::Ended(args.command.clone()),
         _ => RestorePin::Clear,
     };
     let mut pane = args.clone();

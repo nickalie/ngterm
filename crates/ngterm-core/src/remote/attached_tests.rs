@@ -294,6 +294,19 @@ fn each_forward_is_the_origins_own_cli_words_with_values_joined_to_their_flags()
         ["session", "restore", "--target", "a", "--pane-id", "p"]
     );
     assert_eq!(pinned.operands(), ["-v run"]);
+    for (agent, word) in [(None, "--ended"), (Some(s("claude")), "--ended=claude")] {
+        let ended = AttachedForward::Restore {
+            session: s("a"),
+            pane_id: s("p"),
+            pin: RestorePin::Ended(agent),
+            if_pin: None,
+        };
+        assert_eq!(
+            ended.words(),
+            ["session", "restore", "--target", "a", "--pane-id", "p", word]
+        );
+        assert!(ended.operands().is_empty());
+    }
 }
 
 #[test]
