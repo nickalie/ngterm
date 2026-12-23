@@ -315,7 +315,8 @@ def test_rerun_replays_the_captured_foreground_program(launch):
 
 def _kill(instance):
     """Ends the app as a crash does, with no quit; `launch.relaunch` then only starts it again."""
-    os.kill(instance.process.pid, signal.SIGKILL)
+    # Windows has no SIGKILL: os.kill there ends the process with TerminateProcess
+    os.kill(instance.process.pid, getattr(signal, "SIGKILL", signal.SIGTERM))
     clock.wait_process(instance.process, 10)
     llvm_profiles.record_lost(instance.process.pid, instance.process.args[0], "a test killed the app")
 
@@ -368,7 +369,8 @@ def test_a_crash_replays_no_program_of_another_or_a_missing_directory(launch, tm
     sids = {name: _new(ctl, cwd=os.fspath(folder)) for name, folder in folders.items()}
     moves = tmp_path / "moves.py"
     moves.write_text("import os, time\nos.chdir('/')\ntime.sleep(600)\n")
-    lines = {"kept": "sleep 601", "gone": "sleep 602", "away": f"'{sys.executable}' '{moves}'"}
+    # `away` runs first: a save that holds the other two then read it too
+    lines = {"away": f"'{sys.executable}' '{moves}'", "kept": "sleep 601", "gone": "sleep 602"}
     for name, line in lines.items():
         assert_ok(ctl.request("session.type", sids[name], text=f"{line}\n"))
         ctl.wait_tree(lambda tree, name=name: find_session(tree, sids[name]).get("foreground"))
