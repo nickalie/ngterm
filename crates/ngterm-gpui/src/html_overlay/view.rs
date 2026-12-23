@@ -583,6 +583,16 @@ impl PageView {
         cx.notify();
     }
 
+    /// A press on the panel over the page gives the page the keyboard as one on its content does, and the document gets
+    /// no press. It runs before the error text's own press, which then keeps the keyboard for its selection.
+    fn cover_pressed(&mut self, _: &MouseDownEvent, window: &mut Window, cx: &mut Context<Self>) {
+        if self.released {
+            return;
+        }
+        window.focus(&self.focus, cx);
+        self.page.user_input(true);
+    }
+
     fn mouse_up(&mut self, event: &MouseUpEvent) {
         let button = input::button(event.button);
         let bit = input::button_bit(button);
@@ -794,7 +804,8 @@ impl Render for PageView {
             Some(wait) => Some(super::engine_wait::element(&wait, &colors, error)),
             None => panel::failure(&overlay, &colors, error, &poster)
                 .or_else(|| panel::loading(&overlay, self.page.origin_host().as_deref(), &colors)),
-        };
+        }
+        .map(|cover| cover.capture_any_mouse_down(cx.listener(Self::cover_pressed)));
         div()
             .id(SharedString::from(format!("html-page-{}", overlay.id)))
             .debug_selector(|| "html-page".to_owned())

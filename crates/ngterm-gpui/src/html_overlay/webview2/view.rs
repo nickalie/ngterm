@@ -7,8 +7,9 @@
 use std::rc::Rc;
 
 use gpui_kit::{
-    App, Context, FocusHandle, Focusable, HitboxBehavior, InteractiveElement as _, IntoElement, ParentElement as _,
-    Render, SharedString, StatefulInteractiveElement as _, Styled as _, Subscription, Window, canvas, div, px,
+    App, Context, FocusHandle, Focusable, HitboxBehavior, InteractiveElement as _, IntoElement, MouseDownEvent,
+    ParentElement as _, Render, SharedString, StatefulInteractiveElement as _, Styled as _, Subscription, Window,
+    canvas, div, px,
 };
 
 use super::super::panel;
@@ -70,6 +71,17 @@ impl PageView {
     /// The web view took the keyboard and its page reported that: the element takes it next.
     pub(super) fn take_native_focus(&mut self, window: &mut Window, cx: &mut App) {
         self.focus_reported = true;
+        window.focus(&self.focus, cx);
+    }
+
+    /// A press on the panel over the page gives the page the keyboard as one in the web view does. It runs before the
+    /// error text's own press, which then keeps the keyboard for its selection.
+    fn cover_pressed(&mut self, _: &MouseDownEvent, window: &mut Window, cx: &mut Context<Self>) {
+        if self.released {
+            return;
+        }
+        self.page.focused();
+        self.page.user_input(true);
         window.focus(&self.focus, cx);
     }
 
@@ -141,6 +153,9 @@ impl Render for PageView {
         let poster = self.page.poster().clone();
         let content = self.content();
         let error = self.error_text(&overlay, window, cx);
+        let cover = panel::failure(&overlay, &colors, error, &poster)
+            .or_else(|| panel::loading(&overlay, self.page.origin_host().as_deref(), &colors))
+            .map(|cover| cover.capture_any_mouse_down(cx.listener(Self::cover_pressed)));
         div()
             .id(SharedString::from(format!("html-page-{}", overlay.id)))
             .debug_selector(|| "html-page".to_owned())
@@ -162,8 +177,7 @@ impl Render for PageView {
                     .track_focus(&self.focus)
                     .key_context(PAGE_CONTEXT)
                     .child(content)
-                    .children(panel::failure(&overlay, &colors, error, &poster))
-                    .children(panel::loading(&overlay, self.page.origin_host().as_deref(), &colors)),
+                    .children(cover),
             )
     }
 }

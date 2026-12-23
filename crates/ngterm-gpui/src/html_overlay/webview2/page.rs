@@ -1337,7 +1337,7 @@ impl Page {
     /// declined prompt's silence; a click on a session-wide page beside a pane ask moves the split's focus to the pane
     /// the ask leaves uncovered (upstream's `onUserInput`, `onClick`). A click on a pane page moves its split focus
     /// through [`Self::click_took_focus`].
-    fn user_input(&self, click: bool) {
+    pub(super) fn user_input(&self, click: bool) {
         {
             let mut state = self.state.borrow_mut();
             if !state.active() {

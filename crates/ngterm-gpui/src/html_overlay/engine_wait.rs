@@ -7,8 +7,8 @@ use std::time::{Duration, Instant};
 
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::{
-    AnyElement, FontWeight, InteractiveElement as _, IntoElement, ParentElement as _, Role, SharedString,
-    StatefulInteractiveElement as _, Styled as _, div, px, relative, svg,
+    AnyElement, Div, FontWeight, InteractiveElement as _, IntoElement, ParentElement as _, Role, SharedString,
+    Stateful, StatefulInteractiveElement as _, Styled as _, div, px, relative, svg,
 };
 use ngterm_update::web_engine::{MIN_VERSION, Progress};
 
@@ -114,7 +114,7 @@ fn fraction(received: u64, total: u64) -> f32 {
 
 /// The panel over a page waiting in `wait`; `error` is the unavailable reason as selectable text, when the page has
 /// it.
-pub(super) fn element(wait: &Wait, colors: &PanelColors, error: Option<AnyElement>) -> AnyElement {
+pub(super) fn element(wait: &Wait, colors: &PanelColors, error: Option<AnyElement>) -> Stateful<Div> {
     let panel = div()
         .id("htmlOverlay.engine")
         .debug_selector(|| "htmlOverlay.engine".to_owned())
@@ -149,7 +149,6 @@ pub(super) fn element(wait: &Wait, colors: &PanelColors, error: Option<AnyElemen
         Wait::Starting => progress(panel, "Starting the web engine", 1.0, None, colors),
         Wait::Unavailable(unavailable) => unavailable_body(panel, unavailable, colors, error),
     }
-    .into_any_element()
 }
 
 fn heading(icon: &'static str, title: &'static str, colors: &PanelColors) -> [AnyElement; 2] {
@@ -164,12 +163,12 @@ fn heading(icon: &'static str, title: &'static str, colors: &PanelColors) -> [An
 }
 
 fn progress(
-    panel: gpui_kit::Stateful<gpui_kit::Div>,
+    panel: Stateful<Div>,
     title: &'static str,
     filled: f32,
     amount: Option<String>,
     colors: &PanelColors,
-) -> gpui_kit::Stateful<gpui_kit::Div> {
+) -> Stateful<Div> {
     let label = SharedString::from(amount.clone().unwrap_or_else(|| title.to_owned()));
     panel
         .children(heading("icons/download.svg", title, colors))
@@ -206,11 +205,11 @@ fn progress(
 }
 
 fn unavailable_body(
-    panel: gpui_kit::Stateful<gpui_kit::Div>,
+    panel: Stateful<Div>,
     unavailable: &Unavailable,
     colors: &PanelColors,
     error: Option<AnyElement>,
-) -> gpui_kit::Stateful<gpui_kit::Div> {
+) -> Stateful<Div> {
     // the reason as the element made it (selectable text), else as plain text
     let reason = error.unwrap_or_else(|| SharedString::from(unavailable.reason.clone()).into_any_element());
     let ink = colors.ink(1.0);

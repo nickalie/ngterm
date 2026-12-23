@@ -510,6 +510,36 @@ def test_esc_closes_a_pane_page_only_while_its_pane_has_the_focus(ctl, ui):
         ctl.request("session.close", sid)
 
 
+@pytest.mark.since("0.46.1")
+@pytest.mark.covers(
+    "ui:htmlOverlay.error", "session.overlay.reload", "field:tree.session.splitFocused", "field:tree.session.htmlOverlays"
+)
+def test_a_click_on_the_empty_area_of_a_failed_pane_page_gives_it_the_keyboard(ctl, ui):
+    sid = _new(ctl)
+    path = ctl.instance.root / "gone-pane.txt"
+    path.write_text("a line\n", encoding="utf-8")
+    try:
+        assert_ok(ctl.request("session.split", sid, mode="on"))
+        ctl.wait_mounted(sid, "right")
+        assert_ok(ctl.request("session.overlay.open", sid, textFile=str(path), pane="right"))
+        _loaded(ctl, sid)
+        path.unlink()
+        assert_ok(ctl.request("session.overlay.reload", sid, pane="right"))
+        ctl.wait_tree(lambda tree: [page["state"] for page in _right_pages(tree, sid)] == ["failed"])
+        ui.find("htmlOverlay.error")
+        # clicks at the lower part of the page, clear of the error text and Reload in its middle
+        _click_the_pane_page(ctl, ui, sid)
+        ui.press("escape")
+        ctl.wait_tree(lambda tree: not _right_pages(tree, sid))
+    finally:
+        ctl.request("session.close", sid)
+
+
+test_a_click_on_the_empty_area_of_a_failed_pane_page_gives_it_the_keyboard_below_the_level = ported_ahead(
+    test_a_click_on_the_empty_area_of_a_failed_pane_page_gives_it_the_keyboard
+)
+
+
 @pytest.mark.since("0.45.0")
 @pytest.mark.covers("ui:htmlOverlay.page", "session.scratch", "field:tree.session.htmlOverlays")
 def test_esc_on_the_scratch_pane_leaves_the_pane_page_under_it(ctl, ui):

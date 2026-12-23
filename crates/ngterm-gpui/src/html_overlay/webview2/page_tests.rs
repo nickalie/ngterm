@@ -605,6 +605,32 @@ fn a_click_into_the_web_view_reports_the_split_focus_once_before_the_frame(cx: &
     assert!(focuses_right(&driven));
 }
 
+/// A press on the panel over a page that failed or waits for its first content moves the keyboard and the split's focus
+/// to the page, as a click into the web view does.
+#[gpui_kit::test]
+fn a_press_on_the_panel_over_a_pane_page_takes_the_keyboard_and_the_split_focus(cx: &mut TestAppContext) {
+    let mut failed = url_overlay();
+    failed.load_state = HtmlLoadState::Failed;
+    failed.load_error = Some("not found".to_owned());
+    let mut waiting = url_overlay();
+    waiting.replica_of = Some(uuid::Uuid::new_v4());
+    waiting.load_state = HtmlLoadState::Loading;
+    for (overlay, panel) in [(failed, "htmlOverlay.error"), (waiting, "htmlOverlay.loading")] {
+        let mut driven = right_pane_page(&overlay);
+        let (element, cx) = mounted(&driven, cx);
+        cx.update(|_, cx| driven.show(cx));
+        cx.run_until_parked();
+        let corner = cx.debug_bounds(panel).expect(panel).origin + gpui_kit::point(px(8.), px(8.));
+        cx.simulate_click(corner, gpui_kit::Modifiers::default());
+        driven.model.drain();
+        assert!(focuses_right(&driven), "{panel}");
+        assert!(
+            cx.update(|window, cx| element.read(cx).focus().is_focused(window)),
+            "{panel}"
+        );
+    }
+}
+
 /// The element taking the keyboard other than by a click (the deck) reports nothing to the model.
 #[gpui_kit::test]
 fn the_elements_own_focus_in_reports_nothing(cx: &mut TestAppContext) {

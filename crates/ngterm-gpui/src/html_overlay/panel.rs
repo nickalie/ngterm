@@ -7,8 +7,8 @@ use gpui_kit::component::Sizable as _;
 use gpui_kit::component::spinner::Spinner;
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::{
-    AnyElement, App, Context, Global, Hsla, InteractiveElement as _, IntoElement, ParentElement as _, Role,
-    SharedString, StatefulInteractiveElement as _, Styled as _, Subscription, div, px, svg,
+    AnyElement, App, Context, Div, Global, Hsla, InteractiveElement as _, IntoElement, ParentElement as _, Role,
+    SharedString, Stateful, StatefulInteractiveElement as _, Styled as _, Subscription, div, px, svg,
 };
 use ngterm_core::app_actions::ActionEffect;
 use ngterm_core::chrome::FALLBACK_BACKGROUND;
@@ -427,7 +427,7 @@ pub fn failure(
     colors: &PanelColors,
     error: Option<AnyElement>,
     poster: &Poster,
-) -> Option<AnyElement> {
+) -> Option<Stateful<Div>> {
     if overlay.load_state != HtmlLoadState::Failed {
         return None;
     }
@@ -498,8 +498,7 @@ pub fn failure(
                         .child(error),
                 )
             })
-            .child(reload)
-            .into_any_element(),
+            .child(reload),
     )
 }
 
@@ -523,7 +522,7 @@ pub fn loading_text(overlay: &HtmlOverlay, host: Option<&str>) -> String {
 /// as an ignored click (upstream's `loading` over `awaitsFirstContent`): "Loading <identity>", with "from <host>" when
 /// its session runs on another machine (`host`). `None` unless the page awaits its first content.
 #[must_use]
-pub fn loading(overlay: &HtmlOverlay, host: Option<&str>, colors: &PanelColors) -> Option<AnyElement> {
+pub fn loading(overlay: &HtmlOverlay, host: Option<&str>, colors: &PanelColors) -> Option<Stateful<Div>> {
     if !overlay.awaits_first_content() {
         return None;
     }
@@ -547,8 +546,7 @@ pub fn loading(overlay: &HtmlOverlay, host: Option<&str>, colors: &PanelColors) 
             .justify_center()
             .gap(px(8.))
             .child(Spinner::new().small().color(ink))
-            .child(div().min_w(px(0.)).text_size(px(12.)).truncate().child(text))
-            .into_any_element(),
+            .child(div().min_w(px(0.)).text_size(px(12.)).truncate().child(text)),
     )
 }
 

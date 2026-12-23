@@ -683,11 +683,9 @@ fn a_focus_request_outlasts_the_deck_report_after_a_press_on_a_pane_page(cx: &mu
     assert!(h.focused(session, &left));
 }
 
-/// A click on the error text of a failed pane page gives it the keyboard inside the page: the split's focus follows as for
-/// the page itself, the text keeps the keyboard, and Esc closes the page.
+/// A split session whose focused left pane has a failed viewer page on its right: the session and the page.
 #[cfg(all(feature = "html", target_os = "linux"))]
-#[gpui_kit::test]
-fn the_error_text_of_a_failed_pane_page_takes_the_split_focus_and_closes_on_escape(cx: &mut TestAppContext) {
+fn failed_pane_page_harness(cx: &mut TestAppContext) -> (Harness<'_>, Uuid, Uuid) {
     use ngterm_core::html::{HtmlLoadState, HtmlOverlay, HtmlPageFlags, HtmlSource};
 
     cx.update(gpui_kit::init);
@@ -716,25 +714,52 @@ fn the_error_text_of_a_failed_pane_page_takes_the_split_focus_and_closes_on_esca
     });
     h.turn();
     assert!(h.focused(session, &left));
+    (h, session, id)
+}
 
-    let text =
-        h.cx.debug_bounds("html-failure-error")
-            .expect("the page failed")
-            .center();
-    h.cx.simulate_click(text, gpui_kit::Modifiers::default());
+/// A click at `at` on the failed pane page moves the split's focus to it, and Esc then closes the page. Whether the page
+/// itself, and not its error text, had the keyboard after the click.
+#[cfg(all(feature = "html", target_os = "linux"))]
+fn click_then_escape(h: &mut Harness<'_>, session: Uuid, id: Uuid, at: gpui_kit::Point<gpui_kit::Pixels>) -> bool {
+    h.cx.simulate_click(at, gpui_kit::Modifiers::default());
     crate::terminal::run_frame(h.cx);
     h.turn();
     h.turn();
     assert!(h.session(session).split.focused, "the split's focus follows the click");
-    let handle = pane_page_focus(&mut h, session);
-    assert!(
-        h.cx.update(|window, cx| handle.contains_focused(window, cx) && !handle.is_focused(window)),
-        "the text keeps the keyboard, so its selection can be copied"
-    );
+    let handle = pane_page_focus(h, session);
+    assert!(h.cx.update(|window, cx| handle.contains_focused(window, cx)));
+    let page_itself = h.cx.update(|window, _| handle.is_focused(window));
 
     let escape = gpui_kit::Keystroke::parse("escape").unwrap();
     let stroke = crate::terminal::input::KeyStroke::new(&escape, &crate::terminal::input::Source::Keystroke, false);
     assert!(h.cx.update(|window, cx| crate::html_overlay::key_down(&escape, &stroke, window, cx)));
     h.turn();
     assert!(h.state.core.html_overlay_slot(id).is_none(), "Esc closed the page");
+    page_itself
+}
+
+/// A click on the error text of a failed pane page gives it the keyboard inside the page: the split's focus follows as for
+/// the page itself, the text keeps the keyboard, and Esc closes the page.
+#[cfg(all(feature = "html", target_os = "linux"))]
+#[gpui_kit::test]
+fn the_error_text_of_a_failed_pane_page_takes_the_split_focus_and_closes_on_escape(cx: &mut TestAppContext) {
+    let (mut h, session, id) = failed_pane_page_harness(cx);
+    let text =
+        h.cx.debug_bounds("html-failure-error")
+            .expect("the page failed")
+            .center();
+    assert!(
+        !click_then_escape(&mut h, session, id, text),
+        "the text keeps the keyboard, so its selection can be copied"
+    );
+}
+
+/// A click on the empty area of a failed pane page gives the page the keyboard and the split's focus.
+#[cfg(all(feature = "html", target_os = "linux"))]
+#[gpui_kit::test]
+fn the_empty_area_of_a_failed_pane_page_takes_the_split_focus_and_closes_on_escape(cx: &mut TestAppContext) {
+    let (mut h, session, id) = failed_pane_page_harness(cx);
+    let panel = h.cx.debug_bounds("htmlOverlay.error").expect("the page failed");
+    let corner = panel.origin + gpui_kit::point(px(8.), px(8.));
+    assert!(click_then_escape(&mut h, session, id, corner));
 }

@@ -1721,6 +1721,30 @@ fn a_press_reports_the_split_focus_once_before_the_frame(cx: &mut TestAppContext
     assert!(focuses_right(&model));
 }
 
+/// A press on the loading indicator of a pane page gives the page the keyboard and the split's focus, and the document
+/// under it gets no press.
+#[gpui_kit::test]
+fn a_press_on_the_loading_indicator_takes_the_keyboard_and_the_split_focus(cx: &mut TestAppContext) {
+    let mut overlay = page_overlay();
+    overlay.replica_of = Some(uuid::Uuid::new_v4());
+    overlay.load_state = ngterm_core::html::HtmlLoadState::Loading;
+    let mut model = right_pane_page(&overlay);
+    let (harness, cx) = harness_posting(overlay, Some(model.poster()), cx);
+    let panel = cx.debug_bounds("htmlOverlay.loading").expect("the page loads");
+    harness.web.take();
+    cx.simulate_click(panel.origin + point(px(8.), px(8.)), Modifiers::default());
+    model.drain();
+    assert!(focuses_right(&model));
+    assert!(cx.update(|window, cx| harness.element.read(cx).focus().is_focused(window)));
+    assert!(
+        !harness.web.take().iter().any(|call| matches!(
+            call,
+            Call::Input(Input::Pointer(pointer)) if matches!(pointer.kind, PointerKind::Down(_))
+        )),
+        "the document gets no press"
+    );
+}
+
 /// The element taking the keyboard other than by a press (the deck) reports nothing to the model.
 #[gpui_kit::test]
 fn the_elements_own_focus_in_reports_nothing(cx: &mut TestAppContext) {
