@@ -12,12 +12,13 @@ from agterm_conformance.remote_origin import BOTH_ORIGINS, ssh_bound_request
 pytestmark = [
     pytest.mark.requires("posix-command-line", reason="the private sshd uses a POSIX shell"),
     pytest.mark.requires("live-sessions", reason="the origin session must be Live"),
-    pytest.mark.upstream_bug(
-        "restart-publishes-no-respawn",
-        reason="restartSessionPane (ControlServer+Restart.swift) never calls ownerRespawned, so a viewer stays on its "
-        "exit prompt",
-    ),
 ]
+
+NO_RESPAWN = pytest.mark.upstream_bug(
+    "restart-publishes-no-respawn",
+    reason="restartSessionPane (ControlServer+Restart.swift) never calls ownerRespawned, so a viewer stays on its exit "
+    "prompt",
+)
 
 RESTARTED = "printf 'restarted-%s\\n' 7"
 TYPED = "printf 'after-%s\\n' restart"
@@ -47,6 +48,7 @@ def _lead(tree, local, pane):
     return next(surface.get("lead") for surface in surfaces if surface["kind"] == pane)
 
 
+@NO_RESPAWN
 @BOTH_ORIGINS
 @pytest.mark.parametrize("pane", ["left", "right"])
 @pytest.mark.parametrize("replay", [False, True], ids=["command", "replay"])
@@ -92,6 +94,7 @@ def test_an_attached_pane_follows_a_restart_on_its_origin(remote_origin, remote_
         assert_ok(origin.request("session.close", sid))
 
 
+@NO_RESPAWN
 @BOTH_ORIGINS
 @pytest.mark.parametrize("pane", ["left", "right"])
 @pytest.mark.covers("live.attach", "session.restart", "session.lead", "session.type")
