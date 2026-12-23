@@ -107,6 +107,7 @@ class AxDriver(Driver):
             raise DriverError("accessibility is not granted to the process responsible for this run")
         self._pointer_position = (0.0, 0.0)
         self._held_button = None
+        self._held_flags = 0
         self.post = post
         self.app = self.ax.AXUIElementCreateApplication(pid)
         # AXPress on a menu button returns only once its menu closes; a short timeout keeps the run going.
@@ -294,12 +295,25 @@ class AxDriver(Driver):
         self.activate()
         q = self.quartz
         for point in ((center[0] - 2, center[1]), center):
-            q.CGEventPost(q.kCGHIDEventTap, q.CGEventCreateMouseEvent(None, q.kCGEventMouseMoved, point, 0))
+            self._post_pointer(q.CGEventCreateMouseEvent(None, q.kCGEventMouseMoved, point, 0))
 
     def _bounds(self, element: Element) -> tuple[float, float, float, float]:
         origin = self._geometry(element, "AXPosition", self.ax.kAXValueCGPointType, ReadFailed)
         size = self._geometry(element, "AXSize", self.ax.kAXValueCGSizeType, ReadFailed)
         return origin.x, origin.y, size.width, size.height
+
+    def _post_pointer(self, event: Any) -> None:
+        """The flags are set also when no modifier is held: a new event can take over those of the last one."""
+        q = self.quartz
+        q.CGEventSetFlags(event, self._held_flags)
+        q.CGEventPost(q.kCGHIDEventTap, event)
+
+    def _modifier(self, modifier: str, down: bool) -> None:
+        """Held as the flags of the events that follow, with no key event of its own, as in `_post_chord`."""
+        if down:
+            self._held_flags |= FLAGS[modifier]
+        else:
+            self._held_flags &= ~FLAGS[modifier]
 
     def _pointer_move(self, x: float, y: float) -> None:
         self.activate()
@@ -308,7 +322,7 @@ class AxDriver(Driver):
             self._held_button, q.kCGEventMouseMoved
         )
         button = q.kCGMouseButtonRight if self._held_button == "right" else q.kCGMouseButtonLeft
-        q.CGEventPost(q.kCGHIDEventTap, q.CGEventCreateMouseEvent(None, kind, (x, y), button))
+        self._post_pointer(q.CGEventCreateMouseEvent(None, kind, (x, y), button))
         self._pointer_position = (x, y)
 
     def _settle_pointer(self) -> None:
@@ -330,7 +344,7 @@ class AxDriver(Driver):
             number = q.kCGMouseButtonRight
         event = q.CGEventCreateMouseEvent(None, kind, self._pointer_position, number)
         q.CGEventSetIntegerValueField(event, q.kCGMouseEventClickState, clicks)
-        q.CGEventPost(q.kCGHIDEventTap, event)
+        self._post_pointer(event)
         self._held_button = button if down else None
 
     def _pointer_button(self, button: str, down: bool) -> None:
@@ -344,7 +358,7 @@ class AxDriver(Driver):
     def _wheel(self, dx: int, dy: int) -> None:
         q = self.quartz
         event = q.CGEventCreateScrollWheelEvent(None, q.kCGScrollEventUnitLine, 2, -dy, -dx)
-        q.CGEventPost(q.kCGHIDEventTap, event)
+        self._post_pointer(event)
 
     def _type_text(self, text: str) -> None:
         q = self.quartz
@@ -368,7 +382,7 @@ class AxDriver(Driver):
 
     def _post_chord(self, chord: Chord) -> None:
         q = self.quartz
-        flags = 0
+        flags = self._held_flags
         for modifier in chord.modifiers:
             flags |= FLAGS[modifier]
         for down in (True, False):

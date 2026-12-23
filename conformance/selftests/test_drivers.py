@@ -1114,6 +1114,9 @@ class FakeQuartz:
     def CGEventSetIntegerValueField(self, event, field, value):
         event[field] = value
 
+    def CGEventSetFlags(self, event, flags):
+        event["flags"] = flags
+
     def CGEventPost(self, tap, event):
         self.events.append((tap, event))
 
@@ -1148,8 +1151,36 @@ def test_ax_pointer_primitives_emit_drag_click_counts_and_scroll(monkeypatch):
     ]
     assert all(event["button"] == "right" for _, event in q.events[4:8])
     assert all(tap == "hid" for tap, _ in q.events)
-    assert q.events[-1][1] == {"units": "line", "count": 2, "dy": 3, "dx": -2}
+    assert q.events[-1][1] == {"units": "line", "count": 2, "dy": 3, "dx": -2, "flags": 0}
     assert driver._held_button is None
+
+
+def test_ax_held_modifier_is_on_every_pointer_event_and_chord_of_the_block_and_off_after_a_failure(monkeypatch):
+    driver = fake_ax_driver(monkeypatch, FakeAx([]))
+    driver.quartz = q = FakeQuartz()
+    driver.activate = lambda: None
+    monkeypatch.setattr(ax, "POINTER_REST", 0)
+    driver.move = lambda target, offset=(0.5, 0.5): driver._pointer_move(10, 20)
+
+    def flags(act):
+        q.events.clear()
+        act()
+        assert q.events
+        return {event["flags"] for _, event in q.events}
+
+    def click():
+        driver.mouse_click("add-session")
+
+    assert flags(click) == {0}
+    with pytest.raises(RuntimeError), driver.holding("cmd"):
+        assert flags(click) == {ax.FLAGS["cmd"]}
+        assert flags(lambda: driver.wheel(1)) == {ax.FLAGS["cmd"]}
+        with driver.holding("shift"):
+            assert flags(lambda: driver.press("a")) == {ax.FLAGS["cmd"] | ax.FLAGS["shift"]}
+        assert flags(click) == {ax.FLAGS["cmd"]}
+        raise RuntimeError
+    assert flags(click) == {0}
+    assert flags(lambda: driver.press("a")) == {0}
 
 
 def test_ax_click_comes_onto_its_point_from_beside_it_and_rests_before_the_press(monkeypatch):

@@ -171,11 +171,12 @@ compiled regex; the waits dump the inventory on timeout) and act on snapshots:
   `window` the app's first window, a target for points the protocol locates (a split divider);
 - a pointer action reads the element's bounds at action time and finds a stale element again once, by id and name
   (role and name without an id), else fails with `ElementNotFound`; nothing retries after input went out.
-- `holding("ctrl")` keeps a modifier down for a `with` block, for pointer input and presses under it (`atspi` and
-  `uia`).
+- `holding("ctrl")` keeps a modifier down for a `with` block, for pointer input and presses under it. On `ax`
+  the modifier is only the flags of those events: the app sees no key go down or up.
 - On `atspi` and `uia`, `press` and `holding` give the app's window the keyboard first. `press_in_front` and
   `holding_in_front` send to the window that has the keyboard, which can be another program's. On `ax`, `press` posts to
-  the app's process and does not bring the app to the front, and the other three are not available.
+  the app's process and does not bring the app to the front, and `press_in_front` and `holding_in_front` are not
+  available.
 - `wait.wait_cursor` waits on a pane's cursor, `wait.wait_text` on its text.
 
 A test of what the window paints uses two helpers on Linux and Windows. `painted_pane.PaintedPane` draws the test's own
