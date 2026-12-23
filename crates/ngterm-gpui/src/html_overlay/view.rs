@@ -32,6 +32,7 @@ use std::ops::Range;
 use std::rc::Rc;
 use std::sync::Arc;
 
+use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::{
     App, Bounds, ClipboardItem, Context, CursorStyle, DispatchPhase, DmaBufPlane, DmaBuffer, ElementInputHandler,
     EntityInputHandler, FocusHandle, Focusable, HitboxBehavior, InteractiveElement as _, IntoElement, KeyUpEvent,
@@ -49,6 +50,7 @@ use super::menus::{self, Menu};
 use super::page::Page;
 use super::panel;
 use crate::external_texture::{Acquire, ExternalTexture, ShmRegion};
+use crate::keymap_dispatch::FAILED_PAGE_CONTEXT;
 use gpui_kit::FrameOutcome;
 
 /// What a page's element was handed so far (diagnostics, and the headless page tests).
@@ -91,13 +93,13 @@ pub struct PageView {
     hovered: bool,
     /// The buttons held, as the engine's pressed-button bits.
     buttons: Modifiers,
-    /// The keyboard modifiers last seen.
+    /// The keyboard modifiers the engine has down.
     modifiers: gpui_kit::Modifiers,
     /// The page's popup: a `<select>`'s rows or the context menu.
     menu: Option<Menu>,
     keyboard: Keyboard,
-    /// The keys whose press the failed page dropped, by [`crate::terminal::input::KeyStroke::identity`].
-    dropped: HashSet<u32>,
+    /// The keys the engine has down, by [`crate::terminal::input::KeyStroke::identity`]: only these get a release.
+    held: HashSet<u32>,
     /// The input method's composition.
     preedit: Option<String>,
     /// Where the engine says the caret is, for the candidate window.
@@ -141,7 +143,7 @@ impl PageView {
             modifiers: gpui_kit::Modifiers::default(),
             menu: None,
             keyboard: Keyboard::Away,
-            dropped: HashSet::new(),
+            held: HashSet::new(),
             preedit: None,
             caret: None,
             released: false,
@@ -431,10 +433,8 @@ impl PageView {
         }
         self.page.user_input(false);
         if panel::failed_key(&self.page.overlay(), native, self.page.poster()) {
-            self.dropped.insert(native.identity);
             return true;
         }
-        self.dropped.remove(&native.identity);
         // a viewer steps back one layer per press, and the engine's key carries no repeat for its script to drop
         if held_escape(keystroke, native) && self.page.overlay().source.kind().is_viewer() {
             return true;
@@ -458,6 +458,7 @@ impl PageView {
             keycode: physical(native),
             modifiers: input::modifiers(keystroke.modifiers) | self.buttons,
         };
+        self.held.insert(native.identity);
         self.send(|web, view| web.input(view, Input::Key(key)));
         true
     }
@@ -505,15 +506,15 @@ impl PageView {
         }
     }
 
-    /// A key went up: the engine gets its release with the physical key its press had, unless the failed page dropped
-    /// that press. Whether the page took it.
+    /// A key went up: the engine gets its release with the physical key its press had, if it got that press. Whether
+    /// the page took it.
     fn key_released(&mut self, keystroke: &gpui_kit::Keystroke, native: &crate::terminal::input::KeyStroke) -> bool {
-        if self.dropped.remove(&native.identity) {
-            return true;
-        }
         let Some(keyval) = input::keysym(keystroke) else {
             return false;
         };
+        if !self.held.remove(&native.identity) {
+            return true;
+        }
         let key = Key {
             pressed: false,
             keyval,
@@ -524,9 +525,18 @@ impl PageView {
         true
     }
 
-    /// A modifier went down or up: the engine gets its key, so a page's own Shift or Control handlers see it.
+    /// A modifier went down or up: the engine gets its key, so a page's own Shift or Control handlers see it. A failed
+    /// page gets no press, only the release of a modifier that its engine has down.
     fn modifiers_changed(&mut self, event: &ModifiersChangedEvent, _: &mut Window, _: &mut Context<Self>) {
-        let (before, now) = (self.modifiers, event.modifiers);
+        let (before, failed) = (self.modifiers, self.failed());
+        let down = |was: bool, is: bool| is && (was || !failed);
+        let now = gpui_kit::Modifiers {
+            shift: down(before.shift, event.modifiers.shift),
+            control: down(before.control, event.modifiers.control),
+            alt: down(before.alt, event.modifiers.alt),
+            platform: down(before.platform, event.modifiers.platform),
+            function: event.modifiers.function,
+        };
         self.modifiers = now;
         let changes = [
             (before.shift, now.shift, 0xffe1),
@@ -815,6 +825,7 @@ impl Render for PageView {
                     .flex_1()
                     .min_h(px(0.))
                     .track_focus(&self.focus)
+                    .when(self.failed(), |page| page.key_context(FAILED_PAGE_CONTEXT))
                     .on_key_up(cx.listener(Self::key_up))
                     .on_modifiers_changed(cx.listener(Self::modifiers_changed))
                     .child(content)

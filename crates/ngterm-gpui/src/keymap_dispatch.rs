@@ -14,7 +14,8 @@
 //! (`crate::html_overlay`). A key either takes stops there: GPUI's binding matcher and
 //! pending-keystroke buffering never see it, and the platform's input handler does not type it again. A focused text
 //! field (an element in an `Input` key context), an open prompt, an alert (`crate::modal`) or the Settings popup
-//! (`crate::settings`) keeps every key, as the GTK build's text fields and dialogs did. A diff page whose file list
+//! (`crate::settings`) keeps every key, as the GTK build's text fields and dialogs did, except the read-only error text
+//! of a page that failed to load ([`FAILED_PAGE_CONTEXT`]), over which the keymap operates. A diff page whose file list
 //! holds the keyboard keeps Ctrl-N and Ctrl-P for the list (`html_overlay::file_list_holds_keyboard`), though the app
 //! keymap binds Ctrl-P to the session palette. The exception is a key that a
 //! Windows page's script stopped and the keymap took ([`dispatch_stopped_key`]): it goes to the keymap alone, not to
@@ -67,6 +68,9 @@ use crate::terminal::input::{self, KeyStroke};
 const LEADER_TIMEOUT: Duration = Duration::from_millis(1500);
 /// How long a `--repeat` sequence's prefix stays live after its tail is released (tmux's `repeat-time`).
 const REPEAT_TIMEOUT: Duration = Duration::from_millis(500);
+
+/// The key context of an HTML page that failed to load: its error text is an `Input`, but the app's chords operate.
+pub const FAILED_PAGE_CONTEXT: &str = "NgtermFailedPage";
 
 /// Where a key monitor sits.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -613,7 +617,8 @@ fn intercept(event: &KeystrokeEvent, window: &mut Window, cx: &mut App) {
         cx.stop_propagation();
         return;
     }
-    if !replay && keeps_keys(event) {
+    let in_failed_page = in_failed_page(event);
+    if !replay && !in_failed_page && keeps_keys(event) {
         ROUTER.with_borrow_mut(Router::reset_if_live);
         return;
     }
@@ -630,7 +635,7 @@ fn intercept(event: &KeystrokeEvent, window: &mut Window, cx: &mut App) {
     });
     if let Some(origin) = origin.filter(|_| !file_list_key) {
         let now = Instant::now();
-        let page_keys = crate::html_overlay::page_holds_keyboard(window, cx);
+        let page_keys = in_failed_page || crate::html_overlay::page_holds_keyboard(window, cx);
         let fired = ROUTER.with_borrow_mut(|router| router.press(&stroke, now, page_keys));
         match fired {
             Press::Passed => {}
@@ -680,6 +685,14 @@ fn is_modifier_release(keystroke: &gpui_kit::Keystroke) -> bool {
             keystroke.key.as_str(),
             "shift" | "control" | "alt" | "platform" | "function"
         )
+}
+
+/// Whether the keyboard is on a page that failed to load, its error text included.
+fn in_failed_page(event: &KeystrokeEvent) -> bool {
+    event
+        .context_stack
+        .iter()
+        .any(|context| context.contains(FAILED_PAGE_CONTEXT))
 }
 
 /// Whether the focused element keeps every key: a text field (an `Input` key context), a prompt, an alert or the

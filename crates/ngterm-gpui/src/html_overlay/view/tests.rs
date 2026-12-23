@@ -1164,7 +1164,7 @@ fn an_open_file_list_takes_ctrl_n_and_ctrl_p_from_the_keymap(cx: &mut TestAppCon
         },
         HtmlPageFlags::default(),
     );
-    let (harness, cx) = harness_of(overlay, cx);
+    let (mut harness, cx) = harness_of(overlay, cx);
     cx.update(|window, cx| {
         crate::keymap_dispatch::init(cx);
         crate::keymap_dispatch::register_window(
@@ -1214,6 +1214,15 @@ fn an_open_file_list_takes_ctrl_n_and_ctrl_p_from_the_keymap(cx: &mut TestAppCon
     );
     press_and_release("ctrl-n", cx);
     assert_eq!(fired_names(), ["next"], "a closed list leaves Ctrl-N to the keymap");
+    assert_eq!(page_keys(&harness), 0);
+    list(true, cx);
+    harness.show_load(ngterm_core::html::HtmlLoadState::Failed, cx);
+    press_and_release("ctrl-p", cx);
+    assert_eq!(
+        crate::keymap_dispatch::take_fired(),
+        palette,
+        "a failed page has no list"
+    );
     assert_eq!(page_keys(&harness), 0);
 }
 
@@ -1814,13 +1823,67 @@ fn a_failed_pages_document_gets_no_key_until_it_loads(cx: &mut TestAppContext) {
         "{calls:?}"
     );
 
+    cx.simulate_modifiers_change(Modifiers::control());
+    assert_eq!(harness.engine_keys(), [], "nor a modifier");
+
     harness.show_load(ngterm_core::html::HtmlLoadState::Loaded, cx);
     harness.engine_keys();
+    cx.simulate_modifiers_change(Modifiers::none());
     cx.simulate_event(gpui_kit::KeyUpEvent { keystroke: held });
     assert_eq!(harness.engine_keys(), [], "its press was dropped");
     press_and_release("w", cx);
     let w = u32::from('w');
     assert_eq!(harness.engine_keys(), [(true, w), (false, w)]);
+}
+
+/// A key or a modifier that the engine has down when the load fails gets its release, so none stays down.
+#[gpui_kit::test]
+fn a_key_held_as_the_page_fails_is_released_to_its_engine(cx: &mut TestAppContext) {
+    let (mut harness, cx) = harness(cx);
+    cx.update(|_, cx| crate::keymap_dispatch::init(cx));
+    harness.focus_page(cx);
+    harness.web.take();
+    let held = gpui_kit::Keystroke::parse("x").unwrap();
+    cx.simulate_modifiers_change(Modifiers::shift());
+    cx.update(|window, cx| window.dispatch_keystroke(held.clone(), cx));
+    let (shift, x) = (0xffe1, u32::from('x'));
+    assert_eq!(harness.engine_keys(), [(true, shift), (true, x)]);
+    harness.show_load(ngterm_core::html::HtmlLoadState::Failed, cx);
+    harness.web.take();
+    cx.simulate_event(gpui_kit::KeyUpEvent { keystroke: held });
+    cx.simulate_modifiers_change(Modifiers::none());
+    assert_eq!(harness.engine_keys(), [(false, x), (false, shift)]);
+}
+
+/// A click on the error text gives it the keyboard: it keeps its copy keys, the app's chords and the keys that close the
+/// page still operate, and the document gets nothing.
+#[gpui_kit::test]
+fn the_error_text_of_a_failed_page_leaves_the_chords_and_the_close_keys(cx: &mut TestAppContext) {
+    let (mut harness, mut model, cx) = failed_viewer(cx);
+    harness.overlay.load_error = Some("not found".to_owned());
+    harness.show_load(ngterm_core::html::HtmlLoadState::Failed, cx);
+    let text = cx.debug_bounds("html-failure-error").unwrap().center();
+    cx.simulate_click(text, Modifiers::default());
+    assert!(!cx.update(|window, cx| registry::page_holds_keyboard(window, cx)));
+    harness.web.take();
+    for key in ["ctrl-a", "ctrl-c", "w"] {
+        press_and_release(key, cx);
+    }
+    let copied = cx.read_from_clipboard().and_then(|item| item.text());
+    assert_eq!(copied.as_deref(), Some("not found"));
+    press_and_release("ctrl-shift-f", cx);
+    assert_eq!(
+        crate::keymap_dispatch::take_fired(),
+        [crate::keymap_dispatch::Fired::Builtin(
+            ngterm_core::keymap::BuiltinAction::ToggleSearch
+        )]
+    );
+    model.drain();
+    assert!(model.state.core.html_overlay_slot(harness.overlay.id).is_some());
+    press_and_release("escape", cx);
+    model.drain();
+    assert!(model.state.core.html_overlay_slot(harness.overlay.id).is_none());
+    assert_eq!(harness.engine_keys(), []);
 }
 
 /// Upstream's `testAFailedViewerClosesOnlyOnItsOwnKeysAndSwallowsAnAppKitCancel`: a bare Esc or Ctrl+. closes a failed

@@ -22,8 +22,8 @@
 //!   ([`forward_port_for`]). An older viewer does not know these names and would load its own server, so the origin
 //!   hands such a page only to a viewer whose hello lists [`TUNNEL_NAMES_KIND`].
 //! - The page loads in a browser store of its own, never the saved one: that store keys cookies by host alone, and
-//!   every forwarded page's host is 127.0.0.1. The origin's commands that arrive before the page is placed apply once
-//!   it is.
+//!   forwarded pages of different origins share a host. The origin's commands that arrive before the page is placed
+//!   apply once it is.
 //! - ssh's connection sharing is off for the forward, which would otherwise belong to a shared master and outlive the
 //!   page.
 //! - The forward ending ends the page, as a file page's helper ending does.

@@ -975,7 +975,8 @@ pub fn key_down(
     cx: &mut App,
 ) -> bool {
     let Some(page) = focused_page(window, cx) else {
-        return false;
+        return mounted_page(cx, |focus| focus.contains_focused(window, cx))
+            .is_some_and(|page| super::super::panel::failure_key(&page.overlay(), stroke, page.poster()));
     };
     if super::super::panel::failed_key(&page.overlay(), stroke, page.poster()) {
         return true;
@@ -1001,8 +1002,7 @@ pub fn page_holds_keyboard(window: &Window, cx: &App) -> bool {
 /// ahead of the app keymap (`keymap_dispatch`).
 #[must_use]
 pub fn file_list_holds_keyboard(window: &Window, cx: &App) -> bool {
-    focused_page(window, cx).is_some_and(|page| super::super::text_page::file_list_open(page.id()))
-        || file_list_holds_native_keyboard()
+    focused_page(window, cx).is_some_and(|page| file_list_open(&page)) || file_list_holds_native_keyboard()
 }
 
 /// Whether a page's web view holds the native keyboard with its diff page's file list open: a key pressed in the web
@@ -1012,7 +1012,11 @@ pub fn file_list_holds_native_keyboard() -> bool {
     let pages: Vec<Rc<Page>> = with(|registry| registry.pages.values().cloned().collect());
     pages
         .into_iter()
-        .any(|page| page.holds_native_keyboard() && super::super::text_page::file_list_open(page.id()))
+        .any(|page| page.holds_native_keyboard() && file_list_open(&page))
+}
+
+fn file_list_open(page: &Page) -> bool {
+    super::super::text_page::file_list_open(page.id(), page.overlay().load_state)
 }
 
 /// Whether a mounted page of `window` has its web view holding the native keyboard.
@@ -1026,11 +1030,15 @@ fn natively_focused_page(window: &Window) -> bool {
 
 /// The page whose element holds `window`'s keyboard.
 fn focused_page(window: &Window, cx: &App) -> Option<Rc<Page>> {
+    mounted_page(cx, |focus| focus.is_focused(window))
+}
+
+/// The page whose element's focus handle `has` accepts.
+fn mounted_page(cx: &App, has: impl Fn(&gpui_kit::FocusHandle) -> bool) -> Option<Rc<Page>> {
     let pages: Vec<Rc<Page>> = with(|registry| registry.pages.values().cloned().collect());
-    pages.into_iter().find(|page| {
-        page.element()
-            .is_some_and(|element| element.read(cx).focus().is_focused(window))
-    })
+    pages
+        .into_iter()
+        .find(|page| page.element().is_some_and(|element| has(element.read(cx).focus())))
 }
 
 #[cfg(test)]

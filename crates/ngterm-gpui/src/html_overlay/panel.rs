@@ -360,6 +360,12 @@ pub fn failed_key(overlay: &HtmlOverlay, stroke: &KeyStroke, poster: &Poster) ->
     true
 }
 
+/// [`failed_key`] while the keyboard is on the failure itself (its error text, its Reload) and not on the page: only
+/// the keys that close the page are taken, so the text keeps its selection and copy keys.
+pub fn failure_key(overlay: &HtmlOverlay, stroke: &KeyStroke, poster: &Poster) -> bool {
+    cancels_failed(stroke) && failed_key(overlay, stroke, poster)
+}
+
 fn cancels_failed(stroke: &KeyStroke) -> bool {
     const PERIOD: Modifiers = if cfg!(target_os = "macos") {
         Modifiers::COMMAND
