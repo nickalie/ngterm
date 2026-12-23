@@ -364,7 +364,7 @@ fn a_pin_reads_back_and_outside_rerun_carries_a_note() {
         result(&response),
         json!({
             "id": wire(id),
-            "text": "saved for rerun mode; active restore mode is none",
+            "text": "saved for the rerun and live modes; active restore mode is none",
             "pane": "left",
         })
     );
@@ -382,7 +382,7 @@ fn a_pin_reads_back_and_outside_rerun_carries_a_note() {
 }
 
 #[test]
-fn rerun_mode_takes_a_pin_without_a_note_and_live_falls_back_to_fresh_shells() {
+fn rerun_and_live_take_a_pin_without_a_note_and_live_falls_back_to_fresh_shells() {
     // the note follows the mode this launch runs in, not what the settings hold now
     let launched = |requested, reason: Option<&str>| {
         let mut fixture = Fixture::new(0);
@@ -391,20 +391,22 @@ fn rerun_mode_takes_a_pin_without_a_note_and_live_falls_back_to_fresh_shells() {
             .set_restore_launch(RestoreLaunchDecision::new(requested, reason.map(str::to_owned)));
         fixture
     };
-    let mut fixture = launched(RestoreMode::Rerun, None);
-    let id = fixture.sessions[0];
-    let response = restore(&mut fixture, id, |a| {
-        a.mode = Some("set".into());
-        a.command = Some("htop".into());
-    });
-    assert_eq!(result(&response), json!({"id": wire(id), "pane": "left"}));
+    for mode in [RestoreMode::Rerun, RestoreMode::Live] {
+        let mut fixture = launched(mode, None);
+        let id = fixture.sessions[0];
+        let response = restore(&mut fixture, id, |a| {
+            a.mode = Some("set".into());
+            a.command = Some("htop".into());
+        });
+        assert_eq!(result(&response), json!({"id": wire(id), "pane": "left"}), "{mode:?}");
+    }
 
     let mut fixture = launched(RestoreMode::Live, Some("the live-session executable is unavailable"));
     let id = fixture.sessions[0];
     let response = restore(&mut fixture, id, |a| a.mode = Some("none".into()));
     assert_eq!(
         result(&response)["text"],
-        json!("saved for rerun mode; active restore mode is none")
+        json!("saved for the rerun and live modes; active restore mode is none")
     );
 }
 

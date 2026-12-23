@@ -18,13 +18,14 @@ use crate::{BasicOptions, ClientOptions, RequestCommand, TargetOptions};
                   session restore --clear                drop the override, back to auto-capture\n\
                   \n\
                   The override is written now and consumed on the NEXT launch — it never touches the running session. \
-                  It wins over the pane's captured foreground command in rerun mode and reads back on `tree` as \
-                  restoreCommand (main pane) or splitRestoreCommand (split pane). It is STICKY: it fires again on \
-                  every launch until cleared.\n\
+                  It wins over the pane's captured foreground command and reads back on `tree` as restoreCommand (main \
+                  pane) or splitRestoreCommand (split pane). It is STICKY: it fires again on every launch until \
+                  cleared.\n\
                   \n\
-                  Set and --none still save policy while this launch is in fresh-shell or live mode; the response \
-                  names the active mode and says the policy is saved for rerun mode. --clear works in every mode. A \
-                  pin never opts one session out of live mode.\n\
+                  In rerun mode it fires at each launch. In live mode it fires only when the pane's live session is \
+                  gone, as after a reboot; a live session that runs on keeps its program. In fresh-shell mode set and \
+                  --none only save it, and the response says so. --clear works in every mode. A pin never opts one \
+                  session out of live mode.\n\
                   \n\
                   COMMAND is shell code, stored verbatim in the window's state file and readable via `tree`, so it \
                   must not carry secrets.\n\

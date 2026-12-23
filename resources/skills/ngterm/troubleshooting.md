@@ -198,8 +198,10 @@ after its neighbours came up is a different fault, not pacing.
 You set `session restore` but the pane came back as a plain shell (or re-ran the old captured command).
 Check, in order:
 
-- **The launch is not in `rerun` mode.** A `set`/`--none` still saves policy, and `result.text` names the
-  active mode. Select Re-run commands in General settings and restart ngterm.
+- **The launch is in fresh-shell mode.** A `set`/`--none` still saves policy, and `result.text` names the
+  active mode. Select Live sessions or Re-run commands in General settings and restart ngterm.
+- **The live session survived.** In live mode a pane whose program still runs keeps it and ignores the pin.
+  The pin runs when the session is new, as after a reboot.
 - **The pane resolved to the scratch, or you pinned `--pane right` on a session with no split.** Both are
   rejected at set time (`the scratch terminal is never restored` / `session has no split`), so nothing was
   pinned — re-read the command's output.
@@ -209,7 +211,7 @@ Check, in order:
   surface for the same pane in the SAME session (e.g. opening a fresh split with ⌘D) gets a plain shell. It
   is still pinned — `tree` reports `restoreCommand` — and fires again on the NEXT restart.
 - **The split is still hidden.** Its identity and pin survive restart, but the surface is created only when
-  the split is shown; the saved rerun policy applies then.
+  the split is shown; the saved policy applies then.
 - **You reopened a closed session or a closed window, not relaunched the app.** The override fires only on
   an app-launch restore — Reopen Closed Item and reopening a closed window deliberately do NOT arm it. Quit
   and relaunch ngterm to see it fire.

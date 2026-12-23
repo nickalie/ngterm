@@ -19,7 +19,8 @@ pub const CLAUDE_WRAPPER_NAME: &str = "ngterm-claude-status.sh";
 
 /// The restore adapter (an ngterm extension beyond upstream, which ships it only as a cookbook recipe), wired to Claude
 /// Code alone: on each session start it pins the pane's `session restore` line to the live Claude Code conversation,
-/// and on a deliberate exit it clears the pin, so a rerun launch brings every pane back to its latest conversation.
+/// and on a deliberate exit it clears the pin, so the next launch brings every pane back to its latest conversation. Codex's pin
+/// is its lifecycle adapter's.
 pub const RESTORE_WRAPPER_NAME: &str = "ngterm-agent-restore.sh";
 
 /// The mail adapter (an ngterm extension beyond upstream, whose agents read their mailbox only when they choose to).
@@ -249,13 +250,16 @@ fn written_by_earlier_installs(event: &str) -> bool {
 }
 
 /// The Codex lifecycle events and the action the installed Codex adapter takes for each.
-const CODEX_HOOKS: [(&str, &str); 6] = [
+///
+/// `SessionEnd` goes beyond upstream: it clears the pane's restore pin.
+const CODEX_HOOKS: [(&str, &str); 7] = [
     ("SessionStart", "session-start"),
     ("UserPromptSubmit", "user-prompt-submit"),
     ("PreToolUse", "pre-tool-use"),
     ("PostToolUse", "post-tool-use"),
     ("PermissionRequest", "permission-request"),
     ("Stop", "stop"),
+    ("SessionEnd", "session-end"),
 ];
 
 /// The existing `settings.json` is non-empty but not a JSON object, or a `hooks` value the merge writes has the wrong

@@ -36,12 +36,14 @@
 //!   (`build/patches/agent-status/0016-copilot-windows.patch`);
 //! - the package adds a restore adapter, `ngterm-agent-restore.sh`, which upstream has no counterpart for (it ships the
 //!   idea as its `claude-session-resume` cookbook recipe and the `SessionStart`-pin pattern in its skill): the
-//!   installer wires it to Claude Code's `SessionStart` and `SessionEnd` (Codex gets no restore hooks), and it
+//!   installer wires it to Claude Code's `SessionStart` and `SessionEnd`, and it
 //!   keeps the pane's `session restore` pin on the live conversation (`claude --resume <id>`), clearing it on a
-//!   deliberate exit, so a rerun launch reattaches each pane to its latest Claude Code conversation; the script's
+//!   deliberate exit, so a rerun launch, or a Live launch after a reboot, reattaches each pane to its latest Claude Code conversation; the script's
 //!   header holds what it pins, what it skips and why (`build/patches/agent-status/0003-restore-adapter.patch`), and
 //!   the skill tells agents not to hand-write that hook for Claude Code
 //!   (`build/patches/skill-ngterm/0005-restore-adapter.patch`);
+//! - the Codex adapter keeps that pin for the pane's own Codex, and the installer adds a `SessionEnd` hook that
+//!   clears it (`build/patches/agent-status/0019-codex-restore.patch`);
 //! - on POSIX, the restore adapter preserves an ngswap Claude account through helper-prepared resume and fresh
 //!   commands, using stable session/pane descriptor slots and retaining the existing pin when preparation fails;
 //!   this optional integration needs python3 and the ngswap profile recipe (Windows keeps the ordinary pin form,

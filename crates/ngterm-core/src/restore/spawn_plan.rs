@@ -8,8 +8,8 @@
 //!
 //! A live pane's command comes in two forms ([`crate::live::support::Creation`]): the pane's own creation command
 //! (`session new --command`, `session split --command`) ends the pane when it exits, as outside Live, and holds on
-//! `--wait` ([`resolve_live_seed`]); a captured argv's replay returns to the login shell, as `session restart
-//! --command` does (`commands::restart_live`).
+//! `--wait` ([`resolve_live_seed`]); a `session.restore` pin and a captured argv's replay return to the login shell, as
+//! `session restart --command` does (`commands::restart_live`).
 //!
 //! A Duplicate as Companion copy's creation command is quoted at spawn for the shell that runs it, from the argv the
 //! copy keeps ([`crate::model::PaneLaunch::argv`]): [`ORDINARY_DIALECT`] outside Live, the live login shell's dialect
@@ -19,7 +19,7 @@
 use std::collections::{BTreeSet, HashSet};
 use std::path::Path;
 
-use crate::command_restore::{PaneInput, RestoreInputs, restore_plan, should_restore_in_program};
+use crate::command_restore::{PaneInput, RestoreInputs, restore_plan, runnable_pin, should_restore_in_program};
 use crate::live::lead::{CLAIM_VARIABLE, LeadAttachment, NONCE_VARIABLE, RECLAIM_VARIABLE};
 use crate::live::support::{Configuration, Creation, LiveAttach, attach_line, live_attach, settled};
 use crate::model::{PaneLaunch, Session, StatusPane};
@@ -255,10 +255,11 @@ fn take_capture(session: &mut Session, pane: StatusPane) -> Option<Vec<String>> 
 }
 
 /// Pane `pane`'s seed under the wrapped live disposition `configuration` (upstream's `ZmxLaunch.surfaceSeed` and
-/// `LaunchSeed.swift`): the attach, carrying the pane's captured argv as the payload a new daemon runs, which returns
-/// to the login shell, else the pane's own creation command, which the pane ends with ([`Creation::EndingPane`]). The
-/// capture is consumed either way; a suppressed daemon attaches with neither. The pending `session.restore` pin is
-/// never read here: a daemon that survived runs its own program. The attach's exit closes the pane, unless the pane's
+/// `LaunchSeed.swift`): the attach, carrying what a new daemon runs: the pane's `session.restore` pin, else its captured
+/// argv, both of which return to the login shell, else the pane's own creation command, which the pane ends with
+/// ([`Creation::EndingPane`]). The pin and the capture are consumed either way; a suppressed daemon attaches with none
+/// of them. Upstream never reads the pin here, so there an agent comes back after a reboot as a new conversation; a
+/// daemon that survived ignores the payload and runs its own program. The attach's exit closes the pane, unless the pane's
 /// launch asked `--wait`: the hold stays with the pane across reattachment and a captured replay, as upstream's
 /// `requestedWait` (the left pane's own, the right one's own; the scratch has none).
 pub fn resolve_live_seed(
@@ -269,21 +270,20 @@ pub fn resolve_live_seed(
 ) -> LaunchSeed {
     let suppressed = policy.suppressed_daemons.contains(&configuration.daemon_name);
     let captured = take_capture(session, pane);
-    let replay = captured.filter(|_| !suppressed);
-    let pane_command = if replay.is_none() && !suppressed {
+    let pin = session.take_pending_restore_override(pane).filter(|_| !suppressed);
+    let replay = captured.filter(|_| !suppressed && pin.is_none());
+    let pane_command = if pin.is_none() && replay.is_none() && !suppressed {
         live_creation_command(session, pane, configuration)
     } else {
         None
     };
+    let creation = match &pin {
+        Some(line) => runnable_pin(line).map(Creation::ReturningToShell),
+        None => pane_command.as_deref().map(Creation::EndingPane),
+    };
     let denylist: Vec<&str> = policy.denylist.iter().map(String::as_str).collect();
     let hold = session.take_attach_hold(pane);
-    let attach = live_attach(
-        configuration,
-        replay.as_deref(),
-        pane_command.as_deref().map(Creation::EndingPane),
-        &denylist,
-    )
-    .held(configuration, hold);
+    let attach = live_attach(configuration, replay.as_deref(), creation, &denylist).held(configuration, hold);
     LaunchSeed {
         shell_profile: None,
         command: Some(settled(&attach_line(configuration, &attach))),
@@ -548,6 +548,52 @@ mod tests {
         assert_eq!(bare.command, Some(live_command(None, None)));
         assert!(bare.wait_after_command);
         assert_eq!(restored.restore.pending_foreground, None, "consumed either way");
+    }
+
+    // a reboot ends the session server, and the captured `claude` alone would start a new conversation
+    #[test]
+    fn a_new_live_session_runs_the_pin_before_the_capture_and_the_creation_command_and_returns_to_the_shell() {
+        let pin = "claude --resume x || claude";
+        for pane in [StatusPane::Left, StatusPane::Right] {
+            let mut restored = session(Some("lazygit"), false, true);
+            restored.split_launch.command = Some("htop".to_owned());
+            for restore in [&mut restored.restore, &mut restored.split_restore] {
+                restore.pending_foreground = Some(argv(&["claude", "--model", "opus"]));
+                restore.pending_command = Some(pin.to_owned());
+            }
+            let denied = policy(true, &["claude"]);
+            let seed = resolve_live_seed(&mut restored, pane, &denied, &wrapped());
+            assert_eq!(
+                seed.command,
+                Some(live_command(None, Some(Creation::ReturningToShell(pin)))),
+                "{pane:?}"
+            );
+            let slots = restored.pane_restore(pane).unwrap();
+            assert_eq!((&slots.pending_command, &slots.pending_foreground), (&None, &None));
+        }
+    }
+
+    #[test]
+    fn a_live_pin_to_nothing_or_with_a_control_character_leaves_a_plain_shell() {
+        for pin in ["", "claude\u{3}"] {
+            let mut restored = session(Some("lazygit"), false, true);
+            restored.restore.pending_foreground = Some(argv(&["top"]));
+            restored.restore.pending_command = Some(pin.to_owned());
+            let seed = resolve_live_seed(&mut restored, StatusPane::Left, &policy(true, &[]), &wrapped());
+            assert_eq!(seed.command, Some(live_command(None, None)), "{pin:?}");
+        }
+    }
+
+    #[test]
+    fn a_suppressed_daemon_attaches_without_the_pin() {
+        let mut restored = session(None, false, true);
+        restored.restore.pending_command = Some("claude --resume x".to_owned());
+        let suppressed = LaunchSeedPolicy {
+            suppressed_daemons: BTreeSet::from(["ngterm-pane".to_owned()]),
+            ..policy(true, &[])
+        };
+        let bare = resolve_live_seed(&mut restored, StatusPane::Left, &suppressed, &wrapped());
+        assert_eq!(bare.command, Some(live_command(None, None)));
     }
 
     #[test]

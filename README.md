@@ -111,6 +111,8 @@ download, see [release signing](docs/release-signing.md).
    **GitHub Copilot CLI** (`copilot`) too: start it once, so that `~/.copilot` (or your `COPILOT_HOME`) exists, then
    install the hooks and restart it.
 3. **Turn on Live sessions.** Set **Settings ▸ General ▸ Restore sessions** to **Live sessions**, then restart ngterm.
+   Your programs then stay alive when you quit ngterm. After a reboot, Claude Code and Codex start again in the
+   conversations they had. Codex asks you once to trust the hooks for this.
 4. **Want `ngtermctl` outside ngterm?** It already works in ngterm's own terminals, and Linux packages and the Windows
    installer put it on your `PATH`. Everywhere else, choose **Help ▸ Install Command Line Tool…**.
 

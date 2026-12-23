@@ -957,7 +957,7 @@ fn an_app_too_old_for_companions_is_named_and_json_keeps_the_raw_reply() -> Test
 #[test]
 fn restore_prints_its_note_and_background_and_restart_send_their_args() -> TestResult {
     let dir = short_dir()?;
-    let note = "saved for rerun mode; active restore mode is none";
+    let note = "saved for the rerun and live modes; active restore mode is none";
     let cases: [(&[&str], serde_json::Value, serde_json::Value, String); 4] = [
         (
             &["session", "restore", "echo pinned", "--target", "s1"],

@@ -186,12 +186,6 @@ impl<'a> ForegroundReader<'a> {
     pub fn running_in(&self, surface: &dyn Surface) -> Option<PaneForeground> {
         self.running(self.group_of(surface)?)
     }
-
-    /// [`ForegroundReader::command`] for a terminal.
-    #[must_use]
-    pub fn command_in(&self, surface: &dyn Surface) -> Option<Vec<String>> {
-        self.command(self.group_of(surface)?)
-    }
 }
 
 /// The terminal's foreground process group, `None` while it is not realized.
@@ -286,10 +280,16 @@ pub fn capture_foreground_commands<'s>(
                 let _ = session.record_live_foreground(read, &directory, role);
                 continue;
             }
-            let read = captured_surface(session, role)
-                .and_then(|surface| time_remaining().then(|| reader.command_in(surface)).flatten());
+            let surface = captured_surface(session, role);
+            let group = surface.and_then(|surface| time_remaining().then(|| reader.group_of(surface)).flatten());
+            let read = group.and_then(|group| reader.command(group));
             captured += usize::from(read.is_some());
             let pending = armed(session, role, kind);
+            let unanswered = surface.is_some() && group.is_none() && pending.is_none();
+            if kind == CaptureKind::Exit && unanswered && session.has_foreground_sample(role) {
+                // a shutdown can end the session server before the app: the last sample is all that is left
+                continue;
+            }
             if let Some(restore) = session.pane_restore_mut(role) {
                 restore.set_foreground(read.or(pending));
             }
@@ -529,6 +529,23 @@ mod tests {
         let count = capture_foreground_commands(sessions.iter_mut(), &reader, CaptureKind::OnDemand, &|| true);
         assert_eq!(count, 1);
         assert_eq!(sessions[0].split_restore.foreground, None);
+    }
+
+    // a shutdown ends every process at once, the session server often before the app
+    #[test]
+    fn an_exit_keeps_the_sample_of_a_pane_whose_terminal_does_not_answer() {
+        let table = FakeProcessTable::default();
+        shell_pane(&table);
+        let reader = ForegroundReader::new(&table, None);
+        let captured = |kind, foreground| {
+            let mut sessions = [session_with(foreground, None, false)];
+            assert!(sessions[0].record_foreground_sample(Some(argv(&["htop"])), "/tmp", StatusPane::Left));
+            capture_foreground_commands(sessions.iter_mut(), &reader, kind, &|| true);
+            sessions[0].restore.foreground.clone()
+        };
+        assert_eq!(captured(CaptureKind::Exit, None), Some(argv(&["htop"])));
+        assert_eq!(captured(CaptureKind::Exit, Some(100)), None, "the shell answered");
+        assert_eq!(captured(CaptureKind::OnDemand, None), None);
     }
 
     #[test]

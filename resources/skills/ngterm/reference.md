@@ -1064,13 +1064,14 @@ error keeps those names for compatibility.
   restore: the captured foreground AND the session's own `session new --command`, which a pinned line (or
   `--none`) suppresses — so a restored `--command` session runs the pinned line instead, as typed input
   rather than the exec path, and its `--wait` close-on-exit behavior no longer applies.
-  It runs only in `rerun` mode. In fresh-shell or live mode, a command or `--none` still saves policy for a
-  future rerun launch and returns a note in `result.text` naming the active mode; `--clear` works in every
+  It runs in `rerun` mode, and in live mode when the pane's live session is gone, as after a reboot; a live
+  session that survived ignores it. In fresh-shell mode, a command or `--none` still saves policy for a
+  future launch and returns a note in `result.text` naming the active mode; `--clear` works in every
   mode. A pin never opts one session out of live mode. Deliberate pins bypass `restore-denylist.conf`
   (it names its command deliberately, so the denylist is never the reason it does not fire). It is typed
   verbatim as a shell line, so `cd x && claude --resume y` works as written.
   A split hidden at quit keeps its identity and pin; showing it after restart creates the pane and applies
-  the saved rerun policy. On a session attached from another Mac the pin is set on that Mac's pane; on one from
+  the saved policy. On a session attached from another Mac the pin is set on that Mac's pane; on one from
   ngterm-headless, or in its window, it is refused with `ngterm-headless keeps every pane running`.
   It exists for NON-IDEMPOTENT commands — `claude --resume <id> --fork-session` mints a NEW session on every
   restart, so restoring it verbatim never reattaches the session the user was in. A Claude Code

@@ -671,10 +671,16 @@ pub fn restore_input(
     let Some(restore_override) = restore_override else {
         return captured_input.cloned();
     };
-    if !restore_enabled || restore_override.is_empty() || has_control_character(restore_override) {
-        return None;
-    }
-    Some(PaneInput::Line(restore_override.to_owned()))
+    runnable_pin(restore_override)
+        .filter(|_| restore_enabled)
+        .map(|line| PaneInput::Line(line.to_owned()))
+}
+
+/// The line a pin runs: `None` for a pin to nothing, and for one with a control character, which a pin read from a
+/// snapshot can carry past `session.restore`'s write check.
+#[must_use]
+pub fn runnable_pin(pin: &str) -> Option<&str> {
+    (!pin.is_empty() && !has_control_character(pin)).then_some(pin)
 }
 
 /// Decides a pane's seed on create or restore. A present `restore_override` short-circuits everything: it wins over

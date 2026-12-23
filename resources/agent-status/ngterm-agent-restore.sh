@@ -10,7 +10,8 @@
 # Installed by ngterm's Help ▸ Install Agent Status Hooks command. An ngterm extension beyond upstream, which
 # ships this only as a cookbook recipe (claude-session-resume) and as the SessionStart-pin pattern in its skill.
 #
-# In rerun restore mode a pane re-runs its captured foreground argv, or its `session restore` pin. A bare `claude`
+# In rerun restore mode, and in Live mode after a reboot, a pane re-runs its captured foreground argv, or its
+# `session restore` pin. A bare `claude`
 # argv comes back as a NEW conversation, and `claude --resume X` stays on X after /clear or /resume switched the
 # process elsewhere. These hooks pin the LIVE conversation instead, on every session start (startup, resume, clear,
 # compact, fork), so the next launch reattaches to the latest one:

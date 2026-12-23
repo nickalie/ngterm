@@ -626,9 +626,9 @@ fn codex_merge_refreshes_a_managed_block_and_keeps_the_trust_state() {
         assert!(contents.contains(&format!("'{hook}' {action}")), "{action}");
     }
     assert!(!contents.contains(&format!("'{legacy}' blocked")));
-    // the Stop hook's last line, its timeout, runs into the kept trust state
+    // the last hook's last line, its timeout, runs into the kept trust state
     let (definitions, _) = contents.split_once("\n\n[hooks.state]\n").unwrap();
-    assert!(definitions.ends_with("stop\"\ntimeout = 5"), "{definitions}");
+    assert!(definitions.ends_with("session-end\"\ntimeout = 5"), "{definitions}");
     assert!(contents.contains("trusted_hash = \"sha256:stale-but-preserved\"\n# <<<"));
     assert_eq!(contents.matches(RC_MARKER_BEGIN).count(), 1);
     assert_eq!(merge_codex_config(&contents, SCRIPT_DIR), CodexMerge::Unchanged);

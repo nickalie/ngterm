@@ -864,6 +864,15 @@ terminal attaches, 5 s for a local pane and 30 s on agterm-server, so that a pro
 - `0005`'s setsid acknowledgement has nothing to port, as `0005-detached-create` has not: no session is created
   detached ([The session host](#the-session-host-upstream-v0421-and-v0422)).
 
+## The restore pin in Live mode
+
+Upstream reads the `session.restore` pin only in rerun mode, and answers a pin set in another mode with a note. The
+Rust build also runs the pin in Live mode, on the desktop app and on `ngterm-headless`, when the session server makes
+a new session for the pane, which is the case after a reboot. The pin comes before the captured command and the
+creation command, and the pane returns to its login shell when the program ends. A session that survived ignores the
+pin, and a suppressed pane stays suppressed. Thus the note comes only in `none` mode, and names the rerun and live
+modes. The Codex hooks keep a pin as the Claude Code hooks do; upstream has neither in its package.
+
 ## Other strings of the build's own
 
 Outside the `live` group, where the build does a thing differently from upstream and upstream's text would name what

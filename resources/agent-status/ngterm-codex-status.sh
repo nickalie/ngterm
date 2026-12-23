@@ -20,6 +20,13 @@
 # `codex exec resume` keeps the TUI session's record): a `codex exec` or app-server run (a worker another agent started
 # in this pane inherits its NGTERM_*) takes none, nor does a subagent's event or the memory-consolidation thread. An
 # idle Codex has no hook to wake it, so mail sent then waits for its next prompt.
+#
+# ngterm's restore pin (an ngterm extension): SessionStart, and a UserPromptSubmit that finds none, pin the pane's
+# `session restore` line to the conversation, as ngterm-agent-restore.sh does for Claude Code, so it comes back after a
+# reboot: `codex --no-daemon resume <id> || codex --no-daemon`, the flag only when this Codex runs with it. A Codex on
+# the shared daemon (or a --remote one) pins nothing, as its hooks do not know their pane. SessionEnd clears the pin of
+# its own conversation. Its reason is always `other`, also when Codex ends because its terminal did, so the clear
+# waits: when the system stops, ngterm is gone by then and the pin stays.
 set -u
 
 [ -n "${NGTERM_SESSION_ID:-}" ] || exit 0
@@ -43,7 +50,7 @@ report_status() {
 
 payload=
 case "$action" in
-  session-start|user-prompt-submit|permission-request)
+  session-start|user-prompt-submit|permission-request|session-end)
     payload=$(cat)
     exec <<<"$payload"
     ;;
@@ -94,10 +101,13 @@ esac
 # `tui?` when options stand before `--` or a first positional other than `resume` or `fork`, where one value with a
 # space, split into words, would hide the subcommand behind it.
 codex_run=
+codex_seen=    # an argv was read
+codex_shared=  # it is the shared daemon's, or a TUI's on a remote one
+codex_flags=   # its --no-daemon, which the restore pin repeats
 codex_argv_run() {
   local opts='' in_exec=''
   local id_re='^[0-9a-fA-F]{8}-([0-9a-fA-F]{4}-){3}[0-9a-fA-F]{12}$'
-  codex_run=tui
+  codex_run=tui codex_seen=1 codex_shared='' codex_flags=''
   shift
   while [ $# -gt 0 ]; do
     case "$1" in
@@ -135,6 +145,14 @@ codex_argv_run() {
           shift
         done
         ;;
+      --no-daemon)
+        opts=1
+        codex_flags=' --no-daemon'
+        ;;
+      --remote | --remote=*)
+        opts=1
+        codex_shared=1
+        ;;
       -*) opts=1 ;;
       *)
         case "$in_exec:$1" in
@@ -154,6 +172,7 @@ codex_argv_run() {
             ;;
           :resume | :fork) return ;;
           *)
+            case "$1" in app-server | mcp-server) codex_shared=1 ;; esac
             [ -n "$opts" ] && codex_run='tui?'
             return
             ;;
@@ -261,9 +280,10 @@ spawned_run() {
   [ "$codex_run" = headless ] # no rollout: the words stand
 }
 
-if [ "$action" != __watch-blocked ] && spawned_run; then
-  exit 0
-fi
+case "$action" in
+  __watch-blocked | __unpin) ;;
+  *) spawned_run && exit 0 ;;
+esac
 export NGTERM_STATUS_WALKED=1 # the status wrapper need not walk again, nor the watcher's, whose chain is gone
 
 # Pipes the payload to `ngtermctl agent hook codex <event>`; a subagent's event other than a permission prompt is left
@@ -277,6 +297,72 @@ report_agent() {
     --target "$NGTERM_SESSION_ID" \
     "${socket_args[@]+"${socket_args[@]}"}" \
     "${pane_args[@]+"${pane_args[@]}"}" >/dev/null 2>&1 || true
+}
+
+conversation_id() {
+  local id_re='(^|[^\\])"session_id"[[:space:]]*:[[:space:]]*"([0-9a-fA-F]{8}-([0-9a-fA-F]{4}-){3}[0-9a-fA-F]{12})"'
+  [[ $payload =~ $id_re ]] || return 1
+  printf '%s' "${BASH_REMATCH[2]}"
+}
+
+restore_pin() {
+  local pane=()
+  [ -n "${NGTERM_PANE_ID:-}" ] && pane=(--pane-id "$NGTERM_PANE_ID")
+  "${NGTERMCTL:-ngtermctl}" session restore "$@" --target "$NGTERM_SESSION_ID" \
+    "${pane[@]+"${pane[@]}"}" "${socket_args[@]+"${socket_args[@]}"}" </dev/null >/dev/null 2>&1
+}
+
+# The file with the conversation this pane pinned last and a token of that pin.
+pin_file() {
+  local key
+  key=$(printf '%s-%s' "$NGTERM_SESSION_ID" "${NGTERM_PANE_ID:-${NGTERM_PANE:-left}}" | tr -c 'A-Za-z0-9._-' '_')
+  printf '%s/ngterm-codex-pin-%s-%s' "${TMPDIR:-/tmp}" "${UID:-0}" "$key"
+}
+
+pin_conversation() {
+  local id file line pinned='' subagent_re='(^|[^\\])"agent_id"[[:space:]]*:[[:space:]]*"[^"]'
+  [[ $payload =~ $subagent_re ]] && return 0
+  id=$(conversation_id) || return 0
+  [ -z "$codex_shared" ] || return 0
+  if [ -z "$codex_seen" ]; then
+    # Git Bash shows no Codex above the hook, so the rollout must name the TUI
+    case "${OSTYPE:-}" in msys*|cygwin*|win32*) ;; *) return 0 ;; esac
+    [ "$(rollout_source)" = cli ] || return 0
+  fi
+  file=$(pin_file)
+  if [ "$1" = if-new ]; then
+    pinned=$(cat "$file" 2>/dev/null)
+    [ "${pinned%% *}" = "$id" ] && return 0
+  fi
+  line="codex$codex_flags resume $id"
+  case "${OSTYPE:-}" in
+    msys*|cygwin*|win32*) line="$line; if (-not \$?) { codex$codex_flags }" ;; # Windows PowerShell 5.1 has no ||
+    *) line="$line || codex$codex_flags" ;;
+  esac
+  restore_pin "$line" || return 0
+  # created afresh and exclusively, so a link planted under its name in a shared directory is not followed
+  rm -f -- "$file"
+  (set -C; umask 077; printf '%s %s\n' "$id" "$$-${RANDOM:-0}" >"$file") 2>/dev/null || true
+}
+
+unpin_conversation() {
+  local id file pinned
+  id=$(conversation_id) || return 0
+  file=$(pin_file)
+  pinned=$(cat "$file" 2>/dev/null) || return 0
+  [ "${pinned%% *}" = "$id" ] || return 0
+  case "${OSTYPE:-}" in
+    msys*|cygwin*|win32*) clear_pin "$pinned" "$file" ;; # a process left behind holds the hook open there
+    *)
+      set -m # a process group of its own: the end of Codex's does not take it along
+      "$0" __unpin "$pinned" "$file" </dev/null >/dev/null 2>&1 &
+      ;;
+  esac
+}
+
+clear_pin() {
+  [ "$(cat "$2" 2>/dev/null)" = "$1" ] || return 0 # a Codex pinned the pane again
+  restore_pin --clear && rm -f -- "$2"
 }
 
 # macOS 14 ships plutil but no jq. A Linux plutil, swift-corelibs' port, has no -type, so Linux reads the field with
@@ -419,6 +505,13 @@ if [ "$action" = "__watch-blocked" ]; then
   exit 0
 fi
 
+if [ "$action" = "__unpin" ]; then
+  trap '' HUP
+  sleep "${NGTERM_CODEX_UNPIN_DELAY:-2}"
+  clear_pin "${1:-}" "${2:-}"
+  exit 0
+fi
+
 case "$action" in
   session-start|user-prompt-submit|pre-tool-use|post-tool-use)
     # codex's memory consolidation thread reaches these hooks but no user Stop handler, so its
@@ -431,11 +524,13 @@ esac
 case "$action" in
   session-start)
     report_agent SessionStart
+    pin_conversation always
     stop_watcher
     report_status idle
     ;;
   user-prompt-submit)
     report_agent UserPromptSubmit
+    pin_conversation if-new
     report_status active --blink
     start_watcher
     take_mail && printf '%s\n' "$mail_output"
@@ -453,6 +548,7 @@ case "$action" in
     report_agent PermissionRequest
     start_watcher
     ;;
+  session-end) unpin_conversation ;;
   stop)
     if take_mail; then
       printf '%s\n' "$mail_output" # the turn goes on with the mail: the row stays active, the watcher keeps running

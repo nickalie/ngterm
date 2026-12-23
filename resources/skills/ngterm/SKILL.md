@@ -197,7 +197,8 @@ first Live launch starts captured foreground commands again where possible; shel
 
 On a clean quit, ngterm leaves live daemons running and captures each open pane's foreground command as a
 fallback. A surviving daemon ignores that payload on the next launch. If an orderly machine restart removed
-the daemon, the session host creates it with the captured command and the pane remains live. A pane starts a fresh shell
+the daemon, the session host creates it with the pane's `session restore` pin, else with the captured command, and
+the pane remains live. A pane starts a fresh shell
 instead when its window was closed before quit, a hard power loss or force quit skipped capture, or the
 command is denylisted or carries a control character. SIGTERM leaves live daemons running but skips capture.
 `tree --json` is the only backing indicator: primary and split entries report `surfaces[].backedByLive`, and
@@ -532,8 +533,9 @@ omitted when expanded).
   the NEXT launch, overriding the captured foreground command. A `"cmd"` shell line pins it, `--none` pins
   nothing (a plain shell), `--clear` drops the override back to auto-capture. Written now, consumed on the
   next launch (it never touches the running session), and STICKY — fires again on every restart until
-  cleared. It runs in `rerun` mode. In fresh-shell or live mode, a command or `--none` still saves policy
-  for a future rerun launch and returns a note naming the active mode; `--clear` works in every mode. A pin
+  cleared. It runs in `rerun` mode, and in live mode when the pane's live session is gone, as after a
+  reboot; a live session that survived ignores it. In fresh-shell mode, a command or `--none` still saves
+  policy for a future launch and returns a note naming the active mode; `--clear` works in every mode. A pin
   never opts one session out of live mode. Deliberate pins bypass `restore-denylist.conf`. Read back as the tree node's
   `restoreCommand`/`splitRestoreCommand`. `--pane right` needs a split; `scratch` is rejected. `--pane-id`
   (the shell's `$NGTERM_PANE_ID`) resolves the pane's live slot — unlike `session status`, a token that
@@ -541,8 +543,8 @@ omitted when expanded).
   `claude --resume … --fork-session` (which mints a new session on every restart), a Claude Code
   `SessionStart` hook rewrites the override to the live id on every start so the next restart reattaches
   instead of forking. The pinned value is shell code stored in the state file and readable via `tree`, so
-  it must not carry secrets. See examples.md. For Claude Code and Pi the installed agent-status hooks
-  already keep this pin on the live conversation (`ngterm-agent-restore.sh`): don't hand-write one for them.
+  it must not carry secrets. See examples.md. For Claude Code, Codex and Pi the installed agent-status
+  hooks already keep this pin on the live conversation: don't hand-write one for them.
 - `session background image <path> [--opacity F] [--fit contain|cover|stretch|none] [--position P] [--repeat]` ·
   `session background text <text> [--color #rrggbb] [--opacity F] [--fit ...] [--position ...]` ·
   `session background color <#rrggbb>` · `session background clear`, each `[--pane left|right|scratch]` — composite an

@@ -1,0 +1,202 @@
+"""Claude Code and Codex come back in their conversations after a reboot, in Live mode. A reboot ends the session
+server and every program with the app, so the next launch makes new live sessions, which run the `session.restore` pins
+that the real hook scripts keep. The agents are stand-ins that run those scripts as the real ones do."""
+
+import os
+import shlex
+import signal
+import time
+from pathlib import Path
+
+import pytest
+from agterm_conformance import clock, llvm_profiles
+from agterm_conformance.impls import base
+from agterm_conformance.match import assert_ok, find_session
+from agterm_conformance.plugin import Ctl
+from agterm_conformance.remote_origin import headless_program, launch_headless, relaunch_headless
+from agterm_conformance.wait import wait_until
+
+pytestmark = [
+    pytest.mark.since("0.40.0"),
+    pytest.mark.requires("posix-command-line", reason="the stand-ins are shell scripts, and the stop uses signals"),
+    pytest.mark.requires("live-any-shell", reason="upstream reads no restore pin in Live mode, and has no Codex pin"),
+]
+
+# as the shell integration runs `codex`
+COMMANDS = {"claude": "claude", "codex": "codex --no-daemon"}
+HOOKS = Path(__file__).resolve().parents[3] / "resources" / "agent-status"
+
+# `exec -a python3 bash .../codex` reads in a process table as the script-hosted Codex that the hook looks for
+LAUNCHER = """#!/usr/bin/env bash
+exec -a python3 bash {agent} "$@"
+"""
+
+# Resumes only a conversation it knows, ends at `/exit`, and reports the end that a signal causes as the real ones do.
+AGENT = """
+name={name} dir={dir}
+export NGTERMCTL={ctl} CLAUDE_CODE_ENTRYPOINT=cli TMPDIR=$dir
+printf '%s\\n' "$name $*" >>"$dir/started"
+hook() {{
+  local payload="{{\\"session_id\\":\\"$id\\",\\"transcript_path\\":\\"$dir/$id.jsonl\\",\\"hook_event_name\\":\\"$1\\"$3}}"
+  case "$name-$2" in
+    claude-*) printf '%s' "$payload" | bash {hooks}/ngterm-agent-restore.sh claude "$2" ;;
+    codex-start) printf '%s' "$payload" | bash {hooks}/ngterm-codex-status.sh session-start ;;
+    codex-end) printf '%s' "$payload" | bash {hooks}/ngterm-codex-status.sh session-end ;;
+  esac
+}}
+id=
+while [ $# -gt 0 ]; do
+  case "$1" in --resume | resume) id=$2 ;; esac
+  shift
+done
+if [ -n "$id" ]; then
+  [ -e "$dir/$id" ] || exit 1
+else
+  id=$(uuidgen | tr A-Z a-z)
+  : >"$dir/$id"
+fi
+trap 'hook SessionEnd end ",\\"reason\\":\\"other\\""; exit 143' TERM HUP
+hook SessionStart start ',"source":"startup"'
+echo "$name $id $$" >>"$dir/running"
+while :; do
+  line=
+  read -r -t 1 line
+  [ "$line" = /exit ] || continue
+  case $name in claude) reason=prompt_input_exit ;; *) reason=other ;; esac
+  hook SessionEnd end ",\\"reason\\":\\"$reason\\""
+  exit 0
+done
+"""
+
+
+def _lines(path):
+    return path.read_text().splitlines() if path.exists() else []
+
+
+class Machine:
+    """One ngterm, on the desktop or headless, with the stand-in agents on its PATH, and its reboot."""
+
+    def __init__(self, adapter, launch, directory, headless):
+        self.adapter, self.launch, self.directory = adapter, launch, directory
+        self.program = headless_program(adapter) if headless else None
+        if headless and self.program is None:
+            pytest.skip("the stage has no ngterm-headless")
+        binaries = directory / "bin"
+        for name in ("claude", "codex"):
+            agent = directory / "agents" / name
+            agent.parent.mkdir(exist_ok=True)
+            values = {"name": name, "dir": directory, "ctl": adapter.ctl_path, "hooks": HOOKS}
+            agent.write_text(AGENT.format(**{key: shlex.quote(str(value)) for key, value in values.items()}))
+            binaries.mkdir(exist_ok=True)
+            (binaries / name).write_text(LAUNCHER.format(agent=shlex.quote(str(agent))))
+            (binaries / name).chmod(0o755)
+        if headless:
+            self.ctl = Ctl(launch_headless(adapter, self.program, path_prefix=[binaries]))
+        else:
+            self.ctl = launch(settings={"restoreMode": "live"}, path_prefix=[binaries])
+
+    def show(self, sid):
+        if self.program is None:
+            assert_ok(self.ctl.request("session.select", sid))
+            self.ctl.wait_mounted(sid, "left")
+
+    def pin(self, sid):
+        return find_session(self.ctl.tree(), sid).get("restoreCommand")
+
+    def agent(self, name):
+        """A session with the agent `name` typed in its shell, once the agent runs: the session and the conversation."""
+        count = len(_lines(self.directory / "running"))
+        sid = assert_ok(self.ctl.request("session.new", cwd=str(self.directory)))["id"]
+        self.show(sid)
+        marker = f"READY-{count}"
+        assert_ok(self.ctl.request("session.type", sid, text=f"printf '%s%s\\n' READY -{count}\n"))
+        self.ctl.wait_text(sid, rf"(?m)^{marker}$")
+        assert_ok(self.ctl.request("session.type", sid, text=f"{COMMANDS[name]}\n"))
+        wait_until(lambda: len(_lines(self.directory / "running")) > count, timeout=30)
+        wait_until(lambda: self.pin(sid), timeout=10)
+        return sid, _lines(self.directory / "running")[-1].split()[1]
+
+    def reboot(self, sig, lost=()):
+        """Ends the agents, the session server and the app with `sig`, removes the `lost` conversations, then starts the
+        app on the same state."""
+        instance = self.ctl.instance
+        servers = base.session_servers(str(instance.live_dir), self.ctl.vocabulary)
+        assert servers, "no session server runs"
+        agents = [int(line.split()[2]) for line in _lines(self.directory / "running")]
+        for pid in [*agents, *servers, instance.process.pid]:
+            try:
+                os.kill(pid, sig)
+            except ProcessLookupError:
+                pass
+        clock.wait_process(instance.process, 20)
+        llvm_profiles.record_lost(instance.process.pid, instance.process.args[0], "a test ended the machine")
+        self.adapter.reap_leftovers(instance)
+        # what the hooks left behind ends with the machine: the clear of the Codex hook waits 2s for that
+        time.sleep(3)
+        for conversation in lost:
+            (self.directory / conversation).unlink()
+        (self.directory / "started").write_text("")
+        if self.program is None:
+            self.ctl = self.launch.relaunch(self.ctl)
+        else:
+            self.ctl = Ctl(relaunch_headless(self.adapter, instance, self.program))
+
+    def started(self):
+        return sorted(_lines(self.directory / "started"))
+
+    def close(self):
+        if self.program is not None:
+            self.adapter.reap_leftovers(self.ctl.instance)
+            self.adapter.stop(self.ctl.instance)
+
+
+@pytest.fixture(params=["desktop", "headless"])
+def machine(request, adapter, launch, tmp_path):
+    machine = Machine(adapter, launch, tmp_path, request.param == "headless")
+    try:
+        yield machine
+    finally:
+        machine.close()
+
+
+@pytest.mark.covers("session.restore", "field:tree.session.restoreCommand")
+@pytest.mark.parametrize("sig", [signal.SIGTERM, signal.SIGKILL], ids=["shutdown", "power-loss"])
+def test_agents_come_back_in_their_conversations_after_a_reboot(machine, sig):
+    """An agent that the user ended before the reboot stays ended. A resumed one ends at its shell."""
+    claude, claude_id = machine.agent("claude")
+    codex, codex_id = machine.agent("codex")
+    ended = [machine.agent(name)[0] for name in ("claude", "codex")]
+    for sid in ended:
+        machine.show(sid)
+        assert_ok(machine.ctl.request("session.type", sid, text="/exit\n"))
+        wait_until(lambda sid=sid: machine.pin(sid) is None, timeout=15)
+
+    machine.reboot(sig)
+    for sid in (claude, codex, *ended):
+        machine.show(sid)
+    resumed = [f"claude --resume {claude_id}", f"codex --no-daemon resume {codex_id}"]
+    wait_until(lambda: len(machine.started()) >= 2, timeout=30)
+    for sid in ended:
+        assert_ok(machine.ctl.request("session.type", sid, text="printf '%s%s\\n' SHE LL\n"))
+        machine.ctl.wait_text(sid, r"(?m)^SHELL$")
+    assert machine.started() == resumed
+
+    machine.show(claude)
+    wait_until(lambda: len(_lines(machine.directory / "running")) >= 6, timeout=30)
+    assert_ok(machine.ctl.request("session.type", claude, text="/exit\n"))
+    wait_until(lambda: machine.pin(claude) is None, timeout=15)
+    assert_ok(machine.ctl.request("session.type", claude, text="printf '%s%s\\n' BA CK\n"))
+    machine.ctl.wait_text(claude, r"(?m)^BACK$")
+
+
+@pytest.mark.covers("session.restore")
+def test_an_agent_whose_conversation_is_gone_starts_a_new_one_after_a_reboot(machine):
+    agents = [machine.agent(name) for name in ("claude", "codex")]
+    machine.reboot(signal.SIGKILL, lost=[conversation for _, conversation in agents])
+    for sid, _ in agents:
+        machine.show(sid)
+    wait_until(lambda: len(_lines(machine.directory / "running")) >= 4, timeout=30)
+    started = machine.started()
+    assert started == sorted(
+        ["claude ", f"claude --resume {agents[0][1]}", "codex --no-daemon", f"codex --no-daemon resume {agents[1][1]}"]
+    )

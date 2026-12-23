@@ -57,13 +57,27 @@ Linux build unless it names another OS.
   settles one that a crash stopped.
 - Another extension beyond upstream: Install Agent Status Hooks… also wires a restore adapter
   (`resources/agent-status/ngterm-agent-restore.sh`) into Claude Code's `SessionStart` and `SessionEnd` hooks (Codex
-  gets no restore hooks; Pi's are in the next item). On every session start it pins the pane's `session restore`
-  line to the live conversation (`claude --resume <id> || claude`), so a rerun launch brings each pane back to the conversation it
+  and Pi are in the next items). On every session start it pins the pane's `session restore`
+  line to the live conversation (`claude --resume <id> || claude`), so a rerun launch, or a Live launch after a reboot, brings each pane back to the conversation it
   was in last, through /clear, /resume and forks; a deliberate exit clears the pin, an ngterm quit keeps it. It skips
   `claude -p`, SDK runs and subagents. Upstream ships the idea only as its `claude-session-resume` cookbook recipe;
   the script's header holds the details. On POSIX, an ngswap Claude launch uses helper-prepared resume and fresh
   commands instead of bare `claude`, preserving the account and configuration paths. That optional branch needs
   python3 and the ngswap profile recipe; Windows retains the ordinary pin form.
+- The Codex adapter (`resources/agent-status/ngterm-codex-status.sh`) keeps the pin of a pane's interactive Codex:
+  `codex --no-daemon resume <id> || codex --no-daemon`, without the flag for a Codex that runs without it. A Codex on
+  the shared daemon, a `--remote` one, `codex exec`, `codex review`, a subagent and a Codex under another agent pin
+  nothing. The `SessionEnd` hook, which upstream does not install, clears the pin. Its reason is always `other`, so
+  the clear waits two seconds: when the system stops, ngterm is gone by then and the pin stays. On Windows the clear
+  does not wait. Codex runs the `SessionEnd` hook only after the user trusts it. Until then a normal exit keeps the pin.
+  An existing desktop install gets this from Help ▸ Install Agent Status Hooks, a server from the next start of
+  `ngterm-headless`.
+- A Live launch runs the pin in each pane whose live session is new, thus after a reboot or a lost server, before the
+  captured command. Upstream ignores the pin in Live. A live session that survived ignores it too
+  (`crates/ngterm-core/src/restore/spawn_plan.rs`). `ngterm-headless` does the same. The program returns to the login
+  shell when it ends.
+- The quit capture keeps the last saved command of a pane whose terminal does not answer, because a shutdown can end
+  the session server before the app.
 - The Pi extension (`resources/agent-status/pi/ngterm-status.ts`) goes beyond upstream's, which reports a turn's start
   and end. It reports `blocked` while an extension's dialog holds a turn and `idle` when the interactive Pi ends. It
   also runs the restore adapter for the pane's own interactive Pi: at a session's start (`pi start`) the pane is

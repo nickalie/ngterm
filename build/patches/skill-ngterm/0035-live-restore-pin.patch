@@ -1,0 +1,117 @@
+The skill says that a Live launch runs the restore pin in a pane whose live session is gone, and that the Codex hooks
+keep the pin too. Upstream reads the pin only in rerun mode, and keeps none for Codex.
+Applied after 0034-pi-session.patch.
+
+diff --git a/SKILL.md b/SKILL.md
+index c5338c8c0..2fa96e6b6 100644
+--- a/SKILL.md
++++ b/SKILL.md
+@@ -197,7 +197,8 @@ first Live launch starts captured foreground commands again where possible; shel
+ 
+ On a clean quit, ngterm leaves live daemons running and captures each open pane's foreground command as a
+ fallback. A surviving daemon ignores that payload on the next launch. If an orderly machine restart removed
+-the daemon, the session host creates it with the captured command and the pane remains live. A pane starts a fresh shell
++the daemon, the session host creates it with the pane's `session restore` pin, else with the captured command, and
++the pane remains live. A pane starts a fresh shell
+ instead when its window was closed before quit, a hard power loss or force quit skipped capture, or the
+ command is denylisted or carries a control character. SIGTERM leaves live daemons running but skips capture.
+ `tree --json` is the only backing indicator: primary and split entries report `surfaces[].backedByLive`, and
+@@ -532,8 +533,9 @@ omitted when expanded).
+   the NEXT launch, overriding the captured foreground command. A `"cmd"` shell line pins it, `--none` pins
+   nothing (a plain shell), `--clear` drops the override back to auto-capture. Written now, consumed on the
+   next launch (it never touches the running session), and STICKY — fires again on every restart until
+-  cleared. It runs in `rerun` mode. In fresh-shell or live mode, a command or `--none` still saves policy
+-  for a future rerun launch and returns a note naming the active mode; `--clear` works in every mode. A pin
++  cleared. It runs in `rerun` mode, and in live mode when the pane's live session is gone, as after a
++  reboot; a live session that survived ignores it. In fresh-shell mode, a command or `--none` still saves
++  policy for a future launch and returns a note naming the active mode; `--clear` works in every mode. A pin
+   never opts one session out of live mode. Deliberate pins bypass `restore-denylist.conf`. Read back as the tree node's
+   `restoreCommand`/`splitRestoreCommand`. `--pane right` needs a split; `scratch` is rejected. `--pane-id`
+   (the shell's `$NGTERM_PANE_ID`) resolves the pane's live slot — unlike `session status`, a token that
+@@ -541,8 +543,8 @@ omitted when expanded).
+   `claude --resume … --fork-session` (which mints a new session on every restart), a Claude Code
+   `SessionStart` hook rewrites the override to the live id on every start so the next restart reattaches
+   instead of forking. The pinned value is shell code stored in the state file and readable via `tree`, so
+-  it must not carry secrets. See examples.md. For Claude Code and Pi the installed agent-status hooks
+-  already keep this pin on the live conversation (`ngterm-agent-restore.sh`): don't hand-write one for them.
++  it must not carry secrets. See examples.md. For Claude Code, Codex and Pi the installed agent-status
++  hooks already keep this pin on the live conversation: don't hand-write one for them.
+ - `session background image <path> [--opacity F] [--fit contain|cover|stretch|none] [--position P] [--repeat]` ·
+   `session background text <text> [--color #rrggbb] [--opacity F] [--fit ...] [--position ...]` ·
+   `session background color <#rrggbb>` · `session background clear`, each `[--pane left|right|scratch]` — composite an
+diff --git a/examples.md b/examples.md
+index b26f5f335..4e462b093 100644
+--- a/examples.md
++++ b/examples.md
+@@ -138,8 +138,9 @@ foreground. It is written now and consumed at the next launch (it never touches
+ it is sticky — it fires again on every restart until cleared. Read it back on `tree` as the node's
+ `restoreCommand` / `splitRestoreCommand`.
+ 
+-In fresh-shell or live mode, a command or `--none` is saved for a future rerun launch and the response
+-names the active mode. `--clear` works in every mode. A pin never opts one session out of live mode.
++In live mode the pin runs when the pane's live session is gone, as after a reboot; a live session that survived
++ignores it. In fresh-shell mode, a command or `--none` is saved for a future launch and the response names the
++active mode. `--clear` works in every mode. A pin never opts one session out of live mode.
+ 
+ ```bash
+ ngtermctl session restore "claude --resume abc123" --target "$NGTERM_SESSION_ID"  # pin a shell line
+@@ -159,8 +160,9 @@ ngterm already does this for Claude Code: Help ▸ Install Agent Status Hooks in
+ start it pins `claude --resume <id> || claude` for the pane, so after /clear, /resume or a fork the next restart
+ reattaches to the conversation the pane was in last; a deliberate exit (`/exit`) clears the pin, and an ngterm quit
+ keeps it. It skips `claude -p`, SDK runs and subagents. Do not write the hook below by hand for Claude Code: a second
+-hook pinning the same pane fights the adapter. Write it for another agent or another line; for Codex, nothing is
+-installed. Pi's extension does the same through the adapter: it pins `pi --session '<session file>' || pi` at each
++hook pinning the same pane fights the adapter. Write it for another agent or another line. The Codex
++hooks do the same: they pin `codex --no-daemon resume <id> || codex --no-daemon` for an interactive Codex that runs in
++its own process, and a normal exit clears the pin once the user trusted the `SessionEnd` hook in Codex. Pi's extension does the same through the adapter: it pins `pi --session '<session file>' || pi` at each
+ session start, and only the user's own quit clears it. On POSIX, an ngswap Claude launch instead
+ pins helper-prepared resume and fresh commands to preserve the account and configuration paths. This optional branch
+ needs python3 and the ngswap profile recipe; Windows keeps the ordinary pin form.
+diff --git a/reference.md b/reference.md
+index c2563d65d..1faa482d3 100644
+--- a/reference.md
++++ b/reference.md
+@@ -1064,13 +1064,14 @@ error keeps those names for compatibility.
+   restore: the captured foreground AND the session's own `session new --command`, which a pinned line (or
+   `--none`) suppresses — so a restored `--command` session runs the pinned line instead, as typed input
+   rather than the exec path, and its `--wait` close-on-exit behavior no longer applies.
+-  It runs only in `rerun` mode. In fresh-shell or live mode, a command or `--none` still saves policy for a
+-  future rerun launch and returns a note in `result.text` naming the active mode; `--clear` works in every
++  It runs in `rerun` mode, and in live mode when the pane's live session is gone, as after a reboot; a live
++  session that survived ignores it. In fresh-shell mode, a command or `--none` still saves policy for a
++  future launch and returns a note in `result.text` naming the active mode; `--clear` works in every
+   mode. A pin never opts one session out of live mode. Deliberate pins bypass `restore-denylist.conf`
+   (it names its command deliberately, so the denylist is never the reason it does not fire). It is typed
+   verbatim as a shell line, so `cd x && claude --resume y` works as written.
+   A split hidden at quit keeps its identity and pin; showing it after restart creates the pane and applies
+-  the saved rerun policy. On a session attached from another Mac the pin is set on that Mac's pane; on one from
++  the saved policy. On a session attached from another Mac the pin is set on that Mac's pane; on one from
+   ngterm-headless, or in its window, it is refused with `ngterm-headless keeps every pane running`.
+   It exists for NON-IDEMPOTENT commands — `claude --resume <id> --fork-session` mints a NEW session on every
+   restart, so restoring it verbatim never reattaches the session the user was in. A Claude Code
+diff --git a/troubleshooting.md b/troubleshooting.md
+index 185ecc0c0..cf48f8d9b 100644
+--- a/troubleshooting.md
++++ b/troubleshooting.md
+@@ -198,8 +198,10 @@ after its neighbours came up is a different fault, not pacing.
+ You set `session restore` but the pane came back as a plain shell (or re-ran the old captured command).
+ Check, in order:
+ 
+-- **The launch is not in `rerun` mode.** A `set`/`--none` still saves policy, and `result.text` names the
+-  active mode. Select Re-run commands in General settings and restart ngterm.
++- **The launch is in fresh-shell mode.** A `set`/`--none` still saves policy, and `result.text` names the
++  active mode. Select Live sessions or Re-run commands in General settings and restart ngterm.
++- **The live session survived.** In live mode a pane whose program still runs keeps it and ignores the pin.
++  The pin runs when the session is new, as after a reboot.
+ - **The pane resolved to the scratch, or you pinned `--pane right` on a session with no split.** Both are
+   rejected at set time (`the scratch terminal is never restored` / `session has no split`), so nothing was
+   pinned — re-read the command's output.
+@@ -209,7 +211,7 @@ Check, in order:
+   surface for the same pane in the SAME session (e.g. opening a fresh split with ⌘D) gets a plain shell. It
+   is still pinned — `tree` reports `restoreCommand` — and fires again on the NEXT restart.
+ - **The split is still hidden.** Its identity and pin survive restart, but the surface is created only when
+-  the split is shown; the saved rerun policy applies then.
++  the split is shown; the saved policy applies then.
+ - **You reopened a closed session or a closed window, not relaunched the app.** The override fires only on
+   an app-launch restore — Reopen Closed Item and reopening a closed window deliberately do NOT arm it. Quit
+   and relaunch ngterm to see it fire.
