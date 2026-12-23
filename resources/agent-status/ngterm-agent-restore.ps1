@@ -5,12 +5,13 @@
 #   powershell -NoProfile -ExecutionPolicy Bypass -File ngterm-agent-restore.ps1 pi start|prompt|end   # Pi
 #
 # The Windows form of ngterm-agent-restore.sh, for Windows PowerShell 5.1 and PowerShell 7; that script's header
-# holds what it pins, what it skips and why. One difference: the pin is typed into the pane's login shell, which on
-# Windows is PowerShell, and Windows PowerShell 5.1 has no `||`, so the pin is
+# holds what it pins, what it skips and why. One difference: Windows PowerShell 5.1 has no `||`, so a PowerShell pane's
+# pin is
 #
 #   claude --resume <session_id>; if (-not $?) { claude }
 #
-# which both PowerShells take: `$?` is false after a native command that exits non-zero. Pi's is
+# which both PowerShells take: `$?` is false after a native command that exits non-zero. A Git Bash or Command Prompt
+# pane ($env:NGTERM_SHELL) gets the POSIX form. Pi's is
 # `pi --session "<session file>" <flags>`, which Git Bash and Command Prompt take too: Pi starts a new session itself
 # when the file is gone. A path with a character that double quotes expand or end at in one of the three goes into
 # single quotes, which Command Prompt does not know. A path that those do not hold either is pinned by the session's
@@ -124,6 +125,13 @@ function Send-AgentHook([string] $agentEvent) {
   } catch { }
 }
 
+# The line that resumes conversation $id, else starts a new Claude Code, for the shell that will run it.
+function Get-ClaudeLine([string] $id) {
+  $shell = ($env:NGTERM_SHELL -split '[/\\]')[-1]
+  if ($shell -and $shell -notmatch '^(pwsh|powershell)') { return "claude --resume $id || claude" }
+  return "claude --resume $id; if (-not `$?) { claude }"
+}
+
 function Invoke-ClaudeHook {
   if ($env:CLAUDE_CODE_ENTRYPOINT -cne 'cli') { return }
   if (Get-StringField 'agent_id') { return }
@@ -131,7 +139,7 @@ function Invoke-ClaudeHook {
     'start' {
       Send-AgentHook 'SessionStart'
       $id = Get-SessionId
-      if ($id) { Invoke-Restore @("claude --resume $id; if (-not `$?) { claude }") }
+      if ($id) { Invoke-Restore @(Get-ClaudeLine $id) }
     }
     'end' {
       Send-AgentHook 'SessionEnd'

@@ -658,7 +658,8 @@ pub struct RestoreInputs {
 }
 
 /// A pane's `initial_input`: a pinned override when one exists (empty pins to nothing, a plain shell), else the
-/// captured foreground input. The override is gated on `restore_enabled`, keeping rerun mode the single switch, and is
+/// captured foreground input. `restore_enabled` gates the pin of an ordinary pane alone: a new live session runs its pin
+/// whatever the flag says (`crate::restore::spawn_plan::resolve_live_seed`). The override is
 /// typed verbatim ([`PaneInput::Line`]), never quoted, so `cd x && claude --resume y` works as written; one carrying a
 /// control character is refused, since a pin loaded from a snapshot never passed `session.restore`'s write check. The
 /// captured input arrives already gated and denylist-filtered.

@@ -219,7 +219,8 @@ fn directory_identity(path: &Path) -> Option<std::path::PathBuf> {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum CaptureKind {
     /// The quit and last-window-close captures: a slot no surface consumed keeps its armed argv, which would otherwise
-    /// be destroyed by writing `None` over it (a fallback launch, a restored hidden split never shown).
+    /// be destroyed by writing `None` over it (a fallback launch, a restored hidden split never shown). A pane whose
+    /// terminal does not answer, or that the time limit left out, keeps its last sample.
     Exit,
     /// `restore.capture`: only a pane that did not start yet keeps its armed argv, which its start takes off the file.
     OnDemand,
@@ -287,7 +288,7 @@ pub fn capture_foreground_commands<'s>(
             let pending = armed(session, role, kind);
             let unanswered = surface.is_some() && group.is_none() && pending.is_none();
             if kind == CaptureKind::Exit && unanswered && session.has_foreground_sample(role) {
-                // a shutdown can end the session server before the app: the last sample is all that is left
+                // the session server ended before the app, or the time ran out: the last sample is all that is left
                 continue;
             }
             if let Some(restore) = session.pane_restore_mut(role) {
@@ -537,15 +538,21 @@ mod tests {
         let table = FakeProcessTable::default();
         shell_pane(&table);
         let reader = ForegroundReader::new(&table, None);
-        let captured = |kind, foreground| {
+        let captured = |kind, foreground, in_time: bool| {
             let mut sessions = [session_with(foreground, None, false)];
             assert!(sessions[0].record_foreground_sample(Some(argv(&["htop"])), "/tmp", StatusPane::Left));
-            capture_foreground_commands(sessions.iter_mut(), &reader, kind, &|| true);
+            capture_foreground_commands(sessions.iter_mut(), &reader, kind, &|| in_time);
             sessions[0].restore.foreground.clone()
         };
-        assert_eq!(captured(CaptureKind::Exit, None), Some(argv(&["htop"])));
-        assert_eq!(captured(CaptureKind::Exit, Some(100)), None, "the shell answered");
-        assert_eq!(captured(CaptureKind::OnDemand, None), None);
+        let sample = Some(argv(&["htop"]));
+        assert_eq!(captured(CaptureKind::Exit, None, true), sample);
+        assert_eq!(captured(CaptureKind::Exit, Some(100), true), None, "the shell answered");
+        assert_eq!(
+            captured(CaptureKind::Exit, Some(100), false),
+            sample,
+            "past the time limit"
+        );
+        assert_eq!(captured(CaptureKind::OnDemand, None, true), None);
     }
 
     #[test]

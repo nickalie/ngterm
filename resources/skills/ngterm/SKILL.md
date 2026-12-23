@@ -198,9 +198,9 @@ first Live launch starts captured foreground commands again where possible; shel
 On a clean quit, ngterm leaves live daemons running and captures each open pane's foreground command as a
 fallback. A surviving daemon ignores that payload on the next launch. If an orderly machine restart removed
 the daemon, the session host creates it with the pane's `session restore` pin, else with the captured command, and
-the pane remains live. A pane starts a fresh shell
-instead when its window was closed before quit, a hard power loss or force quit skipped capture, or the
-command is denylisted or carries a control character. SIGTERM leaves live daemons running but skips capture.
+the pane remains live. The pin needs no capture and bypasses the denylist. A pane starts a fresh shell instead when
+its window was closed before quit, or it is pinned with `--none`. A pane with no pin also does when a hard power loss
+or force quit skipped capture, or the command is denylisted or carries a control character. SIGTERM leaves live daemons running but skips capture.
 `tree --json` is the only backing indicator: primary and split entries report `surfaces[].backedByLive`, and
 the session-level `backedByLive` is true only when every existing primary or split is backed. The sidebar has
 no live-session glyph.
@@ -529,7 +529,7 @@ omitted when expanded).
   selection or focus (the focus-free counterpart to `notify`, which raises the badge). Idempotent — a
   no-op when already zero. Read the current count from the tree node's `unseen` field. Use it so an
   orchestrator can acknowledge a driven session's notifications without pulling focus to it.
-- `session restore ("cmd" | --none | --clear) [--pane left|right] [--pane-id TOKEN]` — pin what a pane re-runs on
+- `session restore ("cmd" | --none | --clear) [--if-pin TEXT] [--pane left|right] [--pane-id TOKEN]` — pin what a pane re-runs on
   the NEXT launch, overriding the captured foreground command. A `"cmd"` shell line pins it, `--none` pins
   nothing (a plain shell), `--clear` drops the override back to auto-capture. Written now, consumed on the
   next launch (it never touches the running session), and STICKY — fires again on every restart until
@@ -544,7 +544,8 @@ omitted when expanded).
   `SessionStart` hook rewrites the override to the live id on every start so the next restart reattaches
   instead of forking. The pinned value is shell code stored in the state file and readable via `tree`, so
   it must not carry secrets. See examples.md. For Claude Code, Codex and Pi the installed agent-status
-  hooks already keep this pin on the live conversation: don't hand-write one for them.
+  hooks already keep this pin on the live conversation: don't hand-write one for them. `--if-pin TEXT` changes
+  the pin only while it contains TEXT (empty: only while there is none), otherwise an ok no-op.
 - `session background image <path> [--opacity F] [--fit contain|cover|stretch|none] [--position P] [--repeat]` ·
   `session background text <text> [--color #rrggbb] [--opacity F] [--fit ...] [--position ...]` ·
   `session background color <#rrggbb>` · `session background clear`, each `[--pane left|right|scratch]` — composite an

@@ -628,7 +628,7 @@ fn codex_merge_refreshes_a_managed_block_and_keeps_the_trust_state() {
     assert!(!contents.contains(&format!("'{legacy}' blocked")));
     // the last hook's last line, its timeout, runs into the kept trust state
     let (definitions, _) = contents.split_once("\n\n[hooks.state]\n").unwrap();
-    assert!(definitions.ends_with("session-end\"\ntimeout = 5"), "{definitions}");
+    assert!(definitions.ends_with("session-end\"\ntimeout = 3"), "{definitions}");
     assert!(contents.contains("trusted_hash = \"sha256:stale-but-preserved\"\n# <<<"));
     assert_eq!(contents.matches(RC_MARKER_BEGIN).count(), 1);
     assert_eq!(merge_codex_config(&contents, SCRIPT_DIR), CodexMerge::Unchanged);
@@ -1205,25 +1205,28 @@ fn the_codex_block_bounds_every_hook() {
     let lines: Vec<&str> = block.lines().collect();
     assert_eq!(
         lines.iter().filter(|line| **line == "timeout = 5").count(),
-        CODEX_HOOKS.len()
+        CODEX_HOOKS.len() - 1
     );
     assert_eq!(
         lines.iter().filter(|line| line.starts_with("command = ")).count(),
         CODEX_HOOKS.len()
     );
     let parsed: toml::Table = format!("{block}\n").parse().unwrap();
-    assert_eq!(parsed["hooks"]["Stop"][0]["hooks"][0]["timeout"].as_integer(), Some(5));
+    let timeout = |event: &str| parsed["hooks"][event][0]["hooks"][0]["timeout"].as_integer();
+    assert_eq!(timeout("Stop"), Some(5));
+    assert_eq!(timeout("SessionEnd"), Some(3), "Codex warns of a larger one");
 }
 
 #[test]
 fn a_codex_rerun_adds_the_timeout_to_a_managed_block_and_keeps_the_trust_state() {
     let current = merged(merge_codex_config("", SCRIPT_DIR));
-    let untimed = current.replace("\ntimeout = 5", "");
+    let untimed = current.replace("\ntimeout = 5", "").replace("\ntimeout = 3", "");
     let existing = untimed.replace(
         &format!("\n{RC_MARKER_END}"),
         &format!("\n\n[hooks.state]\ntrusted_hash = \"kept\"\n{RC_MARKER_END}"),
     );
     let refreshed = merged(merge_codex_config(&existing, SCRIPT_DIR));
-    assert_eq!(refreshed.matches("\ntimeout = 5\n").count(), CODEX_HOOKS.len());
+    assert_eq!(refreshed.matches("\ntimeout = 5\n").count(), CODEX_HOOKS.len() - 1);
+    assert_eq!(refreshed.matches("\ntimeout = 3\n").count(), 1);
     assert!(refreshed.contains("trusted_hash = \"kept\"\n# <<<"));
 }

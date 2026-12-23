@@ -873,6 +873,10 @@ creation command, and the pane returns to its login shell when the program ends.
 pin, and a suppressed pane stays suppressed. Thus the note comes only in `none` mode, and names the rerun and live
 modes. The Codex hooks keep a pin as the Claude Code hooks do; upstream has neither in its package.
 
+`session restore --if-pin TEXT` (`before` on the wire) changes the pin only while it contains TEXT, an empty TEXT only
+while the pane has no pin, and is otherwise an ok no-op. The Codex hooks use it. Each pane also has `NGTERM_SHELL`, the
+program of its shell, so that a hook writes its line in the syntax of that shell.
+
 ## Other strings of the build's own
 
 Outside the `live` group, where the build does a thing differently from upstream and upstream's text would name what

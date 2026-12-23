@@ -63,7 +63,7 @@ impl RestoreLaunchDecision {
         self.mode_unknown_reason.is_none() && self.requested != RestoreMode::Live
     }
 
-    /// Whether this launch replays captured commands and pins (`rerun`).
+    /// Whether this launch types captured commands and pins into ordinary panes (`rerun`).
     #[must_use]
     pub fn replays(&self) -> bool {
         self.active == RestoreMode::Rerun

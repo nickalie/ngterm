@@ -51,6 +51,14 @@ pub struct Restore {
 
     #[arg(
         long,
+        value_name = "TEXT",
+        help = "Change the pin only while it contains TEXT; an empty TEXT: only while the pane has no pin. Otherwise \
+                nothing changes, and the command succeeds."
+    )]
+    if_pin: Option<String>,
+
+    #[arg(
+        long,
         help = "Which pane to pin: primary/left/top or split/right/bottom; scratch is rejected. Defaults to primary."
     )]
     pane: Option<String>,
@@ -94,6 +102,7 @@ impl RequestCommand for Restore {
         let args = Args {
             mode: Some(mode.to_owned()),
             command: self.command.clone(),
+            before: self.if_pin.clone(),
             pane: self.pane.clone(),
             pane_id: self.pane_id.clone(),
             ..Args::default()
@@ -256,6 +265,9 @@ mod tests {
         let (_, request) = parse(&["restore", "--clear", "--target", "ab"]);
         assert_eq!(request["args"], json!({"mode": "clear"}));
         assert_eq!(request["target"], json!("ab"));
+        let (valid, request) = parse(&["restore", "--clear", "--if-pin", "resume ab"]);
+        assert_eq!(valid, Ok(()));
+        assert_eq!(request["args"], json!({"mode": "clear", "before": "resume ab"}));
         for words in [
             &["restore"][..],
             &["restore", "--none", "--clear"],

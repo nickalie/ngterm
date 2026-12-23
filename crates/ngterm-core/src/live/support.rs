@@ -26,7 +26,7 @@ use super::{
     socket_directory,
 };
 use crate::command_restore::{shell_quoted_line, should_restore};
-use crate::pane_env::uuid_string;
+use crate::pane_env::{SHELL_VARIABLE, uuid_string};
 use crate::persist::RestoreMode;
 use crate::restore::mode::LiveRejection;
 use crate::shell_profiles::windows_absolute;
@@ -332,6 +332,7 @@ fn base_configuration(inputs: &Inputs, executable: &Path, shell: &str) -> Config
     let mut set = |key: &str, value: &str| environment.insert(key.to_owned(), value.to_owned());
     set("NGTERM_PANE_ID", &pane_id);
     set("SHELL", shell);
+    set(SHELL_VARIABLE, shell);
     set(DIRECTORY_VARIABLE, &socket_directory);
     set(SESSION_VARIABLE, "");
     set(SESSION_PREFIX_VARIABLE, "");
@@ -836,7 +837,10 @@ mod tests {
         let env = |key: &str| configuration.environment.get(key).map(String::as_str);
         assert_eq!(env("NGTERM_ENABLED"), Some("1"));
         assert_eq!(env("NGTERM_PANE_ID"), Some("ABCDEF01-2345-6789-ABCD-EF0123456789"));
-        assert_eq!(env("SHELL"), Some("/bin/zsh"));
+        assert_eq!(
+            (env("SHELL"), env("NGTERM_SHELL")),
+            (Some("/bin/zsh"), Some("/bin/zsh"))
+        );
         let integration = resources.path().join("shell-integration/zsh");
         assert_eq!(env("ZDOTDIR").map(Path::new), Some(integration.as_path()));
         assert_eq!(env("GHOSTTY_ZSH_ZDOTDIR"), Some("/home/test/.config/zsh"));

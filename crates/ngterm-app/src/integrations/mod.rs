@@ -69,7 +69,7 @@
 //! - the package adds Windows forms, which upstream (macOS only) has no need of: `ngterm-agent-status.ps1`,
 //!   `ngterm-claude-status.ps1` and `ngterm-agent-restore.ps1` do what their POSIX namesakes do under Windows
 //!   PowerShell 5.1 and PowerShell 7 (the Claude adapter reads the process table through `Win32_Process` where the
-//!   POSIX one runs `ps`; the restore pin is `claude --resume <id>; if (-not $?) { claude }`, as 5.1 has no `||`), and
+//!   POSIX one runs `ps`; the restore pin of a PowerShell pane is `claude --resume <id>; if (-not $?) { claude }`, as 5.1 has no `||`), and
 //!   on Windows the Pi extension and both `OpenCode` plugins start the PowerShell wrapper through `powershell.exe`
 //!   instead of spawning the POSIX one; a cold `powershell.exe` needs some seconds, so there the Pi extension gives
 //!   each call 10 s (upstream: 1 s), in order, and does not hold the turn for it, as the OMP extension does

@@ -382,6 +382,29 @@ fn a_pin_reads_back_and_outside_rerun_carries_a_note() {
 }
 
 #[test]
+fn a_conditional_change_leaves_a_pin_that_does_not_match() {
+    let (mut fixture, id) = fixture();
+    let mut change = |mode: &str, command: Option<&str>, before: &str| {
+        let response = restore(&mut fixture, id, |a| {
+            a.mode = Some(mode.into());
+            a.command = command.map(str::to_owned);
+            a.before = Some(before.into());
+        });
+        assert_eq!(result(&response)["id"], json!(wire(id)));
+        node(&mut fixture, id).get("restoreCommand").cloned()
+    };
+    let line = "codex resume a || codex";
+    let codex = Some(json!(line));
+    assert_eq!(change("set", Some(line), "b"), None);
+    assert_eq!(change("set", Some(line), ""), codex);
+    assert_eq!(change("set", Some("claude"), ""), codex);
+    assert_eq!(change("clear", None, "resume b"), codex, "the pin of another agent");
+    assert_eq!(change("clear", None, "resume a"), None);
+    assert_eq!(change("none", None, ""), Some(json!("")));
+    assert_eq!(change("set", Some("claude"), ""), Some(json!("")), "pinned to nothing");
+}
+
+#[test]
 fn rerun_and_live_take_a_pin_without_a_note_and_live_falls_back_to_fresh_shells() {
     // the note follows the mode this launch runs in, not what the settings hold now
     let launched = |requested, reason: Option<&str>| {

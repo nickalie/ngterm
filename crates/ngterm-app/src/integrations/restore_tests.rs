@@ -229,6 +229,19 @@ fn clear() -> Vec<String> {
 
 const CLI: (&str, &str) = ("CLAUDE_CODE_ENTRYPOINT", "cli");
 
+#[cfg(windows)]
+#[test]
+fn a_claude_pin_has_the_syntax_of_the_panes_shell() {
+    let line = |shell: &str| {
+        let payload = claude_payload("SessionStart", "");
+        Bench::new().claude("start", &payload, &[CLI, ("NGTERM_SHELL", shell)])[0][2].clone()
+    };
+    for shell in [r"C:\Windows\System32\cmd.exe", "C:/Program Files/Git/bin/bash.exe"] {
+        assert_eq!(line(shell), format!("claude --resume {ID} || claude"), "{shell}");
+    }
+    assert_eq!(line(r"C:\Program Files\PowerShell\7\pwsh.exe"), resume_line());
+}
+
 #[cfg(unix)]
 #[test]
 fn ngswap_restore_keeps_the_account_on_resume_and_fallback() {

@@ -65,9 +65,12 @@ Linux build unless it names another OS.
   commands instead of bare `claude`, preserving the account and configuration paths. That optional branch needs
   python3 and the ngswap profile recipe; Windows retains the ordinary pin form.
 - The Codex adapter (`resources/agent-status/ngterm-codex-status.sh`) keeps the pin of a pane's interactive Codex:
-  `codex --no-daemon resume <id> || codex --no-daemon`, without the flag for a Codex that runs without it. A Codex on
+  `codex --no-daemon resume <id> || codex --no-daemon`, without the flag for a Codex that runs without it. A pane with
+  PowerShell gets `…; if ($LASTEXITCODE -ne 0) { … }`. ngterm names the shell of each pane in `NGTERM_SHELL` for this,
+  and the Claude Code hook on Windows reads it too. A Codex on
   the shared daemon, a `--remote` one, `codex exec`, `codex review`, a subagent and a Codex under another agent pin
-  nothing. The `SessionEnd` hook, which upstream does not install, clears the pin. Its reason is always `other`, so
+  nothing. The `SessionEnd` hook, which upstream does not install, clears the pin while it names the conversation that
+  ends (`session restore --clear --if-pin <id>`), so the pin of another agent stays. Its reason is always `other`, so
   the clear waits two seconds: when the system stops, ngterm is gone by then and the pin stays. On Windows the clear
   does not wait. Codex runs the `SessionEnd` hook only after the user trusts it. Until then a normal exit keeps the pin.
   An existing desktop install gets this from Help ▸ Install Agent Status Hooks, a server from the next start of
@@ -77,7 +80,8 @@ Linux build unless it names another OS.
   (`crates/ngterm-core/src/restore/spawn_plan.rs`). `ngterm-headless` does the same. The program returns to the login
   shell when it ends.
 - The quit capture keeps the last saved command of a pane whose terminal does not answer, because a shutdown can end
-  the session server before the app.
+  the session server before the app. A pane that the 500 ms limit of the capture leaves out keeps it too. That program
+  can be one that ended after the last save.
 - The Pi extension (`resources/agent-status/pi/ngterm-status.ts`) goes beyond upstream's, which reports a turn's start
   and end. It reports `blocked` while an extension's dialog holds a turn and `idle` when the interactive Pi ends. It
   also runs the restore adapter for the pane's own interactive Pi: at a session's start (`pi start`) the pane is

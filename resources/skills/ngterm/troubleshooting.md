@@ -125,9 +125,11 @@ Check these in order:
   restore mode as a header. `claimed` with zero clients is a CLOSED window's resting state, not a leak;
   `orphan` is what `live prune` takes. `unknown` means the pane inventory was incomplete, so nothing
   can be pruned until that is resolved.
-- **A missing daemon is recreated, running the captured command.** A reboot or a stale daemon leaves nothing
-  to attach, so ngterm creates one under the saved name and replays the command that pane was running at the
-  last clean quit. A fresh shell instead means no capture applied: the window was closed before the quit, the
+- **A missing daemon is recreated, running the pin or the captured command.** A reboot or a stale daemon leaves
+  nothing to attach, so ngterm creates one under the saved name. It runs the pane's `session restore` pin
+  (`restoreCommand` or `splitRestoreCommand` on `tree`), which needs no capture, else the command that pane was
+  running at the last clean quit. A fresh shell instead means the window was closed before the quit, the pane is
+  pinned with `--none`, or it has no pin and no capture applied: the
   machine lost power or was force-quit, the process exited before quitting, SIGTERM was used, or the command
   is refused by `restore-denylist.conf`. `ngtermctl live kill` is not one of these — it closes a shown split
   or promotes a primary rather than leaving a daemon to recreate. To check what was captured, read

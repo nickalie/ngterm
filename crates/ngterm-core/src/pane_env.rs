@@ -12,6 +12,10 @@ use uuid::Uuid;
 /// Variable name to value, sorted by name.
 pub type PaneEnv = BTreeMap<String, String>;
 
+/// The program of the pane's shell, for a hook that writes a line this shell runs later: `SHELL` is unset on Windows, or
+/// an agent's own.
+pub const SHELL_VARIABLE: &str = "NGTERM_SHELL";
+
 /// Which pane of a session a surface fills (upstream's `StatusPane`), baked in as `NGTERM_PANE` so the status hook
 /// forwards `--pane` and a background pane's status records which surface blocked.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

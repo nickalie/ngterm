@@ -57,6 +57,7 @@ use ngterm_core::ghostty_config::{
 };
 use ngterm_core::live::shell_integration::{self, Inherited, LoginShell};
 use ngterm_core::live::support::LiveAttach;
+use ngterm_core::pane_env::SHELL_VARIABLE;
 use ngterm_core::paths::{self, Env, ProcessEnv};
 use ngterm_core::restore::spawn_plan::LaunchSeed;
 use ngterm_core::shell_dialect::{ShellDialect, shell_program};
@@ -223,6 +224,7 @@ impl Host {
             .as_ref()
             .map_or((None, None), |input| launch_input(input, editor.as_deref()));
         let integration = self.integrate(launch, profile, &mut line, env, &mut vars);
+        vars.set(SHELL_VARIABLE, self.shell_of(launch).to_owned());
         for (key, value) in &self.env {
             vars.set(key, value.clone());
         }
@@ -276,6 +278,12 @@ impl Host {
                 remote: launch.remote,
             },
         }
+    }
+
+    /// The program of the pane's shell, also while the pane runs a command: its profile's, else the login shell.
+    fn shell_of<'a>(&'a self, launch: &'a Launch) -> &'a str {
+        let profile = launch.shell_profile.as_ref().filter(|profile| profile.valid());
+        profile.map_or(&self.shell, |profile| &profile.executable)
     }
 
     /// The abnormal exit runtime of `launch`: none for a live `--wait` pane, upstream's `exitConfig`. Its runtime is
@@ -2271,6 +2279,23 @@ mod profile_tests {
                 .contains(&("PROFILE_MARKER".into(), "value".into()))
         );
         assert!(prepared.command.raw_args.is_empty());
+    }
+
+    #[test]
+    fn a_pane_names_the_program_of_its_shell() {
+        let host = Host::new(&GhosttyConfig::default(), Some("powershell.exe".into()), None, None);
+        let cmd = ShellProfile::new("cmd", "CMD", "C:/Windows/System32/cmd.exe".into(), &["/D"]);
+        let named = |launch: &Launch| {
+            let env = host.prepare(launch, &MapEnv::new()).command.env;
+            env.into_iter().find(|(key, _)| key == "NGTERM_SHELL").unwrap().1
+        };
+        assert_eq!(named(&Launch::default()), "powershell.exe");
+        assert_eq!(named(&command_launch(cmd, "codex")), "C:/Windows/System32/cmd.exe");
+        let live = Launch {
+            env: vec![("NGTERM_SHELL".to_owned(), "/bin/zsh".to_owned())],
+            ..Launch::default()
+        };
+        assert_eq!(named(&live), "/bin/zsh", "a live pane's own shell");
     }
 
     fn os(words: &[&str]) -> Vec<std::ffi::OsString> {

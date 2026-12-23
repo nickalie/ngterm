@@ -21,12 +21,13 @@
 # in this pane inherits its NGTERM_*) takes none, nor does a subagent's event or the memory-consolidation thread. An
 # idle Codex has no hook to wake it, so mail sent then waits for its next prompt.
 #
-# ngterm's restore pin (an ngterm extension): SessionStart, and a UserPromptSubmit that finds none, pin the pane's
-# `session restore` line to the conversation, as ngterm-agent-restore.sh does for Claude Code, so it comes back after a
-# reboot: `codex --no-daemon resume <id> || codex --no-daemon`, the flag only when this Codex runs with it. A Codex on
-# the shared daemon (or a --remote one) pins nothing, as its hooks do not know their pane. SessionEnd clears the pin of
-# its own conversation. Its reason is always `other`, also when Codex ends because its terminal did, so the clear
-# waits: when the system stops, ngterm is gone by then and the pin stays.
+# ngterm's restore pin (an ngterm extension): SessionStart, and a UserPromptSubmit while the pane has no pin, pin the
+# pane's `session restore` line to the conversation, as ngterm-agent-restore.sh does for Claude Code, so it comes back
+# after a reboot: `codex --no-daemon resume <id> || codex --no-daemon`, the flag only when this Codex runs with it, in
+# the syntax of the pane's shell ($NGTERM_SHELL). A Codex on the shared daemon (or a --remote one) pins nothing, as its
+# hooks do not know their pane. SessionEnd clears the pin only while it names the conversation that ends, so the pin of
+# another agent stays. Its reason is always `other`, also when Codex ends because its terminal did, so the clear waits:
+# when the system stops, ngterm is gone by then and the pin stays.
 set -u
 
 [ -n "${NGTERM_SESSION_ID:-}" ] || exit 0
@@ -91,6 +92,14 @@ esac
 # Whatever cannot be read means reporting (fail open). The blocker watcher is this hook's own child and is not asked.
 # is_agent: the agent names the shared walk counts
 . "$script_dir/agent-owner.sh"
+
+# Codex takes its options behind the subcommand and the prompt too.
+late_flags() {
+  while [ $# -gt 0 ] && [ "$1" != -- ]; do
+    [ "$1" = --no-daemon ] && codex_flags=' --no-daemon'
+    shift
+  done
+}
 
 # Reads the Codex argv "$@" into $codex_run. `headless`: it names a subcommand that runs without the TUI, its first
 # word that is not an option or an option's value, read as `ngtermctl agent mail` reads it (codex_process.rs has the
@@ -170,10 +179,14 @@ codex_argv_run() {
             codex_run=headless
             return
             ;;
-          :resume | :fork) return ;;
+          :resume | :fork)
+            late_flags "$@"
+            return
+            ;;
           *)
             case "$1" in app-server | mcp-server) codex_shared=1 ;; esac
             [ -n "$opts" ] && codex_run='tui?'
+            late_flags "$@"
             return
             ;;
         esac
@@ -312,15 +325,28 @@ restore_pin() {
     "${pane[@]+"${pane[@]}"}" "${socket_args[@]+"${socket_args[@]}"}" </dev/null >/dev/null 2>&1
 }
 
-# The file with the conversation this pane pinned last and a token of that pin.
-pin_file() {
+# The line that resumes conversation "$1", else starts a new Codex, for the shell that will run it. ngterm's `codex`
+# function hides a failure from PowerShell's `$?` and `||`, and Windows PowerShell 5.1 has no `||`.
+resume_line() {
+  local start="codex$codex_flags" shell=${NGTERM_SHELL:-}
+  if [ -z "$shell" ]; then # a pane older than the variable
+    case "${OSTYPE:-}" in msys*|cygwin*|win32*) shell=powershell ;; *) shell=${SHELL:-} ;; esac
+  fi
+  case "$(printf '%s' "${shell##*[/\\]}" | tr '[:upper:]' '[:lower:]')" in
+    pwsh*|powershell*) printf '%s resume %s; if ($LASTEXITCODE -ne 0) { %s }' "$start" "$1" "$start" ;;
+    *) printf '%s resume %s || %s' "$start" "$1" "$start" ;;
+  esac
+}
+
+# Exists while the clear of conversation "$1"'s end waits: a Codex back in the conversation removes it.
+end_file() {
   local key
-  key=$(printf '%s-%s' "$NGTERM_SESSION_ID" "${NGTERM_PANE_ID:-${NGTERM_PANE:-left}}" | tr -c 'A-Za-z0-9._-' '_')
-  printf '%s/ngterm-codex-pin-%s-%s' "${TMPDIR:-/tmp}" "${UID:-0}" "$key"
+  key=$(printf '%s-%s-%s' "$NGTERM_SESSION_ID" "${NGTERM_PANE_ID:-${NGTERM_PANE:-left}}" "$1" | tr -c 'A-Za-z0-9._-' '_')
+  printf '%s/ngterm-codex-end-%s-%s' "${TMPDIR:-/tmp}" "${UID:-0}" "$key"
 }
 
 pin_conversation() {
-  local id file line pinned='' subagent_re='(^|[^\\])"agent_id"[[:space:]]*:[[:space:]]*"[^"]'
+  local id subagent_re='(^|[^\\])"agent_id"[[:space:]]*:[[:space:]]*"[^"]'
   [[ $payload =~ $subagent_re ]] && return 0
   id=$(conversation_id) || return 0
   [ -z "$codex_shared" ] || return 0
@@ -329,40 +355,25 @@ pin_conversation() {
     case "${OSTYPE:-}" in msys*|cygwin*|win32*) ;; *) return 0 ;; esac
     [ "$(rollout_source)" = cli ] || return 0
   fi
-  file=$(pin_file)
-  if [ "$1" = if-new ]; then
-    pinned=$(cat "$file" 2>/dev/null)
-    [ "${pinned%% *}" = "$id" ] && return 0
-  fi
-  line="codex$codex_flags resume $id"
-  case "${OSTYPE:-}" in
-    msys*|cygwin*|win32*) line="$line; if (-not \$?) { codex$codex_flags }" ;; # Windows PowerShell 5.1 has no ||
-    *) line="$line || codex$codex_flags" ;;
-  esac
-  restore_pin "$line" || return 0
-  # created afresh and exclusively, so a link planted under its name in a shared directory is not followed
-  rm -f -- "$file"
-  (set -C; umask 077; printf '%s %s\n' "$id" "$$-${RANDOM:-0}" >"$file") 2>/dev/null || true
+  rm -f -- "$(end_file "$id")"
+  restore_pin "$(resume_line "$id")" "$@"
 }
 
 unpin_conversation() {
-  local id file pinned
+  local id file
   id=$(conversation_id) || return 0
-  file=$(pin_file)
-  pinned=$(cat "$file" 2>/dev/null) || return 0
-  [ "${pinned%% *}" = "$id" ] || return 0
   case "${OSTYPE:-}" in
-    msys*|cygwin*|win32*) clear_pin "$pinned" "$file" ;; # a process left behind holds the hook open there
-    *)
-      set -m # a process group of its own: the end of Codex's does not take it along
-      "$0" __unpin "$pinned" "$file" </dev/null >/dev/null 2>&1 &
+    msys*|cygwin*|win32*) # a process left behind holds the hook open there
+      restore_pin --clear --if-pin "$id"
+      return
       ;;
   esac
-}
-
-clear_pin() {
-  [ "$(cat "$2" 2>/dev/null)" = "$1" ] || return 0 # a Codex pinned the pane again
-  restore_pin --clear && rm -f -- "$2"
+  file=$(end_file "$id")
+  # created afresh and exclusively, so a link planted under its name in a shared directory is not followed
+  rm -f -- "$file"
+  (set -C; umask 077; : >"$file") 2>/dev/null || return 0
+  set -m # a process group of its own: the end of Codex's does not take it along
+  "$0" __unpin "$id" "$file" </dev/null >/dev/null 2>&1 &
 }
 
 # macOS 14 ships plutil but no jq. A Linux plutil, swift-corelibs' port, has no -type, so Linux reads the field with
@@ -508,7 +519,9 @@ fi
 if [ "$action" = "__unpin" ]; then
   trap '' HUP
   sleep "${NGTERM_CODEX_UNPIN_DELAY:-2}"
-  clear_pin "${1:-}" "${2:-}"
+  [ -e "${2:-}" ] || exit 0
+  rm -f -- "$2"
+  restore_pin --clear --if-pin "$1"
   exit 0
 fi
 
@@ -524,13 +537,13 @@ esac
 case "$action" in
   session-start)
     report_agent SessionStart
-    pin_conversation always
+    pin_conversation
     stop_watcher
     report_status idle
     ;;
   user-prompt-submit)
     report_agent UserPromptSubmit
-    pin_conversation if-new
+    pin_conversation --if-pin ''
     report_status active --blink
     start_watcher
     take_mail && printf '%s\n' "$mail_output"

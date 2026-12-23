@@ -1053,7 +1053,7 @@ error keeps those names for compatibility.
   typed in (as Settings ▸ Notifications ▸ Badge reset allows). Idempotent — a no-op when the badge is already zero. Read the current count from the tree node's
   `unseen` field. This lets an orchestrator acknowledge a driven session's notifications over the socket
   while keeping the badge a real attention signal on the sessions a human tends.
-- `session restore (<command> | --none | --clear) [--pane left|right] [--pane-id TOKEN] [--target] [--window W]`
+- `session restore (<command> | --none | --clear) [--if-pin TEXT] [--pane left|right] [--pane-id TOKEN] [--target] [--window W]`
   — pin the command a pane re-runs on the NEXT launch, overriding the captured foreground. Provide exactly
   one of: a `<command>` shell line to pin, `--none` to pin nothing (the pane restores a plain shell,
   suppressing the captured command), or `--clear` to drop the override and fall back to auto-capture.
@@ -1062,13 +1062,16 @@ error keeps those names for compatibility.
   The override is written NOW and consumed on the next launch — it never touches the running session — and
   it is STICKY: it fires again on every restart until cleared. It wins over EVERYTHING else the pane could
   restore: the captured foreground AND the session's own `session new --command`, which a pinned line (or
-  `--none`) suppresses — so a restored `--command` session runs the pinned line instead, as typed input
-  rather than the exec path, and its `--wait` close-on-exit behavior no longer applies.
+  `--none`) suppresses — so a restored `--command` session runs the pinned line instead. In `rerun` mode that
+  is typed input rather than the exec path, and the session's `--wait` close-on-exit behavior no longer
+  applies. In live mode the new live session runs the line, and the pane keeps its `--wait` hold.
+  `--if-pin TEXT` changes the pin only while it contains TEXT (an empty TEXT: only while the pane has no pin)
+  and is otherwise an ok no-op, so a hook clears only its own pin.
   It runs in `rerun` mode, and in live mode when the pane's live session is gone, as after a reboot; a live
   session that survived ignores it. In fresh-shell mode, a command or `--none` still saves policy for a
   future launch and returns a note in `result.text` naming the active mode; `--clear` works in every
   mode. A pin never opts one session out of live mode. Deliberate pins bypass `restore-denylist.conf`
-  (it names its command deliberately, so the denylist is never the reason it does not fire). It is typed
+  (it names its command deliberately, so the denylist is never the reason it does not fire). It is run
   verbatim as a shell line, so `cd x && claude --resume y` works as written.
   A split hidden at quit keeps its identity and pin; showing it after restart creates the pane and applies
   the saved policy. On a session attached from another Mac the pin is set on that Mac's pane; on one from
@@ -2599,10 +2602,11 @@ started with, so a change applies after restarting ngterm.
 
 Closing ngterm or sending it SIGTERM ends the attach clients and leaves live daemons running. A clean quit
 also captures each live pane's foreground command, so a daemon missing after an orderly machine restart is
-recreated under the same name running that command. Four cases still come back as a
-fresh shell: a pane in a window closed before the quit, a hard power loss or force quit that never reached
-capture, a command refused by `restore-denylist.conf` or carrying control bytes, and SIGTERM, which leaves
-the daemons running but skips the clean-quit capture. A session or split that is explicitly deleted has its
+recreated under the same name running the pane's `session restore` pin, else that command. The pin needs no
+capture and bypasses the denylist. A pane in a window closed before the quit, or pinned with `--none`, comes
+back as a fresh shell. So does a pane with no pin in three cases: a hard power loss or force quit before any
+command was saved, a command refused by `restore-denylist.conf` or carrying control bytes, and SIGTERM, which
+leaves the daemons running but skips the clean-quit capture. A session or split that is explicitly deleted has its
 daemon killed after the undo grace period.
 Switching to Fresh shells or Re-run commands and restarting ends every detached live process in the state
 directory. A launch that still requests Live sessions but cannot use it preserves those processes.

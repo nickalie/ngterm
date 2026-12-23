@@ -115,7 +115,8 @@ impl LaunchSeed {
 /// The launch-wide inputs a seed is decided against (upstream's `LaunchSeedPolicy`).
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub struct LaunchSeedPolicy {
-    /// This launch replays captured commands and pins (`rerun` is active).
+    /// This launch types captured commands and pins into ordinary panes (`rerun` is active). A new live session runs its
+    /// own whatever this says ([`resolve_live_seed`]).
     pub restore_enabled: bool,
     /// `live` was requested and fell back: neither pending slot is read, so both stay armed for the next launch.
     pub live_fell_back: bool,

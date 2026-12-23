@@ -32,9 +32,10 @@ exec -a python3 bash {agent} "$@"
 """
 
 # Resumes only a conversation it knows, ends at `/exit`, and reports the end that a signal causes as the real ones do.
+# A real Codex runs its SessionStart hook only in a turn, so a resumed one here, which gets no prompt, runs none.
 AGENT = """
 name={name} dir={dir}
-export NGTERMCTL={ctl} CLAUDE_CODE_ENTRYPOINT=cli TMPDIR=$dir
+export NGTERMCTL={ctl} CLAUDE_CODE_ENTRYPOINT=cli TMPDIR=$dir/tmp
 printf '%s\\n' "$name $*" >>"$dir/started"
 hook() {{
   local payload="{{\\"session_id\\":\\"$id\\",\\"transcript_path\\":\\"$dir/$id.jsonl\\",\\"hook_event_name\\":\\"$1\\"$3}}"
@@ -44,19 +45,20 @@ hook() {{
     codex-end) printf '%s' "$payload" | bash {hooks}/ngterm-codex-status.sh session-end ;;
   esac
 }}
-id=
+id= resumed=
 while [ $# -gt 0 ]; do
   case "$1" in --resume | resume) id=$2 ;; esac
   shift
 done
 if [ -n "$id" ]; then
   [ -e "$dir/$id" ] || exit 1
+  resumed=1
 else
   id=$(uuidgen | tr A-Z a-z)
   : >"$dir/$id"
 fi
 trap 'hook SessionEnd end ",\\"reason\\":\\"other\\""; exit 143' TERM HUP
-hook SessionStart start ',"source":"startup"'
+[ "$name$resumed" = codex1 ] || hook SessionStart start ',"source":"startup"'
 echo "$name $id $$" >>"$dir/running"
 while :; do
   line=
@@ -81,6 +83,7 @@ class Machine:
         self.program = headless_program(adapter) if headless else None
         if headless and self.program is None:
             pytest.skip("the stage has no ngterm-headless")
+        (directory / "tmp").mkdir()
         binaries = directory / "bin"
         for name in ("claude", "codex"):
             agent = directory / "agents" / name
@@ -133,6 +136,9 @@ class Machine:
         self.adapter.reap_leftovers(instance)
         # what the hooks left behind ends with the machine: the clear of the Codex hook waits 2s for that
         time.sleep(3)
+        # a reboot empties a TMPDIR in memory
+        for left in (self.directory / "tmp").iterdir():
+            left.unlink()
         for conversation in lost:
             (self.directory / conversation).unlink()
         (self.directory / "started").write_text("")
@@ -181,12 +187,13 @@ def test_agents_come_back_in_their_conversations_after_a_reboot(machine, sig):
         machine.ctl.wait_text(sid, r"(?m)^SHELL$")
     assert machine.started() == resumed
 
-    machine.show(claude)
     wait_until(lambda: len(_lines(machine.directory / "running")) >= 6, timeout=30)
-    assert_ok(machine.ctl.request("session.type", claude, text="/exit\n"))
-    wait_until(lambda: machine.pin(claude) is None, timeout=15)
-    assert_ok(machine.ctl.request("session.type", claude, text="printf '%s%s\\n' BA CK\n"))
-    machine.ctl.wait_text(claude, r"(?m)^BACK$")
+    for sid in (claude, codex):
+        machine.show(sid)
+        assert_ok(machine.ctl.request("session.type", sid, text="/exit\n"))
+        wait_until(lambda sid=sid: machine.pin(sid) is None, timeout=15)
+        assert_ok(machine.ctl.request("session.type", sid, text="printf '%s%s\\n' BA CK\n"))
+        machine.ctl.wait_text(sid, r"(?m)^BACK$")
 
 
 @pytest.mark.covers("session.restore")

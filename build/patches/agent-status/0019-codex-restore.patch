@@ -1,11 +1,56 @@
 The Codex adapter keeps the pane's restore pin on the conversation Codex is in, as the restore adapter does for Claude
-Code. At the start of a session, and at a prompt that finds no pin, it pins
-`codex --no-daemon resume <id> || codex --no-daemon`, the flag only when the running Codex has it. A Codex on the shared
+Code. At the start of a session, and at a prompt while the pane has no pin, it pins
+`codex --no-daemon resume <id> || codex --no-daemon`, the flag only when the running Codex has it, in the syntax of the
+shell that `NGTERM_SHELL` names. The Windows form of the restore adapter reads that variable too. A Codex on the shared
 daemon, a `--remote` one, `codex exec`, `codex review`, a subagent and a Codex under another agent pin nothing. The
-`session-end` action clears the pin of its own conversation. Codex always gives the reason `other`, so the clear waits
+`session-end` action clears the pin only while it names the conversation that ends (`session restore --if-pin`). Codex always gives the reason `other`, so the clear waits
 until a stop of the system has ended ngterm. Upstream has no such pin.
 Applied after 0018-pi-session.patch.
 
+diff --git a/ngterm-agent-restore.ps1 b/ngterm-agent-restore.ps1
+index f4e0e7bdb..a3f81c88b 100644
+--- a/ngterm-agent-restore.ps1
++++ b/ngterm-agent-restore.ps1
+@@ -5,12 +5,13 @@
+ #   powershell -NoProfile -ExecutionPolicy Bypass -File ngterm-agent-restore.ps1 pi start|prompt|end   # Pi
+ #
+ # The Windows form of ngterm-agent-restore.sh, for Windows PowerShell 5.1 and PowerShell 7; that script's header
+-# holds what it pins, what it skips and why. One difference: the pin is typed into the pane's login shell, which on
+-# Windows is PowerShell, and Windows PowerShell 5.1 has no `||`, so the pin is
++# holds what it pins, what it skips and why. One difference: Windows PowerShell 5.1 has no `||`, so a PowerShell pane's
++# pin is
+ #
+ #   claude --resume <session_id>; if (-not $?) { claude }
+ #
+-# which both PowerShells take: `$?` is false after a native command that exits non-zero. Pi's is
++# which both PowerShells take: `$?` is false after a native command that exits non-zero. A Git Bash or Command Prompt
++# pane ($env:NGTERM_SHELL) gets the POSIX form. Pi's is
+ # `pi --session "<session file>" <flags>`, which Git Bash and Command Prompt take too: Pi starts a new session itself
+ # when the file is gone. A path with a character that double quotes expand or end at in one of the three goes into
+ # single quotes, which Command Prompt does not know. A path that those do not hold either is pinned by the session's
+@@ -124,6 +125,13 @@ function Send-AgentHook([string] $agentEvent) {
+   } catch { }
+ }
+ 
++# The line that resumes conversation $id, else starts a new Claude Code, for the shell that will run it.
++function Get-ClaudeLine([string] $id) {
++  $shell = ($env:NGTERM_SHELL -split '[/\\]')[-1]
++  if ($shell -and $shell -notmatch '^(pwsh|powershell)') { return "claude --resume $id || claude" }
++  return "claude --resume $id; if (-not `$?) { claude }"
++}
++
+ function Invoke-ClaudeHook {
+   if ($env:CLAUDE_CODE_ENTRYPOINT -cne 'cli') { return }
+   if (Get-StringField 'agent_id') { return }
+@@ -131,7 +139,7 @@ function Invoke-ClaudeHook {
+     'start' {
+       Send-AgentHook 'SessionStart'
+       $id = Get-SessionId
+-      if ($id) { Invoke-Restore @("claude --resume $id; if (-not `$?) { claude }") }
++      if ($id) { Invoke-Restore @(Get-ClaudeLine $id) }
+     }
+     'end' {
+       Send-AgentHook 'SessionEnd'
 diff --git a/ngterm-agent-restore.sh b/ngterm-agent-restore.sh
 index c295e1e35..16a49b88c 100755
 --- a/ngterm-agent-restore.sh
@@ -21,24 +66,25 @@ index c295e1e35..16a49b88c 100755
  # process elsewhere. These hooks pin the LIVE conversation instead, on every session start (startup, resume, clear,
  # compact, fork), so the next launch reattaches to the latest one:
 diff --git a/ngterm-codex-status.sh b/ngterm-codex-status.sh
-index 98f6e81dd..fca6b3eca 100755
+index 98f6e81dd..e4b992660 100755
 --- a/ngterm-codex-status.sh
 +++ b/ngterm-codex-status.sh
-@@ -20,6 +20,13 @@
+@@ -20,6 +20,14 @@
  # `codex exec resume` keeps the TUI session's record): a `codex exec` or app-server run (a worker another agent started
  # in this pane inherits its NGTERM_*) takes none, nor does a subagent's event or the memory-consolidation thread. An
  # idle Codex has no hook to wake it, so mail sent then waits for its next prompt.
 +#
-+# ngterm's restore pin (an ngterm extension): SessionStart, and a UserPromptSubmit that finds none, pin the pane's
-+# `session restore` line to the conversation, as ngterm-agent-restore.sh does for Claude Code, so it comes back after a
-+# reboot: `codex --no-daemon resume <id> || codex --no-daemon`, the flag only when this Codex runs with it. A Codex on
-+# the shared daemon (or a --remote one) pins nothing, as its hooks do not know their pane. SessionEnd clears the pin of
-+# its own conversation. Its reason is always `other`, also when Codex ends because its terminal did, so the clear
-+# waits: when the system stops, ngterm is gone by then and the pin stays.
++# ngterm's restore pin (an ngterm extension): SessionStart, and a UserPromptSubmit while the pane has no pin, pin the
++# pane's `session restore` line to the conversation, as ngterm-agent-restore.sh does for Claude Code, so it comes back
++# after a reboot: `codex --no-daemon resume <id> || codex --no-daemon`, the flag only when this Codex runs with it, in
++# the syntax of the pane's shell ($NGTERM_SHELL). A Codex on the shared daemon (or a --remote one) pins nothing, as its
++# hooks do not know their pane. SessionEnd clears the pin only while it names the conversation that ends, so the pin of
++# another agent stays. Its reason is always `other`, also when Codex ends because its terminal did, so the clear waits:
++# when the system stops, ngterm is gone by then and the pin stays.
  set -u
  
  [ -n "${NGTERM_SESSION_ID:-}" ] || exit 0
-@@ -43,7 +50,7 @@ report_status() {
+@@ -43,7 +51,7 @@ report_status() {
  
  payload=
  case "$action" in
@@ -47,7 +93,22 @@ index 98f6e81dd..fca6b3eca 100755
      payload=$(cat)
      exec <<<"$payload"
      ;;
-@@ -94,10 +101,13 @@ esac
+@@ -85,6 +93,14 @@ esac
+ # is_agent: the agent names the shared walk counts
+ . "$script_dir/agent-owner.sh"
+ 
++# Codex takes its options behind the subcommand and the prompt too.
++late_flags() {
++  while [ $# -gt 0 ] && [ "$1" != -- ]; do
++    [ "$1" = --no-daemon ] && codex_flags=' --no-daemon'
++    shift
++  done
++}
++
+ # Reads the Codex argv "$@" into $codex_run. `headless`: it names a subcommand that runs without the TUI, its first
+ # word that is not an option or an option's value, read as `ngtermctl agent mail` reads it (codex_process.rs has the
+ # value options every form takes; the ones `exec` alone takes are listed only here, since that reader stops at the
+@@ -94,10 +110,13 @@ esac
  # `tui?` when options stand before `--` or a first positional other than `resume` or `fork`, where one value with a
  # space, split into words, would hide the subcommand behind it.
  codex_run=
@@ -62,7 +123,7 @@ index 98f6e81dd..fca6b3eca 100755
    shift
    while [ $# -gt 0 ]; do
      case "$1" in
-@@ -135,6 +145,14 @@ codex_argv_run() {
+@@ -135,6 +154,14 @@ codex_argv_run() {
            shift
          done
          ;;
@@ -77,15 +138,23 @@ index 98f6e81dd..fca6b3eca 100755
        -*) opts=1 ;;
        *)
          case "$in_exec:$1" in
-@@ -154,6 +172,7 @@ codex_argv_run() {
+@@ -152,9 +179,14 @@ codex_argv_run() {
+             codex_run=headless
+             return
              ;;
-           :resume | :fork) return ;;
+-          :resume | :fork) return ;;
++          :resume | :fork)
++            late_flags "$@"
++            return
++            ;;
            *)
 +            case "$1" in app-server | mcp-server) codex_shared=1 ;; esac
              [ -n "$opts" ] && codex_run='tui?'
++            late_flags "$@"
              return
              ;;
-@@ -261,9 +280,10 @@ spawned_run() {
+         esac
+@@ -261,9 +293,10 @@ spawned_run() {
    [ "$codex_run" = headless ] # no rollout: the words stand
  }
  
@@ -99,7 +168,7 @@ index 98f6e81dd..fca6b3eca 100755
  export NGTERM_STATUS_WALKED=1 # the status wrapper need not walk again, nor the watcher's, whose chain is gone
  
  # Pipes the payload to `ngtermctl agent hook codex <event>`; a subagent's event other than a permission prompt is left
-@@ -279,6 +299,72 @@ report_agent() {
+@@ -279,6 +312,70 @@ report_agent() {
      "${pane_args[@]+"${pane_args[@]}"}" >/dev/null 2>&1 || true
  }
  
@@ -116,15 +185,28 @@ index 98f6e81dd..fca6b3eca 100755
 +    "${pane[@]+"${pane[@]}"}" "${socket_args[@]+"${socket_args[@]}"}" </dev/null >/dev/null 2>&1
 +}
 +
-+# The file with the conversation this pane pinned last and a token of that pin.
-+pin_file() {
++# The line that resumes conversation "$1", else starts a new Codex, for the shell that will run it. ngterm's `codex`
++# function hides a failure from PowerShell's `$?` and `||`, and Windows PowerShell 5.1 has no `||`.
++resume_line() {
++  local start="codex$codex_flags" shell=${NGTERM_SHELL:-}
++  if [ -z "$shell" ]; then # a pane older than the variable
++    case "${OSTYPE:-}" in msys*|cygwin*|win32*) shell=powershell ;; *) shell=${SHELL:-} ;; esac
++  fi
++  case "$(printf '%s' "${shell##*[/\\]}" | tr '[:upper:]' '[:lower:]')" in
++    pwsh*|powershell*) printf '%s resume %s; if ($LASTEXITCODE -ne 0) { %s }' "$start" "$1" "$start" ;;
++    *) printf '%s resume %s || %s' "$start" "$1" "$start" ;;
++  esac
++}
++
++# Exists while the clear of conversation "$1"'s end waits: a Codex back in the conversation removes it.
++end_file() {
 +  local key
-+  key=$(printf '%s-%s' "$NGTERM_SESSION_ID" "${NGTERM_PANE_ID:-${NGTERM_PANE:-left}}" | tr -c 'A-Za-z0-9._-' '_')
-+  printf '%s/ngterm-codex-pin-%s-%s' "${TMPDIR:-/tmp}" "${UID:-0}" "$key"
++  key=$(printf '%s-%s-%s' "$NGTERM_SESSION_ID" "${NGTERM_PANE_ID:-${NGTERM_PANE:-left}}" "$1" | tr -c 'A-Za-z0-9._-' '_')
++  printf '%s/ngterm-codex-end-%s-%s' "${TMPDIR:-/tmp}" "${UID:-0}" "$key"
 +}
 +
 +pin_conversation() {
-+  local id file line pinned='' subagent_re='(^|[^\\])"agent_id"[[:space:]]*:[[:space:]]*"[^"]'
++  local id subagent_re='(^|[^\\])"agent_id"[[:space:]]*:[[:space:]]*"[^"]'
 +  [[ $payload =~ $subagent_re ]] && return 0
 +  id=$(conversation_id) || return 0
 +  [ -z "$codex_shared" ] || return 0
@@ -133,74 +215,61 @@ index 98f6e81dd..fca6b3eca 100755
 +    case "${OSTYPE:-}" in msys*|cygwin*|win32*) ;; *) return 0 ;; esac
 +    [ "$(rollout_source)" = cli ] || return 0
 +  fi
-+  file=$(pin_file)
-+  if [ "$1" = if-new ]; then
-+    pinned=$(cat "$file" 2>/dev/null)
-+    [ "${pinned%% *}" = "$id" ] && return 0
-+  fi
-+  line="codex$codex_flags resume $id"
-+  case "${OSTYPE:-}" in
-+    msys*|cygwin*|win32*) line="$line; if (-not \$?) { codex$codex_flags }" ;; # Windows PowerShell 5.1 has no ||
-+    *) line="$line || codex$codex_flags" ;;
-+  esac
-+  restore_pin "$line" || return 0
-+  # created afresh and exclusively, so a link planted under its name in a shared directory is not followed
-+  rm -f -- "$file"
-+  (set -C; umask 077; printf '%s %s\n' "$id" "$$-${RANDOM:-0}" >"$file") 2>/dev/null || true
++  rm -f -- "$(end_file "$id")"
++  restore_pin "$(resume_line "$id")" "$@"
 +}
 +
 +unpin_conversation() {
-+  local id file pinned
++  local id file
 +  id=$(conversation_id) || return 0
-+  file=$(pin_file)
-+  pinned=$(cat "$file" 2>/dev/null) || return 0
-+  [ "${pinned%% *}" = "$id" ] || return 0
 +  case "${OSTYPE:-}" in
-+    msys*|cygwin*|win32*) clear_pin "$pinned" "$file" ;; # a process left behind holds the hook open there
-+    *)
-+      set -m # a process group of its own: the end of Codex's does not take it along
-+      "$0" __unpin "$pinned" "$file" </dev/null >/dev/null 2>&1 &
++    msys*|cygwin*|win32*) # a process left behind holds the hook open there
++      restore_pin --clear --if-pin "$id"
++      return
 +      ;;
 +  esac
-+}
-+
-+clear_pin() {
-+  [ "$(cat "$2" 2>/dev/null)" = "$1" ] || return 0 # a Codex pinned the pane again
-+  restore_pin --clear && rm -f -- "$2"
++  file=$(end_file "$id")
++  # created afresh and exclusively, so a link planted under its name in a shared directory is not followed
++  rm -f -- "$file"
++  (set -C; umask 077; : >"$file") 2>/dev/null || return 0
++  set -m # a process group of its own: the end of Codex's does not take it along
++  "$0" __unpin "$id" "$file" </dev/null >/dev/null 2>&1 &
 +}
 +
  # macOS 14 ships plutil but no jq. A Linux plutil, swift-corelibs' port, has no -type, so Linux reads the field with
  # python3, else jq. With neither, the field is absent and the event is reported. awk, sed, tr and tail come from PATH,
  # because NixOS and Guix have no /usr/bin copies.
-@@ -419,6 +505,13 @@ if [ "$action" = "__watch-blocked" ]; then
+@@ -419,6 +516,15 @@ if [ "$action" = "__watch-blocked" ]; then
    exit 0
  fi
  
 +if [ "$action" = "__unpin" ]; then
 +  trap '' HUP
 +  sleep "${NGTERM_CODEX_UNPIN_DELAY:-2}"
-+  clear_pin "${1:-}" "${2:-}"
++  [ -e "${2:-}" ] || exit 0
++  rm -f -- "$2"
++  restore_pin --clear --if-pin "$1"
 +  exit 0
 +fi
 +
  case "$action" in
    session-start|user-prompt-submit|pre-tool-use|post-tool-use)
      # codex's memory consolidation thread reaches these hooks but no user Stop handler, so its
-@@ -431,11 +524,13 @@ esac
+@@ -431,11 +537,13 @@ esac
  case "$action" in
    session-start)
      report_agent SessionStart
-+    pin_conversation always
++    pin_conversation
      stop_watcher
      report_status idle
      ;;
    user-prompt-submit)
      report_agent UserPromptSubmit
-+    pin_conversation if-new
++    pin_conversation --if-pin ''
      report_status active --blink
      start_watcher
      take_mail && printf '%s\n' "$mail_output"
-@@ -453,6 +548,7 @@ case "$action" in
+@@ -453,6 +561,7 @@ case "$action" in
      report_agent PermissionRequest
      start_watcher
      ;;

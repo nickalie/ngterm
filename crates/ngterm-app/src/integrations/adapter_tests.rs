@@ -659,7 +659,7 @@ fn codex_under(chain: &str, action: &str, payload: &str, setup: &CodexSetup) -> 
 /// with a session id), `codex-exec-resume-last` has `--last` in the id's place, `codex-exec-resume-prompt` is `codex
 /// exec resume` with no session id, `codex-exec-resume-words` has the id and `--last` behind a first positional that
 /// is neither (`codex exec resume of <id> --last`: the words of a TUI prompt, or of a thread name and its prompt),
-/// `codex-own` is a Codex with `--no-daemon` and `codex-server` its app-server,
+/// `codex-resume-own` is `codex resume <id> --no-daemon`, `codex-own` is a Codex with `--no-daemon` and `codex-server` its app-server,
 /// `codex-dashed` has an option and `--` before its first positional (`codex --norc -- ...`), and
 /// `codex-spaced-exec` is a `codex exec` run behind an option whose value has a space (`codex -C "<dir>/My Project"
 /// exec ...`).
@@ -694,7 +694,7 @@ fn run_under(stub: &Stub, mut command: Command, chain: &str, script: &Path, args
     // subcommand words and what stands after them (the session id, `--last`, `of`). The stand-in's `-C` is bash's
     // noclobber, which the script turns off again.
     let nest = names.join("nest.sh");
-    let nest_script = "set +C\nID=0199a1b2-c3d4-7e5f-8a9b-0c1d2e3f4a5b\nwhile :; do case \"$1\" in exec | resume | app-server | of | --last | $ID) shift ;; *) break ;; esac; done\n\
+    let nest_script = "set +C\nID=0199a1b2-c3d4-7e5f-8a9b-0c1d2e3f4a5b\nwhile :; do case \"$1\" in exec | resume | app-server | of | --last | --no-daemon | $ID) shift ;; *) break ;; esac; done\n\
         name=$1\nshift\ncase \"$name\" in\n\
         --) bash \"$@\" <\"$PAYLOAD\" >\"$STDOUT\" 2>/dev/null; echo $? >\"$EXIT\" ;;\n\
         codex-exec) cd \"$NAMES\" && \"$NAMES/codex\" exec \"$@\" ;;\n\
@@ -703,6 +703,7 @@ fn run_under(stub: &Stub, mut command: Command, chain: &str, script: &Path, args
         codex-exec-resume-last) cd \"$NAMES\" && \"$NAMES/codex\" exec resume --last \"$@\" ;;\n\
         codex-exec-resume-words) cd \"$NAMES\" && \"$NAMES/codex\" exec resume of $ID --last \"$@\" ;;\n\
         codex-exec-resume-prompt) cd \"$NAMES\" && \"$NAMES/codex\" exec resume \"$@\" ;;\n\
+        codex-resume-own) cd \"$NAMES\" && \"$NAMES/codex\" resume $ID --no-daemon \"$@\" ;;\n\
         codex-own) \"$NAMES/codex\" -c '.${IFS}$NEST' --no-daemon \"$@\" ;;\n\
         codex-server) cd \"$NAMES\" && \"$NAMES/codex\" app-server \"$@\" ;;\n\
         codex-dashed) \"$NAMES/codex\" --norc -- \"$NEST\" \"$@\" ;;\n\
@@ -1024,14 +1025,17 @@ fn codex_event(event: &str, id: &str, extra: &str) -> String {
 }
 
 /// The `session restore` calls of Codex adapter runs in one pane, one after the other: each its chain, its action and
-/// its payload.
+/// its payload. The shell of the pane is `shell`, and the clear of a session's end waits `delay` seconds.
 #[cfg(unix)]
-fn codex_pins(runs: &[(&str, &str, String)]) -> Vec<String> {
+fn codex_pins_in(shell: &str, delay: u64, runs: &[(&str, &str, String)]) -> Vec<String> {
     let stub = Stub::new();
     for (chain, action, payload) in runs {
         let mut command = Command::new("sh");
         let setup = CodexSetup {
-            vars: vec![("NGTERM_CODEX_UNPIN_DELAY", "0.3".to_owned())],
+            vars: vec![
+                ("NGTERM_CODEX_UNPIN_DELAY", delay.to_string()),
+                ("NGTERM_SHELL", shell.to_owned()),
+            ],
             ..CodexSetup::default()
         };
         codex_env(&mut command, &stub, &setup);
@@ -1041,8 +1045,9 @@ fn codex_pins(runs: &[(&str, &str, String)]) -> Vec<String> {
         let script = resources().join("ngterm-codex-status.sh");
         run_under(&stub, command, chain, &script, &[action], payload);
     }
-    // the clear of a session's end waits, so that the end of ngterm stops it
-    std::thread::sleep(std::time::Duration::from_millis(900));
+    if runs.iter().any(|(_, action, _)| *action == "session-end") {
+        std::thread::sleep(std::time::Duration::from_secs(delay + 1));
+    }
     let tail = format!("\t--target\tS\t--pane-id\t{PANE_ID}\t--socket\t{SOCKET}");
     fs::read_to_string(stub.path("session-calls"))
         .unwrap_or_default()
@@ -1050,6 +1055,11 @@ fn codex_pins(runs: &[(&str, &str, String)]) -> Vec<String> {
         .filter_map(|line| line.strip_prefix("session\trestore\t"))
         .map(|line| line.strip_suffix(&tail).unwrap_or(line).to_owned())
         .collect()
+}
+
+#[cfg(unix)]
+fn codex_pins(runs: &[(&str, &str, String)]) -> Vec<String> {
+    codex_pins_in("/bin/zsh", 0, runs)
 }
 
 #[cfg(unix)]
@@ -1072,24 +1082,25 @@ fn a_codex_pins_its_conversation_and_only_that_conversations_end_clears_the_pin(
         )
     };
     let pin = |id| codex_pin("", id);
+    let clear = |id| format!("--clear\t--if-pin\t{id}");
 
-    assert_eq!(codex_pins(&[start(CODEX_ID), prompt(CODEX_ID)]), [pin(CODEX_ID)]);
     assert_eq!(
-        codex_pins(&[prompt(CODEX_ID)]),
-        [pin(CODEX_ID)],
-        "a Codex older than the hook"
+        codex_pins(&[start(CODEX_ID), prompt(CODEX_ID)]),
+        [pin(CODEX_ID), format!("{}\t--if-pin\t", pin(CODEX_ID))],
+        "a prompt pins only a pane with no pin"
     );
     assert_eq!(
-        codex_pins(&[start(CODEX_ID), end(CODEX_ID)]),
-        [pin(CODEX_ID), "--clear".to_owned()]
+        codex_pins(&[end(CODEX_ID)]),
+        [clear(CODEX_ID)],
+        "a Codex back from a reboot that ends with no prompt"
     );
     assert_eq!(
-        codex_pins(&[start(CODEX_ID), start(OTHER), end(CODEX_ID)]),
-        [pin(CODEX_ID), pin(OTHER)],
-        "/new ends the earlier conversation"
+        codex_pins(&[start(CODEX_ID), end(CODEX_ID), end(OTHER)]).len(),
+        3,
+        "a Codex ends each conversation it loaded"
     );
     assert_eq!(
-        codex_pins(&[start(CODEX_ID), end(CODEX_ID), start(CODEX_ID)]),
+        codex_pins_in("/bin/zsh", 5, &[start(CODEX_ID), end(CODEX_ID), start(CODEX_ID)]),
         [pin(CODEX_ID), pin(CODEX_ID)],
         "a Codex that is back keeps its pin"
     );
@@ -1102,6 +1113,10 @@ fn a_codex_pin_repeats_no_daemon_and_only_a_panes_own_codex_pins() {
     let pins = |chain, payload| codex_pins(&[(chain, "session-start", payload)]);
     assert_eq!(
         pins("ngterm shell codex-own", start("")),
+        [codex_pin(" --no-daemon", CODEX_ID)]
+    );
+    assert_eq!(
+        pins("ngterm shell codex-resume-own", start("")),
         [codex_pin(" --no-daemon", CODEX_ID)]
     );
     assert_eq!(pins("ngterm shell codex-resume", start("")), [codex_pin("", CODEX_ID)]);
@@ -1122,6 +1137,26 @@ fn a_codex_pin_repeats_no_daemon_and_only_a_panes_own_codex_pins() {
     );
     let unsafe_id = codex_event("SessionStart", "x; rm -rf ~", "");
     assert_eq!(pins(pane, unsafe_id), Vec::<String>::new());
+}
+
+// ngterm's PowerShell `codex` function leaves `$?` true
+#[cfg(unix)]
+#[test]
+fn a_codex_pin_has_the_syntax_of_the_panes_shell() {
+    let line = |shell| {
+        let start = codex_event("SessionStart", CODEX_ID, "");
+        codex_pins_in(shell, 0, &[("ngterm shell codex", "session-start", start)])
+    };
+    let powershell = format!("codex resume {CODEX_ID}; if ($LASTEXITCODE -ne 0) {{ codex }}");
+    for shell in [
+        "/usr/bin/pwsh",
+        r"C:\Windows\System32\WindowsPowerShell\v1.0\PowerShell.exe",
+    ] {
+        assert_eq!(line(shell), [powershell.as_str()], "{shell}");
+    }
+    for shell in ["/usr/bin/fish", r"C:\Windows\System32\cmd.exe", "C:/Git/bin/bash.exe"] {
+        assert_eq!(line(shell), [codex_pin("", CODEX_ID)], "{shell}");
+    }
 }
 
 /// Codex runs the adapter under Git Bash on Windows, where only the rollout tells the TUI, and the pane's shell is a
@@ -1155,7 +1190,7 @@ fn a_codex_pins_its_conversation_for_powershell_and_its_end_clears_the_pin() {
     };
     assert_eq!(run("exec", "session-start", "SessionStart"), "");
     let pinned = run("cli", "session-start", "SessionStart");
-    let line = format!("codex resume {CODEX_ID}; if (-not $?) {{ codex }}");
+    let line = format!("codex resume {CODEX_ID}; if ($LASTEXITCODE -ne 0) {{ codex }}");
     assert!(
         pinned.starts_with(&format!("session\trestore\t{line}\t--target")),
         "{pinned}"
@@ -1165,7 +1200,7 @@ fn a_codex_pins_its_conversation_for_powershell_and_its_end_clears_the_pin() {
         ended
             .lines()
             .nth(1)
-            .is_some_and(|call| call.starts_with("session\trestore\t--clear")),
+            .is_some_and(|call| call.starts_with(&format!("session\trestore\t--clear\t--if-pin\t{CODEX_ID}"))),
         "{ended}"
     );
 }

@@ -249,6 +249,9 @@ fn written_by_earlier_installs(event: &str) -> bool {
     event != "SessionEnd"
 }
 
+/// The most Codex allows a `SessionEnd` hook: it lowers a larger value, with a warning at each start.
+const CODEX_SESSION_END_TIMEOUT_SECONDS: u64 = 3;
+
 /// The Codex lifecycle events and the action the installed Codex adapter takes for each.
 ///
 /// `SessionEnd` goes beyond upstream: it clears the pane's restore pin.
@@ -595,7 +598,11 @@ pub fn codex_hooks_block(script_dir: &str) -> String {
             } else {
                 table
             };
-            format!("{table}\ntimeout = {STATUS_HOOK_TIMEOUT_SECONDS}")
+            let timeout = match *event {
+                "SessionEnd" => CODEX_SESSION_END_TIMEOUT_SECONDS,
+                _ => STATUS_HOOK_TIMEOUT_SECONDS,
+            };
+            format!("{table}\ntimeout = {timeout}")
         })
         .collect::<Vec<_>>()
         .join("\n\n")
