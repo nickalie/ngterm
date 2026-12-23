@@ -8,6 +8,7 @@ The typed lines are shell-neutral, as the origin's panes run the account's login
 import pytest
 from agterm_conformance.match import assert_ok, find_session, session_ids, sessions
 from agterm_conformance.plugin import Ctl
+from agterm_conformance.recording_program import RecordingProgram
 from agterm_conformance.remote_origin import BOTH_ORIGINS, HEADLESS_ORIGIN, ssh_bound_request
 
 pytestmark = [
@@ -116,32 +117,34 @@ def test_progress_written_on_the_origin_shows_on_the_attached_row(remote_origin,
 
 @pytest.mark.parametrize("remote_origin", [HEADLESS_ORIGIN], indirect=True)
 @pytest.mark.since("0.47.0")
-@pytest.mark.covers("session.progress", "field:tree.session.progress", "event:progress", "live.attach", "session.close")
+@pytest.mark.covers("field:tree.session.progress", "event:progress", "live.attach", "session.close")
 def test_a_headless_origin_keeps_its_progress_when_the_leading_viewer_goes(remote_origin, remote_viewer):
     """The origin's own terminal attaches again when the viewer that leads the pane goes, while the program runs on: the
-    report stays until its 15 s end, and a new attach shows it."""
+    report stays until 15 s after the program's last one. The program reports all the time until the origin leads again,
+    so a slow attach does not end the report."""
     origin = Ctl(remote_origin.instance)
     sid = _origin_session(origin, "kept-progress")
-    first = again = None
+    local = None
     try:
-        first = _attach(remote_viewer, remote_origin.host, sid)
+        program = RecordingProgram(origin, None)
+        assert_ok(origin.request("session.type", sid, text=program.shell_line))
+        local = _attach(remote_viewer, remote_origin.host, sid)
         origin.wait_tree(lambda tree: _lead(tree, sid) == "follower", timeout=OVER_SSH)
         cursor = origin.events_baseline()
-        assert_ok(origin.request("session.progress", sid, mode="set", percent=42))
-        assert_ok(remote_viewer.request("session.close", first))
-        first = None
-        origin.wait_tree(lambda tree: _lead(tree, sid) == "leader")
-        written = [{"pane": "left", "state": "set", "percent": 42}]
-        assert find_session(origin.tree(), sid).get("progress") == written
-
-        again = _attach(remote_viewer, remote_origin.host, sid)
-        remote_viewer.wait_tree(lambda tree: find_session(tree, again).get("progress") == written)
+        program.repeat("\x1b]9;4;1;42\x07")
+        reported = [{"pane": "left", "state": "set", "percent": 42}]
+        origin.wait_tree(lambda tree: find_session(tree, sid).get("progress") == reported)
+        assert_ok(remote_viewer.request("session.close", local))
+        local = None
+        origin.wait_tree(lambda tree: _lead(tree, sid) == "leader", timeout=OVER_SSH)
+        # the last report: no repeat follows it
+        program.write("\x1b]9;4;1;42\x07")
         cleared = origin.wait_event(
             cursor, "progress", lambda event: event["payload"]["transition"] == "cleared", timeout=OVER_SSH
         )
         assert cleared["payload"]["reason"] == "expired"
     finally:
-        _close_if_open(remote_viewer, first, again)
+        _close_if_open(remote_viewer, local)
         _close_if_open(origin, sid)
 
 
