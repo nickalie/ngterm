@@ -73,10 +73,15 @@ def _item(ui, item):
     return ui.ui_ids.expand("palette-item-{item}", item=item)
 
 
+def _find_listed_picker(ui, **attributes):
+    """The picker that opens only after the host's listing arrives over ssh."""
+    return ui.find("pick-palette", timeout=LISTING_SECONDS, **attributes)
+
+
 def _open_picker(ui, *wanted):
     """File ▸ Attach Remote… until the rows `wanted` (palette item ids) show."""
     ui.menu("File", "Attach Remote…")
-    ui.find("pick-palette")
+    _find_listed_picker(ui)
     for item in wanted:
         ui.find(_item(ui, item))
 
@@ -125,7 +130,8 @@ def _panels_until_quiet(viewer):
         seen.extend(shown)
         return not shown and clock.monotonic() - started > SETTLE_SECONDS
 
-    wait_until(quiet)
+    # Attach All lists the host again before its panel closes
+    wait_until(quiet, timeout=LISTING_SECONDS)
     return seen
 
 
@@ -222,7 +228,7 @@ def test_the_palette_command_and_the_shipped_chord_open_the_picker_and_attach(la
             _palette_runs(ui, "Attach Remote…")
         else:
             ui.press(_shipped_chord(viewer, "attach_remote"))
-        ui.find("pick-palette")
+        _find_listed_picker(ui)
         ui.find(_item(ui, ATTACH_ALL))
         ui.press("return")
         ui.absent("pick-palette")
@@ -245,13 +251,13 @@ def test_attach_remote_attention_lists_only_the_sessions_with_a_status_blocked_f
             shown = [s["hud"]["message"] for s in sessions(viewer.tree()) if s.get("hud")]
             return shown == [f"Attach Remote Attention: {nothing}"]
 
-        wait_until(says_so, timeout=30)
+        wait_until(says_so, timeout=LISTING_SECONDS)
         assert not ui.all("pick-palette"), ui.tree_dump()
 
         assert_ok(origin.request("session.status", made["runs"], status="active"))
         assert_ok(origin.request("session.status", made["waits"], status="blocked"))
         ui.press(_shipped_chord(viewer, "attach_remote_attention"))
-        ui.find("pick-palette")
+        _find_listed_picker(ui)
         shown = [_item(ui, made[name]) for name in ("waits", "runs")]
         for item in shown:
             ui.find(item)
@@ -275,7 +281,7 @@ def test_the_picker_lists_top_level_sessions_before_workspace_sessions(launch, r
             assert_ok(origin.request("session.status", sid, status="active"))
         ui = _shown(ui_for, _viewer(launch, remote_origin))
         ui.menu("File", title)
-        ui.find("pick-palette", timeout=LISTING_SECONDS)
+        _find_listed_picker(ui)
         for sid in made.values():
             ui.find(_item(ui, sid))
         assert _rows_top_down(ui, [made["nested"], made["top"]]) == [made["top"], made["nested"]]
@@ -296,7 +302,7 @@ def test_with_two_hosts_attention_asks_which_host_then_lists_only_its_sessions_w
         ui.type_text("Origin")
         wait_until(lambda: not ui.all(_item(ui, "unreachable.invalid")), timeout=ui.timeout)
         ui.press("return")
-        ui.find("pick-palette", name=f"Attention on {remote_origin.host}", timeout=LISTING_SECONDS)
+        _find_listed_picker(ui, name=f"Attention on {remote_origin.host}")
         ui.find(_item(ui, made["waits"]))
         assert not ui.all(_item(ui, made["quiet"])), ui.tree_dump()
         ui.press("return")
