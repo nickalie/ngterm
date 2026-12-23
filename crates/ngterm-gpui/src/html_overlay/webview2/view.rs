@@ -6,7 +6,6 @@
 
 use std::rc::Rc;
 
-use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::{
     App, Context, FocusHandle, Focusable, HitboxBehavior, InteractiveElement as _, IntoElement, ParentElement as _,
     Render, SharedString, StatefulInteractiveElement as _, Styled as _, Subscription, Window, canvas, div, px,
@@ -15,7 +14,7 @@ use gpui_kit::{
 use super::super::panel;
 use super::native::Bounds;
 use super::page::Page;
-use crate::keymap_dispatch::FAILED_PAGE_CONTEXT;
+use crate::keymap_dispatch::PAGE_CONTEXT;
 
 /// The page's element (module docs).
 pub struct PageView {
@@ -161,9 +160,7 @@ impl Render for PageView {
                     .flex_1()
                     .min_h(px(0.))
                     .track_focus(&self.focus)
-                    .when(overlay.load_state == ngterm_core::html::HtmlLoadState::Failed, |page| {
-                        page.key_context(FAILED_PAGE_CONTEXT)
-                    })
+                    .key_context(PAGE_CONTEXT)
                     .child(content)
                     .children(panel::failure(&overlay, &colors, error, &poster))
                     .children(panel::loading(&overlay, self.page.origin_host().as_deref(), &colors)),

@@ -1855,6 +1855,23 @@ fn a_key_held_as_the_page_fails_is_released_to_its_engine(cx: &mut TestAppContex
     assert_eq!(harness.engine_keys(), [(false, x), (false, shift)]);
 }
 
+/// A press whose release went elsewhere does not let a later release into the document of a failed page.
+#[gpui_kit::test]
+fn a_press_from_before_the_keyboard_left_is_forgotten(cx: &mut TestAppContext) {
+    let (mut harness, cx) = harness(cx);
+    cx.update(|_, cx| crate::keymap_dispatch::init(cx));
+    harness.focus_page(cx);
+    let held = gpui_kit::Keystroke::parse("x").unwrap();
+    cx.update(|window, cx| window.dispatch_keystroke(held, cx));
+    cx.update(gpui_kit::Window::blur);
+    cx.run_until_parked();
+    harness.focus_page(cx);
+    harness.show_load(ngterm_core::html::HtmlLoadState::Failed, cx);
+    harness.web.take();
+    press_and_release("x", cx);
+    assert_eq!(harness.engine_keys(), []);
+}
+
 /// The input method commits a key's text and leaves its release to the page: a loaded page gets it, a failed one does not.
 #[gpui_kit::test]
 fn the_release_of_a_key_the_input_method_took_reaches_a_loaded_page_only(cx: &mut TestAppContext) {
@@ -1887,7 +1904,7 @@ fn the_error_text_of_a_failed_page_leaves_the_chords_and_the_close_keys(cx: &mut
     harness.show_load(ngterm_core::html::HtmlLoadState::Failed, cx);
     let text = cx.debug_bounds("html-failure-error").unwrap().center();
     cx.simulate_click(text, Modifiers::default());
-    assert!(!cx.update(|window, cx| registry::page_holds_keyboard(window, cx)));
+    assert!(!cx.update(|window, cx| harness.element.read(cx).focus().is_focused(window)));
     harness.web.take();
     for key in ["ctrl-a", "ctrl-c", "w"] {
         press_and_release(key, cx);

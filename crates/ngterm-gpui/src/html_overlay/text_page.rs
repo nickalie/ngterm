@@ -351,10 +351,10 @@ fn bridge(page: Uuid) -> Option<Rc<TextPage>> {
     BRIDGES.with_borrow(|bridges| bridges.get(&page).and_then(Weak::upgrade))
 }
 
-/// Whether diff page `page`'s file list has the keyboard, so Ctrl-N and Ctrl-P go to the list, not the app keymap. The
+/// Whether diff page `overlay`'s file list has the keyboard, so Ctrl-N and Ctrl-P go to the list, not the app keymap. The
 /// list of a page that failed is not what the user sees, and its document cannot report that it closed.
-pub(super) fn file_list_open(page: Uuid, load: HtmlLoadState) -> bool {
-    load != HtmlLoadState::Failed && bridge(page).is_some_and(|bridge| bridge.file_list.get())
+pub(super) fn file_list_open(overlay: &HtmlOverlay) -> bool {
+    overlay.load_state != HtmlLoadState::Failed && bridge(overlay.id).is_some_and(|bridge| bridge.file_list.get())
 }
 
 /// Steps text page `page`'s search once (the core's `HtmlHost::step_text_search`); `None` while its renderer is not
@@ -1688,17 +1688,13 @@ mod tests {
         let channel = Rc::new(Channel::default());
         let engine: Rc<dyn PageChannel> = channel.clone();
         let page = TextPage::new(&overlay, Rc::downgrade(&engine), &model.poster()).unwrap();
-        let open = || file_list_open(overlay.id, HtmlLoadState::Loaded);
+        let open = || file_list_open(&overlay);
         page.load_document(true);
         page.message(r#"{"fileList":true}"#);
         assert!(!open(), "the page being replaced reports no open list");
         page.message(r#"{"ready":true}"#);
         page.message(r#"{"fileList":true}"#);
         assert!(open());
-        assert!(
-            !file_list_open(overlay.id, HtmlLoadState::Failed),
-            "a failed page shows no list"
-        );
         page.message(r#"{"fileList":false}"#);
         assert!(!open());
         page.message(r#"{"fileList":true}"#);

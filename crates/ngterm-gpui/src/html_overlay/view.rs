@@ -32,7 +32,6 @@ use std::ops::Range;
 use std::rc::Rc;
 use std::sync::Arc;
 
-use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::{
     App, Bounds, ClipboardItem, Context, CursorStyle, DispatchPhase, DmaBufPlane, DmaBuffer, ElementInputHandler,
     EntityInputHandler, FocusHandle, Focusable, HitboxBehavior, InteractiveElement as _, IntoElement, KeyUpEvent,
@@ -50,7 +49,7 @@ use super::menus::{self, Menu};
 use super::page::Page;
 use super::panel;
 use crate::external_texture::{Acquire, ExternalTexture, ShmRegion};
-use crate::keymap_dispatch::FAILED_PAGE_CONTEXT;
+use crate::keymap_dispatch::PAGE_CONTEXT;
 use gpui_kit::FrameOutcome;
 
 /// What a page's element was handed so far (diagnostics, and the headless page tests).
@@ -93,14 +92,14 @@ pub struct PageView {
     hovered: bool,
     /// The buttons held, as the engine's pressed-button bits.
     buttons: Modifiers,
-    /// The keyboard modifiers the engine has down.
+    /// The keyboard modifiers last seen.
     modifiers: gpui_kit::Modifiers,
     /// The page's popup: a `<select>`'s rows or the context menu.
     menu: Option<Menu>,
     keyboard: Keyboard,
-    /// The keys down, by [`crate::terminal::input::KeyStroke::identity`], and whether the engine got their press: a
-    /// key it did not get, as the page had failed, gets no release.
-    held: HashMap<u32, bool>,
+    /// The keys and modifiers down since the page took the keyboard, and if the engine got their press
+    /// ([`Self::engine_gets`]).
+    presses: HashMap<u32, bool>,
     /// The input method's composition.
     preedit: Option<String>,
     /// Where the engine says the caret is, for the candidate window.
@@ -144,7 +143,7 @@ impl PageView {
             modifiers: gpui_kit::Modifiers::default(),
             menu: None,
             keyboard: Keyboard::Away,
-            held: HashMap::new(),
+            presses: HashMap::new(),
             preedit: None,
             caret: None,
             released: false,
@@ -211,6 +210,8 @@ impl PageView {
         if focused {
             return;
         }
+        // their releases go elsewhere
+        self.presses.clear();
         if self.preedit.take().is_some() {
             // a composition the keyboard left is cancelled, as GTK's input method contexts do on focus out
             self.page.ime_preedit(String::new(), 0);
@@ -433,9 +434,8 @@ impl PageView {
             return self.menu_key(keystroke, cx);
         }
         self.page.user_input(false);
-        if panel::failed_key(&self.page.overlay(), native, self.page.poster()) {
-            self.held.entry(native.identity).or_insert(false);
-            return true;
+        if !self.engine_gets(native.identity, true) {
+            return panel::failed_key(&self.page.overlay(), native, self.page.poster());
         }
         // a viewer steps back one layer per press, and the engine's key carries no repeat for its script to drop
         if held_escape(keystroke, native) && self.page.overlay().source.kind().is_viewer() {
@@ -460,23 +460,20 @@ impl PageView {
             keycode: physical(native),
             modifiers: input::modifiers(keystroke.modifiers) | self.buttons,
         };
-        self.held.insert(native.identity, true);
         self.send(|web, view| web.input(view, Input::Key(key)));
         true
     }
 
-    /// Whether the page's load failed, so its document takes no input.
-    fn failed(&self) -> bool {
-        self.page.overlay().load_state == ngterm_core::html::HtmlLoadState::Failed
-    }
-
-    /// The input method's text goes in; a failed page drops it, and the composition ends.
-    fn commit(&self, text: String) {
-        if self.failed() {
-            self.page.ime_preedit(String::new(), 0);
-        } else {
-            self.page.ime_commit(text);
+    /// Whether the engine gets this press or release of `key` (a [`crate::terminal::input::KeyStroke::identity`], or a
+    /// modifier's keysym). A failed page gets no press, and a release goes where its press went. A release with no press
+    /// here is of a key that the input method took: a loaded page gets it.
+    fn engine_gets(&mut self, key: u32, pressed: bool) -> bool {
+        let loads = !self.page.failed();
+        if !pressed {
+            return self.presses.remove(&key).unwrap_or(loads);
         }
+        *self.presses.entry(key).or_insert(false) |= loads;
+        loads
     }
 
     /// The popup's keys: the arrows move its highlight, Return picks, Escape closes; every key is the popup's.
@@ -508,14 +505,12 @@ impl PageView {
         }
     }
 
-    /// A key went up: the engine gets its release with the physical key its press had, unless a failed page dropped that
-    /// press. A release with no press here is of a key whose text the input method committed: a loaded page gets it.
-    /// Whether the page took it.
+    /// A key went up: the engine gets its release with the physical key its press had. Whether the page took it.
     fn key_released(&mut self, keystroke: &gpui_kit::Keystroke, native: &crate::terminal::input::KeyStroke) -> bool {
         let Some(keyval) = input::keysym(keystroke) else {
             return false;
         };
-        if !self.held.remove(&native.identity).unwrap_or_else(|| !self.failed()) {
+        if !self.engine_gets(native.identity, false) {
             return true;
         }
         let key = Key {
@@ -528,18 +523,9 @@ impl PageView {
         true
     }
 
-    /// A modifier went down or up: the engine gets its key, so a page's own Shift or Control handlers see it. A failed
-    /// page gets no press, only the release of a modifier that its engine has down.
+    /// A modifier went down or up: the engine gets its key, so a page's own Shift or Control handlers see it.
     fn modifiers_changed(&mut self, event: &ModifiersChangedEvent, _: &mut Window, _: &mut Context<Self>) {
-        let (before, failed) = (self.modifiers, self.failed());
-        let down = |was: bool, is: bool| is && (was || !failed);
-        let now = gpui_kit::Modifiers {
-            shift: down(before.shift, event.modifiers.shift),
-            control: down(before.control, event.modifiers.control),
-            alt: down(before.alt, event.modifiers.alt),
-            platform: down(before.platform, event.modifiers.platform),
-            function: event.modifiers.function,
-        };
+        let (before, now) = (self.modifiers, event.modifiers);
         self.modifiers = now;
         let changes = [
             (before.shift, now.shift, 0xffe1),
@@ -548,7 +534,7 @@ impl PageView {
             (before.platform, now.platform, 0xffeb),
         ];
         for (was, is, keyval) in changes {
-            if was != is {
+            if was != is && self.engine_gets(keyval, is) {
                 let key = Key {
                     pressed: is,
                     keyval,
@@ -828,7 +814,7 @@ impl Render for PageView {
                     .flex_1()
                     .min_h(px(0.))
                     .track_focus(&self.focus)
-                    .when(self.failed(), |page| page.key_context(FAILED_PAGE_CONTEXT))
+                    .key_context(PAGE_CONTEXT)
                     .on_key_up(cx.listener(Self::key_up))
                     .on_modifiers_changed(cx.listener(Self::modifiers_changed))
                     .child(content)
@@ -893,14 +879,14 @@ impl EntityInputHandler for PageView {
     /// The input method ended its composition keeping its text: it goes in.
     fn unmark_text(&mut self, _: &mut Window, cx: &mut Context<Self>) {
         if let Some(text) = self.preedit.take() {
-            self.commit(text);
+            self.page.ime_commit(text);
         }
         cx.notify();
     }
 
     fn replace_text_in_range(&mut self, _: Option<Range<usize>>, text: &str, _: &mut Window, cx: &mut Context<Self>) {
         self.preedit = None;
-        self.commit(text.to_owned());
+        self.page.ime_commit(text.to_owned());
         cx.notify();
     }
 
@@ -912,9 +898,6 @@ impl EntityInputHandler for PageView {
         _: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        if self.failed() {
-            return;
-        }
         let cursor = u32::try_from(text.chars().count()).unwrap_or(u32::MAX);
         self.preedit = (!text.is_empty()).then(|| text.to_owned());
         self.page.ime_preedit(text.to_owned(), cursor);

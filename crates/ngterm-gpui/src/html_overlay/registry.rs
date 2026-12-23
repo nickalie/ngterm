@@ -1335,11 +1335,12 @@ pub fn key_down(
     cx: &mut App,
 ) -> bool {
     let Some(focused) = focused_element(window, cx) else {
-        return mounted_element(cx, |focus| focus.contains_focused(window, cx)).is_some_and(|element| {
-            let page = element.read(cx).page();
-            super::panel::failure_key(&page.overlay(), stroke, page.poster())
-        });
+        return false;
     };
+    let element = focused.read(cx);
+    if !element.focus().is_focused(window) {
+        return super::panel::failure_key(&element.page().overlay(), stroke, element.page().poster());
+    }
     let source = crate::terminal::input::current_source(keystroke);
     focused.update(cx, |element, cx| element.key_down(keystroke, stroke, &source, cx))
 }
@@ -1355,22 +1356,17 @@ pub fn page_holds_keyboard(window: &Window, cx: &App) -> bool {
 /// ahead of the app keymap (`keymap_dispatch`).
 #[must_use]
 pub fn file_list_holds_keyboard(window: &Window, cx: &App) -> bool {
-    focused_element(window, cx).is_some_and(|element| {
-        let page = element.read(cx).page();
-        super::text_page::file_list_open(page.id(), page.overlay().load_state)
-    })
+    focused_element(window, cx)
+        .is_some_and(|element| super::text_page::file_list_open(&element.read(cx).page().overlay()))
 }
 
-/// The element of the page holding `window`'s keyboard.
+/// The element of the page holding `window`'s keyboard, itself or in the error text of its failure.
 fn focused_element(window: &Window, cx: &App) -> Option<Entity<PageView>> {
-    mounted_element(cx, |focus| focus.is_focused(window))
-}
-
-/// The mounted element whose focus handle `has` accepts.
-fn mounted_element(cx: &App, has: impl Fn(&gpui_kit::FocusHandle) -> bool) -> Option<Entity<PageView>> {
     let elements: Vec<Entity<PageView>> =
         with(|registry| registry.pages.values().filter_map(|page| page.element()).collect());
-    elements.into_iter().find(|element| has(element.read(cx).focus()))
+    elements
+        .into_iter()
+        .find(|element| element.read(cx).focus().contains_focused(window, cx))
 }
 
 #[cfg(test)]

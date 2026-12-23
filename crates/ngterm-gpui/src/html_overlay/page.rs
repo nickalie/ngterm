@@ -240,6 +240,11 @@ impl Page {
         self.state.borrow().overlay.clone()
     }
 
+    /// Whether the page's load failed, so its document gets no key and no text.
+    pub(super) fn failed(&self) -> bool {
+        self.state.borrow().overlay.load_state == HtmlLoadState::Failed
+    }
+
     pub(super) fn colors(&self) -> PanelColors {
         self.colors.borrow().clone()
     }
@@ -303,6 +308,7 @@ impl Page {
     /// The input method's composition is `text` with the caret `cursor` characters in (empty ends it): the engine's
     /// page follows, now or once it is made.
     pub(super) fn ime_preedit(&self, text: String, cursor: u32) {
+        let text = if self.failed() { String::new() } else { text };
         self.preedit.replace((!text.is_empty()).then(|| (text.clone(), cursor)));
         if let (Some(web), Some(view)) = (self.web(), self.view.get()) {
             web.ime_preedit(view, text, cursor);
@@ -312,6 +318,9 @@ impl Page {
     /// Text typed or committed by the input method goes in, ending a composition. Before the engine's page exists
     /// there is nothing to type into, as for keys.
     pub(super) fn ime_commit(&self, text: String) {
+        if self.failed() {
+            return self.ime_preedit(String::new(), 0);
+        }
         self.preedit.replace(None);
         if let (Some(web), Some(view)) = (self.web(), self.view.get()) {
             web.ime_commit(view, text);
