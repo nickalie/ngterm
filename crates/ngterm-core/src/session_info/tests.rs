@@ -204,6 +204,34 @@ fn bad_colors_and_typed_attributes_are_rejected() {
 }
 
 #[test]
+fn an_attribute_value_takes_the_escapes_that_foundation_decodes() {
+    for value in [r"r\u0065d", r"\x72ed"] {
+        let spans = info(&format!("^[a](color: \"{value}\")")).spans;
+        assert_eq!(spans[0].color, Some(TintColor::Red), "{value}");
+    }
+    for value in [r#"\"\'\\\/\b\f\n\r\t"#, r"\ud83d\ude00"] {
+        assert_eq!(
+            info(&format!("^[a](note: \"{value}\")")).spans,
+            vec![span("a")],
+            "{value}"
+        );
+    }
+    for value in [
+        r"r\ed", r"\0", r"\x00", r"\x7", r"\u00zz", r"\ud83d", r"\ud83dx", r"\ude00",
+    ] {
+        assert_eq!(
+            SessionInfo::make(&format!("^[a](color: \"{value}\")"), true, 0.0).unwrap_err(),
+            INVALID_MARKDOWN,
+            "{value}"
+        );
+    }
+    assert_eq!(
+        SessionInfo::make(r#"^[a](note: "\e")"#, true, 0.0).unwrap_err(),
+        INVALID_MARKDOWN
+    );
+}
+
+#[test]
 fn make_retains_source_markdown_and_lifetime() {
     let value = SessionInfo::make("**3** ^[ok](color: \"green\")", true, 30.0).unwrap();
     assert_eq!(value.source, "**3** ^[ok](color: \"green\")");

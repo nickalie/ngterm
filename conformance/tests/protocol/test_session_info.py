@@ -147,6 +147,12 @@ UNKNOWN_COLOR = (
     "session.info: unknown info color: no (red|orange|yellow|green|blue|purple|gray|teal|pink|brown|indigo|mint)"
 )
 INVALID_MARKUP = 'session.info: invalid info markdown; quote attribute values: ^[text](color: "green")'
+LINK_LABEL_ATTRIBUTE_UNREAD = pytest.mark.upstream_bug(
+    "info-attribute-in-a-link-label-is-not-read",
+    reason="upstream's reference.md refuses an unknown color, and upstream's Linux parser refuses this text "
+    "(PortableMarkdown.swift:94), but the macOS app accepts it: it checks only the attributes that Foundation leaves in "
+    "its runs (SessionInfoMarkup.swift:105)",
+)
 
 
 @pytest.mark.covers("session.info", "field:tree.session.info")
@@ -159,7 +165,7 @@ INVALID_MARKUP = 'session.info: invalid info markdown; quote attribute values: ^
     pytest.param('^[a ^[b](dim: false)](color: "red", dim: true)', id="nested"),
     pytest.param('^[a \\] `]` [b]](color: "red")', id="brackets-in-the-label"),
     pytest.param("^[a](color: 'Blue')", id="single-quotes-and-case"),
-    pytest.param('^[a](color: "r\\ed")', id="escape-in-the-value"),
+    pytest.param('^[a](color: "r\\u0065d")', id="escape-in-the-value"),
     pytest.param('^[a](colour: "no")', id="unknown-key"),
     pytest.param("~~a~~ **b** *c* [d](https://example.com) ![e](x.png)", id="inline"),
 ])
@@ -176,7 +182,9 @@ def test_info_markup_takes_what_is_no_attribute_or_a_good_one(ctl, source):
 @pytest.mark.parametrize(("source", "error"), [
     pytest.param('`a` ^[b](color: "no")', UNKNOWN_COLOR, id="after-code"),
     pytest.param('a ` ^[b](color: "no")', UNKNOWN_COLOR, id="after-a-lone-tick"),
-    pytest.param('[^[a](color: "no")](https://example.com)', UNKNOWN_COLOR, id="inside-a-link-label"),
+    pytest.param('[^[a](color: "no")](https://example.com)', UNKNOWN_COLOR, id="inside-a-link-label",
+                 marks=LINK_LABEL_ATTRIBUTE_UNREAD),
+    pytest.param('^[a](color: "r\\ed")', INVALID_MARKUP, id="unknown-escape"),
     pytest.param('^[a](dim: "true")', INVALID_MARKUP, id="quoted-dim"),
     pytest.param("^[a](color)", INVALID_MARKUP, id="no-value"),
     pytest.param("^[a](color:)", INVALID_MARKUP, id="empty-value"),

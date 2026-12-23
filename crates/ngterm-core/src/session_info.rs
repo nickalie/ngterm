@@ -3,6 +3,7 @@
 //! represented as private inline tags during parsing. Links contribute their labels, never clickable targets.
 
 use std::fmt::Write as _;
+use std::str::Chars;
 use std::time::Duration;
 
 use pulldown_cmark::{Event, Options, Parser, Tag, TagEnd};
@@ -454,23 +455,57 @@ fn attribute_value(source: &str) -> Result<(Option<String>, &str), String> {
     let first = source.chars().next().ok_or(INVALID_MARKDOWN)?;
     if matches!(first, '\'' | '"') {
         let mut value = String::new();
-        let mut escaped = false;
-        for (offset, character) in source[first.len_utf8()..].char_indices() {
-            if escaped {
-                value.push(character);
-                escaped = false;
-            } else if character == '\\' {
-                escaped = true;
-            } else if character == first {
-                return Ok((Some(value), &source[offset + 2 * first.len_utf8()..]));
-            } else {
-                value.push(character);
+        let mut rest = source[first.len_utf8()..].chars();
+        loop {
+            match rest.next().ok_or(INVALID_MARKDOWN)? {
+                '\\' => value.push(escaped(&mut rest)?),
+                character if character == first => return Ok((Some(value), rest.as_str())),
+                character => value.push(character),
             }
         }
-        return Err(INVALID_MARKDOWN.to_owned());
     }
     let length = source.find(',').unwrap_or(source.len());
     Ok((None, &source[length..]))
+}
+
+/// The character of a JSON5 escape, read after its backslash. Foundation's decoder refuses each escape that is not listed
+/// here, where the JSON5 grammar gives the character itself.
+fn escaped(rest: &mut Chars<'_>) -> Result<char, String> {
+    let character = match rest.next().ok_or(INVALID_MARKDOWN)? {
+        itself @ ('"' | '\'' | '\\' | '/' | '\n' | '\r') => itself,
+        'b' => '\x08',
+        'f' => '\x0c',
+        'n' => '\n',
+        'r' => '\r',
+        't' => '\t',
+        'x' => char::from_u32(hex_digits(rest, 2)?.into()).ok_or(INVALID_MARKDOWN)?,
+        'u' => utf16_escape(rest)?,
+        _ => return Err(INVALID_MARKDOWN.to_owned()),
+    };
+    if character == '\0' {
+        return Err(INVALID_MARKDOWN.to_owned());
+    }
+    Ok(character)
+}
+
+/// The character of a UTF-16 escape, whose high surrogate takes a second escape.
+fn utf16_escape(rest: &mut Chars<'_>) -> Result<char, String> {
+    let mut units = vec![hex_digits(rest, 4)?];
+    if (0xd800..0xdc00).contains(&units[0]) {
+        *rest = rest.as_str().strip_prefix("\\u").ok_or(INVALID_MARKDOWN)?.chars();
+        units.push(hex_digits(rest, 4)?);
+    }
+    let decoded = char::decode_utf16(units).next().and_then(Result::ok);
+    Ok(decoded.ok_or(INVALID_MARKDOWN)?)
+}
+
+fn hex_digits(rest: &mut Chars<'_>, count: usize) -> Result<u16, String> {
+    let mut value = 0;
+    for _ in 0..count {
+        let digit = rest.next().and_then(|character| character.to_digit(16));
+        value = value * 16 + digit.ok_or(INVALID_MARKDOWN)?;
+    }
+    u16::try_from(value).map_err(|_| INVALID_MARKDOWN.to_owned())
 }
 
 #[cfg(test)]
