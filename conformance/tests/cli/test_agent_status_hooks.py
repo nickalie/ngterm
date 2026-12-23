@@ -256,7 +256,8 @@ def test_the_install_bounds_each_status_hook_and_only_those(install):
     ]
     assert others, "the install wrote no restore or mail hook"
     for event, hook in others:
-        assert hook.get("timeout") != STATUS_TIMEOUT, (event, hook)
+        # Claude Code holds the prompt until its hooks end
+        assert (hook.get("timeout") == STATUS_TIMEOUT) == (event == "UserPromptSubmit"), (event, hook)
     codex = install.codex_hooks()
     assert set(codex) >= set(CODEX_STATUS_EVENTS), codex
     for event in CODEX_STATUS_EVENTS:

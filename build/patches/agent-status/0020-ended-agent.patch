@@ -1,7 +1,8 @@
 When the user ends an agent, the adapters send `session restore --ended`, so that neither the saved command nor the
 creation command of the pane starts the agent again. An older ngterm gets `--clear`. A new Claude Code conversation takes
 the pin of another one only at its first prompt (the new `claude prompt` action), because the `|| claude` of a pin also
-runs when a signal or a crash ended the resumed Claude Code. Upstream has no restore adapter.
+runs when a signal or a crash ended the resumed Claude Code. The restore adapter reads a long prompt with `cat`, because
+bash reads a pipe byte by byte. Upstream has no restore adapter.
 Applied after 0019-codex-restore.patch.
 
 diff --git a/ngterm-agent-restore.ps1 b/ngterm-agent-restore.ps1
@@ -92,7 +93,7 @@ index a3f81c88b..71a1c4dc4 100644
    }
  }
 diff --git a/ngterm-agent-restore.sh b/ngterm-agent-restore.sh
-index 16a49b88c..5333e1463 100755
+index 16a49b88c..8389159a9 100755
 --- a/ngterm-agent-restore.sh
 +++ b/ngterm-agent-restore.sh
 @@ -2,6 +2,7 @@
@@ -154,7 +155,17 @@ index 16a49b88c..5333e1463 100755
  if [ -n "${CLAUDE_JOB_DIR:-}" ] && [ -z "${NGTERM_AGENT_LOCATED:-}" ]; then
    command -v "${NGTERMCTL:-ngtermctl}" >/dev/null 2>&1 || exit 0
    rerun=(agent rerun claude)
-@@ -109,6 +118,11 @@ restore() {
+@@ -84,7 +93,8 @@ event=${2:-}
+ 
+ payload=
+ if [ ! -t 0 ]; then
+-  IFS= read -r -d '' -t 5 payload || true # EOF ends the read: the payload carries no NUL
++  # bash reads a pipe byte by byte, 1 s for a prompt of 100 KB, so `cat` reads what a full head leaves
++  if IFS= read -r -d '' -n 4096 -t 5 payload; then payload=$payload$(cat); fi
+ fi
+ 
+ # A top-level string field of the payload. The key must not follow a backslash: a key quoted inside a string value is
+@@ -109,6 +119,11 @@ restore() {
    "${NGTERMCTL:-ngtermctl}" "${args[@]}" </dev/null
  }
  
@@ -166,7 +177,7 @@ index 16a49b88c..5333e1463 100755
  # Pipes the payload to `ngtermctl agent hook <agent> <event>`, the pane addressed as the status hooks address it.
  agent_hook() {
    local args=(agent hook "$agent" "$1" --target "$NGTERM_SESSION_ID")
-@@ -118,33 +132,60 @@ agent_hook() {
+@@ -118,33 +133,60 @@ agent_hook() {
    printf '%s' "$payload" | "${NGTERMCTL:-ngtermctl}" "${args[@]}" || true
  }
  
@@ -242,7 +253,7 @@ index 16a49b88c..5333e1463 100755
        ;;
    esac
  }
-@@ -181,7 +222,7 @@ pi_hook() {
+@@ -181,7 +223,7 @@ pi_hook() {
      prompt) agent_hook UserPromptSubmit ;;
      end)
        agent_hook SessionEnd

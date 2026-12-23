@@ -1131,9 +1131,15 @@ fn a_fresh_merge_bounds_every_status_hook_at_five_seconds_and_powershell_at_ten(
         for event in STATUS_EVENTS {
             assert_eq!(status_timeouts(&json, event), [Some(seconds)], "{form:?} {event}");
         }
-        let restore = &events(&json)["SessionStart"][0]["hooks"][0];
-        assert!(restore["command"].as_str().unwrap().contains("restore"));
-        assert_eq!(restore.get("timeout"), None, "only the status hooks are bounded");
+        for (event, index, timeout) in [("SessionStart", 0, None), ("UserPromptSubmit", 1, Some(seconds))] {
+            let restore = &events(&json)[event][index]["hooks"][0];
+            assert!(restore["command"].as_str().unwrap().contains("restore"));
+            assert_eq!(
+                restore["timeout"].as_u64(),
+                timeout,
+                "{form:?} {event}: only a prompt waits"
+            );
+        }
     }
 }
 

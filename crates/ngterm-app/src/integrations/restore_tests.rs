@@ -99,7 +99,7 @@ impl Bench {
     }
 
     /// The adapter with `args` under `shell` (Unix: `bash`), in a pane's environment from scratch: the pane variables,
-    /// the stub, a private TMPDIR, plus `vars`, less `removed`.
+    /// the stub, a private temporary directory, plus `vars`, less `removed`.
     fn command(&self, shell: &str, vars: &[(&str, &str)], removed: &[&str], args: &[&str]) -> Command {
         #[cfg(unix)]
         let mut command = {
@@ -130,6 +130,8 @@ impl Bench {
         command
             .env("NGTERMCTL", self.path(Self::STUB.0))
             .env("TMPDIR", self.dir.path())
+            .env("TMP", self.dir.path())
+            .env("TEMP", self.dir.path())
             .env("NGTERM_SESSION_ID", SESSION)
             .env("NGTERM_PANE_ID", PANE)
             .env("NGTERM_SOCKET", SOCKET);
@@ -347,6 +349,27 @@ fn a_claude_start_pins_the_live_conversation() {
         bench.claude("start", &payload, &[CLI]);
     }
     assert_eq!(bench.calls(), vec![pin(&resume_line()); 3]);
+}
+
+/// Claude Code holds the prompt until the hook ends.
+#[cfg(unix)]
+#[test]
+fn a_long_prompt_does_not_wait_for_the_adapter_to_read_it() {
+    let bench = Bench::new();
+    bench.claude(
+        "start",
+        &claude_payload("SessionStart", r#","source":"startup""#),
+        &[CLI],
+    );
+    let prompt = claude_payload(
+        "UserPromptSubmit",
+        &format!(r#","prompt":"{}""#, "word ".repeat(400_000)),
+    );
+    let started = std::time::Instant::now();
+    bench.claude("prompt", &prompt, &[CLI]);
+    let took = started.elapsed();
+    assert_eq!(bench.calls().last(), Some(&pin(&resume_line())));
+    assert!(took < std::time::Duration::from_secs(4), "{took:?}");
 }
 
 /// A new conversation can be the fallback of a pin whose Claude Code was killed, so it takes the pin of another

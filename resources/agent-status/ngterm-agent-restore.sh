@@ -93,7 +93,8 @@ event=${2:-}
 
 payload=
 if [ ! -t 0 ]; then
-  IFS= read -r -d '' -t 5 payload || true # EOF ends the read: the payload carries no NUL
+  # bash reads a pipe byte by byte, 1 s for a prompt of 100 KB, so `cat` reads what a full head leaves
+  if IFS= read -r -d '' -n 4096 -t 5 payload; then payload=$payload$(cat); fi
 fi
 
 # A top-level string field of the payload. The key must not follow a backslash: a key quoted inside a string value is

@@ -399,7 +399,11 @@ fn merge_claude_restore_hooks(hooks: &mut Map<String, Value>, form: HookForm, sc
         };
         if form == HookForm::Windows {
             for entry in entries.iter_mut() {
-                changed |= migrate_entry(entry, &posix, &[arguments], &format!("{command}{arguments}"));
+                let target = format!("{command}{arguments}");
+                if migrate_entry(entry, &posix, &[arguments], &target) {
+                    raise_posix_status_timeout(entry, &target);
+                    changed = true;
+                }
             }
         }
         if entries
@@ -408,7 +412,14 @@ fn merge_claude_restore_hooks(hooks: &mut Map<String, Value>, form: HookForm, sc
         {
             continue;
         }
-        entries.push(hook_entry(&command, arguments, None));
+        let mut entry = hook_entry(&command, arguments, None);
+        // Claude Code holds the prompt until this hook ends
+        if event == "UserPromptSubmit"
+            && let Some(hook) = entry.pointer_mut("/hooks/0").and_then(Value::as_object_mut)
+        {
+            hook.insert("timeout".to_owned(), Value::from(form.status_hook_timeout()));
+        }
+        entries.push(entry);
         changed = true;
     }
     changed
