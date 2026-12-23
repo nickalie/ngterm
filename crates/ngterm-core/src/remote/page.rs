@@ -397,8 +397,17 @@ fn fits_one_frame(body: &Body) -> bool {
 /// the URL standard spells it, so a loopback alias counts too, unless that viewer forwards this machine's loopback to
 /// its own ([`super::page_tunnel`]).
 fn unreachable_loopback(core: &Core, owner: i64, source: &HtmlSource) -> bool {
-    matches!(source, HtmlSource::Url(url) if html::is_loopback(url.as_str()))
-        && !core.remote.hub.supports(super::page_tunnel::TUNNEL_KIND, owner)
+    let HtmlSource::Url(url) = source else {
+        return false;
+    };
+    let kind = if html::is_localhost_name(url.as_str()) {
+        super::page_tunnel::TUNNEL_NAMES_KIND
+    } else if html::is_loopback(url.as_str()) {
+        super::page_tunnel::TUNNEL_KIND
+    } else {
+        return false;
+    };
+    !core.remote.hub.supports(kind, owner)
 }
 
 /// Where a page handed to the presenter is reserved now (upstream's `remotePagePlace`).

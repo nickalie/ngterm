@@ -38,6 +38,9 @@
 //! script drops them, and on WPE the element does too, as its engine key carries no repeat. On macOS ⌘. is the same
 //! cancel. A web page keeps Esc, and a page companion stays open.
 //!
+//! A page that failed to load keeps the keyboard, and its document gets no key (upstream's #1176, `panel::failed_key`):
+//! the app's chords operate, a bare Esc or Ctrl+. (⌘. on macOS) closes a viewer page, and every other key is dropped.
+//!
 //! On Windows the pages are `WebView2` child windows of the GPUI window instead (`webview2`, on wry), sharing the
 //! panel and the policy here. macOS uses `WKWebView` child views through wry (`wkwebview`) and the same native
 //! lifecycle and page policy. The engine, its frames, input, popups and sandbox in this module are WPE's alone.

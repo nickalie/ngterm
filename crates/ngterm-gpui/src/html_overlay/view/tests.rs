@@ -1726,3 +1726,143 @@ fn the_elements_own_focus_in_reports_nothing(cx: &mut TestAppContext) {
     );
     assert_eq!(model.pending(), 0);
 }
+
+/// A Markdown viewer page in a model, mounted with the keyboard, its load failed, and the engine's calls so far taken.
+fn failed_viewer(cx: &mut TestAppContext) -> (Harness, Model, &mut VisualTestContext) {
+    let source = HtmlOverlay::new(
+        HtmlSource::Markdown {
+            path: "/not-read.md".to_owned(),
+        },
+        HtmlPageFlags::default(),
+    );
+    let model = Model::new(&source);
+    let (mut harness, cx) = harness_posting(source, Some(model.poster()), cx);
+    cx.update(|window, cx| {
+        crate::keymap_dispatch::init(cx);
+        crate::keymap_dispatch::register_window(
+            window.window_handle(),
+            crate::keymap_dispatch::KeyOrigin::Window(uuid::Uuid::new_v4()),
+        );
+    });
+    let (keymap, _) = ngterm_core::keymap::parse_keymap("", &ngterm_core::keymap::linux_defaults());
+    crate::keymap_dispatch::load_keymap(&keymap);
+    harness.focus_page(cx);
+    harness.show_load(ngterm_core::html::HtmlLoadState::Failed, cx);
+    harness.web.take();
+    (harness, model, cx)
+}
+
+impl Harness {
+    /// The model's load state reaches the page.
+    fn show_load(&mut self, load: ngterm_core::html::HtmlLoadState, cx: &mut VisualTestContext) {
+        self.overlay.load_state = load;
+        cx.update(|_, cx| registry::apply(&self.overlay, None, true, cx));
+        cx.run_until_parked();
+    }
+
+    /// The keys the engine got since the last take, pressed or released.
+    fn engine_keys(&self) -> Vec<(bool, u32)> {
+        self.web
+            .take()
+            .iter()
+            .filter_map(|call| match call {
+                Call::Input(Input::Key(key)) => Some((key.pressed, key.keyval)),
+                _ => None,
+            })
+            .collect()
+    }
+}
+
+/// Upstream's #1176: a page that failed to load keeps the keyboard, and the app's chords still operate over it.
+#[gpui_kit::test]
+fn the_apps_chords_fire_over_a_failed_page(cx: &mut TestAppContext) {
+    let (harness, mut model, cx) = failed_viewer(cx);
+    assert!(cx.debug_bounds("htmlOverlay.error").is_some());
+    assert!(cx.update(|window, cx| registry::page_holds_keyboard(window, cx)));
+    press_and_release("ctrl-shift-f", cx);
+    assert_eq!(
+        crate::keymap_dispatch::take_fired(),
+        [crate::keymap_dispatch::Fired::Builtin(
+            ngterm_core::keymap::BuiltinAction::ToggleSearch
+        )]
+    );
+    model.drain();
+    assert!(model.state.core.html_overlay_slot(harness.overlay.id).is_some());
+}
+
+/// Upstream's #1176: the document under the failure gets no key, release or text, so `w` cannot wrap what the user does
+/// not see. A page that loads again gets its keys, but not the release of a press it never got.
+#[gpui_kit::test]
+fn a_failed_pages_document_gets_no_key_until_it_loads(cx: &mut TestAppContext) {
+    let (mut harness, _model, cx) = failed_viewer(cx);
+    press_and_release("w", cx);
+    let held = gpui_kit::Keystroke::parse("x").unwrap();
+    cx.update(|window, cx| window.dispatch_keystroke(held.clone(), cx));
+    cx.update(|window, cx| {
+        harness.element.update(cx, |element, cx| {
+            use gpui_kit::EntityInputHandler as _;
+            element.replace_and_mark_text_in_range(None, "に", None, window, cx);
+            element.replace_text_in_range(None, "日", window, cx);
+        });
+    });
+    let calls = harness.web.take();
+    assert!(
+        !calls
+            .iter()
+            .any(|call| matches!(call, Call::Input(Input::Key(_)) | Call::Commit(_))
+                || matches!(call, Call::Preedit(text) if !text.is_empty())),
+        "{calls:?}"
+    );
+
+    harness.show_load(ngterm_core::html::HtmlLoadState::Loaded, cx);
+    harness.engine_keys();
+    cx.simulate_event(gpui_kit::KeyUpEvent { keystroke: held });
+    assert_eq!(harness.engine_keys(), [], "its press was dropped");
+    press_and_release("w", cx);
+    let w = u32::from('w');
+    assert_eq!(harness.engine_keys(), [(true, w), (false, w)]);
+}
+
+/// Upstream's `testAFailedViewerClosesOnlyOnItsOwnKeysAndSwallowsAnAppKitCancel`: a bare Esc or Ctrl+. closes a failed
+/// viewer, whose engine may run no script to report it; one with another modifier does not.
+#[gpui_kit::test]
+fn a_failed_viewer_closes_on_a_bare_escape_or_ctrl_period(cx: &mut TestAppContext) {
+    let (harness, mut model, cx) = failed_viewer(cx);
+    let closed = |model: &mut Model| {
+        model.drain();
+        model.state.core.html_overlay_slot(harness.overlay.id).is_none()
+    };
+    for kept in ["shift-escape", "ctrl-escape", "alt-escape", ".", "ctrl-alt-.", "ctrl-e"] {
+        press_and_release(kept, cx);
+        assert!(!closed(&mut model), "{kept}");
+    }
+    for closing in ["escape", "ctrl-."] {
+        let keystroke = gpui_kit::Keystroke::parse(closing).unwrap();
+        let source = crate::terminal::input::Source::Keystroke;
+        let mut repeat = crate::terminal::input::KeyStroke::new(&keystroke, &source, false);
+        repeat.action = ngterm_core::ghostty_config::binds::KeyAction::Repeat;
+        assert!(cx.update(|window, cx| registry::key_down(&keystroke, &repeat, window, cx)));
+        assert!(!closed(&mut model), "a held {closing} closes nothing");
+        press_and_release(closing, cx);
+        assert!(closed(&mut model), "{closing}");
+        let store = model.state.core.library_mut().store_mut(model.window).unwrap();
+        store
+            .open_html_overlay(model.session, None, harness.overlay.clone(), None, None)
+            .unwrap();
+    }
+    assert_eq!(harness.engine_keys(), []);
+}
+
+/// A web page keeps Esc: a failed one closes on none.
+#[gpui_kit::test]
+fn a_failed_web_page_stays_open_on_escape(cx: &mut TestAppContext) {
+    let mut source = page_overlay();
+    source.load_state = ngterm_core::html::HtmlLoadState::Failed;
+    let mut model = Model::new(&source);
+    let (harness, cx) = harness_posting(source, Some(model.poster()), cx);
+    cx.update(|_, cx| crate::keymap_dispatch::init(cx));
+    harness.focus_page(cx);
+    press_and_release("escape", cx);
+    model.drain();
+    assert!(model.state.core.html_overlay_slot(harness.overlay.id).is_some());
+}

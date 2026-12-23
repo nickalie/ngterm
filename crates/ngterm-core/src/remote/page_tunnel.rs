@@ -16,6 +16,11 @@
 //!   DNS rebinding answers only `127.0.0.1:PORT` or `localhost:PORT`. Only a port taken here falls back to another
 //!   one. The page loads at 127.0.0.1 even when the origin named `localhost`: the forward listens on IPv4 alone, and
 //!   `localhost` here may reach a server of this machine's own on `[::1]`.
+//! - A page at a name under `localhost` (`app.localhost`) keeps that name, since the origin's server can choose the page
+//!   by it (upstream's `ForwardedPage`). Both ends of its forward use `localhost`, which ssh always resolves, so the
+//!   forward listens on `[::1]` too, and its port is one that no server of this machine's holds on either family
+//!   ([`forward_port_for`]). An older viewer does not know these names and would load its own server, so the origin
+//!   hands such a page only to a viewer whose hello lists [`TUNNEL_NAMES_KIND`].
 //! - The page loads in a browser store of its own, never the saved one: that store keys cookies by host alone, and
 //!   every forwarded page's host is 127.0.0.1. The origin's commands that arrive before the page is placed apply once
 //!   it is.
@@ -23,15 +28,17 @@
 //!   page.
 //! - The forward ending ends the page, as a file page's helper ending does.
 
-#[cfg(windows)]
-use std::net::Ipv6Addr;
-use std::net::{Ipv4Addr, SocketAddr, TcpListener};
+use std::net::{Ipv4Addr, Ipv6Addr, SocketAddr, TcpListener};
 
 use socket2::{Domain, Protocol, Socket, Type};
 use url::Url;
 
 /// The capability a viewer's hello lists when it carries an origin's loopback pages over ssh. It names no frame body.
 pub const TUNNEL_KIND: &str = "page.tunnel";
+
+/// The capability a viewer's hello lists when it also carries an origin's pages at names under `localhost`. It names no
+/// frame body.
+pub const TUNNEL_NAMES_KIND: &str = "page.tunnel.names";
 
 /// What the forward's remote command prints once the forward is up.
 pub const READY_LINE: &str = "ngterm-tunnel-ready";
@@ -42,6 +49,8 @@ pub struct TunnelPlan {
     /// The host the origin serves the page on, as ssh's `-L` takes it (an IPv6 address in brackets).
     pub target_host: String,
     pub target_port: u16,
+    /// The host the forward listens on here, as ssh's `-L` takes it.
+    pub bind_host: &'static str,
     /// The port of this machine's loopback the forward listens on.
     pub local_port: u16,
     /// The page's address on this machine.
@@ -57,18 +66,22 @@ impl TunnelPlan {
     /// that is no loopback web URL.
     #[must_use]
     pub fn new(address: &str, local_port: u16) -> Option<Self> {
-        if !crate::html::is_loopback(address) {
+        if !crate::html::names_loopback(address) {
             return None;
         }
+        let named = crate::html::is_localhost_name(address);
         let origin = Url::parse(address).ok()?;
-        let target_host = origin.host_str()?.to_owned();
+        let target_host = forward_host(&origin)?;
         let target_port = origin.port_or_known_default()?;
         let mut local_url = origin.clone();
-        local_url.set_host(Some("127.0.0.1")).ok()?;
+        if !named {
+            local_url.set_host(Some("127.0.0.1")).ok()?;
+        }
         local_url.set_port(Some(local_port)).ok()?;
         Some(Self {
             target_host,
             target_port,
+            bind_host: if named { "localhost" } else { "127.0.0.1" },
             local_port,
             origin_base: origin.origin().ascii_serialization(),
             local_base: local_url.origin().ascii_serialization(),
@@ -84,6 +97,35 @@ impl TunnelPlan {
             Some(rest) if rest.is_empty() || rest.starts_with(['/', '?', '#']) => format!("{}{rest}", self.origin_base),
             _ => address.to_owned(),
         }
+    }
+}
+
+/// The host on the origin that a forward of loopback page `url` reaches: its own, or `localhost` for a name under it,
+/// which ssh may not resolve.
+pub(super) fn forward_host(url: &Url) -> Option<String> {
+    if crate::html::is_localhost_name(url.as_str()) {
+        return Some("localhost".to_owned());
+    }
+    url.host_str().map(str::to_owned)
+}
+
+/// [`forward_port`] for loopback page `address`: one at a name under `localhost`, which the web view can also load from
+/// `[::1]`, takes only a port that no server of this machine's holds there either.
+///
+/// # Errors
+///
+/// No port could be bound.
+pub fn forward_port_for(address: &str, target_port: u16, held: impl IntoIterator<Item = u16>) -> std::io::Result<u16> {
+    if !crate::html::is_localhost_name(address) {
+        return forward_port(target_port, held);
+    }
+    let mut taken: Vec<u16> = held.into_iter().collect();
+    loop {
+        let port = forward_port(target_port, taken.iter().copied())?;
+        if v6_port_free(port) {
+            return Ok(port);
+        }
+        taken.push(port);
     }
 }
 
@@ -190,8 +232,26 @@ fn test_port_claim_file(port: u16) -> std::fs::File {
 fn port_free(port: u16) -> bool {
     let v4 = [Ipv4Addr::LOCALHOST, Ipv4Addr::UNSPECIFIED]
         .into_iter()
-        .all(|address| bind_alone(SocketAddr::from((address, port))).is_ok());
+        .all(|address| bind_alone(SocketAddr::from((address, port)), false).is_ok());
     v4 && dual_stack_free(port)
+}
+
+/// Whether no server of this machine's listens on `port` where a connection to `[::1]` would reach it. The probes are
+/// IPv6-only, so an IPv4 server does not count. A machine without IPv6 has no such server.
+fn v6_port_free(port: u16) -> bool {
+    [Ipv6Addr::LOCALHOST, Ipv6Addr::UNSPECIFIED]
+        .into_iter()
+        .all(|address| !port_taken(&bind_alone(SocketAddr::from((address, port)), true)))
+}
+
+/// Whether a probe's `bound` says that another socket holds the port.
+fn port_taken(bound: &std::io::Result<()>) -> bool {
+    bound.as_ref().is_err_and(|error| {
+        matches!(
+            error.kind(),
+            std::io::ErrorKind::AddrInUse | std::io::ErrorKind::PermissionDenied
+        )
+    })
 }
 
 /// Whether no dual-stack server holds `[::]:port` on Windows, which binds `0.0.0.0` beside one: a dual-mode `[::]`
@@ -200,13 +260,7 @@ fn port_free(port: u16) -> bool {
 /// server.
 #[cfg(windows)]
 fn dual_stack_free(port: u16) -> bool {
-    match bind_alone(SocketAddr::from((Ipv6Addr::UNSPECIFIED, port))) {
-        Ok(()) => true,
-        Err(error) => !matches!(
-            error.kind(),
-            std::io::ErrorKind::AddrInUse | std::io::ErrorKind::PermissionDenied
-        ),
-    }
+    !port_taken(&bind_alone(SocketAddr::from((Ipv6Addr::UNSPECIFIED, port)), false))
 }
 
 #[cfg(not(windows))]
@@ -214,15 +268,14 @@ const fn dual_stack_free(_port: u16) -> bool {
     true
 }
 
-/// Binds a TCP socket to `address` without listening, an IPv6 one (Windows' probe) in dual mode, with the
+/// Binds a TCP socket to `address` without listening, an IPv6 one in dual mode unless `only_v6`, with the
 /// `SO_REUSEADDR` std sets on Unix, so a connection a closed forward left in `TIME_WAIT` does not hold its port.
-fn bind_alone(address: SocketAddr) -> std::io::Result<()> {
+fn bind_alone(address: SocketAddr, only_v6: bool) -> std::io::Result<()> {
     let socket = Socket::new(Domain::for_address(address), Type::STREAM, Some(Protocol::TCP))?;
     #[cfg(unix)]
     socket.set_reuse_address(true)?;
-    #[cfg(windows)]
     if address.is_ipv6() {
-        socket.set_only_v6(false)?;
+        socket.set_only_v6(only_v6)?;
     }
     socket.bind(&address.into())
 }
@@ -244,6 +297,53 @@ mod tests {
         let plan = TunnelPlan::new("https://[::1]:8443/x", 50123).unwrap();
         assert_eq!((plan.target_host.as_str(), plan.target_port), ("[::1]", 8443));
         assert_eq!(plan.local_url.as_str(), "https://127.0.0.1:50123/x");
+    }
+
+    /// Upstream's `ForwardedPageTests.aLoopbackPageKeepsItsHostAndTakesTheLocalPort`, its names under `localhost`.
+    #[test]
+    fn a_localhost_name_stays_in_the_address_over_a_forward_between_localhosts() {
+        for (address, port, local) in [
+            (
+                "http://App.localhost:3000/a?x=1",
+                3000,
+                "http://app.localhost:5001/a?x=1",
+            ),
+            ("https://a.b.localhost/", 443, "https://a.b.localhost:5001/"),
+        ] {
+            let plan = TunnelPlan::new(address, 5001).unwrap();
+            assert_eq!((plan.target_host.as_str(), plan.target_port), ("localhost", port));
+            assert_eq!(plan.bind_host, "localhost");
+            assert_eq!(plan.local_url.as_str(), local);
+        }
+        let plan = TunnelPlan::new("http://app.localhost:3000/", 5001).unwrap();
+        assert_eq!(
+            plan.origin_address("http://app.localhost:5001/runs"),
+            "http://app.localhost:3000/runs"
+        );
+    }
+
+    #[test]
+    fn a_named_page_takes_no_port_a_server_holds_on_ipv6() {
+        let Some((_only_v6, port)) = ipv6_server(true) else {
+            return; // IPv6 is optional on the host.
+        };
+        let named = format!("http://app.localhost:{port}/");
+        let other = forward_port_for(&named, port, []).unwrap();
+        assert_ne!(other, port, "the web view can load the name from [::1]");
+        assert_ne!(other, 0);
+        assert_eq!(
+            forward_port_for(&format!("http://localhost:{port}/"), port, []).unwrap(),
+            port,
+            "a page at 127.0.0.1 never reaches it"
+        );
+    }
+
+    #[test]
+    fn a_named_page_takes_the_origins_port_when_it_is_free_here() {
+        let port = reserved_test_port();
+        let address = format!("http://app.localhost:{port}/");
+        assert_eq!(forward_port_for(&address, port, []).unwrap(), port);
+        assert_ne!(forward_port_for(&address, port, [port]).unwrap(), port);
     }
 
     #[test]

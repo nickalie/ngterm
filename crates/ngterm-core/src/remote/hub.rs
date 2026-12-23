@@ -337,7 +337,7 @@ pub const OFFER_ID_KIND: &str = "offer.id";
 /// viewer ([`PresentationHub::send_to_owner`]) is refused when its kind is listed here but missing from that viewer's
 /// hello, so an older viewer leaves that work on the origin. Published state ([`PresentationHub::publish`])
 /// goes to every viewer whatever its hello listed, as upstream's; this build's [`OPT_IN_KINDS`] are the exception.
-pub const SUPPORTED_KINDS: [&str; 48] = [
+pub const SUPPORTED_KINDS: [&str; 49] = [
     "status",
     "hud",
     "notify",
@@ -360,6 +360,7 @@ pub const SUPPORTED_KINDS: [&str; 48] = [
     PENDING_SNAPSHOT_KIND,
     JOB_TOKEN_KIND,
     super::page_tunnel::TUNNEL_KIND,
+    super::page_tunnel::TUNNEL_NAMES_KIND,
     COMPANION_PAGE_KIND,
     PAGE_DETACHED_KIND,
     PAGE_TEXT_KIND,
@@ -2124,6 +2125,7 @@ mod tests {
                 "pending.snapshot",
                 "job.token",
                 "page.tunnel",
+                "page.tunnel.names",
                 "companion.page",
                 "page.detached",
                 "page.text",

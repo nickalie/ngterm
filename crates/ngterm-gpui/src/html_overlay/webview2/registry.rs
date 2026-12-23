@@ -966,16 +966,20 @@ fn respond(reply: ReadReply, answer: Result<(String, Vec<u8>), String>) {
 // MARK: - the keyboard
 
 /// A key the app's interceptor hands on while a page's element holds `window`'s keyboard but its web view does not
-/// yet: the web view takes the keyboard for the keys after it. Whether one did.
+/// yet: the web view takes the keyboard for the keys after it. A failed page's web view is hidden, so its keys come here
+/// ([`super::super::panel::failed_key`]). Whether one did.
 pub fn key_down(
     _keystroke: &gpui_kit::Keystroke,
-    _stroke: &crate::terminal::input::KeyStroke,
+    stroke: &crate::terminal::input::KeyStroke,
     window: &mut Window,
     cx: &mut App,
 ) -> bool {
     let Some(page) = focused_page(window, cx) else {
         return false;
     };
+    if super::super::panel::failed_key(&page.overlay(), stroke, page.poster()) {
+        return true;
+    }
     if !page.holds_native_keyboard() {
         page.placement_changed();
         sync_later(page.id());

@@ -690,6 +690,14 @@ and how this build does it where the OS matters:
 - Pages (v0.44 and v0.45): Esc closes a picture, Markdown, text, log, diff or JSON Lines page, after it closes the
   file list or the search; web pages keep their Esc. More source file types open as text pages; `session overlay open`
   refuses a `/dev/fd/N` path; an image page loads its picture through the page scheme, also when it is large.
+- Pages at names under `localhost` (v0.47): plain http to `app.localhost` loads in a page, and a clicked link to one
+  opens in the overlay. WPE and WebView2 resolve these names on each system. macOS does it from macOS 26; before it, a
+  clicked link goes to the browser. On macOS a name with a last dot goes there too, because App Transport Security
+  blocks it. For a session on another machine, the name stays in the address and the ssh forward uses `localhost` at both
+  ends. An origin hands such a page only to a viewer whose hello lists `page.tunnel.names`. `--chromeless` still takes
+  only 127.0.0.1, ::1 and localhost.
+- A page that failed to load (v0.46.1) keeps the keyboard. The app's chords operate, Esc or Ctrl+. (⌘. on macOS) closes a
+  viewer page, and the document under the failure gets no key.
 - `ngtermctl update check` (v0.43) asks the updater to check now ([Downloads and releases](#downloads-and-releases)).
 - Quit confirmation (v0.45): the quit alert's "Don't ask again" and Settings ▸ General ▸ Confirm before quitting
   (`confirmQuit`). A theme preview stays out of a setting saved while it shows, and File ▸ Edit Keymap…, Edit Hooks…

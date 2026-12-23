@@ -215,7 +215,7 @@ pub(crate) fn remote_page(core: &Core, args: &Args) -> Result<(RemoteCompanionRe
     let opening = PageOpening::from_args(source, args, None, OverlayPointSize::default());
     // the page would load the origin's loopback here, where nothing answers for it
     if let HtmlSource::Url(url) = &opening.source
-        && html::is_loopback(url.as_str())
+        && html::names_loopback(url.as_str())
     {
         return Err(ControlError::rejected(REMOTE_LOOPBACK));
     }
@@ -252,7 +252,7 @@ fn viewers_show_it(core: &Core, opening: &PageOpening, row: PageRow) -> Result<(
         return shows_pages(core, opening.flags.persistent, row);
     }
     match &opening.source {
-        HtmlSource::Url(url) if html::is_loopback(url.as_str()) => Err(ControlError::rejected(SERVER_LOOPBACK_ROW)),
+        HtmlSource::Url(url) if html::names_loopback(url.as_str()) => Err(ControlError::rejected(SERVER_LOOPBACK_ROW)),
         _ => Ok(()),
     }
 }
@@ -269,7 +269,7 @@ fn create(core: &mut Core, target: Option<&str>, args: &Args, source: HtmlSource
     if remote {
         // the page would load the origin's loopback there, where nothing answers for it
         if let HtmlSource::Url(url) = &opening.source
-            && html::is_loopback(url.as_str())
+            && html::names_loopback(url.as_str())
         {
             return Err(ControlError::rejected(REMOTE_LOOPBACK));
         }

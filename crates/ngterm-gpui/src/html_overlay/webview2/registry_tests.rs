@@ -1543,3 +1543,56 @@ fn a_page_holds_the_windows_keyboard_through_its_element_or_its_web_view(cx: &mu
     cx.run_until_parked();
     assert!(held(cx), "a field inside the page holds the native keyboard");
 }
+
+/// Upstream's #1176, #1188: a failed page's web view is hidden, so its keys come from the window. A bare Esc or Ctrl+.
+/// (⌘. on macOS) closes a viewer page, every other key is dropped, and none asks the hidden web view to take the keyboard.
+#[gpui_kit::test]
+fn a_failed_viewer_takes_its_keys_and_closes_on_its_cancel(cx: &mut TestAppContext) {
+    let engine = pumped(cx);
+    let directory = TempDir::new().unwrap();
+    state_dir_at(directory.path());
+    engine.windows_have(7);
+    let mut source = overlay(HtmlSource::Markdown {
+        path: "/not-read.md".to_owned(),
+    });
+    source.load_state = HtmlLoadState::Failed;
+    let (root, cx) = cx.add_window_view(|_, _| Holder { element: None });
+    cx.update(|window, _| window.activate_window());
+    let (period, other_period) = if cfg!(target_os = "macos") {
+        ("cmd-.", "ctrl-.")
+    } else {
+        ("ctrl-.", "cmd-.")
+    };
+    for closing in ["escape", period] {
+        source.id = Uuid::new_v4();
+        let mut model = Model::new(&source);
+        with(|registry| registry.poster = Some(model.poster()));
+        let element = cx.update(|window, cx| mount(&source, None, window, cx)).unwrap();
+        root.update(cx, |root, cx| {
+            root.element = Some(element.clone());
+            cx.notify();
+        });
+        cx.update(|_, cx| apply(&source, None, true, cx));
+        cx.update(|window, cx| element.update(cx, |view, cx| window.focus(view.focus(), cx)));
+        cx.run_until_parked();
+        let mut open_after = |key: &str, held: bool, cx: &mut VisualTestContext| {
+            let keystroke = gpui_kit::Keystroke::parse(key).unwrap();
+            let mut stroke =
+                crate::terminal::input::KeyStroke::new(&keystroke, &crate::terminal::input::Source::Keystroke, false);
+            if held {
+                stroke.action = ngterm_core::ghostty_config::binds::KeyAction::Repeat;
+            }
+            assert!(
+                cx.update(|window, cx| key_down(&keystroke, &stroke, window, cx)),
+                "{key} is the page's"
+            );
+            model.drain();
+            model.state.core.html_overlay_slot(source.id).is_some()
+        };
+        for kept in ["w", "shift-escape", "ctrl-escape", other_period] {
+            assert!(open_after(kept, false, cx), "{kept}");
+        }
+        assert!(open_after(closing, true, cx), "a held {closing}");
+        assert!(!open_after(closing, false, cx), "{closing}");
+    }
+}

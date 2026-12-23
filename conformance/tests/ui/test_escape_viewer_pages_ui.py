@@ -10,7 +10,8 @@ from http.server import BaseHTTPRequestHandler
 
 import pytest
 from agterm_conformance.loopback import serve
-from agterm_conformance.match import assert_ok, find_session
+from agterm_conformance.match import assert_ok, find_session, session_ids
+from agterm_conformance.ported_ahead import ported_ahead
 from agterm_conformance.wait import DEFAULT_TIMEOUT, WaitTimeout, wait_until
 
 # How long a page that keeps Esc has to close before the case holds that it did not.
@@ -124,6 +125,61 @@ def test_esc_leaves_a_web_page_open(ctl, ui):
         _stays_open(ctl, sid)
     finally:
         ctl.request("session.close", sid)
+
+
+@pytest.fixture
+def failed_viewer(ctl, ui):
+    """A session whose text page failed its reload, with the keyboard on the page."""
+    sid = _new(ctl)
+    path = ctl.instance.root / "gone.txt"
+    path.write_text("a line\n", encoding="utf-8")
+
+    def failed(tree):
+        (page,) = _pages(tree, sid)
+        assert page["state"] == "failed", page
+        return True
+
+    try:
+        assert_ok(ctl.request("session.overlay.open", sid, textFile=str(path), sizePercent=60))
+        _loaded(ctl, sid)
+        ui.mouse_click("htmlOverlay.page", offset=(0.5, 0.8))
+        path.unlink()
+        assert_ok(ctl.request("session.overlay.reload", sid))
+        ctl.wait_tree(failed)
+        ui.find("htmlOverlay.error")
+        yield sid
+    finally:
+        ctl.request("session.close", sid)
+
+
+@pytest.mark.since("0.46.1")
+@pytest.mark.covers("ui:htmlOverlay.error", "session.overlay.reload", "field:tree.session.htmlOverlays")
+def test_esc_closes_a_viewer_page_that_failed_and_its_document_gets_no_key(ctl, ui, failed_viewer):
+    ui.press("w")
+    with pytest.raises(WaitTimeout):
+        ctl.wait_tree(lambda tree: _pages(tree, failed_viewer)[0]["text"].get("wrap"), SETTLE_WINDOW)
+    ui.press("escape")
+    _closed(ctl, failed_viewer)
+
+
+@pytest.mark.since("0.46.1")
+@pytest.mark.covers("ui:htmlOverlay.error", "keymap.list")
+def test_a_menu_chord_operates_over_a_page_that_failed(ctl, ui, failed_viewer):
+    actions = assert_ok(ctl.request("keymap.list"))["keymap"]["actions"]
+    chord = next(action["chord"] for action in actions if action["action"] == "new_session")
+    before = set(session_ids(ctl.tree()))
+    ui.press(chord)
+    opened = ctl.wait_tree(lambda tree: set(session_ids(tree)) - before)
+    for sid in set(session_ids(opened)) - before:
+        ctl.request("session.close", sid)
+
+
+test_esc_closes_a_viewer_page_that_failed_and_its_document_gets_no_key_below_the_level = ported_ahead(
+    test_esc_closes_a_viewer_page_that_failed_and_its_document_gets_no_key
+)
+test_a_menu_chord_operates_over_a_page_that_failed_below_the_level = ported_ahead(
+    test_a_menu_chord_operates_over_a_page_that_failed
+)
 
 
 DIFF_FILES = "".join(

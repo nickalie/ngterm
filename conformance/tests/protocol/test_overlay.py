@@ -24,6 +24,7 @@ from agterm_conformance.match import (
     find_session,
     window_ids,
 )
+from agterm_conformance.ported_ahead import ported_ahead
 
 UNKNOWN = "zzz"
 _pages = itertools.count(1)
@@ -775,6 +776,38 @@ def test_chromeless_loopback_url_page_opens(ctl, loopback_page):
         },
     )
     _closed(ctl, sid)
+
+
+@pytest.mark.since("0.47.0")
+@pytest.mark.covers("session.overlay.open", "field:tree.session.htmlOverlays")
+def test_a_plain_http_page_at_a_name_under_localhost_loads(ctl):
+    sid = _new(ctl)
+    body = b"<!doctype html><title>Named Page</title><body><p>named</p></body>"
+    with serve(_routes({"/page.html": (200, {}, body)})) as server:
+        url = f"http://app.localhost:{server.server_port}/page.html"
+        assert_ok(ctl.request("session.overlay.open", sid, url=url))
+        (page,) = _loaded(ctl, sid, "Named Page")["htmlOverlays"]
+        assert page["url"] == url
+    _closed(ctl, sid)
+
+
+@pytest.mark.since("0.47.0")
+@pytest.mark.covers("session.overlay.open")
+def test_chromeless_refuses_a_name_under_localhost(ctl):
+    sid = _new(ctl)
+    try:
+        refused = ctl.request("session.overlay.open", sid, url="http://app.localhost:9/page.html", chromeless=True)
+        assert_error(refused, LOOPBACK_HOST)
+    finally:
+        ctl.request("session.close", sid)
+
+
+test_a_plain_http_page_at_a_name_under_localhost_loads_below_the_level = ported_ahead(
+    test_a_plain_http_page_at_a_name_under_localhost_loads
+)
+test_chromeless_refuses_a_name_under_localhost_below_the_level = ported_ahead(
+    test_chromeless_refuses_a_name_under_localhost
+)
 
 
 def _recording(routes, seen):

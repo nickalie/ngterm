@@ -57,7 +57,7 @@ use super::hub::PAGE_DETACHED_KIND;
 use super::page_channel::{
     ChannelEvent, ChannelFailure, ChannelLink, NOT_A_LOG, Permits, Pull, ReplicaChannel, RequestId,
 };
-use super::page_tunnel::{READY_LINE, TunnelPlan, forward_port};
+use super::page_tunnel::{READY_LINE, TunnelPlan, forward_port_for};
 use super::remote_text::{self, TextPageAction};
 use crate::bounded_file::{FileStamp, TailRead};
 use crate::commands::overlay_text::local_text_action;
@@ -140,7 +140,7 @@ pub(crate) fn handed_over_overlay(page: &PresentationPage) -> Option<(Uuid, Html
 pub(crate) fn refuse_origin_loopback(host: &str, page: &PresentationPage) -> Result<(), String> {
     match &page.source {
         PresentationPageSource::Url { address } | PresentationPageSource::Forwarded { address }
-            if crate::html::is_loopback(address) =>
+            if crate::html::names_loopback(address) =>
         {
             Err(format!("a page on {host}'s loopback cannot be shown on this Mac"))
         }
@@ -545,7 +545,7 @@ impl Core {
         let argv = match &page.source {
             PresentationPageSource::Url { address } => {
                 // a forwarded page loads in a store of its own, so the persistent store is never asked for
-                if crate::html::is_loopback(address) {
+                if crate::html::names_loopback(address) {
                     let origin_host = found.remote_host().ok_or(ORIGIN_UNREACHABLE)?.to_owned();
                     return self.start_tunnel(page, session, origin_host, address);
                 }
@@ -557,7 +557,7 @@ impl Core {
                 None
             }
             PresentationPageSource::Forwarded { address } => {
-                if !crate::html::is_loopback(address) {
+                if !crate::html::names_loopback(address) {
                     return Err(INVALID_URL.to_owned());
                 }
                 let origin_host = found.remote_host().ok_or(ORIGIN_UNREACHABLE)?.to_owned();
@@ -748,7 +748,8 @@ impl Core {
             .and_then(|url| url.port_or_known_default())
             .ok_or(INVALID_URL)?;
         let held = self.held_forward_ports();
-        let port = forward_port(target, held).map_err(|error| format!("no port for the page's forward: {error}"))?;
+        let port = forward_port_for(address, target, held)
+            .map_err(|error| format!("no port for the page's forward: {error}"))?;
         let plan = TunnelPlan::new(address, port).ok_or(INVALID_URL)?;
         let argv = super::ssh::tunnel_command(&host, &plan).map_err(|_| ORIGIN_UNREACHABLE.to_owned())?;
         let StartedHelper { key, link, permits } = self.remote.viewer.pages.launch_helper(&argv)?;
@@ -796,7 +797,7 @@ impl Core {
     }
 
     /// The forward is up: the page is placed at its forwarded address, in a store of its own (the saved store keys
-    /// cookies by host alone, and every forwarded page's host is 127.0.0.1), and the origin's commands that arrived
+    /// cookies by host alone, and forwarded pages of different origins share a host), and the origin's commands that arrived
     /// meanwhile apply in order; or the page is refused to the origin.
     fn tunnel_ready(&mut self, pending: PendingTunnel) {
         let PendingTunnel {

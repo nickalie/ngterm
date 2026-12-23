@@ -203,6 +203,28 @@ fn each_click_on_one_port_opens_its_own_address_through_one_forward() {
     assert_eq!(forwards.target(1), "localhost:4000");
 }
 
+/// Names under `localhost` share one forward to the host's `localhost` and stay in the addresses that open.
+#[test]
+fn a_localhost_name_stays_in_the_forwarded_address() {
+    let mut forwards = Forwards::new();
+    let row = forwards.row();
+    assert!(forwards.click(row, "http://app.localhost:3000/a?x=1"));
+    assert!(forwards.click(row, "http://api.localhost:3000/b"));
+    assert_eq!(forwards.launches(), 1);
+    assert_eq!(forwards.target(0), "localhost:3000");
+    forwards.line(0, READY_LINE);
+    let port = forwards.local_port(0);
+    assert_eq!(
+        forwards.urls(),
+        [
+            format!("http://app.localhost:{port}/a?x=1"),
+            format!("http://api.localhost:{port}/b")
+        ]
+    );
+    forwards.click(row, "http://localhost:3000/c");
+    assert_eq!(forwards.launches(), 2, "a page at 127.0.0.1 has a forward of its own");
+}
+
 /// A web overlay this machine cannot show over the row leaves the forwarded address to the browser.
 #[test]
 fn an_overlay_click_the_row_cannot_show_goes_to_the_browser() {

@@ -12,13 +12,16 @@ use gpui_kit::{
 };
 use ngterm_core::app_actions::ActionEffect;
 use ngterm_core::chrome::FALLBACK_BACKGROUND;
+use ngterm_core::ghostty_config::binds::KeyAction;
 use ngterm_core::html::{HtmlLoadState, HtmlNavigation, HtmlOverlay, HtmlOverlayTheme, HtmlReloadTarget};
+use ngterm_core::keymap::Modifiers;
 use ngterm_core::model::is_valid_color_hex;
 use uuid::Uuid;
 
 use super::policy::{self, StripItem};
 use crate::chrome::button::Button;
 use crate::state::{AppState, Poster, post};
+use crate::terminal::input::{self, KeyStroke};
 
 /// The theme foreground when the terminal's is unknown (upstream's `HtmlOverlayRegistry` falls back to white).
 const FALLBACK_FOREGROUND: &str = "#ffffff";
@@ -341,6 +344,32 @@ pub fn close_on_escape(id: Uuid, poster: &Poster) {
             state.settle();
         }
     });
+}
+
+/// Takes a key pressed over a page that failed to load (upstream's `HtmlOverlayWebView.loadFailed`, #1176, #1188): the
+/// app's chords had it first, a bare Esc or Ctrl+. (⌘. on macOS, by what the key types with ⌘ held) closes a viewer
+/// page, and the page drops every other key, as the document under the failure is not what the user sees. Whether the
+/// page failed.
+pub fn failed_key(overlay: &HtmlOverlay, stroke: &KeyStroke, poster: &Poster) -> bool {
+    if overlay.load_state != HtmlLoadState::Failed {
+        return false;
+    }
+    if stroke.action == KeyAction::Press && cancels_failed(stroke) {
+        close_on_escape(overlay.id, poster);
+    }
+    true
+}
+
+fn cancels_failed(stroke: &KeyStroke) -> bool {
+    const PERIOD: Modifiers = if cfg!(target_os = "macos") {
+        Modifiers::COMMAND
+    } else {
+        Modifiers::CONTROL
+    };
+    if stroke.key.name() == "escape" {
+        return input::keymap_modifiers(stroke.mods).is_empty();
+    }
+    input::chord(stroke).is_some_and(|chord| chord.key == "." && chord.mods == PERIOD)
 }
 
 /// What a strip button does: history and hand-offs go to the page's engine page, reload, hide and close to the model.

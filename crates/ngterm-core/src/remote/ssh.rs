@@ -209,7 +209,7 @@ pub fn page_serve_command(host: &str, peer: RemotePeer, token: &str) -> Result<V
 }
 
 /// One ssh invocation forwarding `plan`'s port of this machine's loopback to the page server on the origin's, for as
-/// long as the page is shown ([`super::page_tunnel`]): the forward listens on 127.0.0.1 only, a forward that cannot
+/// long as the page is shown ([`super::page_tunnel`]): the forward listens on the loopback only, a forward that cannot
 /// bind ends ssh at once (`ExitOnForwardFailure`), keepalives notice a dead link, and the remote command prints the
 /// ready line, then holds the session open until this machine closes ssh's stdin. Connection sharing is off: a forward
 /// joined to a shared master (`ControlMaster`, `ControlPersist`) is the master's and outlives this process, so the
@@ -226,8 +226,8 @@ pub fn tunnel_command(host: &str, plan: &super::page_tunnel::TunnelPlan) -> Resu
     let mut argv = ssh_arguments(host, false);
     let destination = argv.pop().unwrap_or_default();
     let forward = format!(
-        "127.0.0.1:{}:{}:{}",
-        plan.local_port, plan.target_host, plan.target_port
+        "{}:{}:{}:{}",
+        plan.bind_host, plan.local_port, plan.target_host, plan.target_port
     );
     argv.extend(
         [
@@ -1372,6 +1372,12 @@ mod tests {
         let argv = tunnel_command("buildbox", &plan).unwrap();
         let at = argv.iter().position(|word| word == "-L").unwrap();
         assert_eq!(argv[at + 1], "127.0.0.1:50123:localhost:5173");
+        let named = crate::remote::page_tunnel::TunnelPlan::new("http://app.localhost:5173/", 50123).unwrap();
+        assert!(
+            tunnel_command("buildbox", &named)
+                .unwrap()
+                .contains(&"localhost:50123:localhost:5173".to_owned())
+        );
         for option in ["ExitOnForwardFailure=yes", "ControlMaster=no", "ControlPath=none"] {
             assert!(argv.windows(2).any(|pair| pair == ["-o", option]), "{option}");
         }

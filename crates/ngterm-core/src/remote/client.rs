@@ -43,7 +43,8 @@ pub const PAGES_UNSUPPORTED: &str = "pages are not shown on this Mac";
 
 /// The kinds this viewer's hello lists: every kind the build speaks, the page kinds only when it can show a handed-over
 /// page (`pages`: the web views are built in and can run), and with them the content and document pages
-/// ([`PAGE_CONTENT_KIND`], [`PAGE_DOCUMENT_KIND`]), the loopback forward ([`super::page_tunnel::TUNNEL_KIND`]), a
+/// ([`PAGE_CONTENT_KIND`], [`PAGE_DOCUMENT_KIND`]), the loopback forward ([`super::page_tunnel::TUNNEL_KIND`],
+/// [`super::page_tunnel::TUNNEL_NAMES_KIND`]), a
 /// headless origin's page companions ([`COMPANION_PAGE_KIND`]) and the page detach ([`PAGE_DETACHED_KIND`]), the last
 /// three extensions of this build, forwarded clicks ([`LINK_CLICK_KIND`]), whose pages come back as handed-over ones,
 /// with the snapshots that answer a click an `open` rule may take ([`LINK_SNAPSHOT_KIND`]), and a Markdown page's links ([`PAGE_LINKS_KIND`]). Upstream's hello lists them all; an origin a viewer leaves them
@@ -73,6 +74,7 @@ pub fn viewer_kinds(pages: bool) -> Vec<String> {
                         PAGE_CONTENT_KIND,
                         PAGE_DOCUMENT_KIND,
                         super::page_tunnel::TUNNEL_KIND,
+                        super::page_tunnel::TUNNEL_NAMES_KIND,
                         COMPANION_PAGE_KIND,
                         PAGE_DETACHED_KIND,
                         LINK_CLICK_KIND,

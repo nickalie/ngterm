@@ -618,7 +618,8 @@ fn route_disposition(disposition: LinkDisposition, mode: LinkOpenMode, origin: C
     }
 }
 
-/// Whether a session web overlay can show `url`: https, or plain http from a host [`loads_plain_http`] accepts.
+/// Whether a session web overlay can show `url`: https, or plain http from a host [`loads_plain_http`] or
+/// [`loads_localhost_name`] accepts.
 /// `mailto`, `ftp` and other plain http go to the desktop's handler.
 fn overlay_can_show(url: &str) -> bool {
     let Some(link) = Link::parse(url) else {
@@ -626,9 +627,51 @@ fn overlay_can_show(url: &str) -> bool {
     };
     match link.scheme.as_str() {
         "https" => true,
-        "http" => loads_plain_http(link.host.as_deref().unwrap_or_default()),
+        "http" => {
+            loads_plain_http(link.host.as_deref().unwrap_or_default()) || loads_localhost_name(url, macos_major())
+        }
         _ => false,
     }
+}
+
+/// Whether a web view loads plain http `url` for its name under `localhost` (upstream's `resolvesLocalhostNames`).
+/// WPE and `WebView2` resolve each such name to the loopback. On macOS, whose major version is `macos`, the system does
+/// so from macOS 26, which reports 16 to a program built with an older SDK, and App Transport Security blocks a last dot.
+fn loads_localhost_name(url: &str, macos: Option<u32>) -> bool {
+    let Some(host) = crate::html::web_url(url).and_then(|url| url.host_str().map(str::to_owned)) else {
+        return false;
+    };
+    crate::html::is_localhost_name(url) && macos.is_none_or(|major| major >= 16 && !host.ends_with('.'))
+}
+
+/// The major version of this macOS, 0 when it cannot be read; `None` on another OS.
+#[cfg(target_os = "macos")]
+fn macos_major() -> Option<u32> {
+    static MAJOR: std::sync::LazyLock<u32> = std::sync::LazyLock::new(|| {
+        let mut buffer = [0_u8; 32];
+        let mut length = buffer.len();
+        // SAFETY: the name is NUL-terminated, the buffer is writable for `length` bytes, and no new value is set.
+        let result = unsafe {
+            libc::sysctlbyname(
+                c"kern.osproductversion".as_ptr(),
+                buffer.as_mut_ptr().cast(),
+                &raw mut length,
+                std::ptr::null_mut(),
+                0,
+            )
+        };
+        let text: &[u8] = if result == 0 { &buffer } else { &[] };
+        text.iter()
+            .take(4)
+            .take_while(|byte| byte.is_ascii_digit())
+            .fold(0, |major, byte| major * 10 + u32::from(byte - b'0'))
+    });
+    Some(*MAJOR)
+}
+
+#[cfg(not(target_os = "macos"))]
+const fn macos_major() -> Option<u32> {
+    None
 }
 
 /// Whether the app's web views load plain http from `host` (upstream's App Transport Security rule): an unqualified or
@@ -1209,6 +1252,46 @@ mod tests {
                 "{mode:?}"
             );
         }
+    }
+
+    /// Upstream's `LinkPolicyTests.aLocalhostNameLoadsPlainHttpOnlyWhereTheSystemResolvesIt`, by OS.
+    #[test]
+    fn a_localhost_name_loads_plain_http_only_where_the_engine_resolves_it() {
+        for (host, elsewhere, macos_26) in [
+            ("app.localhost", true, true),
+            ("A.B.LOCALHOST", true, true),
+            ("app.localhost.", true, false),
+            ("localhost.example", false, false),
+            ("localhost.example.com", false, false),
+            ("notlocalhost.com", false, false),
+        ] {
+            let url = format!("http://{host}:3000/a");
+            assert_eq!(loads_localhost_name(&url, None), elsewhere, "{url}");
+            for major in [16, 26] {
+                assert_eq!(loads_localhost_name(&url, Some(major)), macos_26, "{url} on {major}");
+            }
+            for major in [0, 14, 15] {
+                assert!(!loads_localhost_name(&url, Some(major)), "{url} on {major}");
+            }
+        }
+    }
+
+    /// Upstream's `LinkPolicyTests.overlayModeTakesALocalhostName`.
+    #[test]
+    fn overlay_mode_takes_a_localhost_name_the_engine_resolves() {
+        let session = Uuid::new_v4();
+        let url = "http://app.localhost:3000/a".to_owned();
+        let routed = route_for_hosts(&url, LinkOpenMode::Overlay, ClickOrigin::Pane(session), &hosts());
+        let expected = if macos_major().is_none_or(|major| major >= 16) {
+            Route::Overlay {
+                url,
+                session,
+                size_percent: None,
+            }
+        } else {
+            Route::Browser(url)
+        };
+        assert_eq!(routed, expected);
     }
 
     /// Regression upstream: a plain-http page the app's web views cannot load was routed to the overlay.

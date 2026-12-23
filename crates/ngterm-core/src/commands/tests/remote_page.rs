@@ -321,6 +321,27 @@ fn a_loopback_url_goes_to_a_presenter_that_forwards_it_as_written() {
     );
 }
 
+/// Upstream's `aLoopbackUrlGoesToAPresenterThatForwardsIt` with a name under `localhost`. A viewer from before these
+/// names would load its own server, so it gets none.
+#[test]
+fn a_localhost_name_goes_only_to_a_presenter_that_forwards_names() {
+    let address = "http://app.localhost:8080/app?x=1";
+    let mut origin = Origin::pages();
+    origin.opened(address, |_| {});
+    assert_eq!(
+        origin.presenter.last("page.request").unwrap()["page"]["source"],
+        json!({"url": {"_0": address}})
+    );
+
+    let older: Vec<&str> = SUPPORTED_KINDS
+        .into_iter()
+        .filter(|kind| *kind != crate::remote::page_tunnel::TUNNEL_NAMES_KIND)
+        .collect();
+    let mut origin = Origin::new(false, &older);
+    assert_eq!(origin.open(address, |_| {}), failure(LOOPBACK));
+    origin.opened("http://localhost:8080/", |_| {});
+}
+
 /// Upstream's page capability pair: axes remain stored when the presenter is older.
 #[test]
 fn remote_page_points_reach_only_capable_presenters() {

@@ -223,6 +223,24 @@ pub fn is_loopback(text: &str) -> bool {
     HOSTS.contains(&host.to_ascii_lowercase().as_str())
 }
 
+/// Whether `text` is a web URL whose host is a name under `localhost`, such as `app.localhost` (upstream's
+/// `HtmlSource.isLocalhostName`), a last dot included. The host is the one the web view will load, as [`Url`] reads it.
+#[must_use]
+pub fn is_localhost_name(text: &str) -> bool {
+    let Some(origin) = web_url(text).as_ref().and_then(HtmlOrigin::new) else {
+        return false;
+    };
+    let host = origin.host.strip_suffix('.').unwrap_or(&origin.host);
+    host.ends_with(".localhost")
+}
+
+/// Whether `text` names the loopback of the machine it is opened on (upstream's `HtmlSource.namesLoopback`):
+/// [`is_loopback`], which stays narrower for `--chromeless`, or [`is_localhost_name`].
+#[must_use]
+pub fn names_loopback(text: &str) -> bool {
+    is_loopback(text) || is_localhost_name(text)
+}
+
 /// Where `session.overlay.navigate` takes a page (upstream's `HtmlNavigation`).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum HtmlNavigation {
@@ -1297,6 +1315,45 @@ mod tests {
             ("http://example.com\\@localhost/", false),
         ] {
             assert_eq!(is_loopback(text), loopback, "{text}");
+        }
+    }
+
+    /// Upstream's `HtmlOverlayTests.isLocalhostNameMatchesOnlyNamesUnderLocalhost`, plus a last dot and hosts the URL
+    /// standard reads differently from their spelling.
+    #[test]
+    fn is_localhost_name_matches_only_names_under_localhost() {
+        for (text, name) in [
+            ("http://app.localhost:3000/", true),
+            ("https://a.b.LOCALHOST/", true),
+            ("http://app.localhost./", true),
+            ("http://localhost/", false),
+            ("http://127.0.0.1/", false),
+            ("http://notlocalhost/", false),
+            ("http://localhost.example/", false),
+            ("http://localhost.example.com/", false),
+            ("http://app.localhost.example.com/", false),
+            ("ftp://app.localhost/", false),
+            ("app.localhost", false),
+            ("http://app.localhost@example.com/", false),
+            ("http://example.com\\@app.localhost/", false),
+        ] {
+            assert_eq!(is_localhost_name(text), name, "{text}");
+        }
+    }
+
+    /// Upstream's `HtmlOverlayTests.namesLoopbackTakesTheExactHostsAndTheirNames`.
+    #[test]
+    fn names_loopback_takes_the_exact_hosts_and_their_names() {
+        for (text, loopback) in [
+            ("http://app.localhost:3000/", true),
+            ("http://localhost/", true),
+            ("http://127.0.0.1/", true),
+            ("http://[::1]/", true),
+            ("http://127.0.0.2/", false),
+            ("http://app.local/", false),
+            ("http://example.com/", false),
+        ] {
+            assert_eq!(names_loopback(text), loopback, "{text}");
         }
     }
 

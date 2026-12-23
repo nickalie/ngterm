@@ -452,6 +452,31 @@ fn an_agterm_servers_forwarded_page_loads_through_the_same_forward() {
     assert_eq!(replica.rejections().last().unwrap()["reason"], "invalid url");
 }
 
+/// Upstream's `testAForwardedLocalhostNameTunnelsThroughLocalhost`, for each way an origin names the page: the name stays
+/// in the address, which the origin's server can choose the page by.
+#[test]
+fn a_page_at_a_localhost_name_keeps_the_name_over_its_forward() {
+    let address = "http://app.localhost:47233/a";
+    for source in [json!({"forwarded": {"_0": address}}), Replica::url(address)] {
+        let mut replica = Replica::new();
+        replica.request(Replica::page(source));
+        assert!(replica.rejections().is_empty(), "{:?}", replica.rejections());
+        assert!(replica.session().overlay.page().is_none());
+        let port = forwarded_port(&replica, 0);
+        assert!(
+            replica
+                .launch(0)
+                .argv
+                .contains(&format!("localhost:{port}:localhost:47233"))
+        );
+        replica.tunnel_line(0, "ngterm-tunnel-ready");
+        assert_eq!(
+            replica.session().overlay.page().unwrap().source,
+            HtmlSource::Url(format!("http://app.localhost:{port}/a").parse().unwrap())
+        );
+    }
+}
+
 /// The local port of forward `index`'s `-L 127.0.0.1:PORT:HOST:PORT`.
 fn forwarded_port(replica: &Replica, index: usize) -> u16 {
     let argv = replica.launch(index).argv.clone();

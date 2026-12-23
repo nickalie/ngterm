@@ -14,7 +14,7 @@
 //! - The link opens at 127.0.0.1, also when it named `localhost`, where upstream keeps the link's host: the
 //!   forward listens on IPv4 alone, as a page tunnel's does ([`super::page_tunnel`]), and `localhost` here may reach
 //!   a server of this machine's own on `[::1]`. A page that keys cookies, OAuth redirects or a certificate to
-//!   `localhost` sees another origin.
+//!   `localhost` sees another origin. A name under `localhost` stays in the link, as the page tunnel keeps it.
 //! - A forward whose ssh fails, or that cannot start, refuses each click waiting for it on its row
 //!   ([`RemoteLinkRefusal::ForwardFailed`]), with the address when a program on the origin handed it over
 //!   ([`LinkUse::Handed`]) and the refusal panel can show; the next click starts another. A row that goes away first gets no page.
@@ -27,7 +27,7 @@ use uuid::Uuid;
 
 use super::link_click::RemoteLinkRefusal;
 use super::page_channel::{ChannelLink, Permits};
-use super::page_tunnel::{READY_LINE, TunnelPlan, forward_port};
+use super::page_tunnel::{READY_LINE, TunnelPlan, forward_host, forward_port_for};
 use super::replica_page::HelperKey;
 use crate::Core;
 
@@ -51,6 +51,8 @@ struct ForwardKey {
     ssh_host: String,
     host: String,
     port: u16,
+    /// Whether it carries names under `localhost`, which need `[::1]` too; they share one forward.
+    named: bool,
 }
 
 /// A click waiting for its forward.
@@ -104,8 +106,8 @@ impl Core {
     pub fn forward_loopback_link(&mut self, row: Uuid, address: &str, then: LinkUse) -> bool {
         let Some(target) = Url::parse(address)
             .ok()
-            .filter(|_| crate::html::is_loopback(address))
-            .and_then(|url| Some((url.host_str()?.to_owned(), url.port_or_known_default()?)))
+            .filter(|_| crate::html::names_loopback(address))
+            .and_then(|url| Some((forward_host(&url)?, url.port_or_known_default()?)))
         else {
             return false;
         };
@@ -127,6 +129,7 @@ impl Core {
             ssh_host,
             host: target.0,
             port: target.1,
+            named: crate::html::is_localhost_name(address),
         };
         let waiter = Waiter {
             row,
@@ -152,7 +155,7 @@ impl Core {
 
     fn start_link_forward(&mut self, key: ForwardKey, waiter: Waiter) -> Result<(), String> {
         let held: Vec<u16> = self.held_forward_ports();
-        let port = forward_port(key.port, held).map_err(|error| error.to_string())?;
+        let port = forward_port_for(&waiter.address, key.port, held).map_err(|error| error.to_string())?;
         let plan = TunnelPlan::new(&waiter.address, port).ok_or("not a loopback address")?;
         let argv = super::ssh::tunnel_command(&key.ssh_host, &plan).map_err(|error| format!("{error:?}"))?;
         let started = self.remote.viewer.pages.launch_helper(&argv)?;

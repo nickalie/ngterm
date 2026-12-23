@@ -522,7 +522,8 @@ connections. The sharing is upstream's: one forward per loopback port on a serve
 one per port on a host for its attached rows, ended with the last row. The forward listens on 127.0.0.1, on the
 origin's own port when it is free here, as the page tunnel does. The opened link names 127.0.0.1 even when it named
 `localhost`, where upstream keeps the link's host and binds it: the forward listens on IPv4 alone, and `localhost` here
-may reach a server of this machine's own on `[::1]`.
+may reach a server of this machine's own on `[::1]`. A name under `localhost` (`app.localhost`) stays in the link, as
+upstream keeps it. Its forward listens on `localhost`, on a port that is free on `[::1]` too.
 
 ## Release behavior at v0.40.0
 

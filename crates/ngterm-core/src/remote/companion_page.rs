@@ -96,7 +96,7 @@ impl Core {
             return Err(CONTENT_PAGE);
         }
         if let HtmlSource::Url(url) = &overlay.source
-            && html::is_loopback(url.as_str())
+            && html::names_loopback(url.as_str())
         {
             return Err(LOOPBACK_PAGE);
         }

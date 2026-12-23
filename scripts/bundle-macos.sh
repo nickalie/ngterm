@@ -78,6 +78,12 @@ cat > "$bundle/Contents/Info.plist" <<EOF
 <key>LSMinimumSystemVersion</key><string>14.0</string>
 <key>NSAppTransportSecurity</key><dict>
 <key>NSAllowsLocalNetworking</key><true/>
+<key>NSExceptionDomains</key><dict>
+<key>localhost</key><dict>
+<key>NSExceptionAllowsInsecureHTTPLoads</key><true/>
+<key>NSIncludesSubdomains</key><true/>
+</dict>
+</dict>
 </dict>
 <key>NSHighResolutionCapable</key><true/>
 <key>NSAppDataUsageDescription</key><string>Command-line tools you run inside ngterm (for example, docker talking to Docker Desktop) request access to other applications' data through ngterm.</string>

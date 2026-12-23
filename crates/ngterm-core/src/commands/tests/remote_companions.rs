@@ -992,12 +992,15 @@ fn a_file_pages_paths_are_the_origins_to_check() {
 fn a_loopback_page_is_refused_before_the_origin_is_asked() {
     let mut remote = Remote::new(vec![]);
 
-    let response = remote.page_companion(|a| a.url = Some("http://localhost:3000/".to_owned()));
+    for url in ["http://localhost:3000/", "http://app.localhost:3000/"] {
+        let response = remote.page_companion(|a| a.url = Some(url.to_owned()));
 
-    assert_eq!(
-        error(&response),
-        "a loopback page cannot be a companion of a remote session"
-    );
+        assert_eq!(
+            error(&response),
+            "a loopback page cannot be a companion of a remote session",
+            "{url}"
+        );
+    }
     assert!(remote.runner.calls().is_empty());
     assert!(remote.companions().is_empty());
 }
@@ -1007,6 +1010,7 @@ fn a_page_on_the_origins_loopback_is_not_shown_here_however_it_comes() {
     for source in [
         json!({"url": {"_0": "http://127.0.0.1:3000/"}}),
         json!({"forwarded": {"_0": "http://127.0.0.1:3000/"}}),
+        json!({"url": {"_0": "http://app.localhost:3000/"}}),
     ] {
         let mut remote = Remote::new(vec![origin(), reply(CREATED), page_attach_from(CREATED, &source)]);
 

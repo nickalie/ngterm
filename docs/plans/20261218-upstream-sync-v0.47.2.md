@@ -525,10 +525,10 @@ this rule: do not make it wider.
 **Conformance:** `http://app.localhost/` loads, `http://localhost.example/` does not; `since("0.47.0")`. One test now
 asserts the old rule (`html/mod.rs`, near line 1284): change it here.
 
-- [ ] Plain http loads at `localhost` and at names that end in `.localhost`, with or without a last dot.
-- [ ] Menu chords, the keymap and Ctrl/Cmd+. operate while the failure panel shows. If ngterm does this already, add
+- [x] Plain http loads at `localhost` and at names that end in `.localhost`, with or without a last dot.
+- [x] Menu chords, the keymap and Ctrl/Cmd+. operate while the failure panel shows. If ngterm does this already, add
   only the tests.
-- [ ] Checks: `cargo test` and clippy for `ngterm-core`, `ngterm-gpui`; new tests for the new code, with the Swift
+- [x] Checks: `cargo test` and clippy for `ngterm-core`, `ngterm-gpui`; new tests for the new code, with the Swift
   cases named above; the Windows and macOS jobs of CI for the code that is different on these OSes.
 
 ### Task 20: Pages that accept files (`--accept-files`, #1144)

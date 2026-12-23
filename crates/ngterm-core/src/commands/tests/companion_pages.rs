@@ -180,11 +180,14 @@ fn a_page_companion_needs_web_views_and_a_local_parent() {
             store.add_session(workspace, spec)
         })
         .unwrap();
-    let loopback = companion_page(&mut fixture, remote, |a| a.url = Some("http://localhost:3000/".into()));
-    assert_eq!(
-        loopback,
-        failure("a loopback page cannot be a companion of a remote session")
-    );
+    for url in ["http://localhost:3000/", "http://app.localhost:3000/"] {
+        let loopback = companion_page(&mut fixture, remote, |a| a.url = Some(url.into()));
+        assert_eq!(
+            loopback,
+            failure("a loopback page cannot be a companion of a remote session"),
+            "{url}"
+        );
+    }
     let elsewhere = companion_page(&mut fixture, remote, |a| a.url = Some("https://example.com/".into()));
     assert_eq!(elsewhere, failure("the remote session is not attached"));
 }
@@ -600,13 +603,16 @@ fn only_a_page_companion_is_handed_out_and_a_loopback_page_is_not() {
     assert_eq!(attachment["follow"], json!(false));
     assert!(attachment.get("pane").is_none() && attachment.get("sizePercent").is_none());
 
-    let loopback = companion_page(&mut fixture, parent, |a| a.url = Some("http://localhost:3000/".into()));
-    let loopback = answered_id(&loopback).unwrap();
-    let response = fixture.session(SessionCmd::CompanionPageAttach, Some(&wire(loopback)), Args::default());
-    assert_eq!(
-        response,
-        failure("a page on this Mac's loopback cannot be shown on another Mac")
-    );
+    for url in ["http://localhost:3000/", "http://app.localhost:3000/"] {
+        let loopback = companion_page(&mut fixture, parent, |a| a.url = Some(url.into()));
+        let loopback = answered_id(&loopback).unwrap();
+        let response = fixture.session(SessionCmd::CompanionPageAttach, Some(&wire(loopback)), Args::default());
+        assert_eq!(
+            response,
+            failure("a page on this Mac's loopback cannot be shown on another Mac"),
+            "{url}"
+        );
+    }
 }
 
 /// Upstream's `attachCompanionPage` refusal of a page the other machine would build (#891, #917): a page companion
@@ -888,7 +894,9 @@ fn a_headless_origin_refuses_a_loopback_page_row() {
         args(|a| a.url = Some("http://localhost:3000/".to_owned())),
     );
     let companion = headless_page(&mut origin, |a| a.url = Some("http://127.0.0.1:8765/".to_owned()));
+    let named = headless_page(&mut origin, |a| a.url = Some("http://app.localhost:3000/".to_owned()));
     let refusal = "a page on ngterm-headless's loopback cannot be a page session: no Mac would reach it";
+    assert_eq!(named.error.as_deref(), Some(refusal));
     assert_eq!(root.error.as_deref(), Some(refusal));
     assert_eq!(companion.error.as_deref(), Some(refusal));
     assert_eq!(origin.fixture().store().sessions().count(), before);

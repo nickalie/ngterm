@@ -16,6 +16,7 @@ import pytest
 from agterm_conformance.drivers.base import ReadFailed
 from agterm_conformance.ghostty_config import configured
 from agterm_conformance.match import assert_ok, find_session
+from agterm_conformance.ported_ahead import ported_ahead
 from agterm_conformance.recorded_browser import recorded_browser
 from agterm_conformance.wait import WaitTimeout, wait_until
 
@@ -262,6 +263,22 @@ def test_plain_http_to_a_name_opens_as_before(ctl, ui, overlay_links, browser, p
     else:
         wait_until(lambda: browser() == [url])
         assert _pages(ctl, pane) == []
+
+
+@pytest.mark.since("0.47.0")
+@pytest.mark.parametrize(
+    ("host", "overlay"),
+    [("app.localhost", True), ("localhost.example", False)],
+    ids=["under-localhost", "localhost-as-a-label"],
+)
+@pytest.mark.covers("browser.links", "field:tree.session.htmlOverlays")
+def test_plain_http_to_a_name_under_localhost_opens_in_the_overlay(ctl, ui, overlay_links, browser, pane, host, overlay):
+    test_plain_http_to_a_name_opens_as_before(ctl, ui, overlay_links, browser, pane, host, overlay)
+
+
+test_plain_http_to_a_name_under_localhost_opens_in_the_overlay_below_the_level = ported_ahead(
+    test_plain_http_to_a_name_under_localhost_opens_in_the_overlay
+)
 
 
 def _shows(ui, label):

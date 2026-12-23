@@ -27,7 +27,7 @@
 //!   modal opening: Settings, an alert, a picker, an ask, the palette) or leaving the screen closes it, so a popup is
 //!   never drawn over a modal.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::ops::Range;
 use std::rc::Rc;
 use std::sync::Arc;
@@ -96,6 +96,8 @@ pub struct PageView {
     /// The page's popup: a `<select>`'s rows or the context menu.
     menu: Option<Menu>,
     keyboard: Keyboard,
+    /// The keys whose press the failed page dropped, by [`crate::terminal::input::KeyStroke::identity`].
+    dropped: HashSet<u32>,
     /// The input method's composition.
     preedit: Option<String>,
     /// Where the engine says the caret is, for the candidate window.
@@ -139,6 +141,7 @@ impl PageView {
             modifiers: gpui_kit::Modifiers::default(),
             menu: None,
             keyboard: Keyboard::Away,
+            dropped: HashSet::new(),
             preedit: None,
             caret: None,
             released: false,
@@ -427,6 +430,11 @@ impl PageView {
             return self.menu_key(keystroke, cx);
         }
         self.page.user_input(false);
+        if panel::failed_key(&self.page.overlay(), native, self.page.poster()) {
+            self.dropped.insert(native.identity);
+            return true;
+        }
+        self.dropped.remove(&native.identity);
         // a viewer steps back one layer per press, and the engine's key carries no repeat for its script to drop
         if held_escape(keystroke, native) && self.page.overlay().source.kind().is_viewer() {
             return true;
@@ -452,6 +460,20 @@ impl PageView {
         };
         self.send(|web, view| web.input(view, Input::Key(key)));
         true
+    }
+
+    /// Whether the page's load failed, so its document takes no input.
+    fn failed(&self) -> bool {
+        self.page.overlay().load_state == ngterm_core::html::HtmlLoadState::Failed
+    }
+
+    /// The input method's text goes in; a failed page drops it, and the composition ends.
+    fn commit(&self, text: String) {
+        if self.failed() {
+            self.page.ime_preedit(String::new(), 0);
+        } else {
+            self.page.ime_commit(text);
+        }
     }
 
     /// The popup's keys: the arrows move its highlight, Return picks, Escape closes; every key is the popup's.
@@ -483,8 +505,12 @@ impl PageView {
         }
     }
 
-    /// A key went up: the engine gets its release with the physical key its press had. Whether the page took it.
-    fn key_released(&self, keystroke: &gpui_kit::Keystroke, native: &crate::terminal::input::KeyStroke) -> bool {
+    /// A key went up: the engine gets its release with the physical key its press had, unless the failed page dropped
+    /// that press. Whether the page took it.
+    fn key_released(&mut self, keystroke: &gpui_kit::Keystroke, native: &crate::terminal::input::KeyStroke) -> bool {
+        if self.dropped.remove(&native.identity) {
+            return true;
+        }
         let Some(keyval) = input::keysym(keystroke) else {
             return false;
         };
@@ -853,14 +879,14 @@ impl EntityInputHandler for PageView {
     /// The input method ended its composition keeping its text: it goes in.
     fn unmark_text(&mut self, _: &mut Window, cx: &mut Context<Self>) {
         if let Some(text) = self.preedit.take() {
-            self.page.ime_commit(text);
+            self.commit(text);
         }
         cx.notify();
     }
 
     fn replace_text_in_range(&mut self, _: Option<Range<usize>>, text: &str, _: &mut Window, cx: &mut Context<Self>) {
         self.preedit = None;
-        self.page.ime_commit(text.to_owned());
+        self.commit(text.to_owned());
         cx.notify();
     }
 
@@ -872,6 +898,9 @@ impl EntityInputHandler for PageView {
         _: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        if self.failed() {
+            return;
+        }
         let cursor = u32::try_from(text.chars().count()).unwrap_or(u32::MAX);
         self.preedit = (!text.is_empty()).then(|| text.to_owned());
         self.page.ime_preedit(text.to_owned(), cursor);
