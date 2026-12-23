@@ -163,7 +163,10 @@ pane restores its shell, and an ngterm quit keeps it. A new conversation takes t
 prompt, so a Claude Code that crashed or was killed keeps its conversation. It skips `claude -p`, SDK runs and subagents. Do not write the hook below by hand for Claude Code: a second
 hook pinning the same pane fights the adapter. Write it for another agent or another line. The Codex
 hooks do the same: they pin `codex resume <id> --no-daemon || codex --no-daemon` for an interactive Codex that runs in
-its own process, and a normal exit clears the pin once the user trusted the `SessionEnd` hook in Codex. Pi's extension does the same through the adapter: it pins `pi --session '<session file>' || pi` at each
+its own process, and a normal exit clears the pin once the user trusted the `SessionEnd` hook in Codex. Both commands of
+a Claude Code or Codex pin repeat the options the agent was started with that set its model, permission mode, sandbox,
+tool limits, files and directories (`claude --resume <id> --model opus || claude --model opus`), never its prompt, an
+inline JSON value or an option ngterm does not know. Pi's extension does the same through the adapter: it pins `pi --session '<session file>' || pi` at each
 session start, and only the user's own quit clears it. On POSIX, an ngswap Claude launch instead
 pins helper-prepared resume and fresh commands to preserve the account and configuration paths. This optional branch
 needs python3 and the ngswap profile recipe; Windows keeps the ordinary pin form.

@@ -486,7 +486,8 @@ that pane's active status, and
 upstream's `msg.read` and `msg.ack` (`agent/mail.rs`; it adds no control command, but `ids` of a `msg.read` names the
 messages to leave out, ngterm's own), and `ngtermctl agent rerun`, which the Claude hooks of a Claude Code
 background job run themselves through: it asks `agent.locate` for the pane of the payload's conversation and runs
-the hook as that pane, or runs nothing (`agent/rerun.rs`).
+the hook as that pane, or runs nothing (`agent/rerun.rs`), and `ngtermctl agent options`, which the restore hooks run
+to get the options that a restored agent keeps, from the command line of the agent above them (`agent/options.rs`).
 Beside it, `session.hud.text` reads back a HUD's painted text (`ngterm-core`'s `commands::hud`, the `hud-text`
 capability above). It has no `ngtermctl` subcommand: `session hud` posts its first argument as a message, so
 `session hud text` already means a HUD that says "text".
@@ -882,6 +883,10 @@ wire, with the name in `command`) is Rust-only too: the hook of an agent sends i
 drops the pin, and the saved command if it starts that agent. If the creation command starts it, the pane does not run
 that command until a `--clear` without `--if-pin`. The refusals keep upstream's words, which do not name it. Each pane also has `NGTERM_SHELL`, the
 program of its shell, so that a hook writes its line in the syntax of that shell.
+
+The hooks repeat a fixed list of the options of the agent in both commands of the pin. Upstream has no counterpart:
+the pin of its recipe has only the conversation. `ngtermctl agent options claude|codex` gives them. It adds no control
+command.
 
 ## Other strings of the build's own
 

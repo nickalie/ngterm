@@ -73,6 +73,16 @@ Linux build unless it names another OS.
   replaces and the end of Codex clears. The installer adds a `SessionEnd` hook for that clear, which upstream does not
   have. Codex runs it only after the user trusts it. Until then a normal exit keeps the pin. An existing desktop install
   gets this from Help ▸ Install Agent Status Hooks, a server from the next start of `ngterm-headless`.
+- Both commands of a Claude Code or Codex pin repeat a fixed list of the options that the agent was started with, for
+  example `claude --resume <id> --model opus || claude --model opus`. The hooks get them from `ngtermctl agent options
+  AGENT` (`crates/ngterm-ctl/src/agent/options.rs`), which reads the command line of the agent above it and quotes each
+  word for the shell of the pane. `agent/options/table.rs` has the list: the model, the permission mode or the sandbox
+  and approvals, the options that limit the tools, and the files and directories. A prompt and an option that is not in
+  the list are not repeated. A value that can hold a secret is not repeated: `--settings` and `--mcp-config` go only
+  with a file path, and `-c` only with a safe key. A file in a temporary directory is left out, because a reboot can
+  remove it. For Claude Code, the permission mode of the last prompt replaces the one of the command line, and so does
+  the model that the hook gets after `/clear` or a compaction. If the command line cannot be read, or the pin is too
+  long, the pin has no options.
 - A Live launch runs the pin in each pane whose live session is new, thus after a reboot or a lost server, before the
   captured command. Upstream ignores the pin in Live. A live session that survived ignores it too
   (`crates/ngterm-core/src/restore/spawn_plan.rs`). `ngterm-headless` does the same. The program returns to the login
