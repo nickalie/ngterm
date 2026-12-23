@@ -91,7 +91,8 @@ def test_a_programs_progress_shows_in_the_tree_until_it_ends(ctl, session):
 def test_progress_style_false_ends_the_reports_and_drops_later_ones(ctl, session):
     program = RecordingProgram(ctl, None)
     assert_ok(ctl.request("session.type", session, text=program.shell_line))
-    program.repeat("\x1b]9;4;3\x07")
+    # one time only: with the style off, a repeat would end the report in place of the reload
+    program.write("\x1b]9;4;3\x07")
     reported = [{"pane": "left", "state": "indeterminate"}]
     ctl.wait_tree(lambda tree: find_session(tree, session).get("progress") == reported)
     config = ctl.instance.state_dir / "config" / "ghostty.conf"
@@ -99,7 +100,7 @@ def test_progress_style_false_ends_the_reports_and_drops_later_ones(ctl, session
     try:
         config.write_text(f"{original}\nprogress-style = false\n", encoding="utf-8")
         assert_ok(ctl.request("config.reload"))
-        ctl.wait_tree(lambda tree: "progress" not in find_session(tree, session))
+        assert "progress" not in find_session(ctl.tree(), session)
         program.write("\x1b]9;4;1;5\x07\x1b]2;after-the-report\x07")
         # the title comes after the report, so the report was read by then
         ctl.wait_tree(lambda tree: find_session(tree, session).get("title") == "after-the-report")
@@ -144,10 +145,10 @@ def test_a_report_ends_15_seconds_after_the_last_one(ctl, session):
     ctl.wait_tree(lambda tree: find_session(tree, session).get("progress") == reported)
     time.sleep(9)
     repeated = time.monotonic()
-    program.write("\x1b]9;4;1;42\x07")
-    time.sleep(9)
-    assert find_session(ctl.tree(), session).get("progress") == reported, "the repeated report keeps it"
-    ctl.wait_tree(lambda tree: "progress" not in find_session(tree, session))
+    program.write("\x1b]9;4;1;42\x07\x1b]2;repeated\x07")
+    # the title comes after the report, so the report was read by then
+    ctl.wait_tree(lambda tree: find_session(tree, session).get("title") == "repeated")
+    ctl.wait_tree(lambda tree: "progress" not in find_session(tree, session), timeout=19)
     # upstream measures the 15 s on the wall clock, which can step a little
     assert time.monotonic() - repeated >= 14.5
 
