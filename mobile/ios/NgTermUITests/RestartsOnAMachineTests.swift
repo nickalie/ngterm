@@ -15,7 +15,7 @@ internal final class RestartsOnAMachineTests: XCTestCase {
     // past the time the app takes to show that the shell's job is armed
     private static let armDelay = 5
     // past the time the app takes to show the first new program, well inside the minute an attach settles in
-    private static let between = 12
+    private static let between = 25
     // long enough that the app's own reads of the machine, 3, 3, 4, 8 and 16 s apart, are 30 s apart
     private static let away = 38
     // past the time the machine's app takes to serve again
