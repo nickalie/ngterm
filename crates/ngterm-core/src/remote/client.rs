@@ -25,7 +25,7 @@ use super::frames::{
 use super::hub::{
     AGENT_KIND, COMPANION_PAGE_KIND, HELD_KINDS, LEAD_REPORT_KIND, LINK_CLICK_KIND, LINK_SNAPSHOT_KIND, NAME_KIND,
     NO_OVERLAYS_KIND, OFFER_ID_KIND, OPT_IN_KINDS, PAGE_ACCEPT_KIND, PAGE_CONTENT_KIND, PAGE_DETACHED_KIND,
-    PAGE_DOCUMENT_KIND, PAGE_EXPAND_KIND, PAGE_FILES_KIND, PAGE_KINDS, PAGE_LINKS_KIND, PAGE_TEXT_KIND,
+    PAGE_DOCUMENT_KIND, PAGE_EXPAND_KIND, PAGE_FILES_KIND, PAGE_KINDS, PAGE_LINKS_KIND, PAGE_PDF_KIND, PAGE_TEXT_KIND,
     PANE_INPUT_KIND, PICK_KINDS, PROGRESS_KINDS, SUPPORTED_KINDS, URL_OPEN_KIND, URL_OPEN_NAMES_KIND,
 };
 use super::origin_rename::{NOT_CONNECTED, NOT_PRESENTER, OriginRename, PendingRenames, TOO_LONG};
@@ -42,9 +42,9 @@ pub const STALE_AFTER: Duration = Duration::from_secs(30);
 pub const PAGES_UNSUPPORTED: &str = "pages are not shown on this Mac";
 
 /// The kinds this viewer's hello lists: every kind the build speaks, the page kinds only when it can show a handed-over
-/// page (`pages`: the web views are built in and can run), and with them the content and document pages
-/// ([`PAGE_CONTENT_KIND`], [`PAGE_DOCUMENT_KIND`]), the loopback forward ([`super::page_tunnel::TUNNEL_KIND`],
-/// [`super::page_tunnel::TUNNEL_NAMES_KIND`]), a
+/// page (`pages`: the web views are built in and can run), and with them the content, document and PDF pages
+/// ([`PAGE_CONTENT_KIND`], [`PAGE_DOCUMENT_KIND`], [`PAGE_PDF_KIND`]), the loopback forward
+/// ([`super::page_tunnel::TUNNEL_KIND`], [`super::page_tunnel::TUNNEL_NAMES_KIND`]), a
 /// headless origin's page companions ([`COMPANION_PAGE_KIND`]) and the page detach ([`PAGE_DETACHED_KIND`]), the last
 /// three extensions of this build, forwarded clicks ([`LINK_CLICK_KIND`]), whose pages come back as handed-over ones,
 /// with the snapshots that answer a click an `open` rule may take ([`LINK_SNAPSHOT_KIND`]), and a Markdown page's links ([`PAGE_LINKS_KIND`]). Upstream's hello lists them all; an origin a viewer leaves them
@@ -74,6 +74,7 @@ pub fn viewer_kinds(pages: bool) -> Vec<String> {
                     || [
                         PAGE_CONTENT_KIND,
                         PAGE_DOCUMENT_KIND,
+                        PAGE_PDF_KIND,
                         super::page_tunnel::TUNNEL_KIND,
                         super::page_tunnel::TUNNEL_NAMES_KIND,
                         COMPANION_PAGE_KIND,
@@ -1223,10 +1224,10 @@ mod tests {
         );
         let showing = viewer_kinds(true);
         assert!(
-            [PAGE_CONTENT_KIND, PAGE_DOCUMENT_KIND]
+            [PAGE_CONTENT_KIND, PAGE_DOCUMENT_KIND, PAGE_PDF_KIND]
                 .iter()
                 .all(|kind| showing.iter().any(|listed| listed == kind)),
-            "a viewer that shows pages builds content and document pages"
+            "a viewer that shows pages builds content, document and PDF pages"
         );
         assert_eq!(
             [true, false].map(|pages| viewer_kinds(pages).iter().any(|kind| kind == PAGE_LINKS_KIND)),

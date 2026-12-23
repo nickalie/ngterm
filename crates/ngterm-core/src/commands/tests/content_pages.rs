@@ -119,6 +119,7 @@ impl Files {
         std::fs::write(root.join("README.md"), "# notes\n\n![s](shot.png)\n").unwrap();
         std::fs::write(root.join("main.go"), "package main\n").unwrap();
         std::fs::write(root.join("pr.html"), "<p>review</p>").unwrap();
+        std::fs::write(root.join("paper.pdf"), "%PDF-1.7").unwrap();
         Self { _dir: dir, root }
     }
 
@@ -192,6 +193,7 @@ fn a_content_page_opens_on_a_presenter_that_builds_it() {
             "main.go",
             json!({"text": {"path": files.path("main.go"), "line": 3}}),
         ),
+        ("pdf", "paper.pdf", json!({"pdf": {"path": files.path("paper.pdf")}})),
     ] {
         let mut origin = content_origin(&SUPPORTED_KINDS);
         let response = open_content(&mut origin, flag, &files.path(name), |a| {
@@ -275,8 +277,6 @@ fn a_presenter_without_content_pages_keeps_the_refusal() {
 #[test]
 fn a_presenter_without_pdf_pages_keeps_the_refusal() {
     let files = Files::new();
-    let paper = files.root.join("paper.pdf");
-    std::fs::write(&paper, "%PDF-1.7").unwrap();
     let mut origin = content_origin(&kinds_without(&[PAGE_PDF_KIND]));
     assert_eq!(
         open_content(&mut origin, "pdf", &files.path("paper.pdf"), |_| {}),
@@ -297,11 +297,14 @@ fn a_presenter_without_pdf_pages_keeps_the_refusal() {
 #[test]
 fn a_content_page_is_probed_before_it_is_handed_over() {
     let files = Files::new();
+    std::fs::write(files.root.join("main.pdf"), "package main\n").unwrap();
     let mut origin = content_origin(&SUPPORTED_KINDS);
     for (flag, name, error) in [
         ("image", "missing.png", "unreadable image"),
         ("markdown", "missing.md", "unreadable markdown file"),
         ("text", "missing.go", "unreadable text file"),
+        ("pdf", "missing.pdf", "unreadable pdf file"),
+        ("pdf", "main.pdf", "not a pdf file"),
     ] {
         assert_eq!(
             open_content(&mut origin, flag, &files.path(name), |_| {}),
@@ -541,4 +544,10 @@ fn a_headless_origin_probes_a_content_page_before_handing_it_over() {
         .ok
     );
     assert_eq!(request(&origin)["textLog"], json!({"tail": 5_000, "follow": true}));
+    assert!(origin.overlay(SessionCmd::OverlayClose, |_| {}).ok);
+    assert!(open_content(&mut origin, "pdf", &files.path("paper.pdf"), |_| {}).ok);
+    assert_eq!(
+        request(&origin)["source"],
+        json!({"pdf": {"path": files.path("paper.pdf")}})
+    );
 }

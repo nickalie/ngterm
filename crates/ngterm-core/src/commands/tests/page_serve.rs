@@ -974,6 +974,39 @@ fn content_pages_serve_their_own_files_under_their_caps() {
     );
 }
 
+/// A PDF page serves its own file alone, checked again at each read: a file that is no PDF any more, or that grew past the
+/// cap, is refused, and the page has no bridge.
+#[test]
+fn a_pdf_page_serves_its_own_checked_file_and_nothing_else() {
+    let mut served = Served::content();
+    let paper = served.docs.join("paper.pdf");
+    std::fs::write(&paper, "%PDF-1.7").unwrap();
+    std::fs::write(served.docs.join("other.pdf"), "%PDF-1.7").unwrap();
+    let page = served.open_content("pdf", "paper.pdf");
+    let channel = served.channel(&page);
+    assert_eq!(
+        served.serve(&channel, &["paper.pdf", "other.pdf"]),
+        [
+            (Some("application/pdf".to_owned()), b"%PDF-1.7".to_vec(), None),
+            (None, Vec::new(), Some("file is outside the page's folder".to_owned())),
+        ]
+    );
+    served.send(&channel, &bridge(4, r#"{"cmd":"tree"}"#));
+    assert_eq!(
+        channel.fake.frame(),
+        Some(PageServeFrame::Failure {
+            id: 4,
+            error: "this page has no bridge".to_owned()
+        })
+    );
+    let refusal = |served: &mut Served| served.serve(&channel, &["paper.pdf"])[0].2.clone();
+    std::fs::write(&paper, "<html>").unwrap();
+    assert_eq!(refusal(&mut served).as_deref(), Some("not a pdf file"));
+    let file = std::fs::File::create(&paper).unwrap();
+    file.set_len(crate::html::pdf_page::MAX_BYTES as u64 + 1).unwrap();
+    assert_eq!(refusal(&mut served).as_deref(), Some("file is too large for the page"));
+}
+
 /// Upstream's `testAMarkdownPageServesOnlyPicturesFromItsFolder`: its own file, and any file of its folder only when its
 /// bytes are a picture, whatever its name; nothing outside the folder.
 #[test]

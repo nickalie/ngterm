@@ -571,12 +571,12 @@ script) as a page of ngterm.
 **Conformance:** `--pdf` refusals, `open *.pdf` rules, the `page.pdf` kind, a file over 64 MB, a file without `%PDF-`;
 `since("0.46.0")`.
 
-- [ ] `session overlay open --pdf` and a click on a .pdf file open a PDF page. The page loads only its own address and
+- [x] `session overlay open --pdf` and a click on a .pdf file open a PDF page. The page loads only its own address and
   gives web links to the system.
-- [ ] A viewer gets the bytes from the origin through the page channel, with the 64 MB limit.
-- [ ] Commit 1: core and wire with the kind not listed. Commit 2: each engine. The kind goes in the hello only when
+- [x] A viewer gets the bytes from the origin through the page channel, with the 64 MB limit.
+- [x] Commit 1: core and wire with the kind not listed. Commit 2: each engine. The kind goes in the hello only when
   all three engines show the page.
-- [ ] Checks: `cargo test` and clippy for `ngterm-core`, `ngterm-gpui`, `ngterm-wpe`, `ngterm-ctl`; new tests for the
+- [x] Checks: `cargo test` and clippy for `ngterm-core`, `ngterm-gpui`, `ngterm-wpe`, `ngterm-ctl`; new tests for the
   new code, with the Swift cases named above; the conformance cases of the Conformance line; the Windows and macOS
   jobs of CI for the code that is different on these OSes.
 

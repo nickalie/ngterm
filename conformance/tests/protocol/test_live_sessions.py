@@ -2027,6 +2027,63 @@ def test_a_forwarded_click_on_a_json_lines_file_opens_a_text_page(live, tmp_path
             wait_frame(presenter.read, "page.close", presenter.send)
 
 
+# A presenter that also shows a PDF file lists `page.pdf` (#1155).
+PDF_PRESENTER_KINDS = [*LINK_CLICK_PRESENTER_KINDS, "page.pdf"]
+
+
+@LIVE_IN_ANY_SHELL
+@pytest.mark.since("0.46.0")
+@pytest.mark.covers(
+    "session.overlay.open",
+    "session.overlay.page.serve",
+    "live.present",
+    "field:tree.session.remoteOverlays",
+    streams=("live.present", "session.overlay.page.serve"),
+)
+def test_a_pdf_page_goes_only_to_a_presenter_listing_page_pdf(live, tmp_path):
+    """A presenter without `page.pdf` gets a refusal of the command and of a forwarded click. One with it gets the page,
+    and its channel serves the page's own file, checked again at each read (#1155)."""
+    paper, fake = tmp_path / "paper.pdf", tmp_path / "fake.pdf"
+    paper.write_bytes(b"%PDF-1.7\npaper\n")
+    fake.write_bytes(b"<html>")
+    with _page_presenter(live, LINK_CLICK_PRESENTER_KINDS) as (sid, presenter, gen):
+        assert_error(live.request("session.overlay.open", sid, pdf=str(paper)), NO_PAGES)
+        _forward_click(presenter, gen, 2, str(paper), _pane_id(live, sid))
+        refused = wait_frame(presenter.read, "link.refused", presenter.send)
+        assert refused["link"] == {"reason": "notOpened"}
+        node = find_session(live.tree(), sid)
+        assert "remoteOverlays" not in node and node["overlay"] is False
+    with _page_presenter(live, PDF_PRESENTER_KINDS) as (sid, presenter, gen):
+        page_id, request = _handed_over(live, sid, presenter, pdf=str(paper))
+        # macOS's /private/var/... goes as /var/..., as upstream's Foundation standardizes it
+        sent = foundation_resolved(str(paper))
+        assert request["source"] == {"pdf": {"path": sent}}
+        assert_absent(request, "sizePercent", "width", "height")
+        assert_subset(find_session(live.tree(), sid)["htmlOverlays"][0], {"id": page_id, "remote": True})
+        with live.stream("session.overlay.page.serve", request["token"]) as helper:
+            assert helper.reply.ok, helper.reply.raw
+            helper.send({"kind": "resource", "id": 1, "path": sent})
+            assert _transfer(helper, 1) == ("application/pdf", paper.read_bytes(), None)
+            helper.send({"kind": "resource", "id": 2, "path": os.path.join(os.path.dirname(sent), "fake.pdf")})
+            assert _transfer(helper, 2) == (None, b"", "file is outside the page's folder")
+            paper.write_bytes(b"<html>")
+            helper.send({"kind": "resource", "id": 3, "path": sent})
+            assert _transfer(helper, 3) == (None, b"", "not a pdf file")
+            helper.send({"kind": "bridge", "id": 4, "request": json.dumps({"cmd": "tree"})})
+            assert helper.read() == {"kind": "failure", "id": 4, "error": "this page has no bridge"}
+        assert_ok(live.request("session.overlay.close", sid))
+        wait_frame(presenter.read, "page.close", presenter.send)
+        paper.write_bytes(b"%PDF-1.7\npaper\n")
+        _forward_click(presenter, gen, 2, str(fake), _pane_id(live, sid))
+        refused = wait_frame(presenter.read, "link.refused", presenter.send)
+        assert refused["link"] == {"reason": "notOpened"}, "the origin refuses a file that is no pdf"
+        _forward_click(presenter, gen, 3, str(paper), _pane_id(live, sid))
+        request = wait_frame(presenter.read, "page.request", presenter.send)["page"]
+        assert request["source"] == {"pdf": {"path": str(paper)}}, "the path as clicked"
+        assert_ok(live.request("session.overlay.close", sid))
+        wait_frame(presenter.read, "page.close", presenter.send)
+
+
 # A presenter that runs its own `open` rules on the files it clicks lists `link.snapshot` (#1051).
 SNAPSHOT_PRESENTER_KINDS = [*LINK_CLICK_PRESENTER_KINDS, "link.snapshot"]
 
@@ -2076,6 +2133,28 @@ def test_a_booked_click_a_selector_takes_is_offered_one_read_of_its_file(live, t
         assert request["source"] == {"markdown": {"path": str(readme)}}
         assert_ok(live.request("session.overlay.close", sid))
         wait_frame(presenter.read, "page.close", presenter.send)
+
+
+@LIVE_IN_ANY_SHELL
+@pytest.mark.since("0.46.0")
+@pytest.mark.covers("live.present", "field:tree.session.remoteOverlays", streams=("live.present",))
+def test_a_booked_click_on_a_pdf_file_follows_the_open_rules(live, tmp_path):
+    """A clicked `.pdf` file that an `open *.pdf` selector takes is offered as its bytes, with no page. A file over the
+    64 MB limit of a PDF page is refused (#1155)."""
+    paper, big = tmp_path / "paper.pdf", tmp_path / "big.pdf"
+    paper.write_bytes(b"%PDF-1.7\n")
+    with big.open("wb") as handle:
+        handle.write(b"%PDF-1.7\n")
+        handle.truncate((64 << 20) + 1)
+    with _page_presenter(live, [*SNAPSHOT_PRESENTER_KINDS, "page.pdf"]) as (sid, presenter, gen):
+        pane = _pane_id(live, sid)
+        _booked_click(presenter, gen, 2, str(paper), pane, str(uuid.uuid4()).upper(), ["*.pdf"])
+        offer = wait_frame(presenter.read, "link.snapshot", presenter.send)["link"]
+        assert (offer["name"], offer["size"]) == ("paper.pdf", 9)
+        _booked_click(presenter, gen, 3, str(big), pane, str(uuid.uuid4()).upper(), ["*.pdf"])
+        refused = wait_frame(presenter.read, "link.refused", presenter.send)["link"]
+        assert refused["reason"] == "notOpened"
+        assert "remoteOverlays" not in find_session(live.tree(), sid)
 
 
 # The origin's claim window for an offered file, and a margin past it.

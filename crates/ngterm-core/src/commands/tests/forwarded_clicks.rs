@@ -100,6 +100,7 @@ fn each_page_kind_a_forwarded_click_names_reaches_the_presenter() {
         ("shot.png", "image"),
         ("main.go", "text"),
         ("pr.html", "document"),
+        ("paper.pdf", "pdf"),
     ] {
         let (mut origin, files) = origin();
         let (left, _) = identities(&origin);
@@ -291,7 +292,7 @@ fn a_forwarded_page_the_presenter_cannot_build_keeps_the_hidden_page() {
 /// open here, so the click is refused and nothing opens on either machine.
 #[test]
 fn a_click_on_a_session_led_from_the_origin_is_refused_for_every_page_kind() {
-    for name in ["README.md", "shot.png", "main.go", "pr.html"] {
+    for name in ["README.md", "shot.png", "main.go", "pr.html", "paper.pdf"] {
         let (mut origin, files) = origin();
         let (left, _) = identities(&origin);
         set_lead(&mut origin.fixture().core, left, "leader");
@@ -300,6 +301,35 @@ fn a_click_on_a_session_led_from_the_origin_is_refused_for_every_page_kind() {
         assert_eq!(refusals(&origin), [json!("notOpened")], "{name}");
         assert!(requests(&origin).is_empty(), "{name}");
         assert!(!session_overlay_active(&origin), "{name}");
+    }
+}
+
+/// Upstream's `testAPdfClickThePresenterCannotShowOrTheOriginRefusesIsRefusedAndOpensNothing`, on an origin with web
+/// views and on a headless one, which must not hold the page for a later presenter.
+#[test]
+fn a_pdf_click_the_presenter_cannot_show_or_the_origin_refuses_opens_nothing() {
+    let older: Vec<&str> = SUPPORTED_KINDS
+        .into_iter()
+        .filter(|kind| *kind != crate::remote::hub::PAGE_PDF_KIND)
+        .collect();
+    for (headless, kinds, name) in [
+        (false, &older[..], "paper.pdf"),
+        (true, &older[..], "paper.pdf"),
+        (false, &SUPPORTED_KINDS[..], "fake.pdf"),
+        (true, &SUPPORTED_KINDS[..], "fake.pdf"),
+    ] {
+        let (mut origin, files) = origin_listing(kinds);
+        std::fs::write(files.root.join("fake.pdf"), "<html>").unwrap();
+        if headless {
+            origin.fixture().core.set_presenter_only();
+        }
+        let (left, _) = identities(&origin);
+        click(&mut origin, &files.path(name), left, "overlay");
+        assert_eq!(refusals(&origin), [json!("notOpened")], "{name} {headless}");
+        assert!(requests(&origin).is_empty(), "{name} {headless}");
+        assert!(!session_overlay_active(&origin), "{name} {headless}");
+        let session = origin.live.fixture.store().session(origin.session()).unwrap();
+        assert!(session.remote_overlays().slots().is_empty(), "{name} {headless}");
     }
 }
 

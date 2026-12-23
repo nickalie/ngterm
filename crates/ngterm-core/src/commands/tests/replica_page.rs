@@ -1987,6 +1987,7 @@ fn a_content_page_is_shown_as_a_replica_of_its_kind() {
             ReplicaContent::Text { line: Some(12) },
         ),
         (json!({"document": {"path": "/docs/pr.html"}}), ReplicaContent::Document),
+        (json!({"pdf": {"path": "/docs/r.pdf"}}), ReplicaContent::Pdf),
     ] {
         let mut replica = Replica::new();
         replica.request(Replica::page(source.clone()));
@@ -2021,6 +2022,7 @@ fn the_tree_reports_a_content_replica_by_its_kind() {
         (json!({"image": {"path": "/a.png", "width": 2, "height": 2}}), "image"),
         (json!({"markdown": {"path": "/a.md"}}), "markdown"),
         (json!({"document": {"path": "/a.html"}}), "document"),
+        (json!({"pdf": {"path": "/a.pdf"}}), "pdf"),
     ] {
         let mut replica = Replica::new();
         replica.request(Replica::page(source));

@@ -345,7 +345,7 @@ pub const OFFER_ID_KIND: &str = "offer.id";
 /// viewer ([`PresentationHub::send_to_owner`]) is refused when its kind is listed here but missing from that viewer's
 /// hello, so an older viewer leaves that work on the origin. Published state ([`PresentationHub::publish`])
 /// goes to every viewer whatever its hello listed, as upstream's; this build's [`OPT_IN_KINDS`] are the exception.
-pub const SUPPORTED_KINDS: [&str; 50] = [
+pub const SUPPORTED_KINDS: [&str; 51] = [
     "status",
     "hud",
     "notify",
@@ -360,6 +360,7 @@ pub const SUPPORTED_KINDS: [&str; 50] = [
     OVERLAY_POINTS_KIND,
     PAGE_CONTENT_KIND,
     PAGE_DOCUMENT_KIND,
+    PAGE_PDF_KIND,
     PAGE_LINKS_KIND,
     STATUS_SHAPES_KIND,
     STATUS_CHECKMARK_KIND,
@@ -2130,6 +2131,7 @@ mod tests {
                 "overlay.points",
                 "page.content",
                 "page.document",
+                "page.pdf",
                 "page.links",
                 "status.shapes",
                 "status.checkmark",
