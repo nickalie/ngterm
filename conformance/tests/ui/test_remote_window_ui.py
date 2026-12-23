@@ -20,7 +20,7 @@ from agterm_conformance import clock
 from agterm_conformance.match import assert_ok, find_session, session_ids
 from agterm_conformance.plugin import Ctl
 from agterm_conformance.remote_origin import ORIGIN_HOST
-from agterm_conformance.wait import WaitTimeout, wait_until
+from agterm_conformance.wait import WaitTimeout, wait_remotes, wait_until
 
 pytestmark = [
     pytest.mark.requires("posix-command-line", reason="the stand-in ssh is a POSIX shell script"),
@@ -185,8 +185,9 @@ def test_the_menu_asks_which_desktop_window_and_its_clear_menu_clears_that_windo
     the host, not those of the host's other windows or this machine's."""
     origin, viewer = Ctl(remote_origin.instance), remote_viewer
     ui = ui_for(viewer)
-    (viewer.instance.state_dir / "config").mkdir(exist_ok=True)
-    (viewer.instance.state_dir / "config" / "remotes.conf").write_text(f"{ORIGIN_HOST} Origin\n")
+    conf = viewer.instance.state_dir / "config" / "remotes.conf"
+    # until the app has checked the first host, the menu keeps the empty list, as upstream's does
+    wait_remotes(viewer, conf, f"{ORIGIN_HOST} Origin\n", [{"destination": ORIGIN_HOST, "label": "Origin"}])
     nodes = assert_ok(origin.request("window.list"))["windows"]
     (shown,) = [node for node in nodes if node["open"] and not node.get("remote")]
     other = assert_ok(origin.request("window.new", name="notes"))["id"]

@@ -13,7 +13,7 @@ from agterm_conformance.agterm_mac import AgtermWorld
 from agterm_conformance.link_clicks import active, ctrl_click, fill, shot
 from agterm_conformance.match import assert_ok, find_session, sessions
 from agterm_conformance.plugin import Cli
-from agterm_conformance.wait import wait_text, wait_until
+from agterm_conformance.wait import wait_remotes, wait_text, wait_until
 
 pytestmark = [
     pytest.mark.requires(
@@ -52,9 +52,14 @@ def studio(world):
 @pytest.fixture
 def viewer(launch, world):
     ctl = launch(path_prefix=[world.client.bin])
-    (ctl.instance.state_dir / "config").mkdir(exist_ok=True)
-    (ctl.instance.state_dir / "config" / "remotes.conf").write_text("agterm:studio Studio\n")
+    _list_remote(ctl, "agterm:studio", "Studio")
     return ctl
+
+def _list_remote(ctl, host, label):
+    """`host` in `remotes.conf`, once the app has checked it: until then the menu keeps the previous list, as upstream's
+    does, so the first host leaves Attach Remote off."""
+    conf = ctl.instance.state_dir / "config" / "remotes.conf"
+    wait_remotes(ctl, conf, f"{host} {label}\n", [{"destination": host, "label": label}])
 
 def _remote_rows(ctl):
     return [s for s in sessions(ctl.tree()) if s.get("remoteHost") is not None]
@@ -258,8 +263,7 @@ def test_attach_remote_on_a_host_running_both_apps_lists_both_marks_agterms_and_
     own = sessions(origin.tree())[0]
     build = mac.add_session("from-agterm")
     viewer = launch(path_prefix=[world.client.bin])
-    (viewer.instance.state_dir / "config").mkdir(exist_ok=True)
-    (viewer.instance.state_dir / "config" / "remotes.conf").write_text("both Both\n")
+    _list_remote(viewer, "both", "Both")
     ui = ui_for(viewer)
     ui.menu("File", "Attach Remote…")
     ui.find("pick-palette")
