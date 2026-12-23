@@ -211,11 +211,12 @@ NAME_TEXTS: Mapping[str, str] = {
     ),
 }
 
-# Platform-neutral replica ownership wording, where upstream names its two Macs.
+# Platform-neutral wording for the viewer and the origin, where upstream names its two Macs.
 PLATFORM_TEXTS: Mapping[str, str] = {
     "--width/--height are not supported for an overlay this computer shows for another computer; resize it on that computer": (
         "--width/--height are not supported for an overlay this Mac shows for another Mac; resize it on that Mac"
     ),
+    "another computer presents this session": "another Mac presents this session",
 }
 
 UPSTREAM = Vocabulary(

@@ -1,7 +1,8 @@
 //! A rename of a session attached from another machine, which runs on its origin over the presentation stream (upstream's
 //! `RemotePresentationClient.rename`, `AppStore.renameSession(_:to:origin:)` and `RenameError`, #1196). The row shows the
-//! new name after the origin confirms it, and a refusal changes nothing. An origin that does not list
-//! [`NAME_KIND`](super::hub::NAME_KIND), and a page or remote window row, keep the rename on this machine.
+//! new name after the origin confirms it, and a refusal changes nothing. A page row, and a row whose origin does not list
+//! [`NAME_KIND`](super::hub::NAME_KIND), keep the rename on this machine. A remote window's row is renamed by the
+//! window's server, as an operation of the window (`commands::remote_window`).
 
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex, PoisonError};
@@ -18,7 +19,7 @@ use crate::dispatch::Dispatched;
 use crate::error::ControlError;
 use crate::resolve::Resolver;
 
-pub const NOT_PRESENTER: &str = "another Mac presents this session";
+pub const NOT_PRESENTER: &str = "another computer presents this session";
 pub const NOT_CONNECTED: &str = "the origin of this session is not connected";
 pub const UNCONFIRMED: &str = "the origin did not confirm the rename";
 pub const CLOSING: &str = "the session is closing on its origin";

@@ -872,6 +872,7 @@ it no longer does:
 | upstream | Rust build |
 |---|---|
 | `--width/--height are not supported for an overlay this Mac shows for another Mac; resize it on that Mac` | the same refusal naming “this computer”, “another computer” and “that computer” on every ngterm platform |
+| `another Mac presents this session` (a rename from a viewer that does not present the session) | `another computer presents this session` on every ngterm platform; the refusal of an agterm origin keeps upstream's words (`ngterm-core`'s `remote/origin_rename.rs`) |
 | `infocmp exited N: …` (`terminfo install`, the local dump failing) | `could not read <file>: <reason>`: the CLI decompiles the staged compiled entry itself on every OS (`ngterm-ctl`'s `terminfo/source.rs`, a port of ncurses' entry reader and `infocmp -x`'s layout), since Windows has no `infocmp` |
 | `the agterm on HOST is too old to open clicked files` (a forwarded click's `originTooOld` panel) | the same text naming `ngterm` (`ngterm-core`'s `remote/link_click.rs`) |
 | `the agterm on HOST is too old for this`, `the agterm on HOST is too old to restart a pane from here` (a request on an attached row sent to its origin) | the same texts naming `ngterm` (`ngterm-core`'s `remote/attached.rs`, `remote/attached_route.rs`) |

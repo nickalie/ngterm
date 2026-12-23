@@ -171,6 +171,20 @@ fn a_mirror_that_leads_no_pane_is_refused() {
 }
 
 #[test]
+fn a_mirror_that_leads_a_pane_renames_the_session_on_the_origin() {
+    let mut viewer = viewer_with(false);
+    viewer.connect_listing(&NAMES, &json!({"name": "build"}));
+    let pane = viewer.session().pane_identity;
+    remote::set_lead(&mut viewer.fixture.core, pane, "leader");
+    viewer.fixture.core.commit();
+    let waits = begin(&mut viewer, "api");
+    assert_eq!(sent(&viewer), [json!({"id": 1, "name": "api"})]);
+    answer(&mut viewer, &json!({"id": 1, "name": "api"}));
+    assert!(answered(&mut viewer, waits).ok);
+    assert_eq!(shown(&viewer), "api");
+}
+
+#[test]
 fn an_origin_without_the_kind_keeps_the_rename_here() {
     let mut viewer = viewer_with(false);
     viewer.connect(&json!({"name": "build"}));

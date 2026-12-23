@@ -8,7 +8,7 @@ use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use ngterm_host::fakes::FakeSurface;
-use ngterm_proto::command::{LiveCmd, RecentCmd};
+use ngterm_proto::command::{LiveCmd, RecentCmd, SessionCmd};
 use ngterm_proto::{Args, Command, ControlLiveEndpoint, Request};
 use serde_json::{Value, json};
 use uuid::Uuid;
@@ -336,6 +336,24 @@ impl Launch {
             .flat_map(|workspace| workspace["sessions"].as_array().cloned().unwrap_or_default())
             .find(|node| node["id"] == json!(wire(row_id(number))))
             .expect("the restored row")
+    }
+
+    /// One frame on the stream of the first terminal row.
+    fn frame(&mut self, mut frame: Value, rev: i64) {
+        frame["gen"] = json!(5);
+        frame["rev"] = json!(rev);
+        let key = self.transport.0.borrow()[0].0.borrow().key.unwrap();
+        self.fixture.core.viewer_line(key, &serde_json::to_vec(&frame).unwrap());
+        self.fixture.core.commit();
+    }
+
+    /// The stream of the first terminal row connects to an origin that lists `kinds`.
+    fn connect(&mut self, kinds: &[&str], snapshot: &Value) {
+        let hello = json!({"version": 1, "kinds": kinds, "mode": "presenter"});
+        self.frame(json!({"kind": "hello", "hello": hello}), 0);
+        self.frame(json!({"kind": "snapshot", "snapshot": snapshot}), 1);
+        // a clock that runs ahead ends the stream as a quiet one
+        self.now = Instant::now();
     }
 
     /// The terminal of terminal row `number` runs its attach.
@@ -839,24 +857,72 @@ fn a_waiting_pane_whose_rows_stream_is_back_asks_the_machine_again() {
     assert_eq!(launch.node(1)["surfaces"][0]["reconnect"], json!({"failures": 1}));
     let asked = launch.runs("live tree");
 
-    let key = launch.transport.0.borrow()[0].0.borrow().key.unwrap();
-    for frame in [
-        json!({"kind": "hello", "gen": 5, "rev": 0,
-            "hello": {"version": 1, "kinds": ["status"], "mode": "presenter"}}),
-        json!({"kind": "snapshot", "gen": 5, "rev": 1, "snapshot": {}}),
-    ] {
-        launch
-            .fixture
-            .core
-            .viewer_line(key, &serde_json::to_vec(&frame).unwrap());
-        launch.fixture.core.commit();
-    }
+    launch.connect(&["status"], &json!({}));
 
     assert_eq!(launch.node(1)["surfaces"][0]["reconnect"], json!({"failures": 0}));
-    launch.now = Instant::now();
     launch.drive("the stream's return asks the machine again", |launch| {
         launch.runs("live tree") > asked
     });
+}
+
+/// The origin is an agterm, which sends no automatic name.
+#[test]
+fn a_name_cleared_on_the_origin_goes_from_a_restored_row_that_was_also_listed_under_it() {
+    let mut launch = Launch::new(|workspace, rows| vec![terminal(1, "one", workspace, rows[0], 0)]);
+    launch.answers(&[(1, "api")], &[1]);
+    launch.connect(&["name"], &json!({"name": "api"}));
+    launch.settled();
+    assert_eq!(launch.session(1).display_name(), "api");
+
+    launch.frame(json!({"kind": "name", "name": ""}), 2);
+    assert_eq!(launch.session(1).custom_name, None, "automatic naming");
+}
+
+#[test]
+fn a_listing_read_before_the_name_changed_does_not_bring_the_old_name_back() {
+    let old = &[(1, "old")];
+    let launch = |kinds: &[&str]| {
+        let mut launch = Launch::new(|workspace, rows| vec![terminal(1, "one", workspace, rows[0], 0)]);
+        launch.answers(old, &[1]);
+        launch.connect(kinds, &json!({"name": "old"}));
+        launch
+    };
+
+    for (accepted, shown) in [
+        (json!({"id": 1, "name": "api"}), "api"),
+        (json!({"id": 1, "name": "", "automaticName": "repo"}), "repo"),
+    ] {
+        let mut renamed = launch(&["name"]);
+        renamed.frame(json!({"kind": "presenter.granted"}), 2);
+        let request = Request {
+            cmd: Command::Session(SessionCmd::Rename),
+            target: Some(wire(row_id(1))),
+            args: Some(args(|a| a.name = accepted["name"].as_str().map(str::to_owned))),
+        };
+        assert!(matches!(
+            renamed.fixture.core.begin(&request),
+            Dispatched::Pending { .. }
+        ));
+        renamed.frame(json!({"kind": "rename.result", "rename": accepted}), 3);
+        renamed.settled();
+        assert_eq!(renamed.session(1).display_name(), shown);
+    }
+
+    let mut older_origin = launch(&["status"]);
+    older_origin.frame(json!({"kind": "name", "name": "api"}), 2);
+    older_origin.settled();
+    assert_eq!(older_origin.session(1).display_name(), "api");
+}
+
+/// An agterm gives no automatic name on the stream, so only its listing has it.
+#[test]
+fn a_listing_names_a_restored_row_whose_stream_gives_no_name() {
+    let mut launch = Launch::new(|workspace, rows| vec![terminal(1, "one", workspace, rows[0], 0)]);
+    launch.answers(&[(1, "repo")], &[1]);
+    launch.connect(&["name"], &json!({"name": ""}));
+    assert_eq!(launch.session(1).display_name(), "one", "the saved name until then");
+    launch.settled();
+    assert_eq!(launch.session(1).display_name(), "repo");
 }
 
 #[test]

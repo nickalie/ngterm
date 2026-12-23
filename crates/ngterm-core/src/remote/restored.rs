@@ -427,7 +427,7 @@ impl Core {
         if let Some(store) = self.library_mut().store_for_session_mut(row) {
             store.origin_checked(row);
             if let Some(name) = name {
-                store.apply_remote_name(name, row);
+                store.apply_listed_name(name, row);
             }
         }
         self.prune_pane_ends();

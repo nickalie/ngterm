@@ -494,7 +494,7 @@ def test_a_relaunch_shows_the_attached_rows_in_their_places_before_the_origin_an
 
 # `RenameError`
 NOT_CONNECTED = "the origin of this session is not connected"
-NOT_PRESENTER = "another Mac presents this session"
+NOT_PRESENTER = "another computer presents this session"
 
 
 def _named(ctl, sid, name):
@@ -549,7 +549,7 @@ def test_a_viewer_that_does_not_present_the_session_cannot_rename_it(presented):
 
     stream.send({"kind": "rename", "gen": answer["gen"], "rev": 1, "rename": {"id": 7, "name": "mirror"}})
     refused = wait_frame(stream.read, "rename.result", stream.send)
-    assert refused["rename"] == {"id": 7, "error": NOT_PRESENTER}
+    assert refused["rename"] == {"id": 7, "error": origin.vocabulary.text(NOT_PRESENTER)}
     assert find_session(origin.tree(), sid)["name"] == "presented"
 
     assert_ok(origin.request("session.rename", sid, name="renamed"))

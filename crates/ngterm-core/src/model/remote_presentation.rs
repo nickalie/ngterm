@@ -153,9 +153,8 @@ pub struct RemotePresentationState {
     /// A local rename or clear owns the row's name, even when it equals the origin's current name.
     /// Saved as `RemoteSessionSnapshot::local_name` and restored through `AppStore::rename_session`.
     pub(crate) name_overridden: bool,
-    /// The origin's manual name as this stream last gave it, empty for none; `None` before that, and from an origin
-    /// that gives only the name it shows.
-    origin_name: Option<String>,
+    /// The stream gave the session's name, so a listing, which can be older, no longer names the row.
+    stream_names: bool,
     pub connection: RemoteConnection,
     pub mode: PresentationMode,
     /// The origin's last layout.
@@ -218,7 +217,7 @@ impl RemotePresentationState {
         Self {
             binding,
             name_overridden: false,
-            origin_name: None,
+            stream_names: false,
             connection,
             mode: PresentationMode::Mirror,
             layout: None,
@@ -595,12 +594,21 @@ impl AppStore {
         }
     }
 
-    /// Takes the name the origin shows for the session, from a listing or from the stream of an origin without
+    /// Takes the name a listing gives the session, until the stream gave one.
+    pub fn apply_listed_name(&mut self, name: &str, id: Uuid) {
+        self.take_shown_name(name, false, id);
+    }
+
+    /// Takes the name the origin shows for the session, from the stream of an origin without
     /// [`NAME_KIND`](crate::remote::hub::NAME_KIND): a rename, and for a session never renamed there its automatic name,
-    /// the cwd's folder or, with names from terminal titles on, the title. The row shows it unless it was renamed here, and the
-    /// binding keeps it either way, so a saved row reattaches under the origin's current name. A blank name changes
-    /// nothing.
+    /// the cwd's folder or, with names from terminal titles on, the title. The row shows it unless it was renamed here,
+    /// and the binding keeps it either way, so a saved row reattaches under the origin's current name. A blank name
+    /// changes nothing.
     pub fn apply_remote_name(&mut self, name: &str, id: Uuid) {
+        self.take_shown_name(name, true, id);
+    }
+
+    fn take_shown_name(&mut self, name: &str, streamed: bool, id: Uuid) {
         let Some(name) = trimmed_or_none(&sanitized(name)) else {
             return;
         };
@@ -608,7 +616,10 @@ impl AppStore {
         let Some(remote) = session.remote_presentation.as_mut() else {
             return;
         };
-        remote.origin_name = None;
+        if remote.stream_names && !streamed {
+            return;
+        }
+        remote.stream_names = streamed;
         let mut saved = false;
         if let Some(origin) = remote.binding.origin.as_mut()
             && origin.session_name != name
@@ -646,22 +657,15 @@ impl AppStore {
             return;
         };
         let clean = |name: &str| trimmed_or_none(&sanitized(name));
-        let manual = clean(&name.name);
+        let given = clean(&name.name).or_else(|| name.automatic.as_deref().and_then(clean));
         let known = remote
             .binding
             .origin
             .as_ref()
             .and_then(|origin| clean(&origin.session_name));
-        let shown = manual
-            .clone()
-            .or_else(|| name.automatic.as_deref().and_then(clean))
-            // agterm sends no automatic name: the listing's stands until it is known to be a cleared manual one
-            .or_else(|| {
-                known
-                    .clone()
-                    .filter(|_| remote.origin_name.as_deref().is_none_or(str::is_empty))
-            });
-        remote.origin_name = Some(manual.unwrap_or_default());
+        // agterm sends no automatic name: the listing's stands until the stream gives a manual one, which a clear removes
+        let shown = given.clone().or_else(|| known.clone().filter(|_| !remote.stream_names));
+        remote.stream_names |= given.is_some();
         let overridden = remote.name_overridden;
         remote.name_overridden = overridden && !accepted;
         let follows = !remote.name_overridden;
