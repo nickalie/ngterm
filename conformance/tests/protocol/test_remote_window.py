@@ -1,12 +1,13 @@
 """What an app with windows answers about remote windows without Live sessions and before any ssh
 (`test_remote_window_mirror.py` opens a remote window over ssh): it serves its windows' catalogs only in Live sessions
-mode, so a hello, a catalog lookup and an operation id are refused with the reason; `window.remote.open` checks its
-host before any ssh, and the detach commands act only on a remote window's rows. The module shares one instance and
-changes nothing in it."""
+mode, so a hello, a catalog lookup and an operation id are refused with the reason (a command that takes no operation
+id refuses it for that instead); `window.remote.open` checks its host before any ssh, and the detach commands act only
+on a remote window's rows. The module shares one instance and changes nothing in it."""
 
 import pytest
 from agterm_conformance.client import NoResponse
 from agterm_conformance.match import assert_error, assert_ok, find_session, session_ids, window_ids
+from agterm_conformance.ported_ahead import ported_ahead
 
 UNKNOWN = "zzzz"
 # The machine's name opens the refusal: upstream's Mac says its own, the Rust build its host name.
@@ -62,17 +63,16 @@ def test_without_live_sessions_catalog_op_is_refused(ctl, args):
     _not_live(ctl.request("catalog.op", "op-1", window=window_ids(ctl.request("window.list"))[0], **args))
 
 
-@pytest.mark.covers("field:result.receipt", "session.rename", "workspace.new", "tree")
+@pytest.mark.covers("field:result.receipt", "session.rename", "workspace.new")
 def test_without_live_sessions_an_operation_id_is_refused_and_nothing_runs(ctl):
     """An operation id asks for a receipt, which an app with windows keeps only in Live sessions mode: it refuses the
-    id before the command runs, on any command, so no answer reads as a durable one."""
+    id before the command runs, so no answer reads as a durable one."""
     sid = _new(ctl)
     before = ctl.tree()
     name = find_session(before, sid)["name"]
     for cmd, target, args in [
         ("session.rename", sid, {"name": "renamed"}),
         ("workspace.new", None, {"name": "made"}),
-        ("tree", None, {}),
     ]:
         response = ctl.request(cmd, target, opID="op-1", epoch="E", **args)
         _not_live(response)
@@ -82,6 +82,25 @@ def test_without_live_sessions_an_operation_id_is_refused_and_nothing_runs(ctl):
     assert session_ids(after) == session_ids(before)
     assert len(after["tree"]["workspaces"]) == len(before["tree"]["workspaces"])
     assert_ok(ctl.request("session.close", sid))
+
+
+@pytest.mark.since("0.47.0")
+@pytest.mark.covers("tree", "session.status")
+def test_a_command_without_receipts_refuses_an_operation_id_before_the_live_sessions_check(ctl):
+    """A command that takes no operation id says so before the Live sessions check, and does not run."""
+    sid = _new(ctl)
+    before = find_session(ctl.tree(), sid)
+    for cmd, target, args in [("tree", None, {}), ("session.status", sid, {"status": "active"})]:
+        response = ctl.request(cmd, target, opID="op-1", epoch="E", **args)
+        assert_error(response, f"{cmd} takes no operation id")
+        assert response.result is None, response.raw
+    assert find_session(ctl.tree(), sid).get("status") == before.get("status")
+    assert_ok(ctl.request("session.close", sid))
+
+
+test_a_command_without_receipts_refuses_an_operation_id_below_the_level = ported_ahead(
+    test_a_command_without_receipts_refuses_an_operation_id_before_the_live_sessions_check
+)
 
 
 @pytest.mark.covers("window.remote.open")
