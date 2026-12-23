@@ -97,9 +97,7 @@ Linux build unless it names another OS.
   `--dangerously-bypass-hook-trust`, `-C` and a `-c` whose key is not a safe key and does not start with `model` or `tui`. Codex then comes back without
   `-a never`, `--approve-for-me`, `--dangerously-bypass-approvals-and-sandbox` and `-s danger-full-access`. With a
   `--profile`, whose file can turn the approvals and the sandbox off, it gets `-a on-request` and `-s read-only` if the
-  pin names no other (`agent/options/profile.rs`). The first is left out if the file has a policy that asks, and the
-  second if `default_permissions` applies, because `-s` turns it off.
-  Without a profile, it has the approvals and the sandbox of `config.toml`.
+  pin names no other. Without a profile, it has the approvals and the sandbox of `config.toml`.
 - A Live launch runs the pin in each pane whose live session is new, thus after a reboot or a lost server, before the
   captured command. Upstream ignores the pin in Live. A live session that survived ignores it too
   (`crates/ngterm-core/src/restore/spawn_plan.rs`). `ngterm-headless` does the same. The program returns to the login

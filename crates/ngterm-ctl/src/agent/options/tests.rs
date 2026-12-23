@@ -23,7 +23,7 @@ fn command(words: &[&str]) -> Options {
 fn repeated_at(place: &Place, agent: AgentKind, now: &[&str], words: &[&str]) -> String {
     let command = command(&[&[agent.name()], now].concat());
     let quoting = Quoting::of(Some("/bin/zsh"));
-    text(agent, &command.kept(agent, &argv(words), place), place, quoting).unwrap_or_default()
+    text(agent, &command.kept(agent, &argv(words), place), quoting).unwrap_or_default()
 }
 
 fn repeated_now(agent: AgentKind, now: &[&str], words: &[&str]) -> String {
@@ -543,10 +543,9 @@ fn codex_with_a_profile_and_without_a_limit_comes_back_in_modes_that_ask() {
 #[test]
 fn the_profile_of_a_codex_that_asks_does_not_give_its_access_back() {
     const YOLO: &str = "approval_policy = \"never\"\nsandbox_mode = \"danger-full-access\"";
-    const STRICT: &str = "approval_policy = \"untrusted\"\ndefault_permissions = \"no-secrets\"";
+    const STRICT: &str = "approval_policy = \"on-request\"";
     const ASKING: &str = "-p x -a on-request -s read-only";
     let asks = &["--permission-mode", "default"][..];
-    let lost = &["--disable", "shell_tool"][..];
     for (profile, base, now, words, expected) in [
         (Some(YOLO), "", asks, &[][..], ASKING),
         (Some(YOLO), "", asks, &["-a", "never"], ASKING),
@@ -574,23 +573,8 @@ fn the_profile_of_a_codex_that_asks_does_not_give_its_access_back() {
         (Some("no toml"), "", asks, &[], ASKING),
         (Some(""), "no toml", asks, &[], ASKING),
         (Some(STRICT), YOLO, asks, &[], "-p x"),
-        (Some(STRICT), "", asks, &["-a", "never"], "-p x"),
-        (Some(STRICT), "", &[], lost, "-p x"),
-        (
-            Some(""),
-            "default_permissions = \"no-secrets\"",
-            &[],
-            lost,
-            "-p x -a on-request",
-        ),
-        (Some(STRICT), YOLO, &[], lost, "-p x -s read-only"),
-        (
-            Some("default_permissions = \":danger-full-access\""),
-            "",
-            &[],
-            lost,
-            ASKING,
-        ),
+        (Some(STRICT), "", asks, &["-a", "never"], ASKING),
+        (Some("approval_policy = 1"), "", asks, &[], ASKING),
     ] {
         let home = tempfile::tempdir().unwrap();
         if let Some(profile) = profile {
