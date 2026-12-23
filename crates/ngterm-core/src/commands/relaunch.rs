@@ -21,6 +21,7 @@
 use std::collections::HashSet;
 use std::fmt;
 use std::fs;
+use std::rc::Rc;
 use std::time::{Duration, Instant};
 
 use ngterm_host::ProcessTable;
@@ -65,6 +66,16 @@ pub struct PaneSpawn {
     pub seed: LaunchSeed,
 }
 
+/// The clock that times [`EXIT_CAPTURE_BUDGET`] (tests set it).
+#[derive(Clone)]
+pub(crate) struct ExitClock(pub(crate) Rc<dyn Fn() -> Instant>);
+
+impl Default for ExitClock {
+    fn default() -> Self {
+        Self(Rc::new(Instant::now))
+    }
+}
+
 /// The restore state of the running app.
 #[derive(Default)]
 pub(crate) struct RestoreRuntime {
@@ -89,6 +100,7 @@ pub(crate) struct RestoreRuntime {
     /// Moves when a capture, a clear or a pane restart settles the captured commands and when a pass starts, so a sample
     /// read before it is dropped (`restore::autosave`).
     pub(crate) capture_generation: u64,
+    pub(crate) exit_clock: ExitClock,
 }
 
 impl fmt::Debug for RestoreRuntime {
@@ -474,8 +486,9 @@ impl Core {
             }
             return;
         }
-        let deadline = Instant::now() + EXIT_CAPTURE_BUDGET;
-        let count = self.capture_windows(ids, CaptureKind::Exit, &|| Instant::now() < deadline);
+        let ExitClock(now) = self.restore.exit_clock.clone();
+        let deadline = now() + EXIT_CAPTURE_BUDGET;
+        let count = self.capture_windows(ids, CaptureKind::Exit, &|| now() < deadline);
         tracing::debug!(count, "exit capture");
     }
 

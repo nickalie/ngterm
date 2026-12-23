@@ -310,10 +310,14 @@ impl Launch {
         panic!("{what}: {:?}", self.studio.lines.lock().unwrap());
     }
 
-    /// Ticks until the running check ended, one way or the other.
+    /// Ticks until the running check and the listing for the rows of an older build ended, one way or the other: a
+    /// failure read after a test moved `now` sets a retry that `now` never reaches.
     fn settle(&mut self) {
         self.drive("the check ends", |launch| {
-            launch.fixture.core.origin_checks_pending() != Some(true) && launch.runs("live tree") > 0
+            let core = &launch.fixture.core;
+            core.origin_checks_pending() != Some(true)
+                && core.relaunch_pending() != Some(true)
+                && launch.runs("live tree") > 0
         });
     }
 

@@ -113,7 +113,7 @@ impl Core {
     }
 
     /// Whether a listing is in flight (`Some(true)`), only waiting for its retry (`Some(false)`), or none is left.
-    pub(super) fn relaunch_pending(&self) -> Option<bool> {
+    pub(crate) fn relaunch_pending(&self) -> Option<bool> {
         let reads = &self.remote.viewer.relaunch_reads;
         (!reads.is_empty()).then(|| reads.iter().any(|read| read.answer.is_some()))
     }

@@ -149,6 +149,12 @@ fn short_tempdir() -> tempfile::TempDir {
     dir.unwrap()
 }
 
+/// Stops the clock of the exit capture of `core`, so a stall of the host cannot use up its budget.
+fn stop_exit_clock(core: &mut Core) {
+    let now = std::time::Instant::now();
+    core.restore.exit_clock = crate::commands::relaunch::ExitClock(std::rc::Rc::new(move || now));
+}
+
 /// A core over `library` with `settings`, kept in memory.
 fn core_over(library: WindowLibrary, settings: AppSettings) -> Core {
     Core::new(

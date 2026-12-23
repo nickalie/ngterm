@@ -308,6 +308,7 @@ fn quit_with_three_captured_panes(dir: &Path) -> [Uuid; 4] {
     for (id, pgid) in [(held, 100), (plain, 110), (typed, 130)] {
         install(&mut core, id, Some(pgid));
     }
+    super::stop_exit_clock(&mut core);
     core.capture_on_exit();
     assert!(core.save_all());
     [seeded, held, plain, typed]
@@ -431,6 +432,7 @@ fn a_window_close_clears_its_captures_unless_it_is_the_last() {
     core.close_window(first);
     let _ = core.commit();
     assert!(!file(first).contains("vim"), "{}", file(first));
+    super::stop_exit_clock(&mut core);
     core.close_window(second);
     let _ = core.commit();
     assert!(file(second).contains("sleep"), "{}", file(second));
@@ -647,6 +649,7 @@ fn a_forced_mode_is_the_next_launchs_and_leaves_the_settings_alone() {
         .set_process_table(Box::new(processes()), Some("sh".to_owned()));
     let session = fixture.sessions[0];
     install(&mut fixture.core, session, Some(101));
+    super::stop_exit_clock(&mut fixture.core);
     fixture.core.capture_on_exit();
     let captured = fixture
         .store()

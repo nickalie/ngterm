@@ -53,6 +53,7 @@ fn processes(cwd: &Path) -> FakeProcessTable {
 fn launched(dir: &Path, mode: RestoreMode) -> (Core, Uuid) {
     let mut core = persistent_core(dir, settings(mode));
     core.set_restore_launch(RestoreLaunchDecision::new(mode, None));
+    super::stop_exit_clock(&mut core);
     let session = core.library().all_open_sessions()[0].id();
     (core, session)
 }

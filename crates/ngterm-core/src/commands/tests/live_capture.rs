@@ -1,9 +1,9 @@
 //! The quit capture of live panes (upstream's `AppDelegateCaptureTests` over `ZmxClient`'s capture listing, #918): it
 //! lists the daemons' leaders once, within [`EXIT_LISTING_TIMEOUT`], and reads every live pane through that listing.
 
+use std::rc::Rc;
 use std::sync::{Arc, Mutex, PoisonError};
-use std::thread;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use ngterm_host::fakes::{FakeProcessTable, FakeSessionHost, FakeSurface};
 use ngterm_host::{HostError, KillOutcome, LiveScreen, LiveSessionRecord, ProcessStat, SessionHost};
@@ -11,22 +11,25 @@ use uuid::Uuid;
 
 use super::Fixture;
 use super::live::{install, resources};
+use crate::commands::relaunch::ExitClock;
 use crate::live::daemon_name;
 use crate::model::StatusPane;
 use crate::pane_env::uuid_string;
 use crate::persist::RestoreMode;
-use crate::{EXIT_CAPTURE_BUDGET, EXIT_LISTING_TIMEOUT};
+use crate::{Core, EXIT_CAPTURE_BUDGET, EXIT_LISTING_TIMEOUT};
 
 /// The daemon's shell, the leader its listing reports.
 const SHELL: i32 = 100;
 /// The program that shell runs in the foreground.
 const JOB: i32 = 300;
 
-/// A host whose listings take `delay` and that records each: `None` for an unbounded [`SessionHost::list`], the
-/// timeout for a [`SessionHost::list_within`].
+/// A host whose listings take `delay` on the exit clock ([`SlowListHost::times`]) and that records each: `None` for an
+/// unbounded [`SessionHost::list`], the timeout for a [`SessionHost::list_within`].
 struct SlowListHost {
     inner: Arc<FakeSessionHost>,
     delay: Duration,
+    /// How long the listings took so far.
+    spent: Mutex<Duration>,
     listings: Mutex<Vec<Option<Duration>>>,
 }
 
@@ -35,8 +38,15 @@ impl SlowListHost {
         Self {
             inner: Arc::new(FakeSessionHost::new()),
             delay,
+            spent: Mutex::default(),
             listings: Mutex::new(Vec::new()),
         }
+    }
+
+    /// Makes the listings the only thing that takes time from the exit budget of `core`.
+    fn times(self: &Arc<Self>, core: &mut Core) {
+        let (host, start) = (Arc::clone(self), Instant::now());
+        core.restore.exit_clock = ExitClock(Rc::new(move || start + *host.spent.lock().unwrap()));
     }
 
     fn listings(&self) -> Vec<Option<Duration>> {
@@ -48,7 +58,7 @@ impl SlowListHost {
             .lock()
             .unwrap_or_else(PoisonError::into_inner)
             .push(timeout);
-        thread::sleep(timeout.map_or(self.delay, |timeout| timeout.min(self.delay)));
+        *self.spent.lock().unwrap() += timeout.map_or(self.delay, |timeout| timeout.min(self.delay));
         if timeout.is_some_and(|timeout| timeout < self.delay) {
             return Err(HostError("the listing outran its timeout".to_owned()));
         }
@@ -103,6 +113,7 @@ impl SessionHost for SlowListHost {
 fn quitting(host: &Arc<SlowListHost>, live: bool) -> (Fixture, Uuid, tempfile::TempDir) {
     let mut fixture = Fixture::new(0);
     let resources = resources();
+    host.times(&mut fixture.core);
     install(&mut fixture.core, host, resources.path(), RestoreMode::Live);
     fixture.core.force_restore_mode(RestoreMode::Live);
     let session = fixture.sessions[0];
@@ -226,6 +237,7 @@ struct LivePanes {
 fn three_live_panes(host: &Arc<SlowListHost>, configured: RestoreMode, unlisted: Option<usize>) -> LivePanes {
     let mut fixture = Fixture::new(2);
     let resources = resources();
+    host.times(&mut fixture.core);
     install(&mut fixture.core, host, resources.path(), RestoreMode::Live);
     fixture.core.force_restore_mode(configured);
     let table = FakeProcessTable::default();
