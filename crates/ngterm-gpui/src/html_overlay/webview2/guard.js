@@ -48,26 +48,36 @@
   }
   const clipboardData = bound(Object.getOwnPropertyDescriptor(ClipboardEvent.prototype, 'clipboardData').get);
   const files = bound(Object.getOwnPropertyDescriptor(DataTransfer.prototype, 'files').get);
+  const types = bound(Object.getOwnPropertyDescriptor(DataTransfer.prototype, 'types').get);
   const count = bound(Object.getOwnPropertyDescriptor(FileList.prototype, 'length').get);
   const fileAt = bound(FileList.prototype.item);
   const fileName = bound(Object.getOwnPropertyDescriptor(File.prototype, 'name').get);
   const textOf = bound(DataTransfer.prototype.getData);
+  let report = null;
+  let menuPaste = false;
   const guardPaste = (event) => {
-    let pasted = 0;
+    const host = event.isTrusted ? report : null;
+    let carries = false;
+    let unseen = false;
     let imageBesideText = false;
     try {
       const data = clipboardData(event);
-      pasted = data ? count(files(data)) : 0;
+      const pasted = files(data);
+      carries = count(pasted) > 0;
+      // a plain-text paste hides the clipboard's files
+      unseen = host !== null && types(data).length === 0;
       // the engines give a copied bitmap this name
-      imageBesideText = pasted === 1 && fileName(fileAt(files(data), 0)) === 'image.png' && textOf(data, 'text/plain') !== '';
+      imageBesideText = count(pasted) === 1 && fileName(fileAt(pasted, 0)) === 'image.png' && textOf(data, 'text/plain') !== '';
     } catch (error) {}
-    if (!pasted) return;
+    if (!carries && !unseen) return;
     if (!imageBesideText) preventDefault(event);
     stopImmediatePropagation(event);
+    if (host) host();
   };
   const watch = () => {
     listen(window, 'click', guardClick, true);
     listen(window, 'paste', guardPaste, true);
+    if (menuPaste) listen(window, 'beforepaste', preventDefault, true);
   };
   watch();
   // document.open(), also the one a late write() implies, removes the window's listeners
@@ -76,4 +86,5 @@
       try { return apply(original, target, rest); } finally { watch(); }
     });
   }
+  return (hear, menu) => { report = hear; menuPaste = menu; watch(); };
 })();

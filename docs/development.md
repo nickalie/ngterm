@@ -679,9 +679,8 @@ and how this build does it where the OS matters:
   event on `window` for each drop or paste, and its `detail` is `{paths, kind, x, y}`: `kind` is `drop` or `paste`, and
   a drop has its point in CSS pixels. An image alone becomes a PNG file. A page of another machine gets the paths there:
   the files go to its `ngtermctl paste receive` first, with the same limits. Such a page opens only on a viewer that
-  lists `page.accept`, and tree `acceptFiles` reads the option back. Not covered: an image dragged alone on Linux and
-  Windows, where the drag carries no file, and a paste while an iframe of the page has the focus on Windows and macOS
-  (`ngterm-gpui` `html_overlay::files`).
+  lists `page.accept`, and tree `acceptFiles` reads the option back. conformance/docs/rust-build.md lists what differs
+  from upstream and what an OS does not cover (`ngterm-gpui` `html_overlay::files`).
 - Live panes (v0.44 and v0.45): a session restart that its new shell confirms after the 10 s reply still reaches
   every viewer; the attach client writes a session's last output before it stops; a split hidden after a relaunch
   keeps its mail while its live session runs, and its pane becomes the primary when the primary exits; a pane that

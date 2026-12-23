@@ -700,18 +700,22 @@ impl Page {
         self.files.accepts()
     }
 
-    /// The scripts after the theme, in load order: the guard, the page script, and a `--js` file page's helper. An
-    /// accepting page's own script goes first: it hears a paste of files before the guard ends that event.
+    /// The scripts after the theme, in load order: the guard, the page script (which holds the guard on an accepting
+    /// page), and a `--js` file page's helper.
     pub fn scripts(&self) -> Vec<String> {
         let overlay = self.overlay();
         let themed = overlay.bridged();
-        let mut scripts = vec![
-            bridge::GUARD_SCRIPT.to_owned(),
-            bridge::page_script(&self.nonce, themed, overlay.flags.javascript, self.accepts_files()),
-        ];
-        if self.accepts_files() {
-            scripts.swap(0, 1);
+        let accepts_files = self.accepts_files();
+        let mut scripts = Vec::new();
+        if !accepts_files {
+            scripts.push(bridge::GUARD_SCRIPT.to_owned());
         }
+        scripts.push(bridge::page_script(
+            &self.nonce,
+            themed,
+            overlay.flags.javascript,
+            accepts_files,
+        ));
         if themed && overlay.flags.javascript {
             scripts.push(bridge::helper_script());
         }
@@ -1323,7 +1327,7 @@ impl Page {
         }
     }
 
-    /// The user pasted files or an image into the page: the clipboard says which.
+    /// The user pasted into the page what can be files or an image: the clipboard says.
     fn pasted(&self, cx: &mut App) {
         if let Some(page) = self.me.upgrade().filter(|page| page.active() && page.accepts_files()) {
             files::take(&page, crate::terminal::paste::read_clipboard(cx), Gesture::Paste, cx);

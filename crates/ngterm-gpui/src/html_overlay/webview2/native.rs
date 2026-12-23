@@ -123,8 +123,7 @@ pub enum Report {
     Message(String),
     /// The web view took or lost the keyboard.
     Focus(bool),
-    /// Files dropped on an accepting page, or the PNG of an image dropped alone, at a point from the page's top left:
-    /// physical pixels.
+    /// Files dropped on an accepting page, at a point from the page's top left: physical pixels. `image` is `None` here.
     Drop {
         paths: Vec<PathBuf>,
         image: Option<Vec<u8>>,
@@ -646,7 +645,7 @@ fn build(spec: &Spec) -> Result<WebView, String> {
             post(Report::DownloadRefused(uri));
             false
         })
-        // nothing is dropped onto a page: a handler of wry's turns `WebView2`'s own drops off
+        // a handler of wry's turns `WebView2`'s own drops off
         .with_drag_drop_handler(drop_handler(spec));
     if let Some(environment) = spec.store.environment.clone() {
         builder = builder.with_environment(environment);

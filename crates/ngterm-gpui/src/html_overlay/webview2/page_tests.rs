@@ -2952,11 +2952,10 @@ fn an_ordinary_page_hears_of_no_file(cx: &mut TestAppContext) {
 }
 
 #[test]
-fn an_accepting_pages_script_hears_a_paste_before_the_guard_ends_it() {
-    let guard = |overlay: &HtmlOverlay| {
-        let scripts = realized(overlay).page.scripts();
-        scripts.iter().position(|script| script == bridge::GUARD_SCRIPT)
-    };
-    assert_eq!(guard(&accepting()), Some(1));
-    assert_eq!(guard(&url_overlay()), Some(0));
+fn every_page_runs_one_guard_and_an_accepting_pages_reports_its_pastes() {
+    for (overlay, reports) in [(accepting(), true), (url_overlay(), false)] {
+        let scripts = realized(&overlay).page.scripts().concat();
+        assert_eq!(scripts.matches(bridge::GUARD_SCRIPT).count(), 1);
+        assert_eq!(scripts.contains("acceptPastes(() => send('paste', '')"), reports);
+    }
 }

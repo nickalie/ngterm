@@ -71,7 +71,8 @@ pub const INPUT_RECEIVE: &str = "ngtermInputReceive";
 pub const THEME_WORLD: &str = "ngterm-theme";
 
 /// The script that reports the user's input and, on a themed page, carries the bridge (module docs), for the top
-/// frame only, and an accepting page's wait for files (`files`); `nonce` holds the page's independent post and reply credentials.
+/// frame only, and an accepting page's wait for files (`files`), whose script holds the guard for every frame, as the
+/// guard reports the pastes; `nonce` holds the page's independent post and reply credentials.
 #[must_use]
 pub fn page_script(nonce: &str, themed: bool, javascript: bool, accepts_files: bool) -> String {
     let (request_nonce, response_nonce) = credentials(nonce);
@@ -97,62 +98,25 @@ pub fn page_script(nonce: &str, themed: bool, javascript: bool, accepts_files: b
     }
     if themed {
         push_bridge(&mut script, javascript);
-        if accepts_files && javascript {
-            push_files(&mut script);
-        }
+    }
+    let accepts_files = accepts_files && themed && javascript;
+    if accepts_files {
+        push_files(&mut script);
     }
     script.push_str("})();");
+    if accepts_files {
+        script = format!("{{ const acceptPastes = {GUARD_SCRIPT}{script} }}");
+    }
     script
 }
 
-/// An accepting page's wait for files, over the bridge's requests, and its report of a paste that carries files, which
-/// the host reads off the clipboard itself. The guard, which runs after this script on such a page, keeps the files from
-/// the page, so this listener reads the event only through what it took before the page's scripts ran, and it is put
-/// back after a `document.open()`, as the guard's are. A plain-text paste shows no files: one without text is reported
-/// too, and the host examines the clipboard. One that shows nothing at all ends here, as the engine would still delete
-/// the selected text for it. A paste in an iframe is not heard. `WebKit` enables the menu's Paste outside a text field
-/// only for a page that cancels `beforepaste`.
+/// An accepting page's wait for files, over the bridge's requests, and what the guard does with a paste that can carry
+/// files: it reports the paste, and the host reads the clipboard itself. `WebKit` enables the menu's Paste outside a
+/// text field only for a page that cancels `beforepaste`.
 fn push_files(script: &mut String) {
     script.push_str(&files_wait_script("() => ask('files', '')", FILES_EVENT));
-    script.push_str(
-        r"
-  const getter = (type, name) => Function.call.bind(Object.getOwnPropertyDescriptor(type.prototype, name).get);
-  const pastedData = getter(ClipboardEvent, 'clipboardData');
-  const filesOf = getter(DataTransfer, 'files');
-  const countOf = getter(FileList, 'length');
-  const textOf = Function.call.bind(DataTransfer.prototype.getData);
-  const typesOf = getter(DataTransfer, 'types');
-  const refusePaste = Function.call.bind(Event.prototype.preventDefault);
-  const endPaste = Function.call.bind(Event.prototype.stopImmediatePropagation);
-  const pasted = (event) => {
-    const data = event.isTrusted && pastedData(event);
-    if (!data) return;
-    const count = countOf(filesOf(data));
-    if (!count && textOf(data, 'text/plain')) return;
-    send('paste', '');
-    if (!count && !typesOf(data).length) { refusePaste(event); endPaste(event); }
-  };
-  const hear = Function.call.bind(EventTarget.prototype.addEventListener);
-",
-    );
-    script.push_str(if cfg!(target_os = "macos") {
-        "  const beforePaste = (event) => refusePaste(event);
-  const hearPaste = () => { hear(window, 'paste', pasted, true); hear(window, 'beforepaste', beforePaste, true); };"
-    } else {
-        "  const hearPaste = () => hear(window, 'paste', pasted, true);"
-    });
-    script.push_str(
-        r"
-  hearPaste();
-  const {apply} = Reflect;
-  for (const name of ['open', 'write', 'writeln']) {
-    const original = Document.prototype[name];
-    Object.defineProperty(Document.prototype, name, {value: {[name](...rest) {
-      try { return apply(original, this, rest); } finally { hearPaste(); }
-    }}[name], writable: true, enumerable: true, configurable: true});
-  }
-",
-    );
+    let menu = cfg!(target_os = "macos");
+    let _ = writeln!(script, "\n  acceptPastes(() => send('paste', ''), {menu});");
 }
 
 /// The bridge's handler on a themed page: core's relay on a scripted one, then its adapter. A request's number starts at
@@ -372,9 +336,12 @@ pub fn helper_script() -> String {
 /// `showPicker()`; a click inside a closed shadow root is hidden from the window's `composedPath`, so a root made by
 /// `attachShadow` gets the window's listener too. The page only ever sees the guarded methods, and replacing them gives
 /// it no way back to the originals in this realm. `document.open()` removes the window's listeners, so it, `write` and
-/// `writeln` put them back. A paste of text with an image beside it, as of a spreadsheet's cells, still inserts the
-/// text, but the page's own listeners do not hear it, as the event holds the image's `File`. Its limits: the module
-/// docs.
+/// `writeln` put them back.
+///
+/// One listener decides on every paste: one with files ends before the page hears it, and only text with an image
+/// beside it, as of a spreadsheet's cells, still goes into the field. The script's value is a function that makes the
+/// listener report each paste it ends to an accepting page's host ([`page_script`]), which also ends a paste that shows
+/// nothing, as a plain-text paste of files does. Its limits: the module docs.
 pub const GUARD_SCRIPT: &str = include_str!("guard.js");
 
 /// What ngterm's script in a page posted.
@@ -391,7 +358,7 @@ pub enum Message {
     Bridge { id: u64, body: String },
     /// An accepting page waits for its next files with request `id`.
     Files { id: u64 },
-    /// The user pasted files or an image into an accepting page.
+    /// The user pasted into an accepting page what can be files or an image: the host's clipboard says.
     Paste,
     /// A key the script stopped for a live sequence ([`keydown`]): the keymap's now, or given back to the page.
     #[cfg(not(target_os = "macos"))]
@@ -820,7 +787,10 @@ mod tests {
                 );
             }
         }
-        assert_eq!(accepting.contains("beforepaste"), cfg!(target_os = "macos"));
+        assert_eq!(
+            accepting.contains("send('paste', ''), true)"),
+            cfg!(target_os = "macos")
+        );
         assert_eq!(
             parse(r#"{"n":"n","k":"files","id":9}"#, "n:r"),
             Some(Message::Files { id: 9 })

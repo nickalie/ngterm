@@ -598,8 +598,8 @@ fn build(spec: &Spec) -> Result<WebView, String> {
         builder = builder.with_initialization_script(format!("/* ngterm-theme */\n{theme}"));
     }
     for script in &spec.scripts {
-        builder =
-            builder.with_initialization_script_for_main_only(script.clone(), script != super::bridge::GUARD_SCRIPT);
+        let guards = script.contains(super::bridge::GUARD_SCRIPT);
+        builder = builder.with_initialization_script_for_main_only(script.clone(), !guards);
     }
     let post = spec.post.clone();
     builder = builder.with_ipc_handler(move |request| post(Report::Message(request.body().clone())));

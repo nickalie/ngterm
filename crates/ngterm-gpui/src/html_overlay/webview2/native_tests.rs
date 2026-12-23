@@ -723,10 +723,7 @@ fn pastes_reach_the_host_or_the_field_and_never_the_page(
     use super::super::bridge::{self, Message};
 
     let reports = Rc::new(RefCell::new(Vec::new()));
-    let scripts = vec![
-        bridge::page_script(KEYS_NONCE, true, true, true),
-        bridge::GUARD_SCRIPT.to_owned(),
-    ];
+    let scripts = vec![bridge::page_script(KEYS_NONCE, true, true, true)];
     let native = focused_page(parent, environment, dir, &reports, scripts);
     let press = |modifiers: u32| {
         for kind in ["rawKeyDown", "keyUp"] {
