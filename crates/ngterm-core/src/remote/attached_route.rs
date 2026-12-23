@@ -15,7 +15,7 @@
 //! origin only when the row's parent comes from that origin; the origin makes it top-level after its group there, and
 //! this machine places the row where it was asked.
 
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::time::Duration;
 
 use ngterm_proto::command::{LiveCmd, SessionCmd};
@@ -72,6 +72,35 @@ impl HeldClaim {
     /// Whether an ok reply ends the claim: a restarted pane is decided at the reply, a scratch attaches after it.
     fn ends_at_reply(self) -> bool {
         matches!(self, Self::Pane(_))
+    }
+}
+
+/// The held claims, each with the number of forwards that asked for it: the end of one leaves the claim of another.
+#[derive(Debug, Default)]
+pub(crate) struct HeldClaims(HashMap<HeldClaim, usize>);
+
+impl HeldClaims {
+    fn hold(&mut self, claim: HeldClaim) {
+        *self.0.entry(claim).or_default() += 1;
+    }
+
+    fn end_one(&mut self, claim: HeldClaim) {
+        if let Some(forwards) = self.0.get_mut(&claim) {
+            *forwards -= 1;
+            if *forwards == 0 {
+                self.0.remove(&claim);
+            }
+        }
+    }
+
+    /// Whether a restart in flight holds `pane`: each of its respawns claims the lead until the last reply.
+    pub(super) fn holds_pane(&self, pane: Uuid) -> bool {
+        self.0.contains_key(&HeldClaim::Pane(pane))
+    }
+
+    /// Ends the claim of row `row`'s scratch at its attach. Whether there was one.
+    pub(super) fn take_scratch(&mut self, row: Uuid) -> bool {
+        self.0.remove(&HeldClaim::Scratch(row)).is_some()
     }
 }
 
@@ -520,9 +549,9 @@ struct ForwardRun {
     held: Option<HeldClaim>,
 }
 
-/// Runs `forward` on its origin, asking it to hold the program of `held`, whose next attach here then claims the lead
-/// on `ngterm-headless`, where the origin's own terminal leads the new pane; a refusal drops that claim, and so does the
-/// reply of a restart.
+/// Runs `forward` on its origin, asking it to hold the program of `held`, whose attach here then claims the lead on
+/// `ngterm-headless`, where the origin's own terminal leads the new pane; a refusal ends this forward's claim, and so
+/// does the reply of a restart.
 fn run_forward(
     core: &mut Core,
     forward: AttachedForward,
@@ -536,7 +565,9 @@ fn run_forward(
     };
     // a desktop origin holds nothing; its confirmed restart claims the lead at the reply
     let held = held.filter(|_| origin.headless);
-    core.remote.viewer.held_claims.extend(held);
+    if let Some(held) = held {
+        core.remote.viewer.held_claims.hold(held);
+    }
     drive_forward(ForwardRun {
         forward,
         origin,
@@ -556,7 +587,7 @@ fn drive_forward(run: ForwardRun) -> Dispatched {
             };
             let answered = failure(run.forward.outcome(&result, &run.origin.host));
             if let Some(held) = run.held.filter(|held| answered.is_err() || held.ends_at_reply()) {
-                core.remote.viewer.held_claims.remove(&held);
+                core.remote.viewer.held_claims.end_one(held);
             }
             let reply = match answered {
                 Ok(reply) => reply,

@@ -222,8 +222,13 @@ pub(super) fn answered_after(
     request: &ngterm_proto::Request,
     before_reply: impl FnOnce(&mut Viewer),
 ) -> Response {
-    let mut step = viewer.fixture.core.begin(request);
+    let step = viewer.fixture.core.begin(request);
     before_reply(viewer);
+    answer_of(viewer, step)
+}
+
+/// Runs `step` to its reply.
+pub(super) fn answer_of(viewer: &mut Viewer, mut step: crate::dispatch::Dispatched) -> Response {
     loop {
         match step {
             crate::dispatch::Dispatched::Done(response) => return response,

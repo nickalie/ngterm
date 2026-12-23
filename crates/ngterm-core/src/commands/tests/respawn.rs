@@ -11,7 +11,7 @@ use ngterm_proto::Command;
 use ngterm_proto::command::SessionCmd;
 
 use super::attached_forward::{
-    ORIGIN_SESSION, answered_after, attached, attaches, hide_split, printed, restart_right, restarted,
+    ORIGIN_SESSION, answer_of, answered_after, attached, attaches, hide_split, printed, restart_right, restarted,
 };
 use super::live::{live, spawn_live};
 use super::remote::{OLDER_KINDS, subscribe_listing};
@@ -218,6 +218,60 @@ fn a_restart_confirmed_before_the_respawn_leaves_no_claim_for_a_later_one() {
         let claimed: Vec<bool> = attaches(&mut viewer).into_iter().map(|(_, claims)| claims).collect();
         assert_eq!(claimed, claims, "hidden: {hidden}");
     }
+}
+
+/// Two restarts of one pane overlap, and the origin runs them one after the other. The reply of the first, confirmed or
+/// refused, leaves the claim of the second, whose held program runs only when this machine leads.
+#[test]
+fn the_reply_of_one_restart_leaves_the_claim_of_an_overlapping_one() {
+    for confirmed in [true, false] {
+        let (mut viewer, script) = attached(
+            headless_viewer_built(true),
+            &["layout", RESTART_RESPAWN_KIND],
+            Vec::new(),
+        );
+        let origin_right = viewer.origin.1;
+        let right = viewer.session().split_pane_identity.unwrap();
+        let done = || restarted(&uuid_string(origin_right));
+        let refused = || printed(&json!({"ok": false, "error": "pane did not restart"}));
+        let request = restart_right(&viewer);
+        let send = |viewer: &mut Viewer, reply| {
+            script.replies.lock().unwrap().push_back(reply);
+            let step = viewer.fixture.core.begin(&request);
+            // the ssh call of each request must take its own reply
+            let deadline = Instant::now() + Duration::from_secs(5);
+            while !script.replies.lock().unwrap().is_empty() {
+                assert!(Instant::now() < deadline, "the origin was not asked");
+                std::thread::sleep(Duration::from_millis(1));
+            }
+            step
+        };
+        let first = send(&mut viewer, if confirmed { done() } else { refused() });
+        let second = send(&mut viewer, done());
+        let respawn_claims = |viewer: &mut Viewer, generation: i64| {
+            viewer.fixture.core.pane_held(viewer.session, &wire(right));
+            let daemon = daemon_name(origin_right);
+            viewer.frame(json!({"kind": "pane.respawn", "respawn": respawns(&json!({daemon: generation}))}));
+            claims(viewer)
+        };
+
+        if confirmed {
+            assert_eq!(respawn_claims(&mut viewer, 1), [true], "the respawn of the first");
+        }
+        assert_eq!(answer_of(&mut viewer, first).ok, confirmed);
+        assert_eq!(claims(&mut viewer), vec![true; usize::from(confirmed)]);
+
+        assert_eq!(respawn_claims(&mut viewer, 2), [true], "first confirmed: {confirmed}");
+        assert!(answer_of(&mut viewer, second).ok);
+        assert_eq!(claims(&mut viewer), [true]);
+
+        assert_eq!(respawn_claims(&mut viewer, 3), [false], "no restart is in flight");
+    }
+}
+
+/// Whether each remote attach the frontend is asked for claims the lead.
+fn claims(viewer: &mut Viewer) -> Vec<bool> {
+    attaches(viewer).into_iter().map(|(_, claims)| claims).collect()
 }
 
 #[test]
