@@ -529,13 +529,10 @@ impl NativeView for Native {
 /// Wry names the files alone, at a point of the window: the image and the point in the page are the adapter's.
 fn drop_handler(spec: &Spec, view: Rc<Cell<*mut c_void>>) -> impl Fn(wry::DragDropEvent) -> bool + 'static {
     extern "C" fn keep(context: *mut c_void, bytes: *const u8, length: usize) {
-        // SAFETY: the context is the caller's `image`, alive for this synchronous call, as are the bytes.
-        let (image, bytes) = unsafe {
-            (
-                &mut *context.cast::<Option<Vec<u8>>>(),
-                std::slice::from_raw_parts(bytes, length),
-            )
-        };
+        // SAFETY: the context is the caller's `image`, alive and used by nothing else during this synchronous call.
+        let image = unsafe { &mut *context.cast::<Option<Vec<u8>>>() };
+        // SAFETY: the adapter passes `length` live bytes for this call.
+        let bytes = unsafe { std::slice::from_raw_parts(bytes, length) };
         *image = Some(bytes.to_vec());
     }
     let post = spec.accept_files.then(|| spec.post.clone());
