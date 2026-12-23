@@ -2614,7 +2614,7 @@ name, which runs the first of these that the pane has:
 4. a fresh shell.
 
 When the user ends the pane's agent, the agent's hook runs `session restore --ended AGENT`. That drops 1, and also 2 if it
-starts that agent. If 3 starts that agent, 3 is left out at each launch until a `--clear`. Another `--command`, such as
+starts that agent. If 3 starts that agent, 3 is left out at each launch until a `--clear` without `--if-pin`. Another `--command`, such as
 `nix develop`, still runs, and so does a pin or a command saved after that. Re-run commands mode obeys the same rule.
 
 A window that was closed before the quit has neither 1 nor 2 when it opens again. A session or split that is

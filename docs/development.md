@@ -81,9 +81,10 @@ Linux build unless it names another OS.
   `session.restore`), which drops the pin, and the saved command if it starts that agent. If the creation command starts
   it, the hook also marks the pane (`PaneRestore::agent_ended`, saved as `agentEnded` and `splitAgentEnded`). A marked
   pane leaves its creation command out at each start, in Live and rerun. A command starts the agent if one of its words
-  is the name of the agent, by any path (`command_restore::names_agent`). Thus `nix develop` stays.
+  is the name of the agent, by any path, or a script of the npm package of the agent (`command_restore::names_agent`).
+  Thus `nix develop` stays.
   A wrapper with a different name is not found, and it starts a new agent after the user ended the old one. A command
-  saved later still runs, and so does a pin. `session restore --clear` removes the mark. A command session whose program
+  saved later still runs, and so does a pin. `session restore --clear` removes the mark, but not with `--if-pin`, which the hooks use. A command session whose program
   ends closes its row as before.
 - The quit capture keeps the last saved command of a pane whose terminal does not answer, because a shutdown can end
   the session server before the app. A pane that the 500 ms limit of the capture leaves out keeps it too. That program

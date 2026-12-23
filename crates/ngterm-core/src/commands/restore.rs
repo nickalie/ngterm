@@ -40,6 +40,8 @@ enum Pin {
     Nothing,
     /// `clear`: no pin, back to the captured foreground.
     Unpin,
+    /// `clear` with a condition, which only an agent's hook sends: an agent that the user ended before stays ended.
+    Release,
     /// `ended`: the user ended this agent, which nothing may start again. A caller can leave the name out.
     Ended(Option<String>),
 }
@@ -50,7 +52,7 @@ impl Pin {
         match self {
             Self::Command(command) => Some(command.clone()),
             Self::Nothing => Some(String::new()),
-            Self::Unpin | Self::Ended(_) => None,
+            Self::Unpin | Self::Release | Self::Ended(_) => None,
         }
     }
 
@@ -58,6 +60,7 @@ impl Pin {
     fn apply(&self, store: &mut AppStore, pane: StatusPane, id: Uuid) -> bool {
         match self {
             Self::Ended(agent) => store.end_pane_agent(agent.as_deref(), pane, id),
+            Self::Release => store.drop_restore_pin(pane, id),
             _ => store.set_restore_command(self.value(), pane, id),
         }
     }
@@ -68,7 +71,10 @@ impl Pin {
 /// pane by accident.
 pub(crate) fn dispatch(core: &mut Core, request: &Request) -> Outcome {
     let args = args_of(request);
-    let pin = parse_pin(args.mode.as_deref(), args.command.as_deref())?;
+    let pin = match parse_pin(args.mode.as_deref(), args.command.as_deref())? {
+        Pin::Unpin if args.before.is_some() => Pin::Release,
+        pin => pin,
+    };
     let pane = parse_pane(args.pane.as_deref())?;
     let mode = core.restore_launch().active;
     let target = request.target.as_deref();
@@ -109,7 +115,7 @@ pub(crate) fn dispatch(core: &mut Core, request: &Request) -> Outcome {
             "failed to save the restore override, the previous value is still in effect",
         ));
     }
-    let text = (applies && !matches!(pin, Pin::Unpin | Pin::Ended(_)) && mode == RestoreMode::None).then(|| {
+    let text = (applies && pin.value().is_some() && mode == RestoreMode::None).then(|| {
         format!(
             "saved for the rerun and live modes; active restore mode is {}",
             mode.wire_name()

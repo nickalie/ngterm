@@ -23,7 +23,7 @@ index 2ff2b58c0..a9142878b 100644
  hooks do the same: they pin `codex resume <id> --no-daemon || codex --no-daemon` for an interactive Codex that runs in
  its own process, and a normal exit clears the pin once the user trusted the `SessionEnd` hook in Codex. Pi's extension does the same through the adapter: it pins `pi --session '<session file>' || pi` at each
 diff --git a/reference.md b/reference.md
-index 6d4fcbefb..f46ffb0b8 100644
+index 6d4fcbefb..403164680 100644
 --- a/reference.md
 +++ b/reference.md
 @@ -1053,10 +1053,13 @@ error keeps those names for compatibility.
@@ -47,7 +47,7 @@ index 6d4fcbefb..f46ffb0b8 100644
  4. a fresh shell.
  
 +When the user ends the pane's agent, the agent's hook runs `session restore --ended AGENT`. That drops 1, and also 2 if it
-+starts that agent. If 3 starts that agent, 3 is left out at each launch until a `--clear`. Another `--command`, such as
++starts that agent. If 3 starts that agent, 3 is left out at each launch until a `--clear` without `--if-pin`. Another `--command`, such as
 +`nix develop`, still runs, and so does a pin or a command saved after that. Re-run commands mode obeys the same rule.
 +
  A window that was closed before the quit has neither 1 nor 2 when it opens again. A session or split that is

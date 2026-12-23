@@ -100,6 +100,18 @@ impl AppStore {
         true
     }
 
+    /// Drops pane `pane`'s pin and keeps the mark of an agent that the user ended before: an agent's hook drops its own
+    /// pin while the agent goes on. Whether there was a pin.
+    pub fn drop_restore_pin(&mut self, pane: StatusPane, id: Uuid) -> bool {
+        let pin = self
+            .session_mut(id)
+            .and_then(|session| session.pane_restore_mut(pane)?.command.take());
+        if pin.is_some() {
+            self.save();
+        }
+        pin.is_some()
+    }
+
     /// Records that the user ended `agent` in pane `pane`: its pin goes, and so does its saved command, the armed ones
     /// included. If the creation command starts `agent`, the pane's next starts leave it out, until
     /// [`AppStore::set_restore_command`] removes the pin. A saved or creation command of another program stays. With no
@@ -194,7 +206,13 @@ mod tests {
     fn an_ended_agent_leaves_its_pane_nothing_to_run_until_a_clear() {
         let (mut store, id) = store_with_session();
         for pane in [StatusPane::Left, StatusPane::Right] {
-            pane_with(&mut store, id, pane, "env A=1 claude", "node /usr/bin/claude");
+            pane_with(
+                &mut store,
+                id,
+                pane,
+                "env A=1 claude",
+                "node /srv/@anthropic-ai/claude-code/cli.js",
+            );
             let ended = PaneRestore {
                 started: true,
                 agent_ended: true,
@@ -218,6 +236,25 @@ mod tests {
             let _ = store.take_outbox();
         }
         assert!(!store.end_pane_agent(Some("claude"), StatusPane::Scratch, id));
+    }
+
+    #[test]
+    fn a_dropped_pin_leaves_the_mark_of_an_ended_agent() {
+        let (mut store, id) = store_with_session();
+        let ended = PaneRestore {
+            agent_ended: true,
+            ..PaneRestore::default()
+        };
+        store.session_mut(id).unwrap().restore = PaneRestore {
+            command: Some("codex resume b".to_owned()),
+            ..ended.clone()
+        };
+        assert!(store.drop_restore_pin(StatusPane::Left, id));
+        assert_eq!(store.take_outbox().save, SaveRequest::Now);
+        assert_eq!(store.session(id).unwrap().restore, ended);
+        assert!(!store.drop_restore_pin(StatusPane::Left, id), "no pin");
+        assert!(!store.drop_restore_pin(StatusPane::Scratch, id));
+        assert_eq!(store.take_outbox().save, SaveRequest::None);
     }
 
     #[test]

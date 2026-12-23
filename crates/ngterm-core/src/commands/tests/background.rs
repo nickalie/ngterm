@@ -441,6 +441,20 @@ fn the_end_of_an_agent_drops_its_pin_and_its_saved_command_only_where_the_condit
     let ended = end("codex resume ");
     assert!(ended.command.is_none() && ended.foreground.is_none() && ended.agent_ended);
 
+    let _ = restore(&mut fixture, id, |a| {
+        a.mode = Some("set".into());
+        a.command = Some("claude --resume b || claude".into());
+    });
+    let _ = restore(&mut fixture, id, |a| {
+        a.mode = Some("clear".into());
+        a.before = Some("resume b".into());
+    });
+    let cleared = &session(&fixture, id).restore;
+    assert!(
+        cleared.command.is_none() && cleared.agent_ended,
+        "the hook of another agent clears only its own pin"
+    );
+
     let _ = restore(&mut fixture, id, |a| a.mode = Some("clear".into()));
     assert!(
         !session(&fixture, id).restore.agent_ended,
