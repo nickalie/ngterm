@@ -80,7 +80,7 @@ while :; do
       hook SessionEnd end ',"reason":"clear"'
       id=$(uuidgen | tr A-Z a-z)
       : >"$dir/$id"
-      hook SessionStart start ',"source":"clear"'
+      if [ "$name" = codex ]; then started=; else hook SessionStart start ',"source":"clear"'; fi
       continue
       ;;
     *)
@@ -137,10 +137,11 @@ class Machine:
         self.show(sid)
         return sid, self.start(sid, name)
 
-    def command_agent(self, name):
-        """`agent`, with the agent as the command of the session."""
+    def command_agent(self, name, command=None):
+        """`agent`, with the agent, or a `command` that starts it, as the command of the session."""
         count = len(_lines(self.directory / "running"))
-        sid = assert_ok(self.ctl.request("session.new", cwd=str(self.directory), command=COMMANDS[name]))["id"]
+        command = command or COMMANDS[name]
+        sid = assert_ok(self.ctl.request("session.new", cwd=str(self.directory), command=command))["id"]
         self.show(sid)
         return sid, self.ready(sid, name, count)
 
@@ -379,6 +380,50 @@ def test_an_agent_the_user_ended_is_not_started_again_by_the_command_of_its_sess
             machine.show(sid)
             machine.at_shell(sid)
         assert machine.started() == []
+
+
+@pytest.mark.covers("session.restore", "session.new")
+def test_an_agent_the_user_ended_is_not_started_again_by_a_runner_in_the_command_of_its_session(machine):
+    """The command names the npm package of the agent, and no word of it is the name of the agent."""
+    for runner, name in (("node", "claude"), ("npx", "codex")):
+        program = machine.directory / "bin" / runner
+        program.write_text(f'#!/usr/bin/env bash\nshift\nexec {name} "$@"\n')
+        program.chmod(0o755)
+    script = machine.directory / "lib" / "node_modules" / "@anthropic-ai" / "claude-code" / "cli.js"
+    agents = [
+        machine.command_agent("claude", f"node {shlex.quote(str(script))}"),
+        machine.command_agent("codex", "npx @openai/codex"),
+    ]
+    before = machine.reboot(signal.SIGKILL)
+    for sid, _ in agents:
+        machine.show(sid)
+    wait_until(lambda: len(machine.running(before)) >= 2, timeout=30)
+    assert {row[3] for row in machine.running(before)} == {conversation for _, conversation in agents}
+    for sid, _ in agents:
+        machine.quit_agent(sid)
+    machine.reboot(signal.SIGKILL)
+    for sid, _ in agents:
+        machine.show(sid)
+        machine.at_shell(sid)
+    assert machine.started() == []
+
+
+@pytest.mark.covers("session.restore", "session.new")
+def test_a_clear_in_codex_does_not_bring_back_the_claude_that_the_user_ended_before_it(machine):
+    """Claude Code is the command of the session. The /clear drops the pin of Codex, which has no new one before its next
+    prompt."""
+    sid, _ = machine.command_agent("claude")
+    before = machine.reboot(signal.SIGKILL)
+    machine.show(sid)
+    wait_until(lambda: len(machine.running(before)) >= 1, timeout=30)
+    machine.quit_agent(sid)
+    machine.start(sid, "codex")
+    assert_ok(machine.ctl.request("session.type", sid, text="/clear\n"))
+    wait_until(lambda: machine.pin(sid) is None, timeout=15)
+    machine.reboot(signal.SIGKILL)
+    machine.show(sid)
+    machine.at_shell(sid)
+    assert machine.started() == []
 
 
 @pytest.mark.covers("session.restore", "session.new")
