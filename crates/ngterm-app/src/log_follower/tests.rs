@@ -657,6 +657,24 @@ fn a_built_document_carries_its_wrap() {
     assert!(!loads[2].contains("data-wrap"));
 }
 
+/// A log document starts with the selection of the search field that had the keyboard, and with none once it is unset.
+#[test]
+fn a_built_document_carries_the_selection_of_its_search_field() {
+    let (log, sink) = (Log::new(), Sink::default());
+    let mut follower = log.follower(false);
+    let read = follower.load_document(true, &sink).unwrap();
+    let result = read.run();
+    follower.finish(&read, result, &sink);
+    follower.set_caret(Some(text_page::Caret { start: 1, end: 3 }));
+    assert!(follower.load_document(false, &sink).is_none());
+    follower.set_caret(None);
+    assert!(follower.load_document(false, &sink).is_none());
+    let loads = sink.loads.borrow();
+    assert!(!loads[0].contains("data-caret"));
+    assert!(loads[1].contains(" data-caret=\"1,3\""));
+    assert!(!loads[2].contains("data-caret"));
+}
+
 /// A held build reads and pushes nothing until it goes on, and a newer build or a stop drops it (upstream's
 /// `loadDocument(prepare:)`, #1028).
 #[test]

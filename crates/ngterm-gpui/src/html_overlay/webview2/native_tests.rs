@@ -404,6 +404,7 @@ fn browser_child() {
     an_accepting_page_hears_the_files_that_answer_its_wait(parent, &native.environment(), dir.path());
     pastes_reach_the_host_or_the_field_and_never_the_page(parent, &native.environment(), dir.path());
     consumed_keys_stay_off_a_real_page(parent, &native.environment(), dir.path());
+    a_rebuilt_text_page_takes_the_first_key_after_its_load(parent, &native.environment(), dir.path());
     the_script_reads_what_it_took_before_the_page_ran(parent, &native.environment(), dir.path());
     the_script_reports_a_click_with_or_without_javascript(parent, &native.environment(), dir.path());
     a_file_page_wears_the_terminal_theme_with_or_without_javascript(parent, &native.environment(), dir.path());
@@ -1109,6 +1110,64 @@ fn consumed_keys_stay_off_a_real_page(parent: isize, environment: &ICoreWebView2
     );
     main_script(&native, "chrome.webview.postMessage('field:' + field.value)");
     take_report(&reports, |r| matches!(r, Report::Message(s) if s == "field:xg"));
+}
+
+/// A text page rebuilt while its search field had the keyboard puts the first key after `Completed`, the page's `loaded`,
+/// in that field at the caret, with no call from the app.
+fn a_rebuilt_text_page_takes_the_first_key_after_its_load(
+    parent: isize,
+    environment: &ICoreWebView2Environment,
+    dir: &Path,
+) {
+    use super::super::bridge::{self, StoppedKey};
+    use ngterm_core::html::text_page::{Caret, PageState, SearchState, html};
+
+    let reports = Rc::new(RefCell::new(Vec::new()));
+    let mut spec = spec(parent, &dir.join("caret"), &reports);
+    spec.store.environment = Some(environment.clone());
+    spec.store.profile = "caret".into();
+    spec.trusted_document_script =
+        super::super::super::documents::document_start_script(&ngterm_core::html::HtmlSource::Text {
+            path: "app.jsonl".into(),
+            line: None,
+        });
+    spec.block_network = false;
+    spec.visible = true;
+    let native = Native::create(&spec).unwrap();
+    native
+        .devtools_now(
+            "Emulation.setFocusEmulationEnabled",
+            &serde_json::json!({"enabled": true}),
+        )
+        .unwrap();
+    let search = SearchState {
+        query: "xab".into(),
+        revision: 3,
+        current: 0,
+    };
+    let state = PageState {
+        search: Some(&search),
+        caret: Some(Caret { start: 1, end: 1 }),
+        ..PageState::default()
+    };
+    let document = html("{\"a\":1}\n", Some("jsonl"), None, "", &state);
+    spec.text.as_ref().unwrap().lock().unwrap().replace(document);
+    native.load_url(&scheme::text_address(uuid::Uuid::new_v4()));
+    take_report(&reports, |r| matches!(r, Report::Completed { success: true, .. }));
+    for event in bridge::redelivery(&StoppedKey {
+        virtual_key: 0x45,
+        shift: false,
+        repeat: false,
+        key: "e".into(),
+        code: "KeyE".into(),
+        at: 0,
+    }) {
+        cdp_key(&native, &event);
+    }
+    assert_eq!(
+        renderer_answer(&native, "document.querySelector('.ngterm-search input').value"),
+        Ok(Some("\"xeab\"".into()))
+    );
 }
 
 /// A page that replaces the fields of its events on the prototype changes neither report: what the script reads, it

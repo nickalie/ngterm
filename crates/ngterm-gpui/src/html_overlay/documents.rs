@@ -28,6 +28,7 @@ const TEXT_FILE_LIST: &str = include_str!("../../../../resources/html/text-file-
 /// ngterm's guard of an open find box or file list against a press from before it opened (a fix over upstream, kept out
 /// of the vendored copy).
 const TEXT_LATE_PRESS: &str = include_str!("../../../../resources/html/text-late-press.js");
+const TEXT_CARET: &str = include_str!("../../../../resources/html/text-caret.js");
 /// ngterm's report of an Esc a viewer page left unhandled, which closes the page, and its drop of a held Esc's repeats
 /// (upstream's `HtmlOverlayWebView.cancelOperation`, #1110).
 const ESCAPE: &str = include_str!("../../../../resources/html/page-escape.js");
@@ -52,13 +53,15 @@ pub(super) fn script() -> String {
 /// over upstream). ngterm's `text-file-list.js` posts `{fileList}` when a diff page's file list gets the keyboard or
 /// loses it, so the app keymap leaves Ctrl-N and Ctrl-P to the list (`keymap_dispatch`). ngterm's `text-late-press.js`
 /// runs after `text.js`, whose `ngtermTextFocusSearch` it wraps: it keeps the keyboard in the find box or the file list
-/// when a press from before it opened comes late (a fix over upstream).
+/// when a press from before it opened comes late (a fix over upstream). ngterm's `text-caret.js` runs after `text.js`
+/// too, and before the ready report: a rebuilt page's search field takes the keyboard back while the page loads, so no key
+/// after the load goes past it (a fix over upstream).
 pub(super) fn text_script() -> String {
     let handler = super::text_page::HANDLER;
     format!(
         "{HIGHLIGHT};\n{TEXT_SPLIT};\n{TEXT_REPAINT};\n{TEXT_FILE_LIST};\n\
          (() => {{ const load = Number(document.getElementById('ngterm-text')?.dataset.load);\n{TEXT};\n\
-         {TEXT_LATE_PRESS};\n\
+         {TEXT_LATE_PRESS};\n{TEXT_CARET};\n\
          if (Number.isSafeInteger(load)) {{ try {{ window.webkit.messageHandlers.{handler}.postMessage({{ ready: true, \
          load }}); }} catch (_) {{}} }} }})();"
     )
@@ -353,6 +356,12 @@ mod tests {
         assert!(script.contains(TEXT_FILE_LIST), "the file list's report");
         let late_press = script.find(TEXT_LATE_PRESS).expect("the late press guard");
         assert!(text < late_press, "the guard wraps a function that text.js sets");
+        let caret = script.find(TEXT_CARET).expect("the caret's return");
+        let ready = script.rfind("ready: true").expect("the wrapper's ready report");
+        assert!(
+            text < caret && caret < ready,
+            "the field has the keyboard before the page reports ready"
+        );
         let style = text_style();
         assert!(style.contains(STYLE) && style.contains(TEXT_STYLE) && style.ends_with(TEXT_NARROW_STYLE));
     }

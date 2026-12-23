@@ -537,6 +537,8 @@ and how this build does it where the OS matters:
   routes the keymap's chords ahead of the page's on Linux, and WebView2's view hands it to the window on Windows.
   A click from before the search field or a diff page's file list opened can reach a busy page late. It does not take
   the keyboard from the field, and it does not act on the controls of the two (`resources/html/text-late-press.js`).
+  When a page is rebuilt (a reload or a theme change) while its search field has the keyboard, the new document takes
+  the keyboard and the caret back before it counts as loaded (`resources/html/text-caret.js`).
 - Diff pages (v0.41.1) step between changes (`session overlay changes --next|--prev`, tree `text.changes`) and color
   each file's code by its language over the row bands.
 - Diff page file jumps (v0.43): the bar's file button or `f` opens a filterable list of the diff's files, `session

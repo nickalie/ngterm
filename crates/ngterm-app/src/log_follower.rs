@@ -15,7 +15,7 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use ngterm_core::html::log_tail::Snapshot;
-use ngterm_core::html::text_page::{self, PageState, SearchState, TextLog, TextLogReport, TextLogState};
+use ngterm_core::html::text_page::{self, Caret, PageState, SearchState, TextLog, TextLogReport, TextLogState};
 
 use crate::documents::{self, FileStamp};
 
@@ -140,12 +140,13 @@ pub struct LogFollower {
     start: DocumentStart,
 }
 
-/// What a log page's built document starts with beyond its file: the search (upstream's `loadDocument(search:)`) and
-/// whether its long lines wrap (`loadDocument(wrap:)`).
+/// What a log page's built document starts with beyond its file: the search (upstream's `loadDocument(search:)`),
+/// whether its long lines wrap (`loadDocument(wrap:)`), and the selection of a search field that has the keyboard.
 #[derive(Default)]
 struct DocumentStart {
     search: SearchState,
     wrap: bool,
+    caret: Option<Caret>,
 }
 
 impl LogFollower {
@@ -228,6 +229,11 @@ impl LogFollower {
     /// Whether the next built document starts with its long lines wrapped, so a rebuild keeps the page's wrap.
     pub fn set_wrap(&mut self, wrap: bool) {
         self.start.wrap = wrap;
+    }
+
+    /// The selection the next built document's search field takes with the keyboard; `None` leaves the field alone.
+    pub fn set_caret(&mut self, caret: Option<Caret>) {
+        self.start.caret = caret;
     }
 
     /// Whether the frontend should tick the follower now: it follows and is on screen. When this turns true the first
@@ -470,6 +476,7 @@ impl LogFollower {
             // a log page shows its records as written
             expand: false,
             top: None,
+            caret: self.start.caret,
         };
         let html = text_page::html(&shown.text, text_page::language(&self.path), None, &self.style, &state);
         self.page_snapshot.clone_from(&self.snapshot);

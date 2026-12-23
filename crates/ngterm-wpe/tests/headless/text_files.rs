@@ -4,7 +4,7 @@
 
 use std::time::{Duration, Instant};
 
-use ngterm_core::html::text_page::{self, PageState};
+use ngterm_core::html::text_page::{self, Caret, PageState, SearchState};
 use ngterm_wpe::{Input, Key, Load, MessageHandler, Modifiers, ViewId};
 
 use crate::cases::Context;
@@ -379,6 +379,36 @@ fn type_keys(h: &Harness, view: ViewId, text: &str) {
             h.host.input(view, Input::Key(key));
         }
     }
+}
+
+/// ngterm's `text-caret.js`: a page rebuilt while its search field had the keyboard puts the first key after its load in
+/// that field, at the selection. The app makes no call, so no key can come before one. `e` is a page shortcut outside
+/// the field.
+pub fn first_key_after_a_rebuild(h: &Harness, _: &Context) -> Outcome {
+    let search = SearchState {
+        query: "xab".to_owned(),
+        revision: 3,
+        current: 0,
+    };
+    let state = PageState {
+        search: Some(&search),
+        caret: Some(Caret { start: 1, end: 2 }),
+        ..PageState::default()
+    };
+    let view = view_of(h, 720, Vec::new(), Vec::new());
+    h.host.set_focused(view, true);
+    let html = text_page::html("{\"a\":1}\n", Some("jsonl"), None, &style(), &state);
+    h.load(view, Load::Html { html, base_uri: None })?;
+    type_keys(h, view, "e");
+    wait_for(
+        h,
+        view,
+        "(() => { const field = document.querySelector('.ngterm-search input'); \
+         return field.value + '|' + field.selectionStart + '|' + (document.activeElement === field); })()",
+        "xeb|2|true",
+    )?;
+    close(h, view);
+    Ok(())
 }
 
 /// The page's next pointer move keeps it busy, so `WebKit` holds back the press that follows but not the keys. Then it

@@ -157,6 +157,13 @@ pub struct SearchState {
     pub current: usize,
 }
 
+/// The search field's selection, in UTF-16 offsets as the field counts them.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Caret {
+    pub start: u64,
+    pub end: u64,
+}
+
 /// What a built page starts from beyond its file: a log page's state, which replaces the line, and `anchor`, the scroll
 /// offset a rebuilt page reopens at (a paused log page's or a plain page's; upstream's `html` `log` and `anchor`), and
 /// the page's search, which a rebuild keeps (upstream's `search`).
@@ -166,7 +173,8 @@ pub struct SearchState {
 /// long lines wrapped (upstream's `wrap`). `entered` keeps `change` as the step's origin, a file jump having entered
 /// it, and `file` is the file the page keeps shown, from 1 (upstream's `entered` and `file`). `expand` lays a JSON
 /// Lines page's records out, and `top` is the file line a rebuilt JSON Lines page reopens under its bar (upstream's
-/// `expand` and `top`).
+/// `expand` and `top`). `caret` is the selection of a search field that had the keyboard, which the rebuilt page's field
+/// takes with the keyboard while the page loads (a fix over upstream, which gives it back after the ready report).
 #[derive(Debug, Clone, Copy, Default, PartialEq)]
 pub struct PageState<'a> {
     pub log: Option<&'a TextLogState>,
@@ -179,6 +187,7 @@ pub struct PageState<'a> {
     pub wrap: bool,
     pub expand: bool,
     pub top: Option<usize>,
+    pub caret: Option<Caret>,
 }
 
 /// Lowercased extensions and the bundled highlight.js language each maps to.
@@ -630,7 +639,8 @@ pub fn validate(data: Vec<u8>) -> Option<String> {
 /// highlighting limit, with `state.change` as the change it reopens on, `state.entered` and `state.file` as the step's
 /// origin and the file it keeps shown, and its files ([`diff_sections`]) as JSON (`data-sections`) at any size; under
 /// the limit it also carries [`diff_languages`] as JSON (`data-files`), so each file's lines are highlighted in that
-/// file's language. A wrapped page is marked `data-wrap`.
+/// file's language. A wrapped page is marked `data-wrap`. `state.caret` goes on the `main` element (`data-caret`), since
+/// the renderer takes the holder away.
 ///
 /// A plain page of JSON Lines is marked `data-jsonl` whatever its size, so it can offer Expand; with `state.expand` it
 /// shows its records laid out ([`json_lines::format`]), `data-records` mapping each file line to its first shown line
@@ -705,12 +715,15 @@ pub fn html(text: &str, language: Option<&str>, line: Option<i64>, style: &str, 
     if let Some(load) = state.load {
         let _ = write!(attributes, " data-load=\"{load}\"");
     }
+    let caret = state.caret.map_or_else(String::new, |caret| {
+        format!(" data-caret=\"{},{}\"", caret.start, caret.end)
+    });
     format!(
         "<!doctype html><html><head><meta charset=\"utf-8\">\
          <meta http-equiv=\"Content-Security-Policy\" content=\"default-src 'none'; style-src 'unsafe-inline'\">\
          <style>{style}</style></head><body>\
          <div id=\"ngterm-text\" hidden{attributes}>{}</div>\
-         <main id=\"ngterm-page\"></main></body></html>",
+         <main id=\"ngterm-page\"{caret}></main></body></html>",
         escaped(text)
     )
 }

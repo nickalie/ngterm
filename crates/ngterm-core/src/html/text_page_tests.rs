@@ -387,6 +387,17 @@ fn a_closed_search_carries_only_its_revision() {
     assert!(!html("a", None, None, "", &PageState::default()).contains("data-revision"));
 }
 
+/// The renderer takes the holder away, so the search field's selection is on the element that stays.
+#[test]
+fn a_rebuilt_page_carries_the_selection_of_its_search_field() {
+    let state = PageState {
+        caret: Some(Caret { start: 1, end: 3 }),
+        ..PageState::default()
+    };
+    assert!(html("a", None, None, "", &state).contains("<main id=\"ngterm-page\" data-caret=\"1,3\"></main>"));
+    assert!(!html("a", None, None, "", &PageState::default()).contains("data-caret"));
+}
+
 fn with_change(change: usize) -> PageState<'static> {
     PageState {
         change: Some(change),

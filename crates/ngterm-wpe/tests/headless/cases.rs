@@ -125,6 +125,10 @@ pub const CASES: &[(&str, Case)] = &[
         crate::text_files::late_press,
     ),
     (
+        "text_page_rebuilt_with_a_caret_takes_the_first_key_after_its_load",
+        crate::text_files::first_key_after_a_rebuild,
+    ),
+    (
         "a_clicked_document_loads_nothing_from_the_network_behind_its_filter",
         crate::document::silent,
     ),

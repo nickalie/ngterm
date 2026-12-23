@@ -20,7 +20,7 @@
 //! records laid out or not, which goes to the model; a model expand that differs from the built one rebuilds the page,
 //! which reopens at the file line under its bar (#1028). A rebuild of a shown page reads the page's place first
 //! (`ngtermTextNavigation`): its scroll offset, the file line under its bar, the search field's selection while it has
-//! the keyboard, which the new document gets back once ready (`ngtermTextRestoreSearch`), and, kept only when the text
+//! the keyboard, which the new document takes while it loads (`data-caret`), and, kept only when the text
 //! is not read again, whether a picked change is still the step's origin and the file a pick or step keeps shown. A
 //! log page holds its ticks while it reads that place (upstream's `prepare`). The
 //! model's follow state reaches the follower on every apply ([`TextPage::apply`]), where a pause drops the reads in
@@ -42,7 +42,9 @@ use std::rc::{Rc, Weak};
 use gpui_kit::{App, AppContext as _, AsyncApp, Task};
 use ngterm_app::documents::FileStamp;
 use ngterm_app::log_follower::{LogFollower, LogRead, LogSink, ReadResult, Reader, Update};
-use ngterm_core::html::text_page::{self as core_text, PageState, SearchState, TextChanges, TextFiles, TextLogReport};
+use ngterm_core::html::text_page::{
+    self as core_text, Caret, PageState, SearchState, TextChanges, TextFiles, TextLogReport,
+};
 use ngterm_core::html::{
     ChangesAnswer, FilesAnswer, HtmlLoadState, HtmlOverlay, HtmlSource, ReplicaContent, SearchAnswer, SearchCount,
     SearchStep, errors,
@@ -65,8 +67,8 @@ const NAVIGATION: &str = "ngtermTextNavigation()";
 const FOCUS_SEARCH: &str = "ngtermTextFocusSearch()";
 
 /// The renderer's call that gives its search field back the keyboard and the selection a rebuild read (upstream's
-/// `agtermTextRestoreSearch`).
-fn restore_search_call(selection: Selection) -> String {
+/// `agtermTextRestoreSearch`), after a push that replaced the field's text.
+fn restore_search_call(selection: Caret) -> String {
     call_of(
         "ngtermTextRestoreSearch",
         &[json!(selection.start), json!(selection.end)],
@@ -264,13 +266,6 @@ fn files_of(value: &Value) -> Option<TextFiles> {
     })
 }
 
-/// The search field's selection, in UTF-16 offsets as the field counts them.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-struct Selection {
-    start: u64,
-    end: u64,
-}
-
 /// Where a shown page was before its rebuild (upstream's `navigation`): its scroll offset, whether a picked change is
 /// still the step's origin there, the file a pick or step keeps shown, from 1 and 0 for none, the file line under its
 /// bar, from 0, and the search field's selection while it has the keyboard.
@@ -280,7 +275,7 @@ struct Place {
     entered: bool,
     file: usize,
     line: usize,
-    search: Option<Selection>,
+    search: Option<Caret>,
 }
 
 impl Place {
@@ -299,7 +294,7 @@ impl Place {
             value.get("start").and_then(Value::as_u64),
             value.get("end").and_then(Value::as_u64),
         ) {
-            (Some(start), Some(end)) if focused => Some(Selection { start, end }),
+            (Some(start), Some(end)) if focused => Some(Caret { start, end }),
             _ => None,
         };
         Some(Self {
@@ -511,8 +506,11 @@ pub(super) struct TextPage {
     /// rebuild lays it out.
     expand: Cell<bool>,
     built_expand: Cell<bool>,
-    /// The search field's selection the latest document gets back once ready.
-    restore_search: Cell<Option<Selection>>,
+    /// The search revision the latest document was built with. Its field can take keys before the ready report arrives
+    /// here, so the ready report pushes only a search that moved: an older one would undo that typing.
+    built_search: Cell<u64>,
+    /// The search field's selection the latest document was built with.
+    restore_search: Cell<Option<Caret>>,
     me: Weak<TextPage>,
 }
 
@@ -557,6 +555,7 @@ impl TextPage {
             file_list: Cell::new(false),
             expand: Cell::new(overlay.text_expand),
             built_expand: Cell::new(overlay.text_expand),
+            built_search: Cell::new(overlay.search_revision),
             restore_search: Cell::new(None),
             me: me.clone(),
         });
@@ -611,6 +610,8 @@ impl TextPage {
             let mut follower = follower.borrow_mut();
             follower.set_search(self.search.borrow().clone());
             follower.set_wrap(self.wrap.get());
+            follower.set_caret(self.restore_search.get());
+            self.built_search.set(self.search.borrow().revision);
             self.built_wrap.set(self.wrap.get());
             follower.continue_document(load, fresh, &self.sink())
         };
@@ -694,6 +695,7 @@ impl TextPage {
             .filter(|_| self.expand.get() != self.built_expand.get())
             .map(|place| place.line);
         self.built_expand.set(self.expand.get());
+        self.built_search.set(search.revision);
         self.restore_search.set(place.and_then(|place| place.search));
         let state = PageState {
             anchor: place.map(|place| place.top),
@@ -705,6 +707,7 @@ impl TextPage {
             wrap: self.wrap.get(),
             expand: self.expand.get(),
             top,
+            caret: self.restore_search.get(),
             ..PageState::default()
         };
         self.built_wrap.set(state.wrap);
@@ -801,18 +804,16 @@ impl TextPage {
                     pending && !follower.document_pending()
                 };
                 if released {
-                    self.push_search();
+                    self.push_search_moved_in_build();
                     self.push_wrap_changed_in_build();
-                    self.push_restore_search();
                 }
                 self.update_ticks();
             }
             None => {
                 if self.page.pending.get() && load == self.page.load.get() {
                     self.page.pending.set(false);
-                    self.push_search();
+                    self.push_search_moved_in_build();
                     self.push_wrap_changed_in_build();
-                    self.push_restore_search();
                     // an expand that changed while this document was built still needs its own
                     if self.expand.get() != self.built_expand.get() {
                         self.load_document(false);
@@ -822,8 +823,12 @@ impl TextPage {
         }
     }
 
-    /// Gives the ready document's search field back the keyboard and the selection the old one had.
-    fn push_restore_search(&self) {
+    /// Hands a ready renderer a search that moved during its build, and its field the selection that push took.
+    fn push_search_moved_in_build(&self) {
+        if self.search.borrow().revision == self.built_search.get() {
+            return;
+        }
+        self.push_search();
         if let Some(selection) = self.restore_search.take() {
             self.run(restore_search_call(selection));
         }
@@ -1248,7 +1253,7 @@ mod tests {
         assert_eq!(change_step_call(true), "ngtermTextChangeStep(true)");
         assert_eq!(wrap_call(true), "ngtermTextSetWrap(true)");
         assert_eq!(
-            restore_search_call(Selection { start: 2, end: 7 }),
+            restore_search_call(Caret { start: 2, end: 7 }),
             "ngtermTextRestoreSearch(2,7)"
         );
     }
@@ -1425,7 +1430,8 @@ mod tests {
         page.message(&ready(&built));
         assert_eq!(
             channel.take_calls(),
-            [r#"ngtermTextSearchSet("",0,false)"#, "ngtermTextSetWrap(false)"]
+            ["ngtermTextSetWrap(false)"],
+            "the search the document carries is not pushed again"
         );
         page.apply(&wrapped(&overlay, false), true);
         assert!(channel.take_calls().is_empty(), "an unchanged wrap is not pushed again");
@@ -1763,7 +1769,7 @@ mod tests {
                 entered: true,
                 file: 2,
                 line: 7,
-                search: Some(Selection { start: 1, end: 3 }),
+                search: Some(Caret { start: 1, end: 3 }),
             })
         );
         assert_eq!(
@@ -1898,8 +1904,8 @@ mod tests {
     }
 
     /// Upstream's `TextPageBridge.apply` with an expand (#1028): a model expand rebuilds the shown page from the text it
-    /// keeps, laid out and reopening at the file line under its bar instead of the old layout's offset, and the ready
-    /// document gets the search field's keyboard and selection back.
+    /// keeps, laid out and reopening at the file line under its bar instead of the old layout's offset, and the new
+    /// document carries the selection of the search field that had the keyboard.
     #[gpui_kit::test]
     fn a_model_expand_rebuilds_the_page_at_its_file_line_and_keeps_the_search_caret(cx: &mut gpui_kit::TestAppContext) {
         cx.update(|cx| init(cx));
@@ -1928,12 +1934,11 @@ mod tests {
         );
         assert!(!laid_out.contains("data-anchor"), "{laid_out}");
         assert!(laid_out.contains(">{\n  &quot;a&quot;: 1\n}\n"), "{laid_out}");
+        assert!(laid_out.contains(" data-caret=\"2,5\""), "{laid_out}");
         page.message(&ready(&laid_out));
         assert!(
-            channel
-                .take_calls()
-                .contains(&"ngtermTextRestoreSearch(2,5)".to_owned()),
-            "the field gets its caret back"
+            channel.take_calls().is_empty(),
+            "the field can hold a newer key by now, which a push of what the document carries would undo"
         );
 
         channel.answer.replace(Some(
@@ -1946,13 +1951,9 @@ mod tests {
             themed.contains(" data-expand ") && themed.contains("data-anchor=\"80.0\"") && !themed.contains("data-top"),
             "a rebuild with the same layout keeps its offset: {themed}"
         );
-        page.message(&ready(&themed));
         assert!(
-            !channel
-                .take_calls()
-                .iter()
-                .any(|call| call.starts_with("ngtermTextRestoreSearch")),
-            "an unfocused field is left alone"
+            !themed.contains("data-caret"),
+            "an unfocused field is left alone: {themed}"
         );
     }
 
@@ -1998,7 +1999,8 @@ mod tests {
     }
 
     /// Upstream's `LogFollower.loadDocument(prepare:)` (#1028): a log page's rebuild reads the old page's search field
-    /// first, with its ticks held, and the ready document gets the field's caret back.
+    /// first, with its ticks held, and the new document carries the field's caret. A search that moved during the build
+    /// goes to the ready renderer, and the field's caret after it, since the push replaces the field's text.
     #[gpui_kit::test]
     fn a_log_page_rebuild_keeps_the_search_caret(cx: &mut gpui_kit::TestAppContext) {
         cx.update(|cx| init(cx));
@@ -2034,12 +2036,22 @@ mod tests {
         cx.run_until_parked();
         assert_eq!(channel.take_calls(), [NAVIGATION]);
         let rebuilt = channel.last_document();
+        assert!(rebuilt.contains(" data-caret=\"3,3\""), "{rebuilt}");
+        let search_calls = |calls: Vec<String>| -> Vec<String> {
+            let of_the_field = |call: &String| call.contains("SearchSet") || call.contains("RestoreSearch");
+            calls.into_iter().filter(of_the_field).collect()
+        };
         page.message(&ready(&rebuilt));
-        assert!(
-            channel
-                .take_calls()
-                .contains(&"ngtermTextRestoreSearch(3,3)".to_owned()),
-            "the field gets its caret back"
+        assert!(search_calls(channel.take_calls()).is_empty());
+
+        page.load_document(false);
+        cx.run_until_parked();
+        page.apply(&searched(&overlay, "one", 1), true);
+        channel.take_calls();
+        page.message(&ready(&channel.last_document()));
+        assert_eq!(
+            search_calls(channel.take_calls()),
+            [r#"ngtermTextSearchSet("one",1,false)"#, "ngtermTextRestoreSearch(3,3)"]
         );
     }
 }
