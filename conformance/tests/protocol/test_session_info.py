@@ -167,6 +167,7 @@ LINK_LABEL_ATTRIBUTE_UNREAD = pytest.mark.upstream_bug(
     pytest.param("^[a](color: 'Blue')", id="single-quotes-and-case"),
     pytest.param('^[a](color: "r\\u0065d")', id="escape-in-the-value"),
     pytest.param('^[a](colour: "no")', id="unknown-key"),
+    pytest.param('^[a](note: "\\e", color: "red")', id="unknown-escape-under-an-unknown-key"),
     pytest.param("~~a~~ **b** *c* [d](https://example.com) ![e](x.png)", id="inline"),
 ])
 def test_info_markup_takes_what_is_no_attribute_or_a_good_one(ctl, source):

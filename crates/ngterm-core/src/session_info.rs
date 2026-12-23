@@ -415,30 +415,27 @@ fn attribute_event(html: &str, styles: &mut Vec<SessionInfoSpan>, attributes: &[
     true
 }
 
+/// One value as the scan leaves it: a quoted text keeps its escapes.
+#[derive(Clone, Copy)]
+enum AttributeValue<'a> {
+    Quoted(&'a str),
+    Bare(&'a str),
+}
+
+/// Foundation scans every attribute before it decodes the ones it knows, so an unknown key's escapes are never read.
 fn parse_attributes(source: &str) -> Result<InfoAttributes, String> {
-    let mut style = InfoAttributes::default();
+    let mut color = None;
+    let mut dim = None;
     let mut rest = source.trim();
     while !rest.is_empty() {
         let (key, value) = rest.split_once(':').ok_or(INVALID_MARKDOWN)?;
-        rest = value.trim_start();
-        let (value, remaining) = attribute_value(rest)?;
+        let (value, remaining) = attribute_value(value.trim_start())?;
         match key.trim() {
             "color" => {
-                let raw = value.ok_or(INVALID_MARKDOWN)?;
-                style.color = Some(
-                    TintColor::from_wire(&raw.to_lowercase())
-                        .ok_or_else(|| format!("unknown info color: {raw} ({})", TintColor::valid_names_list()))?,
-                );
+                color.get_or_insert(value);
             }
             "dim" => {
-                if value.is_some() {
-                    return Err(INVALID_MARKDOWN.to_owned());
-                }
-                let token = rest[..rest.len() - remaining.len()].trim();
-                style.dim = Some(token == "true");
-                if token != "true" && token != "false" {
-                    return Err(INVALID_MARKDOWN.to_owned());
-                }
+                dim.get_or_insert(value);
             }
             _ => {}
         }
@@ -448,24 +445,71 @@ fn parse_attributes(source: &str) -> Result<InfoAttributes, String> {
         }
         rest = rest.strip_prefix(',').ok_or(INVALID_MARKDOWN)?.trim_start();
     }
-    Ok(style)
+    let dim = match dim {
+        None => None,
+        Some(AttributeValue::Bare("true")) => Some(true),
+        Some(AttributeValue::Bare("false")) => Some(false),
+        Some(_) => return Err(INVALID_MARKDOWN.to_owned()),
+    };
+    let color = match color {
+        None => None,
+        Some(AttributeValue::Quoted(raw)) => Some(color_named(&decoded(raw)?)?),
+        Some(AttributeValue::Bare(_)) => return Err(INVALID_MARKDOWN.to_owned()),
+    };
+    Ok(InfoAttributes { color, dim })
 }
 
-fn attribute_value(source: &str) -> Result<(Option<String>, &str), String> {
-    let first = source.chars().next().ok_or(INVALID_MARKDOWN)?;
-    if matches!(first, '\'' | '"') {
-        let mut value = String::new();
-        let mut rest = source[first.len_utf8()..].chars();
-        loop {
-            match rest.next().ok_or(INVALID_MARKDOWN)? {
-                '\\' => value.push(escaped(&mut rest)?),
-                character if character == first => return Ok((Some(value), rest.as_str())),
-                character => value.push(character),
-            }
-        }
+fn color_named(name: &str) -> Result<TintColor, String> {
+    TintColor::from_wire(&name.to_lowercase())
+        .ok_or_else(|| format!("unknown info color: {name} ({})", TintColor::valid_names_list()))
+}
+
+fn attribute_value(source: &str) -> Result<(AttributeValue<'_>, &str), String> {
+    let quote = *source.as_bytes().first().ok_or(INVALID_MARKDOWN)?;
+    if matches!(quote, b'\'' | b'"') {
+        let text = &source[1..];
+        let end = quoted_end(text.as_bytes(), quote).ok_or(INVALID_MARKDOWN)?;
+        return Ok((AttributeValue::Quoted(&text[..end]), &text[end + 1..]));
     }
     let length = source.find(',').unwrap_or(source.len());
-    Ok((None, &source[length..]))
+    Ok((AttributeValue::Bare(source[..length].trim()), &source[length..]))
+}
+
+/// The offset of the closing quote. An escape's digits stay unread, but a quote among them ends the text too early.
+fn quoted_end(text: &[u8], quote: u8) -> Option<usize> {
+    let mut index = 0;
+    loop {
+        let byte = *text.get(index)?;
+        if byte == quote {
+            return Some(index);
+        }
+        index += 1;
+        if byte == b'\\' {
+            let digits = match text.get(index)? {
+                b'u' => 4,
+                b'x' => 2,
+                _ => 0,
+            };
+            index += 1;
+            if text.get(index..index + digits)?.contains(&quote) {
+                return None;
+            }
+            index += digits;
+        }
+    }
+}
+
+fn decoded(raw: &str) -> Result<String, String> {
+    let mut value = String::new();
+    let mut rest = raw.chars();
+    while let Some(character) = rest.next() {
+        value.push(match character {
+            '\\' => escaped(&mut rest)?,
+            '\0'..='\x1f' => return Err(INVALID_MARKDOWN.to_owned()),
+            _ => character,
+        });
+    }
+    Ok(value)
 }
 
 /// The character of a JSON5 escape, read after its backslash. Foundation's decoder refuses each escape that is not listed

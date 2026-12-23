@@ -1794,6 +1794,7 @@ tests/protocol/test_session_info.py::test_info_markup_takes_what_is_no_attribute
 tests/protocol/test_session_info.py::test_info_markup_takes_what_is_no_attribute_or_a_good_one[inside-an-autolink]
 tests/protocol/test_session_info.py::test_info_markup_takes_what_is_no_attribute_or_a_good_one[nested]
 tests/protocol/test_session_info.py::test_info_markup_takes_what_is_no_attribute_or_a_good_one[single-quotes-and-case]
+tests/protocol/test_session_info.py::test_info_markup_takes_what_is_no_attribute_or_a_good_one[unknown-escape-under-an-unknown-key]
 tests/protocol/test_session_info.py::test_info_markup_takes_what_is_no_attribute_or_a_good_one[unknown-key]
 tests/protocol/test_session_info.py::test_info_not_persisted_or_duplicated
 tests/protocol/test_session_info.py::test_info_set_reject_and_clear

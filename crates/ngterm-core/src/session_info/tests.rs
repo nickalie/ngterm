@@ -203,32 +203,90 @@ fn bad_colors_and_typed_attributes_are_rejected() {
     }
 }
 
+fn refusal(source: &str) -> String {
+    SessionInfo::make(source, true, 0.0).unwrap_err()
+}
+
 #[test]
-fn an_attribute_value_takes_the_escapes_that_foundation_decodes() {
+fn a_color_takes_the_escapes_that_foundation_decodes() {
     for value in [r"r\u0065d", r"\x72ed"] {
         let spans = info(&format!("^[a](color: \"{value}\")")).spans;
         assert_eq!(spans[0].color, Some(TintColor::Red), "{value}");
     }
-    for value in [r#"\"\'\\\/\b\f\n\r\t"#, r"\ud83d\ude00"] {
-        assert_eq!(
-            info(&format!("^[a](note: \"{value}\")")).spans,
-            vec![span("a")],
-            "{value}"
+    for (value, name) in [
+        (r#"\"\'\\\/\b\f\n\r\t"#, "\"'\\/\x08\x0c\n\r\t"),
+        (r"\ud83d\ude00", "😀"),
+    ] {
+        let error = refusal(&format!("^[a](color: \"{value}\")"));
+        assert!(
+            error.starts_with(&format!("unknown info color: {name} (")),
+            "{value}: {error}"
         );
     }
     for value in [
-        r"r\ed", r"\0", r"\x00", r"\x7", r"\u00zz", r"\ud83d", r"\ud83dx", r"\ude00",
+        r"r\ed", r"\0", r"\x00", r"\x7", r"\x7z", r"\u00zz", r"\u0000", r"\ud83d", r"\ud83dx", r"\ude00", "red\t",
     ] {
         assert_eq!(
-            SessionInfo::make(&format!("^[a](color: \"{value}\")"), true, 0.0).unwrap_err(),
+            refusal(&format!("^[a](color: \"{value}\")")),
             INVALID_MARKDOWN,
             "{value}"
         );
     }
+}
+
+#[test]
+fn an_unknown_attribute_is_stepped_over_without_decoding_it() {
+    for value in [
+        r"\e",
+        r"C:\Users",
+        r"\0",
+        r"\xzz",
+        r"\uzzzz",
+        r"\ud83d",
+        r#"\""#,
+        r"\é",
+        "\t",
+    ] {
+        assert_eq!(
+            info(&format!("^[a](note: \"{value}\", color: \"red\")")).spans,
+            vec![SessionInfoSpan {
+                color: Some(TintColor::Red),
+                ..span("a")
+            }],
+            "{value}"
+        );
+    }
+    for value in [r"\x7", r"\u006"] {
+        assert_eq!(
+            refusal(&format!("^[a](note: \"{value}\", color: \"red\")")),
+            INVALID_MARKDOWN,
+            "{value}"
+        );
+    }
+}
+
+#[test]
+fn the_first_of_two_equal_attributes_counts() {
+    let source = r#"^[a](color: "red", color: "no", dim: true, dim: false)"#;
     assert_eq!(
-        SessionInfo::make(r#"^[a](note: "\e")"#, true, 0.0).unwrap_err(),
-        INVALID_MARKDOWN
+        info(source).spans,
+        vec![SessionInfoSpan {
+            color: Some(TintColor::Red),
+            dim: true,
+            ..span("a")
+        }]
     );
+}
+
+#[test]
+fn a_malformed_attribute_is_reported_before_an_unknown_color() {
+    for rest in [r#"dim: "true""#, "note", r#"note: "\x7""#] {
+        assert_eq!(
+            refusal(&format!("^[a](color: \"no\", {rest})")),
+            INVALID_MARKDOWN,
+            "{rest}"
+        );
+    }
 }
 
 #[test]
