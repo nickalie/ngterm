@@ -10,7 +10,9 @@ use uuid::Uuid;
 use ngterm_proto::Command;
 use ngterm_proto::command::SessionCmd;
 
-use super::attached_forward::{ORIGIN_SESSION, answered_after, attached, attaches, printed};
+use super::attached_forward::{
+    ORIGIN_SESSION, answered_after, attached, attaches, hide_split, printed, restart_right, restarted,
+};
 use super::live::{live, spawn_live};
 use super::remote::{OLDER_KINDS, subscribe_listing};
 use super::viewer::{Viewer, headless_viewer_built, viewer_built};
@@ -182,6 +184,39 @@ fn a_restart_held_for_this_machine_reattaches_claiming_the_lead() {
         }
         let claimed: Vec<bool> = attaches(&mut viewer).into_iter().map(|(_, claims)| claims).collect();
         assert_eq!(claimed, claims, "{headless} {ok}");
+    }
+}
+
+#[test]
+fn a_restart_confirmed_before_the_respawn_leaves_no_claim_for_a_later_one() {
+    for (hidden, claims) in [(false, vec![true, false]), (true, vec![false])] {
+        let (mut viewer, script) = attached(
+            headless_viewer_built(true),
+            &["layout", RESTART_RESPAWN_KIND],
+            Vec::new(),
+        );
+        let origin_right = viewer.origin.1;
+        script
+            .replies
+            .lock()
+            .unwrap()
+            .push_back(restarted(&uuid_string(origin_right)));
+        let request = restart_right(&viewer);
+        let response = answered_after(&mut viewer, &request, |viewer| {
+            if hidden {
+                hide_split(viewer);
+            }
+        });
+        assert!(response.ok, "{response:?}");
+        assert!(script.lines()[0].contains("--attach-pending"), "{:?}", script.lines());
+
+        let right = viewer.session().split_pane_identity.unwrap();
+        viewer.fixture.core.pane_held(viewer.session, &wire(right));
+        let daemon = daemon_name(origin_right);
+        viewer.frame(json!({"kind": "pane.respawn", "respawn": respawns(&json!({daemon: 1}))}));
+
+        let claimed: Vec<bool> = attaches(&mut viewer).into_iter().map(|(_, claims)| claims).collect();
+        assert_eq!(claimed, claims, "hidden: {hidden}");
     }
 }
 

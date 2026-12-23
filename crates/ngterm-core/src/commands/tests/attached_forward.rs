@@ -130,7 +130,7 @@ fn a_restart_runs_on_the_origin_with_its_pane_token_and_answers_with_this_machin
     );
 }
 
-fn restarted(pane_id: &str) -> RemoteCommandResult {
+pub(super) fn restarted(pane_id: &str) -> RemoteCommandResult {
     printed(&json!({"ok": true, "result": {"id": ORIGIN_SESSION,
         "restart": {"paneID": pane_id, "oldPid": 10, "newPid": 11}}}))
 }
@@ -205,7 +205,7 @@ fn a_restart_of_a_pane_the_collapsed_split_does_not_show_asks_the_origin_no_hold
     assert_eq!(held, [false, true, false, true]);
 }
 
-fn restart_right(viewer: &Viewer) -> ngterm_proto::Request {
+pub(super) fn restart_right(viewer: &Viewer) -> ngterm_proto::Request {
     ngterm_proto::Request {
         cmd: Command::Session(SessionCmd::Restart),
         target: Some(wire(viewer.session)),
@@ -254,7 +254,7 @@ fn report_role(viewer: &mut Viewer, pane: Uuid, role: &str) {
     assert!(core.report_pane(viewer.session, &uuid_string(pane), &title));
 }
 
-fn hide_split(viewer: &mut Viewer) {
+pub(super) fn hide_split(viewer: &mut Viewer) {
     let id = viewer.session;
     let session = viewer.fixture.store_mut().unwrap().session_mut(id).unwrap();
     session.split.shown = false;

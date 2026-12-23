@@ -68,6 +68,13 @@ pub(crate) enum HeldClaim {
     Scratch(Uuid),
 }
 
+impl HeldClaim {
+    /// Whether an ok reply ends the claim: a restarted pane is decided at the reply, a scratch attaches after it.
+    fn ends_at_reply(self) -> bool {
+        matches!(self, Self::Pane(_))
+    }
+}
+
 /// What this machine does once the origin answered ok (upstream's `AttachedFollowUp`).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(super) enum FollowUp {
@@ -514,7 +521,8 @@ struct ForwardRun {
 }
 
 /// Runs `forward` on its origin, asking it to hold the program of `held`, whose next attach here then claims the lead
-/// on `ngterm-headless`, where the origin's own terminal leads the new pane; a refusal drops that claim.
+/// on `ngterm-headless`, where the origin's own terminal leads the new pane; a refusal drops that claim, and so does the
+/// reply of a restart.
 fn run_forward(
     core: &mut Core,
     forward: AttachedForward,
@@ -546,15 +554,13 @@ fn drive_forward(run: ForwardRun) -> Dispatched {
             let Some(result) = take_answer(&run.answer) else {
                 return drive_forward(run);
             };
-            let outcome = run.forward.outcome(&result, &run.origin.host);
-            let reply = match failure(outcome) {
+            let answered = failure(run.forward.outcome(&result, &run.origin.host));
+            if let Some(held) = run.held.filter(|held| answered.is_err() || held.ends_at_reply()) {
+                core.remote.viewer.held_claims.remove(&held);
+            }
+            let reply = match answered {
                 Ok(reply) => reply,
-                Err(reason) => {
-                    if let Some(held) = run.held {
-                        core.remote.viewer.held_claims.remove(&held);
-                    }
-                    return Dispatched::done(Err(ControlError::rejected(reason)));
-                }
+                Err(reason) => return Dispatched::done(Err(ControlError::rejected(reason))),
             };
             match run.then {
                 FollowUp::Reply => {

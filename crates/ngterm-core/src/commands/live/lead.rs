@@ -17,7 +17,6 @@ use crate::live::lead::{LeadAttachment, LeadNotice, LeadRole, LeadState};
 use crate::live::probe::DaemonProbe;
 use crate::live::{daemon_name, scratch_daemon_name};
 use crate::model::{Session, StatusPane};
-use crate::remote::attached_route::HeldClaim;
 
 /// Every pane's lead state, by pane identity.
 #[derive(Debug, Default)]
@@ -332,10 +331,8 @@ impl Core {
                     .is_some_and(|role| row.renders_overlay_pane(role))
             });
         if laid_out && self.reattach_remote_pane(session, pane, LeadAttachment::new(true), true) {
-            let viewer = &mut self.remote.viewer;
             // a wait to reconnect would replace this attach with one that claims nothing
-            viewer.reconnects.cancel(pane);
-            viewer.held_claims.remove(&HeldClaim::Pane(pane));
+            self.remote.viewer.reconnects.cancel(pane);
         }
     }
 
