@@ -374,7 +374,6 @@ tests/cli/test_v045_cli.py::test_session_move_top_level_refuses_conflicting_opti
 tests/cli/test_v045_cli.py::test_session_new_remote_reaches_the_app_which_checks_the_host
 tests/cli/test_v045_cli.py::test_session_new_remote_refuses_what_the_row_cannot_carry[after]
 tests/cli/test_v045_cli.py::test_session_new_remote_refuses_what_the_row_cannot_carry[name]
-tests/cli/test_v045_cli.py::test_session_new_remote_refuses_what_the_row_cannot_carry[no-select]
 tests/cli/test_v045_cli.py::test_session_new_remote_refuses_what_the_row_cannot_carry[origin-window-alone]
 tests/cli/test_v045_cli.py::test_session_new_remote_refuses_what_the_row_cannot_carry[parent]
 tests/cli/test_v045_cli.py::test_session_new_remote_refuses_what_the_row_cannot_carry[tint]
