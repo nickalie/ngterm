@@ -21,6 +21,7 @@ pytestmark = [
     pytest.mark.since("0.40.0"),
     pytest.mark.requires("posix-command-line", reason="the stand-ins are shell scripts, and the stop uses signals"),
     pytest.mark.requires("live-any-shell", reason="upstream reads no restore pin in Live mode, and has no Codex pin"),
+    pytest.mark.usefixtures("stand_ins_end"),
 ]
 
 # as the shell integration runs `codex`
@@ -67,7 +68,11 @@ start() {{
 echo "$name $id $$ $NGTERM_SESSION_ID $NGTERM_PANE" >>"$dir/running"
 while :; do
   line=
-  read -r -t 1 line
+  read -r -t 1 line || {{
+    # the bash 3.2 of macOS gives 1 for a timeout too
+    [ $? -gt 128 ] || {{ [ "${{BASH_VERSINFO[0]}}" -lt 4 ] && [ -t 0 ]; }} || exit 1
+    continue
+  }}
   case "$line" in
     '') continue ;;
     /exit) ;;
@@ -223,6 +228,21 @@ class Machine:
         if self.program is not None:
             self.adapter.reap_leftovers(self.ctl.instance)
             self.adapter.stop(self.ctl.instance)
+
+
+@pytest.fixture
+def stand_ins_end(tmp_path):
+    """Ends the stand-ins that a test left. The marks of the module set it up before the app, so it runs after the app and
+    its shells are gone, which could start one more."""
+    yield
+    scripts = {str(tmp_path / "agents" / name) for name in COMMANDS}
+
+    def ended():
+        left = [pid for pid, _, _, words in base.processes() if scripts.intersection(words)]
+        Machine.end(left, signal.SIGKILL)
+        return not left
+
+    wait_until(ended, timeout=10)
 
 
 @pytest.fixture(params=["desktop", "headless"])
