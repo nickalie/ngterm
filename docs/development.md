@@ -69,8 +69,10 @@ Linux build unless it names another OS.
   PowerShell gets `…; if ($LASTEXITCODE -ne 0) { … }`. ngterm names the shell of each pane in `NGTERM_SHELL` for this,
   and the Claude Code hook on Windows reads it too. A Codex on
   the shared daemon, a `--remote` one, `codex exec`, `codex review`, a subagent and a Codex under another agent pin
-  nothing. The `SessionEnd` hook, which upstream does not install, clears the pin while it names the conversation that
-  ends (`session restore --clear --if-pin <id>`), so the pin of another agent stays. Its reason is always `other`, so
+  nothing. A prompt replaces no pin or the pin of a Codex, because a `/resume` of a loaded conversation runs no
+  `SessionStart`. The `SessionEnd` hook, which upstream does not install, clears the pin while it names the conversation
+  that ends (`session restore --clear --if-pin <id>`). If the Codex of the pane ended too, it clears the pin of any
+  Codex (not on Windows). The pin of another agent stays. Its reason is always `other`, so
   the clear waits two seconds: when the system stops, ngterm is gone by then and the pin stays. On Windows the clear
   does not wait. Codex runs the `SessionEnd` hook only after the user trusts it. Until then a normal exit keeps the pin.
   An existing desktop install gets this from Help ▸ Install Agent Status Hooks, a server from the next start of

@@ -51,12 +51,14 @@ the control channel is available:
   Prefer `--pane-id "$NGTERM_PANE_ID"` where supported: `session status`, `session restore`,
   `session text`, `session type`, `session paste --stdin`, `session restart`, `surface cursor` and `session hud`. `tree --json` lists each surface's
   token as `surfaces[].paneID`. The agent-status hook forwards both values for compatibility.
+- `NGTERM_SHELL`: the program of the pane's shell, for a hook that writes a line this shell runs later
+  (`session restore`). `SHELL` can be another one, and Windows does not set it.
 - `TERM_PROGRAM=ngterm` / `TERM_PROGRAM_VERSION` (ngterm's version): the terminal identity, replacing
   the `ghostty` pair embedded libghostty would set. A tool that decides a capability from a list of
   terminal names (Claude Code's OSC 8 hyperlinks) needs its own override; see troubleshooting.md.
 
 The quick terminal is scratch (not in the tree) and belongs to no window, so of the `NGTERM_*` variables
-it only gets `NGTERM_ENABLED` and `NGTERM_SOCKET` (no session/workspace/window ids). An untargeted `ngtermctl` run
+it only gets `NGTERM_ENABLED`, `NGTERM_SOCKET` and `NGTERM_SHELL` (no session/workspace/window ids). An untargeted `ngtermctl` run
 from it therefore resolves the active window like any other caller.
 
 These variables are inherited by every process the session's shell spawns — including long-lived
@@ -65,7 +67,7 @@ any background service started from inside a session captures the spawning sessi
 passes it to every child it ever creates, so status hooks running in those children resolve
 `$NGTERM_SESSION_ID` to the session that happened to start the daemon and report to the WRONG session.
 Before starting such a process from inside ngterm, scrub the variables
-(`env -u NGTERM_ENABLED -u NGTERM_PANE -u NGTERM_PANE_ID -u NGTERM_SESSION_ID -u NGTERM_SOCKET -u NGTERM_WINDOW_ID -u NGTERM_WORKSPACE_ID <cmd>`);
+(`env -u NGTERM_ENABLED -u NGTERM_PANE -u NGTERM_PANE_ID -u NGTERM_SESSION_ID -u NGTERM_SHELL -u NGTERM_SOCKET -u NGTERM_WINDOW_ID -u NGTERM_WORKSPACE_ID <cmd>`);
 see troubleshooting.md ("agent-status glyph updates the wrong session") for diagnosing and fixing an
 already-poisoned tmux server, and for the Codex shared-daemon limitation, which scrubbing does not fix.
 A Claude Code background session (`claude --bg` or `claude agents`; `CLAUDE_JOB_DIR` is set) is such a
@@ -195,12 +197,12 @@ a live reset ends their programs. `ngtermctl version` adds an
 from Fresh shells or Re-run commands to Live sessions, the current shells end at the first clean quit. The
 first Live launch starts captured foreground commands again where possible; shell state is lost.
 
-On a clean quit, ngterm leaves live daemons running and captures each open pane's foreground command as a
-fallback. A surviving daemon ignores that payload on the next launch. If an orderly machine restart removed
-the daemon, the session host creates it with the pane's `session restore` pin, else with the captured command, and
-the pane remains live. The pin needs no capture and bypasses the denylist. A pane starts a fresh shell instead when
+On a clean quit or SIGTERM, ngterm leaves live daemons running and captures each open pane's foreground command as a
+fallback. It also saves the running commands every 5 minutes. A surviving daemon ignores that payload on the next
+launch. If a machine restart removed the daemon, the session host creates it with the pane's `session restore`
+pin, else with the captured command, and the pane remains live. The pin needs no capture and bypasses the denylist. A pane starts a fresh shell instead when
 its window was closed before quit, or it is pinned with `--none`. A pane with no pin also does when a hard power loss
-or force quit skipped capture, or the command is denylisted or carries a control character. SIGTERM leaves live daemons running but skips capture.
+or force quit came before any command was saved, or the command is denylisted or carries a control character.
 `tree --json` is the only backing indicator: primary and split entries report `surfaces[].backedByLive`, and
 the session-level `backedByLive` is true only when every existing primary or split is backed. The sidebar has
 no live-session glyph.
@@ -224,9 +226,9 @@ ngtermctl session new --cwd ~/proj --name worker \
 The session closes when this command exits unless `--wait` holds the final output. In Live sessions mode the
 command is a create-only live-session payload, which bypasses the 1,024-byte PTY input cap. A surviving daemon ignores
 the payload; a new daemon runs it and the pane ends with it, held by `--wait`. Creation and attachment are one
-operation, so a quickly ending command keeps its output. After a clean quit, a missing daemon replays the
-captured running command inside a new persistent shell that stays open after it exits, as after
-`session restart --command`. The exclusions above start a fresh shell.
+operation, so a quickly ending command keeps its output. After a relaunch, a missing daemon runs the pane's
+`session restore` pin, else the captured running command, inside a new persistent shell that stays open after it
+exits, as after `session restart --command`. The exclusions above start a fresh shell.
 
 `session type` drives an ALREADY-RUNNING program — it is not a launcher. Its keystrokes land in a line
 buffer you do not own: a newline submits (a multi-line brief becomes N premature Enters), and the user

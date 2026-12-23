@@ -20,6 +20,7 @@ use std::path::PathBuf;
 use std::process::Stdio;
 
 use ngterm_core::agent_chat::AgentKind;
+use ngterm_core::pane_env::SHELL_VARIABLE;
 use ngterm_core::paths::Env;
 use ngterm_proto::command::AgentCmd;
 use ngterm_proto::{AgentReport, Args, Command, ControlAgent, Request, Response};
@@ -105,6 +106,8 @@ impl Rerun {
             .env("NGTERM_PANE_ID", &pane.pane_id)
             .env("NGTERM_SOCKET", &pane.socket)
             .env(LOCATED, "1")
+            // the daemon's pane's shell, and `agent.locate` does not know this pane's
+            .env_remove(SHELL_VARIABLE)
             .stdin(Stdio::from(replayed(payload)?));
         Some(hook)
     }
@@ -313,6 +316,12 @@ mod tests {
         ] {
             assert_eq!(set(name).as_deref(), Some(OsStr::new(value)), "{name}");
         }
+        let shell = hook.get_envs().find(|(key, _)| *key == "NGTERM_SHELL");
+        assert_eq!(
+            shell.map(|(_, value)| value),
+            Some(None),
+            "not the shell of the daemon's pane"
+        );
         let mut read = String::new();
         replayed(b"{\"session_id\":\"aaaa\"}")
             .expect("a file")

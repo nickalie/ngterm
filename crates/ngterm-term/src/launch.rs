@@ -224,7 +224,7 @@ impl Host {
             .as_ref()
             .map_or((None, None), |input| launch_input(input, editor.as_deref()));
         let integration = self.integrate(launch, profile, &mut line, env, &mut vars);
-        vars.set(SHELL_VARIABLE, self.shell_of(launch).to_owned());
+        vars.set(SHELL_VARIABLE, self.shell_of(launch).into_owned());
         for (key, value) in &self.env {
             vars.set(key, value.clone());
         }
@@ -280,10 +280,13 @@ impl Host {
         }
     }
 
-    /// The program of the pane's shell, also while the pane runs a command: its profile's, else the login shell.
-    fn shell_of<'a>(&'a self, launch: &'a Launch) -> &'a str {
-        let profile = launch.shell_profile.as_ref().filter(|profile| profile.valid());
-        profile.map_or(&self.shell, |profile| &profile.executable)
+    /// The program of the pane's shell, also while the pane runs a command: its profile's, else the one that the shell
+    /// value names, without its arguments.
+    fn shell_of<'a>(&'a self, launch: &'a Launch) -> Cow<'a, str> {
+        match launch.shell_profile.as_ref().filter(|profile| profile.valid()) {
+            Some(profile) => Cow::Borrowed(&profile.executable),
+            None => shell_program(&self.shell).unwrap_or(Cow::Borrowed(&self.shell)),
+        }
     }
 
     /// The abnormal exit runtime of `launch`: none for a live `--wait` pane, upstream's `exitConfig`. Its runtime is
@@ -2296,6 +2299,11 @@ mod profile_tests {
             ..Launch::default()
         };
         assert_eq!(named(&live), "/bin/zsh", "a live pane's own shell");
+        for value in ["pwsh -NoLogo -WorkingDirectory /srv/x", "/usr/bin/env pwsh"] {
+            let host = Host::new(&GhosttyConfig::default(), Some(value.into()), None, None);
+            let env = host.prepare(&Launch::default(), &MapEnv::new()).command.env;
+            assert!(env.contains(&("NGTERM_SHELL".into(), "pwsh".into())), "{value}");
+        }
     }
 
     fn os(words: &[&str]) -> Vec<std::ffi::OsString> {

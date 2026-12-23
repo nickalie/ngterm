@@ -130,6 +130,8 @@ pub enum AttachedForward {
         session: String,
         pane_id: String,
         pin: RestorePin,
+        /// The condition of the change (`--if-pin`), which the origin checks.
+        if_pin: Option<String>,
     },
 }
 
@@ -203,13 +205,19 @@ impl AttachedForward {
                 .into_iter()
                 .chain(command.as_ref().map(|command| format!("--command={command}")))
                 .collect(),
-            Self::Restore { session, pane_id, pin } => {
+            Self::Restore {
+                session,
+                pane_id,
+                pin,
+                if_pin,
+            } => {
                 let mut words = owned(&["session", "restore", "--target", session, "--pane-id", pane_id]);
                 match pin {
                     RestorePin::Set(_) => {}
                     RestorePin::None => words.push("--none".to_owned()),
                     RestorePin::Clear => words.push("--clear".to_owned()),
                 }
+                words.extend(if_pin.as_ref().map(|text| format!("--if-pin={text}")));
                 words
             }
         }

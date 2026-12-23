@@ -249,8 +249,18 @@ fn layout_cases() -> Vec<WordCase> {
                 session: s("a"),
                 pane_id: s("p"),
                 pin: RestorePin::None,
+                if_pin: Some(String::new()),
             },
-            vec!["session", "restore", "--target", "a", "--pane-id", "p", "--none"],
+            vec![
+                "session",
+                "restore",
+                "--target",
+                "a",
+                "--pane-id",
+                "p",
+                "--none",
+                "--if-pin=",
+            ],
             Command::Session(SessionCmd::Restore),
         ),
         (
@@ -258,8 +268,18 @@ fn layout_cases() -> Vec<WordCase> {
                 session: s("a"),
                 pane_id: s("p"),
                 pin: RestorePin::Clear,
+                if_pin: Some(s("-x run")),
             },
-            vec!["session", "restore", "--target", "a", "--pane-id", "p", "--clear"],
+            vec![
+                "session",
+                "restore",
+                "--target",
+                "a",
+                "--pane-id",
+                "p",
+                "--clear",
+                "--if-pin=-x run",
+            ],
             Command::Session(SessionCmd::Restore),
         ),
     ]
@@ -276,6 +296,7 @@ fn each_forward_is_the_origins_own_cli_words_with_values_joined_to_their_flags()
         session: s("a"),
         pane_id: s("p"),
         pin: RestorePin::Set(s("-v run")),
+        if_pin: None,
     };
     assert_eq!(
         pinned.words(),

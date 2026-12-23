@@ -533,10 +533,10 @@ workspace (rename, delete, select, move, collapse, expand, tint and detach) refu
   `commandWait`. Live sessions mode passes the command as a create-only live-session payload, which bypasses the
   1,024-byte PTY input cap. A surviving daemon ignores the payload; a new daemon runs it, and the pane closes or,
   with `--wait`, holds when the command exits, as in the other modes. Creation and attachment are one operation, so
-  a quickly ending command keeps its output. After a clean quit, a missing daemon is recreated running whatever
-  that pane's foreground command was, inside a persistent shell that stays open after it exits (as after
-  `session restart --command`); if the command had already exited, or the quit never happened, the pane comes back
-  as a fresh shell.
+  a quickly ending command keeps its output. After a relaunch, a missing daemon is recreated running the pane's
+  `session restore` pin, else the last saved foreground command of the pane, inside a persistent shell that stays
+  open after it exits (as after `session restart --command`). With no pin, the pane comes back as a fresh shell if
+  the command had already exited, or the app ended before any command was saved.
   The command is persisted (`SessionSnapshot.initialCommand`) and starts again on restore in Re-run commands
   mode; a captured foreground takes precedence over it. Fresh shells mode restores a plain shell. `--name`
   seeds the session's custom name (the sidebar label; blank/omitted leaves the auto basename),
@@ -2600,13 +2600,12 @@ started with, so a change applies after restarting ngterm.
 - **Live sessions** wraps primary and split panes in live-session daemons and reattaches to their running processes. The login shell
   must be zsh, fish, bash or PowerShell. Scratch, overlay, and quick terminals remain temporary.
 
-Closing ngterm or sending it SIGTERM ends the attach clients and leaves live daemons running. A clean quit
-also captures each live pane's foreground command, so a daemon missing after an orderly machine restart is
-recreated under the same name running the pane's `session restore` pin, else that command. The pin needs no
+Closing ngterm or sending it SIGTERM ends the attach clients and leaves live daemons running. Both also capture
+each live pane's foreground command, and ngterm saves the running commands every 5 minutes, so a daemon missing
+after a machine restart is recreated under the same name running the pane's `session restore` pin, else that command. The pin needs no
 capture and bypasses the denylist. A pane in a window closed before the quit, or pinned with `--none`, comes
-back as a fresh shell. So does a pane with no pin in three cases: a hard power loss or force quit before any
-command was saved, a command refused by `restore-denylist.conf` or carrying control bytes, and SIGTERM, which
-leaves the daemons running but skips the clean-quit capture. A session or split that is explicitly deleted has its
+back as a fresh shell. So does a pane with no pin in two cases: a hard power loss or force quit before any
+command was saved, and a command refused by `restore-denylist.conf` or carrying control bytes. A session or split that is explicitly deleted has its
 daemon killed after the undo grace period.
 Switching to Fresh shells or Re-run commands and restarting ends every detached live process in the state
 directory. A launch that still requests Live sessions but cannot use it preserves those processes.
@@ -2621,7 +2620,7 @@ after reattach behaves normally.
 
 `ngtermctl restore capture` — capture every open pane's live foreground command NOW, into the same slot the
 quit-time capture fills, and persist it. For the exit that never reaches `applicationWillTerminate`: a force
-quit, a crash, a hard reset, a power loss, all of which today leave every pane restoring a plain shell. (A
+quit, a crash, a hard reset, a power loss, which leave a pane the command of the last 5-minute save, if any. (A
 shutdown, restart or logout is not one of them: that path quits the app normally and captures by itself.)
 Run it from a scheduled job or bind it, and an exit nobody was there for restores like a deliberate
 quit. Consumption is unchanged — the next launch arms each captured command once and clears it. App-global

@@ -32,7 +32,7 @@ exec -a python3 bash {agent} "$@"
 """
 
 # Resumes only a conversation it knows, ends at `/exit`, and reports the end that a signal causes as the real ones do.
-# A real Codex runs its SessionStart hook only in a turn, so a resumed one here, which gets no prompt, runs none.
+# A real Codex runs its SessionStart hook only in a turn, so one here runs none before its first prompt.
 AGENT = """
 name={name} dir={dir}
 export NGTERMCTL={ctl} CLAUDE_CODE_ENTRYPOINT=cli TMPDIR=$dir/tmp
@@ -42,28 +42,40 @@ hook() {{
   case "$name-$2" in
     claude-*) printf '%s' "$payload" | bash {hooks}/ngterm-agent-restore.sh claude "$2" ;;
     codex-start) printf '%s' "$payload" | bash {hooks}/ngterm-codex-status.sh session-start ;;
+    codex-prompt) printf '%s' "$payload" | bash {hooks}/ngterm-codex-status.sh user-prompt-submit ;;
     codex-end) printf '%s' "$payload" | bash {hooks}/ngterm-codex-status.sh session-end ;;
   esac
 }}
-id= resumed=
+id= started=
 while [ $# -gt 0 ]; do
   case "$1" in --resume | resume) id=$2 ;; esac
   shift
 done
 if [ -n "$id" ]; then
   [ -e "$dir/$id" ] || exit 1
-  resumed=1
 else
   id=$(uuidgen | tr A-Z a-z)
   : >"$dir/$id"
 fi
 trap 'hook SessionEnd end ",\\"reason\\":\\"other\\""; exit 143' TERM HUP
-[ "$name$resumed" = codex1 ] || hook SessionStart start ',"source":"startup"'
+start() {{
+  [ -n "$started" ] || hook SessionStart start ',"source":"startup"'
+  started=1
+}}
+[ "$name" = codex ] || start
 echo "$name $id $$" >>"$dir/running"
 while :; do
   line=
   read -r -t 1 line
-  [ "$line" = /exit ] || continue
+  case "$line" in
+    '') continue ;;
+    /exit) ;;
+    *)
+      start
+      hook UserPromptSubmit prompt ''
+      continue
+      ;;
+  esac
   case $name in claude) reason=prompt_input_exit ;; *) reason=other ;; esac
   hook SessionEnd end ",\\"reason\\":\\"$reason\\""
   exit 0
@@ -116,6 +128,9 @@ class Machine:
         self.ctl.wait_text(sid, rf"(?m)^{marker}$")
         assert_ok(self.ctl.request("session.type", sid, text=f"{COMMANDS[name]}\n"))
         wait_until(lambda: len(_lines(self.directory / "running")) > count, timeout=30)
+        if name == "codex":
+            assert self.pin(sid) is None
+            assert_ok(self.ctl.request("session.type", sid, text="hello\n"))
         wait_until(lambda: self.pin(sid), timeout=10)
         return sid, _lines(self.directory / "running")[-1].split()[1]
 
@@ -198,6 +213,7 @@ def test_agents_come_back_in_their_conversations_after_a_reboot(machine, sig):
 
 @pytest.mark.covers("session.restore")
 def test_an_agent_whose_conversation_is_gone_starts_a_new_one_after_a_reboot(machine):
+    """The end of the new one clears the pin, also of a Codex that got no prompt and so never pinned the pane."""
     agents = [machine.agent(name) for name in ("claude", "codex")]
     machine.reboot(signal.SIGKILL, lost=[conversation for _, conversation in agents])
     for sid, _ in agents:
@@ -207,3 +223,7 @@ def test_an_agent_whose_conversation_is_gone_starts_a_new_one_after_a_reboot(mac
     assert started == sorted(
         ["claude ", f"claude --resume {agents[0][1]}", "codex --no-daemon", f"codex --no-daemon resume {agents[1][1]}"]
     )
+    for sid, _ in agents:
+        machine.show(sid)
+        assert_ok(machine.ctl.request("session.type", sid, text="/exit\n"))
+        wait_until(lambda sid=sid: machine.pin(sid) is None, timeout=15)

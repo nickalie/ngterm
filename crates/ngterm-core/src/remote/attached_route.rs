@@ -365,6 +365,7 @@ fn restore_forward(args: &Args, row: &Session, origin: &AttachedOrigin) -> Resul
         session: origin.session.clone(),
         pane_id,
         pin,
+        if_pin: args.before.clone(),
     })
 }
 

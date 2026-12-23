@@ -21,13 +21,16 @@
 # in this pane inherits its NGTERM_*) takes none, nor does a subagent's event or the memory-consolidation thread. An
 # idle Codex has no hook to wake it, so mail sent then waits for its next prompt.
 #
-# ngterm's restore pin (an ngterm extension): SessionStart, and a UserPromptSubmit while the pane has no pin, pin the
-# pane's `session restore` line to the conversation, as ngterm-agent-restore.sh does for Claude Code, so it comes back
-# after a reboot: `codex --no-daemon resume <id> || codex --no-daemon`, the flag only when this Codex runs with it, in
-# the syntax of the pane's shell ($NGTERM_SHELL). A Codex on the shared daemon (or a --remote one) pins nothing, as its
-# hooks do not know their pane. SessionEnd clears the pin only while it names the conversation that ends, so the pin of
-# another agent stays. Its reason is always `other`, also when Codex ends because its terminal did, so the clear waits:
-# when the system stops, ngterm is gone by then and the pin stays.
+# ngterm's restore pin (an ngterm extension): SessionStart and UserPromptSubmit pin the pane's `session restore` line to
+# the conversation, as ngterm-agent-restore.sh does for Claude Code, so it comes back after a reboot: `codex
+# --no-daemon resume <id> || codex --no-daemon`, the flag only when this Codex runs with it, in the syntax of the
+# pane's shell ($NGTERM_SHELL). A prompt replaces only no pin or the pin of a Codex: a /resume of a conversation that is
+# still loaded runs no SessionStart. A Codex on the shared daemon (or a --remote one) pins nothing, as its hooks do not
+# know their pane. SessionEnd clears the pin only while it names the conversation that ends. When the pane's Codex
+# itself ended, the clear takes the pin of any Codex: one that could not resume its conversation and got no prompt never
+# pinned its own. The pin of another agent stays. The reason is always `other`, also when Codex ends because its
+# terminal did, so the clear waits: when the system stops, ngterm is gone by then and the pin stays. On Windows, where
+# the hook sees no Codex process, only the conversation decides.
 set -u
 
 [ -n "${NGTERM_SESSION_ID:-}" ] || exit 0
@@ -113,6 +116,7 @@ codex_run=
 codex_seen=    # an argv was read
 codex_shared=  # it is the shared daemon's, or a TUI's on a remote one
 codex_flags=   # its --no-daemon, which the restore pin repeats
+codex_pid=     # the nearest Codex, which fired this hook
 codex_argv_run() {
   local opts='' in_exec=''
   local id_re='^[0-9a-fA-F]{8}-([0-9a-fA-F]{4}-){3}[0-9a-fA-F]{12}$'
@@ -212,7 +216,7 @@ rollout_source() {
 
 spawned_run() {
   local agents=0 prev_agent='' p=$PPID line ppid cmd base rest hosted host word
-  local codex_pid='' codex_cmd='' codex_host=''
+  local codex_cmd='' codex_host=''
   local proc=${NGTERM_CODEX_PROC:-/proc}
   local -a argv=()
   for _ in 1 2 3 4 5 6 7 8; do
@@ -244,7 +248,7 @@ spawned_run() {
     if is_agent "$base"; then
       [ "$base" = "$prev_agent" ] || agents=$((agents + 1))
       prev_agent=$base
-      if [ -z "$codex_pid" ] && [ "$base" = codex ]; then # the nearest Codex: the one that fired this hook
+      if [ -z "$codex_pid" ] && [ "$base" = codex ]; then
         codex_pid=$p
         codex_cmd=$cmd
         codex_host=$host
@@ -338,15 +342,21 @@ resume_line() {
   esac
 }
 
-# Exists while the clear of conversation "$1"'s end waits: a Codex back in the conversation removes it.
-end_file() {
+# How each pin that this hook writes starts, with the flag and without.
+codex_pins=('codex resume ' 'codex --no-daemon resume ')
+
+# The files that exist while the clear of a conversation's end waits, less the conversation at their end: the next pin
+# of the pane removes them, so no late clear takes it.
+end_files() {
   local key
-  key=$(printf '%s-%s-%s' "$NGTERM_SESSION_ID" "${NGTERM_PANE_ID:-${NGTERM_PANE:-left}}" "$1" | tr -c 'A-Za-z0-9._-' '_')
-  printf '%s/ngterm-codex-end-%s-%s' "${TMPDIR:-/tmp}" "${UID:-0}" "$key"
+  key=$(printf '%s-%s' "$NGTERM_SESSION_ID" "${NGTERM_PANE_ID:-${NGTERM_PANE:-left}}" | tr -c 'A-Za-z0-9._-' '_')
+  printf '%s/ngterm-codex-end-%s-%s-' "${TMPDIR:-/tmp}" "${UID:-0}" "$key"
 }
 
+# Pins the payload's conversation: over any pin, or with "$@" only over one that contains one of these texts (an empty
+# one: over none).
 pin_conversation() {
-  local id subagent_re='(^|[^\\])"agent_id"[[:space:]]*:[[:space:]]*"[^"]'
+  local id line before subagent_re='(^|[^\\])"agent_id"[[:space:]]*:[[:space:]]*"[^"]'
   [[ $payload =~ $subagent_re ]] && return 0
   id=$(conversation_id) || return 0
   [ -z "$codex_shared" ] || return 0
@@ -355,12 +365,14 @@ pin_conversation() {
     case "${OSTYPE:-}" in msys*|cygwin*|win32*) ;; *) return 0 ;; esac
     [ "$(rollout_source)" = cli ] || return 0
   fi
-  rm -f -- "$(end_file "$id")"
-  restore_pin "$(resume_line "$id")" "$@"
+  rm -f -- "$(end_files)"*
+  line=$(resume_line "$id")
+  [ $# -gt 0 ] || restore_pin "$line"
+  for before in "$@"; do restore_pin "$line" --if-pin "$before"; done
 }
 
 unpin_conversation() {
-  local id file
+  local id file ending=''
   id=$(conversation_id) || return 0
   case "${OSTYPE:-}" in
     msys*|cygwin*|win32*) # a process left behind holds the hook open there
@@ -368,12 +380,14 @@ unpin_conversation() {
       return
       ;;
   esac
-  file=$(end_file "$id")
+  # a shared daemon's end is not the end of the pane's Codex
+  [ -n "$codex_seen" ] && [ -z "$codex_shared" ] && ending=$codex_pid
+  file=$(end_files)$id
   # created afresh and exclusively, so a link planted under its name in a shared directory is not followed
   rm -f -- "$file"
   (set -C; umask 077; : >"$file") 2>/dev/null || return 0
   set -m # a process group of its own: the end of Codex's does not take it along
-  "$0" __unpin "$id" "$file" </dev/null >/dev/null 2>&1 &
+  "$0" __unpin "$id" "$file" "$ending" </dev/null >/dev/null 2>&1 &
 }
 
 # macOS 14 ships plutil but no jq. A Linux plutil, swift-corelibs' port, has no -type, so Linux reads the field with
@@ -522,6 +536,9 @@ if [ "$action" = "__unpin" ]; then
   [ -e "${2:-}" ] || exit 0
   rm -f -- "$2"
   restore_pin --clear --if-pin "$1"
+  if [ -n "${3:-}" ] && ! kill -0 "$3" 2>/dev/null; then
+    for before in "${codex_pins[@]}"; do restore_pin --clear --if-pin "$before"; done
+  fi
   exit 0
 fi
 
@@ -543,7 +560,7 @@ case "$action" in
     ;;
   user-prompt-submit)
     report_agent UserPromptSubmit
-    pin_conversation --if-pin ''
+    pin_conversation '' "${codex_pins[@]}"
     report_status active --blink
     start_watcher
     take_mail && printf '%s\n' "$mail_output"

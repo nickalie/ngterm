@@ -127,11 +127,11 @@ Check these in order:
   can be pruned until that is resolved.
 - **A missing daemon is recreated, running the pin or the captured command.** A reboot or a stale daemon leaves
   nothing to attach, so ngterm creates one under the saved name. It runs the pane's `session restore` pin
-  (`restoreCommand` or `splitRestoreCommand` on `tree`), which needs no capture, else the command that pane was
-  running at the last clean quit. A fresh shell instead means the window was closed before the quit, the pane is
+  (`restoreCommand` or `splitRestoreCommand` on `tree`), which needs no capture, else the last saved command of the
+  pane (saved at a quit or SIGTERM, and every 5 minutes). A fresh shell instead means the window was closed before the quit, the pane is
   pinned with `--none`, or it has no pin and no capture applied: the
-  machine lost power or was force-quit, the process exited before quitting, SIGTERM was used, or the command
-  is refused by `restore-denylist.conf`. `ngtermctl live kill` is not one of these — it closes a shown split
+  machine lost power or was force-quit before any command was saved, the process exited before quitting, or the
+  command is refused by `restore-denylist.conf`. `ngtermctl live kill` is not one of these — it closes a shown split
   or promotes a primary rather than leaving a daemon to recreate. To check what was captured, read
   `foregroundCommand` in `windows/<id>.json` while ngterm is STOPPED: the next launch moves it into memory
   and rewrites the file with nil, so a running app always shows null there.
@@ -329,7 +329,7 @@ session — a tmux server captures the spawning shell's `NGTERM_*` into its GLOB
 matter which client attaches. Diagnose: find the agent's pid and check its real environment —
 `ps eww <pid> | tr ' ' '\n' | grep NGTERM_SESSION_ID` — if the id is not the session the process
 lives in, it leaked. Fix a poisoned tmux server without restarting it:
-`for v in NGTERM_ENABLED NGTERM_PANE NGTERM_PANE_ID NGTERM_SESSION_ID NGTERM_SOCKET NGTERM_WINDOW_ID NGTERM_WORKSPACE_ID; do tmux set-environment -g -r "$v"; done`,
+`for v in NGTERM_ENABLED NGTERM_PANE NGTERM_PANE_ID NGTERM_SESSION_ID NGTERM_SHELL NGTERM_SOCKET NGTERM_WINDOW_ID NGTERM_WORKSPACE_ID; do tmux set-environment -g -r "$v"; done`,
 then restart the affected panes/processes (a respawn is enough; existing processes keep their
 inherited copy). Prevent it: start daemons and session managers with the variables scrubbed
 (`env -u NGTERM_SESSION_ID … <cmd>`, full list in SKILL.md), or from a shell outside ngterm.

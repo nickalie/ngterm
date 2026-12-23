@@ -512,6 +512,7 @@ fn a_restore_pin_goes_to_the_origins_pane_with_its_line_after_the_operands_marke
     assert!(set.ok, "{set:?}");
     let clear = send(&mut viewer, Command::Session(SessionCmd::Restore), |a| {
         a.mode = Some("clear".to_owned());
+        a.before = Some("codex resume".to_owned());
     });
     assert!(clear.ok, "{clear:?}");
     let lines = script.lines();
@@ -540,7 +541,8 @@ fn a_restore_pin_goes_to_the_origins_pane_with_its_line_after_the_operands_marke
                 ORIGIN_SESSION,
                 "--pane-id",
                 &origin_left,
-                "--clear"
+                "--clear",
+                "--if-pin=codex resume"
             ]
         ),
         "{lines:?}"
