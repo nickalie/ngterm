@@ -177,6 +177,85 @@ def test_a_pane_the_viewer_restarts_is_led_by_the_viewer(remote_origin, remote_v
         assert_ok(origin.request("session.close", sid))
 
 
+def _attached_split(origin, viewer, host, name):
+    """A split session of the origin and its row on the viewer, which leads both panes: (id there, id here)."""
+    sid = assert_ok(origin.request("session.new", name=name))["id"]
+    origin.wait_mounted(sid, "left")
+    assert_ok(origin.request("session.split", sid, mode="on"))
+    origin.wait_mounted(sid, "right")
+    origin.wait_response(
+        origin.vocabulary.command("live.tree"), None,
+        lambda response: any(row["id"] == sid for row in assert_ok(response)["remote"]["sessions"]),
+    )
+    local = _attach(viewer, host, sid, "right")
+    viewer.wait_tree(
+        lambda tree: _lead(tree, local, "left") == "leader"
+        and find_session(tree, local).get("presentation", {}).get("state") == "connected"
+    )
+    # the origin's own report comes later, and a take from a pane that still reads leader does nothing
+    origin.wait_tree(lambda tree: all(_lead(tree, sid, pane) == "follower" for pane in ("left", "right")))
+    return sid, local
+
+
+@BOTH_ORIGINS
+@pytest.mark.since("0.46.1")
+@pytest.mark.covers("session.restart", "session.split", "tree")
+def test_a_viewer_that_restarts_a_hidden_pane_takes_no_lead(remote_origin, remote_viewer):
+    origin = Ctl(remote_origin.instance)
+    sid, local = _attached_split(origin, remote_viewer, remote_origin.host, "restarts-hidden")
+    try:
+        assert_ok(origin.request("session.lead", sid, pane="right"))
+        remote_viewer.wait_tree(lambda tree: _lead(tree, local, "right") == "follower")
+        assert_ok(ssh_bound_request(remote_viewer, "session.split", local, mode="off"))
+        remote_viewer.wait_tree(lambda tree: _visible(tree, local, "right") is False)
+
+        assert_ok(ssh_bound_request(remote_viewer, "session.restart", local, pane="right", command=RESTARTED))
+        origin.wait_text(sid, r"(?m)^restarted-7$", pane="right")
+        # the pane shows again and follows, which a claim at the reply would have changed
+        assert_ok(ssh_bound_request(remote_viewer, "session.split", local, mode="on"))
+        remote_viewer.wait_tree(
+            lambda tree: _visible(tree, local, "right") and _lead(tree, local, "right") == "follower"
+        )
+        assert _lead(origin.tree(), sid, "right") == "leader"
+        assert _lead(remote_viewer.tree(), local, "left") == "leader"
+    finally:
+        assert_ok(remote_viewer.request("session.close", local))
+        assert_ok(origin.request("session.close", sid))
+
+
+@BOTH_ORIGINS
+@pytest.mark.since("0.46.1")
+@pytest.mark.covers("session.lead", "session.swap", "tree")
+def test_a_swapped_pane_keeps_its_origin_pane_id_and_is_led_by_its_identity(remote_origin, remote_viewer):
+    origin = Ctl(remote_origin.instance)
+    sid, local = _attached_split(origin, remote_viewer, remote_origin.host, "swapped-ids")
+    try:
+        there = {surface["kind"]: surface["paneID"] for surface in find_session(origin.tree(), sid)["surfaces"]}
+        here = {surface["kind"]: surface["paneID"] for surface in find_session(remote_viewer.tree(), local)["surfaces"]}
+        assert_ok(remote_viewer.request("session.swap", local))
+        remote_viewer.wait_tree(lambda tree: _pane_ids(tree, local)[0] == (here["right"], there["right"]))
+        assert _pane_ids(remote_viewer.tree(), local)[1] == (here["left"], there["left"])
+
+        assert_ok(origin.request("session.lead", sid, pane=there["right"]))
+        remote_viewer.wait_tree(lambda tree: _lead(tree, local, "left") == "follower")
+        assert _lead(remote_viewer.tree(), local, "right") == "leader"
+        assert_ok(remote_viewer.request("session.lead", local, pane=here["right"]))
+        remote_viewer.wait_tree(lambda tree: _lead(tree, local, "left") == "leader")
+    finally:
+        assert_ok(remote_viewer.request("session.close", local))
+        assert_ok(origin.request("session.close", sid))
+
+
+def _visible(tree, sid, pane):
+    return next(s.get("visible") for s in find_session(tree, sid)["surfaces"] if s["kind"] == pane)
+
+
+def _pane_ids(tree, sid):
+    """(this machine's id, the origin's id) of the left pane, then of the right one."""
+    panes = {surface["kind"]: surface for surface in find_session(tree, sid)["surfaces"]}
+    return [(panes[kind]["paneID"], panes[kind].get("originPaneID")) for kind in ("left", "right")]
+
+
 def _foreground(tree, sid, pane):
     node = find_session(tree, sid)
     return node.get("foreground" if pane == "left" else "splitForeground")
