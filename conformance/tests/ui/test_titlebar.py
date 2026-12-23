@@ -202,9 +202,13 @@ def test_overlay_toggle_hides_and_shows_the_session_overlays(adapter, launch, ui
     assert_ok(ctl.request("session.overlay.close", sid))
 
 
-def _history(ctl):
-    tree = _top(ctl)
+def _history(ctl, window=None):
+    tree = _top(ctl) if window is None else _tree_of(ctl, window)["tree"]
     return tree["canGoBack"], tree["canGoForward"]
+
+
+def _tree_of(ctl, window):
+    return assert_ok(ctl.request("tree", window=window))
 
 
 def _chord(ctl, name):
@@ -261,7 +265,8 @@ def test_the_navigate_menu_steps_back_and_forward(launch, ui_for):
 
 
 @pytest.mark.since("0.46.1")
-@pytest.mark.covers("session.go", "session.close", "window.new", "field:tree.canGoBack", "field:tree.canGoForward")
+@pytest.mark.covers("session.go", "session.close", "window.new", "ui:session-row", "field:tree.canGoBack",
+                    "field:tree.canGoForward")
 def test_back_skips_a_closed_session_and_returns_from_a_reopened_one(launch, ui_for):
     ctl = launch()
     ui = ui_for(ctl)
@@ -284,9 +289,16 @@ def test_back_skips_a_closed_session_and_returns_from_a_reopened_one(launch, ui_
     assert _history(ctl) == (True, True)
     (window,) = [each["id"] for each in assert_ok(ctl.request("window.list"))["windows"]]
     other = assert_ok(ctl.request("window.new"))["id"]
-    for shown, reach in ((other, (False, False)), (window, (True, True))):
-        tree = assert_ok(ctl.request("tree", window=shown))["tree"]
-        assert (tree["canGoBack"], tree["canGoForward"]) == reach, "each window has its own history"
+    (start,) = session_ids(_tree_of(ctl, other))
+    visited = assert_ok(ctl.request("session.new", name="visited-row", window=other))["id"]
+    assert_ok(ctl.request("session.select", start, window=other))
+    assert _history(ctl, other) == (False, False)
+    ui.mouse_click(wait_until(
+        lambda: next((row for row in ui.all("session-row") if ui.text(row) == "visited-row"), None), timeout=ui.timeout
+    ))
+    wait_until(lambda: active_session_id(_tree_of(ctl, other)) == visited)
+    assert _history(ctl, other) == (True, False)
+    assert _history(ctl, window) == (True, True), "a visit in one window leaves the history of the other"
 
 
 @pytest.mark.since("0.46.1")
