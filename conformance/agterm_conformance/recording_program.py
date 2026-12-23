@@ -5,13 +5,15 @@ report, the answer to a question it asked. On Windows the program asks the pseud
 came (ENABLE_VIRTUAL_TERMINAL_INPUT, as a Git Bash program does).
 
 `show` draws text and waits until the window shows it, through the key that `painted_pane` describes; the key also tells
-where each cell is, for the pointer. The command line is the program's words alone, unquoted, so that each pane shell
-(`/bin/sh`, `cmd.exe`, PowerShell, zsh, fish) runs it as written."""
+where each cell is, for the pointer. `command` is the program's words alone, unquoted, so that each pane shell
+(`/bin/sh`, `cmd.exe`, PowerShell, zsh, fish) runs it as written. `shell_line` is for `session.type` into a POSIX shell,
+which removes the backslashes of an unquoted Windows path."""
 
 from __future__ import annotations
 
 import os
 import re
+import shlex
 import sys
 from collections.abc import Iterable
 from pathlib import Path
@@ -91,6 +93,7 @@ class RecordingProgram:
         if any(" " in word for word in words):
             raise ValueError(f"the program's words go unquoted to every pane shell, so none may hold a space: {words}")
         self.command = " ".join(words)
+        self.shell_line = f"{shlex.join(words)}\n"
 
     # -- what the program writes
 

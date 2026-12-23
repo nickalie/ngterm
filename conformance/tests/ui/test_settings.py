@@ -398,7 +398,7 @@ def test_a_hidden_progress_bar_leaves_the_report_in_the_tree(seeded, ui_for):
     seeded.wait_mounted(sid, "left")
     try:
         program = RecordingProgram(seeded, ui)
-        assert_ok(seeded.request("session.type", sid, text=f"{program.command}\n"))
+        assert_ok(seeded.request("session.type", sid, text=program.shell_line))
         program.write("\x1b]9;4;3\x07")
         ui.find("session-progress")
         _open(ui, "Interface")

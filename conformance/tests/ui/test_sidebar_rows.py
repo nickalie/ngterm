@@ -284,7 +284,7 @@ def test_a_programs_progress_draws_a_bar_under_its_name(ctl, ui, adapter):
     try:
         assert_ok(ctl.request("session.rename", sid, name="ui-progress-session"))
         program = RecordingProgram(ctl, ui)
-        assert_ok(ctl.request("session.type", sid, text=f"{program.command}\n"))
+        assert_ok(ctl.request("session.type", sid, text=program.shell_line))
         ui.absent("session-progress")
         program.write("\x1b]9;4;1;42\x07")
         bar = ui.find("session-progress", **_valued(adapter, "left: 42%"))
@@ -308,27 +308,36 @@ def test_the_row_shows_the_progress_of_the_terminal_on_top_only(ctl, ui):
     sid = _new(ctl)
     try:
         left, overlay = RecordingProgram(ctl, ui), RecordingProgram(ctl, ui)
-        assert_ok(ctl.request("session.type", sid, text=f"{left.command}\n"))
+        assert_ok(ctl.request("session.type", sid, text=left.shell_line))
         assert_ok(ctl.request("session.split", sid, mode="on"))
         ctl.wait_mounted(sid, "left", "right")
 
-        def left_shows():
+        def left_reports():
             # a report ends 15 s after the last one
             left.write("\x1b]9;4;1;42\x07")
+            report = {"pane": "left", "state": "set", "percent": 42}
+            ctl.wait_tree(lambda tree: report in find_session(tree, sid).get("progress", []))
+
+        def left_shows():
+            left_reports()
             ui.find("session-progress")
+
+        def left_is_hidden():
+            left_reports()
+            ui.absent("session-progress")
 
         assert_ok(ctl.request("session.focus", sid, pane="left"))
         left_shows()
         assert_ok(ctl.request("session.focus", sid, pane="right"))
-        ui.absent("session-progress")
+        left_is_hidden()
         assert_ok(ctl.request("session.focus", sid, pane="left"))
         left_shows()
         assert_ok(ctl.request("session.scratch", sid, mode="on"))
-        ui.absent("session-progress")
+        left_is_hidden()
         assert_ok(ctl.request("session.scratch", sid, mode="off"))
         left_shows()
         assert_ok(ctl.request("session.overlay.open", sid, command=overlay.command))
-        ui.absent("session-progress")
+        left_is_hidden()
         overlay.write("\x1b]9;4;2\x07")
         ui.find("session-progress")
         assert_ok(ctl.request("session.overlay.hide", sid))

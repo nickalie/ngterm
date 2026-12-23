@@ -34,6 +34,20 @@ def test_it_writes_each_piece_in_order_and_keeps_its_input_byte_for_byte(running
     assert terminal.output() == "\x1b[?2004hfirst second", "the terminal echoed the input"
 
 
+def test_a_posix_shell_starts_it_from_a_path_with_backslashes(tmp_path):
+    from agterm_conformance.pty_process import PtyProcess
+
+    root = tmp_path / r"C:\runner\temp"
+    root.mkdir()
+    program = RecordingProgram(SimpleNamespace(instance=SimpleNamespace(root=root)), None, timeout=10)
+    terminal = PtyProcess(["/bin/sh", "-c", program.shell_line], os.environ)
+    try:
+        program.write("started")
+        wait_until(lambda: "started" in terminal.output())
+    finally:
+        terminal.stop()
+
+
 def test_a_command_line_that_a_shell_would_split_is_refused(tmp_path):
     spaced = tmp_path / "a b"
     spaced.mkdir()

@@ -65,7 +65,7 @@ def test_a_programs_progress_shows_in_the_tree_until_it_ends(ctl, session):
     program = RecordingProgram(ctl, None)
     assert_ok(ctl.request("session.split", session, mode="on"))
     ctl.wait_mounted(session, "right")
-    assert_ok(ctl.request("session.type", session, pane="right", text=f"{program.command}\n"))
+    assert_ok(ctl.request("session.type", session, pane="right", text=program.shell_line))
 
     def wait_reported(expected):
         ctl.wait_tree(lambda tree: find_session(tree, session).get("progress") == expected)
@@ -91,7 +91,7 @@ def test_a_programs_progress_shows_in_the_tree_until_it_ends(ctl, session):
 @pytest.mark.covers("field:tree.session.progress", "config.reload")
 def test_progress_style_false_ends_the_reports_and_drops_later_ones(ctl, session):
     program = RecordingProgram(ctl, None)
-    assert_ok(ctl.request("session.type", session, text=f"{program.command}\n"))
+    assert_ok(ctl.request("session.type", session, text=program.shell_line))
     program.write("\x1b]9;4;3\x07")
     reported = [{"pane": "left", "state": "indeterminate"}]
     ctl.wait_tree(lambda tree: find_session(tree, session).get("progress") == reported)
@@ -118,7 +118,7 @@ def test_a_swap_and_a_promotion_move_a_report_with_its_pane(ctl, session):
     program = RecordingProgram(ctl, None)
     assert_ok(ctl.request("session.split", session, mode="on"))
     ctl.wait_mounted(session, "right")
-    assert_ok(ctl.request("session.type", session, pane="right", text=f"{program.command}\n"))
+    assert_ok(ctl.request("session.type", session, pane="right", text=program.shell_line))
 
     def reports_from(pane):
         program.write("\x1b]9;4;1;42\x07")
@@ -139,15 +139,18 @@ def test_a_swap_and_a_promotion_move_a_report_with_its_pane(ctl, session):
 @pytest.mark.covers("field:tree.session.progress")
 def test_a_report_ends_15_seconds_after_the_last_one(ctl, session):
     program = RecordingProgram(ctl, None)
-    assert_ok(ctl.request("session.type", session, text=f"{program.command}\n"))
+    assert_ok(ctl.request("session.type", session, text=program.shell_line))
     reported = [{"pane": "left", "state": "set", "percent": 42}]
     program.write("\x1b]9;4;1;42\x07")
     ctl.wait_tree(lambda tree: find_session(tree, session).get("progress") == reported)
     time.sleep(9)
+    repeated = time.monotonic()
     program.write("\x1b]9;4;1;42\x07")
     time.sleep(9)
     assert find_session(ctl.tree(), session).get("progress") == reported, "the repeated report keeps it"
     ctl.wait_tree(lambda tree: "progress" not in find_session(tree, session))
+    # upstream measures the 15 s on the wall clock, which can step a little
+    assert time.monotonic() - repeated >= 14.5
 
 
 @pytest.mark.since("0.46.0")
@@ -166,8 +169,9 @@ def test_a_held_panes_report_ends_with_its_program(ctl):
     command = f"{sys.executable} -I {script} {gate}"
     sid = assert_ok(ctl.request("session.new", command=command, wait=True))["id"]
     try:
+        ctl.wait_mounted(sid, "left")
         reported = [{"pane": "left", "state": "set", "percent": 42}]
-        ctl.wait_tree(lambda tree: find_session(tree, sid).get("progress") == reported)
+        ctl.wait_tree(lambda tree: find_session(tree, sid).get("progress") == reported, timeout=30)
         gate.touch()
         # less than the 15 s after which any report ends
         ctl.wait_tree(lambda tree: "progress" not in find_session(tree, sid), timeout=8)
