@@ -1,6 +1,7 @@
 //! The window's title bar (upstream's custom titlebar row, `WindowContentView+Titlebar.swift`, with its zoom and
 //! dashboard variants; ported from the GTK build's `titlebar.rs`): over the sidebar its session search field (this
-//! build's own, [`crate::sidebar_search`]) and the sidebar toggle at the sidebar's trailing edge,
+//! build's own, [`crate::sidebar_search`]) and the sidebar toggle at the sidebar's trailing edge, the Back and Forward
+//! pair as one two-part pill (hidden by default),
 //! the title's two lines at the terminal's leading edge ([`ngterm_core::titlebar::compose`]), and the trailing cluster
 //! of recent-sessions and attention buttons, scratch, split and overlay toggles, the dashboard, the quick terminal and
 //! the custom-commands button, each gated by its Settings ▸ Interface toggle, with a divider only between two groups of
@@ -72,6 +73,13 @@ const GLYPH_COMPACT: Pixels = px(16.);
 /// squares).
 const CLUSTER_GAP: Pixels = px(8.);
 const CLUSTER_TRAILING: Pixels = px(14.);
+/// The Back and Forward pill (upstream's `historyButtons`): the drawn height inside the buttons' taller hit band, a
+/// half's width by mode, its glyph, and the space before the title.
+const PILL_HEIGHT: Pixels = px(18.);
+const PILL_HALF_NORMAL: Pixels = px(22.);
+const PILL_HALF_COMPACT: Pixels = px(20.);
+const PILL_GLYPH: Pixels = px(14.);
+const PILL_TRAILING: Pixels = px(14.);
 /// The remote host's widest (upstream's `RemoteHostTextLayout.ceiling`).
 const HOST_CEILING: Pixels = px(240.);
 /// A window control's square.
@@ -79,8 +87,10 @@ const CONTROL: Pixels = px(30.);
 
 /// The glyphs the bar draws from gpui-kit's Lucide catalog, served to the app with gpui-kit's own component icons
 /// ([`Icons`]).
-pub const GLYPHS: [IconName; 16] = [
+pub const GLYPHS: [IconName; 18] = [
     IconName::PanelLeft,
+    IconName::ChevronLeft,
+    IconName::ChevronRight,
     IconName::RotateCcwClock,
     IconName::Bell,
     IconName::Grid2x2,
@@ -104,6 +114,8 @@ gpui_kit::assets::icon_assets!(
         PanelLeft,
         // the Session progress toggle in Settings (`interface_glyph`)
         PanelBottom,
+        ChevronLeft,
+        ChevronRight,
         RotateCcwClock,
         Bell,
         Grid2x2,
@@ -248,6 +260,8 @@ fn action_label(core: &Core, action: BuiltinAction) -> Option<String> {
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct Hints {
     pub sidebar: String,
+    pub back: String,
+    pub forward: String,
     pub recent: String,
     pub attention: String,
     pub scratch: String,
@@ -273,6 +287,8 @@ impl Hints {
         };
         Self {
             sidebar: with("Toggle Sidebar", BuiltinAction::ToggleSidebar),
+            back: with("Back", BuiltinAction::SessionBack),
+            forward: with("Forward", BuiltinAction::SessionForward),
             recent: "Recent sessions (Ctrl+Tab)".to_owned(),
             attention: with(attention, BuiltinAction::ShowAttention),
             scratch: with(scratch, BuiltinAction::ToggleScratch),
@@ -707,6 +723,89 @@ impl Titlebar {
                 .children(toggle)
                 .child(div().w(px(if uncovered { 12. } else { 0. }))),
         }
+    }
+
+    /// One half of the Back and Forward pill: its face in the drawn height, the button around it the taller hit band.
+    fn pill_half(bar: &Bar, forward: bool, width: Pixels, enabled: bool, cx: &mut Context<Self>) -> ChromeButton {
+        let tint = |alpha: f32| chrome::color(bar.colors.foreground, 1.0).opacity(alpha);
+        let (id, name, hint, action) = if forward {
+            (
+                "forward-button",
+                IconName::ChevronRight,
+                &bar.hints.forward,
+                TitlebarAction::Forward,
+            )
+        } else {
+            (
+                "back-button",
+                interface_glyph::BACK_FORWARD,
+                &bar.hints.back,
+                TitlebarAction::Back,
+            )
+        };
+        let face = div()
+            .id("face")
+            .flex()
+            .items_center()
+            .justify_center()
+            .w(width)
+            .h(PILL_HEIGHT)
+            .when(!forward, |face| face.rounded_l(px(4.)))
+            .when(forward, |face| face.rounded_r(px(4.)))
+            .when(enabled, |face| {
+                face.group_hover(id, |style| style.bg(tint(0.1)))
+                    .group_active(id, |style| style.bg(tint(0.22)))
+            })
+            .child(icon(name, tint(1.0), PILL_GLYPH));
+        ChromeButton::new(id)
+            .group(id)
+            .w(width)
+            .h(BUTTON)
+            .hint(hint.clone(), &bar.colors)
+            .disabled(!enabled)
+            .on_click(cx.listener(move |bar, _, _, _| bar.action(action)))
+            .child(face)
+    }
+
+    /// Back and Forward as one pill, each half with a hover and a pressed tint of its own.
+    fn history(bar: &Bar, cx: &mut Context<Self>) -> Option<Div> {
+        let pair = bar.model.history?;
+        let tint = |alpha: f32| chrome::color(bar.colors.foreground, 1.0).opacity(alpha);
+        let half = if bar.model.mode == ToolbarMode::Normal {
+            PILL_HALF_NORMAL
+        } else {
+            PILL_HALF_COMPACT
+        };
+        let inset = (BUTTON - PILL_HEIGHT) / 2.;
+        let ground = div()
+            .absolute()
+            .left_0()
+            .top(inset)
+            .w(half * 2.)
+            .h(PILL_HEIGHT)
+            .rounded(px(4.))
+            .bg(tint(0.08))
+            .border_1()
+            .border_color(tint(0.15));
+        let divider = div()
+            .absolute()
+            .left(half - px(0.5))
+            .top(inset + px(3.))
+            .w(px(1.))
+            .h(PILL_HEIGHT - px(6.))
+            .bg(tint(0.2));
+        Some(
+            div().flex_shrink_0().pr(PILL_TRAILING).child(
+                div()
+                    .relative()
+                    .flex()
+                    .flex_row()
+                    .child(ground)
+                    .child(Self::pill_half(bar, false, half, pair.back.enabled, cx))
+                    .child(Self::pill_half(bar, true, half, pair.forward.enabled, cx))
+                    .child(divider),
+            ),
+        )
     }
 
     /// The title's lines: the identity, the remote host and the compact tail, then the subtitle.
@@ -1198,6 +1297,7 @@ impl Render for Titlebar {
             .child(leading)
             .when(!hidden, |row| {
                 row.child(self.leading(&bar, glyph, cx))
+                    .when(uncovered, |row| row.children(Self::history(&bar, cx)))
                     .child(Self::label(&label, colors, glyph))
                     .child(div().w(px(12.)).flex_shrink_0())
                     .when(uncovered, |row| row.child(Self::cluster(&bar, glyph, cx)))

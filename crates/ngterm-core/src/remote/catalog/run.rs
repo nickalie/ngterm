@@ -66,6 +66,28 @@ struct ProbeAnswer {
     mac_catalog: Option<CatalogVersions>,
 }
 
+/// A row this window asked its server for, to select once the catalog brings it, unless the selection moved from
+/// `baseline`.
+#[derive(Debug, Clone, Copy)]
+pub(crate) struct PendingSelection {
+    pub(crate) created: Uuid,
+    pub(crate) baseline: Option<Uuid>,
+    /// The person at the window asked for the row, not a control request, so Back returns from it.
+    pub(crate) visit: bool,
+}
+
+impl PendingSelection {
+    pub(crate) fn select(self, store: &mut AppStore) {
+        if store.selected_session_id() != self.baseline {
+            return;
+        }
+        store.select_session(Some(self.created));
+        if self.visit {
+            store.record_visit(self.baseline, self.created);
+        }
+    }
+}
+
 /// One remote window's connection.
 pub(crate) struct CatalogRun {
     window: Uuid,
@@ -81,8 +103,8 @@ pub(crate) struct CatalogRun {
     pub(crate) actions: RemoteActions,
     /// The window's shared ssh connections; `None` on Windows.
     pub(crate) pool: Option<SshConnectionPool>,
-    /// A created row to select once the catalog brings it, unless the selection moved from the baseline.
-    pub(crate) pending_selection: Option<(Uuid, Option<Uuid>)>,
+    /// A created row to select once the catalog brings it.
+    pub(crate) pending_selection: Option<PendingSelection>,
     /// Whether this machine shows the server's page rows; a viewer without web views is sent none.
     page_rows: bool,
     /// The page rows' claims of a view of their server's page, by row.
@@ -983,13 +1005,11 @@ fn follow_window_view(
     shown: &[CatalogWorkspace],
     view: &RemoteWindowViewState,
 ) -> bool {
-    if let Some((created, baseline)) = run.pending_selection
-        && store.session(created).is_some()
+    if let Some(pending) = run
+        .pending_selection
+        .take_if(|pending| store.session(pending.created).is_some())
     {
-        run.pending_selection = None;
-        if store.selected_session_id() == baseline {
-            store.select_session(Some(created));
-        }
+        pending.select(store);
     }
     run.pending_collapse
         .retain(|id| shown.iter().all(|workspace| workspace.id != *id));

@@ -656,13 +656,13 @@ impl RequestCommand for Select {
 
 /// `ngtermctl session go --to <direction>`: relative to the selection, so it takes no `--target`.
 #[derive(Debug, clap::Args)]
-#[command(about = "Navigate sessions: next|prev|first|last|next-attention|prev-attention|N.")]
+#[command(about = "Navigate sessions: next|prev|first|last|next-attention|prev-attention|back|forward|N.")]
 pub struct Go {
     #[arg(
         long,
         help = "Direction: next, prev, first, last, next-attention, prev-attention (attention = \
-                blocked/completed, plus active when enabled in Settings), or a 1-based position N in the \
-                sidebar order."
+                blocked/completed, plus active when enabled in Settings), back, forward (the window's visit \
+                history), or a 1-based position N in the sidebar order."
     )]
     to: String,
 

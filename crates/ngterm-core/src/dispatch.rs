@@ -935,6 +935,11 @@ impl Core {
         self.project_presenters(&mut tree);
         self.project_session_picks(&mut tree);
         self.project_interactions(&mut tree);
+        // a headless origin has no window that visits a session
+        if !self.presenter_only() {
+            tree.can_go_back = Some(store.can_navigate_history(false));
+            tree.can_go_forward = Some(store.can_navigate_history(true));
+        }
         tree.zoomed_surface = if commands::quick::zoomed(self) {
             Some("quick".to_owned())
         } else {

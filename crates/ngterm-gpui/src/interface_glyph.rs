@@ -36,6 +36,8 @@ pub enum ElementGlyph {
 }
 
 pub const SIDEBAR_TOGGLE: IconName = IconName::PanelLeft;
+/// The Back half of the title bar's pair stands for both.
+pub const BACK_FORWARD: IconName = IconName::ChevronLeft;
 pub const REMOTE_HOST: IconName = IconName::Cloud;
 pub const RECENT_SESSIONS: IconName = IconName::RotateCcwClock;
 pub const SCRATCH: PaneGlyph = PaneGlyph::Scratch(false);
@@ -66,6 +68,7 @@ pub fn of(element: InterfaceElement) -> Option<ElementGlyph> {
         | InterfaceElement::WindowName
         | InterfaceElement::SessionContext => return None,
         InterfaceElement::SidebarToggle => Icon(SIDEBAR_TOGGLE),
+        InterfaceElement::BackForward => Icon(BACK_FORWARD),
         InterfaceElement::RemoteHost => Icon(REMOTE_HOST),
         InterfaceElement::RecentSessions => Icon(RECENT_SESSIONS),
         InterfaceElement::Scratch => Pane(SCRATCH),

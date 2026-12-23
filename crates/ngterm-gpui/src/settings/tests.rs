@@ -239,7 +239,7 @@ fn only_interface_and_appearance_pair_their_rows() {
     }
 }
 
-/// Upstream's `testInterfaceTabFitsWithTheOverlaysToggle`: the overlays button is off until opted in, and the
+/// Upstream's `testInterfaceTabFitsWithTheHiddenByDefaultToggles`: the overlays button is off until opted in, and the
 /// multi-window toggle shares the Sidebar section's last row with the info picker rather than taking a section of its
 /// own.
 #[test]
@@ -247,7 +247,7 @@ fn the_interface_tab_offers_the_overlays_button_off_and_ends_the_sidebar_with_mu
     let shown = snapshot(AppSettings::default());
     let sections = Tab::Interface.sections(&shown, &catalogs());
     let titles: Vec<Option<&str>> = sections.iter().map(|section| section.title).collect();
-    assert_eq!(titles, [Some("Title Bar"), Some("Sidebar"), Some("Quick Terminal")]);
+    assert_eq!(titles, [Some("Title Bar"), Some("Sidebar")]);
     let title_bar: Vec<&str> = sections[0].rows().map(|item| item.id.as_str()).collect();
     let split = title_bar
         .iter()
@@ -292,6 +292,36 @@ fn the_interface_tab_offers_the_overlays_button_off_and_ends_the_sidebar_with_mu
         .find(|item| item.id == "settings-interface-overlayToggle")
         .unwrap();
     assert!(matches!(toggle.control, Control::Toggle { on: true, .. }));
+}
+
+/// The other hidden-by-default toggle of upstream's `testInterfaceTabFitsWithTheHiddenByDefaultToggles`.
+#[test]
+fn the_interface_tab_offers_the_back_and_forward_pair_off() {
+    let sections = Tab::Interface.sections(&snapshot(AppSettings::default()), &catalogs());
+    let pair = sections[0]
+        .rows()
+        .find(|item| item.id == "settings-interface-backForward")
+        .unwrap();
+    assert_eq!(pair.title, "Back and forward");
+    assert!(matches!(pair.control, Control::Toggle { on: false, .. }));
+}
+
+/// The quick terminal's size sits in General, right after the flagged view layout (upstream's #1182).
+#[test]
+fn the_quick_terminal_size_follows_the_flagged_layout_in_general() {
+    let shown = snapshot(AppSettings::default());
+    let items = every_item(&shown);
+    let ids: Vec<&str> = items
+        .iter()
+        .filter(|(tab, _)| *tab == Tab::General)
+        .map(|(_, item)| item.id.as_str())
+        .collect();
+    let layout = ids.iter().position(|id| *id == "settings-flagged-view-layout").unwrap();
+    assert_eq!(ids[layout + 1], "settings-quick-terminal-size");
+    assert_eq!(
+        item(&items, "settings-quick-terminal-size").title,
+        "Quick terminal size"
+    );
 }
 
 /// #810: each Interface toggle leads with its control's glyph, the text-only title-bar elements first with an empty
@@ -1590,10 +1620,10 @@ fn a_long_picker_value_truncates_inside_its_half(cx: &mut TestAppContext) {
     assert_appearance_fits(&mut h, cx, "long names");
 }
 
-/// The upstream Interface layout keeps the row toggles, the info picker, the multi-window toggle and Size on screen
+/// The upstream Interface layout keeps the row toggles, the info picker and the multi-window toggle on screen
 /// (upstream's `testInterfaceTabFits…`), the multi-window toggle beside the last element's and the picker under both.
 #[gpui_kit::test]
-fn the_interface_grid_keeps_the_info_picker_and_quick_terminal_size_visible(cx: &mut TestAppContext) {
+fn the_interface_grid_keeps_the_info_picker_and_the_multi_window_toggle_visible(cx: &mut TestAppContext) {
     let (mut h, cx) = harness(cx, AppSettings::default());
     h.tab(cx, Tab::Interface);
     let page = bounds(cx, "settings-page");
@@ -1604,7 +1634,6 @@ fn the_interface_grid_keeps_the_info_picker_and_quick_terminal_size_visible(cx: 
         "settings-interface-sessionProgress",
         "settings-session-info-display",
         "settings-auto-hide-inactive-sidebars",
-        "settings-quick-terminal-size",
     ] {
         let control = bounds(cx, id);
         assert!(
@@ -1612,16 +1641,16 @@ fn the_interface_grid_keeps_the_info_picker_and_quick_terminal_size_visible(cx: 
             "{id} fits: {control:?} in {page:?}"
         );
     }
-    let size_before_scroll = bounds(cx, "settings-quick-terminal-size");
+    let info_before_scroll = bounds(cx, "settings-session-info-display");
     cx.simulate_event(gpui_kit::ScrollEvent {
-        position: size_before_scroll.center(),
+        position: info_before_scroll.center(),
         delta: gpui_kit::ScrollDelta::Lines(gpui_kit::point(0., -12.)),
         ..gpui_kit::ScrollEvent::default()
     });
     h.settle(cx);
     assert_eq!(
-        bounds(cx, "settings-quick-terminal-size"),
-        size_before_scroll,
+        bounds(cx, "settings-session-info-display"),
+        info_before_scroll,
         "Interface fits without scrolling"
     );
     let last = bounds(cx, "settings-interface-sessionProgress");

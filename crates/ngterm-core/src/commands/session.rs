@@ -441,7 +441,9 @@ fn go(core: &mut Core, args: &Args) -> Outcome {
         .as_deref()
         .and_then(SessionNavigation::from_wire)
         .ok_or_else(|| {
-            ControlError::rejected("session.go requires --to next|prev|first|last|next-attention|prev-attention|N")
+            ControlError::rejected(
+                "session.go requires --to next|prev|first|last|next-attention|prev-attention|back|forward|N",
+            )
         })?;
     let includes_active = core.settings().attention_includes_active.unwrap_or(false);
     in_placement_store(core, args.window.as_deref(), |store| {

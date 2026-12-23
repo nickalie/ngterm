@@ -285,8 +285,13 @@ impl Core {
             }
             return;
         };
-        store.select_session(Some(member.session));
-        store.set_split_focus(member.session, member.surface == ZoomSurface::Split && has_split_pane);
+        let split = member.surface == ZoomSurface::Split && has_split_pane;
+        self.visiting(|core| {
+            if let Some(store) = core.library_mut().store_mut(window) {
+                store.select_session(Some(member.session));
+                store.set_split_focus(member.session, split);
+            }
+        });
         self.request_pane_focus(member.session);
     }
 

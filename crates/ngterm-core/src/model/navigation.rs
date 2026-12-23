@@ -14,7 +14,8 @@ use super::workspace::SidebarMode;
 /// A relative step through the visible session list. `Next`/`Previous` step one and wrap, `First`/`Last` jump to an
 /// end, and the attention steps go (wrapping) through the sessions needing attention only (plus `active` ones under
 /// the `attentionIncludesActive` setting, see [`stops_attention_navigation`]). `Position` jumps to a 1-based place
-/// in that list and never wraps.
+/// in that list and never wraps. `Back`/`Forward` go through the sessions visited in the window
+/// (`navigation_history.rs`).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum SessionNavigation {
     Next,
@@ -23,6 +24,8 @@ pub enum SessionNavigation {
     Last,
     NextAttention,
     PreviousAttention,
+    Back,
+    Forward,
     Position(usize),
 }
 
@@ -53,6 +56,8 @@ impl SessionNavigation {
             "last" => Some(Self::Last),
             "next-attention" => Some(Self::NextAttention),
             "prev-attention" | "previous-attention" => Some(Self::PreviousAttention),
+            "back" => Some(Self::Back),
+            "forward" => Some(Self::Forward),
             _ => None,
         }
     }
@@ -206,15 +211,19 @@ impl AppStore {
                 self.attention_target(&ids, current, forward, attention_includes_active)?
             }
             SessionNavigation::Position(position) => *ids.get(position.checked_sub(1)?)?,
+            SessionNavigation::Back | SessionNavigation::Forward => {
+                return self.navigate_history(direction == SessionNavigation::Forward);
+            }
         };
         self.select_session(Some(target))
     }
 
-    /// The error for a `Position` past the end of [`AppStore::navigable_sessions`]; `None` for any other direction.
+    /// The error for a `Position` past the end of [`AppStore::navigable_sessions`] and for a `Back` or `Forward` with
+    /// nowhere to go; `None` for any other direction.
     #[must_use]
     pub fn navigation_error(&self, direction: SessionNavigation) -> Option<String> {
         let SessionNavigation::Position(position) = direction else {
-            return None;
+            return self.history_error(direction);
         };
         let count = self.navigable_sessions().len();
         (position > count).then(|| format!("no session at position {position}: {count} navigable"))

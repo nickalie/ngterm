@@ -19,6 +19,7 @@ mod html_overlay;
 mod messages;
 pub mod naming;
 mod navigation;
+mod navigation_history;
 mod outbox;
 mod overlay;
 mod overlay_points;

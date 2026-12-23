@@ -93,6 +93,8 @@ pub enum GeneralChange {
     ConfirmQuit(bool),
     CloseGraceUndo(bool),
     FlaggedViewLayout(FlaggedViewLayout),
+    /// A percentage of [`SIZE_PERCENT_CHOICES`], `None` for the built-in size.
+    QuickTerminalSizePercent(Option<i64>),
     InheritGlobalGhosttyConfig(bool),
 }
 
@@ -118,17 +120,12 @@ pub enum AppearanceChange {
     InactivePaneMute(i64),
 }
 
-/// The Interface page: chrome elements, multiple windows, the quick terminal's size.
+/// The Interface page: chrome elements, multiple windows.
 #[derive(Debug, Clone, PartialEq)]
 pub enum InterfaceChange {
-    ElementVisible {
-        element: InterfaceElement,
-        visible: bool,
-    },
+    ElementVisible { element: InterfaceElement, visible: bool },
     AutoHideSidebarInactiveWindows(bool),
     SessionInfoDisplay(SessionInfoDisplay),
-    /// A percentage of [`SIZE_PERCENT_CHOICES`], `None` for the built-in size.
-    QuickTerminalSizePercent(Option<i64>),
 }
 
 /// The Notifications page.
@@ -278,6 +275,9 @@ impl GeneralChange {
                 settings.flagged_view_layout =
                     unless_default(layout, FlaggedViewLayout::Flat).map(|layout| layout.raw().to_owned());
             }
+            Self::QuickTerminalSizePercent(percent) => {
+                settings.quick_terminal_size_percent = percent.filter(|percent| SIZE_PERCENT_CHOICES.contains(percent));
+            }
             Self::InheritGlobalGhosttyConfig(on) => {
                 settings.inherit_global_ghostty_config = default_off(on);
                 return Effect::ReloadConfig;
@@ -367,9 +367,6 @@ impl InterfaceChange {
             Self::SessionInfoDisplay(display) => {
                 settings.session_info_display =
                     unless_default(display, SessionInfoDisplay::Always).map(|display| display.raw().to_owned());
-            }
-            Self::QuickTerminalSizePercent(percent) => {
-                settings.quick_terminal_size_percent = percent.filter(|percent| SIZE_PERCENT_CHOICES.contains(percent));
             }
         }
         Effect::Live
@@ -675,6 +672,7 @@ impl InterfaceElement {
     pub fn display_name(self) -> &'static str {
         match self {
             Self::SidebarToggle => "Sidebar toggle",
+            Self::BackForward => "Back and forward",
             Self::WorkspaceName => "Workspace name",
             Self::SessionName => "Session name",
             Self::WindowName => "Window name",

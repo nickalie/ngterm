@@ -515,6 +515,15 @@ and how this build does it where the OS matters:
   `live prune` end nothing. A later save in the same run that lands clears the record. A pane admits one queued title
   at a time, and the OS window title changes at most twice a second (v0.41.1).
 - `session go --to N` (v0.42) selects the Nth session in sidebar order, the order that next and previous use.
+- Back and forward (v0.46.1): each window keeps the last 50 sessions that the person at the window selected, in memory
+  only. Back and Forward step through them: the Navigate menu, the palette, `session_back` and `session_forward`,
+  `session go --to back|forward`, and a title-bar pair that Settings ▸ Interface ▸ Back and forward shows. The keys are
+  ⌘[ and ⌘] on macOS, and Alt+Shift+Left and Alt+Shift+Right on Linux and Windows, where Ctrl+[ is Escape in a
+  terminal. An existing binding of such a chord keeps it. As upstream does, a control command, a restore and
+  auto-follow record nothing. A reopen or an undo from the window records one step. A step skips closed sessions and
+  sessions that the sidebar hides. A narrower filter does not erase Forward. `tree` reports `canGoBack` and
+  `canGoForward`, which `ngterm-headless` leaves out (`crates/ngterm-core/src/visits.rs`,
+  `crates/ngterm-core/src/model/navigation_history.rs`).
 - Agent status (v0.42): Claude's row stays active while background subagents or workflows run, and the tool activity
   of a subagent does not overwrite a status that the main agent set; `session status --if-idle` sets a status only on
   an idle row. Install the hooks again from Help ▸ Install Agent Status Hooks to get this. The installers put Codex

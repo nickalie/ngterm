@@ -465,6 +465,35 @@ fn an_existing_cmd_shift_j_binding_is_not_broken_by_the_toggle_overlay_default()
     }
 }
 
+/// Upstream's `existingCmdBracketBuiltinBindingsAreNotBrokenBySessionHistoryDefaults`.
+#[test]
+fn existing_cmd_bracket_builtin_bindings_are_not_broken_by_the_session_history_defaults() {
+    let (keymap, diagnostics) = parse("map cmd+[ focus_left_pane\nmap cmd+] focus_right_pane");
+    assert!(diagnostics.is_empty(), "{diagnostics:?}");
+    assert_eq!(keymap.equivalent(A::FocusLeftPane), Some(&chord(CMD, "[")));
+    assert_eq!(keymap.equivalent(A::FocusRightPane), Some(&chord(CMD, "]")));
+    assert_eq!(keymap.equivalent(A::SessionBack), None);
+    assert_eq!(keymap.equivalent(A::SessionForward), None);
+}
+
+/// Upstream's `existingCmdBracketCustomCommandsAreNotBrokenBySessionHistoryDefaults`.
+#[test]
+fn existing_cmd_bracket_commands_are_not_broken_by_the_session_history_defaults() {
+    let (keymap, diagnostics) = parse("command \"Prev\" cmd+[ echo prev\ncommand \"Next\" cmd+] echo next");
+    assert!(diagnostics.is_empty(), "{diagnostics:?}");
+    assert_eq!(shortcuts(&keymap), ["cmd+[", "cmd+]"]);
+    assert_eq!(keymap.equivalent(A::SessionBack), None);
+    assert_eq!(keymap.equivalent(A::SessionForward), None);
+}
+
+/// Upstream's `anExplicitSessionBackMapKeepsTheChordOverAnOldCommandOnIt`.
+#[test]
+fn an_explicit_session_back_map_keeps_the_chord_over_an_old_command_on_it() {
+    let (keymap, _) = parse("map cmd+[ session_back\ncommand \"Old binding\" cmd+[ echo ok");
+    assert_eq!(keymap.equivalent(A::SessionBack), Some(&chord(CMD, "[")));
+    assert_eq!(shortcuts(&keymap), [""]);
+}
+
 #[test]
 fn a_vacated_default_is_also_freed_by_another_maps_monitor_alternative() {
     let (keymap, diagnostics) = parse("map cmd+t|cmd+shift+g>x toggle_split");

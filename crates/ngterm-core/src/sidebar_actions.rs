@@ -227,6 +227,23 @@ impl SidebarAction {
         )
     }
 
+    /// Whether the action takes the person to another session, a visit that Back returns from.
+    const fn visits(&self) -> bool {
+        matches!(
+            self,
+            Self::SelectSessions { .. }
+                | Self::OpenSearchMatch
+                | Self::NewSession { .. }
+                | Self::NewSessionInCurrent
+                | Self::NewSessionWithProfile(_)
+                | Self::OpenDirectories { .. }
+                | Self::Duplicate(_)
+                | Self::NewCompanion(_)
+                | Self::DuplicateAsCompanion(_)
+                | Self::ConvertToCompanion(_)
+        )
+    }
+
     /// Whether the action sets flag or tint, which a remote window sends to a server that keeps them.
     #[must_use]
     pub const fn sets_marks(&self) -> bool {
@@ -274,6 +291,14 @@ impl Core {
         if self.sent_to_server(window, &action) {
             return self.send_sidebar_action(window, action);
         }
+        if action.visits() {
+            self.visiting(|core| core.run_sidebar_action(window, action))
+        } else {
+            self.run_sidebar_action(window, action)
+        }
+    }
+
+    fn run_sidebar_action(&mut self, window: Uuid, action: SidebarAction) -> bool {
         match action {
             SidebarAction::SelectSessions { active, selection } => self.select_from_sidebar(window, active, selection),
             SidebarAction::NewSession { workspace } => self.new_session_in(window, workspace),

@@ -96,6 +96,7 @@ download, see [release signing](docs/release-signing.md).
    | Zoom the terminal | <kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>Enter</kbd> | <kbd>⇧</kbd><kbd>⌘</kbd><kbd>↩</kbd> |
    | Dashboard | <kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>M</kbd> | <kbd>⇧</kbd><kbd>⌘</kbd><kbd>G</kbd> |
    | Jump to a session | <kbd>Ctrl</kbd>+<kbd>P</kbd> | <kbd>⌃</kbd><kbd>P</kbd> |
+   | Back / forward through the sessions you visited | <kbd>Alt</kbd>+<kbd>Shift</kbd>+<kbd>←</kbd> / <kbd>→</kbd> | <kbd>⌘</kbd><kbd>[</kbd> / <kbd>⌘</kbd><kbd>]</kbd> |
    | Search the sessions in the sidebar | <kbd>Ctrl</kbd>+<kbd>Alt</kbd>+<kbd>Shift</kbd>+<kbd>F</kbd> | no default key |
    | Everything else, in the command palette | <kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>P</kbd> | <kbd>⌃</kbd><kbd>⇧</kbd><kbd>P</kbd> |
 

@@ -1,15 +1,14 @@
 //! Interface: which title-bar and sidebar chrome elements show, two toggles per row as upstream lays them out, the
-//! sidebar in inactive windows in the Sidebar grid's last cell, the session info picker under it, and the quick
-//! terminal's size (upstream's `InterfaceSettingsView`). Each element's toggle leads with its control's glyph at rest
+//! sidebar in inactive windows in the Sidebar grid's last cell, and the session info picker under it (upstream's
+//! `InterfaceSettingsView`). Each element's toggle leads with its control's glyph at rest
 //! ([`crate::interface_glyph`]), the text-only elements' slot left empty and listed first
 //! ([`InterfaceElement::settings_order`], #810).
 
 use ngterm_core::persist::settings::{InterfaceElement, SessionInfoDisplay};
-use ngterm_core::quick_metrics::SIZE_PERCENT_CHOICES;
 use ngterm_core::settings_model::{InterfaceChange, SettingsChange};
 
 use super::Snapshot;
-use super::form::{Control, Item, Picker, Section, picker, toggle};
+use super::form::{Item, Section, picker, toggle};
 
 fn change(change: InterfaceChange) -> SettingsChange {
     SettingsChange::Interface(change)
@@ -21,7 +20,6 @@ pub fn sections(snapshot: &Snapshot) -> Vec<Section> {
     vec![
         Section::new("Title Bar", elements(snapshot, true)).two_columns(),
         Section::new("Sidebar", sidebar_items(snapshot)).two_columns(),
-        Section::new("Quick Terminal", vec![quick_terminal_size(snapshot)]),
     ]
 }
 
@@ -70,24 +68,4 @@ fn elements(snapshot: &Snapshot, title_bar: bool) -> Vec<Item> {
             .leading(crate::interface_glyph::of(element))
         })
         .collect()
-}
-
-/// The quick terminal's share of the screen; Default is the built-in size, not a percentage.
-fn quick_terminal_size(snapshot: &Snapshot) -> Item {
-    let sizes: Vec<(String, Option<i64>)> = std::iter::once(("Default".to_owned(), None))
-        .chain(
-            SIZE_PERCENT_CHOICES
-                .iter()
-                .map(|percent| (format!("{percent}% of screen"), Some(*percent))),
-        )
-        .collect();
-    Item::new(
-        "settings-quick-terminal-size",
-        "Size",
-        Control::Picker(Picker::new(
-            sizes,
-            &snapshot.settings.effective_quick_terminal_size_percent(),
-            |percent| change(InterfaceChange::QuickTerminalSizePercent(percent)),
-        )),
-    )
 }

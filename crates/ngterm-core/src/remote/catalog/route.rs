@@ -11,7 +11,7 @@ use uuid::Uuid;
 
 use super::actions::{Asker, Finished, Prepared, lost_reply};
 use super::operation::{RemoteOperation, RemoteOperationTarget};
-use super::run::CatalogRun;
+use super::run::{CatalogRun, PendingSelection};
 use crate::Core;
 use crate::dispatch::Dispatched;
 use crate::error::ControlError;
@@ -235,7 +235,15 @@ impl Core {
 
     fn remote_action_finished(&mut self, window: Uuid, done: &Finished) {
         if let Some((created, baseline)) = done.created {
-            self.select_when_shown(window, created, baseline);
+            let visit = done.asker == Asker::Gui;
+            self.select_when_shown(
+                window,
+                PendingSelection {
+                    created,
+                    baseline,
+                    visit,
+                },
+            );
         }
         let made = done
             .response
@@ -268,21 +276,21 @@ impl Core {
         tracing::debug!(%window, op_id = %done.op_id, ok = done.response.ok, "a remote window's action answered");
     }
 
-    /// Selects row `created` once the catalog brings it, unless the selection moved from `baseline` (upstream's
+    /// Selects the row `pending` names once the catalog brings it, unless the selection moved (upstream's
     /// `selectWhenShown`).
-    fn select_when_shown(&mut self, window: Uuid, created: Uuid, baseline: Option<Uuid>) {
+    fn select_when_shown(&mut self, window: Uuid, pending: PendingSelection) {
         let Some(store) = self.library.store_mut(window) else {
             return;
         };
-        if store.selected_session_id() != baseline {
+        if store.selected_session_id() != pending.baseline {
             return;
         }
-        if store.session(created).is_some() {
-            store.select_session(Some(created));
+        if store.session(pending.created).is_some() {
+            pending.select(store);
             return;
         }
         if let Some(run) = self.remote.viewer.catalogs.get_mut(&window) {
-            run.pending_selection = Some((created, baseline));
+            run.pending_selection = Some(pending);
         }
     }
 

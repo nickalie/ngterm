@@ -363,7 +363,7 @@ fn chrome_elements_split_between_title_bar_and_sidebar() {
             .iter()
             .filter(|element| element.in_title_bar())
             .count(),
-        14
+        15
     );
 }
 
@@ -439,13 +439,25 @@ fn the_overlay_toggle_is_a_hidden_by_default_title_bar_element() {
     assert!(!shown.is_interface_element_hidden(element));
 }
 
+/// Upstream's `backForwardIsAHiddenByDefaultTitleBarElement`.
+#[test]
+fn back_and_forward_is_a_hidden_by_default_title_bar_element() {
+    let element = InterfaceElement::BackForward;
+    assert!(element.in_title_bar() && !element.text_only());
+    assert_eq!(
+        (element.raw(), element.display_name()),
+        ("backForward", "Back and forward")
+    );
+    assert!(AppSettings::default().is_interface_element_hidden(element));
+}
+
 #[test]
 fn the_quick_terminal_size_is_one_of_the_offered_choices() {
-    let mut settings = applied([SettingsChange::Interface(InterfaceChange::QuickTerminalSizePercent(
-        Some(70),
-    ))]);
+    let mut settings = applied([SettingsChange::General(GeneralChange::QuickTerminalSizePercent(Some(
+        70,
+    )))]);
     assert_eq!(settings.quick_terminal_size_percent, Some(70));
-    SettingsChange::Interface(InterfaceChange::QuickTerminalSizePercent(Some(65))).apply_to(&mut settings);
+    SettingsChange::General(GeneralChange::QuickTerminalSizePercent(Some(65))).apply_to(&mut settings);
     assert_eq!(settings.quick_terminal_size_percent, None);
 }
 

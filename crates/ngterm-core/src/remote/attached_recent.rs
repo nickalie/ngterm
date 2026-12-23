@@ -26,6 +26,7 @@ use crate::model::PENDING_CLOSE_GRACE;
 use crate::pane_env::uuid_string;
 use crate::persist::RemoteRecentClosedItem;
 use crate::resolve::{Resolver, trimmed};
+use crate::visits::VisitTrace;
 
 /// How long a reopen waits for the sessions its origin reopened to become attachable (upstream's
 /// `originReopenBudget`).
@@ -63,6 +64,8 @@ struct KeptUndo {
 struct MenuFlow {
     label: &'static str,
     window: Uuid,
+    /// What the steps so far selected: they are one visit, recorded once the flow ends.
+    visits: VisitTrace,
     due: Instant,
     resume: Resume,
 }
@@ -607,7 +610,7 @@ impl Core {
             return;
         }
         let reopen = reopen_attached(self, id, None);
-        self.run_menu_flow(REOPEN_LAST_CLOSED, window, reopen);
+        self.run_menu_flow(REOPEN_LAST_CLOSED, window, VisitTrace::default(), reopen);
     }
 
     /// Undoes the newest terminate of attached rows asked for in window `window`, on their origin, when it was asked
@@ -628,14 +631,15 @@ impl Core {
             return false;
         };
         let undone = undo_origin_close(self, undo, window);
-        self.run_menu_flow(REOPEN_CLOSED, window, undone);
+        self.run_menu_flow(REOPEN_CLOSED, window, VisitTrace::default(), undone);
         true
     }
 
     /// Runs a flow the menus started on the remote tick, showing its refusal as a failed command.
-    fn run_menu_flow(&mut self, label: &'static str, window: Uuid, flow: Dispatched) {
+    fn run_menu_flow(&mut self, label: &'static str, window: Uuid, visits: VisitTrace, flow: Dispatched) {
         match flow {
             Dispatched::Done(reply) => {
+                self.record_visits(&visits);
                 if !reply.ok {
                     let error = reply.error.unwrap_or_else(|| "not reopened".to_owned());
                     self.action_failed(label, window, None, &error);
@@ -646,6 +650,7 @@ impl Core {
                 self.remote.viewer.attached_recent.flows.push(MenuFlow {
                     label,
                     window,
+                    visits,
                     due,
                     resume,
                 });
@@ -661,13 +666,13 @@ impl Core {
             undos.retain(|kept| kept.expires > now);
             !undos.is_empty()
         });
-        for flow in std::mem::take(&mut runtime.flows) {
+        for mut flow in std::mem::take(&mut runtime.flows) {
             if flow.due > now {
                 self.remote.viewer.attached_recent.flows.push(flow);
                 continue;
             }
-            let step = (flow.resume)(self);
-            self.run_menu_flow(flow.label, flow.window, step);
+            let step = self.tracing_visits(&mut flow.visits, flow.resume);
+            self.run_menu_flow(flow.label, flow.window, flow.visits, step);
         }
     }
 }

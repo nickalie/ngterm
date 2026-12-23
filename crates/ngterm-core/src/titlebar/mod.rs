@@ -223,6 +223,13 @@ pub struct Button {
     pub enabled: bool,
 }
 
+/// The Back and Forward pair, one control of two halves.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct HistoryButtons {
+    pub back: Button,
+    pub forward: Button,
+}
+
 /// The split button.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct SplitButton {
@@ -301,6 +308,7 @@ pub struct Titlebar {
     pub mode: ToolbarMode,
     pub label: TitlebarComposition,
     pub sidebar_toggle: bool,
+    pub history: Option<HistoryButtons>,
     pub recent: Option<Button>,
     pub attention: Option<AttentionButton>,
     pub scratch: Option<ScratchButton>,
@@ -342,6 +350,9 @@ pub struct CustomCommandRows {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum TitlebarAction {
     ToggleSidebar,
+    /// Go to the session visited before the selected one, or after it.
+    Back,
+    Forward,
     ToggleScratch,
     /// Toggle the split on the session's own axis (upstream's `toggleCurrentSplit`).
     ToggleSplit,
@@ -427,6 +438,15 @@ impl Core {
         let active = store.and_then(AppStore::active_session);
         let has_session = active.is_some();
         let modal = self.modal_pending(window);
+        let history = shows(InterfaceElement::BackForward).then(|| {
+            let step = |forward| Button {
+                enabled: !modal && store.is_some_and(|store| store.can_navigate_history(forward)),
+            };
+            HistoryButtons {
+                back: step(false),
+                forward: step(true),
+            }
+        });
         let recent = shows(InterfaceElement::RecentSessions).then(|| Button {
             enabled: !modal
                 && store.is_some_and(|store| !store.navigable_recent_sessions(RECENT_SESSIONS_LIMIT).is_empty()),
@@ -458,6 +478,7 @@ impl Core {
             mode,
             label: compose(&self.titlebar_parts(window), mode),
             sidebar_toggle: shows(InterfaceElement::SidebarToggle),
+            history,
             recent,
             attention,
             scratch,
@@ -600,6 +621,8 @@ impl Core {
         let builtin = |core: &mut Self, action| core.perform_builtin(ActionOrigin { window, quick: false }, action);
         match action {
             TitlebarAction::ToggleSidebar => builtin(self, BuiltinAction::ToggleSidebar),
+            TitlebarAction::Back => builtin(self, BuiltinAction::SessionBack),
+            TitlebarAction::Forward => builtin(self, BuiltinAction::SessionForward),
             TitlebarAction::ToggleScratch => builtin(self, BuiltinAction::ToggleScratch),
             TitlebarAction::ToggleSplit => {
                 let active = self.library().store(window).and_then(AppStore::active_session);
@@ -636,13 +659,18 @@ impl Core {
         if self.modal_pending(window) {
             return false;
         }
-        let Some(store) = self.library_mut().store_mut(window) else {
-            return false;
-        };
-        if store.session(session).is_none() {
+        let held = self
+            .library()
+            .store(window)
+            .is_some_and(|store| store.session(session).is_some());
+        if !held {
             return false;
         }
-        store.select_session(Some(session));
+        self.visiting(|core| {
+            if let Some(store) = core.library_mut().store_mut(window) {
+                store.select_session(Some(session));
+            }
+        });
         self.note_window_activity(window);
         self.request_pane_focus(session);
         true

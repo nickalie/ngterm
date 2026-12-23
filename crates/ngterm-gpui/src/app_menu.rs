@@ -145,6 +145,8 @@ const NAVIGATE: &[&[Item]] = &[
         Item::Row(PaletteCommand::NextAttentionSession),
         Item::Row(PaletteCommand::FirstSession),
         Item::Row(PaletteCommand::LastSession),
+        Item::Row(PaletteCommand::SessionBack),
+        Item::Row(PaletteCommand::SessionForward),
         Item::Row(PaletteCommand::PreviousWorkspace),
         Item::Row(PaletteCommand::NextWorkspace),
         Item::Row(PaletteCommand::PreviousWindow),

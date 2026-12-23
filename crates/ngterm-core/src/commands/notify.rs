@@ -282,16 +282,15 @@ impl Core {
         }
         self.set_zoom_target(window, None);
         self.note_window_activity(window);
-        let Some(store) = self.library_mut().store_mut(window) else {
-            return reopened;
-        };
-        let Some(found) = store.session(session) else {
-            return reopened;
-        };
-        let split = pane == PaneRole::Split && found.split.exists;
-        store.select_session(Some(session));
-        store.clear_unseen(session);
-        store.set_split_focus(session, split);
+        self.visiting(|core| {
+            let Some(store) = core.library_mut().store_mut(window) else {
+                return;
+            };
+            let exists = store.session(session).is_some_and(|found| found.split.exists);
+            store.select_session(Some(session));
+            store.clear_unseen(session);
+            store.set_split_focus(session, pane == PaneRole::Split && exists);
+        });
         self.request_pane_focus(session);
         self.take_frontmost(window);
         self.request_window(crate::windows::WindowRequest::Raise(window));

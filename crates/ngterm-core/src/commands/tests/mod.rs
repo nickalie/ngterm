@@ -118,6 +118,7 @@ mod unshown_panes;
 mod update;
 mod viewer;
 mod viewer_input;
+mod visits;
 mod window;
 mod workspace;
 

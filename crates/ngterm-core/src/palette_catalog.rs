@@ -77,6 +77,10 @@ bitflags! {
         /// The window has a root container, empty or not; a server window's catalog may mark none (upstream's
         /// `hasRootWorkspace`).
         const HAS_ROOT_WORKSPACE = 1 << 32;
+        /// The window's history has a visible session behind the selected one (upstream's `canGoBack`).
+        const CAN_GO_BACK = 1 << 33;
+        /// It has one ahead (upstream's `canGoForward`).
+        const CAN_GO_FORWARD = 1 << 34;
     }
 }
 
@@ -161,6 +165,8 @@ pub enum PaletteCommand {
     NextWindow,
     FirstSession,
     LastSession,
+    SessionBack,
+    SessionForward,
     ShowAttention,
     ToggleSplit,
     ToggleHorizontalSplit,
@@ -289,6 +295,8 @@ impl PaletteCommand {
             | Self::NextSession
             | Self::FirstSession
             | Self::LastSession => context.has(PaletteFacts::HAS_ACTIVE_SESSION),
+            Self::SessionBack => context.has(PaletteFacts::CAN_GO_BACK),
+            Self::SessionForward => context.has(PaletteFacts::CAN_GO_FORWARD),
             Self::PreviousAttentionSession | Self::NextAttentionSession => context
                 .facts
                 .intersects(PaletteFacts::HAS_ACTIVE_SESSION.union(PaletteFacts::ATTENTION_ACROSS_WINDOWS)),
@@ -456,6 +464,8 @@ impl PaletteCommand {
             Self::NextWindow => "Next Window",
             Self::FirstSession => "First Session",
             Self::LastSession => "Last Session",
+            Self::SessionBack => "Back",
+            Self::SessionForward => "Forward",
             Self::ShowAttention => "Show Attention",
             Self::ToggleSplit => "Toggle Vertical Split",
             Self::ToggleHorizontalSplit => "Toggle Horizontal Split",
@@ -531,6 +541,8 @@ impl PaletteCommand {
             Self::ToggleWorkspaceCollapse => BuiltinAction::ToggleWorkspaceCollapse,
             Self::FirstSession => BuiltinAction::FirstSession,
             Self::LastSession => BuiltinAction::LastSession,
+            Self::SessionBack => BuiltinAction::SessionBack,
+            Self::SessionForward => BuiltinAction::SessionForward,
             Self::ShowAttention => BuiltinAction::ShowAttention,
             Self::ToggleSplit => BuiltinAction::ToggleSplit,
             Self::ToggleHorizontalSplit => BuiltinAction::ToggleHorizontalSplit,
@@ -607,7 +619,9 @@ mod tests {
         .union(F::HAS_REMOTES)
         .union(F::ACTIVE_SESSION_HAS_OVERLAY)
         .union(F::HAS_SESSIONS)
-        .union(F::HAS_ROOT_WORKSPACE);
+        .union(F::HAS_ROOT_WORKSPACE)
+        .union(F::CAN_GO_BACK)
+        .union(F::CAN_GO_FORWARD);
 
     /// The commands whose menu item carries no modal term at all.
     const COVER_PROOF: [PaletteCommand; 8] = [
@@ -682,6 +696,8 @@ mod tests {
                 "Next Window",
                 "First Session",
                 "Last Session",
+                "Back",
+                "Forward",
                 "Show Attention",
                 "Toggle Vertical Split",
                 "Toggle Horizontal Split",
@@ -734,7 +750,32 @@ mod tests {
 
     #[test]
     fn catalog_has_the_expected_static_command_count() {
-        assert_eq!(PaletteCommand::all().count(), 67);
+        assert_eq!(PaletteCommand::all().count(), 69);
+    }
+
+    /// Upstream's `historyStepsEnableOnTheirOwnDirection`.
+    #[test]
+    fn history_steps_enable_on_their_own_direction() {
+        for (command, own, other, action) in [
+            (
+                PaletteCommand::SessionBack,
+                F::CAN_GO_BACK,
+                F::CAN_GO_FORWARD,
+                BuiltinAction::SessionBack,
+            ),
+            (
+                PaletteCommand::SessionForward,
+                F::CAN_GO_FORWARD,
+                F::CAN_GO_BACK,
+                BuiltinAction::SessionForward,
+            ),
+        ] {
+            assert!(command.is_enabled(&ctx(own)));
+            assert!(!command.is_enabled(&ctx(other)));
+            assert!(!command.is_enabled(&ctx(own | F::PICKER_ACTIVE)));
+            assert!(command.is_visible(&ctx(F::empty())), "still listed, just inert");
+            assert_eq!(command.builtin_action(), Some(action));
+        }
     }
 
     #[test]

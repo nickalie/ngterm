@@ -202,6 +202,64 @@ def test_overlay_toggle_hides_and_shows_the_session_overlays(adapter, launch, ui
     assert_ok(ctl.request("session.overlay.close", sid))
 
 
+def _history(ctl):
+    tree = _top(ctl)
+    return tree["canGoBack"], tree["canGoForward"]
+
+
+def _chord(ctl, name):
+    listing = assert_ok(ctl.request("keymap.list"))["keymap"]
+    return next(action["chord"] for action in listing["actions"] if action["action"] == name)
+
+
+@pytest.mark.since("0.46.1")
+@pytest.mark.covers("ui:back-button", "ui:forward-button", "session.go", "field:tree.canGoBack",
+                    "field:tree.canGoForward")
+def test_back_and_forward_step_through_the_visited_sessions(launch, ui_for):
+    # Hidden by default; upstream's testBackAndForwardStepThroughVisitedSessionsByKeyMenuButtonAndControl.
+    ctl = launch(settings={"shownInterfaceElements": ["backForward"]})
+    ui = ui_for(ctl)
+    (first,) = session_ids(ctl.tree())
+    second, third = _new(ctl), _new(ctl)
+    assert_ok(ctl.request("session.select", first))
+    ui.find("back-button", role="button", enabled=False)
+    ui.find("forward-button", role="button", enabled=False)
+    assert _history(ctl) == (False, False), "a control select is no visit"
+
+    def active(sid):
+        return lambda: active_session_id(ctl.tree()) == sid
+
+    for sid in (second, third):
+        ui.press(_chord(ctl, "next_session"))
+        wait_until(active(sid))
+    wait_until(lambda: _history(ctl) == (True, False))
+    ui.press(_chord(ctl, "session_back"))
+    wait_until(active(second))
+    ui.click(ui.find("back-button", enabled=True))
+    wait_until(active(first))
+    ui.find("back-button", enabled=False)
+    ui.press(_chord(ctl, "session_forward"))
+    wait_until(active(second))
+    ui.click(ui.find("forward-button", enabled=True))
+    wait_until(active(third))
+    ui.find("forward-button", enabled=False)
+    assert assert_ok(ctl.request("session.go", to="back"))["id"] == second
+    assert _history(ctl) == (True, True)
+
+
+@pytest.mark.since("0.46.1")
+@pytest.mark.covers("field:tree.canGoBack", "field:tree.canGoForward")
+def test_the_navigate_menu_steps_back_and_forward(launch, ui_for):
+    ctl = launch()
+    ui = ui_for(ctl)
+    (first,) = session_ids(ctl.tree())
+    second = _new(ctl)
+    assert_ok(ctl.request("session.select", first))
+    for title, reached in (("Next Session", second), ("Back", first), ("Forward", second)):
+        ui.menu("Navigate", title)
+        wait_until(lambda reached=reached: active_session_id(ctl.tree()) == reached)
+
+
 def _custom_commands(ctl, count):
     lines = "".join(f'command "ui-cmd-{n}" true\n' for n in range(1, count + 1))
     (ctl.instance.state_dir / "config" / "keymap.conf").write_text(lines)

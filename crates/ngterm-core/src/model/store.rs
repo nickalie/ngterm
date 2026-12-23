@@ -204,6 +204,8 @@ pub struct AppStore {
     /// The app-wide flagged layout, mirrored so navigation follows the order the view shows. Not persisted.
     pub(crate) flagged_layout: FlaggedViewLayout,
     pub(crate) session_recency: RecencyStack<Uuid>,
+    /// Where Back and Forward go. Never persisted.
+    pub(crate) navigation_history: super::navigation_history::NavigationHistory,
     /// The workspace that holds the target without owning the selection: a foreground create, or selecting an empty
     /// workspace. Dropped by a selection change, by selecting a workspace that has a session, by removing it, by the
     /// focus filter hiding it, and by a restore.
@@ -906,6 +908,7 @@ impl AppStore {
         self.drop_focus_member(id);
         self.forget_fresh_workspace(id);
         let removed: Vec<Uuid> = workspace.sessions.iter().map(Session::id).collect();
+        self.navigation_history.remove(&removed);
         self.finalize_parked_companions(&removed);
         if removing_active {
             let target = self.workspace_removal_target(index);
@@ -1200,6 +1203,7 @@ impl AppStore {
         self.outbox.removed_watermarks.push(WatermarkRemoval::Session(id));
         self.outbox.finalize_panes(&removed);
         self.session_recency.remove(id);
+        self.navigation_history.remove(&[id]);
         if was_active {
             let target = self.close_reselection_target(at, id);
             self.reselect_after_removal(target);

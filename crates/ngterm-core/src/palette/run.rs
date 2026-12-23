@@ -236,10 +236,11 @@ impl Core {
     /// grants its full idle grace, the session selected and its blocked pane revealed, all in that window (a legacy
     /// snapshot may hold one session id in two open windows).
     fn pick_session(&mut self, window: Uuid, session: Uuid) {
-        let Some(store) = self.library_mut().store_mut(window) else {
-            return;
-        };
-        let indicator = store.select_session(Some(session));
+        let indicator = self.visiting(|core| {
+            core.library_mut()
+                .store_mut(window)
+                .and_then(|store| store.select_session(Some(session)))
+        });
         self.note_window_activity(window);
         self.reveal_blocked_pane_in(window, session, indicator.as_ref());
     }
@@ -264,9 +265,11 @@ impl Core {
             return;
         }
         self.note_user_activity(session);
-        if let Some(store) = self.library_mut().store_mut(window) {
-            store.select_session(Some(session));
-        }
+        self.visiting(|core| {
+            if let Some(store) = core.library_mut().store_mut(window) {
+                store.select_session(Some(session));
+            }
+        });
         self.request_pane_focus(session);
     }
 }

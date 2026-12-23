@@ -246,6 +246,7 @@ raw_enum! {
     /// A toggleable title-bar or sidebar chrome element, persisted by raw name.
     InterfaceElement {
         SidebarToggle => "sidebarToggle",
+        BackForward => "backForward",
         WorkspaceName => "workspaceName",
         SessionName => "sessionName",
         WindowName => "windowName",
@@ -275,7 +276,10 @@ impl InterfaceElement {
     /// Whether the element starts hidden, so showing it is the opt-in.
     #[must_use]
     pub fn hidden_by_default(self) -> bool {
-        matches!(self, Self::CustomCommands | Self::WorkspaceName | Self::OverlayToggle)
+        matches!(
+            self,
+            Self::CustomCommands | Self::WorkspaceName | Self::OverlayToggle | Self::BackForward
+        )
     }
 }
 
@@ -1236,6 +1240,7 @@ mod tests {
         assert_eq!(
             settings.resolved_hidden_interface_elements(),
             [
+                InterfaceElement::BackForward,
                 InterfaceElement::WorkspaceName,
                 InterfaceElement::OverlayToggle,
                 InterfaceElement::CustomCommands
@@ -1246,6 +1251,7 @@ mod tests {
         assert_eq!(
             settings.resolved_hidden_interface_elements(),
             [
+                InterfaceElement::BackForward,
                 InterfaceElement::Split,
                 InterfaceElement::OverlayToggle,
                 InterfaceElement::CustomCommands
@@ -1259,6 +1265,7 @@ mod tests {
         assert_eq!(
             hidden_by_default,
             [
+                InterfaceElement::BackForward,
                 InterfaceElement::WorkspaceName,
                 InterfaceElement::OverlayToggle,
                 InterfaceElement::CustomCommands

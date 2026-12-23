@@ -201,6 +201,7 @@ fn an_entry_whose_session_the_origin_still_lists_attaches_back_in_its_place() {
     expected.push(after);
     assert_eq!(viewer.fixture.order(workspace), expected);
     assert!(entries(&viewer).is_empty());
+    assert!(!viewer.fixture.store().can_navigate_history(false), "a control reopen");
 }
 
 #[test]
@@ -612,6 +613,7 @@ fn reopen_last_closed_and_the_menu_entry_attach_the_newest_attached_row_again() 
 
         assert!(shown(&viewer).is_some(), "menu: {menu}");
         assert!(entries(&viewer).is_empty(), "menu: {menu}");
+        assert!(viewer.fixture.store().can_navigate_history(false), "menu: {menu}");
     }
 }
 

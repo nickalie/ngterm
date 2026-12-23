@@ -164,10 +164,11 @@ impl Core {
                 if !self.ui_actions_enabled(window) {
                     return;
                 }
-                if let Some(owner) = self
-                    .library_mut()
-                    .reopen_recent_closed_reporting_window(item, Some(window))
-                {
+                let reopened = self.visiting(|core| {
+                    core.library_mut()
+                        .reopen_recent_closed_reporting_window(item, Some(window))
+                });
+                if let Some(owner) = reopened {
                     self.reveal_restored_window(owner);
                 }
             }

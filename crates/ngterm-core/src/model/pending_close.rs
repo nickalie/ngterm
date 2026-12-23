@@ -377,6 +377,7 @@ impl AppStore {
         let mut session = self.workspaces[at.workspace].sessions.remove(at.session);
         self.emit_session_closed(&session, workspace_id);
         session.clear_pending_restore_overrides();
+        self.navigation_history.remove(&[id]);
         let close_id = Uuid::new_v4();
         let place = ClosedSessionPlace {
             workspace_id,
@@ -440,6 +441,8 @@ impl AppStore {
         if closes.is_empty() {
             return false;
         }
+        let gone: Vec<Uuid> = closes.iter().map(|close| close.session.id()).collect();
+        self.navigation_history.remove(&gone);
         self.record_soft_closed_sessions(&closes);
         let removing_active = previous.is_some_and(|id| targets.contains(&id));
         if removing_active {
@@ -566,6 +569,7 @@ impl AppStore {
             return false;
         };
         let leaving: Vec<Uuid> = self.workspaces[index].sessions.iter().map(Session::id).collect();
+        self.navigation_history.remove(&leaving);
         for session in leaving {
             self.discard_timed_info(session);
             self.release_leaving_session(session);

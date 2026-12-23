@@ -386,8 +386,26 @@ def test_go_requires_a_direction(ctl, to):
     args = {} if to is None else {"to": to}
     assert_error(
         ctl.request("session.go", **args),
-        "session.go requires --to next|prev|first|last|next-attention|prev-attention|N",
+        "session.go requires --to next|prev|first|last|next-attention|prev-attention|back|forward|N",
     )
+
+
+@pytest.mark.since("0.46.1")
+@pytest.mark.covers("session.go", "field:tree.canGoBack", "field:tree.canGoForward")
+def test_go_back_and_forward_refuse_where_only_control_commands_moved(ctl):
+    # The history holds what the person at the window selects: a control select, step, reopen or new session is no
+    # visit (the steps of a person are the title-bar test's).
+    first, second = _new(ctl), _new(ctl)
+    assert_ok(ctl.request("session.select", first))
+    assert_ok(ctl.request("session.go", to="next"))
+    assert_ok(ctl.request("session.close", second))
+    assert_ok(ctl.request("recent.open"))
+    for to, error in [("back", "no session to go back to"), ("forward", "no session to go forward to")]:
+        before = active_session_id(ctl.tree())
+        assert_error(ctl.request("session.go", to=to), error)
+        assert active_session_id(ctl.tree()) == before, to
+    tree = ctl.tree()["tree"]
+    assert (tree["canGoBack"], tree["canGoForward"]) == (False, False), tree
 
 
 @pytest.mark.since("0.42.0")

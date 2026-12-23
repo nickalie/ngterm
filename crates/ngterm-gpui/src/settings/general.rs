@@ -1,15 +1,16 @@
 //! General: Mouse (scroll speed, right-click paste, where links open, the workspace-row click) and Sessions (where new
 //! sessions open and land, what names an unnamed session, the restore mode, the close confirmations, the flagged view
-//! layout, the global ghostty config) (upstream's `GeneralSettingsView`).
+//! layout, the quick terminal's size, the global ghostty config) (upstream's `GeneralSettingsView`).
 
 use ngterm_core::persist::RestoreMode;
 use ngterm_core::persist::settings::{
     FlaggedViewLayout, LinkOpenMode, NewSessionDirectory, NewSessionPlacementSetting,
 };
+use ngterm_core::quick_metrics::SIZE_PERCENT_CHOICES;
 use ngterm_core::settings_model::{GeneralChange, SettingsChange};
 
 use super::Snapshot;
-use super::form::{Action, Control, Item, Run, Section, SliderKey, picker, toggle};
+use super::form::{Action, Control, Item, Picker, Run, Section, SliderKey, picker, toggle};
 use crate::folder_chooser::FolderRequest;
 
 fn change(change: GeneralChange) -> SettingsChange {
@@ -252,6 +253,7 @@ fn close_and_layout(snapshot: &Snapshot) -> Vec<Item> {
             &settings.effective_flagged_view_layout(),
             |layout| change(GeneralChange::FlaggedViewLayout(layout)),
         ),
+        quick_terminal_size(snapshot),
         toggle(
             "settings-inherit-global-ghostty",
             "Use my global Ghostty config",
@@ -263,4 +265,24 @@ fn close_and_layout(snapshot: &Snapshot) -> Vec<Item> {
             "Also loads ~/.config/ghostty/config.",
         ),
     ]
+}
+
+/// The quick terminal's share of the screen; Default is the built-in size, not a percentage.
+fn quick_terminal_size(snapshot: &Snapshot) -> Item {
+    let sizes: Vec<(String, Option<i64>)> = std::iter::once(("Default".to_owned(), None))
+        .chain(
+            SIZE_PERCENT_CHOICES
+                .iter()
+                .map(|percent| (format!("{percent}% of screen"), Some(*percent))),
+        )
+        .collect();
+    Item::new(
+        "settings-quick-terminal-size",
+        "Quick terminal size",
+        Control::Picker(Picker::new(
+            sizes,
+            &snapshot.settings.effective_quick_terminal_size_percent(),
+            |percent| change(GeneralChange::QuickTerminalSizePercent(percent)),
+        )),
+    )
 }

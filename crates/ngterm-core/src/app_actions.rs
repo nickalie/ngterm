@@ -130,9 +130,11 @@ impl Core {
 
     fn select_and_focus(&mut self, window: Uuid, session: Uuid) {
         self.note_window_activity(window);
-        if let Some(store) = self.library_mut().store_mut(window) {
-            store.select_session(Some(session));
-        }
+        self.visiting(|core| {
+            if let Some(store) = core.library_mut().store_mut(window) {
+                store.select_session(Some(session));
+            }
+        });
         self.request_pane_focus(session);
     }
 
@@ -506,11 +508,8 @@ impl Core {
                 } else {
                     "next"
                 };
-                self.run_request(
-                    Command::Workspace(WorkspaceCmd::Go),
-                    None,
-                    window_args(window, args_to(to)),
-                );
+                let args = window_args(window, args_to(to));
+                self.visiting(|core| core.run_request(Command::Workspace(WorkspaceCmd::Go), None, args));
             }
             (BuiltinAction::ToggleWorkspaceCollapse, Some(workspace)) => {
                 self.toggle_workspace_collapse(window, workspace);
@@ -546,10 +545,11 @@ impl Core {
                 None
             }
             BuiltinAction::ReopenRecent => {
-                if let Some(owner) = self
-                    .library_mut()
-                    .reopen_latest_recent_closed_reporting_window(Some(window))
-                {
+                let reopened = self.visiting(|core| {
+                    core.library_mut()
+                        .reopen_latest_recent_closed_reporting_window(Some(window))
+                });
+                if let Some(owner) = reopened {
                     self.take_frontmost(owner);
                 }
                 None
@@ -605,9 +605,15 @@ impl Core {
             if self.undo_origin_close_if_newer(window) {
                 return ActionEffect::Done;
             }
-            if let Some(store) = self.library_mut().store_mut(window) {
-                store.undo_pending_close(None);
-            }
+            self.visiting(|core| {
+                if let Some(store) = core.library_mut().store_mut(window) {
+                    store.undo_pending_close(None);
+                }
+            });
+            return ActionEffect::Done;
+        }
+        if matches!(action, BuiltinAction::SessionBack | BuiltinAction::SessionForward) {
+            self.step_history(window, action == BuiltinAction::SessionForward);
             return ActionEffect::Done;
         }
         // New Session and Open Directory need only the current workspace (upstream's `newSession`/`openDirectory`),
@@ -637,6 +643,17 @@ impl Core {
         self.perform_on_session(window, session, action)
     }
 
+    /// Back or Forward in window `window` (upstream's `navigatePlain`): activity noted, then the same step as
+    /// `session.go --to back|forward`, landing on the pane that set the status.
+    fn step_history(&mut self, window: Uuid, forward: bool) {
+        self.note_window_activity(window);
+        let captured = self
+            .library_mut()
+            .store_mut(window)
+            .and_then(|store| store.navigate_history(forward));
+        self.reveal_active_tagged_pane(window, captured);
+    }
+
     /// Previous/Next Attention Session from window `window` (upstream's `stepAttention(forward:)`): activity noted,
     /// then a step through the sessions [`crate::model::stops_attention_navigation`] stops on, landing on the pane
     /// that set the status. With the `attentionNavigationAcrossWindows` setting off the step stays in the window (the
@@ -664,10 +681,11 @@ impl Core {
                 self.select_attention(owner, session);
             }
             Some((_, session)) => {
-                let indicator = self
-                    .library_mut()
-                    .store_mut(window)
-                    .and_then(|store| store.select_session(Some(session)));
+                let indicator = self.visiting(|core| {
+                    core.library_mut()
+                        .store_mut(window)
+                        .and_then(|store| store.select_session(Some(session)))
+                });
                 self.reveal_blocked_pane_in(window, session, indicator.as_ref());
             }
             None => self.reveal_active_tagged_pane(window, None),
@@ -681,10 +699,11 @@ impl Core {
         } else {
             SessionNavigation::PreviousAttention
         };
-        let captured = self
-            .library_mut()
-            .store_mut(window)
-            .and_then(|store| store.navigate_session_with(direction, includes_active));
+        let captured = self.visiting(|core| {
+            core.library_mut()
+                .store_mut(window)
+                .and_then(|store| store.navigate_session_with(direction, includes_active))
+        });
         self.reveal_active_tagged_pane(window, captured);
     }
 
@@ -738,7 +757,8 @@ impl Core {
             }
             _ => {
                 let to = session_step(action);
-                self.run_request(Command::Session(SessionCmd::Go), None, on(args_to(to)));
+                let args = on(args_to(to));
+                self.visiting(|core| core.run_request(Command::Session(SessionCmd::Go), None, args));
             }
         }
         ActionEffect::Done
@@ -1123,6 +1143,8 @@ fn store_facts(store: &AppStore, layout: FlaggedViewLayout) -> PaletteFacts {
         store.is_current_workspace_root(),
     );
     facts.set(PaletteFacts::HAS_ROOT_WORKSPACE, store.root_workspace_id().is_some());
+    facts.set(PaletteFacts::CAN_GO_BACK, store.can_navigate_history(false));
+    facts.set(PaletteFacts::CAN_GO_FORWARD, store.can_navigate_history(true));
     facts
 }
 

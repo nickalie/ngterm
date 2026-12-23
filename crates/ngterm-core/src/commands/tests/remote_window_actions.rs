@@ -233,6 +233,10 @@ fn session_new_in_a_background_remote_window_answers_the_servers_row_and_selects
         },
     );
     assert_eq!(remote.store().selected_session_id(), Some(created.id()));
+    assert!(
+        !remote.store().can_navigate_history(false),
+        "a control request asked for the row"
+    );
 }
 
 #[test]
@@ -710,6 +714,10 @@ fn a_gesture_whose_reply_is_lost_shows_it_and_a_created_row_already_shown_is_sel
     );
     remote.settle_actions();
     assert_eq!(remote.store().selected_session_id(), Some(b.id()));
+    assert!(
+        remote.store().can_navigate_history(false),
+        "the person asked for the row"
+    );
     remote.runner.lose.store(true, Ordering::SeqCst);
     remote.fixture.core.sidebar_action(
         window,

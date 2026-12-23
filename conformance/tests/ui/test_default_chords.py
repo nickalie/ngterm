@@ -42,6 +42,8 @@ UPSTREAM_CHORDS = {
     "focus_right_pane": "cmd+opt+right",
     "previous_session": "cmd+opt+up",
     "next_session": "cmd+opt+down",
+    "session_back": "cmd+[",
+    "session_forward": "cmd+]",
     "previous_attention_session": "ctrl+opt+up",
     "next_attention_session": "ctrl+opt+down",
 }

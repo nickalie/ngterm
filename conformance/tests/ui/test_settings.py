@@ -15,7 +15,7 @@ STATUSES = ("active", "blocked", "completed")
 INTERFACE_ELEMENTS = (
     "sidebarToggle", "workspaceName", "sessionName", "windowName", "remoteHost", "sessionContext", "recentSessions",
     "scratch", "split", "dashboard", "quickTerminal", "customCommands", "newWorkspace", "newSession", "flaggedView",
-    "focusFilter", "workspaceAddSession", "workspaceChevrons",
+    "focusFilter", "workspaceAddSession", "workspaceChevrons", "backForward",
 )  # fmt: skip
 
 
@@ -123,6 +123,7 @@ def _check(ui, expected):
     "ui:settings-confirm-close-session",
     "ui:settings-close-grace-undo",
     "ui:settings-flagged-view-layout",
+    "ui:settings-quick-terminal-size",
     "ui:settings-inherit-global-ghostty",
 )
 def test_general_tab(seeded, ui_for):
@@ -143,6 +144,7 @@ def test_general_tab(seeded, ui_for):
             "settings-confirm-close-session": "checkbox",
             "settings-close-grace-undo": "checkbox",
             "settings-flagged-view-layout": "popup",
+            "settings-quick-terminal-size": "popup",
             "settings-inherit-global-ghostty": "checkbox",
         },
     )
@@ -213,16 +215,13 @@ def test_ignore_reduce_transparency_toggle_persists(seeded, ui_for):
     wait_until(lambda: "ignoreReduceTransparency" not in _settings(seeded))
 
 
-@pytest.mark.covers(
-    "ui:settings-interface-{element}", "ui:settings-auto-hide-inactive-sidebars", "ui:settings-quick-terminal-size"
-)
+@pytest.mark.covers("ui:settings-interface-{element}", "ui:settings-auto-hide-inactive-sidebars")
 def test_interface_tab_toggles_title_bar_buttons(seeded, ui_for):
     ui = ui_for(seeded)
     _open(ui, "Interface")
     for element in INTERFACE_ELEMENTS:
         ui.find(ui.ui_ids.expand("settings-interface-{element}", element=element), role="checkbox")
     ui.find("settings-auto-hide-inactive-sidebars", role="checkbox", value=0)
-    ui.find("settings-quick-terminal-size", role="popup")
     split = ui.ui_ids.expand("settings-interface-{element}", element="split")
     ui.find("split-toggle")
     ui.click(ui.find(split, value=1))
@@ -326,7 +325,6 @@ def test_session_info_display_picker_persists(seeded, ui_for, adapter):
     _open(ui, "Interface")
     for element in ("overlayToggle", "workspaceIcons", "sessionIcons"):
         ui.find(ui.ui_ids.expand("settings-interface-{element}", element=element), role="checkbox")
-    ui.find("settings-quick-terminal-size", role="popup")
     # AT-SPI exposes no string value on popup controls; read the state through persistence there.
     def value(text):
         return {"value": text} if adapter.has("ui-string-values") else {}

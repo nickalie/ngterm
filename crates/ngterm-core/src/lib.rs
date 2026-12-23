@@ -83,6 +83,7 @@ pub mod theme;
 pub mod title_admission;
 pub mod title_throttle;
 pub mod titlebar;
+mod visits;
 pub mod watermark;
 pub mod window_geometry;
 pub mod windows;

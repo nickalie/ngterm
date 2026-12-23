@@ -8,6 +8,9 @@
 //!   letter is taken; the arrows avoid the Ctrl+Alt(+Shift) chords GNOME uses to switch and move workspaces;
 //! - the defaults added after the table's first letters (or fixed, non-rebindable keys before) give way to an
 //!   explicit binding of the same chord in an existing file, as upstream does for every new default.
+//! - Back and Forward sit on Alt+Shift+Left and Alt+Shift+Right, beside the attention steps on Alt+Shift+Up and Down and
+//!   near the Alt+Left and Alt+Right of browsers, which a shell or an editor in the pane keeps. Upstream's ⌘[ has no
+//!   Ctrl twin: a terminal reads Ctrl+[ as Escape.
 //!
 //! The grammar is upstream's: `cmd` is the Super key and `opt` is Alt.
 
@@ -63,6 +66,8 @@ fn linux_table() -> Vec<(BuiltinAction, Chord)> {
         (A::NextSession, chord(CTRL_SHIFT, "down")),
         (A::PreviousAttentionSession, chord(ALT_SHIFT, "up")),
         (A::NextAttentionSession, chord(ALT_SHIFT, "down")),
+        (A::SessionBack, chord(ALT_SHIFT, "left")),
+        (A::SessionForward, chord(ALT_SHIFT, "right")),
         // this build's own: Find's letter, with Alt as the second tier
         (A::FocusSidebarSearch, chord(CTRL_ALT_SHIFT, "f")),
     ]
@@ -70,7 +75,7 @@ fn linux_table() -> Vec<(BuiltinAction, Chord)> {
 
 /// The defaults added after the table's first letters (or fixed keys before), plus the `attach_remote`,
 /// `toggle_overlay` and `focus_sidebar_search` exceptions.
-fn linux_vacated() -> [BuiltinAction; 17] {
+fn linux_vacated() -> [BuiltinAction; 19] {
     use BuiltinAction as A;
     [
         A::ReopenRecent,
@@ -87,6 +92,8 @@ fn linux_vacated() -> [BuiltinAction; 17] {
         A::NextSession,
         A::PreviousAttentionSession,
         A::NextAttentionSession,
+        A::SessionBack,
+        A::SessionForward,
         A::AttachRemote,
         A::ToggleOverlay,
         A::FocusSidebarSearch,
@@ -136,7 +143,7 @@ mod tests {
                 );
             }
         }
-        assert_eq!(seen.len(), 33);
+        assert_eq!(seen.len(), 35);
     }
 
     #[test]
@@ -271,6 +278,31 @@ mod tests {
             Some(&Chord::new(CTRL_ALT_SHIFT, "j"))
         );
         assert!(keymap.commands()[0].shortcut.is_empty());
+    }
+
+    /// Upstream's `existingCmdBracketBuiltinBindingsAreNotBrokenBySessionHistoryDefaults` and
+    /// `existingCmdBracketCustomCommandsAreNotBrokenBySessionHistoryDefaults`, on the Linux chords.
+    #[test]
+    fn an_existing_alt_shift_arrow_binding_keeps_it_and_leaves_back_and_forward_unbound() {
+        let bound = |keymap: &crate::keymap::Keymap| {
+            [BuiltinAction::SessionBack, BuiltinAction::SessionForward]
+                .map(|action| keymap.equivalent(action).map(Chord::display_string))
+        };
+        let (keymap, _) = parse_keymap("", &linux_defaults());
+        assert_eq!(
+            bound(&keymap),
+            [Some("opt+shift+left".to_owned()), Some("opt+shift+right".to_owned())]
+        );
+
+        for text in [
+            "map alt+shift+left focus_left_pane\nmap alt+shift+right focus_right_pane",
+            "command \"Prev\" alt+shift+left echo prev\ncommand \"Next\" alt+shift+right echo next",
+        ] {
+            let (keymap, diagnostics) = parse_keymap(text, &linux_defaults());
+            assert!(diagnostics.is_empty(), "{diagnostics:?}");
+            assert_eq!(bound(&keymap), [None, None], "{text}");
+            assert!(keymap.commands().iter().all(|command| !command.shortcut.is_empty()));
+        }
     }
 
     #[test]

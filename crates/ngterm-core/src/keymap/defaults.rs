@@ -41,8 +41,8 @@ pub struct ShippedDefaults {
 }
 
 impl ShippedDefaults {
-    /// Upstream agterm's macOS table verbatim, vacating `toggle_horizontal_split`, `dashboard`, `attach_remote` and
-    /// `toggle_overlay` (each a default added after files could already bind its chord).
+    /// Upstream agterm's macOS table verbatim, vacating `toggle_horizontal_split`, `dashboard`, `attach_remote`,
+    /// `toggle_overlay`, `session_back` and `session_forward` (each a default added after files could already bind its chord).
     #[must_use]
     pub fn upstream() -> Self {
         Self::from_table(
@@ -52,6 +52,8 @@ impl ShippedDefaults {
                 BuiltinAction::Dashboard,
                 BuiltinAction::AttachRemote,
                 BuiltinAction::ToggleOverlay,
+                BuiltinAction::SessionBack,
+                BuiltinAction::SessionForward,
             ],
         )
     }
@@ -156,6 +158,8 @@ fn upstream_table() -> Vec<(BuiltinAction, Chord)> {
         (A::NextSession, cmd | opt, "down"),
         (A::PreviousAttentionSession, ctrl | opt, "up"),
         (A::NextAttentionSession, ctrl | opt, "down"),
+        (A::SessionBack, cmd, "["),
+        (A::SessionForward, cmd, "]"),
     ]
     .into_iter()
     .map(|(action, mods, key)| (action, Chord::new(mods, key)))

@@ -372,15 +372,15 @@ impl Core {
         self.tick_respawn_watches();
         self.tick_restart_follows();
         self.tick_reconnects(now);
-        self.advance_attach_flows();
+        self.visiting(Self::advance_attach_flows);
         self.advance_catalog_picks();
         self.advance_origin_opens();
         self.tick_relaunch(now);
         self.tick_origin_checks(now);
-        self.advance_companion_flows(now);
+        self.visiting(|core| core.advance_companion_flows(now));
         self.advance_handed_companions();
         self.advance_end_flows();
-        self.advance_attached_forwards(now);
+        self.visiting(|core| core.advance_attached_forwards(now));
         self.reconcile_split_layouts();
         self.settle_page_endings();
         self.advance_ended_rows(now);

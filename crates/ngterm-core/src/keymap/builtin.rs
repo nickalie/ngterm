@@ -55,6 +55,8 @@ pub enum BuiltinAction {
     NextAttentionSession,
     FirstSession,
     LastSession,
+    SessionBack,
+    SessionForward,
     QuickTerminal,
     SessionPalette,
     CommandPalette,
@@ -95,9 +97,9 @@ mod tests {
     use super::*;
 
     #[test]
-    fn upstreams_fifty_nine_actions_then_this_builds_own() {
+    fn upstreams_sixty_one_actions_then_this_builds_own() {
         let names: Vec<&str> = BuiltinAction::all().map(BuiltinAction::name).collect();
-        assert_eq!(names.len(), 60);
+        assert_eq!(names.len(), 62);
         assert_eq!(names[0], "new_window");
         assert_eq!(names[8..10], ["new_session", "new_root_session"]);
         assert_eq!(
@@ -110,7 +112,7 @@ mod tests {
             ]
         );
         assert_eq!(
-            names[53..57],
+            names[55..59],
             [
                 "attach_remote",
                 "open_remote_window",
@@ -119,7 +121,7 @@ mod tests {
             ]
         );
         assert_eq!(
-            names[57..],
+            names[59..],
             [
                 "edit_flagged_sessions",
                 "edit_focused_workspaces",

@@ -707,7 +707,7 @@ fn go_requires_a_direction_and_a_session() {
     for to in [None, Some("sideways".into()), Some("0".into())] {
         assert_eq!(
             fixture.session(SessionCmd::Go, None, args(|a| a.to = to.clone())),
-            failure("session.go requires --to next|prev|first|last|next-attention|prev-attention|N")
+            failure("session.go requires --to next|prev|first|last|next-attention|prev-attention|back|forward|N")
         );
     }
     let only = fixture.sessions[0];

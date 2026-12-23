@@ -572,6 +572,59 @@ fn the_pane_and_dashboard_buttons_run_their_actions(cx: &mut TestAppContext) {
     assert!(cx.debug_bounds("dashboard-exit").is_none());
 }
 
+/// Upstream's `testBackAndForwardStepThroughVisitedSessionsByKeyMenuButtonAndControl`, the title bar's part: the pair
+/// is opt-in, each half is enabled while its direction has a session, and a click steps there.
+#[gpui_kit::test]
+fn the_back_and_forward_pair_steps_through_the_history(cx: &mut TestAppContext) {
+    let (mut h, cx) = harness(cx, |_| {});
+    assert!(cx.debug_bounds("back-button").is_none(), "hidden by default");
+    h.state.core.update_settings(|settings| {
+        settings.shown_interface_elements = Some(vec!["backForward".to_owned()]);
+    });
+    h.settle(cx);
+    let window = h.window;
+    let selected = |h: &Harness| h.state.core.library().store(window).unwrap().selected_session_id();
+    let srv = selected(&h);
+    click(cx, "back-button");
+    click(cx, "forward-button");
+    h.settle(cx);
+    assert_eq!(selected(&h), srv, "nothing visited: both halves are inert");
+
+    let u = h.store_mut().sessions().next().unwrap().id();
+    h.state.core.titlebar_action(window, TitlebarAction::SelectRecent(u));
+    h.settle(cx);
+    let hints = h.shown(cx).hints;
+    assert!(
+        hints.back.starts_with("Back (") && hints.forward.starts_with("Forward ("),
+        "{hints:?}"
+    );
+    click(cx, "back-button");
+    h.settle(cx);
+    assert_eq!(selected(&h), srv);
+    click(cx, "forward-button");
+    h.settle(cx);
+    assert_eq!(selected(&h), Some(u));
+
+    let (back, forward) = (
+        cx.debug_bounds("back-button").unwrap(),
+        cx.debug_bounds("forward-button").unwrap(),
+    );
+    assert_eq!(back.right(), forward.left(), "one pill");
+    assert_eq!(
+        (back.size, forward.size),
+        (size(px(22.), px(24.)), size(px(22.), px(24.)))
+    );
+    h.state
+        .core
+        .update_settings(|settings| settings.toolbar_mode = Some("compact".into()));
+    h.settle(cx);
+    assert_eq!(cx.debug_bounds("back-button").unwrap().size.width, px(20.), "compact");
+
+    click(cx, "dashboard-toggle-button");
+    h.settle(cx);
+    assert!(cx.debug_bounds("back-button").is_none(), "a cover keeps its exit alone");
+}
+
 #[gpui_kit::test]
 fn the_zooms_exit_ends_the_zoom(cx: &mut TestAppContext) {
     let (mut h, cx) = harness(cx, |_| {});

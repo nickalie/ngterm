@@ -56,11 +56,13 @@ fn names_are_the_kitty_style_names() {
         (A::NewRootSession, "new_root_session"),
         (A::EditFlaggedSessions, "edit_flagged_sessions"),
         (A::EditFocusedWorkspaces, "edit_focused_workspaces"),
+        (A::SessionBack, "session_back"),
+        (A::SessionForward, "session_forward"),
         (A::FocusSidebarSearch, "focus_sidebar_search"),
     ] {
         assert_eq!(action.name(), name);
     }
-    assert_eq!(BuiltinAction::all().count(), 60);
+    assert_eq!(BuiltinAction::all().count(), 62);
 }
 
 #[test]
@@ -149,6 +151,8 @@ fn the_default_chord_matches_the_shipped_table() {
         (A::NextAttentionSession, Some(chord(CTRL | OPT, "down"))),
         (A::FirstSession, None),
         (A::LastSession, None),
+        (A::SessionBack, Some(chord(CMD, "["))),
+        (A::SessionForward, Some(chord(CMD, "]"))),
         (A::QuickTerminal, Some(chord(CTRL, "`"))),
         (A::SessionPalette, Some(chord(CTRL, "p"))),
         (A::CommandPalette, Some(chord(CTRL | SHIFT, "p"))),
@@ -159,7 +163,7 @@ fn the_default_chord_matches_the_shipped_table() {
         (A::EditFlaggedSessions, None),
         (A::EditFocusedWorkspaces, None),
     ];
-    assert_eq!(expected.len(), 55);
+    assert_eq!(expected.len(), 57);
     for (action, chord) in expected {
         assert_eq!(default_chord(action), chord, "{}", action.name());
     }
@@ -169,7 +173,9 @@ fn the_default_chord_matches_the_shipped_table() {
             A::ToggleHorizontalSplit,
             A::Dashboard,
             A::AttachRemote,
-            A::ToggleOverlay
+            A::ToggleOverlay,
+            A::SessionBack,
+            A::SessionForward
         ]
     );
 }

@@ -305,11 +305,11 @@ choose one as `keymap` does for its other ⌘ chords and record it.
 **Conformance:** `session go --to back|forward`, `tree.canGoBack` and `tree.canGoForward` (absent on
 `ngterm-headless`), ids `back-button` and `forward-button`; `since("0.46.1")`.
 
-- [ ] Each window keeps a history of the sessions that the user selects. A select from the control socket, a reopen
+- [x] Each window keeps a history of the sessions that the user selects. A select from the control socket, a reopen
   and a restore do not record.
-- [ ] Back skips hidden and closed sessions. Forward stays after the sidebar filter becomes narrower.
-- [ ] The title-bar buttons are hidden by default. A custom command that already uses the chord keeps it.
-- [ ] Checks: `cargo test` and clippy for `ngterm-core`, `ngterm-gpui`, `ngterm-ctl`; new tests for the new code, with
+- [x] Back skips hidden and closed sessions. Forward stays after the sidebar filter becomes narrower.
+- [x] The title-bar buttons are hidden by default. A custom command that already uses the chord keeps it.
+- [x] Checks: `cargo test` and clippy for `ngterm-core`, `ngterm-gpui`, `ngterm-ctl`; new tests for the new code, with
   the Swift cases named above; the conformance cases of the Conformance line; the Windows and macOS jobs of CI for the
   code that is different on these OSes.
 
