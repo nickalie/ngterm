@@ -338,6 +338,37 @@ def test_two_selected_sessions_dragged_onto_another_nest_in_order_and_leave_it_t
 
 
 @pytest.mark.since("0.47.0")
+@pytest.mark.covers("ui:session-row", "session.companion.move", "session.companion.promote",
+                    "behavior:sidebar.drag-reorder")
+def test_companions_of_two_parents_dragged_together_nest_under_a_third_and_leave_it_in_order(ctl, ui):
+    """`resolveNestDrop` and `resolveCompanionPromotion` with companions of different parents: the lower half of a
+    top-level row makes them its first companions, the gap before a top-level row makes them top-level there."""
+    wid = _workspace(ctl, "ui-two-parents")
+    try:
+        one, two = _top_level(ctl, wid, "ui-tp-one"), _top_level(ctl, wid, "ui-tp-two")
+        first, second = _companion(ctl, one, "ui-tp-first"), _companion(ctl, two, "ui-tp-second")
+        target = _top_level(ctl, wid, "ui-tp-target")
+        resident = _companion(ctl, target, "ui-tp-resident")
+        before, after = _top_level(ctl, wid, "ui-tp-before"), _top_level(ctl, wid, "ui-tp-after")
+        _shown(ui, "ui-tp-target", 1)
+        _row(ui, "ui-tp-after")
+        _select_two(ctl, ui, _companion_row(ui, "ui-tp-one"), _companion_row(ui, "ui-tp-two"), first)
+        ui.drag(_companion_row(ui, "ui-tp-two"), _row(ui, "ui-tp-target"), dst_offset=LOWER_HALF, **ROW_DRAG)
+        tree = ctl.wait_tree(lambda tree: find_session(tree, second).get("parent") == target)
+        assert _order(tree, wid) == [one, two, target, first, second, resident, before, after]
+        assert _companions(tree, target) == [first, second, resident]
+
+        _shown(ui, "ui-tp-target", 3)
+        _select_two(ctl, ui, _companion_row(ui, "ui-tp-target"), _companion_row(ui, "ui-tp-target", 1), first)
+        ui.drag(_companion_row(ui, "ui-tp-target", 1), _row(ui, "ui-tp-after"), dst_offset=TOP_EDGE, **ROW_DRAG)
+        tree = ctl.wait_tree(lambda tree: "parent" not in find_session(tree, second))
+        assert _order(tree, wid) == [one, two, target, resident, before, first, second, after]
+        assert _companions(tree, target) == [resident]
+    finally:
+        ctl.request("workspace.delete", wid)
+
+
+@pytest.mark.since("0.47.0")
 @pytest.mark.covers("ui:session-row", "behavior:sidebar.drag-reorder")
 def test_a_selection_of_a_session_and_a_companion_dropped_on_another_session_moves_nothing(ctl, ui):
     """The same upstream test's mixed selection: the drop is refused, not read as a reorder. A drag of one row after it

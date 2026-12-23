@@ -1,7 +1,10 @@
 """The row menus of a remote window, as a user drives them (upstream's `AppActions+RemoteCatalog.swift`): New Companion,
 Flag and a workspace's New Session run on the server and show in the window, and Close Session asks first. Detach takes
 the row out of the window and leaves it on the server, File > Detached Sessions... brings it back, and Terminate ends it
-there. The server is the staged `ngterm-headless` behind the harness's own sshd (`remote_origin`)."""
+there. Several rows dragged together nest and unnest on the server in their order. The server is the staged
+`ngterm-headless` behind the harness's own sshd (`remote_origin`)."""
+
+import sys
 
 import pytest
 from agterm_conformance.match import assert_ok, find_session, session_ids, sessions
@@ -19,6 +22,8 @@ pytestmark = [
 # An action that goes to the server over ssh and comes back in the window's catalog, with room for a loaded host.
 OVER_SSH = 60.0
 QUESTION = "Terminate"
+# Upstream's row drags (`ReorderUITests.dragRow`), as test_companion_move_ui.py gives them.
+ROW_DRAG = {"press_for": 0.7, "duration": 0.4, "hold_for": 0.25, "steps": 12}
 
 
 def _tree(viewer, window):
@@ -115,3 +120,57 @@ def test_close_session_detaches_a_row_the_menu_brings_back_and_terminate_ends_it
     origin.wait_tree(lambda tree: sid not in session_ids(tree), timeout=OVER_SSH)
     wait_until(lambda: sid not in session_ids(_tree(viewer, window)), timeout=OVER_SSH)
     assert "detachedSessions" not in _remote(viewer, window)
+
+
+def _drag_two(viewer, window, ui, first, second, onto, first_id):
+    """Selects the rows `first` and `second` find and drags the second onto the row `onto` finds."""
+    ui.mouse_click(wait_until(first, timeout=OVER_SSH))
+    wait_until(lambda: find_session(_tree(viewer, window), first_id).get("active") is True, timeout=OVER_SSH)
+    with ui.holding("cmd" if sys.platform == "darwin" else "ctrl"):
+        ui.mouse_click(wait_until(second, timeout=OVER_SSH))
+    ui.drag(wait_until(second, timeout=OVER_SSH), wait_until(onto, timeout=OVER_SSH), **ROW_DRAG)
+
+
+@pytest.mark.since("0.47.0")
+@pytest.mark.covers("ui:session-row", "ui:workspace-row", "session.companion.move", "session.companion.promote",
+                    "window.remote.open", "behavior:sidebar.drag-reorder")
+def test_two_rows_dragged_together_nest_and_unnest_on_the_server_in_order(served, ui_for):
+    """Upstream's `performRemoteInOrder`: the server moves the rows of one drop one after another."""
+    origin, viewer, window, workspace, target = served
+    ui = ui_for(viewer)
+
+    def made(command, name, *target, **args):
+        return assert_ok(origin.request(command, *target, name=name, noSelect=True, **args))["id"]
+
+    resident = made("session.companion.new", "drag-resident", target)
+    first = made("session.new", "drag-first", workspace=workspace)
+    follower = made("session.companion.new", "drag-follower", first)
+    second = made("session.new", "drag-second", workspace=workspace)
+
+    def moved_to(order, parents):
+        def there(tree):
+            rows = sessions(tree, workspace)
+            return [row["id"] for row in rows] == order and [row.get("parent") for row in rows] == parents
+
+        origin.wait_tree(there, timeout=OVER_SSH)
+        wait_until(lambda: there(_tree(viewer, window)), timeout=OVER_SSH)
+
+    def row(name):
+        return lambda: next((r for r in ui.all("session-row") if ui.text(r) == name), None)
+
+    def companion(index):
+        def shown():
+            rows = [r for r in ui.all("session-row") if r.name == "companion"]
+            return rows[index] if len(rows) == 4 else None
+
+        return shown
+
+    moved_to([target, resident, first, follower, second], [None, target, None, first, None])
+    _drag_two(viewer, window, ui, row("drag-first"), row("drag-second"), row("served-row"), first)
+    moved_to([target, first, follower, second, resident], [None, target, target, target, target])
+
+    def workspace_row():
+        return next((r for r in ui.all("workspace-row") if ui.text(r) == "served"), None)
+
+    _drag_two(viewer, window, ui, companion(0), companion(2), workspace_row, first)
+    moved_to([target, follower, resident, first, second], [None, target, target, None, None])
