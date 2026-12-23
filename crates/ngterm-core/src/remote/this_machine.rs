@@ -1,7 +1,8 @@
 //! Which `remotes.conf` entries are this machine (upstream's `RemoteSelf`), so the pickers leave them out and
 //! `remote.list` marks them. An entry is this machine when ssh, by the user's own config, would reach this machine's own
 //! sshd: a port that sshd listens on, and a host that is loopback, one of this machine's names or one of its addresses.
-//! A loopback port forwarded to a container or VM stays a remote.
+//! A loopback port forwarded to a container or VM stays a remote. Where no sshd is installed, so does every loopback
+//! host: only a container, a VM or WSL can answer there.
 //!
 //! Beyond upstream, two kinds of entry stay remotes: one that ssh reaches through a proxy, since the proxy resolves its
 //! host name there (`localhost` behind a jump host is the far machine), and one pinned to agterm (`agterm:HOST`), since
@@ -10,7 +11,7 @@
 //! An address is this machine's when a socket binds to it, which every OS answers without a list of its interfaces.
 
 use std::collections::HashSet;
-use std::net::{IpAddr, Ipv4Addr, Ipv6Addr, SocketAddr, ToSocketAddrs as _};
+use std::net::{IpAddr, Ipv4Addr, Ipv6Addr, SocketAddr, ToSocketAddrs as _, UdpSocket};
 use std::sync::{Arc, mpsc};
 use std::time::{Duration, Instant};
 
@@ -35,17 +36,30 @@ const SSH_PORT: u16 = 22;
 /// The system's sshd: one started by name refuses to run, and one of the user's own reads another config.
 #[cfg(not(windows))]
 const SSHD: &[&str] = &["/usr/sbin/sshd", "/usr/bin/sshd", "/run/current-system/sw/bin/sshd"];
-#[cfg(windows)]
-const SSHD: &[&str] = &[r"C:\Windows\System32\OpenSSH\sshd.exe"];
 
-fn system_sshd() -> Option<&'static str> {
-    SSHD.iter().copied().find(|sshd| std::path::Path::new(sshd).exists())
+#[cfg(not(windows))]
+fn system_sshd() -> Option<String> {
+    installed(SSHD.iter().map(|&sshd| sshd.to_owned()))
 }
 
-/// What names this machine: its host names, and the ports its sshd listens on.
+#[cfg(windows)]
+fn system_sshd() -> Option<String> {
+    let root = std::env::var("SystemRoot")
+        .ok()
+        .filter(|root| !root.is_empty())
+        .unwrap_or_else(|| r"C:\Windows".to_owned());
+    installed([format!(r"{root}\System32\OpenSSH\sshd.exe")])
+}
+
+fn installed(paths: impl IntoIterator<Item = String>) -> Option<String> {
+    paths.into_iter().find(|sshd| std::path::Path::new(sshd).exists())
+}
+
+/// What names this machine: its host names, whether it has an sshd, and the ports that one listens on.
 #[derive(Debug, Clone, PartialEq, Eq)]
 struct Identity {
     names: Vec<String>,
+    has_sshd: bool,
     ports: Vec<u16>,
 }
 
@@ -63,14 +77,23 @@ fn is_self(target: &Target, identity: &Identity, owns: impl Fn(IpAddr) -> bool) 
         return false;
     }
     let host = normalized_host(&target.host);
-    if host == "localhost" || identity.names.iter().any(|name| normalized_host(name) == host) {
+    if host == "localhost" {
+        return identity.has_sshd;
+    }
+    if identity.names.iter().any(|name| normalized_host(name) == host) {
         return true;
     }
     host.parse()
         .into_iter()
         .chain(target.addresses.iter().copied())
         .map(|address: IpAddr| address.to_canonical())
-        .any(|address| address.is_loopback() || owns(address))
+        .any(|address| {
+            if address.is_loopback() {
+                identity.has_sshd
+            } else {
+                owns(address)
+            }
+        })
 }
 
 /// What the check asks the system.
@@ -79,7 +102,7 @@ struct Probes {
     /// This machine's host name.
     hostname: Option<String>,
     /// The system's sshd, where there is one.
-    sshd: Option<&'static str>,
+    sshd: Option<String>,
     resolve: fn(&str) -> Vec<IpAddr>,
     owns: fn(IpAddr) -> bool,
     deadline: Duration,
@@ -168,13 +191,18 @@ fn identity(probes: &Probes) -> Identity {
     names.retain(|name| !name.is_empty());
     let mut ports: Vec<u16> = probes
         .sshd
+        .as_deref()
         .and_then(|sshd| output(probes, &[sshd, "-G"]))
         .map(|config| values(&config, "port").filter_map(|port| port.parse().ok()).collect())
         .unwrap_or_default();
     if ports.is_empty() {
         ports.push(SSH_PORT);
     }
-    Identity { names, ports }
+    Identity {
+        names,
+        has_sshd: probes.sshd.is_some(),
+        ports,
+    }
 }
 
 /// Where ssh connects for `destination` by the user's config, so an alias is judged by its real host; `None` for a
@@ -235,7 +263,25 @@ fn owns_address(address: IpAddr) -> bool {
         IpAddr::V4(_) => IpAddr::V4(Ipv4Addr::new(192, 0, 2, 1)),
         IpAddr::V6(_) => IpAddr::V6(Ipv6Addr::new(0x2001, 0xdb8, 0, 0, 0, 0, 0, 1)),
     };
-    binds(address) && !binds(nobodys)
+    if binds(nobodys) {
+        return is_own_source(address);
+    }
+    binds(address)
+}
+
+/// Whether the kernel reaches `address` from `address` itself, as it does only for an address of its own. It misses a
+/// second address in one subnet, which then stays a remote. A UDP connect sends nothing.
+fn is_own_source(address: IpAddr) -> bool {
+    let any = match address {
+        IpAddr::V4(_) => IpAddr::V4(Ipv4Addr::UNSPECIFIED),
+        IpAddr::V6(_) => IpAddr::V6(Ipv6Addr::UNSPECIFIED),
+    };
+    UdpSocket::bind((any, 0))
+        .and_then(|socket| {
+            socket.connect((address, SSH_PORT))?;
+            socket.local_addr()
+        })
+        .is_ok_and(|source| source.ip() == address)
 }
 
 /// Whether a socket binds to `address`. It never listens, so no firewall asks about it.

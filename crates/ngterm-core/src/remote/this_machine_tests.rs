@@ -22,6 +22,7 @@ fn owned(address: IpAddr) -> bool {
 fn self_is_this_machines_own_sshd() {
     let identity = Identity {
         names: ["umbp", "UMBP", "UMBP.local"].map(str::to_owned).to_vec(),
+        has_sshd: true,
         ports: vec![22],
     };
     for (name, target, expected) in [
@@ -49,6 +50,30 @@ fn self_is_this_machines_own_sshd() {
             target_at("192.168.1.33", 22, &["192.168.1.33"]),
             false,
         ),
+    ] {
+        assert_eq!(is_self(&target, &identity, owned), expected, "{name}");
+    }
+}
+
+/// Only a container, a VM or WSL can answer on loopback there.
+#[test]
+fn without_an_sshd_loopback_is_no_part_of_this_machine() {
+    let identity = Identity {
+        names: ["umbp", "localhost"].map(str::to_owned).to_vec(),
+        has_sshd: false,
+        ports: vec![22],
+    };
+    for (name, target, expected) in [
+        (
+            "the name of loopback",
+            target_at("localhost", 22, &["127.0.0.1"]),
+            false,
+        ),
+        ("loopback", target_at("127.0.0.1", 22, &["127.0.0.1"]), false),
+        ("IPv6 loopback", target_at("::1", 22, &["::1"]), false),
+        ("an alias of loopback", target_at("wsl", 22, &["127.0.0.1"]), false),
+        ("its name", target_at("umbp", 22, &["127.0.1.1"]), true),
+        ("its address", target_at("studio.lan", 22, &["192.168.1.36"]), true),
     ] {
         assert_eq!(is_self(&target, &identity, owned), expected, "{name}");
     }
@@ -91,10 +116,19 @@ impl RemoteCommandRunner for Configs {
 }
 
 fn check(sshd: RemoteCommandResult, deadline: Duration, destinations: &[&str]) -> Vec<String> {
+    check_with(Some("/usr/sbin/sshd"), sshd, deadline, destinations)
+}
+
+fn check_with(
+    installed: Option<&str>,
+    sshd: RemoteCommandResult,
+    deadline: Duration,
+    destinations: &[&str],
+) -> Vec<String> {
     let probes = Arc::new(Probes {
         runner: Arc::new(Configs { sshd }),
         hostname: Some("umbp".to_owned()),
-        sshd: Some("/usr/sbin/sshd"),
+        sshd: installed.map(str::to_owned),
         resolve: |host| match host {
             "studio.lan" => vec!["fd00::36".parse().unwrap()],
             _ => Vec::new(),
@@ -138,6 +172,17 @@ fn an_sshd_that_tells_no_port_is_taken_to_listen_on_22() {
 }
 
 #[test]
+fn a_machine_with_no_sshd_leaves_loopback_a_remote() {
+    let found = check_with(
+        None,
+        printed(1, ""),
+        Duration::from_secs(30),
+        &["localhost", "127.0.0.1", "umbp"],
+    );
+    assert_eq!(found, ["umbp"]);
+}
+
+#[test]
 fn a_destination_that_stalls_holds_back_no_other() {
     let started = Instant::now();
     let found = check(printed(1, ""), Duration::from_millis(1500), &["stalled", "umbp"]);
@@ -150,11 +195,15 @@ fn the_system_tells_its_own_addresses_from_others() {
     assert!(owns_address("127.0.0.1".parse().unwrap()));
     assert!(!owns_address("192.0.2.7".parse().unwrap()));
     assert!(!owns_address("2001:db8::7".parse().unwrap()));
+    // what a kernel that binds to any address is asked instead
+    assert!(is_own_source("127.0.0.1".parse().unwrap()));
+    assert!(!is_own_source("192.0.2.7".parse().unwrap()));
+    assert!(!is_own_source("2001:db8::7".parse().unwrap()));
     assert!(resolve("127.0.0.1").contains(&"127.0.0.1".parse().unwrap()));
     assert!(resolve("no\0host").is_empty());
 }
 
-/// The real `ssh -G`, where this machine has ssh.
+/// The real `ssh -G`, where this machine has ssh; loopback is this machine only where it has an sshd too.
 #[test]
 fn loopback_is_this_machine_and_a_forwarded_port_is_not() {
     let probes = Probes {
@@ -172,5 +221,6 @@ fn loopback_is_this_machine_and_a_forwarded_port_is_not() {
     let port = identity(&probes).ports[0];
     let own = format!("ssh://127.0.0.1:{port}");
     let destinations = [own.clone(), "ssh://127.0.0.1:1".to_owned()];
-    assert_eq!(self_check(None)(&destinations), HashSet::from([own]));
+    let expected = probes.sshd.iter().map(|_| own.clone()).collect();
+    assert_eq!(self_check(None)(&destinations), expected);
 }

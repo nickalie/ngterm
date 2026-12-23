@@ -1522,8 +1522,9 @@ mobile core over its own ssh channels, and each only sends that Mac the command 
   `SettingsStore`) and the second from each machine's form (empty takes Settings').
 - Which entry is this machine (`crates/ngterm-core/src/remote/this_machine.rs`): the File menu's host pickers leave it
   out and `remote list` marks it, as upstream does. An entry is this machine when `ssh -G` gives a port that the system's
-  sshd listens on (`sshd -G`, else 22) and a host that is loopback, this machine's host name or an address a socket
-  binds to here. A forwarded loopback port stays a remote. Two more kinds do, beyond upstream: an entry behind a
+  sshd listens on (`sshd -G`, or 22 when it tells none) and a host that is loopback, this machine's host name or an
+  address a socket binds to here. A forwarded loopback port stays a remote. Where no sshd is installed, each loopback
+  host does too, and the other hosts match on port 22. Two more kinds do, beyond upstream: an entry behind a
   `ProxyJump` or `ProxyCommand`, whose host name the proxy resolves, and an `agterm:HOST` pin, which names another app's
   sessions. The GPUI frontend runs the check off its main thread at launch, on each edit and when the links retry
   (`Core::set_self_check`); a picker and `remote list` wait for a check that runs, 5 s at most. `ngterm-headless` runs
