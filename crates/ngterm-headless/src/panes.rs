@@ -560,9 +560,9 @@ impl Panes {
         }
     }
 
-    /// A fresh scratch terminal for `slot`, in its slot and started, in the session's directory and running the
-    /// command the model holds for it once: the live session the model named, or an ordinary terminal when it named
-    /// none or this instance cannot wrap it.
+    /// A fresh scratch terminal for `slot`, in its slot and started, running the command the model holds for it once:
+    /// the live session the model named, or an ordinary terminal when it named none or this instance cannot wrap it.
+    /// It starts in the session's directory, or in the local home when a remote row's directory is not on this machine.
     fn mount_scratch(&mut self, core: &mut Core, slot: &ScratchSlot) {
         let Some((identity, command, seed)) = scratch_start(core, slot) else {
             return;

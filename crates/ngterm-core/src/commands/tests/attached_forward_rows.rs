@@ -178,7 +178,7 @@ fn a_convert_the_origin_refuses_changes_nothing_here() {
 // MARK: - duplicate
 
 #[test]
-fn a_duplicate_creates_the_session_on_the_origin_and_attaches_it_after_the_row() {
+fn a_duplicate_creates_the_session_in_the_origins_directory_and_attaches_it_after_the_row() {
     let (mut viewer, script) = row(vec![ok(&json!({"id": CREATED})), listing(CREATED)]);
     let slot = viewer.fixture.store().session_location(viewer.session).unwrap().index;
 
@@ -187,12 +187,18 @@ fn a_duplicate_creates_the_session_on_the_origin_and_attaches_it_after_the_row()
     assert!(reply.ok, "{reply:?}");
     let lines = script.lines();
     assert!(
-        carries(&lines[0], &["session", "new", "--after", ORIGIN_SESSION, "--no-select"]),
-        "{lines:?}"
-    );
-    assert!(
-        !lines[0].contains("--cwd"),
-        "no directory the origin reported: {lines:?}"
+        carries(
+            &lines[0],
+            &[
+                "session",
+                "new",
+                "--after",
+                ORIGIN_SESSION,
+                "--no-select",
+                "--cwd=/repo"
+            ]
+        ),
+        "no pane reported a directory, so the origin's listing names it: {lines:?}"
     );
     let copy = uuid(&reply.result.unwrap()["id"]);
     assert_eq!(origin_session_of(&viewer, copy), CREATED);
@@ -238,6 +244,7 @@ fn a_duplicate_from_a_focused_split_with_no_reported_directory_starts_in_the_pri
     session.report_pwd(false, "/srv/app");
     session.split.exists = true;
     session.split.focused = true;
+    session.split_surface.replace(Box::new(FakeSurface::new("R")));
 
     let reply = send(&mut viewer, Command::Session(SessionCmd::Duplicate), |_| {});
 
@@ -255,6 +262,7 @@ fn duplicate_cwd_with_split(split_focused: bool) -> Vec<String> {
     session.report_pwd(true, "/srv/split");
     session.split.exists = true;
     session.split.focused = split_focused;
+    session.split_surface.replace(Box::new(FakeSurface::new("R")));
 
     let reply = send(&mut viewer, Command::Session(SessionCmd::Duplicate), |_| {});
 

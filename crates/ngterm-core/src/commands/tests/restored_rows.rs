@@ -57,6 +57,7 @@ struct Studio {
     tree: Mutex<RemoteCommandResult>,
     list: Mutex<RemoteCommandResult>,
     page: Mutex<RemoteCommandResult>,
+    /// The command lines, as the machine reads them.
     lines: Mutex<Vec<String>>,
 }
 
@@ -84,7 +85,7 @@ impl RemoteCommandRunner for Studio {
         } else {
             &self.held
         };
-        self.lines.lock().unwrap().push(kind(&line).to_owned());
+        self.lines.lock().unwrap().push(line);
         let limit = Instant::now() + Duration::from_secs(10);
         while held.load(Ordering::Relaxed) && Instant::now() < limit {
             std::thread::sleep(Duration::from_millis(2));
@@ -292,7 +293,7 @@ impl Launch {
             .lock()
             .unwrap()
             .iter()
-            .filter(|line| *line == kind)
+            .filter(|line| self::kind(line) == kind)
             .count()
     }
 
@@ -581,6 +582,41 @@ fn an_origin_check_repairs_a_row_saved_with_this_machines_home() {
     assert_eq!(launch.session(1).effective_cwd(), "/repo");
     assert_eq!(launch.session(1).display_name(), "repo");
     assert_eq!(launch.relaunch().session(1).effective_cwd(), "/repo");
+}
+
+/// The line that asks studio for a copy of row `number`.
+fn duplicate_line(launch: &mut Launch, number: u128) -> String {
+    let request = Request {
+        target: Some(wire(row_id(number))),
+        ..Request::new(Command::Session(SessionCmd::Duplicate))
+    };
+    let _pending = launch.fixture.core.begin(&request);
+    launch.drive("the machine is asked for the copy", |launch| {
+        launch.runs("session new") == 1
+    });
+    let lines = launch.studio.lines.lock().unwrap();
+    lines.iter().find(|line| kind(line) == "session new").unwrap().clone()
+}
+
+#[test]
+fn a_duplicate_never_sends_this_machines_home_that_an_older_build_saved() {
+    let saved_with_home = |workspace, rows: &[Uuid]| vec![unnamed_in("/home/u", workspace, rows[0])];
+    let mut unanswered = Launch::new(saved_with_home);
+    let line = duplicate_line(&mut unanswered, 1);
+    assert!(!line.contains("--cwd"), "{line}");
+
+    let mut answered = Launch::new(saved_with_home);
+    answered.answers(&[(1, "")], &[]);
+    answered.settled();
+    let line = duplicate_line(&mut answered, 1);
+    assert!(line.contains("--cwd=/repo"), "{line}");
+}
+
+#[test]
+fn a_duplicate_before_the_origin_answers_starts_in_the_saved_origin_directory() {
+    let mut launch = Launch::new(|workspace, rows| vec![unnamed_in("/far/agterm", workspace, rows[0])]);
+    let line = duplicate_line(&mut launch, 1);
+    assert!(line.contains("--cwd=/far/agterm"), "{line}");
 }
 
 #[test]

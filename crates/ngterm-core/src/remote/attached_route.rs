@@ -33,9 +33,7 @@ use crate::commands::args_of;
 use crate::dispatch::Dispatched;
 use crate::error::ControlError;
 use crate::live::inventory::PaneRole;
-use crate::model::{
-    CompanionMoveRefusal, CompanionPromotion, CompanionPromotionRefusal, OverlayPane, Session, StatusPane,
-};
+use crate::model::{CompanionMoveRefusal, CompanionPromotion, CompanionPromotionRefusal, OverlayPane, Session};
 use crate::pane_env::uuid_string;
 use crate::resolve::{ACTIVE, Resolver};
 
@@ -263,7 +261,7 @@ fn forward_of(
         Command::Session(SessionCmd::Duplicate) => {
             let forward = AttachedForward::Duplicate {
                 after: session,
-                cwd: reported_focused_cwd(row),
+                cwd: origin_cwd(row, core.library().home()),
             };
             return Ok((forward, FollowUp::AttachAfter));
         }
@@ -294,15 +292,11 @@ fn swapped_here(row: &Session) -> bool {
         && row.split_pane_identity.and_then(|pane| state.binding.remote_pane(pane)) == primary
 }
 
-/// The focused pane's directory as its shell reported it, else the primary pane's (upstream's `focusedCwd`): the row's
-/// own cwd is this machine's, which the origin may not have.
-fn reported_focused_cwd(row: &Session) -> Option<String> {
-    let split = (row.split.focused && row.split.exists)
-        .then(|| row.reported_cwd_for(StatusPane::Right))
-        .flatten();
-    split
-        .or_else(|| row.reported_cwd_for(StatusPane::Left))
-        .map(str::to_owned)
+/// The directory of the row's focused pane on its origin (upstream's `focusedCwd`). `None` while the row has only
+/// `home`, this machine's: an older build saved that, and the first answer of the origin replaces it.
+fn origin_cwd(row: &Session, home: &str) -> Option<String> {
+    let cwd = row.focused_cwd();
+    (!row.awaits_origin_check() || cwd != home).then(|| cwd.to_owned())
 }
 
 /// A forward that names one of the row's panes: a restart, a kill or a restore.

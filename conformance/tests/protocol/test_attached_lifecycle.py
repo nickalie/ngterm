@@ -2,9 +2,12 @@
 that machine, not here (upstream's `AttachedForward` and `ControlServer+AttachedForward`, #999): each request runs once through the origin's
 own CLI over ssh, and the viewer shows what the origin did."""
 
+import os
+
 import pytest
 from agterm_conformance.match import assert_error, assert_ok, find_session, sessions
 from agterm_conformance.plugin import Ctl
+from agterm_conformance.ported_ahead import ported_ahead
 from agterm_conformance.remote_origin import BOTH_ORIGINS, HEADLESS_ORIGIN, ssh_bound_request
 from agterm_conformance.wait import wait_until
 
@@ -27,8 +30,8 @@ TERMINATE_LOSES_TO_ENDED = pytest.mark.upstream_bug(
 )
 
 
-def _origin_session(origin, split=False):
-    sid = assert_ok(origin.request("session.new"))["id"]
+def _origin_session(origin, split=False, **args):
+    sid = assert_ok(origin.request("session.new", **args))["id"]
     origin.wait_mounted(sid, "left")
     if split:
         assert_ok(origin.request("session.split", sid, mode="on"))
@@ -280,6 +283,38 @@ def test_duplicate_on_an_attached_row_creates_the_copy_on_the_origin_and_attache
     finally:
         _close_if_open(remote_viewer, *([copy] if copy else []), local)
         _close_if_open(origin, *created, sid)
+
+
+@BOTH_ORIGINS
+@pytest.mark.since("0.47.1")
+@pytest.mark.covers("session.duplicate", "field:tree.session.cwd")
+def test_duplicate_of_an_attached_row_with_a_silent_program_starts_in_the_folder_of_the_origin(
+    remote_origin, remote_viewer, tmp_path
+):
+    """The program reports no directory, so only the folder that the origin listed can name one (upstream's #1243)."""
+    origin = Ctl(remote_origin.instance)
+    folder = tmp_path / "origin-folder"
+    folder.mkdir()
+    sid = _origin_session(origin, cwd=str(folder), command="sleep 600")
+    local = _attach(remote_viewer, remote_origin, sid)
+    copy = None
+    created = set()
+    try:
+        mine = _ids(origin.tree())
+        copy = assert_ok(ssh_bound_request(remote_viewer, "session.duplicate", local))["id"]
+        created = _ids(origin.tree()) - mine
+        (fresh,) = created
+        for ctl, row in ((origin, fresh), (remote_viewer, copy)):
+            # the shell of the copy can report the folder with its links resolved
+            assert os.path.realpath(find_session(ctl.tree(), row)["cwd"]) == os.path.realpath(folder)
+    finally:
+        _close_if_open(remote_viewer, *([copy] if copy else []), local)
+        _close_if_open(origin, *created, sid)
+
+
+test_duplicate_of_an_attached_row_with_a_silent_program_starts_in_the_folder_of_the_origin_below_the_level = (
+    ported_ahead(test_duplicate_of_an_attached_row_with_a_silent_program_starts_in_the_folder_of_the_origin)
+)
 
 
 @BOTH_ORIGINS
