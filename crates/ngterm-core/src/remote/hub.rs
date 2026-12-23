@@ -445,11 +445,15 @@ pub const NO_OVERLAYS_KIND: &str = "overlay.none";
 /// addition. Opt-in: a viewer that cannot open one (a phone, upstream's) leaves the address on the origin.
 pub const URL_OPEN_KIND: &str = "url.open";
 
+/// A viewer that lists [`URL_OPEN_KIND`] also reaches the origin's servers at names under `localhost`; an older one
+/// would open its own server. It names no frame body.
+pub const URL_OPEN_NAMES_KIND: &str = "url.open.names";
+
 /// The kinds this build adds that a viewer's hello lists beside [`SUPPORTED_KINDS`], and the hub's answer echoes back
 /// when both sides speak them. A frame kind goes only to a viewer whose hello lists it, published state included, so a
 /// viewer that predates it (upstream's, an older desktop) gets the stream it always got; a frameless one
-/// ([`NO_OVERLAYS_KIND`]) only says what the viewer refuses.
-pub const OPT_IN_KINDS: [&str; 3] = [AGENT_KIND, NO_OVERLAYS_KIND, URL_OPEN_KIND];
+/// ([`NO_OVERLAYS_KIND`], [`URL_OPEN_NAMES_KIND`]) only says what the viewer refuses or can do.
+pub const OPT_IN_KINDS: [&str; 4] = [AGENT_KIND, NO_OVERLAYS_KIND, URL_OPEN_KIND, URL_OPEN_NAMES_KIND];
 
 /// Whether a hello's kinds decide whether `kind` reaches that viewer.
 fn negotiated(kind: &str) -> bool {

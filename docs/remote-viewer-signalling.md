@@ -38,7 +38,8 @@ for a machine that has none, and sets `BROWSER` to the script when the pane inhe
 no display. For an http or https address in a session pane, the script runs `ngtermctl browser open` for that pane.
 The origin hands the address in a `url.open` frame to the viewer that leads the pane, or on `ngterm-headless` to the
 session's presenter, when that viewer lists `url.open` (a desktop that is not headless). The viewer opens it in its
-browser, a `localhost` address through an ssh forward to the origin. Otherwise a desktop origin opens the address in
+browser, a `localhost` address through an ssh forward to the origin. A name under `localhost` (`app.localhost`) goes
+only to a viewer that also lists `url.open.names`: an older one would open its own server. Otherwise a desktop origin opens the address in
 its own browser, and `ngterm-headless` refuses it. The script runs no other opener: it fails on anything else (a file,
 an address outside a session, a refused address), and the program prints the address.
 

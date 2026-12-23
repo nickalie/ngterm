@@ -144,7 +144,8 @@ impl Core {
     /// Hands a web address a program in `session` asked to open to the viewer leading the pane `pane_id` names (the
     /// primary pane when it names none of the session's; the whole session for the scratch pane), else the presenter
     /// ([`Self::remote_recipient`]), to open in that machine's browser: only while that pane presents remotely and that
-    /// viewer's hello listed [`super::hub::URL_OPEN_KIND`]. False when no viewer took it.
+    /// viewer's hello listed [`super::hub::URL_OPEN_KIND`], and [`super::hub::URL_OPEN_NAMES_KIND`] for a name under
+    /// `localhost`. False when no viewer took it.
     pub(crate) fn present_url_remotely(&mut self, session: Uuid, pane_id: Option<&str>, url: &str) -> bool {
         let Some(found) = self.presented_session(session) else {
             return false;
@@ -157,6 +158,11 @@ impl Core {
         let Some(owner) = self.remote_recipient(found, identity) else {
             return false;
         };
+        let reachable =
+            !crate::html::is_localhost_name(url) || self.remote.hub.supports(super::hub::URL_OPEN_NAMES_KIND, owner);
+        if !reachable {
+            return false;
+        }
         let open = Body::UrlOpen(super::frames::PresentationUrlOpen { url: url.to_owned() });
         self.remote.hub.send_to_owner(open, owner)
     }

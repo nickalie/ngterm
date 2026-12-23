@@ -498,14 +498,15 @@ of the machine that shows it (`ngterm-core`'s `commands::browser`, the `viewer-o
 A Rust-only presentation kind is a `live.present` frame kind upstream's stream does not have. It is opt-in
 (`OPT_IN_KINDS` in `ngterm-core`'s `remote/hub.rs`): sent, published state included, only to a viewer whose hello lists
 it, so upstream's viewers and older desktops, which list none, get the stream they always got; today's desktop lists
-only `url.open`. Today there are
-three: `agent`, what each pane runs (`{pane, agent, conversationId}`, `agent` null for none), from the agent record
+only `url.open` and `url.open.names`. Today there are
+four: `agent`, what each pane runs (`{pane, agent, conversationId}`, `agent` null for none), from the agent record
 above, for the Android chat view (`remote::agents`); and `overlay.none`, which names no frame: the mobile apps list it
 as they refuse every program overlay, and a presenter listing it keeps its asks and sounds while the origin hands
-program overlays to a viewer beside it that shows them (`PresentationHub::surface_holder`); and `url.open`
+program overlays to a viewer beside it that shows them (`PresentationHub::surface_holder`); `url.open`
 (`{url}`), a web address a program on the origin opened (`browser.open`), handed to the viewer that leads the pane
 that opened it, which a desktop that is not headless lists and opens in its browser (`remote::link_forward`); the phones do not list it, so the origin keeps
-the address.
+the address. `url.open.names` names no frame: a desktop lists it when it also forwards names under `localhost`
+(`app.localhost`), and the origin keeps such an address from an older desktop, which would open its own server.
 
 Upstream's `link.click` (#923), a path clicked in an attached pane forwarded to the origin, is listed only by a viewer
 that shows handed-over pages (`viewer_kinds` in `remote/client.rs`), as only a page answers it. The Android and iOS

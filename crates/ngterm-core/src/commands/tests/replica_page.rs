@@ -929,6 +929,7 @@ fn a_viewer_without_web_views_refuses_pages_and_lists_no_page_kind() {
     kinds.extend(crate::remote::hub::PROGRESS_KINDS.map(str::to_owned));
     kinds.push(crate::remote::hub::NAME_KIND.to_owned());
     kinds.push(crate::remote::hub::URL_OPEN_KIND.to_owned());
+    kinds.push(crate::remote::hub::URL_OPEN_NAMES_KIND.to_owned());
     assert_eq!(hello[0]["hello"]["kinds"], json!(kinds));
 
     replica.host.0.borrow_mut().unavailable = Some("no GPU".to_owned());

@@ -26,7 +26,7 @@ use super::hub::{
     AGENT_KIND, COMPANION_PAGE_KIND, HELD_KINDS, LEAD_REPORT_KIND, LINK_CLICK_KIND, LINK_SNAPSHOT_KIND, NAME_KIND,
     NO_OVERLAYS_KIND, OFFER_ID_KIND, OPT_IN_KINDS, PAGE_CONTENT_KIND, PAGE_DETACHED_KIND, PAGE_DOCUMENT_KIND,
     PAGE_EXPAND_KIND, PAGE_FILES_KIND, PAGE_KINDS, PAGE_LINKS_KIND, PAGE_TEXT_KIND, PANE_INPUT_KIND, PICK_KINDS,
-    PROGRESS_KINDS, SUPPORTED_KINDS, URL_OPEN_KIND,
+    PROGRESS_KINDS, SUPPORTED_KINDS, URL_OPEN_KIND, URL_OPEN_NAMES_KIND,
 };
 use super::origin_rename::{NOT_CONNECTED, NOT_PRESENTER, OriginRename, PendingRenames, TOO_LONG};
 use super::peer::RemotePeer;
@@ -365,9 +365,11 @@ impl PresentationClient {
     }
 
     /// Whether this viewer opens in its own browser the web addresses programs on the origin ask for (desktop): the
-    /// next hello lists [`URL_OPEN_KIND`], and its frames are reported as [`ClientEffect::OpenUrl`].
+    /// next hello lists [`URL_OPEN_KIND`] and [`URL_OPEN_NAMES_KIND`], and its frames are reported as
+    /// [`ClientEffect::OpenUrl`].
     pub fn set_opens_urls(&mut self, opens_urls: bool) {
         self.set_opt_in(URL_OPEN_KIND, opens_urls);
+        self.set_opt_in(URL_OPEN_NAMES_KIND, opens_urls);
     }
 
     fn set_opt_in(&mut self, kind: &'static str, listed: bool) {
@@ -1330,7 +1332,11 @@ mod tests {
         let Body::Hello(hello) = harness.transport.link(0).0.borrow().sent[0].body.clone() else {
             panic!("the first frame is the hello")
         };
-        assert_eq!(hello.kinds.last().map(String::as_str), Some(URL_OPEN_KIND));
+        assert!(
+            hello
+                .kinds
+                .ends_with(&[URL_OPEN_KIND, URL_OPEN_NAMES_KIND].map(str::to_owned))
+        );
         harness.connect(PresentationSnapshot::default(), 7, PresentationMode::Mirror);
         harness.deliver(&line(open(), 7, 2));
         assert_eq!(
