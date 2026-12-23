@@ -35,7 +35,8 @@ text, so a line can't slip from one job to another:
   is the called workflow's one matrix job, with exactly the script's legs in each suite, each with its own output;
 - reused proof: `ios-tests` may be skipped on a publishing run only for the run that `ios-proof` names. release-legs.py's
   PROOFS names that pair, `publish` needs both, and the conditions of the three jobs are exactly the ones below.
-  `ios-proof` first runs scripts/ios-proof.py on the release commit, and its output is that step's. The jobs which
+  `ios-proof` first runs scripts/ios-proof.py on the release commit, and its output is that step's. A step of it that
+  fails or hangs leaves the job green, so `ios-tests` decides and `publish` does not stop. The jobs which
   that script expects of a full run are exactly ios.yml's, with the full legs, and the UI legs carry their own names.
 
 What it guards against: an honest edit that breaks one of these, caught by the lint CI. It doesn't parse the shell a
@@ -490,6 +491,11 @@ def check_proof_step(finder):
         problems.append("ios-proof: the script isn't the first step after the checkout of the release commit")
     if (finder.get("outputs") or {}).get("run_id") != f"${{{{ steps.{step.get('id')}.outputs.run_id }}}}":
         problems.append("ios-proof: run_id isn't the output of the step that runs scripts/ios-proof.py")
+    if not all(step.get("continue-on-error") is True for step in order):
+        problems.append("ios-proof: a step that fails stops publish, also when ios-tests passes")
+    limit = finder.get("timeout-minutes", 0)
+    if sum(step.get("timeout-minutes", limit) for step in order) >= limit:
+        problems.append("ios-proof: its steps can reach the time limit of the job, which stops publish")
     return problems
 
 
@@ -815,6 +821,11 @@ def self_test():
     caught("ios-proof: the script isn't the first step", lambda j, w: j["ios-proof"]["steps"].insert(1, {"run": "true"}))
     caught("ios-proof: the script isn't the first step",
            lambda j, w: j["ios-proof"]["steps"][0]["with"].update(ref="main"))
+    for index in (0, 1):
+        caught("ios-proof: a step that fails stops publish",
+               lambda j, w, i=index: j["ios-proof"]["steps"][i].pop("continue-on-error"))
+        caught("ios-proof: its steps can reach the time limit",
+               lambda j, w, i=index: j["ios-proof"]["steps"][i].pop("timeout-minutes"))
     caught("ios-tests: must need version and ios-proof", lambda j, w: j["ios-tests"].update(needs=["version"]))
     for weaker in (PUBLISHING, f"{PUBLISHING} && needs.ios-proof.result != 'success'",
                    f"!cancelled() && {PUBLISHING} && needs.ios-proof.result == 'success'"):

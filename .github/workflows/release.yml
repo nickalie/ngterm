@@ -976,13 +976,19 @@ jobs:
       actions: read
     outputs:
       run_id: ${{ steps.proof.outputs.run_id }}
+    # a step that fails or hangs is no proof: `run_id` stays empty and `ios-tests` decides, not this job. The time limits
+    # of the steps end before that of the job, which would stop `publish`
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        continue-on-error: true
+        timeout-minutes: 4
         with:
           ref: ${{ needs.version.outputs.commit }}
           persist-credentials: false
       - name: A green full iOS run of this commit
         id: proof
+        continue-on-error: true
+        timeout-minutes: 8
         env:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
@@ -990,7 +996,7 @@ jobs:
         run: python3 scripts/ios-proof.py "$RELEASE_COMMIT"
 
   # The full iOS test suite on the release commit, which publishing waits for when no earlier run proves it. It runs
-  # also when `ios-proof` itself failed
+  # also when `ios-proof` itself failed (a lost runner), but then `publish` stops until the failed jobs run again
   ios-tests:
     needs: [version, ios-proof]
     if: >-

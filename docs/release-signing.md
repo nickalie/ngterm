@@ -64,7 +64,7 @@ minisign key their source commit carries, `crates/ngterm-update/trust/minisign.p
      must be a push, a run by hand or the nightly run on main, in this repository. Each of its jobs and UI legs must be
      green. A smoke run and a run of a pull request are no proof. If there is such a run, the log and the step summary
      name it, and `ios-tests` is skipped.
-   - If there is no such run, or the answer of the API is not clear, the `ios-tests` job runs the suite (`ios.yml` with
+   - If there is no such run, or the job gets no clear answer, the `ios-tests` job runs the suite (`ios.yml` with
      `suite: full`) beside the builds, and `publish` waits for it. If a UI test fails or passes only on its retry,
      nothing is published: fix the cause, or run the failed jobs again for a flaky test.
 
