@@ -541,6 +541,7 @@ fn seeded_swap() -> (AppStore, Uuid, FakeSurfaceProbe, FakeSurfaceProbe) {
         sampled_in: Some("/live-left".to_owned()),
         pending_command: Some("left pending restore".to_owned()),
         pending_foreground: Some(vec!["left".to_owned(), "pending".to_owned()]),
+        started: true,
     };
     session.split_restore = PaneRestore {
         command: Some("right restore".to_owned()),
@@ -548,6 +549,7 @@ fn seeded_swap() -> (AppStore, Uuid, FakeSurfaceProbe, FakeSurfaceProbe) {
         sampled_in: Some("/live-right".to_owned()),
         pending_command: None,
         pending_foreground: Some(vec!["right".to_owned(), "pending".to_owned()]),
+        started: false,
     };
     session.launch = PaneLaunch {
         attach_bridge: None,

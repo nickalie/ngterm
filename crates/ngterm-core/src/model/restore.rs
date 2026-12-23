@@ -48,6 +48,7 @@ impl Session {
     /// kept it saved while the pane waited lets it go too. The caller saves.
     pub fn take_pending_foreground(&mut self, pane: StatusPane) -> Option<Vec<String>> {
         let restore = self.pane_restore_mut(pane)?;
+        restore.started = true;
         let taken = restore.pending_foreground.take()?;
         if restore.sampled_in.is_none() && restore.foreground.as_ref() == Some(&taken) {
             restore.set_foreground(None);

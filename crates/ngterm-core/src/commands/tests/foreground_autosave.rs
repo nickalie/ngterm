@@ -401,6 +401,53 @@ fn a_waiting_pane_that_starts_keeps_what_its_live_session_runs() {
     assert_eq!(app.model().split_restore.foreground, make);
 }
 
+/// A reattach gives a started pane a new terminal, which is not up while its window is not drawn, and a pass can also
+/// land between the pane's start and its terminal.
+#[test]
+fn a_live_pane_that_started_waits_with_no_command_again() {
+    for reads_across_the_start in [false, true] {
+        let (mut app, _host, _resources) = live_app();
+        let session = app.session;
+        let split = app.model().split_pane_identity.unwrap();
+        let token = crate::pane_env::uuid_string(split);
+        app.model()
+            .split_surface
+            .replace(Box::new(FakeSurface::new(token.clone()).with_realized(false)));
+        let reading = reads_across_the_start.then(|| app.core.foreground_sample_job().unwrap().read(&app.table));
+        app.core.wake_session(session);
+        assert!(app.core.request_pane_spawn(session, &token).is_some());
+        match reading {
+            Some(reading) => app.core.record_foreground_samples(reading),
+            None => app.pass(),
+        }
+        assert_eq!(app.saved().split_foreground_command, Some(argv(&["make", "deploy"])));
+
+        let terminal = FakeSurface::new(token).with_live_session(true);
+        app.model().split_surface.replace(Box::new(terminal));
+        app.table.set_terminal_foreground(SHELL, SHELL);
+        let table = std::mem::take(&mut app.table);
+        app.core.set_process_table(Box::new(table), None);
+        app.core.capture_on_exit();
+        assert_eq!(app.model().split_restore.foreground, None, "the command ended");
+    }
+}
+
+#[test]
+fn a_waiting_splits_command_keeps_its_directory_when_the_main_pane_moves() {
+    let (mut app, host, _resources) = live_app();
+    app.pass();
+    let elsewhere = tempfile::tempdir().unwrap();
+    app.model().set_current_cwd(&path(&elsewhere));
+    let window = app.core.library().open_ids()[0];
+    assert!(app.core.save_window_checked(window));
+    host.fail_list("the server is gone");
+    app.pass();
+    let saved = app.saved();
+    assert_eq!(saved.cwd, path(&elsewhere));
+    assert_eq!(saved.split_foreground_command, Some(argv(&["make", "deploy"])));
+    assert_eq!(saved.split_cwd, Some(path(&app.cwd)));
+}
+
 #[test]
 fn a_split_hidden_outside_live_is_left_out() {
     let mut app = app(RestoreMode::Rerun);

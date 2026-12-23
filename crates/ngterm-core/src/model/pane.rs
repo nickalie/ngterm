@@ -125,6 +125,11 @@ pub struct PaneRestore {
     pub pending_command: Option<String>,
     /// The captured argv an app-bootstrap restore armed, or what the waiting pane's live session answered since.
     pub pending_foreground: Option<Vec<String>>,
+    /// The pane took what it waited with ([`Session::take_pending_foreground`]), so nothing arms it again: its terminal
+    /// can still be on its way, or be replaced later.
+    ///
+    /// [`Session::take_pending_foreground`]: super::Session::take_pending_foreground
+    pub(crate) started: bool,
 }
 
 impl PaneRestore {

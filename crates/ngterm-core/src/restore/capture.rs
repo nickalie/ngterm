@@ -283,7 +283,7 @@ pub fn capture_foreground_commands<'s>(
                 let directory = session.cwd_for(role).to_owned();
                 let read = reader.command_running_in(group, &directory);
                 captured += usize::from(read.is_some());
-                let _ = session.record_waiting_foreground(read, &directory, role);
+                let _ = session.record_live_foreground(read, &directory, role);
                 continue;
             }
             let read = captured_surface(session, role)

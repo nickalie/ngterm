@@ -40,16 +40,19 @@ impl Session {
         true
     }
 
-    /// [`Session::record_foreground_sample`] for a pane that did not start yet, whose live session answered: the answer
-    /// is also what the pane now waits with, so nothing brings the previous run's command back.
-    pub(crate) fn record_waiting_foreground(
+    /// [`Session::record_foreground_sample`] for a pane whose live session answered. While the pane did not start, the
+    /// answer is also what it waits with, in the directory it ran in, so nothing brings the previous run's command back.
+    pub(crate) fn record_live_foreground(
         &mut self,
         argv: Option<Vec<String>>,
         directory: &str,
         pane: StatusPane,
     ) -> bool {
-        if let Some(restore) = self.pane_restore_mut(pane) {
+        if let Some(restore) = self.pane_restore_mut(pane).filter(|restore| !restore.started) {
             restore.pending_foreground.clone_from(&argv);
+            if argv.is_some() && pane == StatusPane::Right {
+                self.initial_split_cwd.get_or_insert_with(|| directory.to_owned());
+            }
         }
         self.record_foreground_sample(argv, directory, pane)
     }
