@@ -1,13 +1,17 @@
 """What `ngtermctl live attach` takes from the origin beside its panes (upstream's #1243): an attached row has the
 directory the origin lists, so a session with no manual name shows its folder there and not the viewer's home. A group
-attach that leaves out a companion the origin does not list as attachable ends its error with one hint."""
+attach that leaves out a companion the origin does not list as attachable ends its error with one hint. The directory
+stays with the row over a relaunch, and the origin's first answer corrects a row an older build saved with the viewer's
+home."""
 
+import json
 from typing import Any
 
 import pytest
 from agterm_conformance.match import assert_ok, sessions
 from agterm_conformance.plugin import Cli, Ctl
 from agterm_conformance.ported_ahead import ported_ahead
+from agterm_conformance.wait import wait_until
 
 pytestmark = [
     pytest.mark.requires("posix-command-line", reason="the private sshd uses a POSIX shell"),
@@ -17,6 +21,8 @@ pytestmark = [
 HINT = "; if a split is hidden there, show it and attach that companion on its own"
 # A program that reports no directory, so only the origin's list can name one.
 SILENT = "sleep 600"
+# The viewer's launch, the ssh listing and a retry after an origin that did not answer, on a loaded host.
+CHECKED = 90.0
 
 
 def _cli(adapter: Any, viewer: Ctl) -> Cli:
@@ -60,6 +66,64 @@ def test_an_unnamed_session_attaches_under_its_origin_folder(adapter, remote_ori
         origin.request("session.close", sid)
 
 
+def _shows(viewer: Ctl, origin_sid: str, name: str, cwd: str) -> None:
+    def shown(tree: dict[str, Any]) -> bool:
+        rows = [(node["name"], node["cwd"]) for node in sessions(tree) if node.get("remoteSessionID") == origin_sid]
+        assert rows == [(name, cwd)]
+        return True
+
+    viewer.wait_tree(shown, timeout=CHECKED)
+
+
+@pytest.mark.since("0.47.1")
+@pytest.mark.covers(
+    "cli:live attach", "field:tree.session.cwd", "field:tree.session.name",
+    "behavior:restore.live-session-survives-relaunch",
+)
+def test_a_relaunch_keeps_the_origin_folder_and_corrects_a_row_saved_with_the_viewers_home(
+    adapter, launch, remote_origin, tmp_path
+):
+    origin = Ctl(remote_origin.instance)
+    folder = tmp_path / "origin-folder"
+    folder.mkdir()
+    sid = assert_ok(origin.request("session.new", cwd=str(folder), command=SILENT))["id"]
+    viewer = launch(path_prefix=remote_origin.viewer_path, settings={"restoreMode": "live"})
+    home = str(viewer.instance.home)
+    windows = viewer.instance.state_dir / "windows"
+
+    def saved() -> Any:
+        for path in windows.glob("*.json"):
+            window = json.loads(path.read_text(encoding="utf-8"))
+            if any(row["sessionID"] == sid for row in window.get("remoteSessions") or []):
+                return path, window
+        return None
+
+    def save_as_an_older_build() -> None:
+        path, window = wait_until(saved)
+        (row,) = window["remoteSessions"]
+        assert row["row"]["cwd"] == str(folder)
+        row["row"]["cwd"] = home
+        path.write_text(json.dumps(window), encoding="utf-8")
+
+    try:
+        origin.wait_mounted(sid, "left")
+        _listed(origin, sid)
+        cli = _cli(adapter, viewer)
+        result = cli(*cli.vocabulary.cli("live", "attach", remote_origin.host, sid))
+        assert result.returncode == 0, result
+
+        remote_origin.sever()
+        with remote_origin.machine.unanswered():
+            viewer = launch.relaunch(viewer)
+            _shows(viewer, sid, "origin-folder", str(folder))
+
+            viewer = launch.relaunch(viewer, between=save_as_an_older_build)
+            assert _row(viewer, sid)["cwd"] == home
+        _shows(viewer, sid, "origin-folder", str(folder))
+    finally:
+        origin.request("session.close", sid)
+
+
 @pytest.mark.since("0.47.1")
 @pytest.mark.covers("cli:live attach", "live.attach.group")
 def test_a_companion_the_origin_does_not_list_ends_the_error_with_the_hint(adapter, remote_origin, remote_viewer):
@@ -96,6 +160,9 @@ def test_a_companion_the_origin_does_not_list_ends_the_error_with_the_hint(adapt
 
 test_an_unnamed_session_attaches_under_its_origin_folder_below_the_level = ported_ahead(
     test_an_unnamed_session_attaches_under_its_origin_folder
+)
+test_a_relaunch_keeps_the_origin_folder_and_corrects_a_row_saved_with_the_viewers_home_below_the_level = ported_ahead(
+    test_a_relaunch_keeps_the_origin_folder_and_corrects_a_row_saved_with_the_viewers_home
 )
 test_a_companion_the_origin_does_not_list_ends_the_error_with_the_hint_below_the_level = ported_ahead(
     test_a_companion_the_origin_does_not_list_ends_the_error_with_the_hint
