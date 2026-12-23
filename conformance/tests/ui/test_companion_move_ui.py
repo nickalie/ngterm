@@ -5,6 +5,7 @@ another nests, a companion dropped on a workspace row or before a top-level row,
 through the tree. A companion row is labelled `companion` (test_sidebar_rows.py), so a test finds it by its place
 under its parent's row. Every test deletes the workspaces it made."""
 
+import sys
 from collections import Counter
 
 import pytest
@@ -293,6 +294,69 @@ def test_a_top_level_session_dragged_onto_the_center_of_another_becomes_its_firs
         tree = ctl.wait_tree(lambda tree: find_session(tree, mover).get("parent") == target)
         assert _companions(tree, target) == [mover, follower, resident]
         assert _order(tree, wid) == [target, mover, follower, resident]
+    finally:
+        ctl.request("workspace.delete", wid)
+
+
+def _select_two(ctl, ui, first, second, first_id):
+    _select(ctl, ui, first, first_id)
+    with ui.holding("cmd" if sys.platform == "darwin" else "ctrl"):
+        ui.mouse_click(second)
+
+
+@pytest.mark.since("0.47.0")
+@pytest.mark.covers("ui:session-row", "ui:workspace-row", "session.companion.move", "session.companion.promote",
+                    "behavior:sidebar.drag-reorder")
+def test_two_selected_sessions_dragged_onto_another_nest_in_order_and_leave_it_together(ctl, ui):
+    """`WorkspaceSidebarCompanionsTests.testSessionsDragNestAndUnnestInBatchesAndAMixedSelectionIsRefused`: two
+    top-level sessions become the target's first companions, each with its own companions, and two companions dropped
+    on a workspace row become top-level there, both in sidebar order."""
+    one, two = _workspace(ctl, "ui-batch-one"), _workspace(ctl, "ui-batch-two")
+    try:
+        first = _top_level(ctl, one, "ui-bt-first")
+        follower = _companion(ctl, first, "ui-bt-follower")
+        second = _top_level(ctl, one, "ui-bt-second")
+        target = _top_level(ctl, one, "ui-bt-target")
+        resident = _companion(ctl, target, "ui-bt-resident")
+        _shown(ui, "ui-bt-target", 1)
+        _select_two(ctl, ui, _row(ui, "ui-bt-first"), _row(ui, "ui-bt-second"), first)
+        ui.drag(_row(ui, "ui-bt-second"), _row(ui, "ui-bt-target"), dst_offset=CENTER, **ROW_DRAG)
+        tree = ctl.wait_tree(lambda tree: find_session(tree, second).get("parent") == target)
+        assert _order(tree, one) == [target, first, follower, second, resident]
+        assert _companions(tree, target) == [first, follower, second, resident]
+
+        _shown(ui, "ui-bt-target", 4)
+        _select_two(ctl, ui, _companion_row(ui, "ui-bt-target"), _companion_row(ui, "ui-bt-target", 2), first)
+        ui.drag(_companion_row(ui, "ui-bt-target", 2), _workspace_row(ui, "ui-batch-two"), dst_offset=CENTER,
+                **ROW_DRAG)
+        tree = ctl.wait_tree(lambda tree: "parent" not in find_session(tree, second))
+        assert _order(tree, two) == [first, second]
+        assert _companions(tree, target) == [follower, resident]
+    finally:
+        ctl.request("workspace.delete", one)
+        ctl.request("workspace.delete", two)
+
+
+@pytest.mark.since("0.47.0")
+@pytest.mark.covers("ui:session-row", "behavior:sidebar.drag-reorder")
+def test_a_selection_of_a_session_and_a_companion_dropped_on_another_session_moves_nothing(ctl, ui):
+    """The same upstream test's mixed selection: the drop is refused, not read as a reorder. A drag of one row after it
+    shows that the drop was over."""
+    wid = _workspace(ctl, "ui-mixed")
+    try:
+        parent = _top_level(ctl, wid, "ui-mx-parent")
+        child = _companion(ctl, parent, "ui-mx-child")
+        target = _top_level(ctl, wid, "ui-mx-target")
+        single = _top_level(ctl, wid, "ui-mx-single")
+        _shown(ui, "ui-mx-parent", 1)
+        _row(ui, "ui-mx-single")
+        _select_two(ctl, ui, _row(ui, "ui-mx-parent"), _companion_row(ui, "ui-mx-parent"), parent)
+        ui.drag(_row(ui, "ui-mx-parent"), _row(ui, "ui-mx-target"), dst_offset=CENTER, **ROW_DRAG)
+        _select(ctl, ui, _row(ui, "ui-mx-single"), single)
+        ui.drag(_row(ui, "ui-mx-single"), _row(ui, "ui-mx-target"), dst_offset=CENTER, **ROW_DRAG)
+        tree = ctl.wait_tree(lambda tree: find_session(tree, single).get("parent") == target)
+        assert _order(tree, wid) == [parent, child, target, single]
+        assert _companions(tree, parent) == [child]
     finally:
         ctl.request("workspace.delete", wid)
 

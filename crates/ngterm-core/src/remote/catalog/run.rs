@@ -5,14 +5,14 @@
 //! Event-driven, as the presentation client is: the remote tick moves the probe, the retry and the watchdog on, and
 //! the stream's lines and end reach [`Core::viewer_line`] and [`Core::viewer_closed`] under the window's link key.
 
-use std::collections::{HashMap, HashSet};
+use std::collections::{HashMap, HashSet, VecDeque};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use ngterm_proto::{AppIdentity, CatalogVersions, ControlRemoteWindow, ControlResult, Request, Response};
 use uuid::Uuid;
 
-use super::actions::RemoteActions;
+use super::actions::{Prepared, RemoteActions};
 use super::claims::LeadClaims;
 use super::origin_window::{self, OriginProbe, RemoteOrigin};
 use super::page::PageClaim;
@@ -91,6 +91,8 @@ pub(crate) struct CatalogRun {
     window_view_applied: bool,
     /// Workspaces this window made with `--collapsed` whose rows have not arrived yet.
     pub(crate) pending_collapse: HashSet<Uuid>,
+    /// Batches of operations whose next one waits for the reply of the operation id beside it.
+    pub(crate) ordered: Vec<(String, VecDeque<Prepared>)>,
     /// The desktop window this window shows; `None` for `ngterm-headless`'s one catalog.
     pub(crate) origin_window: Option<Uuid>,
     /// The leads this window owes its user on a desktop origin.
@@ -132,6 +134,7 @@ impl CatalogRun {
             pages: HashMap::new(),
             window_view_applied: false,
             pending_collapse: HashSet::new(),
+            ordered: Vec::new(),
             origin_window: source.origin_window,
             claims: LeadClaims::default(),
         }

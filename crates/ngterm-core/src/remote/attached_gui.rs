@@ -15,6 +15,7 @@ use crate::Core;
 use crate::commands::args_of;
 use crate::dispatch::{Dispatched, Resume};
 use crate::resolve::Resolver;
+use crate::sidebar_batch::SidebarBatch;
 
 /// The name a failure panel gives the GUI's action, upstream's where it has one.
 fn action_name(cmd: Command) -> &'static str {
@@ -41,28 +42,36 @@ pub(crate) struct GuiForward {
     /// When the run is moved on next.
     due: Instant,
     resume: Option<Resume>,
+    /// The steps of the drop this run belongs to that wait for its reply.
+    rest: Option<SidebarBatch>,
 }
 
 impl Core {
-    /// [`Core::forward_attached_gui`] for a request the GUI makes on its target row, named by the command.
+    /// Sends `request`, a GUI action on its target row, to the row's origin when the row is attached from another
+    /// machine. Whether it went there; false runs the action here.
     pub(crate) fn forward_attached_request(&mut self, request: &Request) -> bool {
+        self.forward_attached_gui(request, &mut None)
+    }
+
+    /// [`Core::forward_attached_request`] for one step of a drop, whose `rest` runs once the origin did it.
+    ///
+    /// # Errors
+    ///
+    /// `rest` back when the step runs here.
+    pub(crate) fn forward_attached_step(&mut self, request: &Request, rest: SidebarBatch) -> Result<(), SidebarBatch> {
+        let mut rest = Some(rest);
+        self.forward_attached_gui(request, &mut rest);
+        rest.map_or(Ok(()), Err)
+    }
+
+    /// [`Core::forward_attached_request`], which takes `rest` along when the request goes to the origin.
+    fn forward_attached_gui(&mut self, request: &Request, rest: &mut Option<SidebarBatch>) -> bool {
         let args = args_of(request);
         let Ok(resolved) = Resolver::new(self.library()).session(request.target.as_deref(), args.window.as_deref())
         else {
             return false;
         };
-        self.forward_attached_gui(resolved.window, resolved.session, request, action_name(request.cmd))
-    }
-
-    /// Sends `request`, the GUI's `action` on row `session` of window `window`, to the row's origin when the row is
-    /// attached from another machine. Whether it went there; false runs the action here.
-    pub(crate) fn forward_attached_gui(
-        &mut self,
-        window: Uuid,
-        session: Uuid,
-        request: &Request,
-        action: &'static str,
-    ) -> bool {
+        let (window, session, action) = (resolved.window, resolved.session, action_name(request.cmd));
         let Some(host) = self
             .library()
             .store(window)
@@ -83,6 +92,7 @@ impl Core {
             owned_hud: None,
             due: Instant::now(),
             resume: None,
+            rest: rest.take(),
         };
         match dispatched {
             Dispatched::Done(response) => self.finish_gui_forward(&mut run, &response),
@@ -129,6 +139,9 @@ impl Core {
         }
         if response.ok {
             self.note_user_activity(run.session);
+            if let Some(rest) = run.rest.take() {
+                self.run_sidebar_batch(rest);
+            }
             return;
         }
         let reason = response

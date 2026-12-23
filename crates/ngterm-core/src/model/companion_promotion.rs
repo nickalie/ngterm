@@ -88,6 +88,20 @@ impl AppStore {
         std::mem::take(&mut self.promoted_remote_rows)
     }
 
+    /// Where each companion of a batch goes so that they land in order before the `slot`th top-level session of
+    /// `workspace` (upstream's `promotionAnchor`): beside that session, since a raw slot puts each one ahead of the one
+    /// promoted before it. `None` or past the end appends.
+    #[must_use]
+    pub fn promotion_anchor(&self, workspace: Uuid, slot: Option<usize>) -> CompanionPromotion {
+        let anchor = slot.and_then(|slot| {
+            let index = self.workspace_index(workspace)?;
+            self.top_level_ids_in(index).get(slot).copied()
+        });
+        anchor.map_or(CompanionPromotion::Workspace(workspace, None), |anchor| {
+            CompanionPromotion::Beside(anchor, false)
+        })
+    }
+
     /// `placement` as the anchor an owner elsewhere places a companion by, `None` for
     /// [`CompanionPromotion::AfterOwnGroup`] (upstream's `promotionPlacement`): a workspace slot names the top-level
     /// session it lands before, since the owner's workspace can hold rows this store does not show.

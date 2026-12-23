@@ -475,3 +475,123 @@ fn the_sidebars_move_of_an_attached_companion_asks_its_origin() {
     ));
     assert_eq!(hud_message(&viewer), None);
 }
+
+// MARK: - several rows dropped on a top-level row (upstream's #1227)
+
+fn group_of(fixture: &Fixture, parent: Uuid) -> Vec<Uuid> {
+    fixture
+        .store()
+        .companions(parent)
+        .into_iter()
+        .map(crate::model::Session::id)
+        .collect()
+}
+
+/// Upstream's `movingSeveralSessionsUnderAParentKeepsTheirOrderAndGroupsAheadOfItsCompanions`.
+#[test]
+fn several_sessions_nest_in_order_with_their_groups_ahead_of_the_parents_companions() {
+    let mut fixture = Fixture::new(1);
+    let (target, first) = (fixture.sessions[0], fixture.sessions[1]);
+    let workspace = fixture.workspace;
+    let second = fixture
+        .store_mut()
+        .unwrap()
+        .add_session(workspace, NewSession::at_cwd("/second"))
+        .unwrap();
+    let resident = companion(&mut fixture, target);
+    let (a, b) = (companion(&mut fixture, first), companion(&mut fixture, first));
+    let c = companion(&mut fixture, second);
+    let window = fixture.window;
+
+    let nest = SidebarAction::NestSessions {
+        sessions: vec![first, second],
+        parent: target,
+    };
+    assert!(fixture.core.sidebar_action(window, nest));
+
+    assert_eq!(group_of(&fixture, target), [first, a, b, second, c, resident]);
+    assert_eq!(fixture.order(workspace), [target, first, a, b, second, c, resident]);
+}
+
+/// One row of the drop that cannot nest keeps the whole drop where it was, the reason over its first row.
+#[test]
+fn a_nest_with_one_refused_row_moves_none() {
+    let mut fixture = Fixture::new(1);
+    let bodies = tempfile::tempdir().unwrap();
+    fixture.core.set_hud_body_dir(bodies.path().to_path_buf());
+    let (target, first) = (fixture.sessions[0], fixture.sessions[1]);
+    let (window, workspace) = (fixture.window, fixture.workspace);
+    let remote = NewSession {
+        remote_host: Some("far".into()),
+        select: false,
+        ..NewSession::at_cwd("/r")
+    };
+    let remote = fixture.store_mut().unwrap().add_session(workspace, remote).unwrap();
+
+    let nest = SidebarAction::NestSessions {
+        sessions: vec![first, remote],
+        parent: target,
+    };
+    assert!(fixture.core.sidebar_action(window, nest));
+
+    assert!(group_of(&fixture, target).is_empty());
+    let hud = fixture
+        .store()
+        .session(first)
+        .and_then(|session| session.overlay.effective_hud_spec())
+        .expect("the reason over the first row");
+    assert_eq!(hud.message, format!("Move Companion: {OTHER_HOST}"));
+    let empty = SidebarAction::NestSessions {
+        sessions: Vec::new(),
+        parent: target,
+    };
+    assert!(!fixture.core.sidebar_action(window, empty));
+}
+
+const SECOND_COMPANION: &str = "0A0B0C0D-0000-0000-0000-0000000000D0";
+
+/// Three attached companions of `a`, `c`, `d` and one already under `b`, nested under `b` with the origin's `replies`.
+fn nest_attached(replies: Vec<RemoteCommandResult>) -> (super::viewer::Viewer, Vec<String>, [Uuid; 4]) {
+    let (mut viewer, script, _bodies) = gui_row(replies);
+    let a = viewer.session;
+    let b = attached_beside(&mut viewer, "origin", PARENT_SESSION, None);
+    let c = attached_beside(&mut viewer, "origin", COMPANION_SESSION, Some(a));
+    let d = attached_beside(&mut viewer, "origin", SECOND_COMPANION, Some(a));
+    let resident = attached_beside(&mut viewer, "origin", "0A0B0C0D-0000-0000-0000-0000000000E0", Some(b));
+    let own = attached_beside(&mut viewer, "origin", "0A0B0C0D-0000-0000-0000-0000000000F0", Some(b));
+    let window = viewer.fixture.window;
+    let nest = SidebarAction::NestSessions {
+        sessions: vec![c, own, d],
+        parent: b,
+    };
+    assert!(viewer.fixture.core.sidebar_action(window, nest));
+    assert!(script.lines().len() <= 1, "the second row waits for the first reply");
+    settle(&mut viewer);
+    (viewer, script.lines(), [c, own, d, resident])
+}
+
+/// Each attached row asks its origin in turn, and one that only reorders here keeps its turn among them.
+#[test]
+fn several_attached_rows_nest_one_after_another_in_order() {
+    let (viewer, lines, [c, own, d, resident]) = nest_attached(vec![ok_reply(), ok_reply()]);
+    assert_eq!(lines.len(), 2, "{lines:?}");
+    for (line, session) in lines.iter().zip([COMPANION_SESSION, SECOND_COMPANION]) {
+        let words = ["session", "move", "--target", session, "--parent", PARENT_SESSION];
+        assert!(carries(line, &words), "{lines:?}");
+    }
+    let b = viewer.fixture.store().session(c).unwrap().parent_id().unwrap();
+    assert_eq!(group_of(&viewer.fixture, b), [c, own, d, resident]);
+}
+
+#[test]
+fn the_first_row_an_origin_refuses_stops_the_rest_of_the_drop() {
+    let refused = printed(&json!({"ok": false, "error": "no such session"}));
+    let (viewer, lines, [c, own, d, resident]) = nest_attached(vec![refused, ok_reply()]);
+    assert_eq!(lines.len(), 1, "{lines:?}");
+    let store = viewer.fixture.store();
+    let b = store.session(own).unwrap().parent_id().unwrap();
+    assert_eq!(group_of(&viewer.fixture, b), [resident, own]);
+    for row in [c, d] {
+        assert_eq!(store.session(row).unwrap().parent_id(), Some(viewer.session));
+    }
+}

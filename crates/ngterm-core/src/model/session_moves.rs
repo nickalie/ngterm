@@ -135,6 +135,19 @@ impl AppStore {
         Ok(())
     }
 
+    /// The companion slot of each session of `ids` for moves under one parent, one after another, that land them in
+    /// `ids` order ahead of its other companions (upstream's `nestSlots`): each slot skips the groups moved before it.
+    #[must_use]
+    pub fn nest_slots(&self, ids: &[Uuid]) -> Vec<usize> {
+        ids.iter()
+            .scan(0, |next, id| {
+                let slot = *next;
+                *next += 1 + self.companions(*id).len();
+                Some(slot)
+            })
+            .collect()
+    }
+
     /// Moves a session to workspace `target`, or within its own. A parent carries its companions; a companion moves
     /// only among its siblings, and any other destination returns false with nothing changed. `index` counts the
     /// target with the moved session alone removed, the slot a caller computes for one row, and a parent's block

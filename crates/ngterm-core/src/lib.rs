@@ -73,6 +73,7 @@ pub mod settings_model;
 pub mod shell_dialect;
 pub mod shell_profiles;
 pub mod sidebar_actions;
+mod sidebar_batch;
 pub mod sidebar_drop;
 pub mod sound_throttle;
 pub mod split_focus;

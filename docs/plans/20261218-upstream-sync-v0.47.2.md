@@ -280,11 +280,11 @@ UTF-8; `since("0.46.0")`.
 the same code: close it here if the change covers it.
 **Conformance:** ui test for a drag of two rows under a parent and back, `since("0.47.0")`.
 
-- [ ] A drag of two or more selected rows onto a session makes them its companions, in their order, before its own
+- [x] A drag of two or more selected rows onto a session makes them its companions, in their order, before its own
   companions.
-- [ ] A drag of two or more companions to a top-level slot promotes them in their order. Remote rows send one request
+- [x] A drag of two or more companions to a top-level slot promotes them in their order. Remote rows send one request
   for each row to their origin.
-- [ ] Checks: `cargo test` and clippy for `ngterm-core`, `ngterm-gpui`; new tests for the new code, with the Swift
+- [x] Checks: `cargo test` and clippy for `ngterm-core`, `ngterm-gpui`; new tests for the new code, with the Swift
   cases named above; the conformance cases of the Conformance line; the Windows and macOS jobs of CI for the code that
   is different on these OSes.
 

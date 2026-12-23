@@ -12,7 +12,8 @@
 //! companion rows maps onto the workspace index through [`companion_child_index`]; whether the store takes the move
 //! (a companion only among its siblings) is [`crate::model::MoveTree::can_move_sessions`]. In the ordinary tree a
 //! single companion dropped into another group changes its parent instead ([`companion_reparent`], applied through
-//! [`crate::model::AppStore::move_companion`]).
+//! [`crate::model::AppStore::move_companion`]); several rows dropped on a top-level row nest there, and several
+//! companions dropped among top-level rows become top-level (`ngterm-gpui`'s `sidebar::drag`).
 
 use std::collections::HashSet;
 use std::hash::BuildHasher;

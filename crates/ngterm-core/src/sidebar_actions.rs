@@ -25,6 +25,9 @@ use crate::remote::companions::RemoteCompanionRequest;
 /// The name a promotion's refusal panel gives the action (upstream's `promoteCompanion`).
 pub(crate) const PROMOTE_ACTION: &str = "Make Top-Level Session";
 
+/// The name a companion move's refusal panel gives the action (upstream's `moveCompanion`).
+pub(crate) const MOVE_ACTION: &str = "Move Companion";
+
 /// One sidebar gesture, already resolved to ids.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum SidebarAction {
@@ -71,19 +74,32 @@ pub enum SidebarAction {
         session: Uuid,
         expanded: bool,
     },
-    /// Row menu Move Under, a companion dropped into another group and a top-level session dropped on another
-    /// top-level row: `session` moves under top-level session `parent`, at `index` among its companions or last
-    /// (upstream's `AppActions.moveCompanion`).
+    /// Row menu Move Under and a companion dropped into another group: `session` moves under top-level session
+    /// `parent`, at `index` among its companions or last (upstream's `AppActions.moveCompanion`).
     MoveCompanion {
         session: Uuid,
         parent: Uuid,
         index: Option<usize>,
     },
-    /// A companion's Move to workspace entry, and a companion dropped on a workspace row or in a gap among top-level
-    /// rows: companion `session` becomes a top-level session at `promotion` (upstream's `AppActions.promoteCompanion`).
+    /// Top-level sessions, or several companions, dropped on a top-level row: `sessions` become the first companions of
+    /// `parent`, in order, a top-level one with its own companions (upstream's `AppActions.moveCompanions`).
+    NestSessions {
+        sessions: Vec<Uuid>,
+        parent: Uuid,
+    },
+    /// A companion's Move to workspace entry: companion `session` becomes a top-level session at `promotion`
+    /// (upstream's `AppActions.promoteCompanion`).
     PromoteCompanion {
         session: Uuid,
         promotion: CompanionPromotion,
+    },
+    /// Companions dropped on a workspace row or in a gap among top-level rows: `sessions` become top-level sessions of
+    /// `workspace`, in order, before its `slot`th top-level session or last (upstream's
+    /// `AppActions.promoteCompanions`).
+    PromoteCompanions {
+        sessions: Vec<Uuid>,
+        workspace: Uuid,
+        slot: Option<usize>,
     },
     /// Row menu: Move to.
     MoveSessions {
@@ -196,7 +212,9 @@ impl SidebarAction {
                 | Self::EndRemoteSession(_)
                 | Self::MoveSessions { .. }
                 | Self::MoveCompanion { .. }
+                | Self::NestSessions { .. }
                 | Self::PromoteCompanion { .. }
+                | Self::PromoteCompanions { .. }
                 | Self::CloseSessions(_)
                 | Self::NewSession { .. }
                 | Self::OpenDirectories { .. }
@@ -304,6 +322,9 @@ impl Core {
             }
             SidebarAction::PromoteCompanion { session, promotion } => {
                 self.promote_companion_from_sidebar(window, session, promotion)
+            }
+            drop @ (SidebarAction::NestSessions { .. } | SidebarAction::PromoteCompanions { .. }) => {
+                self.regroup_from_sidebar(window, drop)
             }
             SidebarAction::NewRemoteSession(session) => self.begin_new_remote_session(window, session),
             SidebarAction::EndRemoteSession(session) => self.begin_end_remote_session(window, session),
@@ -496,10 +517,9 @@ impl Core {
         }
     }
 
-    /// Move Under and a companion drop into another group: a row attached from another machine moves on its origin
-    /// first; a refusal shows in a timed HUD over the session, as Convert to Companion's does.
-    fn move_companion_from_sidebar(&mut self, window: Uuid, session: Uuid, parent: Uuid, index: Option<usize>) -> bool {
-        let movement = Request {
+    /// The `session.companion.move` request that moves row `session` of window `window` under `parent`.
+    pub(crate) fn companion_move_request(window: Uuid, session: Uuid, parent: Uuid, index: Option<usize>) -> Request {
+        Request {
             target: Some(uuid_string(session)),
             args: Some(Args {
                 window: Some(uuid_string(window)),
@@ -508,10 +528,30 @@ impl Core {
                 ..Args::default()
             }),
             ..Request::new(Command::Session(SessionCmd::CompanionMove))
-        };
-        if self.forward_attached_request(&movement) {
+        }
+    }
+
+    /// Move Under and a companion drop into another group: a row attached from another machine moves on its origin
+    /// first; a refusal shows in a timed HUD over the session, as Convert to Companion's does.
+    fn move_companion_from_sidebar(&mut self, window: Uuid, session: Uuid, parent: Uuid, index: Option<usize>) -> bool {
+        if self.forward_attached_request(&Self::companion_move_request(window, session, parent, index)) {
             return true;
         }
+        if self.library().store(window).is_none() {
+            return false;
+        }
+        self.move_companion_here(window, session, parent, index);
+        true
+    }
+
+    /// Moves `session` under `parent` in window `window`'s store; false when it did not move, a refusal shown over it.
+    pub(crate) fn move_companion_here(
+        &mut self,
+        window: Uuid,
+        session: Uuid,
+        parent: Uuid,
+        index: Option<usize>,
+    ) -> bool {
         let Some(store) = self.library_mut().store_mut(window) else {
             return false;
         };
@@ -522,22 +562,19 @@ impl Core {
             }
             Err(refusal) => {
                 let over = store.session(session).map(crate::model::Session::id);
-                self.action_failed("Move Companion", window, over, refusal.message());
-                true
+                self.action_failed(MOVE_ACTION, window, over, refusal.message());
+                false
             }
         }
     }
 
-    /// Move to's workspace entries and a companion drop among top-level rows: a row attached from another machine whose
-    /// parent shares its origin becomes top-level there first; a refusal shows in a timed HUD over the session.
-    fn promote_companion_from_sidebar(&mut self, window: Uuid, session: Uuid, promotion: CompanionPromotion) -> bool {
-        let Some(store) = self.library().store(window) else {
-            return false;
-        };
-        if let Err(refusal) = store.can_promote_companion(session, promotion) {
-            self.action_failed(PROMOTE_ACTION, window, Some(session), refusal.message());
-            return true;
-        }
+    /// The `session.companion.promote` request that makes row `session` of window `window` top-level at `promotion`.
+    pub(crate) fn companion_promote_request(
+        store: &AppStore,
+        window: Uuid,
+        session: Uuid,
+        promotion: CompanionPromotion,
+    ) -> Request {
         let mut args = Args {
             window: Some(uuid_string(window)),
             ..Args::default()
@@ -548,22 +585,52 @@ impl Core {
             Some(RemoteSessionPlacement::Before(anchor)) => args.before = Some(uuid_string(anchor)),
             Some(RemoteSessionPlacement::Step(_)) | None => {}
         }
-        let request = Request {
+        Request {
             target: Some(uuid_string(session)),
             args: Some(args),
             ..Request::new(Command::Session(SessionCmd::CompanionPromote))
+        }
+    }
+
+    /// Move to's workspace entries: a row attached from another machine whose parent shares its origin becomes top-level
+    /// there first; a refusal shows in a timed HUD over the session.
+    fn promote_companion_from_sidebar(&mut self, window: Uuid, session: Uuid, promotion: CompanionPromotion) -> bool {
+        let Some(store) = self.library().store(window) else {
+            return false;
         };
-        if self.forward_attached_request(&request) {
+        if let Err(refusal) = store.can_promote_companion(session, promotion) {
+            self.action_failed(PROMOTE_ACTION, window, Some(session), refusal.message());
             return true;
         }
+        let request = Self::companion_promote_request(store, window, session, promotion);
+        if !self.forward_attached_request(&request) {
+            self.promote_companion_here(window, session, promotion);
+        }
+        true
+    }
+
+    /// Makes companion `session` top-level in window `window`'s store; false when it stayed a companion, a refusal
+    /// shown over it.
+    pub(crate) fn promote_companion_here(
+        &mut self,
+        window: Uuid,
+        session: Uuid,
+        promotion: CompanionPromotion,
+    ) -> bool {
         let Some(store) = self.library_mut().store_mut(window) else {
             return false;
         };
         match store.promote_companion(session, promotion) {
-            Ok(()) => self.note_user_activity(session),
-            Err(refusal) => self.action_failed(PROMOTE_ACTION, window, Some(session), refusal.message()),
+            Ok(()) => {
+                self.note_user_activity(session);
+                true
+            }
+            Err(refusal) => {
+                let over = store.session(session).map(crate::model::Session::id);
+                self.action_failed(PROMOTE_ACTION, window, over, refusal.message());
+                false
+            }
         }
-        true
     }
 
     /// Sessions at each directory in `workspace`, appended (Open Directory… and a folder drop).
@@ -648,13 +715,7 @@ fn store_action(store: &mut AppStore, action: SidebarAction, grace: bool, tint_s
             let enabled = store.focus().enabled();
             store.set_focus_enabled(!enabled);
         }
-        SidebarAction::ToggleFlaggedView => {
-            let mode = match store.sidebar().mode {
-                SidebarMode::Tree => SidebarMode::Flagged,
-                SidebarMode::Flagged => SidebarMode::Tree,
-            };
-            store.set_sidebar_mode(mode);
-        }
+        SidebarAction::ToggleFlaggedView => toggle_flagged_view(store),
         SidebarAction::SetSearch(query) => store.set_sidebar_search(&query),
         SidebarAction::StepSearch(down) => store.move_sidebar_search_cursor(down),
         SidebarAction::SelectSessions { .. }
@@ -669,7 +730,9 @@ fn store_action(store: &mut AppStore, action: SidebarAction, grace: bool, tint_s
         | SidebarAction::DuplicateAsCompanion(_)
         | SidebarAction::ConvertToCompanion(_)
         | SidebarAction::MoveCompanion { .. }
+        | SidebarAction::NestSessions { .. }
         | SidebarAction::PromoteCompanion { .. }
+        | SidebarAction::PromoteCompanions { .. }
         | SidebarAction::NewRemoteSession(_)
         | SidebarAction::EndRemoteSession(_)
         | SidebarAction::DetachSessions(_)
@@ -677,6 +740,14 @@ fn store_action(store: &mut AppStore, action: SidebarAction, grace: bool, tint_s
         | SidebarAction::FocusActiveTerminal => return false,
     }
     true
+}
+
+fn toggle_flagged_view(store: &mut AppStore) {
+    let mode = match store.sidebar().mode {
+        SidebarMode::Tree => SidebarMode::Flagged,
+        SidebarMode::Flagged => SidebarMode::Tree,
+    };
+    store.set_sidebar_mode(mode);
 }
 
 /// Flags `ids`, or unflags them when every one is flagged; false when none exists.

@@ -1771,3 +1771,106 @@ fn a_headless_windows_held_session_listed_before_its_reply_attaches_again_claimi
     assert_eq!(replacement.token, token);
     assert!(claims(Some(&replacement.command)), "{}", replacement.command);
 }
+
+/// A companion row `name` of `parent`.
+fn child_of(name: &str, parent: &frames::CatalogSession) -> frames::CatalogSession {
+    let mut row = session(name);
+    row.fields.parent = Some(parent.id());
+    row
+}
+
+/// Upstream's remote branch of `moveCompanions`: the rows go in reverse at one index, past the row detached here, so
+/// each group lands ahead of the one sent before it.
+#[test]
+fn several_nested_sessions_go_to_the_server_in_reverse_at_one_index() {
+    let (a, b, host) = (session("a"), session("b"), session("host"));
+    let (detached, resident) = (child_of("d", &host), child_of("r", &host));
+    let rows = [&a, &b, &host, &detached, &resident].map(Clone::clone).to_vec();
+    let mut remote = Remote::showing(Uuid::new_v4(), rows);
+    let window = remote.window;
+    assert!(
+        remote
+            .fixture
+            .core
+            .sidebar_action(window, SidebarAction::DetachSessions(vec![detached.id()]))
+    );
+    remote.settle_actions();
+    let before = remote.runner.operations().len();
+
+    let action = SidebarAction::NestSessions {
+        sessions: vec![a.id(), b.id()],
+        parent: host.id(),
+    };
+    assert!(remote.fixture.core.sidebar_action(window, action));
+    assert!(
+        remote.runner.operations().len() <= before + 1,
+        "the next row waits for the reply"
+    );
+    remote.settle_actions();
+
+    let lines = remote.runner.operations().split_off(before);
+    assert_eq!(lines.len(), 2, "{lines:#?}");
+    for (line, moved) in lines.iter().zip([&b, &a]) {
+        let expected = format!(
+            "session move --target {} --parent {} --index 1 --op-id",
+            wire(moved.id()),
+            wire(host.id())
+        );
+        assert!(line.contains(&expected), "{line} lacks {expected}");
+    }
+    assert_eq!(remote.row(a.id()).parent_id(), None, "only the catalog moves rows here");
+}
+
+/// Upstream's remote branch of `promoteCompanions`: rows before one anchor keep their order; rows after one go in
+/// reverse, as each lands right after it.
+#[test]
+fn several_promoted_companions_go_to_the_server_in_the_order_that_keeps_theirs() {
+    for (slot, reversed) in [(None, false), (Some(1), false), (Some(2), true)] {
+        let (first, second) = (session("first"), session("second"));
+        let (a, b) = (child_of("a", &first), child_of("b", &first));
+        let w = Uuid::new_v4();
+        let rows = [&first, &a, &b, &second].map(Clone::clone).to_vec();
+        let mut remote = Remote::showing(w, rows);
+        let window = remote.window;
+
+        let action = SidebarAction::PromoteCompanions {
+            sessions: vec![a.id(), b.id()],
+            workspace: w,
+            slot,
+        };
+        assert!(remote.fixture.core.sidebar_action(window, action));
+        remote.settle_actions();
+
+        let lines = remote.runner.operations();
+        assert_eq!(lines.len(), 2, "{lines:#?}");
+        let order = if reversed { [&b, &a] } else { [&a, &b] };
+        for (line, moved) in lines.iter().zip(order) {
+            let target = format!("session move --target {} --top-level", wire(moved.id()));
+            assert!(line.contains(&target), "slot {slot:?}: {line} lacks {target}");
+            let anchor = match slot {
+                None => format!("-- {}", wire(w)),
+                Some(1) => format!("--before {}", wire(second.id())),
+                _ => format!("--after {}", wire(second.id())),
+            };
+            assert!(line.contains(&anchor), "slot {slot:?}: {line} lacks {anchor}");
+        }
+    }
+}
+
+/// The first row whose outcome the server does not confirm stops the rest.
+#[test]
+fn a_row_the_server_does_not_confirm_stops_the_rest_of_the_batch() {
+    let (a, b, host) = (session("a"), session("b"), session("host"));
+    let mut remote = Remote::showing(Uuid::new_v4(), vec![a.clone(), b.clone(), host.clone()]);
+    remote.runner.lose.store(true, Ordering::SeqCst);
+    let window = remote.window;
+    let action = SidebarAction::NestSessions {
+        sessions: vec![a.id(), b.id()],
+        parent: host.id(),
+    };
+    assert!(remote.fixture.core.sidebar_action(window, action));
+    remote.settle_actions();
+    let lines = remote.runner.operations();
+    assert_eq!(lines.len(), 1, "{lines:#?}");
+    assert!(lines[0].contains(&wire(b.id())), "{}", lines[0]);
+}

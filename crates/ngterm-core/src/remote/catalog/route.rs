@@ -2,13 +2,14 @@
 //! `AppActions+RemoteCatalog.swift`): a control request or a gesture that makes, changes or ends a row goes to the
 //! window's server, its mark shows on the row until the catalog settles it, and its reply goes back to the asker.
 
+use std::collections::VecDeque;
 use std::time::Duration;
 
 use ngterm_proto::tree::ControlTree;
 use ngterm_proto::{ControlRemoteOperation, ControlResult, Response};
 use uuid::Uuid;
 
-use super::actions::{Asker, Finished, lost_reply};
+use super::actions::{Asker, Finished, Prepared, lost_reply};
 use super::operation::{RemoteOperation, RemoteOperationTarget};
 use super::run::CatalogRun;
 use crate::Core;
@@ -39,6 +40,63 @@ impl Core {
             self.report_remote_refusal(window, label, target, &error);
         }
         true
+    }
+
+    /// Sends `operations` of the window's own controls to remote window `window`'s server one after another, each after
+    /// the previous reply, for a batch whose order matters (upstream's `performRemoteInOrder`). A refusal shows over
+    /// the row it names and stops the rest. False for no operation or a local window.
+    pub(super) fn perform_remote_in_order(&mut self, window: Uuid, operations: Vec<RemoteOperation>) -> bool {
+        if operations.is_empty() || !self.library.is_remote_window(window) {
+            return false;
+        }
+        let mut prepared = VecDeque::with_capacity(operations.len());
+        for operation in operations {
+            let (label, target) = (operation.label(), operation.target());
+            match self.prepare_remote(window, operation) {
+                Ok(step) => prepared.push_back(step),
+                Err(error) => {
+                    self.report_remote_refusal(window, label, target, &error);
+                    return true;
+                }
+            }
+        }
+        self.send_next_in_order(window, prepared);
+        true
+    }
+
+    fn send_next_in_order(&mut self, window: Uuid, mut rest: VecDeque<Prepared>) {
+        let Some(step) = rest.pop_front() else {
+            return;
+        };
+        let (label, target) = (step.operation.label(), step.operation.target());
+        match self.send_prepared(window, step, Asker::Gui, false) {
+            Ok(op_id) => {
+                if let Some(run) = self
+                    .remote
+                    .viewer
+                    .catalogs
+                    .get_mut(&window)
+                    .filter(|_| !rest.is_empty())
+                {
+                    run.ordered.push((op_id, rest));
+                }
+            }
+            Err(error) => self.report_remote_refusal(window, label, target, &error),
+        }
+    }
+
+    /// Sends what waited for `done`'s reply, or drops it when the server refused `done`.
+    fn continue_in_order(&mut self, window: Uuid, done: &Finished) {
+        let Some(run) = self.remote.viewer.catalogs.get_mut(&window) else {
+            return;
+        };
+        let Some(at) = run.ordered.iter().position(|(op_id, _)| *op_id == done.op_id) else {
+            return;
+        };
+        let (_, rest) = run.ordered.swap_remove(at);
+        if done.response.ok {
+            self.send_next_in_order(window, rest);
+        }
     }
 
     /// Sends `operation` for a control request and answers with the server's reply once it comes.
@@ -75,6 +133,11 @@ impl Core {
         asker: Asker,
         select: bool,
     ) -> Result<String, String> {
+        let prepared = self.prepare_remote(window, operation)?;
+        self.send_prepared(window, prepared, asker, select)
+    }
+
+    fn prepare_remote(&self, window: Uuid, operation: RemoteOperation) -> Result<Prepared, String> {
         let store = self.library.store(window);
         let selection = store.and_then(AppStore::selected_session_id);
         // read before the send: the catalog may bring the split before the reply
@@ -87,8 +150,24 @@ impl Core {
                 .map(|_| *session),
             _ => None,
         };
-        let held_scratch = match operation {
-            RemoteOperation::SetScratch { session, .. } if operation.attaches_pane() => Some(session),
+        let Some(run) = self.remote.viewer.catalogs.get(&window) else {
+            return Err(super::actions::not_connected(&self.remote_host(window)));
+        };
+        let link = super::actions::link(&run.stream);
+        let mut prepared = run.actions.prepare(link, operation, selection)?;
+        prepared.new_split = new_split;
+        Ok(prepared)
+    }
+
+    fn send_prepared(
+        &mut self,
+        window: Uuid,
+        prepared: Prepared,
+        asker: Asker,
+        select: bool,
+    ) -> Result<String, String> {
+        let held_scratch = match prepared.operation {
+            RemoteOperation::SetScratch { session, .. } if prepared.operation.attaches_pane() => Some(session),
             _ => None,
         };
         let host = self.remote_host(window);
@@ -96,8 +175,6 @@ impl Core {
             return Err(super::actions::not_connected(&host));
         };
         let link = super::actions::link(&run.stream);
-        let mut prepared = run.actions.prepare(link, operation, selection)?;
-        prepared.new_split = new_split;
         let sent = run.actions.send(link, &self.remote.runner, prepared, asker, select);
         // a desktop server runs its scratch on its own screen and ignores the hold
         if let Some(row) = held_scratch.filter(|_| sent.is_ok() && !run.stream.desktop_origin()) {
@@ -187,6 +264,7 @@ impl Core {
                 .unwrap_or_else(|| format!("{} was not done", done.operation.label()));
             self.report_remote_refusal(window, done.operation.label(), done.operation.target(), &error);
         }
+        self.continue_in_order(window, done);
         tracing::debug!(%window, op_id = %done.op_id, ok = done.response.ok, "a remote window's action answered");
     }
 

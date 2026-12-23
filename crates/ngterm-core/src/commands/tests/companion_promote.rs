@@ -378,3 +378,94 @@ fn the_sidebars_promotion_of_an_attached_companion_asks_its_origin() {
     assert!(carries(&script.lines()[0], &PROMOTE_WORDS));
     assert_eq!(hud_message(&viewer), None);
 }
+
+// MARK: - several companions dropped among top-level rows (upstream's #1227)
+
+/// Upstream's `promotingSeveralCompanionsAtASlotKeepsTheirOrder`, and an append for no slot or one past the end.
+#[test]
+fn several_companions_become_top_level_in_order_at_the_slot() {
+    for (slot, at) in [(Some(0), 0), (Some(1), 1), (Some(9), 2), (None, 2)] {
+        let mut fixture = Fixture::new(1);
+        let (first, second) = (fixture.sessions[0], fixture.sessions[1]);
+        let (a, b) = (companion(&mut fixture, first), companion(&mut fixture, second));
+        let (window, workspace) = (fixture.window, fixture.workspace);
+
+        let promote = SidebarAction::PromoteCompanions {
+            sessions: vec![a, b],
+            workspace,
+            slot,
+        };
+        assert!(fixture.core.sidebar_action(window, promote));
+
+        let mut expected = vec![first, second];
+        expected.splice(at..at, [a, b]);
+        assert_eq!(fixture.order(workspace), expected, "slot {slot:?}");
+        assert_eq!((parent_of(&fixture, a), parent_of(&fixture, b)), (None, None));
+    }
+}
+
+#[test]
+fn a_promotion_with_a_top_level_session_among_the_rows_moves_none() {
+    let mut fixture = Fixture::new(1);
+    let bodies = tempfile::tempdir().unwrap();
+    fixture.core.set_hud_body_dir(bodies.path().to_path_buf());
+    let (first, second) = (fixture.sessions[0], fixture.sessions[1]);
+    let moving = companion(&mut fixture, first);
+    let (window, workspace) = (fixture.window, fixture.workspace);
+    let promote = |sessions| SidebarAction::PromoteCompanions {
+        sessions,
+        workspace,
+        slot: None,
+    };
+
+    assert!(fixture.core.sidebar_action(window, promote(vec![moving, second])));
+
+    assert_eq!(parent_of(&fixture, moving), Some(first));
+    let hud = fixture
+        .store()
+        .session(moving)
+        .and_then(|session| session.overlay.effective_hud_spec())
+        .expect("the reason over the first row");
+    assert_eq!(hud.message, "Make Top-Level Session: not a companion");
+    assert!(!fixture.core.sidebar_action(window, promote(Vec::new())));
+}
+
+/// A companion of a local parent is promoted here in its turn between two attached rows their origin answers for.
+#[test]
+fn several_attached_companions_are_promoted_one_after_another_with_a_local_one_in_its_turn() {
+    const LAST_SESSION: &str = "0A0B0C0D-0000-0000-0000-0000000000D0";
+    let (mut viewer, script, _bodies) = gui_row(vec![ok_reply(), ok_reply()]);
+    let a = viewer.session;
+    let c = attached_beside(&mut viewer, "origin", COMPANION_SESSION, Some(a));
+    let d = attached_beside(&mut viewer, "origin", LAST_SESSION, Some(a));
+    let (window, workspace) = (viewer.fixture.window, viewer.fixture.workspace);
+    let local_parent = viewer.fixture.sessions[0];
+    let local = companion(&mut viewer.fixture, local_parent);
+    let slot = viewer
+        .fixture
+        .order(workspace)
+        .into_iter()
+        .filter(|id| parent_of(&viewer.fixture, *id).is_none())
+        .position(|id| id == a);
+
+    let promote = SidebarAction::PromoteCompanions {
+        sessions: vec![c, local, d],
+        workspace,
+        slot,
+    };
+    assert!(viewer.fixture.core.sidebar_action(window, promote));
+    assert_eq!(
+        parent_of(&viewer.fixture, local),
+        Some(local_parent),
+        "it waits its turn"
+    );
+    settle(&mut viewer);
+
+    let lines = script.lines();
+    assert_eq!(lines.len(), 2, "{lines:?}");
+    assert!(carries(&lines[0], &PROMOTE_WORDS), "{lines:?}");
+    assert!(lines[1].contains(LAST_SESSION), "{lines:?}");
+    let order = viewer.fixture.order(workspace);
+    let at = order.iter().position(|id| *id == c).unwrap();
+    assert_eq!(order[at..at + 4], [c, local, d, a]);
+}

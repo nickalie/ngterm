@@ -1661,6 +1661,58 @@ fn a_companion_reorders_among_its_siblings_and_becomes_top_level_on_a_workspace_
     assert_eq!(two.sessions.last().unwrap().parent_id(), None);
 }
 
+/// Upstream's `testSessionsDragNestAndUnnestInBatchesAndAMixedSelectionIsRefused`: two selected top-level sessions
+/// dragged onto the middle of a third become its companions in order, and dragged onto a workspace row become top-level
+/// there in the same order.
+#[gpui_kit::test]
+fn two_selected_sessions_nest_under_the_row_they_are_dropped_on_and_leave_it_together(cx: &mut TestAppContext) {
+    let (mut library, srv, _) = library_with_companions(&["resident"]);
+    let store = library.store_mut(library.active_window_id().unwrap()).unwrap();
+    let one = store.workspaces()[0].id();
+    let moving = ["/m1", "/m2"].map(|cwd| store.add_session(one, NewSession::at_cwd(cwd)).unwrap());
+    let (mut h, cx) = harness(cx, library, AppSettings::default());
+    let pick = |h: &mut Harness, cx: &mut VisualTestContext| {
+        let first = row_bounds(h, moving[0], cx).center();
+        cx.simulate_click(first, Modifiers::default());
+        h.settle(cx);
+        let second = row_bounds(h, moving[1], cx).center();
+        cx.simulate_click(second, ctrl());
+        h.settle(cx);
+        second
+    };
+    let companions = |h: &Harness| -> Vec<Uuid> {
+        h.store()
+            .companions(srv)
+            .into_iter()
+            .map(ngterm_core::model::Session::id)
+            .collect()
+    };
+    let resident = companions(&h)[0];
+
+    let at = pick(&mut h, cx);
+    let onto = row_bounds(&h, srv, cx).center();
+    drag(cx, at, onto);
+    h.settle(cx);
+    assert_eq!(companions(&h), [moving[0], moving[1], resident]);
+
+    let at = pick(&mut h, cx);
+    let onto = bounds(cx, "row:two").center();
+    drag(cx, at, onto);
+    h.settle(cx);
+    assert_eq!(companions(&h), [resident]);
+    let two = &h.store().workspaces()[1].sessions;
+    let last: Vec<Uuid> = two[two.len() - 2..]
+        .iter()
+        .map(ngterm_core::model::Session::id)
+        .collect();
+    assert_eq!(last, moving);
+    assert!(
+        moving
+            .iter()
+            .all(|id| h.store().session(*id).unwrap().parent_id().is_none())
+    );
+}
+
 /// A moved companion keeps its id, so the list scrolls to it again under a parent far below the fold.
 #[gpui_kit::test]
 fn a_selected_companion_moved_under_a_parent_out_of_sight_is_scrolled_to(cx: &mut TestAppContext) {

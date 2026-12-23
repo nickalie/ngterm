@@ -368,7 +368,12 @@ and how this build does it where the OS matters:
   the same origin; a drop on another group's row and the row menu's Move Under do the same), and `--parent` also takes
   a top-level session there with its companions (v0.44; a drop on the middle of another top-level row does the same).
   A companion becomes top-level again with `session move --top-level [WORKSPACE | --after S | --before S]` (v0.44; a
-  drop on a workspace row or before a top-level row and the companion's Move to do the same). A companion closes with
+  drop on a workspace row or before a top-level row and the companion's Move to do the same). A drag of several
+  selected top-level sessions, or of several companions, onto a top-level row makes them its first companions in
+  sidebar order, and several companions dropped on a workspace row or before a top-level row become top-level there in
+  that order (v0.47). A drop on a row that mixes the two kinds is refused. Rows of a remote window or attached from
+  another host go one at a time, each after the reply for the one before it, and the first refusal stops the rest. A
+  companion closes with
   its parent's group and comes back with it from close undo and Open Recent, and a parent whose shell exits restarts
   it while it has companions; New Companion and Duplicate as Companion sit on the row menu, in the File menu and in the palette, and
   flat lists label a companion `parent › child`. Convert to Companion (v0.42): `session convert --companion` nests a

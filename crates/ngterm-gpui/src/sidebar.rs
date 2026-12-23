@@ -959,15 +959,17 @@ impl Sidebar {
             },
             Some((
                 Proposal::Promote {
-                    session,
+                    sessions,
                     workspace,
                     slot,
                 },
                 _,
-            )) => SidebarAction::PromoteCompanion {
-                session,
-                promotion: CompanionPromotion::Workspace(workspace, slot),
+            )) => SidebarAction::PromoteCompanions {
+                sessions,
+                workspace,
+                slot,
             },
+            Some((Proposal::Nest { sessions, parent }, _)) => SidebarAction::NestSessions { sessions, parent },
             Some((Proposal::Workspace { workspace, destination }, _)) => {
                 SidebarAction::DropWorkspace { workspace, destination }
             }

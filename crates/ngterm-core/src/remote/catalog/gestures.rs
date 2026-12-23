@@ -7,7 +7,7 @@ use uuid::Uuid;
 
 use super::operation::{RemoteOperation, RemoteSessionPlacement, RemoteShellOptions};
 use crate::Core;
-use crate::model::{AppStore, TintUpdate};
+use crate::model::{AppStore, CompanionPromotion, TintUpdate};
 use crate::persist::settings::NewSessionPlacementSetting;
 use crate::resolve::trimmed;
 use crate::sidebar_actions::SidebarAction;
@@ -74,6 +74,10 @@ impl Core {
             SidebarAction::MoveCompanion { session, parent, index } => {
                 vec![self.remote_companion_move(window, store, session, parent, index)]
             }
+            drop @ (SidebarAction::NestSessions { .. } | SidebarAction::PromoteCompanions { .. }) => {
+                let operations = self.regroup_operations(window, store, drop);
+                return self.perform_remote_in_order(window, operations);
+            }
             SidebarAction::PromoteCompanion { session, promotion } => {
                 if let Err(refusal) = store.can_promote_companion(session, promotion) {
                     let message = refusal.message();
@@ -110,19 +114,58 @@ impl Core {
             .map(crate::model::Session::id)
             .filter(|id| *id != session)
             .collect();
-        let group: Vec<Uuid> = self
-            .window_catalog(window)
-            .into_iter()
-            .flat_map(|catalog| &catalog.workspaces)
-            .flat_map(|workspace| &workspace.sessions)
-            .filter(|row| row.fields.parent == Some(parent) && row.id() != session)
-            .map(crate::catalog::frames::CatalogSession::id)
-            .collect();
+        let mut group = self.server_companions(window, parent);
+        group.retain(|id| *id != session);
         RemoteOperation::MoveCompanion {
             session,
             parent,
             index: RemoteOperation::companion_index(index, &visible, &group),
         }
+    }
+
+    /// The companions window `window`'s server has under `parent`, with the rows this window detached.
+    fn server_companions(&self, window: Uuid, parent: Uuid) -> Vec<Uuid> {
+        self.window_catalog(window)
+            .into_iter()
+            .flat_map(|catalog| &catalog.workspaces)
+            .flat_map(|workspace| &workspace.sessions)
+            .filter(|row| row.fields.parent == Some(parent))
+            .map(crate::catalog::frames::CatalogSession::id)
+            .collect()
+    }
+
+    /// The operations of a drop that nests or promotes its rows, in the order they have to go out.
+    fn regroup_operations(&self, window: Uuid, store: &AppStore, drop: SidebarAction) -> Vec<RemoteOperation> {
+        match drop {
+            SidebarAction::NestSessions { sessions, parent } => self.remote_nest(window, store, &sessions, parent),
+            SidebarAction::PromoteCompanions {
+                sessions,
+                workspace,
+                slot,
+            } => remote_promotions(store, sessions, workspace, slot),
+            _ => Vec::new(),
+        }
+    }
+
+    /// `sessions` made the first companions of `parent` in remote window `window` (upstream's `moveCompanions` remote
+    /// branch): in reverse, all at one index, so each group lands ahead of the one sent before it whatever the size of
+    /// the groups on the server, which its catalog can understate.
+    fn remote_nest(&self, window: Uuid, store: &AppStore, sessions: &[Uuid], parent: Uuid) -> Vec<RemoteOperation> {
+        let visible: Vec<Uuid> = store
+            .companions(parent)
+            .into_iter()
+            .map(crate::model::Session::id)
+            .collect();
+        let index = RemoteOperation::companion_index(Some(0), &visible, &self.server_companions(window, parent));
+        sessions
+            .iter()
+            .rev()
+            .map(|session| RemoteOperation::MoveCompanion {
+                session: *session,
+                parent,
+                index,
+            })
+            .collect()
     }
 
     /// The flag and tint operations of a row or workspace menu pick in remote window `window`, whose server keeps them
@@ -259,6 +302,27 @@ pub(super) fn duplicate(store: &AppStore, id: Uuid) -> Option<RemoteOperation> {
             ..RemoteShellOptions::default()
         },
     })
+}
+
+/// Companions `sessions` made top-level before the `slot`th top-level session of `workspace` (upstream's
+/// `promoteCompanions` remote branch): repeated inserts after one anchor reverse the order they are sent in.
+fn remote_promotions(
+    store: &AppStore,
+    mut sessions: Vec<Uuid>,
+    workspace: Uuid,
+    slot: Option<usize>,
+) -> Vec<RemoteOperation> {
+    let to = store.promotion_placement(CompanionPromotion::Workspace(workspace, slot));
+    if matches!(to, Some(RemoteSessionPlacement::After(_))) {
+        sessions.reverse();
+    }
+    sessions
+        .into_iter()
+        .map(|session| RemoteOperation::PromoteCompanion {
+            session,
+            to: to.clone(),
+        })
+        .collect()
 }
 
 /// A drop of one row as the anchor the server places it by; a remote window moves one row at a time.
