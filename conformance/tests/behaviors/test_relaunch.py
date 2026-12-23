@@ -320,6 +320,24 @@ def _kill(instance):
     llvm_profiles.record_lost(instance.process.pid, instance.process.args[0], "a test killed the app")
 
 
+def _wait_saved(ctl, programs):
+    """Waits until the window files hold exactly `programs`, {session: argv}, as the running commands."""
+
+    def saved():
+        files = (ctl.instance.state_dir / "windows").glob("*.json")
+        commands = {
+            session["id"].upper(): program_argv(session["foregroundCommand"])
+            for file in files
+            for workspace in json.loads(file.read_text())["workspaces"]
+            for session in workspace["sessions"]
+            if session.get("foregroundCommand")
+        }
+        return commands == {sid.upper(): argv for sid, argv in programs.items()}
+
+    # an implementation that does not read `autosave_seconds` saves each 5 minutes
+    wait_until(saved, timeout=330)
+
+
 @pytest.mark.since("0.47.0")
 @pytest.mark.covers("behavior:restore.rerun-replays-captured-command")
 @pytest.mark.requires("posix-shell", reason="the captured program is started from /bin/sh")
@@ -331,21 +349,61 @@ def test_rerun_replays_the_running_program_after_a_crash(launch):
     def runs(tree):
         return program_argv(find_session(tree, sid).get("foreground")) == ["sleep", "600"]
 
-    def saved():
-        files = (ctl.instance.state_dir / "windows").glob("*.json")
-        sessions = [
-            session
-            for file in files
-            for workspace in json.loads(file.read_text())["workspaces"]
-            for session in workspace["sessions"]
-        ]
-        commands = [session.get("foregroundCommand") for session in sessions if session["id"].upper() == sid.upper()]
-        return commands and program_argv(commands[0]) == ["sleep", "600"]
+    ctl.wait_tree(runs)
+    _wait_saved(ctl, {sid: ["sleep", "600"]})
+    _kill(ctl.instance)
+    ctl = launch.relaunch(ctl)
+    ctl.wait_mounted(sid, "left")
+    ctl.wait_tree(runs)
+
+
+@pytest.mark.since("0.47.0")
+@pytest.mark.covers("behavior:restore.rerun-replays-captured-command")
+@pytest.mark.requires("posix-shell", reason="the captured programs are started from /bin/sh")
+def test_a_crash_replays_no_program_of_another_or_a_missing_directory(launch, tmp_path):
+    ctl = launch(settings={"restoreMode": "rerun"}, autosave_seconds=2)
+    folders = {name: tmp_path / name for name in ("kept", "gone", "away")}
+    for folder in folders.values():
+        folder.mkdir()
+    sids = {name: _new(ctl, cwd=os.fspath(folder)) for name, folder in folders.items()}
+    moves = tmp_path / "moves.py"
+    moves.write_text("import os, time\nos.chdir('/')\ntime.sleep(600)\n")
+    lines = {"kept": "sleep 601", "gone": "sleep 602", "away": f"'{sys.executable}' '{moves}'"}
+    for name, line in lines.items():
+        assert_ok(ctl.request("session.type", sids[name], text=f"{line}\n"))
+        ctl.wait_tree(lambda tree, name=name: find_session(tree, sids[name]).get("foreground"))
+    _wait_saved(ctl, {sids["kept"]: ["sleep", "601"], sids["gone"]: ["sleep", "602"]})
+    _kill(ctl.instance)
+    ctl = launch.relaunch(ctl, between=folders["gone"].rmdir)
+    for name in ("gone", "away", "kept"):
+        assert_ok(ctl.request("session.select", sids[name]))
+        ctl.wait_mounted(sids[name], "left")
+    ctl.wait_tree(lambda tree: program_argv(find_session(tree, sids["kept"]).get("foreground")) == ["sleep", "601"])
+    for name in ("gone", "away"):
+        # a shell reads the line: a replayed program would hold the pane
+        marker = _marker()
+        assert_ok(ctl.request("session.type", sids[name], text=f"printf '%s%s\\n' {marker[:4]} {marker[4:]}\n"))
+        ctl.wait_text(sids[name], rf"(?m)^{marker}$")
+
+
+@pytest.mark.since("0.47.0")
+@pytest.mark.covers("behavior:restore.live-session-survives-relaunch", "behavior:restore.rerun-replays-captured-command")
+@pytest.mark.requires("live-any-shell", reason="ends the live session through the Rust build's own session server")
+@pytest.mark.requires("posix-shell", reason="the captured program is started from a POSIX login shell")
+def test_live_replays_the_saved_program_whose_session_died_in_the_crash(launch, adapter):
+    ctl = launch(settings={"restoreMode": "live"}, autosave_seconds=2)
+    sid = _new(ctl)
+    ctl.wait_tree(lambda tree: find_session(tree, sid).get(ctl.vocabulary.backed_key) is True)
+    assert_ok(ctl.request("session.type", sid, text="sleep 600\n"))
+
+    def runs(tree):
+        return program_argv(find_session(tree, sid).get("foreground")) == ["sleep", "600"]
 
     ctl.wait_tree(runs)
-    # an implementation that does not read `autosave_seconds` saves each 5 minutes
-    wait_until(saved, timeout=330)
+    _wait_saved(ctl, {sid: ["sleep", "600"]})
     _kill(ctl.instance)
+    ended = adapter.reap_leftovers(ctl.instance)
+    assert ended and "killed session" in ended, ended
     ctl = launch.relaunch(ctl)
     ctl.wait_mounted(sid, "left")
     ctl.wait_tree(runs)
