@@ -214,36 +214,30 @@ impl Core {
             .is_some_and(|store| store.clear_progress(session, surface, reason))
     }
 
-    /// The copy of `session` that a report or an exit is for: the one a tree holds, as for a write, else the one in a
-    /// pending close, whose program can end before an undo. Two windows of an old state can hold a copy each.
-    fn progress_session(&self, session: Uuid) -> Option<&Session> {
-        match self.library.store_for_session(session) {
-            Some(store) => store.session(session),
-            None => self.library.held_session(session),
+    /// The program overlay over `pane` (`None`: the session-wide one) ended: its report is over before its slot closes,
+    /// a pending close's too. Whether it closed.
+    pub(crate) fn end_overlay(&mut self, session: Uuid, pane: Option<OverlayPane>) -> bool {
+        let surface = pane.map_or(ZoomSurface::Overlay, ZoomSurface::of_overlay_pane);
+        self.clear_surface_progress(session, surface, ProgressClearReason::Closed);
+        let closed = self.library.held_session_mut(session).is_some_and(|found| match pane {
+            Some(pane) => found.pane_overlays.slot_mut(pane).close(),
+            None => found.overlay.close(),
+        });
+        if closed {
+            self.library.schedule_tree_changed_for(session);
         }
-    }
-
-    fn progress_session_mut(&mut self, session: Uuid) -> Option<&mut Session> {
-        if self.library.window_id_for_session(session).is_none() {
-            return self.library.held_session_mut(session);
-        }
-        self.library.store_for_session_mut(session)?.session_mut(session)
+        closed
     }
 
     /// The slot of the pane carrying `token`.
     fn pane_surface(&self, session: Uuid, token: &str) -> Option<ZoomSurface> {
-        let found = self.progress_session(session)?;
+        let found = self.library.held_session(session)?;
         found.pane_role_for_token(token).map(ZoomSurface::of_pane)
     }
 
     /// [`Core::pane_surface`] for a program overlay, named as [`Core::report_overlay_progress`] names it.
-    pub(crate) fn overlay_surface(
-        &self,
-        session: Uuid,
-        pane: Option<OverlayPane>,
-        generation: u64,
-    ) -> Option<ZoomSurface> {
-        let found = self.progress_session(session)?;
+    fn overlay_surface(&self, session: Uuid, pane: Option<OverlayPane>, generation: u64) -> Option<ZoomSurface> {
+        let found = self.library.held_session(session)?;
         if pane.is_some() {
             return found
                 .pane_overlays
@@ -285,7 +279,7 @@ impl Core {
             return false;
         };
         let cleared = self.clear_surface_progress(session, surface, ProgressClearReason::Exited);
-        if let Some(found) = self.progress_session_mut(session) {
+        if let Some(found) = self.library.held_session_mut(session) {
             surface.slot_mut(found).hold_exit();
         }
         cleared
@@ -297,7 +291,7 @@ impl Core {
         if asked {
             self.end_pane_progress(session, token, ProgressClearReason::Replaced);
         }
-        if let Some(found) = self.progress_session_mut(session)
+        if let Some(found) = self.library.held_session_mut(session)
             && let Some(role) = found.pane_role_for_token(token)
         {
             found.pane_slot_mut(role).set_replacing(asked);

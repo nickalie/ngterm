@@ -27,7 +27,6 @@ use super::tree::{RemoteCommandResult, RemoteCommandRunner};
 use crate::Core;
 use crate::commands::hud::Placement;
 use crate::live::lead::LeadAttachment;
-use crate::model::progress::ProgressClearReason;
 use crate::model::{
     AskStyle, EndedAsk, OverlayPane, OverlayProgram, PendingAsk, RemoteConnection, Session, StatusPane, WindowEvent,
 };
@@ -1194,37 +1193,8 @@ impl Core {
     /// Takes down the overlay showing `job`, once its origin closed it (upstream's `closeReplicaOverlay`), while its
     /// slot still holds the replica's generation: an overlay that replaced it before the record was pruned stays.
     fn close_replica_overlay(&mut self, job: &str, session: Uuid) -> bool {
-        let Some(replica) = self
-            .remote
-            .viewer
-            .replicas
-            .get(&session)
-            .and_then(|replicas| replicas.iter().find(|replica| replica.job == job))
-            .cloned()
-        else {
-            return false;
-        };
-        if let Some(surface) = self.replica_surface(job, session) {
-            self.clear_surface_progress(session, surface, ProgressClearReason::Closed);
-        }
-        let Some(found) = self.library_mut().held_session_mut(session) else {
-            return false;
-        };
-        let closed = match replica.pane.and_then(|identity| found.pane_role_for_identity(identity)) {
-            Some(role)
-                if found
-                    .pane_overlay(role)
-                    .is_some_and(|open| open.generation == replica.generation) =>
-            {
-                found.pane_overlays.slot_mut(role).close()
-            }
-            None if replica.pane.is_none() && found.overlay.generation == replica.generation => found.overlay.close(),
-            Some(_) | None => false,
-        };
-        if closed {
-            self.library_mut().schedule_tree_changed_for(session);
-        }
-        closed
+        self.replica_surface(job, session)
+            .is_some_and(|surface| self.end_overlay(session, surface.overlay_pane()))
     }
 
     /// Resizes the session-wide replica showing the change's job (upstream's `resizeReplicaOverlay`).

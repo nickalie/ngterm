@@ -417,7 +417,7 @@ fn a_program_that_ends_during_an_undoable_close_refuses_a_write_after_the_undo()
     let (wide, left) = overlays(&mut fixture, id);
     assert!(fixture.store_mut().unwrap().soft_close_session(id));
     fixture.core.pane_held(id, "L");
-    fixture.core.pane_exited(id, "S");
+    fixture.core.pane_lost(id, "S");
     fixture.core.overlay_held(id, None, wide);
     fixture.core.overlay_held(id, Some(OverlayPane::Left), left);
     assert!(fixture.store_mut().unwrap().undo_pending_close(None));

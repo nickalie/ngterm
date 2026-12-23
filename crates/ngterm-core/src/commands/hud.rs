@@ -24,7 +24,6 @@ use crate::dashboard::GHOSTTY_DEFAULT_FONT_SIZE;
 use crate::error::ControlError;
 use crate::hud::markdown::renders_visible_text;
 use crate::hud::{self, HudPaneFrames, HudPosition, HudSpec, HudSpinner, PaneMetrics};
-use crate::model::progress::ProgressClearReason;
 use crate::model::{AppStore, HudOpening, OverlayPane, Session, is_valid_color_hex};
 use crate::pane_env::uuid_string;
 use crate::resolve::Resolver;
@@ -481,14 +480,12 @@ impl Core {
     /// closes, unless a replacement took it since, wherever its session is, a pending close included (its terminal
     /// runs on, and an undo brings the same object back). Whether it closed; commit afterwards.
     pub fn overlay_exited(&mut self, session: Uuid, generation: u64) -> bool {
-        if let Some(surface) = self.overlay_surface(session, None, generation) {
-            self.clear_surface_progress(session, surface, ProgressClearReason::Closed);
-        }
-        let closed = self.library_mut().held_session_mut(session).is_some_and(|found| {
-            found.overlay.active && found.overlay.generation == generation && found.overlay.close()
-        });
+        let current = self
+            .library()
+            .held_session(session)
+            .is_some_and(|found| found.overlay.active && found.overlay.generation == generation);
+        let closed = current && self.end_overlay(session, None);
         if closed {
-            self.library_mut().schedule_tree_changed_for(session);
             self.config_edit_ended(session, generation);
         }
         closed

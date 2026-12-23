@@ -17,7 +17,7 @@ use super::{args, failure, send, wire};
 use crate::live::daemon_name;
 use crate::messages::MessageRecipient;
 use crate::model::progress::{PaneProgress, ProgressState};
-use crate::model::{NewSession, Session, WindowLibrary};
+use crate::model::{NewSession, OverlayPane, OverlayProgram, Session, WindowLibrary};
 use crate::persist::{AppSettings, LibraryPersistence, RestoreMode, Snapshot, WorkspaceSnapshot};
 use crate::{Core, CoreConfig, CoreState};
 
@@ -191,8 +191,16 @@ fn replacing_a_scratch_leaves_one_another_window_still_holds() {
 fn a_report_and_an_exit_are_for_the_copy_a_window_shows() {
     let mut shared = Shared::new();
     let (window, other, session) = (shared.window, shared.other, shared.session);
-    for (holder, left, right) in [(window, "A", "B"), (other, "B", "A")] {
-        let copy = shared.store(holder).session_mut(session).unwrap();
+    for (holder, left, right, covered) in [
+        (window, "A", "B", OverlayPane::Right),
+        (other, "B", "A", OverlayPane::Left),
+    ] {
+        let store = shared.store(holder);
+        assert_eq!(
+            store.open_pane_overlay(session, covered, OverlayProgram::default()),
+            Ok(())
+        );
+        let copy = store.session_mut(session).unwrap();
         copy.surface.replace(Box::new(FakeSurface::new(left)));
         copy.split_surface.replace(Box::new(FakeSurface::new(right)));
     }
@@ -208,6 +216,14 @@ fn a_report_and_an_exit_are_for_the_copy_a_window_shows() {
 
     assert!(shared.core.report_progress(session, "A", Some(report), Instant::now()));
     assert_eq!(shown(&mut shared), [None, Some(report)]);
+
+    let overlay = |shared: &mut Shared| {
+        let copy = shared.store(other).session(session).unwrap();
+        copy.pane_overlay(OverlayPane::Left).map(|open| open.generation)
+    };
+    let generation = overlay(&mut shared).unwrap();
+    assert!(shared.core.pane_overlay_exited(session, generation));
+    assert_eq!(overlay(&mut shared), None);
 
     assert!(shared.core.pane_exit_held(session, "A"));
     assert_eq!(shown(&mut shared), [None, None]);

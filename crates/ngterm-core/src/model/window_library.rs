@@ -768,24 +768,26 @@ impl WindowLibrary {
         })
     }
 
-    /// The live object of `session` wherever an open window holds it: in its tree, or in a pending close whose
-    /// terminals still run.
+    /// The live object of `session` wherever an open window holds it: in a tree, or in a pending close whose terminals
+    /// still run. Two windows of an old state can hold a copy each: the one a tree holds comes first, as in
+    /// [`Self::store_for_session`].
     #[must_use]
     pub fn held_session(&self, session: Uuid) -> Option<&Session> {
-        let store = self.stores.get(&self.window_holding_session(session)?)?;
-        store.session(session).or_else(|| store.pending_close_session(session))
+        if let Some(store) = self.store_for_session(session) {
+            return store.session(session);
+        }
+        self.stores
+            .get(&self.window_holding_session(session)?)?
+            .pending_close_session(session)
     }
 
-    /// The live object of `session` wherever an open window holds it: in its tree, or in a pending close whose
-    /// terminals still run (so their exits and reports land on the object an undo brings back).
+    /// [`Self::held_session`] for a change (so a terminal's exits and reports land on the object an undo brings back).
     pub fn held_session_mut(&mut self, session: Uuid) -> Option<&mut Session> {
-        let window = self.window_holding_session(session)?;
-        let store = self.stores.get_mut(&window)?;
-        if store.session(session).is_some() {
-            store.session_mut(session)
-        } else {
-            store.pending_close_session_mut(session)
+        if let Some(window) = self.window_id_for_session(session) {
+            return self.stores.get_mut(&window)?.session_mut(session);
         }
+        let window = self.window_holding_session(session)?;
+        self.stores.get_mut(&window)?.pending_close_session_mut(session)
     }
 
     /// Invalidates the tree of the open window whose tree holds `session`, after a slot change made outside the store's

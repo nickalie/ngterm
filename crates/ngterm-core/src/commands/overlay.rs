@@ -27,7 +27,6 @@ use crate::Core;
 use crate::error::{ControlError, Noun};
 use crate::html::text_page::{self, TextLog};
 use crate::html::{self, HtmlNavigation, HtmlSource};
-use crate::model::progress::ProgressClearReason;
 use crate::model::{
     OVERLAY_HIDDEN, OverlayPane, OverlayPointResizeFailure, OverlayPointSize, OverlayProgram, OverlayVisibilityMode,
     PaneOverlayOpenFailure, Session, is_valid_color_hex,
@@ -35,7 +34,6 @@ use crate::model::{
 use crate::overlay_jobs::{EXPIRY_SLACK, LAUNCH_WINDOW, OverlayJobFrame, OverlayJobOutcome, OverlayJobs, START_WINDOW};
 use crate::remote::{RemoteOverlayOpen, RemoteOverlayResize, RemoteProgram, VIEWER_GONE};
 use crate::resolve::{ACTIVE, Resolver, trimmed};
-use crate::zoom::ZoomSurface;
 
 // MARK: - messages
 
@@ -817,17 +815,7 @@ impl Core {
             .library()
             .held_session(session)
             .and_then(|found| found.pane_overlays.pane_of(generation));
-        if let Some(pane) = covered {
-            self.clear_surface_progress(session, ZoomSurface::of_overlay_pane(pane), ProgressClearReason::Closed);
-        }
-        let Some(found) = self.library_mut().held_session_mut(session) else {
-            return false;
-        };
-        let closed = covered.is_some_and(|pane| found.pane_overlays.slot_mut(pane).close());
-        if closed {
-            self.library_mut().schedule_tree_changed_for(session);
-        }
-        closed
+        covered.is_some_and(|pane| self.end_overlay(session, Some(pane)))
     }
 
     /// The user focused pane overlay `generation` of session `session` (upstream's pane overlay `onFocusChange`): the
