@@ -153,11 +153,11 @@ fn fill_slot(session: &mut Session, role: StatusPane, sample: PaneSample) -> boo
     match sample.reading {
         Reading::Failed | Reading::Terminal(None) if armed => session.keep_pending_foreground(role),
         Reading::Failed => false,
-        Reading::Live(argv) => {
-            let waiting = waits_for_terminal(session, role);
-            session.replace_pending_foreground(argv.clone().filter(|_| waiting), role);
+        Reading::Live(argv) if waits_for_terminal(session, role) => {
+            session.record_waiting_foreground(argv, &sample.directory, role)
+        }
+        Reading::Terminal(argv) | Reading::Live(argv) => {
             session.record_foreground_sample(argv, &sample.directory, role)
         }
-        Reading::Terminal(argv) => session.record_foreground_sample(argv, &sample.directory, role),
     }
 }

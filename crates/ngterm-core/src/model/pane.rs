@@ -123,7 +123,7 @@ pub struct PaneRestore {
     pub(crate) sampled_in: Option<String>,
     /// The override an app-bootstrap restore armed.
     pub pending_command: Option<String>,
-    /// The captured argv an app-bootstrap restore armed.
+    /// The captured argv an app-bootstrap restore armed, or what the waiting pane's live session answered since.
     pub pending_foreground: Option<Vec<String>>,
 }
 

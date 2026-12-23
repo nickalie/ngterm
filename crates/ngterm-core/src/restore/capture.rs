@@ -279,16 +279,17 @@ pub fn capture_foreground_commands<'s>(
             let unshown = (waits_for_terminal(session, role) && time_remaining())
                 .then(|| reader.unshown_live_group(session, role))
                 .flatten();
-            let (read, pending) = if let Some(group) = unshown {
-                let read = reader.command_running_in(group, session.cwd_for(role));
-                session.replace_pending_foreground(read.clone(), role);
-                (read, None)
-            } else {
-                let read = captured_surface(session, role)
-                    .and_then(|surface| time_remaining().then(|| reader.command_in(surface)).flatten());
-                (read, armed(session, role, kind))
-            };
+            if let Some(group) = unshown {
+                let directory = session.cwd_for(role).to_owned();
+                let read = reader.command_running_in(group, &directory);
+                captured += usize::from(read.is_some());
+                let _ = session.record_waiting_foreground(read, &directory, role);
+                continue;
+            }
+            let read = captured_surface(session, role)
+                .and_then(|surface| time_remaining().then(|| reader.command_in(surface)).flatten());
             captured += usize::from(read.is_some());
+            let pending = armed(session, role, kind);
             if let Some(restore) = session.pane_restore_mut(role) {
                 restore.set_foreground(read.or(pending));
             }

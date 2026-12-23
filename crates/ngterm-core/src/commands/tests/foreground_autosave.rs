@@ -337,83 +337,68 @@ fn live_panes_are_sampled_through_their_sessions_a_split_with_no_terminal_too() 
 
 #[test]
 fn what_a_waiting_live_pane_runs_replaces_the_previous_runs_command_for_good() {
-    let (mut app, host, _resources) = live_app();
-    app.model().split_restore.pending_foreground = Some(argv(&["previous", "run"]));
-    app.pass();
-    let saved = app.saved();
-    assert_eq!(saved.split_foreground_command, Some(argv(&["make", "deploy"])));
-    host.fail_list("the server is gone");
-    app.pass();
-    assert_eq!(app.saved(), saved);
-    app.core.set_process_table(Box::new(processes(app.cwd.path())), None);
-    app.core.capture_on_exit();
-    assert_eq!(app.model().split_restore.foreground, Some(argv(&["make", "deploy"])));
+    let make = Some(argv(&["make", "deploy"]));
+    for (groups, expected) in [(&[JOB][..], &make), (&[SHELL], &None), (&[SHELL, JOB], &make)] {
+        let (mut app, host, _resources) = live_app();
+        app.model().split_restore.pending_foreground = Some(argv(&["previous", "run"]));
+        for group in groups {
+            app.table.set_terminal_foreground(SHELL, *group);
+            app.pass();
+        }
+        assert_eq!(&app.saved().split_foreground_command, expected);
 
-    let (mut app, host, _resources) = live_app();
-    app.model().split_restore.pending_foreground = Some(argv(&["previous", "run"]));
-    app.table.set_terminal_foreground(SHELL, SHELL);
-    app.pass();
-    host.fail_list("the server is gone");
-    app.pass();
-    assert_eq!(app.model().split_restore.foreground, None, "its shell was idle");
+        host.fail_list("the server is gone");
+        app.pass();
+        assert_eq!(&app.saved().split_foreground_command, expected);
+        app.core.set_process_table(Box::new(processes(app.cwd.path())), None);
+        app.core.capture_on_exit();
+        assert_eq!(&app.model().split_restore.foreground, expected);
+    }
 }
 
+/// The quit and `restore.capture` read a pane with no terminal alike.
 #[test]
-fn a_waiting_live_pane_that_was_idle_keeps_the_program_it_runs_later() {
-    let (mut app, host, _resources) = live_app();
-    app.table.set_terminal_foreground(SHELL, SHELL);
-    app.pass();
-    assert_eq!(app.saved().split_foreground_command, None);
-    app.table.set_terminal_foreground(SHELL, JOB);
-    app.pass();
-    assert_eq!(app.saved().split_foreground_command, Some(argv(&["make", "deploy"])));
-
-    host.fail_list("the server is gone");
-    app.core.set_process_table(Box::new(processes(app.cwd.path())), None);
-    app.core.capture_on_exit();
-    assert_eq!(app.model().split_restore.foreground, Some(argv(&["make", "deploy"])));
-}
-
-#[test]
-fn a_capture_on_demand_reads_a_waiting_pane_through_its_live_session() {
-    for (group, expected) in [(JOB, Some(argv(&["make", "deploy"]))), (SHELL, None)] {
+fn a_capture_reads_a_waiting_pane_through_its_live_session() {
+    let quit: fn(&mut App) = |app| app.core.capture_on_exit();
+    let on_demand: fn(&mut App) = |app| {
+        let capture = Command::Restore(RestoreCmd::Capture);
+        assert!(send(&mut app.core, capture, None, Args::default()).ok);
+    };
+    let make = Some(argv(&["make", "deploy"]));
+    for (capture, group, expected) in [
+        (quit, JOB, &make),
+        (quit, SHELL, &None),
+        (on_demand, JOB, &make),
+        (on_demand, SHELL, &None),
+    ] {
         let (mut app, _host, _resources) = live_app();
         assert!(app.core.save_restore_mode(RestoreMode::Rerun));
         app.model().split_restore.pending_foreground = Some(argv(&["previous", "run"]));
-        let table = processes(app.cwd.path());
-        table.set_terminal_foreground(SHELL, group);
+        app.table.set_terminal_foreground(SHELL, group);
+        let table = std::mem::take(&mut app.table);
         app.core.set_process_table(Box::new(table), None);
-        let capture = Command::Restore(RestoreCmd::Capture);
-        assert!(send(&mut app.core, capture, None, Args::default()).ok);
-        assert_eq!(app.saved().split_foreground_command, expected);
+        capture(&mut app);
+        assert_eq!(&app.model().split_restore.foreground, expected);
 
         app.core.set_process_table(Box::new(FakeProcessTable::default()), None);
-        app.core.capture_on_exit();
+        capture(&mut app);
         assert_eq!(
-            app.model().split_restore.foreground,
+            &app.model().split_restore.foreground,
             expected,
-            "the capture replaced the previous run's command for good"
+            "a failed read keeps it"
         );
     }
 }
 
+/// The pane attaches to the session that still runs the command, so a power loss right after must find it saved.
 #[test]
-fn a_quit_reads_a_split_with_no_terminal_through_its_live_session() {
+fn a_waiting_pane_that_starts_keeps_what_its_live_session_runs() {
     let (mut app, _host, _resources) = live_app();
-    app.model().split_restore.pending_foreground = Some(argv(&["previous", "run"]));
     app.core.set_process_table(Box::new(processes(app.cwd.path())), None);
     app.core.capture_on_exit();
-    assert_eq!(app.model().split_restore.foreground, Some(argv(&["make", "deploy"])));
-
-    let idle = processes(app.cwd.path());
-    idle.set_terminal_foreground(SHELL, SHELL);
-    app.core.set_process_table(Box::new(idle), None);
-    app.core.capture_on_exit();
-    assert_eq!(
-        app.model().split_restore.foreground,
-        None,
-        "what the session runs now wins over the previous run's command"
-    );
+    let make = Some(argv(&["make", "deploy"]));
+    assert_eq!(app.model().take_pending_foreground(StatusPane::Right), make);
+    assert_eq!(app.model().split_restore.foreground, make);
 }
 
 #[test]

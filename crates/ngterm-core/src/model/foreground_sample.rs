@@ -40,12 +40,18 @@ impl Session {
         true
     }
 
-    /// Arms `argv`, which the live session of a pane that did not start yet runs now, in place of the previous run's
-    /// command: no later failed read or start of the pane brings that one back.
-    pub(crate) fn replace_pending_foreground(&mut self, argv: Option<Vec<String>>, pane: StatusPane) {
+    /// [`Session::record_foreground_sample`] for a pane that did not start yet, whose live session answered: the answer
+    /// is also what the pane now waits with, so nothing brings the previous run's command back.
+    pub(crate) fn record_waiting_foreground(
+        &mut self,
+        argv: Option<Vec<String>>,
+        directory: &str,
+        pane: StatusPane,
+    ) -> bool {
         if let Some(restore) = self.pane_restore_mut(pane) {
-            restore.pending_foreground = argv;
+            restore.pending_foreground.clone_from(&argv);
         }
+        self.record_foreground_sample(argv, directory, pane)
     }
 
     /// The captured command a save writes for pane `pane`. A sampled one is left out once the pane moved to another
