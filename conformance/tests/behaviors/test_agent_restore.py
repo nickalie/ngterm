@@ -50,7 +50,7 @@ hook() {{
     codex-end) printf '%s' "$payload" | bash {hooks}/ngterm-codex-status.sh session-end ;;
   esac
 }}
-id= started=
+id= started= mode=
 while [ $# -gt 0 ]; do
   case "$1" in --resume | resume) id=$2 ;; esac
   shift
@@ -85,9 +85,13 @@ while :; do
       if [ "$name" = codex ]; then started=; else hook SessionStart start ',"source":"clear"'; fi
       continue
       ;;
+    '/mode '*)
+      mode=",\\"permission_mode\\":\\"${{line#* }}\\""
+      continue
+      ;;
     *)
       start
-      hook UserPromptSubmit prompt ''
+      hook UserPromptSubmit prompt "$mode"
       continue
       ;;
   esac
@@ -349,6 +353,38 @@ def test_a_restored_agent_has_the_options_it_was_started_with(machine):
             machine.show(sid)
         wait_until(lambda before=before: len(machine.running(before)) >= len(agents), timeout=30)
         assert sorted(_lines(machine.directory / "words")) == sorted(expected)
+
+
+@pytest.mark.covers("session.restore")
+def test_a_restored_agent_has_the_permission_mode_of_its_last_prompt_and_never_more_access(machine):
+    """A mode comes back as it was if no limit is lost. If one is lost, or if the user went to a mode that asks, the
+    agent comes back in a mode that asks."""
+    bypass = "--dangerously-skip-permissions"
+    asks = ["-a", "on-request", "-s", "read-only"]
+    cases = [
+        ("claude", [bypass], None, [bypass]),
+        ("claude", [bypass, "--settings", '{"env":{"TOKEN":"hunter2"}}'], None, ["--permission-mode", "default"]),
+        ("claude", ["--permission-mode", "plan"], "acceptEdits", ["--permission-mode", "acceptEdits"]),
+        ("codex", ["-s", "workspace-write", "-a", "never"], None, ["-s", "workspace-write", "-a", "never"]),
+        ("codex", ["-s", "workspace-write", "-a", "never", "--disable", "x"], None, asks),
+        ("codex", ["--yolo"], "default", asks),
+    ]
+    expected, sids = [], []
+    for name, typed, mode, restored in cases:
+        sid, conversation = machine.agent(name, f" {shlex.join(typed)}")
+        if mode:
+            pin = machine.pin(sid)
+            assert_ok(machine.ctl.request("session.type", sid, text=f"/mode {mode}\nhello\n"))
+            wait_until(lambda sid=sid, pin=pin: machine.pin(sid) != pin, timeout=15)
+        assert "hunter2" not in machine.pin(sid)
+        resume = ["--resume", conversation] if name == "claude" else ["resume", conversation, "--no-daemon"]
+        expected.append("".join(f"<{word}>" for word in [name, *resume, *restored]))
+        sids.append(sid)
+    before = machine.reboot(signal.SIGKILL)
+    for sid in sids:
+        machine.show(sid)
+    wait_until(lambda: len(machine.running(before)) >= len(sids), timeout=30)
+    assert sorted(_lines(machine.directory / "words")) == sorted(expected)
 
 
 @pytest.mark.covers("session.restore", "field:tree.session.splitRestoreCommand", "session.companion.new")
