@@ -663,9 +663,10 @@ fn promote_split_survivor(session: &mut Session) {
     // exit status
     session.pane_overlays.teardown(OverlayPane::Left);
     session.pane_overlays.promote();
-    if let Some(mut survivor) = session.split_surface.take() {
+    // the whole slot, so the survivor keeps its progress report
+    session.surface = std::mem::take(&mut session.split_surface);
+    if let Some(survivor) = session.surface.get_mut() {
         survivor.promote_to_primary();
-        session.surface.replace(survivor);
     }
     let backgrounds = &mut session.pane_backgrounds;
     backgrounds.left = backgrounds.right.take();

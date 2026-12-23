@@ -354,7 +354,8 @@ fn chrome_elements_split_between_title_bar_and_sidebar() {
             "Workspace add-session",
             "Workspace icons",
             "Session icons",
-            "Workspace chevrons"
+            "Workspace chevrons",
+            "Session progress"
         ]
     );
     assert_eq!(
@@ -778,6 +779,11 @@ fn row_elements_are_shown_by_default_and_hide_independently() {
             InterfaceElement::WorkspaceChevrons,
             "Workspace chevrons",
             InterfaceElement::WorkspaceIcons,
+        ),
+        (
+            InterfaceElement::SessionProgress,
+            "Session progress",
+            InterfaceElement::WorkspaceChevrons,
         ),
     ] {
         assert!(!element.in_title_bar());

@@ -17,10 +17,15 @@ pub(super) fn font_size(look: Look) -> f32 {
 
 /// The font's actual ascent, descent and leading determine the extra line's height.
 pub(super) fn line_height(look: Look, window: &Window) -> f32 {
+    text_height(font_size(look), window)
+}
+
+/// The height of a line of the window's font at `size`.
+pub(super) fn text_height(size: f32, window: &Window) -> f32 {
     let system = window.text_system();
     let id = system.resolve_font(&window.text_style().font());
     let metrics = system.font_metrics(id);
-    let size = px(font_size(look));
+    let size = px(size);
     f32::from(metrics.ascent(size) - metrics.descent(size) + metrics.line_gap(size)).ceil()
 }
 

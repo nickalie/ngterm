@@ -285,6 +285,7 @@ impl HeadlessState {
         self.arm_auto_follow();
         self.arm_hud_timers();
         self.arm_info_timers();
+        self.arm_progress_tick();
         self.arm_job_expiries();
         self.arm_page_claim_expiries();
         self.arm_interaction_expiries();
@@ -337,10 +338,30 @@ impl HeadlessState {
                 Report::Exited => self.core.pane_exited(session, token),
                 Report::Lost => self.core.pane_lost(session, token),
                 Report::Held => self.core.pane_held(session, token),
+                Report::Progress(progress) => self.core.report_progress(session, token, progress, Instant::now()),
             };
         }
+        self.progress_reported(changed);
+    }
+
+    /// Settles when `changed`, else arms the tick a queued progress percent waits for.
+    fn progress_reported(&mut self, changed: bool) {
         if changed {
             self.settle();
+        } else {
+            self.arm_progress_tick();
+        }
+    }
+
+    /// Arms the core's next progress tick, when it is due before the one armed already.
+    fn arm_progress_tick(&mut self) {
+        if let Some(timer) = self.core.take_progress_timer(Instant::now()) {
+            self.after(timer.delay, "progress tick", move |state| {
+                if !state.quitting() {
+                    let changed = state.core.fire_progress_tick(timer, Instant::now());
+                    state.progress_reported(changed);
+                }
+            });
         }
     }
 

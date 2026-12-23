@@ -6,7 +6,7 @@
 //! pane's own surface.
 
 use std::collections::{HashMap, HashSet};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use ngterm_host::{LiveScreen, SessionHost, Surface};
 use uuid::Uuid;
@@ -346,7 +346,9 @@ impl Core {
             self.note_remote_pane_ended(session, token);
         }
         self.check_held_panes(session);
-        changed
+        // a dead program on screen reports nothing more
+        let cleared = self.report_progress(session, token, None, Instant::now());
+        changed || cleared
     }
 
     /// The cover over the pane carrying `token`, `None` while it is uncovered.

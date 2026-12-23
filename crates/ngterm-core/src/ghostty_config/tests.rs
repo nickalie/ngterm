@@ -1112,6 +1112,19 @@ fn grapheme_width_method_and_image_storage_limit_keys() {
 }
 
 #[test]
+fn progress_style_is_on_until_a_line_turns_it_off() {
+    for (text, shown) in [
+        ("", true),
+        ("progress-style = false\n", false),
+        ("progress-style = false\nprogress-style\n", true),
+        ("progress-style = false\nprogress-style =\n", true),
+        ("progress-style = false\nprogress-style = maybe\n", false),
+    ] {
+        assert_eq!(load(text).config.progress_style, shown, "{text}");
+    }
+}
+
+#[test]
 fn shell_features_term_keybind_and_title() {
     let config = load(
         "shell-integration-features = no-cursor,sudo\nterm = xterm-256color\nkeybind = ctrl+a=select_all\n\

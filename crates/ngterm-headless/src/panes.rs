@@ -38,6 +38,7 @@ use std::time::{Duration, Instant};
 use ngterm_core::ghostty_config::GhosttyConfig;
 use ngterm_core::ghostty_config::binds::{Action, KeyAction, Mods, PhysicalKey};
 use ngterm_core::keystrokes::{self, KeystrokeSegment, SUBMIT_GAP};
+use ngterm_core::model::progress::PaneProgress;
 use ngterm_core::model::{AppStore, Session, StatusPane};
 use ngterm_core::pane_env::{self, SessionPane};
 use ngterm_core::restore::spawn_plan::LaunchSeed;
@@ -881,6 +882,8 @@ pub enum Report {
     Lost,
     /// A held command ended (a `--wait` Live pane, a remote replica's ssh): the core decides what stays.
     Held,
+    /// An OSC 9;4 progress report, `None` when the program removed it.
+    Progress(Option<PaneProgress>),
 }
 
 /// What `event` reports, for a terminal that ran `ran` on the machine named `hostname`, its live session `lost` or
@@ -896,6 +899,7 @@ fn report(event: &PaneEvent, ran: Ran, lost: bool, hostname: &str) -> Option<Rep
             title: title.clone(),
             body: body.clone(),
         }),
+        PaneEvent::Progress(progress) => Some(Report::Progress(progress.reported())),
         PaneEvent::Exited(_) if lost => Some(Report::Lost),
         PaneEvent::Exited(ExitStatus { held: true, .. }) if ran.command && ran.wait => Some(Report::Held),
         PaneEvent::Exited(_) => Some(Report::Exited),

@@ -267,6 +267,7 @@ raw_enum! {
         WorkspaceIcons => "workspaceIcons",
         SessionIcons => "sessionIcons",
         WorkspaceChevrons => "workspaceChevrons",
+        SessionProgress => "sessionProgress",
     }
 }
 

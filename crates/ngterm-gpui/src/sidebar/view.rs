@@ -42,7 +42,7 @@ use super::{
     DividerDrag, EMPTY_FLAGGED, EMPTY_FLAGGED_ADD, EMPTY_SEARCH_CLEAR, FooterAction, RowDrag, RowGroup, RowKind,
     Sidebar, SidebarRow, context, empty_search_hint,
 };
-use super::{info, menu};
+use super::{info, menu, progress};
 use crate::interface_glyph;
 use crate::row_icon::{self, Glyph, SLOT};
 use crate::status_glyph;
@@ -326,7 +326,7 @@ impl Sidebar {
                     }))
                     .child(div().flex_none().w(px(GAP)))
             })
-            .child(self.name(row, name_ink, available, window, cx))
+            .child(self.name_column(row, name_ink, available, window, cx))
             .child(div().flex_none().w(px(GAP)))
             .when(shows_add, |content| {
                 content.child(Self::add_button(
@@ -347,9 +347,38 @@ impl Sidebar {
             .into_any_element()
     }
 
+    /// The name with the progress bar under the row's last line of text, as wide as the name.
+    fn name_column(
+        &self,
+        row: &SidebarRow,
+        ink: Hsla,
+        available: f32,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let bar = row.progress.map(|shown| {
+            div()
+                .absolute()
+                .left_0()
+                .right_0()
+                .top(px(progress_top(row, self.look, window)))
+                .child(progress::bar(shown, status_glyph::animations_enabled(cx)))
+        });
+        div()
+            .relative()
+            .flex_1()
+            .min_w(px(0.))
+            .h_full()
+            .flex()
+            .items_center()
+            .child(self.name(row, ink, available, window, cx))
+            .children(bar)
+            .into_any_element()
+    }
+
     /// The name, or the rename field while this row is renamed; the full name shows on hover only while the row is too
-    /// narrow for it; a hidden icon's connection notice also shows when the name fits (upstream's
-    /// `updateNameTooltip`).
+    /// narrow for it; a hidden icon's connection notice and a shown progress report also show when the name fits
+    /// (upstream's `updateNameTooltip`).
     fn name(
         &self,
         row: &SidebarRow,
@@ -968,15 +997,30 @@ impl Render for DragPreview {
     }
 }
 
+/// Where the progress bar starts under `row`'s last line of text, from the row's top; the row keeps its height.
+fn progress_top(row: &SidebarRow, look: Look, window: &Window) -> f32 {
+    let height = look.row_height();
+    let (text_end, row_end) = if row.info.is_empty() {
+        let text = info::text_height(look.font_size, window);
+        (f32::midpoint(height, text) - look.metrics().name_lift, height)
+    } else {
+        let line = info::line_height(look, window);
+        (height - look.metrics().info_spacing + line, height + line)
+    };
+    (text_end + progress::TOP_GAP).min(row_end - progress::HEIGHT)
+}
+
 /// Hidden icons give both their slot and spacing to the name/info.
 fn icon_width(row: &SidebarRow) -> f32 {
     if row.icon_visible { SLOT + GAP } else { 0. }
 }
 
 pub(super) fn name_tooltip(row: &SidebarRow, truncated: bool) -> Option<SharedString> {
+    let progress = row.progress.map(|shown| shown.label());
     let parts: Vec<&str> = [
         truncated.then_some(row.label.as_str()),
         row.icon_tooltip.as_deref().filter(|_| !row.icon_visible),
+        progress.as_deref(),
     ]
     .into_iter()
     .flatten()

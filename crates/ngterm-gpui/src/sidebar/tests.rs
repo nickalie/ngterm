@@ -10,9 +10,11 @@ use std::sync::{Arc, Mutex};
 use gpui_kit::{
     Bounds, Entity, Modifiers, MouseButton, Pixels, Point, TestAppContext, VisualTestContext, point, px, size,
 };
+use ngterm_core::model::progress::{PaneProgress, ProgressState, ShownProgress};
 use ngterm_core::model::{AgentIndicator, AgentStatus, NewSession, SidebarMode, WindowLibrary};
 use ngterm_core::persist::AppSettings;
 use ngterm_core::{CoreConfig, CoreState};
+use ngterm_host::fakes::FakeSurface;
 use ngterm_host::{MainLoop, MainLoopClosed, MainTask};
 use ngterm_proto::AppIdentity;
 
@@ -197,6 +199,7 @@ fn session_row(id: Uuid, selected: bool) -> SidebarRow {
         },
         icon_visible: true,
         info: Vec::new(),
+        progress: None,
         status: None,
         icon_tooltip: None,
         tint: None,
@@ -1919,6 +1922,122 @@ fn hiding_each_row_icon_reclaims_its_slot_and_gap_on_live_rows(cx: &mut TestAppC
             }
         });
     }
+}
+
+fn progress(state: ProgressState, percent: Option<u8>) -> PaneProgress {
+    PaneProgress { state, percent }
+}
+
+/// Reports `progress` for `id`'s left pane, whose terminal it starts, and lands it.
+fn put_progress(h: &mut Harness, id: Uuid, progress: Option<PaneProgress>, cx: &mut VisualTestContext) {
+    let session = h.store_mut().session_mut(id).unwrap();
+    if !session.surface.is_present() {
+        session.surface.replace(Box::new(FakeSurface::new("T")));
+    }
+    h.state
+        .core
+        .report_progress(id, "T", progress, std::time::Instant::now());
+    h.settle(cx);
+}
+
+#[gpui_kit::test]
+fn a_progress_report_draws_a_thin_bar_under_the_name_and_keeps_the_rows_height(cx: &mut TestAppContext) {
+    let (library, _) = library();
+    let (mut h, cx) = harness(cx, library, AppSettings::default());
+    let srv = h.id_of("srv", cx);
+    let plain = row_bounds(&h, srv, cx);
+    assert!(cx.debug_bounds("session-progress").is_none());
+    put_progress(&mut h, srv, Some(progress(ProgressState::Pause, Some(50))), cx);
+    let bar = bounds(cx, "session-progress");
+    let fill = bounds(cx, "session-progress-fill");
+    assert_eq!(row_bounds(&h, srv, cx), plain);
+    assert_eq!(bar.size.height, px(progress::HEIGHT));
+    assert!(
+        bar.origin.y > plain.center().y && bar.bottom() <= plain.bottom(),
+        "{bar:?} in {plain:?}"
+    );
+    assert_eq!(fill.origin.x, bar.origin.x);
+    assert!(
+        (fill.size.width - bar.size.width / 2.).abs() <= px(1.),
+        "{fill:?} of {bar:?}"
+    );
+
+    put_info(&mut h, srv, Some("running"));
+    h.settle(cx);
+    let lower = bounds(cx, "session-progress");
+    let line = bounds(cx, "session-info");
+    assert!(lower.origin.y > bar.origin.y && lower.bottom() <= row_bounds(&h, srv, cx).bottom());
+    assert!(lower.origin.y >= line.center().y, "under the info line");
+
+    put_progress(&mut h, srv, None, cx);
+    assert!(cx.debug_bounds("session-progress").is_none());
+}
+
+#[gpui_kit::test]
+fn an_indeterminate_bar_slides_and_stands_still_while_the_desktop_reduces_motion(cx: &mut TestAppContext) {
+    let (library, _) = library();
+    let (mut h, cx) = harness(cx, library, AppSettings::default());
+    let srv = h.id_of("srv", cx);
+    cx.update(|_, cx| cx.set_global(crate::status_glyph::Motion { animations: true }));
+    put_progress(&mut h, srv, Some(progress(ProgressState::Indeterminate, None)), cx);
+    assert!(cx.debug_bounds("session-progress-sliding").is_some());
+    cx.update(|window, cx| {
+        cx.set_global(crate::status_glyph::Motion { animations: false });
+        window.refresh();
+    });
+    h.view.update(cx, |_, cx| cx.notify());
+    cx.run_until_parked();
+    assert!(cx.debug_bounds("session-progress-sliding").is_none());
+    let (bar, still) = (bounds(cx, "session-progress"), bounds(cx, "session-progress-still"));
+    assert!(
+        (still.center().x - bar.center().x).abs() <= px(1.),
+        "{still:?} in {bar:?}"
+    );
+}
+
+#[gpui_kit::test]
+fn hiding_the_session_progress_element_removes_the_bar_alone(cx: &mut TestAppContext) {
+    use ngterm_core::persist::settings::InterfaceElement;
+    use ngterm_core::settings_model::{InterfaceChange, SettingsChange};
+    let (library, _) = library();
+    let (mut h, cx) = harness(cx, library, AppSettings::default());
+    let srv = h.id_of("srv", cx);
+    put_progress(&mut h, srv, Some(progress(ProgressState::Set, Some(42))), cx);
+    for visible in [false, true] {
+        h.state
+            .core
+            .change_settings(SettingsChange::Interface(InterfaceChange::ElementVisible {
+                element: InterfaceElement::SessionProgress,
+                visible,
+            }));
+        h.settle(cx);
+        assert_eq!(cx.debug_bounds("session-progress").is_some(), visible);
+        assert_eq!(h.store().session(srv).unwrap().progress_reports().len(), 1);
+    }
+}
+
+#[gpui_kit::test]
+fn a_report_while_a_rename_is_open_keeps_the_edit(cx: &mut TestAppContext) {
+    let (library, _) = library();
+    let (mut h, cx) = harness(cx, library, AppSettings::default());
+    let srv = h.id_of("srv", cx);
+    begin_rename(&h, cx, srv);
+    h.settle(cx);
+    cx.simulate_input("build");
+    put_progress(&mut h, srv, Some(progress(ProgressState::Set, Some(42))), cx);
+    assert_eq!(editing(&h, cx), (Some(srv), Some("build".to_owned())));
+}
+
+#[test]
+fn a_shown_report_joins_the_names_tooltip() {
+    let mut row = session_row(Uuid::new_v4(), false);
+    row.label = "api".to_owned();
+    row.progress = Some(ShownProgress {
+        pane: ngterm_core::zoom::ZoomSurface::Primary,
+        progress: progress(ProgressState::Set, Some(42)),
+    });
+    assert_eq!(view::name_tooltip(&row, false).as_deref(), Some("left: 42%"));
+    assert_eq!(view::name_tooltip(&row, true).as_deref(), Some("api\nleft: 42%"));
 }
 
 #[test]

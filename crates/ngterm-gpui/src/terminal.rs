@@ -90,6 +90,10 @@ pub(crate) fn run_frame(cx: &mut gpui_kit::VisualTestContext) {
 }
 
 /// What a terminal draws and starts with, from the ghostty config.
+#[expect(
+    clippy::struct_excessive_bools,
+    reason = "each is one ghostty key, independent of the others"
+)]
 #[derive(Debug, Clone, PartialEq)]
 pub struct TerminalConfig {
     pub macos_option_as_alt: Option<ghostty_config::MacosOptionAsAlt>,
@@ -126,6 +130,8 @@ pub struct TerminalConfig {
     pub kitty_image_limit: u64,
     /// `split-divider-color`, `None` for the theme's: the deck's split divider takes it (upstream #829).
     pub split_divider_color: Option<ngterm_core::chrome::Rgb>,
+    /// `progress-style`, which the core takes at the windows' sync.
+    pub progress_style: bool,
 }
 
 /// The keybinds a config loaded, shared by every terminal of it (equal when they are the same load).
@@ -171,6 +177,7 @@ impl TerminalConfig {
             grapheme_width_method: config.grapheme_width_method,
             kitty_image_limit: u64::from(config.image_storage_limit),
             split_divider_color: config.split_divider_color,
+            progress_style: config.progress_style,
         }
     }
 

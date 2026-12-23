@@ -53,6 +53,9 @@ pub const WORKSPACE_ADD_SESSION: Glyph = Glyph::Plus;
 /// The workspace row's disclosure, folded (upstream's `chevron.right`).
 pub const WORKSPACE_CHEVRONS: Glyph = Glyph::Disclosure { expanded: false };
 
+/// A frame with its bottom part set off, the bar under a name (upstream's `rectangle.bottomthird.inset.filled`).
+pub const SESSION_PROGRESS: IconName = IconName::PanelBottom;
+
 /// `element`'s glyph at rest; `None` for a text-only element.
 #[must_use]
 pub fn of(element: InterfaceElement) -> Option<ElementGlyph> {
@@ -78,6 +81,7 @@ pub fn of(element: InterfaceElement) -> Option<ElementGlyph> {
         InterfaceElement::FocusFilter | InterfaceElement::WorkspaceIcons => Row(FOCUS_FILTER),
         InterfaceElement::WorkspaceAddSession => Row(WORKSPACE_ADD_SESSION),
         InterfaceElement::WorkspaceChevrons => Row(WORKSPACE_CHEVRONS),
+        InterfaceElement::SessionProgress => Icon(SESSION_PROGRESS),
     })
 }
 

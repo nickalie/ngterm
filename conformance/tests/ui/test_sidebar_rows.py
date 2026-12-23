@@ -11,6 +11,7 @@ from agterm_conformance.match import (
     sessions,
     workspace_ids,
 )
+from agterm_conformance.recording_program import RecordingProgram
 from agterm_conformance.wait import wait_until
 
 
@@ -272,6 +273,30 @@ def test_session_info_renders_visible_text_below_its_row(ctl, ui):
         ui.find("session-info", role="text", value="expires")
         ui.absent("session-info")
         assert "info" not in find_session(ctl.tree(), sid)
+    finally:
+        assert_ok(ctl.request("session.close", sid))
+
+
+@pytest.mark.since("0.46.0")
+@pytest.mark.covers("ui:session-progress", "field:tree.session.progress")
+def test_a_programs_progress_draws_a_bar_under_its_name(ctl, ui, adapter):
+    sid = _new(ctl)
+    try:
+        assert_ok(ctl.request("session.rename", sid, name="ui-progress-session"))
+        program = RecordingProgram(ctl, ui)
+        assert_ok(ctl.request("session.type", sid, text=f"{program.command}\n"))
+        ui.absent("session-progress")
+        program.write("\x1b]9;4;1;42\x07")
+        bar = ui.find("session-progress", **_valued(adapter, "left: 42%"))
+        row = next(row for row in ui.all("session-row") if ui.text(row) == "ui-progress-session")
+        left, top, width, height = ui.frame(row)
+        bar_left, bar_top, bar_width, bar_height = ui.frame(bar)
+        assert top + height / 2 < bar_top and bar_top + bar_height <= top + height + 1, (ui.frame(row), ui.frame(bar))
+        assert left <= bar_left and bar_left + bar_width <= left + width + 1, (ui.frame(row), ui.frame(bar))
+        program.write("\x1b]9;4;3\x07")
+        ui.find("session-progress", **_valued(adapter, "left: in progress"))
+        program.write("\x1b]9;4;0\x07")
+        ui.absent("session-progress")
     finally:
         assert_ok(ctl.request("session.close", sid))
 

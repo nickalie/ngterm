@@ -102,6 +102,8 @@ gpui_kit::assets::icon_assets!(
     BarIcons,
     [
         PanelLeft,
+        // the Session progress toggle in Settings (`interface_glyph`)
+        PanelBottom,
         RotateCcwClock,
         Bell,
         Grid2x2,

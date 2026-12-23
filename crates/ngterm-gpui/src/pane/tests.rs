@@ -395,6 +395,22 @@ fn exited(held: bool) -> TerminalEvent {
 }
 
 #[test]
+fn a_progress_event_reports_its_state_and_a_removal_ends_it() {
+    let progress = |progress| {
+        let event = TerminalEvent::Pane(PaneEvent::Progress(progress));
+        report(&event, Ran::default(), "box", 12.0, false)
+    };
+    assert_eq!(
+        progress(ngterm_term::Progress::Set(42)),
+        [Report::Progress(Some(PaneProgress {
+            state: ngterm_core::model::progress::ProgressState::Set,
+            percent: Some(42),
+        }))]
+    );
+    assert_eq!(progress(ngterm_term::Progress::Remove), [Report::Progress(None)]);
+}
+
+#[test]
 fn a_pane_events_report_what_the_gtk_build_routed() {
     let shell = Ran::default();
     let command = Ran { command: true };
@@ -414,9 +430,10 @@ fn a_pane_events_report_what_the_gtk_build_routed() {
         "a foreign host is ignored"
     );
     assert_eq!(report(&exited(false), shell, "box", 12.0, false), [Report::Exited]);
-    assert!(
-        report(&exited(true), shell, "box", 12.0, false).is_empty(),
-        "a held login shell waits for a key"
+    assert_eq!(
+        report(&exited(true), shell, "box", 12.0, false),
+        [Report::Progress(None)],
+        "a held login shell waits for a key, its progress over"
     );
     assert_eq!(
         report(&exited(true), command, "box", 12.0, false),

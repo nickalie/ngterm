@@ -9,14 +9,15 @@ use std::time::{SystemTime, UNIX_EPOCH};
 
 use ngterm_proto::AppIdentity;
 use ngterm_proto::tree::{
-    ControlHtmlOverlayNode, ControlHudNode, ControlRemoteOverlayNode, ControlSessionAsk, ControlSessionNode,
-    ControlSurfaceNode, ControlTextChangesNode, ControlTextFilesNode, ControlTextOverlayNode, ControlTextSearchNode,
-    ControlTree, ControlWorkspaceNode,
+    ControlHtmlOverlayNode, ControlHudNode, ControlPaneProgress, ControlRemoteOverlayNode, ControlSessionAsk,
+    ControlSessionNode, ControlSurfaceNode, ControlTextChangesNode, ControlTextFilesNode, ControlTextOverlayNode,
+    ControlTextSearchNode, ControlTree, ControlWorkspaceNode,
 };
 use uuid::Uuid;
 
 use crate::html::{HtmlOverlay, HtmlSource, ReplicaContent};
 use crate::hud::HudSpinner;
+use crate::model::progress::ShownProgress;
 use crate::model::{
     AgentStatus, AppStore, OverlayPane, RemotePresentationState, Session, SessionContent, StatusPane, SurfaceSlot,
     Workspace,
@@ -204,7 +205,17 @@ pub fn session_node(session: &Session, active: bool) -> ControlSessionNode {
     apply_split(&mut node, session);
     apply_status(&mut node, session);
     apply_overlay(&mut node, session);
+    let progress = session.progress_reports();
+    node.progress = (!progress.is_empty()).then(|| progress.into_iter().map(progress_node).collect());
     node
+}
+
+fn progress_node(shown: ShownProgress) -> ControlPaneProgress {
+    ControlPaneProgress {
+        pane: shown.pane.wire_name().to_owned(),
+        state: shown.progress.state.wire_name().to_owned(),
+        percent: shown.progress.percent.map(i64::from),
+    }
 }
 
 /// The overlay read-back: `overlay` and its size for a caller's program, `hud` for a HUD, never both; `paneOverlays`

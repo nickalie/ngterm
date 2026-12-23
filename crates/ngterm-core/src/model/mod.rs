@@ -30,6 +30,7 @@ mod pane_overlay;
 mod panes;
 mod pending_close;
 mod preserve_selection;
+pub mod progress;
 mod recency;
 mod recent_closed;
 mod remote_companions;

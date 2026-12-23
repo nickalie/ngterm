@@ -1112,10 +1112,17 @@ fn a_stopped_server_scratch_stays_shown_and_attaches_again(stop: impl FnOnce(&mu
     row.scratch_command = None;
     row.scratch_surface
         .replace(Box::new(ngterm_host::fakes::FakeSurface::new(token.clone())));
+    let progress = crate::model::progress::PaneProgress {
+        state: crate::model::progress::ProgressState::Error,
+        percent: None,
+    };
+    let core = &mut remote.fixture.core;
+    assert!(core.report_progress(a.id(), &token, Some(progress), std::time::Instant::now()));
 
     assert!(stop(&mut remote.fixture.core, a.id(), &token));
     remote.fixture.core.commit();
     let row = remote.row(a.id());
+    assert!(row.progress_reports().is_empty(), "a stopped attach ends the report");
     assert!(row.scratch_active, "the server's scratch stays shown");
     assert!(
         row.scratch_surface.is_present(),

@@ -21,6 +21,7 @@ use std::ops::Range;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 
+use ngterm_core::model::progress::ShownProgress;
 use ngterm_core::model::{AppStore, SearchHit, Session, SidebarMode, SidebarTint, Workspace};
 use ngterm_core::persist::AppSettings;
 use ngterm_core::persist::settings::{FlaggedViewLayout, InterfaceElement, SessionInfoDisplay};
@@ -45,6 +46,8 @@ pub struct SidebarRow {
     pub icon_visible: bool,
     /// Visible runtime info, gated by the display setting and sidebar view.
     pub info: Vec<SessionInfoSpan>,
+    /// The progress bar under the name; `None` while the terminal on top reports nothing or the setting hides it.
+    pub progress: Option<ShownProgress>,
     /// The agent-status glyph; `None` hides it (idle, and every workspace row).
     pub status: Option<GlyphLook>,
     /// The leading glyph's tooltip: what a remote row's presentation stream is missing, `None` otherwise.
@@ -331,6 +334,7 @@ impl RowBuilder<'_> {
                 .settings
                 .is_interface_element_hidden(InterfaceElement::WorkspaceIcons),
             info: Vec::new(),
+            progress: None,
             status: None,
             icon_tooltip: None,
             tint: workspace.tint,
@@ -439,6 +443,12 @@ impl RowBuilder<'_> {
             } else {
                 Vec::new()
             },
+            progress: session.shown_progress().filter(|_| {
+                !self
+                    .settings
+                    .settings
+                    .is_interface_element_hidden(InterfaceElement::SessionProgress)
+            }),
             status: status_glyph::resolve(&session.agent_indicator, self.settings.settings),
             icon_tooltip: session.presentation_notice(),
             tint: session.tint,

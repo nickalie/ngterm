@@ -8,6 +8,8 @@ use std::fmt;
 
 use ngterm_host::Surface;
 
+use super::progress::ProgressTracker;
+
 pub use crate::pane_env::StatusPane;
 
 /// The physical arrangement of a session's two panes, by its wire name: the user-facing divider direction, so a
@@ -127,43 +129,59 @@ impl PaneRestore {
     }
 }
 
-/// A live terminal slot of a session: empty until the frontend creates the pane's surface, freed exactly once.
+/// A live terminal slot of a session: empty until the frontend creates the pane's surface, freed exactly once. The
+/// terminal's progress report lives with it, and goes when the terminal leaves the slot.
 #[derive(Default)]
-pub struct SurfaceSlot(Option<Box<dyn Surface>>);
+pub struct SurfaceSlot {
+    surface: Option<Box<dyn Surface>>,
+    progress: ProgressTracker,
+}
 
 impl SurfaceSlot {
     /// Whether the slot holds a surface.
     #[must_use]
     pub fn is_present(&self) -> bool {
-        self.0.is_some()
+        self.surface.is_some()
     }
 
     /// The surface, when present.
     #[must_use]
     pub fn get(&self) -> Option<&dyn Surface> {
-        self.0.as_deref()
+        self.surface.as_deref()
     }
 
     /// The surface for mutation, when present.
     pub fn get_mut(&mut self) -> Option<&mut (dyn Surface + 'static)> {
-        self.0.as_deref_mut()
+        self.surface.as_deref_mut()
     }
 
     /// Puts `surface` in the slot, returning the one it held so the caller decides its fate.
     pub fn replace(&mut self, surface: Box<dyn Surface>) -> Option<Box<dyn Surface>> {
-        self.0.replace(surface)
+        self.progress.clear();
+        self.surface.replace(surface)
     }
 
     /// Empties the slot without freeing the surface, for a move into another slot.
     pub fn take(&mut self) -> Option<Box<dyn Surface>> {
-        self.0.take()
+        self.progress.clear();
+        self.surface.take()
     }
 
     /// Frees the surface the slot holds, if any, and empties the slot.
     pub fn teardown(&mut self) {
-        if let Some(surface) = self.0.take() {
+        if let Some(surface) = self.take() {
             surface.teardown();
         }
+    }
+
+    /// The progress report of the terminal the slot holds.
+    #[must_use]
+    pub fn progress(&self) -> &ProgressTracker {
+        &self.progress
+    }
+
+    pub(crate) fn progress_mut(&mut self) -> &mut ProgressTracker {
+        &mut self.progress
     }
 }
 

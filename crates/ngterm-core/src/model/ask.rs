@@ -10,6 +10,7 @@ use ngterm_proto::{AskButton, ControlAskOutcome, ControlAskResult};
 use uuid::Uuid;
 
 use super::ask_form::{AskChoiceForm, AskDraft, AskForm, AskInputForm, AskInputMode};
+use super::progress::ProgressTracker;
 use super::{AppStore, OverlayPane, Session};
 use crate::remote::frames::PresentationAskAnswer;
 
@@ -449,6 +450,10 @@ impl AppStore {
         self.dispose_session_mailboxes(session);
         self.cancel_pending_ask(session);
         self.release_remote_overlays(session);
+        // an undoable close keeps the terminals, whose reports would come back stale
+        if let Some(leaving) = self.session_mut(session) {
+            leaving.change_progress(ProgressTracker::clear);
+        }
     }
 
     /// Cancels every session's pending ask (a window going away, the app quitting).

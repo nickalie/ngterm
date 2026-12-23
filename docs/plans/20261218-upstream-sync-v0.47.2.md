@@ -329,13 +329,13 @@ choose one as `keymap` does for its other ⌘ chords and record it.
 restore: a pane with no terminal has no progress.
 **Conformance:** `tree.session.progress`, id `session-progress`; `since("0.46.0")`. Sequences go through a real pane.
 
-- [ ] Read OSC 9;4 from each pane, the scratch and program overlays. Keep one state for each pane.
-- [ ] A state ends 15 s after its last report. Percent changes go out a maximum of once each 100 ms, and the last one
+- [x] Read OSC 9;4 from each pane, the scratch and program overlays. Keep one state for each pane.
+- [x] A state ends 15 s after its last report. Percent changes go out a maximum of once each 100 ms, and the last one
   is never lost.
-- [ ] A clear occurs for the reasons that upstream lists (end of the program, restart, close). `progress-style =
+- [x] A clear occurs for the reasons that upstream lists (end of the program, restart, close). `progress-style =
   false` in the ghostty config stops the bars.
-- [ ] Settings > Interface can hide the bar. Reduced motion stops the animation.
-- [ ] Checks: `cargo test` and clippy for `ngterm-core`, `ngterm-gpui`, `ngterm-headless`; new tests for the new code,
+- [x] Settings > Interface can hide the bar. Reduced motion stops the animation.
+- [x] Checks: `cargo test` and clippy for `ngterm-core`, `ngterm-gpui`, `ngterm-headless`; new tests for the new code,
   with the Swift cases named above; the conformance cases of the Conformance line; the Windows and macOS jobs of CI
   for the code that is different on these OSes.
 

@@ -100,6 +100,7 @@ pub use commands::notify::{
 };
 pub use commands::overlay::LineChannel;
 pub use commands::process::{CorePoster, CoreTask, ProcessHost, widened_path};
+pub use commands::progress::ProgressTimer;
 pub use commands::recent::NO_RECENT_ITEMS;
 pub use commands::relaunch::{EXIT_CAPTURE_BUDGET, EXIT_LISTING_TIMEOUT, PaneSpawn};
 pub use commands::surface::POLL_INTERVAL;

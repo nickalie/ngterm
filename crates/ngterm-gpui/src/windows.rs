@@ -156,6 +156,8 @@ impl Windows {
         state.core.reconcile_dashboards();
         self.reseat_mirrors(&mut state.core, cx);
         let mut resettle = self.replace_panes(&mut state.core, cx);
+        // before the views read the rows
+        resettle |= state.core.set_progress_style(self.env.config.borrow().progress_style);
         let built = self.open_and_close(&mut state.core, cx);
         for ui in self.shown.values() {
             let synced = ui

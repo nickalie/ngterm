@@ -27,6 +27,7 @@
 use std::cell::Cell;
 use std::path::PathBuf;
 use std::rc::Rc;
+use std::time::Instant;
 
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::{
@@ -736,11 +737,25 @@ impl Route {
         match event {
             TerminalEvent::Pane(ngterm_term::PaneEvent::Exited(status)) if status.held => {
                 post(&self.poster, move |state: &mut AppState| {
-                    if state.core.replica_overlay_held(session, pane, generation) {
+                    let held = state.core.replica_overlay_held(session, pane, generation);
+                    let cleared = state
+                        .core
+                        .report_overlay_progress(session, pane, generation, None, Instant::now());
+                    if held || cleared {
                         state.settle();
                     }
                 });
                 self.hold_until_key();
+            }
+            TerminalEvent::Pane(ngterm_term::PaneEvent::Progress(progress)) => {
+                let progress = progress.reported();
+                post(&self.poster, move |state: &mut AppState| {
+                    let changed =
+                        state
+                            .core
+                            .report_overlay_progress(session, pane, generation, progress, Instant::now());
+                    state.progress_reported(changed);
+                });
             }
             TerminalEvent::Pane(ngterm_term::PaneEvent::Exited(_)) => {
                 post_exit(&self.poster, session, generation, pane);

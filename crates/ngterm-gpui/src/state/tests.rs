@@ -7,6 +7,7 @@ use std::time::Duration;
 use ngterm_core::PaneRole;
 use ngterm_core::events::{EventCursor, ReadOptions};
 use ngterm_core::link_policy::{ClickIntent, ClickOrigin};
+use ngterm_core::model::progress::{PaneProgress, ProgressState};
 use ngterm_core::model::{NewSession, WindowLibrary};
 use ngterm_core::persist::{LibraryPersistence, SAVE_DEBOUNCE};
 use ngterm_core::{CoreConfig, CoreState};
@@ -329,6 +330,75 @@ fn state_with_terminal() -> (AppState, Uuid, Uuid) {
         .surface
         .replace(Box::new(FakeSurface::new("T")));
     (AppState::new(core(library, None)), window, session)
+}
+
+/// The percent the pane of `state_with_terminal` shows.
+fn shown_percent(state: &AppState, session: Uuid) -> Option<u8> {
+    let found = state.core.library().active_store().unwrap().session(session).unwrap();
+    found.shown_progress().and_then(|shown| shown.progress.percent)
+}
+
+#[test]
+fn a_queued_percent_lands_with_the_tick_and_an_unchanged_report_leaves_the_windows_alone() {
+    let (mut state, _, session) = state_with_terminal();
+    let (main_loop, _held) = record(&mut state);
+    let poster = state.poster.clone();
+    let report = |percent| {
+        let progress = PaneProgress {
+            state: ProgressState::Set,
+            percent: Some(percent),
+        };
+        let claim = crate::pane::ExitClaim::default();
+        crate::pane::post_report(
+            &poster,
+            session,
+            "T",
+            crate::pane::Report::Progress(Some(progress)),
+            NotifyFocus::default(),
+            &claim,
+        );
+    };
+    report(1);
+    report(2);
+    let mut tasks = main_loop.take();
+    assert_eq!(tasks.len(), 2);
+    tasks.remove(0).1(&mut state);
+    assert_eq!(shown_percent(&state, session), Some(1));
+    main_loop.take();
+    state.take_unchanged();
+    tasks.remove(0).1(&mut state);
+    assert_eq!(shown_percent(&state, session), Some(1));
+    assert!(state.take_unchanged());
+
+    let (delay, tick) = main_loop.take().pop().expect("the tick is armed");
+    assert!(delay.unwrap() <= Duration::from_millis(100));
+    std::thread::sleep(Duration::from_millis(110));
+    tick(&mut state);
+    assert_eq!(shown_percent(&state, session), Some(2), "without another report");
+}
+
+#[test]
+fn a_replaced_terminals_progress_leaves_its_successor_alone() {
+    let (mut state, _, session) = state_with_terminal();
+    let (main_loop, _held) = record(&mut state);
+    let claim = crate::pane::ExitClaim::default();
+    let progress = PaneProgress {
+        state: ProgressState::Set,
+        percent: Some(5),
+    };
+    crate::pane::post_report(
+        &state.poster.clone(),
+        session,
+        "T",
+        crate::pane::Report::Progress(Some(progress)),
+        NotifyFocus::default(),
+        &claim,
+    );
+    claim.claim();
+    for (_, task) in main_loop.take() {
+        task(&mut state);
+    }
+    assert_eq!(shown_percent(&state, session), None);
 }
 
 #[test]

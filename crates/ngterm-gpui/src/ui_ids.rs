@@ -29,7 +29,6 @@ const PENDING: &[&str] = &[
     "settings-phones-renew",
     "settings-phones-added",
     "settings-input-source-mode",
-    "session-progress",
     "back-button",
     "forward-button",
     "settings-phones-sshd-program",

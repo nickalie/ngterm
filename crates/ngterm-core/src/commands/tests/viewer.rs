@@ -18,6 +18,7 @@ use super::{Fixture, args, failure, wire};
 use crate::Core;
 use crate::live::daemon_name;
 use crate::model::StatusPane;
+use crate::model::progress::{PaneProgress, ProgressState};
 use crate::remote::reconnect::RemoteLinkNotice;
 use crate::remote::tree::{RemoteCommandResult, RemoteCommandRunner};
 use crate::remote::{LinkKey, PresentationLink, PresentationTransport};
@@ -2179,6 +2180,24 @@ fn a_new_shell_ends_the_wait_of_a_pane_that_backs_off() {
 }
 
 // MARK: - reconnecting
+
+#[test]
+fn a_lost_link_ends_the_panes_progress_report() {
+    let mut viewer = viewer_with(false);
+    let session = viewer.session;
+    let pane = viewer.session().pane_identity;
+    let token = wire(pane);
+    let progress = PaneProgress {
+        state: ProgressState::Indeterminate,
+        percent: None,
+    };
+    let core = &mut viewer.fixture.core;
+    assert!(core.report_progress(session, &token, Some(progress), Instant::now()));
+    let nonce = core.live.leads.nonce(pane).unwrap().to_owned();
+    let lost = crate::PaneReport::Title(RemoteLinkNotice::title(&nonce));
+    assert!(core.report_pane(session, &token, &lost));
+    assert!(viewer.session().progress_reports().is_empty());
+}
 
 #[test]
 fn a_lost_link_waits_probes_with_backoff_and_attaches_the_pane_again() {

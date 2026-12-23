@@ -13,7 +13,7 @@ diagnostics. The typed model (`GhosttyConfig`, `model.rs`) carries only a subset
 "ghostty config key not supported; ignored" arms of `GhosttyConfig::apply` (logged at debug level) and change nothing.
 A user who sets one gets Ghostty's default behavior, or ngterm's own behavior where ngterm owns the feature.
 
-147 keys are in that state. The list comes from the key table itself: each key in `known_keys()` was applied to a
+146 keys are in that state. The list comes from the key table itself: each key in `known_keys()` was applied to a
 default `GhosttyConfig`, and the keys the model refused were collected. Three more keys miss the model but are read
 elsewhere, so they are not listed: `keybind` (`binds.rs`), `config-file` (the loader's includes) and `command`
 (`ngterm-gpui` `session_host.rs`, a pane's default program).
@@ -45,7 +45,7 @@ this build, not to Linux.
 |---|---:|---|
 | honored by the GTK build | 49 | deferred work (the backlog item) |
 | macOS only | 31 | no Linux meaning; revisit with a macOS port |
-| Ghostty app-runtime keys the GTK build did not honor | 63 | not a parity gap; ngterm owns the UI they shape |
+| Ghostty app-runtime keys the GTK build did not honor | 62 | not a parity gap; ngterm owns the UI they shape |
 | not in the GTK build's Ghostty (new at the pin) | 3 | not a parity gap |
 | CLI only | 1 | no effect in a config file, in Ghostty too |
 
@@ -162,7 +162,7 @@ Ghostty's default when the key is unset (Option is Alt on the U.S. layouts only,
 | `quick-terminal-animation-duration` | the quick terminal's slide animation | macOS app ("only implemented on macOS") |
 | `quick-terminal-space-behavior` | the quick terminal across Spaces | macOS app |
 
-## 3. Ghostty app-runtime keys the GTK build did not honor (63)
+## 3. Ghostty app-runtime keys the GTK build did not honor (62)
 
 Ghostty's own GTK app runtime (or both of its runtimes) reads these keys. The GTK build ran the embedded runtime, and
 `agterm-gtk` did not read them, so setting them changed nothing there either. Several of them shape UI that ngterm
@@ -195,7 +195,6 @@ draws itself, after upstream: windows, titlebar, sidebar, splits, quick terminal
 | `bell-features` | what the bell does (system sound, audio file, attention, title, border) | `apprt/gtk/class/{application,surface,window}.zig`; the GTK build handled `RingBell` its own way |
 | `bell-audio-path` | the bell's audio file | `apprt/gtk/class/application.zig` |
 | `bell-audio-volume` | the bell's volume | `apprt/gtk/class/application.zig` |
-| `progress-style` | show OSC 9;4 progress as a bar | `apprt/gtk/class/surface.zig`; ngterm draws its own progress |
 | `resize-overlay` | show the grid size while resizing | `apprt/gtk/class/surface.zig` |
 | `resize-overlay-position` | where it shows | `apprt/gtk/class/surface.zig` |
 | `resize-overlay-duration` | how long it shows | `apprt/gtk/class/surface.zig` |

@@ -558,6 +558,8 @@ pub struct GhosttyConfig {
     pub title: Option<String>,
     /// `split-divider-color`: the split divider's color, `None` for the theme's ([`crate::chrome::split_divider_color`]).
     pub split_divider_color: Option<Rgb>,
+    /// `progress-style`: OSC 9;4 reports show as a bar.
+    pub progress_style: bool,
 }
 
 /// `image-storage-limit`'s default: 320 MB.
@@ -591,6 +593,7 @@ impl Default for GhosttyConfig {
             keybind: Keybinds::defaults(),
             title: None,
             split_divider_color: None,
+            progress_style: true,
         }
     }
 }
@@ -745,6 +748,7 @@ impl GhosttyConfig {
             }
             "title" => self.title = value.map(str::to_owned),
             "split-divider-color" => self.split_divider_color = value.and_then(|value| parse_color(value).ok()),
+            "progress-style" => self.progress_style = bool_or(value, true),
             "link-url" => self.link.url = bool_or(value, true),
             "link-previews" => self.link.previews = enum_or(value, LinkPreviews::default()),
             _ => return false,

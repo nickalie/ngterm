@@ -5,6 +5,7 @@ instance; every test builds the sessions it needs."""
 
 import pytest
 from agterm_conformance.match import assert_absent, assert_error, assert_ok, find_session, session_ids, window_ids
+from agterm_conformance.recording_program import RecordingProgram
 
 NEVER_ISSUED = "6F1F3F0E-4A3B-4C58-9D0E-0D6F3C1F2A10"
 BUTTONS = [{"id": "a", "label": "A"}]
@@ -52,6 +53,60 @@ def test_a_progress_write_shows_in_the_tree_and_emits_its_transitions(ctl, sessi
 def test_a_progress_write_checks_its_arguments_first(ctl, session, args, error):
     assert_error(ctl.request("session.progress", session, **args), f"session.progress: {error}")
     assert_absent(find_session(ctl.tree(), session), "progress")
+
+
+@pytest.mark.since("0.46.0")
+@pytest.mark.covers("field:tree.session.progress")
+def test_a_programs_progress_shows_in_the_tree_until_it_ends(ctl, session):
+    """OSC 9;4 from a program in a real pane: each state with its percent, a removal, and a closed pane."""
+    program = RecordingProgram(ctl, None)
+    assert_ok(ctl.request("session.split", session, mode="on"))
+    ctl.wait_mounted(session, "right")
+    assert_ok(ctl.request("session.type", session, pane="right", text=f"{program.command}\n"))
+
+    def wait_reported(expected):
+        ctl.wait_tree(lambda tree: find_session(tree, session).get("progress") == expected)
+
+    for sequence, report in (
+        ("1;42", {"state": "set", "percent": 42}),
+        ("2", {"state": "error"}),
+        ("2;7", {"state": "error", "percent": 7}),
+        ("3", {"state": "indeterminate"}),
+        ("4;60", {"state": "pause", "percent": 60}),
+    ):
+        program.write(f"\x1b]9;4;{sequence}\x07")
+        wait_reported([{"pane": "right", **report}])
+    program.write("\x1b]9;4;0\x07")
+    wait_reported(None)
+    program.write("\x1b]9;4;3\x07")
+    wait_reported([{"pane": "right", "state": "indeterminate"}])
+    assert_ok(ctl.request("session.split.close", session))
+    wait_reported(None)
+
+
+@pytest.mark.since("0.46.0")
+@pytest.mark.covers("field:tree.session.progress", "config.reload")
+def test_progress_style_false_ends_the_reports_and_drops_later_ones(ctl, session):
+    program = RecordingProgram(ctl, None)
+    assert_ok(ctl.request("session.type", session, text=f"{program.command}\n"))
+    program.write("\x1b]9;4;3\x07")
+    reported = [{"pane": "left", "state": "indeterminate"}]
+    ctl.wait_tree(lambda tree: find_session(tree, session).get("progress") == reported)
+    config = ctl.instance.state_dir / "config" / "ghostty.conf"
+    original = config.read_text(encoding="utf-8")
+    try:
+        config.write_text(f"{original}\nprogress-style = false\n", encoding="utf-8")
+        assert_ok(ctl.request("config.reload"))
+        ctl.wait_tree(lambda tree: "progress" not in find_session(tree, session))
+        program.write("\x1b]9;4;1;5\x07\x1b]2;after-the-report\x07")
+        # the title comes after the report, so the report was read by then
+        ctl.wait_tree(lambda tree: find_session(tree, session).get("title") == "after-the-report")
+        assert_absent(find_session(ctl.tree(), session), "progress")
+    finally:
+        config.write_text(original, encoding="utf-8")
+        assert_ok(ctl.request("config.reload"))
+    program.write("\x1b]9;4;3\x07")
+    ctl.wait_tree(lambda tree: find_session(tree, session).get("progress") == reported)
 
 
 # -- ask.agent and the held questions

@@ -890,6 +890,63 @@ fn land_and_drain_deliver_real_terminal_reports_then_remove_closed_panes() {
 
 #[cfg(unix)]
 #[test]
+fn a_real_panes_progress_reaches_the_tree_and_goes_with_the_program() {
+    let (mut state, main_loop, session) = fixture();
+    let window = state.core.library().active_window_id().unwrap();
+    let found = state
+        .core
+        .library_mut()
+        .store_mut(window)
+        .unwrap()
+        .session_mut(session)
+        .unwrap();
+    found.launch.command =
+        Some("printf '\\033]9;4;1;41\\007\\033]9;4;1;42\\007'; read -r _; printf '\\033]9;4;0\\007'; read -r _".into());
+    let config = ngterm_core::ghostty_config::GhosttyConfig::default();
+    let (sender, wake) = std::sync::mpsc::channel();
+    *state.panes.borrow_mut() = Panes::new(
+        PaneEnvironment {
+            socket: "private.sock".into(),
+            program_version: "test".into(),
+            host: ngterm_term::Host::new(&config, Some("/bin/sh".into()), None, None),
+            config,
+            grid: (80, 24),
+            hostname: "box".into(),
+        },
+        Arc::new(move |session, token| {
+            let _ = sender.send((session, token));
+        }),
+    );
+    state.land();
+    let progress = |state: &mut HeadlessState| {
+        let tree = state.handle_request(&Request {
+            cmd: Command::Tree,
+            target: None,
+            args: None,
+        });
+        let tree = serde_json::to_value(tree.response).unwrap();
+        tree["result"]["tree"]["workspaces"][0]["sessions"][0]["progress"].clone()
+    };
+    let until = |state: &mut HeadlessState, wanted: serde_json::Value| {
+        let deadline = Instant::now() + Duration::from_secs(10);
+        while progress(state) != wanted {
+            assert!(Instant::now() < deadline, "the tree never shows {wanted}");
+            if let Ok((session, token)) = wake.recv_timeout(Duration::from_millis(20)) {
+                state.drain_pane(session, &token);
+            }
+            main_loop.drain(state);
+        }
+    };
+    // 42 comes inside the interval after 41, so only the tick can publish it
+    until(&mut state, json!([{"pane": "left", "state": "set", "percent": 42}]));
+    let typed = state.handle_request(&session_request(SessionCmd::Type, session, json!({"text": "\n"})));
+    assert!(typed.response.ok, "{typed:?}");
+    until(&mut state, serde_json::Value::Null);
+    state.teardown();
+}
+
+#[cfg(unix)]
+#[test]
 fn a_followers_poll_leaves_the_terminals_to_the_next_task() {
     let polls = [
         Request::new(Command::Events(ngterm_proto::command::EventsCmd::Read)),

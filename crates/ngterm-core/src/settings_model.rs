@@ -639,6 +639,7 @@ impl InterfaceElement {
                 | Self::WorkspaceIcons
                 | Self::SessionIcons
                 | Self::WorkspaceChevrons
+                | Self::SessionProgress
         )
     }
 
@@ -695,6 +696,7 @@ impl InterfaceElement {
             Self::WorkspaceIcons => "Workspace icons",
             Self::SessionIcons => "Session icons",
             Self::WorkspaceChevrons => "Workspace chevrons",
+            Self::SessionProgress => "Session progress",
         }
     }
 }

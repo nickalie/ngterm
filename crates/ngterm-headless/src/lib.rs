@@ -363,11 +363,12 @@ pub fn run(options: &Options) -> i32 {
         socket: socket.clone(),
         catalog_id,
     };
-    let core = match launch_core(decision, &runtime, resources.as_deref(), &poster, launch) {
+    let mut core = match launch_core(decision, &runtime, resources.as_deref(), &poster, launch) {
         Ok(core) => core,
         Err(refused) => return refused.exit(),
     };
     let config = terminal_config(env, resources.as_deref());
+    core.set_progress_style(config.progress_style);
     let opener = ngterm_term::opener::installed(&runtime.state_dir, bin_dir().as_deref());
     let host = Host::new(&config, runtime.login_shell.clone(), resources, bin_dir()).with_opener(opener);
     let environment = PaneEnvironment {

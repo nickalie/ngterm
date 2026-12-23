@@ -576,6 +576,7 @@ impl AppState {
         self.arm_auto_follow();
         self.arm_hud_timers();
         self.arm_info_timers();
+        self.arm_progress_tick();
         self.arm_job_expiries();
         self.arm_page_claim_expiries();
         self.arm_replica_text_steps();
@@ -656,6 +657,37 @@ impl AppState {
             if main_loop.post_after(timer.delay, task).is_err() {
                 tracing::debug!("info auto-hide dropped: the loop is closed");
             }
+        }
+    }
+
+    /// Lands a progress report's outcome: a settle when it changed what the rows show, else only the tick a queued
+    /// percent waits for, the windows left alone at the program's rate.
+    pub fn progress_reported(&mut self, changed: bool) {
+        if self.quitting {
+            return;
+        }
+        if changed {
+            self.settle();
+        } else {
+            self.landing = Landing::Skip;
+            self.arm_progress_tick();
+        }
+    }
+
+    /// Arms the core's next progress tick, when it is due before the one armed already.
+    fn arm_progress_tick(&mut self) {
+        let Some(main_loop) = self.poster.upgrade() else {
+            return;
+        };
+        let Some(timer) = self.core.take_progress_timer(Instant::now()) else {
+            return;
+        };
+        let task = Box::new(move |state: &mut Self| {
+            let changed = state.core.fire_progress_tick(timer, Instant::now());
+            state.progress_reported(changed);
+        });
+        if main_loop.post_after(timer.delay, task).is_err() {
+            tracing::debug!("progress tick dropped: the loop is closed");
         }
     }
 

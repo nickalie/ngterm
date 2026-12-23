@@ -71,6 +71,7 @@ mod panes;
 mod paste_hud;
 mod pending_journal;
 mod pick;
+mod progress;
 mod quick;
 mod recent;
 mod registered_ahead;

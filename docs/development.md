@@ -431,6 +431,11 @@ and how this build does it where the OS matters:
   omitting `--hide-after` cancels an earlier expiry. The line is never saved or duplicated. Attached sessions mirror
   the origin's line unless a local line overrides it. Settings ▸ Interface ▸ Session info chooses Always, Flagged or
   Off without clearing the value; Workspace Icons and Session Icons independently control the two row icon kinds.
+- Progress bars (v0.46): a program that reports progress (OSC 9;4) gets a thin bar under its session's name, for the
+  terminal on top: the focused pane, the scratch or a program overlay. The `tree` command lists the report of each
+  terminal under `progress`. A report ends when its program removes it or ends, or 15 seconds after the last one.
+  Settings ▸ Interface ▸ Session progress hides the bar, and `progress-style = false` in the ghostty config drops the
+  reports.
 - Local document pages (v0.40): `session overlay open --image FILE` embeds PNG, JPEG, GIF or WebP with natural
   aspect sizing; `--markdown FILE` renders Markdown with highlighted code, task lists and heading anchors. Markdown
   embeds eligible pictures from its own folder and fetches nothing from the network; raw HTML displays as text.

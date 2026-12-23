@@ -197,6 +197,8 @@ pub struct Core {
     pub(crate) attach_intent_run: Option<commands::attach_intent::IntentRun>,
     /// The frontend's updater ([`commands::update`]).
     pub(crate) updates: commands::update::UpdateRuntime,
+    /// The terminals' progress reports ([`commands::progress`]).
+    pub(crate) progress: commands::progress::ProgressRuntime,
 }
 
 /// The `tree` result: `{"tree": {...}}`.
@@ -299,6 +301,7 @@ impl Core {
             pending_close_journal: None,
             attach_intent_run: None,
             updates: commands::update::UpdateRuntime::default(),
+            progress: commands::progress::ProgressRuntime::default(),
         };
         core.arm_restored_leads();
         core.sync_session_naming();

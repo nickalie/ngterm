@@ -18,6 +18,7 @@ mod drag;
 mod info;
 mod look;
 mod menu;
+mod progress;
 mod rows;
 mod view;
 

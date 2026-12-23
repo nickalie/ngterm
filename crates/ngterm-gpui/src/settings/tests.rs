@@ -263,19 +263,18 @@ fn the_interface_tab_offers_the_overlays_button_off_and_ends_the_sidebar_with_mu
         matches!(toggle.control, Control::Toggle { on: false, .. }),
         "off by default"
     );
-    // #909: the eight element toggles fill the grid, and the info picker and the multi-window toggle share its last row
+    // the nine element toggles and the multi-window toggle fill the grid, and the info picker has the row after it
     let sidebar = &sections[1];
     let ids: Vec<&str> = sidebar.rows().map(|item| item.id.as_str()).collect();
-    assert_eq!(ids.len(), 10);
-    assert!(ids[..8].iter().all(|id| id.starts_with("settings-interface-")));
-    assert_eq!(ids[7], "settings-interface-workspaceChevrons");
+    assert_eq!(ids.len(), 11);
+    assert!(ids[..9].iter().all(|id| id.starts_with("settings-interface-")));
+    assert_eq!(ids[8], "settings-interface-sessionProgress");
     assert_eq!(
-        ids[8..],
-        ["settings-session-info-display", "settings-auto-hide-inactive-sidebars"],
-        "the section's last row"
+        ids[9..],
+        ["settings-auto-hide-inactive-sidebars", "settings-session-info-display"]
     );
     assert!(sidebar.fill.is_none() && sidebar.trailing.is_empty());
-    let multi_window = sidebar.rows().last().unwrap();
+    let multi_window = sidebar.rows().nth(9).unwrap();
     assert_eq!(multi_window.title, "Active window only");
     assert_eq!(
         multi_window.leading,
@@ -1592,7 +1591,7 @@ fn a_long_picker_value_truncates_inside_its_half(cx: &mut TestAppContext) {
 }
 
 /// The upstream Interface layout keeps the row toggles, the info picker, the multi-window toggle and Size on screen
-/// (upstream's `testInterfaceTabFits…`, the chevrons toggle hittable), the picker and the toggle sharing the last row.
+/// (upstream's `testInterfaceTabFits…`), the multi-window toggle beside the last element's and the picker under both.
 #[gpui_kit::test]
 fn the_interface_grid_keeps_the_info_picker_and_quick_terminal_size_visible(cx: &mut TestAppContext) {
     let (mut h, cx) = harness(cx, AppSettings::default());
@@ -1602,6 +1601,7 @@ fn the_interface_grid_keeps_the_info_picker_and_quick_terminal_size_visible(cx: 
         "settings-interface-workspaceIcons",
         "settings-interface-sessionIcons",
         "settings-interface-workspaceChevrons",
+        "settings-interface-sessionProgress",
         "settings-session-info-display",
         "settings-auto-hide-inactive-sidebars",
         "settings-quick-terminal-size",
@@ -1624,18 +1624,18 @@ fn the_interface_grid_keeps_the_info_picker_and_quick_terminal_size_visible(cx: 
         size_before_scroll,
         "Interface fits without scrolling"
     );
-    let chevrons = bounds(cx, "settings-interface-workspaceChevrons");
+    let last = bounds(cx, "settings-interface-sessionProgress");
     let picker = bounds(cx, "settings-session-info-display");
     let multi_window = bounds(cx, "settings-auto-hide-inactive-sidebars");
     assert!(
-        picker.center().y > chevrons.center().y,
+        picker.center().y > last.center().y,
         "the picker opens the row after the grid"
     );
     assert!(
-        (picker.center().y - multi_window.center().y).abs() < px(1.),
-        "one row: {picker:?} {multi_window:?}"
+        (last.center().y - multi_window.center().y).abs() < px(1.),
+        "one row: {last:?} {multi_window:?}"
     );
-    assert!(multi_window.origin.x > picker.origin.x);
+    assert!(multi_window.origin.x > last.origin.x);
     click(cx, "settings-session-info-display");
     h.settle(cx);
     cx.simulate_keystrokes("down down enter");

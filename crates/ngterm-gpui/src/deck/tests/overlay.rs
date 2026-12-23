@@ -258,6 +258,50 @@ fn an_overlay_launches_with_its_programs_legacy_keys(cx: &mut TestAppContext) {
 }
 
 #[gpui_kit::test]
+fn an_overlays_progress_shows_on_the_row_until_its_program_ends(cx: &mut TestAppContext) {
+    let (mut h, session, _) = overlay_harness(cx);
+    // the loop would run the report's 15 s tick at once
+    *h.posted.1.lock().unwrap() = Some(Vec::new());
+    for pane in [None, Some("left")] {
+        h.dispatch(Command::Session(SessionCmd::OverlayOpen), session, |args| {
+            args.command = Some("exec cat".to_owned());
+            args.pane = pane.map(str::to_owned);
+        });
+        h.turn();
+        let emit = |h: &mut Harness<'_>, event: ngterm_term::PaneEvent| {
+            h.deck.update(h.cx, |deck, cx| {
+                let overlays = deck.page(session).unwrap().overlays();
+                let terminal = match pane {
+                    None => overlays.program().unwrap().terminal(),
+                    Some(_) => overlays.panes()[0].terminal(),
+                };
+                terminal.update(cx, |_, cx| cx.emit(TerminalEvent::Pane(event)));
+            });
+            h.turn();
+        };
+        let label = |h: &Harness<'_>| h.session(session).shown_progress().map(|shown| shown.label());
+        emit(&mut h, ngterm_term::PaneEvent::Progress(ngterm_term::Progress::Set(42)));
+        let expected = if pane.is_none() {
+            "overlay: 42%"
+        } else {
+            "overlay-left: 42%"
+        };
+        assert_eq!(label(&h).as_deref(), Some(expected));
+        let held = ngterm_term::ExitStatus {
+            code: 0,
+            signal: None,
+            held: true,
+        };
+        emit(&mut h, ngterm_term::PaneEvent::Exited(held));
+        assert_eq!(label(&h), None, "a held program's report is over: {pane:?}");
+        h.dispatch(Command::Session(SessionCmd::OverlayClose), session, |args| {
+            args.pane = pane.map(str::to_owned);
+        });
+        h.turn();
+    }
+}
+
+#[gpui_kit::test]
 fn a_held_program_waits_for_a_key_before_its_overlay_closes(cx: &mut TestAppContext) {
     let (mut h, session, _) = overlay_harness(cx);
     h.dispatch(Command::Session(SessionCmd::OverlayOpen), session, |args| {

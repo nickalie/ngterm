@@ -29,6 +29,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::Sender;
 use std::sync::{Arc, Mutex, PoisonError};
 
+use ngterm_core::model::progress::{PaneProgress, ProgressState};
 use ngterm_core::title_admission::{TitleAdmission, is_notice};
 use ngterm_ghostty_vt as vt;
 use vt::ReadScope;
@@ -142,6 +143,21 @@ pub enum Progress {
     Error(Option<u8>),
     Indeterminate,
     Pause(Option<u8>),
+}
+
+impl Progress {
+    /// The report as the model holds it; `None` for a removal.
+    #[must_use]
+    pub fn reported(self) -> Option<PaneProgress> {
+        let (state, percent) = match self {
+            Self::Remove => return None,
+            Self::Set(percent) => (ProgressState::Set, Some(percent)),
+            Self::Error(percent) => (ProgressState::Error, percent),
+            Self::Indeterminate => (ProgressState::Indeterminate, None),
+            Self::Pause(percent) => (ProgressState::Pause, percent),
+        };
+        Some(PaneProgress { state, percent })
+    }
 }
 
 /// What a program says it is doing (OSC 7501).
@@ -662,5 +678,20 @@ mod tests {
             effects.answer(&request(vt::ClipboardLocation::Standard, &[b"text/plain"], false)),
             vt::ClipboardReadReply::Denied
         );
+    }
+
+    #[test]
+    fn a_progress_report_keeps_its_state_and_percent_and_a_removal_is_none() {
+        let of = |state, percent| Some(PaneProgress { state, percent });
+        for (progress, reported) in [
+            (Progress::Remove, None),
+            (Progress::Set(42), of(ProgressState::Set, Some(42))),
+            (Progress::Error(None), of(ProgressState::Error, None)),
+            (Progress::Error(Some(7)), of(ProgressState::Error, Some(7))),
+            (Progress::Indeterminate, of(ProgressState::Indeterminate, None)),
+            (Progress::Pause(Some(60)), of(ProgressState::Pause, Some(60))),
+        ] {
+            assert_eq!(progress.reported(), reported);
+        }
     }
 }

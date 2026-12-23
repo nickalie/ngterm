@@ -6,8 +6,9 @@ import json
 import pytest
 from agterm_conformance.command_line import read_written
 from agterm_conformance.drivers.base import ElementNotFound
-from agterm_conformance.match import assert_ok, session_ids
+from agterm_conformance.match import assert_ok, find_session, session_ids
 from agterm_conformance.plugin import Ctl, launch_options
+from agterm_conformance.recording_program import RecordingProgram
 from agterm_conformance.wait import DEFAULT_TIMEOUT, wait_until
 
 STATUSES = ("active", "blocked", "completed")
@@ -387,6 +388,37 @@ def test_hidden_workspace_chevrons_persist(seeded, ui_for):
         ui.click(ui.find(toggle, role="checkbox", value=0))
     wait_until(lambda: "workspaceChevrons" not in _settings(seeded).get("hiddenInterfaceElements", []))
     ui.find(toggle, role="checkbox", value=1)
+
+
+@pytest.mark.since("0.46.0")
+@pytest.mark.covers("ui:settings-interface-{element}", "ui:session-progress")
+def test_a_hidden_progress_bar_leaves_the_report_in_the_tree(seeded, ui_for):
+    ui = ui_for(seeded)
+    sid = assert_ok(seeded.request("session.new"))["id"]
+    seeded.wait_mounted(sid, "left")
+    try:
+        program = RecordingProgram(seeded, ui)
+        assert_ok(seeded.request("session.type", sid, text=f"{program.command}\n"))
+        program.write("\x1b]9;4;3\x07")
+        ui.find("session-progress")
+        _open(ui, "Interface")
+        toggle = ui.ui_ids.expand("settings-interface-{element}", element="sessionProgress")
+        ui.click(ui.find(toggle, role="checkbox", value=1))
+        try:
+            wait_until(lambda: "sessionProgress" in _settings(seeded).get("hiddenInterfaceElements", []))
+            ui.absent("session-progress")
+            # a report ends 15 s after the last one, and Settings can take longer to open
+            program.write("\x1b]9;4;3\x07")
+            reported = [{"pane": "left", "state": "indeterminate"}]
+            seeded.wait_tree(lambda tree: find_session(tree, sid).get("progress") == reported)
+            ui.absent("session-progress")
+        finally:
+            ui.click(ui.find(toggle, role="checkbox", value=0))
+        wait_until(lambda: "sessionProgress" not in _settings(seeded).get("hiddenInterfaceElements", []))
+        program.write("\x1b]9;4;3\x07")
+        ui.find("session-progress")
+    finally:
+        assert_ok(seeded.request("session.close", sid))
 
 
 @pytest.mark.since("0.41.0")

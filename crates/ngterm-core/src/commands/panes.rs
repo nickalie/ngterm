@@ -63,6 +63,7 @@ impl Core {
             Some(StatusPane::Scratch) => {
                 // a remote window's or an attached row's origin scratch runs there: a stopped attach keeps its screen until it reconnects
                 if self.catalog_scratch_stopped(session) {
+                    self.report_progress(session, token, None, now);
                     return true;
                 }
                 return self
@@ -192,7 +193,11 @@ impl Core {
         if let PaneReport::Title(title) = report
             && let Some(notice) = crate::remote::reconnect::RemoteLinkNotice::parse(title)
         {
-            return self.remote_link_lost(session, token, &notice);
+            let lost = self.remote_link_lost(session, token, &notice);
+            if lost {
+                self.report_progress(session, token, None, Instant::now());
+            }
+            return lost;
         }
         let Some(target) = self.library_mut().held_session_mut(session) else {
             return false;

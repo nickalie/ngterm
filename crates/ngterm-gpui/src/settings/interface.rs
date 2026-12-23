@@ -1,5 +1,5 @@
 //! Interface: which title-bar and sidebar chrome elements show, two toggles per row as upstream lays them out, the
-//! session info picker and the sidebar in inactive windows sharing the Sidebar section's last row, and the quick
+//! sidebar in inactive windows in the Sidebar grid's last cell, the session info picker under it, and the quick
 //! terminal's size (upstream's `InterfaceSettingsView`). Each element's toggle leads with its control's glyph at rest
 //! ([`crate::interface_glyph`]), the text-only elements' slot left empty and listed first
 //! ([`InterfaceElement::settings_order`], #810).
@@ -20,22 +20,24 @@ fn change(change: InterfaceChange) -> SettingsChange {
 pub fn sections(snapshot: &Snapshot) -> Vec<Section> {
     vec![
         Section::new("Title Bar", elements(snapshot, true)).two_columns(),
-        // the info picker and the multi-window toggle share the Sidebar section's last row, as upstream's, which keeps
-        // the tab short enough to show the quick terminal's Size without scrolling: the grid's eight toggles leave no
-        // empty half, so the two close the grid as its last pair (#909).
         Section::new("Sidebar", sidebar_items(snapshot)).two_columns(),
         Section::new("Quick Terminal", vec![quick_terminal_size(snapshot)]),
     ]
 }
 
-/// The Sidebar section's grid: its elements' toggles, then the info picker and the active-window toggle as the last
-/// pair, the toggle's glyph slot left empty so its label lines up with the glyph rows'.
+/// The Sidebar section's grid: its elements' toggles, an odd count, the active-window toggle in the half they leave
+/// (its glyph slot left empty so its label lines up with the glyph rows'), then the info picker on a row of its own.
 fn sidebar_items(snapshot: &Snapshot) -> Vec<Item> {
     let settings = &snapshot.settings;
     let mut items = elements(snapshot, false);
-    debug_assert!(
-        items.len().is_multiple_of(2),
-        "the picker and the toggle pair up only after an even grid"
+    items.push(
+        toggle(
+            "settings-auto-hide-inactive-sidebars",
+            "Active window only",
+            settings.auto_hide_sidebar_inactive_windows.unwrap_or(false),
+            |on| change(InterfaceChange::AutoHideSidebarInactiveWindows(on)),
+        )
+        .leading(None),
     );
     items.push(
         picker(
@@ -47,15 +49,6 @@ fn sidebar_items(snapshot: &Snapshot) -> Vec<Item> {
                 .collect::<Vec<_>>(),
             &settings.effective_session_info_display(),
             |display| change(InterfaceChange::SessionInfoDisplay(display)),
-        )
-        .leading(None),
-    );
-    items.push(
-        toggle(
-            "settings-auto-hide-inactive-sidebars",
-            "Active window only",
-            settings.auto_hide_sidebar_inactive_windows.unwrap_or(false),
-            |on| change(InterfaceChange::AutoHideSidebarInactiveWindows(on)),
         )
         .leading(None),
     );
