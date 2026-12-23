@@ -5,15 +5,20 @@ path. A page shown for another machine gets the paths of that machine's copies, 
 The page writes each event into its title, which the tree shows. The clipboard and the drag come from
 agterm_conformance/x11_transfer.py on the instance's own X display (Linux ui layer)."""
 
+import base64
 import json
 import sys
+import time
+from pathlib import Path
 
 import pytest
-from agterm_conformance.match import assert_ok, assert_subset, find_session
+from agterm_conformance import kitty_clipboard
+from agterm_conformance.match import assert_ok, assert_subset, find_session, sessions
+from agterm_conformance.notification_server import NotificationServer
 from agterm_conformance.plugin import Ctl
 from agterm_conformance.ported_ahead import ported_ahead
-from agterm_conformance.remote_origin import ssh_bound_request
-from agterm_conformance.x11_transfer import URI_LIST, ClipboardOwner, drop_files, uri_list
+from agterm_conformance.remote_origin import BOTH_ORIGINS, ssh_bound_request
+from agterm_conformance.x11_transfer import PNG, TEXT, URI_LIST, ClipboardOwner, drop_files, uri_list
 
 OVER_SSH = 60.0
 HEADLESS = pytest.param(
@@ -50,14 +55,14 @@ def _event(ctl, sid, kind, timeout=20.0):
     return json.loads(title)
 
 
-def _open(ctl, tmp_path, **args):
+def _open(ctl, tmp_path, html=PAGE, **args):
     sid = assert_ok(ctl.request("session.new"))["id"]
     ctl.wait_mounted(sid, "left")
     assert_ok(ctl.request("session.select", sid))
     page = tmp_path / "accept.html"
-    page.write_text(PAGE, encoding="utf-8")
+    page.write_text(html, encoding="utf-8")
     assert_ok(ctl.request("session.overlay.open", sid, html=str(page), javascript=True, **args))
-    _title(ctl, sid, lambda title: title == "ready")
+    _title(ctl, sid, lambda title: title not in ("", "waiting"))
     return sid
 
 
@@ -67,10 +72,10 @@ def _file(tmp_path, name="a b.txt"):
     return path
 
 
-def _drop(ui, ctl, path, across=0.25, down=0.5):
-    """Drops `path` on the page; the size of the page and the point, from its top left."""
+def _drop(ui, ctl, *paths, across=0.25, down=0.5):
+    """Drops `paths` on the page; the size of the page and the point, from its top left."""
     left, top, width, height = ui.frame("htmlOverlay.page")
-    drop_files(ctl.instance.ui.display, int(left + width * across), int(top + height * down), [path])
+    drop_files(ctl.instance.ui.display, int(left + width * across), int(top + height * down), paths)
     return int(width * across), int(height * down)
 
 
@@ -113,6 +118,103 @@ def test_an_ordinary_page_hears_of_no_dropped_file(launch, ui_for, tmp_path):
     _title(ctl, sid, lambda title: title == "ready")
 
 
+FIELD_PAGE = """<!doctype html><title>waiting</title><body style="margin:0;width:3000px;height:3000px">
+<textarea id="field" style="position:fixed;left:0;top:0;width:200px;height:80px"></textarea><script type="module">
+let count = 0, last = null;
+const show = () => {
+  document.title = JSON.stringify({count, last, field: field.value, scrolled: Math.round(scrollY)});
+};
+addEventListener("ngterm:files", (event) => { count += 1; last = event.detail; show(); });
+addEventListener("scroll", show);
+field.addEventListener("input", show);
+show();
+</script>"""
+
+
+def _shown(ctl, sid, wanted, timeout=20.0):
+    """What the page of `FIELD_PAGE` shows once `wanted` holds."""
+    return json.loads(_title(ctl, sid, lambda title: title.startswith("{") and wanted(json.loads(title)), timeout))
+
+
+@pytest.mark.since("0.46.0")
+@pytest.mark.covers("session.overlay.open", "ui:htmlOverlay.page")
+def test_a_drop_of_files_and_a_folder_gives_one_event_at_its_point_in_a_zoomed_page(launch, ui_for, tmp_path):
+    ctl = launch()
+    ui = ui_for(ctl)
+    sid = _open(ctl, tmp_path, FIELD_PAGE, acceptFiles=True)
+    dropped = [_file(tmp_path, name) for name in ("it's \"q\".txt", "$HOME `x`.txt", "line\nbreak.txt", "Привет é.txt")]
+    folder = tmp_path / "my folder"
+    folder.mkdir()
+    dropped.append(folder)
+    ui.scroll("htmlOverlay.page", 5)
+    _shown(ctl, sid, lambda page: page["scrolled"] > 0)
+    for _ in range(3):
+        assert_ok(ctl.request("font.inc"))
+    [page] = find_session(ctl.tree(), sid)["htmlOverlays"]
+    zoom = page["zoom"]
+    assert zoom > 1, page
+    x, y = _drop(ui, ctl, *dropped)
+    page = _shown(ctl, sid, lambda page: page["count"] > 0)
+    assert page["count"] == 1
+    assert_subset(page["last"], {"paths": [str(path) for path in dropped], "kind": "drop"})
+    assert abs(page["last"]["x"] - x / zoom) <= 2 and abs(page["last"]["y"] - y / zoom) <= 2, (page, x, y, zoom)
+
+
+@pytest.mark.since("0.46.0")
+@pytest.mark.covers("session.overlay.open", "ui:htmlOverlay.page")
+@pytest.mark.requires(
+    "private-clipboard",
+    reason="the test's clipboard owner would replace the clipboard the desktop shares with the user's session",
+)
+def test_pasted_text_goes_into_the_field_of_an_accepting_page_once(launch, ui_for, tmp_path):
+    ctl = launch()
+    ui = ui_for(ctl)
+    sid = _open(ctl, tmp_path, FIELD_PAGE, acceptFiles=True)
+    _, _, width, height = ui.frame("htmlOverlay.page")
+    ui.mouse_click("htmlOverlay.page", offset=(60 / width, 40 / height))
+    with ClipboardOwner(ctl.instance.ui.display, {TEXT[0]: b"plain text"}, tmp_path):
+        ui.press("ctrl+v")
+        _shown(ctl, sid, lambda page: page["field"])
+    # the event of this drop shows that the page took the paste before it
+    _drop(ui, ctl, _file(tmp_path))
+    page = _shown(ctl, sid, lambda page: page["count"] > 0)
+    assert (page["field"], page["count"]) == ("plain text", 1), page
+
+
+@pytest.mark.since("0.46.0")
+@pytest.mark.covers("session.overlay.open", "ui:htmlOverlay.page")
+def test_a_page_that_waited_long_still_hears_the_paths(launch, ui_for, tmp_path):
+    ctl = launch()
+    ui = ui_for(ctl)
+    sid = _open(ctl, tmp_path, FIELD_PAGE, acceptFiles=True)
+    dropped = _file(tmp_path)
+    # a wait of more than 10 s once lost the paths
+    time.sleep(15)
+    _drop(ui, ctl, dropped)
+    page = _shown(ctl, sid, lambda page: page["count"] > 0)
+    assert_subset(page["last"], {"paths": [str(dropped)], "kind": "drop"})
+
+
+@pytest.mark.since("0.46.0")
+@pytest.mark.covers("session.overlay.open", "ui:htmlOverlay.page")
+@pytest.mark.requires(
+    "private-clipboard",
+    reason="the test's clipboard owner would replace the clipboard the desktop shares with the user's session",
+)
+def test_text_copied_with_its_picture_goes_into_the_field_of_an_accepting_page(launch, ui_for, tmp_path):
+    """A spreadsheet copies its cells as text with a picture of them: the text is what the paste gives."""
+    ctl = launch()
+    ui = ui_for(ctl)
+    sid = _open(ctl, tmp_path, FIELD_PAGE, acceptFiles=True)
+    _, _, width, height = ui.frame("htmlOverlay.page")
+    ui.mouse_click("htmlOverlay.page", offset=(60 / width, 40 / height))
+    copied = {TEXT[0]: b"cells", PNG: base64.b64decode(kitty_clipboard.PNG)}
+    with ClipboardOwner(ctl.instance.ui.display, copied, tmp_path):
+        ui.press("ctrl+v")
+        page = _shown(ctl, sid, lambda page: page["field"] or page["count"])
+    assert (page["field"], page["count"]) == ("cells", 0), page
+
+
 @pytest.mark.parametrize("remote_origin", [HEADLESS], indirect=True)
 @pytest.mark.since("0.46.0")
 @pytest.mark.covers("session.overlay.open", "ui:htmlOverlay.page")
@@ -148,6 +250,56 @@ def test_a_page_of_another_machine_hears_the_paths_of_its_copies(remote_origin, 
         origin.request("session.close", sid)
 
 
+def _attached(origin, viewer, host):
+    sid = assert_ok(origin.request("session.new"))["id"]
+    origin.wait_mounted(sid, "left")
+    origin.wait_response(
+        origin.vocabulary.command("live.tree"), None,
+        lambda response: sid in {row["id"] for row in assert_ok(response)["remote"]["sessions"]},
+    )
+    local = assert_ok(ssh_bound_request(viewer, "live.attach", sid, host=host))["id"]
+    viewer.wait_mounted(local, "left", timeout=OVER_SSH)
+    return sid, local
+
+
+@BOTH_ORIGINS
+@pytest.mark.since("0.46.0")
+@pytest.mark.requires("posix-origin", reason="the origin is behind a real sshd")
+@pytest.mark.covers("session.overlay.open", "ui:htmlOverlay.page")
+def test_a_page_companion_of_another_machine_reports_an_unreadable_file_and_takes_the_next(
+    remote_origin, remote_viewer, ui_for, tmp_path
+):
+    """The failure of a copy gives a notification, as the page holds the place of the row's panel, and no event."""
+    origin = Ctl(remote_origin.instance)
+    sid, local = _attached(origin, remote_viewer, remote_origin.host)
+    ui = ui_for(remote_viewer)
+    try:
+        page = origin.instance.root / "companion.html"
+        page.write_text(FIELD_PAGE, encoding="utf-8")
+        opened = {"html": str(page), "javascript": True, "acceptFiles": True}
+        made = assert_ok(origin.request("session.companion.page", sid, **opened))["id"]
+
+        def attached(tree):
+            return next((node["id"] for node in sessions(tree) if node.get("remoteSessionID") == made), None)
+
+        row = attached(remote_viewer.wait_tree(attached, timeout=OVER_SSH))
+        assert_ok(remote_viewer.request("session.select", row))
+        _shown(remote_viewer, row, lambda page: True, OVER_SSH)
+        locked, good = _file(tmp_path, "locked.txt"), _file(tmp_path)
+        locked.chmod(0)
+        with NotificationServer(remote_viewer.instance) as desktop:
+            _drop(ui, remote_viewer, good, locked)
+            desktop.wait_banner("Paste (cannot read locked.txt)")
+        _drop(ui, remote_viewer, good)
+        page = _shown(remote_viewer, row, lambda page: page["count"] > 0, OVER_SSH)
+        assert page["count"] == 1, page
+        [copy] = page["last"]["paths"]
+        assert copy.startswith(str(origin.instance.state_dir)) and Path(copy).read_text() == "hello", copy
+    finally:
+        remote_viewer.request("session.close", local)
+        origin.request("session.close", sid)
+
+
 test_an_accepting_page_hears_the_paths_of_dropped_and_pasted_files_below_the_level = ported_ahead(
     test_an_accepting_page_hears_the_paths_of_dropped_and_pasted_files
 )
@@ -156,4 +308,19 @@ test_an_ordinary_page_hears_of_no_dropped_file_below_the_level = ported_ahead(
 )
 test_a_page_of_another_machine_hears_the_paths_of_its_copies_below_the_level = ported_ahead(
     test_a_page_of_another_machine_hears_the_paths_of_its_copies
+)
+test_a_drop_of_files_and_a_folder_gives_one_event_at_its_point_in_a_zoomed_page_below_the_level = ported_ahead(
+    test_a_drop_of_files_and_a_folder_gives_one_event_at_its_point_in_a_zoomed_page
+)
+test_pasted_text_goes_into_the_field_of_an_accepting_page_once_below_the_level = ported_ahead(
+    test_pasted_text_goes_into_the_field_of_an_accepting_page_once
+)
+test_a_page_companion_of_another_machine_reports_an_unreadable_file_and_takes_the_next_below_the_level = ported_ahead(
+    test_a_page_companion_of_another_machine_reports_an_unreadable_file_and_takes_the_next
+)
+test_a_page_that_waited_long_still_hears_the_paths_below_the_level = ported_ahead(
+    test_a_page_that_waited_long_still_hears_the_paths
+)
+test_text_copied_with_its_picture_goes_into_the_field_of_an_accepting_page_below_the_level = ported_ahead(
+    test_text_copied_with_its_picture_goes_into_the_field_of_an_accepting_page
 )
