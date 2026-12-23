@@ -465,9 +465,9 @@ older build renamed locally.
 **Conformance:** kinds `rename`, `rename.result`, `snapshot.name`; the refusals for not connected, not the presenter
 and not confirmed; `since("0.47.0")`.
 
-- [ ] A rename of an attached row goes to the origin. The row shows the new name after the origin confirms it.
-- [ ] An origin without the kind keeps the local rename of today.
-- [ ] Checks: `cargo test` and clippy for `ngterm-core`, `ngterm-gpui`, `ngterm-mobile`; new tests for the new code,
+- [x] A rename of an attached row goes to the origin. The row shows the new name after the origin confirms it.
+- [x] An origin without the kind keeps the local rename of today.
+- [x] Checks: `cargo test` and clippy for `ngterm-core`, `ngterm-gpui`, `ngterm-mobile`; new tests for the new code,
   with the Swift cases named above; the conformance cases of the Conformance line; the Windows and macOS jobs of CI
   for the code that is different on these OSes.
 

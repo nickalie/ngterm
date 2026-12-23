@@ -14,8 +14,12 @@ use ngterm_proto::tree::ControlPresentationNode;
 use uuid::Uuid;
 
 use super::naming::{sanitized, trimmed_or_none};
-use super::{AgentIndicator, AgentStatus, AppStore, OverlayPane, Session, StatusPane, validate_context};
-use crate::remote::frames::{Body, PresentationLayout, PresentationMode, PresentationPane, PresentationStatus};
+use super::{
+    AgentIndicator, AgentStatus, AppStore, OverlayPane, Session, SessionContent, StatusPane, validate_context,
+};
+use crate::remote::frames::{
+    Body, PresentationLayout, PresentationMode, PresentationName, PresentationPane, PresentationStatus,
+};
 use crate::remote::status_clear::{PresentationClearReason, PresentationSeen};
 
 /// What attaching one of the origin's panes again takes (upstream's `RemoteBinding.Origin`): taking the lead back is a
@@ -149,6 +153,9 @@ pub struct RemotePresentationState {
     /// A local rename or clear owns the row's name, even when it equals the origin's current name.
     /// Saved as `RemoteSessionSnapshot::local_name` and restored through `AppStore::rename_session`.
     pub(crate) name_overridden: bool,
+    /// The origin's manual name as this stream last gave it, empty for none; `None` before that, and from an origin
+    /// that gives only the name it shows.
+    origin_name: Option<String>,
     pub connection: RemoteConnection,
     pub mode: PresentationMode,
     /// The origin's last layout.
@@ -211,6 +218,7 @@ impl RemotePresentationState {
         Self {
             binding,
             name_overridden: false,
+            origin_name: None,
             connection,
             mode: PresentationMode::Mirror,
             layout: None,
@@ -280,6 +288,16 @@ impl RemotePresentationState {
 }
 
 impl Session {
+    /// Whether the session's name follows its origin's (upstream's `mirrorsOriginName`): a terminal attached from another
+    /// machine. A page row and a remote window's row keep their own naming.
+    pub(crate) fn mirrors_origin_name(&self) -> bool {
+        self.content() == SessionContent::Terminal
+            && self
+                .remote_presentation
+                .as_ref()
+                .is_some_and(|state| !state.binding.catalog_owned && state.binding.origin.is_some())
+    }
+
     /// Whether the row was restored and its origin has not answered for it yet.
     #[must_use]
     pub(crate) fn awaits_origin_check(&self) -> bool {
@@ -577,9 +595,9 @@ impl AppStore {
         }
     }
 
-    /// Takes the name the origin shows for the session, which a stream sends whenever it changes there (this build's
-    /// `name` frame, not upstream's): a rename, and for a session never renamed there its automatic name, the cwd's
-    /// folder or, with names from terminal titles on, the title. The row shows it unless it was renamed here, and the
+    /// Takes the name the origin shows for the session, from a listing or from the stream of an origin without
+    /// [`NAME_KIND`](crate::remote::hub::NAME_KIND): a rename, and for a session never renamed there its automatic name,
+    /// the cwd's folder or, with names from terminal titles on, the title. The row shows it unless it was renamed here, and the
     /// binding keeps it either way, so a saved row reattaches under the origin's current name. A blank name changes
     /// nothing.
     pub fn apply_remote_name(&mut self, name: &str, id: Uuid) {
@@ -590,6 +608,7 @@ impl AppStore {
         let Some(remote) = session.remote_presentation.as_mut() else {
             return;
         };
+        remote.origin_name = None;
         let mut saved = false;
         if let Some(origin) = remote.binding.origin.as_mut()
             && origin.session_name != name
@@ -603,6 +622,58 @@ impl AppStore {
             self.schedule_tree_changed();
         }
         if saved || shown {
+            self.schedule_save();
+        }
+    }
+
+    /// Takes the origin's manual name for the session (upstream's `applyRemoteName`), kept while a local one hides it.
+    /// With none, the row shows the origin's automatic name.
+    pub fn apply_origin_name(&mut self, name: &PresentationName, id: Uuid) {
+        self.take_origin_name(name, false, id);
+    }
+
+    /// Takes the name of a rename the origin accepted from this machine (upstream's `applyAcceptedRename`): it replaces
+    /// a local one.
+    pub fn apply_accepted_rename(&mut self, name: &PresentationName, id: Uuid) {
+        self.take_origin_name(name, true, id);
+    }
+
+    fn take_origin_name(&mut self, name: &PresentationName, accepted: bool, id: Uuid) {
+        let Some(session) = self.session_mut(id).filter(|session| session.mirrors_origin_name()) else {
+            return;
+        };
+        let Some(remote) = session.remote_presentation.as_mut() else {
+            return;
+        };
+        let clean = |name: &str| trimmed_or_none(&sanitized(name));
+        let manual = clean(&name.name);
+        let known = remote
+            .binding
+            .origin
+            .as_ref()
+            .and_then(|origin| clean(&origin.session_name));
+        let shown = manual
+            .clone()
+            .or_else(|| name.automatic.as_deref().and_then(clean))
+            // agterm sends no automatic name: the listing's stands until it is known to be a cleared manual one
+            .or_else(|| {
+                known
+                    .clone()
+                    .filter(|_| remote.origin_name.as_deref().is_none_or(str::is_empty))
+            });
+        remote.origin_name = Some(manual.unwrap_or_default());
+        let overridden = remote.name_overridden;
+        remote.name_overridden = overridden && !accepted;
+        let follows = !remote.name_overridden;
+        if let Some(origin) = remote.binding.origin.as_mut() {
+            origin.session_name = shown.clone().unwrap_or_default();
+        }
+        let renames_row = follows && session.custom_name != shown;
+        if renames_row {
+            session.custom_name.clone_from(&shown);
+            self.schedule_tree_changed();
+        }
+        if renames_row || known != shown || overridden == follows {
             self.schedule_save();
         }
     }

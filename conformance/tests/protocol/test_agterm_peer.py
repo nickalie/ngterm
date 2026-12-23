@@ -20,8 +20,9 @@ from urllib.parse import urlsplit
 import pytest
 from agterm_conformance.agterm_mac import LISTING_HEADER, AgtermMac, AgtermWorld
 from agterm_conformance.loopback import serve
-from agterm_conformance.match import assert_ok, find_session, session_ids, sessions
+from agterm_conformance.match import assert_error, assert_ok, find_session, session_ids, sessions
 from agterm_conformance.plugin import Cli, Ctl, launch_options
+from agterm_conformance.ported_ahead import ported_ahead
 from agterm_conformance.remote_origin import ssh_bound_request
 from agterm_conformance.wait import wait_text, wait_until
 
@@ -802,3 +803,26 @@ def test_a_reconnect_takes_back_the_agterm_lead_it_lost_with_its_link(viewer, vc
     finally:
         viewer.request("session.close", local)
         lan.remove_all()
+
+
+@pytest.mark.since("0.47.0")
+@pytest.mark.covers("session.rename")
+def test_a_rename_agterm_does_not_answer_is_not_confirmed_and_changes_nothing(viewer, vcli, fresh):
+    fresh.update(lambda state: state.update(laterKinds=["name"]))
+    try:
+        local, build, _ = _stream(fresh, vcli, "unanswered")
+        viewer.wait_tree(lambda tree: find_session(tree, local)["presentation"]["mode"] == "presenter", timeout=30)
+        refused = ssh_bound_request(viewer, "session.rename", local, name="asked")
+        assert_error(refused, "the origin did not confirm the rename")
+        assert fresh.wait_received(build["id"], "rename")["rename"]["name"] == "asked"
+        assert find_session(viewer.tree(), local)["name"] == "unanswered"
+
+        fresh.push(build["id"], "name", name="named on agterm")
+        viewer.wait_tree(lambda tree: find_session(tree, local)["name"] == "named on agterm")
+    finally:
+        fresh.update(lambda state: state.pop("laterKinds"))
+
+
+test_a_rename_agterm_does_not_answer_is_not_confirmed_below_the_level = ported_ahead(
+    test_a_rename_agterm_does_not_answer_is_not_confirmed_and_changes_nothing
+)

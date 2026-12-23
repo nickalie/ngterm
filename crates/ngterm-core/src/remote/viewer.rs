@@ -261,6 +261,10 @@ impl ViewerRuntime {
     pub(crate) fn client(&self, session: Uuid) -> Option<&PresentationClient> {
         self.clients.get(&session)
     }
+
+    pub(super) fn client_mut(&mut self, session: Uuid) -> Option<&mut PresentationClient> {
+        self.clients.get_mut(&session)
+    }
 }
 
 /// What a frame puts on the row itself: its status, info, context, name and mode, an origin's message event and its
@@ -272,6 +276,8 @@ fn apply_to_row(store: &mut crate::model::AppStore, effect: ClientEffect, sessio
         ClientEffect::Info(info) => store.apply_remote_info(info.as_ref(), session),
         ClientEffect::Context(context) => store.apply_remote_context(context.as_deref(), session),
         ClientEffect::Name(name) => store.apply_remote_name(&name, session),
+        ClientEffect::OriginName(name) => store.apply_origin_name(&name, session),
+        ClientEffect::Renamed(name) => store.apply_accepted_rename(&name, session),
         ClientEffect::Mode(mode) => store.set_remote_mode(mode, session),
         ClientEffect::Message(message) => store.emit_remote_message(&message, session),
         ClientEffect::Mail(mail) => store.apply_remote_mail(mail, session),
@@ -621,6 +627,7 @@ impl Core {
         } else {
             binding.presentation_version
         };
+        let takes_names = found.mirrors_origin_name();
         let host = host.to_owned();
         self.remote.viewer.last_client += 1;
         let mut client =
@@ -632,6 +639,7 @@ impl Core {
         client.set_takes_held(true);
         client.set_echoes_offers(true);
         client.set_shows_progress(true);
+        client.set_takes_names(takes_names);
         // a headless viewer has no browser to open one in
         client.set_opens_urls(!self.presenter_only());
         let Some(transport) = self.remote.viewer.transport.clone() else {
@@ -693,6 +701,8 @@ impl Core {
             | ClientEffect::Info(_)
             | ClientEffect::Context(_)
             | ClientEffect::Name(_)
+            | ClientEffect::OriginName(_)
+            | ClientEffect::Renamed(_)
             | ClientEffect::Mode(_)
             | ClientEffect::Message(_)
             | ClientEffect::Mail(_)) => {

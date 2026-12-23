@@ -18,19 +18,21 @@ use uuid::Uuid;
 use super::frames::{
     self, Body, PendingBatch, PresentationAgent, PresentationAsk, PresentationAskRef, PresentationCompanion,
     PresentationFrame, PresentationHello, PresentationHud, PresentationInput, PresentationLayout,
-    PresentationLeadReport, PresentationMode, PresentationNotify, PresentationOverlay, PresentationOverlayChange,
-    PresentationPage, PresentationPageChange, PresentationPageCommand, PresentationPane, PresentationRespawns,
-    PresentationSound, PresentationStatus,
+    PresentationLeadReport, PresentationMode, PresentationName, PresentationNotify, PresentationOverlay,
+    PresentationOverlayChange, PresentationPage, PresentationPageChange, PresentationPageCommand, PresentationPane,
+    PresentationRename, PresentationRespawns, PresentationSound, PresentationStatus,
 };
 use super::hub::{
-    AGENT_KIND, COMPANION_PAGE_KIND, HELD_KINDS, LEAD_REPORT_KIND, LINK_CLICK_KIND, LINK_SNAPSHOT_KIND,
+    AGENT_KIND, COMPANION_PAGE_KIND, HELD_KINDS, LEAD_REPORT_KIND, LINK_CLICK_KIND, LINK_SNAPSHOT_KIND, NAME_KIND,
     NO_OVERLAYS_KIND, OFFER_ID_KIND, OPT_IN_KINDS, PAGE_CONTENT_KIND, PAGE_DETACHED_KIND, PAGE_DOCUMENT_KIND,
     PAGE_EXPAND_KIND, PAGE_FILES_KIND, PAGE_KINDS, PAGE_LINKS_KIND, PAGE_TEXT_KIND, PANE_INPUT_KIND, PICK_KINDS,
     PROGRESS_KINDS, SUPPORTED_KINDS, URL_OPEN_KIND,
 };
+use super::origin_rename::{NOT_CONNECTED, NOT_PRESENTER, OriginRename, PendingRenames, TOO_LONG};
 use super::peer::RemotePeer;
 use super::peer::agterm::PAGE_FORWARD_KIND;
 use super::reconnect::retry_delay;
+use crate::model::naming::{sanitized, trimmed_or_none};
 use crate::model::{RemoteConnection, StatusKeystroke};
 
 /// The origin pings every ten seconds, so three missed is a dead link and not a quiet one.
@@ -55,13 +57,15 @@ pub const PAGES_UNSUPPORTED: &str = "pages are not shown on this Mac";
 /// and the held kinds ([`HELD_KINDS`]) are left out: a viewer that shows handed-over picks or takes what a headless
 /// origin held adds them ([`PresentationClient::set_shows_picks`], [`PresentationClient::set_takes_held`]); so is
 /// `offer.id` ([`OFFER_ID_KIND`]), which a viewer that echoes offers adds ([`PresentationClient::set_echoes_offers`]),
-/// and so are the progress kinds ([`PROGRESS_KINDS`], [`PresentationClient::set_shows_progress`]).
+/// the progress kinds ([`PROGRESS_KINDS`]), which a viewer that shows progress adds
+/// ([`PresentationClient::set_shows_progress`]), and `name` ([`NAME_KIND`]), which a viewer that tells a manual name from
+/// an automatic one adds ([`PresentationClient::set_takes_names`]).
 #[must_use]
 pub fn viewer_kinds(pages: bool) -> Vec<String> {
     SUPPORTED_KINDS
         .iter()
-        .filter(|kind| !PICK_KINDS.contains(kind) && !HELD_KINDS.contains(kind) && **kind != OFFER_ID_KIND)
-        .filter(|kind| !PROGRESS_KINDS.contains(kind))
+        .filter(|kind| !PICK_KINDS.contains(kind) && !HELD_KINDS.contains(kind) && !PROGRESS_KINDS.contains(kind))
+        .filter(|kind| ![OFFER_ID_KIND, NAME_KIND].contains(kind))
         .filter(|kind| {
             pages
                 || !(PAGE_KINDS.contains(kind)
@@ -143,8 +147,12 @@ pub enum ClientEffect {
     Connection(RemoteConnection),
     Context(Option<String>),
     Info(Option<super::frames::PresentationInfo>),
-    /// The origin's name for the session, which the row takes unless it was renamed here.
+    /// The name the origin shows for the session, from one that sends no manual name ([`NAME_KIND`]).
     Name(String),
+    /// The origin's manual name for the session ([`NAME_KIND`]).
+    OriginName(PresentationName),
+    /// The origin accepted this machine's rename: its name after it, which replaces any local one.
+    Renamed(PresentationName),
     Layout(PresentationLayout),
     Mode(PresentationMode),
     /// Shows an ask the origin handed over; the owner sends `ask.rejected` when it cannot.
@@ -215,6 +223,9 @@ pub struct PresentationClient {
     progress_kinds: &'static [&'static str],
     /// The hello lists [`OFFER_ID_KIND`] ([`PresentationClient::set_echoes_offers`]).
     echoes_offers: bool,
+    /// The renames sent on the current link and not answered yet; `None` while the hello leaves out [`NAME_KIND`]
+    /// ([`PresentationClient::set_takes_names`]).
+    renames: Option<PendingRenames>,
     /// The chunks of a headless origin's pending batch since the last commit.
     pending: PendingBatch,
     /// The [`OPT_IN_KINDS`] the hello lists; [`AGENT_KIND`]'s frames are reported only when it is one.
@@ -279,6 +290,7 @@ impl PresentationClient {
             held_kinds: &[],
             progress_kinds: &[],
             echoes_offers: false,
+            renames: None,
             pending: PendingBatch::default(),
             opt_in: Vec::new(),
             origin_kinds: None,
@@ -330,6 +342,12 @@ impl PresentationClient {
     /// ([`PROGRESS_KINDS`]). Off by default: the mobile apps draw none yet.
     pub fn set_shows_progress(&mut self, shows_progress: bool) {
         self.progress_kinds = if shows_progress { &PROGRESS_KINDS } else { &[] };
+    }
+
+    /// Whether this viewer takes the origin's manual name and renames the session there, which the next hello says
+    /// ([`NAME_KIND`]). Off by default, so a viewer gets the name the origin shows.
+    pub fn set_takes_names(&mut self, takes_names: bool) {
+        self.renames = takes_names.then(PendingRenames::default);
     }
 
     /// Whether this viewer shows what each pane runs (the Android chat view): the next hello lists [`AGENT_KIND`], an
@@ -406,6 +424,9 @@ impl PresentationClient {
             kinds.push(OFFER_ID_KIND.to_owned());
         }
         kinds.extend(self.progress_kinds.iter().map(|kind| (*kind).to_owned()));
+        if self.renames.is_some() {
+            kinds.push(NAME_KIND.to_owned());
+        }
         kinds.extend(
             OPT_IN_KINDS
                 .iter()
@@ -456,6 +477,7 @@ impl PresentationClient {
     pub fn finish(&mut self, until: Instant) {
         self.running = false;
         self.retry_at = None;
+        self.drop_renames();
         if let Some(link) = self.link.take() {
             link.finish(until);
         }
@@ -531,8 +553,43 @@ impl PresentationClient {
         self.link_speaks(LEAD_REPORT_KIND) && self.sent_leads.as_ref().is_some_and(|leads| !leads.is_empty())
     }
 
+    /// Asks the origin to set its manual name for the session to `name` (upstream's `rename`): local when the origin
+    /// takes no renames, refused while the stream is not up or another machine presents the session.
+    pub fn rename(&mut self, name: &str, now: Instant) -> OriginRename {
+        if self.presentation_version.is_none() || self.renames.is_none() || self.origin_lacks(NAME_KIND) {
+            return OriginRename::Local;
+        }
+        let Some(link) = self
+            .link
+            .as_deref()
+            .filter(|_| self.connection == Some(RemoteConnection::Connected))
+        else {
+            return OriginRename::Refused(NOT_CONNECTED);
+        };
+        if self.mode != Some(PresentationMode::Presenter) && !self.claims_lead() {
+            return OriginRename::Refused(NOT_PRESENTER);
+        }
+        let name = trimmed_or_none(&sanitized(name)).unwrap_or_default();
+        if name.chars().count() > frames::MAX_NAME_SCALARS {
+            return OriginRename::Refused(TOO_LONG);
+        }
+        let Some((id, answer)) = self.renames.as_mut().map(|renames| renames.ask(now)) else {
+            return OriginRename::Local;
+        };
+        self.send(Body::Rename(PresentationRename { id, name }), link);
+        OriginRename::Asked(answer)
+    }
+
+    /// Reports the renames the origin left unanswered too long as not confirmed.
+    pub(super) fn expire_renames(&mut self, now: Instant) {
+        if let Some(renames) = self.renames.as_mut() {
+            renames.expire(Some(now));
+        }
+    }
+
     /// Reconnects when a retry is due and drops a link that has gone quiet.
     pub fn tick(&mut self, transport: &dyn PresentationTransport, now: Instant) -> Vec<ClientEffect> {
+        self.expire_renames(now);
         let mut effects = Vec::new();
         if !self.running {
             return effects;
@@ -614,7 +671,10 @@ impl PresentationClient {
         effects.push(ClientEffect::Mail(snapshot.mail));
         effects.push(ClientEffect::Companions(snapshot.companions));
         if let Some(name) = snapshot.name {
-            effects.push(ClientEffect::Name(name));
+            effects.push(self.named(PresentationName {
+                name,
+                automatic: snapshot.automatic_name,
+            }));
         }
         if let Some(respawns) = snapshot.respawns {
             effects.push(ClientEffect::Respawns(respawns, true));
@@ -648,7 +708,11 @@ impl PresentationClient {
             Body::Status(status) => effects.push(ClientEffect::Status(status)),
             Body::Context(context) => effects.push(ClientEffect::Context(context)),
             Body::Info(info) => effects.push(ClientEffect::Info(info)),
-            Body::Name(name) => effects.push(ClientEffect::Name(name)),
+            Body::Name(name) => effects.push(self.named(name)),
+            Body::RenameResult(result) => {
+                let renamed = self.renames.as_mut().and_then(|renames| renames.finish(result));
+                effects.extend(renamed.map(ClientEffect::Renamed));
+            }
             Body::Layout(layout) => apply_layout(layout, effects),
             Body::Hud(hud) => effects.push(ClientEffect::Hud(hud)),
             Body::Notify(notify) => effects.push(ClientEffect::Notify(notify)),
@@ -697,6 +761,7 @@ impl PresentationClient {
             Body::PendingChunk(chunk) => self.pending.add(&chunk),
             Body::PendingCommit => self.apply_pending(effects),
             Body::PresenterAcquire
+            | Body::Rename(_)
             | Body::LeadReport(_)
             | Body::LinkClick(_)
             | Body::StatusClear(_)
@@ -717,6 +782,20 @@ impl PresentationClient {
             | Body::Agent(_)
             | Body::UrlOpen(_)
             | Body::Unknown(_) => {}
+        }
+    }
+
+    fn drop_renames(&mut self) {
+        if let Some(renames) = self.renames.as_mut() {
+            renames.expire(None);
+        }
+    }
+
+    fn named(&self, name: PresentationName) -> ClientEffect {
+        if self.renames.is_some() && self.origin_speaks(NAME_KIND) {
+            ClientEffect::OriginName(name)
+        } else {
+            ClientEffect::Name(name.name)
         }
     }
 
@@ -799,6 +878,7 @@ impl PresentationClient {
 
     fn drop_link(&mut self) {
         self.sent_leads = None;
+        self.drop_renames();
         if let Some(link) = self.link.take() {
             link.stop();
         }
@@ -1342,6 +1422,7 @@ mod tests {
         harness.client.set_takes_held(true);
         harness.client.set_echoes_offers(true);
         harness.client.set_shows_progress(true);
+        harness.client.set_takes_names(true);
         harness.start();
         let hello = harness.transport.link(0).0.borrow().sent[0].body.clone();
         let Body::Hello(hello) = hello else {
@@ -1352,6 +1433,7 @@ mod tests {
         expected.extend(HELD_KINDS.map(str::to_owned));
         expected.push(OFFER_ID_KIND.to_owned());
         expected.extend(PROGRESS_KINDS.map(str::to_owned));
+        expected.push(NAME_KIND.to_owned());
         assert_eq!(hello.kinds, expected);
         assert_eq!(hello.kinds.len(), SUPPORTED_KINDS.len(), "every kind");
         harness.connect(PresentationSnapshot::default(), 7, PresentationMode::Presenter);
@@ -1717,7 +1799,7 @@ mod tests {
         };
         harness.connect(snapshot, 7, PresentationMode::Mirror);
         harness.deliver(&line(Body::Status(None), 7, 2));
-        harness.deliver(&line(Body::Name("Auto Update".to_owned()), 7, 3));
+        harness.deliver(&line(Body::Name(PresentationName::shown("Auto Update")), 7, 3));
         let companion = PresentationCompanion {
             session: "c1".to_owned(),
         };

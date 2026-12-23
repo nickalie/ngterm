@@ -19,9 +19,10 @@ use uuid::Uuid;
 
 use super::frames::{
     self, Body, PresentationCompanions, PresentationFrame, PresentationHello, PresentationInput, PresentationLayout,
-    PresentationMail, PresentationMode, PresentationPageChange, PresentationSnapshot, PresentationStatus,
-    negotiated_version,
+    PresentationMail, PresentationMode, PresentationName, PresentationPageChange, PresentationRenameResult,
+    PresentationSnapshot, PresentationStatus, negotiated_version,
 };
+use super::origin_rename::NOT_PRESENTER;
 
 /// Where the hub hands a subscriber's frames. The bounded queue and the socket live behind it; the hub only learns
 /// whether a frame was taken.
@@ -336,7 +337,7 @@ pub const OFFER_ID_KIND: &str = "offer.id";
 /// viewer ([`PresentationHub::send_to_owner`]) is refused when its kind is listed here but missing from that viewer's
 /// hello, so an older viewer leaves that work on the origin. Published state ([`PresentationHub::publish`])
 /// goes to every viewer whatever its hello listed, as upstream's; this build's [`OPT_IN_KINDS`] are the exception.
-pub const SUPPORTED_KINDS: [&str; 47] = [
+pub const SUPPORTED_KINDS: [&str; 48] = [
     "status",
     "hud",
     "notify",
@@ -374,6 +375,7 @@ pub const SUPPORTED_KINDS: [&str; 47] = [
     COMPANIONS_KIND,
     PROGRESS_KIND,
     JOB_PROGRESS_KIND,
+    NAME_KIND,
     PAGE_KINDS[0],
     PAGE_KINDS[1],
     PAGE_KINDS[2],
@@ -408,6 +410,9 @@ pub const PROGRESS_KINDS: [&str; 2] = [PROGRESS_KIND, JOB_PROGRESS_KIND];
 pub const PENDING_SNAPSHOT_KIND: &str = "pending.snapshot";
 /// A presenter's capability of passing an overlay job's offer token to its helper (upstream's `jobTokenKind`).
 pub const JOB_TOKEN_KIND: &str = "job.token";
+/// A viewer takes the session's manual name ([`Body::Name`]) and sends `rename`, answered by `rename.result` (upstream's
+/// `nameKind`). One that does not list it gets the name the origin shows, which this build sent before the kind.
+pub const NAME_KIND: &str = "name";
 /// What a presenter lists to be handed what a headless origin held for it ([`PENDING_SNAPSHOT_KIND`],
 /// [`JOB_TOKEN_KIND`]); an older one sees only what opens while it holds the session.
 pub const HELD_KINDS: [&str; 2] = [PENDING_SNAPSHOT_KIND, JOB_TOKEN_KIND];
@@ -881,13 +886,25 @@ impl PresentationHub {
     /// Sends `body` to every viewer of `session`, or of an opt-in kind ([`OPT_IN_KINDS`]) or a progress one to those
     /// whose hello listed it; one still taking its snapshot gets it after.
     pub fn publish(&mut self, body: &Body, session: Uuid) {
-        let ids: Vec<SubscriberId> = self
-            .subscribers
-            .iter()
-            .filter(|(_, subscriber)| subscriber.session == session)
-            .map(|(id, _)| *id)
+        let ids = self
+            .viewers(session)
+            .into_iter()
             .filter(|id| self.takes(*id, body.kind()))
             .collect();
+        self.deliver(body, ids);
+    }
+
+    /// Sends `name` to the viewers of `session` that list [`NAME_KIND`] (`listed`), or to those that do not.
+    pub fn publish_name(&mut self, name: PresentationName, listed: bool, session: Uuid) {
+        let ids = self
+            .viewers(session)
+            .into_iter()
+            .filter(|id| self.holder_supports(*id, NAME_KIND) == listed)
+            .collect();
+        self.deliver(&Body::Name(name), ids);
+    }
+
+    fn deliver(&mut self, body: &Body, ids: Vec<SubscriberId>) {
         for id in ids {
             if let Some(held) = self
                 .subscribers
@@ -940,6 +957,25 @@ impl PresentationHub {
                 }
             }
             Body::Input(input) => self.events.push(HubEvent::Input(session, input)),
+            Body::Rename(rename) => {
+                if !subscriber.kinds.iter().any(|kind| kind == NAME_KIND) {
+                    return;
+                }
+                if subscriber.leads.is_empty() && self.grant.holder(session) != Some(from) {
+                    let refusal = PresentationRenameResult {
+                        id: rename.id,
+                        error: Some(NOT_PRESENTER.to_owned()),
+                        ..PresentationRenameResult::default()
+                    };
+                    self.send(Body::RenameResult(refusal), from);
+                    return;
+                }
+                self.events.push(HubEvent::PresenterFrame {
+                    session,
+                    from: from.0,
+                    body: Box::new(Body::Rename(rename)),
+                });
+            }
             body => {
                 let leads = !subscriber.leads.is_empty();
                 if self.takes_work_frame(&body, from, leads, session) {
@@ -2061,8 +2097,8 @@ mod tests {
 
     #[test]
     fn the_kinds_follow_upstreams_order() {
-        // upstream's, with this build's loopback forward, companion pages, page detach, typed keys, the vacancy and the
-        // end before the page kinds, and the pick kinds closing the list
+        // upstream's, with this build's loopback forward, companion pages, page detach, typed keys, the vacancy, the end
+        // and the name before the page kinds, and the pick kinds closing the list
         assert_eq!(
             SUPPORTED_KINDS,
             [
@@ -2103,6 +2139,7 @@ mod tests {
                 "companions",
                 "progress",
                 "job.progress",
+                "name",
                 "page.request",
                 "page.rejected",
                 "page.close",

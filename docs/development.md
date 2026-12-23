@@ -1530,7 +1530,11 @@ mobile core over its own ssh channels, and each only sends that Mac the command 
   thread at launch, on each edit and when the links retry (`Core::set_self_check`); a picker and `remote list` wait for
   a check that runs, 5 s at most. `ngterm-headless` runs none, as it has no pickers and refuses `remote.list`.
 - What agterm lacks (`peer::Capabilities`): the agent chat view (the mobile core refuses its calls), the Kitty clipboard
-  bridge (no `attachBridge`) and the stream's `name` frame (its hello never offers it). The title bar shows an `agterm`
+  bridge (no `attachBridge`) and, before v0.47.0, the stream's `name` frame and renames sent to the origin (its hello
+  does not offer `name`). From v0.47.0 on, its `name` frame carries only a manual name. This build adds
+  `automaticName` for a session with none, as a pane ignores a working directory that another host reports. A viewer
+  that does not list `name` (the phones, an older ngterm) gets the name that the origin shows. The title bar
+  shows an `agterm`
   badge beside the host, with that list as its tooltip; `live tree HOST` prints it as a header; the mobile core gives
   each listed session its `peer` and `peer_capabilities` the apps' line. An agterm before v0.44.0 also hands over no
   page companions opened later; only its stream tells, so only the tooltip names them, once the hello answer of the

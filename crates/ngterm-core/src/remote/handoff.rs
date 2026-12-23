@@ -319,6 +319,7 @@ impl Core {
             Body::LinkClick(click) => self.receive_forwarded_click(session, from, &click),
             Body::StatusClear(clear) => self.apply_presenter_clear(session, clear),
             Body::StatusSeen(seen) => self.apply_presenter_seen(session, seen),
+            Body::Rename(rename) => self.apply_presenter_rename(session, from, &rename),
             _ => {}
         }
         self.sync_modals();

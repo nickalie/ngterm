@@ -300,6 +300,10 @@ impl Core {
 
     fn run_sidebar_action(&mut self, window: Uuid, action: SidebarAction) -> bool {
         match action {
+            SidebarAction::RenameSession { session, name } if self.renames_on_origin(session) => {
+                self.rename_attached_from_gui(window, session, name);
+                true
+            }
             SidebarAction::SelectSessions { active, selection } => self.select_from_sidebar(window, active, selection),
             SidebarAction::NewSession { workspace } => self.new_session_in(window, workspace),
             SidebarAction::NewSessionWithProfile(profile) => {

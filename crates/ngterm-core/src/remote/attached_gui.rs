@@ -6,7 +6,7 @@
 use std::time::Instant;
 
 use ngterm_proto::command::SessionCmd;
-use ngterm_proto::{Command, Request, Response};
+use ngterm_proto::{Args, Command, Request, Response};
 use uuid::Uuid;
 
 use super::attach::{ActionPanel, PanelKind};
@@ -14,6 +14,7 @@ use super::attached::AttachedOrigin;
 use crate::Core;
 use crate::commands::args_of;
 use crate::dispatch::{Dispatched, Resume};
+use crate::pane_env::uuid_string;
 use crate::resolve::Resolver;
 use crate::sidebar_batch::SidebarBatch;
 
@@ -37,6 +38,8 @@ pub(crate) struct GuiForward {
     window: Uuid,
     session: Uuid,
     host: String,
+    /// A failure shows over the row only while it is selected, else as a notification.
+    only_selected: bool,
     /// The slot generation of the panel this run opened.
     owned_hud: Option<u64>,
     /// When the run is moved on next.
@@ -89,6 +92,7 @@ impl Core {
             window,
             session,
             host,
+            only_selected: false,
             owned_hud: None,
             due: Instant::now(),
             resume: None,
@@ -110,6 +114,48 @@ impl Core {
             }
         }
         true
+    }
+
+    /// Renames attached row `session` of `window` through its origin (upstream's `AppActions.renameSession`): it waits
+    /// with no panel, as the row keeps its name until the origin answers.
+    pub(crate) fn rename_attached_from_gui(&mut self, window: Uuid, session: Uuid, name: String) {
+        let request = Request {
+            cmd: Command::Session(SessionCmd::Rename),
+            target: Some(uuid_string(session)),
+            args: Some(Args {
+                name: Some(name),
+                window: Some(uuid_string(window)),
+                ..Args::default()
+            }),
+        };
+        let Some(dispatched) = super::origin_rename::begin(self, &request) else {
+            return;
+        };
+        let host = self
+            .library()
+            .held_session(session)
+            .and_then(crate::model::Session::remote_host)
+            .unwrap_or_default()
+            .to_owned();
+        let mut run = GuiForward {
+            action: "Rename Session",
+            window,
+            session,
+            host,
+            only_selected: true,
+            owned_hud: None,
+            due: Instant::now(),
+            resume: None,
+            rest: None,
+        };
+        match dispatched {
+            Dispatched::Done(response) => self.finish_gui_forward(&mut run, &response),
+            Dispatched::Pending { after, resume } => {
+                run.due += after;
+                run.resume = Some(resume);
+                self.remote.viewer.attached_forwards.push(run);
+            }
+        }
     }
 
     /// Moves every GUI forward on whose wait is over.
@@ -156,6 +202,7 @@ impl Core {
         let session = self
             .library()
             .store(run.window)
+            .filter(|store| !run.only_selected || store.selected_session_id() == Some(run.session))
             .and_then(|store| store.session(run.session))
             .map(crate::model::Session::id);
         self.action_failed(run.action, run.window, session, &reason);

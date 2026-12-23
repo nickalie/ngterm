@@ -346,9 +346,10 @@ def _release(state) -> tuple[int, ...]:
 
 def _supported_kinds(state) -> list[str]:
     """The stream kinds of the release the app answers as."""
+    kinds = [*SUPPORTED_KINDS, *state.get("laterKinds", [])]
     if _release(state) >= COMPANIONS_SINCE:
-        return SUPPORTED_KINDS
-    return [kind for kind in SUPPORTED_KINDS if kind != "companions"]
+        return kinds
+    return [kind for kind in kinds if kind != "companions"]
 
 
 def _serves_windows(state) -> bool:

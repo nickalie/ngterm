@@ -18,7 +18,8 @@ use ngterm_core::remote::frames::{
 };
 use ngterm_core::remote::frames::{PresentationInput, PresentationPane};
 use ngterm_core::remote::hub::{
-    AGENT_KIND, HELD_KINDS, NO_OVERLAYS_KIND, OFFER_ID_KIND, PANE_INPUT_KIND, PICK_KINDS, STATUS_CHECKMARK_KIND,
+    AGENT_KIND, HELD_KINDS, NAME_KIND, NO_OVERLAYS_KIND, OFFER_ID_KIND, PANE_INPUT_KIND, PICK_KINDS,
+    STATUS_CHECKMARK_KIND,
 };
 use ngterm_core::remote::ssh::present_tail;
 use ngterm_proto::request::AskButton;
@@ -340,6 +341,8 @@ fn attaching_opens_the_stream_with_a_hello_listing_no_page_kinds_and_the_pick_he
         let received = harness.received().await;
         let mut kinds = viewer_kinds(false);
         assert!(kinds.iter().any(|kind| kind == STATUS_CHECKMARK_KIND));
+        // the app shows the name the origin shows, and renames through the origin's own command
+        assert!(!kinds.iter().any(|kind| kind == NAME_KIND));
         kinds.extend(PICK_KINDS.map(str::to_owned));
         kinds.extend(HELD_KINDS.map(str::to_owned));
         kinds.push(OFFER_ID_KIND.to_owned());
@@ -406,6 +409,7 @@ fn the_snapshot_connects_and_its_status_is_no_change() {
             progress: None,
             layout: Some(layout()),
             name: Some("Fix Linux".to_owned()),
+            automatic_name: None,
             respawns: Some(PresentationRespawns {
                 epoch: "e1".to_owned(),
                 generations: std::collections::BTreeMap::new(),
@@ -507,7 +511,9 @@ fn deltas_reach_the_app_as_their_events() {
         };
         harness.deliver(Body::Notify(notify)).await;
         harness.deliver(Body::Sound(PresentationSound { name: None })).await;
-        harness.deliver(Body::Name("Auto Update".to_owned())).await;
+        harness
+            .deliver(Body::Name(frames::PresentationName::shown("Auto Update")))
+            .await;
 
         let events = harness.take_events();
         assert_eq!(events[0], status_event(Some(remote_blocked()), true));

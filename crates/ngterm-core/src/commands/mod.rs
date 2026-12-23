@@ -78,7 +78,7 @@ pub(crate) fn args_of(request: &Request) -> &Args {
 }
 
 /// `{"id": id}`.
-fn with_id(id: Uuid) -> ControlResult {
+pub(crate) fn with_id(id: Uuid) -> ControlResult {
     ControlResult::id(uuid_string(id))
 }
 

@@ -1,7 +1,7 @@
 """What an origin shows over a session that another machine attached (`live attach`), read at that machine: a program
 overlay runs on the origin and shows here until either end closes it, a page follows the origin's resize, hide and
 reload, and a HUD panel shows and goes. A page companion made on the row lives on the origin, a group attach names its
-refusals, and a relaunch while the origin does not answer shows the attached rows at once.
+refusals, a rename on either end shows on both, and a relaunch while the origin does not answer shows the attached rows at once.
 
 The overlay programs are shell-neutral, as the origin runs them in the account's login shell."""
 
@@ -19,6 +19,7 @@ from agterm_conformance.match import (
     sessions,
 )
 from agterm_conformance.plugin import Ctl
+from agterm_conformance.ported_ahead import ported_ahead
 from agterm_conformance.remote_origin import (
     BOTH_ORIGINS,
     DESKTOP_ORIGIN,
@@ -26,7 +27,7 @@ from agterm_conformance.remote_origin import (
     ssh_bound_request,
     wait_hands_over,
 )
-from agterm_conformance.wait import wait_until
+from agterm_conformance.wait import wait_frame, wait_until
 
 pytestmark = [
     pytest.mark.since("0.43.0"),
@@ -487,3 +488,80 @@ def test_a_relaunch_shows_the_attached_rows_in_their_places_before_the_origin_an
         viewer.wait_text(local, r"(?m)^back-again$", timeout=ANSWERED_LATER)
     finally:
         _close_if_open(origin, sid)
+
+
+# -- a rename of the attached session (#1196)
+
+# `RenameError`
+NOT_CONNECTED = "the origin of this session is not connected"
+NOT_PRESENTER = "another Mac presents this session"
+
+
+def _named(ctl, sid, name):
+    ctl.wait_tree(lambda tree: find_session(tree, sid)["name"] == name, timeout=OVER_SSH)
+
+
+@pytest.mark.since("0.47.0")
+@BOTH_ORIGINS
+@pytest.mark.covers("session.rename", "field:tree.session.name")
+def test_a_rename_on_the_viewer_names_the_session_on_its_origin(presented):
+    origin, viewer, sid, local = presented
+    assert ssh_bound_request(viewer, "session.rename", local, name="  from-the-viewer  ").result == {"id": local}
+    assert find_session(viewer.tree(), local)["name"] == "from-the-viewer", "the reply waits for the origin's answer"
+    assert find_session(origin.tree(), sid)["name"] == "from-the-viewer"
+
+    assert_ok(origin.request("session.rename", sid, name="from-the-origin"))
+    _named(viewer, local, "from-the-origin")
+
+    assert_ok(ssh_bound_request(viewer, "session.rename", local, name=""))
+    automatic = find_session(origin.tree(), sid)["name"]
+    assert automatic != "from-the-origin", "a blank name brings back the automatic one"
+
+
+@pytest.mark.since("0.47.0")
+@BOTH_ORIGINS
+@pytest.mark.covers("session.rename")
+def test_a_rename_while_the_origin_is_not_connected_is_refused_and_changes_nothing(presented, remote_origin):
+    origin, viewer, sid, local = presented
+    before = find_session(viewer.tree(), local)["name"]
+    with remote_origin.machine.unanswered():
+        remote_origin.sever()
+        viewer.wait_tree(
+            lambda tree: find_session(tree, local)["presentation"]["state"] != "connected", timeout=OVER_SSH
+        )
+        assert_error(ssh_bound_request(viewer, "session.rename", local, name="lost"), NOT_CONNECTED)
+        assert find_session(viewer.tree(), local)["name"] == before
+    assert find_session(origin.tree(), sid)["name"] == before
+
+
+@pytest.mark.since("0.47.0")
+@BOTH_ORIGINS
+@pytest.mark.covers("live.present", "session.rename", streams=("live.present",))
+def test_a_viewer_that_does_not_present_the_session_cannot_rename_it(presented):
+    origin, _, sid, _ = presented
+    stream = origin.stream(origin.vocabulary.command("live.present"), sid)
+    assert stream.reply.ok, stream.reply.raw
+    hello = {"version": 1, "kinds": ["name"], "mode": "mirror"}
+    stream.send({"kind": "hello", "gen": 0, "rev": 0, "hello": hello})
+    answer = wait_frame(stream.read, "hello", stream.send)
+    assert answer["hello"]["kinds"] == ["name"]
+    assert wait_frame(stream.read, "snapshot", stream.send)["snapshot"]["name"] == "presented"
+
+    stream.send({"kind": "rename", "gen": answer["gen"], "rev": 1, "rename": {"id": 7, "name": "mirror"}})
+    refused = wait_frame(stream.read, "rename.result", stream.send)
+    assert refused["rename"] == {"id": 7, "error": NOT_PRESENTER}
+    assert find_session(origin.tree(), sid)["name"] == "presented"
+
+    assert_ok(origin.request("session.rename", sid, name="renamed"))
+    assert wait_frame(stream.read, "name", stream.send)["name"] == "renamed"
+
+
+test_a_rename_on_the_viewer_names_the_session_on_its_origin_below_the_level = ported_ahead(
+    test_a_rename_on_the_viewer_names_the_session_on_its_origin
+)
+test_a_rename_while_the_origin_is_not_connected_is_refused_below_the_level = ported_ahead(
+    test_a_rename_while_the_origin_is_not_connected_is_refused_and_changes_nothing
+)
+test_a_viewer_that_does_not_present_the_session_cannot_rename_it_below_the_level = ported_ahead(
+    test_a_viewer_that_does_not_present_the_session_cannot_rename_it
+)

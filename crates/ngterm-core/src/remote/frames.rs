@@ -1353,9 +1353,12 @@ pub struct PresentationSnapshot {
     pub info: Option<PresentationInfo>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub layout: Option<PresentationLayout>,
-    /// The session's name as the origin shows it; `None` from an origin that predates [`Body::Name`].
+    /// The session's name as [`Body::Name`] carries it; `None` from an origin that predates it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub name: Option<String>,
+    /// [`PresentationName::automatic`].
+    #[serde(default, rename = "automaticName", skip_serializing_if = "Option::is_none")]
+    pub automatic_name: Option<String>,
     /// `None` from an origin that predates parent respawn.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub respawns: Option<PresentationRespawns>,
@@ -1371,6 +1374,64 @@ pub struct PresentationSnapshot {
     pub progress: Option<Vec<PresentationProgress>>,
 }
 
+/// The most Unicode scalars of a session's manual name a frame carries (upstream's `maxNameScalars`): `session rename`
+/// takes a name of any length, and a frame over [`MAX_FRAME_BYTES`] closes the stream.
+pub const MAX_NAME_SCALARS: usize = 1024;
+
+/// `name` as a frame carries it, empty for none (upstream's `wireName`).
+#[must_use]
+pub fn wire_name(name: Option<&str>) -> String {
+    name.unwrap_or_default().chars().take(MAX_NAME_SCALARS).collect()
+}
+
+/// The key of [`PresentationName::automatic`] in a name frame.
+const AUTOMATIC_NAME: &str = "automaticName";
+
+/// A session's name on the wire.
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub struct PresentationName {
+    /// The manual name, empty for none. A viewer that does not list [`super::hub::NAME_KIND`] gets the name the origin
+    /// shows instead, as before that kind.
+    pub name: String,
+    /// What the origin shows for a session with no manual name. This build's addition: a viewer cannot work it out, as
+    /// a pane ignores a working directory reported by another host.
+    pub automatic: Option<String>,
+}
+
+impl PresentationName {
+    /// The name as the origin shows it, for a viewer that does not list [`super::hub::NAME_KIND`].
+    #[must_use]
+    pub fn shown(name: impl Into<String>) -> Self {
+        Self {
+            name: name.into(),
+            automatic: None,
+        }
+    }
+}
+
+/// A viewer asks the origin to set the session's manual name, empty to clear it (upstream's `PresentationRename`).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct PresentationRename {
+    /// The viewer's own request number, echoed in the result.
+    pub id: i64,
+    pub name: String,
+}
+
+/// The answer to one rename, for the viewer that sent it (upstream's `PresentationRenameResult`): the manual name after
+/// it, empty for none, or why the origin did not apply it.
+#[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct PresentationRenameResult {
+    pub id: i64,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub name: Option<String>,
+    /// [`PresentationName::automatic`].
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub automatic_name: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub error: Option<String>,
+}
+
 /// What one frame carries (upstream's `PresentationFrame.Body`).
 #[derive(Debug, Clone, PartialEq)]
 pub enum Body {
@@ -1381,9 +1442,11 @@ pub enum Body {
     Status(Option<PresentationStatus>),
     Context(Option<String>),
     Info(Option<PresentationInfo>),
-    /// The session's name as the origin now shows it. This build's addition, not upstream's: a viewer that predates it
-    /// reads it as [`Body::Unknown`] and keeps the name it attached with.
-    Name(String),
+    /// Replaces the session's name.
+    Name(PresentationName),
+    /// Sets the session's manual name, from the presenter or a viewer that leads a pane.
+    Rename(PresentationRename),
+    RenameResult(PresentationRenameResult),
     Layout(PresentationLayout),
     Hud(Option<PresentationHud>),
     Notify(PresentationNotify),
@@ -1486,7 +1549,9 @@ impl Body {
             Self::Status(_) => "status",
             Self::Context(_) => "context",
             Self::Info(_) => "info",
-            Self::Name(_) => "name",
+            Self::Name(_) => super::hub::NAME_KIND,
+            Self::Rename(_) => "rename",
+            Self::RenameResult(_) => "rename.result",
             Self::Layout(_) => "layout",
             Self::Hud(_) => "hud",
             Self::Notify(_) => "notify",
@@ -1548,7 +1613,9 @@ impl Body {
             Self::Status(Some(status)) => entry("status", serde_json::to_value(status)),
             Self::Context(Some(context)) => entry("context", serde_json::to_value(context)),
             Self::Info(Some(info)) => entry("info", serde_json::to_value(info)),
-            Self::Name(name) => entry("name", serde_json::to_value(name)),
+            Self::Name(name) => entry("name", serde_json::to_value(&name.name)),
+            Self::Rename(rename) => entry("rename", serde_json::to_value(rename)),
+            Self::RenameResult(result) => entry("rename", serde_json::to_value(result)),
             Self::Layout(layout) => entry("layout", serde_json::to_value(layout)),
             Self::Hud(Some(hud)) => entry("hud", serde_json::to_value(hud)),
             Self::Notify(notify) => entry("notify", serde_json::to_value(notify)),
@@ -1764,6 +1831,13 @@ fn frame_object(frame: &PresentationFrame) -> Result<Value, FrameError> {
     if let Some((key, value)) = frame.body.payload().map_err(malformed)? {
         object.insert(key.to_owned(), value);
     }
+    if let Body::Name(PresentationName {
+        automatic: Some(automatic),
+        ..
+    }) = &frame.body
+    {
+        object.insert(AUTOMATIC_NAME.to_owned(), Value::from(automatic.as_str()));
+    }
     Ok(Value::Object(object))
 }
 
@@ -1831,7 +1905,12 @@ fn body(kind: &str, object: &mut Map<String, Value>) -> Result<Body, FrameError>
         "status" => Body::Status(optional(object, "status")?),
         "context" => Body::Context(optional(object, "context")?),
         "info" => Body::Info(optional(object, "info")?),
-        "name" => Body::Name(required(object, "name")?),
+        super::hub::NAME_KIND => Body::Name(PresentationName {
+            name: required(object, "name")?,
+            automatic: optional(object, AUTOMATIC_NAME)?,
+        }),
+        "rename" => Body::Rename(required(object, "rename")?),
+        "rename.result" => Body::RenameResult(required(object, "rename")?),
         "layout" => Body::Layout(
             object
                 .get("layout")
@@ -2082,7 +2161,6 @@ mod tests {
                 context: Some("PR #517".to_owned()),
                 ..PresentationSnapshot::default()
             }),
-            Body::Name("Fix Linux".to_owned()),
             Body::Snapshot(PresentationSnapshot {
                 name: Some("Fix Linux".to_owned()),
                 ..PresentationSnapshot::default()
@@ -2120,10 +2198,37 @@ mod tests {
             Body::AskResolve(answer("a1", Some("y"), Some("é \"q\"\nb"), None)),
         ]
         .into_iter()
+        .chain(name_bodies())
         .chain(overlay_bodies())
         .chain(link_bodies())
         .chain(page_bodies())
         .collect()
+    }
+
+    fn name_bodies() -> Vec<Body> {
+        vec![
+            Body::Name(PresentationName::shown("Fix Linux")),
+            Body::Name(PresentationName::shown("")),
+            Body::Name(PresentationName {
+                name: String::new(),
+                automatic: Some("api".to_owned()),
+            }),
+            Body::Rename(PresentationRename {
+                id: 4,
+                name: "api".to_owned(),
+            }),
+            Body::RenameResult(PresentationRenameResult {
+                id: 4,
+                name: Some(String::new()),
+                automatic_name: Some("api".to_owned()),
+                error: None,
+            }),
+            Body::RenameResult(PresentationRenameResult {
+                id: 5,
+                error: Some("refused".to_owned()),
+                ..PresentationRenameResult::default()
+            }),
+        ]
     }
 
     /// The program overlays handed to the presenter, and the pending set a headless origin offers it.

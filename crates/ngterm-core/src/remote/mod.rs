@@ -66,6 +66,7 @@ pub mod opener_clicks;
 pub mod opener_staging;
 pub mod origin;
 pub mod origin_line;
+pub mod origin_rename;
 pub mod origin_replies;
 pub(crate) mod origin_scratch;
 pub(crate) mod origin_sessions;
@@ -131,6 +132,7 @@ use crate::commands::Outcome;
 pub use crate::commands::overlay::LineChannel;
 use crate::dispatch::Dispatched;
 use crate::error::ControlError;
+use crate::model::naming::trimmed_or_none;
 use crate::model::{AgentStatus, OverlayPane, Session, SessionContent, StatusPane};
 use crate::pane_env::uuid_string;
 use crate::resolve::{Resolver, trimmed};
@@ -208,7 +210,8 @@ struct Published {
     status: Option<PresentationStatus>,
     context: Option<String>,
     info: Option<frames::PresentationInfo>,
-    name: Option<String>,
+    shown_name: String,
+    name: frames::PresentationName,
     /// Each pane's agent frame, as the viewers listing the agent kind last got it.
     agents: agents::AgentFrames,
     /// Whether the left and the right pane were laid out at the last publication: a pane coming into view hands on
@@ -405,7 +408,16 @@ fn local_tree(core: &Core) -> Outcome {
 /// over [`frames::MAX_FRAME_BYTES`] closes the stream, so the name travels cut to what a row can show.
 const MAX_PRESENTED_NAME_BYTES: usize = 1024;
 
-/// The session's name as it travels: what the origin shows, cut at a character boundary to
+/// The session's name for the viewers that list [`hub::NAME_KIND`].
+fn origin_name(session: &Session) -> frames::PresentationName {
+    let manual = session.custom_name.as_deref().and_then(trimmed_or_none);
+    frames::PresentationName {
+        automatic: manual.is_none().then(|| presentation_name(session)),
+        name: frames::wire_name(manual.as_deref()),
+    }
+}
+
+/// The name the origin shows for the session, for the other viewers, cut at a character boundary to
 /// [`MAX_PRESENTED_NAME_BYTES`].
 fn presentation_name(session: &Session) -> String {
     let mut name = session.display_name();
@@ -619,7 +631,7 @@ impl Core {
 
     /// The replaceable state a viewer of `session` starts from; empty but for the respawn counts for a session gone
     /// (upstream's `presentationSnapshot` and `subscribePresentation`).
-    fn presentation_snapshot(&self, session: Uuid) -> PresentationSnapshot {
+    fn presentation_snapshot(&self, session: Uuid, names: bool) -> PresentationSnapshot {
         let respawns = Some(self.remote.respawns.snapshot(session));
         let Some(found) = self.presentation_source(session) else {
             return PresentationSnapshot {
@@ -627,13 +639,19 @@ impl Core {
                 ..PresentationSnapshot::default()
             };
         };
+        let name = if names {
+            origin_name(found)
+        } else {
+            frames::PresentationName::shown(presentation_name(found))
+        };
         PresentationSnapshot {
             status: presentation_status(found),
             hud: self.remote.hud(found, Instant::now()),
             context: found.context.clone(),
             info: found.info.as_ref().map(frames::PresentationInfo::from),
             layout: self.published_layout(found),
-            name: Some(presentation_name(found)),
+            name: Some(name.name),
+            automatic_name: name.automatic,
             respawns,
             mail: self.presentation_mail(session),
             companions: self.presentation_companions(session),
@@ -730,17 +748,22 @@ impl Core {
             channel.shutdown();
             return;
         };
-        let Some(rendered_panes) = self.presentation_source(session).map(rendered_panes) else {
+        let Some((rendered_panes, shown_name, name)) = self
+            .presentation_source(session)
+            .map(|found| (rendered_panes(found), presentation_name(found), origin_name(found)))
+        else {
             self.answer_gone(serial, session, &hello, &channel);
             return;
         };
         self.remote.ended.remove(&session);
-        let snapshot = self.presentation_snapshot(session);
+        let names = hello.kinds.iter().any(|kind| kind == hub::NAME_KIND);
+        let snapshot = self.presentation_snapshot(session, names);
         self.remote.published.entry(session).or_insert_with(|| Published {
             status: snapshot.status.clone(),
             context: snapshot.context.clone(),
             info: snapshot.info.clone(),
-            name: snapshot.name.clone(),
+            shown_name,
+            name,
             agents: agents::AgentFrames::new(),
             rendered_panes,
         });
@@ -1060,11 +1083,12 @@ impl Core {
         let Some(found) = self.presented_session(session) else {
             return;
         };
-        let (status, context, info, name, layout) = (
+        let (status, context, info, shown_name, name, layout) = (
             presentation_status(found),
             found.context.clone(),
             found.info.as_ref().map(frames::PresentationInfo::from),
             presentation_name(found),
+            origin_name(found),
             self.published_layout(found),
         );
         let rendered_panes = rendered_panes(found);
@@ -1072,7 +1096,8 @@ impl Core {
         let status_changed = published.status != status;
         let context_changed = published.context != context;
         let info_changed = published.info != info;
-        let name_changed = published.name.as_ref() != Some(&name);
+        let shown_name_changed = published.shown_name != shown_name;
+        let name_changed = published.name != name;
         let pane_shown = rendered_panes
             .iter()
             .zip(published.rendered_panes)
@@ -1081,7 +1106,8 @@ impl Core {
         published.status.clone_from(&status);
         published.context.clone_from(&context);
         published.info.clone_from(&info);
-        published.name = Some(name.clone());
+        published.shown_name.clone_from(&shown_name);
+        published.name.clone_from(&name);
         if status_changed {
             self.remote.hub.publish(&Body::Status(status), session);
         }
@@ -1091,8 +1117,12 @@ impl Core {
         if info_changed {
             self.remote.hub.publish(&Body::Info(info), session);
         }
+        if shown_name_changed {
+            let shown = frames::PresentationName::shown(shown_name);
+            self.remote.hub.publish_name(shown, false, session);
+        }
         if name_changed {
-            self.remote.hub.publish(&Body::Name(name), session);
+            self.remote.hub.publish_name(name, true, session);
         }
         if let Some(layout) = layout {
             self.remote.hub.publish_layout(layout, session);
