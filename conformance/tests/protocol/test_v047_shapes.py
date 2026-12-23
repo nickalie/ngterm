@@ -6,6 +6,7 @@ instance; every test builds the sessions it needs."""
 import time
 
 import pytest
+from agterm_conformance.loopback_ssh import loopback_stays_a_remote
 from agterm_conformance.match import assert_absent, assert_error, assert_ok, find_session, session_ids, window_ids
 from agterm_conformance.recording_program import RecordingProgram
 
@@ -375,13 +376,15 @@ def test_remote_list_is_empty_without_a_remotes_file(ctl):
 @pytest.mark.covers("remote.list", "field:result.remotes")
 def test_remote_list_gives_the_file_in_order_and_marks_this_machine(ctl):
     """An address that no machine has, this machine by its loopback address, and the same address on a port that no ssh
-    server of this machine has, as a container's forwarded port is."""
+    server of this machine has, as a container's forwarded port is. Where the system has no sshd on ssh's port, another
+    program can answer on loopback, so that entry stays a remote too."""
+    here = {} if loopback_stays_a_remote(ctl.instance.env["PATH"]) else {"self": True}
     remotes = ctl.instance.state_dir / "config" / "remotes.conf"
     remotes.parent.mkdir(exist_ok=True)
     remotes.write_text("192.0.2.1 Studio\n127.0.0.1 Here\nssh://127.0.0.1:1\n")
     expected = [
         {"destination": "192.0.2.1", "label": "Studio"},
-        {"destination": "127.0.0.1", "label": "Here", "self": True},
+        {"destination": "127.0.0.1", "label": "Here", **here},
         {"destination": "ssh://127.0.0.1:1", "label": "ssh://127.0.0.1:1"},
     ]
     try:

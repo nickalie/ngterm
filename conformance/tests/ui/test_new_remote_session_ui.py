@@ -34,10 +34,16 @@ DESKTOP = pytest.mark.parametrize("remote_origin", ["instance"], indirect=True)
 
 
 def _viewer(launch, remote_origin, *hosts):
+    """A viewer with `hosts` in `remotes.conf` from its start: after an edit that adds the first host, the menu item is
+    off until the app has checked which hosts are this machine, up to 5 s with a slow name lookup."""
     viewer = launch(path_prefix=remote_origin.viewer_path)
-    (viewer.instance.state_dir / "config").mkdir(exist_ok=True)
-    (viewer.instance.state_dir / "config" / "remotes.conf").write_text("".join(f"{host}\n" for host in hosts))
-    return viewer
+    remotes = viewer.instance.state_dir / "config" / "remotes.conf"
+
+    def write():
+        remotes.parent.mkdir(exist_ok=True)
+        remotes.write_text("".join(f"{host}\n" for host in hosts))
+
+    return launch.relaunch(viewer, between=write)
 
 
 def _item(ui, item):

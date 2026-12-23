@@ -29,7 +29,7 @@ import socket
 import subprocess
 import sys
 import time
-from collections.abc import Iterator, Mapping
+from collections.abc import Iterator, Mapping, Sequence
 from pathlib import Path
 from typing import Protocol
 
@@ -42,6 +42,15 @@ WINDOWS = sys.platform == "win32"
 # Windows' own OpenSSH client, not the one Git for Windows puts on PATH
 INBOX_OPENSSH = os.path.join(os.environ.get("SystemRoot", r"C:\Windows"), "System32", "OpenSSH")
 SSHD_DIRECTORIES = ("/usr/sbin", "/usr/local/sbin", "/usr/bin", "/sbin")
+# where the app looks for the system's sshd (`ngterm-core`'s `remote/this_machine.rs`), not on PATH as `find_program`
+SYSTEM_SSHD = (
+    (
+        os.path.join(INBOX_OPENSSH, "sshd.exe"),
+        os.path.join(os.environ.get("ProgramFiles", r"C:\Program Files"), "OpenSSH", "sshd.exe"),
+    )
+    if WINDOWS
+    else ("/usr/sbin/sshd", "/usr/bin/sshd", "/run/current-system/sw/bin/sshd", "/usr/local/sbin/sshd")
+)
 READY_TIMEOUT = 15.0
 # the PATH sshd gives a login
 LOGIN_PATH = "/usr/bin:/bin"
@@ -87,6 +96,21 @@ def require_openssh() -> tuple[str, str, str]:
             pytest.fail(reason)
         pytest.skip(reason)
     return found["sshd"], found["ssh"], found["ssh-keygen"]  # type: ignore[return-value]
+
+
+def loopback_stays_a_remote(path: str, sshd_paths: Sequence[str] = SYSTEM_SSHD) -> str | None:
+    """Why an app with the PATH `path` takes no entry `127.0.0.1` of `remotes.conf` for this machine, or None where it
+    does: its ssh must read the entry, and the system's sshd must be installed with a config that listens on 22, ssh's
+    own port. An sshd that does not print its config, as an old one, counts as one on 22."""
+    if shutil.which("ssh", path=path) is None:
+        return "no ssh on the app's PATH"
+    sshd = next((path for path in sshd_paths if os.path.exists(path)), None)
+    if sshd is None:
+        return "no sshd of the system on this machine"
+    config = clock.run([sshd, "-G"], 30, stdin=subprocess.DEVNULL, capture_output=True, text=True)
+    words = [line.split() for line in config.stdout.splitlines()] if config.returncode == 0 else []
+    ports = [line[1] for line in words if len(line) == 2 and line[0].lower() == "port"]
+    return f"the system's sshd listens on {', '.join(ports)}, not on 22" if ports and "22" not in ports else None
 
 
 def _keygen(keygen: str, path: Path, comment: str) -> str:

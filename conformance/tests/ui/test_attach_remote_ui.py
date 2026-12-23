@@ -9,6 +9,7 @@ import re
 
 import pytest
 from agterm_conformance import clock
+from agterm_conformance.loopback_ssh import loopback_stays_a_remote
 from agterm_conformance.match import assert_ok, sessions
 from agterm_conformance.plugin import Ctl
 from agterm_conformance.remote_origin import ssh_bound_request
@@ -343,6 +344,8 @@ def test_a_picker_that_opens_during_the_ssh_wait_stays_and_a_banner_names_the_bl
 def test_the_host_picker_leaves_out_this_machine(launch, remote_origin, ui_for):
     """The origin is the one host left, so the picker lists its sessions and asks for no host."""
     viewer = _viewer(launch, remote_origin, "127.0.0.1 This one")
+    if reason := loopback_stays_a_remote(viewer.instance.env["PATH"]):
+        pytest.skip(f"127.0.0.1 is not this machine here: {reason}")
     ui = _shown(ui_for, viewer)
     entries = assert_ok(viewer.request("remote.list"))["remotes"]["entries"]
     assert [entry.get("self") for entry in entries] == [True, None], entries
@@ -350,3 +353,39 @@ def test_the_host_picker_leaves_out_this_machine(launch, remote_origin, ui_for):
     _open_picker(ui, NEW_SESSION)
 
     assert ui.all(_item(ui, "127.0.0.1")) == []
+
+
+HOST_MENUS = ("Attach Remote…", "New Remote Session…", "Open Remote Window…")
+UNREACHABLE = "ngterm-ui-unreachable.invalid"
+
+
+@pytest.mark.since("0.47.0")
+@pytest.mark.covers("ui:pick-palette", "ui:palette-item-{item}", "ui:command-palette", "remote.list")
+def test_each_host_question_leaves_out_this_machine_and_each_command_is_off_with_no_other(
+    launch, remote_origin, ui_for
+):
+    viewer = _viewer(launch, remote_origin, "127.0.0.1 This one", UNREACHABLE)
+    if reason := loopback_stays_a_remote(viewer.instance.env["PATH"]):
+        pytest.skip(f"127.0.0.1 is not this machine here: {reason}")
+    ui = _shown(ui_for, viewer)
+    for title in HOST_MENUS:
+        ui.menu("File", title)
+        ui.find(_item(ui, remote_origin.host))
+        ui.find(_item(ui, UNREACHABLE))
+        assert ui.all(_item(ui, "127.0.0.1")) == [], title
+        ui.press("escape")
+        ui.absent("pick-palette")
+
+    (viewer.instance.state_dir / "config" / "remotes.conf").write_text("127.0.0.1 This one\n")
+    only = {"entries": [{"destination": "127.0.0.1", "label": "This one", "self": True}]}
+    viewer.wait_response("remote.list", None, lambda response: assert_ok(response) == {"remotes": only})
+    for title in HOST_MENUS:
+        ui.press("ctrl+shift+p")
+        ui.set_text(ui.find("command-palette", role="text-field"), title)
+        wait_until(lambda: _first_palette_row_reads(ui, title), timeout=ui.timeout)
+        ui.press("return")
+        # a row that runs closes the palette, so only a row that is off lets the field get this key
+        ui.type_text("x")
+        wait_until(lambda: ui.text(ui.find("command-palette", role="text-field")).endswith("x"), timeout=ui.timeout)
+        ui.press("escape")
+        ui.absent("command-palette")
