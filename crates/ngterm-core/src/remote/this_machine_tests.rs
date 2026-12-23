@@ -187,24 +187,18 @@ fn loopback_is_this_machine_only_while_an_sshd_is_there() {
 
 #[test]
 fn windows_has_an_sshd_of_its_own_or_of_the_installer() {
-    let moved = windows_sshd_paths(|name| match name {
+    let folder = |name: &str| match name {
         "SystemRoot" => Some(r"D:\Windows".to_owned()),
-        "ProgramFiles" => Some(r"D:\Apps".to_owned()),
+        "ProgramFiles" => Some(r"C:\Program Files".to_owned()),
         _ => None,
-    });
+    };
     assert_eq!(
-        moved,
-        [r"D:\Windows\System32\OpenSSH\sshd.exe", r"D:\Apps\OpenSSH\sshd.exe"]
+        windows_sshd_paths(folder),
+        [
+            r"D:\Windows\System32\OpenSSH\sshd.exe",
+            r"C:\Program Files\OpenSSH\sshd.exe"
+        ]
     );
-    for unset in [None, Some(String::new())] {
-        assert_eq!(
-            windows_sshd_paths(|_| unset.clone()),
-            [
-                r"C:\Windows\System32\OpenSSH\sshd.exe",
-                r"C:\Program Files\OpenSSH\sshd.exe"
-            ]
-        );
-    }
 }
 
 #[test]
@@ -220,10 +214,6 @@ fn the_system_tells_its_own_addresses_from_others() {
     assert!(owns_address("127.0.0.1".parse().unwrap()));
     assert!(!owns_address("192.0.2.7".parse().unwrap()));
     assert!(!owns_address("2001:db8::7".parse().unwrap()));
-    // what a kernel that binds to any address is asked instead
-    assert!(is_own_source("127.0.0.1".parse().unwrap()));
-    assert!(!is_own_source("192.0.2.7".parse().unwrap()));
-    assert!(!is_own_source("2001:db8::7".parse().unwrap()));
     assert!(resolve("127.0.0.1").contains(&"127.0.0.1".parse().unwrap()));
     assert!(resolve("no\0host").is_empty());
 }

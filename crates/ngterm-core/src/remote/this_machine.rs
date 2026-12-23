@@ -2,7 +2,7 @@
 //! `remote.list` marks them. An entry is this machine when ssh, by the user's own config, would reach this machine's own
 //! sshd: a port that sshd listens on, and a host that is loopback, one of this machine's names or one of its addresses.
 //! A loopback port forwarded to a container or VM stays a remote. Where `sshd_paths` holds no sshd, so does every
-//! loopback host: a container, a VM or WSL can answer there. Another ssh server (dropbear) counts as none.
+//! loopback host, as something else can answer there. Another ssh server (dropbear) counts as none.
 //!
 //! Beyond upstream, two kinds of entry stay remotes: one that ssh reaches through a proxy, since the proxy resolves its
 //! host name there (`localhost` behind a jump host is the far machine), and one pinned to agterm (`agterm:HOST`), since
@@ -11,7 +11,7 @@
 //! An address is this machine's when a socket binds to it, which every OS answers without a list of its interfaces.
 
 use std::collections::HashSet;
-use std::net::{IpAddr, Ipv4Addr, Ipv6Addr, SocketAddr, ToSocketAddrs as _, UdpSocket};
+use std::net::{IpAddr, Ipv4Addr, Ipv6Addr, SocketAddr, ToSocketAddrs as _};
 use std::sync::{Arc, mpsc};
 use std::time::{Duration, Instant};
 
@@ -54,15 +54,13 @@ fn sshd_paths() -> Vec<String> {
 /// The sshd that Windows ships, then the one that the Win32-OpenSSH installer puts in place.
 #[cfg(any(windows, test))]
 fn windows_sshd_paths(variable: impl Fn(&str) -> Option<String>) -> Vec<String> {
-    let folder = |name, default: &str| {
-        variable(name)
-            .filter(|folder| !folder.is_empty())
-            .unwrap_or_else(|| default.to_owned())
-    };
-    vec![
-        format!(r"{}\System32\OpenSSH\sshd.exe", folder("SystemRoot", r"C:\Windows")),
-        format!(r"{}\OpenSSH\sshd.exe", folder("ProgramFiles", r"C:\Program Files")),
+    [
+        ("SystemRoot", r"System32\OpenSSH\sshd.exe"),
+        ("ProgramFiles", r"OpenSSH\sshd.exe"),
     ]
+    .into_iter()
+    .filter_map(|(folder, sshd)| Some(format!(r"{}\{sshd}", variable(folder)?)))
+    .collect()
 }
 
 /// What names this machine: its host names, whether an sshd was found, and the ports that one listens on.
@@ -87,16 +85,17 @@ fn is_self(target: &Target, identity: &Identity, owns: impl Fn(IpAddr) -> bool) 
         return false;
     }
     let host = normalized_host(&target.host);
-    if host == "localhost" {
-        return identity.has_sshd;
-    }
-    if identity.names.iter().any(|name| normalized_host(name) == host) {
+    if host != "localhost" && identity.names.iter().any(|name| normalized_host(name) == host) {
         return true;
     }
-    host.parse()
+    let literal = match host.as_str() {
+        "localhost" => Some(IpAddr::V4(Ipv4Addr::LOCALHOST)),
+        _ => host.parse().ok(),
+    };
+    literal
         .into_iter()
         .chain(target.addresses.iter().copied())
-        .map(|address: IpAddr| address.to_canonical())
+        .map(|address| address.to_canonical())
         .any(|address| {
             if address.is_loopback() {
                 identity.has_sshd
@@ -275,25 +274,7 @@ fn owns_address(address: IpAddr) -> bool {
         IpAddr::V4(_) => IpAddr::V4(Ipv4Addr::new(192, 0, 2, 1)),
         IpAddr::V6(_) => IpAddr::V6(Ipv6Addr::new(0x2001, 0xdb8, 0, 0, 0, 0, 0, 1)),
     };
-    if binds(nobodys) {
-        return is_own_source(address);
-    }
-    binds(address)
-}
-
-/// Whether the kernel reaches `address` from `address` itself, as it does only for an address of its own. It misses a
-/// second address in one subnet, which then stays a remote. A UDP connect sends nothing.
-fn is_own_source(address: IpAddr) -> bool {
-    let any = match address {
-        IpAddr::V4(_) => IpAddr::V4(Ipv4Addr::UNSPECIFIED),
-        IpAddr::V6(_) => IpAddr::V6(Ipv6Addr::UNSPECIFIED),
-    };
-    UdpSocket::bind((any, 0))
-        .and_then(|socket| {
-            socket.connect((address, SSH_PORT))?;
-            socket.local_addr()
-        })
-        .is_ok_and(|source| source.ip() == address)
+    binds(address) && !binds(nobodys)
 }
 
 /// Whether a socket binds to `address`. It never listens, so no firewall asks about it.
