@@ -613,6 +613,16 @@ fn a_duplicate_never_sends_this_machines_home_that_an_older_build_saved() {
 }
 
 #[test]
+fn a_duplicate_of_a_page_row_never_sends_this_machines_home() {
+    let mut launch = page_launch();
+    *launch.studio.page.lock().unwrap() = answered(&handover());
+    launch.answers(&[(9, "report")], &[]);
+    launch.drive("the page shows", |launch| launch.shows_page(9));
+    let line = duplicate_line(&mut launch, 9);
+    assert!(!line.contains("--cwd"), "{line}");
+}
+
+#[test]
 fn a_duplicate_before_the_origin_answers_starts_in_the_saved_origin_directory() {
     let mut launch = Launch::new(|workspace, rows| vec![unnamed_in("/far/agterm", workspace, rows[0])]);
     let line = duplicate_line(&mut launch, 1);

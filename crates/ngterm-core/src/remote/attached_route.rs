@@ -33,7 +33,9 @@ use crate::commands::args_of;
 use crate::dispatch::Dispatched;
 use crate::error::ControlError;
 use crate::live::inventory::PaneRole;
-use crate::model::{CompanionMoveRefusal, CompanionPromotion, CompanionPromotionRefusal, OverlayPane, Session};
+use crate::model::{
+    CompanionMoveRefusal, CompanionPromotion, CompanionPromotionRefusal, OverlayPane, Session, SessionContent,
+};
 use crate::pane_env::uuid_string;
 use crate::resolve::{ACTIVE, Resolver};
 
@@ -292,11 +294,12 @@ fn swapped_here(row: &Session) -> bool {
         && row.split_pane_identity.and_then(|pane| state.binding.remote_pane(pane)) == primary
 }
 
-/// The directory of the row's focused pane on its origin (upstream's `focusedCwd`). `None` while the row has only
-/// `home`, this machine's: an older build saved that, and the first answer of the origin replaces it.
+/// The directory of the row's focused pane on its origin (upstream's `focusedCwd`). `None` for a page row, which has
+/// only `home`, this machine's, and for a row an older build saved with `home` until its origin is checked.
 fn origin_cwd(row: &Session, home: &str) -> Option<String> {
     let cwd = row.focused_cwd();
-    (!row.awaits_origin_check() || cwd != home).then(|| cwd.to_owned())
+    let local = row.content() == SessionContent::Page || (row.awaits_origin_check() && cwd == home);
+    (!local).then(|| cwd.to_owned())
 }
 
 /// A forward that names one of the row's panes: a restart, a kill or a restore.
