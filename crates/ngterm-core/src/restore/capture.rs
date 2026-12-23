@@ -227,8 +227,7 @@ pub enum CaptureKind {
     /// The quit and last-window-close captures: a slot no surface consumed keeps its armed argv, which would otherwise
     /// be destroyed by writing `None` over it (a fallback launch, a restored hidden split never shown).
     Exit,
-    /// `restore.capture`: an unconsumed slot stays out of the persisted field, or a later show would replay it and a
-    /// crash before the next capture replay it again.
+    /// `restore.capture`: only a pane that did not start yet keeps its armed argv, which its start takes off the file.
     OnDemand,
 }
 
@@ -255,11 +254,11 @@ pub(crate) fn captured_surface(session: &Session, role: StatusPane) -> Option<&d
         .filter(|surface| role == StatusPane::Left || session.split.shown || surface.is_live_session())
 }
 
-/// The argv an exit capture keeps for a pane it cannot read.
+/// The argv a capture keeps for a pane it cannot read.
 fn armed(session: &Session, role: StatusPane, kind: CaptureKind) -> Option<Vec<String>> {
     session
         .pane_restore(role)
-        .filter(|_| kind == CaptureKind::Exit)
+        .filter(|_| kind == CaptureKind::Exit || waits_for_terminal(session, role))
         .and_then(|restore| restore.pending_foreground.clone())
 }
 
@@ -527,6 +526,17 @@ mod tests {
         let count = capture_foreground_commands(sessions.iter_mut(), &reader, CaptureKind::OnDemand, &|| true);
         assert_eq!(count, 1);
         assert_eq!(sessions[0].split_restore.foreground, None);
+    }
+
+    #[test]
+    fn a_capture_on_demand_keeps_the_command_of_a_pane_that_did_not_start() {
+        let table = FakeProcessTable::default();
+        let reader = ForegroundReader::new(&table, None);
+        let mut sessions = [Session::new(SessionSeed::default())];
+        sessions[0].restore.pending_foreground = Some(argv(&["htop"]));
+        let count = capture_foreground_commands(sessions.iter_mut(), &reader, CaptureKind::OnDemand, &|| true);
+        assert_eq!(count, 0, "nothing was read");
+        assert_eq!(sessions[0].restore.foreground, Some(argv(&["htop"])));
     }
 
     #[test]

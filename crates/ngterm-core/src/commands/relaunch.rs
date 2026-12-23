@@ -86,8 +86,8 @@ pub(crate) struct RestoreRuntime {
     woken: HashSet<Uuid>,
     /// Dormant panes whose terminal asked; granted when their session wakes, forgotten once they leave the model.
     parked: HashSet<Uuid>,
-    /// Moves when a capture, a clear or a pane restart settles the captured commands, so a sample read before it is
-    /// dropped (`restore::autosave`).
+    /// Moves when a capture, a clear or a pane restart settles the captured commands and when a pass starts, so a sample
+    /// read before it is dropped (`restore::autosave`).
     pub(crate) capture_generation: u64,
 }
 

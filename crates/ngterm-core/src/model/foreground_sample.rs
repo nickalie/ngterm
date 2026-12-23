@@ -33,11 +33,19 @@ impl Session {
         let Some(restore) = self.pane_restore_mut(pane) else {
             return false;
         };
-        if restore.foreground == restore.pending_foreground && restore.sampled_in.is_none() {
+        if restore.foreground == restore.pending_foreground {
             return false;
         }
         restore.set_foreground(restore.pending_foreground.clone());
         true
+    }
+
+    /// Arms `argv`, which the live session of a pane that did not start yet runs now, in place of the previous run's
+    /// command: no later failed read or start of the pane brings that one back.
+    pub(crate) fn replace_pending_foreground(&mut self, argv: Option<Vec<String>>, pane: StatusPane) {
+        if let Some(restore) = self.pane_restore_mut(pane) {
+            restore.pending_foreground = argv;
+        }
     }
 
     /// The captured command a save writes for pane `pane`. A sampled one is left out once the pane moved to another

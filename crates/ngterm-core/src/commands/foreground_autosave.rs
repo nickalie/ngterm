@@ -14,16 +14,19 @@ use crate::restore::capture::{captured_surface, is_captured, waits_for_terminal}
 use crate::restore::mode::captures_on_exit;
 
 impl Core {
-    /// The panes a pass reads now; `None` when the mode of the next launch replays no command, which only drops the
+    /// Starts a pass, which overtakes one that still reads, and lists the panes it reads. In every mode it first makes
+    /// a failed window write again. `None` when the mode of the next launch replays no command, which only drops the
     /// samples taken before the mode changed.
     pub fn foreground_sample_job(&mut self) -> Option<SampleJob> {
         if self.library().is_terminating {
             return None;
         }
+        self.save_unsaved_windows();
         if !captures_on_exit(self.configured_restore_mode()) {
             self.drop_foreground_samples();
             return None;
         }
+        self.restore.capture_generation += 1;
         let live = self.restore_launch().active == RestoreMode::Live;
         let panes = self
             .library()
@@ -44,8 +47,8 @@ impl Core {
         })
     }
 
-    /// Fills the slots of the panes that `samples` read and writes the windows where one changed, or whose last write
-    /// failed. A pass that another capture, a clear or a pane restart overtook changes nothing.
+    /// Fills the slots of the panes that `samples` read and writes the windows where one changed. A pass that a newer
+    /// one, another capture, a clear or a pane restart overtook changes nothing.
     pub fn record_foreground_samples(&mut self, samples: ForegroundSamples) {
         if self.library().is_terminating
             || samples.generation != self.restore.capture_generation
@@ -53,16 +56,7 @@ impl Core {
         {
             return;
         }
-        let mut changed: Vec<Uuid> = self
-            .library()
-            .open_ids()
-            .into_iter()
-            .filter(|window| {
-                self.persistence
-                    .as_ref()
-                    .is_some_and(|persistence| persistence.snapshot_unsaved(*window))
-            })
-            .collect();
+        let mut changed: Vec<Uuid> = Vec::new();
         for sample in samples.panes {
             if let Some(window) = self.record_sample(sample)
                 && !changed.contains(&window)
@@ -72,6 +66,18 @@ impl Core {
         }
         for window in changed {
             self.save_window_checked(window);
+        }
+    }
+
+    fn save_unsaved_windows(&mut self) {
+        for window in self.library().open_ids() {
+            let unsaved = self
+                .persistence
+                .as_ref()
+                .is_some_and(|persistence| persistence.snapshot_unsaved(window));
+            if unsaved {
+                self.save_window_checked(window);
+            }
         }
     }
 
@@ -147,8 +153,12 @@ fn fill_slot(session: &mut Session, role: StatusPane, sample: PaneSample) -> boo
     match sample.reading {
         Reading::Failed | Reading::Terminal(None) if waiting => session.keep_pending_foreground(role),
         Reading::Failed => false,
-        Reading::Terminal(argv) | Reading::Live(argv) => {
+        Reading::Live(argv) => {
+            if waiting {
+                session.replace_pending_foreground(argv.clone(), role);
+            }
             session.record_foreground_sample(argv, &sample.directory, role)
         }
+        Reading::Terminal(argv) => session.record_foreground_sample(argv, &sample.directory, role),
     }
 }

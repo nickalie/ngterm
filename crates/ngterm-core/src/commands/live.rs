@@ -297,6 +297,7 @@ impl Core {
         self.live.leads.forget(pane);
         self.live.already_finalized.remove(&pane);
         self.live.leaders.borrow_mut().note_lifecycle_change();
+        self.restore.capture_generation += 1;
     }
 
     /// Marks `pane` as finalized by the caller, which destroyed its daemon already.

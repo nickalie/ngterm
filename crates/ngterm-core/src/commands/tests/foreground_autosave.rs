@@ -16,7 +16,7 @@ use super::send;
 use crate::Core;
 use crate::command_restore::PaneInput;
 use crate::live::daemon_name;
-use crate::model::{Session, StatusPane};
+use crate::model::{CompanionOptions, Session, StatusPane};
 use crate::persist::{PersistenceStore, RestoreMode, SessionSnapshot};
 use crate::restore::mode::RestoreLaunchDecision;
 
@@ -193,6 +193,30 @@ fn a_pass_writes_only_a_change_and_retries_a_failed_write() {
 }
 
 #[test]
+fn a_failed_write_is_made_again_in_the_fresh_shell_mode_too() {
+    let mut app = app(RestoreMode::None);
+    let window = app.core.library().open_ids()[0];
+    let windows = app.dir.path().join("windows");
+    let _ = std::fs::remove_dir_all(&windows);
+    std::fs::write(&windows, "in the way").unwrap();
+    assert!(!app.core.save_window_checked(window));
+    std::fs::remove_file(&windows).unwrap();
+    app.pass();
+    assert_eq!(app.saved().cwd, path(&app.cwd));
+}
+
+#[test]
+fn a_newer_pass_overtakes_the_one_that_still_reads() {
+    let mut app = app(RestoreMode::Rerun);
+    app.runs(Some(JOB));
+    let older = app.core.foreground_sample_job().unwrap().read(&app.table);
+    app.runs(Some(SHELL));
+    app.pass();
+    app.core.record_foreground_samples(older);
+    assert_eq!(app.model().restore.foreground, None);
+}
+
+#[test]
 fn the_fresh_shell_mode_reads_nothing_and_drops_the_samples() {
     let mut app = app(RestoreMode::Rerun);
     app.runs(Some(JOB));
@@ -312,6 +336,29 @@ fn live_panes_are_sampled_through_their_sessions_a_split_with_no_terminal_too() 
 }
 
 #[test]
+fn what_a_waiting_live_pane_runs_replaces_the_previous_runs_command_for_good() {
+    let (mut app, host, _resources) = live_app();
+    app.model().split_restore.pending_foreground = Some(argv(&["previous", "run"]));
+    app.pass();
+    let saved = app.saved();
+    assert_eq!(saved.split_foreground_command, Some(argv(&["make", "deploy"])));
+    host.fail_list("the server is gone");
+    app.pass();
+    assert_eq!(app.saved(), saved);
+    app.core.set_process_table(Box::new(processes(app.cwd.path())), None);
+    app.core.capture_on_exit();
+    assert_eq!(app.model().split_restore.foreground, Some(argv(&["make", "deploy"])));
+
+    let (mut app, host, _resources) = live_app();
+    app.model().split_restore.pending_foreground = Some(argv(&["previous", "run"]));
+    app.table.set_terminal_foreground(SHELL, SHELL);
+    app.pass();
+    host.fail_list("the server is gone");
+    app.pass();
+    assert_eq!(app.model().split_restore.foreground, None, "its shell was idle");
+}
+
+#[test]
 fn a_quit_reads_a_split_with_no_terminal_through_its_live_session() {
     let (mut app, _host, _resources) = live_app();
     app.model().split_restore.pending_foreground = Some(argv(&["previous", "run"]));
@@ -384,6 +431,26 @@ fn a_pane_restart_clears_the_command_and_overtakes_the_pass_that_reads() {
     assert!(finish_restart_as(&mut live, restart, 200).ok);
     live.core().record_foreground_samples(reading);
     assert_eq!(saved(&live), None);
+}
+
+/// A parent's last shell ends and a fresh one takes its place under the same identity.
+#[test]
+fn a_parents_respawn_overtakes_the_pass_that_reads() {
+    let mut app = app(RestoreMode::Rerun);
+    app.runs(Some(JOB));
+    let session = app.session;
+    let options = CompanionOptions {
+        select: false,
+        ..CompanionOptions::default()
+    };
+    let store = app.core.library_mut().store_for_session_mut(session).unwrap();
+    store.add_companion(session, options, "/home/u").unwrap();
+    let reading = app.core.foreground_sample_job().unwrap().read(&app.table);
+    app.core
+        .close_exited_pane(session, StatusPane::Left, std::time::Instant::now());
+    assert_eq!(app.model().primary_respawns(), 1);
+    app.core.record_foreground_samples(reading);
+    assert_eq!(app.model().restore.foreground, None);
 }
 
 #[test]
