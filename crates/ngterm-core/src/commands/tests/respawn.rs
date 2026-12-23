@@ -11,7 +11,7 @@ use ngterm_proto::Command;
 use ngterm_proto::command::SessionCmd;
 
 use super::attached_forward::{
-    ORIGIN_SESSION, answer_of, answered_after, attached, attaches, hide_split, printed, restart_right, restarted,
+    ORIGIN_SESSION, answer_of, answered_after, attached, attaches, begun, hide_split, printed, restart_right, restarted,
 };
 use super::live::{live, spawn_live};
 use super::remote::{OLDER_KINDS, subscribe_listing};
@@ -235,19 +235,13 @@ fn the_reply_of_one_restart_leaves_the_claim_of_an_overlapping_one() {
         let done = || restarted(&uuid_string(origin_right));
         let refused = || printed(&json!({"ok": false, "error": "pane did not restart"}));
         let request = restart_right(&viewer);
-        let send = |viewer: &mut Viewer, reply| {
-            script.replies.lock().unwrap().push_back(reply);
-            let step = viewer.fixture.core.begin(&request);
-            // the ssh call of each request must take its own reply
-            let deadline = Instant::now() + Duration::from_secs(5);
-            while !script.replies.lock().unwrap().is_empty() {
-                assert!(Instant::now() < deadline, "the origin was not asked");
-                std::thread::sleep(Duration::from_millis(1));
-            }
-            step
-        };
-        let first = send(&mut viewer, if confirmed { done() } else { refused() });
-        let second = send(&mut viewer, done());
+        let first = begun(
+            &mut viewer,
+            &script,
+            &request,
+            if confirmed { done() } else { refused() },
+        );
+        let second = begun(&mut viewer, &script, &request, done());
         let respawn_claims = |viewer: &mut Viewer, generation: i64| {
             viewer.fixture.core.pane_held(viewer.session, &wire(right));
             let daemon = daemon_name(origin_right);

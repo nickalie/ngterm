@@ -15,7 +15,7 @@
 //! origin only when the row's parent comes from that origin; the origin makes it top-level after its group there, and
 //! this machine places the row where it was asked.
 
-use std::collections::{HashMap, HashSet};
+use std::collections::HashSet;
 use std::time::Duration;
 
 use ngterm_proto::command::{LiveCmd, SessionCmd};
@@ -58,9 +58,9 @@ enum PaneToken {
     Ignored,
 }
 
-/// A pane whose program this machine asked its origin to hold: its next attach here claims the lead, since only a
-/// leader other than the origin's own terminal releases the hold there.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+/// A pane whose program this machine asked its origin to hold: its attach here claims the lead, since only a leader
+/// other than the origin's own terminal releases the hold there.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum HeldClaim {
     /// The local pane a restart rebuilds.
     Pane(Uuid),
@@ -68,39 +68,61 @@ pub(crate) enum HeldClaim {
     Scratch(Uuid),
 }
 
-impl HeldClaim {
-    /// Whether an ok reply ends the claim: a restarted pane is decided at the reply, a scratch attaches after it.
-    fn ends_at_reply(self) -> bool {
-        matches!(self, Self::Pane(_))
-    }
+/// The claim of one forward, which ends at a refusal, or once the origin confirmed it and it awaits no attach.
+#[derive(Debug)]
+struct ForwardClaim {
+    forward: Uuid,
+    claim: HeldClaim,
+    confirmed: bool,
+    awaits_attach: bool,
 }
 
-/// The held claims, each with the number of forwards that asked for it: the end of one leaves the claim of another.
+/// The held claims of the forwards to the origins: the end of one leaves the claim of another.
 #[derive(Debug, Default)]
-pub(crate) struct HeldClaims(HashMap<HeldClaim, usize>);
+pub(crate) struct HeldClaims(Vec<ForwardClaim>);
 
 impl HeldClaims {
-    fn hold(&mut self, claim: HeldClaim) {
-        *self.0.entry(claim).or_default() += 1;
+    /// Holds `claim` for a new forward, whose key it returns.
+    fn hold(&mut self, claim: HeldClaim) -> Uuid {
+        let forward = Uuid::new_v4();
+        self.0.push(ForwardClaim {
+            forward,
+            claim,
+            confirmed: false,
+            // a restarted pane is decided at the reply; a scratch can attach after it
+            awaits_attach: matches!(claim, HeldClaim::Scratch(_)),
+        });
+        forward
     }
 
-    fn end_one(&mut self, claim: HeldClaim) {
-        if let Some(forwards) = self.0.get_mut(&claim) {
-            *forwards -= 1;
-            if *forwards == 0 {
-                self.0.remove(&claim);
+    fn answered(&mut self, forward: Uuid, confirmed: bool) {
+        self.0.retain_mut(|held| {
+            if held.forward != forward {
+                return true;
             }
-        }
+            held.confirmed = confirmed;
+            confirmed && held.awaits_attach
+        });
     }
 
     /// Whether a restart in flight holds `pane`: each of its respawns claims the lead until the last reply.
     pub(super) fn holds_pane(&self, pane: Uuid) -> bool {
-        self.0.contains_key(&HeldClaim::Pane(pane))
+        self.0.iter().any(|held| held.claim == HeldClaim::Pane(pane))
     }
 
-    /// Ends the claim of row `row`'s scratch at its attach. Whether there was one.
-    pub(super) fn take_scratch(&mut self, row: Uuid) -> bool {
-        self.0.remove(&HeldClaim::Scratch(row)).is_some()
+    /// Whether the attach of row `row`'s scratch claims the lead. A forward still in flight keeps its claim, since the
+    /// attach can be that of an earlier one.
+    pub(super) fn attach_scratch(&mut self, row: Uuid) -> bool {
+        let mut claims = false;
+        self.0.retain_mut(|held| {
+            if held.claim != HeldClaim::Scratch(row) {
+                return true;
+            }
+            claims = true;
+            held.awaits_attach = false;
+            !held.confirmed
+        });
+        claims
     }
 }
 
@@ -546,7 +568,8 @@ struct ForwardRun {
     row: Uuid,
     then: FollowUp,
     answer: Answer,
-    held: Option<HeldClaim>,
+    /// The key of its held claim.
+    held: Option<Uuid>,
 }
 
 /// Runs `forward` on its origin, asking it to hold the program of `held`, whose attach here then claims the lead on
@@ -564,10 +587,9 @@ fn run_forward(
         return Dispatched::done(Err(ControlError::rejected("invalid host")));
     };
     // a desktop origin holds nothing; its confirmed restart claims the lead at the reply
-    let held = held.filter(|_| origin.headless);
-    if let Some(held) = held {
-        core.remote.viewer.held_claims.hold(held);
-    }
+    let held = held
+        .filter(|_| origin.headless)
+        .map(|claim| core.remote.viewer.held_claims.hold(claim));
     drive_forward(ForwardRun {
         forward,
         origin,
@@ -586,8 +608,8 @@ fn drive_forward(run: ForwardRun) -> Dispatched {
                 return drive_forward(run);
             };
             let answered = failure(run.forward.outcome(&result, &run.origin.host));
-            if let Some(held) = run.held.filter(|held| answered.is_err() || held.ends_at_reply()) {
-                core.remote.viewer.held_claims.end_one(held);
+            if let Some(held) = run.held {
+                core.remote.viewer.held_claims.answered(held, answered.is_ok());
             }
             let reply = match answered {
                 Ok(reply) => reply,

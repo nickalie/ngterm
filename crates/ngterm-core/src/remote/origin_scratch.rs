@@ -90,7 +90,7 @@ impl Core {
         row.catalog_scratch = Some(CatalogScratchMark { identity, shown });
         let client = *row.origin_scratch_client.get_or_insert_with(Uuid::new_v4);
         if shown && !row.scratch_surface.is_present() && row.scratch_command.is_none() {
-            let lead = if self.remote.viewer.held_claims.take_scratch(id) {
+            let lead = if self.remote.viewer.held_claims.attach_scratch(id) {
                 LeadAttachment::new(true)
             } else {
                 LeadAttachment::reclaiming(None)
