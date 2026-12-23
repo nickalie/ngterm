@@ -112,6 +112,9 @@ fn local_protocols_return_only_the_document_or_granted_files() {
 
 #[test]
 fn a_real_browser_reports_local_documents_in_an_isolated_process() {
+    let _clipboard = crate::system_window::tests::CLIPBOARD
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
     crate::system_window::tests::run_child("html_overlay::webview2::native::native_tests::browser_child");
 }
 
@@ -399,7 +402,7 @@ fn browser_child() {
     network_pages(parent, &native, dir.path(), &reports);
     script_stops_a_live_sequences_keys(parent, &native.environment(), dir.path());
     an_accepting_page_hears_the_files_that_answer_its_wait(parent, &native.environment(), dir.path());
-    a_paste_of_files_is_reported_without_the_pages_getters(parent, &native.environment(), dir.path());
+    pastes_reach_the_host_or_the_field_and_never_the_page(parent, &native.environment(), dir.path());
     consumed_keys_stay_off_a_real_page(parent, &native.environment(), dir.path());
     the_script_reads_what_it_took_before_the_page_ran(parent, &native.environment(), dir.path());
     the_script_reports_a_click_with_or_without_javascript(parent, &native.environment(), dir.path());
@@ -692,19 +695,27 @@ fn an_accepting_page_hears_the_files_that_answer_its_wait(
     }
 }
 
-/// Runs Windows PowerShell's `Set-Clipboard` with `arguments`, which reach `file` as `$env:COPIED`.
-fn set_clipboard(arguments: &str, file: &Path) {
+/// Runs `command` in Windows PowerShell, which reads `file` as `$env:COPIED`.
+fn powershell(command: &str, file: &Path) {
     let done = std::process::Command::new("powershell.exe")
-        .args(["-NoProfile", "-Command", &format!("Set-Clipboard {arguments}")])
+        .args(["-NoProfile", "-Command", command])
         .env("COPIED", file)
         .status()
         .unwrap();
-    assert!(done.success(), "Set-Clipboard {arguments}: {done}");
+    assert!(done.success(), "{command}: {done}");
 }
 
-/// Ctrl+V and Ctrl+Shift+V of a copied file are each reported on an accepting page, and nothing the page put on the
-/// prototypes runs, so the page gets no `File`.
-fn a_paste_of_files_is_reported_without_the_pages_getters(
+const COPY_TEXT_AND_IMAGE: &str = "$ErrorActionPreference = 'Stop'; \
+    Add-Type -AssemblyName System.Windows.Forms, System.Drawing; \
+    $data = New-Object System.Windows.Forms.DataObject; \
+    $data.SetText('cells'); \
+    $data.SetImage((New-Object System.Drawing.Bitmap 2, 2)); \
+    [System.Windows.Forms.Clipboard]::SetDataObject($data, $true)";
+
+/// On an accepting page, Ctrl+V and Ctrl+Shift+V of a copied file are reported and leave the field's selection, text
+/// with an image beside it goes into the field, and `document.open()` changes none of it. Nothing the page put on the
+/// prototypes or listens with runs, so the page gets no `File`.
+fn pastes_reach_the_host_or_the_field_and_never_the_page(
     parent: isize,
     environment: &ICoreWebView2Environment,
     dir: &Path,
@@ -717,6 +728,22 @@ fn a_paste_of_files_is_reported_without_the_pages_getters(
         bridge::GUARD_SCRIPT.to_owned(),
     ];
     let native = focused_page(parent, environment, dir, &reports, scripts);
+    let press = |modifiers: u32| {
+        for kind in ["rawKeyDown", "keyUp"] {
+            let key = serde_json::json!({
+                "type": kind, "key": "v", "code": "KeyV", "windowsVirtualKeyCode": 0x56, "modifiers": modifiers,
+            });
+            cdp_key(&native, &key);
+        }
+    };
+    let field_holds = |text: &str| {
+        main_script(
+            &native,
+            "chrome.webview.postMessage('field:' + document.getElementById('field').value)",
+        );
+        let field = take_report(&reports, |r| matches!(r, Report::Message(s) if s.starts_with("field:")));
+        assert_eq!(field, Report::Message(format!("field:{text}")));
+    };
     main_script(
         &native,
         "for (const [type, name] of [[ClipboardEvent, 'clipboardData'], [DataTransfer, 'files'], [FileList, 'length']]) { \
@@ -725,22 +752,33 @@ fn a_paste_of_files_is_reported_without_the_pages_getters(
     );
     let file = dir.join("pasted.txt");
     std::fs::write(&file, "content").unwrap();
-    set_clipboard("-LiteralPath $env:COPIED", &file);
-    for modifiers in [2, 2 | 8] {
-        for kind in ["rawKeyDown", "keyUp"] {
-            let key = serde_json::json!({
-                "type": kind, "key": "v", "code": "KeyV", "windowsVirtualKeyCode": 0x56, "modifiers": modifiers,
-            });
-            cdp_key(&native, &key);
-        }
-        take_report(
-            &reports,
-            |r| matches!(r, Report::Message(raw) if bridge::parse(raw, KEYS_NONCE) == Some(Message::Paste)),
+    for reopen in [
+        "",
+        "document.open(); document.write('<input id=field>'); document.close();",
+    ] {
+        main_script(
+            &native,
+            &format!(
+                "{reopen} addEventListener('paste', () => chrome.webview.postMessage('trap'), true); \
+                 {{ const field = document.getElementById('field'); field.value = 'kept'; field.focus(); field.select(); }}"
+            ),
         );
+        powershell("Set-Clipboard -LiteralPath $env:COPIED", &file);
+        for modifiers in [2, 2 | 8] {
+            press(modifiers);
+            take_report(
+                &reports,
+                |r| matches!(r, Report::Message(raw) if bridge::parse(raw, KEYS_NONCE) == Some(Message::Paste)),
+            );
+            field_holds("kept");
+        }
+        powershell(COPY_TEXT_AND_IMAGE, &file);
+        press(2);
+        field_holds("cells");
         let trapped = |r: &Report| matches!(r, Report::Message(s) if s == "trap");
         assert!(!reports.borrow().iter().any(trapped), "the page saw the pasted files");
     }
-    set_clipboard("-Value $null", &file);
+    powershell("Set-Clipboard -Value $null", &file);
 }
 
 /// The page script on a real page, driven by the trusted input CDP gives: it stops a live sequence's key before the

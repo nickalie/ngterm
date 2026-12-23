@@ -10,6 +10,9 @@ use super::*;
 /// Serializes synthetic power, session and setting messages within one child process, whose subscribers live as long as it.
 pub(crate) static EVENTS: Mutex<()> = Mutex::new(());
 
+/// Held by each test of this binary that uses the desktop's one clipboard, also through a child process.
+pub(crate) static CLIPBOARD: Mutex<()> = Mutex::new(());
+
 /// Sends to this process's hidden window once its thread has created it.
 pub(crate) fn send(message: u32, wparam: usize, lparam: isize) -> isize {
     start().unwrap();

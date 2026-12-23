@@ -8,6 +8,7 @@
   const listen = bound(EventTarget.prototype.addEventListener);
   const eventType = bound(Object.getOwnPropertyDescriptor(Event.prototype, 'type').get);
   const define = Object.defineProperty;
+  const {apply} = Reflect;
   const isFile = (target) => {
     try { return inputType(target) === 'file'; } catch (error) { return false; }
   };
@@ -17,13 +18,12 @@
       if (isFile(path[index])) { preventDefault(event); return; }
     }
   };
-  listen(window, 'click', guardClick, true);
   const refuse = () => new DOMException('file choosers are not available', 'NotAllowedError');
   const method = (prototype, name, guarded) => {
     const original = prototype[name];
     if (!original) return;
     const run = bound(original);
-    define(prototype, name, {value: {[name](...rest) { return guarded(this, run, rest); }}[name],
+    define(prototype, name, {value: {[name](...rest) { return guarded(this, run, rest, original); }}[name],
       writable: true, enumerable: true, configurable: true});
   };
   method(HTMLElement.prototype, 'click', (target, run) => { if (!isFile(target)) run(target); });
@@ -49,15 +49,31 @@
   const clipboardData = bound(Object.getOwnPropertyDescriptor(ClipboardEvent.prototype, 'clipboardData').get);
   const files = bound(Object.getOwnPropertyDescriptor(DataTransfer.prototype, 'files').get);
   const count = bound(Object.getOwnPropertyDescriptor(FileList.prototype, 'length').get);
-  listen(window, 'paste', (event) => {
+  const fileAt = bound(FileList.prototype.item);
+  const fileName = bound(Object.getOwnPropertyDescriptor(File.prototype, 'name').get);
+  const textOf = bound(DataTransfer.prototype.getData);
+  const guardPaste = (event) => {
     let pasted = 0;
+    let imageBesideText = false;
     try {
       const data = clipboardData(event);
       pasted = data ? count(files(data)) : 0;
+      // the engines give a copied bitmap this name
+      imageBesideText = pasted === 1 && fileName(fileAt(files(data), 0)) === 'image.png' && textOf(data, 'text/plain') !== '';
     } catch (error) {}
-    if (pasted) {
-      preventDefault(event);
-      stopImmediatePropagation(event);
-    }
-  }, true);
+    if (!pasted) return;
+    if (!imageBesideText) preventDefault(event);
+    stopImmediatePropagation(event);
+  };
+  const watch = () => {
+    listen(window, 'click', guardClick, true);
+    listen(window, 'paste', guardPaste, true);
+  };
+  watch();
+  // document.open(), also the one a late write() implies, removes the window's listeners
+  for (const name of ['open', 'write', 'writeln']) {
+    method(Document.prototype, name, (target, run, rest, original) => {
+      try { return apply(original, target, rest); } finally { watch(); }
+    });
+  }
 })();

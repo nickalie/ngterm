@@ -44,7 +44,9 @@
 //! `WebView2` injects no script into, such as a fresh `about:blank` one, whose own `HTMLElement.prototype.click`
 //! clicks a detached file input), and a user's click on a file input inside a closed shadow root escapes it when the
 //! root was declared in markup (`<template shadowrootmode="closed">`), or when a page's listener stops the click
-//! before it reaches the root. The user still has to pick a file in the dialog.
+//! before it reaches the root. The user still has to pick a file in the dialog. A script written by a late
+//! `document.write()` runs before the window's listeners are back, so a capture listener it puts on the window hears a
+//! paste first; and `WebKit` runs these scripts again in the document `document.open()` starts, after the page's own.
 
 use std::fmt::Write as _;
 
@@ -105,10 +107,11 @@ pub fn page_script(nonce: &str, themed: bool, javascript: bool, accepts_files: b
 
 /// An accepting page's wait for files, over the bridge's requests, and its report of a paste that carries files, which
 /// the host reads off the clipboard itself. The guard, which runs after this script on such a page, keeps the files from
-/// the page, so this listener reads the event only through what it took before the page's scripts ran. A plain-text
-/// paste shows no files: one without text is reported too, and the host examines the clipboard. A paste in
-/// an iframe is not heard. `WebKit` enables the menu's Paste outside a text field only for a page that cancels
-/// `beforepaste`.
+/// the page, so this listener reads the event only through what it took before the page's scripts ran, and it is put
+/// back after a `document.open()`, as the guard's are. A plain-text paste shows no files: one without text is reported
+/// too, and the host examines the clipboard. One that shows nothing at all ends here, as the engine would still delete
+/// the selected text for it. A paste in an iframe is not heard. `WebKit` enables the menu's Paste outside a text field
+/// only for a page that cancels `beforepaste`.
 fn push_files(script: &mut String) {
     script.push_str(&files_wait_script("() => ask('files', '')", FILES_EVENT));
     script.push_str(
@@ -118,15 +121,38 @@ fn push_files(script: &mut String) {
   const filesOf = getter(DataTransfer, 'files');
   const countOf = getter(FileList, 'length');
   const textOf = Function.call.bind(DataTransfer.prototype.getData);
-  window.addEventListener('paste', (event) => {
+  const typesOf = getter(DataTransfer, 'types');
+  const refusePaste = Function.call.bind(Event.prototype.preventDefault);
+  const endPaste = Function.call.bind(Event.prototype.stopImmediatePropagation);
+  const pasted = (event) => {
     const data = event.isTrusted && pastedData(event);
-    if (data && (countOf(filesOf(data)) || !textOf(data, 'text/plain'))) send('paste', '');
-  }, true);
+    if (!data) return;
+    const count = countOf(filesOf(data));
+    if (!count && textOf(data, 'text/plain')) return;
+    send('paste', '');
+    if (!count && !typesOf(data).length) { refusePaste(event); endPaste(event); }
+  };
+  const hear = Function.call.bind(EventTarget.prototype.addEventListener);
 ",
     );
-    if cfg!(target_os = "macos") {
-        script.push_str("  window.addEventListener('beforepaste', (event) => event.preventDefault(), true);\n");
-    }
+    script.push_str(if cfg!(target_os = "macos") {
+        "  const beforePaste = (event) => refusePaste(event);
+  const hearPaste = () => { hear(window, 'paste', pasted, true); hear(window, 'beforepaste', beforePaste, true); };"
+    } else {
+        "  const hearPaste = () => hear(window, 'paste', pasted, true);"
+    });
+    script.push_str(
+        r"
+  hearPaste();
+  const {apply} = Reflect;
+  for (const name of ['open', 'write', 'writeln']) {
+    const original = Document.prototype[name];
+    Object.defineProperty(Document.prototype, name, {value: {[name](...rest) {
+      try { return apply(original, this, rest); } finally { hearPaste(); }
+    }}[name], writable: true, enumerable: true, configurable: true});
+  }
+",
+    );
 }
 
 /// The bridge's handler on a themed page: core's relay on a scripted one, then its adapter. A request's number starts at
@@ -345,7 +371,10 @@ pub fn helper_script() -> String {
 /// page's synthetic click, and for no other untrusted event) on a file input are refused, and so is its
 /// `showPicker()`; a click inside a closed shadow root is hidden from the window's `composedPath`, so a root made by
 /// `attachShadow` gets the window's listener too. The page only ever sees the guarded methods, and replacing them gives
-/// it no way back to the originals in this realm. Its limits: the module docs.
+/// it no way back to the originals in this realm. `document.open()` removes the window's listeners, so it, `write` and
+/// `writeln` put them back. A paste of text with an image beside it, as of a spreadsheet's cells, still inserts the
+/// text, but the page's own listeners do not hear it, as the event holds the image's `File`. Its limits: the module
+/// docs.
 pub const GUARD_SCRIPT: &str = include_str!("guard.js");
 
 /// What ngterm's script in a page posted.

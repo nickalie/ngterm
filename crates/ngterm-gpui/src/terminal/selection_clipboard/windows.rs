@@ -314,11 +314,14 @@ mod tests {
         );
     }
 
-    /// The one test in this binary that touches the real clipboard (the VM's or a CI runner's). `tests/clipboard_windows.rs`
-    /// does too: nothing races it, because `cargo test` runs the test binaries one after another. Its first write waits
-    /// for another program that holds the clipboard.
+    /// This test uses the real clipboard (the VM's or a CI runner's), so it holds `CLIPBOARD`, as the browser's paste
+    /// test does. `tests/clipboard_windows.rs` cannot race them, because `cargo test` runs the test binaries one after
+    /// another. Its first write waits for another program that holds the clipboard.
     #[gpui_kit::test]
     fn every_representation_round_trips_through_the_system_clipboard(cx: &mut gpui_kit::TestAppContext) {
+        let _clipboard = crate::system_window::tests::CLIPBOARD
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
         let png = include_bytes!("../../../../ngterm-ghostty-vt/tests/data/clipboard/red.png");
         let binary = include_bytes!("../../../../ngterm-ghostty-vt/tests/data/clipboard/arbitrary.bin");
         let parts = vec![

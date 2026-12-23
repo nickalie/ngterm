@@ -1,6 +1,6 @@
 //! GPUI's Windows clipboard while another program holds it (our `gpui-pre-windows` patch): a paste still reads the text
-//! and a copy still lands. The unit test `every_representation_round_trips_through_the_system_clipboard` also uses the
-//! real clipboard: it is safe because `cargo test` runs the test binaries one after another.
+//! and a copy still lands. Unit tests of the library also use the real clipboard: that is safe because `cargo test` runs
+//! the test binaries one after another.
 
 #![cfg(windows)]
 
