@@ -22,6 +22,8 @@ pytestmark = [
 
 ATTACH_ALL = "attach-all"
 NEW_SESSION = "new-session"
+OTHER_ITEMS = [{"id": "alpha", "label": "Alpha"}, {"id": "beta", "label": "Beta"}]
+COLOR = re.compile(r"\x1b\[[0-9;]*m")
 # a failed Attach All's panel stays 5 s (attach.rs ERROR_SECONDS), far longer than a poll
 SETTLE_SECONDS = 1.0
 
@@ -45,12 +47,13 @@ def _origin_sessions(remote_origin, *names):
             origin.request("session.close", sid)
 
 
-def _viewer(launch, remote_origin):
-    """A viewer that has the origin in `remotes.conf` from its start: Attach Remote ignores a chord until the app has
-    read a host there."""
+def _viewer(launch, remote_origin, *others):
+    """A viewer that has the origin in `remotes.conf` from its start, after the lines `others`: Attach Remote ignores a
+    chord until the app has read a host there."""
     viewer = launch(path_prefix=remote_origin.viewer_path)
     remotes = viewer.instance.state_dir / "config" / "remotes.conf"
-    return launch.relaunch(viewer, between=lambda: remotes.write_text(f"{remote_origin.host} Origin\n"))
+    lines = "".join(f"{line}\n" for line in [*others, f"{remote_origin.host} Origin"])
+    return launch.relaunch(viewer, between=lambda: remotes.write_text(lines))
 
 
 def _shown(ui_for, viewer):
@@ -256,3 +259,70 @@ def test_attach_remote_attention_lists_only_the_sessions_with_a_status_blocked_f
         ui.press("return")
         ui.absent("pick-palette")
         _wait_attached(viewer, ["waits"])
+
+
+@pytest.mark.since("0.47.0")
+@pytest.mark.covers("ui:pick-palette", "ui:palette-item-{item}")
+@pytest.mark.parametrize("title", ["Attach Remote…", "Attach Remote Attention…"])
+def test_the_picker_lists_top_level_sessions_before_workspace_sessions(launch, remote_origin, ui_for, title):
+    """As the sidebar of the host shows them (#1228), whichever was made first; Attention keeps that order in a status."""
+    with _origin_sessions(remote_origin, "nested") as made:
+        origin = Ctl(remote_origin.instance)
+        made["top"] = assert_ok(origin.request("session.new", name="top", workspace="root"))["id"]
+        for sid in made.values():
+            assert_ok(origin.request("session.status", sid, status="active"))
+        ui = _shown(ui_for, _viewer(launch, remote_origin))
+        ui.menu("File", title)
+        ui.find("pick-palette")
+        for sid in made.values():
+            ui.find(_item(ui, sid))
+        assert _rows_top_down(ui, [made["nested"], made["top"]]) == [made["top"], made["nested"]]
+
+
+@pytest.mark.since("0.46.0")
+@pytest.mark.covers("ui:pick-palette", "ui:palette-item-{item}")
+def test_with_two_hosts_attention_asks_which_host_then_lists_only_its_sessions_with_a_status(
+    launch, remote_origin, ui_for
+):
+    with _origin_sessions(remote_origin, "quiet", "waits") as made:
+        assert_ok(Ctl(remote_origin.instance).request("session.status", made["waits"], status="blocked"))
+        viewer = _viewer(launch, remote_origin, "unreachable.invalid Nowhere")
+        ui = _shown(ui_for, viewer)
+        ui.menu("File", "Attach Remote Attention…")
+        ui.find("pick-palette", name="Attach from which host?")
+        ui.find(_item(ui, "unreachable.invalid"))
+        ui.type_text("Origin")
+        wait_until(lambda: not ui.all(_item(ui, "unreachable.invalid")), timeout=ui.timeout)
+        ui.press("return")
+        ui.find("pick-palette", name=f"Attention on {remote_origin.host}", timeout=30)
+        ui.find(_item(ui, made["waits"]))
+        assert not ui.all(_item(ui, made["quiet"])), ui.tree_dump()
+        ui.press("return")
+        ui.absent("pick-palette")
+        _wait_attached(viewer, ["waits"])
+
+
+@pytest.mark.since("0.46.0")
+@pytest.mark.covers("ui:pick-palette", "ui:palette-item-{item}", "pick.open")
+@pytest.mark.parametrize("action", ["Attach Remote", "Attach Remote Attention"])
+def test_a_picker_that_opens_during_the_ssh_wait_stays_and_a_banner_names_the_blocked_action(
+    launch, remote_origin, ui_for, action
+):
+    with _origin_sessions(remote_origin, "waits") as made:
+        assert_ok(Ctl(remote_origin.instance).request("session.status", made["waits"], status="blocked"))
+        viewer = _viewer(launch, remote_origin)
+        ui = _shown(ui_for, viewer)
+        with remote_origin.machine.unanswered():
+            ui.menu("File", f"{action}…")
+            wait_until(lambda: any("listing sessions" in (s.get("hud") or {}).get("message", "")
+                                   for s in sessions(viewer.tree())))
+            assert_ok(viewer.request("pick.open", items=OTHER_ITEMS))
+            ui.find(_item(ui, "alpha"))
+        banner = f"notify: posting app banner identity=command-failure:{action}"
+        # the log line ends the wait: a banner is outside the window's accessibility tree
+        wait_until(
+            lambda: banner in COLOR.sub("", viewer.instance.log.read_text(encoding="utf-8", errors="replace")),
+            timeout=30,
+        )
+        ui.find(_item(ui, "alpha"))
+        assert not ui.all(_item(ui, made["waits"])), ui.tree_dump()
