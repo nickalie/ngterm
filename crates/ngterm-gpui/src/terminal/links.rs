@@ -402,6 +402,7 @@ pub fn follow_link(raw: &str, mode: LinkOpenMode, origin: ClickOrigin, cx: &App)
         | Route::Image { path, .. }
         | Route::Markdown { path, .. }
         | Route::Document { path, .. }
+        | Route::Pdf { path, .. }
         | Route::Text { path, .. } => cx.reveal_path(&path),
         Route::SelectSession(_) | Route::ForwardRemote { .. } | Route::Ignore => {
             tracing::debug!(raw, "link click ignored by the link policy");

@@ -47,6 +47,7 @@ fn view(h: &Harness) -> ngterm_wpe::ViewId {
             source: script(),
             time: InjectionTime::End,
             world: Some(WORLD.to_owned()),
+            all_frames: false,
         }],
         message_handlers: Vec::new(),
         zoom: 1.0,

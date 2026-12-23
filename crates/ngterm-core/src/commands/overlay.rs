@@ -76,7 +76,12 @@ const CHROMELESS_WITH_NAVIGATION: &str = "session.overlay.open: --chromeless can
 const CHROMELESS_WITH_BROWSE: &str = "session.overlay.open: --chromeless cannot be combined with --browse";
 const PERSISTENT_REQUIRES_URL: &str = "session.overlay.open: --persistent requires --url";
 const BROWSE_REQUIRES_URL: &str = "session.overlay.open: --browse requires --url";
-const ONE_SOURCE: &str = "session.overlay.open takes one of a command, --html, --url, --image, --markdown or --text";
+const ONE_SOURCE: &str =
+    "session.overlay.open takes one of a command, --html, --url, --image, --markdown, --text or --pdf";
+/// The PDF viewer runs no script, navigates nowhere and reads only its own file.
+const PDF_OPTIONS: &str = "session.overlay.open: --pdf takes no --wait, --cwd, --navigation, --js, --accept-files, --chromeless, --persistent or --browse";
+const PDF_NOT_ABSOLUTE: &str = "session.overlay.open: --pdf must be an absolute path";
+const PDF_TYPE: &str = "session.overlay.open: --pdf must be a .pdf file";
 /// A text page runs no script, navigates nowhere and reads only its own file.
 const TEXT_OPTIONS: &str = "session.overlay.open: --text takes no --wait, --cwd, --navigation, --js, --accept-files, --chromeless, --persistent or --browse";
 const TEXT_NOT_ABSOLUTE: &str = "session.overlay.open: --text must be an absolute path";
@@ -227,6 +232,21 @@ fn text_content(path: &str, args: &Args) -> Result<OverlayContent, ControlError>
     Ok(OverlayContent::Page(HtmlSource::Text { path, line: args.line }))
 }
 
+/// A PDF page's path and flags, before resolving any target (upstream's `pdfContent`).
+fn pdf_content(path: &str, args: &Args) -> Result<OverlayContent, ControlError> {
+    if document_flags(args) {
+        return Err(ControlError::rejected(PDF_OPTIONS));
+    }
+    if !html::is_absolute(path) {
+        return Err(ControlError::rejected(PDF_NOT_ABSOLUTE));
+    }
+    let path = html::normalize_path(path);
+    if !html::pdf_page::is_named(&path) {
+        return Err(ControlError::rejected(PDF_TYPE));
+    }
+    Ok(OverlayContent::Page(HtmlSource::Pdf { path }))
+}
+
 /// Whether the request asks for a log page: `--tail` or `--follow-file`.
 fn wants_log(args: &Args) -> bool {
     args.tail.is_some() || args.follow_file == Some(true)
@@ -258,10 +278,11 @@ fn text_only_refusal(args: &Args) -> Option<&'static str> {
     wants_log(args).then_some(TAIL_WITHOUT_TEXT)
 }
 
-/// `--accept-files` on a page that can run no file event (upstream's `acceptFilesRefusal`); an image, Markdown or text
-/// source refuses the option in its own list.
+/// `--accept-files` on a page that can run no file event (upstream's `acceptFilesRefusal`); an image, Markdown, text
+/// or PDF source refuses the option in its own list.
 fn accept_files_refusal(args: &Args) -> Option<&'static str> {
-    let content = args.image.is_some() || args.markdown_file.is_some() || args.text_file.is_some();
+    let content =
+        args.image.is_some() || args.markdown_file.is_some() || args.text_file.is_some() || args.pdf.is_some();
     if args.accept_files != Some(true) || content {
         return None;
     }
@@ -315,24 +336,8 @@ pub(super) fn overlay_content(command: &str, args: &Args, home: Option<&str>) ->
     if let Some(refusal) = text_only_refusal(args).or_else(|| accept_files_refusal(args)) {
         return reject(refusal);
     }
-    let page_source = !command.is_empty() || args.html.is_some() || args.url.is_some();
-    if let Some(path) = args.image.as_deref() {
-        if page_source || args.markdown_file.is_some() || args.text_file.is_some() {
-            return reject(ONE_SOURCE);
-        }
-        return document_content(path, args, true);
-    }
-    if let Some(path) = args.markdown_file.as_deref() {
-        if page_source || args.text_file.is_some() {
-            return reject(ONE_SOURCE);
-        }
-        return document_content(path, args, false);
-    }
-    if let Some(path) = args.text_file.as_deref() {
-        if page_source {
-            return reject(ONE_SOURCE);
-        }
-        return text_content(path, args);
+    if let Some(content) = viewer_content(command, args) {
+        return content;
     }
     match (args.html.as_deref(), args.url.as_deref()) {
         (None, None) => {
@@ -385,6 +390,24 @@ pub(super) fn overlay_content(command: &str, args: &Args, home: Option<&str>) ->
         }
         (None, Some(url)) => url_content(command, url, args),
     }
+}
+
+/// The page of a file the app draws itself, the only source `args` may then name; `None` when they name no such file.
+fn viewer_content(command: &str, args: &Args) -> Option<Result<OverlayContent, ControlError>> {
+    let files = [&args.pdf, &args.image, &args.markdown_file, &args.text_file];
+    let named = files.into_iter().flatten().count();
+    let other = !command.is_empty() || args.html.is_some() || args.url.is_some();
+    if named > 1 || named == 1 && other {
+        return Some(Err(ControlError::rejected(ONE_SOURCE)));
+    }
+    let pdf = args.pdf.as_deref().map(|path| pdf_content(path, args));
+    pdf.or_else(|| args.image.as_deref().map(|path| document_content(path, args, true)))
+        .or_else(|| {
+            args.markdown_file
+                .as_deref()
+                .map(|path| document_content(path, args, false))
+        })
+        .or_else(|| args.text_file.as_deref().map(|path| text_content(path, args)))
 }
 
 /// The URL branch of [`overlay_content`]: a chromeless URL page only on a loopback host, never with `--navigation`

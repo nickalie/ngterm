@@ -266,6 +266,10 @@ pub const PAGE_CONTENT_KIND: &str = "page.content";
 /// [`PAGE_CONTENT_KIND`]. It names no frame body.
 pub const PAGE_DOCUMENT_KIND: &str = "page.document";
 
+/// A presenter shows a PDF file as a page (upstream's `pagePdfKind`), besides [`PAGE_CONTENT_KIND`]. It names no frame
+/// body.
+pub const PAGE_PDF_KIND: &str = "page.pdf";
+
 /// A presenter follows a Markdown page's links under the grant its `page.request` carries (upstream's `pageLinksKind`,
 /// [`super::frames::PresentationPage::markdown_links`]). An older presenter would fetch the original spelling and
 /// `.md` pictures, so it is handed the page without links or navigation. It names no frame body.

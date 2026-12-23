@@ -366,6 +366,8 @@ void ngterm_withdraw(const char *identity) {
 @property(nonatomic, copy) NSString *textName;
 @property(nonatomic, copy) NSString *textWorld;
 @property(nonatomic) BOOL focused;
+// a PDF page: WebKit's viewer hands no script its keys
+@property(nonatomic) BOOL pdf;
 @end
 @implementation NGWebDelegate
 - (void)emit:(NSDictionary *)value {
@@ -594,8 +596,15 @@ void ngterm_withdraw(const char *identity) {
 @end
 static char delegateKey;
 static NSMutableDictionary<NSValue *, NSValue *> *pageKeyImplementations;
+// Esc belongs to the page, including in fullscreen. A PDF page's reports it as
+// page-escape.js does (upstream's HtmlOverlayWebView.cancelOperation, #1110).
 static void cancelOperation(id self, SEL selector, id sender) {
-} // Esc belongs to the page, including in fullscreen.
+  NGWebDelegate *delegate = objc_getAssociatedObject(self, &delegateKey);
+  NSEvent *event = NSApp.currentEvent;
+  BOOL held = event.type == NSEventTypeKeyDown && event.isARepeat;
+  if (delegate.pdf && !held)
+    [delegate emit:@{@"kind" : @"text", @"body" : @"{\"escape\":true}"}];
+}
 static void ngtermPageKeyDown(id self, SEL selector, NSEvent *event) {
   NGWebDelegate *delegate = objc_getAssociatedObject(self, &delegateKey);
   if (delegate && delegate.context &&
@@ -677,6 +686,17 @@ void *ngterm_web_attach(void *pointer, void *context,
   for (NSString *key in @[ @"URL", @"title", @"canGoBack", @"canGoForward" ])
     [view addObserver:delegate forKeyPath:key options:0 context:nil];
   return (__bridge_retained void *)delegate;
+}
+// A PDF page (upstream's HtmlOverlayPage.applyPdfAppearance and
+// allowsLinkPreview): no link preview loads what a link names.
+void ngterm_web_pdf(void *pointer) {
+  NGWebDelegate *delegate = (__bridge NGWebDelegate *)pointer;
+  delegate.pdf = YES;
+  delegate.view.allowsLinkPreview = NO;
+}
+void ngterm_web_dark(void *pointer, bool dark) {
+  ((__bridge WKWebView *)pointer).appearance = [NSAppearance
+      appearanceNamed:dark ? NSAppearanceNameDarkAqua : NSAppearanceNameAqua];
 }
 void ngterm_web_detach(void *pointer) {
   NGWebDelegate *delegate = (__bridge_transfer NGWebDelegate *)pointer;
@@ -832,8 +852,8 @@ void ngterm_web_theme(void *pointer, const char *script) {
     [controller addUserScript:theme];
 }
 
-// The rule list a clicked HTML document loads behind: it blocks every network
-// load, which the page's CSP cannot do alone, since WebKit checks preconnect
+// The rule list a clicked HTML document or a PDF file loads behind: it blocks
+// every network load, which the page's CSP cannot do alone, since WebKit checks preconnect
 // and DNS-prefetch hints against rule lists only (upstream's DocumentRules).
 // Content-blocker patterns have no alternation, so each scheme gets its own
 // rule. Compiled once; a failed compile is tried again for the next page.
@@ -843,7 +863,7 @@ void ngterm_web_block_network(void *pointer, void *context,
   WKUserContentController *controller =
       [(__bridge WKWebView *)pointer configuration].userContentController;
   void (^install)(void) = ^{
-    // only a document page carries a rule list, so replacing them keeps a
+    // only a document or PDF page carries a rule list, so replacing them keeps a
     // rebuilt page from stacking them
     [controller removeAllContentRuleLists];
     [controller addContentRuleList:ngterm_network_rules];

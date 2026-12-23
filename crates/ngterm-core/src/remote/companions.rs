@@ -174,6 +174,7 @@ fn page_arguments(page: &RemotePage, origin: &str) -> Vec<String> {
         | HtmlSource::Markdown { .. }
         | HtmlSource::Text { .. }
         | HtmlSource::Document { .. }
+        | HtmlSource::Pdf { .. }
         | HtmlSource::Unreadable { .. } => {}
     }
     let flags = &page.flags;

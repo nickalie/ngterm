@@ -42,7 +42,8 @@ use super::frames::{
     PresentationPageCommand, PresentationPageSource, PresentationPane,
 };
 use super::hub::{
-    PAGE_ACCEPT_KIND, PAGE_CONTENT_KIND, PAGE_DOCUMENT_KIND, PAGE_KINDS, PAGE_LINKS_KIND, PAGE_TEXT_KIND, Surface,
+    PAGE_ACCEPT_KIND, PAGE_CONTENT_KIND, PAGE_DOCUMENT_KIND, PAGE_KINDS, PAGE_LINKS_KIND, PAGE_PDF_KIND,
+    PAGE_TEXT_KIND, Surface,
 };
 use super::page_serve::ServedPage;
 use crate::Core;
@@ -120,6 +121,7 @@ pub(crate) fn presentation_source(
             line: *line,
         }),
         HtmlSource::Document { path } => Some(PresentationPageSource::Document { path: path.clone() }),
+        HtmlSource::Pdf { path } => Some(PresentationPageSource::Pdf { path: path.clone() }),
         HtmlSource::Replica { .. } | HtmlSource::Unreadable { .. } => None,
     }
 }
@@ -131,9 +133,10 @@ pub(crate) fn travels(source: &HtmlSource) -> bool {
 }
 
 /// Whether viewer `owner` builds a page of `source`: a content page needs [`PAGE_CONTENT_KIND`] in its hello, a clicked
-/// document [`PAGE_DOCUMENT_KIND`] too, since an older viewer fails its whole stream on a source it cannot decode
-/// (upstream's guards in `openRemotePage`); a log page also needs [`PAGE_TEXT_KIND`], as an older viewer would show it
-/// as a static page, and a page that accepts files [`PAGE_ACCEPT_KIND`] (upstream's `presenterShows`).
+/// document [`PAGE_DOCUMENT_KIND`] and a PDF file [`PAGE_PDF_KIND`] too, since an older viewer fails its whole stream on
+/// a source it cannot decode (upstream's guards in `openRemotePage`); a log page also needs [`PAGE_TEXT_KIND`], as an
+/// older viewer would show it as a static page, and a page that accepts files [`PAGE_ACCEPT_KIND`] (upstream's
+/// `presenterShows`).
 fn presenter_builds(core: &Core, owner: i64, source: &PresentationPageSource, page: &HtmlOverlay) -> bool {
     let hub = &core.remote.hub;
     if page.flags.accept_files && !hub.supports(PAGE_ACCEPT_KIND, owner) {
@@ -145,7 +148,11 @@ fn presenter_builds(core: &Core, owner: i64, source: &PresentationPageSource, pa
     if page.text_log.is_some() && !hub.supports(PAGE_TEXT_KIND, owner) {
         return false;
     }
-    !matches!(source, PresentationPageSource::Document { .. }) || hub.supports(PAGE_DOCUMENT_KIND, owner)
+    match source {
+        PresentationPageSource::Document { .. } => hub.supports(PAGE_DOCUMENT_KIND, owner),
+        PresentationPageSource::Pdf { .. } => hub.supports(PAGE_PDF_KIND, owner),
+        _ => true,
+    }
 }
 
 /// The identity of the pane `pane` addresses, `None` for the session-wide slot.
@@ -1021,6 +1028,14 @@ mod document_tests {
                 },
                 PresentationPageSource::Document {
                     path: "/pr.html".to_owned(),
+                },
+            ),
+            (
+                HtmlSource::Pdf {
+                    path: "/r.pdf".to_owned(),
+                },
+                PresentationPageSource::Pdf {
+                    path: "/r.pdf".to_owned(),
                 },
             ),
         ] {

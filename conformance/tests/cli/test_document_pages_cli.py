@@ -55,7 +55,11 @@ def test_cli_markdown_page_with_navigation_opens_a_link_page(cli, ctl):
         assert_ok(ctl.request("session.close", sid))
 
 
-ONE_SOURCE = "provide exactly one of COMMAND, --html, --url, --image, --markdown or --text"
+ONE_SOURCE = "provide exactly one of COMMAND, --html, --url, --image, --markdown, --text or --pdf"
+PDF_OPTIONS = (
+    "--pdf takes no --companion, --page, --block, --wait, --navigation, --js, --accept-files, --chromeless, --persistent, "
+    "--browse or --cwd"
+)
 TEXT_OPTIONS = (
     "--text takes no --companion, --page, --block, --wait, --navigation, --js, --accept-files, --chromeless, --persistent, --browse or --cwd"
 )
@@ -111,6 +115,36 @@ def test_cli_accept_files_requires_a_scripted_file_page(cli, args, message):
 test_cli_accept_files_requires_a_scripted_file_page_below_the_level = ported_ahead(
     test_cli_accept_files_requires_a_scripted_file_page
 )
+
+
+@pytest.mark.since("0.46.0")
+@pytest.mark.covers("cli:session overlay open")
+def test_cli_pdf_source_refuses_page_options_and_other_sources_before_connecting(cli):
+    for flag in [["--block"], ["--wait"], ["--navigation"], ["--js"], ["--accept-files"], ["--chromeless"],
+                 ["--persistent"], ["--browse"], ["--cwd", "/tmp"]]:
+        _usage(cli("session", "overlay", "open", "--pdf", "a.pdf", *flag), PDF_OPTIONS)
+    for other in [["revdiff"], ["--html", "r.html"], ["--url", "http://localhost:1/"], ["--image", "a.png"],
+                  ["--markdown", "r.md"], ["--text", "a.go"]]:
+        _usage(cli("session", "overlay", "open", *other, "--pdf", "a.pdf"), ONE_SOURCE)
+    _usage(cli("session", "overlay", "open", "--pdf", "a.pdf", "--line", "3"), "--line requires --text")
+    _usage(cli("session", "overlay", "open", "--pdf", "/dev/fd/63"),
+           "--pdf /dev/fd/63 names a process-local file descriptor. Pass a named file.")
+
+
+@pytest.mark.since("0.46.0")
+@pytest.mark.covers("cli:session overlay open", "session.overlay.open")
+def test_cli_pdf_source_resolves_a_relative_path(cli, ctl):
+    path = ctl.instance.home / f"document-{uuid.uuid4().hex}.pdf"
+    path.write_bytes(b"%PDF-1.7\n")
+    sid = assert_ok(ctl.request("session.new"))["id"]
+    ctl.wait_mounted(sid, "left")
+    try:
+        result = cli("session", "overlay", "open", "--pdf", path.name, "--target", sid)
+        assert (result.returncode, result.stderr) == (0, ""), (result.stdout, result.stderr)
+        assert find_session(ctl.tree(), sid)["htmlOverlays"][0]["pdf"] == os.fspath(path)
+    finally:
+        assert_ok(ctl.request("session.close", sid))
+        path.unlink(missing_ok=True)
 
 
 @pytest.mark.since("0.44.0")

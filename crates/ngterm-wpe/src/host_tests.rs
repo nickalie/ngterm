@@ -30,6 +30,7 @@ fn local_commands_preserve_history_and_scripts() {
             source: "window.x = 1".to_owned(),
             time: crate::InjectionTime::End,
             world: Some("isolated".to_owned()),
+            all_frames: false,
         }],
     );
     assert!(matches!(commands.recv_blocking().unwrap(), Command::View(id, ViewCommand::Stop) if id == view));

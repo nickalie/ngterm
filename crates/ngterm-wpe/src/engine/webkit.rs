@@ -469,7 +469,7 @@ impl UserContentManager {
         self.to_glib_none().0
     }
 
-    /// Replaces every user script with `scripts`, injected into the top frame.
+    /// Replaces every user script with `scripts`, injected into the top frame or every frame.
     pub(crate) fn set_scripts(&self, scripts: &[UserScript]) {
         // SAFETY: a live manager.
         unsafe { webkit::webkit_user_content_manager_remove_all_scripts(self.raw()) };
@@ -479,7 +479,11 @@ impl UserContentManager {
                 InjectionTime::Start => webkit::WEBKIT_USER_SCRIPT_INJECT_AT_DOCUMENT_START,
                 InjectionTime::End => webkit::WEBKIT_USER_SCRIPT_INJECT_AT_DOCUMENT_END,
             };
-            let frames = webkit::WEBKIT_USER_CONTENT_INJECT_TOP_FRAME;
+            let frames = if script.all_frames {
+                webkit::WEBKIT_USER_CONTENT_INJECT_ALL_FRAMES
+            } else {
+                webkit::WEBKIT_USER_CONTENT_INJECT_TOP_FRAME
+            };
             let user_script = match &script.world {
                 Some(world) => {
                     let world = c_string(world);

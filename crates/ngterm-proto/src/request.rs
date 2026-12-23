@@ -242,6 +242,8 @@ pub struct Args {
     pub markdown_file: Option<String>,
     /// `session.overlay.open --text`: the absolute path of a file shown read-only, taken literally.
     pub text_file: Option<String>,
+    /// `session.overlay.open --pdf`: the absolute path of a `.pdf` file.
+    pub pdf: Option<String>,
     /// `session.overlay.open --line`: the line, from 1, a `textFile` page opens scrolled to and marks.
     pub line: Option<i64>,
     /// `session.overlay.open --tail`: makes a `textFile` page a log page showing its last N lines.

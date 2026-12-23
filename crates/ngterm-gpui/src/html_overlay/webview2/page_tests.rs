@@ -311,7 +311,7 @@ fn a_built_document_shows_through_the_text_protocol_only_when_it_is_the_latest_r
 }
 
 fn picture(byte: u8) -> Built {
-    Built::Picture(super::super::super::documents::Picture {
+    Built::Picture(super::super::super::documents::StagedFile {
         mime_type: "image/png".to_owned(),
         bytes: vec![byte],
     })
@@ -327,29 +327,79 @@ fn an_image_pages_picture_is_served_once_through_the_replica_protocol() {
     });
     let image = driven(&source);
     let page = Rc::clone(&image.page);
-    assert!(page.serves_picture());
+    assert!(page.serves_staged());
     let generation = page.document_generation.next();
     page.document_loaded(generation, Ok(picture(9)));
     assert_eq!(image.view.take(), [Call::Load(scheme::text_address(page.id()))]);
     let html = page.text().lock().unwrap().clone().unwrap();
     let path = format!("/image/{generation}");
     let app = ngterm_core::html::replica_url(page.id(), &path).unwrap();
-    let engine = scheme::picture_address(&app).unwrap();
+    let engine = scheme::staged_address(&app).unwrap();
     assert!(html.contains(&format!("src=\"{engine}\"")), "{html}");
     assert!(!html.contains("base64"), "{html}");
 
     let other = ngterm_core::html::replica_url(Uuid::from_u128(1), &path).unwrap();
+    assert_eq!(page.serve_staged(other.as_str()), Err(policy::NOT_THIS_PAGE.to_owned()));
+    assert_eq!(page.serve_staged(app.as_str()), Ok(("image/png".to_owned(), vec![9])));
     assert_eq!(
-        page.serve_picture(other.as_str()),
-        Err(policy::NOT_THIS_PAGE.to_owned())
-    );
-    assert_eq!(page.serve_picture(app.as_str()), Ok(("image/png".to_owned(), vec![9])));
-    assert_eq!(
-        page.serve_picture(app.as_str()),
+        page.serve_staged(app.as_str()),
         Err(policy::NOT_THIS_PAGE.to_owned()),
         "an address serves its load once"
     );
-    assert!(!driven(&url_overlay()).page.serves_picture());
+    assert!(!driven(&url_overlay()).page.serves_staged());
+}
+
+fn pdf_source() -> HtmlOverlay {
+    overlay(HtmlSource::Pdf {
+        path: "paper.pdf".to_owned(),
+    })
+}
+
+/// The page is the file itself: it loads behind the network filter from its own address, which serves the bytes once.
+#[gpui_kit::test]
+fn a_pdf_page_loads_its_file_once_behind_the_network_filter(cx: &mut TestAppContext) {
+    let mut pdf = driven(&pdf_source());
+    let page = Rc::clone(&pdf.page);
+    assert!(page.serves_staged());
+    let generation = page.document_generation.next();
+    let file = super::super::super::documents::StagedFile {
+        mime_type: "application/pdf".to_owned(),
+        bytes: b"%PDF-1.7".to_vec(),
+    };
+    page.document_loaded(generation, Ok(Built::Pdf(file)));
+    assert!(pdf.view.take().is_empty(), "the filter is not in place yet");
+    pdf.report(Report::NetworkFilterInstalled, cx);
+    let app = ngterm_core::html::replica_url(page.id(), &format!("/pdf/{generation}")).unwrap();
+    let address = scheme::staged_address(&app).unwrap();
+    assert_eq!(pdf.view.take(), [Call::Load(address.clone())]);
+    assert!(
+        page.decides(&navigation(&address, true, false, false, 1)),
+        "its own address"
+    );
+    assert!(
+        !page.decides(&navigation("https://example.com/", true, true, false, 2)),
+        "a web link goes to the system"
+    );
+    assert_eq!(
+        page.serve_staged(app.as_str()),
+        Ok(("application/pdf".to_owned(), b"%PDF-1.7".to_vec()))
+    );
+    assert!(page.serve_staged(app.as_str()).is_err(), "once");
+}
+
+/// The engine's own viewer draws the file, so a new theme reaches the page as dark or light alone.
+#[gpui_kit::test]
+fn a_pdf_page_follows_dark_and_light_without_a_reload(cx: &mut TestAppContext) {
+    let pdf = driven(&pdf_source());
+    for (background, dark) in [("#fafafa", false), ("#101010", true)] {
+        let colors = super::super::super::panel::TerminalColors {
+            background: Some(background.to_owned()),
+            foreground: Some("#808080".to_owned()),
+            palette: Vec::new(),
+        };
+        cx.update(|cx| pdf.page.apply_theme(&colors, cx));
+        assert_eq!(pdf.view.take(), [Call::Dark(dark)]);
+    }
 }
 
 /// Upstream's `testAFailedReloadStaysFailedWhenTheEarlierLoadReportsLate`: a reload whose read failed stays failed when
@@ -388,7 +438,7 @@ fn a_failed_reload_stays_failed_when_the_earlier_load_reports_late(cx: &mut Test
         )
     );
     let app = ngterm_core::html::replica_url(page.id(), &format!("/image/{earlier}")).unwrap();
-    assert!(page.serve_picture(app.as_str()).is_err());
+    assert!(page.serve_staged(app.as_str()).is_err());
 
     // the earlier load ended, so the next one reports again
     read_finishes(&page, Ok("<p>next</p>".to_owned()));

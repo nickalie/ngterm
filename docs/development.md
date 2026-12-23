@@ -543,6 +543,12 @@ and how this build does it where the OS matters:
   (`htmlOverlays[].document`). Each engine blocks every network load before the page's first one: WPE's user content
   filter, WebView2's request filter, WKWebView's content rule list. WebView2 has no per-page switch for link hints,
   so on Windows every `<link>` of the page is made inert and DNS prefetch is off, and no preconnect leaves it.
+- PDF pages (v0.46): a clicked `.pdf` file, or `session overlay open --pdf FILE` (tree `htmlOverlays[].pdf`), opens in the
+  engine's own PDF viewer. The file has a limit of 64 MB and must start with `%PDF-`. The page has no bridge, no grant
+  and no network, loads only its own address, and gives a clicked web link to the system browser. The viewer's margins
+  follow the theme's dark or light side. WPE WebKit shows the file in its built-in PDF.js, which `pdf-viewer.js` keeps from
+  the file's scripts and from its print, save and edit buttons. WebView2 hides its print and save buttons. WKWebView
+  uses PDFKit. A remote viewer gets the file through the page channel when its hello lists `page.pdf`.
 - Log pages (v0.41): a clicked `.log` or `.out` file, or `session overlay open --text FILE --tail N
   [--follow-file]`, shows the file's last lines and follows its appends, rotation and truncation (`session overlay
   follow on|off|toggle`; scrolling up pauses it). Each read compares the file's stamp: the device and inode, size and

@@ -14,6 +14,7 @@ pub mod markdown_page;
 pub mod navigation;
 mod origin_path;
 pub mod outcomes;
+pub mod pdf_page;
 pub mod profile;
 pub mod text_page;
 pub mod theme;
@@ -296,6 +297,9 @@ pub enum HtmlSource {
     /// with no file grant, bridge or page JavaScript, behind a policy and a network filter that load nothing from the
     /// network, themed like a file page. Never a CLI page.
     Document { path: String },
+    /// A PDF file the web engine's own viewer shows (upstream's `.pdf`): its checked bytes go to this page alone, with no
+    /// file grant, theme or bridge.
+    Pdf { path: String },
     /// A page another machine opened, shown here from what its page channel serves (upstream's `.replica`): `path` is
     /// its path on that machine, whose own rules decide what else may be fetched, and `content` what kind of page it
     /// is. An HTML file loads from `ngterm-page://<page id>/`; a picture, Markdown, text or clicked HTML file is built
@@ -307,7 +311,7 @@ pub enum HtmlSource {
 }
 
 /// The kind of page a replica's origin opened (upstream's `ReplicaContent`): an HTML file it loads as is, or a picture,
-/// Markdown, text or clicked HTML file this machine builds a page from. An image carries its oriented pixel size, which
+/// Markdown, text, clicked HTML or PDF file this machine builds a page from. An image carries its oriented pixel size, which
 /// this machine sizes the panel from.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ReplicaContent {
@@ -316,6 +320,7 @@ pub enum ReplicaContent {
     Markdown,
     Text { line: Option<i64> },
     Document,
+    Pdf,
 }
 
 /// What a page shows, whichever machine read its file (upstream's `HtmlPageKind`).
@@ -327,6 +332,7 @@ pub enum HtmlPageKind {
     Markdown,
     Text,
     Document,
+    Pdf,
     Unreadable,
 }
 
@@ -335,7 +341,7 @@ impl HtmlPageKind {
     /// Esc.
     #[must_use]
     pub fn is_viewer(self) -> bool {
-        matches!(self, Self::Text | Self::Markdown | Self::Image)
+        matches!(self, Self::Text | Self::Markdown | Self::Image | Self::Pdf)
     }
 }
 
@@ -484,6 +490,11 @@ impl HtmlSource {
                 content: ReplicaContent::Document,
                 ..
             } => HtmlPageKind::Document,
+            Self::Pdf { .. }
+            | Self::Replica {
+                content: ReplicaContent::Pdf,
+                ..
+            } => HtmlPageKind::Pdf,
             Self::Unreadable { .. } => HtmlPageKind::Unreadable,
         }
     }
@@ -497,6 +508,7 @@ impl HtmlSource {
             | Self::Image { path }
             | Self::Markdown { path }
             | Self::Document { path }
+            | Self::Pdf { path }
             | Self::Text { path, .. } => path.clone(),
             Self::Url(url) => url.as_str().to_owned(),
             Self::Unreadable { reason } => reason.clone(),
@@ -766,7 +778,10 @@ impl HtmlOverlay {
     /// `themed`); a clicked HTML file takes a file page's theme, so it looks the same clicked or opened with `--html`.
     #[must_use]
     pub fn themed(&self) -> bool {
-        !matches!(self.source.kind(), HtmlPageKind::Url | HtmlPageKind::Image)
+        !matches!(
+            self.source.kind(),
+            HtmlPageKind::Url | HtmlPageKind::Image | HtmlPageKind::Pdf
+        )
     }
 
     /// Whether the source receives the control bridge: a file page, or a replica of one; document renderers never do,
@@ -784,7 +799,7 @@ impl HtmlOverlay {
     }
 
     /// Whether this is a local content page the app reads and builds, with no browser or file access: an image,
-    /// Markdown, text or clicked HTML document (upstream's `isContent`).
+    /// Markdown, text, clicked HTML or PDF document (upstream's `isContent`).
     #[must_use]
     pub fn content(&self) -> bool {
         matches!(
@@ -793,15 +808,16 @@ impl HtmlOverlay {
                 | HtmlSource::Markdown { .. }
                 | HtmlSource::Text { .. }
                 | HtmlSource::Document { .. }
+                | HtmlSource::Pdf { .. }
         )
     }
 
     /// Whether the page loads only once the frontend's network filter is in place, failing with
     /// [`errors::NETWORK_FILTER_UNAVAILABLE`] when it cannot be: a clicked HTML document, whose link hints (preconnect,
-    /// DNS prefetch) no CSP covers (upstream's `DocumentRules`).
+    /// DNS prefetch) no CSP covers, or a PDF file (upstream's `DocumentRules`).
     #[must_use]
     pub fn blocks_network(&self) -> bool {
-        self.source.kind() == HtmlPageKind::Document
+        matches!(self.source.kind(), HtmlPageKind::Document | HtmlPageKind::Pdf)
     }
 
     /// Whether a page is loaded from generated or file text without a file grant (upstream's `textLoaded`): a replica
@@ -818,6 +834,7 @@ impl HtmlOverlay {
             HtmlSource::Image { .. }
             | HtmlSource::Text { .. }
             | HtmlSource::Document { .. }
+            | HtmlSource::Pdf { .. }
             | HtmlSource::Unreadable { .. } => true,
         }
     }
@@ -828,9 +845,10 @@ impl HtmlOverlay {
     #[must_use]
     pub fn identity(&self) -> String {
         match &self.source {
-            HtmlSource::Image { path } | HtmlSource::Text { path, .. } | HtmlSource::Document { path } => {
-                last_path_component(path)
-            }
+            HtmlSource::Image { path }
+            | HtmlSource::Text { path, .. }
+            | HtmlSource::Document { path }
+            | HtmlSource::Pdf { path } => last_path_component(path),
             HtmlSource::Unreadable { .. } => "unreadable page".to_owned(),
             // a replica the app builds sits at about:blank: its file is what it shows, unless it follows links
             HtmlSource::Replica { path, content }
@@ -1086,9 +1104,11 @@ pub mod errors {
     /// A clicked HTML file came from terminal output, and a browser would run its scripts (upstream's
     /// `documentInOverlay`).
     pub const DOCUMENT_IN_OVERLAY: &str = "a clicked html page opens only in its overlay";
-    /// A clicked HTML document loads only behind its network filter, which the web engine refused (upstream's
-    /// `DocumentRules.unavailable`).
-    pub const NETWORK_FILTER_UNAVAILABLE: &str = "the network filter for a clicked html page could not be installed";
+    /// The browser would get the raw file (upstream's `pdfInOverlay`).
+    pub const PDF_IN_OVERLAY: &str = "a pdf page opens only in its overlay";
+    /// A clicked HTML document or a PDF page loads only behind its network filter, which the web engine refused
+    /// (upstream's `DocumentRules.unavailable`).
+    pub const NETWORK_FILTER_UNAVAILABLE: &str = "the network filter for this page could not be installed";
     pub const FINDER_REQUIRES_FILE: &str = "show in Finder requires a file page";
     pub const PERSISTENT_UNAVAILABLE: &str = "persistent browser storage is not available";
     /// The saved store is being emptied: neither a second clear nor a persistent page may use it (upstream's

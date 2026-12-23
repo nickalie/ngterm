@@ -483,6 +483,8 @@ pub enum PageSourceSnapshot {
     },
     /// A clicked HTML file.
     Document { path: String },
+    /// `--pdf` or a clicked PDF file.
+    Pdf { path: String },
 }
 
 /// One page open in a session's overlay slot, written so the next launch opens it again (an extension beyond
@@ -880,7 +882,7 @@ mod tests {
         let text = with_session_key(&format!(
             r#""pages": [ {good}, {sloppy}, {{ "source": {{ "kind": "url", "url": "https://x/" }} }},
                 {{ "slot": "top", "source": {{ "kind": "url", "url": "https://x/" }} }},
-                {{ "slot": "right", "source": {{ "kind": "pdf", "path": "/a.pdf" }} }},
+                {{ "slot": "right", "source": {{ "kind": "hologram", "path": "/a.holo" }} }},
                 {{ "slot": "right", "source": {{ "kind": "image" }} }}, 42 ]"#
         ));
         let pages = decode(&text).workspaces[0].sessions[0].pages.clone().unwrap();

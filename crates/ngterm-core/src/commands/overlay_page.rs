@@ -15,6 +15,7 @@
 
 use std::collections::{HashMap, HashSet};
 use std::fmt;
+use std::path::Path;
 
 use ngterm_proto::{Args, ControlResult, Request};
 use url::Url;
@@ -27,6 +28,7 @@ use crate::error::ControlError;
 use crate::html::bridge::{self, HtmlBridgePage};
 use crate::html::image_page::{ImageData, ImagePixels};
 use crate::html::markdown_page::{self, MarkdownLinkGrant};
+use crate::html::pdf_page;
 use crate::html::text_page::{self, TextLog};
 use crate::html::{
     HtmlHost, HtmlLoadState, HtmlNavigation, HtmlOverlay, HtmlPageFlags, HtmlPageInfo, HtmlPageOutcomes,
@@ -164,7 +166,7 @@ impl PageOpening {
     }
 }
 
-/// `session.overlay.open --html|--url|--image|--markdown` once validated (upstream's `openHtmlOverlay`): a local
+/// `session.overlay.open --html|--url|--image|--markdown|--text|--pdf` once validated (upstream's `openHtmlOverlay`): a local
 /// document's descriptor is probed and an image's natural size resolved before the page takes its slot. It follows
 /// a program's slot rules and answers with its id, the one `session.overlay.result --page` reads. A page the
 /// placement rule hands to the presenting machine has its file read here first (an image's probe, a Markdown or text
@@ -383,7 +385,7 @@ fn read_for_hand_over(
 }
 
 /// Reads the file of a page the presenting machine is handed, as `session.overlay.open` reads it there before anything
-/// is reserved (upstream's `openSessionOverlay`): an image's probe, which it travels with, or a Markdown or text file's
+/// is reserved (upstream's `openSessionOverlay`): an image's probe, which it travels with, or a Markdown, text or PDF file's
 /// check, a log's of its last lines (then refused unless the presenter lists live text pages, `textLogRefusal`). A file or URL page reads
 /// nothing.
 ///
@@ -403,6 +405,7 @@ fn probe_before_hand_over(core: &Core, opening: &PageOpening) -> Result<Option<I
             .check_text(path, opening.text_log)
             .map(|()| None)
             .map_err(refused),
+        HtmlSource::Pdf { path } => pdf_page::check(Path::new(path)).map(|()| None).map_err(refused),
         _ => Ok(None),
     }
 }
@@ -444,6 +447,8 @@ fn prepare_document(
             None => host.check_text(path),
         }
         .map_err(|error| ControlError::rejected(format!("session.overlay.open: {error}")))?,
+        HtmlSource::Pdf { path } if !checked => pdf_page::check(Path::new(path))
+            .map_err(|error| ControlError::rejected(format!("session.overlay.open: {error}")))?,
         _ => {}
     }
     Ok(())
@@ -551,6 +556,7 @@ pub(crate) fn navigate(
             HtmlSource::Markdown { .. } => return Err(ControlError::rejected(errors::MARKDOWN_IN_OVERLAY)),
             HtmlSource::Text { .. } => return Err(ControlError::rejected(errors::TEXT_IN_OVERLAY)),
             HtmlSource::Document { .. } => return Err(ControlError::rejected(errors::DOCUMENT_IN_OVERLAY)),
+            HtmlSource::Pdf { .. } => return Err(ControlError::rejected(errors::PDF_IN_OVERLAY)),
             HtmlSource::Unreadable { .. } => return Err(ControlError::rejected(errors::UNREADABLE_PAGE)),
             _ => {}
         }

@@ -112,10 +112,10 @@ pub fn markdown_address(page: Uuid, path: &str) -> Option<String> {
     engine_address(&ngterm_core::html::markdown_link_url(page, path)?)
 }
 
-/// The address `WebView2` loads an image page's picture from: its page-scheme address `url` under the replica
+/// The address `WebView2` loads an image page's picture or a PDF page's file from: its page-scheme address `url` under the replica
 /// protocol's host.
 #[must_use]
-pub fn picture_address(url: &Url) -> Option<String> {
+pub fn staged_address(url: &Url) -> Option<String> {
     engine_address(url)
 }
 

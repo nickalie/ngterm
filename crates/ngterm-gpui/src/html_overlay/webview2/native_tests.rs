@@ -349,6 +349,7 @@ fn spec(parent: isize, dir: &Path, reports: &Rc<RefCell<Vec<Report>>>) -> Spec {
         text: Some(Text::default()),
         block_network: true,
         accept_files: false,
+        pdf: None,
         decide: Rc::new(|navigation| !navigation.uri.contains("refused")),
         post: Rc::new(move |report| {
             eprintln!("WebView2 report: {report:?}");
@@ -356,6 +357,72 @@ fn spec(parent: isize, dir: &Path, reports: &Rc<RefCell<Vec<Report>>>) -> Spec {
         }),
         take_key: Rc::new(|_, _, _| None),
     }
+}
+
+/// A PDF file loads in the browser's own viewer, whose print and save buttons are off, in the scheme the page asks for.
+fn a_pdf_page_hides_print_and_save(parent: isize, environment: &ICoreWebView2Environment, dir: &Path) {
+    use webview2_com::Microsoft::Web::WebView2::Win32::{
+        COREWEBVIEW2_PDF_TOOLBAR_ITEMS, COREWEBVIEW2_PREFERRED_COLOR_SCHEME,
+    };
+
+    let reports = Rc::new(RefCell::new(Vec::new()));
+    let mut pdf = spec(parent, dir, &reports);
+    pdf.store.environment = Some(environment.clone());
+    pdf.store.profile = "coverage-pdf".into();
+    pdf.theme = None;
+    pdf.scripts = Vec::new();
+    pdf.trusted_document_script = None;
+    pdf.text_channel = false;
+    pdf.grant = None;
+    pdf.text = None;
+    pdf.pdf = Some(true);
+    pdf.replica = Some(Arc::new(|_, reply| {
+        reply.respond(
+            wry::http::Response::builder()
+                .status(200)
+                .header("Content-Type", "application/pdf")
+                .body(crate::html_overlay::test_model::pdf())
+                .unwrap(),
+        );
+    }));
+    let native = Native::create(&pdf).unwrap();
+    // SAFETY: a COM call on the web view's own thread.
+    let settings = unsafe { native.webview().Settings() }
+        .unwrap()
+        .cast::<ICoreWebView2Settings7>()
+        .unwrap();
+    let mut hidden = COREWEBVIEW2_PDF_TOOLBAR_ITEMS::default();
+    // SAFETY: as above, into a local.
+    unsafe { settings.HiddenPdfToolbarItems(&raw mut hidden) }.unwrap();
+    assert_eq!(
+        hidden,
+        COREWEBVIEW2_PDF_TOOLBAR_ITEMS_PRINT
+            | COREWEBVIEW2_PDF_TOOLBAR_ITEMS_SAVE
+            | COREWEBVIEW2_PDF_TOOLBAR_ITEMS_SAVE_AS
+    );
+    let scheme = || {
+        // SAFETY: as above.
+        let profile = unsafe { native.webview().cast::<ICoreWebView2_13>().unwrap().Profile() }.unwrap();
+        let mut scheme = COREWEBVIEW2_PREFERRED_COLOR_SCHEME::default();
+        // SAFETY: as above, into a local.
+        unsafe { profile.PreferredColorScheme(&raw mut scheme) }.unwrap();
+        scheme
+    };
+    assert_eq!(scheme(), COREWEBVIEW2_PREFERRED_COLOR_SCHEME_DARK);
+    native.set_dark(false);
+    assert_eq!(scheme(), COREWEBVIEW2_PREFERRED_COLOR_SCHEME_LIGHT);
+    take_report(&reports, |r| matches!(r, Report::NetworkFilterInstalled));
+    native.load_url(&scheme::replica_address(uuid::Uuid::new_v4(), "/pdf/1").unwrap());
+    take_report(&reports, |r| {
+        matches!(
+            r,
+            Report::Completed {
+                success: true,
+                http: 200,
+                ..
+            }
+        )
+    });
 }
 
 #[test]
@@ -396,6 +463,7 @@ fn browser_child() {
     context_menu(&native);
     saved_profile_clear(parent, &native.environment(), dir.path());
     local_protocol_pages(parent, &native.environment(), dir.path());
+    a_pdf_page_hides_print_and_save(parent, &native.environment(), dir.path());
     close_single_page(parent, &native.environment(), dir.path());
     close_while_loading(parent, &native.environment(), dir.path());
     close_while_a_subresource_stalls(parent, &native.environment(), dir.path());

@@ -528,8 +528,8 @@ fn spec(page: &Rc<Page>) -> Result<Spec, String> {
     let id = page.id();
     let weak = Rc::downgrade(page);
     let reports = jobs.clone();
-    // a replica built here from its fetched bytes loads nothing through the replica protocol but its picture, a link
-    // page its files
+    // a replica built here from its fetched bytes loads nothing through the replica protocol but its picture or PDF
+    // file, a link page its files
     let html_replica = matches!(
         overlay.source,
         HtmlSource::Replica {
@@ -537,7 +537,7 @@ fn spec(page: &Rc<Page>) -> Result<Spec, String> {
             ..
         }
     ) || overlay.markdown_links.is_some()
-        || super::super::documents::serves_picture(&overlay.source);
+        || super::super::documents::serves_staged(&overlay.source);
     let replica = html_replica.then(|| {
         let jobs = jobs.clone();
         Arc::new(move |uri: String, reply: wry::RequestAsyncResponder| {
@@ -555,13 +555,14 @@ fn spec(page: &Rc<Page>) -> Result<Spec, String> {
     Ok(Spec {
         parent,
         store,
-        javascript: overlay.flags.javascript,
+        // `WebView2`'s PDF viewer is a page of scripts itself; `WKWebView`'s is none
+        javascript: overlay.flags.javascript || cfg!(windows) && overlay.source.kind() == HtmlPageKind::Pdf,
         background: page.canvas(),
         zoom: zoom(),
         bounds: placement.bounds,
         visible: false,
-        // an image wears no theme (`Spec::theme`)
-        theme: (overlay.source.kind() != HtmlPageKind::Image)
+        // an image and a PDF file wear no theme (`Spec::theme`)
+        theme: (!matches!(overlay.source.kind(), HtmlPageKind::Image | HtmlPageKind::Pdf))
             .then(|| super::bridge::theme_script(&page.theme().script(overlay.themed()))),
         scripts: page.scripts(),
         trusted_document_script: super::super::documents::document_start_script(&overlay.source),
@@ -571,6 +572,7 @@ fn spec(page: &Rc<Page>) -> Result<Spec, String> {
         text: overlay.text_loaded().then(|| Arc::clone(page.text())),
         block_network: overlay.blocks_network(),
         accept_files: page.accepts_files(),
+        pdf: (overlay.source.kind() == HtmlPageKind::Pdf).then(|| page.theme().dark),
         decide: Rc::new(move |navigation| weak.upgrade().is_some_and(|page| page.allows(navigation))),
         post: Rc::new(move |report| {
             let _ = reports.try_send(Job::Report(id, report));
@@ -875,10 +877,11 @@ pub fn relay(page: Uuid, body: String, reply: u64) {
 /// or from a page that is no replica, fails without reaching that machine. A Markdown link page's read is served from
 /// this machine's file through its link grant instead ([`serve_linked`]), which judges the file again, and one shown for
 /// another machine from that machine's file ([`serve_replica_linked`]), which that machine judges. An image page's
-/// picture, local or another machine's, is served once from what its load staged (`Page::serve_picture`).
+/// picture and a PDF page's file, local or another machine's, are served once from what the load staged
+/// (`Page::serve_staged`).
 fn replica_read(page_id: Uuid, uri: &str, reply: ReadReply) {
-    if let Some(page) = page(page_id).filter(|page| page.serves_picture()) {
-        return respond(reply, page.serve_picture(uri));
+    if let Some(page) = page(page_id).filter(|page| page.serves_staged()) {
+        return respond(reply, page.serve_staged(uri));
     }
     if let Some(overlay) = page(page_id).map(|page| page.overlay())
         && let Some(grant) = overlay.markdown_links

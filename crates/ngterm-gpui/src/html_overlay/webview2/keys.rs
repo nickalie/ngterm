@@ -85,6 +85,14 @@ fn held() -> Modifiers {
     }
 }
 
+/// Whether `virtual_key`, pressed now, is a plain Esc, which closes a viewer page (upstream's `cancelOperation`, #1110).
+#[must_use]
+pub fn is_plain_escape(virtual_key: u32) -> bool {
+    let held = held();
+    chord_keystroke(virtual_key, held)
+        .is_some_and(|key| key.key == "escape" && !held.control && !held.alt && !held.platform)
+}
+
 /// The physical identity of a Windows accelerator, including the extended bit that distinguishes the navigation
 /// block and keypad. Synthesized events with no scan code use the same layout fallback as native window events.
 #[must_use]
@@ -162,6 +170,14 @@ mod tests {
         }
         assert_eq!(keycode(0x54, 0, false), input::xkb_keycode("KeyT").unwrap());
         assert_eq!(keycode(u32::MAX, 0xffff, false), 0);
+    }
+
+    #[test]
+    fn only_a_plain_escape_leaves_a_pdf_page() {
+        // no key is held on the test's thread
+        assert!(is_plain_escape(0x1b));
+        assert!(!is_plain_escape(0x0d));
+        assert!(!is_plain_escape(0x54));
     }
 
     #[test]

@@ -65,7 +65,7 @@ def test_markdown_page_reads_back_its_source(ctl):
         ctl.request("session.close", sid)
 
 
-ONE_SOURCE = "session.overlay.open takes one of a command, --html, --url, --image, --markdown or --text"
+ONE_SOURCE = "session.overlay.open takes one of a command, --html, --url, --image, --markdown, --text or --pdf"
 MARKDOWN_OPTIONS = "session.overlay.open: --markdown takes no --wait, --cwd, --js, --accept-files, --chromeless, --persistent or --browse"
 KINDS = {"image": ("image", "x.png"), "markdownFile": ("markdown", "x.md"), "textFile": ("text", "x.go")}
 TYPES = {
@@ -270,3 +270,98 @@ def test_local_document_pages_are_not_remote_pages(ctl):
     for source, filename in [("image", "x.png"), ("markdownFile", "x.md"), ("textFile", "x.go")]:
         assert_error(ctl.request("session.companion.page", "missing", **{source: str(ctl.instance.root / filename)}),
                      "a page companion needs --html or --url")
+
+
+PDF_OPTIONS = ("session.overlay.open: --pdf takes no --wait, --cwd, --navigation, --js, --accept-files, --chromeless, "
+               "--persistent or --browse")
+PDF_CAP = 64 << 20
+
+
+def _pdf(path):
+    """A one-page PDF at `path` with the words `pdf page` on it."""
+    content = b"BT /F1 24 Tf 40 120 Td (pdf page) Tj ET"
+    objects = [
+        b"<< /Type /Catalog /Pages 2 0 R >>",
+        b"<< /Type /Pages /Kids [3 0 R] /Count 1 >>",
+        b"<< /Type /Page /Parent 2 0 R /MediaBox [0 0 300 200] /Contents 4 0 R"
+        b" /Resources << /Font << /F1 5 0 R >> >> >>",
+        b"<< /Length %d >>\nstream\n%s\nendstream" % (len(content), content),
+        b"<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>",
+    ]
+    data, offsets = b"%PDF-1.7\n", []
+    for number, body in enumerate(objects, start=1):
+        offsets.append(len(data))
+        data += b"%d 0 obj\n%s\nendobj\n" % (number, body)
+    table = len(data)
+    data += b"xref\n0 %d\n0000000000 65535 f \n" % (len(objects) + 1)
+    data += b"".join(b"%010d 00000 n \n" % offset for offset in offsets)
+    data += b"trailer\n<< /Size %d /Root 1 0 R >>\nstartxref\n%d\n%%%%EOF\n" % (len(objects) + 1, table)
+    path.write_bytes(data)
+    return path
+
+
+@pytest.mark.since("0.46.0")
+@pytest.mark.covers("session.overlay.open", "session.overlay.reload", "session.overlay.navigate",
+                    "field:tree.session.htmlOverlays")
+def test_pdf_page_reads_back_its_source(ctl):
+    path = _pdf(ctl.instance.root / "paper.PDF")
+    sid = _new(ctl)
+    try:
+        assert_ok(ctl.request("session.overlay.open", sid, pdf=str(path)))
+        page = _page(ctl, sid)
+        assert_subset(page, {"pdf": str(path), "javascript": False})
+        assert_absent(page, "file", "url", "image", "markdown", "text", "document", "cwd")
+        assert_error(ctl.request("session.overlay.navigate", sid, to="browser"), "a pdf page opens only in its overlay")
+        assert_error(ctl.request("session.overlay.navigate", sid, to="finder"), "show in Finder requires a file page")
+        # both reloads read the file again: its address serves the bytes one time
+        for current in (True, False):
+            assert_ok(ctl.request("session.overlay.reload", sid, current=current))
+            assert _page(ctl, sid)["pdf"] == str(path)
+        path.write_bytes(b"no longer a pdf")
+        assert_ok(ctl.request("session.overlay.reload", sid))
+        assert _page(ctl, sid, state="failed")["error"] == f"not a pdf file: {path}"
+    finally:
+        ctl.request("session.close", sid)
+
+
+@pytest.mark.since("0.46.0")
+@pytest.mark.covers("session.overlay.open")
+def test_pdf_open_refusals(ctl):
+    root = ctl.instance.root
+    pdf = str(root / "x.pdf")
+    for other in ({"command": "cat"}, {"html": pdf}, {"url": "http://localhost:1/"}, {"image": pdf},
+                  {"markdownFile": pdf}, {"textFile": pdf}):
+        assert_error(ctl.request("session.overlay.open", "missing", pdf=pdf, **other), ONE_SOURCE)
+    for flag in ("wait", "navigation", "javascript", "acceptFiles", "chromeless", "persistent", "browse"):
+        assert_error(ctl.request("session.overlay.open", "missing", pdf=pdf, **{flag: True}), PDF_OPTIONS)
+    assert_error(ctl.request("session.overlay.open", "missing", pdf=pdf, cwd=str(root)), PDF_OPTIONS)
+    assert_error(ctl.request("session.overlay.open", "missing", pdf=pdf, line=3), LINE_WITHOUT_TEXT)
+    assert_error(ctl.request("session.overlay.open", "missing", pdf="x.pdf"),
+                 "session.overlay.open: --pdf must be an absolute path")
+    for name in ("x.txt", "x.pdf.txt", "pdf"):
+        assert_error(ctl.request("session.overlay.open", "missing", pdf=str(root / name)),
+                     "session.overlay.open: --pdf must be a .pdf file")
+    assert_error(ctl.request("session.companion.page", "missing", pdf=pdf), "a page companion needs --html or --url")
+
+
+@pytest.mark.since("0.46.0")
+@pytest.mark.covers("session.overlay.open")
+def test_a_file_that_is_no_pdf_opens_no_page(ctl):
+    root = ctl.instance.root
+    fake = root / "fake.pdf"
+    fake.write_bytes(b"<html>%PDF-1.7</html>")
+    big = root / "big.pdf"
+    with big.open("wb") as handle:
+        handle.write(b"%PDF-1.7\n")
+        handle.truncate(PDF_CAP + 1)
+    folder = root / "folder.pdf"
+    folder.mkdir(exist_ok=True)
+    sid = _new(ctl)
+    try:
+        for path, reason in [(root / "missing.pdf", "unreadable pdf file"), (folder, "unreadable pdf file"),
+                             (fake, "not a pdf file"), (big, "pdf file too large (over 64 MB)")]:
+            assert_error(ctl.request("session.overlay.open", sid, pdf=str(path)),
+                         f"session.overlay.open: {reason}: {path}")
+            assert "htmlOverlays" not in find_session(ctl.tree(), sid), path
+    finally:
+        ctl.request("session.close", sid)

@@ -59,6 +59,7 @@ pub(super) fn memory_spec(parent: isize, log: &Log) -> Spec {
         text: None,
         block_network: false,
         accept_files: false,
+        pdf: None,
         decide: Rc::new(|_| true),
         post: Rc::new(move |report| sink.borrow_mut().push(report)),
         take_key: Rc::new(|_| None),

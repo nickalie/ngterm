@@ -118,12 +118,12 @@ fn exit_byte(code: i64) -> u8 {
 
 // MARK: - open
 
-/// `ngtermctl session overlay open [<command>]`: a program, HTML/URL page, raster image, Markdown document or text file;
+/// `ngtermctl session overlay open [<command>]`: a program, HTML/URL page, raster image, Markdown document, text file or PDF file;
 /// `--background-color` rides
 /// the wire as `color`.
 #[derive(Debug, clap::Args)]
 #[command(
-    about = "Open an overlay running COMMAND (it closes when COMMAND exits), or showing a page with --html, --url, --image, --markdown or --text."
+    about = "Open an overlay running COMMAND (it closes when COMMAND exits), or showing a page with --html, --url, --image, --markdown, --text or --pdf."
 )]
 #[expect(
     clippy::struct_excessive_bools,
@@ -131,7 +131,7 @@ fn exit_byte(code: i64) -> u8 {
 )]
 pub struct Open {
     #[arg(
-        help = "Program to run in the overlay (e.g. revdiff); omit with --html, --url, --image, --markdown or --text."
+        help = "Program to run in the overlay (e.g. revdiff); omit with --html, --url, --image, --markdown, --text or --pdf."
     )]
     command: Option<String>,
 
@@ -165,6 +165,13 @@ pub struct Open {
         COMMAND, highlighted when its language is known; FILE is taken literally, never as path:line."
     )]
     text: Option<String>,
+
+    #[arg(
+        long,
+        help = "Show this .pdf file in a PDF viewer instead of running COMMAND; the document runs no script and opens \
+                no link without a confirmation."
+    )]
+    pdf: Option<String>,
 
     #[arg(long, help = "With --text, open scrolled to line N (from 1) and mark it.")]
     line: Option<i64>,
@@ -310,7 +317,7 @@ impl Open {
         }
     }
 
-    /// Exactly one of COMMAND, `--html`, `--url`, `--image`, `--markdown` or `--text`.
+    /// Exactly one of COMMAND, `--html`, `--url`, `--image`, `--markdown`, `--text` or `--pdf`.
     fn validate_source(&self) -> Result<(), &'static str> {
         let sources = [
             self.command.is_some(),
@@ -319,9 +326,10 @@ impl Open {
             self.image.is_some(),
             self.markdown.is_some(),
             self.text.is_some(),
+            self.pdf.is_some(),
         ];
         if sources.iter().filter(|given| **given).count() != 1 {
-            return Err("provide exactly one of COMMAND, --html, --url, --image, --markdown or --text");
+            return Err("provide exactly one of COMMAND, --html, --url, --image, --markdown, --text or --pdf");
         }
         Ok(())
     }
@@ -334,6 +342,7 @@ impl Open {
             ("--image", &self.image),
             ("--markdown", &self.markdown),
             ("--text", &self.text),
+            ("--pdf", &self.pdf),
         ];
         for (flag, path) in pages {
             let Some(path) = path.as_deref().filter(|path| is_descriptor_path(path)) else {
@@ -385,6 +394,11 @@ impl Open {
         if self.text.is_some() && page_options {
             return Err(
                 "--text takes no --companion, --page, --block, --wait, --navigation, --js, --accept-files, --chromeless, --persistent, --browse or --cwd",
+            );
+        }
+        if self.pdf.is_some() && page_options {
+            return Err(
+                "--pdf takes no --companion, --page, --block, --wait, --navigation, --js, --accept-files, --chromeless, --persistent, --browse or --cwd",
             );
         }
         if !program && (self.wait || (self.url.is_some() && self.block)) {
@@ -592,6 +606,7 @@ impl RequestCommand for Open {
             image: self.image.as_deref().map(absolute),
             markdown_file: self.markdown.as_deref().map(absolute),
             text_file: self.text.as_deref().map(absolute),
+            pdf: self.pdf.as_deref().map(absolute),
             line: self.line,
             tail: self.tail,
             follow_file: flag(self.follow_file),
@@ -1489,11 +1504,11 @@ mod tests {
         let cases: [(&[&str], &str); 7] = [
             (
                 &["open", "revdiff", "--text", "/tmp/a.go"],
-                "provide exactly one of COMMAND, --html, --url, --image, --markdown or --text",
+                "provide exactly one of COMMAND, --html, --url, --image, --markdown, --text or --pdf",
             ),
             (
                 &["open", "--markdown", "/tmp/r.md", "--text", "/tmp/a.go"],
-                "provide exactly one of COMMAND, --html, --url, --image, --markdown or --text",
+                "provide exactly one of COMMAND, --html, --url, --image, --markdown, --text or --pdf",
             ),
             (&["open", "revdiff", "--line", "3"], "--line requires --text"),
             (
@@ -1518,6 +1533,62 @@ mod tests {
         }
     }
 
+    #[test]
+    fn a_pdf_open_sends_its_absolute_path_alone() {
+        let cwd = std::env::current_dir().unwrap();
+        assert_eq!(
+            args(&["open", "--pdf", "docs/r.pdf"]),
+            json!({"pdf": cwd.join("docs").join("r.pdf").to_string_lossy()})
+        );
+        assert_eq!(
+            args(&["open", "--pdf", "/tmp/r.pdf", "--size-percent", "80", "--follow"]),
+            json!({"pdf": native("/tmp/r.pdf"), "sizePercent": 80, "follow": true})
+        );
+    }
+
+    #[test]
+    fn a_pdf_source_refuses_another_source_and_every_page_option() {
+        for other in [
+            &["revdiff"][..],
+            &["--html", "/tmp/r.html"],
+            &["--url", "http://x/"],
+            &["--image", "/tmp/a.png"],
+            &["--markdown", "/tmp/r.md"],
+            &["--text", "/tmp/a.go"],
+        ] {
+            let argv: Vec<&str> = ["open", "--pdf", "/tmp/r.pdf"].iter().chain(other).copied().collect();
+            assert_eq!(
+                refusal(&argv),
+                "provide exactly one of COMMAND, --html, --url, --image, --markdown, --text or --pdf",
+                "{other:?}"
+            );
+        }
+        for option in [
+            &["--block"][..],
+            &["--wait"],
+            &["--navigation"],
+            &["--js"],
+            &["--accept-files"],
+            &["--chromeless"],
+            &["--persistent"],
+            &["--browse"],
+            &["--cwd", "/tmp"],
+        ] {
+            let argv: Vec<&str> = ["open", "--pdf", "/tmp/r.pdf"].iter().chain(option).copied().collect();
+            assert_eq!(
+                refusal(&argv),
+                "--pdf takes no --companion, --page, --block, --wait, --navigation, --js, --accept-files, --chromeless, --persistent, --browse or --cwd",
+                "{option:?}"
+            );
+        }
+        for row in ["--companion", "--page"] {
+            assert_eq!(
+                refusal(&["open", "--pdf", "/tmp/r.pdf", row]),
+                format!("{row} requires --html or --url")
+            );
+        }
+    }
+
     /// Upstream's `aShellDescriptorPathIsRefusedWithAHint`: a whole `/dev/fd/<n>` page file is refused, `--html`'s with
     /// the hint at zsh's `=(...)`.
     #[test]
@@ -1527,6 +1598,7 @@ mod tests {
             ("--image", false),
             ("--markdown", false),
             ("--text", false),
+            ("--pdf", false),
         ] {
             let message = refusal(&["open", flag, "/dev/fd/63"]);
             assert!(message.contains(&format!("{flag} /dev/fd/63")), "{message}");
@@ -1539,7 +1611,7 @@ mod tests {
         );
         assert_eq!(
             refusal(&["open", "revdiff", "--text", "/dev/fd/63"]),
-            "provide exactly one of COMMAND, --html, --url, --image, --markdown or --text"
+            "provide exactly one of COMMAND, --html, --url, --image, --markdown, --text or --pdf"
         );
         assert_eq!(
             refusal(&["open", "--text", "/dev/fd/3", "--line", "0"]),
@@ -1828,7 +1900,7 @@ mod tests {
             ),
             (
                 &["open"],
-                "provide exactly one of COMMAND, --html, --url, --image, --markdown or --text",
+                "provide exactly one of COMMAND, --html, --url, --image, --markdown, --text or --pdf",
             ),
             (
                 &["open", "--url", "http://x/", "--block"],

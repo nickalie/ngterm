@@ -25,6 +25,7 @@ pub(super) enum Document {
     Markdown,
     /// A clicked HTML file, shown with no file grant, bridge or page JavaScript.
     Html,
+    Pdf,
     /// A text page marked at its line.
     Text(Option<i64>),
     /// A clicked log, shown as a log page following its file's end (upstream's `opensAsLog`).
@@ -38,6 +39,7 @@ impl Document {
             Self::Image => HtmlSource::Image { path },
             Self::Markdown => HtmlSource::Markdown { path },
             Self::Html => HtmlSource::Document { path },
+            Self::Pdf => HtmlSource::Pdf { path },
             Self::Text(line) => HtmlSource::Text { path, line },
             Self::Log => HtmlSource::Text { path, line: None },
         }
@@ -304,6 +306,11 @@ impl AppState {
                 session,
                 size_percent,
             } => self.open_document_link(path, session, size_percent, Document::Html),
+            Route::Pdf {
+                path,
+                session,
+                size_percent,
+            } => self.open_document_link(path, session, size_percent, Document::Pdf),
             Route::Text {
                 path,
                 line,
@@ -346,6 +353,7 @@ impl AppState {
                 Document::Image => ngterm_app::documents::probe_image(&path).map(Some),
                 Document::Markdown => ngterm_app::documents::check_markdown(&path).map(|()| None),
                 Document::Html => ngterm_app::documents::check_document(&path).map(|()| None),
+                Document::Pdf => ngterm_core::html::pdf_page::check(&path).map(|()| None),
                 Document::Text(_) => ngterm_app::documents::check_text(&path).map(|()| None),
                 Document::Log => {
                     ngterm_app::documents::check_log(&path, ngterm_core::html::text_page::DEFAULT_TAIL).map(|()| None)

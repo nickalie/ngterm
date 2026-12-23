@@ -24,6 +24,7 @@ pub(super) enum Call {
     Forward,
     Zoom(f64),
     Background((u8, u8, u8)),
+    Dark(bool),
     Bounds(Bounds),
     Visible(bool),
     Focus,
@@ -104,6 +105,9 @@ impl NativeView for FakeView {
     fn set_background(&self, color: (u8, u8, u8)) {
         self.record(Call::Background(color));
     }
+    fn set_dark(&self, dark: bool) {
+        self.record(Call::Dark(dark));
+    }
     fn set_bounds(&self, bounds: Bounds) {
         self.record(Call::Bounds(bounds));
     }
@@ -178,6 +182,7 @@ impl FakeEngine {
             text: spec.text.clone(),
             block_network: spec.block_network,
             accept_files: spec.accept_files,
+            pdf: spec.pdf,
             decide: Rc::clone(&spec.decide),
             post: Rc::clone(&spec.post),
             take_key: Rc::clone(&spec.take_key),

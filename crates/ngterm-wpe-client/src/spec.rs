@@ -67,13 +67,16 @@ pub enum InjectionTime {
     End,
 }
 
-/// A script `WebKit` injects into every top-frame load (`WebKitUserScript`).
+/// A script `WebKit` injects into every top-frame load, or every frame's (`WebKitUserScript`).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct UserScript {
     pub source: String,
     pub time: InjectionTime,
     /// The script world it runs in; `None` for the page's own.
     pub world: Option<String>,
+    /// It runs in the page's frames too.
+    #[serde(default)]
+    pub all_frames: bool,
 }
 
 /// A script message handler (`window.webkit.messageHandlers.<name>.postMessage(body)`, which returns a promise of

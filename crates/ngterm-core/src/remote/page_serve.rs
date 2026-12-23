@@ -70,6 +70,7 @@ const UNREADABLE: &str = "file cannot be read";
 const TOO_LARGE: &str = "file is too large for the page";
 /// A content page's picture whose bytes carry no picture signature.
 const NOT_A_PICTURE: &str = "not a png, jpg, gif or webp image";
+const NOT_A_PDF: &str = "not a pdf file";
 /// A content page runs no control request.
 const NO_BRIDGE: &str = "this page has no bridge";
 /// What a content page's text files are served as.
@@ -347,16 +348,37 @@ pub fn resolve(requested: &str, source: &HtmlSource) -> Option<PathBuf> {
 }
 
 /// One file a content page may read (upstream's `RemotePageResources.ContentResource`): the file on this machine, the
-/// cap it is read under, and whether its bytes must carry a picture signature before any of them is sent.
+/// cap it is read under, and what its bytes must be before any of them is sent.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ContentResource {
     pub path: PathBuf,
     pub max_bytes: usize,
-    pub picture: bool,
+    pub check: ContentCheck,
+}
+
+/// What a content page's file must hold (upstream's `ContentResource.Check`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ContentCheck {
+    /// Sent as text, unchecked.
+    Text,
+    Picture,
+    Pdf,
+}
+
+impl ContentCheck {
+    /// The type `body` is served as, or why it is not served.
+    fn mime_type(self, body: &[u8]) -> Result<&'static str, &'static str> {
+        match self {
+            Self::Text => Ok(TEXT_MIME),
+            Self::Picture => html::image_page::mime_type(body).ok_or(NOT_A_PICTURE),
+            Self::Pdf if html::pdf_page::is_pdf(body) => Ok(html::pdf_page::MIME),
+            Self::Pdf => Err(NOT_A_PDF),
+        }
+    }
 }
 
 /// The file a content page's channel may serve for `requested`, `None` when it may not (upstream's
-/// `RemotePageResources.content`): an image, text or document page reads only its own file; a Markdown page its own file
+/// `RemotePageResources.content`): an image, text, document or PDF page reads only its own file; a Markdown page its own file
 /// and the pictures inside its folder, symlinks resolved on this machine, served only as pictures whatever their names.
 /// With `links`, a Markdown page's Markdown-spelled request is served only through
 /// [`html::markdown_page::linked_document`], its own file included, and its pictures come from anywhere in the grant's
@@ -368,11 +390,12 @@ pub fn content(requested: &str, source: &HtmlSource, links: Option<&MarkdownLink
         return linked_content(requested, grant);
     }
     let requested = Path::new(requested);
-    let (own, max_bytes, picture) = match source {
-        HtmlSource::Image { path } => (path, html::image_page::MAX_BYTES, true),
-        HtmlSource::Text { path, .. } => (path, html::text_page::MAX_BYTES, false),
-        HtmlSource::Document { path } => (path, html::document_page::MAX_BYTES, false),
-        HtmlSource::Markdown { path } => (path, html::markdown_page::MAX_BYTES, false),
+    let (own, max_bytes, check) = match source {
+        HtmlSource::Image { path } => (path, html::image_page::MAX_BYTES, ContentCheck::Picture),
+        HtmlSource::Text { path, .. } => (path, html::text_page::MAX_BYTES, ContentCheck::Text),
+        HtmlSource::Document { path } => (path, html::document_page::MAX_BYTES, ContentCheck::Text),
+        HtmlSource::Pdf { path } => (path, html::pdf_page::MAX_BYTES, ContentCheck::Pdf),
+        HtmlSource::Markdown { path } => (path, html::markdown_page::MAX_BYTES, ContentCheck::Text),
         HtmlSource::File { .. } | HtmlSource::Url(_) | HtmlSource::Replica { .. } | HtmlSource::Unreadable { .. } => {
             return None;
         }
@@ -386,7 +409,7 @@ pub fn content(requested: &str, source: &HtmlSource, links: Option<&MarkdownLink
         return Some(ContentResource {
             path: file,
             max_bytes,
-            picture,
+            check,
         });
     }
     let HtmlSource::Markdown { .. } = source else {
@@ -396,7 +419,7 @@ pub fn content(requested: &str, source: &HtmlSource, links: Option<&MarkdownLink
     html::markdown_page::local_path(&requested.to_string_lossy(), folder).map(|path| ContentResource {
         path,
         max_bytes: html::markdown_page::MAX_IMAGE_BYTES,
-        picture: true,
+        check: ContentCheck::Picture,
     })
 }
 
@@ -412,13 +435,13 @@ fn linked_content(requested: &str, grant: &MarkdownLinkGrant) -> Option<ContentR
         return html::markdown_page::linked_document(requested, grant).map(|file| ContentResource {
             path: PathBuf::from(file),
             max_bytes: html::markdown_page::MAX_BYTES,
-            picture: false,
+            check: ContentCheck::Text,
         });
     }
     html::markdown_page::local_path(requested, root).map(|path| ContentResource {
         path,
         max_bytes: html::markdown_page::MAX_IMAGE_BYTES,
-        picture: true,
+        check: ContentCheck::Picture,
     })
 }
 
@@ -1012,7 +1035,7 @@ impl PageServeStream {
     }
 
     /// Serves a content page's file (upstream's `contentBody`): read whole under its kind's cap through one checked
-    /// descriptor, and a picture sent only when its bytes carry a picture signature, so a Markdown page sends text only
+    /// descriptor, and a picture or a PDF file sent only when its bytes carry the signature, so a Markdown page sends text only
     /// for its own file or the documents its link grant admits.
     fn transfer_content(&self, id: i64, resource: &ContentResource) {
         let body = match crate::bounded_file::read(&resource.path, resource.max_bytes) {
@@ -1026,14 +1049,12 @@ impl PageServeStream {
                 return;
             }
         };
-        let mime_type = if resource.picture {
-            let Some(mime_type) = html::image_page::mime_type(&body) else {
-                self.send_waiting(&failure(id, NOT_A_PICTURE));
+        let mime_type = match resource.check.mime_type(&body) {
+            Ok(mime_type) => mime_type,
+            Err(refusal) => {
+                self.send_waiting(&failure(id, refusal));
                 return;
-            };
-            mime_type
-        } else {
-            TEXT_MIME
+            }
         };
         let head = PageServeFrame::Head {
             id,

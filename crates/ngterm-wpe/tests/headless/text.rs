@@ -95,6 +95,7 @@ pub(crate) fn view_of(h: &Harness, width: u32, extra: Vec<UserScript>, handlers:
         source: script(),
         time: InjectionTime::End,
         world: Some(WORLD.to_owned()),
+        all_frames: false,
     }];
     scripts.extend(extra);
     h.view_with(ViewSpec {
@@ -146,6 +147,7 @@ pub fn hostile(h: &Harness, _: &Context) -> Outcome {
                 source: PROBE.to_owned(),
                 time: InjectionTime::Start,
                 world: Some("probe".to_owned()),
+                all_frames: false,
             }],
         );
         h.load(view, document(HOSTILE, language, None))?;

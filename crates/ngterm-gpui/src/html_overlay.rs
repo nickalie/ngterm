@@ -32,7 +32,12 @@
 //! screen, and the `WebView2` host must not re-dispatch an unhandled Esc (`AcceleratorKeyPressed`) to a full-screen
 //! handler.
 //!
-//! A viewer page (a picture, Markdown or text) steps back one layer per Esc (upstream's #1110): `text.js` closes a diff
+//! A PDF page is the file itself in the engine's own viewer, behind the network filter: WPE's is `PDF.js` in a frame,
+//! which `pdf-viewer.js` keeps from printing, saving, editing and running the file's scripts; `WebView2`'s hides its print
+//! and save buttons; `WKWebView`'s is `PDFKit`. No script of ngterm's sees that viewer's keys on the latter two, so the
+//! native side reports the Esc.
+//!
+//! A viewer page (a picture, a PDF file, Markdown or text) steps back one layer per Esc (upstream's #1110): `text.js` closes a diff
 //! page's file list, clears a search or leaves the find box, and `page-escape.js`, in the renderer's world of every
 //! viewer, reports an Esc no layer took, which closes the page while it still holds the keyboard and is the viewer on top
 //! of a terminal session (`ngterm_core`'s `close_viewer_on_escape`). A held Esc's repeats never reach the layers: the

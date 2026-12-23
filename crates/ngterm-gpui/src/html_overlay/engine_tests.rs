@@ -124,6 +124,12 @@ impl Fixture {
                         mime: "image/png".to_owned(),
                     });
                 }
+                Event::SchemeRequest(request) if request.uri == PDF => {
+                    self.engine.finish_scheme_request(request.token, SchemeResponse::Bytes {
+                        data: crate::html_overlay::test_model::pdf(),
+                        mime: "application/pdf".to_owned(),
+                    });
+                }
                 Event::SchemeRequest(request) => self.engine.finish_scheme_request(request.token, SchemeResponse::Bytes {
                     data: b"<title>Loaded</title><input id='field'><script>window.keys=[];document.onkeydown=e=>keys.push(e.key)</script>".to_vec(),
                     mime: "text/html".to_owned(),
@@ -206,6 +212,7 @@ fn real_engine_child() {
         let view = fixture.engine.create_view(spec.clone());
         history_and_scripts(&fixture, view);
         input_and_geometry(&fixture, view);
+        pdf_page(&fixture, session);
         viewer_escape(&fixture, session);
         text_escape_steps_back(&fixture, session);
         fixture.engine.clear_session(session);
@@ -242,6 +249,7 @@ fn history_and_scripts(fixture: &Fixture, view: ViewId) {
             source: "window.injected=73".to_owned(),
             time: InjectionTime::Start,
             world: None,
+            all_frames: false,
         }],
     );
     web.reload(view);
@@ -358,6 +366,7 @@ fn viewer_view(fixture: &Fixture, session: SessionId, source: &ngterm_core::html
             source: super::super::documents::renderer(source).unwrap(),
             time: InjectionTime::End,
             world: Some(super::super::documents::WORLD.to_owned()),
+            all_frames: false,
         }],
         message_handlers: vec![MessageHandler {
             name: super::super::text_page::HANDLER.to_owned(),
@@ -477,4 +486,166 @@ fn viewer_escape(fixture: &Fixture, session: SessionId) {
     press_escape(fixture, view);
     assert!(super::super::documents::escape_report(&next_report(fixture, view)));
     fixture.engine.close_view(view);
+}
+
+const PDF: &str = "overlay-test:///pdf/1";
+
+/// What the viewer's frame shows, posted once its text and annotations are there.
+const PDF_STATE: &str = r"(() => {
+  if (location.protocol !== 'webkit-pdfjs-viewer:') return;
+  const shown = (id) => document.getElementById(id)?.getClientRects().length > 0;
+  const timer = setInterval(() => {
+    const field = document.querySelector('.annotationLayer input');
+    const link = document.querySelector('.annotationLayer a');
+    if (!field || !link || !document.hasFocus()) return;
+    clearInterval(timer);
+    window.webkit.messageHandlers.state.postMessage({
+      text: document.querySelector('.textLayer').textContent,
+      field: field.value,
+      scheme: getComputedStyle(document.documentElement).colorScheme,
+      buttons: ['printButton', 'downloadButton', 'editorModeButtons'].filter(shown),
+    });
+  }, 50);
+})();";
+
+/// The events of a PDF page's view until `wanted` picks one, every load allowed but the web's.
+fn pdf_event<T>(fixture: &Fixture, what: &str, mut wanted: impl FnMut(&Event) -> Option<T>) -> T {
+    let deadline = Instant::now() + Duration::from_secs(30);
+    loop {
+        let left = deadline.saturating_duration_since(Instant::now());
+        let event = fixture
+            .events
+            .recv_timeout(left)
+            .unwrap_or_else(|_| panic!("the PDF page never came to: {what}"));
+        let found = wanted(&event);
+        match event {
+            Event::Policy(request) => {
+                let web = format!("{:?}", request.kind).contains("https://");
+                fixture.engine.decide_policy(request.token, !web);
+            }
+            Event::Frame(frame) => fixture.engine.presenter()(frame.view, frame.buffer),
+            Event::SchemeRequest(request) => fixture.engine.finish_scheme_request(
+                request.token,
+                SchemeResponse::Bytes {
+                    data: crate::html_overlay::test_model::pdf(),
+                    mime: "application/pdf".to_owned(),
+                },
+            ),
+            Event::ScriptMessage(message) => fixture
+                .engine
+                .reply_script_message(message.token, Ok("null".to_owned())),
+            _ => {}
+        }
+        if let Some(found) = found {
+            return found;
+        }
+    }
+}
+
+fn pdf_message(fixture: &Fixture, handler: &str) -> String {
+    pdf_event(fixture, handler, |event| match event {
+        Event::ScriptMessage(message) if message.handler == handler => message.body.clone(),
+        _ => None,
+    })
+}
+
+/// `WebKit`'s own viewer shows a PDF page: its scripts stay off, nothing prints, saves or edits it, its link asks the
+/// policy, and an Esc is reported with the keyboard where the page starts and after a click into the viewer.
+fn pdf_page(fixture: &Fixture, session: SessionId) {
+    let source = ngterm_core::html::HtmlSource::Pdf {
+        path: "/not-read.pdf".to_owned(),
+    };
+    let script = |source: String, world: Option<&str>, time| UserScript {
+        source,
+        time,
+        world: world.map(str::to_owned),
+        all_frames: true,
+    };
+    let view = fixture.engine.create_view(ViewSpec {
+        session,
+        geometry: Geometry {
+            width: 600,
+            height: 400,
+            scale: 1.0,
+        },
+        settings: Settings::overlay(true),
+        scripts: vec![
+            script(
+                super::super::documents::pdf_viewer_script(true),
+                None,
+                InjectionTime::Start,
+            ),
+            script(PDF_STATE.to_owned(), None, InjectionTime::End),
+            script(
+                super::super::documents::renderer(&source).unwrap(),
+                Some(super::super::documents::WORLD),
+                InjectionTime::End,
+            ),
+        ],
+        message_handlers: vec![
+            MessageHandler {
+                name: "state".to_owned(),
+                world: None,
+            },
+            MessageHandler {
+                name: super::super::text_page::HANDLER.to_owned(),
+                world: Some(super::super::documents::WORLD.to_owned()),
+            },
+        ],
+        zoom: 1.0,
+        background: None,
+        block_network: true,
+    });
+    fixture.engine.load(view, Load::Uri(PDF.to_owned()));
+    fixture.engine.set_visible(view, true);
+    fixture.engine.set_focused(view, true);
+    let state: serde_json::Value = serde_json::from_str(&pdf_message(fixture, "state")).unwrap();
+    assert_eq!(
+        state,
+        serde_json::json!({"text": "ngterm pdf page", "field": "still", "scheme": "dark", "buttons": []})
+    );
+    press_escape(fixture, view);
+    let report = pdf_message(fixture, super::super::text_page::HANDLER);
+    assert!(super::super::documents::escape_report(&report), "{report}");
+    click_at(fixture, view, 300.0, 200.0);
+    let overlay = ngterm_core::html::HtmlOverlay::new(source, ngterm_core::html::HtmlPageFlags::default());
+    pdf_event(fixture, "the click on its link", |event| match event {
+        Event::Policy(request) => match &request.kind {
+            ngterm_wpe_client::PolicyKind::Navigation { uri, navigation, .. }
+                if uri == "https://example.com/linked" =>
+            {
+                assert_eq!(*navigation, ngterm_wpe_client::NavigationType::LinkClicked);
+                Some(())
+            }
+            ngterm_wpe_client::PolicyKind::Response { uri, main_frame, .. } if !main_frame => {
+                assert!(super::super::policy::is_pdf_viewer_frame(uri, &overlay), "{uri}");
+                None
+            }
+            _ => None,
+        },
+        _ => None,
+    });
+    press_escape(fixture, view);
+    let report = pdf_message(fixture, super::super::text_page::HANDLER);
+    assert!(super::super::documents::escape_report(&report), "{report}");
+    fixture.engine.close_view(view);
+}
+
+fn click_at(fixture: &Fixture, view: ViewId, x: f64, y: f64) {
+    use ngterm_wpe_client::{Button, Pointer, PointerKind};
+    for kind in [
+        PointerKind::Move,
+        PointerKind::Down(Button::Primary),
+        PointerKind::Up(Button::Primary),
+    ] {
+        fixture.engine.input(
+            view,
+            Input::Pointer(Pointer {
+                kind,
+                x,
+                y,
+                modifiers: ngterm_wpe_client::Modifiers::empty(),
+            }),
+        );
+    }
 }

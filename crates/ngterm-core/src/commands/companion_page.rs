@@ -156,7 +156,9 @@ fn validated_source(args: &Args, home: Option<&str>, row: PageRow) -> Result<Htm
     let command = args.command.as_deref().unwrap_or_default();
     let source = match overlay_content(command, args, home)? {
         OverlayContent::Program
-        | OverlayContent::Page(HtmlSource::Image { .. } | HtmlSource::Markdown { .. } | HtmlSource::Text { .. }) => {
+        | OverlayContent::Page(
+            HtmlSource::Image { .. } | HtmlSource::Markdown { .. } | HtmlSource::Text { .. } | HtmlSource::Pdf { .. },
+        ) => {
             return Err(ControlError::rejected(row.needs_page));
         }
         OverlayContent::Page(source) => source,

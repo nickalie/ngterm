@@ -234,17 +234,17 @@ fn a_relative_path_or_a_url_page_serves_nothing() {
 fn an_image_text_or_document_page_serves_only_its_own_file() {
     let docs = Docs::new();
     let (index, picture) = (docs.docs(&["index.html"]), docs.docs(&["img", "a.png"]));
-    let own = |path: &Path, max_bytes: usize, picture: bool| {
+    let own = |path: &Path, max_bytes: usize, check: ContentCheck| {
         Some(ContentResource {
             path: canonical(path),
             max_bytes,
-            picture,
+            check,
         })
     };
     let image = HtmlSource::Image { path: text(&picture) };
     assert_eq!(
         content(&text(&picture), &image, None),
-        own(&picture, html::image_page::MAX_BYTES, true)
+        own(&picture, html::image_page::MAX_BYTES, ContentCheck::Picture)
     );
     assert_eq!(content(&text(&index), &image, None), None);
     let page = HtmlSource::Text {
@@ -253,13 +253,13 @@ fn an_image_text_or_document_page_serves_only_its_own_file() {
     };
     assert_eq!(
         content(&text(&index), &page, None),
-        own(&index, html::text_page::MAX_BYTES, false)
+        own(&index, html::text_page::MAX_BYTES, ContentCheck::Text)
     );
     assert_eq!(content(&text(&picture), &page, None), None);
     let document = HtmlSource::Document { path: text(&index) };
     assert_eq!(
         content(&text(&index), &document, None),
-        own(&index, html::document_page::MAX_BYTES, false)
+        own(&index, html::document_page::MAX_BYTES, ContentCheck::Text)
     );
     assert_eq!(content(&text(&picture), &document, None), None);
 }
@@ -275,7 +275,7 @@ fn a_markdown_page_serves_its_own_file_and_pictures_in_its_folder_only() {
         Some(ContentResource {
             path: canonical(&index),
             max_bytes: html::markdown_page::MAX_BYTES,
-            picture: false
+            check: ContentCheck::Text
         })
     );
     assert_eq!(
@@ -283,7 +283,7 @@ fn a_markdown_page_serves_its_own_file_and_pictures_in_its_folder_only() {
         Some(ContentResource {
             path: canonical(&picture),
             max_bytes: html::markdown_page::MAX_IMAGE_BYTES,
-            picture: true
+            check: ContentCheck::Picture
         })
     );
     let mut escapes = vec![
@@ -320,12 +320,12 @@ fn a_link_page_serves_markdown_only_through_the_grant_and_everything_else_as_a_p
     let markdown = |path: PathBuf| ContentResource {
         path,
         max_bytes: html::markdown_page::MAX_BYTES,
-        picture: false,
+        check: ContentCheck::Text,
     };
     let picture = |path: PathBuf| ContentResource {
         path,
         max_bytes: html::markdown_page::MAX_IMAGE_BYTES,
-        picture: true,
+        check: ContentCheck::Picture,
     };
     assert_eq!(
         served(Path::new(&grant.path)),

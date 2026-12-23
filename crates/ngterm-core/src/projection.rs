@@ -305,6 +305,7 @@ fn html_overlay_node(slot: Option<&str>, page: &HtmlOverlay) -> ControlHtmlOverl
         } => (None, None, None, None, Some(path.clone())),
         HtmlSource::Text { .. }
         | HtmlSource::Document { .. }
+        | HtmlSource::Pdf { .. }
         | HtmlSource::Replica { .. }
         | HtmlSource::Unreadable { .. } => (None, None, None, None, None),
     };
@@ -313,6 +314,14 @@ fn html_overlay_node(slot: Option<&str>, page: &HtmlOverlay) -> ControlHtmlOverl
         | HtmlSource::Replica {
             path,
             content: ReplicaContent::Document,
+        } => Some(path.clone()),
+        _ => None,
+    };
+    let pdf = match &page.source {
+        HtmlSource::Pdf { path }
+        | HtmlSource::Replica {
+            path,
+            content: ReplicaContent::Pdf,
         } => Some(path.clone()),
         _ => None,
     };
@@ -333,6 +342,7 @@ fn html_overlay_node(slot: Option<&str>, page: &HtmlOverlay) -> ControlHtmlOverl
         image,
         markdown,
         document,
+        pdf,
         text,
         state: page.load_state.wire_name().to_owned(),
         error: page.load_error.clone(),

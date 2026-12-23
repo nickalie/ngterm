@@ -878,5 +878,11 @@ fn a_replica_reads_under_its_kinds_cap_and_words_failures_as_its_probe() {
     let (limit, failures) = read(ReplicaContent::Document);
     assert_eq!(limit, document_page::MAX_BYTES);
     assert_eq!(failures.unreadable, "unreadable html file: /o/a");
+    let (limit, failures) = read(ReplicaContent::Pdf);
+    assert_eq!(limit, 64 << 20);
+    assert_eq!(
+        (failures.too_large.as_str(), failures.unreadable.as_str()),
+        ("pdf file too large (over 64 MB): /o/a", "unreadable pdf file: /o/a")
+    );
     assert!(replica_read(ReplicaContent::Html, "/o/a").is_none());
 }

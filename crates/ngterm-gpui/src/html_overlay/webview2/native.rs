@@ -22,14 +22,16 @@ use raw_window_handle::{HandleError, HasWindowHandle, RawWindowHandle, Win32Wind
 use webview2_com::Microsoft::Web::WebView2::Win32::{
     COREWEBVIEW2_CONTEXT_MENU_ITEM_KIND, COREWEBVIEW2_CONTEXT_MENU_ITEM_KIND_SEPARATOR, COREWEBVIEW2_KEY_EVENT_KIND,
     COREWEBVIEW2_KEY_EVENT_KIND_KEY_DOWN, COREWEBVIEW2_KEY_EVENT_KIND_SYSTEM_KEY_DOWN,
-    COREWEBVIEW2_PHYSICAL_KEY_STATUS, COREWEBVIEW2_PROCESS_FAILED_KIND,
+    COREWEBVIEW2_PDF_TOOLBAR_ITEMS_PRINT, COREWEBVIEW2_PDF_TOOLBAR_ITEMS_SAVE, COREWEBVIEW2_PDF_TOOLBAR_ITEMS_SAVE_AS,
+    COREWEBVIEW2_PHYSICAL_KEY_STATUS, COREWEBVIEW2_PREFERRED_COLOR_SCHEME_DARK,
+    COREWEBVIEW2_PREFERRED_COLOR_SCHEME_LIGHT, COREWEBVIEW2_PROCESS_FAILED_KIND,
     COREWEBVIEW2_PROCESS_FAILED_KIND_BROWSER_PROCESS_EXITED, COREWEBVIEW2_WEB_ERROR_STATUS,
     COREWEBVIEW2_WEB_RESOURCE_CONTEXT_ALL, COREWEBVIEW2_WEB_RESOURCE_CONTEXT_DOCUMENT,
     COREWEBVIEW2_WEB_RESOURCE_REQUEST_SOURCE_KINDS_ALL, COREWEBVIEW2_WEB_RESOURCE_REQUEST_SOURCE_KINDS_DOCUMENT,
     ICoreWebView2, ICoreWebView2_11, ICoreWebView2_13, ICoreWebView2_22, ICoreWebView2ContextMenuItem,
     ICoreWebView2ContextMenuItemCollection, ICoreWebView2Controller, ICoreWebView2Environment,
     ICoreWebView2NavigationCompletedEventArgs, ICoreWebView2NavigationCompletedEventArgs2,
-    ICoreWebView2NavigationStartingEventArgs, ICoreWebView2Profile2,
+    ICoreWebView2NavigationStartingEventArgs, ICoreWebView2Profile2, ICoreWebView2Settings7,
 };
 use webview2_com::{
     AcceleratorKeyPressedEventHandler, AddScriptToExecuteOnDocumentCreatedCompletedHandler,
@@ -206,6 +208,9 @@ pub struct Spec {
     pub block_network: bool,
     /// The page takes dropped files (`files`), which [`Report::Drop`] carries.
     pub accept_files: bool,
+    /// The page is a PDF file in the engine's own viewer: whether its margins are dark. An Esc that the viewer leaves is
+    /// reported as a viewer page's script reports one ([`Report::TextPage`]).
+    pub pdf: Option<bool>,
     pub decide: Decide,
     pub post: Post,
     pub take_key: TakeKey,
@@ -274,7 +279,19 @@ impl Native {
         wire_page(&webview, &spec.post).map_err(|err| err.to_string())?;
         wire_refusals(&webview).map_err(|err| err.to_string())?;
         wire_focus(&native.view.controller(), &spec.post).map_err(|err| err.to_string())?;
-        wire_keys(&native.view.controller(), &spec.take_key, &spec.post).map_err(|err| err.to_string())?;
+        wire_keys(
+            &native.view.controller(),
+            &spec.take_key,
+            &spec.post,
+            spec.pdf.is_some(),
+        )
+        .map_err(|err| err.to_string())?;
+        if let Some(dark) = spec.pdf {
+            if let Err(err) = trim_pdf_toolbar(&webview) {
+                tracing::warn!(%err, "the PDF viewer keeps its print and save buttons");
+            }
+            native.set_dark(dark);
+        }
         // each script is in place before the first load starts: `WebView2` adds them asynchronously
         if let Some(theme) = &spec.theme {
             let added = native.add_world_script(theme, bridge::THEME_WORLD);
@@ -526,6 +543,24 @@ impl NativeView for Native {
 
     fn set_background(&self, (red, green, blue): (u8, u8, u8)) {
         let _ = self.view.set_background_color((red, green, blue, 255));
+    }
+
+    /// The page's own in-memory profile prefers the scheme, which the PDF viewer follows.
+    fn set_dark(&self, dark: bool) {
+        let scheme = if dark {
+            COREWEBVIEW2_PREFERRED_COLOR_SCHEME_DARK
+        } else {
+            COREWEBVIEW2_PREFERRED_COLOR_SCHEME_LIGHT
+        };
+        let set = self.webview().cast::<ICoreWebView2_13>().and_then(|webview| {
+            // SAFETY: a COM call on the web view's own thread.
+            let profile = unsafe { webview.Profile() }?;
+            // SAFETY: as above.
+            unsafe { profile.SetPreferredColorScheme(scheme) }
+        });
+        if let Err(err) = set {
+            tracing::debug!(%err, "a page's color scheme was not set");
+        }
     }
 
     fn set_bounds(&self, bounds: Bounds) {
@@ -947,8 +982,8 @@ fn wire_frame_requests(
     unsafe { webview.add_WebResourceRequested(&handler, &raw mut token) }
 }
 
-/// A page that blocks the network (a clicked HTML document) answers every HTTP(S) request but its app protocols' with
-/// a 403, whatever asks for it, before its first load: its CSP keeps subresources off the network already, and this
+/// A page that blocks the network (a clicked HTML document, a PDF file) answers every HTTP(S) request but its app
+/// protocols' with a 403, whatever asks for it, before its first load: its CSP keeps subresources off the network already, and this
 /// keeps anything the CSP misses off it too. A main-frame link the user clicks is the navigation policy's, which
 /// cancels it before any request. `WebView2` shows this filter no WebSocket (the CSP refuses one, and the page runs no
 /// script) and no link hint: Chromium preconnects and resolves names for those past both the CSP and this filter, so
@@ -1132,8 +1167,20 @@ fn wire_focus(controller: &ICoreWebView2Controller, post: &Post) -> ComResult<()
     unsafe { controller.add_LostFocus(&lost, &raw mut token) }
 }
 
-/// The keys pressed in the page that the app takes (`keys`): kept from the page and reported.
-fn wire_keys(controller: &ICoreWebView2Controller, take_key: &TakeKey, post: &Post) -> ComResult<()> {
+/// Takes the print and save buttons off the PDF viewer: nothing a page shows is printed or saved.
+fn trim_pdf_toolbar(webview: &ICoreWebView2) -> ComResult<()> {
+    // SAFETY: a COM call on the web view's own thread.
+    let settings = unsafe { webview.Settings() }?.cast::<ICoreWebView2Settings7>()?;
+    let hidden = COREWEBVIEW2_PDF_TOOLBAR_ITEMS_PRINT
+        | COREWEBVIEW2_PDF_TOOLBAR_ITEMS_SAVE
+        | COREWEBVIEW2_PDF_TOOLBAR_ITEMS_SAVE_AS;
+    // SAFETY: as above.
+    unsafe { settings.SetHiddenPdfToolbarItems(hidden) }
+}
+
+/// The keys pressed in the page that the app takes (`keys`): kept from the page and reported. An Esc in a `pdf` page is
+/// reported as a viewer page's script reports one, since the PDF viewer hands no script its keys.
+fn wire_keys(controller: &ICoreWebView2Controller, take_key: &TakeKey, post: &Post, pdf: bool) -> ComResult<()> {
     let mut token = 0i64;
     let (take, sent) = (Rc::clone(take_key), Rc::clone(post));
     let handler = AcceleratorKeyPressedEventHandler::create(Box::new(move |_, args| {
@@ -1162,6 +1209,12 @@ fn wire_keys(controller: &ICoreWebView2Controller, take_key: &TakeKey, post: &Po
             // SAFETY: as above, answered on its thread.
             unsafe { args.SetHandled(true) }?;
             sent(Report::Key(keystroke, keycode, repeat));
+        } else if pdf && super::keys::is_plain_escape(virtual_key) {
+            // SAFETY: as above, answered on its thread.
+            unsafe { args.SetHandled(true) }?;
+            if !repeat {
+                sent(Report::TextPage(super::super::documents::ESCAPE_REPORT.to_owned()));
+            }
         }
         Ok(())
     }));

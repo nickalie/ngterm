@@ -73,6 +73,8 @@ pub enum LinkDisposition {
     /// A local HTML file ([`crate::html::document_page::EXTENSIONS`]), read and checked before it can occupy a document
     /// overlay, where it shows with no file grant, bridge or page JavaScript.
     Document(PathBuf),
+    /// A local PDF file, checked before it can occupy a document overlay.
+    Pdf(PathBuf),
     /// A local file a text page shows ([`crate::html::text_page::is_eligible`]), at `line` when a `:line` suffix gave
     /// one, checked before it can occupy a document overlay.
     Text {
@@ -126,6 +128,12 @@ pub enum Route {
         session: Uuid,
         size_percent: Option<i64>,
     },
+    /// A local PDF file, sized as a Markdown document; a refused open reveals the file.
+    Pdf {
+        path: PathBuf,
+        session: Uuid,
+        size_percent: Option<i64>,
+    },
     /// A local text page marked at `line`, sized as a Markdown document; a refused open reveals the file.
     Text {
         path: PathBuf,
@@ -164,6 +172,7 @@ pub fn opener_file(route: &Route, source: ClickSource, intent: ClickIntent) -> O
         Route::Image { path, .. }
         | Route::Markdown { path, .. }
         | Route::Document { path, .. }
+        | Route::Pdf { path, .. }
         | Route::Text { path, .. } => Some(path),
         Route::SelectSession(_)
         | Route::Browser(_)
@@ -182,6 +191,7 @@ impl Route {
             Self::Image { path, .. }
             | Self::Markdown { path, .. }
             | Self::Document { path, .. }
+            | Self::Pdf { path, .. }
             | Self::Text { path, .. }
             | Self::Reveal(path) => Some(path),
             Self::SelectSession(_)
@@ -337,8 +347,8 @@ fn guarded_local_path(path: &str) -> Option<String> {
     (!is_automount_path(&normalized.replace('\\', "/"))).then_some(normalized)
 }
 
-/// Classifies a decoded local path (upstream's `localPath`): an image, a Markdown document, an HTML document, a text
-/// page at `line`, or a reveal; ignored when [`guarded_local_path`] refuses it.
+/// Classifies a decoded local path (upstream's `localPath`): an image, a Markdown document, an HTML document, a PDF
+/// file, a text page at `line`, or a reveal; ignored when [`guarded_local_path`] refuses it.
 fn local_path(path: &str, line: Option<i64>) -> LinkDisposition {
     let Some(normalized) = guarded_local_path(path) else {
         return LinkDisposition::Ignore;
@@ -349,6 +359,7 @@ fn local_path(path: &str, line: Option<i64>) -> LinkDisposition {
         Some(PageKind::Image) => LinkDisposition::Image(path),
         Some(PageKind::Markdown) => LinkDisposition::Markdown(path),
         Some(PageKind::Document) => LinkDisposition::Document(path),
+        Some(PageKind::Pdf) => LinkDisposition::Pdf(path),
         Some(PageKind::Text) => LinkDisposition::Text { path, line },
         None => LinkDisposition::Reveal(path),
     }
@@ -360,6 +371,7 @@ enum PageKind {
     Image,
     Markdown,
     Document,
+    Pdf,
     Text,
 }
 
@@ -376,6 +388,8 @@ fn page_kind(path: &str) -> Option<PageKind> {
         Some(PageKind::Markdown)
     } else if crate::html::document_page::EXTENSIONS.contains(&extension.as_str()) {
         Some(PageKind::Document)
+    } else if crate::html::pdf_page::is_named(path) {
+        Some(PageKind::Pdf)
     } else if crate::html::text_page::is_eligible(path) {
         Some(PageKind::Text)
     } else {
@@ -522,6 +536,7 @@ pub fn preview_bytes(name: &str) -> Option<usize> {
         PageKind::Image => crate::html::image_page::MAX_BYTES,
         PageKind::Markdown => crate::html::markdown_page::MAX_BYTES,
         PageKind::Document => crate::html::document_page::MAX_BYTES,
+        PageKind::Pdf => crate::html::pdf_page::MAX_BYTES,
         PageKind::Text => crate::html::text_page::MAX_BYTES,
     })
 }
@@ -585,6 +600,14 @@ fn route_disposition(disposition: LinkDisposition, mode: LinkOpenMode, origin: C
         },
         LinkDisposition::Document(path) => match origin {
             ClickOrigin::Pane(session) | ClickOrigin::Scratch(session) => Route::Document {
+                path,
+                session,
+                size_percent: page_size,
+            },
+            _ => Route::Reveal(path),
+        },
+        LinkDisposition::Pdf(path) => match origin {
+            ClickOrigin::Pane(session) | ClickOrigin::Scratch(session) => Route::Pdf {
                 path,
                 session,
                 size_percent: page_size,
@@ -1759,6 +1782,49 @@ mod tests {
         assert_eq!(route.local_file(), Some(path.as_path()));
     }
 
+    /// Upstream's `pdfPathsOpenAsPdfPages` and `pdfOpensOnTheOwningSessionAtItsModeSize`: a pane or the scratch terminal shows the file
+    /// over its session at the mode's size, 95 in browser mode; every other origin reveals it, and a remote pane
+    /// forwards it to its machine.
+    #[test]
+    fn a_pdf_file_opens_on_the_owning_session_at_its_mode_size() {
+        let session = Uuid::new_v4();
+        for name in ["/tmp/r.pdf", "/tmp/R.PDF", "/tmp/a b.pdf"] {
+            let bare = crate::html::os_path(name);
+            let path = PathBuf::from(&bare);
+            let file = url::Url::from_file_path(&path).unwrap().to_string();
+            for raw in [&bare, &file] {
+                assert_eq!(disposition_of(raw), LinkDisposition::Pdf(path.clone()), "{raw}");
+                for mode in LinkOpenMode::ALL {
+                    assert_pdf_routes(raw, &path, session, *mode);
+                }
+            }
+        }
+    }
+
+    fn assert_pdf_routes(raw: &str, path: &std::path::Path, session: Uuid, mode: LinkOpenMode) {
+        let page = Route::Pdf {
+            path: path.to_owned(),
+            session,
+            size_percent: if mode == LinkOpenMode::Browser {
+                Some(95)
+            } else {
+                mode.overlay_size_percent()
+            },
+        };
+        assert_eq!(page.local_file(), Some(path));
+        let reveal = Route::Reveal(path.to_owned());
+        for (origin, expected) in [
+            (ClickOrigin::Pane(session), page.clone()),
+            (ClickOrigin::Scratch(session), page),
+            (ClickOrigin::Hud, reveal.clone()),
+            (ClickOrigin::ProgramOverlay, reveal.clone()),
+            (ClickOrigin::Quick, reveal),
+            (ClickOrigin::RemotePane(session), forwarded(raw, session)),
+        ] {
+            assert_eq!(route_of(raw, mode, origin), expected, "{raw} {mode:?} {origin:?}");
+        }
+    }
+
     #[test]
     fn native_file_urls_resolve_to_the_same_document_path_on_each_platform() {
         let path = PathBuf::from(crate::html::os_path("/tmp/local document.md"));
@@ -1812,6 +1878,7 @@ mod tests {
         assert_eq!(preview_bytes("shot.PNG"), Some(crate::html::image_page::MAX_BYTES));
         assert_eq!(preview_bytes("notes.md"), Some(crate::html::markdown_page::MAX_BYTES));
         assert_eq!(preview_bytes("page.html"), Some(crate::html::document_page::MAX_BYTES));
+        assert_eq!(preview_bytes("Report.PDF"), Some(crate::html::pdf_page::MAX_BYTES));
         assert_eq!(preview_bytes("main.go"), Some(crate::html::text_page::MAX_BYTES));
         assert_eq!(preview_bytes("Makefile"), Some(crate::html::text_page::MAX_BYTES));
         assert_eq!(preview_bytes("archive.zip"), None);
@@ -1834,6 +1901,11 @@ mod tests {
                 size_percent: None,
             },
             Route::Document {
+                path: file.clone(),
+                session,
+                size_percent: Some(95),
+            },
+            Route::Pdf {
                 path: file.clone(),
                 session,
                 size_percent: Some(95),

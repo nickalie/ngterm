@@ -17,7 +17,7 @@ use ngterm_core::html::bridge::{
 };
 use ngterm_core::html::{
     HtmlLoadState, HtmlNavigation, HtmlNavigationDecision, HtmlOverlay, HtmlOverlayTheme, HtmlPageInfo, HtmlPageKind,
-    HtmlReloadTarget, HtmlSource, ReplicaContent, decide, errors,
+    HtmlReloadTarget, HtmlSource, ReplicaContent, decide, errors, pdf_page,
 };
 use ngterm_wpe_client::{
     Event, Geometry, InjectionTime, Load, MessageHandler, NavigationType, PageState as EngineState, PolicyKind,
@@ -145,8 +145,8 @@ pub(super) struct Page {
     /// The generation of the built document the page asked its engine to load last, until that load ends: a load a newer
     /// generation overtook reports nothing (upstream's `builtNavigations`).
     built_load: Cell<Option<u64>>,
-    /// An image page's picture, served once through the page scheme.
-    picture: RefCell<super::documents::PictureStage>,
+    /// An image page's picture or a PDF page's file, served once through the page scheme.
+    staged: RefCell<super::documents::FileStage>,
     /// A text page's bridge: the renderer's reports and a log page's follower.
     text_bridge: Option<Rc<TextPage>>,
     /// The wait of a page opened with `--accept-files`.
@@ -202,7 +202,7 @@ impl Page {
             preedit: RefCell::new(None),
             document_generation: super::documents::Generation::default(),
             built_load: Cell::new(None),
-            picture: RefCell::default(),
+            staged: RefCell::default(),
             files: Files::new(overlay),
             text_bridge: TextPage::new(overlay, me.clone() as Weak<dyn PageChannel>, poster),
             me: me.clone(),
@@ -430,9 +430,11 @@ impl Page {
         };
         let overlay = self.overlay();
         let themed = overlay.themed();
+        // the PDF viewer is a page of scripts itself, and the file brings none that run
+        let scripted = overlay.flags.javascript || overlay.source.kind() == HtmlPageKind::Pdf;
         let spec = ViewSpec {
             session,
-            settings: Settings::overlay(overlay.flags.javascript),
+            settings: Settings::overlay(scripted),
             scripts: self.scripts(&overlay),
             message_handlers: if overlay.bridged() {
                 let files = self.files.accepts().then_some(FILES_HANDLER_NAME);
@@ -474,19 +476,35 @@ impl Page {
     }
 
     /// The theme, and on a file page the bridge's scripts (upstream's `installScripts`); a picture wears only its Esc
-    /// report (`documents::renderer`), a replica of one included.
+    /// report (`documents::renderer`), a replica of one included, and a PDF page's go into its viewer's frame too.
     fn scripts(&self, overlay: &HtmlOverlay) -> Vec<UserScript> {
         let themed = overlay.themed();
         let script = |source: &str, time: InjectionTime, world: Option<&str>| UserScript {
             source: source.to_owned(),
             time,
             world: world.map(str::to_owned),
+            all_frames: false,
         };
         if overlay.source.kind() == HtmlPageKind::Image {
             let renderer = super::documents::renderer(&overlay.source);
             return renderer
                 .map(|renderer| script(&renderer, InjectionTime::End, Some(super::documents::WORLD)))
                 .into_iter()
+                .collect();
+        }
+        if overlay.source.kind() == HtmlPageKind::Pdf {
+            let viewer = super::documents::pdf_viewer_script(self.theme.borrow().dark);
+            let mut scripts = vec![script(&viewer, InjectionTime::Start, None)];
+            scripts.extend(
+                super::documents::renderer(&overlay.source)
+                    .map(|renderer| script(&renderer, InjectionTime::End, Some(super::documents::WORLD))),
+            );
+            return scripts
+                .into_iter()
+                .map(|script| UserScript {
+                    all_frames: true,
+                    ..script
+                })
                 .collect();
         }
         let mut scripts = vec![script(
@@ -529,7 +547,9 @@ impl Page {
             return;
         }
         let next = colors.theme();
-        let change = policy::theme_change(&self.theme.borrow(), &next, overlay.themed());
+        // the PDF viewer follows only a change between dark and light, which it reads as it starts
+        let restarts = overlay.source.kind() == HtmlPageKind::Pdf && self.theme.borrow().dark != next.dark;
+        let change = policy::theme_change(&self.theme.borrow(), &next, overlay.themed() || restarts);
         if change == ThemeChange::Unchanged {
             return;
         }
@@ -718,7 +738,7 @@ impl Page {
     }
 
     fn fail(&self, message: String) {
-        self.picture.borrow_mut().clear();
+        self.staged.borrow_mut().clear();
         let outcome = self.state.borrow_mut().load.fail(message);
         self.report_outcome(outcome);
     }
@@ -822,7 +842,7 @@ impl Page {
 
     /// Reloads what the page shows; before a first commit the engine has nothing to reload, and after a failure for good
     /// it has gone, so the source loads again.
-    fn reload_shown(&self) {
+    pub(super) fn reload_shown(&self) {
         let reload = {
             let mut state = self.state.borrow_mut();
             let reload = state.storage_failure.is_none() && !state.overlay.text_loaded() && state.load.committed();
@@ -868,7 +888,8 @@ impl Page {
             source @ (HtmlSource::Image { .. }
             | HtmlSource::Markdown { .. }
             | HtmlSource::Text { .. }
-            | HtmlSource::Document { .. }) => {
+            | HtmlSource::Document { .. }
+            | HtmlSource::Pdf { .. }) => {
                 registry::read_document(self.id, generation, source);
                 return;
             }
@@ -917,17 +938,29 @@ impl Page {
         if !self.active() || !self.document_generation.current(generation) {
             return;
         }
-        let html = match result {
-            Ok(Built::Html(html)) => html,
-            Ok(Built::Picture(picture)) => match self.picture.borrow_mut().stage(self.id, generation, picture) {
-                Some(src) => ngterm_core::html::image_page::html_at(&src),
-                None => return self.fail(errors::REMOTE_FILE.to_owned()),
-            },
+        let staged = |segment, file| {
+            self.staged
+                .borrow_mut()
+                .stage(self.id, segment, generation, file)
+                .ok_or_else(|| errors::REMOTE_FILE.to_owned())
+        };
+        let load = result.and_then(|built| {
+            let html = match built {
+                Built::Html(html) => html,
+                Built::Picture(picture) => {
+                    ngterm_core::html::image_page::html_at(&staged(super::documents::PICTURE_SEGMENT, picture)?)
+                }
+                Built::Pdf(file) => return Ok(Load::Uri(staged(pdf_page::SEGMENT, file)?.into())),
+            };
+            Ok(Load::Html { html, base_uri: None })
+        });
+        let load = match load {
+            Ok(load) => load,
             Err(failure) => return self.fail(failure),
         };
         if let (Some(web), Some(view)) = (self.web(), self.view.get()) {
             self.built_load.set(Some(generation));
-            web.load(view, Load::Html { html, base_uri: None });
+            web.load(view, load);
         }
     }
 
@@ -953,12 +986,12 @@ impl Page {
         !self.document_generation.current(built)
     }
 
-    /// Answers the page scheme's read of `uri` with the picture staged at its address, once.
-    pub(super) fn serve_picture(&self, uri: &str) -> SchemeResponse {
-        match self.picture.borrow_mut().serve(self.id, uri) {
-            Some(picture) => SchemeResponse::Bytes {
-                data: picture.bytes,
-                mime: picture.mime_type,
+    /// Answers the page scheme's read of `uri` with the picture or PDF file staged at its address, once.
+    pub(super) fn serve_staged(&self, uri: &str) -> SchemeResponse {
+        match self.staged.borrow_mut().serve(self.id, uri) {
+            Some(file) => SchemeResponse::Bytes {
+                data: file.bytes,
+                mime: file.mime_type,
             },
             None => SchemeResponse::Error {
                 kind: SchemeError::NotFound,
@@ -967,9 +1000,10 @@ impl Page {
         }
     }
 
-    /// Whether the page shows a picture its page scheme serves: a local image page's, or one another machine opened.
-    pub(super) fn serves_picture(&self) -> bool {
-        super::documents::serves_picture(&self.state.borrow().overlay.source)
+    /// Whether the page shows a picture or PDF file its page scheme serves: a local page's, or one another machine
+    /// opened.
+    pub(super) fn serves_staged(&self) -> bool {
+        super::documents::serves_staged(&self.state.borrow().overlay.source)
     }
 
     pub(super) fn set_zoom(&self, zoom: f64) {
@@ -1081,6 +1115,9 @@ impl Page {
         }
         if !mime_supported {
             return false;
+        }
+        if !main && policy::is_pdf_viewer_frame(uri, &self.state.borrow().overlay) {
+            return true;
         }
         let target = if main {
             DecisionTarget::MainResponse
@@ -1244,7 +1281,7 @@ impl Page {
         self.end_prompt(cx);
         self.state.borrow_mut().life = Life::Released;
         self.document_generation.next();
-        self.picture.borrow_mut().clear();
+        self.staged.borrow_mut().clear();
         if let Some(page) = &self.text_bridge {
             page.stop();
         }
@@ -2254,7 +2291,7 @@ mod tests {
     }
 
     fn picture(byte: u8) -> Built {
-        Built::Picture(super::super::documents::Picture {
+        Built::Picture(super::super::documents::StagedFile {
             mime_type: "image/png".to_owned(),
             bytes: vec![byte],
         })
@@ -2275,7 +2312,7 @@ mod tests {
             path: "/not-read.png".to_owned(),
         });
         let (page, web, _model) = model_page(&source);
-        assert!(page.serves_picture());
+        assert!(page.serves_staged());
         let generation = page.document_generation.next();
         page.document_loaded(generation, Ok(picture(9)));
         let html = loaded_html(&web.recorder.take());
@@ -2288,22 +2325,101 @@ mod tests {
             kind: SchemeError::NotFound,
             message: policy::NOT_THIS_PAGE.to_owned(),
         };
-        assert_eq!(page.serve_picture(&other), refused);
+        assert_eq!(page.serve_staged(&other), refused);
         assert_eq!(
-            page.serve_picture(&src),
+            page.serve_staged(&src),
             SchemeResponse::Bytes {
                 data: vec![9],
                 mime: "image/png".to_owned()
             }
         );
-        assert_eq!(page.serve_picture(&src), refused, "an address serves its load once");
+        assert_eq!(page.serve_staged(&src), refused, "an address serves its load once");
 
         let replica = overlay(HtmlSource::Replica {
             path: "/o/a.png".to_owned(),
             content: ReplicaContent::Image { width: 1, height: 1 },
         });
-        assert!(model_page(&replica).0.serves_picture());
-        assert!(!model_page(&url_overlay()).0.serves_picture());
+        assert!(model_page(&replica).0.serves_staged());
+        assert!(!model_page(&url_overlay()).0.serves_staged());
+    }
+
+    /// The page is the file itself: its address under the page scheme loads, and serves the bytes once.
+    #[gpui_kit::test]
+    fn a_pdf_page_loads_its_file_once_through_the_page_scheme(cx: &mut TestAppContext) {
+        let source = overlay(HtmlSource::Pdf {
+            path: "/not-read.pdf".to_owned(),
+        });
+        let (page, web, mut model) = model_page(&source);
+        assert!(page.serves_staged());
+        let generation = page.document_generation.next();
+        let file = super::super::documents::StagedFile {
+            mime_type: pdf_page::MIME.to_owned(),
+            bytes: b"%PDF-1.7".to_vec(),
+        };
+        page.document_loaded(generation, Ok(Built::Pdf(file)));
+        let address = format!("{REPLICA_SCHEME}://{}/pdf/{generation}", page.id());
+        assert!(
+            matches!(web.recorder.take().as_slice(), [Call::Load(Load::Uri(uri))] if *uri == address),
+            "the file loads as the page"
+        );
+        assert_eq!(
+            page.serve_staged(&address),
+            SchemeResponse::Bytes {
+                data: b"%PDF-1.7".to_vec(),
+                mime: "application/pdf".to_owned()
+            }
+        );
+        assert!(
+            matches!(page.serve_staged(&address), SchemeResponse::Error { .. }),
+            "once"
+        );
+        page.document_loaded(generation, Err("not a pdf file: /not-read.pdf".to_owned()));
+        model.drain();
+        assert_eq!(
+            model.overlay().load_error.as_deref(),
+            Some("not a pdf file: /not-read.pdf")
+        );
+        cx.update(|cx| page.close(cx));
+    }
+
+    /// The viewer is a page of scripts, so the engine runs them though the page's own stay off; ngterm's go into its
+    /// frame, and only a change between dark and light starts it again.
+    #[gpui_kit::test]
+    fn a_pdf_page_sets_the_viewer_up_in_its_frame_and_follows_dark_and_light(cx: &mut TestAppContext) {
+        let source = overlay(HtmlSource::Pdf {
+            path: "/not-read.pdf".to_owned(),
+        });
+        let (page, web) = realized(&source);
+        {
+            let specs = web.recorder.specs.borrow();
+            let [viewer, escape] = specs[0].scripts.as_slice() else {
+                panic!("two scripts: {:?}", specs[0].scripts);
+            };
+            assert!(viewer.all_frames && escape.all_frames);
+            assert_eq!((viewer.world.as_deref(), viewer.time), (None, InjectionTime::Start));
+            assert!(viewer.source.contains("'viewerCssTheme', 2"), "{}", viewer.source);
+            assert_eq!(escape.world.as_deref(), Some(crate::html_overlay::documents::WORLD));
+            assert!(specs[0].settings.contains(Settings::JAVASCRIPT_MARKUP));
+            assert!(specs[0].block_network);
+            assert_eq!(specs[0].background, None);
+        }
+        assert!(!page.overlay().flags.javascript);
+        let terminal = |background: &str| super::super::panel::TerminalColors {
+            background: Some(background.to_owned()),
+            foreground: Some("#808080".to_owned()),
+            palette: Vec::new(),
+        };
+        let generation = page.document_generation.next();
+        cx.update(|cx| page.apply_theme(&terminal("#101010"), cx));
+        assert!(page.document_generation.current(generation), "dark stays dark");
+        cx.update(|cx| page.apply_theme(&terminal("#fafafa"), cx));
+        assert!(!page.document_generation.current(generation), "the file is read again");
+        assert!(
+            web.scripts.borrow().last().unwrap()[0]
+                .source
+                .contains("'viewerCssTheme', 1")
+        );
+        cx.update(|cx| page.close(cx));
     }
 
     /// Upstream's `testAFailedReloadStaysFailedWhenTheEarlierLoadReportsLate`: a reload whose read failed stays failed
@@ -2334,7 +2450,7 @@ mod tests {
             Some("not a png, jpg, gif or webp image: /a")
         );
         let src = format!("{REPLICA_SCHEME}://{}/image/{earlier}", page.id());
-        assert!(matches!(page.serve_picture(&src), SchemeResponse::Error { .. }));
+        assert!(matches!(page.serve_staged(&src), SchemeResponse::Error { .. }));
 
         // the earlier load ended, so the next one reports again
         let next = page.document_generation.next();

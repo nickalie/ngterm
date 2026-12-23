@@ -1019,6 +1019,12 @@ fn each_viewer_page_reports_an_unhandled_escape(cx: &mut TestAppContext) {
             true,
         ),
         (
+            HtmlSource::Pdf {
+                path: "a.pdf".to_owned(),
+            },
+            true,
+        ),
+        (
             HtmlSource::Replica {
                 path: "/f.md".to_owned(),
                 content: ReplicaContent::Markdown,
@@ -1043,6 +1049,33 @@ fn each_viewer_page_reports_an_unhandled_escape(cx: &mut TestAppContext) {
         assert_eq!(spec.text_channel, viewer, "{:?}", source.source);
         assert_eq!(spec.trusted_document_script.is_some(), viewer, "{:?}", source.source);
     }
+}
+
+/// A PDF page runs in the engine's own viewer behind the network filter: no theme script, no grant, and its file through
+/// the replica protocol alone.
+#[gpui_kit::test]
+fn a_pdf_page_is_built_for_the_engines_viewer(cx: &mut TestAppContext) {
+    let engine = pumped(cx);
+    let _workers = jobs_for_the_test();
+    let directory = TempDir::new().unwrap();
+    state_dir_at(directory.path());
+    let source = overlay(HtmlSource::Pdf {
+        path: "paper.pdf".to_owned(),
+    });
+    let model = Model::new(&source);
+    let page = page_of(&source, Storage::Ephemeral, &model);
+    page.place_in(3);
+    build(page.id());
+    let spec = engine.spec(0);
+    assert_eq!(spec.pdf, Some(page.theme().dark));
+    assert!(spec.block_network && spec.replica.is_some());
+    assert!(spec.theme.is_none() && spec.grant.is_none() && spec.text.is_none());
+    assert_eq!(spec.background, None);
+    assert_eq!(
+        spec.javascript,
+        cfg!(windows),
+        "only a viewer made of scripts runs them"
+    );
 }
 
 /// Upstream's #1110 (`HtmlOverlayPage` `onCancel`), on this engine's page: the Esc a viewer page reports closes it only

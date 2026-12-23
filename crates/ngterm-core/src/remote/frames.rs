@@ -746,6 +746,11 @@ pub enum PresentationPageSource {
     Document {
         path: String,
     },
+    /// A PDF file the presenter shows in its web engine's viewer, sent only to one listing
+    /// [`super::hub::PAGE_PDF_KIND`] too.
+    Pdf {
+        path: String,
+    },
     /// A URL on an agterm-server's own loopback, which the presenter reaches through an ssh forward it opens
     /// (`{"forwarded": {"_0": <address>}}`); sent only to a presenter listing [`super::peer::agterm::PAGE_FORWARD_KIND`].
     Forwarded {
@@ -768,7 +773,7 @@ impl PresentationPageSource {
     pub fn is_content(&self) -> bool {
         matches!(
             self,
-            Self::Image { .. } | Self::Markdown { .. } | Self::Text { .. } | Self::Document { .. }
+            Self::Image { .. } | Self::Markdown { .. } | Self::Text { .. } | Self::Document { .. } | Self::Pdf { .. }
         )
     }
 }
@@ -2354,6 +2359,18 @@ mod tests {
         }
     }
 
+    fn document_source() -> PresentationPageSource {
+        PresentationPageSource::Document {
+            path: "/tmp/pr.html".to_owned(),
+        }
+    }
+
+    fn pdf_source() -> PresentationPageSource {
+        PresentationPageSource::Pdf {
+            path: "/tmp/r.pdf".to_owned(),
+        }
+    }
+
     /// Upstream's page frames in `PresentationFramesTests.frames`, the content sources (#891, #917) and a merging
     /// resize with them.
     fn page_bodies() -> Vec<Body> {
@@ -2427,13 +2444,8 @@ mod tests {
                     None,
                 )
             }),
-            Body::PageRequest(page_request(
-                "p9",
-                PresentationPageSource::Document {
-                    path: "/tmp/pr.html".to_owned(),
-                },
-                None,
-            )),
+            Body::PageRequest(page_request("p9", document_source(), None)),
+            Body::PageRequest(page_request("p12", pdf_source(), None)),
             Body::PageState(page_state(true)),
             Body::PageState(PresentationPageState::new("p1", PageShown::default(), false, 0)),
         ]
@@ -2925,6 +2937,16 @@ mod tests {
         );
         let rejected = encoded(Body::PageRejected(PresentationPageChange::page("p1")));
         assert_eq!(rejected["page"], json!({"page": "p1"}));
+    }
+
+    #[test]
+    fn a_pdf_source_keeps_swifts_wire_shape() {
+        let pdf = pdf_source();
+        assert_eq!(
+            serde_json::to_value(&pdf).unwrap(),
+            json!({"pdf": {"path": "/tmp/r.pdf"}})
+        );
+        assert!(pdf.is_content() && pdf.uses_channel());
     }
 
     /// The content sources in Swift's synthesized coding: labeled associated values under the case's name, an absent

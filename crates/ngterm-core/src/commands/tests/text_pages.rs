@@ -61,7 +61,7 @@ fn page(f: &mut Fixture, id: Uuid) -> Option<Value> {
 #[test]
 fn text_open_rejects_invalid_inputs_before_resolving_a_target() {
     const ONE_SOURCE: &str =
-        "session.overlay.open takes one of a command, --html, --url, --image, --markdown or --text";
+        "session.overlay.open takes one of a command, --html, --url, --image, --markdown, --text or --pdf";
     const OPTIONS: &str = "session.overlay.open: --text takes no --wait, --cwd, --navigation, --js, --accept-files, --chromeless, --persistent or --browse";
     const TYPE: &str = "session.overlay.open: --text must be a source, config, text or log file";
     const LINE: &str = "session.overlay.open: --line must be 1 or more";

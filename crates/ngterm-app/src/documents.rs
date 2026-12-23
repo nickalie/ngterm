@@ -16,7 +16,7 @@ use ngterm_core::bounded_file::{self, Failure, read_tail};
 pub use ngterm_core::bounded_file::{FileStamp, TailRead};
 use ngterm_core::html::image_page::{self, ImageData};
 use ngterm_core::html::markdown_page::{self, Embedded, MarkdownDocument};
-use ngterm_core::html::{ReplicaContent, document_page};
+use ngterm_core::html::{ReplicaContent, document_page, pdf_page};
 use ngterm_core::html::{log_tail, text_page};
 use ngterm_core::remote::replica_page::ContentFailures;
 
@@ -346,6 +346,7 @@ pub fn replica_read(content: ReplicaContent, path: &str) -> Option<(usize, Conte
         ReplicaContent::Markdown => (markdown_page::MAX_BYTES, markdown_failure),
         ReplicaContent::Text { .. } => (text_page::MAX_BYTES, text_failure),
         ReplicaContent::Document => (document_page::MAX_BYTES, document_failure),
+        ReplicaContent::Pdf => (pdf_page::MAX_BYTES, pdf_page::failure),
     };
     let failures = ContentFailures {
         too_large: words(Failure::TooLarge, &path),

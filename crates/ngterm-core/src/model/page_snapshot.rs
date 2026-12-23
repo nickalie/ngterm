@@ -78,6 +78,7 @@ fn source_snapshot(page: &HtmlOverlay) -> Option<PageSourceSnapshot> {
             follow: page.text_log.is_some_and(|log| log.follow),
         },
         HtmlSource::Document { path } => PageSourceSnapshot::Document { path: path.clone() },
+        HtmlSource::Pdf { path } => PageSourceSnapshot::Pdf { path: path.clone() },
         HtmlSource::Replica { .. } | HtmlSource::Unreadable { .. } => return None,
     })
 }
@@ -410,6 +411,8 @@ fn restored_source(source: &PageSourceSnapshot, flags: HtmlPageFlags, home: &str
         }),
         PageSourceSnapshot::Document { path } => (document && shown_document(path, &html::document_page::EXTENSIONS))
             .then(|| HtmlSource::Document { path: path.clone() }),
+        PageSourceSnapshot::Pdf { path } => (document && shown_document(path, &html::pdf_page::EXTENSIONS))
+            .then(|| HtmlSource::Pdf { path: path.clone() }),
     }
 }
 

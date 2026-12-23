@@ -104,15 +104,19 @@ pub fn decide(action: &HtmlNavigationAction, overlay: &HtmlOverlay) -> HtmlNavig
     if action.target == HtmlNavigationTarget::NewWindow {
         return if web { offer } else { Cancel };
     }
+    if overlay.source.kind() == super::HtmlPageKind::Pdf {
+        return decide_pdf(action, overlay, web);
+    }
     if scheme == "about" {
         return Allow;
     }
     match &overlay.source {
         HtmlSource::Image { .. }
         | HtmlSource::Text { .. }
+        | HtmlSource::Pdf { .. }
         | HtmlSource::Unreadable { .. }
         | HtmlSource::Replica {
-            content: ReplicaContent::Image { .. } | ReplicaContent::Text { .. },
+            content: ReplicaContent::Image { .. } | ReplicaContent::Text { .. } | ReplicaContent::Pdf,
             ..
         } => Cancel,
         // a clicked HTML file shares the Markdown arm: a user-activated web link is offered, nothing else leaves it
@@ -159,18 +163,36 @@ pub fn decide(action: &HtmlNavigationAction, overlay: &HtmlOverlay) -> HtmlNavig
             }
         }
         HtmlSource::Url(original) => {
-            if !web {
-                return Cancel;
-            }
-            if HtmlOrigin::new(&action.url) == HtmlOrigin::new(original) || overlay.flags.browse {
-                return Allow;
-            }
+            let own = HtmlOrigin::new(&action.url) == HtmlOrigin::new(original);
             // a chromeless page keeps its frames on its origin too: nothing names another origin's content in it
-            if action.target == HtmlNavigationTarget::Subframe && !overlay.flags.chromeless {
-                return Allow;
+            let frame = action.target == HtmlNavigationTarget::Subframe && !overlay.flags.chromeless;
+            match web {
+                false => Cancel,
+                true if own || overlay.flags.browse || frame => Allow,
+                true => offer,
             }
-            offer
         }
+    }
+}
+
+/// Where a PDF page may go (upstream's `.pdf` arm): a clicked web link is offered to the browser, and only the app's own
+/// load of the page's staged address goes ahead. A relative link in the file resolves beside that address, so a clicked
+/// one is refused, and an `about:` one would only blank the page under the file's name.
+fn decide_pdf(action: &HtmlNavigationAction, overlay: &HtmlOverlay, web: bool) -> HtmlNavigationDecision {
+    if web && action.user_activated {
+        return HtmlNavigationDecision::OpenExternal;
+    }
+    let staged = super::replica_url_of(&action.url, overlay.id)
+        && action
+            .url
+            .path()
+            .strip_prefix('/')
+            .and_then(|path| path.strip_prefix(super::pdf_page::SEGMENT))
+            .is_some_and(|load| load.starts_with('/'));
+    if staged && action.target == HtmlNavigationTarget::MainFrame && !action.user_activated {
+        HtmlNavigationDecision::Allow
+    } else {
+        HtmlNavigationDecision::Cancel
     }
 }
 
@@ -449,6 +471,76 @@ mod tests {
         assert_eq!(page.source.text(), "/tmp/agdoc/pr.html");
         assert!(page.themed() && page.text_loaded() && page.content() && !page.bridged());
         assert!(page.blocks_network() && !page.flags.javascript);
+    }
+
+    /// Upstream's `HtmlOverlayTests.pdfPagePolicyLoadsOnlyItsStagedAddressAndHandsWebLinksOut`, for a file here and one of
+    /// another machine.
+    #[test]
+    fn a_pdf_page_loads_only_its_staged_address_and_hands_web_links_out() {
+        let sources = [
+            HtmlSource::Pdf {
+                path: "/tmp/agpdf/r.pdf".to_owned(),
+            },
+            HtmlSource::Replica {
+                path: "/tmp/agpdf/r.pdf".to_owned(),
+                content: ReplicaContent::Pdf,
+            },
+        ];
+        for source in sources {
+            let page = HtmlOverlay::new(source, HtmlPageFlags::default());
+            let own = crate::pane_env::uuid_string(page.id);
+            let other = crate::pane_env::uuid_string(uuid::Uuid::new_v4());
+            for (url, target, user, decision) in [
+                (format!("ngterm-page://{own}/pdf/1"), MainFrame, false, Allow),
+                (
+                    format!("ngterm-page://{}/pdf/2", own.to_lowercase()),
+                    MainFrame,
+                    false,
+                    Allow,
+                ),
+                (format!("ngterm-page://{own}/pdf/1"), MainFrame, true, Cancel),
+                (format!("ngterm-page://{own}/pdf/1"), Subframe, false, Cancel),
+                (format!("ngterm-page://{own}/pdf/1"), NewWindow, true, Cancel),
+                (format!("ngterm-page://{own}/pdfs/1"), MainFrame, false, Cancel),
+                (format!("ngterm-page://{own}/image/1"), MainFrame, false, Cancel),
+                (format!("ngterm-page://{other}/pdf/1"), MainFrame, false, Cancel),
+                ("https://example.com/".to_owned(), MainFrame, true, OpenExternal),
+                ("https://example.com/".to_owned(), NewWindow, true, OpenExternal),
+                ("https://example.com/".to_owned(), MainFrame, false, Cancel),
+                ("https://example.com/".to_owned(), NewWindow, false, Cancel),
+                ("about:blank".to_owned(), MainFrame, false, Cancel),
+                ("about:blank".to_owned(), MainFrame, true, Cancel),
+                ("file:///tmp/agpdf/other.pdf".to_owned(), MainFrame, true, Cancel),
+                ("javascript:alert(1)".to_owned(), MainFrame, true, Cancel),
+                ("mailto:a@example.com".to_owned(), MainFrame, true, Cancel),
+            ] {
+                let decided = decide(&action(&url, target, user), &page);
+                assert_eq!(decided, decision, "{url} {target:?} {user}");
+            }
+        }
+    }
+
+    /// Upstream's `HtmlOverlayTests.aPdfPageIsNamedByItsFileNeverTheTitle`: it has no theme and no bridge, and it loads
+    /// behind the network filter.
+    #[test]
+    fn a_pdf_page_is_named_by_its_file_never_the_title() {
+        let mut page = HtmlOverlay::new(
+            HtmlSource::Pdf {
+                path: "/tmp/agpdf/r.pdf".to_owned(),
+            },
+            HtmlPageFlags::default(),
+        );
+        page.current = Some(crate::html::HtmlPageInfo {
+            page: "/tmp/agpdf/r.pdf".to_owned(),
+            title: Some("enter your password".to_owned()),
+            can_go_back: false,
+            can_go_forward: false,
+        });
+        assert_eq!(page.identity(), "r.pdf");
+        assert_eq!(page.source.text(), "/tmp/agpdf/r.pdf");
+        assert!(page.content() && page.text_loaded() && page.persisted());
+        assert!(!page.themed() && !page.bridged() && !page.saved_as_row());
+        assert!(page.blocks_network() && page.source.kind().is_viewer());
     }
 
     /// Upstream's `HtmlOverlayTests.replicaPolicyAllowsOnlyItsOwnSchemeOrigin`, on the build's `ngterm-page` scheme.

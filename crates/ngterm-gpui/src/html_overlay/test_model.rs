@@ -122,3 +122,37 @@ impl Model {
             .overlay_hidden(None)
     }
 }
+
+/// A one-page PDF whose whole page links to a web address and whose open action is a script.
+pub(super) fn pdf() -> Vec<u8> {
+    use std::io::Write as _;
+
+    let content = "BT /F1 24 Tf 40 120 Td (ngterm pdf page) Tj ET";
+    let objects = [
+        "<< /Type /Catalog /Pages 2 0 R /OpenAction << /S /JavaScript /JS (this.getField\\('f'\\).value = 'ran';) >> /AcroForm << /Fields [7 0 R] >> >>".to_owned(),
+        "<< /Type /Pages /Kids [3 0 R] /Count 1 >>".to_owned(),
+        "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 300 200] /Contents 4 0 R /Resources << /Font << /F1 5 0 R >> >> /Annots [6 0 R 7 0 R] >>".to_owned(),
+        format!("<< /Length {} >>\nstream\n{content}\nendstream", content.len()),
+        "<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>".to_owned(),
+        "<< /Type /Annot /Subtype /Link /Rect [0 40 300 200] /Border [0 0 0] /A << /S /URI /URI (https://example.com/linked) >> >>".to_owned(),
+        "<< /Type /Annot /Subtype /Widget /FT /Tx /T (f) /V (still) /Rect [10 5 200 30] >>".to_owned(),
+    ];
+    let mut bytes = b"%PDF-1.7\n".to_vec();
+    let mut offsets = Vec::new();
+    for (index, object) in objects.iter().enumerate() {
+        offsets.push(bytes.len());
+        write!(bytes, "{} 0 obj\n{object}\nendobj\n", index + 1).unwrap();
+    }
+    let table = bytes.len();
+    write!(bytes, "xref\n0 {}\n0000000000 65535 f \n", objects.len() + 1).unwrap();
+    for offset in offsets {
+        writeln!(bytes, "{offset:010} 00000 n ").unwrap();
+    }
+    write!(
+        bytes,
+        "trailer\n<< /Size {} /Root 1 0 R >>\nstartxref\n{table}\n%%EOF\n",
+        objects.len() + 1
+    )
+    .unwrap();
+    bytes
+}

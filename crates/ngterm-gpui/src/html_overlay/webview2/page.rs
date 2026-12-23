@@ -23,6 +23,7 @@ use gpui_kit::{AnyWindowHandle, App, Entity, WeakEntity};
 use ngterm_core::html::{
     HtmlLoadState, HtmlNavigation, HtmlNavigationAction, HtmlNavigationDecision, HtmlNavigationTarget, HtmlOverlay,
     HtmlOverlayTheme, HtmlPageInfo, HtmlPageKind, HtmlReloadTarget, HtmlSource, ReplicaContent, decide, errors,
+    pdf_page,
 };
 use ngterm_core::paste_transfer::{PasteOffer, PasteUrl};
 use url::Url;
@@ -211,12 +212,12 @@ impl Latest {
 
 /// Where a page that blocks the network ([`HtmlOverlay::blocks_network`]) stands with its web view's network filter,
 /// which the web view reports once in place (`Report::NetworkFilterInstalled`).
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 enum NetworkGate {
     /// No filter is needed, or it is in place: the page loads at once.
     Open,
-    /// The filter is being installed; a document read meanwhile (`pending`) loads once it is.
-    Waiting { pending: bool },
+    /// The filter is being installed; a document read meanwhile loads from its address, `pending`, once it is.
+    Waiting { pending: Option<String> },
     /// The filter could not be installed: the page loads nothing.
     Failed,
 }
@@ -224,26 +225,32 @@ enum NetworkGate {
 impl NetworkGate {
     fn initial(overlay: &HtmlOverlay) -> Self {
         if overlay.blocks_network() {
-            Self::Waiting { pending: false }
+            Self::Waiting { pending: None }
         } else {
             Self::Open
         }
     }
 
-    /// A document was read: the gate as it stands, a waiting one now holding the read for the filter's report.
-    fn document_read(&mut self) -> Self {
-        if let Self::Waiting { pending } = self {
-            *pending = true;
+    /// A document was read and loads from `address`: the address when it loads now, `None` while it waits for the
+    /// filter's report.
+    fn document_read(&mut self, address: String) -> Result<Option<String>, &'static str> {
+        match self {
+            Self::Open => Ok(Some(address)),
+            Self::Waiting { pending } => {
+                *pending = Some(address);
+                Ok(None)
+            }
+            Self::Failed => Err(errors::NETWORK_FILTER_UNAVAILABLE),
         }
-        *self
     }
 
-    /// The filter is in place: the gate opens, and says whether a document read meanwhile loads now.
-    fn installed(&mut self) -> bool {
-        let pending = matches!(self, Self::Waiting { pending: true });
-        if matches!(self, Self::Waiting { .. }) {
-            *self = Self::Open;
-        }
+    /// The filter is in place: the gate opens, and gives the address of a document read meanwhile, which loads now.
+    fn installed(&mut self) -> Option<String> {
+        let Self::Waiting { pending } = self else {
+            return None;
+        };
+        let pending = pending.take();
+        *self = Self::Open;
         pending
     }
 }
@@ -348,8 +355,8 @@ pub struct Page {
     /// The generation of the built document the page asked its web view to load last, until that load ends: a load a
     /// newer generation overtook reports nothing (upstream's `builtNavigations`).
     built_load: Cell<Option<u64>>,
-    /// An image page's picture, served once through the replica protocol.
-    picture: RefCell<super::super::documents::PictureStage>,
+    /// An image page's picture or a PDF page's file, served once through the replica protocol.
+    staged: RefCell<super::super::documents::FileStage>,
     /// A text page's bridge: the renderer's reports and a log page's follower.
     text_bridge: Option<Rc<TextPage>>,
     /// The wait of a page opened with `--accept-files`: its bridge request.
@@ -417,7 +424,7 @@ impl Page {
             reload_after_theme: Cell::new(false),
             document_generation: super::super::documents::Generation::default(),
             built_load: Cell::new(None),
-            picture: RefCell::default(),
+            staged: RefCell::default(),
             files: Files::new(overlay),
             text_bridge: TextPage::new(overlay, me.clone() as Weak<dyn PageChannel>, poster),
             me: me.clone(),
@@ -737,6 +744,13 @@ impl Page {
             return;
         }
         let next = colors.theme();
+        if self.overlay().source.kind() == HtmlPageKind::Pdf {
+            if let Some(native) = self.native() {
+                native.set_dark(next.dark);
+            }
+            self.theme.replace(next);
+            return;
+        }
         let change = policy::theme_change(&self.theme.borrow(), &next, themed);
         if change == ThemeChange::Unchanged {
             return;
@@ -828,6 +842,13 @@ impl Page {
         } else {
             HtmlNavigationTarget::Subframe
         };
+        #[cfg(windows)]
+        if !navigation.main_frame
+            && let Ok(state) = self.state.try_borrow()
+            && policy::is_pdf_viewer_frame(&scheme::app_uri(&navigation.uri), &state.overlay)
+        {
+            return state.active();
+        }
         // the engine shows a custom protocol's failed read as a document, so a link that cannot be read goes nowhere
         self.decision(navigation, target).is_some_and(|(decision, url)| {
             decision == HtmlNavigationDecision::Allow
@@ -1462,7 +1483,7 @@ impl Page {
     }
 
     pub fn fail(&self, message: String) {
-        self.picture.borrow_mut().clear();
+        self.staged.borrow_mut().clear();
         let outcome = self.state.borrow_mut().load.fail(message);
         self.report_outcome(outcome);
     }
@@ -1589,7 +1610,8 @@ impl Page {
             source @ (HtmlSource::Image { .. }
             | HtmlSource::Markdown { .. }
             | HtmlSource::Text { .. }
-            | HtmlSource::Document { .. }) => {
+            | HtmlSource::Document { .. }
+            | HtmlSource::Pdf { .. }) => {
                 registry::read_document(self.id, generation, source);
                 return;
             }
@@ -1646,24 +1668,32 @@ impl Page {
         if !self.active() || !self.document_generation.current(generation) {
             return;
         }
-        let html = match result {
-            Ok(Built::Html(html)) => html,
-            Ok(Built::Picture(picture)) => {
-                let src = self
-                    .picture
-                    .borrow_mut()
-                    .stage(self.id, generation, picture)
-                    .and_then(|url| scheme::picture_address(&url))
-                    .and_then(|address| Url::parse(&address).ok());
-                match src {
-                    Some(src) => ngterm_core::html::image_page::html_at(&src),
-                    None => return self.fail(errors::REMOTE_FILE.to_owned()),
-                }
-            }
+        let staged = |segment, file| {
+            self.staged
+                .borrow_mut()
+                .stage(self.id, segment, generation, file)
+                .and_then(|url| scheme::staged_address(&url))
+        };
+        let shown = match result {
+            Ok(Built::Html(html)) => Some(self.text_document(html)),
+            Ok(Built::Picture(picture)) => staged(super::super::documents::PICTURE_SEGMENT, picture)
+                .and_then(|address| Url::parse(&address).ok())
+                .map(|src| self.text_document(ngterm_core::html::image_page::html_at(&src))),
+            Ok(Built::Pdf(file)) => staged(pdf_page::SEGMENT, file),
             Err(failure) => return self.fail(failure),
         };
+        let Some(address) = shown else {
+            return self.fail(errors::REMOTE_FILE.to_owned());
+        };
         self.built_load.set(Some(generation));
-        self.show(html);
+        self.show(address);
+    }
+
+    /// Hands `html` to the text protocol; the address it loads from.
+    fn text_document(&self, html: String) -> String {
+        self.text.lock().unwrap_or_else(PoisonError::into_inner).replace(html);
+        self.state.borrow_mut().text_pending = true;
+        scheme::text_address(self.id)
     }
 
     /// Whether `report` is about the load of a built document a newer generation overtook, which changes nothing: its
@@ -1686,43 +1716,38 @@ impl Page {
         !self.document_generation.current(built)
     }
 
-    /// The answer to the replica protocol's read of `uri`, a page-scheme address as the app spells it: the picture
-    /// staged there, once.
-    pub(super) fn serve_picture(&self, uri: &str) -> Result<(String, Vec<u8>), String> {
-        self.picture
+    /// The answer to the replica protocol's read of `uri`, a page-scheme address as the app spells it: the picture or
+    /// PDF file staged there, once.
+    pub(super) fn serve_staged(&self, uri: &str) -> Result<(String, Vec<u8>), String> {
+        self.staged
             .borrow_mut()
             .serve(self.id, uri)
-            .map(|picture| (picture.mime_type, picture.bytes))
+            .map(|file| (file.mime_type, file.bytes))
             .ok_or_else(|| policy::NOT_THIS_PAGE.to_owned())
     }
 
-    /// Whether the page shows a picture its replica protocol serves: a local image page's, or one another machine
+    /// Whether the page shows a picture or PDF file its replica protocol serves: a local page's, or one another machine
     /// opened.
-    pub(super) fn serves_picture(&self) -> bool {
-        super::super::documents::serves_picture(&self.state.borrow().overlay.source)
+    pub(super) fn serves_staged(&self) -> bool {
+        super::super::documents::serves_staged(&self.state.borrow().overlay.source)
     }
 
-    /// Loads a built document through the text protocol, once the network filter it waits for is in place.
-    fn show(&self, html: String) {
+    /// Loads a read document from `address`, once the network filter it waits for is in place.
+    fn show(&self, address: String) {
         let Some(native) = self.native() else { return };
-        self.text.lock().unwrap_or_else(PoisonError::into_inner).replace(html);
-        let gate = {
-            let mut state = self.state.borrow_mut();
-            state.text_pending = true;
-            state.network.document_read()
-        };
-        match gate {
-            NetworkGate::Open => native.load_url(&scheme::text_address(self.id)),
-            NetworkGate::Waiting { .. } => {}
-            NetworkGate::Failed => self.fail(errors::NETWORK_FILTER_UNAVAILABLE.to_owned()),
+        let load = self.state.borrow_mut().network.document_read(address);
+        match load {
+            Ok(Some(address)) => native.load_url(&address),
+            Ok(None) => {}
+            Err(failure) => self.fail(failure.to_owned()),
         }
     }
 
     /// The web view's network filter is in place: the document read while it was installed loads now.
     fn network_filter_installed(&self) {
         let pending = self.state.borrow_mut().network.installed();
-        if pending && let Some(native) = self.native() {
-            native.load_url(&scheme::text_address(self.id));
+        if let (Some(address), Some(native)) = (pending, self.native()) {
+            native.load_url(&address);
         }
     }
 
@@ -1889,7 +1914,7 @@ impl Page {
         self.end_prompt(cx);
         self.state.borrow_mut().life = Life::Released;
         self.document_generation.next();
-        self.picture.borrow_mut().clear();
+        self.staged.borrow_mut().clear();
         if let Some(page) = &self.text_bridge {
             page.stop();
         }
@@ -2105,26 +2130,30 @@ mod tests {
     /// The filter can report while the web view is still being made: a document read after that loads at once.
     #[test]
     fn a_filter_in_place_before_the_read_lets_it_load_at_once() {
-        let mut gate = NetworkGate::Waiting { pending: false };
-        assert!(!gate.installed());
+        let mut gate = NetworkGate::Waiting { pending: None };
+        assert_eq!(gate.installed(), None);
         assert_eq!(gate, NetworkGate::Open);
-        assert_eq!(gate.document_read(), NetworkGate::Open);
+        assert_eq!(gate.document_read("a".to_owned()), Ok(Some("a".to_owned())));
     }
 
     #[test]
     fn a_read_ahead_of_the_filter_loads_once_it_is_in_place() {
-        let mut gate = NetworkGate::Waiting { pending: false };
-        assert_eq!(gate.document_read(), NetworkGate::Waiting { pending: true });
-        assert!(gate.installed());
+        let mut gate = NetworkGate::Waiting { pending: None };
+        assert_eq!(gate.document_read("a".to_owned()), Ok(None));
+        assert_eq!(gate.document_read("b".to_owned()), Ok(None));
+        assert_eq!(gate.installed().as_deref(), Some("b"), "the latest read loads");
         assert_eq!(gate, NetworkGate::Open);
-        assert!(!gate.installed());
+        assert_eq!(gate.installed(), None);
     }
 
     #[test]
     fn a_failed_filter_keeps_the_page_from_loading() {
         let mut gate = NetworkGate::Failed;
-        assert_eq!(gate.document_read(), NetworkGate::Failed);
-        assert!(!gate.installed());
+        assert_eq!(
+            gate.document_read("a".to_owned()),
+            Err(errors::NETWORK_FILTER_UNAVAILABLE)
+        );
+        assert_eq!(gate.installed(), None);
         assert_eq!(gate, NetworkGate::Failed);
     }
 

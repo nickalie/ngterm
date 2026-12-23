@@ -16,8 +16,8 @@ use ngterm_core::html::navigation::file_path;
 #[cfg(target_os = "linux")]
 use ngterm_core::html::{HtmlNavigationAction, HtmlNavigationTarget, REPLICA_SCHEME};
 use ngterm_core::html::{
-    HtmlOverlay, HtmlOverlayTheme, HtmlPageInfo, HtmlSource, markdown_link_path, replica_path, replica_url_of,
-    strictly_inside, volume,
+    HtmlOverlay, HtmlOverlayTheme, HtmlPageInfo, HtmlPageKind, HtmlSource, markdown_link_path, replica_path,
+    replica_url_of, strictly_inside, volume,
 };
 use url::Url;
 
@@ -68,7 +68,7 @@ pub fn navigation_action(url: Url, target: DecisionTarget, link_clicked: bool) -
 #[cfg(target_os = "linux")]
 /// [`navigation_action`] for a page of `overlay`'s: a Markdown page holds no frame (its document loads nothing but
 /// `data:` pictures), so each of its frame navigations is its main frame's, a link page's loads and history steps
-/// included.
+/// included. The one frame of a PDF page is `WebKit`'s viewer, which it asks nothing about.
 #[must_use]
 pub fn page_navigation_action(
     url: Url,
@@ -77,10 +77,31 @@ pub fn page_navigation_action(
     overlay: &HtmlOverlay,
 ) -> HtmlNavigationAction {
     let mut action = navigation_action(url, target, link_clicked);
-    if target == DecisionTarget::Frame && overlay.source.kind() == ngterm_core::html::HtmlPageKind::Markdown {
+    let kind = overlay.source.kind();
+    if target == DecisionTarget::Frame && matches!(kind, HtmlPageKind::Markdown | HtmlPageKind::Pdf) {
         action.target = HtmlNavigationTarget::MainFrame;
     }
     action
+}
+
+/// Where the engine keeps the parts of its own PDF viewer, which a PDF page shows in a frame; `WKWebView` draws a PDF
+/// file in no frame.
+#[cfg(target_os = "linux")]
+const PDF_VIEWER: &str = "webkit-pdfjs-viewer://pdfjs/";
+#[cfg(windows)]
+const PDF_VIEWER: &str = "chrome-extension://mhjfbmdgcfjbbpaeojofohoefgiehjai/";
+
+/// Whether `url`, which a frame of `overlay`'s page loads, is the engine's own PDF viewer on a PDF page, and none of the
+/// navigation policy's.
+#[cfg(any(target_os = "linux", windows))]
+#[must_use]
+pub fn is_pdf_viewer_frame(url: &str, overlay: &HtmlOverlay) -> bool {
+    if overlay.source.kind() != HtmlPageKind::Pdf {
+        return false;
+    }
+    // Chromium's viewer loads the page's own address in a frame of its own
+    let staged = || cfg!(windows) && Url::parse(url).is_ok_and(|url| replica_url_of(&url, overlay.id));
+    url.starts_with(PDF_VIEWER) || staged()
 }
 
 #[cfg(target_os = "linux")]
@@ -406,7 +427,8 @@ fn source_url(source: &HtmlSource) -> Option<Url> {
         | HtmlSource::Image { path }
         | HtmlSource::Markdown { path }
         | HtmlSource::Text { path, .. }
-        | HtmlSource::Document { path } => file_url(path),
+        | HtmlSource::Document { path }
+        | HtmlSource::Pdf { path } => file_url(path),
         HtmlSource::Url(url) => Some(url.clone()),
         HtmlSource::Unreadable { .. } => None,
     }
@@ -418,6 +440,10 @@ fn source_url(source: &HtmlSource) -> Option<Url> {
 /// `web` is the web view's address as the app spells it.
 #[must_use]
 pub fn page_url(overlay: &HtmlOverlay, shown: Option<&Url>, web: Option<&Url>) -> Option<Url> {
+    // its address names the staged bytes, never the file
+    if overlay.source.kind() == HtmlPageKind::Pdf {
+        return source_url(&overlay.source);
+    }
     if overlay.flags.browse
         && let HtmlSource::Url(source) = &overlay.source
     {
@@ -488,6 +514,7 @@ pub fn browser_url(overlay: &HtmlOverlay, shown: Option<&Url>, web: Option<&Url>
         | HtmlSource::Markdown { .. }
         | HtmlSource::Text { .. }
         | HtmlSource::Document { .. }
+        | HtmlSource::Pdf { .. }
         | HtmlSource::Unreadable { .. } => None,
         HtmlSource::Url(original) => {
             let current = if overlay.flags.browse { shown } else { web };
@@ -576,6 +603,7 @@ pub fn strip_items(overlay: &HtmlOverlay, hide_shown: bool) -> Option<Vec<StripI
         | HtmlSource::Markdown { .. }
         | HtmlSource::Text { .. }
         | HtmlSource::Document { .. }
+        | HtmlSource::Pdf { .. }
         | HtmlSource::Unreadable { .. } => None,
     };
     if overlay.flags.navigation
@@ -1358,6 +1386,7 @@ mod tests {
         for source in [
             HtmlSource::Image { path: path.clone() },
             HtmlSource::Markdown { path: path.clone() },
+            HtmlSource::Pdf { path: path.clone() },
         ] {
             let overlay = HtmlOverlay::new(source, HtmlPageFlags::default());
             let blank = url("about:blank#heading");
@@ -1369,6 +1398,35 @@ mod tests {
         let markdown = HtmlOverlay::new(HtmlSource::Markdown { path }, HtmlPageFlags::default());
         assert!(browser_url(&markdown, None, None).is_none());
         assert!(!strip_items(&markdown, false).unwrap().contains(&StripItem::Files));
+    }
+
+    /// The page's one frame is the engine's viewer, no other page's frame is, and a link in it moves the page as a click
+    /// in the page would.
+    #[test]
+    #[cfg(any(target_os = "linux", windows))]
+    fn a_pdf_page_alone_shows_the_engines_viewer_in_a_frame() {
+        let pdf = HtmlOverlay::new(
+            HtmlSource::Pdf {
+                path: "/r.pdf".to_owned(),
+            },
+            HtmlPageFlags::default(),
+        );
+        let viewer = format!("{PDF_VIEWER}web/viewer.html?file=");
+        assert!(is_pdf_viewer_frame(&viewer, &pdf));
+        assert!(!is_pdf_viewer_frame("https://example.com/", &pdf));
+        assert!(!is_pdf_viewer_frame("chrome-extension://other/index.html", &pdf));
+        let own = format!("ngterm-page://{}/pdf/1", pdf.id);
+        assert_eq!(is_pdf_viewer_frame(&own, &pdf), cfg!(windows));
+        let image = HtmlOverlay::new(
+            HtmlSource::Image {
+                path: "/r.png".to_owned(),
+            },
+            HtmlPageFlags::default(),
+        );
+        assert!(!is_pdf_viewer_frame(&viewer, &image));
+        let action = page_navigation_action(url("https://example.com/"), DecisionTarget::Frame, true, &pdf);
+        assert_eq!(action.target, HtmlNavigationTarget::MainFrame);
+        assert!(browser_url(&pdf, None, None).is_none());
     }
 
     /// A Markdown page in a real folder with its link grant.

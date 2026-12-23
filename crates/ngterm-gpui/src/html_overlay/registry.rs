@@ -1223,11 +1223,12 @@ pub fn answer_resource(token: SchemeToken, result: Result<PageResource, String>)
 /// or from a page that is no replica, fails without reaching that machine. A Markdown link page's read is served
 /// from this machine's file through its link grant instead ([`serve_linked`]), which judges the file again, and one
 /// shown for another machine from that machine's file ([`serve_replica_linked`]), which that machine judges. An image
-/// page's picture, local or another machine's, is served once from what its load staged (`Page::serve_picture`).
+/// page's picture and a PDF page's file, local or another machine's, are served once from what the load staged
+/// (`Page::serve_staged`).
 fn serve_replica(request: &SchemeRequest) {
     let page = request.view.and_then(page_of_view);
-    if let Some(page) = page.as_ref().filter(|page| page.serves_picture()) {
-        let response = page.serve_picture(&request.uri);
+    if let Some(page) = page.as_ref().filter(|page| page.serves_staged()) {
+        let response = page.serve_staged(&request.uri);
         return answer_with(|web| web.finish_scheme_request(request.token, response));
     }
     if let Some((page, grant)) = page

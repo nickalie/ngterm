@@ -69,6 +69,28 @@ def _fill(ctl, sid, line):
     ctl.wait_text(sid, f"filled-{stem}", pane="left")
 
 
+@pytest.mark.since("0.46.0")
+@pytest.mark.covers("field:tree.session.htmlOverlays")
+def test_a_clicked_pdf_file_opens_as_a_pdf_page(ctl, ui):
+    folder = ctl.instance.root / f"clicked-{os.urandom(4).hex()}"
+    folder.mkdir()
+    paper = folder / "paper.pdf"
+    paper.write_bytes(b"%PDF-1.7\n")
+    sid = assert_ok(ctl.request("session.new"))["id"]
+    try:
+        ctl.wait_mounted(sid, "left")
+        _fill(ctl, sid, os.fspath(paper))
+        _ctrl_click(ui, _pane_frame(ui))
+
+        def opened(tree):
+            pages = find_session(tree, sid).get("htmlOverlays") or []
+            return [(page.get("pdf"), page.get("clicked")) for page in pages] == [(os.fspath(paper), True)]
+
+        ctl.wait_tree(opened)
+    finally:
+        ctl.request("session.close", sid)
+
+
 @pytest.mark.since("0.45.0")
 @pytest.mark.covers("field:tree.session.htmlOverlays")
 @pytest.mark.parametrize("name,language", [

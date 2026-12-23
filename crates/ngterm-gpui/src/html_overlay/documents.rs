@@ -4,7 +4,7 @@
 //! picture too) runs `page-escape.js` in that world, which reports an Esc the page left unhandled. A clicked HTML file
 //! runs no renderer: its own markup is the page, behind its policy (`document_page`).
 
-use ngterm_core::html::{HtmlPageKind, HtmlSource, ReplicaContent, document_page, errors, markdown_page};
+use ngterm_core::html::{HtmlPageKind, HtmlSource, ReplicaContent, document_page, errors, markdown_page, pdf_page};
 use ngterm_core::remote::replica_page::ContentFailures;
 
 pub(super) const WORLD: &str = "ngterm-markdown";
@@ -76,13 +76,13 @@ pub(super) fn text_style() -> String {
 
 /// The renderer `source` runs, at document end, in the backend's named helper world; `None` for a page with none. A
 /// replica runs its kind's, which a page built here needs as a local one does (upstream's `installScripts` by kind).
-/// Every viewer page (a picture, Markdown or text) also runs `page-escape.js`, which reports through the text page's
+/// Every viewer page (a picture, Markdown, text or PDF) also runs `page-escape.js`, which reports through the text page's
 /// handler ([`escape_report`]).
 pub(super) fn renderer(source: &HtmlSource) -> Option<String> {
     let renderer = match source.kind() {
         HtmlPageKind::Markdown => script(),
         HtmlPageKind::Text => text_script(),
-        HtmlPageKind::Image => String::new(),
+        HtmlPageKind::Image | HtmlPageKind::Pdf => String::new(),
         _ => return None,
     };
     Some(format!("{renderer};\n{ESCAPE}"))
@@ -100,6 +100,7 @@ pub(super) fn browser_refusal(source: &HtmlSource) -> Option<&'static str> {
         HtmlSource::Markdown { .. } => Some(errors::MARKDOWN_IN_OVERLAY),
         HtmlSource::Text { .. } => Some(errors::TEXT_IN_OVERLAY),
         HtmlSource::Document { .. } => Some(errors::DOCUMENT_IN_OVERLAY),
+        HtmlSource::Pdf { .. } => Some(errors::PDF_IN_OVERLAY),
         HtmlSource::Unreadable { .. } => Some(errors::UNREADABLE_PAGE),
         _ => None,
     }
@@ -115,6 +116,18 @@ fn document_page_builder() -> fn(Vec<u8>) -> Option<String> {
         document_page::page
     }
 }
+
+/// ngterm's settings of the PDF viewer `WebKit` shows a PDF page in, its margins `dark` or light: run in the viewer's own
+/// world before it starts.
+#[cfg(target_os = "linux")]
+pub(super) fn pdf_viewer_script(dark: bool) -> String {
+    include_str!("../../../../resources/html/pdf-viewer.js")
+        .replace("NGTERM_VIEWER_THEME", if dark { "2" } else { "1" })
+}
+
+/// What `page-escape.js` reports, for a PDF page, whose viewer runs no script of ngterm's.
+#[cfg(windows)]
+pub(super) const ESCAPE_REPORT: &str = r#"{"escape":true}"#;
 
 /// The CDP binding a viewer page's renderer reports through on `WebView2`, which has no message handler in a named
 /// world.
@@ -152,27 +165,29 @@ pub(super) fn document_start_script(source: &HtmlSource) -> Option<String> {
     })
 }
 
-/// What a page read on a worker shows: its document, or a picture its page serves through the page scheme.
+/// What a page read on a worker shows: its document, or a picture or PDF file its page serves through the page scheme.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(super) enum Built {
     Html(String),
-    Picture(Picture),
+    Picture(StagedFile),
+    /// Loaded as the page itself, which the engine shows in its PDF viewer.
+    Pdf(StagedFile),
 }
 
-/// A picture checked as an image page's file is: its bytes and the type sniffed from them.
+/// A checked file: its bytes and the type its signature names.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub(super) struct Picture {
+pub(super) struct StagedFile {
     pub mime_type: String,
     pub bytes: Vec<u8>,
 }
 
-/// Reads an image, Markdown or clicked HTML page's document on a worker, never through the web engine's file or network
-/// permissions; an image page's picture comes back as its checked bytes.
+/// Reads an image, Markdown, clicked HTML or PDF page's document on a worker, never through the web engine's file or
+/// network permissions; an image page's picture and a PDF file come back as their checked bytes.
 pub(super) fn read_page(source: &HtmlSource) -> Result<Built, String> {
     match source {
         HtmlSource::Image { path } => {
             let image = ngterm_app::documents::probe_image(std::path::Path::new(path))?;
-            Ok(Built::Picture(Picture {
+            Ok(Built::Picture(StagedFile {
                 mime_type: image.mime_type,
                 bytes: image.bytes,
             }))
@@ -189,9 +204,17 @@ pub(super) fn read_page(source: &HtmlSource) -> Result<Built, String> {
         HtmlSource::Document { path } => {
             ngterm_app::documents::load_document(std::path::Path::new(path), document_page_builder()).map(Built::Html)
         }
+        HtmlSource::Pdf { path } => pdf_page::read(std::path::Path::new(path)).map(pdf_file),
         // a text page's documents are its bridge's (`text_page`), which carry the model's search
-        _ => unreachable!("only image, markdown and document sources are read through bounded probes"),
+        _ => unreachable!("only image, markdown, document and pdf sources are read through bounded probes"),
     }
+}
+
+fn pdf_file(bytes: Vec<u8>) -> Built {
+    Built::Pdf(StagedFile {
+        mime_type: pdf_page::MIME.to_owned(),
+        bytes,
+    })
 }
 
 /// Why a link page's source refuses a read: the file is not Markdown inside the page's folder once its symlinks are
@@ -215,8 +238,8 @@ pub(super) type OriginRead<'a> = dyn FnMut(&str, usize, ContentFailures) -> Resu
 /// are worded, and blocks until the origin answered. The bytes are judged again here as a local file's would be, since
 /// a file can change between the origin's check and this read; a Markdown page's pictures are read the same way under
 /// the page's shared budget. An HTML page loads through its scheme and a text page through its bridge (`text_page`),
-/// so neither is built here. An image replica's picture comes back as its checked bytes, which its page serves through
-/// the page scheme.
+/// so neither is built here. An image replica's picture and a PDF file come back as their checked bytes, which the page
+/// serves through the page scheme.
 pub(super) fn build_replica_page(
     path: &str,
     content: ReplicaContent,
@@ -234,7 +257,7 @@ pub(super) fn build_replica_page(
         // the origin judged the file already, but its channel checks no pixel count
         ReplicaContent::Image { .. } => {
             let image = ngterm_app::documents::image_from_bytes(bytes, path)?;
-            Ok(Built::Picture(Picture {
+            Ok(Built::Picture(StagedFile {
                 mime_type: image.mime_type,
                 bytes: image.bytes,
             }))
@@ -243,6 +266,7 @@ pub(super) fn build_replica_page(
         ReplicaContent::Document => {
             ngterm_app::documents::document_from_bytes(bytes, path, document_page_builder()).map(Built::Html)
         }
+        ReplicaContent::Pdf => pdf_page::checked(bytes, &path).map(pdf_file),
     }
 }
 
@@ -265,33 +289,42 @@ fn replica_markdown(bytes: Vec<u8>, path: &str, read: &mut OriginRead<'_>, links
     Ok(markdown_page::html(&document.markdown, &document.images, STYLE, links))
 }
 
-/// An image page's picture, staged for the one read of its load's address (upstream's `ImagePageSource`): only the
+/// The page-scheme folder a picture's bytes are staged in; a PDF file's is [`pdf_page::SEGMENT`].
+pub(super) const PICTURE_SEGMENT: &str = "image";
+
+/// A picture or PDF file, staged for the one read of its load's address (upstream's `StagedPageSource`): only the
 /// newest load stages bytes, and each address answers once.
 #[derive(Debug, Default)]
-pub(super) struct PictureStage(Option<(String, Picture)>);
+pub(super) struct FileStage(Option<(String, StagedFile)>);
 
-impl PictureStage {
-    /// Holds `picture` for load `generation` of page `page` in place of anything staged before, and gives the address
-    /// the page reads it from.
-    pub(super) fn stage(&mut self, page: uuid::Uuid, generation: u64, picture: Picture) -> Option<url::Url> {
-        let url = ngterm_core::html::replica_url(page, &format!("/image/{generation}"))?;
-        self.0 = Some((url.path().to_owned(), picture));
+impl FileStage {
+    /// Holds `file` under `segment` for load `generation` of page `page` in place of anything staged before, and gives
+    /// the address the page reads it from.
+    pub(super) fn stage(
+        &mut self,
+        page: uuid::Uuid,
+        segment: &str,
+        generation: u64,
+        file: StagedFile,
+    ) -> Option<url::Url> {
+        let url = ngterm_core::html::replica_url(page, &format!("/{segment}/{generation}"))?;
+        self.0 = Some((url.path().to_owned(), file));
         Some(url)
     }
 
-    /// The picture staged at `path`, once.
-    pub(super) fn take(&mut self, path: &str) -> Option<Picture> {
-        self.0.take_if(|(staged, _)| staged == path).map(|(_, picture)| picture)
+    /// The file staged at `path`, once.
+    pub(super) fn take(&mut self, path: &str) -> Option<StagedFile> {
+        self.0.take_if(|(staged, _)| staged == path).map(|(_, file)| file)
     }
 
-    /// Drops a picture no read took, for a page that failed or closed.
+    /// Drops a file no read took, for a page that failed or closed.
     pub(super) fn clear(&mut self) {
         self.0 = None;
     }
 
-    /// The picture a read of `uri`, a page-scheme address as the app spells it, takes: only an address of page `page`
+    /// The file a read of `uri`, a page-scheme address as the app spells it, takes: only an address of page `page`
     /// reaches it.
-    pub(super) fn serve(&mut self, page: uuid::Uuid, uri: &str) -> Option<Picture> {
+    pub(super) fn serve(&mut self, page: uuid::Uuid, uri: &str) -> Option<StagedFile> {
         let url = url::Url::parse(uri).ok()?;
         ngterm_core::html::replica_url_of(&url, page)
             .then(|| self.take(url.path()))
@@ -299,16 +332,9 @@ impl PictureStage {
     }
 }
 
-/// Whether `source` shows a picture its page scheme serves: a local image page's, or one another machine opened.
-pub(super) fn serves_picture(source: &HtmlSource) -> bool {
-    matches!(
-        source,
-        HtmlSource::Image { .. }
-            | HtmlSource::Replica {
-                content: ReplicaContent::Image { .. },
-                ..
-            }
-    )
+/// Whether `source` shows a picture or PDF file its page scheme serves: a local page's, or one another machine opened.
+pub(super) fn serves_staged(source: &HtmlSource) -> bool {
+    matches!(source.kind(), HtmlPageKind::Image | HtmlPageKind::Pdf)
 }
 
 /// A completion from an older load or from a released page must never reach its engine.
@@ -366,8 +392,8 @@ mod tests {
         assert!(style.contains(STYLE) && style.contains(TEXT_STYLE) && style.ends_with(TEXT_NARROW_STYLE));
     }
 
-    fn picture(byte: u8, mime_type: &str) -> Picture {
-        Picture {
+    fn picture(byte: u8, mime_type: &str) -> StagedFile {
+        StagedFile {
             mime_type: mime_type.to_owned(),
             bytes: vec![byte],
         }
@@ -378,8 +404,8 @@ mod tests {
     #[test]
     fn a_staged_picture_is_served_once_at_its_loads_address() {
         let page = uuid::Uuid::from_u128(7);
-        let mut stage = PictureStage::default();
-        let url = stage.stage(page, 2, picture(1, "image/png")).unwrap();
+        let mut stage = FileStage::default();
+        let url = stage.stage(page, PICTURE_SEGMENT, 2, picture(1, "image/png")).unwrap();
         assert_eq!(
             url.as_str(),
             format!("{}://{page}/image/2", ngterm_core::html::REPLICA_SCHEME)
@@ -390,16 +416,16 @@ mod tests {
         assert_eq!(stage.take(url.path()), Some(picture(1, "image/png")));
         assert_eq!(stage.take(url.path()), None);
 
-        let older = stage.stage(page, 3, picture(1, "image/png")).unwrap();
-        let newer = stage.stage(page, 4, picture(2, "image/gif")).unwrap();
+        let older = stage.stage(page, PICTURE_SEGMENT, 3, picture(1, "image/png")).unwrap();
+        let newer = stage.stage(page, PICTURE_SEGMENT, 4, picture(2, "image/gif")).unwrap();
         assert_eq!(stage.take(older.path()), None);
         assert_eq!(stage.take(newer.path()), Some(picture(2, "image/gif")));
 
-        let dropped = stage.stage(page, 5, picture(3, "image/png")).unwrap();
+        let dropped = stage.stage(page, PICTURE_SEGMENT, 5, picture(3, "image/png")).unwrap();
         stage.clear();
         assert_eq!(stage.take(dropped.path()), None);
 
-        let served = stage.stage(page, 6, picture(4, "image/png")).unwrap();
+        let served = stage.stage(page, PICTURE_SEGMENT, 6, picture(4, "image/png")).unwrap();
         let other = ngterm_core::html::replica_url(uuid::Uuid::from_u128(8), served.path()).unwrap();
         assert_eq!(stage.serve(page, other.as_str()), None, "another page's address");
         assert_eq!(stage.serve(page, "not an address"), None);
@@ -409,18 +435,18 @@ mod tests {
 
     #[test]
     fn only_image_pages_serve_a_picture() {
-        assert!(serves_picture(&HtmlSource::Image {
+        assert!(serves_staged(&HtmlSource::Image {
             path: "/a.png".to_owned()
         }));
-        assert!(serves_picture(&HtmlSource::Replica {
+        assert!(serves_staged(&HtmlSource::Replica {
             path: "/a.png".to_owned(),
             content: ReplicaContent::Image { width: 1, height: 1 },
         }));
-        assert!(!serves_picture(&HtmlSource::Replica {
+        assert!(!serves_staged(&HtmlSource::Replica {
             path: "/a.html".to_owned(),
             content: ReplicaContent::Html,
         }));
-        assert!(!serves_picture(&HtmlSource::Markdown {
+        assert!(!serves_staged(&HtmlSource::Markdown {
             path: "/a.md".to_owned()
         }));
     }
@@ -582,7 +608,7 @@ mod tests {
         );
         assert_eq!(
             picture,
-            Ok(Built::Picture(Picture {
+            Ok(Built::Picture(StagedFile {
                 mime_type: "image/png".to_owned(),
                 bytes: png(3)
             }))
@@ -612,6 +638,42 @@ mod tests {
         assert_eq!(renderer(&text_replica), Some(format!("{};\n{ESCAPE}", text_script())));
     }
 
+    /// A PDF file is checked bytes for its page alone, read here or on the machine that opened the page; nothing hands it
+    /// to a browser.
+    #[test]
+    fn a_pdf_source_reads_its_file_as_checked_bytes() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("a.pdf");
+        std::fs::write(&path, "%PDF-1.7").unwrap();
+        let source = HtmlSource::Pdf {
+            path: path.to_string_lossy().into_owned(),
+        };
+        let file = Built::Pdf(StagedFile {
+            mime_type: "application/pdf".to_owned(),
+            bytes: b"%PDF-1.7".to_vec(),
+        });
+        assert_eq!(read_page(&source), Ok(file.clone()));
+        assert_eq!(browser_refusal(&source), Some(errors::PDF_IN_OVERLAY));
+        assert!(serves_staged(&source));
+        std::fs::write(&path, "text").unwrap();
+        assert_eq!(
+            read_page(&source).unwrap_err(),
+            format!("not a pdf file: {}", path.display())
+        );
+
+        let there = os("/o/a.pdf");
+        let build = |bytes: &[u8]| {
+            let mut asked = Vec::new();
+            let mut read = origin(vec![(there.clone(), bytes.to_vec())], &mut asked);
+            let built = build_replica_page(&there, ReplicaContent::Pdf, &mut read);
+            drop(read);
+            assert_eq!(asked, [(there.clone(), pdf_page::MAX_BYTES)]);
+            built
+        };
+        assert_eq!(build(b"%PDF-1.7"), Ok(file));
+        assert_eq!(build(b"text").unwrap_err(), format!("not a pdf file: {there}"));
+    }
+
     /// Every viewer page reports the Esc it left unhandled, a picture with no renderer of its own; a web page owns Esc
     /// and runs no report (#1110).
     #[test]
@@ -620,6 +682,10 @@ mod tests {
             path: "/tmp/a.png".to_owned(),
         };
         assert_eq!(renderer(&image), Some(format!(";\n{ESCAPE}")));
+        let pdf = HtmlSource::Pdf {
+            path: "/tmp/a.pdf".to_owned(),
+        };
+        assert_eq!(renderer(&pdf), renderer(&image));
         let markdown = HtmlSource::Markdown {
             path: "/tmp/a.md".to_owned(),
         };

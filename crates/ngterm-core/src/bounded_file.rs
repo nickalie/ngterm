@@ -44,6 +44,20 @@ pub fn read(path: &Path, maximum: usize) -> Result<Vec<u8>, Failure> {
 /// [`Failure::Unreadable`] for what [`opened`] refuses or a read that fails.
 pub fn read_prefix(path: &Path, count: u64) -> Result<Option<Vec<u8>>, Failure> {
     let (file, _) = opened(path)?;
+    prefix_of(file, count)
+}
+
+/// [`read_prefix`] of a file no larger than `maximum` (upstream's `readPrefix` with `maxBytes`).
+///
+/// # Errors
+///
+/// As [`read`].
+pub fn read_prefix_within(path: &Path, count: u64, maximum: usize) -> Result<Option<Vec<u8>>, Failure> {
+    let (file, _) = checked(path, maximum)?;
+    prefix_of(file, count)
+}
+
+fn prefix_of(file: File, count: u64) -> Result<Option<Vec<u8>>, Failure> {
     let mut bytes = Vec::with_capacity(usize::try_from(count).map_err(|_| Failure::TooLarge)?);
     file.take(count)
         .read_to_end(&mut bytes)

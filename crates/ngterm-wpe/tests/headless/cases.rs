@@ -548,6 +548,7 @@ fn bridge(h: &Harness, _: &Context) -> Outcome {
         source: format!("{ASK} ask({{from: 'world'}});"),
         time: InjectionTime::End,
         world: Some(world.to_owned()),
+        all_frames: false,
     };
     let view = h.bridged_view(session, Settings::overlay(false), handler(Some(world)), vec![relay]);
     h.host
@@ -621,6 +622,7 @@ fn late_replies(h: &Harness, _: &Context) -> Outcome {
             source: files_relay_script(),
             time: InjectionTime::Start,
             world: Some(WORLD.to_owned()),
+            all_frames: false,
         }],
         message_handlers: vec![handler("ngterm", None), handler(FILES_HANDLER_NAME, Some(WORLD))],
         zoom: 1.0,
@@ -668,6 +670,7 @@ fn files_wait_names(h: &Harness, _: &Context) -> Outcome {
         ),
         time: InjectionTime::Start,
         world: None,
+        all_frames: false,
     };
     let handler = MessageHandler {
         name: "ngterm".to_owned(),

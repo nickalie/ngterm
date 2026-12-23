@@ -88,7 +88,7 @@ const OCTET_STREAM: &str = "application/octet-stream";
 const MAX_LOG_TAIL: usize = crate::html::text_page::MAX_TAIL_BYTES + 1;
 
 /// How a page another machine opened is shown here (upstream's `replicaSource`): a file page from its replica scheme,
-/// an image, Markdown, text or document page as a replica of its kind built from its fetched bytes, a URL page
+/// an image, Markdown, text, document or PDF page as a replica of its kind built from its fetched bytes, a URL page
 /// directly; `None` for an address that is no web URL and for a forwarded page, which the viewer's own forward
 /// rewrites to a URL first.
 pub(crate) fn replica_source(source: &PresentationPageSource) -> Option<HtmlSource> {
@@ -110,6 +110,7 @@ pub(crate) fn replica_source(source: &PresentationPageSource) -> Option<HtmlSour
         PresentationPageSource::Markdown { path } => Some(replica(path, ReplicaContent::Markdown)),
         PresentationPageSource::Text { path, line } => Some(replica(path, ReplicaContent::Text { line: *line })),
         PresentationPageSource::Document { path } => Some(replica(path, ReplicaContent::Document)),
+        PresentationPageSource::Pdf { path } => Some(replica(path, ReplicaContent::Pdf)),
     }
 }
 

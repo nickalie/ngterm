@@ -369,6 +369,11 @@ impl Core {
                 size_percent,
                 ..
             } => (HtmlSource::Document { path: path(file) }, size_percent),
+            Route::Pdf {
+                path: file,
+                size_percent,
+                ..
+            } => (HtmlSource::Pdf { path: path(file) }, size_percent),
             Route::Text {
                 path: file,
                 line,

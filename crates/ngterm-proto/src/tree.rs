@@ -616,6 +616,9 @@ pub struct ControlHtmlOverlayNode {
     /// `document`).
     #[serde(default)]
     pub document: Option<String>,
+    /// The PDF file a PDF page shows.
+    #[serde(default)]
+    pub pdf: Option<String>,
     /// A text page's source (upstream's `ControlTextOverlayNode`).
     #[serde(default)]
     pub text: Option<ControlTextOverlayNode>,

@@ -502,6 +502,54 @@ fn a_saved_profile(stage: &Stage) {
     assert_eq!(answer.lock().unwrap().take(), Some(Ok(())));
 }
 
+/// A PDF file loads as the page, in the appearance asked for and with no link preview; an Esc its viewer leaves is
+/// reported as a viewer page's script reports one.
+fn a_pdf_page(stage: &Stage) {
+    let log = Log::default();
+    let replica: ReplicaRead = Arc::new(|_, reply: RequestAsyncResponder| {
+        let response = wry::http::Response::builder()
+            .status(200)
+            .header("Content-Type", "application/pdf")
+            .body(crate::html_overlay::test_model::pdf())
+            .unwrap();
+        reply.respond(response);
+    });
+    let spec = Spec {
+        javascript: false,
+        text_channel: true,
+        replica: Some(replica),
+        pdf: Some(true),
+        ..memory_spec(stage.parent_handle(), &log)
+    };
+    let native = Native::create(&spec).unwrap_or_else(|error| panic!("{error}"));
+    let web = web_object(&native);
+    let appearance = || {
+        // SAFETY: the main thread and a live view with an appearance of its own.
+        let appearance: Retained<AnyObject> = unsafe { msg_send![&*web, appearance] };
+        // SAFETY: as above; the name is a string.
+        let name: Retained<objc2_foundation::NSString> = unsafe { msg_send![&*appearance, name] };
+        name.to_string()
+    };
+    assert_eq!(appearance(), "NSAppearanceNameDarkAqua");
+    native.set_dark(false);
+    assert_eq!(appearance(), "NSAppearanceNameAqua");
+    // SAFETY: the main thread and a live view.
+    let preview: bool = unsafe { msg_send![&*web, allowsLinkPreview] };
+    assert!(!preview);
+    load(
+        &native,
+        &log,
+        &scheme::replica_address(Uuid::new_v4(), "/pdf/1").unwrap(),
+    );
+    let nobody: *const AnyObject = std::ptr::null();
+    // SAFETY: the main thread; the page's own class implements the action, whose sender may be nil.
+    let () = unsafe { msg_send![&*web, cancelOperation: nobody] };
+    assert!(
+        log.borrow()
+            .contains(&Report::TextPage(r#"{"escape":true}"#.to_owned()))
+    );
+}
+
 /// What a web view cannot be built from.
 fn impossible_pages(stage: &Stage) {
     let log = Log::default();
@@ -520,6 +568,7 @@ fn run() {
     a_full_page(&stage);
     a_locked_down_page(&stage);
     a_saved_profile(&stage);
+    a_pdf_page(&stage);
     impossible_pages(&stage);
     drop(stage);
 }

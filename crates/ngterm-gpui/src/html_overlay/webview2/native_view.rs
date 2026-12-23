@@ -24,6 +24,8 @@ pub trait NativeView {
     fn go_forward(&self);
     fn set_zoom(&self, zoom: f64);
     fn set_background(&self, color: (u8, u8, u8));
+    /// The engine draws its own parts of the page (a PDF page's margins and toolbar) dark, or light.
+    fn set_dark(&self, dark: bool);
     fn set_bounds(&self, bounds: Bounds);
     fn set_visible(&self, visible: bool);
     /// Gives the web view the keyboard.
@@ -109,6 +111,7 @@ mod tests {
                 text: None,
                 block_network: false,
                 accept_files: false,
+                pdf: None,
                 decide: Rc::new(|_| true),
                 post: Rc::new(|_| {}),
                 take_key: Rc::new(|_, _, _| None),

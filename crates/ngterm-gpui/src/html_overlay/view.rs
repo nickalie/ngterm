@@ -406,6 +406,8 @@ impl PageView {
             }
             menus::Action::Back => self.send(|web, view| web.go_back(view)),
             menus::Action::Forward => self.send(|web, view| web.go_forward(view)),
+            // the engine would read a staged file's address again, which serves it once
+            menus::Action::Reload if self.page.serves_staged() => self.page.reload_shown(),
             menus::Action::Reload => self.send(|web, view| web.reload(view)),
             menus::Action::CopyText(text) => cx.write_to_clipboard(ClipboardItem::new_string(text)),
         }

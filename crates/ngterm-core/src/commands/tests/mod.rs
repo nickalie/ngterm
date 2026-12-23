@@ -72,6 +72,7 @@ mod palette_editors;
 mod pane_focus;
 mod panes;
 mod paste_hud;
+mod pdf_pages;
 mod pending_journal;
 mod pick;
 mod progress;

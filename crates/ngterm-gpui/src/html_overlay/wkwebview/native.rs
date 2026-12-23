@@ -190,6 +190,9 @@ pub struct Spec {
     pub block_network: bool,
     /// The page takes dropped files (`files`), which [`Report::Drop`] carries.
     pub accept_files: bool,
+    /// The page is a PDF file in the engine's own viewer: whether its margins are dark. An Esc that the viewer leaves is
+    /// reported as a viewer page's script reports one ([`Report::TextPage`]).
+    pub pdf: Option<bool>,
     pub decide: Decide,
     pub post: Post,
     pub take_key: TakeKey,
@@ -237,6 +240,8 @@ unsafe extern "C" {
         context: *mut c_void,
         done: extern "C" fn(*mut c_void, *const c_char, *const c_char),
     );
+    fn ngterm_web_pdf(delegate: *mut c_void);
+    fn ngterm_web_dark(view: *mut c_void, dark: bool);
     fn ngterm_web_block_network(
         view: *mut c_void,
         context: *mut c_void,
@@ -418,12 +423,18 @@ impl Native {
             // SAFETY: the live delegate registers itself as the handler in that world, removed again at its detach.
             unsafe { ngterm_web_text_channel(delegate, name.as_ptr(), world.as_ptr()) };
         }
-        Ok(Self {
+        let native = Self {
             view,
             delegate,
             _callbacks: callbacks,
             post: spec.post.clone(),
-        })
+        };
+        if let Some(dark) = spec.pdf {
+            // SAFETY: the live delegate marks itself and its web view.
+            unsafe { ngterm_web_pdf(delegate) };
+            native.set_dark(dark);
+        }
+        Ok(native)
     }
     #[expect(
         clippy::unused_self,
@@ -465,6 +476,15 @@ impl NativeView for Native {
     }
     fn set_background(&self, (r, g, b): (u8, u8, u8)) {
         let _ = self.view.set_background_color((r, g, b, 255));
+    }
+    fn set_dark(&self, dark: bool) {
+        // SAFETY: a main-thread web view, whose appearance the adapter sets.
+        unsafe {
+            ngterm_web_dark(
+                objc2::rc::Retained::as_ptr(&self.view.webview()).cast_mut().cast(),
+                dark,
+            );
+        };
     }
     fn set_bounds(&self, bounds: Bounds) {
         let _ = self.view.set_bounds(bounds.rect());

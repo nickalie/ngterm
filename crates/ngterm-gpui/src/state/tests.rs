@@ -3111,6 +3111,35 @@ fn a_clicked_html_file_opens_as_a_document_and_an_unreadable_one_is_revealed() {
     assert_eq!(state.frontend.reveals.len(), 2);
 }
 
+/// Upstream's PDF click (#1155): a PDF file opens as a page; a missing one, and one that is no PDF file, are revealed.
+#[test]
+fn a_clicked_pdf_file_opens_as_a_page_and_an_unreadable_one_is_revealed() {
+    let (mut state, (main_loop, _held), session, directory) = text_fixture();
+    let missing = directory.path().join("missing.pdf");
+    click(&mut state, &main_loop, &missing.to_string_lossy(), session, "T");
+    let fake = directory.path().join("fake.pdf");
+    std::fs::write(&fake, "text").unwrap();
+    click(&mut state, &main_loop, &fake.to_string_lossy(), session, "T");
+    assert_eq!(state.frontend.reveals, [missing, fake]);
+    let shown = |state: &AppState| {
+        let found = state.core.library().store_for_session(session)?.session(session)?;
+        found
+            .html_overlays()
+            .into_iter()
+            .find_map(|(_, page)| match &page.source {
+                ngterm_core::html::HtmlSource::Pdf { path } => Some(path.clone()),
+                _ => None,
+            })
+    };
+    assert_eq!(shown(&state), None);
+
+    let paper = directory.path().join("paper.PDF");
+    std::fs::write(&paper, "%PDF-1.7").unwrap();
+    click(&mut state, &main_loop, "./paper.PDF", session, "T");
+    assert_eq!(shown(&state), Some(paper.to_string_lossy().into_owned()));
+    assert_eq!(state.frontend.reveals.len(), 2);
+}
+
 #[test]
 fn the_reveal_chord_reveals_and_never_opens() {
     let (mut state, (main_loop, _held), session, directory) = text_fixture();

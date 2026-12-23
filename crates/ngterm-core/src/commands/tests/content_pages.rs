@@ -17,7 +17,7 @@ use super::remote_page::Origin;
 use crate::html::image_page::{BASE_PERCENT, ImageData};
 use crate::html::{HtmlHost, HtmlNavigation, HtmlSource, PageProbe, image_page};
 use crate::model::{OverlayPane, OverlayPointSize};
-use crate::remote::hub::{PAGE_CONTENT_KIND, PAGE_DOCUMENT_KIND, SUPPORTED_KINDS};
+use crate::remote::hub::{PAGE_CONTENT_KIND, PAGE_DOCUMENT_KIND, PAGE_PDF_KIND, SUPPORTED_KINDS};
 use crate::remote::{PAGE_CLAIM_WINDOW, RemoteOverlayResize};
 
 const PRESENTER: &str = "a viewer presents this session: an html overlay would open where nobody sees it";
@@ -142,7 +142,7 @@ pub(super) fn kinds_without(without: &[&str]) -> Vec<&'static str> {
         .collect()
 }
 
-/// Opens `--image`, `--markdown` or `--text` `path` with `edit` applied.
+/// Opens `--image`, `--markdown`, `--pdf` or `--text` `path` with `edit` applied.
 pub(super) fn open_content(
     origin: &mut Origin,
     flag: &str,
@@ -155,6 +155,7 @@ pub(super) fn open_content(
         match flag.as_str() {
             "image" => a.image = Some(path),
             "markdown" => a.markdown_file = Some(path),
+            "pdf" => a.pdf = Some(path),
             _ => a.text_file = Some(path),
         }
         edit(a);
@@ -268,6 +269,27 @@ fn a_presenter_without_content_pages_keeps_the_refusal() {
             );
         }
     }
+}
+
+/// A presenter that does not list `page.pdf` builds no PDF page: the command is refused, and nothing opens here either.
+#[test]
+fn a_presenter_without_pdf_pages_keeps_the_refusal() {
+    let files = Files::new();
+    let paper = files.root.join("paper.pdf");
+    std::fs::write(&paper, "%PDF-1.7").unwrap();
+    let mut origin = content_origin(&kinds_without(&[PAGE_PDF_KIND]));
+    assert_eq!(
+        open_content(&mut origin, "pdf", &files.path("paper.pdf"), |_| {}),
+        failure(PRESENTER)
+    );
+    let source = HtmlSource::Pdf {
+        path: files.path("paper.pdf"),
+    };
+    let session = origin.session();
+    assert!(!origin.fixture().core.open_document_link(source, session, None, None));
+    assert_eq!(page_requests(&origin), 0);
+    let session = origin.live.fixture.store().session(session).unwrap();
+    assert!(session.remote_overlays().slots().is_empty() && !session.overlay.active);
 }
 
 /// The control path reads the file before anything is reserved (upstream's `openSessionOverlay` order): a missing
