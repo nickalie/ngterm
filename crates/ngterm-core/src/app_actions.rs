@@ -1123,6 +1123,10 @@ fn store_facts(store: &AppStore, layout: FlaggedViewLayout) -> PaletteFacts {
     facts.set(PaletteFacts::HAS_ACTIVE_SESSION, active.is_some());
     facts.set(PaletteFacts::HAS_SESSIONS, store.sessions().next().is_some());
     facts.set(
+        PaletteFacts::HAS_DASHBOARD_CONTENT,
+        !store.recent_sessions(1).is_empty(),
+    );
+    facts.set(
         PaletteFacts::ACTIVE_SESSION_IS_PAGE,
         active.is_some_and(|session| session.content() == crate::model::SessionContent::Page),
     );

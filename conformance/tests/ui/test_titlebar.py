@@ -121,6 +121,25 @@ def test_dashboard_button_opens_the_grid_and_exit_closes_it(ctl, ui):
             ctl.request("session.close", sid)
 
 
+@pytest.mark.since("0.47.0")
+@pytest.mark.covers("ui:dashboard-toggle-button", "sidebar.mode", "session.flag")
+def test_dashboard_button_is_disabled_while_the_flagged_view_is_empty(ctl, ui):
+    """#1240: the button follows the check that the grid opens from."""
+    sid = _new(ctl)
+    try:
+        ui.find("dashboard-toggle-button", role="button", enabled=True)
+        assert_ok(ctl.request("sidebar.mode", mode="flagged"))
+        ui.find("dashboard-toggle-button", role="button", enabled=False)
+        assert_ok(ctl.request("session.flag", sid, mode="on"))
+        ui.click(ui.find("dashboard-toggle-button", role="button", enabled=True))
+        tree = ctl.wait_tree(lambda tree: tree["tree"].get("dashboardMembers"))
+        assert tree["tree"]["dashboardMembers"] == [f"{sid}:left"]
+    finally:
+        ctl.request("dashboard", close=True)
+        ctl.request("sidebar.mode", mode="tree")
+        ctl.request("session.close", sid)
+
+
 @pytest.mark.covers(
     "ui:dashboard-overlay-cover", "ui:dashboard-overlay-cover-source", "ui:dashboard-overlay-cover-title"
 )

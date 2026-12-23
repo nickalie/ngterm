@@ -81,6 +81,8 @@ bitflags! {
         const CAN_GO_BACK = 1 << 33;
         /// It has one ahead (upstream's `canGoForward`).
         const CAN_GO_FORWARD = 1 << 34;
+        /// The MRU grid has a recent terminal session in scope to open over (upstream's `hasDashboardContent`).
+        const HAS_DASHBOARD_CONTENT = 1 << 35;
     }
 }
 
@@ -328,6 +330,9 @@ impl PaletteCommand {
             }
             Self::OpenRemoteWindow => context.has(PaletteFacts::HAS_REMOTES),
             Self::DetachedSessions => context.has(PaletteFacts::REMOTE_WINDOW | PaletteFacts::REMOTE_HAS_DETACHED),
+            Self::Dashboard => context
+                .facts
+                .intersects(PaletteFacts::DASHBOARD_OPEN | PaletteFacts::HAS_DASHBOARD_CONTENT),
             _ => true,
         }
     }
@@ -621,7 +626,8 @@ mod tests {
         .union(F::HAS_SESSIONS)
         .union(F::HAS_ROOT_WORKSPACE)
         .union(F::CAN_GO_BACK)
-        .union(F::CAN_GO_FORWARD);
+        .union(F::CAN_GO_FORWARD)
+        .union(F::HAS_DASHBOARD_CONTENT);
 
     /// The commands whose menu item carries no modal term at all.
     const COVER_PROOF: [PaletteCommand; 8] = [
@@ -1390,6 +1396,16 @@ mod tests {
             | F::HAS_CURRENT_WORKSPACE
             | F::TERMINAL_ZOOM_ACTIVE
             | F::DASHBOARD_OPEN)));
+    }
+
+    /// Upstream's `dashboardNeedsContentToOpenButAlwaysClosesAnOpenGrid`.
+    #[test]
+    fn the_dashboard_needs_content_to_open_but_always_closes_an_open_grid() {
+        let empty = ctx(LIVE - F::HAS_DASHBOARD_CONTENT);
+        assert!(PaletteCommand::Dashboard.is_visible(&empty), "stays listed, inert");
+        assert!(!PaletteCommand::Dashboard.is_enabled(&empty));
+        assert!(PaletteCommand::Dashboard.is_enabled(&ctx(F::HAS_DASHBOARD_CONTENT)));
+        assert!(PaletteCommand::Dashboard.is_enabled(&ctx(F::DASHBOARD_OPEN)));
     }
 
     #[test]

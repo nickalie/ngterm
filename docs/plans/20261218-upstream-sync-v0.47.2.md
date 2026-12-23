@@ -396,10 +396,10 @@ kinds `progress` and `job.progress`; `since("0.46.0")`.
 **ngterm's own:** none.
 **Conformance:** the MRU grid with page sessions, the flagged view and the workspace filter; `since("0.47.0")`.
 
-- [ ] `recent_sessions` takes 9 sessions before the page sessions drop out, so the grid loses cells. Filter first.
-- [ ] The MRU grid follows the flagged view and the workspace filter. The menu item and the palette row are off when
+- [x] `recent_sessions` takes 9 sessions before the page sessions drop out, so the grid loses cells. Filter first.
+- [x] The MRU grid follows the flagged view and the workspace filter. The menu item and the palette row are off when
   the grid has nothing to show, but they always close an open grid.
-- [ ] Checks: `cargo test` and clippy for `ngterm-core`, `ngterm-gpui`; new tests for the new code, with the Swift
+- [x] Checks: `cargo test` and clippy for `ngterm-core`, `ngterm-gpui`; new tests for the new code, with the Swift
   cases named above; the conformance cases of the Conformance line; the Windows and macOS jobs of CI for the code that
   is different on these OSes.
 

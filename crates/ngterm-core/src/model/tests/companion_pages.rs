@@ -5,7 +5,7 @@ use uuid::Uuid;
 
 use super::overlay_visibility::{page, program};
 use super::support::{add, ids};
-use crate::dashboard::ResolvedDashboardTarget;
+use crate::dashboard::{MAX_CELLS, ResolvedDashboardTarget};
 use crate::html::{HtmlOverlay, HtmlSource, os_path};
 use crate::model::{
     AppStore, AskAlignment, AskStyle, CompanionOptions, CompanionRefusal, ConvertRefusal, NewSession, OverlayPane,
@@ -186,6 +186,25 @@ fn a_page_companion_has_no_dashboard_cell() {
     ]);
 
     assert_eq!(cells.iter().map(|cell| cell.session).collect::<Vec<_>>(), [g.parent]);
+}
+
+/// Upstream's `mruDashboardSkipsPageSessionsWithoutLosingACell`.
+#[test]
+fn the_mru_dashboard_skips_page_sessions_without_losing_a_cell() {
+    let mut store = AppStore::new();
+    let work = store.add_workspace("work");
+    let mut terminals: Vec<Uuid> = (0..MAX_CELLS)
+        .map(|at| add(&mut store, work, &format!("/t{at}")))
+        .collect();
+    let shown = store
+        .add_page_companion(terminals[0], page("/tmp/p.html"), PageCompanionOptions::default(), HOME)
+        .expect("the page companion is created");
+    store.select_session(Some(shown));
+
+    let cells = store.dashboard_mru_members(MAX_CELLS);
+
+    terminals.reverse();
+    assert_eq!(cells.iter().map(|cell| cell.session).collect::<Vec<_>>(), terminals);
 }
 
 #[test]

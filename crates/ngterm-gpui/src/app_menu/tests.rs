@@ -3,7 +3,7 @@
 
 use ngterm_core::keymap::{BuiltinAction, KeymapOs, parse_keymap};
 use ngterm_core::menu_lists::MenuListAction;
-use ngterm_core::model::WindowLibrary;
+use ngterm_core::model::{SidebarMode, WindowLibrary};
 use ngterm_core::palette_catalog::{PaletteCommand, PaletteContext, PaletteFacts};
 use ngterm_core::persist::AppSettings;
 use ngterm_core::{Core, CoreConfig, CoreState};
@@ -356,6 +356,20 @@ fn delete_window_disables_with_the_last_window_and_a_cover_disables_the_rest() {
         !find(&menu, &format!("window-{window}")).enabled,
         "Open Window stands down under a cover"
     );
+}
+
+#[test]
+fn the_dashboard_item_disables_while_the_flagged_view_is_empty() {
+    let (mut core, window) = seeded();
+    let id = PaletteCommand::Dashboard.id();
+    assert!(find(&AppMenu::of(&core, window), id).enabled);
+    let store = core.library_mut().store_mut(window).unwrap();
+    store.set_sidebar_mode(SidebarMode::Flagged);
+    assert!(!find(&AppMenu::of(&core, window), id).enabled);
+    let store = core.library_mut().store_mut(window).unwrap();
+    let session = store.sessions().next().unwrap().id();
+    store.set_flag(true, session);
+    assert!(find(&AppMenu::of(&core, window), id).enabled);
 }
 
 #[test]

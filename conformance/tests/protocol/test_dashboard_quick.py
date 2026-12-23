@@ -128,6 +128,48 @@ def test_dashboard_mru_takes_the_recent_sessions(app, ctl):
     _closed(ctl)
 
 
+@pytest.mark.since("0.47.0")
+@pytest.mark.covers("dashboard", "session.companion.page", "field:tree.dashboardMembers")
+def test_dashboard_mru_keeps_nine_cells_beside_a_recent_page_session(app, ctl):
+    """`AppStoreRecencyTests.mruDashboardSkipsPageSessionsWithoutLosingACell` (#1237): a page session has no cell and
+    takes no place of the nine."""
+    terminals = [_new(ctl) for _ in range(9)]
+    file = ctl.instance.root / "recent.html"
+    file.write_text("<!doctype html><title>recent</title><p>page</p>", encoding="utf-8")
+    page = assert_ok(ctl.request("session.companion.page", terminals[0], html=str(file)))["id"]
+    assert_ok(ctl.request("session.select", page))
+    _open(ctl, mru=True)
+    assert _top(ctl)["dashboardMembers"] == [f"{sid}:left" for sid in reversed(terminals)]
+    _closed(ctl)
+
+
+@pytest.mark.since("0.47.0")
+@pytest.mark.covers("dashboard", "sidebar.mode", "session.flag", "workspace.focus", "field:tree.dashboardMembers")
+def test_dashboard_mru_follows_the_flagged_view_and_the_workspace_filter(app, ctl):
+    """`AppStoreRecencyTests.mruDashboardFollowsTheFocusFilter` (#1238), and the flagged view: the grid takes the
+    sessions that the sidebar shows, none is the empty window's error, and explicit ids are not limited."""
+    first = _new(ctl)
+    other = assert_ok(ctl.request("workspace.new", name="mru-scope"))["id"]
+    second = assert_ok(ctl.request("session.new", workspace=other))["id"]
+    ctl.wait_mounted(second, "left")
+
+    assert_ok(ctl.request("workspace.focus", other, mode="on"))
+    _open(ctl, mru=True)
+    assert _top(ctl)["dashboardMembers"] == [f"{second}:left"]
+    _open(ctl, targets=[first])
+    assert _top(ctl)["dashboardMembers"] == [f"{first}:left"]
+    _closed(ctl)
+    assert_ok(ctl.request("workspace.focus", other, mode="off"))
+
+    assert_ok(ctl.request("sidebar.mode", mode="flagged"))
+    assert_error(ctl.request("dashboard", mru=True), "no recent sessions")
+    assert_absent(_top(ctl), *DASHBOARD_FIELDS)
+    assert_ok(ctl.request("session.flag", first, mode="on"))
+    _open(ctl, mru=True)
+    assert _top(ctl)["dashboardMembers"] == [f"{first}:left"]
+    _closed(ctl)
+
+
 @pytest.mark.covers("dashboard", "surface.zoom", "field:tree.zoomedSurface", "field:tree.dashboardMembers")
 @pytest.mark.usefixtures("no_dashboard")
 def test_dashboard_and_terminal_zoom_replace_each_other(ctl):

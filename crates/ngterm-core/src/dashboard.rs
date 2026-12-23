@@ -461,7 +461,8 @@ impl AppStore {
         self.dashboard_members(&targets, limit)
     }
 
-    /// The cells of the most recently used sessions, `limit` bounding both the sessions taken and the cells.
+    /// The cells of the most recently used sessions in the navigation scope, `limit` bounding both the sessions taken
+    /// and the cells.
     #[must_use]
     pub fn dashboard_mru_members(&self, limit: usize) -> Vec<DashboardMember> {
         self.dashboard_members_for_ids(&self.recent_sessions(limit), limit).0

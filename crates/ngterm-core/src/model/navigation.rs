@@ -7,6 +7,7 @@ use std::collections::HashSet;
 
 use uuid::Uuid;
 
+use super::companions::SessionContent;
 use super::session::{AgentIndicator, AgentStatus, Session};
 use super::store::{AppStore, Location, WorkspaceStep};
 use super::workspace::SidebarMode;
@@ -127,11 +128,16 @@ pub(crate) fn wrapped(index: usize, step: isize, count: usize) -> usize {
 }
 
 impl AppStore {
-    /// Up to `limit` most recently used session ids across all workspaces, most recent first, skipping closed ones
-    /// (`dashboard --mru`).
+    /// Up to `limit` most recently used terminal session ids in the visible navigation scope, most recent first
+    /// (`dashboard --mru`). Page sessions, which have no cell, drop out before the limit.
     #[must_use]
     pub fn recent_sessions(&self, limit: usize) -> Vec<Uuid> {
-        let valid: HashSet<Uuid> = self.sessions().map(Session::id).collect();
+        let valid: HashSet<Uuid> = self
+            .navigable_sessions()
+            .into_iter()
+            .filter(|session| session.content() == SessionContent::Terminal)
+            .map(Session::id)
+            .collect();
         self.session_recency.top(limit, |id| valid.contains(id))
     }
 

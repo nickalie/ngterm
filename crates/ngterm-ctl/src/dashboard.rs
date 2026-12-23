@@ -45,7 +45,8 @@ pub struct Dashboard {
 
     #[arg(
         long,
-        help = "Populate the grid from the window's most-recently-used sessions (up to 9)."
+        help = "Populate the grid from the window's most-recently-used sessions, limited to the flagged view or \
+                workspace filter while one is on (up to 9)."
     )]
     mru: bool,
 

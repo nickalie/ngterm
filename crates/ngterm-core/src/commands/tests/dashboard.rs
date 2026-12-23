@@ -8,8 +8,12 @@ use serde_json::json;
 use uuid::Uuid;
 
 use super::{Fixture, UNKNOWN, args, failure, wire};
+use crate::app_actions::ActionOrigin;
 use crate::dashboard::{DashboardMember, Direction};
-use crate::model::StatusPane;
+use crate::keymap::BuiltinAction;
+use crate::modal::PendingPick;
+use crate::model::{SidebarMode, StatusPane};
+use crate::palette_catalog::PaletteCommand;
 use crate::persist::AppSettings;
 use crate::zoom::{SurfaceId, ZoomSurface};
 
@@ -350,6 +354,65 @@ fn mru_without_recent_sessions_is_refused() {
         open(&mut fixture, |a| a.mru = Some(true)),
         failure("no recent sessions")
     );
+}
+
+#[test]
+fn an_empty_flagged_view_opens_no_mru_grid_but_an_open_grid_still_closes() {
+    let mut fixture = Fixture::new(1);
+    let window = fixture.window;
+    let flagged = fixture.sessions[0];
+    let enabled = |fixture: &Fixture| {
+        let row = PaletteCommand::Dashboard.is_enabled(&fixture.core.palette_context(window));
+        let button = fixture
+            .core
+            .titlebar(window)
+            .dashboard
+            .expect("the button shows")
+            .enabled;
+        (row, button)
+    };
+    let toggle = |fixture: &mut Fixture| {
+        fixture
+            .core
+            .perform_builtin(ActionOrigin { window, quick: false }, BuiltinAction::Dashboard);
+    };
+    assert_eq!(enabled(&fixture), (true, true));
+
+    fixture.store_mut().unwrap().set_sidebar_mode(SidebarMode::Flagged);
+    assert_eq!(enabled(&fixture), (false, false));
+    assert_eq!(
+        open(&mut fixture, |a| a.mru = Some(true)),
+        failure("no recent sessions")
+    );
+    toggle(&mut fixture);
+    assert_closed(&fixture);
+
+    // explicit ids are not scoped, and the grid stays its own escape hatch
+    assert!(open_ids(&mut fixture, &[wire(flagged)]).ok);
+    assert!(enabled(&fixture).0, "the open grid can always be closed");
+    toggle(&mut fixture);
+    assert_closed(&fixture);
+
+    fixture.store_mut().unwrap().set_flag(true, flagged);
+    assert_eq!(enabled(&fixture), (true, true));
+    toggle(&mut fixture);
+    assert_eq!(members(&fixture), Some(vec![left(flagged)]));
+}
+
+#[test]
+fn a_pending_picker_disables_the_dashboard_button() {
+    let mut fixture = Fixture::new(0);
+    let window = fixture.window;
+    let pick = PendingPick {
+        id: "covering".into(),
+        items: Vec::new(),
+        prompt: None,
+        query: None,
+        allow_custom: false,
+        selection: None,
+    };
+    fixture.core.modals.open_pick(window, pick).unwrap();
+    assert!(!fixture.core.titlebar(window).dashboard.unwrap().enabled);
 }
 
 #[test]

@@ -403,7 +403,11 @@ fn no_session_disables_the_session_buttons_and_titles_ngterm() {
     assert_eq!(bar.label.title, "Ngterm");
     assert!(!bar.scratch.unwrap().enabled);
     assert!(!bar.split.unwrap().enabled);
-    assert_eq!(bar.dashboard, Some(Button { enabled: false }));
+    assert_eq!(
+        bar.dashboard,
+        Some(Button { enabled: true }),
+        "a recent session fills the grid without a selection"
+    );
     assert_eq!(bar.quick_terminal, Some(Button { enabled: true }));
 }
 

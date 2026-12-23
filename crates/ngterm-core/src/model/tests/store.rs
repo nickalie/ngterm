@@ -605,6 +605,28 @@ fn recent_sessions_spans_workspaces_and_skips_closed() {
     assert_eq!(store.recent_sessions(9), [a], "a closed session drops out");
 }
 
+/// Upstream's `mruDashboardFollowsTheFocusFilter`, with the flagged view beside it.
+#[test]
+fn recent_sessions_follow_the_workspace_filter_and_the_flagged_view() {
+    let mut store = AppStore::new();
+    let work = store.add_workspace("work");
+    let personal = store.add_workspace("personal");
+    let in_set = add(&mut store, work, "/a");
+    let hidden = add(&mut store, personal, "/b");
+    store.select_session(Some(hidden));
+    store.set_focus_membership(work, true);
+    store.set_focus_enabled(true);
+    assert_eq!(store.recent_sessions(9), [in_set], "the current session counts");
+
+    store.clear_focus();
+    store.set_sidebar_mode(SidebarMode::Flagged);
+    assert!(store.recent_sessions(9).is_empty(), "nothing is flagged");
+    store.set_flag(true, hidden);
+    assert_eq!(store.recent_sessions(9), [hidden]);
+    store.set_sidebar_mode(SidebarMode::Tree);
+    assert_eq!(store.recent_sessions(9).len(), 2);
+}
+
 #[test]
 fn navigable_recent_sessions_excludes_current_and_uses_visible_scope() {
     let mut store = AppStore::new();

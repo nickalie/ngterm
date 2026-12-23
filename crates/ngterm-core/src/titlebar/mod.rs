@@ -463,7 +463,9 @@ impl Core {
         // this window's own covers, the set the palette's modal fact holds for it
         let covered = modal || self.zoom_target(window).is_some() || self.dashboard(window).is_some();
         let overlay_toggle = shows(InterfaceElement::OverlayToggle).then(|| OverlayToggleButton::of(active, covered));
-        let dashboard = shows(InterfaceElement::Dashboard).then_some(Button { enabled: has_session });
+        let dashboard = shows(InterfaceElement::Dashboard).then(|| Button {
+            enabled: !modal && store.is_some_and(|store| !store.recent_sessions(1).is_empty()),
+        });
         let quick_terminal = shows(InterfaceElement::QuickTerminal).then_some(Button { enabled: !modal });
         let custom_commands = shows(InterfaceElement::CustomCommands).then(|| Button {
             enabled: has_session && !modal && !self.keymap().commands().is_empty(),
