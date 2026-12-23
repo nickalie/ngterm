@@ -336,3 +336,17 @@ def test_a_picker_that_opens_during_the_ssh_wait_stays_and_a_banner_names_the_bl
         )
         ui.find(_item(ui, "alpha"))
         assert not ui.all(_item(ui, made["waits"])), ui.tree_dump()
+
+
+@pytest.mark.since("0.47.0")
+@pytest.mark.covers("ui:pick-palette", "ui:palette-item-{item}", "remote.list")
+def test_the_host_picker_leaves_out_this_machine(launch, remote_origin, ui_for):
+    """The origin is the one host left, so the picker lists its sessions and asks for no host."""
+    viewer = _viewer(launch, remote_origin, "127.0.0.1 This one")
+    ui = _shown(ui_for, viewer)
+    entries = assert_ok(viewer.request("remote.list"))["remotes"]["entries"]
+    assert [entry.get("self") for entry in entries] == [True, None], entries
+
+    _open_picker(ui, NEW_SESSION)
+
+    assert ui.all(_item(ui, "127.0.0.1")) == []

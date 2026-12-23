@@ -117,6 +117,23 @@ fn remote_hosts(remote: &Remote) -> Vec<String> {
         .collect()
 }
 
+/// `remotes.conf` is this machine's, whatever window is in front.
+#[test]
+fn remote_list_in_front_of_a_remote_window_answers_this_machines_file() {
+    let (mut remote, _config) = viewer("box Server\n");
+    let local = remote.fixture.window;
+    remote.fixture.core.open_remote_window_menu(local);
+    remote.answered();
+    let frontmost = remote.fixture.core.library().active_window_id().unwrap();
+    assert!(remote.fixture.core.library().is_remote_window(frontmost));
+    let list = Command::Remote(ngterm_proto::command::RemoteCmd::List);
+    let response = remote.fixture.send(list, None, Args::default());
+    assert_eq!(
+        response.result.unwrap()["remotes"]["entries"],
+        serde_json::json!([{"destination": "box", "label": "Server"}])
+    );
+}
+
 // MARK: - File ▸ Open Remote Window…
 
 #[test]

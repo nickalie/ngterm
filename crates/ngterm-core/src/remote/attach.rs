@@ -25,6 +25,7 @@ use super::origin_sessions::{CreateRun, NEW_SESSION, NEW_SESSION_ID};
 use super::peer::RemotePeer;
 use super::remotes::{RemoteEntry, diagnostics_banner_body};
 use super::ssh::attach_pane_command;
+use super::this_machine::SelfCheck;
 use super::tree::{self, RemoteCommandResult};
 use super::viewer::{Answer, run_listing_off_thread, run_tree_off_thread, take_answer};
 use crate::Core;
@@ -633,6 +634,21 @@ pub(super) struct ActionPanel<'a> {
     pub(super) session: Uuid,
 }
 
+/// A File menu action that asks for a host, waiting until the hosts are checked for this machine.
+#[derive(Debug)]
+pub(crate) enum HostMenu {
+    Attach {
+        window: Uuid,
+    },
+    NewSession {
+        window: Uuid,
+        destination: super::session_new_run::Destination,
+    },
+    OpenWindow {
+        window: Uuid,
+    },
+}
+
 /// One File ▸ Attach Remote (upstream's `attachRemote` task with its `RemoteAttachHud`) or a remote row's New Session
 /// or Duplicate Session in progress.
 #[derive(Debug)]
@@ -792,10 +808,39 @@ impl Core {
         self.remote.remotes.path()
     }
 
-    /// The hosts `remotes.conf` listed at its last read; an unreadable file reads as none.
+    /// The hosts other than this machine that `remotes.conf` listed at its last read; an unreadable file reads as none.
     #[must_use]
     pub fn configured_remotes(&self) -> &[RemoteEntry] {
-        self.remote.remotes.entries()
+        self.remote.remotes.others()
+    }
+
+    /// Finds with `check` which hosts of `remotes.conf` are this machine, from now on; without one none is. Settle
+    /// afterwards: the answer comes with a remote tick.
+    pub fn set_self_check(&mut self, check: SelfCheck) {
+        self.remote.remotes.set_self_check(check);
+    }
+
+    /// Whether `menu` must wait for the check for this machine, which then runs it ([`Core::advance_host_menus`]).
+    pub(super) fn host_menu_waits(&mut self, menu: HostMenu) -> bool {
+        let waits = !self.remote.remotes.settled();
+        if waits {
+            self.remote.host_menus.push(menu);
+        }
+        waits
+    }
+
+    /// Publishes the hosts whose check ended, then runs the menu actions that waited for it.
+    pub(crate) fn advance_host_menus(&mut self) {
+        if !self.remote.remotes.settled() {
+            return;
+        }
+        for menu in std::mem::take(&mut self.remote.host_menus) {
+            match menu {
+                HostMenu::Attach { window } => self.attach_remote(window),
+                HostMenu::NewSession { window, destination } => self.new_remote_session_at(window, destination),
+                HostMenu::OpenWindow { window } => self.open_remote_window_menu(window),
+            }
+        }
     }
 
     /// The launch step: reads `remotes.conf` and posts its problems banner when the file is already broken, as
@@ -840,7 +885,10 @@ impl Core {
     }
 
     fn attach_remote_scoped(&mut self, window: Uuid, scope: AttachScope) {
-        if !self.library().is_open(window) || self.modal_pending(window) {
+        if !self.library().is_open(window)
+            || self.modal_pending(window)
+            || (scope == AttachScope::All && self.host_menu_waits(HostMenu::Attach { window }))
+        {
             return;
         }
         let remotes = self.configured_remotes().to_vec();

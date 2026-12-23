@@ -901,7 +901,7 @@ it no longer does:
 | `update-available` (#1029), an icon at the title bar's far right while Sparkle leaves a scheduled find to it | the id of ngterm's titlebar update button while an update waits ("Install Update"; `update-status` in its other states); Settings ▸ Interface ▸ Update available hides the button in every state, and an automatic find made while it is hidden opens its alert. "Restart to update?" is not ported: ngterm's Install Update restarts the app itself (`ngterm-gpui`'s `updater.rs`) |
 | `update.check is not available on agterm-server` | the same refusal naming `ngterm-headless` (`ngterm-core`'s `commands/headless.rs`) |
 | `session.close.checked is not available on agterm-server`, `remote.list is not available on agterm-server` | the same refusals naming `ngterm-headless` (`ngterm-core`'s `commands/headless.rs`) |
-| `remote list` help: the entry `that is this Mac`, `reaches this Mac's own sshd` | the same help naming `this machine` (`ngterm-ctl`'s `remote.rs`) |
+| `remote list` help: the entry `that is this Mac`, `reaches this Mac's own sshd`, and its line's `(this Mac)` | the same texts naming `this machine` (`ngterm-ctl`'s `remote.rs`) |
 | `phone` help: `the agterm iPhone app` | the same help naming `the ngterm phone app`, since ngterm has an Android app too (`ngterm-ctl`'s `phone.rs`) |
 | `ask --agent-question` help: `while nobody is at a Mac` | `while nobody is at a desktop` (`ngterm-ctl`'s `ask.rs`) |
 | `keymap check`: `could not read FILE: ` and Foundation's `localizedDescription` (#1163) | `could not read FILE: ` and the OS's own text for a file that cannot be read, `not UTF-8` for a file that is not UTF-8 (`ngterm-ctl`'s `keymap.rs`) |

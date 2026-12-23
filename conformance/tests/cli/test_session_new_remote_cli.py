@@ -108,6 +108,33 @@ def test_the_workspace_name_cwd_and_command_reach_the_origins_session(adapter, r
 
 
 @HEADLESS
+@pytest.mark.since("0.47.0")
+@pytest.mark.covers("cli:session new", "session.remote.new")
+@pytest.mark.parametrize("place", ["id", "root"])
+def test_an_existing_workspace_of_the_origin_takes_the_session_and_the_viewer_keeps_its_selection(
+    adapter, remote_origin, remote_viewer, place
+):
+    origin, viewer = Ctl(remote_origin.instance), remote_viewer
+    named = assert_ok(origin.request("workspace.new", name="cli-remote-existing"))["id"]
+    count = len(workspaces(origin.tree()))
+    selected = assert_ok(viewer.request("session.new"))["id"]
+
+    row_id = _created(_new(_cli(adapter, viewer), remote_origin.host, "--no-select", "--workspace",
+                           named if place == "id" else "root"))
+
+    tree = viewer.tree()
+    assert find_session(tree, row_id)["active"] is False
+    assert find_session(tree, selected)["active"] is True
+    sid = _origin_session(origin, find_session(tree, row_id))
+    origin_ws = _workspace_of(origin.tree(), sid)
+    if place == "id":
+        assert origin_ws["id"] == named
+        assert len(workspaces(origin.tree())) == count, "no workspace is created"
+    else:
+        assert origin_ws.get("root") is True, origin_ws
+
+
+@HEADLESS
 @pytest.mark.covers("cli:session new", "session.remote.new")
 def test_window_names_the_viewer_window_the_row_lands_in(adapter, remote_origin, remote_viewer):
     viewer = remote_viewer

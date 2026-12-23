@@ -108,7 +108,6 @@ def test_help_lists_the_v047_subcommands_and_options(cli):
     [
         *UNBUILT_EVERYWHERE,
         pytest.param(["sidebar", "workspace-weight", "bold"], "sidebar.workspace-weight", None, id="workspace-weight"),
-        pytest.param(["remote", "list"], "remote.list", None, id="remote-list"),
     ],
 )
 def test_a_command_registered_ahead_of_its_feature_is_refused_by_name(cli, ctl, row, argv, command, stdin):

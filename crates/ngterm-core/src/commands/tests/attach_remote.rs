@@ -6,8 +6,8 @@ use std::path::{Path, PathBuf};
 use std::sync::{Arc, Condvar, Mutex};
 use std::time::{Duration, Instant};
 
-use ngterm_proto::command::SessionCmd;
-use ngterm_proto::{Command, ControlPickOutcome, ControlPickResult, Request};
+use ngterm_proto::command::{RemoteCmd, SessionCmd};
+use ngterm_proto::{Args, Command, ControlPickOutcome, ControlPickResult, Request, Response};
 use serde_json::json;
 use uuid::Uuid;
 
@@ -392,6 +392,179 @@ fn a_config_directory_switch_reads_the_new_file_and_reports_nothing() {
         "the file of the directory switched to"
     );
     assert!(remotes_banners(&mut attach).is_empty(), "a switch never reports");
+}
+
+// MARK: - this machine
+
+/// A check for this machine that answers when the test lets it.
+struct GatedCheck {
+    asked: std::sync::mpsc::Receiver<Vec<String>>,
+    answers: std::sync::mpsc::Sender<Vec<&'static str>>,
+}
+
+impl GatedCheck {
+    fn install(core: &mut Core) -> Self {
+        let (ask, asked) = std::sync::mpsc::channel();
+        let (answers, given) = std::sync::mpsc::channel::<Vec<&'static str>>();
+        let given = Mutex::new(given);
+        core.set_self_check(Arc::new(move |destinations| {
+            ask.send(destinations.to_vec()).unwrap();
+            let found = given.lock().unwrap().recv_timeout(Duration::from_secs(10)).unwrap();
+            found.into_iter().map(str::to_owned).collect()
+        }));
+        Self { asked, answers }
+    }
+
+    fn asked(&self) -> Vec<String> {
+        self.asked.recv_timeout(Duration::from_secs(10)).unwrap()
+    }
+
+    fn answer(&self, this_machine: &[&'static str]) {
+        self.answers.send(this_machine.to_vec()).unwrap();
+    }
+}
+
+fn list_remotes(core: &mut Core) -> serde_json::Value {
+    let response = core.dispatch(&Request::new(Command::Remote(RemoteCmd::List)));
+    serde_json::to_value(response).unwrap()
+}
+
+#[test]
+fn remote_list_gives_the_file_in_order_and_marks_this_machine_once_the_check_ends() {
+    let mut attach = Attach::new(Some("studio Mac Studio\numbp Laptop\nmini\n"));
+    let check = GatedCheck::install(attach.core());
+    assert_eq!(check.asked(), ["studio", "umbp", "mini"]);
+    check.answer(&["umbp"]);
+    assert_eq!(
+        list_remotes(attach.core()),
+        json!({"ok": true, "result": {"remotes": {"entries": [
+            {"destination": "studio", "label": "Mac Studio"},
+            {"destination": "umbp", "label": "Laptop", "self": true},
+            {"destination": "mini", "label": "mini"},
+        ]}}})
+    );
+    // an edit is checked again, and the list never shows its entries unchecked
+    replace(&attach.remotes_file(), "umbp\nbox\n");
+    attach.core().refresh_remotes(true);
+    assert_eq!(check.asked(), ["umbp", "box"]);
+    assert_eq!(
+        attach.destinations(),
+        ["studio", "mini"],
+        "the last list stays until then"
+    );
+    check.answer(&["box"]);
+    assert_eq!(
+        list_remotes(attach.core())["result"]["remotes"]["entries"],
+        json!([{"destination": "umbp", "label": "umbp"}, {"destination": "box", "label": "box", "self": true}])
+    );
+    assert_eq!(attach.destinations(), ["umbp"]);
+}
+
+#[test]
+fn remote_list_takes_no_target_or_window() {
+    let mut attach = Attach::new(Some("studio\n"));
+    let list = Command::Remote(RemoteCmd::List);
+    let refusal = Response::failure("remote.list takes no target or --window");
+    assert_eq!(attach.fixture.send(list, Some("active"), Args::default()), refusal);
+    let windowed = args(|a| a.window = Some("active".to_owned()));
+    assert_eq!(attach.fixture.send(list, None, windowed), refusal);
+}
+
+#[test]
+fn a_network_change_checks_the_same_entries_again() {
+    let mut attach = Attach::new(Some("umbp\nmini\n"));
+    let check = GatedCheck::install(attach.core());
+    check.asked();
+    check.answer(&[]);
+    attach.drive("the first check", |a| !a.fixture.core.remote.remotes.checking());
+    assert_eq!(attach.destinations(), ["umbp", "mini"]);
+    attach.core().retry_remote_links_now(Instant::now());
+    assert_eq!(check.asked(), ["umbp", "mini"]);
+    assert!(
+        attach.fixture.core.remote_wake().is_some(),
+        "a tick collects the answer"
+    );
+    check.answer(&["umbp"]);
+    attach.drive("the second check", |a| a.destinations() == ["mini"]);
+}
+
+#[test]
+fn a_check_that_dies_leaves_every_entry_a_remote() {
+    let mut attach = Attach::new(Some("umbp\n"));
+    attach.core().set_self_check(Arc::new(|_| panic!("the check dies")));
+    attach.drive("the check ends", |a| !a.fixture.core.remote.remotes.checking());
+    assert_eq!(attach.destinations(), ["umbp"]);
+}
+
+#[test]
+fn the_menu_row_is_off_while_the_file_lists_this_machine_alone() {
+    let mut attach = Attach::new(Some("umbp\n"));
+    let window = attach.fixture.window;
+    let check = GatedCheck::install(attach.core());
+    check.answer(&["umbp"]);
+    attach.drive("the check ends", |a| !a.fixture.core.remote.remotes.checking());
+    assert!(
+        !attach
+            .fixture
+            .core
+            .palette_context(window)
+            .has(PaletteFacts::HAS_REMOTES)
+    );
+    attach.core().attach_remote(window);
+    attach.idle();
+    assert!(attach.pending().is_none());
+    assert!(attach.runner.hosts().is_empty());
+}
+
+#[test]
+fn attach_remote_waits_for_the_check_and_offers_the_other_machines() {
+    let mut attach = Attach::new(Some("studio\numbp\nmini\n"));
+    let window = attach.fixture.window;
+    let check = GatedCheck::install(attach.core());
+    attach.core().attach_remote(window);
+    attach.idle();
+    assert!(attach.pending().is_none(), "nothing is offered unchecked");
+    check.answer(&["umbp"]);
+    attach.drive("the host picker", |a| a.pending().is_some());
+    let offered: Vec<String> = attach
+        .pending()
+        .unwrap()
+        .items
+        .into_iter()
+        .map(|item| item.id)
+        .collect();
+    assert_eq!(offered, ["studio", "mini"]);
+}
+
+#[test]
+fn attach_remote_asks_nothing_when_one_other_machine_is_left() {
+    let mut attach = Attach::new(Some("umbp\nstudio\n"));
+    let window = attach.fixture.window;
+    let check = GatedCheck::install(attach.core());
+    check.answer(&["umbp"]);
+    attach.core().attach_remote(window);
+    attach.wait_for_runs(1);
+    assert_eq!(attach.runner.hosts(), ["studio"]);
+    attach.runner.answer(0, refused("no route"));
+}
+
+#[test]
+fn open_remote_window_waits_for_the_check_and_offers_the_other_machines() {
+    let mut attach = Attach::new(Some("studio\numbp\nmini\n"));
+    let window = attach.fixture.window;
+    let check = GatedCheck::install(attach.core());
+    attach.core().open_remote_window_menu(window);
+    assert!(attach.pending().is_none());
+    check.answer(&["umbp"]);
+    attach.drive("the host picker", |a| a.pending().is_some());
+    let offered: Vec<String> = attach
+        .pending()
+        .unwrap()
+        .items
+        .into_iter()
+        .map(|item| item.id)
+        .collect();
+    assert_eq!(offered, ["studio", "mini"]);
 }
 
 // MARK: - the connect timeout

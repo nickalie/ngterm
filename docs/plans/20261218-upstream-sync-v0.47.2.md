@@ -440,11 +440,11 @@ kinds `progress` and `job.progress`; `since("0.46.0")`.
 **ngterm's own:** the recipe `teleport-session` is not ported.
 **Conformance:** `result.remotes`, `--workspace` id or `root`, `--no-select`; `since("0.47.0")`.
 
-- [ ] `remote list` gives each host of the remotes file and marks the one that is this machine.
-- [ ] The pickers leave out this machine.
-- [ ] `session new --remote` accepts `--workspace` and `--no-select`. Find every user of the shared options list, as
+- [x] `remote list` gives each host of the remotes file and marks the one that is this machine.
+- [x] The pickers leave out this machine.
+- [x] `session new --remote` accepts `--workspace` and `--no-select`. Find every user of the shared options list, as
   memory of the last sync requires.
-- [ ] Checks: `cargo test` and clippy for `ngterm-core`, `ngterm-app`, `ngterm-gpui`, `ngterm-ctl`; new tests for the
+- [x] Checks: `cargo test` and clippy for `ngterm-core`, `ngterm-app`, `ngterm-gpui`, `ngterm-ctl`; new tests for the
   new code, with the Swift cases named above; the conformance cases of the Conformance line; the Windows and macOS
   jobs of CI for the code that is different on these OSes.
 

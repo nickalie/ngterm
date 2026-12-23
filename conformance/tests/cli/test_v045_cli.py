@@ -9,8 +9,8 @@ import re
 
 import pytest
 
-PLACEMENT = "--remote takes no --parent, --workspace, --create-workspace, --after or --before"
-CREATION = "--remote takes no --wait, --name, --no-select, --tint or --op-id"
+PLACEMENT = "--remote takes no --parent, --create-workspace, --after or --before"
+CREATION = "--remote takes no --wait, --name, --tint or --op-id"
 
 
 def _usage(result, message=None):
@@ -122,10 +122,10 @@ def test_the_page_steps_refuse_before_sending(cli, argv, message):
     [
         pytest.param(["--origin-window", "w1"], "--origin-window requires --remote", id="origin-window-alone"),
         pytest.param(["--remote", "mac", "--parent", "p1"], PLACEMENT, id="parent"),
-        pytest.param(["--remote", "mac", "--workspace", "w"], PLACEMENT, id="workspace"),
+        pytest.param(["--remote", "mac", "--workspace", "w", "--workspace-name", "n"],
+                     "use either --workspace or --workspace-name, not both", id="workspace"),
         pytest.param(["--remote", "mac", "--after", "a"], PLACEMENT, id="after"),
         pytest.param(["--remote", "mac", "--name", "n"], CREATION, id="name"),
-        pytest.param(["--remote", "mac", "--no-select"], CREATION, id="no-select"),
         pytest.param(["--remote", "mac", "--tint", "red"], CREATION, id="tint"),
     ],
 )

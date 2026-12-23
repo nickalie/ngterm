@@ -58,8 +58,45 @@ fn parse_trims_the_host_and_keeps_what_the_caller_named() {
             cwd: Some("/srv".to_owned()),
             command: Some("top".to_owned()),
             window: Some("w1".to_owned()),
+            ..RemoteSessionCreate::default()
         }
     );
+}
+
+#[test]
+fn parse_takes_an_origin_workspace_by_id_and_a_row_left_unselected() {
+    for workspace in ["root", "6F1C0D2E-0000-4000-8000-000000000001"] {
+        let parsed = RemoteSessionCreate::parse(&request(|a| {
+            a.workspace = Some(workspace.to_owned());
+            a.no_select = Some(true);
+        }))
+        .unwrap();
+        assert_eq!(
+            parsed,
+            RemoteSessionCreate {
+                host: "buildbox".to_owned(),
+                workspace: Some(workspace.to_owned()),
+                no_select: true,
+                ..RemoteSessionCreate::default()
+            }
+        );
+    }
+}
+
+#[test]
+fn parse_refuses_two_workspaces_and_one_that_is_no_id() {
+    let both = request(|a| {
+        a.workspace = Some("root".to_owned());
+        a.workspace_name = Some("dev".to_owned());
+    });
+    assert_eq!(refusal(&both), "use either --workspace or --workspace-name, not both");
+    for workspace in ["", " ", "a b"] {
+        assert_eq!(
+            refusal(&request(|a| a.workspace = Some(workspace.to_owned()))),
+            "--workspace must be a workspace id or root",
+            "{workspace:?}"
+        );
+    }
 }
 
 #[test]
@@ -103,10 +140,8 @@ fn parse_refuses_a_missing_host_and_one_ssh_cannot_take() {
 
 #[test]
 fn parse_refuses_placement_a_target_and_a_parent() {
-    let placement = "a remote session takes no target, workspace id or placement: it lands in the window's current \
-                     workspace";
-    let edits: [fn(&mut Args); 6] = [
-        |a| a.workspace = Some("w".to_owned()),
+    let placement = "a remote session takes no target or placement: it lands in the window's current workspace";
+    let edits: [fn(&mut Args); 5] = [
         |a| a.create_workspace = Some(true),
         |a| a.after = Some("a".to_owned()),
         |a| a.before = Some("b".to_owned()),
@@ -125,11 +160,10 @@ fn parse_refuses_placement_a_target_and_a_parent() {
 
 #[test]
 fn parse_refuses_creation_fields_the_row_cannot_carry_and_an_operation_id() {
-    let creation = "a remote session takes no --wait, --name, --no-select or tint";
-    let edits: [fn(&mut Args); 5] = [
+    let creation = "a remote session takes no --wait, --name or tint";
+    let edits: [fn(&mut Args); 4] = [
         |a| a.wait = Some(true),
         |a| a.name = Some("n".to_owned()),
-        |a| a.no_select = Some(true),
         |a| a.tint = Some("red".to_owned()),
         |a| a.tint_on = Some(vec!["name".to_owned()]),
     ];
@@ -158,6 +192,31 @@ fn arguments_name_the_desktop_window_and_keep_the_origins_selection() {
             "--workspace-name=dev",
             "--create-workspace",
             "--no-select"
+        ]
+    );
+}
+
+/// Upstream's `anExistingWorkspaceIsNamedByIdAndNeverCreated`.
+#[test]
+fn an_existing_workspace_is_named_by_id_and_never_created() {
+    let create = RemoteSessionCreate {
+        host: "srv".to_owned(),
+        cwd: Some("/w".to_owned()),
+        workspace: Some("root".to_owned()),
+        ..RemoteSessionCreate::default()
+    };
+    let origin = Origin::Desktop {
+        window: "W1".to_owned(),
+    };
+    assert_eq!(
+        create.arguments(&origin, Some("dev")),
+        [
+            "session",
+            "new",
+            "--window=W1",
+            "--workspace=root",
+            "--no-select",
+            "--cwd=/w"
         ]
     );
 }

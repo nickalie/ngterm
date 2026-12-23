@@ -9,8 +9,11 @@
 use std::collections::HashSet;
 use std::io;
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
+use std::sync::mpsc::{self, Receiver, TryRecvError};
 
 use super::connect_timeout::{self, ConnectTimeouts};
+use super::this_machine::SelfCheck;
 use super::tree::is_host;
 use crate::hooks::read_config_text;
 use crate::keymap::KeymapDiagnostic;
@@ -225,13 +228,39 @@ fn write_starter(path: &Path) -> io::Result<()> {
 }
 
 /// `remotes.conf` as the app follows it (upstream's `RemotesWatcher` without the file watch, which is the frontend's): the
-/// entries File ▸ Attach Remote lists and how many problems the file has, both read again on every refresh.
-#[derive(Debug, Clone, Default, PartialEq, Eq)]
+/// entries File ▸ Attach Remote lists and how many problems the file has, both read again on every refresh. With a
+/// [`SelfCheck`], new entries are published once a pass on a thread of its own told which are this machine; the last
+/// ones stay until then.
+#[derive(Default)]
 pub struct RemotesState {
     path: PathBuf,
     entries: Vec<RemoteEntry>,
+    /// The destinations of `entries` that are this machine.
+    this_machine: HashSet<String>,
+    /// `entries` without this machine.
+    others: Vec<RemoteEntry>,
+    self_check: Option<SelfCheck>,
+    pass: Option<Pass>,
     connect_timeouts: ConnectTimeouts,
     issue_count: usize,
+}
+
+/// The entries of the last read while their check for this machine runs.
+struct Pass {
+    entries: Vec<RemoteEntry>,
+    found: Receiver<HashSet<String>>,
+}
+
+impl std::fmt::Debug for RemotesState {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("RemotesState")
+            .field("path", &self.path)
+            .field("entries", &self.entries)
+            .field("this_machine", &self.this_machine)
+            .field("checking", &self.pass.is_some())
+            .field("issue_count", &self.issue_count)
+            .finish_non_exhaustive()
+    }
 }
 
 impl RemotesState {
@@ -253,6 +282,86 @@ impl RemotesState {
     #[must_use]
     pub fn entries(&self) -> &[RemoteEntry] {
         &self.entries
+    }
+
+    /// [`Self::entries`] without this machine.
+    #[must_use]
+    pub fn others(&self) -> &[RemoteEntry] {
+        &self.others
+    }
+
+    /// Whether `entry` is this machine.
+    #[must_use]
+    pub fn is_this_machine(&self, entry: &RemoteEntry) -> bool {
+        self.this_machine.contains(&entry.destination)
+    }
+
+    /// Checks the entries with `check` from now on.
+    pub(crate) fn set_self_check(&mut self, check: SelfCheck) {
+        self.self_check = Some(check);
+        self.recheck();
+    }
+
+    /// Checks the entries again, as this machine's addresses change with the network.
+    pub(crate) fn recheck(&mut self) {
+        let entries = self
+            .pass
+            .take()
+            .map_or_else(|| self.entries.clone(), |pass| pass.entries);
+        self.classify(entries);
+    }
+
+    /// Whether the entries of the last read are published with their check done, publishing them when it just ended.
+    pub(crate) fn settled(&mut self) -> bool {
+        let Some(pass) = &self.pass else {
+            return true;
+        };
+        let found = match pass.found.try_recv() {
+            Ok(found) => found,
+            Err(TryRecvError::Empty) => return false,
+            // the check died: its entries are better shown than lost
+            Err(TryRecvError::Disconnected) => HashSet::new(),
+        };
+        if let Some(pass) = self.pass.take() {
+            self.publish(pass.entries, found);
+        }
+        true
+    }
+
+    /// Whether a check runs.
+    pub(crate) fn checking(&self) -> bool {
+        self.pass.is_some()
+    }
+
+    /// Publishes `entries` once they are checked; a later call replaces a check that still runs.
+    fn classify(&mut self, entries: Vec<RemoteEntry>) {
+        self.pass = None;
+        let check = self.self_check.as_ref().filter(|_| !entries.is_empty());
+        let Some(check) = check.map(Arc::clone) else {
+            return self.publish(entries, HashSet::new());
+        };
+        let destinations: Vec<String> = entries.iter().map(|entry| entry.destination.clone()).collect();
+        let (sender, found) = mpsc::channel();
+        let started = std::thread::Builder::new()
+            .name("ngterm.remotes-check".to_owned())
+            .spawn(move || sender.send(check(&destinations)));
+        match started {
+            Ok(_) => self.pass = Some(Pass { entries, found }),
+            Err(error) => {
+                tracing::warn!(%error, "remotes.conf: no check for this machine");
+                self.publish(entries, HashSet::new());
+            }
+        }
+    }
+
+    fn publish(&mut self, entries: Vec<RemoteEntry>, this_machine: HashSet<String>) {
+        self.others = entries
+            .iter()
+            .filter(|entry| !this_machine.contains(&entry.destination))
+            .cloned()
+            .collect();
+        self.entries = entries;
+        self.this_machine = this_machine;
     }
 
     /// How many problems the file had at the last read: its parse diagnostics, or one when it exists and cannot be
@@ -293,7 +402,10 @@ impl RemotesState {
             connect_timeout::install(remotes.connect_timeouts.clone());
         }
         self.connect_timeouts = remotes.connect_timeouts;
-        self.entries = remotes.entries;
+        let last_read = self.pass.as_ref().map_or(&self.entries, |pass| &pass.entries);
+        if remotes.entries != *last_read {
+            self.classify(remotes.entries);
+        }
         self.issue_count = issues;
         (reporting && turned_bad).then_some(issues)
     }

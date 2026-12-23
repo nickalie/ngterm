@@ -1411,13 +1411,12 @@ fn a_command_registered_before_its_feature_says_so_and_exits_1() -> TestResult {
     let dir = short_dir()?;
     let socket = dir.path().join("ngterm.sock");
     let _server = serve_core(&socket)?;
-    let refusals: [(&[&str], &str); 5] = [
+    let refusals: [(&[&str], &str); 4] = [
         (&["sidebar", "workspace-weight", "bold"], "sidebar.workspace-weight"),
         (
             &["ask", "Where?", "--button", "a=A", "--agent-question", "--pane-id", "p"],
             "ask.agent",
         ),
-        (&["remote", "list"], "remote.list"),
         (&["question", "answer", "--pane-id", "p"], "question.answer"),
         (
             &["question", "presence", "--pane-id", "p", "--viewer", "v"],
@@ -1787,8 +1786,9 @@ USAGE: ngtermctl session new <options>
 OPTIONS:
   --cwd <cwd>             Working directory (defaults to $HOME).
   --workspace <workspace> Target workspace by id/prefix/active, or 'root' for
-                          top-level sessions (defaults to the current one).
-                          Excludes --workspace-name.
+                          top-level sessions (defaults to the current one);
+                          with --remote, a workspace on that host by id, or
+                          'root'. Excludes --workspace-name.
   --workspace-name <workspace-name>
                           Target workspace by name; errors if not found unless
                           --create-workspace. Mutually exclusive with
@@ -1817,7 +1817,8 @@ OPTIONS:
                           running ngterm or ngterm-headless) and attach it
                           here, in the window's current workspace;
                           --workspace-name names the workspace there, default
-                          the current one's name.
+                          the current one's name, and --workspace an existing
+                          one there by id, or 'root'.
   --origin-window <origin-window>
                           With --remote on a desktop ngterm: the window there
                           to create in, an id or unique prefix; needed when it

@@ -11,7 +11,7 @@ use super::origin_window::{self, OriginProbe, RemoteOrigin};
 use crate::Core;
 use crate::model::AppStore;
 use crate::pane_env::uuid_string;
-use crate::remote::attach::{AttachFlow, Picked};
+use crate::remote::attach::{AttachFlow, HostMenu, Picked};
 
 /// The heading of Open Remote Window's progress and failures.
 pub const OPEN_REMOTE_WINDOW: &str = "Open Remote Window";
@@ -58,7 +58,10 @@ impl Core {
     /// File ▸ Open Remote Window… from window `window`: the only `remotes.conf` entry opens at once, more are offered in
     /// the window's picker.
     pub fn open_remote_window_menu(&mut self, window: Uuid) {
-        if !self.library().is_open(window) || self.modal_pending(window) {
+        if !self.library().is_open(window)
+            || self.modal_pending(window)
+            || self.host_menu_waits(HostMenu::OpenWindow { window })
+        {
             return;
         }
         let remotes = self.configured_remotes().to_vec();

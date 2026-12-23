@@ -149,6 +149,13 @@ def test_remote_list_takes_no_window(cli):
 
 
 @pytest.mark.since("0.47.0")
+@pytest.mark.covers("cli:remote list", "remote.list")
+def test_remote_list_prints_that_the_file_lists_no_host(cli):
+    result = cli("remote", "list")
+    assert (result.returncode, result.stdout, result.stderr) == (0, "(no remotes)\n", ""), result.argv
+
+
+@pytest.mark.since("0.47.0")
 @pytest.mark.covers("cli:session close")
 @pytest.mark.parametrize(
     ("argv", "message"),

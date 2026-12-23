@@ -2,8 +2,8 @@
 //! `AppActions+RemoteAttach.swift` `newRemoteSession`): the host is asked what it is, a desktop origin's window is
 //! chosen, the origin's `ngtermctl session new` runs once over ssh (never retried, never done here; a far CLI too old
 //! for a command's `--attach-pending` gets the line once more without it, [`super::origin_line`]), the origin is
-//! listed until the session is attachable, and it attaches selected into the workspace that was current when the
-//! request or the action started, never retargeted. A created session that cannot be attached is named with its
+//! listed until the session is attachable, and it attaches, selected unless `--no-select` asks otherwise, into the
+//! workspace that was current when the request or the action started, never retargeted. A created session that cannot be attached is named with its
 //! `live attach` recovery.
 //!
 //! Each run is a [`NewRemoteRun`] stepped on the main loop: a control request waits on it ([`begin`]), the GUI's runs
@@ -14,7 +14,7 @@ use std::time::Duration;
 use ngterm_proto::{ControlResult, ControlWindowNode, PickItem, Request};
 use uuid::Uuid;
 
-use super::attach::{AttachFlow, Step as AttachStep};
+use super::attach::{AttachFlow, HostMenu, Step as AttachStep};
 use super::companions::{Answered, Step};
 use super::connect_timeout::after_connect;
 use super::origin_line::OriginLine;
@@ -347,7 +347,7 @@ impl Core {
             workspace,
             at: None,
             parent: None,
-            select: true,
+            select: !run.request.no_select,
         };
         done(
             self.attach_remote_session(&remote, &tree, &host, placement)
@@ -369,6 +369,21 @@ impl Core {
         let Some(destination) = self.workspace_destination(window) else {
             return;
         };
+        self.new_remote_session_at(window, destination);
+    }
+
+    /// File ▸ New Remote Session… for a row at `destination`.
+    pub(super) fn new_remote_session_at(&mut self, window: Uuid, destination: Destination) {
+        if !self.library().is_open(window) || self.modal_pending(window) {
+            return;
+        }
+        let menu = HostMenu::NewSession {
+            window,
+            destination: destination.clone(),
+        };
+        if self.host_menu_waits(menu) {
+            return;
+        }
         let remotes = self.configured_remotes().to_vec();
         let Some(first) = remotes.first() else {
             return;

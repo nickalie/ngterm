@@ -9,7 +9,8 @@
 //! - **The seam**: a platform's sources report [`LinkEvent`]s from threads of their own: the network's reachability
 //!   (every report, the first one being the state at start) and a resume from sleep. [`LinkRetries`] folds them into
 //!   retries (a report of the network available after an earlier report retries, as upstream's path monitor does; a
-//!   resume always does), each posting [`AppState::retry_remote_links`]. Nothing in the seam names GPUI or D-Bus, so
+//!   resume always does), each posting [`AppState::retry_remote_links`], which also checks again which `remotes.conf`
+//!   entries are this machine, as its addresses change with the network. Nothing in the seam names GPUI or D-Bus, so
 //!   macOS (`NWPathMonitor`, the wake notification) and Windows plug their own sources in beside Linux's.
 //! - **Linux** ([`dbus`]): `NetworkManager` on the system bus, else the desktop portal's network monitor on the session
 //!   bus, else the kernel's default routes over rtnetlink ([`routes`], gio's netlink monitor), else none, and the

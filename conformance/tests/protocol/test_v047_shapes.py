@@ -371,6 +371,46 @@ def test_remote_list_is_empty_without_a_remotes_file(ctl):
         assert_error(ctl.request("remote.list", target, **args), "remote.list takes no target or --window")
 
 
+@pytest.mark.since("0.47.0")
+@pytest.mark.covers("remote.list", "field:result.remotes")
+def test_remote_list_gives_the_file_in_order_and_marks_this_machine(ctl):
+    """An address that no machine has, this machine by its loopback address, and the same address on a port that no ssh
+    server of this machine has, as a container's forwarded port is."""
+    remotes = ctl.instance.state_dir / "config" / "remotes.conf"
+    remotes.parent.mkdir(exist_ok=True)
+    remotes.write_text("192.0.2.1 Studio\n127.0.0.1 Here\nssh://127.0.0.1:1\n")
+    expected = [
+        {"destination": "192.0.2.1", "label": "Studio"},
+        {"destination": "127.0.0.1", "label": "Here", "self": True},
+        {"destination": "ssh://127.0.0.1:1", "label": "ssh://127.0.0.1:1"},
+    ]
+    try:
+        ctl.wait_response("remote.list", None,
+                          lambda response: assert_ok(response) == {"remotes": {"entries": expected}})
+    finally:
+        remotes.unlink()
+    ctl.wait_response("remote.list", None, lambda response: assert_ok(response) == {"remotes": {"entries": []}})
+
+
+# -- session.remote.new
+
+
+@pytest.mark.since("0.47.0")
+@pytest.mark.covers("session.remote.new")
+@pytest.mark.parametrize(
+    ("args", "error"),
+    [
+        pytest.param({"workspace": "root", "workspaceName": "n"}, "use either --workspace or --workspace-name, not both",
+                     id="two-workspaces"),
+        pytest.param({"workspace": "a b"}, "--workspace must be a workspace id or root", id="no-workspace-id"),
+    ],
+)
+def test_remote_new_checks_the_origin_workspace_before_any_ssh(ctl, args, error):
+    before = session_ids(ctl.tree())
+    assert_error(ctl.request("session.remote.new", host="buildbox", **args), error)
+    assert session_ids(ctl.tree()) == before
+
+
 # -- sidebar.workspace-weight
 
 

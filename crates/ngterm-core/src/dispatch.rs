@@ -1056,8 +1056,8 @@ impl Core {
 #[cfg(test)]
 mod tests {
     use ngterm_proto::command::{
-        BrowserCmd, CatalogCmd, ConfigCmd, EventsCmd, HooksCmd, KeymapCmd, LiveCmd, RecentCmd, RestoreCmd, SidebarCmd,
-        ThemeCmd, UpdateCmd, WindowCmd, WorkspaceCmd,
+        BrowserCmd, CatalogCmd, ConfigCmd, EventsCmd, HooksCmd, KeymapCmd, LiveCmd, RecentCmd, RemoteCmd, RestoreCmd,
+        SidebarCmd, ThemeCmd, UpdateCmd, WindowCmd, WorkspaceCmd,
     };
     use serde_json::json;
 
@@ -1101,6 +1101,7 @@ mod tests {
         // app-global: an empty Recent Closed list reads back and clears; `recent.open` needs an open window
         Command::Recent(RecentCmd::List),
         Command::Recent(RecentCmd::Clear),
+        Command::Remote(RemoteCmd::List),
     ];
 
     /// A core with no updater (no frontend installed one) refuses `update.check` by name, with nothing changed.

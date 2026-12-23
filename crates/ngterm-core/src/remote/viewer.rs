@@ -373,6 +373,7 @@ impl Core {
         self.tick_respawn_watches();
         self.tick_restart_follows();
         self.tick_reconnects(now);
+        self.advance_host_menus();
         self.visiting(Self::advance_attach_flows);
         self.advance_catalog_picks();
         self.advance_origin_opens();
@@ -396,6 +397,7 @@ impl Core {
         let viewer = &self.remote.viewer;
         let (catalog_probing, catalogs) = self.catalog_wake();
         if catalog_probing
+            || self.remote.remotes.checking()
             || !viewer.probes.is_empty()
             || !viewer.attach_flows.is_empty()
             || !viewer.catalog_picks.is_empty()
@@ -431,6 +433,7 @@ impl Core {
     /// Every waiting pane and dropped stream retries now, not on its backoff (upstream's `retryRemoteLinksNow`).
     pub fn retry_remote_links_now(&mut self, now: Instant) {
         self.remote.viewer.reconnects.retry_all_now(now);
+        self.remote.remotes.recheck();
         self.retry_relaunch_now(now);
         self.remote.viewer.pane_ends.retry(None);
         self.retry_ended_rows_now(now);

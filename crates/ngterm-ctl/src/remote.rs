@@ -2,7 +2,7 @@
 
 use ngterm_core::paths::Env;
 use ngterm_proto::command::RemoteCmd;
-use ngterm_proto::{Command, Request};
+use ngterm_proto::{Command, ControlRemoteList, Request};
 
 use crate::{BasicOptions, Failure, RequestCommand};
 
@@ -65,6 +65,30 @@ impl RequestCommand for List {
     }
 }
 
+/// The entries, one per line: the label after the destination when it differs, and this machine marked (upstream's
+/// `formatRemotes`).
+pub fn format_remotes(remotes: &ControlRemoteList) -> String {
+    if remotes.entries.is_empty() {
+        return "(no remotes)".to_owned();
+    }
+    let lines: Vec<String> = remotes
+        .entries
+        .iter()
+        .map(|entry| {
+            let mut line = entry.destination.clone();
+            if entry.label != entry.destination {
+                line.push_str("  ");
+                line.push_str(&entry.label);
+            }
+            if entry.is_self == Some(true) {
+                line.push_str("  (this machine)");
+            }
+            line
+        })
+        .collect();
+    lines.join("\n")
+}
+
 #[cfg(test)]
 mod tests {
     use clap::Parser;
@@ -82,5 +106,25 @@ mod tests {
         let request = serde_json::to_value(group.command().make_request()).unwrap();
         assert_eq!(request, json!({"cmd": "remote.list"}));
         assert!(Ngtermctl::try_parse_from(["ngtermctl", "remote", "list", "--window", "W"]).is_err());
+    }
+
+    #[test]
+    fn a_remote_prints_its_label_when_it_differs_and_marks_this_machine() {
+        let print = |entries: serde_json::Value| {
+            crate::output::format_response(
+                &serde_json::from_value(json!({"ok": true, "result": {"remotes": {"entries": entries}}})).unwrap(),
+                false,
+            )
+        };
+        assert_eq!(print(json!([])), "(no remotes)");
+        assert_eq!(
+            print(json!([
+                {"destination": "studio", "label": "Mac Studio"},
+                {"destination": "me@mini", "label": "me@mini"},
+                {"destination": "umbp", "label": "Laptop", "self": true},
+                {"destination": "10.0.0.2", "label": "10.0.0.2", "self": true}
+            ])),
+            "studio  Mac Studio\nme@mini\numbp  Laptop  (this machine)\n10.0.0.2  (this machine)"
+        );
     }
 }

@@ -245,6 +245,9 @@ fn install_launch_hosts(core: &mut Core, runtime: &Runtime, poster: &Poster, soc
     core.load_keymap_at_launch();
     core.load_hooks_at_launch();
     core.load_remotes_at_launch();
+    core.set_self_check(ngterm_core::remote::this_machine::self_check(
+        ngterm_term::pwd::local_hostname(),
+    ));
     // the rows attached from other machines when it last ran, each machine listed off the main thread
     core.reattach_saved_remotes();
 }

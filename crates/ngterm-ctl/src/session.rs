@@ -160,7 +160,7 @@ pub struct New {
     #[arg(
         long,
         help = "Target workspace by id/prefix/active, or 'root' for top-level sessions (defaults to the current \
-                one). Excludes --workspace-name."
+                one); with --remote, a workspace on that host by id, or 'root'. Excludes --workspace-name."
     )]
     workspace: Option<String>,
 
@@ -225,7 +225,7 @@ pub struct New {
         long,
         help = "Create the session on this host (an ssh destination running ngterm or ngterm-headless) and attach it \
                 here, in the window's current workspace; --workspace-name names the workspace there, default the \
-                current one's name."
+                current one's name, and --workspace an existing one there by id, or 'root'."
     )]
     remote: Option<String>,
 
@@ -300,7 +300,9 @@ impl RequestCommand for New {
         if let Some(remote) = &self.remote {
             let args = Args {
                 cwd: self.cwd.clone(),
+                workspace: self.workspace.clone(),
                 workspace_name: self.workspace_name.clone(),
+                no_select: flag(self.no_select),
                 host: Some(remote.clone()),
                 origin_window: self.origin_window.clone(),
                 command: self.command.clone(),
@@ -313,7 +315,7 @@ impl RequestCommand for New {
 }
 
 impl New {
-    /// Upstream's `--remote` checks: the row lands appended and selected in the window's current workspace, so no
+    /// Upstream's `--remote` checks: the row lands appended in the window's current workspace, so no other
     /// placement, creation or operation field rides with it.
     fn validate_remote(&self) -> Result<(), String> {
         if self.origin_window.is_some() && self.remote.is_none() {
@@ -322,16 +324,11 @@ impl New {
         if self.remote.is_none() {
             return Ok(());
         }
-        if self.parent.is_some()
-            || self.workspace.is_some()
-            || self.create_workspace
-            || self.after.is_some()
-            || self.before.is_some()
-        {
-            return Err("--remote takes no --parent, --workspace, --create-workspace, --after or --before".to_owned());
+        if self.parent.is_some() || self.create_workspace || self.after.is_some() || self.before.is_some() {
+            return Err("--remote takes no --parent, --create-workspace, --after or --before".to_owned());
         }
-        if self.wait || self.name.is_some() || self.no_select || self.tint.is_set() || self.operation.is_set() {
-            return Err("--remote takes no --wait, --name, --no-select, --tint or --op-id".to_owned());
+        if self.wait || self.name.is_some() || self.tint.is_set() || self.operation.is_set() {
+            return Err("--remote takes no --wait, --name, --tint or --op-id".to_owned());
         }
         Ok(())
     }
@@ -1549,22 +1546,28 @@ mod tests {
             request(&["new", "--remote", "srv"]),
             json!({"cmd": "session.remote.new", "args": {"host": "srv"}})
         );
+        assert_eq!(
+            request(&["new", "--remote", "srv", "--workspace", "root", "--no-select"]),
+            json!({"cmd": "session.remote.new", "args": {"host": "srv", "workspace": "root", "noSelect": true}})
+        );
     }
 
     /// Upstream's `sessionNewWithRemoteRefusesWhatTheRowCannotCarry` and `originWindowNeedsRemote`.
     #[test]
     fn new_with_remote_refuses_what_the_row_cannot_carry() {
-        let placement = "--remote takes no --parent, --workspace, --create-workspace, --after or --before";
-        let creation = "--remote takes no --wait, --name, --no-select, --tint or --op-id";
-        let cases: [(&[&str], &str); 10] = [
+        let placement = "--remote takes no --parent, --create-workspace, --after or --before";
+        let creation = "--remote takes no --wait, --name, --tint or --op-id";
+        let cases: [(&[&str], &str); 9] = [
             (&["--parent", "p1"], placement),
-            (&["--workspace", "w"], placement),
+            (
+                &["--workspace", "root", "--workspace-name", "w"],
+                "use either --workspace or --workspace-name, not both",
+            ),
             (&["--workspace-name", "w", "--create-workspace"], placement),
             (&["--after", "a"], placement),
             (&["--before", "b"], placement),
             (&["--command", "top", "--wait"], creation),
             (&["--name", "n"], creation),
-            (&["--no-select"], creation),
             (&["--tint", "red"], creation),
             (&["--op-id", "op-1", "--epoch", "e1"], creation),
         ];

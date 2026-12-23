@@ -117,8 +117,8 @@ pub fn format_response(response: &Response, echo_id: bool) -> String {
 }
 
 /// The listing branches of [`format_response`], in upstream's order: the tree, the windows, the themes, the keymap,
-/// the hooks, the remote tree, the live inventory, the restore policy, the Recent Closed entries, a reopen. `None` when
-/// the result carries none of them.
+/// the hooks, the remotes, the remote tree, the live inventory, the restore policy, the Recent Closed entries, a reopen.
+/// `None` when the result carries none of them.
 fn format_listing(result: &Value) -> Option<String> {
     // `client::send` already refused a reply whose tree does not decode, as upstream's whole-response decode does
     if let Some(tree) = result
@@ -151,6 +151,12 @@ fn format_listing(result: &Value) -> Option<String> {
         .and_then(|hooks| serde_json::from_value::<ControlHooks>(hooks.clone()).ok())
     {
         return Some(format_hooks(&hooks));
+    }
+    if let Some(remotes) = result
+        .get("remotes")
+        .and_then(|remotes| serde_json::from_value::<ngterm_proto::ControlRemoteList>(remotes.clone()).ok())
+    {
+        return Some(crate::remote::format_remotes(&remotes));
     }
     if let Some(remote) = result
         .get("remote")

@@ -141,6 +141,8 @@ key-based ssh set up. Then choose **File ▸ Attach Remote…**. To see only the
 done, choose **File ▸ Attach Remote Attention…** (Ctrl+Alt+Shift+I, or ⌥⇧⌘R on macOS). To start a new session there
 instead, choose **File ▸ New Remote Session…** or run `ngtermctl session new --remote HOST`: the session opens in your
 current workspace.
+The list is `remotes.conf`, and the same file can go on every computer: the menus leave out the one you are on, and
+`ngtermctl remote list` marks it.
 
 **A whole window from another desktop:** when that computer's ngterm is in Live sessions mode, choose **File ▸ Open
 Remote Window…**, or run `ngtermctl window remote open HOST`. A window opens with that window's sidebar: its

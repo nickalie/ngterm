@@ -354,6 +354,30 @@ fn a_named_origin_window_and_workspace_are_the_ones_sent() {
 }
 
 #[test]
+fn an_origin_workspace_by_id_is_sent_and_an_unselected_row_leaves_the_selection() {
+    let mut viewer = Viewer::new(vec![server(), reply(CREATED), tree(&[session(CREATED)])]);
+    viewer.rename_workspace("dev");
+    let selected = viewer.fixture.selected();
+
+    let response = viewer.send(|a| {
+        a.host = Some("srv".to_owned());
+        a.workspace = Some(NOTES.to_owned());
+        a.no_select = Some(true);
+    });
+
+    assert!(response.ok, "{response:?}");
+    let row = super::answered_id(&response).unwrap();
+    assert_eq!(viewer.rows_from("srv"), [row]);
+    assert_eq!(viewer.fixture.selected(), selected);
+    let line = &viewer.runner.lines()[1];
+    assert!(line.contains(&format!("--workspace={NOTES}")), "{line}");
+    assert!(
+        !line.contains("--workspace-name") && !line.contains("--create-workspace"),
+        "{line}"
+    );
+}
+
+#[test]
 fn a_server_gets_no_window_and_refuses_a_named_one() {
     let mut viewer = Viewer::new(vec![server(), reply(CREATED), tree(&[session(CREATED)])]);
 
@@ -812,4 +836,31 @@ fn a_new_remote_session_in_a_remote_window_or_with_no_remotes_does_nothing() {
             remote.runner.calls.lock().unwrap()
         );
     }
+}
+
+/// The hosts are checked for this machine off the main thread; the row still lands where the action started.
+#[test]
+fn an_action_during_the_check_waits_for_it_and_lands_in_the_workspace_it_started_in() {
+    let answers = vec![server(), reply(CREATED), tree(&[session(CREATED)])];
+    let mut viewer = Viewer::with_remotes(Some("umbp\nsrv\n"), answers);
+    let started = viewer.fixture.workspace;
+    let (finish, finished) = std::sync::mpsc::channel::<()>();
+    let finished = Mutex::new(finished);
+    viewer.fixture.core.set_self_check(Arc::new(move |_| {
+        finished.lock().unwrap().recv_timeout(Duration::from_secs(10)).unwrap();
+        std::collections::HashSet::from(["umbp".to_owned()])
+    }));
+    viewer.perform(viewer.fixture.window);
+    let (other, _) = viewer.fixture.add_workspace("other", 1);
+    viewer.fixture.store_mut().unwrap().select_workspace(other);
+    viewer.fixture.core.remote_tick(Instant::now());
+    assert!(viewer.runner.lines().is_empty(), "no host is asked unchecked");
+
+    finish.send(()).unwrap();
+    viewer.drive("the row attaches", |viewer| !viewer.rows_from("srv").is_empty());
+
+    assert!(viewer.pending().is_none(), "one other machine needs no question");
+    let row = viewer.rows_from("srv")[0];
+    let landed = viewer.fixture.store().workspace_for_session(row).unwrap().id();
+    assert_eq!(landed, started);
 }

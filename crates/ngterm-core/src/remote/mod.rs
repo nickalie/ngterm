@@ -7,7 +7,7 @@
 //!   name, layout, HUD, notifications) to its viewers, and decides which one viewer is the session's sole presenter;
 //!   what each pane runs goes only to a viewer that asks for it ([`agents`]);
 //! - [`remotes`]: `remotes.conf`, the hosts offered for an attach and [`connect_timeout`], how long an ssh to each
-//!   may take to connect; [`origin`]: which shell a host's remote commands
+//!   may take to connect, and [`this_machine`], which of them is this machine; [`origin`]: which shell a host's remote commands
 //!   go to, and a Windows origin's form of them;
 //! - the viewer side: `live.attach` and File ▸ Attach Remote ([`attach`]), the ssh lines it runs ([`ssh`]), each
 //!   attached row's presentation client ([`client`]) and what its frames put on the row ([`viewer`], [`layout`]), and
@@ -93,6 +93,7 @@ mod snapshot_offer;
 mod split;
 pub mod ssh;
 pub mod status_clear;
+pub mod this_machine;
 pub mod tree;
 mod viewer;
 pub mod viewer_run;
@@ -244,6 +245,8 @@ pub(crate) struct PresentationRuntime {
     pub(crate) viewer: viewer::ViewerRuntime,
     /// `remotes.conf`, the machines File ▸ Attach Remote offers.
     pub(crate) remotes: remotes::RemotesState,
+    /// The File menu actions that wait for `remotes`' check for this machine.
+    pub(crate) host_menus: Vec<attach::HostMenu>,
     /// The page-serve channels of the pages handed to presenters, and their pending claims.
     pub(crate) page_serve: page_serve::PageServeRuntime,
     /// The origin's respawn counts and the waits for a respawned daemon's new leader.
@@ -274,6 +277,7 @@ impl Default for PresentationRuntime {
             runner: Arc::new(ProcessRemoteRunner),
             viewer: viewer::ViewerRuntime::with_pool_root(catalog::pool::default_root()),
             remotes: remotes::RemotesState::default(),
+            host_menus: Vec::new(),
             page_serve: page_serve::PageServeRuntime::default(),
             respawns: respawn::OriginRespawns::default(),
             clock: Box::new(Instant::now),

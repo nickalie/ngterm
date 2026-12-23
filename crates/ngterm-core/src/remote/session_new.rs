@@ -19,10 +19,14 @@ pub struct RemoteSessionCreate {
     pub origin_window: Option<String>,
     /// The origin's workspace, reused or created; `None` takes the local workspace's name.
     pub workspace_name: Option<String>,
+    /// An existing workspace of the origin by id, or `root`: it replaces `workspace_name` and creates nothing.
+    pub workspace: Option<String>,
     pub cwd: Option<String>,
     pub command: Option<String>,
     /// The local window whose current workspace receives the row.
     pub window: Option<String>,
+    /// The row lands without the selection.
+    pub no_select: bool,
 }
 
 /// Where on the host the session is created: a desktop's window, or `ngterm-headless`, which has none.
@@ -42,11 +46,12 @@ pub enum OriginKind {
 
 const REQUIRES_HOST: &str = "session.remote.new requires a host";
 const NOT_A_HOST: &str = "session.remote.new: not a host ssh can be given";
-const PLACEMENT: &str = "a remote session takes no target, workspace id or placement: it lands in the window's current \
-                         workspace";
-const CREATION: &str = "a remote session takes no --wait, --name, --no-select or tint";
+const PLACEMENT: &str = "a remote session takes no target or placement: it lands in the window's current workspace";
+const CREATION: &str = "a remote session takes no --wait, --name or tint";
 const OPERATION: &str = "a remote session takes no operation id";
 const BLANK_WORKSPACE: &str = "workspace name must not be blank";
+const TWO_WORKSPACES: &str = "use either --workspace or --workspace-name, not both";
+const NOT_A_WORKSPACE: &str = "--workspace must be a workspace id or root";
 
 /// Why `host`'s ngterm cannot create a session for this machine.
 #[must_use]
@@ -61,8 +66,8 @@ pub fn server_has_no_windows(host: &str) -> String {
 }
 
 impl RemoteSessionCreate {
-    /// Reads `request`: the row always lands appended and selected, so any other placement or creation field is
-    /// refused, not dropped.
+    /// Reads `request`: the row always lands appended, so any other placement or creation field is refused,
+    /// not dropped.
     ///
     /// # Errors
     ///
@@ -78,7 +83,6 @@ impl RemoteSessionCreate {
         }
         if request.target.is_some()
             || args.targets.is_some()
-            || args.workspace.is_some()
             || args.create_workspace.is_some()
             || args.after.is_some()
             || args.before.is_some()
@@ -86,12 +90,7 @@ impl RemoteSessionCreate {
         {
             return rejected(PLACEMENT);
         }
-        if args.wait.is_some()
-            || args.name.is_some()
-            || args.no_select.is_some()
-            || args.tint.is_some()
-            || args.tint_on.is_some()
-        {
+        if args.wait.is_some() || args.name.is_some() || args.tint.is_some() || args.tint_on.is_some() {
             return rejected(CREATION);
         }
         if args.op_id.is_some() {
@@ -105,30 +104,42 @@ impl RemoteSessionCreate {
         {
             return rejected(BLANK_WORKSPACE);
         }
+        if let Some(workspace) = &args.workspace {
+            if args.workspace_name.is_some() {
+                return rejected(TWO_WORKSPACES);
+            }
+            if !super::tree::is_plain(workspace) {
+                return rejected(NOT_A_WORKSPACE);
+            }
+        }
         Ok(Self {
             host: host.to_owned(),
             origin_window: trimmed(args.origin_window.as_deref()).map(str::to_owned),
             workspace_name: trimmed(args.workspace_name.as_deref()).map(str::to_owned),
+            workspace: args.workspace,
             cwd: args.cwd,
             command: args.command,
             window: trimmed(args.window.as_deref()).map(str::to_owned),
+            no_select: args.no_select == Some(true),
         })
     }
 
-    /// The origin's command line, in the workspace `workspace_name`, or in the origin's top-level sessions when it is
-    /// `None`. The origin keeps its own selection: the session is wanted here, not there.
+    /// The origin's command line, in the workspace the request names by id, else in the workspace `workspace_name`, or
+    /// in the origin's top-level sessions when it is `None`. The origin keeps its own selection: the session is wanted
+    /// here, not there.
     #[must_use]
     pub fn arguments(&self, origin: &Origin, workspace_name: Option<&str>) -> Vec<String> {
         let mut arguments = vec!["session".to_owned(), "new".to_owned()];
         if let Origin::Desktop { window } = origin {
             arguments.push(format!("--window={window}"));
         }
-        match workspace_name {
-            Some(name) => {
+        match (&self.workspace, workspace_name) {
+            (Some(workspace), _) => arguments.push(format!("--workspace={workspace}")),
+            (None, Some(name)) => {
                 arguments.push(format!("--workspace-name={name}"));
                 arguments.push("--create-workspace".to_owned());
             }
-            None => arguments.push(format!("--workspace={}", ControlWorkspaceNode::ROOT_TARGET)),
+            (None, None) => arguments.push(format!("--workspace={}", ControlWorkspaceNode::ROOT_TARGET)),
         }
         arguments.push("--no-select".to_owned());
         arguments.extend(option_argument("--cwd", self.cwd.as_deref()));
