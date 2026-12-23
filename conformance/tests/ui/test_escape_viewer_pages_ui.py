@@ -130,7 +130,7 @@ def test_esc_leaves_a_web_page_open(ctl, ui):
 
 
 @contextmanager
-def _failed(ctl, ui, option, path):
+def _failed(ctl, ui, option, path, **options):
     """A session whose page of the file `path` failed its reload, with the keyboard on the page."""
     sid = _new(ctl)
 
@@ -140,7 +140,7 @@ def _failed(ctl, ui, option, path):
         return True
 
     try:
-        assert_ok(ctl.request("session.overlay.open", sid, sizePercent=60, **{option: str(path)}))
+        assert_ok(ctl.request("session.overlay.open", sid, sizePercent=60, **{option: str(path)}, **options))
         _loaded(ctl, sid)
         ui.mouse_click("htmlOverlay.page", offset=(0.5, 0.8))
         path.unlink()
@@ -191,6 +191,27 @@ def test_esc_leaves_a_web_page_that_failed_open(ctl, ui):
 
 
 @pytest.mark.since("0.46.1")
+@pytest.mark.covers("ui:htmlOverlay.error", "session.overlay.reload", "field:tree.session.htmlOverlays")
+def test_a_page_that_loads_again_after_a_failure_takes_the_keys_with_no_click(ctl, ui):
+    path = ctl.instance.root / "back.html"
+    page = "<title>keys:</title><script>onkeydown = event => { document.title += event.key }</script>"
+    path.write_text(page, encoding="utf-8")
+    with _failed(ctl, ui, "html", path, javascript=True) as sid:
+        ui.press("a")
+        path.write_text(page, encoding="utf-8")
+        assert_ok(ctl.request("session.overlay.reload", sid))
+        _loaded(ctl, sid)
+        ui.press("b")
+
+        def typed(tree):
+            (shown,) = _pages(tree, sid)
+            assert shown["title"] == "keys:b", shown
+            return True
+
+        ctl.wait_tree(typed)
+
+
+@pytest.mark.since("0.46.1")
 @pytest.mark.covers("ui:htmlOverlay.error", "keymap.list")
 def test_a_menu_chord_operates_over_a_page_that_failed(ctl, ui, failed_viewer):
     actions = assert_ok(ctl.request("keymap.list"))["keymap"]["actions"]
@@ -210,6 +231,9 @@ test_the_cancel_chord_closes_a_viewer_page_that_failed_below_the_level = ported_
 )
 test_esc_leaves_a_web_page_that_failed_open_below_the_level = ported_ahead(
     test_esc_leaves_a_web_page_that_failed_open
+)
+test_a_page_that_loads_again_after_a_failure_takes_the_keys_with_no_click_below_the_level = ported_ahead(
+    test_a_page_that_loads_again_after_a_failure_takes_the_keys_with_no_click
 )
 test_a_menu_chord_operates_over_a_page_that_failed_below_the_level = ported_ahead(
     test_a_menu_chord_operates_over_a_page_that_failed
