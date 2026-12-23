@@ -44,6 +44,7 @@ from agterm_conformance.match import (
     session_ids,
 )
 from agterm_conformance.plugin import Ctl
+from agterm_conformance.recording_program import RecordingProgram
 from agterm_conformance.vocabulary import foundation_resolved
 from agterm_conformance.wait import frames_before_context, wait_frame, wait_until
 
@@ -421,6 +422,22 @@ def test_restart_replaces_the_pane_shell(live):
     live.wait_tree(lambda tree: program_argv(find_session(tree, sid).get("foreground")) == RESTART_ARGV)
     assert_ok(live.request("session.close", sid))
     _gone(live, before["daemon"])
+
+
+@LIVE_IN_ANY_SHELL
+@pytest.mark.since("0.46.0")
+@pytest.mark.covers("session.restart", "field:tree.session.progress")
+def test_restart_ends_the_progress_of_the_old_program(live):
+    sid = _live_session(live)
+    program = RecordingProgram(live, None)
+    assert_ok(live.request("session.restart", sid, pane="left", command=program.command))
+    program.write("\x1b]9;4;1;42\x07")
+    reported = [{"pane": "left", "state": "set", "percent": 42}]
+    live.wait_tree(lambda tree: find_session(tree, sid).get("progress") == reported)
+    assert_ok(live.request("session.restart", sid, pane="left", command=RESTART_COMMAND))
+    # less than the 15 s after which any report ends
+    live.wait_tree(lambda tree: "progress" not in find_session(tree, sid), timeout=8)
+    assert_ok(live.request("session.close", sid))
 
 
 def _pane_layout(live, sid):

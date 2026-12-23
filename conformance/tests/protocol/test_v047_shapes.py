@@ -3,6 +3,9 @@ no second machine and no paired phone: what each new command checks before it ac
 carry. Each feature task of the v0.47.2 sync builds the rest of its command's cases beside these. The module shares one
 instance; every test builds the sessions it needs."""
 
+import sys
+import time
+
 import pytest
 from agterm_conformance.match import assert_absent, assert_error, assert_ok, find_session, session_ids, window_ids
 from agterm_conformance.recording_program import RecordingProgram
@@ -107,6 +110,69 @@ def test_progress_style_false_ends_the_reports_and_drops_later_ones(ctl, session
         assert_ok(ctl.request("config.reload"))
     program.write("\x1b]9;4;3\x07")
     ctl.wait_tree(lambda tree: find_session(tree, session).get("progress") == reported)
+
+
+@pytest.mark.since("0.46.0")
+@pytest.mark.covers("field:tree.session.progress", "session.swap")
+def test_a_swap_and_a_promotion_move_a_report_with_its_pane(ctl, session):
+    program = RecordingProgram(ctl, None)
+    assert_ok(ctl.request("session.split", session, mode="on"))
+    ctl.wait_mounted(session, "right")
+    assert_ok(ctl.request("session.type", session, pane="right", text=f"{program.command}\n"))
+
+    def reports_from(pane):
+        program.write("\x1b]9;4;1;42\x07")
+        reported = [{"pane": pane, "state": "set", "percent": 42}]
+        ctl.wait_tree(lambda tree: find_session(tree, session).get("progress") == reported)
+
+    reports_from("right")
+    assert_ok(ctl.request("session.swap", session))
+    assert find_session(ctl.tree(), session)["progress"] == [{"pane": "left", "state": "set", "percent": 42}]
+    assert_ok(ctl.request("session.swap", session))
+    reports_from("right")
+    assert_ok(ctl.request("session.type", session, pane="left", text="exit\n"))
+    promoted = [{"pane": "left", "state": "set", "percent": 42}]
+    ctl.wait_tree(lambda tree: find_session(tree, session).get("progress") == promoted)
+
+
+@pytest.mark.since("0.46.0")
+@pytest.mark.covers("field:tree.session.progress")
+def test_a_report_ends_15_seconds_after_the_last_one(ctl, session):
+    program = RecordingProgram(ctl, None)
+    assert_ok(ctl.request("session.type", session, text=f"{program.command}\n"))
+    reported = [{"pane": "left", "state": "set", "percent": 42}]
+    program.write("\x1b]9;4;1;42\x07")
+    ctl.wait_tree(lambda tree: find_session(tree, session).get("progress") == reported)
+    time.sleep(9)
+    program.write("\x1b]9;4;1;42\x07")
+    time.sleep(9)
+    assert find_session(ctl.tree(), session).get("progress") == reported, "the repeated report keeps it"
+    ctl.wait_tree(lambda tree: "progress" not in find_session(tree, session))
+
+
+@pytest.mark.since("0.46.0")
+@pytest.mark.covers("field:tree.session.progress", "session.new")
+def test_a_held_panes_report_ends_with_its_program(ctl):
+    """A `wait` session stays after its program ends, and the program's report does not."""
+    gate = ctl.instance.root / "progress-held.gate"
+    script = ctl.instance.root / "progress-held.py"
+    script.write_text(
+        "import os, sys, time\n"
+        "os.write(1, b'\\x1b]9;4;1;42\\x07')\n"
+        "while not os.path.exists(sys.argv[1]):\n"
+        "    time.sleep(0.05)\n",
+        encoding="utf-8",
+    )
+    command = f"{sys.executable} -I {script} {gate}"
+    sid = assert_ok(ctl.request("session.new", command=command, wait=True))["id"]
+    try:
+        reported = [{"pane": "left", "state": "set", "percent": 42}]
+        ctl.wait_tree(lambda tree: find_session(tree, sid).get("progress") == reported)
+        gate.touch()
+        # less than the 15 s after which any report ends
+        ctl.wait_tree(lambda tree: "progress" not in find_session(tree, sid), timeout=8)
+    finally:
+        assert_ok(ctl.request("session.close", sid))
 
 
 # -- ask.agent and the held questions

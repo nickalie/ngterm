@@ -301,6 +301,44 @@ def test_a_programs_progress_draws_a_bar_under_its_name(ctl, ui, adapter):
         assert_ok(ctl.request("session.close", sid))
 
 
+@pytest.mark.since("0.46.0")
+@pytest.mark.covers("ui:session-progress", "session.focus", "session.scratch", "session.overlay.open")
+def test_the_row_shows_the_progress_of_the_terminal_on_top_only(ctl, ui):
+    """The left pane reports all the time; the right pane, the scratch and the overlay's program report nothing."""
+    sid = _new(ctl)
+    try:
+        left, overlay = RecordingProgram(ctl, ui), RecordingProgram(ctl, ui)
+        assert_ok(ctl.request("session.type", sid, text=f"{left.command}\n"))
+        assert_ok(ctl.request("session.split", sid, mode="on"))
+        ctl.wait_mounted(sid, "left", "right")
+
+        def left_shows():
+            # a report ends 15 s after the last one
+            left.write("\x1b]9;4;1;42\x07")
+            ui.find("session-progress")
+
+        assert_ok(ctl.request("session.focus", sid, pane="left"))
+        left_shows()
+        assert_ok(ctl.request("session.focus", sid, pane="right"))
+        ui.absent("session-progress")
+        assert_ok(ctl.request("session.focus", sid, pane="left"))
+        left_shows()
+        assert_ok(ctl.request("session.scratch", sid, mode="on"))
+        ui.absent("session-progress")
+        assert_ok(ctl.request("session.scratch", sid, mode="off"))
+        left_shows()
+        assert_ok(ctl.request("session.overlay.open", sid, command=overlay.command))
+        ui.absent("session-progress")
+        overlay.write("\x1b]9;4;2\x07")
+        ui.find("session-progress")
+        assert_ok(ctl.request("session.overlay.hide", sid))
+        left_shows()
+        left.write("\x1b]9;4;0\x07")
+        ui.absent("session-progress")
+    finally:
+        assert_ok(ctl.request("session.close", sid))
+
+
 @pytest.mark.since("0.41.0")
 @pytest.mark.covers("sidebar.density", "field:tree.sidebarDensity")
 def test_density_command_resizes_the_rendered_rows(ctl, ui):
