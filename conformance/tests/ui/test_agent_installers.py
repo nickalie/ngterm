@@ -147,7 +147,7 @@ def _assert_hooks_merged(home):
     assert codex.startswith(USER_FILES[CODEX]), codex
     parsed = tomllib.loads(codex)
     assert (parsed["model"], parsed["tui"]) == ("mine", {"theme": "dark"})
-    assert len(parsed["hooks"]) == 6, parsed["hooks"]
+    assert len(parsed["hooks"]) == 7, parsed["hooks"]
 
     agy = json.loads(_read(home, AGY))
     assert agy.pop("ngterm-status"), agy

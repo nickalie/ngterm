@@ -178,7 +178,10 @@ def test_agent_installers_keep_the_selected_root_and_file_modes(adapter, monkeyp
             assert 'model = "user-model"' in config and "ngterm-codex-status.sh" in config
             codex_hooks = [hook for groups in tomllib.loads(config)["hooks"].values() if isinstance(groups, list)
                            for group in groups for hook in group["hooks"]]
-            assert len(codex_hooks) == 6 and all(hook.get("timeout") == 5 for hook in codex_hooks), codex_hooks
+            # Codex gives a SessionEnd hook 3 seconds at most
+            timeouts = {hook["command"].split()[-1]: hook.get("timeout") for hook in codex_hooks}
+            assert len(codex_hooks) == 7 and timeouts.pop("session-end") == 3, codex_hooks
+            assert set(timeouts.values()) == {5}, codex_hooks
             assert (root / "config.toml.bak").read_text(encoding="utf-8") == 'model = "user-model"\n'
             skill = (root / "skills/ngterm/SKILL.md").read_text(encoding="utf-8")
             if case == "user-skill":
