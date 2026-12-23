@@ -6,7 +6,7 @@ use std::sync::Arc;
 
 use ngterm_host::Surface;
 use ngterm_host::fakes::{FakeProcessTable, FakeSessionHost, FakeSurface};
-use ngterm_proto::command::RestoreCmd;
+use ngterm_proto::command::{RestoreCmd, SessionCmd};
 use ngterm_proto::{Args, Command};
 use uuid::Uuid;
 
@@ -245,6 +245,22 @@ fn a_clear_overtakes_the_pass_that_reads_and_lasts_until_the_next() {
     assert_eq!(app.saved().foreground_command, None);
     app.pass();
     assert_eq!(app.saved().foreground_command, Some(argv(&["make", "deploy"])));
+}
+
+#[test]
+fn the_end_of_an_agent_overtakes_the_pass_that_reads() {
+    let mut app = app(RestoreMode::Rerun);
+    app.runs(Some(JOB));
+    let job = app.core.foreground_sample_job().unwrap();
+    let session = crate::pane_env::uuid_string(app.session);
+    let ended = Args {
+        mode: Some("ended".to_owned()),
+        ..Args::default()
+    };
+    let restore = Command::Session(SessionCmd::Restore);
+    assert!(send(&mut app.core, restore, Some(&session), ended).ok);
+    app.core.record_foreground_samples(job.read(&app.table));
+    assert_eq!(app.saved().foreground_command, None);
 }
 
 #[test]
