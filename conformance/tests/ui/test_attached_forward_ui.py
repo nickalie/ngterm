@@ -153,10 +153,14 @@ def _rename_row(ui, name, new):
     ui.absent("edit-field")
 
 
-def _connected(viewer, local):
-    viewer.wait_tree(
-        lambda tree: find_session(tree, local).get("presentation", {}).get("state") == "connected", timeout=OVER_SSH
-    )
+def _wait_presenter(viewer, local):
+    """The origin takes a rename only from its presenter, and it grants the role after the viewer is connected."""
+
+    def presents(tree):
+        presentation = find_session(tree, local).get("presentation") or {}
+        return (presentation.get("state"), presentation.get("mode")) == ("connected", "presenter")
+
+    viewer.wait_tree(presents, timeout=OVER_SSH)
 
 
 def _named(ctl, sid, name):
@@ -182,7 +186,7 @@ def test_the_sidebars_rename_names_the_session_on_its_origin_and_a_blank_name_fo
     sid = _origin_session(origin, "ui-rename-attached")
     try:
         viewer, local = _attached(launch, remote_origin, sid)
-        _connected(viewer, local)
+        _wait_presenter(viewer, local)
         ui = ui_for(viewer)
         _rename_row(ui, "ui-rename-attached", "ui-renamed-here")
         _named(origin, sid, "ui-renamed-here")
@@ -207,7 +211,7 @@ def test_a_sidebar_rename_with_the_origin_not_connected_shows_the_reason_over_th
     sid = _origin_session(origin, "ui-rename-refused")
     try:
         viewer, local = _attached(launch, remote_origin, sid)
-        _connected(viewer, local)
+        _wait_presenter(viewer, local)
         with remote_origin.machine.unanswered():
             remote_origin.sever()
             viewer.wait_tree(
@@ -233,14 +237,16 @@ def test_a_sidebar_rename_the_origin_does_not_answer_posts_command_failed_once_a
     sid = _origin_session(origin, "ui-rename-unanswered")
     try:
         viewer, local = _attached(launch, remote_origin, sid)
-        _connected(viewer, local)
+        _wait_presenter(viewer, local)
         other = next(found for found in session_ids(viewer.tree()) if found != local)
 
         def posted():
             return FAILED_BANNER in COLOR.sub("", viewer.instance.log.read_text(errors="replace"))
 
+        # The driver asks each app on the accessibility bus for its name, and a stopped origin holds that call.
+        ui = ui_for(viewer)
         with _stopped(remote_origin.instance):
-            _rename_row(ui_for(viewer), "ui-rename-unanswered", "unanswered")
+            _rename_row(ui, "ui-rename-unanswered", "unanswered")
             assert_ok(viewer.request("session.select", other))
             assert not posted(), "the rename still waits for the origin"
             wait_until(posted, timeout=OVER_SSH)
