@@ -211,6 +211,16 @@ def test_lead_rejects(ctl, args, error):
     assert_error(ctl.request("session.lead", _initial_session(ctl), **args), error)
 
 
+@pytest.mark.since("0.46.1")
+@pytest.mark.covers("session.lead")
+def test_lead_by_identity_takes_only_a_pane_of_the_session(ctl):
+    sid = _initial_session(ctl)
+    (left,) = find_session(ctl.tree(), sid)["surfaces"]
+    assert_error(ctl.request("session.lead", sid, pane=left["paneID"].lower()), "pane has no lead to take")
+    stranger = str(uuid.uuid4()).upper()
+    assert_error(ctl.request("session.lead", sid, pane=stranger), f"no pane {stranger} in this session")
+
+
 @pytest.mark.covers("session.restart")
 @pytest.mark.parametrize(
     ("args", "error"),

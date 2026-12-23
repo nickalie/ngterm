@@ -2872,15 +2872,15 @@ const RESIZE_USAGE: &str = "Usage: ngtermctl session resize [--split-ratio <spli
                             [--grow-top <grow-top>] [--grow-bottom <grow-bottom>] [--target <target>] [--socket \
                             <socket>] [--json] [--window <window>]\n  See 'ngtermctl session resize --help' for more \
                             information.\n";
-const LEAD_USAGE: &str = "Usage: ngtermctl session lead [--pane <pane>] [--target <target>] [--socket <socket>] \
-                          [--json] [--window <window>]\n  See 'ngtermctl session lead --help' for more information.\n";
+const LEAD_USAGE: &str = "Usage: ngtermctl session lead [--pane <pane>] [--pane-id <pane-id>] [--target <target>] \
+                          [--socket <socket>] [--json] [--window <window>]\n  See 'ngtermctl session lead --help' for more information.\n";
 
 #[test]
 fn pane_command_refusals_are_usage_errors_before_connecting() -> TestResult {
     let dir = short_dir()?;
     // nothing listens here: a connection attempt would exit 1, not 64
     let socket = dir.path().join("ngterm.sock");
-    let cases: [(&[&str], &str, &str); 7] = [
+    let cases: [(&[&str], &str, &str); 8] = [
         (
             &["session", "split", "--axis", "diagonal"],
             "--axis must be vertical or horizontal",
@@ -2914,6 +2914,11 @@ fn pane_command_refusals_are_usage_errors_before_connecting() -> TestResult {
         (
             &["session", "lead", "--pane", "other"],
             "--pane must be left, right, or scratch",
+            LEAD_USAGE,
+        ),
+        (
+            &["session", "lead", "--pane-id", "right"],
+            "--pane-id must be a pane identity",
             LEAD_USAGE,
         ),
     ];
@@ -2991,11 +2996,13 @@ window size the program sees. A pane that does not lead is covered; this
 uncovers it, as a key press or click on the cover does, and covers it on the
 other Mac. Read each pane's `lead` from `tree`.
 
-USAGE: ngtermctl session lead [--pane <pane>] [--target <target>] [--socket <socket>] [--json] [--window <window>]
+USAGE: ngtermctl session lead [--pane <pane>] [--pane-id <pane-id>] [--target <target>] [--socket <socket>] [--json] [--window <window>]
 
 OPTIONS:
   --pane <pane>           Which pane: primary/left/top, split/right/bottom, or
                           a Live scratch. Defaults to primary.
+  --pane-id <pane-id>     The pane's stable identity ($NGTERM_PANE_ID), found
+                          wherever it sits; an older host refuses it.
   --target <target>       Target session/workspace id, unique prefix, or
                           'active'. (default: active)
   --socket <socket>       Override the control socket path.

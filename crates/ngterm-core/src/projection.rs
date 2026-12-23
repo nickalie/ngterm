@@ -24,6 +24,7 @@ use crate::model::{
 };
 use crate::pane_env::uuid_string;
 use crate::persist::AppSettings;
+use crate::remote::attached::AttachedOrigin;
 use crate::zoom::{SurfaceId, ZoomSurface};
 
 /// The app-wide inputs of a tree beside the window's store.
@@ -483,10 +484,20 @@ fn font_size(slot: &SurfaceSlot) -> Option<f64> {
         .and_then(ngterm_host::Surface::font_size)
 }
 
+fn origin_pane_id(session: &Session, pane: StatusPane) -> Option<String> {
+    let local = match pane {
+        StatusPane::Left => session.pane_identity,
+        StatusPane::Right => session.split_pane_identity?,
+        StatusPane::Scratch => return None,
+    };
+    AttachedOrigin::origin_pane_id(session, local)
+}
+
 /// The session's addressable surfaces in upstream's `TerminalZoomSurface` order (the primary pane, the split pane
 /// while one exists, the scratch terminal while shown or alive, a program overlay and the pane overlays while open).
 /// Only the primary and split panes report their live-session backing.
 fn surface_nodes(session: &Session) -> Vec<ControlSurfaceNode> {
+    let attached = AttachedOrigin::of(session).is_some();
     ZoomSurface::ALL
         .into_iter()
         .filter(|kind| kind.is_available(session))
@@ -511,6 +522,9 @@ fn surface_nodes(session: &Session) -> Vec<ControlSurfaceNode> {
                 pane_id: pane_token(slot),
                 pending_messages: None,
                 remote: None,
+                origin_pane_id: backed
+                    .filter(|_| attached)
+                    .and_then(|pane| origin_pane_id(session, pane)),
             }
         })
         .collect()

@@ -17,6 +17,7 @@ use crate::live::lead::{LeadAttachment, LeadNotice, LeadRole, LeadState};
 use crate::live::probe::DaemonProbe;
 use crate::live::{daemon_name, scratch_daemon_name};
 use crate::model::{Session, StatusPane};
+use crate::remote::attached_route::HeldClaim;
 
 /// Every pane's lead state, by pane identity.
 #[derive(Debug, Default)]
@@ -315,6 +316,26 @@ impl Core {
         }
         if leads.covered(pane) && !leads.reattaching(pane) {
             self.reattach_pane(session, &crate::pane_env::uuid_string(pane), true);
+        }
+    }
+
+    /// Takes the lead of `pane` of row `session`, which a restart from this machine replaced on its origin (upstream's
+    /// `leadRestartedPane`): the old attachment can still report leader, so its role proves nothing about the new
+    /// shell. A pane this window does not lay out now takes no lead.
+    pub(crate) fn lead_restarted_pane(&mut self, session: Uuid, pane: Uuid) {
+        let laid_out = self
+            .library()
+            .store_for_session(session)
+            .and_then(|store| store.session(session))
+            .is_some_and(|row| {
+                row.pane_role_for_identity(pane)
+                    .is_some_and(|role| row.renders_overlay_pane(role))
+            });
+        if laid_out && self.reattach_remote_pane(session, pane, LeadAttachment::new(true), true) {
+            let viewer = &mut self.remote.viewer;
+            // a wait to reconnect would replace this attach with one that claims nothing
+            viewer.reconnects.cancel(pane);
+            viewer.held_claims.remove(&HeldClaim::Pane(pane));
         }
     }
 

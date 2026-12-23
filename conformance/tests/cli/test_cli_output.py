@@ -837,6 +837,18 @@ def test_session_commands_refused_outside_their_state(cli, ctl):
     assert_ok(ctl.request("session.close", sid))
 
 
+@pytest.mark.since("0.46.1")
+@pytest.mark.covers("cli:session lead")
+def test_session_lead_names_a_pane_by_role_or_by_identity(cli, ctl):
+    sid = _new(ctl)
+    pane = str(uuid.uuid4()).upper()
+    _refused(cli("session", "lead", "--pane-id", pane, "--target", sid), f"no pane {pane} in this session")
+    _usage(cli("session", "lead", "--pane", "left", "--pane-id", pane, "--target", sid),
+           "--pane and --pane-id cannot be combined")
+    _usage(cli("session", "lead", "--pane-id", "left", "--target", sid), "--pane-id must be a pane identity")
+    assert_ok(ctl.request("session.close", sid))
+
+
 # -- overlays and HUDs
 
 

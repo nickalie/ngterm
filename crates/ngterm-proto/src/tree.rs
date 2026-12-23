@@ -459,6 +459,10 @@ pub struct ControlSurfaceNode {
     /// True when this pane's next ask, overlay or page goes to an attached viewer, omitted otherwise.
     #[serde(default)]
     pub remote: Option<bool>,
+    /// The origin's id of a left or right pane attached from another host, omitted for a local pane and a server
+    /// window's row.
+    #[serde(default, rename = "originPaneID")]
+    pub origin_pane_id: Option<String>,
 }
 
 /// A remote pane waiting to be attached again.

@@ -1,7 +1,8 @@
 """A pane of a session attached from another machine, restarted on its origin with `session.restart`, through the
 private loopback sshd: the viewer's pane attaches to the new shell by itself, with no detach and no new attach, and
 what the viewer types runs there. A viewer that attaches after the restart reads the new shell too. An origin before
-ngterm v0.2.10 does not announce the restart on the presentation stream: the viewer's pane follows it all the same."""
+ngterm v0.2.10 does not announce the restart on the presentation stream: the viewer's pane follows it all the same. A
+restart that the viewer asks for makes the viewer the leader of the new shell (upstream's #1191)."""
 
 import pytest
 from agterm_conformance.match import assert_ok, find_session
@@ -120,6 +121,56 @@ def test_an_attached_pane_follows_a_restart_its_origin_does_not_announce(remote_
         node = find_session(remote_viewer.tree(), local)
         assert node["remoteSessionID"] == sid, "the viewer's row was replaced"
         assert not any(surface.get("attachEnded") for surface in node["surfaces"]), node
+    finally:
+        if local is not None:
+            assert_ok(remote_viewer.request("session.close", local))
+        assert_ok(origin.request("session.close", sid))
+
+
+@BOTH_ORIGINS
+@pytest.mark.since("0.46.1")
+@pytest.mark.parametrize("pane", ["left", "right"])
+@pytest.mark.covers("live.attach", "session.restart", "session.lead", "session.type", "tree")
+def test_a_pane_the_viewer_restarts_is_led_by_the_viewer(remote_origin, remote_viewer, pane):
+    origin = Ctl(remote_origin.instance)
+    sid = assert_ok(origin.request("session.new", name=f"viewer-restarts-{pane}"))["id"]
+    local = None
+    try:
+        origin.wait_mounted(sid, "left")
+        assert_ok(origin.request("session.split", sid, mode="on"))
+        origin.wait_mounted(sid, "right")
+        origin.wait_response(
+            origin.vocabulary.command("live.tree"), None,
+            lambda response: any(row["id"] == sid for row in assert_ok(response)["remote"]["sessions"]),
+        )
+        local = _attach(remote_viewer, remote_origin.host, sid, pane)
+        remote_viewer.wait_tree(
+            lambda tree: find_session(tree, local).get("presentation", {}).get("state") == "connected"
+        )
+        there = {surface["kind"]: surface for surface in find_session(origin.tree(), sid)["surfaces"]}
+        here = {surface["kind"]: surface for surface in find_session(remote_viewer.tree(), local)["surfaces"]}
+        assert {kind: surface["originPaneID"] for kind, surface in here.items()} == {
+            kind: surface["paneID"] for kind, surface in there.items()
+        }
+        assert not any("originPaneID" in surface for surface in there.values()), there
+
+        restarted = assert_ok(
+            ssh_bound_request(remote_viewer, "session.restart", local, pane=pane, command=RESTARTED)
+        )["restart"]
+        assert restarted["paneID"] == here[pane]["paneID"], restarted
+        # the reply starts a fresh attach, whose terminal answers once it reports the lead
+        remote_viewer.wait_tree(lambda tree: _lead(tree, local, pane) == "leader")
+        remote_viewer.wait_text(local, r"(?m)^restarted-7$", pane=pane)
+        origin.wait_tree(lambda tree: _lead(tree, sid, pane) == "follower")
+        assert_ok(remote_viewer.request("session.type", local, text=f"{TYPED}\n", pane=pane))
+        origin.wait_text(sid, r"(?m)^after-restart$", pane=pane)
+        assert _lead(remote_viewer.tree(), local, pane) == "leader"
+
+        # the origin takes the pane back, and the viewer takes it by the identity of the pane
+        assert_ok(origin.request("session.lead", sid, pane=there[pane]["paneID"]))
+        remote_viewer.wait_tree(lambda tree: _lead(tree, local, pane) == "follower")
+        assert_ok(remote_viewer.request("session.lead", local, pane=here[pane]["paneID"]))
+        remote_viewer.wait_tree(lambda tree: _lead(tree, local, pane) == "leader")
     finally:
         if local is not None:
             assert_ok(remote_viewer.request("session.close", local))

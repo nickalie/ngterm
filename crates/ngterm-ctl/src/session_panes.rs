@@ -175,7 +175,7 @@ impl Swap {
     }
 }
 
-/// `ngtermctl session lead [--pane P]`. The abstract and discussion are upstream's, `Mac` included.
+/// `ngtermctl session lead [--pane P | --pane-id ID]`. The abstract and discussion are upstream's, `Mac` included.
 #[derive(Debug, clap::Args)]
 #[command(
     about = "Take the lead of a pane's terminal for this Mac.",
@@ -190,6 +190,12 @@ pub struct Lead {
     )]
     pane: Option<String>,
 
+    #[arg(
+        long = "pane-id",
+        help = "The pane's stable identity ($NGTERM_PANE_ID), found wherever it sits; an older host refuses it."
+    )]
+    pane_id: Option<String>,
+
     #[command(flatten)]
     target: TargetOptions,
 
@@ -203,12 +209,22 @@ impl RequestCommand for Lead {
     }
 
     fn validate(&self) -> Result<(), String> {
-        validate_pane(self.pane.as_deref())
+        validate_pane(self.pane.as_deref())?;
+        let Some(pane_id) = &self.pane_id else {
+            return Ok(());
+        };
+        if self.pane.is_some() {
+            return Err("--pane and --pane-id cannot be combined".to_owned());
+        }
+        if ngterm_core::persist::parse_uuid_string(pane_id).is_none() {
+            return Err("--pane-id must be a pane identity".to_owned());
+        }
+        Ok(())
     }
 
     fn make_request(&self) -> Request {
         let args = Args {
-            pane: self.pane.clone(),
+            pane: self.pane_id.as_ref().or(self.pane.as_ref()).cloned(),
             ..Args::default()
         };
         // upstream always builds the bag, so a bare `session lead` sends `"args": {}`
@@ -595,6 +611,23 @@ mod tests {
         assert_eq!(
             refusal(&["lead", "--pane", "other"]),
             "--pane must be left, right, or scratch"
+        );
+    }
+
+    #[test]
+    fn lead_takes_a_pane_identity_in_place_of_a_role() {
+        const PANE: &str = "0A0B0C0D-0000-0000-0000-00000000000A";
+        assert_eq!(
+            request(&["lead", "--pane-id", PANE]),
+            json!({"cmd": "session.lead", "target": "active", "args": {"pane": PANE}})
+        );
+        assert_eq!(
+            refusal(&["lead", "--pane", "left", "--pane-id", PANE]),
+            "--pane and --pane-id cannot be combined"
+        );
+        assert_eq!(
+            refusal(&["lead", "--pane-id", "left"]),
+            "--pane-id must be a pane identity"
         );
     }
 

@@ -10,7 +10,7 @@ use uuid::Uuid;
 use ngterm_proto::Command;
 use ngterm_proto::command::SessionCmd;
 
-use super::attached_forward::{ORIGIN_SESSION, attached, printed, send};
+use super::attached_forward::{ORIGIN_SESSION, answered_after, attached, attaches, printed};
 use super::live::{live, spawn_live};
 use super::remote::{OLDER_KINDS, subscribe_listing};
 use super::viewer::{Viewer, headless_viewer_built, viewer_built};
@@ -19,7 +19,6 @@ use crate::live::daemon_name;
 use crate::model::{CompanionOptions, StatusPane};
 use crate::pane_env::uuid_string;
 use crate::remote::attached_route::RESTART_RESPAWN_KIND;
-use crate::remote::viewer_run::readable;
 use ngterm_host::fakes::FakeSurface;
 
 fn viewer() -> Viewer {
@@ -134,15 +133,20 @@ fn a_held_viewer_pane_reattaches_only_after_the_origin_respawned_it() {
 }
 
 /// A restart from here asks the origin to hold its program for this machine's attach, and on `ngterm-headless` the
-/// origin's own terminal leads the new pane: the attach after the respawn claims the lead, which lets the program run.
-/// After a restart the origin refused, or one on a desktop origin, which holds nothing, the attach claims nothing.
+/// origin's own terminal leads the new pane: an attach that the respawn starts before the reply claims the lead, which
+/// lets the program run. On a desktop origin, which holds nothing, it claims nothing. The reply of a confirmed restart
+/// then claims the lead on both. After a refused restart, the attach claims nothing.
 #[test]
 fn a_restart_held_for_this_machine_reattaches_claiming_the_lead() {
     let done = |viewer: &Viewer| {
         printed(&json!({"ok": true, "result": {"id": ORIGIN_SESSION,
             "restart": {"paneID": uuid_string(viewer.origin.0), "oldPid": 10, "newPid": 11}}}))
     };
-    for (headless, ok, claims) in [(true, true, true), (true, false, false), (false, true, false)] {
+    for (headless, ok, claims) in [
+        (true, true, vec![true, true]),
+        (false, true, vec![false, true]),
+        (true, false, vec![false]),
+    ] {
         let viewer = if headless {
             headless_viewer_built(false)
         } else {
@@ -154,24 +158,30 @@ fn a_restart_held_for_this_machine_reattaches_claiming_the_lead() {
             printed(&json!({"ok": false, "error": "no such pane"}))
         };
         let (mut viewer, script) = attached(viewer, &["layout", RESTART_RESPAWN_KIND], vec![reply]);
-        let response = send(&mut viewer, Command::Session(SessionCmd::Restart), |a| {
-            a.pane = Some("left".to_owned());
-            a.command = Some("htop".to_owned());
+        let request = ngterm_proto::Request {
+            cmd: Command::Session(SessionCmd::Restart),
+            target: Some(wire(viewer.session)),
+            args: Some(super::args(|a| {
+                a.pane = Some("left".to_owned());
+                a.command = Some("htop".to_owned());
+            })),
+        };
+        let respawned = |viewer: &mut Viewer| {
+            viewer.held();
+            viewer.respawn(1);
+        };
+        let response = answered_after(&mut viewer, &request, |viewer| {
+            if ok {
+                respawned(viewer);
+            }
         });
         assert_eq!(response.ok, ok, "{response:?}");
         assert!(script.lines()[0].contains("--attach-pending"), "{:?}", script.lines());
-        viewer.held();
-        viewer.respawn(1);
-        let replacements = viewer.fixture.core.take_pane_replacements();
-        let [replacement] = replacements.as_slice() else {
-            panic!("one reattach: {replacements:?}");
-        };
-        let attach = readable(&replacement.command);
-        assert_eq!(
-            attach.contains("NGTERM_LIVE_MANAGED_CLAIM"),
-            claims,
-            "{headless} {ok} {attach}"
-        );
+        if !ok {
+            respawned(&mut viewer);
+        }
+        let claimed: Vec<bool> = attaches(&mut viewer).into_iter().map(|(_, claims)| claims).collect();
+        assert_eq!(claimed, claims, "{headless} {ok}");
     }
 }
 

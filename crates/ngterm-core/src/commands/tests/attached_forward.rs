@@ -205,6 +205,169 @@ fn a_restart_of_a_pane_the_collapsed_split_does_not_show_asks_the_origin_no_hold
     assert_eq!(held, [false, true, false, true]);
 }
 
+fn restart_right(viewer: &Viewer) -> ngterm_proto::Request {
+    ngterm_proto::Request {
+        cmd: Command::Session(SessionCmd::Restart),
+        target: Some(wire(viewer.session)),
+        args: Some(args(|a| {
+            a.pane = Some("right".to_owned());
+            a.command = Some("codex".to_owned());
+        })),
+    }
+}
+
+/// Runs `request` to its reply, with `before_reply` run between its send and the read of the origin's answer.
+pub(super) fn answered_after(
+    viewer: &mut Viewer,
+    request: &ngterm_proto::Request,
+    before_reply: impl FnOnce(&mut Viewer),
+) -> Response {
+    let mut step = viewer.fixture.core.begin(request);
+    before_reply(viewer);
+    loop {
+        match step {
+            crate::dispatch::Dispatched::Done(response) => return response,
+            crate::dispatch::Dispatched::Pending { resume, .. } => step = resume(&mut viewer.fixture.core),
+        }
+    }
+}
+
+/// The pane token of each remote attach the frontend is asked for, and whether it claims the lead.
+pub(super) fn attaches(viewer: &mut Viewer) -> Vec<(String, bool)> {
+    viewer
+        .fixture
+        .core
+        .take_pane_replacements()
+        .into_iter()
+        .filter(|replacement| replacement.remote)
+        .map(|replacement| {
+            let claims = readable(&replacement.command).contains(crate::live::lead::CLAIM_VARIABLE);
+            (replacement.token, claims)
+        })
+        .collect()
+}
+
+fn report_role(viewer: &mut Viewer, pane: Uuid, role: &str) {
+    let core = &mut viewer.fixture.core;
+    let nonce = core.live.leads.nonce(pane).expect("an attach").to_owned();
+    let title = crate::PaneReport::Title(format!("ngterm-live-role;{nonce}:{role}:1"));
+    assert!(core.report_pane(viewer.session, &uuid_string(pane), &title));
+}
+
+fn hide_split(viewer: &mut Viewer) {
+    let id = viewer.session;
+    let session = viewer.fixture.store_mut().unwrap().session_mut(id).unwrap();
+    session.split.shown = false;
+    session.split.focused = false;
+}
+
+/// Upstream's `testARestartTheOriginConfirmsTakesTheLeadOfThatPaneOverItsStaleLeader`.
+#[test]
+fn a_confirmed_restart_takes_the_lead_of_its_pane_over_the_stale_leader() {
+    let (mut viewer, script) = restartable(Vec::new());
+    let origin_right = uuid_string(viewer.origin.1);
+    script.replies.lock().unwrap().push_back(restarted(&origin_right));
+    let (_, right) = local_panes(&viewer);
+    report_role(&mut viewer, right, "leader");
+
+    let request = restart_right(&viewer);
+    let response = answered_after(&mut viewer, &request, |_| {});
+
+    assert!(response.ok, "{response:?}");
+    assert_eq!(attaches(&mut viewer), [(uuid_string(right), true)]);
+    let cover = viewer.fixture.core.pane_lead_cover(&uuid_string(right));
+    assert_eq!(cover.expect("covered until the first report").title, "Taking over…");
+}
+
+/// Upstream's `testARestartWithNoConfirmedReceiptOrOfAPaneNotLaidOutTakesNoLead`.
+#[test]
+fn a_restart_with_no_receipt_or_of_a_pane_not_laid_out_takes_no_lead() {
+    let (mut viewer, script) = restartable(Vec::new());
+    let origin_right = uuid_string(viewer.origin.1);
+    script.replies.lock().unwrap().extend([
+        printed(&json!({"ok": true, "result": {"id": ORIGIN_SESSION}})),
+        printed(&json!({"ok": false, "error": "pane did not restart"})),
+        restarted(&origin_right),
+    ]);
+    let request = restart_right(&viewer);
+
+    let unconfirmed = answered_after(&mut viewer, &request, |_| {});
+    let failed = answered_after(&mut viewer, &request, |_| {});
+    hide_split(&mut viewer);
+    let hidden = answered_after(&mut viewer, &request, |_| {});
+
+    assert_eq!((unconfirmed.ok, failed.ok, hidden.ok), (true, false, true));
+    assert_eq!(attaches(&mut viewer), []);
+}
+
+/// Upstream's `testARestartWhosePaneStopsBeingLaidOutBeforeTheReplyTakesNoLead`.
+#[test]
+fn a_restart_whose_pane_hides_before_the_reply_takes_no_lead() {
+    let (mut viewer, script) = restartable(Vec::new());
+    let origin_right = uuid_string(viewer.origin.1);
+    script.replies.lock().unwrap().push_back(restarted(&origin_right));
+
+    let request = restart_right(&viewer);
+    let response = answered_after(&mut viewer, &request, hide_split);
+
+    assert!(response.ok, "{response:?}");
+    assert!(script.lines()[0].contains("--attach-pending"), "{:?}", script.lines());
+    assert_eq!(attaches(&mut viewer), []);
+}
+
+/// Upstream's `testARestartOfAPaneWaitingToReconnectDropsTheWaitSoItKeepsTheClaim`.
+#[test]
+fn a_restart_of_a_pane_that_waits_to_reconnect_drops_the_wait_and_keeps_the_claim() {
+    let (mut viewer, script) = restartable(Vec::new());
+    let origin_right = uuid_string(viewer.origin.1);
+    script.replies.lock().unwrap().push_back(restarted(&origin_right));
+    let (_, right) = local_panes(&viewer);
+    let row = viewer.session;
+    viewer.fixture.core.remote.viewer.reconnects.wait(
+        right,
+        row,
+        "origin",
+        crate::remote::reconnect::Wait::default(),
+        std::time::Instant::now(),
+    );
+
+    let request = restart_right(&viewer);
+    let response = answered_after(&mut viewer, &request, |_| {});
+
+    assert!(response.ok, "{response:?}");
+    assert!(!viewer.fixture.core.remote.viewer.reconnects.waiting(right));
+    assert_eq!(attaches(&mut viewer), [(uuid_string(right), true)]);
+}
+
+/// Upstream's `testSessionLeadByIdentityTakesThatPaneWhereverItSitsAndNeverItsReplacement`.
+#[test]
+fn a_lead_by_identity_takes_that_pane_wherever_it_sits_and_never_its_replacement() {
+    let (mut viewer, _script) = restartable(Vec::new());
+    let (left, right) = local_panes(&viewer);
+    report_role(&mut viewer, left, "follower");
+    report_role(&mut viewer, right, "follower");
+    let row = viewer.session;
+    let lead =
+        |viewer: &mut Viewer, pane: String| send(viewer, Command::Session(SessionCmd::Lead), |a| a.pane = Some(pane));
+
+    viewer.fixture.store_mut().unwrap().swap_panes(row).unwrap();
+    assert!(lead(&mut viewer, uuid_string(left)).ok);
+    assert_eq!(attaches(&mut viewer), [(uuid_string(left), true)]);
+
+    assert!(viewer.fixture.core.pane_exited(row, &uuid_string(right)));
+    let gone = lead(&mut viewer, uuid_string(right).to_lowercase());
+    assert_eq!(
+        gone,
+        failure(&format!("no pane {} in this session", uuid_string(right)))
+    );
+    let short = right.simple().to_string();
+    assert_eq!(
+        lead(&mut viewer, short.clone()),
+        failure(&format!("invalid pane: {short}"))
+    );
+    assert_eq!(attaches(&mut viewer), []);
+}
+
 #[test]
 fn a_restart_needs_an_origin_that_publishes_the_respawn_and_sends_nothing_otherwise() {
     let (mut viewer, script) = attached(viewer_with(true), &["layout"], Vec::new());

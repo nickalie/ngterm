@@ -399,6 +399,52 @@ fn an_attached_row_names_its_origin_and_the_origins_pane_token() {
     assert!(!origin.shares(&origin_of(elsewhere)));
 }
 
+/// Upstream's `anAttachedRowsPanesReadBackTheOriginPaneTheyShow`.
+#[test]
+fn the_tree_names_the_origins_pane_only_for_the_panes_of_an_attached_row() {
+    let mut store = store();
+    let (left, right) = (Uuid::new_v4(), Uuid::new_v4());
+    let mut row_of = |catalog_owned: bool, attached: bool| {
+        let row = if attached {
+            attached_row(&mut store, "box", left, true, catalog_owned)
+        } else {
+            let workspace = store.workspaces()[0].id();
+            store.add_session(workspace, NewSession::at_cwd("/a")).unwrap()
+        };
+        store.set_split_visibility(row, true, None);
+        if attached {
+            let session = store.session(row).unwrap();
+            let split = session.split_pane_identity.unwrap();
+            let mut origin = session.remote_presentation().unwrap().binding.clone();
+            let mut daemons = origin.daemons_by_pane().clone();
+            daemons.insert(split, daemon_name(RemotePeer::Ngterm, right));
+            let mut binding = RemoteBinding::new("o1", daemons, Some(1), origin.origin.take());
+            binding.catalog_owned = catalog_owned;
+            store.bind_remote(binding, row);
+        }
+        crate::projection::session_node(store.session(row).unwrap(), true)
+            .surfaces
+            .unwrap()
+            .into_iter()
+            .map(|surface| (surface.kind, surface.origin_pane_id))
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(
+        row_of(false, true),
+        [
+            (s("left"), Some(uuid_string(left))),
+            (s("right"), Some(uuid_string(right)))
+        ]
+    );
+    let none = [(s("left"), None), (s("right"), None)];
+    assert_eq!(
+        row_of(true, true),
+        none,
+        "a server window's pane already carries its server's id"
+    );
+    assert_eq!(row_of(false, false), none);
+}
+
 #[test]
 fn a_row_that_cannot_reach_an_origin_has_none() {
     let mut store = store();

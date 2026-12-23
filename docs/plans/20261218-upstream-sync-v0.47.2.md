@@ -506,9 +506,9 @@ and not confirmed; `since("0.47.0")`.
 windows send restart, kill, Duplicate and Convert to their server" touches the same restart path: tell its worker.
 **Conformance:** `originPaneID` in `tree`, `session lead --pane-id` and its refusals; `since("0.46.1")`.
 
-- [ ] The viewer that restarts a remote pane asks for the lead of the new one.
-- [ ] `session lead` accepts `--pane-id`. It does not combine with `--pane`.
-- [ ] Checks: `cargo test` and clippy for `ngterm-core`, `ngterm-ctl`; new tests for the new code, with the Swift
+- [x] The viewer that restarts a remote pane asks for the lead of the new one.
+- [x] `session lead` accepts `--pane-id`. It does not combine with `--pane`.
+- [x] Checks: `cargo test` and clippy for `ngterm-core`, `ngterm-ctl`; new tests for the new code, with the Swift
   cases named above; the conformance cases of the Conformance line.
 
 ### Task 19: Pages at `*.localhost` names, and keys over a failed page (#1207, #1176, #1188)

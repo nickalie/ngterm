@@ -24,6 +24,8 @@ use crate::dispatch::Dispatched;
 use crate::error::{ControlError, Noun};
 use crate::model::progress::ProgressClearReason;
 use crate::model::{Session, SplitAxis, StatusPane, SwapRefusal};
+use crate::pane_env::uuid_string;
+use crate::persist::parse_uuid_string;
 use crate::resolve::ACTIVE;
 
 /// A terminal's report bound for its session's pane fields.
@@ -335,14 +337,45 @@ fn swap_error(refusal: SwapRefusal) -> ControlError {
 
 // MARK: - lead
 
-/// `session.lead [--pane]`: takes the lead of a pane's live-session client: a covered pane is attached again with the
-/// claim (unless a takeover is already on its way), one still attaching without the claim (a reconnect, the unowned
-/// retry) takes it on its first report, a leading one answers ok, and one whose attach never reported a role has no
-/// lead to take.
+/// `session.lead [--pane|--pane-id]`: takes the lead of a pane's live-session client: a covered pane is attached again
+/// with the claim (unless a takeover is already on its way), one still attaching without the claim (a reconnect, the
+/// unowned retry) takes it on its first report, a leading one answers ok, and one whose attach never reported a role
+/// has no lead to take. A pane identity rides in `pane`, so a host that predates it refuses it as an invalid pane.
 fn lead(core: &mut Core, target: Option<&str>, args: &Args) -> Outcome {
-    let pane = parse_surface_pane(args.pane.as_deref())?;
+    let named = args.pane.as_deref().and_then(parse_uuid_string);
+    let pane = match named {
+        Some(_) => None,
+        None => parse_surface_pane(args.pane.as_deref())?,
+    };
     let (store, id) = session_store(core, target, args.window.as_deref())?;
     let session = store.session(id).ok_or_else(not_realized)?;
+    let identity = match named {
+        Some(identity) => held_pane(session, identity)?,
+        None => role_pane(session, pane)?,
+    };
+    // a pane that already leads answers ok, so a caller can ask without reading `lead` first; one whose attach
+    // never reported a role has no lead to take
+    let leads = &core.live.leads;
+    if leads.role(identity).is_none() && !leads.covered(identity) {
+        return Err(ControlError::rejected("pane has no lead to take"));
+    }
+    if core.live.leads.take(identity) == crate::commands::live::Take::Reattach {
+        core.reattach_pane(id, &uuid_string(identity), true);
+    }
+    Ok(with_id(id))
+}
+
+/// `identity` when a terminal of `session` carries it, in whichever slot; never the pane that replaced it.
+fn held_pane(session: &Session, identity: Uuid) -> Result<Uuid, ControlError> {
+    [&session.surface, &session.split_surface, &session.scratch_surface]
+        .into_iter()
+        .filter_map(|slot| Uuid::parse_str(slot.get()?.pane_token()).ok())
+        .find(|token| *token == identity)
+        .ok_or_else(|| ControlError::rejected(format!("no pane {} in this session", uuid_string(identity))))
+}
+
+/// The identity of the pane in role `pane`, the primary by default.
+fn role_pane(session: &Session, pane: Option<StatusPane>) -> Result<Uuid, ControlError> {
     let right = pane == Some(StatusPane::Right);
     if right && !session.split_surface.is_present() {
         return Err(missing_split(session));
@@ -362,26 +395,9 @@ fn lead(core: &mut Core, target: Option<&str>, args: &Args) -> Outcome {
         Some(StatusPane::Scratch) => &session.scratch_surface,
         _ => &session.surface,
     };
-    let Some(token) = slot
-        .get()
-        .map(|surface| surface.pane_token().to_owned())
-        .filter(|token| Uuid::parse_str(token).is_ok())
-    else {
-        return Err(not_realized());
-    };
-    // a pane that already leads answers ok, so a caller can ask without reading `lead` first; one whose attach
-    // never reported a role has no lead to take
-    let Ok(identity) = Uuid::parse_str(&token) else {
-        return Err(not_realized());
-    };
-    let leads = &core.live.leads;
-    if leads.role(identity).is_none() && !leads.covered(identity) {
-        return Err(ControlError::rejected("pane has no lead to take"));
-    }
-    if core.live.leads.take(identity) == crate::commands::live::Take::Reattach {
-        core.reattach_pane(id, &token, true);
-    }
-    Ok(with_id(id))
+    slot.get()
+        .and_then(|surface| Uuid::parse_str(surface.pane_token()).ok())
+        .ok_or_else(not_realized)
 }
 
 // MARK: - scratch

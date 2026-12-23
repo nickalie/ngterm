@@ -616,7 +616,11 @@ and how this build does it where the OS matters:
   overlays and status sounds go to the viewer that leads their pane (`tree` `surfaces[].remote`, `presenters.viewers`,
   the CLI's "viewed by"). When the presenter leaves, the other viewers take its role. An attach after a dropped link, a
   relaunch or a reopened window takes back the lead it had, if nobody used the pane in the meantime; the cover reads
-  "Reconnecting…" while it waits, and a key, a click or `session lead` takes the lead at once. The Android and iOS apps
+  "Reconnecting…" while it waits, and a key, a click or `session lead` takes the lead at once. `session lead --pane-id`
+  names the pane by its identity. A `session restart` from an attached row (v0.46.1) makes this machine the leader of
+  the new shell, if the window lays the pane out when the origin confirms the restart. `tree` reports `originPaneID` on
+  each left and right pane of such a row: the live session of the pane on its origin is `ngterm-` and that id in
+  lowercase without hyphens. The Android and iOS apps
   report their leads and take them back the same way, also after a restart of the pane or of the origin's app. An open page stays with the viewer that shows it (an open gap:
   upstream moves it with the lead).
 - Ended sessions (v0.43): a session that its origin ends for good closes its attached row with no message, also after

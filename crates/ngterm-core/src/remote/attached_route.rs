@@ -526,7 +526,7 @@ fn run_forward(
     let Some(answer) = ask(core, &origin, &forward, held.is_some()) else {
         return Dispatched::done(Err(ControlError::rejected("invalid host")));
     };
-    // a desktop origin holds nothing, and a claim there would take the lead from its own terminal
+    // a desktop origin holds nothing; its confirmed restart claims the lead at the reply
     let held = held.filter(|_| origin.headless);
     core.remote.viewer.held_claims.extend(held);
     drive_forward(ForwardRun {
@@ -557,7 +557,19 @@ fn drive_forward(run: ForwardRun) -> Dispatched {
                 }
             };
             match run.then {
-                FollowUp::Reply => Dispatched::done(Ok(core.local_result(reply.result, run.row))),
+                FollowUp::Reply => {
+                    let confirmed = reply.ok;
+                    let result = core.local_result(reply.result, run.row);
+                    let restarted = result
+                        .restart
+                        .as_ref()
+                        .filter(|_| confirmed)
+                        .and_then(|receipt| Uuid::try_parse(&receipt.pane_id).ok());
+                    if let Some(pane) = restarted {
+                        core.lead_restarted_pane(run.row, pane);
+                    }
+                    Dispatched::done(Ok(result))
+                }
                 FollowUp::Select => {
                     if let Some(store) = core.library_mut().store_for_session_mut(run.row) {
                         store.select_session(Some(run.row));
