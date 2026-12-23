@@ -151,6 +151,8 @@ impl PaneRestore {
 pub struct SurfaceSlot {
     surface: Option<Box<dyn Surface>>,
     progress: ProgressTracker,
+    exit_held: bool,
+    replacing: bool,
 }
 
 impl SurfaceSlot {
@@ -171,15 +173,22 @@ impl SurfaceSlot {
         self.surface.as_deref_mut()
     }
 
-    /// Puts `surface` in the slot, returning the one it held so the caller decides its fate.
+    /// Puts `surface` in the slot, returning the one it held so the caller decides its fate. A report made before the
+    /// slot had a terminal, or since its replacement was asked for, is the new terminal's.
     pub fn replace(&mut self, surface: Box<dyn Surface>) -> Option<Box<dyn Surface>> {
-        self.progress.clear();
+        if self.surface.is_some() && !self.replacing {
+            self.progress.clear();
+        }
+        self.exit_held = false;
+        self.replacing = false;
         self.surface.replace(surface)
     }
 
     /// Empties the slot without freeing the surface, for a move into another slot.
     pub fn take(&mut self) -> Option<Box<dyn Surface>> {
         self.progress.clear();
+        self.exit_held = false;
+        self.replacing = false;
         self.surface.take()
     }
 
@@ -198,6 +207,26 @@ impl SurfaceSlot {
 
     pub(crate) fn progress_mut(&mut self) -> &mut ProgressTracker {
         &mut self.progress
+    }
+
+    /// The program ended and its terminal stays on screen, until another terminal takes the slot.
+    pub(crate) fn hold_exit(&mut self) {
+        self.exit_held = self.surface.is_some();
+    }
+
+    /// Whether the slot shows a program that ended, with no replacement on its way.
+    #[must_use]
+    pub fn holds_exit(&self) -> bool {
+        self.exit_held && !self.replacing
+    }
+
+    /// The frontend was asked for a terminal to replace the one here (`true`), or could not make it (`false`).
+    pub(crate) fn set_replacing(&mut self, replacing: bool) {
+        self.replacing = replacing && self.surface.is_some();
+    }
+
+    pub(crate) fn is_replacing(&self) -> bool {
+        self.replacing
     }
 }
 

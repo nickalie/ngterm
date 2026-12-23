@@ -28,7 +28,6 @@ LEAVES = [
 HIDDEN = ["question answer", "question presence"]
 # The commands that the desktop and `ngterm-headless` both serve once they are built.
 UNBUILT_EVERYWHERE = [
-    pytest.param(["session", "progress", "set", "42", "--target", "SESSION"], "session.progress", None, id="progress"),
     pytest.param(["ask", "Where?", "--button", "a=A", "--agent-question", "--target", "SESSION", "--pane", "left"],
                  "ask.agent", None, id="agent-question"),
     pytest.param(["question", "answer", "--pane-id", "PANE"], "question.answer", ANSWER, id="question-answer"),

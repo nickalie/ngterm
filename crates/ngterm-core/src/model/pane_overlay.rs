@@ -14,10 +14,12 @@ use uuid::Uuid;
 
 use super::overlay::{OverlayPane, OverlayProgram};
 use super::pane::SurfaceSlot;
+use super::progress::ProgressClearReason;
 use super::session::Session;
 use super::store::AppStore;
 use crate::html::HtmlOverlay;
 use crate::overlay_capture::{mint_code_file, take_exit_code};
+use crate::zoom::ZoomSurface;
 
 /// One pane's overlay (upstream's `PaneOverlay`): the session-wide slot's program fields minus the size, as a pane
 /// overlay is always full-pane, or a page.
@@ -284,6 +286,7 @@ impl AppStore {
     /// Closes `pane`'s overlay (upstream's `closePaneOverlay`): its terminal torn down, the exit status kept. False with
     /// no overlay there.
     pub fn close_pane_overlay(&mut self, id: Uuid, pane: OverlayPane) -> bool {
+        self.clear_progress(id, ZoomSurface::of_overlay_pane(pane), ProgressClearReason::Closed);
         let closed = self
             .session_mut(id)
             .is_some_and(|session| session.pane_overlays.slot_mut(pane).close());

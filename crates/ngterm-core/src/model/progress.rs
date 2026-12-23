@@ -8,8 +8,12 @@
 
 use std::time::{Duration, Instant};
 
-use super::overlay::OverlayPane;
+use ngterm_proto::{EventKind, EventPayload};
+use uuid::Uuid;
+
 use super::session::Session;
+use super::store::AppStore;
+use super::workspace::Workspace;
 use crate::zoom::ZoomSurface;
 
 /// The shortest gap between two percent-only publications of one terminal (upstream's `publishInterval`).
@@ -37,6 +41,78 @@ impl ProgressState {
             Self::Pause => "pause",
         }
     }
+
+    fn from_wire(name: &str) -> Option<Self> {
+        [Self::Set, Self::Error, Self::Indeterminate, Self::Pause]
+            .into_iter()
+            .find(|state| state.wire_name() == name)
+    }
+
+    fn is_running(self) -> bool {
+        matches!(self, Self::Set | Self::Indeterminate)
+    }
+}
+
+/// What a `progress` event reports (upstream's `ProgressTransition`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum ProgressTransition {
+    Started,
+    Resumed,
+    Paused,
+    Error,
+    Cleared,
+}
+
+impl ProgressTransition {
+    /// The change from `old` to `new`; `None` while the terminal stays in the same kind of state.
+    fn between(old: Option<ProgressState>, new: ProgressState) -> Option<Self> {
+        match new {
+            ProgressState::Error => (old != Some(new)).then_some(Self::Error),
+            ProgressState::Pause => (old != Some(new)).then_some(Self::Paused),
+            ProgressState::Set | ProgressState::Indeterminate => match old {
+                None => Some(Self::Started),
+                Some(old) => (!old.is_running()).then_some(Self::Resumed),
+            },
+        }
+    }
+
+    fn wire_name(self) -> &'static str {
+        match self {
+            Self::Started => "started",
+            Self::Resumed => "resumed",
+            Self::Paused => "paused",
+            Self::Error => "error",
+            Self::Cleared => "cleared",
+        }
+    }
+}
+
+/// Why a terminal's report went away (upstream's `ProgressClearReason`). A full reset of the terminal is a `Remove`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ProgressClearReason {
+    Remove,
+    Expired,
+    Exited,
+    Closed,
+    Replaced,
+    Disabled,
+    LinkLost,
+}
+
+impl ProgressClearReason {
+    /// The wire spelling.
+    #[must_use]
+    pub fn wire_name(self) -> &'static str {
+        match self {
+            Self::Remove => "remove",
+            Self::Expired => "expired",
+            Self::Exited => "exited",
+            Self::Closed => "closed",
+            Self::Replaced => "replaced",
+            Self::Disabled => "disabled",
+            Self::LinkLost => "link-lost",
+        }
+    }
 }
 
 /// One terminal's report.
@@ -45,6 +121,25 @@ pub struct PaneProgress {
     pub state: ProgressState,
     /// 0–100; `None` for an indeterminate report, and for an error or a pause that carried no number.
     pub percent: Option<u8>,
+}
+
+impl PaneProgress {
+    /// An origin's mirrored report (upstream's `init(mirroredState:percent:)`); `None` for a state this build does not
+    /// know and for a percent that a `session.progress` write refuses.
+    #[must_use]
+    pub fn mirrored(state: &str, percent: Option<i64>) -> Option<Self> {
+        let state = ProgressState::from_wire(state)?;
+        let percent = match percent {
+            Some(percent) => Some(u8::try_from(percent).ok().filter(|percent| *percent <= 100)?),
+            None => None,
+        };
+        let readable = match state {
+            ProgressState::Set => percent.is_some(),
+            ProgressState::Indeterminate => percent.is_none(),
+            ProgressState::Pause | ProgressState::Error => true,
+        };
+        readable.then_some(Self { state, percent })
+    }
 }
 
 /// The report a session's row shows and the terminal that sent it (upstream's `ShownProgress`).
@@ -93,11 +188,18 @@ impl ProgressTracker {
         self.0.map(|held| held.published)
     }
 
+    /// The newest report, a queued percent included, and when it ends.
+    #[must_use]
+    pub fn current(&self) -> Option<(PaneProgress, Instant)> {
+        self.0
+            .map(|held| (held.pending.unwrap_or(held.published), held.deadline))
+    }
+
     /// Records `progress` at `now`. A state change publishes at once and drops a queued percent; a percent-only
     /// change publishes at most once each [`PUBLISH_INTERVAL`], the latest queued for [`Self::tick`]. Each report, an
-    /// unchanged one too, moves the deadline. Whether the published value changed.
-    pub fn report(&mut self, progress: PaneProgress, now: Instant) -> bool {
-        let deadline = now + LIFETIME;
+    /// unchanged one too, moves the deadline to `lifetime` from `now`. Whether the published value changed.
+    pub fn report(&mut self, progress: PaneProgress, now: Instant, lifetime: Duration) -> bool {
+        let deadline = now + lifetime;
         let Some(held) = self.0.as_mut().filter(|held| held.published.state == progress.state) else {
             self.0 = Some(Held {
                 published: progress,
@@ -208,19 +310,102 @@ impl Session {
             })
             .collect()
     }
+}
 
-    /// Runs `change` on every terminal's report; whether one of them answered true.
-    pub(crate) fn change_progress(&mut self, mut change: impl FnMut(&mut ProgressTracker) -> bool) -> bool {
-        let mut changed = false;
-        for slot in [
-            &mut self.surface,
-            &mut self.split_surface,
-            &mut self.scratch_surface,
-            &mut self.overlay.surface,
-            &mut self.pane_overlays.slot_mut(OverlayPane::Left).surface,
-        ] {
-            changed |= change(slot.progress_mut());
+impl AppStore {
+    /// Records `progress` as the report of `surface` of session `id` for `lifetime`, and emits the transition it made.
+    /// Whether the published value changed.
+    pub(crate) fn record_progress(
+        &mut self,
+        id: Uuid,
+        surface: ZoomSurface,
+        progress: PaneProgress,
+        now: Instant,
+        lifetime: Duration,
+    ) -> bool {
+        let Some(session) = self.session_mut(id) else {
+            return false;
+        };
+        let tracker = surface.slot_mut(session).progress_mut();
+        let before = tracker.published().map(|published| published.state);
+        let changed = tracker.report(progress, now, lifetime);
+        if let Some(transition) = ProgressTransition::between(before, progress.state) {
+            self.emit_progress(id, surface, transition, Some(progress), None);
         }
-        changed | change(self.pane_overlays.slot_mut(OverlayPane::Right).surface.progress_mut())
+        changed
+    }
+
+    /// Drops the report of `surface` of session `id` and emits `cleared` for `reason`, before the terminal leaves its
+    /// slot. Whether there was one.
+    pub(crate) fn clear_progress(&mut self, id: Uuid, surface: ZoomSurface, reason: ProgressClearReason) -> bool {
+        let cleared = self
+            .session_mut(id)
+            .is_some_and(|session| surface.slot_mut(session).progress_mut().clear());
+        if cleared {
+            self.emit_progress(id, surface, ProgressTransition::Cleared, None, Some(reason));
+        }
+        cleared
+    }
+
+    /// [`Self::clear_progress`] for the main and the split pane; the scratch runs on its own.
+    pub(crate) fn clear_pane_progress(&mut self, id: Uuid, reason: ProgressClearReason) {
+        self.clear_progress(id, ZoomSurface::Primary, reason);
+        self.clear_progress(id, ZoomSurface::Split, reason);
+    }
+
+    /// [`Self::clear_progress`] for every terminal of session `id`.
+    pub(crate) fn clear_session_progress(&mut self, id: Uuid, reason: ProgressClearReason) -> bool {
+        ZoomSurface::ALL.into_iter().fold(false, |cleared, surface| {
+            self.clear_progress(id, surface, reason) | cleared
+        })
+    }
+
+    /// [`Self::clear_progress`] for every terminal of the window.
+    pub(crate) fn clear_all_progress(&mut self, reason: ProgressClearReason) -> bool {
+        let ids: Vec<Uuid> = self.sessions().map(Session::id).collect();
+        ids.into_iter()
+            .fold(false, |cleared, id| self.clear_session_progress(id, reason) | cleared)
+    }
+
+    /// Publishes the queued percents that are due and ends the stale reports. Whether what is shown changed.
+    pub(crate) fn tick_progress(&mut self, now: Instant) -> bool {
+        let mut changed = false;
+        let mut expired = Vec::new();
+        for session in self.sessions_mut() {
+            for surface in ZoomSurface::ALL {
+                let tracker = surface.slot_mut(session).progress_mut();
+                let ticked = tracker.tick(now);
+                changed |= ticked;
+                if ticked && tracker.published().is_none() {
+                    expired.push((session.id(), surface));
+                }
+            }
+        }
+        for (id, surface) in expired {
+            let reason = Some(ProgressClearReason::Expired);
+            self.emit_progress(id, surface, ProgressTransition::Cleared, None, reason);
+        }
+        changed
+    }
+
+    fn emit_progress(
+        &mut self,
+        id: Uuid,
+        surface: ZoomSurface,
+        transition: ProgressTransition,
+        progress: Option<PaneProgress>,
+        reason: Option<ProgressClearReason>,
+    ) {
+        let workspace = self.workspace_for_session(id).map(Workspace::id);
+        let payload = EventPayload {
+            name: self.session(id).map(Session::display_name),
+            pane: Some(surface.wire_name().to_owned()),
+            state: progress.map(|progress| progress.state.wire_name().to_owned()),
+            transition: Some(transition.wire_name().to_owned()),
+            percent: progress.and_then(|progress| progress.percent).map(i64::from),
+            reason: reason.map(|reason| reason.wire_name().to_owned()),
+            ..EventPayload::default()
+        };
+        self.emit(EventKind::Progress, workspace, Some(id), payload);
     }
 }

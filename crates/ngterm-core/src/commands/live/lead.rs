@@ -6,7 +6,7 @@
 //! pane's own surface.
 
 use std::collections::{HashMap, HashSet};
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
 use ngterm_host::{LiveScreen, SessionHost, Surface};
 use uuid::Uuid;
@@ -347,7 +347,7 @@ impl Core {
         }
         self.check_held_panes(session);
         // a dead program on screen reports nothing more
-        let cleared = self.report_progress(session, token, None, Instant::now());
+        let cleared = self.pane_exit_held(session, token);
         changed || cleared
     }
 

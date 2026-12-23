@@ -354,9 +354,9 @@ restore: a pane with no terminal has no progress.
 **Conformance:** modes `set|pause|error|indeterminate|clear`, the percent rules, pane names, the `progress` event,
 kinds `progress` and `job.progress`; `since("0.46.0")`.
 
-- [ ] The command sets and clears the state of a pane. It has the same lifetime as a program report.
-- [ ] Add the two kinds to the hello only with both ends built. A mirrored state clears while the stream is down.
-- [ ] Checks: `cargo test` and clippy for `ngterm-core`, `ngterm-ctl`, `ngterm-headless`; new tests for the new code,
+- [x] The command sets and clears the state of a pane. It has the same lifetime as a program report.
+- [x] Add the two kinds to the hello only with both ends built. A mirrored state clears while the stream is down.
+- [x] Checks: `cargo test` and clippy for `ngterm-core`, `ngterm-ctl`, `ngterm-headless`; new tests for the new code,
   with the Swift cases named above; the conformance cases of the Conformance line.
 
 ### Task 12: Running commands are saved each 5 minutes (#1223)

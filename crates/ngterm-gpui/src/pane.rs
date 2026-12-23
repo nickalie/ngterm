@@ -298,6 +298,8 @@ pub enum Report {
     Exited,
     /// A held command ended: the pane keeps showing it until a key.
     Held,
+    /// A held shell ended (`wait-after-command`): the pane keeps showing it, and its report is over.
+    ShellHeld,
     /// The live font size changed.
     FontSize(f64),
     /// A clicked link and what its chord asked for ([`TerminalEvent::OpenUrl`]).
@@ -369,8 +371,7 @@ fn pane_report(event: &PaneEvent, ran: Ran, hostname: &str) -> Vec<Report> {
         PaneEvent::Progress(progress) => vec![Report::Progress(progress.reported())],
         PaneEvent::Exited(status) if !status.held => vec![Report::Exited],
         PaneEvent::Exited(_) if ran.command => vec![Report::Held],
-        // a held shell (`wait-after-command`) stays on screen, and its report is over
-        PaneEvent::Exited(_) => vec![Report::Progress(None)],
+        PaneEvent::Exited(_) => vec![Report::ShellHeld],
         _ => Vec::new(),
     }
 }
@@ -389,7 +390,7 @@ pub fn post_report(
     let token = token.to_owned();
     let exit = exit.clone();
     post(poster, move |state: &mut AppState| match report {
-        Report::Exited | Report::Held | Report::Progress(_) if exit.is_claimed() => {}
+        Report::Exited | Report::Held | Report::ShellHeld | Report::Progress(_) if exit.is_claimed() => {}
         Report::Progress(progress) => {
             let changed = state.core.report_progress(session, &token, progress, Instant::now());
             state.progress_reported(changed);
@@ -402,6 +403,11 @@ pub fn post_report(
         Report::Exited => state.pane_exited(session, &token),
         Report::Held => {
             if state.core.pane_held(session, &token) {
+                state.settle();
+            }
+        }
+        Report::ShellHeld => {
+            if state.core.pane_exit_held(session, &token) {
                 state.settle();
             }
         }

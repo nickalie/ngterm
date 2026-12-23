@@ -78,6 +78,7 @@ mod paste_hud;
 pub mod peer;
 pub mod pick;
 pub mod presentation_link;
+mod progress;
 pub mod reconnect;
 pub(crate) mod relaunch;
 pub(crate) mod remote_text;
@@ -632,6 +633,7 @@ impl Core {
             respawns,
             mail: self.presentation_mail(session),
             companions: self.presentation_companions(session),
+            progress: Some(progress::presentation_progress(found, Instant::now())),
         }
     }
 

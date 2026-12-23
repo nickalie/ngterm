@@ -48,8 +48,8 @@ def test_a_progress_write_shows_in_the_tree_and_emits_its_transitions(ctl, sessi
         pytest.param({"mode": "set"}, "set requires a percent", id="set-without-percent"),
         pytest.param({"mode": "set", "percent": 101}, "percent must be 0...100", id="over-100"),
         pytest.param({"mode": "clear", "percent": 1}, "clear takes no percent", id="clear-with-percent"),
-        pytest.param({"mode": "clear", "pane": "top"},
-                     "invalid pane: top (left|right|scratch|overlay|overlay-left|overlay-right)", id="pane"),
+        pytest.param({"mode": "clear", "pane": "middle"},
+                     "invalid pane: middle (left|right|scratch|overlay|overlay-left|overlay-right)", id="pane"),
     ],
 )
 def test_a_progress_write_checks_its_arguments_first(ctl, session, args, error):
@@ -133,6 +133,43 @@ def test_a_swap_and_a_promotion_move_a_report_with_its_pane(ctl, session):
     assert_ok(ctl.request("session.type", session, pane="left", text="exit\n"))
     promoted = [{"pane": "left", "state": "set", "percent": 42}]
     ctl.wait_tree(lambda tree: find_session(tree, session).get("progress") == promoted)
+
+
+@pytest.mark.since("0.46.0")
+@pytest.mark.covers("session.progress", "field:tree.session.progress", "event:progress")
+def test_each_mode_writes_the_pane_it_names_and_its_event_says_what_changed(ctl, session):
+    assert_ok(ctl.request("session.split", session, mode="on"))
+    ctl.wait_mounted(session, "right")
+    cursor = ctl.events_baseline()
+    for args, pane, transition in [
+        ({"mode": "indeterminate", "pane": "bottom"}, "right", "started"),
+        ({"mode": "pause", "percent": 40, "pane": "right"}, "right", "paused"),
+        ({"mode": "set", "percent": 41, "pane": "split"}, "right", "resumed"),
+        ({"mode": "error", "pane": "right"}, "right", "error"),
+        ({"mode": "set", "percent": 0, "pane": "primary"}, "left", "started"),
+    ]:
+        assert assert_ok(ctl.request("session.progress", session, **args)) == {"id": session, "pane": pane}
+        state = {key: args[key] for key in ("percent",) if key in args} | {"state": args["mode"]}
+        payload = {"pane": pane, "transition": transition, **state}
+        cursor = cursor.past(ctl.wait_event(cursor, "progress", {"session": session, "payload": payload}))
+    assert find_session(ctl.tree(), session)["progress"] == [
+        {"pane": "left", "state": "set", "percent": 0},
+        {"pane": "right", "state": "error"},
+    ]
+    assert_ok(ctl.request("session.type", session, text="exit\n", pane="right"))
+    closed = {"pane": "right", "transition": "cleared", "reason": "closed"}
+    ctl.wait_event(cursor, "progress", {"session": session, "payload": closed})
+    assert find_session(ctl.tree(), session)["progress"] == [{"pane": "left", "state": "set", "percent": 0}]
+
+
+@pytest.mark.since("0.46.0")
+@pytest.mark.covers("session.progress")
+def test_a_progress_write_needs_a_running_terminal(ctl, session):
+    for pane in ("overlay", "overlay-left", "overlay-right"):
+        refused = ctl.request("session.progress", session, mode="clear", pane=pane)
+        assert_error(refused, f"no running terminal in {pane}")
+    stale = ctl.request("session.progress", session, mode="clear", paneID=NEVER_ISSUED)
+    assert_error(stale, f"unknown pane id: {NEVER_ISSUED}")
 
 
 @pytest.mark.since("0.46.0")

@@ -588,6 +588,7 @@ impl AppStore {
         for session in sessions {
             self.release_remote_overlays(session);
             self.dispose_session_mailboxes(session);
+            self.clear_session_progress(session, super::progress::ProgressClearReason::Closed);
         }
         let closing: Vec<(Uuid, Uuid, EventPayload, Option<EventPayload>)> = self
             .workspaces

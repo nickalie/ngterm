@@ -336,7 +336,7 @@ pub const OFFER_ID_KIND: &str = "offer.id";
 /// viewer ([`PresentationHub::send_to_owner`]) is refused when its kind is listed here but missing from that viewer's
 /// hello, so an older viewer leaves that work on the origin. Published state ([`PresentationHub::publish`])
 /// goes to every viewer whatever its hello listed, as upstream's; this build's [`OPT_IN_KINDS`] are the exception.
-pub const SUPPORTED_KINDS: [&str; 45] = [
+pub const SUPPORTED_KINDS: [&str; 47] = [
     "status",
     "hud",
     "notify",
@@ -372,6 +372,8 @@ pub const SUPPORTED_KINDS: [&str; 45] = [
     OFFER_ID_KIND,
     ENDED_KIND,
     COMPANIONS_KIND,
+    PROGRESS_KIND,
+    JOB_PROGRESS_KIND,
     PAGE_KINDS[0],
     PAGE_KINDS[1],
     PAGE_KINDS[2],
@@ -391,6 +393,15 @@ pub const ENDED_KIND: &str = "ended";
 /// A viewer's capability of following the session's companion membership ([`Body::Companions`], upstream's
 /// `companionsKind`).
 pub const COMPANIONS_KIND: &str = "companions";
+
+/// A viewer's capability of taking `session.progress` writes to the session's panes ([`Body::Progress`], upstream's
+/// `progressKind`).
+pub const PROGRESS_KIND: &str = "progress";
+/// A presenter's capability of taking `session.progress` writes to an overlay job it shows ([`Body::JobProgress`],
+/// upstream's `jobProgressKind`).
+pub const JOB_PROGRESS_KIND: &str = "job.progress";
+/// The kinds that a viewer which shows progress adds to its hello.
+pub const PROGRESS_KINDS: [&str; 2] = [PROGRESS_KIND, JOB_PROGRESS_KIND];
 
 /// A presenter's capability of taking a headless origin's pending interactions as one batch (upstream's
 /// `pendingSnapshotKind`): the chunks and the commit of [`PresentationHub::commit_batch`].
@@ -781,9 +792,10 @@ impl PresentationHub {
             .any(|subscriber| subscriber.session == session && subscriber.kinds.iter().any(|listed| listed == kind))
     }
 
-    /// Whether subscriber `id` takes a frame of `kind`: every kind but an opt-in one its hello did not list.
+    /// Whether subscriber `id` takes a frame of `kind`: every kind but an opt-in one or a progress one that its hello
+    /// did not list.
     fn takes(&self, id: SubscriberId, kind: &str) -> bool {
-        !OPT_IN_KINDS.contains(&kind) || self.holder_supports(id, kind)
+        !(OPT_IN_KINDS.contains(&kind) || PROGRESS_KINDS.contains(&kind)) || self.holder_supports(id, kind)
     }
 
     fn holder_supports(&self, holder: SubscriberId, kind: &str) -> bool {
@@ -866,8 +878,8 @@ impl PresentationHub {
         })
     }
 
-    /// Sends `body` to every viewer of `session`, or of an opt-in kind ([`OPT_IN_KINDS`]) to those whose hello listed
-    /// it; one still taking its snapshot gets it after.
+    /// Sends `body` to every viewer of `session`, or of an opt-in kind ([`OPT_IN_KINDS`]) or a progress one to those
+    /// whose hello listed it; one still taking its snapshot gets it after.
     pub fn publish(&mut self, body: &Body, session: Uuid) {
         let ids: Vec<SubscriberId> = self
             .subscribers
@@ -2089,6 +2101,8 @@ mod tests {
                 "offer.id",
                 "ended",
                 "companions",
+                "progress",
+                "job.progress",
                 "page.request",
                 "page.rejected",
                 "page.close",
@@ -2101,6 +2115,31 @@ mod tests {
                 "pick.dismiss"
             ]
         );
+    }
+
+    #[test]
+    fn progress_published_while_the_snapshot_is_taken_reaches_only_a_viewer_listing_the_kind() {
+        let progress = Body::Progress(crate::remote::frames::PresentationProgress {
+            pane: Uuid::nil(),
+            state: None,
+            percent: None,
+            remaining: 0.0,
+        });
+        let listing = |kinds: &[&str]| PresentationHello {
+            kinds: kinds.iter().map(|kind| (*kind).to_owned()).collect(),
+            ..hello(PresentationMode::Mirror)
+        };
+        for (kinds, expected) in [(&["status"][..], 2), (&["status", PROGRESS_KIND][..], 3)] {
+            let (mut hub, _) = hub();
+            let session = Uuid::new_v4();
+            let (sink, seen) = sink();
+            hub.subscribe(session, &listing(kinds), sink, |hub| {
+                hub.publish(&progress, session);
+                PresentationSnapshot::default()
+            })
+            .unwrap();
+            assert_eq!(bodies(&seen).len(), expected, "{kinds:?}");
+        }
     }
 
     /// An opt-in kind is published, held and sent only to a viewer whose hello listed it, and the answer echoes it.

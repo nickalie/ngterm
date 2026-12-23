@@ -27,10 +27,12 @@ use super::tree::{RemoteCommandResult, RemoteCommandRunner};
 use crate::Core;
 use crate::commands::hud::Placement;
 use crate::live::lead::LeadAttachment;
+use crate::model::progress::ProgressClearReason;
 use crate::model::{
     AskStyle, EndedAsk, OverlayPane, OverlayProgram, PendingAsk, RemoteConnection, Session, StatusPane, WindowEvent,
 };
 use crate::pane_env::uuid_string;
+use crate::zoom::ZoomSurface;
 
 /// How long a reconnect probe may take once connected (upstream's `reconnectProbeDeadline`).
 const PROBE_DEADLINE: Duration = Duration::from_secs(10);
@@ -627,6 +629,7 @@ impl Core {
         client.set_shows_picks(true);
         client.set_takes_held(true);
         client.set_echoes_offers(true);
+        client.set_shows_progress(true);
         // a headless viewer has no browser to open one in
         client.set_opens_urls(!self.presenter_only());
         let Some(transport) = self.remote.viewer.transport.clone() else {
@@ -712,6 +715,8 @@ impl Core {
             ClientEffect::Hud(hud) => self.show_remote_hud(hud.as_ref(), session),
             ClientEffect::Notify(notify) => self.mirror_notification(session, &notify),
             ClientEffect::Sound(sound) => self.play_remote_sound(session, sound),
+            ClientEffect::Progress(progress) => self.apply_remote_progress(&progress, session, Instant::now()),
+            ClientEffect::JobProgress(progress) => self.apply_remote_job_progress(&progress, session, Instant::now()),
             ClientEffect::OpenUrl(url) => self.open_presented_url(session, &url),
             ClientEffect::Layout(layout) => self.apply_remote_layout(&layout, session),
             effect @ (ClientEffect::AskRequest(_)
@@ -1173,6 +1178,19 @@ impl Core {
         true
     }
 
+    /// The slot whose terminal shows the origin's `job` now: a pane overlay moves with its pane.
+    pub(crate) fn replica_surface(&self, job: &str, session: Uuid) -> Option<ZoomSurface> {
+        let replicas = self.remote.viewer.replicas.get(&session)?;
+        let replica = replicas.iter().find(|replica| replica.job == job)?;
+        let found = self.library().held_session(session)?;
+        let Some(identity) = replica.pane else {
+            return (found.overlay.generation == replica.generation).then_some(ZoomSurface::Overlay);
+        };
+        let role = found.pane_role_for_identity(identity)?;
+        let open = found.pane_overlay(role)?;
+        (open.generation == replica.generation).then_some(ZoomSurface::of_overlay_pane(role))
+    }
+
     /// Takes down the overlay showing `job`, once its origin closed it (upstream's `closeReplicaOverlay`), while its
     /// slot still holds the replica's generation: an overlay that replaced it before the record was pruned stays.
     fn close_replica_overlay(&mut self, job: &str, session: Uuid) -> bool {
@@ -1186,6 +1204,9 @@ impl Core {
         else {
             return false;
         };
+        if let Some(surface) = self.replica_surface(job, session) {
+            self.clear_surface_progress(session, surface, ProgressClearReason::Closed);
+        }
         let Some(found) = self.library_mut().held_session_mut(session) else {
             return false;
         };

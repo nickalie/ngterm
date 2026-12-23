@@ -70,13 +70,20 @@ impl AppStore {
 
     /// Takes down row `id`'s page without closing the row, as a page row's own close would.
     fn clear_catalog_page(&mut self, id: Uuid) {
-        let Some(row) = self.session_mut(id) else {
+        let Some(row) = self.session(id) else {
             return;
         };
         if !row.overlay.active {
             return;
         }
-        row.overlay.close();
+        self.clear_progress(
+            id,
+            crate::zoom::ZoomSurface::Overlay,
+            super::progress::ProgressClearReason::Replaced,
+        );
+        if let Some(row) = self.session_mut(id) {
+            row.overlay.close();
+        }
         self.schedule_tree_changed();
     }
 }

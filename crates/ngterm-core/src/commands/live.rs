@@ -206,6 +206,7 @@ impl Core {
     }
 
     pub(crate) fn request_pane_replacement(&mut self, replacement: PaneReplacement) {
+        self.note_pane_replacement(replacement.session, &replacement.token, true);
         self.live.replacements.push(replacement);
     }
 
@@ -234,6 +235,7 @@ impl Core {
     /// it had, and a pane whose shell a restart already ended is closed by the exit the restart claimed, as upstream's
     /// `closeEndedPane`. Whether the model changed; commit afterwards.
     pub fn replacement_dropped(&mut self, replacement: &PaneReplacement) -> bool {
+        self.note_pane_replacement(replacement.session, &replacement.token, false);
         if let (Some(previous), Ok(identity)) = (
             self.live.superseded.remove(&replacement.token),
             Uuid::parse_str(&replacement.token),

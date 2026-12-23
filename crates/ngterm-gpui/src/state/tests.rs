@@ -402,6 +402,39 @@ fn a_replaced_terminals_progress_leaves_its_successor_alone() {
 }
 
 #[test]
+fn a_shell_held_at_its_exit_ends_its_report_and_refuses_a_write() {
+    let (mut state, _, session) = state_with_terminal();
+    let (main_loop, _held) = record(&mut state);
+    let write = |state: &mut AppState| {
+        let request = Request {
+            cmd: Command::Session(SessionCmd::Progress),
+            target: None,
+            args: Some(ngterm_proto::Args {
+                mode: Some("set".to_owned()),
+                percent: Some(5),
+                ..ngterm_proto::Args::default()
+            }),
+        };
+        state.core.dispatch(&request)
+    };
+    assert!(write(&mut state).ok);
+    assert_eq!(shown_percent(&state, session), Some(5));
+    crate::pane::post_report(
+        &state.poster.clone(),
+        session,
+        "T",
+        crate::pane::Report::ShellHeld,
+        NotifyFocus::default(),
+        &crate::pane::ExitClaim::default(),
+    );
+    for (_, task) in main_loop.take() {
+        task(&mut state);
+    }
+    assert_eq!(shown_percent(&state, session), None);
+    assert_eq!(write(&mut state).error.as_deref(), Some("no running terminal in left"));
+}
+
+#[test]
 fn a_command_waiting_on_its_terminal_answers_from_a_delayed_step() {
     let mut library = WindowLibrary::seeded("/home/u");
     let window = library.active_window_id().unwrap();

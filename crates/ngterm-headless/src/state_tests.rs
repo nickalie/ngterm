@@ -939,6 +939,15 @@ fn a_real_panes_progress_reaches_the_tree_and_goes_with_the_program() {
     };
     // 42 comes inside the interval after 41, so only the tick can publish it
     until(&mut state, json!([{"pane": "left", "state": "set", "percent": 42}]));
+    let write = |state: &mut HeadlessState, percent: i64| {
+        let args = json!({"mode": "set", "percent": percent});
+        let reply = state.handle_request(&session_request(SessionCmd::Progress, session, args));
+        assert!(reply.response.ok, "{reply:?}");
+    };
+    write(&mut state, 60);
+    // inside the interval too: the command arms the tick that publishes it
+    write(&mut state, 61);
+    until(&mut state, json!([{"pane": "left", "state": "set", "percent": 61}]));
     let typed = state.handle_request(&session_request(SessionCmd::Type, session, json!({"text": "\n"})));
     assert!(typed.response.ok, "{typed:?}");
     until(&mut state, serde_json::Value::Null);

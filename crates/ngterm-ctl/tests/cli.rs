@@ -1411,8 +1411,7 @@ fn a_command_registered_before_its_feature_says_so_and_exits_1() -> TestResult {
     let dir = short_dir()?;
     let socket = dir.path().join("ngterm.sock");
     let _server = serve_core(&socket)?;
-    let refusals: [(&[&str], &str); 6] = [
-        (&["session", "progress", "set", "42"], "session.progress"),
+    let refusals: [(&[&str], &str); 5] = [
         (&["sidebar", "workspace-weight", "bold"], "sidebar.workspace-weight"),
         (
             &["ask", "Where?", "--button", "a=A", "--agent-question", "--pane-id", "p"],

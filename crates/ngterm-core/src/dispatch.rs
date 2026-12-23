@@ -989,6 +989,7 @@ impl Core {
                 | SessionCmd::Info
                 | SessionCmd::Seen),
             ) => result_or_success(commands::metadata::dispatch(self, cmd, request)?),
+            Command::Session(SessionCmd::Progress) => result_of(&commands::progress::dispatch(self, request)?),
             Command::Session(
                 cmd @ (SessionCmd::HudOpen | SessionCmd::HudUpdate | SessionCmd::HudClose | SessionCmd::HudText),
             ) => result_of(&commands::hud::dispatch(self, cmd, request)?),

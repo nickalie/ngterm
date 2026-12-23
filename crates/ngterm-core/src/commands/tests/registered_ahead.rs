@@ -5,8 +5,7 @@ use ngterm_proto::command::{AskCmd, EventsCmd, QuestionCmd, RemoteCmd, SidebarCm
 
 use super::*;
 
-const AHEAD: [Command; 6] = [
-    Command::Session(SessionCmd::Progress),
+const AHEAD: [Command; 5] = [
     Command::Sidebar(SidebarCmd::WorkspaceWeight),
     Command::Ask(AskCmd::Agent),
     Command::Remote(RemoteCmd::List),

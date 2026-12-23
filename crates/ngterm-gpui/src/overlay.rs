@@ -738,9 +738,7 @@ impl Route {
             TerminalEvent::Pane(ngterm_term::PaneEvent::Exited(status)) if status.held => {
                 post(&self.poster, move |state: &mut AppState| {
                     let held = state.core.replica_overlay_held(session, pane, generation);
-                    let cleared = state
-                        .core
-                        .report_overlay_progress(session, pane, generation, None, Instant::now());
+                    let cleared = state.core.overlay_exit_held(session, pane, generation);
                     if held || cleared {
                         state.settle();
                     }

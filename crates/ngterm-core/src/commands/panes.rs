@@ -22,6 +22,7 @@ use super::{Outcome, ToggleMode, args_of, not_found, parse_surface_pane, session
 use crate::Core;
 use crate::dispatch::Dispatched;
 use crate::error::{ControlError, Noun};
+use crate::model::progress::ProgressClearReason;
 use crate::model::{Session, SplitAxis, StatusPane, SwapRefusal};
 use crate::resolve::ACTIVE;
 
@@ -63,7 +64,7 @@ impl Core {
             Some(StatusPane::Scratch) => {
                 // a remote window's or an attached row's origin scratch runs there: a stopped attach keeps its screen until it reconnects
                 if self.catalog_scratch_stopped(session) {
-                    self.report_progress(session, token, None, now);
+                    self.pane_exit_held(session, token);
                     return true;
                 }
                 return self
@@ -195,7 +196,7 @@ impl Core {
         {
             let lost = self.remote_link_lost(session, token, &notice);
             if lost {
-                self.report_progress(session, token, None, Instant::now());
+                self.end_pane_progress(session, token, ProgressClearReason::LinkLost);
             }
             return lost;
         }

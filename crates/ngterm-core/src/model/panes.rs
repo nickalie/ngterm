@@ -14,10 +14,12 @@ use super::companions::{PrimaryPaneExit, SessionContent};
 use super::outbox::EventPayload;
 use super::overlay::OverlayPane;
 use super::pane::{PaneLaunch, PaneRestore, SplitAxis, SplitLayout, StatusPane, clamp_split_ratio};
+use super::progress::ProgressClearReason;
 use super::session::{AgentIndicator, AgentStatus, Session};
 use super::store::AppStore;
 use super::workspace::Workspace;
 use crate::live::probe::{DaemonProbe, DaemonProbes};
+use crate::zoom::ZoomSurface;
 
 /// Why [`AppStore::swap_panes`] could not exchange a session's panes (upstream's `SwapRefusal`).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -203,6 +205,8 @@ impl AppStore {
         self.close_hud_owned_by(id, split_identity);
         self.cancel_ask_owned_by(id, split_identity);
         self.drop_remote_overlay(id, OverlayPane::Right);
+        self.clear_progress(id, ZoomSurface::Split, ProgressClearReason::Closed);
+        self.clear_progress(id, ZoomSurface::OverlayRight, ProgressClearReason::Closed);
         let session = self.session_mut(id)?;
         let was_shown = session.split.shown;
         // the split pane is gone for good, and its live-session daemon with it; a remote split's daemon is another
@@ -278,6 +282,8 @@ impl AppStore {
         // a torn-down left overlay and a right one changing role both move the tree's pane slots
         let moves_overlay = self.session(id).is_some_and(holds_pane_overlay);
         self.drop_remote_overlay(id, OverlayPane::Left);
+        self.clear_progress(id, ZoomSurface::Primary, ProgressClearReason::Closed);
+        self.clear_progress(id, ZoomSurface::OverlayLeft, ProgressClearReason::Closed);
         let Some(session) = self.session_mut(id) else {
             return PrimaryPaneExit::Closed;
         };
@@ -352,6 +358,7 @@ impl AppStore {
     /// never reruns its command. The pane keeps its identity; the moved [`Session::primary_respawns`] tells the
     /// frontend to mount a fresh terminal in the empty primary slot.
     fn respawn_primary_pane(&mut self, id: Uuid, now: Instant) {
+        self.clear_pane_progress(id, ProgressClearReason::Exited);
         self.dispose_pane_mailbox(id, StatusPane::Left);
         let identity = self.session(id).map(|session| session.pane_identity);
         self.close_hud_owned_by(id, identity);
@@ -363,6 +370,7 @@ impl AppStore {
             let _ = self.discard_split_pane(id);
         }
         self.drop_remote_overlay(id, OverlayPane::Left);
+        self.clear_progress(id, ZoomSurface::OverlayLeft, ProgressClearReason::Closed);
         let Some(session) = self.session_mut(id) else { return };
         session.respawn.last_at = Some(now);
         session.surface.teardown();
@@ -396,6 +404,7 @@ impl AppStore {
         }
         self.dispose_pane_mailbox(id, StatusPane::Left);
         self.dispose_pane_mailbox(id, StatusPane::Right);
+        self.clear_pane_progress(id, ProgressClearReason::Exited);
         let Some(session) = self.session_mut(id) else {
             return false;
         };
@@ -423,6 +432,7 @@ impl AppStore {
     /// restored Live scratch with no terminal yet keeps its live session.
     pub fn close_scratch(&mut self, id: Uuid, emit: bool) -> bool {
         self.dispose_pane_mailbox(id, StatusPane::Scratch);
+        self.clear_progress(id, ZoomSurface::Scratch, ProgressClearReason::Closed);
         let Some(session) = self.session_mut(id) else {
             return false;
         };
@@ -545,6 +555,7 @@ impl AppStore {
         // one handed to a viewer lives in the remote slot only, and the pane's kill does not end its job
         self.close_remote_overlay(id, Some(overlay));
         self.clear_pane_status(id, pane);
+        self.clear_progress(id, ZoomSurface::of_pane(pane), ProgressClearReason::Replaced);
         // saved at once: an idle shell in the new program's place gives the next sample nothing to write
         if self
             .session_mut(id)

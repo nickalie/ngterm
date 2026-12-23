@@ -1313,6 +1313,33 @@ impl From<&crate::session_info::SessionInfo> for PresentationInfo {
     }
 }
 
+/// One pane's progress on the origin, as a `session.progress` write left it or as a snapshot holds it (upstream's
+/// `PresentationProgress`). `state` stays text, so a value that this build does not know drops one report and not the
+/// stream; `None` is a clear.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct PresentationProgress {
+    /// The origin's pane identity, or its live scratch's.
+    #[serde(serialize_with = "serialize_uuid")]
+    pub pane: Uuid,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub state: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub percent: Option<i64>,
+    /// The seconds that the report had left when the origin sent it; 0 for a clear.
+    pub remaining: f64,
+}
+
+/// [`PresentationProgress`] for an overlay job that a presenter shows, addressed by the job.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct PresentationJobProgress {
+    pub job: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub state: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub percent: Option<i64>,
+    pub remaining: f64,
+}
+
 /// The replaceable state a subscriber starts from.
 #[derive(Debug, Clone, PartialEq, Default, Serialize, Deserialize)]
 pub struct PresentationSnapshot {
@@ -1339,6 +1366,9 @@ pub struct PresentationSnapshot {
     /// its undo grace. An empty list means no companions the origin owns.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub companions: Option<PresentationCompanions>,
+    /// Every pane that holds a report; `None` from an origin that predates mirrored progress.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub progress: Option<Vec<PresentationProgress>>,
 }
 
 /// What one frame carries (upstream's `PresentationFrame.Body`).
@@ -1363,6 +1393,10 @@ pub enum Body {
     Mail(PresentationMail),
     /// The session's companion membership; sent only to a viewer listing the kind, when it changed for it.
     Companions(PresentationCompanions),
+    /// A `session.progress` write to a pane; sent only to a viewer listing the kind.
+    Progress(PresentationProgress),
+    /// A `session.progress` write to an overlay job; sent only to its presenter, which lists the kind.
+    JobProgress(PresentationJobProgress),
     Sound(PresentationSound),
     /// A web address the origin hands its viewer to open in that viewer's browser.
     UrlOpen(PresentationUrlOpen),
@@ -1459,6 +1493,8 @@ impl Body {
             Self::Message(_) => "message",
             Self::Mail(_) => "mail",
             Self::Companions(_) => super::hub::COMPANIONS_KIND,
+            Self::Progress(_) => super::hub::PROGRESS_KIND,
+            Self::JobProgress(_) => super::hub::JOB_PROGRESS_KIND,
             Self::Sound(_) => "sound",
             Self::UrlOpen(_) => super::hub::URL_OPEN_KIND,
             Self::PresenterAcquire => "presenter.acquire",
@@ -1519,6 +1555,8 @@ impl Body {
             Self::Message(message) => entry("message", serde_json::to_value(message)),
             Self::Mail(mail) => entry("mail", serde_json::to_value(mail)),
             Self::Companions(companions) => entry("companions", serde_json::to_value(companions)),
+            Self::Progress(progress) => entry("progress", serde_json::to_value(progress)),
+            Self::JobProgress(progress) => entry("progress", serde_json::to_value(progress)),
             Self::Sound(sound) => entry("sound", serde_json::to_value(sound)),
             Self::UrlOpen(open) => entry("url", serde_json::to_value(open)),
             Self::AskRequest(ask) => entry("ask", serde_json::to_value(ask)),
@@ -1804,6 +1842,8 @@ fn body(kind: &str, object: &mut Map<String, Value>) -> Result<Body, FrameError>
         "message" => Body::Message(required(object, "message")?),
         "mail" => Body::Mail(required(object, "mail")?),
         super::hub::COMPANIONS_KIND => Body::Companions(required(object, "companions")?),
+        super::hub::PROGRESS_KIND => Body::Progress(required(object, "progress")?),
+        super::hub::JOB_PROGRESS_KIND => Body::JobProgress(required(object, "progress")?),
         "sound" => Body::Sound(required(object, "sound")?),
         super::hub::URL_OPEN_KIND => Body::UrlOpen(required(object, "url")?),
         "presenter.acquire" => Body::PresenterAcquire,
@@ -1951,6 +1991,18 @@ mod tests {
     /// The hello, keepalive and presentation-state frames.
     fn state_bodies() -> Vec<Body> {
         vec![
+            Body::Progress(PresentationProgress {
+                pane: Uuid::nil(),
+                state: Some("set".to_owned()),
+                percent: Some(42),
+                remaining: 14.5,
+            }),
+            Body::JobProgress(PresentationJobProgress {
+                job: "J1".to_owned(),
+                state: None,
+                percent: None,
+                remaining: 0.0,
+            }),
             Body::Hello(PresentationHello {
                 version: 1,
                 kinds: vec!["status".to_owned(), "hud".to_owned(), "notify".to_owned()],

@@ -92,6 +92,27 @@ def test_a_line_typed_at_either_end_runs_on_the_origin_and_shows_at_both(remote_
         _close_if_open(origin, sid)
 
 
+@pytest.mark.since("0.46.0")
+@pytest.mark.covers("session.progress", "field:tree.session.progress", "event:progress", "live.attach")
+def test_progress_written_on_the_origin_shows_on_the_attached_row(remote_origin, remote_viewer):
+    origin = Ctl(remote_origin.instance)
+    sid = _origin_session(origin, "progress")
+    local = None
+    try:
+        local = _attach(remote_viewer, remote_origin.host, sid)
+        cursor = remote_viewer.events_baseline()
+        assert_ok(origin.request("session.progress", sid, mode="set", percent=42))
+        written = [{"pane": "left", "state": "set", "percent": 42}]
+        remote_viewer.wait_tree(lambda tree: find_session(tree, local).get("progress") == written)
+        assert_ok(origin.request("session.progress", sid, mode="clear"))
+        remote_viewer.wait_tree(lambda tree: "progress" not in find_session(tree, local))
+        cleared = {"pane": "left", "transition": "cleared", "reason": "remove"}
+        remote_viewer.wait_event(cursor, "progress", {"session": local, "payload": cleared})
+    finally:
+        _close_if_open(remote_viewer, local)
+        _close_if_open(origin, sid)
+
+
 @pytest.mark.covers("live.attach", "session.close", "event:remote.opened", "event:remote.closed", "session.text")
 def test_a_row_closed_here_leaves_the_origin_session_running_and_attaches_again_with_its_output(
     remote_origin, remote_viewer

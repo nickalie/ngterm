@@ -403,6 +403,7 @@ fn the_snapshot_connects_and_its_status_is_no_change() {
             hud: Some(hud()),
             context: Some("fixing the build".to_owned()),
             info: None,
+            progress: None,
             layout: Some(layout()),
             name: Some("Fix Linux".to_owned()),
             respawns: Some(PresentationRespawns {

@@ -124,6 +124,26 @@ impl ZoomSurface {
         }
     }
 
+    /// [`Self::slot`] for a change.
+    pub(crate) fn slot_mut(self, session: &mut Session) -> &mut SurfaceSlot {
+        match (self.pane(), self.overlay_pane()) {
+            (Some(pane), _) => session.pane_slot_mut(pane),
+            (None, Some(pane)) => &mut session.pane_overlays.slot_mut(pane).surface,
+            (None, None) => &mut session.overlay.surface,
+        }
+    }
+
+    /// The kind of the pane `pane`'s terminal.
+    #[must_use]
+    pub fn of_pane(pane: crate::model::StatusPane) -> Self {
+        use crate::model::StatusPane;
+        match pane {
+            StatusPane::Left => Self::Primary,
+            StatusPane::Right => Self::Split,
+            StatusPane::Scratch => Self::Scratch,
+        }
+    }
+
     /// Whether this is the session's active surface; at most one kind is (upstream's `isActive`).
     #[must_use]
     pub fn is_active(self, session: &Session) -> bool {

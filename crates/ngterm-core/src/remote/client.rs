@@ -26,7 +26,7 @@ use super::hub::{
     AGENT_KIND, COMPANION_PAGE_KIND, HELD_KINDS, LEAD_REPORT_KIND, LINK_CLICK_KIND, LINK_SNAPSHOT_KIND,
     NO_OVERLAYS_KIND, OFFER_ID_KIND, OPT_IN_KINDS, PAGE_CONTENT_KIND, PAGE_DETACHED_KIND, PAGE_DOCUMENT_KIND,
     PAGE_EXPAND_KIND, PAGE_FILES_KIND, PAGE_KINDS, PAGE_LINKS_KIND, PAGE_TEXT_KIND, PANE_INPUT_KIND, PICK_KINDS,
-    SUPPORTED_KINDS, URL_OPEN_KIND,
+    PROGRESS_KINDS, SUPPORTED_KINDS, URL_OPEN_KIND,
 };
 use super::peer::RemotePeer;
 use super::peer::agterm::PAGE_FORWARD_KIND;
@@ -54,12 +54,14 @@ pub const PAGES_UNSUPPORTED: &str = "pages are not shown on this Mac";
 /// the page kinds: such a viewer follows a log page and runs the origin's text actions. The pick kinds ([`PICK_KINDS`])
 /// and the held kinds ([`HELD_KINDS`]) are left out: a viewer that shows handed-over picks or takes what a headless
 /// origin held adds them ([`PresentationClient::set_shows_picks`], [`PresentationClient::set_takes_held`]); so is
-/// `offer.id` ([`OFFER_ID_KIND`]), which a viewer that echoes offers adds ([`PresentationClient::set_echoes_offers`]).
+/// `offer.id` ([`OFFER_ID_KIND`]), which a viewer that echoes offers adds ([`PresentationClient::set_echoes_offers`]),
+/// and so are the progress kinds ([`PROGRESS_KINDS`], [`PresentationClient::set_shows_progress`]).
 #[must_use]
 pub fn viewer_kinds(pages: bool) -> Vec<String> {
     SUPPORTED_KINDS
         .iter()
         .filter(|kind| !PICK_KINDS.contains(kind) && !HELD_KINDS.contains(kind) && **kind != OFFER_ID_KIND)
+        .filter(|kind| !PROGRESS_KINDS.contains(kind))
         .filter(|kind| {
             pages
                 || !(PAGE_KINDS.contains(kind)
@@ -130,6 +132,10 @@ pub enum ClientEffect {
     Mail(Option<super::frames::PresentationMail>),
     /// The origin's companion membership of the session; `None` from a snapshot that carries none.
     Companions(Option<super::frames::PresentationCompanions>),
+    /// One of the origin's panes as a `session.progress` write left it; a snapshot reports each pane that holds one.
+    Progress(super::frames::PresentationProgress),
+    /// A `session.progress` write to an overlay job that this viewer shows.
+    JobProgress(super::frames::PresentationJobProgress),
     /// A status sound the origin handed over instead of playing it; nothing is sent back.
     Sound(PresentationSound),
     /// A web address a program on the origin asked to open, for this machine's browser; nothing is sent back.
@@ -205,6 +211,8 @@ pub struct PresentationClient {
     pick_kinds: &'static [&'static str],
     /// [`HELD_KINDS`] while the hello lists them ([`PresentationClient::set_takes_held`]), else empty.
     held_kinds: &'static [&'static str],
+    /// [`PROGRESS_KINDS`] when this viewer shows an origin's progress, else none.
+    progress_kinds: &'static [&'static str],
     /// The hello lists [`OFFER_ID_KIND`] ([`PresentationClient::set_echoes_offers`]).
     echoes_offers: bool,
     /// The chunks of a headless origin's pending batch since the last commit.
@@ -269,6 +277,7 @@ impl PresentationClient {
             peer: RemotePeer::Ngterm,
             pick_kinds: &[],
             held_kinds: &[],
+            progress_kinds: &[],
             echoes_offers: false,
             pending: PendingBatch::default(),
             opt_in: Vec::new(),
@@ -315,6 +324,12 @@ impl PresentationClient {
     /// token alone and keeps refusing.
     pub fn set_echoes_offers(&mut self, echoes_offers: bool) {
         self.echoes_offers = echoes_offers;
+    }
+
+    /// Whether this viewer shows the progress of an origin's panes and jobs, which the next hello says
+    /// ([`PROGRESS_KINDS`]). Off by default: the mobile apps draw none yet.
+    pub fn set_shows_progress(&mut self, shows_progress: bool) {
+        self.progress_kinds = if shows_progress { &PROGRESS_KINDS } else { &[] };
     }
 
     /// Whether this viewer shows what each pane runs (the Android chat view): the next hello lists [`AGENT_KIND`], an
@@ -390,6 +405,7 @@ impl PresentationClient {
         if self.echoes_offers {
             kinds.push(OFFER_ID_KIND.to_owned());
         }
+        kinds.extend(self.progress_kinds.iter().map(|kind| (*kind).to_owned()));
         kinds.extend(
             OPT_IN_KINDS
                 .iter()
@@ -603,12 +619,26 @@ impl PresentationClient {
         if let Some(respawns) = snapshot.respawns {
             effects.push(ClientEffect::Respawns(respawns, true));
         }
+        // after the respawns, which replace a terminal held at its exit: such a terminal takes no report
+        effects.extend(snapshot.progress.into_iter().flatten().map(ClientEffect::Progress));
     }
 
     fn apply(&mut self, body: Body, effects: &mut Vec<ClientEffect>) {
         match self.role {
             StreamRole::MembershipObserver => self.observe(body, effects),
             StreamRole::Full => self.apply_full(body, effects),
+        }
+    }
+
+    fn apply_pending(&mut self, effects: &mut Vec<ClientEffect>) {
+        let Ok(entries) = self.pending.commit() else {
+            effects.push(ClientEffect::Warn("malformed pending batch".to_owned()));
+            return;
+        };
+        for entry in entries {
+            if !matches!(entry, Body::PendingChunk(_) | Body::PendingCommit) {
+                self.apply(entry, effects);
+            }
         }
     }
 
@@ -625,6 +655,8 @@ impl PresentationClient {
             Body::Message(message) => effects.push(ClientEffect::Message(message)),
             Body::Mail(mail) => effects.push(ClientEffect::Mail(Some(mail))),
             Body::Companions(companions) => effects.push(ClientEffect::Companions(Some(companions))),
+            Body::Progress(progress) => effects.push(ClientEffect::Progress(progress)),
+            Body::JobProgress(progress) => effects.push(ClientEffect::JobProgress(progress)),
             Body::Sound(sound) => effects.push(ClientEffect::Sound(sound)),
             Body::Ping => self.answer(Body::Ack),
             Body::Hello(answer) => {
@@ -663,16 +695,7 @@ impl PresentationClient {
             Body::Agent(agent) if self.opt_in.contains(&AGENT_KIND) => effects.push(ClientEffect::Agent(agent)),
             Body::UrlOpen(open) if self.opt_in.contains(&URL_OPEN_KIND) => effects.push(ClientEffect::OpenUrl(open.url)),
             Body::PendingChunk(chunk) => self.pending.add(&chunk),
-            Body::PendingCommit => match self.pending.commit() {
-                Ok(entries) => {
-                    for entry in entries {
-                        if !matches!(entry, Body::PendingChunk(_) | Body::PendingCommit) {
-                            self.apply(entry, effects);
-                        }
-                    }
-                }
-                Err(_) => effects.push(ClientEffect::Warn("malformed pending batch".to_owned())),
-            },
+            Body::PendingCommit => self.apply_pending(effects),
             Body::PresenterAcquire
             | Body::LeadReport(_)
             | Body::LinkClick(_)
@@ -1318,6 +1341,7 @@ mod tests {
         harness.client.set_shows_picks(true);
         harness.client.set_takes_held(true);
         harness.client.set_echoes_offers(true);
+        harness.client.set_shows_progress(true);
         harness.start();
         let hello = harness.transport.link(0).0.borrow().sent[0].body.clone();
         let Body::Hello(hello) = hello else {
@@ -1327,6 +1351,7 @@ mod tests {
         expected.extend(PICK_KINDS.map(str::to_owned));
         expected.extend(HELD_KINDS.map(str::to_owned));
         expected.push(OFFER_ID_KIND.to_owned());
+        expected.extend(PROGRESS_KINDS.map(str::to_owned));
         assert_eq!(hello.kinds, expected);
         assert_eq!(hello.kinds.len(), SUPPORTED_KINDS.len(), "every kind");
         harness.connect(PresentationSnapshot::default(), 7, PresentationMode::Presenter);

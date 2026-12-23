@@ -432,7 +432,7 @@ fn a_pane_events_report_what_the_gtk_build_routed() {
     assert_eq!(report(&exited(false), shell, "box", 12.0, false), [Report::Exited]);
     assert_eq!(
         report(&exited(true), shell, "box", 12.0, false),
-        [Report::Progress(None)],
+        [Report::ShellHeld],
         "a held login shell waits for a key, its progress over"
     );
     assert_eq!(

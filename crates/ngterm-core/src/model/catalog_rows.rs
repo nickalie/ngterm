@@ -14,6 +14,7 @@ use uuid::Uuid;
 use super::companions::SessionContent;
 use super::naming::{sanitized, trimmed_or_none};
 use super::pane::{SplitAxis, StatusPane};
+use super::progress::ProgressClearReason;
 use super::remote_presentation::{RemoteBinding, RemoteOrigin, RemotePresentationState};
 use super::session::{CatalogScratchMark, Session, SessionSeed};
 use super::store::AppStore;
@@ -22,6 +23,7 @@ use crate::catalog::frames::{
     CatalogPane, CatalogScratch, CatalogSession, CatalogSessionFields, CatalogWorkspace, Lifecycle, sidebar_tint,
 };
 use crate::pane_env::uuid_string;
+use crate::zoom::ZoomSurface;
 
 /// The commands a remote window's panes run (upstream's `RemoteCatalogEffects` attach commands).
 pub trait CatalogRowCommands {
@@ -429,6 +431,7 @@ impl AppStore {
             return;
         }
         let command = catalog_pane_command(primary, &entry.fields, context, false);
+        self.clear_progress(id, ZoomSurface::Primary, ProgressClearReason::Replaced);
         let Some(session) = self.session_mut(id) else {
             return;
         };
@@ -489,20 +492,28 @@ impl AppStore {
     ) {
         let attachable = catalog_pane_attachable(pane, fields);
         let command = catalog_pane_command(pane, fields, context, false);
-        let Some(session) = self.session_mut(id) else {
+        let Some(session) = self.session(id) else {
             return;
         };
-        let (surface, launch) = if session.pane_identity == pane.identity {
-            (&mut session.surface, &mut session.launch)
+        let kind = if session.pane_identity == pane.identity {
+            ZoomSurface::Primary
         } else if session.split_pane_identity == Some(pane.identity) {
-            (&mut session.split_surface, &mut session.split_launch)
+            ZoomSurface::Split
         } else {
             return;
         };
-        if surface.is_present() && !attachable {
+        if kind.slot(session).is_present() && !attachable {
             return;
         }
-        surface.teardown();
+        self.clear_progress(id, kind, ProgressClearReason::Replaced);
+        let Some(session) = self.session_mut(id) else {
+            return;
+        };
+        kind.slot_mut(session).teardown();
+        let launch = match kind {
+            ZoomSurface::Primary => &mut session.launch,
+            _ => &mut session.split_launch,
+        };
         launch.command = Some(command);
     }
 
@@ -577,6 +588,7 @@ impl AppStore {
     /// Drops row `id`'s scratch terminal, whose attach ended without the scratch's own close, so the frontend builds the
     /// next one from `command` (upstream's `replaceScratchSurface`); the scratch stays shown or hidden as it was.
     pub fn replace_scratch_surface(&mut self, id: Uuid, command: String) {
+        self.clear_progress(id, ZoomSurface::Scratch, ProgressClearReason::Replaced);
         let Some(session) = self.session_mut(id) else {
             return;
         };

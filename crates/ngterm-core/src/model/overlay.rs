@@ -13,11 +13,13 @@ use uuid::Uuid;
 
 use super::overlay_points::OverlayPointSize;
 use super::pane::SurfaceSlot;
+use super::progress::ProgressClearReason;
 use super::session::Session;
 use super::store::AppStore;
 use crate::html::HtmlOverlay;
 use crate::hud::{self, HudPanelSize, HudSpec, PaneMetrics};
 use crate::overlay_capture::{mint_code_file, take_exit_code};
+use crate::zoom::ZoomSurface;
 
 /// Which pane a pane-scoped placement covers (upstream's `OverlayPane`): two cases, so a scratch placement is not
 /// representable.
@@ -399,6 +401,7 @@ impl AppStore {
         {
             return self.close_session(id).is_some();
         }
+        self.clear_progress(id, ZoomSurface::Overlay, ProgressClearReason::Closed);
         let closed = self.session_mut(id).is_some_and(|session| session.overlay.close());
         if closed {
             self.schedule_tree_changed();

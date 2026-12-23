@@ -447,6 +447,9 @@ and how this build does it where the OS matters:
 - Progress bars (v0.46): a program that reports progress (OSC 9;4) gets a thin bar under its session's name, for the
   terminal on top: the focused pane, the scratch or a program overlay. The `tree` command lists the report of each
   terminal under `progress`. A report ends when its program removes it or ends, or 15 seconds after the last one.
+  `ngtermctl session progress set|pause|error|indeterminate|clear` writes the same report from a script, with the same
+  15 seconds; the `progress` event names each change and why a report was cleared. An attached session's viewer mirrors
+  what is written on the origin, and a write to an overlay shown there goes to that viewer alone.
   Settings ▸ Interface ▸ Session progress hides the bar, and `progress-style = false` in the ghostty config drops the
   reports.
 - Local document pages (v0.40): `session overlay open --image FILE` embeds PNG, JPEG, GIF or WebP with natural

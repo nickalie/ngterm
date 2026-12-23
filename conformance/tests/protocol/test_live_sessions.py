@@ -1198,6 +1198,40 @@ def test_job_run_serves_an_overlay_a_presenter_shows(live):
 
 
 @LIVE_IN_ANY_SHELL
+@pytest.mark.since("0.46.0")
+@pytest.mark.covers(
+    "session.progress", "session.overlay.job.run", "live.present",
+    streams=("live.present", "session.overlay.job.run"),
+)
+def test_a_progress_write_reaches_the_viewers_and_an_overlays_presenter(live):
+    """A write to a pane goes to each viewer that lists `progress`; one to an overlay that a presenter shows goes to
+    it as `job.progress` once a helper claimed the job, and is not recorded here."""
+    kinds = [*OLDER_KINDS, "progress", "job.progress"]
+    with _page_presenter(live, kinds) as (sid, presenter, _):
+        assert_ok(live.request("session.progress", sid, mode="set", percent=42))
+        written = wait_frame(presenter.read, "progress", presenter.send)["progress"]
+        assert_subset(written, {"state": "set", "percent": 42})
+        assert 14 <= written["remaining"] <= 15, written
+        assert_ok(live.request("session.progress", sid, mode="clear"))
+        cleared = wait_frame(presenter.read, "progress", presenter.send)["progress"]
+        assert_absent(cleared, "state", "percent")
+        assert (cleared["pane"], cleared["remaining"]) == (written["pane"], 0)
+
+        assert_ok(live.request("session.overlay.open", sid, command="true"))
+        job = wait_frame(presenter.read, "overlay.request", presenter.send)["overlay"]["job"]
+        write = {"mode": "pause", "pane": "overlay"}
+        assert_error(live.request("session.progress", sid, **write), "no running terminal in overlay")
+        with live.stream("session.overlay.job.run", job) as helper:
+            assert helper.reply.ok, helper.reply.raw
+            assert assert_ok(live.request("session.progress", sid, **write)) == {"id": sid, "pane": "overlay"}
+            shown = wait_frame(presenter.read, "job.progress", presenter.send)["progress"]
+            assert_subset(shown, {"job": job, "state": "pause"})
+            assert_absent(find_session(live.tree(), sid), "progress")
+            helper.send({"kind": "exited", "code": 0})
+            live.wait_tree(lambda tree: "remoteOverlays" not in find_session(tree, sid))
+
+
+@LIVE_IN_ANY_SHELL
 @pytest.mark.covers("session.overlay.open", "session.overlay.resize", "field:tree.session.remoteOverlays")
 def test_points_are_refused_for_an_overlay_a_presenter_shows(live):
     """Historical ratchet ID: an older presenter now gets percent-only origin requests, including point resizes.
