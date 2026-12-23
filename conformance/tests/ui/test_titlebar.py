@@ -7,6 +7,7 @@ import sys
 
 import pytest
 from agterm_conformance.drivers.base import ElementNotFound
+from agterm_conformance.drivers.palette import first_row_reads
 from agterm_conformance.match import active_session_id, assert_ok, find_session, session_ids
 from agterm_conformance.wait import WaitTimeout, wait_until
 
@@ -137,6 +138,63 @@ def test_dashboard_button_is_disabled_while_the_flagged_view_is_empty(ctl, ui):
     finally:
         ctl.request("dashboard", close=True)
         ctl.request("sidebar.mode", mode="tree")
+        ctl.request("session.close", sid)
+
+
+@pytest.mark.since("0.47.0")
+@pytest.mark.covers("ui:dashboard", "ui:command-palette", "sidebar.mode", "session.flag")
+def test_an_empty_flagged_view_opens_no_grid_but_the_shortcut_closes_an_open_one(ctl, ui):
+    """#1240: the shortcut and the palette row open nothing while no session is flagged. A grid that is open when the
+    last flag goes still closes with the shortcut."""
+    actions = assert_ok(ctl.request("keymap.list"))["keymap"]["actions"]
+    (shortcut,) = [action["chord"] for action in actions if action["action"] == "dashboard"]
+    sid = _new(ctl)
+    try:
+        assert_ok(ctl.request("sidebar.mode", mode="flagged"))
+        ui.find("dashboard-toggle-button", role="button", enabled=False)
+        ui.press(shortcut)
+        # the palette opens after the app handled the shortcut
+        ui.menu("Navigate", "Command Palette")
+        ui.find("command-palette", role="text-field")
+        assert "dashboardMembers" not in _top(ctl)
+        ui.type_text("Dashboard")
+        wait_until(lambda: first_row_reads(ui, "Dashboard"), timeout=ui.timeout)
+        ui.press("return", "escape")
+        ui.absent("command-palette")
+        assert "dashboardMembers" not in _top(ctl)
+
+        assert_ok(ctl.request("session.flag", sid, mode="on"))
+        ui.find("dashboard-toggle-button", role="button", enabled=True)
+        ui.press(shortcut)
+        tree = ctl.wait_tree(lambda tree: tree["tree"].get("dashboardMembers"))
+        assert tree["tree"]["dashboardMembers"] == [f"{sid}:left"]
+        ui.find("dashboard")
+        assert_ok(ctl.request("session.flag", mode="clear"))
+        assert _top(ctl)["dashboardMembers"] == [f"{sid}:left"]
+        ui.press(shortcut)
+        ctl.wait_tree(lambda tree: "dashboardMembers" not in tree["tree"])
+        ui.absent("dashboard")
+    finally:
+        if ui.all("command-palette"):
+            ui.press("escape")
+        ctl.request("dashboard", close=True)
+        ctl.request("session.flag", mode="clear")
+        ctl.request("sidebar.mode", mode="tree")
+        ctl.request("session.close", sid)
+
+
+@pytest.mark.since("0.47.0")
+@pytest.mark.covers("ui:dashboard-toggle-button", "pick.open")
+def test_a_pending_picker_disables_the_dashboard_button(ctl, ui):
+    sid = _new(ctl)
+    ui.find("dashboard-toggle-button", role="button", enabled=True)
+    pick = assert_ok(ctl.request("pick.open", items=[{"id": "one", "label": "One"}]))["id"]
+    try:
+        ui.find("dashboard-toggle-button", role="button", enabled=False)
+        assert_ok(ctl.request("pick.cancel", pick))
+        ui.find("dashboard-toggle-button", role="button", enabled=True)
+    finally:
+        ctl.request("pick.cancel", pick)
         ctl.request("session.close", sid)
 
 
