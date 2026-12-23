@@ -1575,7 +1575,7 @@ fn a_failed_viewer_takes_its_keys_and_closes_on_its_cancel(cx: &mut TestAppConte
         cx.update(|_, cx| apply(&source, None, true, cx));
         cx.update(|window, cx| element.update(cx, |view, cx| window.focus(view.focus(), cx)));
         cx.run_until_parked();
-        let mut open_after = |key: &str, held: bool, cx: &mut VisualTestContext| {
+        let mut open_after = |key: &'static str, held: bool, cx: &mut VisualTestContext| {
             let keystroke = gpui_kit::Keystroke::parse(key).unwrap();
             let mut stroke =
                 crate::terminal::input::KeyStroke::new(&keystroke, &crate::terminal::input::Source::Keystroke, false);

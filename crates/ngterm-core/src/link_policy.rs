@@ -646,6 +646,7 @@ fn loads_localhost_name(url: &str, macos: Option<u32>) -> bool {
 
 /// The major version of this macOS, 0 when it cannot be read; `None` on another OS.
 #[cfg(target_os = "macos")]
+#[expect(clippy::unnecessary_wraps, reason = "`None` is the answer on another OS")]
 fn macos_major() -> Option<u32> {
     static MAJOR: std::sync::LazyLock<u32> = std::sync::LazyLock::new(|| {
         let mut buffer = [0_u8; 32];
