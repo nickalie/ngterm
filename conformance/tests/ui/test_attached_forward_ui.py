@@ -1,12 +1,19 @@
 """The GUI's Convert to Companion and split actions on a row attached from another machine run on that machine, as a
 user drives them (upstream's `AppActions.forwardAttached`, #999): the row moves under the parent the origin made, and a
-refusal from the origin shows over the row. The origin is another instance of the build behind the harness's own sshd
+refusal from the origin shows over the row. The sidebar's Rename names the session on that machine
+(`AppActions.renameSession`, #1196). The origin is another instance of the build behind the harness's own sshd
 (`remote_origin`); each test opens its own viewer and ends the origin sessions it made."""
+
+import contextlib
+import os
+import re
+import signal
 
 import pytest
 from agterm_conformance.drivers.palette import first_row_reads
-from agterm_conformance.match import assert_ok, find_session, sessions
+from agterm_conformance.match import active_session_id, assert_ok, find_session, session_ids, sessions
 from agterm_conformance.plugin import Ctl
+from agterm_conformance.ported_ahead import ported_ahead
 from agterm_conformance.remote_origin import ssh_bound_request
 from agterm_conformance.wait import wait_until
 
@@ -125,3 +132,131 @@ def test_the_view_menus_split_and_the_palettes_close_split_run_on_the_origin(lau
     finally:
         origin.request("session.close", sid)
 
+
+
+# -- a rename of the attached row in the sidebar (#1196)
+
+# `RenameError`
+NOT_CONNECTED = "the origin of this session is not connected"
+# The app's log line for a banner it posts (ngterm-gpui `notifications::deliver`), with the identity of a failed rename.
+FAILED_BANNER = "notify: posting app banner identity=command-failure:Rename Session"
+COLOR = re.compile(r"\x1b\[[0-9;]*m")
+
+
+def _rename_row(ui, name, new):
+    _menu_on_row(ui, name, "Rename")
+    ui.find("edit-field", role="text-field")
+    ui.press("cmd+a", "delete")
+    if new:
+        ui.type_text(new)
+    ui.press("return")
+    ui.absent("edit-field")
+
+
+def _connected(viewer, local):
+    viewer.wait_tree(
+        lambda tree: find_session(tree, local).get("presentation", {}).get("state") == "connected", timeout=OVER_SSH
+    )
+
+
+def _named(ctl, sid, name):
+    ctl.wait_tree(lambda tree: find_session(tree, sid)["name"] == name, timeout=OVER_SSH)
+
+
+@contextlib.contextmanager
+def _stopped(instance):
+    """The app runs no code inside the block, so it answers nothing on a connection that stays open."""
+    os.kill(instance.process.pid, signal.SIGSTOP)
+    try:
+        yield
+    finally:
+        os.kill(instance.process.pid, signal.SIGCONT)
+
+
+@pytest.mark.since("0.47.0")
+@pytest.mark.covers("ui:session-row", "ui:edit-field", "session.rename", "field:tree.session.name")
+def test_the_sidebars_rename_names_the_session_on_its_origin_and_a_blank_name_follows_the_origins_folder(
+    launch, remote_origin, ui_for
+):
+    origin = Ctl(remote_origin.instance)
+    sid = _origin_session(origin, "ui-rename-attached")
+    try:
+        viewer, local = _attached(launch, remote_origin, sid)
+        _connected(viewer, local)
+        ui = ui_for(viewer)
+        _rename_row(ui, "ui-rename-attached", "ui-renamed-here")
+        _named(origin, sid, "ui-renamed-here")
+        _named(viewer, local, "ui-renamed-here")
+
+        _rename_row(ui, "ui-renamed-here", "")
+        origin.wait_tree(lambda tree: find_session(tree, sid)["name"] != "ui-renamed-here", timeout=OVER_SSH)
+        (remote_origin.instance.home / "ui-renamed-folder").mkdir()
+        assert_ok(origin.request("session.type", sid, text="cd ~/ui-renamed-folder\n"))
+        _named(origin, sid, "ui-renamed-folder")
+        _named(viewer, local, "ui-renamed-folder")
+    finally:
+        origin.request("session.close", sid)
+
+
+@pytest.mark.since("0.47.0")
+@pytest.mark.covers("ui:session-row", "ui:edit-field", "session.rename", "field:tree.session.hud")
+def test_a_sidebar_rename_with_the_origin_not_connected_shows_the_reason_over_the_row_and_keeps_the_name(
+    launch, remote_origin, ui_for
+):
+    origin = Ctl(remote_origin.instance)
+    sid = _origin_session(origin, "ui-rename-refused")
+    try:
+        viewer, local = _attached(launch, remote_origin, sid)
+        _connected(viewer, local)
+        with remote_origin.machine.unanswered():
+            remote_origin.sever()
+            viewer.wait_tree(
+                lambda tree: find_session(tree, local)["presentation"]["state"] != "connected", timeout=OVER_SSH
+            )
+            _rename_row(ui_for(viewer), "ui-rename-refused", "lost")
+            _panel(viewer, local, f"Rename Session: {NOT_CONNECTED}")
+            assert find_session(viewer.tree(), local)["name"] == "ui-rename-refused"
+        assert find_session(origin.tree(), sid)["name"] == "ui-rename-refused"
+    finally:
+        origin.request("session.close", sid)
+
+
+@pytest.mark.since("0.47.0")
+@pytest.mark.covers("ui:session-row", "ui:edit-field", "session.rename", "session.select")
+def test_a_sidebar_rename_the_origin_does_not_answer_posts_command_failed_once_another_row_is_selected(
+    adapter, launch, remote_origin, ui_for
+):
+    """The reference skips: it posts the banner through `UNUserNotificationCenter` only, without a log line."""
+    if adapter.name != "rust":
+        pytest.skip("upstream posts the banner without a log line; ngterm's app log is the only sign of the refusal")
+    origin = Ctl(remote_origin.instance)
+    sid = _origin_session(origin, "ui-rename-unanswered")
+    try:
+        viewer, local = _attached(launch, remote_origin, sid)
+        _connected(viewer, local)
+        other = next(found for found in session_ids(viewer.tree()) if found != local)
+
+        def posted():
+            return FAILED_BANNER in COLOR.sub("", viewer.instance.log.read_text(errors="replace"))
+
+        with _stopped(remote_origin.instance):
+            _rename_row(ui_for(viewer), "ui-rename-unanswered", "unanswered")
+            assert_ok(viewer.request("session.select", other))
+            assert not posted(), "the rename still waits for the origin"
+            wait_until(posted, timeout=OVER_SSH)
+            node = find_session(viewer.tree(), local)
+            assert node["name"] == "ui-rename-unanswered" and "hud" not in node
+            assert active_session_id(viewer.tree()) == other
+    finally:
+        origin.request("session.close", sid)
+
+
+test_the_sidebars_rename_names_the_session_on_its_origin_below_the_level = ported_ahead(
+    test_the_sidebars_rename_names_the_session_on_its_origin_and_a_blank_name_follows_the_origins_folder
+)
+test_a_sidebar_rename_with_the_origin_not_connected_shows_the_reason_below_the_level = ported_ahead(
+    test_a_sidebar_rename_with_the_origin_not_connected_shows_the_reason_over_the_row_and_keeps_the_name
+)
+test_a_sidebar_rename_the_origin_does_not_answer_posts_command_failed_below_the_level = ported_ahead(
+    test_a_sidebar_rename_the_origin_does_not_answer_posts_command_failed_once_another_row_is_selected
+)
