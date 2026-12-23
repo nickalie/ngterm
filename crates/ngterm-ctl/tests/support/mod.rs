@@ -92,7 +92,7 @@ pub fn session_id(socket: &Path) -> TestResult<String> {
 /// Whether `name` is a variable of the caller's that must not reach a run: a live instance's, an agent's.
 pub fn foreign_var(name: &OsStr) -> bool {
     let name = name.to_string_lossy();
-    ["NGTERM_", "AGTERM_", "CLAUDE", "CODEX"]
+    ["NGTERM_", "AGTERM_", "CLAUDE", "CODEX", "NGSWAP_"]
         .iter()
         .any(|prefix| name.starts_with(prefix))
 }
