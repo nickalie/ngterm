@@ -502,7 +502,8 @@ fn mount_page(
     let key = focus_key(generation, pane.is_some());
     let handle = element.read(cx).focus_handle(cx);
     let (id, focused_key) = (session.id(), key.clone());
-    let focus = cx.on_focus(&handle, mount.window, move |deck, _, cx| {
+    // not `on_focus`: the error text of a failed page takes the keyboard inside the page
+    let focus = cx.on_focus_in(&handle, mount.window, move |deck, _, cx| {
         deck.overlay_focused(id, &focused_key, pane.map(|_| generation), cx);
     });
     Some(OverlayPage {

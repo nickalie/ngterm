@@ -27,7 +27,7 @@
 //!   modal opening: Settings, an alert, a picker, an ask, the palette) or leaving the screen closes it, so a popup is
 //!   never drawn over a modal.
 
-use std::collections::{HashMap, HashSet};
+use std::collections::HashMap;
 use std::ops::Range;
 use std::rc::Rc;
 use std::sync::Arc;
@@ -98,8 +98,9 @@ pub struct PageView {
     /// The page's popup: a `<select>`'s rows or the context menu.
     menu: Option<Menu>,
     keyboard: Keyboard,
-    /// The keys the engine has down, by [`crate::terminal::input::KeyStroke::identity`]: only these get a release.
-    held: HashSet<u32>,
+    /// The keys down, by [`crate::terminal::input::KeyStroke::identity`], and whether the engine got their press: a
+    /// key it did not get, as the page had failed, gets no release.
+    held: HashMap<u32, bool>,
     /// The input method's composition.
     preedit: Option<String>,
     /// Where the engine says the caret is, for the candidate window.
@@ -143,7 +144,7 @@ impl PageView {
             modifiers: gpui_kit::Modifiers::default(),
             menu: None,
             keyboard: Keyboard::Away,
-            held: HashSet::new(),
+            held: HashMap::new(),
             preedit: None,
             caret: None,
             released: false,
@@ -433,6 +434,7 @@ impl PageView {
         }
         self.page.user_input(false);
         if panel::failed_key(&self.page.overlay(), native, self.page.poster()) {
+            self.held.entry(native.identity).or_insert(false);
             return true;
         }
         // a viewer steps back one layer per press, and the engine's key carries no repeat for its script to drop
@@ -458,7 +460,7 @@ impl PageView {
             keycode: physical(native),
             modifiers: input::modifiers(keystroke.modifiers) | self.buttons,
         };
-        self.held.insert(native.identity);
+        self.held.insert(native.identity, true);
         self.send(|web, view| web.input(view, Input::Key(key)));
         true
     }
@@ -506,13 +508,14 @@ impl PageView {
         }
     }
 
-    /// A key went up: the engine gets its release with the physical key its press had, if it got that press. Whether
-    /// the page took it.
+    /// A key went up: the engine gets its release with the physical key its press had, unless a failed page dropped that
+    /// press. A release with no press here is of a key whose text the input method committed: a loaded page gets it.
+    /// Whether the page took it.
     fn key_released(&mut self, keystroke: &gpui_kit::Keystroke, native: &crate::terminal::input::KeyStroke) -> bool {
         let Some(keyval) = input::keysym(keystroke) else {
             return false;
         };
-        if !self.held.remove(&native.identity) {
+        if !self.held.remove(&native.identity).unwrap_or_else(|| !self.failed()) {
             return true;
         }
         let key = Key {

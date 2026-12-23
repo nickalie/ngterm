@@ -1855,6 +1855,29 @@ fn a_key_held_as_the_page_fails_is_released_to_its_engine(cx: &mut TestAppContex
     assert_eq!(harness.engine_keys(), [(false, x), (false, shift)]);
 }
 
+/// The input method commits a key's text and leaves its release to the page: a loaded page gets it, a failed one does not.
+#[gpui_kit::test]
+fn the_release_of_a_key_the_input_method_took_reaches_a_loaded_page_only(cx: &mut TestAppContext) {
+    let (mut harness, cx) = harness(cx);
+    harness.focus_page(cx);
+    harness.web.take();
+    let commit = |harness: &Harness, cx: &mut VisualTestContext| {
+        cx.update(|window, cx| {
+            harness.element.update(cx, |element, cx| {
+                use gpui_kit::EntityInputHandler as _;
+                element.replace_text_in_range(None, "x", window, cx);
+            });
+        });
+        cx.simulate_event(gpui_kit::KeyUpEvent {
+            keystroke: gpui_kit::Keystroke::parse("x").unwrap(),
+        });
+        harness.engine_keys()
+    };
+    assert_eq!(commit(&harness, cx), [(false, u32::from('x'))]);
+    harness.show_load(ngterm_core::html::HtmlLoadState::Failed, cx);
+    assert_eq!(commit(&harness, cx), []);
+}
+
 /// A click on the error text gives it the keyboard: it keeps its copy keys, the app's chords and the keys that close the
 /// page still operate, and the document gets nothing.
 #[gpui_kit::test]

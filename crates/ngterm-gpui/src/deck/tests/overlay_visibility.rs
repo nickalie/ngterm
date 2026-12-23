@@ -682,3 +682,59 @@ fn a_focus_request_outlasts_the_deck_report_after_a_press_on_a_pane_page(cx: &mu
     );
     assert!(h.focused(session, &left));
 }
+
+/// A click on the error text of a failed pane page gives it the keyboard inside the page: the split's focus follows as for
+/// the page itself, the text keeps the keyboard, and Esc closes the page.
+#[cfg(all(feature = "html", target_os = "linux"))]
+#[gpui_kit::test]
+fn the_error_text_of_a_failed_pane_page_takes_the_split_focus_and_closes_on_escape(cx: &mut TestAppContext) {
+    use ngterm_core::html::{HtmlLoadState, HtmlOverlay, HtmlPageFlags, HtmlSource};
+
+    cx.update(gpui_kit::init);
+    let (mut h, session, _) = overlay_harness(cx);
+    let _web = page_host(&mut h);
+    let (left, _) = split(&mut h, session);
+    let mut page = HtmlOverlay::new(
+        HtmlSource::Markdown {
+            path: "/not-read.md".to_owned(),
+        },
+        HtmlPageFlags::default(),
+    );
+    page.load_state = HtmlLoadState::Failed;
+    page.load_error = Some("not found".to_owned());
+    let id = page.id;
+    let window = h.window;
+    h.state
+        .core
+        .library_mut()
+        .store_mut(window)
+        .unwrap()
+        .open_html_overlay(session, Some(OverlayPane::Right), page, None, None)
+        .unwrap();
+    h.dispatch(Command::Session(SessionCmd::Focus), session, |args| {
+        args.pane = Some("left".to_owned());
+    });
+    h.turn();
+    assert!(h.focused(session, &left));
+
+    let text =
+        h.cx.debug_bounds("html-failure-error")
+            .expect("the page failed")
+            .center();
+    h.cx.simulate_click(text, gpui_kit::Modifiers::default());
+    crate::terminal::run_frame(h.cx);
+    h.turn();
+    h.turn();
+    assert!(h.session(session).split.focused, "the split's focus follows the click");
+    let handle = pane_page_focus(&mut h, session);
+    assert!(
+        h.cx.update(|window, cx| handle.contains_focused(window, cx) && !handle.is_focused(window)),
+        "the text keeps the keyboard, so its selection can be copied"
+    );
+
+    let escape = gpui_kit::Keystroke::parse("escape").unwrap();
+    let stroke = crate::terminal::input::KeyStroke::new(&escape, &crate::terminal::input::Source::Keystroke, false);
+    assert!(h.cx.update(|window, cx| crate::html_overlay::key_down(&escape, &stroke, window, cx)));
+    h.turn();
+    assert!(h.state.core.html_overlay_slot(id).is_none(), "Esc closed the page");
+}
