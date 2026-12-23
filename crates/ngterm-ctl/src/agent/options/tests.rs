@@ -1,0 +1,408 @@
+use clap::Parser as _;
+use ngterm_core::agent_chat::AgentKind::{Claude, Codex};
+
+use super::*;
+use crate::{Command as Cli, Ngtermctl};
+
+fn argv(words: &[&str]) -> Vec<String> {
+    words.iter().map(|word| (*word).to_owned()).collect()
+}
+
+fn command(words: &[&str]) -> Options {
+    let line = ["ngtermctl", "agent", "options"].iter().chain(words).copied();
+    let Cli::Agent(super::super::Agent {
+        command: super::super::AgentCommand::Options(options),
+    }) = Ngtermctl::try_parse_from(line).unwrap().command
+    else {
+        panic!("not agent options")
+    };
+    options
+}
+
+/// What a zsh pane's pin repeats of an agent started with `words`, with `now` from the payload of the hook.
+fn repeated_now(agent: AgentKind, now: &[&str], words: &[&str]) -> String {
+    let command = command(&[&[agent.name()], now].concat());
+    let quoting = Quoting::of(Some("/bin/zsh"));
+    text(&command.kept(agent, &argv(words)), quoting).unwrap_or_default()
+}
+
+fn repeated(agent: AgentKind, words: &[&str]) -> String {
+    repeated_now(agent, &[], words)
+}
+
+#[test]
+fn claude_code_keeps_its_model_its_mode_and_what_limits_it() {
+    for (words, expected) in [
+        (
+            &["--model", "opus", "--permission-mode", "plan"][..],
+            "--model opus --permission-mode plan",
+        ),
+        (
+            &["--dangerously-skip-permissions", "fix it"],
+            "--dangerously-skip-permissions",
+        ),
+        (
+            &["--allow-dangerously-skip-permissions"],
+            "--allow-dangerously-skip-permissions",
+        ),
+        (
+            &["--model=opus[1m]", "--effort=high"],
+            "--model 'opus[1m]' --effort high",
+        ),
+        (&["--agent", "my reviewer's"], r"--agent 'my reviewer'\''s'"),
+        (
+            &[
+                "--disallowedTools",
+                "Bash(git *)",
+                "Edit",
+                "--restricted",
+                "--strict-mcp-config",
+            ],
+            "--disallowedTools 'Bash(git *)' Edit --restricted --strict-mcp-config",
+        ),
+        (&["--tools", ""], "--tools ''"),
+        (
+            &["--add-dir", "/a", "/b c", "--plugin-dir", "/p", "--plugin-dir", "/q"],
+            "--add-dir /a '/b c' --plugin-dir /p --plugin-dir /q",
+        ),
+        (&["--agent=-x"], "'--agent=-x'"),
+    ] {
+        assert_eq!(repeated(Claude, words), expected, "{words:?}");
+    }
+}
+
+#[test]
+fn codex_keeps_its_model_its_sandbox_and_its_approvals() {
+    for (words, expected) in [
+        (
+            &["-m", "gpt-6", "-s", "read-only", "-a", "never", "--search"][..],
+            "-m gpt-6 -s read-only -a never --search",
+        ),
+        (&["-mgpt-6", "-s=read-only"], "-m gpt-6 -s read-only"),
+        (
+            &["--model=gpt-6", "--profile", "my work"],
+            "--model gpt-6 --profile 'my work'",
+        ),
+        (&["resume", "ID", "-m", "gpt-6", "--no-daemon"], "-m gpt-6"),
+        (
+            &["--dangerously-bypass-approvals-and-sandbox", "--add-dir", "/a b"],
+            "--dangerously-bypass-approvals-and-sandbox --add-dir '/a b'",
+        ),
+        (&["--approve-for-me"], "--approve-for-me"),
+        (
+            &["--oss", "--local-provider", "ollama", "-m", "gpt-oss:20b"],
+            "--oss --local-provider ollama -m gpt-oss:20b",
+        ),
+    ] {
+        assert_eq!(repeated(Codex, words), expected, "{words:?}");
+    }
+}
+
+#[test]
+fn an_option_given_again_counts_as_the_agent_counts_it() {
+    assert_eq!(
+        repeated(Claude, &["--model", "opus", "--model=sonnet"]),
+        "--model sonnet"
+    );
+    assert_eq!(repeated(Codex, &["-m", "a", "resume", "--model", "b"]), "--model b");
+    assert_eq!(
+        repeated(Codex, &["--add-dir", "/a", "--add-dir", "/b"]),
+        "--add-dir /a --add-dir /b"
+    );
+}
+
+#[test]
+fn a_prompt_a_value_and_an_unknown_option_are_never_options() {
+    for words in [
+        &["--", "--model", "opus"][..],
+        &["--model opus is what I want"],
+        &["--append-system-prompt", "--dangerously-skip-permissions"],
+        &["-n", "--dangerously-skip-permissions"],
+        &["--future-option", "secret", "a prompt"],
+        &["--allowedTools", "Bash", "--session-id", "ID", "--resume", "ID"],
+        &["--restricted=yes"],
+        &["--model"],
+        &[],
+    ] {
+        assert_eq!(repeated(Claude, words), "", "{words:?}");
+    }
+    for words in [
+        &["--", "-m", "gpt-6"][..],
+        &["-C", "--search"],
+        &["-i", "a.png", "b.png"],
+        &["--enable", "--oss"],
+        &["--remote-auth-token-env", "TOKEN"],
+        &["--full-auto"],
+        &["é"],
+    ] {
+        assert_eq!(repeated(Codex, words), "", "{words:?}");
+    }
+}
+
+#[test]
+fn a_value_that_can_hold_a_secret_is_never_repeated() {
+    let json = r#"{"env":{"TOKEN":"hunter2"}}"#;
+    assert_eq!(repeated(Claude, &["--settings", json, "--mcp-config", json]), "");
+    assert_eq!(repeated(Claude, &["--settings", &format!(" {json}")]), "");
+    assert_eq!(
+        repeated(
+            Claude,
+            &[
+                "--mcp-config",
+                "/etc/my mcp.json",
+                json,
+                "conf/b.json",
+                "--settings=/etc/s.json"
+            ]
+        ),
+        "--mcp-config '/etc/my mcp.json' conf/b.json --settings /etc/s.json"
+    );
+    assert_eq!(
+        repeated(
+            Codex,
+            &[
+                "-c",
+                "mcp_servers.x.env.TOKEN=hunter2",
+                "-c",
+                "model_reasoning_effort=\"high\"",
+                "-c",
+                "hunter2"
+            ]
+        ),
+        "-c 'model_reasoning_effort=high'"
+    );
+    assert_eq!(
+        repeated(
+            Codex,
+            &["--config=sandbox_mode=read-only", "-c", "approval_policy = 'never'"]
+        ),
+        "--config 'sandbox_mode=read-only' -c 'approval_policy=never'"
+    );
+}
+
+/// The agent does not start without the file, so both parts of the pin would fail.
+#[test]
+fn a_file_that_a_reboot_removes_is_not_repeated() {
+    let own = std::env::temp_dir().join("s.json");
+    for file in [own.to_str().unwrap(), "/tmp/s.json", "/dev/fd/63", "/proc/self/fd/3"] {
+        assert_eq!(
+            repeated(Claude, &["--settings", file, "--effort", "low"]),
+            "--effort low",
+            "{file}"
+        );
+    }
+}
+
+#[test]
+fn a_model_does_not_go_without_the_provider_that_defines_it() {
+    assert_eq!(
+        repeated(Codex, &["-c", "model_provider=corp", "-m", "corp-1"]),
+        "-c 'model_provider=corp' -m corp-1"
+    );
+    assert_eq!(
+        repeated(
+            Codex,
+            &[
+                "-c",
+                "model_providers.corp.base_url=https://u:hunter2@host",
+                "-c",
+                "model_provider=corp",
+                "-m",
+                "corp-1",
+                "-a",
+                "never"
+            ]
+        ),
+        "-a never"
+    );
+}
+
+#[test]
+fn a_toml_value_keeps_its_quotes_where_they_count() {
+    for (value, bare) in [
+        ("\"high\"", "high"),
+        ("'gpt-6'", "gpt-6"),
+        ("\"true\"", "\"true\""),
+        ("\"6\"", "\"6\""),
+        ("\"a b\"", "\"a b\""),
+        ("\"", "\""),
+        ("high", "high"),
+    ] {
+        assert_eq!(bare_string(value), bare);
+    }
+}
+
+#[test]
+fn the_mode_of_the_payload_replaces_the_one_of_the_command_line() {
+    for (words, mode, expected) in [
+        (
+            &["--permission-mode", "plan"][..],
+            "acceptEdits",
+            "--permission-mode acceptEdits",
+        ),
+        (&["--permission-mode", "plan"], "default", "--permission-mode default"),
+        (&["--permission-mode", "manual"], "default", "--permission-mode manual"),
+        (&["--permission-mode", "plan"], "plan", "--permission-mode plan"),
+        (&["--permission-mode", "plan"], "; rm -rf ~", "--permission-mode plan"),
+        (&["--permission-mode", "plan"], "", "--permission-mode plan"),
+        (&[], "acceptEdits", "--permission-mode acceptEdits"),
+        (&[], "default", ""),
+        (
+            &["--dangerously-skip-permissions"],
+            "bypassPermissions",
+            "--dangerously-skip-permissions",
+        ),
+        (
+            &["--dangerously-skip-permissions"],
+            "plan",
+            "--allow-dangerously-skip-permissions --permission-mode plan",
+        ),
+    ] {
+        assert_eq!(
+            repeated_now(Claude, &["--permission-mode", mode], words),
+            expected,
+            "{words:?} in {mode}"
+        );
+    }
+    assert_eq!(repeated_now(Codex, &["--permission-mode", "plan"], &[]), "");
+}
+
+#[test]
+fn the_model_of_the_payload_replaces_another_one_of_the_command_line() {
+    for (words, model, expected) in [
+        (&["--model", "opus"][..], "claude-opus-5-6", "--model opus"),
+        (&["--model", "opus[1m]"], "claude-opus-5-6", "--model 'opus[1m]'"),
+        (&["--model", "opus"], "claude-sonnet-5-6", "--model claude-sonnet-5-6"),
+        (
+            &["--model", "claude-opus-5-5"],
+            "claude-opus-5-6",
+            "--model claude-opus-5-6",
+        ),
+        (&["--model", "opusplan"], "claude-sonnet-5-6", "--model opusplan"),
+        (&[], "claude-sonnet-5-6", ""),
+    ] {
+        assert_eq!(
+            repeated_now(Claude, &["--model", model], words),
+            expected,
+            "{words:?} on {model}"
+        );
+    }
+    assert_eq!(repeated_now(Codex, &["--model", "gpt-6"], &["-m", "gpt-5"]), "-m gpt-6");
+    assert_eq!(
+        repeated_now(Codex, &["--model", "gpt-6"], &["-c", "model=gpt-5"]),
+        "-c 'model=gpt-6'"
+    );
+    assert_eq!(repeated_now(Codex, &["--model", "gpt-6"], &["-p", "work"]), "-p work");
+}
+
+#[test]
+fn options_that_do_not_fit_go_without_their_directories_and_then_not_at_all() {
+    let long = format!("/{}", "d".repeat(500));
+    assert_eq!(
+        repeated(Claude, &["--add-dir", &long, "--model", "opus"]),
+        "--model opus"
+    );
+    assert_eq!(repeated(Claude, &["--agent", &long, "--model", "opus"]), "");
+    assert_eq!(
+        repeated(Claude, &["--add-dir", "/a\nb", "--model", "opus"]),
+        "--model opus"
+    );
+
+    let fits = "a".repeat((MAX_PIN_BYTES - PIN_FRAME) / 2 - "--agent ".len());
+    let options = repeated(Claude, &["--agent", &fits]);
+    let id = "0f8a4c3e-6b1d-4e2a-9c7f-1a2b3c4d5e6f";
+    let start = format!("codex --no-daemon {options}");
+    let pin = format!("codex resume {id} --no-daemon {options}; if ($LASTEXITCODE -ne 0) {{ {start} }}");
+    assert!(options.contains(&fits) && pin.len() <= MAX_PIN_BYTES, "{}", pin.len());
+    assert_eq!(repeated(Claude, &["--agent", &format!("{fits}a")]), "");
+}
+
+#[test]
+fn a_word_is_quoted_for_the_shell_of_the_pane() {
+    let word = |shell: &str, word: &str| Quoting::of(Some(shell)).word(word);
+    let some = |text: &str| Some(text.to_owned());
+    for shell in ["/bin/zsh", "/usr/bin/fish", "/usr/bin/pwsh", "cmd", "nu"] {
+        assert_eq!(word(shell, "gpt-6.1"), some("gpt-6.1"), "{shell}");
+        assert_eq!(word(shell, "a\tb"), None, "{shell}");
+        assert_eq!(word(shell, "a\u{fffd}"), None, "{shell}");
+    }
+    assert_eq!(word("bash", r"it's $(x) \"), some(r"'it'\''s $(x) \'"));
+    assert_eq!(word("fish", r"it's $(x) \"), some(r"'it\'s $(x) \\'"));
+    assert_eq!(word("pwsh", "it's $(x)"), some("'it''s $(x)'"));
+    for lost in ["", r#"a"b"#, r"C:\my dir\"] {
+        assert_eq!(word("pwsh", lost), None, "{lost:?}");
+    }
+    assert_eq!(word("pwsh", r"C:\dir\"), some(r"'C:\dir\'"));
+    assert_eq!(word("cmd", "a b&c"), some(r#"^"a b^&c^""#));
+    assert_eq!(word("nu", "a b"), None);
+}
+
+#[test]
+fn a_shell_that_is_not_named_gets_what_its_kin_read_alike() {
+    let some = |text: &str| Some(text.to_owned());
+    let unnamed = Quoting::of(None);
+    let expected = if cfg!(windows) { None } else { some("''") };
+    assert_eq!(unnamed.word(""), expected);
+    assert_eq!(unnamed.word("a b"), some("'a b'"));
+    assert_eq!(Quoting::of(Some("")), unnamed);
+    assert_eq!(Quoting::Common.word("it's"), None);
+}
+
+#[test]
+fn the_agent_is_the_nearest_one_above_the_hook() {
+    let find = |agent, chain: &[&[&str]]| {
+        let chain: Vec<Vec<String>> = chain.iter().map(|words| argv(words)).collect();
+        let index = |pid: u32| usize::try_from(pid).unwrap() - 10;
+        agent_argv(
+            agent,
+            10,
+            |pid| chain.get(index(pid)).filter(|words| !words.is_empty()).cloned(),
+            |pid| (index(pid) + 1 < chain.len()).then_some(pid + 1),
+        )
+    };
+    let hook: &[&str] = &["bash", "hook.sh"];
+    for agent in [
+        &["claude", "--x"][..],
+        &["/opt/my tools/claude", "--x"],
+        &[r"C:\bin\claude.exe", "--x"],
+        &["node", "--no-warnings", "/n/@anthropic-ai/claude-code/cli.js", "--x"],
+        &[r"C:\node.exe", r"C:\n\@anthropic-ai\claude-code\cli.js", "--x"],
+        &["bun", "/n/.bin/claude", "--x"],
+    ] {
+        let chain = [
+            hook,
+            &[],
+            &["sh", "-c", "claude"],
+            agent,
+            &["ngs", "claude", "--", "--y"],
+        ];
+        assert_eq!(find(Claude, &chain), Some(argv(&["--x"])), "{agent:?}");
+    }
+    assert_eq!(
+        find(Codex, &[hook, &["codex-x86_64-linux", "--x"]]),
+        Some(argv(&["--x"]))
+    );
+    assert_eq!(
+        find(Codex, &[hook, &["node", "/n/@openai/codex/bin/codex.js", "--x"]]),
+        Some(argv(&["--x"]))
+    );
+    assert_eq!(find(Claude, &[hook, &["codex", "--x"]]), None);
+    assert_eq!(find(Claude, &[hook, &["node", "server.js"], &["node"]]), None);
+    assert_eq!(
+        find(Claude, &[hook, &["-zsh"], &["ngterm-session"], &["claude", "--x"]]),
+        None,
+        "an agent that started the origin is not in the pane"
+    );
+    let far: Vec<&[&str]> = std::iter::repeat_n(hook, ANCESTORS)
+        .chain([&["claude", "--x"][..]])
+        .collect();
+    assert_eq!(find(Claude, &far), None);
+}
+
+#[test]
+fn only_an_agent_with_hooks_has_options_to_read() {
+    assert_eq!(command(&["claude"]).validate(), Ok(()));
+    assert_eq!(command(&["codex", "--null"]).validate(), Ok(()));
+    assert!(command(&["pi"]).validate().is_err());
+    assert!(command(&["gemini"]).validate().is_err());
+}

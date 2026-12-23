@@ -1,0 +1,133 @@
+//! The options of Claude Code and Codex that take part: the ones that are repeated, and the others that take a value, so
+//! that a value (`--append-system-prompt "--model"`) is not read as an option. From `claude --help` (2.1.357) and
+//! `codex --help` (0.180.0).
+
+use ngterm_core::agent_chat::AgentKind;
+
+/// What an option takes from the words after it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) enum Takes {
+    Nothing,
+    One,
+    /// One word and those after it up to the next option.
+    Many,
+}
+
+/// If and how an option is repeated.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) enum Keep {
+    Never,
+    /// The last one counts.
+    Once,
+    Each,
+    /// Each, and a pin that is too long goes without it.
+    Directory,
+    /// As `Directory`, and only with the path of a file.
+    File,
+}
+
+#[derive(Debug, PartialEq, Eq)]
+pub(super) struct Spec {
+    pub names: &'static [&'static str],
+    pub takes: Takes,
+    pub keep: Keep,
+}
+
+const fn spec(names: &'static [&'static str], takes: Takes, keep: Keep) -> Spec {
+    Spec { names, takes, keep }
+}
+
+pub(super) const MODE: Spec = spec(&["--permission-mode"], Takes::One, Keep::Once);
+pub(super) const ALLOW_BYPASS: Spec = spec(&["--allow-dangerously-skip-permissions"], Takes::Nothing, Keep::Once);
+
+static CLAUDE: [Spec; 39] = [
+    spec(&["--model"], Takes::One, Keep::Once),
+    MODE,
+    spec(&["--dangerously-skip-permissions"], Takes::Nothing, Keep::Once),
+    ALLOW_BYPASS,
+    spec(&["--effort"], Takes::One, Keep::Once),
+    spec(&["--agent"], Takes::One, Keep::Once),
+    spec(&["--disallowedTools", "--disallowed-tools"], Takes::Many, Keep::Each),
+    spec(&["--tools"], Takes::Many, Keep::Each),
+    spec(&["--restricted"], Takes::Nothing, Keep::Once),
+    spec(&["--strict-mcp-config"], Takes::Nothing, Keep::Once),
+    spec(&["--add-dir"], Takes::Many, Keep::Directory),
+    spec(&["--plugin-dir"], Takes::One, Keep::Directory),
+    spec(&["--settings"], Takes::One, Keep::File),
+    spec(&["--mcp-config"], Takes::Many, Keep::File),
+    spec(&["--agents"], Takes::One, Keep::Never),
+    spec(&["--allowedTools", "--allowed-tools"], Takes::Many, Keep::Never),
+    spec(&["--append-system-prompt"], Takes::One, Keep::Never),
+    spec(&["--append-system-prompt-file"], Takes::One, Keep::Never),
+    spec(&["--autocompact"], Takes::One, Keep::Never),
+    spec(&["--betas"], Takes::Many, Keep::Never),
+    spec(&["--debug-file"], Takes::One, Keep::Never),
+    spec(&["--environment"], Takes::One, Keep::Never),
+    spec(&["--fallback-model"], Takes::One, Keep::Never),
+    spec(&["--file"], Takes::Many, Keep::Never),
+    spec(&["--input-format"], Takes::One, Keep::Never),
+    spec(&["--json-schema"], Takes::One, Keep::Never),
+    spec(&["--max-budget-usd"], Takes::One, Keep::Never),
+    spec(&["--max-turns"], Takes::One, Keep::Never),
+    spec(&["-n", "--name"], Takes::One, Keep::Never),
+    spec(&["--output-format"], Takes::One, Keep::Never),
+    spec(&["--permission-prompt-tool"], Takes::One, Keep::Never),
+    spec(&["--permission-prompts"], Takes::One, Keep::Never),
+    spec(&["--plugin-url"], Takes::One, Keep::Never),
+    spec(&["--remote-control-session-name-prefix"], Takes::One, Keep::Never),
+    spec(&["--session-id"], Takes::One, Keep::Never),
+    spec(&["--setting-sources"], Takes::One, Keep::Never),
+    spec(&["--system-prompt"], Takes::One, Keep::Never),
+    spec(&["--system-prompt-file"], Takes::One, Keep::Never),
+    spec(&["--system-prompt-snapshot"], Takes::One, Keep::Never),
+];
+
+static CODEX: [Spec; 18] = [
+    spec(&["-m", "--model"], Takes::One, Keep::Once),
+    spec(&["-s", "--sandbox"], Takes::One, Keep::Once),
+    spec(&["-a", "--ask-for-approval"], Takes::One, Keep::Once),
+    spec(&["--approve-for-me"], Takes::Nothing, Keep::Once),
+    spec(
+        &["--dangerously-bypass-approvals-and-sandbox"],
+        Takes::Nothing,
+        Keep::Once,
+    ),
+    spec(&["-p", "--profile"], Takes::One, Keep::Once),
+    spec(&["-c", "--config"], Takes::One, Keep::Each),
+    spec(&["--oss"], Takes::Nothing, Keep::Once),
+    spec(&["--local-provider"], Takes::One, Keep::Once),
+    spec(&["--search"], Takes::Nothing, Keep::Once),
+    spec(&["--add-dir"], Takes::One, Keep::Directory),
+    spec(&["-C", "--cd"], Takes::One, Keep::Never),
+    spec(&["--enable"], Takes::One, Keep::Never),
+    spec(&["--disable"], Takes::One, Keep::Never),
+    spec(&["--remote"], Takes::One, Keep::Never),
+    spec(&["--remote-auth-token-env"], Takes::One, Keep::Never),
+    spec(&["--env"], Takes::One, Keep::Never),
+    spec(&["-i", "--image"], Takes::Many, Keep::Never),
+];
+
+/// The options of `agent`; Pi's extension reads its own.
+pub(super) fn of(agent: AgentKind) -> &'static [Spec] {
+    match agent {
+        AgentKind::Claude => &CLAUDE,
+        AgentKind::Codex => &CODEX,
+        AgentKind::Pi => &[],
+    }
+}
+
+/// The option that `word` names, the name in it, and the value it holds (`--model=opus`, `-mopus`).
+pub(super) fn find<'a>(table: &'static [Spec], word: &'a str) -> Option<(&'static Spec, &'a str, Option<&'a str>)> {
+    let (name, value) = if word.starts_with("--") {
+        word.split_once('=')
+            .map_or((word, None), |(name, value)| (name, Some(value)))
+    } else {
+        let (name, value) = word.split_at_checked(2)?;
+        (
+            name,
+            (!value.is_empty()).then(|| value.strip_prefix('=').unwrap_or(value)),
+        )
+    };
+    let spec = table.iter().find(|spec| spec.names.contains(&name))?;
+    Some((spec, name, value))
+}

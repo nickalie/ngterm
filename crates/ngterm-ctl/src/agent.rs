@@ -15,7 +15,8 @@
 //!
 //! `mail` ([`mail`]) is another hook's call, not the chat view's: it hands the pane's `msg` mailbox to the agent running
 //! in it. `rerun` ([`rerun`]) is what a hook runs itself through when its agent is a background job, whose environment
-//! names another pane than its conversation's.
+//! names another pane than its conversation's. `options` ([`options`]) gives a hook the options its agent was started
+//! with, for the restore pin.
 
 mod account;
 mod answered;
@@ -23,6 +24,8 @@ mod chat;
 mod commands;
 mod interrupted;
 mod mail;
+mod options;
+mod process;
 mod rerun;
 mod upload;
 
@@ -78,6 +81,7 @@ enum AgentCommand {
     Chat(chat::Chat),
     Commands(commands::Commands),
     Mail(mail::Mail),
+    Options(options::Options),
     Rerun(rerun::Rerun),
     Upload(upload::Upload),
 }
@@ -92,6 +96,7 @@ impl Agent {
             AgentCommand::Chat(command) => command.validate(),
             AgentCommand::Commands(command) => command.validate(),
             AgentCommand::Mail(command) => command.validate(),
+            AgentCommand::Options(command) => command.validate(),
             AgentCommand::Rerun(command) => command.validate(),
             AgentCommand::Upload(command) => command.validate(),
         }
@@ -106,6 +111,7 @@ impl Agent {
             AgentCommand::Chat(command) => command.run(env),
             AgentCommand::Commands(command) => command.run(env),
             AgentCommand::Mail(command) => command.run(env),
+            AgentCommand::Options(command) => command.run(env),
             AgentCommand::Rerun(command) => command.run(env),
             AgentCommand::Upload(command) => command.run(env),
         }

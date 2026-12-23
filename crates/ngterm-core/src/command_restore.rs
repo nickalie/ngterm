@@ -611,6 +611,10 @@ pub fn should_restore_in_program<S: AsRef<str>>(argv: &[String], denylist: &[S],
         }) && argv.iter().any(|word| word.contains('!')))
 }
 
+/// The longest `session.restore` pin, in UTF-8 bytes (upstream's `ControlRestoreOverride.maxCommandBytes`): it persists
+/// in the window's snapshot, so the cap guards the file, not the display.
+pub const MAX_PIN_BYTES: usize = 1024;
+
 /// Whether `value` carries a character a line editor reads as an editing command (C0 or DEL), tab included.
 #[must_use]
 pub fn has_control_character(value: &str) -> bool {

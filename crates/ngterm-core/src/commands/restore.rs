@@ -19,17 +19,13 @@ use uuid::Uuid;
 
 use super::{Outcome, args_of, not_found, parse_pane, session_store, unknown_pane_id};
 use crate::Core;
-use crate::command_restore::has_control_character;
+use crate::command_restore::{MAX_PIN_BYTES, has_control_character};
 use crate::error::{ControlError, Noun};
 use crate::model::{AppStore, PaneAddress, Session, StatusPane};
 use crate::pane_env::uuid_string;
 use crate::persist::RestoreMode;
 use crate::resolve::ACTIVE;
 use crate::restore::capture::CaptureKind;
-
-/// The longest pin, in UTF-8 bytes (upstream's `ControlRestoreOverride.maxCommandBytes`): it persists in the window's
-/// snapshot, so the cap guards the file, not the display.
-pub(crate) const MAX_COMMAND_BYTES: usize = 1024;
 
 /// What a `session.restore` writes (upstream's `ControlRestoreOverride`).
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -150,9 +146,9 @@ fn parse_pin(mode: Option<&str>, command: Option<&str>) -> Result<Pin, ControlEr
             if has_control_character(command) {
                 return Err(ControlError::rejected("command must not contain control characters"));
             }
-            if command.len() > MAX_COMMAND_BYTES {
+            if command.len() > MAX_PIN_BYTES {
                 return Err(ControlError::rejected(format!(
-                    "command too long (max {MAX_COMMAND_BYTES} bytes)"
+                    "command too long (max {MAX_PIN_BYTES} bytes)"
                 )));
             }
             Ok(Pin::Command(command.to_owned()))
@@ -275,7 +271,7 @@ mod tests {
             parse_pin(Some("set"), Some("cd x && claude --resume 'y' | cat $HOME")),
             Ok(Pin::Command("cd x && claude --resume 'y' | cat $HOME".to_owned()))
         );
-        let at_cap = "é".repeat(MAX_COMMAND_BYTES / 2);
+        let at_cap = "é".repeat(MAX_PIN_BYTES / 2);
         assert_eq!(parse_pin(Some("set"), Some(&at_cap)), Ok(Pin::Command(at_cap.clone())));
         assert_eq!(
             parse_pin(Some("set"), Some(&format!("{at_cap}x"))),

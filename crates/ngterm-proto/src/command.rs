@@ -481,6 +481,7 @@ pub const RUST_ONLY_CLI: &[&str] = &[
     "agent chat",
     "agent commands",
     "agent mail",
+    "agent options",
     "agent rerun",
     "agent upload",
     "browser open",
