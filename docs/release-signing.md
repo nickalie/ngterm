@@ -58,17 +58,26 @@ minisign key their source commit carries, `crates/ngterm-update/trust/minisign.p
 
 1. Set the workspace version in `Cargo.toml`, update `Cargo.lock` (`cargo update -w`), commit and push to `main`.
 2. Push the tag: `git tag vX.Y.Z && git push origin vX.Y.Z`.
-3. The run builds, signs and verifies every platform. No approval is necessary. Beside the builds, its `ios-tests`
-   job runs the full iOS test suite on the tag's commit (`ios.yml` with `suite: full`), and `publish` waits for it.
-   If a UI test fails or passes only on its retry, nothing is published: fix the cause, or run the failed jobs
-   again for a flaky test.
+3. The run builds, signs and verifies every platform. No approval is necessary. `publish` also needs a green full iOS
+   test suite on the tag's commit:
+   - The `ios-proof` job (`scripts/ios-proof.py`) looks for a green full `ios.yml` run of exactly that commit. The run
+     must be a push or a run by hand in this repository, and each of its jobs and UI legs must be green. A smoke run
+     and a nightly run are no proof. If there is such a run, the log and the step summary name it, and `ios-tests` is
+     skipped.
+   - If there is no such run, or the answer of the API is not clear, the `ios-tests` job runs the suite (`ios.yml` with
+     `suite: full`) beside the builds, and `publish` waits for it. If a UI test fails or passes only on its retry,
+     nothing is published: fix the cause, or run the failed jobs again for a flaky test.
+
+   To save the time of a second run, start the full suite by hand (`gh workflow run ios --ref main`) and push the tag
+   when it is green.
 4. When `publish` succeeds, the release is out of draft. A failure anywhere before `publish` publishes nothing.
    `publish` needs each job to succeed, and each leg of each matrix job too (`linux`, `macos-build` and
-   `macos-verify`, one leg per architecture). Each leg writes an output when it passes. The final `passed` job of
-   `ios.yml` writes the `passed` output that `ios-tests` gets only when each iOS job and each UI leg passed
-   (`scripts/ios-legs.py`). The first step of `publish` (`scripts/release-legs.py`) stops if a leg output is missing
-   or `ios-tests` did not give `passed: true`. Thus a leg that is cancelled, skipped or failed, or that got no runner,
-   stops `publish`, also when GitHub gives the job the result "success". Run the failed jobs again
+   `macos-verify`, one leg per architecture). Only `ios-tests` can be skipped, and only when `ios-proof` names a run.
+   Each leg writes an output when it passes. The final `passed` job of `ios.yml` writes the `passed` output that
+   `ios-tests` gets only when each iOS job and each UI leg passed (`scripts/ios-legs.py`). The first step of `publish`
+   (`scripts/release-legs.py`) stops if a leg output is missing, if `ios-tests` ran and did not give `passed: true`, or
+   if a job is skipped without a proof. Thus a leg that is cancelled, skipped or failed, or that got no runner, stops
+   `publish`, also when GitHub gives the job the result "success". Run the failed jobs again
    (`gh run rerun <id> --failed`).
 
 To rehearse before publication, use this procedure after you commit and push the version change to `main`:

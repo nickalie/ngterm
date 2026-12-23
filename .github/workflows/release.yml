@@ -31,11 +31,14 @@
 # it got against those before using it. A tree a
 # later job unpacks travels as a tarball, so modes and symlinks survive; finished packages travel as plain files.
 #
-# Publishing also waits for the full iOS test suite on the release commit: the `ios-tests` job calls ios.yml with
+# Publishing also needs the full iOS test suite to be green on the release commit. The `ios-proof` job looks for an
+# ios.yml run that already proves it: a push or a run by hand, of exactly this commit, green in each job of the full
+# suite (scripts/ios-proof.py). When there is one, the log and the step summary name it, `ios-tests` is skipped and
+# `publish` accepts that run. When there is none, or the answer is not clear, the `ios-tests` job calls ios.yml with
 # `suite: full` (its lint, its Unit plan and the whole UI plan on the phone and the tablet, with the gate that fails a
 # test that passed only on its retry). It runs beside the builds, gets no secret and makes no release asset. A dry run
-# and a rehearsal skip it. When it fails, `publish` does not run: fix the cause, or run its failed jobs again for a
-# flaky test (each such test also gets a fix, as on main).
+# and a rehearsal skip both jobs. When `ios-tests` fails, `publish` does not run: fix the cause, or run its failed jobs
+# again for a flaky test (each such test also gets a fix, as on main).
 #
 # Every action is pinned by commit SHA (its tag in a comment, which Dependabot keeps current), ios.yml's too, and no
 # checkout keeps its credentials.
@@ -961,10 +964,38 @@ jobs:
               ;;
           esac
 
-  # The full iOS test suite on the release commit, which publishing waits for (see the top of this file)
-  ios-tests:
+  # The green full iOS run of the release commit, when there is one (see the top of this file)
+  ios-proof:
     needs: version
     if: needs.version.outputs.publishing == 'true'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    # actions: read for the runs of ios.yml and their jobs
+    permissions:
+      contents: read
+      actions: read
+    outputs:
+      run_id: ${{ steps.proof.outputs.run_id }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ needs.version.outputs.commit }}
+          persist-credentials: false
+      - name: A green full iOS run of this commit
+        id: proof
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          RELEASE_COMMIT: ${{ needs.version.outputs.commit }}
+        run: python3 scripts/ios-proof.py "$RELEASE_COMMIT"
+
+  # The full iOS test suite on the release commit, which publishing waits for when no earlier run proves it. It runs
+  # also when `ios-proof` itself failed
+  ios-tests:
+    needs: [version, ios-proof]
+    if: >-
+      ${{ !cancelled() && needs.version.outputs.publishing == 'true'
+      && !(needs.ios-proof.result == 'success' && needs.ios-proof.outputs.run_id != '') }}
     uses: ./.github/workflows/ios.yml
     # a called workflow gets no more than this: ios.yml's lint asks for actions: read
     permissions:
@@ -1055,15 +1086,18 @@ jobs:
       - android-sign
       - android-verify
       - checksums
+      - ios-proof
       - ios-tests
-    # Publishing needs every job to succeed. A rehearsal may build a subset of platforms, so there a skipped job is
-    # accepted; a failed or cancelled one (a job past its timeout ends cancelled, not failed) never is. A matrix job's
-    # result can read success with a leg cancelled, so the first step checks each leg (scripts/release-legs.py)
+    # Publishing needs every job to succeed, but `ios-tests` may be skipped when `ios-proof` names a run. A rehearsal may
+    # build a subset of platforms, so there a skipped job is accepted; a failed or cancelled one (a job past its timeout
+    # ends cancelled, not failed) never is. This condition cannot tell which job was skipped, and a matrix job's result
+    # can read success with a leg cancelled, so the first step checks each job and leg (scripts/release-legs.py)
     if: >-
       ${{ !cancelled() && needs.version.outputs.signed_run == 'true' && needs.approve.result == 'success'
       && needs.checksums.result == 'success'
       && !contains(needs.*.result, 'failure') && !contains(needs.*.result, 'cancelled')
-      && (needs.version.outputs.publishing != 'true' || !contains(needs.*.result, 'skipped')) }}
+      && (needs.version.outputs.publishing != 'true' || !contains(needs.*.result, 'skipped')
+      || (needs.ios-tests.result == 'skipped' && needs.ios-proof.outputs.run_id != '')) }}
     runs-on: ubuntu-24.04
     environment: release
     timeout-minutes: 30

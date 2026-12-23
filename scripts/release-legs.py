@@ -8,9 +8,10 @@ that calls a workflow with matrices (`ios-tests`, which calls ios.yml) gets one 
 job, which writes `true` only when each job and leg of it passed (scripts/ios-legs.py): GATES names it. The first
 step of `publish` runs this script over `toJSON(needs)`: for each job in LEGS that ran (not skipped), each of its
 legs' outputs must be set, and for each job in GATES that ran, its output must be `true`. A skipped job has nothing
-to check: `publish`'s condition accepts a skipped job only on a rehearsal of some platforms (a dry run and a
-rehearsal skip `ios-tests`). scripts/check-release-workflow.py keeps LEGS equal to the workflow's matrices and GATES
-equal to the jobs that call a workflow.
+to check on a rehearsal, which builds some platforms and skips `ios-tests`. On a publishing run no job may be skipped,
+with one exception: a job in PROOFS, when the job that PROOFS names for it passed and gave the id of the workflow run
+that proves the same (scripts/ios-proof.py). scripts/check-release-workflow.py keeps LEGS equal to the workflow's
+matrices, GATES equal to the jobs that call a workflow, and PROOFS equal to the jobs that a proof can skip.
 
 It reads NEEDS (the `needs` context as JSON) from the environment.
 
@@ -20,6 +21,7 @@ Usage: scripts/release-legs.py              check NEEDS
 
 import json
 import os
+import re
 import sys
 
 # job -> {matrix leg: the output only that leg writes when it passed}
@@ -33,6 +35,35 @@ LEGS = {
 GATES = {
     "ios-tests": "passed",
 }
+
+# job that a publishing run may skip -> (the job that looks for its proof, the output with the id of the proving run)
+PROOFS = {
+    "ios-tests": ("ios-proof", "run_id"),
+}
+
+
+def proof(needs, job):
+    """The id of the workflow run that stands for the skipped JOB, or None."""
+    finder, output = PROOFS[job]
+    need = needs.get(finder) or {}
+    run_id = str((need.get("outputs") or {}).get(output) or "")
+    return run_id if need.get("result") == "success" and re.fullmatch(r"[1-9][0-9]*", run_id) else None
+
+
+def check_skipped(needs):
+    """The jobs that a publishing run skipped without a proof."""
+    # only a run that says it does not publish may skip a job freely
+    if ((needs.get("version") or {}).get("outputs") or {}).get("publishing") == "false":
+        return []
+    problems = []
+    for job, need in needs.items():
+        if need.get("result") != "skipped":
+            continue
+        if job not in PROOFS:
+            problems.append(f"{job}: skipped on a publishing run")
+        elif proof(needs, job) is None:
+            problems.append(f"{job}: skipped on a publishing run, and {PROOFS[job][0]} names no run that proves it")
+    return problems
 
 
 def check_gates(needs):
@@ -67,7 +98,7 @@ def check(needs):
         for arch, output in legs.items():
             if not outputs.get(output):
                 problems.append(f"{job} ({arch}): no {output}, so this leg did not pass")
-    return problems + check_gates(needs)
+    return problems + check_gates(needs) + check_skipped(needs)
 
 
 def self_test():
@@ -80,9 +111,17 @@ def self_test():
                             "outputs": {"manifest_x86_64": '{"id":3}', "manifest_arm64": '{"id":4}'}},
             "macos-verify": {"result": "success",
                              "outputs": {"verified_x86_64": "true", "verified_arm64": "true"}},
+            "ios-proof": {"result": "success", "outputs": {}},
             "ios-tests": {"result": "success",
                           "outputs": {"passed": "true"}},
         }
+
+    def rehearsed():
+        needs = passed()
+        needs["version"]["outputs"]["publishing"] = "false"
+        needs["ios-proof"] = {"result": "skipped", "outputs": {}}
+        needs["ios-tests"] = {"result": "skipped", "outputs": {}}
+        return needs
 
     assert check(passed()) == [], check(passed())
 
@@ -113,9 +152,35 @@ def self_test():
         "ios-tests: passed is not true, so a job or leg of the workflow it calls did not pass",
     ], check(needs)
 
-    needs = passed()
-    needs["ios-tests"] = {"result": "skipped", "outputs": {}}
-    assert check(needs) == [], check(needs)
+    # a skipped suite passes a publishing run only with the run that proves it
+    def reused(result, outputs):
+        needs = passed()
+        needs["ios-proof"] = {"result": result, "outputs": outputs}
+        needs["ios-tests"] = {"result": "skipped", "outputs": {}}
+        return needs
+    assert check(reused("success", {"run_id": "51052901695"})) == []
+    unproved = ["ios-tests: skipped on a publishing run, and ios-proof names no run that proves it"]
+    for result, outputs in (("success", {}), ("success", None), ("success", {"run_id": ""}),
+                            ("success", {"run_id": "null"}), ("success", {"run_id": "0"}),
+                            ("failure", {"run_id": "7"}), ("cancelled", {"run_id": "7"})):
+        assert check(reused(result, outputs)) == unproved, (result, outputs)
+    needs = reused("success", {"run_id": "7"})
+    del needs["ios-proof"]
+    assert check(needs) == unproved, check(needs)
+    # a proof does not excuse a suite that ran and did not pass, or another skipped job
+    for result in ("failure", "cancelled"):
+        needs = reused("success", {"run_id": "7"})
+        needs["ios-tests"]["result"] = result
+        assert f"ios-tests: {result}" in check(needs), check(needs)
+    needs = reused("success", {"run_id": "7"})
+    needs["macos-verify"] = {"result": "skipped", "outputs": {}}
+    assert check(needs) == ["macos-verify: skipped on a publishing run"], check(needs)
+    # a run that does not say what it is counts as publishing
+    needs = rehearsed()
+    needs["version"]["outputs"] = {}
+    assert "ios-proof: skipped on a publishing run" in check(needs), check(needs)
+
+    assert check(rehearsed()) == [], check(rehearsed())
 
     needs = passed()
     del needs["ios-tests"]
@@ -131,7 +196,7 @@ def self_test():
         ], check(needs)
 
     # a rehearsal of other platforms skips the job and all its legs
-    needs = passed()
+    needs = rehearsed()
     needs["macos-verify"] = {"result": "skipped", "outputs": {}}
     assert check(needs) == [], check(needs)
 
@@ -147,13 +212,19 @@ def main():
         return
     if sys.argv[1:]:
         sys.exit("usage: scripts/release-legs.py [--self-test]")
-    problems = check(json.loads(os.environ["NEEDS"]))
+    needs = json.loads(os.environ["NEEDS"])
+    problems = check(needs)
     for problem in problems:
         print(f"::error::{problem}", file=sys.stderr)
     if problems:
         sys.exit(1)
-    print("every matrix leg passed: " + ", ".join(f"{job} ({', '.join(legs)})" for job, legs in LEGS.items())
-          + "; every job and leg of " + ", ".join(GATES) + " passed")
+    ran = [f"{job} ({', '.join(legs)})" for job, legs in LEGS.items() if needs[job]["result"] != "skipped"]
+    print("every matrix leg passed: " + ", ".join(ran))
+    for job in GATES:
+        if needs[job]["result"] != "skipped":
+            print(f"{job}: every job and leg passed")
+        elif job in PROOFS and proof(needs, job):
+            print(f"{job}: skipped, workflow run {proof(needs, job)} proves the same commit")
 
 
 if __name__ == "__main__":

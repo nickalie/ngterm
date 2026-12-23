@@ -32,7 +32,11 @@ text, so a line can't slip from one job to another:
   and in publish's needs: the called workflow's output that GATES names comes from the step output of the same name
   in a final job that needs every other job (but those that run always, which only gather artifacts). That job first
   runs scripts/ios-legs.py over its `toJSON(needs)` and the suite the matrix selects, and that script's MATRIX_JOB
-  is the called workflow's one matrix job, with exactly the script's legs in each suite, each with its own output.
+  is the called workflow's one matrix job, with exactly the script's legs in each suite, each with its own output;
+- reused proof: `ios-tests` may be skipped on a publishing run only for the run that `ios-proof` names. release-legs.py's
+  PROOFS names that pair, `publish` needs both, and the conditions of the three jobs are exactly the ones below.
+  `ios-proof` first runs scripts/ios-proof.py on the release commit, and its output is that step's. The jobs which
+  that script expects of a full run are exactly ios.yml's, with the full legs, and the UI legs carry their own names.
 
 What it guards against: an honest edit that breaks one of these, caught by the lint CI. It doesn't parse the shell a
 job runs, so that a signing job never starts a program it downloaded is left to review (user, 2026-11-07); and
@@ -73,6 +77,8 @@ PERMISSIONS = {
     "windows-sign": {"contents": "read", "actions": "read"},
     # ios.yml's lint reads the newest green ios run on a push (it skips that for the release)
     "ios-tests": {"contents": "read", "actions": "read"},
+    # it reads the runs of ios.yml and their jobs
+    "ios-proof": {"contents": "read", "actions": "read"},
     "play-upload": {"contents": "read", "id-token": "write"},
     "linux": {"contents": "read", "packages": "read", "attestations": "read"},
 }
@@ -86,6 +92,19 @@ APPROVED_OR_DRY = (
     "(needs.approve.result == 'success' || (needs.version.outputs.signed_run != 'true' "
     "&& needs.approve.result == 'skipped'))"
 )
+
+# the one way past the full iOS suite on a publishing run: a run that `ios-proof` accepted
+RELEASE_COMMIT = "${{ needs.version.outputs.commit }}"
+UNPROVED = f"!cancelled() && {PUBLISHING} && !(needs.ios-proof.result == 'success' && needs.ios-proof.outputs.run_id != '')"
+NONE_SKIPPED = (
+    "(needs.version.outputs.publishing != 'true' || !contains(needs.*.result, 'skipped') "
+    "|| (needs.ios-tests.result == 'skipped' && needs.ios-proof.outputs.run_id != ''))"
+)
+SIGNED = "needs.version.outputs.signed_run == 'true'"
+PUBLISH_PARTS = {
+    "!cancelled()", APPROVED, "needs.checksums.result == 'success'", "!contains(needs.*.result, 'failure')",
+    "!contains(needs.*.result, 'cancelled')", NONE_SKIPPED,
+}
 
 
 def steps(job):
@@ -275,6 +294,14 @@ def release_gates():
     return load_script("release-legs").GATES
 
 
+def release_proofs():
+    return load_script("release-legs").PROOFS
+
+
+def proof_jobs():
+    return load_script("ios-proof").expected_jobs()
+
+
 def ios_legs():
     module = load_script("ios-legs")
     return module.MATRIX_JOB, module.LEGS
@@ -447,6 +474,67 @@ def check_legs(jobs, legs):
     return problems
 
 
+def check_proof_step(finder):
+    """`ios-proof` first runs its script on the release commit, and passes on that step's output."""
+    problems = check_step_output("ios-proof", finder, "run_id")
+    order = steps(finder)
+    found = next((i for i, step in enumerate(order) if "scripts/ios-proof.py" in step.get("run", "")), None)
+    if found is None:
+        return problems + ["ios-proof: no step runs scripts/ios-proof.py"]
+    step = order[found]
+    if step["run"].strip() != 'python3 scripts/ios-proof.py "$RELEASE_COMMIT"':
+        problems.append("ios-proof: must run exactly scripts/ios-proof.py on $RELEASE_COMMIT")
+    if (step.get("env") or {}).get("RELEASE_COMMIT") != RELEASE_COMMIT:
+        problems.append("ios-proof: RELEASE_COMMIT isn't the release commit")
+    if found != 1 or (order[0].get("with") or {}).get("ref") != RELEASE_COMMIT:
+        problems.append("ios-proof: the script isn't the first step after the checkout of the release commit")
+    if (finder.get("outputs") or {}).get("run_id") != f"${{{{ steps.{step.get('id')}.outputs.run_id }}}}":
+        problems.append("ios-proof: run_id isn't the output of the step that runs scripts/ios-proof.py")
+    return problems
+
+
+def check_proof(jobs, load_called, proofs, expected):
+    """The full iOS suite is skipped on a publishing run only for the run that `ios-proof` accepted."""
+    if proofs != {"ios-tests": ("ios-proof", "run_id")}:
+        return [f"release-legs.py's PROOFS is {proofs}: only ios-proof's run_id may stand for ios-tests"]
+    missing = [name for name in ("ios-proof", "ios-tests", "publish") if name not in jobs]
+    if missing:
+        return [f"{name}: missing" for name in missing]
+    finder, suite, publish = jobs["ios-proof"], jobs["ios-tests"], jobs["publish"]
+    problems = check_proof_step(finder)
+    if finder.get("permissions") != PERMISSIONS["ios-proof"]:
+        problems.append("ios-proof: can't read the runs of ios.yml without its permissions")
+    if condition(finder.get("if")) != PUBLISHING:
+        problems.append("ios-proof: doesn't run exactly when publishing")
+    if set(suite.get("needs") or []) != {"version", "ios-proof"}:
+        problems.append("ios-tests: must need version and ios-proof")
+    if condition(suite.get("if")) != UNPROVED:
+        problems.append("ios-tests: doesn't run on each publishing run that ios-proof gives no run for")
+    if "ios-proof" not in (publish.get("needs") or []):
+        problems.append("publish: doesn't need ios-proof, whose run it accepts for ios-tests")
+    if set(conjuncts(condition(publish.get("if"))) or []) != PUBLISH_PARTS | {SIGNED}:
+        problems.append("publish: its condition isn't the one that accepts a skipped ios-tests only with ios-proof's run")
+    if (suite.get("with") or {}).get("suite") != "full":
+        problems.append("ios-tests: doesn't run the full suite")
+    return problems + check_proof_names(load_called(suite.get("uses", "")), expected)
+
+
+def check_proof_names(called, expected):
+    """The jobs ios-proof.py expects of a full run are exactly those the called workflow makes."""
+    names = set()
+    for name, job in (called.get("jobs") or {}).items():
+        matrix = (job.get("strategy") or {}).get("matrix")
+        if not matrix:
+            names.add(job.get("name", name))
+        elif job.get("name") != "${{ matrix.leg }}":
+            return [f"ios-tests: the called workflow's {name} legs don't carry their own names, which ios-proof.py reads"]
+        else:
+            names |= matrix_legs(matrix)
+    if names != expected:
+        return [f"ios-tests: ios-proof.py expects the jobs {sorted(expected)}, the called workflow has {sorted(names)}"]
+    return []
+
+
 def check_gate(jobs):
     approve = jobs.get("approve")
     if approve is None:
@@ -460,7 +548,7 @@ def load_local(uses):
     return load(ROOT / uses)
 
 
-def check(workflow, legs=None, load_called=load_local, gates=None, ios=None):
+def check(workflow, legs=None, load_called=load_local, gates=None, ios=None, proofs=None):
     """The list of violations, empty when the workflow keeps every invariant."""
     problems = []
     if any(SECRETS.search(str(value)) for value in (workflow.get("env") or {}).values()):
@@ -475,6 +563,7 @@ def check(workflow, legs=None, load_called=load_local, gates=None, ios=None):
     problems += check_legs(jobs, release_legs() if legs is None else legs)
     problems += check_calls(jobs, release_gates() if gates is None else gates, load_called,
                             ios_legs() if ios is None else ios)
+    problems += check_proof(jobs, load_called, release_proofs() if proofs is None else proofs, proof_jobs())
     if "publish" in jobs:
         problems += check_publish(jobs["publish"])
     else:
@@ -709,6 +798,42 @@ def self_test():
     assert any("linux: release-legs.py checks it, yet it calls no workflow" in p for p in found), found
     found = check(workflow, gates={"ios-tests": "ok"})
     assert any("ios-tests: the called workflow has no output ok" in p for p in found), found
+    # the reused proof
+    caught("ios-proof: missing", lambda j, w: j.pop("ios-proof"))
+    caught("ios-proof: doesn't run exactly when publishing", lambda j, w: j["ios-proof"].pop("if"))
+    caught("ios-proof: permissions", lambda j, w: j["ios-proof"]["permissions"].update(actions="write"))
+    caught("ios-proof: can't read the runs", lambda j, w: j["ios-proof"].pop("permissions"))
+    caught("ios-proof: output run_id isn't the step output run_id",
+           lambda j, w: j["ios-proof"]["outputs"].update(run_id="1"))
+    caught("ios-proof: run_id isn't the output of the step that runs",
+           lambda j, w: j["ios-proof"]["outputs"].update(run_id="${{ steps.other.outputs.run_id }}"))
+    caught("ios-proof: no step runs scripts/ios-proof.py", lambda j, w: j["ios-proof"]["steps"].pop(1))
+    caught("ios-proof: must run exactly", lambda j, w: edit_run(
+        j["ios-proof"], "ios-proof.py", '"$RELEASE_COMMIT"', '"$RELEASE_COMMIT"\necho run_id=1 >> "$GITHUB_OUTPUT"'))
+    caught("ios-proof: RELEASE_COMMIT isn't the release commit",
+           lambda j, w: j["ios-proof"]["steps"][1]["env"].update(RELEASE_COMMIT="${{ github.sha }}"))
+    caught("ios-proof: the script isn't the first step", lambda j, w: j["ios-proof"]["steps"].insert(1, {"run": "true"}))
+    caught("ios-proof: the script isn't the first step",
+           lambda j, w: j["ios-proof"]["steps"][0]["with"].update(ref="main"))
+    caught("ios-tests: must need version and ios-proof", lambda j, w: j["ios-tests"].update(needs=["version"]))
+    for weaker in (PUBLISHING, f"{PUBLISHING} && needs.ios-proof.result != 'success'",
+                   f"!cancelled() && {PUBLISHING} && needs.ios-proof.result == 'success'"):
+        caught("ios-tests: doesn't run on each publishing run", lambda j, w, c=weaker: j["ios-tests"].update({"if": c}))
+    caught("ios-tests: doesn't run the full suite", lambda j, w: j["ios-tests"]["with"].update(suite="smoke"))
+    caught("publish: doesn't need ios-proof", lambda j, w: j["publish"]["needs"].remove("ios-proof"))
+    for old, new in ((" && needs.ios-proof.outputs.run_id != ''", ""),
+                     ("!contains(needs.*.result, 'failure')", "true"),
+                     ("!contains(needs.*.result, 'cancelled')", "true"),
+                     ("needs.ios-tests.result == 'skipped'", "needs.ios-tests.result != 'success'")):
+        assert old in condition(workflow["jobs"]["publish"]["if"]), old
+        caught("publish: its condition isn't the one", lambda j, w, o=old, n=new: j["publish"].update(
+            {"if": condition(j["publish"]["if"]).replace(o, n)}))
+    found = check(workflow, proofs={**release_proofs(), "linux": ("ios-proof", "run_id")})
+    assert any("only ios-proof's run_id may stand for ios-tests" in p for p in found), found
+    called_caught("ios-tests: ios-proof.py expects the jobs", lambda w: w["jobs"].update(extra={"runs-on": "x"}))
+    called_caught("ios-tests: ios-proof.py expects the jobs", lambda w: w["jobs"]["lint"].update(name="lint"))
+    called_caught("ios-tests: the called workflow's ui legs don't carry their own names",
+                  lambda w: w["jobs"]["ui"].update(name="ui"))
     matrix_job, legs = ios_legs()
     broken = copy.deepcopy(legs)
     broken["full"]["ui-phone-1"] = "passed_ui_tablet_1"

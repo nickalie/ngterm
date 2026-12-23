@@ -296,10 +296,12 @@ release and installs it from Settings > Updates, after checking it against the r
 installed app's signing key; Android asks you to allow installs from ngterm the first time.
 
 To release, set the workspace version and lockfile, commit, and push the matching tag (for example `v0.1.0`); the
-`release` workflow builds, signs, verifies and publishes every platform, with no approval step. Its `ios-tests` job
-runs the full iOS test suite (`ios.yml` with `suite: full`, see [CI](#ci)) on the tag's commit beside the builds,
-and it publishes only when that suite passes and each leg of each build, sign, verify and iOS UI test job passed (a
-cancelled leg also stops it). A dispatch with
+`release` workflow builds, signs, verifies and publishes every platform, with no approval step. It publishes only when
+the full iOS test suite is green on the tag's commit and each leg of each build, sign, verify and iOS UI test job passed
+(a cancelled leg also stops it). If a push or a run by hand of `ios.yml` already passed the full suite on exactly that
+commit, the `ios-proof` job (`scripts/ios-proof.py`) names that run and the release reuses it. If not, its `ios-tests`
+job runs the suite (`ios.yml` with `suite: full`, see [CI](#ci)) beside the builds. Thus, to save the time of a second
+run, tag a commit after its full run by hand is green. A dispatch with
 **rehearse** on a tag signs with the real keys and publishes nothing; one without it is a dry run on any ref.
 [docs/release-signing.md](release-signing.md) covers the runs, the keys and the signing mode.
 Tag/version mismatches fail before any builds. Packaging tool versions, checksums, and the WPE source checksum live
@@ -2176,7 +2178,7 @@ already holds changes no file, so the path-filtered workflows don't start on it.
   | Trigger | Suite | UI legs |
   |---|---|---|
   | a push to main or `ci/**`, a pull request (path-filtered) | smoke | `ui-smoke-phone` and `ui-smoke-tablet` (`build-ios.sh smoke`: the smoke set, a job per simulator) |
-  | each night on main (03:17 UTC), a run by hand, the release | full | `ui-phone-1`, `ui-phone-2`, `ui-tablet-1` and `ui-tablet-2` (`build-ios.sh ui`: the UI plan per simulator, each in two shares of its test classes) |
+  | each night on main (03:17 UTC), a run by hand, a release whose commit has no green full run by hand | full | `ui-phone-1`, `ui-phone-2`, `ui-tablet-1` and `ui-tablet-2` (`build-ios.sh ui`: the UI plan per simulator, each in two shares of its test classes) |
 
   The two suites have the same other jobs and the same gate: a UI test that passes only on its retry fails its
   leg. Only the scope of the lint's analyzer follows the trigger, as above. The coverage floors come from the Unit
