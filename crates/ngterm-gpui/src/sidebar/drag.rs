@@ -7,10 +7,10 @@
 //!   top-level sessions, the top quarter of its first workspace row is the gap after them and drops into the root
 //!   (upstream's `isRootGap`).
 //! - Companions (upstream's #840 `resolveSessionMove`): in the ordinary tree, where they nest, a companion dragged
-//!   without its parent has no workspace-level slot (a workspace row, the gap before a top-level row), and the gap
-//!   before a nested companion row takes only that parent's own companions. Any drop the store would refuse
-//!   ([`MoveTree::can_move_sessions`]: a companion moves only among its siblings) proposes nothing, and a top-level
-//!   session dropped inside a group is drawn after the group, where the store lands it.
+//!   without its parent has no workspace-level slot (a workspace row, the gap before a top-level row) and moves with
+//!   nothing but its siblings, and the gap before a nested companion row takes only that parent's own companions. Any
+//!   drop the store would refuse ([`MoveTree::can_move_sessions`]: a companion moves only among its siblings) proposes
+//!   nothing, and a top-level session dropped inside a group is drawn after the group, where the store lands it.
 //! - A single companion dropped into another group of the ordinary tree changes its parent (upstream's
 //!   `resolveCompanionReparent`): on the lower half of a top-level row it becomes that row's first companion, in the
 //!   gap before a nested companion row it takes that gap, on the lower half of one it lands right after it. The flagged
@@ -244,13 +244,10 @@ pub fn propose_sessions(
     let index = row_at(spans, y)?;
     let row = rows.get(index)?;
     // where companions nest, one dragged without its parent has a slot only among its siblings
-    let orphans = context.view == DropView::Tree
-        && dragged.iter().any(|id| {
-            context
-                .moves
-                .parent(*id)
-                .is_some_and(|parent| !dragged.contains(&parent))
-        });
+    let orphans = context.view == DropView::Tree && any_without_parent(dragged, context);
+    if orphans && !all_siblings(dragged, context) {
+        return None;
+    }
     let root_gap = root_gap(rows, spans, index, y, context).map(|root| SessionDropTarget::WorkspaceRow {
         id: root,
         session_count: context.session_count(root),
@@ -449,6 +446,21 @@ fn propose_promotion(
 
 fn all_companions(dragged: &[Uuid], context: &DropContext) -> bool {
     !dragged.is_empty() && dragged.iter().all(|id| context.moves.parent(*id).is_some())
+}
+
+fn any_without_parent(dragged: &[Uuid], context: &DropContext) -> bool {
+    dragged
+        .iter()
+        .filter_map(|id| context.moves.parent(*id))
+        .any(|parent| !dragged.contains(&parent))
+}
+
+fn all_siblings(dragged: &[Uuid], context: &DropContext) -> bool {
+    let mut parents = dragged.iter().map(|id| context.moves.parent(*id));
+    parents
+        .next()
+        .flatten()
+        .is_some_and(|first| parents.all(|parent| parent == Some(first)))
 }
 
 /// A drop that changes a session's group in the ordinary tree, or one refused there rather than read as a reorder.
@@ -1178,6 +1190,10 @@ mod tests {
             (vec![s, c], 90.0, "a companion with another top-level session"),
             (vec![a, c], 90.0, "the row under the pointer itself"),
             (vec![f, s], 35.0, "the first companions of that parent already"),
+            (vec![s, c], 95.0, "the same mix below a top-level row"),
+            (vec![s, c], 35.0, "the same mix below the companion's own parent"),
+            (vec![s, c], 55.0, "the same mix below a sibling"),
+            (vec![f, a], 75.0, "a mix below the last companion of the group"),
         ] {
             assert_eq!(propose_sessions(&rows, &spans, y, &dragged, &context), None, "{why}");
         }
