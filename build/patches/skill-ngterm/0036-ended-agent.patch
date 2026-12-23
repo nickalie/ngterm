@@ -1,0 +1,68 @@
+The skill says what `session restore --ended` does, that a pane whose agent the user ended starts its shell, and that a
+new Claude Code conversation takes the pin of another one only at its first prompt. Upstream has neither.
+Applied after 0035-live-restore-pin.patch.
+
+diff --git a/examples.md b/examples.md
+index 2ff2b58c0..a9142878b 100644
+--- a/examples.md
++++ b/examples.md
+@@ -156,10 +156,11 @@ safely-interpolated values (a UUID-shaped session id) belong in it.
+ ## Keep a forking agent session reattaching across restarts (a SessionStart hook)
+ 
+ ngterm already does this for Claude Code: Help ▸ Install Agent Status Hooks installs a restore adapter
+-(`~/.config/ngterm/agent-status/ngterm-agent-restore.sh`) on its `SessionStart` and `SessionEnd` hooks. On every
+-start it pins `claude --resume <id> || claude` for the pane, so after /clear, /resume or a fork the next restart
+-reattaches to the conversation the pane was in last; a deliberate exit (`/exit`) clears the pin, and an ngterm quit
+-keeps it. It skips `claude -p`, SDK runs and subagents. Do not write the hook below by hand for Claude Code: a second
++(`~/.config/ngterm/agent-status/ngterm-agent-restore.sh`) on its `SessionStart`, `UserPromptSubmit` and `SessionEnd`
++hooks. It pins `claude --resume <id> || claude` for the pane, so after /clear, /resume or a fork the next restart
++reattaches to the conversation the pane was in last; a deliberate exit (`/exit`) clears the pin with `--ended`, so the
++pane restores its shell, and an ngterm quit keeps it. A new conversation takes the pin of another one only at its first
++prompt, so a Claude Code that crashed or was killed keeps its conversation. It skips `claude -p`, SDK runs and subagents. Do not write the hook below by hand for Claude Code: a second
+ hook pinning the same pane fights the adapter. Write it for another agent or another line. The Codex
+ hooks do the same: they pin `codex resume <id> --no-daemon || codex --no-daemon` for an interactive Codex that runs in
+ its own process, and a normal exit clears the pin once the user trusted the `SessionEnd` hook in Codex. Pi's extension does the same through the adapter: it pins `pi --session '<session file>' || pi` at each
+diff --git a/reference.md b/reference.md
+index 6d4fcbefb..83b932880 100644
+--- a/reference.md
++++ b/reference.md
+@@ -1053,10 +1053,13 @@ error keeps those names for compatibility.
+   typed in (as Settings ▸ Notifications ▸ Badge reset allows). Idempotent — a no-op when the badge is already zero. Read the current count from the tree node's
+   `unseen` field. This lets an orchestrator acknowledge a driven session's notifications over the socket
+   while keeping the badge a real attention signal on the sessions a human tends.
+-- `session restore (<command> | --none | --clear) [--if-pin TEXT] [--pane left|right] [--pane-id TOKEN] [--target] [--window W]`
++- `session restore (<command> | --none | --clear | --ended) [--if-pin TEXT] [--pane left|right] [--pane-id TOKEN] [--target] [--window W]`
+   — pin the command a pane re-runs on the NEXT launch, overriding the captured foreground. Provide exactly
+   one of: a `<command>` shell line to pin, `--none` to pin nothing (the pane restores a plain shell,
+-  suppressing the captured command), or `--clear` to drop the override and fall back to auto-capture.
++  suppressing the captured command), `--clear` to drop the override and fall back to auto-capture, or `--ended`,
++  which the hook of an agent uses when the user ended that agent: it drops the override and the captured command, and
++  the pane's own `--command` does not run either, so the pane restores a plain shell ("restore modes"). It reads back
++  as no override. To stop only the pin, use `--clear`.
+   Tri-state, read back on the tree node as `restoreCommand` (main pane) / `splitRestoreCommand` (split
+   pane): omitted = auto-capture, `""` = pinned to nothing, a command = the pinned line.
+   The override is written NOW and consumed on the next launch — it never touches the running session — and
+@@ -2610,6 +2613,10 @@ name, which runs the first of these that the pane has:
+ 3. its own `--command`, which ends the pane;
+ 4. a fresh shell.
+ 
++When the user ends the pane's agent, the agent's hook runs `session restore --ended`. That drops 1 and 2, and leaves 3
++out at each launch until the pane gets a new pin or a `--clear`. A command saved after that still runs. Re-run commands
++mode obeys the same rule.
++
+ A window that was closed before the quit has neither 1 nor 2 when it opens again. A session or split that is
+ explicitly deleted has its daemon killed after the undo grace period.
+ Switching to Fresh shells or Re-run commands and restarting ends every detached live process in the state
+diff --git a/troubleshooting.md b/troubleshooting.md
+index b0ed6ed81..988f75403 100644
+--- a/troubleshooting.md
++++ b/troubleshooting.md
+@@ -204,6 +204,8 @@ Check, in order:
+   pinned — re-read the command's output.
+ - **The pin landed on the other pane.** Pass `--json` when setting the override and compare `result.pane`
+   with the pane you meant.
++- **The user ended the agent.** Its hook then drops the pin, and the pane starts its shell, also when it was made with
++  `--command claude`. Start the agent again, or set the pin again.
+ - **It already fired once this launch.** The override is consumed once per launch: after it runs, a second
+   surface for the same pane in the SAME session (e.g. opening a fresh split with ⌘D) gets a plain shell. It
+   is still pinned — `tree` reports `restoreCommand` — and fires again on the NEXT restart.

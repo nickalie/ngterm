@@ -39,7 +39,7 @@ fn wrapper() -> String {
     format!("{SCRIPT_DIR}/{WRAPPER_NAME}")
 }
 
-/// The restore adapter's command for `arguments` (`claude start`, `claude end`).
+/// The restore adapter's command for `arguments` (`claude start`, `claude prompt`, `claude end`).
 fn restore(arguments: &str) -> String {
     format!("'{SCRIPT_DIR}/{RESTORE_WRAPPER_NAME}' {arguments}")
 }
@@ -67,7 +67,10 @@ fn a_fresh_merge_adds_all_six_hooks_through_the_adapter() {
         "the six status events and the restore adapter's SessionStart"
     );
     let a = adapter();
-    assert_eq!(commands(&json, "UserPromptSubmit"), [format!("'{a}' active --blink")]);
+    assert_eq!(
+        status_commands(&json, "UserPromptSubmit"),
+        [format!("'{a}' active --blink")]
+    );
     assert_eq!(commands(&json, "PostToolUse"), [format!("'{a}' active --blink")]);
     assert_eq!(commands(&json, "Stop"), [format!("'{a}' completed --auto-reset")]);
     assert_eq!(commands(&json, "Notification"), [format!("'{a}' blocked")]);
@@ -91,6 +94,10 @@ fn a_fresh_merge_adds_the_restore_hooks_after_the_status_ones() {
         [format!("'{}' completed --auto-reset", adapter()), restore("claude end")]
     );
     assert_eq!(commands(&json, "SessionStart"), [restore("claude start")]);
+    assert_eq!(
+        commands(&json, "UserPromptSubmit"),
+        [format!("'{}' active --blink", adapter()), restore("claude prompt")]
+    );
     assert!(hooks["SessionStart"][0].get("matcher").is_none(), "every start source");
     assert!(
         hooks["SessionEnd"][1].get("matcher").is_none(),
@@ -134,7 +141,7 @@ fn unrelated_hooks_and_keys_survive() {
     let root: Value = serde_json::from_str(&json).unwrap();
     assert_eq!(root["model"], "opus");
     assert_eq!(commands(&json, "PreToolUse"), ["/usr/bin/guard.sh"]);
-    let prompts = commands(&json, "UserPromptSubmit");
+    let prompts = status_commands(&json, "UserPromptSubmit");
     assert_eq!(prompts.len(), 2);
     assert!(prompts.contains(&"/usr/bin/other-hook.sh".to_owned()));
     assert_eq!(events(&json)["Odd"], "any shape round-trips");
@@ -163,7 +170,10 @@ fn an_earlier_install_migrates_onto_the_adapter_in_place() {
     let (json, changed) = merge(Some(&legacy_settings(None)));
     assert!(changed);
     let a = adapter();
-    assert_eq!(commands(&json, "UserPromptSubmit"), [format!("'{a}' active --blink")]);
+    assert_eq!(
+        status_commands(&json, "UserPromptSubmit"),
+        [format!("'{a}' active --blink")]
+    );
     assert_eq!(commands(&json, "Stop"), [format!("'{a}' completed --auto-reset")]);
     assert_eq!(commands(&json, "Notification"), [format!("'{a}' blocked")]);
     assert_eq!(commands(&json, "PermissionRequest"), [format!("'{a}' blocked")]);
@@ -200,9 +210,9 @@ fn a_four_event_adapter_install_gains_permission_request() {
         "SessionEnd",
         "SessionStart",
     ] {
-        // SessionEnd adds the restore adapter, SessionStart, PostToolUse and Stop the mail adapter
+        // SessionEnd and UserPromptSubmit add the restore adapter, SessionStart, PostToolUse and Stop the mail adapter
         let expected = match event {
-            "SessionEnd" | "PostToolUse" | "Stop" | "SessionStart" => 2,
+            "SessionEnd" | "UserPromptSubmit" | "PostToolUse" | "Stop" | "SessionStart" => 2,
             _ => 1,
         };
         assert_eq!(hooks[event].as_array().map(Vec::len), Some(expected), "{event}");
@@ -233,7 +243,7 @@ fn a_five_event_adapter_install_gains_session_end() {
     );
     for (event, _, state) in CLAUDE_HOOKS {
         if event != "SessionEnd" {
-            assert_eq!(commands(&first, event), [format!("'{a}' {state}")], "{event}");
+            assert_eq!(status_commands(&first, event), [format!("'{a}' {state}")], "{event}");
         }
     }
     let (second, changed) = merge(Some(&first));
@@ -283,7 +293,7 @@ fn the_pre_blink_prompt_entry_migrates_to_the_current_state() {
     );
     let (json, _) = merge(Some(&existing));
     assert_eq!(
-        commands(&json, "UserPromptSubmit"),
+        status_commands(&json, "UserPromptSubmit"),
         [format!("'{}' active --blink", adapter())]
     );
 }
@@ -300,7 +310,7 @@ fn a_customized_or_user_entry_naming_the_wrapper_is_left_alone() {
     );
     let (json, _) = merge(Some(&existing));
     assert_eq!(
-        commands(&json, "UserPromptSubmit"),
+        status_commands(&json, "UserPromptSubmit"),
         [customized],
         "no stock entry beside it"
     );
@@ -311,7 +321,7 @@ fn a_customized_or_user_entry_naming_the_wrapper_is_left_alone() {
 
     let user_hook = format!("my-notifier.sh && '{}' active --blink", wrapper());
     let (json, _) = merge(Some(&legacy_settings(Some(&user_hook))));
-    let prompts = commands(&json, "UserPromptSubmit");
+    let prompts = status_commands(&json, "UserPromptSubmit");
     assert!(prompts.contains(&user_hook));
     assert!(prompts.contains(&format!("'{}' active --blink", adapter())));
     assert_eq!(prompts.len(), 2);
@@ -394,7 +404,10 @@ fn a_legacy_generic_wrapper_install_lands_on_the_adapter_in_the_new_dir() {
     assert!(changed);
     assert!(!json.contains(LEGACY_DIR));
     let a = adapter();
-    assert_eq!(commands(&json, "UserPromptSubmit"), [format!("'{a}' active --blink")]);
+    assert_eq!(
+        status_commands(&json, "UserPromptSubmit"),
+        [format!("'{a}' active --blink")]
+    );
     assert_eq!(commands(&json, "Notification"), [format!("'{a}' blocked")]);
     assert_eq!(events(&json)["Notification"][0]["matcher"], "permission_prompt");
     assert!(!merge(Some(&json)).1);
@@ -408,7 +421,7 @@ fn a_users_command_calling_the_legacy_wrapper_is_repointed_and_kept() {
     let (json, changed) = merge(Some(&existing));
     assert!(changed);
     assert_eq!(
-        commands(&json, "UserPromptSubmit"),
+        status_commands(&json, "UserPromptSubmit"),
         [format!("my-notifier.sh && '{}' active --blink", wrapper())],
         "repointed in place and counted as ours: no stock entry beside it"
     );
@@ -436,7 +449,7 @@ fn a_users_legacy_command_beside_a_current_entry_is_repointed_not_dropped() {
     assert!(!json.contains(LEGACY_DIR), "{json}");
     let a = adapter();
     assert_eq!(
-        commands(&json, "UserPromptSubmit"),
+        status_commands(&json, "UserPromptSubmit"),
         [
             format!("'{a}' active --blink"),
             format!("my-notifier.sh && '{}' active --blink", wrapper())

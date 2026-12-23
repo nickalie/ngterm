@@ -204,6 +204,8 @@ Check, in order:
   pinned — re-read the command's output.
 - **The pin landed on the other pane.** Pass `--json` when setting the override and compare `result.pane`
   with the pane you meant.
+- **The user ended the agent.** Its hook then drops the pin, and the pane starts its shell, also when it was made with
+  `--command claude`. Start the agent again, or set the pin again.
 - **It already fired once this launch.** The override is consumed once per launch: after it runs, a second
   surface for the same pane in the SAME session (e.g. opening a fresh split with ⌘D) gets a plain shell. It
   is still pinned — `tree` reports `restoreCommand` — and fires again on the NEXT restart.

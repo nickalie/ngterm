@@ -156,10 +156,11 @@ safely-interpolated values (a UUID-shaped session id) belong in it.
 ## Keep a forking agent session reattaching across restarts (a SessionStart hook)
 
 ngterm already does this for Claude Code: Help ▸ Install Agent Status Hooks installs a restore adapter
-(`~/.config/ngterm/agent-status/ngterm-agent-restore.sh`) on its `SessionStart` and `SessionEnd` hooks. On every
-start it pins `claude --resume <id> || claude` for the pane, so after /clear, /resume or a fork the next restart
-reattaches to the conversation the pane was in last; a deliberate exit (`/exit`) clears the pin, and an ngterm quit
-keeps it. It skips `claude -p`, SDK runs and subagents. Do not write the hook below by hand for Claude Code: a second
+(`~/.config/ngterm/agent-status/ngterm-agent-restore.sh`) on its `SessionStart`, `UserPromptSubmit` and `SessionEnd`
+hooks. It pins `claude --resume <id> || claude` for the pane, so after /clear, /resume or a fork the next restart
+reattaches to the conversation the pane was in last; a deliberate exit (`/exit`) clears the pin with `--ended`, so the
+pane restores its shell, and an ngterm quit keeps it. A new conversation takes the pin of another one only at its first
+prompt, so a Claude Code that crashed or was killed keeps its conversation. It skips `claude -p`, SDK runs and subagents. Do not write the hook below by hand for Claude Code: a second
 hook pinning the same pane fights the adapter. Write it for another agent or another line. The Codex
 hooks do the same: they pin `codex resume <id> --no-daemon || codex --no-daemon` for an interactive Codex that runs in
 its own process, and a normal exit clears the pin once the user trusted the `SessionEnd` hook in Codex. Pi's extension does the same through the adapter: it pins `pi --session '<session file>' || pi` at each

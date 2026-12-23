@@ -1053,10 +1053,13 @@ error keeps those names for compatibility.
   typed in (as Settings ▸ Notifications ▸ Badge reset allows). Idempotent — a no-op when the badge is already zero. Read the current count from the tree node's
   `unseen` field. This lets an orchestrator acknowledge a driven session's notifications over the socket
   while keeping the badge a real attention signal on the sessions a human tends.
-- `session restore (<command> | --none | --clear) [--if-pin TEXT] [--pane left|right] [--pane-id TOKEN] [--target] [--window W]`
+- `session restore (<command> | --none | --clear | --ended) [--if-pin TEXT] [--pane left|right] [--pane-id TOKEN] [--target] [--window W]`
   — pin the command a pane re-runs on the NEXT launch, overriding the captured foreground. Provide exactly
   one of: a `<command>` shell line to pin, `--none` to pin nothing (the pane restores a plain shell,
-  suppressing the captured command), or `--clear` to drop the override and fall back to auto-capture.
+  suppressing the captured command), `--clear` to drop the override and fall back to auto-capture, or `--ended`,
+  which the hook of an agent uses when the user ended that agent: it drops the override and the captured command, and
+  the pane's own `--command` does not run either, so the pane restores a plain shell ("restore modes"). It reads back
+  as no override. To stop only the pin, use `--clear`.
   Tri-state, read back on the tree node as `restoreCommand` (main pane) / `splitRestoreCommand` (split
   pane): omitted = auto-capture, `""` = pinned to nothing, a command = the pinned line.
   The override is written NOW and consumed on the next launch — it never touches the running session — and
@@ -2609,6 +2612,10 @@ name, which runs the first of these that the pane has:
    control bytes, gives a fresh shell;
 3. its own `--command`, which ends the pane;
 4. a fresh shell.
+
+When the user ends the pane's agent, the agent's hook runs `session restore --ended`. That drops 1 and 2, and leaves 3
+out at each launch until the pane gets a new pin or a `--clear`. A command saved after that still runs. Re-run commands
+mode obeys the same rule.
 
 A window that was closed before the quit has neither 1 nor 2 when it opens again. A session or split that is
 explicitly deleted has its daemon killed after the undo grace period.

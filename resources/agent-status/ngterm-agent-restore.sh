@@ -2,6 +2,7 @@
 # ngterm-agent-restore — keep a pane's restore pin on the Claude Code conversation or the Pi session it is in.
 #
 #   ngterm-agent-restore.sh claude start   # Claude Code SessionStart
+#   ngterm-agent-restore.sh claude prompt  # Claude Code UserPromptSubmit
 #   ngterm-agent-restore.sh claude end     # Claude Code SessionEnd
 #   ngterm-agent-restore.sh pi start       # the Pi extension: a session started, resumed, forked or reloaded
 #   ngterm-agent-restore.sh pi prompt      # the Pi extension: a turn started
@@ -13,19 +14,23 @@
 # In rerun restore mode, and in Live mode after a reboot, a pane re-runs its captured foreground argv, or its
 # `session restore` pin. A bare `claude`
 # argv comes back as a NEW conversation, and `claude --resume X` stays on X after /clear or /resume switched the
-# process elsewhere. These hooks pin the LIVE conversation instead, on every session start (startup, resume, clear,
-# compact, fork), so the next launch reattaches to the latest one:
+# process elsewhere. These hooks pin the LIVE conversation instead, on every session start (resume, clear, compact,
+# fork), so the next launch reattaches to the latest one:
 #
 #   claude --resume <session_id> || claude
 #
 # On POSIX, a Claude launched through ngswap instead pins helper-generated resume and fresh commands that preserve
 # its account and configuration. This branch needs python3 and ngswap's ngswap-session.py recipe, configurable via
-# NGSWAP_SESSION_HELPER. Its two private descriptors use stable session/pane slots and are replaced atomically on
-# each start, so compaction and /clear do not accumulate unused descriptors. Windows keeps the ordinary pin form.
+# NGSWAP_SESSION_HELPER. Its private descriptors use stable session/pane slots and are replaced atomically on each
+# pin, so compaction and /clear do not accumulate unused descriptors. A conversation with no prompt yet has a slot of
+# its own (`new`), so that it does not replace the descriptor a kept pin names. Windows keeps the ordinary pin form.
 #
 # The fallback starts a fresh claude when the conversation cannot be resumed: Claude Code fires SessionStart before
 # the first message, and a conversation that never got one is not resumable ("No conversation found"). Claude Code
-# exits 0 when quit (/exit, Ctrl-C twice, Ctrl-D), so the fallback runs only on that failure or a crash.
+# exits 0 when quit (/exit, Ctrl-C twice, Ctrl-D), so the fallback runs only on that failure, a crash or a signal. No
+# exit status tells these apart (a stopped process on Windows exits 1 too), so the fallback must not cost the pane the
+# conversation that crashed: a new claude (source `startup`) pins at once only in a pane without a pin, and takes the
+# pin of another conversation at its own first prompt. Until then a file in TMPDIR marks it as new.
 #
 # The pin is shell code typed into the pane's login shell (fish, bash, zsh or PowerShell 7 all take `a || b`),
 # sticky and persisted, so the payload's `session_id` must be UUID-shaped, hex digits and dashes only. The ngswap
@@ -36,7 +41,9 @@
 # the pane's interactive claude, which inherits its environment) and an Agent SDK run have CLAUDE_CODE_ENTRYPOINT
 # `sdk-cli`, `sdk-ts`, `sdk-py`, …: Claude Code rewrites an inherited `cli` to `sdk-cli` for a non-interactive run
 # before any hook fires. A payload with an `agent_id` comes from inside a subagent. SessionEnd clears the pin only on
-# a deliberate exit (reason `prompt_input_exit` or `logout`); a killed process (SIGHUP when ngterm quits) ends with
+# a deliberate exit (reason `prompt_input_exit` or `logout`), and with `--ended`: the next start of the pane then gives
+# its shell, where `--clear` goes back to the saved command or the command the pane was made with, which can start a new
+# claude. A killed process (SIGHUP when ngterm quits) ends with
 # `other`, and `clear` and `resume` are followed by a SessionStart that re-pins, so all three keep it.
 #
 # Pi: its extension writes a payload of the same shape and calls only from the interactive Pi of the pane. The pin is
@@ -69,7 +76,9 @@ exec >/dev/null 2>&1
 # A background job of Claude Code's daemon (CLAUDE_JOB_DIR is set: Claude Code moves a conversation there on
 # /background or on a Left arrow at its empty prompt) has the daemon's NGTERM_*, which name the pane the daemon was
 # started in: a session long gone, or another one's. `ngtermctl agent rerun` finds the pane that holds this
-# conversation from the payload and runs this hook again as that pane; with none it runs nothing, silently.
+# conversation from the payload and runs this hook again as that pane; with none it runs nothing, silently. A prompt has
+# nothing to do there: a job goes on with a conversation that is not new.
+if [ -n "${CLAUDE_JOB_DIR:-}" ] && [ "${2:-}" = prompt ]; then exit 0; fi
 if [ -n "${CLAUDE_JOB_DIR:-}" ] && [ -z "${NGTERM_AGENT_LOCATED:-}" ]; then
   command -v "${NGTERMCTL:-ngtermctl}" >/dev/null 2>&1 || exit 0
   rerun=(agent rerun claude)
@@ -109,6 +118,11 @@ restore() {
   "${NGTERMCTL:-ngtermctl}" "${args[@]}" </dev/null
 }
 
+# The user ended the pane's agent. An ngterm from before `--ended` gets the clear it knows.
+agent_ended() {
+  restore --ended || restore --clear
+}
+
 # Pipes the payload to `ngtermctl agent hook <agent> <event>`, the pane addressed as the status hooks address it.
 agent_hook() {
   local args=(agent hook "$agent" "$1" --target "$NGTERM_SESSION_ID")
@@ -118,33 +132,60 @@ agent_hook() {
   printf '%s' "$payload" | "${NGTERMCTL:-ngtermctl}" "${args[@]}" || true
 }
 
+# Exists from the start of the new conversation $1 to its first prompt.
+new_file() {
+  printf '%s/ngterm-claude-new-%s-%s' "${TMPDIR:-/tmp}" "${UID:-0}" "$1"
+}
+
+# Pins conversation $1. $2 names the ngswap slot of its descriptor, and the rest is a condition for `session restore`.
+pin_claude() {
+  local id=$1 name=$2
+  shift 2
+  if [ "${NGSWAP_RUN_PROVIDER:-}" = claude ] || {
+    [ -z "${NGSWAP_RUN_PROVIDER:-}" ] && [ -n "${NGSWAP_DEFAULT_ROOT:-}" ]
+  }; then
+    # A bare restore pin loses the account just as a bare companion launch
+    # does. Prepare both paths in this hook's still-correct environment.
+    local launcher resume_command fresh_command slot
+    launcher="${NGSWAP_SESSION_HELPER:-${XDG_CONFIG_HOME:-$HOME/.config}/ngterm/ngswap-profile/ngswap-session.py}"
+    slot="$NGTERM_SESSION_ID:${NGTERM_PANE_ID:-${NGTERM_PANE:-left}}"
+    resume_command=$(python3 "$launcher" prepare --provider claude --slot "$slot:$name" -- --resume "$id") || return 0
+    fresh_command=$(python3 "$launcher" prepare --provider claude --slot "$slot:fresh") || return 0
+    restore "$resume_command || $fresh_command" "$@"
+  else
+    restore "claude --resume $id || claude" "$@"
+  fi
+}
+
 claude_hook() {
   [ "${CLAUDE_CODE_ENTRYPOINT:-}" = cli ] || return 0
   [ -n "$(string_field agent_id)" ] && return 0
-  local id reason
+  local id reason file
   case "$event" in
     start)
       agent_hook SessionStart
       id=$(session_id) || return 0
-      if [ "${NGSWAP_RUN_PROVIDER:-}" = claude ] || {
-        [ -z "${NGSWAP_RUN_PROVIDER:-}" ] && [ -n "${NGSWAP_DEFAULT_ROOT:-}" ]
-      }; then
-        # A bare restore pin loses the account just as a bare companion launch
-        # does. Prepare both paths in this hook's still-correct environment.
-        local launcher resume_command fresh_command slot
-        launcher="${NGSWAP_SESSION_HELPER:-${XDG_CONFIG_HOME:-$HOME/.config}/ngterm/ngswap-profile/ngswap-session.py}"
-        slot="$NGTERM_SESSION_ID:${NGTERM_PANE_ID:-${NGTERM_PANE:-left}}"
-        resume_command=$(python3 "$launcher" prepare --provider claude --slot "$slot:resume" -- --resume "$id") || return 0
-        fresh_command=$(python3 "$launcher" prepare --provider claude --slot "$slot:fresh") || return 0
-        restore "$resume_command || $fresh_command"
-      else
-        restore "claude --resume $id || claude"
+      if [ "$(string_field source)" != startup ]; then
+        pin_claude "$id" resume
+        return 0
       fi
+      file=$(new_file "$id")
+      # created exclusively, so a link planted under its name in a shared directory is not followed
+      (set -C; umask 077; : >"$file") || true
+      pin_claude "$id" new --if-pin "$id"
+      ;;
+    prompt)
+      id=$(session_id) || return 0
+      file=$(new_file "$id")
+      [ -f "$file" ] || return 0
+      rm -f -- "$file"
+      pin_claude "$id" resume
       ;;
     end)
       agent_hook SessionEnd
+      id=$(session_id) && rm -f -- "$(new_file "$id")"
       reason=$(string_field reason) || return 0
-      case "$reason" in prompt_input_exit | logout) restore --clear ;; esac
+      case "$reason" in prompt_input_exit | logout) agent_ended ;; esac
       ;;
   esac
 }
@@ -181,7 +222,7 @@ pi_hook() {
     prompt) agent_hook UserPromptSubmit ;;
     end)
       agent_hook SessionEnd
-      [ "$(string_field reason)" = quit ] && restore --clear
+      [ "$(string_field reason)" = quit ] && agent_ended
       ;;
   esac
 }

@@ -169,7 +169,7 @@ fn assert_restore_adapter_installed(home: &Home) {
     let form = config::HookForm::HOST;
     let dir = hooks::shell_path(&home.path(".config/ngterm/agent-status"));
     let command = serde_json::to_string(&form.command(&form.restore_adapter(&dir))).unwrap();
-    for arguments in ["claude start", "claude end"] {
+    for arguments in ["claude start", "claude prompt", "claude end"] {
         let entry = format!("{}{arguments}\"", command.trim_end_matches('"'));
         assert!(settings.contains(&entry), "{arguments}: {entry} in {settings}");
     }

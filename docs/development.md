@@ -56,10 +56,12 @@ Linux build unless it names another OS.
   `.bak.1`, and so on. A skill update is made in the folder `.ngterm-update` beside the skill, and the next update
   settles one that a crash stopped.
 - Another extension beyond upstream: Install Agent Status Hooks… also wires a restore adapter
-  (`resources/agent-status/ngterm-agent-restore.sh`) into Claude Code's `SessionStart` and `SessionEnd` hooks (Codex
+  (`resources/agent-status/ngterm-agent-restore.sh`) into Claude Code's `SessionStart`, `UserPromptSubmit` and `SessionEnd` hooks (Codex
   and Pi are in the next items). On every session start it pins the pane's `session restore`
   line to the live conversation (`claude --resume <id> || claude`), so a rerun launch, or a Live launch after a reboot, brings each pane back to the conversation it
-  was in last, through /clear, /resume and forks; a deliberate exit clears the pin, an ngterm quit keeps it. It skips
+  was in last, through /clear, /resume and forks; a deliberate exit clears the pin, an ngterm quit keeps it. A new
+  conversation takes the pin of another one only at its first prompt, because the `|| claude` of a pin also runs when a
+  signal or a crash ended the resumed Claude Code. It skips
   `claude -p`, SDK runs and subagents. Upstream ships the idea only as its `claude-session-resume` cookbook recipe;
   the script's header holds the details. On POSIX, an ngswap Claude launch uses helper-prepared resume and fresh
   commands instead of bare `claude`, preserving the account and configuration paths. That optional branch needs
@@ -75,6 +77,11 @@ Linux build unless it names another OS.
   captured command. Upstream ignores the pin in Live. A live session that survived ignores it too
   (`crates/ngterm-core/src/restore/spawn_plan.rs`). `ngterm-headless` does the same. The program returns to the login
   shell when it ends.
+- An agent that the user ended stays ended. Its hook sends `session restore --ended` (the `ended` mode of
+  `session.restore`), which drops the pin and the saved command and marks the pane (`PaneRestore::agent_ended`, saved as
+  `agentEnded` and `splitAgentEnded`). A marked pane leaves its creation command out at each start, in Live and rerun. A
+  command saved later still runs. The next pin or `session restore --clear` removes the mark. A command session whose
+  program ends closes its row as before.
 - The quit capture keeps the last saved command of a pane whose terminal does not answer, because a shutdown can end
   the session server before the app. A pane that the 500 ms limit of the capture leaves out keeps it too. That program
   can be one that ended after the last save.

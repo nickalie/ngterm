@@ -217,9 +217,14 @@ const CLAUDE_HOOKS: [(&str, Option<&str>, &str); 6] = [
 ];
 
 /// The Claude Code events the restore adapter handles, with its arguments. `SessionStart` fires on startup, resume,
-/// clear and compact, so the pin follows every conversation switch; `SessionEnd` clears it only on a deliberate exit
-/// (the adapter reads the payload's `reason`).
-const CLAUDE_RESTORE_HOOKS: [(&str, &str); 2] = [("SessionStart", "claude start"), ("SessionEnd", "claude end")];
+/// clear and compact, so the pin follows every conversation switch; the first `UserPromptSubmit` of a new conversation
+/// lets it take the pin of another one; `SessionEnd` clears the pin only on a deliberate exit (the adapter reads the
+/// payload's `reason`).
+const CLAUDE_RESTORE_HOOKS: [(&str, &str); 3] = [
+    ("SessionStart", "claude start"),
+    ("UserPromptSubmit", "claude prompt"),
+    ("SessionEnd", "claude end"),
+];
 
 /// The Claude Code events the mail adapter handles, with its arguments and whether the entry is an `asyncRewake`
 /// waiter. `SessionStart` and `Stop` start a waiter, so mail wakes a fresh or an idle agent; `PostToolUse` hands mail

@@ -2,10 +2,17 @@
 # tools/check_ratchet.py fails a run in which a listed id fails, errors or skips (a host-dependent skip excepted).
 # Add newly passing ids with `tools/check_ratchet.py --report <nodeid report> --add`.
 tests/behaviors/test_agent_restore.py::test_a_relaunch_of_only_the_app_starts_no_agent_again
+tests/behaviors/test_agent_restore.py::test_a_resumed_claude_that_a_signal_ended_keeps_its_conversation[desktop]
+tests/behaviors/test_agent_restore.py::test_a_resumed_claude_that_a_signal_ended_keeps_its_conversation[headless]
+tests/behaviors/test_agent_restore.py::test_a_resumed_claude_that_a_signal_ended_keeps_its_conversation[rerun]
 tests/behaviors/test_agent_restore.py::test_agents_come_back_in_their_conversations_after_a_reboot[desktop-power-loss]
 tests/behaviors/test_agent_restore.py::test_agents_come_back_in_their_conversations_after_a_reboot[desktop-shutdown]
 tests/behaviors/test_agent_restore.py::test_agents_come_back_in_their_conversations_after_a_reboot[headless-power-loss]
 tests/behaviors/test_agent_restore.py::test_agents_come_back_in_their_conversations_after_a_reboot[headless-shutdown]
+tests/behaviors/test_agent_restore.py::test_an_agent_the_user_ended_is_not_started_again_by_its_saved_command
+tests/behaviors/test_agent_restore.py::test_an_agent_the_user_ended_is_not_started_again_by_the_command_of_its_session[desktop]
+tests/behaviors/test_agent_restore.py::test_an_agent_the_user_ended_is_not_started_again_by_the_command_of_its_session[headless]
+tests/behaviors/test_agent_restore.py::test_an_agent_the_user_ended_is_not_started_again_by_the_command_of_its_session[rerun]
 tests/behaviors/test_agent_restore.py::test_an_agent_whose_conversation_is_gone_starts_a_new_one_after_a_reboot[desktop]
 tests/behaviors/test_agent_restore.py::test_an_agent_whose_conversation_is_gone_starts_a_new_one_after_a_reboot[headless]
 tests/behaviors/test_agent_restore.py::test_each_pane_gets_its_own_conversation_back_after_two_reboots[desktop]

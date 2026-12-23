@@ -1,4 +1,5 @@
-"""Claude Code and Codex come back in their conversations after a reboot, in Live mode. A reboot ends the session
+"""Claude Code and Codex come back in their conversations after a reboot, in Live mode, and one that the user ended
+stays ended, in Live and rerun mode. A reboot ends the session
 server and every program with the app, so the next launch makes new live sessions, which run the `session.restore` pins
 that the real hook scripts keep. The agents are stand-ins that run those scripts as the real ones do."""
 
@@ -97,8 +98,8 @@ def _lines(path):
 class Machine:
     """One ngterm, on the desktop or headless, with the stand-in agents on its PATH, and its reboot."""
 
-    def __init__(self, adapter, launch, directory, headless):
-        self.adapter, self.launch, self.directory = adapter, launch, directory
+    def __init__(self, adapter, launch, directory, headless, mode="live"):
+        self.adapter, self.launch, self.directory, self.mode = adapter, launch, directory, mode
         self.program = headless_program(adapter) if headless else None
         if headless and self.program is None:
             pytest.skip("the stage has no ngterm-headless")
@@ -115,7 +116,7 @@ class Machine:
         if headless:
             self.ctl = Ctl(launch_headless(adapter, self.program, path_prefix=[binaries]))
         else:
-            self.ctl = launch(settings={"restoreMode": "live"}, path_prefix=[binaries])
+            self.ctl = launch(settings={"restoreMode": mode}, path_prefix=[binaries])
 
     def show(self, sid):
         if self.program is None:
@@ -131,6 +132,13 @@ class Machine:
         self.show(sid)
         return sid, self.start(sid, name)
 
+    def command_agent(self, name):
+        """`agent`, with the agent as the command of the session."""
+        count = len(_lines(self.directory / "running"))
+        sid = assert_ok(self.ctl.request("session.new", cwd=str(self.directory), command=COMMANDS[name]))["id"]
+        self.show(sid)
+        return sid, self.ready(sid, name, count)
+
     def start(self, sid, name, pane="left"):
         """The conversation of the agent `name`, typed in the shell of the pane."""
 
@@ -141,12 +149,28 @@ class Machine:
         enter(f"printf '%s%s\\n' READY -{count}\n")
         self.ctl.wait_text(sid, rf"(?m)^READY-{count}$", pane=pane)
         enter(f"{COMMANDS[name]}\n")
+        return self.ready(sid, name, count, pane)
+
+    def ready(self, sid, name, count, pane="left"):
+        """The conversation of the start after the first `count`, once the pane is pinned."""
         wait_until(lambda: len(_lines(self.directory / "running")) > count, timeout=30)
         if name == "codex":
             assert self.pin(sid, pane) is None
-            enter("hello\n")
+            assert_ok(self.ctl.request("session.type", sid, text="hello\n", pane=pane))
         wait_until(lambda: self.pin(sid, pane), timeout=10)
         return _lines(self.directory / "running")[-1].split()[1]
+
+    def quit_agent(self, sid):
+        """The user ends the agent of the pane, whose shell comes back."""
+        self.show(sid)
+        assert_ok(self.ctl.request("session.type", sid, text="/exit\n"))
+        wait_until(lambda: self.pin(sid) is None, timeout=15)
+        self.at_shell(sid)
+
+    def at_shell(self, sid):
+        word = f"{time.monotonic_ns()}"
+        assert_ok(self.ctl.request("session.type", sid, text=f"printf '%s%s\\n' SH {word}\n"))
+        self.ctl.wait_text(sid, rf"(?m)^SH{word}$")
 
     def running(self, skip):
         """The session, pane, agent and conversation of each start after the first `skip`."""
@@ -155,21 +179,20 @@ class Machine:
 
     def reboot(self, sig, lost=()):
         """Ends the agents, the session server and the app with `sig`, removes the `lost` conversations, then starts the
-        app on the same state."""
+        app on the same state. The count of the agents that ran before the start."""
         instance = self.ctl.instance
         servers = base.session_servers(str(instance.live_dir), self.ctl.vocabulary)
-        assert servers, "no session server runs"
-        agents = [int(line.split()[2]) for line in _lines(self.directory / "running")]
-        for pid in [*agents, *servers, instance.process.pid]:
-            try:
-                os.kill(pid, sig)
-            except ProcessLookupError:
-                pass
+        assert servers or self.mode != "live", "no session server runs"
+        agents = self.pids()
+        self.end([*agents, *servers, instance.process.pid], sig)
         clock.wait_process(instance.process, 20)
         llvm_profiles.record_lost(instance.process.pid, instance.process.args[0], "a test ended the machine")
         self.adapter.reap_leftovers(instance)
         # what the hooks left behind ends with the machine: the clear of the Codex hook waits 2s for that
         time.sleep(3)
+        # the shell of a killed agent can start the next command of its line before the server ends
+        self.end(self.pids()[len(agents) :], signal.SIGKILL)
+        before = len(self.pids())
         # a reboot empties a TMPDIR in memory
         for left in (self.directory / "tmp").iterdir():
             left.unlink()
@@ -180,6 +203,18 @@ class Machine:
             self.ctl = self.launch.relaunch(self.ctl)
         else:
             self.ctl = Ctl(relaunch_headless(self.adapter, instance, self.program))
+        return before
+
+    def pids(self):
+        return [int(line.split()[2]) for line in _lines(self.directory / "running")]
+
+    @staticmethod
+    def end(pids, sig):
+        for pid in pids:
+            try:
+                os.kill(pid, sig)
+            except ProcessLookupError:
+                pass
 
     def started(self):
         return sorted(_lines(self.directory / "started"))
@@ -211,7 +246,7 @@ def test_agents_come_back_in_their_conversations_after_a_reboot(machine, sig):
         assert_ok(machine.ctl.request("session.type", sid, text="/exit\n"))
         wait_until(lambda sid=sid: machine.pin(sid) is None, timeout=15)
 
-    machine.reboot(sig)
+    before = machine.reboot(sig)
     for sid in (claude, codex, *ended):
         machine.show(sid)
     resumed = [f"claude --resume {claude_id}", f"codex resume {codex_id} --no-daemon"]
@@ -221,7 +256,7 @@ def test_agents_come_back_in_their_conversations_after_a_reboot(machine, sig):
         machine.ctl.wait_text(sid, r"(?m)^SHELL$")
     assert machine.started() == resumed
 
-    wait_until(lambda: len(_lines(machine.directory / "running")) >= 6, timeout=30)
+    wait_until(lambda: len(machine.running(before)) >= 2, timeout=30)
     for sid in (claude, codex):
         machine.show(sid)
         assert_ok(machine.ctl.request("session.type", sid, text="/exit\n"))
@@ -234,10 +269,10 @@ def test_agents_come_back_in_their_conversations_after_a_reboot(machine, sig):
 def test_an_agent_whose_conversation_is_gone_starts_a_new_one_after_a_reboot(machine):
     """The end of the new one clears the pin, also of a Codex that got no prompt and so never pinned the pane."""
     agents = [machine.agent(name) for name in ("claude", "codex")]
-    machine.reboot(signal.SIGKILL, lost=[conversation for _, conversation in agents])
+    before = machine.reboot(signal.SIGKILL, lost=[conversation for _, conversation in agents])
     for sid, _ in agents:
         machine.show(sid)
-    wait_until(lambda: len(_lines(machine.directory / "running")) >= 4, timeout=30)
+    wait_until(lambda: len(machine.running(before)) >= 2, timeout=30)
     started = machine.started()
     assert started == sorted(
         ["claude ", f"claude --resume {agents[0][1]}", "codex --no-daemon", f"codex resume {agents[1][1]} --no-daemon"]
@@ -271,8 +306,7 @@ def test_each_pane_gets_its_own_conversation_back_after_two_reboots(machine):
         ]
     )
     for _ in range(2):
-        before = len(_lines(machine.directory / "running"))
-        machine.reboot(signal.SIGKILL)
+        before = machine.reboot(signal.SIGKILL)
         for sid in (parent, companion):
             machine.show(sid)
         wait_until(lambda before=before: len(machine.running(before)) >= len(expected), timeout=30)
@@ -295,3 +329,66 @@ def test_a_relaunch_of_only_the_app_starts_no_agent_again(launch, adapter, tmp_p
         assert_ok(machine.ctl.request("session.type", sid, text="printf '%s%s\\n' BA CK\n"))
         machine.ctl.wait_text(sid, r"(?m)^BACK$")
     assert machine.started() == started
+
+
+@pytest.fixture(params=["desktop", "headless", "rerun"])
+def any_mode(request, adapter, launch, tmp_path):
+    mode = "rerun" if request.param == "rerun" else "live"
+    machine = Machine(adapter, launch, tmp_path, request.param == "headless", mode)
+    try:
+        yield machine
+    finally:
+        machine.close()
+
+
+@pytest.mark.covers("session.restore", "session.new")
+def test_an_agent_the_user_ended_is_not_started_again_by_the_command_of_its_session(any_mode):
+    """After the first reboot the agents run in the shells of their panes, where the user ends them."""
+    machine = any_mode
+    agents = [machine.command_agent(name) for name in ("claude", "codex")]
+    before = machine.reboot(signal.SIGKILL)
+    for sid, _ in agents:
+        machine.show(sid)
+    wait_until(lambda: len(machine.running(before)) >= 2, timeout=30)
+    assert {row[3] for row in machine.running(before)} == {conversation for _, conversation in agents}
+    for sid, _ in agents:
+        machine.quit_agent(sid)
+    for _ in range(2):
+        machine.reboot(signal.SIGKILL)
+        for sid, _ in agents:
+            machine.show(sid)
+            machine.at_shell(sid)
+        assert machine.started() == []
+
+
+@pytest.mark.covers("session.restore", "restore.capture")
+def test_an_agent_the_user_ended_is_not_started_again_by_its_saved_command(adapter, launch, tmp_path):
+    machine = Machine(adapter, launch, tmp_path, False, "rerun")
+    agents = [machine.agent(name)[0] for name in ("claude", "codex")]
+    assert assert_ok(machine.ctl.request("restore.capture"))["count"] == len(agents)
+    for sid in agents:
+        machine.quit_agent(sid)
+    machine.reboot(signal.SIGKILL)
+    for sid in agents:
+        machine.show(sid)
+        machine.at_shell(sid)
+        # the saved command names the script of the stand-in, which its replay types
+        assert "/agents/" not in assert_ok(machine.ctl.request("session.text", sid))["text"]
+
+
+@pytest.mark.covers("session.restore")
+def test_a_resumed_claude_that_a_signal_ended_keeps_its_conversation(any_mode):
+    """The fallback of the pin starts a new conversation, which takes the pin only at its first prompt."""
+    machine = any_mode
+    sid, conversation = machine.agent("claude")
+    for _ in range(2):
+        before = machine.reboot(signal.SIGKILL)
+        machine.show(sid)
+        wait_until(lambda before=before: len(machine.running(before)) == 1, timeout=30)
+        assert machine.running(before)[0][3] == conversation
+        os.kill(machine.pids()[-1], signal.SIGTERM)
+        wait_until(lambda before=before: len(machine.running(before)) == 2, timeout=30)
+        assert conversation in machine.pin(sid)
+    new = _lines(machine.directory / "running")[-1].split()[1]
+    assert_ok(machine.ctl.request("session.type", sid, text="hello\n"))
+    wait_until(lambda: new in machine.pin(sid), timeout=15)

@@ -28,7 +28,8 @@
 # One rule: a pin with `codex resume ` in it belongs to the pane's Codex, and no other pin does. So a prompt
 # replaces it (a /resume of a conversation that is still loaded runs no SessionStart), and the end of that Codex clears
 # it, whichever conversation it names. While that Codex goes on, or on Windows, where the hook sees no Codex process,
-# SessionEnd clears only the pin of the conversation that ends. Its reason is always `other`, also when Codex ends
+# SessionEnd clears only the pin of the conversation that ends. The end of Codex clears with `--ended`, so the next start
+# of the pane gives its shell and not a new Codex. Its reason is always `other`, also when Codex ends
 # because its terminal did, so the clear waits: when the system stops, ngterm is gone by then and the pin stays.
 set -u
 
@@ -329,6 +330,11 @@ restore_pin() {
     "${pane[@]+"${pane[@]}"}" "${socket_args[@]+"${socket_args[@]}"}" </dev/null >/dev/null 2>&1
 }
 
+# The user ended the pane's Codex, whose pin holds "$1". An ngterm from before `--ended` gets the clear it knows.
+agent_ended() {
+  restore_pin --ended --if-pin "$1" || restore_pin --clear --if-pin "$1"
+}
+
 # The line that resumes conversation "$1", else starts a new Codex, for the shell that will run it. ngterm's `codex`
 # function hides a failure from PowerShell's `$?` and `||`, and Windows PowerShell 5.1 has no `||`.
 resume_line() {
@@ -365,7 +371,7 @@ unpin_conversation() {
   id=$(conversation_id) || return 0
   case "${OSTYPE:-}" in
     msys*|cygwin*|win32*) # a process left behind holds the hook open there
-      restore_pin --clear --if-pin "$id"
+      agent_ended "$id"
       return
       ;;
   esac
@@ -522,12 +528,12 @@ if [ "$action" = "__unpin" ]; then
   trap '' HUP
   sleep "${NGTERM_CODEX_UNPIN_DELAY:-2}"
   [ -e "$(end_file)" ] || exit 0
-  ended=$1
-  if ! kill -0 "$2" 2>/dev/null; then
-    ended=$codex_pin
+  if kill -0 "$2" 2>/dev/null; then
+    restore_pin --clear --if-pin "$1"
+  else
     rm -f -- "$(end_file)"
+    agent_ended "$codex_pin"
   fi
-  restore_pin --clear --if-pin "$ended"
   exit 0
 fi
 

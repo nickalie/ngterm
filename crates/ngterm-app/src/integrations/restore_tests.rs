@@ -227,6 +227,17 @@ fn clear() -> Vec<String> {
     pin("--clear")
 }
 
+fn ended() -> Vec<String> {
+    pin("--ended")
+}
+
+/// `line` as the pin of a conversation that got no prompt yet: only for a pane with no pin, or with its own.
+fn pin_if_free(line: &str) -> Vec<String> {
+    let mut call = pin(line);
+    call.splice(3..3, ["--if-pin".to_owned(), ID.to_owned()]);
+    call
+}
+
 const CLI: (&str, &str) = ("CLAUDE_CODE_ENTRYPOINT", "cli");
 
 #[cfg(windows)]
@@ -264,6 +275,25 @@ fn ngswap_restore_keeps_the_account_on_resume_and_fallback() {
             "pinned-ngswap work-account prepare --provider claude --slot {SESSION}:{PANE}:resume -- --resume {ID} || pinned-ngswap work-account prepare --provider claude --slot {SESSION}:{PANE}:fresh"
         ))]
     );
+}
+
+/// The pin names a slot, not a conversation, so a new conversation must not write the slot of the pin it leaves alone.
+#[cfg(unix)]
+#[test]
+fn a_new_ngswap_conversation_leaves_the_descriptor_of_the_resumed_one() {
+    let bench = Bench::new();
+    let helper = bench.path("helper.py");
+    fs::write(&helper, "import sys\nprint(sys.argv[sys.argv.index('--slot') + 1])\n").unwrap();
+    let vars = [
+        CLI,
+        ("NGSWAP_RUN_PROVIDER", "claude"),
+        ("NGSWAP_SESSION_HELPER", helper.to_str().unwrap()),
+    ];
+    let start = claude_payload("SessionStart", r#","source":"startup""#);
+    bench.claude("start", &start, &vars);
+    bench.claude("prompt", &claude_payload("UserPromptSubmit", ""), &vars);
+    let line = |slot: &str| format!("{SESSION}:{PANE}:{slot} || {SESSION}:{PANE}:fresh");
+    assert_eq!(bench.calls(), [pin_if_free(&line("new")), pin(&line("resume"))]);
 }
 
 #[cfg(unix)]
@@ -312,11 +342,58 @@ fn another_ngswap_provider_does_not_suppress_claude_restore() {
 #[test]
 fn a_claude_start_pins_the_live_conversation() {
     let bench = Bench::new();
-    for source in ["startup", "resume", "clear", "compact"] {
+    for source in ["resume", "clear", "compact"] {
         let payload = claude_payload("SessionStart", &format!(r#","source":"{source}","model":"m""#));
         bench.claude("start", &payload, &[CLI]);
     }
-    assert_eq!(bench.calls(), vec![pin(&resume_line()); 4]);
+    assert_eq!(bench.calls(), vec![pin(&resume_line()); 3]);
+}
+
+/// A new conversation can be the fallback of a pin whose Claude Code was killed, so it takes the pin of another
+/// conversation only at its first prompt.
+#[test]
+fn a_new_claude_conversation_takes_the_pin_of_another_one_at_its_first_prompt() {
+    let bench = Bench::new();
+    let payload = |event: &str, extra: &str| claude_payload(event, extra);
+    let start = payload("SessionStart", r#","source":"startup""#);
+    let prompt = payload("UserPromptSubmit", r#","prompt":"go on""#);
+    bench.claude("prompt", &prompt, &[CLI]);
+    assert_eq!(
+        bench.calls(),
+        Vec::<Vec<String>>::new(),
+        "a resumed conversation has its pin"
+    );
+    for shell in Bench::shells() {
+        fs::write(bench.path("calls"), "").unwrap();
+        for (event, payload) in [("start", &start), ("prompt", &prompt), ("prompt", &prompt)] {
+            Bench::run_one(bench.command(shell, &[CLI], &[], &["claude", event]), payload);
+        }
+        assert_eq!(
+            bench.calls(),
+            [pin_if_free(&resume_line()), pin(&resume_line())],
+            "{shell}"
+        );
+
+        fs::write(bench.path("calls"), "").unwrap();
+        let end = payload("SessionEnd", r#","reason":"other""#);
+        for (event, payload) in [("start", &start), ("end", &end), ("prompt", &prompt)] {
+            Bench::run_one(bench.command(shell, &[CLI], &[], &["claude", event]), payload);
+        }
+        assert_eq!(
+            bench.calls(),
+            [pin_if_free(&resume_line())],
+            "{shell}: its end drops the mark"
+        );
+    }
+}
+
+/// A background job's hook would look for its pane at each prompt, for nothing.
+#[test]
+fn a_prompt_of_a_background_job_makes_no_call() {
+    let bench = Bench::new();
+    let prompt = claude_payload("UserPromptSubmit", "");
+    bench.claude("prompt", &prompt, &[CLI, ("CLAUDE_JOB_DIR", "/jobs/1")]);
+    assert_eq!(bench.all_calls(), Vec::<Vec<String>>::new());
 }
 
 #[test]
@@ -402,7 +479,20 @@ fn a_claude_end_clears_the_pin_only_on_a_deliberate_exit() {
         let payload = claude_payload("SessionEnd", &format!(r#","reason":"{reason}""#));
         bench.claude("end", &payload, &[CLI]);
     }
-    assert_eq!(bench.calls(), [clear(), clear()]);
+    assert_eq!(bench.calls(), [ended(), ended()]);
+}
+
+/// A pane can have the `ngtermctl` of an older ngterm, which does not know `--ended`.
+#[cfg(unix)]
+#[test]
+fn a_deliberate_exit_clears_the_pin_of_an_older_ngterm() {
+    let bench = Bench::new();
+    let older = bench.path("older");
+    let text = format!("{}[ \"$3\" != --ended ]\n", Bench::STUB.1);
+    ngterm_host::fakes::write_executable(&older, &text).unwrap();
+    let exit = claude_payload("SessionEnd", r#","reason":"prompt_input_exit""#);
+    bench.claude("end", &exit, &[CLI, ("NGTERMCTL", older.to_str().unwrap())]);
+    assert_eq!(bench.calls(), [ended(), clear()]);
 }
 
 #[test]
@@ -625,7 +715,7 @@ fn a_pi_turn_reports_the_session_and_leaves_the_pin() {
 #[test]
 fn a_pi_end_clears_the_pin_only_when_the_user_quits() {
     for (reason, calls) in [
-        ("quit", vec![clear()]),
+        ("quit", vec![ended()]),
         ("killed", vec![]),
         ("new", vec![]),
         ("reload", vec![]),

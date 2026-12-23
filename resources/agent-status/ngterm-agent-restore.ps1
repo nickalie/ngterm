@@ -1,6 +1,7 @@
 # ngterm-agent-restore — keep a pane's restore pin on the Claude Code conversation or the Pi session it is in (Windows).
 #
 #   powershell -NoProfile -ExecutionPolicy Bypass -File ngterm-agent-restore.ps1 claude start   # Claude Code SessionStart
+#   powershell -NoProfile -ExecutionPolicy Bypass -File ngterm-agent-restore.ps1 claude prompt  # Claude Code UserPromptSubmit
 #   powershell -NoProfile -ExecutionPolicy Bypass -File ngterm-agent-restore.ps1 claude end     # Claude Code SessionEnd
 #   powershell -NoProfile -ExecutionPolicy Bypass -File ngterm-agent-restore.ps1 pi start|prompt|end   # Pi
 #
@@ -32,7 +33,9 @@ trap { exit 0 }
 # A background job of Claude Code's daemon (CLAUDE_JOB_DIR is set: Claude Code moves a conversation there on
 # /background or on a Left arrow at its empty prompt) has the daemon's NGTERM_*, which name the pane the daemon was
 # started in: a session long gone, or another one's. `ngtermctl agent rerun` finds the pane that holds this
-# conversation from the payload and runs this hook again as that pane; with none it runs nothing, silently.
+# conversation from the payload and runs this hook again as that pane; with none it runs nothing, silently. A prompt has
+# nothing to do there: a job goes on with a conversation that is not new.
+if ($env:CLAUDE_JOB_DIR -and $args.Count -gt 1 -and $args[1] -ceq 'prompt') { exit 0 }
 if ($env:CLAUDE_JOB_DIR -and -not $env:NGTERM_AGENT_LOCATED) {
   $rerunStatus = 0
   try {
@@ -111,6 +114,12 @@ function Invoke-Restore([string[]] $restoreArgs) {
   } catch { }
 }
 
+# The user ended the pane's agent. An ngterm from before `--ended` gets the clear it knows.
+function Invoke-Ended {
+  Invoke-Restore @('--ended')
+  if (-not $script:restored) { Invoke-Restore @('--clear') }
+}
+
 # Pipes the payload to `ngtermctl agent hook <agent> <event>`, the pane addressed as the status hooks address it.
 function Send-AgentHook([string] $agentEvent) {
   $ngtermctl = Get-Ngtermctl
@@ -132,6 +141,11 @@ function Get-ClaudeLine([string] $id) {
   return "claude --resume $id; if (-not `$?) { claude }"
 }
 
+# Exists from the start of the new conversation $id to its first prompt.
+function Get-NewFile([string] $id) {
+  return Join-Path ([System.IO.Path]::GetTempPath()) "ngterm-claude-new-$id"
+}
+
 function Invoke-ClaudeHook {
   if ($env:CLAUDE_CODE_ENTRYPOINT -cne 'cli') { return }
   if (Get-StringField 'agent_id') { return }
@@ -139,12 +153,27 @@ function Invoke-ClaudeHook {
     'start' {
       Send-AgentHook 'SessionStart'
       $id = Get-SessionId
-      if ($id) { Invoke-Restore @(Get-ClaudeLine $id) }
+      if (-not $id) { return }
+      $line = Get-ClaudeLine $id
+      if ((Get-StringField 'source') -cne 'startup') {
+        Invoke-Restore @($line)
+        return
+      }
+      try { [System.IO.File]::WriteAllText((Get-NewFile $id), '') } catch { }
+      Invoke-Restore @($line, '--if-pin', $id)
+    }
+    'prompt' {
+      $id = Get-SessionId
+      if (-not $id -or -not (Test-Path -LiteralPath (Get-NewFile $id))) { return }
+      Remove-Item -LiteralPath (Get-NewFile $id) -Force -ErrorAction SilentlyContinue
+      Invoke-Restore @(Get-ClaudeLine $id)
     }
     'end' {
       Send-AgentHook 'SessionEnd'
+      $id = Get-SessionId
+      if ($id) { Remove-Item -LiteralPath (Get-NewFile $id) -Force -ErrorAction SilentlyContinue }
       $reason = Get-StringField 'reason'
-      if ($reason -ceq 'prompt_input_exit' -or $reason -ceq 'logout') { Invoke-Restore @('--clear') }
+      if ($reason -ceq 'prompt_input_exit' -or $reason -ceq 'logout') { Invoke-Ended }
     }
   }
 }
@@ -173,7 +202,7 @@ function Invoke-PiHook {
     'prompt' { Send-AgentHook 'UserPromptSubmit' }
     'end' {
       Send-AgentHook 'SessionEnd'
-      if ((Get-StringField 'reason') -ceq 'quit') { Invoke-Restore @('--clear') }
+      if ((Get-StringField 'reason') -ceq 'quit') { Invoke-Ended }
     }
   }
 }
