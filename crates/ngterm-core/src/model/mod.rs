@@ -15,6 +15,7 @@ mod companions;
 mod duplicate;
 mod flagged_order;
 mod focus;
+mod foreground_sample;
 mod html_overlay;
 mod messages;
 pub mod naming;

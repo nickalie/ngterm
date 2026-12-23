@@ -168,11 +168,17 @@ Linux build unless it names another OS.
   pane (or a shown split) then takes `session.type` through that live session without starting, and `session.text`
   and `surface.cursor` read its screen. `copy` still answers `session not realized`; `paste`, `selectall`,
   `font.*` and `restart` start the terminal and answer `session not realized` on that call; `search` waits for
-  the terminal. Its pin stays saved, its captured command carries over to the next launch through a clean
-  quit (not a crash: the launch takes a capture off disk so it replays only once), and its live session keeps
+  the terminal. Its pin stays saved, its captured command carries over to the next launch, after a crash too once
+  the running commands were saved (below), and its live session keeps
   running in the session server, so the tree still reports it `backedByLive`. Sessions made at runtime start at
   once, shown or not. With no other unshown session that spawns, upstream's launch spawn pacer has nothing to pace,
   and the build has none.
+- In the restore modes that capture commands (`rerun` and `live`), the app saves each pane's running command every 5
+  minutes as well as at the quit, so a crash or a power loss keeps it (upstream v0.47,
+  `crates/ngterm-core/src/restore/autosave.rs`). It reads the processes on a thread of its own and writes only a
+  change. A command is saved only while it runs in its pane's directory, and a launch drops it when that directory is
+  gone. A pane that did not start since the launch keeps the command it waits with. `ngterm-headless` does not save
+  running commands, as upstream's `agterm-server` does not.
 - Behavior is checked by the black-box suite in [conformance/](../conformance/README.md), held by a ratchet.
 
 ## Downloads and releases

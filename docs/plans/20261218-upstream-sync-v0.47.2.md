@@ -374,11 +374,11 @@ kinds `progress` and `job.progress`; `since("0.46.0")`.
 **ngterm's own:** lazy restore: a pane that was not realized keeps its saved command; `restore.capture` stays.
 **Conformance:** a behavior case: kill the app with no quit, launch, the command is there; `since("0.47.0")`.
 
-- [ ] In the mode that captures commands at exit, sample the foreground command of each pane each 5 minutes, off the
+- [x] In the mode that captures commands at exit, sample the foreground command of each pane each 5 minutes, off the
   main thread. Write only when it changed. A failed lookup changes nothing.
-- [ ] Save the command only with the directory in which it ran. Drop it at launch when that directory does not exist.
-- [ ] Do no work in the other restore modes.
-- [ ] Checks: `cargo test` and clippy for `ngterm-core`, `ngterm-gpui`, `ngterm-app`; new tests for the new code, with
+- [x] Save the command only with the directory in which it ran. Drop it at launch when that directory does not exist.
+- [x] Do no work in the other restore modes.
+- [x] Checks: `cargo test` and clippy for `ngterm-core`, `ngterm-gpui`, `ngterm-app`; new tests for the new code, with
   the Swift cases named above; the conformance cases of the Conformance line; the Windows and macOS jobs of CI for the
   code that is different on these OSes.
 

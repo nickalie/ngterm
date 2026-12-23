@@ -2,15 +2,17 @@
 `launch` fixture and relaunches it with `launch.relaunch`, which SIGTERMs the launched pid and starts the same binary
 on the same root."""
 
+import json
 import os
 import re
 import shutil
+import signal
 import sys
 import time
 import uuid
 
 import pytest
-from agterm_conformance import clock
+from agterm_conformance import clock, llvm_profiles
 from agterm_conformance.command_line import login_shell_print
 from agterm_conformance.match import (
     assert_absent,
@@ -309,6 +311,44 @@ def test_rerun_replays_the_captured_foreground_program(launch):
     ctl = launch.relaunch(ctl)
     ctl.wait_mounted(sid, "left")
     ctl.wait_tree(lambda tree: program_argv(find_session(tree, sid).get("foreground")) == ["sleep", "600"])
+
+
+def _kill(instance):
+    """Ends the app as a crash does, with no quit; `launch.relaunch` then only starts it again."""
+    os.kill(instance.process.pid, signal.SIGKILL)
+    clock.wait_process(instance.process, 10)
+    llvm_profiles.record_lost(instance.process.pid, instance.process.args[0], "a test killed the app")
+
+
+@pytest.mark.since("0.47.0")
+@pytest.mark.covers("behavior:restore.rerun-replays-captured-command")
+@pytest.mark.requires("posix-shell", reason="the captured program is started from /bin/sh")
+def test_rerun_replays_the_running_program_after_a_crash(launch):
+    ctl = launch(settings={"restoreMode": "rerun"}, autosave_seconds=2)
+    sid = _new(ctl)
+    assert_ok(ctl.request("session.type", sid, text="sleep 600\n"))
+
+    def runs(tree):
+        return program_argv(find_session(tree, sid).get("foreground")) == ["sleep", "600"]
+
+    def saved():
+        files = (ctl.instance.state_dir / "windows").glob("*.json")
+        sessions = [
+            session
+            for file in files
+            for workspace in json.loads(file.read_text())["workspaces"]
+            for session in workspace["sessions"]
+        ]
+        commands = [session.get("foregroundCommand") for session in sessions if session["id"].upper() == sid.upper()]
+        return commands and program_argv(commands[0]) == ["sleep", "600"]
+
+    ctl.wait_tree(runs)
+    # an implementation that does not read `autosave_seconds` saves each 5 minutes
+    wait_until(saved, timeout=330)
+    _kill(ctl.instance)
+    ctl = launch.relaunch(ctl)
+    ctl.wait_mounted(sid, "left")
+    ctl.wait_tree(runs)
 
 
 def _windows_shell(name):

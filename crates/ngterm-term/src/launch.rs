@@ -1130,7 +1130,10 @@ mod tests {
                     shell: shell.into(),
                     ..host(None)
                 };
-                let mut session = Session::new(SessionSeed::default());
+                let mut session = Session::new(SessionSeed {
+                    initial_cwd: std::env::temp_dir().to_string_lossy().into_owned(),
+                    ..SessionSeed::default()
+                });
                 session.was_restored = true;
                 session.launch.command = Some("stale-command".into());
                 session.split.shown = true;

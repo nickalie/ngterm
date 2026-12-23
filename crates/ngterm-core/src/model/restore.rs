@@ -17,7 +17,7 @@ impl Session {
         }
     }
 
-    fn pane_restore_mut(&mut self, pane: StatusPane) -> Option<&mut PaneRestore> {
+    pub(crate) fn pane_restore_mut(&mut self, pane: StatusPane) -> Option<&mut PaneRestore> {
         match pane {
             StatusPane::Left => Some(&mut self.restore),
             StatusPane::Right => Some(&mut self.split_restore),
@@ -44,9 +44,15 @@ impl Session {
         }
     }
 
-    /// Takes the captured argv a launch restore armed for pane `pane`: the relaunch consumes it once.
+    /// Takes the captured argv a launch restore armed for pane `pane`: the relaunch consumes it once, so the slot that
+    /// kept it saved while the pane waited lets it go too. The caller saves.
     pub fn take_pending_foreground(&mut self, pane: StatusPane) -> Option<Vec<String>> {
-        self.pane_restore_mut(pane)?.pending_foreground.take()
+        let restore = self.pane_restore_mut(pane)?;
+        let taken = restore.pending_foreground.take()?;
+        if restore.sampled_in.is_none() && restore.foreground.as_ref() == Some(&taken) {
+            restore.set_foreground(None);
+        }
+        Some(taken)
     }
 
     /// Takes the `session.restore` pin a launch restore armed for pane `pane`.
@@ -58,7 +64,7 @@ impl Session {
     /// sticky pins stay. The caller saves.
     pub fn clear_captured_foreground_commands(&mut self) {
         for restore in [&mut self.restore, &mut self.split_restore] {
-            restore.foreground = None;
+            restore.set_foreground(None);
             restore.disarm_foreground();
         }
     }

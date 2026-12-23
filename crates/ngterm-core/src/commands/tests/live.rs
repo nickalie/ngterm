@@ -337,7 +337,7 @@ fn a_window_that_lost_its_saved_tree_blocks_the_reap_and_the_prune_until_it_is_d
         let core = live.core();
         core.open_window(window);
         core.commit();
-        let library = &core.library;
+        let library = &mut core.library;
         assert!(core.persistence.as_mut().unwrap().save_all_checked(library), "{name}");
         break_file(&file);
         for launch in 1..=3 {

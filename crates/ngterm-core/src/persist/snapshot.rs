@@ -551,6 +551,12 @@ impl SessionSnapshot {
         }
     }
 
+    /// Drops both panes' captured commands.
+    pub(crate) fn drop_captured_commands(&mut self) {
+        self.foreground_command = None;
+        self.split_foreground_command = None;
+    }
+
     /// Whether a split exists, shown or hidden (`hasSplit`, else the legacy `isSplit`).
     #[must_use]
     pub fn has_any_split(&self) -> bool {

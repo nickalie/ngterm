@@ -35,7 +35,9 @@ use crate::commands::live::launch::{cached_foreground_group, live_foreground_gro
 use crate::model::{AppStore, Session, StatusPane, SurfaceSlot, WindowLibrary};
 use crate::persist::RestoreMode;
 use crate::remote::ssh::ended_command;
-use crate::restore::capture::{CaptureKind, ForegroundReader, capture_foreground_commands};
+use crate::restore::capture::{
+    CaptureKind, ForegroundReader, capture_foreground_commands, is_captured, waits_for_terminal,
+};
 use crate::restore::mode::{RestoreLaunchDecision, captures_on_exit};
 use crate::restore::spawn_plan::{LaunchSeed, LaunchSeedPolicy};
 
@@ -84,6 +86,9 @@ pub(crate) struct RestoreRuntime {
     woken: HashSet<Uuid>,
     /// Dormant panes whose terminal asked; granted when their session wakes, forgotten once they leave the model.
     parked: HashSet<Uuid>,
+    /// Moves when a capture, a clear or a pane restart settles the captured commands, so a sample read before it is
+    /// dropped (`restore::autosave`).
+    pub(crate) capture_generation: u64,
 }
 
 impl fmt::Debug for RestoreRuntime {
@@ -120,6 +125,18 @@ impl RestoreRuntime {
     /// The restore denylist read at launch.
     pub(crate) fn denylist(&self) -> &HashSet<String> {
         &self.denylist
+    }
+}
+
+/// Writes the window of `store` when the spawn of pane `role` took the command its slot kept (`saved`): it runs now, so
+/// a crash must not start it again from the file.
+fn save_consumed_capture(store: &mut AppStore, session: Uuid, role: StatusPane, saved: bool) {
+    let consumed = saved
+        && store
+            .session(session)
+            .is_some_and(|session| session.saved_foreground(role).is_none());
+    if consumed {
+        store.save();
     }
 }
 
@@ -212,9 +229,12 @@ impl Core {
         if self.prepare_remote_pane(session, key) {
             return None;
         }
+        let saved = self.saves_capture(session, role);
         let window = self.library.window_holding_session(session)?;
-        let session = self.library.store_mut(window)?.session_mut(session)?;
-        Some(pane_seed(&mut self.live, session, role, &policy, disposed))
+        let store = self.library.store_mut(window)?;
+        let seed = pane_seed(&mut self.live, store.session_mut(session)?, role, &policy, disposed);
+        save_consumed_capture(store, session, role, saved);
+        Some(seed)
     }
 
     /// The seed of the pane carrying `token` that a lookup by `session` did not find.
@@ -392,11 +412,16 @@ impl Core {
             else {
                 continue;
             };
+            let saved = session.saved_foreground(role).is_some();
+            let seed = pane_seed(&mut self.live, session, role, &policy, disposed);
             spawns.push(PaneSpawn {
                 session: id,
                 token,
-                seed: pane_seed(&mut self.live, session, role, &policy, disposed),
+                seed,
             });
+            if let Some(store) = self.library.store_mut(window) {
+                save_consumed_capture(store, id, role, saved);
+            }
         }
         spawns
     }
@@ -463,11 +488,19 @@ impl Core {
             return;
         };
         let live = |slot: &SurfaceSlot| slot.get().is_some_and(ngterm_host::Surface::is_live_session);
+        let launched_live = self.restore.decision.active == RestoreMode::Live;
+        let unshown = |session: &Session| {
+            launched_live
+                && is_captured(session)
+                && [StatusPane::Left, StatusPane::Right]
+                    .into_iter()
+                    .any(|role| waits_for_terminal(session, role))
+        };
         let wrapped = ids
             .iter()
             .filter_map(|id| self.library.store(*id))
             .flat_map(AppStore::sessions)
-            .any(|session| live(&session.surface) || live(&session.split_surface));
+            .any(|session| live(&session.surface) || live(&session.split_surface) || unshown(session));
         if wrapped {
             self.live
                 .leaders
@@ -485,6 +518,7 @@ impl Core {
         kind: CaptureKind,
         time_remaining: &dyn Fn() -> bool,
     ) -> usize {
+        self.restore.capture_generation += 1;
         let (runtime, restore, library) = (&self.live, &self.restore, &mut self.library);
         let Some(table) = restore.table() else {
             return 0;
@@ -561,6 +595,11 @@ impl Core {
             .pane_slot(role)
             .get()
             .and_then(|surface| reader.running_in(surface))
+    }
+
+    fn saves_capture(&self, session: Uuid, role: StatusPane) -> bool {
+        self.find_session(session)
+            .is_some_and(|session| session.saved_foreground(role).is_some())
     }
 
     fn find_session(&self, id: Uuid) -> Option<&Session> {

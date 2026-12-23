@@ -310,6 +310,7 @@ fn rebuild(core: &mut Core, mut job: Job, ending: &Ending) -> Dispatched {
             "the old shell ended (pid {old}) and the pane could not be rebuilt; it was closed"
         ));
     };
+    core.restore.capture_generation += 1;
     let Some(store) = core.library_mut().store_for_session_mut(job.session) else {
         close_ended_pane(core, &job);
         return failure(format!(

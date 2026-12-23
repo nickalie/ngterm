@@ -414,6 +414,8 @@ OWN_VARIABLE_NAMES = (
     "APP_ID",
     "UITEST_FORCE_SIDEBAR_VISIBLE",
     "UITEST_SHOW_WELCOME",
+    # The seconds between two saves of the running commands (`launch(autosave_seconds=...)`), which the Rust build reads.
+    "UITEST_AUTOSAVE_SECONDS",
     # The Rust build's page worker fault (`launch(web_worker_fault=...)`), for the `web-worker-faults` tests alone.
     "TEST_WEB_WORKER_FAULT",
     # The release feed, its key and the web engine fixture (`launch(release_feed=..., web_engine=...)`) of a Rust build
@@ -758,6 +760,7 @@ class Adapter:
         ui: Any = None,
         path_prefix: Sequence[os.PathLike[str] | str] = (),
         web_worker_fault: str | None = None,
+        autosave_seconds: int | None = None,
         release_feed: ReleaseFeed | None = None,
         github_token: str | None = None,
         release_install: bool = False,
@@ -774,6 +777,8 @@ class Adapter:
         The dialog is modal and holds the socket unanswered, so such a launch returns without waiting for it: the
         caller dismisses the dialog, then calls `serving`. `private_install`: see `instance_executable`.
         `web_worker_fault` names the fault the Rust build's page worker plays (`web-worker-faults`), kept by relaunches.
+        `autosave_seconds` shortens the 5 minutes between two saves of the panes' running commands, kept by relaunches.
+        Only the Rust build reads it: a test still waits the 5 minutes for another implementation.
         `release_feed` gives a Rust build with the capability `e2e-feed` a local feed in place of GitHub's releases,
         kept by relaunches. The instance runs from a private install that the updater checks (`make_updatable`), and it
         gets no GitHub token of the run's, only `github_token` as `GH_TOKEN`, which the check must not send.
@@ -796,6 +801,8 @@ class Adapter:
                 self.first_run_env(env)
             if web_worker_fault is not None:
                 env[self.variable("TEST_WEB_WORKER_FAULT")] = web_worker_fault
+            if autosave_seconds is not None:
+                env[self.variable("UITEST_AUTOSAVE_SECONDS")] = str(autosave_seconds)
             if web_engine is not None:
                 env[self.variable("WEB_ENGINE_URL")] = web_engine.url
                 env[self.variable("E2E_WEB_ENGINE_PINS")] = web_engine.pins

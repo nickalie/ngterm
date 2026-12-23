@@ -1,0 +1,155 @@
+//! The programs sampled while the app runs, for the exit that reaches no quit capture (upstream's
+//! `Session+ForegroundSample.swift`).
+
+use super::{Session, StatusPane};
+
+const PANES: [StatusPane; 2] = [StatusPane::Left, StatusPane::Right];
+
+impl Session {
+    /// Whether pane `pane`'s captured command came from [`Session::record_foreground_sample`].
+    #[must_use]
+    pub fn has_foreground_sample(&self, pane: StatusPane) -> bool {
+        self.pane_restore(pane)
+            .is_some_and(|restore| restore.sampled_in.is_some())
+    }
+
+    /// Stores the program pane `pane` was seen running in `directory`, so a launch after a crash starts it again;
+    /// `None` clears the slot. Whether the slot changed.
+    pub fn record_foreground_sample(&mut self, argv: Option<Vec<String>>, directory: &str, pane: StatusPane) -> bool {
+        let sampled_in = argv.is_some().then(|| directory.to_owned());
+        let Some(restore) = self.pane_restore_mut(pane) else {
+            return false;
+        };
+        if restore.foreground == argv && restore.sampled_in == sampled_in {
+            return false;
+        }
+        restore.foreground = argv;
+        restore.sampled_in = sampled_in;
+        true
+    }
+
+    /// Keeps the command a launch armed for a pane that did not start yet in the saved slot; whether the slot changed.
+    pub(crate) fn keep_pending_foreground(&mut self, pane: StatusPane) -> bool {
+        let Some(restore) = self.pane_restore_mut(pane) else {
+            return false;
+        };
+        if restore.foreground == restore.pending_foreground && restore.sampled_in.is_none() {
+            return false;
+        }
+        restore.set_foreground(restore.pending_foreground.clone());
+        true
+    }
+
+    /// The captured command a save writes for pane `pane`. A sampled one is left out once the pane moved to another
+    /// directory, where the next launch would start it.
+    pub(crate) fn saved_foreground(&self, pane: StatusPane) -> Option<&Vec<String>> {
+        let restore = self.pane_restore(pane)?;
+        let moved = restore
+            .sampled_in
+            .as_deref()
+            .is_some_and(|directory| directory != self.cwd_for(pane));
+        restore.foreground.as_ref().filter(|_| !moved)
+    }
+
+    /// Clears the samples a save left out, so the same command seen again in its directory is written again.
+    pub(crate) fn drop_unsaved_foreground_samples(&mut self) {
+        for pane in PANES {
+            if self.has_foreground_sample(pane) && self.saved_foreground(pane).is_none() {
+                let _ = self.record_foreground_sample(None, "", pane);
+            }
+        }
+    }
+
+    /// Clears the sampled commands of both panes; whether there was one.
+    pub(crate) fn drop_foreground_samples(&mut self) -> bool {
+        let mut dropped = false;
+        for pane in PANES {
+            dropped |= self.has_foreground_sample(pane) && self.record_foreground_sample(None, "", pane);
+        }
+        dropped
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::model::SessionSeed;
+    use crate::model::snapshot::{session_from_snapshot, session_snapshot};
+
+    fn session() -> Session {
+        Session::new(SessionSeed {
+            initial_cwd: "/a".to_owned(),
+            ..SessionSeed::default()
+        })
+    }
+
+    fn argv(parts: &[&str]) -> Vec<String> {
+        parts.iter().map(|part| (*part).to_owned()).collect()
+    }
+
+    #[test]
+    fn a_sampled_command_is_not_saved_for_a_directory_it_did_not_run_in() {
+        let mut session = session();
+        let make = argv(&["make", "deploy"]);
+        assert!(session.record_foreground_sample(Some(make.clone()), "/a", StatusPane::Left));
+        assert!(!session.record_foreground_sample(Some(make.clone()), "/a", StatusPane::Left));
+        assert_eq!(session_snapshot(&session).foreground_command, Some(make.clone()));
+
+        session.set_current_cwd("/b");
+        assert_eq!(session_snapshot(&session).foreground_command, None);
+        session.drop_unsaved_foreground_samples();
+        session.set_current_cwd("/a");
+        assert!(
+            session.record_foreground_sample(Some(make.clone()), "/a", StatusPane::Left),
+            "the file no longer has it"
+        );
+
+        session.set_current_cwd("/b");
+        session.restore.set_foreground(Some(make.clone()));
+        session.drop_unsaved_foreground_samples();
+        assert_eq!(session_snapshot(&session).foreground_command, Some(make));
+    }
+
+    #[test]
+    fn a_split_without_a_directory_of_its_own_is_sampled_in_the_main_panes() {
+        let mut session = session();
+        session.split.exists = true;
+        assert!(session.record_foreground_sample(Some(argv(&["top"])), "/a", StatusPane::Right));
+        let saved = session_snapshot(&session);
+        assert_eq!(saved.split_foreground_command, Some(argv(&["top"])));
+        assert_eq!(saved.split_cwd, None);
+
+        let mut back = session_from_snapshot(&saved, true, "/home/u");
+        back.set_current_cwd("/moved");
+        assert_eq!(
+            back.cwd_for(StatusPane::Right),
+            "/a",
+            "saved without a directory, it must not follow the main pane"
+        );
+        assert_eq!(back.split_restore.pending_foreground, Some(argv(&["top"])));
+    }
+
+    #[test]
+    fn the_scratch_has_no_sample_and_only_samples_are_dropped() {
+        let mut session = session();
+        assert!(!session.record_foreground_sample(Some(argv(&["top"])), "/a", StatusPane::Scratch));
+        assert!(!session.keep_pending_foreground(StatusPane::Scratch));
+        session.restore.set_foreground(Some(argv(&["vim"])));
+        let _ = session.record_foreground_sample(Some(argv(&["top"])), "/a", StatusPane::Right);
+        assert!(session.drop_foreground_samples());
+        assert!(!session.drop_foreground_samples());
+        assert_eq!(session.restore.foreground, Some(argv(&["vim"])));
+        assert_eq!(session.split_restore.foreground, None);
+    }
+
+    #[test]
+    fn a_waiting_command_stays_saved_until_its_pane_starts() {
+        let mut session = session();
+        session.restore.pending_foreground = Some(argv(&["vim"]));
+        assert!(session.keep_pending_foreground(StatusPane::Left));
+        assert!(!session.keep_pending_foreground(StatusPane::Left));
+        assert_eq!(session_snapshot(&session).foreground_command, Some(argv(&["vim"])));
+        assert_eq!(session.take_pending_foreground(StatusPane::Left), Some(argv(&["vim"])));
+        assert_eq!(session_snapshot(&session).foreground_command, None);
+    }
+}

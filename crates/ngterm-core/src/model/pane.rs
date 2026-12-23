@@ -114,8 +114,13 @@ impl PaneLaunch {
 pub struct PaneRestore {
     /// The sticky `session.restore` override: `None` is no override, `""` a plain shell, else that shell line.
     pub command: Option<String>,
-    /// The pane's foreground argv as of the last clean quit or `restore.capture`.
+    /// The pane's last captured foreground argv: the quit's, `restore.capture`'s or a sample's.
     pub foreground: Option<Vec<String>>,
+    /// The directory `foreground` ran in when a sample filled it ([`Session::record_foreground_sample`]); `None` for
+    /// any other capture.
+    ///
+    /// [`Session::record_foreground_sample`]: super::Session::record_foreground_sample
+    pub(crate) sampled_in: Option<String>,
     /// The override an app-bootstrap restore armed.
     pub pending_command: Option<String>,
     /// The captured argv an app-bootstrap restore armed.
@@ -123,6 +128,12 @@ pub struct PaneRestore {
 }
 
 impl PaneRestore {
+    /// Fills the captured argv from anything but a sample.
+    pub(crate) fn set_foreground(&mut self, argv: Option<Vec<String>>) {
+        self.foreground = argv;
+        self.sampled_in = None;
+    }
+
     /// Drops the armed one-shot capture, keeping the sticky override armed.
     pub fn disarm_foreground(&mut self) {
         self.pending_foreground = None;

@@ -17,6 +17,7 @@
 //! line quoted for another shell; a pane without an argv runs its stored line as it is.
 
 use std::collections::{BTreeSet, HashSet};
+use std::path::Path;
 
 use crate::command_restore::{PaneInput, RestoreInputs, restore_plan, should_restore_in_program};
 use crate::live::lead::{CLAIM_VARIABLE, LeadAttachment, NONCE_VARIABLE, RECLAIM_VARIABLE};
@@ -183,7 +184,7 @@ fn resolve_seed_in(
             requested_wait: launch.wait,
         }
     } else {
-        let capture = session.take_pending_foreground(pane);
+        let capture = take_capture(session, pane);
         let shell = session
             .shell_profile_for(pane)
             .map(|profile| profile.executable.as_str());
@@ -237,6 +238,22 @@ fn resolve_seed_in(
     }
 }
 
+/// Takes the captured argv armed for pane `pane`, dropped when the pane's directory is gone (upstream's
+/// `dropCaptureWithoutDirectory`): the pane then starts in the home directory, where a captured `rm -rf build` must
+/// not run.
+fn take_capture(session: &mut Session, pane: StatusPane) -> Option<Vec<String>> {
+    let capture = session.take_pending_foreground(pane)?;
+    if Path::new(session.cwd_for(pane)).is_dir() {
+        return Some(capture);
+    }
+    tracing::info!(
+        session = %session.id(),
+        pane = pane.as_str(),
+        "the captured program's directory is gone; it is not started again"
+    );
+    None
+}
+
 /// Pane `pane`'s seed under the wrapped live disposition `configuration` (upstream's `ZmxLaunch.surfaceSeed` and
 /// `LaunchSeed.swift`): the attach, carrying the pane's captured argv as the payload a new daemon runs, which returns
 /// to the login shell, else the pane's own creation command, which the pane ends with ([`Creation::EndingPane`]). The
@@ -251,7 +268,7 @@ pub fn resolve_live_seed(
     configuration: &Configuration,
 ) -> LaunchSeed {
     let suppressed = policy.suppressed_daemons.contains(&configuration.daemon_name);
-    let captured = session.take_pending_foreground(pane);
+    let captured = take_capture(session, pane);
     let replay = captured.filter(|_| !suppressed);
     let pane_command = if replay.is_none() && !suppressed {
         live_creation_command(session, pane, configuration)
@@ -316,7 +333,7 @@ mod tests {
 
     fn session(command: Option<&str>, wait: bool, restored: bool) -> Session {
         let mut session = Session::new(SessionSeed {
-            initial_cwd: "/tmp".to_owned(),
+            initial_cwd: std::env::temp_dir().to_string_lossy().into_owned(),
             ..SessionSeed::default()
         });
         session.launch.command = command.map(str::to_owned);
@@ -401,6 +418,32 @@ mod tests {
                 Some(PaneInput::Line("echo !".into()))
             );
         }
+    }
+
+    // a captured command whose directory was deleted ran in the home directory
+    #[test]
+    fn a_capture_is_dropped_when_its_directory_is_gone_and_the_creation_command_still_runs() {
+        let removed = tempfile::tempdir().unwrap();
+        let mut gone = session(None, false, true);
+        gone.set_current_cwd(removed.path().to_str().unwrap());
+        drop(removed);
+        let rerun = policy(true, &[]);
+        let rm = argv(&["rm", "-rf", "build"]);
+        gone.restore.pending_foreground = Some(rm.clone());
+        assert_eq!(resolve_seed(&mut gone, StatusPane::Left, &rerun), LaunchSeed::default());
+
+        gone.launch.command = Some("htop".to_owned());
+        gone.restore.pending_foreground = Some(rm.clone());
+        assert_eq!(
+            resolve_seed(&mut gone, StatusPane::Left, &rerun).command.as_deref(),
+            Some("htop")
+        );
+        assert_eq!(gone.restore.pending_foreground, None);
+
+        gone.restore.pending_foreground = Some(rm);
+        let seed = resolve_live_seed(&mut gone, StatusPane::Left, &rerun, &wrapped());
+        let command = seed.command.unwrap();
+        assert!(command.contains("htop") && !command.contains("build"), "{command}");
     }
 
     #[test]

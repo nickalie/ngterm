@@ -16,6 +16,7 @@ pub(crate) mod dashboard;
 pub(crate) mod debug;
 pub(crate) mod detach;
 pub(crate) mod font;
+pub(crate) mod foreground_autosave;
 pub(crate) mod headless;
 pub(crate) mod hooks;
 pub(crate) mod hud;

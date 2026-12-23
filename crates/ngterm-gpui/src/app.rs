@@ -19,6 +19,7 @@ use ngterm_app::launch_trace::{self, Stage};
 use ngterm_core::first_run::FirstRunWelcome;
 use ngterm_core::paths::{self, Env, ProcessEnv};
 use ngterm_core::persist::{LibraryPersistence, SettingsStore};
+use ngterm_core::restore::autosave::{UI_TEST_SECONDS, autosave_interval};
 use ngterm_core::{Core, CoreConfig, CoreState};
 use ngterm_host::MainLoop;
 use ngterm_proto::{AppIdentity, Request};
@@ -379,6 +380,10 @@ fn start(cx: &mut App, launch: Launch, main_loop: Arc<GpuiMainLoop<AppState>>, p
     // `remotes.conf` is read at launch (`install_launch_hosts`); from here its edits are followed, and the remote links
     // retried when the network comes back or the machine wakes
     post(&poster, AppState::watch_remotes);
+    let autosave = autosave_interval(std::env::var(UI_TEST_SECONDS).ok().as_deref());
+    post(&poster, move |state: &mut AppState| {
+        state.arm_foreground_autosave(autosave);
+    });
     crate::remote::observe_links(poster.clone());
     desktop.follow(&poster);
     // the last window closing quits, as in the GTK build

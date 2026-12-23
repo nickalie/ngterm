@@ -16,7 +16,7 @@ use super::background::PaneBackgrounds;
 use super::companions::SessionContent;
 use super::companions::regrouped_companions;
 use super::page_snapshot::{restore_pages, restore_row_page, session_pages};
-use super::pane::{SplitAxis, clamp_split_ratio};
+use super::pane::{SplitAxis, StatusPane, clamp_split_ratio};
 use super::recency::{RECENCY_LIMIT, RecencyStack};
 use super::session::{Session, SessionSeed};
 use super::store::{AppStore, SIDEBAR_WIDTH_DEFAULT, clamp_sidebar_width};
@@ -274,8 +274,8 @@ pub fn session_snapshot(session: &Session) -> SessionSnapshot {
         split_cwd: session.split_cwd.clone().or_else(|| session.initial_split_cwd.clone()),
         split_ratio: session.split.ratio,
         flagged: Some(session.flagged),
-        foreground_command: session.restore.foreground.clone(),
-        split_foreground_command: session.split_restore.foreground.clone(),
+        foreground_command: session.saved_foreground(StatusPane::Left).cloned(),
+        split_foreground_command: session.saved_foreground(StatusPane::Right).cloned(),
         shell_profile: session.shell_profile.clone(),
         split_shell_profile: session.split_shell_profile.clone(),
         initial_command: session.launch.command.clone(),
@@ -413,24 +413,34 @@ pub fn session_from_snapshot(snapshot: &SessionSnapshot, launch_restore: bool, h
     };
     session.restore.command.clone_from(&snapshot.restore_command);
     if launch_restore {
-        session
-            .restore
-            .pending_foreground
-            .clone_from(&snapshot.foreground_command);
-        session.restore.pending_command.clone_from(&snapshot.restore_command);
-        if has_split {
-            session
-                .split_restore
-                .pending_foreground
-                .clone_from(&snapshot.split_foreground_command);
-            session
-                .split_restore
-                .pending_command
-                .clone_from(&session.split_restore.command);
-        }
+        arm_launch_restore(&mut session, snapshot);
     }
     restore_pages(&mut session, snapshot.pages.as_deref().unwrap_or_default(), home);
     session
+}
+
+/// Arms what the panes run again in this launch: the captured command and the pinned one.
+fn arm_launch_restore(session: &mut Session, snapshot: &SessionSnapshot) {
+    session
+        .restore
+        .pending_foreground
+        .clone_from(&snapshot.foreground_command);
+    session.restore.pending_command.clone_from(&snapshot.restore_command);
+    if !session.split.exists {
+        return;
+    }
+    session
+        .split_restore
+        .pending_foreground
+        .clone_from(&snapshot.split_foreground_command);
+    if snapshot.split_foreground_command.is_some() {
+        // without a directory of its own the split would start wherever the main pane is once it is shown
+        session.initial_split_cwd.get_or_insert_with(|| snapshot.cwd.clone());
+    }
+    session
+        .split_restore
+        .pending_command
+        .clone_from(&session.split_restore.command);
 }
 
 #[cfg(test)]

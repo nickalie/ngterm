@@ -1,0 +1,402 @@
+//! The running commands' autosave (upstream's `AppDelegateCaptureTests` over `ForegroundAutosave`, #1223), and what a
+//! launch after a crash finds.
+
+use std::path::Path;
+use std::sync::Arc;
+
+use ngterm_host::Surface;
+use ngterm_host::fakes::{FakeProcessTable, FakeSessionHost, FakeSurface};
+use ngterm_proto::command::RestoreCmd;
+use ngterm_proto::{Args, Command};
+use uuid::Uuid;
+
+use super::live::{Live, begin_restart, finish_restart_as, install as install_live, live, resources};
+use super::restore::{install, persistent_core, settings, stat};
+use super::send;
+use crate::Core;
+use crate::command_restore::PaneInput;
+use crate::live::daemon_name;
+use crate::model::{Session, StatusPane};
+use crate::persist::{PersistenceStore, RestoreMode, SessionSnapshot};
+use crate::restore::mode::RestoreLaunchDecision;
+
+const SHELL: i32 = 100;
+const JOB: i32 = 101;
+
+struct App {
+    dir: tempfile::TempDir,
+    /// Where the pane starts.
+    cwd: tempfile::TempDir,
+    core: Core,
+    session: Uuid,
+    table: FakeProcessTable,
+}
+
+fn argv(parts: &[&str]) -> Vec<String> {
+    parts.iter().map(|part| (*part).to_owned()).collect()
+}
+
+fn path(dir: &tempfile::TempDir) -> String {
+    dir.path().to_str().unwrap().to_owned()
+}
+
+/// A shell and the `make deploy` it runs in `cwd`.
+fn processes(cwd: &Path) -> FakeProcessTable {
+    let table = FakeProcessTable::default();
+    table.insert(stat(SHELL, 1, SHELL, SHELL), Some(&["sh"]));
+    table.insert(stat(JOB, SHELL, JOB, SHELL), Some(&["make", "deploy"]));
+    table.set_working_directory(JOB, cwd.to_str().unwrap());
+    table.set_terminal_foreground(SHELL, JOB);
+    table
+}
+
+fn launched(dir: &Path, mode: RestoreMode) -> (Core, Uuid) {
+    let mut core = persistent_core(dir, settings(mode));
+    core.set_restore_launch(RestoreLaunchDecision::new(mode, None));
+    let session = core.library().all_open_sessions()[0].id();
+    (core, session)
+}
+
+fn app(mode: RestoreMode) -> App {
+    let dir = tempfile::tempdir().unwrap();
+    let cwd = tempfile::tempdir().unwrap();
+    let (core, session) = launched(dir.path(), mode);
+    let mut app = App {
+        table: processes(cwd.path()),
+        dir,
+        cwd,
+        core,
+        session,
+    };
+    let start = path(&app.cwd);
+    app.model().set_current_cwd(&start);
+    app
+}
+
+impl App {
+    fn model(&mut self) -> &mut Session {
+        let store = self.core.library_mut().store_for_session_mut(self.session);
+        store.and_then(|store| store.session_mut(self.session)).unwrap()
+    }
+
+    fn runs(&mut self, group: Option<i32>) {
+        let group = group.map(|group| u32::try_from(group).unwrap());
+        install(&mut self.core, self.session, group);
+    }
+
+    fn pass(&mut self) {
+        if let Some(job) = self.core.foreground_sample_job() {
+            let samples = job.read(&self.table);
+            self.core.record_foreground_samples(samples);
+        }
+    }
+
+    fn saved(&self) -> SessionSnapshot {
+        let window = self.core.library().open_ids()[0];
+        let name = crate::pane_env::uuid_string(window);
+        let store = PersistenceStore::new(self.dir.path().join("windows").join(format!("{name}.json")));
+        store.load().workspaces[0].sessions[0].clone()
+    }
+
+    /// A launch on the same state after a crash: nothing of this run is written any more.
+    fn crash(self, mode: RestoreMode) -> Self {
+        let (core, session) = launched(self.dir.path(), mode);
+        Self { core, session, ..self }
+    }
+}
+
+#[test]
+fn a_crash_brings_a_sampled_command_back_in_its_directory() {
+    let mut app = app(RestoreMode::Rerun);
+    app.runs(Some(JOB));
+    app.pass();
+    assert_eq!(app.saved().foreground_command, Some(argv(&["make", "deploy"])));
+
+    let mut app = app.crash(RestoreMode::Rerun);
+    app.core.wake_shown_sessions();
+    let session = app.session;
+    let token = install(&mut app.core, session, None);
+    let seed = app.core.request_pane_spawn(session, &token).unwrap();
+    assert_eq!(seed.initial_input, Some(PaneInput::Replay(argv(&["make", "deploy"]))));
+    let start = path(&app.cwd);
+    assert_eq!(app.model().effective_cwd(), start);
+}
+
+#[test]
+fn a_failed_lookup_keeps_the_sample_and_an_idle_shell_clears_it() {
+    let mut app = app(RestoreMode::Rerun);
+    app.runs(Some(JOB));
+    app.pass();
+    app.runs(None);
+    app.pass();
+    assert!(app.core.save_all());
+    app.core.library_mut().is_terminating = false;
+    assert_eq!(app.saved().foreground_command, Some(argv(&["make", "deploy"])));
+
+    app.runs(Some(SHELL));
+    app.pass();
+    assert_eq!(app.saved().foreground_command, None);
+}
+
+#[test]
+fn a_program_outside_its_panes_directory_is_not_sampled() {
+    let mut app = app(RestoreMode::Rerun);
+    app.runs(Some(JOB));
+    app.pass();
+    let elsewhere = tempfile::tempdir().unwrap();
+    app.table.set_working_directory(JOB, &path(&elsewhere));
+    app.pass();
+    assert_eq!(app.saved().foreground_command, None);
+
+    // the same command after a move away and back is written again
+    app.table = processes(app.cwd.path());
+    app.pass();
+    app.model().set_current_cwd(&path(&elsewhere));
+    let window = app.core.library().open_ids()[0];
+    assert!(app.core.save_window_checked(window));
+    assert_eq!(app.saved().foreground_command, None);
+    let start = path(&app.cwd);
+    app.model().set_current_cwd(&start);
+    app.pass();
+    assert_eq!(app.saved().foreground_command, Some(argv(&["make", "deploy"])));
+}
+
+#[cfg(unix)]
+#[test]
+fn a_directory_reached_through_a_link_is_the_panes_own() {
+    let mut app = app(RestoreMode::Rerun);
+    let link = app.dir.path().join("link");
+    std::os::unix::fs::symlink(app.cwd.path(), &link).unwrap();
+    app.model().set_current_cwd(link.to_str().unwrap());
+    app.runs(Some(JOB));
+    app.pass();
+    assert_eq!(app.saved().foreground_command, Some(argv(&["make", "deploy"])));
+}
+
+#[test]
+fn a_pass_writes_only_a_change_and_retries_a_failed_write() {
+    let mut app = app(RestoreMode::Rerun);
+    app.runs(Some(JOB));
+    app.pass();
+    let windows = app.dir.path().join("windows");
+    std::fs::remove_dir_all(&windows).unwrap();
+    app.pass();
+    assert!(!windows.exists(), "nothing changed, so nothing is written");
+
+    std::fs::write(&windows, "in the way").unwrap();
+    app.runs(Some(SHELL));
+    app.pass();
+    std::fs::remove_file(&windows).unwrap();
+    app.pass();
+    assert_eq!(app.saved().foreground_command, None);
+    assert!(windows.exists(), "the write that failed is made again");
+}
+
+#[test]
+fn the_fresh_shell_mode_reads_nothing_and_drops_the_samples() {
+    let mut app = app(RestoreMode::Rerun);
+    app.runs(Some(JOB));
+    app.pass();
+    let job = app.core.foreground_sample_job().unwrap();
+    assert!(app.core.save_restore_mode(RestoreMode::None));
+    app.core.record_foreground_samples(job.read(&app.table));
+    assert!(app.core.foreground_sample_job().is_none());
+    assert_eq!(app.saved().foreground_command, None);
+}
+
+#[test]
+fn a_clear_overtakes_the_pass_that_reads_and_lasts_until_the_next() {
+    let mut app = app(RestoreMode::Rerun);
+    app.runs(Some(JOB));
+    let job = app.core.foreground_sample_job().unwrap();
+    let clear = send(
+        &mut app.core,
+        Command::Restore(RestoreCmd::Clear),
+        None,
+        Args::default(),
+    );
+    assert!(clear.ok);
+    app.core.record_foreground_samples(job.read(&app.table));
+    assert_eq!(app.saved().foreground_command, None);
+    app.pass();
+    assert_eq!(app.saved().foreground_command, Some(argv(&["make", "deploy"])));
+}
+
+#[test]
+fn a_quit_overtakes_the_pass_that_reads() {
+    let mut app = app(RestoreMode::Rerun);
+    app.runs(Some(JOB));
+    let job = app.core.foreground_sample_job().unwrap();
+    app.core.library_mut().is_terminating = true;
+    app.core.record_foreground_samples(job.read(&app.table));
+    assert!(app.core.foreground_sample_job().is_none());
+    assert_eq!(app.model().restore.foreground, None);
+}
+
+/// ngterm's lazy restore: a pane nobody showed since the launch still waits with its command, so a second crash must
+/// not lose it, and once it runs the file lets it go.
+#[test]
+fn a_pane_that_did_not_start_keeps_its_saved_command_until_it_starts() {
+    let mut app = app(RestoreMode::Rerun);
+    app.runs(Some(JOB));
+    app.pass();
+    let mut app = app.crash(RestoreMode::Rerun);
+    assert_eq!(app.saved().foreground_command, None, "the launch took it off the file");
+    app.pass();
+    assert_eq!(app.saved().foreground_command, Some(argv(&["make", "deploy"])));
+
+    let mut app = app.crash(RestoreMode::Rerun);
+    app.pass();
+    let session = app.session;
+    app.core.wake_shown_sessions();
+    let token = install(&mut app.core, session, None);
+    assert!(
+        app.core
+            .request_pane_spawn(session, &token)
+            .unwrap()
+            .initial_input
+            .is_some()
+    );
+    let _ = app.core.commit();
+    assert_eq!(app.saved().foreground_command, None);
+}
+
+#[test]
+fn a_dormant_pane_granted_later_leaves_the_file_too() {
+    let mut app = app(RestoreMode::Rerun);
+    app.runs(Some(JOB));
+    app.pass();
+    let mut app = app.crash(RestoreMode::Rerun);
+    app.pass();
+    let session = app.session;
+    let token = install(&mut app.core, session, None);
+    assert_eq!(app.core.request_pane_spawn(session, &token), None, "dormant");
+    app.core.wake_session(session);
+    assert_eq!(app.core.take_spawn_grants().len(), 1);
+    let _ = app.core.commit();
+    assert_eq!(app.saved().foreground_command, None);
+}
+
+/// A live app: the main pane's terminal attached, the split hidden since the launch with none, each running
+/// `make deploy` in its session server.
+fn live_app() -> (App, Arc<FakeSessionHost>, tempfile::TempDir) {
+    let mut app = app(RestoreMode::Live);
+    let host = Arc::new(FakeSessionHost::new());
+    let resources = resources();
+    install_live(&mut app.core, &host, resources.path(), RestoreMode::Live);
+    let split = Uuid::new_v4();
+    let session = app.model();
+    session.split.exists = true;
+    session.split_pane_identity = Some(split);
+    let left = session.pane_identity;
+    session.surface.replace(Box::new(
+        FakeSurface::new(crate::pane_env::uuid_string(left)).with_live_session(true),
+    ));
+    for pane in [left, split] {
+        host.set_record(&daemon_name(pane), Some(1), Some(SHELL), None);
+    }
+    (app, host, resources)
+}
+
+#[test]
+fn live_panes_are_sampled_through_their_sessions_a_split_with_no_terminal_too() {
+    let (mut app, host, _resources) = live_app();
+    app.pass();
+    let saved = app.saved();
+    assert_eq!(saved.foreground_command, Some(argv(&["make", "deploy"])));
+    assert_eq!(saved.split_foreground_command, Some(argv(&["make", "deploy"])));
+
+    host.fail_list("the server is gone");
+    app.pass();
+    assert_eq!(app.saved(), saved, "a failed listing changes nothing");
+}
+
+#[test]
+fn a_quit_reads_a_split_with_no_terminal_through_its_live_session() {
+    let (mut app, _host, _resources) = live_app();
+    app.model().split_restore.pending_foreground = Some(argv(&["previous", "run"]));
+    app.core.set_process_table(Box::new(processes(app.cwd.path())), None);
+    app.core.capture_on_exit();
+    assert_eq!(app.model().split_restore.foreground, Some(argv(&["make", "deploy"])));
+
+    let idle = processes(app.cwd.path());
+    idle.set_terminal_foreground(SHELL, SHELL);
+    app.core.set_process_table(Box::new(idle), None);
+    app.core.capture_on_exit();
+    assert_eq!(
+        app.model().split_restore.foreground,
+        None,
+        "what the session runs now wins over the previous run's command"
+    );
+}
+
+#[test]
+fn a_split_hidden_outside_live_is_left_out() {
+    let mut app = app(RestoreMode::Rerun);
+    app.runs(Some(SHELL));
+    let split = Uuid::new_v4();
+    let session = app.model();
+    session.split.exists = true;
+    session.split_pane_identity = Some(split);
+    let terminal = FakeSurface::new("split");
+    terminal.probe().set_realized(true);
+    terminal.probe().set_foreground_pid(Some(101));
+    assert!(terminal.is_realized());
+    session.split_surface.replace(Box::new(terminal));
+    app.pass();
+    assert_eq!(app.saved().split_foreground_command, None);
+    app.model().split.shown = true;
+    app.pass();
+    assert_eq!(app.saved().split_foreground_command, Some(argv(&["make", "deploy"])));
+}
+
+#[test]
+fn a_ui_test_shortens_the_five_minutes() {
+    use std::time::Duration;
+
+    use crate::restore::autosave::{AUTOSAVE_INTERVAL, autosave_interval};
+    assert_eq!(AUTOSAVE_INTERVAL, Duration::from_mins(5));
+    for unusable in [None, Some(""), Some("0"), Some("soon")] {
+        assert_eq!(autosave_interval(unusable), AUTOSAVE_INTERVAL);
+    }
+    assert_eq!(autosave_interval(Some("2")), Duration::from_secs(2));
+}
+
+/// The pass read the old program while the restart ran: it must not give that program back to the new pane.
+#[test]
+fn a_pane_restart_clears_the_command_and_overtakes_the_pass_that_reads() {
+    let cwd = tempfile::tempdir().unwrap();
+    let mut live = live();
+    assert!(live.core().save_restore_mode(RestoreMode::Live));
+    let id = live.session;
+    let session = live.fixture.store_mut().unwrap().session_mut(id).unwrap();
+    session.set_current_cwd(cwd.path().to_str().unwrap());
+    live.host
+        .set_record(&daemon_name(live.left), Some(1), Some(SHELL), None);
+    let table = processes(cwd.path());
+    let samples = live.core().foreground_sample_job().unwrap().read(&table);
+    live.core().record_foreground_samples(samples);
+    let saved = |live: &Live| live.fixture.store().session(id).unwrap().restore.foreground.clone();
+    assert_eq!(saved(&live), Some(argv(&["make", "deploy"])));
+
+    let reading = live.core().foreground_sample_job().unwrap().read(&table);
+    let restart = begin_restart(&mut live);
+    assert!(finish_restart_as(&mut live, restart, 200).ok);
+    live.core().record_foreground_samples(reading);
+    assert_eq!(saved(&live), None);
+}
+
+#[test]
+fn a_replaced_program_leaves_no_command_behind() {
+    let mut app = app(RestoreMode::Rerun);
+    app.runs(Some(JOB));
+    app.pass();
+    let session = app.session;
+    app.core
+        .library_mut()
+        .store_for_session_mut(session)
+        .unwrap()
+        .clear_pane_owned_state(session, StatusPane::Left);
+    let _ = app.core.commit();
+    assert_eq!(app.saved().foreground_command, None);
+}

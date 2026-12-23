@@ -582,7 +582,7 @@ mod tests {
         let first = library.active_window_id().unwrap();
         let work = library.new_window(Some("work"));
         let parked = library.new_window(Some("parked"));
-        assert!(persistence.save_all_checked(&library));
+        assert!(persistence.save_all_checked(&mut library));
         library.close_window(parked);
         library.frontmost_window_id = Some(first);
         let _ = library.drain_effects();

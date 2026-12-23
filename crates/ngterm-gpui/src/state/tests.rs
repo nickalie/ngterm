@@ -3959,3 +3959,74 @@ fn a_written_screen_file_keeps_its_page_over_an_open_rule() {
     assert!(opener_runs(&state).is_empty());
     assert_eq!(text_page(&state, session), Some((raw, None)));
 }
+
+/// The pass a crash needs: each one arms the next, reads off the loop and writes the pane's program.
+#[cfg(unix)]
+#[test]
+fn the_running_commands_autosave_writes_a_panes_program_and_arms_the_next_pass() {
+    use std::os::unix::process::CommandExt;
+
+    let dir = short_tempdir();
+    let mut persistence = LibraryPersistence::new(dir.path());
+    let library = persistence.bootstrap("/home/u");
+    let window = library.active_window_id().unwrap();
+    let mut core = core(library, Some(persistence));
+    core.set_restore_launch(ngterm_core::restore::mode::RestoreLaunchDecision::new(
+        ngterm_core::persist::RestoreMode::Rerun,
+        None,
+    ));
+    assert!(
+        core.change_settings(ngterm_core::settings_model::SettingsChange::General(
+            ngterm_core::settings_model::GeneralChange::RestoreMode(ngterm_core::persist::RestoreMode::Rerun),
+        ))
+    );
+    let mut state = AppState::new(core);
+    let (main_loop, _kept) = record(&mut state);
+    let mut program = std::process::Command::new("sleep")
+        .arg("600")
+        .current_dir(dir.path())
+        .process_group(0)
+        .spawn()
+        .unwrap();
+    let surface = FakeSurface::new("pane");
+    surface.probe().set_realized(true);
+    surface.probe().set_foreground_pid(Some(program.id()));
+    let store = state.core.library_mut().store_mut(window).unwrap();
+    let id = store.sessions().next().unwrap().id();
+    let session = store.session_mut(id).unwrap();
+    session.set_current_cwd(dir.path().to_str().unwrap());
+    let _ = session.surface.replace(Box::new(surface));
+
+    let interval = Duration::from_mins(5);
+    state.arm_foreground_autosave(interval);
+    let (delay, pass) = main_loop.take().pop().unwrap();
+    assert_eq!(delay, Some(interval));
+    pass(&mut state);
+    let mut delays = Vec::new();
+    let deadline = std::time::Instant::now() + Duration::from_secs(30);
+    while delays.len() < 2 && std::time::Instant::now() < deadline {
+        for (delay, task) in main_loop.take() {
+            delays.push(delay);
+            if delay.is_none() {
+                task(&mut state);
+            }
+        }
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    program.kill().unwrap();
+    program.wait().unwrap();
+    assert_eq!(delays, [Some(interval), None], "the next pass, then what this one read");
+    let file = dir
+        .path()
+        .join("windows")
+        .join(format!("{}.json", ngterm_core::pane_env::uuid_string(window)));
+    let saved: serde_json::Value = serde_json::from_str(&std::fs::read_to_string(file).unwrap()).unwrap();
+    assert_eq!(
+        saved["workspaces"][0]["sessions"][0]["foregroundCommand"],
+        serde_json::json!(["sleep", "600"])
+    );
+
+    state.quitting = true;
+    state.save_running_commands(interval);
+    assert!(main_loop.take().is_empty(), "a quit ends the passes");
+}

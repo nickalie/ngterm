@@ -38,12 +38,15 @@
 //! `cmd.exe /D /S /C`, which has no job control: the stand-in is then that wrapper, so the `tree` looks past it
 //! ([`is_command_wrapper`]) and the capture refuses it, as it refuses `/bin/sh -c`.
 
+use std::path::Path;
+
 use ngterm_host::{ProcessTable, Surface};
 
 use crate::command_restore::{
     PaneForeground, ProcessGroupMember, group_descent_candidates, is_command_wrapper, pane_foreground,
 };
-use crate::model::{Session, SessionContent};
+use crate::model::{Session, SessionContent, StatusPane};
+use crate::pane_env::uuid_string;
 
 /// A live pane's foreground group by its pane token.
 pub type LiveGroup<'a> = &'a dyn Fn(&str) -> Option<i32>;
@@ -159,6 +162,25 @@ impl<'a> ForegroundReader<'a> {
         }
     }
 
+    /// [`ForegroundReader::command`] of a program that runs in `directory` (upstream's `ForegroundProcess.program`),
+    /// which is where a launch would start it again.
+    #[must_use]
+    pub fn command_running_in(&self, pgid: i32, directory: &str) -> Option<Vec<String>> {
+        let argv = self.command(pgid)?;
+        let running = self.table.working_directory(pgid)?;
+        same_directory(&running, directory).then_some(argv)
+    }
+
+    /// The foreground group of the live session of pane `role` of `session`, which has no terminal of its own yet.
+    fn unshown_live_group(&self, session: &Session, role: StatusPane) -> Option<i32> {
+        let identity = match role {
+            StatusPane::Left => session.pane_identity,
+            StatusPane::Right => session.split_pane_identity?,
+            StatusPane::Scratch => return None,
+        };
+        self.live?(&uuid_string(identity))
+    }
+
     /// [`ForegroundReader::running`] for a terminal: its foreground group as libghostty reports it.
     #[must_use]
     pub fn running_in(&self, surface: &dyn Surface) -> Option<PaneForeground> {
@@ -177,6 +199,28 @@ fn foreground_group(surface: &dyn Surface) -> Option<i32> {
     surface.foreground_pid().and_then(|pid| i32::try_from(pid).ok())
 }
 
+/// Whether two paths name one directory. The system reports a resolved path, and a shell the one it was given, through
+/// links and in the typed letter case.
+fn same_directory(one: &str, other: &str) -> bool {
+    one == other
+        || match (directory_identity(Path::new(one)), directory_identity(Path::new(other))) {
+            (Some(one), Some(other)) => one == other,
+            _ => false,
+        }
+}
+
+#[cfg(unix)]
+fn directory_identity(path: &Path) -> Option<(u64, u64)> {
+    use std::os::unix::fs::MetadataExt;
+    let metadata = path.metadata().ok()?;
+    Some((metadata.dev(), metadata.ino()))
+}
+
+#[cfg(not(unix))]
+fn directory_identity(path: &Path) -> Option<std::path::PathBuf> {
+    path.canonicalize().ok()
+}
+
 /// How a capture treats the slots of panes it cannot read.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum CaptureKind {
@@ -188,9 +232,41 @@ pub enum CaptureKind {
     OnDemand,
 }
 
+/// Whether `session`'s panes are captured: a local terminal session's.
+pub(crate) fn is_captured(session: &Session) -> bool {
+    session.is_persistable() && session.content() == SessionContent::Terminal
+}
+
+/// Whether pane `role` of `session` exists with no terminal started for it yet.
+pub(crate) fn waits_for_terminal(session: &Session, role: StatusPane) -> bool {
+    let exists = role == StatusPane::Left || session.split.exists;
+    exists
+        && session
+            .pane_slot(role)
+            .get()
+            .is_none_or(|surface| !surface.is_realized() && !surface.is_live_session())
+}
+
+/// The terminal of pane `role` that a capture reads: a hidden split's only when it is live.
+pub(crate) fn captured_surface(session: &Session, role: StatusPane) -> Option<&dyn Surface> {
+    session
+        .pane_slot(role)
+        .get()
+        .filter(|surface| role == StatusPane::Left || session.split.shown || surface.is_live_session())
+}
+
+/// The argv an exit capture keeps for a pane it cannot read.
+fn armed(session: &Session, role: StatusPane, kind: CaptureKind) -> Option<Vec<String>> {
+    session
+        .pane_restore(role)
+        .filter(|_| kind == CaptureKind::Exit)
+        .and_then(|restore| restore.pending_foreground.clone())
+}
+
 /// Captures the foreground program of every pane of `sessions` into its persisted slot for the next save (upstream's
 /// `captureForegroundCommands`): the primary, and the split while it is shown. Remote sessions, whose terminals are
-/// never saved, are skipped. `time_remaining` bounds an exit capture; once it answers false, the rest read nothing.
+/// never saved, are skipped. An exit capture reads a pane with no terminal yet through its live session, whose answer
+/// wins over the armed argv of the previous run, an idle shell included. `time_remaining` bounds an exit capture; once it answers false, the rest read nothing.
 /// How many slots a read actually filled, which is what `restore.capture` reports.
 pub fn capture_foreground_commands<'s>(
     sessions: impl IntoIterator<Item = &'s mut Session>,
@@ -199,28 +275,23 @@ pub fn capture_foreground_commands<'s>(
     time_remaining: &dyn Fn() -> bool,
 ) -> usize {
     let mut captured = 0;
-    let terminal = |session: &&mut Session| session.is_persistable() && session.content() == SessionContent::Terminal;
-    for session in sessions.into_iter().filter(terminal) {
-        let (pending, pending_split) = match kind {
-            CaptureKind::Exit => (
-                session.restore.pending_foreground.clone(),
-                session.split_restore.pending_foreground.clone(),
-            ),
-            CaptureKind::OnDemand => (None, None),
-        };
-        let read = session
-            .surface
-            .get()
-            .and_then(|surface| time_remaining().then(|| reader.command_in(surface)).flatten());
-        captured += usize::from(read.is_some());
-        session.restore.foreground = read.or(pending);
-        let shown_split = session
-            .split_surface
-            .get()
-            .filter(|split| session.split.shown || split.is_live_session());
-        let read = shown_split.and_then(|split| time_remaining().then(|| reader.command_in(split)).flatten());
-        captured += usize::from(read.is_some());
-        session.split_restore.foreground = read.or(pending_split);
+    for session in sessions.into_iter().filter(|session| is_captured(session)) {
+        for role in [StatusPane::Left, StatusPane::Right] {
+            let unshown = (kind == CaptureKind::Exit && waits_for_terminal(session, role) && time_remaining())
+                .then(|| reader.unshown_live_group(session, role))
+                .flatten();
+            let (read, pending) = if let Some(group) = unshown {
+                (reader.command_running_in(group, session.cwd_for(role)), None)
+            } else {
+                let read = captured_surface(session, role)
+                    .and_then(|surface| time_remaining().then(|| reader.command_in(surface)).flatten());
+                (read, armed(session, role, kind))
+            };
+            captured += usize::from(read.is_some());
+            if let Some(restore) = session.pane_restore_mut(role) {
+                restore.set_foreground(read.or(pending));
+            }
+        }
     }
     captured
 }

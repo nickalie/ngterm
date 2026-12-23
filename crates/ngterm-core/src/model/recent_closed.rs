@@ -210,7 +210,7 @@ impl AppStore {
                 workspace_name: place.workspace_name.to_owned(),
                 workspace_index: place.workspace_index,
                 session_index: place.session_index,
-                snapshot: session_snapshot(session),
+                snapshot: recorded_session(session),
                 companions: (!companions.is_empty()).then_some(companions),
                 root: root.then_some(true),
             }),
@@ -227,7 +227,11 @@ impl AppStore {
         focus_member: bool,
         id: Uuid,
     ) {
-        let snapshot = workspace_snapshot(workspace);
+        let mut snapshot = workspace_snapshot(workspace);
+        snapshot
+            .sessions
+            .iter_mut()
+            .for_each(SessionSnapshot::drop_captured_commands);
         let count = snapshot.sessions.len();
         let restorable = selected.filter(|id| snapshot.sessions.iter().any(|session| session.id == *id));
         self.record_recent_closed(RecentClosedItem {
@@ -614,6 +618,13 @@ pub(crate) fn recorded_companions(companions: &[&Session]) -> Vec<SessionSnapsho
     companions
         .iter()
         .filter(|companion| companion.is_persistable())
-        .map(|companion| session_snapshot(companion))
+        .map(|companion| recorded_session(companion))
         .collect()
+}
+
+/// What an Open Recent entry writes for `session`: no captured command, as a reopen never replays one.
+fn recorded_session(session: &Session) -> SessionSnapshot {
+    let mut snapshot = session_snapshot(session);
+    snapshot.drop_captured_commands();
+    snapshot
 }

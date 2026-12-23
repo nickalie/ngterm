@@ -328,9 +328,9 @@ fn a_legacy_state_dir_launches_with_its_legacy_fields_migrated() {
 #[test]
 fn a_legacy_window_saved_again_drops_its_legacy_keys_and_keeps_the_tree() {
     let dir = state_from("legacy").unwrap();
-    let (mut persistence, library) = launch(dir.path());
+    let (mut persistence, mut library) = launch(dir.path());
     let window = id(LEGACY_WINDOW);
-    assert!(persistence.save_window(&library, window));
+    assert!(persistence.save_window(&mut library, window));
     let text = fs::read_to_string(window_store(dir.path(), window).path()).unwrap();
     assert!(!text.contains("\"focusedWorkspaceID\""), "{text}");
     let again = window_store(dir.path(), window).load_checked().unwrap();
@@ -729,13 +729,13 @@ fn a_launch_arms_the_capture_in_memory_and_strips_it_from_disk() {
     let (dir, _) = fresh().unwrap();
     let (window, session) = (Uuid::new_v4(), Uuid::new_v4());
     one_open_window(dir.path(), window, captured(session)).unwrap();
-    let (mut persistence, library) = launch(dir.path());
+    let (mut persistence, mut library) = launch(dir.path());
     let armed = library.store(window).unwrap().session(session).unwrap();
     assert_eq!(armed.restore.pending_foreground.as_ref().map(Vec::len), Some(2));
     assert_eq!(armed.split_restore.pending_foreground.as_ref().map(Vec::len), Some(3));
     assert_eq!(armed.restore.foreground, None);
     assert!(
-        persistence.save_window(&library, window),
+        persistence.save_window(&mut library, window),
         "a save before the panes spawn"
     );
     let on_disk = window_store(dir.path(), window).load();
@@ -887,16 +887,16 @@ fn a_selection_save_is_debounced_and_the_latest_one_lands() {
     );
     library.store_mut(window).unwrap().select_session(Some(first));
     let latest = persistence.commit(&mut library).debounced;
-    assert!(!persistence.fire_debounced(&library, early[0]), "superseded");
-    assert!(!persistence.fire_debounced(&library, late[0]), "superseded");
+    assert!(!persistence.fire_debounced(&mut library, early[0]), "superseded");
+    assert!(!persistence.fire_debounced(&mut library, late[0]), "superseded");
     assert_eq!(
         window_store(dir.path(), window).load().selected_session_id,
         Some(second)
     );
-    assert!(persistence.fire_debounced(&library, latest[0]));
+    assert!(persistence.fire_debounced(&mut library, latest[0]));
     assert_eq!(window_store(dir.path(), window).load().selected_session_id, Some(first));
     assert!(
-        !persistence.fire_debounced(&library, latest[0]),
+        !persistence.fire_debounced(&mut library, latest[0]),
         "a debounced save lands once"
     );
 
@@ -905,7 +905,7 @@ fn a_selection_save_is_debounced_and_the_latest_one_lands() {
     library.store_mut(window).unwrap().rename_session(second, "now");
     persistence.commit(&mut library);
     assert!(
-        !persistence.fire_debounced(&library, pending[0]),
+        !persistence.fire_debounced(&mut library, pending[0]),
         "an immediate save covers the pending one"
     );
 }
@@ -953,7 +953,7 @@ fn debounced_saves_come_back_through_the_main_loop_after_the_quiet_window() {
     assert!(fired.iter().all(|(_, at)| at.duration_since(armed_at) >= SAVE_DEBOUNCE));
     let landed: Vec<bool> = armed
         .iter()
-        .map(|save| persistence.fire_debounced(&library, *save))
+        .map(|save| persistence.fire_debounced(&mut library, *save))
         .collect();
     assert_eq!(landed, [false, false, true], "only the latest of a burst writes");
     assert_eq!(
@@ -974,7 +974,7 @@ fn removing_a_window_deletes_its_file_and_drops_its_pending_save() {
     let pending = persistence.commit(&mut library).debounced;
     persistence.remove_window(&mut library, extra);
     persistence.commit(&mut library);
-    assert!(!persistence.fire_debounced(&library, pending[0]));
+    assert!(!persistence.fire_debounced(&mut library, pending[0]));
     assert!(!persistence.window_path(extra).exists());
     assert!(!library.windows().iter().any(|info| info.id == extra));
     let index = WindowsIndex::load(&dir.path().join("windows.json")).unwrap();
@@ -1061,7 +1061,7 @@ fn save_all_checked_flushes_live_state_and_reports_a_failed_write() {
         .set_current_cwd("/changed");
     library.new_window(Some("extra"));
     persistence.commit(&mut library);
-    assert!(persistence.save_all_checked(&library));
+    assert!(persistence.save_all_checked(&mut library));
     let (_, reloaded) = launch(dir.path());
     assert_eq!(
         reloaded.store(window).unwrap().session(session).unwrap().initial_cwd(),
@@ -1069,7 +1069,7 @@ fn save_all_checked_flushes_live_state_and_reports_a_failed_write() {
     );
 
     let _guard = ReadOnly::new(&dir.path().join("windows")).unwrap();
-    assert!(!persistence.save_all_checked(&library));
+    assert!(!persistence.save_all_checked(&mut library));
 }
 
 #[test]
@@ -1084,7 +1084,7 @@ fn a_failed_index_write_is_retried_by_the_next_snapshot_save_that_lands() {
     persistence.commit(&mut library);
     assert!(persistence.index_unsaved());
     fs::remove_dir(&index).unwrap();
-    assert!(persistence.save_window(&library, window));
+    assert!(persistence.save_window(&mut library, window));
     assert!(!persistence.index_unsaved());
     assert_eq!(WindowsIndex::load(&index).unwrap().windows[0].name, "renamed");
 }
@@ -1115,21 +1115,21 @@ fn a_failed_snapshot_save_shows_until_a_save_lands() {
     // a debounced one that fails keeps the mark
     library.store_mut(window).unwrap().set_font_size(session, 20.0);
     let debounced = persistence.commit(&mut library).debounced;
-    assert!(!persistence.fire_debounced(&library, debounced[0]));
+    assert!(!persistence.fire_debounced(&mut library, debounced[0]));
     assert!(persistence.snapshot_unsaved(window));
 
     fs::remove_dir_all(&file).unwrap();
-    assert!(persistence.save_window(&library, window));
+    assert!(persistence.save_window(&mut library, window));
     assert!(!persistence.snapshot_unsaved(window));
 
     // a debounced save that lands clears it too
     block_writes(&file).unwrap();
-    assert!(!persistence.save_window(&library, window));
+    assert!(!persistence.save_window(&mut library, window));
     assert!(persistence.snapshot_unsaved(window));
     fs::remove_dir_all(&file).unwrap();
     library.store_mut(window).unwrap().set_font_size(session, 22.0);
     let debounced = persistence.commit(&mut library).debounced;
-    assert!(persistence.fire_debounced(&library, debounced[0]));
+    assert!(persistence.fire_debounced(&mut library, debounced[0]));
     assert!(!persistence.snapshot_unsaved(window));
     assert_eq!(
         window_store(dir.path(), window).load().workspaces[0].sessions[0].font_size,
@@ -1146,8 +1146,8 @@ fn a_failed_snapshot_save_marks_only_its_own_window() {
     persistence.commit(&mut library);
     block_writes(&persistence.window_path(failing)).unwrap();
 
-    assert!(!persistence.save_window(&library, failing));
-    assert!(persistence.save_window(&library, healthy));
+    assert!(!persistence.save_window(&mut library, failing));
+    assert!(persistence.save_window(&mut library, healthy));
     assert!(persistence.snapshot_unsaved(failing));
     assert!(!persistence.snapshot_unsaved(healthy));
 }
@@ -1161,7 +1161,7 @@ fn a_closed_or_removed_window_forgets_its_failed_save() {
     persistence.commit(&mut library);
     for window in [closing, removing] {
         block_writes(&persistence.window_path(window)).unwrap();
-        assert!(!persistence.save_window(&library, window));
+        assert!(!persistence.save_window(&mut library, window));
     }
 
     persistence.close_window(&mut library, closing);
@@ -1187,9 +1187,9 @@ fn a_failed_rewrite_after_a_failed_strip_leaves_the_window_unmarked() {
     one_open_window(dir.path(), window, captured(session)).unwrap();
     // the strip fails, so the launch asks for a write of the disarmed window, which fails as well
     let guard = ReadOnly::new(&dir.path().join("windows")).unwrap();
-    let (mut persistence, library) = launch(dir.path());
+    let (mut persistence, mut library) = launch(dir.path());
     assert!(!persistence.snapshot_unsaved(window), "upstream makes no such write");
-    assert!(!persistence.save_window(&library, window));
+    assert!(!persistence.save_window(&mut library, window));
     assert!(persistence.snapshot_unsaved(window), "a save after launch marks it");
     drop(guard);
 }
@@ -1399,7 +1399,7 @@ fn a_soft_close_keeps_the_window_file_until_undo_or_finalize() {
         "the file keeps the session through the grace"
     );
     assert!(
-        !persistence.fire_debounced(&library, armed[0]),
+        !persistence.fire_debounced(&mut library, armed[0]),
         "the armed write was dropped"
     );
     assert_eq!(
@@ -1505,7 +1505,7 @@ fn a_remote_window_is_never_seeded_and_keeps_its_source_across_a_relaunch() -> i
         ngterm_core::model::CatalogBinding::Bound
     );
     persistence.commit(&mut library);
-    assert!(persistence.save_window(&library, window));
+    assert!(persistence.save_window(&mut library, window));
     assert!(
         !persistence.window_path(window).exists(),
         "a remote window writes no snapshot, so recovery cannot take its rows for a local window's"
@@ -1530,7 +1530,7 @@ fn a_remote_windows_view_state_is_saved_only_once_its_catalog_arrived_and_goes_w
     let mut library = persistence.bootstrap(HOME);
     let (window, _) = library.new_remote_window("box");
     let view = persistence.remote_view_path(window);
-    persistence.save_window(&library, window);
+    persistence.save_window(&mut library, window);
     assert!(
         !view.exists(),
         "a window that has not seen its catalog keeps the state it will apply"
@@ -1540,7 +1540,7 @@ fn a_remote_windows_view_state_is_saved_only_once_its_catalog_arrived_and_goes_w
     let row = store.add_session(workspace, NewSession::at_cwd("/tmp")).unwrap();
     store.set_font_size(row, 15.0);
     store.catalog_mirrored = true;
-    assert!(persistence.save_window(&library, window));
+    assert!(persistence.save_window(&mut library, window));
     let saved = ngterm_core::remote::catalog::RemoteWindowViewState::load(&view);
     assert_eq!(saved.selected_session_id, Some(row));
     assert_eq!(saved.sessions.get(&row).and_then(|view| view.font_size), Some(15.0));

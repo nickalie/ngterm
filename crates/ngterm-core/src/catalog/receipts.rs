@@ -217,7 +217,7 @@ impl Core {
         let windows = self
             .persistence
             .as_mut()
-            .is_none_or(|persistence| persistence.save_all_checked(&self.library));
+            .is_none_or(|persistence| persistence.save_all_checked(&mut self.library));
         if windows {
             for key in self.catalog.keys() {
                 let open = key.is_none_or(|window| self.library.is_open(window));

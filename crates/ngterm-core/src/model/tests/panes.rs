@@ -538,12 +538,14 @@ fn seeded_swap() -> (AppStore, Uuid, FakeSurfaceProbe, FakeSurfaceProbe) {
     session.restore = PaneRestore {
         command: None,
         foreground: Some(vec!["left".to_owned(), "foreground".to_owned()]),
+        sampled_in: Some("/live-left".to_owned()),
         pending_command: Some("left pending restore".to_owned()),
         pending_foreground: Some(vec!["left".to_owned(), "pending".to_owned()]),
     };
     session.split_restore = PaneRestore {
         command: Some("right restore".to_owned()),
         foreground: Some(vec!["right".to_owned(), "foreground".to_owned()]),
+        sampled_in: Some("/live-right".to_owned()),
         pending_command: None,
         pending_foreground: Some(vec!["right".to_owned(), "pending".to_owned()]),
     };
@@ -606,6 +608,8 @@ fn a_swap_exchanges_the_restore_state_creation_commands_and_backgrounds() {
     assert_eq!(store.swap_panes(id), Ok(()));
     let session = get(&store, id);
     assert_eq!((&session.restore, &session.split_restore), (&right, &left));
+    assert_eq!(session.saved_foreground(StatusPane::Left), right.foreground.as_ref());
+    assert_eq!(session.saved_foreground(StatusPane::Right), left.foreground.as_ref());
     assert_eq!(session.launch.command.as_deref(), Some("right command"));
     assert!(session.launch.wait && !session.split_launch.wait);
     assert_eq!(

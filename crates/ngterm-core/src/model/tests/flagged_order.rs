@@ -477,9 +477,9 @@ fn hidden_selection_flagged_window(ids: &[Uuid; 3]) -> Snapshot {
 fn a_launch_restore_repairs_the_selection_in_the_bootstrap_layouts_order() {
     let dir = tempfile::tempdir().unwrap();
     let mut persistence = LibraryPersistence::new(dir.path());
-    let library = persistence.bootstrap("/home/u");
+    let mut library = persistence.bootstrap("/home/u");
     let window = library.active_window_id().unwrap();
-    assert!(persistence.save_all_checked(&library));
+    assert!(persistence.save_all_checked(&mut library));
     let ids = [Uuid::new_v4(), Uuid::new_v4(), Uuid::new_v4()];
     PersistenceStore::new(persistence.window_path(window))
         .save(&hidden_selection_flagged_window(&ids))

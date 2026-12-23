@@ -167,8 +167,8 @@ fn mode(core: &mut Core, raw: Option<&str>) -> Result<ControlResult, ControlErro
     })
 }
 
-/// `restore.capture`: every open pane's foreground program captured now, for the exit that never reaches the quit
-/// capture (a force quit, a crash). Only with `rerun` configured for the next launch.
+/// `restore.capture`: every open pane's foreground program captured now, one outside its pane's directory too, which a
+/// sample leaves out. Only with `rerun` configured for the next launch.
 fn capture(core: &mut Core) -> Result<ControlResult, ControlError> {
     let configured = core.configured_restore_mode();
     if configured != RestoreMode::Rerun {
@@ -194,8 +194,10 @@ fn capture(core: &mut Core) -> Result<ControlResult, ControlError> {
 }
 
 /// `restore.clear`: every open pane's captured command dropped, the armed ones included (the socket can take this
-/// before the later windows' terminals spawn); the `session.restore` pins stay.
+/// before the later windows' terminals spawn); the `session.restore` pins stay. In `rerun` and `live` it lasts until the
+/// next sample or exit capture.
 fn clear(core: &mut Core) -> Result<(), ControlError> {
+    core.restore.capture_generation += 1;
     for id in core.library().open_ids() {
         if let Some(store) = core.library.store_mut(id) {
             store

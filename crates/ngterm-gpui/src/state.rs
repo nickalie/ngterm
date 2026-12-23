@@ -1296,6 +1296,47 @@ impl AppState {
         }
     }
 
+    /// Arms the next save of the panes' running commands (`ngterm_core::restore::autosave`), each one arming the next.
+    pub fn arm_foreground_autosave(&self, interval: Duration) {
+        let Some(main_loop) = self.poster.upgrade() else {
+            return;
+        };
+        if main_loop
+            .post_after(
+                interval,
+                Box::new(move |state: &mut Self| state.save_running_commands(interval)),
+            )
+            .is_err()
+        {
+            tracing::debug!("the running commands' autosave was dropped: the loop is closed");
+        }
+    }
+
+    /// Reads the panes' programs on a thread of its own, then saves them on the loop.
+    fn save_running_commands(&mut self, interval: Duration) {
+        if self.quitting {
+            return;
+        }
+        self.arm_foreground_autosave(interval);
+        let Some(job) = self.core.foreground_sample_job() else {
+            return;
+        };
+        let poster = self.poster.clone();
+        let reading = std::thread::Builder::new()
+            .name("ngterm.foreground-autosave".to_owned())
+            .spawn(move || {
+                let samples = job.read(&ngterm_app::process_table::ProcTable::new());
+                post(&poster, move |state: &mut Self| {
+                    if !state.quitting {
+                        state.core.record_foreground_samples(samples);
+                    }
+                });
+            });
+        if let Err(error) = reading {
+            tracing::warn!(%error, "the panes' running commands were not saved");
+        }
+    }
+
     /// The quit path's save (upstream's `applicationWillTerminate`), once, before any terminal is torn down: every
     /// pending close made final and every open window and the index written. Nothing is saved after it, so the
     /// shells ending as their terminals go do not close their sessions on disk.

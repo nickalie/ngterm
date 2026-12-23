@@ -35,7 +35,7 @@ use super::parse_uuid_string;
 use super::recent_closed::RecentClosedStore;
 use super::snapshot::{PersistenceStore, Snapshot, WindowEntry, WindowSourceEntry, WindowsIndex};
 use crate::model::{
-    AppStore, PendingCloseTimer, RecentClosedChange, RemoteSource, SaveRequest, WatermarkRemoval, WindowEvent,
+    AppStore, PendingCloseTimer, RecentClosedChange, RemoteSource, SaveRequest, Session, WatermarkRemoval, WindowEvent,
     WindowInfo, WindowLibrary,
 };
 use crate::pane_env::uuid_string;
@@ -478,8 +478,7 @@ impl LibraryPersistence {
             .iter_mut()
             .flat_map(|workspace| workspace.sessions.iter_mut())
         {
-            session.foreground_command = None;
-            session.split_foreground_command = None;
+            session.drop_captured_commands();
         }
         match self.window_store(id).save(&stripped) {
             Ok(()) => true,
@@ -593,7 +592,7 @@ impl LibraryPersistence {
 
     /// Lands a debounced save whose quiet window elapsed, unless a later save superseded it or its window closed.
     /// Whether it wrote.
-    pub fn fire_debounced(&mut self, library: &WindowLibrary, save: DebouncedSave) -> bool {
+    pub fn fire_debounced(&mut self, library: &mut WindowLibrary, save: DebouncedSave) -> bool {
         if self.pending.get(&save.window) != Some(&save.token) {
             return false;
         }
@@ -603,7 +602,7 @@ impl LibraryPersistence {
     /// Writes an open window's snapshot now, cancelling its debounced write (upstream's `saveChecked`). Whether it
     /// landed; false for a closed window. A failed write marks the window [`Self::snapshot_unsaved`] and one that lands
     /// clears it.
-    pub fn save_window(&mut self, library: &WindowLibrary, id: Uuid) -> bool {
+    pub fn save_window(&mut self, library: &mut WindowLibrary, id: Uuid) -> bool {
         let Some(landed) = self.write_window(library, id) else {
             return false;
         };
@@ -617,7 +616,7 @@ impl LibraryPersistence {
 
     /// Writes an open window's snapshot now, cancelling its debounced write, and leaves [`Self::snapshot_unsaved`] alone.
     /// Whether it landed; `None` for a closed window.
-    fn write_window(&mut self, library: &WindowLibrary, id: Uuid) -> Option<bool> {
+    fn write_window(&mut self, library: &mut WindowLibrary, id: Uuid) -> Option<bool> {
         self.pending.remove(&id);
         let store = library.store(id)?;
         if library.is_remote_window(id) {
@@ -641,6 +640,9 @@ impl LibraryPersistence {
                 return Some(false);
             }
             self.clear_unsaved(id);
+            if let Some(store) = library.store_mut(id) {
+                store.sessions_mut().for_each(Session::drop_unsaved_foreground_samples);
+            }
         }
         // the disk takes writes again, so what it refused before gets its retry
         self.retry_marks();
@@ -683,7 +685,7 @@ impl LibraryPersistence {
 
     /// Writes every open window's snapshot, then the index, attempting all; whether every write landed (the quit
     /// flush and `restore.capture`).
-    pub fn save_all_checked(&mut self, library: &WindowLibrary) -> bool {
+    pub fn save_all_checked(&mut self, library: &mut WindowLibrary) -> bool {
         #[cfg(test)]
         if self.scripted_full_writes.pop_front() == Some(false) {
             return false;
@@ -985,7 +987,7 @@ mod tests {
         fs::create_dir_all(index.join("occupied")).unwrap();
         assert!(!persistence.save_index(&library));
         fs::remove_dir_all(&index).unwrap();
-        assert!(persistence.save_window(&library, window));
+        assert!(persistence.save_window(&mut library, window));
         assert!(!persistence.index_unsaved());
         assert!(index.is_file());
     }
@@ -1001,7 +1003,7 @@ mod tests {
         for id in [window, server] {
             library.store_mut(id).unwrap().catalog_mirrored = true;
         }
-        assert!(persistence.save_all_checked(&library));
+        assert!(persistence.save_all_checked(&mut library));
 
         let reloaded = LibraryPersistence::new(dir.path()).bootstrap("/home/user");
         let source = reloaded.remote_source(window).unwrap();

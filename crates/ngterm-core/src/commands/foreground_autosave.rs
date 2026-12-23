@@ -1,0 +1,154 @@
+//! The core's side of the running commands' autosave (`crate::restore::autosave`).
+
+use std::sync::Arc;
+
+use ngterm_host::Surface;
+use uuid::Uuid;
+
+use crate::Core;
+use crate::live::daemon_name;
+use crate::model::{Session, StatusPane};
+use crate::persist::RestoreMode;
+use crate::restore::autosave::{ForegroundSamples, PaneSample, PaneToSample, Reading, SampleJob, SampleSource};
+use crate::restore::capture::{captured_surface, is_captured, waits_for_terminal};
+use crate::restore::mode::captures_on_exit;
+
+impl Core {
+    /// The panes a pass reads now; `None` when the mode of the next launch replays no command, which only drops the
+    /// samples taken before the mode changed.
+    pub fn foreground_sample_job(&mut self) -> Option<SampleJob> {
+        if self.library().is_terminating {
+            return None;
+        }
+        if !captures_on_exit(self.configured_restore_mode()) {
+            self.drop_foreground_samples();
+            return None;
+        }
+        let live = self.restore_launch().active == RestoreMode::Live;
+        let panes = self
+            .library()
+            .all_open_sessions()
+            .into_iter()
+            .filter(|session| is_captured(session))
+            .flat_map(|session| {
+                [StatusPane::Left, StatusPane::Right]
+                    .into_iter()
+                    .filter_map(move |role| pane_to_sample(session, role, live))
+            })
+            .collect();
+        Some(SampleJob {
+            generation: self.restore.capture_generation,
+            panes,
+            host: self.live.host().filter(|_| live).map(Arc::clone),
+            shell: self.restore.shell().map(str::to_owned),
+        })
+    }
+
+    /// Fills the slots of the panes that `samples` read and writes the windows where one changed, or whose last write
+    /// failed. A pass that another capture, a clear or a pane restart overtook changes nothing.
+    pub fn record_foreground_samples(&mut self, samples: ForegroundSamples) {
+        if self.library().is_terminating
+            || samples.generation != self.restore.capture_generation
+            || !captures_on_exit(self.configured_restore_mode())
+        {
+            return;
+        }
+        let mut changed: Vec<Uuid> = self
+            .library()
+            .open_ids()
+            .into_iter()
+            .filter(|window| {
+                self.persistence
+                    .as_ref()
+                    .is_some_and(|persistence| persistence.snapshot_unsaved(*window))
+            })
+            .collect();
+        for sample in samples.panes {
+            if let Some(window) = self.record_sample(sample)
+                && !changed.contains(&window)
+            {
+                changed.push(window);
+            }
+        }
+        for window in changed {
+            self.save_window_checked(window);
+        }
+    }
+
+    /// The window whose session changed for `sample`.
+    fn record_sample(&mut self, sample: PaneSample) -> Option<Uuid> {
+        for window in self.library().open_ids() {
+            let Some(session) = self.library.store_mut(window).and_then(|store| {
+                store.sessions_mut().find(|session| {
+                    session.pane_identity == sample.pane || session.split_pane_identity == Some(sample.pane)
+                })
+            }) else {
+                continue;
+            };
+            let role = if session.pane_identity == sample.pane {
+                StatusPane::Left
+            } else {
+                StatusPane::Right
+            };
+            return fill_slot(session, role, sample).then_some(window);
+        }
+        None
+    }
+
+    fn drop_foreground_samples(&mut self) {
+        for window in self.library().open_ids() {
+            let mut dropped = false;
+            if let Some(store) = self.library.store_mut(window) {
+                for session in store.sessions_mut() {
+                    dropped |= session.drop_foreground_samples();
+                }
+            }
+            if dropped {
+                self.save_window_checked(window);
+            }
+        }
+    }
+}
+
+fn pane_to_sample(session: &Session, role: StatusPane, live: bool) -> Option<PaneToSample> {
+    let pane = match role {
+        StatusPane::Left => session.pane_identity,
+        StatusPane::Right => session.split_pane_identity.filter(|_| session.split.exists)?,
+        StatusPane::Scratch => return None,
+    };
+    let source = match captured_surface(session, role) {
+        _ if waits_for_terminal(session, role) => {
+            if live {
+                SampleSource::Daemon(daemon_name(pane))
+            } else {
+                SampleSource::Unread
+            }
+        }
+        None => SampleSource::Hidden,
+        Some(surface) if surface.is_live_session() => SampleSource::Daemon(daemon_name(pane)),
+        Some(surface) => foreground_group(surface).map_or(SampleSource::Unread, SampleSource::Group),
+    };
+    Some(PaneToSample {
+        pane,
+        directory: session.cwd_for(role).to_owned(),
+        source,
+    })
+}
+
+fn foreground_group(surface: &dyn Surface) -> Option<i32> {
+    surface.foreground_pid().and_then(|pid| i32::try_from(pid).ok())
+}
+
+/// Whether the slot of pane `role` changed.
+fn fill_slot(session: &mut Session, role: StatusPane, sample: PaneSample) -> bool {
+    let waiting = session
+        .pane_restore(role)
+        .is_some_and(|restore| restore.pending_foreground.is_some());
+    match sample.reading {
+        Reading::Failed | Reading::Terminal(None) if waiting => session.keep_pending_foreground(role),
+        Reading::Failed => false,
+        Reading::Terminal(argv) | Reading::Live(argv) => {
+            session.record_foreground_sample(argv, &sample.directory, role)
+        }
+    }
+}

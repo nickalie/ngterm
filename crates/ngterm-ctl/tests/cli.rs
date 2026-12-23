@@ -5030,38 +5030,32 @@ OPTIONS:
   -h, --help              Show help information.
 
 SUBCOMMANDS:
-  capture                 Capture every pane's running command now, so a forced
-                          exit restores it.
-  clear                   Clear every session's saved foreground command so the
-                          next restart restores plain shells.
+  capture                 Capture every pane's running command now.
+  clear                   Clear every session's saved foreground command.
   mode                    Read or set what a restart does with your sessions.
 
   See 'ngtermctl help restore <subcommand>' for detailed help.
 ";
 
 const RESTORE_CAPTURE_HELP: &str = "\
-OVERVIEW: Capture every pane's running command now, so a forced exit restores
-it.
+OVERVIEW: Capture every pane's running command now.
 
-ngterm captures the running commands when it quits, so an exit that never gets
-there leaves every pane restoring a plain shell: a force quit, a crash, a hard
-reset, a power loss. This runs the same capture on demand, app-global across
-every open window, and prints how many panes had a command to capture.
-Consumption is unchanged: the next launch arms each captured command once and
-clears it.
+ngterm captures the running commands every 5 minutes and when it quits. This
+runs the quit capture on demand, app-global across every open window, and
+prints how many panes had a command to capture. The next launch arms each
+captured command once and clears it.
 
-A capture is only as fresh as its last run, so a pager or a build that has
-finished since still re-runs after a crash. \"restore clear\" drops every
-captured command, and restore-denylist.conf in the config directory keeps a
-named program from re-running at all.
+A command that finished since the last capture may run again after a crash.
+restore-denylist.conf in the config directory blocks replay of captured
+commands by program name.
 
 Typed at a prompt it records ITSELF: while it runs it is that pane's foreground
 process, so that pane comes back running the capture command. Bind it or run it
 from a scheduled job rather than by hand; \"restore clear\" is app-global, so it
 is no per-pane undo.
 
-This command is available only when this launch is in rerun mode. In
-fresh-shell or live mode it fails and names the active mode.
+This command needs rerun configured for the next launch. With fresh shells or
+live configured it fails and names that mode.
 
 USAGE: ngtermctl restore capture [--socket <socket>] [--json]
 
@@ -5073,12 +5067,12 @@ OPTIONS:
 ";
 
 const RESTORE_CLEAR_HELP: &str = "\
-OVERVIEW: Clear every session's saved foreground command so the next restart
-restores plain shells.
+OVERVIEW: Clear every session's saved foreground command.
 
 This is app-global and CAPTURE-scoped: it drops the foreground commands ngterm
-captured at quit, across every open window, and leaves per-session
-restore-command overrides alone.
+captured, across every open window, and leaves per-session restore-command
+overrides alone. In rerun and live mode the next automatic capture, every 5
+minutes or at quit, records again what is still running.
 
 Not to be confused with `ngtermctl session restore --clear`, which is
 per-session and OVERRIDE-scoped: it drops one pane's pinned command so that
@@ -5107,7 +5101,7 @@ daemon or not at the moment it is created, so no setting can retrofit a shell
 that is already running.
 
 fresh shells (none) re-spawns each pane in its saved directory. re-run (rerun)
-starts the command each pane had at the last clean quit. live keeps the actual
+starts the command each pane was last captured running. live keeps the actual
 processes alive.
 
 Switching away from live and restarting ends every detached live process in

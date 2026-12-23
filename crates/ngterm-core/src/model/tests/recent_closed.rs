@@ -242,6 +242,32 @@ fn reopening_a_closed_session_restores_the_override_without_arming_it() {
     assert_eq!(reopened.split_restore.pending_command, None);
 }
 
+/// A reopen never replays a captured command, so the entry does not hold one (upstream #1223).
+#[test]
+fn an_entry_holds_no_captured_command() {
+    let mut store = AppStore::new();
+    let doomed = store.add_workspace("doomed");
+    store.add_workspace("keep");
+    let ids = [add(&mut store, doomed, "/a"), add(&mut store, doomed, "/b")];
+    for id in ids {
+        let session = store.session_mut(id).unwrap();
+        session.restore.foreground = Some(vec!["make".to_owned()]);
+        session.split_restore.foreground = Some(vec!["top".to_owned()]);
+    }
+    assert!(store.soft_close_session(ids[0]));
+    assert!(store.soft_remove_workspace(doomed));
+    let mut recorded = Vec::new();
+    for item in store.recent_closed_items() {
+        recorded.extend(item.session.map(|closed| closed.snapshot));
+        recorded.extend(item.workspace.into_iter().flat_map(|closed| closed.snapshot.sessions));
+    }
+    assert_eq!(recorded.len(), 2);
+    for snapshot in recorded {
+        assert_eq!(snapshot.foreground_command, None);
+        assert_eq!(snapshot.split_foreground_command, None);
+    }
+}
+
 // MARK: - Reopening into a store (AppStoreTests)
 
 #[test]

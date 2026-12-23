@@ -372,7 +372,7 @@ impl AppStore {
         }
         session.restart_from_current_cwd();
         session.launch = PaneLaunch::default();
-        session.restore.foreground = None;
+        session.restore.set_foreground(None);
         session.clear_pending_restore_overrides();
         session.osc_title = None;
         session.respawn.count = session.respawn.count.wrapping_add(1);
@@ -528,8 +528,8 @@ impl AppStore {
     }
 
     /// Drops what pane `pane` of session `id` owned when its program is replaced in place (upstream's
-    /// `clearPaneOwnedState`, a restart): a HUD or ask scoped to it, its pane overlay, and a status it set. The scratch
-    /// owns none of these.
+    /// `clearPaneOwnedState`, a restart): a HUD or ask scoped to it, its pane overlay, a status it set, and its captured
+    /// command. The scratch owns none of these.
     pub fn clear_pane_owned_state(&mut self, id: Uuid, pane: StatusPane) {
         let (identity, overlay) = match pane {
             StatusPane::Left => (self.session(id).map(|session| session.pane_identity), OverlayPane::Left),
@@ -545,6 +545,13 @@ impl AppStore {
         // one handed to a viewer lives in the remote slot only, and the pane's kill does not end its job
         self.close_remote_overlay(id, Some(overlay));
         self.clear_pane_status(id, pane);
+        // saved at once: an idle shell in the new program's place gives the next sample nothing to write
+        if self
+            .session_mut(id)
+            .is_some_and(|session| session.record_foreground_sample(None, "", pane))
+        {
+            self.save();
+        }
     }
 
     /// After a promotion the exited primary's status and work (left or untagged) die with it and the survivor's
@@ -684,11 +691,7 @@ fn promote_split_survivor(session: &mut Session) {
     // as upstream: the pin, the capture and the armed override follow the survivor. The capture still armed for
     // this launch follows it too (upstream leaves it in the split slot): a survivor whose paced grant arrives after
     // the promotion still replays it, and the next split the session opens does not inherit a gone pane's program
-    let split = &mut session.split_restore;
-    session.restore.foreground = split.foreground.take();
-    session.restore.command = split.command.take();
-    session.restore.pending_command = split.pending_command.take();
-    session.restore.pending_foreground = split.pending_foreground.take();
+    session.restore = std::mem::take(&mut session.split_restore);
     // a search the survivor owned follows it into the left role; the exited primary's ends
     match session.search.owner {
         Some(StatusPane::Right) => session.search.owner = Some(StatusPane::Left),

@@ -35,6 +35,7 @@ mod document_pages;
 mod escape_viewer;
 mod events;
 mod font;
+mod foreground_autosave;
 mod forwarded_clicks;
 mod headless;
 mod held_interactions;

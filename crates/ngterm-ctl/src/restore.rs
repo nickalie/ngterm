@@ -62,22 +62,20 @@ fn restore_request(cmd: RestoreCmd, args: Option<Args>) -> Request {
 /// `ngtermctl restore capture`: app-global, like `restore clear`.
 #[derive(Debug, clap::Args)]
 #[command(
-    about = "Capture every pane's running command now, so a forced exit restores it.",
-    long_about = "ngterm captures the running commands when it quits, so an exit that never gets there leaves every \
-                  pane restoring a plain shell: a force quit, a crash, a hard reset, a power loss. This runs the same \
-                  capture on demand, app-global across every open window, and prints how many panes had a command to \
-                  capture. Consumption is unchanged: the next launch arms each captured command once and clears it.\n\
+    about = "Capture every pane's running command now.",
+    long_about = "ngterm captures the running commands every 5 minutes and when it quits. This runs the quit capture on \
+                  demand, app-global across every open window, and prints how many panes had a command to capture. \
+                  The next launch arms each captured command once and clears it.\n\
                   \n\
-                  A capture is only as fresh as its last run, so a pager or a build that has finished since still \
-                  re-runs after a crash. \"restore clear\" drops every captured command, and restore-denylist.conf in \
-                  the config directory keeps a named program from re-running at all.\n\
+                  A command that finished since the last capture may run again after a crash. restore-denylist.conf in \
+                  the config directory blocks replay of captured commands by program name.\n\
                   \n\
                   Typed at a prompt it records ITSELF: while it runs it is that pane's foreground process, so that \
                   pane comes back running the capture command. Bind it or run it from a scheduled job rather than by \
                   hand; \"restore clear\" is app-global, so it is no per-pane undo.\n\
                   \n\
-                  This command is available only when this launch is in rerun mode. In fresh-shell or live mode it \
-                  fails and names the active mode."
+                  This command needs rerun configured for the next launch. With fresh shells or live configured it \
+                  fails and names that mode."
 )]
 pub struct Capture {
     #[command(flatten)]
@@ -97,9 +95,10 @@ impl RequestCommand for Capture {
 /// `ngtermctl restore clear`: clears every open window, so no `--window`.
 #[derive(Debug, clap::Args)]
 #[command(
-    about = "Clear every session's saved foreground command so the next restart restores plain shells.",
-    long_about = "This is app-global and CAPTURE-scoped: it drops the foreground commands ngterm captured at quit, \
-                  across every open window, and leaves per-session restore-command overrides alone.\n\
+    about = "Clear every session's saved foreground command.",
+    long_about = "This is app-global and CAPTURE-scoped: it drops the foreground commands ngterm captured, across every \
+                  open window, and leaves per-session restore-command overrides alone. In rerun and live mode the \
+                  next automatic capture, every 5 minutes or at quit, records again what is still running.\n\
                   \n\
                   Not to be confused with `ngtermctl session restore --clear`, which is per-session and \
                   OVERRIDE-scoped: it drops one pane's pinned command so that pane goes back to auto-capture."
@@ -132,7 +131,7 @@ impl RequestCommand for Clear {
                   no setting can retrofit a shell that is already running.\n\
                   \n\
                   fresh shells (none) re-spawns each pane in its saved directory. re-run (rerun) starts the command \
-                  each pane had at the last clean quit. live keeps the actual processes alive.\n\
+                  each pane was last captured running. live keeps the actual processes alive.\n\
                   \n\
                   Switching away from live and restarting ends every detached live process in this state directory. \
                   If live was requested but could not be used, the reason is reported here."

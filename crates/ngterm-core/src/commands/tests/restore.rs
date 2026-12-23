@@ -26,14 +26,14 @@ fn status(response: &Response) -> Value {
     response.result.clone().expect("a result")["restore"].clone()
 }
 
-fn settings(mode: RestoreMode) -> AppSettings {
+pub(super) fn settings(mode: RestoreMode) -> AppSettings {
     AppSettings {
         restore_mode: Some(mode),
         ..AppSettings::default()
     }
 }
 
-fn stat(pid: i32, parent: i32, pgrp: i32, session: i32) -> ProcessStat {
+pub(super) fn stat(pid: i32, parent: i32, pgrp: i32, session: i32) -> ProcessStat {
     ProcessStat {
         pid,
         ppid: parent,
@@ -49,6 +49,7 @@ fn a_capture_reaches_the_pane_before_the_host_checks_its_shell() {
     let session = fixture.store_mut().unwrap().session_mut(id).unwrap();
     session.was_restored = true;
     session.launch.command = Some("stale-command".into());
+    session.set_current_cwd(&std::env::temp_dir().to_string_lossy());
     let capture = vec!["echo".into(), "!".into()];
     session.restore.pending_foreground = Some(capture.clone());
     let token = install(&mut fixture.core, id, None);
@@ -109,7 +110,7 @@ fn a_refused_live_request_reports_why_and_runs_fresh_shells() {
     assert_eq!(set["unavailableReason"], json!(reason));
 }
 
-fn persistent_core(dir: &Path, settings: AppSettings) -> Core {
+pub(super) fn persistent_core(dir: &Path, settings: AppSettings) -> Core {
     let mut persistence = LibraryPersistence::new(dir);
     let library = persistence.bootstrap("/home/u");
     let mut core = Core::new(
@@ -167,7 +168,7 @@ fn terminal(token: &str, pgid: Option<u32>) -> FakeSurface {
     surface
 }
 
-fn install(core: &mut Core, session: Uuid, pgid: Option<u32>) -> String {
+pub(super) fn install(core: &mut Core, session: Uuid, pgid: Option<u32>) -> String {
     let window = core.library().window_holding_session(session).expect("a window");
     let target = core
         .library_mut()
@@ -267,7 +268,7 @@ fn a_tree_lists_every_process_once_for_all_its_command_panes() {
     assert_eq!(listings.get(), 1, "process listings for one tree of three panes");
 }
 
-fn new_session(core: &mut Core, command: Option<&str>, wait: bool) -> Uuid {
+pub(super) fn new_session(core: &mut Core, command: Option<&str>, wait: bool) -> Uuid {
     let response = send(
         core,
         Command::Session(SessionCmd::New),
@@ -293,6 +294,11 @@ fn quit_with_three_captured_panes(dir: &Path) -> [Uuid; 4] {
     let held = new_session(&mut core, Some("cat"), true);
     let plain = new_session(&mut core, Some("cat"), false);
     let typed = new_session(&mut core, None, false);
+    core.library_mut()
+        .store_for_session_mut(typed)
+        .and_then(|store| store.session_mut(typed))
+        .expect("the typed session")
+        .set_current_cwd(&dir.to_string_lossy());
     let table = FakeProcessTable::default();
     table.insert(stat(100, 1, 100, 100), Some(&["cat"]));
     table.insert(stat(110, 1, 110, 110), Some(&["cat"]));

@@ -519,7 +519,7 @@ impl Core {
         self.settle_dropped_operations();
         self.refresh_saved_leads();
         match self.persistence.as_mut() {
-            Some(persistence) => persistence.save_window(&self.library, id),
+            Some(persistence) => persistence.save_window(&mut self.library, id),
             None => true,
         }
     }
@@ -792,7 +792,7 @@ impl Core {
         self.settle_dropped_operations();
         self.refresh_saved_leads();
         if let Some(persistence) = self.persistence.as_mut() {
-            persistence.fire_debounced(&self.library, save);
+            persistence.fire_debounced(&mut self.library, save);
         }
     }
 

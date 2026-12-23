@@ -33,7 +33,7 @@ fn load_bootstraps_and_reloads_the_library_without_forcing_saved_settings() {
     // nothing saved: the default, not this host's live
     assert_eq!(state.settings.effective_restore_mode(), RestoreMode::None);
     let ids = state.library.open_ids();
-    assert!(state.persistence.as_mut().unwrap().save_all_checked(&state.library));
+    assert!(state.persistence.as_mut().unwrap().save_all_checked(&mut state.library));
     let settings = ngterm_core::persist::AppSettings {
         restore_mode: Some(RestoreMode::Rerun),
         ..Default::default()
