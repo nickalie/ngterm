@@ -1,6 +1,7 @@
 The skill says that a Live launch runs the restore pin in a pane whose live session is gone, and that the Codex hooks
 keep the pin too. Upstream reads the pin only in rerun mode, and keeps none for Codex. "restore modes" in reference.md
 is the one place that says what a new live session runs. The other texts point to it.
+The entry of `session restart` says that the pin it keeps runs instead of its line after a reboot.
 It also names `NGTERM_SHELL`, and says that SIGTERM captures the commands and that ngterm saves them every 5 minutes.
 Applied after 0034-pi-session.patch.
 
@@ -118,7 +119,7 @@ index b26f5f335..2ff2b58c0 100644
  pins helper-prepared resume and fresh commands to preserve the account and configuration paths. This optional branch
  needs python3 and the ngswap profile recipe; Windows keeps the ordinary pin form.
 diff --git a/reference.md b/reference.md
-index c2563d65d..23d1778ac 100644
+index c2563d65d..6d4fcbefb 100644
 --- a/reference.md
 +++ b/reference.md
 @@ -533,10 +533,7 @@ workspace (rename, delete, select, move, collapse, expand, tint and detach) refu
@@ -133,7 +134,19 @@ index c2563d65d..23d1778ac 100644
    The command is persisted (`SessionSnapshot.initialCommand`) and starts again on restore in Re-run commands
    mode; a captured foreground takes precedence over it. Fresh shells mode restores a plain shell. `--name`
    seeds the session's custom name (the sidebar label; blank/omitted leaves the auto basename),
-@@ -1053,7 +1050,7 @@ error keeps those names for compatibility.
+@@ -861,7 +858,10 @@ error keeps those names for compatibility.
+   an ngterm-headless window (its server restarts it; an Ended row there takes `--command` on the left pane), or a
+   session attached from another host (that host restarts it, and this pane follows the new shell; an ngterm there too
+   old for it refuses), no scratch. An unresolved `--pane-id` is an error even beside `--pane`. LINE is one shell line, at most
+-  4096 bytes. Clears that pane's status, ask, HUD and pane overlay; keeps its restore pin. A
++  4096 bytes. Clears that pane's status, ask, HUD and pane overlay; keeps its restore pin,
++  which runs instead of LINE when the pane needs a new live session, as after a reboot ("restore modes"). When LINE
++  replaces an agent, drop the agent's pin with `session restore --clear` for that pane, unless LINE starts an agent
++  that pins its own conversation. A
+   background or disowned job of the old shell is not ended. An error naming the old shell's pid means its
+   daemon kill was confirmed. If the old foreground job survives SIGKILL or the pane cannot be rebuilt, the
+   pane closes and the error says so. A new shell not confirmed within 10 s is an error ("could not be verified in
+@@ -1053,7 +1053,7 @@ error keeps those names for compatibility.
    typed in (as Settings ▸ Notifications ▸ Badge reset allows). Idempotent — a no-op when the badge is already zero. Read the current count from the tree node's
    `unseen` field. This lets an orchestrator acknowledge a driven session's notifications over the socket
    while keeping the badge a real attention signal on the sessions a human tends.
@@ -142,7 +155,7 @@ index c2563d65d..23d1778ac 100644
    — pin the command a pane re-runs on the NEXT launch, overriding the captured foreground. Provide exactly
    one of: a `<command>` shell line to pin, `--none` to pin nothing (the pane restores a plain shell,
    suppressing the captured command), or `--clear` to drop the override and fall back to auto-capture.
-@@ -1062,15 +1059,18 @@ error keeps those names for compatibility.
+@@ -1062,15 +1062,18 @@ error keeps those names for compatibility.
    The override is written NOW and consumed on the next launch — it never touches the running session — and
    it is STICKY: it fires again on every restart until cleared. It wins over EVERYTHING else the pane could
    restore: the captured foreground AND the session's own `session new --command`, which a pinned line (or
@@ -167,7 +180,7 @@ index c2563d65d..23d1778ac 100644
    ngterm-headless, or in its window, it is refused with `ngterm-headless keeps every pane running`.
    It exists for NON-IDEMPOTENT commands — `claude --resume <id> --fork-session` mints a NEW session on every
    restart, so restoring it verbatim never reattaches the session the user was in. A Claude Code
-@@ -2596,13 +2596,19 @@ started with, so a change applies after restarting ngterm.
+@@ -2596,13 +2599,19 @@ started with, so a change applies after restarting ngterm.
  - **Live sessions** wraps primary and split panes in live-session daemons and reattaches to their running processes. The login shell
    must be zsh, fish, bash or PowerShell. Scratch, overlay, and quick terminals remain temporary.
  
@@ -194,7 +207,7 @@ index c2563d65d..23d1778ac 100644
  Switching to Fresh shells or Re-run commands and restarting ends every detached live process in the state
  directory. A launch that still requests Live sessions but cannot use it preserves those processes.
  
-@@ -2616,7 +2622,7 @@ after reattach behaves normally.
+@@ -2616,7 +2625,7 @@ after reattach behaves normally.
  
  `ngtermctl restore capture` — capture every open pane's live foreground command NOW, into the same slot the
  quit-time capture fills, and persist it. For the exit that never reaches `applicationWillTerminate`: a force

@@ -858,7 +858,10 @@ error keeps those names for compatibility.
   an ngterm-headless window (its server restarts it; an Ended row there takes `--command` on the left pane), or a
   session attached from another host (that host restarts it, and this pane follows the new shell; an ngterm there too
   old for it refuses), no scratch. An unresolved `--pane-id` is an error even beside `--pane`. LINE is one shell line, at most
-  4096 bytes. Clears that pane's status, ask, HUD and pane overlay; keeps its restore pin. A
+  4096 bytes. Clears that pane's status, ask, HUD and pane overlay; keeps its restore pin,
+  which runs instead of LINE when the pane needs a new live session, as after a reboot ("restore modes"). When LINE
+  replaces an agent, drop the agent's pin with `session restore --clear` for that pane, unless LINE starts an agent
+  that pins its own conversation. A
   background or disowned job of the old shell is not ended. An error naming the old shell's pid means its
   daemon kill was confirmed. If the old foreground job survives SIGKILL or the pane cannot be rebuilt, the
   pane closes and the error says so. A new shell not confirmed within 10 s is an error ("could not be verified in
