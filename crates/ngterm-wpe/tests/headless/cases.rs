@@ -143,6 +143,10 @@ pub const CASES: &[(&str, Case)] = &[
         "the_script_bridge_round_trips_in_the_page_world_and_a_script_world",
         bridge,
     ),
+    (
+        "a_quick_reply_keeps_the_user_activation_of_a_click",
+        quick_reply_activation,
+    ),
     ("script_messages_get_their_replies_after_a_long_wait", late_replies),
     ("a_wait_for_files_sends_an_ask_of_its_own_name", files_wait_names),
     ("navigation_and_response_policy_wait_for_the_consumer", policy),
@@ -532,6 +536,35 @@ fn bridge(h: &Harness, _: &Context) -> Outcome {
         page_world.as_deref() == Some("\"undefined\"") && own_world.as_deref() == Some("\"object\""),
         || format!("the handler is {page_world:?} in the page's world and {own_world:?} in ngterm's"),
     )?;
+    h.host.close_view(view);
+    Ok(())
+}
+
+/// The page itself asks from its click handler: a script of [`Harness::evaluate`] would take the activation.
+fn quick_reply_activation(h: &Harness, _: &Context) -> Outcome {
+    let handler = MessageHandler {
+        name: "ngterm".to_owned(),
+        world: None,
+    };
+    let view = h.bridged_view(h.ephemeral(), Settings::overlay(true), handler, Vec::new());
+    h.load(
+        view,
+        page(
+            "<script>const active = () => navigator.userActivation.isActive; const before = active();\
+             addEventListener('click', async () => {\
+               const clicked = active();\
+               const reply = await window.webkit.messageHandlers.ngterm.postMessage('ask');\
+               document.title = [before, clicked, reply, active()].join();\
+             });</script>\
+             <div style='height:2000px;background:#c03030'></div>",
+        ),
+    )?;
+    h.pixel_frame(view, 160, 120, RED)?;
+    h.host.set_focused(view, true);
+    h.click(view, 10.0, 10.0);
+    let message = h.script_message(view)?;
+    h.host.reply_script_message(message.token, Ok("7".to_owned()));
+    h.title(view, "false,true,7,true")?;
     h.host.close_view(view);
     Ok(())
 }
