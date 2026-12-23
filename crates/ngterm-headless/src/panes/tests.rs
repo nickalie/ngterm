@@ -701,6 +701,29 @@ fn an_ended_sessions_scratch_starts_once_in_its_directory_and_a_hide_keeps_it() 
     assert!(host.kills().is_empty());
 }
 
+/// An attached row whose origin directory is not on this machine: its ssh and its local scratch start in the local home.
+#[cfg(unix)]
+#[test]
+fn an_attached_rows_programs_start_in_the_local_home_when_the_origins_directory_is_missing_here() {
+    let (mut core, session, _host) = scratch_core();
+    let store = core.library_mut().store_for_session_mut(session).unwrap();
+    let workspace = store.current_workspace_id().unwrap();
+    let attached = ngterm_core::model::NewSession {
+        remote_host: Some("box".to_owned()),
+        ..ngterm_core::model::NewSession::at_cwd("/only/on/the/origin")
+    };
+    let row = store.add_session(workspace, attached).unwrap();
+    let token = pane_env::uuid_string(store.session(row).unwrap().pane_identity);
+    assert_eq!(PaneSpec::of_token(&core, row, &token).unwrap().cwd, "/home/u");
+
+    show_scratch(&mut core, row, "exec cat");
+    let mut panes = Panes::new(shell_environment(), Arc::new(|_, _| {}));
+    let slot = scratch_slots(&core).remove(0);
+    panes.mount_scratch(&mut core, &slot);
+    assert_eq!(session_mut(&mut core, row).scratch_cwd.as_deref(), Some("/home/u"));
+    panes.teardown_all();
+}
+
 /// A shown scratch that the model tears down for a new command (`session scratch --command` on a shown scratch)
 /// swaps its terminal in one sync: the count stays, and the mount still changes the model.
 #[cfg(unix)]

@@ -211,13 +211,9 @@ impl PaneSpec {
     }
 }
 
-/// A remote row's directory is the origin's, and its SSH starts on this machine.
 fn launch_cwd(session: &Session, pane: StatusPane) -> String {
-    if session.remote_host().is_none() {
-        return session.cwd_for(pane).to_owned();
-    }
     let home = paths::home_dir(&ProcessEnv).unwrap_or_default();
-    session.local_working_directory(session.initial_cwd(), &home.to_string_lossy())
+    session.launch_directory(pane, &home.to_string_lossy())
 }
 
 /// What every shell of this instance is told about it.

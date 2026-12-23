@@ -69,6 +69,17 @@ impl Session {
             home.to_owned()
         }
     }
+
+    /// Where the program of session pane `pane` starts on this machine: a remote row's is its SSH, which ignores the
+    /// directories the origin's shell reports later.
+    #[must_use]
+    pub fn launch_directory(&self, pane: StatusPane, home: &str) -> String {
+        if self.remote_host().is_some() {
+            self.local_working_directory(self.initial_cwd(), home)
+        } else {
+            self.cwd_for(pane).to_owned()
+        }
+    }
 }
 
 impl AppStore {

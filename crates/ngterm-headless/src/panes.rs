@@ -261,9 +261,10 @@ pub struct PaneSpec {
 
 impl PaneSpec {
     /// The panes of `session` in window `window`'s `store`: its primary, and its split while it has one (shown or
-    /// not: a hidden split keeps its terminal, as in a window); none for a page companion or an ended session.
+    /// not: a hidden split keeps its terminal, as in a window); none for a page companion or an ended session. `home` is
+    /// this machine's, for a remote row whose directory is only on its origin.
     #[must_use]
-    pub fn of_session(window: Uuid, store: &AppStore, session: &Session) -> Vec<Self> {
+    pub fn of_session(window: Uuid, store: &AppStore, session: &Session, home: &str) -> Vec<Self> {
         // a page companion has no terminal, and an ended session's are gone
         if session.ended || session.content() != ngterm_core::model::SessionContent::Terminal {
             return Vec::new();
@@ -280,12 +281,9 @@ impl PaneSpec {
             session: session.id(),
             pane,
             token: pane_env::uuid_string(identity),
-            cwd: session.cwd_for(pane).to_owned(),
+            cwd: session.launch_directory(pane, home),
         };
-        let mut specs = vec![Self {
-            cwd: session.effective_cwd().to_owned(),
-            ..spec(StatusPane::Left, session.pane_identity)
-        }];
+        let mut specs = vec![spec(StatusPane::Left, session.pane_identity)];
         if let Some(split) = session.split_pane_identity {
             specs.push(spec(StatusPane::Right, split));
         }
@@ -301,7 +299,7 @@ impl PaneSpec {
         library.open_ids().into_iter().find_map(|window| {
             let store = library.store(window)?;
             let found = store.session(session)?;
-            Self::of_session(window, store, found)
+            Self::of_session(window, store, found, library.home())
                 .into_iter()
                 .find(|spec| spec.token == token)
         })
@@ -334,7 +332,7 @@ pub fn layout(core: &Core) -> Vec<PaneSpec> {
         .flat_map(|(window, store)| {
             store
                 .sessions()
-                .flat_map(|session| PaneSpec::of_session(window, store, session))
+                .flat_map(|session| PaneSpec::of_session(window, store, session, library.home()))
                 .collect::<Vec<_>>()
         })
         .collect()
@@ -571,6 +569,7 @@ impl Panes {
         };
         let token = pane_env::uuid_string(identity);
         let cell = self.cell(&token);
+        let home = core.library().home().to_owned();
         let Some(session) = core
             .library_mut()
             .store_mut(slot.window)
@@ -581,7 +580,7 @@ impl Panes {
         if seed.is_none() {
             session.scratch_identity = None;
         }
-        let cwd = session.effective_cwd().to_owned();
+        let cwd = session.local_working_directory(session.effective_cwd(), &home);
         session.scratch_cwd = Some(cwd.clone());
         if let Some(previous) = session
             .scratch_surface

@@ -7,7 +7,7 @@ use ngterm_proto::events::EventKind;
 use uuid::Uuid;
 
 use super::support::{add, ids};
-use crate::model::{AppStore, NewSession, Session, SessionSeed};
+use crate::model::{AppStore, NewSession, Session, SessionSeed, StatusPane};
 
 const HOME: &str = "/home/tester";
 
@@ -84,6 +84,24 @@ fn a_local_session_keeps_its_path_even_when_it_is_not_a_directory_here() {
         local.local_working_directory("/does/not/exist", HOME),
         "/does/not/exist"
     );
+}
+
+#[test]
+fn a_remote_rows_panes_start_in_the_origins_directory_only_when_it_exists_here() {
+    let here = tempfile::tempdir().unwrap();
+    let here = here.path().to_str().unwrap();
+    for (origin, expected) in [(here, here), ("/only/on/the/origin", HOME)] {
+        let mut row = Session::new(SessionSeed {
+            initial_cwd: origin.to_owned(),
+            remote_host: Some("box".to_owned()),
+            split_pane_identity: Some(Uuid::new_v4()),
+            ..SessionSeed::default()
+        });
+        row.report_pwd(false, "/reported/left");
+        row.report_pwd(true, "/reported/right");
+        assert_eq!(row.launch_directory(StatusPane::Left, HOME), expected);
+        assert_eq!(row.launch_directory(StatusPane::Right, HOME), expected);
+    }
 }
 
 #[test]
