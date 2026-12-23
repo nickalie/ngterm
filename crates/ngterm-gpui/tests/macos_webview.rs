@@ -30,6 +30,7 @@ mod smoke {
     use wry::WebViewExtMacOS as _;
     static PAGE: AtomicPtr<c_void> = AtomicPtr::new(std::ptr::null_mut());
     static LOADED: AtomicBool = AtomicBool::new(false);
+    static FILES_ANSWERED: AtomicBool = AtomicBool::new(false);
     static REPLIED: AtomicBool = AtomicBool::new(false);
     /// The delegate's last focus report: 0 none yet, 1 the page lost the keyboard, 2 it holds it.
     static FOCUS: AtomicU8 = AtomicU8::new(0);
@@ -61,6 +62,18 @@ mod smoke {
         }
         if value["kind"] == "complete" && value["success"] == true {
             LOADED.store(true, Ordering::Relaxed);
+        }
+        if value["kind"] == "message"
+            && let Some(bridge::Message::Files { id }) =
+                bridge::parse(value["body"].as_str().unwrap(), NONCE.get().unwrap())
+            && !FILES_ANSWERED.swap(true, Ordering::Relaxed)
+        {
+            let files = serde_json::json!({"paths": ["/tmp/a b.txt"], "kind": "paste"});
+            let reply = CString::new(bridge::reply(id, NONCE.get().unwrap(), Ok(files))).unwrap();
+            // SAFETY: live main-thread view, native handler copies this string synchronously.
+            unsafe {
+                ngterm_web_reply(PAGE.load(Ordering::Relaxed), reply.as_ptr());
+            }
         }
         if value["kind"] == "message"
             && let Some(bridge::Message::Bridge { id, .. }) =
@@ -168,8 +181,11 @@ mod smoke {
             .with_incognito(true)
             .with_ipc_handler(|_| {})
             .with_initialization_script(bridge::helper_script())
-            .with_initialization_script(bridge::page_script(&nonce, true, true))
-            .with_html("<html><body>bridge regression</body></html>")
+            .with_initialization_script(bridge::page_script(&nonce, true, true, true))
+            .with_html(
+                "<html><body>bridge regression<script>addEventListener('ngterm:files', \
+                 event => { window.heard = event.detail.paths[0] })</script></body></html>",
+            )
             .build_as_child(&parent)
             .unwrap();
         let pointer = Retained::as_ptr(&view.webview()).cast_mut().cast();
@@ -189,6 +205,16 @@ mod smoke {
         })
         .unwrap();
         pump_until(|| evaluated.load(Ordering::Relaxed));
+        let heard = std::sync::Arc::new(AtomicBool::new(false));
+        pump_until(|| {
+            let result = heard.clone();
+            view.evaluate_script_with_callback("window.heard==='/tmp/a b.txt'", move |value| {
+                result.store(value == "true", Ordering::Relaxed);
+            })
+            .unwrap();
+            heard.load(Ordering::Relaxed)
+        });
+        println!("PASS: an accepting page hears the files that answer its wait");
         view.evaluate_script("window.dispatchEvent=()=>{throw Error('trap')}; window.MessageEvent=()=>{throw Error('trap')}; window.ngterm.request('test').then(answer=>window.bridgeAnswer=answer)").unwrap();
         pump_until(|| REPLIED.load(Ordering::Relaxed));
         let settled = std::sync::Arc::new(AtomicBool::new(false));

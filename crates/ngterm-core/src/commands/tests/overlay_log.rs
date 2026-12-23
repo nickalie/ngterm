@@ -130,7 +130,7 @@ fn log_open_rejects_invalid_inputs_before_resolving_a_target() {
         // the text page's own checks still come first
         (
             json!({"textFile": log, "tail": 0, "wait": true}),
-            "session.overlay.open: --text takes no --wait, --cwd, --navigation, --js, --chromeless, --persistent or --browse",
+            "session.overlay.open: --text takes no --wait, --cwd, --navigation, --js, --accept-files, --chromeless, --persistent or --browse",
         ),
         (
             json!({"textFile": log, "line": 0, "tail": 10}),

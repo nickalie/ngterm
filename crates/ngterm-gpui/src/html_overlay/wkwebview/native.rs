@@ -3,6 +3,7 @@ use super::super::policy::GrantRoot;
 use super::native_view::NativeView;
 use super::scheme;
 use raw_window_handle::{AppKitWindowHandle, HandleError, HasWindowHandle, RawWindowHandle, WindowHandle};
+use std::cell::Cell;
 use std::ffi::{CStr, CString, c_char, c_void};
 use std::path::PathBuf;
 use std::rc::Rc;
@@ -90,6 +91,14 @@ pub enum Report {
     Message(String),
     /// The web view took or lost the keyboard.
     Focus(bool),
+    /// Files dropped on an accepting page, or the PNG of an image dropped alone, at a point from the page's top left:
+    /// points.
+    Drop {
+        paths: Vec<PathBuf>,
+        image: Option<Vec<u8>>,
+        x: i32,
+        y: i32,
+    },
     /// A download the page started, refused.
     DownloadRefused(String),
     /// A key pressed in the page that the app takes (`keys`), kept from the page.
@@ -179,6 +188,8 @@ pub struct Spec {
     /// The page loads nothing from the network ([`ngterm_core::html::HtmlOverlay::blocks_network`]): a content rule
     /// list blocking every network scheme goes on it, reported once in place.
     pub block_network: bool,
+    /// The page takes dropped files (`files`), which [`Report::Drop`] carries.
+    pub accept_files: bool,
     pub decide: Decide,
     pub post: Post,
     pub take_key: TakeKey,
@@ -208,6 +219,13 @@ unsafe extern "C" {
     fn ngterm_web_detach(delegate: *mut c_void);
     fn ngterm_web_reparent(view: *mut c_void, parent: *mut c_void);
     fn ngterm_web_focus_parent(view: *mut c_void);
+    fn ngterm_web_drop(
+        view: *mut c_void,
+        x: *mut f64,
+        y: *mut f64,
+        context: *mut c_void,
+        image: extern "C" fn(*mut c_void, *const u8, usize),
+    );
     fn ngterm_web_reply(view: *mut c_void, json: *const c_char);
     fn ngterm_web_theme(view: *mut c_void, script: *const c_char);
     fn ngterm_web_document_script(view: *mut c_void, script: *const c_char, world: *const c_char);
@@ -507,7 +525,47 @@ impl NativeView for Native {
         }
     }
 }
+/// Reports what is dropped on an accepting page, the view in `view` once it is made; any other page's drops end here.
+/// Wry names the files alone, at a point of the window: the image and the point in the page are the adapter's.
+fn drop_handler(spec: &Spec, view: Rc<Cell<*mut c_void>>) -> impl Fn(wry::DragDropEvent) -> bool + 'static {
+    extern "C" fn keep(context: *mut c_void, bytes: *const u8, length: usize) {
+        // SAFETY: the context is the caller's `image`, alive for this synchronous call, as are the bytes.
+        let (image, bytes) = unsafe {
+            (
+                &mut *context.cast::<Option<Vec<u8>>>(),
+                std::slice::from_raw_parts(bytes, length),
+            )
+        };
+        *image = Some(bytes.to_vec());
+    }
+    let post = spec.accept_files.then(|| spec.post.clone());
+    move |event| {
+        let (Some(post), wry::DragDropEvent::Drop { paths, .. }) = (&post, event) else {
+            return true;
+        };
+        if view.get().is_null() {
+            return true;
+        }
+        let (mut x, mut y) = (0.0, 0.0);
+        let mut image: Option<Vec<u8>> = None;
+        // SAFETY: the live main-thread view this drop is on; the adapter writes the point and calls `keep` at most
+        // once, before it returns.
+        unsafe { ngterm_web_drop(view.get(), &raw mut x, &raw mut y, (&raw mut image).cast(), keep) };
+        let image = image.filter(|_| paths.is_empty());
+        if image.is_some() || !paths.is_empty() {
+            #[expect(clippy::cast_possible_truncation, reason = "a point in a view, far inside i32")]
+            post(Report::Drop {
+                paths,
+                image,
+                x: x as i32,
+                y: y as i32,
+            });
+        }
+        true
+    }
+}
 fn build(spec: &Spec) -> Result<WebView, String> {
+    let dropped_on = Rc::new(Cell::new(std::ptr::null_mut()));
     let mut builder = WebViewBuilder::new()
         .with_visible(spec.visible)
         .with_focused(false)
@@ -517,7 +575,7 @@ fn build(spec: &Spec) -> Result<WebView, String> {
         .with_autoplay(false)
         .with_back_forward_navigation_gestures(false)
         .with_incognito(spec.store.private)
-        .with_drag_drop_handler(|_| true);
+        .with_drag_drop_handler(drop_handler(spec, Rc::clone(&dropped_on)));
     if !spec.store.private {
         let id = spec
             .store
@@ -564,6 +622,7 @@ fn build(spec: &Spec) -> Result<WebView, String> {
     let view = builder
         .build_as_child(&Parent(spec.parent))
         .map_err(|err| err.to_string())?;
+    dropped_on.set(objc2::rc::Retained::as_ptr(&view.webview()).cast_mut().cast());
     let _ = view.zoom(spec.zoom);
     Ok(view)
 }

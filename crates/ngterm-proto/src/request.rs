@@ -253,6 +253,9 @@ pub struct Args {
     pub navigation: Option<bool>,
     pub url: Option<String>,
     pub javascript: Option<bool>,
+    /// `session.overlay.open --accept-files`: gives a `--html --js` page the paths of files dropped or pasted on it. On
+    /// `session.companion.page.attach`, says that the asking viewer shows such a page.
+    pub accept_files: Option<bool>,
     pub chromeless: Option<bool>,
     pub persistent: Option<bool>,
     pub browse: Option<bool>,

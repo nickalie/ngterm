@@ -32,7 +32,7 @@ use super::attach::{ActionPanel, AttachRequest, PanelKind, Placement};
 use super::attach_workspace::Destination;
 use super::connect_timeout::after_connect;
 use super::frames::{self, PresentationCompanion, PresentationPage};
-use super::origin_line::OriginLine;
+use super::origin_line::{ACCEPT_FILES, OriginLine};
 use super::origin_replies::{
     COMPANION_DEADLINE, NOT_ATTACHABLE, PAUSE, READY_BUDGET, option_argument, origin_created, read_peer_tree, reply_of,
     unattached,
@@ -108,6 +108,16 @@ impl RemoteCompanionRequest {
         })
     }
 
+    /// Why an origin whose CLI refused the command line made nothing (upstream's `tooOld(on:)`).
+    fn refused_by_old_cli(&self, host: &str) -> String {
+        match self {
+            Self::Page(page) if page.flags.accept_files => {
+                format!("the ngterm on {host} is too old for {ACCEPT_FILES}")
+            }
+            _ => too_old_for_companions(host),
+        }
+    }
+
     /// The origin's command line: the origin keeps its own selection, as the companion is wanted here, not there.
     fn arguments(&self, origin: &str) -> Vec<String> {
         let words = |list: &[&str]| list.iter().map(|word| (*word).to_owned()).collect::<Vec<String>>();
@@ -170,6 +180,7 @@ fn page_arguments(page: &RemotePage, origin: &str) -> Vec<String> {
     let set = [
         (flags.navigation, "--navigation"),
         (flags.javascript, "--js"),
+        (flags.accept_files, "--accept-files"),
         (flags.chromeless, "--chromeless"),
         (flags.persistent, "--persistent"),
         (flags.browse, "--browse"),
@@ -413,11 +424,17 @@ pub(super) fn matching_parent_rows(
         .unwrap_or_default()
 }
 
+fn too_old_for_companions(host: &str) -> String {
+    format!("the ngterm on {host} is too old for companions")
+}
+
 /// What the origin's create said: the created session's id, or why there is none.
-fn created(result: &RemoteCommandResult, host: &str, command: Command) -> Result<String, String> {
-    let refused = reply_of(result).is_some_and(|reply| reply.refuses_unknown(command));
-    if result.refused_arguments() || refused {
-        return Err(format!("the ngterm on {host} is too old for companions"));
+fn created(result: &RemoteCommandResult, host: &str, request: &RemoteCompanionRequest) -> Result<String, String> {
+    if result.refused_arguments() {
+        return Err(request.refused_by_old_cli(host));
+    }
+    if reply_of(result).is_some_and(|reply| reply.refuses_unknown(request.command())) {
+        return Err(too_old_for_companions(host));
     }
     origin_created(result, host, COMPANION_NOUN)
 }
@@ -656,7 +673,7 @@ impl Core {
 
     fn created(&mut self, mut flow: CompanionFlow, result: &RemoteCommandResult) -> Step<CompanionFlow> {
         let host = flow.host.clone();
-        let created = match created(result, &host, flow.request.command()) {
+        let created = match created(result, &host, &flow.request) {
             Ok(created) => created,
             Err(error) => {
                 // a full receipt with a failed transport names a child that is the user's to attach
@@ -808,13 +825,8 @@ impl Core {
         let peer = origin
             .as_ref()
             .map_or_else(|| super::peer::peer_of(host), |origin| origin.endpoint.peer());
-        let argv = control_command(
-            host,
-            peer,
-            &["session", "overlay", "page-attach", "--target", origin_session],
-        )
-        .map_err(|_| INVALID_HOST.to_owned())?;
-        let answer = run_off_thread(&self.remote.runner, argv, after_connect(host, COMPANION_DEADLINE))
+        let line = OriginLine::page_attach(host, peer, origin_session).map_err(|_| INVALID_HOST.to_owned())?;
+        let answer = run_off_thread(&self.remote.runner, line, after_connect(host, COMPANION_DEADLINE))
             .ok_or_else(|| format!("the remote command failed on {host}"))?;
         Ok(PageAttach {
             origin_session: origin_session.to_owned(),

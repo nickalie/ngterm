@@ -342,6 +342,7 @@ fn html_overlay_node(slot: Option<&str>, page: &HtmlOverlay) -> ControlHtmlOverl
         can_go_forward: current.map(|current| current.can_go_forward),
         navigation: page.flags.navigation.then_some(true),
         javascript: page.flags.javascript,
+        accept_files: page.flags.accept_files,
         chromeless: page.flags.chromeless,
         persistent: page.flags.persistent,
         browse: page.flags.browse,

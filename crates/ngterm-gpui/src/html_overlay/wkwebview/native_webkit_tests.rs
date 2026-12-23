@@ -450,6 +450,7 @@ fn a_locked_down_page(stage: &Stage) {
         javascript: false,
         visible: false,
         block_network: true,
+        accept_files: false,
         scripts: vec![super::super::super::bridge::GUARD_SCRIPT.to_owned(), "1;".to_owned()],
         text: Some(Arc::new(Mutex::new(Some(
             "<title>locked down</title><script>document.documentElement.dataset.authored = 'ran';</script>".to_owned(),

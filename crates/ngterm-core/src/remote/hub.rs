@@ -286,6 +286,10 @@ pub const PAGE_FILES_KIND: &str = "page.files";
 /// goes only to a presenter listing it.
 pub const PAGE_EXPAND_KIND: &str = "page.expand";
 
+/// A page that gets the paths of dropped and pasted files (upstream's `pageAcceptKind`): an older presenter would give
+/// the files to its web engine, so such a page goes only to a presenter listing it. It names no frame body.
+pub const PAGE_ACCEPT_KIND: &str = "page.accept";
+
 /// A viewer draws the [`EXPANDED`](crate::model::StatusShape::EXPANDED) shapes (upstream's `statusShapesKind`).
 /// Without this kind, the hub clears shapes outside [`ORIGINAL`](crate::model::StatusShape::ORIGINAL), except the
 /// checkmark if the viewer lists [`STATUS_CHECKMARK_KIND`]. The viewer draws its own settings shape instead.
@@ -337,7 +341,7 @@ pub const OFFER_ID_KIND: &str = "offer.id";
 /// viewer ([`PresentationHub::send_to_owner`]) is refused when its kind is listed here but missing from that viewer's
 /// hello, so an older viewer leaves that work on the origin. Published state ([`PresentationHub::publish`])
 /// goes to every viewer whatever its hello listed, as upstream's; this build's [`OPT_IN_KINDS`] are the exception.
-pub const SUPPORTED_KINDS: [&str; 49] = [
+pub const SUPPORTED_KINDS: [&str; 50] = [
     "status",
     "hud",
     "notify",
@@ -366,6 +370,7 @@ pub const SUPPORTED_KINDS: [&str; 49] = [
     PAGE_TEXT_KIND,
     PAGE_FILES_KIND,
     PAGE_EXPAND_KIND,
+    PAGE_ACCEPT_KIND,
     super::status_clear::STATUS_CLEAR_KIND,
     super::attached_route::RESTART_RESPAWN_KIND,
     PANE_INPUT_KIND,
@@ -2135,6 +2140,7 @@ mod tests {
                 "page.text",
                 "page.files",
                 "page.expand",
+                "page.accept",
                 "status.clear",
                 "restart.respawn",
                 "pane.input",

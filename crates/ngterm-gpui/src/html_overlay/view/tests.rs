@@ -2012,3 +2012,112 @@ fn a_failed_web_page_stays_open_on_escape(cx: &mut TestAppContext) {
     model.drain();
     assert!(model.state.core.html_overlay_slot(harness.overlay.id).is_some());
 }
+
+fn accepting_page() -> HtmlOverlay {
+    HtmlOverlay::new(
+        HtmlSource::File {
+            path: "/not-read.html".to_owned(),
+            grant_root: None,
+        },
+        HtmlPageFlags {
+            javascript: true,
+            accept_files: true,
+            ..HtmlPageFlags::default()
+        },
+    )
+}
+
+fn waits(harness: &Harness, cx: &mut VisualTestContext) {
+    let view = harness.view(cx);
+    Harness::dispatch(
+        &Event::ScriptMessage(ngterm_wpe_client::ScriptMessage {
+            token: ngterm_wpe_client::ReplyToken::from_raw(7),
+            view,
+            handler: ngterm_core::html::bridge::FILES_HANDLER_NAME.to_owned(),
+            body: None,
+        }),
+        cx,
+    );
+}
+
+fn drop_file(path: &str, cx: &mut VisualTestContext) {
+    use gpui_kit::{ExternalPaths, FileDropEvent};
+    let position = point(px(30.), px(TOP + STRIP + 20.));
+    let paths = ExternalPaths(vec![path.into()].into());
+    cx.simulate_event(FileDropEvent::Entered { position, paths });
+    cx.simulate_event(FileDropEvent::Pending { position });
+    cx.simulate_event(FileDropEvent::Submit { position });
+    cx.run_until_parked();
+}
+
+/// The answers the page's waits got, as JSON.
+fn wait_answers(harness: &Harness) -> Vec<serde_json::Value> {
+    harness
+        .web
+        .replies
+        .take()
+        .into_iter()
+        .map(|answer| serde_json::from_str(&answer.unwrap()).unwrap())
+        .collect()
+}
+
+#[gpui_kit::test]
+fn a_file_dropped_on_an_accepting_page_answers_its_wait_at_the_drops_point(cx: &mut TestAppContext) {
+    let (harness, cx) = harness_of(accepting_page(), cx);
+    waits(&harness, cx);
+    drop_file("/tmp/a b.txt", cx);
+    assert_eq!(
+        wait_answers(&harness),
+        [serde_json::json!({"paths": ["/tmp/a b.txt"], "kind": "drop", "x": 30.0, "y": 20.0})]
+    );
+}
+
+#[gpui_kit::test]
+fn a_pasted_file_answers_the_wait_and_pasted_text_stays_the_engines(cx: &mut TestAppContext) {
+    use super::menus::Action;
+    let (harness, cx) = harness_of(accepting_page(), cx);
+    let paste = Action::Editing(EditingCommand::Paste);
+    waits(&harness, cx);
+    let paths = gpui_kit::ExternalPaths(vec!["/tmp/a.txt".into()].into());
+    cx.write_to_clipboard(ClipboardItem {
+        entries: vec![gpui_kit::ClipboardEntry::ExternalPaths(paths)],
+    });
+    harness.web.take();
+    harness.element.update(cx, |element, cx| element.run(paste, cx));
+    cx.run_until_parked();
+    assert_eq!(
+        wait_answers(&harness),
+        [serde_json::json!({"paths": ["/tmp/a.txt"], "kind": "paste"})]
+    );
+    let calls = harness.web.take();
+    let pasted = |call: &Call| matches!(call, Call::Clipboard(_) | Call::Editing(_));
+    assert!(!calls.iter().any(pasted), "the engine pastes nothing: {calls:?}");
+
+    waits(&harness, cx);
+    harness.focus_page(cx);
+    let key = |cx: &mut VisualTestContext| {
+        let keystroke = crate::parse_keystroke("ctrl-v");
+        let source = crate::terminal::input::Source::Keystroke;
+        let stroke = crate::terminal::input::KeyStroke::new(&keystroke, &source, false);
+        let taken = cx.update(|window, cx| registry::key_down(&keystroke, &stroke, window, cx));
+        cx.run_until_parked();
+        taken
+    };
+    assert!(key(cx));
+    assert_eq!(wait_answers(&harness).len(), 1);
+    waits(&harness, cx);
+    cx.write_to_clipboard(ClipboardItem::new_string("words".to_owned()));
+    harness.web.take();
+    assert!(key(cx));
+    assert!(wait_answers(&harness).is_empty());
+    assert_eq!(harness.web.take().first(), Some(&Call::Clipboard("words".to_owned())));
+}
+
+#[gpui_kit::test]
+fn a_file_dropped_on_an_ordinary_page_reaches_nobody(cx: &mut TestAppContext) {
+    let mut overlay = accepting_page();
+    overlay.flags.accept_files = false;
+    let (harness, cx) = harness_of(overlay, cx);
+    drop_file("/tmp/a.txt", cx);
+    assert!(harness.web.replies.take().is_empty());
+}

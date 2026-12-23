@@ -50,6 +50,8 @@ pub(crate) struct Recorder {
     presented: Arc<Mutex<Vec<BufferId>>>,
     next: Cell<u64>,
     pub(crate) specs: RefCell<Vec<ViewSpec>>,
+    /// The answers to script messages, in order.
+    pub(crate) replies: RefCell<Vec<Result<String, String>>>,
 }
 
 impl Recorder {
@@ -139,7 +141,8 @@ impl Web for Recorder {
     fn decide_policy(&self, _: PolicyToken, _: bool) {
         self.record(Call::Other);
     }
-    fn reply_script_message(&self, _: ReplyToken, _: Result<String, String>) {
+    fn reply_script_message(&self, _: ReplyToken, answer: Result<String, String>) {
+        self.replies.borrow_mut().push(answer);
         self.record(Call::Other);
     }
     fn finish_scheme_request(&self, _: SchemeToken, _: SchemeResponse) {

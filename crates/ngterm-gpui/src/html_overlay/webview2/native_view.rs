@@ -108,6 +108,7 @@ mod tests {
                 replica: None,
                 text: None,
                 block_network: false,
+                accept_files: false,
                 decide: Rc::new(|_| true),
                 post: Rc::new(|_| {}),
                 take_key: Rc::new(|_, _, _| None),

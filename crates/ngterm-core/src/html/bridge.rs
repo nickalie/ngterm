@@ -139,6 +139,71 @@ pub const HELPER_SCRIPT: &str = r"(() => {
   Object.defineProperty(window, 'ngterm', {value: Object.freeze({request}), enumerable: false});
 })();";
 
+/// The handler an accepting page's wait posts to (upstream's `HtmlOverlayFileDrop.handlerName`).
+pub const FILES_HANDLER_NAME: &str = "ngtermFiles";
+/// The rejection after which a wait starts again.
+pub const DOCUMENT_CHANGED: &str = "document changed";
+
+/// An `--accept-files` page's wait for its next drop or paste (upstream's `HtmlOverlayFileDrop.script`): `ask`, a
+/// function, sends it and `deliver` hands on what settles it. The files come as an answer, as script evaluated in the
+/// page would lend it a user gesture.
+///
+/// The first wait starts at `DOMContentLoaded`, after deferred and module scripts added their listeners, in the capture
+/// phase so that a page cannot suppress it. A page back from the history cache may never see its old answer, so
+/// `pageshow` starts a fresh wait there.
+#[must_use]
+pub fn files_wait_script(ask: &str, deliver: &str) -> String {
+    format!(
+        r"(() => {{
+  const ask = {ask};
+  const deliver = {deliver};
+  let loop = 0;
+  const arm = () => {{
+    const mine = ++loop;
+    ask().then((files) => {{
+      if (mine !== loop) return;
+      deliver(files);
+      arm();
+    }}, (error) => {{
+      if (mine === loop && String((error && error.message) || error) === '{DOCUMENT_CHANGED}') arm();
+    }});
+  }};
+  window.addEventListener('pagehide', () => {{ loop++; }});
+  window.addEventListener('pageshow', (event) => {{ if (event.persisted) arm(); }});
+  window.addEventListener('DOMContentLoaded', arm, {{once: true, capture: true}});
+}})();"
+    )
+}
+
+/// A function that gives the page the files of one drop or paste, in the page's own world. It takes what it calls
+/// before the page's scripts run.
+pub const FILES_EVENT: &str = "((dispatch, FilesEvent) => (files) => { \
+     dispatch(new FilesEvent('ngterm:files', {detail: files})); })(window.dispatchEvent.bind(window), CustomEvent)";
+
+/// [`files_wait_script`] for [`WORLD`], where the handler is registered: the page's world gets the files through
+/// `window.postMessage`, as [`RELAY_SCRIPT`]'s answers.
+#[must_use]
+pub fn files_relay_script() -> String {
+    files_wait_script(
+        &format!("() => window.webkit.messageHandlers.{FILES_HANDLER_NAME}.postMessage(null)"),
+        "(files) => window.postMessage({ngterm: 'files', files}, '*')",
+    )
+}
+
+/// The page world's end of [`files_relay_script`].
+#[must_use]
+pub fn files_event_script() -> String {
+    format!(
+        r"(() => {{
+  const deliver = {FILES_EVENT};
+  window.addEventListener('message', (event) => {{
+    const data = event.data;
+    if (event.source === window && data && data.ngterm === 'files') deliver(data.files);
+  }});
+}})();"
+    )
+}
+
 /// Each needs more than one request and reply: a stream handed over, or work done after the reply.
 const REFUSED: [Command; 6] = [
     Command::Live(LiveCmd::Present),
@@ -749,6 +814,20 @@ mod tests {
             "Object.defineProperty(window, 'ngterm', {value: Object.freeze({request}), enumerable: false});"
         ));
         assert!(ADAPTER_SCRIPT.contains("if (el instanceof HTMLButtonElement && el.type !== 'button') return;"));
+    }
+
+    #[test]
+    fn the_wait_for_files_reaches_its_handler_from_ngterms_world_alone() {
+        let relay = files_relay_script();
+        assert!(relay.contains("window.webkit.messageHandlers.ngtermFiles.postMessage(null)"));
+        assert!(relay.contains("=== 'document changed') arm();"));
+        assert!(relay.contains("window.addEventListener('DOMContentLoaded', arm, {once: true, capture: true});"));
+        let event = files_event_script();
+        assert!(
+            !event.contains("messageHandlers"),
+            "the page's world cannot answer or start a wait"
+        );
+        assert!(event.contains("event.source === window") && event.contains("'ngterm:files'"));
     }
 
     #[test]

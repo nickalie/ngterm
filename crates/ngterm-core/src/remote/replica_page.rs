@@ -118,6 +118,7 @@ pub(crate) fn replica_flags(page: &PresentationPage) -> HtmlPageFlags {
     HtmlPageFlags {
         navigation: page.navigation,
         javascript: page.javascript,
+        accept_files: page.accept_files == Some(true),
         chromeless: page.chromeless,
         persistent: page.persistent,
         browse: page.browse,

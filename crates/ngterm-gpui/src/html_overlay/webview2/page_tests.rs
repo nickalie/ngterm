@@ -2867,3 +2867,96 @@ fn a_replaced_navigation_that_never_showed_ends_nothing_after_the_latest_is_aban
     end_navigation(&mut driven, 5, 0, cx);
     assert_eq!(driven.load(), (HtmlLoadState::Loaded, None));
 }
+
+fn accepting() -> HtmlOverlay {
+    let mut page = overlay(HtmlSource::File {
+        path: "/not-read.html".to_owned(),
+        grant_root: None,
+    });
+    page.flags.javascript = true;
+    page.flags.accept_files = true;
+    page
+}
+
+/// The page's script asks for its next files with request `id`.
+fn waits(driven: &Driven, id: u64, cx: &mut TestAppContext) {
+    let raw = serde_json::json!({"n": nonce_of(&driven.page), "k": "files", "id": id});
+    driven.report(Report::Message(raw.to_string()), cx);
+}
+
+fn answers(driven: &Driven) -> Vec<serde_json::Value> {
+    let calls = driven.view.take();
+    let posts = calls.iter().filter(|call| matches!(call, Call::Post(_)));
+    posts.map(reply_of).collect()
+}
+
+fn dropped(path: &str) -> Report {
+    Report::Drop {
+        paths: vec![path.into()],
+        image: None,
+        x: 30,
+        y: 20,
+    }
+}
+
+#[gpui_kit::test]
+fn a_file_dropped_on_an_accepting_page_answers_its_wait(cx: &mut TestAppContext) {
+    let driven = driven(&accepting());
+    waits(&driven, 5, cx);
+    driven.report(dropped("/tmp/a b.txt"), cx);
+    cx.run_until_parked();
+    let answers = answers(&driven);
+    assert_eq!(answers.len(), 1, "{answers:?}");
+    assert_eq!(answers[0]["id"], 5);
+    assert_eq!(
+        answers[0]["result"],
+        serde_json::json!({"paths": ["/tmp/a b.txt"], "kind": "drop", "x": 30.0, "y": 20.0})
+    );
+}
+
+#[gpui_kit::test]
+fn a_pasted_file_answers_the_wait_and_a_new_document_ends_it(cx: &mut TestAppContext) {
+    let driven = driven(&accepting());
+    let paths = gpui_kit::ExternalPaths(vec!["/tmp/a.txt".into()].into());
+    cx.write_to_clipboard(gpui_kit::ClipboardItem {
+        entries: vec![gpui_kit::ClipboardEntry::ExternalPaths(paths)],
+    });
+    waits(&driven, 5, cx);
+    let paste = serde_json::json!({"n": nonce_of(&driven.page), "k": "paste"});
+    driven.report(Report::Message(paste.to_string()), cx);
+    cx.run_until_parked();
+    let pasted = answers(&driven);
+    assert_eq!(
+        pasted[0]["result"],
+        serde_json::json!({"paths": ["/tmp/a.txt"], "kind": "paste"})
+    );
+    waits(&driven, 6, cx);
+    driven.report(Report::Committed, cx);
+    let ended = answers(&driven);
+    assert_eq!(
+        (&ended[0]["id"], &ended[0]["error"]),
+        (&6.into(), &"document changed".into())
+    );
+}
+
+#[gpui_kit::test]
+fn an_ordinary_page_hears_of_no_file(cx: &mut TestAppContext) {
+    let mut page = accepting();
+    page.flags.accept_files = false;
+    let driven = driven(&page);
+    waits(&driven, 5, cx);
+    assert_eq!(answers(&driven)[0]["error"], "page closed");
+    driven.report(dropped("/tmp/a.txt"), cx);
+    cx.run_until_parked();
+    assert!(answers(&driven).is_empty());
+}
+
+#[test]
+fn an_accepting_pages_script_hears_a_paste_before_the_guard_ends_it() {
+    let guard = |overlay: &HtmlOverlay| {
+        let scripts = realized(overlay).page.scripts();
+        scripts.iter().position(|script| script == bridge::GUARD_SCRIPT)
+    };
+    assert_eq!(guard(&accepting()), Some(1));
+    assert_eq!(guard(&url_overlay()), Some(0));
+}

@@ -198,6 +198,13 @@ pub struct Open {
 
     #[arg(
         long,
+        help = "With --html and --js, give the page the paths of files, or an image offered alone, dropped or pasted on \
+                it (an ngterm:files event), never their contents."
+    )]
+    accept_files: bool,
+
+    #[arg(
+        long,
         help = "With --html, or --url on 127.0.0.1, ::1 or localhost, show the page without ngterm's strip naming \
                 it; ⌘W or session overlay close closes it."
     )]
@@ -359,6 +366,7 @@ impl Open {
             || self.block
             || self.wait
             || self.javascript
+            || self.accept_files
             || self.chromeless
             || self.persistent
             || self.browse
@@ -366,17 +374,17 @@ impl Open {
         let page_options = markdown_options || self.navigation;
         if self.image.is_some() && page_options {
             return Err(
-                "--image takes no --companion, --page, --block, --wait, --navigation, --js, --chromeless, --persistent, --browse or --cwd",
+                "--image takes no --companion, --page, --block, --wait, --navigation, --js, --accept-files, --chromeless, --persistent, --browse or --cwd",
             );
         }
         if self.markdown.is_some() && markdown_options {
             return Err(
-                "--markdown takes no --companion, --page, --block, --wait, --js, --chromeless, --persistent, --browse or --cwd",
+                "--markdown takes no --companion, --page, --block, --wait, --js, --accept-files, --chromeless, --persistent, --browse or --cwd",
             );
         }
         if self.text.is_some() && page_options {
             return Err(
-                "--text takes no --companion, --page, --block, --wait, --navigation, --js, --chromeless, --persistent, --browse or --cwd",
+                "--text takes no --companion, --page, --block, --wait, --navigation, --js, --accept-files, --chromeless, --persistent, --browse or --cwd",
             );
         }
         if !program && (self.wait || (self.url.is_some() && self.block)) {
@@ -386,6 +394,10 @@ impl Open {
             "--navigation requires --html, --url or --markdown"
         } else if self.javascript && program {
             "--js requires --html or --url"
+        } else if self.accept_files && self.html.is_none() {
+            "--accept-files requires --html"
+        } else if self.accept_files && !self.javascript {
+            "--accept-files requires --js"
         } else {
             return self.validate_page_options();
         };
@@ -586,6 +598,7 @@ impl RequestCommand for Open {
             navigation: flag(self.navigation),
             url: self.url.clone(),
             javascript: flag(self.javascript),
+            accept_files: flag(self.accept_files),
             chromeless: flag(self.chromeless),
             persistent: flag(self.persistent),
             browse: flag(self.browse),
@@ -891,6 +904,9 @@ pub struct PageAttach {
     #[command(flatten)]
     target: TargetOptions,
 
+    #[arg(long, help = "Say that the asking Mac shows a page taking dropped files.")]
+    accept_files: bool,
+
     #[command(flatten)]
     options: ClientOptions,
 }
@@ -904,7 +920,10 @@ impl RequestCommand for PageAttach {
         session_request(
             SessionCmd::CompanionPageAttach,
             Some(self.target.target.clone()),
-            None,
+            self.accept_files.then(|| Args {
+                accept_files: Some(true),
+                ..Args::default()
+            }),
             &self.options,
         )
     }
@@ -1161,6 +1180,52 @@ mod tests {
             request(&["page-attach", "--target", "pg", "--window", "win"]),
             json!({"cmd": "session.companion.page.attach", "target": "pg", "args": {"window": "win"}})
         );
+    }
+
+    #[test]
+    fn page_attach_says_that_the_viewer_shows_accepting_pages() {
+        assert_eq!(
+            request(&["page-attach", "--target", "pg", "--accept-files"]),
+            json!({"cmd": "session.companion.page.attach", "target": "pg", "args": {"acceptFiles": true}})
+        );
+    }
+
+    /// Upstream's `aJavaScriptFilePageSendsAcceptFilesOnEveryRoute`.
+    #[test]
+    fn a_file_page_with_scripts_sends_accept_files_on_every_route() {
+        for row in [None, Some("--companion"), Some("--page")] {
+            let line = ["open", "--html", "/tmp/r.html", "--js", "--accept-files"];
+            let sent = request(&line.into_iter().chain(row).collect::<Vec<_>>());
+            assert_eq!(sent["args"]["acceptFiles"], json!(true), "{row:?}");
+            let plain = request(&line[..4].iter().copied().chain(row).collect::<Vec<_>>());
+            assert!(plain["args"].get("acceptFiles").is_none(), "{row:?}");
+        }
+    }
+
+    /// Upstream's `acceptFilesIsRefusedOutsideAJavaScriptFilePage`.
+    #[test]
+    fn accept_files_is_refused_outside_a_file_page_with_scripts() {
+        let url = "http://localhost:5173/";
+        for (argv, message) in [
+            (vec!["--html", "/tmp/r.html"], "--accept-files requires --js"),
+            (
+                vec!["--html", "/tmp/r.html", "--companion"],
+                "--accept-files requires --js",
+            ),
+            (vec!["--url", url, "--js"], "--accept-files requires --html"),
+            (vec!["--url", url, "--js", "--page"], "--accept-files requires --html"),
+            (vec!["revdiff"], "--accept-files requires --html"),
+            (vec!["--image", "/tmp/a.png"], "--image takes no "),
+            (vec!["--markdown", "/tmp/r.md"], "--markdown takes no "),
+            (vec!["--text", "/tmp/a.go"], "--text takes no "),
+        ] {
+            let argv: Vec<&str> = argv.into_iter().chain(["--accept-files"]).collect();
+            let refusal = open(&argv).validate_content().unwrap_err();
+            assert!(
+                refusal.starts_with(message) && refusal.contains("--accept-files"),
+                "{argv:?}: {refusal}"
+            );
+        }
     }
 
     /// Upstream's `overlayOpenWithCompanionSendsThePageCompanionCommand`.
@@ -1445,7 +1510,7 @@ mod tests {
             ),
             (
                 &["open", "--text", "/tmp/a.go", "--line", "3", "--block"],
-                "--text takes no --companion, --page, --block, --wait, --navigation, --js, --chromeless, --persistent, --browse or --cwd",
+                "--text takes no --companion, --page, --block, --wait, --navigation, --js, --accept-files, --chromeless, --persistent, --browse or --cwd",
             ),
         ];
         for (argv, message) in cases {
@@ -1601,11 +1666,11 @@ mod tests {
         assert!(rejects(&["open", "--image", "a.png", "--width", "400"]));
         assert_eq!(
             refusal(&["open", "--markdown", "doc.md", "--block"]),
-            "--markdown takes no --companion, --page, --block, --wait, --js, --chromeless, --persistent, --browse or --cwd"
+            "--markdown takes no --companion, --page, --block, --wait, --js, --accept-files, --chromeless, --persistent, --browse or --cwd"
         );
         assert_eq!(
             refusal(&["open", "--image", "a.png", "--navigation"]),
-            "--image takes no --companion, --page, --block, --wait, --navigation, --js, --chromeless, --persistent, --browse or --cwd"
+            "--image takes no --companion, --page, --block, --wait, --navigation, --js, --accept-files, --chromeless, --persistent, --browse or --cwd"
         );
         assert_eq!(
             request(&["open", "--markdown", "/tmp/doc.md", "--navigation"])["args"]["navigation"],

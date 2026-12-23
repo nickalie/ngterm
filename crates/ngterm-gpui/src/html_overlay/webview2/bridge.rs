@@ -48,7 +48,7 @@
 
 use std::fmt::Write as _;
 
-use ngterm_core::html::bridge::{ADAPTER_SCRIPT, HELPER_SCRIPT, RELAY_SCRIPT};
+use ngterm_core::html::bridge::{ADAPTER_SCRIPT, FILES_EVENT, HELPER_SCRIPT, RELAY_SCRIPT, files_wait_script};
 use serde_json::Value;
 
 /// How core's scripts reach the bridge's handler on `WebKit`; here the closure's own name for it.
@@ -69,9 +69,9 @@ pub const INPUT_RECEIVE: &str = "ngtermInputReceive";
 pub const THEME_WORLD: &str = "ngterm-theme";
 
 /// The script that reports the user's input and, on a themed page, carries the bridge (module docs), for the top
-/// frame only; `nonce` holds the page's independent post and reply credentials.
+/// frame only, and an accepting page's wait for files (`files`); `nonce` holds the page's independent post and reply credentials.
 #[must_use]
-pub fn page_script(nonce: &str, themed: bool, javascript: bool) -> String {
+pub fn page_script(nonce: &str, themed: bool, javascript: bool, accepts_files: bool) -> String {
     let (request_nonce, response_nonce) = credentials(nonce);
     let mut script = format!(
         r#"(() => {{
@@ -95,17 +95,44 @@ pub fn page_script(nonce: &str, themed: bool, javascript: bool) -> String {
     }
     if themed {
         push_bridge(&mut script, javascript);
+        if accepts_files && javascript {
+            push_files(&mut script);
+        }
     }
     script.push_str("})();");
     script
 }
 
-/// The bridge's handler on a themed page: core's relay on a scripted one, then its adapter.
+/// An accepting page's wait for files, over the bridge's requests, and its report of a paste that carries files, which
+/// the host reads off the clipboard itself. The guard, which runs after this script on such a page, keeps the files from
+/// the page. `WebKit` enables the menu's Paste outside a text field only for a page that cancels `beforepaste`.
+fn push_files(script: &mut String) {
+    script.push_str(&files_wait_script("() => ask('files', '')", FILES_EVENT));
+    script.push_str(
+        r"
+  window.addEventListener('paste', (event) => {
+    const data = event.clipboardData;
+    if (event.isTrusted && data && data.files.length) send('paste', '');
+  }, true);
+",
+    );
+    if cfg!(target_os = "macos") {
+        script.push_str("  window.addEventListener('beforepaste', (event) => event.preventDefault(), true);\n");
+    }
+}
+
+/// The bridge's handler on a themed page: core's relay on a scripted one, then its adapter. A request's number starts at
+/// random, so an answer to one of the document before never settles one of this document.
 fn push_bridge(script: &mut String, javascript: bool) {
     let _ = write!(
         script,
         r#"  const waiting = new Map();
-  let next = 0;
+  let next = Math.floor(Math.random() * 2 ** 40);
+  const ask = (kind, rest) => new Promise((resolve, reject) => {{
+    const id = ++next;
+    waiting.set(id, {{resolve, reject}});
+    send(kind, ',"id":' + id + rest);
+  }});
   listen('message', (event) => {{
     const data = event.data;
     if (!data || data.ngterm !== 'reply' || data.n !== responseNonce || !waiting.has(data.id)) return;
@@ -113,14 +140,11 @@ fn push_bridge(script: &mut String, javascript: bool) {
     waiting.delete(data.id);
     if (typeof data.error === 'string') reject(new Error(data.error)); else resolve(data.result);
   }});
-  const {HANDLER} = Object.freeze({{postMessage: (body) => new Promise((resolve, reject) => {{
-    let text;
-    try {{ text = stringify(body); }} catch (error) {{ reject(error); return; }}
-    if (typeof text !== 'string') {{ reject(new Error('invalid request')); return; }}
-    const id = ++next;
-    waiting.set(id, {{resolve, reject}});
-    send('bridge', ',"id":' + id + ',"body":' + text);
-  }})}});
+  const {HANDLER} = Object.freeze({{postMessage: async (body) => {{
+    const text = stringify(body);
+    if (typeof text !== 'string') throw new Error('invalid request');
+    return ask('bridge', ',"body":' + text);
+  }}}});
 "#
     );
     if javascript {
@@ -193,7 +217,7 @@ fn transport(javascript: bool) -> String {
   let receive = () => {};
   const listen = (kind, callback) => { receive = callback; };
   const post = (body, kind) => {
-    if (kind !== 'bridge') { inputPost(body); return; }
+    if (kind !== 'bridge' && kind !== 'files') { inputPost(body); return; }
     const id = parse(body).id;
     then(bridgePost(body), data => receive({data}), error => receive({data: {
       ngterm: 'reply', n: responseNonce, id, error: String(error)
@@ -328,6 +352,10 @@ pub enum Message {
     },
     /// A bridge request: its reply id and the JSON the page sent.
     Bridge { id: u64, body: String },
+    /// An accepting page waits for its next files with request `id`.
+    Files { id: u64 },
+    /// The user pasted files or an image into an accepting page.
+    Paste,
     /// A key the script stopped for a live sequence ([`keydown`]): the keymap's now, or given back to the page.
     #[cfg(not(target_os = "macos"))]
     Key(StoppedKey),
@@ -369,6 +397,10 @@ pub fn parse(raw: &str, nonce: &str) -> Option<Message> {
             id: value.get("id")?.as_u64()?,
             body: value.get("body")?.to_string(),
         }),
+        "files" => Some(Message::Files {
+            id: value.get("id")?.as_u64()?,
+        }),
+        "paste" => Some(Message::Paste),
         #[cfg(not(target_os = "macos"))]
         "key" => Some(Message::Key(stopped_key(&value)?)),
         _ => None,
@@ -576,7 +608,7 @@ mod tests {
     /// parses whatever the key is called; macOS's monitor hears every press itself, so its reports stay as they were.
     #[test]
     fn only_windows_pages_say_which_key_they_typed() {
-        let script = page_script(&nonce(), false, false);
+        let script = page_script(&nonce(), false, false, false);
         let says = script.contains(r#","key":' + stringify(keyName(event)"#);
         assert_eq!(says, !cfg!(target_os = "macos"));
         assert_eq!(
@@ -635,7 +667,7 @@ mod tests {
     #[cfg(not(target_os = "macos"))]
     #[test]
     fn the_script_stops_live_keys_and_reports_them_as_trusted_only() {
-        let script = page_script(&nonce(), false, false);
+        let script = page_script(&nonce(), false, false, false);
         assert!(script.contains("data.ngterm !== 'keys' || data.n !== responseNonce"));
         assert!(script.contains("if (!event.isTrusted || !stops(event))"));
         assert!(script.contains("window.addEventListener('keydown', keydown, true)"));
@@ -647,7 +679,7 @@ mod tests {
     #[test]
     fn a_page_without_javascript_reports_through_its_world() {
         for themed in [false, true] {
-            let isolated = page_script(&nonce(), themed, false);
+            let isolated = page_script(&nonce(), themed, false, false);
             assert!(isolated.contains(&format!("const nativePost = {INPUT_BINDING};")));
             assert!(isolated.contains(&format!("globalThis.{INPUT_RECEIVE} = ")));
             assert!(
@@ -655,7 +687,7 @@ mod tests {
                 "a restored document names its context"
             );
             assert!(!isolated.contains("chrome.webview"));
-            let scripted = page_script(&nonce(), themed, true);
+            let scripted = page_script(&nonce(), themed, true, false);
             assert!(scripted.contains("window.chrome.webview") && !scripted.contains(INPUT_BINDING));
         }
     }
@@ -663,7 +695,7 @@ mod tests {
     #[cfg(target_os = "macos")]
     #[test]
     fn a_macos_page_stops_no_key() {
-        let script = page_script(&nonce(), false, false);
+        let script = page_script(&nonce(), false, false, false);
         assert!(script.contains("const keydown = report(false);"));
         assert!(!script.contains("preventDefault") && !script.contains("stopImmediatePropagation"));
         let credential = nonce();
@@ -734,9 +766,30 @@ mod tests {
     #[cfg(target_os = "macos")]
     #[test]
     fn macos_uses_a_native_reply_transport() {
-        let script = page_script(&nonce(), true, true);
+        let script = page_script(&nonce(), true, true, false);
         assert!(script.contains("window.ipc") && script.contains("ngtermBridge"));
         assert!(!script.contains("window.chrome") && !script.contains("window.dispatchEvent"));
+    }
+
+    #[test]
+    fn only_an_accepting_page_waits_for_files_and_reports_a_paste_of_them() {
+        let accepting = page_script("n:r", true, true, true);
+        for part in ["ask('files', '')", "ngterm:files", "send('paste', '')"] {
+            assert!(accepting.contains(part), "{part}");
+            for (themed, javascript, accepts) in [(true, true, false), (false, true, true), (true, false, true)] {
+                assert!(
+                    !page_script("n:r", themed, javascript, accepts).contains(part),
+                    "{part}"
+                );
+            }
+        }
+        assert_eq!(accepting.contains("beforepaste"), cfg!(target_os = "macos"));
+        assert_eq!(
+            parse(r#"{"n":"n","k":"files","id":9}"#, "n:r"),
+            Some(Message::Files { id: 9 })
+        );
+        assert_eq!(parse(r#"{"n":"n","k":"paste"}"#, "n:r"), Some(Message::Paste));
+        assert_eq!(parse(r#"{"n":"x","k":"paste"}"#, "n:r"), None, "the page's own post");
     }
 
     #[test]
@@ -764,10 +817,10 @@ mod tests {
     fn the_page_script_holds_the_bridge_only_on_a_themed_page() {
         let credential = nonce();
         let nonce = credentials(&credential).0;
-        let url_page = page_script(&credential, false, true);
+        let url_page = page_script(&credential, false, true, false);
         assert!(url_page.contains(nonce) && url_page.contains("'input'"));
         assert!(!url_page.contains(HANDLER), "a URL page gets no bridge");
-        let file_page = page_script(&credential, true, false);
+        let file_page = page_script(&credential, true, false, false);
         assert!(file_page.contains("data-ngterm") && file_page.contains(HANDLER));
         assert!(
             !file_page.contains(&format!("{WEBKIT_HANDLER};")),
@@ -775,7 +828,7 @@ mod tests {
         );
         assert!(!file_page.contains("'request'"), "no relay without --js");
         assert!(
-            page_script(&credential, true, true).contains("data.ngterm !== 'request'"),
+            page_script(&credential, true, true, false).contains("data.ngterm !== 'request'"),
             "the --js relay"
         );
         assert!(helper_script().starts_with("if (window.top === window)"));

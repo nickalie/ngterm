@@ -557,7 +557,7 @@ fn spec(page: &Rc<Page>) -> Result<Spec, String> {
         store,
         javascript: overlay.flags.javascript,
         background: page.canvas(),
-        zoom: with(|registry| registry.zoom.unwrap_or(1.0)),
+        zoom: zoom(),
         bounds: placement.bounds,
         visible: false,
         // an image wears no theme (`Spec::theme`)
@@ -570,6 +570,7 @@ fn spec(page: &Rc<Page>) -> Result<Spec, String> {
         replica,
         text: overlay.text_loaded().then(|| Arc::clone(page.text())),
         block_network: overlay.blocks_network(),
+        accept_files: page.accepts_files(),
         decide: Rc::new(move |navigation| weak.upgrade().is_some_and(|page| page.allows(navigation))),
         post: Rc::new(move |report| {
             let _ = reports.try_send(Job::Report(id, report));
@@ -661,6 +662,11 @@ pub fn mount(
     let element = cx.new(|cx| PageView::new(Rc::clone(&page), native, window, cx));
     request_build(&page);
     Some(element)
+}
+
+/// The page zoom every page shows at.
+pub fn zoom() -> f64 {
+    with(|registry| registry.zoom.unwrap_or(1.0))
 }
 
 /// Gives page `overlay.id` the model's latest value, the machine its session runs on (`host`, `None` for this one)

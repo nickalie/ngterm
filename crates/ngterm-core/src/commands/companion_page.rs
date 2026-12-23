@@ -307,11 +307,11 @@ fn create(core: &mut Core, target: Option<&str>, args: &Args, source: HtmlSource
 
 /// `session.companion.page.attach` (upstream's `attachCompanionPage`): one attachment of a page companion for another
 /// machine, `{id, parent, companionPage}`.
-pub(crate) fn attach(core: &mut Core, target: Option<&str>, window: Option<&str>) -> Outcome {
-    let (store, id) = session_store(core, target, window)?;
+pub(crate) fn attach(core: &mut Core, target: Option<&str>, args: &Args) -> Outcome {
+    let (store, id) = session_store(core, target, args.window.as_deref())?;
     let parent = store.session(id).and_then(Session::parent_id);
     let page = core
-        .attach_companion_page(id, std::time::Instant::now())
+        .attach_companion_page(id, args.accept_files == Some(true), std::time::Instant::now())
         .map_err(ControlError::rejected)?;
     let page = serde_json::to_value(page).map_err(|_| ControlError::Encode)?;
     Ok(ControlResult {

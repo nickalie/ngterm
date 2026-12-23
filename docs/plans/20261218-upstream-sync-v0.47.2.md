@@ -545,11 +545,11 @@ asserts the old rule (`html/mod.rs`, near line 1284): change it here.
 **ngterm's own:** the DOM event is `ngterm:files`; the upload rules are those of `paste receive`.
 **Conformance:** the option refusals, the `page.accept` kind, a drop in a ui test; `since("0.46.0")`.
 
-- [ ] A page opened with `--html --js --accept-files` gets the paths of files that the user drops or pastes on it. No
+- [x] A page opened with `--html --js --accept-files` gets the paths of files that the user drops or pastes on it. No
   other page gets a path.
-- [ ] On a remote page the files go to the origin first. The page gets the origin paths.
-- [ ] A page moves only to a viewer that lists `page.accept`.
-- [ ] Checks: `cargo test` and clippy for `ngterm-core`, `ngterm-gpui`, `ngterm-ctl`; new tests for the new code, with
+- [x] On a remote page the files go to the origin first. The page gets the origin paths.
+- [x] A page moves only to a viewer that lists `page.accept`.
+- [x] Checks: `cargo test` and clippy for `ngterm-core`, `ngterm-gpui`, `ngterm-ctl`; new tests for the new code, with
   the Swift cases named above; the conformance cases of the Conformance line; the Windows and macOS jobs of CI for the
   code that is different on these OSes.
 

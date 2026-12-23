@@ -177,6 +177,7 @@ impl FakeEngine {
             replica: spec.replica.clone(),
             text: spec.text.clone(),
             block_network: spec.block_network,
+            accept_files: spec.accept_files,
             decide: Rc::clone(&spec.decide),
             post: Rc::clone(&spec.post),
             take_key: Rc::clone(&spec.take_key),

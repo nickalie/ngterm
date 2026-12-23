@@ -282,6 +282,14 @@ fn a_workspace_drop_is_one_move_step_or_nothing() {
     }
 }
 
+fn accepting() -> crate::html::HtmlPageFlags {
+    crate::html::HtmlPageFlags {
+        javascript: true,
+        accept_files: true,
+        ..crate::html::HtmlPageFlags::default()
+    }
+}
+
 /// Upstream's `newPage` words: each value joined to its flag, the flags set and the background color.
 #[test]
 fn a_page_row_names_its_page_and_flags_after_the_anchor() {
@@ -293,7 +301,7 @@ fn a_page_row_names_its_page_and_flags_after_the_anchor() {
             path: "-r.html".to_owned(),
             grant_root: Some("/srv".to_owned()),
         },
-        flags: HtmlPageFlags::default(),
+        flags: accepting(),
         background_color: Some("#102030".to_owned()),
     };
     let url = RemotePageOptions {
@@ -301,6 +309,7 @@ fn a_page_row_names_its_page_and_flags_after_the_anchor() {
         flags: HtmlPageFlags {
             navigation: true,
             javascript: true,
+            accept_files: false,
             chromeless: false,
             persistent: true,
             browse: true,
@@ -323,6 +332,8 @@ fn a_page_row_names_its_page_and_flags_after_the_anchor() {
                 &target,
                 "--html=-r.html",
                 "--cwd=/srv",
+                "--js",
+                "--accept-files",
                 "--background-color=#102030",
             ]),
             vec![],

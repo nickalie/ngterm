@@ -41,7 +41,9 @@ use super::frames::{
     self, Body, PresentationFrame, PresentationPage, PresentationPageAction, PresentationPageChange,
     PresentationPageCommand, PresentationPageSource, PresentationPane,
 };
-use super::hub::{PAGE_CONTENT_KIND, PAGE_DOCUMENT_KIND, PAGE_KINDS, PAGE_LINKS_KIND, PAGE_TEXT_KIND, Surface};
+use super::hub::{
+    PAGE_ACCEPT_KIND, PAGE_CONTENT_KIND, PAGE_DOCUMENT_KIND, PAGE_KINDS, PAGE_LINKS_KIND, PAGE_TEXT_KIND, Surface,
+};
 use super::page_serve::ServedPage;
 use crate::Core;
 use crate::commands::overlay_page::PageOpening;
@@ -130,14 +132,17 @@ pub(crate) fn travels(source: &HtmlSource) -> bool {
 
 /// Whether viewer `owner` builds a page of `source`: a content page needs [`PAGE_CONTENT_KIND`] in its hello, a clicked
 /// document [`PAGE_DOCUMENT_KIND`] too, since an older viewer fails its whole stream on a source it cannot decode
-/// (upstream's guards in `openRemotePage`); a `log` page also needs [`PAGE_TEXT_KIND`], as an older viewer would show it
-/// as a static page (upstream's `presenterShows`).
-fn presenter_builds(core: &Core, owner: i64, source: &PresentationPageSource, log: bool) -> bool {
+/// (upstream's guards in `openRemotePage`); a log page also needs [`PAGE_TEXT_KIND`], as an older viewer would show it
+/// as a static page, and a page that accepts files [`PAGE_ACCEPT_KIND`] (upstream's `presenterShows`).
+fn presenter_builds(core: &Core, owner: i64, source: &PresentationPageSource, page: &HtmlOverlay) -> bool {
     let hub = &core.remote.hub;
+    if page.flags.accept_files && !hub.supports(PAGE_ACCEPT_KIND, owner) {
+        return false;
+    }
     if source.is_content() && !hub.supports(PAGE_CONTENT_KIND, owner) {
         return false;
     }
-    if log && !hub.supports(PAGE_TEXT_KIND, owner) {
+    if page.text_log.is_some() && !hub.supports(PAGE_TEXT_KIND, owner) {
         return false;
     }
     !matches!(source, PresentationPageSource::Document { .. }) || hub.supports(PAGE_DOCUMENT_KIND, owner)
@@ -186,6 +191,7 @@ fn page_request(
         text_log: overlay.text_log,
         text_seed: None,
         offer: None,
+        accept_files: flags.accept_files.then_some(true),
     }
 }
 
@@ -345,7 +351,7 @@ fn presenter_refusal(
     source: &PresentationPageSource,
     page: &HtmlOverlay,
 ) -> Option<RemotePageOpen> {
-    if !shows_pages(core, owner) || !presenter_builds(core, owner, source, page.text_log.is_some()) {
+    if !shows_pages(core, owner) || !presenter_builds(core, owner, source, page) {
         return Some(RemotePageOpen::Unsupported);
     }
     unreachable_loopback(core, owner, &page.source).then_some(RemotePageOpen::Loopback)
@@ -837,8 +843,8 @@ impl Core {
         let Some(source) = presentation_source(&overlay.source, pixels) else {
             return;
         };
-        // a content page, and a log page, wait for a presenter that builds it
-        if !presenter_builds(self, owner, &source, overlay.text_log.is_some()) {
+        // a content page, a log page and a page that accepts files wait for a presenter that builds it
+        if !presenter_builds(self, owner, &source, overlay) {
             return;
         }
         let Some(identity) = self

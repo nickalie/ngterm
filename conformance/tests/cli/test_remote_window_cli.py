@@ -253,12 +253,12 @@ def test_overlay_wrap_validation(cli, args, message):
         pytest.param(["--markdown", "/tmp/r.md", "--page"], "--page requires --html or --url", id="markdown-page"),
         pytest.param(
             ["--markdown", "/tmp/r.md", "--js"],
-            "--markdown takes no --companion, --page, --block, --wait, --js, --chromeless, --persistent, --browse or --cwd",
+            "--markdown takes no --companion, --page, --block, --wait, --js, --accept-files, --chromeless, --persistent, --browse or --cwd",
             id="markdown-js",
         ),
         pytest.param(
             ["--image", "/tmp/a.png", "--navigation"],
-            "--image takes no --companion, --page, --block, --wait, --navigation, --js, --chromeless, --persistent, "
+            "--image takes no --companion, --page, --block, --wait, --navigation, --js, --accept-files, --chromeless, --persistent, "
             "--browse or --cwd",
             id="image-navigation",
         ),

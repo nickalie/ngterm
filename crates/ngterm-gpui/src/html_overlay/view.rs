@@ -19,7 +19,7 @@
 //!   (`super::key_down`), after the window's own keys and the keymap, and their releases from the element. A press
 //!   focuses the page and counts as user activity; GPUI's own handlers still see it, so a GPUI popover open elsewhere
 //!   closes on a click into the page. A paste key hands the desktop's clipboard text to the engine first (text only:
-//!   files never reach a page); a middle click pastes the primary selection the same way.
+//!   files never reach a page, but one opened with `--accept-files` hears their paths, `files`); a middle click pastes the primary selection the same way.
 //! - The input method: the element is GPUI's input handler while focused; a composition goes to the engine as a
 //!   preedit, a commit as text, and the candidate window sits at the caret area the engine reports.
 //! - Popups (a `<select>`'s rows, the context menu) are drawn deferred, above the window's other layers, so they exist
@@ -34,9 +34,9 @@ use std::sync::Arc;
 
 use gpui_kit::{
     App, Bounds, ClipboardItem, Context, CursorStyle, DispatchPhase, DmaBufPlane, DmaBuffer, ElementInputHandler,
-    EntityInputHandler, FocusHandle, Focusable, HitboxBehavior, InteractiveElement as _, IntoElement, KeyUpEvent,
-    ModifiersChangedEvent, MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, ParentElement as _, PixelRect,
-    Pixels, Render, ScrollEvent, SharedString, StatefulInteractiveElement as _, Styled as _, Subscription,
+    EntityInputHandler, ExternalPaths, FocusHandle, Focusable, HitboxBehavior, InteractiveElement as _, IntoElement,
+    KeyUpEvent, ModifiersChangedEvent, MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, ParentElement as _,
+    PixelRect, Pixels, Render, ScrollEvent, SharedString, StatefulInteractiveElement as _, Styled as _, Subscription,
     UTF16Selection, Window, canvas, div, point, px, size,
 };
 use ngterm_wpe_client::{
@@ -44,6 +44,7 @@ use ngterm_wpe_client::{
     OptionMenu, Pointer, PointerKind, Scroll, ViewId,
 };
 
+use super::files::{self, FilePage as _, Gesture};
 use super::input;
 use super::menus::{self, Menu};
 use super::page::Page;
@@ -396,6 +397,9 @@ impl PageView {
         match action {
             menus::Action::Editing(command) => {
                 if matches!(command, EditingCommand::Paste | EditingCommand::PasteAsPlainText) {
+                    if self.page_takes_paste(cx) {
+                        return;
+                    }
                     self.hand_clipboard(cx.read_from_clipboard());
                 }
                 self.send(|web, view| web.editing_command(view, command));
@@ -405,6 +409,22 @@ impl PageView {
             menus::Action::Reload => self.send(|web, view| web.reload(view)),
             menus::Action::CopyText(text) => cx.write_to_clipboard(ClipboardItem::new_string(text)),
         }
+    }
+
+    /// Whether an accepting page takes the clipboard's files or image, whose paths it then gets.
+    fn page_takes_paste(&self, cx: &mut Context<Self>) -> bool {
+        self.page.files().accepts() && {
+            let offer = crate::terminal::paste::read_clipboard(cx);
+            files::take(&self.page, offer, Gesture::Paste, cx)
+        }
+    }
+
+    /// Files dropped on an accepting page at `position` of the window.
+    fn dropped(&self, paths: &ExternalPaths, position: Point, cx: &mut Context<Self>) {
+        let Some(bounds) = self.bounds else { return };
+        let (x, y) = input::local(position, bounds.origin);
+        let gesture = Gesture::drop_at(x, y, super::registry::zoom());
+        files::take(&self.page, crate::terminal::paste::drop_offer(paths), gesture, cx);
     }
 
     /// Hands the desktop's clipboard text to the engine, for a paste: text only.
@@ -451,6 +471,9 @@ impl PageView {
             return true;
         };
         if input::pastes(keystroke) {
+            if self.page_takes_paste(cx) {
+                return true;
+            }
             self.hand_clipboard(cx.read_from_clipboard());
         }
         let key = Key {
@@ -793,6 +816,15 @@ impl Render for PageView {
             .zip(self.bounds)
             .map(|(menu, bounds)| menus::element(menu, bounds, &colors, cx));
         let content = self.content(window, cx);
+        // over the content, whose hitbox hides the drop from an element under it
+        let drops = self.page.files().accepts().then(|| {
+            div()
+                .absolute()
+                .inset_0()
+                .on_drop(cx.listener(|this, paths: &ExternalPaths, window, cx| {
+                    this.dropped(paths, window.mouse_position(), cx);
+                }))
+        });
         let error = self.error.element(&overlay, &colors, &self.focus, window, cx);
         let cover = match self
             .page
@@ -828,6 +860,7 @@ impl Render for PageView {
                     .on_key_up(cx.listener(Self::key_up))
                     .on_modifiers_changed(cx.listener(Self::modifiers_changed))
                     .child(content)
+                    .children(drops)
                     .children(cover),
             )
             .children(menu)

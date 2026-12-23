@@ -108,15 +108,15 @@ fn documents_reject_sources_flags_and_paths_before_resolving_a_target() {
         ),
         (
             json!({"image": image, "cwd": path(".")}),
-            "session.overlay.open: --image takes no --wait, --cwd, --navigation, --js, --chromeless, --persistent or --browse",
+            "session.overlay.open: --image takes no --wait, --cwd, --navigation, --js, --accept-files, --chromeless, --persistent or --browse",
         ),
         (
             json!({"markdownFile": markdown, "javascript": true}),
-            "session.overlay.open: --markdown takes no --wait, --cwd, --js, --chromeless, --persistent or --browse",
+            "session.overlay.open: --markdown takes no --wait, --cwd, --js, --accept-files, --chromeless, --persistent or --browse",
         ),
         (
             json!({"markdownFile": markdown, "navigation": true, "cwd": path(".")}),
-            "session.overlay.open: --markdown takes no --wait, --cwd, --js, --chromeless, --persistent or --browse",
+            "session.overlay.open: --markdown takes no --wait, --cwd, --js, --accept-files, --chromeless, --persistent or --browse",
         ),
         (
             json!({"image": "x.png"}),
@@ -154,7 +154,15 @@ fn documents_reject_sources_flags_and_paths_before_resolving_a_target() {
 fn document_options_refuse_each_true_flag_but_allow_explicit_false() {
     let mut f = Fixture::new(0);
     for (source, name) in [("image", "x.png"), ("markdownFile", "x.md")] {
-        for flag in ["wait", "navigation", "javascript", "chromeless", "persistent", "browse"] {
+        for flag in [
+            "wait",
+            "navigation",
+            "javascript",
+            "acceptFiles",
+            "chromeless",
+            "persistent",
+            "browse",
+        ] {
             for value in [true, false] {
                 let mut object = json!({source: path(name)});
                 object.as_object_mut().unwrap().insert(flag.to_owned(), json!(value));
@@ -164,9 +172,9 @@ fn document_options_refuse_each_true_flag_but_allow_explicit_false() {
                 let refused = value && (source == "image" || flag != "navigation");
                 assert_eq!(result.is_err(), refused, "{source}/{flag}={value}");
                 let error = if refused && source == "image" {
-                    "session.overlay.open: --image takes no --wait, --cwd, --navigation, --js, --chromeless, --persistent or --browse".to_owned()
+                    "session.overlay.open: --image takes no --wait, --cwd, --navigation, --js, --accept-files, --chromeless, --persistent or --browse".to_owned()
                 } else if refused {
-                    "session.overlay.open: --markdown takes no --wait, --cwd, --js, --chromeless, --persistent or --browse".to_owned()
+                    "session.overlay.open: --markdown takes no --wait, --cwd, --js, --accept-files, --chromeless, --persistent or --browse".to_owned()
                 } else {
                     "a page companion needs --html or --url".to_owned()
                 };

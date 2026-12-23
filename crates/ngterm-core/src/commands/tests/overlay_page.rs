@@ -124,7 +124,7 @@ fn a_page_occupies_the_slot_reads_back_and_is_dismissed_by_its_close() {
         json!([{
             "file": crate::html::os_path("/tmp/site/page.html"),
             "state": "loading",
-            "javascript": false,
+            "javascript": false, "acceptFiles": false,
             "chromeless": false,
             "persistent": false,
             "browse": false,

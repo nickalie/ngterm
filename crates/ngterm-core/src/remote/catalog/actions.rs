@@ -23,7 +23,7 @@ use crate::catalog::frames::CatalogSnapshot;
 use crate::catalog::operations::{CatalogPosition, outcome};
 use crate::model::PENDING_CLOSE_GRACE;
 use crate::pane_env::uuid_string;
-use crate::remote::origin_line::OriginLine;
+use crate::remote::origin_line::{ACCEPT_FILES, OriginLine};
 use crate::remote::origin_replies::COMPANION_DEADLINE;
 use crate::remote::peer;
 use crate::remote::tree::{RemoteCommandResult, RemoteCommandRunner};
@@ -477,9 +477,7 @@ impl RemoteActions {
         result: &RemoteCommandResult,
     ) -> Option<Finished> {
         let operation = self.entries.get(&send.op_id)?.operation.clone();
-        if let Some((command, what)) = own_command(&operation)
-            && too_old_for(command, result)
-        {
+        if let Some(what) = lacking(&operation, result) {
             return self.too_old(link, send, what);
         }
         let reply: Option<Response> = serde_json::from_str(result.stdout.trim()).ok();
@@ -754,6 +752,18 @@ impl RemoteActions {
             }
         }
     }
+}
+
+/// What a server that ran nothing is too old for: the operation's own command, or the `--accept-files` of a page row that
+/// its CLI refused (upstream's `tooOld(_:for:)`).
+fn lacking(operation: &RemoteOperation, result: &RemoteCommandResult) -> Option<&'static str> {
+    if let Some((command, what)) = own_command(operation)
+        && too_old_for(command, result)
+    {
+        return Some(what);
+    }
+    let accepts = matches!(operation, RemoteOperation::NewPage { page, .. } if page.flags.accept_files);
+    (accepts && result.refused_arguments()).then_some(ACCEPT_FILES)
 }
 
 /// The wire command an operation travels as when an older server refuses it whole, with what it does (upstream's

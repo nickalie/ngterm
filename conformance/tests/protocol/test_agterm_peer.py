@@ -744,7 +744,9 @@ def test_a_page_companion_agterm_opens_later_attaches_under_the_row_and_loads(vi
     assert shown.get("title") == fresh.page_title("board"), shown
     assert shown.get("replica") is True, shown
     asked = [call["argv"] for call in fresh.calls("agtermctl") if call["argv"][1:3] == ["overlay", "page-attach"]]
-    assert asked == [["session", "overlay", "page-attach", "--target", page["id"], "--json"]], asked
+    # an agterm before v0.46.0 refuses `--accept-files`, and the same line runs once more without it (#1144)
+    plain = ["session", "overlay", "page-attach", "--target", page["id"], "--json"]
+    assert [sorted(argv) for argv in asked] == [sorted([*plain, "--accept-files"]), sorted(plain)], asked
     served = [call["argv"] for call in fresh.calls("agtermctl") if call["argv"][1:3] == ["overlay", "page-serve"]]
     assert len(served) == 1, served
     assert fresh.state()["pageOffers"] == {}, "the viewer claimed the token it was handed"

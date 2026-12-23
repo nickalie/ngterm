@@ -44,6 +44,7 @@ from agterm_conformance.match import (
     session_ids,
 )
 from agterm_conformance.plugin import Ctl
+from agterm_conformance.ported_ahead import ported_ahead
 from agterm_conformance.recording_program import RecordingProgram
 from agterm_conformance.vocabulary import foundation_resolved
 from agterm_conformance.wait import frames_before_context, wait_frame, wait_until
@@ -1926,6 +1927,39 @@ def test_content_pages_go_only_to_a_presenter_listing_page_content(live, tmp_pat
             f"session.overlay.open: unreadable image: {missing}",
         )
         assert "remoteOverlays" not in find_session(live.tree(), sid)
+
+
+# A presenter that hands an accepting page its dropped files lists `page.accept` (#1144).
+ACCEPT_PRESENTER_KINDS = [*PAGE_PRESENTER_KINDS, "page.accept"]
+NO_ACCEPT = "the Mac showing this session cannot take dropped files on a page"
+
+
+@LIVE_IN_ANY_SHELL
+@pytest.mark.since("0.46.0")
+@pytest.mark.covers("session.overlay.open", "field:tree.session.htmlOverlays")
+def test_an_accepting_page_goes_only_to_a_presenter_listing_page_accept(live, tmp_path):
+    page = str(_page_file(tmp_path))
+    with _page_presenter(live) as (sid, presenter, _):
+        refused = live.request("session.overlay.open", sid, html=page, javascript=True, acceptFiles=True)
+        assert not refused.ok and NO_ACCEPT in refused.error, refused.raw
+        assert "remoteOverlays" not in find_session(live.tree(), sid)
+        # an ordinary page still goes to it
+        _, request = _handed_over(live, sid, presenter, html=page, javascript=True)
+        assert_absent(request, "acceptFiles")
+        assert_ok(live.request("session.overlay.close", sid))
+        wait_frame(presenter.read, "page.close", presenter.send)
+    with _page_presenter(live, ACCEPT_PRESENTER_KINDS) as (sid, presenter, _):
+        _, request = _handed_over(live, sid, presenter, html=page, javascript=True, acceptFiles=True)
+        assert request["acceptFiles"] is True
+        [shown] = find_session(live.tree(), sid)["htmlOverlays"]
+        assert shown["acceptFiles"] is True
+        assert_ok(live.request("session.overlay.close", sid))
+        wait_frame(presenter.read, "page.close", presenter.send)
+
+
+test_an_accepting_page_goes_only_to_a_presenter_listing_page_accept_below_the_level = ported_ahead(
+    test_an_accepting_page_goes_only_to_a_presenter_listing_page_accept
+)
 
 
 # A presenter that forwards a path clicked in a pane it shows lists `link.click` (#923).

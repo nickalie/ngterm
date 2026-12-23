@@ -35,7 +35,7 @@ use crate::html::{
 use crate::model::{HtmlOverlayOpenFailure, HtmlPageSlot, OverlayPane, OverlayPointSize, OverlaySize, StatusPane};
 use crate::pane_env::uuid_string;
 use crate::persist::PageSnapshot;
-use crate::remote::hub::PAGE_TEXT_KIND;
+use crate::remote::hub::{PAGE_ACCEPT_KIND, PAGE_TEXT_KIND};
 use crate::remote::{REMOTE_LOOPBACK, REMOTE_TOO_LARGE, RemotePageCommand, RemotePageOpen};
 
 /// A page that passed validation in a build with no web views (the `html` feature off).
@@ -53,6 +53,9 @@ const PANE_ALREADY_OPEN: &str = "pane overlay already open";
 const PRESENTER: &str = "a viewer presents this session: an html overlay would open where nobody sees it";
 /// Upstream's `OverlayHtmlError.logRemote`.
 const LOG_REMOTE: &str = "session.overlay.open: the Mac presenting this session cannot show a log page";
+/// Upstream's `OverlayHtmlError.acceptRemote`.
+const ACCEPT_REMOTE: &str =
+    "session.overlay.open: the Mac showing this session cannot take dropped files on a page (update ngterm there)";
 /// The bridge's refusals of a page that left its slot (upstream's `handleBridgeRequest`).
 const PAGE_CLOSED: &str = "page closed";
 
@@ -142,6 +145,7 @@ impl PageOpening {
             flags: HtmlPageFlags {
                 navigation: set(args.navigation),
                 javascript: set(args.javascript),
+                accept_files: set(args.accept_files),
                 chromeless: set(args.chromeless),
                 persistent: set(args.persistent),
                 browse: set(args.browse),
@@ -351,7 +355,8 @@ impl Probes<'_> {
 /// read here first unless a click `checked` it ([`probe_before_hand_over`]), so a missing, oversized or binary file is
 /// refused before anything is reserved, and a picture travels with the pixels its probe read. A log page is refused
 /// then when `session`'s presenter lists no live text pages ([`PAGE_TEXT_KIND`]): it would show the page as a static
-/// one (upstream's `textLogRefusal`).
+/// one (upstream's `textLogRefusal`). An accepting page is refused when the presenter does not list
+/// [`PAGE_ACCEPT_KIND`] (upstream's `acceptFilesRefusal`).
 fn read_for_hand_over(
     core: &Core,
     session: Uuid,
@@ -370,6 +375,9 @@ fn read_for_hand_over(
         .or_else(|| core.page_recipient(session, opening.pane));
     if opening.text_log.is_some() && !owner.is_some_and(|owner| core.remote.hub.supports(PAGE_TEXT_KIND, owner)) {
         return Err(ControlError::rejected(LOG_REMOTE));
+    }
+    if opening.flags.accept_files && owner.is_some_and(|owner| !core.remote.hub.supports(PAGE_ACCEPT_KIND, owner)) {
+        return Err(ControlError::rejected(ACCEPT_REMOTE));
     }
     Ok(image)
 }
@@ -1169,6 +1177,7 @@ impl Core {
             flags: HtmlPageFlags {
                 navigation: true,
                 javascript: true,
+                accept_files: false,
                 chromeless: false,
                 persistent: true,
                 browse: true,

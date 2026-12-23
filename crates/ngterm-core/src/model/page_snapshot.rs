@@ -103,6 +103,7 @@ fn viewer_page_snapshot(slot: &RemoteOverlaySlot, page: &RemotePage) -> Option<P
         source: source_snapshot(&opened)?,
         navigation: flags.navigation,
         javascript: flags.javascript,
+        accept_files: flags.accept_files,
         chromeless: flags.chromeless,
         persistent: flags.persistent,
         browse: flags.browse,
@@ -155,6 +156,7 @@ fn page_snapshot(session: &Session, pane: Option<OverlayPane>, shown: &HtmlOverl
         source,
         navigation: flags.navigation,
         javascript: flags.javascript,
+        accept_files: flags.accept_files,
         chromeless: flags.chromeless,
         persistent: flags.persistent,
         browse: flags.browse,
@@ -188,6 +190,7 @@ pub(super) fn restore_pages(session: &mut Session, pages: &[PageSnapshot], home:
         let flags = HtmlPageFlags {
             navigation: snapshot.navigation,
             javascript: snapshot.javascript,
+            accept_files: snapshot.accept_files,
             chromeless: snapshot.chromeless,
             persistent: snapshot.persistent,
             browse: snapshot.browse,
@@ -447,6 +450,7 @@ pub(super) fn restore_row_page(session: &mut Session, pages: &[PageSnapshot], ho
         let flags = HtmlPageFlags {
             navigation: entry.navigation,
             javascript: entry.javascript,
+            accept_files: entry.accept_files,
             chromeless: entry.chromeless,
             persistent: entry.persistent,
             browse: entry.browse,

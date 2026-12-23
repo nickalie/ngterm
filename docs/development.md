@@ -674,6 +674,13 @@ and how this build does it where the OS matters:
   another machine, the files go to its `ngtermctl paste receive` first. The clipboard's file list is `text/uri-list` on
   Linux (Wayland and X11), `CF_HDROP` on Windows and the file names pasteboard type on macOS. `session paste --stdin`
   (v0.45) pastes text from standard input into a pane without the clipboard.
+- Pages that accept files (v0.46): a page that `session overlay open --html FILE --js --accept-files` opened gets the
+  paths of the files that the user drops or pastes on it. No other page gets a path. The page hears one `ngterm:files`
+  event on `window` for each drop or paste, and its `detail` is `{paths, kind, x, y}`: `kind` is `drop` or `paste`, and
+  a drop has its point in CSS pixels. An image alone becomes a PNG file. A page of another machine gets the paths there:
+  the files go to its `ngtermctl paste receive` first, with the same limits. Such a page opens only on a viewer that
+  lists `page.accept`, and tree `acceptFiles` reads the option back. Not covered: an image dragged alone on Linux and
+  Windows, where the drag carries no file (`ngterm-gpui` `html_overlay::files`).
 - Live panes (v0.44 and v0.45): a session restart that its new shell confirms after the 10 s reply still reaches
   every viewer; the attach client writes a session's last output before it stops; a split hidden after a relaunch
   keeps its mail while its live session runs, and its pane becomes the primary when the primary exits; a pane that

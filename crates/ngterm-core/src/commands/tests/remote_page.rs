@@ -244,7 +244,7 @@ fn a_page_opens_on_a_presenter_that_speaks_pages() {
     assert_eq!(read["remoteOverlays"], json!([{"sizePercent": 70, "pageID": page}]));
     assert_eq!(
         read["htmlOverlays"],
-        json!([{"id": page, "url": address, "state": "loading", "javascript": false, "chromeless": false,
+        json!([{"id": page, "url": address, "state": "loading", "javascript": false, "acceptFiles": false, "chromeless": false,
             "persistent": false, "browse": false, "remote": true}]),
         "no zoom of this machine's"
     );

@@ -198,6 +198,16 @@ impl PasteOffer {
             .collect()
     }
 
+    /// Whether an accepting page takes the offer: it holds a file, or an image alone (upstream's `take`).
+    #[must_use]
+    pub fn holds_files(&self) -> bool {
+        match self.action() {
+            Some(PasteAction::Urls(_)) => !self.files().is_empty(),
+            Some(PasteAction::Image(_)) => true,
+            _ => false,
+        }
+    }
+
     /// The image's bytes.
     #[must_use]
     pub fn image(&self) -> Option<&[u8]> {

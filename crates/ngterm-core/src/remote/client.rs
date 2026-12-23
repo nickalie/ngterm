@@ -24,9 +24,9 @@ use super::frames::{
 };
 use super::hub::{
     AGENT_KIND, COMPANION_PAGE_KIND, HELD_KINDS, LEAD_REPORT_KIND, LINK_CLICK_KIND, LINK_SNAPSHOT_KIND, NAME_KIND,
-    NO_OVERLAYS_KIND, OFFER_ID_KIND, OPT_IN_KINDS, PAGE_CONTENT_KIND, PAGE_DETACHED_KIND, PAGE_DOCUMENT_KIND,
-    PAGE_EXPAND_KIND, PAGE_FILES_KIND, PAGE_KINDS, PAGE_LINKS_KIND, PAGE_TEXT_KIND, PANE_INPUT_KIND, PICK_KINDS,
-    PROGRESS_KINDS, SUPPORTED_KINDS, URL_OPEN_KIND, URL_OPEN_NAMES_KIND,
+    NO_OVERLAYS_KIND, OFFER_ID_KIND, OPT_IN_KINDS, PAGE_ACCEPT_KIND, PAGE_CONTENT_KIND, PAGE_DETACHED_KIND,
+    PAGE_DOCUMENT_KIND, PAGE_EXPAND_KIND, PAGE_FILES_KIND, PAGE_KINDS, PAGE_LINKS_KIND, PAGE_TEXT_KIND,
+    PANE_INPUT_KIND, PICK_KINDS, PROGRESS_KINDS, SUPPORTED_KINDS, URL_OPEN_KIND, URL_OPEN_NAMES_KIND,
 };
 use super::origin_rename::{NOT_CONNECTED, NOT_PRESENTER, OriginRename, PendingRenames, TOO_LONG};
 use super::peer::RemotePeer;
@@ -54,7 +54,8 @@ pub const PAGES_UNSUPPORTED: &str = "pages are not shown on this Mac";
 /// apps draw the checkmark. `presenter.vacant` is always listed: a refused viewer asks for the role again when the
 /// origin reports it vacant. Live text pages ([`PAGE_TEXT_KIND`]), the diff file jump ([`PAGE_FILES_KIND`]) and the
 /// JSON Lines expand ([`PAGE_EXPAND_KIND`]) go with
-/// the page kinds: such a viewer follows a log page and runs the origin's text actions. The pick kinds ([`PICK_KINDS`])
+/// the page kinds: such a viewer follows a log page and runs the origin's text actions. So does the page that accepts
+/// files ([`PAGE_ACCEPT_KIND`]). The pick kinds ([`PICK_KINDS`])
 /// and the held kinds ([`HELD_KINDS`]) are left out: a viewer that shows handed-over picks or takes what a headless
 /// origin held adds them ([`PresentationClient::set_shows_picks`], [`PresentationClient::set_takes_held`]); so is
 /// `offer.id` ([`OFFER_ID_KIND`]), which a viewer that echoes offers adds ([`PresentationClient::set_echoes_offers`]),
@@ -83,6 +84,7 @@ pub fn viewer_kinds(pages: bool) -> Vec<String> {
                         PAGE_TEXT_KIND,
                         PAGE_FILES_KIND,
                         PAGE_EXPAND_KIND,
+                        PAGE_ACCEPT_KIND,
                     ]
                     .contains(kind))
         })
@@ -1246,6 +1248,11 @@ mod tests {
             [true, false],
             "a presenter that shows pages runs its origin's JSON Lines expands; the phones show no pages"
         );
+        assert_eq!(
+            [true, false].map(|pages| viewer_kinds(pages).iter().any(|kind| kind == PAGE_ACCEPT_KIND)),
+            [true, false],
+            "a presenter that shows pages gives a page the paths of dropped files; the phones have no drops"
+        );
         // desktop Attach Remote shows no agent chat, so it never asks for the agent kind; every viewer (desktop, both
         // mobile apps) draws the eleven status shapes `status.shapes` names, so each lists it
         for pages in [false, true] {
@@ -1456,6 +1463,7 @@ mod tests {
             identity: "example.com".to_owned(),
             chromeless: false,
             javascript: false,
+            accept_files: None,
             navigation: false,
             browse: false,
             persistent: false,

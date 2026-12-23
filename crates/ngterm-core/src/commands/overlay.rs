@@ -78,8 +78,7 @@ const PERSISTENT_REQUIRES_URL: &str = "session.overlay.open: --persistent requir
 const BROWSE_REQUIRES_URL: &str = "session.overlay.open: --browse requires --url";
 const ONE_SOURCE: &str = "session.overlay.open takes one of a command, --html, --url, --image, --markdown or --text";
 /// A text page runs no script, navigates nowhere and reads only its own file.
-const TEXT_OPTIONS: &str =
-    "session.overlay.open: --text takes no --wait, --cwd, --navigation, --js, --chromeless, --persistent or --browse";
+const TEXT_OPTIONS: &str = "session.overlay.open: --text takes no --wait, --cwd, --navigation, --js, --accept-files, --chromeless, --persistent or --browse";
 const TEXT_NOT_ABSOLUTE: &str = "session.overlay.open: --text must be an absolute path";
 const TEXT_TYPE: &str = "session.overlay.open: --text must be a source, config, text or log file";
 const LINE_WITHOUT_TEXT: &str = "session.overlay.open: --line requires --text";
@@ -87,6 +86,8 @@ const LINE_NOT_POSITIVE: &str = "session.overlay.open: --line must be 1 or more"
 const TAIL_WITHOUT_TEXT: &str = "session.overlay.open: --tail and --follow-file require --text";
 const TAIL_WITH_LINE: &str = "session.overlay.open: --tail and --follow-file cannot be combined with --line";
 const TAIL_RANGE: &str = "session.overlay.open: --tail must be 1...100000";
+const ACCEPT_FILES_REQUIRES_HTML: &str = "session.overlay.open: --accept-files requires --html";
+const ACCEPT_FILES_REQUIRES_JS: &str = "session.overlay.open: --accept-files requires --js";
 const NAVIGATION: &str = "session.overlay.navigate requires back, forward, browser or finder";
 const SUBMIT_VALUE: &str = "session.overlay.submit requires a value";
 const INVALID_PAGE_ID: &str = "invalid page id";
@@ -161,13 +162,13 @@ fn document_content(path: &str, args: &Args, image: bool) -> Result<OverlayConte
     let kind = if image { "image" } else { "markdown" };
     if image && document_flags(args) {
         return Err(ControlError::rejected(
-            "session.overlay.open: --image takes no --wait, --cwd, --navigation, --js, --chromeless, --persistent or --browse",
+            "session.overlay.open: --image takes no --wait, --cwd, --navigation, --js, --accept-files, --chromeless, --persistent or --browse",
         ));
     }
     // a Markdown page follows its links with navigation
     if !image && page_only_flags(args) {
         return Err(ControlError::rejected(
-            "session.overlay.open: --markdown takes no --wait, --cwd, --js, --chromeless, --persistent or --browse",
+            "session.overlay.open: --markdown takes no --wait, --cwd, --js, --accept-files, --chromeless, --persistent or --browse",
         ));
     }
     if !html::is_absolute(path) {
@@ -257,19 +258,33 @@ fn text_only_refusal(args: &Args) -> Option<&'static str> {
     wants_log(args).then_some(TAIL_WITHOUT_TEXT)
 }
 
+/// `--accept-files` on a page that can run no file event (upstream's `acceptFilesRefusal`); an image, Markdown or text
+/// source refuses the option in its own list.
+fn accept_files_refusal(args: &Args) -> Option<&'static str> {
+    let content = args.image.is_some() || args.markdown_file.is_some() || args.text_file.is_some();
+    if args.accept_files != Some(true) || content {
+        return None;
+    }
+    if args.html.is_none() {
+        return Some(ACCEPT_FILES_REQUIRES_HTML);
+    }
+    (args.javascript != Some(true)).then_some(ACCEPT_FILES_REQUIRES_JS)
+}
+
 /// Whether a document source carries a flag only a program or a file/URL page takes: `--navigation` or one of
 /// [`page_only_flags`].
 fn document_flags(args: &Args) -> bool {
     page_only_flags(args) || args.navigation == Some(true)
 }
 
-/// Whether a source carries `--cwd`, `--wait`, `--js`, `--chromeless`, `--persistent` or `--browse`, which a Markdown
-/// page refuses although it takes `--navigation`.
+/// Whether a source carries `--cwd`, `--wait`, `--js`, `--accept-files`, `--chromeless`, `--persistent` or `--browse`, which
+/// a Markdown page refuses although it takes `--navigation`.
 fn page_only_flags(args: &Args) -> bool {
     args.cwd.is_some()
         || [
             args.wait,
             args.javascript,
+            args.accept_files,
             args.chromeless,
             args.persistent,
             args.browse,
@@ -297,7 +312,7 @@ pub(super) enum OverlayContent {
 pub(super) fn overlay_content(command: &str, args: &Args, home: Option<&str>) -> Result<OverlayContent, ControlError> {
     let reject = |message: &str| Err(ControlError::rejected(message));
     let set = |flag: Option<bool>| flag == Some(true);
-    if let Some(refusal) = text_only_refusal(args) {
+    if let Some(refusal) = text_only_refusal(args).or_else(|| accept_files_refusal(args)) {
         return reject(refusal);
     }
     let page_source = !command.is_empty() || args.html.is_some() || args.url.is_some();

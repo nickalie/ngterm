@@ -51,20 +51,40 @@ pub fn origin_dialect(host: &str) -> PathDialect {
 ///
 /// Why nothing can be inserted, worded for the user.
 pub fn send(runner: &dyn InputRunner, host: &str, offer: &PasteOffer, image_name: &str) -> Result<String, String> {
-    let peer = peer::peer_of(host);
-    let reply = send_bundle(runner, host, peer, offer, image_name);
-    let Some(paths) = reply.paths else {
-        return Err(reply.error.unwrap_or_else(|| NOT_COPIED.to_owned()));
-    };
+    let paths = send_paths(runner, host, offer, image_name)?;
     let dialect = origin_dialect(host);
     let text = match offer.action() {
-        Some(PasteAction::Image(_)) => match paths.as_slice() {
-            [path] => Some(dialect.escape(path)),
-            _ => None,
-        },
+        Some(PasteAction::Image(_)) => paths.first().map(|path| dialect.escape(path)),
         _ => offer.insert_text(&paths, dialect),
     };
     text.ok_or_else(|| MISMATCH.to_owned())
+}
+
+/// Copies `offer`'s files, or its image named `image_name`, to `host` and answers their paths there, unescaped: one
+/// for each file, or the image's. Blocks.
+///
+/// # Errors
+///
+/// Why nothing was copied, worded for the user.
+pub fn send_paths(
+    runner: &dyn InputRunner,
+    host: &str,
+    offer: &PasteOffer,
+    image_name: &str,
+) -> Result<Vec<String>, String> {
+    let reply = send_bundle(runner, host, peer::peer_of(host), offer, image_name);
+    let Some(paths) = reply.paths else {
+        return Err(reply.error.unwrap_or_else(|| NOT_COPIED.to_owned()));
+    };
+    let expected = match offer.action() {
+        Some(PasteAction::Image(_)) => 1,
+        _ => offer.files().len(),
+    };
+    if paths.len() == expected {
+        Ok(paths)
+    } else {
+        Err(MISMATCH.to_owned())
+    }
 }
 
 fn send_bundle(runner: &dyn InputRunner, host: &str, peer: RemotePeer, offer: &PasteOffer, image_name: &str) -> Reply {

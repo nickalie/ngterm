@@ -782,7 +782,7 @@ fn realize(page: &Rc<Page>, web: &Rc<dyn Web>) {
             Some(session)
         }
     };
-    let zoom = with(|registry| registry.zoom.unwrap_or(1.0));
+    let zoom = zoom();
     page.realize(web, session, zoom);
 }
 
@@ -827,6 +827,11 @@ pub fn mount(
     }
     realize_waiting();
     Some(element)
+}
+
+/// The page zoom every page shows at.
+pub(super) fn zoom() -> f64 {
+    with(|registry| registry.zoom.unwrap_or(1.0))
 }
 
 /// Gives page `overlay.id` the model's latest value, the machine its session runs on (`host`, `None` for this one)

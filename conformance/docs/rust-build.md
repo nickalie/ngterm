@@ -657,8 +657,9 @@ additions and how each OS does them. Their observable contracts are:
   `--workspace`, `--workspace-name` and `--create-workspace`. A closed attached row is a `remote` entry of Recent
   Closed, and `ngterm-headless` keeps its own undo grace and Recent Closed.
 - Presentation kinds: `message` and `mail` (pane mail), `status.clear` and `status.seen`, `presenter.vacant`,
-  `lead.report`, `offer.id`, `ended`, `companions` (followed origin companions), `page.files`, `page.expand` and
-  `link.snapshot` (an open rule's copy of a clicked remote file), each sent only to a viewer that lists it.
+  `lead.report`, `offer.id`, `ended`, `companions` (followed origin companions), `page.files`, `page.expand`,
+  `page.accept` and `link.snapshot` (an open rule's copy of a clicked remote file), each sent only to a viewer that
+  lists it.
 - Leads: a managed attach names the attach whose lead it takes back after a dropped link or a relaunch
   (`NGTERM_LIVE_MANAGED_RECLAIM`); the lead cover reads "Reconnecting…" for a reattach that claims nothing.
 - Pages: `session overlay files --go N|PATH` (`session.overlay.files`) on a diff page, `session overlay expand
@@ -916,6 +917,8 @@ it no longer does:
 | `paste receive`: the bundle's version line `agterm-paste 1`, the staging folder `agterm/paste` in the user's cache folder | `ngterm-paste 1` and `ngterm/paste` (the local application data on Windows), or `paste` in a set `NGTERM_STATE_DIR`, so a dev or test instance stages in its own state; a paste into a pane attached from an agterm origin sends `agterm-paste 1` (`ngterm-core`'s `paste_transfer`) |
 | `sendPaste` runs `paste receive` over the session's leased catalog connection (`catalogPool(forSession:)`) | each paste opens its own ssh connection with the same `BatchMode` options, so it pays a full handshake before the paths are inserted (`ngterm-core`'s `remote/ssh.rs` `paste_receive_command`) |
 | `the origin's agterm is too old to receive pasted files` | the same text naming `ngterm` (`ngterm-core`'s `paste_transfer/send.rs`) |
+| an accepting page's event `agterm:files` | `ngterm:files`, also on a page of an agterm origin, as its bridge is `window.ngterm` there too (`ngterm-core`'s `html/bridge.rs`) |
+| `the Mac showing this session cannot take dropped files on a page (update agterm there)` | the same text naming `ngterm` (`ngterm-core`'s `commands/overlay_page.rs`) |
 | a pasted or dropped path escaped with backslashes (`ShellEscape.path`) | the same for a POSIX shell; a pane on Windows, or attached from a Windows origin, gets a path that needs it in double quotes, since a backslash is Windows' separator, or in PowerShell's literal single quotes when it holds a `$`, a backtick or a typographic double quote; `cmd.exe` reads no single quotes and expands a `%NAME%` of a defined variable in either form (`ngterm-core`'s `paste_transfer/offer.rs`) |
 | `server install`: `installed agterm-server V on HOST`, `unsupported host architecture 'A'; agterm-server is built for aarch64 and x86_64`, the host installer's `install-server:` lines | the same texts naming `ngterm-headless` and `server install:` (`ngterm-ctl`'s `server.rs`, `scripts/server-host-install.sh`) |
 | `update.check`: `agterm V is available on HOST; opening the update window`, HOST from `gethostname` (`this Mac` without one), and Sparkle's update window (#1029) | `ngterm V is available on HOST; opening the update window`, `this machine` without a host name; ngterm's own updater, no Sparkle or appcast: a find is downloaded and verified first, and its "Update ready" alert comes up then; a check that fails or finds nothing leaves no titlebar button (`ngterm-core`'s `commands/update.rs`, `ngterm-gpui`'s `updater/control.rs`) |

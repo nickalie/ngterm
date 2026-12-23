@@ -634,6 +634,9 @@ pub struct ControlHtmlOverlayNode {
     #[serde(default)]
     pub navigation: Option<bool>,
     pub javascript: bool,
+    /// Whether the page gets the paths of files dropped or pasted on it; an older app's reply without it decodes false.
+    #[serde(default, deserialize_with = "null_as_default")]
+    pub accept_files: bool,
     #[serde(default, deserialize_with = "null_as_default")]
     pub chromeless: bool,
     #[serde(default, deserialize_with = "null_as_default")]
@@ -1199,7 +1202,7 @@ mod tests {
 
     #[test]
     fn mistyped_html_flags_fail_to_decode() {
-        for field in ["chromeless", "persistent", "browse"] {
+        for field in ["acceptFiles", "chromeless", "persistent", "browse"] {
             for wrong in [json!("true"), json!(0), json!([]), json!({})] {
                 let mut wire = json!({"state": "loaded", "javascript": true});
                 wire[field] = wrong;
@@ -1228,10 +1231,14 @@ mod tests {
     fn explicit_html_flags_survive_the_wire() {
         for flag in [false, true] {
             let wire = json!({
-                "state": "loaded", "javascript": true, "chromeless": flag, "persistent": flag, "browse": flag
+                "state": "loaded", "javascript": true, "acceptFiles": flag, "chromeless": flag, "persistent": flag,
+                "browse": flag
             });
             let page: ControlHtmlOverlayNode = serde_json::from_value(wire.clone()).unwrap();
-            assert_eq!((page.chromeless, page.persistent, page.browse), (flag, flag, flag));
+            assert_eq!(
+                (page.accept_files, page.chromeless, page.persistent, page.browse),
+                (flag, flag, flag, flag)
+            );
             assert_eq!(serde_json::to_value(page).unwrap(), wire);
         }
     }
@@ -1244,7 +1251,7 @@ mod tests {
         assert!(!hud.markdown && !hud.sticky && hud.frame);
         let page: ControlHtmlOverlayNode =
             serde_json::from_value(json!({"state": "loaded", "javascript": true})).unwrap();
-        assert!(page.javascript && !page.chromeless && !page.persistent && !page.browse);
+        assert!(page.javascript && !page.accept_files && !page.chromeless && !page.persistent && !page.browse);
         assert_eq!(page.hidden, None, "an older server sends no hidden flag");
         // upstream's `aPageNodeFromAnOlderServerDecodesAsNotBrowsing`
         assert_eq!(page.clicked, None, "an older server sends no clicked flag");

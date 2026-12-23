@@ -20,7 +20,8 @@
 //! What a page may not do is refused as in the GTK build: new windows, script dialogs (answered silently), file
 //! choosers, permissions, full screen, notifications and downloads (the engine's), a context menu's window and
 //! download items (the app draws the menu, `html_overlay::menus`). Files never reach a page's script: the engine's
-//! clipboard carries only the text the app hands it before a paste, and nothing is dropped onto a page. Where WPE's
+//! clipboard carries only the text the app hands it before a paste, and nothing is dropped onto a page. A page opened
+//! with `--accept-files` hears the paths of dropped and pasted files (`files`), not their contents. Where WPE's
 //! sandbox cannot start, which would end the app at the first page, the host refuses every page instead (`sandbox`).
 //!
 //! A page holding the keyboard consumes every key it forwards to its engine, Escape included, so a key the page leaves
@@ -53,6 +54,8 @@ mod documents;
 mod engine;
 #[cfg(all(feature = "html", target_os = "linux"))]
 mod engine_wait;
+#[cfg(all(feature = "html", any(target_os = "linux", target_os = "macos", windows)))]
+mod files;
 #[cfg(all(feature = "html", target_os = "linux"))]
 mod input;
 #[cfg(all(feature = "html", target_os = "linux"))]

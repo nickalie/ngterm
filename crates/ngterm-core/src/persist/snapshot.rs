@@ -492,7 +492,7 @@ pub enum PageSourceSnapshot {
 #[serde(rename_all = "camelCase")]
 #[expect(
     clippy::struct_excessive_bools,
-    reason = "the five independent page flags, each its own wire boolean, the hidden bit, the cover hold and the viewer \
+    reason = "the six independent page flags, each its own wire boolean, the hidden bit, the cover hold and the viewer \
               mark"
 )]
 pub struct PageSnapshot {
@@ -502,6 +502,8 @@ pub struct PageSnapshot {
     pub navigation: bool,
     #[serde(default, deserialize_with = "lossy_flag", skip_serializing_if = "is_false")]
     pub javascript: bool,
+    #[serde(default, deserialize_with = "lossy_flag", skip_serializing_if = "is_false")]
+    pub accept_files: bool,
     #[serde(default, deserialize_with = "lossy_flag", skip_serializing_if = "is_false")]
     pub chromeless: bool,
     #[serde(default, deserialize_with = "lossy_flag", skip_serializing_if = "is_false")]
@@ -871,9 +873,9 @@ mod tests {
     #[test]
     fn a_page_entry_that_does_not_decode_drops_alone() {
         let good = r##"{ "slot": "session", "source": { "kind": "file", "path": "/s/p.html", "grantRoot": "/s" },
-            "javascript": true, "sizePercent": 40, "width": 300, "backgroundColor": "#102030", "hidden": true }"##;
+            "javascript": true, "acceptFiles": true, "sizePercent": 40, "width": 300, "backgroundColor": "#102030", "hidden": true }"##;
         let sloppy = r#"{ "slot": "left", "source": { "kind": "url", "url": "https://example.com/" },
-            "navigation": "yes", "sizePercent": "big", "height": 1e400, "backgroundColor": 7, "holdsCover": true,
+            "navigation": "yes", "acceptFiles": 1, "sizePercent": "big", "height": 1e400, "backgroundColor": 7, "holdsCover": true,
             "viewer": true }"#;
         let text = with_session_key(&format!(
             r#""pages": [ {good}, {sloppy}, {{ "source": {{ "kind": "url", "url": "https://x/" }} }},
@@ -890,6 +892,7 @@ mod tests {
             },
             navigation: false,
             javascript: true,
+            accept_files: true,
             chromeless: false,
             persistent: false,
             browse: false,
@@ -907,6 +910,7 @@ mod tests {
                 url: "https://example.com/".to_owned(),
             },
             javascript: false,
+            accept_files: false,
             size_percent: None,
             width: None,
             background_color: None,
@@ -926,7 +930,7 @@ mod tests {
             written,
             serde_json::json!({
                 "slot": "session", "source": {"kind": "file", "path": "/s/p.html", "grantRoot": "/s"},
-                "javascript": true, "sizePercent": 40, "width": 300, "backgroundColor": "#102030", "hidden": true,
+                "javascript": true, "acceptFiles": true, "sizePercent": 40, "width": 300, "backgroundColor": "#102030", "hidden": true,
             })
         );
         let bare = SessionSnapshot::new(session(), "/a");

@@ -12,20 +12,25 @@ use std::path::PathBuf;
 use std::rc::{Rc, Weak};
 
 use gpui_kit::{AnyWindowHandle, App, Entity, WeakEntity};
-use ngterm_core::html::bridge::{ADAPTER_SCRIPT, HANDLER_NAME, HELPER_SCRIPT, RELAY_SCRIPT, WORLD};
+use ngterm_core::html::bridge::{
+    ADAPTER_SCRIPT, FILES_HANDLER_NAME, HANDLER_NAME, HELPER_SCRIPT, RELAY_SCRIPT, WORLD, files_event_script,
+    files_relay_script,
+};
 use ngterm_core::html::{
     HtmlLoadState, HtmlNavigation, HtmlNavigationDecision, HtmlOverlay, HtmlOverlayTheme, HtmlPageInfo, HtmlPageKind,
     HtmlReloadTarget, HtmlSource, ReplicaContent, decide, errors,
 };
 use ngterm_wpe_client::{
     Event, Geometry, InjectionTime, Load, MessageHandler, NavigationType, PageState as EngineState, PolicyKind,
-    PolicyRequest, Rgba, SchemeError, SchemeResponse, ScriptMessage, SessionId, Settings, UserScript, ViewId, ViewSpec,
+    PolicyRequest, ReplyToken, Rgba, SchemeError, SchemeResponse, ScriptMessage, SessionId, Settings, UserScript,
+    ViewId, ViewSpec,
 };
 use url::Url;
 use uuid::Uuid;
 
 use super::documents::Built;
 use super::engine::Web;
+use super::files::{self, FilePage, Files};
 use super::panel::PanelColors;
 use super::policy::{self, DecisionTarget, LoadEvent, LoadOutcome, LoadTracker, ThemeChange};
 use super::registry;
@@ -145,6 +150,8 @@ pub(super) struct Page {
     picture: RefCell<super::documents::PictureStage>,
     /// A text page's bridge: the renderer's reports and a log page's follower.
     text_bridge: Option<Rc<TextPage>>,
+    /// The wait of a page opened with `--accept-files`.
+    files: Files<ReplyToken>,
     me: Weak<Page>,
 }
 
@@ -197,6 +204,7 @@ impl Page {
             document_generation: super::documents::Generation::default(),
             built_load: Cell::new(None),
             picture: RefCell::default(),
+            files: Files::new(overlay),
             text_bridge: TextPage::new(overlay, me.clone() as Weak<dyn PageChannel>, poster),
             me: me.clone(),
         })
@@ -428,10 +436,14 @@ impl Page {
             settings: Settings::overlay(overlay.flags.javascript),
             scripts: self.scripts(&overlay),
             message_handlers: if overlay.bridged() {
-                vec![MessageHandler {
-                    name: HANDLER_NAME.to_owned(),
-                    world: Some(WORLD.to_owned()),
-                }]
+                let files = self.files.accepts().then_some(FILES_HANDLER_NAME);
+                std::iter::once(HANDLER_NAME)
+                    .chain(files)
+                    .map(|name| MessageHandler {
+                        name: name.to_owned(),
+                        world: Some(WORLD.to_owned()),
+                    })
+                    .collect()
             } else if self.text_bridge.is_some() || overlay.source.kind().is_viewer() {
                 // the renderer's reports, in its world alone
                 vec![MessageHandler {
@@ -493,6 +505,10 @@ impl Page {
         if overlay.flags.javascript {
             scripts.push(script(RELAY_SCRIPT, InjectionTime::Start, Some(WORLD)));
             scripts.push(script(HELPER_SCRIPT, InjectionTime::Start, None));
+        }
+        if self.files.accepts() {
+            scripts.push(script(&files_relay_script(), InjectionTime::Start, Some(WORLD)));
+            scripts.push(script(&files_event_script(), InjectionTime::Start, None));
         }
         let media_world = (!overlay.flags.javascript).then_some(WORLD);
         scripts.push(script(MEDIA_SCRIPT, InjectionTime::Start, media_world));
@@ -556,6 +572,7 @@ impl Page {
             },
             Event::LoadFailed { error, .. } => self.load_failed(policy::failure_event(error)),
             Event::WebProcessTerminated { .. } => {
+                files::reject(self, self.files.document_changed());
                 self.state.borrow_mut().shown_url = None;
                 self.load_event(&LoadEvent::Terminated);
             }
@@ -606,6 +623,10 @@ impl Page {
         }
         if !self.active() {
             web.reply_script_message(message.token, Err("page closed".to_owned()));
+            return;
+        }
+        if message.handler == FILES_HANDLER_NAME {
+            files::reject(self, self.files.arm(message.token));
             return;
         }
         let Some(body) = message.body.clone() else {
@@ -671,6 +692,7 @@ impl Page {
             state.load.handle(&LoadEvent::Committed);
             state.shown_url = web;
         }
+        files::reject(self, self.files.document_changed());
         self.report_page();
     }
 
@@ -1228,11 +1250,38 @@ impl Page {
         if let Some(page) = &self.text_bridge {
             page.stop();
         }
+        files::reject(self, self.files.close());
         if let (Some(web), Some(view)) = (self.web(), self.view.take()) {
             web.close_view(view);
         }
         if let Some(element) = self.element() {
             element.update(cx, PageView::release);
+        }
+    }
+}
+
+impl FilePage for Page {
+    type Wait = ReplyToken;
+
+    fn files(&self) -> &Files<Self::Wait> {
+        &self.files
+    }
+
+    fn overlay(&self) -> HtmlOverlay {
+        self.overlay()
+    }
+
+    fn origin_host(&self) -> Option<String> {
+        self.origin_host()
+    }
+
+    fn poster(&self) -> &Poster {
+        &self.poster
+    }
+
+    fn answer_wait(&self, wait: Self::Wait, answer: Result<serde_json::Value, String>) {
+        if let Some(web) = self.web() {
+            web.reply_script_message(wait, answer.map(|value| value.to_string()));
         }
     }
 }
@@ -1281,7 +1330,7 @@ mod tests {
     use crate::html_overlay::registry::tests::{Model, Recorded, new_page, overlay, replies, url_overlay};
     use crate::html_overlay::testing::Call;
     use gpui_kit::TestAppContext;
-    use ngterm_wpe_client::{LoadError, LoadErrorKind, PolicyToken, ReplyToken, Termination};
+    use ngterm_wpe_client::{LoadError, LoadErrorKind, PolicyToken, Termination};
 
     fn realized(overlay: &HtmlOverlay) -> (Rc<Page>, Rc<Recorded>) {
         let web = replies();

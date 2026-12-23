@@ -483,7 +483,8 @@ fn an_older_origin_cli_refusing_the_arguments_is_too_old_not_unknown() {
     assert_eq!(error(&response), "the ngterm on buildbox is too old for companions");
     assert!(remote.companions().is_empty());
 
-    remote.script(vec![result(64, "", "Error: Unexpected argument 'page-attach'")]);
+    let usage = || result(64, "", "Error: Unexpected argument 'page-attach'");
+    remote.script(vec![usage(), usage()]);
     let row = remote.row;
     assert_eq!(
         attach_page(remote.core(), row),
@@ -748,6 +749,41 @@ fn closing_a_remote_companion_here_only_detaches_it() {
 }
 
 // MARK: - page companions
+
+/// Upstream's `testAnOriginRefusingAcceptFilesIsTooOldForIt`: the option is what the far CLI refused.
+#[test]
+fn an_origin_cli_without_accept_files_is_named_as_too_old_for_it() {
+    let usage = result(64, "", "Error: Unknown option '--accept-files'");
+    let mut remote = Remote::new(vec![origin(), usage]);
+
+    let response = remote.page_companion(|a| {
+        page_file(a);
+        a.javascript = Some(true);
+        a.accept_files = Some(true);
+    });
+
+    assert_eq!(error(&response), "the ngterm on buildbox is too old for --accept-files");
+    assert!(remote.runner.line(1).contains("--accept-files"));
+    assert!(remote.companions().is_empty());
+}
+
+/// Upstream's `runPageAttach`: every attach says this machine shows accepting pages; an origin CLI that predates the
+/// option is asked once more without it, and a real refusal is final.
+#[test]
+fn a_page_attach_declares_accepting_pages_and_asks_an_older_origin_once_more() {
+    let usage = result(64, "", "Error: Unknown option '--accept-files'");
+    let mut remote = Remote::new(vec![usage, page_attach(CREATED)]);
+    let row = remote.row;
+    assert!(attach_page(remote.core(), row).is_ok());
+    assert!(remote.runner.line(0).contains("--accept-files"));
+    assert!(!remote.runner.line(1).contains("--accept-files"));
+
+    let refused = result(1, &json!({"ok": false, "error": "not a page session"}).to_string(), "");
+    let mut remote = Remote::new(vec![refused]);
+    let row = remote.row;
+    assert_eq!(attach_page(remote.core(), row), Err("not a page session".to_owned()));
+    assert_eq!(remote.runner.calls().len(), 1);
+}
 
 #[test]
 fn a_page_companion_of_a_remote_row_is_created_there_and_shown_here_through_its_own_channel() {

@@ -207,3 +207,33 @@ fn a_windows_origin_gets_its_receive_line_and_its_paths_in_its_quotes() {
     let ran = origin.ran.lock().unwrap();
     assert!(!ran[0].0.last().unwrap().contains("exec "), "{:?}", ran[0].0);
 }
+
+#[cfg(unix)]
+#[test]
+fn a_page_gets_the_unescaped_origin_path_of_each_file_and_no_web_address() {
+    let fixture = Fixture::new();
+    let file = fixture.file("my report.txt", "hello");
+    let origin = Origin::new(fixture.root().join("origin"));
+    let offer = PasteOffer::new(
+        vec![PasteUrl::Web("https://example.com".to_owned()), PasteUrl::File(file)],
+        None,
+        None,
+    );
+    let paths = send_paths(&origin, "me@box", &offer, "unused.png").unwrap();
+    assert_eq!(paths.len(), 1, "{paths:?}");
+    assert!(paths[0].starts_with(origin.root.to_str().unwrap()) && paths[0].ends_with("/my report.txt"));
+}
+
+#[test]
+fn a_reply_with_another_count_of_paths_gives_a_page_none() {
+    let fixture = Fixture::new();
+    let mut origin = Origin::new(fixture.root().join("paste"));
+    let file = PasteOffer::new(vec![PasteUrl::File(fixture.file("a.txt", "a"))], None, None);
+    let image = PasteOffer::new(vec![], None, Some(vec![1]));
+    for offer in [&file, &image] {
+        origin.answer = Some(result(0, "{\"paths\":[\"/a\",\"/b\"]}\n", ""));
+        assert_eq!(send_paths(&origin, "me@box", offer, "a.png"), Err(MISMATCH.to_owned()));
+        origin.answer = Some(result(0, "{\"paths\":[\"/a\"]}\n", ""));
+        assert_eq!(send_paths(&origin, "me@box", offer, "a.png"), Ok(vec!["/a".to_owned()]));
+    }
+}

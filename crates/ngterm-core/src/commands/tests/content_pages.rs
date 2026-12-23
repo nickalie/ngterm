@@ -135,7 +135,7 @@ pub(super) fn content_origin(kinds: &[&str]) -> Origin {
 }
 
 /// Every kind this build speaks but those `without` names.
-fn kinds_without(without: &[&str]) -> Vec<&'static str> {
+pub(super) fn kinds_without(without: &[&str]) -> Vec<&'static str> {
     SUPPORTED_KINDS
         .into_iter()
         .filter(|kind| !without.contains(kind))

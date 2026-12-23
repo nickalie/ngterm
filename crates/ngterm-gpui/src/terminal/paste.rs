@@ -55,7 +55,8 @@ impl Default for PasteTransfer {
     }
 }
 
-fn transfer(cx: &mut App) -> (PathBuf, Arc<dyn InputRunner>) {
+/// Where pastes are staged now, and how files reach an origin.
+pub(crate) fn transfer(cx: &mut App) -> (PathBuf, Arc<dyn InputRunner>) {
     let transfer = cx.default_global::<PasteTransfer>();
     (transfer.staging_root.clone(), Arc::clone(&transfer.runner))
 }
@@ -103,7 +104,7 @@ fn png_of(image: &gpui_kit::Image) -> Option<Vec<u8>> {
 
 /// The standard clipboard's offer: GPUI's item, and on Linux its `text/uri-list` and `image/png` beside it, as GPUI's
 /// item there carries neither a file list nor an image a program wrote per MIME.
-pub(super) fn read_clipboard(cx: &App) -> PasteOffer {
+pub(crate) fn read_clipboard(cx: &App) -> PasteOffer {
     let item = super::selection_clipboard::read(ClipboardLocation::Standard, cx);
     let contents = if cfg!(target_os = "linux") {
         let wanted = [URI_LIST.to_owned(), PNG_MIME.to_owned()];
@@ -143,8 +144,17 @@ static LAST_TICKET: AtomicU64 = AtomicU64::new(0);
 /// The last copy of any terminal, so the row's panel tells one paste from another.
 static LAST_COPY: AtomicU64 = AtomicU64::new(0);
 
-fn next_copy() -> u64 {
+pub(crate) fn next_copy() -> u64 {
     LAST_COPY.fetch_add(1, Ordering::Relaxed) + 1
+}
+
+/// The name of an image pasted now, in this machine's time zone.
+pub(crate) fn image_name_now() -> String {
+    let now = SystemTime::now();
+    let seconds = now
+        .duration_since(UNIX_EPOCH)
+        .map_or(0, |since| i64::try_from(since.as_secs()).unwrap_or(i64::MAX));
+    PasteOffer::image_name(now, ngterm_core::local_time::offset_at(seconds))
 }
 
 /// A new `session.paste` ticket of the terminal.
@@ -286,11 +296,7 @@ fn copy(shared: &Shared, offer: PasteOffer, host: Option<String>, ticket: Option
         });
     }
     let (root, runner) = transfer(cx);
-    let now = SystemTime::now();
-    let seconds = now
-        .duration_since(UNIX_EPOCH)
-        .map_or(0, |since| i64::try_from(since.as_secs()).unwrap_or(i64::MAX));
-    let name = PasteOffer::image_name(now, ngterm_core::local_time::offset_at(seconds));
+    let name = image_name_now();
     let work = cx.background_executor().spawn(async move {
         if let Some(host) = host {
             return send(runner.as_ref(), &host, &offer, &name);

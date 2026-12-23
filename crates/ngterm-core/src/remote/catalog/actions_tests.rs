@@ -9,7 +9,7 @@ use std::time::Duration;
 use ngterm_proto::{CatalogReceipt, ControlRemoteOperation, ControlResult, Response};
 use uuid::Uuid;
 
-use super::super::operation::RemoteShellOptions;
+use super::super::operation::{RemotePageOptions, RemoteShellOptions};
 use super::*;
 use crate::catalog::fixture::{pane, pane_with, session_with, snapshot, workspace};
 use crate::catalog::frames::{CatalogPane, CatalogScratch, CatalogSession};
@@ -1085,4 +1085,37 @@ fn any_other_operation_the_far_cli_refuses_is_still_looked_up() {
     let response = h.send(h.rename());
     assert!(!response.ok);
     assert_eq!(h.unknown_marks(), [true]);
+}
+
+/// Upstream's `aServerTooOldForAcceptFilesIsAFinalAnswer`: the far CLI refuses `--accept-files`, so nothing ran there.
+#[test]
+fn a_server_too_old_for_accept_files_is_a_final_answer() {
+    let page = |accept_files| RemoteOperation::NewPage {
+        anchor: Uuid::new_v4(),
+        companion: false,
+        page: RemotePageOptions {
+            source: crate::html::HtmlSource::File {
+                path: "/srv/r.html".to_owned(),
+                grant_root: None,
+            },
+            flags: crate::html::HtmlPageFlags {
+                javascript: true,
+                accept_files,
+                ..crate::html::HtmlPageFlags::default()
+            },
+            background_color: None,
+        },
+    };
+    let too_old = "the ngterm-headless on box is too old for --accept-files";
+    for accepts in [true, false] {
+        let mut h = Harness::new();
+        h.script.command_status.store(64, Ordering::SeqCst);
+        h.queue(Box::new(|_| String::new()));
+        let response = h.send(page(accepts));
+        assert_eq!(response.error.as_deref() == Some(too_old), accepts, "{response:?}");
+        if accepts {
+            assert!(h.actions.marks().is_empty());
+            assert!(h.script.lookup_calls().is_empty());
+        }
+    }
 }

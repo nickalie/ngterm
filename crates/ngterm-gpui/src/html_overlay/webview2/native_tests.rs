@@ -345,6 +345,7 @@ fn spec(parent: isize, dir: &Path, reports: &Rc<RefCell<Vec<Report>>>) -> Spec {
         replica: None,
         text: Some(Text::default()),
         block_network: true,
+        accept_files: false,
         decide: Rc::new(|navigation| !navigation.uri.contains("refused")),
         post: Rc::new(move |report| {
             eprintln!("WebView2 report: {report:?}");
@@ -397,6 +398,7 @@ fn browser_child() {
     close_while_a_subresource_stalls(parent, &native.environment(), dir.path());
     network_pages(parent, &native, dir.path(), &reports);
     script_stops_a_live_sequences_keys(parent, &native.environment(), dir.path());
+    an_accepting_page_hears_the_files_that_answer_its_wait(parent, &native.environment(), dir.path());
     consumed_keys_stay_off_a_real_page(parent, &native.environment(), dir.path());
     the_script_reads_what_it_took_before_the_page_ran(parent, &native.environment(), dir.path());
     the_script_reports_a_click_with_or_without_javascript(parent, &native.environment(), dir.path());
@@ -604,7 +606,7 @@ fn keys_page(
     spec.store.environment = Some(environment.clone());
     spec.store.profile = "keys".into();
     spec.theme = None;
-    spec.scripts = vec![super::super::bridge::page_script(KEYS_NONCE, false, true)];
+    spec.scripts = vec![super::super::bridge::page_script(KEYS_NONCE, false, true, false)];
     spec.trusted_document_script = None;
     spec.text_channel = false;
     spec.block_network = false;
@@ -636,6 +638,45 @@ fn keys_page(
          chrome.webview.postMessage('told'); }); field.focus()",
     );
     native
+}
+
+/// An accepting page asks for files once its document is read, and hears each answer as one event.
+fn an_accepting_page_hears_the_files_that_answer_its_wait(
+    parent: isize,
+    environment: &ICoreWebView2Environment,
+    dir: &Path,
+) {
+    use super::super::bridge::{self, Message};
+
+    let reports = Rc::new(RefCell::new(Vec::new()));
+    let mut spec = spec(parent, &dir.join("files"), &reports);
+    spec.store.environment = Some(environment.clone());
+    spec.store.profile = "files".into();
+    spec.theme = None;
+    spec.scripts = vec![bridge::page_script(KEYS_NONCE, true, true, true)];
+    spec.trusted_document_script = None;
+    spec.text_channel = false;
+    spec.block_network = false;
+    spec.accept_files = true;
+    let native = Native::create(&spec).unwrap();
+    spec.text.as_ref().unwrap().lock().unwrap().replace(
+        "<!doctype html><script>addEventListener('ngterm:files', event => \
+         chrome.webview.postMessage('files:' + event.detail.paths.join()));</script>"
+            .into(),
+    );
+    native.load_url(&scheme::text_address(uuid::Uuid::new_v4()));
+    let waited = |raw: &str| match bridge::parse(raw, KEYS_NONCE) {
+        Some(Message::Files { id }) => Some(id),
+        _ => None,
+    };
+    for path in ["/tmp/a b.txt", "/tmp/c.txt"] {
+        let wait = take_report(&reports, |r| matches!(r, Report::Message(raw) if waited(raw).is_some()));
+        let Report::Message(raw) = wait else { unreachable!() };
+        let files = serde_json::json!({"paths": [path], "kind": "paste"});
+        native.post_json(&bridge::reply(waited(&raw).unwrap(), KEYS_NONCE, Ok(files)));
+        let heard = format!("files:{path}");
+        take_report(&reports, |r| matches!(r, Report::Message(s) if *s == heard));
+    }
 }
 
 /// The page script on a real page, driven by the trusted input CDP gives: it stops a live sequence's key before the
@@ -737,7 +778,7 @@ fn the_script_reports_a_click_with_or_without_javascript(
         spec.theme = Some(theme("first"));
         spec.scripts = vec![
             bridge::GUARD_SCRIPT.to_owned(),
-            bridge::page_script(KEYS_NONCE, false, javascript),
+            bridge::page_script(KEYS_NONCE, false, javascript, false),
         ];
         spec.trusted_document_script = None;
         spec.text_channel = false;
@@ -798,7 +839,7 @@ fn a_file_page_wears_the_terminal_theme_with_or_without_javascript(
         spec.store.profile = format!("theme-{javascript}");
         spec.javascript = javascript;
         spec.theme = Some(bridge::theme_script(&dark.script(true)));
-        spec.scripts = vec![bridge::page_script(KEYS_NONCE, false, javascript)];
+        spec.scripts = vec![bridge::page_script(KEYS_NONCE, false, javascript, false)];
         spec.trusted_document_script = None;
         spec.text_channel = false;
         spec.block_network = false;
@@ -1357,7 +1398,7 @@ fn close_while_loading(parent: isize, environment: &ICoreWebView2Environment, di
     closing.store.profile = "coverage-close-loading".into();
     closing.trusted_document_script = None;
     closing.text_channel = false;
-    closing.scripts = vec![super::super::bridge::page_script("request:reply", false, true)];
+    closing.scripts = vec![super::super::bridge::page_script("request:reply", false, true, false)];
     closing
         .text
         .as_ref()
@@ -1388,7 +1429,7 @@ fn close_while_a_subresource_stalls(parent: isize, environment: &ICoreWebView2En
     closing.trusted_document_script = None;
     closing.text_channel = false;
     closing.block_network = false;
-    closing.scripts = vec![super::super::bridge::page_script("request:reply", false, true)];
+    closing.scripts = vec![super::super::bridge::page_script("request:reply", false, true, false)];
     closing.text.as_ref().unwrap().lock().unwrap().replace(format!(
         "<title>Stalled</title><img src='{image}'><script>window.close()</script>"
     ));

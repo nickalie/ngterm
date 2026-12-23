@@ -587,13 +587,15 @@ pub struct HtmlPageInfo {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 #[expect(
     clippy::struct_excessive_bools,
-    reason = "upstream's five independent page flags, each its own wire boolean"
+    reason = "upstream's six independent page flags, each its own wire boolean"
 )]
 pub struct HtmlPageFlags {
     /// History, reload, browser and source-sharing buttons in the identity strip.
     pub navigation: bool,
     /// The page runs its own scripts; ngterm's theme script runs either way.
     pub javascript: bool,
+    /// A file page with scripts gets the paths of files dropped or pasted on it, never their contents.
+    pub accept_files: bool,
     /// No identity strip: a file page, or a URL page on a loopback host whose frames stay on its origin.
     pub chromeless: bool,
     /// A URL page on the saved browser store; every other page gets an in-memory one of its own.

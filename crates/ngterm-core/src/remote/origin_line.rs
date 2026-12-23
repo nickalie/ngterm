@@ -11,7 +11,11 @@ use super::tree::RemoteCommandResult;
 /// The option that asks the origin to hold the program of the pane this machine attaches next.
 pub const ATTACH_PENDING: &str = "--attach-pending";
 
-/// The ssh line to run, and the same line with the attach intent when the viewer attaches what it creates.
+/// The option that says this viewer shows a page that accepts files, on the attach of a page session.
+pub const ACCEPT_FILES: &str = "--accept-files";
+
+/// The ssh line to run, and the same line with an option that an older far CLI refuses: the attach intent when the
+/// viewer attaches what it creates, or [`ACCEPT_FILES`].
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct OriginLine {
     plain: Vec<String>,
@@ -31,11 +35,32 @@ impl OriginLine {
         operands: &[O],
         attaching: bool,
     ) -> Result<Self, InvocationError> {
+        Self::with_option(host, peer, words, operands, attaching.then_some(ATTACH_PENDING))
+    }
+
+    /// The attach of page session `session`, which says that this viewer shows a page that accepts files (upstream's
+    /// `runPageAttach`); a far CLI that predates the option gets the line once more without it.
+    ///
+    /// # Errors
+    ///
+    /// A host ssh may not take.
+    pub fn page_attach(host: &str, peer: RemotePeer, session: &str) -> Result<Self, InvocationError> {
+        let words = ["session", "overlay", "page-attach", "--target", session];
+        Self::with_option(host, peer, &words, &[] as &[&str], Some(ACCEPT_FILES))
+    }
+
+    fn with_option<S: AsRef<str>, O: AsRef<str>>(
+        host: &str,
+        peer: RemotePeer,
+        words: &[S],
+        operands: &[O],
+        option: Option<&str>,
+    ) -> Result<Self, InvocationError> {
         let plain = control_command_with_operands(host, peer, words, operands)?;
-        let held = attaching
-            .then(|| {
+        let held = option
+            .map(|option| {
                 let mut held: Vec<&str> = words.iter().map(AsRef::as_ref).collect();
-                held.push(ATTACH_PENDING);
+                held.push(option);
                 control_command_with_operands(host, peer, &held, operands)
             })
             .transpose()?;
@@ -137,6 +162,20 @@ mod tests {
             });
             assert_eq!((runs, answered.status), (1, answer.status), "{answer:?}");
         }
+    }
+
+    /// Upstream's `runPageAttach`.
+    #[test]
+    fn a_page_attach_says_the_viewer_shows_accepting_pages_and_falls_back_once() {
+        let line = OriginLine::page_attach("box", RemotePeer::Ngterm, "pg").unwrap();
+        let mut sent = Vec::new();
+        line.run(|argv| {
+            sent.push(tail(argv).contains(ACCEPT_FILES));
+            assert!(tail(argv).contains("page-attach"), "{argv:?}");
+            result(64, "")
+        });
+        assert_eq!(sent, [true, false]);
+        assert!(OriginLine::page_attach("-oProxyCommand=x", RemotePeer::Ngterm, "pg").is_err());
     }
 
     #[test]

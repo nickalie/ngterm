@@ -66,7 +66,7 @@ def test_markdown_page_reads_back_its_source(ctl):
 
 
 ONE_SOURCE = "session.overlay.open takes one of a command, --html, --url, --image, --markdown or --text"
-MARKDOWN_OPTIONS = "session.overlay.open: --markdown takes no --wait, --cwd, --js, --chromeless, --persistent or --browse"
+MARKDOWN_OPTIONS = "session.overlay.open: --markdown takes no --wait, --cwd, --js, --accept-files, --chromeless, --persistent or --browse"
 KINDS = {"image": ("image", "x.png"), "markdownFile": ("markdown", "x.md"), "textFile": ("text", "x.go")}
 TYPES = {
     "image": "a png, jpg, jpeg, gif or webp file",
@@ -91,7 +91,7 @@ def test_document_open_refusals(ctl, source):
     flags = ("wait", "javascript", "chromeless", "persistent", "browse") if markdown else (
         "wait", "navigation", "javascript", "chromeless", "persistent", "browse")
     refusal = (MARKDOWN_OPTIONS if markdown else
-               f"session.overlay.open: --{kind} takes no --wait, --cwd, --navigation, --js, --chromeless, --persistent or --browse")
+               f"session.overlay.open: --{kind} takes no --wait, --cwd, --navigation, --js, --accept-files, --chromeless, --persistent or --browse")
     for flag in flags:
         assert_error(ctl.request("session.overlay.open", "missing", **source_args, **{flag: True}), refusal)
     assert_error(ctl.request("session.overlay.open", "missing", **{source: "relative"}),
@@ -186,7 +186,7 @@ def test_a_markdown_page_takes_navigation_and_no_other_page_flag(ctl):
                  "no such session: missing")
 
 
-TEXT_OPTIONS = "session.overlay.open: --text takes no --wait, --cwd, --navigation, --js, --chromeless, --persistent or --browse"
+TEXT_OPTIONS = "session.overlay.open: --text takes no --wait, --cwd, --navigation, --js, --accept-files, --chromeless, --persistent or --browse"
 LINE_WITHOUT_TEXT = "session.overlay.open: --line requires --text"
 LINE_NOT_POSITIVE = "session.overlay.open: --line must be 1 or more"
 

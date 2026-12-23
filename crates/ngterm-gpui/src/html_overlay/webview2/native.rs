@@ -123,6 +123,14 @@ pub enum Report {
     Message(String),
     /// The web view took or lost the keyboard.
     Focus(bool),
+    /// Files dropped on an accepting page, or the PNG of an image dropped alone, at a point from the page's top left:
+    /// physical pixels.
+    Drop {
+        paths: Vec<PathBuf>,
+        image: Option<Vec<u8>>,
+        x: i32,
+        y: i32,
+    },
     /// A download the page started, refused.
     DownloadRefused(String),
     /// A key the app takes (`keys`), kept from the page: its keystroke, XKB physical identity and autorepeat flag.
@@ -197,6 +205,8 @@ pub struct Spec {
     pub text: Option<Text>,
     /// The page loads nothing from the network ([`ngterm_core::html::HtmlOverlay::blocks_network`]).
     pub block_network: bool,
+    /// The page takes dropped files (`files`), which [`Report::Drop`] carries.
+    pub accept_files: bool,
     pub decide: Decide,
     pub post: Post,
     pub take_key: TakeKey,
@@ -637,7 +647,7 @@ fn build(spec: &Spec) -> Result<WebView, String> {
             false
         })
         // nothing is dropped onto a page: a handler of wry's turns `WebView2`'s own drops off
-        .with_drag_drop_handler(|_| true);
+        .with_drag_drop_handler(drop_handler(spec));
     if let Some(environment) = spec.store.environment.clone() {
         builder = builder.with_environment(environment);
     }
@@ -674,6 +684,31 @@ fn build(spec: &Spec) -> Result<WebView, String> {
         let _ = view.zoom(spec.zoom);
     }
     Ok(view)
+}
+
+/// Reports what is dropped on an accepting page; any other page's drops end here. An image dragged alone is no file
+/// list, so wry names nothing for it.
+fn drop_handler(spec: &Spec) -> impl Fn(wry::DragDropEvent) -> bool + 'static {
+    let post = spec.accept_files.then(|| spec.post.clone());
+    move |event| {
+        if let (
+            Some(post),
+            wry::DragDropEvent::Drop {
+                paths,
+                position: (x, y),
+            },
+        ) = (&post, event)
+            && !paths.is_empty()
+        {
+            post(Report::Drop {
+                paths,
+                image: None,
+                x,
+                y,
+            });
+        }
+        true
+    }
 }
 
 // MARK: - reading `WebView2`'s values

@@ -24,12 +24,14 @@ use ngterm_core::html::{
     HtmlLoadState, HtmlNavigation, HtmlNavigationAction, HtmlNavigationDecision, HtmlNavigationTarget, HtmlOverlay,
     HtmlOverlayTheme, HtmlPageInfo, HtmlPageKind, HtmlReloadTarget, HtmlSource, ReplicaContent, decide, errors,
 };
+use ngterm_core::paste_transfer::{PasteOffer, PasteUrl};
 use url::Url;
 use uuid::Uuid;
 #[cfg(windows)]
 use webview2_com::Microsoft::Web::WebView2::Win32::COREWEBVIEW2_WEB_ERROR_STATUS_OPERATION_CANCELED;
 
 use super::super::documents::Built;
+use super::super::files::{self, FilePage, Files, Gesture};
 use super::super::panel::{PanelColors, TerminalColors};
 use super::super::policy::{self, LoadEvent, LoadOutcome, LoadTracker, ThemeChange};
 use super::super::text_page::{self, PageChannel, TextPage};
@@ -350,6 +352,8 @@ pub struct Page {
     picture: RefCell<super::super::documents::PictureStage>,
     /// A text page's bridge: the renderer's reports and a log page's follower.
     text_bridge: Option<Rc<TextPage>>,
+    /// The wait of a page opened with `--accept-files`: its bridge request.
+    files: Files<u64>,
     me: Weak<Page>,
 }
 
@@ -414,6 +418,7 @@ impl Page {
             document_generation: super::super::documents::Generation::default(),
             built_load: Cell::new(None),
             picture: RefCell::default(),
+            files: Files::new(overlay),
             text_bridge: TextPage::new(overlay, me.clone() as Weak<dyn PageChannel>, poster),
             me: me.clone(),
         })
@@ -690,14 +695,23 @@ impl Page {
             .flatten()
     }
 
-    /// The scripts after the theme, in load order: the guard, the page script, and a `--js` file page's helper.
+    /// Whether the page was opened to take files.
+    pub fn accepts_files(&self) -> bool {
+        self.files.accepts()
+    }
+
+    /// The scripts after the theme, in load order: the guard, the page script, and a `--js` file page's helper. An
+    /// accepting page's own script goes first: it hears a paste of files before the guard ends that event.
     pub fn scripts(&self) -> Vec<String> {
         let overlay = self.overlay();
         let themed = overlay.bridged();
         let mut scripts = vec![
             bridge::GUARD_SCRIPT.to_owned(),
-            bridge::page_script(&self.nonce, themed, overlay.flags.javascript),
+            bridge::page_script(&self.nonce, themed, overlay.flags.javascript, self.accepts_files()),
         ];
+        if self.accepts_files() {
+            scripts.swap(0, 1);
+        }
         if themed && overlay.flags.javascript {
             scripts.push(bridge::helper_script());
         }
@@ -906,6 +920,7 @@ impl Page {
             } => self.completed(id, success, status, http),
             Report::ProcessFailed { browser: true } => registry::engine_ended(),
             Report::ProcessFailed { browser: false } => {
+                files::reject(self, self.files.document_changed());
                 let mut state = self.state.borrow_mut();
                 state.shown_url = None;
                 if let Some(latest) = state.latest.as_mut() {
@@ -935,6 +950,7 @@ impl Page {
             }
             Report::Message(raw) => self.message(&raw, cx),
             Report::Focus(focused) => self.native_focus(focused, cx),
+            Report::Drop { paths, image, x, y } => self.dropped(paths, image, (x, y), cx),
             Report::DownloadRefused(uri) => tracing::info!(uri, "a page's download was refused"),
             #[cfg(target_os = "macos")]
             Report::Key(keystroke) => self.app_key(&keystroke, cx),
@@ -1132,6 +1148,7 @@ impl Page {
             state.load.handle(&LoadEvent::Committed);
             state.shown_url = web;
         }
+        files::reject(self, self.files.document_changed());
         self.report_page();
     }
 
@@ -1298,10 +1315,38 @@ impl Page {
                 }
             }
             Some(bridge::Message::Bridge { id, body }) => self.bridge_message(id, body),
+            Some(bridge::Message::Files { id }) => files::reject(self, self.files.arm(id)),
+            Some(bridge::Message::Paste) => self.pasted(cx),
             #[cfg(windows)]
             Some(bridge::Message::Key(key)) => self.stopped_key(&key, cx),
             None => tracing::debug!(page = %self.id, "a web message that is none of ngterm's script's"),
         }
+    }
+
+    /// The user pasted files or an image into the page: the clipboard says which.
+    fn pasted(&self, cx: &mut App) {
+        if let Some(page) = self.me.upgrade().filter(|page| page.active() && page.accepts_files()) {
+            files::take(&page, crate::terminal::paste::read_clipboard(cx), Gesture::Paste, cx);
+        }
+    }
+
+    /// A drop on the page at `(x, y)`, as [`Report::Drop`] measures it.
+    fn dropped(&self, paths: Vec<PathBuf>, image: Option<Vec<u8>>, (x, y): (i32, i32), cx: &mut App) {
+        let Some(page) = self.me.upgrade().filter(|page| page.active()) else {
+            return;
+        };
+        let scale = if cfg!(windows) { self.window_scale(cx) } else { 1.0 };
+        let gesture = Gesture::drop_at(f64::from(x) / scale, f64::from(y) / scale, registry::zoom());
+        let urls = paths.into_iter().map(PasteUrl::File).collect();
+        files::take(&page, PasteOffer::new(urls, None, image), gesture, cx);
+    }
+
+    /// How many physical pixels a logical one is in the page's window.
+    fn window_scale(&self, cx: &mut App) -> f64 {
+        self.window
+            .get()
+            .and_then(|window| window.update(cx, |_, window, _| window.scale_factor()).ok())
+            .map_or(1.0, f64::from)
     }
 
     /// Runs one request the page sent and answers it once (upstream's `handleBridgeRequest`): the core resolves the
@@ -1844,12 +1889,37 @@ impl Page {
         if let Some(page) = &self.text_bridge {
             page.stop();
         }
+        files::reject(self, self.files.close());
         if let Some(native) = self.native.take() {
             registry::bury(native, self.private_folder());
         }
         if let Some(element) = self.element() {
             element.update(cx, PageView::release);
         }
+    }
+}
+
+impl FilePage for Page {
+    type Wait = u64;
+
+    fn files(&self) -> &Files<Self::Wait> {
+        &self.files
+    }
+
+    fn overlay(&self) -> HtmlOverlay {
+        self.overlay()
+    }
+
+    fn origin_host(&self) -> Option<String> {
+        self.origin_host()
+    }
+
+    fn poster(&self) -> &Poster {
+        &self.poster
+    }
+
+    fn answer_wait(&self, wait: Self::Wait, answer: Result<serde_json::Value, String>) {
+        self.reply(wait, answer);
     }
 }
 

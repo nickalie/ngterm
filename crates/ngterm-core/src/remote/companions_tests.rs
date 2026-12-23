@@ -81,6 +81,7 @@ fn page_options_keep_the_origins_grant_and_every_requested_flag() {
         flags: HtmlPageFlags {
             navigation: true,
             javascript: true,
+            accept_files: true,
             chromeless: true,
             persistent: true,
             browse: true,
@@ -102,6 +103,7 @@ fn page_options_keep_the_origins_grant_and_every_requested_flag() {
             "/srv",
             "--navigation",
             "--js",
+            "--accept-files",
             "--chromeless",
             "--persistent",
             "--browse",

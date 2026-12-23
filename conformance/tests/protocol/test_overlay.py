@@ -1076,6 +1076,28 @@ def test_open_refusals(ctl, args, error):
     assert_absent(node, "paneOverlays", "htmlOverlays")
 
 
+@pytest.mark.since("0.46.0")
+@pytest.mark.covers("session.overlay.open")
+@pytest.mark.parametrize(
+    ("args", "needs"),
+    [
+        pytest.param({"command": "true"}, "--html", id="program"),
+        pytest.param({"url": URL, "javascript": True}, "--html", id="url"),
+        pytest.param({"html": FILE}, "--js", id="without-js"),
+    ],
+)
+def test_accept_files_requires_a_scripted_file_page(ctl, args, needs):
+    sid = _new(ctl)
+    refused = ctl.request("session.overlay.open", sid, acceptFiles=True, **args)
+    assert_error(refused, f"session.overlay.open: --accept-files requires {needs}")
+    assert_absent(_node(ctl, sid), "paneOverlays", "htmlOverlays")
+
+
+test_accept_files_requires_a_scripted_file_page_below_the_level = ported_ahead(
+    test_accept_files_requires_a_scripted_file_page
+)
+
+
 @pytest.mark.covers(
     "session.overlay.close",
     "session.overlay.result",

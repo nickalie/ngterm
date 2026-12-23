@@ -784,6 +784,7 @@ fn url_page(page: &str) -> PresentationPage {
         chromeless: false,
         javascript: true,
         navigation: true,
+        accept_files: None,
         browse: false,
         persistent: false,
         background_color: None,

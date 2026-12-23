@@ -1,6 +1,7 @@
 //! The command handlers driven through [`Core::dispatch`] over a seeded window library; no surfaces needed. Error
 //! strings are asserted in full, dynamic parts included.
 
+mod accept_files;
 mod actions;
 mod agent;
 mod ask;

@@ -820,6 +820,10 @@ pub struct PresentationPage {
     /// report of its state or end echoes.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub offer: Option<i64>,
+    /// The page gets the paths of dropped and pasted files (upstream's `acceptFiles`): true or left out, and sent only to
+    /// a presenter listing [`super::hub::PAGE_ACCEPT_KIND`].
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub accept_files: Option<bool>,
 }
 
 impl PresentationPage {
@@ -2303,6 +2307,7 @@ mod tests {
             text_log: None,
             text_seed: None,
             offer: None,
+            accept_files: None,
         }
     }
 
@@ -2820,6 +2825,33 @@ mod tests {
             json!({"path": "/tmp/a.md", "root": "/tmp"})
         );
         assert_eq!(decode(&line[..line.len() - 1]).unwrap().body, Body::PageRequest(linked));
+    }
+
+    /// Upstream's accepting page frame: the option travels only when set, and an older origin's frame has none.
+    #[test]
+    fn a_page_that_accepts_files_says_so_and_an_ordinary_one_sends_no_key() {
+        for accepts in [None, Some(true)] {
+            let source = PresentationPageSource::File {
+                path: "/tmp/drop.html".to_owned(),
+                grant_root: None,
+            };
+            let body = Body::PageRequest(PresentationPage {
+                accept_files: accepts,
+                ..page_request("p11", source, None)
+            });
+            let line = encode(&PresentationFrame {
+                generation: 1,
+                rev: 59,
+                body: body.clone(),
+            })
+            .unwrap();
+            let sent: serde_json::Value = serde_json::from_slice(&line).unwrap();
+            assert_eq!(
+                sent["page"].get("acceptFiles"),
+                accepts.map(|accepts| json!(accepts)).as_ref()
+            );
+            assert_eq!(decode(&line[..line.len() - 1]).unwrap().body, body);
+        }
     }
 
     #[test]

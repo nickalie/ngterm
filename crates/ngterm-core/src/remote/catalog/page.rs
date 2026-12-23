@@ -14,6 +14,7 @@ use super::pool::{NOT_SENT, SshConnectionPool, run_pooled_off_thread};
 use crate::Core;
 use crate::pane_env::uuid_string;
 use crate::remote::frames::PresentationPage;
+use crate::remote::origin_line::OriginLine;
 use crate::remote::origin_replies::{COMPANION_DEADLINE, reply_of};
 use crate::remote::peer::RemotePeer;
 use crate::remote::replica_page::{handed_over_overlay, refuse_origin_loopback, refuse_unusable_store};
@@ -96,16 +97,12 @@ impl Core {
             return PageClaim::Paused(now + CLAIM_PAUSE);
         }
         let target = uuid_string(row);
-        let Ok(argv) = ssh::control_command(
-            &host,
-            RemotePeer::Ngterm,
-            &["session", "overlay", "page-attach", "--target", &target],
-        ) else {
+        let Ok(line) = OriginLine::page_attach(&host, RemotePeer::Ngterm, &target) else {
             self.show_page_refusal(window, row, &format!("{host} cannot be addressed"));
             return PageClaim::Settled;
         };
         let pool = run.pool.clone();
-        if let Some(answer) = run_pooled_off_thread(pool.as_ref(), &[], &self.remote.runner, argv, COMPANION_DEADLINE) {
+        if let Some(answer) = run_pooled_off_thread(pool.as_ref(), &[], &self.remote.runner, line, COMPANION_DEADLINE) {
             return PageClaim::Asking(answer);
         }
         self.show_page_refusal(window, row, &format!("{host} cannot be reached, retrying"));

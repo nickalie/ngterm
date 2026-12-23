@@ -701,6 +701,31 @@ void ngterm_web_detach(void *pointer) {
   delegate.context = NULL;
   objc_setAssociatedObject(view, &delegateKey, nil, OBJC_ASSOCIATION_ASSIGN);
 }
+// where the drag over the page is, from the page's top left, and the PNG of an
+// image dragged alone: one with no file, text or address beside it
+void ngterm_web_drop(void *pointer, double *x, double *y, void *context,
+                     void (*image)(void *, const uint8_t *, size_t)) {
+  NSView *view = (__bridge NSView *)pointer;
+  NSPoint point = [view convertPoint:view.window.mouseLocationOutsideOfEventStream
+                            fromView:nil];
+  *x = point.x;
+  *y = view.isFlipped ? point.y : view.bounds.size.height - point.y;
+  NSPasteboard *board = [NSPasteboard pasteboardWithName:NSPasteboardNameDrag];
+  if ([board availableTypeFromArray:@[
+        NSPasteboardTypeFileURL, NSPasteboardTypeString, NSPasteboardTypeURL
+      ]])
+    return;
+  NSData *png = [board dataForType:NSPasteboardTypePNG];
+  if (!png) {
+    NSData *tiff = [board dataForType:NSPasteboardTypeTIFF];
+    NSBitmapImageRep *bitmap =
+        tiff ? [NSBitmapImageRep imageRepWithData:tiff] : nil;
+    png = [bitmap representationUsingType:NSBitmapImageFileTypePNG
+                               properties:@{}];
+  }
+  if (png.length)
+    image(context, png.bytes, png.length);
+}
 void ngterm_web_reparent(void *pointer, void *parent) {
   WKWebView *view = (__bridge WKWebView *)pointer;
   [view removeFromSuperview];

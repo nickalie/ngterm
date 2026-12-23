@@ -98,6 +98,7 @@ fn every_page_kind_comes_back_in_its_slot_under_a_fresh_id() {
     let flags = HtmlPageFlags {
         navigation: true,
         javascript: true,
+        accept_files: true,
         ..HtmlPageFlags::default()
     };
     let file = HtmlSource::File {
@@ -399,6 +400,7 @@ fn entry(slot: PageSlotSnapshot, source: PageSourceSnapshot) -> PageSnapshot {
         source,
         navigation: false,
         javascript: false,
+        accept_files: false,
         chromeless: false,
         persistent: false,
         browse: false,

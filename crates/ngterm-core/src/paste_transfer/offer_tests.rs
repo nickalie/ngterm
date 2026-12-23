@@ -173,3 +173,17 @@ fn a_uri_list_names_files_and_web_addresses_and_skips_comments() {
         vec![expected_file, PasteUrl::Web("https://example.com/x".to_owned())]
     );
 }
+
+#[test]
+fn an_accepting_page_takes_files_or_an_image_alone() {
+    for (offer, taken) in [
+        (offer(vec![web(), file()], None, None), true),
+        (offer(vec![file()], Some("a.txt"), Some(PNG)), true),
+        (offer(vec![], None, Some(PNG)), true),
+        (offer(vec![web()], None, Some(PNG)), false),
+        (offer(vec![], Some("ls"), Some(PNG)), false),
+        (PasteOffer::default(), false),
+    ] {
+        assert_eq!(offer.holds_files(), taken, "{offer:?}");
+    }
+}

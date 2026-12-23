@@ -104,6 +104,7 @@ impl RemotePageOptions {
         let flags = [
             (self.flags.navigation, "--navigation"),
             (self.flags.javascript, "--js"),
+            (self.flags.accept_files, "--accept-files"),
             (self.flags.chromeless, "--chromeless"),
             (self.flags.persistent, "--persistent"),
             (self.flags.browse, "--browse"),

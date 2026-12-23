@@ -7,6 +7,7 @@ import uuid
 
 import pytest
 from agterm_conformance.match import assert_ok, find_session
+from agterm_conformance.ported_ahead import ported_ahead
 from agterm_conformance.vocabulary import foundation_resolved
 
 pytestmark = pytest.mark.since("0.40.0")
@@ -56,7 +57,7 @@ def test_cli_markdown_page_with_navigation_opens_a_link_page(cli, ctl):
 
 ONE_SOURCE = "provide exactly one of COMMAND, --html, --url, --image, --markdown or --text"
 TEXT_OPTIONS = (
-    "--text takes no --companion, --page, --block, --wait, --navigation, --js, --chromeless, --persistent, --browse or --cwd"
+    "--text takes no --companion, --page, --block, --wait, --navigation, --js, --accept-files, --chromeless, --persistent, --browse or --cwd"
 )
 
 
@@ -91,6 +92,25 @@ def test_cli_document_sources_reject_incompatible_flags_before_connecting(cli, s
     _usage(cli("session", "overlay", "open", "--text", "a.go", "--line", "0"), "--line must be 1 or more")
     _usage(cli("session", "overlay", "open", "revdiff", "--line", "3"), "--line requires --text")
     _usage(cli("session", "overlay", "open", "--line", "3", "--markdown", "r.md"), "--line requires --text")
+
+
+@pytest.mark.since("0.46.0")
+@pytest.mark.covers("cli:session overlay open")
+@pytest.mark.parametrize(
+    ("args", "message"),
+    [
+        (["--html", "r.html"], "--accept-files requires --js"),
+        (["--url", "http://localhost:1/", "--js"], "--accept-files requires --html"),
+        (["revdiff"], "--accept-files requires --html"),
+    ],
+)
+def test_cli_accept_files_requires_a_scripted_file_page(cli, args, message):
+    _usage(cli("session", "overlay", "open", *args, "--accept-files"), message)
+
+
+test_cli_accept_files_requires_a_scripted_file_page_below_the_level = ported_ahead(
+    test_cli_accept_files_requires_a_scripted_file_page
+)
 
 
 @pytest.mark.since("0.44.0")

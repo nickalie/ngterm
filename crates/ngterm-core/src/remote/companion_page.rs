@@ -31,6 +31,8 @@ const NOT_A_PAGE_SESSION: &str = "not a page session";
 pub(super) const LOOPBACK_PAGE: &str = "a page on this Mac's loopback cannot be shown on another Mac";
 /// Upstream's refusal of a saved page this build could not read (`PageAttachmentBook.offer`).
 const UNREADABLE_PAGE: &str = "an unreadable saved page cannot be shown on another Mac";
+/// Upstream's refusal of an accepting page to a viewer that did not say it shows one (`acceptRefusal`).
+const ACCEPT_PAGE: &str = "this page takes dropped files, which needs a newer ngterm on the Mac showing it";
 /// Upstream's refusal of a page companion the other machine would build from fetched bytes.
 pub(super) const CONTENT_PAGE: &str = "a markdown, text or document page cannot be shown on another Mac";
 
@@ -68,15 +70,18 @@ impl CompanionPageRuntime {
 
 impl Core {
     /// `session.companion.page.attach` on session `session` (upstream's `attachCompanionPage`): a token for one claim
-    /// of the page's channel, and the page as the other machine shows it.
+    /// of the page's channel, and the page as the other machine shows it. A page that accepts files goes only to a
+    /// machine that says it shows one (`accepts_files`).
     ///
     /// # Errors
     ///
     /// The refusal: `session` is not a page companion, its saved page could not be read, its page is one the other
-    /// machine would build (Markdown, text or a clicked document), or its page is on this machine's loopback.
+    /// machine would build (Markdown, text or a clicked document), its page is on this machine's loopback,
+    /// or it accepts files and the other machine did not say that it shows such a page.
     pub(crate) fn attach_companion_page(
         &mut self,
         session: Uuid,
+        accepts_files: bool,
         now: Instant,
     ) -> Result<PresentationPage, &'static str> {
         let found = self
@@ -100,6 +105,9 @@ impl Core {
         {
             return Err(LOOPBACK_PAGE);
         }
+        if overlay.flags.accept_files && !accepts_files {
+            return Err(ACCEPT_PAGE);
+        }
         let page = PresentationPage {
             width: None,
             height: None,
@@ -120,6 +128,7 @@ impl Core {
             text_log: None,
             text_seed: None,
             offer: None,
+            accept_files: overlay.flags.accept_files.then_some(true),
         };
         let companions = &mut self.remote.page_serve.companions;
         companions.tokens.retain(|_, token| token.deadline >= now);
