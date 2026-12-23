@@ -1667,6 +1667,9 @@ fn the_interface_grid_keeps_the_info_picker_and_the_multi_window_toggle_visible(
     assert!(multi_window.origin.x > last.origin.x);
     click(cx, "settings-session-info-display");
     h.settle(cx);
+    // the window's bottom edge moves the menu under the pointer, which then selects a row of its own
+    cx.simulate_mouse_move(page.origin, None, gpui_kit::Modifiers::default());
+    h.settle(cx);
     cx.simulate_keystrokes("down down enter");
     h.settle(cx);
     assert_eq!(h.stored().session_info_display.as_deref(), Some("flagged"));
