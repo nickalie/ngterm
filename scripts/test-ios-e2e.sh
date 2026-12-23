@@ -26,7 +26,8 @@
 # that namespace's own session server, removes the namespace's directory once no server of it runs, and removes the
 # launchd jobs that its servers killed with SIGKILL left (the gone test kills one). The scratch directory is removed after a
 # pass and kept after a failure (headless.log, sshd/sshd.log). With --evidence DIR, each test's result bundle summary
-# and attachments (screenshots, the log text it read) and the instance's log are copied into DIR.
+# and attachments (screenshots, the log text it read), the instance's log and the *.log files that a test's jobs wrote
+# beside it are copied into DIR.
 #
 # Usage: scripts/test-ios-e2e.sh [--profile release|debug] [--device phone|tablet] [--evidence DIR] [--seed-pages]
 #                                [TEST...]
@@ -281,7 +282,7 @@ on_exit() {
   local status=$?
   pasteboard_restore || true
   reap
-  [[ -z "$EVIDENCE" ]] || cp "$WORK/headless.log" "$EVIDENCE/" 2>/dev/null || true
+  [[ -z "$EVIDENCE" ]] || cp "$WORK"/*.log "$EVIDENCE/" 2>/dev/null || true
   if ((status == 0)); then
     rm -rf "$WORK"
   else

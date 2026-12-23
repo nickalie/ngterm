@@ -4,10 +4,10 @@ import XCTest
 /// `PaneRestartedE2eTest`, `MachineAppRestartedE2eTest` and `ProgramExitedE2eTest`).
 ///
 /// From a fresh install a person imports their key, adds the machine and opens a session, whose own shell then does on
-/// the machine what each test needs, in a job that a restart of the pane leaves alive: it restarts the pane twice; it
-/// stops the machine's app, ends the attach clients of the private sshd's logins and starts the app again a while
-/// later; or it lets a second session stay past its program, as `--wait` does, which a headless machine refuses. The
-/// app drives the pane before a restart, so it drives it again after one with no tap on the follower cover.
+/// the machine what each test needs, in a background job: it restarts the pane twice; it stops the
+/// machine's app, ends the attach clients of the private sshd's logins and starts the app again a while later; or it
+/// lets a second session stay past its program, as `--wait` does, which a headless machine refuses. The app drives the
+/// pane before a restart, so it drives it again after one with no tap on the follower cover.
 ///
 /// The machine is a private `ngterm-headless` behind a private `sshd`, which `scripts/test-ios-e2e.sh` starts. Without
 /// a machine the test is skipped.
@@ -28,6 +28,9 @@ internal final class RestartsOnAMachineTests: XCTestCase {
     private static let exited = "The program exited"
     private static let following = "Another device is driving this pane"
     private static let lost = "Connection to \(CatalogDriving.label) lost"
+
+    // a restart ends each process of the pane's session, nohup or not, and macOS has no setsid(1)
+    private static let detached = #"perl -MPOSIX -e 'fork and exit; POSIX::setsid(); exec @ARGV'"#
 
     // sh's functions on the machine: `down` stops its app and `up` starts it on the same state, as the script did, and
     // `drop` ends the attach clients of the sshd's logins
@@ -50,8 +53,10 @@ internal final class RestartsOnAMachineTests: XCTestCase {
         CatalogDriving.type(
             [
                 "export R=\"\(restart)\"",
-                "nohup sh -c 'sleep \(Self.armDelay); $R \"echo first-4\"2; sleep \(Self.between); "
-                    + "$R \"echo second-4\"3' >/dev/null 2>&1 &",
+                #"W=$(dirname "$NGTERM_STATE_DIR")"#,
+                "\(Self.detached) sh -xc 'sleep \(Self.armDelay); $R \"echo first-4\"2; echo \"exit $?\"; "
+                    + "sleep \(Self.between); $R \"echo second-4\"3; echo \"exit $?\"' "
+                    + #"</dev/null >"$W/restarts.log" 2>&1 &"#,
                 #"clear; echo restarts-ar""med"#,
             ],
             in: app
