@@ -27,7 +27,8 @@
 # ($NGTERM_SHELL). Both commands also repeat the options of a fixed list that this Codex was started with (the model, the
 # sandbox, the approvals and a few more), which `ngtermctl agent options` reads from its argv, never a prompt or a value
 # that can hold a secret. The model of the payload replaces one of the argv, as the user can change it with /model. The
-# payload does not give the sandbox and the approvals. An argv that cannot be read gives the line without options.
+# permission mode of the payload tells only if Codex asks for approvals: when it does, an argv that turns them off is not
+# repeated. The payload does not give the sandbox. An argv that cannot be read gives the line without options.
 # A Codex on the shared daemon (or a --remote one) pins nothing, as its hooks do not know their pane.
 # One rule: a pin with `codex resume ` in it belongs to the pane's Codex, and no other pin does. So a prompt
 # replaces it (a /resume of a conversation that is still loaded runs no SessionStart), and the end of that Codex clears
@@ -358,8 +359,9 @@ end_file() {
 
 # Pins the payload's conversation; "$@" is a condition for `session restore`.
 pin_conversation() {
-  local id options model=()
+  local id options now=()
   local subagent_re='(^|[^\\])"agent_id"[[:space:]]*:[[:space:]]*"[^"]'
+  local mode_re='(^|[^\\])"permission_mode"[[:space:]]*:[[:space:]]*"([A-Za-z]+)"'
   local model_re='(^|[^\\])"model"[[:space:]]*:[[:space:]]*"([^"\\]+)"'
   [[ $payload =~ $subagent_re ]] && return 0
   id=$(conversation_id) || return 0
@@ -370,8 +372,9 @@ pin_conversation() {
     [ "$(rollout_source)" = cli ] || return 0
   fi
   rm -f -- "$(end_file)"
-  [[ $payload =~ $model_re ]] && model=(--model "${BASH_REMATCH[2]}")
-  options=$("${NGTERMCTL:-ngtermctl}" agent options codex "${model[@]+"${model[@]}"}" </dev/null 2>/dev/null)
+  [[ $payload =~ $mode_re ]] && now+=(--permission-mode "${BASH_REMATCH[2]}")
+  [[ $payload =~ $model_re ]] && now+=(--model "${BASH_REMATCH[2]}")
+  options=$("${NGTERMCTL:-ngtermctl}" agent options codex "${now[@]+"${now[@]}"}" </dev/null 2>/dev/null)
   if [ -n "$options" ]; then
     restore_pin "$(resume_line "$id" "$options")" "$@" && return 0
   fi

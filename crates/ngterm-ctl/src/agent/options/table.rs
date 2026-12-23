@@ -1,5 +1,6 @@
-//! The options of Claude Code and Codex that take part: the ones that are repeated, and the others that take a value, so
-//! that a value (`--append-system-prompt "--model"`) is not read as an option. From `claude --help` (2.1.357) and
+//! The options of Claude Code and Codex that take part: the ones that are repeated, the others that take a value, so that
+//! a value (`--append-system-prompt "--model"`) is not read as an option, and the others that hold no limit. An option that
+//! is not here counts as one that can hold a limit. From `claude --help` (2.1.357) and
 //! `codex --help` (0.180.0).
 
 use std::sync::LazyLock;
@@ -24,7 +25,7 @@ pub(super) enum Keep {
     Each,
     /// Each, and a pin that is too long goes without it.
     Directory,
-    /// As `Directory`, and only with the path of a file.
+    /// As `Directory`, and only with a path that a reboot leaves.
     File,
     /// The last one, and only with the names of setting sources.
     Sources,
@@ -64,6 +65,9 @@ const fn limit(names: &'static [&'static str], takes: Takes, keep: Keep) -> Spec
 pub(super) const MODE: Spec = spec(&["--permission-mode"], Takes::One, Keep::Once);
 pub(super) const ALLOW_BYPASS: Spec = spec(&["--allow-dangerously-skip-permissions"], Takes::Nothing, Keep::Once);
 
+pub(super) const SANDBOX: Spec = spec(&["-s", "--sandbox"], Takes::One, Keep::Once);
+pub(super) const APPROVALS: Spec = spec(&["-a", "--ask-for-approval"], Takes::One, Keep::Once);
+
 static CLAUDE: LazyLock<[Spec; 41]> = LazyLock::new(|| {
     [
         spec(&["--model"], Takes::One, Keep::Once),
@@ -77,10 +81,9 @@ static CLAUDE: LazyLock<[Spec; 41]> = LazyLock::new(|| {
         limit(&["--restricted"], Takes::Nothing, Keep::Once),
         limit(&["--strict-mcp-config"], Takes::Nothing, Keep::Once),
         limit(&["--safe-mode"], Takes::Nothing, Keep::Once),
-        limit(&["--no-chrome"], Takes::Nothing, Keep::Never),
         limit(&["--setting-sources"], Takes::One, Keep::Sources),
         spec(&["--add-dir"], Takes::Many, Keep::Directory),
-        limit(&["--plugin-dir"], Takes::One, Keep::Directory),
+        limit(&["--plugin-dir"], Takes::One, Keep::File),
         limit(&["--settings"], Takes::One, Keep::File),
         spec(&["--mcp-config"], Takes::Many, Keep::File),
         limit(&["--agents"], Takes::One, Keep::Never),
@@ -107,14 +110,38 @@ static CLAUDE: LazyLock<[Spec; 41]> = LazyLock::new(|| {
         spec(&["--system-prompt"], Takes::One, Keep::Never),
         spec(&["--system-prompt-file"], Takes::One, Keep::Never),
         spec(&["--system-prompt-snapshot"], Takes::One, Keep::Never),
+        // the value of some is optional, so the word after one is not taken for it
+        spec(
+            &[
+                "-r",
+                "--resume",
+                "-c",
+                "--continue",
+                "--fork-session",
+                "--from-pr",
+                "--teleport",
+                "--remote-control",
+                "--prompt-suggestions",
+                "-d",
+                "--debug",
+                "--verbose",
+                "--ide",
+                "--chrome",
+                "--brief",
+                "--ax-screen-reader",
+                "--exclude-dynamic-system-prompt-sections",
+            ],
+            Takes::Nothing,
+            Keep::Never,
+        ),
     ]
 });
 
-static CODEX: LazyLock<[Spec; 18]> = LazyLock::new(|| {
+static CODEX: LazyLock<[Spec; 19]> = LazyLock::new(|| {
     [
         spec(&["-m", "--model"], Takes::One, Keep::Once),
-        spec(&["-s", "--sandbox"], Takes::One, Keep::Once),
-        spec(&["-a", "--ask-for-approval"], Takes::One, Keep::Once),
+        SANDBOX,
+        APPROVALS,
         spec(&["--approve-for-me"], Takes::Nothing, Keep::Once),
         spec(
             &["--dangerously-bypass-approvals-and-sandbox"],
@@ -134,6 +161,19 @@ static CODEX: LazyLock<[Spec; 18]> = LazyLock::new(|| {
         spec(&["--remote-auth-token-env"], Takes::One, Keep::Never),
         spec(&["--env"], Takes::One, Keep::Never),
         spec(&["-i", "--image"], Takes::Many, Keep::Never),
+        spec(
+            &[
+                "--no-daemon",
+                "--no-alt-screen",
+                "--strict-config",
+                "--dangerously-bypass-hook-trust",
+                "--last",
+                "--all",
+                "--include-non-interactive",
+            ],
+            Takes::Nothing,
+            Keep::Never,
+        ),
     ]
 });
 

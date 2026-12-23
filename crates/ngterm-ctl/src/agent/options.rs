@@ -4,13 +4,14 @@
 //! list ([`table`]), as text for the shell of the pane (`NGTERM_SHELL`). It prints nothing when the argv cannot be read or
 //! has none of them, and the pin then has no options.
 //!
-//! - An option that is not in the list, a prompt and any other positional are never printed.
+//! - An option that is not repeated by the list, a prompt and any other positional are never printed.
 //! - The pin is in the window's state file, so no value that can hold a secret is printed: `--settings` and
 //!   `--mcp-config` go only with the path of a file, and `-c` only with a key of [`SAFE_KEYS`]. A file in a directory
-//!   that a reboot empties is left out too, because the agent does not start without it.
+//!   that a reboot empties is left out too, because the agent does not start without it, or starts without its limits.
 //! - An agent never comes back with more access than before. When an option that can hold a limit is left out (an inline
-//!   `--settings`, say), so is each mode that gives access ([`gives_access`]), and Claude Code gets its default mode by
-//!   name, because the settings of the user can name another one.
+//!   `--settings`, or an option that the list does not know), so is each mode that gives access ([`gives_access`]).
+//!   Claude Code then gets its default mode by name, because the settings of the user can name another one, and so does a
+//!   Codex with a profile, because the file of the profile can.
 //! - The pin has the options two times and is at most [`MAX_PIN_BYTES`] long. Options that are too long, or that the shell
 //!   has no quotes for, are printed without the ones that name files and directories, then without the limits too, else
 //!   not at all.
@@ -83,7 +84,8 @@ pub struct Options {
     #[arg(
         long,
         value_name = "MODE",
-        help = "The permission mode Claude Code is in now, which replaces the one it was started with."
+        help = "The permission mode the agent is in now, which replaces the one it was started with. Codex tells only \
+                if it asks for approvals (default)."
     )]
     permission_mode: Option<String>,
 
@@ -139,8 +141,10 @@ impl Options {
         if agent == AgentKind::Codex {
             unlimited |= safe_overrides(&mut kept);
         }
-        if let Some(mode) = given(&self.permission_mode).filter(|_| agent == AgentKind::Claude) {
-            set_mode(&mut kept, &mode);
+        match (agent, given(&self.permission_mode)) {
+            (AgentKind::Claude, Some(mode)) => set_mode(&mut kept, &mode),
+            (AgentKind::Codex, Some(mode)) if mode == "default" => ask_again(&mut kept),
+            _ => {}
         }
         if let Some(model) = given(&self.model) {
             set_model(&mut kept, &model);
@@ -164,7 +168,7 @@ impl Kept {
     fn new(spec: &'static Spec, values: &[&str]) -> Self {
         Self {
             spec,
-            name: spec.names.concat(),
+            name: spec.names[0].to_owned(),
             values: values.iter().map(|value| (*value).to_owned()).collect(),
         }
     }
@@ -249,6 +253,7 @@ fn options(table: &'static [Spec], argv: &[String]) -> (Vec<Kept>, bool) {
         .peekable();
     while let Some(word) = words.next() {
         let Some((spec, name, attached)) = table::find(table, word) else {
+            unlimited |= word.len() > 1 && word.starts_with('-');
             continue;
         };
         let mut values: Vec<&str> = attached.into_iter().collect();
@@ -260,16 +265,12 @@ fn options(table: &'static [Spec], argv: &[String]) -> (Vec<Kept>, bool) {
                 values.push(value);
             }
         }
-        if (spec.takes == Takes::Nothing) != values.is_empty() {
-            continue;
-        }
         match spec.keep {
-            Keep::Never => values.clear(),
             Keep::File => values.retain(|value| is_lasting_file(value)),
             Keep::Sources => values.retain(|value| names_sources(value)),
-            Keep::Once | Keep::Each | Keep::Directory => {}
+            Keep::Never | Keep::Once | Keep::Each | Keep::Directory => {}
         }
-        if spec.keep == Keep::Never || (spec.takes != Takes::Nothing && values.is_empty()) {
+        if spec.keep == Keep::Never || (spec.takes == Takes::Nothing) != values.is_empty() {
             unlimited |= spec.limits;
             continue;
         }
@@ -316,8 +317,35 @@ fn gives_access(option: &Kept) -> bool {
 /// Leaves out what gives access, for an agent that comes back without one of its limits.
 fn drop_access(agent: AgentKind, kept: &mut Vec<Kept>) {
     kept.retain(|option| !gives_access(option));
-    if agent == AgentKind::Claude && !kept.iter().any(|option| *option.spec == table::MODE) {
-        kept.push(Kept::new(&table::MODE, &["default"]));
+    if agent == AgentKind::Claude {
+        name_if_absent(kept, &table::MODE, "", "default");
+    } else if kept.iter().any(|option| option.is("--profile")) {
+        name_if_absent(kept, &table::APPROVALS, "approval_policy=", "on-request");
+        name_if_absent(kept, &table::SANDBOX, "sandbox_mode=", "read-only");
+    }
+}
+
+/// Adds `spec` with `value` when neither it nor a `-c` of Codex that starts with `setting` is there.
+fn name_if_absent(kept: &mut Vec<Kept>, spec: &'static Spec, setting: &str, value: &str) {
+    let names =
+        |option: &Kept| *option.spec == *spec || (option.is("--config") && option.values[0].starts_with(setting));
+    if !kept.iter().any(names) {
+        kept.push(Kept::new(spec, &[value]));
+    }
+}
+
+/// Codex asks for approvals now. When its command line says never to ask, the user changed that, and most likely the
+/// sandbox with it, which the payload does not tell.
+fn ask_again(kept: &mut Vec<Kept>) {
+    let never_asks = |option: &Kept| match option.spec.names[0] {
+        "--dangerously-bypass-approvals-and-sandbox" => true,
+        "-a" => option.values[0] == "never",
+        "-c" => option.values[0] == "approval_policy=never",
+        _ => false,
+    };
+    if kept.iter().any(never_asks) {
+        kept.retain(|option| !gives_access(option));
+        name_if_absent(kept, &table::APPROVALS, "approval_policy=", "on-request");
     }
 }
 
@@ -373,8 +401,8 @@ fn bare_string(value: &str) -> &str {
         .unwrap_or(value)
 }
 
-/// Puts the mode that Claude Code is in now in place of the one in its command line. The default mode is named only when
-/// the command line names another.
+/// Puts the mode that Claude Code is in now in place of the one in its command line. The default mode is named too,
+/// because the settings of the user can name another one.
 fn set_mode(kept: &mut Vec<Kept>, mode: &str) {
     const MODES: [&str; 7] = [
         "default",
@@ -396,11 +424,10 @@ fn set_mode(kept: &mut Vec<Kept>, mode: &str) {
         .iter()
         .position(|option| option.is("--dangerously-skip-permissions"));
     let started = match (bypass, kept.iter().find(|option| *option.spec == table::MODE)) {
-        (Some(_), _) => "bypassPermissions",
-        (None, Some(option)) => option.values[0].as_str(),
-        (None, None) => "default",
+        (Some(_), _) => Some("bypassPermissions"),
+        (None, option) => option.map(|option| option.values[0].as_str()),
     };
-    if same(started, mode) {
+    if started.is_some_and(|started| same(started, mode)) {
         return;
     }
     if let Some(at) = bypass {

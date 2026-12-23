@@ -24,7 +24,9 @@
 # agent above this hook, which bash cannot read whole on macOS, and quotes them for the shell of the pane. It never
 # prints a prompt or a value that can hold a secret. With an `ngtermctl` that does not know it, an argv that cannot be
 # read or a pin that ngterm refuses, the pin has no options. The permission mode of a prompt's payload and the model of
-# a /clear or a compaction replace those of the argv, as the user can change them in the agent.
+# a /clear or a compaction replace those of the argv, as the user can change them in the agent. They belong to the
+# process: a compaction keeps them, a /clear or a /resume hands them from the end of one conversation to the start of the
+# next in a file of the pane, and any other start begins with those of its own argv.
 #
 # On POSIX, a Claude launched through ngswap instead pins helper-generated resume and fresh commands that preserve
 # its account and configuration. This branch needs python3 and ngswap's ngswap-session.py recipe, configurable via
@@ -159,6 +161,11 @@ write_state() {
   (set -C; umask 077; printf '%s\n' "$new" "$mode" "$model" >"$1") || true
 }
 
+# What a /clear or a /resume hands to the next conversation of the same process.
+handover_file() {
+  state_file "${NGTERM_PANE_ID:-$NGTERM_SESSION_ID-${NGTERM_PANE:-left}}"
+}
+
 agent_options() {
   "${NGTERMCTL:-ngtermctl}" agent options claude ${mode:+--permission-mode "$mode"} ${model:+--model "$model"} "$@" \
     2>/dev/null </dev/null
@@ -203,8 +210,13 @@ claude_hook() {
       agent_hook SessionStart
       id=$(session_id) || return 0
       file=$(state_file "$id")
-      read_state "$file"
       source=$(string_field source)
+      case "$source" in
+        compact) read_state "$file" ;;
+        startup) ;;
+        *) read_state "$(handover_file)" ;;
+      esac
+      rm -f -- "$(handover_file)"
       now=$(string_field permission_mode) && mode=$now
       case "$source" in clear | compact) now=$(string_field model) && model=$now ;; esac
       new=
@@ -228,8 +240,11 @@ claude_hook() {
       ;;
     end)
       agent_hook SessionEnd
-      id=$(session_id) && rm -f -- "$(state_file "$id")"
-      reason=$(string_field reason) || return 0
+      file=$(state_file "$(session_id)")
+      reason=$(string_field reason)
+      rm -f -- "$(handover_file)"
+      case "$reason" in clear | resume) read_state "$file" && write_state "$(handover_file)" ;; esac
+      rm -f -- "$file"
       case "$reason" in prompt_input_exit | logout) agent_ended ;; esac
       ;;
   esac

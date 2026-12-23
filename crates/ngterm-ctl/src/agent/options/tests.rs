@@ -115,16 +115,20 @@ fn an_option_given_again_counts_as_the_agent_counts_it() {
 fn a_prompt_a_value_and_an_unknown_option_are_never_options() {
     for words in [
         &["--", "--model", "opus"][..],
-        &["--model opus is what I want"],
         &["--append-system-prompt", "--dangerously-skip-permissions"],
         &["-n", "--dangerously-skip-permissions"],
-        &["--future-option", "secret", "a prompt"],
         &["--allowedTools", "Bash", "--session-id", "ID", "--resume", "ID"],
-        &["--restricted=yes"],
+        &["-", "a prompt"],
         &["--model"],
         &[],
     ] {
         assert_eq!(repeated(Claude, words), "", "{words:?}");
+    }
+    for words in [
+        &["--future-option", "secret", "a prompt"][..],
+        &["--model opus is what I want"],
+    ] {
+        assert_eq!(repeated(Claude, words), "--permission-mode default", "{words:?}");
     }
     for words in [
         &["--", "-m", "gpt-6"][..],
@@ -248,7 +252,12 @@ fn the_mode_of_the_payload_replaces_the_one_of_the_command_line() {
         (&["--permission-mode", "plan"], "; rm -rf ~", "--permission-mode plan"),
         (&["--permission-mode", "plan"], "", "--permission-mode plan"),
         (&[], "acceptEdits", "--permission-mode acceptEdits"),
-        (&[], "default", ""),
+        (&[], "default", "--permission-mode default"),
+        (
+            &["--allow-dangerously-skip-permissions"],
+            "default",
+            "--allow-dangerously-skip-permissions --permission-mode default",
+        ),
         (
             &["--dangerously-skip-permissions"],
             "bypassPermissions",
@@ -266,7 +275,35 @@ fn the_mode_of_the_payload_replaces_the_one_of_the_command_line() {
             "{words:?} in {mode}"
         );
     }
-    assert_eq!(repeated_now(Codex, &["--permission-mode", "plan"], &[]), "");
+}
+
+#[test]
+fn codex_that_asks_again_does_not_come_back_with_approvals_off() {
+    let bypass = "--dangerously-bypass-approvals-and-sandbox";
+    for (words, mode, expected) in [
+        (&["-a", "never"][..], "default", "-a on-request"),
+        (
+            &["-a", "never", "-s", "read-only"],
+            "default",
+            "-s read-only -a on-request",
+        ),
+        (&["-a", "never", "-s", "danger-full-access"], "default", "-a on-request"),
+        (&["-c", "approval_policy=\"never\""], "default", "-a on-request"),
+        (&[bypass, "-m", "gpt-6"], "default", "-m gpt-6 -a on-request"),
+        (&[bypass], "bypassPermissions", bypass),
+        (&["-a", "never"], "", "-a never"),
+        (&["-a", "on-request"], "default", "-a on-request"),
+        (&["--approve-for-me"], "default", "--approve-for-me"),
+        (&["-s", "danger-full-access"], "default", "-s danger-full-access"),
+        (&["-a", "on-request"], "bypassPermissions", "-a on-request"),
+        (&[], "default", ""),
+    ] {
+        assert_eq!(
+            repeated_now(Codex, &["--permission-mode", mode], words),
+            expected,
+            "{words:?} in {mode}"
+        );
+    }
 }
 
 #[test]
@@ -337,9 +374,17 @@ fn claude_code_without_a_limit_comes_back_in_a_mode_that_asks() {
         &["--tools", &long],
         &["--restricted", "--disallowedTools", &long],
         &["--plugin-dir", &long],
+        &["--plugin-dir", "/tmp/guard"],
         &["--agents", json],
         &["--plugin-url", "https://host/p.zip"],
         &["--no-chrome"],
+        &["--disable-slash-commands"],
+        &["--worktree"],
+        &["-w"],
+        &["-w", "x"],
+        &["-wx"],
+        &["--worktree=x"],
+        &["--future"],
     ] {
         for (mode, expected) in [
             (&[bypass][..], "default"),
@@ -374,7 +419,8 @@ fn what_holds_no_limit_takes_no_mode_away() {
         &["--add-dir", &long],
         &["--allowedTools", "Bash"],
         &["--append-system-prompt", "be kind"],
-        &["--future"],
+        &["--resume", "ID", "--verbose", "--ide", "--debug=hooks"],
+        &["--continue"],
     ] {
         assert_eq!(repeated(Claude, &[&[bypass][..], words].concat()), bypass, "{words:?}");
     }
@@ -383,6 +429,7 @@ fn what_holds_no_limit_takes_no_mode_away() {
         &["-c", "tui.theme=x"][..],
         &["-c", "model_verbosity=low"],
         &["-i", "a.png"],
+        &["resume", "ID", "--no-daemon", "--no-alt-screen"],
         &["--add-dir", &long],
     ] {
         assert_eq!(repeated(Codex, &[&[bypass][..], words].concat()), bypass, "{words:?}");
@@ -418,6 +465,8 @@ fn codex_without_a_limit_comes_back_with_no_mode_that_gives_access() {
         &["--disable", "shell_tool"],
         &["--enable", "x"],
         &["-C", "/a"],
+        &["--worktree"],
+        &["--future"],
         &["-p", &long],
     ] {
         for access in [
@@ -442,6 +491,23 @@ fn codex_without_a_limit_comes_back_with_no_mode_that_gives_access() {
             assert_eq!(repeated(Codex, &[&words, lost].concat()), asks, "{lost:?}");
         }
     }
+}
+
+/// The file of the profile can turn the approvals and the sandbox off.
+#[test]
+fn codex_with_a_profile_and_without_a_limit_comes_back_in_modes_that_ask() {
+    for (words, expected) in [
+        (&["-a", "never"][..], "-p yolo -a on-request -s read-only"),
+        (&["-s", "workspace-write"], "-p yolo -s workspace-write -a on-request"),
+        (
+            &["-c", "approval_policy=untrusted", "-c", "sandbox_mode=workspace-write"],
+            "-p yolo -c 'approval_policy=untrusted' -c 'sandbox_mode=workspace-write'",
+        ),
+    ] {
+        let words = [&["-p", "yolo", "--disable", "shell_tool"][..], words].concat();
+        assert_eq!(repeated(Codex, &words), expected, "{words:?}");
+    }
+    assert_eq!(repeated(Codex, &["-p", "yolo"]), "-p yolo");
 }
 
 #[test]

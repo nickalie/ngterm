@@ -493,6 +493,57 @@ fn a_prompt_in_another_permission_mode_changes_the_claude_pin() {
     }
 }
 
+/// The mode of the last prompt belongs to the process: a /clear and a /resume keep it, and a new process, also one that
+/// resumes the conversation of a killed one, has that of its own argv.
+#[test]
+fn the_mode_of_a_prompt_stays_with_the_process_of_claude() {
+    const NEXT: &str = "2897645c-5554-4c74-ab67-20ec0af2f264";
+    let mode = "claude --permission-mode bypassPermissions --model claude-opus-5-6";
+    for shell in Bench::shells() {
+        for (end, source, expected) in [
+            (Some("clear"), "clear", mode),
+            (Some("resume"), "resume", mode),
+            (Some("clear"), "startup", "claude"),
+            (Some("other"), "resume", "claude"),
+            (Some("prompt_input_exit"), "resume", "claude"),
+            (None, "resume", "claude"),
+            (None, "startup", "claude"),
+        ] {
+            for next in [ID, NEXT] {
+                let bench = Bench::new().with_options("--x");
+                let run = |event: &str, payload: &str| {
+                    Bench::run_one(bench.command(shell, &[CLI], &[], &["claude", event]), payload);
+                    bench.take_options_calls()
+                };
+                let start = |source: &str, extra: &str| {
+                    claude_payload("SessionStart", &format!(r#","source":"{source}"{extra}"#))
+                };
+                run("start", &start("startup", ""));
+                let prompt = r#","permission_mode":"bypassPermissions""#;
+                run("prompt", &claude_payload("UserPromptSubmit", prompt));
+                run("start", &start("compact", r#","model":"claude-opus-5-6""#));
+                if let Some(reason) = end {
+                    run(
+                        "end",
+                        &claude_payload("SessionEnd", &format!(r#","reason":"{reason}""#)),
+                    );
+                }
+                let case = format!("{shell}: {end:?}, then {source} of {next}");
+                assert_eq!(run("start", &start(source, "").replace(ID, next)), [expected], "{case}");
+                run(
+                    "end",
+                    &claude_payload("SessionEnd", r#","reason":"other""#).replace(ID, next),
+                );
+                assert_eq!(
+                    run("start", &start("resume", "").replace(ID, next)),
+                    ["claude"],
+                    "{case}, then a new one"
+                );
+            }
+        }
+    }
+}
+
 /// A file that another user planted in a shared directory names no mode.
 #[cfg(unix)]
 #[test]
@@ -510,7 +561,8 @@ fn a_link_in_place_of_the_state_of_a_claude_pin_is_not_read() {
     fs::remove_file(&state).unwrap();
     std::os::unix::fs::symlink(&planted, &state).unwrap();
     bench.take_options_calls();
-    bench.claude("start", &start, &[CLI]);
+    let compact = claude_payload("SessionStart", r#","source":"compact""#);
+    bench.claude("start", &compact, &[CLI]);
     assert_eq!(bench.take_options_calls(), ["claude"]);
 }
 

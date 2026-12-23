@@ -157,6 +157,12 @@ function Write-State([string] $file, $state) {
   try { [System.IO.File]::WriteAllLines($file, [string[]] @($state.new, $state.mode, $state.model)) } catch { }
 }
 
+# What a /clear or a /resume hands to the next conversation of the same process.
+function Get-HandoverFile {
+  $pane = if ($env:NGTERM_PANE_ID) { $env:NGTERM_PANE_ID } else { "$($env:NGTERM_SESSION_ID)-$($env:NGTERM_PANE)" }
+  return Get-StateFile $pane
+}
+
 # The options that the pin repeats, for the shell of the pane; nothing from an ngtermctl that does not know the command.
 function Get-AgentOptions($state) {
   $ngtermctl = Get-Ngtermctl
@@ -196,8 +202,11 @@ function Invoke-ClaudeHook {
       $id = Get-SessionId
       if (-not $id) { return }
       $file = Get-StateFile $id
-      $state = Read-State $file
       $source = Get-StringField 'source'
+      $handover = Get-HandoverFile
+      $from = switch -CaseSensitive ($source) { 'compact' { $file } 'startup' { '' } default { $handover } }
+      $state = Read-State $from
+      Remove-Item -LiteralPath $handover -Force -ErrorAction SilentlyContinue
       $mode = Get-StringField 'permission_mode'
       if ($mode) { $state.mode = $mode }
       $model = Get-StringField 'model'
@@ -224,8 +233,16 @@ function Invoke-ClaudeHook {
     'end' {
       Send-AgentHook 'SessionEnd'
       $id = Get-SessionId
-      if ($id) { Remove-Item -LiteralPath (Get-StateFile $id) -Force -ErrorAction SilentlyContinue }
       $reason = Get-StringField 'reason'
+      $handover = Get-HandoverFile
+      Remove-Item -LiteralPath $handover -Force -ErrorAction SilentlyContinue
+      if ($id) {
+        $file = Get-StateFile $id
+        if (@('clear', 'resume') -ccontains $reason -and (Test-Path -LiteralPath $file)) {
+          Write-State $handover (Read-State $file)
+        }
+        Remove-Item -LiteralPath $file -Force -ErrorAction SilentlyContinue
+      }
       if ($reason -ceq 'prompt_input_exit' -or $reason -ceq 'logout') { Invoke-Ended }
     }
   }

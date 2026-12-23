@@ -2,10 +2,10 @@ The skill says which options of a Claude Code or Codex its restore pin repeats. 
 Applied after 0036-ended-agent.patch.
 
 diff --git a/examples.md b/examples.md
-index a9142878b..920274354 100644
+index a9142878b..2443c9cf6 100644
 --- a/examples.md
 +++ b/examples.md
-@@ -163,7 +163,11 @@ pane restores its shell, and an ngterm quit keeps it. A new conversation takes t
+@@ -163,7 +163,12 @@ pane restores its shell, and an ngterm quit keeps it. A new conversation takes t
  prompt, so a Claude Code that crashed or was killed keeps its conversation. It skips `claude -p`, SDK runs and subagents. Do not write the hook below by hand for Claude Code: a second
  hook pinning the same pane fights the adapter. Write it for another agent or another line. The Codex
  hooks do the same: they pin `codex resume <id> --no-daemon || codex --no-daemon` for an interactive Codex that runs in
@@ -14,7 +14,8 @@ index a9142878b..920274354 100644
 +a Claude Code or Codex pin repeat the options the agent was started with that set its model, permission mode, sandbox,
 +tool limits, files and directories (`claude --resume <id> --model opus || claude --model opus`), never its prompt, an
 +inline JSON value or an option ngterm does not know. An agent started with an inline `--settings '{…}'` comes back in the
-+normal permission mode, since its deny rules are gone; a settings file keeps the mode. Pi's extension does the same through the adapter: it pins `pi --session '<session file>' || pi` at each
++normal permission mode, since its deny rules are gone, and so does one with an option ngterm does not know; a settings
++file outside a temporary directory keeps the mode. Pi's extension does the same through the adapter: it pins `pi --session '<session file>' || pi` at each
  session start, and only the user's own quit clears it. On POSIX, an ngswap Claude launch instead
  pins helper-prepared resume and fresh commands to preserve the account and configuration paths. This optional branch
  needs python3 and the ngswap profile recipe; Windows keeps the ordinary pin form.

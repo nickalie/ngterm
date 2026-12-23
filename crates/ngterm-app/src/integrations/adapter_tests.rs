@@ -1162,7 +1162,7 @@ fn both_commands_of_a_codex_pin_have_the_options_of_the_agent() {
     let flags = " --no-daemon -m gpt-6 --add-dir '/a b'";
     assert_eq!(codex_pins_of(&stub, "/bin/zsh", 0, &runs), [codex_pin(flags, CODEX_ID)]);
     let calls = fs::read_to_string(stub.path("options-calls")).unwrap();
-    assert_eq!(calls, "agent options codex --model gpt-6\n");
+    assert_eq!(calls, "agent options codex --permission-mode default --model gpt-6\n");
 
     let powershell = codex_pins_of(&stub, "pwsh", 0, &runs);
     let line = format!("codex resume {CODEX_ID}{flags}; if ($LASTEXITCODE -ne 0) {{ codex{flags} }}");
