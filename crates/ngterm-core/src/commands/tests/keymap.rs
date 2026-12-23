@@ -115,7 +115,7 @@ fn list_without_a_file_reports_the_linux_builtins_alone() {
     assert_eq!(listing["diagnostics"], json!([]));
     assert!(listing.get("menu").is_none());
     let actions = listing["actions"].as_array().unwrap();
-    assert_eq!(actions.len(), 62);
+    assert_eq!(actions.len(), 63);
     let search = actions
         .iter()
         .find(|action| action["action"] == "focus_sidebar_search")
@@ -381,7 +381,7 @@ fn launch_writes_the_starter_once_and_reads_it_clean() {
 }
 
 /// Upstream v0.42.3's `BuiltinAction.defaultChord`, as `keymap.list` spells each chord.
-const UPSTREAM_MACOS_CHORDS: [(&str, &str); 34] = [
+const UPSTREAM_MACOS_CHORDS: [(&str, &str); 35] = [
     ("new_window", "cmd+opt+n"),
     ("new_workspace", "cmd+shift+n"),
     ("new_session", "cmd+n"),
@@ -410,6 +410,7 @@ const UPSTREAM_MACOS_CHORDS: [(&str, &str); 34] = [
     ("show_attention", "ctrl+shift+i"),
     ("dashboard", "cmd+shift+g"),
     ("attach_remote", "cmd+shift+r"),
+    ("attach_remote_attention", "cmd+opt+shift+r"),
     ("focus_left_pane", "cmd+opt+left"),
     ("focus_right_pane", "cmd+opt+right"),
     ("previous_session", "cmd+opt+up"),

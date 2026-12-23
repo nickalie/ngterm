@@ -189,6 +189,7 @@ pub enum PaletteCommand {
     ResetFontSize,
     SelectTheme,
     AttachRemote,
+    AttachRemoteAttention,
     OpenRemoteWindow,
     DetachedSessions,
     NewRemoteSession,
@@ -198,6 +199,7 @@ pub enum PaletteCommand {
     ReloadHooks,
     EditGhosttyConfig,
     ReloadConfig,
+    EditRemotes,
     DeleteWorkspace,
     ToggleFlaggedView,
     ClearFlagged,
@@ -253,6 +255,10 @@ impl PaletteCommand {
                 | Self::FocusLeftPane
                 | Self::FocusRightPane
                 | Self::DuplicateCompanion
+                | Self::EditKeymap
+                | Self::EditHooks
+                | Self::EditGhosttyConfig
+                | Self::EditRemotes
         )
     }
 
@@ -293,6 +299,11 @@ impl PaletteCommand {
             | Self::ToggleHorizontalSplit
             | Self::ToggleScratch
             | Self::Find
+            // the editor opens as an overlay over the active session
+            | Self::EditKeymap
+            | Self::EditHooks
+            | Self::EditGhosttyConfig
+            | Self::EditRemotes
             | Self::PreviousSession
             | Self::NextSession
             | Self::FirstSession
@@ -325,7 +336,7 @@ impl PaletteCommand {
                 context.has(PaletteFacts::HAS_CURRENT_WORKSPACE | PaletteFacts::CAN_STEP_WORKSPACES)
             }
             Self::PreviousWindow | Self::NextWindow => context.has(PaletteFacts::CAN_STEP_WINDOWS),
-            Self::AttachRemote | Self::NewRemoteSession => {
+            Self::AttachRemote | Self::AttachRemoteAttention | Self::NewRemoteSession => {
                 context.has(PaletteFacts::HAS_REMOTES | PaletteFacts::HAS_CURRENT_WORKSPACE)
             }
             Self::OpenRemoteWindow => context.has(PaletteFacts::HAS_REMOTES),
@@ -368,6 +379,7 @@ impl PaletteCommand {
                 | Self::DuplicateCompanion
                 | Self::ConvertCompanion
                 | Self::AttachRemote
+                | Self::AttachRemoteAttention
                 | Self::ReopenRecent
                 | Self::NewRemoteSession
         )
@@ -491,6 +503,7 @@ impl PaletteCommand {
             Self::ResetFontSize => "Actual Font Size",
             Self::SelectTheme => "Select Theme…",
             Self::AttachRemote => "Attach Remote…",
+            Self::AttachRemoteAttention => "Attach Remote Attention…",
             Self::OpenRemoteWindow => "Open Remote Window…",
             Self::DetachedSessions => "Detached Sessions…",
             Self::NewRemoteSession => "New Remote Session…",
@@ -500,6 +513,7 @@ impl PaletteCommand {
             Self::ReloadHooks => "Reload Hooks",
             Self::EditGhosttyConfig => "Edit ghostty.conf",
             Self::ReloadConfig => "Reload Config",
+            Self::EditRemotes => "Edit Remotes",
             Self::DeleteWorkspace => "Delete Workspace",
             Self::ToggleFlaggedView => "Show Flagged Sessions",
             Self::ClearFlagged => "Clear Flagged",
@@ -571,6 +585,7 @@ impl PaletteCommand {
             Self::FocusLeftPane => BuiltinAction::FocusLeftPane,
             Self::FocusRightPane => BuiltinAction::FocusRightPane,
             Self::AttachRemote => BuiltinAction::AttachRemote,
+            Self::AttachRemoteAttention => BuiltinAction::AttachRemoteAttention,
             Self::OpenRemoteWindow => BuiltinAction::OpenRemoteWindow,
             Self::DetachedSessions => BuiltinAction::DetachedSessions,
             Self::NewRemoteSession => BuiltinAction::NewRemoteSession,
@@ -583,6 +598,7 @@ impl PaletteCommand {
             | Self::ReloadHooks
             | Self::EditGhosttyConfig
             | Self::ReloadConfig
+            | Self::EditRemotes
             | Self::ClearFlagged
             | Self::ClearFocus
             | Self::AddWorkspaceToFocus
@@ -641,7 +657,7 @@ mod tests {
         PaletteCommand::ToggleTerminalZoom,
     ];
 
-    const NEED_SESSION: [PaletteCommand; 19] = [
+    const NEED_SESSION: [PaletteCommand; 23] = [
         PaletteCommand::RenameSession,
         PaletteCommand::DuplicateSession,
         PaletteCommand::NewCompanion,
@@ -661,6 +677,10 @@ mod tests {
         PaletteCommand::NextAttentionSession,
         PaletteCommand::FirstSession,
         PaletteCommand::LastSession,
+        PaletteCommand::EditKeymap,
+        PaletteCommand::EditHooks,
+        PaletteCommand::EditGhosttyConfig,
+        PaletteCommand::EditRemotes,
     ];
 
     /// Act on a remote window's detached rows, which no local context has.
@@ -724,6 +744,7 @@ mod tests {
                 "Actual Font Size",
                 "Select Theme…",
                 "Attach Remote…",
+                "Attach Remote Attention…",
                 "Open Remote Window…",
                 "Detached Sessions…",
                 "New Remote Session…",
@@ -733,6 +754,7 @@ mod tests {
                 "Reload Hooks",
                 "Edit ghostty.conf",
                 "Reload Config",
+                "Edit Remotes",
                 "Delete Workspace",
                 "Show Flagged Sessions",
                 "Clear Flagged",
@@ -756,7 +778,7 @@ mod tests {
 
     #[test]
     fn catalog_has_the_expected_static_command_count() {
-        assert_eq!(PaletteCommand::all().count(), 69);
+        assert_eq!(PaletteCommand::all().count(), 71);
     }
 
     /// Upstream's `historyStepsEnableOnTheirOwnDirection`.
@@ -938,9 +960,16 @@ mod tests {
         assert_eq!(C::EditHooks.title(&ctx(LIVE)), "Edit Hooks");
         assert_eq!(C::ReloadHooks.title(&ctx(LIVE)), "Reload Hooks");
         assert_eq!(C::EditHooks.builtin_action(), None);
+        assert_eq!(C::EditRemotes.builtin_action(), None);
         assert_eq!(C::ReloadHooks.builtin_action(), None);
         for context in [ctx(LIVE), ctx(F::empty())] {
-            assert_eq!(C::EditHooks.is_enabled(&context), C::EditKeymap.is_enabled(&context));
+            for edit in [C::EditHooks, C::EditGhosttyConfig, C::EditRemotes] {
+                assert_eq!(
+                    edit.is_enabled(&context),
+                    C::EditKeymap.is_enabled(&context),
+                    "{edit:?}"
+                );
+            }
             assert_eq!(
                 C::ReloadHooks.is_enabled(&context),
                 C::ReloadKeymap.is_enabled(&context)
@@ -1044,6 +1073,18 @@ mod tests {
         );
     }
 
+    /// Upstream's `attachRemoteAttentionNeedsAConfiguredRemote`.
+    #[test]
+    fn attach_remote_attention_needs_a_configured_remote() {
+        let command = PaletteCommand::AttachRemoteAttention;
+        let none = ctx(F::HAS_CURRENT_WORKSPACE);
+        assert!(command.is_visible(&none), "stays listed, inert");
+        assert!(!command.is_enabled(&none));
+        assert!(command.is_enabled(&ctx(F::HAS_CURRENT_WORKSPACE | F::HAS_REMOTES)));
+        assert!(!command.is_enabled(&ctx(F::HAS_CURRENT_WORKSPACE | F::HAS_REMOTES | F::PICKER_ACTIVE)));
+        assert_eq!(command.builtin_action(), Some(BuiltinAction::AttachRemoteAttention));
+    }
+
     /// Upstream's `newRemoteSessionNeedsAConfiguredRemoteAndAWorkspaceToLandIn`.
     #[test]
     fn new_remote_session_needs_a_configured_remote_and_a_workspace_to_land_in() {
@@ -1138,6 +1179,7 @@ mod tests {
             C::OpenDirectory,
             C::DuplicateCompanion,
             C::AttachRemote,
+            C::AttachRemoteAttention,
             C::NewRemoteSession,
         ] {
             assert!(!command.is_enabled(&remote_context(true, true)), "{command:?}");
@@ -1233,6 +1275,10 @@ mod tests {
             PaletteCommand::ToggleSplit,
             PaletteCommand::Find,
             PaletteCommand::ToggleScratch,
+            PaletteCommand::EditKeymap,
+            PaletteCommand::EditHooks,
+            PaletteCommand::EditGhosttyConfig,
+            PaletteCommand::EditRemotes,
         ] {
             assert!(!command.is_enabled(&page), "{command:?}");
         }
@@ -1306,6 +1352,7 @@ mod tests {
             C::NextWorkspace,
             C::ToggleWorkspaceCollapse,
             C::AttachRemote,
+            C::AttachRemoteAttention,
             C::NewRemoteSession,
             C::EditFocusedWorkspaces,
         ];

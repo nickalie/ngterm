@@ -101,6 +101,12 @@ Linux build unless it names another OS.
   shows whenever the machine lists a session; with all of them attached here it attaches nothing and shows no error.
   Attach All attaches terminal sessions only: pick a top-level page session to attach it with its group (#930).
   A typed session name still selects that session (`session_items` in `crates/ngterm-core/src/remote/attach.rs`).
+  In both pickers, the top-level sessions of a window come before its workspace sessions (upstream's #1228). Attach
+  Remote Attention (upstream's #1143, `attach_remote_attention`, Ctrl+Alt+Shift+R on Linux and Windows) has no action
+  rows: it lists only the sessions that report a status, blocked, active, then completed.
+- File ▸ Edit Remotes… (upstream's #1169) opens `remotes.conf` in the editor overlay, and writes a starter first when
+  the file is missing. The starter also shows ngterm's own `connect-timeout` lines. The Edit items are off in a window
+  with no active session and on a page session, because the editor has no terminal to open over.
 - Another extension beyond upstream, which has no sidebar search: a search field over the sidebar, in the title bar
   (atop the sidebar's column while the toolbar is hidden), keeps the sessions whose shown name holds its text,
   case-insensitive. Matches stay under their workspace rows, a workspace with none hides, and a matching companion

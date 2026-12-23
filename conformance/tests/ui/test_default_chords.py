@@ -38,6 +38,7 @@ UPSTREAM_CHORDS = {
     "show_attention": "ctrl+shift+i",
     "dashboard": "cmd+shift+g",
     "attach_remote": "cmd+shift+r",
+    "attach_remote_attention": "cmd+opt+shift+r",
     "focus_left_pane": "cmd+opt+left",
     "focus_right_pane": "cmd+opt+right",
     "previous_session": "cmd+opt+up",

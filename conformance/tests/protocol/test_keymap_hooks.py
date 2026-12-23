@@ -157,6 +157,25 @@ def test_attach_remote_ships_a_default_that_an_existing_binding_keeps(ctl, keyma
     }
 
 
+@pytest.mark.since("0.46.0")
+@pytest.mark.covers("keymap.list", "keymap.reload", "field:result.keymap", "field:result.count")
+def test_attach_remote_attention_follows_new_remote_session_and_gives_its_chord_to_an_existing_binding(ctl, keymap):
+    """File ▸ Attach Remote Attention… (#1143) is a built-in after `new_remote_session`; a file that already binds its
+    chord (cmd+opt+shift+r on macOS, ctrl+alt+shift+r elsewhere) keeps it, with no diagnostic."""
+    assert assert_ok(ctl.request("keymap.reload")) == {"count": 0}
+    listing = _listed(ctl)
+    names = [action["action"] for action in listing["actions"]]
+    assert names[names.index("new_remote_session") + 1] == "attach_remote_attention"
+    chord = _action(listing, "attach_remote_attention")["chord"]
+
+    keymap.write_text(f"map {chord} toggle_workspace_filter\n")
+    assert assert_ok(ctl.request("keymap.reload")) == {"count": 0}
+    listing = _listed(ctl)
+    assert listing["diagnostics"] == []
+    assert _action(listing, "toggle_workspace_filter")["chord"] == chord
+    assert _action(listing, "attach_remote_attention") == {"action": "attach_remote_attention", "overridden": True}
+
+
 @pytest.mark.covers("keymap.list", "keymap.reload", "field:result.keymap", "field:result.count")
 def test_a_file_binding_the_toggle_overlay_chord_keeps_it(ctl, keymap):
     """`toggle_overlay` came after files could already bind its chord (cmd+shift+j on macOS, ctrl+alt+shift+j on

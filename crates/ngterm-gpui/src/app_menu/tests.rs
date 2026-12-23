@@ -125,9 +125,34 @@ fn file_carries_edit_keymap_and_hooks_beside_their_reloads() {
     assert_eq!(position("Reload Keymap"), position("Edit Keymap…") + 1);
     assert_eq!(position("Reload Hooks"), position("Edit Hooks…") + 1);
     assert!(position("Edit ghostty.conf…") < position("View"));
+    // remotes.conf is watched, so it has no Reload item
+    assert_eq!(position("Edit Remotes…"), position("Reload Config") + 1);
+    assert_eq!(position("Attach Remote Attention…"), position("Attach Remote…") + 1);
     let edit = find(&AppMenu::of(&core, window), PaletteCommand::EditKeymap.id()).clone();
     assert!(edit.enabled);
     assert_eq!(edit.action, MenuAction::Command(Item::Row(PaletteCommand::EditKeymap)));
+}
+
+#[test]
+fn the_remote_items_wait_for_a_host_and_edit_remotes_does_not() {
+    let (mut core, window) = seeded();
+    let dir = tempfile::tempdir().unwrap();
+    let directory = dir.path().to_string_lossy().into_owned();
+    core.update_settings(|settings| settings.config_directory = Some(directory));
+    core.load_remotes_at_launch();
+    let enabled = |core: &Core| {
+        let menu = AppMenu::of(core, window);
+        [
+            PaletteCommand::AttachRemote,
+            PaletteCommand::AttachRemoteAttention,
+            PaletteCommand::EditRemotes,
+        ]
+        .map(|command| find(&menu, command.id()).enabled)
+    };
+    assert_eq!(enabled(&core), [false, false, true]);
+    std::fs::write(dir.path().join("remotes.conf"), "studio\n").unwrap();
+    core.refresh_remotes(false);
+    assert_eq!(enabled(&core), [true, true, true]);
 }
 
 #[test]

@@ -484,7 +484,7 @@ fn dismissing_the_machine_picker_contacts_nothing() {
     let window = attach.fixture.window;
     attach.core().attach_remote(window);
     let hosts = attach.pending().expect("the machine picker opens");
-    assert_eq!(hosts.prompt.as_deref(), Some("Attach from which Mac?"));
+    assert_eq!(hosts.prompt.as_deref(), Some("Attach from which host?"));
     assert_eq!(hosts.items[1].label, "mini");
     assert_eq!(hosts.items[1].subtitle, None, "a bare destination has no subtitle");
     attach.cancel(&hosts);
@@ -719,6 +719,156 @@ fn a_window_switch_while_choosing_the_mac_keeps_the_attach_in_the_starting_windo
     });
     let attached = attach.fixture.store().sessions().last().unwrap();
     assert_eq!(attached.remote_host(), Some("studio"));
+}
+
+// MARK: - Attach Remote Attention
+
+fn with_status(mut session: serde_json::Value, status: &str) -> serde_json::Value {
+    session["status"] = json!(status);
+    session
+}
+
+impl Attach {
+    /// Runs Attach Remote Attention through its built-in and answers the listing with `answer`.
+    fn attention(&mut self, answer: RemoteCommandResult) {
+        let origin = crate::app_actions::ActionOrigin {
+            window: self.fixture.window,
+            quick: false,
+        };
+        self.core()
+            .perform_builtin(origin, crate::keymap::BuiltinAction::AttachRemoteAttention);
+        self.wait_for_runs(1);
+        assert_eq!(
+            self.hud(),
+            Some(panel("Attach Remote Attention", "listing sessions on studio…", true))
+        );
+        self.runner.answer(0, answer);
+    }
+}
+
+/// Upstream's `testTheAttentionScopeListsOnlyStatusSessionsBlockedFirstWithCompanionsNamedByAnIdleParent`.
+#[test]
+fn attention_lists_only_sessions_with_a_status_blocked_first_and_attaches_the_picked_one() {
+    let sessions = [
+        numbered_session("api", 1, None),
+        with_status(numbered_session("agent", 2, Some(1)), "active"),
+        with_status(numbered_session("idle", 3, None), "idle"),
+        build_session(),
+    ];
+    let mut attach = Attach::new(Some("studio\n"));
+    attach.attention(listing(&sessions));
+    attach.drive("the session picker opens", |attach| attach.pending().is_some());
+    let picker = attach.pending().unwrap();
+    assert_eq!(picker.prompt.as_deref(), Some("Attention on studio"));
+    assert_eq!(labels(&picker), ["build", "api › agent"], "no action row either");
+    assert_eq!(attach.hud(), None);
+    attach.resolve(&picker, picker.picked(1).unwrap());
+    attach.wait_for_runs(2);
+    attach.runner.answer(1, listing(&sessions));
+    attach.drive("the companion attaches", |attach| attach.remote_rows() == ["agent"]);
+}
+
+/// Upstream's `testTheAttentionScopeAsksWhichHostThenListsItInThatScope`.
+#[test]
+fn attention_asks_which_host_and_lists_it_in_that_scope() {
+    let mut attach = Attach::new(Some("studio\nmini\n"));
+    let window = attach.fixture.window;
+    attach.core().attach_remote_attention(window);
+    let hosts = attach.pending().expect("the host picker opens");
+    assert_eq!(hosts.prompt.as_deref(), Some("Attach from which host?"));
+    attach.resolve(&hosts, hosts.picked(1).unwrap());
+    attach.wait_for_runs(1);
+    assert_eq!(attach.runner.hosts(), ["mini"]);
+    attach
+        .runner
+        .answer(0, listing(&[build_session(), numbered_session("quiet", 1, None)]));
+    attach.drive("the session picker opens", |attach| {
+        attach
+            .pending()
+            .is_some_and(|pick| pick.prompt.as_deref() == Some("Attention on mini"))
+    });
+    assert_eq!(labels(&attach.pending().unwrap()), ["build"]);
+}
+
+/// Upstream's `testAnAttentionListingWithNothingToShowNamesItsOwnAction`.
+#[test]
+fn attention_with_no_status_on_the_host_says_so_and_opens_no_picker() {
+    let mut attach = Attach::new(Some("studio\n"));
+    attach.attention(listing(&[numbered_session("quiet", 1, None)]));
+    let nothing = panel(
+        "Attach Remote Attention",
+        "no attachable session on studio reports a status",
+        false,
+    );
+    attach.drive("the error panel shows", |attach| attach.hud() == Some(nothing.clone()));
+    assert!(attach.pending().is_none());
+    assert_eq!(attach.fixture.core.remote_wake(), None, "the flow ended");
+}
+
+#[test]
+fn attention_on_an_agterm_outside_live_sessions_mode_says_how_to_turn_it_on() {
+    let mut attach = Attach::new(Some("studio\n"));
+    attach.attention(agterm_listing(&[]));
+    attach.wait_for_runs(2);
+    attach.runner.answer(1, restore_mode("none"));
+    let hint = HudSpec {
+        hide_after: Some(12.0),
+        ..HudSpec::new(format!("Attach Remote Attention: {NOT_LIVE}"))
+    };
+    attach.drive("the hint shows", |attach| attach.hud() == Some(hint.clone()));
+    assert!(attach.pending().is_none());
+}
+
+#[test]
+fn attention_refuses_more_sessions_than_a_picker_holds_and_opens_nothing_in_a_closed_window() {
+    let many: Vec<serde_json::Value> = (0..=crate::modal::MAX_PICK_ITEMS as u128)
+        .map(|number| with_status(numbered_session("one", number + 1, None), "active"))
+        .collect();
+    let mut attach = Attach::new(Some("studio\n"));
+    attach.attention(listing(&many));
+    let refused = panel("Attach Remote Attention", "studio offers too many sessions", false);
+    attach.drive("the error panel shows", |attach| attach.hud() == Some(refused.clone()));
+
+    let mut attach = Attach::new(Some("studio\n"));
+    let window = attach.fixture.window;
+    attach.core().library_mut().new_window(None);
+    attach.core().attach_remote_attention(window);
+    attach.wait_for_runs(1);
+    attach.core().close_window(window);
+    attach.runner.answer(0, listing(&[build_session()]));
+    attach.drive("the flow ends", |attach| attach.fixture.core.remote_wake().is_none());
+    assert!(attach.pending().is_none());
+}
+
+/// Upstream's `testASessionPickRefusedByABusyPickerPostsNoPanelOverTheSession`.
+#[test]
+fn a_session_picker_refused_by_a_busy_one_is_a_banner_and_no_panel() {
+    let mut attach = Attach::new(Some("studio\n"));
+    let window = attach.fixture.window;
+    attach.core().attach_remote(window);
+    attach.wait_for_runs(1);
+    let other = attach.core().open_internal_pick(window, Vec::new(), "Other");
+    attach.runner.answer(0, listing(&[build_session()]));
+    attach.drive("the flow ends", |attach| attach.fixture.core.remote_wake().is_none());
+    assert_eq!(attach.pending().map(|pick| pick.id), other);
+    assert_eq!(attach.hud(), None);
+    assert_eq!(
+        attach.banners(),
+        [
+            "command-failure:Attach Remote|Command failed|Attach Remote (another picker or dialog is open in this \
+          window)"
+        ]
+    );
+}
+
+/// The order part of upstream's #1228, under this build's action rows.
+#[test]
+fn the_picker_lists_a_windows_top_level_sessions_before_its_workspace_sessions() {
+    let mut top = numbered_session("top", 2, None);
+    top["workspaceRoot"] = json!(true);
+    let mut attach = Attach::new(Some("studio\n"));
+    let picker = attach.open_session_picker(0, &[numbered_session("one", 1, None), top]);
+    assert_eq!(labels(&picker), ["Attach All", "New Session", "top", "one"]);
 }
 
 // MARK: - Attach All

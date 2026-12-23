@@ -699,6 +699,34 @@ fn a_new_remote_session_asks_for_the_host_and_the_desktop_window_and_keeps_the_w
 }
 
 #[test]
+fn a_new_remote_session_whose_window_picker_finds_another_open_says_so_and_creates_nothing() {
+    let several = windows(&[(BUILD, "build"), (NOTES, "notes")]);
+    let mut viewer = Viewer::with_remotes(Some("studio\n"), vec![desktop(&json!(true)), several]);
+    let window = viewer.fixture.window;
+    let session = viewer.fixture.selected().unwrap();
+    viewer.perform(window);
+    let other = viewer.fixture.core.open_internal_pick(window, Vec::new(), "Other");
+    viewer.drive("the flow ends", |viewer| viewer.fixture.core.remote_wake().is_none());
+    assert_eq!(viewer.pending().map(|pick| pick.id), other);
+    assert_eq!(viewer.hud(session), None, "no panel under the other picker");
+    let banners: Vec<String> = viewer
+        .fixture
+        .core
+        .take_notifications()
+        .into_iter()
+        .filter_map(|effect| match effect {
+            crate::commands::notify::NotificationEffect::App { body, .. } => Some(body),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(
+        banners,
+        ["New Remote Session (another picker or dialog is open in this window)"]
+    );
+    assert!(viewer.runner.creates().is_empty());
+}
+
+#[test]
 fn a_new_remote_session_on_a_host_that_cannot_take_one_says_why_in_a_timed_panel() {
     let mut viewer = Viewer::with_remotes(Some("studio\n"), vec![ok(&json!({}))]);
     let window = viewer.fixture.window;

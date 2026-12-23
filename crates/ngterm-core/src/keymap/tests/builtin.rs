@@ -53,6 +53,7 @@ fn names_are_the_kitty_style_names() {
         (A::OpenRemoteWindow, "open_remote_window"),
         (A::DetachedSessions, "detached_sessions"),
         (A::NewRemoteSession, "new_remote_session"),
+        (A::AttachRemoteAttention, "attach_remote_attention"),
         (A::NewRootSession, "new_root_session"),
         (A::EditFlaggedSessions, "edit_flagged_sessions"),
         (A::EditFocusedWorkspaces, "edit_focused_workspaces"),
@@ -62,7 +63,7 @@ fn names_are_the_kitty_style_names() {
     ] {
         assert_eq!(action.name(), name);
     }
-    assert_eq!(BuiltinAction::all().count(), 62);
+    assert_eq!(BuiltinAction::all().count(), 63);
 }
 
 #[test]
@@ -160,10 +161,11 @@ fn the_default_chord_matches_the_shipped_table() {
         (A::ShowAttention, Some(chord(CTRL | SHIFT, "i"))),
         (A::Dashboard, Some(chord(CMD | SHIFT, "g"))),
         (A::AttachRemote, Some(chord(CMD | SHIFT, "r"))),
+        (A::AttachRemoteAttention, Some(chord(CMD | OPT | SHIFT, "r"))),
         (A::EditFlaggedSessions, None),
         (A::EditFocusedWorkspaces, None),
     ];
-    assert_eq!(expected.len(), 57);
+    assert_eq!(expected.len(), 58);
     for (action, chord) in expected {
         assert_eq!(default_chord(action), chord, "{}", action.name());
     }
@@ -174,6 +176,7 @@ fn the_default_chord_matches_the_shipped_table() {
             A::Dashboard,
             A::AttachRemote,
             A::ToggleOverlay,
+            A::AttachRemoteAttention,
             A::SessionBack,
             A::SessionForward
         ]

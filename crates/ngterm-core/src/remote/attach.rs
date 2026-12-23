@@ -17,6 +17,7 @@ use ngterm_proto::{
 };
 use uuid::Uuid;
 
+use super::attach_scope::{AttachScope, sidebar_order};
 use super::attach_workspace::{AttachWorkspace, Destination};
 use super::frames;
 use super::origin_replies::{is_pickable, pickable_sessions, read_remote_tree};
@@ -51,8 +52,8 @@ const ACTION_ROWS: usize = 2;
 const NOT_LIVE_ID: &str = "agterm-not-live";
 /// How long that row's panel stays up once chosen: its text is long.
 const HINT_SECONDS: f64 = 12.0;
-/// What the panels of an attach are headed by.
-const ATTACH_REMOTE: &str = "Attach Remote";
+/// Why a picker did not open after an ssh wait.
+pub(super) const PICKER_BUSY: &str = "another picker or dialog is open in this window";
 
 pub(crate) const SHOWN_OUTSIDE_GROUP: &str = "shown here in a row outside this group";
 
@@ -639,6 +640,8 @@ pub(crate) struct AttachFlow {
     pub(super) window: Uuid,
     /// What its panels are headed by.
     pub(super) action: &'static str,
+    /// Which of the machine's sessions its picker offers.
+    scope: AttachScope,
     /// The session the progress and error panels go over: the window's selection when File ▸ Attach Remote started, the
     /// clicked row for a row's New Session or Duplicate Session.
     hud_session: Option<Uuid>,
@@ -652,10 +655,19 @@ impl AttachFlow {
     pub(super) fn new(window: Uuid, hud_session: Option<Uuid>) -> Self {
         Self {
             window,
-            action: ATTACH_REMOTE,
+            action: AttachScope::All.action(),
+            scope: AttachScope::All,
             hud_session,
             owned_hud: None,
             step: Step::ChoosingHost { pick: String::new() },
+        }
+    }
+
+    fn scoped(window: Uuid, hud_session: Option<Uuid>, scope: AttachScope) -> Self {
+        Self {
+            action: scope.action(),
+            scope,
+            ..Self::new(window, hud_session)
         }
     }
 }
@@ -737,11 +749,12 @@ fn hint_item(hint: &str) -> PickItem {
     }
 }
 
-/// One app's sessions as picker rows, a companion under its parent's name, each naming `marked` when the host's other
-/// app is listed beside it.
+/// One app's sessions as picker rows in the sidebar's order, a companion under its parent's name, each naming `marked`
+/// when the host's other app is listed beside it.
 fn app_items(app: &ControlRemoteTree, marked: Option<RemotePeer>) -> Vec<PickItem> {
     let names: HashMap<&str, &str> = pickable(app).map(|row| (row.id.as_str(), row.name.as_str())).collect();
-    pickable(app)
+    sidebar_order(pickable(app).collect())
+        .into_iter()
         .map(|session| {
             let mut item = pick_item(session);
             if let Some(parent) = session.parent.as_deref().and_then(|id| names.get(id)) {
@@ -752,6 +765,16 @@ fn app_items(app: &ControlRemoteTree, marked: Option<RemotePeer>) -> Vec<PickIte
                 item.subtitle = Some(format!("{}  ·  {detail}", peer.name()));
             }
             item
+        })
+        .collect()
+}
+
+/// Every offered session of the host as picker rows: ngterm's before the other app's, each of those naming its app.
+fn listed_items(tree: &ControlRemoteTree) -> Vec<PickItem> {
+    tree.apps()
+        .flat_map(|app| {
+            let named = tree.beside.is_some().then(|| app.endpoint.peer());
+            app_items(app, named.filter(|peer| *peer != RemotePeer::Ngterm))
         })
         .collect()
 }
@@ -807,6 +830,16 @@ impl Core {
     /// File ▸ Attach Remote in window `window` (upstream's `attachRemote()`): with one configured machine it lists that
     /// machine's sessions at once, with several the window's picker asks which first. Commit afterwards.
     pub fn attach_remote(&mut self, window: Uuid) {
+        self.attach_remote_scoped(window, AttachScope::All);
+    }
+
+    /// File ▸ Attach Remote Attention (upstream's `attachRemote(scope: .attention)`): [`Core::attach_remote`], offering
+    /// only the sessions that report a status. Commit afterwards.
+    pub fn attach_remote_attention(&mut self, window: Uuid) {
+        self.attach_remote_scoped(window, AttachScope::Attention);
+    }
+
+    fn attach_remote_scoped(&mut self, window: Uuid, scope: AttachScope) {
         if !self.library().is_open(window) || self.modal_pending(window) {
             return;
         }
@@ -815,16 +848,16 @@ impl Core {
             return;
         };
         let hud_session = self.library().store(window).and_then(AppStore::selected_session_id);
+        let mut flow = AttachFlow::scoped(window, hud_session, scope);
         if remotes.len() == 1 {
             let host = first.destination.clone();
-            self.begin_listing(window, hud_session, host);
+            self.begin_listing(flow, host);
             return;
         }
         let items = self.remote_host_items();
-        let Some(pick) = self.open_internal_pick(window, items, "Attach from which Mac?") else {
+        let Some(pick) = self.open_internal_pick(window, items, "Attach from which host?") else {
             return;
         };
-        let mut flow = AttachFlow::new(window, hud_session);
         flow.step = Step::ChoosingHost { pick };
         self.remote.viewer.attach_flows.push(flow);
     }
@@ -857,8 +890,17 @@ impl Core {
         Some(id)
     }
 
-    fn begin_listing(&mut self, window: Uuid, hud_session: Option<Uuid>, host: String) {
-        let mut flow = AttachFlow::new(window, hud_session);
+    /// [`Core::open_internal_pick`] after `flow`'s ssh wait. A picker or dialog that took the window's slot meanwhile
+    /// refuses it, which only a banner says: a panel would go over a session that modal covers.
+    pub(super) fn open_flow_pick(&mut self, flow: &AttachFlow, items: Vec<PickItem>, prompt: &str) -> Option<String> {
+        let pick = self.open_internal_pick(flow.window, items, prompt);
+        if pick.is_none() {
+            self.action_failed(flow.action, flow.window, None, PICKER_BUSY);
+        }
+        pick
+    }
+
+    fn begin_listing(&mut self, mut flow: AttachFlow, host: String) {
         self.attach_progress(&mut flow, &format!("listing sessions on {host}…"));
         match start_listing_read(self, &host) {
             Ok(answer) => {
@@ -888,7 +930,7 @@ impl Core {
                     Some(flow)
                 }
                 Picked::Chosen(host, _) => {
-                    self.begin_listing(flow.window, flow.hud_session, host);
+                    self.begin_listing(flow, host);
                     None
                 }
                 Picked::Ended => None,
@@ -987,6 +1029,9 @@ impl Core {
         };
         let hint = super::not_live::hint(&remote);
         let offered: usize = remote.apps().map(|app| pickable(app).count()).sum();
+        if flow.scope == AttachScope::Attention {
+            return self.attention_listed(flow, host, &remote, hint.as_deref().filter(|_| offered == 0));
+        }
         if offered + ACTION_ROWS + usize::from(hint.is_some()) > MAX_PICK_ITEMS {
             self.attach_failed(&mut flow, &format!("{host} offers too many sessions"));
             return None;
@@ -997,7 +1042,51 @@ impl Core {
             return None;
         }
         let (items, unattached) = self.session_items(&remote, host, hint.as_deref());
-        let pick = self.open_internal_pick(flow.window, items, &format!("Attach from {host}"))?;
+        self.ask_which_session(flow, host, &remote, items, (hint, unattached))
+    }
+
+    /// The listing arrived for Attach Remote Attention: the picker offers the sessions that report a status and no
+    /// action row. With none it says so, or `hint` when that is why the host lists nothing.
+    fn attention_listed(
+        &mut self,
+        mut flow: AttachFlow,
+        host: &str,
+        remote: &ControlRemoteTree,
+        hint: Option<&str>,
+    ) -> Option<AttachFlow> {
+        let items = super::attach_scope::attention_items(listed_items(remote));
+        if items.len() > MAX_PICK_ITEMS {
+            self.attach_failed(&mut flow, &format!("{host} offers too many sessions"));
+            return None;
+        }
+        if items.is_empty() {
+            if let Some(hint) = hint {
+                self.attach_close_hud(&mut flow);
+                self.attach_hint(&mut flow, hint);
+            } else {
+                let text = flow.scope.empty_message(host);
+                self.attach_failed(&mut flow, &text);
+            }
+            return None;
+        }
+        self.attach_close_hud(&mut flow);
+        if !self.library().is_open(flow.window) {
+            return None;
+        }
+        self.ask_which_session(flow, host, remote, items, (None, 0))
+    }
+
+    /// Opens `flow`'s session picker over `items`; `hint` and the count of sessions not attached here belong to its
+    /// action rows.
+    fn ask_which_session(
+        &mut self,
+        mut flow: AttachFlow,
+        host: &str,
+        remote: &ControlRemoteTree,
+        items: Vec<PickItem>,
+        (hint, unattached): (Option<String>, usize),
+    ) -> Option<AttachFlow> {
+        let pick = self.open_flow_pick(&flow, items, &flow.scope.session_prompt(host))?;
         flow.step = Step::ChoosingSession(ChoosingSession {
             host: host.to_owned(),
             peer: remote.endpoint.peer(),
@@ -1020,14 +1109,11 @@ impl Core {
     /// ngterm's before the other app's on a host that runs both, each of those naming its app. A typed filter ranks the
     /// rows by their labels alone, so a typed session name still selects that session.
     fn session_items(&self, tree: &ControlRemoteTree, host: &str, hint: Option<&str>) -> (Vec<PickItem>, usize) {
-        let mut unattached = 0;
-        let mut sessions: Vec<PickItem> = Vec::new();
-        for app in tree.apps() {
-            let rows = self.rows_attached_from(host, &app.endpoint);
-            unattached += attach_all_sessions(app, &rows).len();
-            let named = tree.beside.is_some().then(|| app.endpoint.peer());
-            sessions.extend(app_items(app, named.filter(|peer| *peer != RemotePeer::Ngterm)));
-        }
+        let unattached = tree
+            .apps()
+            .map(|app| attach_all_sessions(app, &self.rows_attached_from(host, &app.endpoint)).len())
+            .sum();
+        let sessions = listed_items(tree);
         let mut items = Vec::with_capacity(sessions.len() + ACTION_ROWS + 1);
         if !sessions.is_empty() {
             items.push(PickItem {
@@ -1102,7 +1188,7 @@ impl Core {
         };
         if report.failures.is_empty() {
             if report.attached == 0 && unattached > 0 {
-                self.attach_failed(flow, &format!("nothing to attach on {host}"));
+                self.attach_failed(flow, &AttachScope::All.empty_message(host));
             } else {
                 self.attach_close_hud(flow);
             }

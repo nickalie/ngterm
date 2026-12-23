@@ -253,6 +253,7 @@ impl Core {
             run.close_panel = true;
             let prompt = format!("New session in which window of {host}?");
             let Some(pick) = self.open_internal_pick(picker, items, &prompt) else {
+                self.action_failed(NEW_REMOTE_SESSION, picker, None, super::attach::PICKER_BUSY);
                 return done(Ok(ControlResult::default()));
             };
             run.stage = Stage::ChoosingWindow { pick, window: picker };

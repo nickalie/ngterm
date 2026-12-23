@@ -79,6 +79,7 @@ pub enum ConfigFile {
     Keymap,
     Hooks,
     Ghostty,
+    Remotes,
 }
 
 /// The editor overlays the Edit items opened, by session and slot generation, so the editor's exit reloads what it
@@ -274,6 +275,7 @@ impl Core {
             PaletteCommand::EditKeymap => return self.edit_config_file(window, ConfigFile::Keymap),
             PaletteCommand::EditHooks => return self.edit_config_file(window, ConfigFile::Hooks),
             PaletteCommand::EditGhosttyConfig => return self.edit_config_file(window, ConfigFile::Ghostty),
+            PaletteCommand::EditRemotes => return self.edit_config_file(window, ConfigFile::Remotes),
             _ => self.perform_store_command(window, command),
         }
         ActionEffect::Done
@@ -333,8 +335,8 @@ impl Core {
         }
     }
 
-    /// Edit Keymap/Hooks/ghostty.conf (upstream's `editKeymap`): the file, a commented starter when missing, opened in
-    /// the user's editor in a 95% overlay over the active session; the editor's exit reloads it. A refusal because an
+    /// Edit Keymap/Hooks/ghostty.conf/Remotes (upstream's `editKeymap`): the file, a commented starter when missing,
+    /// opened in the user's editor in a 95% overlay over the active session; the editor's exit reloads it. A refusal because an
     /// overlay out of sight holds the session slot rings the bell and shows that session-wide overlay, unless a pane
     /// overlay draws over it (upstream's `answerHiddenOverlayRefusal`).
     fn edit_config_file(&mut self, window: Uuid, file: ConfigFile) -> ActionEffect {
@@ -353,6 +355,11 @@ impl Core {
                 path
             }
             ConfigFile::Ghostty => crate::paths::ghostty_config_path(&self.config_dir()),
+            ConfigFile::Remotes => {
+                let path = self.remotes_path();
+                crate::remote::remotes::ensure_starter_remotes(&path);
+                path
+            }
         };
         let args = Args {
             command: Some(crate::keymap::editor_command(&path.to_string_lossy())),
@@ -410,6 +417,8 @@ impl Core {
                 self.reload_hooks();
             }
             ConfigFile::Ghostty => self.request_config_reload(),
+            // the frontend's watch reads each save already, unless it could not start
+            ConfigFile::Remotes => self.refresh_remotes(true),
         }
         Some(file)
     }
@@ -442,6 +451,7 @@ impl Core {
             | BuiltinAction::EditFlaggedSessions
             | BuiltinAction::EditFocusedWorkspaces
             | BuiltinAction::AttachRemote
+            | BuiltinAction::AttachRemoteAttention
             | BuiltinAction::OpenRemoteWindow
             | BuiltinAction::DetachedSessions
             | BuiltinAction::NewRemoteSession
@@ -585,6 +595,10 @@ impl Core {
             }
             BuiltinAction::NewRemoteSession => {
                 self.new_remote_session_action(window);
+                None
+            }
+            BuiltinAction::AttachRemoteAttention => {
+                self.attach_remote_attention(window);
                 None
             }
             // File ▸ Attach Remote runs in the core: its pickers are the window's modal slot ([`crate::remote`])

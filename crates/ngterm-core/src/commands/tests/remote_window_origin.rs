@@ -515,6 +515,23 @@ fn the_menu_opens_a_desktops_one_window_and_asks_among_several() {
     assert_eq!(remote.window_names().last().map(String::as_str), Some("studio · notes"));
 }
 
+/// Upstream's `testAWindowPickRefusedByABusyPickerPostsNoPanelAndOpensNothing`.
+#[test]
+fn the_menus_window_picker_refused_by_a_busy_one_is_a_banner_and_opens_nothing() {
+    let mut remote = Remote::desktop(&[(BUILD, "build"), (NOTES, "notes")]);
+    let local = remote.fixture.window;
+    let windows = remote.window_names();
+    remote.fixture.core.open_remote_window_on(local, "studio");
+    let other = remote.fixture.core.open_internal_pick(local, Vec::new(), "Other");
+    remote.origin_answered();
+    assert_eq!(remote.pick_on(local).map(|pick| pick.id), other);
+    assert_eq!(remote.window_names(), windows);
+    assert_eq!(
+        remote.failure_banners(),
+        ["Command failed|Open Remote Window (another picker or dialog is open in this window)"]
+    );
+}
+
 #[test]
 fn the_menu_says_why_a_desktop_offers_no_window() {
     let mut remote = Remote::desktop(&[]);

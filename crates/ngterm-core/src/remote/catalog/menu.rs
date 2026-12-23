@@ -136,7 +136,13 @@ impl Core {
             })
             .collect();
         let prompt = format!("Open which window of {host}?");
-        self.push_catalog_pick(window, items, &prompt, PickKind::OriginWindow { host, windows });
+        if let Some(pick) = self.open_flow_pick(&open.flow, items, &prompt) {
+            let kind = PickKind::OriginWindow { host, windows };
+            self.remote
+                .viewer
+                .catalog_picks
+                .push(CatalogPick { window, pick, kind });
+        }
     }
 
     fn open_picked_origin_window(&mut self, host: &str, node: &ControlWindowNode) {

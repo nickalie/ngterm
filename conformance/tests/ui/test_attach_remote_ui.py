@@ -222,3 +222,37 @@ def test_the_palette_command_and_the_shipped_chord_open_the_picker_and_attach(la
         ui.press("return")
         ui.absent("pick-palette")
         _wait_attached(viewer, ["solo"])
+
+
+@pytest.mark.since("0.46.0")
+@pytest.mark.covers("ui:pick-palette", "ui:palette-item-{item}", "keymap.list")
+def test_attach_remote_attention_lists_only_the_sessions_with_a_status_blocked_first(launch, remote_origin, ui_for):
+    """The menu item says so when no session of the host reports a status; the shipped chord then lists the two that
+    do, blocked before active, and Enter attaches the first."""
+    with _origin_sessions(remote_origin, "quiet", "runs", "waits") as made:
+        origin = Ctl(remote_origin.instance)
+        viewer = _viewer(launch, remote_origin)
+        ui = _shown(ui_for, viewer)
+        ui.menu("File", "Attach Remote Attention…")
+        nothing = f"no attachable session on {remote_origin.host} reports a status"
+
+        def says_so():
+            shown = [s["hud"]["message"] for s in sessions(viewer.tree()) if s.get("hud")]
+            return shown == [f"Attach Remote Attention: {nothing}"]
+
+        wait_until(says_so, timeout=30)
+        assert not ui.all("pick-palette"), ui.tree_dump()
+
+        assert_ok(origin.request("session.status", made["runs"], status="active"))
+        assert_ok(origin.request("session.status", made["waits"], status="blocked"))
+        ui.press(_shipped_chord(viewer, "attach_remote_attention"))
+        ui.find("pick-palette")
+        shown = [_item(ui, made[name]) for name in ("waits", "runs")]
+        for item in shown:
+            ui.find(item)
+        rows = re.findall(r"^(palette-item-[^(]+)\(", ui.tree_dump(), re.MULTILINE)
+        assert sorted(rows) == sorted(shown)
+        assert _rows_top_down(ui, [made["runs"], made["waits"]]) == [made["waits"], made["runs"]]
+        ui.press("return")
+        ui.absent("pick-palette")
+        _wait_attached(viewer, ["waits"])

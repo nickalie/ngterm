@@ -434,6 +434,41 @@ fn an_explicit_attach_remote_map_keeps_the_chord_over_an_old_command_on_it() {
     assert_eq!(shortcuts(&keymap), [""]);
 }
 
+/// Upstream's `attachRemoteAttentionShipsOnCmdOptShiftRAndCanBeRemapped`.
+#[test]
+fn attach_remote_attention_ships_on_cmd_opt_shift_r_and_can_be_remapped() {
+    let shipped = chord(CMD | OPT | SHIFT, "r");
+    assert_eq!(parse("").0.equivalent(A::AttachRemoteAttention), Some(&shipped));
+    let (keymap, diagnostics) = parse("map ctrl+shift+y attach_remote_attention");
+    assert!(diagnostics.is_empty());
+    assert_eq!(
+        keymap.equivalent(A::AttachRemoteAttention),
+        Some(&chord(CTRL | SHIFT, "y"))
+    );
+}
+
+/// Upstream's `existingCmdOptShiftRBuiltinBindingIsNotBrokenByAttachRemoteAttentionDefault`, its custom command twin
+/// and `anExplicitAttachRemoteAttentionMapKeepsTheChordOverAnOldCommandOnIt`.
+#[test]
+fn an_existing_cmd_opt_shift_r_binding_keeps_it_unless_the_file_maps_attach_remote_attention() {
+    let shipped = chord(CMD | OPT | SHIFT, "r");
+    let (keymap, diagnostics) = parse("map cmd+opt+shift+r toggle_workspace_filter");
+    assert!(diagnostics.is_empty(), "{diagnostics:?}");
+    assert_eq!(keymap.equivalent(A::ToggleWorkspaceFilter), Some(&shipped));
+    assert_eq!(keymap.equivalent(A::AttachRemoteAttention), None);
+    assert!(keymap.builtin_unbound().contains(&A::AttachRemoteAttention));
+
+    let command = "command \"Old binding\" cmd+opt+shift+r echo ok";
+    let (keymap, diagnostics) = parse(command);
+    assert!(diagnostics.is_empty(), "{diagnostics:?}");
+    assert_eq!(shortcuts(&keymap), ["cmd+opt+shift+r"]);
+    assert_eq!(keymap.equivalent(A::AttachRemoteAttention), None);
+
+    let (keymap, _) = parse(&format!("map cmd+opt+shift+r attach_remote_attention\n{command}"));
+    assert_eq!(keymap.equivalent(A::AttachRemoteAttention), Some(&shipped));
+    assert_eq!(shortcuts(&keymap), [""]);
+}
+
 /// Upstream's `toggleOverlayShipsOnCmdShiftJAndCanBeRemapped`.
 #[test]
 fn toggle_overlay_ships_on_cmd_shift_j_and_can_be_remapped() {

@@ -136,9 +136,11 @@ such as a searchable Go to window over every session and pane.
 
 Any computer running ngterm can share its Live sessions over ssh.
 
-**From a desktop**, list the machine in `remotes.conf`, one `destination [label]` per line, with key-based ssh set up.
-Then choose **File ▸ Attach Remote…**. To start a new session there instead, choose **File ▸ New Remote Session…**
-or run `ngtermctl session new --remote HOST`: the session opens in your current workspace.
+**From a desktop**, choose **File ▸ Edit Remotes…** and list the machine, one `destination [label]` per line, with
+key-based ssh set up. Then choose **File ▸ Attach Remote…**. To see only the sessions whose agent waits, works or is
+done, choose **File ▸ Attach Remote Attention…** (Ctrl+Alt+Shift+R, or ⌥⇧⌘R on macOS). To start a new session there
+instead, choose **File ▸ New Remote Session…** or run `ngtermctl session new --remote HOST`: the session opens in your
+current workspace.
 
 **A whole window from another desktop:** when that computer's ngterm is in Live sessions mode, choose **File ▸ Open
 Remote Window…**, or run `ngtermctl window remote open HOST`. A window opens with that window's sidebar: its

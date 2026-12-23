@@ -174,6 +174,54 @@ pub fn load_remotes(path: &Path) -> io::Result<(Remotes, Vec<KeymapDiagnostic>)>
     }
 }
 
+/// The commented starter `remotes.conf` (upstream's `ConfigPaths.starterRemotesConf`), with this build's own setting.
+/// Every line is a comment, so the remote menu items stay disabled until a host is added.
+#[must_use]
+pub fn starter_remotes_conf() -> &'static str {
+    "\
+# ngterm remotes — the hosts File ▸ Attach Remote…, Attach Remote Attention…, New Remote Session…
+# and Open Remote Window… offer. Those items stay disabled until this file lists one. A host is
+# another computer running ngterm or agterm, or a server with ngterm-headless
+# (`ngtermctl server install HOST` installs it on a Linux host).
+#
+#   destination [label]
+#
+# The destination is what ssh takes: a host, user@host, or a Host alias from ~/.ssh/config. ngterm
+# connects without a terminal, so `ssh -o BatchMode=yes <destination> true` must succeed with no
+# prompt. The rest of the line is the label the picker shows, the destination when omitted.
+# Blank lines and lines starting with `#` are ignored. Saving the file updates the menu; there is
+# nothing to reload.
+#
+# ngterm gives ssh 10 seconds to connect. Change it for every host, or for one:
+#
+#   connect-timeout = 20
+#   connect-timeout studio.local = 30
+#
+# Examples:
+#
+#   studio.local          Studio
+#   me@mini.lan           Mac mini
+#   dev.example.com       Dev server
+"
+}
+
+/// Writes [`starter_remotes_conf`] (and its directory) to `path` when nothing is there (upstream's
+/// `ensureStarterRemotes`). Only Edit Remotes calls it. A link whose target is missing counts as present, since the
+/// atomic write would replace the link. A failure is logged and otherwise ignored.
+pub fn ensure_starter_remotes(path: &Path) {
+    let missing = std::fs::symlink_metadata(path).is_err_and(|error| error.kind() == io::ErrorKind::NotFound);
+    if !missing {
+        return;
+    }
+    let written = path
+        .parent()
+        .map_or(Ok(()), std::fs::create_dir_all)
+        .and_then(|()| crate::persist::json::write_atomic(path, starter_remotes_conf().as_bytes()));
+    if let Err(error) = written {
+        tracing::warn!(%error, path = %path.display(), "could not write the starter remotes.conf");
+    }
+}
+
 /// `remotes.conf` as the app follows it (upstream's `RemotesWatcher` without the file watch, which is the frontend's): the
 /// entries File ▸ Attach Remote lists and how many problems the file has, both read again on every refresh.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
@@ -275,6 +323,43 @@ mod tests {
         let (remotes, diagnostics) = parse_remotes_conf("me@192.168.1.33 \t  Mac Studio  #2 \n");
         assert!(diagnostics.is_empty());
         assert_eq!(remotes.entries, [entry("me@192.168.1.33", "Mac Studio  #2", 1)]);
+    }
+
+    /// Upstream's `starterRemotesConfIsCommentedAndParsesToNothing`.
+    #[test]
+    fn the_starter_is_all_comments_and_lists_no_host() {
+        let starter = starter_remotes_conf();
+        assert!(starter.contains("destination [label]"));
+        assert!(starter.contains("ssh -o BatchMode=yes"));
+        assert!(starter.lines().all(|line| line.starts_with('#')), "{starter}");
+        assert_eq!(parse_remotes_conf(starter), (Remotes::default(), Vec::new()));
+    }
+
+    /// Upstream's `starterRemotesExamplesParseWhenUncommented`, with the lines of this build's setting.
+    #[test]
+    fn the_starters_examples_parse_when_uncommented() {
+        let uncommented: String = starter_remotes_conf()
+            .lines()
+            .filter_map(|line| line.strip_prefix("#   "))
+            .filter(|line| !line.starts_with("destination"))
+            .flat_map(|line| [line, "\n"])
+            .collect();
+        let (remotes, diagnostics) = parse_remotes_conf(&uncommented);
+        assert_eq!(diagnostics, []);
+        let entries: Vec<(&str, &str)> = remotes
+            .entries
+            .iter()
+            .map(|entry| (entry.destination.as_str(), entry.label.as_str()))
+            .collect();
+        assert_eq!(
+            entries,
+            [
+                ("studio.local", "Studio"),
+                ("me@mini.lan", "Mac mini"),
+                ("dev.example.com", "Dev server"),
+            ]
+        );
+        assert!(remotes.connect_timeouts.has_own("studio.local"));
     }
 
     #[test]

@@ -60,6 +60,7 @@ fn linux_table() -> Vec<(BuiltinAction, Chord)> {
         (A::ShowAttention, chord(CTRL_SHIFT, "i")),
         (A::Dashboard, chord(CTRL_SHIFT, "m")),
         (A::AttachRemote, chord(CTRL_SHIFT, "r")),
+        (A::AttachRemoteAttention, chord(CTRL_ALT_SHIFT, "r")),
         (A::FocusLeftPane, chord(CTRL_SHIFT, "left")),
         (A::FocusRightPane, chord(CTRL_SHIFT, "right")),
         (A::PreviousSession, chord(CTRL_SHIFT, "up")),
@@ -74,8 +75,8 @@ fn linux_table() -> Vec<(BuiltinAction, Chord)> {
 }
 
 /// The defaults added after the table's first letters (or fixed keys before), plus the `attach_remote`,
-/// `toggle_overlay` and `focus_sidebar_search` exceptions.
-fn linux_vacated() -> [BuiltinAction; 19] {
+/// `attach_remote_attention`, `toggle_overlay` and `focus_sidebar_search` exceptions.
+fn linux_vacated() -> [BuiltinAction; 20] {
     use BuiltinAction as A;
     [
         A::ReopenRecent,
@@ -95,6 +96,7 @@ fn linux_vacated() -> [BuiltinAction; 19] {
         A::SessionBack,
         A::SessionForward,
         A::AttachRemote,
+        A::AttachRemoteAttention,
         A::ToggleOverlay,
         A::FocusSidebarSearch,
     ]
@@ -143,7 +145,7 @@ mod tests {
                 );
             }
         }
-        assert_eq!(seen.len(), 35);
+        assert_eq!(seen.len(), 36);
     }
 
     #[test]
@@ -224,6 +226,25 @@ mod tests {
         assert!(diagnostics.is_empty(), "{diagnostics:?}");
         assert_eq!(keymap.commands()[0].shortcut, "ctrl+shift+r");
         assert_eq!(attach_chord(&keymap), None);
+    }
+
+    /// Upstream's `KeymapTests` on `attach_remote_attention`, on the Linux chord.
+    #[test]
+    fn attach_remote_attention_ships_on_ctrl_alt_shift_r_and_gives_way_to_an_existing_binding() {
+        let attention = |text: &str| {
+            let (keymap, diagnostics) = parse_keymap(text, &linux_defaults());
+            assert!(diagnostics.is_empty(), "{diagnostics:?}");
+            keymap
+                .equivalent(BuiltinAction::AttachRemoteAttention)
+                .map(Chord::display_string)
+        };
+        assert_eq!(attention("").as_deref(), Some("ctrl+opt+shift+r"));
+        assert_eq!(
+            attention("map ctrl+shift+y attach_remote_attention").as_deref(),
+            Some("ctrl+shift+y")
+        );
+        assert_eq!(attention("map ctrl+opt+shift+r toggle_workspace_filter"), None);
+        assert_eq!(attention("command \"Old binding\" ctrl+opt+shift+r echo ok"), None);
     }
 
     fn overlay_chord(keymap: &crate::keymap::Keymap) -> Option<String> {

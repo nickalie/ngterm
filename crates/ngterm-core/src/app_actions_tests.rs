@@ -293,6 +293,52 @@ fn menu_reload_reads_config_and_editor_exit_reloads_only_its_generation() {
     assert!(f.core.take_config_reload());
 }
 
+/// Upstream's `testEditRemotesWritesTheStarterAndOpensTheEditorOverlay` and `testEditRemotesKeepsAnExistingFile`.
+#[test]
+fn edit_remotes_opens_the_file_in_the_editor_and_writes_the_starter_only_when_it_is_missing() {
+    use crate::remote::remotes::starter_remotes_conf;
+    let mut f = Fixture::new();
+    let path = f.core.remotes_path();
+    assert!(!path.exists());
+    f.menu(PaletteCommand::EditRemotes);
+    assert_eq!(std::fs::read_to_string(&path).unwrap(), starter_remotes_conf());
+    let editor = crate::keymap::editor_command(&path.to_string_lossy());
+    let overlay = &f.store().session(f.session).unwrap().overlay;
+    assert_eq!(overlay.command.as_deref(), Some(editor.as_str()));
+    assert_eq!(overlay.size_percent, Some(95));
+    assert!(!f.core.palette_context(f.window).has(PaletteFacts::HAS_REMOTES));
+
+    // the host the user added is offered once the editor exits, also with no watch on the file
+    let generation = overlay.generation;
+    std::fs::write(&path, "studio Mac Studio\n").unwrap();
+    assert_eq!(
+        f.core.config_edit_ended(f.session, generation),
+        Some(ConfigFile::Remotes)
+    );
+    assert!(f.core.palette_context(f.window).has(PaletteFacts::HAS_REMOTES));
+    let session = f.session;
+    f.store_mut().close_overlay(session);
+
+    f.menu(PaletteCommand::EditRemotes);
+    assert_eq!(std::fs::read_to_string(&path).unwrap(), "studio Mac Studio\n");
+    assert!(f.store().session(f.session).unwrap().overlay.program_active());
+}
+
+/// Upstream's `testEditRemotesKeepsASymlinkWhoseTargetIsMissing`.
+#[cfg(unix)]
+#[test]
+fn edit_remotes_keeps_a_link_whose_target_is_missing() {
+    let mut f = Fixture::new();
+    let path = f.core.remotes_path();
+    let target = f.dir.path().join("dotfiles-remotes.conf");
+    std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+    std::os::unix::fs::symlink(&target, &path).unwrap();
+    f.menu(PaletteCommand::EditRemotes);
+    assert_eq!(std::fs::read_link(&path).unwrap(), target);
+    assert!(!target.exists());
+    assert!(f.store().session(f.session).unwrap().overlay.program_active());
+}
+
 #[test]
 fn missing_and_closed_windows_ignore_actions_and_menu_commands() {
     let mut f = Fixture::new();

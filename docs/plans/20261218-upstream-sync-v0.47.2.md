@@ -417,12 +417,12 @@ kinds `progress` and `job.progress`; `since("0.46.0")`.
 **ngterm's own:** ngterm's own order of the Attach Remote picker stays; the new picker uses the same order.
 **Conformance:** ui tests: the attention picker and the starter file; `since("0.46.0")`.
 
-- [ ] `attach_remote_attention` lists only the remote sessions whose agent waits. Its ⌥⇧⌘R chord gets the usual Linux
+- [x] `attach_remote_attention` lists only the remote sessions whose agent waits. Its ⌥⇧⌘R chord gets the usual Linux
   and Windows form.
-- [ ] File > Edit Remotes… opens the remotes file in the editor overlay and writes a starter with comments when the
+- [x] File > Edit Remotes… opens the remotes file in the editor overlay and writes a starter with comments when the
   file does not exist.
-- [ ] The items are off while the remotes file lists no host.
-- [ ] Checks: `cargo test` and clippy for `ngterm-core`, `ngterm-app`, `ngterm-gpui`; new tests for the new code, with
+- [x] The items are off while the remotes file lists no host.
+- [x] Checks: `cargo test` and clippy for `ngterm-core`, `ngterm-app`, `ngterm-gpui`; new tests for the new code, with
   the Swift cases named above; the conformance cases of the Conformance line; the Windows and macOS jobs of CI for the
   code that is different on these OSes.
 

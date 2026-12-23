@@ -2481,7 +2481,7 @@ fn attach_remote_lists_the_machines_sessions_in_the_picker_and_attaches_the_chos
     };
     fixture.core.attach_remote(window);
     let hosts = pending(&fixture.core).expect("which machine?");
-    assert_eq!(hosts.prompt.as_deref(), Some("Attach from which Mac?"));
+    assert_eq!(hosts.prompt.as_deref(), Some("Attach from which host?"));
     assert_eq!(hosts.items[0].label, "Build box");
     assert_eq!(hosts.items[0].subtitle.as_deref(), Some("origin"));
     fixture.core.resolve_pick(window, &hosts.id, hosts.picked(0).unwrap());

@@ -67,9 +67,14 @@ const FILE: &[&[Item]] = &[
         Item::Row(PaletteCommand::NewSession),
         Item::Row(PaletteCommand::NewRootSession),
         Item::Row(PaletteCommand::OpenDirectory),
+    ],
+    &[
         Item::Row(PaletteCommand::AttachRemote),
+        Item::Row(PaletteCommand::AttachRemoteAttention),
         Item::Row(PaletteCommand::NewRemoteSession),
         Item::Row(PaletteCommand::OpenRemoteWindow),
+    ],
+    &[
         Item::Row(PaletteCommand::DetachedSessions),
         Item::Row(PaletteCommand::ReopenRecent),
         Item::Row(PaletteCommand::RenameSession),
@@ -92,6 +97,7 @@ const FILE: &[&[Item]] = &[
         Item::Row(PaletteCommand::ReloadHooks),
         Item::Row(PaletteCommand::EditGhosttyConfig),
         Item::Row(PaletteCommand::ReloadConfig),
+        Item::Row(PaletteCommand::EditRemotes),
     ],
 ];
 
@@ -188,6 +194,7 @@ impl Item {
             Self::Row(PaletteCommand::EditKeymap) => "Edit Keymap…",
             Self::Row(PaletteCommand::EditHooks) => "Edit Hooks…",
             Self::Row(PaletteCommand::EditGhosttyConfig) => "Edit ghostty.conf…",
+            Self::Row(PaletteCommand::EditRemotes) => "Edit Remotes…",
             Self::Row(PaletteCommand::ShowAttention) => "Go to Attention…",
             Self::Row(PaletteCommand::ToggleSidebar) if toggles.sidebar_shown => "Hide Sidebar",
             Self::Row(PaletteCommand::ToggleSidebar) => "Show Sidebar",
