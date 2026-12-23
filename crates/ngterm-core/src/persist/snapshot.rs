@@ -379,6 +379,12 @@ pub struct SessionSnapshot {
     pub restore_command: Option<String>,
     #[serde(default, deserialize_with = "lossy", skip_serializing_if = "Option::is_none")]
     pub split_restore_command: Option<String>,
+    /// Written only when true ([`crate::model::PaneRestore::agent_ended`]); a Rust-only field.
+    #[serde(default, deserialize_with = "lossy", skip_serializing_if = "Option::is_none")]
+    pub agent_ended: Option<bool>,
+    /// The split pane's [`Self::agent_ended`].
+    #[serde(default, deserialize_with = "lossy", skip_serializing_if = "Option::is_none")]
+    pub split_agent_ended: Option<bool>,
     #[serde(default, deserialize_with = "lossy_context", skip_serializing_if = "Option::is_none")]
     pub context: Option<String>,
     /// `Session::last_selected_at` as epoch seconds; `None` when no selection timestamp has been recorded.

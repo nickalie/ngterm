@@ -85,17 +85,44 @@ impl AppStore {
         let Some(session) = self.session_mut(id) else {
             return false;
         };
-        let restore = match pane {
-            StatusPane::Left => &mut session.restore,
-            StatusPane::Right => &mut session.split_restore,
-            StatusPane::Scratch => return false,
+        let Some(restore) = session.pane_restore_mut(pane) else {
+            return false;
         };
-        if restore.command == value {
+        if restore.command == value && !restore.agent_ended {
             return false;
         }
         restore.command = value;
+        restore.agent_ended = false;
         self.save();
         true
+    }
+
+    /// Records that the user ended the agent of pane `pane`: its pin and its saved command go, the armed ones included,
+    /// and the pane's next start leaves its creation command out. A command captured later still runs. The mark stays
+    /// until the next [`AppStore::set_restore_command`]. Whether anything changed, as there.
+    pub fn end_pane_agent(&mut self, pane: StatusPane, id: Uuid) -> bool {
+        let Some(restore) = self.session_mut(id).and_then(|session| session.pane_restore_mut(pane)) else {
+            return false;
+        };
+        let ended = PaneRestore {
+            started: restore.started,
+            agent_ended: true,
+            ..PaneRestore::default()
+        };
+        if *restore == ended {
+            return false;
+        }
+        *restore = ended;
+        self.save();
+        true
+    }
+
+    /// Puts back what pane `pane` restored with before a change whose write failed.
+    pub(crate) fn put_back_pane_restore(&mut self, previous: PaneRestore, pane: StatusPane, id: Uuid) {
+        if let Some(restore) = self.session_mut(id).and_then(|session| session.pane_restore_mut(pane)) {
+            *restore = previous;
+            self.save();
+        }
     }
 }
 
@@ -128,6 +155,40 @@ mod tests {
         assert_eq!(session.restore.pending_command, None);
         assert!(store.set_restore_command(None, StatusPane::Left, id));
         assert_eq!(store.session(id).and_then(|s| s.restore.command.clone()), None);
+    }
+
+    #[test]
+    fn an_ended_agent_leaves_its_pane_nothing_to_run_until_the_next_pin() {
+        let (mut store, id) = store_with_session();
+        for pane in [StatusPane::Left, StatusPane::Right] {
+            let restore = store.session_mut(id).unwrap().pane_restore_mut(pane).unwrap();
+            *restore = PaneRestore {
+                command: Some("claude --resume a".to_owned()),
+                foreground: Some(vec!["claude".to_owned()]),
+                sampled_in: Some("/tmp".to_owned()),
+                pending_command: Some("claude --resume a".to_owned()),
+                pending_foreground: Some(vec!["claude".to_owned()]),
+                started: true,
+                agent_ended: false,
+            };
+            let ended = PaneRestore {
+                started: true,
+                agent_ended: true,
+                ..PaneRestore::default()
+            };
+            assert!(store.end_pane_agent(pane, id));
+            assert_eq!(store.take_outbox().save, SaveRequest::Now);
+            assert_eq!(store.session(id).unwrap().pane_restore(pane), Some(&ended));
+            assert!(!store.end_pane_agent(pane, id), "nothing changed");
+            assert_eq!(store.take_outbox().save, SaveRequest::None);
+            for pin in [None, Some("claude --resume b".to_owned())] {
+                assert!(store.set_restore_command(pin, pane, id));
+                assert!(!store.session(id).unwrap().pane_restore(pane).unwrap().agent_ended);
+                let _ = store.end_pane_agent(pane, id);
+            }
+            let _ = store.take_outbox();
+        }
+        assert!(!store.end_pane_agent(StatusPane::Scratch, id));
     }
 
     #[test]

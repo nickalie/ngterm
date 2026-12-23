@@ -174,6 +174,7 @@ fn resolve_seed_in(
         Ok(command) => (command, false),
         Err(Uncarried) => (launch.command.clone(), true),
     };
+    let initial_command = initial_command.filter(|_| !agent_ended(session, pane));
     let inputs = if policy.live_fell_back {
         RestoreInputs {
             was_restored: session.was_restored,
@@ -239,6 +240,11 @@ fn resolve_seed_in(
     }
 }
 
+/// Whether the user ended the agent of pane `pane`, so its creation command must not start one again.
+fn agent_ended(session: &Session, pane: StatusPane) -> bool {
+    session.pane_restore(pane).is_some_and(|restore| restore.agent_ended)
+}
+
 /// Takes the captured argv armed for pane `pane`, dropped when the pane's directory is gone (upstream's
 /// `dropCaptureWithoutDirectory`): the pane then starts in the home directory, where a captured `rm -rf build` must
 /// not run.
@@ -259,7 +265,7 @@ fn take_capture(session: &mut Session, pane: StatusPane) -> Option<Vec<String>> 
 /// `LaunchSeed.swift`): the attach, carrying what a new daemon runs: the pane's `session.restore` pin, else its captured
 /// argv, both of which return to the login shell, else the pane's own creation command, which the pane ends with
 /// ([`Creation::EndingPane`]). The pin and the capture are consumed either way; a suppressed daemon attaches with none
-/// of them. Upstream never reads the pin here, so there an agent comes back after a reboot as a new conversation; a
+/// of them. A pane whose agent the user ended leaves the creation command out too ([`agent_ended`]). Upstream never reads the pin here, so there an agent comes back after a reboot as a new conversation; a
 /// daemon that survived ignores the payload and runs its own program. The attach's exit closes the pane, unless the pane's
 /// launch asked `--wait`: the hold stays with the pane across reattachment and a captured replay, as upstream's
 /// `requestedWait` (the left pane's own, the right one's own; the scratch has none).
@@ -273,7 +279,7 @@ pub fn resolve_live_seed(
     let captured = take_capture(session, pane);
     let pin = session.take_pending_restore_override(pane).filter(|_| !suppressed);
     let replay = captured.filter(|_| !suppressed && pin.is_none());
-    let pane_command = if pin.is_none() && replay.is_none() && !suppressed {
+    let pane_command = if pin.is_none() && replay.is_none() && !suppressed && !agent_ended(session, pane) {
         live_creation_command(session, pane, configuration)
     } else {
         None
@@ -368,6 +374,35 @@ mod tests {
         let seed = resolve_seed(&mut restored, StatusPane::Left, &policy(true, &[]));
         assert_eq!(seed.command.as_deref(), Some("cat"));
         assert!(seed.wait_after_command);
+    }
+
+    /// In each pane, on a restored session whose agent the user ended: ordinary and live.
+    #[test]
+    fn an_ended_agents_pane_leaves_its_creation_command_out_until_a_pin_or_a_later_command() {
+        let store_policy = policy(true, &[]);
+        for pane in [StatusPane::Left, StatusPane::Right] {
+            let ended = || {
+                let mut restored = session(Some("claude"), false, true);
+                restored.split_launch.command = Some("claude".to_owned());
+                restored.pane_restore_mut(pane).unwrap().agent_ended = true;
+                restored
+            };
+            assert_eq!(resolve_seed(&mut ended(), pane, &store_policy), LaunchSeed::default());
+
+            let mut later = ended();
+            later.pane_restore_mut(pane).unwrap().pending_foreground = Some(argv(&["make"]));
+            assert_eq!(
+                resolve_seed(&mut later, pane, &store_policy).initial_input,
+                Some(PaneInput::Replay(argv(&["make"])))
+            );
+
+            let mut pinned = ended();
+            pinned.pane_restore_mut(pane).unwrap().pending_command = Some("claude --resume b".to_owned());
+            assert_eq!(
+                resolve_seed(&mut pinned, pane, &store_policy).initial_input,
+                Some(PaneInput::Line("claude --resume b".to_owned()))
+            );
+        }
     }
 
     #[test]
@@ -571,6 +606,26 @@ mod tests {
             );
             let slots = restored.pane_restore(pane).unwrap();
             assert_eq!((&slots.pending_command, &slots.pending_foreground), (&None, &None));
+        }
+    }
+
+    #[test]
+    fn a_new_live_session_does_not_start_an_agent_that_the_user_ended() {
+        for pane in [StatusPane::Left, StatusPane::Right] {
+            let mut restored = session(Some("claude"), false, true);
+            restored.split_launch.command = Some("claude".to_owned());
+            restored.pane_restore_mut(pane).unwrap().agent_ended = true;
+            let rerun = policy(true, &[]);
+            let seed = resolve_live_seed(&mut restored, pane, &rerun, &wrapped());
+            assert_eq!(seed.command, Some(live_command(None, None)), "{pane:?}");
+
+            restored.pane_restore_mut(pane).unwrap().pending_foreground = Some(argv(&["make"]));
+            let seed = resolve_live_seed(&mut restored, pane, &rerun, &wrapped());
+            assert_eq!(
+                seed.command,
+                Some(live_command(Some(&argv(&["make"])), None)),
+                "a later command"
+            );
         }
     }
 

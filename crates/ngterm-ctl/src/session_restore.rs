@@ -16,6 +16,7 @@ use crate::{BasicOptions, ClientOptions, RequestCommand, TargetOptions};
     long_about = "session restore \"claude --resume ID\"   pin a shell line for the next launch\n\
                   session restore --none                 pin to nothing (the pane restores a plain shell)\n\
                   session restore --clear                drop the override, back to auto-capture\n\
+                  session restore --ended                the user ended the pane's agent (for the agent's hook)\n\
                   \n\
                   The override is written now and consumed on the NEXT launch — it never touches the running session. \
                   It wins over the pane's captured foreground command and reads back on `tree` as restoreCommand (main \
@@ -48,6 +49,13 @@ pub struct Restore {
         help = "Drop the override so the pane goes back to restoring its captured foreground command."
     )]
     clear: bool,
+
+    #[arg(
+        long,
+        help = "For an agent's hook: the user ended the pane's agent. Drops the override and the captured command, and \
+                the next launch starts a plain shell, without the pane's creation command."
+    )]
+    ended: bool,
 
     #[arg(
         long,
@@ -84,7 +92,7 @@ impl RequestCommand for Restore {
     }
 
     fn validate(&self) -> Result<(), String> {
-        let forms = [self.command.is_some(), self.none, self.clear];
+        let forms = [self.command.is_some(), self.none, self.clear, self.ended];
         if forms.iter().filter(|form| **form).count() != 1 {
             return Err("provide exactly one of a COMMAND, --none, or --clear".to_owned());
         }
@@ -96,6 +104,8 @@ impl RequestCommand for Restore {
             "none"
         } else if self.clear {
             "clear"
+        } else if self.ended {
+            "ended"
         } else {
             "set"
         };
@@ -268,9 +278,13 @@ mod tests {
         let (valid, request) = parse(&["restore", "--clear", "--if-pin", "resume ab"]);
         assert_eq!(valid, Ok(()));
         assert_eq!(request["args"], json!({"mode": "clear", "before": "resume ab"}));
+        let (valid, request) = parse(&["restore", "--ended", "--if-pin", "codex resume "]);
+        assert_eq!(valid, Ok(()));
+        assert_eq!(request["args"], json!({"mode": "ended", "before": "codex resume "}));
         for words in [
             &["restore"][..],
             &["restore", "--none", "--clear"],
+            &["restore", "--clear", "--ended"],
             &["restore", "x", "--none"],
         ] {
             assert_eq!(

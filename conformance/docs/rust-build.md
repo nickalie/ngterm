@@ -874,7 +874,9 @@ pin, and a suppressed pane stays suppressed. Thus the note comes only in `none` 
 modes. The Codex hooks keep a pin as the Claude Code hooks do; upstream has neither in its package.
 
 `session restore --if-pin TEXT` (`before` on the wire) leaves a pin without TEXT in it as it is, and answers ok. The
-Codex hooks use it. Each pane also has `NGTERM_SHELL`, the
+Codex and Claude Code hooks use it. `session restore --ended` (mode `ended` on the wire) is Rust-only too: the hook of an
+agent sends it when the user ended the agent. It drops the pin and the saved command, and the pane does not run its
+creation command until the next pin or `--clear`. The refusals keep upstream's words, which do not name it. Each pane also has `NGTERM_SHELL`, the
 program of its shell, so that a hook writes its line in the syntax of that shell.
 
 ## Other strings of the build's own

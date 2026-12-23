@@ -671,6 +671,20 @@ mod seeding {
     }
 
     #[test]
+    fn an_ended_agent_stays_ended_across_a_save_and_older_saves_have_none() {
+        let mut saved = armed(true, true);
+        assert!(!serde_json::to_string(&saved).unwrap().contains("gentEnded"));
+        saved.split_agent_ended = Some(true);
+        for launch in [false, true] {
+            let back = restored(&one_workspace(vec![saved.clone()]), launch);
+            assert!(!first(&back).restore.agent_ended);
+            assert!(first(&back).split_restore.agent_ended);
+            let resaved = &back.snapshot().workspaces[0].sessions[0];
+            assert_eq!((resaved.agent_ended, resaved.split_agent_ended), (None, Some(true)));
+        }
+    }
+
+    #[test]
     fn a_rebuild_arms_nothing() {
         let back = restored(&one_workspace(vec![armed(true, true)]), false);
         let session = first(&back);

@@ -130,6 +130,10 @@ pub struct PaneRestore {
     ///
     /// [`Session::take_pending_foreground`]: super::Session::take_pending_foreground
     pub(crate) started: bool,
+    /// The user ended the pane's agent ([`AppStore::end_pane_agent`]): the next start leaves the creation command out.
+    ///
+    /// [`AppStore::end_pane_agent`]: super::AppStore::end_pane_agent
+    pub agent_ended: bool,
 }
 
 impl PaneRestore {

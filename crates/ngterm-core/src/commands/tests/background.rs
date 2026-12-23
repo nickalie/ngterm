@@ -408,6 +408,45 @@ fn a_conditional_change_leaves_a_pin_that_does_not_match() {
 }
 
 #[test]
+fn the_end_of_an_agent_drops_its_pin_and_its_saved_command_only_where_the_condition_holds() {
+    let (mut fixture, id) = fixture();
+    let _ = restore(&mut fixture, id, |a| {
+        a.mode = Some("set".into());
+        a.command = Some("codex resume a || codex".into());
+    });
+    let window = fixture.core.library().window_holding_session(id).unwrap();
+    let slot = |fixture: &mut Fixture| {
+        let session = fixture
+            .core
+            .library_mut()
+            .store_mut(window)
+            .unwrap()
+            .session_mut(id)
+            .unwrap();
+        session.record_foreground_sample(Some(vec!["codex".into()]), "/tmp", StatusPane::Left)
+    };
+    assert!(slot(&mut fixture));
+    let mut end = |before: &str| {
+        let response = restore(&mut fixture, id, |a| {
+            a.mode = Some("ended".into());
+            a.before = Some(before.into());
+        });
+        assert_eq!(result(&response), json!({"id": wire(id), "pane": "left"}), "no note");
+        session(&fixture, id).restore.clone()
+    };
+    let kept = end("claude --resume ");
+    assert!(kept.command.is_some() && kept.foreground.is_some() && !kept.agent_ended);
+    let ended = end("codex resume ");
+    assert!(ended.command.is_none() && ended.foreground.is_none() && ended.agent_ended);
+
+    let _ = restore(&mut fixture, id, |a| a.mode = Some("clear".into()));
+    assert!(
+        !session(&fixture, id).restore.agent_ended,
+        "a clear by hand goes back to auto-capture"
+    );
+}
+
+#[test]
 fn rerun_and_live_take_a_pin_without_a_note_and_live_falls_back_to_fresh_shells() {
     // the note follows the mode this launch runs in, not what the settings hold now
     let launched = |requested, reason: Option<&str>| {
@@ -594,12 +633,15 @@ fn a_pin_is_written_at_once_and_one_that_cannot_be_written_is_refused_and_put_ba
     // a directory where the file goes makes every write of it fail
     std::fs::remove_file(&file).expect("the file goes");
     std::fs::create_dir_all(file.join("blocker")).expect("a blocking directory");
-    let response = restore_in(&mut core, id, |a| a.mode = Some("clear".into()));
-    assert_eq!(
-        response,
-        failure("failed to save the restore override, the previous value is still in effect")
-    );
-    assert_eq!(pinned(&core).as_deref(), Some("echo one"));
+    for mode in ["clear", "ended"] {
+        let response = restore_in(&mut core, id, |a| a.mode = Some(mode.into()));
+        assert_eq!(
+            response,
+            failure("failed to save the restore override, the previous value is still in effect"),
+            "{mode}"
+        );
+        assert_eq!(pinned(&core).as_deref(), Some("echo one"), "{mode}");
+    }
     // an unchanged pin writes nothing, so it is acknowledged even now
     let response = restore_in(&mut core, id, |a| {
         a.mode = Some("set".into());

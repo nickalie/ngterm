@@ -4,6 +4,8 @@
 //! when absent, carrying a control character, or over the storage cap. Beyond upstream, `live` runs it too, when the
 //! pane's session is gone (`crate::restore::spawn_plan`), so only `none` answers with the note, and a pin
 //! without the text `before` in it is left alone (an ok no-op): an agent's hook must not change another agent's pin.
+//! Also beyond upstream, `ended` is what an agent's hook sends when the user ended the agent: `clear` goes back to the
+//! captured and the creation command, which can start that agent again, so `ended` drops them for the next start.
 //!
 //! `restore.mode`, `restore.capture` and `restore.clear`: the restore policy and the app-global captures (upstream's
 //! `ControlDispatcher+Zmx.swift` `restoreMode` parse and `ControlServer.swift`'s `readRestoreMode`, `setRestoreMode`,
@@ -18,8 +20,7 @@ use super::{Outcome, args_of, not_found, parse_pane, session_store, unknown_pane
 use crate::Core;
 use crate::command_restore::has_control_character;
 use crate::error::{ControlError, Noun};
-use crate::model::Session;
-use crate::model::{PaneAddress, StatusPane};
+use crate::model::{AppStore, PaneAddress, Session, StatusPane};
 use crate::pane_env::uuid_string;
 use crate::persist::RestoreMode;
 use crate::resolve::ACTIVE;
@@ -38,6 +39,8 @@ enum Pin {
     Nothing,
     /// `clear`: no pin, back to the captured foreground.
     Unpin,
+    /// `ended`: the user ended the pane's agent, which nothing may start again.
+    Ended,
 }
 
 impl Pin {
@@ -46,7 +49,15 @@ impl Pin {
         match self {
             Self::Command(command) => Some(command.clone()),
             Self::Nothing => Some(String::new()),
-            Self::Unpin => None,
+            Self::Unpin | Self::Ended => None,
+        }
+    }
+
+    /// Writes this to pane `pane` of session `id`; whether anything changed.
+    fn apply(&self, store: &mut AppStore, pane: StatusPane, id: Uuid) -> bool {
+        match self {
+            Self::Ended => store.end_pane_agent(pane, id),
+            _ => store.set_restore_command(self.value(), pane, id),
         }
     }
 }
@@ -73,29 +84,31 @@ pub(crate) fn dispatch(core: &mut Core, request: &Request) -> Outcome {
         StatusPane::Right if !session.split.exists => return Err(ControlError::rejected("session has no split")),
         _ => {}
     }
-    let previous = match pane {
-        StatusPane::Right => session.split_restore.command.clone(),
-        _ => session.restore.command.clone(),
-    };
+    let previous = session.pane_restore(pane).cloned().unwrap_or_default();
     let applies = args
         .before
         .as_deref()
-        .is_none_or(|text| previous.as_ref().is_none_or(|pin| pin.contains(text)));
+        .is_none_or(|text| previous.command.as_ref().is_none_or(|pin| pin.contains(text)));
     // a pin is re-typed on every launch, so it is acknowledged only once it is on disk: written now, and put back
     // when the write fails (upstream's `saveChecked` rollback)
-    if applies && store.set_restore_command(pin.value(), pane, id) && !saved_now(core, id) {
+    let changed = applies && pin.apply(store, pane, id);
+    if changed && pin == Pin::Ended {
+        // a sample that still reads would write the ended agent's command back
+        core.restore.capture_generation += 1;
+    }
+    if changed && !saved_now(core, id) {
         if let Some(store) = core
             .library()
             .window_holding_session(id)
             .and_then(|window| core.library_mut().store_mut(window))
         {
-            store.set_restore_command(previous, pane, id);
+            store.put_back_pane_restore(previous, pane, id);
         }
         return Err(ControlError::rejected(
             "failed to save the restore override, the previous value is still in effect",
         ));
     }
-    let text = (applies && pin != Pin::Unpin && mode == RestoreMode::None).then(|| {
+    let text = (applies && !matches!(pin, Pin::Unpin | Pin::Ended) && mode == RestoreMode::None).then(|| {
         format!(
             "saved for the rerun and live modes; active restore mode is {}",
             mode.wire_name()
@@ -139,6 +152,7 @@ fn parse_pin(mode: Option<&str>, command: Option<&str>) -> Result<Pin, ControlEr
         }
         "none" => Ok(Pin::Nothing),
         "clear" => Ok(Pin::Unpin),
+        "ended" => Ok(Pin::Ended),
         other => Err(ControlError::rejected(format!(
             "invalid restore mode: {other} (set|none|clear)"
         ))),

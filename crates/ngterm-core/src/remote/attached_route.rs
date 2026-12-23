@@ -350,10 +350,11 @@ fn restore_forward(args: &Args, row: &Session, origin: &AttachedOrigin) -> Resul
     if origin.headless {
         return Err("ngterm-headless keeps every pane running".to_owned());
     }
-    // the dispatcher's own check let only these three modes through
+    // the dispatcher's own check let only these four modes through
     let pin = match args.mode.as_deref() {
         Some("set") => RestorePin::Set(args.command.clone().unwrap_or_default()),
         Some("none") => RestorePin::None,
+        Some("ended") => RestorePin::Ended,
         _ => RestorePin::Clear,
     };
     let mut pane = args.clone();

@@ -71,6 +71,7 @@ pub enum RestorePin {
     Set(String),
     None,
     Clear,
+    Ended,
 }
 
 /// An action on a row attached from another machine, as the origin's own `ngtermctl` arguments.
@@ -216,6 +217,7 @@ impl AttachedForward {
                     RestorePin::Set(_) => {}
                     RestorePin::None => words.push("--none".to_owned()),
                     RestorePin::Clear => words.push("--clear".to_owned()),
+                    RestorePin::Ended => words.push("--ended".to_owned()),
                 }
                 words.extend(if_pin.as_ref().map(|text| format!("--if-pin={text}")));
                 words

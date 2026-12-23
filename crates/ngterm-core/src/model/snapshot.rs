@@ -288,6 +288,8 @@ pub fn session_snapshot(session: &Session) -> SessionSnapshot {
         pane_backgrounds: session.pane_backgrounds.persisted(),
         restore_command: session.restore.command.clone(),
         split_restore_command: session.split_restore.command.clone(),
+        agent_ended: session.restore.agent_ended.then_some(true),
+        split_agent_ended: session.split_restore.agent_ended.then_some(true),
         context: session.context.clone(),
         last_selected_at: session.last_selected_at.map(crate::projection::epoch_seconds),
         tint: session.tint,
@@ -402,6 +404,7 @@ pub fn session_from_snapshot(snapshot: &SessionSnapshot, launch_restore: bool, h
             .split_restore
             .command
             .clone_from(&snapshot.split_restore_command);
+        session.split_restore.agent_ended = snapshot.split_agent_ended.unwrap_or(false);
     }
     session.was_restored = true;
     session.background_watermark.clone_from(&snapshot.background_watermark);
@@ -412,6 +415,7 @@ pub fn session_from_snapshot(snapshot: &SessionSnapshot, launch_restore: bool, h
         scratch: None,
     };
     session.restore.command.clone_from(&snapshot.restore_command);
+    session.restore.agent_ended = snapshot.agent_ended.unwrap_or(false);
     if launch_restore {
         arm_launch_restore(&mut session, snapshot);
     }
