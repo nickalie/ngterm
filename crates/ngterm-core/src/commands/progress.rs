@@ -214,9 +214,25 @@ impl Core {
             .is_some_and(|store| store.clear_progress(session, surface, reason))
     }
 
-    /// The slot of the pane carrying `token`, in a pending close too: its program can end before an undo.
+    /// The copy of `session` that a report or an exit is for: the one a tree holds, as for a write, else the one in a
+    /// pending close, whose program can end before an undo. Two windows of an old state can hold a copy each.
+    fn progress_session(&self, session: Uuid) -> Option<&Session> {
+        match self.library.store_for_session(session) {
+            Some(store) => store.session(session),
+            None => self.library.held_session(session),
+        }
+    }
+
+    fn progress_session_mut(&mut self, session: Uuid) -> Option<&mut Session> {
+        if self.library.window_id_for_session(session).is_none() {
+            return self.library.held_session_mut(session);
+        }
+        self.library.store_for_session_mut(session)?.session_mut(session)
+    }
+
+    /// The slot of the pane carrying `token`.
     fn pane_surface(&self, session: Uuid, token: &str) -> Option<ZoomSurface> {
-        let found = self.library.held_session(session)?;
+        let found = self.progress_session(session)?;
         found.pane_role_for_token(token).map(ZoomSurface::of_pane)
     }
 
@@ -227,7 +243,7 @@ impl Core {
         pane: Option<OverlayPane>,
         generation: u64,
     ) -> Option<ZoomSurface> {
-        let found = self.library.held_session(session)?;
+        let found = self.progress_session(session)?;
         if pane.is_some() {
             return found
                 .pane_overlays
@@ -269,7 +285,7 @@ impl Core {
             return false;
         };
         let cleared = self.clear_surface_progress(session, surface, ProgressClearReason::Exited);
-        if let Some(found) = self.library.held_session_mut(session) {
+        if let Some(found) = self.progress_session_mut(session) {
             surface.slot_mut(found).hold_exit();
         }
         cleared
@@ -281,7 +297,7 @@ impl Core {
         if asked {
             self.end_pane_progress(session, token, ProgressClearReason::Replaced);
         }
-        if let Some(found) = self.library.held_session_mut(session)
+        if let Some(found) = self.progress_session_mut(session)
             && let Some(role) = found.pane_role_for_token(token)
         {
             found.pane_slot_mut(role).set_replacing(asked);

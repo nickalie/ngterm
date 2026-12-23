@@ -4,6 +4,7 @@
 
 use std::collections::HashSet;
 use std::sync::Arc;
+use std::time::Instant;
 
 use ngterm_host::fakes::{FakeSessionHost, FakeSurface};
 use ngterm_proto::AppIdentity;
@@ -12,9 +13,10 @@ use ngterm_proto::command::SessionCmd;
 use uuid::Uuid;
 
 use super::live::{install, live, report, resources, spawn_live};
-use super::{args, send, wire};
+use super::{args, failure, send, wire};
 use crate::live::daemon_name;
 use crate::messages::MessageRecipient;
+use crate::model::progress::{PaneProgress, ProgressState};
 use crate::model::{NewSession, Session, WindowLibrary};
 use crate::persist::{AppSettings, LibraryPersistence, RestoreMode, Snapshot, WorkspaceSnapshot};
 use crate::{Core, CoreConfig, CoreState};
@@ -182,6 +184,44 @@ fn replacing_a_scratch_leaves_one_another_window_still_holds() {
 
         assert!(shared.killed().is_empty(), "{holder:?}: {:?}", shared.killed());
     }
+}
+
+/// The first window's copy is in a pending close and has its panes the other way round.
+#[test]
+fn a_report_and_an_exit_are_for_the_copy_a_window_shows() {
+    let mut shared = Shared::new();
+    let (window, other, session) = (shared.window, shared.other, shared.session);
+    for (holder, left, right) in [(window, "A", "B"), (other, "B", "A")] {
+        let copy = shared.store(holder).session_mut(session).unwrap();
+        copy.surface.replace(Box::new(FakeSurface::new(left)));
+        copy.split_surface.replace(Box::new(FakeSurface::new(right)));
+    }
+    assert!(shared.store(window).soft_close_session(session));
+    let report = PaneProgress {
+        state: ProgressState::Set,
+        percent: Some(4),
+    };
+    let shown = |shared: &mut Shared| {
+        let copy = shared.store(other).session(session).unwrap();
+        [&copy.surface, &copy.split_surface].map(|slot| slot.progress().published())
+    };
+
+    assert!(shared.core.report_progress(session, "A", Some(report), Instant::now()));
+    assert_eq!(shown(&mut shared), [None, Some(report)]);
+
+    assert!(shared.core.pane_exit_held(session, "A"));
+    assert_eq!(shown(&mut shared), [None, None]);
+    let mut write = |pane: &str| {
+        let write = args(|a| {
+            a.mode = Some("set".to_owned());
+            a.percent = Some(5);
+            a.pane = Some(pane.to_owned());
+        });
+        let command = Command::Session(SessionCmd::Progress);
+        send(&mut shared.core, command, Some(&wire(session)), write)
+    };
+    assert_eq!(write("right"), failure("no running terminal in right"));
+    assert!(write("left").ok, "its program still runs");
 }
 
 #[test]
