@@ -2,15 +2,17 @@
 //! `ControlDispatcherSessionProgressTests`, `AppStoreProgressTests`, `AppStoreProgressMirrorTests`,
 //! `ServerActionsProgressTests` and `OverlayReplicaTests`.
 
+use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use ngterm_host::fakes::FakeSurface;
 use ngterm_proto::command::SessionCmd;
-use ngterm_proto::{Args, EventKind, Response};
+use ngterm_proto::{Args, Command, EventKind, Request, Response};
 use serde_json::{Value, json};
 use uuid::Uuid;
 
-use super::live::{Live, live};
+use super::held_interactions::headless;
+use super::live::{Live, drive, live, report, spawn_live};
 use super::remote::{OLDER_KINDS, presented_listing, subscribe_listing};
 use super::viewer::{Viewer, viewer_with};
 use super::{Fixture, args, failure, wire};
@@ -438,6 +440,108 @@ fn a_pane_that_is_replaced_keeps_only_what_is_reported_for_the_new_terminal() {
     assert!(set(&mut fixture, id, "left", 2).ok, "the exit prompt is on its way out");
     put(&mut fixture, id, StatusPane::Left, "L");
     assert_eq!(shown(fixture.store().session(id).unwrap(), ZoomSurface::Primary), at(2));
+}
+
+/// A viewer led the pane and went, so the origin attaches it again. Installs that terminal as a frontend does.
+fn leader_goes(live: &mut Live) {
+    let token = wire(live.left);
+    let nonce = spawn_live(live);
+    assert!(report(live, &token, &nonce, "follower", 1));
+    assert!(set(&mut live.fixture, live.session, "left", 11).ok);
+    assert!(report(live, &token, &nonce, "unowned", 2));
+    let replacements = live.core().take_pane_replacements();
+    assert_eq!(replacements.len(), 1);
+    let fresh = FakeSurface::new(token).with_live_session(true);
+    let found = live.fixture.store_mut().unwrap().session_mut(live.session).unwrap();
+    found.pane_slot_mut(StatusPane::Left).replace(Box::new(fresh));
+    live.core().pane_replaced(&replacements[0]);
+}
+
+/// Upstream's agterm-server has no terminal to replace, so only the lifetime or the program's end clears the report.
+#[test]
+fn a_headless_origin_keeps_a_report_when_the_leading_viewer_goes() {
+    let mut live = headless();
+    let (session, left) = (live.session, live.left);
+    let after = anchor(&live.fixture);
+    let start = Instant::now();
+    leader_goes(&mut live);
+    assert_eq!(events(&mut live.fixture, after), ["left started set 11"]);
+
+    let (_, viewer) = subscribe_listing(live.core(), session, "mirror", &LISTED);
+    let listed = viewer.last("snapshot").unwrap()["snapshot"]["progress"].clone();
+    assert_eq!(
+        (&listed[0]["pane"], &listed[0]["percent"]),
+        (&json!(wire(left)), &json!(11))
+    );
+
+    let timer = live.core().take_progress_timer(start).expect("the end stays armed");
+    assert!(live.core().fire_progress_tick(timer, Instant::now() + LIFETIME));
+    assert_eq!(
+        events(&mut live.fixture, after),
+        ["left started set 11", "left cleared expired"]
+    );
+}
+
+#[test]
+fn a_headless_origin_still_clears_a_kept_report_at_each_real_end() {
+    type End = fn(&mut Live);
+    let ends: [(End, &str); 3] = [
+        (restart_left, "left cleared replaced"),
+        (
+            |live| {
+                let token = wire(live.left);
+                live.fixture.core.pane_held(live.session, &token);
+            },
+            "left cleared exited",
+        ),
+        (
+            |live| {
+                live.fixture.store_mut().unwrap().close_session(live.session);
+            },
+            "left cleared closed",
+        ),
+    ];
+    for (end, expected) in ends {
+        let mut live = headless();
+        leader_goes(&mut live);
+        live.core().commit();
+        let after = anchor(&live.fixture);
+        end(&mut live);
+        assert_eq!(events(&mut live.fixture, after), [expected]);
+    }
+}
+
+fn restart_left(live: &mut Live) {
+    let daemon = daemon_name(live.left);
+    live.host.set_record(&daemon, Some(1), Some(100), None);
+    let request = Request {
+        cmd: Command::Session(SessionCmd::Restart),
+        target: Some(wire(live.session)),
+        args: Some(args(|a| {
+            (a.pane, a.command) = (Some("left".to_owned()), Some("cat".to_owned()));
+        })),
+    };
+    let dispatched = live.core().begin(&request);
+    let host = Arc::clone(&live.host);
+    let response = drive(live.core(), dispatched, |core, _| {
+        if !core.take_pane_replacements().is_empty() {
+            host.set_record(&daemon, Some(1), Some(200), None);
+        }
+        std::thread::sleep(Duration::from_millis(5));
+    });
+    assert!(response.ok, "{response:?}");
+}
+
+/// Upstream's Mac app: `PaneLead.report` replaces the surface, and `replacePane` clears its report.
+#[test]
+fn a_desktop_origin_clears_a_report_when_the_leading_viewer_goes() {
+    let mut live = live();
+    let after = anchor(&live.fixture);
+    leader_goes(&mut live);
+    assert_eq!(
+        events(&mut live.fixture, after),
+        ["left started set 11", "left cleared replaced"]
+    );
 }
 
 // MARK: - the origin

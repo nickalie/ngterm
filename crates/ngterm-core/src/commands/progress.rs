@@ -286,9 +286,10 @@ impl Core {
     }
 
     /// The frontend was asked to replace the terminal carrying `token` (`true`), or could not (`false`): what is
-    /// reported from now on belongs to the new one.
+    /// reported from now on belongs to the new one. A headless origin keeps the report, as its program runs on: a
+    /// restart there ends it with what else the pane owned ([`crate::model::AppStore::clear_pane_owned_state`]).
     pub(crate) fn note_pane_replacement(&mut self, session: Uuid, token: &str, asked: bool) {
-        if asked {
+        if asked && !self.presenter_only() {
             self.end_pane_progress(session, token, ProgressClearReason::Replaced);
         }
         if let Some(found) = self.library.held_session_mut(session)

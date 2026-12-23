@@ -8,12 +8,11 @@ The typed lines are shell-neutral, as the origin's panes run the account's login
 import pytest
 from agterm_conformance.match import assert_ok, find_session, session_ids, sessions
 from agterm_conformance.plugin import Ctl
-from agterm_conformance.remote_origin import BOTH_ORIGINS, ssh_bound_request
+from agterm_conformance.remote_origin import BOTH_ORIGINS, HEADLESS_ORIGIN, ssh_bound_request
 
 pytestmark = [
     pytest.mark.requires("posix-origin", reason="the origin is behind a real sshd"),
     pytest.mark.requires("live-sessions", "live-any-shell", any=True, reason="the origin's sessions must be Live"),
-    BOTH_ORIGINS,
 ]
 
 # A change that goes over ssh, and a pane that it mounts on the origin or attaches on the viewer, with room for a
@@ -63,6 +62,7 @@ def _close_if_open(ctl, *ids):
             assert_ok(ctl.request("session.close", sid))
 
 
+@BOTH_ORIGINS
 @pytest.mark.covers(
     "live.attach", "live.tree", "behavior:live.tree.remote-host", "field:tree.session.remoteHost", "session.type",
     "session.text",
@@ -92,6 +92,7 @@ def test_a_line_typed_at_either_end_runs_on_the_origin_and_shows_at_both(remote_
         _close_if_open(origin, sid)
 
 
+@BOTH_ORIGINS
 @pytest.mark.since("0.46.0")
 @pytest.mark.covers("session.progress", "field:tree.session.progress", "event:progress", "live.attach")
 def test_progress_written_on_the_origin_shows_on_the_attached_row(remote_origin, remote_viewer):
@@ -113,6 +114,38 @@ def test_progress_written_on_the_origin_shows_on_the_attached_row(remote_origin,
         _close_if_open(origin, sid)
 
 
+@pytest.mark.parametrize("remote_origin", [HEADLESS_ORIGIN], indirect=True)
+@pytest.mark.since("0.47.0")
+@pytest.mark.covers("session.progress", "field:tree.session.progress", "event:progress", "live.attach", "session.close")
+def test_a_headless_origin_keeps_its_progress_when_the_leading_viewer_goes(remote_origin, remote_viewer):
+    """The origin's own terminal attaches again when the viewer that leads the pane goes, while the program runs on: the
+    report stays until its 15 s end, and a new attach shows it."""
+    origin = Ctl(remote_origin.instance)
+    sid = _origin_session(origin, "kept-progress")
+    first = again = None
+    try:
+        first = _attach(remote_viewer, remote_origin.host, sid)
+        origin.wait_tree(lambda tree: _lead(tree, sid) == "follower", timeout=OVER_SSH)
+        cursor = origin.events_baseline()
+        assert_ok(origin.request("session.progress", sid, mode="set", percent=42))
+        assert_ok(remote_viewer.request("session.close", first))
+        first = None
+        origin.wait_tree(lambda tree: _lead(tree, sid) == "leader")
+        written = [{"pane": "left", "state": "set", "percent": 42}]
+        assert find_session(origin.tree(), sid).get("progress") == written
+
+        again = _attach(remote_viewer, remote_origin.host, sid)
+        remote_viewer.wait_tree(lambda tree: find_session(tree, again).get("progress") == written)
+        cleared = origin.wait_event(
+            cursor, "progress", lambda event: event["payload"]["transition"] == "cleared", timeout=OVER_SSH
+        )
+        assert cleared["payload"]["reason"] == "expired"
+    finally:
+        _close_if_open(remote_viewer, first, again)
+        _close_if_open(origin, sid)
+
+
+@BOTH_ORIGINS
 @pytest.mark.covers("live.attach", "session.close", "event:remote.opened", "event:remote.closed", "session.text")
 def test_a_row_closed_here_leaves_the_origin_session_running_and_attaches_again_with_its_output(
     remote_origin, remote_viewer
@@ -147,6 +180,7 @@ def test_a_row_closed_here_leaves_the_origin_session_running_and_attaches_again_
         _close_if_open(origin, sid)
 
 
+@BOTH_ORIGINS
 @pytest.mark.covers("live.attach", "behavior:live.present.respawn-reattach", "session.lead", "session.type")
 def test_a_parent_the_origin_respawns_keeps_its_row_here_attached_to_the_new_shell(remote_origin, remote_viewer):
     """The parent's shell exits while it has a companion, so the origin starts a new one under the same daemon name and
