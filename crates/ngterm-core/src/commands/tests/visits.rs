@@ -180,45 +180,6 @@ fn a_close_and_the_view_it_leaves_record_nothing() {
 }
 
 #[test]
-fn a_gesture_that_goes_on_is_one_visit_unless_the_person_moves_on() {
-    let mut fixture = four();
-    let [a, b, c, d] = fixture.sessions[..] else {
-        panic!("four sessions")
-    };
-    let window = fixture.window;
-    let select = |id: Uuid| {
-        move |core: &mut crate::Core| {
-            core.library_mut().store_mut(window).unwrap().select_session(Some(id));
-        }
-    };
-    let mut trace = crate::visits::VisitTrace::default();
-    fixture.core.tracing_visits(&mut trace, select(b));
-    fixture.core.tracing_visits(&mut trace, select(c));
-    fixture.core.record_visits(&trace);
-    assert!(go(&mut fixture, "back").ok);
-    assert_eq!(fixture.selected(), Some(a), "one step over both rows");
-
-    let mut trace = crate::visits::VisitTrace::default();
-    fixture.core.tracing_visits(&mut trace, select(b));
-    click(&mut fixture, d);
-    fixture.core.tracing_visits(&mut trace, select(c));
-    fixture.core.record_visits(&trace);
-    assert!(go(&mut fixture, "back").ok);
-    assert_eq!(fixture.selected(), Some(d), "back to where the person went meanwhile");
-
-    let mut trace = crate::visits::VisitTrace::default();
-    fixture.core.tracing_visits(&mut trace, select(b));
-    fixture.store_mut().unwrap().select_session(Some(a));
-    let before = fixture.store().can_navigate_history(true);
-    fixture.core.record_visits(&trace);
-    assert_eq!(
-        fixture.store().can_navigate_history(true),
-        before,
-        "left before it ended"
-    );
-}
-
-#[test]
 fn the_tree_and_the_palette_say_where_the_history_goes() {
     let mut fixture = four();
     let reach = |fixture: &Fixture| {

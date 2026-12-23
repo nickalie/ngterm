@@ -24,6 +24,7 @@ use crate::palette_catalog::PaletteFacts;
 use crate::remote::attached::AttachedOrigin;
 use crate::remote::attached_recent::{AttachedUndo, NOT_IN_REMOTE_WINDOW, undo_origin_close};
 use crate::remote::tree::{RemoteCommandResult, RemoteCommandRunner};
+use crate::sidebar_actions::SidebarAction;
 
 const ORIGIN_SESSION: &str = "0A0B0C0D-0000-0000-0000-00000000000A";
 
@@ -478,7 +479,7 @@ fn an_origin_past_its_grace_refuses_the_undo_and_the_entry_stays() {
     let window = viewer.fixture.window;
     let undo = viewer.fixture.core.attached_undos(window).pop().unwrap();
 
-    let response = undo_origin_close(&mut viewer.fixture.core, undo, window).finish_now(&mut viewer.fixture.core);
+    let response = undo_origin_close(&mut viewer.fixture.core, undo, window, None).finish_now(&mut viewer.fixture.core);
 
     assert_eq!(response.error.as_deref(), Some("the close is no longer undoable"));
     assert_eq!(entries(&viewer).len(), 1);
@@ -901,4 +902,110 @@ fn undo_close_undoes_the_terminate_on_its_origin_when_no_local_close_is_newer() 
     let lines = script.lines();
     assert!(carries(&lines[1], &["session", "undo", "--target", "u1"]), "{lines:?}");
     assert!(viewer.fixture.core.attached_undos(window).is_empty());
+}
+
+const SECOND_SESSION: &str = "0A0B0C0D-0000-0000-0000-00000000000B";
+
+fn row_of(viewer: &Viewer, session: &str) -> Option<Uuid> {
+    let rows = viewer.fixture.store();
+    rows.sessions()
+        .find(|row| AttachedOrigin::of(row).is_some_and(|origin| origin.session == session))
+        .map(Session::id)
+}
+
+/// Runs the remote tick until `done`.
+fn tick_until(viewer: &mut Viewer, done: impl Fn(&Viewer) -> bool) {
+    for _ in 0..400 {
+        if done(viewer) {
+            return;
+        }
+        viewer.fixture.core.remote_tick(Instant::now());
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    panic!("the remote tick got nowhere");
+}
+
+/// Two attached rows of a workspace that is gone, with an undo of their terminate kept, on an origin that answers when
+/// the test says so.
+fn two_terminated() -> (Viewer, std::sync::mpsc::Sender<RemoteCommandResult>) {
+    let mut viewer = viewer_with(false);
+    let script = Arc::new(Script::default());
+    script.push(tree(&[ORIGIN_SESSION, SECOND_SESSION]));
+    viewer.fixture.core.set_remote_runner(script);
+    let attached = super::viewer::attach(&mut viewer.fixture.core, Some("origin"), Some(SECOND_SESSION));
+    assert!(attached.ok, "{attached:?}");
+    let rows = [viewer.session, row_of(&viewer, SECOND_SESSION).unwrap()];
+    let (gone, _) = viewer.fixture.add_workspace("gone", 0);
+    let store = viewer.fixture.store_mut().unwrap();
+    for row in rows {
+        assert!(store.move_session(row, gone, None));
+        store.close_session(row);
+    }
+    store.remove_workspace(gone);
+    assert_eq!(entries(&viewer).len(), 2);
+
+    let window = viewer.fixture.window;
+    let undo = AttachedUndo {
+        host: "origin".to_owned(),
+        peer: ngterm_proto::RemotePeer::Ngterm,
+        undo_id: "u1".to_owned(),
+        sessions: vec![ORIGIN_SESSION.to_owned(), SECOND_SESSION.to_owned()],
+        initiated: u64::MAX,
+    };
+    viewer.fixture.core.note_attached_undo(undo, window);
+    let (reply, replies) = std::sync::mpsc::channel();
+    viewer
+        .fixture
+        .core
+        .set_remote_runner(Arc::new(Gated(Mutex::new(replies))));
+    (viewer, reply)
+}
+
+/// Upstream's `visitAttached`: the rows attach unselected, and the last one is visited from where the person is then.
+#[test]
+fn an_undo_of_two_attached_rows_is_one_visit_from_where_the_person_went_meanwhile() {
+    for second_attaches in [true, false] {
+        let (mut viewer, reply) = two_terminated();
+        let (window, start) = (viewer.fixture.window, viewer.fixture.sessions[0]);
+        viewer.fixture.store_mut().unwrap().select_session(Some(start));
+        let (_, elsewhere) = viewer.fixture.add_workspace("elsewhere", 1);
+        viewer.fixture.store_mut().unwrap().select_session(Some(start));
+        let origin = ActionOrigin { window, quick: false };
+        viewer.fixture.core.perform_builtin(origin, BuiltinAction::UndoClose);
+        reply.send(ok(&json!({"id": "u1"}))).unwrap();
+        reply.send(tree(&[ORIGIN_SESSION, SECOND_SESSION])).unwrap();
+        tick_until(&mut viewer, |viewer| row_of(viewer, ORIGIN_SESSION).is_some());
+        assert_eq!(viewer.fixture.selected(), Some(start), "no row is selected on the way");
+
+        let click = SidebarAction::SelectSessions {
+            active: elsewhere[0],
+            selection: vec![elsewhere[0]],
+        };
+        assert!(viewer.fixture.core.sidebar_action(window, click));
+        let answer = if second_attaches {
+            tree(&[ORIGIN_SESSION, SECOND_SESSION])
+        } else {
+            printed(&json!({"ok": false, "error": "gone"}))
+        };
+        reply.send(answer).unwrap();
+        tick_until(&mut viewer, |viewer| viewer.fixture.selected() != Some(elsewhere[0]));
+
+        let first = row_of(&viewer, ORIGIN_SESSION).unwrap();
+        let last = row_of(&viewer, SECOND_SESSION);
+        assert_eq!(last.is_some(), second_attaches);
+        assert_eq!(viewer.fixture.selected(), Some(last.unwrap_or(first)));
+        assert!(viewer.fixture.core.pane_focus_requested(last.unwrap_or(first)));
+        let order = viewer.fixture.order(viewer.fixture.workspace);
+        assert!(order.contains(&first));
+        assert!(last.is_none_or(|last| order.contains(&last)), "the rows stay together");
+        for visited in [elsewhere[0], start] {
+            viewer.fixture.core.perform_builtin(origin, BuiltinAction::SessionBack);
+            assert_eq!(
+                viewer.fixture.selected(),
+                Some(visited),
+                "both attach: {second_attaches}"
+            );
+        }
+        assert!(!viewer.fixture.store().can_navigate_history(false));
+    }
 }

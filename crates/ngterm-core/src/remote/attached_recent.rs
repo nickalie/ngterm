@@ -5,6 +5,7 @@
 //! for another try. An undoable terminate of attached rows is undone on their origin, then its rows attach again.
 
 use std::collections::HashMap;
+use std::sync::{Arc, Mutex, PoisonError};
 use std::time::{Duration, Instant};
 
 use ngterm_proto::command::RecentCmd;
@@ -12,6 +13,7 @@ use ngterm_proto::{Command, ControlRecentOpen, ControlRemoteTree, ControlResult,
 use uuid::Uuid;
 
 use super::attach::AttachRequest;
+use super::attach_workspace::AttachWorkspace;
 use super::attached::AttachedOrigin;
 use super::connect_timeout::after_connect;
 use super::origin_replies::{COMPANION_DEADLINE, read_remote_tree, reply_of};
@@ -22,11 +24,10 @@ use crate::Core;
 use crate::commands::recent::{RecentClosedChoice, project_remote, resolve_recent_choice};
 use crate::dispatch::{Dispatched, Resume};
 use crate::error::ControlError;
-use crate::model::PENDING_CLOSE_GRACE;
+use crate::model::{PENDING_CLOSE_GRACE, SessionContent};
 use crate::pane_env::uuid_string;
 use crate::persist::RemoteRecentClosedItem;
 use crate::resolve::{Resolver, trimmed};
-use crate::visits::VisitTrace;
 
 /// How long a reopen waits for the sessions its origin reopened to become attachable (upstream's
 /// `originReopenBudget`).
@@ -60,12 +61,34 @@ struct KeptUndo {
     expires: Instant,
 }
 
+/// The last row a flow the menus started attached. Its rows attach unselected and the flow visits this one once when it
+/// ends, also after a later row failed, so it is one step from where the person is by then.
+#[derive(Debug, Clone, Default)]
+pub(crate) struct LastAttached(Arc<Mutex<Option<Uuid>>>);
+
+impl LastAttached {
+    fn get(&self) -> Option<Uuid> {
+        *self.0.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    fn set(&self, row: Uuid) {
+        *self.0.lock().unwrap_or_else(PoisonError::into_inner) = Some(row);
+    }
+}
+
+/// Where a reopen shows its rows. A flow of the menus follows them in `last`; without it each row is selected as it
+/// attaches.
+#[derive(Debug, Clone)]
+struct Aim {
+    window: Uuid,
+    last: Option<LastAttached>,
+}
+
 /// A reopen or an undo the menus started, waiting for its next step.
 struct MenuFlow {
     label: &'static str,
     window: Uuid,
-    /// What the steps so far selected: they are one visit, recorded once the flow ends.
-    visits: VisitTrace,
+    last: LastAttached,
     due: Instant,
     resume: Resume,
 }
@@ -98,12 +121,17 @@ pub(crate) fn begin(core: &mut Core, request: &Request) -> Option<Dispatched> {
     match resolve_recent_choice(request.target.as_deref(), &local, &remote) {
         Err(error) => Some(Dispatched::done(Err(error))),
         Ok(RecentClosedChoice::Local(_)) => None,
-        Ok(RecentClosedChoice::Remote(id)) => Some(reopen_attached(core, id, window.as_deref())),
+        Ok(RecentClosedChoice::Remote(id)) => Some(reopen_attached(core, id, window.as_deref(), None)),
     }
 }
 
 /// Shows entry `id`'s session here again, in window `window` or the frontmost (upstream's `reopenAttached`).
-pub(crate) fn reopen_attached(core: &mut Core, id: Uuid, window: Option<&str>) -> Dispatched {
+pub(crate) fn reopen_attached(
+    core: &mut Core,
+    id: Uuid,
+    window: Option<&str>,
+    last: Option<LastAttached>,
+) -> Dispatched {
     let Some(item) = core
         .library()
         .remote_recent_closed_items()
@@ -121,6 +149,7 @@ pub(crate) fn reopen_attached(core: &mut Core, id: Uuid, window: Option<&str>) -
     if core.library().is_remote_window(pinned) {
         return refused(NOT_IN_REMOTE_WINDOW.to_owned());
     }
+    let aim = Aim { window: pinned, last };
     let (host, peer) = (item.host.clone(), peer_of(&item));
     read_tree(core, &host, peer, move |core, tree| {
         let tree = match tree {
@@ -129,16 +158,22 @@ pub(crate) fn reopen_attached(core: &mut Core, id: Uuid, window: Option<&str>) -
         };
         if lists(&tree, &item.origin_session_id) {
             let sessions = vec![item.origin_session_id.clone()];
-            attach_sessions(core, tree, sessions, item, pinned)
+            attach_sessions(core, tree, sessions, item, aim)
         } else {
-            reopen_on_origin(core, item, pinned)
+            reopen_on_origin(core, item, aim)
         }
     })
 }
 
 /// Undoes `undo` on its origin, then attaches the sessions it brought back into `window` (upstream's
 /// `undoOriginClose`). An origin past its grace refuses, and the rows stay in Recent Closed.
-pub(crate) fn undo_origin_close(core: &mut Core, undo: AttachedUndo, window: Uuid) -> Dispatched {
+pub(crate) fn undo_origin_close(
+    core: &mut Core,
+    undo: AttachedUndo,
+    window: Uuid,
+    last: Option<LastAttached>,
+) -> Dispatched {
+    let aim = Aim { window, last };
     let words = ["session", "undo", "--target", undo.undo_id.as_str()].map(str::to_owned);
     let (host, peer) = (undo.host.clone(), undo.peer);
     origin_command(core, &host, peer, &words, &[], move |core, reply| {
@@ -151,7 +186,7 @@ pub(crate) fn undo_origin_close(core: &mut Core, undo: AttachedUndo, window: Uui
             core,
             undo.host,
             undo.sessions.into_iter(),
-            window,
+            aim,
             ok(reply.result.unwrap_or_default()),
         )
     })
@@ -161,8 +196,8 @@ fn reattach_next(
     core: &mut Core,
     host: String,
     mut sessions: std::vec::IntoIter<String>,
-    window: Uuid,
-    last: Response,
+    aim: Aim,
+    answer: Response,
 ) -> Dispatched {
     let item = sessions.by_ref().find_map(|session| {
         core.library()
@@ -171,24 +206,24 @@ fn reattach_next(
             .find(|item| item.host == host && item.origin_session_id == session)
     });
     let Some(item) = item else {
-        return Dispatched::Done(last);
+        return Dispatched::Done(answer);
     };
     let session = item.origin_session_id.clone();
     let deadline = reopen_deadline(core);
-    let reattached = await_listed(core, vec![session], item, window, deadline);
+    let reattached = await_listed(core, vec![session], item, aim.clone(), deadline);
     then(core, reattached, move |core, reply| {
         if !reply.ok {
             return Dispatched::Done(reply);
         }
-        reattach_next(core, host, sessions, window, reply)
+        reattach_next(core, host, sessions, aim, reply)
     })
 }
 
 /// Has the origin reopen its own entry for `item`'s session: the one it answered when the session closed, else the
 /// entry its list names the session in.
-fn reopen_on_origin(core: &mut Core, item: RemoteRecentClosedItem, window: Uuid) -> Dispatched {
+fn reopen_on_origin(core: &mut Core, item: RemoteRecentClosedItem, aim: Aim) -> Dispatched {
     if let Some(entry) = item.origin_recent_id.clone() {
-        return open_origin_entry(core, item, entry, window);
+        return open_origin_entry(core, item, entry, aim);
     }
     let (address, peer) = (item.host.clone(), peer_of(&item));
     let words = ["recent", "list"].map(str::to_owned);
@@ -206,7 +241,7 @@ fn reopen_on_origin(core: &mut Core, item: RemoteRecentClosedItem, window: Uuid)
             .find(|entry| entry.host.is_none() && entry.session_ids.contains(&item.origin_session_id))
             .map(|entry| entry.id);
         match entry {
-            Some(entry) => open_origin_entry(core, item, entry, window),
+            Some(entry) => open_origin_entry(core, item, entry, aim),
             None => refused(format!(
                 "the session on {host} is gone and {host} keeps no record of it",
                 host = item.host
@@ -215,7 +250,7 @@ fn reopen_on_origin(core: &mut Core, item: RemoteRecentClosedItem, window: Uuid)
     })
 }
 
-fn open_origin_entry(core: &mut Core, item: RemoteRecentClosedItem, entry: String, window: Uuid) -> Dispatched {
+fn open_origin_entry(core: &mut Core, item: RemoteRecentClosedItem, entry: String, aim: Aim) -> Dispatched {
     let (address, peer) = (item.host.clone(), peer_of(&item));
     let words = ["recent", "open"].map(str::to_owned);
     origin_command(core, &address, peer, &words, &[entry], move |core, reply| {
@@ -230,7 +265,7 @@ fn open_origin_entry(core: &mut Core, item: RemoteRecentClosedItem, entry: Strin
         match opened {
             Some(opened) => {
                 let deadline = reopen_deadline(core);
-                await_listed(core, opened.item.session_ids, item, window, deadline)
+                await_listed(core, opened.item.session_ids, item, aim, deadline)
             }
             None => refused(
                 reply
@@ -252,7 +287,7 @@ fn await_listed(
     core: &mut Core,
     sessions: Vec<String>,
     item: RemoteRecentClosedItem,
-    window: Uuid,
+    aim: Aim,
     deadline: Instant,
 ) -> Dispatched {
     let (address, peer) = (item.host.clone(), peer_of(&item));
@@ -262,7 +297,7 @@ fn await_listed(
             Err(error) => return refused(error),
         };
         if sessions.iter().all(|session| lists(&tree, session)) {
-            return attach_sessions(core, tree, sessions, item, window);
+            return attach_sessions(core, tree, sessions, item, aim);
         }
         if core.remote_now() >= deadline {
             return refused(format!(
@@ -272,7 +307,7 @@ fn await_listed(
         }
         Dispatched::Pending {
             after: RELIST,
-            resume: Box::new(move |core: &mut Core| await_listed(core, sessions, item, window, deadline)),
+            resume: Box::new(move |core: &mut Core| await_listed(core, sessions, item, aim, deadline)),
         }
     })
 }
@@ -284,13 +319,13 @@ fn attach_sessions(
     tree: ControlRemoteTree,
     sessions: Vec<String>,
     item: RemoteRecentClosedItem,
-    window: Uuid,
+    aim: Aim,
 ) -> Dispatched {
     let host = item.host.clone();
     let sessions = with_page_parent(&tree, sessions, &item.origin_session_id, |parent| {
         shown_row(core, parent, &host).is_some()
     });
-    attach_next(core, tree, sessions.into_iter(), item, window, Shown::default())
+    attach_next(core, tree, sessions.into_iter(), item, aim, Shown::default())
 }
 
 /// `sessions` with the parent of the entry's session `own` first when `own` is a page companion whose parent the
@@ -321,7 +356,7 @@ fn attach_next(
     tree: ControlRemoteTree,
     mut sessions: std::vec::IntoIter<String>,
     item: RemoteRecentClosedItem,
-    window: Uuid,
+    aim: Aim,
     mut shown: Shown,
 ) -> Dispatched {
     for session in sessions.by_ref() {
@@ -332,13 +367,15 @@ fn attach_next(
             }
             continue;
         }
-        let target = destination(core, &tree, &session, &item.host).unwrap_or(window);
+        let parent_window = destination(core, &tree, &session, &item.host);
+        let target = parent_window.unwrap_or(aim.window);
+        let follow = aim.last.as_ref().filter(|_| parent_window.is_none());
         let request = AttachRequest {
             host: item.host.clone(),
             session: session.clone(),
             window: Some(uuid_string(target)),
-            select: true,
-            workspace: None,
+            select: aim.last.is_none(),
+            workspace: follow.and_then(|last| workspace_of(core, last.get()?, target)),
             waited: core.rows_waiting_for_host(&item.host),
         };
         let attached = core.attach_listed(&tree, &request);
@@ -346,16 +383,26 @@ fn attach_next(
             if !reply.ok {
                 return Dispatched::Done(reply);
             }
+            if let (Some(last), Some(row)) = (&aim.last, reply_id(&reply)) {
+                last.set(row);
+            }
             if own {
                 shown = Shown {
                     row: reply_id(&reply).or_else(|| shown_row(core, &session, &item.host)),
                     reattached: true,
                 };
             }
-            attach_next(core, tree, sessions, item, window, shown)
+            attach_next(core, tree, sessions, item, aim, shown)
         });
     }
     Dispatched::Done(finish(core, &item, shown))
+}
+
+/// The workspace of `row` when it is in `window`: an unselected row that stands alone goes with the last attached one,
+/// as it does when each is selected and makes its workspace the current one.
+fn workspace_of(core: &Core, row: Uuid, window: Uuid) -> Option<AttachWorkspace> {
+    let workspace = core.library().store(window)?.workspace_for_session(row)?;
+    Some(AttachWorkspace::Id(uuid_string(workspace.id())))
 }
 
 /// The row showing the entry's own session, and whether this reopen attached it.
@@ -609,8 +656,9 @@ impl Core {
         if !self.ui_actions_enabled(window) {
             return;
         }
-        let reopen = reopen_attached(self, id, None);
-        self.run_menu_flow(REOPEN_LAST_CLOSED, window, VisitTrace::default(), reopen);
+        let last = LastAttached::default();
+        let reopen = reopen_attached(self, id, None, Some(last.clone()));
+        self.run_menu_flow(REOPEN_LAST_CLOSED, window, last, reopen);
     }
 
     /// Undoes the newest terminate of attached rows asked for in window `window`, on their origin, when it was asked
@@ -630,16 +678,19 @@ impl Core {
         let Some(undo) = self.take_attached_undo(window) else {
             return false;
         };
-        let undone = undo_origin_close(self, undo, window);
-        self.run_menu_flow(REOPEN_CLOSED, window, VisitTrace::default(), undone);
+        let last = LastAttached::default();
+        let undone = undo_origin_close(self, undo, window, Some(last.clone()));
+        self.run_menu_flow(REOPEN_CLOSED, window, last, undone);
         true
     }
 
     /// Runs a flow the menus started on the remote tick, showing its refusal as a failed command.
-    fn run_menu_flow(&mut self, label: &'static str, window: Uuid, visits: VisitTrace, flow: Dispatched) {
+    fn run_menu_flow(&mut self, label: &'static str, window: Uuid, last: LastAttached, flow: Dispatched) {
         match flow {
             Dispatched::Done(reply) => {
-                self.record_visits(&visits);
+                if let Some(row) = last.get() {
+                    self.visit_attached(row);
+                }
                 if !reply.ok {
                     let error = reply.error.unwrap_or_else(|| "not reopened".to_owned());
                     self.action_failed(label, window, None, &error);
@@ -650,7 +701,7 @@ impl Core {
                 self.remote.viewer.attached_recent.flows.push(MenuFlow {
                     label,
                     window,
-                    visits,
+                    last,
                     due,
                     resume,
                 });
@@ -666,13 +717,33 @@ impl Core {
             undos.retain(|kept| kept.expires > now);
             !undos.is_empty()
         });
-        for mut flow in std::mem::take(&mut runtime.flows) {
+        for flow in std::mem::take(&mut runtime.flows) {
             if flow.due > now {
                 self.remote.viewer.attached_recent.flows.push(flow);
                 continue;
             }
-            let step = self.tracing_visits(&mut flow.visits, flow.resume);
-            self.run_menu_flow(flow.label, flow.window, flow.visits, step);
+            let step = (flow.resume)(self);
+            self.run_menu_flow(flow.label, flow.window, flow.last, step);
+        }
+    }
+
+    /// Selects `row` as the person's visit and gives it the keyboard, a page only in the frontmost window (upstream's
+    /// `visitAttached`).
+    fn visit_attached(&mut self, row: Uuid) {
+        let Some(window) = self.library().window_holding_session(row) else {
+            return;
+        };
+        self.visiting(|core| {
+            if let Some(store) = core.library_mut().store_mut(window) {
+                store.select_session(Some(row));
+            }
+        });
+        let page = self
+            .library()
+            .held_session(row)
+            .is_some_and(|session| session.content() == SessionContent::Page);
+        if !page || self.library().active_window_id() == Some(window) {
+            self.request_pane_focus(row);
         }
     }
 }
