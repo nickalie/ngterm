@@ -166,7 +166,8 @@ hooks do the same: they pin `codex resume <id> --no-daemon || codex --no-daemon`
 its own process, and a normal exit clears the pin once the user trusted the `SessionEnd` hook in Codex. Both commands of
 a Claude Code or Codex pin repeat the options the agent was started with that set its model, permission mode, sandbox,
 tool limits, files and directories (`claude --resume <id> --model opus || claude --model opus`), never its prompt, an
-inline JSON value or an option ngterm does not know. Pi's extension does the same through the adapter: it pins `pi --session '<session file>' || pi` at each
+inline JSON value or an option ngterm does not know. An agent started with an inline `--settings '{…}'` comes back in the
+normal permission mode, since its deny rules are gone; a settings file keeps the mode. Pi's extension does the same through the adapter: it pins `pi --session '<session file>' || pi` at each
 session start, and only the user's own quit clears it. On POSIX, an ngswap Claude launch instead
 pins helper-prepared resume and fresh commands to preserve the account and configuration paths. This optional branch
 needs python3 and the ngswap profile recipe; Windows keeps the ordinary pin form.

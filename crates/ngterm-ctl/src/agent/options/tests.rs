@@ -23,7 +23,7 @@ fn command(words: &[&str]) -> Options {
 fn repeated_now(agent: AgentKind, now: &[&str], words: &[&str]) -> String {
     let command = command(&[&[agent.name()], now].concat());
     let quoting = Quoting::of(Some("/bin/zsh"));
-    text(&command.kept(agent, &argv(words)), quoting).unwrap_or_default()
+    text(agent, &command.kept(agent, &argv(words)), quoting).unwrap_or_default()
 }
 
 fn repeated(agent: AgentKind, words: &[&str]) -> String {
@@ -142,8 +142,10 @@ fn a_prompt_a_value_and_an_unknown_option_are_never_options() {
 #[test]
 fn a_value_that_can_hold_a_secret_is_never_repeated() {
     let json = r#"{"env":{"TOKEN":"hunter2"}}"#;
-    assert_eq!(repeated(Claude, &["--settings", json, "--mcp-config", json]), "");
-    assert_eq!(repeated(Claude, &["--settings", &format!(" {json}")]), "");
+    let normal = "--permission-mode default";
+    assert_eq!(repeated(Claude, &["--mcp-config", json]), "");
+    assert_eq!(repeated(Claude, &["--settings", json, "--mcp-config", json]), normal);
+    assert_eq!(repeated(Claude, &["--settings", &format!(" {json}")]), normal);
     assert_eq!(
         repeated(
             Claude,
@@ -187,7 +189,7 @@ fn a_file_that_a_reboot_removes_is_not_repeated() {
     for file in [own.to_str().unwrap(), "/tmp/s.json", "/dev/fd/63", "/proc/self/fd/3"] {
         assert_eq!(
             repeated(Claude, &["--settings", file, "--effort", "low"]),
-            "--effort low",
+            "--effort low --permission-mode default",
             "{file}"
         );
     }
@@ -296,13 +298,17 @@ fn the_model_of_the_payload_replaces_another_one_of_the_command_line() {
 }
 
 #[test]
-fn options_that_do_not_fit_go_without_their_directories_and_then_not_at_all() {
+fn options_that_do_not_fit_go_without_their_directories_and_then_without_their_limits() {
     let long = format!("/{}", "d".repeat(500));
     assert_eq!(
         repeated(Claude, &["--add-dir", &long, "--model", "opus"]),
         "--model opus"
     );
-    assert_eq!(repeated(Claude, &["--agent", &long, "--model", "opus"]), "");
+    assert_eq!(
+        repeated(Claude, &["--agent", &long, "--model", "opus"]),
+        "--model opus --permission-mode default"
+    );
+    assert_eq!(repeated(Claude, &["--model", &long]), "");
     assert_eq!(
         repeated(Claude, &["--add-dir", "/a\nb", "--model", "opus"]),
         "--model opus"
@@ -314,7 +320,128 @@ fn options_that_do_not_fit_go_without_their_directories_and_then_not_at_all() {
     let start = format!("codex --no-daemon {options}");
     let pin = format!("codex resume {id} --no-daemon {options}; if ($LASTEXITCODE -ne 0) {{ {start} }}");
     assert!(options.contains(&fits) && pin.len() <= MAX_PIN_BYTES, "{}", pin.len());
-    assert_eq!(repeated(Claude, &["--agent", &format!("{fits}a")]), "");
+    assert_eq!(repeated(Claude, &["--model", &format!("{fits}aaa")]), "");
+}
+
+#[test]
+fn claude_code_without_a_limit_comes_back_in_a_mode_that_asks() {
+    let long = "d".repeat(500);
+    let json = r#"{"permissions":{"deny":["Bash"]}}"#;
+    let bypass = "--dangerously-skip-permissions";
+    for lost in [
+        &["--settings", json][..],
+        &["--settings", "/tmp/s.json"],
+        &["--settings", &long],
+        &["--setting-sources", "user,hunter2"],
+        &["--disallowedTools", &long],
+        &["--tools", &long],
+        &["--restricted", "--disallowedTools", &long],
+        &["--plugin-dir", &long],
+        &["--agents", json],
+        &["--plugin-url", "https://host/p.zip"],
+        &["--no-chrome"],
+    ] {
+        for (mode, expected) in [
+            (&[bypass][..], "default"),
+            (&["--allow-dangerously-skip-permissions"], "default"),
+            (&["--permission-mode", "acceptEdits"], "default"),
+            (&["--permission-mode", "auto"], "default"),
+            (&["--permission-mode", "manual"], "manual"),
+            (&["--permission-mode", "plan", bypass], "plan"),
+            (&[], "default"),
+        ] {
+            let words = [&["--model", "opus", "--add-dir", "/a"][..], mode, lost].concat();
+            let options = repeated(Claude, &words);
+            let expected = format!("--permission-mode {expected}");
+            assert!(
+                options.starts_with("--model opus") && options.ends_with(&expected) && !options.contains("dangerously"),
+                "{words:?}: {options}"
+            );
+        }
+        for (now, expected) in [("bypassPermissions", "default"), ("auto", "default"), ("plan", "plan")] {
+            let options = repeated_now(Claude, &["--permission-mode", now], &[&[bypass][..], lost].concat());
+            assert_eq!(options, format!("--permission-mode {expected}"), "{lost:?} in {now}");
+        }
+    }
+}
+
+#[test]
+fn what_holds_no_limit_takes_no_mode_away() {
+    let bypass = "--dangerously-skip-permissions";
+    let long = format!("/{}", "d".repeat(500));
+    for words in [
+        &["--mcp-config", "{}"][..],
+        &["--add-dir", &long],
+        &["--allowedTools", "Bash"],
+        &["--append-system-prompt", "be kind"],
+        &["--future"],
+    ] {
+        assert_eq!(repeated(Claude, &[&[bypass][..], words].concat()), bypass, "{words:?}");
+    }
+    let bypass = "--dangerously-bypass-approvals-and-sandbox";
+    for words in [
+        &["-c", "tui.theme=x"][..],
+        &["-c", "model_verbosity=low"],
+        &["-i", "a.png"],
+        &["--add-dir", &long],
+    ] {
+        assert_eq!(repeated(Codex, &[&[bypass][..], words].concat()), bypass, "{words:?}");
+    }
+}
+
+#[test]
+fn claude_code_keeps_its_safe_mode_and_its_setting_sources() {
+    for (words, expected) in [
+        (&["--safe-mode"][..], "--safe-mode"),
+        (
+            &["--setting-sources", "user,project"],
+            "--setting-sources 'user,project'",
+        ),
+        (
+            &["--setting-sources=user", "--setting-sources", "local"],
+            "--setting-sources local",
+        ),
+        (&["--setting-sources", ""], "--setting-sources ''"),
+    ] {
+        let words = [words, &["--dangerously-skip-permissions"]].concat();
+        let expected = format!("{expected} --dangerously-skip-permissions");
+        assert_eq!(repeated(Claude, &words), expected, "{words:?}");
+    }
+}
+
+#[test]
+fn codex_without_a_limit_comes_back_with_no_mode_that_gives_access() {
+    let long = "d".repeat(500);
+    for lost in [
+        &["-c", "sandbox_workspace_write.network_access=false"][..],
+        &["-c", "mcp_servers.x.disabled_tools=[\"y\"]"],
+        &["--disable", "shell_tool"],
+        &["--enable", "x"],
+        &["-C", "/a"],
+        &["-p", &long],
+    ] {
+        for access in [
+            &["-a", "never"][..],
+            &["-a", "on-failure"],
+            &["--approve-for-me"],
+            &["--dangerously-bypass-approvals-and-sandbox"],
+            &["-s", "danger-full-access"],
+            &["-c", "approval_policy=\"never\""],
+            &["-c", "sandbox_mode=danger-full-access"],
+        ] {
+            let words = [&["-m", "gpt-6"][..], access, lost].concat();
+            assert_eq!(repeated(Codex, &words), "-m gpt-6", "{words:?}");
+        }
+        for asks in [
+            "-s read-only",
+            "-s workspace-write",
+            "-a on-request",
+            "-c 'approval_policy=on-request'",
+        ] {
+            let words: Vec<&str> = asks.split(' ').map(|word| word.trim_matches('\'')).collect();
+            assert_eq!(repeated(Codex, &[&words, lost].concat()), asks, "{lost:?}");
+        }
+    }
 }
 
 #[test]

@@ -81,8 +81,14 @@ Linux build unless it names another OS.
   the list are not repeated. A value that can hold a secret is not repeated: `--settings` and `--mcp-config` go only
   with a file path, and `-c` only with a safe key. A file in a temporary directory is left out, because a reboot can
   remove it. For Claude Code, the permission mode of the last prompt replaces the one of the command line, and so does
-  the model that the hook gets after `/clear` or a compaction. If the command line cannot be read, or the pin is too
-  long, the pin has no options.
+  the model that the hook gets after `/clear` or a compaction. If the command line cannot be read, the pin has no
+  options. If the pin is too long, the files and directories go first, then the options that limit the agent.
+- A restored agent does not come back with more access than before. If an option that can hold a limit is not repeated,
+  a mode that gives access is not repeated either. Thus a Claude Code with an inline `--settings '{…}'` comes back in
+  the normal permission mode (`--permission-mode default`), or in plan mode if it was in it. To keep the mode, put the
+  settings in a file outside a temporary directory. For Codex, the options with this effect are `--enable`, `--disable`,
+  `-C` and a `-c` whose key is not a safe key and does not start with `model` or `tui`. Codex then comes back without
+  `-a never`, `--approve-for-me`, `--dangerously-bypass-approvals-and-sandbox` and `-s danger-full-access`.
 - A Live launch runs the pin in each pane whose live session is new, thus after a reboot or a lost server, before the
   captured command. Upstream ignores the pin in Live. A live session that survived ignores it too
   (`crates/ngterm-core/src/restore/spawn_plan.rs`). `ngterm-headless` does the same. The program returns to the login

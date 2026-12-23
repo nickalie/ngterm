@@ -8,10 +8,12 @@
 //! - The pin is in the window's state file, so no value that can hold a secret is printed: `--settings` and
 //!   `--mcp-config` go only with the path of a file, and `-c` only with a key of [`SAFE_KEYS`]. A file in a directory
 //!   that a reboot empties is left out too, because the agent does not start without it.
-//! - An option that limits the agent is in the list: an agent that comes back with `--dangerously-skip-permissions` must
-//!   not lose the `--disallowedTools` beside it.
+//! - An agent never comes back with more access than before. When an option that can hold a limit is left out (an inline
+//!   `--settings`, say), so is each mode that gives access ([`gives_access`]), and Claude Code gets its default mode by
+//!   name, because the settings of the user can name another one.
 //! - The pin has the options two times and is at most [`MAX_PIN_BYTES`] long. Options that are too long, or that the shell
-//!   has no quotes for, are printed without the ones that name files and directories, else not at all.
+//!   has no quotes for, are printed without the ones that name files and directories, then without the limits too, else
+//!   not at all.
 
 mod table;
 
@@ -50,6 +52,9 @@ const SAFE_KEYS: [&str; 5] = [
     "sandbox_mode",
     "approval_policy",
 ];
+
+/// The other `-c` keys of Codex that hold no limit, with those below them.
+const FREE_KEYS: [&str; 2] = ["model", "tui"];
 
 /// Directories that a reboot empties, or whose files belong to one process.
 const PASSING: [&str; 7] = [
@@ -120,7 +125,7 @@ impl Options {
                 .flat_map(Kept::words)
                 .fold(String::new(), |text, word| text + &word + "\0")
         } else {
-            text(&kept, Quoting::of(shell.as_deref())).unwrap_or_default()
+            text(agent, &kept, Quoting::of(shell.as_deref())).unwrap_or_default()
         };
         // a hook that is gone needs no answer
         let _ = std::io::stdout().write_all(text.as_bytes());
@@ -130,15 +135,18 @@ impl Options {
     /// The options to repeat, of an agent with the arguments `argv` (its program not among them).
     fn kept(&self, agent: AgentKind, argv: &[String]) -> Vec<Kept> {
         let given = |value: &Option<String>| value.clone().filter(|value| !value.is_empty());
-        let mut kept = options(table::of(agent), argv);
+        let (mut kept, mut unlimited) = options(table::of(agent), argv);
         if agent == AgentKind::Codex {
-            safe_overrides(&mut kept);
+            unlimited |= safe_overrides(&mut kept);
         }
         if let Some(mode) = given(&self.permission_mode).filter(|_| agent == AgentKind::Claude) {
             set_mode(&mut kept, &mode);
         }
         if let Some(model) = given(&self.model) {
             set_model(&mut kept, &model);
+        }
+        if unlimited {
+            drop_access(agent, &mut kept);
         }
         kept
     }
@@ -230,9 +238,10 @@ fn program_name(program: &str) -> &str {
 }
 
 /// The options of `table` in `argv` that are repeated, read as the agent reads them: up to `--`, a value never taken for an
-/// option, and the last one of an option that counts once.
-fn options(table: &'static [Spec], argv: &[String]) -> Vec<Kept> {
+/// option, and the last one of an option that counts once. Also whether one that can hold a limit is left out.
+fn options(table: &'static [Spec], argv: &[String]) -> (Vec<Kept>, bool) {
     let mut kept: Vec<Kept> = Vec::new();
+    let mut unlimited = false;
     let mut words = argv
         .iter()
         .map(String::as_str)
@@ -255,13 +264,17 @@ fn options(table: &'static [Spec], argv: &[String]) -> Vec<Kept> {
             continue;
         }
         match spec.keep {
-            Keep::Never => continue,
+            Keep::Never => values.clear(),
             Keep::File => values.retain(|value| is_lasting_file(value)),
-            Keep::Once => kept.retain(|other| other.spec != spec),
-            Keep::Each | Keep::Directory => {}
+            Keep::Sources => values.retain(|value| names_sources(value)),
+            Keep::Once | Keep::Each | Keep::Directory => {}
         }
-        if spec.keep == Keep::File && values.is_empty() {
+        if spec.keep == Keep::Never || (spec.takes != Takes::Nothing && values.is_empty()) {
+            unlimited |= spec.limits;
             continue;
+        }
+        if matches!(spec.keep, Keep::Once | Keep::Sources) {
+            kept.retain(|other| other.spec != spec);
         }
         kept.push(Kept {
             spec,
@@ -269,7 +282,43 @@ fn options(table: &'static [Spec], argv: &[String]) -> Vec<Kept> {
             values: values.into_iter().map(str::to_owned).collect(),
         });
     }
-    kept
+    (kept, unlimited)
+}
+
+fn names_sources(value: &str) -> bool {
+    value.is_empty()
+        || value
+            .split(',')
+            .all(|source| ["user", "project", "local"].contains(&source.trim()))
+}
+
+/// Whether the agent does more with `option` before it asks the user.
+fn gives_access(option: &Kept) -> bool {
+    let value = option.values.first().map_or("", String::as_str);
+    let asks = |policy: &str| ["on-request", "untrusted"].contains(&policy);
+    match option.spec.names[0] {
+        "--dangerously-skip-permissions"
+        | "--allow-dangerously-skip-permissions"
+        | "--approve-for-me"
+        | "--dangerously-bypass-approvals-and-sandbox" => true,
+        "--permission-mode" => !["plan", "default", "manual"].contains(&value),
+        "-a" => !asks(value),
+        "-s" => value == "danger-full-access",
+        "-c" => match value.split_once('=') {
+            Some(("approval_policy", policy)) => !asks(policy),
+            Some(("sandbox_mode", mode)) => mode == "danger-full-access",
+            _ => false,
+        },
+        _ => false,
+    }
+}
+
+/// Leaves out what gives access, for an agent that comes back without one of its limits.
+fn drop_access(agent: AgentKind, kept: &mut Vec<Kept>) {
+    kept.retain(|option| !gives_access(option));
+    if agent == AgentKind::Claude && !kept.iter().any(|option| *option.spec == table::MODE) {
+        kept.push(Kept::new(&table::MODE, &["default"]));
+    }
 }
 
 /// Whether the value of an option that takes a file or JSON is the path of a file that a reboot leaves.
@@ -282,8 +331,8 @@ fn is_lasting_file(value: &str) -> bool {
 }
 
 /// Leaves only the `-c` options of [`SAFE_KEYS`]. A provider that other `-c` options define is not repeated, and a model
-/// means nothing without its provider.
-fn safe_overrides(kept: &mut Vec<Kept>) {
+/// means nothing without its provider. Answers whether one that can hold a limit is left out.
+fn safe_overrides(kept: &mut Vec<Kept>) -> bool {
     let key = |option: &Kept| {
         let assignment = option.values.first().filter(|_| option.is("--config"))?;
         Some(assignment.split_once('=').map_or("", |(key, _)| key.trim()).to_owned())
@@ -292,6 +341,11 @@ fn safe_overrides(kept: &mut Vec<Kept>) {
         .iter()
         .filter_map(key)
         .any(|key| key.starts_with("model_providers"));
+    let is_free = |key: &str| FREE_KEYS.contains(&key.split(['.', '_']).next().unwrap_or(key));
+    let unlimited = kept
+        .iter()
+        .filter_map(key)
+        .any(|key| !SAFE_KEYS.contains(&key.as_str()) && !is_free(&key));
     kept.retain(|option| match key(option) {
         Some(key) => SAFE_KEYS.contains(&key.as_str()) && !(own_provider && key.starts_with("model")),
         None => !(own_provider && option.is("--model")),
@@ -301,6 +355,7 @@ fn safe_overrides(kept: &mut Vec<Kept>) {
             option.values = vec![format!("{}={}", key.trim(), bare_string(value.trim()))];
         }
     }
+    unlimited
 }
 
 /// A TOML string without its quotes where Codex reads it the same: it takes a value that is no TOML as a string.
@@ -377,24 +432,28 @@ fn set_model(kept: &mut [Kept], model: &str) {
     }
 }
 
-/// `kept` as text for a pin, or without its files and directories when it does not fit with them.
-fn text(kept: &[Kept], quoting: Quoting) -> Option<String> {
-    let line = |kept: &[&Kept]| {
+/// `kept` as text for a pin. When it does not fit, first its files and directories go, then its other limits.
+fn text(agent: AgentKind, kept: &[Kept], quoting: Quoting) -> Option<String> {
+    let line = |kept: &[Kept]| {
         let words: Option<Vec<String>> = kept
             .iter()
-            .flat_map(|option| option.words())
+            .flat_map(Kept::words)
             .map(|word| quoting.word(&word))
             .collect();
         words
             .map(|words| words.join(" "))
             .filter(|line| line.len() * 2 + PIN_FRAME <= MAX_PIN_BYTES)
     };
-    let all: Vec<&Kept> = kept.iter().collect();
-    let without_paths: Vec<&Kept> = kept
-        .iter()
-        .filter(|option| !matches!(option.spec.keep, Keep::File | Keep::Directory))
-        .collect();
-    line(&all).or_else(|| line(&without_paths))
+    let without = |goes: fn(&Spec) -> bool| {
+        let (gone, mut rest): (Vec<Kept>, Vec<Kept>) = kept.iter().cloned().partition(|option| goes(option.spec));
+        if gone.iter().any(|option| option.spec.limits) {
+            drop_access(agent, &mut rest);
+        }
+        rest
+    };
+    line(kept)
+        .or_else(|| line(&without(Spec::is_path)))
+        .or_else(|| line(&without(|spec| spec.is_path() || spec.limits)))
 }
 
 /// How a word of the pin is quoted.

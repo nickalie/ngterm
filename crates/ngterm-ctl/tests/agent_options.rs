@@ -176,6 +176,24 @@ fn a_restored_codex_gets_the_exact_options_in_each_shell() -> TestResult {
 }
 
 #[test]
+fn an_agent_whose_limits_are_lost_comes_back_in_the_normal_permission_mode() -> TestResult {
+    let settings = r#"{"permissions":{"deny":["Bash"]}}"#;
+    let words = [
+        "--dangerously-skip-permissions",
+        "--settings",
+        settings,
+        "--model",
+        "opus",
+    ];
+    let options = "--model opus --permission-mode default";
+    assert_eq!(
+        pin("claude", "/bin/zsh", &words)?,
+        format!("claude --resume {ID} {options} || claude {options}")
+    );
+    Ok(())
+}
+
+#[test]
 fn an_agent_without_options_has_the_plain_pin() -> TestResult {
     assert_eq!(
         pin("claude", "/bin/zsh", &["fix it"])?,
