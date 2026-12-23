@@ -1,6 +1,7 @@
 //! The terminals' progress reports (OSC 9;4) from the frontend to the model, and the one timer that publishes a queued
 //! percent and ends a stale report (upstream's `AppStore+Progress.swift` and `armProgressTick`).
 
+use std::collections::BTreeSet;
 use std::time::{Duration, Instant};
 
 use uuid::Uuid;
@@ -14,8 +15,8 @@ use crate::model::{AppStore, OverlayPane, SurfaceSlot};
 pub(crate) struct ProgressRuntime {
     /// `progress-style = false`: reports are dropped.
     disabled: bool,
-    /// When the armed tick runs.
-    armed: Option<Instant>,
+    /// When each scheduled tick runs; the frontend's loop cannot cancel one.
+    scheduled: BTreeSet<Instant>,
 }
 
 /// The next progress tick, for the frontend to schedule; [`Core::fire_progress_tick`] when it runs.
@@ -91,7 +92,8 @@ impl Core {
         !enabled && self.change_all_progress(ProgressTracker::clear)
     }
 
-    /// The tick to schedule, when it is due before the one already armed.
+    /// The tick to schedule, when it is due before each one already scheduled. A later need waits for those: the tick
+    /// that runs asks again.
     pub fn take_progress_timer(&mut self, now: Instant) -> Option<ProgressTimer> {
         let at = self
             .library
@@ -102,23 +104,20 @@ impl Core {
             .flat_map(|session| crate::zoom::ZoomSurface::ALL.map(|kind| kind.slot(session).progress().next_wake()))
             .flatten()
             .min()?;
-        if self.progress.armed.is_some_and(|armed| armed <= at) {
+        if self.progress.scheduled.first().is_some_and(|first| *first <= at) {
             return None;
         }
-        self.progress.armed = Some(at);
+        self.progress.scheduled.insert(at);
         Some(ProgressTimer {
             delay: at.saturating_duration_since(now),
             at,
         })
     }
 
-    /// Runs `timer`: queued percents are published and stale reports end. One an earlier tick replaced does nothing.
-    /// Whether what is shown changed; take [`Core::take_progress_timer`] again either way.
+    /// Runs `timer`: queued percents are published and stale reports end. Whether what is shown changed; take
+    /// [`Core::take_progress_timer`] again either way.
     pub fn fire_progress_tick(&mut self, timer: ProgressTimer, now: Instant) -> bool {
-        if self.progress.armed != Some(timer.at) {
-            return false;
-        }
-        self.progress.armed = None;
+        self.progress.scheduled.remove(&timer.at);
         self.change_all_progress(|progress| progress.tick(now))
     }
 

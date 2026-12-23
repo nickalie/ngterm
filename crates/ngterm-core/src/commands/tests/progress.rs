@@ -1,6 +1,7 @@
 //! The terminals' progress reports, ported from upstream's `PaneProgressTests`, `AppStoreProgressTests` and the clears
 //! of `agtermApp+ProgressTests`: the timing, which report a row shows, and what ends one.
 
+use std::collections::BTreeMap;
 use std::time::{Duration, Instant};
 
 use ngterm_host::fakes::FakeSurface;
@@ -38,8 +39,10 @@ struct Bars {
     fixture: Fixture,
     id: Uuid,
     now: Instant,
-    /// The tick [`Bars::advance`] holds for the core, and when it is due.
-    armed: Option<(Instant, ProgressTimer)>,
+    /// The ticks [`Bars::advance`] holds for the core, by when they are due.
+    ticks: BTreeMap<Instant, ProgressTimer>,
+    /// The ticks [`Bars::advance`] ran.
+    wakes: usize,
 }
 
 impl Bars {
@@ -51,7 +54,8 @@ impl Bars {
             fixture,
             id,
             now: Instant::now(),
-            armed: None,
+            ticks: BTreeMap::new(),
+            wakes: 0,
         };
         bars.focus(StatusPane::Left);
         for (pane, token) in [
@@ -170,12 +174,14 @@ impl Bars {
         let mut changes = 0;
         loop {
             if let Some(timer) = self.fixture.core.take_progress_timer(self.now) {
-                self.armed = Some((self.now + timer.delay, timer));
+                self.ticks.insert(self.now + timer.delay, timer);
             }
-            let Some((at, timer)) = self.armed.take_if(|(at, _)| *at <= end) else {
+            let Some(due) = self.ticks.first_entry().filter(|due| *due.key() <= end) else {
                 break;
             };
+            let (at, timer) = due.remove_entry();
             self.now = at;
+            self.wakes += 1;
             changes += usize::from(self.fixture.core.fire_progress_tick(timer, at));
         }
         self.now = end;
@@ -247,21 +253,40 @@ fn a_report_ends_fifteen_seconds_after_the_last_one_an_unchanged_one_included() 
 }
 
 #[test]
-fn only_an_earlier_tick_replaces_the_armed_one() {
+fn only_a_tick_due_before_the_scheduled_ones_is_added() {
     let mut bars = Bars::new();
     bars.report("L", set(1));
     let expiry = bars.fixture.core.take_progress_timer(bars.now).unwrap();
     assert_eq!(expiry.delay, Duration::from_secs(15));
-    assert_eq!(bars.fixture.core.take_progress_timer(bars.now), None, "armed already");
+    assert_eq!(
+        bars.fixture.core.take_progress_timer(bars.now),
+        None,
+        "scheduled already"
+    );
     bars.report("L", set(2));
     let flush = bars.fixture.core.take_progress_timer(bars.now).unwrap();
     assert_eq!(flush.delay, ms(100));
-    let late = bars.now + Duration::from_secs(60);
-    assert!(
-        !bars.fixture.core.fire_progress_tick(expiry, late),
-        "the replaced one does nothing"
+    bars.now += flush.delay;
+    assert!(bars.fixture.core.fire_progress_tick(flush, bars.now));
+    assert_eq!(
+        bars.fixture.core.take_progress_timer(bars.now),
+        None,
+        "the first expiry tick is still to come"
     );
-    assert_eq!(bars.published(StatusPane::Left), set(1));
+}
+
+#[test]
+fn a_fast_percent_wakes_the_loop_once_an_interval_and_leaves_one_tick_behind() {
+    let mut bars = Bars::new();
+    for step in 0..400_u16 {
+        bars.report("L", set(u8::try_from(step % 100).unwrap()));
+        bars.advance(ms(50));
+    }
+    assert!(bars.wakes <= 202, "{} wakes in 20 s", bars.wakes);
+    bars.wakes = 0;
+    assert!(bars.report("L", None));
+    bars.advance(Duration::from_secs(20));
+    assert!(bars.wakes <= 1, "{} wakes after the end", bars.wakes);
 }
 
 #[test]
