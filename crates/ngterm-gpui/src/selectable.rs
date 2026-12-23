@@ -7,8 +7,8 @@
 use gpui_kit::component::input::{Input, InputState, Textarea, TextareaState};
 use gpui_kit::component::{ActiveTheme as _, Size};
 use gpui_kit::{
-    AnyElement, App, AppContext as _, Entity, Hsla, InteractiveElement as _, IntoElement, ParentElement as _, Pixels,
-    Role, SharedString, Styled as _, Window, div, px,
+    AnyElement, App, AppContext as _, Entity, Focusable as _, Hsla, InteractiveElement as _, IntoElement,
+    ParentElement as _, Pixels, Role, SharedString, Styled as _, Window, div, px,
 };
 
 /// What assistive technology reads it as: text, as upstream's selectable `Text` reads (static text), not the editable
@@ -53,6 +53,15 @@ impl Selectable {
         match self {
             Self::Line(state) => state.read(cx).value(),
             Self::Lines(state) => state.read(cx).value(),
+        }
+    }
+
+    /// Whether it has the keyboard.
+    #[must_use]
+    pub fn is_focused(&self, window: &Window, cx: &App) -> bool {
+        match self {
+            Self::Line(state) => state.focus_handle(cx).is_focused(window),
+            Self::Lines(state) => state.focus_handle(cx).is_focused(window),
         }
     }
 

@@ -73,20 +73,24 @@ fn only_a_failed_load_shows_its_current_selectable_error(cx: &mut TestAppContext
     let (view, cx) = cx.add_window_view(|window, cx| PageView::new(Rc::clone(&page), 0, window, cx));
     let mut overlay = page.overlay();
     overlay.load_error = Some("stale error".into());
+    let colors = page.colors();
+    let error = |view: &mut PageView, overlay: &HtmlOverlay, window: &mut Window, cx: &mut App| {
+        view.error.element(overlay, &colors, &view.focus, window, cx)
+    };
     cx.update(|window, cx| {
         view.update(cx, |view, cx| {
             assert!(
-                view.error_text(&overlay, window, cx).is_none(),
+                error(view, &overlay, window, cx).is_none(),
                 "loading hides a stale error"
             );
             overlay.load_state = HtmlLoadState::Failed;
-            assert!(view.error_text(&overlay, window, cx).is_some());
-            assert_eq!(view.error.as_ref().unwrap().text(cx).as_ref(), "stale error");
+            assert!(error(view, &overlay, window, cx).is_some());
+            assert_eq!(view.error.shown(cx).as_deref().unwrap(), "stale error");
             overlay.load_error = Some("updated failure".into());
-            assert!(view.error_text(&overlay, window, cx).is_some());
-            assert_eq!(view.error.as_ref().unwrap().text(cx).as_ref(), "updated failure");
+            assert!(error(view, &overlay, window, cx).is_some());
+            assert_eq!(view.error.shown(cx).as_deref().unwrap(), "updated failure");
             overlay.load_error = None;
-            assert!(view.error_text(&overlay, window, cx).is_none());
+            assert!(error(view, &overlay, window, cx).is_none());
         });
     });
     overlay.load_state = HtmlLoadState::Failed;
@@ -95,10 +99,7 @@ fn only_a_failed_load_shows_its_current_selectable_error(cx: &mut TestAppContext
     cx.run_until_parked();
     assert!(cx.debug_bounds("htmlOverlay.page").is_some());
     view.read_with(cx, |view, cx| {
-        assert_eq!(
-            view.error.as_ref().unwrap().text(cx).as_ref(),
-            "could not load this page"
-        );
+        assert_eq!(view.error.shown(cx).as_deref().unwrap(), "could not load this page");
     });
     cx.update(|_, cx| page.apply(&overlay, false, cx));
     cx.run_until_parked();

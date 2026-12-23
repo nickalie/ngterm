@@ -24,8 +24,7 @@ pub struct PageView {
     released: bool,
     /// The web view took the keyboard and reported the split's focus, before the focus listener runs.
     focus_reported: bool,
-    /// A failed load's error as selectable text (upstream's `.textSelection(.enabled)`).
-    error: Option<crate::selectable::Selectable>,
+    error: panel::ErrorText,
     _subscriptions: Vec<Subscription>,
 }
 
@@ -42,7 +41,7 @@ impl PageView {
             focus,
             released: false,
             focus_reported: false,
-            error: None,
+            error: panel::ErrorText::default(),
             _subscriptions: vec![focused, blurred, hide_shown],
         }
     }
@@ -111,27 +110,6 @@ impl PageView {
         .size_full()
         .into_any_element()
     }
-
-    /// A failed load's error as selectable text, kept in step with the model's; `None` while the page did not fail.
-    fn error_text(
-        &mut self,
-        overlay: &ngterm_core::html::HtmlOverlay,
-        window: &mut Window,
-        cx: &mut App,
-    ) -> Option<gpui_kit::AnyElement> {
-        let error = overlay
-            .load_error
-            .as_deref()
-            .filter(|_| overlay.load_state == ngterm_core::html::HtmlLoadState::Failed)?;
-        match &self.error {
-            Some(shown) => shown.set(error, window, cx),
-            None => self.error = Some(crate::selectable::Selectable::lines(error, window, cx)),
-        }
-        let colors = self.page.colors();
-        self.error
-            .as_ref()
-            .map(|shown| shown.centered_element("htmlOverlay.error-text", colors.ink(1.0), px(12.), window, cx))
-    }
 }
 
 impl Focusable for PageView {
@@ -152,7 +130,7 @@ impl Render for PageView {
         let colors = self.page.colors();
         let poster = self.page.poster().clone();
         let content = self.content();
-        let error = self.error_text(&overlay, window, cx);
+        let error = self.error.element(&overlay, &colors, &self.focus, window, cx);
         let cover = panel::failure(&overlay, &colors, error, &poster)
             .or_else(|| panel::loading(&overlay, self.page.origin_host().as_deref(), &colors))
             .map(|cover| cover.capture_any_mouse_down(cx.listener(Self::cover_pressed)));

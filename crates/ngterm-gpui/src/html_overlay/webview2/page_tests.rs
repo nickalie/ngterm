@@ -631,6 +631,28 @@ fn a_press_on_the_panel_over_a_pane_page_takes_the_keyboard_and_the_split_focus(
     }
 }
 
+/// A page that loads again takes the keyboard back from its error text: the web view gets it with no click.
+#[gpui_kit::test]
+fn a_page_that_loads_again_takes_the_keyboard_of_its_error_text(cx: &mut TestAppContext) {
+    let mut failed = url_overlay();
+    failed.load_state = HtmlLoadState::Failed;
+    failed.load_error = Some("not found".to_owned());
+    let mut driven = driven(&failed);
+    let (element, cx) = mounted(&driven, cx);
+    cx.update(|_, cx| driven.show(cx));
+    cx.run_until_parked();
+    let text = cx.debug_bounds("html-failure-error").unwrap().center();
+    cx.simulate_click(text, gpui_kit::Modifiers::default());
+    cx.run_until_parked();
+    assert!(!cx.update(|window, cx| element.read(cx).focus().is_focused(window)));
+    driven.overlay.load_state = HtmlLoadState::Loaded;
+    driven.overlay.load_error = None;
+    cx.update(|_, cx| driven.show(cx));
+    cx.run_until_parked();
+    assert!(cx.update(|window, cx| element.read(cx).focus().is_focused(window)));
+    assert!(driven.page.laid_out.get().focused, "the web view gets the keyboard");
+}
+
 /// The element taking the keyboard other than by a click (the deck) reports nothing to the model.
 #[gpui_kit::test]
 fn the_elements_own_focus_in_reports_nothing(cx: &mut TestAppContext) {

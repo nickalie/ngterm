@@ -107,8 +107,7 @@ pub struct PageView {
     released: bool,
     /// Wakes the element from the renderer's threads when a dmabuf failed to import there.
     import_failed: async_channel::Sender<()>,
-    /// A failed load's error as selectable text (upstream's `.textSelection(.enabled)`).
-    error: Option<crate::selectable::Selectable>,
+    error: panel::ErrorText,
     _subscriptions: Vec<Subscription>,
 }
 
@@ -148,7 +147,7 @@ impl PageView {
             caret: None,
             released: false,
             import_failed,
-            error: None,
+            error: panel::ErrorText::default(),
             _subscriptions: vec![focused, blurred, hide_shown],
         }
     }
@@ -794,7 +793,7 @@ impl Render for PageView {
             .zip(self.bounds)
             .map(|(menu, bounds)| menus::element(menu, bounds, &colors, cx));
         let content = self.content(window, cx);
-        let error = self.error_text(&overlay, window, cx);
+        let error = self.error.element(&overlay, &colors, &self.focus, window, cx);
         let cover = match self
             .page
             .waits_for_engine()
@@ -839,28 +838,7 @@ impl PageView {
     /// The failed load's error the selectable text holds.
     #[cfg(test)]
     pub(super) fn error_shown(&self, cx: &App) -> Option<String> {
-        self.error.as_ref().map(|error| error.text(cx).to_string())
-    }
-
-    /// A failed load's error as selectable text, kept in step with the model's; `None` while the page did not fail.
-    fn error_text(
-        &mut self,
-        overlay: &ngterm_core::html::HtmlOverlay,
-        window: &mut Window,
-        cx: &mut App,
-    ) -> Option<gpui_kit::AnyElement> {
-        let error = overlay
-            .load_error
-            .as_deref()
-            .filter(|_| overlay.load_state == ngterm_core::html::HtmlLoadState::Failed)?;
-        match &self.error {
-            Some(shown) => shown.set(error, window, cx),
-            None => self.error = Some(crate::selectable::Selectable::lines(error, window, cx)),
-        }
-        let colors = self.page.colors();
-        self.error
-            .as_ref()
-            .map(|shown| shown.centered_element("htmlOverlay.error-text", colors.ink(1.0), px(12.), window, cx))
+        self.error.shown(cx)
     }
 }
 

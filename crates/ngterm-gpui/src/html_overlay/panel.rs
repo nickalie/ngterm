@@ -7,8 +7,8 @@ use gpui_kit::component::Sizable as _;
 use gpui_kit::component::spinner::Spinner;
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::{
-    AnyElement, App, Context, Div, Global, Hsla, InteractiveElement as _, IntoElement, ParentElement as _, Role,
-    SharedString, Stateful, StatefulInteractiveElement as _, Styled as _, Subscription, div, px, svg,
+    AnyElement, App, Context, Div, FocusHandle, Global, Hsla, InteractiveElement as _, IntoElement, ParentElement as _,
+    Role, SharedString, Stateful, StatefulInteractiveElement as _, Styled as _, Subscription, Window, div, px, svg,
 };
 use ngterm_core::app_actions::ActionEffect;
 use ngterm_core::chrome::FALLBACK_BACKGROUND;
@@ -20,6 +20,7 @@ use uuid::Uuid;
 
 use super::policy::{self, StripItem};
 use crate::chrome::button::Button;
+use crate::selectable::Selectable;
 use crate::state::{AppState, Poster, post};
 use crate::terminal::input::{self, KeyStroke};
 
@@ -415,6 +416,40 @@ pub fn act(id: Uuid, item: StripItem, poster: &Poster, cx: &mut App) {
     };
     if let Err(error) = super::navigate(id, navigation) {
         tracing::debug!(%error, "page navigation refused");
+    }
+}
+
+/// A failed load's error as selectable text (upstream's `.textSelection(.enabled)`), which a click gives the keyboard.
+#[derive(Default)]
+pub struct ErrorText(Option<Selectable>);
+
+impl ErrorText {
+    /// The text of `overlay`'s error, kept in step with the model's; `None` while the page did not fail. The keyboard
+    /// the text had goes back to `page` with it, or no element would get the keys of the page that loads again.
+    pub fn element(
+        &mut self,
+        overlay: &HtmlOverlay,
+        colors: &PanelColors,
+        page: &FocusHandle,
+        window: &mut Window,
+        cx: &mut App,
+    ) -> Option<AnyElement> {
+        let failed = overlay.load_state == HtmlLoadState::Failed;
+        let Some(error) = overlay.load_error.as_deref().filter(|_| failed) else {
+            if self.0.take().is_some_and(|text| text.is_focused(window, cx)) {
+                window.focus(page, cx);
+            }
+            return None;
+        };
+        let text = self.0.get_or_insert_with(|| Selectable::lines(error, window, cx));
+        text.set(error, window, cx);
+        Some(text.centered_element("htmlOverlay.error-text", colors.ink(1.0), px(12.), window, cx))
+    }
+
+    /// The error it shows.
+    #[cfg(test)]
+    pub(super) fn shown(&self, cx: &App) -> Option<String> {
+        self.0.as_ref().map(|text| text.text(cx).to_string())
     }
 }
 

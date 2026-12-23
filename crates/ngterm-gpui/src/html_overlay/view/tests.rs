@@ -1950,6 +1950,25 @@ fn the_error_text_of_a_failed_page_leaves_the_chords_and_the_close_keys(cx: &mut
     assert_eq!(harness.engine_keys(), []);
 }
 
+/// A page that loads again takes the keyboard back from its error text: the engine and the document get it with no click.
+#[gpui_kit::test]
+fn a_page_that_loads_again_takes_the_keyboard_of_its_error_text(cx: &mut TestAppContext) {
+    let (mut harness, _model, cx) = failed_viewer(cx);
+    harness.overlay.load_error = Some("not found".to_owned());
+    harness.show_load(ngterm_core::html::HtmlLoadState::Failed, cx);
+    let text = cx.debug_bounds("html-failure-error").unwrap().center();
+    cx.simulate_click(text, Modifiers::default());
+    cx.run_until_parked();
+    assert!(!cx.update(|window, cx| harness.element.read(cx).focus().is_focused(window)));
+    harness.web.take();
+    harness.overlay.load_error = None;
+    harness.show_load(ngterm_core::html::HtmlLoadState::Loaded, cx);
+    assert!(harness.web.take().contains(&Call::Focused(true)));
+    press_and_release("w", cx);
+    let w = u32::from('w');
+    assert_eq!(harness.engine_keys(), [(true, w), (false, w)]);
+}
+
 /// Upstream's `testAFailedViewerClosesOnlyOnItsOwnKeysAndSwallowsAnAppKitCancel`: a bare Esc or Ctrl+. closes a failed
 /// viewer, whose engine may run no script to report it; one with another modifier does not.
 #[gpui_kit::test]
