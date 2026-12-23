@@ -293,7 +293,7 @@ def test_a_programs_progress_draws_a_bar_under_its_name(ctl, ui, adapter):
         bar_left, bar_top, bar_width, bar_height = ui.frame(bar)
         assert top + height / 2 < bar_top and bar_top + bar_height <= top + height + 1, (ui.frame(row), ui.frame(bar))
         assert left <= bar_left and bar_left + bar_width <= left + width + 1, (ui.frame(row), ui.frame(bar))
-        program.write("\x1b]9;4;3\x07")
+        program.repeat("\x1b]9;4;3\x07")
         ui.find("session-progress", **_valued(adapter, "left: in progress"))
         program.write("\x1b]9;4;0\x07")
         ui.absent("session-progress")
@@ -304,46 +304,35 @@ def test_a_programs_progress_draws_a_bar_under_its_name(ctl, ui, adapter):
 @pytest.mark.since("0.46.0")
 @pytest.mark.covers("ui:session-progress", "session.focus", "session.scratch", "session.overlay.open")
 def test_the_row_shows_the_progress_of_the_terminal_on_top_only(ctl, ui):
-    """The left pane reports all the time; the right pane, the scratch and the overlay's program report nothing."""
+    """The left pane reports all the time, so its report never ends by its age. The right pane and the scratch report
+    nothing, and the overlay's program only after the first check."""
     sid = _new(ctl)
     try:
         left, overlay = RecordingProgram(ctl, ui), RecordingProgram(ctl, ui)
         assert_ok(ctl.request("session.type", sid, text=left.shell_line))
         assert_ok(ctl.request("session.split", sid, mode="on"))
         ctl.wait_mounted(sid, "left", "right")
-
-        def left_reports():
-            # a report ends 15 s after the last one
-            left.write("\x1b]9;4;1;42\x07")
-            report = {"pane": "left", "state": "set", "percent": 42}
-            ctl.wait_tree(lambda tree: report in find_session(tree, sid).get("progress", []))
-
-        def left_shows():
-            left_reports()
-            ui.find("session-progress")
-
-        def left_is_hidden():
-            left_reports()
-            ui.absent("session-progress")
-
         assert_ok(ctl.request("session.focus", sid, pane="left"))
-        left_shows()
+        left.repeat("\x1b]9;4;1;42\x07")
+        ui.find("session-progress")
         assert_ok(ctl.request("session.focus", sid, pane="right"))
-        left_is_hidden()
+        ui.absent("session-progress")
         assert_ok(ctl.request("session.focus", sid, pane="left"))
-        left_shows()
+        ui.find("session-progress")
         assert_ok(ctl.request("session.scratch", sid, mode="on"))
-        left_is_hidden()
+        ui.absent("session-progress")
         assert_ok(ctl.request("session.scratch", sid, mode="off"))
-        left_shows()
+        ui.find("session-progress")
         assert_ok(ctl.request("session.overlay.open", sid, command=overlay.command))
-        left_is_hidden()
-        overlay.write("\x1b]9;4;2\x07")
+        ui.absent("session-progress")
+        overlay.repeat("\x1b]9;4;2\x07")
         ui.find("session-progress")
         assert_ok(ctl.request("session.overlay.hide", sid))
-        left_shows()
+        # the hidden overlay still reports: without the left report the row is empty, so the next bar is the left one
         left.write("\x1b]9;4;0\x07")
         ui.absent("session-progress")
+        left.repeat("\x1b]9;4;1;42\x07")
+        ui.find("session-progress")
     finally:
         assert_ok(ctl.request("session.close", sid))
 

@@ -67,8 +67,8 @@ def test_a_programs_progress_shows_in_the_tree_until_it_ends(ctl, session):
     ctl.wait_mounted(session, "right")
     assert_ok(ctl.request("session.type", session, pane="right", text=program.shell_line))
 
-    def wait_reported(expected):
-        ctl.wait_tree(lambda tree: find_session(tree, session).get("progress") == expected)
+    def wait_reported(expected, **limit):
+        ctl.wait_tree(lambda tree: find_session(tree, session).get("progress") == expected, **limit)
 
     for sequence, report in (
         ("1;42", {"state": "set", "percent": 42}),
@@ -81,10 +81,11 @@ def test_a_programs_progress_shows_in_the_tree_until_it_ends(ctl, session):
         wait_reported([{"pane": "right", **report}])
     program.write("\x1b]9;4;0\x07")
     wait_reported(None)
-    program.write("\x1b]9;4;3\x07")
+    program.repeat("\x1b]9;4;3\x07")
     wait_reported([{"pane": "right", "state": "indeterminate"}])
     assert_ok(ctl.request("session.split.close", session))
-    wait_reported(None)
+    # with the 10 s that the close can take, less than the 15 s after which any report ends
+    wait_reported(None, timeout=4)
 
 
 @pytest.mark.since("0.46.0")
@@ -92,7 +93,7 @@ def test_a_programs_progress_shows_in_the_tree_until_it_ends(ctl, session):
 def test_progress_style_false_ends_the_reports_and_drops_later_ones(ctl, session):
     program = RecordingProgram(ctl, None)
     assert_ok(ctl.request("session.type", session, text=program.shell_line))
-    program.write("\x1b]9;4;3\x07")
+    program.repeat("\x1b]9;4;3\x07")
     reported = [{"pane": "left", "state": "indeterminate"}]
     ctl.wait_tree(lambda tree: find_session(tree, session).get("progress") == reported)
     config = ctl.instance.state_dir / "config" / "ghostty.conf"
@@ -100,7 +101,8 @@ def test_progress_style_false_ends_the_reports_and_drops_later_ones(ctl, session
     try:
         config.write_text(f"{original}\nprogress-style = false\n", encoding="utf-8")
         assert_ok(ctl.request("config.reload"))
-        ctl.wait_tree(lambda tree: "progress" not in find_session(tree, session))
+        # with the 10 s that the reload can take, less than the 15 s after which any report ends
+        ctl.wait_tree(lambda tree: "progress" not in find_session(tree, session), timeout=4)
         program.write("\x1b]9;4;1;5\x07\x1b]2;after-the-report\x07")
         # the title comes after the report, so the report was read by then
         ctl.wait_tree(lambda tree: find_session(tree, session).get("title") == "after-the-report")

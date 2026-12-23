@@ -431,7 +431,7 @@ def test_restart_ends_the_progress_of_the_old_program(live):
     sid = _live_session(live)
     program = RecordingProgram(live, None)
     assert_ok(live.request("session.restart", sid, pane="left", command=program.command))
-    program.write("\x1b]9;4;1;42\x07")
+    program.repeat("\x1b]9;4;1;42\x07")
     reported = [{"pane": "left", "state": "set", "percent": 42}]
     live.wait_tree(lambda tree: find_session(tree, sid).get("progress") == reported)
     assert_ok(live.request("session.restart", sid, pane="left", command=RESTART_COMMAND))
