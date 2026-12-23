@@ -32,10 +32,10 @@
 # later job unpacks travels as a tarball, so modes and symlinks survive; finished packages travel as plain files.
 #
 # Publishing also needs the full iOS test suite to be green on the release commit. The `ios-proof` job looks for an
-# ios.yml run that already proves it: a push or a run by hand, of exactly this commit, green in each job of the full
-# suite (scripts/ios-proof.py). When there is one, the log and the step summary name it, `ios-tests` is skipped and
-# `publish` accepts that run. When there is none, or the answer is not clear, the `ios-tests` job calls ios.yml with
-# `suite: full` (its lint, its Unit plan and the whole UI plan on the phone and the tablet, with the gate that fails a
+# ios.yml run that already proves it: a push, a run by hand or the nightly run on main, of exactly this commit, green in
+# each job of the full suite (scripts/ios-proof.py). When there is one, the log and the step summary name it,
+# `ios-tests` is skipped and `publish` accepts that run. When there is none, or the answer is not clear, the
+# `ios-tests` job calls ios.yml with `suite: full` (its lint, its Unit plan and the whole UI plan on the phone and the tablet, with the gate that fails a
 # test that passed only on its retry). It runs beside the builds, gets no secret and makes no release asset. A dry run
 # and a rehearsal skip both jobs. When `ios-tests` fails, `publish` does not run: fix the cause, or run its failed jobs
 # again for a flaky test (each such test also gets a fix, as on main).

@@ -6,7 +6,7 @@ as the output `run_id`, `ios-tests` is skipped, and scripts/release-legs.py lets
 finds none, it writes no output, and `ios-tests` runs the suite. A run is a proof only when:
 
 - it is a run of .github/workflows/ios.yml in this repository, for a commit of this repository (not of a fork);
-- its event is a push or a run by hand, never a pull request;
+- its event is a push, a run by hand, or the nightly run on main, never a pull request;
 - its head commit is exactly the release commit;
 - its newest attempt is completed with the conclusion `success`;
 - the jobs of that attempt are exactly the jobs of the full suite, and each has the conclusion `success`. The names of
@@ -34,7 +34,7 @@ import time
 from pathlib import Path
 
 WORKFLOW = ".github/workflows/ios.yml"
-EVENTS = {"push", "workflow_dispatch"}
+EVENTS = {"push", "workflow_dispatch", "schedule"}
 # the names of ios.yml's jobs, without the legs of its `ui` matrix
 JOBS = {"core", "core-tests", "unit-phone", "unit-tablet", "lint, archive, coverage", "results", "passed"}
 API_TRIES = 3
@@ -64,6 +64,8 @@ def run_problems(run, commit, repo):
                 if run.get(field) != value]
     if run.get("event") not in EVENTS:
         problems.append(f"event is {run.get('event')}")
+    if run.get("event") == "schedule" and run.get("head_branch") != "main":
+        problems.append(f"nightly run of the branch {run.get('head_branch')}, not main")
     for field in ("repository", "head_repository"):
         name = (run.get(field) or {}).get("full_name")
         if name != repo:
@@ -169,6 +171,10 @@ def self_test():
     found, lines = looked([good_run], {7: good_jobs})
     assert found == 7 and "https://github.com/o/r/actions/runs/7 " in lines[-1], lines
     assert looked([{**good_run, "event": "push"}], {7: good_jobs})[0] == 7
+    nightly = {**good_run, "event": "schedule", "head_branch": "main"}
+    assert looked([nightly], {7: good_jobs})[0] == 7
+    for branch in ("ci/x", None):
+        assert looked([{**nightly, "head_branch": branch}], {7: good_jobs})[0] is None, branch
     # an older proof stands behind a newer run that is none
     newer = {**good_run, "id": 8, "conclusion": "cancelled"}
     assert looked([newer, good_run], {7: good_jobs})[0] == 7
@@ -177,8 +183,8 @@ def self_test():
         {"path": ".github/workflows/ios-release.yml"},
         {"head_sha": "b" * 40},
         {"event": "pull_request"},
+        {"event": "pull_request", "head_branch": "main"},
         {"event": "pull_request_target"},
-        {"event": "schedule"},
         {"status": "in_progress", "conclusion": None},
         *({"conclusion": conclusion} for conclusion in ("failure", "cancelled", "timed_out", "skipped", "neutral")),
         {"repository": {"full_name": "x/r"}},

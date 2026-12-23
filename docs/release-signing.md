@@ -61,15 +61,15 @@ minisign key their source commit carries, `crates/ngterm-update/trust/minisign.p
 3. The run builds, signs and verifies every platform. No approval is necessary. `publish` also needs a green full iOS
    test suite on the tag's commit:
    - The `ios-proof` job (`scripts/ios-proof.py`) looks for a green full `ios.yml` run of exactly that commit. The run
-     must be a push or a run by hand in this repository, and each of its jobs and UI legs must be green. A smoke run
-     and a nightly run are no proof. If there is such a run, the log and the step summary name it, and `ios-tests` is
-     skipped.
+     must be a push, a run by hand or the nightly run on main, in this repository. Each of its jobs and UI legs must be
+     green. A smoke run and a run of a pull request are no proof. If there is such a run, the log and the step summary
+     name it, and `ios-tests` is skipped.
    - If there is no such run, or the answer of the API is not clear, the `ios-tests` job runs the suite (`ios.yml` with
      `suite: full`) beside the builds, and `publish` waits for it. If a UI test fails or passes only on its retry,
      nothing is published: fix the cause, or run the failed jobs again for a flaky test.
 
-   To save the time of a second run, start the full suite by hand (`gh workflow run ios --ref main`) and push the tag
-   when it is green.
+   To save the time of a second run, push the tag when the commit has a green full run: the nightly run, or one that you
+   start by hand (`gh workflow run ios --ref main`).
 4. When `publish` succeeds, the release is out of draft. A failure anywhere before `publish` publishes nothing.
    `publish` needs each job to succeed, and each leg of each matrix job too (`linux`, `macos-build` and
    `macos-verify`, one leg per architecture). Only `ios-tests` can be skipped, and only when `ios-proof` names a run.
