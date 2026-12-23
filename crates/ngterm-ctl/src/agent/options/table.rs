@@ -137,14 +137,15 @@ static CLAUDE: LazyLock<[Spec; 41]> = LazyLock::new(|| {
     ]
 });
 
-static CODEX: LazyLock<[Spec; 19]> = LazyLock::new(|| {
+static CODEX: LazyLock<[Spec; 20]> = LazyLock::new(|| {
     [
         spec(&["-m", "--model"], Takes::One, Keep::Once),
         SANDBOX,
         APPROVALS,
         spec(&["--approve-for-me"], Takes::Nothing, Keep::Once),
         spec(
-            &["--dangerously-bypass-approvals-and-sandbox"],
+            // the short name is not in the help
+            &["--dangerously-bypass-approvals-and-sandbox", "--yolo"],
             Takes::Nothing,
             Keep::Once,
         ),
@@ -157,6 +158,8 @@ static CODEX: LazyLock<[Spec; 19]> = LazyLock::new(|| {
         limit(&["-C", "--cd"], Takes::One, Keep::Never),
         limit(&["--enable"], Takes::One, Keep::Never),
         limit(&["--disable"], Takes::One, Keep::Never),
+        // without it, a hook that denies commands and that the user did not trust does not run
+        limit(&["--dangerously-bypass-hook-trust"], Takes::Nothing, Keep::Never),
         spec(&["--remote"], Takes::One, Keep::Never),
         spec(&["--remote-auth-token-env"], Takes::One, Keep::Never),
         spec(&["--env"], Takes::One, Keep::Never),
@@ -166,7 +169,6 @@ static CODEX: LazyLock<[Spec; 19]> = LazyLock::new(|| {
                 "--no-daemon",
                 "--no-alt-screen",
                 "--strict-config",
-                "--dangerously-bypass-hook-trust",
                 "--last",
                 "--all",
                 "--include-non-interactive",

@@ -26,7 +26,12 @@
 # read or a pin that ngterm refuses, the pin has no options. The permission mode of a prompt's payload and the model of
 # a /clear or a compaction replace those of the argv, as the user can change them in the agent. They belong to the
 # process: a compaction keeps them, a /clear or a /resume hands them from the end of one conversation to the start of the
-# next in a file of the pane, and any other start begins with those of its own argv.
+# next in a file of the pane, and any other start begins with those of its own argv. A conversation that ended in plan
+# mode comes back in plan mode from a /resume, which no payload tells before its first prompt. Until then the pin has the
+# default mode, or plan mode if Claude Code was in it.
+#
+# `claude --resume` opens a background session that still runs, but it refuses to with options. The pin of a job thus
+# tries `claude attach <job>` between its two commands.
 #
 # On POSIX, a Claude launched through ngswap instead pins helper-generated resume and fresh commands that preserve
 # its account and configuration. This branch needs python3 and ngswap's ngswap-session.py recipe, configurable via
@@ -173,7 +178,8 @@ agent_options() {
 
 # Pins conversation $1. $2 names the ngswap slot of its descriptor, and the rest is a condition for `session restore`.
 pin_claude() {
-  local id=$1 name=$2
+  local id=$1 name=$2 job=${CLAUDE_JOB_DIR##*[/\\]}
+  [[ $job =~ ^[0-9A-Za-z_][0-9A-Za-z_-]{0,15}$ ]] || job=
   shift 2
   if [ "${NGSWAP_RUN_PROVIDER:-}" = claude ] || {
     [ -z "${NGSWAP_RUN_PROVIDER:-}" ] && [ -n "${NGSWAP_DEFAULT_ROOT:-}" ]
@@ -181,7 +187,7 @@ pin_claude() {
     # A bare restore pin loses the account just as a bare companion launch
     # does. Prepare both paths in this hook's still-correct environment.
     local launcher resume_command fresh_command slot word
-    local options=() fresh=()
+    local options=() fresh=() attach_command=
     while IFS= read -r -d '' word; do options+=("$word"); done < <(agent_options --null)
     [ "${#options[@]}" -gt 0 ] && fresh=(-- "${options[@]}")
     launcher="${NGSWAP_SESSION_HELPER:-${XDG_CONFIG_HOME:-$HOME/.config}/ngterm/ngswap-profile/ngswap-session.py}"
@@ -190,12 +196,15 @@ pin_claude() {
       "${options[@]+"${options[@]}"}") || return 0
     fresh_command=$(python3 "$launcher" prepare --provider claude --slot "$slot:fresh" \
       "${fresh[@]+"${fresh[@]}"}") || return 0
-    restore "$resume_command || $fresh_command" "$@"
+    if [ -n "$job" ] && [ "${#options[@]}" -gt 0 ]; then
+      attach_command=$(python3 "$launcher" prepare --provider claude --slot "$slot:attach" -- attach "$job")
+    fi
+    restore "$resume_command ||${attach_command:+ $attach_command ||} $fresh_command" "$@"
   else
     local options
     options=$(agent_options)
     if [ -n "$options" ]; then
-      restore "claude --resume $id $options || claude $options" "$@" && return 0
+      restore "claude --resume $id $options ||${job:+ claude attach $job ||} claude $options" "$@" && return 0
     fi
     restore "claude --resume $id || claude" "$@"
   fi
@@ -214,6 +223,10 @@ claude_hook() {
       case "$source" in
         compact) read_state "$file" ;;
         startup) ;;
+        resume)
+          # the conversation can be in plan mode now
+          read_state "$(handover_file)" && [ "$mode" != plan ] && mode=default
+          ;;
         *) read_state "$(handover_file)" ;;
       esac
       rm -f -- "$(handover_file)"

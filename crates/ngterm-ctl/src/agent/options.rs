@@ -11,21 +11,23 @@
 //! - An agent never comes back with more access than before. When an option that can hold a limit is left out (an inline
 //!   `--settings`, or an option that the list does not know), so is each mode that gives access ([`gives_access`]).
 //!   Claude Code then gets its default mode by name, because the settings of the user can name another one, and so does a
-//!   Codex with a profile, because the file of the profile can.
+//!   Codex with a profile, unless the file of the profile limits it ([`profile`]).
 //! - The pin has the options two times and is at most [`MAX_PIN_BYTES`] long. Options that are too long, or that the shell
 //!   has no quotes for, are printed without the ones that name files and directories, then without the limits too, else
 //!   not at all.
 
+mod profile;
 mod table;
 
-use std::path::Path;
+use std::path::{Component, Path, PathBuf};
 
 use ngterm_core::agent_chat::AgentKind;
 use ngterm_core::command_restore::{MAX_PIN_BYTES, has_control_character, shell_quoted_line};
 use ngterm_core::pane_env::SHELL_VARIABLE;
-use ngterm_core::paths::Env;
+use ngterm_core::paths::{Env, home_dir};
 use ngterm_core::shell_dialect::{ShellDialect, fish_quoted, powershell_quoted};
 
+use self::profile::{Approvals, Profile};
 use self::table::{Keep, Spec, Takes};
 use super::parse_agent;
 use super::process::{argv_of, parent_of};
@@ -35,9 +37,9 @@ use crate::Failure;
 /// agent runs a hook with.
 const ANCESTORS: usize = 10;
 
-/// What a pin has beside two times the options, for the longest one: `codex resume <id> --no-daemon ; if ($LASTEXITCODE
-/// -ne 0) { codex --no-daemon  }`.
-const PIN_FRAME: usize = 112;
+/// What a pin has beside two times the options, for the longest one, that of a background job: `claude --resume <id> ; if
+/// (-not $?) { claude attach <job>; if (-not $?) { claude  } }`, with a job of 16 characters.
+const PIN_FRAME: usize = 128;
 
 /// The programs that run an agent as a script.
 const RUNTIMES: [&str; 5] = ["node", "bun", "deno", "python3", "python"];
@@ -118,7 +120,8 @@ impl Options {
         let Some(argv) = agent_argv(agent, std::process::id(), argv_of, parent_of) else {
             return Ok(());
         };
-        let kept = self.kept(agent, &argv);
+        let place = Place::of(env);
+        let kept = self.kept(agent, &argv, &place);
         let shell = env
             .var(SHELL_VARIABLE)
             .map(|shell| shell.to_string_lossy().into_owned());
@@ -127,7 +130,7 @@ impl Options {
                 .flat_map(Kept::words)
                 .fold(String::new(), |text, word| text + &word + "\0")
         } else {
-            text(agent, &kept, Quoting::of(shell.as_deref())).unwrap_or_default()
+            text(agent, &kept, &place, Quoting::of(shell.as_deref())).unwrap_or_default()
         };
         // a hook that is gone needs no answer
         let _ = std::io::stdout().write_all(text.as_bytes());
@@ -135,24 +138,42 @@ impl Options {
     }
 
     /// The options to repeat, of an agent with the arguments `argv` (its program not among them).
-    fn kept(&self, agent: AgentKind, argv: &[String]) -> Vec<Kept> {
+    fn kept(&self, agent: AgentKind, argv: &[String], place: &Place) -> Vec<Kept> {
         let given = |value: &Option<String>| value.clone().filter(|value| !value.is_empty());
-        let (mut kept, mut unlimited) = options(table::of(agent), argv);
+        let (mut kept, mut unlimited) = options(table::of(agent), argv, &place.directory);
         if agent == AgentKind::Codex {
             unlimited |= safe_overrides(&mut kept);
         }
         match (agent, given(&self.permission_mode)) {
             (AgentKind::Claude, Some(mode)) => set_mode(&mut kept, &mode),
-            (AgentKind::Codex, Some(mode)) if mode == "default" => ask_again(&mut kept),
+            (AgentKind::Codex, Some(mode)) if mode == "default" => ask_again(&mut kept, place),
             _ => {}
         }
         if let Some(model) = given(&self.model) {
             set_model(&mut kept, &model);
         }
         if unlimited {
-            drop_access(agent, &mut kept);
+            drop_access(agent, &mut kept, place);
         }
         kept
+    }
+}
+
+/// Where the agent runs.
+#[derive(Debug, Clone)]
+struct Place {
+    directory: PathBuf,
+    codex_home: PathBuf,
+}
+
+impl Place {
+    fn of(env: &dyn Env) -> Self {
+        let codex_home = env.var("CODEX_HOME").filter(|home| !home.is_empty());
+        Self {
+            // a directory that is gone holds no lasting file
+            directory: std::env::current_dir().unwrap_or_else(|_| std::env::temp_dir()),
+            codex_home: codex_home.map_or_else(|| home_dir(env).unwrap_or_default().join(".codex"), PathBuf::from),
+        }
     }
 }
 
@@ -243,7 +264,7 @@ fn program_name(program: &str) -> &str {
 
 /// The options of `table` in `argv` that are repeated, read as the agent reads them: up to `--`, a value never taken for an
 /// option, and the last one of an option that counts once. Also whether one that can hold a limit is left out.
-fn options(table: &'static [Spec], argv: &[String]) -> (Vec<Kept>, bool) {
+fn options(table: &'static [Spec], argv: &[String], directory: &Path) -> (Vec<Kept>, bool) {
     let mut kept: Vec<Kept> = Vec::new();
     let mut unlimited = false;
     let mut words = argv
@@ -266,7 +287,7 @@ fn options(table: &'static [Spec], argv: &[String]) -> (Vec<Kept>, bool) {
             }
         }
         match spec.keep {
-            Keep::File => values.retain(|value| is_lasting_file(value)),
+            Keep::File => values.retain(|value| is_lasting_file(value, directory)),
             Keep::Sources => values.retain(|value| names_sources(value)),
             Keep::Never | Keep::Once | Keep::Each | Keep::Directory => {}
         }
@@ -293,10 +314,14 @@ fn names_sources(value: &str) -> bool {
             .all(|source| ["user", "project", "local"].contains(&source.trim()))
 }
 
+/// Whether Codex asks the user under the approval policy `policy`.
+fn asks(policy: &str) -> bool {
+    ["on-request", "untrusted"].contains(&policy)
+}
+
 /// Whether the agent does more with `option` before it asks the user.
 fn gives_access(option: &Kept) -> bool {
     let value = option.values.first().map_or("", String::as_str);
-    let asks = |policy: &str| ["on-request", "untrusted"].contains(&policy);
     match option.spec.names[0] {
         "--dangerously-skip-permissions"
         | "--allow-dangerously-skip-permissions"
@@ -315,14 +340,23 @@ fn gives_access(option: &Kept) -> bool {
 }
 
 /// Leaves out what gives access, for an agent that comes back without one of its limits.
-fn drop_access(agent: AgentKind, kept: &mut Vec<Kept>) {
+fn drop_access(agent: AgentKind, kept: &mut Vec<Kept>, place: &Place) {
     kept.retain(|option| !gives_access(option));
     if agent == AgentKind::Claude {
         name_if_absent(kept, &table::MODE, "", "default");
-    } else if kept.iter().any(|option| option.is("--profile")) {
-        name_if_absent(kept, &table::APPROVALS, "approval_policy=", "on-request");
-        name_if_absent(kept, &table::SANDBOX, "sandbox_mode=", "read-only");
+    } else if let Some(profile) = profile_of(kept, place) {
+        if profile.approvals != Approvals::Asks {
+            name_if_absent(kept, &table::APPROVALS, "approval_policy=", "on-request");
+        }
+        if !profile.has_permissions {
+            name_if_absent(kept, &table::SANDBOX, "sandbox_mode=", "read-only");
+        }
     }
+}
+
+fn profile_of(kept: &[Kept], place: &Place) -> Option<Profile> {
+    let option = kept.iter().find(|option| option.is("--profile"))?;
+    Some(Profile::read(&place.codex_home, &option.values[0]))
 }
 
 /// Adds `spec` with `value` when neither it nor a `-c` of Codex that starts with `setting` is there.
@@ -334,28 +368,52 @@ fn name_if_absent(kept: &mut Vec<Kept>, spec: &'static Spec, setting: &str, valu
     }
 }
 
-/// Codex asks for approvals now. When its command line says never to ask, the user changed that, and most likely the
-/// sandbox with it, which the payload does not tell.
-fn ask_again(kept: &mut Vec<Kept>) {
+/// Codex asks for approvals now. When its command line or its profile says never to ask, the user changed that, and most
+/// likely the sandbox with it, which the payload does not tell.
+fn ask_again(kept: &mut Vec<Kept>, place: &Place) {
     let never_asks = |option: &Kept| match option.spec.names[0] {
-        "--dangerously-bypass-approvals-and-sandbox" => true,
-        "-a" => option.values[0] == "never",
-        "-c" => option.values[0] == "approval_policy=never",
-        _ => false,
+        "--dangerously-bypass-approvals-and-sandbox" => Some(true),
+        "--approve-for-me" => Some(false),
+        "-a" => Some(option.values[0] == "never"),
+        "-c" => option.values[0]
+            .strip_prefix("approval_policy=")
+            .map(|policy| policy == "never"),
+        _ => None,
     };
-    if kept.iter().any(never_asks) {
-        kept.retain(|option| !gives_access(option));
-        name_if_absent(kept, &table::APPROVALS, "approval_policy=", "on-request");
+    let named: Vec<bool> = kept.iter().filter_map(never_asks).collect();
+    let profile = profile_of(kept, place);
+    let by_profile = named.is_empty() && profile.is_some_and(|profile| profile.approvals == Approvals::Off);
+    if by_profile || named.contains(&true) {
+        drop_access(AgentKind::Codex, kept, place);
+        if profile.is_none() {
+            name_if_absent(kept, &table::APPROVALS, "approval_policy=", "on-request");
+        }
     }
 }
 
-/// Whether the value of an option that takes a file or JSON is the path of a file that a reboot leaves.
-fn is_lasting_file(value: &str) -> bool {
-    let path = Path::new(value);
+/// Whether the value of an option that takes a file or JSON is the path of a file that a reboot leaves, for an agent in
+/// `directory`.
+fn is_lasting_file(value: &str, directory: &Path) -> bool {
+    let passes = |path: &Path| {
+        path.starts_with(std::env::temp_dir()) || PASSING.iter().any(|directory| path.starts_with(directory))
+    };
     !value.trim().is_empty()
         && !value.contains(['{', '}', '"'])
-        && !path.starts_with(std::env::temp_dir())
-        && !PASSING.iter().any(|directory| path.starts_with(directory))
+        && !passes(Path::new(value))
+        && !passes(&without_dots(&directory.join(value)))
+}
+
+fn without_dots(path: &Path) -> PathBuf {
+    path.components().fold(PathBuf::new(), |mut path, component| {
+        match component {
+            Component::CurDir => {}
+            Component::ParentDir => {
+                path.pop();
+            }
+            other => path.push(other),
+        }
+        path
+    })
 }
 
 /// Leaves only the `-c` options of [`SAFE_KEYS`]. A provider that other `-c` options define is not repeated, and a model
@@ -460,7 +518,7 @@ fn set_model(kept: &mut [Kept], model: &str) {
 }
 
 /// `kept` as text for a pin. When it does not fit, first its files and directories go, then its other limits.
-fn text(agent: AgentKind, kept: &[Kept], quoting: Quoting) -> Option<String> {
+fn text(agent: AgentKind, kept: &[Kept], place: &Place, quoting: Quoting) -> Option<String> {
     let line = |kept: &[Kept]| {
         let words: Option<Vec<String>> = kept
             .iter()
@@ -474,7 +532,7 @@ fn text(agent: AgentKind, kept: &[Kept], quoting: Quoting) -> Option<String> {
     let without = |goes: fn(&Spec) -> bool| {
         let (gone, mut rest): (Vec<Kept>, Vec<Kept>) = kept.iter().cloned().partition(|option| goes(option.spec));
         if gone.iter().any(|option| option.spec.limits) {
-            drop_access(agent, &mut rest);
+            drop_access(agent, &mut rest, place);
         }
         rest
     };

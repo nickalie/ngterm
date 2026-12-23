@@ -493,16 +493,18 @@ fn a_prompt_in_another_permission_mode_changes_the_claude_pin() {
     }
 }
 
-/// The mode of the last prompt belongs to the process: a /clear and a /resume keep it, and a new process, also one that
-/// resumes the conversation of a killed one, has that of its own argv.
+/// The mode of the last prompt belongs to the process: a /clear keeps it, and a new process, also one that resumes the
+/// conversation of a killed one, has that of its own argv. After a /resume the conversation can be in plan mode, so the pin
+/// has a mode that gives no access.
 #[test]
 fn the_mode_of_a_prompt_stays_with_the_process_of_claude() {
     const NEXT: &str = "2897645c-5554-4c74-ab67-20ec0af2f264";
     let mode = "claude --permission-mode bypassPermissions --model claude-opus-5-6";
+    let asks = "claude --permission-mode default --model claude-opus-5-6";
     for shell in Bench::shells() {
         for (end, source, expected) in [
             (Some("clear"), "clear", mode),
-            (Some("resume"), "resume", mode),
+            (Some("resume"), "resume", asks),
             (Some("clear"), "startup", "claude"),
             (Some("other"), "resume", "claude"),
             (Some("prompt_input_exit"), "resume", "claude"),
@@ -530,17 +532,61 @@ fn the_mode_of_a_prompt_stays_with_the_process_of_claude() {
                 }
                 let case = format!("{shell}: {end:?}, then {source} of {next}");
                 assert_eq!(run("start", &start(source, "").replace(ID, next)), [expected], "{case}");
-                run(
-                    "end",
-                    &claude_payload("SessionEnd", r#","reason":"other""#).replace(ID, next),
-                );
-                assert_eq!(
-                    run("start", &start("resume", "").replace(ID, next)),
-                    ["claude"],
-                    "{case}, then a new one"
-                );
+                let ended = claude_payload("SessionEnd", r#","reason":"other""#).replace(ID, next);
+                for end in [None, Some(ended)] {
+                    let _ = end.as_ref().map(|payload| run("end", payload));
+                    assert_eq!(
+                        run("start", &start("resume", "").replace(ID, next)),
+                        ["claude"],
+                        "{case}, then {end:?} and a new one"
+                    );
+                }
             }
         }
+    }
+}
+
+#[test]
+fn a_resume_in_plan_mode_stays_in_it_and_the_next_prompt_tells_the_mode() {
+    for shell in Bench::shells() {
+        let bench = Bench::new().with_options("--x");
+        let run = |event: &str, payload: &str| {
+            Bench::run_one(bench.command(shell, &[CLI], &[], &["claude", event]), payload);
+            bench.take_options_calls()
+        };
+        let resume = claude_payload("SessionStart", r#","source":"resume""#);
+        let switch = claude_payload("SessionEnd", r#","reason":"resume""#);
+        let prompt = |mode: &str| claude_payload("UserPromptSubmit", &format!(r#","permission_mode":"{mode}""#));
+        run("start", &resume);
+        for (mode, pinned) in [("plan", "plan"), ("acceptEdits", "default")] {
+            run("prompt", &prompt(mode));
+            run("end", &switch);
+            let expected = format!("claude --permission-mode {pinned}");
+            assert_eq!(run("start", &resume), [expected], "{shell}: {mode}");
+        }
+        let expected = ["claude --permission-mode acceptEdits"];
+        assert_eq!(run("prompt", &prompt("acceptEdits")), expected, "{shell}");
+    }
+}
+
+/// `claude --resume` with options refuses a background session that still runs.
+#[test]
+fn the_pin_of_a_background_job_with_options_can_attach_to_it() {
+    let start = claude_payload("SessionStart", r#","source":"resume""#);
+    let vars = |dir| [CLI, ("NGTERM_AGENT_LOCATED", "1"), ("CLAUDE_JOB_DIR", dir)];
+    let line = if cfg!(windows) {
+        format!("claude --resume {ID} --x; if (-not $?) {{ claude attach 0b0b0b0b; if (-not $?) {{ claude --x }} }}")
+    } else {
+        format!("claude --resume {ID} --x || claude attach 0b0b0b0b || claude --x")
+    };
+    for (options, dir, expected) in [
+        ("--x", "/home/u/.claude/jobs/0b0b0b0b", line),
+        ("--x", "/home/u/.claude/jobs/x;y", resume_line_with(" --x")),
+        ("", "/home/u/.claude/jobs/0b0b0b0b", resume_line()),
+    ] {
+        let bench = Bench::new().with_options(options);
+        bench.claude("start", &start, &vars(dir));
+        assert_eq!(bench.calls(), [pin(&expected)], "{options:?} in {dir}");
     }
 }
 
@@ -602,6 +648,15 @@ fn an_ngswap_pin_gives_the_options_to_both_descriptors() {
     let words = "--model|opus|--add-dir|/a b";
     assert_eq!(calls, [pin(&format!("--|--resume|{ID}|{words} || --|{words}"))]);
     assert_eq!(bench.take_options_calls(), ["claude --null"]);
+
+    let job = [("NGTERM_AGENT_LOCATED", "1"), ("CLAUDE_JOB_DIR", "/jobs/0b0b0b0b")];
+    bench.claude(
+        "start",
+        &claude_payload("SessionStart", ""),
+        &[&vars[..], &job].concat(),
+    );
+    let line = format!("--|--resume|{ID}|{words} || --|attach|0b0b0b0b || --|{words}");
+    assert_eq!(bench.calls().last(), Some(&pin(&line)));
 }
 
 /// A background job's hook would look for its pane at each prompt, for nothing.

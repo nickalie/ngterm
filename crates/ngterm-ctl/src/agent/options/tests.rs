@@ -19,11 +19,19 @@ fn command(words: &[&str]) -> Options {
     options
 }
 
-/// What a zsh pane's pin repeats of an agent started with `words`, with `now` from the payload of the hook.
-fn repeated_now(agent: AgentKind, now: &[&str], words: &[&str]) -> String {
+/// What a zsh pane's pin repeats of an agent started with `words` at `place`, with `now` from the payload of the hook.
+fn repeated_at(place: &Place, agent: AgentKind, now: &[&str], words: &[&str]) -> String {
     let command = command(&[&[agent.name()], now].concat());
     let quoting = Quoting::of(Some("/bin/zsh"));
-    text(agent, &command.kept(agent, &argv(words)), quoting).unwrap_or_default()
+    text(agent, &command.kept(agent, &argv(words), place), place, quoting).unwrap_or_default()
+}
+
+fn repeated_now(agent: AgentKind, now: &[&str], words: &[&str]) -> String {
+    let place = Place {
+        directory: std::env::current_dir().unwrap(),
+        codex_home: "/nonexistent".into(),
+    };
+    repeated_at(&place, agent, now, words)
 }
 
 fn repeated(agent: AgentKind, words: &[&str]) -> String {
@@ -89,6 +97,7 @@ fn codex_keeps_its_model_its_sandbox_and_its_approvals() {
             "--dangerously-bypass-approvals-and-sandbox --add-dir '/a b'",
         ),
         (&["--approve-for-me"], "--approve-for-me"),
+        (&["--yolo", "-p", "work"], "--yolo -p work"),
         (
             &["--oss", "--local-provider", "ollama", "-m", "gpt-oss:20b"],
             "--oss --local-provider ollama -m gpt-oss:20b",
@@ -200,6 +209,24 @@ fn a_file_that_a_reboot_removes_is_not_repeated() {
 }
 
 #[test]
+fn a_relative_path_counts_from_the_directory_of_the_agent() {
+    let at = |directory: PathBuf, words: &[&str]| {
+        let place = Place {
+            directory,
+            codex_home: PathBuf::new(),
+        };
+        repeated_at(&place, Claude, &[], words)
+    };
+    let work = std::env::temp_dir().join("work");
+    for words in [["--plugin-dir", "./guard"], ["--settings", "../s.json"]] {
+        let words = [&words[..], &["--dangerously-skip-permissions"]].concat();
+        assert_eq!(at(work.clone(), &words), "--permission-mode default", "{words:?}");
+    }
+    let lasting = std::env::current_dir().unwrap();
+    assert_eq!(at(lasting, &["--settings", "../s.json"]), "--settings ../s.json");
+}
+
+#[test]
 fn a_model_does_not_go_without_the_provider_that_defines_it() {
     assert_eq!(
         repeated(Codex, &["-c", "model_provider=corp", "-m", "corp-1"]),
@@ -290,6 +317,7 @@ fn codex_that_asks_again_does_not_come_back_with_approvals_off() {
         (&["-a", "never", "-s", "danger-full-access"], "default", "-a on-request"),
         (&["-c", "approval_policy=\"never\""], "default", "-a on-request"),
         (&[bypass, "-m", "gpt-6"], "default", "-m gpt-6 -a on-request"),
+        (&["--yolo"], "default", "-a on-request"),
         (&[bypass], "bypassPermissions", bypass),
         (&["-a", "never"], "", "-a never"),
         (&["-a", "on-request"], "default", "-a on-request"),
@@ -463,6 +491,7 @@ fn codex_without_a_limit_comes_back_with_no_mode_that_gives_access() {
         &["-c", "sandbox_workspace_write.network_access=false"][..],
         &["-c", "mcp_servers.x.disabled_tools=[\"y\"]"],
         &["--disable", "shell_tool"],
+        &["--dangerously-bypass-hook-trust"],
         &["--enable", "x"],
         &["-C", "/a"],
         &["--worktree"],
@@ -508,6 +537,85 @@ fn codex_with_a_profile_and_without_a_limit_comes_back_in_modes_that_ask() {
         assert_eq!(repeated(Codex, &words), expected, "{words:?}");
     }
     assert_eq!(repeated(Codex, &["-p", "yolo"]), "-p yolo");
+}
+
+/// The pin repeats the profile, so its file counts as the command line does.
+#[test]
+fn the_profile_of_a_codex_that_asks_does_not_give_its_access_back() {
+    const YOLO: &str = "approval_policy = \"never\"\nsandbox_mode = \"danger-full-access\"";
+    const STRICT: &str = "approval_policy = \"untrusted\"\ndefault_permissions = \"no-secrets\"";
+    const ASKING: &str = "-p x -a on-request -s read-only";
+    let asks = &["--permission-mode", "default"][..];
+    let lost = &["--disable", "shell_tool"][..];
+    for (profile, base, now, words, expected) in [
+        (Some(YOLO), "", asks, &[][..], ASKING),
+        (Some(YOLO), "", asks, &["-a", "never"], ASKING),
+        (
+            Some(YOLO),
+            "",
+            asks,
+            &["-a", "never", "-s", "danger-full-access"],
+            ASKING,
+        ),
+        (Some(YOLO), "", asks, &["--yolo"], ASKING),
+        (Some(YOLO), "", asks, &["-a", "on-request"], "-p x -a on-request"),
+        (
+            Some(YOLO),
+            "",
+            asks,
+            &["-c", "approval_policy=untrusted"],
+            "-p x -c 'approval_policy=untrusted'",
+        ),
+        (Some(YOLO), "", &[], &[], "-p x"),
+        (Some(""), YOLO, asks, &[], ASKING),
+        (Some(""), "", asks, &[], "-p x"),
+        (Some("model = \"gpt-6\""), "", asks, &["-a", "never"], ASKING),
+        (None, "", asks, &[], ASKING),
+        (Some("no toml"), "", asks, &[], ASKING),
+        (Some(""), "no toml", asks, &[], ASKING),
+        (Some(STRICT), YOLO, asks, &[], "-p x"),
+        (Some(STRICT), "", asks, &["-a", "never"], "-p x"),
+        (Some(STRICT), "", &[], lost, "-p x"),
+        (
+            Some(""),
+            "default_permissions = \"no-secrets\"",
+            &[],
+            lost,
+            "-p x -a on-request",
+        ),
+        (Some(STRICT), YOLO, &[], lost, "-p x -s read-only"),
+        (
+            Some("default_permissions = \":danger-full-access\""),
+            "",
+            &[],
+            lost,
+            ASKING,
+        ),
+    ] {
+        let home = tempfile::tempdir().unwrap();
+        if let Some(profile) = profile {
+            std::fs::write(home.path().join("x.config.toml"), profile).unwrap();
+        }
+        if !base.is_empty() {
+            std::fs::write(home.path().join("config.toml"), base).unwrap();
+        }
+        let place = Place {
+            directory: PathBuf::new(),
+            codex_home: home.path().to_owned(),
+        };
+        let words = [&["-p", "x"][..], words].concat();
+        let case = format!("{words:?} {now:?} with {profile:?} over {base:?}");
+        assert_eq!(repeated_at(&place, Codex, now, &words), expected, "{case}");
+    }
+}
+
+#[test]
+fn the_configuration_of_codex_is_in_its_own_home_or_that_of_the_user() {
+    use ngterm_core::paths::MapEnv;
+    let home = |env: MapEnv| Place::of(&env).codex_home;
+    let user = MapEnv::default().with_passwd_home("/home/u");
+    assert_eq!(home(user.clone()), Path::new("/home/u/.codex"));
+    assert_eq!(home(user.with("CODEX_HOME", "/c")), Path::new("/c"));
 }
 
 #[test]

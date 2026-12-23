@@ -136,11 +136,14 @@ function Send-AgentHook([string] $agentEvent) {
 }
 
 # The line that resumes conversation $id, else starts a new Claude Code, both with $options (each after a space), for the
-# shell that will run it.
+# shell that will run it. With options, the line of a background job attaches to the job between the two.
 function Get-ClaudeLine([string] $id, [string] $options) {
   $shell = ($env:NGTERM_SHELL -split '[/\\]')[-1]
-  if ($shell -and $shell -notmatch '^(pwsh|powershell)') { return "claude --resume $id$options || claude$options" }
-  return "claude --resume $id$options; if (-not `$?) { claude$options }"
+  $job = if ($options) { ("$env:CLAUDE_JOB_DIR" -split '[/\\]')[-1] }
+  $commands = @("claude --resume $id$options")
+  if ($job -cmatch '^[0-9A-Za-z_][0-9A-Za-z_-]{0,15}$') { $commands += "claude attach $job" }
+  if ($shell -and $shell -notmatch '^(pwsh|powershell)') { return ($commands + "claude$options") -join ' || ' }
+  return ($commands -join '; if (-not $?) { ') + "; if (-not `$?) { claude$options" + (' }' * $commands.Count)
 }
 
 # What the pin of conversation $id was made with: `new` until its first prompt, the permission mode and the model.
@@ -206,6 +209,10 @@ function Invoke-ClaudeHook {
       $handover = Get-HandoverFile
       $from = switch -CaseSensitive ($source) { 'compact' { $file } 'startup' { '' } default { $handover } }
       $state = Read-State $from
+      # a /resume, whose conversation can be in plan mode now
+      if ($source -ceq 'resume' -and $state.mode -cne 'plan' -and (Test-Path -LiteralPath $handover)) {
+        $state.mode = 'default'
+      }
       Remove-Item -LiteralPath $handover -Force -ErrorAction SilentlyContinue
       $mode = Get-StringField 'permission_mode'
       if ($mode) { $state.mode = $mode }

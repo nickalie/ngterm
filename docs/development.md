@@ -81,9 +81,12 @@ Linux build unless it names another OS.
   the list are not repeated. A value that can hold a secret is not repeated: `--settings` and `--mcp-config` go only
   with a file path, and `-c` only with a safe key. A file in a temporary directory is left out, because a reboot can
   remove it. For Claude Code, the permission mode of the last prompt replaces the one of the command line, and so does
-  the model that the hook gets after `/clear` or a compaction. Both stay after a `/clear` or a `/resume`, and a new
-  process starts with those of its own command line. For Codex, the payload tells only if it asks for approvals. If it
-  does and the command line turns them off, the pin has `-a on-request`, and no `-s danger-full-access`. If the command
+  the model that the hook gets after `/clear` or a compaction. Both stay after a `/clear`, and a new
+  process starts with those of its own command line. After a `/resume` the pin has the default mode until the next
+  prompt, or plan mode if Claude Code was in it, because the conversation can be in plan mode and the hook gets no mode.
+  The pin of a background job has `claude attach <job>` between its two commands: `claude --resume` with options refuses
+  a job that still runs. For Codex, the payload tells only if it asks for approvals. If it does and the command line or
+  the file of its `--profile` turns them off, the pin has `-a on-request`, and no `-s danger-full-access`. If the command
   line cannot be read, the pin has no options. If the pin is too long, the files and directories go first, then the options that limit the agent.
 - A restored agent does not come back with more access than before. If an option that can hold a limit is not repeated,
   a mode that gives access is not repeated either. An option that the table does not have counts as one that can hold a
@@ -91,10 +94,12 @@ Linux build unless it names another OS.
   mode stays. Thus a Claude Code with an inline `--settings '{…}'` comes back in
   the normal permission mode (`--permission-mode default`), or in plan mode if it was in it. To keep the mode, put the
   settings in a file outside a temporary directory. For Codex, the options with this effect are also `--enable`, `--disable`,
-  `-C` and a `-c` whose key is not a safe key and does not start with `model` or `tui`. Codex then comes back without
+  `--dangerously-bypass-hook-trust`, `-C` and a `-c` whose key is not a safe key and does not start with `model` or `tui`. Codex then comes back without
   `-a never`, `--approve-for-me`, `--dangerously-bypass-approvals-and-sandbox` and `-s danger-full-access`. With a
   `--profile`, whose file can turn the approvals and the sandbox off, it gets `-a on-request` and `-s read-only` if the
-  pin names no other. Without a profile, it has the approvals and the sandbox of `config.toml`.
+  pin names no other (`agent/options/profile.rs`). The first is left out if the file has a policy that asks, and the
+  second if `default_permissions` applies, because `-s` turns it off.
+  Without a profile, it has the approvals and the sandbox of `config.toml`.
 - A Live launch runs the pin in each pane whose live session is new, thus after a reboot or a lost server, before the
   captured command. Upstream ignores the pin in Live. A live session that survived ignores it too
   (`crates/ngterm-core/src/restore/spawn_plan.rs`). `ngterm-headless` does the same. The program returns to the login
