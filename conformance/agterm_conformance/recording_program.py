@@ -6,17 +6,16 @@ came (ENABLE_VIRTUAL_TERMINAL_INPUT, as a Git Bash program does).
 
 `show` draws text and waits until the window shows it, through the key that `painted_pane` describes; the key also tells
 where each cell is, for the pointer. `command` is the program's words alone, unquoted, so that each pane shell
-(`/bin/sh`, `cmd.exe`, PowerShell, zsh, fish) runs it as written. `shell_line` is for `session.type` into a POSIX shell,
-Git's on Windows, which finds a program by its path only if the path has a forward slash."""
+(`/bin/sh`, `cmd.exe`, PowerShell, zsh, fish) runs it as written. `shell_line` is the same line for `session.type`, with
+forward slashes: on Windows the pane runs Git's sh, to which a backslash is an escape."""
 
 from __future__ import annotations
 
 import os
 import re
-import shlex
 import sys
 from collections.abc import Iterable
-from pathlib import Path, PurePath
+from pathlib import Path
 from typing import Any
 
 from agterm_conformance.drivers.pixels import Grid, Picture
@@ -24,7 +23,8 @@ from agterm_conformance.painted_pane import KEY_AT, KEY_SPAN, KEYS, PAINT_TIMEOU
 from agterm_conformance.wait import wait_until
 
 # `argv[1]` is the stem of the program's files: it writes `<stem>-N.out` as each comes, then makes `<stem>-N.sent`, and
-# keeps its input in `<stem>.in`. With `<stem>-N.repeat` it writes that piece again each second until the next one.
+# keeps its input in `<stem>.in`. With `<stem>-N.repeat` it writes that piece again until the next one. An empty piece
+# ends it.
 PROGRAM = r"""
 import os, sys, threading, time
 
@@ -62,21 +62,21 @@ def write_all(data):
 
 
 def write_each():
-    number, repeated, written = 1, b"", 0.0
+    number, repeated = 1, b""
     while True:
         try:
             with open(f"{stem}-{number}.out", "rb") as file:
                 data = file.read()
         except OSError:
             # not there yet, or on Windows the rename still holds it
-            time.sleep(0.02)
-            if repeated and time.monotonic() - written >= 1:
-                write_all(repeated)
-                written = time.monotonic()
+            time.sleep(0.2 if repeated else 0.02)
+            write_all(repeated)
             continue
         write_all(data)
-        repeated, written = data if os.path.exists(f"{stem}-{number}.repeat") else b"", time.monotonic()
+        repeated = data if os.path.exists(f"{stem}-{number}.repeat") else b""
         open(f"{stem}-{number}.sent", "w").close()
+        if not data:
+            os._exit(0)
         number += 1
 
 
@@ -85,11 +85,6 @@ with open(f"{stem}.in", "wb", buffering=0) as log:
     while data := read():
         log.write(data)
 """
-
-
-def posix_line(program: PurePath, *args: PurePath) -> str:
-    """The line that runs the Python `program` with `args` in a POSIX shell."""
-    return shlex.join([program.as_posix(), "-I", *(arg.as_posix() for arg in args)]) + "\n"
 
 
 class RecordingProgram:
@@ -106,7 +101,7 @@ class RecordingProgram:
         if any(" " in word for word in words):
             raise ValueError(f"the program's words go unquoted to every pane shell, so none may hold a space: {words}")
         self.command = " ".join(words)
-        self.shell_line = posix_line(Path(sys.executable), script, self._stem)
+        self.shell_line = self.command.replace("\\", "/") + "\n"
 
     # -- what the program writes
 
@@ -121,9 +116,12 @@ class RecordingProgram:
         wait_until(target.with_suffix(".sent").exists, self.timeout)
 
     def repeat(self, data: str) -> None:
-        """Has the program write `data` now and again each second, until the next write or its end."""
+        """Has the program write `data` again until the next write, so that a progress report never gets old."""
         Path(f"{self._stem}-{self._count + 1}.repeat").touch()
         self.write(data)
+
+    def end(self) -> None:
+        self.write("")
 
     def show(self, content: str) -> None:
         """Clears the screen, draws `content` with the cursor hidden, and waits until the window shows it."""

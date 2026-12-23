@@ -4,11 +4,10 @@ import os
 import shlex
 import sys
 import time
-from pathlib import PureWindowsPath
 from types import SimpleNamespace
 
 import pytest
-from agterm_conformance.recording_program import RecordingProgram, posix_line
+from agterm_conformance.recording_program import RecordingProgram
 from agterm_conformance.wait import wait_until
 
 pytestmark = pytest.mark.skipif(sys.platform == "win32", reason="the test gives the program a POSIX pty")
@@ -42,13 +41,14 @@ def test_it_repeats_a_piece_until_the_next_one(running):
     wait_until(lambda: terminal.output().count("again ") >= 3)
     program.write("last")
     wait_until(lambda: terminal.output().endswith("last"))
-    time.sleep(1.5)
+    time.sleep(0.5)
     assert terminal.output().endswith("last")
 
 
-def test_the_typed_line_names_windows_paths_with_forward_slashes():
-    line = posix_line(PureWindowsPath(r"C:\Python\python.exe"), PureWindowsPath(r"D:\RUNNER~1\it.py"))
-    assert shlex.split(line) == ["C:/Python/python.exe", "-I", "D:/RUNNER~1/it.py"]
+def test_the_typed_line_names_windows_paths_with_forward_slashes(tmp_path, monkeypatch):
+    monkeypatch.setattr(sys, "executable", r"C:\Python\python.exe")
+    program = RecordingProgram(SimpleNamespace(instance=SimpleNamespace(root=tmp_path)), None)
+    assert program.shell_line.startswith("C:/Python/python.exe -I ")
 
 
 def test_a_command_line_that_a_shell_would_split_is_refused(tmp_path):

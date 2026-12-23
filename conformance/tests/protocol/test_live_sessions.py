@@ -435,8 +435,7 @@ def test_restart_ends_the_progress_of_the_old_program(live):
     reported = [{"pane": "left", "state": "set", "percent": 42}]
     live.wait_tree(lambda tree: find_session(tree, sid).get("progress") == reported)
     assert_ok(live.request("session.restart", sid, pane="left", command=RESTART_COMMAND))
-    # with the 10 s that the restart can take, less than the 15 s after which any report ends
-    live.wait_tree(lambda tree: "progress" not in find_session(tree, sid), timeout=4)
+    assert "progress" not in find_session(live.tree(), sid)
     assert_ok(live.request("session.close", sid))
 
 

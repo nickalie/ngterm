@@ -399,7 +399,7 @@ def test_a_hidden_progress_bar_leaves_the_report_in_the_tree(seeded, ui_for):
     try:
         program = RecordingProgram(seeded, ui)
         assert_ok(seeded.request("session.type", sid, text=program.shell_line))
-        program.write("\x1b]9;4;3\x07")
+        program.repeat("\x1b]9;4;3\x07")
         ui.find("session-progress")
         _open(ui, "Interface")
         toggle = ui.ui_ids.expand("settings-interface-{element}", element="sessionProgress")

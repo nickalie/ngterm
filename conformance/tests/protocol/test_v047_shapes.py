@@ -3,7 +3,6 @@ no second machine and no paired phone: what each new command checks before it ac
 carry. Each feature task of the v0.47.2 sync builds the rest of its command's cases beside these. The module shares one
 instance; every test builds the sessions it needs."""
 
-import sys
 import time
 
 import pytest
@@ -67,8 +66,8 @@ def test_a_programs_progress_shows_in_the_tree_until_it_ends(ctl, session):
     ctl.wait_mounted(session, "right")
     assert_ok(ctl.request("session.type", session, pane="right", text=program.shell_line))
 
-    def wait_reported(expected, **limit):
-        ctl.wait_tree(lambda tree: find_session(tree, session).get("progress") == expected, **limit)
+    def wait_reported(expected):
+        ctl.wait_tree(lambda tree: find_session(tree, session).get("progress") == expected)
 
     for sequence, report in (
         ("1;42", {"state": "set", "percent": 42}),
@@ -77,15 +76,14 @@ def test_a_programs_progress_shows_in_the_tree_until_it_ends(ctl, session):
         ("3", {"state": "indeterminate"}),
         ("4;60", {"state": "pause", "percent": 60}),
     ):
-        program.write(f"\x1b]9;4;{sequence}\x07")
+        program.repeat(f"\x1b]9;4;{sequence}\x07")
         wait_reported([{"pane": "right", **report}])
     program.write("\x1b]9;4;0\x07")
     wait_reported(None)
     program.repeat("\x1b]9;4;3\x07")
     wait_reported([{"pane": "right", "state": "indeterminate"}])
     assert_ok(ctl.request("session.split.close", session))
-    # with the 10 s that the close can take, less than the 15 s after which any report ends
-    wait_reported(None, timeout=4)
+    assert "progress" not in find_session(ctl.tree(), session)
 
 
 @pytest.mark.since("0.46.0")
@@ -101,8 +99,7 @@ def test_progress_style_false_ends_the_reports_and_drops_later_ones(ctl, session
     try:
         config.write_text(f"{original}\nprogress-style = false\n", encoding="utf-8")
         assert_ok(ctl.request("config.reload"))
-        # with the 10 s that the reload can take, less than the 15 s after which any report ends
-        ctl.wait_tree(lambda tree: "progress" not in find_session(tree, session), timeout=4)
+        ctl.wait_tree(lambda tree: "progress" not in find_session(tree, session))
         program.write("\x1b]9;4;1;5\x07\x1b]2;after-the-report\x07")
         # the title comes after the report, so the report was read by then
         ctl.wait_tree(lambda tree: find_session(tree, session).get("title") == "after-the-report")
@@ -159,22 +156,13 @@ def test_a_report_ends_15_seconds_after_the_last_one(ctl, session):
 @pytest.mark.covers("field:tree.session.progress", "session.new")
 def test_a_held_panes_report_ends_with_its_program(ctl):
     """A `wait` session stays after its program ends, and the program's report does not."""
-    gate = ctl.instance.root / "progress-held.gate"
-    script = ctl.instance.root / "progress-held.py"
-    script.write_text(
-        "import os, sys, time\n"
-        "os.write(1, b'\\x1b]9;4;1;42\\x07')\n"
-        "while not os.path.exists(sys.argv[1]):\n"
-        "    time.sleep(0.05)\n",
-        encoding="utf-8",
-    )
-    command = f"{sys.executable} -I {script} {gate}"
-    sid = assert_ok(ctl.request("session.new", command=command, wait=True))["id"]
+    program = RecordingProgram(ctl, None)
+    sid = assert_ok(ctl.request("session.new", command=program.command, wait=True))["id"]
     try:
-        ctl.wait_mounted(sid, "left")
+        program.repeat("\x1b]9;4;1;42\x07")
         reported = [{"pane": "left", "state": "set", "percent": 42}]
-        ctl.wait_tree(lambda tree: find_session(tree, sid).get("progress") == reported, timeout=30)
-        gate.touch()
+        ctl.wait_tree(lambda tree: find_session(tree, sid).get("progress") == reported)
+        program.end()
         # less than the 15 s after which any report ends
         ctl.wait_tree(lambda tree: "progress" not in find_session(tree, sid), timeout=8)
     finally:
