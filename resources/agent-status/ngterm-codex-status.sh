@@ -24,7 +24,11 @@
 # ngterm's restore pin (an ngterm extension): SessionStart and UserPromptSubmit pin the pane's `session restore` line to
 # the conversation, as ngterm-agent-restore.sh does for Claude Code, so it comes back after a reboot: `codex resume <id>
 # --no-daemon || codex --no-daemon`, the flag only when this Codex runs with it, in the syntax of the pane's shell
-# ($NGTERM_SHELL). A Codex on the shared daemon (or a --remote one) pins nothing, as its hooks do not know their pane.
+# ($NGTERM_SHELL). Both commands also repeat the options of a fixed list that this Codex was started with (the model, the
+# sandbox, the approvals and a few more), which `ngtermctl agent options` reads from its argv, never a prompt or a value
+# that can hold a secret. The model of the payload replaces one of the argv, as the user can change it with /model. The
+# payload does not give the sandbox and the approvals. An argv that cannot be read gives the line without options.
+# A Codex on the shared daemon (or a --remote one) pins nothing, as its hooks do not know their pane.
 # One rule: a pin with `codex resume ` in it belongs to the pane's Codex, and no other pin does. So a prompt
 # replaces it (a /resume of a conversation that is still loaded runs no SessionStart), and the end of that Codex clears
 # it, whichever conversation it names. While that Codex goes on, or on Windows, where the hook sees no Codex process,
@@ -335,10 +339,11 @@ agent_ended() {
   restore_pin --ended codex --if-pin "$1" || restore_pin --clear --if-pin "$1"
 }
 
-# The line that resumes conversation "$1", else starts a new Codex, for the shell that will run it. ngterm's `codex`
-# function hides a failure from PowerShell's `$?` and `||`, and Windows PowerShell 5.1 has no `||`.
+# The line that resumes conversation "$1", else starts a new Codex, both with the options "$2", for the shell that will
+# run it. ngterm's `codex` function hides a failure from PowerShell's `$?` and `||`, and Windows PowerShell 5.1 has no
+# `||`.
 resume_line() {
-  local resume="codex resume $1$codex_flags" start="codex$codex_flags" shell=${NGTERM_SHELL:-}
+  local resume="codex resume $1$codex_flags${2:+ $2}" start="codex$codex_flags${2:+ $2}" shell=${NGTERM_SHELL:-}
   case "${OSTYPE:-}" in msys*|cygwin*|win32*) shell=${shell:-powershell} ;; esac
   case "$(printf '%s' "${shell##*[/\\]}" | tr '[:upper:]' '[:lower:]')" in
     pwsh*|powershell*) printf '%s; if ($LASTEXITCODE -ne 0) { %s }' "$resume" "$start" ;;
@@ -353,7 +358,9 @@ end_file() {
 
 # Pins the payload's conversation; "$@" is a condition for `session restore`.
 pin_conversation() {
-  local id subagent_re='(^|[^\\])"agent_id"[[:space:]]*:[[:space:]]*"[^"]'
+  local id options model=()
+  local subagent_re='(^|[^\\])"agent_id"[[:space:]]*:[[:space:]]*"[^"]'
+  local model_re='(^|[^\\])"model"[[:space:]]*:[[:space:]]*"([^"\\]+)"'
   [[ $payload =~ $subagent_re ]] && return 0
   id=$(conversation_id) || return 0
   [ -z "$codex_shared" ] || return 0
@@ -363,6 +370,11 @@ pin_conversation() {
     [ "$(rollout_source)" = cli ] || return 0
   fi
   rm -f -- "$(end_file)"
+  [[ $payload =~ $model_re ]] && model=(--model "${BASH_REMATCH[2]}")
+  options=$("${NGTERMCTL:-ngtermctl}" agent options codex "${model[@]+"${model[@]}"}" </dev/null 2>/dev/null)
+  if [ -n "$options" ]; then
+    restore_pin "$(resume_line "$id" "$options")" "$@" && return 0
+  fi
   restore_pin "$(resume_line "$id")" "$@"
 }
 

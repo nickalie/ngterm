@@ -1,0 +1,333 @@
+Both commands of a Claude Code or Codex restore pin repeat the options that the agent was started with. The hooks get
+them from `ngtermctl agent options`, quoted for the shell of the pane. Without an answer the pin is the one of before.
+Upstream has no restore adapter.
+Applied after 0020-ended-agent.patch.
+
+diff --git a/ngterm-agent-restore.ps1 b/ngterm-agent-restore.ps1
+index 1c95e7e62..3f4d1865b 100644
+--- a/ngterm-agent-restore.ps1
++++ b/ngterm-agent-restore.ps1
+@@ -9,7 +9,7 @@
+ # holds what it pins, what it skips and why. One difference: Windows PowerShell 5.1 has no `||`, so a PowerShell pane's
+ # pin is
+ #
+-#   claude --resume <session_id>; if (-not $?) { claude }
++#   claude --resume <session_id> <options>; if (-not $?) { claude <options> }
+ #
+ # which both PowerShells take: `$?` is false after a native command that exits non-zero. A Git Bash or Command Prompt
+ # pane ($env:NGTERM_SHELL) gets the POSIX form. Pi's is
+@@ -98,7 +98,8 @@ function Protect-Quotes([string] $program, [string[]] $words) {
+   $passing = Get-Variable -Name PSNativeCommandArgumentPassing -ValueOnly -ErrorAction SilentlyContinue
+   $native = (Get-Command $program -ErrorAction SilentlyContinue).CommandType -eq 'Application'
+   if (-not $native -or ($passing -and $passing -ne 'Legacy')) { return $words }
+-  return $words -replace '"', '\"'
++  # the backslashes before a quote or at the end of a quoted word count double
++  return $words -replace '(\\*)"', '$1$1\"' -replace '^(.*\s.*?)(\\+)$', '$1$2$2'
+ }
+ 
+ function Invoke-Restore([string[]] $restoreArgs) {
+@@ -134,16 +135,56 @@ function Send-AgentHook([string] $agentEvent) {
+   } catch { }
+ }
+ 
+-# The line that resumes conversation $id, else starts a new Claude Code, for the shell that will run it.
+-function Get-ClaudeLine([string] $id) {
++# The line that resumes conversation $id, else starts a new Claude Code, both with $options (each after a space), for the
++# shell that will run it.
++function Get-ClaudeLine([string] $id, [string] $options) {
+   $shell = ($env:NGTERM_SHELL -split '[/\\]')[-1]
+-  if ($shell -and $shell -notmatch '^(pwsh|powershell)') { return "claude --resume $id || claude" }
+-  return "claude --resume $id; if (-not `$?) { claude }"
++  if ($shell -and $shell -notmatch '^(pwsh|powershell)') { return "claude --resume $id$options || claude$options" }
++  return "claude --resume $id$options; if (-not `$?) { claude$options }"
+ }
+ 
+-# Exists from the start of the new conversation $id to its first prompt.
+-function Get-NewFile([string] $id) {
+-  return Join-Path ([System.IO.Path]::GetTempPath()) "ngterm-claude-new-$id"
++# What the pin of conversation $id was made with: `new` until its first prompt, the permission mode and the model.
++function Get-StateFile([string] $id) {
++  return Join-Path ([System.IO.Path]::GetTempPath()) "ngterm-claude-pin-$id"
++}
++
++function Read-State([string] $file) {
++  $lines = @(try { [System.IO.File]::ReadAllLines($file) } catch { })
++  return @{ new = "$($lines[0])"; mode = "$($lines[1])"; model = "$($lines[2])" }
++}
++
++function Write-State([string] $file, $state) {
++  try { [System.IO.File]::WriteAllLines($file, [string[]] @($state.new, $state.mode, $state.model)) } catch { }
++}
++
++# The options that the pin repeats, for the shell of the pane; nothing from an ngtermctl that does not know the command.
++function Get-AgentOptions($state) {
++  $ngtermctl = Get-Ngtermctl
++  $cli = @('agent', 'options', 'claude')
++  if ($state.mode) { $cli += @('--permission-mode', $state.mode) }
++  if ($state.model) { $cli += @('--model', $state.model) }
++  $encoding = $null
++  try {
++    $encoding = [Console]::OutputEncoding
++    [Console]::OutputEncoding = [System.Text.UTF8Encoding]::new($false)
++  } catch { }
++  try {
++    $options = $null | & $ngtermctl @cli 2> $null
++    if ($LASTEXITCODE -eq 0) { return "$options" }
++  } catch { } finally {
++    if ($encoding) { try { [Console]::OutputEncoding = $encoding } catch { } }
++  }
++  return ''
++}
++
++# Pins conversation $id; $condition is one for `session restore`.
++function Set-ClaudePin([string] $id, $state, [string[]] $condition) {
++  $options = Get-AgentOptions $state
++  if ($options) {
++    Invoke-Restore (@(Get-ClaudeLine $id " $options") + $condition)
++    if ($script:restored) { return }
++  }
++  Invoke-Restore (@(Get-ClaudeLine $id '') + $condition)
+ }
+ 
+ function Invoke-ClaudeHook {
+@@ -154,24 +195,36 @@ function Invoke-ClaudeHook {
+       Send-AgentHook 'SessionStart'
+       $id = Get-SessionId
+       if (-not $id) { return }
+-      $line = Get-ClaudeLine $id
+-      if ((Get-StringField 'source') -cne 'startup') {
+-        Invoke-Restore @($line)
+-        return
+-      }
+-      try { [System.IO.File]::WriteAllText((Get-NewFile $id), '') } catch { }
+-      Invoke-Restore @($line, '--if-pin', $id)
++      $file = Get-StateFile $id
++      $state = Read-State $file
++      $source = Get-StringField 'source'
++      $mode = Get-StringField 'permission_mode'
++      if ($mode) { $state.mode = $mode }
++      $model = Get-StringField 'model'
++      if ($model -and @('clear', 'compact') -ccontains $source) { $state.model = $model }
++      $state.new = if ($source -ceq 'startup') { 'new' } else { '' }
++      Write-State $file $state
++      $condition = @(if ($state.new) { '--if-pin'; $id })
++      Set-ClaudePin $id $state $condition
+     }
+     'prompt' {
+       $id = Get-SessionId
+-      if (-not $id -or -not (Test-Path -LiteralPath (Get-NewFile $id))) { return }
+-      Remove-Item -LiteralPath (Get-NewFile $id) -Force -ErrorAction SilentlyContinue
+-      Invoke-Restore @(Get-ClaudeLine $id)
++      if (-not $id) { return }
++      $file = Get-StateFile $id
++      if (-not (Test-Path -LiteralPath $file)) { return }
++      $state = Read-State $file
++      $mode = Get-StringField 'permission_mode'
++      if (-not $mode) { $mode = $state.mode }
++      if (-not $state.new -and $mode -ceq $state.mode) { return }
++      $state.new = ''
++      $state.mode = $mode
++      Write-State $file $state
++      Set-ClaudePin $id $state @()
+     }
+     'end' {
+       Send-AgentHook 'SessionEnd'
+       $id = Get-SessionId
+-      if ($id) { Remove-Item -LiteralPath (Get-NewFile $id) -Force -ErrorAction SilentlyContinue }
++      if ($id) { Remove-Item -LiteralPath (Get-StateFile $id) -Force -ErrorAction SilentlyContinue }
+       $reason = Get-StringField 'reason'
+       if ($reason -ceq 'prompt_input_exit' -or $reason -ceq 'logout') { Invoke-Ended }
+     }
+diff --git a/ngterm-agent-restore.sh b/ngterm-agent-restore.sh
+index 8043088f6..cfc2a8830 100755
+--- a/ngterm-agent-restore.sh
++++ b/ngterm-agent-restore.sh
+@@ -17,7 +17,14 @@
+ # process elsewhere. These hooks pin the LIVE conversation instead, on every session start (resume, clear, compact,
+ # fork), so the next launch reattaches to the latest one:
+ #
+-#   claude --resume <session_id> || claude
++#   claude --resume <session_id> <options> || claude <options>
++#
++# The options are those of a fixed list that this Claude Code was started with (the model, the permission mode and a
++# few more), so that it comes back as the user started it. `ngtermctl agent options` reads them from the argv of the
++# agent above this hook, which bash cannot read whole on macOS, and quotes them for the shell of the pane. It never
++# prints a prompt or a value that can hold a secret. With an `ngtermctl` that does not know it, an argv that cannot be
++# read or a pin that ngterm refuses, the pin has no options. The permission mode of a prompt's payload and the model of
++# a /clear or a compaction replace those of the argv, as the user can change them in the agent.
+ #
+ # On POSIX, a Claude launched through ngswap instead pins helper-generated resume and fresh commands that preserve
+ # its account and configuration. This branch needs python3 and ngswap's ngswap-session.py recipe, configurable via
+@@ -30,7 +37,8 @@
+ # exits 0 when quit (/exit, Ctrl-C twice, Ctrl-D), so the fallback runs only on that failure, a crash or a signal. No
+ # exit status tells these apart (a stopped process on Windows exits 1 too), so the fallback must not cost the pane the
+ # conversation that crashed: a new claude (source `startup`) pins at once only in a pane without a pin, and takes the
+-# pin of another conversation at its own first prompt. Until then a file in TMPDIR marks it as new.
++# pin of another conversation at its own first prompt. A file in TMPDIR marks it as new until then. The file also holds
++# the mode and the model that the pin was made with, so a prompt makes a call only when the mode changed.
+ #
+ # The pin is shell code typed into the pane's login shell (fish, bash, zsh or PowerShell 7 all take `a || b`),
+ # sticky and persisted, so the payload's `session_id` must be UUID-shaped, hex digits and dashes only. The ngswap
+@@ -133,9 +141,27 @@ agent_hook() {
+   printf '%s' "$payload" | "${NGTERMCTL:-ngtermctl}" "${args[@]}" || true
+ }
+ 
+-# Exists from the start of the new conversation $1 to its first prompt.
+-new_file() {
+-  printf '%s/ngterm-claude-new-%s-%s' "${TMPDIR:-/tmp}" "${UID:-0}" "$1"
++# What the pin of conversation $1 was made with: `new` until its first prompt, the permission mode and the model.
++state_file() {
++  printf '%s/ngterm-claude-pin-%s-%s' "${TMPDIR:-/tmp}" "${UID:-0}" "$1"
++}
++
++# Another user can put a file or a link under that name in a shared directory.
++read_state() {
++  new= mode= model=
++  [ -f "$1" ] && [ ! -L "$1" ] && [ -O "$1" ] || return 1
++  { read -r new; read -r mode; read -r model; } <"$1"
++  return 0
++}
++
++write_state() {
++  rm -f -- "$1"
++  (set -C; umask 077; printf '%s\n' "$new" "$mode" "$model" >"$1") || true
++}
++
++agent_options() {
++  "${NGTERMCTL:-ngtermctl}" agent options claude ${mode:+--permission-mode "$mode"} ${model:+--model "$model"} "$@" \
++    2>/dev/null </dev/null
+ }
+ 
+ # Pins conversation $1. $2 names the ngswap slot of its descriptor, and the rest is a condition for `session restore`.
+@@ -147,13 +173,23 @@ pin_claude() {
+   }; then
+     # A bare restore pin loses the account just as a bare companion launch
+     # does. Prepare both paths in this hook's still-correct environment.
+-    local launcher resume_command fresh_command slot
++    local launcher resume_command fresh_command slot word
++    local options=() fresh=()
++    while IFS= read -r -d '' word; do options+=("$word"); done < <(agent_options --null)
++    [ "${#options[@]}" -gt 0 ] && fresh=(-- "${options[@]}")
+     launcher="${NGSWAP_SESSION_HELPER:-${XDG_CONFIG_HOME:-$HOME/.config}/ngterm/ngswap-profile/ngswap-session.py}"
+     slot="$NGTERM_SESSION_ID:${NGTERM_PANE_ID:-${NGTERM_PANE:-left}}"
+-    resume_command=$(python3 "$launcher" prepare --provider claude --slot "$slot:$name" -- --resume "$id") || return 0
+-    fresh_command=$(python3 "$launcher" prepare --provider claude --slot "$slot:fresh") || return 0
++    resume_command=$(python3 "$launcher" prepare --provider claude --slot "$slot:$name" -- --resume "$id" \
++      "${options[@]+"${options[@]}"}") || return 0
++    fresh_command=$(python3 "$launcher" prepare --provider claude --slot "$slot:fresh" \
++      "${fresh[@]+"${fresh[@]}"}") || return 0
+     restore "$resume_command || $fresh_command" "$@"
+   else
++    local options
++    options=$(agent_options)
++    if [ -n "$options" ]; then
++      restore "claude --resume $id $options || claude $options" "$@" && return 0
++    fi
+     restore "claude --resume $id || claude" "$@"
+   fi
+ }
+@@ -161,30 +197,38 @@ pin_claude() {
+ claude_hook() {
+   [ "${CLAUDE_CODE_ENTRYPOINT:-}" = cli ] || return 0
+   [ -n "$(string_field agent_id)" ] && return 0
+-  local id reason file
++  local id reason file source now new mode model
+   case "$event" in
+     start)
+       agent_hook SessionStart
+       id=$(session_id) || return 0
+-      if [ "$(string_field source)" != startup ]; then
++      file=$(state_file "$id")
++      read_state "$file"
++      source=$(string_field source)
++      now=$(string_field permission_mode) && mode=$now
++      case "$source" in clear | compact) now=$(string_field model) && model=$now ;; esac
++      new=
++      [ "$source" = startup ] && new=new
++      write_state "$file"
++      if [ -n "$new" ]; then
++        pin_claude "$id" new --if-pin "$id"
++      else
+         pin_claude "$id" resume
+-        return 0
+       fi
+-      file=$(new_file "$id")
+-      # created exclusively, so a link planted under its name in a shared directory is not followed
+-      (set -C; umask 077; : >"$file") || true
+-      pin_claude "$id" new --if-pin "$id"
+       ;;
+     prompt)
+       id=$(session_id) || return 0
+-      file=$(new_file "$id")
+-      [ -f "$file" ] || return 0
+-      rm -f -- "$file"
++      file=$(state_file "$id")
++      read_state "$file" || return 0
++      now=$(string_field permission_mode) || now=$mode
++      [ -n "$new" ] || [ "$now" != "$mode" ] || return 0
++      new= mode=$now
++      write_state "$file"
+       pin_claude "$id" resume
+       ;;
+     end)
+       agent_hook SessionEnd
+-      id=$(session_id) && rm -f -- "$(new_file "$id")"
++      id=$(session_id) && rm -f -- "$(state_file "$id")"
+       reason=$(string_field reason) || return 0
+       case "$reason" in prompt_input_exit | logout) agent_ended ;; esac
+       ;;
+diff --git a/ngterm-codex-status.sh b/ngterm-codex-status.sh
+index 87562044c..0429ad30e 100755
+--- a/ngterm-codex-status.sh
++++ b/ngterm-codex-status.sh
+@@ -24,7 +24,11 @@
+ # ngterm's restore pin (an ngterm extension): SessionStart and UserPromptSubmit pin the pane's `session restore` line to
+ # the conversation, as ngterm-agent-restore.sh does for Claude Code, so it comes back after a reboot: `codex resume <id>
+ # --no-daemon || codex --no-daemon`, the flag only when this Codex runs with it, in the syntax of the pane's shell
+-# ($NGTERM_SHELL). A Codex on the shared daemon (or a --remote one) pins nothing, as its hooks do not know their pane.
++# ($NGTERM_SHELL). Both commands also repeat the options of a fixed list that this Codex was started with (the model, the
++# sandbox, the approvals and a few more), which `ngtermctl agent options` reads from its argv, never a prompt or a value
++# that can hold a secret. The model of the payload replaces one of the argv, as the user can change it with /model. The
++# payload does not give the sandbox and the approvals. An argv that cannot be read gives the line without options.
++# A Codex on the shared daemon (or a --remote one) pins nothing, as its hooks do not know their pane.
+ # One rule: a pin with `codex resume ` in it belongs to the pane's Codex, and no other pin does. So a prompt
+ # replaces it (a /resume of a conversation that is still loaded runs no SessionStart), and the end of that Codex clears
+ # it, whichever conversation it names. While that Codex goes on, or on Windows, where the hook sees no Codex process,
+@@ -335,10 +339,11 @@ agent_ended() {
+   restore_pin --ended codex --if-pin "$1" || restore_pin --clear --if-pin "$1"
+ }
+ 
+-# The line that resumes conversation "$1", else starts a new Codex, for the shell that will run it. ngterm's `codex`
+-# function hides a failure from PowerShell's `$?` and `||`, and Windows PowerShell 5.1 has no `||`.
++# The line that resumes conversation "$1", else starts a new Codex, both with the options "$2", for the shell that will
++# run it. ngterm's `codex` function hides a failure from PowerShell's `$?` and `||`, and Windows PowerShell 5.1 has no
++# `||`.
+ resume_line() {
+-  local resume="codex resume $1$codex_flags" start="codex$codex_flags" shell=${NGTERM_SHELL:-}
++  local resume="codex resume $1$codex_flags${2:+ $2}" start="codex$codex_flags${2:+ $2}" shell=${NGTERM_SHELL:-}
+   case "${OSTYPE:-}" in msys*|cygwin*|win32*) shell=${shell:-powershell} ;; esac
+   case "$(printf '%s' "${shell##*[/\\]}" | tr '[:upper:]' '[:lower:]')" in
+     pwsh*|powershell*) printf '%s; if ($LASTEXITCODE -ne 0) { %s }' "$resume" "$start" ;;
+@@ -353,7 +358,9 @@ end_file() {
+ 
+ # Pins the payload's conversation; "$@" is a condition for `session restore`.
+ pin_conversation() {
+-  local id subagent_re='(^|[^\\])"agent_id"[[:space:]]*:[[:space:]]*"[^"]'
++  local id options model=()
++  local subagent_re='(^|[^\\])"agent_id"[[:space:]]*:[[:space:]]*"[^"]'
++  local model_re='(^|[^\\])"model"[[:space:]]*:[[:space:]]*"([^"\\]+)"'
+   [[ $payload =~ $subagent_re ]] && return 0
+   id=$(conversation_id) || return 0
+   [ -z "$codex_shared" ] || return 0
+@@ -363,6 +370,11 @@ pin_conversation() {
+     [ "$(rollout_source)" = cli ] || return 0
+   fi
+   rm -f -- "$(end_file)"
++  [[ $payload =~ $model_re ]] && model=(--model "${BASH_REMATCH[2]}")
++  options=$("${NGTERMCTL:-ngtermctl}" agent options codex "${model[@]+"${model[@]}"}" </dev/null 2>/dev/null)
++  if [ -n "$options" ]; then
++    restore_pin "$(resume_line "$id" "$options")" "$@" && return 0
++  fi
+   restore_pin "$(resume_line "$id")" "$@"
+ }
+ 

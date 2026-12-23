@@ -9,7 +9,7 @@
 # holds what it pins, what it skips and why. One difference: Windows PowerShell 5.1 has no `||`, so a PowerShell pane's
 # pin is
 #
-#   claude --resume <session_id>; if (-not $?) { claude }
+#   claude --resume <session_id> <options>; if (-not $?) { claude <options> }
 #
 # which both PowerShells take: `$?` is false after a native command that exits non-zero. A Git Bash or Command Prompt
 # pane ($env:NGTERM_SHELL) gets the POSIX form. Pi's is
@@ -98,7 +98,8 @@ function Protect-Quotes([string] $program, [string[]] $words) {
   $passing = Get-Variable -Name PSNativeCommandArgumentPassing -ValueOnly -ErrorAction SilentlyContinue
   $native = (Get-Command $program -ErrorAction SilentlyContinue).CommandType -eq 'Application'
   if (-not $native -or ($passing -and $passing -ne 'Legacy')) { return $words }
-  return $words -replace '"', '\"'
+  # the backslashes before a quote or at the end of a quoted word count double
+  return $words -replace '(\\*)"', '$1$1\"' -replace '^(.*\s.*?)(\\+)$', '$1$2$2'
 }
 
 function Invoke-Restore([string[]] $restoreArgs) {
@@ -134,16 +135,56 @@ function Send-AgentHook([string] $agentEvent) {
   } catch { }
 }
 
-# The line that resumes conversation $id, else starts a new Claude Code, for the shell that will run it.
-function Get-ClaudeLine([string] $id) {
+# The line that resumes conversation $id, else starts a new Claude Code, both with $options (each after a space), for the
+# shell that will run it.
+function Get-ClaudeLine([string] $id, [string] $options) {
   $shell = ($env:NGTERM_SHELL -split '[/\\]')[-1]
-  if ($shell -and $shell -notmatch '^(pwsh|powershell)') { return "claude --resume $id || claude" }
-  return "claude --resume $id; if (-not `$?) { claude }"
+  if ($shell -and $shell -notmatch '^(pwsh|powershell)') { return "claude --resume $id$options || claude$options" }
+  return "claude --resume $id$options; if (-not `$?) { claude$options }"
 }
 
-# Exists from the start of the new conversation $id to its first prompt.
-function Get-NewFile([string] $id) {
-  return Join-Path ([System.IO.Path]::GetTempPath()) "ngterm-claude-new-$id"
+# What the pin of conversation $id was made with: `new` until its first prompt, the permission mode and the model.
+function Get-StateFile([string] $id) {
+  return Join-Path ([System.IO.Path]::GetTempPath()) "ngterm-claude-pin-$id"
+}
+
+function Read-State([string] $file) {
+  $lines = @(try { [System.IO.File]::ReadAllLines($file) } catch { })
+  return @{ new = "$($lines[0])"; mode = "$($lines[1])"; model = "$($lines[2])" }
+}
+
+function Write-State([string] $file, $state) {
+  try { [System.IO.File]::WriteAllLines($file, [string[]] @($state.new, $state.mode, $state.model)) } catch { }
+}
+
+# The options that the pin repeats, for the shell of the pane; nothing from an ngtermctl that does not know the command.
+function Get-AgentOptions($state) {
+  $ngtermctl = Get-Ngtermctl
+  $cli = @('agent', 'options', 'claude')
+  if ($state.mode) { $cli += @('--permission-mode', $state.mode) }
+  if ($state.model) { $cli += @('--model', $state.model) }
+  $encoding = $null
+  try {
+    $encoding = [Console]::OutputEncoding
+    [Console]::OutputEncoding = [System.Text.UTF8Encoding]::new($false)
+  } catch { }
+  try {
+    $options = $null | & $ngtermctl @cli 2> $null
+    if ($LASTEXITCODE -eq 0) { return "$options" }
+  } catch { } finally {
+    if ($encoding) { try { [Console]::OutputEncoding = $encoding } catch { } }
+  }
+  return ''
+}
+
+# Pins conversation $id; $condition is one for `session restore`.
+function Set-ClaudePin([string] $id, $state, [string[]] $condition) {
+  $options = Get-AgentOptions $state
+  if ($options) {
+    Invoke-Restore (@(Get-ClaudeLine $id " $options") + $condition)
+    if ($script:restored) { return }
+  }
+  Invoke-Restore (@(Get-ClaudeLine $id '') + $condition)
 }
 
 function Invoke-ClaudeHook {
@@ -154,24 +195,36 @@ function Invoke-ClaudeHook {
       Send-AgentHook 'SessionStart'
       $id = Get-SessionId
       if (-not $id) { return }
-      $line = Get-ClaudeLine $id
-      if ((Get-StringField 'source') -cne 'startup') {
-        Invoke-Restore @($line)
-        return
-      }
-      try { [System.IO.File]::WriteAllText((Get-NewFile $id), '') } catch { }
-      Invoke-Restore @($line, '--if-pin', $id)
+      $file = Get-StateFile $id
+      $state = Read-State $file
+      $source = Get-StringField 'source'
+      $mode = Get-StringField 'permission_mode'
+      if ($mode) { $state.mode = $mode }
+      $model = Get-StringField 'model'
+      if ($model -and @('clear', 'compact') -ccontains $source) { $state.model = $model }
+      $state.new = if ($source -ceq 'startup') { 'new' } else { '' }
+      Write-State $file $state
+      $condition = @(if ($state.new) { '--if-pin'; $id })
+      Set-ClaudePin $id $state $condition
     }
     'prompt' {
       $id = Get-SessionId
-      if (-not $id -or -not (Test-Path -LiteralPath (Get-NewFile $id))) { return }
-      Remove-Item -LiteralPath (Get-NewFile $id) -Force -ErrorAction SilentlyContinue
-      Invoke-Restore @(Get-ClaudeLine $id)
+      if (-not $id) { return }
+      $file = Get-StateFile $id
+      if (-not (Test-Path -LiteralPath $file)) { return }
+      $state = Read-State $file
+      $mode = Get-StringField 'permission_mode'
+      if (-not $mode) { $mode = $state.mode }
+      if (-not $state.new -and $mode -ceq $state.mode) { return }
+      $state.new = ''
+      $state.mode = $mode
+      Write-State $file $state
+      Set-ClaudePin $id $state @()
     }
     'end' {
       Send-AgentHook 'SessionEnd'
       $id = Get-SessionId
-      if ($id) { Remove-Item -LiteralPath (Get-NewFile $id) -Force -ErrorAction SilentlyContinue }
+      if ($id) { Remove-Item -LiteralPath (Get-StateFile $id) -Force -ErrorAction SilentlyContinue }
       $reason = Get-StringField 'reason'
       if ($reason -ceq 'prompt_input_exit' -or $reason -ceq 'logout') { Invoke-Ended }
     }

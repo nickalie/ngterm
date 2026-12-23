@@ -21,10 +21,15 @@ fn resources() -> PathBuf {
 /// The pin a start writes: shell code for the pane's login shell, POSIX `||` on Unix, a form Windows PowerShell 5.1
 /// (no `||`) takes on Windows.
 fn resume_line() -> String {
+    resume_line_with("")
+}
+
+/// [`resume_line`] with `options`, each after a space.
+fn resume_line_with(options: &str) -> String {
     if cfg!(windows) {
-        format!("claude --resume {ID}; if (-not $?) {{ claude }}")
+        format!("claude --resume {ID}{options}; if (-not $?) {{ claude{options} }}")
     } else {
-        format!("claude --resume {ID} || claude")
+        format!("claude --resume {ID}{options} || claude{options}")
     }
 }
 
@@ -36,7 +41,8 @@ fn claude_payload(event: &str, extra: &str) -> String {
 }
 
 /// A scratch directory with a stub `ngtermctl` that appends each call's arguments, tab-separated, to `calls`, and
-/// writes an `agent` call's stdin over `agent-stdin`.
+/// writes an `agent` call's stdin over `agent-stdin`. An `agent options` call goes to `options-calls` and is answered with
+/// the file `options`; without that file it fails, as an older `ngtermctl` does.
 struct Bench {
     dir: tempfile::TempDir,
 }
@@ -45,13 +51,20 @@ impl Bench {
     #[cfg(unix)]
     const STUB: (&str, &str) = (
         "ngtermctl",
-        "#!/usr/bin/env bash\ndir=$(dirname \"$0\")\n[ \"$1\" = agent ] && cat > \"$dir/agent-stdin\"\n\
+        "#!/usr/bin/env bash\ndir=$(dirname \"$0\")\n\
+         if [ \"$1 $2\" = 'agent options' ]; then\n\
+         printf '%s\\n' \"${*:3}\" >> \"$dir/options-calls\"\ncat \"$dir/options\"\nexit\nfi\n\
+         [ \"$1\" = agent ] && cat > \"$dir/agent-stdin\"\n\
          (IFS=$'\\t'; printf '%s\\n' \"$*\") >> \"$dir/calls\"\n",
     );
     #[cfg(windows)]
     const STUB: (&str, &str) = (
         "ngtermctl.ps1",
-        "if ($args[0] -ceq 'agent') {\r\n\
+        "if (\"$args\" -clike 'agent options*') {\r\n\
+         [IO.File]::AppendAllText((Join-Path $PSScriptRoot 'options-calls'), \"$($args[2..9])`n\")\r\n\
+         $answer = Join-Path $PSScriptRoot 'options'\r\n\
+         if (-not (Test-Path $answer)) { exit 2 }\r\n[IO.File]::ReadAllText($answer)\r\nexit 0\r\n}\r\n\
+         if ($args[0] -ceq 'agent') {\r\n\
          [IO.File]::WriteAllText((Join-Path $PSScriptRoot 'agent-stdin'), (@($input) -join \"`n\"))\r\n}\r\n\
          [IO.File]::AppendAllText((Join-Path $PSScriptRoot 'calls'), ($args -join \"`t\") + \"`n\")\r\nexit 0\r\n",
     );
@@ -91,6 +104,19 @@ impl Bench {
             .into_iter()
             .filter(|call| call.first().is_some_and(|word| word == "agent"))
             .collect()
+    }
+
+    /// Answers each `agent options` call with `options`.
+    fn with_options(self, options: &str) -> Self {
+        fs::write(self.path("options"), options).unwrap();
+        self
+    }
+
+    /// The arguments of the `agent options` calls since the last time.
+    fn take_options_calls(&self) -> Vec<String> {
+        let calls = fs::read_to_string(self.path("options-calls")).unwrap_or_default();
+        let _ = fs::remove_file(self.path("options-calls"));
+        calls.lines().map(str::to_owned).collect()
     }
 
     /// What the last `agent` call read on stdin.
@@ -410,6 +436,120 @@ fn a_new_claude_conversation_takes_the_pin_of_another_one_at_its_first_prompt() 
             "{shell}: its end drops the mark"
         );
     }
+}
+
+#[test]
+fn both_commands_of_a_claude_pin_have_the_options_of_the_agent() {
+    let options = "--model 'opus[1m]' --add-dir '/caf\u{e9} x'";
+    let bench = Bench::new().with_options(options);
+    let line = resume_line_with(&format!(" {options}"));
+    bench.claude(
+        "start",
+        &claude_payload("SessionStart", r#","source":"resume""#),
+        &[CLI],
+    );
+    assert_eq!(bench.calls(), [pin(&line)]);
+    let start = claude_payload("SessionStart", r#","source":"startup""#);
+    assert_eq!(bench.claude("start", &start, &[CLI])[1], pin_if_free(&line));
+}
+
+/// Shift+Tab changes the mode without a hook, and the next prompt tells it. A prompt in the same mode makes no call.
+#[test]
+fn a_prompt_in_another_permission_mode_changes_the_claude_pin() {
+    for shell in Bench::shells() {
+        let bench = Bench::new().with_options("--x");
+        let run = |event: &str, payload: &str| {
+            Bench::run_one(bench.command(shell, &[CLI], &[], &["claude", event]), payload);
+            bench.take_options_calls()
+        };
+        let prompt = |mode: &str| claude_payload("UserPromptSubmit", &format!(r#","permission_mode":"{mode}""#));
+        let start = |source: &str| {
+            let extra = format!(r#","source":"{source}","model":"claude-opus-5-6""#);
+            claude_payload("SessionStart", &extra)
+        };
+        let none: [&str; 0] = [];
+        assert_eq!(
+            run("start", &start("startup")),
+            ["claude"],
+            "{shell}: the argv has the model"
+        );
+        assert_eq!(
+            run("prompt", &prompt("plan")),
+            ["claude --permission-mode plan"],
+            "{shell}"
+        );
+        assert_eq!(run("prompt", &prompt("plan")), none, "{shell}");
+        assert_eq!(
+            run("prompt", &prompt("default")),
+            ["claude --permission-mode default"],
+            "{shell}"
+        );
+        let both = ["claude --permission-mode default --model claude-opus-5-6"];
+        assert_eq!(run("start", &start("compact")), both, "{shell}");
+        assert_eq!(run("prompt", &prompt("default")), none, "{shell}");
+        assert_eq!(bench.calls().len(), 4, "{shell}");
+        let line = resume_line_with(" --x");
+        assert_eq!(bench.calls()[1..], vec![pin(&line); 3], "{shell}");
+    }
+}
+
+/// A file that another user planted in a shared directory names no mode.
+#[cfg(unix)]
+#[test]
+fn a_link_in_place_of_the_state_of_a_claude_pin_is_not_read() {
+    let bench = Bench::new();
+    let start = claude_payload("SessionStart", r#","source":"resume""#);
+    bench.claude("start", &start, &[CLI]);
+    let state = fs::read_dir(bench.dir.path())
+        .unwrap()
+        .map(|entry| entry.unwrap().path())
+        .find(|path| path.to_string_lossy().ends_with(ID))
+        .expect("the state of the pin");
+    let planted = bench.path("planted");
+    fs::write(&planted, "\nbypassPermissions\n\n").unwrap();
+    fs::remove_file(&state).unwrap();
+    std::os::unix::fs::symlink(&planted, &state).unwrap();
+    bench.take_options_calls();
+    bench.claude("start", &start, &[CLI]);
+    assert_eq!(bench.take_options_calls(), ["claude"]);
+}
+
+/// A pin with options that ngterm refuses leaves the one that the pane has without them.
+#[cfg(unix)]
+#[test]
+fn a_refused_claude_pin_goes_again_without_options() {
+    let bench = Bench::new().with_options("--x");
+    let refusing = bench.path("refusing");
+    let text = format!("{}[[ $3 != *--x* ]]\n", Bench::STUB.1);
+    ngterm_host::fakes::write_executable(&refusing, &text).unwrap();
+    let start = claude_payload("SessionStart", r#","source":"startup""#);
+    bench.claude("start", &start, &[CLI, ("NGTERMCTL", refusing.to_str().unwrap())]);
+    assert_eq!(
+        bench.calls(),
+        [pin_if_free(&resume_line_with(" --x")), pin_if_free(&resume_line())]
+    );
+}
+
+/// The ngswap helper takes the words of the options as they are, not quoted.
+#[cfg(unix)]
+#[test]
+fn an_ngswap_pin_gives_the_options_to_both_descriptors() {
+    let bench = Bench::new().with_options("--model\0opus\0--add-dir\0/a b\0");
+    let helper = bench.path("helper.py");
+    fs::write(
+        &helper,
+        "import sys\nprint('|'.join(sys.argv[sys.argv.index('--slot') + 2:]))\n",
+    )
+    .unwrap();
+    let vars = [
+        CLI,
+        ("NGSWAP_RUN_PROVIDER", "claude"),
+        ("NGSWAP_SESSION_HELPER", helper.to_str().unwrap()),
+    ];
+    let calls = bench.claude("start", &claude_payload("SessionStart", ""), &vars);
+    let words = "--model|opus|--add-dir|/a b";
+    assert_eq!(calls, [pin(&format!("--|--resume|{ID}|{words} || --|{words}"))]);
+    assert_eq!(bench.take_options_calls(), ["claude --null"]);
 }
 
 /// A background job's hook would look for its pane at each prompt, for nothing.

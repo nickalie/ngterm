@@ -17,7 +17,14 @@
 # process elsewhere. These hooks pin the LIVE conversation instead, on every session start (resume, clear, compact,
 # fork), so the next launch reattaches to the latest one:
 #
-#   claude --resume <session_id> || claude
+#   claude --resume <session_id> <options> || claude <options>
+#
+# The options are those of a fixed list that this Claude Code was started with (the model, the permission mode and a
+# few more), so that it comes back as the user started it. `ngtermctl agent options` reads them from the argv of the
+# agent above this hook, which bash cannot read whole on macOS, and quotes them for the shell of the pane. It never
+# prints a prompt or a value that can hold a secret. With an `ngtermctl` that does not know it, an argv that cannot be
+# read or a pin that ngterm refuses, the pin has no options. The permission mode of a prompt's payload and the model of
+# a /clear or a compaction replace those of the argv, as the user can change them in the agent.
 #
 # On POSIX, a Claude launched through ngswap instead pins helper-generated resume and fresh commands that preserve
 # its account and configuration. This branch needs python3 and ngswap's ngswap-session.py recipe, configurable via
@@ -30,7 +37,8 @@
 # exits 0 when quit (/exit, Ctrl-C twice, Ctrl-D), so the fallback runs only on that failure, a crash or a signal. No
 # exit status tells these apart (a stopped process on Windows exits 1 too), so the fallback must not cost the pane the
 # conversation that crashed: a new claude (source `startup`) pins at once only in a pane without a pin, and takes the
-# pin of another conversation at its own first prompt. Until then a file in TMPDIR marks it as new.
+# pin of another conversation at its own first prompt. A file in TMPDIR marks it as new until then. The file also holds
+# the mode and the model that the pin was made with, so a prompt makes a call only when the mode changed.
 #
 # The pin is shell code typed into the pane's login shell (fish, bash, zsh or PowerShell 7 all take `a || b`),
 # sticky and persisted, so the payload's `session_id` must be UUID-shaped, hex digits and dashes only. The ngswap
@@ -133,9 +141,27 @@ agent_hook() {
   printf '%s' "$payload" | "${NGTERMCTL:-ngtermctl}" "${args[@]}" || true
 }
 
-# Exists from the start of the new conversation $1 to its first prompt.
-new_file() {
-  printf '%s/ngterm-claude-new-%s-%s' "${TMPDIR:-/tmp}" "${UID:-0}" "$1"
+# What the pin of conversation $1 was made with: `new` until its first prompt, the permission mode and the model.
+state_file() {
+  printf '%s/ngterm-claude-pin-%s-%s' "${TMPDIR:-/tmp}" "${UID:-0}" "$1"
+}
+
+# Another user can put a file or a link under that name in a shared directory.
+read_state() {
+  new= mode= model=
+  [ -f "$1" ] && [ ! -L "$1" ] && [ -O "$1" ] || return 1
+  { read -r new; read -r mode; read -r model; } <"$1"
+  return 0
+}
+
+write_state() {
+  rm -f -- "$1"
+  (set -C; umask 077; printf '%s\n' "$new" "$mode" "$model" >"$1") || true
+}
+
+agent_options() {
+  "${NGTERMCTL:-ngtermctl}" agent options claude ${mode:+--permission-mode "$mode"} ${model:+--model "$model"} "$@" \
+    2>/dev/null </dev/null
 }
 
 # Pins conversation $1. $2 names the ngswap slot of its descriptor, and the rest is a condition for `session restore`.
@@ -147,13 +173,23 @@ pin_claude() {
   }; then
     # A bare restore pin loses the account just as a bare companion launch
     # does. Prepare both paths in this hook's still-correct environment.
-    local launcher resume_command fresh_command slot
+    local launcher resume_command fresh_command slot word
+    local options=() fresh=()
+    while IFS= read -r -d '' word; do options+=("$word"); done < <(agent_options --null)
+    [ "${#options[@]}" -gt 0 ] && fresh=(-- "${options[@]}")
     launcher="${NGSWAP_SESSION_HELPER:-${XDG_CONFIG_HOME:-$HOME/.config}/ngterm/ngswap-profile/ngswap-session.py}"
     slot="$NGTERM_SESSION_ID:${NGTERM_PANE_ID:-${NGTERM_PANE:-left}}"
-    resume_command=$(python3 "$launcher" prepare --provider claude --slot "$slot:$name" -- --resume "$id") || return 0
-    fresh_command=$(python3 "$launcher" prepare --provider claude --slot "$slot:fresh") || return 0
+    resume_command=$(python3 "$launcher" prepare --provider claude --slot "$slot:$name" -- --resume "$id" \
+      "${options[@]+"${options[@]}"}") || return 0
+    fresh_command=$(python3 "$launcher" prepare --provider claude --slot "$slot:fresh" \
+      "${fresh[@]+"${fresh[@]}"}") || return 0
     restore "$resume_command || $fresh_command" "$@"
   else
+    local options
+    options=$(agent_options)
+    if [ -n "$options" ]; then
+      restore "claude --resume $id $options || claude $options" "$@" && return 0
+    fi
     restore "claude --resume $id || claude" "$@"
   fi
 }
@@ -161,30 +197,38 @@ pin_claude() {
 claude_hook() {
   [ "${CLAUDE_CODE_ENTRYPOINT:-}" = cli ] || return 0
   [ -n "$(string_field agent_id)" ] && return 0
-  local id reason file
+  local id reason file source now new mode model
   case "$event" in
     start)
       agent_hook SessionStart
       id=$(session_id) || return 0
-      if [ "$(string_field source)" != startup ]; then
+      file=$(state_file "$id")
+      read_state "$file"
+      source=$(string_field source)
+      now=$(string_field permission_mode) && mode=$now
+      case "$source" in clear | compact) now=$(string_field model) && model=$now ;; esac
+      new=
+      [ "$source" = startup ] && new=new
+      write_state "$file"
+      if [ -n "$new" ]; then
+        pin_claude "$id" new --if-pin "$id"
+      else
         pin_claude "$id" resume
-        return 0
       fi
-      file=$(new_file "$id")
-      # created exclusively, so a link planted under its name in a shared directory is not followed
-      (set -C; umask 077; : >"$file") || true
-      pin_claude "$id" new --if-pin "$id"
       ;;
     prompt)
       id=$(session_id) || return 0
-      file=$(new_file "$id")
-      [ -f "$file" ] || return 0
-      rm -f -- "$file"
+      file=$(state_file "$id")
+      read_state "$file" || return 0
+      now=$(string_field permission_mode) || now=$mode
+      [ -n "$new" ] || [ "$now" != "$mode" ] || return 0
+      new= mode=$now
+      write_state "$file"
       pin_claude "$id" resume
       ;;
     end)
       agent_hook SessionEnd
-      id=$(session_id) && rm -f -- "$(new_file "$id")"
+      id=$(session_id) && rm -f -- "$(state_file "$id")"
       reason=$(string_field reason) || return 0
       case "$reason" in prompt_input_exit | logout) agent_ended ;; esac
       ;;

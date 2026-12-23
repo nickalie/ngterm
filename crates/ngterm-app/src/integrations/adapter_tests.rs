@@ -93,13 +93,16 @@ impl Stub {
 
     /// The POSIX stub, `ngtermctl` in `dir`, which the Codex adapter runs under bash on every OS. An `agent mail` call
     /// is kept apart from the `agent hook` one (`mail-argv`, `mail-stdin`) and answers with `mail-output` when there is
-    /// one, as the CLI prints a hook answer when the mailbox held mail.
+    /// one, as the CLI prints a hook answer when the mailbox held mail. An `agent options` call goes to `options-calls` and is
+    /// answered with `options`; without that file it fails, as an older `ngtermctl` does.
     fn write_posix(dir: &Path) {
         ngterm_host::fakes::write_executable(
             &dir.join("ngtermctl"),
             "#!/bin/sh\ndir=$(dirname \"$0\")\n\
              [ \"$1\" = session ] && (IFS='\t'; printf '%s\\n' \"$*\") >> \"$dir/session-calls\"\n\
              [ \"$1\" = agent ] || exit 0\nname=agent\n\
+             if [ \"$2\" = options ]; then\n\
+             echo \"$*\" >> \"$dir/options-calls\"\n[ -f \"$dir/options\" ] && cat \"$dir/options\"\nexit\nfi\n\
              [ \"$2\" = mail ] && name=mail\ncat > \"$dir/$name-stdin\"\n\
              (IFS='\t'; printf '%s' \"$*\") > \"$dir/$name-argv\"\n\
              if [ \"$name\" = mail ] && [ -f \"$dir/mail-output\" ]; then cat \"$dir/mail-output\"; fi\n",
@@ -1030,7 +1033,11 @@ fn codex_event(event: &str, id: &str, extra: &str) -> String {
 /// its payload. The shell of the pane is `shell`, and the clear of a session's end waits `delay` seconds.
 #[cfg(unix)]
 fn codex_pins_in(shell: &str, delay: u64, runs: &[(&str, &str, String)]) -> Vec<String> {
-    let stub = Stub::new();
+    codex_pins_of(&Stub::new(), shell, delay, runs)
+}
+
+#[cfg(unix)]
+fn codex_pins_of(stub: &Stub, shell: &str, delay: u64, runs: &[(&str, &str, String)]) -> Vec<String> {
     for (chain, action, payload) in runs {
         let mut command = Command::new("sh");
         let setup = CodexSetup {
@@ -1040,12 +1047,12 @@ fn codex_pins_in(shell: &str, delay: u64, runs: &[(&str, &str, String)]) -> Vec<
             ],
             ..CodexSetup::default()
         };
-        codex_env(&mut command, &stub, &setup);
+        codex_env(&mut command, stub, &setup);
         for name in ["names", "done"] {
             let _ = fs::remove_dir_all(stub.path(name)).or_else(|_| fs::remove_file(stub.path(name)));
         }
         let script = resources().join("ngterm-codex-status.sh");
-        run_under(&stub, command, chain, &script, &[action], payload);
+        run_under(stub, command, chain, &script, &[action], payload);
     }
     if runs.iter().any(|(_, action, _)| *action == "session-end") {
         std::thread::sleep(std::time::Duration::from_secs(delay + 1));
@@ -1142,6 +1149,24 @@ fn a_codex_pin_repeats_no_daemon_and_only_a_panes_own_codex_pins() {
     );
     let unsafe_id = codex_event("SessionStart", "x; rm -rf ~", "");
     assert_eq!(pins(pane, unsafe_id), Vec::<String>::new());
+}
+
+#[cfg(unix)]
+#[test]
+fn both_commands_of_a_codex_pin_have_the_options_of_the_agent() {
+    let stub = Stub::new();
+    fs::write(stub.path("options"), "-m gpt-6 --add-dir '/a b'").unwrap();
+    let extra = r#","model":"gpt-6","permission_mode":"default""#;
+    let start = codex_event("SessionStart", CODEX_ID, extra);
+    let runs = [("ngterm shell codex-own", "session-start", start)];
+    let flags = " --no-daemon -m gpt-6 --add-dir '/a b'";
+    assert_eq!(codex_pins_of(&stub, "/bin/zsh", 0, &runs), [codex_pin(flags, CODEX_ID)]);
+    let calls = fs::read_to_string(stub.path("options-calls")).unwrap();
+    assert_eq!(calls, "agent options codex --model gpt-6\n");
+
+    let powershell = codex_pins_of(&stub, "pwsh", 0, &runs);
+    let line = format!("codex resume {CODEX_ID}{flags}; if ($LASTEXITCODE -ne 0) {{ codex{flags} }}");
+    assert_eq!(powershell[1], line);
 }
 
 // ngterm's PowerShell `codex` function leaves `$?` true
