@@ -183,6 +183,24 @@ def test_an_image_an_image_viewer_copied_pastes_the_path_of_a_staged_png(launch,
         ctl.wait_text(sid, re.escape(str(second[0])))
 
 
+@pytest.mark.covers("session.paste")
+@pytest.mark.requires(
+    "private-clipboard",
+    reason="the test's clipboard owner would replace the clipboard the desktop shares with the user's session",
+)
+def test_text_copied_with_its_picture_pastes_the_text(launch, ui_for, tmp_path):
+    """A spreadsheet copies its cells as text with a picture of them: no PNG is staged."""
+    ctl = launch()
+    ui = ui_for(ctl)
+    sid = _shell(ctl)
+    with _clipboard(ctl, tmp_path, {TEXT[0]: b"cells-of-a-sheet", PNG: base64.b64decode(kitty_clipboard.PNG)}):
+        assert_ok(ctl.request("session.paste", sid))
+        ctl.wait_text(sid, "cells-of-a-sheet")
+        ui.press("ctrl+shift+v")
+        ctl.wait_text(sid, "cells-of-a-sheetcells-of-a-sheet")
+    assert _staged_pngs(ctl) == []
+
+
 # -- into a pane attached from another machine
 
 

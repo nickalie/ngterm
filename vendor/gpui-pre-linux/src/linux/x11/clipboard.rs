@@ -47,7 +47,7 @@ use x11rb::{
     wrapper::ConnectionExt as _,
 };
 
-use gpui::{ClipboardItem, Image, ImageFormat, hash};
+use gpui::{ClipboardEntry, ClipboardItem, Image, ImageFormat, hash};
 use strum::IntoEnumIterator;
 
 type Result<T, E = Error> = std::result::Result<T, E>;
@@ -1149,22 +1149,42 @@ impl Clipboard {
             if result.format == format_atom {
                 let bytes = result.bytes;
                 let id = hash(&bytes);
-                return Ok(ClipboardItem::new_image(&Image {
+                let image = Image {
                     id,
                     format: image_format,
                     bytes,
-                }));
+                };
+                let mut item = match self.text_beside_image(text_format_atoms, selection) {
+                    Some(text) => ClipboardItem::new_string(text),
+                    None => return Ok(ClipboardItem::new_image(&image)),
+                };
+                item.entries.push(ClipboardEntry::Image(image));
+                return Ok(item);
             }
         }
 
-        let text = if result.format == self.inner.atoms.STRING {
+        Ok(ClipboardItem::new_string(self.decode_text(result)?))
+    }
+
+    /// The text that the owner of `selection` offers with an image (ngterm), as a spreadsheet does for its cells.
+    fn text_beside_image(&self, text_formats: &[Atom], selection: ClipboardKind) -> Option<String> {
+        let targets = self.inner.targets(selection).ok()?;
+        // without this check, `read` asks an owner of only an image for each text format
+        if !targets.iter().any(|(target, _)| text_formats.contains(target)) {
+            return None;
+        }
+        let text = self.inner.read(text_formats, selection).ok()?;
+        self.decode_text(text).ok().filter(|text| !text.is_empty())
+    }
+
+    fn decode_text(&self, data: ClipboardData) -> Result<String> {
+        if data.format == self.inner.atoms.STRING {
             // ISO Latin-1
             // See: https://stackoverflow.com/questions/28169745/what-are-the-options-to-convert-iso-8859-1-latin-1-to-a-string-utf-8
-            result.bytes.into_iter().map(|c| c as char).collect()
+            Ok(data.bytes.into_iter().map(|c| c as char).collect())
         } else {
-            String::from_utf8(result.bytes).map_err(|_| Error::ConversionFailure)?
-        };
-        Ok(ClipboardItem::new_string(text))
+            String::from_utf8(data.bytes).map_err(|_| Error::ConversionFailure)
+        }
     }
 
     pub fn is_owner(&self, selection: ClipboardKind) -> bool {
@@ -1541,6 +1561,42 @@ mod tests {
             .set_representations(vec![next.clone()], selection, WaitConfig::None)
             .unwrap();
         assert_eq!(reader.read_mimes(selection, &wanted).unwrap(), [next]);
+    }
+
+    #[test]
+    #[ignore = "needs an X server: run under xvfb-run"]
+    fn an_image_is_read_with_the_text_beside_it() {
+        let display = std::env::var("DISPLAY").expect("an X display");
+        let owner = foreign_owner(&display);
+        let reader = Clipboard {
+            inner: Arc::new(Inner::new(&display).expect("an X connection")),
+        };
+        // the secondary selection keeps this test independent of the others
+        let selection = ClipboardKind::Secondary;
+        let picture = |item: &ClipboardItem| match item.entries().last() {
+            Some(ClipboardEntry::Image(image)) => Some((image.format, image.bytes.clone())),
+            _ => None,
+        };
+        let png = Some((ImageFormat::Png, b"png".to_vec()));
+        let mut offers = vec![rep("text/plain", b"cells"), rep("image/png", b"png")];
+        for _ in 0..2 {
+            owner
+                .set_representations(offers.clone(), selection, WaitConfig::None)
+                .unwrap();
+            let item = reader.get_any(selection).unwrap();
+            assert_eq!((item.text().as_deref(), picture(&item)), (Some("cells"), png.clone()));
+            offers.reverse();
+        }
+        owner
+            .set_representations(vec![rep("image/png", b"png")], selection, WaitConfig::None)
+            .unwrap();
+        let item = reader.get_any(selection).unwrap();
+        assert_eq!((item.text(), picture(&item), item.entries().len()), (None, png, 1));
+        owner
+            .set_representations(vec![rep("text/plain", b"cells")], selection, WaitConfig::None)
+            .unwrap();
+        let item = reader.get_any(selection).unwrap();
+        assert_eq!((item.text().as_deref(), item.entries().len()), (Some("cells"), 1));
     }
 
     #[test]
