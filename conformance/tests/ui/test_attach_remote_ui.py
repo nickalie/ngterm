@@ -13,7 +13,7 @@ from agterm_conformance.loopback_ssh import loopback_stays_a_remote
 from agterm_conformance.match import assert_ok, sessions
 from agterm_conformance.plugin import Ctl
 from agterm_conformance.remote_origin import ssh_bound_request
-from agterm_conformance.wait import wait_until
+from agterm_conformance.wait import wait_remotes, wait_until
 
 pytestmark = [
     pytest.mark.requires("posix-origin", reason="the origin is behind a real sshd"),
@@ -54,9 +54,12 @@ def _viewer(launch, remote_origin, *others):
     """A viewer that has the origin in `remotes.conf` from its start, after the lines `others`: Attach Remote ignores a
     chord until the app has read a host there."""
     viewer = launch(path_prefix=remote_origin.viewer_path)
-    remotes = viewer.instance.state_dir / "config" / "remotes.conf"
     lines = "".join(f"{line}\n" for line in [*others, f"{remote_origin.host} Origin"])
-    return launch.relaunch(viewer, between=lambda: remotes.write_text(lines))
+    return launch.relaunch(viewer, between=lambda: _conf(viewer).write_text(lines))
+
+
+def _conf(viewer):
+    return viewer.instance.state_dir / "config" / "remotes.conf"
 
 
 def _shown(ui_for, viewer):
@@ -339,16 +342,19 @@ def test_a_picker_that_opens_during_the_ssh_wait_stays_and_a_banner_names_the_bl
         assert not ui.all(_item(ui, made["waits"])), ui.tree_dump()
 
 
+THIS_MACHINE = {"destination": "127.0.0.1", "label": "This one", "self": True}
+
+
 @pytest.mark.since("0.47.0")
 @pytest.mark.covers("ui:pick-palette", "ui:palette-item-{item}", "remote.list")
 def test_the_host_picker_leaves_out_this_machine(launch, remote_origin, ui_for):
     """The origin is the one host left, so the picker lists its sessions and asks for no host."""
     viewer = _viewer(launch, remote_origin, "127.0.0.1 This one")
-    if reason := loopback_stays_a_remote(viewer.instance.env["PATH"]):
+    if reason := loopback_stays_a_remote(viewer.instance.env):
         pytest.skip(f"127.0.0.1 is not this machine here: {reason}")
     ui = _shown(ui_for, viewer)
-    entries = assert_ok(viewer.request("remote.list"))["remotes"]["entries"]
-    assert [entry.get("self") for entry in entries] == [True, None], entries
+    origin = {"destination": remote_origin.host, "label": "Origin"}
+    wait_remotes(viewer, _conf(viewer), f"127.0.0.1 This one\n{remote_origin.host} Origin\n", [THIS_MACHINE, origin])
 
     _open_picker(ui, NEW_SESSION)
 
@@ -364,10 +370,14 @@ UNREACHABLE = "ngterm-ui-unreachable.invalid"
 def test_each_host_question_leaves_out_this_machine_and_each_command_is_off_with_no_other(
     launch, remote_origin, ui_for
 ):
+    before = f"127.0.0.1 This one\n{UNREACHABLE}\n"
     viewer = _viewer(launch, remote_origin, "127.0.0.1 This one", UNREACHABLE)
-    if reason := loopback_stays_a_remote(viewer.instance.env["PATH"]):
+    if reason := loopback_stays_a_remote(viewer.instance.env):
         pytest.skip(f"127.0.0.1 is not this machine here: {reason}")
     ui = _shown(ui_for, viewer)
+    unreachable = {"destination": UNREACHABLE, "label": UNREACHABLE}
+    origin = {"destination": remote_origin.host, "label": "Origin"}
+    wait_remotes(viewer, _conf(viewer), f"{before}{remote_origin.host} Origin\n", [THIS_MACHINE, unreachable, origin])
     for title in HOST_MENUS:
         ui.menu("File", title)
         ui.find(_item(ui, remote_origin.host))
@@ -376,9 +386,7 @@ def test_each_host_question_leaves_out_this_machine_and_each_command_is_off_with
         ui.press("escape")
         ui.absent("pick-palette")
 
-    (viewer.instance.state_dir / "config" / "remotes.conf").write_text("127.0.0.1 This one\n")
-    only = {"entries": [{"destination": "127.0.0.1", "label": "This one", "self": True}]}
-    viewer.wait_response("remote.list", None, lambda response: assert_ok(response) == {"remotes": only})
+    wait_remotes(viewer, _conf(viewer), "127.0.0.1 This one\n", [THIS_MACHINE])
     for title in HOST_MENUS:
         ui.press("ctrl+shift+p")
         ui.set_text(ui.find("command-palette", role="text-field"), title)

@@ -98,19 +98,38 @@ def require_openssh() -> tuple[str, str, str]:
     return found["sshd"], found["ssh"], found["ssh-keygen"]  # type: ignore[return-value]
 
 
-def loopback_stays_a_remote(path: str, sshd_paths: Sequence[str] = SYSTEM_SSHD) -> str | None:
-    """Why an app with the PATH `path` takes no entry `127.0.0.1` of `remotes.conf` for this machine, or None where it
-    does: its ssh must read the entry, and the system's sshd must be installed with a config that listens on 22, ssh's
-    own port. An sshd that does not print its config, as an old one, counts as one on 22."""
-    if shutil.which("ssh", path=path) is None:
+def _printed_config(argv: Sequence[str], env: Mapping[str, str] | None = None) -> dict[str, list[str]] | None:
+    """The values by lower-case key that `ssh -G` or `sshd -G` prints, or None when it fails."""
+    printed = clock.run(argv, 60, env=env, stdin=subprocess.DEVNULL, capture_output=True, text=True)
+    if printed.returncode != 0:
+        return None
+    config: dict[str, list[str]] = {}
+    for line in printed.stdout.splitlines():
+        key, _, value = line.strip().partition(" ")
+        config.setdefault(key.lower(), []).append(value.strip())
+    return config
+
+
+def loopback_stays_a_remote(env: Mapping[str, str], sshd_paths: Sequence[str] = SYSTEM_SSHD) -> str | None:
+    """Why an app with the environment `env` takes no entry `127.0.0.1` of `remotes.conf` for this machine, or None
+    where it does: its ssh, by the config of the account and the system, must reach loopback with no proxy, on a port
+    that the system's sshd listens on. An sshd that does not print its config, as an old one, counts as one on 22."""
+    ssh = shutil.which("ssh", path=env["PATH"])
+    if ssh is None:
         return "no ssh on the app's PATH"
+    client = _printed_config([ssh, "-G", "127.0.0.1"], env)
+    if client is None:
+        return "ssh prints no config for 127.0.0.1"
+    if any(value != "none" for key in ("proxyjump", "proxycommand") for value in client.get(key, [])):
+        return "ssh reaches 127.0.0.1 through a proxy"
+    host, port = (client.get(key, [""])[0] for key in ("hostname", "port"))
+    if host not in ("127.0.0.1", "::1", "localhost"):
+        return f"ssh takes 127.0.0.1 for {host or 'no host'}"
     sshd = next((path for path in sshd_paths if os.path.exists(path)), None)
     if sshd is None:
         return "no sshd of the system on this machine"
-    config = clock.run([sshd, "-G"], 30, stdin=subprocess.DEVNULL, capture_output=True, text=True)
-    words = [line.split() for line in config.stdout.splitlines()] if config.returncode == 0 else []
-    ports = [line[1] for line in words if len(line) == 2 and line[0].lower() == "port"]
-    return f"the system's sshd listens on {', '.join(ports)}, not on 22" if ports and "22" not in ports else None
+    ports = (_printed_config([sshd, "-G"]) or {}).get("port") or ["22"]
+    return None if port in ports else f"the system's sshd listens on {', '.join(ports)}, and ssh uses {port}"
 
 
 def _keygen(keygen: str, path: Path, comment: str) -> str:

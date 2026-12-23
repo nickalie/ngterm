@@ -11,8 +11,9 @@ import json
 import re
 import threading
 from collections import deque
-from collections.abc import Callable, Mapping
+from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass
+from pathlib import Path
 from typing import Any, Protocol, TypeVar
 
 from agterm_conformance import clock
@@ -23,6 +24,7 @@ DEFAULT_TIMEOUT = 10.0
 # A live pane's own attach can come late on a loaded runner.
 OWN_LEAD_TIMEOUT = 30.0
 POLL_INTERVAL = 0.05
+REMOTES_TRIES = 3
 # A cursor page bound; `events.read` accepts 1...1000.
 PAGE_LIMIT = 1000
 # How long one flip of `wait_pane_focus_settled`'s probe waits to be reported: past `pane.focused`'s 100 ms debounce,
@@ -157,6 +159,29 @@ def wait_response(
                 f"last reply: {_shown(response.raw)}"
             )
         _pause(POLL_INTERVAL)
+
+
+def wait_remotes(
+    client: Requester, conf: Path, text: str, entries: Sequence[Mapping[str, Any]], timeout: float = DEFAULT_TIMEOUT
+) -> None:
+    """Write `text` to `remotes.conf` at `conf` and wait until `remote.list` gives `entries`.
+
+    The app checks one time which entries are this machine, and an ssh that a slow host starts too late leaves an entry
+    a remote until the lines of the file change. So each of the later tries starts the file with one more comment line.
+    """
+    for comments in range(REMOTES_TRIES):
+        tried = "#\n" * comments + text
+        # a write of the same text can show the app an empty file after its old answer already passed
+        if not conf.exists() or conf.read_text() != tried:
+            conf.parent.mkdir(exist_ok=True)
+            conf.write_text(tried)
+        try:
+            wait_response(client, "remote.list", None,
+                          lambda response: assert_ok(response) == {"remotes": {"entries": list(entries)}}, timeout)
+            return
+        except WaitTimeout:
+            if comments == REMOTES_TRIES - 1:
+                raise
 
 
 def wait_until(check: Callable[[], T], timeout: float = DEFAULT_TIMEOUT) -> T:

@@ -9,6 +9,7 @@ import pytest
 from agterm_conformance.loopback_ssh import loopback_stays_a_remote
 from agterm_conformance.match import assert_absent, assert_error, assert_ok, find_session, session_ids, window_ids
 from agterm_conformance.recording_program import RecordingProgram
+from agterm_conformance.wait import wait_remotes
 
 NEVER_ISSUED = "6F1F3F0E-4A3B-4C58-9D0E-0D6F3C1F2A10"
 BUTTONS = [{"id": "a", "label": "A"}]
@@ -376,20 +377,17 @@ def test_remote_list_is_empty_without_a_remotes_file(ctl):
 @pytest.mark.covers("remote.list", "field:result.remotes")
 def test_remote_list_gives_the_file_in_order_and_marks_this_machine(ctl):
     """An address that no machine has, this machine by its loopback address, and the same address on a port that no ssh
-    server of this machine has, as a container's forwarded port is. Where the system has no sshd on ssh's port, another
-    program can answer on loopback, so that entry stays a remote too."""
-    here = {} if loopback_stays_a_remote(ctl.instance.env["PATH"]) else {"self": True}
+    server of this machine has, as a container's forwarded port is. Where ssh does not reach the system's sshd on
+    loopback, that entry stays a remote too."""
+    here = {} if loopback_stays_a_remote(ctl.instance.env) else {"self": True}
     remotes = ctl.instance.state_dir / "config" / "remotes.conf"
-    remotes.parent.mkdir(exist_ok=True)
-    remotes.write_text("192.0.2.1 Studio\n127.0.0.1 Here\nssh://127.0.0.1:1\n")
     expected = [
         {"destination": "192.0.2.1", "label": "Studio"},
         {"destination": "127.0.0.1", "label": "Here", **here},
         {"destination": "ssh://127.0.0.1:1", "label": "ssh://127.0.0.1:1"},
     ]
     try:
-        ctl.wait_response("remote.list", None,
-                          lambda response: assert_ok(response) == {"remotes": {"entries": expected}})
+        wait_remotes(ctl, remotes, "192.0.2.1 Studio\n127.0.0.1 Here\nssh://127.0.0.1:1\n", expected)
     finally:
         remotes.unlink()
     ctl.wait_response("remote.list", None, lambda response: assert_ok(response) == {"remotes": {"entries": []}})
