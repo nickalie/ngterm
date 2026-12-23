@@ -17,6 +17,7 @@ use std::time::{Duration, Instant};
 
 use uuid::Uuid;
 
+use super::attached_route::HeldClaim;
 use super::frames::{Body, PresentationRespawns};
 use super::reconnect::Wait;
 use crate::Core;
@@ -388,7 +389,7 @@ impl Core {
     /// even start leaves the exit prompt. A restart from here that asked an `ngterm-headless` origin to hold its
     /// program claims the lead. Whether it attaches.
     fn reattach_respawned(&mut self, session: Uuid, pane: Uuid) -> bool {
-        let claim = self.remote.viewer.held_claims.holds_pane(pane);
+        let claim = self.remote.viewer.held_claims.contains(&HeldClaim::Pane(pane));
         let attaches = self.reattach_remote_pane(session, pane, LeadAttachment::new(claim), true);
         if attaches {
             // it needs no reconnect any more

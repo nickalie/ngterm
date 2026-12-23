@@ -186,8 +186,9 @@ pub(crate) struct ViewerRuntime {
     pub(crate) link_forwards: super::link_forward::LinkForwards,
     /// Each remote pane's held exit joined with its origin's respawns ([`super::respawn`]).
     pub(crate) respawns: super::respawn::RemoteRespawnBook,
-    /// The panes and scratches whose attach claims the lead their origin holds a program for ([`super::attached_route`]).
-    pub(crate) held_claims: super::attached_route::HeldClaims,
+    /// The panes whose attach claims the lead their origin holds a program for, one entry for each request
+    /// ([`super::attached_route`]).
+    pub(crate) held_claims: Vec<super::attached_route::HeldClaim>,
     /// The GUI's remote companions being created ([`super::companions`]).
     pub(crate) companion_flows: Vec<super::companions::GuiCompanion>,
     /// Attached rows' undos and the menus' reopens of their entries ([`super::attached_recent`]).

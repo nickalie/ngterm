@@ -62,68 +62,10 @@ enum PaneToken {
 /// other than the origin's own terminal releases the hold there.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum HeldClaim {
-    /// The local pane a restart rebuilds.
+    /// The local pane a restart rebuilds, until the reply of that restart.
     Pane(Uuid),
-    /// The origin's scratch of the row.
+    /// The origin's scratch of the row, until its next attach or a refusal.
     Scratch(Uuid),
-}
-
-/// The claim of one forward, which ends at a refusal, or once the origin confirmed it and it awaits no attach.
-#[derive(Debug)]
-struct ForwardClaim {
-    forward: Uuid,
-    claim: HeldClaim,
-    confirmed: bool,
-    awaits_attach: bool,
-}
-
-/// The held claims of the forwards to the origins: the end of one leaves the claim of another.
-#[derive(Debug, Default)]
-pub(crate) struct HeldClaims(Vec<ForwardClaim>);
-
-impl HeldClaims {
-    /// Holds `claim` for a new forward, whose key it returns.
-    fn hold(&mut self, claim: HeldClaim) -> Uuid {
-        let forward = Uuid::new_v4();
-        self.0.push(ForwardClaim {
-            forward,
-            claim,
-            confirmed: false,
-            // a restarted pane is decided at the reply; a scratch can attach after it
-            awaits_attach: matches!(claim, HeldClaim::Scratch(_)),
-        });
-        forward
-    }
-
-    fn answered(&mut self, forward: Uuid, confirmed: bool) {
-        self.0.retain_mut(|held| {
-            if held.forward != forward {
-                return true;
-            }
-            held.confirmed = confirmed;
-            confirmed && held.awaits_attach
-        });
-    }
-
-    /// Whether a restart in flight holds `pane`: each of its respawns claims the lead until the last reply.
-    pub(super) fn holds_pane(&self, pane: Uuid) -> bool {
-        self.0.iter().any(|held| held.claim == HeldClaim::Pane(pane))
-    }
-
-    /// Whether the attach of row `row`'s scratch claims the lead. A forward still in flight keeps its claim, since the
-    /// attach can be that of an earlier one.
-    pub(super) fn attach_scratch(&mut self, row: Uuid) -> bool {
-        let mut claims = false;
-        self.0.retain_mut(|held| {
-            if held.claim != HeldClaim::Scratch(row) {
-                return true;
-            }
-            claims = true;
-            held.awaits_attach = false;
-            !held.confirmed
-        });
-        claims
-    }
 }
 
 /// What this machine does once the origin answered ok (upstream's `AttachedFollowUp`).
@@ -568,8 +510,7 @@ struct ForwardRun {
     row: Uuid,
     then: FollowUp,
     answer: Answer,
-    /// The key of its held claim.
-    held: Option<Uuid>,
+    held: Option<HeldClaim>,
 }
 
 /// Runs `forward` on its origin, asking it to hold the program of `held`, whose attach here then claims the lead on
@@ -587,9 +528,8 @@ fn run_forward(
         return Dispatched::done(Err(ControlError::rejected("invalid host")));
     };
     // a desktop origin holds nothing; its confirmed restart claims the lead at the reply
-    let held = held
-        .filter(|_| origin.headless)
-        .map(|claim| core.remote.viewer.held_claims.hold(claim));
+    let held = held.filter(|_| origin.headless);
+    core.remote.viewer.held_claims.extend(held);
     drive_forward(ForwardRun {
         forward,
         origin,
@@ -608,8 +548,13 @@ fn drive_forward(run: ForwardRun) -> Dispatched {
                 return drive_forward(run);
             };
             let answered = failure(run.forward.outcome(&result, &run.origin.host));
-            if let Some(held) = run.held {
-                core.remote.viewer.held_claims.answered(held, answered.is_ok());
+            // a scratch attaches after an ok reply; a restarted pane is decided at the reply
+            let ended = run
+                .held
+                .filter(|held| answered.is_err() || matches!(held, HeldClaim::Pane(_)));
+            let claims = &mut core.remote.viewer.held_claims;
+            if let Some(at) = claims.iter().position(|claim| Some(*claim) == ended) {
+                claims.swap_remove(at);
             }
             let reply = match answered {
                 Ok(reply) => reply,

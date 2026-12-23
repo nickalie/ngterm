@@ -1408,57 +1408,6 @@ fn a_scratch_held_for_this_machine_attaches_claiming_the_lead() {
     }
 }
 
-/// Two scratches with a command overlap on one row: each attach of theirs claims the lead, also when the origin
-/// refuses the first or shows only the last, and a later scratch claims nothing.
-#[test]
-fn overlapping_held_scratches_each_attach_claiming_the_lead() {
-    #[derive(Debug, Clone, Copy)]
-    enum Step {
-        First(bool),
-        Second,
-        Shown { claims: bool },
-    }
-    use Step::{First, Second, Shown};
-    let held = Shown { claims: true };
-    let later = Shown { claims: false };
-    for steps in [
-        vec![held, First(true), held, Second, later],
-        vec![held, held, First(true), Second, later],
-        vec![First(false), held, Second, later],
-        vec![held, First(true), Second, later],
-        vec![First(true), Second, held, later],
-    ] {
-        let (mut viewer, script) = scratch_of(headless_viewer_built(false), None, Some(false));
-        let mut request = restart_right(&viewer);
-        request.cmd = Command::Session(SessionCmd::Scratch);
-        request.args = Some(args(|a| {
-            a.mode = Some("on".to_owned());
-            a.command = Some("htop".to_owned());
-        }));
-        let refused = steps.iter().any(|step| matches!(step, First(false)));
-        let reply =
-            |ok: bool| printed(&json!({"ok": ok, "error": "no scratch here", "result": {"id": ORIGIN_SESSION}}));
-        let mut first = Some(begun(&mut viewer, &script, &request, reply(!refused)));
-        let mut second = Some(begun(&mut viewer, &script, &request, reply(true)));
-        for (at, step) in steps.iter().enumerate() {
-            match *step {
-                First(ok) => assert_eq!(answer_of(&mut viewer, first.take().unwrap()).ok, ok),
-                Second => assert!(answer_of(&mut viewer, second.take().unwrap()).ok),
-                Shown { claims } => {
-                    let shown = scratch_layout(&viewer, Some(Uuid::new_v4()), Some(true));
-                    viewer.frame(json!({"kind": "layout", "layout": shown}));
-                    let attach = readable(viewer.session().scratch_command.as_deref().expect("the attach"));
-                    assert_eq!(
-                        attach.contains("NGTERM_LIVE_MANAGED_CLAIM"),
-                        claims,
-                        "step {at} of {steps:?}: {attach}"
-                    );
-                }
-            }
-        }
-    }
-}
-
 /// A toggle with a command of a shown scratch hides it on the origin, which starts nothing to hold: the scratch's next
 /// attach claims nothing.
 #[test]

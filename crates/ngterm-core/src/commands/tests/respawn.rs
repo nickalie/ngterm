@@ -144,7 +144,7 @@ fn a_restart_held_for_this_machine_reattaches_claiming_the_lead() {
         printed(&json!({"ok": true, "result": {"id": ORIGIN_SESSION,
             "restart": {"paneID": uuid_string(viewer.origin.0), "oldPid": 10, "newPid": 11}}}))
     };
-    for (headless, ok, claims) in [
+    for (headless, ok, claimed) in [
         (true, true, vec![true, true]),
         (false, true, vec![false, true]),
         (true, false, vec![false]),
@@ -182,14 +182,13 @@ fn a_restart_held_for_this_machine_reattaches_claiming_the_lead() {
         if !ok {
             respawned(&mut viewer);
         }
-        let claimed: Vec<bool> = attaches(&mut viewer).into_iter().map(|(_, claims)| claims).collect();
-        assert_eq!(claimed, claims, "{headless} {ok}");
+        assert_eq!(claims(&mut viewer), claimed, "{headless} {ok}");
     }
 }
 
 #[test]
 fn a_restart_confirmed_before_the_respawn_leaves_no_claim_for_a_later_one() {
-    for (hidden, claims) in [(false, vec![true, false]), (true, vec![false])] {
+    for (hidden, claimed) in [(false, vec![true, false]), (true, vec![false])] {
         let (mut viewer, script) = attached(
             headless_viewer_built(true),
             &["layout", RESTART_RESPAWN_KIND],
@@ -215,8 +214,7 @@ fn a_restart_confirmed_before_the_respawn_leaves_no_claim_for_a_later_one() {
         let daemon = daemon_name(origin_right);
         viewer.frame(json!({"kind": "pane.respawn", "respawn": respawns(&json!({daemon: 1}))}));
 
-        let claimed: Vec<bool> = attaches(&mut viewer).into_iter().map(|(_, claims)| claims).collect();
-        assert_eq!(claimed, claims, "hidden: {hidden}");
+        assert_eq!(claims(&mut viewer), claimed, "hidden: {hidden}");
     }
 }
 

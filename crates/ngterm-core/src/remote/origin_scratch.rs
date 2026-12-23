@@ -12,7 +12,7 @@ use ngterm_proto::Args;
 use uuid::Uuid;
 
 use super::attached::{AttachedForward, AttachedOrigin};
-use super::attached_route::FollowUp;
+use super::attached_route::{FollowUp, HeldClaim};
 use super::reconnect::Wait;
 use super::ssh::attach_pane_command;
 use crate::Core;
@@ -90,7 +90,10 @@ impl Core {
         row.catalog_scratch = Some(CatalogScratchMark { identity, shown });
         let client = *row.origin_scratch_client.get_or_insert_with(Uuid::new_v4);
         if shown && !row.scratch_surface.is_present() && row.scratch_command.is_none() {
-            let lead = if self.remote.viewer.held_claims.attach_scratch(id) {
+            let claims = &mut self.remote.viewer.held_claims;
+            let held = claims.contains(&HeldClaim::Scratch(id));
+            claims.retain(|claim| *claim != HeldClaim::Scratch(id));
+            let lead = if held {
                 LeadAttachment::new(true)
             } else {
                 LeadAttachment::reclaiming(None)
