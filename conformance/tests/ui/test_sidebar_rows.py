@@ -302,6 +302,27 @@ def test_a_programs_progress_draws_a_bar_under_its_name(ctl, ui, adapter):
 
 
 @pytest.mark.since("0.46.0")
+@pytest.mark.covers("ui:session-progress", "session.progress", "cli:session progress")
+def test_session_progress_draws_and_removes_the_bar_of_a_row_that_is_not_selected(ctl, cli, ui, adapter):
+    sid, selected = _new(ctl), _new(ctl)
+    try:
+        assert_ok(ctl.request("session.rename", sid, name="ui-progress-write"))
+        ui.absent("session-progress")
+        written = cli("session", "progress", "pause", "42", "--target", sid)
+        assert written.returncode == 0, written
+        bar = ui.find("session-progress", **_valued(adapter, "left: paused 42%"))
+        row = next(row for row in ui.all("session-row") if ui.text(row) == "ui-progress-write")
+        _, top, _, height = ui.frame(row)
+        assert top < ui.frame(bar)[1] <= top + height, (ui.frame(row), ui.frame(bar))
+        cleared = cli("session", "progress", "clear", "--target", sid)
+        assert cleared.returncode == 0, cleared
+        ui.absent("session-progress")
+    finally:
+        assert_ok(ctl.request("session.close", sid))
+        assert_ok(ctl.request("session.close", selected))
+
+
+@pytest.mark.since("0.46.0")
 @pytest.mark.covers("ui:session-progress", "session.focus", "session.scratch", "session.overlay.open")
 def test_the_row_shows_the_progress_of_the_terminal_on_top_only(ctl, ui):
     """The left pane reports all the time, so its report never ends by its age. The right pane and the scratch report

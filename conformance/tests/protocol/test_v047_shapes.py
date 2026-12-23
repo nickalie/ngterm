@@ -163,6 +163,49 @@ def test_each_mode_writes_the_pane_it_names_and_its_event_says_what_changed(ctl,
 
 
 @pytest.mark.since("0.46.0")
+@pytest.mark.covers("session.progress", "field:tree.session.progress")
+def test_a_programs_report_and_a_progress_write_replace_each_other(ctl, session):
+    program = RecordingProgram(ctl, None)
+    assert_ok(ctl.request("session.type", session, text=program.shell_line))
+
+    def program_reports(sequence, expected):
+        program.write(f"\x1b]9;4;{sequence}\x07")
+        ctl.wait_tree(lambda tree: find_session(tree, session).get("progress") == expected)
+
+    program_reports("1;20", [{"pane": "left", "state": "set", "percent": 20}])
+    assert_ok(ctl.request("session.progress", session, mode="pause", percent=50))
+    assert find_session(ctl.tree(), session)["progress"] == [{"pane": "left", "state": "pause", "percent": 50}]
+    program_reports("2;30", [{"pane": "left", "state": "error", "percent": 30}])
+    assert_ok(ctl.request("session.progress", session, mode="clear"))
+    assert_absent(find_session(ctl.tree(), session), "progress")
+    assert_ok(ctl.request("session.progress", session, mode="indeterminate"))
+    program_reports("0", None)
+
+
+@pytest.mark.since("0.46.0")
+@pytest.mark.covers("session.progress", "config.reload", "event:progress")
+def test_a_progress_write_is_refused_while_the_bars_are_off(ctl, session):
+    assert_ok(ctl.request("session.progress", session, mode="set", percent=42))
+    cursor = ctl.events_baseline()
+    config = ctl.instance.state_dir / "config" / "ghostty.conf"
+    original = config.read_text(encoding="utf-8")
+    try:
+        config.write_text(f"{original}\nprogress-style = false\n", encoding="utf-8")
+        assert_ok(ctl.request("config.reload"))
+        cleared = {"pane": "left", "transition": "cleared", "reason": "disabled"}
+        ctl.wait_event(cursor, "progress", {"session": session, "payload": cleared})
+        for args in ({"mode": "set", "percent": 43}, {"mode": "clear"}):
+            refused = ctl.request("session.progress", session, **args)
+            assert_error(refused, "progress bars are off (progress-style = false)")
+        assert_absent(find_session(ctl.tree(), session), "progress")
+    finally:
+        config.write_text(original, encoding="utf-8")
+        assert_ok(ctl.request("config.reload"))
+    assert_ok(ctl.request("session.progress", session, mode="set", percent=44))
+    assert find_session(ctl.tree(), session)["progress"] == [{"pane": "left", "state": "set", "percent": 44}]
+
+
+@pytest.mark.since("0.46.0")
 @pytest.mark.covers("session.progress")
 def test_a_progress_write_needs_a_running_terminal(ctl, session):
     for pane in ("overlay", "overlay-left", "overlay-right"):
