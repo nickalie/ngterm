@@ -568,8 +568,8 @@ fn late_replies(h: &Harness, _: &Context) -> Outcome {
         view,
         page(&format!(
             "<script>{ASK} addEventListener('message', event => event.stopImmediatePropagation(), true); \
-             addEventListener('ngterm:files', event => {{ \
-             document.title = 'files:' + JSON.stringify(event.detail) + (event.detail instanceof Object); }});</script>"
+             addEventListener('ngterm:files', ({{detail}}) => {{ \
+             document.title = JSON.stringify([detail.paths, detail.kind, detail instanceof Object]); }});</script>"
         )),
     );
     let files = h.script_message(view)?;
@@ -584,7 +584,7 @@ fn late_replies(h: &Harness, _: &Context) -> Outcome {
     h.title(view, r#"reply:{"answer":4}"#)?;
     h.host
         .reply_script_message(files.token, Ok(r#"{"paths":["/a b"],"kind":"drop"}"#.to_owned()));
-    h.title(view, r#"files:{"paths":["/a b"],"kind":"drop"}true"#)?;
+    h.title(view, r#"[["/a b"],"drop",true]"#)?;
     h.host.close_view(view);
     Ok(())
 }
