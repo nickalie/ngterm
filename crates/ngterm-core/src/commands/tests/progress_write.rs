@@ -17,7 +17,7 @@ use super::{Fixture, args, failure, wire};
 use crate::events::{EventCursor, ReadOptions};
 use crate::live::daemon_name;
 use crate::model::progress::{LIFETIME, PaneProgress, ProgressState};
-use crate::model::{Session, StatusPane};
+use crate::model::{OverlayPane, OverlayProgram, Session, StatusPane};
 use crate::zoom::ZoomSurface;
 
 const MODES: &str = "set|pause|error|indeterminate|clear";
@@ -373,6 +373,61 @@ fn each_way_a_terminal_ends_names_its_reason() {
     }
 }
 
+/// Opens a program over the session and one over its left pane, each with a report. Gives their generations.
+fn overlays(fixture: &mut Fixture, id: Uuid) -> (u64, u64) {
+    let program = || OverlayProgram {
+        command: "build".to_owned(),
+        ..OverlayProgram::default()
+    };
+    let store = fixture.store_mut().unwrap();
+    assert!(store.open_overlay(id, program()));
+    assert_eq!(store.open_pane_overlay(id, OverlayPane::Left, program()), Ok(()));
+    let session = store.session_mut(id).unwrap();
+    for surface in [ZoomSurface::Overlay, ZoomSurface::OverlayLeft] {
+        surface.slot_mut(session).replace(Box::new(FakeSurface::new("")));
+    }
+    let generations = (
+        session.overlay.generation,
+        session.pane_overlay(OverlayPane::Left).unwrap().generation,
+    );
+    for pane in ["overlay", "overlay-left"] {
+        assert!(set(fixture, id, pane, 1).ok);
+    }
+    generations
+}
+
+#[test]
+fn a_program_overlay_that_exits_ends_its_report_as_closed() {
+    let (mut fixture, id) = terminals();
+    let (wide, left) = overlays(&mut fixture, id);
+    fixture.core.commit();
+    let after = anchor(&fixture);
+    assert!(!fixture.core.overlay_exited(id, wide + 1), "a replaced program");
+    assert!(fixture.core.overlay_exited(id, wide));
+    assert!(fixture.core.pane_overlay_exited(id, left));
+    assert_eq!(
+        events(&mut fixture, after),
+        ["overlay cleared closed", "overlay-left cleared closed"]
+    );
+}
+
+#[test]
+fn a_program_that_ends_during_an_undoable_close_refuses_a_write_after_the_undo() {
+    let (mut fixture, id) = terminals();
+    let (wide, left) = overlays(&mut fixture, id);
+    assert!(fixture.store_mut().unwrap().soft_close_session(id));
+    fixture.core.pane_held(id, "L");
+    fixture.core.pane_exited(id, "S");
+    fixture.core.overlay_held(id, None, wide);
+    fixture.core.overlay_held(id, Some(OverlayPane::Left), left);
+    assert!(fixture.store_mut().unwrap().undo_pending_close(None));
+    for pane in ["left", "scratch", "overlay", "overlay-left"] {
+        let refusal = failure(&format!("no running terminal in {pane}"));
+        assert_eq!(set(&mut fixture, id, pane, 2), refusal);
+    }
+    assert!(set(&mut fixture, id, "right", 2).ok, "its program still runs");
+}
+
 /// A report of the terminal on its way out is dropped, and one for the new terminal survives its installation.
 #[test]
 fn a_pane_that_is_replaced_keeps_only_what_is_reported_for_the_new_terminal() {
@@ -593,6 +648,69 @@ fn a_viewer_drops_a_report_it_cannot_show() {
     assert_eq!(shown(viewer.session(), ZoomSurface::Primary), at(3));
 }
 
+/// Upstream's `onExitHeld` clears the report before it attaches the pane again.
+#[test]
+fn a_held_pane_that_attaches_again_ends_its_report_as_exited() {
+    let mut viewer = viewer_with(false);
+    viewer.connect(&json!({"respawns": {"epoch": "e1", "generations": {}}}));
+    let session = viewer.session;
+    let token = wire(viewer.session().pane_identity);
+    put(&mut viewer.fixture, session, StatusPane::Left, &token);
+    let generations = json!({daemon_name(viewer.origin.0): 1});
+    viewer.frame(json!({"kind": "pane.respawn", "respawn": {"epoch": "e1", "generations": generations}}));
+    let core = &mut viewer.fixture.core;
+    assert!(core.report_progress(session, &token, at(1), Instant::now()));
+    viewer.fixture.core.commit();
+    let after = anchor(&viewer.fixture);
+    viewer.fixture.core.pane_held(session, &token);
+    assert_eq!(viewer.fixture.core.take_pane_replacements().len(), 1, "attached again");
+    assert_eq!(events(&mut viewer.fixture, after), ["left cleared exited"]);
+}
+
+#[test]
+fn a_held_pane_that_its_origin_removed_ends_its_report_as_exited() {
+    let mut viewer = viewer_with(true);
+    viewer.connect(&json!({}));
+    let session = viewer.session;
+    // the terminal of the left pane is not up, so the removed pane stays until its program ends
+    let left = FakeSurface::new(wire(viewer.session().pane_identity)).with_realized(false);
+    let found = viewer.fixture.store_mut().unwrap().session_mut(session).unwrap();
+    found.surface.replace(Box::new(left));
+    let right = wire(viewer.session().split_pane_identity.unwrap());
+    put(&mut viewer.fixture, session, StatusPane::Right, &right);
+    let core = &mut viewer.fixture.core;
+    assert!(core.report_progress(session, &right, at(1), Instant::now()));
+    viewer.fixture.core.commit();
+    let after = anchor(&viewer.fixture);
+    let origin = wire(viewer.origin.0);
+    viewer.frame(json!({"kind": "layout", "layout": {"panes": [origin], "primary": origin, "shown": false}}));
+    assert!(viewer.session().split.exists);
+    viewer.fixture.core.pane_held(session, &right);
+    assert!(!viewer.session().split.exists, "the origin removed the pane");
+    assert_eq!(events(&mut viewer.fixture, after), ["right cleared exited"]);
+}
+
+#[test]
+fn a_replica_overlay_that_lost_its_stream_ends_its_report_as_exited() {
+    let mut viewer = viewer_with(false);
+    viewer.connect(&json!({}));
+    let overlay = json!({"job": "J1", "follow": false, "wait": true});
+    viewer.frame(json!({"kind": "overlay.request", "overlay": overlay}));
+    let session = viewer.session;
+    let found = viewer.fixture.store_mut().unwrap().session_mut(session).unwrap();
+    found.overlay.surface.replace(Box::new(FakeSurface::new("")));
+    let generation = found.overlay.generation;
+    let core = &mut viewer.fixture.core;
+    assert!(core.report_overlay_progress(session, None, generation, at(1), Instant::now()));
+    let key = viewer.link().0.borrow().key.unwrap();
+    viewer.fixture.core.viewer_closed(key, "exit 255");
+    viewer.fixture.core.commit();
+    let after = anchor(&viewer.fixture);
+    assert!(viewer.fixture.core.overlay_held(session, None, generation));
+    assert!(!viewer.session().overlay.active);
+    assert_eq!(events(&mut viewer.fixture, after), ["overlay cleared exited"]);
+}
+
 /// No clear can arrive while the stream is down, so the time that the origin gave the report ends it.
 #[test]
 fn a_mirrored_report_ends_on_time_while_the_stream_is_down() {
@@ -673,7 +791,7 @@ fn a_job_report_lands_on_the_overlay_that_shows_the_job() {
     viewer.fixture.core.commit();
     let after = anchor(&viewer.fixture);
     let generation = viewer.session().overlay.generation;
-    assert!(viewer.fixture.core.overlay_exit_held(id, None, generation));
+    assert!(viewer.fixture.core.overlay_held(id, None, generation));
     job(&mut viewer, "WIDE", 4);
     assert_eq!(shown(viewer.session(), ZoomSurface::Overlay), None, "held at its exit");
     viewer.frame(json!({"kind": "overlay.close", "overlay": {"job": "PANE"}}));

@@ -491,7 +491,7 @@ impl Core {
     /// pane overlay's pane is found from its generation, since the role the frontend captured at mount names the other
     /// pane after a swap or none after a promotion (as `pane_overlay_exited`). Whether anything changed; commit
     /// afterwards.
-    pub fn replica_overlay_held(&mut self, session: Uuid, pane: Option<OverlayPane>, generation: u64) -> bool {
+    pub(crate) fn replica_overlay_held(&mut self, session: Uuid, pane: Option<OverlayPane>, generation: u64) -> bool {
         let Some(index) = self.replica_overlay_at(session, pane, generation) else {
             return false;
         };

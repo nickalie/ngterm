@@ -324,6 +324,8 @@ impl Core {
     /// origin removed closes now ([`Core::remote_pane_held`]). A pane whose restored row waits for its origin keeps its
     /// lead armed for its next attach. Whether the tree changed.
     pub fn pane_held(&mut self, session: Uuid, token: &str) -> bool {
+        // first: a close or a new attach below would give the report its own reason
+        let cleared = self.pane_exit_held(session, token);
         let identity = Uuid::parse_str(token).ok();
         let waits = self
             .library()
@@ -346,8 +348,6 @@ impl Core {
             self.note_remote_pane_ended(session, token);
         }
         self.check_held_panes(session);
-        // a dead program on screen reports nothing more
-        let cleared = self.pane_exit_held(session, token);
         changed || cleared
     }
 

@@ -188,10 +188,13 @@ impl Core {
         self.hold_exit(session, slot)
     }
 
-    /// [`Core::pane_exit_held`] for a program overlay, named as [`Core::report_overlay_progress`] names it.
-    pub fn overlay_exit_held(&mut self, session: Uuid, pane: Option<OverlayPane>, generation: u64) -> bool {
+    /// [`Core::pane_exit_held`] for a program overlay, named as [`Core::report_overlay_progress`] names it (upstream's
+    /// overlay `onExitHeld`): its report is over before a replica cut off from its stream closes.
+    /// Whether anything changed; commit afterwards.
+    pub fn overlay_held(&mut self, session: Uuid, pane: Option<OverlayPane>, generation: u64) -> bool {
         let slot = self.overlay_surface(session, pane, generation);
-        self.hold_exit(session, slot)
+        let cleared = self.hold_exit(session, slot);
+        self.replica_overlay_held(session, pane, generation) || cleared
     }
 
     /// Ends the report of the pane carrying `token`.
@@ -211,13 +214,20 @@ impl Core {
             .is_some_and(|store| store.clear_progress(session, surface, reason))
     }
 
+    /// The slot of the pane carrying `token`, in a pending close too: its program can end before an undo.
     fn pane_surface(&self, session: Uuid, token: &str) -> Option<ZoomSurface> {
-        let found = self.library.store_for_session(session)?.session(session)?;
+        let found = self.library.held_session(session)?;
         found.pane_role_for_token(token).map(ZoomSurface::of_pane)
     }
 
-    fn overlay_surface(&self, session: Uuid, pane: Option<OverlayPane>, generation: u64) -> Option<ZoomSurface> {
-        let found = self.library.store_for_session(session)?.session(session)?;
+    /// [`Core::pane_surface`] for a program overlay, named as [`Core::report_overlay_progress`] names it.
+    pub(crate) fn overlay_surface(
+        &self,
+        session: Uuid,
+        pane: Option<OverlayPane>,
+        generation: u64,
+    ) -> Option<ZoomSurface> {
+        let found = self.library.held_session(session)?;
         if pane.is_some() {
             return found
                 .pane_overlays

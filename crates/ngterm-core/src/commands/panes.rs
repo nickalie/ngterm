@@ -72,7 +72,11 @@ impl Core {
                     .store_for_session_mut(session)
                     .is_some_and(|store| store.close_scratch(session, true));
             }
-            None => return false,
+            None => {
+                // a row that an undo can bring back shows a dead program then
+                self.pane_exit_held(session, token);
+                return false;
+            }
         }
         true
     }
@@ -93,7 +97,7 @@ impl Core {
             .store_for_session(session)
             .and_then(|store| store.session(session))
         else {
-            return false;
+            return self.pane_exited(session, token);
         };
         let last = !(found.surface.is_present() && found.split_surface.is_present());
         match found.pane_role_for_token(token) {
