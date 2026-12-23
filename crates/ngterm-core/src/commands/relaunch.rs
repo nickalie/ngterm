@@ -475,15 +475,14 @@ impl Core {
             return;
         }
         let deadline = Instant::now() + EXIT_CAPTURE_BUDGET;
-        self.list_leaders_for_exit(ids);
         let count = self.capture_windows(ids, CaptureKind::Exit, &|| Instant::now() < deadline);
         tracing::debug!(count, "exit capture");
     }
 
-    /// The exit capture's one listing of the live daemons' leaders, within [`EXIT_LISTING_TIMEOUT`], when a pane of
-    /// windows `ids` is live (upstream's `freshSnapshot` behind `hasWrappedPane`); the capture's reads then list
-    /// nothing more, so the budget holds however the server answers.
-    fn list_leaders_for_exit(&self, ids: &[Uuid]) {
+    /// A capture's one listing of the live daemons' leaders, within [`EXIT_LISTING_TIMEOUT`], when a pane of windows
+    /// `ids` is live (upstream's `freshSnapshot` behind `hasWrappedPane`); the capture's reads then list nothing more,
+    /// so the main thread waits once however many daemons are gone.
+    fn list_leaders_for_capture(&self, ids: &[Uuid]) {
         let Some(host) = self.live.host() else {
             return;
         };
@@ -519,18 +518,14 @@ impl Core {
         time_remaining: &dyn Fn() -> bool,
     ) -> usize {
         self.restore.capture_generation += 1;
+        self.list_leaders_for_capture(ids);
         let (runtime, restore, library) = (&self.live, &self.restore, &mut self.library);
         let Some(table) = restore.table() else {
             return 0;
         };
         let shared = table.shared_listing();
         let table = shared.as_deref().unwrap_or(table);
-        // an exit capture listed the leaders once, within its budget, before it began
-        let read_group = match kind {
-            CaptureKind::Exit => cached_foreground_group,
-            CaptureKind::OnDemand => live_foreground_group,
-        };
-        let live = |token: &str| read_group(runtime, table, token);
+        let live = |token: &str| cached_foreground_group(runtime, table, token);
         let reader = reader_with_live(table, restore.shell(), &live);
         let mut captured = 0;
         for id in ids {

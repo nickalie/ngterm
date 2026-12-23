@@ -147,16 +147,15 @@ fn foreground_group(surface: &dyn Surface) -> Option<i32> {
 
 /// Whether the slot of pane `role` changed.
 fn fill_slot(session: &mut Session, role: StatusPane, sample: PaneSample) -> bool {
-    let waiting = session
+    let armed = session
         .pane_restore(role)
         .is_some_and(|restore| restore.pending_foreground.is_some());
     match sample.reading {
-        Reading::Failed | Reading::Terminal(None) if waiting => session.keep_pending_foreground(role),
+        Reading::Failed | Reading::Terminal(None) if armed => session.keep_pending_foreground(role),
         Reading::Failed => false,
         Reading::Live(argv) => {
-            if waiting {
-                session.replace_pending_foreground(argv.clone(), role);
-            }
+            let waiting = waits_for_terminal(session, role);
+            session.replace_pending_foreground(argv.clone().filter(|_| waiting), role);
             session.record_foreground_sample(argv, &sample.directory, role)
         }
         Reading::Terminal(argv) => session.record_foreground_sample(argv, &sample.directory, role),

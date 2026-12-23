@@ -79,9 +79,9 @@ pub(crate) fn live_foreground_group(runtime: &LiveRuntime, table: &dyn ProcessTa
     cached_foreground_group(runtime, table, token)
 }
 
-/// [`live_foreground_group`] through the leaders as last listed, with no listing of its own: the quit capture listed
-/// once within its budget, and a listing per pane could outrun it. A leader the table no longer holds is evicted and
-/// the cache invalidated.
+/// [`live_foreground_group`] through the leaders as last listed, with no listing of its own: a capture listed once
+/// before it began, and a listing per pane could outrun the quit's budget. A leader the table no longer holds is
+/// evicted and the cache invalidated.
 pub(crate) fn cached_foreground_group(runtime: &LiveRuntime, table: &dyn ProcessTable, token: &str) -> Option<i32> {
     let name = daemon_name(Uuid::parse_str(token).ok()?);
     let mut cache = runtime.leaders.borrow_mut();

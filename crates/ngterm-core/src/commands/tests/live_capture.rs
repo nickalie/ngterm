@@ -180,6 +180,22 @@ fn an_exit_capture_without_a_live_pane_lists_nothing() {
     assert_eq!(host.listings(), []);
 }
 
+/// Each dormant pane whose daemon is gone made the capture list the server again on the main thread.
+#[test]
+fn a_restore_capture_lists_once_however_many_daemons_are_gone() {
+    let host = Arc::new(SlowListHost::new(Duration::ZERO));
+    let mut panes = three_live_panes(&host, RestoreMode::Rerun, None);
+    for session in panes.sessions.clone() {
+        let store = panes.fixture.store_mut().unwrap();
+        let session = store.session_mut(session).unwrap();
+        host.inner.kill(&daemon_name(session.pane_identity), true);
+        let _ = session.surface.take();
+    }
+    let capture = ngterm_proto::Command::Restore(ngterm_proto::command::RestoreCmd::Capture);
+    assert!(panes.fixture.send(capture, None, ngterm_proto::Args::default()).ok);
+    assert_eq!(host.listings(), [Some(EXIT_LISTING_TIMEOUT)]);
+}
+
 /// The quit capture reads every live pane's foreground on the main thread, within its budget, and on Windows each
 /// read lists every process of the system: one listing for each pane held the main thread for seconds once a window
 /// had dozens of panes, so the panes share one listing.

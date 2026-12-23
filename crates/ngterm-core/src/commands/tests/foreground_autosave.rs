@@ -359,6 +359,45 @@ fn what_a_waiting_live_pane_runs_replaces_the_previous_runs_command_for_good() {
 }
 
 #[test]
+fn a_waiting_live_pane_that_was_idle_keeps_the_program_it_runs_later() {
+    let (mut app, host, _resources) = live_app();
+    app.table.set_terminal_foreground(SHELL, SHELL);
+    app.pass();
+    assert_eq!(app.saved().split_foreground_command, None);
+    app.table.set_terminal_foreground(SHELL, JOB);
+    app.pass();
+    assert_eq!(app.saved().split_foreground_command, Some(argv(&["make", "deploy"])));
+
+    host.fail_list("the server is gone");
+    app.core.set_process_table(Box::new(processes(app.cwd.path())), None);
+    app.core.capture_on_exit();
+    assert_eq!(app.model().split_restore.foreground, Some(argv(&["make", "deploy"])));
+}
+
+#[test]
+fn a_capture_on_demand_reads_a_waiting_pane_through_its_live_session() {
+    for (group, expected) in [(JOB, Some(argv(&["make", "deploy"]))), (SHELL, None)] {
+        let (mut app, _host, _resources) = live_app();
+        assert!(app.core.save_restore_mode(RestoreMode::Rerun));
+        app.model().split_restore.pending_foreground = Some(argv(&["previous", "run"]));
+        let table = processes(app.cwd.path());
+        table.set_terminal_foreground(SHELL, group);
+        app.core.set_process_table(Box::new(table), None);
+        let capture = Command::Restore(RestoreCmd::Capture);
+        assert!(send(&mut app.core, capture, None, Args::default()).ok);
+        assert_eq!(app.saved().split_foreground_command, expected);
+
+        app.core.set_process_table(Box::new(FakeProcessTable::default()), None);
+        app.core.capture_on_exit();
+        assert_eq!(
+            app.model().split_restore.foreground,
+            expected,
+            "the capture replaced the previous run's command for good"
+        );
+    }
+}
+
+#[test]
 fn a_quit_reads_a_split_with_no_terminal_through_its_live_session() {
     let (mut app, _host, _resources) = live_app();
     app.model().split_restore.pending_foreground = Some(argv(&["previous", "run"]));

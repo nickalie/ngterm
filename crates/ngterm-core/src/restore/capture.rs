@@ -264,9 +264,9 @@ fn armed(session: &Session, role: StatusPane, kind: CaptureKind) -> Option<Vec<S
 
 /// Captures the foreground program of every pane of `sessions` into its persisted slot for the next save (upstream's
 /// `captureForegroundCommands`): the primary, and the split while it is shown. Remote sessions, whose terminals are
-/// never saved, are skipped. An exit capture reads a pane with no terminal yet through its live session, whose answer
-/// wins over the armed argv of the previous run, an idle shell included. `time_remaining` bounds an exit capture; once it answers false, the rest read nothing.
-/// How many slots a read actually filled, which is what `restore.capture` reports.
+/// never saved, are skipped. A pane with no terminal yet is read through its live session, whose answer replaces the
+/// armed argv of the previous run, an idle shell included. `time_remaining` bounds an exit capture; once it answers
+/// false, the rest read nothing. How many slots a read actually filled, which is what `restore.capture` reports.
 pub fn capture_foreground_commands<'s>(
     sessions: impl IntoIterator<Item = &'s mut Session>,
     reader: &ForegroundReader<'_>,
@@ -276,11 +276,13 @@ pub fn capture_foreground_commands<'s>(
     let mut captured = 0;
     for session in sessions.into_iter().filter(|session| is_captured(session)) {
         for role in [StatusPane::Left, StatusPane::Right] {
-            let unshown = (kind == CaptureKind::Exit && waits_for_terminal(session, role) && time_remaining())
+            let unshown = (waits_for_terminal(session, role) && time_remaining())
                 .then(|| reader.unshown_live_group(session, role))
                 .flatten();
             let (read, pending) = if let Some(group) = unshown {
-                (reader.command_running_in(group, session.cwd_for(role)), None)
+                let read = reader.command_running_in(group, session.cwd_for(role));
+                session.replace_pending_foreground(read.clone(), role);
+                (read, None)
             } else {
                 let read = captured_surface(session, role)
                     .and_then(|surface| time_remaining().then(|| reader.command_in(surface)).flatten());
