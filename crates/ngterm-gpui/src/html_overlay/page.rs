@@ -13,8 +13,7 @@ use std::rc::{Rc, Weak};
 
 use gpui_kit::{AnyWindowHandle, App, Entity, WeakEntity};
 use ngterm_core::html::bridge::{
-    ADAPTER_SCRIPT, FILES_HANDLER_NAME, HANDLER_NAME, HELPER_SCRIPT, RELAY_SCRIPT, WORLD, files_event_script,
-    files_relay_script,
+    ADAPTER_SCRIPT, FILES_HANDLER_NAME, HANDLER_NAME, HELPER_SCRIPT, RELAY_SCRIPT, WORLD, files_relay_script,
 };
 use ngterm_core::html::{
     HtmlLoadState, HtmlNavigation, HtmlNavigationDecision, HtmlOverlay, HtmlOverlayTheme, HtmlPageInfo, HtmlPageKind,
@@ -508,7 +507,6 @@ impl Page {
         }
         if self.files.accepts() {
             scripts.push(script(&files_relay_script(), InjectionTime::Start, Some(WORLD)));
-            scripts.push(script(&files_event_script(), InjectionTime::Start, None));
         }
         let media_world = (!overlay.flags.javascript).then_some(WORLD);
         scripts.push(script(MEDIA_SCRIPT, InjectionTime::Start, media_world));
