@@ -50,7 +50,7 @@ LEGACY = {
     },
     "modified-cursor": {
         "ctrl+up": b"\x1b[1;5A", "alt+left": b"\x1b[1;3D", "ctrl+right": b"\x1b[1;5C", "ctrl+home": b"\x1b[1;5H",
-        "alt+page-down": b"\x1b[6;3~", "ctrl+forward-delete": b"\x1b[3;5~", "alt+shift+right": b"\x1b[1;4C",
+        "alt+page-down": b"\x1b[6;3~", "ctrl+forward-delete": b"\x1b[3;5~", "alt+shift+home": b"\x1b[1;4H",
     },
     "control": {
         "ctrl+a": b"\x01", "ctrl+z": b"\x1a", "ctrl+space": b"\x00", "ctrl+\\": b"\x1c", "alt+b": b"\x1bb",
