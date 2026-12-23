@@ -158,8 +158,8 @@ fn a_checked_close_leaves_an_undoable_companion_of_a_converted_parent_parked() {
     assert!(g.store.session(g.first).is_some());
 }
 
-/// A partly reopened workspace can leave a companion after an unrelated row: it is named, counted and closed with its
-/// parent, and the unrelated row stays.
+/// A companion after an unrelated row, a state no command makes, is named, counted and closed with its parent, and the
+/// unrelated row stays.
 #[test]
 fn a_checked_close_takes_a_companion_that_is_away_from_its_parent() {
     let mut g = Group::new();

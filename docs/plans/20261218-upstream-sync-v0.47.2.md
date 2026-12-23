@@ -257,12 +257,12 @@ UTF-8; `since("0.46.0")`.
 **ngterm's own:** saved remote rows (`saved_remote_rows.rs`) keep their order.
 **Conformance:** unit tests; a behavior case with `recent.reopen`, `since("0.47.0")`.
 
-- [ ] ngterm has this bug now: `merge_recent_workspace` appends the missing sessions at the end, so a companion can
+- [x] ngterm has this bug now: `merge_recent_workspace` appends the missing sessions at the end, so a companion can
   come after a session that is not its parent. A close of that session then ends the companion.
-- [ ] Both reopen paths and the lone-session path put each companion in the group of its live parent. A companion with
+- [x] Both reopen paths and the lone-session path put each companion in the group of its live parent. A companion with
   no parent in the window becomes top-level.
-- [ ] With no saved selection, select the first session of the reopened workspace after the placement.
-- [ ] Checks: `cargo test` and clippy for `ngterm-core`; new tests for the new code, with the Swift cases named above;
+- [x] With no saved selection, select the first session of the reopened workspace after the placement.
+- [x] Checks: `cargo test` and clippy for `ngterm-core`; new tests for the new code, with the Swift cases named above;
   the conformance cases of the Conformance line.
 
 ### Task 8: Drag more than one session to nest and unnest (#1227)

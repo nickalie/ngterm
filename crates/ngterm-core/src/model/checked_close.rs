@@ -32,8 +32,8 @@ pub enum CheckedCloseRefusal {
 }
 
 impl AppStore {
-    /// Closes session `id` and its companions for good when `expected` names exactly those companions. They are found by
-    /// their parent link, since a partly reopened workspace can leave one away from its parent.
+    /// Closes session `id` and its companions, found by their parent link, for good when `expected` names exactly those
+    /// companions.
     ///
     /// # Errors
     ///

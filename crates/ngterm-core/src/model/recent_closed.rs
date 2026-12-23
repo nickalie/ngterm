@@ -13,7 +13,7 @@ use std::rc::Rc;
 
 use uuid::Uuid;
 
-use super::companions::group_end;
+use super::companions::{group_end, regrouped_companions};
 use super::outbox::RecentClosedChange;
 use super::session::Session;
 use super::snapshot::{session_from_snapshot, session_snapshot, workspace_from_snapshot, workspace_snapshot};
@@ -398,8 +398,8 @@ impl AppStore {
         RecentClosedRestore::COMPLETE
     }
 
-    /// Rebuilds a reopened parent's companions at the end of its group, each one no window or pending close already
-    /// holds.
+    /// Rebuilds the companions a reopened session's entry holds, each one no window or pending close already holds,
+    /// under their recorded parents: an entry of an older build can hold a companion of another session.
     fn restore_recent_companions(
         &mut self,
         index: usize,
@@ -407,7 +407,7 @@ impl AppStore {
         recent: &RecentClosedSession,
         occupied_elsewhere: &HashSet<Uuid>,
     ) {
-        let workspace_id = self.workspaces[index].id();
+        let mut ids = Vec::new();
         for snapshot in recent.companions.iter().flatten() {
             if self.session(snapshot.id).is_some() || occupied_elsewhere.contains(&snapshot.id) {
                 continue;
@@ -418,7 +418,47 @@ impl AppStore {
             };
             let end = group_end(at, sessions);
             sessions.insert(end, session_from_snapshot(snapshot, false, &self.home));
-            self.emit_session_created(snapshot.id, workspace_id);
+            ids.push(snapshot.id);
+        }
+        self.place_reopened_companions(index);
+        self.emit_reopened_sessions_created(&ids);
+    }
+
+    /// Puts each companion of the workspace at `index` in the group of its live parent, in whatever workspace that is;
+    /// one whose parent this window does not hold becomes top-level. The links resolve against the whole window before
+    /// the regrouping, which drops a link that leaves the workspace.
+    fn place_reopened_companions(&mut self, index: usize) {
+        let links: Vec<(Uuid, Uuid)> = self.workspaces[index]
+            .sessions
+            .iter()
+            .filter_map(|session| Some((session.id(), session.parent_id()?)))
+            .collect();
+        for (id, recorded) in links {
+            let root = self.group_root(recorded);
+            let parent = self
+                .location(root)
+                .filter(|at| self.workspaces[at.workspace].sessions[at.session].parent_id().is_none());
+            let sessions = &mut self.workspaces[index].sessions;
+            let Some(from) = sessions.iter().position(|session| session.id() == id) else {
+                continue;
+            };
+            sessions[from].companion.parent = parent.map(|_| root);
+            if let Some(parent) = parent.filter(|at| at.workspace != index) {
+                let session = sessions.remove(from);
+                let group = &mut self.workspaces[parent.workspace].sessions;
+                group.insert(group_end(parent.session, group), session);
+            }
+        }
+        let sessions = std::mem::take(&mut self.workspaces[index].sessions);
+        self.workspaces[index].sessions = regrouped_companions(sessions);
+    }
+
+    /// Announces reopened sessions `ids`, each in the workspace it was placed in.
+    fn emit_reopened_sessions_created(&mut self, ids: &[Uuid]) {
+        for id in ids {
+            if let Some(at) = self.location(*id) {
+                self.emit_session_created(*id, self.workspaces[at.workspace].id());
+            }
         }
     }
 
@@ -453,9 +493,8 @@ impl AppStore {
         // a reopen appends, like an editor's recent projects, rather than reshuffling the current workspaces
         let end = self.named_end_index();
         self.workspaces.insert(end, workspace);
-        for id in &ids {
-            self.emit_session_created(*id, workspace_id);
-        }
+        self.place_reopened_companions(end);
+        self.emit_reopened_sessions_created(&ids);
         self.append_flagged_arrivals();
         if ids.is_empty() {
             self.schedule_tree_changed();
@@ -467,7 +506,7 @@ impl AppStore {
         let selection = recent
             .selected_session_id
             .filter(|id| ids.contains(id))
-            .or_else(|| ids.first().copied());
+            .or_else(|| self.workspaces[end].sessions.first().map(Session::id));
         if selection.is_some() {
             self.reselect_after_removal(selection);
         }
@@ -526,9 +565,8 @@ impl AppStore {
         let workspace_id = self.workspaces[index].id();
         let ids: Vec<Uuid> = missing.iter().map(Session::id).collect();
         self.workspaces[index].sessions.extend(missing);
-        for id in ids {
-            self.emit_session_created(id, workspace_id);
-        }
+        self.place_reopened_companions(index);
+        self.emit_reopened_sessions_created(&ids);
         self.append_flagged_arrivals();
         if recent.focus_member == Some(true) {
             self.mark_focus_member(workspace_id);
@@ -536,7 +574,7 @@ impl AppStore {
         let workspace = &self.workspaces[index];
         let target = recent
             .selected_session_id
-            .filter(|id| workspace.session(*id).is_some())
+            .filter(|id| workspace.session(*id).is_some() || ids.contains(id))
             .or_else(|| workspace.sessions.first().map(Session::id));
         if target.is_some() {
             self.select_session(target);

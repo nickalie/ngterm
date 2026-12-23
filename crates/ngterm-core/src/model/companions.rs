@@ -9,8 +9,8 @@
 //! have no companions of their own: a companion target means its parent.
 //!
 //! Convert to Companion ([`AppStore::convert_to_companion`]) is the one path that changes a parent link after
-//! creation, so a recorded parent can be a companion by the time its child comes back: both reopen paths resolve it
-//! through [`AppStore::group_root`].
+//! creation, so a recorded parent can be a companion by the time its child comes back: an undo and each Open Recent
+//! reopen resolve it through [`AppStore::group_root`].
 //!
 //! A local parent whose last pane exits while it has companions restarts a plain login shell in its last cwd instead
 //! of closing ([`AppStore::close_primary_pane_at`], `panes.rs`), unless its previous restart is under

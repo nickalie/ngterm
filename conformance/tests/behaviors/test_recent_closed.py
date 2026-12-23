@@ -217,3 +217,51 @@ def test_a_closed_companion_reopens_the_entry_that_holds_its_parent_first(launch
     # two entries that name each other hold no parent to start from
     assert_error(ctl.request("recent.open", loop[0]["id"]), COMPANION_WITHOUT_PARENT)
     assert _recent_ids(ctl) == [entry["id"] for entry in loop]
+
+
+@pytest.mark.since("0.47.0")
+@pytest.mark.covers("recent.open", "field:tree.session.parent")
+@pytest.mark.parametrize("target", ["new-workspace", "open-workspace", "session"])
+def test_a_close_of_a_reopened_row_leaves_the_companion_of_another_row_open(launch, target):
+    """An entry holds a companion after a row that is not its parent, and the parent is open: the companion joins its
+    parent, so a close of the row that came back with it does not end it (#1214)."""
+    ctl = launch()
+    parent = assert_ok(ctl.request("session.new", name="parent"))["id"]
+    home = next(node["id"] for node in workspaces(ctl.tree()) if parent in [row["id"] for row in node["sessions"]])
+    row = _saved("row")
+    companion = _saved("companion", parentID=parent)
+    if target == "session":
+        entry = _session_entry(row)
+        entry["session"]["companions"] = [companion]
+    else:
+        entry = _workspace_entry([row, companion], workspace=home if target == "open-workspace" else None)
+    ctl = _relaunched_on(launch, ctl, [entry])
+
+    assert_ok(ctl.request("recent.open", entry["id"]))
+    tree = ctl.tree()
+    rows = [session["id"] for session in _workspace(tree, home)["sessions"]]
+    assert rows[rows.index(parent) + 1] == companion["id"]
+    assert find_session(tree, companion["id"])["parent"] == parent
+
+    assert_ok(ctl.request("session.close", row["id"]))
+    left = session_ids(ctl.tree())
+    assert row["id"] not in left
+    assert companion["id"] in left
+
+
+@pytest.mark.since("0.47.0")
+@pytest.mark.covers("recent.open", "field:tree.session.parent")
+def test_a_reopened_workspace_without_a_selection_selects_its_own_session(launch):
+    ctl = launch()
+    parent = assert_ok(ctl.request("session.new", name="parent"))["id"]
+    companion, orphan = _saved("companion", parentID=parent), _saved("orphan", parentID=_id())
+    entry = _workspace_entry([companion, orphan])
+    ctl = _relaunched_on(launch, ctl, [entry])
+
+    assert_ok(ctl.request("recent.open", entry["id"]))
+
+    tree = ctl.tree()
+    assert find_session(tree, companion["id"])["parent"] == parent
+    # its parent is not in the window, so it stands alone in the workspace and takes the selection
+    assert "parent" not in find_session(tree, orphan["id"])
+    assert find_session(tree, orphan["id"])["active"] is True

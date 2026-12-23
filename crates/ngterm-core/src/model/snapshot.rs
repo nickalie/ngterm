@@ -1,6 +1,7 @@
 //! The model ↔ snapshot boundary (upstream's `AppStore+Snapshot.swift` and `AppStore.restore(from:launchRestore:)`):
-//! building a [`Snapshot`] from a window's live tree, and rebuilding the tree from one. A rebuilt workspace regroups
-//! its companions under their parents, so a hand-edited order or a dangling link cannot split a group.
+//! building a [`Snapshot`] from a window's live tree, and rebuilding the tree from one. A restored tree
+//! regroups each workspace's companions under their parents, so a hand-edited order or a dangling link cannot split a
+//! group.
 //!
 //! `launch_restore` marks an app-bootstrap restore, the only path that arms anything executable: the captured
 //! foreground commands and the sticky `session.restore` override go to each pane's transient pending slots, which a
@@ -205,16 +206,15 @@ fn workspace_shell_from(snapshot: &WorkspaceSnapshot) -> Workspace {
 }
 
 /// Rebuilds one workspace with nothing armed (upstream's `workspace(from:)`, an Open Recent reopen); its file pages'
-/// grants are checked against `home`.
+/// grants are checked against `home`. Its companions stay as saved: the reopen places them, as a parent can be open in
+/// another workspace.
 pub(crate) fn workspace_from_snapshot(snapshot: &WorkspaceSnapshot, home: &str) -> Workspace {
     let mut workspace = workspace_shell_from(snapshot);
-    workspace.sessions = regrouped_companions(
-        snapshot
-            .sessions
-            .iter()
-            .map(|session| session_from_snapshot(session, false, home))
-            .collect(),
-    );
+    workspace.sessions = snapshot
+        .sessions
+        .iter()
+        .map(|session| session_from_snapshot(session, false, home))
+        .collect();
     workspace.is_expanded = !snapshot.collapsed.unwrap_or(false);
     workspace.tint = snapshot.tint;
     workspace
