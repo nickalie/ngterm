@@ -471,7 +471,7 @@ fn without_extension<'a>(basename: &'a str, extension: &str) -> Option<&'a str> 
     (basename.is_char_boundary(stem) && basename[stem..].eq_ignore_ascii_case(extension)).then(|| &basename[..stem])
 }
 
-/// The npm packages of the agents: node runs their scripts by path, whose last part can be `cli.js`.
+/// The npm packages of the agents, whose scripts have names such as `cli.js` and `cli-wrapper.cjs`.
 const AGENT_PACKAGES: [(&str, [&str; 2]); 4] = [
     ("claude", ["@anthropic-ai", "claude-code"]),
     ("codex", ["@openai", "codex"]),
@@ -480,7 +480,7 @@ const AGENT_PACKAGES: [(&str, [&str; 2]); 4] = [
 ];
 
 /// Whether a word of the shell text `line` starts `agent`: its program by any path, also as its Windows program or
-/// script, or a script of its npm package. A folder with another name (`cd ~/claude-projects`) does not.
+/// script, or its npm package. A folder with another name (`cd ~/claude-projects`) does not.
 pub(crate) fn names_agent(line: &str, agent: &str) -> bool {
     line.split(|c: char| c.is_whitespace() || "\"'`;&|(){}<>$".contains(c))
         .any(|word| {
@@ -490,22 +490,28 @@ pub(crate) fn names_agent(line: &str, agent: &str) -> bool {
                 .iter()
                 .find_map(|extension| without_extension(name, extension))
                 .unwrap_or(name);
-            program.eq_ignore_ascii_case(agent)
-                || (without_extension(name, ".js").is_some() && in_package_of(&parts, agent))
+            program.eq_ignore_ascii_case(agent) || starts_package_of(&parts, agent)
         })
 }
 
-/// Whether the path `parts` goes through the npm package of `agent`.
-fn in_package_of(parts: &[&str], agent: &str) -> bool {
+/// Whether the word of `parts` starts the npm package of `agent`: the package as `npx` takes it, with or without a
+/// version, or the path of a script in it.
+fn starts_package_of(parts: &[&str], agent: &str) -> bool {
+    let script = parts.last().is_some_and(|name| {
+        [".js", ".cjs", ".mjs"]
+            .iter()
+            .any(|extension| without_extension(name, extension).is_some())
+    });
     AGENT_PACKAGES
         .iter()
         .filter(|(name, _)| name.eq_ignore_ascii_case(agent))
-        .any(|(_, package)| {
-            parts.windows(2).any(|pair| {
-                pair.iter()
-                    .zip(package)
-                    .all(|(part, name)| part.eq_ignore_ascii_case(name))
-            })
+        .any(|(_, [scope, package])| {
+            let is_package =
+                |first: &str, second: &str| first.eq_ignore_ascii_case(scope) && second.eq_ignore_ascii_case(package);
+            match parts {
+                [first, second] => is_package(first, second.split('@').next().unwrap_or(second)),
+                _ => script && parts.windows(2).any(|pair| is_package(pair[0], pair[1])),
+            }
         })
 }
 
@@ -873,6 +879,11 @@ mod tests {
             (r"node C:\npm\node_modules\@anthropic-ai\claude-code\cli.js", "claude"),
             (pi, "pi"),
             ("node /x/@mariozechner/pi-coding-agent/dist/cli.js", "pi"),
+            (
+                "node /usr/lib/node_modules/@anthropic-ai/claude-code/cli-wrapper.cjs",
+                "claude",
+            ),
+            ("node /x/@openai/codex/bin/codex.mjs", "codex"),
         ] {
             assert!(names_agent(line, agent), "{line}");
         }
@@ -883,6 +894,27 @@ mod tests {
             ("node /srv/claude-code/cli.js", "claude"),
             ("vim /srv/node_modules/@openai/codex/README.md", "codex"),
             ("node /srv/node_modules/@openai/other/cli.js", "codex"),
+        ] {
+            assert!(!names_agent(line, agent), "{line}");
+        }
+    }
+
+    #[test]
+    fn an_agent_is_named_by_its_npm_package_in_a_package_runner() {
+        for (line, agent) in [
+            ("npx -y @anthropic-ai/claude-code", "claude"),
+            ("npx @anthropic-ai/claude-code@2.1.357 --model x", "claude"),
+            ("npm exec '@openai/codex@latest'", "codex"),
+            ("bunx @openai/codex; exec fish", "codex"),
+            ("npx @earendil-works/pi-coding-agent", "pi"),
+        ] {
+            assert!(names_agent(line, agent), "{line}");
+        }
+        for (line, agent) in [
+            ("npx @anthropic-ai/claude-code", "codex"),
+            ("npx @anthropic-ai/sdk@latest", "claude"),
+            ("npx @other/claude-code", "claude"),
+            ("cd /srv/@anthropic-ai/claude-code && nix develop", "claude"),
         ] {
             assert!(!names_agent(line, agent), "{line}");
         }
