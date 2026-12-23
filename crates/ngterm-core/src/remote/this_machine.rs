@@ -1,8 +1,8 @@
 //! Which `remotes.conf` entries are this machine (upstream's `RemoteSelf`), so the pickers leave them out and
 //! `remote.list` marks them. An entry is this machine when ssh, by the user's own config, would reach this machine's own
 //! sshd: a port that sshd listens on, and a host that is loopback, one of this machine's names or one of its addresses.
-//! A loopback port forwarded to a container or VM stays a remote. Where no sshd is installed, so does every loopback
-//! host: only a container, a VM or WSL can answer there.
+//! A loopback port forwarded to a container or VM stays a remote. Where `sshd_paths` holds no sshd, so does every
+//! loopback host: a container, a VM or WSL can answer there. Another ssh server (dropbear) counts as none.
 //!
 //! Beyond upstream, two kinds of entry stay remotes: one that ssh reaches through a proxy, since the proxy resolves its
 //! host name there (`localhost` behind a jump host is the far machine), and one pinned to agterm (`agterm:HOST`), since
@@ -33,29 +33,39 @@ const COMMAND_DEADLINE: Duration = Duration::from_secs(4);
 const RESOLVE_DEADLINE: Duration = Duration::from_secs(2);
 const SSH_PORT: u16 = 22;
 
-/// The system's sshd: one started by name refuses to run, and one of the user's own reads another config.
+/// Where the system's sshd can be: one started by name refuses to run, and one of the user's own reads another config.
 #[cfg(not(windows))]
-const SSHD: &[&str] = &["/usr/sbin/sshd", "/usr/bin/sshd", "/run/current-system/sw/bin/sshd"];
-
-#[cfg(not(windows))]
-fn system_sshd() -> Option<String> {
-    installed(SSHD.iter().map(|&sshd| sshd.to_owned()))
+fn sshd_paths() -> Vec<String> {
+    [
+        "/usr/sbin/sshd",
+        "/usr/bin/sshd",
+        "/run/current-system/sw/bin/sshd",
+        "/usr/local/sbin/sshd",
+    ]
+    .map(str::to_owned)
+    .to_vec()
 }
 
 #[cfg(windows)]
-fn system_sshd() -> Option<String> {
-    let root = std::env::var("SystemRoot")
-        .ok()
-        .filter(|root| !root.is_empty())
-        .unwrap_or_else(|| r"C:\Windows".to_owned());
-    installed([format!(r"{root}\System32\OpenSSH\sshd.exe")])
+fn sshd_paths() -> Vec<String> {
+    windows_sshd_paths(|name| std::env::var(name).ok())
 }
 
-fn installed(paths: impl IntoIterator<Item = String>) -> Option<String> {
-    paths.into_iter().find(|sshd| std::path::Path::new(sshd).exists())
+/// The sshd that Windows ships, then the one that the Win32-OpenSSH installer puts in place.
+#[cfg(any(windows, test))]
+fn windows_sshd_paths(variable: impl Fn(&str) -> Option<String>) -> Vec<String> {
+    let folder = |name, default: &str| {
+        variable(name)
+            .filter(|folder| !folder.is_empty())
+            .unwrap_or_else(|| default.to_owned())
+    };
+    vec![
+        format!(r"{}\System32\OpenSSH\sshd.exe", folder("SystemRoot", r"C:\Windows")),
+        format!(r"{}\OpenSSH\sshd.exe", folder("ProgramFiles", r"C:\Program Files")),
+    ]
 }
 
-/// What names this machine: its host names, whether it has an sshd, and the ports that one listens on.
+/// What names this machine: its host names, whether an sshd was found, and the ports that one listens on.
 #[derive(Debug, Clone, PartialEq, Eq)]
 struct Identity {
     names: Vec<String>,
@@ -101,8 +111,8 @@ struct Probes {
     runner: Arc<dyn RemoteCommandRunner>,
     /// This machine's host name.
     hostname: Option<String>,
-    /// The system's sshd, where there is one.
-    sshd: Option<String>,
+    /// Where to look for the system's sshd, at each check, as one can come or go while the app runs.
+    sshd_paths: Vec<String>,
     resolve: fn(&str) -> Vec<IpAddr>,
     owns: fn(IpAddr) -> bool,
     deadline: Duration,
@@ -114,7 +124,7 @@ pub fn self_check(hostname: Option<String>) -> SelfCheck {
     let probes = Arc::new(Probes {
         runner: Arc::new(ProcessRemoteRunner),
         hostname,
-        sshd: system_sshd(),
+        sshd_paths: sshd_paths(),
         resolve,
         owns: owns_address,
         deadline: CHECK_DEADLINE,
@@ -189,9 +199,11 @@ fn identity(probes: &Probes) -> Identity {
         names.extend([local.to_owned(), format!("{local}.local")]);
     }
     names.retain(|name| !name.is_empty());
-    let mut ports: Vec<u16> = probes
-        .sshd
-        .as_deref()
+    let sshd = probes
+        .sshd_paths
+        .iter()
+        .find(|path| std::path::Path::new(path).exists());
+    let mut ports: Vec<u16> = sshd
         .and_then(|sshd| output(probes, &[sshd, "-G"]))
         .map(|config| values(&config, "port").filter_map(|port| port.parse().ok()).collect())
         .unwrap_or_default();
@@ -200,7 +212,7 @@ fn identity(probes: &Probes) -> Identity {
     }
     Identity {
         names,
-        has_sshd: probes.sshd.is_some(),
+        has_sshd: sshd.is_some(),
         ports,
     }
 }

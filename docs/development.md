@@ -1521,14 +1521,14 @@ mobile core over its own ssh channels, and each only sends that Mac the command 
   russh connect's network deadline. The Android app sets the first from Settings ▸ Connections (3 to 60 s, kept in
   `SettingsStore`) and the second from each machine's form (empty takes Settings').
 - Which entry is this machine (`crates/ngterm-core/src/remote/this_machine.rs`): the File menu's host pickers leave it
-  out and `remote list` marks it, as upstream does. An entry is this machine when `ssh -G` gives a port that the system's
-  sshd listens on (`sshd -G`, or 22 when it tells none) and a host that is loopback, this machine's host name or an
-  address a socket binds to here. A forwarded loopback port stays a remote. Where no sshd is installed, each loopback
-  host does too, and the other hosts match on port 22. Two more kinds do, beyond upstream: an entry behind a
-  `ProxyJump` or `ProxyCommand`, whose host name the proxy resolves, and an `agterm:HOST` pin, which names another app's
-  sessions. The GPUI frontend runs the check off its main thread at launch, on each edit and when the links retry
-  (`Core::set_self_check`); a picker and `remote list` wait for a check that runs, 5 s at most. `ngterm-headless` runs
-  none, as it has no pickers and refuses `remote.list`.
+  out and `remote list` marks it, as upstream does. An entry is this machine when `ssh -G` gives a port that the
+  system's sshd listens on (`sshd -G`, or 22 when it tells none) and a host that is loopback, this machine's host name
+  or an address a socket binds to here. A forwarded loopback port stays a remote. Where the check finds no sshd at the
+  system's paths (`sshd_paths`; it looks each time), each loopback host does too, and the other hosts match on port 22.
+  Two more kinds do, beyond upstream: an entry behind a `ProxyJump` or `ProxyCommand`, whose host name the proxy
+  resolves, and an `agterm:HOST` pin, which names another app's sessions. The GPUI frontend runs the check off its main
+  thread at launch, on each edit and when the links retry (`Core::set_self_check`); a picker and `remote list` wait for
+  a check that runs, 5 s at most. `ngterm-headless` runs none, as it has no pickers and refuses `remote.list`.
 - What agterm lacks (`peer::Capabilities`): the agent chat view (the mobile core refuses its calls), the Kitty clipboard
   bridge (no `attachBridge`) and the stream's `name` frame (its hello never offers it). The title bar shows an `agterm`
   badge beside the host, with that list as its tooltip; `live tree HOST` prints it as a header; the mobile core gives

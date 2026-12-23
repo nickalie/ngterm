@@ -1,5 +1,7 @@
 //! Upstream's `RemotesTests.swift`, and the check over a fake ssh and sshd.
 
+use std::path::Path;
+
 use super::super::tree::RemoteCommandResult;
 use super::*;
 
@@ -55,7 +57,6 @@ fn self_is_this_machines_own_sshd() {
     }
 }
 
-/// Only a container, a VM or WSL can answer on loopback there.
 #[test]
 fn without_an_sshd_loopback_is_no_part_of_this_machine() {
     let identity = Identity {
@@ -115,31 +116,31 @@ impl RemoteCommandRunner for Configs {
     }
 }
 
-fn check(sshd: RemoteCommandResult, deadline: Duration, destinations: &[&str]) -> Vec<String> {
-    check_with(Some("/usr/sbin/sshd"), sshd, deadline, destinations)
-}
-
-fn check_with(
-    installed: Option<&str>,
-    sshd: RemoteCommandResult,
-    deadline: Duration,
-    destinations: &[&str],
-) -> Vec<String> {
-    let probes = Arc::new(Probes {
+/// The probes over `Configs`, with an sshd looked for at `sshd_path`.
+fn probes(sshd_path: &Path, sshd: RemoteCommandResult, deadline: Duration) -> Arc<Probes> {
+    Arc::new(Probes {
         runner: Arc::new(Configs { sshd }),
         hostname: Some("umbp".to_owned()),
-        sshd: installed.map(str::to_owned),
+        sshd_paths: vec!["/no/such/sshd".to_owned(), sshd_path.to_str().unwrap().to_owned()],
         resolve: |host| match host {
             "studio.lan" => vec!["fd00::36".parse().unwrap()],
             _ => Vec::new(),
         },
         owns: owned,
         deadline,
-    });
+    })
+}
+
+fn found(probes: &Arc<Probes>, destinations: &[&str]) -> Vec<String> {
     let destinations: Vec<String> = destinations.iter().map(|&word| word.to_owned()).collect();
-    let mut found: Vec<String> = self_destinations(&destinations, &probes).into_iter().collect();
+    let mut found: Vec<String> = self_destinations(&destinations, probes).into_iter().collect();
     found.sort();
     found
+}
+
+/// The check on a machine with an sshd, which this test's own binary stands in for.
+fn check(sshd: RemoteCommandResult, deadline: Duration, destinations: &[&str]) -> Vec<String> {
+    found(&probes(&std::env::current_exe().unwrap(), sshd, deadline), destinations)
 }
 
 #[test]
@@ -172,14 +173,38 @@ fn an_sshd_that_tells_no_port_is_taken_to_listen_on_22() {
 }
 
 #[test]
-fn a_machine_with_no_sshd_leaves_loopback_a_remote() {
-    let found = check_with(
-        None,
-        printed(1, ""),
-        Duration::from_secs(30),
-        &["localhost", "127.0.0.1", "umbp"],
+fn loopback_is_this_machine_only_while_an_sshd_is_there() {
+    let dir = tempfile::tempdir().unwrap();
+    let sshd = dir.path().join("sshd");
+    let probes = probes(&sshd, printed(1, ""), Duration::from_secs(30));
+    let destinations = ["localhost", "127.0.0.1", "umbp"];
+    assert_eq!(found(&probes, &destinations), ["umbp"]);
+    std::fs::write(&sshd, "").unwrap();
+    assert_eq!(found(&probes, &destinations), ["127.0.0.1", "localhost", "umbp"]);
+    std::fs::remove_file(&sshd).unwrap();
+    assert_eq!(found(&probes, &destinations), ["umbp"]);
+}
+
+#[test]
+fn windows_has_an_sshd_of_its_own_or_of_the_installer() {
+    let moved = windows_sshd_paths(|name| match name {
+        "SystemRoot" => Some(r"D:\Windows".to_owned()),
+        "ProgramFiles" => Some(r"D:\Apps".to_owned()),
+        _ => None,
+    });
+    assert_eq!(
+        moved,
+        [r"D:\Windows\System32\OpenSSH\sshd.exe", r"D:\Apps\OpenSSH\sshd.exe"]
     );
-    assert_eq!(found, ["umbp"]);
+    for unset in [None, Some(String::new())] {
+        assert_eq!(
+            windows_sshd_paths(|_| unset.clone()),
+            [
+                r"C:\Windows\System32\OpenSSH\sshd.exe",
+                r"C:\Program Files\OpenSSH\sshd.exe"
+            ]
+        );
+    }
 }
 
 #[test]
@@ -203,13 +228,13 @@ fn the_system_tells_its_own_addresses_from_others() {
     assert!(resolve("no\0host").is_empty());
 }
 
-/// The real `ssh -G`, where this machine has ssh; loopback is this machine only where it has an sshd too.
+/// The real `ssh -G`, where this machine has ssh; loopback is this machine only where an sshd is found too.
 #[test]
 fn loopback_is_this_machine_and_a_forwarded_port_is_not() {
     let probes = Probes {
         runner: Arc::new(ProcessRemoteRunner),
         hostname: None,
-        sshd: system_sshd(),
+        sshd_paths: sshd_paths(),
         resolve,
         owns: owns_address,
         deadline: CHECK_DEADLINE,
@@ -218,9 +243,10 @@ fn loopback_is_this_machine_and_a_forwarded_port_is_not() {
         eprintln!("skipped: no ssh here");
         return;
     }
-    let port = identity(&probes).ports[0];
+    let identity = identity(&probes);
+    let port = identity.ports[0];
     let own = format!("ssh://127.0.0.1:{port}");
     let destinations = [own.clone(), "ssh://127.0.0.1:1".to_owned()];
-    let expected = probes.sshd.iter().map(|_| own.clone()).collect();
+    let expected = identity.has_sshd.then_some(own).into_iter().collect();
     assert_eq!(self_check(None)(&destinations), expected);
 }
