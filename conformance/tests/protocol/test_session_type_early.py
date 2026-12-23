@@ -1,5 +1,5 @@
-"""`session.type` to a pane that has no terminal yet: after a relaunch only the selected session starts its shell, and
-the first text for another session starts that one (upstream's `ControlServer.typeSession`)."""
+"""`session.type` to a session that a relaunch restored and did not select. The Rust build starts only the selected shell,
+and the first text for another session starts that one. Upstream starts each shell at the relaunch (ContentView.swift:9)."""
 
 import re
 
@@ -11,7 +11,7 @@ LINE = r"(?m)^typed-early\s*$"
 
 
 @pytest.mark.covers("session.type", "field:tree.session.realized")
-def test_text_for_a_session_that_has_not_started_reaches_its_shell_once(launch):
+def test_text_for_a_session_that_has_not_started_reaches_its_shell_once(launch, adapter):
     ctl = launch()
     (selected,) = session_ids(ctl.tree())
     sid = assert_ok(ctl.request("session.new"))["id"]
@@ -19,7 +19,8 @@ def test_text_for_a_session_that_has_not_started_reaches_its_shell_once(launch):
     assert_ok(ctl.request("session.select", selected))
     ctl = launch.relaunch(ctl)
     ctl.wait_mounted(selected, "left")
-    assert not find_session(ctl.tree(), sid).get("realized")
+    if adapter.name == "rust":
+        assert not find_session(ctl.tree(), sid).get("realized")
 
     def typed():
         # the request waits less than a slow shell needs, and then says that it typed nothing

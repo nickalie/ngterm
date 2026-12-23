@@ -94,6 +94,8 @@ class Vocabulary:
     variable_prefix: str
     # The prefix of the daemon name the app gives a pane's live session (`<prefix><pane identity>`).
     daemon_prefix: str
+    # The object of a `--js` page that sends commands (`<page_object>.request(...)`).
+    page_object: str
     # ngterm's error and output texts (`str.format` templates) to this implementation's; one not listed is unchanged.
     texts: Mapping[str, str] = field(default_factory=dict)
     # `socket_directory(state_dir, app_dir_name, environ)`: the instance's namespace, named by the adapter's
@@ -156,6 +158,8 @@ LIVE = Vocabulary(
     variable_prefix="NGTERM_LIVE_",
     # `ngterm_core::live::daemon_name`
     daemon_prefix="ngterm-",
+    # `ngterm_core::html::bridge`
+    page_object="ngterm",
     server="ngterm-session",
     server_idle=SERVER_IDLE_GRACE,
 )

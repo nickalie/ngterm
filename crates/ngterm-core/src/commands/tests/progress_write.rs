@@ -292,6 +292,18 @@ fn a_programs_own_report_emits_the_same_events() {
 }
 
 #[test]
+fn a_shell_that_exits_ends_its_report_as_closed() {
+    for (pane, token) in [("left", "L"), ("right", "R"), ("scratch", "S")] {
+        let (mut fixture, id) = terminals();
+        assert!(set(&mut fixture, id, pane, 1).ok);
+        fixture.core.commit();
+        let after = anchor(&fixture);
+        assert!(fixture.core.pane_exited(id, token));
+        assert_eq!(events(&mut fixture, after), [format!("{pane} cleared closed")]);
+    }
+}
+
+#[test]
 fn each_way_a_terminal_ends_names_its_reason() {
     type End = fn(&mut Fixture, Uuid);
     let cases: [(&str, End, &str); 10] = [

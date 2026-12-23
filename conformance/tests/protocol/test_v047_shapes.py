@@ -158,10 +158,46 @@ def test_each_mode_writes_the_pane_it_names_and_its_event_says_what_changed(ctl,
         {"pane": "left", "state": "set", "percent": 0},
         {"pane": "right", "state": "error"},
     ]
+
+
+@pytest.mark.since("0.46.0")
+@pytest.mark.upstream_bug(
+    "a-plain-shells-exit-runs-the-held-exit",
+    reason="upstream's rules give `exited` to a held exit and `closed` to a shell whose exit closes its pane "
+    "(docs/backlog/progress-exited-vs-closed-undefined.md), but libghostty reports each child exit and "
+    "GhosttyCallbacks.swift:90 runs onExitHeld for each surface with no command, so agtermApp.swift:606 clears the "
+    "report of a plain shell as `exited` before its pane closes",
+)
+@pytest.mark.covers("event:progress", "field:tree.session.progress")
+def test_a_shell_that_exits_ends_its_report_as_closed(ctl, session):
+    assert_ok(ctl.request("session.split", session, mode="on"))
+    ctl.wait_mounted(session, "right")
+    assert_ok(ctl.request("session.progress", session, mode="set", percent=0, pane="left"))
+    cursor = ctl.events_baseline()
+    assert_ok(ctl.request("session.progress", session, mode="error", pane="right"))
     assert_ok(ctl.request("session.type", session, text="exit\n", pane="right"))
     closed = {"pane": "right", "transition": "cleared", "reason": "closed"}
     ctl.wait_event(cursor, "progress", {"session": session, "payload": closed})
     assert find_session(ctl.tree(), session)["progress"] == [{"pane": "left", "state": "set", "percent": 0}]
+
+
+@pytest.mark.since("0.46.0")
+@pytest.mark.covers("event:progress", "session.new")
+def test_a_command_that_exits_ends_its_report_as_closed(ctl):
+    program = RecordingProgram(ctl, None)
+    sid = assert_ok(ctl.request("session.new", command=program.command))["id"]
+    try:
+        ctl.wait_mounted(sid, "left")
+        assert_ok(ctl.request("session.split", sid, mode="on"))
+        ctl.wait_mounted(sid, "right")
+        cursor = ctl.events_baseline()
+        assert_ok(ctl.request("session.progress", sid, mode="error", pane="left"))
+        program.end()
+        closed = {"pane": "left", "transition": "cleared", "reason": "closed"}
+        ctl.wait_event(cursor, "progress", {"session": sid, "payload": closed})
+        assert_absent(find_session(ctl.tree(), sid), "progress")
+    finally:
+        assert_ok(ctl.request("session.close", sid))
 
 
 @pytest.mark.since("0.46.0")
@@ -343,11 +379,12 @@ def test_a_checked_close_checks_its_arguments_first(ctl, target, args, error):
 def test_a_page_must_name_the_session_of_its_checked_close(ctl, session):
     """The other commands of a page fill in its own session. The page submits the refusal that it gets."""
     path = ctl.instance.root / "checked-close.html"
+    request = f"{ctl.vocabulary.page_object}.request"
     path.write_text(
         "<!doctype html><title>Close</title><script>"
-        "ngterm.request('session.close.checked', {args: {expectCompanions: []}})"
+        f"{request}('session.close.checked', {{args: {{expectCompanions: []}}}})"
         ".then(() => 'closed', (error) => error.message)"
-        ".then((value) => ngterm.request('session.overlay.submit', {args: {value}}))"
+        f".then((value) => {request}('session.overlay.submit', {{args: {{value}}}}))"
         "</script>",
         encoding="utf-8",
     )

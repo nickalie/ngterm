@@ -227,7 +227,8 @@ The table above stays the reference's profile; this list is the Rust build's.
 
 Restore is lazy, unlike upstream's eager deck (the user's call, 2026-10-19): only each window's selected restored
 session spawns at launch, the others once shown or once a command needs their terminal. No capability marks it: the
-suite already waits for a restored session only once it is selected.
+suite already waits for a restored session only once it is selected, and `test_session_type_early.py` asserts the unstarted
+shell on this build alone.
 
 Ghostty config keys mean what Ghostty at `LIBGHOSTTY_VT_REV` makes of them, not upstream's older libghostty. Where
 the two differ the build follows the pin: `copy-on-select = clipboard`, both clipboards in upstream's libghostty
@@ -694,7 +695,8 @@ Recorded divergences:
 - Upstream bugs with a named reference-only allowance, which the tests keep on this build: `close-split-after-viewer-swap`,
   `attached-terminate-loses-to-ended`, `undo-close-chord-needs-a-local-pending-close`,
   `ended-leader-daemon-read-refused`, `reopened-pane-recreates-its-daemon-after-the-close`,
-  `detach-waits-for-the-terminal` and `ended-attach-of-a-running-pane-closes-on-a-key`.
+  `detach-waits-for-the-terminal`, `ended-attach-of-a-running-pane-closes-on-a-key`,
+  `info-attribute-in-a-link-label-is-not-read` and `a-plain-shells-exit-runs-the-held-exit`.
 
 ## Pane messaging identity
 

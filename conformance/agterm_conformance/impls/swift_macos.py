@@ -229,6 +229,8 @@ UPSTREAM = Vocabulary(
     variable_prefix="ZMX_",
     # `ZmxSupport.namePrefix`
     daemon_prefix="agterm-",
+    # HtmlOverlayBridge.swift
+    page_object="agterm",
     texts={**ZMX_TEXTS, **NAME_TEXTS, **PLATFORM_TEXTS},
     socket_directory=upstream_socket_directory,
     leading_client=leading_client,
