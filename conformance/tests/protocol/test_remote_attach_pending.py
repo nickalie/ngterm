@@ -176,6 +176,10 @@ def test_a_shown_scratch_with_a_command_holds_it_for_the_viewers_terminal(remote
     _the_viewers(probe.answered())
 
 
+def _left_lead(tree, row):
+    return next(s.get("lead") for s in find_session(tree, row)["surfaces"] if s["kind"] == "left")
+
+
 @pytest.mark.covers("session.restart")
 def test_a_restart_of_a_shown_pane_holds_its_program_for_the_viewers_terminal(
     remote_origin, viewer, cli, rows, tmp_path
@@ -185,6 +189,8 @@ def test_a_restart_of_a_shown_pane_holds_its_program_for_the_viewers_terminal(
     _mounted(viewer, row)
     assert_ok(ssh_bound_request(viewer, "session.restart", row, pane="left", command=probe.command))
     _the_viewers(probe.answered())
+    # the reply starts a fresh attach, whose terminal answers once it reports the lead
+    viewer.wait_tree(lambda tree: _left_lead(tree, row) == "leader")
     viewer.wait_text(row, r"probe-ran 11;rgb:1212/3434/5656")
 
 
