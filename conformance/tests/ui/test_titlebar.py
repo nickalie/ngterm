@@ -260,6 +260,54 @@ def test_the_navigate_menu_steps_back_and_forward(launch, ui_for):
         wait_until(lambda reached=reached: active_session_id(ctl.tree()) == reached)
 
 
+@pytest.mark.since("0.46.1")
+@pytest.mark.covers("session.go", "session.close", "window.new", "field:tree.canGoBack", "field:tree.canGoForward")
+def test_back_skips_a_closed_session_and_returns_from_a_reopened_one(launch, ui_for):
+    ctl = launch()
+    ui = ui_for(ctl)
+    (first,) = session_ids(ctl.tree())
+    second, third = _new(ctl), _new(ctl)
+    assert_ok(ctl.request("session.select", first))
+
+    def step(action, reached):
+        ui.press(_chord(ctl, action))
+        wait_until(lambda: active_session_id(ctl.tree()) == reached)
+
+    step("next_session", second)
+    step("next_session", third)
+    assert_ok(ctl.request("session.close", second))
+    step("session_back", first)
+    assert _history(ctl) == (False, True)
+    step("session_forward", third)
+    step("reopen_recent", second)
+    step("session_back", third)
+    assert _history(ctl) == (True, True)
+    (window,) = [each["id"] for each in assert_ok(ctl.request("window.list"))["windows"]]
+    other = assert_ok(ctl.request("window.new"))["id"]
+    for shown, reach in ((other, (False, False)), (window, (True, True))):
+        tree = assert_ok(ctl.request("tree", window=shown))["tree"]
+        assert (tree["canGoBack"], tree["canGoForward"]) == reach, "each window has its own history"
+
+
+@pytest.mark.since("0.46.1")
+@pytest.mark.covers("keymap.reload", "field:tree.session.flagged")
+def test_a_keymap_line_on_the_chord_of_back_keeps_it(launch, ui_for):
+    ctl = launch()
+    ui = ui_for(ctl)
+    (first,) = session_ids(ctl.tree())
+    second = _new(ctl)
+    assert_ok(ctl.request("session.select", first))
+    chord = _chord(ctl, "session_back")
+    ui.press(_chord(ctl, "next_session"))
+    wait_until(lambda: active_session_id(ctl.tree()) == second)
+    (ctl.instance.state_dir / "config" / "keymap.conf").write_text(f"map {chord} toggle_flag\n")
+    assert_ok(ctl.request("keymap.reload"))
+    ui.press(chord)
+    ctl.wait_tree(lambda tree: find_session(tree, second).get("flagged") is True)
+    assert active_session_id(ctl.tree()) == second
+    assert _history(ctl) == (True, False)
+
+
 def _custom_commands(ctl, count):
     lines = "".join(f'command "ui-cmd-{n}" true\n' for n in range(1, count + 1))
     (ctl.instance.state_dir / "config" / "keymap.conf").write_text(lines)

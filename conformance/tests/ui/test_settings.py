@@ -233,6 +233,23 @@ def test_interface_tab_toggles_title_bar_buttons(seeded, ui_for):
     ui.find("split-toggle")
 
 
+@pytest.mark.since("0.46.1")
+@pytest.mark.covers("ui:settings-interface-{element}", "ui:back-button", "ui:forward-button")
+def test_the_back_and_forward_toggle_shows_and_hides_the_two_buttons(seeded, ui_for):
+    ui = ui_for(seeded)
+    _open(ui, "Interface")
+    pair = ui.ui_ids.expand("settings-interface-{element}", element="backForward")
+    ui.absent("back-button")
+    ui.click(ui.find(pair, value=0))
+    try:
+        ui.find("back-button", enabled=False)
+        ui.find("forward-button", enabled=False)
+    finally:
+        ui.click(ui.find(pair, value=1))
+    ui.absent("back-button")
+    ui.absent("forward-button")
+
+
 @pytest.mark.covers(
     "ui:settings-notifications",
     "ui:settings-notification-badges",
