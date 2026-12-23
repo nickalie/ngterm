@@ -138,7 +138,7 @@ Any computer running ngterm can share its Live sessions over ssh.
 
 **From a desktop**, choose **File ▸ Edit Remotes…** and list the machine, one `destination [label]` per line, with
 key-based ssh set up. Then choose **File ▸ Attach Remote…**. To see only the sessions whose agent waits, works or is
-done, choose **File ▸ Attach Remote Attention…** (Ctrl+Alt+Shift+R, or ⌥⇧⌘R on macOS). To start a new session there
+done, choose **File ▸ Attach Remote Attention…** (Ctrl+Alt+Shift+I, or ⌥⇧⌘R on macOS). To start a new session there
 instead, choose **File ▸ New Remote Session…** or run `ngtermctl session new --remote HOST`: the session opens in your
 current workspace.
 

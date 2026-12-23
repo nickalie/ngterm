@@ -161,7 +161,7 @@ def test_attach_remote_ships_a_default_that_an_existing_binding_keeps(ctl, keyma
 @pytest.mark.covers("keymap.list", "keymap.reload", "field:result.keymap", "field:result.count")
 def test_attach_remote_attention_follows_new_remote_session_and_gives_its_chord_to_an_existing_binding(ctl, keymap):
     """File ▸ Attach Remote Attention… (#1143) is a built-in after `new_remote_session`; a file that already binds its
-    chord (cmd+opt+shift+r on macOS, ctrl+alt+shift+r elsewhere) keeps it, with no diagnostic."""
+    chord (cmd+opt+shift+r on macOS, ctrl+alt+shift+i elsewhere) keeps it, with no diagnostic."""
     assert assert_ok(ctl.request("keymap.reload")) == {"count": 0}
     listing = _listed(ctl)
     names = [action["action"] for action in listing["actions"]]
