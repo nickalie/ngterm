@@ -399,6 +399,7 @@ fn browser_child() {
     network_pages(parent, &native, dir.path(), &reports);
     script_stops_a_live_sequences_keys(parent, &native.environment(), dir.path());
     an_accepting_page_hears_the_files_that_answer_its_wait(parent, &native.environment(), dir.path());
+    a_paste_of_files_is_reported_without_the_pages_getters(parent, &native.environment(), dir.path());
     consumed_keys_stay_off_a_real_page(parent, &native.environment(), dir.path());
     the_script_reads_what_it_took_before_the_page_ran(parent, &native.environment(), dir.path());
     the_script_reports_a_click_with_or_without_javascript(parent, &native.environment(), dir.path());
@@ -602,11 +603,23 @@ fn keys_page(
     dir: &Path,
     reports: &Rc<RefCell<Vec<Report>>>,
 ) -> Native {
+    let script = super::super::bridge::page_script(KEYS_NONCE, false, true, false);
+    focused_page(parent, environment, dir, reports, vec![script])
+}
+
+/// [`keys_page`] with `scripts` for its own.
+fn focused_page(
+    parent: isize,
+    environment: &ICoreWebView2Environment,
+    dir: &Path,
+    reports: &Rc<RefCell<Vec<Report>>>,
+    scripts: Vec<String>,
+) -> Native {
     let mut spec = spec(parent, &dir.join("keys"), reports);
     spec.store.environment = Some(environment.clone());
     spec.store.profile = "keys".into();
     spec.theme = None;
-    spec.scripts = vec![super::super::bridge::page_script(KEYS_NONCE, false, true, false)];
+    spec.scripts = scripts;
     spec.trusted_document_script = None;
     spec.text_channel = false;
     spec.block_network = false;
@@ -677,6 +690,57 @@ fn an_accepting_page_hears_the_files_that_answer_its_wait(
         let heard = format!("files:{path}");
         take_report(&reports, |r| matches!(r, Report::Message(s) if *s == heard));
     }
+}
+
+/// Runs Windows PowerShell's `Set-Clipboard` with `arguments`, which reach `file` as `$env:COPIED`.
+fn set_clipboard(arguments: &str, file: &Path) {
+    let done = std::process::Command::new("powershell.exe")
+        .args(["-NoProfile", "-Command", &format!("Set-Clipboard {arguments}")])
+        .env("COPIED", file)
+        .status()
+        .unwrap();
+    assert!(done.success(), "Set-Clipboard {arguments}: {done}");
+}
+
+/// Ctrl+V and Ctrl+Shift+V of a copied file are each reported on an accepting page, and nothing the page put on the
+/// prototypes runs, so the page gets no `File`.
+fn a_paste_of_files_is_reported_without_the_pages_getters(
+    parent: isize,
+    environment: &ICoreWebView2Environment,
+    dir: &Path,
+) {
+    use super::super::bridge::{self, Message};
+
+    let reports = Rc::new(RefCell::new(Vec::new()));
+    let scripts = vec![
+        bridge::page_script(KEYS_NONCE, true, true, true),
+        bridge::GUARD_SCRIPT.to_owned(),
+    ];
+    let native = focused_page(parent, environment, dir, &reports, scripts);
+    main_script(
+        &native,
+        "for (const [type, name] of [[ClipboardEvent, 'clipboardData'], [DataTransfer, 'files'], [FileList, 'length']]) { \
+         const {get} = Object.getOwnPropertyDescriptor(type.prototype, name); \
+         Object.defineProperty(type.prototype, name, {get() { chrome.webview.postMessage('trap'); return get.call(this); }}); }",
+    );
+    let file = dir.join("pasted.txt");
+    std::fs::write(&file, "content").unwrap();
+    set_clipboard("-LiteralPath $env:COPIED", &file);
+    for modifiers in [2, 2 | 8] {
+        for kind in ["rawKeyDown", "keyUp"] {
+            let key = serde_json::json!({
+                "type": kind, "key": "v", "code": "KeyV", "windowsVirtualKeyCode": 0x56, "modifiers": modifiers,
+            });
+            cdp_key(&native, &key);
+        }
+        take_report(
+            &reports,
+            |r| matches!(r, Report::Message(raw) if bridge::parse(raw, KEYS_NONCE) == Some(Message::Paste)),
+        );
+        let trapped = |r: &Report| matches!(r, Report::Message(s) if s == "trap");
+        assert!(!reports.borrow().iter().any(trapped), "the page saw the pasted files");
+    }
+    set_clipboard("-Value $null", &file);
 }
 
 /// The page script on a real page, driven by the trusted input CDP gives: it stops a live sequence's key before the

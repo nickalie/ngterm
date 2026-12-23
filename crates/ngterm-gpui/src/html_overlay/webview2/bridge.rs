@@ -105,14 +105,22 @@ pub fn page_script(nonce: &str, themed: bool, javascript: bool, accepts_files: b
 
 /// An accepting page's wait for files, over the bridge's requests, and its report of a paste that carries files, which
 /// the host reads off the clipboard itself. The guard, which runs after this script on such a page, keeps the files from
-/// the page. `WebKit` enables the menu's Paste outside a text field only for a page that cancels `beforepaste`.
+/// the page, so this listener reads the event only through what it took before the page's scripts ran. A plain-text
+/// paste shows no files: one without text is reported too, and the host examines the clipboard. A paste in
+/// an iframe is not heard. `WebKit` enables the menu's Paste outside a text field only for a page that cancels
+/// `beforepaste`.
 fn push_files(script: &mut String) {
     script.push_str(&files_wait_script("() => ask('files', '')", FILES_EVENT));
     script.push_str(
         r"
+  const getter = (type, name) => Function.call.bind(Object.getOwnPropertyDescriptor(type.prototype, name).get);
+  const pastedData = getter(ClipboardEvent, 'clipboardData');
+  const filesOf = getter(DataTransfer, 'files');
+  const countOf = getter(FileList, 'length');
+  const textOf = Function.call.bind(DataTransfer.prototype.getData);
   window.addEventListener('paste', (event) => {
-    const data = event.clipboardData;
-    if (event.isTrusted && data && data.files.length) send('paste', '');
+    const data = event.isTrusted && pastedData(event);
+    if (data && (countOf(filesOf(data)) || !textOf(data, 'text/plain'))) send('paste', '');
   }, true);
 ",
     );
