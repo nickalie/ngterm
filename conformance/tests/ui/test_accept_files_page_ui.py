@@ -7,7 +7,6 @@ agterm_conformance/x11_transfer.py on the instance's own X display (Linux ui lay
 
 import base64
 import json
-import sys
 import time
 from pathlib import Path
 
@@ -20,6 +19,11 @@ from agterm_conformance.ported_ahead import ported_ahead
 from agterm_conformance.remote_origin import BOTH_ORIGINS, ssh_bound_request
 from agterm_conformance.x11_transfer import PNG, TEXT, URI_LIST, ClipboardOwner, drop_files, uri_list
 
+# Not a skip in a fixture: `--must-pass` excuses only a skip for a capability that the build lacks.
+pytestmark = pytest.mark.requires(
+    "private-clipboard", reason="the clipboard owner and the drag source are X11 clients on the private Xvfb"
+)
+
 OVER_SSH = 60.0
 HEADLESS = pytest.param(
     "headless",
@@ -31,13 +35,6 @@ for (const name of ["ngterm:files", "agterm:files"]) {
 }
 document.title = "ready";
 </script>"""
-
-
-# Not a skipif marker: those run before `requires`, and `--must-pass` excuses only a skip for a lacking capability.
-@pytest.fixture(scope="module", autouse=True)
-def _x11_host():
-    if sys.platform != "linux":
-        pytest.skip("the clipboard owner and the drag source are X11 clients on the private Xvfb")
 
 
 def _title(ctl, sid, wanted, timeout=20.0):
@@ -81,10 +78,6 @@ def _drop(ui, ctl, *paths, across=0.25, down=0.5):
 
 @pytest.mark.since("0.46.0")
 @pytest.mark.covers("session.overlay.open", "ui:htmlOverlay.page")
-@pytest.mark.requires(
-    "private-clipboard",
-    reason="the test's clipboard owner would replace the clipboard the desktop shares with the user's session",
-)
 def test_an_accepting_page_hears_the_paths_of_dropped_and_pasted_files(launch, ui_for, tmp_path):
     ctl = launch()
     ui = ui_for(ctl)
@@ -162,10 +155,6 @@ def test_a_drop_of_files_and_a_folder_gives_one_event_at_its_point_in_a_zoomed_p
 
 @pytest.mark.since("0.46.0")
 @pytest.mark.covers("session.overlay.open", "ui:htmlOverlay.page")
-@pytest.mark.requires(
-    "private-clipboard",
-    reason="the test's clipboard owner would replace the clipboard the desktop shares with the user's session",
-)
 def test_pasted_text_goes_into_the_field_of_an_accepting_page_once(launch, ui_for, tmp_path):
     ctl = launch()
     ui = ui_for(ctl)
@@ -197,10 +186,18 @@ def test_a_page_that_waited_long_still_hears_the_paths(launch, ui_for, tmp_path)
 
 @pytest.mark.since("0.46.0")
 @pytest.mark.covers("session.overlay.open", "ui:htmlOverlay.page")
-@pytest.mark.requires(
-    "private-clipboard",
-    reason="the test's clipboard owner would replace the clipboard the desktop shares with the user's session",
-)
+def test_a_page_that_stops_message_events_still_hears_the_paths(launch, ui_for, tmp_path):
+    ctl = launch()
+    ui = ui_for(ctl)
+    stops = '<script>addEventListener("message", (event) => event.stopImmediatePropagation(), true);</script>'
+    sid = _open(ctl, tmp_path, stops + PAGE, acceptFiles=True)
+    dropped = _file(tmp_path)
+    _drop(ui, ctl, dropped)
+    assert_subset(_event(ctl, sid, "drop"), {"paths": [str(dropped)]})
+
+
+@pytest.mark.since("0.46.0")
+@pytest.mark.covers("session.overlay.open", "ui:htmlOverlay.page")
 def test_text_copied_with_its_picture_goes_into_the_field_of_an_accepting_page(launch, ui_for, tmp_path):
     """A spreadsheet copies its cells as text with a picture of them: the text is what the paste gives."""
     ctl = launch()
@@ -320,6 +317,9 @@ test_a_page_companion_of_another_machine_reports_an_unreadable_file_and_takes_th
 )
 test_a_page_that_waited_long_still_hears_the_paths_below_the_level = ported_ahead(
     test_a_page_that_waited_long_still_hears_the_paths
+)
+test_a_page_that_stops_message_events_still_hears_the_paths_below_the_level = ported_ahead(
+    test_a_page_that_stops_message_events_still_hears_the_paths
 )
 test_text_copied_with_its_picture_goes_into_the_field_of_an_accepting_page_below_the_level = ported_ahead(
     test_text_copied_with_its_picture_goes_into_the_field_of_an_accepting_page
