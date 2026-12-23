@@ -39,6 +39,8 @@ AGENT = """
 name={name} dir={dir}
 export NGTERMCTL={ctl} CLAUDE_CODE_ENTRYPOINT=cli TMPDIR=$dir/tmp
 printf '%s\\n' "$name $*" >>"$dir/started"
+printf '<%s>' "$name" "$@" >>"$dir/words"
+echo >>"$dir/words"
 hook() {{
   local payload="{{\\"session_id\\":\\"$id\\",\\"transcript_path\\":\\"$dir/$id.jsonl\\",\\"hook_event_name\\":\\"$1\\"$3}}"
   case "$name-$2" in
@@ -131,11 +133,11 @@ class Machine:
     def pin(self, sid, pane="left"):
         return find_session(self.ctl.tree(), sid).get("restoreCommand" if pane == "left" else "splitRestoreCommand")
 
-    def agent(self, name):
+    def agent(self, name, options=""):
         """A session with the agent `name` typed in its shell, once the agent runs: the session and the conversation."""
         sid = assert_ok(self.ctl.request("session.new", cwd=str(self.directory)))["id"]
         self.show(sid)
-        return sid, self.start(sid, name)
+        return sid, self.start(sid, name, options=options)
 
     def command_agent(self, name, command=None):
         """`agent`, with the agent, or a `command` that starts it, as the command of the session."""
@@ -145,8 +147,8 @@ class Machine:
         self.show(sid)
         return sid, self.ready(sid, name, count)
 
-    def start(self, sid, name, pane="left"):
-        """The conversation of the agent `name`, typed in the shell of the pane."""
+    def start(self, sid, name, pane="left", options=""):
+        """The conversation of the agent `name`, typed in the shell of the pane with `options`."""
 
         def enter(text):
             assert_ok(self.ctl.request("session.type", sid, text=text, pane=pane))
@@ -154,7 +156,7 @@ class Machine:
         count = len(_lines(self.directory / "running"))
         enter(f"printf '%s%s\\n' READY -{count}\n")
         self.ctl.wait_text(sid, rf"(?m)^READY-{count}$", pane=pane)
-        enter(f"{COMMANDS[name]}\n")
+        enter(f"{COMMANDS[name]}{options}\n")
         return self.ready(sid, name, count, pane)
 
     def ready(self, sid, name, count, pane="left"):
@@ -204,7 +206,8 @@ class Machine:
             left.unlink()
         for conversation in lost:
             (self.directory / conversation).unlink()
-        (self.directory / "started").write_text("")
+        for log in ("started", "words"):
+            (self.directory / log).write_text("")
         if self.program is None:
             self.ctl = self.launch.relaunch(self.ctl)
         else:
@@ -303,6 +306,47 @@ def test_an_agent_whose_conversation_is_gone_starts_a_new_one_after_a_reboot(mac
         machine.show(sid)
         assert_ok(machine.ctl.request("session.type", sid, text="/exit\n"))
         wait_until(lambda sid=sid: machine.pin(sid) is None, timeout=15)
+
+
+@pytest.mark.covers("session.restore")
+def test_a_restored_agent_has_the_options_it_was_started_with(machine):
+    """The second reboot reads them from the agent that the first one started, and starts new conversations. A prompt, a
+    secret and an option that no list has do not come back."""
+    claude_options = [
+        *("--permission-mode", "plan", "--settings", "/etc/it's my settings.json"),
+        *("--disallowedTools", "Bash(git *)", "Edit", "--model", "opus[1m]"),
+    ]
+    codex_options = ["-m", "gpt-6", "--sandbox", "read-only", "-c", "model_reasoning_effort=high", "--add-dir", "/a b"]
+    typed = {
+        "claude": [
+            *("--model", "sonnet", "--append-system-prompt", "--dangerously-skip-permissions", "--future", "x"),
+            *("--mcp-config", '{"env":{"TOKEN":"hunter2"}}', *claude_options[:-2], "--model=opus[1m]", "--", "--effort"),
+        ],
+        "codex": [
+            *("-m", "gpt-6", "--sandbox=read-only", "-c", "mcp_servers.x.env.TOKEN=hunter2"),
+            *(*codex_options[4:], "fix --search"),
+        ],
+    }
+    agents = {name: machine.agent(name, f" {shlex.join(words)}") for name, words in typed.items()}
+    assert all("hunter2" not in machine.pin(sid) for sid, _ in agents.values())
+
+    def words(*line):
+        return "".join(f"<{word}>" for word in line)
+
+    resumed = [
+        words("claude", "--resume", agents["claude"][1], *claude_options),
+        words("codex", "resume", agents["codex"][1], "--no-daemon", *codex_options),
+    ]
+    fresh = [words("claude", *claude_options), words("codex", "--no-daemon", *codex_options)]
+    for lost, expected in (
+        ([], resumed),
+        ([conversation for _, conversation in agents.values()], [*resumed, *fresh]),
+    ):
+        before = machine.reboot(signal.SIGKILL, lost=lost)
+        for sid, _ in agents.values():
+            machine.show(sid)
+        wait_until(lambda before=before: len(machine.running(before)) >= len(agents), timeout=30)
+        assert sorted(_lines(machine.directory / "words")) == sorted(expected)
 
 
 @pytest.mark.covers("session.restore", "field:tree.session.splitRestoreCommand", "session.companion.new")
