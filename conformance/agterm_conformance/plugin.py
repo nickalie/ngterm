@@ -74,6 +74,9 @@ COVERS_KWARGS = frozenset({"streams"})
 REQUIRES_KWARGS = frozenset({"reason", "any"})
 # What a headless remote origin requires (`check_headless_origin`): ngterm-headless runs each session Live in any shell.
 HEADLESS_CAPABILITY = "live-any-shell"
+# What a desktop remote origin requires beside `posix-origin` (`check_desktop_origin`).
+POSIX_ORIGIN = "posix-origin"
+DESKTOP_CAPABILITY = "desktop-origin"
 UPSTREAM_BUG_KWARGS = frozenset({"reason"})
 # The implementation an `upstream_bug` allowance holds on: upstream's own release, the reference.
 REFERENCE_IMPL = "swift-macos"
@@ -618,6 +621,7 @@ def check_markers(item: pytest.Item) -> None:
                 )
     check_clipboard(item)
     check_headless_origin(item)
+    check_desktop_origin(item)
 
 
 def check_clipboard(item: pytest.Item) -> None:
@@ -634,13 +638,34 @@ def check_headless_origin(item: pytest.Item) -> None:
     callspec = getattr(item, "callspec", None)
     if callspec is None or callspec.params.get("remote_origin") != "headless":
         return
-    if not any(
-        HEADLESS_CAPABILITY in marker.args and (not marker.kwargs.get("any") or len(marker.args) == 1)
-        for marker in item.iter_markers("requires")
-    ):
+    if not _requires_alone(item, HEADLESS_CAPABILITY):
         raise pytest.UsageError(
             f"{item.nodeid}: a headless remote_origin requires {HEADLESS_CAPABILITY!r} on its own, not in an any group"
         )
+
+
+def check_desktop_origin(item: pytest.Item) -> None:
+    """A guest origin gives a host `posix-origin` alone, and it has no desktop app: there the case must skip, not fail
+    (`guest_origin.make_origin`). A case that does not require `posix-origin` never meets a guest origin in CI."""
+    if "remote_origin" not in getattr(item, "fixturenames", ()):
+        return
+    callspec = getattr(item, "callspec", None)
+    kind = "instance" if callspec is None else callspec.params.get("remote_origin", "instance")
+    if kind != "instance" or not any(POSIX_ORIGIN in marker.args for marker in item.iter_markers("requires")):
+        return
+    if not _requires_alone(item, DESKTOP_CAPABILITY):
+        raise pytest.UsageError(
+            f"{item.nodeid}: a desktop remote_origin that requires {POSIX_ORIGIN!r} requires {DESKTOP_CAPABILITY!r} "
+            "on its own too, not in an any group"
+        )
+
+
+def _requires_alone(item: pytest.Item, capability: str) -> bool:
+    """A `requires` of the item skips it on every build that lacks `capability`."""
+    return any(
+        capability in marker.args and (not marker.kwargs.get("any") or len(marker.args) == 1)
+        for marker in item.iter_markers("requires")
+    )
 
 
 def check_upstream_bug(nodeid: str, marker: pytest.Mark) -> None:

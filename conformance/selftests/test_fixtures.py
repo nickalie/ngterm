@@ -566,6 +566,32 @@ def test_a_headless_remote_origin_must_require_live_any_shell(
         assert result.ret == pytest.ExitCode.OK, result.stderr.str()
 
 
+@pytest.mark.parametrize(
+    ("param", "marks", "error"),
+    [
+        (None, '@pytest.mark.requires("posix-origin")', True),
+        ("instance", '@pytest.mark.requires("posix-origin")', True),
+        (None, '@pytest.mark.requires("posix-origin", "desktop-origin", any=True)', True),
+        (None, '@pytest.mark.requires("posix-origin", "desktop-origin")', False),
+        ("instance", '@pytest.mark.requires("posix-origin")\n@pytest.mark.requires("desktop-origin")', False),
+        ("headless", '@pytest.mark.requires("posix-origin", "live-any-shell")', False),
+        # the stand-in ssh of a Windows host reaches a desktop origin without either capability
+        (None, "", False),
+    ],
+)
+def test_a_desktop_remote_origin_behind_a_real_sshd_must_require_desktop_origin(
+    pytester: pytest.Pytester, param: str | None, marks: str, error: bool
+) -> None:
+    parametrize = f'@pytest.mark.parametrize("remote_origin", ["{param}"], indirect=True)\n' if param else ""
+    pytester.makepyfile(f"import pytest\n\n{marks}\n{parametrize}def test_x(remote_viewer):\n    pass\n")
+    result = run_suite(pytester, "--impl", "rust", "--collect-only")
+    if error:
+        assert result.ret == pytest.ExitCode.USAGE_ERROR
+        result.stderr.fnmatch_lines(["*a desktop remote_origin that requires 'posix-origin' requires 'desktop-origin'*"])
+    else:
+        assert result.ret == pytest.ExitCode.OK, result.stderr.str()
+
+
 def test_rust_without_a_profile_is_below_every_level(
     pytester: pytest.Pytester, roots: list[Path], fake_bin: Path
 ) -> None:

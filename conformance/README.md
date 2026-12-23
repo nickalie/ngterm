@@ -80,6 +80,7 @@ A CLI installed on sshd's bare PATH also stops the tests. Under `CI`, these case
 Only the Rust build has `ngterm-headless`: a `"headless"` param must require `live-any-shell` alone, not in an `any`
 group, so that a build without it skips the case. Collection refuses a param without it.
 A test of a real sshd requires `posix-origin`, and one whose origin is the desktop app requires `desktop-origin`.
+Collection refuses a `posix-origin` test of a desktop origin without it, as a guest origin cannot run that test.
 
 Windows runs no unprivileged sshd. A Windows viewer reaches a real one in a Linux guest, with
 `CONFORMANCE_GUEST_ORIGIN` set to the command that starts `agterm_conformance.guest_origin` there (in CI, through

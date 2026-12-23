@@ -10,6 +10,7 @@ from agterm_conformance.wait import wait_until
 
 pytestmark = [
     pytest.mark.requires("posix-origin", reason="the origin is behind a real sshd"),
+    pytest.mark.requires("desktop-origin", reason="the origin is the desktop app"),
     pytest.mark.requires("live-sessions", "live-any-shell", any=True, reason="the origin's sessions must be Live"),
 ]
 
