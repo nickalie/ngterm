@@ -141,7 +141,7 @@ impl Options {
         let given = |value: &Option<String>| value.clone().filter(|value| !value.is_empty());
         let (mut kept, mut unlimited) = options(table::of(agent), argv, directory);
         if agent == AgentKind::Codex {
-            unlimited |= safe_overrides(&mut kept);
+            unlimited |= safe_overrides(&mut kept) || mixes_access(&kept);
         }
         if let Some(mode) = given(&self.permission_mode) {
             if agent == AgentKind::Claude {
@@ -314,6 +314,13 @@ fn sets_access(option: &Kept) -> bool {
     let is_key = |key: &str| ["approval_policy", "sandbox_mode"].contains(&key);
     option.spec.access
         || (option.is("--config") && option.values[0].split_once('=').is_some_and(|(key, _)| is_key(key)))
+}
+
+/// Whether `kept` has `--yolo` or `--approve-for-me` beside another sandbox or approval. Codex lets the options after
+/// `resume` replace those before it, but the pin has them all in one place, where Codex refuses them or takes the wrong one.
+fn mixes_access(kept: &[Kept]) -> bool {
+    let access = || kept.iter().filter(|option| option.spec.access);
+    access().count() > 1 && access().any(|option| option.spec.takes == Takes::Nothing)
 }
 
 /// Whether `option` turns the approvals of Codex off.

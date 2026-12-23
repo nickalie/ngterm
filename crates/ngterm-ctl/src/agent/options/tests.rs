@@ -223,6 +223,8 @@ fn a_relative_path_goes_as_a_full_one_or_not_at_all() {
         assert_eq!(at(&work, &words), argv(&["--add-dir", lib.to_str().unwrap()]));
         assert_eq!(at(Path::new(""), &words), argv(&[]), "no known directory");
     }
+    // it is in the directory of the test, which is not the one of the agent
+    assert_eq!(at(Path::new(""), &["--add-dir", "src"]), argv(&[]));
     assert_eq!(at(&lib, &["--add-dir", "../gone"]), argv(&[]));
     // a file that each Unix has and a reboot leaves
     #[cfg(unix)]
@@ -549,6 +551,37 @@ fn codex_without_a_limit_comes_back_in_modes_that_ask() {
     // the file of the profile can turn the approvals and the sandbox off
     let words = ["-p", "yolo", "-a", "never", "--disable", "shell_tool"];
     assert_eq!(repeated(Codex, &words), format!("-p yolo {ASKING}"));
+}
+
+/// Codex merges the options on the two sides of `resume`; in one place it refuses them, or `--yolo` wins.
+#[test]
+fn codex_with_access_options_on_both_sides_of_resume_comes_back_in_modes_that_ask() {
+    for words in [
+        &["-a", "never", "-s", "workspace-write", "resume", "ID", "--yolo"][..],
+        &["--yolo", "resume", "ID", "-s", "read-only"],
+        &["--approve-for-me", "resume", "ID", "-s", "read-only"],
+        &["--approve-for-me", "resume", "ID", "--yolo"],
+    ] {
+        assert_eq!(repeated(Codex, words), ASKING, "{words:?}");
+    }
+    for (words, expected) in [
+        (&["--yolo", "resume", "ID", "--yolo"][..], "--yolo"),
+        (
+            &[
+                "-a",
+                "never",
+                "-s",
+                "workspace-write",
+                "resume",
+                "ID",
+                "-s",
+                "read-only",
+            ],
+            "-a never -s read-only",
+        ),
+    ] {
+        assert_eq!(repeated(Codex, words), expected, "{words:?}");
+    }
 }
 
 #[test]
