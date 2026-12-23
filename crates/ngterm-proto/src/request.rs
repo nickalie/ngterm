@@ -172,7 +172,7 @@ pub struct Args {
     /// `ask.agent`: an excerpt of the agent's text that leads to the question.
     pub context: Option<String>,
     pub after: Option<String>,
-    /// `session.restore` (ngterm's own there): the text the current pin must contain for the change, empty for no pin.
+    /// `session.restore` (ngterm's own there): a current pin without this text stays.
     pub before: Option<String>,
     pub run: Option<String>,
     pub kinds: Option<Vec<String>>,

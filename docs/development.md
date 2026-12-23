@@ -65,18 +65,12 @@ Linux build unless it names another OS.
   commands instead of bare `claude`, preserving the account and configuration paths. That optional branch needs
   python3 and the ngswap profile recipe; Windows retains the ordinary pin form.
 - The Codex adapter (`resources/agent-status/ngterm-codex-status.sh`) keeps the pin of a pane's interactive Codex:
-  `codex --no-daemon resume <id> || codex --no-daemon`, without the flag for a Codex that runs without it. A pane with
+  `codex resume <id> --no-daemon || codex --no-daemon`, without the flag for a Codex that runs without it. A pane with
   PowerShell gets `…; if ($LASTEXITCODE -ne 0) { … }`. ngterm names the shell of each pane in `NGTERM_SHELL` for this,
-  and the Claude Code hook on Windows reads it too. A Codex on
-  the shared daemon, a `--remote` one, `codex exec`, `codex review`, a subagent and a Codex under another agent pin
-  nothing. A prompt replaces no pin or the pin of a Codex, because a `/resume` of a loaded conversation runs no
-  `SessionStart`. The `SessionEnd` hook, which upstream does not install, clears the pin while it names the conversation
-  that ends (`session restore --clear --if-pin <id>`). If the Codex of the pane ended too, it clears the pin of any
-  Codex (not on Windows). The pin of another agent stays. Its reason is always `other`, so
-  the clear waits two seconds: when the system stops, ngterm is gone by then and the pin stays. On Windows the clear
-  does not wait. Codex runs the `SessionEnd` hook only after the user trusts it. Until then a normal exit keeps the pin.
-  An existing desktop install gets this from Help ▸ Install Agent Status Hooks, a server from the next start of
-  `ngterm-headless`.
+  and the Claude Code hook on Windows reads it too. The header of the script says who pins, and which pin a prompt
+  replaces and the end of Codex clears. The installer adds a `SessionEnd` hook for that clear, which upstream does not
+  have. Codex runs it only after the user trusts it. Until then a normal exit keeps the pin. An existing desktop install
+  gets this from Help ▸ Install Agent Status Hooks, a server from the next start of `ngterm-headless`.
 - A Live launch runs the pin in each pane whose live session is new, thus after a reboot or a lost server, before the
   captured command. Upstream ignores the pin in Live. A live session that survived ignores it too
   (`crates/ngterm-core/src/restore/spawn_plan.rs`). `ngterm-headless` does the same. The program returns to the login

@@ -197,12 +197,9 @@ a live reset ends their programs. `ngtermctl version` adds an
 from Fresh shells or Re-run commands to Live sessions, the current shells end at the first clean quit. The
 first Live launch starts captured foreground commands again where possible; shell state is lost.
 
-On a clean quit or SIGTERM, ngterm leaves live daemons running and captures each open pane's foreground command as a
-fallback. It also saves the running commands every 5 minutes. A surviving daemon ignores that payload on the next
-launch. If a machine restart removed the daemon, the session host creates it with the pane's `session restore`
-pin, else with the captured command, and the pane remains live. The pin needs no capture and bypasses the denylist. A pane starts a fresh shell instead when
-its window was closed before quit, or it is pinned with `--none`. A pane with no pin also does when a hard power loss
-or force quit came before any command was saved, or the command is denylisted or carries a control character.
+Closing ngterm or sending it SIGTERM leaves live daemons running, and a surviving daemon keeps its program. After a
+reboot ngterm makes new ones, which run the pane's `session restore` pin or its saved command: reference.md, "restore
+modes", has the order and the cases that start a fresh shell.
 `tree --json` is the only backing indicator: primary and split entries report `surfaces[].backedByLive`, and
 the session-level `backedByLive` is true only when every existing primary or split is backed. The sidebar has
 no live-session glyph.
@@ -226,9 +223,8 @@ ngtermctl session new --cwd ~/proj --name worker \
 The session closes when this command exits unless `--wait` holds the final output. In Live sessions mode the
 command is a create-only live-session payload, which bypasses the 1,024-byte PTY input cap. A surviving daemon ignores
 the payload; a new daemon runs it and the pane ends with it, held by `--wait`. Creation and attachment are one
-operation, so a quickly ending command keeps its output. After a relaunch, a missing daemon runs the pane's
-`session restore` pin, else the captured running command, inside a new persistent shell that stays open after it
-exits, as after `session restart --command`. The exclusions above start a fresh shell.
+operation, so a quickly ending command keeps its output. For a daemon that is missing after a relaunch, see
+reference.md, "restore modes".
 
 `session type` drives an ALREADY-RUNNING program — it is not a launcher. Its keystrokes land in a line
 buffer you do not own: a newline submits (a multi-line brief becomes N premature Enters), and the user
@@ -535,9 +531,9 @@ omitted when expanded).
   the NEXT launch, overriding the captured foreground command. A `"cmd"` shell line pins it, `--none` pins
   nothing (a plain shell), `--clear` drops the override back to auto-capture. Written now, consumed on the
   next launch (it never touches the running session), and STICKY — fires again on every restart until
-  cleared. It runs in `rerun` mode, and in live mode when the pane's live session is gone, as after a
-  reboot; a live session that survived ignores it. In fresh-shell mode, a command or `--none` still saves
-  policy for a future launch and returns a note naming the active mode; `--clear` works in every mode. A pin
+  cleared. It runs in `rerun` mode, and in live mode when the pane's live session is gone, as after a reboot
+  (reference.md, "restore modes"). In fresh-shell mode, a command or `--none` still saves policy for a future
+  launch and returns a note naming the active mode; `--clear` works in every mode. A pin
   never opts one session out of live mode. Deliberate pins bypass `restore-denylist.conf`. Read back as the tree node's
   `restoreCommand`/`splitRestoreCommand`. `--pane right` needs a split; `scratch` is rejected. `--pane-id`
   (the shell's `$NGTERM_PANE_ID`) resolves the pane's live slot — unlike `session status`, a token that
@@ -546,8 +542,8 @@ omitted when expanded).
   `SessionStart` hook rewrites the override to the live id on every start so the next restart reattaches
   instead of forking. The pinned value is shell code stored in the state file and readable via `tree`, so
   it must not carry secrets. See examples.md. For Claude Code, Codex and Pi the installed agent-status
-  hooks already keep this pin on the live conversation: don't hand-write one for them. `--if-pin TEXT` changes
-  the pin only while it contains TEXT (empty: only while there is none), otherwise an ok no-op.
+  hooks already keep this pin on the live conversation: don't hand-write one for them. `--if-pin TEXT` leaves
+  a pin without TEXT in it as it is (an ok no-op).
 - `session background image <path> [--opacity F] [--fit contain|cover|stretch|none] [--position P] [--repeat]` ·
   `session background text <text> [--color #rrggbb] [--opacity F] [--fit ...] [--position ...]` ·
   `session background color <#rrggbb>` · `session background clear`, each `[--pane left|right|scratch]` — composite an

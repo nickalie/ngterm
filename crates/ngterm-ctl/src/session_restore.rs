@@ -52,8 +52,8 @@ pub struct Restore {
     #[arg(
         long,
         value_name = "TEXT",
-        help = "Change the pin only while it contains TEXT; an empty TEXT: only while the pane has no pin. Otherwise \
-                nothing changes, and the command succeeds."
+        help = "Leave a pin that does not contain TEXT as it is; the command still succeeds. A pane with no pin takes \
+                the change."
     )]
     if_pin: Option<String>,
 

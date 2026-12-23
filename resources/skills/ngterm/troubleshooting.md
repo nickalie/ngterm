@@ -126,12 +126,8 @@ Check these in order:
   `orphan` is what `live prune` takes. `unknown` means the pane inventory was incomplete, so nothing
   can be pruned until that is resolved.
 - **A missing daemon is recreated, running the pin or the captured command.** A reboot or a stale daemon leaves
-  nothing to attach, so ngterm creates one under the saved name. It runs the pane's `session restore` pin
-  (`restoreCommand` or `splitRestoreCommand` on `tree`), which needs no capture, else the last saved command of the
-  pane (saved at a quit or SIGTERM, and every 5 minutes). A fresh shell instead means the window was closed before the quit, the pane is
-  pinned with `--none`, or it has no pin and no capture applied: the
-  machine lost power or was force-quit before any command was saved, the process exited before quitting, or the
-  command is refused by `restore-denylist.conf`. `ngtermctl live kill` is not one of these — it closes a shown split
+  nothing to attach, so ngterm creates one under the saved name. reference.md, "restore modes", lists what it runs and
+  when that is a fresh shell. `ngtermctl live kill` is not one of these cases: it closes a shown split
   or promotes a primary rather than leaving a daemon to recreate. To check what was captured, read
   `foregroundCommand` in `windows/<id>.json` while ngterm is STOPPED: the next launch moves it into memory
   and rewrites the file with nil, so a running app always shows null there.
@@ -202,8 +198,7 @@ Check, in order:
 
 - **The launch is in fresh-shell mode.** A `set`/`--none` still saves policy, and `result.text` names the
   active mode. Select Live sessions or Re-run commands in General settings and restart ngterm.
-- **The live session survived.** In live mode a pane whose program still runs keeps it and ignores the pin.
-  The pin runs when the session is new, as after a reboot.
+- **The live session survived.** In live mode only a new live session runs the pin.
 - **The pane resolved to the scratch, or you pinned `--pane right` on a session with no split.** Both are
   rejected at set time (`the scratch terminal is never restored` / `session has no split`), so nothing was
   pinned — re-read the command's output.

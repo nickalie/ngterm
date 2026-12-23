@@ -395,13 +395,16 @@ fn a_conditional_change_leaves_a_pin_that_does_not_match() {
     };
     let line = "codex resume a || codex";
     let codex = Some(json!(line));
-    assert_eq!(change("set", Some(line), "b"), None);
-    assert_eq!(change("set", Some(line), ""), codex);
-    assert_eq!(change("set", Some("claude"), ""), codex);
+    assert_eq!(change("set", Some(line), "codex resume "), codex, "no pin yet");
+    assert_eq!(change("set", Some("claude"), "resume b"), codex);
     assert_eq!(change("clear", None, "resume b"), codex, "the pin of another agent");
     assert_eq!(change("clear", None, "resume a"), None);
-    assert_eq!(change("none", None, ""), Some(json!("")));
-    assert_eq!(change("set", Some("claude"), ""), Some(json!("")), "pinned to nothing");
+    assert_eq!(change("none", None, "resume a"), Some(json!("")));
+    assert_eq!(
+        change("set", Some(line), "resume a"),
+        Some(json!("")),
+        "pinned to nothing"
+    );
 }
 
 #[test]

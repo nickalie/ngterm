@@ -2,8 +2,8 @@
 //! follow `dispatchSessionRestore` in upstream's `ControlDispatcher.swift`; the effect follows `setSessionRestore` in
 //! `agterm/Control/ControlServer+SessionActions.swift`. A pin is shell code and is never rewritten: it is refused only
 //! when absent, carrying a control character, or over the storage cap. Beyond upstream, `live` runs it too, when the
-//! pane's session is gone (`crate::restore::spawn_plan`), so only `none` answers with the note, and `before` makes the
-//! write conditional on the current pin (an ok no-op otherwise): an agent's hook must not clear another agent's pin.
+//! pane's session is gone (`crate::restore::spawn_plan`), so only `none` answers with the note, and a pin
+//! without the text `before` in it is left alone (an ok no-op): an agent's hook must not change another agent's pin.
 //!
 //! `restore.mode`, `restore.capture` and `restore.clear`: the restore policy and the app-global captures (upstream's
 //! `ControlDispatcher+Zmx.swift` `restoreMode` parse and `ControlServer.swift`'s `readRestoreMode`, `setRestoreMode`,
@@ -80,7 +80,7 @@ pub(crate) fn dispatch(core: &mut Core, request: &Request) -> Outcome {
     let applies = args
         .before
         .as_deref()
-        .is_none_or(|text| pinned(previous.as_deref(), text));
+        .is_none_or(|text| previous.as_ref().is_none_or(|pin| pin.contains(text)));
     // a pin is re-typed on every launch, so it is acknowledged only once it is on disk: written now, and put back
     // when the write fails (upstream's `saveChecked` rollback)
     if applies && store.set_restore_command(pin.value(), pane, id) && !saved_now(core, id) {
@@ -107,14 +107,6 @@ pub(crate) fn dispatch(core: &mut Core, request: &Request) -> Outcome {
         pane: Some(pane.as_str().to_owned()),
         ..ControlResult::default()
     })
-}
-
-/// Whether the current `pin` meets `before`: it contains that text, or for an empty one there is no pin.
-fn pinned(pin: Option<&str>, before: &str) -> bool {
-    match pin {
-        Some(line) => !before.is_empty() && line.contains(before),
-        None => before.is_empty(),
-    }
 }
 
 /// Writes the window holding session `id` now; whether it landed.

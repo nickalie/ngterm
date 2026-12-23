@@ -195,7 +195,7 @@ def test_agents_come_back_in_their_conversations_after_a_reboot(machine, sig):
     machine.reboot(sig)
     for sid in (claude, codex, *ended):
         machine.show(sid)
-    resumed = [f"claude --resume {claude_id}", f"codex --no-daemon resume {codex_id}"]
+    resumed = [f"claude --resume {claude_id}", f"codex resume {codex_id} --no-daemon"]
     wait_until(lambda: len(machine.started()) >= 2, timeout=30)
     for sid in ended:
         assert_ok(machine.ctl.request("session.type", sid, text="printf '%s%s\\n' SHE LL\n"))
@@ -221,7 +221,7 @@ def test_an_agent_whose_conversation_is_gone_starts_a_new_one_after_a_reboot(mac
     wait_until(lambda: len(_lines(machine.directory / "running")) >= 4, timeout=30)
     started = machine.started()
     assert started == sorted(
-        ["claude ", f"claude --resume {agents[0][1]}", "codex --no-daemon", f"codex --no-daemon resume {agents[1][1]}"]
+        ["claude ", f"claude --resume {agents[0][1]}", "codex --no-daemon", f"codex resume {agents[1][1]} --no-daemon"]
     )
     for sid, _ in agents:
         machine.show(sid)

@@ -659,7 +659,8 @@ fn codex_under(chain: &str, action: &str, payload: &str, setup: &CodexSetup) -> 
 /// with a session id), `codex-exec-resume-last` has `--last` in the id's place, `codex-exec-resume-prompt` is `codex
 /// exec resume` with no session id, `codex-exec-resume-words` has the id and `--last` behind a first positional that
 /// is neither (`codex exec resume of <id> --last`: the words of a TUI prompt, or of a thread name and its prompt),
-/// `stay` keeps the processes above it for 3 seconds after the script, `codex-resume-own` is `codex resume <id> --no-daemon`, `codex-own` is a Codex with `--no-daemon` and `codex-server` its app-server,
+/// `stay` keeps the processes above it for 3 seconds after the script, `codex-resume-own` is `codex resume <id>
+/// --no-daemon`, `codex-own` is a Codex with `--no-daemon` and `codex-server` its app-server,
 /// `codex-dashed` has an option and `--` before its first positional (`codex --norc -- ...`), and
 /// `codex-spaced-exec` is a `codex exec` run behind an option whose value has a space (`codex -C "<dir>/My Project"
 /// exec ...`).
@@ -1065,7 +1066,7 @@ fn codex_pins(runs: &[(&str, &str, String)]) -> Vec<String> {
 
 #[cfg(unix)]
 fn codex_pin(flags: &str, id: &str) -> String {
-    format!("codex{flags} resume {id} || codex{flags}")
+    format!("codex resume {id}{flags} || codex{flags}")
 }
 
 #[cfg(unix)]
@@ -1087,21 +1088,9 @@ fn a_codex_pins_its_conversation_and_only_that_conversations_end_clears_the_pin(
 
     assert_eq!(
         codex_pins(&[start(CODEX_ID), prompt(CODEX_ID)]),
-        [
-            pin(CODEX_ID),
-            format!("{}\t--if-pin\t", pin(CODEX_ID)),
-            format!("{}\t--if-pin\tcodex resume ", pin(CODEX_ID)),
-            format!("{}\t--if-pin\tcodex --no-daemon resume ", pin(CODEX_ID)),
-        ],
+        [pin(CODEX_ID), format!("{}\t--if-pin\tcodex resume ", pin(CODEX_ID)),],
         "a prompt pins over no pin or over a Codex's"
     );
-    let ended = codex_pins(&[end(CODEX_ID), end(OTHER)]);
-    for id in [CODEX_ID, OTHER] {
-        assert!(
-            ended.contains(&clear(id)),
-            "a Codex ends each conversation it loaded: {ended:?}"
-        );
-    }
     let left = ("ngterm-session shell codex stay", "session-end", end(CODEX_ID).2);
     assert_eq!(
         codex_pins_in("/bin/zsh", 1, &[left]),
@@ -1110,12 +1099,8 @@ fn a_codex_pins_its_conversation_and_only_that_conversations_end_clears_the_pin(
     );
     assert_eq!(
         codex_pins_in("/bin/zsh", 1, &[end(CODEX_ID)]),
-        [
-            clear(CODEX_ID),
-            clear("codex resume "),
-            clear("codex --no-daemon resume ")
-        ],
-        "a Codex that ends with no prompt, after a resume that failed"
+        [clear("codex resume ")],
+        "the end of the pane's Codex, whichever conversation the pin names"
     );
     for next in [CODEX_ID, OTHER] {
         assert_eq!(

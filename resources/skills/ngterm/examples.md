@@ -138,9 +138,9 @@ foreground. It is written now and consumed at the next launch (it never touches 
 it is sticky — it fires again on every restart until cleared. Read it back on `tree` as the node's
 `restoreCommand` / `splitRestoreCommand`.
 
-In live mode the pin runs when the pane's live session is gone, as after a reboot; a live session that survived
-ignores it. In fresh-shell mode, a command or `--none` is saved for a future launch and the response names the
-active mode. `--clear` works in every mode. A pin never opts one session out of live mode.
+The pin runs in rerun mode, and in live mode when the pane's live session is gone (reference.md, "restore modes"). In
+fresh-shell mode, a command or `--none` is saved for a future launch and the response names the active mode. `--clear`
+works in every mode. A pin never opts one session out of live mode.
 
 ```bash
 ngtermctl session restore "claude --resume abc123" --target "$NGTERM_SESSION_ID"  # pin a shell line
@@ -161,7 +161,7 @@ start it pins `claude --resume <id> || claude` for the pane, so after /clear, /r
 reattaches to the conversation the pane was in last; a deliberate exit (`/exit`) clears the pin, and an ngterm quit
 keeps it. It skips `claude -p`, SDK runs and subagents. Do not write the hook below by hand for Claude Code: a second
 hook pinning the same pane fights the adapter. Write it for another agent or another line. The Codex
-hooks do the same: they pin `codex --no-daemon resume <id> || codex --no-daemon` for an interactive Codex that runs in
+hooks do the same: they pin `codex resume <id> --no-daemon || codex --no-daemon` for an interactive Codex that runs in
 its own process, and a normal exit clears the pin once the user trusted the `SessionEnd` hook in Codex. Pi's extension does the same through the adapter: it pins `pi --session '<session file>' || pi` at each
 session start, and only the user's own quit clears it. On POSIX, an ngswap Claude launch instead
 pins helper-prepared resume and fresh commands to preserve the account and configuration paths. This optional branch
