@@ -6,7 +6,9 @@ its pane has the focus and no scratch pane covers it. The keys are real input on
 import os
 import sys
 import time
+from contextlib import contextmanager
 from http.server import BaseHTTPRequestHandler
+from pathlib import Path
 
 import pytest
 from agterm_conformance.loopback import serve
@@ -127,12 +129,10 @@ def test_esc_leaves_a_web_page_open(ctl, ui):
         ctl.request("session.close", sid)
 
 
-@pytest.fixture
-def failed_viewer(ctl, ui):
-    """A session whose text page failed its reload, with the keyboard on the page."""
+@contextmanager
+def _failed(ctl, ui, option, path):
+    """A session whose page of the file `path` failed its reload, with the keyboard on the page."""
     sid = _new(ctl)
-    path = ctl.instance.root / "gone.txt"
-    path.write_text("a line\n", encoding="utf-8")
 
     def failed(tree):
         (page,) = _pages(tree, sid)
@@ -140,7 +140,7 @@ def failed_viewer(ctl, ui):
         return True
 
     try:
-        assert_ok(ctl.request("session.overlay.open", sid, textFile=str(path), sizePercent=60))
+        assert_ok(ctl.request("session.overlay.open", sid, sizePercent=60, **{option: str(path)}))
         _loaded(ctl, sid)
         ui.mouse_click("htmlOverlay.page", offset=(0.5, 0.8))
         path.unlink()
@@ -152,6 +152,14 @@ def failed_viewer(ctl, ui):
         ctl.request("session.close", sid)
 
 
+@pytest.fixture
+def failed_viewer(ctl, ui):
+    path = ctl.instance.root / "gone.txt"
+    path.write_text("a line\n", encoding="utf-8")
+    with _failed(ctl, ui, "textFile", path) as sid:
+        yield sid
+
+
 @pytest.mark.since("0.46.1")
 @pytest.mark.covers("ui:htmlOverlay.error", "session.overlay.reload", "field:tree.session.htmlOverlays")
 def test_esc_closes_a_viewer_page_that_failed_and_its_document_gets_no_key(ctl, ui, failed_viewer):
@@ -160,6 +168,26 @@ def test_esc_closes_a_viewer_page_that_failed_and_its_document_gets_no_key(ctl, 
         ctl.wait_tree(lambda tree: _pages(tree, failed_viewer)[0]["text"].get("wrap"), SETTLE_WINDOW)
     ui.press("escape")
     _closed(ctl, failed_viewer)
+
+
+@pytest.mark.since("0.46.1")
+@pytest.mark.parametrize("kind", ["image", "markdownFile"])
+@pytest.mark.covers("ui:htmlOverlay.error", "session.overlay.reload", "field:tree.session.htmlOverlays")
+def test_the_cancel_chord_closes_a_viewer_page_that_failed(ctl, ui, kind):
+    with _failed(ctl, ui, kind, Path(_source(ctl, kind))) as sid:
+        ui.press("cmd+." if sys.platform == "darwin" else "ctrl+.")
+        _closed(ctl, sid)
+
+
+@pytest.mark.since("0.46.1")
+@pytest.mark.covers("ui:htmlOverlay.error", "session.overlay.reload", "field:tree.session.htmlOverlays")
+def test_esc_leaves_a_web_page_that_failed_open(ctl, ui):
+    path = ctl.instance.root / "gone.html"
+    path.write_text("<title>gone</title><p>a web page keeps Esc</p>", encoding="utf-8")
+    with _failed(ctl, ui, "html", path) as sid:
+        ui.press("escape")
+        with pytest.raises(WaitTimeout):
+            ctl.wait_tree(lambda tree: not _pages(tree, sid), SETTLE_WINDOW)
 
 
 @pytest.mark.since("0.46.1")
@@ -176,6 +204,12 @@ def test_a_menu_chord_operates_over_a_page_that_failed(ctl, ui, failed_viewer):
 
 test_esc_closes_a_viewer_page_that_failed_and_its_document_gets_no_key_below_the_level = ported_ahead(
     test_esc_closes_a_viewer_page_that_failed_and_its_document_gets_no_key
+)
+test_the_cancel_chord_closes_a_viewer_page_that_failed_below_the_level = ported_ahead(
+    test_the_cancel_chord_closes_a_viewer_page_that_failed
+)
+test_esc_leaves_a_web_page_that_failed_open_below_the_level = ported_ahead(
+    test_esc_leaves_a_web_page_that_failed_open
 )
 test_a_menu_chord_operates_over_a_page_that_failed_below_the_level = ported_ahead(
     test_a_menu_chord_operates_over_a_page_that_failed

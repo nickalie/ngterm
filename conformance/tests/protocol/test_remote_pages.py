@@ -124,6 +124,36 @@ def test_two_loopback_pages_opened_at_once_on_a_port_busy_here_each_load_on_a_po
             assert_ok(origin.request("session.close", sid))
 
 
+@BOTH_ORIGINS
+@POSIX_SSHD
+@pytest.mark.requires(
+    "live-any-shell",
+    reason="the origin's session must be Live in any login shell, and the loopback page forward is the Rust "
+    "build's extension: upstream refuses the page",
+)
+@pytest.mark.covers("session.overlay.open", "field:tree.session.htmlOverlays")
+def test_a_page_at_a_name_under_localhost_loads_from_the_origin_and_keeps_its_name(remote_origin, remote_viewer):
+    origin = Ctl(remote_origin.instance)
+    hosts = []
+
+    class NamedBoard(Board):
+        def do_GET(self):
+            hosts.append(self.headers["Host"])
+            super().do_GET()
+
+    with serve(NamedBoard) as server, _presented(origin, remote_viewer, remote_origin.host) as (sid, rows):
+        address = f"http://app.localhost:{server.server_port}/board"
+        assert_ok(origin.request("session.overlay.open", sid, url=address))
+        page = _loaded(remote_viewer, rows[0])
+        forwarded = urlsplit(page["url"])
+        assert (forwarded.hostname, forwarded.path) == ("app.localhost", "/board"), page
+        assert forwarded.port != server.server_port, f"the origin's port is busy here: {page}"
+        # the page's own server chooses the site by this name
+        assert forwarded.netloc in hosts, hosts
+        (shown,) = find_session(origin.tree(), sid)["htmlOverlays"]
+        assert (shown["url"], shown.get("remote")) == (address, True), "the origin reads back its own address"
+
+
 def _page_file(ctl, name):
     """A static page titled `name` in a folder of its own under the instance's root."""
     folder = ctl.instance.root / f"remote-page-{name}"
