@@ -63,13 +63,20 @@ start() {{
   started=1
 }}
 [ "$name" = codex ] || start
-echo "$name $id $$" >>"$dir/running"
+echo "$name $id $$ $NGTERM_SESSION_ID $NGTERM_PANE" >>"$dir/running"
 while :; do
   line=
   read -r -t 1 line
   case "$line" in
     '') continue ;;
     /exit) ;;
+    /clear)
+      hook SessionEnd end ',"reason":"clear"'
+      id=$(uuidgen | tr A-Z a-z)
+      : >"$dir/$id"
+      hook SessionStart start ',"source":"clear"'
+      continue
+      ;;
     *)
       start
       hook UserPromptSubmit prompt ''
@@ -115,24 +122,36 @@ class Machine:
             assert_ok(self.ctl.request("session.select", sid))
             self.ctl.wait_mounted(sid, "left")
 
-    def pin(self, sid):
-        return find_session(self.ctl.tree(), sid).get("restoreCommand")
+    def pin(self, sid, pane="left"):
+        return find_session(self.ctl.tree(), sid).get("restoreCommand" if pane == "left" else "splitRestoreCommand")
 
     def agent(self, name):
         """A session with the agent `name` typed in its shell, once the agent runs: the session and the conversation."""
-        count = len(_lines(self.directory / "running"))
         sid = assert_ok(self.ctl.request("session.new", cwd=str(self.directory)))["id"]
         self.show(sid)
-        marker = f"READY-{count}"
-        assert_ok(self.ctl.request("session.type", sid, text=f"printf '%s%s\\n' READY -{count}\n"))
-        self.ctl.wait_text(sid, rf"(?m)^{marker}$")
-        assert_ok(self.ctl.request("session.type", sid, text=f"{COMMANDS[name]}\n"))
+        return sid, self.start(sid, name)
+
+    def start(self, sid, name, pane="left"):
+        """The conversation of the agent `name`, typed in the shell of the pane."""
+
+        def enter(text):
+            assert_ok(self.ctl.request("session.type", sid, text=text, pane=pane))
+
+        count = len(_lines(self.directory / "running"))
+        enter(f"printf '%s%s\\n' READY -{count}\n")
+        self.ctl.wait_text(sid, rf"(?m)^READY-{count}$", pane=pane)
+        enter(f"{COMMANDS[name]}\n")
         wait_until(lambda: len(_lines(self.directory / "running")) > count, timeout=30)
         if name == "codex":
-            assert self.pin(sid) is None
-            assert_ok(self.ctl.request("session.type", sid, text="hello\n"))
-        wait_until(lambda: self.pin(sid), timeout=10)
-        return sid, _lines(self.directory / "running")[-1].split()[1]
+            assert self.pin(sid, pane) is None
+            enter("hello\n")
+        wait_until(lambda: self.pin(sid, pane), timeout=10)
+        return _lines(self.directory / "running")[-1].split()[1]
+
+    def running(self, skip):
+        """The session, pane, agent and conversation of each start after the first `skip`."""
+        rows = [line.split() for line in _lines(self.directory / "running")[skip:]]
+        return sorted((sid, pane, name, conversation) for name, conversation, _, sid, pane in rows)
 
     def reboot(self, sig, lost=()):
         """Ends the agents, the session server and the app with `sig`, removes the `lost` conversations, then starts the
@@ -227,3 +246,52 @@ def test_an_agent_whose_conversation_is_gone_starts_a_new_one_after_a_reboot(mac
         machine.show(sid)
         assert_ok(machine.ctl.request("session.type", sid, text="/exit\n"))
         wait_until(lambda sid=sid: machine.pin(sid) is None, timeout=15)
+
+
+@pytest.mark.covers("session.restore", "field:tree.session.splitRestoreCommand", "session.companion.new")
+def test_each_pane_gets_its_own_conversation_back_after_two_reboots(machine):
+    """A split with one agent of each kind and a companion. Claude Code went to a new conversation with /clear. The
+    second reboot comes without a prompt in between."""
+    parent, first = machine.agent("claude")
+    assert_ok(machine.ctl.request("session.type", parent, text="/clear\n", pane="left"))
+    wait_until(lambda: first not in machine.pin(parent), timeout=15)
+    cleared = machine.pin(parent).split()[2]
+    assert_ok(machine.ctl.request("session.split", parent, mode="on"))
+    if machine.program is None:
+        machine.ctl.wait_mounted(parent, "right")
+    split = machine.start(parent, "codex", "right")
+    companion = assert_ok(machine.ctl.request("session.companion.new", parent, cwd=str(machine.directory)))["id"]
+    machine.show(companion)
+    helper = machine.start(companion, "claude")
+    expected = sorted(
+        [
+            (parent, "left", "claude", cleared),
+            (parent, "right", "codex", split),
+            (companion, "left", "claude", helper),
+        ]
+    )
+    for _ in range(2):
+        before = len(_lines(machine.directory / "running"))
+        machine.reboot(signal.SIGKILL)
+        for sid in (parent, companion):
+            machine.show(sid)
+        wait_until(lambda before=before: len(machine.running(before)) >= len(expected), timeout=30)
+        assert machine.running(before) == expected
+        assert len(machine.started()) == len(expected)
+
+
+@pytest.mark.covers("session.restore", "behavior:restore.live-session-survives-relaunch")
+def test_a_relaunch_of_only_the_app_starts_no_agent_again(launch, adapter, tmp_path):
+    machine = Machine(adapter, launch, tmp_path, False)
+    sids = [machine.agent(name)[0] for name in ("claude", "codex")]
+    started = machine.started()
+    machine.ctl = launch.relaunch(machine.ctl)
+    for sid in sids:
+        machine.show(sid)
+        assert machine.pin(sid)
+        # the agent that still runs reads the line and ends, and its shell comes back
+        assert_ok(machine.ctl.request("session.type", sid, text="/exit\n"))
+        wait_until(lambda sid=sid: machine.pin(sid) is None, timeout=15)
+        assert_ok(machine.ctl.request("session.type", sid, text="printf '%s%s\\n' BA CK\n"))
+        machine.ctl.wait_text(sid, r"(?m)^BACK$")
+    assert machine.started() == started

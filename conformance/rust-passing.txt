@@ -1,12 +1,15 @@
 # The conformance ratchet: pytest node ids the Rust build passes, one per line, verbatim and sorted.
 # tools/check_ratchet.py fails a run in which a listed id fails, errors or skips (a host-dependent skip excepted).
 # Add newly passing ids with `tools/check_ratchet.py --report <nodeid report> --add`.
+tests/behaviors/test_agent_restore.py::test_a_relaunch_of_only_the_app_starts_no_agent_again
 tests/behaviors/test_agent_restore.py::test_agents_come_back_in_their_conversations_after_a_reboot[desktop-power-loss]
 tests/behaviors/test_agent_restore.py::test_agents_come_back_in_their_conversations_after_a_reboot[desktop-shutdown]
 tests/behaviors/test_agent_restore.py::test_agents_come_back_in_their_conversations_after_a_reboot[headless-power-loss]
 tests/behaviors/test_agent_restore.py::test_agents_come_back_in_their_conversations_after_a_reboot[headless-shutdown]
 tests/behaviors/test_agent_restore.py::test_an_agent_whose_conversation_is_gone_starts_a_new_one_after_a_reboot[desktop]
 tests/behaviors/test_agent_restore.py::test_an_agent_whose_conversation_is_gone_starts_a_new_one_after_a_reboot[headless]
+tests/behaviors/test_agent_restore.py::test_each_pane_gets_its_own_conversation_back_after_two_reboots[desktop]
+tests/behaviors/test_agent_restore.py::test_each_pane_gets_its_own_conversation_back_after_two_reboots[headless]
 tests/behaviors/test_agterm_peer_relaunch.py::test_a_relaunch_attaches_pinned_and_detected_agterm_rows_again
 tests/behaviors/test_auto_follow.py::test_a_blocked_remote_row_that_ends_never_takes_the_selection[companion-row]
 tests/behaviors/test_auto_follow.py::test_a_blocked_remote_row_that_ends_never_takes_the_selection[top-level-row]
