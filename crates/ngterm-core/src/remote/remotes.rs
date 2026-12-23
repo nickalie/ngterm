@@ -206,20 +206,22 @@ pub fn starter_remotes_conf() -> &'static str {
 }
 
 /// Writes [`starter_remotes_conf`] (and its directory) to `path` when nothing is there (upstream's
-/// `ensureStarterRemotes`). Only Edit Remotes calls it. A link whose target is missing counts as present, since the
-/// atomic write would replace the link. A failure is logged and otherwise ignored.
+/// `ensureStarterRemotes`). Only Edit Remotes calls it. A link whose target is missing counts as present. A failure
+/// is logged and otherwise ignored.
 pub fn ensure_starter_remotes(path: &Path) {
     let missing = std::fs::symlink_metadata(path).is_err_and(|error| error.kind() == io::ErrorKind::NotFound);
     if !missing {
         return;
     }
-    let written = path
-        .parent()
-        .map_or(Ok(()), std::fs::create_dir_all)
-        .and_then(|()| crate::persist::json::write_atomic(path, starter_remotes_conf().as_bytes()));
-    if let Err(error) = written {
+    if let Err(error) = write_starter(path) {
         tracing::warn!(%error, path = %path.display(), "could not write the starter remotes.conf");
     }
+}
+
+/// The write of [`ensure_starter_remotes`]. It keeps an entry that another process made after the check.
+fn write_starter(path: &Path) -> io::Result<()> {
+    path.parent().map_or(Ok(()), std::fs::create_dir_all)?;
+    crate::keymap::write_new(path, starter_remotes_conf())
 }
 
 /// `remotes.conf` as the app follows it (upstream's `RemotesWatcher` without the file watch, which is the frontend's): the
@@ -360,6 +362,32 @@ mod tests {
             ]
         );
         assert!(remotes.connect_timeouts.has_own("studio.local"));
+    }
+
+    /// The state after another process makes the file between the check and the write.
+    #[test]
+    fn the_starter_write_keeps_a_file_that_appeared_after_the_check() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("remotes.conf");
+        std::fs::write(&path, "studio.local Studio\n").unwrap();
+        write_starter(&path).unwrap();
+        assert_eq!(std::fs::read_to_string(&path).unwrap(), "studio.local Studio\n");
+        assert_eq!(
+            std::fs::read_dir(dir.path()).unwrap().count(),
+            1,
+            "no temporary file stays"
+        );
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn the_starter_write_keeps_a_dangling_link_that_appeared_after_the_check() {
+        let dir = tempfile::tempdir().unwrap();
+        let (path, target) = (dir.path().join("remotes.conf"), dir.path().join("dotfiles.conf"));
+        std::os::unix::fs::symlink(&target, &path).unwrap();
+        write_starter(&path).unwrap();
+        assert_eq!(std::fs::read_link(&path).unwrap(), target);
+        assert!(!target.exists());
     }
 
     #[test]

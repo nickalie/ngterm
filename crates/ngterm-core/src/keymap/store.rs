@@ -67,13 +67,24 @@ pub(super) fn write_starter(
         fs::create_dir_all(directory)?;
     }
     let directory = path.parent().unwrap_or_else(|| Path::new("."));
-    let mut file = tempfile::NamedTempFile::new_in(directory)?;
-    file.write_all(starter().as_bytes())?;
-    file.as_file().sync_all()?;
+    let file = stage(directory, &starter())?;
     match dangling_link {
         Some(target) => replace_dangling_link(path, directory, &target, file, step),
         None => place(file, path),
     }
+}
+
+/// Writes `text` to `path`, whose directory must exist, unless an entry is there, which is then kept.
+pub(crate) fn write_new(path: &Path, text: &str) -> io::Result<()> {
+    place(stage(path.parent().unwrap_or_else(|| Path::new(".")), text)?, path)
+}
+
+/// A synced temporary file in `directory` that holds `text`.
+fn stage(directory: &Path, text: &str) -> io::Result<tempfile::NamedTempFile> {
+    let mut file = tempfile::NamedTempFile::new_in(directory)?;
+    file.write_all(text.as_bytes())?;
+    file.as_file().sync_all()?;
+    Ok(file)
 }
 
 /// Moves the staged starter to `path` unless an entry is there, which is then kept.
