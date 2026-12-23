@@ -155,13 +155,19 @@ def test_an_empty_flagged_view_opens_no_grid_but_the_shortcut_closes_an_open_one
         ui.press(shortcut)
         # the palette opens after the app handled the shortcut
         ui.menu("Navigate", "Command Palette")
-        ui.find("command-palette", role="text-field")
-        assert "dashboardMembers" not in _top(ctl)
-        ui.type_text("Dashboard")
-        wait_until(lambda: first_row_reads(ui, "Dashboard"), timeout=ui.timeout)
-        ui.press("return", "escape")
+        try:
+            ui.find("command-palette", role="text-field")
+            assert "dashboardMembers" not in _top(ctl)
+            ui.type_text("Dashboard")
+            wait_until(lambda: first_row_reads(ui, "Dashboard"), timeout=ui.timeout)
+            ui.press("return")
+            # a row that runs closes the palette, so only a row that is off lets the field get this key
+            ui.type_text("x")
+            wait_until(lambda: ui.text(ui.find("command-palette", role="text-field")).endswith("x"), timeout=ui.timeout)
+            assert "dashboardMembers" not in _top(ctl)
+        finally:
+            ui.press("escape")
         ui.absent("command-palette")
-        assert "dashboardMembers" not in _top(ctl)
 
         assert_ok(ctl.request("session.flag", sid, mode="on"))
         ui.find("dashboard-toggle-button", role="button", enabled=True)
@@ -175,8 +181,6 @@ def test_an_empty_flagged_view_opens_no_grid_but_the_shortcut_closes_an_open_one
         ctl.wait_tree(lambda tree: "dashboardMembers" not in tree["tree"])
         ui.absent("dashboard")
     finally:
-        if ui.all("command-palette"):
-            ui.press("escape")
         ctl.request("dashboard", close=True)
         ctl.request("session.flag", mode="clear")
         ctl.request("sidebar.mode", mode="tree")
