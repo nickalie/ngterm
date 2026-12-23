@@ -551,6 +551,50 @@ fn a_restored_row_keeps_its_view() {
     assert_eq!(snapshot.flagged_order, Some(vec![row_id(1)]));
 }
 
+/// Studio's unnamed session 1, saved in `cwd`.
+fn unnamed_in(cwd: &str, workspace: Uuid, after: Uuid) -> RemoteSessionSnapshot {
+    let mut saved = terminal(1, "", workspace, after, 0);
+    row(&mut saved).custom_name = None;
+    row(&mut saved).cwd = cwd.to_owned();
+    saved
+}
+
+#[test]
+fn a_restored_row_keeps_the_origins_directory_on_each_launch() {
+    let mut launch = Launch::new(|workspace, rows| vec![unnamed_in("/far/agterm", workspace, rows[0])]);
+    assert_eq!(launch.session(1).effective_cwd(), "/far/agterm");
+    assert_eq!(launch.session(1).display_name(), "agterm");
+    let store = launch.fixture.store_mut().unwrap();
+    store.session_mut(row_id(1)).unwrap().set_current_cwd("/far/moved");
+    assert_eq!(launch.relaunch().session(1).effective_cwd(), "/far/moved");
+}
+
+/// Upstream's `anOriginCheckRepairsARowSavedWithThisMacsHome`.
+#[test]
+fn an_origin_check_repairs_a_row_saved_with_this_machines_home() {
+    let mut launch = Launch::new(|workspace, rows| vec![unnamed_in("/home/u", workspace, rows[0])]);
+    assert_eq!(launch.session(1).display_name(), "u");
+    launch.answers(&[(1, "")], &[]);
+    launch.drive("the machine answers", |launch| {
+        launch.fixture.core.origin_checks_pending().is_none()
+    });
+    assert_eq!(launch.session(1).effective_cwd(), "/repo");
+    assert_eq!(launch.session(1).display_name(), "repo");
+    assert_eq!(launch.relaunch().session(1).effective_cwd(), "/repo");
+}
+
+#[test]
+fn an_origin_check_leaves_the_directory_a_pane_reported() {
+    let mut launch = Launch::new(|workspace, rows| vec![unnamed_in("/home/u", workspace, rows[0])]);
+    let store = launch.fixture.store_mut().unwrap();
+    store.session_mut(row_id(1)).unwrap().set_current_cwd("/reported");
+    launch.answers(&[(1, "")], &[]);
+    launch.drive("the machine answers", |launch| {
+        launch.fixture.core.origin_checks_pending().is_none()
+    });
+    assert_eq!(launch.session(1).effective_cwd(), "/reported");
+}
+
 #[test]
 fn a_split_the_binding_does_not_name_is_dropped() {
     let launch = Launch::new(|workspace, rows| {

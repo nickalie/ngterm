@@ -411,6 +411,33 @@ fn a_known_empty_group_is_one_row_and_ok() {
 }
 
 #[test]
+fn several_unavailable_members_give_one_hint_at_the_end() {
+    let mut group = Group::new(vec![tree(&[parent(Some(&["c1", "c2"]))])]);
+    let reply = group.attach();
+    let row = receipt(&reply).id.unwrap();
+    assert_eq!(
+        reply.error,
+        Some(format!(
+            "kept build ({row}) and 0 companion(s); not attached: c1-name (unavailable on buildbox), \
+             c2-name (unavailable on buildbox); if a split is hidden there, show it and attach that companion on its own"
+        ))
+    );
+}
+
+#[test]
+fn an_attached_row_has_the_origins_directory_and_an_unnamed_one_shows_its_folder() {
+    let mut unnamed = parent(Some(&["c1"]));
+    unnamed["name"] = json!("");
+    let mut group = Group::new(vec![tree(&[unnamed, terminal("c1", Some("P"))])]);
+    assert!(group.attach().ok);
+    let store = group.fixture.store();
+    let row = store.session(group.parent()).unwrap();
+    assert_eq!(row.effective_cwd(), "/repo");
+    assert_eq!(row.display_name(), "repo");
+    assert_eq!(store.companions(row.id())[0].effective_cwd(), "/repo");
+}
+
+#[test]
 fn a_companion_target_is_refused_before_any_row_exists() {
     for target in [terminal("c1", Some("P")), page()] {
         let id = target["id"].as_str().unwrap().to_owned();
@@ -435,7 +462,8 @@ fn an_unavailable_member_is_named_and_successful_rows_stay_in_the_failed_receipt
     assert_eq!(
         reply.error,
         Some(format!(
-            "kept build ({row}) and 1 companion(s); not attached: c2-name (unavailable on buildbox)"
+            "kept build ({row}) and 1 companion(s); not attached: c2-name (unavailable on buildbox)\
+             ; if a split is hidden there, show it and attach that companion on its own"
         ))
     );
     assert_eq!(group.origins(group.parent()), ["c1"]);
@@ -906,7 +934,8 @@ fn a_page_root_group_keeps_the_root_and_names_an_unavailable_member() {
     assert_eq!(
         reply.error,
         Some(format!(
-            "kept dash ({row}) and 1 companion(s); not attached: c2-name (unavailable on buildbox)"
+            "kept dash ({row}) and 1 companion(s); not attached: c2-name (unavailable on buildbox)\
+             ; if a split is hidden there, show it and attach that companion on its own"
         ))
     );
     assert_eq!(group.origins(Uuid::parse_str(&row).unwrap()), ["c1"]);

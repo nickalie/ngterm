@@ -54,7 +54,7 @@ impl AppStore {
         self.reattached_places.clear();
         let mut waiting: HashSet<(String, String)> = HashSet::new();
         for saved in rows.unwrap_or_default() {
-            if let Some(session) = attached_session(saved, &self.home) {
+            if let Some(session) = attached_session(saved) {
                 self.place_attached_row(saved, session);
             } else if waiting.insert(saved_key(saved)) {
                 self.saved_remote_rows.push(saved.clone());
@@ -208,7 +208,7 @@ impl AppStore {
                     .then_some(true),
                 endpoint: Some(origin.endpoint.clone()),
                 leads: attached_leads(row, leads),
-                row: Some(attached_row_snapshot(row, &self.home)),
+                row: Some(attached_row_snapshot(row)),
                 panes: attached_panes(row),
                 presentation_version: row
                     .remote_presentation()
@@ -252,9 +252,9 @@ fn attached_panes(row: &Session) -> Option<Vec<RemotePaneSnapshot>> {
     (!panes.is_empty()).then_some(panes)
 }
 
-/// Attached row `row`'s own state (upstream's `attachedSessionSnapshot`), never a command, a page source or a directory
-/// of the other machine.
-fn attached_row_snapshot(row: &Session, home: &str) -> SessionSnapshot {
+/// Attached row `row`'s own state (upstream's `attachedSessionSnapshot`), never a command or a page source. Its directory
+/// is the other machine's.
+fn attached_row_snapshot(row: &Session) -> SessionSnapshot {
     let terminal = row.content() == SessionContent::Terminal;
     let split = terminal && row.split.exists;
     SessionSnapshot {
@@ -276,14 +276,14 @@ fn attached_row_snapshot(row: &Session, home: &str) -> SessionSnapshot {
         parent_id: row.parent_id(),
         collapsed: (!row.companion.expanded).then_some(true),
         ended: row.ended.then_some(true),
-        ..SessionSnapshot::new(row.id(), home)
+        ..SessionSnapshot::new(row.id(), row.effective_cwd())
     }
 }
 
 /// Rebuilds a saved attached row bound to its origin session (upstream's `attachedSession(from:)`), its panes' attaches
 /// left to the core; `None` for an entry that does not say how to attach it. A split the binding does not name is
 /// dropped. A page row waits for its origin to hand the page over.
-fn attached_session(saved: &RemoteSessionSnapshot, home: &str) -> Option<Session> {
+fn attached_session(saved: &RemoteSessionSnapshot) -> Option<Session> {
     let row = saved.row.as_ref()?;
     let endpoint = saved.endpoint.clone()?;
     let page = saved.page == Some(true);
@@ -300,7 +300,7 @@ fn attached_session(saved: &RemoteSessionSnapshot, home: &str) -> Option<Session
         .filter(|pane| row.has_any_split() && daemons.contains_key(pane));
     let mut session = Session::new(SessionSeed {
         id: Some(row.id),
-        initial_cwd: home.to_owned(),
+        initial_cwd: row.cwd.clone(),
         custom_name: row.custom_name.clone(),
         pane_identity: primary,
         split_pane_identity: split,

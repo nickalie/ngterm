@@ -1892,8 +1892,8 @@ fn duplicate_remote_session_lets_the_origin_resolve_its_directory() {
     let row = attach.attached_row();
     let workspace = attach.fixture.store().current_workspace_id().unwrap();
     let store = attach.fixture.store_mut().unwrap();
-    // A real attachment starts with the viewer's home; remote OSC 7 reports need not update that cache.
-    assert_eq!(store.session(row).unwrap().focused_cwd(), "/home/u");
+    // the listing's directory, which the origin's shell may have left without a report
+    assert_eq!(store.session(row).unwrap().focused_cwd(), "/repo");
     let after = store
         .add_session(workspace, crate::model::NewSession::at_cwd("/local"))
         .unwrap();
@@ -2913,7 +2913,8 @@ fn a_partial_picked_group_moves_its_error_hud_to_the_attached_parent() {
         .find(|row| row.remote_host().is_some())
         .unwrap();
     let expected = format!(
-        "kept one ({}) and 0 companion(s); not attached: logs (unavailable on studio)",
+        "kept one ({}) and 0 companion(s); not attached: logs (unavailable on studio)\
+         ; if a split is hidden there, show it and attach that companion on its own",
         crate::pane_env::uuid_string(row.id())
     );
     assert_eq!(row.overlay.effective_hud_spec(), Some(failure(&expected)));

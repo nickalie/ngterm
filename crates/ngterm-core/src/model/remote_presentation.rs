@@ -562,6 +562,28 @@ impl AppStore {
         }
     }
 
+    /// Takes `cwd`, the directory the origin lists for attached row `id`, until the row's primary pane reports its own
+    /// (upstream's `adoptOriginCwd`): an older build saved the row with this machine's home.
+    pub(crate) fn adopt_origin_cwd(&mut self, cwd: &str, id: Uuid) {
+        let Some(session) = self.session_mut(id).filter(|session| {
+            session
+                .remote_presentation
+                .as_ref()
+                .is_some_and(|state| state.binding.origin.is_some())
+        }) else {
+            return;
+        };
+        let shown = session.display_name();
+        if !session.adopt_start_cwd(cwd) {
+            return;
+        }
+        let renamed = session.display_name() != shown;
+        self.schedule_save();
+        if renamed {
+            self.schedule_tree_changed();
+        }
+    }
+
     /// Keeps validated mirror info underneath a local override. The origin owns the only expiry timer.
     pub fn apply_remote_info(&mut self, info: Option<&crate::remote::frames::PresentationInfo>, id: Uuid) {
         let Some(session) = self

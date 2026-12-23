@@ -408,8 +408,6 @@ impl Core {
             split,
             leads,
         } = prepared;
-        // the LOCAL working directory, not the remote one: a path on the far side may not exist here
-        let home = self.library().home().to_owned();
         let store = self
             .library_mut()
             .store_mut(placement.window)
@@ -426,7 +424,7 @@ impl Core {
                     at: placement.at,
                     select: placement.select,
                     parent: placement.parent,
-                    ..NewSession::at_cwd(home)
+                    ..NewSession::at_cwd(remote.cwd.clone())
                 },
             )
             .ok_or_else(|| ControlError::rejected("could not create the session"))?;

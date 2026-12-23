@@ -482,6 +482,16 @@ impl Session {
         }
     }
 
+    /// Moves the primary pane's start to `cwd` while the pane reported no directory; whether that changed it.
+    pub(crate) fn adopt_start_cwd(&mut self, cwd: &str) -> bool {
+        let cwd = sanitized(cwd);
+        if self.current_cwd.is_some() || cwd.is_empty() || cwd == self.initial_cwd {
+            return false;
+        }
+        self.initial_cwd = cwd;
+        true
+    }
+
     /// How many times the primary pane respawned a shell (upstream's `primaryRespawns`): a frontend mounts a fresh
     /// terminal in the emptied primary slot when it moves. Ephemeral.
     #[must_use]

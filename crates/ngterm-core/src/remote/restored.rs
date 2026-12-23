@@ -406,7 +406,7 @@ impl Core {
             {
                 self.close_gone_row(waiting.row);
             } else {
-                self.settle_restored_row(waiting.row, listed.map(|remote| remote.name.as_str()));
+                self.settle_restored_row(waiting.row, listed);
             }
         }
         self.step_restored_pages(check, attaches, unanswered, now);
@@ -421,13 +421,14 @@ impl Core {
         }
     }
 
-    /// The origin still has terminal row `row`'s session, under `name` if it lists it: whether its panes that ended
+    /// The origin still has terminal row `row`'s session, as `remote` if it lists it: whether its panes that ended
     /// still run there is asked now.
-    fn settle_restored_row(&mut self, row: Uuid, name: Option<&str>) {
+    fn settle_restored_row(&mut self, row: Uuid, remote: Option<&ControlRemoteSession>) {
         if let Some(store) = self.library_mut().store_for_session_mut(row) {
             store.origin_checked(row);
-            if let Some(name) = name {
-                store.apply_listed_name(name, row);
+            if let Some(remote) = remote {
+                store.apply_listed_name(&remote.name, row);
+                store.adopt_origin_cwd(&remote.cwd, row);
             }
         }
         self.prune_pane_ends();

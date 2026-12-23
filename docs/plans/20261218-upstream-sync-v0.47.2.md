@@ -484,12 +484,12 @@ and not confirmed; `since("0.47.0")`.
 **ngterm's own:** the saved remote rows are ngterm's form.
 **Conformance:** attach of a session with no manual name; the hint text of a group attach; `since("0.47.1")`.
 
-- [ ] Take the origin directory as the initial directory of the row. Start the local ssh in a directory that exists
+- [x] Take the origin directory as the initial directory of the row. Start the local ssh in a directory that exists
   here.
-- [ ] The check after a relaunch repairs a row that an older build saved with the local home.
-- [ ] A companion that the origin does not list as attachable adds one hint about a hidden split at the end of the
+- [x] The check after a relaunch repairs a row that an older build saved with the local home.
+- [x] A companion that the origin does not list as attachable adds one hint about a hidden split at the end of the
   error.
-- [ ] Checks: `cargo test` and clippy for `ngterm-core`; new tests for the new code, with the Swift cases named above.
+- [x] Checks: `cargo test` and clippy for `ngterm-core`; new tests for the new code, with the Swift cases named above.
 
 ### Task 18: A restarted remote pane leads again, and `originPaneID` (#1191)
 

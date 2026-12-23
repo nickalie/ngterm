@@ -23,6 +23,7 @@ use crate::resolve::{Resolver, trimmed};
 
 const POLL: Duration = Duration::from_millis(50);
 const CLOSED: &str = "parent row was closed";
+const HIDDEN_SPLIT_HINT: &str = "; if a split is hidden there, show it and attach that companion on its own";
 
 /// A group discovery or page handover that lets other control requests run meanwhile.
 #[derive(Debug)]
@@ -166,7 +167,7 @@ pub(crate) fn step(core: &mut Core, mut run: GroupRun) -> GroupStep {
                     return GroupStep::Pending(run, POLL);
                 }
             }
-            GroupStep::Done(attached.reply(core))
+            GroupStep::Done(attached.reply(core, &run.request.host))
         }
     }
 }
@@ -227,7 +228,7 @@ fn next_member(core: &mut Core, request: &AttachRequest, attached: &mut Attached
         return None;
     };
     let Some(row) = attached.tree.sessions.iter().find(|row| row.id == member.id) else {
-        attached.record(Err(format!("unavailable on {host}")));
+        attached.record(Err(member_unavailable(host)));
         return None;
     };
     let outcome = if row.content.as_deref() == Some("page") {
@@ -246,6 +247,11 @@ fn next_member(core: &mut Core, request: &AttachRequest, attached: &mut Attached
     };
     attached.record(outcome);
     None
+}
+
+/// What a member the origin's list of attachable sessions leaves out is refused with.
+fn member_unavailable(host: &str) -> String {
+    format!("unavailable on {host}")
 }
 
 impl Attached {
@@ -285,7 +291,7 @@ impl Attached {
         self.outcomes.push(ControlRemoteGroupMember { origin, id, error });
     }
 
-    fn reply(self, core: &Core) -> Response {
+    fn reply(self, core: &Core, host: &str) -> Response {
         let missing: Vec<_> = self
             .members
             .iter()
@@ -318,8 +324,17 @@ impl Attached {
                 })
                 .collect::<Vec<_>>()
                 .join(", ");
+            let unavailable = member_unavailable(host);
+            let hint = if missing
+                .iter()
+                .any(|(_, result)| result.error.as_deref() == Some(unavailable.as_str()))
+            {
+                HIDDEN_SPLIT_HINT
+            } else {
+                ""
+            };
             Some(format!(
-                "kept {} ({}) and {} companion(s); not attached: {reasons}",
+                "kept {} ({}) and {} companion(s); not attached: {reasons}{hint}",
                 self.name,
                 uuid_string(self.parent),
                 self.outcomes.len() - missing.len()

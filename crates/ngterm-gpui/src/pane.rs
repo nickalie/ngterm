@@ -20,6 +20,7 @@ use ngterm_core::PaneReport;
 use ngterm_core::model::progress::PaneProgress;
 use ngterm_core::model::{AppStore, SearchReport, Session, StatusKeystroke};
 use ngterm_core::pane_env::{self, PaneEnv, SessionPane, StatusPane};
+use ngterm_core::paths::{self, ProcessEnv};
 use ngterm_core::restore::spawn_plan::LaunchSeed;
 use ngterm_term::{Launch, PaneEvent};
 use uuid::Uuid;
@@ -210,13 +211,13 @@ impl PaneSpec {
     }
 }
 
-/// SSH starts in a directory on this machine; an OSC 7 report from the origin names a directory on another one.
+/// A remote row's directory is the origin's, and its SSH starts on this machine.
 fn launch_cwd(session: &Session, pane: StatusPane) -> String {
-    if session.remote_host().is_some() {
-        session.initial_cwd().to_owned()
-    } else {
-        session.cwd_for(pane).to_owned()
+    if session.remote_host().is_none() {
+        return session.cwd_for(pane).to_owned();
     }
+    let home = paths::home_dir(&ProcessEnv).unwrap_or_default();
+    session.local_working_directory(session.initial_cwd(), &home.to_string_lossy())
 }
 
 /// What every shell of this instance is told about it.
