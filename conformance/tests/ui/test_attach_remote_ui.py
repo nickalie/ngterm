@@ -26,6 +26,8 @@ OTHER_ITEMS = [{"id": "alpha", "label": "Alpha"}, {"id": "beta", "label": "Beta"
 COLOR = re.compile(r"\x1b\[[0-9;]*m")
 # a failed Attach All's panel stays 5 s (attach.rs ERROR_SECONDS), far longer than a poll
 SETTLE_SECONDS = 1.0
+# the product gives a listing over ssh up to 20 s (tree.rs tree_deadline)
+LISTING_SECONDS = 30
 
 
 @contextlib.contextmanager
@@ -273,7 +275,7 @@ def test_the_picker_lists_top_level_sessions_before_workspace_sessions(launch, r
             assert_ok(origin.request("session.status", sid, status="active"))
         ui = _shown(ui_for, _viewer(launch, remote_origin))
         ui.menu("File", title)
-        ui.find("pick-palette")
+        ui.find("pick-palette", timeout=LISTING_SECONDS)
         for sid in made.values():
             ui.find(_item(ui, sid))
         assert _rows_top_down(ui, [made["nested"], made["top"]]) == [made["top"], made["nested"]]
@@ -294,7 +296,7 @@ def test_with_two_hosts_attention_asks_which_host_then_lists_only_its_sessions_w
         ui.type_text("Origin")
         wait_until(lambda: not ui.all(_item(ui, "unreachable.invalid")), timeout=ui.timeout)
         ui.press("return")
-        ui.find("pick-palette", name=f"Attention on {remote_origin.host}", timeout=30)
+        ui.find("pick-palette", name=f"Attention on {remote_origin.host}", timeout=LISTING_SECONDS)
         ui.find(_item(ui, made["waits"]))
         assert not ui.all(_item(ui, made["quiet"])), ui.tree_dump()
         ui.press("return")
@@ -310,7 +312,8 @@ def test_a_picker_that_opens_during_the_ssh_wait_stays_and_a_banner_names_the_bl
 ):
     with _origin_sessions(remote_origin, "waits") as made:
         assert_ok(Ctl(remote_origin.instance).request("session.status", made["waits"], status="blocked"))
-        viewer = _viewer(launch, remote_origin)
+        # ssh must outlast the steps inside the block: at its timeout the app shows an error panel and no banner
+        viewer = _viewer(launch, remote_origin, "connect-timeout = 120")
         ui = _shown(ui_for, viewer)
         with remote_origin.machine.unanswered():
             ui.menu("File", f"{action}…")
@@ -318,11 +321,12 @@ def test_a_picker_that_opens_during_the_ssh_wait_stays_and_a_banner_names_the_bl
                                    for s in sessions(viewer.tree())))
             assert_ok(viewer.request("pick.open", items=OTHER_ITEMS))
             ui.find(_item(ui, "alpha"))
-        banner = f"notify: posting app banner identity=command-failure:{action}"
+        # the line break ends the name: "Attach Remote" also starts "Attach Remote Attention"
+        banner = f"notify: posting app banner identity=command-failure:{action}\n"
         # the log line ends the wait: a banner is outside the window's accessibility tree
         wait_until(
             lambda: banner in COLOR.sub("", viewer.instance.log.read_text(encoding="utf-8", errors="replace")),
-            timeout=30,
+            timeout=LISTING_SECONDS,
         )
         ui.find(_item(ui, "alpha"))
         assert not ui.all(_item(ui, made["waits"])), ui.tree_dump()
