@@ -2,10 +2,11 @@
 
 use std::time::Duration;
 
+use ngterm_core::html::bridge::{FILES_HANDLER_NAME, WORLD, files_relay_script, files_wait_script};
 use ngterm_wpe::{
     Backend, Button, Event, FrameContent, Geometry, Host, HostConfig, InjectionTime, Input, Key, Load, LoadErrorKind,
     LoadEvent, MessageHandler, Modifiers, NavigationType, Pointer, PointerKind, PolicyKind, SchemeError,
-    SchemeResponse, Scroll, SessionSpec, Settings, StartError, UserScript, fourcc,
+    SchemeResponse, Scroll, SessionSpec, Settings, StartError, UserScript, ViewSpec, fourcc,
 };
 
 use crate::support::{Harness, Outcome, SCHEME, Server, ensure, page};
@@ -142,6 +143,8 @@ pub const CASES: &[(&str, Case)] = &[
         "the_script_bridge_round_trips_in_the_page_world_and_a_script_world",
         bridge,
     ),
+    ("script_messages_get_their_replies_after_a_long_wait", late_replies),
+    ("a_wait_for_files_sends_an_ask_of_its_own_name", files_wait_names),
     ("navigation_and_response_policy_wait_for_the_consumer", policy),
     ("pointer_keyboard_and_wheel_input_reach_the_page", input),
     ("a_saved_profile_outlives_its_pages_and_its_session", profile),
@@ -529,6 +532,91 @@ fn bridge(h: &Harness, _: &Context) -> Outcome {
         page_world.as_deref() == Some("\"undefined\"") && own_world.as_deref() == Some("\"object\""),
         || format!("the handler is {page_world:?} in the page's world and {own_world:?} in ngterm's"),
     )?;
+    h.host.close_view(view);
+    Ok(())
+}
+
+/// Longer than `WebKit` keeps the context of a reply that nothing uses.
+const LONG_WAIT: Duration = Duration::from_secs(12);
+
+/// A page that stops every message event still hears the files, as nothing passes through `window.postMessage`.
+fn late_replies(h: &Harness, _: &Context) -> Outcome {
+    let handler = |name: &str, world: Option<&str>| MessageHandler {
+        name: name.to_owned(),
+        world: world.map(str::to_owned),
+    };
+    let view = h.view_with(ViewSpec {
+        session: h.ephemeral(),
+        settings: Settings::overlay(true),
+        scripts: vec![UserScript {
+            source: files_relay_script(),
+            time: InjectionTime::Start,
+            world: Some(WORLD.to_owned()),
+        }],
+        message_handlers: vec![handler("ngterm", None), handler(FILES_HANDLER_NAME, Some(WORLD))],
+        zoom: 1.0,
+        background: None,
+        geometry: Geometry {
+            width: 320,
+            height: 240,
+            scale: 1.0,
+        },
+        block_network: false,
+    });
+    // `Harness::load` would refuse the wait that comes before the end of the load
+    h.host.load(
+        view,
+        page(&format!(
+            "<script>{ASK} addEventListener('message', event => event.stopImmediatePropagation(), true); \
+             addEventListener('ngterm:files', event => {{ \
+             document.title = 'files:' + JSON.stringify(event.detail) + (event.detail instanceof Object); }});</script>"
+        )),
+    );
+    let files = h.script_message(view)?;
+    ensure(files.handler == FILES_HANDLER_NAME, || {
+        format!("the handler is {}", files.handler)
+    })?;
+    h.evaluate(view, "ask({ask: 2})", None)?;
+    let request = h.script_message(view)?;
+    h.idle(LONG_WAIT, |_| None)?;
+    h.host
+        .reply_script_message(request.token, Ok(r#"{"answer":4}"#.to_owned()));
+    h.title(view, r#"reply:{"answer":4}"#)?;
+    h.host
+        .reply_script_message(files.token, Ok(r#"{"paths":["/a b"],"kind":"drop"}"#.to_owned()));
+    h.title(view, r#"files:{"paths":["/a b"],"kind":"drop"}true"#)?;
+    h.host.close_view(view);
+    Ok(())
+}
+
+/// The page scripts of Windows and macOS hold the wait in a script whose own `ask` sends it.
+fn files_wait_names(h: &Harness, _: &Context) -> Outcome {
+    let wait = files_wait_script("() => ask('files')", "(files) => deliver(files)");
+    let script = UserScript {
+        source: format!(
+            "(() => {{ const ask = (kind) => window.webkit.messageHandlers.ngterm.postMessage({{kind}}); \
+             const deliver = (files) => {{ document.title = files.paths.join(); }}; {wait} }})();"
+        ),
+        time: InjectionTime::Start,
+        world: None,
+    };
+    let handler = MessageHandler {
+        name: "ngterm".to_owned(),
+        world: None,
+    };
+    let view = h.bridged_view(h.ephemeral(), Settings::overlay(true), handler, vec![script]);
+    h.host.load(view, page(""));
+    let mut message = h.script_message(view)?;
+    for path in ["/a", "/b"] {
+        ensure(message.body.as_deref() == Some(r#"{"kind":"files"}"#), || {
+            format!("the body is {:?}", message.body)
+        })?;
+        h.host
+            .reply_script_message(message.token, Ok(format!(r#"{{"paths":["{path}"]}}"#)));
+        // the next wait can come before the title
+        message = h.script_message(view)?;
+        h.title(view, path)?;
+    }
     h.host.close_view(view);
     Ok(())
 }

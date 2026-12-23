@@ -16,6 +16,7 @@ use std::cell::RefCell;
 use std::collections::HashMap;
 use std::rc::Rc;
 use std::sync::mpsc::SyncSender;
+use std::time::{Duration, Instant};
 
 use async_channel::{Receiver, Sender};
 use gio::prelude::*;
@@ -33,11 +34,17 @@ use crate::event::{
 use crate::host::{Command, ViewCommand};
 use crate::spec::{SessionId, SessionSpec, ViewId, ViewSpec};
 
-/// A script message's reply and the script context its value is made in.
+/// How long after its message a reply's context surely is still the one that `WebKit` reads replies with: it frees that
+/// one after 10 s without use (`SharedJSContextWKMaxIdleTime`), and a value of an older one arrives as `{}`. A reply
+/// that is not later runs no script, as a script takes the user activation that the page has.
+const CONTEXT_LIFE: Duration = Duration::from_secs(5);
+
+/// A script message's reply and the script context its message came in.
 struct Parked {
     view: ViewId,
     reply: ScriptReply,
     context: JscContext,
+    held_since: Instant,
 }
 
 struct Engine {
@@ -472,7 +479,16 @@ fn hold_reply(view: ViewId, reply: ScriptReply, context: JscContext) -> Result<R
     ENGINE.with(|engine| match engine.borrow_mut().as_mut() {
         Some(engine) => {
             let token = ReplyToken::from_raw(token(engine));
-            engine.replies.insert(token, Parked { view, reply, context });
+            let held_since = Instant::now();
+            engine.replies.insert(
+                token,
+                Parked {
+                    view,
+                    reply,
+                    context,
+                    held_since,
+                },
+            );
             Ok(token)
         }
         None => Err(reply),
@@ -480,15 +496,36 @@ fn hold_reply(view: ViewId, reply: ScriptReply, context: JscContext) -> Result<R
 }
 
 fn reply_script_message(token: ReplyToken, reply: Result<String, String>) {
-    let Some(Some(parked)) = with(|engine| engine.replies.remove(&token)) else {
+    let Some(Some((parked, page))) = with(|engine| {
+        let parked = engine.replies.remove(&token)?;
+        let page = engine.pages.get(&parked.view).cloned();
+        Some((parked, page))
+    }) else {
         return;
     };
-    match reply {
-        Ok(json) => match parked.context.value_from_json(&json) {
-            Some(value) => parked.reply.return_value(&value),
-            None => parked.reply.return_error_message("the reply is not JSON"),
-        },
-        Err(message) => parked.reply.return_error_message(&message),
+    let json = match reply {
+        Ok(json) => json,
+        Err(message) => return parked.reply.return_error_message(&message),
+    };
+    if parked.held_since.elapsed() < CONTEXT_LIFE {
+        return return_json(&parked.reply, &parked.context, &json);
+    }
+    let Some(page) = page else {
+        return parked.reply.return_error_message("page closed");
+    };
+    // the value of any script comes in the context that `WebKit` reads the reply with
+    page.web_view.evaluate_javascript("null", None, move |value| {
+        match value.ok().flatten().and_then(|value| value.context()) {
+            Some(context) => return_json(&parked.reply, &context, &json),
+            None => parked.reply.return_error_message("page closed"),
+        }
+    });
+}
+
+fn return_json(reply: &ScriptReply, context: &JscContext, json: &str) {
+    match context.value_from_json(json) {
+        Some(value) => reply.return_value(&value),
+        None => reply.return_error_message("the reply is not JSON"),
     }
 }
 
