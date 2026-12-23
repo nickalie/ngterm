@@ -650,6 +650,14 @@ pub(crate) enum HostMenu {
     },
 }
 
+impl HostMenu {
+    fn window(&self) -> Uuid {
+        match self {
+            Self::Attach { window, .. } | Self::NewSession { window, .. } | Self::OpenWindow { window } => *window,
+        }
+    }
+}
+
 /// One File ▸ Attach Remote (upstream's `attachRemote` task with its `RemoteAttachHud`) or a remote row's New Session
 /// or Duplicate Session in progress.
 #[derive(Debug)]
@@ -821,13 +829,21 @@ impl Core {
         self.remote.remotes.set_self_check(check);
     }
 
-    /// Whether `menu` must wait for the check for this machine, which then runs it ([`Core::advance_host_menus`]).
-    pub(super) fn host_menu_waits(&mut self, menu: HostMenu) -> bool {
-        let waits = !self.remote.remotes.settled();
-        if waits {
+    /// Whether `menu` can ask for its host now: its window takes UI actions and the hosts are checked for this machine.
+    /// While the check runs, `menu` waits for it in place of an earlier one of its window, and
+    /// [`Core::advance_host_menus`] then runs it through this gate again.
+    pub(super) fn host_menu_ready(&mut self, menu: HostMenu) -> bool {
+        let window = menu.window();
+        if !self.ui_actions_enabled(window) {
+            return false;
+        }
+        // upstream resumes the oldest first, whose picker then refuses the one the user chose last
+        self.remote.host_menus.retain(|waiting| waiting.window() != window);
+        let settled = self.remote.remotes.settled();
+        if !settled {
             self.remote.host_menus.push(menu);
         }
-        waits
+        settled
     }
 
     /// Publishes the hosts whose check ended, then runs the menu actions that waited for it.
@@ -886,10 +902,7 @@ impl Core {
     }
 
     fn attach_remote_scoped(&mut self, window: Uuid, scope: AttachScope) {
-        if !self.library().is_open(window)
-            || self.modal_pending(window)
-            || self.host_menu_waits(HostMenu::Attach { window, scope })
-        {
+        if !self.host_menu_ready(HostMenu::Attach { window, scope }) {
             return;
         }
         let remotes = self.configured_remotes().to_vec();

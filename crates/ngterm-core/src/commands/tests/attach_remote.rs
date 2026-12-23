@@ -6,7 +6,7 @@ use std::path::{Path, PathBuf};
 use std::sync::{Arc, Condvar, Mutex};
 use std::time::{Duration, Instant};
 
-use ngterm_proto::command::{RemoteCmd, SessionCmd};
+use ngterm_proto::command::{RemoteCmd, SessionCmd, SurfaceCmd};
 use ngterm_proto::{Args, Command, ControlPickOutcome, ControlPickResult, Request, Response};
 use serde_json::json;
 use uuid::Uuid;
@@ -606,6 +606,79 @@ fn open_remote_window_waits_for_the_check_and_offers_the_other_machines() {
         .map(|item| item.id)
         .collect();
     assert_eq!(offered, ["studio", "mini"]);
+}
+
+type MenuAction = fn(&mut Core, Uuid);
+
+/// Every File menu action that asks for a host, with its picker's prompt.
+const HOST_MENUS: [(MenuAction, &str); 4] = [
+    (Core::attach_remote, "Attach from which host?"),
+    (Core::attach_remote_attention, "Attach from which host?"),
+    (Core::new_remote_session_action, "New session on which host?"),
+    (Core::open_remote_window_menu, "Open a window for which host?"),
+];
+
+#[test]
+fn the_host_menu_chosen_last_during_the_check_is_the_one_that_asks() {
+    for (last, prompt) in HOST_MENUS {
+        for (first, _) in HOST_MENUS {
+            let mut attach = Attach::new(Some("studio\nmini\n"));
+            let window = attach.fixture.window;
+            let check = GatedCheck::install(attach.core());
+            first(attach.core(), window);
+            last(attach.core(), window);
+            check.answer(&[]);
+            attach.drive("the host picker", |a| a.pending().is_some());
+            let hosts = attach.pending().unwrap();
+            assert_eq!(hosts.prompt.as_deref(), Some(prompt));
+            attach.cancel(&hosts);
+            attach.idle();
+            assert!(attach.pending().is_none(), "the replaced menu asks nothing");
+        }
+    }
+}
+
+#[test]
+fn attention_chosen_last_during_the_check_is_the_only_one_that_lists_the_other_machine() {
+    let mut attach = Attach::new(Some("studio\n"));
+    let window = attach.fixture.window;
+    let check = GatedCheck::install(attach.core());
+    attach.core().attach_remote(window);
+    attach.core().attach_remote_attention(window);
+    check.answer(&[]);
+    attach.wait_for_runs(1);
+    attach.idle();
+    assert_eq!(attach.runner.hosts(), ["studio"]);
+    assert_eq!(
+        attach.hud(),
+        Some(panel("Attach Remote Attention", "listing sessions on studio…", true))
+    );
+    attach.runner.answer(0, refused("no route"));
+}
+
+#[test]
+fn a_host_menu_asks_nothing_over_a_dashboard_or_a_zoom_opened_during_the_check() {
+    let covers = [Command::Dashboard, Command::Surface(SurfaceCmd::Zoom)];
+    for (menu, _) in HOST_MENUS {
+        for cover in covers {
+            let mut attach = Attach::new(Some("studio\nmini\n"));
+            let window = attach.fixture.window;
+            let session = wire(attach.session);
+            let check = GatedCheck::install(attach.core());
+            menu(attach.core(), window);
+            let opened = match cover {
+                Command::Dashboard => attach
+                    .fixture
+                    .send(cover, None, args(|a| a.targets = Some(vec![session]))),
+                _ => attach.fixture.send(cover, None, Args::default()),
+            };
+            assert!(opened.ok, "{opened:?}");
+            check.answer(&[]);
+            attach.drive("the check ends", |a| !a.fixture.core.remote.remotes.checking());
+            attach.idle();
+            assert!(attach.pending().is_none(), "{cover:?}");
+        }
+    }
 }
 
 // MARK: - the connect timeout

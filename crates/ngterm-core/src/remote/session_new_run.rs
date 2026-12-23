@@ -363,7 +363,7 @@ impl Core {
     /// asks that one at once, with several the window's picker asks which first; the row lands in the workspace that
     /// was current now, whatever is selected by the time the picks and ssh waits end. Commit afterwards.
     pub fn new_remote_session_action(&mut self, window: Uuid) {
-        if !self.library().is_open(window) || self.modal_pending(window) || self.library().is_remote_window(window) {
+        if self.library().is_remote_window(window) {
             return;
         }
         let Some(destination) = self.workspace_destination(window) else {
@@ -374,14 +374,11 @@ impl Core {
 
     /// File ▸ New Remote Session… for a row at `destination`.
     pub(super) fn new_remote_session_at(&mut self, window: Uuid, destination: Destination) {
-        if !self.library().is_open(window) || self.modal_pending(window) {
-            return;
-        }
         let menu = HostMenu::NewSession {
             window,
             destination: destination.clone(),
         };
-        if self.host_menu_waits(menu) {
+        if !self.host_menu_ready(menu) {
             return;
         }
         let remotes = self.configured_remotes().to_vec();

@@ -58,10 +58,7 @@ impl Core {
     /// File ▸ Open Remote Window… from window `window`: the only `remotes.conf` entry opens at once, more are offered in
     /// the window's picker.
     pub fn open_remote_window_menu(&mut self, window: Uuid) {
-        if !self.library().is_open(window)
-            || self.modal_pending(window)
-            || self.host_menu_waits(HostMenu::OpenWindow { window })
-        {
+        if !self.host_menu_ready(HostMenu::OpenWindow { window }) {
             return;
         }
         let remotes = self.configured_remotes().to_vec();
