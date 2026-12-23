@@ -15,6 +15,7 @@ struct Sink {
     gone: Cell<bool>,
     report: Cell<Option<TextLogReport>>,
     following: Cell<Option<bool>>,
+    start: RefCell<DocumentStart>,
     loads: RefCell<Vec<String>>,
     updates: RefCell<Vec<Update>>,
     bar: RefCell<Vec<bool>>,
@@ -29,6 +30,9 @@ impl LogSink for Sink {
     }
     fn following(&self, following: bool) {
         self.following.set(Some(following));
+    }
+    fn start(&self) -> DocumentStart {
+        self.start.borrow().clone()
     }
     fn load(&self, html: String) {
         self.loads.borrow_mut().push(html);
@@ -618,19 +622,20 @@ fn a_shift_calls_another_file_or_a_shrunk_one_a_replacement() {
     );
 }
 
-/// Upstream's `loadDocument(search:)`: a built log document starts with the search it was given, so a rebuild keeps the
-/// query and the current match; the build waits for its renderer until that one reports ready.
+/// Upstream's `loadDocument(search:)`: a built log document starts with the page's search, so a rebuild keeps the query
+/// and the current match. The search is the one after the file read, so a query typed during the read is not lost (a fix
+/// over upstream). The build waits for its renderer until that one reports ready.
 #[test]
 fn a_built_document_carries_its_search() {
     let (log, sink) = (Log::new(), Sink::default());
     let mut follower = log.follower(false);
-    follower.set_search(SearchState {
+    let read = follower.load_document(true, &sink).unwrap();
+    let result = read.run();
+    sink.start.borrow_mut().search = SearchState {
         query: "a<".to_owned(),
         revision: 3,
         current: 1,
-    });
-    let read = follower.load_document(true, &sink).unwrap();
-    let result = read.run();
+    };
     follower.finish(&read, result, &sink);
     assert!(follower.document_pending());
     assert!(sink.loads.borrow()[0].contains(" data-revision=\"3\" data-query=\"a&lt;\" data-current=\"1\""));
@@ -647,9 +652,9 @@ fn a_built_document_carries_its_wrap() {
     let read = follower.load_document(true, &sink).unwrap();
     let result = read.run();
     follower.finish(&read, result, &sink);
-    follower.set_wrap(true);
+    sink.start.borrow_mut().wrap = true;
     assert!(follower.load_document(false, &sink).is_none());
-    follower.set_wrap(false);
+    sink.start.borrow_mut().wrap = false;
     assert!(follower.load_document(false, &sink).is_none());
     let loads = sink.loads.borrow();
     assert!(!loads[0].contains("data-wrap"));
@@ -665,9 +670,9 @@ fn a_built_document_carries_the_selection_of_its_search_field() {
     let read = follower.load_document(true, &sink).unwrap();
     let result = read.run();
     follower.finish(&read, result, &sink);
-    follower.set_caret(Some(text_page::Caret { start: 1, end: 3 }));
+    sink.start.borrow_mut().caret = Some(text_page::Caret { start: 1, end: 3 });
     assert!(follower.load_document(false, &sink).is_none());
-    follower.set_caret(None);
+    sink.start.borrow_mut().caret = None;
     assert!(follower.load_document(false, &sink).is_none());
     let loads = sink.loads.borrow();
     assert!(!loads[0].contains("data-caret"));

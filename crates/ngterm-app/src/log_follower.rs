@@ -54,6 +54,8 @@ pub trait LogSink {
     fn report(&self, report: TextLogReport);
     /// The model records a follow change the user's scroll made (upstream's `setTextLogFollowing(_:following:)`).
     fn following(&self, following: bool);
+    /// What the document that is built now starts with.
+    fn start(&self) -> DocumentStart;
     /// The page loads `html` as its document.
     fn load(&self, html: String);
     /// The renderer shows `update` (upstream's `agtermTextUpdate`).
@@ -136,17 +138,15 @@ pub struct LogFollower {
     /// nothing is pushed, since the old document or a renderer not yet running would drop it, and the ready report
     /// delivers the latest state instead.
     document_pending: bool,
-    /// What a built document starts with beyond the file.
-    start: DocumentStart,
 }
 
 /// What a log page's built document starts with beyond its file: the search (upstream's `loadDocument(search:)`),
 /// whether its long lines wrap (`loadDocument(wrap:)`), and the selection of a search field that has the keyboard.
-#[derive(Default)]
-struct DocumentStart {
-    search: SearchState,
-    wrap: bool,
-    caret: Option<Caret>,
+#[derive(Debug, Clone, Default)]
+pub struct DocumentStart {
+    pub search: SearchState,
+    pub wrap: bool,
+    pub caret: Option<Caret>,
 }
 
 impl LogFollower {
@@ -172,7 +172,6 @@ impl LogFollower {
             pause_epoch: 0,
             document_load: 0,
             document_pending: false,
-            start: DocumentStart::default(),
         }
     }
 
@@ -219,21 +218,6 @@ impl LogFollower {
     #[must_use]
     pub fn document_pending(&self) -> bool {
         self.document_pending
-    }
-
-    /// The search the next built document starts with, so a rebuild keeps the query and the current match.
-    pub fn set_search(&mut self, search: SearchState) {
-        self.start.search = search;
-    }
-
-    /// Whether the next built document starts with its long lines wrapped, so a rebuild keeps the page's wrap.
-    pub fn set_wrap(&mut self, wrap: bool) {
-        self.start.wrap = wrap;
-    }
-
-    /// The selection the next built document's search field takes with the keyboard; `None` leaves the field alone.
-    pub fn set_caret(&mut self, caret: Option<Caret>) {
-        self.start.caret = caret;
     }
 
     /// Whether the frontend should tick the follower now: it follows and is on screen. When this turns true the first
@@ -463,20 +447,21 @@ impl LogFollower {
             following: self.following,
             report: self.report,
         };
+        let start = sink.start();
         let state = PageState {
             log: Some(&log),
             anchor: if self.following { None } else { self.anchor },
             load: Some(self.document_load),
-            search: Some(&self.start.search),
+            search: Some(&start.search),
             // a log page steps no changes
             change: None,
             entered: false,
             file: None,
-            wrap: self.start.wrap,
+            wrap: start.wrap,
             // a log page shows its records as written
             expand: false,
             top: None,
-            caret: self.start.caret,
+            caret: start.caret,
         };
         let html = text_page::html(&shown.text, text_page::language(&self.path), None, &self.style, &state);
         self.page_snapshot.clone_from(&self.snapshot);

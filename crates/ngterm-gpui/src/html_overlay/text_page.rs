@@ -41,7 +41,7 @@ use std::rc::{Rc, Weak};
 
 use gpui_kit::{App, AppContext as _, AsyncApp, Task};
 use ngterm_app::documents::FileStamp;
-use ngterm_app::log_follower::{LogFollower, LogRead, LogSink, ReadResult, Reader, Update};
+use ngterm_app::log_follower::{DocumentStart, LogFollower, LogRead, LogSink, ReadResult, Reader, Update};
 use ngterm_core::html::text_page::{
     self as core_text, Caret, PageState, SearchState, TextChanges, TextFiles, TextLogReport,
 };
@@ -606,15 +606,7 @@ impl TextPage {
     /// Goes on with log build `load`, which the follower drops once a newer build or the page's close overtook it.
     fn build_log(&self, load: u64, fresh: bool) {
         let Some(follower) = &self.follower else { return };
-        let read = {
-            let mut follower = follower.borrow_mut();
-            follower.set_search(self.search.borrow().clone());
-            follower.set_wrap(self.wrap.get());
-            follower.set_caret(self.restore_search.get());
-            self.built_search.set(self.search.borrow().revision);
-            self.built_wrap.set(self.wrap.get());
-            follower.continue_document(load, fresh, &self.sink())
-        };
+        let read = follower.borrow_mut().continue_document(load, fresh, &self.sink());
         if let Some(read) = read {
             self.run_read(read);
         }
@@ -1137,6 +1129,18 @@ impl LogSink for Sink<'_> {
         });
     }
 
+    fn start(&self) -> DocumentStart {
+        let page = self.page;
+        let search = page.search.borrow().clone();
+        page.built_search.set(search.revision);
+        page.built_wrap.set(page.wrap.get());
+        DocumentStart {
+            search,
+            wrap: page.wrap.get(),
+            caret: page.restore_search.get(),
+        }
+    }
+
     fn load(&self, html: String) {
         if let Some(channel) = &self.channel {
             channel.show_document(html);
@@ -1394,6 +1398,12 @@ mod tests {
         assert_eq!(*page.typed.borrow(), BTreeSet::from([5]), "older typed revisions go");
         page.apply(&searched(&overlay, "x", 4), true);
         assert_eq!(channel.take_calls(), [r#"ngtermTextSearchSet("x",4,false)"#]);
+        page.load_document(false);
+        page.message(&ready(&channel.last_document()));
+        assert!(
+            channel.take_calls().is_empty(),
+            "a rebuild carries the moved search, which is not pushed again"
+        );
         page.stop();
         assert!(bridge(overlay.id).is_none(), "a stopped page leaves the bridges");
     }
@@ -1996,6 +2006,34 @@ mod tests {
         );
         page.apply(&expanded(&overlay, false), true);
         assert!(!channel.last_document().contains("data-expand"));
+    }
+
+    /// A log page's document carries the search that moved while its file was read, as a static page's does. A push of it
+    /// to the ready page would undo a newer key in the field.
+    #[gpui_kit::test]
+    fn a_search_that_moves_during_a_log_read_is_in_the_document(cx: &mut gpui_kit::TestAppContext) {
+        cx.update(|cx| init(cx));
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("app.log");
+        std::fs::write(&path, "one\n").unwrap();
+        let (overlay, _, _) = static_page(&path, "", 0);
+        let log = ngterm_core::html::text_page::TextLog {
+            tail: 100,
+            follow: false,
+        };
+        let overlay = overlay.with_text_log(Some(log));
+        let channel = Rc::new(Channel::default());
+        let engine: Rc<dyn PageChannel> = channel.clone();
+        let page = TextPage::new(&overlay, Rc::downgrade(&engine), &crate::state::detached_poster()).unwrap();
+        page.load_document(true);
+        assert!(channel.documents.borrow().is_empty(), "the read is in flight");
+        page.apply(&searched(&overlay, "one", 1), true);
+        cx.run_until_parked();
+        let built = channel.last_document();
+        assert!(built.contains(" data-revision=\"1\" data-query=\"one\""), "{built}");
+        page.message(&ready(&built));
+        let calls = channel.take_calls();
+        assert!(!calls.iter().any(|call| call.contains("SearchSet")), "{calls:?}");
     }
 
     /// Upstream's `LogFollower.loadDocument(prepare:)` (#1028): a log page's rebuild reads the old page's search field
