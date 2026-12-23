@@ -256,7 +256,8 @@ def machine(request, adapter, launch, tmp_path):
 
 
 @pytest.mark.covers("session.restore", "field:tree.session.restoreCommand")
-@pytest.mark.parametrize("sig", [signal.SIGTERM, signal.SIGKILL], ids=["shutdown", "power-loss"])
+# By name: the `signal` of Windows has no SIGKILL, and the module is collected there too.
+@pytest.mark.parametrize("sig", ["SIGTERM", "SIGKILL"], ids=["shutdown", "power-loss"])
 def test_agents_come_back_in_their_conversations_after_a_reboot(machine, sig):
     """An agent that the user ended before the reboot stays ended. A resumed one ends at its shell."""
     claude, claude_id = machine.agent("claude")
@@ -267,7 +268,7 @@ def test_agents_come_back_in_their_conversations_after_a_reboot(machine, sig):
         assert_ok(machine.ctl.request("session.type", sid, text="/exit\n"))
         wait_until(lambda sid=sid: machine.pin(sid) is None, timeout=15)
 
-    before = machine.reboot(sig)
+    before = machine.reboot(getattr(signal, sig))
     for sid in (claude, codex, *ended):
         machine.show(sid)
     resumed = [f"claude --resume {claude_id}", f"codex resume {codex_id} --no-daemon"]
