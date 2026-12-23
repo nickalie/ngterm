@@ -168,6 +168,7 @@ LINK_LABEL_ATTRIBUTE_UNREAD = pytest.mark.upstream_bug(
     pytest.param('^[a](color: "r\\u0065d")', id="escape-in-the-value"),
     pytest.param('^[a](colour: "no")', id="unknown-key"),
     pytest.param('^[a](note: "\\e", color: "red")', id="unknown-escape-under-an-unknown-key"),
+    pytest.param('^[a](note: [1, 2], "color": "red")', id="array-and-a-quoted-key"),
     pytest.param("~~a~~ **b** *c* [d](https://example.com) ![e](x.png)", id="inline"),
 ])
 def test_info_markup_takes_what_is_no_attribute_or_a_good_one(ctl, source):
@@ -190,6 +191,12 @@ def test_info_markup_takes_what_is_no_attribute_or_a_good_one(ctl, source):
     pytest.param("^[a](color)", INVALID_MARKUP, id="no-value"),
     pytest.param("^[a](color:)", INVALID_MARKUP, id="empty-value"),
     pytest.param('^[a](color: "red" dim: true)', INVALID_MARKUP, id="no-comma"),
+    pytest.param("^[a](colour: red)", INVALID_MARKUP, id="bare-word-under-an-unknown-key"),
+    pytest.param('^[a](color: "red", color: blue)', INVALID_MARKUP, id="bare-word-under-a-repeated-key"),
+    pytest.param('^[a]("color": "no")', UNKNOWN_COLOR, id="quoted-key"),
+    pytest.param('^[a](color: "red)', INVALID_MARKUP, id="no-end-quote"),
+    pytest.param('^[a](note: ")", color: "red")', INVALID_MARKUP, id="parenthesis-in-quotes"),
+    pytest.param('^[a](color: "no") ^[b](color: red)', INVALID_MARKUP, id="malformed-after-an-unknown-color"),
     pytest.param("x&#x9b;y", "session.info: info text contains a control character", id="hex-control-character"),
     pytest.param("a&#x2028;b", "session.info: info text must be one line", id="hex-line-separator"),
     pytest.param("a\nb", "session.info: info text must be one line", id="line-break"),

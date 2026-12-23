@@ -3,7 +3,6 @@
 //! represented as private inline tags during parsing. Links contribute their labels, never clickable targets.
 
 use std::fmt::Write as _;
-use std::str::Chars;
 use std::time::Duration;
 
 use pulldown_cmark::{Event, Options, Parser, Tag, TagEnd};
@@ -12,6 +11,9 @@ use uuid::Uuid;
 use crate::Core;
 use crate::hud::HudSpec;
 use crate::model::TintColor;
+
+mod json5;
+use json5::Value;
 
 /// One styled run (upstream's `SessionInfoSpan`), independent of the UI toolkit.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
@@ -157,6 +159,10 @@ fn parse(source: &str) -> Result<Vec<SessionInfoSpan>, String> {
     let marker = format!("ngterm-info-{}-", Uuid::new_v4());
     let mut attributes = Vec::new();
     let source = attribute_source(source, &mut attributes, &marker)?;
+    let attributes = attributes
+        .into_iter()
+        .map(DecodedAttributes::resolved)
+        .collect::<Result<Vec<_>, _>>()?;
     // Keep raw line separators in inline events instead of letting the block parser consume blank paragraphs.
     let line_break = format!("{marker}line-break");
     let carriage_return = format!("{marker}carriage-return");
@@ -229,7 +235,7 @@ fn numeric_controls(source: &str) -> Result<(), String> {
 }
 
 /// Converts visible Foundation attribute runs to private inline tags, leaving code and link metadata literal.
-fn attribute_source(source: &str, attributes: &mut Vec<InfoAttributes>, marker: &str) -> Result<String, String> {
+fn attribute_source(source: &str, attributes: &mut Vec<DecodedAttributes>, marker: &str) -> Result<String, String> {
     let mut out = String::new();
     let mut rest = source;
     let mut code_ticks = 0;
@@ -265,9 +271,9 @@ fn attribute_source(source: &str, attributes: &mut Vec<InfoAttributes>, marker: 
             && let Some((label_end, end)) = attribute_bounds(rest)
         {
             let style = parse_attributes(&rest[label_end + 2..end])?;
-            let label = attribute_source(&rest[2..label_end], attributes, marker)?;
             let index = attributes.len();
             attributes.push(style);
+            let label = attribute_source(&rest[2..label_end], attributes, marker)?;
             let _ = write!(out, "<{marker}{index}>{label}</{marker}{index}>");
             rest = &rest[end + 1..];
             continue;
@@ -357,34 +363,51 @@ fn label_end(source: &str, opening: usize) -> Option<usize> {
     None
 }
 
+/// The label's end and the attributes' end, as swift-cmark's `manual_scan_attribute_attributes` finds them: it counts
+/// parentheses and knows no quotes.
 fn attribute_bounds(source: &str) -> Option<(usize, usize)> {
     let index = label_end(source, 1)?;
     if !source[index..].starts_with("](") {
         return None;
     }
-    let mut quote = None;
-    let mut escaped = false;
-    for (offset, character) in source[index + 2..].char_indices() {
-        if escaped {
-            escaped = false;
-            continue;
+    let start = index + 2;
+    let bytes = source.as_bytes();
+    let mut depth = 0;
+    let mut end = start;
+    loop {
+        match *bytes.get(end)? {
+            b'\\' if bytes.get(end + 1).is_some_and(u8::is_ascii_punctuation) => end += 1,
+            b'(' if depth == 32 => return None,
+            b'(' => depth += 1,
+            b')' if depth == 0 => return Some((index, end)),
+            b')' => depth -= 1,
+            _ => {}
         }
-        if character == '\\' {
-            escaped = true;
-            continue;
-        }
-        if quote == Some(character) {
-            quote = None;
-        } else if quote.is_none() && matches!(character, '\'' | '"') {
-            quote = Some(character);
-        } else if quote.is_none() && character == ')' {
-            return Some((index, index + 2 + offset));
-        }
+        end += 1;
     }
-    None
 }
 
-#[derive(Debug, Default)]
+/// Attributes whose color name is not yet looked up: Foundation decodes the whole source before upstream reads a name.
+#[derive(Debug)]
+struct DecodedAttributes {
+    color: Option<String>,
+    dim: Option<bool>,
+}
+
+impl DecodedAttributes {
+    fn resolved(self) -> Result<InfoAttributes, String> {
+        let color = self.color.map(|name| {
+            TintColor::from_wire(&name.to_lowercase())
+                .ok_or_else(|| format!("unknown info color: {name} ({})", TintColor::valid_names_list()))
+        });
+        Ok(InfoAttributes {
+            color: color.transpose()?,
+            dim: self.dim,
+        })
+    }
+}
+
+#[derive(Debug)]
 struct InfoAttributes {
     color: Option<TintColor>,
     dim: Option<bool>,
@@ -415,141 +438,21 @@ fn attribute_event(html: &str, styles: &mut Vec<SessionInfoSpan>, attributes: &[
     true
 }
 
-/// One value as the scan leaves it: a quoted text keeps its escapes.
-#[derive(Clone, Copy)]
-enum AttributeValue<'a> {
-    Quoted(&'a str),
-    Bare(&'a str),
-}
-
-/// Foundation scans every attribute before it decodes the ones it knows, so an unknown key's escapes are never read.
-fn parse_attributes(source: &str) -> Result<InfoAttributes, String> {
-    let mut color = None;
-    let mut dim = None;
-    let mut rest = source.trim();
-    while !rest.is_empty() {
-        let (key, value) = rest.split_once(':').ok_or(INVALID_MARKDOWN)?;
-        let (value, remaining) = attribute_value(value.trim_start())?;
-        match key.trim() {
-            "color" => {
-                color.get_or_insert(value);
-            }
-            "dim" => {
-                dim.get_or_insert(value);
-            }
-            _ => {}
-        }
-        rest = remaining.trim_start();
-        if rest.is_empty() {
-            break;
-        }
-        rest = rest.strip_prefix(',').ok_or(INVALID_MARKDOWN)?.trim_start();
-    }
-    let dim = match dim {
+fn parse_attributes(source: &str) -> Result<DecodedAttributes, String> {
+    let object = format!("{{{source}}}");
+    let members = json5::members(&object).ok_or(INVALID_MARKDOWN)?;
+    let first = |name| members.iter().find(|(key, _)| key == name).map(|(_, value)| *value);
+    let color = match first("color") {
         None => None,
-        Some(AttributeValue::Bare("true")) => Some(true),
-        Some(AttributeValue::Bare("false")) => Some(false),
+        Some(Value::Text(raw)) => Some(json5::decoded(raw).ok_or(INVALID_MARKDOWN)?),
         Some(_) => return Err(INVALID_MARKDOWN.to_owned()),
     };
-    let color = match color {
+    let dim = match first("dim") {
         None => None,
-        Some(AttributeValue::Quoted(raw)) => Some(color_named(&decoded(raw)?)?),
-        Some(AttributeValue::Bare(_)) => return Err(INVALID_MARKDOWN.to_owned()),
+        Some(Value::Bool(dim)) => Some(dim),
+        Some(_) => return Err(INVALID_MARKDOWN.to_owned()),
     };
-    Ok(InfoAttributes { color, dim })
-}
-
-fn color_named(name: &str) -> Result<TintColor, String> {
-    TintColor::from_wire(&name.to_lowercase())
-        .ok_or_else(|| format!("unknown info color: {name} ({})", TintColor::valid_names_list()))
-}
-
-fn attribute_value(source: &str) -> Result<(AttributeValue<'_>, &str), String> {
-    let quote = *source.as_bytes().first().ok_or(INVALID_MARKDOWN)?;
-    if matches!(quote, b'\'' | b'"') {
-        let text = &source[1..];
-        let end = quoted_end(text.as_bytes(), quote).ok_or(INVALID_MARKDOWN)?;
-        return Ok((AttributeValue::Quoted(&text[..end]), &text[end + 1..]));
-    }
-    let length = source.find(',').unwrap_or(source.len());
-    Ok((AttributeValue::Bare(source[..length].trim()), &source[length..]))
-}
-
-/// The offset of the closing quote. An escape's digits stay unread, but a quote among them ends the text too early.
-fn quoted_end(text: &[u8], quote: u8) -> Option<usize> {
-    let mut index = 0;
-    loop {
-        let byte = *text.get(index)?;
-        if byte == quote {
-            return Some(index);
-        }
-        index += 1;
-        if byte == b'\\' {
-            let digits = match text.get(index)? {
-                b'u' => 4,
-                b'x' => 2,
-                _ => 0,
-            };
-            index += 1;
-            if text.get(index..index + digits)?.contains(&quote) {
-                return None;
-            }
-            index += digits;
-        }
-    }
-}
-
-fn decoded(raw: &str) -> Result<String, String> {
-    let mut value = String::new();
-    let mut rest = raw.chars();
-    while let Some(character) = rest.next() {
-        value.push(match character {
-            '\\' => escaped(&mut rest)?,
-            '\0'..='\x1f' => return Err(INVALID_MARKDOWN.to_owned()),
-            _ => character,
-        });
-    }
-    Ok(value)
-}
-
-/// The character of a JSON5 escape, read after its backslash. Foundation's decoder refuses each escape that is not listed
-/// here, where the JSON5 grammar gives the character itself.
-fn escaped(rest: &mut Chars<'_>) -> Result<char, String> {
-    let character = match rest.next().ok_or(INVALID_MARKDOWN)? {
-        itself @ ('"' | '\'' | '\\' | '/' | '\n' | '\r') => itself,
-        'b' => '\x08',
-        'f' => '\x0c',
-        'n' => '\n',
-        'r' => '\r',
-        't' => '\t',
-        'x' => char::from_u32(hex_digits(rest, 2)?.into()).ok_or(INVALID_MARKDOWN)?,
-        'u' => utf16_escape(rest)?,
-        _ => return Err(INVALID_MARKDOWN.to_owned()),
-    };
-    if character == '\0' {
-        return Err(INVALID_MARKDOWN.to_owned());
-    }
-    Ok(character)
-}
-
-/// The character of a UTF-16 escape, whose high surrogate takes a second escape.
-fn utf16_escape(rest: &mut Chars<'_>) -> Result<char, String> {
-    let mut units = vec![hex_digits(rest, 4)?];
-    if (0xd800..0xdc00).contains(&units[0]) {
-        *rest = rest.as_str().strip_prefix("\\u").ok_or(INVALID_MARKDOWN)?.chars();
-        units.push(hex_digits(rest, 4)?);
-    }
-    let decoded = char::decode_utf16(units).next().and_then(Result::ok);
-    Ok(decoded.ok_or(INVALID_MARKDOWN)?)
-}
-
-fn hex_digits(rest: &mut Chars<'_>, count: usize) -> Result<u16, String> {
-    let mut value = 0;
-    for _ in 0..count {
-        let digit = rest.next().and_then(|character| character.to_digit(16));
-        value = value * 16 + digit.ok_or(INVALID_MARKDOWN)?;
-    }
-    u16::try_from(value).map_err(|_| INVALID_MARKDOWN.to_owned())
+    Ok(DecodedAttributes { color, dim })
 }
 
 #[cfg(test)]
