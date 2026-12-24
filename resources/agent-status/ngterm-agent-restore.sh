@@ -72,6 +72,8 @@
 # instructions (`--no-tools`), quoted by the extension: a session must not come back with more access than it had. With
 # flags that cannot be quoted, or a pin that ngterm refuses, the pane has no pin. A Pi that another agent of the pane
 # started (agent-owner.sh) does nothing here.
+# The fallback also runs when a signal or a crash ended the resumed Pi. Thus a Pi that starts with a new session (source
+# `startup`, also at its first prompt) follows the rule of a new claude above.
 # Only the user's own quit (/quit, Ctrl-C twice, Ctrl-D: reason `quit`) clears the pin; the extension tells a Pi that a
 # signal or a lost terminal ended as `killed`.
 #
@@ -271,28 +273,39 @@ quotable() {
   esac
 }
 
+# Pins the pane to the Pi session of the payload. With `$1` it leaves the pin of another session.
+pin_pi() {
+  local file name flags
+  if file=$(string_field transcript_path) && [ -n "$file" ] && quotable "$file"; then
+    name="'$file'"
+  else
+    name=$(session_id) || return 0
+  fi
+  if flags=$(string_field flags); then
+    flags=${flags:+ $flags}
+    restore "pi --session $name$flags || pi$flags" ${1:+--if-pin "$name"} && return 0
+  fi
+  restore --clear ${1:+--if-pin "$name"}
+}
+
 pi_hook() {
-  local file name flags owner
+  local owner new
   owner=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)/agent-owner.sh
   if [ -r "$owner" ]; then
     . "$owner"
     spawned_by_agent && return 0
   fi
+  new=
+  [ "$(string_field source)" = startup ] && new=new
   case "$event" in
     start)
       agent_hook SessionStart
-      if file=$(string_field transcript_path) && [ -n "$file" ] && quotable "$file"; then
-        name="'$file'"
-      else
-        name=$(session_id) || return 0
-      fi
-      if flags=$(string_field flags); then
-        flags=${flags:+ $flags}
-        restore "pi --session $name$flags || pi$flags" && return 0
-      fi
-      restore --clear
+      pin_pi "$new"
       ;;
-    prompt) agent_hook UserPromptSubmit ;;
+    prompt)
+      agent_hook UserPromptSubmit
+      [ -n "$new" ] && pin_pi
+      ;;
     end)
       agent_hook SessionEnd
       [ "$(string_field reason)" = quit ] && agent_ended

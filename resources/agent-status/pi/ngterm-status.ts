@@ -6,6 +6,7 @@
 // resolution, so it is a harmless no-op outside ngterm.
 
 import { spawn } from "node:child_process";
+import { existsSync } from "node:fs";
 import { homedir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import type { ExtensionAPI, ExtensionContext } from "@earendil-works/pi-coding-agent";
@@ -107,15 +108,23 @@ function session(pi: ExtensionAPI, [program, prefix]: [string, string[]], window
   const flags = launchFlags(process.argv.slice(2), windows);
   let last: Promise<void> = Promise.resolve();
 
+  // A Pi that starts with a new session leaves the pin of another one until its first prompt: the pin can have started it,
+  // after a signal or a crash ended the session that it names. Pi writes the file of a session at its first message.
+  let fresh = false;
+
   function tell(event: string, ctx: ExtensionContext, reason?: string): Promise<void> {
     const file = ctx.mode === "tui" ? ctx.sessionManager.getSessionFile() : undefined;
     if (!file) return Promise.resolve();
+    if (event === "start") fresh = (!reason || reason === "startup" || reason === "reload") && !existsSync(file);
+    const source = fresh && event !== "end" ? "startup" : undefined;
+    if (event !== "start") fresh = false;
     const payload = JSON.stringify({
       session_id: ctx.sessionManager.getSessionId(),
       transcript_path: file,
       cwd: ctx.cwd,
       flags,
-      reason,
+      source,
+      reason: event === "end" ? reason : undefined,
     });
     last = last.then(() => feed(program, [...prefix, "pi", event], payload, timeout));
     return last;
@@ -131,11 +140,11 @@ function session(pi: ExtensionAPI, [program, prefix]: [string, string[]], window
   const signals = windows ? ["SIGTERM", "SIGHUP", "SIGBREAK"] : ["SIGTERM", "SIGHUP"];
   const streams = [process.stdin, process.stdout, process.stderr];
 
-  pi.on("session_start", (_event, ctx) => {
+  pi.on("session_start", (event, ctx) => {
     if (ctx.mode !== "tui") return;
     for (const signal of signals) process.on(signal, kill);
     for (const stream of streams) stream.on("error", kill);
-    void tell("start", ctx);
+    void tell("start", ctx, event.reason);
   });
   // ngterm can restart under a running Pi, and learns the session again here.
   pi.on("agent_start", (_event, ctx) => void tell("prompt", ctx));

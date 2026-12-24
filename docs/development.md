@@ -125,7 +125,10 @@ Linux build unless it names another OS.
   pinned to `pi --session '<session file>' || pi` (on Windows to `pi --session "<session file>"`, which PowerShell,
   Git Bash and Command Prompt all take; a path with a character that double quotes expand, as `%` or `$`, goes into
   single quotes, which Command Prompt does not take), each turn (`pi prompt`) tells the agent record again, and the
-  session's end (`pi end`) clears the pin only for the user's own quit. Pi gives the reason `quit` also when a signal
+  session's end (`pi end`) clears the pin only for the user's own quit. A Pi that starts with a new session takes the
+  pin of another one only at its first prompt, as a new Claude Code does: the `|| pi` of a pin also runs when a signal
+  or a crash ended the resumed Pi. The extension knows a new session by the reason of the start and by its session file,
+  which Pi writes at the first message. Pi gives the reason `quit` also when a signal
   or a lost terminal ends it, so the extension listens for those and reports `killed`. Both commands of the pin repeat
   the flags Pi was started with that limit or change its tools, resources and instructions (`--no-tools`, `-e FILE`,
   an extension's own flags) or name its directories, also when `PI_OFFLINE` or `PI_CODING_AGENT_DIR` set them; with a

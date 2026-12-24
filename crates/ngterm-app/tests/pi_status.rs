@@ -149,7 +149,7 @@ console.log('Pi lifecycle: active, completed, failures, slow calls, outside ngte
 /// The restore adapter's calls, which a script in its place records with their stdin.
 #[cfg(unix)]
 const SESSION_HARNESS: &str = r"import assert from 'node:assert/strict';
-import { readFileSync, rmSync } from 'node:fs';
+import { readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { join, relative } from 'node:path';
 import { pathToFileURL } from 'node:url';
@@ -193,6 +193,7 @@ async function run({ mode = 'tui', file = '/h/s.jsonl', owner, pane = 'P', args 
 const payload = (reason, flags = '') => ({
   session_id: 'ID', transcript_path: '/h/s.jsonl', cwd: '/p', flags, ...(reason && { reason }),
 });
+const fresh = { ...payload(), source: 'startup' };
 const whole = async emit => {
   await emit('session_start', { reason: 'startup' });
   await emit('agent_start');
@@ -201,8 +202,28 @@ const whole = async emit => {
 const listeners = () => ['SIGTERM', 'SIGHUP'].map(signal => process.listenerCount(signal));
 const before = listeners();
 
-assert.deepEqual(await run({}, whole), [['pi start', payload()], ['pi prompt', payload()], ['pi end', payload('quit')]]);
+assert.deepEqual(await run({}, whole), [['pi start', fresh], ['pi prompt', fresh], ['pi end', payload('quit')]]);
 assert.deepEqual(listeners(), before, 'a session that ended leaves no signal listener');
+
+// A session is new until its first prompt when Pi starts with it and its file is not there.
+const saved = join(homedir(), 'saved.jsonl');
+writeFileSync(saved, '{}\n');
+for (const [file, reasons, sources] of [
+  ['/h/s.jsonl', ['startup'], ['startup', 'startup', undefined]],
+  ['/h/s.jsonl', [undefined], ['startup', 'startup', undefined]],
+  ['/h/s.jsonl', ['startup', 'reload'], ['startup', 'startup', 'startup', undefined]],
+  ['/h/s.jsonl', ['startup', 'new'], ['startup', undefined, undefined, undefined]],
+  ['/h/s.jsonl', ['fork'], [undefined, undefined, undefined]],
+  [saved, ['startup'], [undefined, undefined, undefined]],
+]) {
+  const calls = await run({ file }, async emit => {
+    for (const reason of reasons) await emit('session_start', { reason });
+    await emit('agent_start');
+    await emit('agent_start');
+    await emit('session_shutdown', { reason: 'new' });
+  });
+  assert.deepEqual(calls.slice(0, -1).map(([, { source }]) => source), sources, `${file} ${reasons}`);
+}
 
 for (const [name, setup] of Object.entries({
   'a print run': { mode: 'print' },
@@ -288,7 +309,7 @@ for (const [name, end] of Object.entries({
     await emit('session_start', { reason: 'startup' });
     end();
     await emit('session_shutdown', { reason: 'quit' });
-  }), [['pi start', payload()], ['pi end', payload('killed')]], name);
+  }), [['pi start', fresh], ['pi end', payload('killed')]], name);
 }
 process.exit(0);
 ";

@@ -255,28 +255,38 @@ function Invoke-ClaudeHook {
   }
 }
 
+# Pins the pane to the Pi session of the payload. A `$new` one leaves the pin of another session.
+function Set-PiPin($session, [bool] $new) {
+  $file = $session.transcript_path
+  # escapes, as Windows PowerShell 5.1 misreads such a character in a file with no byte order mark
+  $name = if ($file -and $file -notmatch '[$`%!"\u201c-\u201e]|\\\\') { '"' + $file + '"' }
+  elseif ($file -and $file -notmatch "['\u2018-\u201b]") { "'$file'" }
+  else { Get-SessionId }
+  if (-not $name) { return }
+  $condition = @(if ($new) { '--if-pin'; $name })
+  if ($null -ne $session.flags) {
+    $flags = if ($session.flags) { " $($session.flags)" } else { '' }
+    Invoke-Restore (@("pi --session $name$flags") + $condition)
+    if ($script:restored) { return }
+  }
+  Invoke-Restore (@('--clear') + $condition)
+}
+
 function Invoke-PiHook {
   . (Join-Path $PSScriptRoot 'agent-owner.ps1')
   if (Test-Worker) { return }
+  # A Windows path is escaped in the JSON, so the field is decoded, not matched
+  $session = $payload | ConvertFrom-Json
+  $new = $session.source -ceq 'startup'
   switch -CaseSensitive ($hookEvent) {
     'start' {
       Send-AgentHook 'SessionStart'
-      # A Windows path is escaped in the JSON, so the field is decoded, not matched
-      $session = $payload | ConvertFrom-Json
-      $file = $session.transcript_path
-      # escapes, as Windows PowerShell 5.1 misreads such a character in a file with no byte order mark
-      $name = if ($file -and $file -notmatch '[$`%!"\u201c-\u201e]|\\\\') { '"' + $file + '"' }
-      elseif ($file -and $file -notmatch "['\u2018-\u201b]") { "'$file'" }
-      else { Get-SessionId }
-      if (-not $name) { return }
-      if ($null -ne $session.flags) {
-        $flags = if ($session.flags) { " $($session.flags)" } else { '' }
-        Invoke-Restore @("pi --session $name$flags")
-        if ($script:restored) { return }
-      }
-      Invoke-Restore @('--clear')
+      Set-PiPin $session $new
     }
-    'prompt' { Send-AgentHook 'UserPromptSubmit' }
+    'prompt' {
+      Send-AgentHook 'UserPromptSubmit'
+      if ($new) { Set-PiPin $session $false }
+    }
     'end' {
       Send-AgentHook 'SessionEnd'
       if ((Get-StringField 'reason') -ceq 'quit') { Invoke-Ended }

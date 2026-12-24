@@ -263,8 +263,12 @@ fn ended(agent: &str) -> Vec<String> {
 
 /// `line` as the pin of a conversation that got no prompt yet: only for a pane with no pin, or with its own.
 fn pin_if_free(line: &str) -> Vec<String> {
+    pin_if(line, ID)
+}
+
+fn pin_if(line: &str, text: &str) -> Vec<String> {
     let mut call = pin(line);
-    call.splice(3..3, ["--if-pin".to_owned(), ID.to_owned()]);
+    call.splice(3..3, ["--if-pin".to_owned(), text.to_owned()]);
     call
 }
 
@@ -974,6 +978,27 @@ fn a_native_ngtermctl_gets_the_quotes_of_a_pi_pin() {
         &pi_payload(file, "startup"),
     );
     assert_eq!(bench.calls(), [pin(r#"pi --session "C:\my pi\s.jsonl""#)]);
+}
+
+/// The fallback of the pin starts such a Pi after a signal or a crash ended the resumed one.
+#[test]
+fn a_new_pi_takes_the_pin_of_another_session_only_at_its_first_prompt() {
+    let mut payload = serde_json::json!({
+        "session_id": ID, "transcript_path": "/h/s.jsonl", "cwd": "/p", "flags": "", "source": "startup",
+    });
+    let line = pi_line(PI_FILE, "");
+    let bench = Bench::new();
+    bench.run(&[], &[], &["pi", "start"], &payload.to_string());
+    assert_eq!(bench.calls(), [pin_if(&line, PI_FILE)]);
+    bench.run(&[], &[], &["pi", "prompt"], &payload.to_string());
+    assert_eq!(bench.calls()[1..], [pin(&line)]);
+
+    payload.as_object_mut().unwrap().remove("flags");
+    let bench = Bench::new();
+    bench.run(&[], &[], &["pi", "start"], &payload.to_string());
+    assert_eq!(bench.calls(), [pin_if("--clear", PI_FILE)]);
+    bench.run(&[], &[], &["pi", "prompt"], &payload.to_string());
+    assert_eq!(bench.calls()[1..], [clear()]);
 }
 
 #[test]

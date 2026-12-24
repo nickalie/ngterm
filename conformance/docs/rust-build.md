@@ -885,7 +885,7 @@ A row that a signal ended, or that ended with the session server, stays in the w
 has the row. Upstream drops the row at once. While the app runs, the row closes when upstream's does.
 
 `session restore --if-pin TEXT` (`before` on the wire) leaves a pin without TEXT in it as it is, and answers ok. The
-Codex and Claude Code hooks use it. `session restore --ended AGENT` (mode `ended` on the
+Codex, Claude Code and Pi hooks use it. `session restore --ended AGENT` (mode `ended` on the
 wire, with the name in `command`) is Rust-only too: the hook of an agent sends it when the user ended the agent. It
 drops the pin, and the saved command if it starts that agent. If the creation command starts it, the pane does not run
 that command until a `--clear` without `--if-pin`. The refusals keep upstream's words, which do not name it. Each pane also has `NGTERM_SHELL`, the
