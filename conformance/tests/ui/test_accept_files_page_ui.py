@@ -266,7 +266,8 @@ def _attached(origin, viewer, host):
 def test_a_page_companion_of_another_machine_reports_an_unreadable_file_and_takes_the_next(
     remote_origin, remote_viewer, ui_for, tmp_path
 ):
-    """The failure of a copy gives a notification, as the page holds the place of the row's panel, and no event."""
+    """The failure of a copy gives a notification, as the page holds the place of the row's panel, and no event. The
+    bad file is gone by the drop, which no user can read, root included."""
     origin = Ctl(remote_origin.instance)
     sid, local = _attached(origin, remote_viewer, remote_origin.host)
     ui = ui_for(remote_viewer)
@@ -282,11 +283,10 @@ def test_a_page_companion_of_another_machine_reports_an_unreadable_file_and_take
         row = attached(remote_viewer.wait_tree(attached, timeout=OVER_SSH))
         assert_ok(remote_viewer.request("session.select", row))
         _shown(remote_viewer, row, lambda page: True, OVER_SSH)
-        locked, good = _file(tmp_path, "locked.txt"), _file(tmp_path)
-        locked.chmod(0)
+        gone, good = tmp_path / "gone.txt", _file(tmp_path)
         with NotificationServer(remote_viewer.instance) as desktop:
-            _drop(ui, remote_viewer, good, locked)
-            desktop.wait_banner("Paste (cannot read locked.txt)")
+            _drop(ui, remote_viewer, good, gone)
+            desktop.wait_banner("Paste (gone.txt is not a regular file or folder)")
         _drop(ui, remote_viewer, good)
         page = _shown(remote_viewer, row, lambda page: page["count"] > 0, OVER_SSH)
         assert page["count"] == 1, page
