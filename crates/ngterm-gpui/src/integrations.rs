@@ -21,7 +21,7 @@ use std::sync::Arc;
 use gpui_kit::{AnyWindowHandle, App, AppContext as _, AsyncApp, Global};
 use ngterm_app::integrations::hooks::{self, OpenCodeStart};
 use ngterm_app::integrations::opencode::{self, Probe, Version};
-use ngterm_app::integrations::{Environment, InstallError, cli, skill};
+use ngterm_app::integrations::{Environment, InstallError, claude_version, cli, skill};
 
 use crate::modal::{AlertButton, AlertSpec, open_alert};
 
@@ -251,7 +251,8 @@ async fn install_hooks(window: AnyWindowHandle, probe: Option<Probe>, cx: &mut A
     }
 }
 
-/// Asks for the `OpenCode` version when the login-shell `probe` could not tell, then plans and applies.
+/// Asks for the `OpenCode` version when the login-shell `probe` could not tell, then reads Claude Code's version, plans
+/// and applies.
 async fn hooks_outcome(
     window: AnyWindowHandle,
     probe: Option<Probe>,
@@ -265,8 +266,10 @@ async fn hooks_outcome(
         },
         start => start,
     };
+    let timeout = Source::of(cx).1;
     off_main(cx, move || {
-        hooks::plan(&env, &start, probe.as_ref()).and_then(|plan| hooks::apply(&plan))
+        let claude_version = claude_version::detect_with_timeout(&env.vars, timeout);
+        hooks::plan(&env, &start, probe.as_ref(), claude_version.as_deref()).and_then(|plan| hooks::apply(&plan))
     })
     .await
     .unwrap_or_else(|| Err(InstallError(STOPPED.to_owned())))

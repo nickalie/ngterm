@@ -7,6 +7,8 @@ use std::path::{Path, PathBuf};
 use std::process::Command;
 
 use ngterm_core::state_lock::StateDirectoryLock;
+#[cfg(unix)]
+use ngterm_host::fakes::write_executable;
 
 mod support;
 
@@ -79,6 +81,42 @@ fn hooks_install_while_the_server_runs_and_a_reinstall_preserves_settings() {
         !state.join("windows.json").exists(),
         "installation must not start an instance"
     );
+}
+
+/// The install reads `claude --version` from the login shell, and adds the interrupt hook when that Claude Code takes it.
+#[cfg(unix)]
+#[test]
+fn the_interrupt_hook_follows_the_login_shells_claude_code() {
+    let dir = tempfile::tempdir().unwrap();
+    let (home, bin) = (dir.path().join("home"), dir.path().join("bin"));
+    fs::create_dir_all(&home).unwrap();
+    fs::create_dir_all(&bin).unwrap();
+    let shell = bin.join("login-shell");
+    let script = format!(
+        "#!/bin/sh\nPATH='{}'\nexport PATH\nexec /bin/sh -c \"$2\"\n",
+        bin.display()
+    );
+    write_executable(&shell, &script).unwrap();
+    for (version, added) in [("2.1.100", false), ("2.1.335", true)] {
+        write_executable(
+            &bin.join("claude"),
+            &format!("#!/bin/sh\necho '{version} (Claude Code)'\n"),
+        )
+        .unwrap();
+        let output = installer(&home, &dir.path().join("state"))
+            .env("SHELL", &shell)
+            .output()
+            .unwrap();
+        assert!(output.status.success(), "{output:?}");
+        let settings = fs::read_to_string(home.join(".claude/settings.json")).unwrap();
+        assert_eq!(settings.contains("\"Interrupt\""), added, "{version}: {settings}");
+        let report = String::from_utf8_lossy(&output.stdout).into_owned();
+        assert_eq!(
+            report.contains("the interrupt hook was not added"),
+            !added,
+            "{version}: {report}"
+        );
+    }
 }
 
 #[test]

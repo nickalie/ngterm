@@ -635,11 +635,11 @@ finds `claude.cmd`.
 `integrations/tests.rs` (near line 746) tests it.
 **Conformance:** hook script cases in the Rust tests; `since("0.46.0")` for the CLI part.
 
-- [ ] An agy subagent sends `active --if-idle` when `lastUserInput` is empty.
-- [ ] Add Claude's interrupt hook only when `claude --version` is 2.1.101 or newer. The report says when it was not
+- [x] An agy subagent sends `active --if-idle` when `lastUserInput` is empty.
+- [x] Add Claude's interrupt hook only when `claude --version` is 2.1.101 or newer. The report says when it was not
   added.
-- [ ] Bring `ngterm-claude-question.sh` into the package, but do not register it: Task 32 does.
-- [ ] Checks: `cargo test` and clippy for `ngterm-app`, `ngterm-gpui`; new tests for the new code, with the Swift
+- [x] Bring `ngterm-claude-question.sh` into the package, but do not register it: Task 32 does.
+- [x] Checks: `cargo test` and clippy for `ngterm-app`, `ngterm-gpui`; new tests for the new code, with the Swift
   cases named above; `conformance/selftests`; the conformance cases of the Conformance line; the Windows and macOS
   jobs of CI for the code that is different on these OSes.
 
