@@ -358,7 +358,7 @@ fn pdf_source() -> HtmlOverlay {
 /// The page is the file itself: it loads behind the network filter from its own address, which serves the bytes once.
 #[gpui_kit::test]
 fn a_pdf_page_loads_its_file_once_behind_the_network_filter(cx: &mut TestAppContext) {
-    let mut pdf = driven(&pdf_source());
+    let pdf = driven(&pdf_source());
     let page = Rc::clone(&pdf.page);
     assert!(page.serves_staged());
     let generation = page.document_generation.next();
@@ -373,11 +373,18 @@ fn a_pdf_page_loads_its_file_once_behind_the_network_filter(cx: &mut TestAppCont
     let address = scheme::staged_address(&app).unwrap();
     assert_eq!(pdf.view.take(), [Call::Load(address.clone())]);
     assert!(
-        page.decides(&navigation(&address, true, false, false, 1)),
-        "its own address"
+        !page.decides(&navigation("https://example.com/", true, true, false, 1)),
+        "a click ahead of the load does not take its place"
+    );
+    // WebView2 counts the app's own load as the user's, and spells the host in lowercase
+    let own = navigation(&address.to_lowercase(), true, true, false, 2);
+    assert!(page.decides(&own), "its own load");
+    assert!(
+        !page.decides(&own),
+        "a click on the same address is no load of the app's"
     );
     assert!(
-        !page.decides(&navigation("https://example.com/", true, true, false, 2)),
+        !page.decides(&navigation("https://example.com/", true, true, false, 3)),
         "a web link goes to the system"
     );
     assert_eq!(

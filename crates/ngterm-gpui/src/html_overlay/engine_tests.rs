@@ -380,12 +380,16 @@ fn viewer_view(fixture: &Fixture, session: SessionId, source: &ngterm_core::html
 
 /// An Esc press and its release, as the element forwards them.
 fn press_escape(fixture: &Fixture, view: ViewId) {
+    press(fixture, view, 0xff1b);
+}
+
+fn press(fixture: &Fixture, view: ViewId, keyval: u32) {
     for pressed in [true, false] {
         fixture.engine.input(
             view,
             Input::Key(ngterm_wpe_client::Key {
                 pressed,
-                keyval: 0xff1b,
+                keyval,
                 keycode: None,
                 modifiers: ngterm_wpe_client::Modifiers::empty(),
             }),
@@ -490,7 +494,8 @@ fn viewer_escape(fixture: &Fixture, session: SessionId) {
 
 const PDF: &str = "overlay-test:///pdf/1";
 
-/// What the viewer's frame shows, posted once its text and annotations are there.
+/// What the viewer's frame shows, posted once its text and annotations are there, and then each change of its open layer.
+/// The key `f` clicks its search button (`WebKit` turns off its Ctrl+F), and `d` opens its document properties.
 const PDF_STATE: &str = r"(() => {
   if (location.protocol !== 'webkit-pdfjs-viewer:') return;
   const shown = (id) => document.getElementById(id)?.getClientRects().length > 0;
@@ -505,6 +510,17 @@ const PDF_STATE: &str = r"(() => {
       scheme: getComputedStyle(document.documentElement).colorScheme,
       buttons: ['printButton', 'downloadButton', 'editorModeButtons'].filter(shown),
     });
+    const { overlayManager, findBar, pdfDocumentProperties } = window.PDFViewerApplication;
+    window.addEventListener('keydown', (event) => {
+      if (event.key === 'f' && shown('viewFindButton')) document.getElementById('viewFindButton').click();
+      if (event.key === 'd') pdfDocumentProperties.open();
+    });
+    let last = 'none';
+    setInterval(() => {
+      const layer = overlayManager.active ? 'dialog' : findBar.opened ? 'find' : 'none';
+      if (layer !== last) window.webkit.messageHandlers.state.postMessage({ layer });
+      last = layer;
+    }, 50);
   }, 50);
 })();";
 
@@ -547,6 +563,22 @@ fn pdf_message(fixture: &Fixture, handler: &str) -> String {
         Event::ScriptMessage(message) if message.handler == handler => message.body.clone(),
         _ => None,
     })
+}
+
+/// An Esc closes the viewer's find bar or dialog and reports nothing.
+fn pdf_layers_step_back(fixture: &Fixture, view: ViewId) {
+    let layer = || {
+        pdf_event(fixture, "its next message", |event| match event {
+            Event::ScriptMessage(message) => message.body.clone(),
+            _ => None,
+        })
+    };
+    for (key, opened) in [('f', r#"{"layer":"find"}"#), ('d', r#"{"layer":"dialog"}"#)] {
+        press(fixture, view, u32::from(key));
+        assert_eq!(layer(), opened);
+        press_escape(fixture, view);
+        assert_eq!(layer(), r#"{"layer":"none"}"#, "the Esc closes the layer alone");
+    }
 }
 
 /// `WebKit`'s own viewer shows a PDF page: its scripts stay off, nothing prints, saves or edits it, its link asks the
@@ -604,6 +636,7 @@ fn pdf_page(fixture: &Fixture, session: SessionId) {
         state,
         serde_json::json!({"text": "ngterm pdf page", "field": "still", "scheme": "dark", "buttons": []})
     );
+    pdf_layers_step_back(fixture, view);
     press_escape(fixture, view);
     let report = pdf_message(fixture, super::super::text_page::HANDLER);
     assert!(super::super::documents::escape_report(&report), "{report}");

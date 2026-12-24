@@ -547,8 +547,9 @@ and how this build does it where the OS matters:
   engine's own PDF viewer. The file has a limit of 64 MB and must start with `%PDF-`. The page has no bridge, no grant
   and no network, loads only its own address, and gives a clicked web link to the system browser. The viewer's margins
   follow the theme's dark or light side. WPE WebKit shows the file in its built-in PDF.js, which `pdf-viewer.js` keeps from
-  the file's scripts and from its print, save and edit buttons. WebView2 hides its print and save buttons. WKWebView
-  uses PDFKit. A remote viewer gets the file through the page channel when its hello lists `page.pdf`.
+  the file's scripts and from its print, save and edit buttons. WebView2 hides its print and save buttons, and its
+  viewer needs scripts on, so ngterm does not turn off the file's own there. WKWebView uses PDFKit. A remote viewer
+  gets the file through the page channel when its hello lists `page.pdf`.
 - Log pages (v0.41): a clicked `.log` or `.out` file, or `session overlay open --text FILE --tail N
   [--follow-file]`, shows the file's last lines and follows its appends, rotation and truncation (`session overlay
   follow on|off|toggle`; scrolling up pauses it). Each read compares the file's stamp: the device and inode, size and

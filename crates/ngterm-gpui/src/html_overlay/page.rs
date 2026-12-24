@@ -756,6 +756,11 @@ impl Page {
             let mut state = self.state.borrow_mut();
             let moved = state.engine.uri != page.uri;
             state.engine = page.clone();
+            // each load has its own address, which serves the file once, and a flip of the theme is a load here
+            if state.overlay.source.kind() == HtmlPageKind::Pdf {
+                state.engine.can_go_back = false;
+                state.engine.can_go_forward = false;
+            }
             moved
         };
         if moved {
@@ -2419,6 +2424,32 @@ mod tests {
                 .source
                 .contains("'viewerCssTheme', 1")
         );
+        cx.update(|cx| page.close(cx));
+    }
+
+    /// A load for a new theme leaves the earlier load behind it in the engine's history, with no file at its address.
+    #[gpui_kit::test]
+    fn a_pdf_page_never_goes_back_to_a_file_it_served(cx: &mut TestAppContext) {
+        let source = overlay(HtmlSource::Pdf {
+            path: "/not-read.pdf".to_owned(),
+        });
+        let (page, web, mut model) = model_page(&source);
+        web.recorder.take();
+        let shown = EngineState {
+            uri: Some(format!("{REPLICA_SCHEME}://{}/pdf/2", page.id())),
+            can_go_back: true,
+            can_go_forward: true,
+            ..Default::default()
+        };
+        let view = page.view_id().unwrap();
+        cx.update(|cx| page.event(&Event::Page { view, page: shown }, cx));
+        model.drain();
+        let current = model.overlay().current.clone().unwrap();
+        assert!(!current.can_go_back && !current.can_go_forward, "{current:?}");
+        for step in [HtmlNavigation::Back, HtmlNavigation::Forward] {
+            assert_eq!(page.navigate(step), Err(errors::no_history(step)));
+        }
+        assert!(web.recorder.take().is_empty());
         cx.update(|cx| page.close(cx));
     }
 

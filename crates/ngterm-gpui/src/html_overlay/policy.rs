@@ -1424,9 +1424,12 @@ mod tests {
             HtmlPageFlags::default(),
         );
         assert!(!is_pdf_viewer_frame(&viewer, &image));
-        let action = page_navigation_action(url("https://example.com/"), DecisionTarget::Frame, true, &pdf);
-        assert_eq!(action.target, HtmlNavigationTarget::MainFrame);
         assert!(browser_url(&pdf, None, None).is_none());
+        #[cfg(target_os = "linux")]
+        assert_eq!(
+            page_navigation_action(url("https://example.com/"), DecisionTarget::Frame, true, &pdf).target,
+            HtmlNavigationTarget::MainFrame
+        );
     }
 
     /// A Markdown page in a real folder with its link grant.

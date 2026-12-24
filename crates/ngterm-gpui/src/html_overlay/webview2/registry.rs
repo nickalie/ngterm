@@ -552,11 +552,12 @@ fn spec(page: &Rc<Page>) -> Result<Spec, String> {
             ..
         }
     );
+    let pdf = overlay.source.kind() == HtmlPageKind::Pdf;
     Ok(Spec {
         parent,
         store,
         // `WebView2`'s PDF viewer is a page of scripts itself; `WKWebView`'s is none
-        javascript: overlay.flags.javascript || cfg!(windows) && overlay.source.kind() == HtmlPageKind::Pdf,
+        javascript: overlay.flags.javascript || cfg!(windows) && pdf,
         background: page.canvas(),
         zoom: zoom(),
         bounds: placement.bounds,
@@ -569,10 +570,10 @@ fn spec(page: &Rc<Page>) -> Result<Spec, String> {
         text_channel: overlay.source.kind().is_viewer(),
         grant: granted.then(|| page.grant().clone()),
         replica,
-        text: overlay.text_loaded().then(|| Arc::clone(page.text())),
+        text: (overlay.text_loaded() && !pdf).then(|| Arc::clone(page.text())),
         block_network: overlay.blocks_network(),
         accept_files: page.accepts_files(),
-        pdf: (overlay.source.kind() == HtmlPageKind::Pdf).then(|| page.theme().dark),
+        pdf: pdf.then(|| page.theme().dark),
         decide: Rc::new(move |navigation| weak.upgrade().is_some_and(|page| page.allows(navigation))),
         post: Rc::new(move |report| {
             let _ = reports.try_send(Job::Report(id, report));
