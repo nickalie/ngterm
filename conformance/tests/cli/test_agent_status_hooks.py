@@ -4,7 +4,8 @@ The installer bounds each Claude Code and Codex status hook with a 5 s timeout, 
 adds it in place; a timeout the user set and the user's own hooks stay. A Stop of Claude Code with a running
 background shell keeps the pane's session active, unless the shell that starts Claude Code exports
 `NGTERM_CLAUDE_IGNORE_SHELLS=1`; a running subagent keeps it active either way. A `claude -p` that agy or copilot
-starts in a pane leaves the pane's status alone.
+starts in a pane leaves the pane's status alone. A cancelled turn's Interrupt hook makes the pane idle (v0.46.0); the
+install adds it only beside a `claude` of 2.1.101 or later, and its report says when it did not.
 
 Where `~/.copilot` (or the directory `COPILOT_HOME` names) exists, the install writes Copilot's
 `hooks/ngterm-status.json`, moves the cookbook recipe's file under ngterm's names aside as `.bak` and leaves one with
@@ -16,7 +17,8 @@ Claude Code or Codex starts posts nothing.
 Where `~/.gemini/config` is a directory, the install merges its "ngterm-status" hook into agy's `hooks.json`, keeps
 the other named hooks and the old file as `hooks.json.bak`, and leaves a foreign "ngterm-status" block or invalid JSON
 untouched with a warning. agy's model call makes the pane active, its question or permission prompt blocked and the end
-of its turn completed; a Stop while background work runs keeps it active unless `NGTERM_AGY_IGNORE_BACKGROUND=1`. An agy
+of its turn completed; a Stop while background work runs keeps it active unless `NGTERM_AGY_IGNORE_BACKGROUND=1`. The
+activity of an agy subagent changes only an idle row (v0.46.0). An agy
 that Claude Code or Codex starts posts nothing.
 
 The hooks are the installed ones: the staged `ngterm-headless --install-agent-hooks` installs them into a home of the
@@ -51,6 +53,10 @@ STATUS_TIMEOUT = 5
 CLAUDE_STATUS_EVENTS = ("UserPromptSubmit", "PostToolUse", "Stop", "PermissionRequest", "Notification", "SessionEnd")
 CODEX_STATUS_EVENTS = ("SessionStart", "UserPromptSubmit", "PreToolUse", "PermissionRequest", "PostToolUse", "Stop")
 CLAUDE_SCRIPT = "ngterm-claude-status."
+INTERRUPT_SKIPPED = (
+    "Claude Code hooks merged into ~/.claude/settings.json; the interrupt hook was not added, since it needs Claude Code "
+    "2.1.101 or later on your PATH. Run this again after upgrading Claude Code or putting it on PATH."
+)
 CODEX_SCRIPT = "ngterm-codex-status"
 USER_MODEL = 'model = "user-model"\n'
 USER_HOOK = {"type": "command", "command": "echo user-hook"}
@@ -84,7 +90,9 @@ AGY_WRITE_FAILED = (
 )
 WARNING_TITLE = "Agent Status Hooks Installed — with a warning"
 # agy runs a hook with its payload on standard input and reads one JSON object from its standard output.
-AGY_HOOK_RUN = """sh -c "$(cat "$NAMES/agy-$ACTION.cmd")" <"$NAMES/$PAYLOAD.json" >"$DONE.reply" 2>/dev/null
+AGY_HOOK_RUN = """: >"$DONE.ready"
+[ -z "${GATED:-}" ] || while [ ! -e "$DONE.go" ]; do sleep 0.05; done
+sh -c "$(cat "$NAMES/agy-$ACTION.cmd")" <"$NAMES/$PAYLOAD.json" >"$DONE.reply" 2>/dev/null
 : >"$DONE"
 """
 AGY_STOP = {"hookEventName": "Stop", "lastUserInput": "done", "terminationReason": "NO_TOOL_CALL"}
@@ -94,6 +102,8 @@ AGY_PAYLOADS = {
     "agy-ask-permission": {"hookEventName": "PreToolUse", "toolCall": {"name": "ask_permission"}},
     "agy-idle": {**AGY_STOP, "fullyIdle": True},
     "agy-busy": {**AGY_STOP, "fullyIdle": False},
+    "agy-subagent-invocation": {"hookEventName": "PreInvocation", "lastUserInput": ""},
+    "agy-subagent-busy": {**AGY_STOP, "lastUserInput": "", "fullyIdle": False},
 }
 
 COPILOT_SCRIPT = "ngterm-copilot-status.sh"
@@ -176,10 +186,11 @@ AGTERM_COOKBOOK = _cookbook_recipe("agterm", "agterm-agent-status.sh")
 class Install:
     """The build's agent hooks in a home under the test's directory; `prepare` sets the home up before the install."""
 
-    def __init__(self, cli, home: Path, prepare=None, copilot_home: str | None = None) -> None:
+    def __init__(self, cli, home: Path, prepare=None, copilot_home: str | None = None, shell: Path | None = None) -> None:
         self.cli = cli
         self.home = home
         self.copilot_home = copilot_home
+        self.shell = shell
         (home / ".claude").mkdir(parents=True)
         (home / ".codex").mkdir()
         self.codex.write_text(USER_MODEL, encoding="utf-8")
@@ -204,6 +215,8 @@ class Install:
         env.pop("COPILOT_HOME", None)
         if self.copilot_home is not None:
             env["COPILOT_HOME"] = self.copilot_home
+        if self.shell is not None:
+            env["SHELL"] = str(self.shell)
         process = CliProcess([str(installer), "--install-agent-hooks"], env, self.cli.instance.home, None, False,
                              self.cli.program)
         try:
@@ -349,6 +362,43 @@ def _run_in_a_pane(
         return find_session(ctl.tree(), sid)
     finally:
         assert_ok(ctl.request("session.close", sid))
+
+
+def _shell_with_claude(directory: Path, version: str) -> Path:
+    """A login shell that finds a `claude` of `version` first on its PATH."""
+    directory.mkdir()
+    claude = directory / "claude"
+    claude.write_text(f"#!/bin/sh\necho '{version} (Claude Code)'\n", encoding="utf-8")
+    shell = directory / "login-shell"
+    shell.write_text(f'#!/bin/sh\nPATH=\'{directory}\':$PATH\nexport PATH\nexec /bin/sh -c "$2"\n', encoding="utf-8")
+    for script in (claude, shell):
+        script.chmod(0o755)
+    return shell
+
+
+@pytest.mark.since("0.46.0")
+def test_the_interrupt_hook_waits_for_a_claude_that_takes_it(cli, tmp_path):
+    install = Install(cli, tmp_path / "home", shell=_shell_with_claude(tmp_path / "old", "2.1.100"))
+    assert INTERRUPT_SKIPPED in install.report and WARNING_TITLE not in install.report, install.report
+    assert "Interrupt" not in install.claude_hooks()
+
+    install.shell = _shell_with_claude(tmp_path / "new", "2.1.101")
+    report = install.run()
+
+    assert "interrupt hook" not in report, report
+    hook = _status_hook(install.claude_hooks(), "Interrupt", CLAUDE_SCRIPT)
+    assert hook["command"].endswith(" idle") and hook["timeout"] == STATUS_TIMEOUT, hook
+
+
+@pytest.mark.since("0.46.0")
+def test_a_claude_interrupt_makes_the_pane_idle(cli, ctl, names, tmp_path):
+    install = Install(cli, tmp_path / "interrupt-home", shell=_shell_with_claude(tmp_path / "bin", "2.1.335"))
+    command = _status_hook(install.claude_hooks(), "Interrupt", CLAUDE_SCRIPT)["command"]
+    (names / "Stop.cmd").write_text(command, encoding="utf-8")
+    payload = {"session_id": str(uuid.uuid4()), "hook_event_name": "Interrupt", "cwd": str(tmp_path)}
+    (names / "interrupt.json").write_text(json.dumps(payload), encoding="utf-8")
+    node = _run_in_a_pane(ctl, names, "claude stop", "interrupt", "active")
+    assert node.get("status") in (None, "idle"), node
 
 
 @pytest.mark.parametrize(
@@ -504,6 +554,20 @@ def test_an_agy_hook_posts_the_panes_status(ctl, agy_names, action, payload, exp
     assert node.get("status") == status, node
     assert bool(node.get("statusBlink")) == blink, node
     assert json.loads(replies[0]) == reply, replies
+
+
+@pytest.mark.since("0.46.0")
+@pytest.mark.parametrize(
+    ("action", "payload"),
+    [
+        pytest.param("invocation", "agy-subagent-invocation", id="model-call"),
+        pytest.param("stop", "agy-subagent-busy", id="stop-with-background-work"),
+    ],
+)
+@pytest.mark.parametrize(("seed", "status"), [("blocked", "blocked"), ("completed", "completed"), ("idle", "active")])
+def test_an_agy_subagents_activity_changes_only_an_idle_row(ctl, agy_names, action, payload, seed, status):
+    node = _run_in_a_pane(ctl, agy_names, "agy agy-hook", payload, seed, f"ACTION={action} GATED=1", gated=True)
+    assert node.get("status") == status, node
 
 
 @pytest.mark.parametrize("spawner", ["claude", "codex"])

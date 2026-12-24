@@ -5424,6 +5424,7 @@ dependencies = [
  "libc",
  "ngterm-core",
  "ngterm-host",
+ "ngterm-pty",
  "ngterm-session",
  "ngterm-term",
  "notify",

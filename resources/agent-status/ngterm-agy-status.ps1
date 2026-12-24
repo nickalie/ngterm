@@ -50,5 +50,8 @@ switch -CaseSensitive ($action) {
   default { exit 0 }
 }
 
+# a subagent's hooks run in the root's process with no parent field; an empty lastUserInput is the one sign of a child
+if ($state[0] -eq 'active' -and $payload -match '"lastUserInput"\s*:\s*""') { $state += '--if-idle' }
+
 try { & $statusWrapper @state *> $null } catch { }
 exit 0

@@ -217,8 +217,9 @@ def test_agent_installers_keep_the_selected_root_and_file_modes(adapter, monkeyp
         if case != "custom" and (home / ".copilot").exists():
             assert list((home / ".copilot").iterdir()) == []
         settings = json.loads((home / ".claude/settings.json").read_text(encoding="utf-8"))["hooks"]
-        status_hooks = [hook for groups in settings.values() for group in groups for hook in group["hooks"]
-                        if "ngterm-claude-status.sh" in hook["command"]]
+        # Interrupt goes in only when the login shell finds a new enough Claude Code
+        status_hooks = [hook for event, groups in settings.items() if event != "Interrupt" for group in groups
+                        for hook in group["hooks"] if "ngterm-claude-status.sh" in hook["command"]]
         assert len(status_hooks) == 6 and all(hook.get("timeout") == 5 for hook in status_hooks), status_hooks
         if case != "empty":
             assert (home / ".codex/config.toml").read_text(encoding="utf-8") == 'model = "user-default"\n'

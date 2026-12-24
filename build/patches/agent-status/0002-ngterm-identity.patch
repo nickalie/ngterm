@@ -49,6 +49,33 @@ index 74af6b5..ec4a6c0 100644
      p=$ppid
    done
    return 1
+diff --git a/agterm-claude-question.sh b/agterm-claude-question.sh
+deleted file mode 100755
+index 0d2d07e..0000000
+--- a/agterm-claude-question.sh
++++ /dev/null
+@@ -1,21 +0,0 @@
+-#!/usr/bin/env bash
+-# Claude Code AskUserQuestion adapter installed by agterm's Help ▸ Install Agent Status Hooks command.
+-# It hands the hook payload to `agtermctl agent-question`, whose stdout is the hook's decision; no output
+-# leaves the question to Claude. agterm-agent-status.sh says how the agtermctl path is resolved.
+-set -u
+-
+-[ -n "${AGTERM_SESSION_ID:-}" ] && [ -n "${AGTERM_PANE_ID:-}" ] || exit 0
+-# a question is held only for a paired phone, so without agterm's phone marker the hook does no other work;
+-# agtermctl parses the file again before it reads the payload
+-grep -Fqs 'agterm-phone:' "${HOME:-}/.ssh/authorized_keys" || exit 0
+-
+-script_dir=$(CDPATH= cd -- "$(dirname -- "$0")" 2>/dev/null && pwd)
+-. "$script_dir/agent-owner.sh"
+-spawned_by_agent && exit 0
+-
+-cli=${AGTERMCTL:-agtermctl}
+-command -v "$cli" >/dev/null 2>&1 || exit 0
+-
+-socket=()
+-[ -n "${AGTERM_SOCKET:-}" ] && socket=(--socket "$AGTERM_SOCKET")
+-exec "$cli" agent-question "${socket[@]+"${socket[@]}"}" 2>/dev/null
 diff --git a/agterm-agent-status.sh b/ngterm-agent-status.sh
 similarity index 61%
 rename from agterm-agent-status.sh
@@ -130,10 +157,10 @@ index 887bab8..24092db 100755
  fi
  exit 0
 diff --git a/agterm-agy-status.sh b/ngterm-agy-status.sh
-similarity index 87%
+similarity index 88%
 rename from agterm-agy-status.sh
 rename to ngterm-agy-status.sh
-index 2660d3d..8bc5085 100755
+index 1e9c168..84898fb 100755
 --- a/agterm-agy-status.sh
 +++ b/ngterm-agy-status.sh
 @@ -1,5 +1,5 @@
@@ -157,14 +184,41 @@ index 2660d3d..8bc5085 100755
  . "$script_dir/agent-owner.sh"
  spawned_by_agent && exit 0
 @@ -34,7 +34,7 @@ case "$action" in
-     # when it finishes, and that turn's Stop completes. A quote inside a JSON string is escaped, so the
-     # pattern cannot match text the user typed.
+     # is often the last event agy sends, so it completes even when the root is still mid-turn. A quote
+     # inside a JSON string is escaped, so the pattern cannot match text the user typed.
      still_running='"fullyIdle"[[:space:]]*:[[:space:]]*false'
 -    if [[ $payload =~ $still_running ]] && [ "${AGTERM_AGY_IGNORE_BACKGROUND:-}" != 1 ]; then
 +    if [[ $payload =~ $still_running ]] && [ "${NGTERM_AGY_IGNORE_BACKGROUND:-}" != 1 ]; then
        set -- active --blink
      else
        set -- completed --auto-reset
+diff --git a/ngterm-claude-question.sh b/ngterm-claude-question.sh
+new file mode 100755
+index 0000000..1a54764
+--- /dev/null
++++ b/ngterm-claude-question.sh
+@@ -0,0 +1,21 @@
++#!/usr/bin/env bash
++# Claude Code AskUserQuestion adapter installed by ngterm's Help ▸ Install Agent Status Hooks command.
++# It hands the hook payload to `ngtermctl agent-question`, whose stdout is the hook's decision; no output
++# leaves the question to Claude. ngterm-agent-status.sh says how the ngtermctl path is resolved.
++set -u
++
++[ -n "${NGTERM_SESSION_ID:-}" ] && [ -n "${NGTERM_PANE_ID:-}" ] || exit 0
++# a question is held only for a paired phone, so without ngterm's phone marker the hook does no other work;
++# ngtermctl parses the file again before it reads the payload
++grep -Fqs 'ngterm-phone:' "${HOME:-}/.ssh/authorized_keys" || exit 0
++
++script_dir=$(CDPATH= cd -- "$(dirname -- "$0")" 2>/dev/null && pwd)
++. "$script_dir/agent-owner.sh"
++spawned_by_agent && exit 0
++
++cli=${NGTERMCTL:-ngtermctl}
++command -v "$cli" >/dev/null 2>&1 || exit 0
++
++socket=()
++[ -n "${NGTERM_SOCKET:-}" ] && socket=(--socket "$NGTERM_SOCKET")
++exec "$cli" agent-question "${socket[@]+"${socket[@]}"}" 2>/dev/null
 diff --git a/agterm-claude-status.sh b/ngterm-claude-status.sh
 similarity index 91%
 rename from agterm-claude-status.sh
@@ -280,10 +334,10 @@ index 8c39e0d..97c3e08 100755
  
    local checks=0 prompt_was_visible=0 current_token screen footer
 diff --git a/agterm-copilot-status.sh b/ngterm-copilot-status.sh
-similarity index 92%
+similarity index 93%
 rename from agterm-copilot-status.sh
 rename to ngterm-copilot-status.sh
-index d582a1b..338cb58 100755
+index b1173a2..329b273 100755
 --- a/agterm-copilot-status.sh
 +++ b/ngterm-copilot-status.sh
 @@ -1,5 +1,5 @@

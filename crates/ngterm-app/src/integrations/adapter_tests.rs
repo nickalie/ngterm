@@ -2072,6 +2072,115 @@ fn the_agy_adapter_replies_to_agy_and_posts_each_state() {
     assert_eq!(agy("session-start", "", &[]), (reply("{}"), String::new()));
 }
 
+/// Upstream's subagent cases of `AgyStatusHookTests`: an event with an empty `lastUserInput` is a subagent's, so its
+/// `active` posts only over an idle row; its finish still completes.
+#[cfg(unix)]
+#[test]
+fn an_agy_subagents_activity_posts_only_over_an_idle_row() {
+    let posted = |action: &str, payload: &str| {
+        let chain = "ngterm-session shell agy";
+        status_adapter_run("ngterm-agy-status.sh", chain, action, payload, &[]).1
+    };
+    for (action, payload, state) in agy_subagent_cases() {
+        assert_eq!(posted(action, &payload), format!("{state}|1\n"), "{action} {payload}");
+    }
+}
+
+/// agy events of a subagent and of the root, with the status each posts.
+fn agy_subagent_cases() -> Vec<(&'static str, String, &'static str)> {
+    let invocation = |field: &str| format!(r#"{{"hookEventName":"PreInvocation",{field},"invocationNum":0}}"#);
+    vec![
+        (
+            "invocation",
+            invocation(r#""lastUserInput":"""#),
+            "active --blink --if-idle",
+        ),
+        (
+            "invocation",
+            invocation(r#""lastUserInput" : """#),
+            "active --blink --if-idle",
+        ),
+        (
+            "invocation",
+            invocation(r#""lastUserInput":"fix the test""#),
+            "active --blink",
+        ),
+        (
+            "invocation",
+            invocation(r#""lastUserInput":"say \"lastUserInput\":\"\"""#),
+            "active --blink",
+        ),
+        ("invocation", invocation(r#""lastUserInput":null"#), "active --blink"),
+        ("invocation", "not json".to_owned(), "active --blink"),
+        ("stop", agy_stop(false, ""), "active --blink --if-idle"),
+        ("stop", agy_stop(true, ""), "completed --auto-reset"),
+        (
+            "ask",
+            r#"{"hookEventName":"PreToolUse","lastUserInput":""}"#.to_owned(),
+            "blocked",
+        ),
+    ]
+}
+
+/// The question adapter run in the pane's Claude Code under `chain` with `keys` as the home's `authorized_keys`: its
+/// calls of `ngtermctl`.
+#[cfg(unix)]
+fn question_adapter(chain: &str, keys: Option<&str>, vars: &[(&str, &str)]) -> String {
+    let stub = Stub::new();
+    let (calls, ctl, home) = (stub.path("calls"), stub.path("ngtermctl"), stub.path("home"));
+    ngterm_host::fakes::write_executable(&ctl, "#!/bin/sh\nprintf '%s\\n' \"$*\" >> \"$CALLS\"\n").unwrap();
+    fs::create_dir_all(home.join(".ssh")).unwrap();
+    if let Some(keys) = keys {
+        fs::write(home.join(".ssh/authorized_keys"), keys).unwrap();
+    }
+    let mut command = Command::new("sh");
+    scrub(&mut command);
+    command
+        .env("CALLS", &calls)
+        .env("HOME", &home)
+        .env("NGTERMCTL", &ctl)
+        .env("NGTERM_SESSION_ID", "S")
+        .env("NGTERM_PANE_ID", "P")
+        .env("NGTERM_SOCKET", "/tmp/ngterm.sock")
+        .envs(vars.iter().copied());
+    let script = resources().join("ngterm-claude-question.sh");
+    assert_eq!(
+        run_under(&stub, command, chain, &script, &[], "{}"),
+        "",
+        "output would answer Claude"
+    );
+    fs::read_to_string(&calls).unwrap_or_default()
+}
+
+/// Upstream's question cases of `ClaudeStatusHookTests`: only the pane's own Claude Code on a machine with a paired phone
+/// runs `agent-question`; every other case leaves the question to Claude.
+#[cfg(unix)]
+#[test]
+fn the_question_adapter_asks_ngterm_only_with_a_paired_phone() {
+    let pane = "ngterm-session shell claude";
+    let phone = Some("restrict,pty ssh-ed25519 AAAA ngterm-phone:1 Pocket\n");
+    assert_eq!(
+        question_adapter(pane, phone, &[]),
+        "agent-question --socket /tmp/ngterm.sock\n"
+    );
+    assert_eq!(
+        question_adapter(pane, phone, &[("NGTERM_SOCKET", "")]),
+        "agent-question\n"
+    );
+    assert_eq!(question_adapter(pane, None, &[]), "", "no authorized_keys");
+    assert_eq!(question_adapter(pane, Some("ssh-ed25519 AAAA mine\n"), &[]), "");
+    let worker = "ngterm-session shell claude shell claude";
+    assert_eq!(question_adapter(worker, phone, &[]), "", "a worker's question");
+    for (name, value) in [
+        ("HOME", ""),
+        ("NGTERM_SESSION_ID", ""),
+        ("NGTERM_PANE_ID", ""),
+        ("NGTERMCTL", "/no/such/ngtermctl"),
+    ] {
+        assert_eq!(question_adapter(pane, phone, &[(name, value)]), "", "{name}={value}");
+    }
+}
+
 /// Outside ngterm, or as a worker another agent started, the agy adapter still replies to agy but posts nothing; a
 /// `claude -p` that agy started stays silent too.
 #[cfg(unix)]
@@ -2174,6 +2283,13 @@ fn the_agy_powershell_adapter_replies_to_agy_and_posts_each_state() {
         agy_powershell("stop", &agy_stop(true, r#"say \"fullyIdle\": false"#), &[]).1,
         posted("completed --auto-reset")
     );
+    for (action, payload, state) in agy_subagent_cases() {
+        assert_eq!(
+            agy_powershell(action, &payload, &[]).1,
+            posted(state),
+            "{action} {payload}"
+        );
+    }
     assert_eq!(agy_powershell("session-start", "", &[]), ("{}\n".to_owned(), None));
     assert_eq!(
         agy_powershell("ask", "", &[("NGTERM_SESSION_ID", "")]),

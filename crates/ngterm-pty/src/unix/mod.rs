@@ -365,6 +365,21 @@ fn openpty_errno(err: &(dyn std::error::Error + 'static)) -> Option<i32> {
         .find_map(io::Error::raw_os_error)
 }
 
+/// Makes `command` start its child in a session of its own, which has no controlling terminal.
+pub fn leave_terminal(command: &mut std::process::Command) {
+    #[cfg(target_os = "macos")]
+    settle_libnotify();
+    let own_session = || {
+        // SAFETY: plain `setsid(2)`; no memory is passed.
+        match unsafe { libc::setsid() } {
+            -1 => Err(io::Error::last_os_error()),
+            _ => Ok(()),
+        }
+    };
+    // SAFETY: the hook makes one async-signal-safe call and touches no memory of the parent.
+    unsafe { std::os::unix::process::CommandExt::pre_exec(command, own_session) };
+}
+
 pub(crate) fn spawn(builder: CommandBuilder, size: Size) -> io::Result<Spawned> {
     dotnet::prepare(&builder);
     #[cfg(target_os = "macos")]
@@ -440,6 +455,20 @@ mod tests {
             child.clone_killer().kill().unwrap_err().raw_os_error(),
             Some(libc::ECHILD)
         );
+    }
+
+    #[test]
+    fn a_child_that_leaves_the_terminal_leads_a_session_of_its_own() {
+        let mut command = std::process::Command::new("cat");
+        command.stdin(std::process::Stdio::piped());
+        leave_terminal(&mut command);
+        let mut child = command.spawn().unwrap();
+        let pid = libc::pid_t::try_from(child.id()).unwrap();
+        // SAFETY: plain `getsid(2)`; no memory is passed.
+        let session = unsafe { libc::getsid(pid) };
+        drop(child.stdin.take());
+        assert!(child.wait().unwrap().success());
+        assert_eq!(session, pid);
     }
 
     /// `retry_clone_race` over failures with these errnos, then a success; the calls it made, and its result.

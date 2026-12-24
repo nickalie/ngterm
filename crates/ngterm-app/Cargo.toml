@@ -26,6 +26,8 @@ image-webp.workspace = true
 # the hook runner's stdin pump (`poll`, `O_NONBLOCK`), the log file's `O_NOFOLLOW`, the presentation bridge's
 # non-blocking stdin and its `SIGTERM`
 libc.workspace = true
+# the login-shell probes start without the caller's terminal
+ngterm-pty.workspace = true
 
 [target.'cfg(windows)'.dependencies]
 windows-sys = { workspace = true, features = [

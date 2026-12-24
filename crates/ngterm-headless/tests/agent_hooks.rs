@@ -5,8 +5,12 @@ use std::fs;
 use std::io;
 use std::path::{Path, PathBuf};
 use std::process::Command;
+#[cfg(unix)]
+use std::time::{Duration, Instant};
 
 use ngterm_core::state_lock::StateDirectoryLock;
+#[cfg(unix)]
+use ngterm_host::fakes::write_executable;
 
 mod support;
 
@@ -79,6 +83,95 @@ fn hooks_install_while_the_server_runs_and_a_reinstall_preserves_settings() {
         !state.join("windows.json").exists(),
         "installation must not start an instance"
     );
+}
+
+/// The install reads `claude --version` from the login shell, and adds the interrupt hook when that Claude Code takes it.
+#[cfg(unix)]
+#[test]
+fn the_interrupt_hook_follows_the_login_shells_claude_code() {
+    let dir = tempfile::tempdir().unwrap();
+    let (home, bin) = (dir.path().join("home"), dir.path().join("bin"));
+    fs::create_dir_all(&home).unwrap();
+    fs::create_dir_all(&bin).unwrap();
+    let shell = bin.join("login-shell");
+    let script = format!(
+        "#!/bin/sh\nPATH='{}'\nexport PATH\nexec /bin/sh -c \"$2\"\n",
+        bin.display()
+    );
+    write_executable(&shell, &script).unwrap();
+    for (version, added) in [("2.1.100", false), ("2.1.335", true)] {
+        write_executable(
+            &bin.join("claude"),
+            &format!("#!/bin/sh\necho '{version} (Claude Code)'\n"),
+        )
+        .unwrap();
+        let output = installer(&home, &dir.path().join("state"))
+            .env("SHELL", &shell)
+            .output()
+            .unwrap();
+        assert!(output.status.success(), "{output:?}");
+        let settings = fs::read_to_string(home.join(".claude/settings.json")).unwrap();
+        assert_eq!(settings.contains("\"Interrupt\""), added, "{version}: {settings}");
+        let report = String::from_utf8_lossy(&output.stdout).into_owned();
+        assert_eq!(
+            report.contains("the interrupt hook was not added"),
+            !added,
+            "{version}: {report}"
+        );
+    }
+}
+
+/// Whether `command`, the foreground program of a new terminal, succeeds within a minute.
+#[cfg(unix)]
+fn succeeds_in_a_terminal(command: &ngterm_pty::Command) -> io::Result<bool> {
+    let ngterm_pty::Spawned { master, mut child } = ngterm_pty::spawn(command, ngterm_pty::Size::cells(24, 80))?;
+    let discard = Box::new(|_: &[u8]| Vec::new());
+    let actor = ngterm_pty::Actor::spawn(ngterm_pty::ActorConfig::new("agent-hooks", master, discard))?;
+    let deadline = Instant::now() + Duration::from_mins(1);
+    let mut status = child.try_wait()?;
+    while status.is_none() && Instant::now() < deadline {
+        std::thread::sleep(Duration::from_millis(20));
+        status = child.try_wait()?;
+    }
+    child.killer().kill_tree()?;
+    actor.shutdown();
+    Ok(status.is_some_and(|status| status.success()))
+}
+
+/// The probes run at once, and an interactive bash that finds another in the terminal's foreground stops its whole
+/// process group: each has to run without the installer's terminal. The installer is a job of a shell, as the kernel
+/// does not stop the group of a session leader.
+#[cfg(unix)]
+#[test]
+fn an_install_in_a_terminal_outlives_the_job_control_of_a_bash_login_shell() {
+    let dir = tempfile::tempdir().unwrap();
+    let (home, probes) = (dir.path().join("home"), dir.path().join("probes"));
+    fs::create_dir_all(&home).unwrap();
+    let shell = dir.path().join("login-shell");
+    let script = format!(
+        "#!/bin/sh\nif (: </dev/tty) 2>/dev/null; then echo terminal; else echo none; fi >>'{}'\nexec bash \"$@\"\n",
+        probes.display()
+    );
+    write_executable(&shell, &script).unwrap();
+    // The script ends in a test, as dash's `exit` returns 0 while a job is stopped.
+    let mut command = ngterm_pty::Command::new("/bin/sh")
+        .args(["-c", "set -m; \"$0\" --install-agent-hooks; test $? -eq 0"])
+        .arg(support::binary())
+        .env_clear()
+        .env("HOME", &home)
+        .env("NGTERM_STATE_DIR", dir.path().join("state"))
+        .env("SHELL", &shell)
+        .env("PATH", "/usr/bin:/bin");
+    if let Some(profile) = std::env::var_os("LLVM_PROFILE_FILE") {
+        command = command.env("LLVM_PROFILE_FILE", profile);
+    }
+
+    assert!(
+        succeeds_in_a_terminal(&command).unwrap(),
+        "the install stopped or failed"
+    );
+    assert_eq!(fs::read_to_string(&probes).unwrap(), "none\nnone\n");
+    assert!(home.join(".claude/settings.json").is_file());
 }
 
 #[test]

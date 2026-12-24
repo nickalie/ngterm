@@ -10,10 +10,12 @@
 
 use std::collections::HashMap;
 use std::hash::BuildHasher;
-use std::io::Read;
 use std::path::{Component, Path, PathBuf};
-use std::process::{Command, ExitStatus, Stdio};
-use std::time::{Duration, Instant};
+#[cfg(not(windows))]
+use std::process::ExitStatus;
+use std::time::Duration;
+
+use super::login_shell::{self, PROBE_TIMEOUT};
 
 /// A supported `OpenCode` major version, each with its own plugin entry point.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -186,9 +188,6 @@ pub struct Probe {
     pub copilot_home: Option<PathBuf>,
 }
 
-/// How long the probe waits for the login shell.
-const PROBE_TIMEOUT: Duration = Duration::from_secs(3);
-
 /// Runs `opencode --version` in the user's interactive login shell (`$SHELL`, else `/bin/sh`), with
 /// `NGTERM_SESSION_ID` dropped, reading the exported `HOME`, `PWD`, `OPENCODE_CONFIG_DIR`, `XDG_CONFIG_HOME`,
 /// `CODEX_HOME` and `COPILOT_HOME` through a POSIX hop first, so a version that fails still reports where `OpenCode` 2
@@ -217,11 +216,6 @@ pub fn detect_with_timeout<H: BuildHasher>(
 /// The probe through the login shell.
 #[cfg(not(windows))]
 fn probe(environment: &HashMap<String, String>, fallback_home: &str, timeout: Duration) -> Option<Probe> {
-    let shell = environment
-        .get("SHELL")
-        .filter(|shell| !shell.is_empty())
-        .cloned()
-        .unwrap_or_else(|| "/bin/sh".to_owned());
     let marker = format!("ngterm-opencode-version-{}", uuid::Uuid::new_v4());
     // `printf` is the POSIX shell's builtin, not upstream's `/usr/bin/printf`, which NixOS and Guix do not have
     let command = format!(
@@ -230,8 +224,7 @@ fn probe(environment: &HashMap<String, String>, fallback_home: &str, timeout: Du
          \"${{COPILOT_HOME-}}\"; \
          exec /usr/bin/env opencode --version"
     );
-    let hop = format!("exec /bin/sh -c {}", super::hooks_config::shell_quote(&command));
-    let (stdout, status) = run_with_timeout(&shell, &["-ilc", &hop], environment, timeout)?;
+    let (stdout, status) = login_shell::run(&command, environment, timeout)?;
     parse_probe(&stdout, &marker, status, fallback_home)
 }
 
@@ -245,7 +238,8 @@ fn probe(environment: &HashMap<String, String>, fallback_home: &str, timeout: Du
             .find(|(key, _)| key.eq_ignore_ascii_case(name))
             .map(|(_, value)| value.as_str())
     };
-    let (stdout, status) = run_with_timeout("cmd.exe", &["/D", "/C", "opencode", "--version"], environment, timeout)?;
+    let (stdout, status) =
+        login_shell::run_with_timeout("cmd.exe", &["/D", "/C", "opencode", "--version"], environment, timeout)?;
     let home = var("USERPROFILE")
         .filter(|home| !home.is_empty())
         .unwrap_or(fallback_home);
@@ -292,62 +286,6 @@ fn parse_probe(stdout: &str, marker: &str, status: Option<ExitStatus>, fallback_
         codex_home: status.and_then(|_| super::hooks_config::codex_home(Some(codex_home), Some(Path::new(pwd)))),
         copilot_home: status.and_then(|_| super::hooks_config::copilot_home(Some(copilot_home), Some(Path::new(pwd)))),
     })
-}
-
-/// Runs `program args` with `environment`, stdin closed, stderr dropped, killing it past `timeout`: its
-/// stdout and its exit status (`None` when it timed out); `None` when it could not start.
-fn run_with_timeout(
-    program: &str,
-    args: &[&str],
-    environment: &HashMap<String, String>,
-    timeout: Duration,
-) -> Option<(String, Option<ExitStatus>)> {
-    let mut command = Command::new(program);
-    #[cfg(windows)]
-    std::os::windows::process::CommandExt::creation_flags(
-        &mut command,
-        windows_sys::Win32::System::Threading::CREATE_NO_WINDOW,
-    );
-    let mut child = command
-        .args(args)
-        .env_clear()
-        .envs(environment)
-        .stdin(Stdio::null())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::null())
-        .spawn()
-        .ok()?;
-    let mut stdout = child.stdout.take()?;
-    let reader = std::thread::spawn(move || {
-        let mut bytes = Vec::new();
-        let _ = stdout.read_to_end(&mut bytes);
-        bytes
-    });
-    let deadline = Instant::now() + timeout;
-    let status = loop {
-        match child.try_wait() {
-            Ok(Some(status)) => break Some(status),
-            Ok(None) if Instant::now() < deadline => std::thread::sleep(Duration::from_millis(20)),
-            _ => {
-                let _ = child.kill();
-                let _ = child.wait();
-                break None;
-            }
-        }
-    };
-    // a grandchild holding the pipe open past the kill would block the read: give it a bounded wait
-    let bytes = join_with_deadline(reader, Instant::now() + Duration::from_millis(500)).unwrap_or_default();
-    Some((String::from_utf8_lossy(&bytes).into_owned(), status))
-}
-
-fn join_with_deadline(handle: std::thread::JoinHandle<Vec<u8>>, deadline: Instant) -> Option<Vec<u8>> {
-    while !handle.is_finished() {
-        if Instant::now() >= deadline {
-            return None;
-        }
-        std::thread::sleep(Duration::from_millis(10));
-    }
-    handle.join().ok()
 }
 
 #[cfg(test)]

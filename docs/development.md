@@ -796,6 +796,14 @@ and how this build does it where the OS matters:
   background work would keep active. agy has no hook for an approval prompt or for its exit, so an approval shows
   as active, and an agy that quits while background work holds the session leaves it active until Esc, Ctrl-C or
   a status clear.
+- Agent status hooks (v0.46): Claude Code's `Interrupt` event sets the pane to idle, also for a cancel that no key in
+  the pane made. The event exists from Claude Code 2.1.335. Claude Code 2.1.100 and older ignore a whole
+  `settings.json` that names an unknown event, so the installer adds the hook only when `claude --version` says 2.1.101
+  or later. It reads the version in the login shell, or through `cmd.exe` on Windows, which finds `claude.cmd`
+  (`crates/ngterm-app/src/integrations/claude_version.rs`). The report says when the hook was not added: install again
+  after an upgrade of Claude Code. An entry of an earlier install stays. An agy event with an empty `lastUserInput`
+  comes from a subagent: its `active` changes only an idle row, but its finish still shows completed. The package also
+  holds `ngterm-claude-question.sh`, which no hook calls yet.
 - GitHub Copilot CLI status hooks (v0.45): when the Copilot root exists (`COPILOT_HOME`, from the process or the
   login-shell probe, else `~/.copilot`; a missing `COPILOT_HOME` gets no fallback), the installer writes the hooks
   file `hooks/ngterm-status.json` there (upstream's name is `agterm-status.json`). It rewrites that file only while

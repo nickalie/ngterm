@@ -80,7 +80,12 @@ impl Home {
     }
 
     fn install_hooks(&self, start: &OpenCodeStart, probe: Option<&Probe>) -> hooks::HooksOutcome {
-        hooks::apply(&hooks::plan(&self.env, start, probe).unwrap()).unwrap()
+        hooks::apply(&hooks::plan(&self.env, start, probe, None).unwrap()).unwrap()
+    }
+
+    /// An install beside a Claude Code whose `--version` prints `version`.
+    fn install_for_claude(&self, version: Option<&str>) -> hooks::HooksOutcome {
+        hooks::apply(&hooks::plan(&self.env, &no_opencode(self), None, version).unwrap()).unwrap()
     }
 }
 
@@ -96,7 +101,7 @@ fn the_plan_detects_each_agent_and_writes_nothing() {
     home.write(".bashrc", "export FOO=1\n");
     let before = home.snapshot();
 
-    let plan = hooks::plan(&home.env, &no_opencode(&home), None).unwrap();
+    let plan = hooks::plan(&home.env, &no_opencode(&home), None, None).unwrap();
 
     assert_eq!(home.snapshot(), before, "planning writes nothing");
     assert!(!home.path(".config/ngterm").exists());
@@ -299,6 +304,88 @@ fn assert_fresh_install_files(home: &Home) {
     );
 }
 
+/// Upstream's `installGatesTheInterruptHookOnClaudeVersion`: a Claude Code that would ignore the whole settings file, or
+/// one whose version is unknown, gets no `Interrupt` hook, and the report says so without a warning.
+#[test]
+fn the_install_gates_the_interrupt_hook_on_claude_codes_version() {
+    for (version, skipped) in [
+        (Some("2.1.335 (Claude Code)"), false),
+        (Some("2.1.100 (Claude Code)"), true),
+        (None, true),
+    ] {
+        let home = Home::new();
+        let outcome = home.install_for_claude(version);
+        assert_eq!(outcome.interrupt_skipped, skipped, "{version:?}");
+        assert!(!outcome.is_warning(), "{version:?}");
+        let settings = home.read(".claude/settings.json");
+        assert_eq!(settings.contains("\"Interrupt\""), !skipped, "{version:?}: {settings}");
+        let text = outcome.text();
+        let line = text
+            .lines()
+            .find(|line| line.starts_with("Claude Code hooks merged"))
+            .unwrap();
+        let expected = if skipped {
+            "Claude Code hooks merged into ~/.claude/settings.json; the interrupt hook was not added, since it needs \
+             Claude Code 2.1.101 or later on your PATH. Run this again after upgrading Claude Code or putting it on PATH."
+        } else {
+            "Claude Code hooks merged into ~/.claude/settings.json."
+        };
+        assert_eq!(line, expected, "{version:?}");
+    }
+}
+
+/// Upstream's `unreadVersionKeepsAnInterruptHookAnEarlierInstallAdded`.
+#[test]
+fn an_unread_version_keeps_the_interrupt_hook_of_an_earlier_install() {
+    let home = Home::new();
+    home.install_for_claude(Some("2.1.335 (Claude Code)"));
+    let before = home.read(".claude/settings.json");
+    let outcome = home.install_for_claude(None);
+    assert!(!outcome.interrupt_skipped);
+    assert!(!outcome.text().contains("interrupt hook"), "{}", outcome.text());
+    assert_eq!(home.read(".claude/settings.json"), before);
+}
+
+/// Upstream's `unreadVersionReportsTheSkipBesideAnInterruptHookOfTheUsersOwn` and
+/// `skippedSettingsMergeDoesNotReportTheInterruptSkip`.
+#[test]
+fn the_interrupt_skip_is_reported_beside_a_users_hook_but_not_for_a_refused_file() {
+    let home = Home::new();
+    home.write(
+        ".claude/settings.json",
+        r#"{"hooks":{"Interrupt":[{"hooks":[{"type":"command","command":"/usr/local/bin/notify"}]}]}}"#,
+    );
+    let outcome = home.install_for_claude(None);
+    assert!(outcome.interrupt_skipped);
+    assert!(outcome.text().contains("the interrupt hook was not added"));
+    assert!(home.read(".claude/settings.json").contains("/usr/local/bin/notify"));
+
+    let refused = Home::new();
+    refused.write(".claude/settings.json", "not json");
+    let outcome = refused.install_for_claude(None);
+    assert!(outcome.settings_skipped && outcome.is_warning());
+    assert!(!outcome.interrupt_skipped);
+}
+
+/// The question adapter goes in with `ngtermctl` baked in, and nothing calls it yet.
+#[test]
+fn the_question_adapter_is_installed_but_not_registered() {
+    let home = Home::new();
+    home.install_for_claude(Some("2.1.335 (Claude Code)"));
+    let script = home
+        .path(".config/ngterm/agent-status")
+        .join(config::CLAUDE_QUESTION_NAME);
+    #[cfg(unix)]
+    assert_eq!(files::posix_mode(&script).unwrap() & 0o111, 0o111);
+    let tool = hooks::shell_path(&home.env.bundled_cli.clone().unwrap());
+    assert!(
+        fs::read_to_string(&script)
+            .unwrap()
+            .contains(&format!("  NGTERMCTL='{tool}'"))
+    );
+    assert!(!home.read(".claude/settings.json").contains("claude-question"));
+}
+
 /// Managed-marker idempotence: a second install finds its own markers and leaves every file as it was.
 #[test]
 fn a_second_install_changes_nothing() {
@@ -310,7 +397,7 @@ fn a_second_install_changes_nothing() {
     home.install_hooks(&no_opencode(&home), None);
     let after_first = home.snapshot();
 
-    let plan = hooks::plan(&home.env, &no_opencode(&home), None).unwrap();
+    let plan = hooks::plan(&home.env, &no_opencode(&home), None, None).unwrap();
     assert_eq!(plan.claude, ClaudePlan::Current);
     assert_eq!(plan.codex, CodexPlan::Current);
     assert_eq!(plan.pi, PiPlan::Current);
@@ -330,7 +417,7 @@ fn omp_extension_install_is_marker_owned_idempotent_and_independent_of_pi() {
     home.mkdir(".omp/agent");
     home.mkdir(".pi/agent");
 
-    let plan = hooks::plan(&home.env, &no_opencode(&home), None).unwrap();
+    let plan = hooks::plan(&home.env, &no_opencode(&home), None, None).unwrap();
     assert!(matches!(&plan.omp, OmpPlan::Install(_)));
     assert!(matches!(&plan.pi, PiPlan::Install(_)));
     let first = hooks::apply(&plan).unwrap();
@@ -340,7 +427,7 @@ fn omp_extension_install_is_marker_owned_idempotent_and_independent_of_pi() {
     assert_eq!(home.read(".omp/agent/extensions/ngterm-status.ts"), bundled);
 
     let after_first = home.snapshot();
-    let plan = hooks::plan(&home.env, &no_opencode(&home), None).unwrap();
+    let plan = hooks::plan(&home.env, &no_opencode(&home), None, None).unwrap();
     assert_eq!(plan.omp, OmpPlan::Current);
     let second = hooks::apply(&plan).unwrap();
     assert_eq!(second.omp, OmpResult::AlreadyConfigured);
@@ -350,7 +437,7 @@ fn omp_extension_install_is_marker_owned_idempotent_and_independent_of_pi() {
         ".omp/agent/extensions/ngterm-status.ts",
         "// ngterm-omp-status-extension\nold\n",
     );
-    let updated = hooks::plan(&home.env, &no_opencode(&home), None).unwrap();
+    let updated = hooks::plan(&home.env, &no_opencode(&home), None, None).unwrap();
 
     assert!(matches!(&updated.omp, OmpPlan::Install(_)));
     assert_eq!(hooks::apply(&updated).unwrap().omp, OmpResult::Installed);
@@ -361,14 +448,14 @@ fn omp_extension_install_is_marker_owned_idempotent_and_independent_of_pi() {
 fn omp_extension_skips_absent_config_and_preserves_user_owned_files() {
     let home = Home::new();
     assert_eq!(
-        hooks::plan(&home.env, &no_opencode(&home), None).unwrap().omp,
+        hooks::plan(&home.env, &no_opencode(&home), None, None).unwrap().omp,
         OmpPlan::NoOmp
     );
 
     home.mkdir(".omp/agent");
     let user_file = "export default () => {}\n";
     home.write(".omp/agent/extensions/ngterm-status.ts", user_file);
-    let plan = hooks::plan(&home.env, &no_opencode(&home), None).unwrap();
+    let plan = hooks::plan(&home.env, &no_opencode(&home), None, None).unwrap();
     assert_eq!(plan.omp, OmpPlan::UserOwned);
     assert_eq!(hooks::apply(&plan).unwrap().omp, OmpResult::UserOwned);
     assert_eq!(home.read(".omp/agent/extensions/ngterm-status.ts"), user_file);
@@ -381,14 +468,14 @@ fn omp_extension_reports_unreadable_and_write_failed_files() {
     let unreadable = Home::new();
     unreadable.mkdir(".omp/agent");
     unreadable.mkdir(".omp/agent/extensions/ngterm-status.ts");
-    let plan = hooks::plan(&unreadable.env, &no_opencode(&unreadable), None).unwrap();
+    let plan = hooks::plan(&unreadable.env, &no_opencode(&unreadable), None, None).unwrap();
     assert_eq!(plan.omp, OmpPlan::Unreadable);
     assert_eq!(hooks::apply(&plan).unwrap().omp, OmpResult::Unreadable);
 
     let write_failed = Home::new();
     write_failed.mkdir(".omp/agent");
     write_failed.write(".omp/agent/extensions", "blocks extension directory");
-    let plan = hooks::plan(&write_failed.env, &no_opencode(&write_failed), None).unwrap();
+    let plan = hooks::plan(&write_failed.env, &no_opencode(&write_failed), None, None).unwrap();
     assert!(matches!(&plan.omp, OmpPlan::Install(_)));
     assert_eq!(hooks::apply(&plan).unwrap().omp, OmpResult::WriteFailed);
 }
@@ -423,8 +510,14 @@ fn without_restore_hooks(json: &str) -> String {
 fn install_before_the_rename(home: &Home, dir: &Path) {
     let dir = hooks::shell_path(dir);
     // the installs from before the rename were upstream's, in the POSIX form
-    let (claude, _) =
-        config::merge_claude_settings_in(config::HookForm::Posix, Some("{\"model\": \"opus\"}\n"), &dir, &[]).unwrap();
+    let (claude, _) = config::merge_claude_settings_in(
+        config::HookForm::Posix,
+        Some("{\"model\": \"opus\"}\n"),
+        &dir,
+        &[],
+        false,
+    )
+    .unwrap();
     home.write(
         ".claude/settings.json",
         &before_the_rename(&without_restore_hooks(&claude)),
@@ -548,7 +641,7 @@ fn assert_moved_onto_the_current_names(home: &Home, ours: bool) {
 /// A second install over what the first left finds everything current and changes nothing.
 fn assert_a_second_run_changes_nothing(home: &Home, start: &OpenCodeStart) {
     let after_first = home.snapshot();
-    let plan = hooks::plan(&home.env, start, None).unwrap();
+    let plan = hooks::plan(&home.env, start, None, None).unwrap();
     assert_eq!(plan.claude, ClaudePlan::Current);
     assert_eq!(plan.codex, CodexPlan::Current);
     assert_eq!(plan.pi, PiPlan::Current);
@@ -791,11 +884,9 @@ fn a_skipped_rc_file_alone_makes_the_install_a_warning() {
     let clean = Home::new();
     let outcome = clean.install_hooks(&no_opencode(&clean), None);
     assert!(outcome.rcs_skipped.is_empty() && !outcome.is_warning());
-    assert!(
-        outcome
-            .text()
-            .contains("The source line was added to ~/.zshrc, ~/.bashrc (and")
-    );
+    assert!(outcome.text().contains(
+        "\nThe source line is in ~/.zshrc and ~/.bashrc (and ~/.config/fish/config.fish if ~/.config/fish exists).\n"
+    ));
     assert!(!outcome.text().contains("Except"));
 }
 
@@ -803,7 +894,7 @@ fn a_skipped_rc_file_alone_makes_the_install_a_warning() {
 fn a_failed_write_names_the_path_it_stopped_on() {
     let home = Home::new();
     home.write(".config/ngterm", "a file where the directory should be");
-    let plan = hooks::plan(&home.env, &no_opencode(&home), None).unwrap();
+    let plan = hooks::plan(&home.env, &no_opencode(&home), None, None).unwrap();
     let err = hooks::apply(&plan).unwrap_err();
     let script_dir = home.path(".config/ngterm/agent-status");
     assert!(
@@ -837,7 +928,7 @@ fn a_read_only_agent_config_stops_the_install_and_stays_as_it_was() {
         let path = home.path(config);
         set_read_only(&path, true);
 
-        let result = hooks::apply(&hooks::plan(&home.env, &no_opencode(&home), None).unwrap());
+        let result = hooks::apply(&hooks::plan(&home.env, &no_opencode(&home), None, None).unwrap());
         set_read_only(&path, false);
 
         assert_eq!(
@@ -1081,7 +1172,7 @@ fn opencode_v2_without_a_known_directory_or_skipped_writes_nothing() {
 fn a_build_without_the_package_fails_before_writing() {
     let mut home = Home::new();
     home.env.agent_status = None;
-    let err = hooks::plan(&home.env, &no_opencode(&home), None).unwrap_err();
+    let err = hooks::plan(&home.env, &no_opencode(&home), None, None).unwrap_err();
     assert_eq!(err.0, "The agent-status scripts are not bundled in this build.");
     assert!(home.snapshot().is_empty());
 }
