@@ -881,6 +881,7 @@ pub fn relay(page: Uuid, body: String, reply: u64) {
 /// picture and a PDF page's file, local or another machine's, are served once from what the load staged
 /// (`Page::serve_staged`).
 fn replica_read(page_id: Uuid, uri: &str, reply: ReadReply) {
+    tracing::warn!(page = %page_id, uri, "PROBE scheme read");
     if let Some(page) = page(page_id).filter(|page| page.serves_staged()) {
         return respond(reply, page.serve_staged(uri));
     }
@@ -934,6 +935,7 @@ fn serve_linked(path: Option<String>, grant: ngterm_core::html::markdown_page::M
 /// `MarkdownPageSource.replicaLinkSource`): built on a worker from that machine's file, read through the core's page
 /// channel on the main loop, where that machine judges it against its grant; a read naming another page fails unread.
 fn serve_replica_linked(page_id: Uuid, path: Option<String>, reply: ReadReply) {
+    tracing::warn!(page = %page_id, ?path, "PROBE linked read");
     let Some(path) = path else {
         return respond(reply, Err(policy::NOT_THIS_PAGE.to_owned()));
     };

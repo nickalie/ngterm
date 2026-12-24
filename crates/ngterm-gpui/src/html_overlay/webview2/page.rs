@@ -831,6 +831,7 @@ impl Page {
     /// Whether `navigation` goes ahead, answered at once (module docs).
     pub fn allows(&self, navigation: &Navigation) -> bool {
         let allowed = self.decides(navigation);
+        tracing::warn!(page = %self.id, ?navigation, allowed, held = ?self.state.try_borrow().ok().map(|s| s.link_read), "PROBE decides");
         if allowed && navigation.main_frame && !navigation.redirect {
             self.link_superseded(navigation);
         }
@@ -889,6 +890,7 @@ impl Page {
     pub(super) fn link_read(&self, navigation: u64, path: String, uri: &str, result: Result<String, String>) {
         {
             let mut state = self.state.borrow_mut();
+            tracing::warn!(page = %self.id, navigation, held = ?state.link_read, path, uri, error = ?result.as_ref().err(), "PROBE link_read");
             if !state.active() || state.link_read != Some(navigation) {
                 return;
             }
@@ -1102,6 +1104,7 @@ impl Page {
     /// commits (a response with no document) leaves the shown document, whose end settles the load; an end that is
     /// not a success leaves that document in place rather than failing the load.
     fn completed(&self, id: u64, success: bool, status: i32, http: i32) {
+        tracing::warn!(page = %self.id, id, success, status, http, "PROBE completed");
         let end = End { success, status, http };
         let settled = {
             let mut state = self.state.borrow_mut();
@@ -1482,6 +1485,7 @@ impl Page {
     }
 
     fn report_load(&self, load: HtmlLoadState, error: Option<String>) {
+        tracing::warn!(page = %self.id, ?load, ?error, "PROBE load state");
         let id = self.id;
         post(&self.poster, move |state: &mut AppState| {
             if state.core.set_html_load_state(id, load, error) {

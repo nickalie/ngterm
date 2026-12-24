@@ -966,7 +966,9 @@ impl PageServeStream {
             self.transfer_snapshot(id, snapshot);
             return;
         }
-        if let Some(resource) = content(path, &self.source, self.links.as_ref()) {
+        let probed = content(path, &self.source, self.links.as_ref());
+        tracing::warn!(path, source = ?self.source, links = ?self.links, served = ?probed, "PROBE origin transfer");
+        if let Some(resource) = probed {
             self.transfer_content(id, &resource);
             return;
         }
