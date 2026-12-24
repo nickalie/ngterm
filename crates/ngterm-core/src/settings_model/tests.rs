@@ -650,6 +650,21 @@ fn the_terminal_input_source_persists_and_off_removes_the_key() {
 }
 
 #[test]
+fn the_input_source_mode_persists_and_lock_removes_the_key() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut core = persisted_core(dir.path());
+    core.write_settings_config();
+    let set = SettingsChange::InputSourceMode;
+    assert!(core.change_settings(set(InputSourceMode::SwitchOnFocus)));
+    assert!(!core.take_config_reload());
+    let stored = SettingsStore::new(dir.path()).load();
+    assert_eq!(stored.input_source_mode.as_deref(), Some("switchOnFocus"));
+    assert!(core.change_settings(set(InputSourceMode::Lock)));
+    let text = std::fs::read_to_string(SettingsStore::new(dir.path()).path()).unwrap();
+    assert!(!text.contains("inputSourceMode"), "{text}");
+}
+
+#[test]
 fn the_restore_mode_is_saved_for_the_next_launch() {
     let dir = tempfile::tempdir().unwrap();
     let mut core = persisted_core(dir.path());

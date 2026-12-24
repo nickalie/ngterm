@@ -1,11 +1,12 @@
-//! Key Mapping: the keyboard layout held while ngterm has the keyboard (`crate::input_source`), the config
+//! Key Mapping: the keyboard layout while ngterm has the keyboard and its mode (`crate::input_source`), the config
 //! directory holding `keymap.conf` and `hooks.conf` (Choose…, and Use Default while one is set), and each file's
 //! diagnostics with its Reload (upstream's `KeyMappingSettingsView`).
 
+use ngterm_core::persist::settings::InputSourceMode;
 use ngterm_core::settings_model::SettingsChange;
 
 use super::Snapshot;
-use super::form::{Action, Control, Item, Picker, Run, Section};
+use super::form::{Action, Control, Item, Picker, Run, Section, picker};
 use crate::folder_chooser::FolderRequest;
 
 /// The page's sections.
@@ -29,9 +30,9 @@ pub fn sections(snapshot: &Snapshot) -> Vec<Section> {
     ]
 }
 
-/// "Lock in ngterm": Off first, then the layouts the system can select, then a saved layout it no longer can,
+/// "Layout in ngterm": Off first, then the layouts the system can select, then a saved layout it no longer can,
 /// as "<id> (unavailable)", so the picker still shows the stored choice; disabled with the reason where this desktop
-/// has no way to switch layouts.
+/// has no way to switch layouts. Then its "Mode", which takes input only while a layout is chosen.
 fn keyboard_layout(snapshot: &Snapshot) -> Vec<Item> {
     let layouts = &snapshot.layouts;
     let saved = snapshot.settings.terminal_input_source.clone();
@@ -48,14 +49,25 @@ fn keyboard_layout(snapshot: &Snapshot) -> Vec<Item> {
     {
         options.push((format!("{id} (unavailable)"), Some(id.to_owned())));
     }
-    let picker = Picker::new(options, &saved, SettingsChange::TerminalInputSource);
+    let layout = Picker::new(options, &saved, SettingsChange::TerminalInputSource);
     let mut items = vec![
         Item::new(
             "settings-terminal-input-source",
-            "Lock in ngterm",
-            Control::Picker(picker),
+            "Layout in ngterm",
+            Control::Picker(layout),
         )
         .enabled(layouts.unavailable.is_none()),
+        picker(
+            "settings-input-source-mode",
+            "Mode",
+            &InputSourceMode::ALL
+                .iter()
+                .map(|mode| (mode.display_name(), *mode))
+                .collect::<Vec<_>>(),
+            &snapshot.settings.effective_input_source_mode(),
+            SettingsChange::InputSourceMode,
+        )
+        .enabled(layouts.unavailable.is_none() && saved.is_some()),
     ];
     if let Some(reason) = &layouts.unavailable {
         items.push(Item::hint("settings-terminal-input-source-unavailable", reason.clone()));
