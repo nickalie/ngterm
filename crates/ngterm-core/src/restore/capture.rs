@@ -174,15 +174,15 @@ impl<'a> ForegroundReader<'a> {
     }
 
     /// Whether a shutdown ended the sampled program of pane `role`, which the exit capture that started at `quit` found
-    /// gone. Only the shell knows how it ended: `None` until it tells. An end after `quit` is not one by the user, and a
-    /// shell that is gone too tells nothing.
+    /// gone. Only the shell knows how it ended: `None` until it tells. An end after `quit` is not one by the user. A
+    /// shell that reported the start and is gone too ended before it could tell; one that reports nothing proves nothing.
     pub(crate) fn was_shut_down(&self, session: &Session, role: StatusPane, quit: Instant) -> Option<bool> {
         let Some(line) = session.sample_line(role) else {
             return Some(false);
         };
         let Some(end) = line.end else {
             let shell_ended = self.group_of(session.pane_slot(role).get()?).is_none();
-            return shell_ended.then_some(true);
+            return (line.started.is_some() && shell_ended).then_some(true);
         };
         Some(end.at > quit || session.sample_was_stopped(role, quit))
     }

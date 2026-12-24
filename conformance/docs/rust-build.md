@@ -887,8 +887,8 @@ has the row. Upstream drops the row at once. While the app runs, the row closes 
 
 A program that the user typed, and that a shutdown ended before the quit capture, keeps its saved command
 (`ngterm-core`'s `model/foreground_sample.rs`). The exit code that the shell integration reports tells such an end from
-one by the user. The replay script of a live pane reports it too (`live/replay.rs`), which upstream's does not. Upstream
-writes over the command, and the program does not run again.
+one by the user. The replay script of a live zsh, bash or fish pane reports it too (`live/replay.rs`), which upstream's
+does not. Upstream writes over the command, and the program does not run again.
 
 `session restore --if-pin TEXT` (`before` on the wire) leaves a pin without TEXT in it as it is, and answers ok. The
 Codex, Claude Code and Pi hooks use it. `session restore --ended AGENT` (mode `ended` on the

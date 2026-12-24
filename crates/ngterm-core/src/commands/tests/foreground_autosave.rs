@@ -724,6 +724,55 @@ fn a_command_whose_end_no_shell_reports_does_not_stay_saved() {
     assert_eq!(pane.quits(Duration::ZERO), None);
 }
 
+/// The user ended the program in a shell that reports nothing, and the shutdown ends that shell while the quit waits.
+#[test]
+fn a_shell_that_reports_nothing_proves_no_shutdown_when_it_ends() {
+    let mut pane = typed();
+    pane.line.set(CommandLine::default());
+    pane.app.pass();
+    pane.foreground(SHELL);
+    let (terminal, reads) = (pane.terminal.clone(), Cell::new(0));
+    pane.terminal.set_command_line(move || {
+        reads.set(reads.get() + 1);
+        if reads.get() == 3 {
+            terminal.set_foreground_pid(None);
+        }
+        CommandLine::default()
+    });
+    assert_eq!(pane.quits(Duration::ZERO), None);
+}
+
+#[test]
+fn a_pass_in_a_live_pane_keeps_a_command_that_a_shutdown_ended() {
+    for (code, stays) in [(143, true), (130, false)] {
+        let (mut app, _host, _resources) = live_app();
+        let started = (app.core.restore.exit_clock.0)();
+        let line = Rc::new(Cell::new(CommandLine {
+            started: Some(started),
+            end: None,
+        }));
+        let pane = crate::pane_env::uuid_string(app.model().pane_identity);
+        let surface = FakeSurface::new(pane).with_live_session(true);
+        let reported = Rc::clone(&line);
+        surface.probe().set_command_line(move || reported.get());
+        app.model().surface.replace(Box::new(surface));
+        app.pass();
+        assert_eq!(app.saved().foreground_command, kept(true));
+
+        let end = CommandEnd {
+            at: started,
+            code: Some(code),
+        };
+        line.set(CommandLine {
+            end: Some(end),
+            ..line.get()
+        });
+        app.table.set_terminal_foreground(SHELL, SHELL);
+        app.pass();
+        assert_eq!(app.saved().foreground_command, kept(stays), "{code}");
+    }
+}
+
 /// A report that arrives while a pass reads comes after the command that the pass read.
 #[test]
 fn a_report_overtakes_the_pass_that_reads() {
