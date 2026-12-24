@@ -117,14 +117,15 @@ def _says(text, *lines):
 
 @pytest.fixture
 def opencode_v2(tmp_path):
-    """A directory with an `opencode` of version 2."""
+    """A directory with an `opencode` of version 2, and a `claude` that takes the interrupt hook."""
     tools = tmp_path / "tools"
     tools.mkdir()
-    if WINDOWS:
-        (tools / "opencode.cmd").write_bytes(b"@echo off\r\necho 2.0.0\r\n")
-    else:
-        (tools / "opencode").write_text("#!/bin/sh\necho 2.0.0\n")
-        (tools / "opencode").chmod(0o755)
+    for name, version in (("opencode", "2.0.0"), ("claude", "2.1.335")):
+        if WINDOWS:
+            (tools / f"{name}.cmd").write_bytes(f"@echo off\r\necho {version}\r\n".encode())
+        else:
+            (tools / name).write_text(f"#!/bin/sh\necho {version}\n")
+            (tools / name).chmod(0o755)
     return tools
 
 
@@ -139,7 +140,8 @@ def _assert_hooks_merged(home):
     }
     assert settings["hooks"]["Stop"][0] == USER_CLAUDE_HOOK, settings["hooks"]["Stop"]
     assert settings["hooks"]["PreCompact"] == []
-    for event in ("UserPromptSubmit", "PostToolUse", "Stop", "PermissionRequest", "Notification", "SessionEnd"):
+    for event in ("UserPromptSubmit", "PostToolUse", "Stop", "Interrupt", "PermissionRequest", "Notification",
+                  "SessionEnd"):
         ours = [command for command in _commands(settings["hooks"][event]) if "ngterm-claude-status." in command]
         assert len(ours) == 1, (event, settings["hooks"][event])
 

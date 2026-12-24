@@ -17,7 +17,7 @@ use clap::Parser;
 #[cfg(windows)]
 use ngterm_app::integrations::cli;
 use ngterm_app::integrations::hooks::{self, OpenCodeStart};
-use ngterm_app::integrations::{Environment, InstallError, opencode, skill};
+use ngterm_app::integrations::{Environment, InstallError, claude_version, opencode, skill};
 use ngterm_core::paths::{self, ProcessEnv};
 use ngterm_core::state_lock::StateDirectoryLock;
 use ngterm_headless::{Options, relaunch};
@@ -99,7 +99,11 @@ fn install_agent_integrations(version: Option<opencode::Version>) -> Result<Inst
         .ok_or_else(|| InstallError("No home directory was found to install into.".to_owned()))?;
     // The login-shell probe must not inherit the caller's terminal identity or reach its control socket.
     env.vars.retain(|key, _| !key.starts_with("NGTERM_"));
-    let probe = opencode::detect(&env.vars, &env.home_str());
+    let (probe, claude_version) = std::thread::scope(|scope| {
+        let claude = scope.spawn(|| claude_version::detect(&env.vars));
+        let probe = opencode::detect(&env.vars, &env.home_str());
+        (probe, claude.join().ok().flatten())
+    });
     let mut results = Vec::new();
     match skill::plan(&env, probe.as_ref()) {
         Ok(plan) => {
@@ -113,7 +117,9 @@ fn install_agent_integrations(version: Option<opencode::Version>) -> Result<Inst
         None => hooks::opencode_start(&env.home, probe.as_ref()),
     };
     let opencode_skipped = start == OpenCodeStart::Ask;
-    let hooks_failed = match hooks::plan(&env, &start, probe.as_ref()).and_then(|plan| hooks::apply(&plan)) {
+    let hooks_failed = match hooks::plan(&env, &start, probe.as_ref(), claude_version.as_deref())
+        .and_then(|plan| hooks::apply(&plan))
+    {
         Ok(outcome) => {
             results.push((outcome.is_warning(), outcome.title(), outcome.text()));
             None

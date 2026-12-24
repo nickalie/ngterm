@@ -39,7 +39,7 @@ fn install_resources(sandbox: &Sandbox, ctl: &Path) -> TestResult {
         bundled_cli: Some(ctl.to_owned()),
         vars: HashMap::new(),
     };
-    let plan = hooks::plan(&environment, &hooks::opencode_start(&home, None), None).map_err(|error| error.0)?;
+    let plan = hooks::plan(&environment, &hooks::opencode_start(&home, None), None, None).map_err(|error| error.0)?;
     assert_eq!(
         hooks::apply(&plan).map_err(|error| error.0)?.omp,
         hooks::OmpResult::Installed

@@ -86,10 +86,10 @@ index 0000000..01c0f67
 +}
 diff --git a/ngterm-agy-status.ps1 b/ngterm-agy-status.ps1
 new file mode 100644
-index 0000000..e43203a
+index 0000000..b55b160
 --- /dev/null
 +++ b/ngterm-agy-status.ps1
-@@ -0,0 +1,54 @@
+@@ -0,0 +1,57 @@
 +# Antigravity CLI (agy) status adapter installed by ngterm's Help ▸ Install Agent Status Hooks command (Windows).
 +#
 +# The Windows form of ngterm-agy-status.sh, for Windows PowerShell 5.1 and PowerShell 7; that script's header holds
@@ -141,6 +141,9 @@ index 0000000..e43203a
 +  }
 +  default { exit 0 }
 +}
++
++# a subagent's hooks run in the root's process with no parent field; an empty lastUserInput is the one sign of a child
++if ($state[0] -eq 'active' -and $payload -match '"lastUserInput"\s*:\s*""') { $state += '--if-idle' }
 +
 +try { & $statusWrapper @state *> $null } catch { }
 +exit 0

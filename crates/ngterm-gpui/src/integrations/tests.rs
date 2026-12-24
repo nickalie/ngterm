@@ -32,14 +32,19 @@ use crate::modal::{answer_front_alert, front_alert};
 /// The login shell the `OpenCode` probe starts (`$SHELL -ilc <hop>`): runs the hop, reads no startup file.
 const FAKE_SHELL: &str = "#!/bin/sh\n[ \"$1\" = -ilc ] || exit 64\nexec /bin/sh -c \"$2\"\n";
 
-/// Writes an `opencode` into `bin` that prints `output` for `--version`: a POSIX script, a batch file on Windows.
+/// Writes an `opencode` into `bin` that prints `output` for `--version`.
 fn fake_opencode(bin: &Path, output: &str) {
+    fake_agent(bin, "opencode", output);
+}
+
+/// Writes an agent `name` into `bin` that prints `output` for `--version`: a POSIX script, a batch file on Windows.
+fn fake_agent(bin: &Path, name: &str, output: &str) {
     if cfg!(windows) {
         let script = format!("@echo off\r\nif not \"%~1\"==\"--version\" exit /b 2\r\necho {output}\r\n");
-        fs::write(bin.join("opencode.cmd"), script).unwrap();
+        fs::write(bin.join(format!("{name}.cmd")), script).unwrap();
     } else {
         let script = format!("#!/bin/sh\n[ \"$1\" = --version ] || exit 2\necho '{output}'\n");
-        write_executable(&bin.join("opencode"), &script).unwrap();
+        write_executable(&bin.join(name), &script).unwrap();
     }
 }
 
@@ -550,7 +555,7 @@ fn hooks_with_opencode_v1(cx: &mut VisualTestContext, home: &Home) {
     assert!(home.read(".zshrc").contains(RC_MARKER_BEGIN));
     assert!(fs::read_to_string(&v1).unwrap().contains(Version::V1.marker()));
     // read back: every step current
-    let plan = hooks::plan(&home.env(), &OpenCodeStart::Install(Version::V1), None).unwrap();
+    let plan = hooks::plan(&home.env(), &OpenCodeStart::Install(Version::V1), None, None).unwrap();
     assert_eq!(plan.claude, ClaudePlan::Current);
     assert!(plan.shell_rcs.is_empty());
     assert!(matches!(plan.opencode, OpenCodePlan::Install { contents: None, .. }));
@@ -731,6 +736,27 @@ fn run_picked_hooks(window: AnyWindowHandle, cx: &mut App) {
     run_picked(window, false, true, cx);
 }
 
+/// The hooks install reads `claude --version` where a terminal would find it: the interrupt hook goes in only for a
+/// Claude Code that takes it, and the alert says when it did not.
+#[gpui_kit::test]
+fn the_hooks_add_the_interrupt_hook_for_a_claude_code_that_takes_it(cx: &mut TestAppContext) {
+    let home = Home::new();
+    let cx = host(cx);
+    home.serve(cx);
+    start(cx, run_hooks);
+    says(&shown(cx), "the interrupt hook was not added");
+    press(cx, "OK");
+    assert!(!home.read(".claude/settings.json").contains("\"Interrupt\""));
+
+    fake_agent(&home.dir.path().join("bin"), "claude", "2.1.335 (Claude Code)");
+    start(cx, run_hooks);
+    let alert = shown(cx);
+    says(&alert, "Claude Code hooks merged into ~/.claude/settings.json.\n");
+    assert_eq!(alert.heading, "Agent Status Hooks Installed");
+    press(cx, "OK");
+    assert!(home.read(".claude/settings.json").contains("\"Interrupt\""));
+}
+
 /// The welcome's Install of both asks the login shell once, and both installers use the Codex root it exports.
 #[cfg(unix)]
 #[gpui_kit::test]
@@ -741,7 +767,8 @@ fn both_installers_of_one_start_share_the_login_shells_codex_home(cx: &mut TestA
     let probes = home.dir.path().join("probes");
     write_executable(
         &home.dir.path().join("bin/login-shell"),
-        "#!/bin/sh\necho probe >> \"$HOME/../probes\"\nexport CODEX_HOME=\"$HOME/custom codex\"\nexec /bin/sh -c \"$2\"\n",
+        "#!/bin/sh\ncase \"$2\" in\n*'opencode --version'*) echo probe >> \"$HOME/../probes\" ;;\nesac\n\
+         export CODEX_HOME=\"$HOME/custom codex\"\nexec /bin/sh -c \"$2\"\n",
     )
     .unwrap();
     let custom = home.path("custom codex");

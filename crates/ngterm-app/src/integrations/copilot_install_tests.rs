@@ -327,7 +327,7 @@ fn copilot_hooks_replace_the_cookbook_recipe_file() {
     let home = Home::new();
     home.write(COOKBOOK, COOKBOOK_FILE);
 
-    let plan = hooks::plan(&home.env, &no_opencode(&home), None).unwrap();
+    let plan = hooks::plan(&home.env, &no_opencode(&home), None, None).unwrap();
     assert!(matches!(&plan.copilot, CopilotPlan::Write(write, _) if write.backup.is_none()));
     let outcome = hooks::apply(&plan).unwrap();
     assert_eq!(outcome.copilot, CopilotResult::ReplacedCookbook);

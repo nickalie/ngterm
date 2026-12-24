@@ -167,6 +167,9 @@ pub struct HooksPlan {
     /// The `ngtermctl` baked into the wrappers; `None` keeps their `PATH` fallback.
     pub bake: Option<String>,
     pub claude: ClaudePlan,
+    /// The merged settings run none of our hooks on `Interrupt`: no readable Claude Code version that takes the event,
+    /// and no entry from an earlier install.
+    pub interrupt_skipped: bool,
     /// The rc files that gain the `source` block, with their new contents.
     pub shell_rcs: Vec<FileWrite>,
     /// The rc files that could not be read or are read-only, left untouched.
@@ -343,6 +346,8 @@ impl OpenCodeResult {
 pub struct HooksOutcome {
     pub script_dir: PathBuf,
     pub settings_skipped: bool,
+    /// The Claude Code hooks are in place without the one for `Interrupt` ([`HooksPlan::interrupt_skipped`]).
+    pub interrupt_skipped: bool,
     /// The rc files that could not be read or are read-only and did not get the `source` line.
     pub rcs_skipped: Vec<PathBuf>,
     pub codex: CodexResult,
@@ -402,6 +407,10 @@ impl HooksOutcome {
             "Your ~/.claude/settings.json couldn't be safely read or merged, so the Claude Code hooks were NOT added \
              (the file was left untouched). It is unreadable, not valid JSON, or has a hooks entry in a shape we don't \
              recognize. Fix it and run this again, or add the hooks manually."
+        } else if self.interrupt_skipped {
+            "Claude Code hooks merged into ~/.claude/settings.json; the interrupt hook was not added, since it needs \
+             Claude Code 2.1.101 or later on your PATH. Run this again after upgrading Claude Code or putting it on \
+             PATH."
         } else {
             "Claude Code hooks merged into ~/.claude/settings.json."
         };
@@ -725,12 +734,18 @@ fn bundled_text(path: &Path, marker: &str, what: &str) -> Result<String, Install
 }
 
 /// Plans the whole install over `env`'s home, without writing. `opencode` is where the `OpenCode` step stands after the
-/// probe and the chooser: an [`OpenCodeStart::Ask`] nobody answered counts as skipped.
+/// probe and the chooser: an [`OpenCodeStart::Ask`] nobody answered counts as skipped. `claude_version` is what
+/// `claude --version` printed ([`super::claude_version::detect`]), `None` when it could not be read.
 ///
 /// # Errors
 ///
 /// [`InstallError`] when the bundled package is missing or a step cannot be planned.
-pub fn plan(env: &Environment, opencode: &OpenCodeStart, probe: Option<&Probe>) -> Result<HooksPlan, InstallError> {
+pub fn plan(
+    env: &Environment,
+    opencode: &OpenCodeStart,
+    probe: Option<&Probe>,
+    claude_version: Option<&str>,
+) -> Result<HooksPlan, InstallError> {
     let package = env
         .agent_status
         .clone()
@@ -751,10 +766,12 @@ pub fn plan(env: &Environment, opencode: &OpenCodeStart, probe: Option<&Probe>) 
     };
     let (shell_rcs, rcs_skipped) = plan_shell_rcs(&env.home, &dir);
     let pi = plan_pi(&env.home, &package)?;
+    let (claude, interrupt_skipped) = plan_claude(&env.home, &dir, claude_version);
     let stale = legacy_leftovers(&env.home, &script_dir, &pi, &opencode);
     Ok(HooksPlan {
         bake: env.bundled_cli.as_deref().map(shell_path),
-        claude: plan_claude(&env.home, &dir),
+        claude,
+        interrupt_skipped,
         shell_rcs,
         rcs_skipped,
         codex: plan_codex(&codex_directory, &dir),
@@ -862,21 +879,29 @@ fn remove_stale<'a>(stale: impl IntoIterator<Item = &'a PathBuf>) {
     }
 }
 
-fn plan_claude(home: &Path, script_dir: &str) -> ClaudePlan {
+/// The Claude Code step, and whether its settings end up without our `Interrupt` hook.
+fn plan_claude(home: &Path, script_dir: &str, claude_version: Option<&str>) -> (ClaudePlan, bool) {
     let path = join_relative(home, ".claude/settings.json");
     let Ok(existing) = files::read_existing(&path) else {
-        return ClaudePlan::Skipped;
+        return (ClaudePlan::Skipped, false);
     };
-    let legacy = legacy_script_dir(home);
-    match config::merge_claude_settings(existing.as_deref(), script_dir, &[&shell_path(&legacy)]) {
-        Err(config::MalformedSettings) => ClaudePlan::Skipped,
-        Ok((_, false)) => ClaudePlan::Current,
-        Ok((contents, true)) => ClaudePlan::Merge(FileWrite {
+    let legacy = shell_path(&legacy_script_dir(home));
+    let writes_interrupt = config::claude_reads_unknown_hook_events(claude_version);
+    let merged = config::merge_claude_settings(existing.as_deref(), script_dir, &[&legacy], writes_interrupt);
+    let Ok((contents, changed)) = merged else {
+        return (ClaudePlan::Skipped, false);
+    };
+    let skipped = !config::claude_settings_hold_interrupt(&contents, config::HookForm::HOST, script_dir);
+    let plan = if changed {
+        ClaudePlan::Merge(FileWrite {
             path,
             contents,
             backup: existing,
-        }),
-    }
+        })
+    } else {
+        ClaudePlan::Current
+    };
+    (plan, skipped)
 }
 
 /// The rc files gaining the block: `~/.zshrc` and `~/.bashrc` always, `config.fish` only with `~/.config/fish`
@@ -1088,6 +1113,7 @@ pub fn apply(plan: &HooksPlan) -> Result<HooksOutcome, InstallError> {
     Ok(HooksOutcome {
         script_dir: plan.script_dir.clone(),
         settings_skipped,
+        interrupt_skipped: plan.interrupt_skipped,
         rcs_skipped: plan.rcs_skipped.clone(),
         codex,
         codex_home: plan.codex_home.clone(),
@@ -1102,7 +1128,7 @@ pub fn apply(plan: &HooksPlan) -> Result<HooksOutcome, InstallError> {
 
 /// Copies the package over the script directory and bakes `ngtermctl` into every script that runs it: the generic and
 /// Codex wrappers, the restore adapter, the Claude status adapter (its `ngtermctl agent hook` call) and the mail
-/// adapter, in both their forms.
+/// adapter, in both their forms, and the question adapter.
 fn install_package(plan: &HooksPlan) -> Result<(), InstallError> {
     files::copy_tree(&plan.package, &plan.script_dir).map_err(failed("install the scripts into", &plan.script_dir))?;
     let Some(tool) = &plan.bake else {
@@ -1116,6 +1142,7 @@ fn install_package(plan: &HooksPlan) -> Result<(), InstallError> {
         (config::RESTORE_WRAPPER_NAME, posix),
         (config::CLAUDE_WRAPPER_NAME, posix),
         (config::MAIL_WRAPPER_NAME, posix),
+        (config::CLAUDE_QUESTION_NAME, posix),
         (config::WINDOWS_WRAPPER_NAME, powershell),
         (config::WINDOWS_RESTORE_WRAPPER_NAME, powershell),
         (config::WINDOWS_CLAUDE_WRAPPER_NAME, powershell),

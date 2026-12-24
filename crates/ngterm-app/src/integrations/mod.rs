@@ -134,10 +134,12 @@
 //!   All are patches over upstream's tree (`build/patches/skill-ngterm`). Markdown renderer assets are synchronized
 //!   separately by `scripts/sync-markdown-resources.py` into `resources/markdown`.
 
+pub mod claude_version;
 pub mod cli;
 pub mod files;
 pub mod hooks;
 pub mod hooks_config;
+mod login_shell;
 pub mod opencode;
 pub mod skill;
 
