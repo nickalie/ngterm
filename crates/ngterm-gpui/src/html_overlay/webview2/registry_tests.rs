@@ -606,6 +606,7 @@ fn a_web_views_reports_and_policy_reach_its_page_through_the_pump(cx: &mut TestA
         uri: "https://example.invalid/other".to_owned(),
         main_frame: true,
         user: false,
+        reload: false,
         redirect: false,
         id: 1,
     };

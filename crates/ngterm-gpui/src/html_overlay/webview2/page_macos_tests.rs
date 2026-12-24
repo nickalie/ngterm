@@ -58,6 +58,7 @@ fn refused(id: u64) -> Report {
             uri: OUTSIDE.to_owned(),
             main_frame: true,
             user: false,
+            reload: false,
             redirect: false,
             id,
         },

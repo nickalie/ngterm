@@ -1576,6 +1576,7 @@ fn local_protocol_pages(parent: isize, environment: &ICoreWebView2Environment, d
             .any(|uri| uri == &format!("ngterm-page://{page}/document.html"))
     );
     a_history_step_is_not_the_users(&native, &reports);
+    a_reload_at_an_anchor_is_the_users_reload(&native, &reports);
     main_script(
         &native,
         "let a = document.createElement('a'); a.href = URL.createObjectURL(new Blob(['download'], {type:'application/octet-stream'})); a.download = 'never-saved.txt'; a.click()",
@@ -1597,6 +1598,30 @@ fn a_history_step_is_not_the_users(native: &Native, reports: &Rc<RefCell<Vec<Rep
             "{started:?}"
         );
         take_report(reports, |r| matches!(r, Report::Completed { .. }));
+    }
+}
+
+/// A reload at an anchor names the shown address with its fragment, as a click on that anchor does: its kind tells it.
+fn a_reload_at_an_anchor_is_the_users_reload(native: &Native, reports: &Rc<RefCell<Vec<Report>>>) {
+    main_script(native, "location.hash = 'part'");
+    take_report(reports, |r| matches!(r, Report::Source(uri) if uri.ends_with("#part")));
+    reports.borrow_mut().clear();
+    native.reload();
+    let started = take_report(reports, |r| matches!(r, Report::Navigation { .. }));
+    assert!(
+        matches!(&started, Report::Navigation { navigation, .. }
+            if navigation.reload && navigation.user && navigation.uri.ends_with("#part")),
+        "{started:?}"
+    );
+    take_report(reports, |r| matches!(r, Report::Completed { .. }));
+    let Report::Navigation { navigation, .. } = &started else { unreachable!() };
+    reports.borrow_mut().clear();
+    native.load_url(&navigation.uri);
+    let begun = Instant::now();
+    pump_until(|| begun.elapsed() > std::time::Duration::from_secs(3));
+    if let Ok(log) = std::env::var("PROBE_LOG") {
+        let text = format!("reload: {started:?}\nload of the shown anchor: {:?}\n", reports.borrow());
+        std::fs::write(log, text).unwrap();
     }
 }
 
