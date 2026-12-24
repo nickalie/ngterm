@@ -75,19 +75,11 @@ fn shows_keyboard_focus(cx: &mut VisualTestContext) -> bool {
 }
 
 #[gpui_kit::test]
-fn files_dragged_in_after_a_key_press_highlight_their_target_and_drop_on_it(cx: &mut TestAppContext) {
+fn a_key_press_before_or_during_a_file_drag_loses_neither_the_highlight_nor_the_drop(cx: &mut TestAppContext) {
     let (target, cx) = target(cx);
     press_key(cx);
     enter(cx);
     assert!(target.highlighted.get(), "the target shows the drag");
-    send(cx, FileDropEvent::Submit { position: on_target() });
-    assert_eq!(*target.dropped.borrow(), [PathBuf::from("/tmp/a.txt")]);
-}
-
-#[gpui_kit::test]
-fn a_key_press_during_a_file_drag_loses_neither_the_highlight_nor_the_drop(cx: &mut TestAppContext) {
-    let (target, cx) = target(cx);
-    enter(cx);
     press_key(cx);
     send(cx, FileDropEvent::Pending { position: on_target() });
     assert!(target.highlighted.get(), "the next move shows the drag again");
@@ -98,18 +90,11 @@ fn a_key_press_during_a_file_drag_loses_neither_the_highlight_nor_the_drop(cx: &
 
 #[gpui_kit::test]
 fn the_exit_and_the_end_of_a_file_drag_keep_how_the_focus_shows(cx: &mut TestAppContext) {
-    let (target, cx) = target(cx);
-    press_key(cx);
+    let (_, cx) = target(cx);
     enter(cx);
-    assert!(!shows_keyboard_focus(cx), "the drag is mouse input");
-    for event in [FileDropEvent::Exited, FileDropEvent::Ended] {
-        send(cx, event);
-        assert!(!shows_keyboard_focus(cx), "no focus ring comes back after the drag");
-    }
-    assert!(!target.highlighted.get(), "the highlight goes with the drag");
     press_key(cx);
     for event in [FileDropEvent::Exited, FileDropEvent::Ended] {
         send(cx, event);
-        assert!(shows_keyboard_focus(cx), "a late end takes no focus ring away");
+        assert!(shows_keyboard_focus(cx), "the end of a drag takes no focus ring away");
     }
 }

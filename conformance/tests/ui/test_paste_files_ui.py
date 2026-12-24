@@ -26,15 +26,7 @@ from agterm_conformance.match import assert_error, assert_ok, find_session, sess
 from agterm_conformance.plugin import Cli, Ctl
 from agterm_conformance.remote_origin import ssh_bound_request
 from agterm_conformance.wait import wait_until
-from agterm_conformance.x11_transfer import (
-    PNG,
-    TEXT,
-    URI_LIST,
-    ClipboardOwner,
-    drag_out_before_the_list,
-    drop_files,
-    uri_list,
-)
+from agterm_conformance.x11_transfer import PNG, TEXT, URI_LIST, ClipboardOwner, drop_files, uri_list
 
 pytestmark = [
     pytest.mark.since("0.44.0"),
@@ -83,13 +75,10 @@ def _clipboard(ctl, tmp_path, offers):
     return ClipboardOwner(ctl.instance.ui.display, offers, tmp_path)
 
 
-# the middle of the shown pane: right of the sidebar, half way down the window
-IN_PANE = (0.7, 0.5)
-
-
-def _drop(ui, ctl, paths, drag=drop_files):
+def _drop(ui, ctl, paths, **how):
+    """Drops `paths` in the middle of the shown pane: right of the sidebar, half way down the window."""
     left, top, width, height = ui.frame(ui.window())
-    drag(ctl.instance.ui.display, int(left + width * IN_PANE[0]), int(top + height * IN_PANE[1]), paths)
+    drop_files(ctl.instance.ui.display, int(left + width * 0.7), int(top + height * 0.5), paths, **how)
 
 
 def _shell(ctl):
@@ -172,8 +161,8 @@ def test_files_dragged_out_before_their_list_came_are_not_dropped_by_the_next_cl
     for file in (passed, dropped):
         file.touch()
     sid = _shell(ctl)
-    _drop(ui, ctl, [passed], drag=drag_out_before_the_list)
-    ui.mouse_click(ui.window(), offset=IN_PANE)
+    _drop(ui, ctl, [passed], leave=True)
+    ui.mouse_click(ui.window(), offset=(0.7, 0.5))
     _drop(ui, ctl, [dropped])
     ctl.wait_text(sid, re.escape(str(dropped)))
     assert str(passed) not in assert_ok(ctl.request("session.text", sid, all=True))["text"]

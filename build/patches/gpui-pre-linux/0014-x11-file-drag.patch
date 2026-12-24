@@ -4,7 +4,7 @@ the last ones and could cut a path. When the drag left the window, GPUI sent one
 counts as mouse input (gpui-pre patch 0009) and which no other platform sends. A list that came after the end of the
 drag started a drag that had no end, and the next click dropped its files. Now the position is in logical pixels, the
 read takes the whole property, the exit sends no move, and GPUI reads a list only between the enter and the end of a
-drag. GPUI still does not read a list that the source sends in parts (INCR).
+drag. GPUI does not read a list that the source sends in parts (INCR, see docs/backlog).
 scripts/vendor-gpui.sh applies this after 0013.
 
 diff -ruN a/src/linux/x11/client.rs b/src/linux/x11/client.rs
