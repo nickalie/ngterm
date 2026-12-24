@@ -13,15 +13,15 @@ use gpui_kit::component::switch::Switch;
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::{
     AnyElement, App, Bounds, Context, Div, ElementId, FontWeight, Hsla, InteractiveElement as _, IntoElement,
-    KeyDownEvent, MouseButton, ParentElement as _, Pixels, Role, SharedString, Stateful,
-    StatefulInteractiveElement as _, Styled as _, Text, Window, canvas, div, px, svg,
+    KeyDownEvent, MouseButton, ParentElement as _, Pixels, Role, SharedString, Stateful, StatefulInteractiveElement,
+    Styled as _, Text, Window, canvas, div, px, svg,
 };
 use ngterm_core::chrome::Rgb;
 use ngterm_core::model::StatusShape;
 
 use super::form::{Action, Control, GlyphSlot, Item, Picker, Section, SliderKey};
 use super::{Edits, SettingsView, TITLE, Tab};
-use crate::chrome::button::Button;
+use crate::chrome::button::{Button, help_text};
 use crate::interface_glyph;
 use crate::modal::{self, ButtonLook};
 
@@ -70,6 +70,24 @@ impl Look {
     /// The selected-state fill (libadwaita's accent, the app's suggested buttons').
     fn accent() -> Hsla {
         crate::chrome::color(modal::ACCENT, 1.0)
+    }
+}
+
+/// What a row's control is called and what explains it.
+#[derive(Clone, Copy)]
+struct Name<'a> {
+    title: &'a str,
+    help: Option<&'static str>,
+}
+
+impl Name<'_> {
+    /// `control` with the name and the explanation as assistive technology reads them.
+    fn on<C: StatefulInteractiveElement>(self, control: C) -> C {
+        let control = control.aria_label(SharedString::from(self.title.to_owned()));
+        match self.help {
+            Some(help) => control.aria_description(help),
+            None => control,
+        }
     }
 }
 
@@ -301,6 +319,7 @@ fn row(item: Item, view: &SettingsView, look: &Look) -> AnyElement {
         control,
         enabled,
         leading,
+        help,
     } = item;
     // a picker's shown value gives way before its label does: in a paired half a long font or theme name truncates
     let picker = matches!(control, Control::Picker(_));
@@ -323,6 +342,8 @@ fn row(item: Item, view: &SettingsView, look: &Look) -> AnyElement {
                 .child(glyph_slot(slot, look))
         })
         .child(title.clone());
+    let label = help_label(&id, label, help, look);
+    let name = Name { title: &title, help };
     let control = match control {
         Control::Hint => return hint(id, title, look),
         Control::Path { text, unset, buttons } => {
@@ -333,17 +354,17 @@ fn row(item: Item, view: &SettingsView, look: &Look) -> AnyElement {
             return diagnostics(id, lines, selectable.as_ref(), look);
         }
         Control::Button(action) => return frame(div().child(push_button(action, look))),
-        Control::Toggle { on, set } => toggle(&id, &title, on, enabled, set, look).into_any_element(),
+        Control::Toggle { on, set } => toggle(&id, name, on, enabled, set, look).into_any_element(),
         Control::Picker(picker) => div()
             .flex_1()
             .min_w(px(0.))
             .flex()
             .justify_end()
-            .child(picker_button(&id, &title, picker, enabled, look))
+            .child(picker_button(&id, name, picker, enabled, look))
             .into_any_element(),
-        Control::Stepper { value, range, set } => stepper((&id, &title), value, &range, enabled, &set, look),
-        Control::Slider { key, value, readout } => slider(view, (key, value), &title, readout, enabled, look),
-        Control::Glyph { status, shape, .. } => glyph_controls(view, status, &id, shape, look),
+        Control::Stepper { value, range, set } => stepper((&id, name), value, &range, enabled, &set, look),
+        Control::Slider { key, value, readout } => slider(view, (key, value), name, readout, enabled, look),
+        Control::Glyph { status, shape, .. } => glyph_controls(view, status, (&id, help), shape, look),
     };
     frame(
         div()
@@ -354,6 +375,17 @@ fn row(item: Item, view: &SettingsView, look: &Look) -> AnyElement {
             .child(label)
             .child(control),
     )
+}
+
+/// `label` with its hover text.
+fn help_label(id: &str, label: Div, help: Option<&'static str>, look: &Look) -> Stateful<Div> {
+    let id = SharedString::from(format!("{id}-label"));
+    let selector = id.to_string();
+    let label = label.id(id).debug_selector(move || selector);
+    match help {
+        Some(help) => label.tooltip(help_text(help, &look.colors)),
+        None => label,
+    }
 }
 
 /// A label's leading glyph slot, in the secondary ink (upstream's `.foregroundStyle(.secondary)`), hidden from
@@ -402,7 +434,7 @@ fn hint(id: String, text: String, look: &Look) -> AnyElement {
 /// disabled state and a press that flips it.
 fn toggle(
     id: &str,
-    title: &str,
+    name: Name<'_>,
     on: bool,
     enabled: bool,
     set: Rc<dyn Fn(bool) -> ngterm_core::settings_model::SettingsChange>,
@@ -411,11 +443,9 @@ fn toggle(
     let edits = look.edits.clone();
     let selector = id.to_owned();
     let press = enabled.then(|| (edits.clone(), Rc::clone(&set)));
-    div()
-        .id(SharedString::from(format!("{id}-group")))
+    name.on(div().id(SharedString::from(format!("{id}-group"))))
         .accessibility_id(SharedString::from(id.to_owned()))
         .role(Role::CheckBox)
-        .aria_label(SharedString::from(title.to_owned()))
         .aria_toggled(if on {
             gpui_kit::Toggled::True
         } else {
@@ -428,7 +458,7 @@ fn toggle(
         .debug_selector(move || selector.clone())
         .child(
             Switch::new(SharedString::from(id.to_owned()))
-                .accessibility_label(SharedString::from(title.to_owned()))
+                .accessibility_label(SharedString::from(name.title.to_owned()))
                 .checked(on)
                 .color(Look::accent())
                 .disabled(!enabled)
@@ -438,7 +468,7 @@ fn toggle(
 
 /// A picker's popup button, named `title`: the shown row's label (a shape's silhouette) and a caret; its menu checks the
 /// shown row.
-fn picker_button(id: &str, title: &str, picker: Picker, enabled: bool, look: &Look) -> Button {
+fn picker_button(id: &str, name: Name<'_>, picker: Picker, enabled: bool, look: &Look) -> Button {
     let picker = Rc::new(picker);
     let ink = look.ink(1.0);
     let face = match picker.shapes {
@@ -453,10 +483,9 @@ fn picker_button(id: &str, title: &str, picker: Picker, enabled: bool, look: &Lo
             .into_any_element(),
     };
     let edits = look.edits.clone();
-    Button::new(SharedString::from(id.to_owned()))
+    name.on(Button::new(SharedString::from(id.to_owned())))
         // a picker of one value from a list: upstream's popup button
         .role(Role::ComboBox)
-        .aria_label(SharedString::from(title.to_owned()))
         .min_w(px(0.))
         .h(px(24.))
         .px(px(8.))
@@ -545,7 +574,7 @@ fn picked(picker: &Picker, index: usize, edits: &Edits, window: &Window, cx: &Ap
 
 /// A stepper's two buttons, each greyed at its bound, grouped under the row's id and title.
 fn stepper(
-    (id, title): (&str, &str),
+    (id, name): (&str, Name<'_>),
     value: f64,
     range: &std::ops::RangeInclusive<f64>,
     enabled: bool,
@@ -553,11 +582,9 @@ fn stepper(
     look: &Look,
 ) -> AnyElement {
     let selector = id.to_owned();
-    div()
-        .id(SharedString::from(id.to_owned()))
+    name.on(div().id(SharedString::from(id.to_owned())))
         .accessibility_id(SharedString::from(id.to_owned()))
         .role(Role::Group)
-        .aria_label(SharedString::from(title.to_owned()))
         .debug_selector(move || selector.clone())
         .flex()
         .flex_row()
@@ -608,7 +635,7 @@ fn step_button(
 fn slider(
     view: &SettingsView,
     (key, value): (SliderKey, f64),
-    title: &str,
+    name: Name<'_>,
     readout: String,
     enabled: bool,
     look: &Look,
@@ -622,7 +649,7 @@ fn slider(
         .items_center()
         .gap(px(8.))
         .child(
-            slider_frame((key, value), title, enabled, &look.edits)
+            slider_frame((key, value), name, enabled, &look.edits)
                 .w(px(SLIDER_WIDTH))
                 .child(
                     Slider::new(state)
@@ -645,7 +672,7 @@ fn slider(
 /// The frame around gpui-kit's slider, the slider the row's id addresses: the library's own slider node takes neither
 /// the row's id nor its name, and its increment and decrement move the knob without the edit a drag makes. So the frame
 /// is upstream's slider, at `value` within the key's bounds, with steps that make the setting's edit.
-fn slider_frame((key, value): (SliderKey, f64), title: &str, enabled: bool, edits: &Edits) -> Stateful<Div> {
+fn slider_frame((key, value): (SliderKey, f64), name: Name<'_>, enabled: bool, edits: &Edits) -> Stateful<Div> {
     let id = key.id();
     let (min, max) = key.bounds();
     let step = |by: f64| {
@@ -654,11 +681,9 @@ fn slider_frame((key, value): (SliderKey, f64), title: &str, enabled: bool, edit
             edits.send(key.change((value + by).clamp(min, max)));
         }
     };
-    div()
-        .id(id)
+    name.on(div().id(id))
         .accessibility_id(id)
         .role(Role::Slider)
-        .aria_label(SharedString::from(title.to_owned()))
         .aria_numeric_value(value)
         .aria_min_numeric_value(min)
         .aria_max_numeric_value(max)
@@ -785,7 +810,7 @@ fn push_button(action: Action, look: &Look) -> Button {
 fn glyph_controls(
     view: &SettingsView,
     status: ngterm_core::model::AgentStatus,
-    id: &str,
+    (id, help): (&str, Option<&'static str>),
     shape: Picker,
     look: &Look,
 ) -> AnyElement {
@@ -793,11 +818,10 @@ fn glyph_controls(
         let id = format!("settings-status-{}", status.wire_name());
         let selector = id.clone();
         // the color picker takes no accessibility id of its own: the group around it carries it
-        div()
-            .id(SharedString::from(format!("{id}-group")))
+        let name = Name { title: "Color", help };
+        name.on(div().id(SharedString::from(format!("{id}-group"))))
             .accessibility_id(SharedString::from(id))
             .role(Role::Group)
-            .aria_label("Color")
             .debug_selector(move || selector.clone())
             .child(ColorPicker::new(state).accessibility_label("Color"))
     });
@@ -807,13 +831,13 @@ fn glyph_controls(
         .items_center()
         .gap(px(8.))
         .children(well)
-        .child(
-            div()
-                .w(px(SHAPE_COLUMN))
-                .flex()
-                .justify_end()
-                .child(picker_button(id, "Shape", shape, true, look)),
-        )
+        .child(div().w(px(SHAPE_COLUMN)).flex().justify_end().child(picker_button(
+            id,
+            Name { title: "Shape", help },
+            shape,
+            true,
+            look,
+        )))
         .into_any_element()
 }
 

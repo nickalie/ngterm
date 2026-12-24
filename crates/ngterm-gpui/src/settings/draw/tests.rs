@@ -13,6 +13,13 @@ fn look() -> Look {
     }
 }
 
+fn name(title: &str) -> Name<'_> {
+    Name {
+        title,
+        help: Some("What it does"),
+    }
+}
+
 /// The accessibility node `element` publishes.
 fn node_of(element: &Stateful<Div>) -> Node {
     let role = element.a11y_role().expect("a control is an accessibility node");
@@ -29,7 +36,7 @@ fn right_click_paste(on: bool) -> SettingsChange {
 fn a_toggle_reads_as_a_named_checkbox_with_its_state_and_a_press() {
     let on = node_of(&toggle(
         "settings-right-click-paste",
-        "Right-click pastes",
+        name("Right-click pastes"),
         true,
         true,
         Rc::new(right_click_paste),
@@ -38,12 +45,13 @@ fn a_toggle_reads_as_a_named_checkbox_with_its_state_and_a_press() {
     assert_eq!(on.role(), Role::CheckBox);
     assert_eq!(on.author_id(), Some("settings-right-click-paste"));
     assert_eq!(on.label(), Some("Right-click pastes"));
+    assert_eq!(on.description(), Some("What it does"));
     assert_eq!(on.toggled(), Some(Toggled::True));
     assert!(!on.is_disabled());
     assert!(on.supports_action(A11yAction::Click));
     let off = node_of(&toggle(
         "settings-right-click-paste",
-        "Right-click pastes",
+        name("Right-click pastes"),
         false,
         false,
         Rc::new(right_click_paste),
@@ -58,10 +66,11 @@ fn a_toggle_reads_as_a_named_checkbox_with_its_state_and_a_press() {
 fn a_slider_reads_its_value_within_its_bounds_and_steps() {
     let key = SliderKey::BackgroundBlur;
     let (min, max) = key.bounds();
-    let shown = node_of(&slider_frame((key, 7.0), "Blur", true, &look().edits));
+    let shown = node_of(&slider_frame((key, 7.0), name("Blur"), true, &look().edits));
     assert_eq!(shown.role(), Role::Slider);
     assert_eq!(shown.author_id(), Some(key.id()));
     assert_eq!(shown.label(), Some("Blur"));
+    assert_eq!(shown.description(), Some("What it does"));
     assert_eq!(shown.numeric_value(), Some(7.0));
     assert_eq!(shown.min_numeric_value(), Some(min));
     assert_eq!(shown.max_numeric_value(), Some(max));
@@ -69,7 +78,7 @@ fn a_slider_reads_its_value_within_its_bounds_and_steps() {
     assert!(!shown.is_disabled());
     assert!(shown.supports_action(A11yAction::Increment));
     assert!(shown.supports_action(A11yAction::Decrement));
-    let greyed = node_of(&slider_frame((key, 0.0), "Blur", false, &look().edits));
+    let greyed = node_of(&slider_frame((key, 0.0), name("Blur"), false, &look().edits));
     assert!(greyed.is_disabled());
     assert!(!greyed.supports_action(A11yAction::Increment));
     assert!(!greyed.supports_action(A11yAction::Decrement));
@@ -80,7 +89,7 @@ fn a_picker_reads_as_a_named_combo_box() {
     let node = |enabled| {
         let options = vec![("Off".to_owned(), false), ("On".to_owned(), true)];
         let picker = Picker::new(options, &true, right_click_paste);
-        picker_button("settings-some-picker", "Some picker", picker, enabled, &look()).a11y_node()
+        picker_button("settings-some-picker", name("Some picker"), picker, enabled, &look()).a11y_node()
     };
     assert!(node(false).is_disabled());
     let node = node(true);
@@ -88,4 +97,5 @@ fn a_picker_reads_as_a_named_combo_box() {
     assert_eq!(node.role(), Role::ComboBox);
     assert_eq!(node.author_id(), Some("settings-some-picker"));
     assert_eq!(node.label(), Some("Some picker"));
+    assert_eq!(node.description(), Some("What it does"));
 }

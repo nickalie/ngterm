@@ -56,6 +56,7 @@ fn keyboard_layout(snapshot: &Snapshot) -> Vec<Item> {
             "Layout in ngterm",
             Control::Picker(layout),
         )
+        .help("A keyboard layout selected whenever ngterm has focus. Your earlier one returns in other apps")
         .enabled(layouts.unavailable.is_none()),
         picker(
             "settings-input-source-mode",
@@ -67,6 +68,7 @@ fn keyboard_layout(snapshot: &Snapshot) -> Vec<Item> {
             &snapshot.settings.effective_input_source_mode(),
             SettingsChange::InputSourceMode,
         )
+        .help("Lock undoes a layout switch inside ngterm at once. Switch on focus keeps it until you leave")
         .enabled(layouts.unavailable.is_none() && saved.is_some()),
     ];
     if let Some(reason) = &layouts.unavailable {

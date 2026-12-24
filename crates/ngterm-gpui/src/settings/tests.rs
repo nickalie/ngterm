@@ -203,6 +203,27 @@ fn every_upstream_control_id_names_a_row() {
     }
 }
 
+/// Each row with a label explains itself; a caption, a path, diagnostics and a push button have none (upstream's
+/// `.help(…)` calls).
+#[test]
+fn every_labelled_row_has_hover_help_of_its_own() {
+    let items = every_item(&snapshot(everything_shown()));
+    let mut seen = std::collections::HashSet::new();
+    for (tab, item) in &items {
+        let labelled = !matches!(
+            item.control,
+            Control::Hint | Control::Path { .. } | Control::Diagnostics { .. } | Control::Button(_)
+        );
+        assert_eq!(item.help.is_some(), labelled, "{tab:?}: {}", item.id);
+        if let Some(help) = item.help {
+            assert!(seen.insert(help), "{}: another row says this too", item.id);
+            assert!(!help.ends_with('.'), "{}: a hover text, no sentence end", item.id);
+            assert!(!help.contains("agterm") && !help.contains("Mac"), "{}: {help}", item.id);
+        }
+    }
+    assert!(seen.len() > 50, "{} rows", seen.len());
+}
+
 #[test]
 fn path_rows_offer_the_upstream_choose_and_default_buttons() {
     let shown = snapshot(everything_shown());
@@ -1093,6 +1114,67 @@ fn the_window_opens_on_general_and_its_tabs_switch_pages(cx: &mut TestAppContext
     bounds(cx, "settings-keymap-reload");
     bounds(cx, "settings-hooks-diagnostics");
     assert!(cx.debug_bounds("settings-keymap-default").is_none(), "no directory set");
+}
+
+/// The pointer on a label shows the row's help, wrapped to a readable width inside the window, a disabled row's too,
+/// and the control carries the same words for assistive technology.
+#[gpui_kit::test]
+fn a_label_under_the_pointer_shows_its_help(cx: &mut TestAppContext) {
+    let (mut h, cx) = harness(cx, AppSettings::default());
+    cx.activate_a11y();
+    let panel = cx.update(|window, _| window.viewport_size());
+    for (tab, id) in [
+        (Tab::General, "settings-restore-mode"),
+        (Tab::Appearance, "settings-bg-blur"),
+        (Tab::Interface, "settings-interface-sidebarToggle"),
+        (Tab::AgentStatus, "settings-status-shape-blocked"),
+    ] {
+        h.tab(cx, tab);
+        let help = h
+            .view
+            .read_with(cx, |view, _| {
+                view.sections()
+                    .iter()
+                    .flat_map(Section::rows)
+                    .find(|item| item.id == id)
+                    .and_then(|item| item.help)
+            })
+            .expect("the row has help");
+        let label: &'static str = Box::leak(format!("{id}-label").into_boxed_str());
+        let hint: &'static str = Box::leak(format!("hint:{help}").into_boxed_str());
+        assert!(
+            cx.debug_bounds(hint).is_none(),
+            "{id}: nothing before the pointer comes"
+        );
+        let at = bounds(cx, label).center();
+        cx.simulate_mouse_move(at, None, Modifiers::default());
+        cx.executor().advance_clock(Duration::from_secs(1));
+        cx.run_until_parked();
+        cx.update(|window, _| window.refresh());
+        cx.run_until_parked();
+        let shown = bounds(cx, hint);
+        assert!(shown.size.width <= px(320.), "{id}: {shown:?}");
+        assert!(
+            shown.left() >= px(0.) && shown.right() <= panel.width,
+            "{id}: {shown:?}"
+        );
+        assert!(
+            shown.top() >= px(0.) && shown.bottom() <= panel.height,
+            "{id}: {shown:?}"
+        );
+        if help.len() > 100 {
+            assert!(shown.size.height > px(40.), "{id}: more than one line: {shown:?}");
+        }
+        let tree = cx.a11y_tree_update().expect("the window's accessibility tree");
+        let described = tree
+            .nodes
+            .iter()
+            .any(|(_, node)| node.author_id() == Some(id) && node.description() == Some(help));
+        assert!(described, "{id}: its control reads the help");
+        cx.simulate_mouse_move(gpui_kit::point(px(1.), px(1.)), None, Modifiers::default());
+        cx.executor().advance_clock(Duration::from_secs(1));
+        cx.run_until_parked();
+    }
 }
 
 #[gpui_kit::test]

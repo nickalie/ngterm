@@ -17,10 +17,10 @@ use std::rc::Rc;
 use gpui_kit::component::Selectable;
 use gpui_kit::component::menu::{DropdownMenu, PopupMenu};
 use gpui_kit::{
-    Anchor, AnyWindowHandle, App, AppContext as _, ClickEvent, Context, Div, ElementId, Entity, FocusHandle,
-    Focusable as _, Global, Hsla, InteractiveElement, Interactivity, IntoElement, MouseButton, ParentElement, Render,
-    RenderOnce, Role, SharedString, Stateful, StatefulInteractiveElement, StyleRefinement, Styled, Subscription,
-    Toggled, WeakEntity, WeakFocusHandle, Window, div, prelude::FluentBuilder as _, px,
+    Anchor, AnyView, AnyWindowHandle, App, AppContext as _, ClickEvent, Context, Div, ElementId, Entity, FocusHandle,
+    Focusable as _, Global, Hsla, InteractiveElement, Interactivity, IntoElement, MouseButton, ParentElement, Pixels,
+    Render, RenderOnce, Role, SharedString, Stateful, StatefulInteractiveElement, StyleRefinement, Styled,
+    Subscription, Toggled, WeakEntity, WeakFocusHandle, Window, div, prelude::FluentBuilder as _, px,
 };
 use ngterm_core::chrome::ChromeColors;
 
@@ -38,6 +38,25 @@ struct Hint {
     text: SharedString,
     ink: Hsla,
     ground: Hsla,
+    /// The widest it gets before its text wraps.
+    max_width: Option<Pixels>,
+}
+
+/// The widest a [`help_text`] gets.
+const HELP_WIDTH: Pixels = px(320.);
+
+/// The hover text of a label that explains a setting: `text` in the chrome's colors, in as many lines as it needs.
+pub fn help_text(text: &'static str, colors: &ChromeColors) -> impl Fn(&mut Window, &mut App) -> AnyView + 'static {
+    let (ink, ground) = (color(colors.foreground, 1.0), color(colors.background, 1.0));
+    move |_, cx| {
+        cx.new(|_| Hint {
+            text: SharedString::from(text),
+            ink,
+            ground,
+            max_width: Some(HELP_WIDTH),
+        })
+        .into()
+    }
 }
 
 impl Render for Hint {
@@ -45,6 +64,8 @@ impl Render for Hint {
         #[expect(clippy::cast_possible_truncation, reason = "an opacity")]
         let border = self.ink.opacity(DIVIDER_ALPHA as f32);
         div()
+            .debug_selector(|| format!("hint:{}", self.text))
+            .when_some(self.max_width, gpui_kit::Styled::max_w)
             .px_2()
             .py_1()
             .rounded(px(5.))
@@ -286,7 +307,13 @@ impl Button {
         .when_some(hint, |button, (text, ink, ground)| {
             button.tooltip(move |_, cx| {
                 let text = text.clone();
-                cx.new(|_| Hint { text, ink, ground }).into()
+                cx.new(|_| Hint {
+                    text,
+                    ink,
+                    ground,
+                    max_width: None,
+                })
+                .into()
             })
         })
     }

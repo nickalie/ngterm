@@ -31,7 +31,8 @@ pub fn sections(snapshot: &Snapshot) -> Vec<Section> {
                     "Automatically download updates",
                     snapshot.settings.auto_update.unwrap_or(true),
                     |on| change(GeneralChange::AutoUpdate(on)),
-                ),
+                )
+                .help("Download a new official release in the background, ready for Install Update"),
                 Item::hint(
                     "settings-auto-update-hint",
                     "Official releases check at launch and every six hours. Choose Install Update when a download is ready.",
@@ -44,13 +45,16 @@ pub fn sections(snapshot: &Snapshot) -> Vec<Section> {
 fn mouse(snapshot: &Snapshot) -> Vec<Item> {
     let settings = &snapshot.settings;
     vec![
-        SliderKey::ScrollSpeed.item("Scroll speed", settings),
+        SliderKey::ScrollSpeed
+            .item("Scroll speed", settings)
+            .help("How far a mouse wheel or trackpad scroll moves the terminal. 3x is the default"),
         toggle(
             "settings-right-click-paste",
             "Right-click pastes",
             settings.right_click_paste.unwrap_or(true),
             |on| change(GeneralChange::RightClickPaste(on)),
-        ),
+        )
+        .help("A right-click pastes the clipboard. Off, a right-click in the terminal does nothing"),
         picker(
             "settings-link-open-mode",
             "Open links in",
@@ -63,52 +67,63 @@ fn mouse(snapshot: &Snapshot) -> Vec<Item> {
             ],
             &settings.effective_link_open_mode(),
             |mode| change(GeneralChange::LinkOpenMode(mode)),
-        ),
+        )
+        .help("Where a clicked web link opens: the browser, or an overlay over the session"),
         toggle(
             "settings-workspace-row-click-expands",
             "Click a workspace row to expand or collapse",
             settings.workspace_row_click_expands.unwrap_or(true),
             |on| change(GeneralChange::WorkspaceRowClickExpands(on)),
-        ),
+        )
+        .help("Off leaves folding to the triangle, the row's icon and its right-click menu"),
     ]
 }
 
 fn sessions(snapshot: &Snapshot) -> Vec<Item> {
     let settings = &snapshot.settings;
-    let mut items = vec![picker(
-        "settings-new-session-directory",
-        "New sessions open in",
-        &[
-            ("Home directory", NewSessionDirectory::Home),
-            ("Current session's directory", NewSessionDirectory::CurrentSession),
-            ("Custom directory", NewSessionDirectory::Custom),
-        ],
-        &settings.effective_new_session_directory(),
-        |mode| change(GeneralChange::NewSessionDirectory(mode)),
-    )];
+    let mut items = vec![
+        picker(
+            "settings-new-session-directory",
+            "New sessions open in",
+            &[
+                ("Home directory", NewSessionDirectory::Home),
+                ("Current session's directory", NewSessionDirectory::CurrentSession),
+                ("Custom directory", NewSessionDirectory::Custom),
+            ],
+            &settings.effective_new_session_directory(),
+            |mode| change(GeneralChange::NewSessionDirectory(mode)),
+        )
+        .help("The directory a new session starts in: home, the current session's, or a folder you pick"),
+    ];
     if settings.effective_new_session_directory() == NewSessionDirectory::Custom {
         items.push(custom_directory(snapshot));
     }
-    items.push(toggle(
-        "settings-session-name-from-title",
-        "Name sessions after the terminal title",
-        settings.session_name_from_terminal_title.unwrap_or(false),
-        |on| change(GeneralChange::SessionNameFromTerminalTitle(on)),
-    ));
+    items.push(
+        toggle(
+            "settings-session-name-from-title",
+            "Name sessions after the terminal title",
+            settings.session_name_from_terminal_title.unwrap_or(false),
+            |on| change(GeneralChange::SessionNameFromTerminalTitle(on)),
+        )
+        .help("An unnamed session shows the title its program sets, else its directory"),
+    );
     items.push(Item::hint(
         "settings-session-name-from-title-hint",
         "Otherwise an unnamed session is named after its directory.",
     ));
-    items.push(picker(
-        "settings-new-session-placement",
-        "New sessions are added",
-        &[
-            ("At the end of the workspace", NewSessionPlacementSetting::End),
-            ("After the current session", NewSessionPlacementSetting::AfterCurrent),
-        ],
-        &settings.effective_new_session_placement(),
-        |placement| change(GeneralChange::NewSessionPlacement(placement)),
-    ));
+    items.push(
+        picker(
+            "settings-new-session-placement",
+            "New sessions are added",
+            &[
+                ("At the end of the workspace", NewSessionPlacementSetting::End),
+                ("After the current session", NewSessionPlacementSetting::AfterCurrent),
+            ],
+            &settings.effective_new_session_placement(),
+            |placement| change(GeneralChange::NewSessionPlacement(placement)),
+        )
+        .help("Where New Session places the session in its workspace"),
+    );
     items.extend(shell_profiles(snapshot));
     items.extend(restore_mode(snapshot));
     items.extend(close_and_layout(snapshot));
@@ -140,7 +155,8 @@ fn shell_profiles(snapshot: &Snapshot) -> Vec<Item> {
             &options,
             &settings.default_shell_profile,
             |profile| change(GeneralChange::DefaultShellProfile(profile)),
-        ),
+        )
+        .help("The shell a new session runs, unless you choose another one for it"),
         Item::hint(
             "settings-shell-profile-hint",
             "Applies to new sessions. Choose a shell for one session from the + menu.",
@@ -207,7 +223,8 @@ fn restore_mode(snapshot: &Snapshot) -> Vec<Item> {
     let mut items = vec![
         picker("settings-restore-mode", "Restore sessions", &modes, &mode, |mode| {
             change(GeneralChange::RestoreMode(mode))
-        }),
+        })
+.help("What each pane comes back with at launch: a new shell, its last command started again, or the same program still running"),
         Item::hint(
             "settings-restore-restart-hint",
             "Changes apply after restarting ngterm.",
@@ -229,19 +246,22 @@ fn close_and_layout(snapshot: &Snapshot) -> Vec<Item> {
             "Confirm before closing a session",
             settings.confirm_close_session.unwrap_or(false),
             |on| change(GeneralChange::ConfirmCloseSession(on)),
-        ),
+        )
+.help("Ask first when a shortcut, the menu or a sidebar row closes a session. ngtermctl never asks"),
         toggle(
             "settings-confirm-quit",
             "Confirm before quitting",
             settings.confirm_quit.unwrap_or(true),
             |on| change(GeneralChange::ConfirmQuit(on)),
-        ),
+        )
+.help("Ask before Quit closes ngterm. Don't ask again in that dialog turns this off"),
         toggle(
             "settings-close-grace-undo",
             "Allow undo after closing sessions and workspaces",
             settings.close_grace_undo_enabled.unwrap_or(true),
             |on| change(GeneralChange::CloseGraceUndo(on)),
-        ),
+        )
+.help("Keep a closed session or workspace a few seconds so Undo Close brings it back. Off closes at once, still listed in Open Recent"),
         picker(
             "settings-flagged-view-layout",
             "Flagged view layout",
@@ -252,14 +272,16 @@ fn close_and_layout(snapshot: &Snapshot) -> Vec<Item> {
             ],
             &settings.effective_flagged_view_layout(),
             |layout| change(GeneralChange::FlaggedViewLayout(layout)),
-        ),
+        )
+.help("How the flagged view lists sessions in every window: with workspace names, names only, or as a workspace tree"),
         quick_terminal_size(snapshot),
         toggle(
             "settings-inherit-global-ghostty",
             "Use my global Ghostty config",
             settings.inherit_global_ghostty_config.unwrap_or(false),
             |on| change(GeneralChange::InheritGlobalGhosttyConfig(on)),
-        ),
+        )
+.help("Load your standalone Ghostty settings in ngterm too"),
         Item::hint(
             "settings-inherit-global-ghostty-hint",
             "Also loads ~/.config/ghostty/config.",
@@ -285,4 +307,5 @@ fn quick_terminal_size(snapshot: &Snapshot) -> Item {
             |percent| change(GeneralChange::QuickTerminalSizePercent(percent)),
         )),
     )
+    .help("The quick terminal's share of the screen. Default is 90% up to a comfortable maximum")
 }

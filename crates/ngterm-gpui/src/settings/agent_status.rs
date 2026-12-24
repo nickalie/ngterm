@@ -35,12 +35,15 @@ pub fn sections(snapshot: &Snapshot) -> Vec<Section> {
         ),
         Section::new(
             "Sound",
-            vec![sound_picker(
-                "settings-status-blocked-sound",
-                "Blocked sound",
-                settings.blocked_status_sound_name.as_ref(),
-                |name| change(AgentStatusChange::BlockedSound(name)),
-            )],
+            vec![
+                sound_picker(
+                    "settings-status-blocked-sound",
+                    "Blocked sound",
+                    settings.blocked_status_sound_name.as_ref(),
+                    |name| change(AgentStatusChange::BlockedSound(name)),
+                )
+                .help("The sound played when a session becomes blocked, unless its status call names its own"),
+            ],
         ),
         Section::new("Typing", vec![status_reset(settings)]),
         Section::new("Navigation", navigation(settings)),
@@ -74,6 +77,12 @@ fn glyph_row(settings: &AppSettings, status: AgentStatus) -> Item {
         title_case(status.wire_name()),
         Control::Glyph { status, shape: picker },
     )
+    .help(match status {
+        AgentStatus::Blocked => "Color and shape of the glyph on a session whose agent waits for you",
+        AgentStatus::Completed => "Color and shape of the glyph on a session whose agent finished",
+        AgentStatus::Active => "Color and shape of the glyph on a session whose agent is working",
+        AgentStatus::Idle => "Color and shape of the glyph on a session with no agent at work",
+    })
 }
 
 /// A name with its first letter upper-cased: `Active`, `Diamond`.
@@ -108,6 +117,7 @@ fn status_reset(settings: &AppSettings) -> Item {
         &settings.effective_status_reset(),
         |reset| change(AgentStatusChange::StatusReset(reset)),
     )
+    .help("Which keystroke clears a blocked or completed glyph: the first key, Enter, or none")
 }
 
 /// The attention-navigation toggles, then auto-follow.
@@ -119,13 +129,15 @@ fn navigation(settings: &AppSettings) -> Vec<Item> {
             "Attention navigation includes active sessions",
             settings.attention_includes_active.unwrap_or(false),
             |on| change(AgentStatusChange::AttentionIncludesActive(on)),
-        ),
+        )
+        .help("Next and Previous Attention also stop on sessions whose agent is still working"),
         toggle(
             "settings-attention-across-windows",
             "Attention navigation crosses windows",
             settings.attention_navigation_across_windows.unwrap_or(false),
             |on| change(AgentStatusChange::AttentionNavigationAcrossWindows(on)),
-        ),
+        )
+        .help("Next and Previous Attention walk every open window, raising the one they land in"),
         picker(
             "settings-auto-follow",
             "Auto-follow blocked sessions",
@@ -139,13 +151,15 @@ fn navigation(settings: &AppSettings) -> Vec<Item> {
             ],
             &follow,
             |follow| change(AgentStatusChange::AutoFollow(follow)),
-        ),
+        )
+        .help("Select the oldest blocked session after you stop typing and clicking for this long"),
         toggle(
             "settings-auto-follow-stay-active",
             "Auto-follow away from a running session",
             !settings.auto_follow_stay_on_active.unwrap_or(false),
             |away| change(AgentStatusChange::AutoFollowAwayFromRunning(away)),
         )
+        .help("Off keeps the selection while the current session's agent is still working")
         .enabled(follow != AutoFollowAttention::Off),
     ]
 }

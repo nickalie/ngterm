@@ -42,14 +42,16 @@ fn terminal(snapshot: &Snapshot, catalogs: &Catalogs) -> Vec<Item> {
                 &settings.font_family,
                 |family| change(AppearanceChange::FontFamily(family)),
             )),
-        ),
+        )
+.help("The terminal font. Default leaves it to your Ghostty config"),
         stepper(
             "settings-font-size",
             "Font size",
             settings.font_size.unwrap_or(DEFAULT_FONT_SIZE),
             FONT_SIZE_RANGE,
             |size| change(AppearanceChange::FontSize(size)),
-        ),
+        )
+.help("The terminal font size in points"),
         // "Default" is a state, not a synonym for Block: it emits no `cursor-style`, so the config chain picks the shape
         picker(
             "settings-cursor-style",
@@ -62,7 +64,8 @@ fn terminal(snapshot: &Snapshot, catalogs: &Catalogs) -> Vec<Item> {
             ],
             &settings.effective_cursor_style(),
             |style| change(AppearanceChange::CursorStyle(style)),
-        ),
+        )
+.help("The terminal cursor's shape. Default leaves it to your Ghostty config"),
         // three states, not a toggle: only Default leaves DEC mode 12 able to drive the blink
         picker(
             "settings-cursor-blink",
@@ -70,7 +73,8 @@ fn terminal(snapshot: &Snapshot, catalogs: &Catalogs) -> Vec<Item> {
             &[("Default", None), ("Blink", Some(true)), ("Steady", Some(false))],
             &settings.cursor_blink,
             |blink| change(AppearanceChange::CursorBlink(blink)),
-        ),
+        )
+.help("Default keeps your Ghostty config's blink and lets a program change it. A program's cursor style can still override Blink or Steady"),
     ]
 }
 
@@ -102,13 +106,15 @@ fn themes(snapshot: &Snapshot, catalogs: &Catalogs) -> (Vec<Item>, Option<(Item,
                 &active,
                 move |theme| change(AppearanceChange::ThemeForCurrentAppearance { theme, dark }),
             )),
-        ),
+        )
+        .help("The terminal color theme. While following the system, the one for the appearance you are in"),
         toggle(
             "settings-follow-appearance",
             "Follow system appearance",
             following,
             move |on| change(AppearanceChange::FollowSystemAppearance { on, dark }),
-        ),
+        )
+        .help("Add a theme for the other system appearance, so the theme follows light and dark mode"),
     ];
     let other_side = following.then(|| {
         let other = settings.alternate_theme(dark).map(str::to_owned);
@@ -125,7 +131,8 @@ fn themes(snapshot: &Snapshot, catalogs: &Catalogs) -> (Vec<Item>, Option<(Item,
                 &other,
                 move |theme| change(AppearanceChange::AlternateTheme { theme, dark }),
             )),
-        );
+        )
+        .help("The theme used while the system is in the other appearance");
         let hint = Item::hint(
             "settings-theme-dark-hint",
             format!("Used when the desktop is in {side} mode."),
@@ -176,22 +183,29 @@ fn window(snapshot: &Snapshot) -> Section {
             ],
             &settings.effective_toolbar_mode(),
             |mode| change(AppearanceChange::ToolbarMode(mode)),
-        ),
-        SliderKey::BackgroundOpacity.item("Background Opacity", settings),
+        )
+        .help("Normal adds the working directory under the title, Compact keeps one row, Hidden removes the title bar"),
+        SliderKey::BackgroundOpacity
+            .item("Background Opacity", settings)
+            .help("How opaque the terminal window's background is"),
         SliderKey::BackgroundBlur
             .item("Background Blur", settings)
+            .help("How much the desktop behind a see-through window is blurred. Needs opacity below 100%")
             .enabled(translucent),
         toggle(
             "settings-ignore-reduce-transparency",
             "Ignore Reduce Transparency",
             ignoring,
             |on| change(AppearanceChange::IgnoreReduceTransparency(on)),
-        ),
+        )
+        .help("Keep the window's opacity and blur while the system reduces transparency. Palettes stay opaque"),
         Item::hint(
             "settings-bg-blur-hint",
             translucency_hint(snapshot.reduce_transparency, ignoring),
         ),
-        SliderKey::SidebarShift.item("Sidebar Tint", settings),
+        SliderKey::SidebarShift
+            .item("Sidebar Tint", settings)
+            .help("How much lighter or darker the sidebar is than the terminal background"),
     ];
     let sidebar_rows = vec![
         stepper(
@@ -200,7 +214,8 @@ fn window(snapshot: &Snapshot) -> Section {
             settings.effective_sidebar_font_size(),
             SIDEBAR_FONT_SIZE_RANGE,
             |size| change(AppearanceChange::SidebarFontSize(size)),
-        ),
+        )
+        .help("Text size of sidebar rows, which also sets their height"),
         picker(
             "settings-sidebar-density",
             "Sidebar density",
@@ -210,7 +225,8 @@ fn window(snapshot: &Snapshot) -> Section {
                 .collect::<Vec<_>>(),
             &settings.effective_sidebar_density(),
             |density| change(AppearanceChange::SidebarDensity(density)),
-        ),
+        )
+        .help("Compact gives shorter sidebar rows and a smaller indent"),
     ];
     let texts = vec![
         picker(
@@ -229,8 +245,13 @@ fn window(snapshot: &Snapshot) -> Section {
             settings.effective_interface_font_size(),
             INTERFACE_FONT_SIZE_RANGE,
             |size| change(AppearanceChange::InterfaceFontSize(size)),
-        ),
-        SliderKey::InactivePaneMute.item("Inactive pane and backdrop mute", settings),
+        )
+        .help("Text size in the command palettes, pickers, the Ctrl-Tab switcher and title-bar lists"),
+        SliderKey::InactivePaneMute
+            .item("Inactive pane and backdrop mute", settings)
+            .help(
+                "How much the inactive half of a split, and the session behind an overlay or the quick terminal, dims",
+            ),
     ];
     Section::new("Window", sidebar_rows)
         .two_columns()

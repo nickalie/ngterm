@@ -49,13 +49,15 @@ pub fn sections(snapshot: &Snapshot) -> Vec<Section> {
                 "Show notification banners",
                 settings.notifications_enabled.unwrap_or(true),
                 |on| change(NotificationsChange::Banners(on)),
-            ),
+            )
+            .help("A desktop banner when a program in a session sends a notification"),
             toggle(
                 "settings-notification-badges",
                 "Show notification badges",
                 settings.notification_badge_enabled.unwrap_or(true),
                 |on| change(NotificationsChange::Badges(on)),
-            ),
+            )
+            .help("The unseen-notification count on session and workspace rows"),
             picker(
                 "settings-badge-reset",
                 "Badge reset",
@@ -66,7 +68,8 @@ pub fn sections(snapshot: &Snapshot) -> Vec<Section> {
                 ],
                 &settings.effective_badge_reset(),
                 |reset| change(NotificationsChange::BadgeReset(reset)),
-            ),
+            )
+            .help("Which keystroke in a session clears its badge: the first key, Enter, or none"),
             picker(
                 "settings-dock-bounce",
                 "Bounce Dock icon",
@@ -77,18 +80,25 @@ pub fn sections(snapshot: &Snapshot) -> Vec<Section> {
                 ],
                 &settings.effective_dock_bounce(),
                 |bounce| change(NotificationsChange::DockBounce(bounce)),
+            )
+            .help(
+                "How the app's icon asks for attention when a notification arrives while ngterm is in the background",
             ),
             sound_picker(
                 "settings-notification-sound",
                 "Notification sound",
                 settings.notification_sound_name.as_ref(),
                 |name| change(NotificationsChange::Sound(name)),
-            ),
+            )
+            .help("The sound a notification banner plays"),
             toggle(
                 "settings-attention-button",
                 "Show attention indicator",
                 settings.attention_button_enabled.unwrap_or(false),
                 |on| change(NotificationsChange::AttentionButton(on)),
+            )
+            .help(
+                "A title-bar bell for every window: dimmed when nothing needs you, in color when a session is blocked",
             ),
         ],
     )]

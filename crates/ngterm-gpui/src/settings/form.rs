@@ -118,6 +118,8 @@ pub struct Item {
     pub enabled: bool,
     /// A glyph slot before the label, empty or holding its control's glyph (upstream's Interface toggles, #810).
     pub leading: Option<GlyphSlot>,
+    /// The label's hover text (upstream's `.help(…)`); none for a caption, a path, diagnostics and a push button.
+    pub help: Option<&'static str>,
 }
 
 /// A row's leading glyph slot ([`crate::interface_glyph::SLOT`] wide): `None` keeps it empty, so a text-only element's
@@ -134,6 +136,7 @@ impl Item {
             control,
             enabled: true,
             leading: None,
+            help: None,
         }
     }
 
@@ -141,6 +144,13 @@ impl Item {
     #[must_use]
     pub fn leading(mut self, glyph: Option<ElementGlyph>) -> Self {
         self.leading = Some(GlyphSlot(glyph));
+        self
+    }
+
+    /// Explains the setting in its label's hover text and in its control's accessibility description.
+    #[must_use]
+    pub fn help(mut self, help: &'static str) -> Self {
+        self.help = Some(help);
         self
     }
 
