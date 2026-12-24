@@ -201,6 +201,7 @@ fn plain_files_are_eligible_with_no_language() {
         "a.properties",
         "a.s",
         "a.asm",
+        "a.tex",
     ] {
         assert_eq!(language(path), None, "{path}");
         assert!(is_eligible(path), "{path}");

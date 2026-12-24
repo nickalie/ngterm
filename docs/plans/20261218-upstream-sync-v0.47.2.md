@@ -614,9 +614,9 @@ tests:** `LinkPolicyTests.swift` (`aClickNamesItsLineUnlessAFileIsSpelledThatWay
 **Conformance:** `file:12`, `file:12:3`, a file whose name ends in `:12`, a remote click; `.tex` opens as a text page;
 `since("0.47.0")`.
 
-- [ ] Set `AGT_LINE` for an open rule when the click names a line. Without a line the variable is empty.
-- [ ] Add `tex` to the text file extensions.
-- [ ] Checks: `cargo test` and clippy for `ngterm-core`; new tests for the new code, with the Swift cases named above.
+- [x] Set `AGT_LINE` for an open rule when the click names a line. Without a line the variable is empty.
+- [x] Add `tex` to the text file extensions.
+- [x] Checks: `cargo test` and clippy for `ngterm-core`; new tests for the new code, with the Swift cases named above.
 
 ### Task 24: The agent-status package and its installer (#1142, #1162)
 

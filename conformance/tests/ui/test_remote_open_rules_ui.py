@@ -13,6 +13,7 @@ from pathlib import Path
 import pytest
 from agterm_conformance.match import assert_ok, find_session
 from agterm_conformance.plugin import Ctl, launch_options
+from agterm_conformance.ported_ahead import ported_ahead
 from agterm_conformance.remote_origin import BOTH_ORIGINS, ssh_bound_request
 from agterm_conformance.wait import events_baseline, wait_event, wait_until
 
@@ -228,6 +229,41 @@ def test_a_ctrl_click_in_an_attached_pane_runs_the_local_rule_on_a_private_copy(
         if local:
             viewer.request("session.close", local)
         origin.request("session.close", sid)
+
+
+@BOTH_ORIGINS
+@pytest.mark.since("0.47.0")
+@pytest.mark.covers("live.attach", "keymap.reload", "event:opener.run")
+def test_a_ctrl_click_in_an_attached_pane_gives_the_line_to_the_local_rule(
+    remote_origin, viewer, keymap, ui_for, tmp_path
+):
+    origin = Ctl(remote_origin.instance)
+    folder, notes = _notes(origin)
+    out = tmp_path / "line.txt"
+    keymap.write_text(f'open *.md printf "%s|%s" "$AGT_PATH" "$AGT_LINE" > {out}.new; mv {out}.new {out}\n')
+    assert assert_ok(viewer.request("keymap.reload")) == {"count": 0}
+    sid = _origin_session(origin)
+    local = None
+    try:
+        local = _attach(viewer, remote_origin, sid)
+        ui = ui_for(viewer)
+        _fill(viewer, local, f"{notes}:12:3", folder)
+        cursor = events_baseline(viewer)
+        _ctrl_click(ui)
+        event = wait_event(viewer, cursor, "opener.run", {"session": local}, timeout=OVER_SSH)
+        assert event["payload"]["host"] == remote_origin.host
+        copy = event["payload"]["path"]
+        assert Path(copy).name == "notes.md"
+        assert wait_until(lambda: out.exists() and out.read_text()).split("|") == [copy, "12"]
+    finally:
+        if local:
+            viewer.request("session.close", local)
+        origin.request("session.close", sid)
+
+
+test_a_ctrl_click_in_an_attached_pane_gives_the_line_to_the_local_rule_below_the_level = ported_ahead(
+    test_a_ctrl_click_in_an_attached_pane_gives_the_line_to_the_local_rule
+)
 
 
 @pytest.mark.since("0.45.0")

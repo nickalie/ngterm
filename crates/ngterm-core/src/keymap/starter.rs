@@ -82,7 +82,8 @@ const STARTER_HEAD: &str = r#"# ngterm keymap — a kitty-flavored config for re
 #       viewer. Selectors are a comma-separated list of `*.ext` (any case) and exact file
 #       names (`Makefile`); a file name beats an extension, and a selector repeated on a later
 #       line moves to that line.
-#       The command gets the file as "$AGT_PATH" plus the clicked pane's $AGT_* variables and
+#       The command gets the file as "$AGT_PATH", the line a clicked `path:line` names as
+#       "$AGT_LINE" (empty when it names none) and the clicked pane's $AGT_* variables, and
 #       runs from your home folder; in a session attached from another host it gets a private
 #       copy of the file. Its text runs exactly as written, with no {AGT_X} expansion,
 #       so quote "$AGT_PATH". Only a path or file:// link the terminal detected runs it: a
@@ -91,6 +92,7 @@ const STARTER_HEAD: &str = r#"# ngterm keymap — a kitty-flavored config for re
 #
 #           open *.md,*.markdown  /usr/local/bin/mdview "$AGT_PATH"
 #           open *.png,*.jpg  --error-hud  xdg-open "$AGT_PATH"
+#           open *.go,*.tex  code -g "$AGT_PATH:${AGT_LINE:-1}"
 #
 # Built-in actions (raw name → shipped default chord):
 #
@@ -141,12 +143,20 @@ pub fn starter_keymap_conf(defaults: &ShippedDefaults) -> String {
 }
 
 /// The prose a starter file says differently where a line runs through `cmd.exe` (Windows, `ngterm_host::command_line`):
-/// the shell's name and the variables' spelling. The commented examples stay POSIX lines.
-const CMD_WORDING: [(&str, &str); 7] = [
+/// the shell's name, the variables' spelling and the example that needs a default. The other examples stay POSIX lines.
+const CMD_WORDING: [(&str, &str); 9] = [
     ("`/bin/sh -c`", "`cmd.exe /D /S /C`"),
     (
-        "as \"$AGT_PATH\" plus the clicked pane's $AGT_* variables",
-        "as \"%AGT_PATH%\" plus the clicked pane's %AGT_X% variables",
+        "as \"$AGT_PATH\", the line a clicked",
+        "as \"%AGT_PATH%\", the line a clicked",
+    ),
+    (
+        "\"$AGT_LINE\" (empty when it names none) and the clicked pane's $AGT_* variables",
+        "\"%AGT_LINE%\" (not defined when it names none) and the clicked pane's %AGT_X% variables",
+    ),
+    (
+        "code -g \"$AGT_PATH:${AGT_LINE:-1}\"",
+        "if defined AGT_LINE (code -g \"%AGT_PATH%:%AGT_LINE%\") else (code \"%AGT_PATH%\")",
     ),
     ("so quote \"$AGT_PATH\".", "so quote \"%AGT_PATH%\"."),
     ("the /bin/sh line", "the cmd.exe line"),

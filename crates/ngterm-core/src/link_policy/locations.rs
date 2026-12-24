@@ -157,6 +157,12 @@ pub(super) fn is_relative_spelling(raw: &str) -> bool {
 /// remains that does not end in a separator (upstream's `lineSuffix`). The column is dropped: a text page scrolls to
 /// the line.
 fn line_suffix(path: &str) -> Option<(&str, i64)> {
+    split_line(path).filter(|(base, _)| !base.ends_with(separator) && crate::html::is_absolute(base))
+}
+
+/// A trailing `:line` or `:line:column` split off `path`, judged on the text alone: `None` unless the line is 1 or more
+/// and something remains before it.
+pub(super) fn split_line(path: &str) -> Option<(&str, i64)> {
     let number = |part: &str| -> Option<i64> {
         (!part.is_empty() && part.bytes().all(|byte| byte.is_ascii_digit()))
             .then(|| part.parse().ok())
@@ -168,8 +174,7 @@ fn line_suffix(path: &str) -> Option<(&str, i64)> {
         Some((before, line)) if number(line).is_some() && !before.is_empty() => (before, number(line)?),
         _ => (rest, last),
     };
-    let named = !base.is_empty() && !base.ends_with(separator) && crate::html::is_absolute(base);
-    (line >= 1 && named).then_some((base, line))
+    (line >= 1 && !base.is_empty()).then_some((base, line))
 }
 
 /// The route of a location [`locations`] offered and the frontend found on disk, by the same origin rules as a typed

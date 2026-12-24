@@ -11,7 +11,7 @@ use std::path::{Path, PathBuf};
 
 use ngterm_core::html::HtmlSource;
 use ngterm_core::keymap::SurfaceOwner;
-use ngterm_core::link_policy::{self, ClickIntent, ClickOrigin, ClickSource, Route};
+use ngterm_core::link_policy::{self, ClickIntent, ClickOrigin, ClickSource, LinkLocation, Route};
 use ngterm_core::persist::settings::LinkOpenMode;
 use ngterm_core::remote::link_forward::LinkUse;
 use uuid::Uuid;
@@ -215,27 +215,27 @@ impl AppState {
                 self.settle();
                 return;
             }
-            self.carry_out_click(raw, route, intent, clicked);
+            self.carry_out_click(raw, route, None, intent, clicked);
             return;
         }
         let poster = self.poster.clone();
         let raw = raw.to_owned();
         self.spawn_link_work(move || {
-            let route = link_policy::resolved_route(&raw, &candidates, mode, origin, |path| {
+            let (route, line) = link_policy::resolved_link(&raw, &candidates, mode, origin, |path| {
                 Path::new(path).try_exists().is_ok_and(|exists| exists)
             });
             post(&poster, move |state: &mut AppState| {
                 if state.quitting {
                     return;
                 }
-                state.carry_out_click(&raw, route, intent, clicked);
+                state.carry_out_click(&raw, route, line, intent, clicked);
             });
         });
     }
 
     /// Runs the `open` rule a plain click on a detected link to a page's file takes, once a worker proved the file
-    /// regular; any other click, and a file that is not regular, follows its route.
-    fn carry_out_click(&mut self, raw: &str, route: Route, intent: ClickIntent, clicked: Clicked) {
+    /// regular, at the `line` the click named; any other click, and a file that is not regular, follows its route.
+    fn carry_out_click(&mut self, raw: &str, route: Route, line: Option<i64>, intent: ClickIntent, clicked: Clicked) {
         let reveal = intent == ClickIntent::Reveal;
         let Clicked {
             remote, owner, source, ..
@@ -260,7 +260,11 @@ impl AppState {
                 if !regular {
                     return state.carry_out(&raw, route, reveal, remote);
                 }
-                let _ = state.core.run_opener(&rule, &file.to_string_lossy(), &owner);
+                let location = LinkLocation {
+                    path: file.to_string_lossy().into_owned(),
+                    line,
+                };
+                let _ = state.core.run_opener(&rule, &location, &owner);
                 state.settle();
             });
         });

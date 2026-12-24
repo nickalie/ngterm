@@ -30,6 +30,7 @@ use super::page_channel::{ChannelEvent, Pull, ReplicaChannel, RequestId};
 use super::replica_page::HelperKey;
 use crate::Core;
 use crate::keymap::{FileOpener, SurfaceOwner, opener_for_file};
+use crate::link_policy::LinkLocation;
 
 /// How long a click waits for its snapshot: the origin's own claim window.
 pub const WINDOW: Duration = PAGE_CLAIM_WINDOW;
@@ -42,11 +43,13 @@ pub struct Entry {
     pub click: Uuid,
     pub connection: u64,
     pub session: Uuid,
-    pub candidates: Vec<String>,
+    pub candidates: Vec<LinkLocation>,
     pub rules: Vec<FileOpener>,
     pub owner: SurfaceOwner,
     created: Instant,
     accepted: Option<Instant>,
+    /// The line the click gave the accepted snapshot's name.
+    pub line: Option<i64>,
 }
 
 impl Entry {
@@ -95,7 +98,7 @@ impl PendingOpenerClicks {
             .filter(|rule| {
                 candidates
                     .iter()
-                    .any(|name| opener_for_file(rules, name) == Some(*rule))
+                    .any(|name| opener_for_file(rules, &name.path) == Some(*rule))
             })
             .cloned()
             .collect();
@@ -114,6 +117,7 @@ impl PendingOpenerClicks {
                 owner,
                 created: now,
                 accepted: None,
+                line: None,
             },
         );
         Some(click)
@@ -128,7 +132,7 @@ impl PendingOpenerClicks {
         let mut texts: Vec<String> = Vec::new();
         for selector in entry.rules.iter().flat_map(|rule| &rule.selectors) {
             let text = selector.text();
-            if entry.candidates.iter().any(|name| selector.matches(name)) && !texts.contains(&text) {
+            if entry.candidates.iter().any(|name| selector.matches(&name.path)) && !texts.contains(&text) {
                 texts.push(text);
             }
         }
@@ -149,15 +153,13 @@ impl PendingOpenerClicks {
             return None;
         }
         let entry = self.entries.get_mut(&snapshot.click)?;
-        if entry.in_flight()
-            || entry.connection != connection
-            || entry.session != session
-            || !entry.candidates.contains(&snapshot.name)
-        {
+        if entry.in_flight() || entry.connection != connection || entry.session != session {
             return None;
         }
+        let line = entry.candidates.iter().find(|name| name.path == snapshot.name)?.line;
         let rule = opener_for_file(&entry.rules, &snapshot.name)?.clone();
         entry.accepted = Some(now);
+        entry.line = line;
         Some((entry.clone(), rule))
     }
 
@@ -428,9 +430,12 @@ impl Core {
         let Some(entry) = entry else {
             return staging.remove(&staged);
         };
-        let path = staged.to_string_lossy().into_owned();
+        let location = LinkLocation {
+            path: staged.to_string_lossy().into_owned(),
+            line: entry.line,
+        };
         if self
-            .launch_opener(&transfer.rule, &path, &entry.owner, Some(&transfer.host))
+            .launch_opener(&transfer.rule, &location, &entry.owner, Some(&transfer.host))
             .is_some()
         {
             staging.remove(&staged);

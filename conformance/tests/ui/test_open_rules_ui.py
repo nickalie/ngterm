@@ -1,7 +1,7 @@
 """`open` rules of `keymap.conf` on a clicked file (upstream's #1051, `LinkOpener.carryOut` and
 `CustomCommandRunner.runOpener`): a Ctrl-click on a path the terminal detected, to a regular file ngterm would show
 as a page, runs the rule that takes the file instead of the page, from HOME with `$AGT_PATH` and the clicked pane's
-`$AGT_*`, and reports `opener.run`; a failing rule reports as a custom command does. An OSC 8 hyperlink, the browser
+`$AGT_*`, and reports `opener.run`; `$AGT_LINE` is the line the click names (upstream's #1210); a failing rule reports as a custom command does. An OSC 8 hyperlink, the browser
 and reveal chords, a directory and a file no rule takes keep their usual route. Clicks are XTest input on the private
 Xvfb."""
 
@@ -13,6 +13,7 @@ from io import BytesIO
 import pytest
 from agterm_conformance.command_line import CommandLines, read_written
 from agterm_conformance.match import assert_ok, find_session
+from agterm_conformance.ported_ahead import ported_ahead
 from agterm_conformance.wait import events_baseline, wait_event, wait_until
 
 pytestmark = [
@@ -134,6 +135,65 @@ def test_ctrl_click_on_a_detected_file_runs_its_open_rule(ctl, ui, keymap, adapt
         assert (path, pane) == (os.fspath(notes), "left")
         assert os.path.realpath(cwd) == os.path.realpath(ctl.instance.home)
         assert find_session(ctl.tree(), sid)["overlay"] is False, "the rule ran in place of the page"
+    finally:
+        ctl.request("session.close", sid)
+
+
+@pytest.mark.since("0.47.0")
+@pytest.mark.parametrize(
+    ("suffix", "line"), [(":12", "12"), (":12:3", "12"), ("", "")], ids=["line", "line-and-column", "no-line"]
+)
+@pytest.mark.covers("keymap.reload", "session.new", "session.type", "event:opener.run")
+def test_an_open_rule_gets_the_line_the_clicked_path_names(ctl, ui, keymap, adapter, suffix, line):
+    lines = CommandLines.of(adapter, "the open rule")
+    notes = ctl.instance.root / f"notes-{os.urandom(3).hex()}.md"
+    notes.write_text("# Notes\n")
+    marker = ctl.instance.root / f"opener-{os.urandom(3).hex()}.txt"
+    keymap.write_text(f"open *.md {lines.write(marker, lines.var('AGT_PATH'), lines.var('AGT_LINE'))}\n")
+    assert assert_ok(ctl.request("keymap.reload")) == {"count": 0}
+    sid = assert_ok(ctl.request("session.new"))["id"]
+    try:
+        ctl.wait_mounted(sid, "left")
+        _fill(ctl, ui, sid, f"{notes}{suffix}")
+        cursor = events_baseline(ctl)
+        _ctrl_click(ui)
+        event = wait_event(ctl, cursor, "opener.run", {"session": sid})
+        assert event["payload"]["path"] == os.fspath(notes)
+        written = wait_until(lambda: marker.exists() and read_written(marker))
+        assert written.split("|") == [os.fspath(notes), line]
+        assert find_session(ctl.tree(), sid)["overlay"] is False, "the rule ran in place of the page"
+    finally:
+        ctl.request("session.close", sid)
+
+
+@pytest.mark.since("0.47.0")
+@pytest.mark.covers("keymap.reload", "session.new", "session.type", "event:opener.run")
+def test_a_file_whose_name_ends_in_a_line_suffix_wins_over_the_line(ctl, ui, keymap, adapter):
+    lines = CommandLines.of(adapter, "the open rule")
+    tag = os.urandom(3).hex()
+    notes, last = (ctl.instance.root / f"{name}-{tag}.md" for name in ("notes", "last"))
+    # no page shows this name, so the rule that takes the shorter one must not run
+    literal = ctl.instance.root / f"{notes.name}:12"
+    for file in (notes, last, literal):
+        file.write_text("# Notes\n")
+    marker = ctl.instance.root / f"opener-{tag}.txt"
+    keymap.write_text(f"open *.md {lines.write(marker, lines.var('AGT_PATH'), lines.var('AGT_LINE'))}\n")
+    assert assert_ok(ctl.request("keymap.reload")) == {"count": 0}
+    sid = assert_ok(ctl.request("session.new"))["id"]
+    try:
+        ctl.wait_mounted(sid, "left")
+        _fill(ctl, ui, sid, os.fspath(literal))
+        cursor = events_baseline(ctl)
+        _ctrl_click(ui)
+        # a click the rule takes comes after: once it ran, the click under test had its turn
+        _clear(ctl, ui, sid)
+        _fill(ctl, ui, sid, f"{last}:7")
+        _ctrl_click(ui)
+        wait_event(ctl, cursor, "opener.run", lambda event: event["payload"]["path"] == os.fspath(last))
+        assert _opener_runs(ctl, cursor) == [os.fspath(last)]
+        written = wait_until(lambda: marker.exists() and read_written(marker))
+        assert written.split("|") == [os.fspath(last), "7"]
+        assert find_session(ctl.tree(), sid)["overlay"] is False
     finally:
         ctl.request("session.close", sid)
 
@@ -261,3 +321,11 @@ def test_a_click_no_open_rule_takes_keeps_its_usual_route(ctl, ui, keymap, adapt
     finally:
         ctl.request("session.close", sid)
         ctl.request("browser.links", mode=started)
+
+
+test_an_open_rule_gets_the_line_the_clicked_path_names_below_the_level = ported_ahead(
+    test_an_open_rule_gets_the_line_the_clicked_path_names
+)
+test_a_file_whose_name_ends_in_a_line_suffix_wins_over_the_line_below_the_level = ported_ahead(
+    test_a_file_whose_name_ends_in_a_line_suffix_wins_over_the_line
+)

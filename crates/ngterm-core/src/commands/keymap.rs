@@ -21,6 +21,7 @@ use crate::keymap::{
     CommandContext, CommandPane, CustomCommand, FileOpener, Keymap, KeymapDiagnostic, KeymapOs, ShippedDefaults,
     SurfaceOwner, TypingSurface, ensure_starter_keymap, load_keymap, project,
 };
+use crate::link_policy::LinkLocation;
 use crate::model::{OverlayPane, Session, StatusPane};
 use crate::pane_env::uuid_string;
 use crate::resolve::Resolver;
@@ -328,17 +329,17 @@ impl Core {
 
     /// Runs an `open` rule on the file a click named, with the context of the terminal `owner` names (upstream's
     /// `CustomCommandRunner.runOpener`). The shell text runs as written: the context reaches it only as `$AGT_*`
-    /// environment, with `$AGT_PATH` the file, and it starts in HOME. Emits `opener.run` once it started; why it did
-    /// not start, `None` once it has.
-    pub fn run_opener(&mut self, opener: &FileOpener, path: &str, owner: &SurfaceOwner) -> Option<String> {
-        self.launch_opener(opener, path, owner, None)
+    /// environment, with `$AGT_PATH` the file and `$AGT_LINE` its line or empty, and it starts in HOME. Emits
+    /// `opener.run` once it started; why it did not start, `None` once it has.
+    pub fn run_opener(&mut self, opener: &FileOpener, location: &LinkLocation, owner: &SurfaceOwner) -> Option<String> {
+        self.launch_opener(opener, location, owner, None)
     }
 
     /// [`Self::run_opener`] on a copy of a file from `host`, which `opener.run` then names.
     pub(crate) fn launch_opener(
         &mut self,
         opener: &FileOpener,
-        path: &str,
+        location: &LinkLocation,
         owner: &SurfaceOwner,
         host: Option<&str>,
     ) -> Option<String> {
@@ -351,14 +352,16 @@ impl Core {
             return Some("the clicked pane is gone".to_owned());
         };
         let mut env = context.environment();
-        env.push(("AGT_PATH".to_owned(), path.to_owned()));
+        env.push(("AGT_PATH".to_owned(), location.path.clone()));
+        let line = location.line.map(|line| line.to_string()).unwrap_or_default();
+        env.push(("AGT_LINE".to_owned(), line));
         let home = self.library().home().to_owned();
         let command = &opener.command;
         let refusal = self.launch_command(command, &command.command, env, Some(home), &context.session_id);
         if refusal.is_none()
             && let Some(store) = self.library_mut().store_mut(window)
         {
-            store.emit_opener_run(session, pane, path, &command.name, host);
+            store.emit_opener_run(session, pane, &location.path, &command.name, host);
         }
         refusal
     }

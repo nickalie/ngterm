@@ -3941,10 +3941,14 @@ fn opener_runs(state: &AppState) -> Vec<ngterm_proto::ControlEvent> {
 }
 
 fn launched_path(launcher: &ngterm_host::fakes::FakeProcessLauncher) -> Vec<String> {
+    launched_values(launcher, "AGT_PATH")
+}
+
+fn launched_values(launcher: &ngterm_host::fakes::FakeProcessLauncher, key: &str) -> Vec<String> {
     launcher
         .launches()
         .iter()
-        .filter_map(|launch| launch.env.iter().find(|(name, _)| name == "AGT_PATH"))
+        .filter_map(|launch| launch.env.iter().find(|(name, _)| name == key))
         .map(|(_, path)| path.clone())
         .collect()
 }
@@ -3972,6 +3976,45 @@ fn a_plain_click_on_a_detected_file_runs_its_open_rule_instead_of_the_page() {
     // a relative path the pane's directory resolves takes its rule too
     click(&mut state, &main_loop, "./notes.md", session, "T");
     assert_eq!(launched_path(&launcher), [file.clone(), file]);
+}
+
+/// Upstream's `aClickNamesItsLineUnlessAFileIsSpelledThatWay`, through the click: the rule gets the line of the file
+/// found on disk. A file spelled with the suffix is no page and is revealed (Windows allows no colon in a file name).
+#[test]
+fn an_open_rule_gets_the_line_the_click_named() {
+    let (mut state, (main_loop, _held), session, directory, launcher) = opener_fixture("open *.md,*.tex view\n");
+    let clicks = [
+        ("./notes.md:12", "notes.md", "12"),
+        ("./notes.md:12:3", "notes.md", "12"),
+        ("./notes.md", "notes.md", ""),
+        ("./paper.tex:7", "paper.tex", "7"),
+    ];
+    for (_, name, _) in &clicks {
+        std::fs::write(directory.path().join(name), "text\n").unwrap();
+    }
+    for (raw, ..) in &clicks {
+        click(&mut state, &main_loop, raw, session, "T");
+    }
+    let names: Vec<_> = launched_path(&launcher)
+        .iter()
+        .map(|path| {
+            std::path::Path::new(path)
+                .file_name()
+                .unwrap()
+                .to_string_lossy()
+                .into_owned()
+        })
+        .collect();
+    assert_eq!(names, clicks.iter().map(|(_, name, _)| *name).collect::<Vec<_>>());
+    let lines = launched_values(&launcher, "AGT_LINE");
+    assert_eq!(lines, clicks.iter().map(|(.., line)| *line).collect::<Vec<_>>());
+    if cfg!(not(windows)) {
+        let literal = directory.path().join("notes.md:12");
+        std::fs::write(&literal, "text\n").unwrap();
+        click(&mut state, &main_loop, "./notes.md:12", session, "T");
+        assert_eq!(launcher.launches().len(), clicks.len());
+        assert_eq!(state.frontend.reveals, [literal]);
+    }
 }
 
 /// An OSC 8 target the program chose, the browser and reveal chords, a file no rule takes and a path that is no

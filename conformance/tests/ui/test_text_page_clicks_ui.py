@@ -1,5 +1,5 @@
 """A Ctrl-click on a source or build file's path opens it as a text page (upstream's #1090, `TextPage` extensions):
-`.tsx` and `.jsx` highlighted with their grammar, `.dart` and `.zig` plain, where the bundled highlighter has none.
+`.tsx` and `.jsx` highlighted with their grammar, `.dart`, `.zig` and `.tex` (#1210) plain, where the bundled highlighter has none.
 Clicks are XTest input on the private Xvfb."""
 
 import os
@@ -7,6 +7,7 @@ import sys
 
 import pytest
 from agterm_conformance.match import assert_ok, find_session
+from agterm_conformance.ported_ahead import ported_ahead
 from agterm_conformance.recorded_browser import recorded_browser
 from agterm_conformance.wait import wait_until
 
@@ -136,3 +137,14 @@ def test_a_clicked_source_file_opens_as_a_text_page(ctl, ui, name, language):
         ctl.wait_tree(opened)
     finally:
         ctl.request("session.close", sid)
+
+
+@pytest.mark.since("0.47.0")
+@pytest.mark.covers("field:tree.session.htmlOverlays")
+def test_a_clicked_tex_file_opens_as_a_text_page(ctl, ui):
+    test_a_clicked_source_file_opens_as_a_text_page(ctl, ui, "paper.tex", None)
+
+
+test_a_clicked_tex_file_opens_as_a_text_page_below_the_level = ported_ahead(
+    test_a_clicked_tex_file_opens_as_a_text_page
+)

@@ -16,12 +16,44 @@ fn the_starter_keymap_names_cmd_where_a_line_runs_through_it() {
         "exported as %AGT_X% env vars",
         "substituted RAW into the cmd.exe line",
         "QUOTED, e.g. \"%AGT_SELECTION%\"",
-        "gets the file as \"%AGT_PATH%\" plus the clicked pane's %AGT_X% variables",
+        "gets the file as \"%AGT_PATH%\", the line a clicked `path:line` names as",
+        "\"%AGT_LINE%\" (not defined when it names none) and the clicked pane's %AGT_X% variables",
+        "if defined AGT_LINE (code -g \"%AGT_PATH%:%AGT_LINE%\") else (code \"%AGT_PATH%\")",
         "so quote \"%AGT_PATH%\".",
     ] {
         assert!(cmd.contains(expected), "missing {expected:?}");
     }
     assert!(!cmd.contains("/bin/sh"), "{cmd}");
+}
+
+/// The starter's rule for an editor that takes a line, run by this OS's shell with the variables a click sets: `echo`
+/// stands for the editor.
+#[test]
+fn the_starter_line_rule_gives_the_editor_the_clicked_line_and_opens_without_one() {
+    let starter = starter_keymap_conf(&ShippedDefaults::upstream());
+    let example = starter
+        .lines()
+        .find_map(|line| line.trim_start_matches(['#', ' ']).strip_prefix("open *.go,*.tex "))
+        .expect("the example is in the starter");
+    let (keymap, diagnostics) = parse(&format!("open *.go,*.tex {example}\n"));
+    assert!(diagnostics.is_empty(), "{diagnostics:?}");
+    let rule = &keymap.openers()[0].command.command;
+    let shell = ngterm_host::ShellCommand::new(&rule.replace("code -g", "echo").replace("code", "echo"));
+    let without = if cfg!(windows) { "/x/a b.go" } else { "/x/a b.go:1" };
+    for (line, expected) in [("12", "/x/a b.go:12"), ("", without)] {
+        let mut command = Command::new(&shell.program);
+        command
+            .args(&shell.args)
+            .env("AGT_PATH", "/x/a b.go")
+            .env("AGT_LINE", line);
+        #[cfg(windows)]
+        if let Some(tail) = &shell.raw_tail {
+            use std::os::windows::process::CommandExt as _;
+            command.raw_arg(tail);
+        }
+        let printed = String::from_utf8(command.output().unwrap().stdout).unwrap();
+        assert_eq!(printed.trim().trim_matches('"'), expected, "line {line:?}");
+    }
 }
 
 #[test]

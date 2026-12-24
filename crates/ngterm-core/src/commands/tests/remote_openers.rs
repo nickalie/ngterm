@@ -230,6 +230,11 @@ impl Openers {
 
     /// The `$AGT_PATH` of each rule started, in order.
     fn runs(&self) -> Vec<String> {
+        self.launched("AGT_PATH")
+    }
+
+    /// The variable `key` of each rule started, in order.
+    fn launched(&self, key: &str) -> Vec<String> {
         self.processes
             .launches()
             .iter()
@@ -237,7 +242,7 @@ impl Openers {
                 launch
                     .env
                     .iter()
-                    .find(|(name, _)| name == "AGT_PATH")
+                    .find(|(name, _)| name == key)
                     .map(|(_, value)| value.clone())
             })
             .collect()
@@ -357,7 +362,7 @@ fn under_a_hud_a_click_a_rule_takes_asks_for_the_snapshot_alone_and_any_other_is
 fn an_offered_file_is_copied_here_and_its_rule_runs_on_the_copy_with_the_origins_host() {
     let mut openers = Openers::new("open *.md mdview\n");
     let body = "# notes\n".repeat(40);
-    let click = openers.book("./notes.md");
+    let click = openers.book("./notes.md:12");
     openers.offer(click, "notes.md", i64::try_from(body.len()).unwrap());
     assert_eq!(openers.helper_count(), 1);
     let argv = openers.helpers.0.borrow()[0].argv.clone();
@@ -370,6 +375,7 @@ fn an_offered_file_is_copied_here_and_its_rule_runs_on_the_copy_with_the_origins
     openers.serve(0, body.as_bytes(), 64);
     let runs = openers.runs();
     let [path] = runs.as_slice() else { panic!("{runs:?}") };
+    assert_eq!(openers.launched("AGT_LINE"), ["12"]);
     let path = PathBuf::from(path);
     assert!(path.starts_with(&openers.staging), "{path:?}");
     assert_eq!(path.file_name().unwrap(), "notes.md");

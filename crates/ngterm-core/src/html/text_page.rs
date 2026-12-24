@@ -310,6 +310,7 @@ const PLAIN_EXTENSIONS: &[&str] = &[
     "properties",
     "s",
     "asm",
+    "tex",
 ];
 
 /// Exact file names and the language each maps to.

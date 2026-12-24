@@ -125,6 +125,26 @@ fn a_snapshot_is_taken_once_and_only_for_its_own_connection_session_and_candidat
     assert!(book.pending.contains(click));
 }
 
+/// The line the viewer typed goes with the name the origin found without the suffix; the wire carries no line.
+#[test]
+fn an_accepted_click_carries_the_line_its_spelling_gave_the_offered_name() {
+    for (raw, name, line) in [
+        ("./notes.md:12", "notes.md", Some(12)),
+        ("./notes.md:12:3", "notes.md", Some(12)),
+        ("./notes.md", "notes.md", None),
+    ] {
+        let mut book = Book::new();
+        let click = book.record(raw, &rules("open *.md view")).unwrap();
+        let session = book.session;
+        let (entry, _) = book
+            .pending
+            .accept(&snapshot(click, name), CONNECTION, session, book.now)
+            .unwrap();
+        assert_eq!(entry.line, line, "{raw} as {name}");
+        assert_eq!(book.pending.retire(click).unwrap().line, line, "{raw} as {name}");
+    }
+}
+
 /// Upstream's `anOfferArrivingAfterTheClaimWindowIsRejectedAndTheEntryDropped`.
 #[test]
 fn an_offer_arriving_after_the_claim_window_is_rejected_and_the_entry_dropped() {

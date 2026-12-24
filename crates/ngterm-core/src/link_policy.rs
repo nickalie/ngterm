@@ -477,10 +477,11 @@ fn forwards_remotely(raw: &str) -> bool {
 
 /// The file names a link clicked in a remote pane may resolve to on its origin (upstream's `candidateNames`): the last
 /// component of the literal path and of each shorter spelling [`locations()`] would try, each also with a `:line` or
-/// `:line:column` suffix split off. Empty for a link naming no file. The origin's resolution picks one of them, which is
-/// what a viewer checks a returned snapshot's name against. A `\` also ends a component, as the origin may run Windows.
+/// `:line:column` suffix split off, with the line that spelling names. Empty for a link naming no file. The origin's
+/// resolution picks one of them, which is what a viewer checks a returned snapshot's name against. A `\` also ends a
+/// component, as the origin may run Windows.
 #[must_use]
-pub fn candidate_names(raw: &str) -> Vec<String> {
+pub fn candidate_names(raw: &str) -> Vec<LinkLocation> {
     if !forwards_remotely(raw) {
         return Vec::new();
     }
@@ -492,37 +493,26 @@ pub fn candidate_names(raw: &str) -> Vec<String> {
     } else {
         raw.to_owned()
     };
-    let mut names: Vec<String> = Vec::new();
-    let mut add = |spelling: &str| {
+    let mut names: Vec<LinkLocation> = Vec::new();
+    let mut add = |spelling: &str, line: Option<i64>| {
         let slash = spelling.rsplit('/').next().unwrap_or(spelling);
         let either = slash.rsplit('\\').next().unwrap_or(slash);
         for name in [slash, either] {
-            if !name.is_empty() && name != "." && name != ".." && !names.iter().any(|known| known == name) {
-                names.push(name.to_owned());
+            if !name.is_empty() && name != "." && name != ".." && !names.iter().any(|known| known.path == name) {
+                names.push(LinkLocation {
+                    path: name.to_owned(),
+                    line,
+                });
             }
         }
     };
     for spelling in std::iter::once(path.as_str()).chain(locations::trimmed_spellings(&path)) {
-        add(spelling);
-        if let Some(bare) = without_line_suffix(spelling) {
-            add(bare);
+        add(spelling, None);
+        if let Some((bare, line)) = locations::split_line(spelling) {
+            add(bare, Some(line));
         }
     }
     names
-}
-
-/// `spelling` without a trailing `:line` or `:line:column`, `None` when it has none or nothing would remain.
-fn without_line_suffix(spelling: &str) -> Option<&str> {
-    let number = |part: &str| !part.is_empty() && part.bytes().all(|byte| byte.is_ascii_digit());
-    let (rest, last) = spelling.rsplit_once(':')?;
-    if !number(last) {
-        return None;
-    }
-    let base = match rest.rsplit_once(':') {
-        Some((before, line)) if number(line) && !before.is_empty() => before,
-        _ => rest,
-    };
-    (!base.is_empty()).then_some(base)
 }
 
 /// The byte cap of the page a file named `name` opens as, `None` for a file no page shows (upstream's `previewBytes`);
@@ -554,8 +544,24 @@ fn names_absolute_path_elsewhere(raw: &str) -> bool {
         || (bytes.len() > 2 && bytes[0].is_ascii_alphabetic() && bytes[1] == b':' && matches!(bytes[2], b'/' | b'\\'))
 }
 
-/// The route of the first of `candidates` that `exists` finds, or of `raw` as typed when none is (upstream's
-/// `resolvedRoute`). Each `exists` call can touch the file system, so it can block the thread that calls it.
+/// The route of the first of `candidates` that `exists` finds and the line it names, or the route of `raw` as typed when
+/// none is (upstream's `resolvedLink`). Each `exists` call can touch the file system, so it can block the thread that
+/// calls it.
+#[must_use]
+pub fn resolved_link(
+    raw: &str,
+    candidates: &[LinkLocation],
+    mode: LinkOpenMode,
+    origin: ClickOrigin,
+    exists: impl Fn(&str) -> bool,
+) -> (Route, Option<i64>) {
+    candidates.iter().find(|candidate| exists(&candidate.path)).map_or_else(
+        || (route(raw, mode, origin), None),
+        |found| (route_for_location(found, mode, origin), found.line),
+    )
+}
+
+/// [`resolved_link`]'s route alone (upstream's `resolvedRoute`).
 #[must_use]
 pub fn resolved_route(
     raw: &str,
@@ -564,10 +570,7 @@ pub fn resolved_route(
     origin: ClickOrigin,
     exists: impl Fn(&str) -> bool,
 ) -> Route {
-    candidates.iter().find(|candidate| exists(&candidate.path)).map_or_else(
-        || route(raw, mode, origin),
-        |found| route_for_location(found, mode, origin),
-    )
+    resolved_link(raw, candidates, mode, origin, exists).0
 }
 
 /// A disposition's route by the origin rules [`route_for_hosts`] describes; a local document or text page shows over
@@ -1704,6 +1707,27 @@ mod tests {
         assert!(!probed.get());
     }
 
+    /// Upstream's `aClickNamesItsLineUnlessAFileIsSpelledThatWay`.
+    #[test]
+    fn a_click_names_its_line_unless_a_file_is_spelled_that_way() {
+        let origin = ClickOrigin::Pane(Uuid::new_v4());
+        let cwd = crate::html::os_path("/w");
+        for (raw, files, line) in [
+            ("./notes.md:12", vec!["/w/notes.md"], Some(12)),
+            ("./notes.md:12:3", vec!["/w/notes.md"], Some(12)),
+            ("./a.go:42", vec!["/w/a.go", "/w/a.go:42"], None),
+            ("./notes.md", vec!["/w/notes.md"], None),
+        ] {
+            let files: Vec<String> = files.into_iter().map(crate::html::os_path).collect();
+            let candidates = locations(raw, origin, Some(&cwd));
+            let (route, named) = resolved_link(raw, &candidates, LinkOpenMode::Overlay, origin, |path| {
+                files.iter().any(|file| file == path)
+            });
+            assert_eq!(named, line, "{raw}");
+            assert!(route.local_file().is_some(), "{raw}: {route:?}");
+        }
+    }
+
     /// Upstream's `localHtmlPathsOpenAsDocuments`: a bare, `~/` or `file://` path to an `.html` or `.htm` file, in any
     /// case, is a document, ahead of the text check.
     #[test]
@@ -1837,18 +1861,25 @@ mod tests {
     #[test]
     fn candidate_names_are_the_basenames_every_spelling_could_resolve_to() {
         for (raw, names) in [
-            ("/srv/app/notes.md", vec!["notes.md"]),
-            ("src/Makefile:3", vec!["Makefile:3", "Makefile"]),
-            ("./main.go:12:4", vec!["main.go:12:4", "main.go"]),
-            ("~/docs/readme.md.", vec!["readme.md.", "readme.md"]),
-            ("file:///srv/a%20b.md", vec!["a b.md"]),
-            ("file://buildbox/srv/x.png", vec!["x.png"]),
+            ("/srv/app/notes.md", vec![("notes.md", None)]),
+            ("src/Makefile:3", vec![("Makefile:3", None), ("Makefile", Some(3))]),
+            ("./main.go:12:4", vec![("main.go:12:4", None), ("main.go", Some(12))]),
+            ("./main.go:0", vec![("main.go:0", None)]),
+            ("~/docs/readme.md.", vec![("readme.md.", None), ("readme.md", None)]),
+            (
+                "./readme.md:7.",
+                vec![("readme.md:7.", None), ("readme.md:7", None), ("readme.md", Some(7))],
+            ),
+            ("file:///srv/a%20b.md", vec![("a b.md", None)]),
+            ("file://buildbox/srv/x.png", vec![("x.png", None)]),
             ("https://example.com/x.md", vec![]),
-            ("notes.md", vec!["notes.md"]),
+            ("notes.md", vec![("notes.md", None)]),
             ("/srv/app/", vec![]),
-            ("C:\\work\\a.md", vec!["C:\\work\\a.md", "a.md"]),
+            ("C:\\work\\a.md", vec![("C:\\work\\a.md", None), ("a.md", None)]),
         ] {
-            assert_eq!(candidate_names(raw), names, "{raw}");
+            let found = candidate_names(raw);
+            let found: Vec<_> = found.iter().map(|name| (name.path.as_str(), name.line)).collect();
+            assert_eq!(found, names, "{raw}");
         }
     }
 
@@ -1863,7 +1894,7 @@ mod tests {
         let pick = |raw: &str| {
             candidate_names(raw)
                 .iter()
-                .find_map(|name| keymap.opener_for_file(name))
+                .find_map(|name| keymap.opener_for_file(&name.path))
                 .map(|rule| rule.command.command.clone())
         };
         assert_eq!(pick("src/Makefile:3").as_deref(), Some("view-make"));

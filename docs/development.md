@@ -740,7 +740,9 @@ and how this build does it where the OS matters:
 - A split session stays active while either pane works (v0.43, `tree` `activePanes`); the Android and iOS apps show it
   so too. A folded parent's marker takes the color of its most urgent hidden companion.
 - Open rules (v0.44): a `keymap.conf` line `open *.md,*.markdown COMMAND` runs a command for a clicked file in place of
-  its page, with the file in `$AGT_PATH` (`keymap list` prints `openers:`, the `opener.run` event). A file clicked in a
+  its page, with the file in `$AGT_PATH` (`keymap list` prints `openers:`, the `opener.run` event). `$AGT_LINE` (v0.47)
+  holds the line that a click on `src/app.go:42` names, and it is empty when the click names none. In `cmd.exe`, test
+  it with `if defined AGT_LINE`, because `cmd.exe` does not expand an empty variable. A file clicked in a
   pane of another machine is copied here first, kept for an hour. The command runs in the shell custom commands use on
   each OS.
 - Links (v0.43): with links set to an overlay, plain http opens there only for a local name or a loopback, private or
