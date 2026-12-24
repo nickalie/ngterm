@@ -42,10 +42,7 @@ pub(super) fn run_with_timeout(
     );
     // an interactive bash that is not in the terminal's foreground stops its whole process group, the caller with it
     #[cfg(unix)]
-    // SAFETY: the hook makes one async-signal-safe call and allocates nothing.
-    unsafe {
-        std::os::unix::process::CommandExt::pre_exec(&mut command, own_session);
-    }
+    ngterm_pty::leave_terminal(&mut command);
     let mut child = command
         .args(args)
         .env_clear()
@@ -76,16 +73,6 @@ pub(super) fn run_with_timeout(
     // a grandchild holding the pipe open past the kill would block the read: give it a bounded wait
     let bytes = join_with_deadline(reader, Instant::now() + Duration::from_millis(500)).unwrap_or_default();
     Some((String::from_utf8_lossy(&bytes).into_owned(), status))
-}
-
-/// Moves the forked child into a session of its own, which has no controlling terminal.
-#[cfg(unix)]
-fn own_session() -> std::io::Result<()> {
-    // SAFETY: `setsid` takes no argument and is async-signal-safe.
-    if unsafe { libc::setsid() } < 0 {
-        return Err(std::io::Error::last_os_error());
-    }
-    Ok(())
 }
 
 fn join_with_deadline(handle: std::thread::JoinHandle<Vec<u8>>, deadline: Instant) -> Option<Vec<u8>> {
