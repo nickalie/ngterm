@@ -1,8 +1,12 @@
 """The order of what a user gives a page that is busy: a click into a field, the keys and the pastes that follow it at
 once. WPE WebKit keeps the pointer apart from the keys, so a key can overtake the click before it, and the engine
-(`ngterm-wpe` `engine::order`) keeps the order. The pastes come from the instance's own X clipboard."""
+(`ngterm-wpe` `engine::order`) keeps the order. The pastes come from the instance's own X clipboard.
+
+The keys go through `press_in_front`: `press` looks at each X window first, and that of a clipboard client can go away
+meanwhile."""
 
 import json
+import time
 
 import pytest
 from agterm_conformance.match import assert_ok, find_session
@@ -72,7 +76,7 @@ def test_a_key_and_a_paste_right_after_a_click_go_into_the_clicked_field_of_a_bu
     clipboard(ctl).set_text("pasted")
     _, _, width, height = ui.frame("htmlOverlay.page")
     ui.mouse_click("htmlOverlay.page", offset=(SECOND[0] / width, SECOND[1] / height))
-    ui.press("k", "ctrl+v", "m")
+    ui.press_in_front("k", "ctrl+v", "m")
     _fields(ctl, page, "", "kpastedm")
 
 
@@ -86,10 +90,12 @@ def test_two_texts_pasted_into_a_page_that_hangs_come_once_each_and_the_app_take
     desktop.set_text("one,")
     ui.press("f9")
     _shown(ctl, page, lambda title: title == "busy")
-    ui.press("ctrl+v", "ctrl+p")
+    # the page shows its title 0.1 s before it hangs, and a paste in that time would not wait
+    time.sleep(0.5)
+    ui.press_in_front("ctrl+v", "ctrl+p")
     ui.find("command-palette")
-    ui.press("escape")
+    ui.press_in_front("escape")
     ui.absent("command-palette")
     desktop.set_text("two")
-    ui.press("ctrl+v")
+    ui.press_in_front("ctrl+v")
     _fields(ctl, page, "one,two", "")
