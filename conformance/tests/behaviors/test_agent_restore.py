@@ -42,8 +42,9 @@ AGENT = """
 name={name} dir={dir}
 export NGTERMCTL={ctl} CLAUDE_CODE_ENTRYPOINT=cli TMPDIR=$dir/tmp
 printf '%s\\n' "$name $*" >>"$dir/started"
-printf '<%s>' "$name" "$@" >>"$dir/words"
-echo >>"$dir/words"
+# in one write: agents that start together share the file
+words=$(printf '<%s>' "$name" "$@")
+printf '%s\\n' "$words" >>"$dir/words"
 hook() {{
   local payload="{{\\"session_id\\":\\"$id\\",\\"transcript_path\\":\\"$dir/$id.jsonl\\",\\"hook_event_name\\":\\"$1\\"$3}}"
   case "$name-$2" in
