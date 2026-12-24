@@ -260,7 +260,7 @@ jobs:
           for name, old, new in [
               ("native.rs", "})? && !is_history_step(args),", "})?,"),
               ("page.rs", " || state.latest.as_ref().is_some_and(Latest::shows_refusal)", ""),
-              ("page.rs", "scheme::without_fragment(address) == scheme::without_fragment(&shown)", "*address == shown"),
+              ("page.rs", "policy::without_fragment(address) == policy::without_fragment(&shown)", "*address == shown"),
               ("page.rs", "return self.load_event(&LoadEvent::Failed(reason));", "let _ = reason; return;"),
               ("page.rs", "if state.link_document.is_none() {", "if false {"),
           ]:

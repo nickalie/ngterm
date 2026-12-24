@@ -49,7 +49,7 @@ fn text_rest(engine: &str) -> Option<&str> {
 /// Whether `rest`, a text address after its scheme and protocol name, names the document: `<page id>/`, maybe with
 /// a fragment.
 fn is_text_document(rest: &str) -> bool {
-    without_fragment(rest)
+    super::super::policy::without_fragment(rest)
         .split_once('/')
         .is_some_and(|(host, path)| !host.is_empty() && path.is_empty())
 }
@@ -156,12 +156,6 @@ pub fn request_app_uri(request: &str) -> String {
     }
 }
 
-/// `uri` without its fragment, as a request names it.
-#[must_use]
-pub fn without_fragment(uri: &str) -> &str {
-    uri.split_once('#').map_or(uri, |(address, _)| address)
-}
-
 /// Whether `engine` reaches the network: an HTTP(S) address none of the app's protocols serves.
 #[must_use]
 pub fn is_network(engine: &str) -> bool {
@@ -206,12 +200,6 @@ mod tests {
         let path = Url::parse(&app).unwrap().to_file_path().unwrap();
         assert_eq!(path, std::path::Path::new(r"C:\Users\u\my site\index.html"));
         assert!(granted_address("relative.html").is_none());
-    }
-
-    #[test]
-    fn an_address_loses_its_whole_fragment() {
-        assert_eq!(without_fragment("https://example.test/a#b#c"), "https://example.test/a");
-        assert_eq!(without_fragment("https://example.test/a"), "https://example.test/a");
     }
 
     #[test]

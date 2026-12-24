@@ -1211,7 +1211,7 @@ impl Page {
             .unwrap_or_else(PoisonError::into_inner)
             .clone();
         refused
-            .filter(|(address, _)| scheme::without_fragment(address) == scheme::without_fragment(&shown))
+            .filter(|(address, _)| policy::without_fragment(address) == policy::without_fragment(&shown))
             .map(|(_, message)| message)
     }
 

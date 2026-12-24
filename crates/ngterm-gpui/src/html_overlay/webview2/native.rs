@@ -50,7 +50,7 @@ use wry::{
     WebViewExtWindows,
 };
 
-use super::super::policy::GrantRoot;
+use super::super::policy::{self, GrantRoot};
 use super::bridge;
 use super::native_view::NativeView;
 use super::scheme;
@@ -877,7 +877,7 @@ fn wire_navigation(
         let navigation = navigation_of(&args, true)?;
         let allowed = main_decide(&navigation);
         if allowed {
-            document.replace(Some(scheme::without_fragment(&navigation.uri).to_owned()));
+            document.replace(Some(policy::without_fragment(&navigation.uri).to_owned()));
         }
         // SAFETY: the event's own arguments, answered on its thread.
         unsafe { args.SetCancel(!allowed) }?;
@@ -963,7 +963,7 @@ fn wire_frame_requests(
             // SAFETY: as above.
             unsafe { request.Uri(out) }
         })?;
-        let main = main_document.borrow().as_deref() == Some(scheme::without_fragment(&uri));
+        let main = main_document.borrow().as_deref() == Some(policy::without_fragment(&uri));
         if main || !scheme::is_network(&uri) {
             return Ok(());
         }
@@ -1342,7 +1342,7 @@ fn serve_granted(grant: &Grant, uri: &str, reply: RequestAsyncResponder) {
 /// The file `app` names, inside the grant `root`: its MIME type and bytes, or the refusal's text.
 fn read_granted(root: Option<&GrantRoot>, app: &str) -> Result<(String, Vec<u8>), String> {
     let requested = url::Url::parse(app).ok().and_then(|url| url.to_file_path().ok());
-    let path = super::super::policy::granted_file(root, requested.as_deref()).map_err(str::to_owned)?;
+    let path = policy::granted_file(root, requested.as_deref()).map_err(str::to_owned)?;
     let body = std::fs::read(&path).map_err(|err| err.to_string())?;
     Ok((ngterm_core::remote::page_serve::mime_type(&path), body))
 }
