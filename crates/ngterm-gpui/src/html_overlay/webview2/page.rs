@@ -794,7 +794,8 @@ impl Page {
             return None;
         }
         // `WebView2` counts a load the app starts as the user's: one to a file still staged is the app's
-        let user = navigation.user && !self.staged.borrow().holds(self.id, &url);
+        let user = navigation.user && !self.staged.borrow().holds(self.id, &url)
+            || clicked_pdf_link(navigation, &url, &state.overlay);
         let action = HtmlNavigationAction {
             url: url.clone(),
             target,
@@ -1069,6 +1070,11 @@ impl Page {
     /// Asks whether to hand `navigation` to the browser when the policy offers that.
     fn offer(&self, navigation: &Navigation, target: HtmlNavigationTarget, cx: &mut App) {
         if let Some((HtmlNavigationDecision::OpenExternal, url)) = self.decision(navigation, target) {
+            // no script of ngterm's hears a click in the engine's PDF viewer, and no script of a file follows a link: the
+            // link itself is the real input that lifts a declined prompt's silence
+            if self.overlay().source.kind() == HtmlPageKind::Pdf {
+                self.user_input(false);
+            }
             let page = self.me.clone();
             cx.defer(move |cx| {
                 if let Some(page) = page.upgrade() {
@@ -1500,7 +1506,11 @@ impl Page {
             };
             let info = policy::page_info(
                 &url,
-                state.engine.title.as_deref(),
+                state
+                    .engine
+                    .title
+                    .as_deref()
+                    .filter(|title| !names_staged_file(title, web.as_ref(), &state.overlay)),
                 state.engine.can_go_back,
                 state.engine.can_go_forward,
             );
@@ -1977,6 +1987,25 @@ fn moves_load(report: &Report) -> bool {
         return true;
     }
     matches!(report, Report::Navigation { allowed: true, .. } | Report::Committed)
+}
+
+/// Whether `navigation` is a web link clicked in Edge's PDF viewer, which moves the page itself: `WebView2` then reports
+/// a navigation that no user started.
+fn clicked_pdf_link(navigation: &Navigation, url: &Url, overlay: &HtmlOverlay) -> bool {
+    cfg!(windows)
+        && navigation.main_frame
+        && !navigation.redirect
+        && matches!(url.scheme(), "http" | "https")
+        && overlay.source.kind() == HtmlPageKind::Pdf
+}
+
+/// Whether `title` is only a part of the address of a PDF page's load, which Edge's viewer gives to a file with no title.
+fn names_staged_file(title: &str, web: Option<&Url>, overlay: &HtmlOverlay) -> bool {
+    overlay.source.kind() == HtmlPageKind::Pdf
+        && web.is_some_and(|web| {
+            let load = web.path().rsplit('/').next();
+            load == Some(title) || title.ends_with(web.path())
+        })
 }
 
 /// `#rrggbb` as its channels.

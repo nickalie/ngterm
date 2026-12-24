@@ -355,7 +355,7 @@ fn an_image_pages_picture_is_served_once_through_the_replica_protocol() {
 
 fn pdf_source() -> HtmlOverlay {
     overlay(HtmlSource::Pdf {
-        path: "paper.pdf".to_owned(),
+        path: std::env::temp_dir().join("paper.pdf").to_string_lossy().into_owned(),
     })
 }
 
@@ -392,6 +392,26 @@ fn a_pdf_page_loads_its_file_once_behind_the_network_filter(cx: &mut TestAppCont
         !page.decides(&own),
         "a click on the same address is no load of the app's"
     );
+}
+
+/// Edge's viewer names a file with no title after the address of its load, which says nothing to the user.
+#[gpui_kit::test]
+fn a_pdf_page_shows_the_title_of_the_file_and_never_its_address(cx: &mut TestAppContext) {
+    let mut pdf = driven(&pdf_source());
+    let app = ngterm_core::html::replica_url(pdf.page.id(), "/pdf/2").unwrap();
+    pdf.report(Report::Source(scheme::staged_address(&app).unwrap()), cx);
+    let address_part = format!("{}/pdf/2", app.host_str().unwrap());
+    for (title, shown) in [
+        ("A paper", Some("A paper")),
+        ("2", None),
+        ("2 papers", Some("2 papers")),
+        (address_part.as_str(), None),
+    ] {
+        pdf.report(Report::Title(title.to_owned()), cx);
+        pdf.model.drain();
+        let page = pdf.model.overlay().current.clone().unwrap();
+        assert_eq!(page.title.as_deref(), shown, "{title}");
+    }
 }
 
 /// The engine's own viewer draws the file, so a new theme reaches the page as dark or light alone.
@@ -2374,6 +2394,36 @@ fn a_hand_off_asks_first_and_opens_only_what_was_approved(cx: &mut TestAppContex
     assert_eq!(spec.body, OUTSIDE);
     answer(cx, "Open");
     assert!(!prompt_up(cx));
+    assert_eq!(driven.engine.opened(), [OUTSIDE]);
+}
+
+/// Only a click follows a link of a PDF file, and no script of the page reports that click.
+#[gpui_kit::test]
+fn a_declined_link_of_a_pdf_page_asks_again_at_the_next_click(cx: &mut TestAppContext) {
+    let (driven, cx) = prompting(&pdf_source(), cx);
+    for _ in 0..2 {
+        asks(&driven, cx);
+        assert!(prompt_up(cx));
+        answer(cx, "Cancel");
+    }
+    assert!(driven.engine.opened().is_empty());
+}
+
+/// `WebView2` says that no user started the navigation of a link clicked in Edge's PDF viewer.
+#[cfg(windows)]
+#[gpui_kit::test]
+fn a_link_clicked_in_a_pdf_page_asks_before_it_opens_in_the_browser(cx: &mut TestAppContext) {
+    let (driven, cx) = prompting(&pdf_source(), cx);
+    let link = navigation(OUTSIDE, true, false, false, 7);
+    assert!(!driven.page.allows(&link), "the page stays on its file");
+    let refused = Report::Navigation {
+        navigation: link,
+        allowed: false,
+    };
+    cx.update(|_, cx| driven.page.report(refused, cx));
+    cx.run_until_parked();
+    assert!(prompt_up(cx));
+    answer(cx, "Open");
     assert_eq!(driven.engine.opened(), [OUTSIDE]);
 }
 
