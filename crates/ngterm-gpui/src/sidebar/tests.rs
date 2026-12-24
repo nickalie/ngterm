@@ -3184,6 +3184,20 @@ fn library_with_a_top_level_session() -> (WindowLibrary, Uuid) {
     (library, top)
 }
 
+/// [`library_with_a_top_level_session`] with the companion "log" under "top".
+fn library_with_a_top_level_parent() -> (WindowLibrary, Uuid) {
+    let (mut library, top) = library_with_a_top_level_session();
+    let window = library.active_window_id().unwrap();
+    let options = ngterm_core::model::CompanionOptions {
+        name: Some("log".to_owned()),
+        select: false,
+        ..ngterm_core::model::CompanionOptions::default()
+    };
+    let store = library.store_mut(window).unwrap();
+    store.add_companion(top, options, "/home/u").unwrap();
+    (library, top)
+}
+
 /// Upstream's `SidebarRowIndentTests` for #1178: while a workspace glyph is hidden, a top-level session's icon sits
 /// under the first glyph a workspace row still shows, and its selection pill starts ahead of that icon.
 #[gpui_kit::test]
@@ -3238,18 +3252,12 @@ fn a_top_level_session_lines_up_with_the_first_visible_glyph_of_a_workspace_row(
 #[gpui_kit::test]
 fn a_top_level_parent_keeps_the_top_level_column_while_a_glyph_is_hidden(cx: &mut TestAppContext) {
     use ngterm_core::persist::settings::InterfaceElement;
-    let (mut library, top) = library_with_a_top_level_session();
+    let (mut library, top) = library_with_a_top_level_parent();
     let window = library.active_window_id().unwrap();
     let store = library.store_mut(window).unwrap();
     let root = store.root_workspace_id().unwrap();
     let leaf = store.add_session(root, NewSession::at_cwd("/leaf")).unwrap();
     store.rename_session(leaf, "leaf");
-    let options = ngterm_core::model::CompanionOptions {
-        name: Some("log".to_owned()),
-        select: false,
-        ..ngterm_core::model::CompanionOptions::default()
-    };
-    store.add_companion(top, options, "/home/u").unwrap();
     store.select_session(Some(top));
     let (mut h, cx) = harness(cx, library, AppSettings::default());
     let triangle: &'static str = Box::leak(format!("disclosure:{top}").into_boxed_str());
@@ -3273,7 +3281,52 @@ fn a_top_level_parent_keeps_the_top_level_column_while_a_glyph_is_hidden(cx: &mu
             bounds(cx, "companion-row").left() > column,
             "{element:?}: the match stays nested under its parent"
         );
+        h.search("leaf", cx);
+        assert!(cx.debug_bounds("name:top").is_none(), "{element:?}: the group is out");
+        assert!(
+            near(bounds(cx, "name:leaf").left(), column),
+            "{element:?}: a search that hides the group leaves the column in place"
+        );
         h.search("", cx);
+        h.state.core.change_settings(element_hidden(element, false));
+    }
+}
+
+/// The flagged tree nests no companion, so a flagged top-level parent has no triangle there and lines up with the
+/// workspace rows.
+#[gpui_kit::test]
+fn a_flagged_top_level_parent_lines_up_with_the_first_visible_glyph_of_a_workspace_row(cx: &mut TestAppContext) {
+    use ngterm_core::persist::settings::InterfaceElement;
+    let (mut library, top) = library_with_a_top_level_parent();
+    let window = library.active_window_id().unwrap();
+    let store = library.store_mut(window).unwrap();
+    let var = store
+        .sessions()
+        .find(|session| session.display_name() == "var")
+        .unwrap()
+        .id();
+    store.set_flags(true, &[top, var]);
+    store.set_sidebar_mode(SidebarMode::Flagged);
+    let settings = AppSettings {
+        flagged_view_layout: Some(FlaggedViewLayout::Tree.raw().to_owned()),
+        ..AppSettings::default()
+    };
+    let (mut h, cx) = harness(cx, library, settings);
+    let two = h.id_of("two", cx);
+    let disclosure: &'static str = Box::leak(format!("disclosure:{two}").into_boxed_str());
+    assert_eq!(
+        h.names(cx),
+        ["s:top*", "w:two"],
+        "folded, so the only session icon is the top-level one"
+    );
+    for (element, first) in [
+        (InterfaceElement::WorkspaceChevrons, "workspace-icon"),
+        (InterfaceElement::WorkspaceIcons, disclosure),
+    ] {
+        h.state.core.change_settings(element_hidden(element, true));
+        h.settle(cx);
+        let (icon, glyph) = (bounds(cx, "session-icon"), bounds(cx, first));
+        assert!(near(icon.left(), glyph.left()), "{element:?}: {icon:?} under {glyph:?}");
         h.state.core.change_settings(element_hidden(element, false));
     }
 }
