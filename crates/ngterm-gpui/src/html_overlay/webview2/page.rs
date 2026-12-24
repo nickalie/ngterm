@@ -826,7 +826,7 @@ impl Page {
         false
     }
 
-    /// Whether `navigation` goes ahead, answered at once (module docs); the app's own text load is its own.
+    /// Whether `navigation` goes ahead, answered at once (module docs).
     pub fn allows(&self, navigation: &Navigation) -> bool {
         let allowed = self.decides(navigation);
         if allowed && navigation.main_frame && !navigation.redirect {
@@ -860,16 +860,15 @@ impl Page {
     }
 
     /// Whether the main-frame navigation to `uri` is the app's own load of a built document, once. `WebView2` counts a
-    /// load the app starts as the user's, so the policy cannot tell it from a click. The text's load is the next
-    /// navigation, whatever its address; a staged file's is only the one to its address.
+    /// load the app starts as the user's, so the policy cannot tell it from a click. Only a navigation to the load's own
+    /// address counts, so no click or redirect takes its place.
     fn own_load(&self, uri: &str) -> bool {
         let Ok(mut state) = self.state.try_borrow_mut() else {
             return false;
         };
-        let own = state.own_load.take_if(|address| {
-            *address == scheme::text_address(self.id)
-                || scheme::app_uri(address).eq_ignore_ascii_case(&scheme::app_uri(uri))
-        });
+        let own = state
+            .own_load
+            .take_if(|address| scheme::app_uri(address).eq_ignore_ascii_case(&scheme::app_uri(uri)));
         own.is_some()
     }
 

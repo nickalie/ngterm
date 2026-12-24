@@ -1,8 +1,8 @@
 // ngterm's settings of the PDF viewer WPE WebKit shows a PDF page in (its own PDF.js, in the page's one frame): the
 // document runs no script, and the viewer prints, saves and edits nothing. The viewer publishes its options right before
 // it starts with them, and saved preferences would replace them. The viewer takes the page's keyboard, so its keys scroll before a click.
-// An Esc closes the viewer's open dialog, menu or find bar and goes no further: the viewer leaves most of them unhandled,
-// and page-escape.js would close the page. That script drops a held Esc's repeats.
+// An Esc closes the viewer's open dialog, menu or find bar, or the note the viewer itself closes, and goes no further: the
+// viewer leaves most of them unhandled, and page-escape.js would close the page. That script drops a held Esc's repeats.
 (() => {
   if (location.protocol !== 'webkit-pdfjs-viewer:') {
     new MutationObserver((_, observer) => {
@@ -31,12 +31,21 @@
     if (secondaryToolbar?.isOpen) return secondaryToolbar;
     return findBar?.opened ? findBar : null;
   };
+  const openNotes = () => document.querySelectorAll('.popupAnnotation:not([hidden])').length;
+  let notes = 0;
   window.addEventListener('keydown', (event) => {
+    notes = 0;
     if (event.key !== 'Escape' || event.repeat || event.ctrlKey || event.altKey || event.metaKey) return;
     const open = layer(window.PDFViewerApplication);
-    if (!open) return;
+    if (!open) {
+      notes = openNotes();
+      return;
+    }
     event.preventDefault();
     event.stopImmediatePropagation();
     open.close();
   }, true);
+  window.addEventListener('keydown', (event) => {
+    if (openNotes() < notes) event.preventDefault();
+  });
 })();

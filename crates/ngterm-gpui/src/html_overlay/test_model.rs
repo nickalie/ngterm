@@ -123,7 +123,7 @@ impl Model {
     }
 }
 
-/// A one-page PDF whose whole page links to a web address and whose open action is a script.
+/// A one-page PDF with a web link over most of the page, a text field, a note, and a script as its open action.
 pub(super) fn pdf() -> Vec<u8> {
     use std::io::Write as _;
 
@@ -131,11 +131,12 @@ pub(super) fn pdf() -> Vec<u8> {
     let objects = [
         "<< /Type /Catalog /Pages 2 0 R /OpenAction << /S /JavaScript /JS (this.getField\\('f'\\).value = 'ran';) >> /AcroForm << /Fields [7 0 R] >> >>".to_owned(),
         "<< /Type /Pages /Kids [3 0 R] /Count 1 >>".to_owned(),
-        "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 300 200] /Contents 4 0 R /Resources << /Font << /F1 5 0 R >> >> /Annots [6 0 R 7 0 R] >>".to_owned(),
+        "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 300 200] /Contents 4 0 R /Resources << /Font << /F1 5 0 R >> >> /Annots [6 0 R 7 0 R 8 0 R] >>".to_owned(),
         format!("<< /Length {} >>\nstream\n{content}\nendstream", content.len()),
         "<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>".to_owned(),
         "<< /Type /Annot /Subtype /Link /Rect [0 40 300 200] /Border [0 0 0] /A << /S /URI /URI (https://example.com/linked) >> >>".to_owned(),
         "<< /Type /Annot /Subtype /Widget /FT /Tx /T (f) /V (still) /Rect [10 5 200 30] >>".to_owned(),
+        "<< /Type /Annot /Subtype /Text /Name /Note /Contents (a note) /Rect [220 8 240 28] >>".to_owned(),
     ];
     let mut bytes = b"%PDF-1.7\n".to_vec();
     let mut offsets = Vec::new();

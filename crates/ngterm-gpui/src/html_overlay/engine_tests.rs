@@ -495,7 +495,8 @@ fn viewer_escape(fixture: &Fixture, session: SessionId) {
 const PDF: &str = "overlay-test:///pdf/1";
 
 /// What the viewer's frame shows, posted once its text and annotations are there, and then each change of its open layer.
-/// The key `f` clicks its search button (`WebKit` turns off its Ctrl+F), and `d` opens its document properties.
+/// The key `f` clicks its search button (`WebKit` turns off its Ctrl+F), `d` opens its document properties,
+/// and `n` posts where its note is.
 const PDF_STATE: &str = r"(() => {
   if (location.protocol !== 'webkit-pdfjs-viewer:') return;
   const shown = (id) => document.getElementById(id)?.getClientRects().length > 0;
@@ -514,10 +515,15 @@ const PDF_STATE: &str = r"(() => {
     window.addEventListener('keydown', (event) => {
       if (event.key === 'f' && shown('viewFindButton')) document.getElementById('viewFindButton').click();
       if (event.key === 'd') pdfDocumentProperties.open();
+      if (event.key === 'n') {
+        const { x, y, width, height } = document.querySelector('.textAnnotation').getBoundingClientRect();
+        window.webkit.messageHandlers.state.postMessage([x + width / 2, y + height / 2]);
+      }
     });
     let last = 'none';
     setInterval(() => {
-      const layer = overlayManager.active ? 'dialog' : findBar.opened ? 'find' : 'none';
+      const note = document.querySelector('.popupAnnotation:not([hidden])');
+      const layer = overlayManager.active ? 'dialog' : findBar.opened ? 'find' : note ? 'note' : 'none';
       if (layer !== last) window.webkit.messageHandlers.state.postMessage({ layer });
       last = layer;
     }, 50);
@@ -565,7 +571,7 @@ fn pdf_message(fixture: &Fixture, handler: &str) -> String {
     })
 }
 
-/// An Esc closes the viewer's find bar or dialog and reports nothing.
+/// An Esc closes the viewer's find bar, dialog or clicked note and reports nothing.
 fn pdf_layers_step_back(fixture: &Fixture, view: ViewId) {
     let layer = || {
         pdf_event(fixture, "its next message", |event| match event {
@@ -579,6 +585,12 @@ fn pdf_layers_step_back(fixture: &Fixture, view: ViewId) {
         press_escape(fixture, view);
         assert_eq!(layer(), r#"{"layer":"none"}"#, "the Esc closes the layer alone");
     }
+    press(fixture, view, u32::from('n'));
+    let (x, y) = serde_json::from_str(&layer()).unwrap();
+    click_at(fixture, view, x, y);
+    assert_eq!(layer(), r#"{"layer":"note"}"#);
+    press_escape(fixture, view);
+    assert_eq!(layer(), r#"{"layer":"none"}"#, "the Esc closes the note alone");
 }
 
 /// `WebKit`'s own viewer shows a PDF page: its scripts stay off, nothing prints, saves or edits it, its link asks the

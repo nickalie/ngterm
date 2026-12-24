@@ -248,16 +248,20 @@ fn a_file_page_named_by_a_relative_path_fails() {
 }
 
 #[test]
-fn a_file_page_without_a_grant_serves_its_text_and_the_app_loads_it_past_the_policy() {
+fn a_file_page_without_a_grant_serves_its_text_and_loads_only_that() {
     let (source, _file) = file_overlay("<p>text page</p>");
     let driven = realized(&source);
     let id = driven.page.id();
     assert_eq!(driven.view.take(), [Call::Load(scheme::text_address(id))]);
     assert_eq!(driven.page.text().lock().unwrap().as_deref(), Some("<p>text page</p>"));
-    // the app's own load is the next main-frame navigation, wherever the web view says it goes
-    let own = navigation(OUTSIDE, true, false, false, 1);
-    assert!(driven.page.allows(&own));
-    assert!(!driven.page.allows(&own), "only that one navigation");
+    for (user, redirect) in [(true, false), (false, true), (false, false)] {
+        assert!(
+            !driven.page.allows(&navigation(OUTSIDE, true, user, redirect, 1)),
+            "a navigation ahead of the load does not take its place"
+        );
+    }
+    let own = navigation(&scheme::text_address(id), true, true, false, 2);
+    assert!(driven.page.allows(&own), "its own load");
 }
 
 #[test]
