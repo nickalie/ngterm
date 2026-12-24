@@ -256,6 +256,7 @@ fn the_programs_end_is_reported_once_and_the_pane_drop_ends_both_sides() {
         exited,
         PaneEvent::Exited(ExitStatus {
             code: 3,
+            unknown: false,
             signal: None,
             held: false
         })
@@ -337,6 +338,7 @@ fn exited_while_output_is_still_queued_shows_that_output_first() {
         exited,
         PaneEvent::Exited(ExitStatus {
             code: 0,
+            unknown: false,
             signal: None,
             held: true
         })
@@ -360,6 +362,7 @@ fn a_signal_exit_reports_code_one() {
         exited,
         PaneEvent::Exited(ExitStatus {
             code: 1,
+            unknown: false,
             signal: Some("TERM".to_owned()),
             held: false
         })

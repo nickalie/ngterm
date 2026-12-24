@@ -172,6 +172,7 @@ fn a_hidden_split_promoted_on_the_primarys_exit_gets_a_primary_terminal(cx: &mut
     let primary = h.token(session, StatusPane::Left);
     let exited = ngterm_term::ExitStatus {
         code: 0,
+        unknown: false,
         signal: None,
         held: false,
     };

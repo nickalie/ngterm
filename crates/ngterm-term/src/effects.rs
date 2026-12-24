@@ -216,8 +216,10 @@ impl TerminalColors {
 /// How the pane's program ended.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ExitStatus {
-    /// The exit code; 1 when a signal ended it.
+    /// The exit code; 1 when a signal ended it, 0 when it is unknown.
     pub code: u32,
+    /// Nobody can tell how it ended: an update handed its live session to a server that is not its parent (Unix).
+    pub unknown: bool,
     /// The signal's name when a signal ended it.
     pub signal: Option<String>,
     /// The terminal holds on an exit message until a key ([`crate::ExitPolicy`]); otherwise the pane is done.
@@ -225,7 +227,8 @@ pub struct ExitStatus {
 }
 
 impl ExitStatus {
-    /// The end as the core reads it: a signal by its name, which macOS follows with its number.
+    /// The end as the core reads it: a signal by its name, which macOS follows with its number. An unknown
+    /// end can be one of a shutdown: a lost agent is worse than a row that comes back.
     #[must_use]
     pub fn program_end(&self) -> ngterm_core::model::ProgramEnd {
         let stopped = self.signal.as_deref().is_some_and(|signal| {
@@ -233,7 +236,7 @@ impl ExitStatus {
                 .iter()
                 .any(|name| signal.starts_with(name))
         });
-        if stopped {
+        if stopped || self.unknown {
             ngterm_core::model::ProgramEnd::Stopped
         } else {
             ngterm_core::model::ProgramEnd::Exited(self.code)
@@ -704,6 +707,7 @@ mod tests {
         let end = |code, signal: Option<&str>| {
             crate::ExitStatus {
                 code,
+                unknown: false,
                 signal: signal.map(str::to_owned),
                 held: false,
             }

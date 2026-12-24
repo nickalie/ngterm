@@ -5,6 +5,7 @@ use super::*;
 fn exit(held: bool) -> PaneEvent {
     PaneEvent::Exited(ExitStatus {
         code: 0,
+        unknown: false,
         signal: None,
         held,
     })
@@ -74,6 +75,7 @@ fn an_exit_closes_the_pane_unless_a_held_command_ended() {
 fn an_exit_tells_the_model_whether_a_signal_ended_the_program() {
     let end = PaneEvent::Exited(ExitStatus {
         code: 1,
+        unknown: false,
         signal: Some("Terminated".to_owned()),
         held: false,
     });

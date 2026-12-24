@@ -118,8 +118,10 @@ Linux build unless it names another OS.
   SIGKILL, also as the exit code 129, 137 or 143 of a creation command), or that ended with the session server, stays in
   the window file for 5 seconds (`SHUTDOWN_LIMIT`, `crates/ngterm-core/src/model/shutdown_rows.rs`). The user sees the
   row close at once. If the app ends in that time, the next launch has the row, with its pin. After that time the file
-  loses the row too. A normal exit keeps nothing. On Windows an exit has no signal, thus only the lost session
-  server or one of these exit codes counts there.
+  loses the row too. A normal exit keeps nothing. After an update of ngterm on Linux or macOS, the new session server
+  cannot tell how a program from before it ended. Such an end counts as one by a signal, thus a row that the user ends
+  in the last 5 seconds before a quit comes back. On Windows an exit has no signal, thus only the lost session server
+  or one of these exit codes counts there.
 - The quit capture keeps the last saved command of a pane whose terminal does not answer, because a shutdown can end
   the session server before the app. A pane that the 500 ms limit of the capture leaves out keeps it too. That program
   can be one that ended after the last save.

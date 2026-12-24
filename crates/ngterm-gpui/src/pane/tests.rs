@@ -392,6 +392,7 @@ fn a_seed_runs_over_the_panes_own_environment() {
 fn exited(held: bool) -> TerminalEvent {
     TerminalEvent::Pane(PaneEvent::Exited(ExitStatus {
         code: 0,
+        unknown: false,
         signal: None,
         held,
     }))
@@ -515,6 +516,7 @@ fn an_exit_tells_the_model_whether_a_shutdown_can_have_ended_the_program() {
     let end = |signal: Option<&str>| {
         let event = TerminalEvent::Pane(PaneEvent::Exited(ExitStatus {
             code: 1,
+            unknown: false,
             signal: signal.map(str::to_owned),
             held: false,
         }));

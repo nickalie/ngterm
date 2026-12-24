@@ -369,6 +369,7 @@ fn a_painters_late_exit_keeps_its_replacement_and_its_own_exit_removes_the_body(
     let (current, file) = open_hud(&mut state, session, "replacement");
     let exited = TerminalEvent::Pane(ngterm_term::PaneEvent::Exited(ngterm_term::ExitStatus {
         code: 0,
+        unknown: false,
         signal: None,
         held: false,
     }));

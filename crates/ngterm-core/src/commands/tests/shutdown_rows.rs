@@ -245,6 +245,47 @@ fn a_pane_that_goes_on_keeps_its_later_changes_when_the_ended_one_comes_back() {
 }
 
 #[test]
+fn a_pane_that_a_signal_ended_comes_back_alone_in_each_order_of_the_ends() {
+    let itself = ProgramEnd::Exited(1);
+    for ends in [
+        [("L1", ProgramEnd::Stopped), ("R1", itself)],
+        [("R1", itself), ("L1", ProgramEnd::Stopped)],
+        [("R1", ProgramEnd::Stopped), ("L1", itself)],
+        [("L1", itself), ("R1", ProgramEnd::Stopped)],
+    ] {
+        let mut run = Run::new();
+        let id = run.agents[0];
+        run.split(id, "R1");
+        let both = run.row(id).unwrap();
+        let left = ends.contains(&("L1", ProgramEnd::Stopped));
+        let (pane, pin, command) = if left {
+            (Some(both.pane_identity), PIN, Some("claude"))
+        } else {
+            (both.split_pane_identity, "codex resume B", None)
+        };
+        let mut timers = Vec::new();
+        for (token, end) in ends {
+            timers.extend(run.end(id, token, end));
+        }
+        assert!(run.row(id).is_none(), "{ends:?}: the row closes at once");
+
+        let next = run.next();
+        let row = next.row(id);
+        assert_eq!(Some(row.pane_identity), pane, "{ends:?}");
+        assert_eq!(row.restore.command.as_deref(), Some(pin), "{ends:?}");
+        assert_eq!(row.launch.command.as_deref(), command, "{ends:?}");
+        assert!(!row.split.exists, "{ends:?}");
+        assert_eq!(row.split_restore.command, None, "{ends:?}");
+
+        for timer in timers {
+            run.core.finalize_pending_close(timer);
+        }
+        let _ = run.core.commit();
+        assert!(!run.next().rows().contains(&id), "{ends:?}: the app ran on");
+    }
+}
+
+#[test]
 fn a_change_between_the_ends_of_two_panes_comes_back_with_both() {
     let mut run = Run::new();
     let id = run.agents[0];

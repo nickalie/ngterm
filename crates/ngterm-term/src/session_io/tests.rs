@@ -981,6 +981,27 @@ fn a_stream_that_breaks_after_a_good_reattach_shows_its_notice_again() {
 }
 
 #[test]
+fn an_unknown_end_of_a_session_can_be_one_of_a_shutdown() {
+    use ngterm_core::model::ProgramEnd;
+
+    for (exit, end) in [
+        (wire::ExitStatus::Unknown, ProgramEnd::Stopped),
+        (
+            wire::ExitStatus::Exited { code: 0, signal: None },
+            ProgramEnd::Exited(0),
+        ),
+    ] {
+        let mut messages = showing("ready");
+        messages.push(wire::AttachServerMessage::Exit { status: exit });
+        let server = FakeServer::start([Turn::Answer(messages)]);
+        let pane = crate::Pane::attach_live(Ok(server.prepared()), &crate::PaneConfig::new(SIZE)).unwrap();
+        let status = wait_exit(&pane, &mut Vec::new());
+        assert_eq!((status.code, status.program_end()), (0, end), "{status:?}");
+        assert!(!pane.session_lost());
+    }
+}
+
+#[test]
 fn a_program_that_could_not_start_ends_its_pane() {
     let server = FakeServer::start([Turn::Answer(vec![wire::AttachServerMessage::Refused {
         reason: AttachRefusal::CreateFailed,

@@ -258,6 +258,7 @@ fn the_exit_status_is_reported_after_the_last_output() {
         events.last(),
         Some(&PaneEvent::Exited(ngterm_term::ExitStatus {
             code: 3,
+            unknown: false,
             signal: None,
             held: false,
         }))

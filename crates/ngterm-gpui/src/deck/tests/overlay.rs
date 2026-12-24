@@ -289,6 +289,7 @@ fn an_overlays_progress_shows_on_the_row_until_its_program_ends(cx: &mut TestApp
         assert_eq!(label(&h).as_deref(), Some(expected));
         let held = ngterm_term::ExitStatus {
             code: 0,
+            unknown: false,
             signal: None,
             held: true,
         };
@@ -313,6 +314,7 @@ fn a_held_program_waits_for_a_key_before_its_overlay_closes(cx: &mut TestAppCont
     });
     let held = ngterm_term::ExitStatus {
         code: 0,
+        unknown: false,
         signal: None,
         held: true,
     };

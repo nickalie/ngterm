@@ -1447,6 +1447,7 @@ pub(crate) fn report_exit(shared: &Shared, code: Option<u32>, signal: Option<Str
     }
     shared.send(PaneEvent::Exited(crate::ExitStatus {
         code: code.unwrap_or(0),
+        unknown: code.is_none(),
         signal,
         held: outcome.held(),
     }));

@@ -12,7 +12,7 @@ use super::background::PaneBackgrounds;
 use super::pane::StatusPane;
 use super::snapshot::session_snapshot;
 use super::store::AppStore;
-use crate::persist::{SessionSnapshot, WorkspaceSnapshot};
+use crate::persist::{PageSlotSnapshot, SessionSnapshot, WorkspaceSnapshot};
 
 /// The longest time between the end of a program and the end of the app that counts as one shutdown.
 pub const SHUTDOWN_LIMIT: Duration = Duration::from_secs(5);
@@ -22,7 +22,7 @@ pub const SHUTDOWN_LIMIT: Duration = Duration::from_secs(5);
 pub enum ProgramEnd {
     /// With this exit code.
     Exited(u32),
-    /// By a signal that a shutdown sends, or with the session server that ran it.
+    /// By a signal that a shutdown sends, with the session server that ran it, or in a way that nobody can tell.
     Stopped,
 }
 
@@ -44,7 +44,9 @@ pub(crate) struct RowBefore {
     session: Uuid,
     workspace: Uuid,
     selected: bool,
-    /// The panes whose programs ended.
+    /// The pane whose program ended.
+    pane: Uuid,
+    /// The panes whose programs a shutdown can have ended.
     ended: Vec<Uuid>,
     rows: Vec<(usize, SessionSnapshot)>,
 }
@@ -152,6 +154,22 @@ impl KeptRow {
     }
 }
 
+/// Takes `pane` out of the split `row`; the other pane is then the only one.
+fn remove_pane(row: &mut SessionSnapshot, pane: Uuid) {
+    if row.pane_identity == Some(pane) {
+        swap_panes(row);
+    }
+    copy_split(&SessionSnapshot::default(), row);
+    row.is_split = Some(false);
+    row.has_split = None;
+    row.split_focused = None;
+    row.split_axis = None;
+    row.split_ratio = None;
+    if let Some(pages) = &mut row.pages {
+        pages.retain(|page| page.slot == PageSlotSnapshot::Session);
+    }
+}
+
 /// Exchanges the fields of the two panes of `row`.
 fn swap_panes(row: &mut SessionSnapshot) {
     let left_cwd = std::mem::replace(&mut row.cwd, row.split_cwd.take().unwrap_or_default());
@@ -198,8 +216,8 @@ fn saved_row(workspaces: &mut [WorkspaceSnapshot], id: Uuid) -> Option<&mut Sess
 }
 
 impl AppStore {
-    /// Session `id` as it is before the program of its pane `pane` ends, for [`AppStore::keep_row`]; `None` if no
-    /// shutdown can have caused that end, or if no snapshot has the session. `runs_command`: the program is the creation
+    /// Session `id` as it is before the program of its pane `pane` ends, for [`AppStore::keep_row`]; `None` if
+    /// no snapshot has the session. `runs_command`: the program is the creation
     /// command of the pane, if it has one, and not a login shell.
     pub(crate) fn row_before(&self, id: Uuid, pane: Uuid, end: ProgramEnd, runs_command: bool) -> Option<RowBefore> {
         let at = self.location(id)?;
@@ -210,7 +228,7 @@ impl AppStore {
             StatusPane::Right
         };
         let command = found.pane_launch(role)?.command.is_some() && runs_command;
-        if !end.can_be_shutdown(command) || !found.is_persistable() {
+        if !found.is_persistable() {
             return None;
         }
         let workspace = &self.workspaces[at.workspace];
@@ -226,16 +244,23 @@ impl AppStore {
             session: id,
             workspace: workspace.id(),
             selected: self.selected_session_id == Some(id),
-            ended: vec![pane],
+            pane,
+            ended: Vec::from_iter(end.can_be_shutdown(command).then_some(pane)),
             rows,
         })
     }
 
     /// Keeps `before` in the snapshots until the timer that this asks for fires
-    /// ([`AppStore::finalize_pending_close`]). After a second end in the same session, `before` also has the panes of the first one.
+    /// ([`AppStore::finalize_pending_close`]). After a second end in the same session, `before` also has the panes of the
+    /// first one. An end that no shutdown can have caused keeps nothing itself, but when it closes the row, the pane that a
+    /// shutdown ended before it stays.
     pub(crate) fn keep_row(&mut self, mut before: RowBefore) {
         let record = Uuid::new_v4();
         let now = self.session(before.session).map(session_snapshot);
+        let ended_itself = before.ended.is_empty();
+        if ended_itself && now.is_some() {
+            return;
+        }
         let row = before.rows.iter_mut().find(|(_, row)| row.id == before.session);
         if let Some(kept) = self.shutdown_rows.take(before.session)
             && !kept.closed
@@ -243,6 +268,12 @@ impl AppStore {
             && kept.undo_end(row)
         {
             before.ended.extend(kept.before.ended);
+            if ended_itself {
+                remove_pane(row, before.pane);
+            }
+        }
+        if before.ended.is_empty() {
+            return;
         }
         self.shutdown_rows.0.push(KeptRow {
             record,

@@ -1196,6 +1196,7 @@ fn a_held_exit_closes_its_pane_on_the_next_key(cx: &mut TestAppContext) {
     let shared = h.shared(session, &token);
     let status = ngterm_term::ExitStatus {
         code: 1,
+        unknown: false,
         signal: None,
         held: true,
     };
@@ -1274,6 +1275,7 @@ fn a_key_closes_no_remote_pane_until_its_origin_settled_what_its_exit_means(cx: 
         .bind_remote(binding, session);
     let status = ngterm_term::ExitStatus {
         code: 1,
+        unknown: false,
         signal: None,
         held: true,
     };
@@ -1325,6 +1327,7 @@ fn a_replaced_terminals_queued_exit_leaves_the_pane_to_its_successor(cx: &mut Te
     let old = h.shared(session, &token);
     let status = ngterm_term::ExitStatus {
         code: 1,
+        unknown: false,
         signal: None,
         held: false,
     };
@@ -2091,6 +2094,7 @@ fn a_scratch_command_replaces_a_shown_scratch(cx: &mut TestAppContext) {
 
     let exited = ngterm_term::ExitStatus {
         code: 0,
+        unknown: false,
         signal: None,
         held: false,
     };
