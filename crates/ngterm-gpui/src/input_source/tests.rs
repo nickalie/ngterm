@@ -138,6 +138,13 @@ impl gpui_kit::Render for Blank {
     }
 }
 
+fn activate(window: gpui_kit::WindowHandle<Blank>, cx: &mut TestAppContext) {
+    window
+        .update(cx, |_, window, _| window.activate_window())
+        .expect("the window is open");
+    cx.run_until_parked();
+}
+
 #[gpui_kit::test]
 fn a_closed_window_re_evaluates_while_another_stays(cx: &mut TestAppContext) {
     let system = installed(cx, RU);
@@ -162,12 +169,6 @@ fn a_manual_switch_stays_when_a_window_closes_and_another_one_takes_the_keyboard
     let system = installed(cx, RU);
     let next = cx.add_window(|_, _| Blank);
     let closing = cx.add_window(|_, _| Blank);
-    let activate = |window: gpui_kit::WindowHandle<Blank>, cx: &mut TestAppContext| {
-        window
-            .update(cx, |_, window, _| window.activate_window())
-            .expect("the window is open");
-        cx.run_until_parked();
-    };
     activate(closing, cx);
     cx.update(|cx| set_target(Some(US.to_owned()), InputSourceMode::SwitchOnFocus, cx));
     system.borrow_mut().current = "German".to_owned();
@@ -181,6 +182,51 @@ fn a_manual_switch_stays_when_a_window_closes_and_another_one_takes_the_keyboard
     cx.executor().advance_clock(LEAVE_CHECK_DELAY);
     cx.run_until_parked();
     assert_eq!(system.borrow().selected, [US], "the keyboard did not leave ngterm");
+}
+
+/// The state after a manual switch in ngterm, when the quick terminal took the keyboard and closed before the evaluation
+/// that its activation asked for: the window that had the keyboard before.
+fn quick_window_closed_before_its_evaluation(
+    system: &std::rc::Rc<std::cell::RefCell<super::fake::System>>,
+    mode: InputSourceMode,
+    cx: &mut TestAppContext,
+) -> gpui_kit::WindowHandle<Blank> {
+    APP_ACTIVE.set(Some(true));
+    let main = cx.add_window(|_, _| Blank);
+    let quick = cx.add_window(|_, _| Blank);
+    activate(quick, cx);
+    cx.update(|cx| set_target(Some(US.to_owned()), mode, cx));
+    system.borrow_mut().current = "German".to_owned();
+    cx.update(request_refresh);
+    quick
+        .update(cx, |_, window, _| window.remove_window())
+        .expect("the window is open");
+    cx.run_until_parked();
+    main
+}
+
+#[gpui_kit::test]
+fn a_manual_switch_stays_when_the_quick_terminal_closes_before_its_evaluation(cx: &mut TestAppContext) {
+    let system = installed(cx, RU);
+    let main = quick_window_closed_before_its_evaluation(&system, InputSourceMode::SwitchOnFocus, cx);
+    activate(main, cx);
+    cx.update(request_refresh);
+    cx.executor().advance_clock(LEAVE_CHECK_DELAY);
+    cx.run_until_parked();
+    assert_eq!(system.borrow().selected, [US], "the keyboard did not leave ngterm");
+}
+
+#[gpui_kit::test]
+fn the_earlier_layout_returns_when_no_window_follows_a_quick_terminal_closed_before_its_evaluation(
+    cx: &mut TestAppContext,
+) {
+    for mode in [InputSourceMode::Lock, InputSourceMode::SwitchOnFocus] {
+        let system = installed(cx, RU);
+        quick_window_closed_before_its_evaluation(&system, mode, cx);
+        cx.executor().advance_clock(LEAVE_CHECK_DELAY);
+        cx.run_until_parked();
+        assert_eq!(system.borrow().selected, [US, RU], "{mode:?}: the keyboard left ngterm");
+    }
 }
 
 /// Upstream's `appFocused` (#925): the lock holds while an ngterm window is active, whatever has its keyboard (nothing,

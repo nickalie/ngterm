@@ -8,7 +8,8 @@
 //!
 //! It re-evaluates on the next main-loop turn after an ngterm window's activation changes (a main window's or the
 //! quick terminal's), on macOS also after the application's activation changes (a window can stay key after another
-//! application came to the front), a moment after any ngterm window closes (which reports no deactivation), after
+//! application came to the front), a moment after any ngterm window closes (which reports no deactivation; an
+//! evaluation requested before the close leaves the restore to this one), after
 //! GPUI's `on_keyboard_layout_change` (on Linux a group change that changes the effective XKB layout's name, and every
 //! new keymap, X11's `XkbNewKeyboardNotify` and `XkbMapNotify` or Wayland's `wl_keyboard.keymap`, the way a changed
 //! layout list arrives, reported even when the effective layout keeps its name by `gpui-pre-linux`'s patch 0004; on
@@ -48,7 +49,7 @@ mod windows;
 use std::collections::HashSet;
 use std::error::Error;
 
-use gpui_kit::{App, Global, Subscription};
+use gpui_kit::{AnyWindowHandle, App, Global, Subscription};
 use ngterm_core::input_source_lock::InputSourceLock;
 use ngterm_core::persist::settings::InputSourceMode;
 
@@ -289,7 +290,19 @@ pub fn request_refresh(cx: &mut App) {
         return;
     }
     cx.global_mut::<Performer>().scheduled = true;
-    cx.spawn(async move |cx| cx.update(refresh)).detach();
+    let open = cx.windows();
+    cx.spawn(async move |cx| cx.update(|cx| refresh_unless_closing(&open, cx)))
+        .detach();
+}
+
+/// Re-evaluates now; with a window of `open` closed since and none active, the evaluation after that close decides.
+fn refresh_unless_closing(open: &[AnyWindowHandle], cx: &mut App) {
+    let windows = cx.windows();
+    if open.iter().any(|window| !windows.contains(window)) && !keyboard_held(cx) {
+        cx.global_mut::<Performer>().scheduled = false;
+        return;
+    }
+    refresh(cx);
 }
 
 /// Re-evaluates now.
