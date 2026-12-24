@@ -8,7 +8,8 @@ use std::collections::HashMap;
 use std::sync::{Arc, Mutex};
 
 use gpui_kit::{
-    Bounds, Entity, Modifiers, MouseButton, Pixels, Point, TestAppContext, VisualTestContext, point, px, size,
+    Bounds, Entity, Font, FontWeight, Modifiers, MouseButton, Pixels, Point, TestAppContext, VisualTestContext, point,
+    px, size,
 };
 use ngterm_core::model::progress::{PaneProgress, ProgressState, ShownProgress};
 use ngterm_core::model::{AgentIndicator, AgentStatus, NewSession, SidebarMode, WindowLibrary};
@@ -591,26 +592,117 @@ fn switching_the_density_on_a_mounted_sidebar_reapplies_every_metric_both_ways(c
     assert_row_metrics(&h, cx, SidebarDensity::Default, info_line);
 }
 
-#[gpui_kit::test]
-fn the_workspace_weight_changes_the_workspace_names_of_a_mounted_sidebar_alone(cx: &mut TestAppContext) {
-    use gpui_kit::FontWeight;
+/// GPUI's test text system, keeping the font of each run it shapes.
+struct ShapedFonts {
+    metrics: gpui_kit::NoopTextSystem,
+    fonts: Mutex<Vec<Font>>,
+    shaped: Mutex<Vec<(String, Font)>>,
+}
+
+impl ShapedFonts {
+    /// The fonts `text` was shaped in since the last call, each one time.
+    fn take(&self, text: &str) -> Vec<Font> {
+        let mut fonts = Vec::new();
+        self.shaped.lock().unwrap().retain(|(shaped, font)| {
+            if shaped == text && !fonts.contains(font) {
+                fonts.push(font.clone());
+            }
+            shaped != text
+        });
+        fonts
+    }
+}
+
+impl gpui_kit::PlatformTextSystem for ShapedFonts {
+    fn add_fonts(&self, fonts: Vec<std::borrow::Cow<'static, [u8]>>) -> gpui_kit::Result<()> {
+        self.metrics.add_fonts(fonts)
+    }
+
+    fn all_font_names(&self) -> Vec<String> {
+        self.metrics.all_font_names()
+    }
+
+    fn font_id(&self, descriptor: &Font) -> gpui_kit::Result<gpui_kit::FontId> {
+        let mut fonts = self.fonts.lock().unwrap();
+        let known = fonts.iter().position(|font| font == descriptor);
+        Ok(gpui_kit::FontId(known.unwrap_or_else(|| {
+            fonts.push(descriptor.clone());
+            fonts.len() - 1
+        })))
+    }
+
+    fn font_metrics(&self, font: gpui_kit::FontId) -> gpui_kit::FontMetrics {
+        self.metrics.font_metrics(font)
+    }
+
+    fn typographic_bounds(&self, font: gpui_kit::FontId, glyph: gpui_kit::GlyphId) -> gpui_kit::Result<Bounds<f32>> {
+        self.metrics.typographic_bounds(font, glyph)
+    }
+
+    fn advance(&self, font: gpui_kit::FontId, glyph: gpui_kit::GlyphId) -> gpui_kit::Result<gpui_kit::Size<f32>> {
+        self.metrics.advance(font, glyph)
+    }
+
+    fn glyph_for_char(&self, font: gpui_kit::FontId, ch: char) -> Option<gpui_kit::GlyphId> {
+        self.metrics.glyph_for_char(font, ch)
+    }
+
+    fn glyph_raster_bounds(
+        &self,
+        params: &gpui_kit::RenderGlyphParams,
+    ) -> gpui_kit::Result<Bounds<gpui_kit::DevicePixels>> {
+        self.metrics.glyph_raster_bounds(params)
+    }
+
+    fn rasterize_glyph(
+        &self,
+        params: &gpui_kit::RenderGlyphParams,
+        bounds: Bounds<gpui_kit::DevicePixels>,
+    ) -> gpui_kit::Result<(gpui_kit::Size<gpui_kit::DevicePixels>, Vec<u8>)> {
+        self.metrics.rasterize_glyph(params, bounds)
+    }
+
+    fn layout_line(&self, text: &str, size: Pixels, runs: &[gpui_kit::FontRun]) -> gpui_kit::LineLayout {
+        let fonts = self.fonts.lock().unwrap();
+        let shaped = runs.iter().map(|run| (text.to_owned(), fonts[run.font_id.0].clone()));
+        self.shaped.lock().unwrap().extend(shaped);
+        self.metrics.layout_line(text, size, runs)
+    }
+
+    fn recommended_rendering_mode(&self, font: gpui_kit::FontId, size: Pixels) -> gpui_kit::TextRenderingMode {
+        self.metrics.recommended_rendering_mode(font, size)
+    }
+}
+
+/// A name is shaped to measure it and to draw it. GPUI shapes a line again only when it changes, so the first frame is
+/// the one that shows both: one font there means that the name is drawn in the font it is measured in.
+#[test]
+fn the_workspace_weight_changes_the_workspace_names_of_a_mounted_sidebar_alone() {
     use ngterm_core::persist::settings::SidebarWorkspaceWeight;
     use ngterm_core::settings_model::{AppearanceChange, SettingsChange};
-    let (mut h, cx) = harness(cx, library().0, AppSettings::default());
-    cx.update(|_, cx| gpui_kit::component::Theme::global_mut(cx).font_family = "Resolved Sans".into());
-    let weights = |h: &Harness, cx: &mut VisualTestContext| {
-        cx.update(|window, cx| {
-            [true, false].map(|workspace| {
-                let font = h.view.read(cx).name_font(workspace, window, cx);
-                assert_eq!(
-                    font.family, "Resolved Sans",
-                    "the virtual system family would lose the weight"
-                );
-                font.weight
-            })
-        })
+    let text = Arc::new(ShapedFonts {
+        metrics: gpui_kit::NoopTextSystem::new(),
+        fonts: Mutex::default(),
+        shaped: Mutex::default(),
+    });
+    let mut cx = TestAppContext::build_with_text_system(gpui_kit::TestDispatcher::new(0), None, text.clone());
+    let (mut h, cx) = harness(&mut cx, library().0, AppSettings::default());
+    let shown = |name: &str| -> Vec<(String, FontWeight)> {
+        let fonts = text.take(name).into_iter();
+        fonts.map(|font| (font.family.to_string(), font.weight)).collect()
     };
-    assert_eq!(weights(&h, cx), [FontWeight::MEDIUM, FontWeight::NORMAL]);
+    let family = cx.update(|_, cx| gpui_kit::component::ActiveTheme::theme(cx).font_family.to_string());
+    assert_eq!(shown("workspace 1"), [(family.clone(), FontWeight::MEDIUM)]);
+    assert_eq!(shown("srv"), [(family, FontWeight::NORMAL)]);
+    // the virtual system family would lose the weight, so the names take the family the theme found
+    let resolved = |weight| vec![("Resolved Sans".to_owned(), weight)];
+    cx.update(|window, cx| {
+        gpui_kit::component::Theme::global_mut(cx).font_family = "Resolved Sans".into();
+        window.refresh();
+    });
+    h.settle(cx);
+    assert_eq!(shown("workspace 1"), resolved(FontWeight::MEDIUM));
+    assert_eq!(shown("srv"), resolved(FontWeight::NORMAL));
     for (mode, weight) in [
         ("light", FontWeight::LIGHT),
         ("regular", FontWeight::NORMAL),
@@ -627,7 +719,7 @@ fn the_workspace_weight_changes_the_workspace_names_of_a_mounted_sidebar_alone(c
         });
         assert!(response.ok, "{response:?}");
         h.settle(cx);
-        assert_eq!(weights(&h, cx), [weight, FontWeight::NORMAL], "{mode}");
+        assert_eq!(shown("workspace 1"), resolved(weight), "{mode}");
     }
     h.state
         .core
@@ -635,7 +727,8 @@ fn the_workspace_weight_changes_the_workspace_names_of_a_mounted_sidebar_alone(c
             SidebarWorkspaceWeight::Medium,
         )));
     h.settle(cx);
-    assert_eq!(weights(&h, cx), [FontWeight::MEDIUM, FontWeight::NORMAL]);
+    assert_eq!(shown("workspace 1"), resolved(FontWeight::MEDIUM));
+    assert_eq!(shown("srv"), [], "a session name keeps its font");
 }
 
 /// Upstream's `testTheInfoLineDrawsWholeAtEverySidebarFontSize` (#1019): at every sidebar font size from 11 to 20 the

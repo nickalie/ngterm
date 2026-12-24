@@ -379,7 +379,7 @@ impl Sidebar {
 
     /// The font of a row's name. GPUI's virtual system family loses the weight where it falls back, as on Linux, so
     /// this names the family the theme found behind it.
-    pub(super) fn name_font(&self, workspace: bool, window: &Window, cx: &App) -> Font {
+    fn name_font(&self, workspace: bool, window: &Window, cx: &App) -> Font {
         Font {
             family: cx.theme().font_family.clone(),
             weight: self.look.name_weight(workspace),
