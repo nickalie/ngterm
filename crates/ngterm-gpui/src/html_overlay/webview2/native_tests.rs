@@ -58,6 +58,8 @@ fn malformed_renderer_reports_and_exceptions_have_useful_answers() {
         Ok(Some("null".into()))
     );
     assert_eq!(evaluation(Ok(r#"{"result":{"type":"object"}}"#.into())), Ok(None));
+    assert_eq!(without_fragment("https://example.test/a#b#c"), "https://example.test/a");
+    assert_eq!(without_fragment("https://example.test/a"), "https://example.test/a");
     assert!(matches!(Parent(0).window_handle(), Err(HandleError::Unavailable)));
 }
 

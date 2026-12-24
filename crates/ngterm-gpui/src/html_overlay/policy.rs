@@ -252,13 +252,6 @@ pub fn granted_file(root: Option<&GrantRoot>, requested: Option<&Path>) -> Resul
     Ok(resolved)
 }
 
-/// `uri` without its fragment, as a request names it.
-#[cfg(not(target_os = "linux"))]
-#[must_use]
-pub fn without_fragment(uri: &str) -> &str {
-    uri.split_once('#').map_or(uri, |(address, _)| address)
-}
-
 /// One thing a page's main-frame load reports.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum LoadEvent {
@@ -1500,13 +1493,6 @@ mod tests {
         let guide_file = shown(root.join("sub").join("guide.md")).to_string_lossy().into_owned();
         assert_eq!(markdown_link_read(guide.as_str(), page.id), Some(guide_file));
         assert_eq!(markdown_link_read(guide.as_str(), uuid::Uuid::new_v4()), None);
-    }
-
-    #[test]
-    #[cfg(not(target_os = "linux"))]
-    fn an_address_loses_its_whole_fragment() {
-        assert_eq!(without_fragment("https://example.test/a#b#c"), "https://example.test/a");
-        assert_eq!(without_fragment("https://example.test/a"), "https://example.test/a");
     }
 
     /// Upstream's `reportFailure` for a link page: a failed link over a shown file settles loaded, a failed first load

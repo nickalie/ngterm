@@ -119,8 +119,8 @@ struct PageState {
     /// A followed link's document read from the machine that opened the page: its path there and the document, served
     /// to the navigation the read let go ahead.
     link_document: Option<(String, String)>,
-    /// The load of a read link that waits for the end of its held navigation: that navigation and the link's address.
-    link_load: Option<(u64, String)>,
+    /// The answer to a held link's read that waits for the end of its navigation: what [`Page::link_read`] takes.
+    link_answer: Option<(u64, String, String, Result<String, String>)>,
 }
 
 /// How a main-frame navigation ended, as `WebView2` reports it.
@@ -282,7 +282,7 @@ impl PageState {
         let Some(shown) = self.engine.uri.as_deref().and_then(app_url) else {
             return false;
         };
-        url.fragment().is_some() && shown[..url::Position::AfterQuery] == url[..url::Position::AfterQuery]
+        url.fragment().is_some() && same_file(&shown, url)
     }
 
     /// Whether `navigation` to `url` only moves in the shown document: a click on the shown address with a fragment
@@ -297,6 +297,11 @@ impl PageState {
 /// An address the web view reports, as the app spells it.
 fn app_url(uri: &str) -> Option<Url> {
     Url::parse(&scheme::app_uri(uri)).ok()
+}
+
+/// Whether two addresses name one file, whatever place in it: a request names no fragment.
+fn same_file(a: &Url, b: &Url) -> bool {
+    a[..url::Position::AfterQuery] == b[..url::Position::AfterQuery]
 }
 
 /// Where a page is in its life.
@@ -416,7 +421,7 @@ impl Page {
                 network: NetworkGate::initial(overlay),
                 link_read: None,
                 link_document: None,
-                link_load: None,
+                link_answer: None,
             }),
             native: RefCell::new(None),
             building: Cell::new(false),
@@ -876,13 +881,13 @@ impl Page {
     /// failed scheme task). A load with no file shown to keep, a history step and a move inside the shown document read
     /// on demand: `WebView2` counts the app's first load as the user's too, but a held one would leave a wrong history.
     fn holds_for_origin(&self, navigation: &Navigation, url: &Url) -> bool {
-        if !navigation.main_frame || navigation.redirect {
+        if !navigation.main_frame || !navigation.user || navigation.redirect {
             return false;
         }
         let Ok(mut state) = self.state.try_borrow_mut() else {
             return false;
         };
-        if !navigation.user || !state.load.committed() || state.latest.as_ref().is_some_and(Latest::shows_refusal) {
+        if !state.load.committed() || state.latest.as_ref().is_some_and(Latest::shows_refusal) {
             return false;
         }
         let Some(path) = state.replica_link(url) else {
@@ -895,7 +900,6 @@ impl Page {
         }
         state.link_read = Some(navigation.id);
         state.link_document = None;
-        state.link_load = None;
         drop(state);
         registry::read_replica_link(self.id, navigation.id, path, navigation.uri.clone());
         true
@@ -905,54 +909,36 @@ impl Page {
     /// load ([`Self::take_link_document`]); a refusal keeps the shown file. A read of a link held before a later one,
     /// or of a closed page, does nothing.
     pub(super) fn link_read(&self, navigation: u64, path: String, uri: &str, result: Result<String, String>) {
-        {
-            let mut state = self.state.borrow_mut();
-            if !state.active() || state.link_read != Some(navigation) {
-                return;
-            }
-            state.link_read = None;
-            match result {
-                Ok(html) => state.link_document = Some((path, html)),
-                Err(reason) => {
-                    drop(state);
-                    return self.load_event(&LoadEvent::Failed(reason));
-                }
-            }
-            // `WebView2` drops a load that starts before the cancelled navigation ended
-            if cfg!(windows) && state.refused == Some(navigation) {
-                state.link_load = Some((navigation, uri.to_owned()));
-                return;
+        let mut state = self.state.borrow_mut();
+        if !state.active() || state.link_read != Some(navigation) {
+            return;
+        }
+        // `WebView2` drops a load that starts before the cancelled navigation ended
+        if cfg!(windows) && state.refused == Some(navigation) {
+            state.link_answer = Some((navigation, path, uri.to_owned(), result));
+            return;
+        }
+        state.link_read = None;
+        match result {
+            Ok(html) => state.link_document = Some((path, html)),
+            Err(reason) => {
+                drop(state);
+                return self.load_event(&LoadEvent::Failed(reason));
             }
         }
-        self.load_link(uri);
-    }
-
-    /// The held navigation `id` ended: its link loads now, unless a later load replaced it.
-    fn load_read_link(&self, id: u64) {
-        let ready = self.state.borrow_mut().link_load.take_if(|(held, _)| *held == id);
-        if let Some((_, uri)) = ready {
-            self.load_link(&uri);
+        // a load of the shown address with its fragment only scrolls
+        let reload = app_url(uri).is_some_and(|url| state.same_document(&url));
+        drop(state);
+        match self.native() {
+            Some(native) if reload => native.reload(),
+            Some(native) => native.load_url(uri),
+            None => {}
         }
     }
 
-    /// Loads the read link at `uri`: a held reload at an anchor reloads, as a load of that address only scrolls.
-    fn load_link(&self, uri: &str) {
-        let Some(native) = self.native() else { return };
-        let shown = app_url(uri).is_some_and(|url| self.state.borrow().same_document(&url));
-        if shown {
-            native.reload();
-        } else {
-            native.load_url(uri);
-        }
-    }
-
-    /// The document a held link's read brought for `path`, once: the load the read let go ahead serves it. The held
-    /// navigation asks for it too, though it was cancelled, and gets none.
+    /// The document a held link's read brought for `path`, once: the load the read let go ahead serves it.
     pub(super) fn take_link_document(&self, path: &str) -> Option<String> {
         let mut state = self.state.borrow_mut();
-        if state.link_load.is_some() {
-            return None;
-        }
         state
             .link_document
             .take_if(|(read, _)| read.as_str() == path)
@@ -1114,9 +1100,6 @@ impl Page {
         state
             .link_document
             .take_if(|(read, _)| path.as_deref() != Some(read.as_str()));
-        if state.link_document.is_none() {
-            state.link_load = None;
-        }
     }
 
     /// Why a refused main-frame navigation failed the load: a link page's first load names its source's refusal, as
@@ -1152,11 +1135,15 @@ impl Page {
     /// commits (a response with no document) leaves the shown document, whose end settles the load; an end that is
     /// not a success leaves that document in place rather than failing the load.
     fn completed(&self, id: u64, success: bool, status: i32, http: i32) {
-        self.load_read_link(id);
         let end = End { success, status, http };
         let settled = {
             let mut state = self.state.borrow_mut();
-            if state.refused.take_if(|refused| *refused == id).is_some() {
+            let refused = state.refused.take_if(|refused| *refused == id).is_some();
+            if let Some((held, path, uri, result)) = state.link_answer.take_if(|(held, ..)| *held == id) {
+                drop(state);
+                return self.link_read(held, path, &uri, result);
+            }
+            if refused {
                 return;
             }
             match state.latest.as_mut() {
@@ -1169,19 +1156,13 @@ impl Page {
             Some(Settled::Shown(end)) => (end, false),
             None => return,
         };
-        // the document a link page shows now is the refusal's text, not a file to keep
+        // the shown document is the refusal's text, no file to keep
         if http >= 400
-            && self.overlay().markdown_links.is_some()
             && let Some(message) = self.protocol_refusal()
         {
             return self.fail(message);
         }
-        let event = if success && http >= 400 {
-            match self.protocol_refusal() {
-                Some(message) => LoadEvent::Failed(message),
-                None => LoadEvent::Finished,
-            }
-        } else if success {
+        let event = if success {
             LoadEvent::Finished
         } else if !own {
             LoadEvent::Interrupted(error_text(status))
@@ -1208,13 +1189,7 @@ impl Page {
 
     /// What the app's protocol refused for the document the web view shows, when it did.
     fn protocol_refusal(&self) -> Option<String> {
-        let shown = self
-            .state
-            .borrow()
-            .engine
-            .uri
-            .clone()
-            .map(|uri| scheme::app_uri(&uri))?;
+        let shown = self.web_url()?;
         let refused = self
             .grant
             .refused
@@ -1222,7 +1197,7 @@ impl Page {
             .unwrap_or_else(PoisonError::into_inner)
             .clone();
         refused
-            .filter(|(address, _)| policy::without_fragment(address) == policy::without_fragment(&shown))
+            .filter(|(address, _)| app_url(address).is_some_and(|address| same_file(&address, &shown)))
             .map(|(_, message)| message)
     }
 

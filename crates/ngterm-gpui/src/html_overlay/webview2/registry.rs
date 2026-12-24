@@ -935,10 +935,7 @@ fn serve_linked(path: Option<String>, grant: ngterm_core::html::markdown_page::M
 /// channel on the main loop, where that machine judges it against its grant; a read naming another page fails unread.
 /// The page keeps a refusal of `uri`, which its load then reports.
 fn serve_replica_linked(page_id: Uuid, uri: &str, path: Option<String>, reply: ReadReply) {
-    let Some(path) = path else {
-        return respond(reply, Err(policy::NOT_THIS_PAGE.to_owned()));
-    };
-    let Some(page) = page(page_id) else {
+    let (Some(path), Some(page)) = (path, page(page_id)) else {
         return respond(reply, Err(policy::NOT_THIS_PAGE.to_owned()));
     };
     if let Some(html) = page.take_link_document(&path) {

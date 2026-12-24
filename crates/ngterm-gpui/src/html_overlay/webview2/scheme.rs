@@ -49,7 +49,8 @@ fn text_rest(engine: &str) -> Option<&str> {
 /// Whether `rest`, a text address after its scheme and protocol name, names the document: `<page id>/`, maybe with
 /// a fragment.
 fn is_text_document(rest: &str) -> bool {
-    super::super::policy::without_fragment(rest)
+    let address = rest.split_once('#').map_or(rest, |(address, _)| address);
+    address
         .split_once('/')
         .is_some_and(|(host, path)| !host.is_empty() && path.is_empty())
 }

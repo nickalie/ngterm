@@ -1499,9 +1499,19 @@ fn a_replica_link_page_follows_a_link_only_once_the_origin_read_it(cx: &mut Test
 
 /// A replica link page's own Markdown page and its address, realized, its first load committed at that address.
 fn realized_replica_link_page(cx: &mut TestAppContext) -> (Driven, HtmlOverlay, String) {
+    let (driven, source, readme) = replica_link_page("/nowhere/docs/README.md", "/nowhere/docs");
+    driven.view.take();
+    assert!(driven.page.allows(&navigation(&readme, true, false, false, 1)));
+    driven.report(Report::Source(readme.clone()), cx);
+    driven.report(Report::Committed, cx);
+    (driven, source, readme)
+}
+
+/// A realized page of the Markdown file `path` of another machine, its links granted in `root`, and its address.
+fn replica_link_page(path: &str, root: &str) -> (Driven, HtmlOverlay, String) {
     let grant = ngterm_core::html::markdown_page::MarkdownLinkGrant {
-        path: "/nowhere/docs/README.md".to_owned(),
-        root: "/nowhere/docs".to_owned(),
+        path: path.to_owned(),
+        root: root.to_owned(),
     };
     let flags = ngterm_core::html::HtmlPageFlags {
         navigation: true,
@@ -1511,13 +1521,9 @@ fn realized_replica_link_page(cx: &mut TestAppContext) -> (Driven, HtmlOverlay, 
         path: grant.path.clone(),
         content: ReplicaContent::Markdown,
     };
-    let source = HtmlOverlay::linked(replica, flags, Some(grant.clone()));
+    let source = HtmlOverlay::linked(replica, flags, Some(grant));
     let driven = realized(&source);
-    let readme = scheme::replica_address(source.id, &grant.path).unwrap();
-    driven.view.take();
-    assert!(driven.page.allows(&navigation(&readme, true, false, false, 1)));
-    driven.report(Report::Source(readme.clone()), cx);
-    driven.report(Report::Committed, cx);
+    let readme = scheme::replica_address(source.id, path).unwrap();
     (driven, source, readme)
 }
 
@@ -1569,39 +1575,29 @@ fn a_replica_link_page_at_an_anchor_of_a_file_the_origin_refuses_fails(cx: &mut 
     assert_eq!(driven.load(), (HtmlLoadState::Failed, Some(refusal)));
 }
 
-#[gpui_kit::test]
-fn a_replica_link_page_keeps_its_file_when_the_origin_refuses_its_reload(cx: &mut TestAppContext) {
-    let (mut driven, readme) = shown_as_the_users_load(cx);
-    completes(&driven, 1, 200, cx);
-    assert_eq!(driven.load(), (HtmlLoadState::Loaded, None));
-    reloads(&mut driven, cx);
-    assert!(!driven.page.allows(&navigation(&readme, true, true, false, 2)));
-    assert_eq!(driven.load().0, HtmlLoadState::Loading, "it waits for the origin");
-    let refusal = Err("unreadable markdown file".to_owned());
-    driven
-        .page
-        .link_read(2, "/nowhere/docs/README.md".to_owned(), &readme, refusal);
-    assert_eq!(driven.load(), (HtmlLoadState::Loaded, None));
-}
-
 /// `WebView2` counts a reload as the user's: at an anchor it is no move to that anchor, so it waits for the origin too.
 #[gpui_kit::test]
-fn a_replica_link_page_at_an_anchor_keeps_its_file_when_the_origin_refuses_its_reload(cx: &mut TestAppContext) {
-    let (mut driven, anchor) = shown_at_an_anchor(cx);
-    reloads(&mut driven, cx);
-    holds(&driven, reload_of(&anchor, 2), cx);
-    let refusal = Err("unreadable markdown file".to_owned());
-    driven
-        .page
-        .link_read(2, "/nowhere/docs/README.md".to_owned(), &anchor, refusal);
-    assert_eq!(driven.load(), (HtmlLoadState::Loaded, None));
-    assert!(driven.view.take().is_empty(), "the shown file stays");
+fn a_replica_link_page_keeps_its_file_when_the_origin_refuses_its_reload(cx: &mut TestAppContext) {
+    for place in ["", "#usage"] {
+        let (mut driven, shown) = shown_at(place, cx);
+        assert_eq!(driven.load(), (HtmlLoadState::Loaded, None));
+        reloads(&mut driven, cx);
+        holds(&driven, reload_of(&shown, 2), cx);
+        driven.report(cancelled(2), cx);
+        assert_eq!(driven.load().0, HtmlLoadState::Loading, "it waits for the origin");
+        let refusal = Err("unreadable markdown file".to_owned());
+        driven
+            .page
+            .link_read(2, "/nowhere/docs/README.md".to_owned(), &shown, refusal);
+        assert_eq!(driven.load(), (HtmlLoadState::Loaded, None));
+        assert!(driven.view.take().is_empty(), "the shown file stays");
+    }
 }
 
 /// A load of the shown address with its fragment only scrolls, so the read file loads by a reload.
 #[gpui_kit::test]
 fn a_replica_link_pages_reload_at_an_anchor_shows_the_file_the_origin_read(cx: &mut TestAppContext) {
-    let (mut driven, anchor) = shown_at_an_anchor(cx);
+    let (mut driven, anchor) = shown_at("#usage", cx);
     reloads(&mut driven, cx);
     holds(&driven, reload_of(&anchor, 2), cx);
     driven.report(cancelled(2), cx);
@@ -1617,7 +1613,7 @@ fn a_replica_link_pages_reload_at_an_anchor_shows_the_file_the_origin_read(cx: &
 /// The user's reload at an anchor replaces a link that waits for the origin.
 #[gpui_kit::test]
 fn a_replica_link_pages_reload_by_the_user_at_an_anchor_replaces_a_held_link(cx: &mut TestAppContext) {
-    let (driven, anchor) = shown_at_an_anchor(cx);
+    let (driven, anchor) = shown_at("#usage", cx);
     let path = "/nowhere/docs/sub/guide.md".to_owned();
     let guide = scheme::replica_address(driven.page.id(), &path).unwrap();
     holds(&driven, navigation(&guide, true, true, false, 2), cx);
@@ -1627,13 +1623,13 @@ fn a_replica_link_pages_reload_by_the_user_at_an_anchor_replaces_a_held_link(cx:
     assert!(driven.view.take().is_empty(), "the replaced link loads nothing");
 }
 
-/// A replica link page that shows its file at an anchor, and that address.
-fn shown_at_an_anchor(cx: &mut TestAppContext) -> (Driven, String) {
+/// A replica link page that shows its file at `place`, and that address.
+fn shown_at(place: &str, cx: &mut TestAppContext) -> (Driven, String) {
     let (driven, _, readme) = realized_replica_link_page(cx);
     completes(&driven, 1, 200, cx);
-    let anchor = format!("{readme}#usage");
-    driven.report(Report::Source(anchor.clone()), cx);
-    (driven, anchor)
+    let shown = format!("{readme}{place}");
+    driven.report(Report::Source(shown.clone()), cx);
+    (driven, shown)
 }
 
 /// A reload as `WebView2` reports it.
@@ -1657,21 +1653,7 @@ fn holds(driven: &Driven, navigation: Navigation, cx: &mut TestAppContext) {
 /// A Windows origin's replica link page whose first load, the user's as `WebView2` counts it, shows a document, and
 /// that document's address.
 fn shown_as_the_users_load(cx: &mut TestAppContext) -> (Driven, String) {
-    let grant = ngterm_core::html::markdown_page::MarkdownLinkGrant {
-        path: r"\\?\D:\docs\README.md".to_owned(),
-        root: r"\\?\D:\docs".to_owned(),
-    };
-    let flags = ngterm_core::html::HtmlPageFlags {
-        navigation: true,
-        ..ngterm_core::html::HtmlPageFlags::default()
-    };
-    let replica = HtmlSource::Replica {
-        path: grant.path.clone(),
-        content: ReplicaContent::Markdown,
-    };
-    let source = HtmlOverlay::linked(replica, flags, Some(grant.clone()));
-    let driven = realized(&source);
-    let readme = scheme::replica_address(source.id, &grant.path).unwrap();
+    let (driven, _, readme) = replica_link_page(r"\\?\D:\docs\README.md", r"\\?\D:\docs");
     goes_ahead(&driven, navigation(&readme, true, true, false, 1), cx);
     (driven, readme)
 }
@@ -1732,15 +1714,7 @@ fn a_replica_link_pages_read_link_loads_when_its_held_navigation_ended(cx: &mut 
     let (driven, source, _) = realized_replica_link_page(cx);
     let path = "/nowhere/docs/sub/guide.md".to_owned();
     let guide = scheme::replica_address(source.id, &path).unwrap();
-    let follow = navigation(&guide, true, true, false, 2);
-    assert!(!driven.page.allows(&follow));
-    driven.report(
-        Report::Navigation {
-            navigation: follow,
-            allowed: false,
-        },
-        cx,
-    );
+    holds(&driven, navigation(&guide, true, true, false, 2), cx);
     driven
         .page
         .link_read(2, path.clone(), &guide, Ok("<p>guide</p>".to_owned()));
@@ -1759,15 +1733,7 @@ fn a_replica_link_pages_later_load_replaces_a_read_link(cx: &mut TestAppContext)
     let (driven, source, readme) = realized_replica_link_page(cx);
     let path = "/nowhere/docs/sub/guide.md".to_owned();
     let guide = scheme::replica_address(source.id, &path).unwrap();
-    let follow = navigation(&guide, true, true, false, 2);
-    assert!(!driven.page.allows(&follow), "held until the origin read the link");
-    driven.report(
-        Report::Navigation {
-            navigation: follow,
-            allowed: false,
-        },
-        cx,
-    );
+    holds(&driven, navigation(&guide, true, true, false, 2), cx);
     driven.page.link_read(2, path, &guide, Ok("<p>guide</p>".to_owned()));
     assert!(driven.page.allows(&navigation(&readme, true, false, false, 3)));
     driven.report(cancelled(2), cx);
