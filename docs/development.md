@@ -553,8 +553,9 @@ and how this build does it where the OS matters:
   and Windows, ⌘F on macOS) goes to what is on top of the focused pane: over a text page it focuses the page's own
   search field, otherwise the terminal's Find bar. The chord reaches the app while a page has the keyboard: WPE's host
   routes the keymap's chords ahead of the page's on Linux, and WebView2's view hands it to the window on Windows.
-  A click from before the search field or a diff page's file list opened can reach a busy page late. It does not take
-  the keyboard from the field, and it does not act on the controls of the two (`resources/html/text-late-press.js`).
+  A click from before the search field or a diff page's file list opened can reach a busy page late: after the app's
+  call that opened the field, and on macOS after a key. It does not take the keyboard from the field, and it does not
+  act on the controls of the two (`resources/html/text-late-press.js`).
   When a page is rebuilt (a reload or a theme change) while its search field has the keyboard, the new document takes
   the keyboard and the caret back before it counts as loaded (`resources/html/text-caret.js`).
 - Diff pages (v0.41.1) step between changes (`session overlay changes --next|--prev`, tree `text.changes`) and color
@@ -1235,9 +1236,17 @@ bridge, policies, schemes, the clipboard, `<select>` popups, the context menu's 
 process or in a worker (`Host::start_worker` asks for one with the system's package too, as the engine tests do). The
 app runs its engine in a worker with either package, whose environment alone its web processes inherit: it names a
 least `PulseAudio` request size (`PULSE_PROP`) that keeps a page's Web Audio playing on a Bluetooth sink, and no
-terminal sees it. Its
-engine tests render headless on this machine's first DRM render node (Mesa; `WPE_TEST_RENDER_NODE` picks another) and
-in shared memory, each frame mode on each backend in a child process of its own. The GPUI side
+terminal sees it.
+
+`WebKit` queues pointer events and keys apart and sends editing commands past both queues, so a key can overtake the
+click before it. The engine keeps the user's order (`engine::order`): it holds what follows a click until the page
+answered the click, and a click or a paste until the page answered the keys before it. A key with no click before it
+goes at once. A page that hangs gets the held input in order when it goes on, a new document gets what still waits, and
+the end of the web process drops it. A key that comes while the button is still down waits for a rendering update of the
+page, as `WebKit` can send the press only after one, but at most for 1 s: a page whose frames nobody takes has none.
+
+The engine tests render headless on this machine's first DRM render node (Mesa; `WPE_TEST_RENDER_NODE` picks another)
+and in shared memory, each frame mode on each backend in a child process of its own. The GPUI side
 (`ngterm-gpui`'s `html_overlay`) has a headless harness of its own (build `ngterm-web` first, then
 `cargo test -p ngterm-gpui --test html_overlay`): the real engine on the GPU GPUI's headless renderer opened, its frames
 read back through the external texture element, on lavapipe (SHM) and on a Mesa render node (dmabufs).
