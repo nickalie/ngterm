@@ -355,7 +355,8 @@ def test_page_companion_refusals(ctl):
     html = str(_page_file(ctl)[0])
     for args in ({"pane": "right"}, {"sizePercent": 50}, {"width": 300}, {"height": 300}):
         assert_error(ctl.request("session.companion.page", parent, html=html, **args), PAGE_FULL_SIZE)
-    assert_error(ctl.request("session.companion.page", parent, command="top"), "a page companion needs --html or --url")
+    assert_error(ctl.request("session.companion.page", parent, command="top"),
+                 "a page companion needs --html, --url or --markdown")
     assert_error(ctl.request("session.companion.page", parent), "session.overlay.open requires a command")
     assert_error(ctl.request("session.companion.page", parent, html=html, color="red"), "invalid color: red (#rrggbb)")
     assert_error(
@@ -689,7 +690,8 @@ def test_page_session_refusals(ctl):
     wid, (target,) = _workspace(ctl)
     path, _ = _page_file(ctl)
     # a program is no page
-    assert_error(ctl.request("session.page", target, command="top"), "a page session needs --html or --url")
+    assert_error(ctl.request("session.page", target, command="top"),
+                 "a page session needs --html, --url or --markdown")
     for size in ({"pane": "right"}, {"sizePercent": 50}, {"width": 300}, {"height": 300}):
         assert_error(ctl.request("session.page", target, html=str(path), **size), PAGE_SESSION_FULL_SIZE)
     assert_error(ctl.request("session.page", UNKNOWN, html=str(path)), f"no such session: {UNKNOWN}")

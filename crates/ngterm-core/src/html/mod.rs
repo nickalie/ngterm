@@ -122,6 +122,12 @@ pub fn is_absolute(path: &str) -> bool {
     }
 }
 
+/// Whether `path` is absolute on the machine that holds it, which can run another OS than this one.
+#[must_use]
+pub(crate) fn is_absolute_on_any_machine(path: &str) -> bool {
+    path.starts_with('/') || origin_path::is_windows(path)
+}
+
 /// Dot-normalizes an absolute document path without probing the filesystem or changing name casing.
 #[must_use]
 pub fn normalize_path(path: &str) -> String {
@@ -760,11 +766,15 @@ impl HtmlOverlay {
         self.replica_of.is_none() && !self.row && !matches!(self.source, HtmlSource::Replica { .. })
     }
 
-    /// Whether a page session's snapshot writes this page as its own: a page this machine opened from a file or a web
-    /// address (upstream's `PageSnapshot(overlay:)`), never one another machine serves.
+    /// Whether a page session's snapshot writes this page as its own: a page this machine opened from a file, a web
+    /// address or a Markdown file (upstream's `PageSnapshot(overlay:)`), never one another machine serves.
     #[must_use]
     pub fn saved_as_row(&self) -> bool {
-        self.replica_of.is_none() && matches!(self.source, HtmlSource::File { .. } | HtmlSource::Url(_))
+        self.replica_of.is_none()
+            && matches!(
+                self.source,
+                HtmlSource::File { .. } | HtmlSource::Url(_) | HtmlSource::Markdown { .. }
+            )
     }
 
     /// A page shown here for another machine waiting for its first successful load (upstream's `awaitsFirstContent`):

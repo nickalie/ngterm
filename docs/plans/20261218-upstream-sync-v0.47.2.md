@@ -596,9 +596,10 @@ relaunch through it.
 **Conformance:** `--markdown` with `--page`, `--companion` and `--navigation`; the refusal strings; a relaunch;
 `since("0.47.1")`.
 
-- [ ] `--markdown` makes a page row as `--html` does. The row reloads when the file changes.
-- [ ] An origin whose CLI refuses the option gives one final answer, with no second try.
-- [ ] Checks: `cargo test` and clippy for `ngterm-core`, `ngterm-ctl`; new tests for the new code, with the Swift
+- [x] `--markdown` makes a page row as `--html` does. The row reloads when the file changes.
+  As upstream and as an `--html` row, it reads the file again on `session overlay reload`. It does not watch the file.
+- [x] An origin whose CLI refuses the option gives one final answer, with no second try.
+- [x] Checks: `cargo test` and clippy for `ngterm-core`, `ngterm-ctl`; new tests for the new code, with the Swift
   cases named above.
 
 ### Task 23: Open rules get the clicked line (#1210)

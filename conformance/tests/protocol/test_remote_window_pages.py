@@ -23,6 +23,7 @@ import pytest
 from agterm_conformance.command_line import read_written
 from agterm_conformance.match import assert_error, assert_ok, find_session, session_ids
 from agterm_conformance.plugin import Ctl
+from agterm_conformance.ported_ahead import ported_ahead
 from agterm_conformance.remote_origin import ORIGIN_HOST, ssh_bound_request
 from agterm_conformance.wait import wait_until
 
@@ -195,6 +196,42 @@ def test_a_page_companion_made_from_the_window_lives_on_the_server_under_its_par
     finally:
         if row is not None and row in session_ids(origin.tree()):
             assert_ok(origin.request("session.close", row))
+
+
+@pytest.mark.since("0.47.1")
+@pytest.mark.covers("session.page", "session.companion.page")
+@pytest.mark.parametrize("command", ["session.page", "session.companion.page"])
+def test_a_markdown_page_row_made_from_the_window_shows_the_servers_file(remote_origin, remote_viewer, window, command):
+    origin, viewer = Ctl(remote_origin.instance), remote_viewer
+    opened, anchor = window
+    folder = origin.instance.root / f"notes-{command}"
+    folder.mkdir()
+    path = folder / "notes.md"
+    path.write_text("# Notes\n\n[guide](guide.md)\n", encoding="utf-8")
+    made = assert_ok(
+        ssh_bound_request(viewer, command, anchor, markdownFile=str(path), navigation=True, window=opened)
+    )
+    row = made["id"]
+    try:
+        (page,) = find_session(origin.tree(), row)["htmlOverlays"]
+        assert (page["markdown"], page["navigation"]) == (str(path), True), page
+
+        def shown():
+            tree = _tree(viewer, opened)
+            if row not in session_ids(tree):
+                return None
+            pages = find_session(tree, row).get("htmlOverlays", [])
+            return next((page for page in pages if page["state"] == "loaded"), None)
+
+        view = wait_until(shown, timeout=VIEW)
+        assert view["navigation"] is True, view
+    finally:
+        assert_ok(origin.request("session.close", row))
+
+
+test_a_markdown_page_row_made_from_the_window_shows_the_servers_file_below_the_level = ported_ahead(
+    test_a_markdown_page_row_made_from_the_window_shows_the_servers_file
+)
 
 
 def _page_companions(viewer, window, parent):

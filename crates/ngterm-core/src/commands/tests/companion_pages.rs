@@ -130,7 +130,7 @@ fn a_page_companion_refuses_a_program_or_anything_but_full_size() {
         (args(|a| (a.height, a.html) = (Some(300), html())), FULL_SIZE),
         (
             args(|a| a.command = Some("top".into())),
-            "a page companion needs --html or --url",
+            "a page companion needs --html, --url or --markdown",
         ),
         (Args::default(), "session.overlay.open requires a command"),
         (
@@ -616,7 +616,7 @@ fn only_a_page_companion_is_handed_out_and_a_loopback_page_is_not() {
 }
 
 /// Upstream's `attachCompanionPage` refusal of a page the other machine would build (#891, #917): a page companion
-/// whose page is Markdown, text or a clicked document is not handed out; an image, which travels only with its probed
+/// whose page is text or a clicked document is not handed out; an image, which travels only with its probed
 /// size, is not a page companion's at all; nor is a saved page that could not be read (upstream's
 /// `testAnUnreadableSavedPageIsNotHandedOut`).
 #[test]
@@ -626,19 +626,15 @@ fn a_content_page_companion_is_not_handed_out() {
     let path = docs.index();
     for (source, error) in [
         (
-            HtmlSource::Markdown { path: path.clone() },
-            "a markdown, text or document page cannot be shown on another Mac",
-        ),
-        (
             HtmlSource::Text {
                 path: path.clone(),
                 line: None,
             },
-            "a markdown, text or document page cannot be shown on another Mac",
+            "a text or document page cannot be shown on another machine",
         ),
         (
             HtmlSource::Document { path: path.clone() },
-            "a markdown, text or document page cannot be shown on another Mac",
+            "a text or document page cannot be shown on another machine",
         ),
         (HtmlSource::Image { path: path.clone() }, "not a page session"),
         (
@@ -869,6 +865,30 @@ fn a_headless_origin_creates_a_page_companion_and_hands_it_to_the_presenter() {
         origin.fixture().core.take_released_pages().is_empty(),
         "nothing is queued for web views a headless origin does not have"
     );
+}
+
+#[test]
+fn a_headless_origin_checks_a_markdown_row_and_hands_it_out_with_its_links() {
+    let files = super::content_pages::Files::new();
+    let mut origin = headless(&crate::remote::hub::SUPPORTED_KINDS);
+    let probe = Box::new(super::content_pages::Probe);
+    origin.fixture().core.set_page_probe(probe);
+    let missing = files.path("missing.md");
+    let refused = headless_page(&mut origin, |a| a.markdown_file = Some(missing.clone()));
+    assert_eq!(
+        refused,
+        failure(&format!("session.overlay.open: unreadable markdown file: {missing}"))
+    );
+
+    let path = files.path("README.md");
+    let response = headless_page(&mut origin, |a| {
+        (a.markdown_file, a.navigation) = (Some(path.clone()), Some(true));
+    });
+    let id = answered_id(&response).unwrap_or_else(|| panic!("{response:?}"));
+    let attachment = attach(origin.fixture(), id);
+    assert_eq!(attachment["source"], json!({"markdown": {"path": path}}));
+    let root = files.root.to_str().unwrap();
+    assert_eq!(attachment["markdownLinks"], json!({"path": path, "root": root}));
 }
 
 #[test]

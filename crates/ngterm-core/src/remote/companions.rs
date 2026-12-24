@@ -32,7 +32,7 @@ use super::attach::{ActionPanel, AttachRequest, PanelKind, Placement};
 use super::attach_workspace::Destination;
 use super::connect_timeout::after_connect;
 use super::frames::{self, PresentationCompanion, PresentationPage};
-use super::origin_line::{ACCEPT_FILES, OriginLine};
+use super::origin_line::{ACCEPT_FILES, MARKDOWN_COMPANION, OriginLine};
 use super::origin_replies::{
     COMPANION_DEADLINE, NOT_ATTACHABLE, PAUSE, READY_BUDGET, option_argument, origin_created, read_peer_tree, reply_of,
     unattached,
@@ -114,6 +114,9 @@ impl RemoteCompanionRequest {
             Self::Page(page) if page.flags.accept_files => {
                 format!("the ngterm on {host} is too old for {ACCEPT_FILES}")
             }
+            Self::Page(page) if matches!(page.source, HtmlSource::Markdown { .. }) => {
+                format!("the ngterm on {host} is too old for {MARKDOWN_COMPANION}")
+            }
             _ => too_old_for_companions(host),
         }
     }
@@ -169,9 +172,9 @@ fn page_arguments(page: &RemotePage, origin: &str) -> Vec<String> {
             }
         }
         HtmlSource::Url(url) => arguments.extend(["--url".to_owned(), url.as_str().to_owned()]),
+        HtmlSource::Markdown { path } => arguments.extend(["--markdown".to_owned(), path.clone()]),
         HtmlSource::Replica { .. }
         | HtmlSource::Image { .. }
-        | HtmlSource::Markdown { .. }
         | HtmlSource::Text { .. }
         | HtmlSource::Document { .. }
         | HtmlSource::Pdf { .. }

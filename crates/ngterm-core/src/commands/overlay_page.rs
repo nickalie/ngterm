@@ -302,6 +302,14 @@ fn opened_page(opening: &PageOpening, id: Uuid, links: Option<MarkdownLinkGrant>
     .with_text_log(opening.text_log)
 }
 
+/// The page of a page row on this machine (upstream's `createPageSession` and `createPageCompanion`): a Markdown file is
+/// read first and refused as `session.overlay.open` refuses it, and gets its link grant.
+pub(crate) fn row_page(core: &Core, opening: &mut PageOpening) -> Result<HtmlOverlay, ControlError> {
+    probe_before_hand_over(core, opening)?;
+    let links = markdown_links(core, opening, false);
+    Ok(opened_page(opening, Uuid::new_v4(), links))
+}
+
 /// A local Markdown page's link grant once its file checked out (upstream's `linkGrant` beside
 /// `markdownFileRefusal`): a click's own, read off the main thread with its file, else one judged here; none without
 /// navigation or for another kind of page.

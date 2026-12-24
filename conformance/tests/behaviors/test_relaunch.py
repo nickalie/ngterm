@@ -23,6 +23,7 @@ from agterm_conformance.match import (
     session_ids,
     workspaces,
 )
+from agterm_conformance.ported_ahead import ported_ahead
 from agterm_conformance.wait import MOUNTED_FIELD, wait_until
 
 WINDOWS = sys.platform == "win32"
@@ -263,6 +264,34 @@ def test_a_page_session_comes_back_with_its_companions_after_relaunch(launch):
     assert companion_page["content"] == "page" and companion_page["parent"] == page
     (shown,) = companion_page["htmlOverlays"]
     assert shown["file"] == str(held_file)
+
+
+@pytest.mark.since("0.47.1")
+@pytest.mark.covers("behavior:restore.relaunch-keeps-layout", "session.page", "session.companion.page")
+def test_markdown_page_rows_come_back_after_relaunch(launch):
+    ctl = launch()
+    target = _new(ctl)
+    folder = ctl.instance.root / "notes"
+    folder.mkdir()
+    path = folder / "notes.md"
+    path.write_text("# Notes\n\n[guide](guide.md)\n", encoding="utf-8")
+    page = assert_ok(ctl.request("session.page", target, markdownFile=str(path), navigation=True))["id"]
+    held = assert_ok(ctl.request("session.companion.page", page, markdownFile=str(path)))["id"]
+    # a structural change after the creates, so the saved layout is current when SIGTERM ends the run
+    assert_ok(ctl.request("workspace.new", name="saved", collapsed=True))
+
+    ctl = launch.relaunch(ctl)
+    tree = ctl.wait_tree(lambda tree: find_session(tree, target)["realized"] is True)
+    for row, parent, navigation in ((page, None, True), (held, page, False)):
+        restored = find_session(tree, row)
+        assert (restored["content"], restored.get("parent")) == ("page", parent)
+        (shown,) = restored["htmlOverlays"]
+        assert (shown["markdown"], shown.get("navigation", False)) == (str(path), navigation)
+
+
+test_markdown_page_rows_come_back_after_relaunch_below_the_level = ported_ahead(
+    test_markdown_page_rows_come_back_after_relaunch
+)
 
 
 @pytest.mark.covers("behavior:restore.rerun-types-pinned-command")

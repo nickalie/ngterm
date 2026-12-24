@@ -133,7 +133,7 @@ pub(crate) fn handed_over_overlay(page: &PresentationPage) -> Option<(Uuid, Html
     let source = replica_source(&page.source)?;
     let overlay = HtmlOverlay {
         replica_of: Some(origin),
-        ..HtmlOverlay::new(source, replica_flags(page))
+        ..HtmlOverlay::linked(source, replica_flags(page), page.markdown_links.clone())
     };
     Some((origin, overlay))
 }

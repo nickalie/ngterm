@@ -162,48 +162,59 @@ pub(crate) fn dispatch(core: &mut Core, cmd: SessionCmd, request: &Request) -> O
     }
 }
 
-/// A local document's path and flags, before resolving any target (upstream imageContent/markdownContent).
-fn document_content(path: &str, args: &Args, image: bool) -> Result<OverlayContent, ControlError> {
-    let kind = if image { "image" } else { "markdown" };
-    if image && document_flags(args) {
+/// A local picture's path and flags, before resolving any target (upstream's `imageContent`).
+fn image_content(path: &str, args: &Args) -> Result<OverlayContent, ControlError> {
+    if document_flags(args) {
         return Err(ControlError::rejected(
             "session.overlay.open: --image takes no --wait, --cwd, --navigation, --js, --accept-files, --chromeless, --persistent or --browse",
         ));
     }
-    // a Markdown page follows its links with navigation
-    if !image && page_only_flags(args) {
+    if !html::is_absolute(path) {
+        return Err(ControlError::rejected(
+            "session.overlay.open: --image must be an absolute path",
+        ));
+    }
+    let path = html::normalize_path(path);
+    if !has_extension(&path, &crate::link_policy::IMAGE_EXTENSIONS) {
+        return Err(ControlError::rejected(
+            "session.overlay.open: --image must be a png, jpg, jpeg, gif or webp file",
+        ));
+    }
+    Ok(OverlayContent::Page(HtmlSource::Image { path }))
+}
+
+/// A Markdown file's path and flags, before resolving any target (upstream's `markdownContent`); it takes navigation,
+/// which its links follow with. The path of a file `on_origin` goes as it came, since that machine can run another OS.
+fn markdown_content(path: &str, args: &Args, on_origin: bool) -> Result<OverlayContent, ControlError> {
+    if page_only_flags(args) {
         return Err(ControlError::rejected(
             "session.overlay.open: --markdown takes no --wait, --cwd, --js, --accept-files, --chromeless, --persistent or --browse",
         ));
     }
-    if !html::is_absolute(path) {
-        return Err(ControlError::rejected(format!(
-            "session.overlay.open: --{kind} must be an absolute path"
-        )));
+    let absolute = html::is_absolute(path) || (on_origin && html::is_absolute_on_any_machine(path));
+    if !absolute {
+        return Err(ControlError::rejected(
+            "session.overlay.open: --markdown must be an absolute path",
+        ));
     }
-    let path = html::normalize_path(path);
-    let extension = std::path::Path::new(&path)
+    let path = if on_origin {
+        path.to_owned()
+    } else {
+        html::normalize_path(path)
+    };
+    if !has_extension(&path, &crate::link_policy::MARKDOWN_EXTENSIONS) {
+        return Err(ControlError::rejected(
+            "session.overlay.open: --markdown must be a .md or .markdown file",
+        ));
+    }
+    Ok(OverlayContent::Page(HtmlSource::Markdown { path }))
+}
+
+fn has_extension(path: &str, extensions: &[&str]) -> bool {
+    std::path::Path::new(path)
         .extension()
         .and_then(|value| value.to_str())
-        .unwrap_or_default()
-        .to_ascii_lowercase();
-    let allowed = if image {
-        crate::link_policy::IMAGE_EXTENSIONS.contains(&extension.as_str())
-    } else {
-        crate::link_policy::MARKDOWN_EXTENSIONS.contains(&extension.as_str())
-    };
-    if !allowed {
-        return Err(ControlError::rejected(if image {
-            "session.overlay.open: --image must be a png, jpg, jpeg, gif or webp file"
-        } else {
-            "session.overlay.open: --markdown must be a .md or .markdown file"
-        }));
-    }
-    Ok(OverlayContent::Page(if image {
-        HtmlSource::Image { path }
-    } else {
-        HtmlSource::Markdown { path }
-    }))
+        .is_some_and(|value| extensions.contains(&value.to_ascii_lowercase().as_str()))
 }
 
 /// A text page's path, line and flags, before resolving any target (upstream's `textContent`): the path is taken
@@ -336,7 +347,7 @@ pub(super) fn overlay_content(command: &str, args: &Args, home: Option<&str>) ->
     if let Some(refusal) = text_only_refusal(args).or_else(|| accept_files_refusal(args)) {
         return reject(refusal);
     }
-    if let Some(content) = viewer_content(command, args) {
+    if let Some(content) = viewer_content(command, args, home.is_none()) {
         return content;
     }
     match (args.html.as_deref(), args.url.as_deref()) {
@@ -393,7 +404,8 @@ pub(super) fn overlay_content(command: &str, args: &Args, home: Option<&str>) ->
 }
 
 /// The page of a file the app draws itself, the only source `args` may then name; `None` when they name no such file.
-fn viewer_content(command: &str, args: &Args) -> Option<Result<OverlayContent, ControlError>> {
+/// A Markdown file `on_origin` is another machine's.
+fn viewer_content(command: &str, args: &Args, on_origin: bool) -> Option<Result<OverlayContent, ControlError>> {
     let files = [&args.pdf, &args.image, &args.markdown_file, &args.text_file];
     let named = files.into_iter().flatten().count();
     let other = !command.is_empty() || args.html.is_some() || args.url.is_some();
@@ -401,11 +413,11 @@ fn viewer_content(command: &str, args: &Args) -> Option<Result<OverlayContent, C
         return Some(Err(ControlError::rejected(ONE_SOURCE)));
     }
     let pdf = args.pdf.as_deref().map(|path| pdf_content(path, args));
-    pdf.or_else(|| args.image.as_deref().map(|path| document_content(path, args, true)))
+    pdf.or_else(|| args.image.as_deref().map(|path| image_content(path, args)))
         .or_else(|| {
             args.markdown_file
                 .as_deref()
-                .map(|path| document_content(path, args, false))
+                .map(|path| markdown_content(path, args, on_origin))
         })
         .or_else(|| args.text_file.as_deref().map(|path| text_content(path, args)))
 }

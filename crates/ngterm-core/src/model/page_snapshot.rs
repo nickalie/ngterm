@@ -371,12 +371,16 @@ fn restored_page(source: &PageSourceSnapshot, flags: HtmlPageFlags, home: &str) 
         _ => None,
     };
     let source = restored_source(source, flags, home)?;
-    // a Markdown page's links are judged again, as a new open judges them
+    Some(linked_page(source, flags, home).with_text_log(log))
+}
+
+/// The page of a checked `source`: a Markdown page's links are judged again, as a new open judges them.
+fn linked_page(source: HtmlSource, flags: HtmlPageFlags, home: &str) -> HtmlOverlay {
     let links = match &source {
         HtmlSource::Markdown { path } if flags.navigation => html::markdown_page::link_grant(path, home),
         _ => None,
     };
-    Some(HtmlOverlay::linked(source, flags, links).with_text_log(log))
+    HtmlOverlay::linked(source, flags, links)
 }
 
 /// The source a persisted page shows, when it still checks out with `flags` as `session.overlay.open` would check it
@@ -384,21 +388,12 @@ fn restored_page(source: &PageSourceSnapshot, flags: HtmlPageFlags, home: &str) 
 fn restored_source(source: &PageSourceSnapshot, flags: HtmlPageFlags, home: &str) -> Option<HtmlSource> {
     let document = flags == HtmlPageFlags::default();
     match source {
-        PageSourceSnapshot::File { path, .. } => {
-            web_page_source(source, flags, home).filter(|_| Path::new(path).is_file())
+        PageSourceSnapshot::File { path, .. } | PageSourceSnapshot::Markdown { path } => {
+            row_source(source, flags, home).filter(|_| Path::new(path).is_file())
         }
-        PageSourceSnapshot::Url { .. } => web_page_source(source, flags, home),
+        PageSourceSnapshot::Url { .. } => row_source(source, flags, home),
         PageSourceSnapshot::Image { path } => {
             (document && shown_document(path, &IMAGE_EXTENSIONS)).then(|| HtmlSource::Image { path: path.clone() })
-        }
-        PageSourceSnapshot::Markdown { path } => {
-            let linked = flags
-                == HtmlPageFlags {
-                    navigation: true,
-                    ..HtmlPageFlags::default()
-                };
-            ((document || linked) && shown_document(path, &MARKDOWN_EXTENSIONS))
-                .then(|| HtmlSource::Markdown { path: path.clone() })
         }
         PageSourceSnapshot::Text { path, line, .. } => (document
             && html::is_absolute(path)
@@ -416,9 +411,9 @@ fn restored_source(source: &PageSourceSnapshot, flags: HtmlPageFlags, home: &str
     }
 }
 
-/// The file or web page a persisted entry names, when it checks out with `flags` as `session.overlay.open` would check
-/// it now (its file need not exist); `None` for any other source.
-fn web_page_source(source: &PageSourceSnapshot, flags: HtmlPageFlags, home: &str) -> Option<HtmlSource> {
+/// The file, web page or Markdown file a persisted entry names, the sources a page row takes, when it checks out with
+/// `flags` as `session.overlay.open` would check it now (its file need not exist); `None` for any other source.
+fn row_source(source: &PageSourceSnapshot, flags: HtmlPageFlags, home: &str) -> Option<HtmlSource> {
     match source {
         PageSourceSnapshot::File { path, grant_root } => {
             let fits = !flags.persistent && !flags.browse && (!flags.chromeless || !flags.navigation);
@@ -432,11 +427,18 @@ fn web_page_source(source: &PageSourceSnapshot, flags: HtmlPageFlags, home: &str
             let fits = !flags.chromeless || (html::is_loopback(url) && !flags.navigation && !flags.browse);
             html::web_url(url).filter(|_| fits).map(HtmlSource::Url)
         }
+        PageSourceSnapshot::Markdown { path } => {
+            let fits = HtmlPageFlags {
+                navigation: false,
+                ..flags
+            } == HtmlPageFlags::default();
+            (fits && names_document(path, &MARKDOWN_EXTENSIONS)).then(|| HtmlSource::Markdown { path: path.clone() })
+        }
         _ => None,
     }
 }
 
-/// What a page session shows when its saved page names no file or web page this build can open (upstream's
+/// What a page session shows when its saved page names no page this build can open (upstream's
 /// `PageSnapshot.unreadableReason`).
 pub const UNREADABLE_PAGE: &str = "the saved page names no file or http(s) URL this version can open";
 
@@ -458,7 +460,7 @@ pub(super) fn restore_row_page(session: &mut Session, pages: &[PageSnapshot], ho
             persistent: entry.persistent,
             browse: entry.browse,
         };
-        web_page_source(&entry.source, flags, home).map(|source| (entry, HtmlOverlay::new(source, flags)))
+        row_source(&entry.source, flags, home).map(|source| (entry, linked_page(source, flags, home)))
     });
     let (overlay, background_color) = match restored {
         Some((entry, overlay)) => (
@@ -482,12 +484,17 @@ fn unreadable_page() -> HtmlOverlay {
     }
 }
 
-/// Whether `path` is an absolute, existing file of a kind in `extensions`, as the image and Markdown pages show.
+/// Whether `path` is an absolute, existing file of a kind in `extensions`, as the image and document pages show.
 fn shown_document(path: &str, extensions: &[&str]) -> bool {
+    names_document(path, extensions) && Path::new(path).is_file()
+}
+
+/// Whether `path` is an absolute path of a kind in `extensions`; the file need not exist.
+fn names_document(path: &str, extensions: &[&str]) -> bool {
     let extension = Path::new(path)
         .extension()
         .and_then(|value| value.to_str())
         .unwrap_or_default()
         .to_ascii_lowercase();
-    html::is_absolute(path) && extensions.contains(&extension.as_str()) && Path::new(path).is_file()
+    html::is_absolute(path) && extensions.contains(&extension.as_str())
 }
