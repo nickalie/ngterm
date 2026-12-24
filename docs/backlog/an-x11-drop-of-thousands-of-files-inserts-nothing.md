@@ -1,6 +1,6 @@
 ---
 worth: maybe
-where: vendor/gpui-pre-linux/src/linux/x11/client.rs:1022
+where: vendor/gpui-pre-linux/src/linux/x11/client.rs:1046
 added: 2026-12-24
 ---
 # An X11 drop of thousands of files inserts nothing

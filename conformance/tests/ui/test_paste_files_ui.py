@@ -161,11 +161,35 @@ def test_files_dragged_out_before_their_list_came_are_not_dropped_by_the_next_cl
     for file in (passed, dropped):
         file.touch()
     sid = _shell(ctl)
-    _drop(ui, ctl, [passed], leave=True)
+    _drop(ui, ctl, [passed], case="leave")
     ui.mouse_click(ui.window(), offset=(0.7, 0.5))
     _drop(ui, ctl, [dropped])
     ctl.wait_text(sid, re.escape(str(dropped)))
     assert str(passed) not in assert_ok(ctl.request("session.text", sid, all=True))["text"]
+
+
+def test_files_dropped_before_their_list_came_insert_their_paths(launch, ui_for, tmp_path):
+    ctl = launch()
+    ui = ui_for(ctl)
+    spaced, _ = _files(tmp_path)
+    sid = _shell(ctl)
+    _drop(ui, ctl, [spaced], case="early")
+    ctl.wait_text(sid, re.escape(_escaped(spaced)))
+
+
+def test_a_drop_whose_source_refuses_its_list_does_not_insert_the_files_of_the_drop_before(launch, ui_for, tmp_path):
+    ctl = launch()
+    ui = ui_for(ctl)
+    before, after = tmp_path / "before.txt", tmp_path / "after.txt"
+    for file in (before, after):
+        file.touch()
+    sid = _shell(ctl)
+    _drop(ui, ctl, [before])
+    ctl.wait_text(sid, re.escape(str(before)))
+    _drop(ui, ctl, [], case="refuse")
+    _drop(ui, ctl, [after])
+    ctl.wait_text(sid, re.escape(str(after)))
+    assert assert_ok(ctl.request("session.text", sid, all=True))["text"].count(before.name) == 1
 
 
 @pytest.mark.covers("session.paste")

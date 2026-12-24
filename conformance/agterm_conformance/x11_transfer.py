@@ -9,7 +9,8 @@ does the reader of what the app copied:
 - `drop_files(display, x, y, paths)` grabs the pointer, as the source of a drag does, so that the receiver gets no
   motion of it. It then warps the pointer to the root point (x, y), where the receiver reads the drop's position, finds
   the XdndAware window under it, and goes through enter, position, the receiver's read of the data, drop and the
-  receiver's finish. With `leave`, the drag leaves before it answers the receiver's request for the data.
+  receiver's finish. `case` changes this: "leave" leaves and "early" drops before the source answers the receiver's
+  request for the data, and "refuse" refuses that request.
 - `read_clipboard(display, target)` asks CLIPBOARD's owner for `target`, as a program that pastes does.
 
 All use python-xlib, which the atspi driver already needs."""
@@ -83,10 +84,10 @@ class ClipboardOwner:
         self.close()
 
 
-def drop_files(display: str, x: int, y: int, paths: Sequence[Path], *, leave: bool = False) -> None:
+def drop_files(display: str, x: int, y: int, paths: Sequence[Path], *, case: str = "drop") -> None:
     """Drops `paths` at the root point (x, y) of `display`; raises when the receiver does not finish the drop."""
     result = subprocess.run(
-        _command("leave" if leave else "drop", str(x), str(y), *(os.fspath(path) for path in paths)), env=_env(display),
+        _command("drag", case, str(x), str(y), *(os.fspath(path) for path in paths)), env=_env(display),
         capture_output=True, text=True, timeout=DROP_TIMEOUT + 5,
     )
     if result.returncode != 0:
@@ -228,13 +229,13 @@ def _wait(display, offers: Mapping[str, bytes], wanted: str) -> None:
     raise SystemExit(f"the receiver sent no {wanted}")
 
 
-def _drop(args: Sequence[str], leave: bool = False) -> None:
+def _drag(args: Sequence[str]) -> None:
     from Xlib import X, display as xdisplay
 
-    x, y, paths = int(args[0]), int(args[1]), [Path(path) for path in args[2:]]
+    case, x, y, paths = args[0], int(args[1]), int(args[2]), [Path(path) for path in args[3:]]
     display = xdisplay.Display()
     root = display.screen().root
-    offers = {URI_LIST: uri_list(paths)}
+    offers = {} if case == "refuse" else {URI_LIST: uri_list(paths)}
     source = root.create_window(0, 0, 1, 1, 0, X.CopyFromParent)
     source.set_selection_owner(display.intern_atom("XdndSelection"), X.CurrentTime)
     grabbed = root.grab_pointer(
@@ -252,20 +253,21 @@ def _drop(args: Sequence[str], leave: bool = False) -> None:
     position = [source.id, 0, (x << 16) | y, X.CurrentTime, copy]
     _send(display, target, "XdndEnter", [source.id, XDND_VERSION << 24, display.intern_atom(URI_LIST), 0, 0])
     _send(display, target, "XdndPosition", position)
-    if leave:
+    if case == "leave":
         _send(display, target, "XdndLeave", [source.id, 0, 0, 0, 0])
         _wait(display, offers, "request")
         display.sync()
         return
-    _wait(display, offers, "request")
-    # the receiver reads the data on the first position; a second one is answered once it has
-    _send(display, target, "XdndPosition", position)
-    _wait(display, offers, "XdndStatus")
+    if case != "early":
+        _wait(display, offers, "request")
+        # the receiver reads the data on the first position; a second one is answered once it has
+        _send(display, target, "XdndPosition", position)
+        _wait(display, offers, "XdndStatus")
     _send(display, target, "XdndDrop", [source.id, 0, X.CurrentTime, 0, 0])
     _wait(display, offers, "XdndFinished")
 
 
 if __name__ == "__main__":
     {
-        "clipboard": _own_clipboard, "read": _read_clipboard, "drop": _drop, "leave": lambda args: _drop(args, True),
+        "clipboard": _own_clipboard, "read": _read_clipboard, "drag": _drag,
     }[sys.argv[1]](sys.argv[2:])

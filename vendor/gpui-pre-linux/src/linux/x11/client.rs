@@ -158,8 +158,19 @@ impl From<xim::ClientError> for EventHandlerError {
 pub struct Xdnd {
     other_window: xproto::Window,
     drag_type: u32,
-    retrieved: bool,
+    list: XdndList,
     position: Point<Pixels>,
+}
+
+/// The dropped list of files, which the source sends on request.
+#[derive(Debug, Default, Clone, Copy, PartialEq)]
+enum XdndList {
+    #[default]
+    NotRequested,
+    Requested,
+    /// The drop came before the list.
+    RequestedAndDropped,
+    Answered,
 }
 
 #[derive(Debug)]
@@ -902,6 +913,21 @@ impl X11Client {
             .map(|window_reference| window_reference.window.clone())
     }
 
+    fn finish_xdnd_drop(&self, target: xproto::Window, window: &X11WindowStatePtr) {
+        let mut state = self.0.borrow_mut();
+        let drag = std::mem::take(&mut state.xdnd_state);
+        xdnd_send_finished(
+            &state.xcb_connection,
+            &state.atoms,
+            target,
+            drag.other_window,
+        );
+        drop(state);
+        window.handle_input(PlatformInput::FileDrop(FileDropEvent::Submit {
+            position: drag.position,
+        }));
+    }
+
     fn handle_event(&self, event: Event) -> Option<()> {
         match event {
             Event::UnmapNotify(event) => {
@@ -981,8 +1007,8 @@ impl X11Client {
                             px(pos.win_y as f32 / state.scale_factor),
                         );
                     }
-                    if !state.xdnd_state.retrieved {
-                        check_reply(
+                    if state.xdnd_state.list == XdndList::NotRequested
+                        && check_reply(
                             || "Failed to convert selection for drag and drop",
                             state.xcb_connection.convert_selection(
                                 event.window,
@@ -992,7 +1018,10 @@ impl X11Client {
                                 arg3,
                             ),
                         )
-                        .log_err();
+                        .log_err()
+                        .is_some()
+                    {
+                        state.xdnd_state.list = XdndList::Requested;
                     }
                     xdnd_send_status(
                         &state.xcb_connection,
@@ -1006,42 +1035,46 @@ impl X11Client {
                     window
                         .handle_input(PlatformInput::FileDrop(FileDropEvent::Pending { position }));
                 } else if event.type_ == state.atoms.XdndDrop {
-                    xdnd_send_finished(
-                        &state.xcb_connection,
-                        &state.atoms,
-                        event.window,
-                        state.xdnd_state.other_window,
-                    );
-                    let position = state.xdnd_state.position;
-                    drop(state);
-                    window
-                        .handle_input(PlatformInput::FileDrop(FileDropEvent::Submit { position }));
-                    self.0.borrow_mut().xdnd_state = Xdnd::default();
+                    if state.xdnd_state.list == XdndList::Requested {
+                        state.xdnd_state.list = XdndList::RequestedAndDropped;
+                    } else {
+                        drop(state);
+                        self.finish_xdnd_drop(event.window, &window);
+                    }
                 }
             }
             Event::SelectionNotify(event) => {
                 let window = self.get_window(event.requestor)?;
-                let state = self.0.borrow_mut();
-                // The source can answer after the drag left or dropped.
-                if state.xdnd_state.other_window == x11rb::NONE {
-                    return Some(());
-                }
-                let reply = get_reply(
-                    || "Failed to get XDND_DATA",
-                    state.xcb_connection.get_property(
-                        false,
-                        event.requestor,
-                        state.atoms.XDND_DATA,
-                        AtomEnum::ANY,
-                        0,
-                        u32::MAX / 4,
-                    ),
-                )
-                .log_err();
-                let Some(reply) = reply else {
-                    return Some(());
+                let mut state = self.0.borrow_mut();
+                let dropped = match state.xdnd_state.list {
+                    XdndList::Requested => false,
+                    XdndList::RequestedAndDropped => true,
+                    // The source can answer after the drag left.
+                    XdndList::NotRequested | XdndList::Answered => return Some(()),
                 };
-                if let Ok(file_list) = str::from_utf8(&reply.value) {
+                state.xdnd_state.list = XdndList::Answered;
+                let position = state.xdnd_state.position;
+                // After a refusal, the property can still hold the list of an earlier drag.
+                let reply = if event.property == x11rb::NONE {
+                    None
+                } else {
+                    get_reply(
+                        || "Failed to get XDND_DATA",
+                        state.xcb_connection.get_property(
+                            false,
+                            event.requestor,
+                            state.atoms.XDND_DATA,
+                            AtomEnum::ANY,
+                            0,
+                            u32::MAX / 4,
+                        ),
+                    )
+                    .log_err()
+                };
+                drop(state);
+                if let Some(reply) = reply
+                    && let Ok(file_list) = str::from_utf8(&reply.value)
+                {
                     let paths: SmallVec<[_; 2]> = file_list
                         .lines()
                         .filter_map(|path| Url::parse(path).log_err())
@@ -1053,13 +1086,13 @@ impl X11Client {
                             }
                         })
                         .collect();
-                    let input = PlatformInput::FileDrop(FileDropEvent::Entered {
-                        position: state.xdnd_state.position,
+                    window.handle_input(PlatformInput::FileDrop(FileDropEvent::Entered {
+                        position,
                         paths: gpui::ExternalPaths(paths),
-                    });
-                    drop(state);
-                    window.handle_input(input);
-                    self.0.borrow_mut().xdnd_state.retrieved = true;
+                    }));
+                }
+                if dropped {
+                    self.finish_xdnd_drop(event.requestor, &window);
                 }
             }
             Event::ReparentNotify(event) => {
