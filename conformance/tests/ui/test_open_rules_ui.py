@@ -198,6 +198,61 @@ def test_a_file_whose_name_ends_in_a_line_suffix_wins_over_the_line(ctl, ui, key
         ctl.request("session.close", sid)
 
 
+@pytest.mark.since("0.47.0")
+@pytest.mark.covers("keymap.reload", "session.new", "session.type", "event:opener.run")
+def test_a_relative_path_in_a_compiler_message_gives_its_file_and_line_to_the_rule(ctl, ui, keymap, adapter):
+    lines = CommandLines.of(adapter, "the open rule")
+    tag = os.urandom(3).hex()
+    folder = ctl.instance.root / f"project-{tag}"
+    source = folder / f"src-{tag}" / "main.go"
+    source.parent.mkdir(parents=True)
+    source.write_text("package main\n")
+    marker = ctl.instance.root / f"opener-{tag}.txt"
+    keymap.write_text(f"open *.go {lines.write(marker, lines.var('AGT_PATH'), lines.var('AGT_LINE'))}\n")
+    assert assert_ok(ctl.request("keymap.reload")) == {"count": 0}
+    sid = assert_ok(ctl.request("session.new"))["id"]
+    try:
+        ctl.wait_mounted(sid, "left")
+        # the harness's /bin/sh reports no directory, as a shell with the integration does
+        report = f"printf '\\033]7;file://localhost%s\\007' '{folder}'"
+        assert_ok(ctl.request("session.type", sid, text=f"{report}; clear\n"))
+        ctl.wait_tree(lambda tree: find_session(tree, sid)["cwd"] == os.fspath(folder))
+        _fill(ctl, ui, sid, f"{source.relative_to(folder)}:12:3: error: undefined: x")
+        cursor = events_baseline(ctl)
+        _ctrl_click(ui)
+        event = wait_event(ctl, cursor, "opener.run", {"session": sid})
+        assert event["payload"]["path"] == os.fspath(source)
+        written = wait_until(lambda: marker.exists() and read_written(marker))
+        assert written.split("|") == [os.fspath(source), "12"]
+    finally:
+        ctl.request("session.close", sid)
+
+
+@pytest.mark.since("0.44.0")
+@pytest.mark.covers("keymap.reload", "session.new", "session.type", "event:opener.run")
+def test_a_file_name_with_shell_text_reaches_the_rule_and_runs_nothing(ctl, ui, keymap, adapter):
+    lines = CommandLines.of(adapter, "the open rule")
+    tag = os.urandom(3).hex()
+    # as shell text, this name makes the file `@ran-TAG` in HOME, where the rule starts
+    notes = ctl.instance.root / f"notes;touch$IFS@ran-{tag};.md"
+    notes.write_text("# Notes\n")
+    marker = ctl.instance.root / f"opener-{tag}.txt"
+    keymap.write_text(f"open *.md {lines.write(marker, lines.var('AGT_PATH'))}\n")
+    assert assert_ok(ctl.request("keymap.reload")) == {"count": 0}
+    sid = assert_ok(ctl.request("session.new"))["id"]
+    try:
+        ctl.wait_mounted(sid, "left")
+        _fill(ctl, ui, sid, os.fspath(notes))
+        cursor = events_baseline(ctl)
+        _ctrl_click(ui)
+        event = wait_event(ctl, cursor, "opener.run", {"session": sid})
+        assert event["payload"]["path"] == os.fspath(notes)
+        assert wait_until(lambda: marker.exists() and read_written(marker)) == os.fspath(notes)
+        assert not (ctl.instance.home / f"@ran-{tag}").exists(), "the name ran as shell text"
+    finally:
+        ctl.request("session.close", sid)
+
+
 # The app's log line for the banner a failed custom command posts (ngterm-core `report_command_failure`).
 FAILED_BANNER = "notify: posting app banner identity=command-failure:"
 COLOR = re.compile(r"\x1b\[[0-9;]*m")
@@ -328,4 +383,7 @@ test_an_open_rule_gets_the_line_the_clicked_path_names_below_the_level = ported_
 )
 test_a_file_whose_name_ends_in_a_line_suffix_wins_over_the_line_below_the_level = ported_ahead(
     test_a_file_whose_name_ends_in_a_line_suffix_wins_over_the_line
+)
+test_a_relative_path_in_a_compiler_message_gives_its_file_and_line_to_the_rule_below_the_level = ported_ahead(
+    test_a_relative_path_in_a_compiler_message_gives_its_file_and_line_to_the_rule
 )
