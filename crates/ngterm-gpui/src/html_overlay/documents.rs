@@ -317,6 +317,11 @@ impl FileStage {
         self.0.take_if(|(staged, _)| staged == path).map(|(_, file)| file)
     }
 
+    /// Whether the file staged at `url`, an address of page `page`, still waits for its read.
+    pub(super) fn holds(&self, page: uuid::Uuid, url: &url::Url) -> bool {
+        ngterm_core::html::replica_url_of(url, page) && self.0.as_ref().is_some_and(|(staged, _)| staged == url.path())
+    }
+
     /// Drops a file no read took, for a page that failed or closed.
     pub(super) fn clear(&mut self) {
         self.0 = None;
@@ -326,9 +331,7 @@ impl FileStage {
     /// reaches it.
     pub(super) fn serve(&mut self, page: uuid::Uuid, uri: &str) -> Option<StagedFile> {
         let url = url::Url::parse(uri).ok()?;
-        ngterm_core::html::replica_url_of(&url, page)
-            .then(|| self.take(url.path()))
-            .flatten()
+        self.holds(page, &url).then(|| self.take(url.path())).flatten()
     }
 }
 
@@ -431,6 +434,22 @@ mod tests {
         assert_eq!(stage.serve(page, "not an address"), None);
         assert_eq!(stage.serve(page, served.as_str()), Some(picture(4, "image/png")));
         assert_eq!(stage.serve(page, served.as_str()), None);
+    }
+
+    #[test]
+    fn a_staged_file_waits_at_its_address_until_its_read() {
+        let [page, other] = [7, 8].map(uuid::Uuid::from_u128);
+        let mut stage = FileStage::default();
+        let older = stage
+            .stage(page, pdf_page::SEGMENT, 1, picture(1, pdf_page::MIME))
+            .unwrap();
+        let newer = stage
+            .stage(page, pdf_page::SEGMENT, 2, picture(2, pdf_page::MIME))
+            .unwrap();
+        assert!(stage.holds(page, &newer));
+        assert!(!stage.holds(page, &older) && !stage.holds(other, &newer));
+        assert!(stage.serve(page, newer.as_str()).is_some());
+        assert!(!stage.holds(page, &newer), "its read took it");
     }
 
     #[test]

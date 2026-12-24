@@ -383,19 +383,15 @@ fn a_pdf_page_loads_its_file_once_behind_the_network_filter(cx: &mut TestAppCont
     // WebView2 counts the app's own load as the user's, and spells the host in lowercase
     let own = navigation(&address.to_lowercase(), true, true, false, 2);
     assert!(page.decides(&own), "its own load");
-    assert!(
-        !page.decides(&own),
-        "a click on the same address is no load of the app's"
-    );
-    assert!(
-        !page.decides(&navigation("https://example.com/", true, true, false, 3)),
-        "a web link goes to the system"
-    );
     assert_eq!(
         page.serve_staged(app.as_str()),
         Ok(("application/pdf".to_owned(), b"%PDF-1.7".to_vec()))
     );
     assert!(page.serve_staged(app.as_str()).is_err(), "once");
+    assert!(
+        !page.decides(&own),
+        "a click on the same address is no load of the app's"
+    );
 }
 
 /// The engine's own viewer draws the file, so a new theme reaches the page as dark or light alone.

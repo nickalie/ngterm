@@ -34,13 +34,10 @@
   const openNotes = () => document.querySelectorAll('.popupAnnotation:not([hidden])').length;
   let notes = 0;
   window.addEventListener('keydown', (event) => {
-    notes = 0;
+    notes = openNotes();
     if (event.key !== 'Escape' || event.repeat || event.ctrlKey || event.altKey || event.metaKey) return;
     const open = layer(window.PDFViewerApplication);
-    if (!open) {
-      notes = openNotes();
-      return;
-    }
+    if (!open) return;
     event.preventDefault();
     event.stopImmediatePropagation();
     open.close();

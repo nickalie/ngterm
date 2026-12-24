@@ -113,8 +113,6 @@ struct PageState {
     latest: Option<Latest>,
     /// The main-frame navigation a link page's source refused at its decision, with the source's reason.
     link_refusal: Option<(u64, String)>,
-    /// The address of a built document the app started to load, until its navigation comes ([`Page::own_load`]).
-    own_load: Option<String>,
     network: NetworkGate,
     /// The followed link of a page shown for another machine held back while that machine is read: its navigation.
     link_read: Option<u64>,
@@ -220,14 +218,6 @@ enum NetworkGate {
     Waiting { pending: Option<String> },
     /// The filter could not be installed: the page loads nothing.
     Failed,
-}
-
-/// A built document, as the web view gets it.
-enum BuiltPage {
-    /// HTML that the text protocol serves.
-    Text(String),
-    /// The address of a staged file, which is the page itself.
-    File(String),
 }
 
 impl NetworkGate {
@@ -412,7 +402,6 @@ impl Page {
                 refused: None,
                 latest: None,
                 link_refusal: None,
-                own_load: None,
                 network: NetworkGate::initial(overlay),
                 link_read: None,
                 link_document: None,
@@ -804,10 +793,12 @@ impl Page {
         if !state.active() {
             return None;
         }
+        // `WebView2` counts a load the app starts as the user's: one to a file still staged is the app's
+        let user = navigation.user && !self.staged.borrow().holds(self.id, &url);
         let action = HtmlNavigationAction {
             url: url.clone(),
             target,
-            user_activated: navigation.user && target != HtmlNavigationTarget::Subframe,
+            user_activated: user && target != HtmlNavigationTarget::Subframe,
         };
         Some((decide(&action, &state.overlay), url))
     }
@@ -836,9 +827,6 @@ impl Page {
     }
 
     fn decides(&self, navigation: &Navigation) -> bool {
-        if navigation.main_frame && self.own_load(&navigation.uri) {
-            return true;
-        }
         let target = if navigation.main_frame {
             HtmlNavigationTarget::MainFrame
         } else {
@@ -857,19 +845,6 @@ impl Page {
                 && self.link_readable(navigation, &url)
                 && !self.holds_for_origin(navigation, &url)
         })
-    }
-
-    /// Whether the main-frame navigation to `uri` is the app's own load of a built document, once. `WebView2` counts a
-    /// load the app starts as the user's, so the policy cannot tell it from a click. Only a navigation to the load's own
-    /// address counts, so no click or redirect takes its place.
-    fn own_load(&self, uri: &str) -> bool {
-        let Ok(mut state) = self.state.try_borrow_mut() else {
-            return false;
-        };
-        let own = state
-            .own_load
-            .take_if(|address| scheme::app_uri(address).eq_ignore_ascii_case(&scheme::app_uri(uri)));
-        own.is_some()
     }
 
     /// Whether a followed link of a page shown for another machine waits for that machine's read
@@ -1671,7 +1646,7 @@ impl Page {
     /// docs of `scheme`).
     fn load_text(&self, path: &str) {
         match std::fs::read_to_string(path) {
-            Ok(html) => self.show(BuiltPage::Text(html)),
+            Ok(html) => self.show(self.text_document(html)),
             Err(error) => self.fail(error.to_string()),
         }
     }
@@ -1687,18 +1662,24 @@ impl Page {
                 .and_then(|url| scheme::staged_address(&url))
         };
         let shown = match result {
-            Ok(Built::Html(html)) => Some(BuiltPage::Text(html)),
+            Ok(Built::Html(html)) => Some(self.text_document(html)),
             Ok(Built::Picture(picture)) => staged(super::super::documents::PICTURE_SEGMENT, picture)
                 .and_then(|address| Url::parse(&address).ok())
-                .map(|src| BuiltPage::Text(ngterm_core::html::image_page::html_at(&src))),
-            Ok(Built::Pdf(file)) => staged(pdf_page::SEGMENT, file).map(BuiltPage::File),
+                .map(|src| self.text_document(ngterm_core::html::image_page::html_at(&src))),
+            Ok(Built::Pdf(file)) => staged(pdf_page::SEGMENT, file),
             Err(failure) => return self.fail(failure),
         };
-        let Some(built) = shown else {
+        let Some(address) = shown else {
             return self.fail(errors::REMOTE_FILE.to_owned());
         };
         self.built_load.set(Some(generation));
-        self.show(built);
+        self.show(address);
+    }
+
+    /// Hands `html` to the text protocol; the address it loads from.
+    fn text_document(&self, html: String) -> String {
+        self.text.lock().unwrap_or_else(PoisonError::into_inner).replace(html);
+        scheme::text_address(self.id)
     }
 
     /// Whether `report` is about the load of a built document a newer generation overtook, which changes nothing: its
@@ -1737,37 +1718,22 @@ impl Page {
         super::super::documents::serves_staged(&self.state.borrow().overlay.source)
     }
 
-    /// Loads a built document, once the network filter it waits for is in place.
-    fn show(&self, page: BuiltPage) {
-        if self.native().is_none() {
-            return;
-        }
-        let address = match page {
-            BuiltPage::Text(html) => {
-                self.text.lock().unwrap_or_else(PoisonError::into_inner).replace(html);
-                scheme::text_address(self.id)
-            }
-            BuiltPage::File(address) => address,
-        };
+    /// Loads a built document from `address`, once the network filter it waits for is in place.
+    fn show(&self, address: String) {
+        let Some(native) = self.native() else { return };
         let load = self.state.borrow_mut().network.document_read(address);
         match load {
-            Ok(Some(address)) => self.load_own(&address),
+            Ok(Some(address)) => native.load_url(&address),
             Ok(None) => {}
             Err(failure) => self.fail(failure.to_owned()),
         }
     }
 
-    fn load_own(&self, address: &str) {
-        let Some(native) = self.native() else { return };
-        self.state.borrow_mut().own_load = Some(address.to_owned());
-        native.load_url(address);
-    }
-
     /// The web view's network filter is in place: the document read while it was installed loads now.
     fn network_filter_installed(&self) {
         let pending = self.state.borrow_mut().network.installed();
-        if let Some(address) = pending {
-            self.load_own(&address);
+        if let (Some(address), Some(native)) = (pending, self.native()) {
+            native.load_url(&address);
         }
     }
 
@@ -1980,7 +1946,7 @@ impl PageChannel for Page {
 
     fn show_document(&self, html: String) {
         if self.active() {
-            self.show(BuiltPage::Text(html));
+            self.show(self.text_document(html));
         }
     }
 
