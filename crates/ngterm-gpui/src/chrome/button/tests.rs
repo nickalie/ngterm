@@ -233,6 +233,7 @@ fn a_kept_menu_opens_again_with_what_it_reads_now(cx: &mut TestAppContext) {
 /// A field that holds the keyboard (a terminal) beside two menu buttons out of the Tab order, a row with a context
 /// menu, and a dialog: the item "dialog" of `other` gives the dialog the keyboard, as the About item does.
 struct ReturnProbe {
+    disabled: bool,
     field: FocusHandle,
     dialog: FocusHandle,
 }
@@ -245,7 +246,7 @@ impl Render for ReturnProbe {
             .flex()
             .child(div().id("field").size(px(24.)).track_focus(&self.field))
             .child(div().id("dialog").size(px(24.)).track_focus(&self.dialog))
-            .child(menu_with_pick("menu", "pick"))
+            .child(menu_with_pick("menu", "pick").disabled(self.disabled))
             .child(menu_without_items("other").menu(Anchor::TopLeft, move |menu, _, _| {
                 let dialog = dialog.clone();
                 menu.item(pick_item("other-pick"))
@@ -312,6 +313,7 @@ fn return_probe_with_dialog(cx: &mut TestAppContext) -> (gpui_kit::VisualTestCon
     let (field, dialog) = cx.update(|cx| (cx.focus_handle(), cx.focus_handle()));
     let (probe_field, probe_dialog) = (field.clone(), dialog.clone());
     let window = cx.add_window(move |_, _| ReturnProbe {
+        disabled: false,
         field: probe_field,
         dialog: probe_dialog,
     });
@@ -355,6 +357,53 @@ fn a_closed_menu_gives_the_keyboard_back_to_what_held_it_before_the_press(cx: &m
         holds_keyboard(cx, &field),
         "the field holds the keyboard after the second press"
     );
+}
+
+/// Disables the menu button "menu" of a `ReturnProbe`.
+fn disable_menu(cx: &mut gpui_kit::VisualTestContext) {
+    cx.update(|window, cx| {
+        let probe = window
+            .root::<ReturnProbe>()
+            .flatten()
+            .expect("the window shows the probe");
+        probe.update(cx, |probe, cx| {
+            probe.disabled = true;
+            cx.notify();
+        });
+    });
+    cx.run_until_parked();
+}
+
+/// A menu whose button becomes disabled stays open (a remote window's add-session menu as its server goes away), and
+/// however it closes, the field that held the keyboard before the press holds it again; the button then opens nothing.
+#[gpui_kit::test]
+fn a_menu_open_as_its_button_is_disabled_gives_the_keyboard_back_when_it_closes(cx: &mut TestAppContext) {
+    type Close = fn(&mut gpui_kit::VisualTestContext);
+    let closes: [(&str, Close); 4] = [
+        ("Escape", escape),
+        ("an item", |cx| click(cx, "pick")),
+        ("a press on the button", |cx| click(cx, "menu")),
+        ("a context menu over it", |cx| {
+            right_click(cx, "row");
+            escape(cx);
+        }),
+    ];
+    for (name, close) in closes {
+        let (mut window, field) = return_probe(cx);
+        let cx = &mut window;
+        click(cx, "menu");
+        disable_menu(cx);
+        assert!(cx.debug_bounds("pick").is_some(), "{name}: the menu stays open");
+        close(cx);
+        assert!(cx.debug_bounds("pick").is_none(), "{name}: the menu closed");
+        assert!(holds_keyboard(cx, &field), "{name}: the field holds the keyboard again");
+        click(cx, "menu");
+        assert!(
+            cx.debug_bounds("pick").is_none(),
+            "{name}: the disabled button opens no menu"
+        );
+        assert!(holds_keyboard(cx, &field), "{name}: the press leaves the keyboard");
+    }
 }
 
 /// A press on a second menu button while the first one's menu is open closes that menu and opens its own; once the
