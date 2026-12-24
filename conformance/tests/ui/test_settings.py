@@ -514,6 +514,47 @@ def test_workspace_weight_picker_persists(seeded, ui_for, adapter):
 test_workspace_weight_picker_persists_below_the_level = ported_ahead(test_workspace_weight_picker_persists)
 
 
+@pytest.mark.since("0.47.1")
+@pytest.mark.covers("ui:settings-sidebar-workspace-weight", "sidebar.workspace-weight")
+def test_the_workspace_weight_command_moves_the_open_picker_and_survives_a_restart(launch, ui_for, adapter):
+    """The picker of an open Settings tab follows the command, and a restarted app still has the weight. AT-SPI gives
+    no value for a popup: there, the picker is as wide as its label, and "Bold" is shorter than "Medium (default)"."""
+    picker = "settings-sidebar-workspace-weight"
+
+    def value(text):
+        return {"value": text} if adapter.has("ui-string-values") else {}
+
+    def width(ui):
+        return ui.frame(ui.find(picker, role="popup"))[2]
+
+    ctl = launch()
+    ui = ui_for(ctl)
+    _open(ui, "Appearance")
+    ui.find(picker, role="popup", **value("Medium (default)"))
+    medium = width(ui)
+    assert_ok(ctl.request("sidebar.workspace-weight", mode="bold"))
+    ui.find(picker, role="popup", **value("Bold"))
+    if not adapter.has("ui-string-values"):
+        wait_until(lambda: width(ui) < medium)
+    bold = width(ui)
+
+    ctl = launch.relaunch(ctl)
+    assert ctl.tree()["tree"]["sidebarWorkspaceWeight"] == "bold"
+    ui = ui_for(ctl)
+    _open(ui, "Appearance")
+    ui.find(picker, role="popup", **value("Bold"))
+    wait_until(lambda: width(ui) == bold)
+    assert_ok(ctl.request("sidebar.workspace-weight", mode="medium"))
+    ui.find(picker, role="popup", **value("Medium (default)"))
+    wait_until(lambda: width(ui) == medium)
+    wait_until(lambda: "sidebarWorkspaceWeight" not in _settings(ctl))
+
+
+test_the_workspace_weight_command_moves_the_open_picker_and_survives_a_restart_below_the_level = ported_ahead(
+    test_the_workspace_weight_command_moves_the_open_picker_and_survives_a_restart
+)
+
+
 @pytest.mark.since("0.42.0")
 @pytest.mark.covers("ui:settings-badge-reset")
 def test_badge_reset_picker_persists(seeded, ui_for, adapter):
