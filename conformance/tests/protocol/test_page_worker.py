@@ -51,6 +51,15 @@ def _page_state(ctl, sid, page, state):
     return reached(ctl.wait_tree(reached))
 
 
+def _evaluated_text_page(ctl, sid):
+    """Opens a text page in `sid` and searches it: the app has the loaded page evaluate the search."""
+    path = ctl.instance.root / "evaluated.txt"
+    path.write_text("a text page\n", encoding="utf-8")
+    page = assert_ok(ctl.request("session.overlay.open", sid, textFile=str(path)))["pageID"]
+    _page_state(ctl, sid, page, "loaded")
+    assert_ok(ctl.request("session.overlay.search", sid, text="text"))
+
+
 def _refused(ctl, reason):
     path = ctl.instance.root / "later.html"
     path.write_text("<!doctype html><title>later</title>", encoding="utf-8")
@@ -145,12 +154,10 @@ def test_a_page_worker_that_breaks_its_start_fails_the_pages(faulty, reason):
 @pytest.mark.covers("session.overlay.open", "field:tree.session.htmlOverlays")
 @pytest.mark.parametrize("faulty", ["hello-on-evaluate"], indirect=True)
 def test_a_page_worker_that_breaks_its_protocol_fails_every_page(faulty):
-    # a text page's first evaluation (its text) gets a second hello back: the app drops the worker, the evaluation
+    # a text page's first evaluation (a search) gets a second hello back: the app drops the worker, the evaluation
     # still waiting, and its socket's end ends the worker
     sid = _new(faulty)
-    path = faulty.instance.root / "evaluated.txt"
-    path.write_text("a text page\n", encoding="utf-8")
-    assert_ok(faulty.request("session.overlay.open", sid, textFile=str(path)))
+    _evaluated_text_page(faulty, sid)
     (text,) = find_session(faulty.wait_tree(_failed_page(sid)), sid)["htmlOverlays"]
     assert text["error"] == ENDED, text
     deadline = clock.monotonic() + WAIT
@@ -231,9 +238,7 @@ def test_a_reload_after_the_engine_ended_fails_again_with_its_reason(faulty):
     page = _page(faulty, sid, "shown.html", "shown")
     _page_state(faulty, sid, page, "loaded")
     # a text page's first evaluation ends the engine, and with it every page
-    text = faulty.instance.root / "evaluated.txt"
-    text.write_text("a text page\n", encoding="utf-8")
-    assert_ok(faulty.request("session.overlay.open", _new(faulty), textFile=str(text)))
+    _evaluated_text_page(faulty, _new(faulty))
     faulty.wait_tree(_page_failed_with(sid, page, ENDED))
     for args in ({"current": True}, {}):
         assert assert_ok(faulty.request("session.overlay.reload", sid, **args))["id"] == sid
