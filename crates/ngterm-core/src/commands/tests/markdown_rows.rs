@@ -143,26 +143,30 @@ fn another_machine_is_handed_a_markdown_row_with_its_links_and_served_its_files(
         .adopt_page_serve_stream(result(&claimed)["id"].as_str().unwrap(), shared)
         .expect("the attachment is adopted");
     let outside = Path::new(&grant.root).parent().unwrap().join("outside.md");
-    for (id, wanted, served) in [
-        (1, path.clone(), true),
-        (2, guide, true),
-        (3, outside.to_string_lossy().into_owned(), false),
-    ] {
+    std::fs::write(&outside, "# Outside\n").unwrap();
+    let ask = |id, wanted: &str| {
         let mut line = encode(&PageServeFrame::Resource {
             id,
-            path: wanted.clone(),
+            path: wanted.to_owned(),
         })
         .unwrap();
         line.pop();
         assert!(stream.take(&line).is_none());
-        let first = channel.frame();
-        assert_eq!(
+        channel.frame()
+    };
+    for (id, wanted) in [(1, &path), (2, &guide)] {
+        let first = ask(id, wanted);
+        assert!(
             matches!(first, Some(PageServeFrame::Head { .. })),
-            served,
             "{wanted}: {first:?}"
         );
-        if served {
-            while !matches!(channel.frame(), Some(PageServeFrame::End { .. }) | None) {}
-        }
+        while !matches!(channel.frame(), Some(PageServeFrame::End { .. }) | None) {}
     }
+    assert_eq!(
+        ask(3, &outside.to_string_lossy()),
+        Some(PageServeFrame::Failure {
+            id: 3,
+            error: "file is outside the page's folder".to_owned(),
+        })
+    );
 }

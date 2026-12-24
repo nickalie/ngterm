@@ -374,7 +374,8 @@ fn session_part(target: &str) -> &str {
 
 #[cfg(all(test, windows))]
 mod tests {
-    use super::drive_completed;
+    use super::{drive_completed, on_this_drive};
+    use ngterm_proto::Args;
 
     #[test]
     fn a_driveless_rooted_path_lands_on_the_callers_drive() {
@@ -391,5 +392,33 @@ mod tests {
         let current = std::path::absolute("/r.html").unwrap().to_string_lossy().into_owned();
         assert_eq!(drive_completed("/r.html", None), Some(current.clone()));
         assert_eq!(drive_completed("/r.html", Some("junk")), Some(current));
+    }
+
+    #[test]
+    fn each_driveless_path_of_a_page_row_lands_on_the_callers_drive() {
+        let on_drive = |args: Args| {
+            let args = Args {
+                caller_drive: Some("D:".into()),
+                ..args
+            };
+            let args = on_this_drive(&args).into_owned();
+            (args.html, args.markdown_file, args.cwd)
+        };
+        let path = |path: &str| Some(path.to_owned());
+        assert_eq!(
+            on_drive(Args {
+                markdown_file: path("/notes/x.md"),
+                ..Args::default()
+            }),
+            (None, path(r"D:\notes\x.md"), None)
+        );
+        assert_eq!(
+            on_drive(Args {
+                html: path("/srv/r.html"),
+                cwd: path("/srv"),
+                ..Args::default()
+            }),
+            (path(r"D:\srv\r.html"), None, path(r"D:\srv"))
+        );
     }
 }
