@@ -18,6 +18,7 @@
 //!   then), so a caller kills the tree before it waits for the child, or the group's survivors live on. On Windows
 //!   `Child::job_view`'s `JobView` lists the job's processes without holding it open: what a pane's foreground is
 //!   read from there, a pseudoconsole having no foreground process group.
+//! - On Unix `leave_terminal` starts a child that is on no PTY in a session of its own, without the caller's terminal.
 //! - [`Actor::spawn`] takes the master and runs the PTY's IO: every read goes to a callback, whose replies (the
 //!   terminal's answers to queries) are written back in order with the input [`ActorHandle::write_input`] queues. On
 //!   Unix one thread polls the master and a wake pipe; on Windows a reader thread and a writer thread work the
@@ -60,7 +61,7 @@ pub use portable_pty::win::conpty::ConPtyHandoff;
 pub use sys::JobView;
 pub use sys::{Child, Gate, Killer, Master};
 #[cfg(unix)]
-pub use sys::{GATE_VARIABLE, pass_gate};
+pub use sys::{GATE_VARIABLE, leave_terminal, pass_gate};
 
 /// What a PTY runs, and how.
 #[derive(Debug, Clone, PartialEq, Eq)]

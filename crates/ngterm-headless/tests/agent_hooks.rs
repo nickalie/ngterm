@@ -121,8 +121,7 @@ fn the_interrupt_hook_follows_the_login_shells_claude_code() {
     }
 }
 
-/// Whether `command`, the foreground program of a new terminal, succeeds within a minute: one that job control stopped
-/// does not.
+/// Whether `command`, the foreground program of a new terminal, succeeds within a minute.
 #[cfg(unix)]
 fn succeeds_in_a_terminal(command: &ngterm_pty::Command) -> io::Result<bool> {
     let ngterm_pty::Spawned { master, mut child } = ngterm_pty::spawn(command, ngterm_pty::Size::cells(24, 80))?;
@@ -140,7 +139,8 @@ fn succeeds_in_a_terminal(command: &ngterm_pty::Command) -> io::Result<bool> {
 }
 
 /// The probes run at once, and an interactive bash that finds another in the terminal's foreground stops its whole
-/// process group: each has to run without the installer's terminal.
+/// process group: each has to run without the installer's terminal. The installer is a job of a shell, as the kernel
+/// does not stop the group of a session leader.
 #[cfg(unix)]
 #[test]
 fn an_install_in_a_terminal_outlives_the_job_control_of_a_bash_login_shell() {
@@ -153,15 +153,22 @@ fn an_install_in_a_terminal_outlives_the_job_control_of_a_bash_login_shell() {
         probes.display()
     );
     write_executable(&shell, &script).unwrap();
-    let command = ngterm_pty::Command::new(support::binary())
+    let mut command = ngterm_pty::Command::new("/bin/sh")
+        .args(["-c", "set -m; \"$0\" --install-agent-hooks; exit $?"])
+        .arg(support::binary())
         .env_clear()
-        .arg("--install-agent-hooks")
         .env("HOME", &home)
         .env("NGTERM_STATE_DIR", dir.path().join("state"))
         .env("SHELL", &shell)
         .env("PATH", "/usr/bin:/bin");
+    if let Some(profile) = std::env::var_os("LLVM_PROFILE_FILE") {
+        command = command.env("LLVM_PROFILE_FILE", profile);
+    }
 
-    assert!(succeeds_in_a_terminal(&command).unwrap(), "the install did not end");
+    assert!(
+        succeeds_in_a_terminal(&command).unwrap(),
+        "the install stopped or failed"
+    );
     assert_eq!(fs::read_to_string(&probes).unwrap(), "none\nnone\n");
     assert!(home.join(".claude/settings.json").is_file());
 }
