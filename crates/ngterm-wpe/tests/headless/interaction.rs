@@ -310,6 +310,7 @@ fn reporting_fields(h: &Harness) -> Result<ViewId, String> {
             .to_owned(),
         time: InjectionTime::Start,
         world: None,
+        all_frames: false,
     };
     let view = h.bridged_view(h.ephemeral(), Settings::overlay(true), handler, vec![report]);
     h.load(view, page(FIELDS))?;
