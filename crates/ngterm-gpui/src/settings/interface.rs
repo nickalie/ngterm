@@ -112,7 +112,7 @@ fn element_help(element: InterfaceElement) -> &'static str {
         }
         InterfaceElement::WorkspaceIcons => "The icon before a workspace's name. Hiding it also hides the focus mark",
         InterfaceElement::SessionIcons => {
-            "The icon before a session's name. Hiding it also hides the split, flag and remote marks"
+            "The icon before a session's name. Hiding it also hides the split, flag, remote and tint marks"
         }
         InterfaceElement::WorkspaceChevrons => "The fold triangle on workspace rows. Hiding it moves every row left",
         InterfaceElement::SessionProgress => "A thin bar under a session's name while its program reports progress",

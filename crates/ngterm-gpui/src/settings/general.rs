@@ -68,7 +68,10 @@ fn mouse(snapshot: &Snapshot) -> Vec<Item> {
             &settings.effective_link_open_mode(),
             |mode| change(GeneralChange::LinkOpenMode(mode)),
         )
-        .help("Where a clicked web link opens: the browser, or an overlay over the session"),
+        .help(
+            "Where a web link opens when you click it with Ctrl or Super (Command) held: the browser, or an overlay \
+             over the session",
+        ),
         toggle(
             "settings-workspace-row-click-expands",
             "Click a workspace row to expand or collapse",
@@ -261,7 +264,7 @@ fn close_and_layout(snapshot: &Snapshot) -> Vec<Item> {
             settings.close_grace_undo_enabled.unwrap_or(true),
             |on| change(GeneralChange::CloseGraceUndo(on)),
         )
-.help("Keep a closed session or workspace a few seconds so Undo Close brings it back. Off closes at once, still listed in Open Recent"),
+.help("Keep a closed session or workspace a few seconds so Reopen Closed Item brings it back. Off closes at once, still listed in Open Recent"),
         picker(
             "settings-flagged-view-layout",
             "Flagged view layout",
