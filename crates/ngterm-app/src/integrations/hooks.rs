@@ -377,14 +377,14 @@ impl HooksOutcome {
 
     /// The shell line: upstream's, plus the rc files left untouched because they could not be read or are read-only.
     fn shell_text(&self) -> String {
-        let added = "The source line was added to ~/.zshrc, ~/.bashrc (and ~/.config/fish/config.fish if fish is \
-                     installed).";
+        let present = "The source line is in ~/.zshrc and ~/.bashrc (and ~/.config/fish/config.fish if ~/.config/fish \
+                       exists).";
         if self.rcs_skipped.is_empty() {
-            return added.to_owned();
+            return present.to_owned();
         }
         let skipped: Vec<String> = self.rcs_skipped.iter().map(|path| path.display().to_string()).collect();
         format!(
-            "{added} Except {}: it couldn't be read or is read-only, so ngterm left it untouched; add the source line \
+            "{present} Except {}: it couldn't be read or is read-only, so ngterm left it untouched; add the source line \
              there by hand.",
             skipped.join(", ")
         )
