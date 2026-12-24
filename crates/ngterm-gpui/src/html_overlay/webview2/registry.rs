@@ -15,7 +15,7 @@ use std::cell::RefCell;
 use std::collections::HashMap;
 use std::path::PathBuf;
 use std::rc::Rc;
-use std::sync::Arc;
+use std::sync::{Arc, PoisonError};
 
 use gpui_kit::{AnyWindowHandle, App, AppContext as _, AsyncApp, ClipboardItem, Entity, Window};
 use ngterm_core::Core;
@@ -889,7 +889,7 @@ fn replica_read(page_id: Uuid, uri: &str, reply: ReadReply) {
         && let Some(grant) = overlay.markdown_links
     {
         if matches!(overlay.source, HtmlSource::Replica { .. }) {
-            return serve_replica_linked(page_id, policy::replica_read(uri, page_id, &grant.root), reply);
+            return serve_replica_linked(page_id, uri, policy::replica_read(uri, page_id, &grant.root), reply);
         }
         return serve_linked(policy::markdown_link_read(uri, page_id), grant, reply);
     }
@@ -934,20 +934,28 @@ fn serve_linked(path: Option<String>, grant: ngterm_core::html::markdown_page::M
 /// Serves a read of `path` by Markdown link page `page_id` shown for another machine (upstream's
 /// `MarkdownPageSource.replicaLinkSource`): built on a worker from that machine's file, read through the core's page
 /// channel on the main loop, where that machine judges it against its grant; a read naming another page fails unread.
-fn serve_replica_linked(page_id: Uuid, path: Option<String>, reply: ReadReply) {
-    tracing::warn!(page = %page_id, ?path, "PROBE linked read");
+/// The page keeps a refusal of `uri`, which its load then reports.
+fn serve_replica_linked(page_id: Uuid, uri: &str, path: Option<String>, reply: ReadReply) {
     let Some(path) = path else {
         return respond(reply, Err(policy::NOT_THIS_PAGE.to_owned()));
     };
-    if let Some(html) = page(page_id).and_then(|page| page.take_link_document(&path)) {
+    let Some(page) = page(page_id) else {
+        return respond(reply, Err(policy::NOT_THIS_PAGE.to_owned()));
+    };
+    if let Some(html) = page.take_link_document(&path) {
         return respond(reply, Ok(("text/html; charset=utf-8".to_owned(), html.into_bytes())));
     }
+    let (uri, refused) = (uri.to_owned(), Arc::clone(&page.grant().refused));
     let Some(poster) = with(|registry| registry.poster.clone()) else {
         return respond(reply, Err(policy::NOT_THIS_PAGE.to_owned()));
     };
     std::thread::spawn(move || {
         let answer = super::super::documents::build_replica_link(&path, &mut origin_reader(page_id, &poster))
             .map(|html| ("text/html; charset=utf-8".to_owned(), html.into_bytes()));
+        if let Err(reason) = &answer {
+            let mut refused = refused.lock().unwrap_or_else(PoisonError::into_inner);
+            refused.replace((uri, reason.clone()));
+        }
         respond(reply, answer);
     });
 }

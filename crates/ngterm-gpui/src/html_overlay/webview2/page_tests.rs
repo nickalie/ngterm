@@ -1530,12 +1530,45 @@ fn cancelled(id: u64) -> Report {
     }
 }
 
-/// A replica link page whose first load the web view counts as the user's, held for the origin's read as navigation 1:
-/// the page, its file's path there and its address.
-fn first_load_held(cx: &mut TestAppContext) -> (Driven, String, String) {
-    let path = r"\\?\D:\docs\notes.md".to_owned();
+/// `WebView2` counts the app's first load as the user's too: a held one would leave a blank page in the history.
+#[gpui_kit::test]
+fn a_replica_link_pages_first_load_is_not_held(cx: &mut TestAppContext) {
+    let (mut driven, _, readme) = shown_as_the_users_load(cx);
+    completes(&driven, 200, cx);
+    assert_eq!(driven.load(), (HtmlLoadState::Loaded, None), "{readme}");
+}
+
+#[gpui_kit::test]
+fn a_replica_link_page_whose_first_file_the_origin_refuses_fails(cx: &mut TestAppContext) {
+    let (mut driven, _, readme) = shown_as_the_users_load(cx);
+    let refusal = "unreadable markdown file".to_owned();
+    *driven.page.grant().refused.lock().unwrap() = Some((scheme::app_uri(&readme), refusal.clone()));
+    completes(&driven, 403, cx);
+    assert_eq!(driven.load(), (HtmlLoadState::Failed, Some(refusal)));
+}
+
+#[gpui_kit::test]
+fn a_replica_link_page_keeps_its_file_when_the_origin_refuses_its_reload(cx: &mut TestAppContext) {
+    let (mut driven, source, readme) = shown_as_the_users_load(cx);
+    completes(&driven, 200, cx);
+    let mut reloaded = source.clone();
+    reloaded.reload_revision += 1;
+    reloaded.reload_target = HtmlReloadTarget::Current;
+    driven.view.take();
+    cx.update(|cx| driven.page.apply(&reloaded, true, cx));
+    assert!(driven.view.take().contains(&Call::Reload));
+    assert!(!driven.page.allows(&navigation(&readme, true, true, false, 2)));
+    let refusal = Err("unreadable markdown file".to_owned());
+    driven
+        .page
+        .link_read(2, "/nowhere/docs/README.md".to_owned(), &readme, refusal);
+    assert_eq!(driven.load(), (HtmlLoadState::Loaded, None));
+}
+
+/// A Windows origin's replica link page whose first load, the user's as `WebView2` counts it, shows a document.
+fn shown_as_the_users_load(cx: &mut TestAppContext) -> (Driven, HtmlOverlay, String) {
     let grant = ngterm_core::html::markdown_page::MarkdownLinkGrant {
-        path: path.clone(),
+        path: r"\\?\D:\docs\README.md".to_owned(),
         root: r"\\?\D:\docs".to_owned(),
     };
     let flags = ngterm_core::html::HtmlPageFlags {
@@ -1543,68 +1576,64 @@ fn first_load_held(cx: &mut TestAppContext) -> (Driven, String, String) {
         ..ngterm_core::html::HtmlPageFlags::default()
     };
     let replica = HtmlSource::Replica {
-        path: path.clone(),
+        path: grant.path.clone(),
         content: ReplicaContent::Markdown,
     };
-    let source = HtmlOverlay::linked(replica, flags, Some(grant));
+    let source = HtmlOverlay::linked(replica, flags, Some(grant.clone()));
     let driven = realized(&source);
-    let address = scheme::replica_address(source.id, &path).unwrap();
-    assert!(driven.view.take().contains(&Call::Load(address.clone())));
-    let first = navigation(&address, true, true, false, 1);
-    assert!(!driven.page.allows(&first));
+    let readme = scheme::replica_address(source.id, &grant.path).unwrap();
+    let first = navigation(&readme, true, true, false, 1);
+    assert!(driven.page.allows(&first));
     driven.report(
         Report::Navigation {
             navigation: first,
-            allowed: false,
-        },
-        cx,
-    );
-    (driven, path, address)
-}
-
-/// `WebView2` drops a load that starts before the navigation it cancelled ended, so the read file loads at that end.
-#[cfg(windows)]
-#[gpui_kit::test]
-fn a_replica_link_pages_first_load_waits_for_the_end_of_its_held_navigation(cx: &mut TestAppContext) {
-    let (mut driven, path, address) = first_load_held(cx);
-    driven
-        .page
-        .link_read(1, path.clone(), &address, Ok("<p>notes</p>".to_owned()));
-    assert!(driven.view.take().is_empty(), "the held navigation did not end yet");
-    driven.report(cancelled(1), cx);
-    assert_eq!(driven.view.take(), [Call::Load(address.clone())]);
-    let load = navigation(&address, true, true, false, 2);
-    assert!(driven.page.allows(&load));
-    assert_eq!(driven.page.take_link_document(&path).as_deref(), Some("<p>notes</p>"));
-    driven.report(
-        Report::Navigation {
-            navigation: load,
             allowed: true,
         },
         cx,
     );
-    driven.report(Report::Source(address), cx);
+    driven.report(Report::Source(readme.clone()), cx);
     driven.report(Report::Committed, cx);
+    (driven, source, readme)
+}
+
+fn completes(driven: &Driven, http: i32, cx: &mut TestAppContext) {
     driven.report(
         Report::Completed {
-            id: 2,
+            id: 1,
             success: true,
             status: 0,
-            http: 200,
+            http,
         },
         cx,
     );
-    assert_eq!(driven.load(), (HtmlLoadState::Loaded, None));
 }
 
+/// `WebView2` drops a load that starts before the navigation it cancelled ended, and that navigation asks for its file
+/// once more: the link loads at that end, with the document its read brought.
+#[cfg(windows)]
 #[gpui_kit::test]
-fn a_replica_link_page_whose_first_file_the_origin_refuses_fails(cx: &mut TestAppContext) {
-    let (mut driven, path, address) = first_load_held(cx);
-    let refusal = "unreadable markdown file".to_owned();
-    driven.page.link_read(1, path, &address, Err(refusal.clone()));
-    driven.report(cancelled(1), cx);
-    assert!(driven.view.take().is_empty());
-    assert_eq!(driven.load(), (HtmlLoadState::Failed, Some(refusal)));
+fn a_replica_link_pages_read_link_loads_when_its_held_navigation_ended(cx: &mut TestAppContext) {
+    let (driven, source, _) = realized_replica_link_page(cx);
+    let path = "/nowhere/docs/sub/guide.md".to_owned();
+    let guide = scheme::replica_address(source.id, &path).unwrap();
+    let follow = navigation(&guide, true, true, false, 2);
+    assert!(!driven.page.allows(&follow));
+    driven.report(
+        Report::Navigation {
+            navigation: follow,
+            allowed: false,
+        },
+        cx,
+    );
+    driven
+        .page
+        .link_read(2, path.clone(), &guide, Ok("<p>guide</p>".to_owned()));
+    assert!(driven.view.take().is_empty(), "the held navigation did not end yet");
+    assert_eq!(driven.page.take_link_document(&path), None, "its own late read");
+    driven.report(cancelled(2), cx);
+    assert_eq!(driven.view.take(), [Call::Load(guide.clone())]);
+    assert!(driven.page.allows(&navigation(&guide, true, true, false, 3)));
+    assert_eq!(driven.page.take_link_document(&path).as_deref(), Some("<p>guide</p>"));
 }
 
 /// `WebView2` counts a history step as the user's too: a held one would load as a new page and lose the history.

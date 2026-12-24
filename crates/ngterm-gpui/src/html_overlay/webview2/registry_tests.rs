@@ -1284,6 +1284,43 @@ fn a_replica_read_is_served_only_for_its_own_page(cx: &mut TestAppContext) {
     assert_eq!(answered.status(), 403, "no origin is attached");
 }
 
+/// The engine shows a refused read as a document, so the page keeps the reason for its load's end.
+#[gpui_kit::test]
+fn a_replica_link_page_keeps_why_its_file_was_refused(cx: &mut TestAppContext) {
+    pumped(cx);
+    let grant = ngterm_core::html::markdown_page::MarkdownLinkGrant {
+        path: "/docs/README.md".to_owned(),
+        root: "/docs".to_owned(),
+    };
+    let flags = ngterm_core::html::HtmlPageFlags {
+        navigation: true,
+        ..ngterm_core::html::HtmlPageFlags::default()
+    };
+    let replica = HtmlSource::Replica {
+        path: grant.path.clone(),
+        content: ReplicaContent::Markdown,
+    };
+    let source = HtmlOverlay::linked(replica, flags, Some(grant));
+    let mut model = Model::new(&source);
+    let poster = model.poster();
+    with(|registry| registry.poster = Some(poster));
+    let (page, _probe) = realized(&source, &model);
+    let uri = format!("ngterm-page://{}/docs/README.md", page.id());
+    let (reply, slot) = responder();
+    send(Job::ReplicaRead {
+        page: page.id(),
+        uri: uri.clone(),
+        reply,
+    });
+    settle_until(cx, || model.pending() > 0);
+    model.drain();
+    settle_until(cx, || slot.lock().unwrap().is_some());
+    let answered = slot.lock().unwrap().take().unwrap();
+    assert_eq!(answered.status(), 403, "no origin is attached");
+    let reason = String::from_utf8(answered.body().clone()).unwrap();
+    assert_eq!(*page.grant().refused.lock().unwrap(), Some((uri, reason)));
+}
+
 #[test]
 fn a_replicas_answer_is_served_whole_or_as_its_failure() {
     fake_native::install();

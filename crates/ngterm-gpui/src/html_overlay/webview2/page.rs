@@ -868,8 +868,8 @@ impl Page {
     /// Whether a followed link of a page shown for another machine waits for that machine's read
     /// (`registry::read_replica_link`): that machine judges its own files, and this engine shows a failed read as a
     /// document, so the link loads only once its document is read, and a refusal keeps the shown file (upstream's
-    /// failed scheme task). `WebView2` counts a load and a reload the app starts as the user's, so they wait here too. A
-    /// history step and a move inside the shown document read on demand.
+    /// failed scheme task). The page's first load, a history step and a move inside the shown document read on demand:
+    /// `WebView2` counts them as the user's too, but a held one would leave a wrong history.
     fn holds_for_origin(&self, navigation: &Navigation, url: &Url) -> bool {
         if !navigation.main_frame || navigation.redirect {
             return false;
@@ -877,7 +877,7 @@ impl Page {
         let Ok(mut state) = self.state.try_borrow_mut() else {
             return false;
         };
-        if std::mem::take(&mut state.history_step) || !navigation.user {
+        if std::mem::take(&mut state.history_step) || !navigation.user || !state.load.committed() {
             return false;
         }
         let Some(path) = state.replica_link(url) else {
@@ -888,18 +888,19 @@ impl Page {
         }
         state.link_read = Some(navigation.id);
         state.link_document = None;
+        state.link_load = None;
         drop(state);
         registry::read_replica_link(self.id, navigation.id, path, navigation.uri.clone());
         true
     }
 
     /// A held link's read from the machine that opened the page: its document loads at `uri` and is served to that
-    /// load ([`Self::take_link_document`]); a refusal keeps the shown file, and fails a page that shows none. A read of a
-    /// link held before a later one, or of a closed page, does nothing.
+    /// load ([`Self::take_link_document`]); a refusal keeps the shown file. A read of a link held before a later one,
+    /// or of a closed page, does nothing.
     pub(super) fn link_read(&self, navigation: u64, path: String, uri: &str, result: Result<String, String>) {
         {
             let mut state = self.state.borrow_mut();
-            tracing::warn!(page = %self.id, navigation, held = ?state.link_read, path, uri, error = ?result.as_ref().err(), "PROBE link_read");
+            tracing::warn!(page = %self.id, navigation, held = ?state.link_read, refused = ?state.refused, path, uri, error = ?result.as_ref().err(), "PROBE link_read");
             if !state.active() || state.link_read != Some(navigation) {
                 return;
             }
@@ -924,19 +925,19 @@ impl Page {
 
     /// The held navigation `id` ended: its link loads now, unless a later load replaced it.
     fn load_read_link(&self, id: u64) {
-        let ready = {
-            let mut state = self.state.borrow_mut();
-            let load = state.link_load.take_if(|(held, _)| *held == id);
-            load.filter(|_| state.link_document.is_some())
-        };
+        let ready = self.state.borrow_mut().link_load.take_if(|(held, _)| *held == id);
         if let (Some((_, uri)), Some(native)) = (ready, self.native()) {
             native.load_url(&uri);
         }
     }
 
-    /// The document a held link's read brought for `path`, once: the load the read let go ahead serves it.
+    /// The document a held link's read brought for `path`, once: the load the read let go ahead serves it. The held
+    /// navigation asks for it too, though it was cancelled, and gets none.
     pub(super) fn take_link_document(&self, path: &str) -> Option<String> {
         let mut state = self.state.borrow_mut();
+        if state.link_load.is_some() {
+            return None;
+        }
         state
             .link_document
             .take_if(|(read, _)| read.as_str() == path)
@@ -1103,6 +1104,9 @@ impl Page {
         state
             .link_document
             .take_if(|(read, _)| path.as_deref() != Some(read.as_str()));
+        if state.link_document.is_none() {
+            state.link_load = None;
+        }
     }
 
     /// Why a refused main-frame navigation failed the load: a link page's first load names its source's refusal, as
@@ -1156,6 +1160,13 @@ impl Page {
             Some(Settled::Shown(end)) => (end, false),
             None => return,
         };
+        // the document a link page shows now is the refusal's text, not a file to keep
+        if http >= 400
+            && self.overlay().markdown_links.is_some()
+            && let Some(message) = self.protocol_refusal()
+        {
+            return self.fail(message);
+        }
         let event = if success && http >= 400 {
             match self.protocol_refusal() {
                 Some(message) => LoadEvent::Failed(message),

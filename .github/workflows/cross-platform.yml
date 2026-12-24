@@ -241,9 +241,11 @@ jobs:
       - name: clippy
         run: cargo clippy --locked -p ngterm-gpui --all-targets -- -D warnings
       - name: the page tests
-        run: cargo test --locked -p ngterm-gpui html_overlay
-      - name: the new tests fail without the change
-        if: runner.os == 'Windows'
         run: |
-          git checkout e8f1ffc5d -- crates/ngterm-gpui/src/html_overlay/webview2/page.rs
-          if cargo test --locked -p ngterm-gpui a_replica_link_page; then exit 1; fi
+          if [[ "$(uname -s)" == Darwin ]]; then ulimit -n 8192; fi
+          cargo test --locked -p ngterm-gpui
+      - name: the new tests fail without the change
+        if: ${{ !cancelled() && runner.os == 'Windows' }}
+        run: |
+          git checkout e8f1ffc5d -- crates/ngterm-gpui/src/html_overlay/webview2/page.rs crates/ngterm-gpui/src/html_overlay/webview2/registry.rs
+          if cargo test --locked -p ngterm-gpui --lib a_replica_link_page; then exit 1; fi
