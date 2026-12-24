@@ -129,7 +129,8 @@ impl HandedText {
         }
     }
 
-    /// Puts the text on the display's clipboard, unless a page copied something since the hand-over.
+    /// Puts the text on the display's clipboard, unless a page copied something since the hand-over. The copy then wins
+    /// also over the primary selection of a middle click, as nothing tells the two sources of a text apart.
     pub(super) fn put(&self, display: &Display) {
         if self.copies == COPIES.get() {
             set_clipboard(display, &self.text);

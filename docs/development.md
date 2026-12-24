@@ -1243,7 +1243,9 @@ click before it. The engine keeps the user's order (`engine::order`): it holds w
 answered the click, and a click or a paste until the page answered the keys before it. A key with no click before it
 goes at once. A page that hangs gets the held input in order when it goes on, a new document gets what still waits, and
 the end of the web process drops it. The desktop's text for a paste goes on the engine's clipboard only with that paste,
-and a paste waits until the page answered the one before it, so two pastes in a row keep their own texts.
+and a paste waits until the page answered the one before it, so two pastes in a row keep their own texts. This wait is
+for each page, but all pages share the clipboard: a paste into another page can replace a text that a busy page did not
+read yet. It does not wait for that page, as a page that hangs would then block the pastes of all others.
 
 The page answers a pointer move with no button down only at the end of a rendering update, or at the next button event.
 A key whose click still waits in `WebKit` behind such a move can thus need a rendering update first: usually while the
