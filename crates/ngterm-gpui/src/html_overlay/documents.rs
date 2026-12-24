@@ -374,12 +374,14 @@ impl Generation {
         self.0.get() == generation
     }
 
-    /// Whether `title` is only a part of the address of a load of a PDF page, which Edge's viewer gives to a file with
-    /// no title. The title and the address come in any order, thus an earlier load counts too.
+    /// Whether `title` is only the address of a load of PDF page `page`, or the number at its end, which Edge's viewer
+    /// gives to a file with no title. The title and the address come in any order, thus an earlier load counts too.
     #[cfg(any(test, target_os = "macos", windows))]
-    pub(super) fn names_pdf_load(&self, title: &str) -> bool {
-        let folder = format!("/{}/", pdf_page::SEGMENT);
-        let load = title.rsplit_once(&folder).map_or(title, |(_, load)| load);
+    pub(super) fn names_pdf_load(&self, page: uuid::Uuid, title: &str) -> bool {
+        // each engine spells the scheme and the host its own way, but the host ends in the page's id
+        let folder = format!("{}/{}/", page.hyphenated(), pdf_page::SEGMENT);
+        let title = title.to_ascii_lowercase();
+        let load = title.rsplit_once(&folder).map_or(title.as_str(), |(_, load)| load);
         load.parse()
             .is_ok_and(|number: u64| number.to_string() == load && (1..=self.0.get()).contains(&number))
     }
@@ -484,11 +486,19 @@ mod tests {
     #[test]
     fn a_title_names_a_pdf_load_by_its_address_alone() {
         let loads = Generation::default();
-        assert!(!loads.names_pdf_load("1"), "no load yet");
+        let page = uuid::Uuid::new_v4();
+        assert!(!loads.names_pdf_load(page, "1"), "no load yet");
         loads.next();
         loads.next();
-        for address in ["1", "2", "ngterm-page.host/pdf/1", "ngterm-page.host/pdf/2"] {
-            assert!(loads.names_pdf_load(address), "{address}");
+        let host = format!("ngterm-page.{page}");
+        for address in [
+            "1",
+            "2",
+            &format!("{host}/pdf/1"),
+            &format!("https://{host}/pdf/2"),
+            &format!("{}/pdf/2", host.to_uppercase()),
+        ] {
+            assert!(loads.names_pdf_load(page, address), "{address}");
         }
         for title in [
             "",
@@ -498,10 +508,13 @@ mod tests {
             "02",
             "+2",
             "2 papers",
-            "ngterm-page.host/pdf/3",
             "notes/2",
+            "Notes/pdf/2",
+            "https://example.com/pdf/1",
+            &format!("{host}/pdf/3"),
+            &format!("ngterm-page.{}/pdf/1", uuid::Uuid::new_v4()),
         ] {
-            assert!(!loads.names_pdf_load(title), "{title}");
+            assert!(!loads.names_pdf_load(page, title), "{title}");
         }
     }
 

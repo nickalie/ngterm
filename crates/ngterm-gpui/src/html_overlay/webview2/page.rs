@@ -793,14 +793,25 @@ impl Page {
         if !state.active() {
             return None;
         }
-        // `WebView2` counts a load the app starts as the user's: one to a file still staged is the app's
-        let user = clicked(navigation, &state.overlay) && !self.staged.borrow().holds(self.id, &url);
+        let user = self.clicked(navigation, &state.overlay);
         let action = HtmlNavigationAction {
             url: url.clone(),
             target,
             user_activated: user && target != HtmlNavigationTarget::Subframe,
         };
         Some((decide(&action, &state.overlay), url))
+    }
+
+    /// Whether the user clicked for `navigation`. `WebView2` counts a load the app starts as the user's, and a link
+    /// clicked in Edge's PDF viewer, which moves the page itself, as nobody's. Thus a load of a file still staged is the
+    /// app's, and every other one of a PDF page there is a click, whatever its address.
+    fn clicked(&self, navigation: &Navigation, overlay: &HtmlOverlay) -> bool {
+        let staged = app_url(&navigation.uri).is_some_and(|url| self.staged.borrow().holds(self.id, &url));
+        let pdf_link = cfg!(windows)
+            && navigation.main_frame
+            && !navigation.redirect
+            && overlay.source.kind() == HtmlPageKind::Pdf;
+        !staged && (navigation.user || pdf_link)
     }
 
     /// Whether a link page's source can read `url`; a refused main-frame read is kept for [`Self::refusal`].
@@ -1025,7 +1036,9 @@ impl Page {
             // its end, a cancellation, is this refusal's
             state.refused = Some(navigation.id);
             // a link page's refused link leaves the file it shows in place
-            if (!clicked(navigation, &state.overlay) || navigation.redirect) && state.overlay.markdown_links.is_none() {
+            if (!self.clicked(navigation, &state.overlay) || navigation.redirect)
+                && state.overlay.markdown_links.is_none()
+            {
                 state.load.refused(&scheme::app_uri(&navigation.uri));
             }
             let reason = Self::refusal(&mut state, navigation);
@@ -1510,7 +1523,7 @@ impl Page {
                     .engine
                     .title
                     .as_deref()
-                    .filter(|title| !(pdf && self.document_generation.names_pdf_load(title))),
+                    .filter(|title| !(pdf && self.document_generation.names_pdf_load(self.id, title))),
                 state.engine.can_go_back,
                 state.engine.can_go_forward,
             );
@@ -1987,17 +2000,6 @@ fn moves_load(report: &Report) -> bool {
         return true;
     }
     matches!(report, Report::Navigation { allowed: true, .. } | Report::Committed)
-}
-
-/// Whether the user clicked for `navigation`. A web link clicked in Edge's PDF viewer moves the page itself, and
-/// `WebView2` then reports a navigation that no user started.
-fn clicked(navigation: &Navigation, overlay: &HtmlOverlay) -> bool {
-    let pdf_link = cfg!(windows)
-        && navigation.main_frame
-        && !navigation.redirect
-        && overlay.source.kind() == HtmlPageKind::Pdf
-        && scheme::is_network(&navigation.uri);
-    navigation.user || pdf_link
 }
 
 /// `#rrggbb` as its channels.

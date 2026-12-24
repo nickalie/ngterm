@@ -2441,21 +2441,28 @@ fn a_link_clicked_in_a_pdf_page_asks_before_it_opens_in_the_browser(cx: &mut Tes
     assert_eq!(driven.engine.opened(), [OUTSIDE]);
 }
 
-/// The document on screen takes clicks until the next one commits, and a click there is no part of the load.
+/// The document on screen takes clicks until the next one commits, and a click there is no part of the load. A relative
+/// link resolves beside the address of the file, where nothing is.
 #[cfg(windows)]
 #[gpui_kit::test]
 fn a_link_clicked_in_a_pdf_page_does_not_fail_its_reload(cx: &mut TestAppContext) {
-    let mut driven = driven(&pdf_source());
-    driven.report(Report::Committed, cx);
-    driven.page.load_original();
-    let refused = Report::Navigation {
-        navigation: navigation(OUTSIDE, true, false, false, 7),
-        allowed: false,
-    };
-    driven.report(refused, cx);
-    let (load, error) = driven.load();
-    assert_ne!(load, HtmlLoadState::Failed);
-    assert_eq!(error, None);
+    let source = pdf_source();
+    let beside = scheme::replica_address(source.id, "/pdf/chapter2.pdf").unwrap();
+    for link in [OUTSIDE, "mailto:someone@outside.invalid", &beside] {
+        let mut driven = driven(&source);
+        driven.report(Report::Committed, cx);
+        driven.page.load_original();
+        let click = navigation(link, true, false, false, 7);
+        assert!(!driven.page.allows(&click), "the page stays on its file: {link}");
+        let refused = Report::Navigation {
+            navigation: click,
+            allowed: false,
+        };
+        driven.report(refused, cx);
+        let (load, error) = driven.load();
+        assert_ne!(load, HtmlLoadState::Failed, "{link}");
+        assert_eq!(error, None, "{link}");
+    }
 }
 
 #[gpui_kit::test]
