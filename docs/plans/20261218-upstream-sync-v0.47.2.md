@@ -697,16 +697,16 @@ interface for it.
 what counts.
 **Conformance:** ui tests for the row position and the hover help; `since("0.46.0")` and `since("0.47.0")`.
 
-- [ ] Align a top-level session with the first visible glyph of a workspace row when icons or chevrons are hidden.
+- [x] Align a top-level session with the first visible glyph of a workspace row when icons or chevrons are hidden.
   Keep its selection pill complete.
-- [ ] The footer add-session menu stays on its own display.
-- [ ] Each Settings label has hover help.
-- [ ] Push `background-blur = 0` at each opacity. Now ngterm pushes it only below 1.0.
-- [ ] Test that the repeats of a chord whose menu item went off do not go to the pane. `keymap_dispatch.rs` already
+- [x] The footer add-session menu stays on its own display.
+- [x] Each Settings label has hover help.
+- [x] Push `background-blur = 0` at each opacity. Now ngterm pushes it only below 1.0.
+- [x] Test that the repeats of a chord whose menu item went off do not go to the pane. `keymap_dispatch.rs` already
   consumes the first press.
-- [ ] Test that an in-place name edit operates in the flat and flagged views, and that a dashboard cell gets no
+- [x] Test that an in-place name edit operates in the flat and flagged views, and that a dashboard cell gets no
   accessibility change from the deck.
-- [ ] Checks: `cargo test` and clippy for `ngterm-gpui`, `ngterm-core`; new tests for the new code, with the Swift
+- [x] Checks: `cargo test` and clippy for `ngterm-gpui`, `ngterm-core`; new tests for the new code, with the Swift
   cases named above; the conformance cases of the Conformance line; the Windows and macOS jobs of CI for the code that
   is different on these OSes.
 

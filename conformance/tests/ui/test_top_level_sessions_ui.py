@@ -15,6 +15,7 @@ import pytest
 from agterm_conformance.drivers.palette import first_row_reads
 from agterm_conformance.match import assert_ok, find_session, named_workspaces, session_ids, workspaces
 from agterm_conformance.plugin import Ctl
+from agterm_conformance.ported_ahead import ported_ahead
 from agterm_conformance.remote_origin import ORIGIN_HOST, ssh_bound_request
 from agterm_conformance.wait import wait_until
 
@@ -113,6 +114,40 @@ def test_a_top_level_session_shows_unindented_above_the_first_workspace_row(ctl,
     finally:
         _close_root_sessions(ctl, made)
         ctl.request("workspace.delete", wid)
+
+
+def _topmost(ui, ui_id):
+    return wait_until(lambda: min(ui.all(ui_id), key=lambda found: ui.frame(found)[1], default=None),
+                      timeout=ui.timeout)
+
+
+@pytest.mark.since("0.46.0")
+@pytest.mark.covers("ui:session-icon", "ui:workspace-icon", "ui:workspace-row", "field:tree.workspace.root")
+def test_a_top_level_session_lines_up_with_the_first_glyph_a_workspace_row_shows(launch, ui_for):
+    """Upstream's `SidebarRowIndentTests` for #1178, by the drawn frames: with the chevrons hidden the icon of a
+    top-level session sits over the workspace icon, with the icons hidden too over the workspace name, and with the
+    icons alone hidden a full chevron ahead of that name."""
+    for hidden, glyph in (
+        (["workspaceChevrons"], "workspace-icon"),
+        (["workspaceChevrons", "workspaceIcons"], "workspace-row"),
+        (["workspaceIcons"], None),
+    ):
+        ctl = launch(settings={"hiddenInterfaceElements": hidden})
+        ui = ui_for(ctl)
+        _session(ctl, _root(ctl.tree())["id"], "ui-root-lead")
+        _row(ui, "ui-root-lead")
+        icon = ui.frame(_topmost(ui, "session-icon"))[0]
+        if glyph is None:
+            name = ui.frame(_topmost(ui, "workspace-row"))[0]
+            assert icon <= name - 12, (hidden, icon, name)
+        else:
+            first = ui.frame(_topmost(ui, glyph))[0]
+            assert abs(icon - first) <= 4, (hidden, icon, first)
+
+
+test_a_top_level_session_lines_up_with_the_first_glyph_a_workspace_row_shows_below_the_level = ported_ahead(
+    test_a_top_level_session_lines_up_with_the_first_glyph_a_workspace_row_shows
+)
 
 
 @pytest.mark.covers("ui:session-row", "session.move", "behavior:sidebar.drag-reorder")

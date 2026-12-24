@@ -369,6 +369,35 @@ test_the_keyboard_layout_mode_persists_once_a_layout_is_chosen_below_the_level =
 )
 
 
+@pytest.mark.since("0.47.0")
+@pytest.mark.covers(
+    "ui:settings-restore-mode",
+    "ui:settings-bg-blur",
+    "ui:settings-interface-{element}",
+    "ui:settings-notification-badges",
+    "ui:settings-status-clear",
+    "ui:settings-input-source-mode",
+)
+def test_a_setting_of_each_tab_explains_itself(seeded, ui_for):
+    """The hover help of a label is also the description of its control, for a disabled control too."""
+    ui = ui_for(seeded)
+    toggle = ui.ui_ids.expand("settings-interface-{element}", element="sidebarToggle")
+    for tab, setting, words in (
+        ("General", "settings-restore-mode", "What each pane comes back with at launch"),
+        ("Appearance", "settings-bg-blur", "Needs opacity below 100%"),
+        ("Interface", toggle, "shows and hides the sidebar"),
+        ("Notifications", "settings-notification-badges", "The unseen-notification count"),
+        ("Agent Status", "settings-status-clear", "Which keystroke clears a blocked or completed glyph"),
+        ("Key Mapping", "settings-input-source-mode", "Lock undoes a layout switch"),
+    ):
+        _open(ui, tab)
+        control = ui.find(setting)
+        assert words in (control.description or ""), (tab, control)
+
+
+test_a_setting_of_each_tab_explains_itself_below_the_level = ported_ahead(test_a_setting_of_each_tab_explains_itself)
+
+
 @pytest.mark.since("0.40.0")
 @pytest.mark.covers("ui:settings-session-info-display")
 def test_session_info_display_picker_persists(seeded, ui_for, adapter):
