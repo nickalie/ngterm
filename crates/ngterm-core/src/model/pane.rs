@@ -93,17 +93,9 @@ pub struct PaneLaunch {
     /// login shell. `command` holds it as `/bin/sh -c` (`cmd.exe` on Windows) reads it. A user's `--command` line has
     /// none. Persisted alongside `command`.
     pub argv: Option<Vec<String>>,
-    /// The pane started in a login shell instead of with `command`: a relaunch gave it a pin, a replay or neither.
-    /// Transient. A live session from before the launch does not tell, thus it leaves this off.
-    pub(crate) in_shell: bool,
 }
 
 impl PaneLaunch {
-    /// Whether the end of `command` ends the pane.
-    pub(crate) fn runs_command(&self) -> bool {
-        self.command.is_some() && !self.in_shell
-    }
-
     /// Whether the pane holds after its command exits: a hold set without a command means nothing, which is what
     /// the `commandWait` read-back reports.
     #[must_use]
@@ -281,8 +273,10 @@ mod tests {
     #[test]
     fn a_hold_needs_a_command() {
         let mut launch = PaneLaunch {
+            attach_bridge: None,
+            command: None,
             wait: true,
-            ..PaneLaunch::default()
+            argv: None,
         };
         assert!(!launch.holds());
         launch.command = Some("htop".to_owned());

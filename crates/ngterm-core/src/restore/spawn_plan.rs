@@ -79,6 +79,8 @@ pub struct LaunchSeed {
     /// The pane attaches to its live-session daemon (upstream's `backedByZmx`, `backedByLive` on the wire here), fixed
     /// at spawn as its disposition is.
     pub live: bool,
+    /// A new live session of the pane runs its creation command, which the pane ends with, and not a login shell.
+    pub live_command: bool,
     /// A live pane's attach as data, which the pane runs in process in place of `command` (its shell line); `None`
     /// for any other pane, and behind a session host's client.
     pub attach: Option<LiveAttach>,
@@ -94,6 +96,15 @@ pub struct LaunchSeed {
 }
 
 impl LaunchSeed {
+    /// Whether the pane starts in a login shell, with or without a program in it, and not with its creation command.
+    pub(crate) const fn starts_in_shell(&self) -> bool {
+        if self.live {
+            !self.live_command
+        } else {
+            self.command.is_none()
+        }
+    }
+
     /// This seed for one more terminal of its pane (its copy in a second window). A live pane's mirror attaches
     /// managed under a fresh nonce of its own, without the claim or a reclaim, as each of upstream's views does: the
     /// daemon never gives it the lead for a key, and the core reads only the reports of the attachment it began. A
@@ -219,7 +230,6 @@ fn resolve_seed_in(
         warn_uncarried(session, pane, dialect);
         plan.wait_after_command = false;
     }
-    session.set_started_in_shell(pane, plan.command.is_none());
     let remote = session.remote_host().is_some() && plan.command.is_some();
     LaunchSeed {
         remote,
@@ -285,7 +295,6 @@ pub fn resolve_live_seed(
     } else {
         None
     };
-    session.set_started_in_shell(pane, pane_command.is_none());
     let creation = match &pin {
         Some(line) => runnable_pin(line).map(Creation::ReturningToShell),
         None => pane_command.as_deref().map(Creation::EndingPane),
@@ -300,6 +309,7 @@ pub fn resolve_live_seed(
         wait_after_command: session.pane_launch(pane).is_some_and(|launch| launch.wait),
         env: configuration.environment.clone().into_iter().collect(),
         live: true,
+        live_command: pane_command.is_some(),
         attach: configuration.in_process(attach),
         remote: false,
         legacy_keys: false,

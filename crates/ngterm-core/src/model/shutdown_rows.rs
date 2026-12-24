@@ -239,12 +239,14 @@ fn saved_row(workspaces: &mut [WorkspaceSnapshot], id: Uuid) -> Option<&mut Sess
 
 impl AppStore {
     /// Session `id` as it is before the program of its pane `token` ends, for [`AppStore::keep_row`]; `None` for the
-    /// scratch, if no shutdown can have caused that end, or if no snapshot has the session.
-    pub(crate) fn row_before(&self, id: Uuid, token: &str, end: ProgramEnd) -> Option<RowBefore> {
+    /// scratch, if no shutdown can have caused that end, or if no snapshot has the session. `in_shell`: the pane started
+    /// in a login shell instead of with its creation command.
+    pub(crate) fn row_before(&self, id: Uuid, token: &str, end: ProgramEnd, in_shell: bool) -> Option<RowBefore> {
         let at = self.location(id)?;
         let found = self.session(id)?;
         let role = found.pane_role_for_token(token)?;
-        if !end.can_be_shutdown(found.pane_launch(role)?.runs_command()) || !found.is_persistable() {
+        let command = found.pane_launch(role)?.command.is_some() && !in_shell;
+        if !end.can_be_shutdown(command) || !found.is_persistable() {
             return None;
         }
         let ended = match role {

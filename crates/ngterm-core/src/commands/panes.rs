@@ -16,6 +16,7 @@ use ngterm_proto::command::SessionCmd;
 use ngterm_proto::{Args, Command, ControlResult, Request, Response};
 use uuid::Uuid;
 
+use super::relaunch::pane_key;
 use super::surface::{POLL_INTERVAL, missing_split, no_split_pane, not_realized};
 use super::typing::ATTEMPTS;
 use super::{Outcome, ToggleMode, args_of, not_found, parse_surface_pane, session_store, with_id};
@@ -60,10 +61,11 @@ impl Core {
         end: ProgramEnd,
         change: impl FnOnce(&mut Self) -> bool,
     ) -> bool {
-        let before = self
-            .library()
-            .store_for_session(session)
-            .and_then(|store| store.row_before(session, token, end));
+        let before = self.library().store_for_session(session).and_then(|store| {
+            let found = store.session(session)?;
+            let pane = pane_key(found, found.pane_role_for_token(token)?)?;
+            store.row_before(session, token, end, self.live.starts.in_shell(pane))
+        });
         let window = self.library().window_id_for_session(session);
         let changed = change(self);
         if changed
@@ -138,7 +140,11 @@ impl Core {
         };
         let last = !(found.surface.is_present() && found.split_surface.is_present());
         match found.pane_role_for_token(token) {
-            Some(StatusPane::Left | StatusPane::Right) if last => {
+            Some(role @ (StatusPane::Left | StatusPane::Right)) if last => {
+                // the next attach starts a new live session
+                if let Some(pane) = pane_key(found, role) {
+                    self.live.starts.forget(pane);
+                }
                 self.origin_panes_changed();
                 self.library_mut()
                     .store_for_session_mut(session)

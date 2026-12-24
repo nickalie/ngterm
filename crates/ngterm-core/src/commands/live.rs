@@ -25,7 +25,7 @@ pub(crate) mod main_loop_host;
 mod scratch;
 
 use std::cell::RefCell;
-use std::collections::{BTreeSet, HashMap, HashSet};
+use std::collections::{HashMap, HashSet};
 use std::fmt;
 use std::path::PathBuf;
 use std::sync::Arc;
@@ -104,8 +104,7 @@ pub(crate) struct LiveRuntime {
     pub(crate) outdated_before: Option<u64>,
     /// Panes whose reset could not be confirmed at this launch: they attach with no replay and no durable command.
     pub(crate) suppressed: HashSet<Uuid>,
-    /// The live sessions that ran before this launch; `None` when nothing listed them.
-    survivors: Option<BTreeSet<String>>,
+    pub(crate) starts: launch::PaneStarts,
     /// Each pane's lead as its session host reports it.
     pub(crate) leads: LeadBook,
     /// The daemons' leader pids behind the live panes' foreground reads.
@@ -276,6 +275,7 @@ impl Core {
         }
         for pane in &panes {
             self.live.leads.forget(*pane);
+            self.live.starts.forget(*pane);
             self.library.messages.dispose(*pane);
         }
         let names: Vec<String> = panes
@@ -299,6 +299,7 @@ impl Core {
     /// daemon's lead state and finalize mark go, so the new one attaches afresh and is ended when its pane is.
     pub(crate) fn primary_respawned(&mut self, pane: Uuid) {
         self.live.leads.forget(pane);
+        self.live.starts.forget(pane);
         self.live.already_finalized.remove(&pane);
         self.live.leaders.borrow_mut().note_lifecycle_change();
         self.restore.capture_generation += 1;

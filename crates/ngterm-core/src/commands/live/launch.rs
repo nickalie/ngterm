@@ -2,7 +2,7 @@
 //! `ZmxForegroundResolver.swift` and `LaunchOrchestration`): the disposition each pane spawns under, the leader cache a
 //! live pane's foreground is read through, and the launch reap that runs before any window mounts.
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::time::{Duration, Instant};
 
 use ngterm_host::{ProcessTable, SessionHost};
@@ -10,6 +10,7 @@ use uuid::Uuid;
 
 use super::LiveRuntime;
 use crate::Core;
+use crate::commands::relaunch::pane_key;
 use crate::live::lead::LeadAttachment;
 use crate::live::lifecycle::{RefreshGate, leaders, names_to_kill};
 use crate::live::support::{self, Configuration, LaunchDisposition, launch_disposition};
@@ -96,6 +97,42 @@ pub(crate) fn cached_foreground_group(runtime: &LiveRuntime, table: &dyn Process
         return None;
     }
     table.terminal_foreground(leader).filter(|pgid| *pgid > 0)
+}
+
+/// Whether each pane started in a login shell instead of with its creation command, by pane identity. A live session
+/// goes on when its window closes, thus this belongs to the run and not to the row.
+#[derive(Default)]
+pub(crate) struct PaneStarts {
+    in_shell: HashMap<Uuid, bool>,
+    /// Whether the launch listed the live sessions from before it, which do not tell how they started.
+    listed: bool,
+}
+
+impl PaneStarts {
+    fn note_survivors(&mut self, alive: Option<&BTreeSet<String>>) {
+        self.listed = alive.is_some();
+        let panes = alive.into_iter().flatten().filter_map(|name| pane_identity(name));
+        self.in_shell.extend(panes.map(|pane| (pane, false)));
+    }
+
+    /// `pane` attached with a seed that only a new live session runs.
+    fn attached(&mut self, pane: Uuid, in_shell: bool) {
+        self.in_shell.entry(pane).or_insert(self.listed && in_shell);
+    }
+
+    /// A new program started in `pane`.
+    pub(crate) fn started(&mut self, pane: Uuid, in_shell: bool) {
+        self.in_shell.insert(pane, in_shell);
+    }
+
+    /// The program of `pane` is gone.
+    pub(crate) fn forget(&mut self, pane: Uuid) {
+        self.in_shell.remove(&pane);
+    }
+
+    pub(crate) fn in_shell(&self, pane: Uuid) -> bool {
+        self.in_shell.get(&pane).copied().unwrap_or(false)
+    }
 }
 
 /// A pane's disposition and, when wrapped, the lead attachment its configuration carries.
@@ -197,10 +234,11 @@ impl Core {
             markers.remove();
         }
         let known = self.daemons_to_keep();
-        self.live.survivors = reap(host.as_ref(), known.as_ref(), &decision);
-        if let Some(alive) = &self.live.survivors {
+        let alive = reap(host.as_ref(), known.as_ref(), &decision);
+        if let Some(alive) = &alive {
             tracing::debug!(alive = alive.len(), "live reap");
         }
+        self.live.starts.note_survivors(alive.as_ref());
         self.live.leaders.borrow_mut().note_lifecycle_change();
     }
 
@@ -311,6 +349,7 @@ pub(crate) fn pane_seed(
     policy: &LaunchSeedPolicy,
     disposed: Disposed,
 ) -> LaunchSeed {
+    let pane = pane_key(session, role);
     match &disposed.disposition {
         LaunchDisposition::Wrapped(configuration) => {
             if let (Some(identity), Some(attachment)) = (pane_identity(&configuration.daemon_name), disposed.attachment)
@@ -319,14 +358,18 @@ pub(crate) fn pane_seed(
             }
             runtime.leaders.borrow_mut().note_lifecycle_change();
             let seed = resolve_live_seed(session, role, policy, configuration);
-            let survivors = runtime.survivors.as_ref();
-            if survivors.is_none_or(|names| names.contains(&configuration.daemon_name)) {
-                // the seed is only what a new live session runs
-                session.set_started_in_shell(role, false);
+            if let Some(pane) = pane {
+                runtime.starts.attached(pane, seed.starts_in_shell());
             }
             seed
         }
-        LaunchDisposition::Ordinary | LaunchDisposition::Fallback => resolve_seed(session, role, policy),
+        LaunchDisposition::Ordinary | LaunchDisposition::Fallback => {
+            let seed = resolve_seed(session, role, policy);
+            if let Some(pane) = pane {
+                runtime.starts.started(pane, seed.starts_in_shell());
+            }
+            seed
+        }
     }
 }
 

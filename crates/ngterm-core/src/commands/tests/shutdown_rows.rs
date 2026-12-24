@@ -1,11 +1,12 @@
 //! The rows that a shutdown closed before the app, as the next launch has them.
 
 use std::path::Path;
+use std::sync::Arc;
 
-use ngterm_host::fakes::FakeSurface;
+use ngterm_host::fakes::{FakeSessionHost, FakeSurface};
 use uuid::Uuid;
 
-use super::live::{begin_restart, finish_restart_as, live_with};
+use super::live::{begin_restart, finish_restart_as, install, live_with, resources};
 use super::recent::persistent_core;
 use super::{short_tempdir, wire};
 use crate::Core;
@@ -300,6 +301,74 @@ fn the_exit_code_of_a_shell_that_a_restore_started_closes_the_row() {
     }
     // it can still run the command from before the launch
     assert!(restored_row_is_kept(RestoreMode::Live, Some(PIN), true));
+}
+
+/// Attaches the left pane of the row `id` again, as a frontend does after it opens the window; the token of the pane.
+fn attach(core: &mut Core, window: Uuid, id: Uuid) -> String {
+    let session = core.library_mut().store_mut(window).unwrap().session_mut(id).unwrap();
+    let token = wire(session.pane_identity);
+    session.surface.replace(Box::new(FakeSurface::new(&token)));
+    core.wake_session(id);
+    let seed = core.request_pane_spawn(id, &token).unwrap();
+    assert!(seed.live);
+    token
+}
+
+#[test]
+fn a_window_opened_again_still_knows_how_its_live_panes_started() {
+    for (survived, kept) in [(false, false), (true, true)] {
+        let mut run = Run::new();
+        let (id, window) = (run.agents[0], run.window);
+        let (host, resources) = (Arc::new(FakeSessionHost::new()), resources());
+        install(&mut run.core, &host, resources.path(), RestoreMode::Live);
+        let session = run
+            .core
+            .library_mut()
+            .store_mut(window)
+            .unwrap()
+            .session_mut(id)
+            .unwrap();
+        session.was_restored = true;
+        session.restore.pending_command = Some(PIN.to_owned());
+        if survived {
+            host.set_record(&daemon_name(session.pane_identity), Some(0), Some(100), None);
+        }
+        run.core.run_live_launch();
+        attach(&mut run.core, window, id);
+
+        run.core.library_mut().new_window(None);
+        run.core.close_window(window);
+        let _ = run.core.commit();
+        run.core.open_window(window);
+        let token = attach(&mut run.core, window, id);
+        run.end(id, &token, ProgramEnd::Exited(143));
+        assert_eq!(run.next().rows().contains(&id), kept, "survived: {survived}");
+    }
+}
+
+#[test]
+fn a_live_session_that_was_lost_does_not_tell_how_the_next_one_started() {
+    let mut run = Run::new();
+    let (id, window) = (run.agents[0], run.window);
+    let (host, resources) = (Arc::new(FakeSessionHost::new()), resources());
+    install(&mut run.core, &host, resources.path(), RestoreMode::Live);
+    run.core.run_live_launch();
+    let token = attach(&mut run.core, window, id);
+    assert!(run.core.pane_lost(id, &token));
+    let timers = run.core.commit().pending_closes;
+    run.core.finalize_pending_close(timers[0]);
+
+    let session = run
+        .core
+        .library_mut()
+        .store_mut(window)
+        .unwrap()
+        .session_mut(id)
+        .unwrap();
+    session.restore.pending_command = Some(PIN.to_owned());
+    let token = attach(&mut run.core, window, id);
+    run.end(id, &token, ProgramEnd::Exited(143));
+    assert!(!run.next().rows().contains(&id));
 }
 
 #[test]

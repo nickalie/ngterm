@@ -666,7 +666,7 @@ fn pane_hold(library: &WindowLibrary, key: Uuid) -> PaneHold {
 }
 
 /// The spawn key of `session`'s pane `role`: its pane identity.
-fn pane_key(session: &Session, role: StatusPane) -> Option<Uuid> {
+pub(crate) fn pane_key(session: &Session, role: StatusPane) -> Option<Uuid> {
     match role {
         StatusPane::Left => Some(session.pane_identity),
         StatusPane::Right => session.split_pane_identity,
