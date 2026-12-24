@@ -1,0 +1,23 @@
+A file drag from the system counts as mouse input (GPUI patch for each drop target of ngterm-gpui: a pane, its cover,
+the sidebar, a page that accepts files). GPUI has no hover while a key press is the last input, and a drop target and
+its `drag_over` style need the hover. The system sends no mouse move during a drag, because the source of the drag
+holds the pointer. Thus GPUI lost a drop after a key press. The enter, the move and the drop of a file drag now count
+as mouse input. The exit and the end of a drag do not change the last input, and thus not the `focus_visible` style.
+scripts/vendor-gpui.sh applies this after 0008.
+
+diff -ruN a/src/window.rs b/src/window.rs
+--- a/src/window.rs
++++ b/src/window.rs
+@@ -6188,6 +6188,12 @@
+         self.last_input_modality = match &event {
+             PlatformInput::KeyDown(_) => InputModality::Keyboard,
+             PlatformInput::MouseMove(_) | PlatformInput::MouseDown(_) => InputModality::Mouse,
++            // The system sends no mouse move during a file drag, and a drop target needs the hover.
++            PlatformInput::FileDrop(
++                FileDropEvent::Entered { .. }
++                | FileDropEvent::Pending { .. }
++                | FileDropEvent::Submit { .. },
++            ) => InputModality::Mouse,
+             PlatformInput::Touch(_) => InputModality::Touch,
+             _ => self.last_input_modality,
+         };

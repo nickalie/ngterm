@@ -6,9 +6,10 @@ Each runs as a child process of its own (`python -m agterm_conformance.x11_trans
 does the reader of what the app copied:
 
 - `ClipboardOwner(display, offers)` owns CLIPBOARD and answers each request until it is closed.
-- `drop_files(display, x, y, paths)` warps the pointer to the root point (x, y), where the receiver reads the drop's
-  position, finds the XdndAware window under it, and goes through enter, position, the receiver's read of the data,
-  drop and the receiver's finish.
+- `drop_files(display, x, y, paths)` grabs the pointer, as the source of a drag does, so that the receiver gets no
+  motion of it. It then warps the pointer to the root point (x, y), where the receiver reads the drop's position, finds
+  the XdndAware window under it, and goes through enter, position, the receiver's read of the data, drop and the
+  receiver's finish.
 - `read_clipboard(display, target)` asks CLIPBOARD's owner for `target`, as a program that pastes does.
 
 All use python-xlib, which the atspi driver already needs."""
@@ -236,6 +237,12 @@ def _drop(args: Sequence[str]) -> None:
     offers = {URI_LIST: uri_list(paths)}
     source = root.create_window(0, 0, 1, 1, 0, X.CopyFromParent)
     source.set_selection_owner(display.intern_atom("XdndSelection"), X.CurrentTime)
+    grabbed = root.grab_pointer(
+        False, X.PointerMotionMask | X.ButtonReleaseMask, X.GrabModeAsync, X.GrabModeAsync, X.NONE, X.NONE,
+        X.CurrentTime,
+    )
+    if grabbed != X.GrabSuccess:
+        raise SystemExit(f"could not grab the pointer: {grabbed}")
     root.warp_pointer(x, y)
     display.sync()
     target = _aware_window_at(display, root, x, y)

@@ -120,6 +120,18 @@ def test_files_dropped_on_a_pane_insert_their_paths_shell_escaped(launch, ui_for
     ctl.wait_text(sid, re.escape(f"{_escaped(spaced)} {folder}"))
 
 
+def test_files_dropped_after_a_key_press_insert_their_paths(launch, ui_for, tmp_path):
+    """The drag source holds the pointer: the window gets no mouse move between the key and the drop."""
+    ctl = launch()
+    ui = ui_for(ctl)
+    spaced, _ = _files(tmp_path)
+    sid = _shell(ctl)
+    ui.type_text("typed-first ")
+    ctl.wait_text(sid, "typed-first")
+    _drop(ui, ctl, [spaced])
+    ctl.wait_text(sid, re.escape(f"typed-first {_escaped(spaced)}"))
+
+
 @pytest.mark.covers("session.paste")
 @pytest.mark.requires(
     "private-clipboard",

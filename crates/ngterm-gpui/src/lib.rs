@@ -15,6 +15,8 @@ pub mod dashboard;
 pub mod deck;
 #[cfg(target_os = "linux")]
 pub mod external_texture;
+#[cfg(test)]
+mod file_drop_tests;
 pub mod folder_chooser;
 pub mod global_hotkey;
 pub mod html_overlay;
