@@ -265,10 +265,19 @@ class Machine:
         wait_until(lambda: self.pin(sid) is None, timeout=15)
         self.at_shell(sid)
 
-    def at_shell(self, sid):
+    def at_shell(self, sid, pane="left"):
+        """Types a line until the shell of the pane prints it: one typed before a new shell is there is lost."""
         word = f"{time.monotonic_ns()}"
-        assert_ok(self.ctl.request("session.type", sid, text=f"printf '%s%s\\n' SH {word}\n"))
-        self.ctl.wait_text(sid, rf"(?m)^SH{word}$")
+
+        def printed():
+            if not self.ctl.request("session.type", sid, text=f"printf '%s%s\\n' SH {word}\n", pane=pane).ok:
+                return False
+            try:
+                return self.ctl.wait_text(sid, rf"(?m)^SH{word}$", timeout=1, pane=pane)
+            except AssertionError:
+                return False
+
+        wait_until(printed, timeout=15)
 
     def running(self, skip):
         """The session, pane, agent and conversation of each start after the first `skip`."""
@@ -780,24 +789,21 @@ def test_each_pane_of_a_split_that_a_shutdown_ended_comes_back(machine):
         codex = machine.start(sid, "codex", "right")
         return sid, (claude, codex), directories, int(shell.read_text())
 
-    def user_ends(sid, pane):
-        # the left pane is the only one after the end of the other
-        assert_ok(machine.ctl.request("session.type", sid, text="/exit\n", pane=pane))
-
     def one_pane(*sids):
         machine.ctl.wait_tree(lambda tree: not any(find_session(tree, sid).get("hasSplit") for sid in sids))
 
     both, right, left = rows = [split(name) for name in ("both", "right", "left")]
     pids = dict(zip([row[1][0] for row in rows], machine.pids()[::2], strict=True))
-    # the first ends: a signal ends the left pane of `both` and of `left`, and the user the one of `right`
+    # the user ends the left agent of `right` and the right one of `left`, before the time limit of the shutdown starts
+    assert_ok(machine.ctl.request("session.type", right[0], text="/exit\n", pane="left"))
+    assert_ok(machine.ctl.request("session.type", left[0], text="/exit\n", pane="right"))
+    one_pane(right[0])
+    machine.at_shell(left[0], "right")
     machine.end([pids[both[1][0]], pids[left[1][0]]], signal.SIGTERM)
-    user_ends(right[0], "left")
-    one_pane(*(row[0] for row in rows))
-    # the second ends: the right pane, which is the left one now
+    one_pane(both[0], left[0])
+    # the last pane of each row, which is the left one now
     machine.end([both[3], right[3]], signal.SIGKILL)
-    user_ends(left[0], "left")
-    machine.at_shell(left[0])
-    assert_ok(machine.ctl.request("session.type", left[0], text="exit\n"))
+    assert_ok(machine.ctl.request("session.type", left[0], text="exit\n", pane="left"))
     wait_until(lambda: machine.rows().isdisjoint(row[0] for row in rows), timeout=10)
 
     before = machine.reboot(signal.SIGTERM)
@@ -826,10 +832,13 @@ def test_a_parent_and_its_companion_that_a_shutdown_ended_come_back(machine):
     machine.show(companion)
     second = machine.ready(companion, "codex", count)
 
-    machine.end(machine.pids(), signal.SIGTERM)
-    wait_until(lambda: companion not in machine.rows(), timeout=10)
+    claude, codex = machine.pids()
     machine.show(parent)
+    # the parent gets a new shell only while it has a companion
+    machine.end([claude], signal.SIGTERM)
     machine.at_shell(parent)
+    machine.end([codex], signal.SIGTERM)
+    wait_until(lambda: companion not in machine.rows(), timeout=10)
     before = machine.reboot(signal.SIGTERM)
     for sid in (parent, companion):
         machine.show(sid)
