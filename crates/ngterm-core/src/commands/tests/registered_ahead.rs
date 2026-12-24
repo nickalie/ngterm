@@ -1,12 +1,11 @@
 //! The commands of v0.46 and v0.47 whose feature is not in this build yet: each refuses by name, whatever its target and
 //! arguments (Swift's `everyCommandIsAnsweredWhateverItsArguments`), and changes nothing.
 
-use ngterm_proto::command::{AskCmd, EventsCmd, QuestionCmd, SidebarCmd};
+use ngterm_proto::command::{AskCmd, EventsCmd, QuestionCmd};
 
 use super::*;
 
-const AHEAD: [Command; 4] = [
-    Command::Sidebar(SidebarCmd::WorkspaceWeight),
+const AHEAD: [Command; 3] = [
     Command::Ask(AskCmd::Agent),
     Command::Question(QuestionCmd::Answer),
     Command::Question(QuestionCmd::Presence),

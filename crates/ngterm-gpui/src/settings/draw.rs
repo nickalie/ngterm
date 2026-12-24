@@ -215,11 +215,13 @@ fn render_section(section: Section, view: &SettingsView, look: &Look) -> AnyElem
         title,
         items,
         columns,
+        leading,
         trailing,
         fill,
     } = section;
     let rows: Vec<AnyElement> = if columns > 1 {
-        let rows = paired(items, fill, view, look);
+        let rows = singles(leading, Vec::new(), view, look);
+        let rows = paired(items, fill, rows, view, look);
         singles(trailing, rows, view, look)
     } else {
         singles(items, Vec::new(), view, look)
@@ -261,10 +263,15 @@ fn singles(items: Vec<Item>, mut rows: Vec<AnyElement>, view: &SettingsView, loo
     rows
 }
 
-/// Two controls per row around a divider; an odd last item pairs with the optional fill (upstream's `twoColumnSection`).
-fn paired(items: Vec<Item>, mut fill: Option<Item>, view: &SettingsView, look: &Look) -> Vec<AnyElement> {
+/// Two controls per row around a divider, after `rows`; an odd last item pairs with the optional fill (upstream's `twoColumnSection`).
+fn paired(
+    items: Vec<Item>,
+    mut fill: Option<Item>,
+    mut rows: Vec<AnyElement>,
+    view: &SettingsView,
+    look: &Look,
+) -> Vec<AnyElement> {
     let mut items = items.into_iter();
-    let mut rows = Vec::new();
     while let Some(first) = items.next() {
         let second = items.next().or_else(|| fill.take());
         let line = !rows.is_empty();
@@ -297,6 +304,12 @@ fn row(item: Item, view: &SettingsView, look: &Look) -> AnyElement {
     } = item;
     // a picker's shown value gives way before its label does: in a paired half a long font or theme name truncates
     let picker = matches!(control, Control::Picker(_));
+    // a stepper's label takes the slack of the row, so in a paired half it stays on one line
+    let gap = if matches!(control, Control::Stepper { .. }) {
+        2.
+    } else {
+        12.
+    };
     let label = div()
         .when(picker, gpui_kit::Styled::flex_none)
         .when(!picker, |label| label.flex_1().min_w(px(0.)))
@@ -337,7 +350,7 @@ fn row(item: Item, view: &SettingsView, look: &Look) -> AnyElement {
             .flex()
             .flex_row()
             .items_center()
-            .gap(px(12.))
+            .gap(px(gap))
             .child(label)
             .child(control),
     )

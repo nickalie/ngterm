@@ -80,6 +80,7 @@ fn a_controls_default_value_is_stored_as_nil() {
         appearance(AppearanceChange::SidebarBackgroundShift(5)),
         appearance(AppearanceChange::SidebarFontSize(13.0)),
         appearance(AppearanceChange::SidebarDensity(SidebarDensity::Default)),
+        appearance(AppearanceChange::SidebarWorkspaceWeight(SidebarWorkspaceWeight::Medium)),
         appearance(AppearanceChange::InterfaceFontSize(13.0)),
         appearance(AppearanceChange::InactivePaneMute(5)),
         SettingsChange::Notifications(NotificationsChange::Banners(true)),
@@ -156,6 +157,17 @@ fn the_sidebar_density_stores_compact_and_removes_the_key_for_the_default() {
     let mut standard = compact;
     appearance(AppearanceChange::SidebarDensity(SidebarDensity::Default)).apply_to(&mut standard);
     assert_eq!(standard.sidebar_density, None);
+}
+
+#[test]
+fn the_workspace_weight_stores_its_raw_name_and_removes_the_key_for_medium() {
+    let bold = applied([appearance(AppearanceChange::SidebarWorkspaceWeight(
+        SidebarWorkspaceWeight::Bold,
+    ))]);
+    assert_eq!(bold.sidebar_workspace_weight.as_deref(), Some("bold"));
+    let mut medium = bold;
+    appearance(AppearanceChange::SidebarWorkspaceWeight(SidebarWorkspaceWeight::Medium)).apply_to(&mut medium);
+    assert_eq!(medium.sidebar_workspace_weight, None);
 }
 
 /// Upstream's `setIgnoreReduceTransparency($0 ? true : nil)`: on is stored, off removes the key.

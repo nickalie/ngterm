@@ -161,6 +161,7 @@ fn every_upstream_control_id_names_a_row() {
         "settings-sidebar-shift",
         "settings-sidebar-font-size",
         "settings-sidebar-density",
+        "settings-sidebar-workspace-weight",
         "settings-interface-font-size",
         "settings-inactive-pane-mute",
         "settings-auto-hide-inactive-sidebars",
@@ -230,7 +231,7 @@ fn only_interface_and_appearance_pair_their_rows() {
         for section in tab.sections(&shown, &catalogs) {
             let paired = match tab {
                 Tab::Interface => matches!(section.title, Some("Title Bar" | "Sidebar")),
-                Tab::Appearance => section.title == Some("Terminal"),
+                Tab::Appearance => matches!(section.title, Some("Terminal" | "Window")),
                 _ => false,
             };
             let expected = if paired { 2 } else { 1 };
@@ -1602,7 +1603,7 @@ fn assert_appearance_fits(h: &mut Harness, cx: &mut VisualTestContext, case: &st
     );
 }
 
-/// Upstream's `testSidebarDensityPickerPersistsAndTheAppearanceTabFits`: the picker sits under Sidebar font size,
+/// Upstream's `testSidebarDensityPickerPersistsAndTheAppearanceTabFits`: the picker shares the row of Sidebar font size,
 /// picks Compact into `settings.json` and Default out of it again, and the Appearance tab shows its last control
 /// without scrolling whether or not the theme follows the system (which adds the other side's picker and its hint).
 #[gpui_kit::test]
@@ -1618,9 +1619,16 @@ fn the_sidebar_density_picker_persists_and_the_appearance_tab_fits(cx: &mut Test
     let font_size = bounds(cx, "settings-sidebar-font-size");
     let picker = bounds(cx, "settings-sidebar-density");
     let palette = bounds(cx, "settings-interface-font-size");
+    let weight = bounds(cx, "settings-sidebar-workspace-weight");
     assert!(
-        font_size.bottom() <= picker.origin.y && picker.bottom() <= palette.origin.y,
-        "under Sidebar font size"
+        font_size.right() <= picker.origin.x
+            && picker.origin.y < font_size.bottom()
+            && font_size.origin.y < picker.bottom(),
+        "beside Sidebar font size: {font_size:?} {picker:?}"
+    );
+    assert!(
+        picker.bottom() <= weight.origin.y && weight.bottom() <= palette.origin.y,
+        "the name weight has the next row: {weight:?}"
     );
     assert_eq!(h.item(cx, "settings-sidebar-density"), Some(Shown::Row(Some(0))));
 
@@ -1648,6 +1656,34 @@ fn the_sidebar_density_picker_persists_and_the_appearance_tab_fits(cx: &mut Test
     h.settle(cx);
     assert!(cx.debug_bounds("settings-theme-dark-hint").is_none());
     assert_appearance_fits(&mut h, cx, "not following");
+}
+
+#[gpui_kit::test]
+fn the_workspace_weight_picker_persists_and_medium_removes_the_key(cx: &mut TestAppContext) {
+    let (mut h, cx) = harness(cx, AppSettings::default());
+    h.tab(cx, Tab::Appearance);
+    let id = "settings-sidebar-workspace-weight";
+    assert_eq!(h.item(cx, id), Some(Shown::Row(Some(2))));
+
+    let page = bounds(cx, "settings-page");
+    click(cx, id);
+    h.settle(cx);
+    // the window's bottom edge moves the menu under the pointer, which then selects a row of its own
+    cx.simulate_mouse_move(page.origin, None, gpui_kit::Modifiers::default());
+    h.settle(cx);
+    cx.simulate_keystrokes("down down down down down enter");
+    h.settle(cx);
+    assert_eq!(h.stored().sidebar_workspace_weight.as_deref(), Some("bold"));
+    assert_eq!(h.item(cx, id), Some(Shown::Row(Some(4))));
+
+    click(cx, id);
+    h.settle(cx);
+    cx.simulate_mouse_move(page.origin, None, gpui_kit::Modifiers::default());
+    h.settle(cx);
+    cx.simulate_keystrokes("down down down enter");
+    h.settle(cx);
+    assert_eq!(h.stored().sidebar_workspace_weight, None);
+    assert_eq!(h.item(cx, id), Some(Shown::Row(Some(2))));
 }
 
 /// A long font or theme name truncates in its paired half: the row's label stays whole and the picker stays inside

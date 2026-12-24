@@ -4,11 +4,11 @@
 //! `WorkspaceSidebar+RowRendering.swift` `makeCell`, `SidebarRowViews.swift` `BadgeView`, `WindowContentView.swift`
 //! `bottomBar`), with the compact density's trims (upstream's `SidebarDensity`).
 
-use gpui_kit::Hsla;
+use gpui_kit::{FontWeight, Hsla};
 use ngterm_core::chrome::{ChromeColors, Rgb};
 use ngterm_core::model::{SidebarTint, TintColor, TintPart, TintValue};
 use ngterm_core::persist::AppSettings;
-use ngterm_core::persist::settings::{InterfaceElement, SidebarDensity};
+use ngterm_core::persist::settings::{InterfaceElement, SidebarDensity, SidebarWorkspaceWeight};
 
 pub use crate::chrome::color;
 
@@ -96,12 +96,13 @@ impl Metrics {
     }
 }
 
-/// The sidebar's colors, text size and row spacing.
+/// The sidebar's colors, text size, row spacing and the weight of its workspace names.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct Look {
     pub colors: ChromeColors,
     pub font_size: f32,
     pub density: SidebarDensity,
+    pub workspace_weight: SidebarWorkspaceWeight,
     /// Workspace rows draw their disclosure chevron and reserve its strip (the `workspaceChevrons` interface element).
     pub chevrons: bool,
     /// The list is the flat or plain flagged list (upstream's `listsSessionsFlat`): no workspace rows, no strip.
@@ -114,6 +115,7 @@ impl Default for Look {
             colors: crate::chrome::default_colors(),
             font_size: DEFAULT_FONT_SIZE,
             density: SidebarDensity::Default,
+            workspace_weight: SidebarWorkspaceWeight::Medium,
             chevrons: true,
             flat: false,
         }
@@ -122,13 +124,14 @@ impl Default for Look {
 
 impl Look {
     /// The look of the chrome's `colors` (the window's, [`crate::chrome::current`]) under `settings`: the rows' text
-    /// size, density and whether workspace rows show their chevron.
+    /// size, density, the weight of the workspace names and whether workspace rows show their chevron.
     #[must_use]
     pub fn of(colors: ChromeColors, settings: &AppSettings) -> Self {
         Self {
             colors,
             font_size: font_size(settings.sidebar_font_size),
             density: settings.effective_sidebar_density(),
+            workspace_weight: settings.effective_sidebar_workspace_weight(),
             chevrons: !settings.is_interface_element_hidden(InterfaceElement::WorkspaceChevrons),
             flat: false,
         }
@@ -157,6 +160,21 @@ impl Look {
     #[must_use]
     pub fn row_height(&self) -> f32 {
         self.font_size + self.metrics().row_padding
+    }
+
+    /// The weight a row's name is drawn in: the setting's for a `workspace` row, the regular one for a session.
+    #[must_use]
+    pub fn name_weight(&self, workspace: bool) -> FontWeight {
+        if !workspace {
+            return FontWeight::NORMAL;
+        }
+        match self.workspace_weight {
+            SidebarWorkspaceWeight::Light => FontWeight::LIGHT,
+            SidebarWorkspaceWeight::Regular => FontWeight::NORMAL,
+            SidebarWorkspaceWeight::Medium => FontWeight::MEDIUM,
+            SidebarWorkspaceWeight::Semibold => FontWeight::SEMIBOLD,
+            SidebarWorkspaceWeight::Bold => FontWeight::BOLD,
+        }
     }
 
     /// The divider's line: the chrome text at low opacity.

@@ -676,9 +676,9 @@ interface for it.
 **Conformance:** the 5 weights, the refusal string, `tree.sidebarWorkspaceWeight`, id
 `settings-sidebar-workspace-weight`; `since("0.47.1")`.
 
-- [ ] `sidebar workspace-weight light|regular|medium|semibold|bold` and the setting change the workspace names at
+- [x] `sidebar workspace-weight light|regular|medium|semibold|bold` and the setting change the workspace names at
   once.
-- [ ] Checks: `cargo test` and clippy for `ngterm-core`, `ngterm-gpui`, `ngterm-ctl`; new tests for the new code, with
+- [x] Checks: `cargo test` and clippy for `ngterm-core`, `ngterm-gpui`, `ngterm-ctl`; new tests for the new code, with
   the Swift cases named above; the conformance cases of the Conformance line; the Windows and macOS jobs of CI for the
   code that is different on these OSes.
 

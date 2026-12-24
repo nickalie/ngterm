@@ -21,12 +21,13 @@
 use std::rc::Rc;
 
 use crate::chrome::button::Button as ChromeButton;
+use gpui_kit::component::ActiveTheme as _;
 use gpui_kit::component::input::{Escape, Input};
 use gpui_kit::component::menu::{ContextMenuExt as _, PopupMenu, PopupMenuItem};
 use gpui_kit::component::tooltip::Tooltip;
 use gpui_kit::{
     AnyElement, App, AppContext as _, ClickEvent, Context, CursorStyle, DismissEvent, DragMoveEvent, ElementId,
-    EmptyView, EntityId, ExternalPaths, FontWeight, HighlightStyle, Hsla, InteractiveElement as _, IntoElement,
+    EmptyView, EntityId, ExternalPaths, Font, FontWeight, HighlightStyle, Hsla, InteractiveElement as _, IntoElement,
     MouseButton, ParentElement as _, Render, SharedString, StatefulInteractiveElement as _, Styled as _, StyledText,
     WeakEntity, Window, deferred, div, prelude::FluentBuilder as _, px, rgb,
 };
@@ -376,6 +377,16 @@ impl Sidebar {
             .into_any_element()
     }
 
+    /// The font of a row's name. GPUI's virtual system family loses the weight where it falls back, as on Linux, so
+    /// this names the family the theme found behind it.
+    pub(super) fn name_font(&self, workspace: bool, window: &Window, cx: &App) -> Font {
+        Font {
+            family: cx.theme().font_family.clone(),
+            weight: self.look.name_weight(workspace),
+            ..window.text_style().font()
+        }
+    }
+
     /// The name, or the rename field while this row is renamed; the full name shows on hover only while the row is too
     /// narrow for it; a hidden icon's connection notice and a shown progress report also show when the name fits
     /// (upstream's `updateNameTooltip`).
@@ -405,13 +416,9 @@ impl Sidebar {
                 .into_any_element();
         }
         let workspace = row.is_workspace();
-        let weight = if workspace {
-            FontWeight::MEDIUM
-        } else {
-            FontWeight::NORMAL
-        };
+        let font = self.name_font(workspace, window, cx);
         let label: SharedString = row.label.clone().into();
-        let truncated = text_width(window, &label, self.look.font_size, weight) > available;
+        let truncated = text_width(window, &label, self.look.font_size, font.clone()) > available;
         let row_id = if workspace { "workspace-row" } else { "session-row" };
         // a companion's name is the row's value, so its role goes in the label (upstream's accessibility label)
         let companion = matches!(row.group(), RowGroup::Companion { .. });
@@ -437,7 +444,7 @@ impl Sidebar {
             .overflow_hidden()
             .whitespace_nowrap()
             .text_ellipsis()
-            .font_weight(weight)
+            .font(font)
             .text_color(ink)
             .child(match row.search.matched.clone() {
                 Some(range) => StyledText::new(label.clone())
@@ -875,17 +882,20 @@ fn trailing_width(window: &Window, row: &SidebarRow, status: bool, add: bool) ->
     }
     if row.badge > 0 {
         let text = badge_text(row.badge);
-        let capsule =
-            (text_width(window, &text.into(), BADGE_FONT_SIZE, FontWeight::BOLD) + BADGE_TEXT_ROOM).max(BADGE_HEIGHT);
+        let bold = Font {
+            weight: FontWeight::BOLD,
+            ..window.text_style().font()
+        };
+        let capsule = (text_width(window, &text.into(), BADGE_FONT_SIZE, bold) + BADGE_TEXT_ROOM).max(BADGE_HEIGHT);
         width += capsule + BADGE_GAP;
     }
     width
 }
 
-/// `text`'s width in the window's font at `size` and `weight`.
-fn text_width(window: &Window, text: &SharedString, size: f32, weight: FontWeight) -> f32 {
+/// `text`'s width in `font` at `size`.
+fn text_width(window: &Window, text: &SharedString, size: f32, font: Font) -> f32 {
     let mut run = window.text_style().to_run(text.len());
-    run.font.weight = weight;
+    run.font = font;
     let line = window.text_system().shape_line(text.clone(), px(size), &[run], None);
     f32::from(line.width)
 }

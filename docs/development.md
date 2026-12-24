@@ -602,6 +602,11 @@ and how this build does it where the OS matters:
 - Sidebar (v0.41): a compact density (`sidebar density default|compact|toggle`, tree `sidebarDensity`, Settings ▸
   Appearance ▸ Sidebar density); a Workspace chevrons setting, with Collapse/Expand Workspace on the workspace row menu;
   the palette's Move Session rows act on the live selection.
+- Workspace name weight (v0.47.1): `sidebar workspace-weight light|regular|medium|semibold|bold`, tree
+  `sidebarWorkspaceWeight` and Settings ▸ Appearance ▸ Workspace name weight set how heavy each window's sidebar draws
+  its workspace names. Medium is the default, and regular is the weight of the session names. A font without the weight
+  shows its nearest one. GPUI on Linux draws a variable font (Adwaita Sans) in its default weight alone, so there the
+  names keep one weight.
 - Live panes (v0.41) start the shell the ghostty config's `command` names in place of the login shell: zsh and fish
   as upstream, bash and PowerShell too (`pwsh.exe` or `powershell.exe` on Windows). The quit-time capture of what Live
   panes run gives a slow session server 300 ms.

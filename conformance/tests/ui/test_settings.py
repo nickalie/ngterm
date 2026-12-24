@@ -490,6 +490,30 @@ def test_sidebar_density_picker_persists(seeded, ui_for, adapter):
     wait_until(lambda: "sidebarDensity" not in _settings(seeded))
 
 
+@pytest.mark.since("0.47.1")
+@pytest.mark.covers("ui:settings-sidebar-workspace-weight")
+def test_workspace_weight_picker_persists(seeded, ui_for, adapter):
+    def value(text):
+        return {"value": text} if adapter.has("ui-string-values") else {}
+
+    picker = "settings-sidebar-workspace-weight"
+    ui = ui_for(seeded)
+    _open(ui, "Appearance")
+    ui.find(picker, role="popup", **value("Medium (default)"))
+    _choose(ui, "Appearance", picker, "Bold")
+    try:
+        wait_until(lambda: _settings(seeded).get("sidebarWorkspaceWeight") == "bold")
+        ui.find(picker, role="popup", **value("Bold"))
+        assert seeded.tree()["tree"]["sidebarWorkspaceWeight"] == "bold"
+    finally:
+        _choose(ui, "Appearance", picker, "Medium (default)")
+    # medium is stored as no key at all
+    wait_until(lambda: "sidebarWorkspaceWeight" not in _settings(seeded))
+
+
+test_workspace_weight_picker_persists_below_the_level = ported_ahead(test_workspace_weight_picker_persists)
+
+
 @pytest.mark.since("0.42.0")
 @pytest.mark.covers("ui:settings-badge-reset")
 def test_badge_reset_picker_persists(seeded, ui_for, adapter):

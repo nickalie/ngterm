@@ -1,7 +1,7 @@
 //! Appearance: Terminal (font, size, cursor, the theme pickers) and Window (toolbar, translucency, the sidebar's tint,
-//! text size and density, the palette's text size, the inactive-pane mute) (upstream's `AppearanceSettingsView`).
+//! text size and density, the weight of its workspace names, the palette's text size, the inactive-pane mute) (upstream's `AppearanceSettingsView`).
 
-use ngterm_core::persist::settings::{CursorStyle, SidebarDensity, ToolbarMode};
+use ngterm_core::persist::settings::{CursorStyle, SidebarDensity, SidebarWorkspaceWeight, ToolbarMode};
 use ngterm_core::settings_model::{
     AppearanceChange, DEFAULT_FONT_SIZE, FONT_SIZE_RANGE, INTERFACE_FONT_SIZE_RANGE, SIDEBAR_FONT_SIZE_RANGE,
     SettingsChange,
@@ -28,7 +28,7 @@ pub fn sections(snapshot: &Snapshot, catalogs: &Catalogs) -> Vec<Section> {
         section.items.push(picker);
         section = section.fill(hint);
     }
-    vec![section, Section::new("Window", window(snapshot))]
+    vec![section, window(snapshot)]
 }
 
 fn terminal(snapshot: &Snapshot, catalogs: &Catalogs) -> Vec<Item> {
@@ -160,11 +160,12 @@ pub fn translucency_hint(system: bool, ignoring: bool) -> &'static str {
     }
 }
 
-fn window(snapshot: &Snapshot) -> Vec<Item> {
+/// The Window section: the sidebar's text size and density share a row, as upstream lays them out (#1249).
+fn window(snapshot: &Snapshot) -> Section {
     let settings = &snapshot.settings;
     let translucent = settings.background_opacity.unwrap_or(1.0) < 1.0;
     let ignoring = settings.ignore_reduce_transparency == Some(true);
-    vec![
+    let chrome = vec![
         picker(
             "settings-toolbar-mode",
             "Toolbar",
@@ -191,6 +192,8 @@ fn window(snapshot: &Snapshot) -> Vec<Item> {
             translucency_hint(snapshot.reduce_transparency, ignoring),
         ),
         SliderKey::SidebarShift.item("Sidebar Tint", settings),
+    ];
+    let sidebar_rows = vec![
         stepper(
             "settings-sidebar-font-size",
             "Sidebar font size",
@@ -208,6 +211,18 @@ fn window(snapshot: &Snapshot) -> Vec<Item> {
             &settings.effective_sidebar_density(),
             |density| change(AppearanceChange::SidebarDensity(density)),
         ),
+    ];
+    let texts = vec![
+        picker(
+            "settings-sidebar-workspace-weight",
+            "Workspace name weight",
+            &SidebarWorkspaceWeight::ALL
+                .iter()
+                .map(|weight| (weight.display_name(), *weight))
+                .collect::<Vec<_>>(),
+            &settings.effective_sidebar_workspace_weight(),
+            |weight| change(AppearanceChange::SidebarWorkspaceWeight(weight)),
+        ),
         stepper(
             "settings-interface-font-size",
             "Palette and switcher font size",
@@ -216,5 +231,9 @@ fn window(snapshot: &Snapshot) -> Vec<Item> {
             |size| change(AppearanceChange::InterfaceFontSize(size)),
         ),
         SliderKey::InactivePaneMute.item("Inactive pane and backdrop mute", settings),
-    ]
+    ];
+    Section::new("Window", sidebar_rows)
+        .two_columns()
+        .leading(chrome)
+        .trailing(texts)
 }

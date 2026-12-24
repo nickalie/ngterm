@@ -8,6 +8,7 @@ import time
 import pytest
 from agterm_conformance.loopback_ssh import loopback_stays_a_remote
 from agterm_conformance.match import assert_absent, assert_error, assert_ok, find_session, session_ids, window_ids
+from agterm_conformance.ported_ahead import ported_ahead
 from agterm_conformance.recording_program import RecordingProgram
 from agterm_conformance.wait import wait_remotes
 
@@ -465,3 +466,8 @@ def test_the_workspace_weight_is_set_and_read_back(ctl):
                          f"invalid workspace weight: {named}, want light|regular|medium|semibold|bold")
     finally:
         assert_ok(ctl.request("sidebar.workspace-weight", mode=before))
+
+
+test_the_workspace_weight_is_set_and_read_back_below_the_level = ported_ahead(
+    test_the_workspace_weight_is_set_and_read_back
+)

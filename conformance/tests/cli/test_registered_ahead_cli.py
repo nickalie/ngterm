@@ -105,10 +105,7 @@ def test_help_lists_the_v047_subcommands_and_options(cli):
 
 @pytest.mark.parametrize(
     ("argv", "command", "stdin"),
-    [
-        *UNBUILT_EVERYWHERE,
-        pytest.param(["sidebar", "workspace-weight", "bold"], "sidebar.workspace-weight", None, id="workspace-weight"),
-    ],
+    UNBUILT_EVERYWHERE,
 )
 def test_a_command_registered_ahead_of_its_feature_is_refused_by_name(cli, ctl, row, argv, command, stdin):
     before = _holds(ctl)

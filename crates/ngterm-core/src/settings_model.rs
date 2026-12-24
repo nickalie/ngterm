@@ -18,7 +18,8 @@ use crate::model::{AgentStatus, StatusReset, StatusShape};
 use crate::persist::RestoreMode;
 use crate::persist::settings::{
     AppSettings, AutoFollowAttention, CursorStyle, DockBounce, FlaggedViewLayout, InputSourceMode, InterfaceElement,
-    LinkOpenMode, NewSessionDirectory, NewSessionPlacementSetting, SessionInfoDisplay, SidebarDensity, ToolbarMode,
+    LinkOpenMode, NewSessionDirectory, NewSessionPlacementSetting, SessionInfoDisplay, SidebarDensity,
+    SidebarWorkspaceWeight, ToolbarMode,
 };
 use crate::quick_metrics::SIZE_PERCENT_CHOICES;
 use crate::theme::DEFAULT_LIGHT_THEME;
@@ -118,6 +119,7 @@ pub enum AppearanceChange {
     SidebarBackgroundShift(i64),
     SidebarFontSize(f64),
     SidebarDensity(SidebarDensity),
+    SidebarWorkspaceWeight(SidebarWorkspaceWeight),
     InterfaceFontSize(f64),
     InactivePaneMute(i64),
 }
@@ -335,6 +337,10 @@ impl AppearanceChange {
             Self::SidebarDensity(density) => {
                 settings.sidebar_density =
                     unless_default(density, SidebarDensity::Default).map(|density| density.raw().to_owned());
+            }
+            Self::SidebarWorkspaceWeight(weight) => {
+                settings.sidebar_workspace_weight =
+                    unless_default(weight, SidebarWorkspaceWeight::Medium).map(|weight| weight.raw().to_owned());
             }
             Self::InterfaceFontSize(size) => {
                 if let Some(size) = stepped(size, &INTERFACE_FONT_SIZE_RANGE) {

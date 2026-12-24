@@ -1,13 +1,14 @@
 """The subcommands and options upstream added from v0.46.0 to v0.47.2 (`session progress`, `sidebar workspace-weight`,
 `keymap check`, `remote list`, `phone`, `question`, `session close --expect-companions`, `ask --agent-question`), for
 their help and for what each refuses before anything is sent. `session close --expect-companions` also runs against the
-app, for what it closes and what the app refuses. `phone` runs only for its help and its parse errors: a real run reads
-and writes the ssh files of the user."""
+app, for what it closes and what the app refuses, and so does `sidebar workspace-weight`, for what it sets. `phone`
+runs only for its help and its parse errors: a real run reads and writes the ssh files of the user."""
 
 import re
 
 import pytest
 from agterm_conformance.match import assert_ok, session_ids, window_ids
+from agterm_conformance.ported_ahead import ported_ahead
 
 NEVER_ISSUED = "6F1F3F0E-4A3B-4C58-9D0E-0D6F3C1F2A10"
 WINDOW = "11111111-2222-4333-8444-555555555555"
@@ -243,3 +244,25 @@ def test_workspace_weight_refuses_an_unknown_weight_before_sending(cli):
     _lists(cli, "sidebar workspace-weight")
     _usage(cli("sidebar", "workspace-weight", "heavy"),
            "weight must be light, regular, medium, semibold, or bold")
+
+
+@pytest.mark.since("0.47.1")
+@pytest.mark.covers("cli:sidebar workspace-weight", "sidebar.workspace-weight")
+def test_workspace_weight_prints_the_weight_it_set(cli, ctl):
+    before = ctl.tree()["tree"]["sidebarWorkspaceWeight"]
+    try:
+        result = cli("sidebar", "workspace-weight", "semibold")
+        assert (result.returncode, result.stdout, result.stderr) == (0, "semibold\n", ""), result.argv
+        assert ctl.tree()["tree"]["sidebarWorkspaceWeight"] == "semibold"
+        assert cli("sidebar", "workspace-weight", "bold", "--json").json() == {"ok": True, "result": {"text": "bold"}}
+        assert ctl.tree()["tree"]["sidebarWorkspaceWeight"] == "bold"
+        _usage(cli("sidebar", "workspace-weight"))
+        _usage(cli("sidebar", "workspace-weight", "bold", "--window", "active"))
+        assert ctl.tree()["tree"]["sidebarWorkspaceWeight"] == "bold"
+    finally:
+        assert_ok(ctl.request("sidebar.workspace-weight", mode=before))
+
+
+test_workspace_weight_prints_the_weight_it_set_below_the_level = ported_ahead(
+    test_workspace_weight_prints_the_weight_it_set
+)

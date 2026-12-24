@@ -198,6 +198,35 @@ impl InputSourceMode {
 }
 
 raw_enum! {
+    /// The font weight of the sidebar's workspace names (upstream's `SidebarWorkspaceWeight`): `regular` is that of the
+    /// session names. App-wide; unset and unknown values mean medium.
+    SidebarWorkspaceWeight {
+        Light => "light", Regular => "regular", Medium => "medium", Semibold => "semibold", Bold => "bold",
+    }
+}
+
+/// Medium, as an unset setting reads.
+impl Default for SidebarWorkspaceWeight {
+    fn default() -> Self {
+        Self::Medium
+    }
+}
+
+impl SidebarWorkspaceWeight {
+    /// The Appearance picker's label.
+    #[must_use]
+    pub fn display_name(self) -> &'static str {
+        match self {
+            Self::Light => "Light",
+            Self::Regular => "Regular",
+            Self::Medium => "Medium (default)",
+            Self::Semibold => "Semibold",
+            Self::Bold => "Bold",
+        }
+    }
+}
+
+raw_enum! {
     /// Where a clicked web link from terminal output opens: the desktop's browser, or a session web overlay at full
     /// size (`overlay`), 95%, 75% or 50%.
     LinkOpenMode {
@@ -444,6 +473,9 @@ pub struct AppSettings {
     /// The raw [`SidebarDensity`], `None` for the default; a GUI-only setting, never a Ghostty config key.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub sidebar_density: Option<String>,
+    /// The raw [`SidebarWorkspaceWeight`], `None` for medium; a GUI-only setting, never a Ghostty config key.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub sidebar_workspace_weight: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub link_open_mode: Option<String>,
     /// The keyboard layout selected while ngterm has the keyboard, `None` for off (Settings ▸ Key Mapping ▸ "Layout in
@@ -562,6 +594,15 @@ impl AppSettings {
         self.sidebar_density
             .as_deref()
             .and_then(SidebarDensity::from_raw)
+            .unwrap_or_default()
+    }
+
+    /// The weight of the sidebar's workspace names: a known `sidebarWorkspaceWeight`, else medium.
+    #[must_use]
+    pub fn effective_sidebar_workspace_weight(&self) -> SidebarWorkspaceWeight {
+        self.sidebar_workspace_weight
+            .as_deref()
+            .and_then(SidebarWorkspaceWeight::from_raw)
             .unwrap_or_default()
     }
 
@@ -1115,6 +1156,34 @@ mod tests {
                 .map(|density| density.display_name())
                 .collect::<Vec<_>>(),
             ["Default", "Compact"]
+        );
+    }
+
+    #[test]
+    fn the_workspace_weight_defaults_to_medium_resolves_tolerantly_and_is_not_a_ghostty_key() {
+        let defaults = AppSettings::default();
+        assert_eq!(
+            defaults.effective_sidebar_workspace_weight(),
+            SidebarWorkspaceWeight::Medium
+        );
+        for (raw, label, weight) in [
+            ("light", "Light", SidebarWorkspaceWeight::Light),
+            ("regular", "Regular", SidebarWorkspaceWeight::Regular),
+            ("medium", "Medium (default)", SidebarWorkspaceWeight::Medium),
+            ("semibold", "Semibold", SidebarWorkspaceWeight::Semibold),
+            ("bold", "Bold", SidebarWorkspaceWeight::Bold),
+        ] {
+            let stored = format!(r#"{{"sidebarWorkspaceWeight":"{raw}"}}"#);
+            let settings: AppSettings = serde_json::from_str(&stored).unwrap();
+            assert_eq!(settings.effective_sidebar_workspace_weight(), weight);
+            assert_eq!(weight.display_name(), label);
+            assert_eq!(serde_json::to_string(&settings).unwrap(), stored);
+            assert_eq!(settings.ghostty_config_lines(), defaults.ghostty_config_lines());
+        }
+        let unknown: AppSettings = serde_json::from_str(r#"{"sidebarWorkspaceWeight":"heavy"}"#).unwrap();
+        assert_eq!(
+            unknown.effective_sidebar_workspace_weight(),
+            SidebarWorkspaceWeight::Medium
         );
     }
 

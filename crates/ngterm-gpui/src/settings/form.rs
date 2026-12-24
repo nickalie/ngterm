@@ -26,6 +26,8 @@ pub struct Section {
     pub title: Option<&'static str>,
     pub items: Vec<Item>,
     pub columns: usize,
+    /// Rows before a two-column section's pairs, one per row.
+    pub leading: Vec<Item>,
     /// Rows after a two-column section's pairs, one per row (upstream's `twoColumnSection` `trailing`).
     pub trailing: Vec<Item>,
     /// Fills the final empty half of an odd two-column grid.
@@ -39,6 +41,7 @@ impl Section {
             title: Some(title),
             items,
             columns: 1,
+            leading: Vec::new(),
             trailing: Vec::new(),
             fill: None,
         }
@@ -51,6 +54,7 @@ impl Section {
             title: None,
             items,
             columns: 1,
+            leading: Vec::new(),
             trailing: Vec::new(),
             fill: None,
         }
@@ -60,6 +64,13 @@ impl Section {
     #[must_use]
     pub fn two_columns(mut self) -> Self {
         self.columns = 2;
+        self
+    }
+
+    /// Starts the section with `items`, a whole row each before the pairs.
+    #[must_use]
+    pub fn leading(mut self, items: Vec<Item>) -> Self {
+        self.leading = items;
         self
     }
 
@@ -77,14 +88,22 @@ impl Section {
         self
     }
 
-    /// Every row, the trailing ones last.
+    /// Every row, in the order drawn.
     pub fn rows(&self) -> impl Iterator<Item = &Item> {
-        self.items.iter().chain(self.fill.iter()).chain(&self.trailing)
+        self.leading
+            .iter()
+            .chain(&self.items)
+            .chain(self.fill.iter())
+            .chain(&self.trailing)
     }
 
-    /// Every row, the trailing ones last, taken.
+    /// Every row, in the order drawn, taken.
     pub fn into_rows(self) -> impl Iterator<Item = Item> {
-        self.items.into_iter().chain(self.fill).chain(self.trailing)
+        self.leading
+            .into_iter()
+            .chain(self.items)
+            .chain(self.fill)
+            .chain(self.trailing)
     }
 }
 

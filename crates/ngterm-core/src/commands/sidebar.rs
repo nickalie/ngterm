@@ -1,7 +1,7 @@
 //! `sidebar` and `sidebar.*` (upstream's `ControlDispatcher.swift` sidebar arms for the argument checks, and
 //! `ControlServer+AppCommands.swift` for the effects): visibility and view mode act on the frontmost window, the
-//! flagged layout and the density are app-wide settings, and expand, collapse and width take an optional open
-//! `--window`.
+//! flagged layout, the density and the workspace weight are app-wide settings, and expand, collapse and width take an
+//! optional open `--window`.
 //!
 //! Expand and collapse persist the model first and then ask that window's outline to follow, so they hold with the
 //! sidebar hidden too (where upstream's coordinator, mounted only while the sidebar shows, would drop them).
@@ -13,7 +13,7 @@ use super::{ToggleMode, args_of};
 use crate::Core;
 use crate::error::ControlError;
 use crate::model::{AppStore, SidebarMode};
-use crate::persist::settings::{FlaggedViewLayout, SidebarDensity};
+use crate::persist::settings::{FlaggedViewLayout, SidebarDensity, SidebarWorkspaceWeight};
 use crate::resolve::Resolver;
 
 /// `sidebar.mode`'s argument (upstream's `ControlSidebarViewMode`): `toggle` when absent.
@@ -147,7 +147,7 @@ pub(crate) fn dispatch(
             }
             Ok(Some(ControlResult::text(want.raw())))
         }
-        SidebarCmd::WorkspaceWeight => Err(ControlError::NotSupported(request.cmd)),
+        SidebarCmd::WorkspaceWeight => set_workspace_weight(core, mode).map(Some),
         SidebarCmd::Expand => {
             let layout = core.settings().effective_flagged_view_layout();
             open_store(core, window)?.expand_all_workspaces(layout);
@@ -168,6 +168,21 @@ pub(crate) fn dispatch(
             Ok(Some(ControlResult::sidebar_width(store.sidebar().width)))
         }
     }
+}
+
+/// `sidebar.workspace-weight`: sets the app-wide weight, medium stored as unset, and echoes it.
+fn set_workspace_weight(core: &mut Core, mode: Option<&str>) -> Result<ControlResult, ControlError> {
+    let want = mode.and_then(SidebarWorkspaceWeight::from_raw).ok_or_else(|| {
+        ControlError::rejected(format!(
+            "invalid workspace weight: {}, want light|regular|medium|semibold|bold",
+            mode.unwrap_or("none")
+        ))
+    })?;
+    if want != core.settings().effective_sidebar_workspace_weight() {
+        let stored = (want != SidebarWorkspaceWeight::Medium).then(|| want.raw().to_owned());
+        core.update_settings(|settings| settings.sidebar_workspace_weight = stored);
+    }
+    Ok(ControlResult::text(want.raw()))
 }
 
 /// `invalid sidebar mode: <mode>`, shared by `sidebar` and `sidebar.mode` (upstream spells both alike).

@@ -591,6 +591,53 @@ fn switching_the_density_on_a_mounted_sidebar_reapplies_every_metric_both_ways(c
     assert_row_metrics(&h, cx, SidebarDensity::Default, info_line);
 }
 
+#[gpui_kit::test]
+fn the_workspace_weight_changes_the_workspace_names_of_a_mounted_sidebar_alone(cx: &mut TestAppContext) {
+    use gpui_kit::FontWeight;
+    use ngterm_core::persist::settings::SidebarWorkspaceWeight;
+    use ngterm_core::settings_model::{AppearanceChange, SettingsChange};
+    let (mut h, cx) = harness(cx, library().0, AppSettings::default());
+    cx.update(|_, cx| gpui_kit::component::Theme::global_mut(cx).font_family = "Resolved Sans".into());
+    let weights = |h: &Harness, cx: &mut VisualTestContext| {
+        cx.update(|window, cx| {
+            [true, false].map(|workspace| {
+                let font = h.view.read(cx).name_font(workspace, window, cx);
+                assert_eq!(
+                    font.family, "Resolved Sans",
+                    "the virtual system family would lose the weight"
+                );
+                font.weight
+            })
+        })
+    };
+    assert_eq!(weights(&h, cx), [FontWeight::MEDIUM, FontWeight::NORMAL]);
+    for (mode, weight) in [
+        ("light", FontWeight::LIGHT),
+        ("regular", FontWeight::NORMAL),
+        ("semibold", FontWeight::SEMIBOLD),
+        ("bold", FontWeight::BOLD),
+    ] {
+        let response = h.state.core.dispatch(&ngterm_proto::Request {
+            cmd: ngterm_proto::Command::Sidebar(ngterm_proto::command::SidebarCmd::WorkspaceWeight),
+            target: None,
+            args: Some(ngterm_proto::Args {
+                mode: Some(mode.to_owned()),
+                ..ngterm_proto::Args::default()
+            }),
+        });
+        assert!(response.ok, "{response:?}");
+        h.settle(cx);
+        assert_eq!(weights(&h, cx), [weight, FontWeight::NORMAL], "{mode}");
+    }
+    h.state
+        .core
+        .change_settings(SettingsChange::Appearance(AppearanceChange::SidebarWorkspaceWeight(
+            SidebarWorkspaceWeight::Medium,
+        )));
+    h.settle(cx);
+    assert_eq!(weights(&h, cx), [FontWeight::MEDIUM, FontWeight::NORMAL]);
+}
+
 /// Upstream's `testTheInfoLineDrawsWholeAtEverySidebarFontSize` (#1019): at every sidebar font size from 11 to 20 the
 /// info line's box holds its font's whole line, ascent to descent, and sits inside its row.
 #[gpui_kit::test]

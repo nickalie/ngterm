@@ -77,6 +77,7 @@ pub fn control_tree(store: &AppStore, context: &TreeContext<'_>) -> ControlTree 
         sidebar_mode: Some(sidebar.mode.wire_name().to_owned()),
         sidebar_flagged_layout: Some(settings.effective_flagged_view_layout().raw().to_owned()),
         sidebar_density: Some(settings.effective_sidebar_density().raw().to_owned()),
+        sidebar_workspace_weight: Some(settings.effective_sidebar_workspace_weight().raw().to_owned()),
         flagged_order: store.flagged_order_readback(),
         link_open_mode: Some(settings.effective_link_open_mode().raw().to_owned()),
         sidebar_width: Some(sidebar.width),
@@ -601,6 +602,7 @@ mod tests {
             }]}, {"id": id(root), "name": "", "active": false, "root": true, "sessions": []}],
             "attentionIncludesActive": false, "attentionNavigationAcrossWindows": false,
             "sidebarVisible": true, "sidebarMode": "tree", "sidebarFlaggedLayout": "flat", "sidebarDensity": "default",
+            "sidebarWorkspaceWeight": "medium",
             "linkOpenMode": "browser", "sidebarWidth": 220.0, "workspaceFilter": false, "quickVisible": false,
             "app": {"version": "0.1.0", "commit": "abc1234"},
         });
@@ -824,6 +826,7 @@ mod tests {
         let settings = AppSettings {
             flagged_view_layout: Some("tree".to_owned()),
             sidebar_density: Some("compact".to_owned()),
+            sidebar_workspace_weight: Some("bold".to_owned()),
             link_open_mode: Some("overlay".to_owned()),
             auto_follow_attention: Some("s30".to_owned()),
             ..AppSettings::default()
@@ -831,6 +834,7 @@ mod tests {
         let tree = tree_json(store, &settings, true);
         assert_eq!(tree["sidebarFlaggedLayout"], "tree");
         assert_eq!(tree["sidebarDensity"], "compact");
+        assert_eq!(tree["sidebarWorkspaceWeight"], "bold");
         assert_eq!(tree["linkOpenMode"], "overlay");
         assert_eq!(tree["autoFollowMs"], 30_000);
         assert_eq!(tree["indexUnsaved"], true);
@@ -944,11 +948,11 @@ mod tests {
         );
         let keys: Vec<&String> = tree.as_object().unwrap().keys().collect();
         let at = |key: &str| keys.iter().position(|candidate| *candidate == key).unwrap();
-        // upstream's order: `sidebarFlaggedLayout`, `sidebarDensity`, `flaggedOrder`
+        // upstream's order: `sidebarFlaggedLayout`, `sidebarDensity`, `sidebarWorkspaceWeight`, `flaggedOrder`
         let between: Vec<&str> = keys[at("sidebarFlaggedLayout") + 1..at("flaggedOrder")]
             .iter()
             .map(|key| key.as_str())
             .collect();
-        assert_eq!(between, ["sidebarDensity"]);
+        assert_eq!(between, ["sidebarDensity", "sidebarWorkspaceWeight"]);
     }
 }

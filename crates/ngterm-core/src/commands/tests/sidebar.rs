@@ -323,6 +323,74 @@ fn every_windows_tree_reports_the_density_in_either_sidebar_mode() {
     assert_eq!(densities(&mut fixture), [json!("compact"), json!("compact")]);
 }
 
+// MARK: - workspace weight
+
+#[test]
+fn workspace_weight_is_echoed_stored_and_read_back_in_every_window() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut core = persisted_core(dir.path());
+    core.library_mut().new_window(Some("second"));
+    let windows: Vec<Uuid> = core.library().windows().iter().map(|window| window.id).collect();
+    assert_eq!(windows.len(), 2);
+    let store = crate::persist::SettingsStore::new(dir.path());
+    let set = |core: &mut crate::Core, weight: &str| {
+        send(
+            core,
+            Command::Sidebar(SidebarCmd::WorkspaceWeight),
+            None,
+            Fixture::mode_arg(Some(weight)),
+        )
+    };
+    assert_eq!(value(&set(&mut core, "medium")), ok_with(&json!({"text": "medium"})));
+    assert!(!store.path().exists(), "the effective weight was already medium");
+
+    for (weight, stored) in [
+        ("light", Some("light")),
+        ("regular", Some("regular")),
+        ("semibold", Some("semibold")),
+        ("bold", Some("bold")),
+        ("medium", None),
+    ] {
+        assert_eq!(value(&set(&mut core, weight)), ok_with(&json!({"text": weight})));
+        assert_eq!(store.load().sidebar_workspace_weight.as_deref(), stored);
+        for window in &windows {
+            let tree = send(&mut core, Command::Tree, None, args(|a| a.window = Some(wire(*window))));
+            assert_eq!(value(&tree)["result"]["tree"]["sidebarWorkspaceWeight"], weight);
+        }
+    }
+}
+
+#[test]
+fn workspace_weight_needs_a_known_weight_but_no_window() {
+    let mut library = WindowLibrary::new("/home/u");
+    let window = library.new_window(None);
+    library.close_window(window);
+    let mut core = core_over(library, AppSettings::default());
+    let mut set = |weight: Option<&str>| {
+        send(
+            &mut core,
+            Command::Sidebar(SidebarCmd::WorkspaceWeight),
+            None,
+            Fixture::mode_arg(weight),
+        )
+    };
+    assert_eq!(value(&set(Some("bold"))), ok_with(&json!({"text": "bold"})));
+    for (weight, named) in [
+        (None, "none"),
+        (Some("heavy"), "heavy"),
+        (Some("toggle"), "toggle"),
+        (Some("Bold"), "Bold"),
+    ] {
+        assert_eq!(
+            set(weight),
+            failure(&format!(
+                "invalid workspace weight: {named}, want light|regular|medium|semibold|bold"
+            ))
+        );
+    }
+    assert_eq!(core.settings().sidebar_workspace_weight.as_deref(), Some("bold"));
+}
+
 // MARK: - width
 
 #[test]
