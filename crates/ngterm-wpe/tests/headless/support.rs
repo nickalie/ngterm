@@ -457,8 +457,9 @@ impl Server {
         let listener = TcpListener::bind("127.0.0.1:0").map_err(|err| format!("no local port: {err}"))?;
         let port = listener.local_addr().map_err(|err| err.to_string())?.port();
         std::thread::spawn(move || {
+            // WebKit can open a connection that it does not use yet
             for stream in listener.incoming().flatten() {
-                let _ = serve(stream);
+                std::thread::spawn(move || serve(stream));
             }
         });
         Ok(Self {
