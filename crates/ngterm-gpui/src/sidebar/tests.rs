@@ -600,16 +600,21 @@ struct ShapedFonts {
 }
 
 impl ShapedFonts {
-    /// The fonts `text` was shaped in since the last call, each one time.
-    fn take(&self, text: &str) -> Vec<Font> {
-        let mut fonts = Vec::new();
-        self.shaped.lock().unwrap().retain(|(shaped, font)| {
-            if shaped == text && !fonts.contains(font) {
-                fonts.push(font.clone());
+    /// The families and weights `texts` were shaped in since the last call, each one time. It also clears GPUI's layout
+    /// cache, which would keep a line that is still drawn in an old font from being shaped again.
+    fn take<const N: usize>(&self, texts: [&str; N], cx: &mut VisualTestContext) -> [Vec<(String, FontWeight)>; N] {
+        cx.update(|_, cx| cx.text_system().add_fonts(Vec::new())).unwrap();
+        let shaped = std::mem::take(&mut *self.shaped.lock().unwrap());
+        texts.map(|text| {
+            let mut fonts = Vec::new();
+            for (_, font) in shaped.iter().filter(|(line, _)| line == text) {
+                let font = (font.family.to_string(), font.weight);
+                if !fonts.contains(&font) {
+                    fonts.push(font);
+                }
             }
-            shaped != text
-        });
-        fonts
+            fonts
+        })
     }
 }
 
@@ -674,8 +679,7 @@ impl gpui_kit::PlatformTextSystem for ShapedFonts {
     }
 }
 
-/// A name is shaped to measure it and to draw it. GPUI shapes a line again only when it changes, so the first frame is
-/// the one that shows both: one font there means that the name is drawn in the font it is measured in.
+/// A name is shaped to measure it and to draw it, so one font means that it is drawn in the font it is measured in.
 #[test]
 fn the_workspace_weight_changes_the_workspace_names_of_a_mounted_sidebar_alone() {
     use ngterm_core::persist::settings::SidebarWorkspaceWeight;
@@ -687,22 +691,18 @@ fn the_workspace_weight_changes_the_workspace_names_of_a_mounted_sidebar_alone()
     });
     let mut cx = TestAppContext::build_with_text_system(gpui_kit::TestDispatcher::new(0), None, text.clone());
     let (mut h, cx) = harness(&mut cx, library().0, AppSettings::default());
-    let shown = |name: &str| -> Vec<(String, FontWeight)> {
-        let fonts = text.take(name).into_iter();
-        fonts.map(|font| (font.family.to_string(), font.weight)).collect()
-    };
+    let names = ["workspace 1", "srv"];
     let family = cx.update(|_, cx| gpui_kit::component::ActiveTheme::theme(cx).font_family.to_string());
-    assert_eq!(shown("workspace 1"), [(family.clone(), FontWeight::MEDIUM)]);
-    assert_eq!(shown("srv"), [(family, FontWeight::NORMAL)]);
+    let shown = [FontWeight::MEDIUM, FontWeight::NORMAL].map(|weight| vec![(family.clone(), weight)]);
+    assert_eq!(text.take(names, cx), shown);
     // the virtual system family would lose the weight, so the names take the family the theme found
-    let resolved = |weight| vec![("Resolved Sans".to_owned(), weight)];
+    let resolved = |workspace| [workspace, FontWeight::NORMAL].map(|weight| vec![("Resolved Sans".to_owned(), weight)]);
     cx.update(|window, cx| {
         gpui_kit::component::Theme::global_mut(cx).font_family = "Resolved Sans".into();
         window.refresh();
     });
     h.settle(cx);
-    assert_eq!(shown("workspace 1"), resolved(FontWeight::MEDIUM));
-    assert_eq!(shown("srv"), resolved(FontWeight::NORMAL));
+    assert_eq!(text.take(names, cx), resolved(FontWeight::MEDIUM));
     for (mode, weight) in [
         ("light", FontWeight::LIGHT),
         ("regular", FontWeight::NORMAL),
@@ -719,7 +719,7 @@ fn the_workspace_weight_changes_the_workspace_names_of_a_mounted_sidebar_alone()
         });
         assert!(response.ok, "{response:?}");
         h.settle(cx);
-        assert_eq!(shown("workspace 1"), resolved(weight), "{mode}");
+        assert_eq!(text.take(names, cx), resolved(weight), "{mode}");
     }
     h.state
         .core
@@ -727,8 +727,7 @@ fn the_workspace_weight_changes_the_workspace_names_of_a_mounted_sidebar_alone()
             SidebarWorkspaceWeight::Medium,
         )));
     h.settle(cx);
-    assert_eq!(shown("workspace 1"), resolved(FontWeight::MEDIUM));
-    assert_eq!(shown("srv"), [], "a session name keeps its font");
+    assert_eq!(text.take(names, cx), resolved(FontWeight::MEDIUM));
 }
 
 /// Upstream's `testTheInfoLineDrawsWholeAtEverySidebarFontSize` (#1019): at every sidebar font size from 11 to 20 the
