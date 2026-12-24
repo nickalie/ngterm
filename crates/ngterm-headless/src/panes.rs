@@ -894,6 +894,7 @@ fn report(event: &PaneEvent, ran: Ran, lost: bool, hostname: &str) -> Option<Rep
         PaneEvent::Pwd(raw) => {
             ngterm_term::pwd::reported_path(raw, hostname).map(|path| Report::Pane(PaneReport::Pwd(path)))
         }
+        PaneEvent::Command(mark) => Some(Report::Pane(PaneReport::Command(*mark))),
         PaneEvent::Notification { title, body } => Some(Report::Notification {
             title: title.clone(),
             body: body.clone(),

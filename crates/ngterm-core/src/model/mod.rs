@@ -10,6 +10,7 @@ mod background;
 mod catalog_page;
 mod catalog_rows;
 mod checked_close;
+mod command_marks;
 mod companion_promotion;
 mod companions;
 mod duplicate;
@@ -68,6 +69,7 @@ pub use background::{
 };
 pub use catalog_rows::{CatalogRowCommands, CatalogRowContext, catalog_pane_attachable};
 pub use checked_close::{CheckedClose, CheckedCloseRefusal};
+pub use command_marks::{CommandMark, CommandMarks};
 pub use companion_promotion::{CompanionPromotion, CompanionPromotionRefusal};
 pub use companions::{
     CompanionOptions, CompanionRefusal, CompanionState, ConvertRefusal, PageCompanionOptions, PrimaryPaneExit,

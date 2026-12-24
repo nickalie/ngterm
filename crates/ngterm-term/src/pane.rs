@@ -2259,6 +2259,25 @@ mod tests {
     }
 
     #[test]
+    fn the_marks_of_a_shell_are_reported_in_the_order_of_the_stream() {
+        use ngterm_core::model::CommandMark;
+        let (events, received) = mpsc::channel();
+        let shared = shared(&PaneConfig::new(SIZE), events, mailbox()).unwrap();
+        lock(&shared.vt)
+            .terminal
+            .vt_write(b"\x1b]133;C\x07\x07\x1b]133;D;143\x07\x1b]133;A\x07");
+        assert_eq!(
+            received.try_iter().collect::<Vec<_>>(),
+            [
+                PaneEvent::Command(CommandMark::Started),
+                PaneEvent::Bell,
+                PaneEvent::Command(CommandMark::Ended(Some(143))),
+                PaneEvent::Command(CommandMark::Prompt),
+            ]
+        );
+    }
+
+    #[test]
     fn an_armed_answer_serves_the_read_it_was_armed_for() {
         let (events, _received) = mpsc::channel();
         let shared = shared(&PaneConfig::new(SIZE), events, mailbox()).unwrap();

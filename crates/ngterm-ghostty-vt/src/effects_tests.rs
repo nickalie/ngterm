@@ -11,7 +11,7 @@ fn default_handlers_leave_terminal_state_and_queries_usable() {
     let mut terminal = Terminal::new(20, 3).unwrap();
     terminal.set_effects(Box::new(Defaults)).unwrap();
     terminal.vt_write(b"\x07\x1b]2;title\x07\x1b]7;file://host/tmp\x07");
-    terminal.vt_write(b"\x1b]9;notice\x07\x1b]9;4;1;50\x07\x1b]7501;state=working\x07");
+    terminal.vt_write(b"\x1b]9;notice\x07\x1b]9;4;1;50\x07\x1b]7501;state=working\x07\x1b]133;C\x07");
     terminal.vt_write(b"\x1b]52;c;aGk=\x07\x1b]52;c;?\x07");
     terminal.vt_write(b"\x1b[?2026h\x1b[?2026l\x1b[18t\x1b[c\x1b[?996n\x1b[>q");
     assert_eq!(terminal.title(), "title");
@@ -32,6 +32,7 @@ struct Observed {
     progress: Vec<ProgressReport>,
     status: Vec<ProgramStatus>,
     locations: Vec<ClipboardLocation>,
+    marks: Vec<CommandMark>,
 }
 
 struct Recorder {
@@ -52,6 +53,10 @@ impl Effects for Recorder {
 
     fn program_status(&mut self, status: ProgramStatus) {
         self.seen.lock().unwrap().status.push(status);
+    }
+
+    fn command_mark(&mut self, mark: CommandMark) {
+        self.seen.lock().unwrap().marks.push(mark);
     }
 
     fn clipboard_write(&mut self, request: &ClipboardWriteRequest<'_>) -> ClipboardWriteResult {
@@ -125,6 +130,23 @@ fn clipboard_selection_location_reaches_the_handler() {
     let (mut terminal, seen) = recording(ClipboardWriteResult::Success, ClipboardReadReply::Denied);
     terminal.vt_write(b"\x1b]52;s;aGk=\x07");
     assert_eq!(seen.lock().unwrap().locations, [ClipboardLocation::Selection]);
+}
+
+#[test]
+fn command_marks_reach_the_handler_with_the_exit_code() {
+    let (mut terminal, seen) = recording(ClipboardWriteResult::Denied, ClipboardReadReply::Denied);
+    terminal.vt_write(b"\x1b]133;A;cl=line\x07$ \x1b]133;B\x07ls\x1b]133;C\x07\r\n\x1b]133;D;143;aid=7\x07");
+    terminal.vt_write(b"\x1b]133;P;k=i\x07\x1b]133;D\x07");
+    assert_eq!(
+        seen.lock().unwrap().marks,
+        [
+            CommandMark::Prompt,
+            CommandMark::Started,
+            CommandMark::Ended(Some(143)),
+            CommandMark::Prompt,
+            CommandMark::Ended(None),
+        ]
+    );
 }
 
 #[test]

@@ -83,8 +83,8 @@ pub use cell::{CellRef, CellWidth, Cells, Style, StyleColor, StyleFlags, Underli
 pub use continuation::Continuation;
 pub use effects::{
     ClipboardContent, ClipboardData, ClipboardLocation, ClipboardOrigin, ClipboardReadReply, ClipboardReadRequest,
-    ClipboardWriteRequest, ClipboardWriteResult, ColorScheme, DeviceAttributes, Effects, HeldTerminal, ProgramStatus,
-    ProgramStatusKind, ProgramStatusState, ProgressReport, ProgressState, SizeReport,
+    ClipboardWriteRequest, ClipboardWriteResult, ColorScheme, CommandMark, DeviceAttributes, Effects, HeldTerminal,
+    ProgramStatus, ProgramStatusKind, ProgramStatusState, ProgressReport, ProgressState, SizeReport,
 };
 pub use format::{Format, FormatExtras, FormatOptions, Region};
 pub use gesture::{

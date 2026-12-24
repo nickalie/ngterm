@@ -6,7 +6,9 @@ that the real hook scripts keep. The agents are stand-ins that run those scripts
 import json
 import os
 import shlex
+import shutil
 import signal
+import sys
 import time
 from pathlib import Path
 
@@ -28,7 +30,7 @@ pytestmark = [
 
 # as the shell integration runs `codex`
 COMMANDS = {"claude": "claude", "codex": "codex --no-daemon", "pi": "pi"}
-SCRIPTS = ("claude", "codex", "pi.mjs")
+SCRIPTS = ("claude", "codex", "pi.mjs", "typed")
 HOOKS = Path(__file__).resolve().parents[3] / "resources" / "agent-status"
 
 # `exec -a python3 bash .../codex` reads in a process table as the script-hosted Codex that the hook looks for
@@ -105,6 +107,14 @@ while :; do
 done
 """
 
+# A program that is no agent: no hook reports its end, and no pin starts it again.
+TYPED = """#!/usr/bin/env bash
+echo "typed - $$ $NGTERM_SESSION_ID $NGTERM_PANE" >>{running}
+while read -r line; do
+  [ "$line" != quit ] || exit 0
+done
+"""
+
 # The handlers of the real extension run as Pi runs them. Pi writes a session file at the first message, and starts an
 # empty session at the path of one that is not there.
 PI = """
@@ -163,7 +173,7 @@ def _lines(path):
 class Machine:
     """One ngterm, on the desktop or headless, with the stand-in agents on its PATH, and its reboot."""
 
-    def __init__(self, adapter, launch, directory, headless, mode="live", autosave_seconds=None):
+    def __init__(self, adapter, launch, directory, headless, mode="live", autosave_seconds=None, pane_shell=None):
         self.adapter, self.launch, self.directory, self.mode = adapter, launch, directory, mode
         self.program = headless_program(adapter) if headless else None
         if headless and self.program is None:
@@ -182,7 +192,7 @@ class Machine:
         if headless:
             self.ctl = Ctl(launch_headless(adapter, self.program, **options))
         else:
-            self.ctl = launch(settings={"restoreMode": mode}, **options)
+            self.ctl = launch(settings={"restoreMode": mode}, pane_shell=pane_shell, **options)
 
     def install_pi(self):
         """Puts the stand-in of Pi on the PATH, with the package of the hooks where its extension looks for it."""
@@ -279,6 +289,27 @@ class Machine:
 
         wait_until(printed, timeout=15)
 
+    def typed(self):
+        """A session with a program typed in its shell, once the program runs. It ends at the line `quit`."""
+        running = self.directory / "running"
+        script = self.directory / "agents" / "typed"
+        script.write_text(TYPED.format(running=shlex.quote(str(running))))
+        script.chmod(0o755)
+        sid = assert_ok(self.ctl.request("session.new", cwd=str(self.directory)))["id"]
+        self.show(sid)
+        self.at_shell(sid)
+        count = len(_lines(running))
+        assert_ok(self.ctl.request("session.type", sid, text=f"{shlex.quote(str(script))}\n"))
+        wait_until(lambda: len(_lines(running)) > count, timeout=15)
+        return sid
+
+    def saves_typed(self, *sids):
+        """Waits until an autosave wrote the typed programs of the sessions."""
+        wait_until(lambda: all(self.saved().get(sid.upper(), {}).get("foregroundCommand") for sid in sids), timeout=20)
+
+    def runs_typed(self, sid):
+        return any("typed" in Path(word).name for word in find_session(self.ctl.tree(), sid).get("foreground") or [])
+
     def running(self, skip):
         """The session, pane, agent and conversation of each start after the first `skip`."""
         rows = [line.split() for line in _lines(self.directory / "running")[skip:]]
@@ -287,16 +318,18 @@ class Machine:
     def servers(self):
         return base.session_servers(str(self.ctl.instance.live_dir), self.ctl.vocabulary)
 
-    def reboot(self, sig, lost=(), server_ended=False):
+    def reboot(self, sig, lost=(), server_ended=False, server_last=False):
         """Ends the agents, the session server and the app with `sig`, removes the `lost` conversations, then starts the
-        app on the same state. With `server_ended` the test ended the session server. The count of the agents that ran
-        before the start."""
+        app on the same state. With `server_ended` the test ended the session server. With `server_last` it runs until the
+        app is gone, so the panes answer the quit capture. The count of the agents that ran before the start."""
         instance = self.ctl.instance
         servers = [] if server_ended else self.servers()
         assert servers or server_ended or self.mode != "live", "no session server runs"
         agents = self.pids()
-        self.end([*agents, *servers, instance.process.pid], sig)
+        self.end([*agents, *([] if server_last else servers), instance.process.pid], sig)
         clock.wait_process(instance.process, 20)
+        if server_last:
+            self.end(servers, sig)
         llvm_profiles.record_lost(instance.process.pid, instance.process.args[0], "a test ended the machine")
         self.adapter.reap_leftovers(instance)
         # what the hooks left behind ends with the machine: the clear of the Codex hook waits 2s for that
@@ -846,3 +879,53 @@ def test_a_parent_and_its_companion_that_a_shutdown_ended_come_back(machine):
     assert machine.running(before) == sorted([(parent, "left", "claude", first), (companion, "left", "codex", second)])
     assert find_session(machine.ctl.tree(), companion)["parent"] == parent
     assert machine.saved()[parent.upper()]["initialCommand"] == "claude"
+
+
+@pytest.fixture(params=["desktop", "headless", "rerun"])
+def typing_machine(request, adapter, launch, tmp_path):
+    """A machine whose panes run a shell with its integration, which reports how each command ended."""
+    # Ghostty has no integration for the bash 3.2 of macOS
+    shell = shutil.which("zsh" if sys.platform == "darwin" else "bash") if request.param == "rerun" else None
+    mode = "rerun" if request.param == "rerun" else "live"
+    machine = Machine(adapter, launch, tmp_path, request.param == "headless", mode, autosave_seconds=2, pane_shell=shell)
+    try:
+        yield machine
+    finally:
+        machine.close()
+
+
+@pytest.mark.covers("session.restore")
+@pytest.mark.parametrize("first", [True, False], ids=["before-the-app", "with-the-app"])
+def test_a_typed_program_that_a_shutdown_ended_runs_again(typing_machine, first):
+    """The program ends before the quit capture, whose shell is at its prompt then."""
+    machine = typing_machine
+    sid = machine.typed()
+    machine.saves_typed(sid)
+    if first:
+        machine.end(machine.pids(), signal.SIGTERM)
+        wait_until(lambda: not machine.runs_typed(sid), timeout=4)
+    before = machine.reboot(signal.SIGTERM, server_last=True)
+    machine.show(sid)
+    wait_until(lambda: machine.running(before), timeout=30)
+    assert machine.running(before) == [(sid, "left", "typed", "-")]
+
+
+@pytest.mark.covers("session.restore")
+def test_a_typed_program_that_ended_before_the_shutdown_stays_ended(typing_machine):
+    """The user ends one with Ctrl-C and one with its own command. A signal ends the third one long before the quit."""
+    machine = typing_machine
+    interrupted, left, stopped = sids = [machine.typed() for _ in range(3)]
+    machine.saves_typed(*sids)
+    machine.end(machine.pids()[2:], signal.SIGTERM)
+    wait_until(lambda: not machine.runs_typed(stopped), timeout=10)
+    # past the limit within which a signal counts as the shutdown
+    time.sleep(6)
+    for sid, text in ((interrupted, "\x03"), (left, "quit\n")):
+        machine.show(sid)
+        assert_ok(machine.ctl.request("session.type", sid, text=text))
+        wait_until(lambda sid=sid: not machine.runs_typed(sid), timeout=10)
+    before = machine.reboot(signal.SIGTERM, server_last=True)
+    for sid in sids:
+        machine.show(sid)
+        machine.at_shell(sid)
+    assert machine.running(before) == []

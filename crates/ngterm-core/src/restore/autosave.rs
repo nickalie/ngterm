@@ -56,6 +56,8 @@ pub(crate) struct PaneToSample {
     /// Where the next launch starts the pane.
     pub(crate) directory: String,
     pub(crate) source: SampleSource,
+    /// How many command lines had ended in the pane ([`CommandMarks::ends`](crate::model::CommandMarks)).
+    pub(crate) ends: u64,
 }
 
 /// The panes of one pass, to read off the main thread.
@@ -91,6 +93,7 @@ pub(crate) struct PaneSample {
     pub(crate) pane: Uuid,
     pub(crate) directory: String,
     pub(crate) reading: Reading,
+    pub(crate) ends: u64,
 }
 
 /// What a pass read.
@@ -116,6 +119,7 @@ impl SampleJob {
                      pane,
                      directory,
                      source,
+                     ends,
                  }| {
                     let reading = match source {
                         SampleSource::Group(group) => Reading::Terminal(reader.command_running_in(group, &directory)),
@@ -133,6 +137,7 @@ impl SampleJob {
                         pane,
                         directory,
                         reading,
+                        ends,
                     }
                 },
             )

@@ -6,8 +6,8 @@ use uuid::Uuid;
 
 use super::support::add;
 use crate::model::{
-    AgentIndicator, AgentStatus, AppStore, BackgroundWatermark, ModelEvent, PaneLaunch, PaneRestore, SaveRequest,
-    Session, SplitAxis, SplitLayout, StatusPane, SwapRefusal, WatermarkKind, WatermarkRemoval,
+    AgentIndicator, AgentStatus, AppStore, BackgroundWatermark, CommandMarks, ModelEvent, PaneLaunch, PaneRestore,
+    SaveRequest, Session, SplitAxis, SplitLayout, StatusPane, SwapRefusal, WatermarkKind, WatermarkRemoval,
 };
 use crate::pane_env::uuid_string;
 
@@ -543,6 +543,7 @@ fn seeded_swap() -> (AppStore, Uuid, FakeSurfaceProbe, FakeSurfaceProbe) {
         pending_foreground: Some(vec!["left".to_owned(), "pending".to_owned()]),
         started: true,
         agent_ended: true,
+        marks: CommandMarks::default(),
     };
     session.split_restore = PaneRestore {
         command: Some("right restore".to_owned()),
@@ -552,6 +553,7 @@ fn seeded_swap() -> (AppStore, Uuid, FakeSurfaceProbe, FakeSurfaceProbe) {
         pending_foreground: Some(vec!["right".to_owned(), "pending".to_owned()]),
         started: false,
         agent_ended: false,
+        marks: CommandMarks::default(),
     };
     session.launch = PaneLaunch {
         attach_bridge: None,

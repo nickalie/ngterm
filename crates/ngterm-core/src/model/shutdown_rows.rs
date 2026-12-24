@@ -33,9 +33,14 @@ impl ProgramEnd {
     fn can_be_shutdown(self, command: bool) -> bool {
         match self {
             Self::Stopped => true,
-            Self::Exited(code) => command && matches!(code, 129 | 137 | 143),
+            Self::Exited(code) => command && is_shutdown_code(code),
         }
     }
+}
+
+/// Whether `code` is 128 and the number of a signal that a shutdown sends: SIGHUP, SIGKILL or SIGTERM.
+pub(super) fn is_shutdown_code(code: u32) -> bool {
+    matches!(code, 129 | 137 | 143)
 }
 
 /// A session and its companions as they were before a program ended, each with its place in the workspace.

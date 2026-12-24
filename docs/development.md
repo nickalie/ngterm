@@ -127,6 +127,14 @@ Linux build unless it names another OS.
 - The quit capture keeps the last saved command of a pane whose terminal does not answer, because a shutdown can end
   the session server before the app. A pane that the 500 ms limit of the capture leaves out keeps it too. That program
   can be one that ended after the last save.
+- The quit capture also keeps the last saved command of a pane if a shutdown ended that program before the app
+  (`crates/ngterm-core/src/model/command_marks.rs`). Upstream forgets it. The marks of the shell integration (OSC 133)
+  tell how a command line ended. The exit codes 129, 137 and 143 count for 5 seconds (`SHUTDOWN_LIMIT`). If the program
+  is gone and the shell did not report the end yet, it ended together with the app and stays too. Each other end, for
+  example Ctrl-C or `exit`, clears the command as before. A shell without the integration (`sh`, `cmd.exe`, the bash of
+  macOS) sends no marks, and neither does a shell that the user starts in the shell: there the capture forgets the
+  command. A program that handles the signal and exits with a different code is not found. PowerShell on Windows sends
+  the marks, but an exit there has no signal, thus only a program that ends together with the app counts.
 - The Pi extension (`resources/agent-status/pi/ngterm-status.ts`) goes beyond upstream's, which reports a turn's start
   and end. It reports `blocked` while an extension's dialog holds a turn and `idle` when the interactive Pi ends. It
   also runs the restore adapter for the pane's own interactive Pi: at a session's start (`pi start`) the pane is

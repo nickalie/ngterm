@@ -39,6 +39,7 @@
 //! ([`is_command_wrapper`]) and the capture refuses it, as it refuses `/bin/sh -c`.
 
 use std::path::Path;
+use std::time::Instant;
 
 use ngterm_host::{ProcessTable, Surface};
 
@@ -162,6 +163,13 @@ impl<'a> ForegroundReader<'a> {
         }
     }
 
+    /// Whether no program holds foreground group `pgid` any more: its leader ended, or it is the group of the pane's own
+    /// shell. The group of another shell can be one whose commands no mark reports.
+    fn is_gone(&self, pgid: i32) -> bool {
+        let shell = self.table.stat(pgid).is_none_or(|leader| leader.session == leader.pid);
+        shell || self.table.argv(pgid).is_none_or(|argv| argv.is_empty())
+    }
+
     /// [`ForegroundReader::command`] of a program that runs in `directory` (upstream's `ForegroundProcess.program`),
     /// which is where a launch would start it again.
     #[must_use]
@@ -220,8 +228,9 @@ fn directory_identity(path: &Path) -> Option<std::path::PathBuf> {
 pub enum CaptureKind {
     /// The quit and last-window-close captures: a slot no surface consumed keeps its armed argv, which would otherwise
     /// be destroyed by writing `None` over it (a fallback launch, a restored hidden split never shown). A pane whose
-    /// terminal does not answer, or that the time limit left out, keeps its last sample.
-    Exit,
+    /// terminal does not answer, or that the time limit left out, keeps its last sample. A pane whose saved command a
+    /// shutdown can have ended before this time keeps it too.
+    Exit(Instant),
     /// `restore.capture`: only a pane that did not start yet keeps its armed argv, which its start takes off the file.
     OnDemand,
 }
@@ -253,7 +262,7 @@ pub(crate) fn captured_surface(session: &Session, role: StatusPane) -> Option<&d
 fn armed(session: &Session, role: StatusPane, kind: CaptureKind) -> Option<Vec<String>> {
     session
         .pane_restore(role)
-        .filter(|_| kind == CaptureKind::Exit || waits_for_terminal(session, role))
+        .filter(|_| matches!(kind, CaptureKind::Exit(_)) || waits_for_terminal(session, role))
         .and_then(|restore| restore.pending_foreground.clone())
 }
 
@@ -287,9 +296,14 @@ pub fn capture_foreground_commands<'s>(
             captured += usize::from(read.is_some());
             let pending = armed(session, role, kind);
             let unanswered = surface.is_some() && group.is_none() && pending.is_none();
-            if kind == CaptureKind::Exit && unanswered && session.has_foreground_sample(role) {
+            if let CaptureKind::Exit(now) = kind {
                 // the session server ended before the app, or the time ran out: the last sample is all that is left
-                continue;
+                let unread = unanswered && session.has_foreground_sample(role);
+                let gone = group.is_some_and(|group| reader.is_gone(group));
+                let ended = read.is_none() && pending.is_none() && session.quit_keeps_command(role, gone, now);
+                if unread || ended {
+                    continue;
+                }
             }
             if let Some(restore) = session.pane_restore_mut(role) {
                 restore.set_foreground(read.or(pending));
@@ -523,7 +537,10 @@ mod tests {
         let reader = ForegroundReader::new(&table, None);
         let mut sessions = [session_with(Some(200), Some(100), true)];
         sessions[0].split_restore.pending_foreground = Some(argv(&["htop"]));
-        let count = capture_foreground_commands(sessions.iter_mut(), &reader, CaptureKind::Exit, &|| true);
+        let count =
+            capture_foreground_commands(sessions.iter_mut(), &reader, CaptureKind::Exit(Instant::now()), &|| {
+                true
+            });
         assert_eq!(count, 1);
         assert_eq!(sessions[0].restore.foreground, Some(argv(&["sleep", "600"])));
         assert_eq!(sessions[0].split_restore.foreground, Some(argv(&["htop"])));
@@ -545,10 +562,14 @@ mod tests {
             sessions[0].restore.foreground.clone()
         };
         let sample = Some(argv(&["htop"]));
-        assert_eq!(captured(CaptureKind::Exit, None, true), sample);
-        assert_eq!(captured(CaptureKind::Exit, Some(100), true), None, "the shell answered");
+        assert_eq!(captured(CaptureKind::Exit(Instant::now()), None, true), sample);
         assert_eq!(
-            captured(CaptureKind::Exit, Some(100), false),
+            captured(CaptureKind::Exit(Instant::now()), Some(100), true),
+            None,
+            "the shell answered"
+        );
+        assert_eq!(
+            captured(CaptureKind::Exit(Instant::now()), Some(100), false),
             sample,
             "past the time limit"
         );

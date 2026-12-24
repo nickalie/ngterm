@@ -370,6 +370,7 @@ fn pane_report(event: &PaneEvent, ran: Ran, hostname: &str) -> Vec<Report> {
         PaneEvent::Pwd(raw) => ngterm_term::pwd::reported_path(raw, hostname)
             .map(|path| vec![Report::Pane(PaneReport::Pwd(path))])
             .unwrap_or_default(),
+        PaneEvent::Command(mark) => vec![Report::Pane(PaneReport::Command(*mark))],
         PaneEvent::SearchTotal(total) => vec![Report::Search(SearchReport::Total(*total))],
         PaneEvent::SearchSelected(selected) => vec![Report::Search(SearchReport::Selected(*selected))],
         PaneEvent::Notification { title, body } => vec![Report::Notification {

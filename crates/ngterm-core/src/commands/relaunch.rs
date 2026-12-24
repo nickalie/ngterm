@@ -66,9 +66,15 @@ pub struct PaneSpawn {
     pub seed: LaunchSeed,
 }
 
-/// The clock that times [`EXIT_CAPTURE_BUDGET`] (tests set it).
+/// The clock that times [`EXIT_CAPTURE_BUDGET`] and the ends of the panes' commands (tests set it).
 #[derive(Clone)]
 pub(crate) struct ExitClock(pub(crate) Rc<dyn Fn() -> Instant>);
+
+impl ExitClock {
+    pub(crate) fn now(&self) -> Instant {
+        (self.0)()
+    }
+}
 
 impl Default for ExitClock {
     fn default() -> Self {
@@ -488,7 +494,7 @@ impl Core {
         }
         let ExitClock(now) = self.restore.exit_clock.clone();
         let deadline = now() + EXIT_CAPTURE_BUDGET;
-        let count = self.capture_windows(ids, CaptureKind::Exit, &|| now() < deadline);
+        let count = self.capture_windows(ids, CaptureKind::Exit(now()), &|| now() < deadline);
         tracing::debug!(count, "exit capture");
     }
 

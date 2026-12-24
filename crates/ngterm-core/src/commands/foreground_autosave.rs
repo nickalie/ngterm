@@ -1,6 +1,7 @@
 //! The core's side of the running commands' autosave (`crate::restore::autosave`).
 
 use std::sync::Arc;
+use std::time::Instant;
 
 use ngterm_host::Surface;
 use uuid::Uuid;
@@ -83,6 +84,7 @@ impl Core {
 
     /// The window whose session changed for `sample`.
     fn record_sample(&mut self, sample: PaneSample) -> Option<Uuid> {
+        let now = self.restore.exit_clock.now();
         for window in self.library().open_ids() {
             let Some(session) = self.library.store_mut(window).and_then(|store| {
                 store.sessions_mut().find(|session| {
@@ -96,7 +98,7 @@ impl Core {
             } else {
                 StatusPane::Right
             };
-            return fill_slot(session, role, sample).then_some(window);
+            return fill_slot(session, role, sample, now).then_some(window);
         }
         None
     }
@@ -138,6 +140,7 @@ fn pane_to_sample(session: &Session, role: StatusPane, live: bool) -> Option<Pan
         pane,
         directory: session.cwd_for(role).to_owned(),
         source,
+        ends: session.pane_restore(role)?.marks.ends(),
     })
 }
 
@@ -145,14 +148,20 @@ fn foreground_group(surface: &dyn Surface) -> Option<i32> {
     surface.foreground_pid().and_then(|pid| i32::try_from(pid).ok())
 }
 
-/// Whether the slot of pane `role` changed.
-fn fill_slot(session: &mut Session, role: StatusPane, sample: PaneSample) -> bool {
+/// Whether the slot of pane `role` changed. A command that a shutdown can have ended just before stays.
+fn fill_slot(session: &mut Session, role: StatusPane, sample: PaneSample, now: Instant) -> bool {
+    if let Reading::Terminal(Some(_)) | Reading::Live(Some(_)) = sample.reading
+        && let Some(restore) = session.pane_restore_mut(role)
+    {
+        restore.marks.saved(sample.ends);
+    }
     let armed = session
         .pane_restore(role)
         .is_some_and(|restore| restore.pending_foreground.is_some());
     match sample.reading {
         Reading::Failed | Reading::Terminal(None) if armed => session.keep_pending_foreground(role),
         Reading::Failed => false,
+        Reading::Terminal(None) | Reading::Live(None) if session.command_was_stopped(role, now) => false,
         Reading::Live(argv) => session.record_live_foreground(argv, &sample.directory, role),
         Reading::Terminal(argv) => session.record_foreground_sample(argv, &sample.directory, role),
     }

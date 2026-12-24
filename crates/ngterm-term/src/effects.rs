@@ -29,6 +29,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::Sender;
 use std::sync::{Arc, Mutex, PoisonError};
 
+use ngterm_core::model::CommandMark;
 use ngterm_core::model::progress::{PaneProgress, ProgressState};
 use ngterm_core::title_admission::{TitleAdmission, is_notice};
 use ngterm_ghostty_vt as vt;
@@ -259,6 +260,8 @@ pub enum PaneEvent {
     },
     Progress(Progress),
     ProgramStatus(ProgramStatus),
+    /// What the shell says about its commands (OSC 133).
+    Command(CommandMark),
     /// Complete nonzero ids with `Pane::answer_clipboard_write`; output waits for that answer.
     /// Id zero replays recovery and requires no completion.
     ClipboardWrite(ClipboardWrite),
@@ -463,6 +466,14 @@ fn progress(report: vt::ProgressReport) -> Progress {
     }
 }
 
+fn command_mark(mark: vt::CommandMark) -> CommandMark {
+    match mark {
+        vt::CommandMark::Prompt => CommandMark::Prompt,
+        vt::CommandMark::Started => CommandMark::Started,
+        vt::CommandMark::Ended(code) => CommandMark::Ended(code),
+    }
+}
+
 fn program_status(status: vt::ProgramStatus) -> ProgramStatus {
     ProgramStatus {
         state: match status.state {
@@ -529,6 +540,10 @@ impl vt::Effects for PaneEffects {
 
     fn program_status(&mut self, status: vt::ProgramStatus) {
         self.send(PaneEvent::ProgramStatus(program_status(status)));
+    }
+
+    fn command_mark(&mut self, mark: vt::CommandMark) {
+        self.send(PaneEvent::Command(command_mark(mark)));
     }
 
     fn clipboard_write(&mut self, request: &vt::ClipboardWriteRequest<'_>) -> vt::ClipboardWriteResult {

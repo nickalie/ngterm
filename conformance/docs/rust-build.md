@@ -885,6 +885,10 @@ A row that a signal ended, or that ended with the session server, stays in the w
 (`ngterm-core`'s `model/shutdown_rows.rs`). If the app ends in that time, it is part of one shutdown, and the next launch
 has the row. Upstream drops the row at once. While the app runs, the row closes when upstream's does.
 
+A program that the user typed, and that a shutdown ended before the quit capture, keeps its saved command
+(`ngterm-core`'s `model/command_marks.rs`). The marks of the shell integration tell such an end from one by the user.
+Upstream writes over the command, and the program does not run again.
+
 `session restore --if-pin TEXT` (`before` on the wire) leaves a pin without TEXT in it as it is, and answers ok. The
 Codex, Claude Code and Pi hooks use it. `session restore --ended AGENT` (mode `ended` on the
 wire, with the name in `command`) is Rust-only too: the hook of an agent sends it when the user ended the agent. It

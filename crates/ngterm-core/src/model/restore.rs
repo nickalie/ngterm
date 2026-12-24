@@ -133,6 +133,7 @@ impl AppStore {
             pending_foreground: restore.pending_foreground.clone().filter(another),
             started: restore.started,
             agent_ended: restore.agent_ended || created,
+            marks: restore.marks.clone(),
             ..PaneRestore::default()
         };
         if *restore == ended {
@@ -199,6 +200,7 @@ mod tests {
             pending_foreground: saved,
             started: true,
             agent_ended: false,
+            ..PaneRestore::default()
         };
     }
 

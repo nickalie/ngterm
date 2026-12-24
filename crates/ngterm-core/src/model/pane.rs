@@ -8,6 +8,7 @@ use std::fmt;
 
 use ngterm_host::Surface;
 
+use super::command_marks::CommandMarks;
 use super::progress::ProgressTracker;
 
 pub use crate::pane_env::StatusPane;
@@ -135,6 +136,8 @@ pub struct PaneRestore {
     ///
     /// [`AppStore::end_pane_agent`]: super::AppStore::end_pane_agent
     pub agent_ended: bool,
+    /// What the shell of the pane reported about its commands.
+    pub(crate) marks: CommandMarks,
 }
 
 impl PaneRestore {
@@ -142,6 +145,7 @@ impl PaneRestore {
     pub(crate) fn set_foreground(&mut self, argv: Option<Vec<String>>) {
         self.foreground = argv;
         self.sampled_in = None;
+        self.marks.saved(self.marks.ends());
     }
 
     /// Drops the armed one-shot capture, keeping the sticky override armed.

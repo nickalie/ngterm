@@ -35,6 +35,11 @@ fn titles_directories_and_notifications_reach_the_model() {
         None,
         "another host's directory is not this pane's"
     );
+    let mark = ngterm_core::model::CommandMark::Ended(Some(143));
+    assert_eq!(
+        report(&PaneEvent::Command(mark), SHELL, false, "box"),
+        Some(Report::Pane(PaneReport::Command(mark)))
+    );
     assert_eq!(
         report(
             &PaneEvent::Notification {

@@ -207,6 +207,17 @@ pub struct ProgramStatus {
     pub message: String,
 }
 
+/// A step of a command that a shell integration reports (OSC 133).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum CommandMark {
+    /// The shell draws a prompt.
+    Prompt,
+    /// The command line starts.
+    Started,
+    /// The command line ended, with its exit code when the shell sent one.
+    Ended(Option<i32>),
+}
+
 /// The geometry a size report (XTWINOPS, mode 2048) answers with.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct SizeReport {
@@ -308,6 +319,11 @@ pub trait Effects: Send {
     /// OSC 7501.
     fn program_status(&mut self, status: ProgramStatus) {
         let _ = status;
+    }
+
+    /// OSC 133.
+    fn command_mark(&mut self, mark: CommandMark) {
+        let _ = mark;
     }
 
     /// A program's clipboard write. The default refuses it.
@@ -423,6 +439,10 @@ pub(crate) const CALLBACKS: &[(ffi::GhosttyTerminalOption, *const c_void)] = &[
     (
         ffi::GHOSTTY_TERMINAL_OPT_PROGRAM_STATUS,
         program_status as *const c_void,
+    ),
+    (
+        ffi::GHOSTTY_TERMINAL_OPT_SEMANTIC_PROMPT,
+        semantic_prompt as *const c_void,
     ),
     (
         ffi::GHOSTTY_TERMINAL_OPT_CLIPBOARD_WRITE,
@@ -558,6 +578,25 @@ unsafe extern "C" fn progress_report(
     };
     // SAFETY: as in `write_pty`.
     unsafe { handler(userdata) }.progress_report(report);
+}
+
+unsafe extern "C" fn semantic_prompt(
+    _terminal: ffi::GhosttyTerminal,
+    userdata: *mut c_void,
+    event: *const ffi::GhosttyTerminalSemanticPrompt,
+) {
+    // SAFETY: the library passes a valid event for the call.
+    let Some(event) = (unsafe { event.as_ref() }) else {
+        return;
+    };
+    let mark = match event.kind {
+        ffi::GHOSTTY_SEMANTIC_PROMPT_PROMPT_START => CommandMark::Prompt,
+        ffi::GHOSTTY_SEMANTIC_PROMPT_OUTPUT_START => CommandMark::Started,
+        ffi::GHOSTTY_SEMANTIC_PROMPT_COMMAND_END => CommandMark::Ended(event.has_exit_code.then_some(event.exit_code)),
+        _ => return,
+    };
+    // SAFETY: as in `write_pty`.
+    unsafe { handler(userdata) }.command_mark(mark);
 }
 
 fn program_state(raw: ffi::GhosttyProgramStatusState) -> ProgramStatusState {
