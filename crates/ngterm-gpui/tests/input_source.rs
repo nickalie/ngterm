@@ -51,11 +51,20 @@ fn display_name(sandbox: &Sandbox) -> TestResult<String> {
 /// A sandbox on a private Xvfb whose keyboard has XKB's `us` and `ru` layouts; with the test's connection, which must
 /// stay open: the server resets its keymap when its last client disconnects.
 fn two_layout_xvfb() -> TestResult<(Sandbox, X11)> {
+    layout_xvfb("us,ru")
+}
+
+/// [`two_layout_xvfb`] with XKB's `de` as a third layout.
+fn three_layout_xvfb() -> TestResult<(Sandbox, X11)> {
+    layout_xvfb("us,ru,de")
+}
+
+fn layout_xvfb(layouts: &str) -> TestResult<(Sandbox, X11)> {
     let mut sandbox = Sandbox::new()?;
     sandbox.start_xvfb()?;
     let display = display_name(&sandbox)?;
     let x11 = X11::connect(&display)?;
-    set_layouts(&sandbox, "us,ru")?;
+    set_layouts(&sandbox, layouts)?;
     Ok((sandbox, x11))
 }
 
@@ -115,13 +124,25 @@ impl X11 {
 
     /// Waits for the app's window and gives it the keyboard focus, as a window manager would.
     fn focus_app_window(&self, app_id: &str) -> TestResult {
-        let window = wait_for(|| {
+        self.focus(self.app_windows(app_id, 1)?[0])
+    }
+
+    /// Waits for `count` mapped windows of the app.
+    fn app_windows(&self, app_id: &str, count: usize) -> TestResult<Vec<Window>> {
+        wait_for(|| {
             let tree = self.conn.query_tree(self.root).ok()?.reply().ok()?;
-            tree.children
+            let windows: Vec<Window> = tree
+                .children
                 .into_iter()
-                .find(|window| self.is_app_window(*window, app_id) == Some(true))
+                .filter(|window| self.is_app_window(*window, app_id) == Some(true))
+                .collect();
+            (windows.len() >= count).then_some(windows)
         })
-        .map_err(|_| "no ngterm window was mapped")?;
+        .map_err(|_| format!("fewer than {count} ngterm windows were mapped").into())
+    }
+
+    /// Gives `window` the keyboard focus, as a window manager would.
+    fn focus(&self, window: Window) -> TestResult {
         self.conn
             .set_input_focus(InputFocus::PARENT, window, x11rb::CURRENT_TIME)?
             .check()?;
@@ -563,6 +584,47 @@ fn the_app_keeps_a_switch_made_in_its_terminal_when_it_switches_on_focus() -> Te
     sandbox.terminate(primary)?;
     assert_eq!(sandbox.wait_exit(primary, Duration::from_secs(10))?.0.code(), Some(0));
     assert_eq!(x11.group()?, 0, "the quit restored the earlier layout");
+    Ok(())
+}
+
+/// A move of the keyboard between two ngterm windows is no exit: a switch made by hand stays through each move, and
+/// the exit from the second window restores the layout from before the first one got the keyboard.
+#[test]
+fn the_app_keeps_a_manual_switch_while_the_keyboard_moves_between_its_windows() -> TestResult {
+    if !have("Xvfb") || !have("setxkbmap") {
+        skip!("no Xvfb or setxkbmap");
+    }
+    let Some(lavapipe) = lavapipe_icd() else {
+        skip!("no lavapipe ICD (scripts/fetch-lavapipe.sh)");
+    };
+    let settings = format!(r#"{{ "terminalInputSource": "{RU}", "inputSourceMode": "switchOnFocus" }}"#);
+    let (mut sandbox, x11, primary) = start_app(three_layout_xvfb()?, &lavapipe, &settings)?;
+    let first = x11.app_windows(&sandbox.app_id, 1)?[0];
+    x11.focus(first)?;
+    x11.wait_group(1, &sandbox)?;
+    sandbox.request("window.new")?;
+    let windows = x11.app_windows(&sandbox.app_id, 2)?;
+    let second = *windows
+        .iter()
+        .find(|window| **window != first)
+        .ok_or("no second window")?;
+
+    // on German by hand: neither the chosen layout nor the one to restore
+    ok(ok(x11::Xkb::connect(Some(&display_name(&sandbox)?)))?.lock_group(2))?;
+    for window in [second, first, second] {
+        x11.focus(window)?;
+        // no event tells that nothing happens: an exit and a new entry select a layout well within this
+        let until = std::time::Instant::now() + Duration::from_millis(700);
+        while std::time::Instant::now() < until {
+            assert_eq!(x11.group()?, 2, "the switch made by hand stays");
+            std::thread::sleep(Duration::from_millis(10));
+        }
+    }
+    x11.focus_elsewhere()?;
+    x11.wait_group(0, &sandbox)?;
+
+    sandbox.terminate(primary)?;
+    assert_eq!(sandbox.wait_exit(primary, Duration::from_secs(10))?.0.code(), Some(0));
     Ok(())
 }
 
