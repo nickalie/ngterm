@@ -26,10 +26,6 @@ from agterm_conformance.remote_origin import (
 from agterm_conformance.wait import DEFAULT_TIMEOUT, WaitTimeout, wait_until
 
 pytestmark = [
-    pytest.mark.requires(
-        "posix-command-line",
-        reason="the remote origin's sshd is POSIX only, and a Windows viewer runs a remote pane through viewer-run",
-    ),
     pytest.mark.requires("live-any-shell", reason="the origin's session must be Live in any login shell"),
 ]
 

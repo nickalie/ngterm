@@ -119,6 +119,10 @@ struct PageState {
     /// A followed link's document read from the machine that opened the page: its path there and the document, served
     /// to the navigation the read let go ahead.
     link_document: Option<(String, String)>,
+    /// The load of a read link that waits for the end of its held navigation: that navigation and the link's address.
+    link_load: Option<(u64, String)>,
+    /// The app asked for a history step whose navigation did not start yet.
+    history_step: bool,
 }
 
 /// How a main-frame navigation ended, as `WebView2` reports it.
@@ -405,6 +409,8 @@ impl Page {
                 network: NetworkGate::initial(overlay),
                 link_read: None,
                 link_document: None,
+                link_load: None,
+                history_step: false,
             }),
             native: RefCell::new(None),
             building: Cell::new(false),
@@ -862,15 +868,18 @@ impl Page {
     /// Whether a followed link of a page shown for another machine waits for that machine's read
     /// (`registry::read_replica_link`): that machine judges its own files, and this engine shows a failed read as a
     /// document, so the link loads only once its document is read, and a refusal keeps the shown file (upstream's
-    /// failed scheme task). A load the app starts, a history step, a reload and a move inside the shown document read on
-    /// demand.
+    /// failed scheme task). `WebView2` counts a load and a reload the app starts as the user's, so they wait here too. A
+    /// history step and a move inside the shown document read on demand.
     fn holds_for_origin(&self, navigation: &Navigation, url: &Url) -> bool {
-        if !navigation.main_frame || !navigation.user || navigation.redirect {
+        if !navigation.main_frame || navigation.redirect {
             return false;
         }
         let Ok(mut state) = self.state.try_borrow_mut() else {
             return false;
         };
+        if std::mem::take(&mut state.history_step) || !navigation.user {
+            return false;
+        }
         let Some(path) = state.replica_link(url) else {
             return false;
         };
@@ -885,8 +894,8 @@ impl Page {
     }
 
     /// A held link's read from the machine that opened the page: its document loads at `uri` and is served to that
-    /// load ([`Self::take_link_document`]); a refusal keeps the shown file. A read of a link held before a later one,
-    /// or of a closed page, does nothing.
+    /// load ([`Self::take_link_document`]); a refusal keeps the shown file, and fails a page that shows none. A read of a
+    /// link held before a later one, or of a closed page, does nothing.
     pub(super) fn link_read(&self, navigation: u64, path: String, uri: &str, result: Result<String, String>) {
         {
             let mut state = self.state.borrow_mut();
@@ -895,11 +904,33 @@ impl Page {
                 return;
             }
             state.link_read = None;
-            let Ok(html) = result else { return };
-            state.link_document = Some((path, html));
+            match result {
+                Ok(html) => state.link_document = Some((path, html)),
+                Err(reason) => {
+                    drop(state);
+                    return self.load_event(&LoadEvent::Failed(reason));
+                }
+            }
+            // `WebView2` drops a load that starts before the cancelled navigation ended
+            if cfg!(windows) && state.refused == Some(navigation) {
+                state.link_load = Some((navigation, uri.to_owned()));
+                return;
+            }
         }
         if let Some(native) = self.native() {
             native.load_url(uri);
+        }
+    }
+
+    /// The held navigation `id` ended: its link loads now, unless a later load replaced it.
+    fn load_read_link(&self, id: u64) {
+        let ready = {
+            let mut state = self.state.borrow_mut();
+            let load = state.link_load.take_if(|(held, _)| *held == id);
+            load.filter(|_| state.link_document.is_some())
+        };
+        if let (Some((_, uri)), Some(native)) = (ready, self.native()) {
+            native.load_url(&uri);
         }
     }
 
@@ -934,7 +965,10 @@ impl Page {
             Report::Interrupted { id, reason } => self.platform_failure(id, &LoadEvent::Interrupted(reason)),
             Report::Navigation { navigation, allowed } => self.navigation(&navigation, allowed, cx),
             Report::Committed => self.committed(),
-            Report::Source(uri) => self.engine_page(|shown| shown.uri = Some(uri)),
+            Report::Source(uri) => {
+                self.state.borrow_mut().history_step = false;
+                self.engine_page(|shown| shown.uri = Some(uri));
+            }
             Report::History { back, forward } => self.engine_page(|shown| {
                 shown.can_go_back = back;
                 shown.can_go_forward = forward;
@@ -1105,6 +1139,7 @@ impl Page {
     /// not a success leaves that document in place rather than failing the load.
     fn completed(&self, id: u64, success: bool, status: i32, http: i32) {
         tracing::warn!(page = %self.id, id, success, status, http, "PROBE completed");
+        self.load_read_link(id);
         let end = End { success, status, http };
         let settled = {
             let mut state = self.state.borrow_mut();
@@ -1786,12 +1821,14 @@ impl Page {
                 let (Some(native), true) = (native, shown.can_go_back) else {
                     return Err(errors::no_history(navigation));
                 };
+                self.state.borrow_mut().history_step = true;
                 native.go_back();
             }
             HtmlNavigation::Forward => {
                 let (Some(native), true) = (native, shown.can_go_forward) else {
                     return Err(errors::no_history(navigation));
                 };
+                self.state.borrow_mut().history_step = true;
                 native.go_forward();
             }
             HtmlNavigation::Browser => {

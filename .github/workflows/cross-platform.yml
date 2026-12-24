@@ -190,6 +190,7 @@ jobs:
           conformance/tools/run-windows.sh --stage "$PWD/target/conformance-stage"
           -- conformance/tests/protocol/test_remote_window_pages.py
           conformance/tests/protocol/test_document_pages.py
+          conformance/tests/ui/test_remote_markdown_links_ui.py
       - name: probe lines
         if: always()
         run: grep -rh PROBE conformance/reports/rust-windows/instances --include=ngterm.log | sort | head -400 || true
@@ -207,3 +208,42 @@ jobs:
           path: conformance/reports/rust-windows/
           retention-days: 3
           if-no-files-found: warn
+
+  units:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [windows-2025, macos-26]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+      - name: rust toolchain (rust-toolchain.toml), the only one installed
+        run: scripts/ci-rust-toolchain.sh
+      - uses: Swatinem/rust-cache@v2
+        with:
+          shared-key: crates
+          save-if: false
+      # the vendor root the crates job's Windows leg saves on the same image, read only
+      - uses: actions/cache/restore@v6
+        with:
+          path: |
+            ~/.cache/ngterm/vendor/*
+            !~/.cache/ngterm/vendor/zig-cache-*
+            ~/.cache/ngterm/vendor/zig-cache-*/p
+          key: vendor-ngterm-${{ matrix.os }}-${{ runner.arch }}-${{ hashFiles('build/pins.env', 'build/patches/ghostty-vt/**', 'scripts/lib/native.sh', 'crates/ngterm-ghostty-vt-sys/zig_build.rs', 'crates/ngterm-ghostty-vt-sys/build.rs', 'crates/ngterm-ghostty-vt-sys/lib_store.rs', 'crates/ngterm-ghostty-vt-sys/sdk.rs', 'crates/ngterm-ghostty-vt-sys/windows_sdk.ps1', '.cargo/config.toml') }}
+      - name: libghostty-vt prefix
+        run: scripts/build-ghostty-vt.sh
+      - name: terminal fonts
+        run: scripts/fetch-fonts.sh
+      - name: clippy
+        run: cargo clippy --locked -p ngterm-gpui --all-targets -- -D warnings
+      - name: the page tests
+        run: cargo test --locked -p ngterm-gpui html_overlay
+      - name: the new tests fail without the change
+        if: runner.os == 'Windows'
+        run: |
+          git checkout e8f1ffc5d -- crates/ngterm-gpui/src/html_overlay/webview2/page.rs
+          if cargo test --locked -p ngterm-gpui a_replica_link_page; then exit 1; fi

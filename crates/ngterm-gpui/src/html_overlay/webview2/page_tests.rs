@@ -1520,6 +1520,115 @@ fn realized_replica_link_page(cx: &mut TestAppContext) -> (Driven, HtmlOverlay, 
     (driven, source, readme)
 }
 
+/// The end of a navigation the policy refused.
+fn cancelled(id: u64) -> Report {
+    Report::Completed {
+        id,
+        success: false,
+        status: OPERATION_CANCELED,
+        http: 0,
+    }
+}
+
+/// A replica link page whose first load the web view counts as the user's, held for the origin's read as navigation 1:
+/// the page, its file's path there and its address.
+fn first_load_held(cx: &mut TestAppContext) -> (Driven, String, String) {
+    let path = r"\\?\D:\docs\notes.md".to_owned();
+    let grant = ngterm_core::html::markdown_page::MarkdownLinkGrant {
+        path: path.clone(),
+        root: r"\\?\D:\docs".to_owned(),
+    };
+    let flags = ngterm_core::html::HtmlPageFlags {
+        navigation: true,
+        ..ngterm_core::html::HtmlPageFlags::default()
+    };
+    let replica = HtmlSource::Replica {
+        path: path.clone(),
+        content: ReplicaContent::Markdown,
+    };
+    let source = HtmlOverlay::linked(replica, flags, Some(grant));
+    let driven = realized(&source);
+    let address = scheme::replica_address(source.id, &path).unwrap();
+    assert!(driven.view.take().contains(&Call::Load(address.clone())));
+    let first = navigation(&address, true, true, false, 1);
+    assert!(!driven.page.allows(&first));
+    driven.report(
+        Report::Navigation {
+            navigation: first,
+            allowed: false,
+        },
+        cx,
+    );
+    (driven, path, address)
+}
+
+/// `WebView2` drops a load that starts before the navigation it cancelled ended, so the read file loads at that end.
+#[cfg(windows)]
+#[gpui_kit::test]
+fn a_replica_link_pages_first_load_waits_for_the_end_of_its_held_navigation(cx: &mut TestAppContext) {
+    let (mut driven, path, address) = first_load_held(cx);
+    driven
+        .page
+        .link_read(1, path.clone(), &address, Ok("<p>notes</p>".to_owned()));
+    assert!(driven.view.take().is_empty(), "the held navigation did not end yet");
+    driven.report(cancelled(1), cx);
+    assert_eq!(driven.view.take(), [Call::Load(address.clone())]);
+    let load = navigation(&address, true, true, false, 2);
+    assert!(driven.page.allows(&load));
+    assert_eq!(driven.page.take_link_document(&path).as_deref(), Some("<p>notes</p>"));
+    driven.report(
+        Report::Navigation {
+            navigation: load,
+            allowed: true,
+        },
+        cx,
+    );
+    driven.report(Report::Source(address), cx);
+    driven.report(Report::Committed, cx);
+    driven.report(
+        Report::Completed {
+            id: 2,
+            success: true,
+            status: 0,
+            http: 200,
+        },
+        cx,
+    );
+    assert_eq!(driven.load(), (HtmlLoadState::Loaded, None));
+}
+
+#[gpui_kit::test]
+fn a_replica_link_page_whose_first_file_the_origin_refuses_fails(cx: &mut TestAppContext) {
+    let (mut driven, path, address) = first_load_held(cx);
+    let refusal = "unreadable markdown file".to_owned();
+    driven.page.link_read(1, path, &address, Err(refusal.clone()));
+    driven.report(cancelled(1), cx);
+    assert!(driven.view.take().is_empty());
+    assert_eq!(driven.load(), (HtmlLoadState::Failed, Some(refusal)));
+}
+
+/// `WebView2` counts a history step as the user's too: a held one would load as a new page and lose the history.
+#[gpui_kit::test]
+fn a_replica_link_pages_history_step_is_not_held(cx: &mut TestAppContext) {
+    let (driven, source, _) = realized_replica_link_page(cx);
+    let guide = scheme::replica_address(source.id, "/nowhere/docs/sub/guide.md").unwrap();
+    driven.report(
+        Report::History {
+            back: true,
+            forward: true,
+        },
+        cx,
+    );
+    for (id, step) in [(2, HtmlNavigation::Back), (3, HtmlNavigation::Forward)] {
+        driven.page.navigate(step).unwrap();
+        assert!(driven.page.allows(&navigation(&guide, true, true, false, id)));
+    }
+    assert!(
+        !driven.page.allows(&navigation(&guide, true, true, false, 4)),
+        "a click after the step waits for its read"
+    );
+}
+
 /// A load that goes ahead while a followed link waits for the origin's read replaces that link: the late read loads
 /// nothing, and a read document whose load was replaced is not served to a later load of that file.
 #[gpui_kit::test]
@@ -1591,6 +1700,7 @@ fn a_replica_link_pages_anchor_keeps_a_held_link(cx: &mut TestAppContext) {
         },
         cx,
     );
+    driven.report(cancelled(2), cx);
     assert!(
         driven
             .page
@@ -1625,6 +1735,7 @@ fn a_replica_link_pages_click_on_the_shown_anchor_keeps_a_held_link(cx: &mut Tes
         },
         cx,
     );
+    driven.report(cancelled(2), cx);
     assert!(driven.page.allows(&navigation(&anchor, true, true, false, 3)));
     driven
         .page
