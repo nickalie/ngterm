@@ -13,6 +13,65 @@ use windows_sys::Win32::UI::WindowsAndMessaging::{
 
 use super::*;
 
+#[path = "focus_probe.rs"]
+mod focus_probe;
+
+/// The probe: variant `shown` has a shown parent, `no-anchor` makes no anchor, `no-page` makes no web view.
+#[test]
+#[ignore = "the probe"]
+fn focus_probe_child() {
+    use windows_sys::Win32::UI::WindowsAndMessaging::{SetForegroundWindow, WS_OVERLAPPEDWINDOW, WS_VISIBLE};
+    let variant = std::env::var("PROBE_VARIANT").unwrap();
+    // SAFETY: this test thread's apartment.
+    assert!(unsafe { CoInitializeEx(std::ptr::null(), COINIT_APARTMENTTHREADED.cast_unsigned()) } >= 0);
+    focus_probe::start();
+    let dir = tempfile::tempdir().unwrap();
+    let parent = if variant.starts_with("shown") {
+        let class: Vec<u16> = "STATIC".encode_utf16().chain([0]).collect();
+        // SAFETY: a system class and its name alive for the call.
+        let window = unsafe {
+            CreateWindowExW(
+                0,
+                class.as_ptr(),
+                std::ptr::null(),
+                WS_OVERLAPPEDWINDOW | WS_VISIBLE,
+                100,
+                100,
+                600,
+                400,
+                std::ptr::null_mut(),
+                std::ptr::null_mut(),
+                std::ptr::null_mut(),
+                std::ptr::null(),
+            )
+        };
+        // SAFETY: the window made above.
+        let foreground = unsafe { SetForegroundWindow(window) };
+        focus_probe::line(&format!("SetForegroundWindow={foreground}"));
+        window.expose_provenance().cast_signed()
+    } else {
+        host_window().unwrap()
+    };
+    let focused: HWND = std::ptr::with_exposed_provenance_mut(parent.cast_unsigned());
+    // SAFETY: this thread's live window.
+    unsafe { SetFocus(focused) };
+    focus_probe::mark("set");
+    let reports = Rc::new(RefCell::new(Vec::new()));
+    let first = spec(parent, dir.path(), &reports);
+    let native = (!variant.ends_with("no-page")).then(|| Native::create(&first).unwrap());
+    focus_probe::mark("page");
+    if !variant.contains("no-") {
+        native.as_ref().unwrap().keep_profile();
+        focus_probe::mark("anchor");
+    }
+    let from = Instant::now();
+    pump_until(|| from.elapsed() > Duration::from_secs(3));
+    focus_probe::mark("end");
+    // SAFETY: reads this thread's focus window.
+    let kept = unsafe { GetFocus() } == focused;
+    focus_probe::line(&format!("RESULT {}", if kept { "kept" } else { "lost" }));
+}
+
 #[test]
 fn a_world_scripts_identifier_comes_from_its_answer() {
     assert_eq!(script_identifier(Ok(r#"{"identifier":"3"}"#.into())), Ok("3".into()));
@@ -134,6 +193,7 @@ fn last_page_child() {
     }
     // SAFETY: the browser owns this child test thread's STA and leaves it after every COM object is dropped.
     assert!(unsafe { CoInitializeEx(std::ptr::null(), COINIT_APARTMENTTHREADED.cast_unsigned()) } >= 0);
+    focus_probe::start();
     let dir = tempfile::tempdir().unwrap();
     let parent = host_window().unwrap();
     let reports = Rc::new(RefCell::new(Vec::new()));
@@ -144,8 +204,10 @@ fn last_page_child() {
     unsafe { SetFocus(focused) };
     // SAFETY: reads only this thread's focus window.
     let before = unsafe { GetFocus() };
+    focus_probe::mark("set");
     assert_eq!(before, focused);
     let native = Native::create(&first).unwrap();
+    focus_probe::mark("page");
     let probe = anchoring_probe();
     // SAFETY: posts to the probe window of this thread; the anchor's make dispatches it before WebView2's answer.
     assert_ne!(unsafe { PostMessageW(probe, WM_APP, 0, 0) }, 0);
@@ -159,6 +221,8 @@ fn last_page_child() {
     assert!(!anchors("coverage-next"));
     // SAFETY: reads only this thread's focus window after the hidden anchor is made.
     let after = unsafe { GetFocus() };
+    focus_probe::mark("anchor");
+    focus_probe::line(&format!("RESULT {}", if after == focused { "kept" } else { "lost" }));
     assert_eq!(after, focused, "the hidden anchor took keyboard focus");
     let environment = native.environment();
     let pid = browser_pid(&native);

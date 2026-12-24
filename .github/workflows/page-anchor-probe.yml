@@ -1,0 +1,51 @@
+name: page-anchor-probe
+on:
+  push:
+    branches: ["ci/page-anchor-probe*"]
+permissions:
+  contents: read
+env:
+  CARGO_TERM_COLOR: always
+defaults:
+  run:
+    shell: bash
+jobs:
+  probe:
+    runs-on: windows-2025
+    timeout-minutes: 75
+    steps:
+      - uses: actions/checkout@v7
+      - name: temporary directories on the work disk
+        run: |
+          echo "TMP=$RUNNER_TEMP" >> "$GITHUB_ENV"
+          echo "TEMP=$RUNNER_TEMP" >> "$GITHUB_ENV"
+      - run: scripts/ci-rust-toolchain.sh
+      - uses: Swatinem/rust-cache@v2
+        with:
+          shared-key: crates
+          save-if: false
+      - uses: actions/cache/restore@v6
+        with:
+          path: |
+            ~/.cache/ngterm/vendor/*
+            !~/.cache/ngterm/vendor/zig-cache-*
+            ~/.cache/ngterm/vendor/zig-cache-*/p
+          key: vendor-ngterm-windows-2025-${{ runner.arch }}-${{ hashFiles('build/pins.env', 'build/patches/ghostty-vt/**', 'scripts/lib/native.sh', 'crates/ngterm-ghostty-vt-sys/zig_build.rs', 'crates/ngterm-ghostty-vt-sys/build.rs', 'crates/ngterm-ghostty-vt-sys/lib_store.rs', 'crates/ngterm-ghostty-vt-sys/sdk.rs', 'crates/ngterm-ghostty-vt-sys/windows_sdk.ps1', '.cargo/config.toml') }}
+      - run: scripts/build-ghostty-vt.sh
+      - run: scripts/fetch-fonts.sh
+      - name: build
+        run: |
+          cargo test --locked -p ngterm-gpui --lib --no-run --message-format=json | tee build.json | grep -v '^{' || true
+          exe="$(python -I -c "import json,sys
+          for l in open('build.json', encoding='utf-8'):
+              m = json.loads(l) if l.startswith('{') else {}
+              if m.get('executable') and m.get('target', {}).get('name') == 'ngterm_gpui': print(m['executable'])" | tail -1 | tr -d '\r')"
+          test -n "$exe"
+          echo "EXE=$(cygpath -u "$exe")" >> "$GITHUB_ENV"
+      - name: probes
+        run: bash .github/page-anchor-probe.sh
+      - uses: actions/upload-artifact@v7
+        if: ${{ !cancelled() }}
+        with:
+          name: probe
+          path: probe-logs
