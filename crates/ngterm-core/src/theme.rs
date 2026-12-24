@@ -231,7 +231,7 @@ impl AppSettings {
     /// after the user's `ghostty.conf` so they win. Values are written raw: ghostty takes the rest of the line, so
     /// names with spaces are not quoted.
     ///
-    /// The lines of a host without window translucency of its own, so they never carry upstream's translucency pins
+    /// The lines of a host without window translucency of its own, so they never carry upstream's opacity pin
     /// (see [`Self::ghostty_config_lines_for`]).
     #[must_use]
     pub fn ghostty_config_lines(&self) -> Vec<String> {
@@ -240,8 +240,8 @@ impl AppSettings {
 
     /// The config lines for a host that composites window translucency itself (`translucency`) or not. Upstream's
     /// `AppKit` window draws the translucent tint, so a translucent opacity pins the renderer fully transparent; a
-    /// host without window translucency leaves the pins out, or its terminals would show the window background
-    /// through.
+    /// host without window translucency leaves that pin out, or its terminals would show the window background
+    /// through. The blur is the app's own at each opacity, so the renderer's is always off.
     #[must_use]
     pub fn ghostty_config_lines_for(&self, translucency: bool) -> Vec<String> {
         let mut lines = Vec::new();
@@ -271,8 +271,8 @@ impl AppSettings {
         }
         if translucency && self.background_opacity.is_some_and(|opacity| opacity < 1.0) {
             lines.push("background-opacity = 0".to_owned());
-            lines.push("background-blur = 0".to_owned());
         }
+        lines.push("background-blur = 0".to_owned());
         lines.push(format!(
             "mouse-scroll-multiplier = {}",
             format_number(self.mouse_scroll_multiplier.unwrap_or(3.0))
@@ -434,7 +434,11 @@ mod tests {
     fn the_default_settings_emit_only_the_always_on_lines() {
         assert_eq!(
             AppSettings::default().ghostty_config_lines(),
-            ["mouse-scroll-multiplier = 3", "right-click-action = paste"]
+            [
+                "background-blur = 0",
+                "mouse-scroll-multiplier = 3",
+                "right-click-action = paste"
+            ]
         );
     }
 
@@ -458,6 +462,7 @@ mod tests {
             .ghostty_config_lines(),
             [
                 "font-size = 13.5",
+                "background-blur = 0",
                 "mouse-scroll-multiplier = 3",
                 "right-click-action = paste"
             ]
@@ -483,31 +488,38 @@ mod tests {
     }
 
     #[test]
-    fn translucency_pins_the_renderer_only_where_the_host_composites_it() {
+    fn translucency_pins_the_opacity_only_where_the_host_composites_it() {
         let translucent = AppSettings {
             background_opacity: Some(0.63),
             ..AppSettings::default()
         };
         let lines = translucent.ghostty_config_lines_for(true);
         assert!(lines.contains(&"background-opacity = 0".to_owned()));
-        assert!(lines.contains(&"background-blur = 0".to_owned()));
         let this_host = translucent.ghostty_config_lines();
         assert_eq!(this_host, translucent.ghostty_config_lines_for(false));
         assert!(
-            !this_host.iter().any(|line| line.starts_with("background-")),
+            !this_host.iter().any(|line| line.starts_with("background-opacity")),
             "{this_host:?}"
         );
-        for opaque in [Some(1.0), None] {
+    }
+
+    /// Upstream's `AppSettingsTests.opaqueOrUnsetOpacityPinsOnlyTheRendererBlur`: a blur in the user's
+    /// `ghostty.conf` never reaches the renderer.
+    #[test]
+    fn each_opacity_pins_the_renderer_blur_off() {
+        for (opacity, host) in [(None, true), (Some(1.0), true), (Some(0.63), true), (Some(0.63), false)] {
             let settings = AppSettings {
-                background_opacity: opaque,
+                background_opacity: opacity,
                 background_blur: Some(40),
                 ..AppSettings::default()
             };
-            assert!(
-                !settings
-                    .ghostty_config_lines_for(true)
-                    .contains(&"background-blur = 0".to_owned())
-            );
+            let lines = settings.ghostty_config_lines_for(host);
+            let pins: Vec<_> = lines.iter().filter(|line| line.starts_with("background-")).collect();
+            if host && opacity == Some(0.63) {
+                assert_eq!(pins, ["background-opacity = 0", "background-blur = 0"]);
+            } else {
+                assert_eq!(pins, ["background-blur = 0"], "{opacity:?} on a host {host}");
+            }
         }
     }
 
@@ -524,6 +536,7 @@ mod tests {
             lines,
             [
                 "cursor-style-blink = true",
+                "background-blur = 0",
                 "mouse-scroll-multiplier = 1.5",
                 "right-click-action = ignore"
             ]
@@ -582,7 +595,10 @@ mod tests {
         let dir = tempfile::tempdir()?;
         let path = dir.path().join("nested/ghostty-settings.conf");
         let text = settings_config_text(&AppSettings::default().ghostty_config_lines());
-        assert_eq!(text, "mouse-scroll-multiplier = 3\nright-click-action = paste\n");
+        assert_eq!(
+            text,
+            "background-blur = 0\nmouse-scroll-multiplier = 3\nright-click-action = paste\n"
+        );
         assert!(write_settings_config(&path, &text)?);
         assert!(!write_settings_config(&path, &text)?);
         assert_eq!(std::fs::read_to_string(&path)?, text);

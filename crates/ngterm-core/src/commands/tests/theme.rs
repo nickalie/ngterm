@@ -245,7 +245,7 @@ fn the_launch_write_creates_the_config_once() {
     assert!(themes.fixture.core.write_settings_config());
     assert_eq!(
         themes.config(),
-        "theme = Gruvbox Dark\nmouse-scroll-multiplier = 3\nright-click-action = paste\n"
+        "theme = Gruvbox Dark\nbackground-blur = 0\nmouse-scroll-multiplier = 3\nright-click-action = paste\n"
     );
     assert!(!themes.fixture.core.write_settings_config());
     assert!(
@@ -255,7 +255,7 @@ fn the_launch_write_creates_the_config_once() {
 }
 
 /// Upstream's `ghosttyConfigLines` on a host that draws window translucency itself: a translucent opacity pins the
-/// renderer transparent; a host without translucency (the default) never writes the pins.
+/// renderer transparent; a host without translucency (the default) never writes that pin.
 #[test]
 fn a_translucent_host_pins_the_renderer_transparent_under_a_translucent_opacity() {
     let settings = AppSettings {
@@ -275,5 +275,8 @@ fn a_translucent_host_pins_the_renderer_transparent_under_a_translucent_opacity(
     let mut opaque = Themes::new(AppSettings::default());
     opaque.fixture.core.set_translucent_host(true);
     assert!(opaque.fixture.core.write_settings_config());
-    assert!(!opaque.config().contains("background-opacity"), "opaque: no pins");
+    assert!(
+        !opaque.config().contains("background-opacity"),
+        "opaque: no opacity pin"
+    );
 }
