@@ -1,7 +1,7 @@
 // ngterm's own fix over upstream's text.js, which it runs after. WebKit holds a press back while the page handles an
-// earlier pointer move, but not a key, so a click followed by `/` can reach a busy page after the find box opened. A
-// press from before the input that opened the find box or a diff page's file list leaves that field the keyboard, and
-// its click does not act on the two fields' own controls.
+// earlier pointer move, but not the app's call or, on macOS, a key, so a click can reach a busy page after one of them
+// opened the find box. A press from before the input that opened the find box or a diff page's file list leaves that
+// field the keyboard, and its click does not act on the two fields' own controls.
 (() => {
   const controls = '.ngterm-search, .ngterm-files, .ngterm-files-menu';
   const inField = () => document.activeElement?.localName === 'input';

@@ -169,6 +169,34 @@ pub const CASES: &[(&str, Case)] = &[
         crate::interaction::clipboard,
     ),
     (
+        "input_right_after_a_click_reaches_a_busy_page_after_the_click",
+        crate::interaction::input_after_a_click,
+    ),
+    (
+        "a_click_and_a_paste_right_after_keys_reach_a_busy_page_after_them",
+        crate::interaction::input_before_a_click,
+    ),
+    (
+        "a_page_that_hangs_gets_the_input_in_order_when_it_goes_on",
+        crate::interaction::input_to_a_hung_page,
+    ),
+    (
+        "a_page_whose_frames_nobody_takes_gets_a_click_and_a_key_at_once",
+        crate::interaction::input_to_a_stalled_page,
+    ),
+    (
+        "a_key_while_the_button_is_down_reaches_the_page_after_the_press",
+        crate::interaction::input_with_the_button_down,
+    ),
+    (
+        "a_new_page_gets_the_input_that_waited_once_and_in_order",
+        crate::interaction::input_over_a_navigation,
+    ),
+    (
+        "input_that_waits_goes_with_the_web_process_of_its_click",
+        crate::interaction::input_to_a_lost_page,
+    ),
+    (
         "payloads_larger_than_the_worker_s_queue_leave_the_transport_up",
         crate::interaction::large_payloads,
     ),

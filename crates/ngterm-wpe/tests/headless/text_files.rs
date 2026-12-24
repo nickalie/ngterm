@@ -411,8 +411,8 @@ pub fn first_key_after_a_rebuild(h: &Harness, _: &Context) -> Outcome {
     Ok(())
 }
 
-/// The page's next pointer move keeps it busy, so `WebKit` holds back the press that follows but not the keys. Then it
-/// sends the active element the `focusin` that Blink sends when the page gets the focus again.
+/// The page's next pointer move keeps it busy, so `WebKit` holds back the press that follows but not the app's calls. Then
+/// it sends the active element the `focusin` that Blink sends when the page gets the focus again.
 const SLOW_MOVE: &str = "window.addEventListener('mousemove', () => {
   const end = performance.now() + 300;
   while (performance.now() < end);
@@ -433,7 +433,8 @@ fn point(h: &Harness, view: ViewId, selector: &str, share: f64) -> Result<(f64, 
     serde_json::from_str(&place).map_err(|error| error.to_string())
 }
 
-/// A click at the point that the page gets only after it handled a slow pointer move.
+/// A click at the point that the page gets only after it handled a slow pointer move. The engine keeps keys behind
+/// the click, but not the app's calls.
 fn slow_click(h: &Harness, view: ViewId, (x, y): (f64, f64)) -> Outcome {
     run(h, view, &format!("order.length = 0; {SLOW_MOVE}"))?;
     h.click(view, x, y);
@@ -447,10 +448,20 @@ fn late_round(h: &Harness, view: ViewId, spot: (f64, f64), key: Option<&str>, fi
         Some(key) => type_keys(h, view, key),
         None => run(h, view, "order.push('call'); ngtermTextFocusSearch()")?,
     }
-    let (early, rest) = text.split_at(1);
+    // a key that the click before it gave to the field is typed already
+    let text_left = key.map_or(text, |key| text.strip_prefix(key).unwrap_or(text));
+    let (early, rest) = text_left.split_at(1);
     type_keys(h, view, early);
     wait_for(h, view, "order.includes('mouseup')", "true")?;
     type_keys(h, view, rest);
+    // the field can show the same text from the round before, until the first key replaces it
+    let typed = key.map_or(0, str::len) + text_left.len();
+    wait_for(
+        h,
+        view,
+        "order.filter((kind) => kind === 'keydown').length",
+        &typed.to_string(),
+    )?;
     wait_for(
         h,
         view,
@@ -459,16 +470,17 @@ fn late_round(h: &Harness, view: ViewId, spot: (f64, f64), key: Option<&str>, fi
     )
     .and_then(|()| {
         let first = read(h, view, "order[0]")?;
-        ensure(first != "mousedown", || "the press was not late".to_owned())
+        let expected = if key.is_some() { "mousedown" } else { "call" };
+        ensure(first == expected, || format!("{first} came first, not {expected}"))
     })
     .map_err(|error| format!("a click at {spot:?}, then {key:?}: {error}"))
 }
 
 /// ngterm's `text-late-press.js`: a click, then the key or the app's call that opens the find box or the file list,
-/// then typed text. The busy page gets the press after the field opened, and the field still takes all of the text in
-/// order, also when the click was on the field or on a control of the two fields. Other controls still act on the late
-/// click, and the × button on a scripted one. The same click from after the field opened acts as usual, also when a key
-/// in the field comes before the press.
+/// then typed text. The busy page gets the press before the key, but after the app's call. The field takes all of the
+/// text in order both times, also when the click was on the field or on a control of the two fields. Other controls
+/// still act on the click, and the × button on a scripted one. The same click from after the field opened acts as
+/// usual, also when a key follows it at once.
 pub fn late_press(h: &Harness, _: &Context) -> Outcome {
     const FIND: &str = "document.querySelector('.ngterm-search input')";
     const FILES: &str = "document.querySelector('.ngterm-files-menu input')";
@@ -496,12 +508,14 @@ pub fn late_press(h: &Harness, _: &Context) -> Outcome {
     let list_closed = "document.querySelector('.ngterm-files-menu').hidden";
     let file_picked = format!("{list_closed} && ({FILE_BUTTON}) === 'b.go 2/4'");
     let search_cleared = format!("{FIND}.value === ''");
-    let caret_moved = format!("document.activeElement === {FIND} && {FIND}.selectionStart < 2");
+    // the click puts the caret near the start of `old`, and the key after it moves it one further
+    let caret_moved = format!("document.activeElement === {FIND} && {FIND}.selectionStart < 3");
     for (spot, key, field, text, acted) in [
         (TEXT, Some("/"), FIND, "new", left_field),
         (TEXT, Some("f"), FILES, ".g", left_field),
         (row, Some("f"), FILES, ".g", &file_picked),
-        (file_button, Some("f"), FILES, ".g", list_closed),
+        // the click opens the list, so the key is the first of the filter
+        (file_button, Some("f"), FILES, "f.g", list_closed),
         (close_search, Some("/"), FIND, "old", &search_cleared),
         (TEXT, None, FIND, "new", left_field),
         (field_start, None, FIND, "old", &caret_moved),
@@ -512,9 +526,7 @@ pub fn late_press(h: &Harness, _: &Context) -> Outcome {
         wait_for(h, view, "order.includes('mouseup')", "true")?;
         wait_for(h, view, acted, "true").map_err(|error| format!("a prompt click at {spot:?}: {error}"))?;
         let first = read(h, view, "order[0]")?;
-        ensure(first == "keydown", || {
-            "the key did not come before the press".to_owned()
-        })?;
+        ensure(first == "mousedown", || format!("{first} came before the press"))?;
     }
     // the find box is still open
     late_round(h, view, TEXT, None, FIND, "new")?;

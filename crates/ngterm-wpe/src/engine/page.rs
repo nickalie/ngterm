@@ -9,11 +9,13 @@
 
 use std::cell::Cell;
 use std::rc::Rc;
+use std::time::Duration;
 
 use async_channel::Sender;
 use glib::prelude::*;
 use glib::translate::ToGlibPtr;
 
+use super::order::{Order, Path, Proof};
 use super::platform::{Display, Link, View};
 use super::webkit::{
     JscValue, NavigationPolicyDecision, NetworkSession, PolicyDecision, ResponsePolicyDecision, ScriptReply, Settings,
@@ -23,10 +25,13 @@ use crate::event::{
     Event, LoadError, LoadErrorKind, LoadEvent, NavigationType, PageState, PolicyKind, ScriptMessage, Termination,
 };
 use crate::host::{Evaluation, Load, ViewCommand};
-use crate::input::{Input, Key, Pointer, PointerKind, Scroll};
+use crate::input::{Input, Key, Modifiers, Pointer, PointerKind, Scroll};
 use crate::platform_sys as platform;
 use crate::spec::{Geometry, MessageHandler, Rgba, ViewId, ViewSpec};
 use crate::webkit_sys as webkit;
+
+/// The longest wait for a rendering update of a page that answers. Only a page whose frames nobody takes has none.
+const RENDERING_LIMIT: Duration = Duration::from_secs(1);
 
 /// Where a page that blocks the network stands with its content filter ([`ViewSpec::block_network`]).
 enum NetworkBlock {
@@ -60,6 +65,11 @@ pub(crate) struct Page {
     /// reloads.
     falling_back: Cell<bool>,
     network: std::cell::RefCell<NetworkBlock>,
+    /// The input that must not overtake what came before it ([`super::order`]), each with the time it came.
+    order: std::cell::RefCell<Order<(u32, ViewCommand)>>,
+    /// The proof that the page was asked for and its number; `None` while none is.
+    awaited_proof: Cell<Option<(u64, Proof)>>,
+    last_proof: Cell<u64>,
 }
 
 impl Page {
@@ -110,6 +120,9 @@ impl Page {
             } else {
                 NetworkBlock::None
             }),
+            order: std::cell::RefCell::default(),
+            awaited_proof: Cell::new(None),
+            last_proof: Cell::new(0),
         });
         if let Some(background) = spec.background {
             page.web_view.set_background_color(background);
@@ -184,8 +197,84 @@ impl Page {
         }
     }
 
-    /// Runs one command.
+    /// Runs one command, input in the order it came ([`super::order`]).
     pub(crate) fn apply(self: &Rc<Self>, command: ViewCommand) {
+        let time = event_time();
+        let Some(path) = path_of(&command) else {
+            return self.run(command, time);
+        };
+        let admitted = self.order.borrow_mut().admit(path, (time, command));
+        if let Some((time, command)) = admitted {
+            self.run(command, time);
+        }
+        self.ask_for_proof();
+    }
+
+    /// Asks the page for the next proof that the order wants, one at a time. A plain round trip replaces the wait for a
+    /// rendering update, as a button event can spare it.
+    fn ask_for_proof(self: &Rc<Self>) {
+        let wanted = self.order.borrow().wanted();
+        let Some(proof) = wanted.filter(|_| !self.closed.get()) else {
+            return;
+        };
+        if let Some((_, awaited)) = self.awaited_proof.get()
+            && (proof.rendered || !awaited.rendered)
+        {
+            return;
+        }
+        let number = self.last_proof.get() + 1;
+        self.last_proof.set(number);
+        self.awaited_proof.set(Some((number, proof)));
+        let page = Rc::downgrade(self);
+        let done = move || {
+            if let Some(page) = page.upgrade() {
+                page.proven(number, proof);
+            }
+        };
+        if !proof.rendered {
+            return self.web_view.round_trip(done);
+        }
+        let web_view = self.web_view.downgrade();
+        let rendering = self.web_view.rendering();
+        let answer = self.web_view.answer();
+        glib::MainContext::ref_thread_default().spawn_local(async move {
+            answer.await;
+            let _ = glib::future_with_timeout(RENDERING_LIMIT, rendering).await;
+            // the page takes this one after the end of the update
+            if let Some(web_view) = web_view.upgrade() {
+                web_view.round_trip(done);
+            }
+        });
+    }
+
+    fn proven(self: &Rc<Self>, number: u64, proof: Proof) {
+        if self.awaited_proof.get().is_none_or(|(awaited, _)| awaited != number) {
+            return;
+        }
+        self.awaited_proof.set(None);
+        self.order.borrow_mut().answered(proof);
+        while !self.closed.get() {
+            let released = self.order.borrow_mut().release();
+            let Some((time, command)) = released else { break };
+            self.run(command, time);
+        }
+        self.ask_for_proof();
+    }
+
+    /// The web process ended with the clicks and keys that it had: the input held behind them goes too, as it was
+    /// meant for what they would have done. What is not input still runs.
+    fn drop_held_input(&self) {
+        self.awaited_proof.set(None);
+        let held = self.order.borrow_mut().clear();
+        for (time, command) in held {
+            if matches!(command, ViewCommand::Evaluate { .. } | ViewCommand::Focused(_)) {
+                self.run(command, time);
+            }
+        }
+    }
+
+    /// Hands `command`, which came at `time`, to `WebKit`.
+    fn run(&self, command: ViewCommand, time: u32) {
         match command {
             ViewCommand::Load(load) => self.load(load),
             ViewCommand::Reload => self.web_view.reload(),
@@ -200,7 +289,7 @@ impl Page {
             ViewCommand::Geometry(geometry) => self.set_geometry(geometry),
             ViewCommand::Visible(visible) => self.set_visible(visible),
             ViewCommand::Focused(focused) => self.set_focused(focused),
-            ViewCommand::Input(input) => self.input(input),
+            ViewCommand::Input(input) => self.input(input, time),
             ViewCommand::Presented(buffer) => self.view.presented(buffer),
             ViewCommand::FallBackToShm => self.fall_back_to_shm(),
             ViewCommand::Editing(command) => super::interaction::editing_command(&self.web_view, command),
@@ -241,6 +330,7 @@ impl Page {
         if self.closed.get() {
             return;
         }
+        self.drop_held_input();
         if reason == Termination::TerminatedByApi && self.falling_back.replace(false) {
             self.web_view.reload();
             return;
@@ -324,9 +414,8 @@ impl Page {
 
     // MARK: - input
 
-    fn input(&self, input: Input) {
+    fn input(&self, input: Input, time: u32) {
         let view = self.view.as_wpe();
-        let time = event_time();
         if let Input::Pointer(Pointer {
             kind: PointerKind::Down(_),
             x,
@@ -645,6 +734,31 @@ const fn navigation_type_of(kind: webkit::WebKitNavigationType) -> NavigationTyp
         webkit::WEBKIT_NAVIGATION_TYPE_RELOAD => NavigationType::Reload,
         webkit::WEBKIT_NAVIGATION_TYPE_FORM_RESUBMITTED => NavigationType::FormResubmitted,
         _ => NavigationType::Other,
+    }
+}
+
+/// The buttons that `WebKit` reads from a move's modifiers.
+const DRAG_BUTTONS: Modifiers = Modifiers::BUTTON1.union(Modifiers::BUTTON2).union(Modifiers::BUTTON3);
+
+/// How `command` reaches the page; `None` for one that acts on the view and waits for no input.
+const fn path_of(command: &ViewCommand) -> Option<Path> {
+    match command {
+        ViewCommand::Input(Input::Pointer(pointer)) => Some(match pointer.kind {
+            PointerKind::Enter | PointerKind::Leave | PointerKind::Move
+                if pointer.modifiers.intersects(DRAG_BUTTONS) =>
+            {
+                Path::Drag
+            }
+            PointerKind::Enter | PointerKind::Leave | PointerKind::Move => Path::Hover,
+            PointerKind::Down(_) | PointerKind::Up(_) => Path::Button,
+        }),
+        ViewCommand::Input(Input::Key(_)) => Some(Path::Key),
+        ViewCommand::Editing(_) => Some(Path::Direct),
+        ViewCommand::ImePreedit { .. } | ViewCommand::ImeCommit(_) => Some(Path::Text),
+        ViewCommand::Input(Input::Scroll(_)) | ViewCommand::Focused(_) | ViewCommand::Evaluate { .. } => {
+            Some(Path::Follower)
+        }
+        _ => None,
     }
 }
 

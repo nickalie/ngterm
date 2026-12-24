@@ -1,9 +1,10 @@
 //! Thin safe wrappers over the WPE `WebKit` objects the engine drives: each type a `GObject` wrapper, each method one
 //! call into the library. All of them live on the engine thread.
 
-use std::ffi::{CString, c_char};
+use std::ffi::{CStr, CString, c_char};
 use std::ptr;
 
+use async_channel::Sender;
 use glib::prelude::*;
 use glib::translate::{FromGlib, ToGlibPtr, from_glib_full, from_glib_none};
 
@@ -240,6 +241,86 @@ impl WebView {
         let raw = unsafe { webkit::webkit_web_view_get_back_forward_list(self.raw()) };
         // SAFETY: `raw` comes straight from that call, owned as its documentation says.
         unsafe { from_glib_none(raw) }
+    }
+
+    /// Calls `done` when the page answered a message that is sent now, behind all that it was sent before. The message
+    /// asks if there is something to undo, as a script would take the user activation that the page has.
+    pub(crate) fn round_trip(&self, done: impl FnOnce() + 'static) {
+        type Done = Box<dyn FnOnce()>;
+        unsafe extern "C" fn finished(
+            source: *mut glib::gobject_ffi::GObject,
+            result: *mut gio::ffi::GAsyncResult,
+            data: glib::ffi::gpointer,
+        ) {
+            // SAFETY: `data` is the box leaked below, given back exactly once here.
+            let done = unsafe { Box::from_raw(data.cast::<Done>()) };
+            // SAFETY: `source` is the web view the call ran on and `result` its result; the error is not asked for.
+            unsafe {
+                webkit::webkit_web_view_can_execute_editing_command_finish(source.cast(), result, ptr::null_mut());
+            };
+            (done)();
+        }
+        let done: Box<Done> = Box::new(Box::new(done));
+        // SAFETY: a live web view, a NUL-terminated command name, and a callback that takes the box back.
+        unsafe {
+            webkit::webkit_web_view_can_execute_editing_command(
+                self.raw(),
+                webkit::WEBKIT_EDITING_COMMAND_UNDO.as_ptr().cast(),
+                ptr::null_mut(),
+                Some(finished),
+                Box::into_raw(done).cast(),
+            );
+        };
+    }
+
+    /// Ends when the page answered a [`Self::round_trip`] that is sent now.
+    pub(crate) fn answer(&self) -> impl Future<Output = ()> + use<> {
+        let (sender, answered) = async_channel::bounded::<()>(1);
+        self.round_trip(move || drop(sender));
+        async move {
+            // the end of the channel is the answer
+            let _ = answered.recv().await;
+        }
+    }
+
+    /// Ends in a rendering update of the page that starts after what the page was sent before. This takes the user
+    /// activation that the page has.
+    pub(crate) fn rendering(&self) -> impl Future<Output = ()> + use<> {
+        const FRAME: &CStr = c"return new Promise((frame) => requestAnimationFrame(frame));";
+        unsafe extern "C" fn finished(
+            source: *mut glib::gobject_ffi::GObject,
+            result: *mut gio::ffi::GAsyncResult,
+            data: glib::ffi::gpointer,
+        ) {
+            // SAFETY: `data` is the box leaked below, given back exactly once here.
+            let sender = unsafe { Box::from_raw(data.cast::<Sender<()>>()) };
+            // SAFETY: `source` is the web view the call ran on and `result` its result; the error is not asked for.
+            let value = unsafe {
+                webkit::webkit_web_view_call_async_javascript_function_finish(source.cast(), result, ptr::null_mut())
+            };
+            // SAFETY: a new reference to a JSCValue (or null), which we take over.
+            drop(unsafe { from_glib_full::<_, Option<JscValue>>(value) });
+            drop(sender);
+        }
+        let (sender, rendered) = async_channel::bounded::<()>(1);
+        // SAFETY: a live web view, NUL-terminated strings the call copies, and a callback that takes the box back.
+        unsafe {
+            webkit::webkit_web_view_call_async_javascript_function(
+                self.raw(),
+                FRAME.as_ptr(),
+                -1,
+                ptr::null_mut(),
+                c"ngterm-order".as_ptr(),
+                ptr::null(),
+                ptr::null_mut(),
+                Some(finished),
+                Box::into_raw(Box::new(sender)).cast(),
+            );
+        };
+        async move {
+            // the end of the channel is the update
+            let _ = rendered.recv().await;
+        }
     }
 
     /// Runs `script` in `world` (the page's own when `None`); `done` gets the value or the exception.

@@ -447,7 +447,7 @@ pub fn data_url(html: &str) -> String {
 }
 
 /// A local HTTP server for the cases' pages: `/set` sets a cookie and local storage, `/get` shows both in the
-/// title, `/download` clicks a download link to `/file.bin`.
+/// title, `/download` clicks a download link to `/file.bin`, `/fields` has the input cases' fields.
 pub struct Server {
     pub origin: String,
 }
@@ -492,6 +492,7 @@ fn serve(stream: TcpStream) -> std::io::Result<()> {
             "Content-Type: text/html\r\n",
             "<a id=d download href=/file.bin>file</a><script>document.getElementById('d').click();</script>",
         ),
+        "/fields" => ("Content-Type: text/html\r\n", crate::interaction::FIELDS),
         "/file.bin" => ("Content-Type: application/octet-stream\r\n", "0123456789"),
         _ => ("Content-Type: text/plain\r\n", "not here"),
     };
