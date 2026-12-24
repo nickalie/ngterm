@@ -17,6 +17,9 @@ pub const CODEX_WRAPPER_NAME: &str = "ngterm-codex-status.sh";
 /// the firing agent owns the pane, then delegates to the generic wrapper.
 pub const CLAUDE_WRAPPER_NAME: &str = "ngterm-claude-status.sh";
 
+/// The adapter behind Claude Code's `AskUserQuestion` hook, installed but not registered yet.
+pub const CLAUDE_QUESTION_NAME: &str = "ngterm-claude-question.sh";
+
 /// The restore adapter (an ngterm extension beyond upstream, which ships it only as a cookbook recipe), wired to Claude
 /// Code alone: on each session start it pins the pane's `session restore` line to the live Claude Code conversation,
 /// and on a deliberate exit it clears the pin, so the next launch brings every pane back to its latest conversation. Codex's pin
@@ -202,19 +205,58 @@ pub const LEGACY_PLUGIN_SCRIPT_DIRS: [&str; 2] = [
 /// permission prompt: Claude Code has no "permission answered" event, and the gated tool's `PreToolUse` fired before
 /// `blocked` was set, so its `PostToolUse` is the first hook afterwards. `PermissionRequest` sets `blocked` as the
 /// prompt opens; `Notification[permission_prompt]` fires only once the prompt has waited about six seconds with no
-/// keystroke, and stays for the sandboxed network prompt, which `PermissionRequest` does not cover. `SessionEnd` is
-/// this build's (upstream installs the other five): the adapter turns a `Stop` with background work in flight into
+/// keystroke, and stays for the sandboxed network prompt, which `PermissionRequest` does not cover. `Interrupt` sets
+/// `idle`, since a cancel can arrive without a key in the pane and runs no `Stop`; [`claude_hooks`] leaves it out for a
+/// Claude Code that would refuse it. `SessionEnd` is
+/// this build's (upstream installs the other six): the adapter turns a `Stop` with background work in flight into
 /// `active`, which only a later `Stop` replaces, so an agent quit before that work finished would leave the row
 /// pulsing; it ends as a plain `Stop` would. `Notification` alone carries a matcher, and only `Stop` and `SessionEnd`
 /// pass `--auto-reset` (it clears on visit); the rest stay keep-state.
-const CLAUDE_HOOKS: [(&str, Option<&str>, &str); 6] = [
+const CLAUDE_HOOKS: [(&str, Option<&str>, &str); 7] = [
     ("UserPromptSubmit", None, "active --blink"),
     ("PostToolUse", None, "active --blink"),
     ("Stop", None, "completed --auto-reset"),
+    (INTERRUPT_EVENT, None, "idle"),
     ("PermissionRequest", None, "blocked"),
     ("Notification", Some("permission_prompt"), "blocked"),
     ("SessionEnd", None, "completed --auto-reset"),
 ];
+
+/// The event Claude Code runs for a cancelled turn, from 2.1.335.
+const INTERRUPT_EVENT: &str = "Interrupt";
+
+/// The first Claude Code that skips a hook event it does not know; an older one ignores the whole `settings.json`.
+const FIRST_CLAUDE_WITH_UNKNOWN_EVENTS: (u64, u64, u64) = (2, 1, 101);
+
+/// The [`CLAUDE_HOOKS`] a merge writes and manages: without `writes_interrupt`, an `Interrupt` entry stays as it is.
+fn claude_hooks(writes_interrupt: bool) -> impl Iterator<Item = (&'static str, Option<&'static str>, &'static str)> {
+    CLAUDE_HOOKS
+        .into_iter()
+        .filter(move |(event, _, _)| writes_interrupt || *event != INTERRUPT_EVENT)
+}
+
+/// Whether `claude --version`'s output names a Claude Code that keeps its settings beside a hook event it does not know
+/// (upstream's `claudeReadsUnknownHookEvents`).
+#[must_use]
+pub fn claude_reads_unknown_hook_events(version_output: Option<&str>) -> bool {
+    let Some(word) = version_output.and_then(|output| output.split_whitespace().next()) else {
+        return false;
+    };
+    let parts: Option<Vec<u64>> = word.split('.').map(|part| part.parse().ok()).collect();
+    matches!(parts.as_deref(), Some(&[major, minor, patch])
+        if (major, minor, patch) >= FIRST_CLAUDE_WITH_UNKNOWN_EVENTS)
+}
+
+/// Whether `settings` has an `Interrupt` entry that runs our hooks (upstream's `claudeSettingsHoldInterrupt`).
+#[must_use]
+pub fn claude_settings_hold_interrupt(settings: &str, form: HookForm, script_dir: &str) -> bool {
+    parsed_object(Some(settings)).is_ok_and(|root| {
+        root.get("hooks")
+            .and_then(|hooks| hooks.get(INTERRUPT_EVENT))
+            .and_then(Value::as_array)
+            .is_some_and(|entries| entries.iter().any(|entry| entry_uses_wrapper(entry, form, script_dir)))
+    })
+}
 
 /// The Claude Code events the restore adapter handles, with its arguments. `SessionStart` fires on startup, resume,
 /// clear and compact, so the pin follows every conversation switch; the first `UserPromptSubmit` of a new conversation
@@ -248,10 +290,10 @@ pub const STATUS_HOOK_TIMEOUT_SECONDS: u64 = 5;
 /// starts, so it gets the 10 s that the Pi and OMP extensions give the same start.
 pub const WINDOWS_STATUS_HOOK_TIMEOUT_SECONDS: u64 = 10;
 
-/// Whether an earlier installer (this build's before `SessionEnd`, upstream's) wrote `event`: only those
-/// entries are its own to migrate, so a `SessionEnd` entry naming a wrapper is always the user's.
+/// Whether an earlier installer (this build's before `SessionEnd`, upstream's) wrote `event` for the generic wrapper:
+/// only those entries are its own to migrate, so another event's entry naming that wrapper is always the user's.
 fn written_by_earlier_installs(event: &str) -> bool {
-    event != "SessionEnd"
+    event != "SessionEnd" && event != INTERRUPT_EVENT
 }
 
 /// The most Codex allows a `SessionEnd` hook: it lowers a larger value, with a warning at each start.
@@ -306,6 +348,8 @@ pub fn may_overwrite_pi_extension(file_exists: bool, existing: Option<&str>) -> 
 /// `script_dir`, or dropped when it is exactly what that install generated and its event already calls `script_dir`, so
 /// a reinstall moves the hooks instead of doubling them (Linux glue: upstream has one directory).
 ///
+/// `writes_interrupt` is [`claude_reads_unknown_hook_events`]: without it the merge adds no `Interrupt` entry.
+///
 /// # Errors
 ///
 /// [`MalformedSettings`] when `existing` is not a JSON object, or its `hooks` or an event the merge writes is
@@ -314,8 +358,9 @@ pub fn merge_claude_settings(
     existing: Option<&str>,
     script_dir: &str,
     legacy_dirs: &[&str],
+    writes_interrupt: bool,
 ) -> Result<(String, bool), MalformedSettings> {
-    merge_claude_settings_in(HookForm::HOST, existing, script_dir, legacy_dirs)
+    merge_claude_settings_in(HookForm::HOST, existing, script_dir, legacy_dirs, writes_interrupt)
 }
 
 /// [`merge_claude_settings`] with the hooks in `form`. The Windows form also moves the entries an install of the POSIX
@@ -329,14 +374,15 @@ pub fn merge_claude_settings_in(
     existing: Option<&str>,
     script_dir: &str,
     legacy_dirs: &[&str],
+    writes_interrupt: bool,
 ) -> Result<(String, bool), MalformedSettings> {
     let mut root = parsed_object(existing)?;
-    let mut hooks = claude_hooks_object(&root)?;
+    let mut hooks = claude_hooks_object(&root, writes_interrupt)?;
     let mut changed = migrate_claude_entries_from_legacy_dirs(&mut hooks, form, script_dir, legacy_dirs);
-    changed |= migrate_claude_entries_to_adapter(&mut hooks, form, script_dir);
+    changed |= migrate_claude_entries_to_adapter(&mut hooks, form, script_dir, writes_interrupt);
     let command = form.command(&form.claude_adapter(script_dir));
-    changed |= add_claude_hook_timeouts(&mut hooks, &command, form.status_hook_timeout());
-    for (event, matcher, state) in CLAUDE_HOOKS {
+    changed |= add_claude_hook_timeouts(&mut hooks, &command, form.status_hook_timeout(), writes_interrupt);
+    for (event, matcher, state) in claude_hooks(writes_interrupt) {
         let entries = hooks.entry(event).or_insert_with(|| Value::Array(Vec::new()));
         let Value::Array(entries) = entries else {
             continue; // the shape was checked above
@@ -362,9 +408,14 @@ pub fn merge_claude_settings_in(
 
 /// Adds `timeout` to each status hook this installer generated without one (`command` and the event's
 /// state, byte for byte), returning whether any was added. A timeout the user set and the user's own hooks stay.
-fn add_claude_hook_timeouts(hooks: &mut Map<String, Value>, command: &str, timeout: u64) -> bool {
+fn add_claude_hook_timeouts(
+    hooks: &mut Map<String, Value>,
+    command: &str,
+    timeout: u64,
+    writes_interrupt: bool,
+) -> bool {
     let mut changed = false;
-    for (event, _, state) in CLAUDE_HOOKS {
+    for (event, _, state) in claude_hooks(writes_interrupt) {
         let Some(Value::Array(entries)) = hooks.get_mut(event) else {
             continue;
         };
@@ -951,16 +1002,18 @@ fn parsed_object(text: Option<&str>) -> Result<Map<String, Value>, MalformedSett
 
 /// The `hooks` object, refusing a wrong-shaped one or a wrong-shaped value under an event the merge writes: reading
 /// those as absent would write over them. An unrelated event of any shape round-trips.
-fn claude_hooks_object(root: &Map<String, Value>) -> Result<Map<String, Value>, MalformedSettings> {
+fn claude_hooks_object(
+    root: &Map<String, Value>,
+    writes_interrupt: bool,
+) -> Result<Map<String, Value>, MalformedSettings> {
     let Some(value) = root.get("hooks") else {
         return Ok(Map::new());
     };
     let Value::Object(hooks) = value else {
         return Err(MalformedSettings);
     };
-    let events = CLAUDE_HOOKS
-        .iter()
-        .map(|(event, _, _)| *event)
+    let events = claude_hooks(writes_interrupt)
+        .map(|(event, _, _)| event)
         .chain(CLAUDE_RESTORE_HOOKS.iter().map(|(event, _)| *event));
     for event in events {
         if let Some(entries) = hooks.get(event)
@@ -981,12 +1034,17 @@ fn is_array_of_objects(value: &Value) -> bool {
 /// included), so a customized entry or a user's own hook naming the wrapper is left alone; only the command string
 /// changes, a matcher and sibling keys survive. In the Windows form the POSIX adapter's stock commands, which an
 /// install of that form wrote in every event, move onto the PowerShell adapter too.
-fn migrate_claude_entries_to_adapter(hooks: &mut Map<String, Value>, form: HookForm, script_dir: &str) -> bool {
+fn migrate_claude_entries_to_adapter(
+    hooks: &mut Map<String, Value>,
+    form: HookForm,
+    script_dir: &str,
+    writes_interrupt: bool,
+) -> bool {
     let generated = HookForm::Posix.command(&wrapper_path(script_dir));
     let posix_adapter = HookForm::Posix.command(&claude_wrapper_path(script_dir));
     let replacement = form.command(&form.claude_adapter(script_dir));
     let mut changed = false;
-    for (event, _, state) in CLAUDE_HOOKS {
+    for (event, _, state) in claude_hooks(writes_interrupt) {
         let Some(Value::Array(entries)) = hooks.get_mut(event) else {
             continue;
         };

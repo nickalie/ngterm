@@ -65,9 +65,9 @@ impl AgentStatus {
 
     /// Whether a keystroke in the session's terminal clears this glyph back to idle (upstream's
     /// `clearedBy(keystroke:reset:)`). `blocked` and `completed` clear as `reset` says: on any key, on a submit only
-    /// (a half-typed reply keeps the glyph), or never; under submit-only an interrupt also clears `blocked`, since
-    /// cancelling a prompt fires no hook. `active` clears ONLY on an interrupt, whatever `reset` says, so typing while
-    /// the agent works keeps the glyph.
+    /// (a half-typed reply keeps the glyph), or never; under submit-only an interrupt also clears `blocked`, so a
+    /// cancelled prompt does not stay blocked. `active` clears ONLY on an interrupt, whatever `reset` says, so typing
+    /// while the agent works keeps the glyph.
     #[must_use]
     pub fn cleared_by(self, keystroke: StatusKeystroke, reset: StatusReset) -> bool {
         match self {

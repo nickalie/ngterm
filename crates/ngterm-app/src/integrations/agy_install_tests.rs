@@ -188,7 +188,7 @@ fn agy_hooks_merge_back_up_and_stay_current() {
     let original = r#"{"chat": {"Stop": [{"type": "command", "command": "chat.py agy-hook"}]}}"#;
     home.write(".gemini/config/hooks.json", original);
 
-    let plan = hooks::plan(&home.env, &no_opencode(&home), None).unwrap();
+    let plan = hooks::plan(&home.env, &no_opencode(&home), None, None).unwrap();
     assert!(matches!(&plan.agy, AgyPlan::Merge(write) if write.backup.as_deref() == Some(original)));
     let outcome = hooks::apply(&plan).unwrap();
 
@@ -207,7 +207,7 @@ fn agy_hooks_merge_back_up_and_stay_current() {
     );
 
     let after_first = home.snapshot();
-    let plan = hooks::plan(&home.env, &no_opencode(&home), None).unwrap();
+    let plan = hooks::plan(&home.env, &no_opencode(&home), None, None).unwrap();
     assert_eq!(plan.agy, AgyPlan::Current);
     assert_eq!(hooks::apply(&plan).unwrap().agy, AgyResult::AlreadyConfigured);
     assert_eq!(home.snapshot(), after_first);

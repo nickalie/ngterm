@@ -53,18 +53,18 @@ fn status_commands(json: &str, event: &str) -> Vec<String> {
 
 /// The POSIX form's merge, on every OS: its strings are the ones upstream's tests hold.
 fn merge(existing: Option<&str>) -> (String, bool) {
-    merge_claude_settings_in(HookForm::Posix, existing, SCRIPT_DIR, &[LEGACY_DIR]).unwrap()
+    merge_claude_settings_in(HookForm::Posix, existing, SCRIPT_DIR, &[LEGACY_DIR], true).unwrap()
 }
 
 #[test]
-fn a_fresh_merge_adds_all_six_hooks_through_the_adapter() {
+fn a_fresh_merge_adds_all_seven_hooks_through_the_adapter() {
     let (json, changed) = merge(None);
     assert!(changed);
     let hooks = events(&json);
     assert_eq!(
         hooks.len(),
-        7,
-        "the six status events and the restore adapter's SessionStart"
+        8,
+        "the seven status events and the restore adapter's SessionStart"
     );
     let a = adapter();
     assert_eq!(
@@ -73,6 +73,7 @@ fn a_fresh_merge_adds_all_six_hooks_through_the_adapter() {
     );
     assert_eq!(commands(&json, "PostToolUse"), [format!("'{a}' active --blink")]);
     assert_eq!(commands(&json, "Stop"), [format!("'{a}' completed --auto-reset")]);
+    assert_eq!(commands(&json, "Interrupt"), [format!("'{a}' idle")]);
     assert_eq!(commands(&json, "Notification"), [format!("'{a}' blocked")]);
     assert_eq!(commands(&json, "PermissionRequest"), [format!("'{a}' blocked")]);
     assert_eq!(
@@ -81,6 +82,7 @@ fn a_fresh_merge_adds_all_six_hooks_through_the_adapter() {
     );
     assert_eq!(hooks["Notification"][0]["matcher"], "permission_prompt");
     assert!(hooks["PermissionRequest"][0].get("matcher").is_none());
+    assert!(hooks["Interrupt"][0].get("matcher").is_none());
     assert!(hooks["SessionEnd"][0].get("matcher").is_none());
     assert!(json.ends_with("}\n"));
 }
@@ -200,11 +202,12 @@ fn a_four_event_adapter_install_gains_permission_request() {
     let (first, changed) = merge(Some(&existing));
     assert!(changed);
     let hooks = events(&first);
-    assert_eq!(hooks.len(), 7);
+    assert_eq!(hooks.len(), 8);
     for event in [
         "UserPromptSubmit",
         "PostToolUse",
         "Stop",
+        "Interrupt",
         "Notification",
         "PermissionRequest",
         "SessionEnd",
@@ -225,7 +228,7 @@ fn a_four_event_adapter_install_gains_permission_request() {
     assert_eq!(second, first);
 }
 
-/// An install of upstream's five events gains only `SessionEnd`, beside the user's own entry for that event.
+/// An install of upstream's first five events gains `Interrupt` and `SessionEnd`, the latter beside the user's own entry for that event.
 #[test]
 fn a_five_event_adapter_install_gains_session_end() {
     let mut root: Value = serde_json::from_str(&adapter_settings(SCRIPT_DIR)).unwrap();
@@ -425,7 +428,7 @@ fn a_users_command_calling_the_legacy_wrapper_is_repointed_and_kept() {
         [format!("my-notifier.sh && '{}' active --blink", wrapper())],
         "repointed in place and counted as ours: no stock entry beside it"
     );
-    assert_eq!(events(&json).len(), 7);
+    assert_eq!(events(&json).len(), 8);
 }
 
 #[test]
@@ -547,7 +550,7 @@ fn malformed_settings_are_refused_not_overwritten() {
         r#"{"hooks": {"Stop": {"command": "x"}}}"#,
     ] {
         assert_eq!(
-            merge_claude_settings(Some(malformed), SCRIPT_DIR, &[LEGACY_DIR]),
+            merge_claude_settings(Some(malformed), SCRIPT_DIR, &[LEGACY_DIR], true),
             Err(MalformedSettings),
             "{malformed}"
         );
@@ -559,7 +562,95 @@ fn a_blank_settings_file_starts_fresh() {
     for blank in ["", "   \n\t\n"] {
         let (json, changed) = merge(Some(blank));
         assert!(changed);
-        assert_eq!(events(&json).len(), 7);
+        assert_eq!(events(&json).len(), 8);
+    }
+}
+
+/// The merge for a Claude Code that would refuse `Interrupt`, or whose version is unknown.
+fn merge_without_interrupt(existing: Option<&str>) -> (String, bool) {
+    merge_claude_settings_in(HookForm::Posix, existing, SCRIPT_DIR, &[LEGACY_DIR], false).unwrap()
+}
+
+/// Upstream's `mergeAddsInterruptToFiveEventInstall`: an install made without the event gains it, bounded.
+#[test]
+fn an_install_without_interrupt_gains_it_once_claude_code_takes_it() {
+    let (without, _) = merge_without_interrupt(None);
+    assert!(!events(&without).contains_key("Interrupt"), "{without}");
+    assert_eq!(merge_without_interrupt(Some(&without)), (without.clone(), false));
+
+    let (json, changed) = merge(Some(&without));
+    assert!(changed);
+    assert_eq!(
+        events(&json)["Interrupt"],
+        serde_json::json!([{"hooks": [{
+            "type": "command",
+            "command": format!("'{}' idle", adapter()),
+            "timeout": STATUS_HOOK_TIMEOUT_SECONDS
+        }]}])
+    );
+    assert_eq!(json, merge(None).0, "the rest is as a first install writes it");
+    assert_eq!(
+        merge_without_interrupt(Some(&json)),
+        (json, false),
+        "an earlier entry stays"
+    );
+}
+
+/// Without the event the merge neither reads nor writes what stands under it, whatever its shape.
+#[test]
+fn a_merge_without_interrupt_leaves_the_users_entry_as_it_is() {
+    for own in [
+        serde_json::json!([{"hooks": [{"type": "command", "command": "notify"}]}]),
+        serde_json::json!("nope"),
+    ] {
+        let existing = serde_json::json!({"hooks": {"Interrupt": own}}).to_string();
+        let (json, changed) = merge_without_interrupt(Some(&existing));
+        assert!(changed);
+        assert_eq!(events(&json)["Interrupt"], own);
+        assert!(!claude_settings_hold_interrupt(&json, HookForm::Posix, SCRIPT_DIR));
+    }
+    let malformed = r#"{"hooks": {"Interrupt": "nope"}}"#;
+    assert_eq!(
+        merge_claude_settings(Some(malformed), SCRIPT_DIR, &[], true),
+        Err(MalformedSettings)
+    );
+}
+
+#[test]
+fn only_an_interrupt_entry_that_runs_our_hooks_holds_the_interrupt() {
+    for form in [HookForm::Posix, HookForm::Windows] {
+        let (json, _) = merge_claude_settings_in(form, None, SCRIPT_DIR, &[], true).unwrap();
+        assert!(claude_settings_hold_interrupt(&json, form, SCRIPT_DIR), "{form:?}");
+    }
+    assert!(!claude_settings_hold_interrupt("", HookForm::Posix, SCRIPT_DIR));
+    assert!(!claude_settings_hold_interrupt("not json", HookForm::Posix, SCRIPT_DIR));
+}
+
+#[test]
+fn claude_code_takes_an_unknown_hook_event_from_2_1_101() {
+    for output in [
+        "2.1.101 (Claude Code)\n",
+        "2.1.335 (Claude Code)",
+        "\n 2.1.101\n",
+        "2.2.0",
+        "3.0.0 (Claude Code)",
+    ] {
+        assert!(claude_reads_unknown_hook_events(Some(output)), "{output:?}");
+    }
+    for output in [
+        None,
+        Some(""),
+        Some("2.1.100 (Claude Code)"),
+        Some("2.0.999"),
+        Some("1.9.200"),
+        Some("2.1"),
+        Some("2.1.101.1"),
+        Some("2.1.x"),
+        Some("2..101"),
+        Some("v2.1.335"),
+        Some("claude 2.1.335"),
+    ] {
+        assert!(!claude_reads_unknown_hook_events(output), "{output:?}");
     }
 }
 
@@ -933,7 +1024,7 @@ fn the_restore_hooks_are_added_once_beside_the_users_own() {
         r#"{"hooks": {"SessionStart": [1]}}"#,
     ] {
         assert_eq!(
-            merge_claude_settings(Some(malformed), SCRIPT_DIR, &[LEGACY_DIR]),
+            merge_claude_settings(Some(malformed), SCRIPT_DIR, &[LEGACY_DIR], true),
             Err(MalformedSettings),
             "{malformed}"
         );
@@ -943,7 +1034,7 @@ fn the_restore_hooks_are_added_once_beside_the_users_own() {
 const WINDOWS_DIR: &str = "C:/Users/me/.config/ngterm/agent-status";
 
 fn merge_windows(existing: Option<&str>) -> (String, bool) {
-    merge_claude_settings_in(HookForm::Windows, existing, WINDOWS_DIR, &[]).unwrap()
+    merge_claude_settings_in(HookForm::Windows, existing, WINDOWS_DIR, &[], true).unwrap()
 }
 
 /// A Windows hook command: Windows PowerShell running the package script `name` with `arguments`.
@@ -976,7 +1067,7 @@ fn the_windows_form_calls_the_powershell_adapters() {
 /// byte for byte, without a second set; a user's own command naming a POSIX script stays as it is.
 #[test]
 fn the_windows_form_moves_a_posix_install_onto_the_powershell_scripts() {
-    let (posix, _) = merge_claude_settings_in(HookForm::Posix, None, WINDOWS_DIR, &[]).unwrap();
+    let (posix, _) = merge_claude_settings_in(HookForm::Posix, None, WINDOWS_DIR, &[], true).unwrap();
     let (json, changed) = merge_windows(Some(&posix));
     assert!(changed);
     assert_eq!(json, merge_windows(None).0);
@@ -1072,7 +1163,7 @@ fn the_mail_hooks_are_added_once_and_a_users_own_mail_entry_stands_in() {
 
 #[test]
 fn the_windows_form_calls_the_powershell_mail_adapter() {
-    let (json, _) = merge_claude_settings_in(HookForm::Windows, None, SCRIPT_DIR, &[]).unwrap();
+    let (json, _) = merge_claude_settings_in(HookForm::Windows, None, SCRIPT_DIR, &[], true).unwrap();
     let script = format!("{SCRIPT_DIR}/{WINDOWS_MAIL_WRAPPER_NAME}");
     assert_eq!(
         all_commands(&json, "Stop").last(),
@@ -1127,7 +1218,7 @@ const STATUS_EVENTS: [&str; 6] = [
 #[test]
 fn a_fresh_merge_bounds_every_status_hook_at_five_seconds_and_powershell_at_ten() {
     for (form, seconds) in [(HookForm::Posix, 5), (HookForm::Windows, 10)] {
-        let (json, _) = merge_claude_settings_in(form, None, SCRIPT_DIR, &[]).unwrap();
+        let (json, _) = merge_claude_settings_in(form, None, SCRIPT_DIR, &[], true).unwrap();
         for event in STATUS_EVENTS {
             assert_eq!(status_timeouts(&json, event), [Some(seconds)], "{form:?} {event}");
         }
