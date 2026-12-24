@@ -983,11 +983,16 @@ fn wire_frame_requests(
 }
 
 /// A page that blocks the network (a clicked HTML document, a PDF file) answers every HTTP(S) request but its app
-/// protocols' with a 403, whatever asks for it, before its first load: its CSP keeps subresources off the network already, and this
-/// keeps anything the CSP misses off it too. A main-frame link the user clicks is the navigation policy's, which
-/// cancels it before any request. `WebView2` shows this filter no WebSocket (the CSP refuses one, and the page runs no
-/// script) and no link hint: Chromium preconnects and resolves names for those past both the CSP and this filter, so
-/// the page's markup has no live `<link>` and its DNS prefetch is off (`document_page::chromium_page`).
+/// protocols' with a 403, whatever asks for it, before its first load. A main-frame link the user clicks is the
+/// navigation policy's, which cancels it before any request.
+///
+/// An HTML document has a CSP that keeps subresources off the network already, and this keeps anything the CSP misses
+/// off it too. `WebView2` shows this filter no WebSocket (the CSP refuses one, and the document runs no script) and no
+/// link hint: Chromium preconnects and resolves names for those past both the CSP and this filter, so the document's
+/// markup has no live `<link>` and its DNS prefetch is off (`document_page::chromium_page`).
+///
+/// A PDF page has no CSP, and the scripts of its file run: only this filter and the navigation policy keep it off the
+/// network.
 fn wire_network_block(webview: &ICoreWebView2, environment: &ICoreWebView2Environment) -> ComResult<()> {
     let filter = HSTRING::from("*");
     // workers' and frames' requests reach the event only through the newer filter

@@ -398,20 +398,34 @@ fn a_pdf_page_loads_its_file_once_behind_the_network_filter(cx: &mut TestAppCont
 #[gpui_kit::test]
 fn a_pdf_page_shows_the_title_of_the_file_and_never_its_address(cx: &mut TestAppContext) {
     let mut pdf = driven(&pdf_source());
-    let app = ngterm_core::html::replica_url(pdf.page.id(), "/pdf/2").unwrap();
-    pdf.report(Report::Source(scheme::staged_address(&app).unwrap()), cx);
-    let address_part = format!("{}/pdf/2", app.host_str().unwrap());
-    for (title, shown) in [
-        ("A paper", Some("A paper")),
-        ("2", None),
-        ("2 papers", Some("2 papers")),
-        (address_part.as_str(), None),
-    ] {
-        pdf.report(Report::Title(title.to_owned()), cx);
+    let page = Rc::clone(&pdf.page);
+    let address = |load: u64| {
+        let app = ngterm_core::html::replica_url(page.id(), &format!("/pdf/{load}")).unwrap();
+        scheme::staged_address(&app).unwrap()
+    };
+    let interim = |load: u64| address(load).split_once("://").unwrap().1.to_owned();
+    let mut shows = |report: Report, shown: Option<&str>| {
+        let sent = format!("{report:?}");
+        pdf.report(report, cx);
         pdf.model.drain();
-        let page = pdf.model.overlay().current.clone().unwrap();
-        assert_eq!(page.title.as_deref(), shown, "{title}");
-    }
+        let title = pdf.model.overlay().current.clone().unwrap().title;
+        assert_eq!(title.as_deref(), shown, "{sent}");
+    };
+
+    let first = page.document_generation.next();
+    shows(Report::Source(address(first)), None);
+    shows(Report::Title("A paper".to_owned()), Some("A paper"));
+    shows(Report::Title(interim(first)), None);
+    let papers = format!("{first} papers");
+    shows(Report::Title(papers.clone()), Some(&papers));
+    shows(Report::Title(first.to_string()), None);
+
+    let second = page.document_generation.next();
+    shows(Report::Title(second.to_string()), None);
+    shows(Report::Title(first.to_string()), None);
+    shows(Report::Source(address(second)), None);
+    shows(Report::Title(interim(second)), None);
+    shows(Report::Title("A paper".to_owned()), Some("A paper"));
 }
 
 /// The engine's own viewer draws the file, so a new theme reaches the page as dark or light alone.
@@ -2425,6 +2439,23 @@ fn a_link_clicked_in_a_pdf_page_asks_before_it_opens_in_the_browser(cx: &mut Tes
     assert!(prompt_up(cx));
     answer(cx, "Open");
     assert_eq!(driven.engine.opened(), [OUTSIDE]);
+}
+
+/// The document on screen takes clicks until the next one commits, and a click there is no part of the load.
+#[cfg(windows)]
+#[gpui_kit::test]
+fn a_link_clicked_in_a_pdf_page_does_not_fail_its_reload(cx: &mut TestAppContext) {
+    let mut driven = driven(&pdf_source());
+    driven.report(Report::Committed, cx);
+    driven.page.load_original();
+    let refused = Report::Navigation {
+        navigation: navigation(OUTSIDE, true, false, false, 7),
+        allowed: false,
+    };
+    driven.report(refused, cx);
+    let (load, error) = driven.load();
+    assert_ne!(load, HtmlLoadState::Failed);
+    assert_eq!(error, None);
 }
 
 #[gpui_kit::test]

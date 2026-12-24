@@ -373,6 +373,16 @@ impl Generation {
     pub(super) fn current(&self, generation: u64) -> bool {
         self.0.get() == generation
     }
+
+    /// Whether `title` is only a part of the address of a load of a PDF page, which Edge's viewer gives to a file with
+    /// no title. The title and the address come in any order, thus an earlier load counts too.
+    #[cfg(any(test, target_os = "macos", windows))]
+    pub(super) fn names_pdf_load(&self, title: &str) -> bool {
+        let folder = format!("/{}/", pdf_page::SEGMENT);
+        let load = title.rsplit_once(&folder).map_or(title, |(_, load)| load);
+        load.parse()
+            .is_ok_and(|number: u64| number.to_string() == load && (1..=self.0.get()).contains(&number))
+    }
 }
 
 #[cfg(test)]
@@ -469,6 +479,30 @@ mod tests {
         assert!(!stage.holds(page, &older) && !stage.holds(other, &newer));
         assert!(stage.serve(page, newer.as_str()).is_some());
         assert!(!stage.holds(page, &newer), "its read took it");
+    }
+
+    #[test]
+    fn a_title_names_a_pdf_load_by_its_address_alone() {
+        let loads = Generation::default();
+        assert!(!loads.names_pdf_load("1"), "no load yet");
+        loads.next();
+        loads.next();
+        for address in ["1", "2", "ngterm-page.host/pdf/1", "ngterm-page.host/pdf/2"] {
+            assert!(loads.names_pdf_load(address), "{address}");
+        }
+        for title in [
+            "",
+            "A paper",
+            "0",
+            "3",
+            "02",
+            "+2",
+            "2 papers",
+            "ngterm-page.host/pdf/3",
+            "notes/2",
+        ] {
+            assert!(!loads.names_pdf_load(title), "{title}");
+        }
     }
 
     #[test]

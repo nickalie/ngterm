@@ -47,7 +47,6 @@ pub fn app_uri(engine: &str) -> String {
 pub fn request_app_uri(uri: &str) -> String {
     app_uri(uri)
 }
-#[cfg(test)]
 pub fn is_network(uri: &str) -> bool {
     uri.starts_with("https:") || uri.starts_with("http:")
 }
