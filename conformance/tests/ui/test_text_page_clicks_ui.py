@@ -7,6 +7,8 @@ import sys
 
 import pytest
 from agterm_conformance.match import assert_ok, find_session
+from agterm_conformance.recorded_browser import recorded_browser
+from agterm_conformance.wait import wait_until
 
 CTRL = 0xFFE3
 LINES = 80
@@ -87,6 +89,25 @@ def test_a_clicked_pdf_file_opens_as_a_pdf_page(ctl, ui):
             return [(page.get("pdf"), page.get("clicked")) for page in pages] == [(os.fspath(paper), True)]
 
         ctl.wait_tree(opened)
+    finally:
+        ctl.request("session.close", sid)
+
+
+@pytest.mark.since("0.46.0")
+@pytest.mark.covers("field:tree.session.htmlOverlays")
+def test_a_clicked_file_that_is_no_pdf_goes_to_the_file_manager(ctl, ui):
+    folder = ctl.instance.root / f"clicked-{os.urandom(4).hex()}"
+    folder.mkdir()
+    fake = folder / "fake.pdf"
+    fake.write_bytes(b"<html>")
+    sid = assert_ok(ctl.request("session.new"))["id"]
+    try:
+        ctl.wait_mounted(sid, "left")
+        _fill(ctl, sid, os.fspath(fake))
+        with recorded_browser(ctl.instance) as desktop:
+            _ctrl_click(ui, _pane_frame(ui))
+            assert wait_until(desktop.opened) == [os.fspath(folder)]
+        assert not find_session(ctl.tree(), sid).get("htmlOverlays")
     finally:
         ctl.request("session.close", sid)
 
