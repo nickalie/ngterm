@@ -252,6 +252,7 @@ fn a_refused_main_frame_navigation_is_reported_with_what_the_web_view_said() {
                 uri: "https://shown.invalid/next".to_owned(),
                 main_frame: true,
                 user: true,
+                reload: false,
                 redirect: true,
                 id: 12,
             },

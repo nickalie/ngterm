@@ -285,10 +285,12 @@ impl PageState {
         url.fragment().is_some() && shown[..url::Position::AfterQuery] == url[..url::Position::AfterQuery]
     }
 
-    /// Whether a navigation to `url` only moves in the shown document: a click on the shown address with a fragment
-    /// scrolls, but any other navigation to the shown address is a reload.
-    fn moves_in_document(&self, url: &Url, user: bool) -> bool {
-        self.same_document(url) && (user || self.engine.uri.as_deref().and_then(app_url).as_ref() != Some(url))
+    /// Whether `navigation` to `url` only moves in the shown document: a click on the shown address with a fragment
+    /// scrolls, but any other navigation to the shown address is a reload, which `WebView2` counts as the user's too.
+    fn moves_in_document(&self, url: &Url, navigation: &Navigation) -> bool {
+        !navigation.reload
+            && self.same_document(url)
+            && (navigation.user || self.engine.uri.as_deref().and_then(app_url).as_ref() != Some(url))
     }
 }
 
@@ -886,7 +888,9 @@ impl Page {
         let Some(path) = state.replica_link(url) else {
             return false;
         };
-        if state.same_document(url) || state.link_document.as_ref().is_some_and(|(read, _)| *read == path) {
+        if state.moves_in_document(url, navigation)
+            || state.link_document.as_ref().is_some_and(|(read, _)| *read == path)
+        {
             return false;
         }
         state.link_read = Some(navigation.id);
@@ -920,16 +924,25 @@ impl Page {
                 return;
             }
         }
-        if let Some(native) = self.native() {
-            native.load_url(uri);
-        }
+        self.load_link(uri);
     }
 
     /// The held navigation `id` ended: its link loads now, unless a later load replaced it.
     fn load_read_link(&self, id: u64) {
         let ready = self.state.borrow_mut().link_load.take_if(|(held, _)| *held == id);
-        if let (Some((_, uri)), Some(native)) = (ready, self.native()) {
-            native.load_url(&uri);
+        if let Some((_, uri)) = ready {
+            self.load_link(&uri);
+        }
+    }
+
+    /// Loads the read link at `uri`: a held reload at an anchor reloads, as a load of that address only scrolls.
+    fn load_link(&self, uri: &str) {
+        let Some(native) = self.native() else { return };
+        let shown = app_url(uri).is_some_and(|url| self.state.borrow().same_document(&url));
+        if shown {
+            native.reload();
+        } else {
+            native.load_url(uri);
         }
     }
 
@@ -1005,6 +1018,7 @@ impl Page {
                     uri,
                     main_frame: false,
                     user,
+                    reload: false,
                     redirect: false,
                     id: 0,
                 };
@@ -1092,10 +1106,7 @@ impl Page {
             return;
         };
         let url = app_url(&navigation.uri);
-        if url
-            .as_ref()
-            .is_some_and(|url| state.moves_in_document(url, navigation.user))
-        {
+        if url.as_ref().is_some_and(|url| state.moves_in_document(url, navigation)) {
             return;
         }
         state.link_read.take_if(|held| *held < navigation.id);

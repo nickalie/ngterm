@@ -30,12 +30,18 @@ impl Bounds {
 
 /// A navigation the policy decides at once (`NavigationStarting`, `FrameNavigationStarting`).
 #[derive(Debug, Clone, PartialEq, Eq)]
+#[expect(
+    clippy::struct_excessive_bools,
+    reason = "the engine's independent facts of one navigation"
+)]
 pub struct Navigation {
     /// The address as the web view spells it.
     pub uri: String,
     pub main_frame: bool,
     /// The user started it (a click on a link), not a script or a history step.
     pub user: bool,
+    /// Always `false`: a reload is not the user's here, which tells it from a click on the shown anchor.
+    pub reload: bool,
     /// A redirect of the navigation in flight.
     pub redirect: bool,
     pub id: u64,
@@ -278,6 +284,7 @@ extern "C" fn decide(
         uri,
         main_frame,
         user,
+        reload: false,
         redirect,
         id,
     };

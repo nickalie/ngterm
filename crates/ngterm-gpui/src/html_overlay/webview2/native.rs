@@ -22,11 +22,12 @@ use raw_window_handle::{HandleError, HasWindowHandle, RawWindowHandle, Win32Wind
 use webview2_com::Microsoft::Web::WebView2::Win32::{
     COREWEBVIEW2_CONTEXT_MENU_ITEM_KIND, COREWEBVIEW2_CONTEXT_MENU_ITEM_KIND_SEPARATOR, COREWEBVIEW2_KEY_EVENT_KIND,
     COREWEBVIEW2_KEY_EVENT_KIND_KEY_DOWN, COREWEBVIEW2_KEY_EVENT_KIND_SYSTEM_KEY_DOWN, COREWEBVIEW2_NAVIGATION_KIND,
-    COREWEBVIEW2_NAVIGATION_KIND_BACK_OR_FORWARD, COREWEBVIEW2_PDF_TOOLBAR_ITEMS_PRINT,
-    COREWEBVIEW2_PDF_TOOLBAR_ITEMS_SAVE, COREWEBVIEW2_PDF_TOOLBAR_ITEMS_SAVE_AS, COREWEBVIEW2_PHYSICAL_KEY_STATUS,
-    COREWEBVIEW2_PREFERRED_COLOR_SCHEME_DARK, COREWEBVIEW2_PREFERRED_COLOR_SCHEME_LIGHT,
-    COREWEBVIEW2_PROCESS_FAILED_KIND, COREWEBVIEW2_PROCESS_FAILED_KIND_BROWSER_PROCESS_EXITED,
-    COREWEBVIEW2_WEB_ERROR_STATUS, COREWEBVIEW2_WEB_RESOURCE_CONTEXT_ALL, COREWEBVIEW2_WEB_RESOURCE_CONTEXT_DOCUMENT,
+    COREWEBVIEW2_NAVIGATION_KIND_BACK_OR_FORWARD, COREWEBVIEW2_NAVIGATION_KIND_RELOAD,
+    COREWEBVIEW2_PDF_TOOLBAR_ITEMS_PRINT, COREWEBVIEW2_PDF_TOOLBAR_ITEMS_SAVE, COREWEBVIEW2_PDF_TOOLBAR_ITEMS_SAVE_AS,
+    COREWEBVIEW2_PHYSICAL_KEY_STATUS, COREWEBVIEW2_PREFERRED_COLOR_SCHEME_DARK,
+    COREWEBVIEW2_PREFERRED_COLOR_SCHEME_LIGHT, COREWEBVIEW2_PROCESS_FAILED_KIND,
+    COREWEBVIEW2_PROCESS_FAILED_KIND_BROWSER_PROCESS_EXITED, COREWEBVIEW2_WEB_ERROR_STATUS,
+    COREWEBVIEW2_WEB_RESOURCE_CONTEXT_ALL, COREWEBVIEW2_WEB_RESOURCE_CONTEXT_DOCUMENT,
     COREWEBVIEW2_WEB_RESOURCE_REQUEST_SOURCE_KINDS_ALL, COREWEBVIEW2_WEB_RESOURCE_REQUEST_SOURCE_KINDS_DOCUMENT,
     ICoreWebView2, ICoreWebView2_11, ICoreWebView2_13, ICoreWebView2_22, ICoreWebView2ContextMenuItem,
     ICoreWebView2ContextMenuItemCollection, ICoreWebView2Controller, ICoreWebView2Environment,
@@ -75,12 +76,18 @@ impl Bounds {
 
 /// A navigation the policy decides at once (`NavigationStarting`, `FrameNavigationStarting`).
 #[derive(Debug, Clone, PartialEq, Eq)]
+#[expect(
+    clippy::struct_excessive_bools,
+    reason = "the engine's independent facts of one navigation"
+)]
 pub struct Navigation {
     /// The address as the web view spells it.
     pub uri: String,
     pub main_frame: bool,
     /// The user started it (a click on a link), not a script or a history step.
     pub user: bool,
+    /// It loads the shown document again.
+    pub reload: bool,
     /// A redirect of the navigation in flight.
     pub redirect: bool,
     pub id: u64,
@@ -801,14 +808,15 @@ fn flag(read: impl FnOnce(*mut BOOL) -> ComResult<()>) -> ComResult<bool> {
     Ok(value.as_bool())
 }
 
-/// Whether a navigation is a history step, whoever asked for it: the app, the context menu, a key or a script.
-fn is_history_step(args: &ICoreWebView2NavigationStartingEventArgs) -> bool {
+/// What a navigation is, whoever asked for it: the app, the context menu, a key or a script. `None` on a runtime that
+/// does not tell.
+fn kind_of(args: &ICoreWebView2NavigationStartingEventArgs) -> Option<COREWEBVIEW2_NAVIGATION_KIND> {
     let mut kind = COREWEBVIEW2_NAVIGATION_KIND::default();
     // SAFETY: the event's own arguments, read on its thread.
     let read = args
         .cast::<ICoreWebView2NavigationStartingEventArgs3>()
         .and_then(|args| unsafe { args.NavigationKind(&raw mut kind) });
-    read.is_ok() && kind == COREWEBVIEW2_NAVIGATION_KIND_BACK_OR_FORWARD
+    read.is_ok().then_some(kind)
 }
 
 /// The decision's view of a navigation's arguments. `WebView2` counts a history step as the user's, but it is no click
@@ -817,6 +825,7 @@ fn navigation_of(args: &ICoreWebView2NavigationStartingEventArgs, main_frame: bo
     let mut id = 0u64;
     // SAFETY: the event's own arguments, read on its thread.
     unsafe { args.NavigationId(&raw mut id) }?;
+    let kind = kind_of(args);
     Ok(Navigation {
         uri: string(|out| {
             // SAFETY: as above.
@@ -826,7 +835,8 @@ fn navigation_of(args: &ICoreWebView2NavigationStartingEventArgs, main_frame: bo
         user: flag(|out| {
             // SAFETY: as above.
             unsafe { args.IsUserInitiated(out) }
-        })? && !is_history_step(args),
+        })? && kind != Some(COREWEBVIEW2_NAVIGATION_KIND_BACK_OR_FORWARD),
+        reload: kind == Some(COREWEBVIEW2_NAVIGATION_KIND_RELOAD),
         redirect: flag(|out| {
             // SAFETY: as above.
             unsafe { args.IsRedirected(out) }
@@ -971,6 +981,7 @@ fn wire_frame_requests(
             uri,
             main_frame: false,
             user: false,
+            reload: false,
             redirect: false,
             id: 0,
         };

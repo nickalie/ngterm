@@ -202,6 +202,34 @@ def test_a_followed_link_shows_its_pictures_from_the_origin_and_goes_forward_and
         assert _pixels(ui, RED) < PICTURE_PIXELS
 
 
+@pytest.mark.since("0.42.0")
+@pytest.mark.covers("session.overlay.reload", "ui:htmlOverlay.page", "field:tree.session.htmlOverlays")
+def test_a_reload_at_an_anchor_keeps_the_file_until_the_origin_serves_it_again(remote_origin, remote_viewer, ui_for):
+    folder = _folder(remote_origin.instance)
+    _picture(folder / "sub" / "red.png", RED)
+    _picture(folder / "sub" / "blue.png", BLUE)
+    guide = folder / "sub" / "guide.md"
+    guide.write_text("# Part\n\n![red](red.png)\n", encoding="utf-8")
+    readme = folder / "README.md"
+    _link_page(readme, "sub/guide.md#part")
+    with _presented(remote_origin, remote_viewer, readme, navigation=True) as local:
+        _shown(remote_viewer, local, "README.md", canGoBack=False)
+        ui = ui_for(remote_viewer)
+        _click_link(ui)
+        _shown(remote_viewer, local, "guide.md", canGoBack=True)
+        _shows_picture(ui, RED)
+
+        guide.unlink()
+        assert_ok(remote_viewer.request("session.overlay.reload", local, current=True))
+        _stays(remote_viewer, local, "guide.md", canGoBack=True)
+        _shows_picture(ui, RED)
+
+        guide.write_text("# Part\n\n![blue](blue.png)\n", encoding="utf-8")
+        assert_ok(remote_viewer.request("session.overlay.reload", local, current=True))
+        _shows_picture(ui, BLUE)
+        _shown(remote_viewer, local, "guide.md", canGoBack=True, canGoForward=False)
+
+
 @BOTH_ORIGINS
 @pytest.mark.since("0.42.0")
 @pytest.mark.covers("session.overlay.open", "ui:htmlOverlay.page", "field:tree.session.htmlOverlays")

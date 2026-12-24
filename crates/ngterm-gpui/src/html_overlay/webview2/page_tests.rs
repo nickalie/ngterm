@@ -82,6 +82,7 @@ fn navigation(uri: &str, main_frame: bool, user: bool, redirect: bool, id: u64) 
         uri: uri.to_owned(),
         main_frame,
         user,
+        reload: false,
         redirect,
         id,
     }
@@ -1581,6 +1582,76 @@ fn a_replica_link_page_keeps_its_file_when_the_origin_refuses_its_reload(cx: &mu
         .page
         .link_read(2, "/nowhere/docs/README.md".to_owned(), &readme, refusal);
     assert_eq!(driven.load(), (HtmlLoadState::Loaded, None));
+}
+
+/// `WebView2` counts a reload as the user's: at an anchor it is no move to that anchor, so it waits for the origin too.
+#[gpui_kit::test]
+fn a_replica_link_page_at_an_anchor_keeps_its_file_when_the_origin_refuses_its_reload(cx: &mut TestAppContext) {
+    let (mut driven, anchor) = shown_at_an_anchor(cx);
+    reloads(&mut driven, cx);
+    holds(&driven, reload_of(&anchor, 2), cx);
+    let refusal = Err("unreadable markdown file".to_owned());
+    driven
+        .page
+        .link_read(2, "/nowhere/docs/README.md".to_owned(), &anchor, refusal);
+    assert_eq!(driven.load(), (HtmlLoadState::Loaded, None));
+    assert!(driven.view.take().is_empty(), "the shown file stays");
+}
+
+/// A load of the shown address with its fragment only scrolls, so the read file loads by a reload.
+#[gpui_kit::test]
+fn a_replica_link_pages_reload_at_an_anchor_shows_the_file_the_origin_read(cx: &mut TestAppContext) {
+    let (mut driven, anchor) = shown_at_an_anchor(cx);
+    reloads(&mut driven, cx);
+    holds(&driven, reload_of(&anchor, 2), cx);
+    driven.report(cancelled(2), cx);
+    let path = "/nowhere/docs/README.md".to_owned();
+    driven
+        .page
+        .link_read(2, path.clone(), &anchor, Ok("<p>changed</p>".to_owned()));
+    assert_eq!(driven.view.take(), [Call::Reload]);
+    assert!(driven.page.allows(&reload_of(&anchor, 3)), "its document is read");
+    assert_eq!(driven.page.take_link_document(&path).as_deref(), Some("<p>changed</p>"));
+}
+
+/// The user's reload at an anchor replaces a link that waits for the origin.
+#[gpui_kit::test]
+fn a_replica_link_pages_reload_by_the_user_at_an_anchor_replaces_a_held_link(cx: &mut TestAppContext) {
+    let (driven, anchor) = shown_at_an_anchor(cx);
+    let path = "/nowhere/docs/sub/guide.md".to_owned();
+    let guide = scheme::replica_address(driven.page.id(), &path).unwrap();
+    holds(&driven, navigation(&guide, true, true, false, 2), cx);
+    driven.report(cancelled(2), cx);
+    holds(&driven, reload_of(&anchor, 3), cx);
+    driven.page.link_read(2, path, &guide, Ok("<p>guide</p>".to_owned()));
+    assert!(driven.view.take().is_empty(), "the replaced link loads nothing");
+}
+
+/// A replica link page that shows its file at an anchor, and that address.
+fn shown_at_an_anchor(cx: &mut TestAppContext) -> (Driven, String) {
+    let (driven, _, readme) = realized_replica_link_page(cx);
+    completes(&driven, 1, 200, cx);
+    let anchor = format!("{readme}#usage");
+    driven.report(Report::Source(anchor.clone()), cx);
+    (driven, anchor)
+}
+
+/// A reload as `WebView2` reports it.
+fn reload_of(uri: &str, id: u64) -> Navigation {
+    Navigation {
+        reload: true,
+        ..navigation(uri, true, true, false, id)
+    }
+}
+
+/// `navigation` waits for the origin's read.
+fn holds(driven: &Driven, navigation: Navigation, cx: &mut TestAppContext) {
+    assert!(!driven.page.allows(&navigation), "{navigation:?} is not held");
+    let refused = Report::Navigation {
+        navigation,
+        allowed: false,
+    };
+    driven.report(refused, cx);
 }
 
 /// A Windows origin's replica link page whose first load, the user's as `WebView2` counts it, shows a document, and
