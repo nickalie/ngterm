@@ -34,7 +34,7 @@ pub struct Navigation {
     /// The address as the web view spells it.
     pub uri: String,
     pub main_frame: bool,
-    /// The user started it (a click on a link), not a script.
+    /// The user started it (a click on a link), not a script or a history step.
     pub user: bool,
     /// A redirect of the navigation in flight.
     pub redirect: bool,
@@ -121,8 +121,8 @@ pub type Post = Rc<dyn Fn(Report)>;
 /// The keystroke the app takes from a key pressed in the page, by its virtual key.
 pub type TakeKey = Rc<dyn Fn(u32) -> Option<gpui_kit::Keystroke>>;
 
-/// How the grant's protocol answers: the page's grant, and the last read it refused (an address and
-/// why), which a failed main-frame load reports.
+/// How the grant's protocol answers: the page's grant, and the last read that it, or a replica link page's protocol,
+/// refused (an address and why), which a failed main-frame load reports.
 #[derive(Clone, Default)]
 pub struct Grant {
     pub root: Arc<Mutex<Option<GrantRoot>>>,

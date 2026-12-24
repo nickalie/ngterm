@@ -21,17 +21,18 @@ use std::sync::{Arc, Mutex, PoisonError};
 use raw_window_handle::{HandleError, HasWindowHandle, RawWindowHandle, Win32WindowHandle, WindowHandle};
 use webview2_com::Microsoft::Web::WebView2::Win32::{
     COREWEBVIEW2_CONTEXT_MENU_ITEM_KIND, COREWEBVIEW2_CONTEXT_MENU_ITEM_KIND_SEPARATOR, COREWEBVIEW2_KEY_EVENT_KIND,
-    COREWEBVIEW2_KEY_EVENT_KIND_KEY_DOWN, COREWEBVIEW2_KEY_EVENT_KIND_SYSTEM_KEY_DOWN,
-    COREWEBVIEW2_PDF_TOOLBAR_ITEMS_PRINT, COREWEBVIEW2_PDF_TOOLBAR_ITEMS_SAVE, COREWEBVIEW2_PDF_TOOLBAR_ITEMS_SAVE_AS,
-    COREWEBVIEW2_PHYSICAL_KEY_STATUS, COREWEBVIEW2_PREFERRED_COLOR_SCHEME_DARK,
-    COREWEBVIEW2_PREFERRED_COLOR_SCHEME_LIGHT, COREWEBVIEW2_PROCESS_FAILED_KIND,
-    COREWEBVIEW2_PROCESS_FAILED_KIND_BROWSER_PROCESS_EXITED, COREWEBVIEW2_WEB_ERROR_STATUS,
-    COREWEBVIEW2_WEB_RESOURCE_CONTEXT_ALL, COREWEBVIEW2_WEB_RESOURCE_CONTEXT_DOCUMENT,
+    COREWEBVIEW2_KEY_EVENT_KIND_KEY_DOWN, COREWEBVIEW2_KEY_EVENT_KIND_SYSTEM_KEY_DOWN, COREWEBVIEW2_NAVIGATION_KIND,
+    COREWEBVIEW2_NAVIGATION_KIND_BACK_OR_FORWARD, COREWEBVIEW2_PDF_TOOLBAR_ITEMS_PRINT,
+    COREWEBVIEW2_PDF_TOOLBAR_ITEMS_SAVE, COREWEBVIEW2_PDF_TOOLBAR_ITEMS_SAVE_AS, COREWEBVIEW2_PHYSICAL_KEY_STATUS,
+    COREWEBVIEW2_PREFERRED_COLOR_SCHEME_DARK, COREWEBVIEW2_PREFERRED_COLOR_SCHEME_LIGHT,
+    COREWEBVIEW2_PROCESS_FAILED_KIND, COREWEBVIEW2_PROCESS_FAILED_KIND_BROWSER_PROCESS_EXITED,
+    COREWEBVIEW2_WEB_ERROR_STATUS, COREWEBVIEW2_WEB_RESOURCE_CONTEXT_ALL, COREWEBVIEW2_WEB_RESOURCE_CONTEXT_DOCUMENT,
     COREWEBVIEW2_WEB_RESOURCE_REQUEST_SOURCE_KINDS_ALL, COREWEBVIEW2_WEB_RESOURCE_REQUEST_SOURCE_KINDS_DOCUMENT,
     ICoreWebView2, ICoreWebView2_11, ICoreWebView2_13, ICoreWebView2_22, ICoreWebView2ContextMenuItem,
     ICoreWebView2ContextMenuItemCollection, ICoreWebView2Controller, ICoreWebView2Environment,
     ICoreWebView2NavigationCompletedEventArgs, ICoreWebView2NavigationCompletedEventArgs2,
-    ICoreWebView2NavigationStartingEventArgs, ICoreWebView2Profile2, ICoreWebView2Settings7,
+    ICoreWebView2NavigationStartingEventArgs, ICoreWebView2NavigationStartingEventArgs3, ICoreWebView2Profile2,
+    ICoreWebView2Settings7,
 };
 use webview2_com::{
     AcceleratorKeyPressedEventHandler, AddScriptToExecuteOnDocumentCreatedCompletedHandler,
@@ -49,7 +50,7 @@ use wry::{
     WebViewExtWindows,
 };
 
-use super::super::policy::GrantRoot;
+use super::super::policy::{self, GrantRoot};
 use super::bridge;
 use super::native_view::NativeView;
 use super::scheme;
@@ -78,7 +79,7 @@ pub struct Navigation {
     /// The address as the web view spells it.
     pub uri: String,
     pub main_frame: bool,
-    /// The user started it (a click on a link), not a script.
+    /// The user started it (a click on a link), not a script or a history step.
     pub user: bool,
     /// A redirect of the navigation in flight.
     pub redirect: bool,
@@ -154,8 +155,8 @@ pub type Post = Rc<dyn Fn(Report)>;
 /// The keystroke the app takes from a page press, by its virtual key, XKB physical identity and autorepeat flag.
 pub type TakeKey = Rc<dyn Fn(u32, u32, bool) -> Option<gpui_kit::Keystroke>>;
 
-/// How the grant's protocol answers: the page's grant, and the last read it refused (an address and
-/// why), which a failed main-frame load reports.
+/// How the grant's protocol answers: the page's grant, and the last read that it, or a replica link page's protocol,
+/// refused (an address and why), which a failed main-frame load reports.
 #[derive(Clone, Default)]
 pub struct Grant {
     pub root: Arc<Mutex<Option<GrantRoot>>>,
@@ -800,7 +801,18 @@ fn flag(read: impl FnOnce(*mut BOOL) -> ComResult<()>) -> ComResult<bool> {
     Ok(value.as_bool())
 }
 
-/// The decision's view of a navigation's arguments.
+/// Whether a navigation is a history step, whoever asked for it: the app, the context menu, a key or a script.
+fn is_history_step(args: &ICoreWebView2NavigationStartingEventArgs) -> bool {
+    let mut kind = COREWEBVIEW2_NAVIGATION_KIND::default();
+    // SAFETY: the event's own arguments, read on its thread.
+    let read = args
+        .cast::<ICoreWebView2NavigationStartingEventArgs3>()
+        .and_then(|args| unsafe { args.NavigationKind(&raw mut kind) });
+    read.is_ok() && kind == COREWEBVIEW2_NAVIGATION_KIND_BACK_OR_FORWARD
+}
+
+/// The decision's view of a navigation's arguments. `WebView2` counts a history step as the user's, but it is no click
+/// on a link, as `WKWebView` tells.
 fn navigation_of(args: &ICoreWebView2NavigationStartingEventArgs, main_frame: bool) -> ComResult<Navigation> {
     let mut id = 0u64;
     // SAFETY: the event's own arguments, read on its thread.
@@ -814,7 +826,7 @@ fn navigation_of(args: &ICoreWebView2NavigationStartingEventArgs, main_frame: bo
         user: flag(|out| {
             // SAFETY: as above.
             unsafe { args.IsUserInitiated(out) }
-        })?,
+        })? && !is_history_step(args),
         redirect: flag(|out| {
             // SAFETY: as above.
             unsafe { args.IsRedirected(out) }
@@ -850,11 +862,6 @@ fn completion_of(args: &ICoreWebView2NavigationCompletedEventArgs) -> ComResult<
 /// The address of the document the main frame's navigation going ahead asks for, without its fragment.
 type MainDocument = Rc<RefCell<Option<String>>>;
 
-/// `uri` without its fragment, as a request names it.
-fn without_fragment(uri: &str) -> &str {
-    uri.split_once('#').map_or(uri, |(address, _)| address)
-}
-
 /// The navigation policy on the main frame and its frames, answered at once and reported; the main frame's document
 /// going ahead is kept in `main_document`.
 fn wire_navigation(
@@ -870,7 +877,7 @@ fn wire_navigation(
         let navigation = navigation_of(&args, true)?;
         let allowed = main_decide(&navigation);
         if allowed {
-            document.replace(Some(without_fragment(&navigation.uri).to_owned()));
+            document.replace(Some(policy::without_fragment(&navigation.uri).to_owned()));
         }
         // SAFETY: the event's own arguments, answered on its thread.
         unsafe { args.SetCancel(!allowed) }?;
@@ -956,7 +963,7 @@ fn wire_frame_requests(
             // SAFETY: as above.
             unsafe { request.Uri(out) }
         })?;
-        let main = main_document.borrow().as_deref() == Some(without_fragment(&uri));
+        let main = main_document.borrow().as_deref() == Some(policy::without_fragment(&uri));
         if main || !scheme::is_network(&uri) {
             return Ok(());
         }
@@ -1335,7 +1342,7 @@ fn serve_granted(grant: &Grant, uri: &str, reply: RequestAsyncResponder) {
 /// The file `app` names, inside the grant `root`: its MIME type and bytes, or the refusal's text.
 fn read_granted(root: Option<&GrantRoot>, app: &str) -> Result<(String, Vec<u8>), String> {
     let requested = url::Url::parse(app).ok().and_then(|url| url.to_file_path().ok());
-    let path = super::super::policy::granted_file(root, requested.as_deref()).map_err(str::to_owned)?;
+    let path = policy::granted_file(root, requested.as_deref()).map_err(str::to_owned)?;
     let body = std::fs::read(&path).map_err(|err| err.to_string())?;
     Ok((ngterm_core::remote::page_serve::mime_type(&path), body))
 }

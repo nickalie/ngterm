@@ -58,8 +58,6 @@ fn malformed_renderer_reports_and_exceptions_have_useful_answers() {
         Ok(Some("null".into()))
     );
     assert_eq!(evaluation(Ok(r#"{"result":{"type":"object"}}"#.into())), Ok(None));
-    assert_eq!(without_fragment("https://example.test/a#b#c"), "https://example.test/a");
-    assert_eq!(without_fragment("https://example.test/a"), "https://example.test/a");
     assert!(matches!(Parent(0).window_handle(), Err(HandleError::Unavailable)));
 }
 
@@ -1577,6 +1575,7 @@ fn local_protocol_pages(parent: isize, environment: &ICoreWebView2Environment, d
             .iter()
             .any(|uri| uri == &format!("ngterm-page://{page}/document.html"))
     );
+    a_history_step_is_not_the_users(&native, &reports);
     main_script(
         &native,
         "let a = document.createElement('a'); a.href = URL.createObjectURL(new Blob(['download'], {type:'application/octet-stream'})); a.download = 'never-saved.txt'; a.click()",
@@ -1585,6 +1584,20 @@ fn local_protocol_pages(parent: isize, environment: &ICoreWebView2Environment, d
         &reports,
         |r| matches!(r, Report::DownloadRefused(uri) if uri.starts_with("blob:")),
     );
+}
+
+/// A step back and forward, each over a loaded document, is no click of the user.
+fn a_history_step_is_not_the_users(native: &Native, reports: &Rc<RefCell<Vec<Report>>>) {
+    for step in [NativeView::go_back, NativeView::go_forward] {
+        reports.borrow_mut().clear();
+        step(native);
+        let started = take_report(reports, |r| matches!(r, Report::Navigation { .. }));
+        assert!(
+            matches!(&started, Report::Navigation { navigation, allowed: true } if !navigation.user),
+            "{started:?}"
+        );
+        take_report(reports, |r| matches!(r, Report::Completed { .. }));
+    }
 }
 
 fn close_single_page(parent: isize, environment: &ICoreWebView2Environment, dir: &Path) {
