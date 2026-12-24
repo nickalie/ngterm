@@ -2,8 +2,8 @@
 once. WPE WebKit keeps the pointer apart from the keys, so a key can overtake the click before it, and the engine
 (`ngterm-wpe` `engine::order`) keeps the order. The pastes come from the instance's own X clipboard.
 
-The keys go through `press_in_front`: `press` looks at each X window first, and that of a clipboard client can go away
-meanwhile."""
+The keys after a click or a paste go through `press_in_front`: `press` looks at each X window first, and that of a
+clipboard client can go away meanwhile. F9 goes through `press`, which first gives the app the keyboard."""
 
 import json
 import time
@@ -28,7 +28,7 @@ addEventListener("mousemove", () => block(400));
 addEventListener("focusin", show);
 addEventListener("input", show);
 addEventListener("keydown", (event) => {
-  if (event.key === "F9") { document.title = "busy"; setTimeout(() => block(6000), 100); }
+  if (event.key === "F9") { document.title = "busy"; setTimeout(() => block(15000), 100); }
 });
 first.focus();
 show();
@@ -36,16 +36,16 @@ show();
 SECOND = (320, 40)
 
 
-def _shown(ctl, sid, wanted, timeout=20.0):
-    """The title of `sid`'s page once `wanted(title)` holds."""
+def _shown(ctl, sid, wanted):
+    """Waits until `wanted(title)` holds for `sid`'s page."""
 
     def reached(tree):
         (page,) = find_session(tree, sid)["htmlOverlays"]
         title = page.get("title") or ""
         assert wanted(title), title
-        return title
+        return True
 
-    return reached(ctl.wait_tree(reached, timeout=timeout))
+    ctl.wait_tree(reached, timeout=20.0)
 
 
 def _fields(ctl, sid, first, second):
@@ -84,8 +84,8 @@ def test_a_key_and_a_paste_right_after_a_click_go_into_the_clicked_field_of_a_bu
 def test_two_texts_pasted_into_a_page_that_hangs_come_once_each_and_the_app_takes_its_chords(
     ctl, ui, page, clipboard
 ):
-    """The app's palette shows that the app read the first text before the second one replaces it. On a slow host the
-    hang can end before the second paste, and then the texts still come once each."""
+    """The app's palette shows that the app read the first text before the second one replaces it. The hang is longer
+    than the wait for the palette, so a chord that waits for the page fails the test."""
     desktop = clipboard(ctl)
     desktop.set_text("one,")
     ui.press("f9")
@@ -97,5 +97,6 @@ def test_two_texts_pasted_into_a_page_that_hangs_come_once_each_and_the_app_take
     ui.press_in_front("escape")
     ui.absent("command-palette")
     desktop.set_text("two")
-    ui.press_in_front("ctrl+v")
-    _fields(ctl, page, "one,two", "")
+    # the key after the paste shows that no second copy of the text comes
+    ui.press_in_front("ctrl+v", "m")
+    _fields(ctl, page, "one,twom", "")
