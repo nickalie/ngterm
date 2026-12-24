@@ -1,0 +1,96 @@
+"""The order of what a user gives a page that is busy: a click into a field, the keys and the pastes that follow it at
+once. WPE WebKit keeps the pointer apart from the keys, so a key can overtake the click before it, and the engine
+(`ngterm-wpe` `engine::order`) keeps the order. The pastes come from the instance's own X clipboard."""
+
+import json
+
+import pytest
+from agterm_conformance.match import assert_ok, find_session
+
+pytestmark = [
+    pytest.mark.requires("private-clipboard", reason="the order is the WPE engine's, and the pastes use its clipboard"),
+    pytest.mark.clipboard,
+]
+
+# F9 or a move of the pointer keeps the page busy; the title shows what the page has.
+PAGE = """<!doctype html><title>waiting</title><body style="margin:0;height:100vh">
+<textarea id="first" style="position:fixed;left:0;top:0;width:200px;height:80px"></textarea>
+<textarea id="second" style="position:fixed;left:220px;top:0;width:200px;height:80px"></textarea><script>
+const block = (ms) => { const end = performance.now() + ms; while (performance.now() < end); };
+const show = () => {
+  document.title = JSON.stringify({first: first.value, second: second.value, focused: document.activeElement.id});
+};
+addEventListener("mousemove", () => block(400));
+addEventListener("focusin", show);
+addEventListener("input", show);
+addEventListener("keydown", (event) => {
+  if (event.key === "F9") { document.title = "busy"; setTimeout(() => block(4000), 100); }
+});
+first.focus();
+show();
+</script>"""
+SECOND = (320, 40)
+
+
+def _shown(ctl, sid, wanted, timeout=20.0):
+    """The title of `sid`'s page once `wanted(title)` holds."""
+
+    def reached(tree):
+        (page,) = find_session(tree, sid)["htmlOverlays"]
+        title = page.get("title") or ""
+        assert wanted(title), title
+        return title
+
+    return reached(ctl.wait_tree(reached, timeout=timeout))
+
+
+def _fields(ctl, sid, first, second):
+    def wanted(title):
+        fields = json.loads(title) if title.startswith("{") else {}
+        return (fields.get("first"), fields.get("second")) == (first, second)
+
+    _shown(ctl, sid, wanted)
+
+
+@pytest.fixture
+def page(ctl):
+    """A session with the page on it, whose first field has the keyboard."""
+    sid = assert_ok(ctl.request("session.new"))["id"]
+    try:
+        ctl.wait_mounted(sid, "left")
+        path = ctl.instance.root / "input-order.html"
+        path.write_text(PAGE, encoding="utf-8")
+        assert_ok(ctl.request("session.overlay.open", sid, html=str(path), javascript=True))
+        _shown(ctl, sid, lambda title: '"focused":"first"' in title)
+        yield sid
+    finally:
+        ctl.request("session.close", sid)
+
+
+@pytest.mark.covers("ui:htmlOverlay.page", "session.overlay.open")
+def test_a_key_and_a_paste_right_after_a_click_go_into_the_clicked_field_of_a_busy_page(ctl, ui, page, clipboard):
+    clipboard(ctl).set_text("pasted")
+    _, _, width, height = ui.frame("htmlOverlay.page")
+    ui.mouse_click("htmlOverlay.page", offset=(SECOND[0] / width, SECOND[1] / height))
+    ui.press("k", "ctrl+v", "m")
+    _fields(ctl, page, "", "kpastedm")
+
+
+@pytest.mark.covers("ui:htmlOverlay.page", "session.overlay.open")
+def test_two_texts_pasted_into_a_page_that_hangs_come_once_each_and_the_app_takes_its_chords(
+    ctl, ui, page, clipboard
+):
+    """The app's palette opens while the page hangs, which also shows that the app read the first text before the
+    second one replaces it."""
+    desktop = clipboard(ctl)
+    desktop.set_text("one,")
+    ui.press("f9")
+    _shown(ctl, page, lambda title: title == "busy")
+    ui.press("ctrl+v", "ctrl+p")
+    ui.find("command-palette")
+    assert _shown(ctl, page, lambda title: True) == "busy", "the page did not hang long enough"
+    ui.press("escape")
+    ui.absent("command-palette")
+    desktop.set_text("two")
+    ui.press("ctrl+v")
+    _fields(ctl, page, "one,two", "")
