@@ -789,7 +789,7 @@ impl Deck {
             return false;
         }
         if self.grid.is_some() {
-            self.leave_grid();
+            self.leave_grid(cx);
         }
         // a zoom keeps the keyboard on its terminal (upstream's `focusSplitPane` steps aside while zoomed)
         let refocus = zoom.is_none() && shown.is_some_and(|id| core.pane_focus_requested(id));
@@ -828,6 +828,7 @@ impl Deck {
             cells: grid.cells(store, core.settings()),
             terminals,
         });
+        self.sync_view_only(cx);
         self.shown = None;
         self.set_focused(None);
         let focus = self.grid_focus.get_or_insert_with(|| cx.focus_handle()).clone();
@@ -839,10 +840,22 @@ impl Deck {
 
     /// The dashboard closed: the member terminals get their own font back and go back to their pages, and the next
     /// show gives the keyboard to the shown page's focused pane again.
-    fn leave_grid(&mut self) {
+    fn leave_grid(&mut self, cx: &mut Context<Self>) {
         self.grid = None;
+        self.sync_view_only(cx);
         self.fonts.sync(&[], None);
         self.set_focused(None);
+    }
+
+    /// The grid's terminals are view-only, each other one is its page's.
+    fn sync_view_only(&self, cx: &mut Context<Self>) {
+        for (session, page) in &self.pages {
+            let hosted = self.hosted(*session);
+            for pane in &page.panes {
+                let view_only = hosted.contains(&pane.token());
+                pane.view.update(cx, |view, cx| view.set_view_only(view_only, cx));
+            }
+        }
     }
 
     /// The tokens the grid hosts on `session`'s page, which the page does not draw meanwhile.

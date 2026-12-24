@@ -55,6 +55,7 @@ use std::rc::Rc;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
 
+use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::{
     App, ClipboardItem, Context, Entity, EventEmitter, ExternalPaths, FocusHandle, Focusable, InteractiveElement as _,
     IntoElement, ModifiersChangedEvent, ParentElement as _, Render, StatefulInteractiveElement as _, Styled as _,
@@ -1229,6 +1230,8 @@ pub struct TerminalView {
     /// The view is on screen. A hidden one (a deck page or pane not shown) still lays its grid out, so its pane
     /// starts and follows the size, but captures no frame and redraws for nothing its terminal does.
     shown: bool,
+    /// A dashboard cell hosts the view: no typing reaches it, so assistive technology reads no text area in it.
+    view_only: bool,
     /// The Kitty images and the background image this view put into its window's atlas.
     images: kitty::ViewImages,
     /// The layers the last paint drew, in order, with how many Kitty placements each Kitty layer had.
@@ -1260,6 +1263,7 @@ impl TerminalView {
             blink: None,
             painted: None,
             shown: true,
+            view_only: false,
             _observe: cx.observe(terminal, |view: &mut Self, _, cx| {
                 if view.shown {
                     view.link_follows_output(cx);
@@ -1295,6 +1299,14 @@ impl TerminalView {
             if shown {
                 self.link_follows_output(cx);
             }
+            cx.notify();
+        }
+    }
+
+    /// Hands the view to a dashboard cell or back to its page (upstream's view-only host).
+    pub fn set_view_only(&mut self, view_only: bool, cx: &mut Context<Self>) {
+        if self.view_only != view_only {
+            self.view_only = view_only;
             cx.notify();
         }
     }
@@ -1426,8 +1438,9 @@ impl Render for TerminalView {
             ViewRole::Owner => {
                 self.watch_input(window, cx);
                 root.id("terminal")
-                    .role(gpui_kit::Role::MultilineTextInput)
-                    .aria_label("Terminal")
+                    .when(!self.view_only, |root| {
+                        root.role(gpui_kit::Role::MultilineTextInput).aria_label("Terminal")
+                    })
                     .track_focus(&self.focus)
                     .on_key_up(cx.listener(Self::key_up))
                     .on_drop::<ExternalPaths>(cx.listener(|view, paths: &ExternalPaths, _, cx| {

@@ -99,6 +99,38 @@ fn the_grid_hosts_each_member_terminal_in_its_cell_and_gives_it_back(cx: &mut Te
     assert!(!h.shown(two, &left), "the other member's page is hidden again");
 }
 
+/// Upstream's #1158: a cell is no place to type, so no terminal of the grid reads as an editable text area, the selected
+/// session's included, however often the deck syncs behind the grid; the shown page's terminal reads as one again after.
+#[gpui_kit::test]
+fn the_deck_exposes_no_editable_terminal_in_a_dashboard_cell(cx: &mut TestAppContext) {
+    let (library, window, ids) = three_sessions();
+    let mut h = harness(cx, core_of(library), window);
+    two_with_a_split(&mut h, &ids);
+    h.cx.activate_a11y();
+    let editable = |h: &mut Harness<'_>| {
+        h.cx.update(|window, _| window.refresh());
+        h.cx.run_until_parked();
+        let tree = h.cx.a11y_tree_update().expect("the window's accessibility tree");
+        tree.nodes
+            .iter()
+            .filter(|(_, node)| node.role() == gpui_kit::Role::MultilineTextInput)
+            .map(|(_, node)| node.label().unwrap_or_default().to_owned())
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(editable(&mut h), ["Terminal"], "the shown page's terminal");
+    let targets = vec![uuid_string(ids[0]), uuid_string(ids[1])];
+    open_dashboard(&mut h, |args| args.targets = Some(targets));
+    for _ in 0..2 {
+        assert!(editable(&mut h).is_empty(), "no cell reads as a text area");
+        h.turn();
+    }
+    h.cx.simulate_keystrokes("escape");
+    h.turn();
+    h.turn();
+    assert!(h.state.core.dashboard(window).is_none());
+    assert_eq!(editable(&mut h), ["Terminal"], "the page has its terminal back");
+}
+
 #[gpui_kit::test]
 fn the_arrows_walk_the_highlight_and_enter_selects_that_pane(cx: &mut TestAppContext) {
     let (library, window, ids) = three_sessions();
