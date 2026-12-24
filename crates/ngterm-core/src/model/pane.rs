@@ -5,10 +5,10 @@
 //! module holds the state they act on and the bounds they share.
 
 use std::fmt;
+use std::time::Instant;
 
 use ngterm_host::Surface;
 
-use super::command_marks::CommandMarks;
 use super::progress::ProgressTracker;
 
 pub use crate::pane_env::StatusPane;
@@ -122,6 +122,8 @@ pub struct PaneRestore {
     ///
     /// [`Session::record_foreground_sample`]: super::Session::record_foreground_sample
     pub(crate) sampled_in: Option<String>,
+    /// The start of the command line that a sample found `foreground` in, if the shell reported it.
+    pub(crate) sampled_line: Option<Instant>,
     /// The override an app-bootstrap restore armed.
     pub pending_command: Option<String>,
     /// The captured argv an app-bootstrap restore armed, or what the waiting pane's live session answered since.
@@ -136,8 +138,6 @@ pub struct PaneRestore {
     ///
     /// [`AppStore::end_pane_agent`]: super::AppStore::end_pane_agent
     pub agent_ended: bool,
-    /// What the shell of the pane reported about its commands.
-    pub(crate) marks: CommandMarks,
 }
 
 impl PaneRestore {
@@ -145,7 +145,6 @@ impl PaneRestore {
     pub(crate) fn set_foreground(&mut self, argv: Option<Vec<String>>) {
         self.foreground = argv;
         self.sampled_in = None;
-        self.marks.saved(self.marks.now());
     }
 
     /// Drops the armed one-shot capture, keeping the sticky override armed.

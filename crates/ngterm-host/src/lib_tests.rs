@@ -1,5 +1,5 @@
 use super::*;
-use crate::fakes::FakeSessionHost;
+use crate::fakes::{FakeSessionHost, FakeSurface};
 
 #[test]
 fn host_errors_preserve_their_messages_without_a_source() {
@@ -68,4 +68,19 @@ fn an_empty_batch_succeeds_without_asking_the_host_to_kill_anything() {
     assert!(host.kill_batch(&[]));
     assert!(host.kills().is_empty());
     assert!(host.session("ngterm-kept").is_some());
+}
+
+#[test]
+fn a_surface_reads_the_command_line_that_its_shell_reported() {
+    let surface = FakeSurface::new("pane");
+    assert_eq!(surface.command_line(), CommandLine::default());
+    let (at, code) = (Instant::now(), Some(143));
+    let mut line = CommandLine::default();
+    line.start(at);
+    line.finish(CommandEnd { at, code });
+    line.finish(CommandEnd { at, code: None });
+    surface.probe().set_command_line(move || line);
+    assert_eq!(surface.command_line().end, Some(CommandEnd { at, code }));
+    line.start(at);
+    assert_eq!(line.end, None, "the next command line");
 }

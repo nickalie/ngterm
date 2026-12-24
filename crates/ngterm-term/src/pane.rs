@@ -28,6 +28,7 @@ use std::sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError, TryLockError};
 use std::thread::JoinHandle;
 use std::time::{Duration, Instant};
 
+use ngterm_core::model::CommandLine;
 use ngterm_core::overlay_capture;
 use ngterm_ghostty_vt::{self as vt, ReadCandidate, Scanner};
 #[cfg(feature = "local")]
@@ -317,6 +318,8 @@ pub(crate) struct Shared {
     events: Sender<PaneEvent>,
     /// Which program titles reach `events` (shared with the effects; drained in [`Pane::take_events`]).
     titles: TitleSlot,
+    /// The last command line (shared with the effects).
+    command_line: Arc<Mutex<CommandLine>>,
     /// The color scheme the terminal answers queries with (dark when set).
     scheme: SchemeSlot,
     wake: Option<Wake>,
@@ -717,6 +720,12 @@ impl Pane {
         }
     }
 
+    /// The last command line, as the shell of the pane reports it.
+    #[must_use]
+    pub fn command_line(&self) -> CommandLine {
+        *lock(&self.shared.command_line)
+    }
+
     /// Whether the program on the PTY is reading a password: canonical input with echo off, the heuristic Ghostty's
     /// termio applies to the PTY's modes (polling them every 200 ms) to set the terminal's `password_input`, which
     /// libghostty-vt leaves to its embedder. `false` once the PTY cannot say, and always on Windows: the pseudoconsole
@@ -1096,11 +1105,12 @@ fn shared(config: &PaneConfig, events: Sender<PaneEvent>, mailbox: Arc<Mailbox>)
     let divert: DivertSlot = Arc::default();
     let replies = Arc::new(ReplyOutlet::default());
     let scheme: SchemeSlot = Arc::new(AtomicBool::new(config.color_scheme == ColorScheme::Dark));
-    let titles = TitleSlot::default();
+    let (titles, command_line) = (TitleSlot::default(), Arc::default());
     terminal
         .set_effects(Box::new(PaneEffects {
             events: events.clone(),
             titles: Arc::clone(&titles),
+            command_line: Arc::clone(&command_line),
             replies: Arc::clone(&replies),
             capture: Arc::clone(&capture),
             armed: Arc::clone(&armed),
@@ -1140,6 +1150,7 @@ fn shared(config: &PaneConfig, events: Sender<PaneEvent>, mailbox: Arc<Mailbox>)
         mailbox,
         events,
         titles,
+        command_line,
         scheme,
         wake: config.wake.clone(),
         wake_pending: AtomicBool::new(false),
@@ -2259,22 +2270,23 @@ mod tests {
     }
 
     #[test]
-    fn the_marks_of_a_shell_are_reported_in_the_order_of_the_stream() {
-        use ngterm_core::model::CommandMark;
-        let (events, received) = mpsc::channel();
+    fn the_marks_of_a_shell_tell_its_last_command_line() {
+        let (events, _received) = mpsc::channel();
         let shared = shared(&PaneConfig::new(SIZE), events, mailbox()).unwrap();
-        lock(&shared.vt)
-            .terminal
-            .vt_write(b"\x1b]133;C\x07\x07\x1b]133;D;143\x07\x1b]133;A\x07");
-        assert_eq!(
-            received.try_iter().collect::<Vec<_>>(),
-            [
-                PaneEvent::Command(CommandMark::Started),
-                PaneEvent::Bell,
-                PaneEvent::Command(CommandMark::Ended(Some(143))),
-                PaneEvent::Command(CommandMark::Prompt),
-            ]
-        );
+        let after = |marks: &[u8]| {
+            lock(&shared.vt).terminal.vt_write(marks);
+            *lock(&shared.command_line)
+        };
+        assert_eq!(after(b""), CommandLine::default());
+        let prompt = after(b"\x1b]133;A\x07");
+        assert_eq!((prompt.started, prompt.end.unwrap().code), (None, None));
+        let first = after(b"\x1b]133;C\x07");
+        assert!(first.started.is_some() && first.end.is_none());
+        assert_eq!(after(b"\x1b]133;C\x07"), first, "fish sends a mark of its own too");
+        let ended = after(b"\x1b]133;D;143\x07\x1b]133;D\x07\x1b]133;A\x07");
+        assert_eq!((ended.started, ended.end.unwrap().code), (first.started, Some(143)));
+        let next = after(b"\x1b]133;C\x07");
+        assert!(next.started > first.started && next.end.is_none());
     }
 
     #[test]

@@ -415,16 +415,6 @@ fn a_progress_event_reports_its_state_and_a_removal_ends_it() {
 }
 
 #[test]
-fn a_command_mark_reports_to_its_pane() {
-    let mark = ngterm_core::model::CommandMark::Ended(Some(143));
-    let event = TerminalEvent::Pane(PaneEvent::Command(mark));
-    assert_eq!(
-        report(&event, Ran::default(), "box", 12.0, false),
-        [Report::Pane(PaneReport::Command(mark))]
-    );
-}
-
-#[test]
 fn a_pane_events_report_what_the_gtk_build_routed() {
     let shell = Ran::default();
     let command = Ran { command: true };

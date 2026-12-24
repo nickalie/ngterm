@@ -6,8 +6,8 @@ use uuid::Uuid;
 
 use super::support::add;
 use crate::model::{
-    AgentIndicator, AgentStatus, AppStore, BackgroundWatermark, CommandMarks, ModelEvent, PaneLaunch, PaneRestore,
-    SaveRequest, Session, SplitAxis, SplitLayout, StatusPane, SwapRefusal, WatermarkKind, WatermarkRemoval,
+    AgentIndicator, AgentStatus, AppStore, BackgroundWatermark, ModelEvent, PaneLaunch, PaneRestore, SaveRequest,
+    Session, SplitAxis, SplitLayout, StatusPane, SwapRefusal, WatermarkKind, WatermarkRemoval,
 };
 use crate::pane_env::uuid_string;
 
@@ -539,21 +539,21 @@ fn seeded_swap() -> (AppStore, Uuid, FakeSurfaceProbe, FakeSurfaceProbe) {
         command: None,
         foreground: Some(vec!["left".to_owned(), "foreground".to_owned()]),
         sampled_in: Some("/live-left".to_owned()),
+        sampled_line: None,
         pending_command: Some("left pending restore".to_owned()),
         pending_foreground: Some(vec!["left".to_owned(), "pending".to_owned()]),
         started: true,
         agent_ended: true,
-        marks: CommandMarks::default(),
     };
     session.split_restore = PaneRestore {
         command: Some("right restore".to_owned()),
         foreground: Some(vec!["right".to_owned(), "foreground".to_owned()]),
         sampled_in: Some("/live-right".to_owned()),
+        sampled_line: None,
         pending_command: None,
         pending_foreground: Some(vec!["right".to_owned(), "pending".to_owned()]),
         started: false,
         agent_ended: false,
-        marks: CommandMarks::default(),
     };
     session.launch = PaneLaunch {
         attach_bridge: None,

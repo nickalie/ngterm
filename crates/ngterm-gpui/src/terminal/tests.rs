@@ -1304,6 +1304,7 @@ fn an_unrealized_surface_does_nothing(cx: &mut TestAppContext) {
     assert_eq!(surface.cursor_column(), None);
     assert!(!surface.binding_action("select_all"));
     assert_eq!(surface.foreground_pid(), None);
+    assert_eq!(surface.command_line(), ngterm_host::CommandLine::default());
     assert_eq!(surface.font_size(), None);
     assert_eq!(surface.cell_size(), None);
     surface.promote_to_primary();

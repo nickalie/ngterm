@@ -42,12 +42,12 @@ use std::path::Path;
 use std::time::Instant;
 
 use ngterm_host::{ProcessTable, Surface};
+use uuid::Uuid;
 
 use crate::command_restore::{
     PaneForeground, ProcessGroupMember, group_descent_candidates, is_command_wrapper, pane_foreground,
 };
-use crate::live::replay;
-use crate::model::{PromptShell, Session, SessionContent, StatusPane};
+use crate::model::{Session, SessionContent, StatusPane};
 use crate::pane_env::uuid_string;
 
 /// A live pane's foreground group by its pane token.
@@ -164,35 +164,6 @@ impl<'a> ForegroundReader<'a> {
         }
     }
 
-    /// Whether the listed process `pid` is no zombie. macOS hides the argv of another user's process, not its image.
-    fn runs(&self, pid: i32) -> bool {
-        self.table.argv(pid).is_some_and(|argv| !argv.is_empty()) || self.table.executable_path(pid).is_some()
-    }
-
-    /// Whether `shell`, the shell of pane `role`, sends marks: it drew the last prompt, or a replay runs it. The
-    /// shell of an `exec` can send none, and then nobody knows how its programs end.
-    fn sends_marks(&self, session: &Session, role: StatusPane, shell: i32) -> bool {
-        match (session.prompt_shell(role), self.table.program_id(shell)) {
-            // the shell ended too, or the system hides its argv
-            (_, None) => !self.runs(shell),
-            (Some(known), Some(program)) => known == PromptShell { pid: shell, program },
-            (None, Some(_)) => self.table.argv(shell).is_some_and(|argv| replay::sends_marks(&argv)),
-        }
-    }
-
-    /// Whether the program of pane `role` ended so short ago that its shell did not report that yet. A shell takes the
-    /// foreground `group` back at once, thus a group in which nothing runs tells it for each shell.
-    fn ended_unreported(&self, session: &Session, role: StatusPane, group: i32) -> bool {
-        if self
-            .table
-            .stat(group)
-            .is_some_and(|leader| leader.session == leader.pid)
-        {
-            return self.sends_marks(session, role, group);
-        }
-        !self.table.group(group).iter().any(|member| self.runs(member.pid))
-    }
-
     /// [`ForegroundReader::command`] of a program that runs in `directory` (upstream's `ForegroundProcess.program`),
     /// which is where a launch would start it again.
     #[must_use]
@@ -200,6 +171,20 @@ impl<'a> ForegroundReader<'a> {
         let argv = self.command(pgid)?;
         let running = self.table.working_directory(pgid)?;
         same_directory(&running, directory).then_some(argv)
+    }
+
+    /// Whether a shutdown ended the sampled program of pane `role`, which the exit capture that started at `quit` found
+    /// gone. Only the shell knows how it ended: `None` until it tells. An end after `quit` is not one by the user, and a
+    /// shell that is gone too tells nothing.
+    pub(crate) fn was_shut_down(&self, session: &Session, role: StatusPane, quit: Instant) -> Option<bool> {
+        let Some(line) = session.sample_line(role) else {
+            return Some(false);
+        };
+        let Some(end) = line.end else {
+            let shell_ended = self.group_of(session.pane_slot(role).get()?).is_none();
+            return shell_ended.then_some(true);
+        };
+        Some(end.at > quit || session.sample_was_stopped(role, quit))
     }
 
     /// The foreground group of the live session of pane `role` of `session`, which has no terminal of its own yet.
@@ -251,9 +236,8 @@ fn directory_identity(path: &Path) -> Option<std::path::PathBuf> {
 pub enum CaptureKind {
     /// The quit and last-window-close captures: a slot no surface consumed keeps its armed argv, which would otherwise
     /// be destroyed by writing `None` over it (a fallback launch, a restored hidden split never shown). A pane whose
-    /// terminal does not answer, or that the time limit left out, keeps its last sample. A pane whose saved command a
-    /// shutdown can have ended before this time keeps it too.
-    Exit(Instant),
+    /// terminal does not answer, or that the time limit left out, keeps its last sample.
+    Exit,
     /// `restore.capture`: only a pane that did not start yet keeps its armed argv, which its start takes off the file.
     OnDemand,
 }
@@ -285,7 +269,7 @@ pub(crate) fn captured_surface(session: &Session, role: StatusPane) -> Option<&d
 fn armed(session: &Session, role: StatusPane, kind: CaptureKind) -> Option<Vec<String>> {
     session
         .pane_restore(role)
-        .filter(|_| matches!(kind, CaptureKind::Exit(_)) || waits_for_terminal(session, role))
+        .filter(|_| kind == CaptureKind::Exit || waits_for_terminal(session, role))
         .and_then(|restore| restore.pending_foreground.clone())
 }
 
@@ -293,14 +277,17 @@ fn armed(session: &Session, role: StatusPane, kind: CaptureKind) -> Option<Vec<S
 /// `captureForegroundCommands`): the primary, and the split while it is shown. Remote sessions, whose terminals are
 /// never saved, are skipped. A pane with no terminal yet is read through its live session, whose answer replaces the
 /// armed argv of the previous run, an idle shell included. `time_remaining` bounds an exit capture; once it answers
-/// false, the rest read nothing. How many slots a read actually filled, which is what `restore.capture` reports.
+/// false, the rest read nothing. How many slots a read actually filled, which is what `restore.capture` reports, and the
+/// panes whose sampled program an exit capture found gone: they keep the sample, and [`ForegroundReader::was_shut_down`]
+/// decides on it.
 pub fn capture_foreground_commands<'s>(
     sessions: impl IntoIterator<Item = &'s mut Session>,
     reader: &ForegroundReader<'_>,
     kind: CaptureKind,
     time_remaining: &dyn Fn() -> bool,
-) -> usize {
+) -> (usize, Vec<(Uuid, StatusPane)>) {
     let mut captured = 0;
+    let mut gone = Vec::new();
     for session in sessions.into_iter().filter(|session| is_captured(session)) {
         for role in [StatusPane::Left, StatusPane::Right] {
             let unshown = (waits_for_terminal(session, role) && time_remaining())
@@ -318,27 +305,19 @@ pub fn capture_foreground_commands<'s>(
             let read = group.and_then(|group| reader.command(group));
             captured += usize::from(read.is_some());
             let pending = armed(session, role, kind);
-            let unanswered = surface.is_some() && group.is_none() && pending.is_none();
-            if let CaptureKind::Exit(now) = kind {
-                // the session server ended before the app, or the time ran out: the last sample is all that is left
-                let unread = unanswered && session.has_foreground_sample(role);
-                let ended = read.is_none()
-                    && pending.is_none()
-                    && session.quit_keeps_command(
-                        role,
-                        || group.is_some_and(|group| reader.ended_unreported(session, role, group)),
-                        now,
-                    );
-                if unread || ended {
-                    continue;
-                }
+            let unread = surface.is_some() && read.is_none() && pending.is_none();
+            if kind == CaptureKind::Exit && unread && session.has_foreground_sample(role) {
+                // with no group the session server ended before the app, or the time ran out: the last sample is all
+                // that is left
+                gone.extend(group.map(|_| (session.id(), role)));
+                continue;
             }
             if let Some(restore) = session.pane_restore_mut(role) {
                 restore.set_foreground(read.or(pending));
             }
         }
     }
-    captured
+    (captured, gone)
 }
 
 #[cfg(test)]
@@ -565,14 +544,11 @@ mod tests {
         let reader = ForegroundReader::new(&table, None);
         let mut sessions = [session_with(Some(200), Some(100), true)];
         sessions[0].split_restore.pending_foreground = Some(argv(&["htop"]));
-        let count =
-            capture_foreground_commands(sessions.iter_mut(), &reader, CaptureKind::Exit(Instant::now()), &|| {
-                true
-            });
+        let (count, _) = capture_foreground_commands(sessions.iter_mut(), &reader, CaptureKind::Exit, &|| true);
         assert_eq!(count, 1);
         assert_eq!(sessions[0].restore.foreground, Some(argv(&["sleep", "600"])));
         assert_eq!(sessions[0].split_restore.foreground, Some(argv(&["htop"])));
-        let count = capture_foreground_commands(sessions.iter_mut(), &reader, CaptureKind::OnDemand, &|| true);
+        let (count, _) = capture_foreground_commands(sessions.iter_mut(), &reader, CaptureKind::OnDemand, &|| true);
         assert_eq!(count, 1);
         assert_eq!(sessions[0].split_restore.foreground, None);
     }
@@ -586,22 +562,22 @@ mod tests {
         let captured = |kind, foreground, in_time: bool| {
             let mut sessions = [session_with(foreground, None, false)];
             assert!(sessions[0].record_foreground_sample(Some(argv(&["htop"])), "/tmp", StatusPane::Left));
-            capture_foreground_commands(sessions.iter_mut(), &reader, kind, &|| in_time);
-            sessions[0].restore.foreground.clone()
+            let (_, gone) = capture_foreground_commands(sessions.iter_mut(), &reader, kind, &|| in_time);
+            (sessions[0].restore.foreground.clone(), gone.len())
         };
         let sample = Some(argv(&["htop"]));
-        assert_eq!(captured(CaptureKind::Exit(Instant::now()), None, true), sample);
+        assert_eq!(captured(CaptureKind::Exit, None, true), (sample.clone(), 0));
         assert_eq!(
-            captured(CaptureKind::Exit(Instant::now()), Some(100), true),
-            None,
-            "the shell answered"
+            captured(CaptureKind::Exit, Some(100), true),
+            (sample.clone(), 1),
+            "the shell tells how it ended"
         );
         assert_eq!(
-            captured(CaptureKind::Exit(Instant::now()), Some(100), false),
-            sample,
+            captured(CaptureKind::Exit, Some(100), false),
+            (sample, 0),
             "past the time limit"
         );
-        assert_eq!(captured(CaptureKind::OnDemand, None, true), None);
+        assert_eq!(captured(CaptureKind::OnDemand, None, true), (None, 0));
     }
 
     #[test]
@@ -610,7 +586,7 @@ mod tests {
         let reader = ForegroundReader::new(&table, None);
         let mut sessions = [Session::new(SessionSeed::default())];
         sessions[0].restore.pending_foreground = Some(argv(&["htop"]));
-        let count = capture_foreground_commands(sessions.iter_mut(), &reader, CaptureKind::OnDemand, &|| true);
+        let (count, _) = capture_foreground_commands(sessions.iter_mut(), &reader, CaptureKind::OnDemand, &|| true);
         assert_eq!(count, 0, "nothing was read");
         assert_eq!(sessions[0].restore.foreground, Some(argv(&["htop"])));
     }
@@ -623,12 +599,12 @@ mod tests {
         let reader = ForegroundReader::new(&table, None);
         let mut sessions = [session_with(Some(100), Some(200), false)];
         assert_eq!(
-            capture_foreground_commands(sessions.iter_mut(), &reader, CaptureKind::OnDemand, &|| true),
+            capture_foreground_commands(sessions.iter_mut(), &reader, CaptureKind::OnDemand, &|| true).0,
             0
         );
         let mut sessions = [session_with(Some(200), None, false)];
         assert_eq!(
-            capture_foreground_commands(sessions.iter_mut(), &reader, CaptureKind::OnDemand, &|| false),
+            capture_foreground_commands(sessions.iter_mut(), &reader, CaptureKind::OnDemand, &|| false).0,
             0
         );
         assert_eq!(sessions[0].restore.foreground, None);

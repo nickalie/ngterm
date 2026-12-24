@@ -13,10 +13,10 @@ use super::Fixture;
 use super::live::{install, resources};
 use crate::commands::relaunch::ExitClock;
 use crate::live::daemon_name;
-use crate::model::{CommandMark, StatusPane};
+use crate::model::StatusPane;
 use crate::pane_env::uuid_string;
 use crate::persist::RestoreMode;
-use crate::{Core, EXIT_CAPTURE_BUDGET, EXIT_LISTING_TIMEOUT, PaneReport};
+use crate::{Core, EXIT_CAPTURE_BUDGET, EXIT_LISTING_TIMEOUT};
 
 /// The daemon's shell, the leader its listing reports.
 const SHELL: i32 = 100;
@@ -304,41 +304,4 @@ fn a_live_pane_the_listing_misses_skips_only_its_own_restore_capture() {
         .map(|session| captured(&panes.fixture, *session))
         .collect();
     assert_eq!(captures, [Some(claude()), None, Some(claude())]);
-}
-
-/// The first prompt of a pane can come while the last listing is from before its daemon.
-#[test]
-fn the_prompt_of_a_daemon_that_no_listing_has_lists_one_time() {
-    let host = Arc::new(SlowListHost::new(Duration::ZERO));
-    let (mut fixture, session, _resources) = quitting(&host, true);
-    let left = fixture.store().session(session).unwrap().pane_identity;
-    fixture.core.live.leaders.borrow_mut().accept(None);
-    for _ in 0..2 {
-        fixture
-            .core
-            .report_pane(session, &uuid_string(left), &PaneReport::Command(CommandMark::Prompt));
-        let known = fixture.store().session(session).unwrap().prompt_shell(StatusPane::Left);
-        assert_eq!(known.map(|shell| shell.pid), Some(SHELL));
-        assert_eq!(host.listings(), [None]);
-    }
-}
-
-/// A scratch saves no command, so nobody needs its shell.
-#[test]
-fn the_prompts_of_a_scratch_list_nothing() {
-    let host = Arc::new(SlowListHost::new(Duration::ZERO));
-    let (mut fixture, session, _resources) = quitting(&host, true);
-    let token = uuid_string(Uuid::new_v4());
-    fixture
-        .store_mut()
-        .and_then(|store| store.session_mut(session))
-        .unwrap()
-        .pane_slot_mut(StatusPane::Scratch)
-        .replace(Box::new(FakeSurface::new(token.clone()).with_live_session(true)));
-    for _ in 0..2 {
-        fixture
-            .core
-            .report_pane(session, &token, &PaneReport::Command(CommandMark::Prompt));
-    }
-    assert_eq!(host.listings(), []);
 }

@@ -41,15 +41,13 @@ impl LeaderCache {
         let _ = self.gate.should_refresh(Instant::now());
     }
 
-    /// Whether it listed.
-    fn refresh_if_needed(&mut self, host: &dyn SessionHost, now: Instant) -> bool {
+    fn refresh_if_needed(&mut self, host: &dyn SessionHost, now: Instant) {
         if !self.gate.should_refresh(now) {
-            return false;
+            return;
         }
         if let Ok(records) = host.list() {
             self.leaders = leaders(&records);
         }
-        true
     }
 
     /// Lists afresh within `timeout`, however recent the last refresh (the quit capture's one listing, upstream's
@@ -73,32 +71,13 @@ impl LeaderCache {
 /// The foreground process group of the live pane carrying `token`: its daemon's shell's terminal foreground (upstream's
 /// `ZmxForegroundResolver.foregroundPID`), the leaders listed again first when the cache asks for it.
 pub(crate) fn live_foreground_group(runtime: &LiveRuntime, table: &dyn ProcessTable, token: &str) -> Option<i32> {
-    refresh_leaders(runtime);
-    cached_foreground_group(runtime, table, token)
-}
-
-/// The shell of the live pane carrying `token`, which runs now: if the last listing is from before its start, the
-/// leaders are listed again, one time.
-pub(crate) fn live_leader(runtime: &LiveRuntime, token: &str) -> Option<i32> {
-    let name = daemon_name(Uuid::parse_str(token).ok()?);
-    let listed = refresh_leaders(runtime);
-    let leader = runtime.leaders.borrow().leader(&name);
-    if leader.is_some() || listed {
-        return leader;
-    }
-    runtime.leaders.borrow_mut().note_lifecycle_change();
-    refresh_leaders(runtime);
-    runtime.leaders.borrow().leader(&name)
-}
-
-/// Lists the leaders again when the cache asks for it. Whether it did.
-fn refresh_leaders(runtime: &LiveRuntime) -> bool {
-    runtime.host().is_some_and(|host| {
+    if let Some(host) = runtime.host() {
         runtime
             .leaders
             .borrow_mut()
-            .refresh_if_needed(host.as_ref(), Instant::now())
-    })
+            .refresh_if_needed(host.as_ref(), Instant::now());
+    }
+    cached_foreground_group(runtime, table, token)
 }
 
 /// [`live_foreground_group`] through the leaders as last listed, with no listing of its own: a capture listed once

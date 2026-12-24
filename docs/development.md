@@ -127,24 +127,17 @@ Linux build unless it names another OS.
 - The quit capture keeps the last saved command of a pane whose terminal does not answer, because a shutdown can end
   the session server before the app. A pane that the 500 ms limit of the capture leaves out keeps it too. That program
   can be one that ended after the last save.
-- The quit capture also keeps the last saved command of a pane if a shutdown ended that program before the app
-  (`crates/ngterm-core/src/model/command_marks.rs`). Upstream forgets it. The marks of the shell integration (OSC 133)
-  tell how a command line ended. The exit codes 129, 137 and 143 count for 5 seconds (`SHUTDOWN_LIMIT`). If the program
-  is gone and the shell did not report the end yet, it ended together with the app and stays too. Each other end, for
-  example Ctrl-C or `exit`, clears the command as before. A shell without the integration (`sh`, `cmd.exe`, the bash of
-  macOS) sends no marks, and neither does a shell that the user starts in the shell or in its place (`exec zsh`): there
-  the capture forgets the command. For a program that ended together with the app, the capture trusts only the shell
-  that drew the last prompt, by its argv and initial environment (`ProcessTable::program_id`), which `exec $SHELL`
-  changes. Before the first prompt it trusts a replay script and the login shell that the script ends in, by their argv.
-  macOS hides the environment of its own shells (`/bin/zsh`): there an `exec` that keeps the argv shows only after an
-  autosave pass finds the shell in the foreground. Before that pass, a program that the user ended in the new shell can
-  come back. A program that handles the signal and exits with a different code is not found. A pipeline of which one
-  program still runs did not end. The replay script of a live pane sends the marks of the command that it runs, thus the
-  next shutdown keeps it too. If the app restarts and attaches to a live pane, it does not know the shell before its
-  next prompt: while the session server answers, only the exit codes 129, 137 and 143 keep the first command, and only
-  they keep a program that already runs. On Windows a program that ends together with the app is not kept: a pane
-  without a session server gets no integration, and in a live pane the shell is not known as the pane's own. There only
-  an exit with 129, 137 or 143 in a live pane, or a session server that does not answer, keeps the command.
+- The quit capture also keeps the last autosaved command of a pane if a shutdown ended that program. Upstream forgets it.
+  Only the shell knows how a program ended: its integration reports the exit code of each command line (OSC 133,
+  `Surface::command_line`). The command stays if the shell reported the code 129, 137 or 143 less than 5 seconds
+  (`SHUTDOWN_LIMIT`) before the quit. It also stays if the command line ends after the quit started. For that, the quit
+  waits up to 500 ms (`REPORT_LIMIT`) if a saved program is gone and its shell did not report the end. Each other end,
+  for example Ctrl-C or `exit`, clears the command as before, and so does no report. The script that replays a
+  command in a live pane reports its status itself (`live/replay.rs`). These limits stay:
+  - `sh`, `cmd.exe`, the bash of macOS and a Windows pane without a session server report nothing. Neither does a shell
+    that the user starts in the shell or in its place (`exec zsh`).
+  - A program that handles the signal and exits with a different code before the quit is forgotten. On Windows an exit
+    has no signal, thus most programs that end before the quit are forgotten there.
 - The Pi extension (`resources/agent-status/pi/ngterm-status.ts`) goes beyond upstream's, which reports a turn's start
   and end. It reports `blocked` while an extension's dialog holds a turn and `idle` when the interactive Pi ends. It
   also runs the restore adapter for the pane's own interactive Pi: at a session's start (`pi start`) the pane is

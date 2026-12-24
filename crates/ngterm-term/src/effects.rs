@@ -28,9 +28,10 @@
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::Sender;
 use std::sync::{Arc, Mutex, PoisonError};
+use std::time::Instant;
 
-use ngterm_core::model::CommandMark;
 use ngterm_core::model::progress::{PaneProgress, ProgressState};
+use ngterm_core::model::{CommandEnd, CommandLine};
 use ngterm_core::title_admission::{TitleAdmission, is_notice};
 use ngterm_ghostty_vt as vt;
 use vt::ReadScope;
@@ -260,8 +261,6 @@ pub enum PaneEvent {
     },
     Progress(Progress),
     ProgramStatus(ProgramStatus),
-    /// What the shell says about its commands (OSC 133).
-    Command(CommandMark),
     /// Complete nonzero ids with `Pane::answer_clipboard_write`; output waits for that answer.
     /// Id zero replays recovery and requires no completion.
     ClipboardWrite(ClipboardWrite),
@@ -362,6 +361,7 @@ pub(crate) fn complete_titles(titles: &TitleSlot, events: &[PaneEvent]) {
 pub(crate) struct PaneEffects {
     pub events: Sender<PaneEvent>,
     pub titles: TitleSlot,
+    pub command_line: Arc<Mutex<CommandLine>>,
     pub replies: Arc<ReplyOutlet>,
     pub capture: Arc<Mutex<Capture>>,
     pub armed: ArmedSlot,
@@ -466,14 +466,6 @@ fn progress(report: vt::ProgressReport) -> Progress {
     }
 }
 
-fn command_mark(mark: vt::CommandMark) -> CommandMark {
-    match mark {
-        vt::CommandMark::Prompt => CommandMark::Prompt,
-        vt::CommandMark::Started => CommandMark::Started,
-        vt::CommandMark::Ended(code) => CommandMark::Ended(code),
-    }
-}
-
 fn program_status(status: vt::ProgramStatus) -> ProgramStatus {
     ProgramStatus {
         state: match status.state {
@@ -543,7 +535,13 @@ impl vt::Effects for PaneEffects {
     }
 
     fn command_mark(&mut self, mark: vt::CommandMark) {
-        self.send(PaneEvent::Command(command_mark(mark)));
+        let at = Instant::now();
+        let mut line = self.command_line.lock().unwrap_or_else(PoisonError::into_inner);
+        match mark {
+            vt::CommandMark::Started => line.start(at),
+            vt::CommandMark::Prompt => line.finish(CommandEnd { at, code: None }),
+            vt::CommandMark::Ended(code) => line.finish(CommandEnd { at, code }),
+        }
     }
 
     fn clipboard_write(&mut self, request: &vt::ClipboardWriteRequest<'_>) -> vt::ClipboardWriteResult {
@@ -598,6 +596,7 @@ mod tests {
         PaneEffects {
             events,
             titles: TitleSlot::default(),
+            command_line: Arc::default(),
             replies: Arc::default(),
             capture: Arc::new(Mutex::new(Capture::new().unwrap())),
             armed: Arc::new(Mutex::new(armed)),

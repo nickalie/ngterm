@@ -35,11 +35,6 @@ fn titles_directories_and_notifications_reach_the_model() {
         None,
         "another host's directory is not this pane's"
     );
-    let mark = ngterm_core::model::CommandMark::Ended(Some(143));
-    assert_eq!(
-        report(&PaneEvent::Command(mark), SHELL, false, "box"),
-        Some(Report::Pane(PaneReport::Command(mark)))
-    );
     assert_eq!(
         report(
             &PaneEvent::Notification {
@@ -289,6 +284,7 @@ fn an_unstarted_surface_refuses_io_and_reports_no_terminal_geometry() {
     assert_eq!(surface.read_selection(), None);
     assert_eq!(surface.cursor_column(), None);
     assert_eq!(surface.foreground_pid(), None);
+    assert_eq!(surface.command_line(), CommandLine::default());
     assert_eq!(surface.font_size(), None);
     assert_eq!(surface.cell_size(), None);
     assert_runs_no_paste(&mut surface);

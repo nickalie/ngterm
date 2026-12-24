@@ -32,8 +32,8 @@ use crate::command_restore::{DENYLIST_FILE, DENYLIST_STARTER, parse_denylist};
 use ngterm_proto::ControlTree;
 
 use crate::command_restore::PaneForeground;
-use crate::commands::live::launch::{cached_foreground_group, live_foreground_group, live_leader, pane_seed};
-use crate::model::{AppStore, PromptShell, Session, StatusPane, SurfaceSlot, WindowLibrary};
+use crate::commands::live::launch::{cached_foreground_group, live_foreground_group, pane_seed};
+use crate::model::{AppStore, Session, StatusPane, SurfaceSlot, WindowLibrary};
 use crate::persist::RestoreMode;
 use crate::remote::ssh::ended_command;
 use crate::restore::capture::{
@@ -57,6 +57,11 @@ pub const EXIT_CAPTURE_BUDGET: Duration = Duration::from_millis(500);
 /// What it leaves of the budget is for the panes' process reads.
 pub const EXIT_LISTING_TIMEOUT: Duration = Duration::from_millis(300);
 
+/// How long the quit waits for the shells to report how the programs that are gone ended, and between two looks. A shell
+/// that lives does it in milliseconds, but a shutdown loads the machine.
+const REPORT_LIMIT: Duration = Duration::from_millis(500);
+const REPORT_PAUSE: Duration = Duration::from_millis(10);
+
 /// A pane the core now lets spawn, with its seed.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct PaneSpawn {
@@ -66,15 +71,9 @@ pub struct PaneSpawn {
     pub seed: LaunchSeed,
 }
 
-/// The clock that times [`EXIT_CAPTURE_BUDGET`] and the ends of the panes' commands (tests set it).
+/// The clock that times [`EXIT_CAPTURE_BUDGET`] and [`SHUTDOWN_LIMIT`](crate::model::SHUTDOWN_LIMIT) (tests set it).
 #[derive(Clone)]
 pub(crate) struct ExitClock(pub(crate) Rc<dyn Fn() -> Instant>);
-
-impl ExitClock {
-    pub(crate) fn now(&self) -> Instant {
-        (self.0)()
-    }
-}
 
 impl Default for ExitClock {
     fn default() -> Self {
@@ -155,6 +154,36 @@ fn save_consumed_capture(store: &mut AppStore, session: Uuid, role: StatusPane, 
             .is_some_and(|session| session.saved_foreground(role).is_none());
     if consumed {
         store.save();
+    }
+}
+
+/// Clears the samples of the `gone` panes (window, session, role), but not those of programs that a shutdown ended
+/// ([`ForegroundReader::was_shut_down`]). A shell that reports nothing within [`REPORT_LIMIT`] is no proof of one.
+fn settle_gone(
+    library: &mut WindowLibrary,
+    reader: &ForegroundReader<'_>,
+    mut gone: Vec<(Uuid, Uuid, StatusPane)>,
+    quit: Instant,
+) {
+    let limit = Instant::now() + REPORT_LIMIT;
+    while !gone.is_empty() {
+        let late = Instant::now() >= limit;
+        gone.retain(|&(window, session, role)| {
+            let store = library.store_mut(window);
+            let Some(session) = store.and_then(|store| store.session_mut(session)) else {
+                return false;
+            };
+            let kept = reader.was_shut_down(session, role, quit);
+            if !kept.unwrap_or(!late)
+                && let Some(restore) = session.pane_restore_mut(role)
+            {
+                restore.set_foreground(None);
+            }
+            kept.is_none() && !late
+        });
+        if !gone.is_empty() {
+            std::thread::sleep(REPORT_PAUSE);
+        }
     }
 }
 
@@ -494,7 +523,7 @@ impl Core {
         }
         let ExitClock(now) = self.restore.exit_clock.clone();
         let deadline = now() + EXIT_CAPTURE_BUDGET;
-        let count = self.capture_windows(ids, CaptureKind::Exit(now()), &|| now() < deadline);
+        let count = self.capture_windows(ids, CaptureKind::Exit, &|| now() < deadline);
         tracing::debug!(count, "exit capture");
     }
 
@@ -536,6 +565,7 @@ impl Core {
         kind: CaptureKind,
         time_remaining: &dyn Fn() -> bool,
     ) -> usize {
+        let quit = (self.restore.exit_clock.0)();
         self.restore.capture_generation += 1;
         self.list_leaders_for_capture(ids);
         let (runtime, restore, library) = (&self.live, &self.restore, &mut self.library);
@@ -547,11 +577,15 @@ impl Core {
         let live = |token: &str| cached_foreground_group(runtime, table, token);
         let reader = reader_with_live(table, restore.shell(), &live);
         let mut captured = 0;
+        let mut gone = Vec::new();
         for id in ids {
             if let Some(store) = library.store_mut(*id) {
-                captured += capture_foreground_commands(store.sessions_mut(), &reader, kind, time_remaining);
+                let (count, panes) = capture_foreground_commands(store.sessions_mut(), &reader, kind, time_remaining);
+                captured += count;
+                gone.extend(panes.into_iter().map(|(session, role)| (*id, session, role)));
             }
         }
+        settle_gone(library, &reader, gone, quit);
         captured
     }
 
@@ -610,27 +644,6 @@ impl Core {
             .pane_slot(role)
             .get()
             .and_then(|surface| reader.running_in(surface))
-    }
-
-    /// The shell of the pane carrying `token`, which draws a prompt now. Every prompt comes here, so the pane's terminal
-    /// is asked only until its shell is known: an `exec` keeps the pid.
-    pub(crate) fn prompt_shell(&self, session: Uuid, token: &str) -> Option<PromptShell> {
-        let table = self.restore.table()?;
-        let session = self.library().held_session(session)?;
-        let role = session.pane_role_for_token(token)?;
-        // a scratch saves no command
-        session.pane_restore(role)?;
-        let shell = |pid: i32| table.program_id(pid).map(|program| PromptShell { pid, program });
-        let known = session.prompt_shell(role).and_then(|known| shell(known.pid));
-        known.or_else(|| {
-            let surface = session.pane_slot(role).get()?;
-            shell(if surface.is_live_session() {
-                live_leader(&self.live, token)?
-            } else {
-                let group = i32::try_from(surface.foreground_pid()?).ok()?;
-                table.stat(group)?.session
-            })
-        })
     }
 
     fn saves_capture(&self, session: Uuid, role: StatusPane) -> bool {

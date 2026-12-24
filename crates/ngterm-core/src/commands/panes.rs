@@ -24,7 +24,7 @@ use crate::Core;
 use crate::dispatch::Dispatched;
 use crate::error::{ControlError, Noun};
 use crate::model::progress::ProgressClearReason;
-use crate::model::{CommandMark, ProgramEnd, Session, SplitAxis, StatusPane, SwapRefusal};
+use crate::model::{ProgramEnd, Session, SplitAxis, StatusPane, SwapRefusal};
 use crate::pane_env::uuid_string;
 use crate::persist::parse_uuid_string;
 use crate::resolve::ACTIVE;
@@ -36,8 +36,6 @@ pub enum PaneReport {
     Pwd(String),
     /// A title a program set (or the user's static one).
     Title(String),
-    /// What its shell says about its commands.
-    Command(CommandMark),
 }
 
 impl Core {
@@ -232,8 +230,7 @@ impl Core {
     /// Lands a pane's cwd or title report on the pane carrying `token` (upstream's `applyPwd`/`applyTitle`, routed by
     /// the pane's role now, so a swapped or promoted terminal reports into its new role's fields), wherever its session
     /// lives: in a window's tree, or held by a pending soft close whose terminal still runs.
-    /// The scratch reports only its directory. Nothing is saved. True if the pane accepts the report and it can change
-    /// what the user sees: a command mark cannot.
+    /// The scratch reports only its directory. Nothing is saved. True if the pane accepts the report.
     pub fn report_pane(&mut self, session: Uuid, token: &str, report: &PaneReport) -> bool {
         // a live pane's attach reports its lead as a title under a reserved prefix, never shown as one
         if let PaneReport::Title(title) = report
@@ -252,10 +249,6 @@ impl Core {
             }
             return lost;
         }
-        let now = self.restore.exit_clock.now();
-        let shell = matches!(report, PaneReport::Command(CommandMark::Prompt))
-            .then(|| self.prompt_shell(session, token))
-            .flatten();
         let Some(target) = self.library_mut().held_session_mut(session) else {
             return false;
         };
@@ -274,11 +267,6 @@ impl Core {
         match report {
             PaneReport::Pwd(pwd) => target.report_pwd(split, pwd),
             PaneReport::Title(title) => target.report_title(split, title),
-            PaneReport::Command(mark) => {
-                let role = if split { StatusPane::Right } else { StatusPane::Left };
-                target.report_command(*mark, shell, role, now);
-                return false;
-            }
         }
         true
     }

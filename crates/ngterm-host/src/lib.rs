@@ -12,7 +12,7 @@
 use std::fmt;
 use std::io;
 use std::path::PathBuf;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 pub mod command_line;
 #[cfg(any(test, feature = "fakes"))]
@@ -53,6 +53,39 @@ pub trait MainLoop<S>: Send + Sync {
     ///
     /// [`MainLoopClosed`] when the loop no longer accepts work; `task` is dropped unrun.
     fn post_after(&self, delay: Duration, task: MainTask<S>) -> Result<(), MainLoopClosed>;
+}
+
+/// The last command line of a terminal, as its shell reports it (OSC 133).
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct CommandLine {
+    /// `None` for one that started before the first report.
+    pub started: Option<Instant>,
+    /// `None` while it runs, and in a shell that reports nothing.
+    pub end: Option<CommandEnd>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct CommandEnd {
+    pub at: Instant,
+    /// The exit code, if the shell told one.
+    pub code: Option<i32>,
+}
+
+impl CommandLine {
+    /// The shell reports a start. fish does that two times for one command line.
+    pub fn start(&mut self, at: Instant) {
+        if self.started.is_none() || self.end.is_some() {
+            *self = Self {
+                started: Some(at),
+                end: None,
+            };
+        }
+    }
+
+    /// The shell reports an end or draws a prompt. Only the first report has the exit code of the command line.
+    pub fn finish(&mut self, end: CommandEnd) {
+        self.end.get_or_insert(end);
+    }
 }
 
 /// How much of a terminal's text [`Surface::read_text`] returns.
@@ -138,6 +171,9 @@ pub trait Surface {
 
     /// The pid of the terminal's foreground process; `None` when not realized or unknown.
     fn foreground_pid(&self) -> Option<u32>;
+
+    /// The last command line of the terminal, read past the main loop: a report counts as soon as it arrives.
+    fn command_line(&self) -> CommandLine;
 
     /// The terminal's live font size in points; `None` when not realized (upstream's `currentFontSize`).
     fn font_size(&self) -> Option<f64>;
@@ -396,10 +432,6 @@ pub trait ProcessTable {
     /// none.
     fn search_path(&self, pid: i32) -> Option<String>;
 
-    /// A value that changes when process `pid` runs another program in its place (`exec`), also one with the same argv
-    /// if its environment is different and can be read. `None` when its argv cannot be read.
-    fn program_id(&self, pid: i32) -> Option<u64>;
-
     /// A view of this table for one pass over many panes (the `tree`, a restore capture), which the pass reads in
     /// place of this table. A table that lists every process of the system to answer [`ProcessTable::group`] or
     /// [`ProcessTable::terminal_foreground`] (Windows) gives a view that lists them one time for the pass, not one
@@ -407,15 +439,6 @@ pub trait ProcessTable {
     fn shared_listing(&self) -> Option<Box<dyn ProcessTable + '_>> {
         None
     }
-}
-
-/// A [`ProcessTable::program_id`] from the `argv` and the initial `environment` of a program.
-#[must_use]
-pub fn program_id_of(argv: &[String], environment: &[u8]) -> u64 {
-    use std::hash::{DefaultHasher, Hash, Hasher};
-    let mut hasher = DefaultHasher::new();
-    (argv, environment).hash(&mut hasher);
-    hasher.finish()
 }
 
 #[cfg(test)]

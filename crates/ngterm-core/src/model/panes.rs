@@ -10,7 +10,6 @@ use std::time::Instant;
 use ngterm_proto::EventKind;
 use uuid::Uuid;
 
-use super::command_marks::CommandMarks;
 use super::companions::{PrimaryPaneExit, SessionContent};
 use super::outbox::EventPayload;
 use super::overlay::OverlayPane;
@@ -557,9 +556,6 @@ impl AppStore {
         self.close_remote_overlay(id, Some(overlay));
         self.clear_pane_status(id, pane);
         self.clear_progress(id, ZoomSurface::of_pane(pane), ProgressClearReason::Replaced);
-        if let Some(restore) = self.session_mut(id).and_then(|session| session.pane_restore_mut(pane)) {
-            restore.marks = CommandMarks::default();
-        }
         // saved at once: an idle shell in the new program's place gives the next sample nothing to write
         if self
             .session_mut(id)

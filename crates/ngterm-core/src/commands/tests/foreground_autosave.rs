@@ -1,13 +1,14 @@
 //! The running commands' autosave (upstream's `AppDelegateCaptureTests` over `ForegroundAutosave`, #1223), and what a
 //! launch after a crash finds.
 
+use std::cell::Cell;
 use std::path::Path;
 use std::rc::Rc;
 use std::sync::Arc;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
-use ngterm_host::Surface;
-use ngterm_host::fakes::{FakeProcessTable, FakeSessionHost, FakeSurface};
+use ngterm_host::fakes::{FakeProcessTable, FakeSessionHost, FakeSurface, FakeSurfaceProbe};
+use ngterm_host::{CommandEnd, CommandLine, Surface};
 use ngterm_proto::command::{RestoreCmd, SessionCmd};
 use ngterm_proto::{Args, Command};
 use uuid::Uuid;
@@ -15,15 +16,13 @@ use uuid::Uuid;
 use super::live::{Live, begin_restart, finish_restart_as, install as install_live, live, resources};
 use super::restore::{install, persistent_core, settings, stat};
 use super::send;
+use crate::Core;
 use crate::command_restore::PaneInput;
 use crate::commands::relaunch::ExitClock;
 use crate::live::daemon_name;
-use crate::live::replay::{FinalShell, render_argv};
-use crate::live::shell_integration::LoginShell;
-use crate::model::{CommandMark, CompanionOptions, SHUTDOWN_LIMIT, Session, StatusPane};
+use crate::model::{CompanionOptions, SHUTDOWN_LIMIT, Session, StatusPane};
 use crate::persist::{PersistenceStore, RestoreMode, SessionSnapshot};
 use crate::restore::mode::RestoreLaunchDecision;
-use crate::{Core, PaneReport};
 
 const SHELL: i32 = 100;
 const JOB: i32 = 101;
@@ -88,44 +87,6 @@ impl App {
     fn runs(&mut self, group: Option<i32>) {
         let group = group.map(|group| u32::try_from(group).unwrap());
         install(&mut self.core, self.session, group);
-    }
-
-    /// The shell of the pane sends `mark`.
-    fn mark(&mut self, mark: CommandMark) {
-        let token = crate::pane_env::uuid_string(self.model().pane_identity);
-        let session = self.session;
-        assert!(!self.core.report_pane(session, &token, &PaneReport::Command(mark)));
-    }
-
-    /// `make deploy` typed at the prompt of the shell and saved by a pass.
-    fn types_a_command(&mut self) {
-        self.prompts();
-        self.runs(Some(JOB));
-        self.mark(CommandMark::Started);
-        self.pass();
-        assert_eq!(self.saved().foreground_command, Some(argv(&["make", "deploy"])));
-    }
-
-    /// The shell of the pane draws its prompt.
-    fn prompts(&mut self) {
-        self.core.set_process_table(Box::new(processes(self.cwd.path())), None);
-        self.runs(Some(SHELL));
-        self.mark(CommandMark::Prompt);
-    }
-
-    /// What the file has after a quit `later` than now.
-    fn quits(&mut self, later: Duration) -> Option<Vec<String>> {
-        self.quits_with(processes(self.cwd.path()), later)
-    }
-
-    /// [`App::quits`] while the processes of `table` run.
-    fn quits_with(&mut self, table: FakeProcessTable, later: Duration) -> Option<Vec<String>> {
-        let now = self.core.restore.exit_clock.now() + later;
-        self.core.restore.exit_clock = ExitClock(Rc::new(move || now));
-        self.core.set_process_table(Box::new(table), None);
-        self.core.capture_on_exit();
-        assert!(self.core.save_all());
-        self.saved().foreground_command
     }
 
     fn pass(&mut self) {
@@ -597,239 +558,185 @@ fn a_replaced_program_leaves_no_command_behind() {
     assert_eq!(app.saved().foreground_command, None);
 }
 
-/// A shutdown ends the program before the app, and the shell comes back to its prompt. A pass can also come between.
+/// A pane whose shell reports its command lines.
+struct Reports {
+    app: App,
+    terminal: FakeSurfaceProbe,
+    line: Rc<Cell<CommandLine>>,
+    /// The time of the last report.
+    at: Instant,
+}
+
+/// `make deploy` typed in a shell, and saved by a pass.
+fn typed() -> Reports {
+    let mut app = app(RestoreMode::Rerun);
+    let at = (app.core.restore.exit_clock.0)();
+    let surface = FakeSurface::new(crate::pane_env::uuid_string(app.model().pane_identity));
+    let terminal = surface.probe();
+    terminal.set_realized(true);
+    app.model().surface.replace(Box::new(surface));
+    let line = Rc::new(Cell::new(CommandLine::default()));
+    let mut pane = Reports {
+        app,
+        terminal,
+        line: Rc::clone(&line),
+        at,
+    };
+    pane.terminal.set_command_line(move || line.get());
+    pane.starts();
+    pane.foreground(JOB);
+    pane.app.pass();
+    assert_eq!(pane.app.saved().foreground_command, kept(true));
+    pane
+}
+
+/// What the file has if the command stays or not.
+fn kept(stays: bool) -> Option<Vec<String>> {
+    stays.then(|| argv(&["make", "deploy"]))
+}
+
+impl Reports {
+    fn report(&mut self, change: impl FnOnce(&mut CommandLine, Instant)) {
+        self.at += Duration::from_millis(1);
+        let mut line = self.line.get();
+        change(&mut line, self.at);
+        self.line.set(line);
+    }
+
+    fn starts(&mut self) {
+        self.report(CommandLine::start);
+    }
+
+    fn ends(&mut self, code: Option<i32>) {
+        self.report(|line, at| line.finish(CommandEnd { at, code }));
+    }
+
+    fn foreground(&self, group: i32) {
+        self.terminal.set_foreground_pid(u32::try_from(group).ok());
+    }
+
+    /// What the file has after a quit `later` than the last report.
+    fn quits(&mut self, later: Duration) -> Option<Vec<String>> {
+        let now = self.at + later;
+        self.app.core.restore.exit_clock = ExitClock(Rc::new(move || now));
+        let table = processes(self.app.cwd.path());
+        self.app.core.set_process_table(Box::new(table), None);
+        self.app.core.capture_on_exit();
+        assert!(self.app.core.save_all());
+        self.app.saved().foreground_command
+    }
+}
+
+/// A shutdown ends the program before the app, and the shell is at its prompt again. A pass can come between.
 #[test]
 fn a_command_that_a_shutdown_ended_before_the_quit_stays_saved() {
-    let make = Some(argv(&["make", "deploy"]));
-    for code in [129, 137, 143] {
-        for passes in [0, 2] {
-            let mut app = app(RestoreMode::Rerun);
-            app.types_a_command();
-            app.runs(Some(SHELL));
-            app.mark(CommandMark::Ended(Some(code)));
-            app.mark(CommandMark::Prompt);
-            for _ in 0..passes {
-                app.pass();
-            }
-            assert_eq!(app.quits(Duration::from_secs(4)), make, "{code}, {passes} passes");
+    for (code, passes) in [(129, 0), (137, 0), (143, 0), (143, 2)] {
+        let mut pane = typed();
+        pane.ends(Some(code));
+        pane.ends(None);
+        pane.foreground(SHELL);
+        for _ in 0..passes {
+            pane.app.pass();
         }
+        assert_eq!(
+            pane.quits(Duration::from_secs(4)),
+            kept(true),
+            "{code}, {passes} passes"
+        );
     }
 }
 
 #[test]
 fn a_command_that_ended_in_another_way_does_not_stay_saved() {
-    for code in [Some(0), Some(1), Some(130), Some(131), None] {
-        let mut app = app(RestoreMode::Rerun);
-        app.types_a_command();
-        app.runs(Some(SHELL));
-        app.mark(CommandMark::Ended(code));
-        assert_eq!(app.quits(Duration::ZERO), None, "{code:?}");
+    for code in [Some(0), Some(1), Some(130), Some(131), Some(-1), None] {
+        let mut pane = typed();
+        pane.ends(code);
+        pane.foreground(SHELL);
+        assert_eq!(pane.quits(Duration::ZERO), None, "{code:?}");
     }
 }
 
 #[test]
 fn a_signal_long_before_the_quit_is_no_shutdown() {
-    let mut app = app(RestoreMode::Rerun);
-    app.types_a_command();
-    app.runs(Some(SHELL));
-    app.mark(CommandMark::Ended(Some(143)));
-    assert_eq!(app.quits(SHUTDOWN_LIMIT), None);
+    for passes in [0, 1] {
+        let mut pane = typed();
+        pane.ends(Some(143));
+        pane.foreground(SHELL);
+        let late = pane.at + SHUTDOWN_LIMIT;
+        pane.app.core.restore.exit_clock = ExitClock(Rc::new(move || late));
+        for _ in 0..passes {
+            pane.app.pass();
+            assert_eq!(pane.app.saved().foreground_command, None);
+        }
+        assert_eq!(pane.quits(SHUTDOWN_LIMIT), None);
+    }
 }
 
-/// The user ended the saved command, and the shutdown ended a later one, which no pass saw.
+/// The user ended the saved command, and the shutdown ended a later one. If no pass saw the later one, nothing is saved.
 #[test]
-fn the_end_of_a_later_command_does_not_bring_the_saved_one_back() {
-    let mut app = app(RestoreMode::Rerun);
-    app.types_a_command();
-    app.runs(Some(SHELL));
-    app.mark(CommandMark::Ended(Some(130)));
-    app.mark(CommandMark::Started);
-    app.mark(CommandMark::Ended(Some(143)));
-    assert_eq!(app.quits(Duration::ZERO), None);
+fn the_end_of_a_later_command_line_does_not_bring_the_saved_command_back() {
+    for seen in [false, true] {
+        let mut pane = typed();
+        pane.ends(Some(130));
+        pane.starts();
+        if seen {
+            pane.app.pass();
+        }
+        pane.ends(Some(143));
+        pane.foreground(SHELL);
+        assert_eq!(pane.quits(Duration::ZERO), kept(seen), "{seen}");
+    }
 }
 
-/// The same command typed again is one that the next pass sees again.
-#[test]
-fn a_command_that_runs_again_is_the_saved_one_from_the_next_pass_on() {
-    let mut app = app(RestoreMode::Rerun);
-    app.types_a_command();
-    app.mark(CommandMark::Ended(Some(130)));
-    app.mark(CommandMark::Started);
-    app.pass();
-    app.runs(Some(SHELL));
-    app.mark(CommandMark::Ended(Some(143)));
-    assert_eq!(app.quits(Duration::ZERO), Some(argv(&["make", "deploy"])));
-}
-
-/// A logout signals the program and the app together, so the quit comes before the shell reports the end.
+/// A logout signals the program and the app together, so the report comes while the app quits. A shell that ends too
+/// reports nothing.
 #[test]
 fn a_command_that_ends_with_the_app_stays_saved() {
-    let make = Some(argv(&["make", "deploy"]));
-    let gone = 555;
-    for group in [SHELL, gone] {
-        let mut app = app(RestoreMode::Rerun);
-        app.types_a_command();
-        app.runs(Some(group));
-        assert_eq!(app.quits(Duration::ZERO), make, "group {group}");
-    }
-
-    let mut prompted = app(RestoreMode::Rerun);
-    prompted.types_a_command();
-    prompted.runs(Some(SHELL));
-    prompted.mark(CommandMark::Prompt);
-    assert_eq!(prompted.quits(Duration::ZERO), None, "the shell is at its prompt again");
-}
-
-/// A shell in the shell sends no marks, so nobody can tell how its command ended.
-#[test]
-fn a_command_that_ended_in_an_inner_shell_does_not_stay_saved() {
-    let inner = 102;
-    let mut app = app(RestoreMode::Rerun);
-    app.types_a_command();
-    app.runs(Some(inner));
-    let table = processes(app.cwd.path());
-    table.insert(stat(inner, SHELL, inner, SHELL), Some(&["bash"]));
-    app.core.set_process_table(Box::new(table), None);
-    app.core.capture_on_exit();
-    assert_eq!(app.model().restore.foreground, None);
-}
-
-/// An `exec` starts a shell with no marks in the process of the first one, so the state stays at its line. `exec $SHELL`
-/// keeps the argv too.
-#[test]
-fn a_command_that_ended_in_a_shell_that_replaced_the_first_one_does_not_stay_saved() {
-    let make = Some(argv(&["make", "deploy"]));
-    for (shell, environment, saved) in [("sh", "", make), ("zsh", "", None), ("sh", "ZDOTDIR=/home", None)] {
-        let mut app = app(RestoreMode::Rerun);
-        app.types_a_command();
-        app.runs(Some(SHELL));
-        let table = processes(app.cwd.path());
-        table.insert(stat(SHELL, 1, SHELL, SHELL), Some(&[shell]));
-        table.set_environment(SHELL, environment);
-        assert_eq!(app.quits_with(table, Duration::ZERO), saved, "{shell} {environment}");
+    for code in [Some(143), Some(0), None] {
+        let mut pane = typed();
+        pane.foreground(SHELL);
+        let running = pane.line.get();
+        let end = code.map(|_| CommandEnd {
+            at: pane.at + Duration::from_millis(1),
+            code,
+        });
+        let (terminal, reads) = (pane.terminal.clone(), Cell::new(0));
+        pane.terminal.set_command_line(move || {
+            reads.set(reads.get() + 1);
+            if reads.get() < 3 {
+                return running;
+            }
+            if end.is_none() {
+                terminal.set_foreground_pid(None);
+            }
+            CommandLine { end, ..running }
+        });
+        assert_eq!(pane.quits(Duration::ZERO), kept(true), "{code:?}");
     }
 }
 
-/// macOS hides the environment of its own shells, so there `exec $SHELL` shows only as a shell that a pass finds in the
-/// foreground while the marks tell of a command line.
+/// A shell in the shell, one that took its place (`exec`), or `make | less` whose `less` still runs: nobody knows how
+/// the program ended.
 #[test]
-fn a_shell_that_a_pass_found_silent_does_not_keep_a_later_command() {
-    let mut app = app(RestoreMode::Rerun);
-    app.prompts();
-    app.mark(CommandMark::Started);
-    app.pass();
-    app.runs(Some(JOB));
-    app.pass();
-    assert_eq!(app.saved().foreground_command, Some(argv(&["make", "deploy"])));
-    app.runs(Some(SHELL));
-    assert_eq!(app.quits(Duration::ZERO), None);
+fn a_command_whose_end_no_shell_reports_does_not_stay_saved() {
+    let mut pane = typed();
+    pane.foreground(SHELL);
+    assert_eq!(pane.quits(Duration::ZERO), None);
 }
 
-/// A command line that starts while a pass reads is one that the pass did not see.
+/// A report that arrives while a pass reads comes after the command that the pass read.
 #[test]
-fn a_command_line_that_starts_during_an_idle_pass_does_not_make_the_shell_silent() {
-    let mut app = app(RestoreMode::Rerun);
-    app.prompts();
-    let reading = app.core.foreground_sample_job().unwrap().read(&app.table);
-    app.mark(CommandMark::Started);
-    app.core.record_foreground_samples(reading);
-    app.runs(Some(JOB));
-    app.pass();
-    app.runs(Some(SHELL));
-    assert_eq!(app.quits(Duration::ZERO), Some(argv(&["make", "deploy"])));
-}
-
-/// The shell of a live pane is not the program of its terminal, which is the attach client. A pane that drew no prompt
-/// yet runs a replay script, the login shell that the script ends in, or a shell that took the place of one (`session restart --command 'cd app; exec sh'`).
-#[test]
-fn a_command_that_ended_in_a_replaced_shell_of_a_live_pane_does_not_stay_saved() {
-    let final_shell = FinalShell {
-        path: "/bin/sh",
-        kind: LoginShell::Zsh,
-        rearm: &[],
-    };
-    let script = render_argv(&["make", "deploy"], &final_shell);
-    let replay = ["zsh", "-ilc", script.as_str()];
-    for (prompted, shell, saved) in [
-        (true, ["sh"].as_slice(), true),
-        (true, &["zsh"], false),
-        (false, &replay, true),
-        (false, &["/bin/zsh", "-il"], true),
-        (false, &["/bin/zsh"], false),
-        (false, &["sh"], false),
-    ] {
-        let mut live = live();
-        assert!(live.core().save_restore_mode(RestoreMode::Live));
-        super::stop_exit_clock(live.core());
-        let (id, token) = (live.session, crate::pane_env::uuid_string(live.left));
-        live.host
-            .set_record(&daemon_name(live.left), Some(1), Some(SHELL), None);
-        let table = |shell: &[&str], foreground: i32| {
-            let table = processes(Path::new("/tmp"));
-            table.insert(stat(SHELL, 1, SHELL, SHELL), Some(shell));
-            table.set_terminal_foreground(SHELL, foreground);
-            Box::new(table)
-        };
-        live.core().set_process_table(table(&["sh"], SHELL), None);
-        let marks = [CommandMark::Prompt, CommandMark::Started];
-        for mark in &marks[usize::from(!prompted)..] {
-            assert!(!live.core().report_pane(id, &token, &PaneReport::Command(*mark)));
+fn a_report_overtakes_the_pass_that_reads() {
+    for (code, starts) in [(143, false), (130, true)] {
+        let mut pane = typed();
+        let reading = pane.app.core.foreground_sample_job().unwrap().read(&pane.app.table);
+        pane.ends(Some(code));
+        if starts {
+            pane.starts();
         }
-        live.core().set_process_table(table(shell, JOB), None);
-        live.core().capture_on_exit();
-        live.core().set_process_table(table(shell, SHELL), None);
-        live.core().capture_on_exit();
-        let kept = live.fixture.store().session(id).unwrap().restore.foreground.is_some();
-        assert_eq!(kept, saved, "{prompted} {shell:?}");
+        pane.app.core.record_foreground_samples(reading);
+        pane.ends(Some(143));
+        pane.foreground(SHELL);
+        assert_eq!(pane.quits(Duration::ZERO), kept(!starts), "{code}");
     }
-}
-
-/// `make | less` keeps the foreground group of `make` after its end. The leader can also run with an argv that the
-/// system hides (`sudo` on macOS).
-#[test]
-fn a_command_whose_group_still_runs_did_not_end_with_the_app() {
-    let less = 102;
-    let make = Some(argv(&["make", "deploy"]));
-    let quits = |change: &dyn Fn(&FakeProcessTable)| {
-        let mut app = app(RestoreMode::Rerun);
-        app.types_a_command();
-        let table = processes(app.cwd.path());
-        change(&table);
-        app.quits_with(table, Duration::ZERO)
-    };
-    let member = |table: &FakeProcessTable, argv: Option<&[&str]>| {
-        table.remove(JOB);
-        table.insert(stat(less, SHELL, JOB, SHELL), argv);
-    };
-    assert_eq!(quits(&|table| member(table, Some(&["less"]))), None, "the pager runs");
-    assert_eq!(quits(&|table| member(table, None)), make, "a zombie");
-    let hidden = |table: &FakeProcessTable| {
-        table.insert(stat(JOB, SHELL, JOB, SHELL), None);
-        table.set_executable_path(JOB, "/usr/bin/sudo");
-    };
-    assert_eq!(quits(&hidden), None, "the leader runs");
-}
-
-/// Marks that arrive while a pass reads come after the command that it read.
-#[test]
-fn the_end_overtakes_the_pass_that_reads() {
-    let quits_after = |during: &[CommandMark], after: &[CommandMark]| {
-        let mut app = app(RestoreMode::Rerun);
-        app.runs(Some(JOB));
-        app.mark(CommandMark::Started);
-        let reading = app.core.foreground_sample_job().unwrap().read(&app.table);
-        for mark in during {
-            app.mark(*mark);
-        }
-        app.runs(Some(SHELL));
-        app.core.record_foreground_samples(reading);
-        for mark in after {
-            app.mark(*mark);
-        }
-        app.quits(Duration::ZERO)
-    };
-    let stopped = CommandMark::Ended(Some(143));
-    assert_eq!(quits_after(&[stopped], &[]), Some(argv(&["make", "deploy"])));
-    let interrupted = [CommandMark::Ended(Some(130)), CommandMark::Started];
-    assert_eq!(quits_after(&interrupted, &[stopped]), None, "a later command");
 }

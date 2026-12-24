@@ -19,7 +19,7 @@ use std::os::windows::io::{AsRawHandle as _, OwnedHandle};
 use std::ptr::null_mut;
 
 use ngterm_core::command_restore::command_wrapper_argv;
-use ngterm_host::{ProcessStat, ProcessTable, program_id_of};
+use ngterm_host::{ProcessStat, ProcessTable};
 use windows_sys::Wdk::System::Threading::{
     NtQueryInformationProcess, ProcessBasicInformation, ProcessCommandLineInformation,
 };
@@ -144,11 +144,6 @@ impl ProcessTable for ProcTable {
         let block = read_environment(process.as_raw_handle(), environment_address(process.as_raw_handle())?)?;
         super::search_path_of(&environment_strings(&block), true)
     }
-
-    /// Windows has no `exec`, and the block that a process shows is its current environment, not its first one.
-    fn program_id(&self, pid: i32) -> Option<u64> {
-        Some(program_id_of(&self.argv(pid)?, &[]))
-    }
 }
 
 /// [`ProcTable`] for one pass over many panes ([`ProcessTable::shared_listing`]): the list of every process, read at
@@ -196,10 +191,6 @@ impl ProcessTable for SharedListing {
 
     fn search_path(&self, pid: i32) -> Option<String> {
         ProcTable.search_path(pid)
-    }
-
-    fn program_id(&self, pid: i32) -> Option<u64> {
-        ProcTable.program_id(pid)
     }
 }
 
@@ -695,7 +686,6 @@ mod tests {
         let image = table.executable_path(pid).unwrap();
         assert!(image.eq_ignore_ascii_case(exe.to_str().unwrap()), "{image} {exe:?}");
         assert!(table.search_path(pid).is_some(), "the test runner has a Path");
-        assert!(table.program_id(pid).is_some());
         assert_eq!(table.stat(-1), None);
         assert_eq!(table.argv(0), None);
         assert_eq!(table.executable_path(0), None);

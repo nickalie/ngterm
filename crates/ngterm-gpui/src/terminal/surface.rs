@@ -14,7 +14,7 @@ use ngterm_core::ghostty_config::binds::{
     self, Action, CopyFormat, Direction, Mods, Performer, PhysicalKey, WriteAction, WriteFormat, WriteScreen,
 };
 use ngterm_core::keystrokes::{self, KeystrokeSegment, SUBMIT_GAP};
-use ngterm_host::{PasteOutcome, Surface, TextScope};
+use ngterm_host::{CommandLine, PasteOutcome, Surface, TextScope};
 use ngterm_term::{
     ClipboardLocation, FormatRegion, KeyInput, Pane, Scroll, SearchStep, SelectionAdjust, SelectionText, TextFormat,
     TextRegion,
@@ -182,6 +182,10 @@ impl Surface for TerminalSurface {
 
     fn foreground_pid(&self) -> Option<u32> {
         self.pane()?.foreground_pid()
+    }
+
+    fn command_line(&self) -> CommandLine {
+        self.pane().map(|pane| pane.command_line()).unwrap_or_default()
     }
 
     fn font_size(&self) -> Option<f64> {

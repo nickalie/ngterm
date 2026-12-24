@@ -14,14 +14,13 @@
 use std::collections::BTreeMap;
 use std::fmt;
 use std::sync::Arc;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use ngterm_host::{ProcessTable, SessionHost};
 use uuid::Uuid;
 
 use super::capture::ForegroundReader;
 use crate::live::lifecycle::leaders;
-use crate::model::MarksAt;
 
 /// The time between two passes.
 pub const AUTOSAVE_INTERVAL: Duration = Duration::from_mins(5);
@@ -57,7 +56,8 @@ pub(crate) struct PaneToSample {
     /// Where the next launch starts the pane.
     pub(crate) directory: String,
     pub(crate) source: SampleSource,
-    pub(crate) marks: MarksAt,
+    /// The start of its last command line.
+    pub(crate) line: Option<Instant>,
 }
 
 /// The panes of one pass, to read off the main thread.
@@ -93,7 +93,7 @@ pub(crate) struct PaneSample {
     pub(crate) pane: Uuid,
     pub(crate) directory: String,
     pub(crate) reading: Reading,
-    pub(crate) marks: MarksAt,
+    pub(crate) line: Option<Instant>,
 }
 
 /// What a pass read.
@@ -119,7 +119,7 @@ impl SampleJob {
                      pane,
                      directory,
                      source,
-                     marks,
+                     line,
                  }| {
                     let reading = match source {
                         SampleSource::Group(group) => Reading::Terminal(reader.command_running_in(group, &directory)),
@@ -137,7 +137,7 @@ impl SampleJob {
                         pane,
                         directory,
                         reading,
-                        marks,
+                        line,
                     }
                 },
             )

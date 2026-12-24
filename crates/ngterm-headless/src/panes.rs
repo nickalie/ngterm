@@ -43,7 +43,7 @@ use ngterm_core::model::{AppStore, ProgramEnd, Session, StatusPane};
 use ngterm_core::pane_env::{self, SessionPane};
 use ngterm_core::restore::spawn_plan::LaunchSeed;
 use ngterm_core::{Core, PaneReplacement, PaneReport, PaneSpawn};
-use ngterm_host::{PasteOutcome, Surface, TextScope};
+use ngterm_host::{CommandLine, PasteOutcome, Surface, TextScope};
 use ngterm_term::{
     ClipboardAnswer, CursorDefaults, ExitStatus, GridSize, Host, KeyInput, Launch, Pane, PaneConfig, PaneEvent,
     SelectionText, TextRegion, ThemeColors, Wake,
@@ -226,6 +226,10 @@ impl Surface for HeadlessSurface {
 
     fn foreground_pid(&self) -> Option<u32> {
         self.pane()?.foreground_pid()
+    }
+
+    fn command_line(&self) -> CommandLine {
+        self.pane().map(|pane| pane.command_line()).unwrap_or_default()
     }
 
     fn font_size(&self) -> Option<f64> {
@@ -894,7 +898,6 @@ fn report(event: &PaneEvent, ran: Ran, lost: bool, hostname: &str) -> Option<Rep
         PaneEvent::Pwd(raw) => {
             ngterm_term::pwd::reported_path(raw, hostname).map(|path| Report::Pane(PaneReport::Pwd(path)))
         }
-        PaneEvent::Command(mark) => Some(Report::Pane(PaneReport::Command(*mark))),
         PaneEvent::Notification { title, body } => Some(Report::Notification {
             title: title.clone(),
             body: body.clone(),

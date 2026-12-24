@@ -129,11 +129,11 @@ impl AppStore {
         let foreground = restore.foreground.clone().filter(another);
         let ended = PaneRestore {
             sampled_in: restore.sampled_in.clone().filter(|_| foreground.is_some()),
+            sampled_line: restore.sampled_line,
             foreground,
             pending_foreground: restore.pending_foreground.clone().filter(another),
             started: restore.started,
             agent_ended: restore.agent_ended || created,
-            marks: restore.marks.clone(),
             ..PaneRestore::default()
         };
         if *restore == ended {

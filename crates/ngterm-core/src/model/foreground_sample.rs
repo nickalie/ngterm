@@ -1,7 +1,10 @@
 //! The programs sampled while the app runs, for the exit that reaches no quit capture (upstream's
 //! `Session+ForegroundSample.swift`).
 
-use super::{Session, StatusPane};
+use std::time::Instant;
+
+use super::shutdown_rows::{SHUTDOWN_LIMIT, is_shutdown_code};
+use super::{CommandEnd, CommandLine, Session, StatusPane};
 
 const PANES: [StatusPane; 2] = [StatusPane::Left, StatusPane::Right];
 
@@ -55,6 +58,23 @@ impl Session {
             }
         }
         self.record_foreground_sample(argv, directory, pane)
+    }
+
+    /// The command line that pane `pane`'s sample found its program in (an extension beyond upstream, with
+    /// [`Session::sample_was_stopped`]). `None` if a later one started.
+    pub(crate) fn sample_line(&self, pane: StatusPane) -> Option<CommandLine> {
+        let line = self.pane_slot(pane).get()?.command_line();
+        (self.pane_restore(pane)?.sampled_line == line.started).then_some(line)
+    }
+
+    /// Whether a shutdown can have ended the program of pane `pane`'s sample: a signal did, less than
+    /// [`SHUTDOWN_LIMIT`] before `now`.
+    pub(crate) fn sample_was_stopped(&self, pane: StatusPane, now: Instant) -> bool {
+        let stopped = |end: CommandEnd| {
+            let code = end.code.and_then(|code| u32::try_from(code).ok());
+            code.is_some_and(is_shutdown_code) && now.saturating_duration_since(end.at) < SHUTDOWN_LIMIT
+        };
+        self.has_foreground_sample(pane) && self.sample_line(pane).and_then(|line| line.end).is_some_and(stopped)
     }
 
     /// The captured command a save writes for pane `pane`. A sampled one is left out once the pane moved to another
