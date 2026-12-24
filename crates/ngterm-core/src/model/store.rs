@@ -213,6 +213,8 @@ pub struct AppStore {
     pub(crate) outbox: Outbox,
     /// The undoable closes: their sessions, out of the tree, still own their terminals.
     pub(crate) pending: PendingCloses,
+    /// The rows that a shutdown can have closed.
+    pub(crate) shutdown_rows: super::shutdown_rows::ShutdownRows,
     /// Open Recent, shared with the library and its other stores once the store is open in one.
     pub(crate) recent_closed: RecentClosedList,
     /// The window holding this store once a library opened it; its Recent Closed entries record it.

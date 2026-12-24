@@ -39,7 +39,7 @@ use ngterm_core::ghostty_config::GhosttyConfig;
 use ngterm_core::ghostty_config::binds::{Action, KeyAction, Mods, PhysicalKey};
 use ngterm_core::keystrokes::{self, KeystrokeSegment, SUBMIT_GAP};
 use ngterm_core::model::progress::PaneProgress;
-use ngterm_core::model::{AppStore, Session, StatusPane};
+use ngterm_core::model::{AppStore, ProgramEnd, Session, StatusPane};
 use ngterm_core::pane_env::{self, SessionPane};
 use ngterm_core::restore::spawn_plan::LaunchSeed;
 use ngterm_core::{Core, PaneReplacement, PaneReport, PaneSpawn};
@@ -874,8 +874,8 @@ pub enum Report {
         title: String,
         body: String,
     },
-    /// The program ended: the pane closes by its role.
-    Exited,
+    /// The program ended so: the pane closes by its role.
+    Exited(ProgramEnd),
     /// The live session was lost, not ended by its program: the core keeps the session as ended when it was the last
     /// pane ([`Core::pane_lost`]).
     Lost,
@@ -901,7 +901,7 @@ fn report(event: &PaneEvent, ran: Ran, lost: bool, hostname: &str) -> Option<Rep
         PaneEvent::Progress(progress) => Some(Report::Progress(progress.reported())),
         PaneEvent::Exited(_) if lost => Some(Report::Lost),
         PaneEvent::Exited(ExitStatus { held: true, .. }) if ran.command && ran.wait => Some(Report::Held),
-        PaneEvent::Exited(_) => Some(Report::Exited),
+        PaneEvent::Exited(status) => Some(Report::Exited(status.program_end())),
         _ => None,
     }
 }

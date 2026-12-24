@@ -785,6 +785,9 @@ impl AppStore {
     /// saves. A record already undone or finalized is a no-op, so a late timer is harmless.
     pub fn finalize_pending_close(&mut self, record: Uuid) {
         let Some(record) = self.pending.take(record) else {
+            if self.shutdown_rows.expire(record) {
+                self.save();
+            }
             return;
         };
         self.hard_finalize_pending_sessions(record.into_sessions());

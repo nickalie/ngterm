@@ -563,6 +563,7 @@ impl Core {
             store
                 .sessions_mut()
                 .for_each(Session::clear_captured_foreground_commands);
+            store.shutdown_rows.clear();
         }
     }
 

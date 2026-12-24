@@ -750,6 +750,13 @@ impl WindowLibrary {
         }
     }
 
+    /// [`AppStore::forget_recent_of_kept_rows`] for each open window.
+    pub(crate) fn forget_recent_of_kept_rows(&mut self) {
+        for store in self.stores.values_mut() {
+            store.forget_recent_of_kept_rows();
+        }
+    }
+
     /// Undoes the pending close `record` in the open window holding it (upstream's `undoPendingClose(_:)`); false when no
     /// open window holds it: its grace ended, or it was undone already.
     pub fn undo_pending_close(&mut self, record: Uuid) -> bool {

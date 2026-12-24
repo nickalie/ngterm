@@ -809,6 +809,7 @@ impl Core {
     pub fn save_all(&mut self) -> bool {
         self.cancel_all_modals();
         self.library.finalize_all_pending_closes();
+        self.library.forget_recent_of_kept_rows();
         self.library.is_terminating = true;
         self.settle_all_operations();
         let _ = self.commit();

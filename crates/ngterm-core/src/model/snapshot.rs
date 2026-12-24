@@ -39,11 +39,12 @@ impl AppStore {
     /// session names.
     #[must_use]
     pub fn snapshot_with_leads(&self, leads: &HashMap<Uuid, String>) -> Snapshot {
-        let workspaces: Vec<WorkspaceSnapshot> = self
+        let mut workspaces: Vec<WorkspaceSnapshot> = self
             .workspaces
             .iter()
             .map(|workspace| workspace_snapshot_with_leads(workspace, leads))
             .collect();
+        self.shutdown_rows.merge_into(&mut workspaces);
         let focus_ids: Vec<Uuid> = self
             .workspaces
             .iter()
@@ -89,7 +90,8 @@ impl AppStore {
     /// The selection to write. A remote window's row is not in the snapshot, so naming it would restore an empty
     /// window beside local rows: fall back to the most recent persisted session, then the first.
     fn persisted_selection(&self, persistable: &HashSet<Uuid>, recency: &[Uuid]) -> Option<Uuid> {
-        let selected = self.selected_session_id?;
+        let kept = self.shutdown_rows.selected().filter(|id| persistable.contains(id));
+        let selected = kept.or(self.selected_session_id)?;
         if persistable.contains(&selected) {
             return Some(selected);
         }

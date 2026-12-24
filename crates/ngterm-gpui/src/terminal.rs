@@ -657,6 +657,12 @@ impl Shared {
         self.live.get()
     }
 
+    /// Whether its live session was lost rather than its program ending ([`Pane::session_lost`]).
+    #[must_use]
+    pub fn session_lost(&self) -> bool {
+        self.pane().is_some_and(|pane| pane.session_lost())
+    }
+
     /// Hands a gated terminal its launch: it starts at once when its owner already laid it out (on the pump's next
     /// tick), else at its first layout. Ignored once the terminal started, failed or was torn down, and for a second
     /// launch. `live`: the launch attaches to a live-session daemon.

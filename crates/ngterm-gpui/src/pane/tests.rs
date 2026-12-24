@@ -431,7 +431,10 @@ fn a_pane_events_report_what_the_gtk_build_routed() {
         report(&foreign, shell, "box", 12.0, false).is_empty(),
         "a foreign host is ignored"
     );
-    assert_eq!(report(&exited(false), shell, "box", 12.0, false), [Report::Exited]);
+    assert_eq!(
+        report(&exited(false), shell, "box", 12.0, false),
+        [Report::Exited(ProgramEnd::Exited(0))]
+    );
     assert_eq!(
         report(&exited(true), shell, "box", 12.0, false),
         [Report::ShellHeld],
@@ -442,7 +445,10 @@ fn a_pane_events_report_what_the_gtk_build_routed() {
         [Report::Held],
         "a held command is reported held, whether its launch or the config's wait-after-command held it"
     );
-    assert_eq!(report(&exited(false), command, "box", 12.0, false), [Report::Exited]);
+    assert_eq!(
+        report(&exited(false), command, "box", 12.0, false),
+        [Report::Exited(ProgramEnd::Exited(0))]
+    );
     assert_eq!(
         report(&TerminalEvent::FontSize, shell, "box", 13.5, false),
         [Report::FontSize(13.5)]
@@ -504,6 +510,22 @@ fn only_a_hovered_session_link_asks_the_model_to_name_its_session() {
 }
 
 #[test]
+fn an_exit_tells_the_model_whether_a_shutdown_can_have_ended_the_program() {
+    let end = |signal: Option<&str>| {
+        let event = TerminalEvent::Pane(PaneEvent::Exited(ExitStatus {
+            code: 1,
+            signal: signal.map(str::to_owned),
+            held: false,
+        }));
+        report(&event, Ran::default(), "box", 12.0, false).remove(0)
+    };
+    assert_eq!(end(Some("Hangup")), Report::Exited(ProgramEnd::Stopped));
+    assert_eq!(end(None), Report::Exited(ProgramEnd::Exited(1)));
+    assert_eq!(end(None).of_lost_session(), Report::Exited(ProgramEnd::Stopped));
+    assert_eq!(Report::Held.of_lost_session(), Report::Held);
+}
+
+#[test]
 fn a_key_on_a_lead_covered_pane_is_not_a_keystroke() {
     let shell = Ran::default();
     let key = TerminalEvent::Keystroke(StatusKeystroke::Interrupt);
@@ -516,7 +538,10 @@ fn a_key_on_a_lead_covered_pane_is_not_a_keystroke() {
         "the takeover key is neither user activity nor a status clear"
     );
     // a cover hides only the takeover key: the pane's other events still report
-    assert_eq!(report(&exited(false), shell, "box", 12.0, true), [Report::Exited]);
+    assert_eq!(
+        report(&exited(false), shell, "box", 12.0, true),
+        [Report::Exited(ProgramEnd::Exited(0))]
+    );
 }
 
 use ngterm_core::{Core, CoreConfig, CoreState};

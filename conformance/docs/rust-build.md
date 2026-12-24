@@ -877,6 +877,13 @@ creation command, and the pane returns to its login shell when the program ends.
 pin, and a suppressed pane stays suppressed. Thus the note comes only in `none` mode, and names the rerun and live
 modes. The Codex hooks keep a pin as the Claude Code hooks do; upstream has neither in its package.
 
+Upstream's `agterm-server` saves no running command. `ngterm-headless` saves them every 5 minutes, as the desktop app
+does, so a program without a pin also comes back after a power loss.
+
+A row that a signal ended, or that ended with the session server, stays in the window file for 5 seconds
+(`ngterm-core`'s `model/shutdown_rows.rs`). If the app ends in that time, it is part of one shutdown, and the next launch
+has the row. Upstream drops the row at once. While the app runs, the row closes when upstream's does.
+
 `session restore --if-pin TEXT` (`before` on the wire) leaves a pin without TEXT in it as it is, and answers ok. The
 Codex and Claude Code hooks use it. `session restore --ended AGENT` (mode `ended` on the
 wire, with the name in `command`) is Rust-only too: the hook of an agent sends it when the user ended the agent. It

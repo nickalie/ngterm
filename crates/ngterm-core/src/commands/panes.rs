@@ -23,7 +23,7 @@ use crate::Core;
 use crate::dispatch::Dispatched;
 use crate::error::{ControlError, Noun};
 use crate::model::progress::ProgressClearReason;
-use crate::model::{Session, SplitAxis, StatusPane, SwapRefusal};
+use crate::model::{ProgramEnd, Session, SplitAxis, StatusPane, SwapRefusal};
 use crate::pane_env::uuid_string;
 use crate::persist::parse_uuid_string;
 use crate::resolve::ACTIVE;
@@ -45,6 +45,39 @@ impl Core {
     /// was replaced or torn down meanwhile) changes nothing. Whether it changed anything; commit afterwards when it did.
     pub fn pane_exited(&mut self, session: Uuid, token: &str) -> bool {
         self.pane_exited_at(session, token, Instant::now())
+    }
+
+    /// [`Core::pane_exited`] for a program that ended as `end` says. If a shutdown can have ended it, the file of the
+    /// window has the session as it was for [`SHUTDOWN_LIMIT`](crate::model::SHUTDOWN_LIMIT): the app can end next.
+    pub fn pane_ended(&mut self, session: Uuid, token: &str, end: ProgramEnd) -> bool {
+        self.keeping_row(session, token, end, |core| core.pane_exited(session, token))
+    }
+
+    fn keeping_row(
+        &mut self,
+        session: Uuid,
+        token: &str,
+        end: ProgramEnd,
+        change: impl FnOnce(&mut Self) -> bool,
+    ) -> bool {
+        let before = self.library().store_for_session(session).and_then(|store| {
+            let found = store.session(session)?;
+            let launch = match found.pane_role_for_token(token)? {
+                StatusPane::Left => &found.launch,
+                StatusPane::Right => &found.split_launch,
+                StatusPane::Scratch => return None,
+            };
+            store.row_before(session, end, launch.command.is_some())
+        });
+        let window = self.library().window_id_for_session(session);
+        let changed = change(self);
+        if changed
+            && let Some(before) = before
+            && let Some(store) = window.and_then(|window| self.library_mut().store_mut(window))
+        {
+            store.keep_row(before);
+        }
+        changed
     }
 
     /// [`Core::pane_exited`] at `now`, the clock a parent's respawn is timed by.
@@ -87,10 +120,17 @@ impl Core {
     /// exiting (upstream's `PaneObserver.settle`): beside a live pane of the session it ends that pane alone, as an
     /// exit does; as the session's last pane it marks the session ended ([`AppStore::mark_session_ended`]), never
     /// closing or respawning it. The scratch's runs as its exit does ([`Core::pane_exited`]). Whether it changed
-    /// anything.
+    /// anything. The file of the window keeps the session as after [`Core::pane_ended`]: a shutdown can end the session
+    /// server before the app.
     ///
     /// [`AppStore::mark_session_ended`]: crate::model::AppStore::mark_session_ended
     pub fn pane_lost(&mut self, session: Uuid, token: &str) -> bool {
+        self.keeping_row(session, token, ProgramEnd::Stopped, |core| {
+            core.close_lost_pane(session, token)
+        })
+    }
+
+    fn close_lost_pane(&mut self, session: Uuid, token: &str) -> bool {
         if self.live.claimed_exits.contains(token) {
             return self.pane_exited(session, token);
         }

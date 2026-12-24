@@ -106,6 +106,7 @@ mod session;
 mod session_info;
 mod session_picks;
 mod shared_panes;
+mod shutdown_rows;
 mod sidebar;
 mod snapshot_offers;
 mod status_clears;

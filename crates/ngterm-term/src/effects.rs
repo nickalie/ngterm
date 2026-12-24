@@ -224,6 +224,23 @@ pub struct ExitStatus {
     pub held: bool,
 }
 
+impl ExitStatus {
+    /// The end as the core reads it: a signal by its name, which macOS follows with its number.
+    #[must_use]
+    pub fn program_end(&self) -> ngterm_core::model::ProgramEnd {
+        let stopped = self.signal.as_deref().is_some_and(|signal| {
+            ["Terminated", "Hangup", "Killed"]
+                .iter()
+                .any(|name| signal.starts_with(name))
+        });
+        if stopped {
+            ngterm_core::model::ProgramEnd::Stopped
+        } else {
+            ngterm_core::model::ProgramEnd::Exited(self.code)
+        }
+    }
+}
+
 /// What a pane reports to its frontend, in stream order (drained on the main thread).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum PaneEvent {
@@ -678,6 +695,33 @@ mod tests {
             effects.answer(&request(vt::ClipboardLocation::Standard, &[b"text/plain"], false)),
             vt::ClipboardReadReply::Denied
         );
+    }
+
+    #[test]
+    fn a_shutdown_signal_stops_a_program_and_another_end_is_its_own() {
+        use ngterm_core::model::ProgramEnd;
+
+        let end = |code, signal: Option<&str>| {
+            crate::ExitStatus {
+                code,
+                signal: signal.map(str::to_owned),
+                held: false,
+            }
+            .program_end()
+        };
+        for signal in [
+            "Terminated",
+            "Terminated: 15",
+            "Hangup",
+            "Hangup: 1",
+            "Killed",
+            "Killed: 9",
+        ] {
+            assert_eq!(end(1, Some(signal)), ProgramEnd::Stopped, "{signal}");
+        }
+        assert_eq!(end(1, Some("Interrupt")), ProgramEnd::Exited(1));
+        assert_eq!(end(143, None), ProgramEnd::Exited(143));
+        assert_eq!(end(0, None), ProgramEnd::Exited(0));
     }
 
     #[test]

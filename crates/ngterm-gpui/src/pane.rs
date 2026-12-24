@@ -18,7 +18,7 @@ use std::time::Instant;
 
 use ngterm_core::PaneReport;
 use ngterm_core::model::progress::PaneProgress;
-use ngterm_core::model::{AppStore, SearchReport, Session, StatusKeystroke};
+use ngterm_core::model::{AppStore, ProgramEnd, SearchReport, Session, StatusKeystroke};
 use ngterm_core::pane_env::{self, PaneEnv, SessionPane, StatusPane};
 use ngterm_core::paths::{self, ProcessEnv};
 use ngterm_core::restore::spawn_plan::LaunchSeed;
@@ -291,8 +291,8 @@ pub fn post_held_key(poster: &Poster, session: Uuid, token: &str, claim: &ExitCl
 pub enum Report {
     Pane(PaneReport),
     Search(SearchReport),
-    /// The program ended and the pane closes now.
-    Exited,
+    /// The program ended so and the pane closes now.
+    Exited(ProgramEnd),
     /// A held command ended: the pane keeps showing it until a key.
     Held,
     /// A held shell ended (`wait-after-command`): the pane keeps showing it, and its report is over.
@@ -323,6 +323,17 @@ pub enum Report {
         title: String,
         body: String,
     },
+}
+
+impl Report {
+    /// The report of a terminal whose live session was lost: the exit is not one of the program's own.
+    #[must_use]
+    pub fn of_lost_session(self) -> Self {
+        match self {
+            Self::Exited(_) => Self::Exited(ProgramEnd::Stopped),
+            other => other,
+        }
+    }
 }
 
 /// What `event` reports, for a terminal that ran `ran`, on a machine named `hostname`. A key pressed on a lead-covered
@@ -366,7 +377,7 @@ fn pane_report(event: &PaneEvent, ran: Ran, hostname: &str) -> Vec<Report> {
             body: body.clone(),
         }],
         PaneEvent::Progress(progress) => vec![Report::Progress(progress.reported())],
-        PaneEvent::Exited(status) if !status.held => vec![Report::Exited],
+        PaneEvent::Exited(status) if !status.held => vec![Report::Exited(status.program_end())],
         PaneEvent::Exited(_) if ran.command => vec![Report::Held],
         PaneEvent::Exited(_) => vec![Report::ShellHeld],
         _ => Vec::new(),
@@ -387,7 +398,7 @@ pub fn post_report(
     let token = token.to_owned();
     let exit = exit.clone();
     post(poster, move |state: &mut AppState| match report {
-        Report::Exited | Report::Held | Report::ShellHeld | Report::Progress(_) if exit.is_claimed() => {}
+        Report::Exited(_) | Report::Held | Report::ShellHeld | Report::Progress(_) if exit.is_claimed() => {}
         Report::Progress(progress) => {
             let changed = state.core.report_progress(session, &token, progress, Instant::now());
             state.progress_reported(changed);
@@ -397,7 +408,7 @@ pub fn post_report(
             state.core.report_search(session, &token, report);
             state.settle();
         }
-        Report::Exited => state.pane_exited(session, &token),
+        Report::Exited(end) => state.pane_ended(session, &token, end),
         Report::Held => {
             if state.core.pane_held(session, &token) {
                 state.settle();

@@ -1240,7 +1240,9 @@ impl Deck {
         let ran = pane.ran.get();
         // the cover lasts until the takeover's sync, which runs after this event: the key asking for it is not reported
         let covered = pane.cover_holds.get();
+        let lost = pane.shared.session_lost();
         for report in pane::report(event, ran, &self.env.hostname, points, covered) {
+            let report = if lost { report.of_lost_session() } else { report };
             pane::post_report(&self.env.poster, session, token, report, focus, &pane.exit_claim);
         }
     }

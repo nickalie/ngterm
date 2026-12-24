@@ -54,11 +54,33 @@ fn titles_directories_and_notifications_reach_the_model() {
 
 #[test]
 fn an_exit_closes_the_pane_unless_a_held_command_ended() {
-    assert_eq!(report(&exit(false), SHELL, false, "box"), Some(Report::Exited));
+    assert_eq!(
+        report(&exit(false), SHELL, false, "box"),
+        Some(Report::Exited(ProgramEnd::Exited(0)))
+    );
     // no key will ever close a held exit here
-    assert_eq!(report(&exit(true), SHELL, false, "box"), Some(Report::Exited));
+    assert_eq!(
+        report(&exit(true), SHELL, false, "box"),
+        Some(Report::Exited(ProgramEnd::Exited(0)))
+    );
     assert_eq!(report(&exit(true), HELD_COMMAND, false, "box"), Some(Report::Held));
-    assert_eq!(report(&exit(false), HELD_COMMAND, false, "box"), Some(Report::Exited));
+    assert_eq!(
+        report(&exit(false), HELD_COMMAND, false, "box"),
+        Some(Report::Exited(ProgramEnd::Exited(0)))
+    );
+}
+
+#[test]
+fn an_exit_tells_the_model_whether_a_signal_ended_the_program() {
+    let end = PaneEvent::Exited(ExitStatus {
+        code: 1,
+        signal: Some("Terminated".to_owned()),
+        held: false,
+    });
+    assert_eq!(
+        report(&end, SHELL, false, "box"),
+        Some(Report::Exited(ProgramEnd::Stopped))
+    );
 }
 
 #[test]
@@ -802,7 +824,7 @@ fn an_exited_scratch_closes_without_a_kill() {
     scratch_surface(&panes, session, &token).0.live.set(true);
     let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
     let mut reports = Vec::new();
-    while !reports.contains(&Report::Exited) {
+    while !reports.contains(&Report::Exited(ProgramEnd::Exited(0))) {
         wake.recv_timeout(deadline.saturating_duration_since(std::time::Instant::now()))
             .unwrap();
         reports.extend(panes.drain(session, &token));

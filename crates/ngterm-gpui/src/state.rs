@@ -22,7 +22,7 @@ use ngterm_core::app_actions::{ActionEffect, ActionOrigin, FrontendAction};
 use ngterm_core::auto_follow::AutoFollowTimer;
 use ngterm_core::events::{PANE_FOCUS_DEBOUNCE, PaneFocusTimer, TREE_CHANGED_DEBOUNCE, TreeChangedTimer};
 use ngterm_core::keymap::TypingSurface;
-use ngterm_core::model::{PendingCloseTimer, StatusKeystroke};
+use ngterm_core::model::{PendingCloseTimer, ProgramEnd, StatusKeystroke};
 use ngterm_core::persist::{DebouncedSave, arm_debounced_saves};
 use ngterm_core::remote::page_serve::{self, BridgeReply, PageChannel, PageServeStream, PageServeWork};
 use ngterm_core::sidebar_actions::SidebarAction;
@@ -1354,6 +1354,13 @@ impl AppState {
     /// scratch's closes the scratch). Nothing after the quit save, so terminals ending as they go close nothing.
     pub fn pane_exited(&mut self, session: Uuid, token: &str) {
         if !self.quitting && self.core.pane_exited(session, token) {
+            self.settle();
+        }
+    }
+
+    /// [`Self::pane_exited`] for a program that ended as `end` says ([`Core::pane_ended`]).
+    pub fn pane_ended(&mut self, session: Uuid, token: &str, end: ProgramEnd) {
+        if !self.quitting && self.core.pane_ended(session, token, end) {
             self.settle();
         }
     }

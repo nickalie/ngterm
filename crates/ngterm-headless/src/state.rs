@@ -335,7 +335,7 @@ impl HeadlessState {
                 Report::Notification { title, body } => {
                     self.core.terminal_notification(session, token, &title, &body, true)
                 }
-                Report::Exited => self.core.pane_exited(session, token),
+                Report::Exited(end) => self.core.pane_ended(session, token, end),
                 Report::Lost => self.core.pane_lost(session, token),
                 Report::Held => self.core.pane_held(session, token),
                 Report::Progress(progress) => self.core.report_progress(session, token, progress, Instant::now()),
