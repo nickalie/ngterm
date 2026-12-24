@@ -115,11 +115,13 @@ FIELD_PAGE = """<!doctype html><title>waiting</title><body style="margin:0;width
 <textarea id="field" style="position:fixed;left:0;top:0;width:200px;height:80px"></textarea><script type="module">
 let count = 0, last = null;
 const show = () => {
-  document.title = JSON.stringify({count, last, field: field.value, scrolled: Math.round(scrollY)});
+  const focused = document.activeElement === field;
+  document.title = JSON.stringify({count, last, field: field.value, focused, scrolled: Math.round(scrollY)});
 };
 addEventListener("ngterm:files", (event) => { count += 1; last = event.detail; show(); });
 addEventListener("scroll", show);
 field.addEventListener("input", show);
+field.addEventListener("focus", show);
 show();
 </script>"""
 
@@ -127,6 +129,14 @@ show();
 def _shown(ctl, sid, wanted, timeout=20.0):
     """What the page of `FIELD_PAGE` shows once `wanted` holds."""
     return json.loads(_title(ctl, sid, lambda title: title.startswith("{") and wanted(json.loads(title)), timeout))
+
+
+def _click_field(ui, ctl, sid):
+    """Clicks the field of `FIELD_PAGE` and waits for its focus: on a busy host WebKit gives a page a key before the
+    click that came first, and these tests are about the paste, not about that order."""
+    _, _, width, height = ui.frame("htmlOverlay.page")
+    ui.mouse_click("htmlOverlay.page", offset=(60 / width, 40 / height))
+    _shown(ctl, sid, lambda page: page["focused"])
 
 
 @pytest.mark.since("0.46.0")
@@ -159,8 +169,7 @@ def test_pasted_text_goes_into_the_field_of_an_accepting_page_once(launch, ui_fo
     ctl = launch()
     ui = ui_for(ctl)
     sid = _open(ctl, tmp_path, FIELD_PAGE, acceptFiles=True)
-    _, _, width, height = ui.frame("htmlOverlay.page")
-    ui.mouse_click("htmlOverlay.page", offset=(60 / width, 40 / height))
+    _click_field(ui, ctl, sid)
     with ClipboardOwner(ctl.instance.ui.display, {TEXT[0]: b"plain text"}, tmp_path):
         ui.press("ctrl+v")
         _shown(ctl, sid, lambda page: page["field"])
@@ -203,8 +212,7 @@ def test_text_copied_with_its_picture_goes_into_the_field_of_an_accepting_page(l
     ctl = launch()
     ui = ui_for(ctl)
     sid = _open(ctl, tmp_path, FIELD_PAGE, acceptFiles=True)
-    _, _, width, height = ui.frame("htmlOverlay.page")
-    ui.mouse_click("htmlOverlay.page", offset=(60 / width, 40 / height))
+    _click_field(ui, ctl, sid)
     copied = {TEXT[0]: b"cells", PNG: base64.b64decode(kitty_clipboard.PNG)}
     with ClipboardOwner(ctl.instance.ui.display, copied, tmp_path):
         ui.press("ctrl+v")
