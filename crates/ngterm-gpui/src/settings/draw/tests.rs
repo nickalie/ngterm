@@ -77,12 +77,14 @@ fn a_slider_reads_its_value_within_its_bounds_and_steps() {
 
 #[test]
 fn a_picker_reads_as_a_named_combo_box() {
-    let picker = Picker::new(
-        vec![("Off".to_owned(), false), ("On".to_owned(), true)],
-        &true,
-        right_click_paste,
-    );
-    let node = picker_button("settings-some-picker", "Some picker", picker, &look()).a11y_node();
+    let node = |enabled| {
+        let options = vec![("Off".to_owned(), false), ("On".to_owned(), true)];
+        let picker = Picker::new(options, &true, right_click_paste);
+        picker_button("settings-some-picker", "Some picker", picker, enabled, &look()).a11y_node()
+    };
+    assert!(node(false).is_disabled());
+    let node = node(true);
+    assert!(!node.is_disabled());
     assert_eq!(node.role(), Role::ComboBox);
     assert_eq!(node.author_id(), Some("settings-some-picker"));
     assert_eq!(node.label(), Some("Some picker"));

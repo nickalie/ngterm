@@ -1,13 +1,15 @@
 //! The keyboard-layout lock's performer (upstream's `TerminalInputSource.swift`): while an ngterm window is active and
 //! ngterm is the active application ([`keyboard_held`]), whatever has the keyboard inside the window (a terminal, a
 //! page, the palette, a picker, a dialog, the find bar, a rename field), it selects the layout Settings ▸ Key Mapping ▸
-//! "Lock in ngterm" names and switches back any change made there; the layout selected before comes back when another
-//! application or no ngterm window has the keyboard, when the setting goes off, and on quit. [`InputSourceLock`]
+//! "Layout in ngterm" names; its Mode either switches back any change made there (Lock) or keeps it until ngterm loses
+//! the keyboard (Switch on focus). The layout selected before comes back when another application or no ngterm window
+//! has the keyboard, when the setting goes off, and on quit. [`InputSourceLock`]
 //! decides; this is the only code that selects a layout.
 //!
 //! It re-evaluates on the next main-loop turn after an ngterm window's activation changes (a main window's or the
 //! quick terminal's), on macOS also after the application's activation changes (a window can stay key after another
-//! application came to the front), after any ngterm window closes (a removed window reports no deactivation), after
+//! application came to the front), a moment after any ngterm window closes (which reports no deactivation; an
+//! evaluation requested before the close leaves the restore to this one), after
 //! GPUI's `on_keyboard_layout_change` (on Linux a group change that changes the effective XKB layout's name, and every
 //! new keymap, X11's `XkbNewKeyboardNotify` and `XkbMapNotify` or Wayland's `wl_keyboard.keymap`, the way a changed
 //! layout list arrives, reported even when the effective layout keeps its name by `gpui-pre-linux`'s patch 0004; on
@@ -17,7 +19,7 @@
 //! activated (enabling one is a trip to the system's settings and back).
 //!
 //! Selection is the platform's, so its restore is what keeps other applications on the user's own layout; a crash
-//! runs none and leaves the locked layout selected, and the baseline is never persisted (it would overwrite a choice
+//! runs none and leaves the current layout selected, and the baseline is never persisted (it would overwrite a choice
 //! made elsewhere at the next launch). Per platform, the layout ids and the backends:
 //!
 //! - macOS ([`macos`]): Text Input Source Services, the stored id the input source id (`TISCreateInputSourceList`
@@ -47,8 +49,9 @@ mod windows;
 use std::collections::HashSet;
 use std::error::Error;
 
-use gpui_kit::{App, Global, Subscription};
+use gpui_kit::{AnyWindowHandle, App, Global, Subscription};
 use ngterm_core::input_source_lock::InputSourceLock;
+use ngterm_core::persist::settings::InputSourceMode;
 
 use crate::state::{self, AppState, Poster};
 
@@ -114,6 +117,7 @@ struct Performer {
     source: Option<Source>,
     lock: InputSourceLock,
     target: Option<String>,
+    mode: InputSourceMode,
     scheduled: bool,
     stopped: bool,
     layouts: Layouts,
@@ -190,7 +194,7 @@ impl Performer {
         self.select(&wanted);
     }
 
-    /// Selects `id`, dropping the override when the system refuses it.
+    /// Selects `id`; the lock hears when the system refuses it.
     fn select(&mut self, id: &str) {
         let Ok(backend) = self.backend() else {
             return;
@@ -232,12 +236,13 @@ pub fn init(poster: Poster, cx: &mut App) {
 /// Installs the performer over the backend `probe` makes on first use (a test's fake).
 pub fn install(probe: Box<dyn FnOnce() -> Probe>, poster: Option<Poster>, cx: &mut App) {
     let layout_change = cx.on_keyboard_layout_change(request_refresh);
-    // a removed window reports no deactivation
-    let window_closed = cx.on_window_closed(|cx, _| request_refresh(cx));
+    // the keyboard may go to another ngterm window, whose activation comes later
+    let window_closed = cx.on_window_closed(|cx, _| crate::window::after_next_activation(cx, request_refresh));
     cx.set_global(Performer {
         source: Some(Source::Pending(probe)),
         lock: InputSourceLock::new(),
         target: None,
+        mode: InputSourceMode::Lock,
         scheduled: false,
         stopped: false,
         layouts: Layouts::default(),
@@ -285,7 +290,19 @@ pub fn request_refresh(cx: &mut App) {
         return;
     }
     cx.global_mut::<Performer>().scheduled = true;
-    cx.spawn(async move |cx| cx.update(refresh)).detach();
+    let open = cx.windows();
+    cx.spawn(async move |cx| cx.update(|cx| refresh_unless_closing(&open, cx)))
+        .detach();
+}
+
+/// Re-evaluates now; with a window of `open` closed since and none active, the evaluation after that close decides.
+fn refresh_unless_closing(open: &[AnyWindowHandle], cx: &mut App) {
+    let windows = cx.windows();
+    if open.iter().any(|window| !windows.contains(window)) && !keyboard_held(cx) {
+        cx.global_mut::<Performer>().scheduled = false;
+        return;
+    }
+    refresh(cx);
 }
 
 /// Re-evaluates now.
@@ -329,15 +346,18 @@ fn app_active() -> bool {
     true
 }
 
-/// The setting's layout, `None` for off: applied to the keyboard's holder at once when it changed.
-pub fn set_target(target: Option<String>, cx: &mut App) {
+/// The setting's layout, `None` for off, and its mode: applied to the keyboard's holder at once when one changed.
+pub fn set_target(target: Option<String>, mode: InputSourceMode, cx: &mut App) {
     let Some(performer) = cx.try_global::<Performer>() else {
         return;
     };
-    if performer.target == target {
+    if performer.target == target && performer.mode == mode {
         return;
     }
-    cx.global_mut::<Performer>().target = target;
+    let performer = cx.global_mut::<Performer>();
+    performer.target = target;
+    performer.mode = mode;
+    performer.lock.set_mode(mode);
     refresh(cx);
 }
 

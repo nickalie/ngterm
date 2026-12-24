@@ -524,8 +524,12 @@ fn land(shell: &Shell, state: &Entity<AppState>, cx: &mut App) {
     #[cfg(all(target_os = "macos", not(test)))]
     crate::app_menu::macos::sync(&state.read(cx).core);
     // the setting as the core holds it now: applied at once when it changed (the launch's load, a Settings edit)
-    let locked = state.read(cx).core.settings().terminal_input_source.clone();
-    crate::input_source::set_target(locked, cx);
+    let settings = state.read(cx).core.settings();
+    let (layout, mode) = (
+        settings.terminal_input_source.clone(),
+        settings.effective_input_source_mode(),
+    );
+    crate::input_source::set_target(layout, mode, cx);
     if resettle {
         // a dropped replacement closed its pane, or a pane the deck focused cleared its badge: committed by the next
         // settle

@@ -825,9 +825,9 @@ fn the_keyboard_layout_lock_picker_offers_the_layouts_and_a_saved_unavailable_on
     let row = &sections[0].items[0];
     assert_eq!(
         (row.id.as_str(), row.title.as_str(), row.enabled),
-        ("settings-terminal-input-source", "Lock in ngterm", true)
+        ("settings-terminal-input-source", "Layout in ngterm", true)
     );
-    assert_eq!(sections[0].items.len(), 1, "no reason shown");
+    assert_eq!(sections[0].items.len(), 2, "the layout and its mode, no reason shown");
     let Control::Picker(picker) = &row.control else {
         panic!("not a picker");
     };
@@ -862,8 +862,46 @@ fn the_keyboard_layout_lock_picker_offers_the_layouts_and_a_saved_unavailable_on
     let sections = Tab::KeyMapping.sections(&shown, &catalogs());
     let items = &sections[0].items;
     assert!(!items[0].enabled, "disabled where no backend exists");
-    assert_eq!(items[1].id, "settings-terminal-input-source-unavailable");
-    assert_eq!(items[1].title, "Not available on GNOME.");
+    assert_eq!(items[2].id, "settings-terminal-input-source-unavailable");
+    assert_eq!(items[2].title, "Not available on GNOME.");
+}
+
+#[test]
+fn the_keyboard_layout_mode_is_picked_only_while_a_layout_is_chosen() {
+    use crate::input_source::Layouts;
+    use ngterm_core::persist::settings::InputSourceMode;
+    let row = |shown: &Snapshot| Tab::KeyMapping.sections(shown, &catalogs()).remove(0).items.remove(1);
+    let mut shown = snapshot(AppSettings::default());
+    let off = row(&shown);
+    assert_eq!(
+        (off.id.as_str(), off.title.as_str(), off.enabled),
+        ("settings-input-source-mode", "Mode", false)
+    );
+
+    shown.settings.terminal_input_source = Some("Russian".to_owned());
+    let chosen = row(&shown);
+    assert!(chosen.enabled);
+    let Control::Picker(picker) = &chosen.control else {
+        panic!("not a picker");
+    };
+    assert_eq!(picker.options, ["Lock", "Switch on focus"]);
+    assert_eq!(picker.label(), "Lock");
+    assert_eq!(
+        picker.pick(1),
+        Some(SettingsChange::InputSourceMode(InputSourceMode::SwitchOnFocus))
+    );
+
+    shown.settings.input_source_mode = Some("switchOnFocus".to_owned());
+    let Control::Picker(picker) = &row(&shown).control else {
+        panic!("not a picker");
+    };
+    assert_eq!(picker.label(), "Switch on focus");
+
+    shown.layouts = Layouts {
+        selectable: Vec::new(),
+        unavailable: Some("Not available on GNOME.".to_owned()),
+    };
+    assert!(!row(&shown).enabled, "disabled where no backend exists");
 }
 
 #[test]
@@ -1109,6 +1147,25 @@ fn a_stepper_steps_through_the_core_and_greys_at_its_bound(cx: &mut TestAppConte
     click(cx, "settings-font-size-decrement");
     cx.run_until_parked();
     assert!(h.posted.0.lock().unwrap().is_empty(), "- is greyed at 8");
+}
+
+#[gpui_kit::test]
+fn the_keyboard_layout_mode_opens_its_menu_only_once_a_layout_is_chosen(cx: &mut TestAppContext) {
+    let (mut h, cx) = harness(cx, AppSettings::default());
+    h.tab(cx, Tab::KeyMapping);
+    let pick_second = |h: &mut Harness, cx: &mut VisualTestContext| {
+        click(cx, "settings-input-source-mode");
+        h.settle(cx);
+        cx.simulate_keystrokes("down down enter");
+        h.settle(cx);
+        h.stored().input_source_mode
+    };
+    assert_eq!(pick_second(&mut h, cx), None, "no menu while the layout is off");
+    h.state
+        .core
+        .change_settings(SettingsChange::TerminalInputSource(Some("Russian".to_owned())));
+    h.settle(cx);
+    assert_eq!(pick_second(&mut h, cx).as_deref(), Some("switchOnFocus"));
 }
 
 #[gpui_kit::test]

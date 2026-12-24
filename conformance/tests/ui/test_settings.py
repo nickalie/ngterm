@@ -8,6 +8,7 @@ from agterm_conformance.command_line import read_written
 from agterm_conformance.drivers.base import ElementNotFound
 from agterm_conformance.match import assert_ok, find_session, session_ids
 from agterm_conformance.plugin import Ctl, launch_options
+from agterm_conformance.ported_ahead import ported_ahead
 from agterm_conformance.recording_program import RecordingProgram
 from agterm_conformance.wait import DEFAULT_TIMEOUT, wait_until
 
@@ -333,6 +334,39 @@ def test_key_mapping_tab_reports_a_keymap_error_after_reload(seeded, ui_for):
     finally:
         keymap.write_text("")
         assert_ok(seeded.request("keymap.reload"))
+
+
+@pytest.mark.since("0.46.0")
+@pytest.mark.covers("ui:settings-input-source-mode")
+def test_the_keyboard_layout_mode_persists_once_a_layout_is_chosen(launch, ui_for, adapter):
+    """Upstream's testInputSourceModePickerPersistsAndTheKeyMappingTabFits (#1161). The chosen layout is one no system
+    has, so the test never switches the layout of its host."""
+    mode = "settings-input-source-mode"
+    ctl = launch()
+    ui = ui_for(ctl)
+    _open(ui, "Key Mapping")
+    ui.find(mode, role="popup", enabled=False)
+
+    ctl = launch(settings={"terminalInputSource": "conformance.layout.unavailable"})
+    ui = ui_for(ctl)
+    _open(ui, "Key Mapping")
+
+    # AT-SPI exposes no string value on popup controls; read the state through persistence there.
+    def value(text):
+        return {"value": text} if adapter.has("ui-string-values") else {}
+
+    ui.find(mode, role="popup", enabled=True, **value("Lock"))
+    _choose(ui, "Key Mapping", mode, "Switch on focus")
+    wait_until(lambda: _settings(ctl).get("inputSourceMode") == "switchOnFocus")
+    ui.find(mode, role="popup", **value("Switch on focus"))
+    _choose(ui, "Key Mapping", mode, "Lock")
+    wait_until(lambda: "inputSourceMode" not in _settings(ctl))
+    assert _settings(ctl)["terminalInputSource"] == "conformance.layout.unavailable"
+
+
+test_the_keyboard_layout_mode_persists_once_a_layout_is_chosen_below_the_level = ported_ahead(
+    test_the_keyboard_layout_mode_persists_once_a_layout_is_chosen
+)
 
 
 @pytest.mark.since("0.40.0")

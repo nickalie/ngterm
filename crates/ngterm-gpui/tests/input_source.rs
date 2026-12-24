@@ -3,10 +3,11 @@
 //! socket's peer, listed, switched and read back), the X backend failing without its server, a fake KDE keyboard
 //! service on the sandbox's private session bus (alone, refusing, gone, reached on the session bus the environment
 //! names, and found by the Wayland probe when Plasma's `kwin_wayland_wrapper` serves the display, which without the
-//! service gives no backend), and the app end to end on the Xvfb: with "Lock in ngterm" on Russian, the group
-//! locks while the terminal holds the keyboard, a manual switch there is switched back, and the earlier group returns
-//! when the keyboard goes elsewhere and on quit; and a keymap that only changes the layout list (`setxkbmap`, the
-//! selected layout's name unchanged) is seen while the terminal keeps the keyboard: Russian enabled again locks it.
+//! service gives no backend), and the app end to end on the Xvfb: with "Layout in ngterm" on Russian, the group
+//! locks while the terminal holds the keyboard, a manual switch there is switched back (kept in the switch-on-focus
+//! mode), and the earlier group returns when the keyboard goes elsewhere and on quit; and a keymap that only changes
+//! the layout list (`setxkbmap`, the selected layout's name unchanged) is seen while the terminal keeps the keyboard:
+//! Russian enabled again locks it.
 //!
 //! A test whose tool is missing prints `SKIPPED:` and passes, unless `NGTERM_REQUIRE_DISPLAY_TESTS` is set. The
 //! nested-niri check is `#[ignore]`d (CI has no niri): run it with `--ignored`.
@@ -50,11 +51,20 @@ fn display_name(sandbox: &Sandbox) -> TestResult<String> {
 /// A sandbox on a private Xvfb whose keyboard has XKB's `us` and `ru` layouts; with the test's connection, which must
 /// stay open: the server resets its keymap when its last client disconnects.
 fn two_layout_xvfb() -> TestResult<(Sandbox, X11)> {
+    layout_xvfb("us,ru")
+}
+
+/// [`two_layout_xvfb`] with XKB's `de` as a third layout.
+fn three_layout_xvfb() -> TestResult<(Sandbox, X11)> {
+    layout_xvfb("us,ru,de")
+}
+
+fn layout_xvfb(layouts: &str) -> TestResult<(Sandbox, X11)> {
     let mut sandbox = Sandbox::new()?;
     sandbox.start_xvfb()?;
     let display = display_name(&sandbox)?;
     let x11 = X11::connect(&display)?;
-    set_layouts(&sandbox, "us,ru")?;
+    set_layouts(&sandbox, layouts)?;
     Ok((sandbox, x11))
 }
 
@@ -114,13 +124,25 @@ impl X11 {
 
     /// Waits for the app's window and gives it the keyboard focus, as a window manager would.
     fn focus_app_window(&self, app_id: &str) -> TestResult {
-        let window = wait_for(|| {
+        self.focus(self.app_windows(app_id, 1)?[0])
+    }
+
+    /// Waits for `count` mapped windows of the app.
+    fn app_windows(&self, app_id: &str, count: usize) -> TestResult<Vec<Window>> {
+        wait_for(|| {
             let tree = self.conn.query_tree(self.root).ok()?.reply().ok()?;
-            tree.children
+            let windows: Vec<Window> = tree
+                .children
                 .into_iter()
-                .find(|window| self.is_app_window(*window, app_id) == Some(true))
+                .filter(|window| self.is_app_window(*window, app_id) == Some(true))
+                .collect();
+            (windows.len() >= count).then_some(windows)
         })
-        .map_err(|_| "no ngterm window was mapped")?;
+        .map_err(|_| format!("fewer than {count} ngterm windows were mapped").into())
+    }
+
+    /// Gives `window` the keyboard focus, as a window manager would.
+    fn focus(&self, window: Window) -> TestResult {
         self.conn
             .set_input_focus(InputFocus::PARENT, window, x11rb::CURRENT_TIME)?
             .check()?;
@@ -484,15 +506,17 @@ fn a_kwin_without_its_keyboard_service_has_no_backend() -> TestResult {
     Ok(())
 }
 
-/// The app on a private Xvfb with US and Russian, its lock on Russian; with the test's X connection.
-fn start_locked_app(sandbox_and_x11: (Sandbox, X11), lavapipe: &Path) -> TestResult<(Sandbox, X11, usize)> {
+/// Settings with Russian chosen, in the default mode.
+fn locked_on_russian() -> String {
+    format!(r#"{{ "terminalInputSource": "{RU}" }}"#)
+}
+
+/// The app on a private Xvfb with US and Russian, `settings` choosing Russian; with the test's X connection.
+fn start_app(sandbox_and_x11: (Sandbox, X11), lavapipe: &Path, settings: &str) -> TestResult<(Sandbox, X11, usize)> {
     let (mut sandbox, x11) = sandbox_and_x11;
-    // a state a launch left before (no welcome dialog takes the keyboard), the lock on Russian
+    // a state a launch left before (no welcome dialog takes the keyboard), Russian chosen
     std::fs::create_dir_all(sandbox.path("state/windows"))?;
-    std::fs::write(
-        sandbox.path("state/settings.json"),
-        format!(r#"{{ "terminalInputSource": "{RU}" }}"#),
-    )?;
+    std::fs::write(sandbox.path("state/settings.json"), settings)?;
     sandbox.use_software_rendering(lavapipe);
     let primary = sandbox.start_gpui_primary("primary.log")?;
     Ok((sandbox, x11, primary))
@@ -506,7 +530,7 @@ fn the_app_locks_the_layout_while_its_terminal_has_the_keyboard() -> TestResult 
     let Some(lavapipe) = lavapipe_icd() else {
         skip!("no lavapipe ICD (scripts/fetch-lavapipe.sh)");
     };
-    let (mut sandbox, x11, primary) = start_locked_app(two_layout_xvfb()?, &lavapipe)?;
+    let (mut sandbox, x11, primary) = start_app(two_layout_xvfb()?, &lavapipe, &locked_on_russian())?;
     assert_eq!(x11.group()?, 0, "nothing locks before a terminal has the keyboard");
 
     x11.focus_app_window(&sandbox.app_id)?;
@@ -527,6 +551,83 @@ fn the_app_locks_the_layout_while_its_terminal_has_the_keyboard() -> TestResult 
     Ok(())
 }
 
+/// Upstream's switch-on-focus mode (#1161) in the app: a switch made in ngterm stays until the keyboard leaves.
+#[test]
+fn the_app_keeps_a_switch_made_in_its_terminal_when_it_switches_on_focus() -> TestResult {
+    if !have("Xvfb") || !have("setxkbmap") {
+        skip!("no Xvfb or setxkbmap");
+    }
+    let Some(lavapipe) = lavapipe_icd() else {
+        skip!("no lavapipe ICD (scripts/fetch-lavapipe.sh)");
+    };
+    let settings = format!(r#"{{ "terminalInputSource": "{RU}", "inputSourceMode": "switchOnFocus" }}"#);
+    let (mut sandbox, x11, primary) = start_app(two_layout_xvfb()?, &lavapipe, &settings)?;
+    x11.focus_app_window(&sandbox.app_id)?;
+    x11.wait_group(1, &sandbox)?;
+
+    let user = ok(x11::Xkb::connect(Some(&display_name(&sandbox)?)))?;
+    ok(user.lock_group(0))?;
+    // no event tells that nothing happens: the lock mode takes the group back well within this
+    let until = std::time::Instant::now() + Duration::from_secs(2);
+    while std::time::Instant::now() < until {
+        assert_eq!(x11.group()?, 0, "the switch made in the terminal stays");
+        std::thread::sleep(Duration::from_millis(50));
+    }
+
+    // on Russian by hand, so that the restore shows when the app saw the keyboard leave
+    ok(user.lock_group(1))?;
+    x11.focus_elsewhere()?;
+    x11.wait_group(0, &sandbox)?;
+    x11.focus_app_window(&sandbox.app_id)?;
+    x11.wait_group(1, &sandbox)?;
+
+    sandbox.terminate(primary)?;
+    assert_eq!(sandbox.wait_exit(primary, Duration::from_secs(10))?.0.code(), Some(0));
+    assert_eq!(x11.group()?, 0, "the quit restored the earlier layout");
+    Ok(())
+}
+
+/// A move of the keyboard between two ngterm windows is no exit: a switch made by hand stays through each move, and
+/// the exit from the second window restores the layout from before the first one got the keyboard.
+#[test]
+fn the_app_keeps_a_manual_switch_while_the_keyboard_moves_between_its_windows() -> TestResult {
+    if !have("Xvfb") || !have("setxkbmap") {
+        skip!("no Xvfb or setxkbmap");
+    }
+    let Some(lavapipe) = lavapipe_icd() else {
+        skip!("no lavapipe ICD (scripts/fetch-lavapipe.sh)");
+    };
+    let settings = format!(r#"{{ "terminalInputSource": "{RU}", "inputSourceMode": "switchOnFocus" }}"#);
+    let (mut sandbox, x11, primary) = start_app(three_layout_xvfb()?, &lavapipe, &settings)?;
+    let first = x11.app_windows(&sandbox.app_id, 1)?[0];
+    x11.focus(first)?;
+    x11.wait_group(1, &sandbox)?;
+    sandbox.request("window.new")?;
+    let windows = x11.app_windows(&sandbox.app_id, 2)?;
+    let second = *windows
+        .iter()
+        .find(|window| **window != first)
+        .ok_or("no second window")?;
+
+    // on German by hand: neither the chosen layout nor the one to restore
+    ok(ok(x11::Xkb::connect(Some(&display_name(&sandbox)?)))?.lock_group(2))?;
+    for window in [second, first, second] {
+        x11.focus(window)?;
+        // no event tells that nothing happens: an exit and a new entry select a layout well within this
+        let until = std::time::Instant::now() + Duration::from_millis(700);
+        while std::time::Instant::now() < until {
+            assert_eq!(x11.group()?, 2, "the switch made by hand stays");
+            std::thread::sleep(Duration::from_millis(10));
+        }
+    }
+    x11.focus_elsewhere()?;
+    x11.wait_group(0, &sandbox)?;
+
+    sandbox.terminate(primary)?;
+    assert_eq!(sandbox.wait_exit(primary, Duration::from_secs(10))?.0.code(), Some(0));
+    Ok(())
+}
+
 #[test]
 fn the_app_sees_a_layout_list_change_while_its_terminal_keeps_the_keyboard() -> TestResult {
     if !have("Xvfb") || !have("setxkbmap") {
@@ -535,7 +636,7 @@ fn the_app_sees_a_layout_list_change_while_its_terminal_keeps_the_keyboard() -> 
     let Some(lavapipe) = lavapipe_icd() else {
         skip!("no lavapipe ICD (scripts/fetch-lavapipe.sh)");
     };
-    let (mut sandbox, x11, primary) = start_locked_app(two_layout_xvfb()?, &lavapipe)?;
+    let (mut sandbox, x11, primary) = start_app(two_layout_xvfb()?, &lavapipe, &locked_on_russian())?;
     x11.focus_app_window(&sandbox.app_id)?;
     x11.wait_group(1, &sandbox)?;
 
