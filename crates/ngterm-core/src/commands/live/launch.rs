@@ -99,11 +99,11 @@ pub(crate) fn cached_foreground_group(runtime: &LiveRuntime, table: &dyn Process
     table.terminal_foreground(leader).filter(|pgid| *pgid > 0)
 }
 
-/// Whether each pane started in a login shell instead of with its creation command, by pane identity. A live session
-/// goes on when its window closes, thus this belongs to the run and not to the row.
+/// Whether the program of each pane is its creation command and not a login shell, by pane identity. A record goes from
+/// the start of the program to its end: a live session goes on when its window closes, thus the row cannot have it.
 #[derive(Default)]
 pub(crate) struct PaneStarts {
-    in_shell: HashMap<Uuid, bool>,
+    runs_command: HashMap<Uuid, bool>,
     /// Whether the launch listed the live sessions from before it, which do not tell how they started.
     listed: bool,
 }
@@ -112,26 +112,31 @@ impl PaneStarts {
     fn note_survivors(&mut self, alive: Option<&BTreeSet<String>>) {
         self.listed = alive.is_some();
         let panes = alive.into_iter().flatten().filter_map(|name| pane_identity(name));
-        self.in_shell.extend(panes.map(|pane| (pane, false)));
+        self.runs_command.extend(panes.map(|pane| (pane, true)));
     }
 
-    /// `pane` attached with a seed that only a new live session runs.
-    fn attached(&mut self, pane: Uuid, in_shell: bool) {
-        self.in_shell.entry(pane).or_insert(self.listed && in_shell);
+    /// `pane` got `seed`. A live session that runs already ignores it.
+    fn seeded(&mut self, pane: Uuid, seed: &LaunchSeed) {
+        if seed.live {
+            let runs_command = seed.runs_command || !self.listed;
+            self.runs_command.entry(pane).or_insert(runs_command);
+        } else {
+            self.runs_command.insert(pane, seed.runs_command);
+        }
     }
 
-    /// A new program started in `pane`.
-    pub(crate) fn started(&mut self, pane: Uuid, in_shell: bool) {
-        self.in_shell.insert(pane, in_shell);
+    /// A restart put a login shell into `pane`.
+    pub(crate) fn restarted(&mut self, pane: Uuid) {
+        self.runs_command.insert(pane, false);
     }
 
-    /// The program of `pane` is gone.
-    pub(crate) fn forget(&mut self, pane: Uuid) {
-        self.in_shell.remove(&pane);
+    /// The program of `pane` ended, or the pane is gone.
+    pub(crate) fn ended(&mut self, pane: Uuid) {
+        self.runs_command.remove(&pane);
     }
 
-    pub(crate) fn in_shell(&self, pane: Uuid) -> bool {
-        self.in_shell.get(&pane).copied().unwrap_or(false)
+    pub(crate) fn runs_command(&self, pane: Uuid) -> bool {
+        self.runs_command.get(&pane).copied().unwrap_or(true)
     }
 }
 
@@ -349,28 +354,21 @@ pub(crate) fn pane_seed(
     policy: &LaunchSeedPolicy,
     disposed: Disposed,
 ) -> LaunchSeed {
-    let pane = pane_key(session, role);
-    match &disposed.disposition {
+    let seed = match &disposed.disposition {
         LaunchDisposition::Wrapped(configuration) => {
             if let (Some(identity), Some(attachment)) = (pane_identity(&configuration.daemon_name), disposed.attachment)
             {
                 runtime.leads.begin(identity, attachment, false);
             }
             runtime.leaders.borrow_mut().note_lifecycle_change();
-            let seed = resolve_live_seed(session, role, policy, configuration);
-            if let Some(pane) = pane {
-                runtime.starts.attached(pane, seed.starts_in_shell());
-            }
-            seed
+            resolve_live_seed(session, role, policy, configuration)
         }
-        LaunchDisposition::Ordinary | LaunchDisposition::Fallback => {
-            let seed = resolve_seed(session, role, policy);
-            if let Some(pane) = pane {
-                runtime.starts.started(pane, seed.starts_in_shell());
-            }
-            seed
-        }
+        LaunchDisposition::Ordinary | LaunchDisposition::Fallback => resolve_seed(session, role, policy),
+    };
+    if let Some(pane) = pane_key(session, role) {
+        runtime.starts.seeded(pane, &seed);
     }
+    seed
 }
 
 /// The launch reap (upstream's `ZmxClient.reap`): the names of every daemon whose client count the listing could

@@ -2141,7 +2141,7 @@ mod tests {
                 ("NGTERM_LIVE_DIR".to_owned(), "/d".to_owned()),
             ],
             live: true,
-            live_command: false,
+            runs_command: false,
             attach: Some(LiveAttach {
                 executable: "ngterm-session".to_owned(),
                 session: "x".to_owned(),

@@ -3,16 +3,16 @@
 //! next launch would not have it. Thus the store keeps the row as it was, and for [`SHUTDOWN_LIMIT`] each snapshot of the
 //! window has it. If the app still runs after that, the row is gone from the file too.
 
+use std::mem::swap;
 use std::time::Duration;
 
 use uuid::Uuid;
 
-use super::background::{BackgroundWatermark, PaneBackgrounds};
+use super::background::PaneBackgrounds;
 use super::pane::StatusPane;
 use super::snapshot::session_snapshot;
 use super::store::AppStore;
 use crate::persist::{SessionSnapshot, WorkspaceSnapshot};
-use crate::shell_profiles::ShellProfile;
 
 /// The longest time between the end of a program and the end of the app that counts as one shutdown.
 pub const SHUTDOWN_LIMIT: Duration = Duration::from_secs(5);
@@ -127,18 +127,14 @@ impl KeptRow {
         if saved_panes(row) != self.left {
             return false;
         }
-        let running: Vec<SavedPane> = [StatusPane::Left, StatusPane::Right]
-            .map(|role| SavedPane::of(row, role))
-            .into_iter()
-            .filter(|pane| {
-                pane.identity
-                    .is_some_and(|identity| !self.before.ended.contains(&identity))
-            })
-            .collect();
-        for role in [StatusPane::Left, StatusPane::Right] {
-            let pane = SavedPane::of(before, role);
-            let now = running.iter().find(|now| now.identity == pane.identity).cloned();
-            now.unwrap_or(pane).put(row, role);
+        let mut before = before.clone();
+        let has_ended = |pane: Option<Uuid>| pane.is_some_and(|pane| self.before.ended.contains(&pane));
+        // the split goes to the left when the left pane ends
+        if row.pane_identity == before.split_pane_identity {
+            swap_panes(row);
+        }
+        if has_ended(before.split_pane_identity) {
+            copy_split(&before, row);
         }
         row.is_split = before.is_split;
         row.has_split = before.has_split;
@@ -146,84 +142,48 @@ impl KeptRow {
         row.split_axis = before.split_axis;
         row.split_ratio = before.split_ratio;
         row.ended = before.ended;
+        if has_ended(before.pane_identity) {
+            swap_panes(row);
+            swap_panes(&mut before);
+            copy_split(&before, row);
+            swap_panes(row);
+        }
         true
     }
 }
 
-/// The fields of a saved session that belong to one of its panes.
-#[derive(Debug, Clone)]
-struct SavedPane {
-    identity: Option<Uuid>,
-    cwd: Option<String>,
-    shell_profile: Option<ShellProfile>,
-    foreground: Option<Vec<String>>,
-    command: Option<String>,
-    wait: Option<bool>,
-    argv: Option<Vec<String>>,
-    pin: Option<String>,
-    agent_ended: Option<bool>,
-    background: Option<BackgroundWatermark>,
+/// Exchanges the fields of the two panes of `row`.
+fn swap_panes(row: &mut SessionSnapshot) {
+    let left_cwd = std::mem::replace(&mut row.cwd, row.split_cwd.take().unwrap_or_default());
+    row.split_cwd = Some(left_cwd).filter(|cwd| !cwd.is_empty());
+    swap(&mut row.pane_identity, &mut row.split_pane_identity);
+    swap(&mut row.shell_profile, &mut row.split_shell_profile);
+    swap(&mut row.foreground_command, &mut row.split_foreground_command);
+    swap(&mut row.initial_command, &mut row.split_initial_command);
+    swap(&mut row.command_wait, &mut row.split_command_wait);
+    swap(&mut row.initial_argv, &mut row.split_initial_argv);
+    swap(&mut row.restore_command, &mut row.split_restore_command);
+    swap(&mut row.agent_ended, &mut row.split_agent_ended);
+    if let Some(panes) = &mut row.pane_backgrounds {
+        swap(&mut panes.left, &mut panes.right);
+    }
 }
 
-impl SavedPane {
-    fn of(row: &SessionSnapshot, role: StatusPane) -> Self {
-        let row = row.clone();
-        let backgrounds = row.pane_backgrounds.unwrap_or_default();
-        if role == StatusPane::Right {
-            return Self {
-                identity: row.split_pane_identity,
-                cwd: row.split_cwd,
-                shell_profile: row.split_shell_profile,
-                foreground: row.split_foreground_command,
-                command: row.split_initial_command,
-                wait: row.split_command_wait,
-                argv: row.split_initial_argv,
-                pin: row.split_restore_command,
-                agent_ended: row.split_agent_ended,
-                background: backgrounds.right,
-            };
-        }
-        Self {
-            identity: row.pane_identity,
-            cwd: Some(row.cwd),
-            shell_profile: row.shell_profile,
-            foreground: row.foreground_command,
-            command: row.initial_command,
-            wait: row.command_wait,
-            argv: row.initial_argv,
-            pin: row.restore_command,
-            agent_ended: row.agent_ended,
-            background: backgrounds.left,
-        }
-    }
-
-    fn put(self, row: &mut SessionSnapshot, role: StatusPane) {
-        let mut backgrounds = row.pane_backgrounds.take().unwrap_or_default();
-        if role == StatusPane::Right {
-            row.split_pane_identity = self.identity;
-            row.split_cwd = self.cwd;
-            row.split_shell_profile = self.shell_profile;
-            row.split_foreground_command = self.foreground;
-            row.split_initial_command = self.command;
-            row.split_command_wait = self.wait;
-            row.split_initial_argv = self.argv;
-            row.split_restore_command = self.pin;
-            row.split_agent_ended = self.agent_ended;
-            backgrounds.right = self.background;
-        } else {
-            row.pane_identity = self.identity;
-            row.cwd = self.cwd.unwrap_or_else(|| std::mem::take(&mut row.cwd));
-            row.shell_profile = self.shell_profile;
-            row.foreground_command = self.foreground;
-            row.initial_command = self.command;
-            row.command_wait = self.wait;
-            row.initial_argv = self.argv;
-            row.restore_command = self.pin;
-            row.agent_ended = self.agent_ended;
-            backgrounds.left = self.background;
-        }
-        row.pane_backgrounds = Some(backgrounds).filter(|panes| *panes != PaneBackgrounds::default());
-    }
+/// Gives `row` the split pane of `before`.
+fn copy_split(before: &SessionSnapshot, row: &mut SessionSnapshot) {
+    row.split_pane_identity = before.split_pane_identity;
+    row.split_cwd.clone_from(&before.split_cwd);
+    row.split_shell_profile.clone_from(&before.split_shell_profile);
+    row.split_foreground_command
+        .clone_from(&before.split_foreground_command);
+    row.split_initial_command.clone_from(&before.split_initial_command);
+    row.split_command_wait = before.split_command_wait;
+    row.split_initial_argv.clone_from(&before.split_initial_argv);
+    row.split_restore_command.clone_from(&before.split_restore_command);
+    row.split_agent_ended = before.split_agent_ended;
+    let mut panes = row.pane_backgrounds.take().unwrap_or_default();
+    panes.right = before.pane_backgrounds.as_ref().and_then(|panes| panes.right.clone());
+    row.pane_backgrounds = Some(panes).filter(|panes| *panes != PaneBackgrounds::default());
 }
 
 fn saved_panes(row: &SessionSnapshot) -> Vec<Uuid> {
@@ -238,21 +198,21 @@ fn saved_row(workspaces: &mut [WorkspaceSnapshot], id: Uuid) -> Option<&mut Sess
 }
 
 impl AppStore {
-    /// Session `id` as it is before the program of its pane `token` ends, for [`AppStore::keep_row`]; `None` for the
-    /// scratch, if no shutdown can have caused that end, or if no snapshot has the session. `in_shell`: the pane started
-    /// in a login shell instead of with its creation command.
-    pub(crate) fn row_before(&self, id: Uuid, token: &str, end: ProgramEnd, in_shell: bool) -> Option<RowBefore> {
+    /// Session `id` as it is before the program of its pane `pane` ends, for [`AppStore::keep_row`]; `None` if no
+    /// shutdown can have caused that end, or if no snapshot has the session. `runs_command`: the program is the creation
+    /// command of the pane, if it has one, and not a login shell.
+    pub(crate) fn row_before(&self, id: Uuid, pane: Uuid, end: ProgramEnd, runs_command: bool) -> Option<RowBefore> {
         let at = self.location(id)?;
         let found = self.session(id)?;
-        let role = found.pane_role_for_token(token)?;
-        let command = found.pane_launch(role)?.command.is_some() && !in_shell;
+        let role = if found.pane_identity == pane {
+            StatusPane::Left
+        } else {
+            StatusPane::Right
+        };
+        let command = found.pane_launch(role)?.command.is_some() && runs_command;
         if !end.can_be_shutdown(command) || !found.is_persistable() {
             return None;
         }
-        let ended = match role {
-            StatusPane::Right => found.split_pane_identity,
-            _ => Some(found.pane_identity),
-        };
         let workspace = &self.workspaces[at.workspace];
         let rows = workspace
             .sessions
@@ -266,7 +226,7 @@ impl AppStore {
             session: id,
             workspace: workspace.id(),
             selected: self.selected_session_id == Some(id),
-            ended: ended.into_iter().collect(),
+            ended: vec![pane],
             rows,
         })
     }

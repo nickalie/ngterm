@@ -61,20 +61,26 @@ impl Core {
         end: ProgramEnd,
         change: impl FnOnce(&mut Self) -> bool,
     ) -> bool {
-        let before = self.library().store_for_session(session).and_then(|store| {
-            let found = store.session(session)?;
-            let pane = pane_key(found, found.pane_role_for_token(token)?)?;
-            store.row_before(session, token, end, self.live.starts.in_shell(pane))
-        });
+        let store = self.library().store_for_session(session);
+        let pane = store
+            .and_then(|store| store.session(session))
+            .and_then(|found| pane_key(found, found.pane_role_for_token(token)?));
+        let before = store
+            .zip(pane)
+            .and_then(|(store, pane)| store.row_before(session, pane, end, self.live.starts.runs_command(pane)));
         let window = self.library().window_id_for_session(session);
-        let changed = change(self);
-        if changed
-            && let Some(before) = before
+        if !change(self) {
+            return false;
+        }
+        if let Some(pane) = pane {
+            self.live.starts.ended(pane);
+        }
+        if let Some(before) = before
             && let Some(store) = window.and_then(|window| self.library_mut().store_mut(window))
         {
             store.keep_row(before);
         }
-        changed
+        true
     }
 
     /// [`Core::pane_exited`] at `now`, the clock a parent's respawn is timed by.
@@ -140,11 +146,7 @@ impl Core {
         };
         let last = !(found.surface.is_present() && found.split_surface.is_present());
         match found.pane_role_for_token(token) {
-            Some(role @ (StatusPane::Left | StatusPane::Right)) if last => {
-                // the next attach starts a new live session
-                if let Some(pane) = pane_key(found, role) {
-                    self.live.starts.forget(pane);
-                }
+            Some(StatusPane::Left | StatusPane::Right) if last => {
                 self.origin_panes_changed();
                 self.library_mut()
                     .store_for_session_mut(session)

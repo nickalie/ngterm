@@ -79,8 +79,8 @@ pub struct LaunchSeed {
     /// The pane attaches to its live-session daemon (upstream's `backedByZmx`, `backedByLive` on the wire here), fixed
     /// at spawn as its disposition is.
     pub live: bool,
-    /// A new live session of the pane runs its creation command, which the pane ends with, and not a login shell.
-    pub live_command: bool,
+    /// A new program of the pane is its creation command, which the pane ends with, and not a login shell.
+    pub runs_command: bool,
     /// A live pane's attach as data, which the pane runs in process in place of `command` (its shell line); `None`
     /// for any other pane, and behind a session host's client.
     pub attach: Option<LiveAttach>,
@@ -96,15 +96,6 @@ pub struct LaunchSeed {
 }
 
 impl LaunchSeed {
-    /// Whether the pane starts in a login shell, with or without a program in it, and not with its creation command.
-    pub(crate) const fn starts_in_shell(&self) -> bool {
-        if self.live {
-            !self.live_command
-        } else {
-            self.command.is_none()
-        }
-    }
-
     /// This seed for one more terminal of its pane (its copy in a second window). A live pane's mirror attaches
     /// managed under a fresh nonce of its own, without the claim or a reclaim, as each of upstream's views does: the
     /// daemon never gives it the lead for a key, and the core reads only the reports of the attachment it began. A
@@ -234,6 +225,7 @@ fn resolve_seed_in(
     LaunchSeed {
         remote,
         legacy_keys: remote && session.remote_origin_needs_legacy_keys(),
+        runs_command: plan.command.is_some(),
         command: plan.command,
         initial_input: plan.initial_input,
         wait_after_command: plan.wait_after_command,
@@ -309,7 +301,7 @@ pub fn resolve_live_seed(
         wait_after_command: session.pane_launch(pane).is_some_and(|launch| launch.wait),
         env: configuration.environment.clone().into_iter().collect(),
         live: true,
-        live_command: pane_command.is_some(),
+        runs_command: pane_command.is_some(),
         attach: configuration.in_process(attach),
         remote: false,
         legacy_keys: false,
@@ -371,6 +363,7 @@ mod tests {
                 command: Some("cat".to_owned()),
                 initial_input: None,
                 wait_after_command: true,
+                runs_command: true,
                 ..LaunchSeed::default()
             }
         );

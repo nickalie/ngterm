@@ -226,6 +226,7 @@ fn a_pane_that_goes_on_keeps_its_later_changes_when_the_ended_one_comes_back() {
         assert!(store.set_restore_command(None, StatusPane::Left, id));
         let row = store.session_mut(id).unwrap();
         row.restore.foreground.clone_from(&make);
+        row.restore.agent_ended = true;
         row.custom_name = Some("renamed".to_owned());
         assert!(run.core.save_all());
 
@@ -235,6 +236,10 @@ fn a_pane_that_goes_on_keeps_its_later_changes_when_the_ended_one_comes_back() {
         assert_eq!(row.pane_restore(ended).unwrap().command, pin, "{token}");
         assert_eq!(row.pane_restore(other).unwrap().command, None, "{token}");
         assert_eq!(row.pane_restore(other).unwrap().pending_foreground, make, "{token}");
+        let agents_ended = [ended, other].map(|pane| row.pane_restore(pane).unwrap().agent_ended);
+        assert_eq!(agents_ended, [false, true], "{token}");
+        assert_eq!(row.launch.command.as_deref(), Some("claude"), "{token}");
+        assert_eq!(row.split_launch.command, None, "{token}");
         assert_eq!(row.custom_name.as_deref(), Some("renamed"));
     }
 }
@@ -442,6 +447,28 @@ fn a_parent_comes_back_with_its_command_and_its_companions() {
     let next = run.next();
     assert_eq!(next.row(parent).launch.command.as_deref(), Some("claude"));
     assert_eq!(next.row(companion).parent_id(), Some(parent));
+}
+
+#[test]
+fn a_parent_gets_both_panes_back_after_the_second_end_gave_it_a_new_shell() {
+    let mut run = Run::new();
+    let id = run.agents[0];
+    run.split(id, "R1");
+    let store = run.core.library_mut().store_mut(run.window).unwrap();
+    let workspace = store.current_workspace_id().unwrap();
+    let companion = NewSession {
+        parent: Some(id),
+        ..NewSession::at_cwd("/tmp")
+    };
+    store.add_session(workspace, companion).unwrap();
+    run.end(id, "L1", ProgramEnd::Stopped);
+    run.end(id, "R1", ProgramEnd::Stopped);
+    assert!(run.row(id).is_some_and(|row| !row.split.exists));
+
+    let next = run.next();
+    assert_eq!(next.row(id).restore.command.as_deref(), Some(PIN));
+    assert_eq!(next.row(id).launch.command.as_deref(), Some("claude"));
+    assert_eq!(next.row(id).split_restore.command.as_deref(), Some("codex resume B"));
 }
 
 #[test]

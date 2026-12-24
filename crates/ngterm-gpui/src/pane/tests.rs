@@ -365,7 +365,7 @@ fn a_seed_runs_over_the_panes_own_environment() {
             ("NGTERM_PANE".to_owned(), "over".to_owned()),
         ],
         live: true,
-        live_command: false,
+        runs_command: false,
         attach: None,
         remote: false,
         legacy_keys: false,

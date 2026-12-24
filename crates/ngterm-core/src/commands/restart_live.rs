@@ -335,7 +335,7 @@ fn rebuild(core: &mut Core, mut job: Job, ending: &Ending) -> Dispatched {
     .held(&configuration, job.hold);
     job.hold = attach.hold;
     let command = attach_line(&configuration, &attach);
-    core.live.starts.started(job.identity, true);
+    core.live.starts.restarted(job.identity);
     core.begin_replacement_lead(&job.token, job.identity, attachment, false);
     core.request_pane_replacement(super::live::PaneReplacement {
         session: job.session,

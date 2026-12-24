@@ -275,7 +275,7 @@ impl Core {
         }
         for pane in &panes {
             self.live.leads.forget(*pane);
-            self.live.starts.forget(*pane);
+            self.live.starts.ended(*pane);
             self.library.messages.dispose(*pane);
         }
         let names: Vec<String> = panes
@@ -299,7 +299,6 @@ impl Core {
     /// daemon's lead state and finalize mark go, so the new one attaches afresh and is ended when its pane is.
     pub(crate) fn primary_respawned(&mut self, pane: Uuid) {
         self.live.leads.forget(pane);
-        self.live.starts.forget(pane);
         self.live.already_finalized.remove(&pane);
         self.live.leaders.borrow_mut().note_lifecycle_change();
         self.restore.capture_generation += 1;
