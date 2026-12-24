@@ -1244,8 +1244,8 @@ pub fn intercept_key(stroke: &KeyStroke, window: &mut Window, cx: &mut App) -> b
     view.update(cx, |view, cx| view.key_down(stroke, window, cx))
 }
 
-/// How long after a window loses the keyboard the monitor checks whether another ngterm window took it (the GTK
-/// build's `LEAVE_CHECK_DELAY`): the next window's activation comes after this one's deactivation.
+/// How long a window that lost the keyboard or closed leaves the next ngterm window to report its activation, which
+/// comes later (the GTK build's `LEAVE_CHECK_DELAY`).
 pub(crate) const LEAVE_CHECK_DELAY: Duration = Duration::from_millis(150);
 
 /// How long after its first frame a new window's first activation still counts as the focus the window manager grants
@@ -1262,13 +1262,18 @@ const RAISE_ANSWER_GRACE: Duration = Duration::from_secs(2);
 /// the next activation had its chance, the key monitor forgets its consumed keys when no window of the app holds the
 /// keyboard.
 pub(crate) fn check_keyboard_left(cx: &mut App) {
+    after_next_activation(cx, |cx| {
+        if !crate::keymap_dispatch::holds_keyboard(cx.active_window()) {
+            crate::keymap_dispatch::keyboard_left();
+        }
+    });
+}
+
+/// Runs `check` once the next window's activation had its chance ([`LEAVE_CHECK_DELAY`]).
+pub(crate) fn after_next_activation(cx: &mut App, check: impl FnOnce(&mut App) + 'static) {
     cx.spawn(async move |cx| {
         cx.background_executor().timer(LEAVE_CHECK_DELAY).await;
-        cx.update(|cx| {
-            if !crate::keymap_dispatch::holds_keyboard(cx.active_window()) {
-                crate::keymap_dispatch::keyboard_left();
-            }
-        });
+        cx.update(check);
     })
     .detach();
 }
