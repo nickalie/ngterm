@@ -32,7 +32,8 @@
 #                  on X11 noted while no window has the keyboard, so its release reaches the window focused since (0009); XKB's
 #                  detectable autorepeat on X11, so a loaded server's autorepeats stay repeats (0010); each key release on X11,
 #                  also one right before another (0011); the focus kept on X11 while another client grabs the keyboard
-#                  (0012); the text read with the image beside it on X11 (0013)
+#                  (0012); the text read with the image beside it on X11 (0013); a file drag on X11 with its position in
+#                  logical pixels, its full list of files, and no move at its exit (0014)
 #   gpui-pre-windows the native key behind each key event GPUI dispatches on Windows (its scan code, the layout's
 #                  unshifted character, the modifiers with Shift and those the layout used up, the text before Ctrl
 #                  transformations), which GPUI's `Keystroke` drops, for the terminal's physical-key bindings and the

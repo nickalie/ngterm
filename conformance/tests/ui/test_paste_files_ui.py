@@ -132,6 +132,28 @@ def test_files_dropped_after_a_key_press_insert_their_paths(launch, ui_for, tmp_
     ctl.wait_text(sid, re.escape(f"typed-first {_escaped(spaced)}"))
 
 
+def test_files_dropped_on_a_scaled_display_land_under_the_pointer(launch, ui_for, tmp_path, monkeypatch):
+    monkeypatch.setenv("GPUI_X11_SCALE_FACTOR", "2")
+    ctl = launch()
+    ui = ui_for(ctl)
+    spaced, _ = _files(tmp_path)
+    sid = _shell(ctl)
+    _drop(ui, ctl, [spaced])
+    ctl.wait_text(sid, re.escape(_escaped(spaced)))
+
+
+def test_a_drop_of_many_files_inserts_each_path(launch, ui_for, tmp_path):
+    ctl = launch()
+    ui = ui_for(ctl)
+    files = [tmp_path / f"file-{index:02}-{'x' * 60}" for index in range(60)]
+    for file in files:
+        file.touch()
+    assert len(uri_list(files)) > 4096, "more than one short read of the list"
+    sid = _shell(ctl)
+    _drop(ui, ctl, files)
+    ctl.wait_text(sid, re.escape(" ".join(map(str, files[-2:]))))
+
+
 @pytest.mark.covers("session.paste")
 @pytest.mark.requires(
     "private-clipboard",
