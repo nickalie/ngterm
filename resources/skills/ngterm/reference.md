@@ -1077,7 +1077,9 @@ error keeps those names for compatibility.
   verbatim as a shell line, so `cd x && claude --resume y` works as written.
   A split hidden at quit keeps its identity and pin; showing it after restart creates the pane and applies
   the saved policy. On a session attached from another Mac the pin is set on that Mac's pane; on one from
-  ngterm-headless, or in its window, it is refused with `ngterm-headless keeps every pane running`.
+  ngterm-headless, or in its window, it is refused with `ngterm-headless keeps every pane running`. That holds while
+  the server's machine is up. After a reboot ngterm-headless runs the pins that its own agent hooks, or `ngtermctl`
+  on that machine, have set.
   It exists for NON-IDEMPOTENT commands — `claude --resume <id> --fork-session` mints a NEW session on every
   restart, so restoring it verbatim never reattaches the session the user was in. A Claude Code
   `SessionStart` hook that rewrites the override to the live session id on every start makes the next
@@ -2608,7 +2610,7 @@ name, which runs the first of these that the pane has:
 
 1. its `session restore` pin, which needs no capture and bypasses the denylist (`--none`: a fresh shell);
 2. its saved foreground command, inside a persistent shell that stays open after it exits, as the pin does. ngterm
-   saves it at a clean quit and on SIGTERM, and the desktop app also every 5 minutes. One that `restore-denylist.conf` refuses, or that carries
+   saves it at a clean quit, on SIGTERM and every 5 minutes. One that `restore-denylist.conf` refuses, or that carries
    control bytes, gives a fresh shell;
 3. its own `--command`, which ends the pane;
 4. a fresh shell.
@@ -2616,6 +2618,7 @@ name, which runs the first of these that the pane has:
 When the user ends the pane's agent, the agent's hook runs `session restore --ended AGENT`. That drops 1, and also 2 if it
 starts that agent. If 3 starts that agent, 3 is left out at each launch until a `--clear` without `--if-pin`. Another `--command`, such as
 `nix develop`, still runs, and so does a pin or a command saved after that. Re-run commands mode obeys the same rule.
+A row whose program a signal ended at most 5 seconds before ngterm itself ended comes back at the next launch, with its pin.
 
 A window that was closed before the quit has neither 1 nor 2 when it opens again. A session or split that is
 explicitly deleted has its daemon killed after the undo grace period.

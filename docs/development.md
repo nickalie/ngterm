@@ -71,7 +71,11 @@ Linux build unless it names another OS.
   PowerShell gets `…; if ($LASTEXITCODE -ne 0) { … }`. ngterm names the shell of each pane in `NGTERM_SHELL` for this,
   and the Claude Code hook on Windows reads it too. The header of the script says who pins, and which pin a prompt
   replaces and the end of Codex clears. The installer adds a `SessionEnd` hook for that clear, which upstream does not
-  have. Codex runs it only after the user trusts it. Until then a normal exit keeps the pin. An existing desktop install
+  have. A Codex on the shared daemon gets no pin, for example that of `session new --command codex` or of a shell without
+  the shell integration: the daemon runs its hooks, and neither their environment nor their payload names the pane. A
+  wrong pin is worse than none. ngterm does not add `--no-daemon` to such a command, because the Codex apps then lose the
+  control of that session. `session new --command "codex --no-daemon"` gets a pin.
+  Codex runs the `SessionEnd` hook only after the user trusts it. Until then a normal exit keeps the pin. An existing desktop install
   gets this from Help ▸ Install Agent Status Hooks, a server from the next start of `ngterm-headless`.
 - Both commands of a Claude Code or Codex pin repeat a fixed list of the options that the agent was started with, for
   example `claude --resume <id> --model opus || claude --model opus`. The hooks get them from `ngtermctl agent options

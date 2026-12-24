@@ -343,7 +343,8 @@ session is unavailable for control through the shared server from the Codex desk
 The shell integration does this for you: in a pane whose shell loads it, `codex`, `codex resume` and
 `codex fork` run with `--no-daemon`, while other subcommands, `--remote` and a single-word prompt (taken
 for a subcommand) stay as typed. A `codex` started any other way, `session new --command codex` included,
-stays on the daemon. To keep the daemon, set a non-empty `NGTERM_CODEX_KEEP_DAEMON` or run `command codex`
+stays on the daemon. Such a Codex gets no restore pin either, so a reboot does not bring its conversation back:
+start it as `session new --command "codex --no-daemon"`. To keep the daemon, set a non-empty `NGTERM_CODEX_KEEP_DAEMON` or run `command codex`
 (in PowerShell, the program by its path). A daemon already running keeps serving the Codex sessions
 attached to it until they exit. In PowerShell the wrapper is a function, so quote a separator as `'--'`, and
 read a failure from `$LASTEXITCODE`: `$?` and `&&` after `codex` do not see it.

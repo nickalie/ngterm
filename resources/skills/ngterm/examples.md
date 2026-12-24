@@ -169,7 +169,8 @@ tool limits, files and directories (`claude --resume <id> --model opus || claude
 inline JSON value or an option ngterm does not know. An agent started with an inline `--settings '{…}'` comes back in the
 normal permission mode, since its deny rules are gone, and so does one with an option ngterm does not know; a settings
 file outside a temporary directory keeps the mode. Pi's extension does the same through the adapter: it pins `pi --session '<session file>' || pi` at each
-session start, and only the user's own quit clears it. On POSIX, an ngswap Claude launch instead
+session start (a new session, which replaces the pin of another one, at its first prompt), and only the user's own quit
+clears it. On POSIX, an ngswap Claude launch instead
 pins helper-prepared resume and fresh commands to preserve the account and configuration paths. This optional branch
 needs python3 and the ngswap profile recipe; Windows keeps the ordinary pin form.
 
