@@ -8,7 +8,7 @@
 //!
 //! It re-evaluates on the next main-loop turn after an ngterm window's activation changes (a main window's or the
 //! quick terminal's), on macOS also after the application's activation changes (a window can stay key after another
-//! application came to the front), a moment after any ngterm window closes ([`request_refresh_after_close`]), after
+//! application came to the front), a moment after any ngterm window closes (which reports no deactivation), after
 //! GPUI's `on_keyboard_layout_change` (on Linux a group change that changes the effective XKB layout's name, and every
 //! new keymap, X11's `XkbNewKeyboardNotify` and `XkbMapNotify` or Wayland's `wl_keyboard.keymap`, the way a changed
 //! layout list arrives, reported even when the effective layout keeps its name by `gpui-pre-linux`'s patch 0004; on
@@ -53,7 +53,6 @@ use ngterm_core::input_source_lock::InputSourceLock;
 use ngterm_core::persist::settings::InputSourceMode;
 
 use crate::state::{self, AppState, Poster};
-use crate::window::LEAVE_CHECK_DELAY;
 
 /// A backend's failure.
 pub type Failure = Box<dyn Error + Send + Sync>;
@@ -236,7 +235,8 @@ pub fn init(poster: Poster, cx: &mut App) {
 /// Installs the performer over the backend `probe` makes on first use (a test's fake).
 pub fn install(probe: Box<dyn FnOnce() -> Probe>, poster: Option<Poster>, cx: &mut App) {
     let layout_change = cx.on_keyboard_layout_change(request_refresh);
-    let window_closed = cx.on_window_closed(|cx, _| request_refresh_after_close(cx));
+    // the keyboard may go to another ngterm window, whose activation comes later
+    let window_closed = cx.on_window_closed(|cx, _| crate::window::after_next_activation(cx, request_refresh));
     cx.set_global(Performer {
         source: Some(Source::Pending(probe)),
         lock: InputSourceLock::new(),
@@ -290,16 +290,6 @@ pub fn request_refresh(cx: &mut App) {
     }
     cx.global_mut::<Performer>().scheduled = true;
     cx.spawn(async move |cx| cx.update(refresh)).detach();
-}
-
-/// Re-evaluates when the next window had its chance to report the keyboard: a removed window reports no deactivation,
-/// and on Linux the activation of the next one comes a round trip to the display server later.
-fn request_refresh_after_close(cx: &mut App) {
-    cx.spawn(async move |cx| {
-        cx.background_executor().timer(LEAVE_CHECK_DELAY).await;
-        cx.update(request_refresh);
-    })
-    .detach();
 }
 
 /// Re-evaluates now.

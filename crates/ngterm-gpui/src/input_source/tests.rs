@@ -7,6 +7,7 @@ use gpui_kit::TestAppContext;
 
 use super::fake::{RU, US, installed};
 use super::*;
+use crate::window::LEAVE_CHECK_DELAY;
 
 /// Re-evaluates with a terminal holding the keyboard or not.
 fn reconcile(cx: &mut TestAppContext, held: bool) {
