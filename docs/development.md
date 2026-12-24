@@ -662,8 +662,9 @@ and how this build does it where the OS matters:
   session or a page companion of a rendered Markdown file. It takes `--navigation` and `--background-color` and no other
   page option. The row is saved with its path, and a restore finds again which links it can follow. As with `--html`,
   the page reads its file again on a reload (`session overlay reload`), not on each change of the file. On an attached
-  row or in a remote window, the origin makes the row, and FILE is a path there. An origin whose CLI is too old gives
-  one refusal that names the option.
+  row, `--companion` makes the row on the origin, and FILE is a path there. `--page` on an attached row opens the FILE
+  of this machine and makes no row on the origin. In a remote window, the origin makes the row for both options, and
+  FILE is a path there. An origin whose CLI is too old gives one refusal that names the option.
 - Session-bound picks (v0.42): `pick --session S` binds a picker to a session, so it shows where that session is
   presented, on another machine or a phone too. `pick --timeout SEC` and `ask open --timeout SEC` cancel a picker or
   a dialog that nobody answered.

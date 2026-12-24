@@ -228,7 +228,8 @@ def test_a_markdown_page_row_follows_only_links_inside_its_folder_after_a_relaun
     def click_the_link(name):
         assert_ok(ctl.request("session.select", rows[name]))
         _state(ctl, rows[name], "loaded")
-        assert ui.text("htmlOverlay.identity") == name
+        # the page can be loaded before the window draws the selected row
+        wait_until(lambda: ui.text("htmlOverlay.identity") == name)
         ui.absent("htmlOverlay.loading")
         ui.mouse_click("htmlOverlay.page", offset=(0.5, 0.3))
 

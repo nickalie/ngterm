@@ -23,7 +23,7 @@ from agterm_conformance.remote_origin import (
     ssh_bound_request,
     wait_hands_over,
 )
-from agterm_conformance.wait import WaitTimeout, wait_until
+from agterm_conformance.wait import DEFAULT_TIMEOUT, WaitTimeout, wait_until
 
 pytestmark = [
     pytest.mark.requires(
@@ -39,7 +39,7 @@ BLUE = (0, 0, 255)
 PICTURE_PIXELS = 20_000
 # How long a click that the origin refuses has to change the page before the case holds that it did not.
 REFUSAL_WINDOW = 3.0
-# A remote window's catalog after its open, or a row that its server makes, with room for a loaded host.
+# A remote window's catalog after its open, a row that its server makes, or its page, with room for a loaded host.
 OVER_SSH = 60.0
 
 
@@ -96,13 +96,13 @@ def _pixels(ui, color):
     )
 
 
-def _shows_picture(ui, color):
+def _shows_picture(ui, color, timeout=DEFAULT_TIMEOUT):
     def shown():
         count = _pixels(ui, color)
         assert count >= PICTURE_PIXELS, f"{count} pixels of {color}"
         return count
 
-    return wait_until(shown)
+    return wait_until(shown, timeout)
 
 
 @contextmanager
@@ -267,7 +267,7 @@ def test_a_markdown_row_of_a_remote_window_shows_no_picture_from_outside_its_fol
         wait_until(lambda: row in session_ids(rows()), timeout=OVER_SSH)
         assert_ok(viewer.request("session.select", row, window=window))
         # the page embeds its pictures before it shows, so the one inside proves that the other had its turn
-        _shows_picture(ui_for(viewer), RED)
+        _shows_picture(ui_for(viewer), RED, timeout=OVER_SSH)
         assert _pixels(ui_for(viewer), BLUE) == 0
     finally:
         viewer.request("window.close", window)
