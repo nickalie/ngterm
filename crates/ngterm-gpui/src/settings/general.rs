@@ -69,8 +69,8 @@ fn mouse(snapshot: &Snapshot) -> Vec<Item> {
             |mode| change(GeneralChange::LinkOpenMode(mode)),
         )
         .help(
-            "Where a web link opens when you click it with Ctrl or Super (Command) held: the browser, or an overlay \
-             over the session",
+            "Where a web link opens when you Ctrl-click it (Cmd-click on macOS): the browser, or an overlay over the \
+             session",
         ),
         toggle(
             "settings-workspace-row-click-expands",
