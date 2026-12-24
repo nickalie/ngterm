@@ -1,0 +1,92 @@
+name: page-anchor-probe
+on:
+  push:
+    branches: ["ci/page-anchor-probe*"]
+permissions:
+  contents: read
+env:
+  CARGO_TERM_COLOR: always
+defaults:
+  run:
+    shell: bash
+jobs:
+  probe:
+    runs-on: windows-2025
+    timeout-minutes: 120
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+      - name: temporary directories on the work disk
+        run: |
+          echo "TMP=$RUNNER_TEMP" >> "$GITHUB_ENV"
+          echo "TEMP=$RUNNER_TEMP" >> "$GITHUB_ENV"
+      - run: scripts/ci-rust-toolchain.sh
+      - uses: Swatinem/rust-cache@v2
+        with:
+          shared-key: crates
+          save-if: false
+      - uses: actions/cache/restore@v6
+        with:
+          path: |
+            ~/.cache/ngterm/vendor/*
+            !~/.cache/ngterm/vendor/zig-cache-*
+            ~/.cache/ngterm/vendor/zig-cache-*/p
+          key: vendor-ngterm-windows-2025-${{ runner.arch }}-${{ hashFiles('build/pins.env', 'build/patches/ghostty-vt/**', 'scripts/lib/native.sh', 'crates/ngterm-ghostty-vt-sys/zig_build.rs', 'crates/ngterm-ghostty-vt-sys/build.rs', 'crates/ngterm-ghostty-vt-sys/lib_store.rs', 'crates/ngterm-ghostty-vt-sys/sdk.rs', 'crates/ngterm-ghostty-vt-sys/windows_sdk.ps1', '.cargo/config.toml') }}
+      - run: scripts/build-ghostty-vt.sh
+      - run: scripts/fetch-fonts.sh
+      - name: build the three programs
+        run: |
+          cargo test --locked -p ngterm-gpui --lib --no-run --message-format=json > build.json
+          exe="$(python -I .github/exe.py build.json | tr -d '\r')"
+          cp "$exe" "$RUNNER_TEMP/new.exe"
+          python .github/apply-probe.py
+          cargo test --locked -p ngterm-gpui --lib --no-run --message-format=json > build.json
+          exe="$(python -I .github/exe.py build.json | tr -d '\r')"
+          cp "$exe" "$RUNNER_TEMP/mutant.exe"
+          git checkout -- crates
+          git show c9180647d:crates/ngterm-gpui/src/html_overlay/webview2/native_tests.rs > crates/ngterm-gpui/src/html_overlay/webview2/native_tests.rs
+          cargo test --locked -p ngterm-gpui --lib --no-run --message-format=json > build.json
+          exe="$(python -I .github/exe.py build.json | tr -d '\r')"
+          cp "$exe" "$RUNNER_TEMP/old.exe"
+      - name: passes
+        run: bash .github/page-anchor-probe.sh
+      - uses: actions/upload-artifact@v7
+        if: ${{ !cancelled() }}
+        with:
+          name: probe
+          path: probe-logs
+  units:
+    runs-on: windows-2025
+    timeout-minutes: 120
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+      - name: temporary directories on the work disk
+        run: |
+          echo "TMP=$RUNNER_TEMP" >> "$GITHUB_ENV"
+          echo "TEMP=$RUNNER_TEMP" >> "$GITHUB_ENV"
+      - run: scripts/ci-rust-toolchain.sh
+      - uses: Swatinem/rust-cache@v2
+        with:
+          shared-key: crates
+          save-if: false
+      - uses: actions/cache/restore@v6
+        with:
+          path: |
+            ~/.cache/ngterm/vendor/*
+            !~/.cache/ngterm/vendor/zig-cache-*
+            ~/.cache/ngterm/vendor/zig-cache-*/p
+          key: vendor-ngterm-windows-2025-${{ runner.arch }}-${{ hashFiles('build/pins.env', 'build/patches/ghostty-vt/**', 'scripts/lib/native.sh', 'crates/ngterm-ghostty-vt-sys/zig_build.rs', 'crates/ngterm-ghostty-vt-sys/build.rs', 'crates/ngterm-ghostty-vt-sys/lib_store.rs', 'crates/ngterm-ghostty-vt-sys/sdk.rs', 'crates/ngterm-ghostty-vt-sys/windows_sdk.ps1', '.cargo/config.toml') }}
+      - run: scripts/build-ghostty-vt.sh
+      - run: scripts/fetch-fonts.sh
+      - name: clippy
+        run: cargo clippy --locked -p ngterm-gpui --all-targets -- -D warnings
+      - name: suites
+        run: |
+          set -o pipefail
+          for i in 1 2 3 4 5; do cargo test --locked -p ngterm-gpui --lib --no-fail-fast > "suite-$i.log" 2>&1 || echo "suite $i: failed"; done
+          grep -H '^test result: \|^test .* FAILED\|took keyboard focus' suite-*.log || true
+          grep -Hc 'browser_outlives_the_last_page_in_an_isolated_process ... ok' suite-*.log || true
+          grep -H 'test html_overlay::webview2.*FAILED' suite-*.log && exit 1 || true
