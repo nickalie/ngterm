@@ -153,8 +153,9 @@ fn an_install_in_a_terminal_outlives_the_job_control_of_a_bash_login_shell() {
         probes.display()
     );
     write_executable(&shell, &script).unwrap();
+    // The script ends in a test, as dash's `exit` returns 0 while a job is stopped.
     let mut command = ngterm_pty::Command::new("/bin/sh")
-        .args(["-c", "set -m; \"$0\" --install-agent-hooks; exit $?"])
+        .args(["-c", "set -m; \"$0\" --install-agent-hooks; test $? -eq 0"])
         .arg(support::binary())
         .env_clear()
         .env("HOME", &home)
