@@ -166,7 +166,8 @@ impl Button {
         self
     }
 
-    /// Dimmed and inert while `disabled`: no hover, no click, no menu; the hover text still shows.
+    /// Dimmed and inert while `disabled`: no hover, no click, no menu to open (an open one stays until it closes); the
+    /// hover text still shows.
     #[must_use]
     pub fn disabled(mut self, disabled: bool) -> Self {
         self.disabled = disabled;
@@ -403,6 +404,10 @@ impl RenderOnce for Trigger {
     fn render(self, _: &mut Window, _: &mut App) -> impl IntoElement {
         let Self { button, focus, returns } = self;
         let (hover, open) = (button.hover, button.open);
+        // its popover stays: an open menu holds the keyboard, and only its close gives it back
+        if button.disabled && !open {
+            return button.element(true);
+        }
         // a press on the open button closes the menu: the keyboard sits in the menu then
         let returns = returns && !open;
         // assistive technology's press opens the menu as Enter does on the focused trigger
@@ -478,7 +483,7 @@ impl KeptPopup {
 
 impl RenderOnce for Button {
     fn render(mut self, window: &mut Window, cx: &mut App) -> impl IntoElement {
-        let Some(menu) = self.menu.take().filter(|_| !self.disabled) else {
+        let Some(menu) = self.menu.take() else {
             return self.element(true).into_any_element();
         };
         let kept = self
