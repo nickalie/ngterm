@@ -252,4 +252,5 @@ jobs:
           for i in 1 2 3; do cargo test --locked -p ngterm-gpui --lib --no-fail-fast 2>&1 | tee "without-$i.log" || true; done
       - name: the summary
         if: ${{ !cancelled() }}
-        run: grep -H "^test result: .* [0-9][0-9][0-9][0-9]* passed\|FAILED\|took keyboard focus\|browser_outlives" with-*.log without-*.log || true
+        run: |
+          grep -H "^test result: .* [0-9][0-9][0-9][0-9]* passed\|FAILED\|took keyboard focus\|browser_outlives" with-*.log without-*.log || true
