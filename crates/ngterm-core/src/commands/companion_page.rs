@@ -16,11 +16,11 @@
 use std::borrow::Cow;
 
 use super::overlay::{OverlayContent, overlay_content};
-use super::overlay_page::PageOpening;
+use super::overlay_page::{PageOpening, row_page};
 use super::{Outcome, session_store, with_id};
 use crate::Core;
 use crate::error::ControlError;
-use crate::html::{self, HtmlOverlay, HtmlSource};
+use crate::html::{self, HtmlSource};
 use crate::model::{
     CompanionRefusal, OverlayPointSize, PageCompanionOptions, Session, SessionContent, is_valid_color_hex,
 };
@@ -31,11 +31,11 @@ use ngterm_proto::command::{AskCmd, SessionCmd, SurfaceCmd};
 use ngterm_proto::{Args, Command, ControlResult, Request};
 
 /// Upstream's refusals of `session.companion.page` and `session.page`.
-pub(crate) const NEEDS_PAGE: &str = "a page companion needs --html or --url";
+pub(crate) const NEEDS_PAGE: &str = "a page companion needs --html, --url or --markdown";
 pub(crate) const FULL_SIZE: &str =
     "a page companion is full size: it takes no --pane, --size-percent, --width or --height";
 const NOT_CREATED: &str = "could not create page companion";
-pub(crate) const SESSION_NEEDS_PAGE: &str = "a page session needs --html or --url";
+pub(crate) const SESSION_NEEDS_PAGE: &str = "a page session needs --html, --url or --markdown";
 pub(crate) const SESSION_FULL_SIZE: &str =
     "a page session is full size: it takes no --pane, --size-percent, --width or --height";
 const SESSION_NOT_CREATED: &str = "could not create page session";
@@ -127,10 +127,10 @@ pub(crate) fn page(core: &mut Core, target: Option<&str>, args: &Args) -> Outcom
 pub(crate) fn page_session(core: &mut Core, target: Option<&str>, args: &Args) -> Outcome {
     let args = on_this_drive(args);
     let source = validated_source(args.as_ref(), Some(core.library().home()), SESSION_ROW)?;
-    let opening = PageOpening::from_args(source, &args, None, OverlayPointSize::default());
+    let mut opening = PageOpening::from_args(source, &args, None, OverlayPointSize::default());
     session_store(core, target, args.window.as_deref())?;
     viewers_show_it(core, &opening, SESSION_ROW)?;
-    let overlay = HtmlOverlay::new(opening.source, opening.flags);
+    let overlay = row_page(core, &mut opening)?;
     let page_id = overlay.id;
     let home = core.library().home().to_owned();
     let options = PageCompanionOptions {
@@ -156,9 +156,7 @@ fn validated_source(args: &Args, home: Option<&str>, row: PageRow) -> Result<Htm
     let command = args.command.as_deref().unwrap_or_default();
     let source = match overlay_content(command, args, home)? {
         OverlayContent::Program
-        | OverlayContent::Page(
-            HtmlSource::Image { .. } | HtmlSource::Markdown { .. } | HtmlSource::Text { .. } | HtmlSource::Pdf { .. },
-        ) => {
+        | OverlayContent::Page(HtmlSource::Image { .. } | HtmlSource::Text { .. } | HtmlSource::Pdf { .. }) => {
             return Err(ControlError::rejected(row.needs_page));
         }
         OverlayContent::Page(source) => source,
@@ -174,19 +172,24 @@ fn validated_source(args: &Args, home: Option<&str>, row: PageRow) -> Result<Htm
     Ok(source)
 }
 
-/// A local page companion's `--html` and `--cwd` as this machine reads them. On Windows a rooted path with no drive
-/// (`/srv/r.html`, which `ngtermctl` sends as typed since it may name a remote origin's file) lands on the caller's
-/// drive (`callerDrive`), as the caller's shell would have put it, or on the current drive when the caller sent none;
-/// elsewhere, and for any other path, the arguments are unchanged.
+/// A local page companion's `--html`, `--markdown` and `--cwd` as this machine reads them. On Windows a rooted path
+/// with no drive (`/srv/r.html`, which `ngtermctl` sends as typed since it may name a remote origin's file) lands on
+/// the caller's drive (`callerDrive`), as the caller's shell would have put it, or on the current drive when the caller
+/// sent none; elsewhere, and for any other path, the arguments are unchanged.
 fn on_this_drive(args: &Args) -> Cow<'_, Args> {
     let drive = args.caller_drive.as_deref();
     let completed = |path: &Option<String>| path.as_deref().and_then(|path| drive_completed(path, drive));
-    let (html, cwd) = (completed(&args.html), completed(&args.cwd));
-    if html.is_none() && cwd.is_none() {
+    let (html, markdown, cwd) = (
+        completed(&args.html),
+        completed(&args.markdown_file),
+        completed(&args.cwd),
+    );
+    if html.is_none() && markdown.is_none() && cwd.is_none() {
         return Cow::Borrowed(args);
     }
     Cow::Owned(Args {
         html: html.or_else(|| args.html.clone()),
+        markdown_file: markdown.or_else(|| args.markdown_file.clone()),
         cwd: cwd.or_else(|| args.cwd.clone()),
         ..args.clone()
     })
@@ -263,7 +266,7 @@ fn viewers_show_it(core: &Core, opening: &PageOpening, row: PageRow) -> Result<(
 /// page full size in its own slot, the parent's slot untouched; `--follow` selects it. `{id, pageID, parent}`.
 fn create(core: &mut Core, target: Option<&str>, args: &Args, source: HtmlSource) -> Outcome {
     let window = args.window.as_deref();
-    let opening = PageOpening::from_args(source, args, None, OverlayPointSize::default());
+    let mut opening = PageOpening::from_args(source, args, None, OverlayPointSize::default());
     let remote = {
         let (store, id) = session_store(core, target, window)?;
         store.session(id).is_some_and(|session| session.remote_host().is_some())
@@ -279,7 +282,7 @@ fn create(core: &mut Core, target: Option<&str>, args: &Args, source: HtmlSource
     }
     let presenter_only = core.presenter_only();
     viewers_show_it(core, &opening, COMPANION_ROW)?;
-    let overlay = HtmlOverlay::new(opening.source, opening.flags);
+    let overlay = row_page(core, &mut opening)?;
     let page_id = overlay.id;
     let home = core.library().home().to_owned();
     let options = PageCompanionOptions {

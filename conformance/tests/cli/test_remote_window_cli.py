@@ -240,7 +240,7 @@ def test_overlay_wrap_validation(cli, args, message):
     [
         pytest.param(["--html", "/tmp/p.html", "--page", "--companion"], "--page cannot be combined with --companion",
                      id="page-and-companion"),
-        pytest.param(["top", "--page"], "--page requires --html or --url", id="page-of-a-program"),
+        pytest.param(["top", "--page"], "--page requires --html, --url or --markdown", id="page-of-a-program"),
         pytest.param(["--html", "/tmp/p.html", "--page", "--pane", "right"], PAGE_FULL_SIZE, id="page-pane"),
         pytest.param(["--html", "/tmp/p.html", "--page", "--size-percent", "50"], PAGE_FULL_SIZE, id="page-size"),
         pytest.param(["--html", "/tmp/p.html", "--page", "--width", "300"], PAGE_FULL_SIZE, id="page-width"),
@@ -250,10 +250,10 @@ def test_overlay_wrap_validation(cli, args, message):
                      id="op-id-without-epoch"),
         pytest.param(["top", "--navigation"], "--navigation requires --html, --url or --markdown",
                      id="navigation-of-a-program"),
-        pytest.param(["--markdown", "/tmp/r.md", "--page"], "--page requires --html or --url", id="markdown-page"),
+        pytest.param(["--markdown", "/tmp/r.md", "--page", "--pane", "right"], PAGE_FULL_SIZE, id="markdown-page"),
         pytest.param(
             ["--markdown", "/tmp/r.md", "--js"],
-            "--markdown takes no --companion, --page, --block, --wait, --js, --accept-files, --chromeless, --persistent, --browse or --cwd",
+            "--markdown takes no --block, --wait, --js, --accept-files, --chromeless, --persistent, --browse or --cwd",
             id="markdown-js",
         ),
         pytest.param(

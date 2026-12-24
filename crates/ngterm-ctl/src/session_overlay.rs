@@ -238,15 +238,15 @@ pub struct Open {
 
     #[arg(
         long,
-        help = "Open the --html/--url page as a page companion under the target session: a sidebar row of its own, \
-                full size, that closes with its page. Refuses --pane, --size-percent, --width and --height."
+        help = "Open the --html/--url/--markdown page as a page companion under the target session: a sidebar row of \
+                its own, full size, that closes with its page. Refuses --pane, --size-percent, --width and --height."
     )]
     companion: bool,
 
     #[arg(
         long,
-        help = "Open the --html/--url page as a top-level page session placed after the target session's group: a \
-                sidebar row of its own that can hold companions. Refuses --pane, --size-percent, --width and --height."
+        help = "Open the --html/--url/--markdown page as a top-level page session placed after the target session's \
+                group: a sidebar row of its own that can hold companions. Refuses --pane, --size-percent, --width and --height."
     )]
     page: bool,
 
@@ -371,8 +371,7 @@ impl Open {
         }
         self.validate_log()?;
         // a markdown page takes `--navigation`: it follows links to markdown files in its folder
-        let markdown_options = self.row_flag().is_some()
-            || self.block
+        let markdown_options = self.block
             || self.wait
             || self.javascript
             || self.accept_files
@@ -380,7 +379,7 @@ impl Open {
             || self.persistent
             || self.browse
             || self.cwd.is_some();
-        let page_options = markdown_options || self.navigation;
+        let page_options = markdown_options || self.navigation || self.row_flag().is_some();
         if self.image.is_some() && page_options {
             return Err(
                 "--image takes no --companion, --page, --block, --wait, --navigation, --js, --accept-files, --chromeless, --persistent, --browse or --cwd",
@@ -388,7 +387,7 @@ impl Open {
         }
         if self.markdown.is_some() && markdown_options {
             return Err(
-                "--markdown takes no --companion, --page, --block, --wait, --js, --accept-files, --chromeless, --persistent, --browse or --cwd",
+                "--markdown takes no --block, --wait, --js, --accept-files, --chromeless, --persistent, --browse or --cwd",
             );
         }
         if self.text.is_some() && page_options {
@@ -539,8 +538,8 @@ impl RequestCommand for Open {
             return Err("--op-id requires --companion or --page".to_owned());
         }
         if let Some(row) = row {
-            if self.html.is_none() && self.url.is_none() {
-                return Err(format!("{row} requires --html or --url"));
+            if self.html.is_none() && self.url.is_none() && self.markdown.is_none() {
+                return Err(format!("{row} requires --html, --url or --markdown"));
             }
             if self.pane.is_some() || self.size_percent.is_some() || self.width.is_some() || self.height.is_some() {
                 return Err(format!(
@@ -617,8 +616,9 @@ impl RequestCommand for Open {
             chromeless: flag(self.chromeless),
             persistent: flag(self.persistent),
             browse: flag(self.browse),
-            caller_drive: if row && page {
-                overlay_page::companion_drive([self.html.as_deref(), self.cwd.as_deref()])
+            caller_drive: if row {
+                let cwd = self.cwd.as_deref().filter(|_| page);
+                overlay_page::companion_drive([self.html.as_deref(), self.markdown.as_deref(), cwd])
             } else {
                 None
             },
@@ -1292,7 +1292,7 @@ mod tests {
         }
         assert_eq!(
             refusal(&["open", "top", "--companion"]),
-            "--companion requires --html or --url"
+            "--companion requires --html, --url or --markdown"
         );
     }
 
@@ -1584,7 +1584,7 @@ mod tests {
         for row in ["--companion", "--page"] {
             assert_eq!(
                 refusal(&["open", "--pdf", "/tmp/r.pdf", row]),
-                format!("{row} requires --html or --url")
+                format!("{row} requires --html, --url or --markdown")
             );
         }
     }
@@ -1703,6 +1703,16 @@ mod tests {
     }
 
     #[test]
+    fn only_a_markdown_document_takes_a_page_row() {
+        for row in ["--companion", "--page"] {
+            for source in ["--image", "--text", "--pdf"] {
+                assert!(rejects(&["open", source, "doc.png", row]), "{source}/{row}");
+            }
+            assert!(!rejects(&["open", "--markdown", "doc.md", row]), "{row}");
+        }
+    }
+
+    #[test]
     fn document_sources_refuse_conflicts_and_incompatible_page_options() {
         for source in ["--image", "--markdown", "--text"] {
             for other in ["--html", "--url", "--image", "--markdown", "--text"] {
@@ -1715,16 +1725,7 @@ mod tests {
                 );
             }
             assert!(rejects(&["open", "command", source, "doc.png"]));
-            for flag in [
-                "--companion",
-                "--page",
-                "--block",
-                "--wait",
-                "--js",
-                "--chromeless",
-                "--persistent",
-                "--browse",
-            ] {
+            for flag in ["--block", "--wait", "--js", "--chromeless", "--persistent", "--browse"] {
                 assert!(rejects(&["open", source, "doc.png", flag]), "{source}/{flag}");
             }
             assert!(rejects(&["open", source, "doc.png", "--cwd", "/tmp"]));
@@ -1738,7 +1739,7 @@ mod tests {
         assert!(rejects(&["open", "--image", "a.png", "--width", "400"]));
         assert_eq!(
             refusal(&["open", "--markdown", "doc.md", "--block"]),
-            "--markdown takes no --companion, --page, --block, --wait, --js, --accept-files, --chromeless, --persistent, --browse or --cwd"
+            "--markdown takes no --block, --wait, --js, --accept-files, --chromeless, --persistent, --browse or --cwd"
         );
         assert_eq!(
             refusal(&["open", "--image", "a.png", "--navigation"]),
@@ -1752,6 +1753,17 @@ mod tests {
             refusal(&["open", "revdiff", "--navigation"]),
             "--navigation requires --html, --url or --markdown"
         );
+    }
+
+    #[test]
+    fn a_markdown_file_opens_as_a_page_row_with_its_navigation() {
+        for (row, cmd) in [("--companion", "session.companion.page"), ("--page", "session.page")] {
+            let sent = request(&["open", "--markdown", "/tmp/a/../r.md", row, "--navigation"]);
+            assert_eq!(sent["cmd"], cmd);
+            assert_eq!(sent["args"]["markdownFile"], json!("/tmp/r.md"), "{row}");
+            assert_eq!(sent["args"]["navigation"], json!(true), "{row}");
+            assert_eq!(sent["args"].get("callerDrive").is_some(), cfg!(windows), "{row}");
+        }
     }
 
     /// Upstream's `pageSendsThePageSessionCommandWithItsSourceAndFollow` and the `--page` refusals.
@@ -1771,7 +1783,10 @@ mod tests {
             refusal(&["open", "--html", html, "--page", "--companion"]),
             "--page cannot be combined with --companion"
         );
-        assert_eq!(refusal(&["open", "top", "--page"]), "--page requires --html or --url");
+        assert_eq!(
+            refusal(&["open", "top", "--page"]),
+            "--page requires --html, --url or --markdown"
+        );
         let full = "--page is full size: it takes no --pane, --size-percent, --width or --height";
         for extra in [
             ["--pane", "right"],

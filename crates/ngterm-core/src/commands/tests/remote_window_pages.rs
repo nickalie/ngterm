@@ -557,6 +557,23 @@ fn a_page_companion_made_from_the_window_names_its_file_on_the_server() {
 }
 
 #[test]
+fn a_markdown_page_made_from_the_window_names_its_file_on_the_server() {
+    for (cmd, flag) in [(SessionCmd::CompanionPage, "--companion"), (SessionCmd::Page, "--page")] {
+        let (mut pages, anchor) = with_terminal();
+        let target = wire(anchor);
+
+        let made = pages.command(Command::Session(cmd), Some(&target), |a| {
+            (a.markdown_file, a.navigation) = (Some("/srv/notes.md".to_owned()), Some(true));
+        });
+
+        assert!(made.ok, "{made:?}");
+        let words = format!("session overlay open {flag} --target {target} --markdown=/srv/notes.md --navigation");
+        let operations = pages.remote.runner.operations();
+        assert!(operations[0].contains(&words), "{operations:?}");
+    }
+}
+
+#[test]
 fn a_page_row_from_the_window_takes_the_page_rows_own_checks_first() {
     let (mut pages, anchor) = with_terminal();
     let target = wire(anchor);
@@ -569,7 +586,10 @@ fn a_page_row_from_the_window_takes_the_page_rows_own_checks_first() {
         a.size_percent = Some(50);
     });
 
-    assert_eq!(program.error.as_deref(), Some("a page session needs --html or --url"));
+    assert_eq!(
+        program.error.as_deref(),
+        Some("a page session needs --html, --url or --markdown")
+    );
     assert_eq!(
         sized.error.as_deref(),
         Some("a page companion is full size: it takes no --pane, --size-percent, --width or --height")

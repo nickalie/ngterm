@@ -1087,6 +1087,31 @@ fn any_other_operation_the_far_cli_refuses_is_still_looked_up() {
     assert_eq!(h.unknown_marks(), [true]);
 }
 
+/// Upstream's `aServerCliThatRefusesAMarkdownPageRowIsAFinalAnswer`.
+#[test]
+fn a_server_cli_that_refuses_a_markdown_page_row_is_a_final_answer() {
+    for (companion, what) in [(false, "--markdown with --page"), (true, "--markdown with --companion")] {
+        let mut h = Harness::new();
+        h.script.command_status.store(64, Ordering::SeqCst);
+        h.queue(Box::new(|_| String::new()));
+        let response = h.send(RemoteOperation::NewPage {
+            anchor: Uuid::new_v4(),
+            companion,
+            page: RemotePageOptions {
+                source: crate::html::HtmlSource::Markdown {
+                    path: "/srv/notes.md".to_owned(),
+                },
+                flags: crate::html::HtmlPageFlags::default(),
+                background_color: None,
+            },
+        });
+        let too_old = format!("the ngterm-headless on box is too old for {what}");
+        assert_eq!(response.error, Some(too_old));
+        assert!(h.actions.marks().is_empty());
+        assert!(h.script.lookup_calls().is_empty());
+    }
+}
+
 /// Upstream's `aServerTooOldForAcceptFilesIsAFinalAnswer`: the far CLI refuses `--accept-files`, so nothing ran there.
 #[test]
 fn a_server_too_old_for_accept_files_is_a_final_answer() {

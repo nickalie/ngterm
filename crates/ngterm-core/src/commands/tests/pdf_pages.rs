@@ -101,8 +101,11 @@ fn a_pdf_open_refuses_its_sources_flags_and_path_before_any_target() {
     }
     let row = args(|a| a.pdf = Some(pdf));
     for (command, error) in [
-        (SessionCmd::CompanionPage, "a page companion needs --html or --url"),
-        (SessionCmd::Page, "a page session needs --html or --url"),
+        (
+            SessionCmd::CompanionPage,
+            "a page companion needs --html, --url or --markdown",
+        ),
+        (SessionCmd::Page, "a page session needs --html, --url or --markdown"),
     ] {
         assert_eq!(f.session(command, Some("gone"), row.clone()), failure(error));
     }

@@ -540,7 +540,8 @@ The [parity notes](../../docs/development.md#parity) describe the user-facing ad
   `sessionInfoDisplay` chooses `always`, `flagged` or `off`, defaulting to always; hiding a line leaves the data.
   The independent `workspaceIcons` and `sessionIcons` interface settings govern row icons.
 - Image and Markdown pages: `session.overlay.open` accepts `image` or `markdownFile`; tree `htmlOverlays` reports
-  `image` or `markdown`. Both are local document views with no bridge or companion placement. Files are bounded
+  `image` or `markdown`. Both are local document views with no bridge. An image takes no companion placement. From
+  v0.47.1 a Markdown file does: `session.page` and `session.companion.page` accept `markdownFile`. Files are bounded
   before opening (images: 64 MiB and 100 megapixels; Markdown: 4 MiB); Markdown embeds at most 256 eligible images
   from its own folder, with no network fetches. Platform web engines render the generated pages; native WKWebView
   and WebView2 runtime checks remain the platform runners' responsibility.
@@ -932,6 +933,8 @@ it no longer does:
 | `the origin's agterm is too old to receive pasted files` | the same text naming `ngterm` (`ngterm-core`'s `paste_transfer/send.rs`) |
 | an accepting page's event `agterm:files` | `ngterm:files`, also on a page of an agterm origin, as its bridge is `window.ngterm` there too (`ngterm-core`'s `html/bridge.rs`) |
 | `the Mac showing this session cannot take dropped files on a page (update agterm there)` | the same text naming `ngterm` (`ngterm-core`'s `commands/overlay_page.rs`) |
+| `a text or document page cannot be shown on another Mac` (the attach of a page row that shows a text or a document) | `a text or document page cannot be shown on another machine`; a viewer takes both texts, and the text of an older ngterm, as final (`ngterm-core`'s `remote/companion_page.rs`) |
+| `the agterm on HOST is too old for --markdown with --companion`, and a remote window's `the agterm-server on HOST is too old for --markdown with --page` or `--companion` (an origin whose CLI refuses a Markdown page row) | the same texts naming `ngterm` and `ngterm-headless`; a window onto an `agterm:HOST` pin keeps upstream's words (`ngterm-core`'s `remote/companions.rs`, `remote/catalog/actions.rs`) |
 | `this page takes dropped files, which needs a newer agterm on the Mac showing it` | the same text naming `ngterm` (`ngterm-core`'s `remote/companion_page.rs`) |
 | a copy for an accepting page ends when the page's view leaves its window (`HtmlOverlayFileDrop.detached`), and an offer with no file and no image that it can read beeps | the copy goes on, and the page gets the paths if its document and its wait are the same; such an offer gives nothing, with no beep (`ngterm-gpui`'s `html_overlay/files.rs`) |
 | an accepting page takes each paste of files and an image dragged alone (`HtmlOverlayWebView`) | Linux takes each paste too, but not an image dragged alone, nor does Windows: the toolkit reports file lists only. On Windows and macOS the page's script hears the paste (`ngterm-gpui`'s `html_overlay/webview2/guard.js`): one while an iframe has the focus gives nothing, a plain-text paste of text and files pastes the text, and the page's own `paste` listener does not hear text with an image beside it, though the text goes in |

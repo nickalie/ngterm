@@ -21,9 +21,10 @@ use super::pool::{NOT_SENT, SshConnectionPool, run_pooled_off_thread};
 use super::stream::{CatalogState, CatalogStream};
 use crate::catalog::frames::CatalogSnapshot;
 use crate::catalog::operations::{CatalogPosition, outcome};
+use crate::html::HtmlSource;
 use crate::model::PENDING_CLOSE_GRACE;
 use crate::pane_env::uuid_string;
-use crate::remote::origin_line::{ACCEPT_FILES, OriginLine};
+use crate::remote::origin_line::{ACCEPT_FILES, MARKDOWN_COMPANION, MARKDOWN_PAGE, OriginLine};
 use crate::remote::origin_replies::COMPANION_DEADLINE;
 use crate::remote::peer;
 use crate::remote::tree::{RemoteCommandResult, RemoteCommandRunner};
@@ -754,16 +755,26 @@ impl RemoteActions {
     }
 }
 
-/// What a server that ran nothing is too old for: the operation's own command, or the `--accept-files` of a page row that
-/// its CLI refused (upstream's `tooOld(_:for:)`).
+/// What a server that ran nothing is too old for: the operation's own command, or the option of a page row that its CLI
+/// refused (upstream's `tooOld(_:for:)`).
 fn lacking(operation: &RemoteOperation, result: &RemoteCommandResult) -> Option<&'static str> {
     if let Some((command, what)) = own_command(operation)
         && too_old_for(command, result)
     {
         return Some(what);
     }
-    let accepts = matches!(operation, RemoteOperation::NewPage { page, .. } if page.flags.accept_files);
-    (accepts && result.refused_arguments()).then_some(ACCEPT_FILES)
+    let RemoteOperation::NewPage { companion, page, .. } = operation else {
+        return None;
+    };
+    if !result.refused_arguments() {
+        return None;
+    }
+    match &page.source {
+        _ if page.flags.accept_files => Some(ACCEPT_FILES),
+        HtmlSource::Markdown { .. } if *companion => Some(MARKDOWN_COMPANION),
+        HtmlSource::Markdown { .. } => Some(MARKDOWN_PAGE),
+        _ => None,
+    }
 }
 
 /// The wire command an operation travels as when an older server refuses it whole, with what it does (upstream's

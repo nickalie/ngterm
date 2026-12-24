@@ -1,11 +1,13 @@
-"""Local raster/Markdown/text overlays have source-specific permissions and reload their original document."""
+"""Local raster/Markdown/text overlays have source-specific permissions and reload their original document; a Markdown
+file is a page row too."""
 
 import base64
 import os
 import uuid
 
 import pytest
-from agterm_conformance.match import assert_absent, assert_error, assert_ok, assert_subset, find_session
+from agterm_conformance.match import assert_absent, assert_error, assert_ok, assert_subset, find_session, session_ids
+from agterm_conformance.ported_ahead import ported_ahead
 from agterm_conformance.vocabulary import foundation_resolved
 
 pytestmark = pytest.mark.since("0.40.0")
@@ -267,9 +269,66 @@ def test_text_open_line_and_file_refusals(ctl):
 @pytest.mark.covers("session.companion.page", "session.overlay.open")
 def test_local_document_pages_are_not_remote_pages(ctl):
     # The public companion seam refuses these source kinds before target discovery; they cannot become remote pages.
-    for source, filename in [("image", "x.png"), ("markdownFile", "x.md"), ("textFile", "x.go")]:
+    for source, filename in [("image", "x.png"), ("textFile", "x.go")]:
         assert_error(ctl.request("session.companion.page", "missing", **{source: str(ctl.instance.root / filename)}),
-                     "a page companion needs --html or --url")
+                     "a page companion needs --html, --url or --markdown")
+
+
+@pytest.mark.since("0.47.1")
+@pytest.mark.covers("session.companion.page", "session.page", "session.overlay.reload",
+                    "field:tree.session.htmlOverlays")
+@pytest.mark.parametrize("command", ["session.page", "session.companion.page"])
+def test_a_markdown_file_opens_as_a_page_row(ctl, command):
+    folder = ctl.instance.root / command
+    folder.mkdir()
+    path = folder / "notes.md"
+    path.write_text("# Notes\n\n[guide](guide.md)\n", encoding="utf-8")
+    sid = _new(ctl)
+    try:
+        opened = assert_ok(ctl.request(command, sid, markdownFile=str(path), navigation=True))
+        row = opened["id"]
+        page = _page(ctl, row)
+        assert_subset(page, {"id": opened["pageID"], "markdown": str(path), "navigation": True, "javascript": False})
+        assert_absent(page, "file", "url", "cwd")
+        assert_subset(find_session(ctl.tree(), row), {"content": "page", "name": "notes.md"})
+        assert find_session(ctl.tree(), row).get("parent") == (sid if command == "session.companion.page" else None)
+        assert_ok(ctl.request("session.close", row))
+        # a reload reads the file again; a page with navigation keeps the file it shows when that fails
+        row = assert_ok(ctl.request(command, sid, markdownFile=str(path)))["id"]
+        _page(ctl, row)
+        path.unlink()
+        assert_ok(ctl.request("session.overlay.reload", row))
+        _page(ctl, row, state="failed")
+        path.write_text("# Again\n", encoding="utf-8")
+        assert_ok(ctl.request("session.overlay.reload", row))
+        _page(ctl, row)
+        assert_ok(ctl.request("session.close", row))
+    finally:
+        ctl.request("session.close", sid)
+
+
+test_a_markdown_file_opens_as_a_page_row_below_the_level = ported_ahead(test_a_markdown_file_opens_as_a_page_row)
+
+
+@pytest.mark.since("0.47.1")
+@pytest.mark.covers("session.companion.page", "session.page")
+@pytest.mark.parametrize("command", ["session.page", "session.companion.page"])
+def test_a_markdown_page_row_refusals(ctl, command):
+    sid = _new(ctl)
+    try:
+        before = ctl.tree()
+        missing = str(ctl.instance.root / "missing.md")
+        assert_error(ctl.request(command, sid, markdownFile=missing),
+                     f"session.overlay.open: unreadable markdown file: {missing}")
+        assert_error(ctl.request(command, sid, markdownFile=missing, javascript=True), MARKDOWN_OPTIONS)
+        assert_error(ctl.request(command, sid, markdownFile="notes.md"),
+                     "session.overlay.open: --markdown must be an absolute path")
+        assert session_ids(ctl.tree()) == session_ids(before)
+    finally:
+        ctl.request("session.close", sid)
+
+
+test_a_markdown_page_row_refusals_below_the_level = ported_ahead(test_a_markdown_page_row_refusals)
 
 
 PDF_OPTIONS = ("session.overlay.open: --pdf takes no --wait, --cwd, --navigation, --js, --accept-files, --chromeless, "
@@ -341,7 +400,8 @@ def test_pdf_open_refusals(ctl):
     for name in ("x.txt", "x.pdf.txt", "pdf"):
         assert_error(ctl.request("session.overlay.open", "missing", pdf=str(root / name)),
                      "session.overlay.open: --pdf must be a .pdf file")
-    assert_error(ctl.request("session.companion.page", "missing", pdf=pdf), "a page companion needs --html or --url")
+    assert_error(ctl.request("session.companion.page", "missing", pdf=pdf),
+                 "a page companion needs --html, --url or --markdown")
 
 
 @pytest.mark.since("0.46.0")
