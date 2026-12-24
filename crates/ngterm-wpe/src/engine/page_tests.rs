@@ -59,6 +59,32 @@ fn load_failures_keep_the_message_and_classify_only_the_known_domain_and_code() 
     }
 }
 
+#[test]
+fn a_move_with_a_button_down_is_a_drag() {
+    for kind in [PointerKind::Enter, PointerKind::Leave, PointerKind::Move] {
+        for (modifiers, expected) in [
+            (Modifiers::empty(), Path::Hover),
+            (Modifiers::CONTROL, Path::Hover),
+            (Modifiers::BUTTON1, Path::Drag),
+            (Modifiers::BUTTON2, Path::Drag),
+            (Modifiers::BUTTON3 | Modifiers::SHIFT, Path::Drag),
+        ] {
+            let pointer = Pointer {
+                kind,
+                x: 1.0,
+                y: 1.0,
+                modifiers,
+            };
+            let delivery = Delivery {
+                command: ViewCommand::Input(Input::Pointer(pointer)),
+                time: 0,
+                handed_text: None,
+            };
+            assert_eq!(path_of(&delivery), Some(expected), "{kind:?} {modifiers:?}");
+        }
+    }
+}
+
 fn spec() -> ViewSpec {
     ViewSpec {
         session: crate::SessionId::from_raw(1),

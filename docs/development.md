@@ -1242,8 +1242,13 @@ terminal sees it.
 click before it. The engine keeps the user's order (`engine::order`): it holds what follows a click until the page
 answered the click, and a click or a paste until the page answered the keys before it. A key with no click before it
 goes at once. A page that hangs gets the held input in order when it goes on, a new document gets what still waits, and
-the end of the web process drops it. A key that comes while the button is still down waits for a rendering update of the
-page, as `WebKit` can send the press only after one, but at most for 1 s: a page whose frames nobody takes has none.
+the end of the web process drops it. The desktop's text for a paste goes on the engine's clipboard only with that paste,
+and a paste waits until the page answered the one before it, so two pastes in a row keep their own texts.
+
+The page answers a pointer move with no button down only at the end of a rendering update, or at the next button event.
+A key whose click still waits in `WebKit` behind such a move can thus need a rendering update first: usually while the
+button is still down, but also after two quick clicks on a slow page. The engine waits at most 1 s for each update, as a
+page whose frames nobody takes has none.
 
 The engine tests render headless on this machine's first DRM render node (Mesa; `WPE_TEST_RENDER_NODE` picks another)
 and in shared memory, each frame mode on each backend in a child process of its own. The GPUI side

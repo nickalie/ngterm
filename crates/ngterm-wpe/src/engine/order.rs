@@ -24,7 +24,8 @@ pub(super) enum Path {
     Key,
     /// Past both queues.
     Direct,
-    /// Past both queues or through the key queue, as `WebKit` picks: input method text.
+    /// Past both queues or through the key queue: input method text, as `WebKit` picks, and a paste that brings its
+    /// text, which must not replace the text of an earlier paste that the page did not answer.
     Text,
     /// Past both queues, and kept only behind input that is held.
     Follower,
@@ -86,8 +87,9 @@ impl<T> Order<T> {
         self.held.pop_front().map(|(_, input)| input)
     }
 
-    /// What to ask the page for next; `None` while nothing that can hold input is unanswered, or only what a release
-    /// shows with less and nothing is held.
+    /// What to ask the page for next; `None` while nothing that can hold input is unanswered, and while only a
+    /// rendering update shows more and nothing is held. A button event can still spare that update, but if none comes,
+    /// the next key waits for it, also when all buttons are up.
     pub(super) fn wanted(&self) -> Option<Proof> {
         let clicked = self.clicked();
         if !clicked && self.keys == 0 {

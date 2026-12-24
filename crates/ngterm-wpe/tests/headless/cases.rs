@@ -189,6 +189,10 @@ pub const CASES: &[(&str, Case)] = &[
         crate::interaction::input_with_the_button_down,
     ),
     (
+        "pastes_that_wait_bring_the_text_that_was_handed_over_for_them",
+        crate::interaction::pastes_that_wait,
+    ),
+    (
         "a_new_page_gets_the_input_that_waited_once_and_in_order",
         crate::interaction::input_over_a_navigation,
     ),

@@ -15,6 +15,7 @@ use async_channel::Sender;
 use glib::prelude::*;
 use glib::translate::ToGlibPtr;
 
+use super::interaction::HandedText;
 use super::order::{Order, Path, Proof};
 use super::platform::{Display, Link, View};
 use super::webkit::{
@@ -45,6 +46,15 @@ enum NetworkBlock {
     Failed(String),
 }
 
+/// A command on its way to the page.
+struct Delivery {
+    command: ViewCommand,
+    /// When it came.
+    time: u32,
+    /// The clipboard's text for a paste.
+    handed_text: Option<HandedText>,
+}
+
 /// A page's web view and what it was built with.
 pub(crate) struct Page {
     pub(crate) id: ViewId,
@@ -65,10 +75,10 @@ pub(crate) struct Page {
     /// reloads.
     falling_back: Cell<bool>,
     network: std::cell::RefCell<NetworkBlock>,
-    /// The input that must not overtake what came before it ([`super::order`]), each with the time it came.
-    order: std::cell::RefCell<Order<(u32, ViewCommand)>>,
-    /// The proof that the page was asked for and its number; `None` while none is.
-    awaited_proof: Cell<Option<(u64, Proof)>>,
+    /// The input that must not overtake what came before it ([`super::order`]).
+    order: std::cell::RefCell<Order<Delivery>>,
+    /// The number of the proof that the page was asked for; `None` while none is.
+    awaited_proof: Cell<Option<u64>>,
     last_proof: Cell<u64>,
 }
 
@@ -199,32 +209,32 @@ impl Page {
 
     /// Runs one command, input in the order it came ([`super::order`]).
     pub(crate) fn apply(self: &Rc<Self>, command: ViewCommand) {
-        let time = event_time();
-        let Some(path) = path_of(&command) else {
-            return self.run(command, time);
+        let delivery = Delivery {
+            time: event_time(),
+            handed_text: super::take_handed_text(&command),
+            command,
         };
-        let admitted = self.order.borrow_mut().admit(path, (time, command));
-        if let Some((time, command)) = admitted {
-            self.run(command, time);
+        let Some(path) = path_of(&delivery) else {
+            return self.run(delivery);
+        };
+        let admitted = self.order.borrow_mut().admit(path, delivery);
+        if let Some(delivery) = admitted {
+            self.run(delivery);
         }
         self.ask_for_proof();
     }
 
-    /// Asks the page for the next proof that the order wants, one at a time. A plain round trip replaces the wait for a
-    /// rendering update, as a button event can spare it.
+    /// Asks the page for the next proof that the order wants, one at a time.
     fn ask_for_proof(self: &Rc<Self>) {
-        let wanted = self.order.borrow().wanted();
-        let Some(proof) = wanted.filter(|_| !self.closed.get()) else {
-            return;
-        };
-        if let Some((_, awaited)) = self.awaited_proof.get()
-            && (proof.rendered || !awaited.rendered)
-        {
+        if self.closed.get() || self.awaited_proof.get().is_some() {
             return;
         }
+        let Some(proof) = self.order.borrow().wanted() else {
+            return;
+        };
         let number = self.last_proof.get() + 1;
         self.last_proof.set(number);
-        self.awaited_proof.set(Some((number, proof)));
+        self.awaited_proof.set(Some(number));
         let page = Rc::downgrade(self);
         let done = move || {
             if let Some(page) = page.upgrade() {
@@ -248,15 +258,15 @@ impl Page {
     }
 
     fn proven(self: &Rc<Self>, number: u64, proof: Proof) {
-        if self.awaited_proof.get().is_none_or(|(awaited, _)| awaited != number) {
+        if self.awaited_proof.get() != Some(number) {
             return;
         }
         self.awaited_proof.set(None);
         self.order.borrow_mut().answered(proof);
         while !self.closed.get() {
             let released = self.order.borrow_mut().release();
-            let Some((time, command)) = released else { break };
-            self.run(command, time);
+            let Some(delivery) = released else { break };
+            self.run(delivery);
         }
         self.ask_for_proof();
     }
@@ -266,16 +276,21 @@ impl Page {
     fn drop_held_input(&self) {
         self.awaited_proof.set(None);
         let held = self.order.borrow_mut().clear();
-        for (time, command) in held {
-            if matches!(command, ViewCommand::Evaluate { .. } | ViewCommand::Focused(_)) {
-                self.run(command, time);
+        for delivery in held {
+            if matches!(delivery.command, ViewCommand::Evaluate { .. } | ViewCommand::Focused(_)) {
+                self.run(delivery);
             }
         }
     }
 
-    /// Hands `command`, which came at `time`, to `WebKit`.
-    fn run(&self, command: ViewCommand, time: u32) {
-        match command {
+    /// Hands `delivery` to `WebKit`.
+    fn run(&self, delivery: Delivery) {
+        if let Some(text) = &delivery.handed_text
+            && let Some(display) = super::with(|engine| engine.display.clone())
+        {
+            text.put(&display);
+        }
+        match delivery.command {
             ViewCommand::Load(load) => self.load(load),
             ViewCommand::Reload => self.web_view.reload(),
             ViewCommand::Stop => self.web_view.stop_loading(),
@@ -289,7 +304,7 @@ impl Page {
             ViewCommand::Geometry(geometry) => self.set_geometry(geometry),
             ViewCommand::Visible(visible) => self.set_visible(visible),
             ViewCommand::Focused(focused) => self.set_focused(focused),
-            ViewCommand::Input(input) => self.input(input, time),
+            ViewCommand::Input(input) => self.input(input, delivery.time),
             ViewCommand::Presented(buffer) => self.view.presented(buffer),
             ViewCommand::FallBackToShm => self.fall_back_to_shm(),
             ViewCommand::Editing(command) => super::interaction::editing_command(&self.web_view, command),
@@ -740,9 +755,12 @@ const fn navigation_type_of(kind: webkit::WebKitNavigationType) -> NavigationTyp
 /// The buttons that `WebKit` reads from a move's modifiers.
 const DRAG_BUTTONS: Modifiers = Modifiers::BUTTON1.union(Modifiers::BUTTON2).union(Modifiers::BUTTON3);
 
-/// How `command` reaches the page; `None` for one that acts on the view and waits for no input.
-const fn path_of(command: &ViewCommand) -> Option<Path> {
-    match command {
+/// How `delivery` reaches the page; `None` for one that acts on the view and waits for no input.
+const fn path_of(delivery: &Delivery) -> Option<Path> {
+    if delivery.handed_text.is_some() {
+        return Some(Path::Text);
+    }
+    match &delivery.command {
         ViewCommand::Input(Input::Pointer(pointer)) => Some(match pointer.kind {
             PointerKind::Enter | PointerKind::Leave | PointerKind::Move
                 if pointer.modifiers.intersects(DRAG_BUTTONS) =>

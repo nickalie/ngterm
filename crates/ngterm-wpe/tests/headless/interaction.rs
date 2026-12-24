@@ -256,6 +256,46 @@ fn pointer_in_a(h: &Harness, view: ViewId, kind: PointerKind, x: f64) {
     );
 }
 
+/// Pastes that wait in the engine or in `WebKit` each bring the text that was handed over for them, also when another
+/// page pastes meanwhile. A copy that waits before a paste gives that paste its text.
+pub fn pastes_that_wait(h: &Harness, _: &Context) -> Outcome {
+    let paste_by_key = |view, text: &str| {
+        h.host.set_clipboard(text.to_owned());
+        type_key(h, view, 0x76, Modifiers::CONTROL);
+    };
+    let other = fields(h, true)?;
+    h.evaluate(other, "a.focus(); true", None)?;
+    let view = fields(h, true)?;
+    slow_next(h, view, "mousemove", 300)?;
+    h.click(view, IN_B.0, IN_B.1);
+    h.click(view, IN_A.0, IN_A.1);
+    h.host.set_clipboard("one ".to_owned());
+    h.host.editing_command(view, EditingCommand::Paste);
+    paste_by_key(view, "two");
+    paste_by_key(other, "other");
+    value_is(h, other, "a.value", "other")?;
+    value_is(h, view, "a.value + '|' + b.value", "one two|")?;
+
+    h.evaluate(view, "a.value = ''; true", None)?;
+    slow_next(h, view, "keydown", 300)?;
+    paste_by_key(view, "three ");
+    paste_by_key(view, "four");
+    value_is(h, view, "a.value", "three four")?;
+
+    h.evaluate(view, "a.value = 'copied '; true", None)?;
+    slow_next(h, view, "mousemove", 300)?;
+    h.click(view, IN_B.0, IN_B.1);
+    h.click(view, IN_A.0, IN_A.1);
+    type_key(h, view, 0x61, Modifiers::CONTROL);
+    type_key(h, view, 0x63, Modifiers::CONTROL);
+    paste_by_key(view, "stale");
+    paste_by_key(view, "stale");
+    value_is(h, view, "a.value", "copied copied ")?;
+    h.host.close_view(other);
+    h.host.close_view(view);
+    Ok(())
+}
+
 /// A page of [`FIELDS`] with the keyboard, each document of which reports its keys ([`wait_with_keys`]).
 fn reporting_fields(h: &Harness) -> Result<ViewId, String> {
     let handler = MessageHandler {

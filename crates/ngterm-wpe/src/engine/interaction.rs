@@ -3,8 +3,9 @@
 //!
 //! - The clipboard: `WPEPlatform`'s display keeps a clipboard of its own (`wpe_display_get_clipboard`, a local
 //!   `WPEClipboard` for a display that names none), which every page copies to and pastes from. A change `WebKit` made
-//!   (a copy, a cut) is reported as [`Event::Clipboard`]; the consumer puts the desktop's text there before a paste
-//!   ([`set_clipboard`]). Text only: a page never gets files from the clipboard, so a paste can carry none.
+//!   (a copy, a cut) is reported as [`Event::Clipboard`]; the consumer hands over the desktop's text before a paste, and
+//!   it goes there with that paste ([`HandedText`]). Text only: a page never gets files from the clipboard, so a paste
+//!   can carry none.
 //! - `<select>` popups: `show-option-menu` hands over a `WebKitOptionMenu`, held by token until the consumer picks a
 //!   row or closes it ([`choose_option`]); a popup `WebKit` closes itself is reported.
 //! - The context menu: the WPE port has no menu of its own to show (`WebContextMenuProxyWPE` draws nothing and its
@@ -23,6 +24,8 @@ use super::platform::Display;
 use super::webkit::{WebView, c_string};
 use super::{send, token, with};
 use crate::event::{Area, ContextMenu, EditingCommand, Event, MenuToken, OptionItem, OptionKind, OptionMenu};
+use crate::host::ViewCommand;
+use crate::input::{Input, Key};
 use crate::platform_sys as platform;
 use crate::spec::ViewId;
 use crate::webkit_sys as webkit;
@@ -34,6 +37,8 @@ const HTML_FORMAT: &str = "text/html";
 thread_local! {
     /// The engine is putting the consumer's text on the clipboard: that change is not a page's copy.
     static SEEDING: Cell<bool> = const { Cell::new(false) };
+    /// How many changes the pages made.
+    static COPIES: Cell<u64> = const { Cell::new(0) };
 }
 
 glib::wrapper! {
@@ -83,6 +88,7 @@ pub(super) fn watch_clipboard(display: &Display, events: Sender<Event>) {
         if SEEDING.get() {
             return;
         }
+        COPIES.set(COPIES.get() + 1);
         let Some(text) = read_text(clipboard, TEXT_FORMAT) else {
             return;
         };
@@ -108,8 +114,40 @@ fn read_text(clipboard: &Clipboard, format: &str) -> Option<String> {
     Some(String::from_utf8_lossy(&bytes).into_owned())
 }
 
-/// Puts `text` on the display's clipboard, which the next paste reads.
-pub(super) fn set_clipboard(display: &Display, text: &str) {
+/// The desktop's text for one paste. It goes on the clipboard only with that paste, which can wait behind earlier input
+/// that reads or changes the clipboard itself.
+pub(super) struct HandedText {
+    text: String,
+    copies: u64,
+}
+
+impl HandedText {
+    pub(super) fn new(text: String) -> Self {
+        Self {
+            text,
+            copies: COPIES.get(),
+        }
+    }
+
+    /// Puts the text on the display's clipboard, unless a page copied something since the hand-over.
+    pub(super) fn put(&self, display: &Display) {
+        if self.copies == COPIES.get() {
+            set_clipboard(display, &self.text);
+        }
+    }
+}
+
+/// Whether `command` is the paste that a hand-over comes directly before: an editing command or a key press.
+pub(super) const fn takes_handed_text(command: &ViewCommand) -> bool {
+    matches!(
+        command,
+        ViewCommand::Editing(EditingCommand::Paste | EditingCommand::PasteAsPlainText)
+            | ViewCommand::Input(Input::Key(Key { pressed: true, .. }))
+    )
+}
+
+/// Puts `text` on the display's clipboard.
+fn set_clipboard(display: &Display, text: &str) {
     let Some(clipboard) = clipboard(display) else {
         return;
     };

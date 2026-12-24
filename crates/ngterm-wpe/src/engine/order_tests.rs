@@ -122,6 +122,26 @@ fn both_moves_that_can_follow_a_release_count() {
 }
 
 #[test]
+fn a_key_after_two_quick_clicks_can_wait_for_a_rendering_update() {
+    let mut order = sent(&[Path::Button, Path::Button, Path::Hover, Path::Hover, Path::Button]);
+    assert_eq!(order.admit(Path::Button, "release"), None);
+    let went: Vec<_> = settle(&mut order).into_iter().flat_map(|(_, went)| went).collect();
+    assert_eq!(went, ["release"]);
+    assert_eq!(order.admit(Path::Key, "key"), None);
+    assert_eq!(
+        settle(&mut order)[..3],
+        [(true, vec![]), (false, vec![]), (false, vec!["key"])]
+    );
+}
+
+#[test]
+fn a_paste_with_its_text_waits_for_the_paste_before_it() {
+    let mut order = sent(&[Path::Text]);
+    assert_eq!(order.admit(Path::Text, "paste"), None);
+    assert_eq!(settle(&mut order), [(false, vec!["paste"]), (false, vec![])]);
+}
+
+#[test]
 fn a_click_and_a_command_wait_for_the_keys_before_them() {
     for path in [Path::Button, Path::Direct, Path::Text] {
         let mut order = sent(&[Path::Key, Path::Key]);

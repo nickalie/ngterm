@@ -59,6 +59,8 @@ struct Engine {
     schemes: HashMap<SchemeToken, (Option<ViewId>, UriSchemeRequest)>,
     /// The `<select>` popups shown, until answered or closed.
     menus: HashMap<MenuToken, interaction::OptionMenuObject>,
+    /// The desktop's text, until the paste that it was handed over for comes.
+    handed_text: Option<interaction::HandedText>,
     network_filter: NetworkFilter,
     next_token: u64,
 }
@@ -143,6 +145,7 @@ pub(crate) fn run(
                 replies: HashMap::new(),
                 schemes: HashMap::new(),
                 menus: HashMap::new(),
+                handed_text: None,
                 network_filter: NetworkFilter::Unbuilt,
                 next_token: 0,
             }));
@@ -198,9 +201,7 @@ fn apply(command: Command) {
         Command::Reply(token, reply) => reply_script_message(token, reply),
         Command::Scheme(token, response) => finish_scheme_request(token, &response),
         Command::Clipboard(text) => {
-            if let Some(display) = with(|engine| engine.display.clone()) {
-                interaction::set_clipboard(&display, &text);
-            }
+            with(|engine| engine.handed_text = Some(interaction::HandedText::new(text)));
         }
         Command::OptionMenu(token, index) => interaction::choose_option(token, index),
         Command::Quit => {}
@@ -439,6 +440,14 @@ fn drain<K: Copy + Eq + std::hash::Hash, V>(map: &mut HashMap<K, V>, matches: im
         .map(|(key, _)| *key)
         .collect();
     keys.into_iter().filter_map(|key| map.remove(&key)).collect()
+}
+
+/// The desktop's text that was handed over for `command`, if it is a paste.
+fn take_handed_text(command: &ViewCommand) -> Option<interaction::HandedText> {
+    if !interaction::takes_handed_text(command) {
+        return None;
+    }
+    with(|engine| engine.handed_text.take()).flatten()
 }
 
 fn view_command(id: ViewId, command: ViewCommand) {

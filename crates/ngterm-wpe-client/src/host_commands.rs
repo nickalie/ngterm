@@ -131,9 +131,8 @@ macro_rules! host_commands {
                 self.send($crate::host::Command::Scheme(token, response));
             }
 
-            /// Puts `text` on the engine's clipboard, which every page pastes from: the consumer hands it the desktop's
-            /// text
-            /// before a paste reaches a page. Only text: a page never gets files from the clipboard.
+            /// Hands over the desktop's `text` for the paste that comes next (an editing command or a key press): it goes
+            /// on the engine's clipboard, which every page pastes from, together with that paste. Only text: a page never gets files from the clipboard.
             pub fn set_clipboard(&self, text: String) {
                 self.send($crate::host::Command::Clipboard(text));
             }
