@@ -125,6 +125,25 @@ pub(super) fn pdf_viewer_script(dark: bool) -> String {
         .replace("NGTERM_VIEWER_THEME", if dark { "2" } else { "1" })
 }
 
+/// [`renderer`] for a PDF page, which also reports a file the viewer cannot read ([`unreadable_report`]): `pdf-viewer.js`
+/// tells it with an event, since the handler is in the renderer's world alone.
+#[cfg(target_os = "linux")]
+pub(super) fn pdf_renderer(source: &HtmlSource) -> Option<String> {
+    let handler = super::text_page::HANDLER;
+    renderer(source).map(|renderer| {
+        format!(
+            "{renderer};\nwindow.addEventListener('ngterm-pdf-unreadable', () => \
+             window.webkit.messageHandlers.{handler}.postMessage({{ unreadable: true }}));"
+        )
+    })
+}
+
+/// Whether a report on the text page's handler is [`pdf_renderer`]'s: the viewer could not read the page's file.
+#[cfg(target_os = "linux")]
+pub(super) fn unreadable_report(body: &str) -> bool {
+    serde_json::from_str::<serde_json::Value>(body).is_ok_and(|report| report["unreadable"] == true)
+}
+
 /// What `page-escape.js` reports, for a PDF page, whose viewer runs no script of ngterm's.
 #[cfg(windows)]
 pub(super) const ESCAPE_REPORT: &str = r#"{"escape":true}"#;

@@ -493,10 +493,12 @@ fn viewer_escape(fixture: &Fixture, session: SessionId) {
 }
 
 const PDF: &str = "overlay-test:///pdf/1";
+/// A file with a PDF signature and nothing of a PDF file behind it.
+const DAMAGED_PDF: &str = "overlay-test:///pdf/damaged";
 
 /// What the viewer's frame shows, posted once its text and annotations are there, and then each change of its open layer.
 /// The key `f` clicks its search button (`WebKit` turns off its Ctrl+F), `d` opens its document properties,
-/// and `n` posts where its note is.
+/// `n` posts where its note is, and `w` how many device pixels wide the file's page is.
 const PDF_STATE: &str = r"(() => {
   if (location.protocol !== 'webkit-pdfjs-viewer:') return;
   const shown = (id) => document.getElementById(id)?.getClientRects().length > 0;
@@ -515,6 +517,10 @@ const PDF_STATE: &str = r"(() => {
     window.addEventListener('keydown', (event) => {
       if (event.key === 'f' && shown('viewFindButton')) document.getElementById('viewFindButton').click();
       if (event.key === 'd') pdfDocumentProperties.open();
+      if (event.key === 'w') {
+        const { width } = document.querySelector('.page').getBoundingClientRect();
+        window.webkit.messageHandlers.state.postMessage({ width: Math.round(width * devicePixelRatio) });
+      }
       if (event.key === 'n') {
         const { x, y, width, height } = document.querySelector('.textAnnotation').getBoundingClientRect();
         window.webkit.messageHandlers.state.postMessage([x + width / 2, y + height / 2]);
@@ -549,7 +555,11 @@ fn pdf_event<T>(fixture: &Fixture, what: &str, mut wanted: impl FnMut(&Event) ->
             Event::SchemeRequest(request) => fixture.engine.finish_scheme_request(
                 request.token,
                 SchemeResponse::Bytes {
-                    data: crate::html_overlay::test_model::pdf(),
+                    data: if request.uri == DAMAGED_PDF {
+                        b"%PDF-1.7\nnothing".to_vec()
+                    } else {
+                        crate::html_overlay::test_model::pdf()
+                    },
                     mime: "application/pdf".to_owned(),
                 },
             ),
@@ -593,6 +603,49 @@ fn pdf_layers_step_back(fixture: &Fixture, view: ViewId) {
     assert_eq!(layer(), r#"{"layer":"none"}"#, "the Esc closes the note alone");
 }
 
+/// How many device pixels wide the viewer shows the file's page, once it is `wanted`.
+fn pdf_width(fixture: &Fixture, view: ViewId, wanted: impl Fn(f64) -> bool) -> f64 {
+    let deadline = Instant::now() + WAIT;
+    loop {
+        press(fixture, view, u32::from('w'));
+        let answer: serde_json::Value = serde_json::from_str(&pdf_message(fixture, "state")).unwrap();
+        let width = answer["width"].as_f64().unwrap();
+        if wanted(width) {
+            return width;
+        }
+        assert!(Instant::now() < deadline, "the file stays {width} pixels wide");
+        std::thread::sleep(Duration::from_millis(100));
+    }
+}
+
+/// The page's zoom grows and shrinks the file as it does a web page, and a load at a zoom shows it at that zoom.
+fn pdf_zoom(fixture: &Fixture, view: ViewId) {
+    let actual = pdf_width(fixture, view, |width| width > 0.0);
+    let at = |zoom: f64| {
+        let expected = actual * zoom;
+        move |width: f64| (width - expected).abs() <= expected * 0.02
+    };
+    for zoom in [2.0, 0.5, 2.0] {
+        fixture.engine.set_zoom(view, zoom);
+        pdf_width(fixture, view, at(zoom));
+    }
+    fixture.engine.load(view, Load::Uri(PDF.to_owned()));
+    pdf_event(fixture, "its load at a zoom", |event| match event {
+        Event::ScriptMessage(message) => message.body.as_ref().filter(|body| body.contains("text")).map(|_| ()),
+        _ => None,
+    });
+    pdf_width(fixture, view, at(2.0));
+    fixture.engine.set_zoom(view, 1.0);
+    pdf_width(fixture, view, at(1.0));
+}
+
+/// A file the viewer cannot read is reported.
+fn pdf_damaged(fixture: &Fixture, view: ViewId) {
+    fixture.engine.load(view, Load::Uri(DAMAGED_PDF.to_owned()));
+    let report = pdf_message(fixture, super::super::text_page::HANDLER);
+    assert!(super::super::documents::unreadable_report(&report), "{report}");
+}
+
 /// `WebKit`'s own viewer shows a PDF page: its scripts stay off, nothing prints, saves or edits it, its link asks the
 /// policy, and an Esc is reported with the keyboard where the page starts and after a click into the viewer.
 fn pdf_page(fixture: &Fixture, session: SessionId) {
@@ -621,7 +674,7 @@ fn pdf_page(fixture: &Fixture, session: SessionId) {
             ),
             script(PDF_STATE.to_owned(), None, InjectionTime::End),
             script(
-                super::super::documents::renderer(&source).unwrap(),
+                super::super::documents::pdf_renderer(&source).unwrap(),
                 Some(super::super::documents::WORLD),
                 InjectionTime::End,
             ),
@@ -648,6 +701,7 @@ fn pdf_page(fixture: &Fixture, session: SessionId) {
         state,
         serde_json::json!({"text": "ngterm pdf page", "field": "still", "scheme": "dark", "buttons": []})
     );
+    pdf_zoom(fixture, view);
     pdf_layers_step_back(fixture, view);
     press_escape(fixture, view);
     let report = pdf_message(fixture, super::super::text_page::HANDLER);
@@ -673,6 +727,7 @@ fn pdf_page(fixture: &Fixture, session: SessionId) {
     press_escape(fixture, view);
     let report = pdf_message(fixture, super::super::text_page::HANDLER);
     assert!(super::super::documents::escape_report(&report), "{report}");
+    pdf_damaged(fixture, view);
     fixture.engine.close_view(view);
 }
 

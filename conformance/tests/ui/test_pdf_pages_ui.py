@@ -1,6 +1,7 @@
 """A PDF page as its reader uses it (#1155): Esc steps out of the viewer's find bar before it closes the page, and a
-clicked web link opens in the browser after a prompt, the page still on its file. The keys and clicks are XTest input on
-the private Xvfb, and the find bar is the one of the PDF.js viewer that only the Linux engine shows."""
+clicked web link opens in the browser after a prompt, the page still on its file. The page zoom changes the file, and a
+damaged file fails its page. The keys and clicks are XTest input on the private Xvfb, and the find bar is the one of the
+PDF.js viewer that only the Linux engine shows."""
 
 import os
 import sys
@@ -28,9 +29,8 @@ def _xtest_host():
         pytest.skip("the keys and clicks are XTest input on the private Xvfb")
 
 
-def _pdf(path):
-    """A PDF file of one tall red page, all of it a link to `WEB_LINK`."""
-    content = "1 0 0 rg 0 0 300 900 re f"
+def _pdf(path, content="1 0 0 rg 0 0 300 900 re f"):
+    """A PDF file of one tall red page, or one with other `content`, all of it a link to `WEB_LINK`."""
     link = f"/Subtype /Link /Rect [0 0 300 900] /A << /S /URI /URI ({WEB_LINK}) >>"
     objects = [
         "<< /Type /Catalog /Pages 2 0 R >>",
@@ -62,6 +62,17 @@ def _sheet(ui):
 def _reds(ui):
     """How many points of the picture are the file's red, or a red under the viewer's tint of a link."""
     return sum(n for n, (r, g, b) in _sheet(ui).getcolors(1 << 24) if r > 200 and g < 90 and b < 90)
+
+
+def _red_box(ui):
+    """The box around the file's red in the picture, `None` with none."""
+    from PIL import ImageChops
+
+    red, green, blue = _sheet(ui).split()
+    mask = red.point(lambda v: v > 200 and 255)
+    for other in (green, blue):
+        mask = ImageChops.multiply(mask, other.point(lambda v: v < 90 and 255))
+    return mask.getbbox()
 
 
 def _click(ui, x, y):
@@ -99,6 +110,61 @@ def test_esc_closes_the_find_bar_of_a_pdf_page_before_the_page(ctl, ui):
         assert _reds(ui) == shown, "the find bar is still open"
         ui.press("escape")
         ctl.wait_tree(lambda tree: not _pages(tree, sid))
+    finally:
+        ctl.request("session.close", sid)
+
+
+@pytest.mark.covers("ui:htmlOverlay.page", "font.inc", "font.dec", "font.reset", "field:tree.session.htmlOverlays")
+def test_the_page_zoom_grows_and_shrinks_the_file_of_a_pdf_page(ctl, ui):
+    # a box 60 of the 300 points wide stays inside the page at each zoom
+    sid = _open(ctl, ui, _pdf(ctl.instance.root / "zoom.pdf", "1 0 0 rg 120 700 60 180 re f"))
+
+    def width():
+        box = _red_box(ui)
+        return box[2] - box[0] if box else 0
+
+    def shows(zoom):
+        wait_until(lambda: abs(width() - actual * zoom) <= 3)
+        [page] = _pages(ctl.tree(), sid)
+        assert page["zoom"] == zoom
+
+    def zoom():
+        [page] = _pages(ctl.tree(), sid)
+        return page["zoom"]
+
+    try:
+        actual = width()
+        ui.press("ctrl+=")
+        ctl.wait_tree(lambda tree: _pages(tree, sid)[0]["zoom"] > 1)
+        shows(zoom())
+        ui.press("ctrl+-", "ctrl+-")
+        ctl.wait_tree(lambda tree: _pages(tree, sid)[0]["zoom"] < 1)
+        shows(zoom())
+        for _ in range(3):
+            assert_ok(ctl.request("font.inc"))
+        grown = zoom()
+        assert grown > 1
+        shows(grown)
+        assert_ok(ctl.request("session.overlay.reload", sid))
+        shows(grown)
+        ui.press("ctrl+0")
+        ctl.wait_tree(lambda tree: _pages(tree, sid)[0]["zoom"] == 1)
+        shows(1)
+    finally:
+        ctl.request("font.reset")
+        ctl.request("session.close", sid)
+
+
+@pytest.mark.covers("session.overlay.open", "field:tree.session.htmlOverlays")
+def test_a_damaged_pdf_file_fails_its_page(ctl):
+    path = ctl.instance.root / "damaged.pdf"
+    path.write_bytes(b"%PDF-1.7\nnothing")
+    sid = assert_ok(ctl.request("session.new"))["id"]
+    try:
+        ctl.wait_mounted(sid, "left")
+        assert_ok(ctl.request("session.overlay.open", sid, pdf=os.fspath(path)))
+        ctl.wait_tree(lambda tree: [page["state"] for page in _pages(tree, sid)] == ["failed"])
+        assert _pages(ctl.tree(), sid)[0]["error"] == f"unreadable pdf file: {path}"
     finally:
         ctl.request("session.close", sid)
 

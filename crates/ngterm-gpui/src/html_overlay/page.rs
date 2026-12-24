@@ -496,7 +496,7 @@ impl Page {
             let viewer = super::documents::pdf_viewer_script(self.theme.borrow().dark);
             let mut scripts = vec![script(&viewer, InjectionTime::Start, None)];
             scripts.extend(
-                super::documents::renderer(&overlay.source)
+                super::documents::pdf_renderer(&overlay.source)
                     .map(|renderer| script(&renderer, InjectionTime::End, Some(super::documents::WORLD))),
             );
             return scripts
@@ -634,6 +634,8 @@ impl Page {
                 if self.focused.get() {
                     super::panel::close_on_escape(self.id, &self.poster);
                 }
+            } else if super::documents::unreadable_report(body) {
+                self.viewer_failed();
             } else if let Some(page) = &self.text_bridge {
                 page.message(body);
             }
@@ -741,6 +743,19 @@ impl Page {
         self.staged.borrow_mut().clear();
         let outcome = self.state.borrow_mut().load.fail(message);
         self.report_outcome(outcome);
+    }
+
+    /// The PDF viewer could not read the page's file: only its start was checked before the load.
+    fn viewer_failed(&self) {
+        let source = self.overlay().source;
+        if let HtmlSource::Pdf { path }
+        | HtmlSource::Replica {
+            path,
+            content: ReplicaContent::Pdf,
+        } = source
+        {
+            self.fail(pdf_page::failure(ngterm_core::bounded_file::Failure::Unreadable, &path));
+        }
     }
 
     /// The engine's address as the app spells it.
@@ -2385,6 +2400,32 @@ mod tests {
             Some("not a pdf file: /not-read.pdf")
         );
         cx.update(|cx| page.close(cx));
+    }
+
+    /// A file with a PDF signature the viewer cannot read fails its page, whose load the engine still finishes; no other
+    /// viewer page takes that report.
+    #[test]
+    fn a_pdf_page_fails_when_its_viewer_cannot_read_the_file() {
+        let path = "/broken.pdf".to_owned();
+        let replica = HtmlSource::Replica {
+            path: path.clone(),
+            content: ReplicaContent::Pdf,
+        };
+        let image = HtmlSource::Image { path: path.clone() };
+        let failure = Some("unreadable pdf file: /broken.pdf");
+        for (source, error) in [(HtmlSource::Pdf { path }, failure), (replica, failure), (image, None)] {
+            let (page, _, mut model) = model_page(&overlay(source.clone()));
+            page.load_event(&LoadEvent::Started);
+            page.bridge_message(&ScriptMessage {
+                body: Some(r#"{"unreadable":true}"#.to_owned()),
+                ..escape_report(&page)
+            });
+            page.load_event(&LoadEvent::Finished);
+            model.drain();
+            let shown = model.overlay();
+            assert_eq!(shown.load_error.as_deref(), error, "{source:?}");
+            assert_eq!(shown.load_state == HtmlLoadState::Failed, error.is_some(), "{source:?}");
+        }
     }
 
     /// The viewer is a page of scripts, so the engine runs them though the page's own stay off; ngterm's go into its
