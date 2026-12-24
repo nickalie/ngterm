@@ -48,6 +48,8 @@ PANEL_SLACK = 8.0
 BIG_BYTES = 64 * 1024 * 1024
 RECEIVE_WORDS = ("paste", "receive")
 HELD = "Process exited. Press any key"
+# sh, bash, zsh and fish, as a user and as root
+PROMPT = r"[$#%>❯]\s*\Z"
 
 
 # Not a skipif marker: those run before `requires`, and `--must-pass` excuses only a skip for a lacking capability.
@@ -82,9 +84,11 @@ def _drop(ui, ctl, paths, **how):
 
 
 def _shell(ctl):
+    """A new shown session at its first prompt: the tty echoes an earlier drop, and the shell then prints it again."""
     sid = assert_ok(ctl.request("session.new"))["id"]
     ctl.wait_mounted(sid, "left")
     assert_ok(ctl.request("session.select", sid))
+    ctl.wait_text(sid, PROMPT)
     return sid
 
 
@@ -130,6 +134,22 @@ def test_files_dropped_after_a_key_press_insert_their_paths(launch, ui_for, tmp_
     ctl.wait_text(sid, "typed-first")
     _drop(ui, ctl, [spaced])
     ctl.wait_text(sid, re.escape(f"typed-first {_escaped(spaced)}"))
+
+
+def test_a_folder_dropped_on_a_workspace_row_after_a_key_press_opens_one_session_in_it(launch, ui_for, tmp_path):
+    ctl = launch()
+    ui = ui_for(ctl)
+    _, folder = _files(tmp_path)
+    sid = _shell(ctl)
+    ui.type_text("typed-first")
+    ctl.wait_text(sid, "typed-first")
+    left, top, width, height = ui.frame("workspace-row")
+    drop_files(ctl.instance.ui.display, int(left + width / 2), int(top + height / 2), [folder])
+
+    def opened(tree):
+        return [row for row in sessions(tree) if row.get("cwd") == str(folder)]
+
+    assert len(opened(ctl.wait_tree(opened))) == 1
 
 
 def test_files_dropped_on_a_scaled_display_land_under_the_pointer(launch, ui_for, tmp_path, monkeypatch):
