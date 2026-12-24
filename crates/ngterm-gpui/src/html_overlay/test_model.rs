@@ -157,3 +157,13 @@ pub(super) fn pdf() -> Vec<u8> {
     .unwrap();
     bytes
 }
+
+/// [`pdf`] behind a password that nothing matches.
+pub(super) fn locked_pdf() -> Vec<u8> {
+    let key = "00".repeat(32);
+    let encrypt = format!("/Encrypt << /Filter /Standard /V 1 /R 2 /O <{key}> /U <{key}> /P -4 >>");
+    String::from_utf8(pdf())
+        .unwrap()
+        .replace("/Root 1 0 R", &format!("/Root 1 0 R /ID [<00> <00>] {encrypt}"))
+        .into_bytes()
+}

@@ -495,10 +495,35 @@ fn viewer_escape(fixture: &Fixture, session: SessionId) {
 const PDF: &str = "overlay-test:///pdf/1";
 /// A file with a PDF signature and nothing of a PDF file behind it.
 const DAMAGED_PDF: &str = "overlay-test:///pdf/damaged";
+/// A file that asks for a password.
+const LOCKED_PDF: &str = "overlay-test:///pdf/locked";
+
+/// Posts what the viewer's open password prompt says, and then why the viewer gave the file up: its listener comes after
+/// `pdf-viewer.js`'s, whose report goes first. The key `x` answers the prompt with a wrong password.
+const PDF_PROMPT: &str = r"(() => {
+  if (location.protocol !== 'webkit-pdfjs-viewer:') return;
+  const post = (body) => window.webkit.messageHandlers.state.postMessage(body);
+  let last;
+  setInterval(() => {
+    if (!document.getElementById('passwordDialog').open) return;
+    const prompt = document.getElementById('passwordText').dataset.l10nId;
+    if (prompt === last) return;
+    if (!last) window.PDFViewerApplication.eventBus.on('documenterror', ({ reason }) => post({ error: reason }));
+    last = prompt;
+    post({ prompt });
+  }, 50);
+  window.addEventListener('keydown', (event) => {
+    if (event.key !== 'x' || !document.getElementById('passwordDialog').open) return;
+    event.preventDefault();
+    document.getElementById('password').value = 'x';
+    document.getElementById('passwordSubmit').click();
+  });
+})();";
 
 /// What the viewer's frame shows, posted once its text and annotations are there, and then each change of its open layer.
 /// The key `f` clicks its search button (`WebKit` turns off its Ctrl+F), `d` opens its document properties,
-/// `n` posts where its note is, and `w` how many device pixels wide the file's page is.
+/// `n` posts where its note is, `w` how many device pixels wide the file's page is, and `p` changes between the fit of a
+/// whole page and the first fit, of its width.
 const PDF_STATE: &str = r"(() => {
   if (location.protocol !== 'webkit-pdfjs-viewer:') return;
   const shown = (id) => document.getElementById(id)?.getClientRects().length > 0;
@@ -517,6 +542,10 @@ const PDF_STATE: &str = r"(() => {
     window.addEventListener('keydown', (event) => {
       if (event.key === 'f' && shown('viewFindButton')) document.getElementById('viewFindButton').click();
       if (event.key === 'd') pdfDocumentProperties.open();
+      if (event.key === 'p') {
+        const viewer = window.PDFViewerApplication.pdfViewer;
+        viewer.currentScaleValue = viewer.currentScaleValue === 'page-fit' ? 'page-width' : 'page-fit';
+      }
       if (event.key === 'w') {
         const { width } = document.querySelector('.page').getBoundingClientRect();
         window.webkit.messageHandlers.state.postMessage({ width: Math.round(width * devicePixelRatio) });
@@ -555,10 +584,10 @@ fn pdf_event<T>(fixture: &Fixture, what: &str, mut wanted: impl FnMut(&Event) ->
             Event::SchemeRequest(request) => fixture.engine.finish_scheme_request(
                 request.token,
                 SchemeResponse::Bytes {
-                    data: if request.uri == DAMAGED_PDF {
-                        b"%PDF-1.7\nnothing".to_vec()
-                    } else {
-                        crate::html_overlay::test_model::pdf()
+                    data: match request.uri.as_str() {
+                        DAMAGED_PDF => b"%PDF-1.7\nnothing".to_vec(),
+                        LOCKED_PDF => crate::html_overlay::test_model::locked_pdf(),
+                        _ => crate::html_overlay::test_model::pdf(),
                     },
                     mime: "application/pdf".to_owned(),
                 },
@@ -618,14 +647,24 @@ fn pdf_width(fixture: &Fixture, view: ViewId, wanted: impl Fn(f64) -> bool) -> f
     }
 }
 
-/// The page's zoom grows and shrinks the file as it does a web page, and a load at a zoom shows it at that zoom.
+/// The page's zoom grows and shrinks the file as it does a web page, and a load at a zoom shows it at that zoom. So
+/// does the fit of a whole page, which the height of the view limits.
 fn pdf_zoom(fixture: &Fixture, view: ViewId) {
     let actual = pdf_width(fixture, view, |width| width > 0.0);
     let at = |zoom: f64| {
         let expected = actual * zoom;
         move |width: f64| (width - expected).abs() <= expected * 0.02
     };
-    for zoom in [2.0, 0.5, 2.0] {
+    press(fixture, view, u32::from('p'));
+    let whole = pdf_width(fixture, view, |width| width < actual);
+    for zoom in [2.0, 0.5, 1.0] {
+        fixture.engine.set_zoom(view, zoom);
+        pdf_width(fixture, view, |width| {
+            (width - whole * zoom).abs() <= whole * zoom * 0.02
+        });
+    }
+    press(fixture, view, u32::from('p'));
+    for zoom in [1.0, 2.0, 0.5, 2.0] {
         fixture.engine.set_zoom(view, zoom);
         pdf_width(fixture, view, at(zoom));
     }
@@ -639,6 +678,26 @@ fn pdf_zoom(fixture: &Fixture, view: ViewId) {
     pdf_width(fixture, view, at(1.0));
 }
 
+/// A reader who cancels the password prompt, at once or after a wrong password, gets no report of an unreadable file.
+fn pdf_password(fixture: &Fixture, view: ViewId) {
+    let next = || {
+        pdf_event(fixture, "its password prompt", |event| match event {
+            Event::ScriptMessage(message) => message.body.clone(),
+            _ => None,
+        })
+    };
+    for (wrong, reason) in [(false, "No password given"), (true, "Incorrect Password")] {
+        fixture.engine.load(view, Load::Uri(LOCKED_PDF.to_owned()));
+        assert_eq!(next(), r#"{"prompt":"pdfjs-password-label"}"#);
+        if wrong {
+            press(fixture, view, u32::from('x'));
+            assert_eq!(next(), r#"{"prompt":"pdfjs-password-invalid"}"#);
+        }
+        press_escape(fixture, view);
+        assert_eq!(next(), format!(r#"{{"error":"{reason}"}}"#));
+    }
+}
+
 /// A file the viewer cannot read is reported.
 fn pdf_damaged(fixture: &Fixture, view: ViewId) {
     fixture.engine.load(view, Load::Uri(DAMAGED_PDF.to_owned()));
@@ -646,17 +705,35 @@ fn pdf_damaged(fixture: &Fixture, view: ViewId) {
     assert!(super::super::documents::unreadable_report(&report), "{report}");
 }
 
-/// `WebKit`'s own viewer shows a PDF page: its scripts stay off, nothing prints, saves or edits it, its link asks the
-/// policy, and an Esc is reported with the keyboard where the page starts and after a click into the viewer.
-fn pdf_page(fixture: &Fixture, session: SessionId) {
-    let source = ngterm_core::html::HtmlSource::Pdf {
-        path: "/not-read.pdf".to_owned(),
-    };
+/// The scripts a PDF page runs, with those that tell this test what its viewer shows.
+fn pdf_scripts(source: &ngterm_core::html::HtmlSource) -> Vec<UserScript> {
     let script = |source: String, world: Option<&str>, time| UserScript {
         source,
         time,
         world: world.map(str::to_owned),
         all_frames: true,
+    };
+    vec![
+        script(
+            super::super::documents::pdf_viewer_script(true),
+            None,
+            InjectionTime::Start,
+        ),
+        script(PDF_STATE.to_owned(), None, InjectionTime::End),
+        script(PDF_PROMPT.to_owned(), None, InjectionTime::End),
+        script(
+            super::super::documents::pdf_renderer(source).unwrap(),
+            Some(super::super::documents::WORLD),
+            InjectionTime::End,
+        ),
+    ]
+}
+
+/// `WebKit`'s own viewer shows a PDF page: its scripts stay off, nothing prints, saves or edits it, its link asks the
+/// policy, and an Esc is reported with the keyboard where the page starts and after a click into the viewer.
+fn pdf_page(fixture: &Fixture, session: SessionId) {
+    let source = ngterm_core::html::HtmlSource::Pdf {
+        path: "/not-read.pdf".to_owned(),
     };
     let view = fixture.engine.create_view(ViewSpec {
         session,
@@ -666,19 +743,7 @@ fn pdf_page(fixture: &Fixture, session: SessionId) {
             scale: 1.0,
         },
         settings: Settings::overlay(true),
-        scripts: vec![
-            script(
-                super::super::documents::pdf_viewer_script(true),
-                None,
-                InjectionTime::Start,
-            ),
-            script(PDF_STATE.to_owned(), None, InjectionTime::End),
-            script(
-                super::super::documents::pdf_renderer(&source).unwrap(),
-                Some(super::super::documents::WORLD),
-                InjectionTime::End,
-            ),
-        ],
+        scripts: pdf_scripts(&source),
         message_handlers: vec![
             MessageHandler {
                 name: "state".to_owned(),
@@ -727,6 +792,7 @@ fn pdf_page(fixture: &Fixture, session: SessionId) {
     press_escape(fixture, view);
     let report = pdf_message(fixture, super::super::text_page::HANDLER);
     assert!(super::super::documents::escape_report(&report), "{report}");
+    pdf_password(fixture, view);
     pdf_damaged(fixture, view);
     fixture.engine.close_view(view);
 }

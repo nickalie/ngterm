@@ -25,15 +25,20 @@
         return false;
       },
     });
-    for (const [side, shown] of [['clientWidth', 'innerWidth'], ['clientHeight', 'innerHeight']]) {
+    for (const [side, start, shown] of [
+      ['clientWidth', 'offsetLeft', 'innerWidth'],
+      ['clientHeight', 'offsetTop', 'innerHeight'],
+    ]) {
       const { get } = Object.getOwnPropertyDescriptor(Element.prototype, side);
       Object.defineProperty(container, side, {
         get() {
           const size = get.call(container);
           if (!fits) return size;
           fits = side === 'clientWidth';
-          // the container has a least width, which a zoomed window can be under
-          return Math.min(size, window[shown]) * (outerWidth / innerWidth);
+          // the toolbar and the sidebar before the container keep their CSS size at each zoom, and the container has a
+          // least width, which a zoomed window can be under
+          const before = container[start];
+          return Math.min(before + size, window[shown]) * (outerWidth / innerWidth) - before;
         },
       });
     }
@@ -41,7 +46,8 @@
   const started = ({ pdfViewer, eventBus }) => {
     fitAtActualSize(pdfViewer);
     eventBus.on('documenterror', ({ reason }) => {
-      if (reason !== 'PasswordPrompt cancelled.') window.dispatchEvent(new Event('ngterm-pdf-unreadable'));
+      // a cancelled password prompt ends with the reason that opened it
+      if (!['No password given', 'Incorrect Password'].includes(reason)) window.dispatchEvent(new Event('ngterm-pdf-unreadable'));
     });
   };
   const name = 'PDFViewerApplicationOptions';

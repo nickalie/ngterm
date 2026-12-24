@@ -116,8 +116,9 @@ def test_esc_closes_the_find_bar_of_a_pdf_page_before_the_page(ctl, ui):
 
 @pytest.mark.covers("ui:htmlOverlay.page", "font.inc", "font.dec", "font.reset", "field:tree.session.htmlOverlays")
 def test_the_page_zoom_grows_and_shrinks_the_file_of_a_pdf_page(ctl, ui):
-    # a box 60 of the 300 points wide stays inside the page at each zoom
-    sid = _open(ctl, ui, _pdf(ctl.instance.root / "zoom.pdf", "1 0 0 rg 120 700 60 180 re f"))
+    # a box of 90 or 60 of the 300 points stays inside the page at each zoom
+    path = _pdf(ctl.instance.root / "zoom.pdf", "1 0 0 rg 105 700 90 180 re f")
+    sid = _open(ctl, ui, path)
 
     def width():
         box = _red_box(ui)
@@ -145,6 +146,9 @@ def test_the_page_zoom_grows_and_shrinks_the_file_of_a_pdf_page(ctl, ui):
         grown = zoom()
         assert grown > 1
         shows(grown)
+        # only the reloaded file has the narrower box
+        _pdf(path, "1 0 0 rg 120 700 60 180 re f")
+        actual *= 60 / 90
         assert_ok(ctl.request("session.overlay.reload", sid))
         shows(grown)
         ui.press("ctrl+0")

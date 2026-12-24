@@ -71,6 +71,8 @@ struct PageState {
     load: LoadTracker,
     /// The address of the document a browsing page shows; `None` until its first commit.
     shown_url: Option<Url>,
+    /// The address of the document that committed last, which a load does not change before its own commit.
+    committed_url: Option<Url>,
     /// A granted page's grant as a real path, which the scheme's reads are served from.
     grant_root: Option<policy::GrantRoot>,
     storage_failure: Option<String>,
@@ -180,6 +182,7 @@ impl Page {
                 applied_revision: overlay.reload_revision,
                 load: LoadTracker::default(),
                 shown_url: None,
+                committed_url: None,
                 grant_root: None,
                 storage_failure,
                 failure_reported: false,
@@ -710,7 +713,8 @@ impl Page {
                 return;
             }
             state.load.handle(&LoadEvent::Committed);
-            state.shown_url = web;
+            state.shown_url.clone_from(&web);
+            state.committed_url = web;
         }
         files::reject(self, self.files.document_changed());
         self.report_page();
@@ -745,8 +749,16 @@ impl Page {
         self.report_outcome(outcome);
     }
 
-    /// The PDF viewer could not read the page's file: only its start was checked before the load.
+    /// The PDF viewer could not read the page's file: only its start was checked before the load. A document that a newer
+    /// load overtook can still report, which changes nothing.
     fn viewer_failed(&self) {
+        let generation = self.state.borrow().committed_url.as_ref().and_then(|url| {
+            let (_, generation) = url.path().rsplit_once('/')?;
+            generation.parse().ok()
+        });
+        if !generation.is_some_and(|generation| self.document_generation.current(generation)) {
+            return;
+        }
         let source = self.overlay().source;
         if let HtmlSource::Pdf { path }
         | HtmlSource::Replica {
@@ -2404,8 +2416,8 @@ mod tests {
 
     /// A file with a PDF signature the viewer cannot read fails its page, whose load the engine still finishes; no other
     /// viewer page takes that report.
-    #[test]
-    fn a_pdf_page_fails_when_its_viewer_cannot_read_the_file() {
+    #[gpui_kit::test]
+    fn a_pdf_page_fails_when_its_viewer_cannot_read_the_file(cx: &mut TestAppContext) {
         let path = "/broken.pdf".to_owned();
         let replica = HtmlSource::Replica {
             path: path.clone(),
@@ -2415,17 +2427,74 @@ mod tests {
         let failure = Some("unreadable pdf file: /broken.pdf");
         for (source, error) in [(HtmlSource::Pdf { path }, failure), (replica, failure), (image, None)] {
             let (page, _, mut model) = model_page(&overlay(source.clone()));
-            page.load_event(&LoadEvent::Started);
-            page.bridge_message(&ScriptMessage {
-                body: Some(r#"{"unreadable":true}"#.to_owned()),
-                ..escape_report(&page)
+            cx.update(|cx| {
+                start_pdf(&page, cx);
+                progress(&page, ngterm_wpe_client::LoadEvent::Committed, cx);
+                page.bridge_message(&unreadable_report(&page));
+                progress(&page, ngterm_wpe_client::LoadEvent::Finished, cx);
             });
-            page.load_event(&LoadEvent::Finished);
             model.drain();
             let shown = model.overlay();
             assert_eq!(shown.load_error.as_deref(), error, "{source:?}");
             assert_eq!(shown.load_state == HtmlLoadState::Failed, error.is_some(), "{source:?}");
         }
+    }
+
+    /// The page's file as a new load the engine started.
+    fn start_pdf(page: &Page, cx: &mut App) {
+        let generation = page.document_generation.next();
+        let file = super::super::documents::StagedFile {
+            mime_type: pdf_page::MIME.to_owned(),
+            bytes: b"%PDF-1.7".to_vec(),
+        };
+        page.document_loaded(generation, Ok(Built::Pdf(file)));
+        let shown = EngineState {
+            uri: Some(format!("{REPLICA_SCHEME}://{}/pdf/{generation}", page.id())),
+            ..Default::default()
+        };
+        let view = page.view_id().unwrap();
+        page.event(&Event::Page { view, page: shown }, cx);
+        progress(page, ngterm_wpe_client::LoadEvent::Started, cx);
+    }
+
+    fn unreadable_report(page: &Page) -> ScriptMessage {
+        ScriptMessage {
+            body: Some(r#"{"unreadable":true}"#.to_owned()),
+            ..escape_report(page)
+        }
+    }
+
+    /// The document on screen can still scan its file when a reload starts: its late report fails no newer load, and
+    /// does not replace the reason of a reload that failed.
+    #[gpui_kit::test]
+    fn a_late_unreadable_report_leaves_the_newer_load_of_a_pdf_page_alone(cx: &mut TestAppContext) {
+        let (page, _, mut model) = model_page(&overlay(HtmlSource::Pdf {
+            path: "/not-read.pdf".to_owned(),
+        }));
+        cx.update(|cx| {
+            start_pdf(&page, cx);
+            progress(&page, ngterm_wpe_client::LoadEvent::Committed, cx);
+            progress(&page, ngterm_wpe_client::LoadEvent::Finished, cx);
+            start_pdf(&page, cx);
+            page.bridge_message(&unreadable_report(&page));
+        });
+        let address = page.state.borrow().engine.uri.clone().unwrap();
+        assert!(matches!(page.serve_staged(&address), SchemeResponse::Bytes { .. }));
+        cx.update(|cx| {
+            progress(&page, ngterm_wpe_client::LoadEvent::Committed, cx);
+            progress(&page, ngterm_wpe_client::LoadEvent::Finished, cx);
+        });
+        model.drain();
+        assert_eq!(model.overlay().load_state, HtmlLoadState::Loaded);
+
+        let failed = page.document_generation.next();
+        page.document_loaded(failed, Err("not a pdf file: /not-read.pdf".to_owned()));
+        page.bridge_message(&unreadable_report(&page));
+        model.drain();
+        assert_eq!(
+            model.overlay().load_error.as_deref(),
+            Some("not a pdf file: /not-read.pdf")
+        );
     }
 
     /// The viewer is a page of scripts, so the engine runs them though the page's own stay off; ngterm's go into its
