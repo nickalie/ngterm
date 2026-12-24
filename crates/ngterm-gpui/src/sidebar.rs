@@ -43,7 +43,7 @@ use ngterm_core::remote::catalog::RemoteCloseQuestion;
 use ngterm_core::sidebar_actions::SidebarAction;
 use uuid::Uuid;
 
-pub use self::look::Look;
+pub use self::look::{Look, TopLevel};
 pub use self::rows::{RowGroup, RowKind, RowSearch, SidebarRow};
 
 use self::context::SidebarContext;
@@ -334,6 +334,9 @@ impl Sidebar {
         let open = self.expansion.sync(store, layout).clone();
         self.look.flat = layout.is_some_and(|layout| layout != FlaggedViewLayout::Tree);
         let rows = rows::rows(store, &open, RowSettings { settings: &settings });
+        if self.look.top_level == TopLevel::Aligned && rows.iter().any(SidebarRow::is_top_level_parent) {
+            self.look.top_level = TopLevel::InsetByParent;
+        }
         store.note_sidebar_expansion(open.workspaces);
         self.context = SidebarContext::take(store, &settings, tint_placement);
         let selected = store.selected_session_id();

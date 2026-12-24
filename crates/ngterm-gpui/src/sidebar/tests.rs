@@ -1448,6 +1448,33 @@ fn the_row_menu_and_the_footers_add_session_menu_run_their_items(cx: &mut TestAp
     );
 }
 
+/// Upstream's footer add-session fix: `AppKit` moved the menu to another display when it did not fit under its button.
+/// This menu is a part of its window, and near the window's bottom edge it opens inside that window, over the button.
+#[gpui_kit::test]
+fn the_footers_add_session_menu_opens_inside_its_window(cx: &mut TestAppContext) {
+    let (library, _) = library();
+    let (_h, cx) = harness(cx, library, AppSettings::default());
+    cx.activate_a11y();
+    let button = bounds(cx, "add-session");
+    cx.simulate_click(button.center(), Modifiers::default());
+    cx.run_until_parked();
+    let tree = cx.a11y_tree_update().expect("the window sent its accessibility tree");
+    let (_, menu) = tree
+        .nodes
+        .iter()
+        .find(|(_, node)| node.role() == gpui_kit::Role::Menu)
+        .expect("the open menu");
+    let menu = menu.bounds().expect("the menu is laid out");
+    let (window, scale) = cx.update(|window, _| (window.viewport_size(), f64::from(window.scale_factor())));
+    let edge = |length: Pixels| f64::from(length) * scale;
+    assert!(menu.x0 >= 0.0 && menu.y0 >= 0.0, "{menu:?}");
+    assert!(
+        menu.x1 <= edge(window.width) && menu.y1 <= edge(window.height),
+        "{menu:?} in {window:?}"
+    );
+    assert!(menu.y0 < edge(button.top()), "{menu:?} opens over {button:?}");
+}
+
 /// The tint palette: `AppKit`'s system colors, the dark variant on a dark chrome.
 #[test]
 fn a_tint_takes_the_system_color_of_the_chromes_side() {
@@ -2638,6 +2665,93 @@ fn a_row_added_while_a_rename_is_open_keeps_the_edit(cx: &mut TestAppContext) {
     assert_eq!(h.store().session(u).unwrap().display_name(), "build");
 }
 
+/// Upstream's `FlaggedSidebarInPlaceEditTests` (#1135): a flag change and a close elsewhere in each flagged list leave
+/// the open rename of another row in place, and Enter commits it.
+#[gpui_kit::test]
+fn a_rename_in_each_flagged_list_survives_a_flag_change_and_a_close(cx: &mut TestAppContext) {
+    for layout in [
+        FlaggedViewLayout::Flat,
+        FlaggedViewLayout::Plain,
+        FlaggedViewLayout::Tree,
+    ] {
+        let (mut library, window) = library();
+        let store = library.store_mut(window).unwrap();
+        let flagged: Vec<Uuid> = store.sessions().map(ngterm_core::model::Session::id).collect();
+        for id in &flagged {
+            store.set_flag(true, *id);
+        }
+        let last = store.add_session(store.workspaces()[0].id(), NewSession::at_cwd("/last"));
+        store.set_sidebar_mode(SidebarMode::Flagged);
+        let settings = AppSettings {
+            flagged_view_layout: Some(layout.raw().to_owned()),
+            ..AppSettings::default()
+        };
+        let mut app = cx.new_app();
+        let (mut h, cx) = harness(&mut app, library, settings);
+        let [u, srv, var] = flagged[..] else {
+            panic!("the library's three sessions: {flagged:?}")
+        };
+        begin_rename(&h, cx, u);
+        h.settle(cx);
+        cx.simulate_input("build");
+        h.store_mut().set_flag(false, srv);
+        h.store_mut().set_flag(true, last.unwrap());
+        h.store_mut().close_session(var);
+        h.settle(cx);
+        assert_eq!(
+            editing(&h, cx),
+            (Some(u), Some("build".to_owned())),
+            "{layout:?}: the edit stays"
+        );
+        let sessions: Vec<String> = h.names(cx).into_iter().filter(|name| name.starts_with("s:")).collect();
+        assert_eq!(
+            sessions.len(),
+            2,
+            "{layout:?}: the renamed row and the new flag: {sessions:?}"
+        );
+        cx.simulate_keystrokes("enter");
+        h.settle(cx);
+        assert_eq!(h.store().session(u).unwrap().display_name(), "build", "{layout:?}");
+        assert_eq!(editing(&h, cx), (None, None), "{layout:?}");
+    }
+}
+
+/// Upstream's `testPromotedCompanionReloadsItsFlaggedRow` (#1135): a companion made a top-level session reads by its
+/// own name in the flat list, and no more as a companion.
+#[gpui_kit::test]
+fn a_promoted_companions_flagged_row_no_longer_reads_as_a_companion(cx: &mut TestAppContext) {
+    let (library, _, companions) = library_with_companions(&["log"]);
+    let settings = AppSettings {
+        flagged_view_layout: Some(FlaggedViewLayout::Flat.raw().to_owned()),
+        ..AppSettings::default()
+    };
+    let (mut h, cx) = harness(cx, library, settings);
+    h.store_mut().set_flag(true, companions[0]);
+    h.store_mut().set_sidebar_mode(SidebarMode::Flagged);
+    h.settle(cx);
+    cx.activate_a11y();
+    let row = |cx: &mut VisualTestContext| {
+        let tree = cx.a11y_tree_update().expect("the window sent its accessibility tree");
+        let (_, node) = tree
+            .nodes
+            .iter()
+            .find(|(_, node)| node.author_id() == Some("session-row"))
+            .expect("the flagged row");
+        (node.label().map(str::to_owned), node.value().map(str::to_owned))
+    };
+    assert_eq!(row(cx).0.as_deref(), Some("companion"));
+    h.store_mut()
+        .promote_companion(companions[0], ngterm_core::model::CompanionPromotion::AfterOwnGroup)
+        .unwrap();
+    h.settle(cx);
+    let (label, value) = row(cx);
+    assert!(
+        label.is_some_and(|label| label.starts_with("log")),
+        "named after itself"
+    );
+    assert_eq!(value, None);
+}
+
 /// Upstream's `testCollapsingTheRenamedRowsWorkspaceKeepsTheTypedName`: a fold that takes the renamed row away ends the
 /// edit, renaming the row it began on.
 #[gpui_kit::test]
@@ -2909,10 +3023,19 @@ fn a_hover_that_moves_on_before_the_delay_opens_nothing(cx: &mut TestAppContext)
 // MARK: - workspace chevrons (#909: upstream's `SidebarRowIndentTests`, `SidebarWorkspaceExpansionMenuTests`)
 
 fn chevrons_hidden(hidden: bool) -> ngterm_core::settings_model::SettingsChange {
-    use ngterm_core::persist::settings::InterfaceElement;
+    element_hidden(
+        ngterm_core::persist::settings::InterfaceElement::WorkspaceChevrons,
+        hidden,
+    )
+}
+
+fn element_hidden(
+    element: ngterm_core::persist::settings::InterfaceElement,
+    hidden: bool,
+) -> ngterm_core::settings_model::SettingsChange {
     use ngterm_core::settings_model::{InterfaceChange, SettingsChange};
     SettingsChange::Interface(InterfaceChange::ElementVisible {
-        element: InterfaceElement::WorkspaceChevrons,
+        element,
         visible: !hidden,
     })
 }
@@ -3037,6 +3160,110 @@ fn a_top_level_row_leaves_its_disclosure_room_and_indents_its_companion_one_leve
         for look in [&shown, &hidden] {
             assert_eq!(lead_of(&companion, look) - lead_of(&plain, look), indent, "{density:?}");
         }
+    }
+}
+
+/// [`library`] with the top-level session "top" selected and its workspaces folded, so its icon is the only session
+/// icon.
+fn library_with_a_top_level_session() -> (WindowLibrary, Uuid) {
+    let (mut library, window) = library();
+    let store = library.store_mut(window).unwrap();
+    let root = store.root_workspace_id().unwrap();
+    let top = store.add_session(root, NewSession::at_cwd("/top")).unwrap();
+    store.rename_session(top, "top");
+    let named: Vec<Uuid> = store
+        .workspaces()
+        .iter()
+        .map(ngterm_core::model::Workspace::id)
+        .filter(|id| *id != root)
+        .collect();
+    for id in named {
+        store.set_workspace_expanded(id, false);
+    }
+    store.select_session(Some(top));
+    (library, top)
+}
+
+/// Upstream's `SidebarRowIndentTests` for #1178: while a workspace glyph is hidden, a top-level session's icon sits
+/// under the first glyph a workspace row still shows, and its selection pill starts ahead of that icon.
+#[gpui_kit::test]
+fn a_top_level_session_lines_up_with_the_first_visible_glyph_of_a_workspace_row(cx: &mut TestAppContext) {
+    use ngterm_core::persist::settings::{InterfaceElement, SidebarDensity};
+    let (library, top) = library_with_a_top_level_session();
+    let (mut h, cx) = harness(cx, library, AppSettings::default());
+    let two = h.id_of("two", cx);
+    let disclosure: &'static str = Box::leak(format!("disclosure:{two}").into_boxed_str());
+    for density in [SidebarDensity::Default, SidebarDensity::Compact] {
+        h.state
+            .core
+            .update_settings(|settings| settings.sidebar_density = Some(density.raw().to_owned()));
+        for (chevrons, icons, first) in [
+            (true, false, disclosure),
+            (false, true, "workspace-icon"),
+            (false, false, "name:two"),
+        ] {
+            let hide = |element, visible: bool| element_hidden(element, !visible);
+            h.state
+                .core
+                .change_settings(hide(InterfaceElement::WorkspaceChevrons, chevrons));
+            h.state
+                .core
+                .change_settings(hide(InterfaceElement::WorkspaceIcons, icons));
+            h.settle(cx);
+            let case = format!("{density:?}, chevrons {chevrons}, icons {icons}");
+            let icon = bounds(cx, "session-icon");
+            assert!(near(icon.left(), bounds(cx, first).left()), "{case}: {icon:?}");
+            let (row, pill) = (row_bounds(&h, top, cx), bounds(cx, "selection-pill"));
+            assert!(near(pill.left(), icon.left() - px(6.)), "{case}: {pill:?} at {icon:?}");
+            assert!(pill.left() > row.left() && pill.right() < row.right(), "{case}: whole");
+        }
+        for element in [InterfaceElement::WorkspaceChevrons, InterfaceElement::WorkspaceIcons] {
+            h.state.core.change_settings(element_hidden(element, false));
+        }
+        h.settle(cx);
+        let (icon, pill) = (bounds(cx, "session-icon"), bounds(cx, "selection-pill"));
+        assert!(
+            near(icon.left() - bounds(cx, disclosure).left(), px(look::DISCLOSURE)),
+            "{density:?}: both glyphs shown keep the room of a parent's triangle"
+        );
+        assert!(near(
+            pill.left(),
+            row_bounds(&h, top, cx).left() + px(look::PILL_INSET_X)
+        ));
+    }
+}
+
+/// Upstream's `isAlignedTopLevelLeaf`: a top-level parent keeps its triangle whole in its pill, and its siblings stay
+/// in its column, so none of them reads as its parent.
+#[gpui_kit::test]
+fn a_top_level_parent_keeps_the_top_level_column_while_a_glyph_is_hidden(cx: &mut TestAppContext) {
+    use ngterm_core::persist::settings::InterfaceElement;
+    let (mut library, top) = library_with_a_top_level_session();
+    let window = library.active_window_id().unwrap();
+    let store = library.store_mut(window).unwrap();
+    let root = store.root_workspace_id().unwrap();
+    let leaf = store.add_session(root, NewSession::at_cwd("/leaf")).unwrap();
+    store.rename_session(leaf, "leaf");
+    let options = ngterm_core::model::CompanionOptions {
+        name: Some("log".to_owned()),
+        select: false,
+        ..ngterm_core::model::CompanionOptions::default()
+    };
+    store.add_companion(top, options, "/home/u").unwrap();
+    store.select_session(Some(top));
+    let (mut h, cx) = harness(cx, library, AppSettings::default());
+    let triangle: &'static str = Box::leak(format!("disclosure:{top}").into_boxed_str());
+    for element in [InterfaceElement::WorkspaceChevrons, InterfaceElement::WorkspaceIcons] {
+        h.state.core.change_settings(element_hidden(element, true));
+        h.settle(cx);
+        let (triangle, pill) = (bounds(cx, triangle), bounds(cx, "selection-pill"));
+        assert!(pill.left() < triangle.left(), "{element:?}: {triangle:?} in {pill:?}");
+        assert!(triangle.right() <= bounds(cx, "name:top").left(), "{element:?}");
+        assert!(
+            near(bounds(cx, "name:leaf").left(), bounds(cx, "name:top").left()),
+            "{element:?}: siblings line up"
+        );
+        h.state.core.change_settings(element_hidden(element, false));
     }
 }
 

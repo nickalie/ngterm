@@ -36,7 +36,8 @@ use uuid::Uuid;
 use super::drag::{DragPayload, DropView, Highlight};
 use super::look::{
     BADGE_FONT_SIZE, BADGE_GAP, BADGE_HEIGHT, BADGE_RED, BADGE_TEXT_ROOM, CONTENT_INSET, DISCLOSURE, DIVIDER_HANDLE,
-    FOOTER_BUTTON, FOOTER_GAP, FOOTER_PADDING, GAP, Look, PILL_INSET_X, PILL_RADIUS, color,
+    EDGE_PILL_INSET_X, FOOTER_BUTTON, FOOTER_GAP, FOOTER_PADDING, GAP, Look, PILL_INSET_X, PILL_RADIUS, TopLevel,
+    color,
 };
 use super::rows::{CompanionStatus, badge_text};
 use super::{
@@ -204,9 +205,9 @@ impl Sidebar {
             .pl(px(look.content_left()))
             .pr(px(CONTENT_INSET))
             .text_color(look.text(selected))
-            .when(selected, |element| element.child(pill(look.pill(key), &look)))
+            .when(selected, |element| element.child(pill(look.pill(key), row, &look)))
             .when(cursor_shown && row.search.cursor, |element| {
-                element.child(cursor_ring(&look))
+                element.child(cursor_ring(row, &look))
             })
             .when(row.search.context, |element| element.opacity(CONTEXT_ALPHA))
             .child(self.row_content(row, selected, window, cx))
@@ -508,7 +509,7 @@ impl Sidebar {
         let marker = match self.drag.highlight? {
             Highlight::OnRow(on) if on == index => div()
                 .absolute()
-                .left(px(self.look.pill_left()))
+                .left(px(pill_left(&self.rows[index], &self.look)))
                 .right(px(PILL_INSET_X))
                 .top(px(self.look.metrics().pill_inset_y))
                 .bottom(px(self.look.metrics().pill_inset_y))
@@ -747,12 +748,12 @@ fn footer_button(id: &'static str, glyph: Glyph, hint: &'static str, look: &Look
 }
 
 /// The selection pill behind a selected row, inset by the density's.
-fn pill(fill: Hsla, look: &Look) -> impl IntoElement {
+fn pill(fill: Hsla, row: &SidebarRow, look: &Look) -> impl IntoElement {
     let inset_y = look.metrics().pill_inset_y;
     div()
         .debug_selector(|| "selection-pill".to_owned())
         .absolute()
-        .left(px(look.pill_left()))
+        .left(px(pill_left(row, look)))
         .right(px(PILL_INSET_X))
         .top(px(inset_y))
         .bottom(px(inset_y))
@@ -797,7 +798,8 @@ fn leading_icon(row: &SidebarRow, color: Hsla) -> gpui_kit::Stateful<gpui_kit::D
 /// disclosure's width so a companion parent's still fits whole ahead of its glyph at either density. A top-level
 /// session in a tree starts one disclosure in, so a parent's triangle fits inside its pill ahead of its glyph
 /// (upstream's `rootBlockShift`): left of a workspace's sessions at the default density, level with them at the
-/// compact density or while the chevrons are hidden.
+/// compact density or while the chevrons are hidden. While a workspace glyph is hidden and no top-level session is a
+/// parent, it starts under the first visible glyph of a workspace row ([`TopLevel::Aligned`], #1178).
 pub(super) fn row_lead(row: &SidebarRow, look: &Look) -> f32 {
     let indent = look.metrics().nested_indent;
     let shift = if look.chevrons { 0.0 } else { indent - DISCLOSURE };
@@ -806,10 +808,25 @@ pub(super) fn row_lead(row: &SidebarRow, look: &Look) -> f32 {
     match row.kind {
         RowKind::Workspace { .. } if !look.chevrons => 0.0,
         RowKind::Workspace { .. } => indent,
-        RowKind::Session { nested: false, .. } if look.flat => 0.0,
+        RowKind::Session { nested: false, .. } if look.flat || look.top_level == TopLevel::Aligned => 0.0,
         RowKind::Session { nested: false, .. } => DISCLOSURE + levels * indent,
         RowKind::Session { .. } => levels * indent - shift,
     }
+}
+
+/// Where a row's selection pill (and the search ring, the drop frame) starts: the row's edge in the flat lists, which
+/// have no strip to leave room for, and farther out for a row whose first glyph sits at the edge of the tree
+/// (upstream's `selectionMinX`).
+pub(super) fn pill_left(row: &SidebarRow, look: &Look) -> f32 {
+    if look.flat {
+        return 0.0;
+    }
+    let at_the_edge = match (row.kind, row.group()) {
+        (RowKind::Workspace { .. }, _) => false,
+        (_, RowGroup::Parent { .. }) if !look.chevrons => true,
+        _ => row.depth() == 0 && look.top_level != TopLevel::Inset,
+    };
+    if at_the_edge { EDGE_PILL_INSET_X } else { PILL_INSET_X }
 }
 
 /// A folded parent's companion marker (upstream's `companionMarker`): beside the parent's own status glyph, in the most
@@ -972,12 +989,12 @@ impl Sidebar {
 }
 
 /// The ring around the match the search field's Return opens, over the selection pill where the two meet.
-fn cursor_ring(look: &Look) -> impl IntoElement {
+fn cursor_ring(row: &SidebarRow, look: &Look) -> impl IntoElement {
     let inset_y = look.metrics().pill_inset_y;
     div()
         .debug_selector(|| "search-cursor".to_owned())
         .absolute()
-        .left(px(look.pill_left()))
+        .left(px(pill_left(row, look)))
         .right(px(PILL_INSET_X))
         .top(px(inset_y))
         .bottom(px(inset_y))

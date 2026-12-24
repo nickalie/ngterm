@@ -124,6 +124,19 @@ impl SidebarRow {
         }
     }
 
+    /// Whether the row is a top-level session that draws a triangle for its companions.
+    #[must_use]
+    pub fn is_top_level_parent(&self) -> bool {
+        matches!(
+            self.kind,
+            RowKind::Session {
+                nested: false,
+                group: RowGroup::Parent { .. },
+                ..
+            }
+        )
+    }
+
     /// The workspace a session row sits in; `None` for a workspace row.
     #[must_use]
     pub fn kind_workspace(&self) -> Option<Uuid> {

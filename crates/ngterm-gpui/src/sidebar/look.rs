@@ -22,6 +22,8 @@ const ROW_PADDING: f32 = 13.0;
 /// The selection pill's inset from the row's edges and its corner radius (upstream's `SidebarRowView.drawBackground`).
 /// The vertical inset is the default density's ([`Metrics::pill_inset_y`]).
 pub const PILL_INSET_X: f32 = 8.0;
+/// The pill's inset where the row's first glyph sits at the edge of the tree (upstream's `edgePillOverhang`).
+pub const EDGE_PILL_INSET_X: f32 = PILL_INSET_X - 4.0;
 const PILL_INSET_Y: f32 = 1.5;
 pub const PILL_RADIUS: f32 = 7.0;
 /// The content's inset from the row's edges: inside the pill, the icon two points in.
@@ -96,6 +98,18 @@ impl Metrics {
     }
 }
 
+/// Where the top-level sessions of a tree start (upstream's `alignsTopLevelLeaves` and `isAlignedTopLevelLeaf`).
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub enum TopLevel {
+    /// One disclosure in: workspace rows show their chevron and their icon.
+    #[default]
+    Inset,
+    /// One disclosure in, with an edge pill: a workspace glyph is hidden, but a top-level parent draws its triangle.
+    InsetByParent,
+    /// Under the first visible glyph of a workspace row: a workspace glyph is hidden.
+    Aligned,
+}
+
 /// The sidebar's colors, text size, row spacing and the weight of its workspace names.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct Look {
@@ -107,6 +121,7 @@ pub struct Look {
     pub chevrons: bool,
     /// The list is the flat or plain flagged list (upstream's `listsSessionsFlat`): no workspace rows, no strip.
     pub flat: bool,
+    pub top_level: TopLevel,
 }
 
 impl Default for Look {
@@ -118,30 +133,31 @@ impl Default for Look {
             workspace_weight: SidebarWorkspaceWeight::Medium,
             chevrons: true,
             flat: false,
+            top_level: TopLevel::Inset,
         }
     }
 }
 
 impl Look {
     /// The look of the chrome's `colors` (the window's, [`crate::chrome::current`]) under `settings`: the rows' text
-    /// size, density, the weight of the workspace names and whether workspace rows show their chevron.
+    /// size, density, the weight of the workspace names and which glyphs workspace rows show.
     #[must_use]
     pub fn of(colors: ChromeColors, settings: &AppSettings) -> Self {
+        let chevrons = !settings.is_interface_element_hidden(InterfaceElement::WorkspaceChevrons);
+        let icons = !settings.is_interface_element_hidden(InterfaceElement::WorkspaceIcons);
         Self {
             colors,
             font_size: font_size(settings.sidebar_font_size),
             density: settings.effective_sidebar_density(),
             workspace_weight: settings.effective_sidebar_workspace_weight(),
-            chevrons: !settings.is_interface_element_hidden(InterfaceElement::WorkspaceChevrons),
+            chevrons,
             flat: false,
+            top_level: if chevrons && icons {
+                TopLevel::Inset
+            } else {
+                TopLevel::Aligned
+            },
         }
-    }
-
-    /// Where a row's selection pill (and the search ring, the drop frame) starts: the row's edge in the flat lists,
-    /// which have no strip to leave room for (upstream's `selectionMinX`).
-    #[must_use]
-    pub fn pill_left(&self) -> f32 {
-        if self.flat { 0.0 } else { PILL_INSET_X }
     }
 
     /// The row content's leading inset.
