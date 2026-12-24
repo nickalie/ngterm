@@ -884,11 +884,9 @@ fn a_skipped_rc_file_alone_makes_the_install_a_warning() {
     let clean = Home::new();
     let outcome = clean.install_hooks(&no_opencode(&clean), None);
     assert!(outcome.rcs_skipped.is_empty() && !outcome.is_warning());
-    assert!(
-        outcome
-            .text()
-            .contains("The source line was added to ~/.zshrc, ~/.bashrc (and")
-    );
+    assert!(outcome.text().contains(
+        "\nThe source line is in ~/.zshrc and ~/.bashrc (and ~/.config/fish/config.fish if ~/.config/fish exists).\n"
+    ));
     assert!(!outcome.text().contains("Except"));
 }
 

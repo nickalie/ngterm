@@ -41,11 +41,11 @@ windows-sys = { workspace = true, features = ["Win32_Foundation", "Win32_System_
 [dev-dependencies]
 # the fake terminals a model's panes hold in the layout tests
 ngterm-host = { workspace = true, features = ["fakes"] }
+# the terminal an install runs in; on Windows, the pseudo console whose Ctrl+C ends the lifecycle tests' server
+ngterm-pty.workspace = true
 tempfile.workspace = true
 
 [target.'cfg(windows)'.dev-dependencies]
-# the lifecycle tests run the server on a pseudo console, whose Ctrl+C ends it
-ngterm-pty.workspace = true
 # the console-signal tests' pseudo consoles and the children started on them
 windows-sys = { workspace = true, features = ["Win32_Foundation", "Win32_Security", "Win32_System_Console", "Win32_System_Threading"] }
 

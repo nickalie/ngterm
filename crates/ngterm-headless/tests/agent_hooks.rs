@@ -5,6 +5,8 @@ use std::fs;
 use std::io;
 use std::path::{Path, PathBuf};
 use std::process::Command;
+#[cfg(unix)]
+use std::time::{Duration, Instant};
 
 use ngterm_core::state_lock::StateDirectoryLock;
 #[cfg(unix)]
@@ -117,6 +119,51 @@ fn the_interrupt_hook_follows_the_login_shells_claude_code() {
             "{version}: {report}"
         );
     }
+}
+
+/// Whether `command`, the foreground program of a new terminal, succeeds within a minute: one that job control stopped
+/// does not.
+#[cfg(unix)]
+fn succeeds_in_a_terminal(command: &ngterm_pty::Command) -> io::Result<bool> {
+    let ngterm_pty::Spawned { master, mut child } = ngterm_pty::spawn(command, ngterm_pty::Size::cells(24, 80))?;
+    let discard = Box::new(|_: &[u8]| Vec::new());
+    let actor = ngterm_pty::Actor::spawn(ngterm_pty::ActorConfig::new("agent-hooks", master, discard))?;
+    let deadline = Instant::now() + Duration::from_mins(1);
+    let mut status = child.try_wait()?;
+    while status.is_none() && Instant::now() < deadline {
+        std::thread::sleep(Duration::from_millis(20));
+        status = child.try_wait()?;
+    }
+    child.killer().kill_tree()?;
+    actor.shutdown();
+    Ok(status.is_some_and(|status| status.success()))
+}
+
+/// The probes run at once, and an interactive bash that finds another in the terminal's foreground stops its whole
+/// process group: each has to run without the installer's terminal.
+#[cfg(unix)]
+#[test]
+fn an_install_in_a_terminal_outlives_the_job_control_of_a_bash_login_shell() {
+    let dir = tempfile::tempdir().unwrap();
+    let (home, probes) = (dir.path().join("home"), dir.path().join("probes"));
+    fs::create_dir_all(&home).unwrap();
+    let shell = dir.path().join("login-shell");
+    let script = format!(
+        "#!/bin/sh\nif (: </dev/tty) 2>/dev/null; then echo terminal; else echo none; fi >>'{}'\nexec bash \"$@\"\n",
+        probes.display()
+    );
+    write_executable(&shell, &script).unwrap();
+    let command = ngterm_pty::Command::new(support::binary())
+        .env_clear()
+        .arg("--install-agent-hooks")
+        .env("HOME", &home)
+        .env("NGTERM_STATE_DIR", dir.path().join("state"))
+        .env("SHELL", &shell)
+        .env("PATH", "/usr/bin:/bin");
+
+    assert!(succeeds_in_a_terminal(&command).unwrap(), "the install did not end");
+    assert_eq!(fs::read_to_string(&probes).unwrap(), "none\nnone\n");
+    assert!(home.join(".claude/settings.json").is_file());
 }
 
 #[test]
