@@ -44,8 +44,6 @@ pub(crate) struct RowBefore {
     session: Uuid,
     workspace: Uuid,
     selected: bool,
-    /// The pane whose program ended.
-    pane: Uuid,
     /// The panes whose programs a shutdown can have ended.
     ended: Vec<Uuid>,
     rows: Vec<(usize, SessionSnapshot)>,
@@ -154,10 +152,16 @@ impl KeptRow {
     }
 }
 
-/// Takes `pane` out of the split `row`; the other pane is then the only one.
-fn remove_pane(row: &mut SessionSnapshot, pane: Uuid) {
-    if row.pane_identity == Some(pane) {
+/// Takes the panes out of `row` that `ended` does not name.
+fn keep_panes(row: &mut SessionSnapshot, ended: &[Uuid]) {
+    let is_gone = |pane: Option<Uuid>| pane.is_some_and(|pane| !ended.contains(&pane));
+    if is_gone(row.pane_identity) {
+        // a split whose shell never told its directory runs in the one of the row
+        row.split_cwd.get_or_insert_with(|| row.cwd.clone());
         swap_panes(row);
+    }
+    if !is_gone(row.split_pane_identity) {
+        return;
     }
     copy_split(&SessionSnapshot::default(), row);
     row.is_split = Some(false);
@@ -244,7 +248,6 @@ impl AppStore {
             session: id,
             workspace: workspace.id(),
             selected: self.selected_session_id == Some(id),
-            pane,
             ended: Vec::from_iter(end.can_be_shutdown(command).then_some(pane)),
             rows,
         })
@@ -252,13 +255,12 @@ impl AppStore {
 
     /// Keeps `before` in the snapshots until the timer that this asks for fires
     /// ([`AppStore::finalize_pending_close`]). After a second end in the same session, `before` also has the panes of the
-    /// first one. An end that no shutdown can have caused keeps nothing itself, but when it closes the row, the pane that a
-    /// shutdown ended before it stays.
+    /// first one. An end that no shutdown can have caused keeps nothing itself, but when it closes the row, the panes that a
+    /// shutdown ended before it stay: also the pane itself, if this was the end of the new shell of a parent.
     pub(crate) fn keep_row(&mut self, mut before: RowBefore) {
         let record = Uuid::new_v4();
         let now = self.session(before.session).map(session_snapshot);
-        let ended_itself = before.ended.is_empty();
-        if ended_itself && now.is_some() {
+        if before.ended.is_empty() && now.is_some() {
             return;
         }
         let row = before.rows.iter_mut().find(|(_, row)| row.id == before.session);
@@ -268,9 +270,7 @@ impl AppStore {
             && kept.undo_end(row)
         {
             before.ended.extend(kept.before.ended);
-            if ended_itself {
-                remove_pane(row, before.pane);
-            }
+            keep_panes(row, &before.ended);
         }
         if before.ended.is_empty() {
             return;

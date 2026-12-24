@@ -258,6 +258,7 @@ fn a_pane_that_a_signal_ended_comes_back_alone_in_each_order_of_the_ends() {
         run.split(id, "R1");
         let both = run.row(id).unwrap();
         let left = ends.contains(&("L1", ProgramEnd::Stopped));
+        let cwd = both.effective_cwd().to_owned();
         let (pane, pin, command) = if left {
             (Some(both.pane_identity), PIN, Some("claude"))
         } else {
@@ -272,6 +273,7 @@ fn a_pane_that_a_signal_ended_comes_back_alone_in_each_order_of_the_ends() {
         let next = run.next();
         let row = next.row(id);
         assert_eq!(Some(row.pane_identity), pane, "{ends:?}");
+        assert_eq!(row.effective_cwd(), cwd, "{ends:?}");
         assert_eq!(row.restore.command.as_deref(), Some(pin), "{ends:?}");
         assert_eq!(row.launch.command.as_deref(), command, "{ends:?}");
         assert!(!row.split.exists, "{ends:?}");
@@ -455,39 +457,49 @@ fn a_session_lost_with_the_server_is_not_ended_after_the_restart() {
     assert!(run.next().row(id).ended, "the server died and the app ran on");
 }
 
-#[test]
-fn a_parent_comes_back_with_its_command_and_its_companions() {
-    let mut run = Run::new();
-    let [parent, _] = run.agents;
+/// Gives the row `parent` a companion.
+fn add_companion(run: &mut Run, parent: Uuid) -> Uuid {
     let store = run.core.library_mut().store_mut(run.window).unwrap();
     let workspace = store.current_workspace_id().unwrap();
-    let companion = store
-        .add_session(
-            workspace,
-            NewSession {
-                parent: Some(parent),
-                ..NewSession::at_cwd("/tmp")
-            },
-        )
-        .unwrap();
+    let companion = NewSession {
+        parent: Some(parent),
+        ..NewSession::at_cwd("/tmp")
+    };
+    let companion = store.add_session(workspace, companion).unwrap();
     let _ = run.core.commit();
-    // the first end gives the parent a new shell, and the end of that one closes the group
-    run.end(parent, "L1", ProgramEnd::Stopped);
-    assert_eq!(run.row(parent).unwrap().launch.command, None);
-    assert_eq!(run.next().row(parent).launch.command.as_deref(), Some("claude"));
-    let store = run.core.library_mut().store_mut(run.window).unwrap();
-    let shell = Box::new(FakeSurface::new("L1"));
-    store
-        .session_mut(parent)
-        .unwrap()
-        .pane_slot_mut(StatusPane::Left)
-        .replace(shell);
-    run.end(parent, "L1", ProgramEnd::Stopped);
-    assert!(run.row(companion).is_none());
+    companion
+}
 
-    let next = run.next();
-    assert_eq!(next.row(parent).launch.command.as_deref(), Some("claude"));
-    assert_eq!(next.row(companion).parent_id(), Some(parent));
+/// The new shell of a parent starts in its left pane, and then ends as `end` says.
+fn end_new_shell(run: &mut Run, parent: Uuid, end: ProgramEnd) {
+    let store = run.core.library_mut().store_mut(run.window).unwrap();
+    let shell = Box::new(FakeSurface::new("shell"));
+    store.session_mut(parent).unwrap().surface.replace(shell);
+    run.end(parent, "shell", end);
+}
+
+#[test]
+fn a_parent_comes_back_with_its_command_and_its_companions() {
+    for end in [ProgramEnd::Stopped, ProgramEnd::Exited(1)] {
+        let mut run = Run::new();
+        let [parent, _] = run.agents;
+        let companion = add_companion(&mut run, parent);
+        let pane = run.row(parent).unwrap().pane_identity;
+        // the first end gives the parent a new shell, and the end of that one closes the group
+        run.end(parent, "L1", ProgramEnd::Stopped);
+        assert_eq!(run.row(parent).unwrap().launch.command, None);
+        assert_eq!(run.next().row(parent).launch.command.as_deref(), Some("claude"));
+        end_new_shell(&mut run, parent, end);
+        assert!(run.row(companion).is_none());
+
+        let next = run.next();
+        let row = next.row(parent);
+        assert_eq!(row.pane_identity, pane, "{end:?}");
+        assert_eq!(row.effective_cwd(), "/tmp", "{end:?}");
+        assert_eq!(row.launch.command.as_deref(), Some("claude"), "{end:?}");
+        assert_eq!(row.restore.command.as_deref(), Some(PIN), "{end:?}");
+        assert_eq!(next.row(companion).parent_id(), Some(parent), "{end:?}");
+    }
 }
 
 #[test]
@@ -495,21 +507,21 @@ fn a_parent_gets_both_panes_back_after_the_second_end_gave_it_a_new_shell() {
     let mut run = Run::new();
     let id = run.agents[0];
     run.split(id, "R1");
-    let store = run.core.library_mut().store_mut(run.window).unwrap();
-    let workspace = store.current_workspace_id().unwrap();
-    let companion = NewSession {
-        parent: Some(id),
-        ..NewSession::at_cwd("/tmp")
-    };
-    store.add_session(workspace, companion).unwrap();
+    add_companion(&mut run, id);
     run.end(id, "L1", ProgramEnd::Stopped);
     run.end(id, "R1", ProgramEnd::Stopped);
     assert!(run.row(id).is_some_and(|row| !row.split.exists));
+    let assert_both = |next: &Next| {
+        let row = next.row(id);
+        assert_eq!(row.restore.command.as_deref(), Some(PIN));
+        assert_eq!(row.launch.command.as_deref(), Some("claude"));
+        assert_eq!(row.split_restore.command.as_deref(), Some("codex resume B"));
+    };
+    assert_both(&run.next());
 
-    let next = run.next();
-    assert_eq!(next.row(id).restore.command.as_deref(), Some(PIN));
-    assert_eq!(next.row(id).launch.command.as_deref(), Some("claude"));
-    assert_eq!(next.row(id).split_restore.command.as_deref(), Some("codex resume B"));
+    end_new_shell(&mut run, id, ProgramEnd::Exited(1));
+    assert!(run.row(id).is_none());
+    assert_both(&run.next());
 }
 
 #[test]
