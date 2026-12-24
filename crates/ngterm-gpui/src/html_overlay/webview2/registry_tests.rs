@@ -1549,6 +1549,7 @@ fn a_page_holds_the_windows_keyboard_through_its_element_or_its_web_view(cx: &mu
 #[gpui_kit::test]
 fn a_failed_viewer_takes_its_keys_and_closes_on_its_cancel(cx: &mut TestAppContext) {
     let engine = pumped(cx);
+    let _workers = jobs_for_the_test();
     let directory = TempDir::new().unwrap();
     state_dir_at(directory.path());
     engine.windows_have(7);
@@ -1568,6 +1569,7 @@ fn a_failed_viewer_takes_its_keys_and_closes_on_its_cancel(cx: &mut TestAppConte
         let mut model = Model::new(&source);
         with(|registry| registry.poster = Some(model.poster()));
         let element = cx.update(|window, cx| mount(&source, None, window, cx)).unwrap();
+        build(source.id);
         root.update(cx, |root, cx| {
             root.element = Some(element.clone());
             cx.notify();
