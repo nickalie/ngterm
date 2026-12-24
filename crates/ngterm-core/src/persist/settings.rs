@@ -1187,7 +1187,14 @@ mod tests {
             InputSourceMode::SwitchOnFocus
         );
         seed(&store, r#"{ "inputSourceMode": "bogus" }"#);
-        assert_eq!(store.load().effective_input_source_mode(), InputSourceMode::Lock);
+        let unknown = store.load();
+        assert_eq!(unknown.effective_input_source_mode(), InputSourceMode::Lock);
+        store.save(&unknown).unwrap();
+        assert_eq!(
+            store.load().input_source_mode.as_deref(),
+            Some("bogus"),
+            "a save keeps the mode of a newer version"
+        );
         seed(&store, r#"{ "terminalInputSource": "com.apple.keylayout.US" }"#);
         assert_eq!(
             store.load().effective_input_source_mode(),

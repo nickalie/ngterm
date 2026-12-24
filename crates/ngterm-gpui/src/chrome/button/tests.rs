@@ -52,7 +52,7 @@ fn tab_reaches_a_menu_button_in_the_tab_order_and_enter_opens_its_menu(cx: &mut 
 }
 
 /// A menu's trigger publishes a menu button with its menu's open state, which UIA turns into the expand/collapse
-/// pattern, and takes AT-SPI's click and UIA's expand and collapse as its press; a disabled one takes none.
+/// pattern, and takes AT-SPI's click and UIA's expand and collapse as its press.
 #[gpui_kit::test]
 fn a_menu_trigger_publishes_its_open_state_and_takes_expand_and_collapse(cx: &mut TestAppContext) {
     use gpui_kit::Element as _;
@@ -73,9 +73,46 @@ fn a_menu_trigger_publishes_its_open_state_and_takes_expand_and_collapse(cx: &mu
             assert!(pressed.supports_action(action), "{action:?} presses the trigger");
         }
     }
-    let disabled = node(false, None);
-    assert!(!disabled.supports_action(Action::Expand));
-    assert!(!disabled.supports_action(Action::Collapse));
+}
+
+/// A menu button, `disabled` or not, that records the opening of its menu.
+struct DisabledProbe {
+    disabled: bool,
+    opened: Rc<RefCell<usize>>,
+}
+
+impl Render for DisabledProbe {
+    fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+        let opened = Rc::clone(&self.opened);
+        div().size_full().child(
+            Button::new("menu")
+                .size(px(24.))
+                .disabled(self.disabled)
+                .menu(Anchor::TopLeft, |menu, _, _| menu)
+                .on_menu_open_change(move |open, _, _| *opened.borrow_mut() += usize::from(*open)),
+        )
+    }
+}
+
+#[gpui_kit::test]
+fn a_disabled_menu_button_opens_no_menu(cx: &mut TestAppContext) {
+    cx.update(gpui_kit::init);
+    let opened = Rc::new(RefCell::new(0));
+    let probe_opened = Rc::clone(&opened);
+    let (view, cx) = cx.add_window_view(move |_, _| DisabledProbe {
+        disabled: true,
+        opened: probe_opened,
+    });
+    for (disabled, expected) in [(true, 0), (false, 1)] {
+        view.update(cx, |probe, cx| {
+            probe.disabled = disabled;
+            cx.notify();
+        });
+        cx.run_until_parked();
+        cx.simulate_click(gpui_kit::point(px(12.), px(12.)), gpui_kit::Modifiers::default());
+        cx.run_until_parked();
+        assert_eq!(*opened.borrow(), expected, "disabled: {disabled}");
+    }
 }
 
 /// A page strip's buttons, the second one under an element that hides while `shown` is off.

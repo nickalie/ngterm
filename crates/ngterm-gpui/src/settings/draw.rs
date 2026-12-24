@@ -424,7 +424,7 @@ fn toggle(
 }
 
 /// A picker's popup button, named `title`: the shown row's label (a shape's silhouette) and a caret; its menu checks the
-/// shown row. Not `enabled`, it has no menu to open.
+/// shown row.
 fn picker_button(id: &str, title: &str, picker: Picker, enabled: bool, look: &Look) -> Button {
     let picker = Rc::new(picker);
     let ink = look.ink(1.0);
@@ -456,10 +456,8 @@ fn picker_button(id: &str, title: &str, picker: Picker, enabled: bool, look: &Lo
         .child(glyph(IconName::ChevronDown, look.ink(0.6), px(12.)))
         .in_tab_order()
         .disabled(!enabled)
-        .when(enabled, |button| {
-            button.menu(gpui_kit::Anchor::TopRight, move |menu, _, _| {
-                options_menu(menu, &picker, &edits)
-            })
+        .menu(gpui_kit::Anchor::TopRight, move |menu, _, _| {
+            options_menu(menu, &picker, &edits)
         })
 }
 
