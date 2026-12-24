@@ -232,8 +232,8 @@ Linux build unless it names another OS.
   `crates/ngterm-core/src/restore/autosave.rs`). It reads the processes on a thread of its own and writes only a
   change. A command is saved only while it runs in its pane's directory, and a launch drops it when that directory is
   gone. A pane that did not start since the launch keeps the command it waits with. In every restore mode, the same pass
-  writes a window again when its last write failed. `ngterm-headless` does not save running commands, as upstream's
-  `agterm-server` does not.
+  writes a window again when its last write failed. `ngterm-headless` does the same, where upstream's
+  `agterm-server` saves none: a reboot ends its live sessions too.
 - Behavior is checked by the black-box suite in [conformance/](../conformance/README.md), held by a ratchet.
 
 ## Downloads and releases

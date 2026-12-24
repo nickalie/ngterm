@@ -51,6 +51,7 @@ use ngterm_core::live::build_record::{launch_cutoff, record_handoff};
 use ngterm_core::live::support::Inputs;
 use ngterm_core::paths::{self, Env, ProcessEnv};
 use ngterm_core::persist::{LibraryPersistence, RestoreMode, SettingsStore};
+use ngterm_core::restore::autosave::{UI_TEST_SECONDS, autosave_interval};
 use ngterm_core::restore::mode::RestoreLaunchDecision;
 use ngterm_core::{Core, CoreConfig, CoreState, LiveInstall};
 use ngterm_host::MainLoop;
@@ -385,6 +386,7 @@ pub fn run(options: &Options) -> i32 {
     });
     let mut state = HeadlessState::new(core, poster.clone(), Panes::new(environment, drain));
     state.watch_remotes();
+    state.arm_foreground_autosave(autosave_interval(std::env::var(UI_TEST_SECONDS).ok().as_deref()));
     state.settle();
     state.land();
     let started = server.start(Arc::clone(&posting), |state: &mut HeadlessState, request| {

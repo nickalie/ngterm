@@ -705,6 +705,31 @@ impl HeadlessState {
         self.after(LIVE_QUIT_DELAY, "live sessions reset quit", Self::request_quit);
     }
 
+    /// Arms the next save of the panes' running commands (`ngterm_core::restore::autosave`), each one arming the next.
+    pub fn arm_foreground_autosave(&self, interval: Duration) {
+        self.after(interval, "running commands' autosave", move |state| {
+            state.save_running_commands(interval);
+        });
+    }
+
+    fn save_running_commands(&mut self, interval: Duration) {
+        if self.quitting() {
+            return;
+        }
+        self.arm_foreground_autosave(interval);
+        let Some(job) = self.core.foreground_sample_job() else {
+            return;
+        };
+        let poster = self.poster.clone();
+        ngterm_app::process_table::read_samples(job, move |samples| {
+            post(&poster, move |state| {
+                if !state.quitting() {
+                    state.core.record_foreground_samples(samples);
+                }
+            });
+        });
+    }
+
     /// The quit save, once, before any terminal goes: every pending close made final and every window written, the
     /// viewers' streams shut. The sessions themselves live on with the session server.
     pub fn save_on_quit(&mut self) {

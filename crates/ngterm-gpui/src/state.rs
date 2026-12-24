@@ -1322,19 +1322,13 @@ impl AppState {
             return;
         };
         let poster = self.poster.clone();
-        let reading = std::thread::Builder::new()
-            .name("ngterm.foreground-autosave".to_owned())
-            .spawn(move || {
-                let samples = job.read(&ngterm_app::process_table::ProcTable::new());
-                post(&poster, move |state: &mut Self| {
-                    if !state.quitting {
-                        state.core.record_foreground_samples(samples);
-                    }
-                });
+        ngterm_app::process_table::read_samples(job, move |samples| {
+            post(&poster, move |state: &mut Self| {
+                if !state.quitting {
+                    state.core.record_foreground_samples(samples);
+                }
             });
-        if let Err(error) = reading {
-            tracing::warn!(%error, "the panes' running commands were not saved");
-        }
+        });
     }
 
     /// The quit path's save (upstream's `applicationWillTerminate`), once, before any terminal is torn down: every
