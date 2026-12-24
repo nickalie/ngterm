@@ -75,46 +75,6 @@ fn a_menu_trigger_publishes_its_open_state_and_takes_expand_and_collapse(cx: &mu
     }
 }
 
-/// A menu button, `disabled` or not, that records the opening of its menu.
-struct DisabledProbe {
-    disabled: bool,
-    opened: Rc<RefCell<usize>>,
-}
-
-impl Render for DisabledProbe {
-    fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
-        let opened = Rc::clone(&self.opened);
-        div().size_full().child(
-            Button::new("menu")
-                .size(px(24.))
-                .disabled(self.disabled)
-                .menu(Anchor::TopLeft, |menu, _, _| menu)
-                .on_menu_open_change(move |open, _, _| *opened.borrow_mut() += usize::from(*open)),
-        )
-    }
-}
-
-#[gpui_kit::test]
-fn a_disabled_menu_button_opens_no_menu(cx: &mut TestAppContext) {
-    cx.update(gpui_kit::init);
-    let opened = Rc::new(RefCell::new(0));
-    let probe_opened = Rc::clone(&opened);
-    let (view, cx) = cx.add_window_view(move |_, _| DisabledProbe {
-        disabled: true,
-        opened: probe_opened,
-    });
-    for (disabled, expected) in [(true, 0), (false, 1)] {
-        view.update(cx, |probe, cx| {
-            probe.disabled = disabled;
-            cx.notify();
-        });
-        cx.run_until_parked();
-        cx.simulate_click(gpui_kit::point(px(12.), px(12.)), gpui_kit::Modifiers::default());
-        cx.run_until_parked();
-        assert_eq!(*opened.borrow(), expected, "disabled: {disabled}");
-    }
-}
-
 /// A page strip's buttons, the second one under an element that hides while `shown` is off.
 struct HidingProbe {
     shown: bool,
@@ -391,18 +351,22 @@ fn a_menu_open_as_its_button_is_disabled_gives_the_keyboard_back_when_it_closes(
     for (name, close) in closes {
         let (mut window, field) = return_probe(cx);
         let cx = &mut window;
+        cx.activate_a11y();
         click(cx, "menu");
         disable_menu(cx);
         assert!(cx.debug_bounds("pick").is_some(), "{name}: the menu stays open");
         close(cx);
         assert!(cx.debug_bounds("pick").is_none(), "{name}: the menu closed");
         assert!(holds_keyboard(cx, &field), "{name}: the field holds the keyboard again");
-        click(cx, "menu");
-        assert!(
-            cx.debug_bounds("pick").is_none(),
-            "{name}: the disabled button opens no menu"
-        );
-        assert!(holds_keyboard(cx, &field), "{name}: the press leaves the keyboard");
+        for press_menu in [click, press] {
+            press_menu(cx, "menu");
+            cx.run_until_parked();
+            assert!(
+                cx.debug_bounds("pick").is_none(),
+                "{name}: the disabled button opens no menu"
+            );
+            assert!(holds_keyboard(cx, &field), "{name}: the press leaves the keyboard");
+        }
     }
 }
 
