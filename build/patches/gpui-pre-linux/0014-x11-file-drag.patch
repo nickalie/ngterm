@@ -1,14 +1,28 @@
-Three faults of a file drag on X11. The position of the drag was in device pixels, thus at a scale other than 1 the drop
+Four faults of a file drag on X11. The position of the drag was in device pixels, thus at a scale other than 1 the drop
 went to a wrong target or was lost. The read of the dropped list stopped at 4096 bytes, thus a drop of many files lost
 the last ones and could cut a path. When the drag left the window, GPUI sent one more move at the last position, which
-counts as mouse input (gpui-pre patch 0009) and which no other platform sends. Now the position is in logical pixels,
-the read takes the full list, and the exit sends no move.
+counts as mouse input (gpui-pre patch 0009) and which no other platform sends. A list that came after the end of the
+drag started a drag that had no end, and the next click dropped its files. Now the position is in logical pixels, the
+read takes the whole property, the exit sends no move, and GPUI reads a list only between the enter and the end of a
+drag. GPUI still does not read a list that the source sends in parts (INCR).
 scripts/vendor-gpui.sh applies this after 0013.
 
 diff -ruN a/src/linux/x11/client.rs b/src/linux/x11/client.rs
 --- a/src/linux/x11/client.rs
 +++ b/src/linux/x11/client.rs
-@@ -965,10 +965,7 @@
+@@ -949,7 +949,10 @@
+                 }
+ 
+                 if event.type_ == state.atoms.XdndEnter {
+-                    state.xdnd_state.other_window = atom;
++                    state.xdnd_state = Xdnd {
++                        other_window: atom,
++                        ..Xdnd::default()
++                    };
+                     if (arg1 & 0x1) == 0x1 {
+                         state.xdnd_state.drag_type = xdnd_get_supported_atom(
+                             &state.xcb_connection,
+@@ -965,10 +968,7 @@
                          }
                      }
                  } else if event.type_ == state.atoms.XdndLeave {
@@ -19,7 +33,7 @@ diff -ruN a/src/linux/x11/client.rs b/src/linux/x11/client.rs
                      window.handle_input(PlatformInput::FileDrop(FileDropEvent::Exited {}));
                      self.0.borrow_mut().xdnd_state = Xdnd::default();
                  } else if event.type_ == state.atoms.XdndPosition {
-@@ -976,8 +973,10 @@
+@@ -976,8 +976,10 @@
                          || "Failed to query pointer position",
                          state.xcb_connection.query_pointer(event.window),
                      ) {
@@ -32,7 +46,18 @@ diff -ruN a/src/linux/x11/client.rs b/src/linux/x11/client.rs
                      }
                      if !state.xdnd_state.retrieved {
                          check_reply(
-@@ -1028,7 +1027,7 @@
+@@ -1020,6 +1022,10 @@
+             Event::SelectionNotify(event) => {
+                 let window = self.get_window(event.requestor)?;
+                 let state = self.0.borrow_mut();
++                // The source can answer after the drag left or dropped.
++                if state.xdnd_state.other_window == x11rb::NONE {
++                    return Some(());
++                }
+                 let reply = get_reply(
+                     || "Failed to get XDND_DATA",
+                     state.xcb_connection.get_property(
+@@ -1028,7 +1034,7 @@
                          state.atoms.XDND_DATA,
                          AtomEnum::ANY,
                          0,

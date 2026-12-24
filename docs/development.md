@@ -1014,7 +1014,7 @@ images with Ghostty's license.
 Some GPUI dependencies are patched in the tree rather than built: `vendor/calloop` and
 `vendor/gpui-pre{,-wgpu,-linux,-windows}` (GPUI's dmabuf external surfaces for the HTML overlays, the font metrics
 accessors and the coverage masks the terminal's sprites paint with, the native key behind each key event on Linux and
-Windows, the HTML clipboard offer, a file drag that counts as mouse input and its position and full list on X11, per-MIME clipboard access, the retry while another
+Windows, the HTML clipboard offer, a file drag that counts as mouse input and its position and list on X11, per-MIME clipboard access, the retry while another
 program holds the Windows clipboard, xdg-output geometry and X11 window state) are verified crates.io sources plus `build/patches/<crate>`, recreated by
 `scripts/vendor-calloop.sh` and `scripts/vendor-gpui.sh` (`--check` compares, as CI does; `vendor-gpui.sh --diff`
 turns edits under `vendor/` back into the patch files). `vendor/portable-pty` (the PTY and child under `ngterm-pty`:
