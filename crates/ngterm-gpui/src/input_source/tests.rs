@@ -150,7 +150,36 @@ fn a_closed_window_re_evaluates_while_another_stays(cx: &mut TestAppContext) {
         .update(cx, |_, window, _| window.remove_window())
         .expect("the window is open");
     cx.run_until_parked();
+    cx.executor().advance_clock(LEAVE_CHECK_DELAY);
+    cx.run_until_parked();
     assert_eq!(system.borrow().selected, [US, RU], "no terminal holds the keyboard now");
+}
+
+#[gpui_kit::test]
+fn a_manual_switch_stays_when_a_window_closes_and_another_one_takes_the_keyboard(cx: &mut TestAppContext) {
+    APP_ACTIVE.set(Some(true));
+    let system = installed(cx, RU);
+    let next = cx.add_window(|_, _| Blank);
+    let closing = cx.add_window(|_, _| Blank);
+    let activate = |window: gpui_kit::WindowHandle<Blank>, cx: &mut TestAppContext| {
+        window
+            .update(cx, |_, window, _| window.activate_window())
+            .expect("the window is open");
+        cx.run_until_parked();
+    };
+    activate(closing, cx);
+    cx.update(|cx| set_target(Some(US.to_owned()), InputSourceMode::SwitchOnFocus, cx));
+    system.borrow_mut().current = "German".to_owned();
+    closing
+        .update(cx, |_, window, _| window.remove_window())
+        .expect("the window is open");
+    // the display server reports the focus of the next window later than the close
+    cx.run_until_parked();
+    activate(next, cx);
+    cx.update(request_refresh);
+    cx.executor().advance_clock(LEAVE_CHECK_DELAY);
+    cx.run_until_parked();
+    assert_eq!(system.borrow().selected, [US], "the keyboard did not leave ngterm");
 }
 
 /// Upstream's `appFocused` (#925): the lock holds while an ngterm window is active, whatever has its keyboard (nothing,

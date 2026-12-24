@@ -1246,7 +1246,7 @@ pub fn intercept_key(stroke: &KeyStroke, window: &mut Window, cx: &mut App) -> b
 
 /// How long after a window loses the keyboard the monitor checks whether another ngterm window took it (the GTK
 /// build's `LEAVE_CHECK_DELAY`): the next window's activation comes after this one's deactivation.
-const LEAVE_CHECK_DELAY: Duration = Duration::from_millis(150);
+pub(crate) const LEAVE_CHECK_DELAY: Duration = Duration::from_millis(150);
 
 /// How long after its first frame a new window's first activation still counts as the focus the window manager grants
 /// on mapping it ([`AppState::window_activated`]): that one follows the map at once, while a window left unfocused then
