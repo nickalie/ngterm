@@ -13,9 +13,16 @@ from contextlib import contextmanager
 from io import BytesIO
 
 import pytest
-from agterm_conformance.match import assert_ok, find_session
+from agterm_conformance.match import assert_ok, find_session, session_ids
 from agterm_conformance.plugin import Ctl
-from agterm_conformance.remote_origin import BOTH_ORIGINS, show_another, ssh_bound_request, wait_hands_over
+from agterm_conformance.ported_ahead import ported_ahead
+from agterm_conformance.remote_origin import (
+    BOTH_ORIGINS,
+    HEADLESS_ORIGIN,
+    show_another,
+    ssh_bound_request,
+    wait_hands_over,
+)
 from agterm_conformance.wait import WaitTimeout, wait_until
 
 pytestmark = [
@@ -32,6 +39,8 @@ BLUE = (0, 0, 255)
 PICTURE_PIXELS = 20_000
 # How long a click that the origin refuses has to change the page before the case holds that it did not.
 REFUSAL_WINDOW = 3.0
+# A remote window's catalog after its open, or a row that its server makes, with room for a loaded host.
+OVER_SSH = 60.0
 
 
 def _shown(viewer, local, name, **expected):
@@ -68,11 +77,11 @@ def _click_link(ui):
     ui.mouse_click("htmlOverlay.page", offset=(0.5, 0.3))
 
 
-def _picture(path, color):
+def _picture(path, color, size=(640, 480)):
     from PIL import Image
 
     path.parent.mkdir(parents=True, exist_ok=True)
-    Image.new("RGB", (640, 480), color).save(path, format="PNG")
+    Image.new("RGB", size, color).save(path, format="PNG")
 
 
 def _pixels(ui, color):
@@ -227,3 +236,45 @@ def test_a_markdown_page_the_origin_shows_with_no_grant_keeps_its_links_as_text(
         ui = ui_for(remote_viewer)
         _click_link(ui)
         _stays(remote_viewer, local, "README.md", canGoBack=False)
+
+
+@pytest.mark.parametrize("remote_origin", [HEADLESS_ORIGIN], indirect=True)
+@pytest.mark.since("0.47.1")
+@pytest.mark.covers("session.page", "window.remote.open", "ui:htmlOverlay.page")
+def test_a_markdown_row_of_a_remote_window_shows_no_picture_from_outside_its_folder(
+    remote_origin, remote_viewer, ui_for
+):
+    origin, viewer = Ctl(remote_origin.instance), remote_viewer
+    folder = _folder(origin.instance)
+    _picture(folder / "inside.png", RED)
+    outside = folder.parent / f"{folder.name}.png"
+    # small, so that the page shows both pictures without a scroll
+    _picture(outside, BLUE, (320, 100))
+    # the reference stays in the folder as it is written, so only the origin can refuse the file it leads to
+    (folder / "alias.png").symlink_to(outside)
+    readme = folder / "README.md"
+    readme.write_text("![alias](alias.png)\n\n![inside](inside.png)\n", encoding="utf-8")
+    anchor = assert_ok(origin.request("session.new"))["id"]
+    window = assert_ok(ssh_bound_request(viewer, "window.remote.open", host=remote_origin.host))["id"]
+
+    def rows():
+        return assert_ok(viewer.request("tree", window=window))
+
+    try:
+        wait_until(lambda: anchor in session_ids(rows()), timeout=OVER_SSH)
+        made = ssh_bound_request(viewer, "session.page", anchor, markdownFile=str(readme), window=window)
+        row = assert_ok(made)["id"]
+        wait_until(lambda: row in session_ids(rows()), timeout=OVER_SSH)
+        assert_ok(viewer.request("session.select", row, window=window))
+        # the page embeds its pictures before it shows, so the one inside proves that the other had its turn
+        _shows_picture(ui_for(viewer), RED)
+        assert _pixels(ui_for(viewer), BLUE) == 0
+    finally:
+        viewer.request("window.close", window)
+        for sid in session_ids(origin.tree()):
+            origin.request("session.close", sid)
+
+
+test_a_markdown_row_of_a_remote_window_shows_no_picture_from_outside_its_folder_below_the_level = ported_ahead(
+    test_a_markdown_row_of_a_remote_window_shows_no_picture_from_outside_its_folder
+)
