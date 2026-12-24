@@ -96,10 +96,12 @@ pub fn input_after_a_click(h: &Harness, _: &Context) -> Outcome {
         for by in ["key", "command", "input method"] {
             let view = fields(h, javascript)?;
             slow_next(h, view, "mousemove", 300)?;
-            h.host.set_clipboard("given".to_owned());
             // two moves: WebKit sends the second one only once the page answered the first
             h.click(view, IN_B.0, IN_B.1);
             h.click(view, IN_A.0, IN_A.1);
+            if by != "input method" {
+                h.host.set_clipboard("given".to_owned());
+            }
             match by {
                 "key" => type_key(h, view, 0x76, Modifiers::CONTROL),
                 "command" => h.host.editing_command(view, EditingCommand::Paste),
@@ -121,11 +123,11 @@ pub fn input_before_a_click(h: &Harness, _: &Context) -> Outcome {
     h.click(view, IN_A.0, IN_A.1);
     value_is(h, view, "log.join()", "mousedown:,mouseup:a")?;
     slow_next(h, view, "keydown", 300)?;
-    h.host.set_clipboard("given".to_owned());
     type_char(h, view, 'x');
     type_char(h, view, 'y');
     h.click(view, IN_B.0, IN_B.1);
     type_char(h, view, 'z');
+    h.host.set_clipboard("given".to_owned());
     h.host.editing_command(view, EditingCommand::Paste);
     value_is(h, view, "a.value + '|' + b.value", "xy|zgiven")?;
     value_is(
@@ -256,8 +258,8 @@ fn pointer_in_a(h: &Harness, view: ViewId, kind: PointerKind, x: f64) {
     );
 }
 
-/// Pastes that wait in the engine or in `WebKit` each bring the text that was handed over for them, also when another
-/// page pastes meanwhile. A copy that waits before a paste gives that paste its text.
+/// Pastes of one page that wait in the engine or in `WebKit` each bring the text that was handed over for them. Those in
+/// the engine do so also when another page pastes meanwhile. A copy that waits before a paste gives that paste its text.
 pub fn pastes_that_wait(h: &Harness, _: &Context) -> Outcome {
     let paste_by_key = |view, text: &str| {
         h.host.set_clipboard(text.to_owned());
