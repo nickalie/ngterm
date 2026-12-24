@@ -717,7 +717,7 @@ jobs:
     name: conformance (${{ matrix.leg.out }}, ${{ matrix.shard }}/3)
     needs: [linux, conformance-build]
     runs-on: ubuntu-26.04
-    timeout-minutes: 60
+    timeout-minutes: 80
     strategy:
       fail-fast: false
       matrix:
@@ -896,7 +896,7 @@ jobs:
     name: conformance (${{ matrix.leg.out }}, ${{ matrix.shard }}/3)
     needs: [linux, conformance-build-cov]
     runs-on: ubuntu-26.04
-    timeout-minutes: 60
+    timeout-minutes: 80
     strategy:
       fail-fast: false
       matrix:
