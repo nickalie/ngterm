@@ -1436,6 +1436,79 @@ fn a_pane_terminal_is_owned_by_its_pane_and_its_keys_clear_the_status(cx: &mut T
     );
 }
 
+/// Upstream's `DisabledMenuChordTests` and `testDefaultKeepsCompletedThroughAGreyedOutMenuChord`: Forward held at its
+/// last step turns its own menu item off, and neither its repeats nor a new press of it is typing in the pane it reached,
+/// so that session keeps its completed glyph until a key is really typed.
+#[gpui_kit::test]
+fn a_held_forward_chord_types_nothing_once_its_menu_item_is_off(cx: &mut TestAppContext) {
+    use crate::keymap_dispatch::{self, KeyOrigin};
+    use ngterm_core::app_actions::ActionOrigin;
+    use ngterm_core::keymap::BuiltinAction;
+    use ngterm_core::model::AgentStatus;
+    let (library, window, ids) = three_sessions();
+    let mut h = harness(cx, core_of(library), window);
+    let (first, second) = (ids[0], ids[1]);
+    h.until("both panes to start", |h| {
+        h.realized(first, StatusPane::Left) && h.realized(second, StatusPane::Left)
+    });
+    let poster = h.state.poster().clone();
+    let handle = h.cx.update(|root, cx| {
+        keymap_dispatch::init(cx);
+        root.window_handle()
+    });
+    keymap_dispatch::sync(&h.state.core, &poster);
+    keymap_dispatch::register_window(handle, KeyOrigin::Window(window));
+    let origin = ActionOrigin { window, quick: false };
+    h.state.core.perform_builtin(origin, BuiltinAction::NextSession);
+    h.state.core.perform_builtin(origin, BuiltinAction::SessionBack);
+    h.state.settle();
+    h.turn();
+    let selected = |h: &Harness<'_>| h.state.core.library().store(window).unwrap().selected_session_id();
+    let status = |h: &Harness<'_>| h.session(second).agent_indicator.status;
+    let forward_is_on = |h: &Harness<'_>| {
+        let store = h.state.core.library().store(window).unwrap();
+        store.can_navigate_history(true)
+    };
+    assert_eq!(selected(&h), Some(first));
+    assert!(forward_is_on(&h));
+    h.dispatch(Command::Session(SessionCmd::Status), second, |args| {
+        args.status = Some("completed".to_owned());
+    });
+    h.turn();
+    let _ = keymap_dispatch::take_fired();
+
+    let chord = crate::parse_keystroke("alt-shift-right");
+    let down = |h: &mut Harness<'_>| {
+        let pressed = chord.clone();
+        h.cx.update(|root, cx| root.dispatch_keystroke(pressed, cx));
+        h.turn();
+    };
+    let up = |h: &mut Harness<'_>| {
+        h.cx.simulate_event(gpui_kit::KeyUpEvent {
+            keystroke: chord.clone(),
+        });
+        h.turn();
+    };
+    down(&mut h);
+    assert_eq!(selected(&h), Some(second), "the press went forward");
+    assert!(!forward_is_on(&h), "the last step: the item is off");
+    let token = h.token(second, StatusPane::Left);
+    h.until("the reached pane to take the keyboard", |h| h.focused(second, &token));
+    for _ in 0..3 {
+        down(&mut h);
+    }
+    assert_eq!(status(&h), AgentStatus::Completed, "the repeats are no typing");
+    assert_eq!(keymap_dispatch::take_fired().len(), 1, "one press, one step");
+    up(&mut h);
+    down(&mut h);
+    up(&mut h);
+    assert_eq!(status(&h), AgentStatus::Completed, "nor is a new press of the chord");
+    h.cx.simulate_keystrokes("a");
+    h.turn();
+    assert_eq!(status(&h), AgentStatus::Idle, "a typed key is");
+    keymap_dispatch::unregister_window(handle);
+}
+
 #[gpui_kit::test]
 fn focus_follows_the_mouse_into_a_pane_as_a_click_would(cx: &mut TestAppContext) {
     let (library, window, ids) = three_sessions();
