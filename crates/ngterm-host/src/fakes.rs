@@ -792,6 +792,8 @@ pub struct FakeProcessTable {
     executables: std::cell::RefCell<BTreeMap<i32, String>>,
     /// The `PATH` each process reports.
     search_paths: std::cell::RefCell<BTreeMap<i32, String>>,
+    /// The initial environment each process reports.
+    environments: std::cell::RefCell<BTreeMap<i32, String>>,
     /// How many times a read listed every process, as the Windows table does ([`FakeProcessTable::listings`]).
     listings: Rc<std::cell::Cell<usize>>,
 }
@@ -841,6 +843,11 @@ impl FakeProcessTable {
     /// Makes process `pid` report `path` as its `PATH`.
     pub fn set_search_path(&self, pid: i32, path: &str) {
         self.search_paths.borrow_mut().insert(pid, path.to_owned());
+    }
+
+    /// Makes process `pid` report a program that started with `environment`.
+    pub fn set_environment(&self, pid: i32, environment: &str) {
+        self.environments.borrow_mut().insert(pid, environment.to_owned());
     }
 
     /// Adds process `stat` with `argv` (`None` for one whose argv cannot be read), replacing one with its pid.
@@ -896,6 +903,12 @@ impl crate::ProcessTable for FakeProcessTable {
         self.search_paths.borrow().get(&pid).cloned()
     }
 
+    fn program_id(&self, pid: i32) -> Option<u64> {
+        let environments = self.environments.borrow();
+        let environment = environments.get(&pid).map_or("", String::as_str);
+        Some(crate::program_id_of(&self.argv(pid)?, environment.as_bytes()))
+    }
+
     fn shared_listing(&self) -> Option<Box<dyn crate::ProcessTable + '_>> {
         Some(Box::new(FakeSharedListing {
             table: self,
@@ -947,6 +960,10 @@ impl crate::ProcessTable for FakeSharedListing<'_> {
 
     fn search_path(&self, pid: i32) -> Option<String> {
         self.table.search_path(pid)
+    }
+
+    fn program_id(&self, pid: i32) -> Option<u64> {
+        self.table.program_id(pid)
     }
 }
 
@@ -1433,6 +1450,17 @@ mod tests {
         assert_eq!(table.argv(11), Some(vec!["vim".to_owned(), "notes".to_owned()]));
         assert_eq!(table.stat(12).map(|stat| stat.pgrp), Some(11));
         assert_eq!(listings.get(), 3, "argv and stat read one process");
+    }
+
+    #[test]
+    fn a_program_that_started_with_another_environment_is_another_program() {
+        let table = process_table();
+        let view = table.shared_listing().unwrap();
+        let first = view.program_id(11);
+        assert_eq!(table.program_id(11), first);
+        table.set_environment(11, "SHLVL=2");
+        assert_ne!(view.program_id(11), first);
+        assert_eq!(view.program_id(12), None, "its argv cannot be read");
     }
 
     #[test]

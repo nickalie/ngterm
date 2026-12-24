@@ -46,7 +46,8 @@ use ngterm_host::{ProcessTable, Surface};
 use crate::command_restore::{
     PaneForeground, ProcessGroupMember, group_descent_candidates, is_command_wrapper, pane_foreground,
 };
-use crate::model::{Session, SessionContent, StatusPane};
+use crate::live::replay;
+use crate::model::{PromptShell, Session, SessionContent, StatusPane};
 use crate::pane_env::uuid_string;
 
 /// A live pane's foreground group by its pane token.
@@ -163,28 +164,33 @@ impl<'a> ForegroundReader<'a> {
         }
     }
 
-    /// Whether no program holds foreground group `pgid` any more: it is the group of the pane's own shell, or none of
-    /// its members runs. The group of another shell can be one whose commands no mark reports.
-    fn is_gone(&self, pgid: i32) -> bool {
-        let shell = self.table.stat(pgid).is_some_and(|leader| leader.session == leader.pid);
-        shell || !self.table.group(pgid).iter().any(|member| self.runs(member.pid))
-    }
-
     /// Whether the listed process `pid` is no zombie. macOS hides the argv of another user's process, not its image.
     fn runs(&self, pid: i32) -> bool {
         self.table.argv(pid).is_some_and(|argv| !argv.is_empty()) || self.table.executable_path(pid).is_some()
     }
 
-    /// Whether the user replaced the shell that sent the marks of pane `role` (`exec zsh`): the marks stop then.
-    fn is_shell_replaced(&self, session: &Session, role: StatusPane) -> bool {
-        session
-            .prompt_shell(role)
-            .is_some_and(|shell| self.table.argv(shell.pid).is_some_and(|argv| argv != shell.argv))
+    /// Whether `shell`, the shell of pane `role`, sends marks: it drew the last prompt, or a replay runs it. The
+    /// shell of an `exec` can send none, and then nobody knows how its programs end.
+    fn sends_marks(&self, session: &Session, role: StatusPane, shell: i32) -> bool {
+        match (session.prompt_shell(role), self.table.program_id(shell)) {
+            // the shell ended too, or the system hides its argv
+            (_, None) => !self.runs(shell),
+            (Some(known), Some(program)) => known == PromptShell { pid: shell, program },
+            (None, Some(_)) => self.table.argv(shell).is_some_and(|argv| replay::sends_marks(&argv)),
+        }
     }
 
-    /// Whether the program of pane `role` ended and its shell can still report that.
-    fn ended_unreported(&self, session: &Session, role: StatusPane, group: Option<i32>) -> bool {
-        group.is_some_and(|group| self.is_gone(group)) && !self.is_shell_replaced(session, role)
+    /// Whether the program of pane `role` ended so short ago that its shell did not report that yet. A shell takes the
+    /// foreground `group` back at once, thus a group in which nothing runs tells it for each shell.
+    fn ended_unreported(&self, session: &Session, role: StatusPane, group: i32) -> bool {
+        if self
+            .table
+            .stat(group)
+            .is_some_and(|leader| leader.session == leader.pid)
+        {
+            return self.sends_marks(session, role, group);
+        }
+        !self.table.group(group).iter().any(|member| self.runs(member.pid))
     }
 
     /// [`ForegroundReader::command`] of a program that runs in `directory` (upstream's `ForegroundProcess.program`),
@@ -318,7 +324,11 @@ pub fn capture_foreground_commands<'s>(
                 let unread = unanswered && session.has_foreground_sample(role);
                 let ended = read.is_none()
                     && pending.is_none()
-                    && session.quit_keeps_command(role, || reader.ended_unreported(session, role, group), now);
+                    && session.quit_keeps_command(
+                        role,
+                        || group.is_some_and(|group| reader.ended_unreported(session, role, group)),
+                        now,
+                    );
                 if unread || ended {
                     continue;
                 }

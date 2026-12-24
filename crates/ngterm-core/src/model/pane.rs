@@ -145,7 +145,7 @@ impl PaneRestore {
     pub(crate) fn set_foreground(&mut self, argv: Option<Vec<String>>) {
         self.foreground = argv;
         self.sampled_in = None;
-        self.marks.saved(self.marks.ends());
+        self.marks.saved(self.marks.now());
     }
 
     /// Drops the armed one-shot capture, keeping the sticky override armed.

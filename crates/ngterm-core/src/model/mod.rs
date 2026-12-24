@@ -69,8 +69,8 @@ pub use background::{
 };
 pub use catalog_rows::{CatalogRowCommands, CatalogRowContext, catalog_pane_attachable};
 pub use checked_close::{CheckedClose, CheckedCloseRefusal};
-pub(crate) use command_marks::PromptShell;
 pub use command_marks::{CommandMark, CommandMarks};
+pub(crate) use command_marks::{MarksAt, PromptShell};
 pub use companion_promotion::{CompanionPromotion, CompanionPromotionRefusal};
 pub use companions::{
     CompanionOptions, CompanionRefusal, CompanionState, ConvertRefusal, PageCompanionOptions, PrimaryPaneExit,

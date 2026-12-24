@@ -21,6 +21,7 @@ use uuid::Uuid;
 
 use super::capture::ForegroundReader;
 use crate::live::lifecycle::leaders;
+use crate::model::MarksAt;
 
 /// The time between two passes.
 pub const AUTOSAVE_INTERVAL: Duration = Duration::from_mins(5);
@@ -56,8 +57,7 @@ pub(crate) struct PaneToSample {
     /// Where the next launch starts the pane.
     pub(crate) directory: String,
     pub(crate) source: SampleSource,
-    /// How many command lines had ended in the pane ([`CommandMarks::ends`](crate::model::CommandMarks)).
-    pub(crate) ends: u64,
+    pub(crate) marks: MarksAt,
 }
 
 /// The panes of one pass, to read off the main thread.
@@ -93,7 +93,7 @@ pub(crate) struct PaneSample {
     pub(crate) pane: Uuid,
     pub(crate) directory: String,
     pub(crate) reading: Reading,
-    pub(crate) ends: u64,
+    pub(crate) marks: MarksAt,
 }
 
 /// What a pass read.
@@ -119,7 +119,7 @@ impl SampleJob {
                      pane,
                      directory,
                      source,
-                     ends,
+                     marks,
                  }| {
                     let reading = match source {
                         SampleSource::Group(group) => Reading::Terminal(reader.command_running_in(group, &directory)),
@@ -137,7 +137,7 @@ impl SampleJob {
                         pane,
                         directory,
                         reading,
-                        ends,
+                        marks,
                     }
                 },
             )

@@ -18,6 +18,8 @@ use super::send;
 use crate::command_restore::PaneInput;
 use crate::commands::relaunch::ExitClock;
 use crate::live::daemon_name;
+use crate::live::replay::{FinalShell, render_argv};
+use crate::live::shell_integration::LoginShell;
 use crate::model::{CommandMark, CompanionOptions, SHUTDOWN_LIMIT, Session, StatusPane};
 use crate::persist::{PersistenceStore, RestoreMode, SessionSnapshot};
 use crate::restore::mode::RestoreLaunchDecision;
@@ -95,8 +97,9 @@ impl App {
         assert!(!self.core.report_pane(session, &token, &PaneReport::Command(mark)));
     }
 
-    /// `make deploy` typed in the shell and saved by a pass.
+    /// `make deploy` typed at the prompt of the shell and saved by a pass.
     fn types_a_command(&mut self) {
+        self.prompts();
         self.runs(Some(JOB));
         self.mark(CommandMark::Started);
         self.pass();
@@ -691,47 +694,93 @@ fn a_command_that_ended_in_an_inner_shell_does_not_stay_saved() {
     assert_eq!(app.model().restore.foreground, None);
 }
 
-/// `exec zsh` starts a shell with no marks in the process of the first one, so the state stays at the line of the `exec`.
+/// An `exec` starts a shell with no marks in the process of the first one, so the state stays at its line. `exec $SHELL`
+/// keeps the argv too.
 #[test]
 fn a_command_that_ended_in_a_shell_that_replaced_the_first_one_does_not_stay_saved() {
     let make = Some(argv(&["make", "deploy"]));
-    for (shell, saved) in [("sh", make), ("zsh", None)] {
+    for (shell, environment, saved) in [("sh", "", make), ("zsh", "", None), ("sh", "ZDOTDIR=/home", None)] {
         let mut app = app(RestoreMode::Rerun);
-        app.prompts();
         app.types_a_command();
         app.runs(Some(SHELL));
         let table = processes(app.cwd.path());
         table.insert(stat(SHELL, 1, SHELL, SHELL), Some(&[shell]));
-        assert_eq!(app.quits_with(table, Duration::ZERO), saved, "{shell}");
+        table.set_environment(SHELL, environment);
+        assert_eq!(app.quits_with(table, Duration::ZERO), saved, "{shell} {environment}");
     }
 }
 
-/// The shell of a live pane is not the program of its terminal, which is the attach client.
+/// macOS hides the environment of its own shells, so there `exec $SHELL` shows only as a shell that a pass finds in the
+/// foreground while the marks tell of a command line.
+#[test]
+fn a_shell_that_a_pass_found_silent_does_not_keep_a_later_command() {
+    let mut app = app(RestoreMode::Rerun);
+    app.prompts();
+    app.mark(CommandMark::Started);
+    app.pass();
+    app.runs(Some(JOB));
+    app.pass();
+    assert_eq!(app.saved().foreground_command, Some(argv(&["make", "deploy"])));
+    app.runs(Some(SHELL));
+    assert_eq!(app.quits(Duration::ZERO), None);
+}
+
+/// A command line that starts while a pass reads is one that the pass did not see.
+#[test]
+fn a_command_line_that_starts_during_an_idle_pass_does_not_make_the_shell_silent() {
+    let mut app = app(RestoreMode::Rerun);
+    app.prompts();
+    let reading = app.core.foreground_sample_job().unwrap().read(&app.table);
+    app.mark(CommandMark::Started);
+    app.core.record_foreground_samples(reading);
+    app.runs(Some(JOB));
+    app.pass();
+    app.runs(Some(SHELL));
+    assert_eq!(app.quits(Duration::ZERO), Some(argv(&["make", "deploy"])));
+}
+
+/// The shell of a live pane is not the program of its terminal, which is the attach client. A pane that drew no prompt
+/// yet runs a replay script, the login shell that the script ends in, or a shell that took the place of one (`session restart --command 'cd app; exec sh'`).
 #[test]
 fn a_command_that_ended_in_a_replaced_shell_of_a_live_pane_does_not_stay_saved() {
-    for (shell, saved) in [("sh", true), ("zsh", false)] {
+    let final_shell = FinalShell {
+        path: "/bin/sh",
+        kind: LoginShell::Zsh,
+        rearm: &[],
+    };
+    let script = render_argv(&["make", "deploy"], &final_shell);
+    let replay = ["zsh", "-ilc", script.as_str()];
+    for (prompted, shell, saved) in [
+        (true, ["sh"].as_slice(), true),
+        (true, &["zsh"], false),
+        (false, &replay, true),
+        (false, &["/bin/zsh", "-il"], true),
+        (false, &["/bin/zsh"], false),
+        (false, &["sh"], false),
+    ] {
         let mut live = live();
         assert!(live.core().save_restore_mode(RestoreMode::Live));
         super::stop_exit_clock(live.core());
         let (id, token) = (live.session, crate::pane_env::uuid_string(live.left));
         live.host
             .set_record(&daemon_name(live.left), Some(1), Some(SHELL), None);
-        let table = |shell: &str, foreground: i32| {
+        let table = |shell: &[&str], foreground: i32| {
             let table = processes(Path::new("/tmp"));
-            table.insert(stat(SHELL, 1, SHELL, SHELL), Some(&[shell]));
+            table.insert(stat(SHELL, 1, SHELL, SHELL), Some(shell));
             table.set_terminal_foreground(SHELL, foreground);
             Box::new(table)
         };
-        live.core().set_process_table(table("sh", SHELL), None);
-        for mark in [CommandMark::Prompt, CommandMark::Started] {
-            assert!(!live.core().report_pane(id, &token, &PaneReport::Command(mark)));
+        live.core().set_process_table(table(&["sh"], SHELL), None);
+        let marks = [CommandMark::Prompt, CommandMark::Started];
+        for mark in &marks[usize::from(!prompted)..] {
+            assert!(!live.core().report_pane(id, &token, &PaneReport::Command(*mark)));
         }
         live.core().set_process_table(table(shell, JOB), None);
         live.core().capture_on_exit();
         live.core().set_process_table(table(shell, SHELL), None);
         live.core().capture_on_exit();
         let kept = live.fixture.store().session(id).unwrap().restore.foreground.is_some();
-        assert_eq!(kept, saved, "{shell}");
+        assert_eq!(kept, saved, "{prompted} {shell:?}");
     }
 }
 

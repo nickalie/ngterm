@@ -133,13 +133,18 @@ Linux build unless it names another OS.
   is gone and the shell did not report the end yet, it ended together with the app and stays too. Each other end, for
   example Ctrl-C or `exit`, clears the command as before. A shell without the integration (`sh`, `cmd.exe`, the bash of
   macOS) sends no marks, and neither does a shell that the user starts in the shell or in its place (`exec zsh`): there
-  the capture forgets the command. The capture knows a replaced shell by its different argv. A program that handles the
-  signal and exits with a different code is not found. A pipeline of which one program still runs did not end. The
-  replay script of a live pane sends the marks of the command that it runs, thus the next shutdown keeps it too. If the
-  app restarts and attaches to a live pane whose program already runs, it does not know the start of that program: while
-  the session server answers, only the exit codes 129, 137 and 143 keep the command. On Windows this rule keeps nothing:
-  a pane without a session server gets no integration, and in a live pane an exit has no signal and the shell is not
-  known as the pane's own. There only a session server that does not answer keeps the command.
+  the capture forgets the command. For a program that ended together with the app, the capture trusts only the shell
+  that drew the last prompt, by its argv and initial environment (`ProcessTable::program_id`), which `exec $SHELL`
+  changes. Before the first prompt it trusts a replay script and the login shell that the script ends in, by their argv.
+  macOS hides the environment of its own shells (`/bin/zsh`): there an `exec` that keeps the argv shows only after an
+  autosave pass finds the shell in the foreground. Before that pass, a program that the user ended in the new shell can
+  come back. A program that handles the signal and exits with a different code is not found. A pipeline of which one
+  program still runs did not end. The replay script of a live pane sends the marks of the command that it runs, thus the
+  next shutdown keeps it too. If the app restarts and attaches to a live pane, it does not know the shell before its
+  next prompt: while the session server answers, only the exit codes 129, 137 and 143 keep the first command, and only
+  they keep a program that already runs. On Windows a program that ends together with the app is not kept: a pane
+  without a session server gets no integration, and in a live pane the shell is not known as the pane's own. There only
+  an exit with 129, 137 or 143 in a live pane, or a session server that does not answer, keeps the command.
 - The Pi extension (`resources/agent-status/pi/ngterm-status.ts`) goes beyond upstream's, which reports a turn's start
   and end. It reports `blocked` while an extension's dialog holds a turn and `idle` when the interactive Pi ends. It
   also runs the restore adapter for the pane's own interactive Pi: at a session's start (`pi start`) the pane is

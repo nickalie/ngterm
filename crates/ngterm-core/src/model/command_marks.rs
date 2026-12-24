@@ -28,11 +28,19 @@ enum ShellState {
     Idle,
 }
 
-/// The process that drew a prompt, and what it ran as then. An `exec` keeps the process and changes the argv.
-#[derive(Debug, Clone, PartialEq, Eq)]
+/// The process that drew a prompt, and its program then: an `exec` keeps the process.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) struct PromptShell {
     pub(crate) pid: i32,
-    pub(crate) argv: Vec<String>,
+    /// [`ngterm_host::ProcessTable::program_id`].
+    pub(crate) program: u64,
+}
+
+/// What the marks of a pane told when a pass listed it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) struct MarksAt {
+    shell: ShellState,
+    ends: u64,
 }
 
 /// The marks of a pane, as far as its saved command needs them. fish sends marks of its own beside those of the
@@ -68,13 +76,23 @@ impl CommandMarks {
             .then_some(now);
     }
 
-    pub(crate) fn ends(&self) -> u64 {
-        self.ends
+    pub(crate) fn now(&self) -> MarksAt {
+        MarksAt {
+            shell: self.shell,
+            ends: self.ends,
+        }
     }
 
-    /// The saved command was read when `ends` command lines had ended.
-    pub(crate) fn saved(&mut self, ends: u64) {
-        self.ends_at_save = ends;
+    /// The saved command was read at `at`.
+    pub(crate) fn saved(&mut self, at: MarksAt) {
+        self.ends_at_save = at.ends;
+    }
+
+    /// A read at `at` found no program. If a command line ran then, and no mark came since, the shell sends no marks.
+    pub(crate) fn found_idle(&mut self, at: MarksAt) {
+        if at.shell == ShellState::Running && self.now() == at {
+            self.shell = ShellState::Unknown;
+        }
     }
 
     /// A signal ended the saved command less than [`SHUTDOWN_LIMIT`] ago, and the shell ran nothing since.
@@ -106,8 +124,8 @@ impl Session {
         }
     }
 
-    pub(crate) fn prompt_shell(&self, pane: StatusPane) -> Option<&PromptShell> {
-        self.pane_restore(pane)?.marks.prompt_shell.as_ref()
+    pub(crate) fn prompt_shell(&self, pane: StatusPane) -> Option<PromptShell> {
+        self.pane_restore(pane)?.marks.prompt_shell
     }
 
     /// Whether a shutdown can have ended the saved command of pane `pane`, by the exit code that its shell reported.
@@ -138,7 +156,7 @@ mod tests {
         assert!(marks.still_runs());
         marks.report(CommandMark::Prompt, now);
         marks.report(CommandMark::Prompt, now);
-        assert_eq!(marks.ends(), 1);
+        assert_eq!(marks.ends, 1);
         assert!(!marks.still_runs() && !marks.was_stopped(now), "it told no code");
     }
 
@@ -156,7 +174,7 @@ mod tests {
         ] {
             marks.report(mark, now);
         }
-        assert_eq!(marks.ends(), 1);
+        assert_eq!(marks.ends, 1);
         assert!(marks.was_stopped(now));
     }
 

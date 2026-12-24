@@ -618,7 +618,9 @@ impl Core {
         let table = self.restore.table()?;
         let session = self.library().held_session(session)?;
         let role = session.pane_role_for_token(token)?;
-        let shell = |pid: i32| table.argv(pid).map(|argv| PromptShell { pid, argv });
+        // a scratch saves no command
+        session.pane_restore(role)?;
+        let shell = |pid: i32| table.program_id(pid).map(|program| PromptShell { pid, program });
         let known = session.prompt_shell(role).and_then(|known| shell(known.pid));
         known.or_else(|| {
             let surface = session.pane_slot(role).get()?;

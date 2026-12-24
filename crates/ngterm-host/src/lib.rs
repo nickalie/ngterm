@@ -396,6 +396,10 @@ pub trait ProcessTable {
     /// none.
     fn search_path(&self, pid: i32) -> Option<String>;
 
+    /// A value that changes when process `pid` runs another program in its place (`exec`), also one with the same argv
+    /// if its environment is different and can be read. `None` when its argv cannot be read.
+    fn program_id(&self, pid: i32) -> Option<u64>;
+
     /// A view of this table for one pass over many panes (the `tree`, a restore capture), which the pass reads in
     /// place of this table. A table that lists every process of the system to answer [`ProcessTable::group`] or
     /// [`ProcessTable::terminal_foreground`] (Windows) gives a view that lists them one time for the pass, not one
@@ -403,6 +407,15 @@ pub trait ProcessTable {
     fn shared_listing(&self) -> Option<Box<dyn ProcessTable + '_>> {
         None
     }
+}
+
+/// A [`ProcessTable::program_id`] from the `argv` and the initial `environment` of a program.
+#[must_use]
+pub fn program_id_of(argv: &[String], environment: &[u8]) -> u64 {
+    use std::hash::{DefaultHasher, Hash, Hasher};
+    let mut hasher = DefaultHasher::new();
+    (argv, environment).hash(&mut hasher);
+    hasher.finish()
 }
 
 #[cfg(test)]

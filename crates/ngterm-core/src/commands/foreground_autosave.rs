@@ -140,7 +140,7 @@ fn pane_to_sample(session: &Session, role: StatusPane, live: bool) -> Option<Pan
         pane,
         directory: session.cwd_for(role).to_owned(),
         source,
-        ends: session.pane_restore(role)?.marks.ends(),
+        marks: session.pane_restore(role)?.marks.now(),
     })
 }
 
@@ -150,10 +150,12 @@ fn foreground_group(surface: &dyn Surface) -> Option<i32> {
 
 /// Whether the slot of pane `role` changed. A command that a shutdown can have ended just before stays.
 fn fill_slot(session: &mut Session, role: StatusPane, sample: PaneSample, now: Instant) -> bool {
-    if let Reading::Terminal(Some(_)) | Reading::Live(Some(_)) = sample.reading
-        && let Some(restore) = session.pane_restore_mut(role)
-    {
-        restore.marks.saved(sample.ends);
+    if let Some(restore) = session.pane_restore_mut(role) {
+        match sample.reading {
+            Reading::Terminal(Some(_)) | Reading::Live(Some(_)) => restore.marks.saved(sample.marks),
+            Reading::Terminal(None) | Reading::Live(None) => restore.marks.found_idle(sample.marks),
+            Reading::Failed => {}
+        }
     }
     let armed = session
         .pane_restore(role)

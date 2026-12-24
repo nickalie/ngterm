@@ -8,7 +8,7 @@ use std::path::{Path, PathBuf};
 use std::thread;
 use std::time::Duration;
 
-use ngterm_host::{ProcessStat, ProcessTable};
+use ngterm_host::{ProcessStat, ProcessTable, program_id_of};
 
 use crate::procfs;
 
@@ -126,6 +126,12 @@ impl ProcessTable for ProcTable {
         super::search_path_of(&procfs::parse_environ(&environ), false)
     }
 
+    /// `environ` is what the program started with: a later `export` does not change it.
+    fn program_id(&self, pid: i32) -> Option<u64> {
+        let environ = procfs::read(&self.process_file(pid, "environ")).unwrap_or_default();
+        Some(program_id_of(&self.argv(pid)?, &environ))
+    }
+
     /// A view that scans every `stat` one time, at its first [`ProcessTable::group`], and filters that scan for each
     /// later one: the `tree` reads every `--command` pane's group, and a scan for each held the main thread for up to a
     /// second with a few hundred processes running.
@@ -171,6 +177,10 @@ impl ProcessTable for SharedListing<'_> {
 
     fn search_path(&self, pid: i32) -> Option<String> {
         self.table.search_path(pid)
+    }
+
+    fn program_id(&self, pid: i32) -> Option<u64> {
+        self.table.program_id(pid)
     }
 }
 
@@ -348,5 +358,42 @@ mod tests {
         assert_eq!(table.executable_path(7).as_deref(), Some("/usr/bin/htop"));
         fs::write(dir.join("environ"), b"HOME=/h\0").unwrap();
         assert_eq!(table.search_path(7), None);
+    }
+
+    /// A shell keeps its pid and its argv in `exec $SHELL`.
+    #[test]
+    fn an_exec_with_the_same_argv_changes_the_program() {
+        use std::io::{BufRead, BufReader, Write};
+        use std::process::{Command, Stdio};
+        let dir = tempfile::tempdir().unwrap();
+        let script = dir.path().join("shell");
+        let text = "echo ready; read -r line; export LATER=1; echo exported; read -r line; [ -z \"$AGAIN\" ] || exit 0; \
+                    AGAIN=1 exec sh \"$0\"";
+        fs::write(&script, text).unwrap();
+        let mut shell = Command::new("sh")
+            .arg(&script)
+            .env_remove("AGAIN")
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .spawn()
+            .unwrap();
+        let mut input = shell.stdin.take().unwrap();
+        let mut lines = BufReader::new(shell.stdout.take().unwrap()).lines();
+        let table = ProcTable::new();
+        let view = table.shared_listing().unwrap();
+        let pid = i32::try_from(shell.id()).unwrap();
+        assert_eq!(lines.next().unwrap().unwrap(), "ready");
+        let (argv, first) = (table.argv(pid), table.program_id(pid));
+        assert!(first.is_some());
+        input.write_all(b"\n").unwrap();
+        assert_eq!(lines.next().unwrap().unwrap(), "exported");
+        assert_eq!(view.program_id(pid), first, "an export is no exec");
+        input.write_all(b"\n").unwrap();
+        assert_eq!(lines.next().unwrap().unwrap(), "ready");
+        assert_eq!(table.argv(pid), argv);
+        assert_ne!(view.program_id(pid), first);
+        drop(input);
+        shell.wait().unwrap();
+        assert_eq!(table.program_id(pid), None);
     }
 }

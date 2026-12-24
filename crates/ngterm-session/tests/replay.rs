@@ -267,6 +267,8 @@ fn interrupted_replay(shell: &Shell, form: Form) -> TestResult {
         "{what}: the final shell is exec'd once, re-armed: {}",
         client.text()
     );
+    let output = String::from_utf8_lossy(&client.output);
+    assert!(output.contains("\u{1b}]133;D;130\u{7}"), "{what}: {output:?}");
     assert!(
         matches!(status, ExitStatus::Exited { code: 0, .. }),
         "{what}: {status:?}"

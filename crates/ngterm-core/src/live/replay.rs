@@ -132,8 +132,21 @@ const PWSH_ENDING_EXIT: &str = "if ($?) { exit 0 } ; $__ngtermStatus = [int](Mic
 /// The marks around a command, for zsh and bash and for fish, whose `printf` reads the octal escapes.
 const POSIX_STARTED: &str = r"'builtin' 'printf' '\033]133;C\007'";
 const POSIX_ENDED: &str = r#"'builtin' 'printf' '\033]133;D;%s\007' "$?""#;
+const POSIX_INTERRUPTED: &str = r"'builtin' 'printf' '\033]133;D;130\007'";
 const FISH_STARTED: &str = r"builtin printf '\033]133;C\007'";
 const FISH_ENDED: &str = r"builtin printf '\033]133;D;%s\007' $status";
+
+/// Whether `argv` is a script of this module that sends the marks, or the final shell of one. The script starts that shell
+/// directly after its end mark, thus the shell can run before the app reads the mark.
+pub(crate) fn sends_marks(argv: &[String]) -> bool {
+    let script = argv
+        .iter()
+        .any(|arg| arg.contains(POSIX_STARTED) || arg.contains(FISH_STARTED));
+    let is_final = |(path, flags): (&String, &[String])| {
+        LoginShell::of(path).is_some_and(|kind| flags.iter().eq(kind.interactive_flags()))
+    };
+    script || argv.split_first().is_some_and(is_final)
+}
 
 fn render(statement: &str, shell: &FinalShell<'_>) -> String {
     match shell.kind {
@@ -145,8 +158,9 @@ fn render(statement: &str, shell: &FinalShell<'_>) -> String {
         ),
         LoginShell::Bash => {
             let final_shell = posix_final_shell(shell);
-            let on_interrupt =
-                format!("case \"${{PIPESTATUS[0]}}:$?\" in {INTERRUPTED}:{DROPPED}) {final_shell} ;; esac");
+            let on_interrupt = format!(
+                "case \"${{PIPESTATUS[0]}}:$?\" in {INTERRUPTED}:{DROPPED}) {POSIX_INTERRUPTED} ; {final_shell} ;; esac"
+            );
             format!(
                 "'builtin' 'trap' -- {} EXIT\n{POSIX_STARTED}\n{statement}\n{POSIX_ENDED}\n{final_shell}",
                 quoted(&on_interrupt)
@@ -332,7 +346,7 @@ mod tests {
         let final_shell = "'builtin' 'export' ENV='/res/bash/ghostty.bash' ; 'builtin' 'export' \
                            GHOSTTY_BASH_INJECT='1' ; 'builtin' 'unset' GHOSTTY_BASH_ENV ; 'builtin' 'exec' -- \
                            '/bin/bash' --posix -il";
-        let trap = r#"'builtin' 'trap' -- 'case "${PIPESTATUS[0]}:$?" in 130:1) '\''builtin'\'' '\''export'\'' ENV='\''/res/bash/ghostty.bash'\'' ; '\''builtin'\'' '\''export'\'' GHOSTTY_BASH_INJECT='\''1'\'' ; '\''builtin'\'' '\''unset'\'' GHOSTTY_BASH_ENV ; '\''builtin'\'' '\''exec'\'' -- '\''/bin/bash'\'' --posix -il ;; esac' EXIT"#;
+        let trap = r#"'builtin' 'trap' -- 'case "${PIPESTATUS[0]}:$?" in 130:1) '\''builtin'\'' '\''printf'\'' '\''\033]133;D;130\007'\'' ; '\''builtin'\'' '\''export'\'' ENV='\''/res/bash/ghostty.bash'\'' ; '\''builtin'\'' '\''export'\'' GHOSTTY_BASH_INJECT='\''1'\'' ; '\''builtin'\'' '\''unset'\'' GHOSTTY_BASH_ENV ; '\''builtin'\'' '\''exec'\'' -- '\''/bin/bash'\'' --posix -il ;; esac' EXIT"#;
         let (started, ended) = (
             r"'builtin' 'printf' '\033]133;C\007'",
             r#"'builtin' 'printf' '\033]133;D;%s\007' "$?""#,

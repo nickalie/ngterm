@@ -7,7 +7,7 @@
 use std::ffi::c_void;
 use std::mem::size_of;
 
-use ngterm_host::{ProcessStat, ProcessTable};
+use ngterm_host::{ProcessStat, ProcessTable, program_id_of};
 
 use super::parse_procargs;
 use crate::job::macos::{KinfoProc, kinfo};
@@ -89,6 +89,12 @@ impl ProcessTable for ProcTable {
     /// The `PATH` after argv in the `KERN_PROCARGS2` blob; macOS withholds a platform binary's environment.
     fn search_path(&self, pid: i32) -> Option<String> {
         super::search_path_of(&super::parse_proc_environment(&procargs(pid)?)?, false)
+    }
+
+    /// For a platform binary, such as `/bin/zsh`, the blob has no environment.
+    fn program_id(&self, pid: i32) -> Option<u64> {
+        let blob = procargs(pid)?;
+        Some(program_id_of(&parse_procargs(&blob)?, &blob))
     }
 }
 
@@ -189,6 +195,8 @@ mod tests {
             .map(|path| std::path::PathBuf::from(path).canonicalize().unwrap());
         assert_eq!(image, Some(exe));
         assert!(table.search_path(pid).is_some(), "the test runner has a PATH");
+        assert!(table.program_id(pid).is_some());
+        assert_eq!(table.program_id(pid), table.program_id(pid));
         assert_eq!(table.stat(-1), None);
         assert_eq!(table.argv(-1), None);
         assert_eq!(table.group(-1), []);

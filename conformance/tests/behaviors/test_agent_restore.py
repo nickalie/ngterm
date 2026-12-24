@@ -289,8 +289,9 @@ class Machine:
 
         wait_until(printed, timeout=15)
 
-    def typed(self):
-        """A session with a program typed in its shell, once the program runs. It ends at the line `quit`."""
+    def typed(self, shell=None):
+        """A session with a program typed in its shell, once the program runs. It ends at the line `quit`. The line
+        `shell` puts another shell in the place of the first one before that."""
         running = self.directory / "running"
         script = self.directory / "agents" / "typed"
         script.write_text(TYPED.format(running=shlex.quote(str(running))))
@@ -298,6 +299,9 @@ class Machine:
         sid = assert_ok(self.ctl.request("session.new", cwd=str(self.directory)))["id"]
         self.show(sid)
         self.at_shell(sid)
+        if shell:
+            assert_ok(self.ctl.request("session.type", sid, text=f"{shell}\n"))
+            self.at_shell(sid)
         count = len(_lines(running))
         assert_ok(self.ctl.request("session.type", sid, text=f"{shlex.quote(str(script))}\n"))
         wait_until(lambda: len(_lines(running)) > count, timeout=15)
@@ -914,15 +918,16 @@ def test_a_typed_program_that_a_shutdown_ended_runs_again(typing_machine, first)
 
 @pytest.mark.covers("session.restore")
 def test_a_typed_program_that_ended_before_the_shutdown_stays_ended(typing_machine):
-    """The user ends one with Ctrl-C and one with its own command. A signal ends the third one long before the quit."""
+    """The user ends one with Ctrl-C and two with their own command, one of them in a shell that replaced the first one. A
+    signal ends the last one long before the quit."""
     machine = typing_machine
-    interrupted, left, stopped = sids = [machine.typed() for _ in range(3)]
+    interrupted, left, replaced, stopped = sids = [machine.typed(line) for line in (None, None, "exec $SHELL", None)]
     machine.saves_typed(*sids)
-    machine.end(machine.pids()[2:], signal.SIGTERM)
+    machine.end(machine.pids()[3:], signal.SIGTERM)
     wait_until(lambda: not machine.runs_typed(stopped), timeout=10)
     # past the limit within which a signal counts as the shutdown
     time.sleep(6)
-    for sid, text in ((interrupted, "\x03"), (left, "quit\n")):
+    for sid, text in ((interrupted, "\x03"), (left, "quit\n"), (replaced, "quit\n")):
         machine.show(sid)
         assert_ok(machine.ctl.request("session.type", sid, text=text))
         wait_until(lambda sid=sid: not machine.runs_typed(sid), timeout=10)
