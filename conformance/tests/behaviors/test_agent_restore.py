@@ -752,3 +752,88 @@ def test_a_row_that_a_signal_ended_long_before_the_shutdown_stays_closed(machine
     time.sleep(6)
     machine.reboot(signal.SIGTERM)
     assert sid not in machine.rows()
+
+
+@pytest.mark.covers("session.restore", "session.split", "field:tree.session.splitCwd")
+def test_each_pane_of_a_split_that_a_shutdown_ended_comes_back(machine):
+    """The left pane runs its agent as the command of the session, and the right one in a shell. A pane that its user
+    ended stays closed, before and after the end of the other one."""
+
+    def split(name):
+        """The session, its two conversations, its two directories and the shell of its right pane."""
+        directories = [str(machine.directory / f"{name}-{side}") for side in ("left", "right")]
+        for directory in directories:
+            os.mkdir(directory)
+        count = len(_lines(machine.directory / "running"))
+        sid = assert_ok(machine.ctl.request("session.new", cwd=directories[0], command="claude"))["id"]
+        machine.show(sid)
+        claude = machine.ready(sid, "claude", count)
+        assert_ok(machine.ctl.request("session.split", sid, mode="on", axis="horizontal"))
+        if machine.program is None:
+            machine.ctl.wait_mounted(sid, "right")
+        shell = machine.directory / f"{name}-shell"
+        # `sh` reads the parent: fish, which can be the login shell, has no `$$`
+        line = f"cd {shlex.quote(directories[1])}; sh -c 'echo $PPID' >{shell}; "
+        line += "printf '\\033]7;file://localhost%s\\007' \"$PWD\"\n"
+        assert_ok(machine.ctl.request("session.type", sid, text=line, pane="right"))
+        machine.ctl.wait_tree(lambda tree: find_session(tree, sid).get("splitCwd") == directories[1])
+        codex = machine.start(sid, "codex", "right")
+        return sid, (claude, codex), directories, int(shell.read_text())
+
+    def user_ends(sid, pane):
+        # the left pane is the only one after the end of the other
+        assert_ok(machine.ctl.request("session.type", sid, text="/exit\n", pane=pane))
+
+    def one_pane(*sids):
+        machine.ctl.wait_tree(lambda tree: not any(find_session(tree, sid).get("hasSplit") for sid in sids))
+
+    both, right, left = rows = [split(name) for name in ("both", "right", "left")]
+    pids = dict(zip([row[1][0] for row in rows], machine.pids()[::2], strict=True))
+    # the first ends: a signal ends the left pane of `both` and of `left`, and the user the one of `right`
+    machine.end([pids[both[1][0]], pids[left[1][0]]], signal.SIGTERM)
+    user_ends(right[0], "left")
+    one_pane(*(row[0] for row in rows))
+    # the second ends: the right pane, which is the left one now
+    machine.end([both[3], right[3]], signal.SIGKILL)
+    user_ends(left[0], "left")
+    machine.at_shell(left[0])
+    assert_ok(machine.ctl.request("session.type", left[0], text="exit\n"))
+    wait_until(lambda: machine.rows().isdisjoint(row[0] for row in rows), timeout=10)
+
+    before = machine.reboot(signal.SIGTERM)
+    for sid, *_ in rows:
+        machine.show(sid)
+    expected = [
+        (both[0], "left", "claude", both[1][0]),
+        (both[0], "right", "codex", both[1][1]),
+        (right[0], "left", "codex", right[1][1]),
+        (left[0], "left", "claude", left[1][0]),
+    ]
+    wait_until(lambda: len(machine.running(before)) >= len(expected), timeout=30)
+    assert machine.running(before) == sorted(expected)
+    tree = machine.ctl.tree()
+    cwds = [[find_session(tree, row[0]).get(key) for key in ("cwd", "splitCwd")] for row in rows]
+    assert cwds == [both[2], [right[2][1], None], [left[2][0], None]]
+
+
+@pytest.mark.covers("session.restore", "session.companion.new")
+def test_a_parent_and_its_companion_that_a_shutdown_ended_come_back(machine):
+    """The end of its program gives the parent a new shell, and closes the row of the companion."""
+    parent, first = machine.command_agent("claude")
+    count = len(_lines(machine.directory / "running"))
+    args = {"cwd": str(machine.directory), "command": COMMANDS["codex"]}
+    companion = assert_ok(machine.ctl.request("session.companion.new", parent, **args))["id"]
+    machine.show(companion)
+    second = machine.ready(companion, "codex", count)
+
+    machine.end(machine.pids(), signal.SIGTERM)
+    wait_until(lambda: companion not in machine.rows(), timeout=10)
+    machine.show(parent)
+    machine.at_shell(parent)
+    before = machine.reboot(signal.SIGTERM)
+    for sid in (parent, companion):
+        machine.show(sid)
+    wait_until(lambda: len(machine.running(before)) >= 2, timeout=30)
+    assert machine.running(before) == sorted([(parent, "left", "claude", first), (companion, "left", "codex", second)])
+    assert find_session(machine.ctl.tree(), companion)["parent"] == parent
+    assert machine.saved()[parent.upper()]["initialCommand"] == "claude"
