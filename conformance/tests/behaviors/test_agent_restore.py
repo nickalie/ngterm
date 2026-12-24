@@ -897,17 +897,19 @@ def typing_machine(request, adapter, launch, tmp_path):
 @pytest.mark.covers("session.restore")
 @pytest.mark.parametrize("first", [True, False], ids=["before-the-app", "with-the-app"])
 def test_a_typed_program_that_a_shutdown_ended_runs_again(typing_machine, first):
-    """The program ends before the quit capture, whose shell is at its prompt then."""
+    """The program ends before the quit capture, whose shell is at its prompt then. The second shutdown ends the program
+    that the restore started."""
     machine = typing_machine
     sid = machine.typed()
-    machine.saves_typed(sid)
-    if first:
-        machine.end(machine.pids(), signal.SIGTERM)
-        wait_until(lambda: not machine.runs_typed(sid), timeout=4)
-    before = machine.reboot(signal.SIGTERM, server_last=True)
-    machine.show(sid)
-    wait_until(lambda: machine.running(before), timeout=30)
-    assert machine.running(before) == [(sid, "left", "typed", "-")]
+    for _ in range(2):
+        machine.saves_typed(sid)
+        if first:
+            machine.end(machine.pids(), signal.SIGTERM)
+            wait_until(lambda: not machine.runs_typed(sid), timeout=4)
+        before = machine.reboot(signal.SIGTERM, server_last=True)
+        machine.show(sid)
+        wait_until(lambda before=before: machine.running(before), timeout=30)
+        assert machine.running(before) == [(sid, "left", "typed", "-")]
 
 
 @pytest.mark.covers("session.restore")

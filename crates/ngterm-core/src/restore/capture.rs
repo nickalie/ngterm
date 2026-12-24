@@ -163,11 +163,28 @@ impl<'a> ForegroundReader<'a> {
         }
     }
 
-    /// Whether no program holds foreground group `pgid` any more: its leader ended, or it is the group of the pane's own
-    /// shell. The group of another shell can be one whose commands no mark reports.
+    /// Whether no program holds foreground group `pgid` any more: it is the group of the pane's own shell, or none of
+    /// its members runs. The group of another shell can be one whose commands no mark reports.
     fn is_gone(&self, pgid: i32) -> bool {
-        let shell = self.table.stat(pgid).is_none_or(|leader| leader.session == leader.pid);
-        shell || self.table.argv(pgid).is_none_or(|argv| argv.is_empty())
+        let shell = self.table.stat(pgid).is_some_and(|leader| leader.session == leader.pid);
+        shell || !self.table.group(pgid).iter().any(|member| self.runs(member.pid))
+    }
+
+    /// Whether the listed process `pid` is no zombie. macOS hides the argv of another user's process, not its image.
+    fn runs(&self, pid: i32) -> bool {
+        self.table.argv(pid).is_some_and(|argv| !argv.is_empty()) || self.table.executable_path(pid).is_some()
+    }
+
+    /// Whether the user replaced the shell that sent the marks of pane `role` (`exec zsh`): the marks stop then.
+    fn is_shell_replaced(&self, session: &Session, role: StatusPane) -> bool {
+        session
+            .prompt_shell(role)
+            .is_some_and(|shell| self.table.argv(shell.pid).is_some_and(|argv| argv != shell.argv))
+    }
+
+    /// Whether the program of pane `role` ended and its shell can still report that.
+    fn ended_unreported(&self, session: &Session, role: StatusPane, group: Option<i32>) -> bool {
+        group.is_some_and(|group| self.is_gone(group)) && !self.is_shell_replaced(session, role)
     }
 
     /// [`ForegroundReader::command`] of a program that runs in `directory` (upstream's `ForegroundProcess.program`),
@@ -299,8 +316,9 @@ pub fn capture_foreground_commands<'s>(
             if let CaptureKind::Exit(now) = kind {
                 // the session server ended before the app, or the time ran out: the last sample is all that is left
                 let unread = unanswered && session.has_foreground_sample(role);
-                let gone = group.is_some_and(|group| reader.is_gone(group));
-                let ended = read.is_none() && pending.is_none() && session.quit_keeps_command(role, gone, now);
+                let ended = read.is_none()
+                    && pending.is_none()
+                    && session.quit_keeps_command(role, || reader.ended_unreported(session, role, group), now);
                 if unread || ended {
                     continue;
                 }

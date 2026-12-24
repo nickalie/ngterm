@@ -253,6 +253,9 @@ impl Core {
             return lost;
         }
         let now = self.restore.exit_clock.now();
+        let shell = matches!(report, PaneReport::Command(CommandMark::Prompt))
+            .then(|| self.prompt_shell(session, token))
+            .flatten();
         let Some(target) = self.library_mut().held_session_mut(session) else {
             return false;
         };
@@ -273,7 +276,7 @@ impl Core {
             PaneReport::Title(title) => target.report_title(split, title),
             PaneReport::Command(mark) => {
                 let role = if split { StatusPane::Right } else { StatusPane::Left };
-                target.report_command(*mark, role, now);
+                target.report_command(*mark, shell, role, now);
                 return false;
             }
         }

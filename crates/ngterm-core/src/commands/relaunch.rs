@@ -32,8 +32,8 @@ use crate::command_restore::{DENYLIST_FILE, DENYLIST_STARTER, parse_denylist};
 use ngterm_proto::ControlTree;
 
 use crate::command_restore::PaneForeground;
-use crate::commands::live::launch::{cached_foreground_group, live_foreground_group, pane_seed};
-use crate::model::{AppStore, Session, StatusPane, SurfaceSlot, WindowLibrary};
+use crate::commands::live::launch::{cached_foreground_group, live_foreground_group, live_leader, pane_seed};
+use crate::model::{AppStore, PromptShell, Session, StatusPane, SurfaceSlot, WindowLibrary};
 use crate::persist::RestoreMode;
 use crate::remote::ssh::ended_command;
 use crate::restore::capture::{
@@ -610,6 +610,25 @@ impl Core {
             .pane_slot(role)
             .get()
             .and_then(|surface| reader.running_in(surface))
+    }
+
+    /// The shell of the pane carrying `token`, which draws a prompt now. Every prompt comes here, so the pane's terminal
+    /// is asked only until its shell is known: an `exec` keeps the pid.
+    pub(crate) fn prompt_shell(&self, session: Uuid, token: &str) -> Option<PromptShell> {
+        let table = self.restore.table()?;
+        let session = self.library().held_session(session)?;
+        let role = session.pane_role_for_token(token)?;
+        let shell = |pid: i32| table.argv(pid).map(|argv| PromptShell { pid, argv });
+        let known = session.prompt_shell(role).and_then(|known| shell(known.pid));
+        known.or_else(|| {
+            let surface = session.pane_slot(role).get()?;
+            shell(if surface.is_live_session() {
+                live_leader(&self.live, token)?
+            } else {
+                let group = i32::try_from(surface.foreground_pid()?).ok()?;
+                table.stat(group)?.session
+            })
+        })
     }
 
     fn saves_capture(&self, session: Uuid, role: StatusPane) -> bool {

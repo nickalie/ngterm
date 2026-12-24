@@ -103,11 +103,23 @@ impl App {
         assert_eq!(self.saved().foreground_command, Some(argv(&["make", "deploy"])));
     }
 
+    /// The shell of the pane draws its prompt.
+    fn prompts(&mut self) {
+        self.core.set_process_table(Box::new(processes(self.cwd.path())), None);
+        self.runs(Some(SHELL));
+        self.mark(CommandMark::Prompt);
+    }
+
     /// What the file has after a quit `later` than now.
     fn quits(&mut self, later: Duration) -> Option<Vec<String>> {
+        self.quits_with(processes(self.cwd.path()), later)
+    }
+
+    /// [`App::quits`] while the processes of `table` run.
+    fn quits_with(&mut self, table: FakeProcessTable, later: Duration) -> Option<Vec<String>> {
         let now = self.core.restore.exit_clock.now() + later;
         self.core.restore.exit_clock = ExitClock(Rc::new(move || now));
-        self.core.set_process_table(Box::new(processes(self.cwd.path())), None);
+        self.core.set_process_table(Box::new(table), None);
         self.core.capture_on_exit();
         assert!(self.core.save_all());
         self.saved().foreground_command
@@ -679,14 +691,96 @@ fn a_command_that_ended_in_an_inner_shell_does_not_stay_saved() {
     assert_eq!(app.model().restore.foreground, None);
 }
 
+/// `exec zsh` starts a shell with no marks in the process of the first one, so the state stays at the line of the `exec`.
+#[test]
+fn a_command_that_ended_in_a_shell_that_replaced_the_first_one_does_not_stay_saved() {
+    let make = Some(argv(&["make", "deploy"]));
+    for (shell, saved) in [("sh", make), ("zsh", None)] {
+        let mut app = app(RestoreMode::Rerun);
+        app.prompts();
+        app.types_a_command();
+        app.runs(Some(SHELL));
+        let table = processes(app.cwd.path());
+        table.insert(stat(SHELL, 1, SHELL, SHELL), Some(&[shell]));
+        assert_eq!(app.quits_with(table, Duration::ZERO), saved, "{shell}");
+    }
+}
+
+/// The shell of a live pane is not the program of its terminal, which is the attach client.
+#[test]
+fn a_command_that_ended_in_a_replaced_shell_of_a_live_pane_does_not_stay_saved() {
+    for (shell, saved) in [("sh", true), ("zsh", false)] {
+        let mut live = live();
+        assert!(live.core().save_restore_mode(RestoreMode::Live));
+        super::stop_exit_clock(live.core());
+        let (id, token) = (live.session, crate::pane_env::uuid_string(live.left));
+        live.host
+            .set_record(&daemon_name(live.left), Some(1), Some(SHELL), None);
+        let table = |shell: &str, foreground: i32| {
+            let table = processes(Path::new("/tmp"));
+            table.insert(stat(SHELL, 1, SHELL, SHELL), Some(&[shell]));
+            table.set_terminal_foreground(SHELL, foreground);
+            Box::new(table)
+        };
+        live.core().set_process_table(table("sh", SHELL), None);
+        for mark in [CommandMark::Prompt, CommandMark::Started] {
+            assert!(!live.core().report_pane(id, &token, &PaneReport::Command(mark)));
+        }
+        live.core().set_process_table(table(shell, JOB), None);
+        live.core().capture_on_exit();
+        live.core().set_process_table(table(shell, SHELL), None);
+        live.core().capture_on_exit();
+        let kept = live.fixture.store().session(id).unwrap().restore.foreground.is_some();
+        assert_eq!(kept, saved, "{shell}");
+    }
+}
+
+/// `make | less` keeps the foreground group of `make` after its end. The leader can also run with an argv that the
+/// system hides (`sudo` on macOS).
+#[test]
+fn a_command_whose_group_still_runs_did_not_end_with_the_app() {
+    let less = 102;
+    let make = Some(argv(&["make", "deploy"]));
+    let quits = |change: &dyn Fn(&FakeProcessTable)| {
+        let mut app = app(RestoreMode::Rerun);
+        app.types_a_command();
+        let table = processes(app.cwd.path());
+        change(&table);
+        app.quits_with(table, Duration::ZERO)
+    };
+    let member = |table: &FakeProcessTable, argv: Option<&[&str]>| {
+        table.remove(JOB);
+        table.insert(stat(less, SHELL, JOB, SHELL), argv);
+    };
+    assert_eq!(quits(&|table| member(table, Some(&["less"]))), None, "the pager runs");
+    assert_eq!(quits(&|table| member(table, None)), make, "a zombie");
+    let hidden = |table: &FakeProcessTable| {
+        table.insert(stat(JOB, SHELL, JOB, SHELL), None);
+        table.set_executable_path(JOB, "/usr/bin/sudo");
+    };
+    assert_eq!(quits(&hidden), None, "the leader runs");
+}
+
+/// Marks that arrive while a pass reads come after the command that it read.
 #[test]
 fn the_end_overtakes_the_pass_that_reads() {
-    let mut app = app(RestoreMode::Rerun);
-    app.runs(Some(JOB));
-    app.mark(CommandMark::Started);
-    let reading = app.core.foreground_sample_job().unwrap().read(&app.table);
-    app.mark(CommandMark::Ended(Some(0)));
-    app.runs(Some(SHELL));
-    app.core.record_foreground_samples(reading);
-    assert_eq!(app.quits(Duration::ZERO), None);
+    let quits_after = |during: &[CommandMark], after: &[CommandMark]| {
+        let mut app = app(RestoreMode::Rerun);
+        app.runs(Some(JOB));
+        app.mark(CommandMark::Started);
+        let reading = app.core.foreground_sample_job().unwrap().read(&app.table);
+        for mark in during {
+            app.mark(*mark);
+        }
+        app.runs(Some(SHELL));
+        app.core.record_foreground_samples(reading);
+        for mark in after {
+            app.mark(*mark);
+        }
+        app.quits(Duration::ZERO)
+    };
+    let stopped = CommandMark::Ended(Some(143));
+    assert_eq!(quits_after(&[stopped], &[]), Some(argv(&["make", "deploy"])));
+    let interrupted = [CommandMark::Ended(Some(130)), CommandMark::Started];
+    assert_eq!(quits_after(&interrupted, &[stopped]), None, "a later command");
 }

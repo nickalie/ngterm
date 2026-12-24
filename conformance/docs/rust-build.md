@@ -887,6 +887,7 @@ has the row. Upstream drops the row at once. While the app runs, the row closes 
 
 A program that the user typed, and that a shutdown ended before the quit capture, keeps its saved command
 (`ngterm-core`'s `model/command_marks.rs`). The marks of the shell integration tell such an end from one by the user.
+The replay script of a live pane sends the same marks around its command (`live/replay.rs`), which upstream's does not.
 Upstream writes over the command, and the program does not run again.
 
 `session restore --if-pin TEXT` (`before` on the wire) leaves a pin without TEXT in it as it is, and answers ok. The

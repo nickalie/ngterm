@@ -132,9 +132,14 @@ Linux build unless it names another OS.
   tell how a command line ended. The exit codes 129, 137 and 143 count for 5 seconds (`SHUTDOWN_LIMIT`). If the program
   is gone and the shell did not report the end yet, it ended together with the app and stays too. Each other end, for
   example Ctrl-C or `exit`, clears the command as before. A shell without the integration (`sh`, `cmd.exe`, the bash of
-  macOS) sends no marks, and neither does a shell that the user starts in the shell: there the capture forgets the
-  command. A program that handles the signal and exits with a different code is not found. PowerShell on Windows sends
-  the marks, but an exit there has no signal, thus only a program that ends together with the app counts.
+  macOS) sends no marks, and neither does a shell that the user starts in the shell or in its place (`exec zsh`): there
+  the capture forgets the command. The capture knows a replaced shell by its different argv. A program that handles the
+  signal and exits with a different code is not found. A pipeline of which one program still runs did not end. The
+  replay script of a live pane sends the marks of the command that it runs, thus the next shutdown keeps it too. If the
+  app restarts and attaches to a live pane whose program already runs, it does not know the start of that program: while
+  the session server answers, only the exit codes 129, 137 and 143 keep the command. On Windows this rule keeps nothing:
+  a pane without a session server gets no integration, and in a live pane an exit has no signal and the shell is not
+  known as the pane's own. There only a session server that does not answer keeps the command.
 - The Pi extension (`resources/agent-status/pi/ngterm-status.ts`) goes beyond upstream's, which reports a turn's start
   and end. It reports `blocked` while an extension's dialog holds a turn and `idle` when the interactive Pi ends. It
   also runs the restore adapter for the pane's own interactive Pi: at a session's start (`pi start`) the pane is

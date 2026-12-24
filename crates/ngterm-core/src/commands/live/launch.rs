@@ -71,13 +71,29 @@ impl LeaderCache {
 /// The foreground process group of the live pane carrying `token`: its daemon's shell's terminal foreground (upstream's
 /// `ZmxForegroundResolver.foregroundPID`), the leaders listed again first when the cache asks for it.
 pub(crate) fn live_foreground_group(runtime: &LiveRuntime, table: &dyn ProcessTable, token: &str) -> Option<i32> {
+    refresh_leaders(runtime);
+    cached_foreground_group(runtime, table, token)
+}
+
+/// The shell of the live pane carrying `token`, the leaders listed again first when the cache asks for it.
+pub(crate) fn live_leader(runtime: &LiveRuntime, token: &str) -> Option<i32> {
+    refresh_leaders(runtime);
+    let name = daemon_name(Uuid::parse_str(token).ok()?);
+    let mut cache = runtime.leaders.borrow_mut();
+    let leader = cache.leader(&name);
+    if leader.is_none() {
+        cache.note_lifecycle_change();
+    }
+    leader
+}
+
+fn refresh_leaders(runtime: &LiveRuntime) {
     if let Some(host) = runtime.host() {
         runtime
             .leaders
             .borrow_mut()
             .refresh_if_needed(host.as_ref(), Instant::now());
     }
-    cached_foreground_group(runtime, table, token)
 }
 
 /// [`live_foreground_group`] through the leaders as last listed, with no listing of its own: a capture listed once

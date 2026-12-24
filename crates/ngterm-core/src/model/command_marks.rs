@@ -28,6 +28,13 @@ enum ShellState {
     Idle,
 }
 
+/// The process that drew a prompt, and what it ran as then. An `exec` keeps the process and changes the argv.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct PromptShell {
+    pub(crate) pid: i32,
+    pub(crate) argv: Vec<String>,
+}
+
 /// The marks of a pane, as far as its saved command needs them. fish sends marks of its own beside those of the
 /// integration, so a command line starts and ends more than once: only the first end counts.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
@@ -38,6 +45,8 @@ pub struct CommandMarks {
     stopped_at: Option<Instant>,
     /// `ends` when the saved command was read.
     ends_at_save: u64,
+    /// The shell of the last prompt. `None` before the first one, as in a replay script.
+    prompt_shell: Option<PromptShell>,
 }
 
 impl CommandMarks {
@@ -81,10 +90,24 @@ impl CommandMarks {
 }
 
 impl Session {
-    pub(crate) fn report_command(&mut self, mark: CommandMark, pane: StatusPane, now: Instant) {
+    /// `shell` is the shell that drew the prompt of `mark`, if it could be read.
+    pub(crate) fn report_command(
+        &mut self,
+        mark: CommandMark,
+        shell: Option<PromptShell>,
+        pane: StatusPane,
+        now: Instant,
+    ) {
         if let Some(restore) = self.pane_restore_mut(pane) {
             restore.marks.report(mark, now);
+            if shell.is_some() {
+                restore.marks.prompt_shell = shell;
+            }
         }
+    }
+
+    pub(crate) fn prompt_shell(&self, pane: StatusPane) -> Option<&PromptShell> {
+        self.pane_restore(pane)?.marks.prompt_shell.as_ref()
     }
 
     /// Whether a shutdown can have ended the saved command of pane `pane`, by the exit code that its shell reported.
@@ -95,8 +118,8 @@ impl Session {
 
     /// [`Session::command_was_stopped`] at the quit. A program that is `gone` while its shell did not report the end
     /// ended together with the app.
-    pub(crate) fn quit_keeps_command(&self, pane: StatusPane, gone: bool, now: Instant) -> bool {
-        let ended_now = |restore: &PaneRestore| gone && restore.foreground.is_some() && restore.marks.still_runs();
+    pub(crate) fn quit_keeps_command(&self, pane: StatusPane, gone: impl Fn() -> bool, now: Instant) -> bool {
+        let ended_now = |restore: &PaneRestore| restore.foreground.is_some() && restore.marks.still_runs() && gone();
         self.command_was_stopped(pane, now) || self.pane_restore(pane).is_some_and(ended_now)
     }
 }
