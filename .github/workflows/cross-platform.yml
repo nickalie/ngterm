@@ -188,8 +188,13 @@ jobs:
         run: >-
           CONFORMANCE_KEEP_LOGS="$(cygpath -w "$PWD/conformance/reports/rust-windows/instances")"
           conformance/tools/run-windows.sh --stage "$PWD/target/conformance-stage"
-          --must-pass live-any-shell
-          -- conformance/tests/protocol/test_remote_window_pages.py
+          -- --must-pass live-any-shell conformance/tests/protocol/test_remote_window_pages.py
+          conformance/tests/protocol/test_document_pages.py
+          conformance/tests/ui/test_remote_markdown_links_ui.py
+      - name: probe again
+        run: >-
+          conformance/tools/run-windows.sh --stage "$PWD/target/conformance-stage"
+          -- --must-pass live-any-shell conformance/tests/protocol/test_remote_window_pages.py
           conformance/tests/protocol/test_document_pages.py
           conformance/tests/ui/test_remote_markdown_links_ui.py
       - name: report into the summary
@@ -207,50 +212,3 @@ jobs:
           retention-days: 3
           if-no-files-found: warn
 
-  units:
-    strategy:
-      fail-fast: false
-      matrix:
-        os: [windows-2025]
-    runs-on: ${{ matrix.os }}
-    timeout-minutes: 60
-    steps:
-      - uses: actions/checkout@v7
-        with:
-          fetch-depth: 0
-      - name: temporary directories on the work disk
-        run: |
-          echo "TMP=$RUNNER_TEMP" >> "$GITHUB_ENV"
-          echo "TEMP=$RUNNER_TEMP" >> "$GITHUB_ENV"
-      - name: rust toolchain (rust-toolchain.toml), the only one installed
-        run: scripts/ci-rust-toolchain.sh
-      - uses: Swatinem/rust-cache@v2
-        with:
-          shared-key: crates
-          save-if: false
-      # the vendor root the crates job's Windows leg saves on the same image, read only
-      - uses: actions/cache/restore@v6
-        with:
-          path: |
-            ~/.cache/ngterm/vendor/*
-            !~/.cache/ngterm/vendor/zig-cache-*
-            ~/.cache/ngterm/vendor/zig-cache-*/p
-          key: vendor-ngterm-${{ matrix.os }}-${{ runner.arch }}-${{ hashFiles('build/pins.env', 'build/patches/ghostty-vt/**', 'scripts/lib/native.sh', 'crates/ngterm-ghostty-vt-sys/zig_build.rs', 'crates/ngterm-ghostty-vt-sys/build.rs', 'crates/ngterm-ghostty-vt-sys/lib_store.rs', 'crates/ngterm-ghostty-vt-sys/sdk.rs', 'crates/ngterm-ghostty-vt-sys/windows_sdk.ps1', '.cargo/config.toml') }}
-      - name: libghostty-vt prefix
-        run: scripts/build-ghostty-vt.sh
-      - name: terminal fonts
-        run: scripts/fetch-fonts.sh
-      - name: clippy
-        run: cargo clippy --locked -p ngterm-gpui --all-targets -- -D warnings
-      - name: the tests with the change
-        run: |
-          for i in 1 2 3; do cargo test --locked -p ngterm-gpui --lib --no-fail-fast 2>&1 | tee "with-$i.log" || true; done
-      - name: the tests without the change
-        if: ${{ !cancelled() }}
-        run: |
-          git checkout e8f1ffc5d -- crates/ngterm-gpui
-          for i in 1 2 3; do cargo test --locked -p ngterm-gpui --lib --no-fail-fast 2>&1 | tee "without-$i.log" || true; done
-      - name: the summary
-        if: ${{ !cancelled() }}
-        run: |
-          grep -H "^test result: .* [0-9][0-9][0-9][0-9]* passed\|FAILED\|took keyboard focus\|browser_outlives" with-*.log without-*.log || true
