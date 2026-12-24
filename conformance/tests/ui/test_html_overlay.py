@@ -10,6 +10,7 @@ import pytest
 from agterm_conformance.drivers.base import ElementNotFound
 from agterm_conformance.loopback import serve
 from agterm_conformance.match import assert_ok, find_session
+from agterm_conformance.ported_ahead import ported_ahead
 from agterm_conformance.wait import WaitTimeout, wait_until
 
 
@@ -201,6 +202,54 @@ def test_a_markdown_file_renders_and_the_tree_names_its_source(ctl, ui):
         _closed(ctl, sid)
     finally:
         ctl.request("session.close", sid)
+
+
+@pytest.mark.since("0.47.1")
+@pytest.mark.covers("session.page", "behavior:restore.relaunch-keeps-layout", "ui:htmlOverlay.page")
+def test_a_markdown_page_row_follows_only_links_inside_its_folder_after_a_relaunch(launch, ui_for):
+    ctl = launch()
+    folder = ctl.instance.root / "notes"
+    folder.mkdir()
+    (folder / "guide.md").write_text("# Guide\n", encoding="utf-8")
+    (folder.parent / "outside.md").write_text("# Outside\n", encoding="utf-8")
+    anchor = _new(ctl)
+    rows = {}
+    for name, target in (("inside.md", "guide.md"), ("escape.md", "../outside.md")):
+        # one long link fills the page, so a click on the page lands on it
+        (folder / name).write_text("[" + "guide " * 4000 + f"]({target})\n", encoding="utf-8")
+        opened = ctl.request("session.page", anchor, markdownFile=str(folder / name), navigation=True)
+        rows[name] = assert_ok(opened)["id"]
+    # a structural change after the creates, so the saved layout is current when SIGTERM ends the run
+    assert_ok(ctl.request("workspace.new", name="saved", collapsed=True))
+
+    ctl = launch.relaunch(ctl)
+    ui = ui_for(ctl)
+
+    def click_the_link(name):
+        assert_ok(ctl.request("session.select", rows[name]))
+        _state(ctl, rows[name], "loaded")
+        assert ui.text("htmlOverlay.identity") == name
+        ui.absent("htmlOverlay.loading")
+        ui.mouse_click("htmlOverlay.page", offset=(0.5, 0.3))
+
+    def shows(name, file):
+        def shown(tree):
+            (page,) = find_session(tree, rows[name])["htmlOverlays"]
+            return page["state"] == "loaded" and page["page"].endswith(file)
+
+        return shown
+
+    click_the_link("inside.md")
+    ctl.wait_tree(shows("inside.md", "guide.md"))
+    click_the_link("escape.md")
+    with pytest.raises(WaitTimeout):
+        ctl.wait_tree(shows("escape.md", "outside.md"), 3.0)
+    assert shows("escape.md", "escape.md")(ctl.tree())
+
+
+test_a_markdown_page_row_follows_only_links_inside_its_folder_after_a_relaunch_below_the_level = ported_ahead(
+    test_a_markdown_page_row_follows_only_links_inside_its_folder_after_a_relaunch
+)
 
 
 @pytest.mark.since("0.41.0")
