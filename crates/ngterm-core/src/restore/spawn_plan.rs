@@ -219,6 +219,7 @@ fn resolve_seed_in(
         warn_uncarried(session, pane, dialect);
         plan.wait_after_command = false;
     }
+    session.set_started_in_shell(pane, plan.command.is_none());
     let remote = session.remote_host().is_some() && plan.command.is_some();
     LaunchSeed {
         remote,
@@ -284,6 +285,7 @@ pub fn resolve_live_seed(
     } else {
         None
     };
+    session.set_started_in_shell(pane, pane_command.is_none());
     let creation = match &pin {
         Some(line) => runnable_pin(line).map(Creation::ReturningToShell),
         None => pane_command.as_deref().map(Creation::EndingPane),

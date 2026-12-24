@@ -197,7 +197,8 @@ impl Core {
             markers.remove();
         }
         let known = self.daemons_to_keep();
-        if let Some(alive) = reap(host.as_ref(), known.as_ref(), &decision) {
+        self.live.survivors = reap(host.as_ref(), known.as_ref(), &decision);
+        if let Some(alive) = &self.live.survivors {
             tracing::debug!(alive = alive.len(), "live reap");
         }
         self.live.leaders.borrow_mut().note_lifecycle_change();
@@ -317,7 +318,13 @@ pub(crate) fn pane_seed(
                 runtime.leads.begin(identity, attachment, false);
             }
             runtime.leaders.borrow_mut().note_lifecycle_change();
-            resolve_live_seed(session, role, policy, configuration)
+            let seed = resolve_live_seed(session, role, policy, configuration);
+            let survivors = runtime.survivors.as_ref();
+            if survivors.is_none_or(|names| names.contains(&configuration.daemon_name)) {
+                // the seed is only what a new live session runs
+                session.set_started_in_shell(role, false);
+            }
+            seed
         }
         LaunchDisposition::Ordinary | LaunchDisposition::Fallback => resolve_seed(session, role, policy),
     }

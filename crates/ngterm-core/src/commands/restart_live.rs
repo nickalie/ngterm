@@ -320,6 +320,9 @@ fn rebuild(core: &mut Core, mut job: Job, ending: &Ending) -> Dispatched {
     // The old program has finished its shutdown: discard mail immediately before its replacement.
     store.dispose_pane_mailbox(job.session, job.pane);
     store.clear_pane_owned_state(job.session, job.pane);
+    if let Some(session) = store.session_mut(job.session) {
+        session.set_started_in_shell(job.pane, true);
+    }
     let cwd = store
         .session(job.session)
         .map(|session| session.cwd_for(job.pane).to_owned())

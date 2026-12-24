@@ -60,15 +60,10 @@ impl Core {
         end: ProgramEnd,
         change: impl FnOnce(&mut Self) -> bool,
     ) -> bool {
-        let before = self.library().store_for_session(session).and_then(|store| {
-            let found = store.session(session)?;
-            let launch = match found.pane_role_for_token(token)? {
-                StatusPane::Left => &found.launch,
-                StatusPane::Right => &found.split_launch,
-                StatusPane::Scratch => return None,
-            };
-            store.row_before(session, end, launch.command.is_some())
-        });
+        let before = self
+            .library()
+            .store_for_session(session)
+            .and_then(|store| store.row_before(session, token, end));
         let window = self.library().window_id_for_session(session);
         let changed = change(self);
         if changed

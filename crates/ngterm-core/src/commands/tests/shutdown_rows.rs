@@ -5,10 +5,13 @@ use std::path::Path;
 use ngterm_host::fakes::FakeSurface;
 use uuid::Uuid;
 
+use super::live::{begin_restart, finish_restart_as, live_with};
 use super::recent::persistent_core;
-use super::short_tempdir;
+use super::{short_tempdir, wire};
 use crate::Core;
+use crate::live::daemon_name;
 use crate::model::{NewSession, PendingCloseTimer, ProgramEnd, SHUTDOWN_LIMIT, Session, StatusPane};
+use crate::persist::RestoreMode;
 
 const PIN: &str = "claude --resume A || claude";
 
@@ -196,6 +199,121 @@ fn a_split_that_a_signal_ended_comes_back_with_its_pin() {
     let session = next.row(id);
     assert_eq!(session.restore.command.as_deref(), Some(PIN));
     assert_eq!(session.split_restore.command.as_deref(), Some("codex resume B"));
+}
+
+/// Both panes of a split, each one as the pane that a signal ends while the other one goes on.
+#[test]
+fn a_pane_that_goes_on_keeps_its_later_changes_when_the_ended_one_comes_back() {
+    let make = Some(vec!["make".to_owned()]);
+    for (token, ended, other) in [
+        ("L1", StatusPane::Left, StatusPane::Right),
+        ("R1", StatusPane::Right, StatusPane::Left),
+    ] {
+        let mut run = Run::new();
+        let id = run.agents[0];
+        run.split(id, "R1");
+        let store = run.core.library_mut().store_mut(run.window).unwrap();
+        let both = store.session_mut(id).unwrap();
+        both.restore.foreground = Some(vec!["old".to_owned()]);
+        both.split_restore.foreground = Some(vec!["old".to_owned()]);
+        let identities = (both.pane_identity, both.split_pane_identity);
+        let pin = both.pane_restore(ended).unwrap().command.clone();
+        run.end(id, token, ProgramEnd::Stopped);
+
+        // the pane that goes on is the only one now, thus the left one
+        let store = run.core.library_mut().store_mut(run.window).unwrap();
+        assert!(store.set_restore_command(None, StatusPane::Left, id));
+        let row = store.session_mut(id).unwrap();
+        row.restore.foreground.clone_from(&make);
+        row.custom_name = Some("renamed".to_owned());
+        assert!(run.core.save_all());
+
+        let next = run.next();
+        let row = next.row(id);
+        assert_eq!((row.pane_identity, row.split_pane_identity), identities, "{token}");
+        assert_eq!(row.pane_restore(ended).unwrap().command, pin, "{token}");
+        assert_eq!(row.pane_restore(other).unwrap().command, None, "{token}");
+        assert_eq!(row.pane_restore(other).unwrap().pending_foreground, make, "{token}");
+        assert_eq!(row.custom_name.as_deref(), Some("renamed"));
+    }
+}
+
+#[test]
+fn a_change_between_the_ends_of_two_panes_comes_back_with_both() {
+    let mut run = Run::new();
+    let id = run.agents[0];
+    run.split(id, "R1");
+    run.end(id, "R1", ProgramEnd::Stopped);
+    let store = run.core.library_mut().store_mut(run.window).unwrap();
+    assert!(store.set_restore_command(Some("claude --resume C".to_owned()), StatusPane::Left, id));
+    run.end(id, "L1", ProgramEnd::Stopped);
+    let next = run.next();
+    let row = next.row(id);
+    assert_eq!(row.restore.command.as_deref(), Some("claude --resume C"));
+    assert_eq!(row.split_restore.command.as_deref(), Some("codex resume B"));
+}
+
+#[test]
+fn a_split_that_the_user_opened_after_the_end_stays() {
+    let mut run = Run::new();
+    let id = run.agents[0];
+    run.split(id, "R1");
+    run.end(id, "R1", ProgramEnd::Stopped);
+    let store = run.core.library_mut().store_mut(run.window).unwrap();
+    store.set_split_visibility(id, true, None);
+    let opened = store.session(id).unwrap().split_pane_identity;
+    let _ = run.core.commit();
+    let next = run.next();
+    assert_eq!(next.row(id).split_pane_identity, opened);
+    assert_eq!(next.row(id).split_restore.command, None);
+}
+
+/// A restored `--command claude` row in the mode `mode`, whose pane starts with `pin`: whether the exit code 143 of
+/// that pane keeps the row. `survived`: its live session ran before the launch.
+fn restored_row_is_kept(mode: RestoreMode, pin: Option<&str>, survived: bool) -> bool {
+    let mut live = live_with(1, mode);
+    let (id, pane) = (live.session, live.left);
+    if survived {
+        live.host.set_record(&daemon_name(pane), Some(0), Some(100), None);
+    }
+    let session = live.fixture.store_mut().unwrap().session_mut(id).unwrap();
+    session.was_restored = true;
+    session.launch.command = Some("claude".to_owned());
+    session.restore.pending_command = pin.map(str::to_owned);
+    let core = live.core();
+    core.run_live_launch();
+    core.wake_session(id);
+    assert!(core.request_pane_spawn(id, &wire(pane)).is_some());
+    assert!(core.pane_ended(id, &wire(pane), ProgramEnd::Exited(143)));
+    let saved = live.fixture.store().snapshot();
+    saved.workspaces.iter().flat_map(|w| &w.sessions).any(|s| s.id == id)
+}
+
+#[test]
+fn the_exit_code_of_a_shell_that_a_restore_started_closes_the_row() {
+    for mode in [RestoreMode::Live, RestoreMode::Rerun] {
+        assert!(restored_row_is_kept(mode, None, false), "{mode:?}: the command itself");
+        assert!(
+            !restored_row_is_kept(mode, Some(PIN), false),
+            "{mode:?}: a pin in a shell"
+        );
+    }
+    // it can still run the command from before the launch
+    assert!(restored_row_is_kept(RestoreMode::Live, Some(PIN), true));
+}
+
+#[test]
+fn the_exit_code_of_a_shell_that_a_restart_started_closes_the_row() {
+    let mut live = live_with(1, RestoreMode::Live);
+    let (id, pane) = (live.session, live.left);
+    let session = live.fixture.store_mut().unwrap().session_mut(id).unwrap();
+    session.launch.command = Some("claude".to_owned());
+    let restart = begin_restart(&mut live);
+    let response = finish_restart_as(&mut live, restart, 200);
+    assert!(response.ok, "{response:?}");
+    assert!(live.core().pane_ended(id, &wire(pane), ProgramEnd::Exited(143)));
+    let saved = live.fixture.store().snapshot();
+    assert!(saved.workspaces.iter().flat_map(|w| &w.sessions).all(|s| s.id != id));
 }
 
 #[test]

@@ -25,7 +25,7 @@ pub(crate) mod main_loop_host;
 mod scratch;
 
 use std::cell::RefCell;
-use std::collections::{HashMap, HashSet};
+use std::collections::{BTreeSet, HashMap, HashSet};
 use std::fmt;
 use std::path::PathBuf;
 use std::sync::Arc;
@@ -104,6 +104,8 @@ pub(crate) struct LiveRuntime {
     pub(crate) outdated_before: Option<u64>,
     /// Panes whose reset could not be confirmed at this launch: they attach with no replay and no durable command.
     pub(crate) suppressed: HashSet<Uuid>,
+    /// The live sessions that ran before this launch; `None` when nothing listed them.
+    survivors: Option<BTreeSet<String>>,
     /// Each pane's lead as its session host reports it.
     pub(crate) leads: LeadBook,
     /// The daemons' leader pids behind the live panes' foreground reads.

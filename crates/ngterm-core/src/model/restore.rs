@@ -36,6 +36,15 @@ impl Session {
         }
     }
 
+    /// Records if pane `pane` started in a login shell instead of with its creation command.
+    pub(crate) fn set_started_in_shell(&mut self, pane: StatusPane, in_shell: bool) {
+        match pane {
+            StatusPane::Left => self.launch.in_shell = in_shell,
+            StatusPane::Right => self.split_launch.in_shell = in_shell,
+            StatusPane::Scratch => {}
+        }
+    }
+
     /// Takes pane `pane`'s mark that its next live seed holds its program ([`Session::attach_hold`]).
     pub fn take_attach_hold(&mut self, pane: StatusPane) -> bool {
         match pane {
