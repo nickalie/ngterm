@@ -3,6 +3,7 @@ stays ended, in Live and rerun mode. A reboot ends the session
 server and every program with the app, so the next launch makes new live sessions, which run the `session.restore` pins
 that the real hook scripts keep. The agents are stand-ins that run those scripts as the real ones do."""
 
+import json
 import os
 import shlex
 import signal
@@ -12,7 +13,8 @@ from pathlib import Path
 import pytest
 from agterm_conformance import clock, llvm_profiles
 from agterm_conformance.impls import base
-from agterm_conformance.match import assert_ok, find_session
+from agterm_conformance.match import assert_ok, find_session, session_ids
+from agterm_conformance.nodejs import node_program
 from agterm_conformance.plugin import Ctl
 from agterm_conformance.remote_origin import headless_program, launch_headless, relaunch_headless
 from agterm_conformance.wait import wait_until
@@ -25,7 +27,8 @@ pytestmark = [
 ]
 
 # as the shell integration runs `codex`
-COMMANDS = {"claude": "claude", "codex": "codex --no-daemon"}
+COMMANDS = {"claude": "claude", "codex": "codex --no-daemon", "pi": "pi"}
+SCRIPTS = ("claude", "codex", "pi.mjs")
 HOOKS = Path(__file__).resolve().parents[3] / "resources" / "agent-status"
 
 # `exec -a python3 bash .../codex` reads in a process table as the script-hosted Codex that the hook looks for
@@ -101,6 +104,56 @@ while :; do
 done
 """
 
+# The handlers of the real extension run as Pi runs them. Pi writes a session file at the first message, and starts an
+# empty session at the path of one that is not there.
+PI = """
+import { appendFileSync, existsSync } from 'node:fs';
+import { randomUUID } from 'node:crypto';
+import { basename } from 'node:path';
+import { createInterface } from 'node:readline';
+import { pathToFileURL } from 'node:url';
+const { DIR: dir, EXTENSION: extension, NGTERM_SESSION_ID: pane, NGTERM_PANE: role } = process.env;
+const args = process.argv.slice(2);
+const named = args.indexOf('--session');
+const file = named < 0 ? `${dir}/${randomUUID()}.jsonl` : args[named + 1];
+const id = basename(file, '.jsonl');
+const handlers = [];
+const { default: load } = await import(pathToFileURL(extension).href);
+load({
+  on(event, handler) { handlers.push([event, handler]); },
+  exec: () => Promise.resolve({ stdout: '', stderr: '', code: 0, killed: false }),
+  sendUserMessage() {},
+});
+const ctx = {
+  mode: 'tui', cwd: process.cwd(), isIdle: () => true, ui: { getEditorText: () => '' },
+  sessionManager: { getSessionId: () => id, getSessionFile: () => file, getBranch: () => [] },
+};
+const emit = async (type, event) => {
+  for (const [name, handler] of handlers) if (name === type) await handler({ type, ...event }, ctx);
+};
+const end = async code => {
+  await emit('session_shutdown', { reason: 'quit' });
+  process.exit(code);
+};
+appendFileSync(`${dir}/started`, `pi ${args.join(' ')}\\n`);
+await emit('session_start', { reason: 'startup' });
+// the extension does not wait for its hooks, and a test reads the pin that they leave
+do await new Promise(resolve => setTimeout(resolve, 20));
+while (process.getActiveResourcesInfo().includes('ProcessWrap'));
+process.on('SIGTERM', () => end(143));
+process.on('SIGHUP', () => end(143));
+appendFileSync(`${dir}/running`, `pi ${id} ${process.pid} ${pane} ${role}\\n`);
+const input = createInterface({ input: process.stdin, terminal: false });
+input.on('close', () => process.exit(1));
+input.on('line', async line => {
+  if (line === '/exit') return end(0);
+  if (!line) return;
+  if (!existsSync(file)) appendFileSync(file, '{}\\n');
+  await emit('agent_start');
+  await emit('agent_settled');
+});
+"""
+
 
 def _lines(path):
     return path.read_text().splitlines() if path.exists() else []
@@ -109,7 +162,7 @@ def _lines(path):
 class Machine:
     """One ngterm, on the desktop or headless, with the stand-in agents on its PATH, and its reboot."""
 
-    def __init__(self, adapter, launch, directory, headless, mode="live"):
+    def __init__(self, adapter, launch, directory, headless, mode="live", autosave_seconds=None):
         self.adapter, self.launch, self.directory, self.mode = adapter, launch, directory, mode
         self.program = headless_program(adapter) if headless else None
         if headless and self.program is None:
@@ -124,10 +177,42 @@ class Machine:
             binaries.mkdir(exist_ok=True)
             (binaries / name).write_text(LAUNCHER.format(agent=shlex.quote(str(agent))))
             (binaries / name).chmod(0o755)
+        options = {"path_prefix": [binaries], "autosave_seconds": autosave_seconds}
         if headless:
-            self.ctl = Ctl(launch_headless(adapter, self.program, path_prefix=[binaries]))
+            self.ctl = Ctl(launch_headless(adapter, self.program, **options))
         else:
-            self.ctl = launch(settings={"restoreMode": mode}, path_prefix=[binaries])
+            self.ctl = launch(settings={"restoreMode": mode}, **options)
+
+    def install_pi(self):
+        """Puts the stand-in of Pi on the PATH, with the package of the hooks where its extension looks for it."""
+        node = node_program()
+        if node is None:
+            pytest.skip("the extension of Pi runs in Node.js")
+        package = self.ctl.instance.home / ".config" / "ngterm" / "agent-status"
+        package.parent.mkdir(parents=True, exist_ok=True)
+        package.symlink_to(HOOKS)
+        script = self.directory / "agents" / "pi.mjs"
+        script.write_text(PI)
+        values = {"DIR": self.directory, "EXTENSION": HOOKS / "pi" / "ngterm-status.ts", "NGTERMCTL": self.adapter.ctl_path}
+        exports = " ".join(f"{name}={shlex.quote(str(value))}" for name, value in values.items())
+        program = self.directory / "bin" / "pi"
+        program.write_text(
+            f"#!/usr/bin/env bash\nexport {exports}\n"
+            f'exec {shlex.quote(node)} --experimental-strip-types {shlex.quote(str(script))} "$@"\n'
+        )
+        program.chmod(0o755)
+
+    def rows(self):
+        return set(session_ids(self.ctl.tree()))
+
+    def saved(self):
+        """The sessions of the window files, by id."""
+        return {
+            session["id"].upper(): session
+            for file in (self.ctl.instance.state_dir / "windows").glob("*.json")
+            for workspace in json.loads(file.read_text())["workspaces"]
+            for session in workspace["sessions"]
+        }
 
     def show(self, sid):
         if self.program is None:
@@ -189,12 +274,16 @@ class Machine:
         rows = [line.split() for line in _lines(self.directory / "running")[skip:]]
         return sorted((sid, pane, name, conversation) for name, conversation, _, sid, pane in rows)
 
-    def reboot(self, sig, lost=()):
+    def servers(self):
+        return base.session_servers(str(self.ctl.instance.live_dir), self.ctl.vocabulary)
+
+    def reboot(self, sig, lost=(), server_ended=False):
         """Ends the agents, the session server and the app with `sig`, removes the `lost` conversations, then starts the
-        app on the same state. The count of the agents that ran before the start."""
+        app on the same state. With `server_ended` the test ended the session server. The count of the agents that ran
+        before the start."""
         instance = self.ctl.instance
-        servers = base.session_servers(str(instance.live_dir), self.ctl.vocabulary)
-        assert servers or self.mode != "live", "no session server runs"
+        servers = [] if server_ended else self.servers()
+        assert servers or server_ended or self.mode != "live", "no session server runs"
         agents = self.pids()
         self.end([*agents, *servers, instance.process.pid], sig)
         clock.wait_process(instance.process, 20)
@@ -243,7 +332,7 @@ def stand_ins_end(tmp_path):
     """Ends the stand-ins that a test left. The marks of the module set it up before the app, so it runs after the app and
     its shells are gone, which could start one more."""
     yield
-    scripts = {str(tmp_path / "agents" / name) for name in COMMANDS}
+    scripts = {str(tmp_path / "agents" / name) for name in SCRIPTS}
 
     def ended():
         left = [pid for pid, _, _, words in base.processes() if scripts.intersection(words)]
@@ -553,8 +642,21 @@ def test_an_agent_the_user_ended_is_not_started_again_by_its_saved_command(adapt
 @pytest.mark.covers("session.restore")
 def test_a_resumed_claude_that_a_signal_ended_keeps_its_conversation(any_mode):
     """The fallback of the pin starts a new conversation, which takes the pin only at its first prompt."""
-    machine = any_mode
-    sid, conversation = machine.agent("claude")
+    _keeps_its_conversation(any_mode, "claude")
+
+
+@pytest.mark.covers("session.restore")
+def test_a_resumed_pi_that_a_signal_ended_keeps_its_conversation(any_mode):
+    """The fallback of the pin starts a new session, which takes the pin only at its first prompt."""
+    any_mode.install_pi()
+    _keeps_its_conversation(any_mode, "pi")
+
+
+def _keeps_its_conversation(machine, name):
+    sid, conversation = machine.agent(name)
+    if name == "pi":
+        assert_ok(machine.ctl.request("session.type", sid, text="hello\n"))
+        wait_until((machine.directory / f"{conversation}.jsonl").exists, timeout=15)
     for _ in range(2):
         before = machine.reboot(signal.SIGKILL)
         machine.show(sid)
@@ -566,3 +668,86 @@ def test_a_resumed_claude_that_a_signal_ended_keeps_its_conversation(any_mode):
     new = _lines(machine.directory / "running")[-1].split()[1]
     assert_ok(machine.ctl.request("session.type", sid, text="hello\n"))
     wait_until(lambda: new in machine.pin(sid), timeout=15)
+
+
+@pytest.mark.covers("session.restore", "behavior:restore.live-session-survives-relaunch")
+def test_a_headless_server_brings_a_running_program_back_after_a_power_loss(adapter, launch, tmp_path):
+    """The saved command of an agent waits behind its pin."""
+    machine = Machine(adapter, launch, tmp_path, True, autosave_seconds=2)
+    try:
+        agent, conversation = machine.agent("claude")
+        sid = assert_ok(machine.ctl.request("session.new", cwd=str(tmp_path)))["id"]
+        assert_ok(machine.ctl.request("session.type", sid, text="sleep 600\n"))
+
+        def runs(tree):
+            return find_session(tree, sid).get("foreground") == ["sleep", "600"]
+
+        machine.ctl.wait_tree(runs)
+
+        def saves_both():
+            saved = machine.saved()
+            return all(saved.get(row.upper(), {}).get("foregroundCommand") for row in (agent, sid))
+
+        wait_until(saves_both, timeout=20)
+        machine.reboot(signal.SIGKILL)
+        machine.ctl.wait_tree(runs)
+        wait_until(machine.started, timeout=30)
+        assert machine.started() == [f"claude --resume {conversation}"]
+    finally:
+        machine.close()
+
+
+@pytest.mark.covers("session.restore", "session.new")
+@pytest.mark.parametrize("sig", ["SIGTERM", "SIGKILL"], ids=["shutdown", "power-loss"])
+def test_an_agent_that_a_shutdown_ended_before_the_app_keeps_its_row(any_mode, sig):
+    """Each agent is the command of its session, so its end closes the row. The one that the user ended stays closed."""
+    machine = any_mode
+    agents = [machine.command_agent(name) for name in ("claude", "codex")]
+    ended, _ = machine.command_agent("claude")
+    assert_ok(machine.ctl.request("session.type", ended, text="/exit\n"))
+    wait_until(lambda: ended not in machine.rows(), timeout=15)
+
+    machine.end(machine.pids(), signal.SIGTERM)
+    wait_until(lambda: machine.rows().isdisjoint(sid for sid, _ in agents), timeout=10)
+    before = machine.reboot(getattr(signal, sig))
+    assert machine.rows().issuperset(sid for sid, _ in agents)
+    assert ended not in machine.rows()
+    for sid, _ in agents:
+        machine.show(sid)
+    wait_until(lambda: len(machine.running(before)) >= 2, timeout=30)
+    assert {(row[0], row[3]) for row in machine.running(before)} == set(agents)
+
+
+@pytest.mark.covers("session.restore", "session.new")
+def test_a_shutdown_that_ends_the_session_server_first_keeps_every_row(machine):
+    """The program of the shell row does not end by itself, so only the lost server ends its row."""
+    agent, conversation = machine.command_agent("claude")
+    shell = assert_ok(machine.ctl.request("session.new", cwd=str(machine.directory)))["id"]
+    machine.show(shell)
+    machine.at_shell(shell)
+    machine.end(machine.servers(), signal.SIGKILL)
+
+    def lost(sid):
+        tree = machine.ctl.tree()
+        return sid not in session_ids(tree) or not find_session(tree, sid).get("backedByLive")
+
+    wait_until(lambda: lost(agent) and lost(shell), timeout=10)
+    before = machine.reboot(signal.SIGTERM, server_ended=True)
+    assert machine.rows().issuperset({agent, shell})
+    for sid in (agent, shell):
+        machine.show(sid)
+    machine.at_shell(shell)
+    wait_until(lambda: machine.running(before), timeout=30)
+    assert [(row[0], row[3]) for row in machine.running(before)] == [(agent, conversation)]
+
+
+@pytest.mark.covers("session.restore", "session.new")
+def test_a_row_that_a_signal_ended_long_before_the_shutdown_stays_closed(machine):
+    sid, _ = machine.command_agent("claude")
+    machine.end(machine.pids(), signal.SIGTERM)
+    wait_until(lambda: sid not in machine.rows(), timeout=10)
+    wait_until(lambda: sid.upper() not in machine.saved(), timeout=20)
+    # past the limit within which the shutdown keeps the row
+    time.sleep(6)
+    machine.reboot(signal.SIGTERM)
+    assert sid not in machine.rows()

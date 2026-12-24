@@ -818,7 +818,8 @@ and how this build does it where the OS matters:
   line), which imports the plugin's bare ES module. A missing or older one skips them (`SKIPPED:`) unless
   `NGTERM_REQUIRE_NODE_TESTS` is set, as CI sets it, which fails them instead.
 - For the Oh My Pi and Pi extensions' tests (`crates/ngterm-app/tests/omp_status.rs`, `pi_status.rs`, `pi_mail.rs`):
-  Node.js 22.6+ with TypeScript stripping. Each test loads the real extension. It checks the lifecycle status reports,
+  Node.js 22.6+ with TypeScript stripping. The Pi cases of `conformance/tests/behaviors/test_agent_restore.py` need the
+  same, and the ratchet needs those cases. Each test loads the real extension. It checks the lifecycle status reports,
   the POSIX/Windows command forms and timeouts, the order of slow calls, and that a Windows turn does not wait for a
   call. `pi_status.rs` also checks what Pi tells the restore adapter: the session, the flags of the pin, and a quit or a
   killed Pi. `pi_mail.rs` checks the delivery, the acknowledgement and the stops of Pi's mail.

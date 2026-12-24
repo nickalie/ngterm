@@ -234,10 +234,13 @@ def headless_program(adapter: Adapter) -> Path | None:
 
 
 def launch_headless(
-    adapter: Adapter, program: Path, path_prefix: Sequence[os.PathLike[str] | str] = ()
+    adapter: Adapter,
+    program: Path,
+    path_prefix: Sequence[os.PathLike[str] | str] = (),
+    autosave_seconds: int | None = None,
 ) -> Instance:
     """`program` (the staged `ngterm-headless`) on a private root laid out and isolated as `Adapter.launch` lays out an
-    instance's, without a display, `path_prefix` ahead of its PATH as there; the adapter stops it as it stops any
+    instance's, without a display, `path_prefix` and `autosave_seconds` as there; the adapter stops it as it stops any
     instance. On Windows it runs on a hidden console of its own, whose Ctrl+Break is its quit."""
     from agterm_conformance.impls import base
 
@@ -248,6 +251,8 @@ def launch_headless(
         llvm_profiles.apply_headless(env)
         if path_prefix:
             env["PATH"] = os.pathsep.join([*map(os.fspath, path_prefix), env["PATH"]])
+        if autosave_seconds is not None:
+            env[adapter.variable("UITEST_AUTOSAVE_SECONDS")] = str(autosave_seconds)
         state, home = Path(env[adapter.variable("STATE_DIR")]), Path(env["HOME"])
         base._prepare_tree(root, home, state, adapter.ghostty_config())
         if adapter.needs_runtime_dir:
