@@ -549,7 +549,7 @@ and how this build does it where the OS matters:
   follow the theme's dark or light side. WPE WebKit shows the file in its built-in PDF.js, which `pdf-viewer.js` keeps from
   the file's scripts and from its print, save and edit buttons. The script also makes the page zoom change the file, and
   reports a damaged file, which fails the page. WebView2 hides its print and save buttons, and its
-  viewer needs scripts on, so ngterm does not turn off the file's own there. WKWebView uses PDFKit. A remote viewer
+  viewer needs scripts on, so the file's own run there, with no way to the network. WKWebView uses PDFKit. A remote viewer
   gets the file through the page channel when its hello lists `page.pdf`.
 - Log pages (v0.41): a clicked `.log` or `.out` file, or `session overlay open --text FILE --tail N
   [--follow-file]`, shows the file's last lines and follows its appends, rotation and truncation (`session overlay
