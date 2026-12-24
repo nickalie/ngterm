@@ -2,8 +2,8 @@
 //! clipboard in and out, `<select>` popups, the context menu's hit test, and an input method's composition.
 
 use ngterm_wpe::{
-    Button, EditingCommand, Event, Input, Key, Modifiers, OptionKind, Pointer, PointerKind, SchemeResponse, Settings,
-    ViewId,
+    Button, EditingCommand, Event, InjectionTime, Input, Key, LoadEvent, MessageHandler, Modifiers, OptionKind,
+    Pointer, PointerKind, SchemeResponse, Settings, UserScript, ViewId,
 };
 
 use crate::cases::Context;
@@ -256,29 +256,94 @@ fn pointer_in_a(h: &Harness, view: ViewId, kind: PointerKind, x: f64) {
     );
 }
 
-/// A new document while input waits behind a click gets each key at most once and in order, and the keys typed after
-/// it at once: from the same place, and from a server, which gives the page another web process.
+/// A page of [`FIELDS`] with the keyboard, each document of which reports its keys ([`wait_with_keys`]).
+fn reporting_fields(h: &Harness) -> Result<ViewId, String> {
+    let handler = MessageHandler {
+        name: "keys".to_owned(),
+        world: None,
+    };
+    let report = UserScript {
+        source: "for (const kind of ['keydown', 'keyup']) addEventListener(kind, (event) => \
+                 { webkit.messageHandlers.keys.postMessage({ key: kind + event.key }).catch(() => {}); }, true);"
+            .to_owned(),
+        time: InjectionTime::Start,
+        world: None,
+    };
+    let view = h.bridged_view(h.ephemeral(), Settings::overlay(true), handler, vec![report]);
+    h.load(view, page(FIELDS))?;
+    h.host.set_focused(view, true);
+    Ok(view)
+}
+
+/// Waits for an event that `last` takes, and adds the keys that `view` reports until then to `keys`.
+fn wait_with_keys(
+    h: &Harness,
+    view: ViewId,
+    keys: &mut Vec<String>,
+    what: &str,
+    last: impl Fn(&Event, &[String]) -> bool,
+) -> Outcome {
+    let waited = h.wait_for(what, |event| {
+        if let Event::ScriptMessage(message) = event
+            && message.view == view
+            && let Some(key) = message.body.as_deref().and_then(|body| body.split('"').nth(3))
+        {
+            keys.push(key.to_owned());
+        }
+        last(event, keys).then_some(())
+    });
+    waited.map_err(|error| format!("{error}, after the keys {keys:?}"))
+}
+
+/// Loads a document with `start`, and returns the keys that the page reported until its end.
+fn keys_over_a_load(h: &Harness, view: ViewId, start: impl FnOnce()) -> Result<Vec<String>, String> {
+    let mut keys = Vec::new();
+    start();
+    wait_with_keys(
+        h,
+        view,
+        &mut keys,
+        "the end of the load",
+        |event, _| matches!(event, Event::Load { view: id, event: LoadEvent::Finished } if *id == view),
+    )?;
+    Ok(keys)
+}
+
+/// Types `text` into the document that `view` shows now; `keys` then has all keys that the page got.
+fn type_into_the_new_document(h: &Harness, view: ViewId, keys: &mut Vec<String>, text: &str) -> Outcome {
+    let focused = h.evaluate(view, "a.focus(); document.activeElement.id", None)?;
+    ensure(focused.as_deref() == Some("\"a\""), || {
+        format!("the focus is on {focused:?}")
+    })?;
+    text.chars().for_each(|char| type_char(h, view, char));
+    let end = text.chars().last().map(|char| format!("keyup{char}"));
+    wait_with_keys(h, view, keys, "the last key", |_, keys| keys.last() == end.as_ref())
+}
+
+/// A new document while input waits behind a click: the old or the new one gets each key, once and in order, and the
+/// new one gets the keys typed after it. The document comes from the same place, from a server, which gives the page
+/// another web process, or from a reload.
 pub fn input_over_a_navigation(h: &Harness, context: &Context) -> Outcome {
     let server = ngterm_wpe::Load::Uri(format!("{}/fields", context.server.origin));
-    for (from, load) in [("a page", page(FIELDS)), ("a server", server)] {
-        let view = fields(h, true)?;
+    for (from, load) in [
+        ("a page", Some(page(FIELDS))),
+        ("a server", Some(server)),
+        ("a reload", None),
+    ] {
+        let view = reporting_fields(h)?;
         slow_next(h, view, "mousemove", 300)?;
         h.click(view, IN_B.0, IN_B.1);
         h.click(view, IN_A.0, IN_A.1);
         type_char(h, view, 'x');
-        h.load(view, load)?;
-        let focused = h.evaluate(
-            view,
-            "a.focus(); a.value = b.value = ''; document.activeElement.id",
-            None,
-        )?;
-        ensure(focused.as_deref() == Some("\"a\""), || {
-            format!("{from}: the focus is on {focused:?}")
+        let mut keys = keys_over_a_load(h, view, || match load {
+            Some(load) => h.host.load(view, load),
+            None => h.host.reload(view),
         })?;
-        type_char(h, view, 'y');
-        type_char(h, view, 'z');
-        let whole = "/^x?yz$/.test(a.value + b.value) ? 'whole' : a.value + '|' + b.value";
-        value_is(h, view, whole, "whole").map_err(|error| format!("{from}: {error}"))?;
+        type_into_the_new_document(h, view, &mut keys, "yz").map_err(|error| format!("{from}: {error}"))?;
+        ensure(
+            keys == ["keydownx", "keyupx", "keydowny", "keyupy", "keydownz", "keyupz"],
+            || format!("{from}: the page got {keys:?}"),
+        )?;
         h.host.close_view(view);
     }
     Ok(())
@@ -294,7 +359,7 @@ pub fn input_to_a_lost_page(h: &Harness, _: &Context) -> Outcome {
     h.host.close_view(closed);
 
     let before = crate::web_processes();
-    let view = fields(h, true)?;
+    let view = reporting_fields(h)?;
     let own: Vec<u32> = crate::web_processes()
         .into_iter()
         .filter(|pid| !before.contains(pid))
@@ -312,14 +377,13 @@ pub fn input_to_a_lost_page(h: &Harness, _: &Context) -> Outcome {
         Event::WebProcessTerminated { view: id, .. } if *id == view => Some(()),
         _ => None,
     })?;
-    h.load(view, page(FIELDS))?;
+    let mut keys = keys_over_a_load(h, view, || h.host.load(view, page(FIELDS)))?;
     let answer = script.try_recv();
     ensure(matches!(answer, Ok(Err(_))), || {
         format!("the script held with the input was answered {answer:?}")
     })?;
-    h.evaluate(view, "a.focus(); true", None)?;
-    type_char(h, view, 'y');
-    value_is(h, view, "a.value", "y")?;
+    type_into_the_new_document(h, view, &mut keys, "y")?;
+    ensure(keys == ["keydowny", "keyupy"], || format!("the next page got {keys:?}"))?;
     h.host.close_view(view);
     Ok(())
 }

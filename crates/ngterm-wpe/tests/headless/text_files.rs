@@ -476,6 +476,45 @@ fn late_round(h: &Harness, view: ViewId, spot: (f64, f64), key: Option<&str>, fi
     .map_err(|error| format!("a click at {spot:?}, then {key:?}: {error}"))
 }
 
+/// A press that the page gets after the key that came later, as on macOS: `text-late-press.js` keeps the field that the
+/// key opened. The events come from a script, as the engine puts the click first.
+fn overtaken_press(h: &Harness) -> Outcome {
+    let find_open = "document.activeElement?.closest('.ngterm-search') !== null";
+    let list_open = "!document.querySelector('.ngterm-files-menu').hidden";
+    for (key, control, open) in [
+        ("/", ".ngterm-search button:last-child", find_open),
+        ("f", ".ngterm-files", list_open),
+    ] {
+        let view = four_files_view(h, 720)?;
+        let got = read(
+            h,
+            view,
+            &format!(
+                "(() => {{
+                  const control = document.querySelector('{control}');
+                  const of = (kind) => new MouseEvent(kind, {{ bubbles: true, cancelable: true, detail: 1 }});
+                  const click = (press, release) => {{ control.dispatchEvent(press); control.dispatchEvent(release); }};
+                  const early = [of('mousedown'), of('click')];
+                  document.body.dispatchEvent(new KeyboardEvent('keydown', {{ key: '{key}', bubbles: true }}));
+                  const opened = {open};
+                  click(...early);
+                  const kept = early[0].defaultPrevented && {open};
+                  const end = performance.now() + 5;
+                  while (performance.now() < end);
+                  const prompt = [of('mousedown'), of('click')];
+                  click(...prompt);
+                  return [opened, kept, {open}].join();
+                }})()"
+            ),
+        )?;
+        ensure(got == "true,true,false", || {
+            format!("{key}: opened, kept, open after a prompt click: {got}")
+        })?;
+        close(h, view);
+    }
+    Ok(())
+}
+
 /// ngterm's `text-late-press.js`: a click, then the key or the app's call that opens the find box or the file list,
 /// then typed text. The busy page gets the press before the key, but after the app's call. The field takes all of the
 /// text in order both times, also when the click was on the field or on a control of the two fields. Other controls
@@ -485,6 +524,7 @@ pub fn late_press(h: &Harness, _: &Context) -> Outcome {
     const FIND: &str = "document.querySelector('.ngterm-search input')";
     const FILES: &str = "document.querySelector('.ngterm-files-menu input')";
     const TEXT: (f64, f64) = (300.0, 200.0);
+    overtaken_press(h)?;
     let view = four_files_view(h, 720)?;
     h.host.set_focused(view, true);
     // the page's scrollbar takes a press at the right edge, where the bar has its × button
