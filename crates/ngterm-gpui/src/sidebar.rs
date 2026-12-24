@@ -334,7 +334,7 @@ impl Sidebar {
         let open = self.expansion.sync(store, layout).clone();
         self.look.flat = layout.is_some_and(|layout| layout != FlaggedViewLayout::Tree);
         let rows = rows::rows(store, &open, RowSettings { settings: &settings });
-        if self.look.top_level == TopLevel::Aligned && rows.iter().any(SidebarRow::is_top_level_parent) {
+        if self.look.top_level == TopLevel::Aligned && rows::nests_under_top_level(store) {
             self.look.top_level = TopLevel::InsetByParent;
         }
         store.note_sidebar_expansion(open.workspaces);

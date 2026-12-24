@@ -124,19 +124,6 @@ impl SidebarRow {
         }
     }
 
-    /// Whether the row is a top-level session that draws a triangle for its companions.
-    #[must_use]
-    pub fn is_top_level_parent(&self) -> bool {
-        matches!(
-            self.kind,
-            RowKind::Session {
-                nested: false,
-                group: RowGroup::Parent { .. },
-                ..
-            }
-        )
-    }
-
     /// The workspace a session row sits in; `None` for a workspace row.
     #[must_use]
     pub fn kind_workspace(&self) -> Option<Uuid> {
@@ -186,6 +173,16 @@ impl RowSettings<'_> {
 #[must_use]
 pub fn shown_flagged_layout(store: &AppStore, settings: &AppSettings) -> Option<FlaggedViewLayout> {
     (store.sidebar().mode == SidebarMode::Flagged).then(|| settings.effective_flagged_view_layout())
+}
+
+/// Whether companions nest under a top-level session of the ordinary tree. A search, which hides the parent's triangle,
+/// does not change the answer, so the top-level column stays in place while the user types.
+#[must_use]
+pub fn nests_under_top_level(store: &AppStore) -> bool {
+    store.sidebar().mode == SidebarMode::Tree
+        && store
+            .root_workspace()
+            .is_some_and(|root| root.sessions.iter().any(|session| store.has_companions(session.id())))
 }
 
 /// The workspace rows and their session rows, in display order (the root first): the focus filter's workspaces with all their sessions

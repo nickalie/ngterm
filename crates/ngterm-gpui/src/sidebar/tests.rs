@@ -3263,6 +3263,17 @@ fn a_top_level_parent_keeps_the_top_level_column_while_a_glyph_is_hidden(cx: &mu
             near(bounds(cx, "name:leaf").left(), bounds(cx, "name:top").left()),
             "{element:?}: siblings line up"
         );
+        let column = bounds(cx, "name:top").left();
+        h.search("log", cx);
+        assert!(
+            near(bounds(cx, "name:top").left(), column),
+            "{element:?}: a search leaves the column in place"
+        );
+        assert!(
+            bounds(cx, "companion-row").left() > column,
+            "{element:?}: the match stays nested under its parent"
+        );
+        h.search("", cx);
         h.state.core.change_settings(element_hidden(element, false));
     }
 }
@@ -3280,8 +3291,10 @@ fn toggling_the_chevrons_on_a_mounted_sidebar_relays_the_rows_out_both_ways(cx: 
     let layout = |cx: &mut VisualTestContext| {
         ["name:two", "name:var", "name:srv", "companion-row"].map(|selector| bounds(cx, selector).origin.x)
     };
+    let pill_inset = |cx: &mut VisualTestContext| bounds(cx, "selection-pill").left() - bounds(cx, "row:srv").left();
     let shown = layout(cx);
     assert!(cx.debug_bounds(workspace_disclosure).is_some());
+    assert!(near(pill_inset(cx), px(look::PILL_INSET_X)));
 
     h.state.core.change_settings(chevrons_hidden(true));
     h.settle(cx);
@@ -3298,6 +3311,10 @@ fn toggling_the_chevrons_on_a_mounted_sidebar_relays_the_rows_out_both_ways(cx: 
     assert!(
         disclosure.left() >= bounds(cx, "row:srv").left() + px(look::CONTENT_INSET),
         "inside the row"
+    );
+    assert!(
+        near(pill_inset(cx), px(look::EDGE_PILL_INSET_X)),
+        "the pill of the nested parent keeps its room ahead of the triangle"
     );
     assert_eq!(
         hidden[3] - hidden[2],

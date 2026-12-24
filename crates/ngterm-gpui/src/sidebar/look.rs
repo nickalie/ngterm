@@ -104,7 +104,7 @@ pub enum TopLevel {
     /// One disclosure in: workspace rows show their chevron and their icon.
     #[default]
     Inset,
-    /// One disclosure in, with an edge pill: a workspace glyph is hidden, but a top-level parent draws its triangle.
+    /// One disclosure in, with an edge pill: a workspace glyph is hidden, but a top-level session has companions.
     InsetByParent,
     /// Under the first visible glyph of a workspace row: a workspace glyph is hidden.
     Aligned,
