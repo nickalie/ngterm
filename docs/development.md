@@ -92,9 +92,10 @@ Linux build unless it names another OS.
 - A restored agent does not come back with more access than before. If an option that can hold a limit is not repeated,
   each mode, sandbox and approval goes too, and one fixed pair takes their place: `--permission-mode default` for Claude
   Code (`plan` if it was in plan mode), `-a on-request -s read-only` for Codex. An option that the table does not have
-  counts as one that can hold a limit. A Codex with `--yolo` or `--approve-for-me` and another sandbox or approval, on the
-  two sides of `resume`, gets the pair too. To keep the mode of a Claude Code with an inline `--settings '{…}'`, put the
-  settings in a file outside a temporary directory. If no limit is lost, the options stay as the user typed them.
+  counts as one that can hold a limit, and so does `--approve-for-me`, which Codex applies to the first conversation only.
+  A Codex with `--yolo` and `-s` or `-a` gets the pair too, on one side of `resume` or on both. To keep the mode of a
+  Claude Code with an inline `--settings '{…}'`, put the settings in a file outside a temporary directory. If no limit is
+  lost, the options stay as the user typed them.
 - A Live launch runs the pin in each pane whose live session is new, thus after a reboot or a lost server, before the
   captured command. Upstream ignores the pin in Live. A live session that survived ignores it too
   (`crates/ngterm-core/src/restore/spawn_plan.rs`). `ngterm-headless` does the same. The program returns to the login

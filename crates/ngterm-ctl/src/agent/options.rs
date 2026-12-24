@@ -316,11 +316,11 @@ fn sets_access(option: &Kept) -> bool {
         || (option.is("--config") && option.values[0].split_once('=').is_some_and(|(key, _)| is_key(key)))
 }
 
-/// Whether `kept` has `--yolo` or `--approve-for-me` beside another sandbox or approval. Codex lets the options after
-/// `resume` replace those before it, but the pin has them all in one place, where Codex refuses them or takes the wrong one.
+/// Whether `kept` has `--yolo` beside another sandbox or approval. A sandbox after `resume` replaces a `--yolo` before it,
+/// but the pin has them all in one place, where `--yolo` wins or Codex refuses them. `kept` does not tell the places apart.
 fn mixes_access(kept: &[Kept]) -> bool {
-    let access = || kept.iter().filter(|option| option.spec.access);
-    access().count() > 1 && access().any(|option| option.spec.takes == Takes::Nothing)
+    kept.iter().any(|option| option.is("--yolo"))
+        && kept.iter().any(|option| option.spec.access && !option.is("--yolo"))
 }
 
 /// Whether `option` turns the approvals of Codex off.

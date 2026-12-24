@@ -152,7 +152,8 @@ static CODEX: LazyLock<[Spec; 20]> = LazyLock::new(|| {
         spec(&["-m", "--model"], Takes::One, Keep::Once),
         SANDBOX,
         APPROVALS,
-        access(&["--approve-for-me"], Takes::Nothing),
+        // it is for the first conversation only, and the command line does not tell if the pin has that one
+        limit(&["--approve-for-me"], Takes::Nothing, Keep::Never),
         access(
             // the short name is not in the help
             &["--dangerously-bypass-approvals-and-sandbox", "--yolo"],

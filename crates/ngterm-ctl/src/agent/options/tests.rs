@@ -91,7 +91,7 @@ fn codex_keeps_its_model_its_sandbox_and_its_approvals() {
             &["-s", "workspace-write", "-a", "untrusted", "-p", "work"],
             "-s workspace-write -a untrusted -p work",
         ),
-        (&["--approve-for-me"], "--approve-for-me"),
+        (&["--approve-for-me"], ASKING),
         (&["--yolo", "-p", "work"], "--yolo -p work"),
         (
             &["--oss", "--local-provider", "ollama", "-m", "gpt-oss:20b"],
@@ -353,7 +353,7 @@ fn codex_that_asks_again_does_not_come_back_with_approvals_off() {
         (&["-a", "never"], "", "-a never"),
         (&["-a", "on-request"], "default", "-a on-request"),
         (&["-a", "on-request"], "bypassPermissions", "-a on-request"),
-        (&["--approve-for-me"], "default", "--approve-for-me"),
+        (&["--approve-for-me"], "default", ASKING),
         (&["-s", "danger-full-access"], "default", "-s danger-full-access"),
         (&["-p", "x"], "default", "-p x"),
         (&[], "default", ""),
@@ -555,12 +555,14 @@ fn codex_without_a_limit_comes_back_in_modes_that_ask() {
 
 /// Codex merges the options on the two sides of `resume`; in one place it refuses them, or `--yolo` wins.
 #[test]
-fn codex_with_access_options_on_both_sides_of_resume_comes_back_in_modes_that_ask() {
+fn codex_with_yolo_or_a_preset_beside_another_mode_comes_back_in_modes_that_ask() {
     for words in [
         &["-a", "never", "-s", "workspace-write", "resume", "ID", "--yolo"][..],
         &["--yolo", "resume", "ID", "-s", "read-only"],
         &["--approve-for-me", "resume", "ID", "-s", "read-only"],
         &["--approve-for-me", "resume", "ID", "--yolo"],
+        &["--approve-for-me", "resume", "ID", "-c", "sandbox_mode=read-only"],
+        &["--yolo", "-s", "danger-full-access"],
     ] {
         assert_eq!(repeated(Codex, words), ASKING, "{words:?}");
     }
