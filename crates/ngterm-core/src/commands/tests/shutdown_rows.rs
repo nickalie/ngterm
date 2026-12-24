@@ -525,6 +525,34 @@ fn a_parent_gets_both_panes_back_after_the_second_end_gave_it_a_new_shell() {
 }
 
 #[test]
+fn a_parent_gets_back_a_hidden_split_that_never_started() {
+    let mut run = Run::new();
+    let id = run.agents[0];
+    run.split(id, "R1");
+    add_companion(&mut run, id);
+    let store = run.core.library_mut().store_mut(run.window).unwrap();
+    store.set_split_visibility(id, false, None);
+    let row = store.session_mut(id).unwrap();
+    row.split_surface.teardown();
+    let split = row.split_pane_identity;
+    assert!(split.is_some());
+    run.end(id, "L1", ProgramEnd::Stopped);
+    assert!(run.row(id).is_some_and(|row| !row.split.exists));
+    let assert_both = |next: &Next| {
+        let row = next.row(id);
+        assert_eq!(row.restore.command.as_deref(), Some(PIN));
+        assert_eq!(row.split_pane_identity, split);
+        assert_eq!(row.split_restore.command.as_deref(), Some("codex resume B"));
+        assert!(row.split.exists && !row.split.shown);
+    };
+    assert_both(&run.next());
+
+    end_new_shell(&mut run, id, ProgramEnd::Exited(1));
+    assert!(run.row(id).is_none());
+    assert_both(&run.next());
+}
+
+#[test]
 fn a_window_closed_beside_another_one_forgets_its_kept_rows() {
     let mut run = Run::new();
     let id = run.agents[0];

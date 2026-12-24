@@ -44,7 +44,7 @@ pub(crate) struct RowBefore {
     session: Uuid,
     workspace: Uuid,
     selected: bool,
-    /// The panes whose programs a shutdown can have ended.
+    /// The panes whose programs a shutdown can have ended, and those that went with them.
     ended: Vec<Uuid>,
     rows: Vec<(usize, SessionSnapshot)>,
 }
@@ -263,10 +263,18 @@ impl AppStore {
         if before.ended.is_empty() && now.is_some() {
             return;
         }
-        let row = before.rows.iter_mut().find(|(_, row)| row.id == before.session);
+        let mut row = before.rows.iter_mut().find(|(_, row)| row.id == before.session);
+        let left = now.as_ref().map(saved_panes).unwrap_or_default();
+        if now.is_some()
+            && let Some((_, row)) = &row
+        {
+            // the new shell of a parent also takes the place of a hidden split that never started
+            let gone = saved_panes(row).into_iter().filter(|pane| !left.contains(pane));
+            before.ended.extend(gone);
+        }
         if let Some(kept) = self.shutdown_rows.take(before.session)
             && !kept.closed
-            && let Some((_, row)) = row
+            && let Some((_, row)) = &mut row
             && kept.undo_end(row)
         {
             before.ended.extend(kept.before.ended);
@@ -279,7 +287,7 @@ impl AppStore {
             record,
             before,
             closed: now.is_none(),
-            left: now.as_ref().map(saved_panes).unwrap_or_default(),
+            left,
         });
         self.outbox.pending_closes.push((record, SHUTDOWN_LIMIT));
         self.save();
