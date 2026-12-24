@@ -7,8 +7,9 @@ use windows_sys::Win32::Foundation::{HWND, LPARAM, LRESULT, WPARAM};
 use windows_sys::Win32::System::Com::{COINIT_APARTMENTTHREADED, CoInitializeEx, CoUninitialize};
 use windows_sys::Win32::UI::Input::KeyboardAndMouse::{GetFocus, SetFocus};
 use windows_sys::Win32::UI::WindowsAndMessaging::{
-    CreateWindowExW, DefWindowProcW, DestroyWindow, DispatchMessageW, HWND_MESSAGE, MSG, PM_REMOVE, PeekMessageW,
-    PostMessageW, RegisterClassW, TranslateMessage, WM_APP, WNDCLASSW,
+    CreateWindowExW, DefWindowProcW, DestroyWindow, DispatchMessageW, GetForegroundWindow, GetWindowThreadProcessId,
+    HWND_MESSAGE, MSG, PM_NOREMOVE, PM_REMOVE, PeekMessageW, PostMessageW, RegisterClassW, TranslateMessage, WM_APP,
+    WM_KILLFOCUS, WNDCLASSW, WNDPROC, WS_POPUP,
 };
 
 use super::*;
@@ -135,18 +136,23 @@ fn last_page_child() {
     // SAFETY: the browser owns this child test thread's STA and leaves it after every COM object is dropped.
     assert!(unsafe { CoInitializeEx(std::ptr::null(), COINIT_APARTMENTTHREADED.cast_unsigned()) } >= 0);
     let dir = tempfile::tempdir().unwrap();
-    let parent = host_window().unwrap();
+    let focused = test_window(
+        "ngterm-focused-parent",
+        Some(record_focus_loss),
+        WS_POPUP,
+        std::ptr::null_mut(),
+    );
+    let parent = focused.expose_provenance().cast_signed();
     let reports = Rc::new(RefCell::new(Vec::new()));
     let first = spec(parent, dir.path(), &reports);
-    // Keeping the first private page's profile makes the hidden anchor, which must leave keyboard focus with the parent.
-    let focused = std::ptr::with_exposed_provenance_mut(parent.cast_unsigned());
     // SAFETY: this test's live parent window belongs to the current thread.
     unsafe { SetFocus(focused) };
-    // SAFETY: reads only this thread's focus window.
-    let before = unsafe { GetFocus() };
-    assert_eq!(before, focused);
     let native = Native::create(&first).unwrap();
-    let probe = anchoring_probe();
+    let pid = browser_pid(&native);
+    assert_focus_left_alone(focused, pid, "the hidden page");
+    // SAFETY: as above; another program may have taken the focus while the page was made.
+    unsafe { SetFocus(focused) };
+    let probe = test_window("ngterm-anchoring-probe", Some(record_anchoring), 0, HWND_MESSAGE);
     // SAFETY: posts to the probe window of this thread; the anchor's make dispatches it before WebView2's answer.
     assert_ne!(unsafe { PostMessageW(probe, WM_APP, 0, 0) }, 0);
     native.keep_profile();
@@ -157,11 +163,8 @@ fn last_page_child() {
     );
     assert!(anchors("coverage"), "the anchor holds the first private page's profile");
     assert!(!anchors("coverage-next"));
-    // SAFETY: reads only this thread's focus window after the hidden anchor is made.
-    let after = unsafe { GetFocus() };
-    assert_eq!(after, focused, "the hidden anchor took keyboard focus");
+    assert_focus_left_alone(focused, pid, "the hidden anchor");
     let environment = native.environment();
-    let pid = browser_pid(&native);
     // SAFETY: opening only this test's browser, for the waits below.
     let browser = unsafe { windows_sys::Win32::System::Threading::OpenProcess(0x0010_0001, 0, pid) };
     assert!(!browser.is_null());
@@ -185,10 +188,11 @@ fn last_page_child() {
     drop(ANCHOR.take());
     // SAFETY: destroys only the probe window made above, on its own thread.
     assert_ne!(unsafe { DestroyWindow(probe) }, 0);
-    // SAFETY: destroy only the hidden parent made above, after all child web views were dropped.
-    let destroyed = unsafe { DestroyWindow(std::ptr::with_exposed_provenance_mut(parent.cast_unsigned())) };
-    assert_ne!(destroyed, 0);
-    HOST.set(0);
+    // SAFETY: destroys only the hidden parent made above, after its child web views were dropped.
+    assert_ne!(unsafe { DestroyWindow(focused) }, 0);
+    let host = std::ptr::with_exposed_provenance_mut(HOST.replace(0).cast_unsigned());
+    // SAFETY: destroys only the anchor's window, after the anchor was dropped.
+    assert_ne!(unsafe { DestroyWindow(host) }, 0);
     pump_until(exited);
     // SAFETY: the process handle opened above is closed exactly once.
     unsafe { windows_sys::Win32::Foundation::CloseHandle(browser) };
@@ -200,17 +204,53 @@ fn last_page_child() {
 thread_local! {
     /// Whether the first page's profile counted as anchored before the anchor was kept, when [`record_anchoring`] ran.
     static ANCHORED_WHILE_MADE: std::cell::Cell<Option<bool>> = const { std::cell::Cell::new(None) };
+    /// The process of each window that took the focus from the parent, when [`record_focus_loss`] ran.
+    static FOCUS_TAKERS: RefCell<Vec<u32>> = const { RefCell::new(Vec::new()) };
 }
 
-/// A message-only window whose posted [`WM_APP`] runs [`record_anchoring`]. A posted message is retrieved before
-/// `WebView2`'s later answer, so the anchor's make dispatches it on every machine; a `WM_TIMER` comes only when the
-/// queue is empty and the timer is due, which a fast make can finish before.
-fn anchoring_probe() -> HWND {
-    let class: Vec<u16> = "ngterm-anchoring-probe".encode_utf16().chain([0]).collect();
+/// Fails if this process or its browser took the focus from `parent`: a console that another test opens may take it.
+#[track_caller]
+fn assert_focus_left_alone(parent: HWND, browser: u32, suspect: &str) {
+    let mut message = MSG::default();
+    // SAFETY: a message buffer owned by this thread; the call delivers the focus messages that wait and removes none.
+    unsafe { PeekMessageW(&raw mut message, std::ptr::null_mut(), 0, 0, PM_NOREMOVE) };
+    // SAFETY: reads only this thread's focus window.
+    let focus = unsafe { GetFocus() };
+    let takers = FOCUS_TAKERS.take();
+    let own = [0, std::process::id(), browser];
+    assert!(
+        !takers.iter().any(|taker| own.contains(taker)),
+        "{suspect} took keyboard focus: processes {takers:?}, own {own:?}"
+    );
+    assert!(
+        focus == parent || (focus.is_null() && !takers.is_empty()),
+        "{suspect} took keyboard focus: {focus:?} has it, not {parent:?}"
+    );
+}
+
+/// The parent's window procedure: notes in [`FOCUS_TAKERS`] which process the focus goes to.
+unsafe extern "system" fn record_focus_loss(window: HWND, message: u32, wparam: WPARAM, lparam: LPARAM) -> LRESULT {
+    let named = std::ptr::with_exposed_provenance_mut(wparam);
+    if message == WM_KILLFOCUS && named != window {
+        // SAFETY: reads which window has the foreground, for a message that names no window.
+        let foreground = unsafe { GetForegroundWindow() };
+        let taker = if named.is_null() { foreground } else { named };
+        let mut process = 0;
+        // SAFETY: a window handle, which may be gone (the id then stays 0), and a local for its process id.
+        unsafe { GetWindowThreadProcessId(taker, &raw mut process) };
+        FOCUS_TAKERS.with_borrow_mut(|takers| takers.push(process));
+    }
+    // SAFETY: the arguments Windows passed this window procedure.
+    unsafe { DefWindowProcW(window, message, wparam, lparam) }
+}
+
+/// A window of its own class `class`, never shown, whose messages run `procedure`.
+fn test_window(class: &str, procedure: WNDPROC, style: u32, parent: HWND) -> HWND {
+    let class: Vec<u16> = class.encode_utf16().chain([0]).collect();
     // SAFETY: a null name asks for this executable's module, which lives as long as the process.
     let instance = unsafe { windows_sys::Win32::System::LibraryLoader::GetModuleHandleW(std::ptr::null()) };
     let description = WNDCLASSW {
-        lpfnWndProc: Some(record_anchoring),
+        lpfnWndProc: procedure,
         hInstance: instance,
         lpszClassName: class.as_ptr(),
         // SAFETY: WNDCLASSW is plain data, valid zeroed (no icon, cursor, brush or menu).
@@ -218,27 +258,30 @@ fn anchoring_probe() -> HWND {
     };
     // SAFETY: `description` and the class name it points to live through the call.
     assert_ne!(unsafe { RegisterClassW(&raw const description) }, 0);
-    // SAFETY: the class registered above; a message-only window with no menu or data.
-    let probe = unsafe {
+    // SAFETY: the class registered above; a window with no menu or data.
+    let window = unsafe {
         CreateWindowExW(
             0,
             class.as_ptr(),
             std::ptr::null(),
+            style,
             0,
             0,
             0,
             0,
-            0,
-            HWND_MESSAGE,
+            parent,
             std::ptr::null_mut(),
             instance,
             std::ptr::null(),
         )
     };
-    assert!(!probe.is_null());
-    probe
+    assert!(!window.is_null());
+    window
 }
 
+/// The window procedure of the message-only probe, for its posted [`WM_APP`]. A posted message is retrieved before
+/// `WebView2`'s later answer, so the anchor's make dispatches it on every machine; a `WM_TIMER` comes only when the
+/// queue is empty and the timer is due, which a fast make can finish before.
 unsafe extern "system" fn record_anchoring(window: HWND, message: u32, wparam: WPARAM, lparam: LPARAM) -> LRESULT {
     if message == WM_APP {
         ANCHORED_WHILE_MADE.set(Some(anchors("coverage") && ANCHOR.with_borrow(Option::is_none)));
