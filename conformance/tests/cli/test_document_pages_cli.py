@@ -6,7 +6,7 @@ import sys
 import uuid
 
 import pytest
-from agterm_conformance.match import assert_ok, find_session
+from agterm_conformance.match import assert_ok, find_session, sessions
 from agterm_conformance.ported_ahead import ported_ahead
 from agterm_conformance.vocabulary import foundation_resolved
 
@@ -76,8 +76,8 @@ def _usage(result, message=None):
 def test_cli_document_sources_reject_incompatible_flags_before_connecting(cli, source):
     flags = ["--companion", "--block", "--wait", "--navigation", "--js", "--chromeless", "--persistent", "--browse"]
     if source == "--markdown":
-        # a markdown page takes --navigation: it follows links to markdown files in its folder
-        flags.remove("--navigation")
+        # a markdown page follows links to markdown files in its folder, and can be a row of its own
+        flags = [flag for flag in flags if flag not in ("--navigation", "--companion")]
     for flag in flags:
         _usage(cli("session", "overlay", "open", source, "local-file", flag))
     result = cli("session", "overlay", "open", "--image", "image.png", "--markdown", "doc.md")
@@ -86,7 +86,8 @@ def test_cli_document_sources_reject_incompatible_flags_before_connecting(cli, s
     if source != "--text":
         return
     # --companion needs a page source first; every other page or program flag is refused by --text itself
-    _usage(cli("session", "overlay", "open", "--text", "a.go", "--companion"), "--companion requires --html or --url")
+    _usage(cli("session", "overlay", "open", "--text", "a.go", "--companion"),
+           "--companion requires --html, --url or --markdown")
     for flag in [["--block"], ["--wait"], ["--navigation"], ["--js"], ["--chromeless"], ["--persistent"], ["--browse"],
                  ["--cwd", "/tmp"]]:
         _usage(cli("session", "overlay", "open", "--text", "a.go", *flag), TEXT_OPTIONS)
@@ -145,6 +146,31 @@ def test_cli_pdf_source_resolves_a_relative_path(cli, ctl):
     finally:
         assert_ok(ctl.request("session.close", sid))
         path.unlink(missing_ok=True)
+
+
+@pytest.mark.since("0.47.1")
+@pytest.mark.covers("cli:session overlay open", "session.page", "session.companion.page")
+@pytest.mark.parametrize("flag", ["--page", "--companion"])
+def test_cli_opens_a_markdown_file_as_a_page_row(cli, ctl, flag):
+    path = ctl.instance.home / f"document-{uuid.uuid4().hex}.md"
+    path.write_text("# Notes\n", encoding="utf-8")
+    sid = assert_ok(ctl.request("session.new"))["id"]
+    ctl.wait_mounted(sid, "left")
+    try:
+        result = cli("session", "overlay", "open", "--markdown", path.name, flag, "--target", sid)
+        assert (result.returncode, result.stderr) == (0, ""), (result.stdout, result.stderr)
+        (row,) = [node for node in sessions(ctl.tree()) if node["name"] == path.name]
+        assert row["htmlOverlays"][0]["markdown"] == os.fspath(path)
+        assert row.get("parent") == (sid if flag == "--companion" else None)
+        assert_ok(ctl.request("session.close", row["id"]))
+    finally:
+        assert_ok(ctl.request("session.close", sid))
+        path.unlink(missing_ok=True)
+
+
+test_cli_opens_a_markdown_file_as_a_page_row_below_the_level = ported_ahead(
+    test_cli_opens_a_markdown_file_as_a_page_row
+)
 
 
 @pytest.mark.since("0.44.0")

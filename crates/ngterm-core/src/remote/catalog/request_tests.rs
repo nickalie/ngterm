@@ -860,7 +860,10 @@ fn a_page_row_request_is_a_new_page_on_the_server_after_its_own_checks() {
     let program = rows.parse(session(SessionCmd::CompanionPage), None, |a| {
         a.command = Some("top".to_owned());
     });
-    assert_eq!(program.unwrap_err(), "a page companion needs --html or --url");
+    assert_eq!(
+        program.unwrap_err(),
+        "a page companion needs --html, --url or --markdown"
+    );
     let unknown = rows.parse(session(SessionCmd::Page), Some(Uuid::from_u128(9)), |a| {
         a.url = Some("https://example.com/".to_owned());
     });

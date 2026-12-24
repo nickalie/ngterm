@@ -546,9 +546,9 @@ impl Session {
     }
 
     /// Whether the session is written into the snapshot's tree: a remote one never is (the snapshot lists it apart, for
-    /// the next launch to attach again); a page session is when its page is this machine's own file or web page, or
-    /// its saved page could not be read (written back with no page), and never when it shows a page another machine
-    /// serves.
+    /// the next launch to attach again); a page session is when its page is this machine's own file, web page or
+    /// Markdown file, or its saved page could not be read (written back with no page), and never when it shows a page
+    /// another machine serves.
     #[must_use]
     pub fn is_persistable(&self) -> bool {
         if self.remote_host.is_some() {

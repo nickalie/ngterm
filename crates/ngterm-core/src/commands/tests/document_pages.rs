@@ -141,11 +141,14 @@ fn documents_reject_sources_flags_and_paths_before_resolving_a_target() {
             assert_eq!(f.session(command, Some("missing"), input.clone()), failure(error));
         }
     }
-    for (key, value) in [("image", image), ("markdownFile", markdown)] {
+    for (key, value, error) in [
+        ("image", image, "a page companion needs --html, --url or --markdown"),
+        ("markdownFile", markdown, "no such session: missing"),
+    ] {
         let input: Args = serde_json::from_value(json!({key: value})).unwrap();
         assert_eq!(
             f.session(SessionCmd::CompanionPage, Some("missing"), input),
-            failure("a page companion needs --html or --url")
+            failure(error)
         );
     }
 }
@@ -175,8 +178,10 @@ fn document_options_refuse_each_true_flag_but_allow_explicit_false() {
                     "session.overlay.open: --image takes no --wait, --cwd, --navigation, --js, --accept-files, --chromeless, --persistent or --browse".to_owned()
                 } else if refused {
                     "session.overlay.open: --markdown takes no --wait, --cwd, --js, --accept-files, --chromeless, --persistent or --browse".to_owned()
+                } else if source == "image" {
+                    "a page companion needs --html, --url or --markdown".to_owned()
                 } else {
-                    "a page companion needs --html or --url".to_owned()
+                    "no such session: missing".to_owned()
                 };
                 assert_eq!(
                     f.session(SessionCmd::CompanionPage, Some("missing"), input),

@@ -767,6 +767,65 @@ fn an_origin_cli_without_accept_files_is_named_as_too_old_for_it() {
     assert!(remote.companions().is_empty());
 }
 
+/// Upstream's `tooOld(on:)`: an origin whose CLI predates Markdown page rows is named as too old for them, once.
+#[test]
+fn an_origin_cli_without_markdown_rows_is_named_as_too_old_for_them() {
+    let usage = result(64, "", "Error: --companion requires --html or --url");
+    let mut remote = Remote::new(vec![origin(), usage]);
+
+    let response = remote.page_companion(|a| a.markdown_file = Some("/srv/notes.md".to_owned()));
+
+    assert_eq!(
+        error(&response),
+        "the ngterm on buildbox is too old for --markdown with --companion"
+    );
+    assert_eq!(remote.runner.calls().len(), 2, "no second try");
+    assert!(remote.companions().is_empty());
+}
+
+#[test]
+fn a_markdown_companion_of_a_remote_row_is_created_there_and_follows_its_links_here() {
+    let grant = json!({"path": "/srv/notes.md", "root": "/srv"});
+    let page = json!({"page": PAGE_ID, "token": "tok-1", "source": {"markdown": {"path": "/srv/notes.md"}},
+        "identity": "notes.md", "chromeless": false, "javascript": false, "navigation": true, "browse": false,
+        "persistent": false, "follow": false, "markdownLinks": grant});
+    let handed = json!({"ok": true, "result": {"id": CREATED, "parent": ORIGIN, "companionPage": page}});
+    let mut remote = Remote::new(vec![origin(), reply(CREATED), result(0, &handed.to_string(), "")]);
+
+    let response = remote.page_companion(|a| {
+        a.markdown_file = Some("/srv/notes.md".to_owned());
+        a.navigation = Some(true);
+    });
+
+    assert!(response.ok, "{response:?}");
+    let create = remote.runner.line(1);
+    for word in ["--companion", "--markdown", "/srv/notes.md", "--navigation"] {
+        assert!(create.contains(word), "{word}: {create}");
+    }
+    let row = remote.companions()[0];
+    let shown = remote.fixture.store().session(row).unwrap().overlay.page().unwrap();
+    assert!(shown.flags.navigation);
+    assert_eq!(serde_json::to_value(&shown.markdown_links).unwrap(), grant);
+}
+
+/// The origin can run another OS, so its paths are not this machine's.
+#[test]
+fn a_markdown_path_of_the_origin_goes_as_it_came() {
+    for path in ["/srv/a/../notes.md", r"C:\notes\today.md"] {
+        let mut remote = Remote::new(vec![origin(), result(1, "", "")]);
+        let _ = remote.page_companion(|a| a.markdown_file = Some(path.to_owned()));
+        let line = remote.runner.line(1).replace('\'', "").replace(r"\\", r"\");
+        assert!(line.contains(path), "{line}");
+    }
+    let mut remote = Remote::new(vec![]);
+    let response = remote.page_companion(|a| a.markdown_file = Some("notes.md".to_owned()));
+    assert_eq!(
+        error(&response),
+        "session.overlay.open: --markdown must be an absolute path"
+    );
+    assert!(remote.runner.calls().is_empty());
+}
+
 /// Upstream's `runPageAttach`: every attach says this machine shows accepting pages; an origin CLI that predates the
 /// option is asked once more without it, and a real refusal is final.
 #[test]

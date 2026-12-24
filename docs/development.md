@@ -656,6 +656,12 @@ and how this build does it where the OS matters:
   companions as a session does. Page rows are saved and restored in each restore mode, Open Recent brings back a page
   group whole, and another machine attaches a page row with its companions. A page row that another machine serves is
   saved with the attached rows, and asks its machine for the page again after a relaunch.
+- Markdown files as page rows (v0.47.1): `session overlay open --markdown FILE --page` or `--companion` makes a page
+  session or a page companion of a rendered Markdown file. It takes `--navigation` and `--background-color` and no other
+  page option. The row is saved with its path, and a restore finds again which links it can follow. As with `--html`,
+  the page reads its file again on a reload (`session overlay reload`), not on each change of the file. On an attached
+  row or in a remote window, the origin makes the row, and FILE is a path there. An origin whose CLI is too old gives
+  one refusal that names the option.
 - Session-bound picks (v0.42): `pick --session S` binds a picker to a session, so it shows where that session is
   presented, on another machine or a phone too. `pick --timeout SEC` and `ask open --timeout SEC` cancel a picker or
   a dialog that nobody answered.

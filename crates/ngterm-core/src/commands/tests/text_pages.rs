@@ -187,7 +187,7 @@ fn a_page_companion_refuses_a_text_file() {
     });
     assert_eq!(
         f.session(SessionCmd::CompanionPage, Some("missing"), input),
-        failure("a page companion needs --html or --url")
+        failure("a page companion needs --html, --url or --markdown")
     );
     assert!(log.borrow().checked.is_empty());
 }

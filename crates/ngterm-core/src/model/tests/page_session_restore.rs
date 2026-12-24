@@ -157,6 +157,42 @@ fn a_page_whose_file_is_gone_still_comes_back_as_its_page() {
     assert!(matches!(&shown.source, HtmlSource::File { path, .. } if *path == missing.to_string_lossy()));
 }
 
+/// Upstream's `aMarkdownPageRowRoundTripsWithItsLinks`, also for a file that is gone; a saved option that a Markdown page
+/// does not take makes the page unreadable.
+#[test]
+fn a_markdown_page_session_comes_back_with_its_links() {
+    let folder = tempfile::tempdir().unwrap();
+    let path = folder.path().join("guide.md").to_string_lossy().into_owned();
+    let navigation = HtmlPageFlags {
+        navigation: true,
+        ..HtmlPageFlags::default()
+    };
+    let grant = crate::html::markdown_page::link_grant(&path, HOME);
+    assert!(grant.is_some());
+    let mut store = AppStore::new();
+    let work = store.add_workspace("work");
+    let anchor = add(&mut store, work, "/anchor");
+    let source = HtmlSource::Markdown { path };
+    let root = page_session(
+        &mut store,
+        anchor,
+        HtmlOverlay::linked(source.clone(), navigation, grant.clone()),
+    );
+    let mut snapshot = store.snapshot();
+
+    let back = restored(&snapshot, true);
+    let shown = back.session(root).unwrap().overlay.page().unwrap();
+    assert_eq!((&shown.source, &shown.markdown_links), (&source, &grant));
+    assert!(shown.flags.navigation && shown.row);
+
+    let sessions = &mut snapshot.workspaces[0].sessions;
+    let saved = sessions.iter_mut().find(|session| session.id == root).unwrap();
+    saved.pages.as_mut().unwrap()[0].javascript = true;
+    let back = restored(&snapshot, true);
+    let shown = back.session(root).unwrap().overlay.page().unwrap();
+    assert_eq!(shown.load_error.as_deref(), Some(UNREADABLE_PAGE));
+}
+
 /// Upstream's unreadable page: a saved page this build cannot open (another kind of page, a source it does not know,
 /// none at all, a file grant outside the home) keeps the row a page session with its companions, owning no pane. The
 /// row shows a failed page with the reason, as the tree reports it, and it saves back as a page session with no page.

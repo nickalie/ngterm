@@ -16,7 +16,7 @@ use std::time::Instant;
 
 use uuid::Uuid;
 
-use super::frames::{Body, PresentationCompanion, PresentationPage};
+use super::frames::{Body, PresentationCompanion, PresentationPage, PresentationPageSource};
 use super::hub::Surface;
 use super::page::{PAGE_CLAIM_WINDOW, RemotePagePlace, presentation_source};
 use super::page_serve::PageServeStream;
@@ -33,8 +33,13 @@ pub(super) const LOOPBACK_PAGE: &str = "a page on this Mac's loopback cannot be 
 const UNREADABLE_PAGE: &str = "an unreadable saved page cannot be shown on another Mac";
 /// Upstream's refusal of an accepting page to a viewer that did not say it shows one (`acceptRefusal`).
 const ACCEPT_PAGE: &str = "this page takes dropped files, which needs a newer ngterm on the Mac showing it";
-/// Upstream's refusal of a page companion the other machine would build from fetched bytes.
-pub(super) const CONTENT_PAGE: &str = "a markdown, text or document page cannot be shown on another Mac";
+/// The refusal of a page row whose text or document the other machine would build from fetched bytes.
+pub(super) const CONTENT_PAGE: &str = "a text or document page cannot be shown on another machine";
+/// [`CONTENT_PAGE`] in the words of an agterm origin and of an older ngterm.
+pub(super) const CONTENT_PAGE_ELSEWHERE: [&str; 2] = [
+    "a text or document page cannot be shown on another Mac",
+    "a markdown, text or document page cannot be shown on another Mac",
+];
 
 /// One attachment of a page companion handed out and not claimed yet (upstream's `CompanionPageToken`).
 #[derive(Debug, Clone, Copy)]
@@ -76,7 +81,7 @@ impl Core {
     /// # Errors
     ///
     /// The refusal: `session` is not a page companion, its saved page could not be read, its page is one the other
-    /// machine would build (Markdown, text or a clicked document), its page is on this machine's loopback,
+    /// machine would build (text, a PDF file or a clicked document), its page is on this machine's loopback,
     /// or it accepts files and the other machine did not say that it shows such a page.
     pub(crate) fn attach_companion_page(
         &mut self,
@@ -97,7 +102,8 @@ impl Core {
         }
         // an image travels only with its probed size, which a page companion never has
         let source = presentation_source(&overlay.source, None).ok_or(NOT_A_PAGE_SESSION)?;
-        if source.is_content() {
+        let markdown = matches!(source, PresentationPageSource::Markdown { .. });
+        if source.is_content() && !markdown {
             return Err(CONTENT_PAGE);
         }
         if let HtmlSource::Url(url) = &overlay.source
@@ -124,7 +130,7 @@ impl Core {
             pane: None,
             size_percent: None,
             follow: false,
-            markdown_links: None,
+            markdown_links: overlay.markdown_links.clone(),
             text_log: None,
             text_seed: None,
             offer: None,

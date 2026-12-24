@@ -84,7 +84,7 @@ impl HtmlHost for ContentHost {
 }
 
 /// A headless origin's probe: no web views.
-struct Probe;
+pub(super) struct Probe;
 
 impl PageProbe for Probe {
     fn probe_image(&self, path: &str) -> Result<ImageData, String> {

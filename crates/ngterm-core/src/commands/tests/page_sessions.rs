@@ -106,7 +106,7 @@ fn a_page_session_refuses_a_program_anything_but_full_size_and_an_unknown_target
         ),
         (
             args(|a| a.command = Some("top".into())),
-            "a page session needs --html or --url".to_owned(),
+            "a page session needs --html, --url or --markdown".to_owned(),
         ),
         (
             args(|a| (a.color, a.html) = (Some("red".into()), Some(html()))),

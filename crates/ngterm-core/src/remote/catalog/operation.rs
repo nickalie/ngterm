@@ -80,8 +80,8 @@ fn tint_words(update: TintUpdate) -> Vec<String> {
     }
 }
 
-/// The page a new page row on the server shows (upstream's `RemotePageOptions`): a file there or a URL, its page
-/// flags and its background color.
+/// The page a new page row on the server shows (upstream's `RemotePageOptions`): a file or Markdown file there or a
+/// URL, its page flags and its background color.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct RemotePageOptions {
     pub source: HtmlSource,
@@ -99,6 +99,7 @@ impl RemotePageOptions {
                 words
             }
             HtmlSource::Url(url) => vec![format!("--url={url}")],
+            HtmlSource::Markdown { path } => vec![format!("--markdown={path}")],
             _ => Vec::new(),
         };
         let flags = [

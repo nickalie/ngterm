@@ -1172,14 +1172,17 @@ impl Core {
         serving: CompanionPageServing,
         channel: Arc<dyn PageChannel>,
     ) -> Option<Arc<PageServeStream>> {
-        let Some(source) = self
+        let Some(served) = self
             .served_companion_page(serving.session, serving.page)
-            .map(|overlay| overlay.source.clone())
+            .map(|overlay| ServedPage {
+                links: overlay.markdown_links.clone(),
+                ..ServedPage::unlinked(overlay.source.clone())
+            })
         else {
             channel.shutdown();
             return None;
         };
-        match PageServeStream::start(serving.page, ServedPage::unlinked(source), channel, Some(serving)) {
+        match PageServeStream::start(serving.page, served, channel, Some(serving)) {
             Ok(stream) => {
                 let streams = &mut self.remote.page_serve.companions.streams;
                 streams.insert(serving.claim, Arc::clone(&stream));

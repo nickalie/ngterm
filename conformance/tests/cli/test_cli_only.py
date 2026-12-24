@@ -518,7 +518,7 @@ COMPANION_FULL_SIZE = "--companion is full size: it takes no --pane, --size-perc
 @pytest.mark.parametrize(
     ("args", "message"),
     [
-        pytest.param(["top"], "--companion requires --html or --url", id="program"),
+        pytest.param(["top"], "--companion requires --html, --url or --markdown", id="program"),
         pytest.param(["--html", "/tmp/p.html", "--pane", "right"], COMPANION_FULL_SIZE, id="pane"),
         pytest.param(["--html", "/tmp/p.html", "--size-percent", "50"], COMPANION_FULL_SIZE, id="size"),
         pytest.param(["--html", "/tmp/p.html", "--width", "300"], COMPANION_FULL_SIZE, id="width"),

@@ -654,11 +654,10 @@ impl Core {
             PageHandover::Unanswered(_) | PageHandover::Interrupted(_) => return FollowOutcome::Retry,
             PageHandover::TooOld(_) => return FollowOutcome::Handled,
             PageHandover::Refused(reason) => {
-                let fin = [
-                    super::companion_page::LOOPBACK_PAGE,
-                    super::companion_page::CONTENT_PAGE,
-                ];
-                return if fin.contains(&reason.as_str()) {
+                use super::companion_page::{CONTENT_PAGE, CONTENT_PAGE_ELSEWHERE, LOOPBACK_PAGE};
+                let reason = reason.as_str();
+                let fin = [LOOPBACK_PAGE, CONTENT_PAGE].contains(&reason) || CONTENT_PAGE_ELSEWHERE.contains(&reason);
+                return if fin {
                     FollowOutcome::Handled
                 } else {
                     FollowOutcome::Parked

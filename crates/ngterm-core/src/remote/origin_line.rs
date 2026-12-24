@@ -13,6 +13,9 @@ pub const ATTACH_PENDING: &str = "--attach-pending";
 
 /// The option that says this viewer shows a page that accepts files, on the attach of a page session.
 pub const ACCEPT_FILES: &str = "--accept-files";
+/// What an origin CLI lacks that refuses a Markdown file as a page companion, and as a page session.
+pub(super) const MARKDOWN_COMPANION: &str = "--markdown with --companion";
+pub(super) const MARKDOWN_PAGE: &str = "--markdown with --page";
 
 /// The ssh line to run, and the same line with an option that an older far CLI refuses: the attach intent when the
 /// viewer attaches what it creates, or [`ACCEPT_FILES`].
