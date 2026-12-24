@@ -159,6 +159,7 @@ pub(super) fn pdf() -> Vec<u8> {
 }
 
 /// [`pdf`] behind a password that nothing matches.
+#[cfg(target_os = "linux")]
 pub(super) fn locked_pdf() -> Vec<u8> {
     let key = "00".repeat(32);
     let encrypt = format!("/Encrypt << /Filter /Standard /V 1 /R 2 /O <{key}> /U <{key}> /P -4 >>");
