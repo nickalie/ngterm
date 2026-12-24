@@ -655,10 +655,10 @@ interface for it.
 **ngterm's own:** none.
 **Conformance:** id `settings-input-source-mode`; `since("0.46.0")`.
 
-- [ ] The setting has three modes: off, lock, switch on focus. Switch on focus sets the layout one time when ngterm
+- [x] The setting has three modes: off, lock, switch on focus. Switch on focus sets the layout one time when ngterm
   gets the focus, permits a manual change, and puts the earlier layout back when ngterm loses the focus.
-- [ ] An old settings file with the lock on reads as lock.
-- [ ] Checks: `cargo test` and clippy for `ngterm-core`, `ngterm-gpui`; new tests for the new code, with the Swift
+- [x] An old settings file with the lock on reads as lock.
+- [x] Checks: `cargo test` and clippy for `ngterm-core`, `ngterm-gpui`; new tests for the new code, with the Swift
   cases named above; the conformance cases of the Conformance line; the Windows and macOS jobs of CI for the code that
   is different on these OSes.
 

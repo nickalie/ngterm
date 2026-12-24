@@ -17,8 +17,8 @@ use crate::Core;
 use crate::model::{AgentStatus, StatusReset, StatusShape};
 use crate::persist::RestoreMode;
 use crate::persist::settings::{
-    AppSettings, AutoFollowAttention, CursorStyle, DockBounce, FlaggedViewLayout, InterfaceElement, LinkOpenMode,
-    NewSessionDirectory, NewSessionPlacementSetting, SessionInfoDisplay, SidebarDensity, ToolbarMode,
+    AppSettings, AutoFollowAttention, CursorStyle, DockBounce, FlaggedViewLayout, InputSourceMode, InterfaceElement,
+    LinkOpenMode, NewSessionDirectory, NewSessionPlacementSetting, SessionInfoDisplay, SidebarDensity, ToolbarMode,
 };
 use crate::quick_metrics::SIZE_PERCENT_CHOICES;
 use crate::theme::DEFAULT_LIGHT_THEME;
@@ -63,9 +63,11 @@ pub enum SettingsChange {
     Interface(InterfaceChange),
     Notifications(NotificationsChange),
     AgentStatus(AgentStatusChange),
-    /// Key Mapping: the keyboard layout held while ngterm has the keyboard, `None` for off (upstream's
+    /// Key Mapping: the keyboard layout selected while ngterm has the keyboard, `None` for off (upstream's
     /// `setTerminalInputSource`); stored as picked, even one the system no longer offers.
     TerminalInputSource(Option<String>),
+    /// Key Mapping: whether a layout switch made in ngterm is undone (upstream's `setInputSourceMode`).
+    InputSourceMode(InputSourceMode),
     /// Key Mapping: the config directory, `None` for the default.
     ConfigDirectory(Option<String>),
     /// The first-run welcome was shown.
@@ -220,6 +222,11 @@ impl SettingsChange {
             }
             Self::TerminalInputSource(id) => {
                 settings.terminal_input_source = id.filter(|id| !id.is_empty());
+                Effect::Live
+            }
+            Self::InputSourceMode(mode) => {
+                settings.input_source_mode =
+                    unless_default(mode, InputSourceMode::Lock).map(|mode| mode.raw().to_owned());
                 Effect::Live
             }
             Self::ConfigDirectory(path) => {

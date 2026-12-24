@@ -588,8 +588,6 @@ exemptions:
     refusals of ask.agent are still tested
   ui:settings-sidebar-workspace-weight: the Settings picker of sidebar.workspace-weight, which is tested; its own ui case comes
     with the feature (Task 26 of the v0.47.2 sync)
-  ui:settings-input-source-mode: the Settings picker of the input source mode; its ui case comes with the feature (Task 25
-    of the v0.47.2 sync)
   ui:back-button: the title bar's history button; its ui case comes with the feature (Task 9 of the v0.47.2 sync), and
     field:tree.canGoBack is tested
   ui:forward-button: exempted with ui:back-button

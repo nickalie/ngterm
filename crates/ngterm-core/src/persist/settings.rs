@@ -173,6 +173,31 @@ impl SidebarDensity {
 }
 
 raw_enum! {
+    /// What happens to a keyboard layout switch made while ngterm has the keyboard (upstream's `InputSourceMode`):
+    /// `lock` undoes it at once, `switchOnFocus` keeps it until ngterm loses the keyboard. Unset and unknown values
+    /// mean lock.
+    InputSourceMode { Lock => "lock", SwitchOnFocus => "switchOnFocus" }
+}
+
+/// The lock, as an unset setting reads.
+impl Default for InputSourceMode {
+    fn default() -> Self {
+        Self::Lock
+    }
+}
+
+impl InputSourceMode {
+    /// The Key Mapping picker's label.
+    #[must_use]
+    pub fn display_name(self) -> &'static str {
+        match self {
+            Self::Lock => "Lock",
+            Self::SwitchOnFocus => "Switch on focus",
+        }
+    }
+}
+
+raw_enum! {
     /// Where a clicked web link from terminal output opens: the desktop's browser, or a session web overlay at full
     /// size (`overlay`), 95%, 75% or 50%.
     LinkOpenMode {
@@ -421,10 +446,13 @@ pub struct AppSettings {
     pub sidebar_density: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub link_open_mode: Option<String>,
-    /// The keyboard layout held while ngterm has the keyboard, `None` for off (Settings ▸ Key Mapping ▸ "Lock in
+    /// The keyboard layout selected while ngterm has the keyboard, `None` for off (Settings ▸ Key Mapping ▸ "Layout in
     /// ngterm"): the platform's layout id ([`crate::input_source_lock`]). Not a ghostty key.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub terminal_input_source: Option<String>,
+    /// The raw [`InputSourceMode`], `None` for lock. Not a ghostty key.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub input_source_mode: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub html_overlay_zoom: Option<f64>,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -543,6 +571,14 @@ impl AppSettings {
             .as_deref()
             .and_then(SessionInfoDisplay::from_raw)
             .unwrap_or(SessionInfoDisplay::Always)
+    }
+
+    #[must_use]
+    pub fn effective_input_source_mode(&self) -> InputSourceMode {
+        self.input_source_mode
+            .as_deref()
+            .and_then(InputSourceMode::from_raw)
+            .unwrap_or_default()
     }
 
     #[must_use]
@@ -1128,6 +1164,38 @@ mod tests {
         );
         seed(&store, r#"{ "fontSize": 16 }"#);
         assert_eq!(store.load().terminal_input_source, None);
+    }
+
+    /// Upstream's `inputSourceModeDefaultsToLockResolvesTolerantlyAndIsNotAGhosttyKey`.
+    #[test]
+    fn the_input_source_mode_defaults_to_lock_resolves_tolerantly_and_is_not_a_ghostty_key() {
+        assert_eq!(
+            AppSettings::default().effective_input_source_mode(),
+            InputSourceMode::Lock
+        );
+        let (_dir, store) = store();
+        seed(&store, r#"{ "inputSourceMode": "switchOnFocus" }"#);
+        let switching = store.load();
+        assert_eq!(switching.effective_input_source_mode(), InputSourceMode::SwitchOnFocus);
+        assert_eq!(
+            switching.ghostty_config_lines(),
+            AppSettings::default().ghostty_config_lines()
+        );
+        store.save(&switching).unwrap();
+        assert_eq!(
+            store.load().effective_input_source_mode(),
+            InputSourceMode::SwitchOnFocus
+        );
+        seed(&store, r#"{ "inputSourceMode": "bogus" }"#);
+        assert_eq!(store.load().effective_input_source_mode(), InputSourceMode::Lock);
+        seed(&store, r#"{ "terminalInputSource": "com.apple.keylayout.US" }"#);
+        assert_eq!(
+            store.load().effective_input_source_mode(),
+            InputSourceMode::Lock,
+            "a file from before the mode reads as lock"
+        );
+        let labels: Vec<_> = InputSourceMode::ALL.iter().map(|mode| mode.display_name()).collect();
+        assert_eq!(labels, ["Lock", "Switch on focus"]);
     }
 
     /// Upstream's `attentionIncludesActiveDefaultsNilAndOmitsFromJSON`.

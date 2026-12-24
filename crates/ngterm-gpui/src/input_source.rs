@@ -1,8 +1,9 @@
 //! The keyboard-layout lock's performer (upstream's `TerminalInputSource.swift`): while an ngterm window is active and
 //! ngterm is the active application ([`keyboard_held`]), whatever has the keyboard inside the window (a terminal, a
 //! page, the palette, a picker, a dialog, the find bar, a rename field), it selects the layout Settings ▸ Key Mapping ▸
-//! "Lock in ngterm" names and switches back any change made there; the layout selected before comes back when another
-//! application or no ngterm window has the keyboard, when the setting goes off, and on quit. [`InputSourceLock`]
+//! "Layout in ngterm" names; its Mode either switches back any change made there (Lock) or keeps it until ngterm loses
+//! the keyboard (Switch on focus). The layout selected before comes back when another application or no ngterm window
+//! has the keyboard, when the setting goes off, and on quit. [`InputSourceLock`]
 //! decides; this is the only code that selects a layout.
 //!
 //! It re-evaluates on the next main-loop turn after an ngterm window's activation changes (a main window's or the
@@ -17,7 +18,7 @@
 //! activated (enabling one is a trip to the system's settings and back).
 //!
 //! Selection is the platform's, so its restore is what keeps other applications on the user's own layout; a crash
-//! runs none and leaves the locked layout selected, and the baseline is never persisted (it would overwrite a choice
+//! runs none and leaves the current layout selected, and the baseline is never persisted (it would overwrite a choice
 //! made elsewhere at the next launch). Per platform, the layout ids and the backends:
 //!
 //! - macOS ([`macos`]): Text Input Source Services, the stored id the input source id (`TISCreateInputSourceList`
@@ -49,6 +50,7 @@ use std::error::Error;
 
 use gpui_kit::{App, Global, Subscription};
 use ngterm_core::input_source_lock::InputSourceLock;
+use ngterm_core::persist::settings::InputSourceMode;
 
 use crate::state::{self, AppState, Poster};
 
@@ -114,6 +116,7 @@ struct Performer {
     source: Option<Source>,
     lock: InputSourceLock,
     target: Option<String>,
+    mode: InputSourceMode,
     scheduled: bool,
     stopped: bool,
     layouts: Layouts,
@@ -190,7 +193,7 @@ impl Performer {
         self.select(&wanted);
     }
 
-    /// Selects `id`, dropping the override when the system refuses it.
+    /// Selects `id`; the lock hears when the system refuses it.
     fn select(&mut self, id: &str) {
         let Ok(backend) = self.backend() else {
             return;
@@ -238,6 +241,7 @@ pub fn install(probe: Box<dyn FnOnce() -> Probe>, poster: Option<Poster>, cx: &m
         source: Some(Source::Pending(probe)),
         lock: InputSourceLock::new(),
         target: None,
+        mode: InputSourceMode::Lock,
         scheduled: false,
         stopped: false,
         layouts: Layouts::default(),
@@ -329,15 +333,18 @@ fn app_active() -> bool {
     true
 }
 
-/// The setting's layout, `None` for off: applied to the keyboard's holder at once when it changed.
-pub fn set_target(target: Option<String>, cx: &mut App) {
+/// The setting's layout, `None` for off, and its mode: applied to the keyboard's holder at once when one changed.
+pub fn set_target(target: Option<String>, mode: InputSourceMode, cx: &mut App) {
     let Some(performer) = cx.try_global::<Performer>() else {
         return;
     };
-    if performer.target == target {
+    if performer.target == target && performer.mode == mode {
         return;
     }
-    cx.global_mut::<Performer>().target = target;
+    let performer = cx.global_mut::<Performer>();
+    performer.target = target;
+    performer.mode = mode;
+    performer.lock.set_mode(mode);
     refresh(cx);
 }
 

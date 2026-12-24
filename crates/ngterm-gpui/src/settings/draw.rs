@@ -326,7 +326,7 @@ fn row(item: Item, view: &SettingsView, look: &Look) -> AnyElement {
             .min_w(px(0.))
             .flex()
             .justify_end()
-            .child(picker_button(&id, &title, picker, look))
+            .child(picker_button(&id, &title, picker, enabled, look))
             .into_any_element(),
         Control::Stepper { value, range, set } => stepper((&id, &title), value, &range, enabled, &set, look),
         Control::Slider { key, value, readout } => slider(view, (key, value), &title, readout, enabled, look),
@@ -424,8 +424,8 @@ fn toggle(
 }
 
 /// A picker's popup button, named `title`: the shown row's label (a shape's silhouette) and a caret; its menu checks the
-/// shown row.
-fn picker_button(id: &str, title: &str, picker: Picker, look: &Look) -> Button {
+/// shown row. Not `enabled`, it has no menu to open.
+fn picker_button(id: &str, title: &str, picker: Picker, enabled: bool, look: &Look) -> Button {
     let picker = Rc::new(picker);
     let ink = look.ink(1.0);
     let face = match picker.shapes {
@@ -455,8 +455,11 @@ fn picker_button(id: &str, title: &str, picker: Picker, look: &Look) -> Button {
         .child(face)
         .child(glyph(IconName::ChevronDown, look.ink(0.6), px(12.)))
         .in_tab_order()
-        .menu(gpui_kit::Anchor::TopRight, move |menu, _, _| {
-            options_menu(menu, &picker, &edits)
+        .disabled(!enabled)
+        .when(enabled, |button| {
+            button.menu(gpui_kit::Anchor::TopRight, move |menu, _, _| {
+                options_menu(menu, &picker, &edits)
+            })
         })
 }
 
@@ -798,7 +801,7 @@ fn glyph_controls(
                 .w(px(SHAPE_COLUMN))
                 .flex()
                 .justify_end()
-                .child(picker_button(id, "Shape", shape, look)),
+                .child(picker_button(id, "Shape", shape, true, look)),
         )
         .into_any_element()
 }

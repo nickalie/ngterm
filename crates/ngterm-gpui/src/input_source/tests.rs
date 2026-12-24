@@ -1,6 +1,7 @@
 //! The performer over a fake backend: it talks to nothing while the setting is off, engages and restores through the
-//! backend, switches a manual change back, drops an override the system refused, releases a layout no longer enabled,
-//! restores on stop, re-evaluates when a window closes, coalesces refresh requests, and offers the picker a backend's layouts or its reason.
+//! backend, switches a manual change back or keeps it as the mode says, drops an override the system refused, releases
+//! a layout no longer enabled, restores on stop, re-evaluates when a window closes, coalesces refresh requests, and
+//! offers the picker a backend's layouts or its reason.
 
 use gpui_kit::TestAppContext;
 
@@ -20,7 +21,7 @@ fn target(cx: &mut TestAppContext, id: Option<&str>) {
 fn the_setting_off_talks_to_nothing(cx: &mut TestAppContext) {
     let system = installed(cx, RU);
     reconcile(cx, true);
-    cx.update(|cx| set_target(None, cx));
+    cx.update(|cx| set_target(None, InputSourceMode::Lock, cx));
     cx.update(request_refresh);
     cx.run_until_parked();
     cx.update(stop);
@@ -47,12 +48,45 @@ fn a_terminal_holding_the_keyboard_engages_and_losing_it_restores(cx: &mut TestA
 }
 
 #[gpui_kit::test]
+fn switch_on_focus_keeps_a_manual_switch_until_the_keyboard_leaves(cx: &mut TestAppContext) {
+    APP_ACTIVE.set(Some(true));
+    let system = installed(cx, RU);
+    let (_, cx) = cx.add_window_view(|_, _| Blank);
+    cx.update(|window, _| window.activate_window());
+    cx.run_until_parked();
+    let set_mode = |mode: InputSourceMode, cx: &mut gpui_kit::VisualTestContext| {
+        cx.cx.update(|cx| set_target(Some(US.to_owned()), mode, cx));
+    };
+    set_mode(InputSourceMode::SwitchOnFocus, cx);
+    assert_eq!(system.borrow().selected, [US]);
+    system.borrow_mut().current = RU.to_owned();
+    reconcile(cx, true);
+    assert_eq!(system.borrow().selected, [US], "the manual switch stays");
+
+    // the mode alone changes: the lock takes the layout back at once
+    set_mode(InputSourceMode::Lock, cx);
+    assert_eq!(system.borrow().selected, [US, US]);
+
+    set_mode(InputSourceMode::SwitchOnFocus, cx);
+    system.borrow_mut().current = "German".to_owned();
+    reconcile(cx, true);
+    reconcile(cx, false);
+    assert_eq!(system.borrow().selected, [US, US, RU], "the earlier layout returns");
+    reconcile(cx, true);
+    assert_eq!(
+        system.borrow().selected,
+        [US, US, RU, US],
+        "the next entry selects it again"
+    );
+}
+
+#[gpui_kit::test]
 fn turning_the_setting_off_restores_at_once(cx: &mut TestAppContext) {
     let system = installed(cx, RU);
     target(cx, Some(US));
     reconcile(cx, true);
     // `set_target` re-evaluates now, reading the windows: none holds a terminal here
-    cx.update(|cx| set_target(None, cx));
+    cx.update(|cx| set_target(None, InputSourceMode::Lock, cx));
     assert_eq!(system.borrow().selected, [US, RU]);
 }
 
