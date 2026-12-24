@@ -5416,7 +5416,7 @@ checksum = "650eef8c711430f1a879fdd01d4745a7deea475becfb90269c06775983bbf086"
 
 [[package]]
 name = "ngterm-app"
-version = "0.2.17"
+version = "0.2.18"
 dependencies = [
  "base64 0.23.1",
  "image",
@@ -5438,7 +5438,7 @@ dependencies = [
 
 [[package]]
 name = "ngterm-core"
-version = "0.2.17"
+version = "0.2.18"
 dependencies = [
  "base64 0.23.1",
  "bitflags 2.13.2",
@@ -5470,7 +5470,7 @@ dependencies = [
 
 [[package]]
 name = "ngterm-ctl"
-version = "0.2.17"
+version = "0.2.18"
 dependencies = [
  "base64 0.23.1",
  "clap",
@@ -5493,7 +5493,7 @@ dependencies = [
 
 [[package]]
 name = "ngterm-ghostty-vt"
-version = "0.2.17"
+version = "0.2.18"
 dependencies = [
  "base64 0.23.1",
  "bitflags 2.13.2",
@@ -5504,7 +5504,7 @@ dependencies = [
 
 [[package]]
 name = "ngterm-ghostty-vt-sys"
-version = "0.2.17"
+version = "0.2.18"
 dependencies = [
  "sha2 0.11.1",
  "tempfile",
@@ -5512,7 +5512,7 @@ dependencies = [
 
 [[package]]
 name = "ngterm-gpui"
-version = "0.2.17"
+version = "0.2.18"
 dependencies = [
  "ashpd",
  "async-channel",
@@ -5576,7 +5576,7 @@ dependencies = [
 
 [[package]]
 name = "ngterm-headless"
-version = "0.2.17"
+version = "0.2.18"
 dependencies = [
  "clap",
  "libc",
@@ -5598,11 +5598,11 @@ dependencies = [
 
 [[package]]
 name = "ngterm-host"
-version = "0.2.17"
+version = "0.2.18"
 
 [[package]]
 name = "ngterm-mobile"
-version = "0.2.17"
+version = "0.2.18"
 dependencies = [
  "base64 0.23.1",
  "futures-lite",
@@ -5625,7 +5625,7 @@ dependencies = [
 
 [[package]]
 name = "ngterm-proto"
-version = "0.2.17"
+version = "0.2.18"
 dependencies = [
  "serde",
  "serde_json",
@@ -5636,7 +5636,7 @@ dependencies = [
 
 [[package]]
 name = "ngterm-pty"
-version = "0.2.17"
+version = "0.2.18"
 dependencies = [
  "libc",
  "portable-pty",
@@ -5648,7 +5648,7 @@ dependencies = [
 
 [[package]]
 name = "ngterm-server"
-version = "0.2.17"
+version = "0.2.18"
 dependencies = [
  "interprocess",
  "libc",
@@ -5665,7 +5665,7 @@ dependencies = [
 
 [[package]]
 name = "ngterm-session"
-version = "0.2.17"
+version = "0.2.18"
 dependencies = [
  "base64 0.23.1",
  "interprocess",
@@ -5693,7 +5693,7 @@ dependencies = [
 
 [[package]]
 name = "ngterm-term"
-version = "0.2.17"
+version = "0.2.18"
 dependencies = [
  "base64 0.23.1",
  "bitflags 2.13.2",
@@ -5713,7 +5713,7 @@ dependencies = [
 
 [[package]]
 name = "ngterm-update"
-version = "0.2.17"
+version = "0.2.18"
 dependencies = [
  "dunce",
  "flate2",
@@ -5735,7 +5735,7 @@ dependencies = [
 
 [[package]]
 name = "ngterm-wpe"
-version = "0.2.17"
+version = "0.2.18"
 dependencies = [
  "async-channel",
  "gio",
@@ -5757,7 +5757,7 @@ dependencies = [
 
 [[package]]
 name = "ngterm-wpe-client"
-version = "0.2.17"
+version = "0.2.18"
 dependencies = [
  "async-channel",
  "bitflags 2.13.2",
@@ -5774,7 +5774,7 @@ dependencies = [
 
 [[package]]
 name = "ngterm-wpe-javascriptcore-sys"
-version = "0.2.17"
+version = "0.2.18"
 dependencies = [
  "glib-sys",
  "gobject-sys",
@@ -5786,7 +5786,7 @@ dependencies = [
 
 [[package]]
 name = "ngterm-wpe-platform-sys"
-version = "0.2.17"
+version = "0.2.18"
 dependencies = [
  "gio-sys",
  "glib-sys",
@@ -5799,7 +5799,7 @@ dependencies = [
 
 [[package]]
 name = "ngterm-wpe-sys"
-version = "0.2.17"
+version = "0.2.18"
 dependencies = [
  "gio-sys",
  "glib-sys",
