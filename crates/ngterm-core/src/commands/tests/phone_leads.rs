@@ -16,11 +16,12 @@ use super::held_interactions::{ask, batch, headless, opened_id, pick};
 use super::remote::{self, Viewer, ask_result, set_lead, subscribe_with};
 use super::remote_leads::{claimant, report};
 use super::remote_page::Origin;
-use super::{args, viewer, wire};
+use super::{Fixture, args, viewer, wire};
 use crate::remote::frames::{Body, PresentationAppearance};
 use crate::remote::hub::{HELD_KINDS, SUPPORTED_KINDS, VIEW_REPORT_KIND};
 use crate::settings_model::SettingsChange;
 use crate::windows::WindowState;
+use crate::zoom::{SurfaceId, ZoomSurface};
 
 /// Upstream's `phoneKinds` without the page kinds.
 const PHONE_KINDS: [&str; 12] = [
@@ -383,4 +384,39 @@ fn the_inactivity_time_of_the_settings_decides_the_use() {
     }
     core.change_settings(SettingsChange::IdleMinutes(Some(3)));
     assert_eq!(core.settings().idle_minutes, None, "no choice of the list");
+}
+
+#[test]
+fn a_zoom_and_the_dashboard_decide_which_panes_the_window_shows() {
+    let mut fixture = Fixture::new(1);
+    let (window, first, second) = (fixture.window, fixture.sessions[0], fixture.sessions[1]);
+    let right = fixture
+        .store_mut()
+        .unwrap()
+        .session_mut(first)
+        .unwrap()
+        .split_pane_identity
+        .get_or_insert_with(Uuid::new_v4)
+        .to_owned();
+    fixture.store_mut().unwrap().select_session(Some(first));
+    fixture.core.set_window_state(window, Some(WindowState::default()));
+    let left = |fixture: &Fixture, id| fixture.store().session(id).unwrap().pane_identity;
+    let shown = |fixture: &Fixture, id, pane| fixture.core.pane_shown(fixture.store().session(id).unwrap(), pane);
+    let (first_left, second_left) = (left(&fixture, first), left(&fixture, second));
+    assert!(shown(&fixture, first, first_left) && !shown(&fixture, second, second_left));
+    assert!(!shown(&fixture, first, Uuid::new_v4()), "no pane of the session");
+
+    let target = SurfaceId {
+        session: first,
+        surface: ZoomSurface::Split,
+    };
+    fixture.core.set_zoom_target(window, Some(target));
+    assert!(shown(&fixture, first, right) && !shown(&fixture, first, first_left));
+
+    fixture.core.set_zoom_target(window, None);
+    fixture.store_mut().unwrap().select_session(Some(second));
+    fixture.store_mut().unwrap().select_session(Some(first));
+    fixture.core.toggle_dashboard(window);
+    assert!(fixture.core.dashboard(window).is_some());
+    assert!(shown(&fixture, second, second_left), "a cell of the grid");
 }
