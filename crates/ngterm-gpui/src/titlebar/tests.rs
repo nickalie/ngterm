@@ -8,6 +8,7 @@ use ngterm_core::{CoreConfig, CoreState};
 use ngterm_proto::AppIdentity;
 
 use super::*;
+use crate::fitted_text::tests::shown;
 
 #[test]
 fn hover_texts_name_the_chord_when_bound() {
@@ -687,11 +688,16 @@ fn only_a_text_longer_than_the_window_is_cut_for_drawing(cx: &mut gpui_kit::Test
     };
     let drawn = cx.update(|window, cx| {
         gpui_kit::init(cx);
-        drawable(whole.clone(), window, cx)
+        let drawn = drawable(whole.clone(), window, cx);
+        let width = f32::from(window.viewport_size().width);
+        let font = window.text_style().font();
+        for (text, size) in [(&drawn.title, TITLE_SIZE), (&drawn.subtitle, SUBTITLE_SIZE)] {
+            assert!(text.len() < long.len());
+            let line = shown(text, width, size, &font, window);
+            assert_eq!(line, shown(&long, width, size, &font, window));
+        }
+        drawn
     });
-    for text in [&drawn.title, &drawn.subtitle] {
-        assert!(long.starts_with(text.as_str()) && text.len() < long.len());
-    }
     assert_eq!((drawn.host, drawn.tail), (whole.host, whole.tail));
 }
 

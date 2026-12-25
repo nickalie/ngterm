@@ -11,6 +11,9 @@ const WHOLE_BYTES: usize = 256;
 /// The first try's room, in widths of the place: a little more than one, since a line comes out narrower than the sum
 /// of its characters.
 const FIRST_ROOM: f32 = 1.1;
+/// How much wider than its place a start must be. GPUI cuts a line, and adds the ellipsis, only when the whole points of
+/// its width are more than the place, and the place can be a part of a point wider than `width`.
+const CUT_MARGIN: f32 = 2.0;
 
 /// `text` for a place at most `width` wide that cuts its line itself: whole, or a start of it that is wider than the
 /// place, so the place shows what it would show of the whole text.
@@ -19,7 +22,8 @@ pub fn fitted(text: &SharedString, width: f32, size: f32, font: &Font, window: &
     if text.len() <= WHOLE_BYTES {
         return text.clone();
     }
-    let mut room = width * FIRST_ROOM;
+    let filled = width.max(0.0) + CUT_MARGIN;
+    let mut room = filled * FIRST_ROOM;
     loop {
         let cut = window
             .text_system()
@@ -30,7 +34,7 @@ pub fn fitted(text: &SharedString, width: f32, size: f32, font: &Font, window: &
         };
         let start = SharedString::from(text[..cut].to_owned());
         // joined letters and emoji are much narrower than the sum of their characters, so only the shaped width tells
-        if text_width(window, &start, size, font.clone()) > width {
+        if text_width(window, &start, size, font.clone()) > filled {
             return start;
         }
         room = room.max(size) * 2.0;
@@ -54,8 +58,16 @@ pub fn visible_range(range: Range<usize>, shown: usize) -> Option<Range<usize>> 
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
+
+    /// What a place of `width` shows of `text`: GPUI's own cut.
+    pub(crate) fn shown(text: &str, width: f32, size: f32, font: &Font, window: &Window) -> String {
+        let mut wrapper = window.text_system().line_wrapper(font.clone(), px(size));
+        let runs = [window.text_style().to_run(text.len())];
+        let (line, _) = wrapper.truncate_line(text.to_owned().into(), px(width), "…", &runs, TruncateFrom::End);
+        line.to_string()
+    }
 
     fn fits(text: &str, width: f32, cx: &mut gpui_kit::TestAppContext) -> String {
         let cx = cx.add_empty_window();
@@ -66,20 +78,23 @@ mod tests {
     }
 
     #[gpui_kit::test]
-    fn a_long_text_keeps_only_what_its_place_can_show(cx: &mut gpui_kit::TestAppContext) {
-        let long = "漢".repeat(1000);
-        for width in [-10.0, 0.0, 5.0, 200.0] {
-            let start = fits(&long, width, cx);
-            assert!(long.starts_with(&start));
-            let count = start.chars().count();
-            assert!(count < 40, "{count} characters for a width of {width}");
-            let cx = cx.add_empty_window();
-            let shaped = cx.update(|window, _| {
-                let font = window.text_style().font();
-                text_width(window, &start.into(), 13.0, font)
-            });
-            assert!(shaped > width, "{shaped} fills a width of {width}");
-        }
+    fn a_place_shows_the_same_cut_of_a_long_text_and_of_its_start(cx: &mut gpui_kit::TestAppContext) {
+        let cx = cx.add_empty_window();
+        cx.update(|window, _| {
+            let font = window.text_style().font();
+            for long in ["n".repeat(1000), "漢".repeat(1000), "😀n".repeat(500)] {
+                for width in (-10_i16..300).map(f32::from) {
+                    let start = fitted(&long.clone().into(), width, 13.0, &font, window);
+                    let count = start.chars().count();
+                    assert!(count < 60, "{count} characters for a width of {width}");
+                    for place in [width.max(0.0), width.max(0.0) + 0.5] {
+                        let line = shown(&start, place, 13.0, &font, window);
+                        assert!(line.ends_with('…'), "{line} in a place of {place}");
+                        assert_eq!(line, shown(&long, place, 13.0, &font, window), "in a place of {place}");
+                    }
+                }
+            }
+        });
     }
 
     #[gpui_kit::test]
