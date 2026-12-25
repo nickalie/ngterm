@@ -419,10 +419,13 @@ def test_absent_waits_until_no_element_carries_the_id() -> None:
 
 
 class FakeAx:
-    """ApplicationServices for one app whose AXChildren answers each read with the next queued AXError.
+    """ApplicationServices and Quartz for one app whose AXChildren answers each read with the next queued AXError.
 
     The child also answers `shown` (its own display attributes), and `label`, a text it names by AXTitleUIElement.
     """
+
+    kCGWindowListOptionOnScreenOnly = 1
+    kCGNullWindowID = 0
 
     def __init__(
         self,
@@ -449,6 +452,9 @@ class FakeAx:
 
     def AXUIElementSetMessagingTimeout(self, handle: object, seconds: float) -> int:
         return ax.AX_SUCCESS
+
+    def CGWindowListCopyWindowInfo(self, option: int, window: int) -> list[dict[str, Any]]:
+        return []
 
     def AXUIElementCopyAttributeValue(self, handle: object, name: str, out: None) -> tuple[int, Any]:
         if handle is self.app:
@@ -522,7 +528,7 @@ def test_ax_activate_reads_again_after_a_read_the_app_did_not_answer(monkeypatch
 
 
 def fake_ax_driver(monkeypatch: pytest.MonkeyPatch, bindings: FakeAx) -> ax.AxDriver:
-    monkeypatch.setattr(ax, "_bindings", lambda: (bindings, None))
+    monkeypatch.setattr(ax, "_bindings", lambda: (bindings, bindings))
     return ax.AxDriver(4242, IDS, timeout=0.2)
 
 
@@ -639,6 +645,55 @@ def test_ax_a_search_by_title_passes_a_dropped_element(monkeypatch: pytest.Monke
 
     outcomes = outcomes_by_reads(monkeypatch, found, shown={**SHOWN, "AXRole": role})
     assert set(outcomes) == {"sibling"}
+
+
+class DetachedMenuAx(FakeAx):
+    """An app whose open menu no element lists: only a hit test at its window's middle finds one of its two items."""
+
+    def __init__(self, layer: int = ax.MENU_LAYER, pid: int = 4242) -> None:
+        super().__init__([])
+        self.layer, self.owner = layer, pid
+        self.system, self.menu, self.items = object(), object(), {object(): "New Session", object(): "Open Directory…"}
+
+    def CGWindowListCopyWindowInfo(self, option: int, window: int) -> list[dict[str, Any]]:
+        box = {"X": 10.0, "Y": 20.0, "Width": 100.0, "Height": 40.0}
+        return [{"kCGWindowOwnerPID": self.owner, "kCGWindowLayer": self.layer, "kCGWindowBounds": box}]
+
+    def AXUIElementCreateSystemWide(self) -> object:
+        return self.system
+
+    def AXUIElementCopyElementAtPosition(self, handle: object, x: float, y: float, out: None) -> tuple[int, Any]:
+        assert handle is self.system
+        return (ax.AX_SUCCESS, next(iter(self.items))) if (x, y) == (60.0, 40.0) else (ax.AX_NO_VALUE, None)
+
+    def AXUIElementCopyAttributeValue(self, handle: object, name: str, out: None) -> tuple[int, Any]:
+        if handle is self.menu:
+            values = {"AXRole": "AXMenu", "AXChildren": list(self.items)}
+        elif handle in self.items:
+            values = {"AXRole": "AXMenuItem", "AXTitle": self.items[handle], "AXParent": self.menu}
+        else:
+            return super().AXUIElementCopyAttributeValue(handle, name, out)
+        return (ax.AX_SUCCESS, values[name]) if name in values else (ax.AX_NO_VALUE, None)
+
+
+@pytest.mark.parametrize("title", ["New Session", "Open Directory…"])
+def test_ax_finds_an_item_of_an_open_menu_that_the_tree_does_not_list(
+    monkeypatch: pytest.MonkeyPatch, title: str
+) -> None:
+    item = fake_ax_driver(monkeypatch, DetachedMenuAx()).menu_item(title)
+    assert (item.role, item.name) == ("menu-item", title)
+
+
+@pytest.mark.parametrize(
+    ("bindings", "title"),
+    [(DetachedMenuAx(), "Rename"), (DetachedMenuAx(layer=0), "New Session"), (DetachedMenuAx(pid=7), "New Session")],
+    ids=["another-title", "no-menu-window", "another-app"],
+)
+def test_ax_takes_no_detached_item_but_the_apps_own_of_that_title(
+    monkeypatch: pytest.MonkeyPatch, bindings: DetachedMenuAx, title: str
+) -> None:
+    with pytest.raises(ElementNotFound):
+        fake_ax_driver(monkeypatch, bindings).menu_item(title, timeout=0.05)
 
 
 @pytest.mark.parametrize("read", [ax.AxDriver.tree_dump, ax.AxDriver._present])

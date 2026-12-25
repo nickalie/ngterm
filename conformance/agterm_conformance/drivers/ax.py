@@ -59,6 +59,8 @@ POINTER_APPROACH = 4.0
 POINTER_REST = 0.2
 # The menu bar keeps every menu's items in the tree, closed or not; an open menu is found outside it.
 MENU_BAR_ROLE = "AXMenuBar"
+# kCGPopUpMenuWindowLevel: the window layer of an open menu.
+MENU_LAYER = 101
 # A Settings window's tabs are toolbar buttons.
 TAB_ROLES = frozenset({"AXButton", "AXRadioButton", "AXToolbarButton"})
 # What an element shows rather than where it sits: some SwiftUI elements (Settings' grouped forms) fail these reads
@@ -230,6 +232,38 @@ class AxDriver(Driver):
         for handle in self.walk():
             if self._walked(handle, "AXRole") == "AXMenuItem" and self._walked(handle, "AXTitle") == name:
                 return self.snapshot(handle)
+        return self._detached_menu_item(name)
+
+    def _detached_menu_item(self, name: str) -> Element | None:
+        """An item of a menu that no element of the app lists: `NSMenu.popUp(positioning:at:in:)` with no view, as the
+        reference's "+" opens its menu, shows one only on the screen, so it is found by what lies at its window's
+        middle."""
+        for x, y in self._menu_middles():
+            menu = self._menu_at(x, y)
+            for item in (self._walked(menu, "AXChildren") or ()) if menu is not None else ():
+                if self._walked(item, "AXTitle") == name:
+                    return self.snapshot(item)
+        return None
+
+    def _menu_middles(self) -> list[tuple[float, float]]:
+        windows = self.quartz.CGWindowListCopyWindowInfo(
+            self.quartz.kCGWindowListOptionOnScreenOnly, self.quartz.kCGNullWindowID
+        )
+        bounds = [
+            window["kCGWindowBounds"]
+            for window in windows or ()
+            if window["kCGWindowOwnerPID"] == self.pid and window["kCGWindowLayer"] == MENU_LAYER
+        ]
+        return [(box["X"] + box["Width"] / 2, box["Y"] + box["Height"] / 2) for box in bounds]
+
+    def _menu_at(self, x: float, y: float) -> Any:
+        error, handle = self.ax.AXUIElementCopyElementAtPosition(self.ax.AXUIElementCreateSystemWide(), x, y, None)
+        if error != AX_SUCCESS:
+            return None
+        for _ in range(MAX_DEPTH):
+            if handle is None or self._walked(handle, "AXRole") == "AXMenu":
+                return handle
+            handle = self._walked(handle, "AXParent")
         return None
 
     def _menu_command(self, path: tuple[str, ...]) -> Element | None:
