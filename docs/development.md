@@ -1721,14 +1721,19 @@ released phone app reads the code yet, and `phone pair` says so. Until an app do
   and replace the file by a rename. If another program changed the file after the read, the change is refused. The last
   check is just before the rename: a line that another program writes between the two is lost, because other programs do
   not take the lock. A key that is also on the line of another program is refused.
-- No code shows if sshd reads another keys file, runs a `ForceCommand`, permits tunnels, or does not report the settings
-  of the user. The report takes OpenSSH 9.3 (`sshd -G`). `--sshd`, `--sshd-config`, `--address` and `--port` name an sshd
+- No code shows if sshd reports another keys file, a `ForceCommand` or permitted tunnels, or does not report the settings
+  of the user. If only root can open a drop-in directory such as `sshd_config.d`, the report leaves out its files and does
+  not say so. Then a code shows, also if a `ForceCommand` or `PermitTunnel yes` is in one of them. Upstream does the
+  same. The report takes OpenSSH 9.3 (`sshd -G`). `--sshd`, `--sshd-config`, `--address` and `--port` name an sshd
   that is not the system's.
 - The user must also be able to read sshd's config. Fedora, RHEL and openSUSE Tumbleweed let only root read it, so
   `phone pair` refuses there and prints the `sshd -G -T -C …` command to run as root. Write its output to a file and
   give that file to `--sshd-config`. The file holds the settings for one user, address and port, with the `Match` rules
-  applied. Thus give the same `--address` and `--port` in both runs, also if sshd does not use port 22. Make a new file
-  for another address or port, and after each change of sshd's config. An empty file is refused.
+  applied. Thus give the same `--sshd`, `--address` and `--port` in both runs. Without `--port`, the command has no
+  `lport`, and the second run takes the port from the file. sshd refuses that command if a `Match LocalPort` rule is in
+  the config: then give `--port`. Make a new file for another address or port, and after each change of sshd's config. An
+  empty file is refused. sshd prints a value with a space without its quotes (`SetEnv A="b c"`) and cannot read it again:
+  put double quotes around the value in the file.
 - On Windows the logins of an administrator read `%ProgramData%\ssh\administrators_authorized_keys`, so the command edits
   that file and must run elevated. It gives the file to SYSTEM and the administrators alone, as sshd demands. sshd runs
   the redeem command through `cmd.exe` or PowerShell, and the two quote in different ways. Thus the line holds the path of

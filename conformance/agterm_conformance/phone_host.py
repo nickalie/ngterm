@@ -93,8 +93,9 @@ class PhoneHost(PhoneFiles):
         return self.directory / "sshd_config"
 
     def sshd_without_rights(self) -> Path:
-        """An sshd that may not read `config`, as for a user where only root reads it. The mode of the file cannot do
-        this: CI runs the suite as root."""
+        """An sshd that may not read `config`, as for a user where only root reads it. The mode of the file is not
+        enough: CI runs the suite as root."""
+        self.config.chmod(0)
         program = self.directory / "sshd-without-rights"
         config = shlex.quote(os.fspath(self.config))
         program.write_text(
@@ -108,7 +109,9 @@ class PhoneHost(PhoneFiles):
     def as_administrator(self, command: Sequence[str]) -> str:
         """What `command`, a query of `sshd_without_rights`, prints for somebody who can read the config."""
         assert command[0] == os.fspath(self.directory / "sshd-without-rights"), command
+        self.config.chmod(0o600)
         ran = clock.run([self._sshd, *command[1:]], 60, stdin=subprocess.DEVNULL, capture_output=True, text=True)
+        self.config.chmod(0)
         assert ran.returncode == 0, ran.stderr
         return ran.stdout
 

@@ -87,7 +87,8 @@ pub fn check_program(path: &str) -> Result<(), String> {
 }
 
 /// Refuses a `path` that cannot be an sshd's config. An empty file is what a failed `sshd -G > FILE` leaves, and sshd
-/// would answer for it with its defaults.
+/// would answer for it with its defaults. A file that this user may not read passes: sshd's own refusal comes with a
+/// remedy.
 ///
 /// # Errors
 ///
@@ -99,6 +100,7 @@ pub fn check_config(path: &str) -> Result<(), String> {
     match std::fs::read(path) {
         Ok(bytes) if bytes.trim_ascii().is_empty() => Err(format!("{path} is empty")),
         Ok(_) => Ok(()),
+        Err(error) if error.kind() == std::io::ErrorKind::PermissionDenied => Ok(()),
         Err(_) => Err(format!("{path} cannot be read")),
     }
 }
@@ -202,6 +204,15 @@ mod tests {
             let refusal = format!("{} is not an executable file", files.plain);
             assert_eq!(check_program(&files.plain), Err(refusal));
         }
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_config_that_this_user_may_not_read_is_left_to_sshd() {
+        use std::os::unix::fs::PermissionsExt as _;
+        let files = files();
+        std::fs::set_permissions(&files.config, std::fs::Permissions::from_mode(0o000)).unwrap();
+        assert_eq!(check_config(&files.config), Ok(()));
     }
 
     #[test]

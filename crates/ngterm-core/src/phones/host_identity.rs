@@ -33,7 +33,7 @@ const HOST_KEY_TYPES: [&str; 4] = [
     "ecdsa-sha2-nistp384",
     "ecdsa-sha2-nistp521",
 ];
-const DEFAULT_PORT: u16 = 22;
+pub(super) const DEFAULT_PORT: u16 = 22;
 
 /// Runs a probe; `None` when it could not start or did not end in time.
 type Run = Arc<dyn Fn(&[String]) -> Option<RemoteCommandResult> + Send + Sync>;
@@ -172,19 +172,57 @@ impl HostIdentity {
     pub fn config(&self, address: Option<&str>, port: Option<u16>) -> Option<Config> {
         let global = self.query(&["-G"]).ok();
         let own = global.as_ref().and_then(|config| config.ports.first().copied());
-        self.matched_config(address, port.or(own).unwrap_or(DEFAULT_PORT))
+        self.matched_config(address, port.or(own).or(Some(DEFAULT_PORT)))
             .ok()
             .or(global)
     }
 
     /// [`Self::config`] with no fallback to the global settings: only what sshd says once it applied this user's `Match`
-    /// rules, which takes `-G`, so OpenSSH 9.3. The error is what sshd said when it refused.
-    pub(super) fn matched_config(&self, address: Option<&str>, port: u16) -> Result<Config, Option<String>> {
+    /// rules, which takes `-G`, so OpenSSH 9.3. With no `port`, sshd refuses a config whose rules depend on it. The error
+    /// is what sshd said when it refused.
+    pub(super) fn matched_config(&self, address: Option<&str>, port: Option<u16>) -> Result<Config, Option<String>> {
         self.query(&["-G", "-T", "-C", &self.connection(address, port)])
     }
 
+    /// Why there is no code after sshd refused [`Self::matched_config`] and `said` why, with what the user can do.
+    pub(super) fn unreported(&self, address: &str, port: Option<u16>, said: Option<&str>) -> String {
+        let at = port.map(|port| format!(" for port {port}")).unwrap_or_default();
+        let because = said.map(|said| format!(": {said}")).unwrap_or_default();
+        let remedy = said
+            .and_then(|said| self.remedy(address, port, said))
+            .unwrap_or_default();
+        format!(
+            "sshd did not report {}'s settings{at}, which pairing needs to confirm the code's login can run only its own \
+             command{because}{remedy}",
+            self.user
+        )
+    }
+
+    fn remedy(&self, address: &str, port: Option<u16>, said: &str) -> Option<String> {
+        // Fedora, RHEL and openSUSE let root alone read sshd's config
+        if said.contains("Permission denied") {
+            let query = self.matched_query(Some(address), port);
+            let ask_port = if port.is_none() {
+                " If it says that lport is missing, run phone pair with --port and the port of sshd first, and use the \
+                 command that it gives."
+            } else {
+                ""
+            };
+            return Some(format!(
+                "; run `{query}` with administrator rights and write what it prints to a file.{ask_port} Then run phone \
+                 pair again with the same options, but with that file as --sshd-config. Make a new file for another \
+                 address or port, and after each change of sshd's config"
+            ));
+        }
+        let config = self.sshd_config.as_ref().filter(|_| said.contains(" line "))?;
+        Some(format!(
+            "; if {config} is a report that sshd printed, a value with a space has no quotes there. Put double quotes \
+             around the value in the line that sshd names, and run phone pair again"
+        ))
+    }
+
     /// The command line of [`Self::matched_config`] for the shell of somebody who can read what this user cannot.
-    pub(super) fn matched_query(&self, address: Option<&str>, port: u16) -> String {
+    fn matched_query(&self, address: Option<&str>, port: Option<u16>) -> String {
         let plain = |word: &str| {
             word.chars()
                 .all(|c| c.is_ascii_alphanumeric() || "_@%+=:,./-".contains(c))
@@ -203,8 +241,9 @@ impl HostIdentity {
             .join(" ")
     }
 
-    fn connection(&self, address: Option<&str>, port: u16) -> String {
-        let spec = format!("user={},lport={port}", self.user);
+    fn connection(&self, address: Option<&str>, port: Option<u16>) -> String {
+        let lport = port.map(|port| format!(",lport={port}")).unwrap_or_default();
+        let spec = format!("user={}{lport}", self.user);
         match address.filter(|address| address.parse::<std::net::IpAddr>().is_ok()) {
             Some(address) => format!("{spec},laddr={address}"),
             None => spec,
