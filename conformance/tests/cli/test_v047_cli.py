@@ -2,7 +2,8 @@
 `keymap check`, `remote list`, `phone`, `question`, `session close --expect-companions`, `ask --agent-question`), for
 their help and for what each refuses before anything is sent. `session close --expect-companions` also runs against the
 app, for what it closes and what the app refuses, and so does `sidebar workspace-weight`, for what it sets. `phone`
-runs only for its help and its parse errors: a real run reads and writes the ssh files of the user."""
+runs only for its help and its parse errors: a real run of upstream's reads and writes the ssh files of the user
+(`test_phone_cli.py` runs it on a directory of the test's own)."""
 
 import re
 

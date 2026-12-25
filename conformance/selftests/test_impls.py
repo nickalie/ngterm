@@ -1781,8 +1781,8 @@ def test_rust_profile_is_probed_once_from_version(
     conformance = {"parityLevel": "0.12.0", "capabilities": ["posix-shell"]}
     monkeypatch.setenv("FAKE_VERSION", json.dumps({"app": {"version": "0.1.0"}, "conformance": conformance}))
     adapter = RustAdapter(fake_bin)
-    assert adapter.profile == Profile("0.12.0", frozenset({"posix-shell", *base.origin_capabilities()}))
-    assert adapter.capabilities == {"posix-shell", *base.origin_capabilities()}
+    assert adapter.profile == Profile("0.12.0", frozenset({"posix-shell", "phone-fixture", *base.origin_capabilities()}))
+    assert adapter.capabilities == {"posix-shell", "phone-fixture", *base.origin_capabilities()}
     assert len(roots) == 1 and not roots[0].exists()
 
 

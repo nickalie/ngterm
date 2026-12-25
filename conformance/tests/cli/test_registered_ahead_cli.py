@@ -130,13 +130,7 @@ def test_a_server_with_no_window_refuses_a_command_registered_ahead_by_name(
 
 
 @pytest.mark.parametrize(
-    "argv",
-    [
-        pytest.param(["phone", "pair"], id="phone-pair"),
-        pytest.param(["phone", "list"], id="phone-list"),
-        pytest.param(["phone", "remove", "Pixel"], id="phone-remove"),
-        pytest.param(["phone", "push", "--key", "ssh-ed25519 AAAA"], id="phone-push"),
-    ],
+    "argv", [pytest.param(["phone", "push", "--key", "ssh-ed25519 AAAA"], id="phone-push")]
 )
 def test_a_local_subcommand_without_its_feature_says_that_the_build_lacks_it(cli, argv):
     """Local-only: nothing is connected to."""

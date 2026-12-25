@@ -34,6 +34,10 @@ ureq = "3.5.1"
 httpdate = "1.0"
 semver = "1"
 sha2 = "0.11"
+# This host's interface addresses for a phone to dial (ngterm-core's `phones`), on all three OSes.
+if-addrs = "0.16"
+# The QR code `ngtermctl phone pair` draws; no dependencies.
+qrcodegen = "1.8"
 minisign-verify = "0.3"
 flate2 = "1"
 tar = "0.4"

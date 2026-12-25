@@ -22,8 +22,9 @@ use windows_sys::Win32::Security::Authorization::{
 };
 use windows_sys::Win32::Security::{
     ACL, DACL_SECURITY_INFORMATION, GetSecurityDescriptorDacl, GetSecurityDescriptorOwner, GetTokenInformation,
-    OBJECT_SECURITY_INFORMATION, OWNER_SECURITY_INFORMATION, PROTECTED_DACL_SECURITY_INFORMATION, PSECURITY_DESCRIPTOR,
-    PSID, TOKEN_INFORMATION_CLASS, TOKEN_QUERY, TOKEN_USER, TokenUser,
+    IsWellKnownSid, OBJECT_SECURITY_INFORMATION, OWNER_SECURITY_INFORMATION, PROTECTED_DACL_SECURITY_INFORMATION,
+    PSECURITY_DESCRIPTOR, PSID, SID_AND_ATTRIBUTES, TOKEN_GROUPS, TOKEN_INFORMATION_CLASS, TOKEN_QUERY, TOKEN_USER,
+    TokenGroups, TokenUser, WinBuiltinAdministratorsSid,
 };
 use windows_sys::Win32::System::Threading::{GetCurrentProcess, OpenProcessToken};
 
@@ -39,6 +40,34 @@ const APPLIED: OBJECT_SECURITY_INFORMATION = DACL_SECURITY_INFORMATION | PROTECT
 /// The current user is unknown, or the path's security cannot be set (another user's path, for one).
 pub(crate) fn restrict(path: &Path, directory: bool) -> io::Result<()> {
     apply(path, &owner_only_sddl(&current_user_sid()?, directory))
+}
+
+/// Gives the file at `path` to SYSTEM and the administrators alone, the only access Windows' sshd takes the keys file of
+/// the administrators with.
+///
+/// # Errors
+///
+/// The path's security cannot be set, as in a process that is not elevated.
+pub(crate) fn restrict_to_administrators(path: &Path) -> io::Result<()> {
+    apply(path, "O:BAD:P(A;;FA;;;SY)(A;;FA;;;BA)")
+}
+
+/// Whether the current user is an administrator, also in a process that is not elevated.
+pub(crate) fn is_administrator() -> io::Result<bool> {
+    // SAFETY: GetCurrentProcess returns a pseudo-handle that needs no closing and is always valid.
+    let process = unsafe { GetCurrentProcess() };
+    let groups = token_information(&open_token(process)?, TokenGroups)?;
+    let header = groups.as_ptr().cast::<TOKEN_GROUPS>();
+    // SAFETY: GetTokenInformation(TokenGroups) filled the aligned buffer with a TOKEN_GROUPS at its start.
+    let count = usize::try_from(unsafe { (*header).GroupCount }).unwrap_or(0);
+    // SAFETY: the array starts inside that same buffer.
+    let first = unsafe { (&raw const (*header).Groups).cast::<SID_AND_ATTRIBUTES>() };
+    // SAFETY: the buffer holds `count` entries from `first` on and outlives the slice.
+    let groups = unsafe { std::slice::from_raw_parts(first, count) };
+    Ok(groups.iter().any(|group| {
+        // SAFETY: each entry's SID points into the same buffer.
+        unsafe { IsWellKnownSid(group.Sid, WinBuiltinAdministratorsSid) != 0 }
+    }))
 }
 
 /// The owner-only descriptor in SDDL: `user`'s and SYSTEM's full access, inheritable by files and subdirectories for
@@ -301,5 +330,19 @@ mod tests {
         std::fs::write(&file, "secret").unwrap();
         restrict(&file, false).unwrap();
         assert_eq!(sddl_of(&file).unwrap(), owner_only_sddl_of_current_user(false).unwrap());
+    }
+
+    #[test]
+    fn only_an_elevated_administrator_gives_a_file_to_the_administrators() {
+        let dir = tempfile::tempdir().unwrap();
+        let file = dir.path().join("keys");
+        std::fs::write(&file, "").unwrap();
+        let before = sddl_of(&file).unwrap();
+        if restrict_to_administrators(&file).is_ok() {
+            assert_eq!(sddl_of(&file).unwrap(), "O:BAD:P(A;;FA;;;SY)(A;;FA;;;BA)");
+            assert!(is_administrator().unwrap());
+        } else {
+            assert_eq!(sddl_of(&file).unwrap(), before);
+        }
     }
 }

@@ -73,7 +73,7 @@ impl StateDirectoryLock {
             return Outcome::Unavailable(format!("cannot create {}: {error}", directory.display()));
         }
         let path = directory.join(LOCK_FILE_NAME);
-        let file = match open(&path) {
+        let file = match open_lock_file(&path) {
             Ok(file) => file,
             Err(error) => return Outcome::Unavailable(format!("cannot open {}: {error}", path.display())),
         };
@@ -86,7 +86,7 @@ impl StateDirectoryLock {
 }
 
 /// Opens (creating, never truncating) the lock file, owner-only on Unix as upstream's `0o600`.
-fn open(path: &Path) -> std::io::Result<File> {
+pub(crate) fn open_lock_file(path: &Path) -> std::io::Result<File> {
     let mut options = OpenOptions::new();
     options.read(true).write(true).create(true).truncate(false);
     #[cfg(unix)]

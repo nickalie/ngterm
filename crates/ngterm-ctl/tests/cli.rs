@@ -1427,20 +1427,9 @@ fn a_command_registered_before_its_feature_says_so_and_exits_1() -> TestResult {
         let error = format!("error: {command} is not supported by this host\n");
         assert_eq!(outcome(&output), (Some(1), String::new(), error), "{argv:?}");
     }
-    let local: [(&[&str], &str); 4] = [
-        (&["phone", "pair"], "phone pair"),
-        (&["phone", "list"], "phone list"),
-        (&["phone", "remove", "Pixel"], "phone remove"),
-        (&["phone", "push", "--key", "k"], "phone push"),
-    ];
-    for (argv, name) in local {
-        let error = format!("Error: {name} is not supported by this build\n");
-        assert_eq!(
-            outcome(&run(dir.path(), &[], argv)?),
-            (Some(1), String::new(), error),
-            "{argv:?}"
-        );
-    }
+    let push = run(dir.path(), &[], ["phone", "push", "--key", "k"])?;
+    let error = "Error: phone push is not supported by this build\n".to_owned();
+    assert_eq!(outcome(&push), (Some(1), String::new(), error));
     let no_answer = run_with_input(dir.path(), &socket, &["question", "answer", "--pane-id", "p"], b"yes")?;
     let (code, _, stderr) = outcome(&no_answer);
     assert_eq!(code, Some(64));

@@ -43,6 +43,8 @@ if TYPE_CHECKING:
 # `version` -> result.conformance = {"parityLevel": "0.45.0", "capabilities": ["posix-shell", ...]}.
 # Optional: a build without it, like a run without a binary, is below every level.
 CONFORMANCE_FIELD = "conformance"
+# What `ngtermctl` serves alone, so the app's own list does not name it.
+CLI_CAPABILITIES = frozenset({"phone-fixture"})
 # The staged layout's installed-build identity, relative to the stage root (scripts/stage.sh,
 # crates/ngterm-core/src/identity.rs): a version line, then a commit line.
 INSTALLED_FILE = Path("share/ngterm/app-BUILD")
@@ -178,7 +180,7 @@ class RustAdapter(Adapter):
                 self.stop(instance)
                 raise
             if profile != NO_PROFILE:
-                capabilities = profile.capabilities | base.origin_capabilities()
+                capabilities = profile.capabilities | base.origin_capabilities() | CLI_CAPABILITIES
                 profile = dataclasses.replace(profile, capabilities=capabilities)
             self._profile = profile
         return instance

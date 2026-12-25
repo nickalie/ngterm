@@ -1,0 +1,176 @@
+"""The phones that may log in to this host: `ngtermctl phone pair`, `list` and `remove`, and what the phone app runs
+over ssh, `phone redeem` and `phone upgrade`. Each command gets a directory of the test's own in place of the user's home
+(`agterm_conformance.phone_host`), so the keys file of the account is never read or written. The pairing cases run a
+real sshd and a real login of the phone."""
+
+import json
+import re
+
+import pytest
+from agterm_conformance.phone_host import Phone, PhoneFiles, PhoneHost, answers
+
+pytestmark = [
+    pytest.mark.since("0.46.0"),
+    pytest.mark.requires("phone-fixture", reason="upstream's release CLI edits the keys file of the account"),
+]
+
+ID = "0F2C7A4E-9B1D-4C3A-8E5F-1A2B3C4D5E6F"
+OTHER_ID = "1F2C7A4E-9B1D-4C3A-8E5F-1A2B3C4D5E6F"
+KEY = "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIMHCtnLre6AZ/zDNVPpJEoGvjh0pksTSeh0RvKT546El"
+OTHER_KEY = "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIN3E0V3cyG8bXmMEn8VhBoQPkGg8LLbsCxH7mLpg8Z4h"
+OPTIONS = "restrict,pty,port-forwarding," + ",".join(
+    f'{option}="{host}:*"' for option in ("permitopen", "permitlisten") for host in ("localhost", "127.0.0.1", "[::1]")
+)
+# Lines of other programs, with what an editor or another tool can leave: CRLF, bytes that are no UTF-8, a blank line.
+FOREIGN = b"# mine\r\nssh-rsa AAAA laptop\r\n\n\xff\xfe\n"
+
+
+def _line(name, key=KEY, phone=ID, options=OPTIONS):
+    return f"{options} {key} ngterm-phone:{phone.lower()}:2026-12-01:{name}\n".encode()
+
+
+@pytest.fixture
+def files(cli, tmp_path):
+    return PhoneFiles(cli, tmp_path)
+
+
+@pytest.fixture
+def host(cli, tmp_path):
+    host = PhoneHost(cli, tmp_path)
+    yield host
+    host.stop()
+
+
+def _refused(login):
+    return login.returncode == 255 and "Permission denied (publickey)" in login.stderr
+
+
+def _outcome(result):
+    return result.returncode, result.stdout, result.stderr
+
+
+@pytest.mark.covers("cli:phone list")
+def test_list_shows_only_the_phones_that_ngterm_added(files):
+    assert _outcome(files.phone("list")) == (0, "no phones\n", "")
+    assert not files.keys.parent.exists()
+    files.write(FOREIGN + _line("Pocket") + f"{OTHER_KEY} ngterm-phone:x\n".encode())
+    assert _outcome(files.phone("list")) == (0, f"Pocket  paired 2026-12-01  {ID.lower()}\n", "")
+    phones = files.phone("list", "--json").json()
+    assert phones == [{"id": ID.lower(), "name": "Pocket", "paired": "2026-12-01", "push": False}]
+
+
+@pytest.mark.covers("cli:phone remove")
+def test_remove_takes_one_line_and_keeps_every_other_byte(files):
+    files.write(FOREIGN + _line("Twin") + _line("Twin", OTHER_KEY, OTHER_ID))
+    ids = f"{ID.lower()}, {OTHER_ID.lower()}"
+    refusal = f"Error: several phones are named Twin; remove one by id: {ids}\n"
+    assert _outcome(files.phone("remove", "Twin")) == (1, "", refusal)
+    assert _outcome(files.phone("remove", ID)) == (0, "removed Twin\n", "")
+    assert _outcome(files.phone("remove", ID)) == (1, "", f"Error: no phone {ID}\n")
+    assert _outcome(files.phone("remove", "Twin")) == (0, "removed Twin\n", "")
+    assert files.keys.read_bytes() == FOREIGN
+
+
+@pytest.mark.covers("cli:phone remove")
+def test_remove_says_when_the_key_stays_on_another_line(files):
+    files.write(_line("Pocket") + f"{KEY} mine\n".encode())
+    warning = f"its key is still in {files.keys} on a line ngterm did not write, so it can still log in"
+    assert _outcome(files.phone("remove", "Pocket")) == (0, f"removed Pocket\n{warning}\n", "")
+
+
+def test_upgrade_gives_an_older_line_todays_options(files):
+    files.write(FOREIGN + _line("Pocket", options="restrict,pty"))
+    assert _outcome(files.phone("upgrade", "--key", KEY)) == (0, "changed\n", "")
+    assert files.keys.read_bytes() == FOREIGN + _line("Pocket")
+    assert _outcome(files.phone("upgrade", "--key", KEY)) == (0, "current\n", "")
+    refusal = "Error: this key is not a paired phone's\n"
+    assert _outcome(files.phone("upgrade", "--key", OTHER_KEY)) == (1, "", refusal)
+
+
+@pytest.mark.covers("cli:phone pair")
+def test_pair_needs_a_terminal(files):
+    refusal = "Error: phone pair asks you to confirm the phone, so it needs a terminal\n"
+    assert _outcome(files.phone("pair", input="")) == (1, "", refusal)
+
+
+@pytest.mark.covers("cli:phone pair")
+def test_a_confirmed_phone_logs_in_until_it_is_removed(host, tmp_path):
+    host.write(FOREIGN)
+    phone = Phone(tmp_path, "Pocket")
+    with host.pair() as pairing:
+        code = pairing.code()
+        assert (code["h"], code["p"], code["fp"], code["c"]) == ("127.0.0.1", str(host.port), host.fingerprint(), "1")
+        scanned = pairing.scan(tmp_path)
+        assert _refused(host.run(phone.identity, "true"))
+
+        asking = phone.asks(host, scanned)
+        shown = pairing.shows("any other answer declines")
+        digits = re.search(r"Pocket asks to pair\. Check that the phone shows (\d{3}) (\d{3})\.", shown)
+        assert digits, shown
+        assert _refused(host.run(phone.identity, "true"))
+        assert _refused(host.run(scanned))
+
+        pairing.type("y\n")
+        pairing.shows("added Pocket")
+        assert pairing.exit_code() == 0
+    confirm, added = answers(asking)
+    assert (confirm["confirm"], asking.process.returncode) == (digits[1] + digits[2], 0)
+    (listed,) = host.phone("list", "--json").json()
+    listed.pop("push")
+    assert (added["added"], added["phone"], listed["name"]) == (True, listed, "Pocket")
+
+    keys = host.keys.read_bytes()
+    assert keys.startswith(FOREIGN) and keys.count(b"\n") == FOREIGN.count(b"\n") + 1
+    login = host.run(phone.identity, "echo", "over ssh")
+    assert (login.returncode, login.stdout) == (0, "over ssh\n"), login.stderr
+    assert host.phone("remove", "Pocket").returncode == 0
+    assert _refused(host.run(phone.identity, "true"))
+    assert host.keys.read_bytes() == FOREIGN
+
+
+@pytest.mark.covers("cli:phone pair")
+def test_a_declined_phone_is_not_added(host, tmp_path):
+    phone = Phone(tmp_path, "Pocket")
+    with host.pair() as pairing:
+        asking = phone.asks(host, pairing.scan(tmp_path))
+        pairing.shows("any other answer declines")
+        pairing.type("n\n")
+        pairing.shows("declined: Pocket was not added")
+        assert pairing.exit_code() == 0
+    assert answers(asking)[1:] == [{"added": False, "confirmed": False}]
+    assert asking.process.returncode == 1
+    assert host.keys.read_bytes() == b""
+
+
+@pytest.mark.covers("cli:phone pair")
+def test_ctrl_c_takes_the_code_back(host, tmp_path):
+    host.write(FOREIGN)
+    with host.pair() as pairing:
+        scanned = pairing.scan(tmp_path)
+        pairing.interrupt()
+        assert pairing.exit_code() == 130
+    assert host.keys.read_bytes() == FOREIGN
+    assert _refused(host.run(scanned))
+
+
+@pytest.mark.covers("cli:phone pair")
+def test_no_code_shows_where_no_ssh_server_answers(host):
+    host.stop()
+    with host.pair() as pairing:
+        pairing.shows(f"Error: no pairing code: no ssh server answered at 127.0.0.1 port {host.port}")
+        assert pairing.exit_code() == 1
+    assert not host.keys.exists()
+
+
+@pytest.mark.parametrize(
+    ("input", "error"),
+    [
+        pytest.param("{", 'expected {"key": ..., "name": ...} on stdin', id="no-json"),
+        pytest.param(" " * 8193, "the request is over 8192 bytes", id="too-long"),
+        pytest.param(json.dumps({"key": KEY, "name": "Pocket"}),
+                     "this pairing code was already used or cancelled; show a new one", id="no-invite"),
+    ],
+)
+def test_redeem_refuses_a_request_that_no_code_gave(files, input, error):
+    assert _outcome(files.phone("redeem", ID, input=input)) == (1, "", f"Error: {error}\n")
+    assert not files.keys.exists()
