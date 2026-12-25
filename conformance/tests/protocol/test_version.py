@@ -56,7 +56,10 @@ def test_an_app_with_windows_reports_neither_headless_nor_versions(ctl):
 @pytest.mark.covers("version", "field:result.headless", "field:result.versions")
 def test_a_headless_origin_reports_headless_and_what_it_serves(remote_origin):
     """`ngterm-headless` (upstream's agterm-server) reports `headless`, where a pane's own untargeted pick belongs to its
-    session, and the versions of its build, the presentation stream and the catalog stream."""
+    session, and the versions of its build, the presentation stream and the catalog stream. `statusSince` tells a viewer
+    that the catalog can give the time of each status."""
     result = assert_ok(Ctl(remote_origin.instance).request("version"))
     assert result["headless"] is True, result
-    assert result["versions"] == {"server": result["app"]["version"], "protocol": 1, "catalog": 1}, result
+    assert result["versions"] == {
+        "server": result["app"]["version"], "protocol": 1, "catalog": 1, "statusSince": True,
+    }, result
