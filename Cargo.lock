@@ -4490,6 +4490,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "if-addrs"
+version = "0.16.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "66e27d2dfde140aa27f47efd755d684f7149e8144084b1ccca0c09870b1fca05"
+dependencies = [
+ "libc",
+ "windows-sys 0.61.2",
+]
+
+[[package]]
 name = "ignore"
 version = "0.4.33"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -5444,6 +5454,7 @@ dependencies = [
  "base64 0.23.1",
  "bitflags 2.13.2",
  "idna",
+ "if-addrs",
  "libc",
  "mime_guess",
  "ngterm-host",
@@ -5453,6 +5464,7 @@ dependencies = [
  "serde",
  "serde_json",
  "serde_with",
+ "sha2 0.11.1",
  "similar 3.2.1",
  "socket2",
  "strum 0.27.2",
@@ -5481,10 +5493,12 @@ dependencies = [
  "ngterm-proto",
  "ngterm-server",
  "ngterm-update",
+ "qrcodegen",
  "semver",
  "serde_json",
  "serde_norway",
  "sha2 0.11.1",
+ "signal-hook",
  "strum 0.27.2",
  "tempfile",
  "ureq",
@@ -7346,6 +7360,12 @@ checksum = "7f6d64c71eb498fe9eae14ce4ec935c555749aef511cca85b5568910d6e48001"
 dependencies = [
  "bytemuck",
 ]
+
+[[package]]
+name = "qrcodegen"
+version = "1.8.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "4339fc7a1021c9c1621d87f5e3505f2805c8c105420ba2f2a4df86814590c142"
 
 [[package]]
 name = "quick-error"

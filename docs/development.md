@@ -1703,6 +1703,48 @@ mobile core over its own ssh channels, and each only sends that Mac the command 
   and runs what is typed); the listing and stream are pinned by upstream's own fixtures, as a locked Mac's agterm
   answers no control socket.
 
+### Phones
+
+`ngtermctl phone` gives a phone an ssh login to this host. It is local: it edits the `authorized_keys` file of the user
+and opens no control socket. The code is in `crates/ngterm-core/src/phones/` and `crates/ngterm-ctl/src/phone/`. No
+released phone app reads the code yet, and `phone pair` says so. Until an app does, add the key that the app shows to
+`authorized_keys` by hand.
+
+- `phone pair` makes a new key and adds a line for it to `authorized_keys`. The line lets that key run only
+  `ngtermctl phone redeem ID`, and sshd refuses it after five minutes. The QR code holds the key, the address, the port,
+  the user and the fingerprints of the host keys. The command names only host keys that the sshd at that address showed.
+- The phone logs in with that key and sends its own public key. This removes the first line, so a code works one time.
+  The host and the phone show the same six digits, and the host adds the phone only after `y`. The user has two minutes.
+- The line of a phone starts with `restrict,pty` and lets the phone forward ports of the host itself only. `phone upgrade
+  --key KEY` gives these options to the line of an older version. The phone app runs it.
+- A change keeps each byte of the lines that ngterm did not write. All writers take a lock (`authorized_keys.ngterm-lock`)
+  and replace the file by a rename. If another program changed the file after the read, the change is refused. The last
+  check is just before the rename: a line that another program writes between the two is lost, because other programs do
+  not take the lock. A key that is also on the line of another program is refused.
+- No code shows if sshd reports another keys file, a `ForceCommand` or permitted tunnels, or does not report the settings
+  of the user. If only root can open a drop-in directory such as `sshd_config.d`, the report leaves out its files and does
+  not say so. Then a code shows, also if a `ForceCommand` or `PermitTunnel yes` is in one of them. sshd also skips a
+  `Match LocalAddress` rule without a word if the address is a name, as the default address usually is. Thus such a rule
+  counts only if `--address` is its IP address. Upstream does the same in both cases. The report takes OpenSSH 9.3
+  (`sshd -G`). `--sshd`, `--sshd-config`, `--address` and `--port` name an sshd that is not the system's.
+- The user must also be able to read sshd's config. Fedora, RHEL and openSUSE Tumbleweed let only root read it, so
+  `phone pair` refuses there and prints the `sshd -G -T -C …` command to run as root. Write its output to a file and
+  give that file to `--sshd-config`. The file holds the settings for one user, address and port, with the `Match` rules
+  applied. Thus give the same `--sshd`, `--address` and `--port` in both runs. Without `--port`, the command has no
+  `lport`, and the second run takes the port from the file. sshd refuses that command if a `Match LocalPort` rule is in
+  the config: then give `--port`. Make a new file for another address or port, and after each change of sshd's config. An
+  empty file is refused. sshd prints a value with a space without its quotes (`SetEnv A="b c"`) and cannot read it again:
+  put double quotes around the value in the file. sshd also leaves `AuthorizedKeysFile none` out of its report. Then a
+  code shows, but the phone cannot log in. If the config has that line, no phone can pair with that sshd.
+- On Windows the logins of an administrator read `%ProgramData%\ssh\administrators_authorized_keys`, so the command edits
+  that file and must run elevated. It gives the file to SYSTEM and the administrators alone, as sshd demands. sshd runs
+  the redeem command through `cmd.exe` or PowerShell, and the two quote in different ways. Thus the line holds the path of
+  `ngtermctl` with no quotes, in its short (8.3) form if it has a space. With no short form there is no code. Bash as
+  the `DefaultShell` of sshd does not work.
+- `NGTERM_SSH_FIXTURE=DIR` gives the commands `DIR` in place of the home and of sshd's directory. A relative `DIR` is
+  under the working directory. It is for tests:
+  `conformance/tests/cli/test_phone_cli.py` pairs a phone with a private sshd there.
+
 ## Android
 
 `mobile/android` is a native Android app (Kotlin, Jetpack Compose, phones and tablets) over the Rust core

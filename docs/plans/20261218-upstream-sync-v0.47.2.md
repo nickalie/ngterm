@@ -751,16 +751,16 @@ Today a user adds the public key of a phone by hand: that stays possible.
 **Conformance:** CLI cases on a private HOME: `phone pair`, `list`, `remove`, hidden `redeem` and `upgrade`;
 `since("0.46.0")`.
 
-- [ ] Security task: upstream's tests are the minimum. Keep each byte of the lines of other programs. Refuse a key
+- [x] Security task: upstream's tests are the minimum. Keep each byte of the lines of other programs. Refuse a key
   that is also on such a line. Write private modes and replace the file by a rename.
-- [ ] `phone pair` shows a QR code and its text, waits for the phone, shows the digits and adds the key only after the
+- [x] `phone pair` shows a QR code and its text, waits for the phone, shows the digits and adds the key only after the
   user agrees. An invite works one time and ends.
-- [ ] The key line has `restrict,pty` and a localhost-only forward. `phone upgrade --key` gives an older managed line
+- [x] The key line has `restrict,pty` and a localhost-only forward. `phone upgrade --key` gives an older managed line
   the same options.
-- [ ] The code names only the host keys that the listening sshd showed. A custom sshd port, program and config are
+- [x] The code names only the host keys that the listening sshd showed. A custom sshd port, program and config are
   options.
-- [ ] No app can use the code before Task 35. The command says which app version it needs.
-- [ ] Checks: `cargo test` and clippy for `ngterm-core`, `ngterm-ctl`; new tests for the new code, with the Swift
+- [x] No app can use the code before Task 35. The command says which app version it needs.
+- [x] Checks: `cargo test` and clippy for `ngterm-core`, `ngterm-ctl`; new tests for the new code, with the Swift
   cases named above; the conformance cases of the Conformance line.
 
 ### Task 30: Settings > Phones (#1179, #1190, #1204)

@@ -1,8 +1,13 @@
 //! `ngtermctl phone` (`agtermctlKit/PhoneCommands.swift` `Phone`): the phones allowed to reach this host over ssh.
-//! Local-only: it never opens the control socket, so it has no `--socket`. The pairing is not in this build yet, so
-//! each subcommand parses and refuses.
+//! Local-only: it edits the `authorized_keys` file that sshd reads for this user and never opens the control socket, so
+//! it has no `--socket`.
 
-use std::net::IpAddr;
+mod pair;
+mod redeem;
+
+use ngterm_core::paths::ProcessEnv;
+use ngterm_core::phones::{AuthorizedPhone, AuthorizedPhones, HostIdentity, PhoneKey, Upgrade as Upgraded, parse_id};
+use serde_json::{Value, json};
 
 use crate::Failure;
 
@@ -21,10 +26,12 @@ pub struct Phone {
 /// The subcommands, in upstream's `Phone.configuration.subcommands` order.
 #[derive(Debug, clap::Subcommand)]
 enum PhoneCommand {
-    Pair(Pair),
+    Pair(pair::Pair),
+    Redeem(redeem::Redeem),
     List(List),
     Remove(Remove),
     Push(Push),
+    Upgrade(Upgrade),
 }
 
 impl Phone {
@@ -32,106 +39,74 @@ impl Phone {
     pub fn check(&self) -> Result<(), String> {
         match &self.command {
             PhoneCommand::Pair(pair) => pair.validate(),
-            PhoneCommand::List(_) | PhoneCommand::Remove(_) | PhoneCommand::Push(_) => Ok(()),
+            _ => Ok(()),
         }
     }
 
     /// Runs the command.
     pub fn execute(&self) -> Result<(), Failure> {
-        let name = match &self.command {
-            PhoneCommand::Pair(_) => "pair",
-            PhoneCommand::List(_) => "list",
-            PhoneCommand::Remove(_) => "remove",
-            PhoneCommand::Push(_) => "push",
-        };
-        Err(Failure::Local(format!("phone {name} is not supported by this build")))
+        let identity = HostIdentity::current(&ProcessEnv);
+        let phones = AuthorizedPhones::new(identity.keys_file().to_owned());
+        match &self.command {
+            PhoneCommand::Pair(pair) => pair.execute(identity, phones),
+            PhoneCommand::Redeem(redeem) => redeem.execute(&phones),
+            PhoneCommand::List(list) => list.lines(&phones).map(print),
+            PhoneCommand::Remove(remove) => remove.lines(&phones).map(print),
+            PhoneCommand::Push(_) => Err(Failure::Local("phone push is not supported by this build".to_owned())),
+            PhoneCommand::Upgrade(upgrade) => upgrade.line(&phones).map(|line| print(vec![line])),
+        }
     }
 }
 
-/// `ngtermctl phone pair`.
-#[derive(Debug, clap::Args)]
-#[command(
-    about = "Show a code the ngterm phone app scans to pair, and confirm the phone that scans it.",
-    long_about = "The code holds a throwaway login that sshd accepts for five minutes, only to ask for the phone's \
-                  own key as one restricted entry in ~/.ssh/authorized_keys; the first phone to do so uses it up. The \
-                  phone is added only once you confirm it here, after checking that the phone shows the same six \
-                  digits; any other answer, no answer within two minutes, or Ctrl-C declines it. Needs a terminal. \
-                  Refused when sshd runs a ForceCommand for this user; a ForceCommand matching only some client \
-                  addresses cannot be seen here, so pair only through an sshd without one. Only the sshd on the \
-                  code's port is checked: any other sshd reading the same keys file must also honor the code's \
-                  command and refuse it tunnels. For an ssh server other than the system one, such as Homebrew's \
-                  OpenSSH, name it with --sshd and, when it runs with -f, its --sshd-config; pass --port when its \
-                  port comes from -p or a ListenAddress. Pairing checks the policy of the config named, so it must \
-                  be the one the listener runs, with no -o overriding it."
-)]
-#[expect(
-    dead_code,
-    reason = "the options parse, and the pairing that reads them is not built yet"
-)]
-pub struct Pair {
-    #[arg(
-        long,
-        help = "Address the phone dials. Default: the Tailscale name, else this host's name."
-    )]
-    address: Option<String>,
-
-    #[arg(long, help = "ssh port the phone dials. Default: the port sshd reports, else 22.")]
-    port: Option<i64>,
-
-    #[arg(
-        long,
-        help = "Absolute path of the sshd serving the code's port. Default: the system sshd."
-    )]
-    sshd: Option<String>,
-
-    #[arg(
-        long,
-        help = "Absolute path of the config that sshd runs with. Default: that sshd's own."
-    )]
-    sshd_config: Option<String>,
-
-    #[arg(
-        long,
-        help = "Also print the code as text, for a phone without a camera; it stays in the terminal's scrollback."
-    )]
-    show_code: bool,
-}
-
-impl Pair {
-    /// Upstream's `validate()`, without its checks of the `--sshd` and `--sshd-config` files.
-    fn validate(&self) -> Result<(), String> {
-        if self.port.is_some_and(|port| !(1..=65535).contains(&port)) {
-            return Err("--port must be 1 to 65535".to_owned());
-        }
-        if self.address.as_deref().is_some_and(|address| !is_dialable(address)) {
-            return Err("--address must be one IP address or DNS name".to_owned());
-        }
-        Ok(())
+/// Prints each line at once, since a phone reads them as they come; a reader that is gone is no failure.
+fn print(lines: Vec<String>) {
+    use std::io::Write as _;
+    let mut stdout = std::io::stdout().lock();
+    for line in lines {
+        let _ = writeln!(stdout, "{line}");
     }
+    let _ = stdout.flush();
 }
 
-/// If `address` is one IP address or one DNS name (upstream's `PairingCode.isDialable`).
-fn is_dialable(address: &str) -> bool {
-    address.parse::<IpAddr>().is_ok()
-        || address.len() <= 253
-            && address.split('.').all(|label| {
-                (1..=63).contains(&label.len())
-                    && !label.starts_with('-')
-                    && !label.ends_with('-')
-                    && label.bytes().all(|byte| byte.is_ascii_alphanumeric() || byte == b'-')
-            })
+fn local(error: impl std::fmt::Display) -> Failure {
+    Failure::Local(error.to_string())
+}
+
+fn object(phone: &AuthorizedPhone) -> Value {
+    json!({"id": phone.id, "name": phone.name, "paired": phone.paired})
 }
 
 /// `ngtermctl phone list`.
 #[derive(Debug, clap::Args)]
 #[command(about = "List the phones whose keys ngterm installed.")]
-#[expect(
-    dead_code,
-    reason = "the option parses, and the listing that reads it is not built yet"
-)]
 pub struct List {
     #[arg(long, help = "Print JSON.")]
     json: bool,
+}
+
+impl List {
+    fn lines(&self, phones: &AuthorizedPhones) -> Result<Vec<String>, Failure> {
+        let phones = phones.list().map_err(local)?;
+        if self.json {
+            let objects: Vec<Value> = phones
+                .iter()
+                .map(|phone| {
+                    let mut object = object(phone);
+                    // no phone can file a push registration with this build
+                    object["push"] = false.into();
+                    object
+                })
+                .collect();
+            return Ok(vec![Value::from(objects).to_string()]);
+        }
+        if phones.is_empty() {
+            return Ok(vec!["no phones".to_owned()]);
+        }
+        Ok(phones
+            .iter()
+            .map(|phone| format!("{}  paired {}  {}", phone.name, phone.paired, phone.id))
+            .collect())
+    }
 }
 
 /// `ngtermctl phone remove <phone>`.
@@ -140,13 +115,44 @@ pub struct List {
     about = "Remove a phone's key entry.",
     long_about = "New logins with that key stop; a connection already open ends when the phone closes it."
 )]
-#[expect(
-    dead_code,
-    reason = "the argument parses, and the removal that reads it is not built yet"
-)]
 pub struct Remove {
     #[arg(help = "The phone's id, or its name when no other phone has it.")]
     phone: String,
+}
+
+impl Remove {
+    fn lines(&self, phones: &AuthorizedPhones) -> Result<Vec<String>, Failure> {
+        let absent = || Failure::Local(format!("no phone {}", self.phone));
+        let id = self.id(&phones.list().map_err(local)?)?.ok_or_else(absent)?;
+        let removal = phones.remove(id).map_err(local)?.ok_or_else(absent)?;
+        let mut lines = vec![format!("removed {}", removal.phone.name)];
+        if removal.key_remains_elsewhere {
+            lines.push(format!(
+                "its key is still in {} on a line ngterm did not write, so it can still log in",
+                phones.file().display()
+            ));
+        }
+        Ok(lines)
+    }
+
+    /// The phone the argument names, by its id first.
+    fn id(&self, list: &[AuthorizedPhone]) -> Result<Option<uuid::Uuid>, Failure> {
+        if let Some(id) = parse_id(&self.phone)
+            && list.iter().any(|phone| phone.id == id)
+        {
+            return Ok(Some(id));
+        }
+        let named: Vec<_> = list.iter().filter(|phone| phone.name == self.phone).collect();
+        if named.len() > 1 {
+            let ids: Vec<String> = named.iter().map(|phone| phone.id.to_string()).collect();
+            return Err(Failure::Local(format!(
+                "several phones are named {}; remove one by id: {}",
+                self.phone,
+                ids.join(", ")
+            )));
+        }
+        Ok(named.first().map(|phone| phone.id))
+    }
 }
 
 /// `ngtermctl phone push`.
@@ -169,103 +175,28 @@ pub struct Push {
     clear: bool,
 }
 
-#[cfg(test)]
-mod tests {
-    use clap::Parser;
+/// `ngtermctl phone upgrade`, hidden.
+#[derive(Debug, clap::Args)]
+#[command(
+    hide = true,
+    about = "Give a paired phone's key line the current options; run by the ngterm phone app.",
+    long_about = "Prints changed or current. A key that is not a paired phone's is refused."
+)]
+pub struct Upgrade {
+    #[arg(long, help = "The phone's public key line.")]
+    key: String,
+}
 
-    use crate::{Failure, Ngtermctl};
-
-    fn refusal(argv: &[&str]) -> Option<String> {
-        let command_line = ["ngtermctl", "phone"].iter().chain(argv).copied();
-        let parsed = Ngtermctl::try_parse_from(command_line).ok()?;
-        assert_eq!(parsed.command.validate(), Ok(()));
-        let crate::Command::Phone(group) = parsed.command else {
-            panic!("not a phone command")
-        };
-        match group.execute() {
-            Err(Failure::Local(message)) => Some(message),
-            other => panic!("{other:?}"),
-        }
-    }
-
-    #[test]
-    fn each_subcommand_parses_and_says_that_this_build_lacks_it() {
-        for (argv, name) in [
-            (
-                &[
-                    "pair",
-                    "--address",
-                    "box",
-                    "--port",
-                    "2222",
-                    "--sshd",
-                    "/s",
-                    "--sshd-config",
-                    "/c",
-                    "--show-code",
-                ][..],
-                "pair",
-            ),
-            (&["list", "--json"], "list"),
-            (&["remove", "Pixel"], "remove"),
-            (&["push", "--key", "ssh-ed25519 AAAA", "--clear"], "push"),
-        ] {
-            assert_eq!(
-                refusal(argv),
-                Some(format!("phone {name} is not supported by this build"))
-            );
-        }
-    }
-
-    #[test]
-    fn pair_refuses_a_port_or_an_address_no_phone_can_dial() {
-        let check = |option: &str, value: &str| {
-            Ngtermctl::try_parse_from(["ngtermctl", "phone", "pair", option, value])
-                .unwrap()
-                .command
-                .validate()
-        };
-        for port in ["1", "65535"] {
-            assert_eq!(check("--port", port), Ok(()), "{port}");
-        }
-        for port in ["0", "65536"] {
-            assert_eq!(
-                check("--port", port),
-                Err("--port must be 1 to 65535".to_owned()),
-                "{port}"
-            );
-        }
-        let label = "a".repeat(63);
-        let longest = [label.as_str(), &label, &label, &label[..61]].join(".");
-        for address in ["10.0.0.1", "fe80::1", "box", "my-box.example.com", &longest] {
-            assert_eq!(check("--address", address), Ok(()), "{address}");
-        }
-        let (long_label, long_name) = ("a".repeat(64), format!("{longest}a"));
-        for address in [
-            "",
-            "a b",
-            "user@box",
-            "box:22",
-            "box.",
-            "a..b",
-            "box-",
-            "a.-b",
-            "bücher.de",
-            &long_label,
-            &long_name,
-        ] {
-            assert_eq!(
-                check("--address", address),
-                Err("--address must be one IP address or DNS name".to_owned()),
-                "{address}"
-            );
-        }
-    }
-
-    #[test]
-    fn the_phone_commands_are_local_and_need_their_arguments() {
-        for argv in [&["list", "--socket", "/s"][..], &["remove"], &["push"]] {
-            assert_eq!(refusal(argv), None, "{argv:?}");
+impl Upgrade {
+    fn line(&self, phones: &AuthorizedPhones) -> Result<String, Failure> {
+        let key = PhoneKey::parse(&self.key).map_err(local)?;
+        match phones.upgrade(&key).map_err(local)? {
+            Some(Upgraded::Changed) => Ok("changed".to_owned()),
+            Some(Upgraded::Current) => Ok("current".to_owned()),
+            None => Err(Failure::Local("this key is not a paired phone's".to_owned())),
         }
     }
 }
+
+#[cfg(test)]
+mod tests;

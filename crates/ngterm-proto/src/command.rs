@@ -485,6 +485,8 @@ pub const RUST_ONLY_CLI: &[&str] = &[
     "agent rerun",
     "agent upload",
     "browser open",
+    "phone redeem",
+    "phone upgrade",
 ];
 
 /// A unit command matches only its bare group name, never a dotted name under it.
