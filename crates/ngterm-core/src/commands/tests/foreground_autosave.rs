@@ -672,6 +672,25 @@ fn a_signal_long_before_the_quit_is_no_shutdown() {
     }
 }
 
+/// The shell or the session server ends before the quit, so no terminal answers. What the shell reported long before
+/// still counts; near the quit, a program can exit with a code of its own after the signal.
+#[test]
+fn a_command_that_ended_long_before_an_unanswered_quit_does_not_stay_saved() {
+    for (code, later, stays) in [
+        (0, SHUTDOWN_LIMIT, false),
+        (143, SHUTDOWN_LIMIT, false),
+        (0, Duration::from_secs(4), true),
+    ] {
+        let mut pane = typed();
+        pane.ends(Some(code));
+        pane.terminal.set_foreground_pid(None);
+        assert_eq!(pane.quits(later), kept(stays), "{code}, {later:?}");
+    }
+    let mut running = typed();
+    running.terminal.set_foreground_pid(None);
+    assert_eq!(running.quits(SHUTDOWN_LIMIT), kept(true), "it did not end");
+}
+
 /// The user ended the saved command, and the shutdown ended a later one. If no pass saw the later one, nothing is saved.
 #[test]
 fn the_end_of_a_later_command_line_does_not_bring_the_saved_command_back() {
@@ -749,7 +768,7 @@ fn a_pass_in_a_live_pane_keeps_a_command_that_a_shutdown_ended() {
         let started = (app.core.restore.exit_clock.0)();
         let line = Rc::new(Cell::new(CommandLine {
             started: Some(started),
-            end: None,
+            ..CommandLine::default()
         }));
         let pane = crate::pane_env::uuid_string(app.model().pane_identity);
         let surface = FakeSurface::new(pane).with_live_session(true);

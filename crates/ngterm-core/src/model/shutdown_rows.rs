@@ -4,12 +4,13 @@
 //! window has it. If the app still runs after that, the row is gone from the file too.
 
 use std::mem::swap;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use uuid::Uuid;
 
 use super::background::PaneBackgrounds;
 use super::pane::StatusPane;
+use super::session::Session;
 use super::snapshot::session_snapshot;
 use super::store::AppStore;
 use crate::persist::{PageSlotSnapshot, SessionSnapshot, WorkspaceSnapshot};
@@ -29,11 +30,12 @@ pub enum ProgramEnd {
 impl ProgramEnd {
     /// Whether a shutdown can have ended the program. An agent handles the signal and exits with 128 and its number. So
     /// does a login shell whose last program a signal ended, when the user leaves it: only the end of a creation
-    /// `command` counts by its code.
-    fn can_be_shutdown(self, command: bool) -> bool {
+    /// `command` counts by its code. zsh exits with 1 after a hangup, as after an `exit 1` of the user: only its report
+    /// (`hung_up`) tells them apart.
+    fn can_be_shutdown(self, command: bool, hung_up: bool) -> bool {
         match self {
             Self::Stopped => true,
-            Self::Exited(code) => command && is_shutdown_code(code),
+            Self::Exited(code) => (command && is_shutdown_code(code)) || (code == 1 && hung_up),
         }
     }
 }
@@ -213,6 +215,18 @@ fn copy_split(before: &SessionSnapshot, row: &mut SessionSnapshot) {
     row.pane_backgrounds = Some(panes).filter(|panes| *panes != PaneBackgrounds::default());
 }
 
+/// The snapshot of `session` without the typed programs that ended too long before `now` for a shutdown.
+fn snapshot_at_end(session: &Session, now: Instant) -> SessionSnapshot {
+    let mut row = session_snapshot(session);
+    if session.sample_ended_before(StatusPane::Left, now) {
+        row.foreground_command = None;
+    }
+    if session.sample_ended_before(StatusPane::Right, now) {
+        row.split_foreground_command = None;
+    }
+    row
+}
+
 fn saved_panes(row: &SessionSnapshot) -> Vec<Uuid> {
     row.pane_identity.into_iter().chain(row.split_pane_identity).collect()
 }
@@ -227,8 +241,15 @@ fn saved_row(workspaces: &mut [WorkspaceSnapshot], id: Uuid) -> Option<&mut Sess
 impl AppStore {
     /// Session `id` as it is before the program of its pane `pane` ends, for [`AppStore::keep_row`]; `None` if
     /// no snapshot has the session. `runs_command`: the program is the creation
-    /// command of the pane, if it has one, and not a login shell.
-    pub(crate) fn row_before(&self, id: Uuid, pane: Uuid, end: ProgramEnd, runs_command: bool) -> Option<RowBefore> {
+    /// command of the pane, if it has one, and not a login shell. A typed program that ended long before `now` is not in it.
+    pub(crate) fn row_before(
+        &self,
+        id: Uuid,
+        pane: Uuid,
+        end: ProgramEnd,
+        runs_command: bool,
+        now: Instant,
+    ) -> Option<RowBefore> {
         let at = self.location(id)?;
         let found = self.session(id)?;
         let role = if found.pane_identity == pane {
@@ -237,6 +258,8 @@ impl AppStore {
             StatusPane::Right
         };
         let command = found.pane_launch(role)?.command.is_some() && runs_command;
+        let surface = found.pane_slot(role).get();
+        let hung_up = surface.is_some_and(|surface| surface.command_line().hung_up);
         if !found.is_persistable() {
             return None;
         }
@@ -247,13 +270,13 @@ impl AppStore {
             .enumerate()
             .filter(|(_, session)| session.id() == id || session.parent_id() == Some(id))
             .filter(|(_, session)| session.is_persistable())
-            .map(|(index, session)| (index, session_snapshot(session)))
+            .map(|(index, session)| (index, snapshot_at_end(session, now)))
             .collect();
         Some(RowBefore {
             session: id,
             workspace: workspace.id(),
             selected: self.selected_session_id == Some(id),
-            ended: Vec::from_iter(end.can_be_shutdown(command).then_some(pane)),
+            ended: Vec::from_iter(end.can_be_shutdown(command, hung_up).then_some(pane)),
             rows,
         })
     }

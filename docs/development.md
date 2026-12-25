@@ -124,9 +124,15 @@ Linux build unless it names another OS.
   cannot tell how a program from before it ended. Such an end counts as one by a signal, thus a row that the user ends
   in the last 5 seconds before a quit comes back. On Windows an exit has no signal, thus only the lost session server
   or one of these exit codes counts there.
+- zsh ends with the exit code 1 after SIGHUP, as after an `exit 1` of the user. Its integration (Ghostty patch 0007)
+  reports the code 129 before such an end (`CommandLine::hung_up`), and only then the code 1 keeps the row. It reports it
+  in two states that only a signal can end: zsh reads a line, or a program of its own holds the terminal. These limits
+  stay, and there the row closes as after an `exit 1`: zsh with no integration, and a zsh that runs a builtin (`read`), a
+  command substitution, or the time between two programs of a loop.
 - The quit capture keeps the last saved command of a pane whose terminal does not answer, because a shutdown can end
   the session server before the app. A pane that the 500 ms limit of the capture leaves out keeps it too. That program
-  can be one that ended after the last save.
+  can be one that ended after the last save. But if its shell reported the end 5 seconds (`SHUTDOWN_LIMIT`) or more
+  before, the command goes, also from a row that stays in the file.
 - The quit capture also keeps the last autosaved command of a pane if a shutdown ended that program. Upstream forgets it.
   Only the shell knows how a program ended: its integration reports the exit code of each command line (OSC 133,
   `Surface::command_line`). The command stays if the shell reported the code 129, 137 or 143 less than 5 seconds
@@ -1033,9 +1039,9 @@ The pin is Ghostty's `v1.4.0` release (`LIBGHOSTTY_VT_REV` holds its commit), bu
 optimize names changed (the build passes `-Doptimize=fast`, Zig 0.16's `ReleaseFast`) and whose `zig build` takes
 the vendored global cache from `ZIG_GLOBAL_CACHE_DIR` only. Its patches: 0002 (hosted Wuffs builds, the
 allocator-stub half), 0003 (the cursor hyperlink across a page replacement), 0004 (skipped cells unstyled, HTML only:
-the VT formatter steps over gaps itself since this release) and 0005 (clipboard callback metadata); 0001, the
-placement getters, is retired by the release's render-state image API. What this pin brought to the app: Kitty
-placements, placeholders included, are drawn from that render-state API; animations run on the library's
+the VT formatter steps over gaps itself since this release), 0005 (clipboard callback metadata), 0006 (the libc
+description for Wuffs) and 0007 (the hangup report of the zsh integration); 0001, the placement getters, is retired by
+the release's render-state image API. What this pin brought to the app: Kitty placements, placeholders included, are drawn from that render-state API; animations run on the library's
 `ghostty_kitty_graphics_animation_tick`; the session server cuts its Kitty reply barriers at `vt_write_until`
 boundaries, and cancelled or aborted APCs leave none; binary terminal snapshots carry Kitty images, placements and
 pixels, so an update handoff between builds of the same pin keeps them (the session server still loads no

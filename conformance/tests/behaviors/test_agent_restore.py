@@ -10,6 +10,7 @@ import shutil
 import signal
 import sys
 import time
+from contextlib import contextmanager
 from pathlib import Path
 
 import pytest
@@ -292,9 +293,6 @@ class Machine:
     def typed(self, shell=None):
         """A session with a program typed in its shell, once the program runs. It ends at the line `quit`. The line
         `shell` puts another shell in the place of the first one before that."""
-        script = self.directory / "agents" / "typed"
-        script.write_text(TYPED.format(running=shlex.quote(str(self.directory / "running"))))
-        script.chmod(0o755)
         sid = assert_ok(self.ctl.request("session.new", cwd=str(self.directory)))["id"]
         self.show(sid)
         self.at_shell(sid)
@@ -304,11 +302,30 @@ class Machine:
         self.type_program(sid)
         return sid
 
+    def shell(self):
+        """A session with its shell at the prompt, and the pid of that shell."""
+        sid = assert_ok(self.ctl.request("session.new", cwd=str(self.directory)))["id"]
+        self.show(sid)
+        self.at_shell(sid)
+        return sid, self.shell_pid(sid)
+
+    def shell_pid(self, sid):
+        file = self.directory / f"shell-{sid}"
+        # fish, which can be the login shell, has no `$$`
+        assert_ok(self.ctl.request("session.type", sid, text=f"sh -c 'echo $PPID' >{shlex.quote(str(file))}\n"))
+        wait_until(lambda: _lines(file), timeout=10)
+        self.at_shell(sid)
+        return int(_lines(file)[0])
+
     def type_program(self, sid, pane="left"):
         """Types the program of `typed` in the shell of the pane, and waits until it runs."""
         running = self.directory / "running"
+        script = self.directory / "agents" / "typed"
+        if not script.exists():
+            script.write_text(TYPED.format(running=shlex.quote(str(running))))
+            script.chmod(0o755)
         count = len(_lines(running))
-        line = f"{shlex.quote(str(self.directory / 'agents' / 'typed'))}\n"
+        line = f"{shlex.quote(str(script))}\n"
         assert_ok(self.ctl.request("session.type", sid, text=line, pane=pane))
         wait_until(lambda: len(_lines(running)) > count, timeout=15)
 
@@ -890,17 +907,35 @@ def test_a_parent_and_its_companion_that_a_shutdown_ended_come_back(machine):
     assert machine.saved()[parent.upper()]["initialCommand"] == "claude"
 
 
-@pytest.fixture(params=["desktop", "headless", "rerun"])
-def typing_machine(request, adapter, launch, tmp_path):
-    """A machine whose panes run a shell with its integration, which reports how each command ended."""
-    # Ghostty has no integration for the bash 3.2 of macOS
-    shell = shutil.which("zsh" if sys.platform == "darwin" else "bash") if request.param == "rerun" else None
-    mode = "rerun" if request.param == "rerun" else "live"
-    machine = Machine(adapter, launch, tmp_path, request.param == "headless", mode, autosave_seconds=2, pane_shell=shell)
+@contextmanager
+def shell_machine(kind, adapter, launch, directory, shell):
+    """A machine whose panes run a shell with its integration, which reports how each command ended. The panes of the
+    kind `rerun` run `shell`, the others the login shell."""
+    rerun = kind == "rerun"
+    program = shutil.which(shell) if rerun else None
+    if rerun and program is None:
+        pytest.skip(f"no {shell} on this host")
+    mode = "rerun" if rerun else "live"
+    machine = Machine(adapter, launch, directory, kind == "headless", mode, autosave_seconds=2, pane_shell=program)
     try:
         yield machine
     finally:
         machine.close()
+
+
+@pytest.fixture(params=["desktop", "headless", "rerun"])
+def typing_machine(request, adapter, launch, tmp_path):
+    # Ghostty has no integration for the bash 3.2 of macOS
+    shell = "zsh" if sys.platform == "darwin" else "bash"
+    with shell_machine(request.param, adapter, launch, tmp_path, shell) as machine:
+        yield machine
+
+
+@pytest.fixture(params=["desktop", "headless", "rerun"])
+def hangup_machine(request, adapter, launch, tmp_path):
+    """zsh exits with 1 after a hangup, where bash and fish end by the signal."""
+    with shell_machine(request.param, adapter, launch, tmp_path, "zsh") as machine:
+        yield machine
 
 
 @pytest.mark.covers("session.restore")
@@ -968,3 +1003,45 @@ def test_a_shutdown_brings_back_the_typed_programs_of_both_panes_but_not_over_a_
     # time for a second start in a pane
     time.sleep(1)
     assert machine.running(before) == sorted(expected)
+
+
+@pytest.mark.covers("session.restore")
+def test_a_shell_that_a_hangup_ended_before_the_quit_comes_back_with_its_program(hangup_machine):
+    machine = hangup_machine
+    idle, idle_pid = machine.shell()
+    busy, busy_pid = machine.shell()
+    machine.type_program(busy)
+    machine.saves_typed(busy)
+    machine.end([idle_pid, busy_pid], signal.SIGHUP)
+    wait_until(lambda: machine.rows().isdisjoint((idle, busy)), timeout=4)
+    before = machine.reboot(signal.SIGTERM, server_last=True)
+    assert {idle, busy} <= machine.rows()
+    for sid in (idle, busy):
+        machine.show(sid)
+    machine.at_shell(idle)
+    wait_until(lambda: machine.running(before), timeout=30)
+    assert machine.running(before) == [(busy, "left", "typed", "-")]
+
+
+@pytest.mark.covers("session.restore")
+def test_a_shell_that_the_user_left_with_the_code_1_stays_closed(hangup_machine):
+    """The user leaves one with `exit 1`, and one with Ctrl-D after a failed command."""
+    machine = hangup_machine
+    failed, _ = machine.shell()
+    typed, _ = machine.shell()
+    # a pane whose shell fails in its first 250 ms stays open with a message
+    time.sleep(0.5)
+    machine.show(failed)
+    assert_ok(machine.ctl.request("session.type", failed, text="false\n"))
+
+    def left():
+        # a key that comes before the prompt can be lost
+        machine.ctl.request("session.type", failed, text="\x04")
+        return failed not in machine.rows()
+
+    wait_until(left, timeout=10)
+    machine.show(typed)
+    assert_ok(machine.ctl.request("session.type", typed, text="exit 1\n"))
+    wait_until(lambda: typed not in machine.rows(), timeout=4)
+    machine.reboot(signal.SIGTERM, server_last=True)
+    assert machine.rows().isdisjoint((typed, failed))

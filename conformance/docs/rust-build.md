@@ -883,7 +883,8 @@ does, so a program without a pin also comes back after a power loss.
 
 A row that a signal ended, or that ended with the session server, stays in the window file for 5 seconds
 (`ngterm-core`'s `model/shutdown_rows.rs`). If the app ends in that time, it is part of one shutdown, and the next launch
-has the row. Upstream drops the row at once. While the app runs, the row closes when upstream's does.
+has the row. zsh exits with 1 after SIGHUP, so there the report of its integration (Ghostty patch 0007) tells a hangup
+from an `exit 1`. Upstream drops the row at once. While the app runs, the row closes when upstream's does.
 
 A program that the user typed, and that a shutdown ended before the quit capture, keeps its saved command
 (`ngterm-core`'s `model/foreground_sample.rs`). The exit code that the shell integration reports tells such an end from
