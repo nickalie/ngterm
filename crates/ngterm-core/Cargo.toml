@@ -32,6 +32,10 @@ strum.workspace = true
 tempfile.workspace = true
 # `raw_value`: a lossy optional takes its value as raw JSON text, so even a number past `f64`'s range drops alone.
 serde_json = { workspace = true, features = ["raw_value"] }
+# this host's addresses, which a phone can dial (phones/host_identity.rs)
+if-addrs.workspace = true
+# a host key's fingerprint in a pairing code (phones/host_identity.rs)
+sha2.workspace = true
 thiserror.workspace = true
 tracing.workspace = true
 unicase.workspace = true
