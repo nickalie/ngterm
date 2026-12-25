@@ -267,3 +267,9 @@ def test_workspace_weight_prints_the_weight_it_set(cli, ctl):
 test_workspace_weight_prints_the_weight_it_set_below_the_level = ported_ahead(
     test_workspace_weight_prints_the_weight_it_set
 )
+test_the_phone_commands_are_local_and_need_their_arguments_below_the_level = ported_ahead(
+    test_the_phone_commands_are_local_and_need_their_arguments
+)
+test_phone_pair_refuses_what_no_phone_can_dial_below_the_level = ported_ahead(
+    test_phone_pair_refuses_what_no_phone_can_dial
+)

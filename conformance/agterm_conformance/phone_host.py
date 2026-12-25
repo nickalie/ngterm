@@ -11,6 +11,7 @@ import base64
 import json
 import os
 import re
+import shlex
 import signal
 import struct
 import subprocess
@@ -76,6 +77,7 @@ class PhoneHost(PhoneFiles):
         if sys.platform == "win32":
             pytest.skip("the loopback machine is POSIX only: a Windows host runs no unprivileged sshd")
         sshd, self._ssh, self._keygen = require_openssh()
+        self._sshd = sshd
         self._machine = _Sshd(root, "phones", "")
         super().__init__(cli, self._machine.directory)
         self._machine.start(sshd, self._keygen)
@@ -85,6 +87,30 @@ class PhoneHost(PhoneFiles):
     @property
     def port(self) -> int:
         return self._machine.port
+
+    @property
+    def config(self) -> Path:
+        return self.directory / "sshd_config"
+
+    def sshd_without_rights(self) -> Path:
+        """An sshd that may not read `config`, as for a user where only root reads it. The mode of the file cannot do
+        this: CI runs the suite as root."""
+        program = self.directory / "sshd-without-rights"
+        config = shlex.quote(os.fspath(self.config))
+        program.write_text(
+            "#!/bin/sh\n"
+            f'if [ "$1" = -f ] && [ "$2" = {config} ]; then echo "$2: Permission denied" >&2; exit 1; fi\n'
+            f'exec {shlex.quote(self._sshd)} "$@"\n'
+        )
+        program.chmod(0o755)
+        return program
+
+    def as_administrator(self, command: Sequence[str]) -> str:
+        """What `command`, a query of `sshd_without_rights`, prints for somebody who can read the config."""
+        assert command[0] == os.fspath(self.directory / "sshd-without-rights"), command
+        ran = clock.run([self._sshd, *command[1:]], 60, stdin=subprocess.DEVNULL, capture_output=True, text=True)
+        assert ran.returncode == 0, ran.stderr
+        return ran.stdout
 
     def stop(self) -> None:
         self._machine.stop()

@@ -5,6 +5,7 @@ real sshd and a real login of the phone."""
 
 import json
 import re
+import shlex
 
 import pytest
 from agterm_conformance.phone_host import Phone, PhoneFiles, PhoneHost, answers
@@ -81,6 +82,18 @@ def test_remove_says_when_the_key_stays_on_another_line(files):
     assert _outcome(files.phone("remove", "Pocket")) == (0, f"removed Pocket\n{warning}\n", "")
 
 
+@pytest.mark.covers("cli:phone remove")
+@pytest.mark.since("0.46.0")
+def test_remove_of_an_unknown_phone_changes_nothing(files):
+    assert _outcome(files.phone("remove", "Ghost")) == (1, "", "Error: no phone Ghost\n")
+    assert not files.keys.parent.exists()
+    keys = FOREIGN + _line("Pocket") + b"# no newline at the end"
+    files.write(keys)
+    for unknown in ("Ghost", "pocket", OTHER_ID):
+        assert _outcome(files.phone("remove", unknown)) == (1, "", f"Error: no phone {unknown}\n")
+    assert files.keys.read_bytes() == keys
+
+
 @pytest.mark.since("0.46.0")
 def test_upgrade_gives_an_older_line_todays_options(files):
     files.write(FOREIGN + _line("Pocket", options="restrict,pty"))
@@ -96,6 +109,25 @@ def test_upgrade_gives_an_older_line_todays_options(files):
 def test_pair_needs_a_terminal(files):
     refusal = "Error: phone pair asks you to confirm the phone, so it needs a terminal\n"
     assert _outcome(files.phone("pair", input="")) == (1, "", refusal)
+
+
+@pytest.mark.covers("cli:phone pair")
+@pytest.mark.since("0.46.0")
+def test_pair_refuses_an_sshd_or_a_config_it_cannot_use(files, tmp_path):
+    """A report of sshd's settings that failed leaves an empty file, which sshd would answer for with its defaults."""
+    absent, empty = tmp_path / "absent", tmp_path / "empty"
+    empty.write_text("\n")
+    for option, value, problem in [
+        ("--sshd", "sshd", "the sshd must be an absolute path"),
+        ("--sshd", absent, f"{absent} is not an executable file"),
+        ("--sshd-config", "sshd_config", "the sshd config must be an absolute path"),
+        ("--sshd-config", absent, f"{absent} cannot be read"),
+        ("--sshd-config", empty, f"{empty} is empty"),
+    ]:
+        result = files.phone("pair", option, str(value))
+        assert (result.returncode, result.stdout) == (64, ""), result
+        assert result.stderr.startswith(f"Error: {option}: {problem}\n"), result.stderr
+    assert not files.keys.parent.exists()
 
 
 @pytest.mark.covers("cli:phone pair")
@@ -188,6 +220,32 @@ def test_no_code_shows_where_no_ssh_server_answers(host):
     assert not host.keys.exists()
 
 
+@pytest.mark.covers("cli:phone pair")
+@pytest.mark.since("0.46.0")
+def test_a_phone_pairs_with_the_report_of_a_config_that_only_root_reads(host, tmp_path):
+    """The refusal gives the command that an administrator runs, and its output serves as the config."""
+    options = ("--sshd", str(host.sshd_without_rights()), "--address", "127.0.0.1", "--port", str(host.port))
+    with host.pair(*options, "--sshd-config", str(host.config)) as pairing:
+        shown = pairing.shows("after each change of sshd's config")
+        assert pairing.exit_code() == 1
+    query = re.search(r"Permission denied; run `([^`]+)` with administrator rights", shown)
+    assert query, shown
+    assert not host.keys.exists()
+
+    report = tmp_path / "report"
+    report.write_text(host.as_administrator(shlex.split(query[1])))
+    phone = Phone(tmp_path, "Pocket")
+    with host.pair(*options, "--sshd-config", str(report)) as pairing:
+        asking = phone.asks(host, pairing.scan(tmp_path))
+        pairing.shows("any other answer declines")
+        pairing.type("y\n")
+        pairing.shows("added Pocket")
+        assert pairing.exit_code() == 0
+    assert answers(asking)[1]["added"] is True
+    login = host.run(phone.identity, "echo", "over ssh")
+    assert (login.returncode, login.stdout) == (0, "over ssh\n"), login.stderr
+
+
 @pytest.mark.parametrize(
     ("input", "error"),
     [
@@ -203,6 +261,31 @@ def test_redeem_refuses_a_request_that_no_code_gave(files, input, error):
     assert not files.keys.exists()
 
 
+test_list_shows_only_the_phones_that_ngterm_added_below_the_level = ported_ahead(
+    test_list_shows_only_the_phones_that_ngterm_added
+)
+test_remove_takes_one_line_and_keeps_every_other_byte_below_the_level = ported_ahead(
+    test_remove_takes_one_line_and_keeps_every_other_byte
+)
+test_remove_says_when_the_key_stays_on_another_line_below_the_level = ported_ahead(
+    test_remove_says_when_the_key_stays_on_another_line
+)
+test_remove_of_an_unknown_phone_changes_nothing_below_the_level = ported_ahead(
+    test_remove_of_an_unknown_phone_changes_nothing
+)
+test_upgrade_gives_an_older_line_todays_options_below_the_level = ported_ahead(
+    test_upgrade_gives_an_older_line_todays_options
+)
+test_pair_needs_a_terminal_below_the_level = ported_ahead(test_pair_needs_a_terminal)
+test_pair_refuses_an_sshd_or_a_config_it_cannot_use_below_the_level = ported_ahead(
+    test_pair_refuses_an_sshd_or_a_config_it_cannot_use
+)
+test_redeem_refuses_a_request_that_no_code_gave_below_the_level = ported_ahead(
+    test_redeem_refuses_a_request_that_no_code_gave
+)
+test_a_phone_pairs_with_the_report_of_a_config_that_only_root_reads_below_the_level = ported_ahead(
+    test_a_phone_pairs_with_the_report_of_a_config_that_only_root_reads
+)
 test_a_confirmed_phone_logs_in_until_it_is_removed_below_the_level = ported_ahead(
     test_a_confirmed_phone_logs_in_until_it_is_removed
 )
