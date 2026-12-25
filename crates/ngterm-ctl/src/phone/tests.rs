@@ -10,7 +10,7 @@ use ngterm_core::phones::{PairingCode, PairingInvite};
 use ngterm_core::remote::tree::RemoteCommandResult;
 use uuid::Uuid;
 
-use super::pair::{Context, discard_typed, read_answer, terminal_qr};
+use super::pair::{Context, ask, read_answer, terminal_qr};
 use super::redeem::{Clock, read_request};
 use super::*;
 use crate::{Command, Ngtermctl};
@@ -155,28 +155,8 @@ impl Host {
         scene: &Scene<'_>,
         interrupted: &dyn Fn(Box<dyn Fn() + Send + Sync>) -> std::io::Result<()>,
     ) -> (Vec<String>, Result<(), String>) {
-        self.pair_in(identity, scene, interrupted, &|| Ok(()), &|_| {})
-    }
-
-    /// A pairing with `shown` run as each line goes to the terminal.
-    fn pair_typing(
-        &self,
-        scene: &Scene<'_>,
-        discard_typed: &dyn Fn() -> std::io::Result<()>,
-        shown: &dyn Fn(&str),
-    ) -> (Vec<String>, Result<(), String>) {
-        self.pair_in(self.identity(SSHD), scene, &|_| Ok(()), discard_typed, shown)
-    }
-
-    fn pair_in(
-        &self,
-        identity: HostIdentity,
-        scene: &Scene<'_>,
-        interrupted: &dyn Fn(Box<dyn Fn() + Send + Sync>) -> std::io::Result<()>,
-        discard_typed: &dyn Fn() -> std::io::Result<()>,
-        shown: &dyn Fn(&str),
-    ) -> (Vec<String>, Result<(), String>) {
         let clock = Cell::new(START);
+        let lines = RefCell::new(Vec::<String>::new());
         let context = Context {
             identity,
             phones: self.phones.clone(),
@@ -184,15 +164,18 @@ impl Host {
             now: &|| clock.get(),
             wait: &|| (scene.during_wait)(&clock),
             interrupted,
-            discard_typed,
-            answer: scene.answer,
+            ask: &|question, within| {
+                let shown = lines.borrow().last().cloned().unwrap_or_default();
+                assert!(
+                    shown.ends_with("the phone shows 482 913."),
+                    "asked before the digits: {shown}"
+                );
+                question();
+                Ok((scene.answer)(within))
+            },
         };
-        let mut lines = Vec::new();
-        let result = pair(scene.arguments).pair(&context, &mut |line| {
-            shown(&line);
-            lines.push(line);
-        });
-        (lines, result.map_err(message))
+        let result = pair(scene.arguments).pair(&context, &mut |line| lines.borrow_mut().push(line));
+        (lines.take(), result.map_err(message))
     }
 
     fn pair(&self, scene: &Scene<'_>) -> (Vec<String>, Result<(), String>) {
@@ -321,49 +304,33 @@ fn a_decline_and_no_answer_add_nothing() {
 }
 
 #[test]
-fn an_answer_typed_before_the_digits_show_does_not_count() {
+fn a_question_that_cannot_be_asked_adds_nothing() {
     let host = Host::new();
-    let typed = RefCell::new(None);
-    let scene = Scene {
-        arguments: &[],
-        during_wait: &|clock| host.ask(host.invite_id(), KEY, "Pocket", clock.get()),
-        answer: &|_| typed.take(),
+    let context = Context {
+        identity: host.identity(SSHD),
+        phones: host.phones.clone(),
+        redeemer: REDEEMER.to_owned(),
+        now: &|| START,
+        wait: &|| host.ask(host.invite_id(), KEY, "Pocket", START),
+        interrupted: &|_| Ok(()),
+        ask: &|_, _| Err(std::io::Error::other("no console")),
     };
-    // the terminal takes the keys while it still holds the digits back
-    let shown = |line: &str| {
-        if line.contains("482 913") {
-            typed.replace(Some("y".to_owned()));
-        }
-    };
-    let discard = || {
-        typed.take();
-        Ok(())
-    };
-    let (lines, result) = host.pair_typing(&scene, &discard, &shown);
-    assert_eq!(
-        (lines.last().unwrap().as_str(), result),
-        ("no answer: Pocket was not added", Ok(()))
-    );
-    assert_eq!(host.text(), "");
-
-    let fails = || Err(std::io::Error::other("no console"));
-    let (_, result) = host.pair_typing(&scene, &fails, &shown);
+    let result = pair(&[]).pair(&context, &mut |_| {}).map_err(message);
     assert_eq!(result, Err("cannot ask to confirm Pocket: no console".to_owned()));
     assert_eq!(host.text(), "");
 }
 
 /// `press` types a key and Return at `terminal`, and returns when a read can take them.
-fn drops_only_what_was_typed_before(terminal: std::fs::File, press: &dyn Fn(u8)) {
+fn only_what_is_typed_after_the_question_answers(terminal: std::fs::File, press: &dyn Fn(u8)) {
     press(b'y');
-    discard_typed(&terminal).unwrap();
-    press(b'n');
-    let answer = read_answer(terminal, Duration::from_secs(10));
+    let answer = ask(terminal, &mut || press(b'n'), Duration::from_secs(10)).unwrap();
     assert_eq!(answer.as_deref().map(str::trim_end), Some("n"));
 }
 
 #[test]
-fn an_input_that_is_no_terminal_drops_nothing() {
-    assert!(discard_typed(&tempfile::tempfile().unwrap()).is_err());
+fn an_input_that_is_no_terminal_is_not_asked() {
+    let input = tempfile::tempfile().unwrap();
+    assert!(ask(input, &mut || panic!("asked"), Duration::ZERO).is_err());
 }
 
 #[cfg(unix)]
@@ -375,7 +342,7 @@ fn a_terminal_drops_what_was_typed_and_keeps_what_comes_after() {
     let (keyboard, terminal) = crate::local::stdin_probe::terminal();
     let keyboard = std::fs::File::from(keyboard);
     let input = terminal.as_raw_fd();
-    drops_only_what_was_typed_before(terminal.into(), &|key| {
+    only_what_is_typed_after_the_question_answers(terminal.into(), &|key| {
         (&keyboard).write_all(&[key, b'\n']).unwrap();
         let mut readable = libc::pollfd {
             fd: input,
@@ -431,7 +398,7 @@ fn the_typed_answer_probe() {
             .unwrap()
     };
     let keyboard = console();
-    drops_only_what_was_typed_before(console(), &|key| {
+    only_what_is_typed_after_the_question_answers(console(), &|key| {
         let records = [key, b'\r'].map(|key| {
             let mut record = INPUT_RECORD {
                 EventType: u16::try_from(KEY_EVENT).unwrap(),
@@ -710,8 +677,7 @@ fn a_failed_ssh_keygen_or_an_unusable_path_gives_no_code() {
         now: &|| START,
         wait: &|| {},
         interrupted: &|_| Ok(()),
-        discard_typed: &|| Ok(()),
-        answer: &|_| None,
+        ask: &|_, _| Ok(None),
     };
     let result = pair(&[]).pair(&context, &mut |_| {}).map_err(message);
     assert_eq!(

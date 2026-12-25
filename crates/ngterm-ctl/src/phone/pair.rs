@@ -1,6 +1,10 @@
 //! `ngtermctl phone pair`: the code a phone scans, and the question that adds the phone.
 
 use std::io::{BufReader, Read};
+#[cfg(unix)]
+use std::os::fd::AsFd as AsTerminal;
+#[cfg(windows)]
+use std::os::windows::io::AsHandle as AsTerminal;
 use std::sync::mpsc;
 use std::time::Duration;
 
@@ -68,6 +72,9 @@ pub struct Pair {
 /// What a cancelled pairing undoes before the process ends.
 type Cleanup = Box<dyn Fn() + Send + Sync>;
 
+/// [`ask`] at the terminal of the pairing.
+type Ask<'a> = &'a dyn Fn(&mut dyn FnMut(), Duration) -> std::io::Result<Option<String>>;
+
 /// What a pairing touches.
 pub(super) struct Context<'a> {
     pub(super) identity: HostIdentity,
@@ -77,10 +84,7 @@ pub(super) struct Context<'a> {
     pub(super) wait: &'a dyn Fn(),
     /// Installs what Ctrl-C and a hangup run.
     pub(super) interrupted: &'a dyn Fn(Cleanup) -> std::io::Result<()>,
-    /// Drops what was typed so far.
-    pub(super) discard_typed: &'a dyn Fn() -> std::io::Result<()>,
-    /// One typed line within a time, or `None`.
-    pub(super) answer: &'a dyn Fn(Duration) -> Option<String>,
+    pub(super) ask: Ask<'a>,
 }
 
 impl Pair {
@@ -124,8 +128,7 @@ impl Pair {
             now: &now,
             wait: &|| std::thread::sleep(Duration::from_secs(1)),
             interrupted: &on_interrupt,
-            discard_typed: &|| discard_typed(&std::io::stdin()),
-            answer: &|within| read_answer(std::io::stdin(), within),
+            ask: &|question, within| ask(std::io::stdin(), question, within),
         };
         self.pair(&context, &mut |line| print(vec![line]))
     }
@@ -235,14 +238,16 @@ fn confirm(pending: &PendingPhone, context: &Context<'_>, output: &mut dyn FnMut
     output(format!(
         "{name} asks to pair. Check that the phone shows {first} {last}."
     ));
-    // after the digits, not before: a stopped terminal takes keys while it holds the digits back
-    (context.discard_typed)().map_err(|error| Failure::Local(format!("cannot ask to confirm {name}: {error}")))?;
-    output(format!(
-        "Add it? Type y and Return to add it; any other answer declines (until {}):",
-        clock(pending.expires)
-    ));
+    let mut question = || {
+        output(format!(
+            "Add it? Type y and Return to add it; any other answer declines (until {}):",
+            clock(pending.expires)
+        ));
+    };
     let left = u64::try_from(pending.expires - (context.now)()).unwrap_or(0);
-    let answer = (context.answer)(Duration::from_secs(left));
+    // after the digits, not before: a stopped terminal takes keys while it holds the digits back
+    let answer = (context.ask)(&mut question, Duration::from_secs(left))
+        .map_err(|error| Failure::Local(format!("cannot ask to confirm {name}: {error}")))?;
     let agreed = answer
         .as_deref()
         .is_some_and(|answer| ["y", "yes"].contains(&answer.trim().to_lowercase().as_str()));
@@ -260,9 +265,20 @@ fn confirm(pending: &PendingPhone, context: &Context<'_>, output: &mut dyn FnMut
     Ok(())
 }
 
+/// Shows `question` and reads its answer, [`read_answer`]'s, from what is typed at `terminal` after this call starts.
+pub(super) fn ask(
+    terminal: impl Read + AsTerminal + Send + 'static,
+    question: &mut dyn FnMut(),
+    within: Duration,
+) -> std::io::Result<Option<String>> {
+    discard_typed(&terminal)?;
+    question();
+    Ok(read_answer(terminal, within))
+}
+
 /// Drops the input that `terminal` holds and nobody read.
 #[cfg(unix)]
-pub(super) fn discard_typed(terminal: &impl std::os::fd::AsFd) -> std::io::Result<()> {
+fn discard_typed(terminal: &impl AsTerminal) -> std::io::Result<()> {
     use std::os::fd::AsRawFd as _;
     // SAFETY: the descriptor is borrowed, so it is open for the call.
     if unsafe { libc::tcflush(terminal.as_fd().as_raw_fd(), libc::TCIFLUSH) } != 0 {
@@ -332,9 +348,7 @@ fn on_interrupt(cleanup: Cleanup) -> std::io::Result<()> {
 }
 
 #[cfg(windows)]
-pub(super) use console::discard_typed;
-#[cfg(windows)]
-use console::on_interrupt;
+use console::{discard_typed, on_interrupt};
 
 #[cfg(windows)]
 mod console {
@@ -371,7 +385,7 @@ mod console {
     }
 
     /// See the Unix form.
-    pub(in crate::phone) fn discard_typed(terminal: &impl AsHandle) -> std::io::Result<()> {
+    pub(super) fn discard_typed(terminal: &impl AsHandle) -> std::io::Result<()> {
         // SAFETY: the handle is borrowed, so it is open for the call, which fails for one that is no console.
         if unsafe { FlushConsoleInputBuffer(terminal.as_handle().as_raw_handle()) } == FALSE {
             return Err(std::io::Error::last_os_error());
