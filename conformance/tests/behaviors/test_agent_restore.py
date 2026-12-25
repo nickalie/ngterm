@@ -109,7 +109,7 @@ done
 
 # A program that is no agent: no hook reports its end, and no pin starts it again.
 TYPED = """#!/usr/bin/env bash
-echo "typed - $$ $NGTERM_SESSION_ID $NGTERM_PANE" >>{running}
+echo "typed ${{1:--}} $$ $NGTERM_SESSION_ID $NGTERM_PANE" >>{running}
 while read -r line; do
   [ "$line" != quit ] || exit 0
 done
@@ -292,9 +292,8 @@ class Machine:
     def typed(self, shell=None):
         """A session with a program typed in its shell, once the program runs. It ends at the line `quit`. The line
         `shell` puts another shell in the place of the first one before that."""
-        running = self.directory / "running"
         script = self.directory / "agents" / "typed"
-        script.write_text(TYPED.format(running=shlex.quote(str(running))))
+        script.write_text(TYPED.format(running=shlex.quote(str(self.directory / "running"))))
         script.chmod(0o755)
         sid = assert_ok(self.ctl.request("session.new", cwd=str(self.directory)))["id"]
         self.show(sid)
@@ -302,10 +301,16 @@ class Machine:
         if shell:
             assert_ok(self.ctl.request("session.type", sid, text=f"{shell}\n"))
             self.at_shell(sid)
-        count = len(_lines(running))
-        assert_ok(self.ctl.request("session.type", sid, text=f"{shlex.quote(str(script))}\n"))
-        wait_until(lambda: len(_lines(running)) > count, timeout=15)
+        self.type_program(sid)
         return sid
+
+    def type_program(self, sid, pane="left"):
+        """Types the program of `typed` in the shell of the pane, and waits until it runs."""
+        running = self.directory / "running"
+        count = len(_lines(running))
+        line = f"{shlex.quote(str(self.directory / 'agents' / 'typed'))}\n"
+        assert_ok(self.ctl.request("session.type", sid, text=line, pane=pane))
+        wait_until(lambda: len(_lines(running)) > count, timeout=15)
 
     def saves_typed(self, *sids):
         """Waits until an autosave wrote the typed programs of the sessions."""
@@ -936,3 +941,30 @@ def test_a_typed_program_that_ended_before_the_shutdown_stays_ended(typing_machi
         machine.show(sid)
         machine.at_shell(sid)
     assert machine.running(before) == []
+
+
+@pytest.mark.covers("session.restore", "session.split")
+def test_a_shutdown_brings_back_the_typed_programs_of_both_panes_but_not_over_a_pin(typing_machine):
+    machine = typing_machine
+    split, pinned = machine.typed(), machine.typed()
+    machine.show(split)
+    assert_ok(machine.ctl.request("session.split", split, mode="on", axis="horizontal"))
+    if machine.program is None:
+        machine.ctl.wait_mounted(split, "right")
+    machine.at_shell(split, "right")
+    machine.type_program(split, "right")
+    pin = f"{shlex.quote(str(machine.directory / 'agents' / 'typed'))} pinned"
+    assert_ok(machine.ctl.request("session.restore", pinned, command=pin, mode="set"))
+    machine.saves_typed(split, pinned)
+    wait_until(lambda: machine.saved()[split.upper()].get("splitForegroundCommand"), timeout=20)
+
+    machine.end(machine.pids(), signal.SIGTERM)
+    wait_until(lambda: not any(machine.runs_typed(sid) for sid in (split, pinned)), timeout=4)
+    before = machine.reboot(signal.SIGTERM, server_last=True)
+    for sid in (split, pinned):
+        machine.show(sid)
+    expected = [(split, "left", "typed", "-"), (split, "right", "typed", "-"), (pinned, "left", "typed", "pinned")]
+    wait_until(lambda: len(machine.running(before)) >= len(expected), timeout=30)
+    # time for a second start in a pane
+    time.sleep(1)
+    assert machine.running(before) == sorted(expected)
