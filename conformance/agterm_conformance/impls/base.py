@@ -255,6 +255,7 @@ CAPABILITIES: Mapping[str, str] = {
     "window-minimize": "`window.minimize` and `window.new --minimized` take effect and read back as `minimized`",
     "sidebar-min-width": "`sidebar.width` narrows the sidebar down to the 160-point floor and reads that back",
     "settings-tabs-fit": "each Settings tab fits its window, so the wheel scrolls none (upstream's settings rules)",
+    "settings-help-on-label": "the hover help of a setting can be on its label alone, not on its control",
     "open-menu-takes-the-click": "a click on the sidebar's add button beside an open menu only closes that menu",
     "hidden-split-holds-focus": "`session.focus` on a hidden split reads back as `splitFocused`; upstream's shown "
     "left pane takes the focus back while its window is key",

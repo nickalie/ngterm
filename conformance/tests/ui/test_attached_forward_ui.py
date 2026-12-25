@@ -7,6 +7,7 @@ refusal from the origin shows over the row. The sidebar's Rename names the sessi
 import contextlib
 import os
 import re
+import shlex
 import signal
 
 import pytest
@@ -195,11 +196,13 @@ def test_the_sidebars_rename_names_the_session_on_its_origin_and_a_blank_name_fo
         _rename_row(ui, "ui-renamed-here", "")
         origin.wait_tree(lambda tree: find_session(tree, sid)["name"] != "ui-renamed-here", timeout=OVER_SSH)
         # a rerun finds the folder of the attempt before it
-        (remote_origin.instance.home / "ui-renamed-folder").mkdir(exist_ok=True)
+        folder = remote_origin.instance.home / "ui-renamed-folder"
+        folder.mkdir(exist_ok=True)
         # the viewer leads the pane, and a live session drops what a pane that follows types
         # the shell reports its folder by OSC 7, as a shell integration does
         report = "printf '\\033]7;file://localhost%s\\033\\\\' \"$PWD\""
-        assert_ok(viewer.request("session.type", local, text=f"cd ~/ui-renamed-folder && {report}\n"))
+        # the whole path: on macOS login(1) makes `~` the home of the account, not of the instance
+        assert_ok(viewer.request("session.type", local, text=f"cd {shlex.quote(str(folder))} && {report}\n"))
         _named(origin, sid, "ui-renamed-folder")
         _named(viewer, local, "ui-renamed-folder")
     finally:

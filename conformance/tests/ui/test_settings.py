@@ -378,8 +378,9 @@ test_the_keyboard_layout_mode_persists_once_a_layout_is_chosen_below_the_level =
     "ui:settings-status-clear",
     "ui:settings-input-source-mode",
 )
-def test_a_setting_of_each_tab_explains_itself(seeded, ui_for):
-    """The hover help of a label is also the description of its control, for a disabled control too."""
+def test_a_setting_of_each_tab_explains_itself(seeded, ui_for, adapter):
+    """The hover help of a label is also the description of its control, for a disabled control too. A build can leave
+    it on the label alone (`settings-help-on-label`)."""
     ui = ui_for(seeded)
     toggle = ui.ui_ids.expand("settings-interface-{element}", element="sidebarToggle")
     for tab, setting, words in (
@@ -392,7 +393,10 @@ def test_a_setting_of_each_tab_explains_itself(seeded, ui_for):
     ):
         _open(ui, tab)
         control = ui.find(setting)
-        assert words in (control.description or ""), (tab, control)
+        explained = control.description or ""
+        if words not in explained and adapter.has("settings-help-on-label"):
+            explained = ui.tree_dump()
+        assert words in explained, (tab, control)
 
 
 test_a_setting_of_each_tab_explains_itself_below_the_level = ported_ahead(test_a_setting_of_each_tab_explains_itself)
