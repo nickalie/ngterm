@@ -1,7 +1,7 @@
 //! Appearance: Terminal (font, size, cursor, the theme pickers) and Window (toolbar, translucency, the sidebar's tint,
 //! text size and density, the weight of its workspace names, the palette's text size, the inactive-pane mute) (upstream's `AppearanceSettingsView`).
 
-use ngterm_core::persist::settings::{CursorStyle, SidebarDensity, SidebarWorkspaceWeight, ToolbarMode};
+use ngterm_core::persist::settings::{AppSettings, CursorStyle, SidebarDensity, SidebarWorkspaceWeight, ToolbarMode};
 use ngterm_core::settings_model::{
     AppearanceChange, DEFAULT_FONT_SIZE, FONT_SIZE_RANGE, INTERFACE_FONT_SIZE_RANGE, SIDEBAR_FONT_SIZE_RANGE,
     SettingsChange,
@@ -207,7 +207,15 @@ fn window(snapshot: &Snapshot) -> Section {
             .item("Sidebar Tint", settings)
             .help("How much lighter or darker the sidebar is than the terminal background"),
     ];
-    let sidebar_rows = vec![
+    Section::new("Window", sidebar_rows(settings))
+        .two_columns()
+        .leading(chrome)
+        .trailing(texts(settings))
+}
+
+/// The sidebar's text size and density.
+fn sidebar_rows(settings: &AppSettings) -> Vec<Item> {
+    vec![
         stepper(
             "settings-sidebar-font-size",
             "Sidebar font size",
@@ -227,8 +235,12 @@ fn window(snapshot: &Snapshot) -> Section {
             |density| change(AppearanceChange::SidebarDensity(density)),
         )
         .help("Compact gives shorter sidebar rows and a smaller indent"),
-    ];
-    let texts = vec![
+    ]
+}
+
+/// The weight of the workspace names, the interface's text size and the inactive pane's mute.
+fn texts(settings: &AppSettings) -> Vec<Item> {
+    vec![
         picker(
             "settings-sidebar-workspace-weight",
             "Workspace name weight",
@@ -253,9 +265,5 @@ fn window(snapshot: &Snapshot) -> Section {
             .help(
                 "How much the inactive half of a split, and the session behind an overlay or the quick terminal, dims",
             ),
-    ];
-    Section::new("Window", sidebar_rows)
-        .two_columns()
-        .leading(chrome)
-        .trailing(texts)
+    ]
 }
