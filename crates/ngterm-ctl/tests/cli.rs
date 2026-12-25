@@ -808,6 +808,26 @@ fn commands_naming_their_target_print_ok_and_a_batch_its_count() -> TestResult {
 }
 
 #[test]
+fn remote_list_prints_the_hosts_the_app_names() -> TestResult {
+    let dir = short_dir()?;
+    let socket = dir.path().join("ngterm.sock");
+    let remotes = serde_json::json!({"remotes": {"entries": [
+        {"destination": "studio", "label": "Studio"},
+        {"destination": "me@mini", "label": "me@mini", "self": true},
+    ]}});
+    let _server = scripted(&socket, serde_json::json!({"cmd": "remote.list"}), remotes)?;
+    assert_eq!(
+        outcome(&run_on(dir.path(), &socket, &["remote", "list"])?),
+        (
+            Some(0),
+            "studio  Studio\nme@mini  (this machine)\n".to_owned(),
+            String::new()
+        )
+    );
+    Ok(())
+}
+
+#[test]
 fn window_list_renders_one_line_per_window() -> TestResult {
     let dir = short_dir()?;
     let socket = dir.path().join("ngterm.sock");

@@ -6,6 +6,8 @@ use std::time::{Duration, Instant};
 use clap::Parser as _;
 use ngterm_core::phones::authorized::CONFIRM_WINDOW;
 use ngterm_core::phones::invite::{LIFETIME, Seed};
+#[cfg(unix)]
+use ngterm_core::phones::now;
 use ngterm_core::phones::{PairingCode, PairingInvite};
 use ngterm_core::remote::tree::RemoteCommandResult;
 use uuid::Uuid;
@@ -104,8 +106,7 @@ impl Host {
     }
 
     fn identity(&self, sshd: Sshd) -> HostIdentity {
-        HostIdentity::new("me", self.root.path().join("home"), self.root.path().join("etc"))
-            .running(move |argv| sshd.answer(argv))
+        identity("me", self.root.path(), sshd)
     }
 
     fn text(&self) -> String {
@@ -224,6 +225,11 @@ impl Host {
         };
         remove.lines(&self.phones).map_err(message)
     }
+}
+
+/// `user` of a host whose home and sshd are under `root`.
+fn identity(user: &str, root: &std::path::Path, sshd: Sshd) -> HostIdentity {
+    HostIdentity::new(user, root.join("home"), root.join("etc")).running(move |argv| sshd.answer(argv))
 }
 
 fn message(failure: Failure) -> String {
@@ -354,8 +360,7 @@ fn a_terminal_drops_what_was_typed_and_keeps_what_comes_after() {
     });
 }
 
-/// Set in the environment of a probe's process, to the file it can write.
-#[cfg(windows)]
+/// Set in the environment of a probe's process, to the file or the directory it works on.
 const PROBE: &str = "NGTERMCTL_TEST_PHONE_PROBE";
 
 /// Runs the test `probe` in a copy of this binary in a console of its own, since the console is the process's.
@@ -454,6 +459,125 @@ fn the_typed_answer_probe() {
         assert_eq!(written, 2);
     });
     println!("the typed answer probe ran");
+}
+
+/// `phone pair` on a terminal in a process of its own, since a signal ends the process.
+#[cfg(unix)]
+struct Pairing {
+    process: std::process::Child,
+    keyboard: std::fs::File,
+    shown: std::sync::mpsc::Receiver<String>,
+}
+
+#[cfg(unix)]
+impl Pairing {
+    /// Starts it on `host` and returns once its code shows.
+    fn start(host: &Host) -> Self {
+        use std::io::BufRead as _;
+        let (keyboard, terminal) = crate::local::stdin_probe::terminal();
+        let mut process = std::process::Command::new(std::env::current_exe().unwrap())
+            .args([
+                "phone::tests::the_pairing_probe",
+                "--exact",
+                "--nocapture",
+                "--test-threads=1",
+            ])
+            .env(PROBE, host.root.path())
+            .stdin(terminal)
+            .stdout(std::process::Stdio::piped())
+            .spawn()
+            .unwrap();
+        let output = std::io::BufReader::new(process.stdout.take().unwrap());
+        let (sender, shown) = std::sync::mpsc::channel();
+        std::thread::spawn(move || {
+            for line in output.lines().map_while(Result::ok) {
+                let _ = sender.send(line);
+            }
+        });
+        let pairing = Self {
+            process,
+            keyboard: keyboard.into(),
+            shown,
+        };
+        pairing.wait_for("Ctrl-C cancels it.");
+        pairing
+    }
+
+    /// Reads up to the line that has `text`.
+    fn wait_for(&self, text: &str) {
+        let shown = || self.shown.recv_timeout(Duration::from_secs(30));
+        while !shown().expect(text).contains(text) {}
+    }
+}
+
+#[cfg(unix)]
+impl Drop for Pairing {
+    fn drop(&mut self) {
+        let _ = self.process.kill();
+        let _ = self.process.wait();
+    }
+}
+
+#[cfg(unix)]
+#[test]
+fn a_y_typed_at_the_terminal_adds_the_phone_that_used_the_code() {
+    use std::io::Write as _;
+
+    let host = Host::new();
+    let mut pairing = Pairing::start(&host);
+    host.ask(host.invite_id(), KEY, "Pocket", now());
+    pairing.wait_for("Pocket asks to pair. Check that the phone shows 482 913.");
+    pairing.wait_for("Add it?");
+    assert_eq!(host.names(), [""; 0]);
+    pairing.keyboard.write_all(b"y\n").unwrap();
+    pairing.wait_for("added Pocket");
+    assert!(pairing.process.wait().unwrap().success());
+    assert_eq!(host.names(), ["Pocket"]);
+}
+
+#[cfg(unix)]
+#[test]
+fn ctrl_c_a_hangup_and_a_stop_take_the_code_back_and_end_the_process() {
+    for signal in [libc::SIGINT, libc::SIGHUP, libc::SIGTERM] {
+        let host = Host::new();
+        let mut pairing = Pairing::start(&host);
+        assert!(host.invite_id().is_some());
+        let process = i32::try_from(pairing.process.id()).unwrap();
+        // SAFETY: the process is this test's own child, which nothing has waited for yet.
+        assert_eq!(unsafe { libc::kill(process, signal) }, 0);
+        assert_eq!(pairing.process.wait().unwrap().code(), Some(130), "signal {signal}");
+        assert_eq!(host.text(), "", "signal {signal}");
+    }
+}
+
+/// Not a test of its own: [`Pairing`] runs it; without [`PROBE`], nothing.
+#[cfg(unix)]
+#[test]
+fn the_pairing_probe() {
+    let Some(root) = std::env::var_os(PROBE).map(PathBuf::from) else {
+        return;
+    };
+    let identity = identity("me", &root, SSHD);
+    let phones = AuthorizedPhones::new(identity.keys_file().to_owned());
+    pair(&[]).execute(identity, phones).map_err(message).unwrap();
+}
+
+#[test]
+fn a_code_too_long_to_draw_is_taken_back() {
+    let host = Host::new();
+    let scene = Scene {
+        arguments: &[],
+        during_wait: &|_| panic!("a code was shown"),
+        answer: &|_| None,
+    };
+    let long = identity(&"m".repeat(3000), host.root.path(), SSHD);
+    let (lines, result) = host.pair_with(long, &scene, &|_| {
+        assert!(host.invite_id().is_some());
+        Ok(())
+    });
+    let refusal = "cannot draw the pairing code as a QR code".to_owned();
+    assert_eq!((lines, result), (Vec::new(), Err(refusal)));
+    assert_eq!(host.text(), "");
 }
 
 #[test]

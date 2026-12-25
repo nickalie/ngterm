@@ -1,11 +1,17 @@
 //! The built `ngtermctl phone` on a directory that `NGTERM_SSH_FIXTURE` puts in place of the user's home and of sshd's
 //! own. A login through a real sshd is `conformance/tests/cli/test_phone_cli.py`'s.
 
-use std::io::Write as _;
+use std::io::{BufRead as _, BufReader, Error, Write as _};
 use std::path::PathBuf;
 use std::process::{Command, Output, Stdio};
+use std::time::Duration;
+
+use ngterm_core::phones::invite::{LIFETIME, Seed};
+use ngterm_core::phones::{AuthorizedPhones, PairingInvite, now, parse_id};
+use serde_json::{Value, json};
 
 const KEY: &str = "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIMHCtnLre6AZ/zDNVPpJEoGvjh0pksTSeh0RvKT546El";
+const INVITE_KEY: &str = "AAAAC3NzaC1lZDI1NTE5AAAAIDqzJaizPyIEuWSayJWZD6LFeesKbQXDdLlMfySgsrZC";
 const ID: &str = "0f2c7a4e-9b1d-4c3a-8e5f-1a2b3c4d5e6f";
 
 type TestResult<T = ()> = std::io::Result<T>;
@@ -89,6 +95,42 @@ fn a_request_with_no_invite_is_refused() -> TestResult {
     let refusal = refused("this pairing code was already used or cancelled; show a new one");
     assert_eq!(outcome(&child.wait_with_output()?), refusal);
     assert!(!fixture.keys().exists());
+    Ok(())
+}
+
+#[test]
+fn a_request_waits_for_the_host_and_then_prints_the_phone() -> TestResult {
+    let fixture = Fixture::new()?;
+    let phones = AuthorizedPhones::new(fixture.keys());
+    let id = parse_id(ID).unwrap();
+    let invite = PairingInvite {
+        id,
+        seed: Seed::new([0; 32]),
+        public_key: INVITE_KEY.to_owned(),
+        expires: now() + LIFETIME,
+    };
+    phones
+        .add_invite(&invite, "/opt/ngterm/ngtermctl", true, now())
+        .map_err(Error::other)?;
+
+    let mut child = fixture.command(&["redeem", ID]).stdin(Stdio::piped()).spawn()?;
+    let request = json!({"key": KEY, "name": "Pocket"}).to_string();
+    child.stdin.take().unwrap().write_all(request.as_bytes())?;
+    let mut replies = BufReader::new(child.stdout.take().unwrap()).lines();
+    let asked: Value = serde_json::from_str(&replies.next().unwrap()?)?;
+    assert_eq!(asked["confirm"].as_str().map(str::len), Some(6), "{asked}");
+
+    std::thread::sleep(Duration::from_millis(200));
+    assert!(child.try_wait()?.is_none(), "ended before the host answered");
+    phones.confirm(id, now).map_err(Error::other)?;
+    let added: Value = serde_json::from_str(&replies.next().unwrap()?)?;
+    let paired = &phones.list().map_err(Error::other)?[0].paired;
+    assert_eq!(
+        added,
+        json!({"added": true, "phone": {"id": ID, "name": "Pocket", "paired": paired}})
+    );
+    assert!(replies.next().is_none());
+    assert!(child.wait()?.success());
     Ok(())
 }
 
