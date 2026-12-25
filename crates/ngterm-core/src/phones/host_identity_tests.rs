@@ -345,11 +345,21 @@ fn a_fixture_stands_in_for_the_home_and_for_sshds_directory() {
 }
 
 #[test]
+fn a_relative_fixture_is_under_the_working_directory() {
+    let env = MapEnv::new().with_passwd_home("/home/me").with(FIXTURE, "not/absolute");
+    let fixture = std::env::current_dir().unwrap().join("not").join("absolute");
+    assert_eq!(
+        HostIdentity::current(&env).keys_file(),
+        fixture.join(".ssh").join("authorized_keys")
+    );
+}
+
+#[test]
 fn the_current_user_has_the_keys_file_that_sshd_reads() {
     let env = MapEnv::new()
         .with("USERNAME", "me")
         .with_passwd_home(std::env::temp_dir())
-        .with(FIXTURE, "not/absolute");
+        .with(FIXTURE, "");
     let identity = HostIdentity::current(&env);
     assert!(!identity.user().is_empty());
     let name = identity.keys_file().file_name().unwrap();

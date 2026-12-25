@@ -134,8 +134,8 @@ impl HostIdentity {
     #[must_use]
     pub fn current(env: &dyn Env) -> Self {
         let account = account(env);
-        let fixture = env.var(FIXTURE).map(PathBuf::from).filter(|path| path.is_absolute());
-        if let Some(fixture) = fixture {
+        if let Some(fixture) = env.var(FIXTURE).filter(|path| !path.is_empty()) {
+            let fixture = std::path::absolute(&fixture).unwrap_or_else(|_| fixture.into());
             let config = fixture.join("sshd_config").to_string_lossy().into_owned();
             let mut identity = Self::new(&account.user, fixture.clone(), fixture).serving(None, Some(&config));
             identity.listened_only = true;
@@ -179,20 +179,34 @@ impl HostIdentity {
     /// [`Self::config`] with no fallback to the global settings: only what sshd says once it applied this user's `Match`
     /// rules, which takes `-G`, so OpenSSH 9.3. The error is what sshd said when it refused.
     pub(super) fn matched_config(&self, address: Option<&str>, port: u16) -> Result<Config, Option<String>> {
-        let mut spec = format!("user={},lport={port}", self.user);
-        if let Some(address) = address.filter(|address| address.parse::<std::net::IpAddr>().is_ok()) {
-            spec = format!("{spec},laddr={address}");
-        }
-        self.query(&["-G", "-T", "-C", &spec])
+        self.query(&["-G", "-T", "-C", &self.connection(address, port)])
     }
 
-    fn query(&self, arguments: &[&str]) -> Result<Config, Option<String>> {
+    /// The command line of [`Self::matched_config`], for somebody who can read what this user cannot.
+    pub(super) fn matched_query(&self, address: Option<&str>, port: u16) -> String {
+        self.sshd_argv(&["-G", "-T", "-C", &self.connection(address, port)])
+            .join(" ")
+    }
+
+    fn connection(&self, address: Option<&str>, port: u16) -> String {
+        let spec = format!("user={},lport={port}", self.user);
+        match address.filter(|address| address.parse::<std::net::IpAddr>().is_ok()) {
+            Some(address) => format!("{spec},laddr={address}"),
+            None => spec,
+        }
+    }
+
+    fn sshd_argv<'a>(&'a self, arguments: &[&'a str]) -> Vec<&'a str> {
         let mut argv = vec![self.sshd.as_str()];
         if let Some(config) = &self.sshd_config {
             argv.extend(["-f", config]);
         }
         argv.extend(arguments);
-        let output = self.run(&argv).ok_or(None)?;
+        argv
+    }
+
+    fn query(&self, arguments: &[&str]) -> Result<Config, Option<String>> {
+        let output = self.run(&self.sshd_argv(arguments)).ok_or(None)?;
         if output.status != 0 {
             return Err(diagnostic(&output.stderr));
         }

@@ -137,10 +137,21 @@ impl HostIdentity {
     fn issue(&self, address: &str, port: u16, store: &AuthorizedPhones) -> Result<PairingCode, String> {
         let user = self.user();
         let config = self.matched_config(Some(address), port).map_err(|diagnostic| {
+            let unreadable = diagnostic.as_ref().is_some_and(|text| text.contains("Permission denied"));
             let said = diagnostic.map(|text| format!(": {text}")).unwrap_or_default();
+            // Fedora, RHEL and openSUSE let root alone read sshd's config
+            let remedy = if unreadable {
+                let query = self.matched_query(Some(address), port);
+                format!(
+                    "; run `{query}` with administrator rights, write what it prints to a file, and name that file with \
+                     --sshd-config"
+                )
+            } else {
+                String::new()
+            };
             format!(
                 "sshd did not report {user}'s settings for port {port}, which pairing needs to confirm the code's login \
-                 can run only its own command{said}"
+                 can run only its own command{said}{remedy}"
             )
         })?;
         if let Some(force) = &config.force_command {
