@@ -156,12 +156,13 @@ def test_an_answer_typed_before_the_digits_show_does_not_count(host, tmp_path):
     with host.pair() as pairing:
         scanned = pairing.scan(tmp_path)
         pairing.type("y\n")
-        phone.asks(host, scanned)
+        asking = phone.asks(host, scanned)
         pairing.shows("any other answer declines")
         assert _refused(host.run(phone.identity, "true"))
         pairing.type("n\n")
         pairing.shows("declined: Pocket was not added")
         assert pairing.exit_code() == 0
+    assert answers(asking)[1:] == [{"added": False, "confirmed": False}]
     assert host.keys.read_bytes() == b""
 
 
