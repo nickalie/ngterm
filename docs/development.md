@@ -1674,6 +1674,33 @@ mobile core over its own ssh channels, and each only sends that Mac the command 
   and runs what is typed); the listing and stream are pinned by upstream's own fixtures, as a locked Mac's agterm
   answers no control socket.
 
+### Phones
+
+`ngtermctl phone` gives a phone an ssh login to this host. It is local: it edits the `authorized_keys` file of the user
+and opens no control socket. The code is in `crates/ngterm-core/src/phones/` and `crates/ngterm-ctl/src/phone/`. No
+released phone app reads the code yet, and `phone pair` says so. Until an app does, add the key that the app shows to
+`authorized_keys` by hand.
+
+- `phone pair` makes a new key and adds a line for it to `authorized_keys`. The line lets that key run only
+  `ngtermctl phone redeem ID`, and sshd refuses it after five minutes. The QR code holds the key, the address, the port,
+  the user and the fingerprints of the host keys. The command names only host keys that the sshd at that address showed.
+- The phone logs in with that key and sends its own public key. This removes the first line, so a code works one time.
+  The host and the phone show the same six digits, and the host adds the phone only after `y`. The user has two minutes.
+- The line of a phone starts with `restrict,pty` and lets the phone forward ports of the host itself only. `phone upgrade
+  --key KEY` gives these options to the line of an older version. The phone app runs it.
+- A change keeps each byte of the lines that ngterm did not write. All writers take a lock (`authorized_keys.ngterm-lock`)
+  and replace the file by a rename. A key that is also on the line of another program is refused.
+- No code shows if sshd reads another keys file, runs a `ForceCommand`, permits tunnels, or does not report the settings
+  of the user. The report takes OpenSSH 9.3 (`sshd -G`). `--sshd`, `--sshd-config`, `--address` and `--port` name an sshd
+  that is not the system's.
+- On Windows the logins of an administrator read `%ProgramData%\ssh\administrators_authorized_keys`, so the command edits
+  that file and must run elevated. It gives the file to SYSTEM and the administrators alone, as sshd demands. sshd runs
+  the redeem command through `cmd.exe` or PowerShell, and the two quote in different ways. Thus the line holds the path of
+  `ngtermctl` with no quotes, in its short (8.3) form if it has a space. With no short form there is no code. Bash as
+  the `DefaultShell` of sshd does not work.
+- `NGTERM_SSH_FIXTURE=DIR` gives the commands `DIR` in place of the home and of sshd's directory. It is for tests:
+  `conformance/tests/cli/test_phone_cli.py` pairs a phone with a private sshd there.
+
 ## Android
 
 `mobile/android` is a native Android app (Kotlin, Jetpack Compose, phones and tablets) over the Rust core

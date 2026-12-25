@@ -1,8 +1,8 @@
 """The subcommands and options upstream added from v0.46.0 to v0.47.2 (`session progress`, `sidebar workspace-weight`,
 `keymap check`, `remote list`, `phone`, `question`, `session close --expect-companions`, `ask --agent-question`), for
 their help and for what each refuses before anything is sent. `session close --expect-companions` also runs against the
-app, for what it closes and what the app refuses. `phone` runs only for its help and its parse errors: a real run reads
-and writes the ssh files of the user."""
+app, for what it closes and what the app refuses. `phone` runs only for its help and its parse errors: a real run of
+upstream's reads and writes the ssh files of the user (`test_phone_cli.py` runs it on a directory of the test's own)."""
 
 import re
 

@@ -248,6 +248,9 @@ CAPABILITIES: Mapping[str, str] = {
     "leads the session opens it in its own browser, a loopback address through a forward to the origin",
     "hud-text": "Rust-only: `session.hud.text` reads back the text the HUD's painter drew on the panel's screen "
     "(`session.overlay.text` refuses a HUD, as upstream does), so a test can wait until the panel shows its message",
+    "phone-fixture": "Rust-only: `NGTERM_SSH_FIXTURE` gives `ngtermctl phone` a directory in place of the user's home and "
+    "sshd's own, so a test pairs a phone with a private sshd; upstream's release CLI reads no such variable and would "
+    "edit the account's keys file",
     "window-geometry": "window x/y position is settable through `window.move`, read back as `geometry` and restored",
     "window-minimize": "`window.minimize` and `window.new --minimized` take effect and read back as `minimized`",
     "sidebar-min-width": "`sidebar.width` narrows the sidebar down to the 160-point floor and reads that back",

@@ -132,6 +132,7 @@ share is asserted directly, with no capability.
 | `e2e-web-engine` |  | Rust-only, Linux: a build with `e2e-feed` whose pages download their web engine: a launch can give it a web engine fixture (`launch(web_engine=...)`) |
 | `viewer-opens-urls` |  | Rust-only, Linux: a program in a session of a remote origin opens a web address through the opener a pane gets (`BROWSER`, and an `xdg-open` last on `PATH`), which runs `browser.open`, and the viewer that leads the session opens it in its own browser, a loopback address through a forward to the origin |
 | `hud-text` |  | Rust-only: `session.hud.text` reads back the text the HUD's painter drew on the panel's screen (`session.overlay.text` refuses a HUD, as upstream does), so a test can wait until the panel shows its message |
+| `phone-fixture` |  | Rust-only: `NGTERM_SSH_FIXTURE` gives `ngtermctl phone` a directory in place of the user's home and sshd's own, so a test pairs a phone with a private sshd; upstream's release CLI reads no such variable and would edit the account's keys file |
 | `window-geometry` | yes | window x/y position is settable through `window.move`, read back as `geometry` and restored |
 | `window-minimize` | yes | `window.minimize` and `window.new --minimized` take effect and read back as `minimized` |
 | `sidebar-min-width` | yes | `sidebar.width` narrows the sidebar down to the 160-point floor and reads that back |
@@ -199,6 +200,9 @@ never ahead of it. It claims (`CAPABILITIES` in `ngterm-gpui`'s `app.rs`, plus t
 - `viewer-opens-urls`: on Linux, a program's web address opened in the browser of the viewer that leads its session, a
   Rust-only extension (below).
 
+The harness adds `phone-fixture` on every OS (`CLI_CAPABILITIES` in `agterm_conformance/impls/rust.py`), a Rust-only
+extension (below): `ngtermctl` serves it without the app.
+
 It does not claim:
 
 - `window-geometry`, `window-minimize`: Wayland gives a client no window position and no minimized read-back; their
@@ -243,10 +247,10 @@ ghostty config sets `copy-on-select = false`.
 A Rust-only extension is a capability the reference does not claim, so its tests (`requires` on it) skip as
 `unsupported` on the reference and the reference discipline holds them to nothing there: the Rust CI validates them
 instead, with `--must-pass` on the capability in every job whose host can claim it.
-Today there are seventeen: `live-any-shell`, `agent-chat`, `pages-survive`, `kitty-clipboard`, `agterm-peer`,
+Today there are eighteen: `live-any-shell`, `agent-chat`, `pages-survive`, `kitty-clipboard`, `agterm-peer`,
 `shell-profiles`, `web-worker-faults`, `sidebar-search`, `auto-follow-skips-ended`, `live-attach-no-select`,
-`split-focus-survives-relaunch`, `live-attach-one-row`, `own-updater`, `e2e-feed`, `e2e-web-engine`, `hud-text` and
-`viewer-opens-urls`. `live-any-shell`: a Live pane runs its shell in its live session (the password database's login
+`split-focus-survives-relaunch`, `live-attach-one-row`, `own-updater`, `e2e-feed`, `e2e-web-engine`, `hud-text`,
+`viewer-opens-urls` and `phone-fixture`. `live-any-shell`: a Live pane runs its shell in its live session (the password database's login
 shell, or the one ghostty `command` names in its place), zsh and fish as upstream, bash and PowerShell as well, each
 started with its shell integration the way libghostty starts a shell it spawns itself (`ZDOTDIR` for zsh, `ENV` in
 POSIX mode for bash, `XDG_DATA_DIRS` for fish, the integration's root merged in front of the pane's own value as
@@ -950,14 +954,17 @@ it no longer does:
 | `session.close.checked is not available on agterm-server`, `remote.list is not available on agterm-server` | the same refusals naming `ngterm-headless` (`ngterm-core`'s `commands/headless.rs`) |
 | `remote list` help: the entry `that is this Mac`, `reaches this Mac's own sshd`, and its line's `(this Mac)` | the same texts naming `this machine` (`ngterm-ctl`'s `remote.rs`) |
 | `phone` help: `the agterm iPhone app` | the same help naming `the ngterm phone app`, since ngterm has an Android app too (`ngterm-ctl`'s `phone.rs`) |
+| `phone pair`: `Scan this with the agterm app on your iPhone` | `Scan this with the ngterm app on your phone. It needs an app version after V.`: V is this build's own version, because no released app reads the code yet (`ngterm-ctl`'s `phone/pair.rs`) |
+| `phone`: keys of the type `ecdsa-sha2-nistp256` only, and the code's scheme `agterm` | `ssh-ed25519` too, the type that the ngterm apps make, and the scheme `ngterm` (`ngterm-core`'s `phones/wire.rs` and `phones/code.rs`). The markers in `authorized_keys` are `ngterm-phone`, `ngterm-pairing` and `#ngterm-confirm`, so the two apps never change each other's lines |
+| `phone`: `AGTERM_SSH_FIXTURE` in a debug build only | `NGTERM_SSH_FIXTURE` in each build, because the suite tests the release build (`phone-fixture`, above) |
+| `phone` on macOS and Linux | on Windows too: an administrator's phones go into `%ProgramData%\ssh\administrators_authorized_keys`, the file that Windows' sshd reads for that account, with access for SYSTEM and the administrators alone (docs/development.md > Phones) |
 | `ask --agent-question` help: `while nobody is at a Mac` | `while nobody is at a desktop` (`ngterm-ctl`'s `ask.rs`) |
 | `keymap check`: `could not read FILE: ` and Foundation's `localizedDescription` (#1163) | `could not read FILE: ` and the OS's own text for a file that cannot be read, `not UTF-8` for a file that is not UTF-8 (`ngterm-ctl`'s `keymap.rs`) |
 | `keymap.conf`: outside single quotes a backslash escapes the next character, so an escaped space keeps a `#` after it (#1163) | the same rule on every OS, so a Windows path that ends in `\` before a comment keeps the comment: `C:\dir\ # x` is the shell text `C:\dir\ # x`. Write `C:\dir\\ # x` (the shell gets `C:\dir\\`), `C:\dir # x`, or the comment on its own line (`ngterm-core`'s `keymap/parse/lines.rs`) |
 
 Texts with no upstream counterpart, each the build's own: `live.reset is not supported on this platform` (above),
-`phone NAME is not supported by this build` (until the feature
-lands; `test_registered_ahead_cli.py` asserts them; until then `phone pair` does not check that the `--sshd` and
-`--sshd-config` files are usable), and on Windows an HTML page's refusal without the WebView2 Runtime,
+`phone push is not supported by this build` (until the feature
+lands; `test_registered_ahead_cli.py` asserts it), and on Windows an HTML page's refusal without the WebView2 Runtime,
 `the Microsoft Edge WebView2 Runtime is not installed; get it from <link>` (`ngterm-gpui`'s
 `html_overlay/webview2/runtime.rs`). No suite test asserts the other two.
 
