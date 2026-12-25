@@ -38,7 +38,9 @@ const QUIET: i32 = 4;
                   command and refuse it tunnels. For an ssh server other than the system one, such as Homebrew's \
                   OpenSSH, name it with --sshd and, when it runs with -f, its --sshd-config; pass --port when its \
                   port comes from -p or a ListenAddress. Pairing checks the policy of the config named, so it must \
-                  be the one the listener runs, with no -o overriding it."
+                  be the one the listener runs, with no -o overriding it. Where only an administrator can read that \
+                  config, the refusal says how to save sshd's report of it for --sshd-config; the report holds for one \
+                  user, address and port, until that config changes."
 )]
 pub struct Pair {
     #[arg(
@@ -58,7 +60,7 @@ pub struct Pair {
 
     #[arg(
         long,
-        help = "Absolute path of the config that sshd runs with. Default: that sshd's own."
+        help = "Absolute path of the config that sshd runs with, or of sshd's report of it. Default: that sshd's own."
     )]
     sshd_config: Option<String>,
 
