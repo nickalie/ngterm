@@ -185,6 +185,37 @@ fn each_ask_for_a_window_during_a_read_gets_its_own_answer() {
     }
 }
 
+/// A closed window may open again, so its viewer retries; a deleted one is refused for good.
+#[test]
+fn each_ask_for_a_window_that_goes_during_its_read_is_refused_in_its_wrapper() {
+    for delete in [false, true] {
+        let mut live = origin(0);
+        let window = live.fixture.window;
+        let name = live.fixture.core.library().window_name(Some(window));
+        let _other = live.fixture.core.library_mut().new_window(Some("other"));
+        let posted = posting(&mut live);
+        let viewer = Viewer::open(&mut live);
+        viewer.ask(&mut live, window);
+        viewer.ask(&mut live, window);
+        let (cmd, reason) = if delete {
+            (WindowCmd::Delete, format!("box has no window {}", wire(window)))
+        } else {
+            (WindowCmd::Close, format!("window {name} is closed on box"))
+        };
+        window_command(&mut live, cmd, window, Args::default());
+        let refused = CatalogFrame::Refused {
+            reason,
+            r#final: delete,
+        };
+        for answered in [1, 2] {
+            land(&mut live, &posted);
+            assert_eq!(viewer.frames_of(window), vec![refused.clone(); answered]);
+        }
+        assert!(!viewer.stream.shut.get(), "the other window's frames go on");
+        assert!(!live.fixture.core.catalog.windows.contains_key(&window));
+    }
+}
+
 /// Upstream's `aWatchedPublisherTracksOnlyWhileItHasASubscriber` on a desktop window.
 #[test]
 fn a_windows_activity_is_projected_only_while_a_viewer_watches_it() {
