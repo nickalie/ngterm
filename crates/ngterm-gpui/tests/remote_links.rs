@@ -419,7 +419,7 @@ fn logind_session(sandbox: &Sandbox, state: &Flaky<SessionState>) -> TestResult<
 
 #[test]
 fn the_sessions_lock_and_idle_hints_say_whether_the_machine_is_in_use() -> TestResult {
-    let sandbox = Sandbox::new()?;
+    let mut sandbox = Sandbox::new()?;
     let unlocked = SessionState {
         kind: "wayland",
         locked: false,
@@ -467,8 +467,11 @@ fn the_sessions_lock_and_idle_hints_say_whether_the_machine_is_in_use() -> TestR
     until(&source, "in use when logind is gone", in_use)?;
     let _logind = logind_session(&sandbox, &state)?;
     until(&source, "locked when logind is back", |activity| activity.locked)?;
-    drop(sandbox);
-    until(&source, "in use when the bus is gone", in_use)
+    sandbox.stop_system_bus()?;
+    until(&source, "in use when the bus is gone", in_use)?;
+    sandbox.start_system_bus()?;
+    let _logind = logind_session(&sandbox, &state)?;
+    until(&source, "locked when the bus is back", |activity| activity.locked)
 }
 
 /// The state a flaky service serves, `None` while it cannot be read.

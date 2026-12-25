@@ -47,6 +47,8 @@ const DBUS_CONFIG: &str = r#"<!DOCTYPE busconfig PUBLIC "-//freedesktop//DTD D-B
 </busconfig>
 "#;
 
+const SYSTEM_BUS_CONFIG: &str = "system-dbus.conf";
+
 const WESTON_CONFIG: &str =
     "[core]\nidle-time=0\n\n[shell]\npanel-position=none\nlocking=false\n\n[input-method]\npath=\n";
 
@@ -124,7 +126,7 @@ impl Sandbox {
             children: Vec::new(),
         };
         sandbox.start_bus(&bus, "dbus.conf")?;
-        sandbox.start_bus(&system_bus, "system-dbus.conf")?;
+        sandbox.start_bus(&system_bus, SYSTEM_BUS_CONFIG)?;
         Ok(sandbox)
     }
 
@@ -199,17 +201,33 @@ impl Sandbox {
     }
 
     fn start_bus(&mut self, socket: &Path, config: &str) -> TestResult {
-        let config = self.path(config);
-        std::fs::write(&config, DBUS_CONFIG.replace("{path}", &socket.to_string_lossy()))?;
+        let config_path = self.path(config);
+        std::fs::write(&config_path, DBUS_CONFIG.replace("{path}", &socket.to_string_lossy()))?;
         let child = self
             .command("dbus-daemon")
             .args(["--nofork", "--nopidfile", "--nosyslog"])
-            .arg(format!("--config-file={}", config.display()))
+            .arg(format!("--config-file={}", config_path.display()))
             .stdout(Stdio::null())
             .stderr(Stdio::null())
             .spawn()?;
-        self.helpers.push(("dbus-daemon".to_owned(), child));
+        self.helpers.push((format!("dbus-daemon {config}"), child));
         wait_for_socket(socket)
+    }
+
+    pub fn stop_system_bus(&mut self) -> TestResult {
+        let name = format!("dbus-daemon {SYSTEM_BUS_CONFIG}");
+        let at = self.helpers.iter().position(|(helper, _)| *helper == name);
+        let (_, mut daemon) = self.helpers.remove(at.ok_or("no system bus runs")?);
+        daemon.kill()?;
+        daemon.wait()?;
+        Ok(())
+    }
+
+    /// Starts the system bus again after [`Self::stop_system_bus`], at the same address.
+    pub fn start_system_bus(&mut self) -> TestResult {
+        let socket = self.path("run/system_bus");
+        std::fs::remove_file(&socket)?;
+        self.start_bus(&socket, SYSTEM_BUS_CONFIG)
     }
 
     /// A private headless weston (with a seat GPUI needs, [`seated_weston`]); clients get its socket as
