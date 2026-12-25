@@ -5,44 +5,51 @@
 use std::ops::Range;
 
 use gpui_kit::{Font, SharedString, TruncateFrom, Window, px};
-use unicode_segmentation::UnicodeSegmentation as _;
 
 /// A text of at most this many bytes is shaped whole.
 const WHOLE_BYTES: usize = 256;
-/// The room past the place's width: a line can come out narrower than the sum of its characters.
-const SLACK: f32 = 1.1;
+/// The first try's room, in widths of the place: a little more than one, since a line comes out narrower than the sum
+/// of its characters.
+const FIRST_ROOM: f32 = 1.1;
 
-/// `text` for a place `width` wide that cuts its line with an ellipsis: whole, or its start with an ellipsis when the
-/// rest cannot show.
+/// `text` for a place at most `width` wide that cuts its line itself: whole, or a start of it that is wider than the
+/// place, so the place shows what it would show of the whole text.
 #[must_use]
 pub fn fitted(text: &SharedString, width: f32, size: f32, font: &Font, window: &Window) -> SharedString {
     if text.len() <= WHOLE_BYTES {
         return text.clone();
     }
-    let clusters: Vec<&str> = text.graphemes(true).collect();
-    // a joined emoji is about as wide as its first character, not as the sum of them
-    let bases: String = clusters.iter().filter_map(|cluster| cluster.chars().next()).collect();
-    let cut = window
-        .text_system()
-        .line_wrapper(font.clone(), px(size))
-        .should_truncate_line(&bases, px(width * SLACK), "…", TruncateFrom::End);
-    match cut {
-        Some(cut) => {
-            let kept = bases[..cut].chars().count();
-            format!("{}…", clusters[..kept].concat()).into()
+    let mut room = width * FIRST_ROOM;
+    loop {
+        let cut = window
+            .text_system()
+            .line_wrapper(font.clone(), px(size))
+            .should_truncate_line(text, px(room), "", TruncateFrom::End);
+        let Some(cut) = cut else {
+            return text.clone();
+        };
+        let start = SharedString::from(text[..cut].to_owned());
+        // joined letters and emoji are much narrower than the sum of their characters, so only the shaped width tells
+        if text_width(window, &start, size, font.clone()) > width {
+            return start;
         }
-        None => text.clone(),
+        room = room.max(size) * 2.0;
     }
 }
 
-/// The part of `range`, bytes of `whole`, that `fitted` still shows; `None` when it shows none of it.
+/// How wide `text` is on one line.
 #[must_use]
-pub fn visible_range(range: Range<usize>, whole: &str, fitted: &str) -> Option<Range<usize>> {
-    if fitted == whole {
-        return Some(range);
-    }
-    let kept = fitted.len().saturating_sub('…'.len_utf8());
-    let range = range.start..range.end.min(kept);
+pub fn text_width(window: &Window, text: &SharedString, size: f32, font: Font) -> f32 {
+    let mut run = window.text_style().to_run(text.len());
+    run.font = font;
+    let line = window.text_system().layout_line(text.clone(), px(size), &[run], None);
+    f32::from(line.width)
+}
+
+/// The part of `range` that the first `shown` bytes of its text hold; `None` when they hold none of it.
+#[must_use]
+pub fn visible_range(range: Range<usize>, shown: usize) -> Option<Range<usize>> {
+    let range = range.start..range.end.min(shown);
     (!range.is_empty()).then_some(range)
 }
 
@@ -61,11 +68,18 @@ mod tests {
     #[gpui_kit::test]
     fn a_long_text_keeps_only_what_its_place_can_show(cx: &mut gpui_kit::TestAppContext) {
         let long = "漢".repeat(1000);
-        let kept = fits(&long, 200.0, cx);
-        let start = kept.strip_suffix('…').expect("an ellipsis ends the cut text");
-        assert!(long.starts_with(start));
-        let count = start.chars().count();
-        assert!((10..40).contains(&count), "{count} characters for a width of 200");
+        for width in [-10.0, 0.0, 5.0, 200.0] {
+            let start = fits(&long, width, cx);
+            assert!(long.starts_with(&start));
+            let count = start.chars().count();
+            assert!(count < 40, "{count} characters for a width of {width}");
+            let cx = cx.add_empty_window();
+            let shaped = cx.update(|window, _| {
+                let font = window.text_style().font();
+                text_width(window, &start.into(), 13.0, font)
+            });
+            assert!(shaped > width, "{shaped} fills a width of {width}");
+        }
     }
 
     #[gpui_kit::test]
@@ -76,26 +90,11 @@ mod tests {
         assert_eq!(fits(&long, 100_000.0, cx), long);
     }
 
-    #[gpui_kit::test]
-    fn a_joined_emoji_stays_whole_and_counts_as_one_character(cx: &mut gpui_kit::TestAppContext) {
-        let family = "\u{1f468}\u{200d}\u{1f469}\u{200d}\u{1f467}";
-        let kept = fits(&family.repeat(200), 200.0, cx);
-        let start = kept.strip_suffix('…').expect("an ellipsis ends the cut text");
-        assert!(start.len().is_multiple_of(family.len()), "no family is split");
-        assert_eq!(
-            start.len() / family.len(),
-            fits(&"\u{1f468}".repeat(200), 200.0, cx).chars().count() - 1
-        );
-    }
-
     #[test]
     fn a_highlight_stops_where_the_shown_text_stops() {
-        assert_eq!(visible_range(2..5, "abcdefghij", "abcdefghij"), Some(2..5));
-        let whole = "a".repeat(300);
-        let shown = format!("{}…", "a".repeat(20));
-        assert_eq!(visible_range(2..5, &whole, &shown), Some(2..5));
-        assert_eq!(visible_range(18..25, &whole, &shown), Some(18..20));
-        assert_eq!(visible_range(20..25, &whole, &shown), None);
-        assert_eq!(visible_range(200..205, &whole, &shown), None);
+        assert_eq!(visible_range(2..5, 20), Some(2..5));
+        assert_eq!(visible_range(18..25, 20), Some(18..20));
+        assert_eq!(visible_range(20..25, 20), None);
+        assert_eq!(visible_range(200..205, 20), None);
     }
 }

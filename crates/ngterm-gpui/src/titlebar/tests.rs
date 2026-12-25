@@ -690,8 +690,7 @@ fn only_a_text_longer_than_the_window_is_cut_for_drawing(cx: &mut gpui_kit::Test
         drawable(whole.clone(), window, cx)
     });
     for text in [&drawn.title, &drawn.subtitle] {
-        let start = text.strip_suffix('…').expect("a cut text ends in an ellipsis");
-        assert!(long.starts_with(start) && start.len() < long.len());
+        assert!(long.starts_with(text.as_str()) && text.len() < long.len());
     }
     assert_eq!((drawn.host, drawn.tail), (whole.host, whole.tail));
 }

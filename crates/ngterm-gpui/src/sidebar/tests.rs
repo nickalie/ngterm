@@ -600,6 +600,12 @@ struct ShapedFonts {
 }
 
 impl ShapedFonts {
+    /// The lines shaped since the last call, in any font.
+    fn lines(&self) -> Vec<String> {
+        let shaped = std::mem::take(&mut *self.shaped.lock().unwrap());
+        shaped.into_iter().map(|(line, _)| line).collect()
+    }
+
     /// The family and the weight of each font that `names` were shaped in since the last call. It also clears GPUI's
     /// layout cache, which would keep a line that is still drawn in an old font from being shaped again.
     fn take(&self, names: &[&str], cx: &mut VisualTestContext) -> Vec<(String, String, FontWeight)> {
@@ -667,7 +673,12 @@ impl gpui_kit::PlatformTextSystem for ShapedFonts {
                 shaped.push(line);
             }
         }
-        NoopTextSystem.layout_line(text, size, runs)
+        let mut layout = NoopTextSystem.layout_line(text, size, runs);
+        // Arabic letters join: a word is narrower than its letters one by one
+        if text.chars().nth(1).is_some() && text.chars().all(|c| ('\u{600}'..='\u{6ff}').contains(&c)) {
+            layout.width *= 0.4;
+        }
+        layout
     }
 
     fn recommended_rendering_mode(&self, font: gpui_kit::FontId, size: Pixels) -> gpui_kit::TextRenderingMode {
@@ -2179,15 +2190,40 @@ fn a_report_while_a_rename_is_open_keeps_the_edit(cx: &mut TestAppContext) {
     assert_eq!(editing(&h, cx), (Some(srv), Some("build".to_owned())));
 }
 
-/// A name far longer than the row draws only its start; assistive technology and the tooltip still get all of it.
-#[gpui_kit::test]
-fn a_very_long_name_stays_whole_for_assistive_technology(cx: &mut TestAppContext) {
-    let (library, _) = library();
-    let (mut h, cx) = harness(cx, library, AppSettings::default());
+/// Names the session "srv" `name` in a sidebar as wide as it goes; the lines that the text system then shaped.
+fn shaped_for_name(h: &mut Harness, text: &ShapedFonts, name: &str, cx: &mut VisualTestContext) -> Vec<String> {
     let srv = h.id_of("srv", cx);
-    let name = "漢".repeat(1000);
-    h.store_mut().rename_session(srv, &name);
+    h.store_mut().set_sidebar_width(ngterm_core::model::SIDEBAR_WIDTH_MAX);
     h.settle(cx);
+    text.lines();
+    h.store_mut().rename_session(srv, name);
+    h.settle(cx);
+    text.lines()
+}
+
+/// A name far longer than the row is shaped only as far as the row shows it, also while a search matches its end; the
+/// tooltip and assistive technology still get all of it.
+#[test]
+fn a_very_long_name_is_shaped_in_part_and_stays_whole_for_the_tooltip_and_assistive_technology() {
+    let text = Arc::new(ShapedFonts::default());
+    let mut cx = TestAppContext::build_with_text_system(gpui_kit::TestDispatcher::new(0), None, text.clone());
+    let (mut h, cx) = harness(&mut cx, library().0, AppSettings::default());
+    let name = format!("{}needle", "漢".repeat(1000));
+    let mut lines = shaped_for_name(&mut h, &text, &name, cx);
+    h.search("needle", cx);
+    assert_eq!(h.names(cx), ["w:workspace 1".to_owned(), format!("s:{name}*")]);
+    lines.extend(text.lines());
+    assert!(lines.iter().any(|line| line.starts_with("漢") && line.ends_with('…')));
+    let longest = lines.iter().map(|line| line.chars().count()).max();
+    assert!(longest < Some(100), "a line of {longest:?} characters was shaped");
+
+    let row: &'static str = Box::leak(format!("name:{name}").into_boxed_str());
+    let at = bounds(cx, row).center();
+    cx.simulate_mouse_move(at, None, Modifiers::default());
+    cx.executor().advance_clock(Duration::from_secs(2));
+    cx.run_until_parked();
+    assert!(text.lines().contains(&name), "the tooltip shows the whole name");
+
     cx.activate_a11y();
     let tree = cx.a11y_tree_update().expect("the window sent its accessibility tree");
     assert!(
@@ -2196,6 +2232,15 @@ fn a_very_long_name_stays_whole_for_assistive_technology(cx: &mut TestAppContext
             .any(|(_, node)| node.author_id() == Some("session-row") && node.label() == Some(name.as_str())),
         "the row keeps its whole name"
     );
+}
+
+#[test]
+fn a_long_name_that_fits_only_with_its_letters_joined_is_drawn_whole() {
+    let text = Arc::new(ShapedFonts::default());
+    let mut cx = TestAppContext::build_with_text_system(gpui_kit::TestDispatcher::new(0), None, text.clone());
+    let (mut h, cx) = harness(&mut cx, library().0, AppSettings::default());
+    let name = "\u{633}".repeat(130);
+    assert!(shaped_for_name(&mut h, &text, &name, cx).contains(&name));
 }
 
 #[test]

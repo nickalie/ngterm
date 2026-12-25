@@ -45,7 +45,7 @@ use super::{
     Sidebar, SidebarRow, context, empty_search_hint,
 };
 use super::{info, menu, progress};
-use crate::fitted_text::{fitted, visible_range};
+use crate::fitted_text::{fitted, text_width, visible_range};
 use crate::interface_glyph;
 use crate::row_icon::{self, Glyph, SLOT};
 use crate::status_glyph;
@@ -421,12 +421,12 @@ impl Sidebar {
         let font = self.name_font(workspace, window, cx);
         let label: SharedString = row.label.clone().into();
         let shown = fitted(&label, available, self.look.font_size, &font, window);
-        let truncated = shown != label || text_width(window, &shown, self.look.font_size, font.clone()) > available;
+        let truncated = text_width(window, &shown, self.look.font_size, font.clone()) > available;
         let matched = row
             .search
             .matched
             .clone()
-            .and_then(|range| visible_range(range, &label, &shown));
+            .and_then(|range| visible_range(range, shown.len()));
         let row_id = if workspace { "workspace-row" } else { "session-row" };
         // a companion's name is the row's value, so its role goes in the label (upstream's accessibility label)
         let companion = matches!(row.group(), RowGroup::Companion { .. });
@@ -914,14 +914,6 @@ fn trailing_width(window: &Window, row: &SidebarRow, status: bool, add: bool) ->
         width += capsule + BADGE_GAP;
     }
     width
-}
-
-/// `text`'s width in `font` at `size`.
-fn text_width(window: &Window, text: &SharedString, size: f32, font: Font) -> f32 {
-    let mut run = window.text_style().to_run(text.len());
-    run.font = font;
-    let line = window.text_system().shape_line(text.clone(), px(size), &[run], None);
-    f32::from(line.width)
 }
 
 impl Sidebar {
