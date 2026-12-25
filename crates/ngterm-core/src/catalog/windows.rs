@@ -175,7 +175,6 @@ impl Core {
                     .windows_viewer(serial)
                     .and_then(|viewer| viewer.subscriptions.get(&window).copied());
                 if let CatalogFrame::Hello(mut hello) = *frame {
-                    self.drop_window(serial, window);
                     hello.window = Some(uuid_string(window));
                     hello.windows = None;
                     self.origin_hello(serial, channel, &hello, Some(window));
@@ -197,16 +196,14 @@ impl Core {
 
     /// Keeps `subscription` as window `window`'s on all-windows stream `serial`.
     pub(super) fn keep_window(&mut self, serial: u64, window: Uuid, subscription: Subscription) {
-        let replaced = match self.windows_viewer(serial) {
-            Some(viewer) => viewer.subscriptions.insert(window, subscription),
-            None => Some(subscription),
-        };
-        if let Some(replaced) = replaced {
-            self.catalog.unsubscribe(replaced);
+        if let Some(viewer) = self.windows_viewer(serial) {
+            viewer.subscriptions.insert(window, subscription);
+        } else {
+            self.catalog.unsubscribe(subscription);
         }
     }
 
-    fn drop_window(&mut self, serial: u64, window: Uuid) {
+    pub(super) fn drop_window(&mut self, serial: u64, window: Uuid) {
         let dropped = self
             .windows_viewer(serial)
             .and_then(|viewer| viewer.subscriptions.remove(&window));

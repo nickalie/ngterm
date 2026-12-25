@@ -48,6 +48,15 @@ fn hello(live: &mut Live, window: Option<&str>) -> Rc<Wire> {
     stream
 }
 
+/// A plain viewer of the fixture's window, and one that asked for its rows' activity.
+fn viewers(live: &mut Live) -> [Rc<Wire>; 2] {
+    let window = wire(live.fixture.window);
+    let (serial, activity) = adopt(&mut live.fixture);
+    let opening = format!(r#"{{"kind":"hello","hello":{{"version":1,"window":"{window}","activity":true}}}}"#);
+    live.fixture.core.catalog_line(serial, opening.as_bytes());
+    [hello(live, Some(&window)), activity]
+}
+
 fn subscribed(live: &mut Live) -> Rc<Wire> {
     let window = wire(live.fixture.window);
     assert_eq!(
@@ -146,6 +155,22 @@ fn a_listed_row_whose_pane_stops_keeps_it_held_and_ends() {
     assert_eq!(row.fields.lifecycle, Lifecycle::Ended);
 }
 
+/// Upstream's `aHeldPaneStillCountsAsTheRowsPane` before any viewer came: a program that ended and is still shown lists
+/// its row, whichever pane it ran in.
+#[test]
+fn a_row_whose_program_ended_before_the_first_viewer_is_listed_held() {
+    for split in [false, true] {
+        let mut live = live_with(0, RestoreMode::Live);
+        live.fixture.core.serve_origin_windows(HOST.to_owned(), None);
+        let pane = if split { live.split() } else { live.left };
+        assert!(subscribed(&mut live).snapshot().session(live.session).is_none());
+        let _ = live.fixture.core.pane_held(live.session, &wire(pane));
+        let row = entry(&subscribed(&mut live).snapshot(), live.session);
+        assert!(row.panes.iter().all(|pane| pane.held == Some(true)), "{row:?}");
+        assert_eq!(row.fields.lifecycle, Lifecycle::Ended);
+    }
+}
+
 /// Upstream's `testWithoutLiveSessionsAHelloIsRefusedForGood` and `withoutLiveSessionsEveryWindowIsRefusedForGood`.
 #[test]
 fn without_live_sessions_a_hello_is_refused_for_good() {
@@ -220,16 +245,18 @@ fn closing_the_window_ends_its_stream_with_a_refusal_the_viewer_retries() {
     let window = live.fixture.window;
     let other = live.fixture.core.library_mut().new_window(Some("other"));
     let name = live.fixture.core.library().window_name(Some(window));
-    let stream = subscribed(&mut live);
+    let streams = viewers(&mut live);
     let close = live
         .fixture
         .send(Command::Window(WindowCmd::Close), Some(&wire(window)), Args::default());
     assert!(close.ok, "{close:?}");
     let _ = live.fixture.core.commit();
-    assert_eq!(
-        refusal(&stream),
-        Some((format!("window {name} is closed on box"), false))
-    );
+    for stream in streams {
+        assert_eq!(
+            refusal(&stream),
+            Some((format!("window {name} is closed on box"), false))
+        );
+    }
     let again = hello(&mut live, Some(&wire(window)));
     assert_eq!(
         refusal(&again),
@@ -911,7 +938,7 @@ fn deleting_a_window_removes_its_receipts_file() {
     let window = live.fixture.window;
     let name = live.fixture.core.library().window_name(Some(window));
     let _other = live.fixture.core.library_mut().new_window(Some("other"));
-    let stream = subscribed(&mut live);
+    let streams = viewers(&mut live);
     let target = wire(live.session);
     let rename = operate(
         &mut live,
@@ -928,10 +955,12 @@ fn deleting_a_window_removes_its_receipts_file() {
     assert!(delete.ok, "{delete:?}");
     let _ = live.fixture.core.commit();
     assert!(!receipts_file(state.path(), window).exists());
-    assert_eq!(
-        refusal(&stream),
-        Some((format!("window {name} is closed on box"), false))
-    );
+    for stream in streams {
+        assert_eq!(
+            refusal(&stream),
+            Some((format!("window {name} is closed on box"), false))
+        );
+    }
     assert!(live.fixture.core.save_waiting_operations());
     assert!(!receipts_file(state.path(), window).exists());
 }

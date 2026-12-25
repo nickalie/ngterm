@@ -2,10 +2,10 @@
 //! `OriginCatalogScope.swift` and `WindowLibrary+OriginCatalog.swift`): in Live sessions mode, one catalog per window
 //! that a viewer's hello or an operation's `--window` names, made on first use and kept until quit.
 //!
-//! - A terminal row is listed once a pane or its scratch runs, then keeps every pane, a stopped one `held`, until it
-//!   leaves the window; a companion is listed only with its parent. Which panes run is read from the session host off
-//!   the main loop ([`Core::request_origin_read`]) only when the window's panes may have changed, never on each
-//!   publish.
+//! - A terminal row is listed once a pane or its scratch runs or a pane shows a held exit, then keeps every pane, a
+//!   stopped one `held`, until it leaves the window; a companion is listed only with its parent. Which panes run is
+//!   read from the session host off the main loop ([`Core::request_origin_read`]) only when the window's panes may have
+//!   changed, never on each publish.
 //! - An operation runs in its window: what it names must be that window's, creation does not select, and undo, Recent
 //!   Closed and `workspace.new` keep the origin's selection.
 //! - Closing a window ends its streams with a refusal the viewer retries; its receipts stay in memory and are written
@@ -211,7 +211,7 @@ fn identities(session: &Session) -> Vec<Uuid> {
 
 impl Origin {
     /// `session`'s row in window `window`'s catalog (upstream's `OriginCatalogProjection.row`); `None` while it is
-    /// left out: attached from another host, or a terminal row none of whose panes has run yet.
+    /// left out: attached from another host, or a terminal row none of whose panes has run or shows a held exit yet.
     fn row(
         &mut self,
         window: Uuid,
@@ -242,7 +242,8 @@ impl Origin {
         let panes = identities(session);
         let listed = self.listed.entry(window).or_default();
         let runs = |pane: &Uuid| self.running.contains(pane);
-        if !listed.contains(&session.id()) && !panes.iter().any(runs) && scratch.is_none() {
+        let exited = session.surface.holds_exit() || session.split_surface.holds_exit();
+        if !listed.contains(&session.id()) && !panes.iter().any(runs) && scratch.is_none() && !exited {
             return None;
         }
         listed.insert(session.id());
@@ -554,20 +555,18 @@ impl Core {
         hello: &CatalogHello,
         wrapped: Option<Uuid>,
     ) {
-        if let Err(refusal) = self.origin_window(hello.window.as_deref()) {
-            refuse_hello(channel, wrapped, &self.origin_refusal(&refusal), refusal.is_final());
-            return;
+        if self.origin_window(hello.window.as_deref()).is_ok() {
+            let wanted = self.request_origin_read();
+            if !self.origin_read_landed_by(wanted) {
+                self.park_origin_hello(serial, wanted, hello.clone(), wrapped);
+                return;
+            }
         }
-        let wanted = self.request_origin_read();
-        if self.origin_read_landed_by(wanted) {
-            self.serve_origin_hello(serial, channel, hello, wrapped);
-        } else {
-            self.park_origin_hello(serial, wanted, hello.clone(), wrapped);
-        }
+        self.serve_origin_hello(serial, channel, hello, wrapped);
     }
 
-    /// Subscribes stream `serial` to the window its hello names, after a read; a failed read is refused for the viewer
-    /// to retry.
+    /// Answers stream `serial`'s hello after a read: subscribed to the window it names, or refused, for the viewer to
+    /// retry when the read failed. Either answer ends what `wrapped` was served before.
     pub(super) fn serve_origin_hello(
         &mut self,
         serial: u64,
@@ -575,6 +574,9 @@ impl Core {
         hello: &CatalogHello,
         wrapped: Option<Uuid>,
     ) {
+        if let Some(window) = wrapped {
+            self.drop_window(serial, window);
+        }
         let window = match self.origin_window(hello.window.as_deref()) {
             Ok(window) => window,
             Err(refusal) => {

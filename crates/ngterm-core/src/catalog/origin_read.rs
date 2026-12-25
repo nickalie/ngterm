@@ -113,12 +113,13 @@ impl Core {
         self.catalog.origin.as_ref().is_some_and(|origin| origin.read_ok)
     }
 
-    /// Holds stream `serial`'s hello until the read counted `wanted` lands, in place of an earlier one still held.
+    /// Holds stream `serial`'s hello until the read counted `wanted` lands. A connection opens once, so its later hello
+    /// replaces the held one; each ask on an all-windows stream stays, since its viewer waits for one answer per ask.
     pub(super) fn park_origin_hello(&mut self, serial: u64, wanted: u64, hello: CatalogHello, wrapped: Option<Uuid>) {
         if let Some(origin) = self.catalog.origin.as_mut() {
             origin
                 .parked
-                .retain(|parked| (parked.serial, parked.wrapped) != (serial, wrapped));
+                .retain(|parked| parked.serial != serial || parked.wrapped.is_some());
             origin.parked.push(ParkedHello {
                 serial,
                 wanted,

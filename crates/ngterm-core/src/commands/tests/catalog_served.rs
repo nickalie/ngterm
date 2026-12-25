@@ -722,7 +722,7 @@ fn opened(fixture: &mut Fixture, hello: &str) -> Rc<Wire> {
     stream
 }
 
-fn set_status(fixture: &mut Fixture, id: Uuid, status: AgentStatus) {
+pub(super) fn set_status(fixture: &mut Fixture, id: Uuid, status: AgentStatus) {
     let indicator = AgentIndicator {
         status,
         blink: true,
@@ -769,6 +769,26 @@ fn a_status_change_reaches_only_the_viewers_that_asked_for_activity() {
     };
     assert_eq!(idle.status, None);
     assert!(idle.status_since >= fields.status_since);
+}
+
+/// Upstream's `aWatchedPublisherTracksOnlyWhileItHasASubscriber`: a plain viewer does not count as a watcher.
+#[test]
+fn activity_is_projected_only_while_a_viewer_watches_it() {
+    let mut fixture = served(0);
+    let id = fixture.sessions[0];
+    let _plain = subscribed(&mut fixture, true);
+    let moves = |fixture: &mut Fixture, status| {
+        let rev = |fixture: &Fixture| fixture.core.catalog.served.as_ref().unwrap().activity.rev();
+        let before = rev(fixture);
+        set_status(fixture, id, status);
+        rev(fixture) > before
+    };
+    let (serial, _watching) = adopt(&mut fixture);
+    let hello = r#"{"kind":"hello","hello":{"version":1,"activity":true}}"#;
+    fixture.core.catalog_line(serial, hello.as_bytes());
+    assert!(moves(&mut fixture, AgentStatus::Active));
+    fixture.core.catalog_closed(serial);
+    assert!(!moves(&mut fixture, AgentStatus::Blocked));
 }
 
 /// An ended session keeps its last status without the blink (upstream's #1226).

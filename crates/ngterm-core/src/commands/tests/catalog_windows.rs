@@ -9,7 +9,7 @@ use ngterm_proto::{Args, Command};
 use uuid::Uuid;
 
 use super::catalog_origin::{land, origin, posting, run};
-use super::catalog_served::{Wire, adopt, entry};
+use super::catalog_served::{Wire, adopt, entry, set_status};
 use super::live::{Live, live_with};
 use super::{args, wire};
 use crate::catalog::frames::{CatalogChange, CatalogFrame, CatalogSnapshot, CatalogStatus, CatalogWindowEntry};
@@ -150,11 +150,24 @@ fn asking_for_a_window_again_serves_it_afresh_once() {
     assert_eq!(viewer.snapshots_of(window).len(), 2);
     let served = &live.fixture.core.catalog.windows[&window];
     assert_eq!(served.activity.subscriber_count(), 1);
+
+    live.host.fail_list("down");
+    viewer.ask(&mut live, window);
+    assert!(matches!(
+        viewer.frames_of(window).last(),
+        Some(CatalogFrame::Refused { r#final: false, .. })
+    ));
+    let served = &live.fixture.core.catalog.windows[&window];
+    assert_eq!(
+        served.activity.subscriber_count(),
+        0,
+        "a refused ask leaves nothing served"
+    );
 }
 
-/// Two asks while one read runs are served once, by the later one.
+/// Upstream's reader counts its asks and drops a window's frames until each one is answered.
 #[test]
-fn a_window_asked_for_twice_during_a_read_is_served_once() {
+fn each_ask_for_a_window_during_a_read_gets_its_own_answer() {
     let mut live = origin(0);
     let window = live.fixture.window;
     let posted = posting(&mut live);
@@ -162,10 +175,32 @@ fn a_window_asked_for_twice_during_a_read_is_served_once() {
     viewer.ask(&mut live, window);
     viewer.ask(&mut live, window);
     assert!(viewer.frames_of(window).is_empty(), "a window waits for its read");
-    while live.fixture.core.catalog.windows.is_empty() {
+    for answered in [1, 2] {
         land(&mut live, &posted);
+        let hellos = |frame: &&CatalogFrame| matches!(frame, CatalogFrame::Hello(_));
+        assert_eq!(viewer.frames_of(window).iter().filter(hellos).count(), answered);
+        assert_eq!(viewer.snapshots_of(window).len(), answered);
+        let served = &live.fixture.core.catalog.windows[&window];
+        assert_eq!(served.activity.subscriber_count(), 1);
     }
-    assert_eq!(viewer.snapshots_of(window).len(), 1);
+}
+
+/// Upstream's `aWatchedPublisherTracksOnlyWhileItHasASubscriber` on a desktop window.
+#[test]
+fn a_windows_activity_is_projected_only_while_a_viewer_watches_it() {
+    let mut live = origin(0);
+    let window = live.fixture.window;
+    let viewer = Viewer::open(&mut live);
+    viewer.ask(&mut live, window);
+    let moves = |live: &mut Live, status| {
+        let rev = |live: &Live| live.fixture.core.catalog.windows[&window].activity.rev();
+        let before = rev(live);
+        set_status(&mut live.fixture, live.session, status);
+        rev(live) > before
+    };
+    assert!(moves(&mut live, AgentStatus::Active));
+    live.fixture.core.catalog_closed(viewer.serial);
+    assert!(!moves(&mut live, AgentStatus::Blocked));
 }
 
 /// Upstream's `aRefusedWindowIsRefusedInsideItsWrapperAndTheStreamStays`.
