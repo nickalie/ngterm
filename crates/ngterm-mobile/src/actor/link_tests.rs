@@ -171,6 +171,7 @@ fn keys_reach_an_origin_listing(kinds: &[&str]) {
         version: frames::VERSION,
         kinds: kinds.iter().map(|kind| (*kind).to_owned()).collect(),
         mode: PresentationMode::Mirror,
+        device: None,
     });
     let line = frames::encode(&PresentationFrame {
         generation: 1,

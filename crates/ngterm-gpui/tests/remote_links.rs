@@ -21,11 +21,13 @@ use std::sync::mpsc;
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::{Duration, Instant};
 
+use ngterm_gpui::host_activity::logind::{SESSION, follow};
 use ngterm_gpui::remote::dbus::{
     Endpoint, Endpoints, LOGIND, LOGIND_MANAGER, LOGIND_PATH, NETWORK_MANAGER, NETWORK_MANAGER_PATH, NETWORK_MONITOR,
     NetworkSource, PORTAL, PORTAL_PATH, Routes, Sources, start,
 };
 use ngterm_gpui::remote::{LinkEvent, Report};
+use ngterm_host::{ActivitySource, HostActivity};
 use support::{DEADLINE, Sandbox, TestResult, have, lavapipe_icd};
 use zbus::blocking::Connection;
 use zbus::zvariant::{OwnedObjectPath, Value};
@@ -316,6 +318,105 @@ fn without_a_service_the_network_reads_as_always_reachable() -> TestResult {
     assert!(!ended(sources.resume)?);
     quiet(&reports, "nothing to report");
     drop(portal);
+    Ok(())
+}
+
+const SESSION_PATH: &str = "/org/freedesktop/login1/session/_31";
+
+/// logind's manager, which knows one session.
+struct Sessions {
+    path: OwnedObjectPath,
+}
+
+#[zbus::interface(name = "org.freedesktop.login1.Manager")]
+impl Sessions {
+    fn get_session(&self, id: &str) -> zbus::fdo::Result<OwnedObjectPath> {
+        if id == "auto" {
+            Ok(self.path.clone())
+        } else {
+            Err(not_now())
+        }
+    }
+}
+
+/// logind's session, with its lock and the time its idle state started, in microseconds since the epoch.
+struct Session(Arc<Mutex<(bool, Option<u64>)>>);
+
+impl Session {
+    fn read(&self) -> (bool, Option<u64>) {
+        *self.0.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+}
+
+#[zbus::interface(name = "org.freedesktop.login1.Session")]
+impl Session {
+    #[zbus(property)]
+    fn locked_hint(&self) -> bool {
+        self.read().0
+    }
+
+    #[zbus(property)]
+    fn idle_hint(&self) -> bool {
+        self.read().1.is_some()
+    }
+
+    #[zbus(property)]
+    fn idle_since_hint(&self) -> u64 {
+        self.read().1.unwrap_or(1)
+    }
+}
+
+fn until(source: &impl ActivitySource, what: &str, wanted: impl Fn(HostActivity) -> bool) -> TestResult {
+    let started = Instant::now();
+    while !wanted(source.read()) {
+        if started.elapsed() > DEADLINE {
+            return Err(format!("{what}: {:?}", source.read()).into());
+        }
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    Ok(())
+}
+
+#[test]
+fn the_sessions_lock_and_idle_hints_say_whether_the_machine_is_in_use() -> TestResult {
+    let sandbox = Sandbox::new()?;
+    let state = Arc::new(Mutex::new((true, None)));
+    let logind = zbus::blocking::connection::Builder::address(sandbox.system_bus_address())?
+        .name(LOGIND)?
+        .serve_at(
+            LOGIND_PATH,
+            Sessions {
+                path: path(SESSION_PATH),
+            },
+        )?
+        .serve_at(SESSION_PATH, Session(Arc::clone(&state)))?
+        .build()?;
+    let set = |now: (bool, Option<u64>)| -> TestResult {
+        *state.lock().unwrap_or_else(PoisonError::into_inner) = now;
+        logind.emit_signal(
+            None::<zbus::names::BusName<'_>>,
+            SESSION_PATH,
+            "org.freedesktop.DBus.Properties",
+            "PropertiesChanged",
+            &(SESSION, HashMap::<&str, Value<'_>>::new(), Vec::<&str>::new()),
+        )?;
+        Ok(())
+    };
+    let (source, thread) = follow(Endpoint::Address(sandbox.system_bus_address().to_owned()));
+    until(&source, "locked at the start", |activity| {
+        activity.locked && activity.idle.is_none()
+    })?;
+    set((false, None))?;
+    until(&source, "unlocked", |activity| activity == HostActivity::default())?;
+    let since = (std::time::SystemTime::now() - Duration::from_secs(300)).duration_since(std::time::UNIX_EPOCH)?;
+    set((false, Some(u64::try_from(since.as_micros())?)))?;
+    until(&source, "idle", |activity| {
+        activity.idle.is_some_and(|idle| idle >= Duration::from_secs(299))
+    })?;
+    drop(sandbox);
+    ended(thread)?;
+    assert_eq!(source.read(), HostActivity::default(), "in use when the bus is gone");
+    drop(logind);
     Ok(())
 }
 

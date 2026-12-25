@@ -103,6 +103,7 @@ impl Agents {
             version: frames::VERSION,
             kinds,
             mode: PresentationMode::Mirror,
+            device: None,
         });
         let snapshot = Body::Snapshot(PresentationSnapshot {
             layout: Some(PresentationLayout {

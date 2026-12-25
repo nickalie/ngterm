@@ -64,6 +64,7 @@ use gpui_kit::{
 use ngterm_core::ghostty_config::binds::{Keybinds, SplitFocus};
 use ngterm_core::ghostty_config::{self, CopyOnSelect, GhosttyConfig};
 use ngterm_core::keymap::SurfaceOwner;
+use ngterm_core::remote::frames::PresentationAppearance;
 use ngterm_core::split_focus::SplitPlace;
 use ngterm_term::{
     ClipboardLocation, ColorScheme, CursorDefaults, FormatRegion, Frame, GridSize, Pane, PaneConfig, PaneError,
@@ -133,6 +134,8 @@ pub struct TerminalConfig {
     pub split_divider_color: Option<ngterm_core::chrome::Rgb>,
     /// `progress-style`, which the core takes at the windows' sync.
     pub progress_style: bool,
+    /// The look an origin sends to a phone, which the core takes at the windows' sync.
+    pub look: PresentationAppearance,
 }
 
 /// The keybinds a config loaded, shared by every terminal of it (equal when they are the same load).
@@ -179,6 +182,7 @@ impl TerminalConfig {
             kitty_image_limit: u64::from(config.image_storage_limit),
             split_divider_color: config.split_divider_color,
             progress_style: config.progress_style,
+            look: crate::terminal_look::look_of(config, &ThemeColors::from_config(&config.colors, &config.cursor)),
         }
     }
 

@@ -11,6 +11,7 @@ use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
 use super::frames::{Body, fits};
+use super::handoff::RemoteWork;
 use crate::Core;
 use crate::modal::PendingPick;
 use crate::windows::WindowRequest;
@@ -155,7 +156,7 @@ impl Core {
         follow: bool,
     ) -> Option<bool> {
         let found = self.presented_session(session)?;
-        let owner = self.remote_recipient(found, None)?;
+        let owner = self.remote_recipient(found, None, RemoteWork::Pick)?;
         if !self.remote.hub.supports("pick.request", owner) {
             return None;
         }
@@ -213,7 +214,7 @@ impl Core {
         }
         let Some(owner) = self
             .presented_session(session)
-            .and_then(|found| self.pending_recipient(self.remote_recipient(found, None)))
+            .and_then(|found| self.pending_recipient(found, None, RemoteWork::Pick))
             .filter(|owner| self.remote.hub.supports("pick.request", *owner))
             .filter(|owner| self.may_hand_over(session, &pick.id, *owner))
         else {

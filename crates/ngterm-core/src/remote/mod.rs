@@ -49,6 +49,7 @@ pub mod client;
 mod companion_page;
 pub(crate) mod companions;
 pub mod connect_timeout;
+pub mod device;
 pub mod ended_rows;
 pub(crate) mod follow;
 pub mod frames;
@@ -265,6 +266,8 @@ pub(crate) struct PresentationRuntime {
     pub(crate) failed_huds: HashMap<Uuid, u64>,
     /// The open-work passes due, and who gave work up without echoing offers.
     pub(crate) open_work: open_work::OpenWorkState,
+    /// The look the terminals here render; `None` for a headless origin, which draws none.
+    terminal_look: Option<frames::PresentationAppearance>,
 }
 
 impl Default for PresentationRuntime {
@@ -288,6 +291,7 @@ impl Default for PresentationRuntime {
             paste_huds: paste_hud::PasteHuds::default(),
             failed_huds: HashMap::new(),
             open_work: open_work::OpenWorkState::default(),
+            terminal_look: None,
         }
     }
 }
@@ -656,6 +660,9 @@ impl Core {
             mail: self.presentation_mail(session),
             companions: self.presentation_companions(session),
             progress: Some(progress::presentation_progress(found, Instant::now())),
+            // the hub gives these, by what the viewer lists
+            lead_devices: None,
+            appearance: None,
         }
     }
 
@@ -1043,6 +1050,7 @@ impl Core {
         self.settle_remote_overlays();
         self.drop_orphaned_presentation_streams();
         self.withdraw_huds();
+        self.publish_terminal_look();
         for session in self.remote.watched() {
             self.publish_state(session);
             self.publish_agents(session);
@@ -1050,6 +1058,29 @@ impl Core {
             self.remote.open_work.schedule(session);
         }
         self.run_hub_events();
+    }
+
+    /// Records the look that the terminals here render, for the phones that draw sessions in it. The next commit sends a
+    /// change. Whether it changed.
+    pub fn set_terminal_look(&mut self, look: &frames::PresentationAppearance) -> bool {
+        let changed = self.remote.terminal_look.as_ref() != Some(look);
+        if changed {
+            self.remote.terminal_look = Some(look.clone());
+        }
+        changed
+    }
+
+    fn publish_terminal_look(&mut self) {
+        let Some(look) = &self.remote.terminal_look else {
+            return;
+        };
+        if self.settings().phones_use_theme == Some(true) {
+            self.remote.hub.publish_appearance(look);
+        } else {
+            // an empty look withdraws one sent before
+            let none = frames::PresentationAppearance::default();
+            self.remote.hub.publish_appearance(&none);
+        }
     }
 
     fn withdraw_huds(&mut self) {

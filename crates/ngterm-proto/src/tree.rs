@@ -445,6 +445,9 @@ pub struct ControlSurfaceNode {
     /// `leader`, `follower` or `unowned`.
     #[serde(default)]
     pub lead: Option<String>,
+    /// The device of the viewer that leads this pane, `iphone` or `android`, omitted for a desktop and for none.
+    #[serde(default)]
+    pub device: Option<String>,
     #[serde(default)]
     pub reconnect: Option<ControlReconnect>,
     /// True while this remote pane's attach ended and it shows the ended notice, omitted otherwise.

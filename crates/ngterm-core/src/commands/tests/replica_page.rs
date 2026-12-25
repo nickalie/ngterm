@@ -927,6 +927,7 @@ fn a_viewer_without_web_views_refuses_pages_and_lists_no_page_kind() {
     kinds.extend(crate::remote::hub::HELD_KINDS.map(str::to_owned));
     kinds.push(crate::remote::hub::OFFER_ID_KIND.to_owned());
     kinds.extend(crate::remote::hub::PROGRESS_KINDS.map(str::to_owned));
+    kinds.extend(crate::remote::hub::DESKTOP_KINDS.map(str::to_owned));
     kinds.push(crate::remote::hub::NAME_KIND.to_owned());
     kinds.push(crate::remote::hub::URL_OPEN_KIND.to_owned());
     kinds.push(crate::remote::hub::URL_OPEN_NAMES_KIND.to_owned());

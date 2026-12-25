@@ -1493,3 +1493,19 @@ mod tests {
         assert!(write_executable(&dir.join("missing/script.cmd"), "").is_err());
     }
 }
+
+/// The use of this machine as the test sets it.
+#[derive(Debug, Default)]
+pub struct FakeActivity(std::cell::Cell<crate::HostActivity>);
+
+impl FakeActivity {
+    pub fn set(&self, activity: crate::HostActivity) {
+        self.0.set(activity);
+    }
+}
+
+impl crate::ActivitySource for FakeActivity {
+    fn read(&self) -> crate::HostActivity {
+        self.0.get()
+    }
+}

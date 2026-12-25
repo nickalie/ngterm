@@ -19,6 +19,7 @@ pub mod external_texture;
 mod file_drop_tests;
 pub mod folder_chooser;
 pub mod global_hotkey;
+pub mod host_activity;
 pub mod html_overlay;
 pub mod hud;
 pub mod inert;
@@ -60,6 +61,7 @@ pub mod status_sound;
 #[cfg(windows)]
 pub mod system_window;
 pub mod terminal;
+pub mod terminal_look;
 pub mod titlebar;
 #[cfg(test)]
 mod ui_ids;

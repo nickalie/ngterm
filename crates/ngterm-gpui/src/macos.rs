@@ -6,6 +6,7 @@ use std::sync::{Mutex, OnceLock};
 unsafe extern "C" {
     pub fn ngterm_reduce_transparency() -> bool;
     pub fn ngterm_reduce_motion() -> bool;
+    fn ngterm_activity(asleep: *mut bool, locked: *mut bool, idle: *mut f64);
     pub fn ngterm_minimized(view: *mut c_void) -> bool;
     pub fn ngterm_maximized(view: *mut c_void) -> bool;
     /// The frame of `view`'s window and the visible frame of its screen, each x, y, width, height in `AppKit`'s
@@ -47,6 +48,19 @@ unsafe extern "C" {
     fn ngterm_app_activation_start(changed: extern "C" fn());
     fn ngterm_serving_activity_begin() -> *mut c_void;
     fn ngterm_serving_activity_end(activity: *mut c_void);
+}
+
+/// What the display, the lock and the input say about the use of this machine.
+#[must_use]
+pub fn activity() -> ngterm_host::HostActivity {
+    let (mut display_asleep, mut locked, mut idle) = (false, false, -1.0);
+    // SAFETY: three out values alive for the call.
+    unsafe { ngterm_activity(&raw mut display_asleep, &raw mut locked, &raw mut idle) };
+    ngterm_host::HostActivity {
+        display_asleep,
+        locked,
+        idle: std::time::Duration::try_from_secs_f64(idle).ok(),
+    }
 }
 
 /// An `NSProcessInfo` activity that keeps App Nap off while it lives, idle system sleep allowed (upstream's

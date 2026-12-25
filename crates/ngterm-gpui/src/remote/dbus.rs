@@ -127,7 +127,7 @@ fn spawn<T: Send + 'static>(
 }
 
 /// A connection to the bus at `endpoint`; `None` (logged) without one.
-fn connect(endpoint: &Endpoint, which: &str) -> Option<Connection> {
+pub(crate) fn connect(endpoint: &Endpoint, which: &str) -> Option<Connection> {
     let builder = match endpoint {
         Endpoint::Desktop if which == "system" => zbus::blocking::connection::Builder::system(),
         Endpoint::Desktop => zbus::blocking::connection::Builder::session(),
@@ -147,7 +147,7 @@ fn connect(endpoint: &Endpoint, which: &str) -> Option<Connection> {
 }
 
 /// Whether `name` has an owner on `bus` (a name nobody owns is absent: nothing is activated).
-fn has_owner(bus: &Connection, name: &str) -> bool {
+pub(crate) fn has_owner(bus: &Connection, name: &str) -> bool {
     let owned = zbus::names::BusName::try_from(name)
         .map_err(zbus::Error::from)
         .and_then(|name| Ok(zbus::blocking::fdo::DBusProxy::new(bus)?.name_has_owner(name)?));
@@ -157,7 +157,7 @@ fn has_owner(bus: &Connection, name: &str) -> bool {
     })
 }
 
-fn proxy(
+pub(crate) fn proxy(
     bus: &Connection,
     destination: &'static str,
     path: &'static str,

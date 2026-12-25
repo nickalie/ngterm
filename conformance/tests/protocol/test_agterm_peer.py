@@ -686,6 +686,28 @@ def test_the_viewer_reports_the_agterm_pane_it_leads(viewer, vcli, fresh):
     )
 
 
+@pytest.fixture
+def view_taker(fresh):
+    """The Mac on a release that takes what its viewers show."""
+    fresh.update(lambda state: state.update(laterKinds=["view.report"]))
+    yield fresh
+    fresh.update(lambda state: state.pop("laterKinds"))
+
+
+@pytest.mark.since("0.46.1")
+def test_the_viewer_reports_that_its_machine_is_in_use(viewer, vcli, view_taker):
+    _, build, pane = _stream(view_taker, vcli, "used")
+
+    def views():
+        return [f["view"] for f in view_taker.received(build["id"]) if f["kind"] == "view.report"]
+
+    # the headless desktop of a test run has no lock and no idle time, so the machine reads as in use; the report
+    # repeats while it is
+    wait_until(lambda: len(views()) > 1, timeout=30)
+    assert all(view["inUse"] is True for view in views()), views()
+    wait_until(lambda: views()[-1]["panes"] == [pane], timeout=30)
+
+
 @pytest.mark.since("0.43.0")
 def test_a_mirror_asks_for_the_role_again_when_agterm_says_it_is_vacant(viewer, vcli, fresh):
     fresh.hold_presenter(True)
