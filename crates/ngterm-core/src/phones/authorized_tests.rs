@@ -149,6 +149,25 @@ fn a_new_directory_and_file_are_private() {
     }
 }
 
+#[cfg(windows)]
+#[test]
+fn the_file_of_the_administrators_is_theirs_and_systems_alone() {
+    use crate::phones::host_identity::ADMINISTRATORS_KEYS;
+    let root = tempfile::tempdir().unwrap();
+    let phones = AuthorizedPhones::new(root.path().join(ADMINISTRATORS_KEYS));
+    let written = phones.add_invite(&invite(DAY + 300), REDEEMER, false, DAY);
+    if crate::pipe_security::current_process_is_elevated().unwrap() {
+        written.unwrap();
+        assert_eq!(
+            crate::owner_only::sddl_of(phones.file()).unwrap(),
+            "O:BAD:P(A;;FA;;;SY)(A;;FA;;;BA)"
+        );
+    } else {
+        assert!(written.unwrap_err().to_string().starts_with("cannot write "));
+        assert!(!phones.file().exists());
+    }
+}
+
 #[test]
 fn an_ed25519_phone_is_listed_and_removed_as_a_p256_one() {
     let home = Home::new();
@@ -196,14 +215,50 @@ fn a_change_lands_while_a_reader_has_the_file_open() {
     assert_eq!(std::io::read_to_string(reader).unwrap(), "# mine\n");
 }
 
+/// The keys file and its lock.
+fn files_beside_the_keys(home: &Home) -> usize {
+    fs::read_dir(home.directory()).unwrap().count()
+}
+
+#[test]
+fn a_line_that_another_program_writes_during_a_change_stays() {
+    let home = Home::with("# mine\n");
+    let id = home.invite(false);
+    let foreign = format!("{}ssh-ed25519 AAAA other\n", home.text());
+    let meanwhile = || {
+        home.write(&foreign);
+        DAY
+    };
+    let refused = home.phones.redeem(id, &key(BLOB1), "phone", meanwhile, random_digits);
+    let target = home.phones.file().canonicalize().unwrap();
+    assert_eq!(refused, Err(Failure::ChangedMeanwhile(target)));
+    assert_eq!(home.text(), foreign);
+    assert_eq!(files_beside_the_keys(&home), 2);
+
+    let phone = added(home.redeem(id, BLOB1, "phone", DAY).unwrap());
+    assert_eq!(
+        home.text(),
+        format!("# mine\n{}ssh-ed25519 AAAA other\n", line(OPTIONS, BLOB1, &phone))
+    );
+}
+
+#[cfg(windows)]
 #[test]
 fn a_replacement_that_fails_leaves_no_file_behind() {
-    let root = tempfile::tempdir().unwrap();
-    let target = root.path().join("authorized_keys");
-    fs::create_dir(&target).unwrap();
-    let failed = keys_file::replace(&target, b"key\n").unwrap_err().to_string();
+    use std::os::windows::fs::OpenOptionsExt as _;
+    use windows_sys::Win32::Storage::FileSystem::FILE_SHARE_READ;
+    let home = Home::with("# mine\n");
+    let reader = fs::OpenOptions::new()
+        .read(true)
+        .share_mode(FILE_SHARE_READ)
+        .open(home.phones.file())
+        .unwrap();
+    let failed = home.phones.add_invite(&invite(DAY + 300), REDEEMER, false, DAY);
+    let failed = failed.unwrap_err().to_string();
     assert!(failed.starts_with("cannot replace "), "{failed}");
-    assert_eq!(fs::read_dir(root.path()).unwrap().count(), 1);
+    drop(reader);
+    assert_eq!(home.text(), "# mine\n");
+    assert_eq!(files_beside_the_keys(&home), 2);
 }
 
 #[test]

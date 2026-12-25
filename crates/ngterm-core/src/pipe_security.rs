@@ -66,7 +66,7 @@ pub fn check_server_user(pipe: &dyn std::fmt::Display, server_pid: u32) -> io::R
     ))
 }
 
-fn current_process_is_elevated() -> io::Result<bool> {
+pub(crate) fn current_process_is_elevated() -> io::Result<bool> {
     // SAFETY: GetCurrentProcess returns a pseudo-handle that needs no closing and is always valid.
     let current = unsafe { GetCurrentProcess() };
     let buffer = token_information(&open_token(current)?, TokenElevation)?;

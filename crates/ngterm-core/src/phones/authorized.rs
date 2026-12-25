@@ -29,6 +29,8 @@ pub enum Failure {
     DanglingLink(PathBuf),
     #[error("{} belongs to another user; nothing was changed", .0.display())]
     NotOwned(PathBuf),
+    #[error("another program changed {} at the same time, so ngterm changed nothing; try again", .0.display())]
+    ChangedMeanwhile(PathBuf),
     #[error("{0}")]
     Io(String),
     #[error("this pairing code was already used or cancelled; show a new one")]
@@ -153,8 +155,7 @@ impl AuthorizedPhones {
             .ok_or_else(|| Failure::Io(format!("cannot use {redeemer} in an authorized_keys command")))?;
         let target = keys_file::resolve(&self.file, true)?
             .ok_or_else(|| Failure::Io(format!("cannot create {}", self.file.display())))?;
-        keys_file::locked(&target, || {
-            let mut lines = Lines::new(&keys_file::read(&target)?.unwrap_or_default());
+        keys_file::change(&target, |lines| {
             lines.remove_invites(|row| row.expires <= now);
             lines.remove_pendings(|row| row.expires <= now);
             lines.append(invite_line(
@@ -164,7 +165,7 @@ impl AuthorizedPhones {
                 &command,
                 confirm,
             ));
-            keys_file::replace(&target, &lines.bytes())
+            Ok(())
         })
     }
 
@@ -307,24 +308,12 @@ impl AuthorizedPhones {
         Ok(Lines::new(&bytes.unwrap_or_default()))
     }
 
-    /// Runs `body` on the file's lines under the lock and writes what it changed, also when it then fails; `None` when
-    /// there is no file.
+    /// [`keys_file::change`] on the file; `None` when there is none.
     fn edit<T>(&self, body: impl FnOnce(&mut Lines) -> Result<T, Failure>) -> Result<Option<T>, Failure> {
         let Some(target) = keys_file::resolve(&self.file, false)? else {
             return Ok(None);
         };
-        keys_file::locked(&target, || {
-            let Some(before) = keys_file::read(&target)? else {
-                return Ok(None);
-            };
-            let mut lines = Lines::new(&before);
-            let result = body(&mut lines);
-            let after = lines.bytes();
-            if after != before {
-                keys_file::replace(&target, &after)?;
-            }
-            result.map(Some)
-        })
+        keys_file::change(&target, body).map(Some)
     }
 }
 
