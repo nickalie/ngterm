@@ -34,6 +34,11 @@ def _mode(viewer, local):
     return find_session(viewer.tree(), local)["presentation"]["mode"]
 
 
+def _presents(viewer, local):
+    # the stream reads connected on the hello answer, before the grant it asks for after it
+    viewer.wait_tree(lambda tree: (find_session(tree, local).get("presentation") or {}).get("mode") == "presenter")
+
+
 def _unseen(ctl, sid):
     return find_session(ctl.tree(), sid).get("unseen", 0)
 
@@ -68,7 +73,7 @@ def test_a_presenters_seen_lowers_the_origins_badge_and_a_mirrors_only_while_it_
     try:
         presenter = _attach(remote_viewer, remote_origin, sid)
         mirror = launch(path_prefix=remote_origin.viewer_path)
-        assert _mode(remote_viewer, presenter) == "presenter"
+        _presents(remote_viewer, presenter)
         mirrored = _attach(mirror, remote_origin, sid)
         assert _mode(mirror, mirrored) == "mirror"
         # the mirror's attach claims the pane's lead: the presenter takes it back, so the mirror only follows
@@ -113,7 +118,7 @@ def test_selecting_an_auto_reset_status_ends_it_on_the_origin_past_a_reconnect(r
     other = assert_ok(remote_viewer.request("session.new", name="elsewhere"))["id"]
     local = _attach(remote_viewer, remote_origin, sid)
     try:
-        assert _mode(remote_viewer, local) == "presenter"
+        _presents(remote_viewer, local)
         assert_ok(remote_viewer.request("session.select", other))
         remote_viewer.wait_tree(lambda tree: find_session(tree, other)["active"])
         assert_ok(origin.request("session.status", sid, status="blocked"))
