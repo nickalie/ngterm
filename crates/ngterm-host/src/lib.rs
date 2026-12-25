@@ -63,7 +63,13 @@ pub struct CommandLine {
     pub started: Option<Instant>,
     /// `None` while it runs, and in a shell that reports nothing.
     pub end: Option<CommandEnd>,
+    /// The last report is the exit code of a hangup, with no prompt after it: a shell that a hangup ends reports this
+    /// (Ghostty patch 0007 for zsh).
+    pub hung_up: bool,
 }
+
+/// 128 and the number of SIGHUP.
+const HANGUP_CODE: i32 = 129;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct CommandEnd {
@@ -78,7 +84,7 @@ impl CommandLine {
         if self.started.is_none() || self.end.is_some() {
             *self = Self {
                 started: Some(at),
-                end: None,
+                ..Self::default()
             };
         }
     }
@@ -86,6 +92,7 @@ impl CommandLine {
     /// The shell reports an end or draws a prompt. Only the first report has the exit code of the command line.
     pub fn finish(&mut self, end: CommandEnd) {
         self.end.get_or_insert(end);
+        self.hung_up = end.code == Some(HANGUP_CODE);
     }
 }
 

@@ -84,3 +84,19 @@ fn a_surface_reads_the_command_line_that_its_shell_reported() {
     line.start(at);
     assert_eq!(line.end, None, "the next command line");
 }
+
+#[test]
+fn a_shell_hung_up_only_if_that_was_its_last_report() {
+    let at = Instant::now();
+    let mut line = CommandLine::default();
+    let mut report = |code| {
+        line.finish(CommandEnd { at, code });
+        line.hung_up
+    };
+    assert!(!report(Some(0)));
+    assert!(report(Some(129)), "at the prompt");
+    assert!(!report(None), "a program hung up, and the shell shows its prompt");
+    assert!(report(Some(129)));
+    line.start(at);
+    assert!(!line.hung_up);
+}

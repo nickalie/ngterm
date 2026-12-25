@@ -581,6 +581,12 @@ impl Core {
         let mut gone = Vec::new();
         for id in ids {
             if let Some(store) = library.store_mut(*id) {
+                if kind == CaptureKind::Exit {
+                    // a pane that does not answer keeps its sample
+                    store
+                        .sessions_mut()
+                        .for_each(|session| session.drop_ended_foreground_samples(quit));
+                }
                 let (count, panes) = capture_foreground_commands(store.sessions_mut(), &reader, kind, time_remaining);
                 captured += count;
                 gone.extend(panes.into_iter().map(|(session, role)| (*id, session, role)));

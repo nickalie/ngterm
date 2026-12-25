@@ -65,9 +65,10 @@ impl Core {
         let pane = store
             .and_then(|store| store.session(session))
             .and_then(|found| pane_key(found, found.pane_role_for_token(token)?));
-        let before = store
-            .zip(pane)
-            .and_then(|(store, pane)| store.row_before(session, pane, end, self.live.starts.runs_command(pane)));
+        let before = store.zip(pane).and_then(|(store, pane)| {
+            let now = (self.restore.exit_clock.0)();
+            store.row_before(session, pane, end, self.live.starts.runs_command(pane), now)
+        });
         let window = self.library().window_id_for_session(session);
         if !change(self) {
             return false;

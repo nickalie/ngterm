@@ -77,6 +77,25 @@ impl Session {
         self.has_foreground_sample(pane) && self.sample_line(pane).and_then(|line| line.end).is_some_and(stopped)
     }
 
+    /// Whether the program of pane `pane`'s sample ended [`SHUTDOWN_LIMIT`] or more before `now`, so no shutdown at
+    /// `now` ended it.
+    pub(crate) fn sample_ended_before(&self, pane: StatusPane, now: Instant) -> bool {
+        self.has_foreground_sample(pane)
+            && self
+                .sample_line(pane)
+                .and_then(|line| line.end)
+                .is_some_and(|end| end.code.is_some() && now.saturating_duration_since(end.at) >= SHUTDOWN_LIMIT)
+    }
+
+    /// Clears the samples of the programs that ended too long before `now` for a shutdown.
+    pub(crate) fn drop_ended_foreground_samples(&mut self, now: Instant) {
+        for pane in PANES {
+            if self.sample_ended_before(pane, now) {
+                let _ = self.record_foreground_sample(None, "", pane);
+            }
+        }
+    }
+
     /// The captured command a save writes for pane `pane`. A sampled one is left out once the pane moved to another
     /// directory, where the next launch would start it.
     pub(crate) fn saved_foreground(&self, pane: StatusPane) -> Option<&Vec<String>> {

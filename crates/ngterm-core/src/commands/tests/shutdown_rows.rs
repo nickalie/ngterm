@@ -1,15 +1,19 @@
 //! The rows that a shutdown closed before the app, as the next launch has them.
 
 use std::path::Path;
+use std::rc::Rc;
 use std::sync::Arc;
+use std::time::Instant;
 
 use ngterm_host::fakes::{FakeSessionHost, FakeSurface};
+use ngterm_host::{CommandEnd, CommandLine};
 use uuid::Uuid;
 
 use super::live::{begin_restart, finish_restart_as, install, live_with, resources};
 use super::recent::persistent_core;
 use super::{short_tempdir, wire};
 use crate::Core;
+use crate::commands::relaunch::ExitClock;
 use crate::live::daemon_name;
 use crate::model::{NewSession, PendingCloseTimer, ProgramEnd, SHUTDOWN_LIMIT, Session, StatusPane};
 use crate::persist::RestoreMode;
@@ -162,6 +166,80 @@ fn a_program_that_exited_by_itself_takes_its_row_with_it() {
         let timers = run.end(id, "L1", ProgramEnd::Exited(code));
         assert_eq!(timers.len(), usize::from(kept), "{command} {code}");
         assert_eq!(run.next().rows().contains(&id), kept, "{command} {code}");
+    }
+}
+
+/// A login shell in place of the command of the row, with the reports of its command lines.
+fn runs_shell(run: &mut Run, id: Uuid, line: CommandLine) {
+    let store = run.core.library_mut().store_mut(run.window).unwrap();
+    let session = store.session_mut(id).unwrap();
+    session.launch.command = None;
+    let terminal = FakeSurface::new("L1");
+    terminal.probe().set_command_line(move || line);
+    session.surface.replace(Box::new(terminal));
+}
+
+fn reported(code: Option<i32>, at: Instant) -> CommandLine {
+    let mut line = CommandLine::default();
+    line.start(at);
+    line.finish(CommandEnd { at, code });
+    line
+}
+
+#[test]
+fn a_zsh_that_exits_with_1_keeps_its_row_only_after_the_report_of_a_hangup() {
+    let now = Instant::now();
+    let mut after_prompt = reported(Some(129), now);
+    after_prompt.finish(CommandEnd { at: now, code: None });
+    let mut at_prompt = reported(Some(0), now);
+    at_prompt.finish(CommandEnd {
+        at: now,
+        code: Some(129),
+    });
+    for (line, code, kept) in [
+        (reported(Some(129), now), 1, true),
+        (at_prompt, 1, true),
+        (CommandLine::default(), 1, false),
+        (reported(Some(1), now), 1, false),
+        (after_prompt, 1, false),
+        (reported(Some(129), now), 0, false),
+    ] {
+        let mut run = Run::new();
+        let id = run.agents[0];
+        runs_shell(&mut run, id, line);
+        run.end(id, "L1", ProgramEnd::Exited(code));
+        assert_eq!(run.next().rows().contains(&id), kept, "{line:?} {code}");
+    }
+}
+
+#[test]
+fn a_kept_row_has_no_typed_program_that_ended_long_before() {
+    let now = Instant::now();
+    let make = vec!["make".to_owned()];
+    for (ended, kept) in [(now, true), (now.checked_sub(SHUTDOWN_LIMIT).unwrap(), false)] {
+        let mut run = Run::new();
+        let id = run.agents[0];
+        let line = reported(Some(0), ended);
+        runs_shell(&mut run, id, line);
+        run.split(id, "R1");
+        run.core.restore.exit_clock = ExitClock(Rc::new(move || now));
+        let store = run.core.library_mut().store_mut(run.window).unwrap();
+        let session = store.session_mut(id).unwrap();
+        let right = FakeSurface::new("R1");
+        right.probe().set_command_line(move || line);
+        session.split_surface.replace(Box::new(right));
+        for pane in [StatusPane::Left, StatusPane::Right] {
+            let directory = session.cwd_for(pane).to_owned();
+            assert!(session.record_foreground_sample(Some(make.clone()), &directory, pane));
+            session.pane_restore_mut(pane).unwrap().sampled_line = line.started;
+        }
+        run.end(id, "R1", ProgramEnd::Stopped);
+        run.end(id, "L1", ProgramEnd::Stopped);
+        let saved = kept.then(|| make.clone());
+        let next = run.next();
+        let row = next.row(id);
+        assert_eq!(row.restore.pending_foreground, saved, "{kept}");
+        assert_eq!(row.split_restore.pending_foreground, saved, "{kept}");
     }
 }
 

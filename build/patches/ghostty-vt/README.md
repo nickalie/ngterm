@@ -6,10 +6,10 @@ its stamp, so a changed patch prepares a new tree and rebuilds the library. Each
 pristine tree (`a/` and `b/` labels), its header saying what it changes and where it comes from. A patch that changes a
 header is followed by `scripts/gen-ghostty-vt-bindings.sh` (its `--check` holds).
 
-At the pin (Ghostty `v1.4.0`, Zig 0.17.0, built `-Doptimize=fast`) five patches are carried. 0002 to 0004 change
+At the pin (Ghostty `v1.4.0`, Zig 0.17.0, built `-Doptimize=fast`) six patches are carried. 0002 to 0004 change
 library logic for fixes or parity behavior Rust cannot reach from outside; 0005 only exposes data the library already
 holds (the clipboard callback's effective password and protocol origin) as C API. 0006 forwards an explicit SDK
-description to Wuffs' C translator. Each records its reason, upstream status and remove-when verification, in the form of herdr's
+description to Wuffs' C translator. 0007 changes only the zsh shell integration, not the library. Each records its reason, upstream status and remove-when verification, in the form of herdr's
 `vendor/libghostty-vt.patches.md`. A gap Rust can fill is filled in Rust, not here.
 
 Patch 0001 (placement-id namespaces and parent links) was retired at v1.4.0: the official render-state image API
@@ -252,3 +252,32 @@ and in `INCLUDE`/`LIB`, and `ZIG_LIBC` naming its libc description in a path con
 links the real archive; without the forwarding Wuffs translation fails on missing standard C headers. The argument
 test covers unset, empty and spaced paths; the offline configuration test also exercises all mapped targets
 available on the host without the new option. No C headers or generated bindings change.
+
+## 0007 hangup report of zsh
+
+status: active
+
+patch: `build/patches/ghostty-vt/0007-zsh-hangup-report.patch`
+
+origin: original ngterm change to Ghostty's zsh integration, which stays under its own license (GPLv3, from Kitty)
+
+upstream discussion: not opened
+
+upstream pr: not opened
+
+base: `LIBGHOSTTY_VT_REV` `83fb95624b0439ee660c2679b43b38c8b63769cd` (v1.4.0)
+
+files:
+
+- `src/shell-integration/zsh/ghostty-integration`
+
+reason: zsh handles SIGHUP and exits with the status 1, where bash and fish end by the signal. The exit then looks like
+an `exit 1` of the user, and ngterm closed the row that a shutdown ended. Only the shell can tell the two apart. The
+patch adds a `zshexit` hook that reports `OSC 133;D;129` when zsh exits with 1 while ZLE reads a line, or while a job of
+its own holds the terminal (`ps` reads the two process groups). `exit` and Ctrl-D have neither state. The hook starts
+with the integration, not at the first prompt, because the replay script of a live pane shows no prompt.
+
+remove when: zsh ends by the signal, or Ghostty's integration reports the hangup itself.
+
+verification: `cargo test -p ngterm-term --test hangup`, and the hangup cases of
+`conformance/tests/behaviors/test_agent_restore.py` with zsh as the shell of the panes.
