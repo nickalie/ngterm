@@ -506,6 +506,10 @@ def _named(ctl, sid, name):
 @pytest.mark.covers("session.rename", "field:tree.session.name")
 def test_a_rename_on_the_viewer_names_the_session_on_its_origin(presented):
     origin, viewer, sid, local = presented
+    # the origin hands work over from its own grant on, which the viewer reads later
+    viewer.wait_tree(
+        lambda tree: find_session(tree, local)["presentation"]["mode"] == "presenter", timeout=OVER_SSH
+    )
     assert ssh_bound_request(viewer, "session.rename", local, name="  from-the-viewer  ").result == {"id": local}
     assert find_session(viewer.tree(), local)["name"] == "from-the-viewer", "the reply waits for the origin's answer"
     assert find_session(origin.tree(), sid)["name"] == "from-the-viewer"
