@@ -354,40 +354,77 @@ fn a_terminal_drops_what_was_typed_and_keeps_what_comes_after() {
     });
 }
 
-/// Set in the environment of [`the_typed_answer_probe`]'s process.
+/// Set in the environment of a probe's process, to the file it can write.
 #[cfg(windows)]
-const TYPED_ANSWER_PROBE: &str = "NGTERMCTL_TEST_TYPED_ANSWER_PROBE";
+const PROBE: &str = "NGTERMCTL_TEST_PHONE_PROBE";
 
-/// In a copy of this binary in a console of its own, since the console is the process's.
+/// Runs the test `probe` in a copy of this binary in a console of its own, since the console is the process's.
 #[cfg(windows)]
-#[test]
-fn a_terminal_drops_what_was_typed_and_keeps_what_comes_after() {
+fn in_its_own_console(probe: &str, file: &std::path::Path) -> std::process::Output {
     use std::os::windows::process::CommandExt as _;
     use windows_sys::Win32::System::Threading::CREATE_NEW_CONSOLE;
-    let output = std::process::Command::new(std::env::current_exe().unwrap())
+    std::process::Command::new(std::env::current_exe().unwrap())
         .args([
-            "phone::tests::the_typed_answer_probe",
+            &format!("phone::tests::{probe}"),
             "--exact",
             "--nocapture",
             "--test-threads=1",
         ])
-        .env(TYPED_ANSWER_PROBE, "1")
+        .env(PROBE, file)
         .creation_flags(CREATE_NEW_CONSOLE)
         .stdin(std::process::Stdio::null())
         .output()
-        .unwrap();
+        .unwrap()
+}
+
+#[cfg(windows)]
+#[test]
+fn ctrl_c_runs_the_cleanup_to_its_end_and_then_ends_the_process() {
+    let root = tempfile::tempdir().unwrap();
+    let cleaned = root.path().join("cleaned");
+    let output = in_its_own_console("the_interrupt_probe", &cleaned);
+    assert_eq!(output.status.code(), Some(130), "{output:?}");
+    assert!(cleaned.exists(), "{output:?}");
+}
+
+/// Not a test of its own: the one above runs it; without [`PROBE`], nothing.
+#[cfg(windows)]
+#[test]
+fn the_interrupt_probe() {
+    use windows_sys::Win32::System::Console::{CTRL_C_EVENT, GenerateConsoleCtrlEvent, SetConsoleCtrlHandler};
+    let Some(cleaned) = std::env::var_os(PROBE) else {
+        return;
+    };
+    // a process that inherits an ignored Ctrl-C never gets one
+    // SAFETY: the call takes no pointer.
+    assert_ne!(unsafe { SetConsoleCtrlHandler(None, 0) }, 0);
+    super::pair::on_interrupt(Box::new(move || {
+        std::thread::sleep(Duration::from_millis(200));
+        std::fs::write(&cleaned, "").unwrap();
+    }))
+    .unwrap();
+    // SAFETY: the call takes no pointer; group 0 is this console's processes.
+    assert_ne!(unsafe { GenerateConsoleCtrlEvent(CTRL_C_EVENT, 0) }, 0);
+    std::thread::sleep(Duration::from_secs(30));
+    panic!("Ctrl-C did not end the process");
+}
+
+#[cfg(windows)]
+#[test]
+fn a_terminal_drops_what_was_typed_and_keeps_what_comes_after() {
+    let output = in_its_own_console("the_typed_answer_probe", std::path::Path::new("unused"));
     let printed = String::from_utf8_lossy(&output.stdout);
     assert!(output.status.success(), "{output:?}");
     assert!(printed.contains("the typed answer probe ran"), "{printed}");
 }
 
-/// Not a test of its own: the one above runs it; without [`TYPED_ANSWER_PROBE`], nothing.
+/// Not a test of its own: the one above runs it; without [`PROBE`], nothing.
 #[cfg(windows)]
 #[test]
 fn the_typed_answer_probe() {
     use std::os::windows::io::AsRawHandle as _;
     use windows_sys::Win32::System::Console::{INPUT_RECORD, KEY_EVENT, WriteConsoleInputW};
-    if std::env::var_os(TYPED_ANSWER_PROBE).is_none() {
+    if std::env::var_os(PROBE).is_none() {
         return;
     }
     let console = || {
@@ -642,7 +679,9 @@ fn no_code_shows_where_its_login_could_do_more_or_a_phone_could_not_log_in() {
             ..SSHD
         }),
         "no pairing code: sshd did not report me's settings for port 2222, which pairing needs to confirm the code's \
-         login can run only its own command: /etc/ssh/sshd_config.d/50-cloud-init.conf: Permission denied"
+         login can run only its own command: /etc/ssh/sshd_config.d/50-cloud-init.conf: Permission denied; run `sshd -G \
+         -T -C user=me,lport=2222` with administrator rights, write what it prints to a file, and name that file with \
+         --sshd-config"
     );
     assert_eq!(
         host.refusal(Sshd {
@@ -651,6 +690,33 @@ fn no_code_shows_where_its_login_could_do_more_or_a_phone_could_not_log_in() {
         }),
         "no pairing code: no ssh server answered at box.ts.net port 2222"
     );
+}
+
+#[test]
+fn a_default_address_that_is_a_bare_name_comes_with_a_way_out() {
+    let hint = "If the phone cannot find box, run this again with --address and an IP address of this host.";
+    for (arguments, name, hinted) in [
+        (&[][..], "box.", true),
+        (&[][..], "box.ts.net.", false),
+        (&["--address", "box"][..], "box.", false),
+    ] {
+        let host = Host::new();
+        let identity = host.identity(SSHD).running(move |argv| match argv[0].as_str() {
+            "tailscale" => printed(&json!({"Self": {"DNSName": name}}).to_string()),
+            _ => SSHD.answer(argv),
+        });
+        let scene = Scene {
+            arguments,
+            during_wait: &|clock| clock.set(START + LIFETIME),
+            answer: &|_| None,
+        };
+        let (lines, _) = host.pair_with(identity, &scene, &|_| Ok(()));
+        assert_eq!(
+            lines.iter().any(|line| line == hint),
+            hinted,
+            "{arguments:?} {name}: {lines:?}"
+        );
+    }
 }
 
 #[test]

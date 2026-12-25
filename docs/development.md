@@ -1718,16 +1718,22 @@ released phone app reads the code yet, and `phone pair` says so. Until an app do
 - The line of a phone starts with `restrict,pty` and lets the phone forward ports of the host itself only. `phone upgrade
   --key KEY` gives these options to the line of an older version. The phone app runs it.
 - A change keeps each byte of the lines that ngterm did not write. All writers take a lock (`authorized_keys.ngterm-lock`)
-  and replace the file by a rename. A key that is also on the line of another program is refused.
+  and replace the file by a rename. If another program changed the file after the read, the change is refused. A key that
+  is also on the line of another program is refused.
 - No code shows if sshd reads another keys file, runs a `ForceCommand`, permits tunnels, or does not report the settings
   of the user. The report takes OpenSSH 9.3 (`sshd -G`). `--sshd`, `--sshd-config`, `--address` and `--port` name an sshd
   that is not the system's.
+- The user must also be able to read sshd's config. Fedora, RHEL and openSUSE Tumbleweed let only root read it, so
+  `phone pair` refuses there and prints the `sshd -G -T -C …` command to run as root. Write its output to a file and
+  give that file to `--sshd-config`. If sshd does not use port 22, give `--port` in both runs. Make the file again after
+  each change of sshd's config.
 - On Windows the logins of an administrator read `%ProgramData%\ssh\administrators_authorized_keys`, so the command edits
   that file and must run elevated. It gives the file to SYSTEM and the administrators alone, as sshd demands. sshd runs
   the redeem command through `cmd.exe` or PowerShell, and the two quote in different ways. Thus the line holds the path of
   `ngtermctl` with no quotes, in its short (8.3) form if it has a space. With no short form there is no code. Bash as
   the `DefaultShell` of sshd does not work.
-- `NGTERM_SSH_FIXTURE=DIR` gives the commands `DIR` in place of the home and of sshd's directory. It is for tests:
+- `NGTERM_SSH_FIXTURE=DIR` gives the commands `DIR` in place of the home and of sshd's directory. A relative `DIR` is
+  under the working directory. It is for tests:
   `conformance/tests/cli/test_phone_cli.py` pairs a phone with a private sshd there.
 
 ## Android

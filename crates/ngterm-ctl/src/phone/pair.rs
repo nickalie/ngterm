@@ -178,6 +178,12 @@ impl Pair {
             "It connects to {} port {} as {}.",
             code.host, code.port, code.user
         ));
+        if self.address.is_none() && !code.host.contains(['.', ':']) {
+            output(format!(
+                "If the phone cannot find {}, run this again with --address and an IP address of this host.",
+                code.host
+            ));
+        }
         output(format!(
             "The first phone to scan it before {} uses it up and waits for you to confirm it here. Ctrl-C cancels it.",
             clock(invite.expires)
@@ -348,7 +354,9 @@ fn on_interrupt(cleanup: Cleanup) -> std::io::Result<()> {
 }
 
 #[cfg(windows)]
-use console::{discard_typed, on_interrupt};
+use console::discard_typed;
+#[cfg(windows)]
+pub(super) use console::on_interrupt;
 
 #[cfg(windows)]
 mod console {
@@ -375,7 +383,7 @@ mod console {
     }
 
     /// See the Unix form.
-    pub(super) fn on_interrupt(cleanup: Cleanup) -> std::io::Result<()> {
+    pub(in crate::phone) fn on_interrupt(cleanup: Cleanup) -> std::io::Result<()> {
         let _ = CLEANUP.set(cleanup);
         // SAFETY: the handler is a valid function for the process's whole life.
         if unsafe { SetConsoleCtrlHandler(Some(interrupted), TRUE) } == FALSE {
