@@ -110,7 +110,7 @@ pub(super) fn replace(target: &Path, bytes: &[u8]) -> Result<(), Failure> {
         .keep()
         .map_err(|failed| io("write beside", target, &failed.error))?;
     drop(file);
-    // not `persist`: on Windows only std's rename replaces a file that a reader has open
+    // not `persist`: on Windows only std's rename replaces a file that a reader opened with delete sharing
     fs::rename(&path, target).map_err(|error| {
         let _ = fs::remove_file(&path);
         io("replace", target, &error)

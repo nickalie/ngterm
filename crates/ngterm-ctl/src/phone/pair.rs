@@ -104,11 +104,16 @@ impl Pair {
     pub(super) fn execute(&self, identity: HostIdentity, phones: AuthorizedPhones) -> Result<(), Failure> {
         use std::io::IsTerminal as _;
         let stdin = std::io::stdin();
-        if !stdin.is_terminal() || discard_typed(&stdin).is_err() {
+        if !stdin.is_terminal() {
             return Err(Failure::Local(
                 "phone pair asks you to confirm the phone, so it needs a terminal".to_owned(),
             ));
         }
+        discard_typed(&stdin).map_err(|error| {
+            Failure::Local(format!(
+                "phone pair cannot drop what was typed in this terminal ({error}); run it in another one"
+            ))
+        })?;
         #[cfg(windows)]
         console::draw_escapes();
         let context = Context {
@@ -227,11 +232,11 @@ fn wait_for_phone(
 fn confirm(pending: &PendingPhone, context: &Context<'_>, output: &mut dyn FnMut(String)) -> Result<(), Failure> {
     let name = &pending.name;
     let (first, last) = pending.digits.split_at(3);
-    // an answer counts only from a user who could see the digits
-    (context.discard_typed)().map_err(|error| Failure::Local(format!("cannot ask to confirm {name}: {error}")))?;
     output(format!(
         "{name} asks to pair. Check that the phone shows {first} {last}."
     ));
+    // after the digits, not before: a stopped terminal takes keys while it holds the digits back
+    (context.discard_typed)().map_err(|error| Failure::Local(format!("cannot ask to confirm {name}: {error}")))?;
     output(format!(
         "Add it? Type y and Return to add it; any other answer declines (until {}):",
         clock(pending.expires)
@@ -327,7 +332,9 @@ fn on_interrupt(cleanup: Cleanup) -> std::io::Result<()> {
 }
 
 #[cfg(windows)]
-use console::{discard_typed, on_interrupt};
+pub(super) use console::discard_typed;
+#[cfg(windows)]
+use console::on_interrupt;
 
 #[cfg(windows)]
 mod console {
@@ -364,7 +371,7 @@ mod console {
     }
 
     /// See the Unix form.
-    pub(super) fn discard_typed(terminal: &impl AsHandle) -> std::io::Result<()> {
+    pub(in crate::phone) fn discard_typed(terminal: &impl AsHandle) -> std::io::Result<()> {
         // SAFETY: the handle is borrowed, so it is open for the call, which fails for one that is no console.
         if unsafe { FlushConsoleInputBuffer(terminal.as_handle().as_raw_handle()) } == FALSE {
             return Err(std::io::Error::last_os_error());

@@ -10,9 +10,7 @@ use ngterm_core::phones::{PairingCode, PairingInvite};
 use ngterm_core::remote::tree::RemoteCommandResult;
 use uuid::Uuid;
 
-#[cfg(unix)]
-use super::pair::discard_typed;
-use super::pair::{Context, read_answer, terminal_qr};
+use super::pair::{Context, discard_typed, read_answer, terminal_qr};
 use super::redeem::{Clock, read_request};
 use super::*;
 use crate::{Command, Ngtermctl};
@@ -157,15 +155,26 @@ impl Host {
         scene: &Scene<'_>,
         interrupted: &dyn Fn(Box<dyn Fn() + Send + Sync>) -> std::io::Result<()>,
     ) -> (Vec<String>, Result<(), String>) {
-        self.pair_discarding(identity, scene, interrupted, &|| Ok(()))
+        self.pair_in(identity, scene, interrupted, &|| Ok(()), &|_| {})
     }
 
-    fn pair_discarding(
+    /// A pairing with `shown` run as each line goes to the terminal.
+    fn pair_typing(
+        &self,
+        scene: &Scene<'_>,
+        discard_typed: &dyn Fn() -> std::io::Result<()>,
+        shown: &dyn Fn(&str),
+    ) -> (Vec<String>, Result<(), String>) {
+        self.pair_in(self.identity(SSHD), scene, &|_| Ok(()), discard_typed, shown)
+    }
+
+    fn pair_in(
         &self,
         identity: HostIdentity,
         scene: &Scene<'_>,
         interrupted: &dyn Fn(Box<dyn Fn() + Send + Sync>) -> std::io::Result<()>,
         discard_typed: &dyn Fn() -> std::io::Result<()>,
+        shown: &dyn Fn(&str),
     ) -> (Vec<String>, Result<(), String>) {
         let clock = Cell::new(START);
         let context = Context {
@@ -179,7 +188,10 @@ impl Host {
             answer: scene.answer,
         };
         let mut lines = Vec::new();
-        let result = pair(scene.arguments).pair(&context, &mut |line| lines.push(line));
+        let result = pair(scene.arguments).pair(&context, &mut |line| {
+            shown(&line);
+            lines.push(line);
+        });
         (lines, result.map_err(message))
     }
 
@@ -309,22 +321,25 @@ fn a_decline_and_no_answer_add_nothing() {
 }
 
 #[test]
-fn an_answer_typed_before_the_question_does_not_count() {
+fn an_answer_typed_before_the_digits_show_does_not_count() {
     let host = Host::new();
     let typed = RefCell::new(None);
     let scene = Scene {
         arguments: &[],
-        during_wait: &|clock| {
-            typed.replace(Some("y".to_owned()));
-            host.ask(host.invite_id(), KEY, "Pocket", clock.get());
-        },
+        during_wait: &|clock| host.ask(host.invite_id(), KEY, "Pocket", clock.get()),
         answer: &|_| typed.take(),
+    };
+    // the terminal takes the keys while it still holds the digits back
+    let shown = |line: &str| {
+        if line.contains("482 913") {
+            typed.replace(Some("y".to_owned()));
+        }
     };
     let discard = || {
         typed.take();
         Ok(())
     };
-    let (lines, result) = host.pair_discarding(host.identity(SSHD), &scene, &|_| Ok(()), &discard);
+    let (lines, result) = host.pair_typing(&scene, &discard, &shown);
     assert_eq!(
         (lines.last().unwrap().as_str(), result),
         ("no answer: Pocket was not added", Ok(()))
@@ -332,47 +347,109 @@ fn an_answer_typed_before_the_question_does_not_count() {
     assert_eq!(host.text(), "");
 
     let fails = || Err(std::io::Error::other("no console"));
-    let (_, result) = host.pair_discarding(host.identity(SSHD), &scene, &|_| Ok(()), &fails);
+    let (_, result) = host.pair_typing(&scene, &fails, &shown);
     assert_eq!(result, Err("cannot ask to confirm Pocket: no console".to_owned()));
     assert_eq!(host.text(), "");
+}
+
+/// `press` types a key and Return at `terminal`, and returns when a read can take them.
+fn drops_only_what_was_typed_before(terminal: std::fs::File, press: &dyn Fn(u8)) {
+    press(b'y');
+    discard_typed(&terminal).unwrap();
+    press(b'n');
+    let answer = read_answer(terminal, Duration::from_secs(10));
+    assert_eq!(answer.as_deref().map(str::trim_end), Some("n"));
+}
+
+#[test]
+fn an_input_that_is_no_terminal_drops_nothing() {
+    assert!(discard_typed(&tempfile::tempfile().unwrap()).is_err());
 }
 
 #[cfg(unix)]
 #[test]
 fn a_terminal_drops_what_was_typed_and_keeps_what_comes_after() {
     use std::io::Write as _;
-    use std::os::fd::{AsRawFd as _, FromRawFd as _};
+    use std::os::fd::AsRawFd as _;
 
-    let (mut master, mut slave) = (-1, -1);
-    // SAFETY: both descriptors are writable locals, and the optional name, modes and size are null.
-    let opened = unsafe {
-        libc::openpty(
-            &raw mut master,
-            &raw mut slave,
-            std::ptr::null_mut(),
-            std::ptr::null_mut(),
-            std::ptr::null_mut(),
-        )
+    let (keyboard, terminal) = crate::local::stdin_probe::terminal();
+    let keyboard = std::fs::File::from(keyboard);
+    let input = terminal.as_raw_fd();
+    drops_only_what_was_typed_before(terminal.into(), &|key| {
+        (&keyboard).write_all(&[key, b'\n']).unwrap();
+        let mut readable = libc::pollfd {
+            fd: input,
+            events: libc::POLLIN,
+            revents: 0,
+        };
+        // SAFETY: the one entry is a live local.
+        assert_eq!(unsafe { libc::poll(&raw mut readable, 1, 10_000) }, 1);
+    });
+}
+
+/// Set in the environment of [`the_typed_answer_probe`]'s process.
+#[cfg(windows)]
+const TYPED_ANSWER_PROBE: &str = "NGTERMCTL_TEST_TYPED_ANSWER_PROBE";
+
+/// In a copy of this binary in a console of its own, since the console is the process's.
+#[cfg(windows)]
+#[test]
+fn a_terminal_drops_what_was_typed_and_keeps_what_comes_after() {
+    use std::os::windows::process::CommandExt as _;
+    use windows_sys::Win32::System::Threading::CREATE_NEW_CONSOLE;
+    let output = std::process::Command::new(std::env::current_exe().unwrap())
+        .args([
+            "phone::tests::the_typed_answer_probe",
+            "--exact",
+            "--nocapture",
+            "--test-threads=1",
+        ])
+        .env(TYPED_ANSWER_PROBE, "1")
+        .creation_flags(CREATE_NEW_CONSOLE)
+        .stdin(std::process::Stdio::null())
+        .output()
+        .unwrap();
+    let printed = String::from_utf8_lossy(&output.stdout);
+    assert!(output.status.success(), "{output:?}");
+    assert!(printed.contains("the typed answer probe ran"), "{printed}");
+}
+
+/// Not a test of its own: the one above runs it; without [`TYPED_ANSWER_PROBE`], nothing.
+#[cfg(windows)]
+#[test]
+fn the_typed_answer_probe() {
+    use std::os::windows::io::AsRawHandle as _;
+    use windows_sys::Win32::System::Console::{INPUT_RECORD, KEY_EVENT, WriteConsoleInputW};
+    if std::env::var_os(TYPED_ANSWER_PROBE).is_none() {
+        return;
+    }
+    let console = || {
+        std::fs::OpenOptions::new()
+            .read(true)
+            .write(true)
+            .open("CONIN$")
+            .unwrap()
     };
-    assert_eq!(opened, 0);
-    // SAFETY: `openpty` gave this descriptor to this process alone.
-    let mut keyboard = unsafe { std::fs::File::from_raw_fd(master) };
-    // SAFETY: as above.
-    let terminal = unsafe { std::fs::File::from_raw_fd(slave) };
-
-    keyboard.write_all(b"y\n").unwrap();
-    let mut readable = libc::pollfd {
-        fd: terminal.as_raw_fd(),
-        events: libc::POLLIN,
-        revents: 0,
-    };
-    // SAFETY: the one entry is a live local.
-    assert_eq!(unsafe { libc::poll(&raw mut readable, 1, 10_000) }, 1);
-    discard_typed(&terminal).unwrap();
-    keyboard.write_all(b"n\n").unwrap();
-    assert_eq!(read_answer(terminal, Duration::from_secs(10)).as_deref(), Some("n"));
-
-    assert!(discard_typed(&tempfile::tempfile().unwrap()).is_err());
+    let keyboard = console();
+    drops_only_what_was_typed_before(console(), &|key| {
+        let records = [key, b'\r'].map(|key| {
+            let mut record = INPUT_RECORD {
+                EventType: u16::try_from(KEY_EVENT).unwrap(),
+                ..INPUT_RECORD::default()
+            };
+            record.Event.KeyEvent.bKeyDown = 1;
+            record.Event.KeyEvent.wRepeatCount = 1;
+            record.Event.KeyEvent.wVirtualKeyCode = u16::from(key.to_ascii_uppercase());
+            record.Event.KeyEvent.uChar.UnicodeChar = u16::from(key);
+            record
+        });
+        let mut written = 0;
+        // SAFETY: the handle is the console's input, `records` two live records and `written` a writable `u32`.
+        let ok = unsafe { WriteConsoleInputW(keyboard.as_raw_handle(), records.as_ptr(), 2, &raw mut written) };
+        assert_ne!(ok, 0);
+        assert_eq!(written, 2);
+    });
+    println!("the typed answer probe ran");
 }
 
 #[test]
