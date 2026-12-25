@@ -146,6 +146,8 @@ mod tests {
             headless: Some(true),
             versions: Some(CatalogVersions {
                 live: None,
+                status_since: None,
+                windows: None,
                 server: "0.2.0".to_owned(),
                 protocol: 1,
                 catalog: 1,
@@ -173,6 +175,8 @@ mod tests {
     fn mac_catalog_and_updates_ride_after_versions_and_are_omitted_when_absent() {
         let versions = CatalogVersions {
             live: None,
+            status_since: None,
+            windows: None,
             server: "0.2.0".to_owned(),
             protocol: 1,
             catalog: 1,

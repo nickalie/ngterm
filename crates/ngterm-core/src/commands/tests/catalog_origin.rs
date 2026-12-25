@@ -14,6 +14,7 @@ use super::catalog_receipts::receipt_of;
 use super::catalog_served::{Wire, adopt, entry};
 use super::live::{Live, live_with};
 use super::{answered_id, args, wire};
+use crate::catalog::Feed;
 use crate::catalog::frames::{CatalogChange, CatalogFrame, Lifecycle};
 use crate::catalog::operations::outcome;
 use crate::commands::panes::PaneReport;
@@ -26,14 +27,14 @@ use crate::{CoreTask, Dispatched, ProcessHost};
 const HOST: &str = "box";
 
 /// A Live desktop core serving its windows, its first session's left pane running.
-fn origin(extra: usize) -> Live {
+pub(super) fn origin(extra: usize) -> Live {
     let mut live = live_with(extra, RestoreMode::Live);
     live.fixture.core.serve_origin_windows(HOST.to_owned(), None);
     run(&live, live.left);
     live
 }
 
-fn run(live: &Live, pane: Uuid) {
+pub(super) fn run(live: &Live, pane: Uuid) {
     live.host.insert(daemon_name(pane), "");
 }
 
@@ -135,7 +136,11 @@ fn a_listed_row_whose_pane_stops_keeps_it_held_and_ends() {
     // the pane stops at a held exit, which rereads the panes on the next commit
     let _ = live.fixture.core.pane_held(live.session, &wire(live.left));
     let _ = live.fixture.core.commit();
-    let snapshot = live.fixture.core.origin_source(live.fixture.window).unwrap();
+    let snapshot = live
+        .fixture
+        .core
+        .origin_source(live.fixture.window, Feed::Plain)
+        .unwrap();
     let row = entry(&snapshot, live.session);
     assert_eq!(row.panes[0].held, Some(true));
     assert_eq!(row.fields.lifecycle, Lifecycle::Ended);
@@ -443,7 +448,7 @@ fn a_windows_recent_closed_lists_and_clears_only_its_own_entries() {
     let items = live.fixture.core.library().recent_closed_items();
     let windows: Vec<_> = items.iter().map(|item| item.window).collect();
     assert_eq!(windows, [Some(other), Some(window)]);
-    let snapshot = live.fixture.core.origin_source(window).unwrap();
+    let snapshot = live.fixture.core.origin_source(window, Feed::Plain).unwrap();
     assert_eq!(snapshot.recent.as_ref().map(Vec::len), Some(1));
 
     let clear = operate(
@@ -496,6 +501,8 @@ fn version_advertises_the_window_catalog_and_whether_live_sessions_run() {
     let version = live.fixture.send(Command::Version, None, Args::default());
     let result = version.result.unwrap();
     assert_eq!(result["macCatalog"]["live"], serde_json::json!(true));
+    assert_eq!(result["macCatalog"]["statusSince"], serde_json::json!(true));
+    assert_eq!(result["macCatalog"]["windows"], serde_json::json!(true));
     assert!(result.get("versions").is_none());
 
     let mut off = live_with(0, RestoreMode::None);
@@ -552,7 +559,7 @@ fn a_restarting_pane_stays_running_and_a_confirmed_one_is_listed_at_once() {
     let restart = live.fixture.core.live.restart_holds.hold(live.left);
     live.fixture.core.request_origin_read();
     let held = |live: &mut Live| {
-        let snapshot = live.fixture.core.origin_source(window).unwrap();
+        let snapshot = live.fixture.core.origin_source(window, Feed::Plain).unwrap();
         entry(&snapshot, live.session).panes[0].held
     };
     assert_eq!(held(&mut live), None, "the restart holds the pane running");
@@ -580,7 +587,11 @@ fn a_running_scratch_is_listed_and_pins_the_rows_operations() {
         .live_scratch_identity = Some(scratch);
     run(&live, scratch);
     live.fixture.core.request_origin_read();
-    let snapshot = live.fixture.core.origin_source(live.fixture.window).unwrap();
+    let snapshot = live
+        .fixture
+        .core
+        .origin_source(live.fixture.window, Feed::Plain)
+        .unwrap();
     let listed = entry(&snapshot, live.session)
         .fields
         .scratch
@@ -678,7 +689,11 @@ fn a_viewers_new_session_is_applied_once_its_pane_runs() {
     let response = resumed.finish_now(&mut live.fixture.core);
     assert_eq!(outcome_of(&response).as_deref(), Some(outcome::APPLIED), "{response:?}");
     assert_eq!(answered_id(&response), Some(made));
-    let listed = live.fixture.core.origin_source(live.fixture.window).unwrap();
+    let listed = live
+        .fixture
+        .core
+        .origin_source(live.fixture.window, Feed::Plain)
+        .unwrap();
     assert!(listed.session(made).is_some());
 }
 
@@ -720,10 +735,10 @@ fn a_viewers_new_session_whose_pane_never_runs_is_a_noop() {
     assert_eq!(outcome_of(&made).as_deref(), Some(outcome::NOOP));
 }
 
-type Posted = Arc<Mutex<Vec<CoreTask>>>;
+pub(super) type Posted = Arc<Mutex<Vec<CoreTask>>>;
 
 /// Gives the core a way back onto the main loop that queues each task, so a read runs on its worker.
-fn posting(live: &mut Live) -> Posted {
+pub(super) fn posting(live: &mut Live) -> Posted {
     let posted: Posted = Arc::default();
     let queue = Arc::clone(&posted);
     live.fixture.core.set_process_host(ProcessHost {
@@ -737,7 +752,7 @@ fn posting(live: &mut Live) -> Posted {
 }
 
 /// Runs the tasks the worker posted, waiting for the first.
-fn land(live: &mut Live, posted: &Posted) {
+pub(super) fn land(live: &mut Live, posted: &Posted) {
     let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
     while posted.lock().unwrap().is_empty() {
         assert!(std::time::Instant::now() < deadline, "no read landed");
@@ -765,7 +780,11 @@ fn reads_of_the_running_panes_land_through_the_main_loop() {
     live.fixture.core.origin_panes_changed();
     let _ = live.fixture.core.commit();
     let listed = |live: &mut Live| {
-        let snapshot = live.fixture.core.origin_source(live.fixture.window).unwrap();
+        let snapshot = live
+            .fixture
+            .core
+            .origin_source(live.fixture.window, Feed::Plain)
+            .unwrap();
         snapshot.session(waiting).is_some()
     };
     assert!(!listed(&mut live), "the commit did not read in place");
@@ -1007,7 +1026,11 @@ fn a_listed_rows_lost_last_pane_is_held() {
     assert!(entry(&stream.snapshot(), live.session).panes[0].held.is_none());
     let _ = live.fixture.core.pane_lost(live.session, &wire(live.left));
     let _ = live.fixture.core.commit();
-    let snapshot = live.fixture.core.origin_source(live.fixture.window).unwrap();
+    let snapshot = live
+        .fixture
+        .core
+        .origin_source(live.fixture.window, Feed::Plain)
+        .unwrap();
     assert_eq!(entry(&snapshot, live.session).panes[0].held, Some(true));
 }
 
@@ -1041,7 +1064,11 @@ fn the_end_of_a_restart_rereads_the_panes() {
     }
     let _ = ngterm_host::SessionHost::kill(&*live.host, &daemon, true);
     let _ = live.fixture.core.commit();
-    let snapshot = live.fixture.core.origin_source(live.fixture.window).unwrap();
+    let snapshot = live
+        .fixture
+        .core
+        .origin_source(live.fixture.window, Feed::Plain)
+        .unwrap();
     assert_eq!(entry(&snapshot, live.session).panes[0].held, Some(true));
 }
 
@@ -1071,6 +1098,10 @@ fn a_pane_confirmed_during_a_read_stays_running() {
     let _ = live.fixture.core.request_origin_read();
     live.fixture.core.publish_respawn(live.session, daemon);
     land(&mut live, &posted);
-    let snapshot = live.fixture.core.origin_source(live.fixture.window).unwrap();
+    let snapshot = live
+        .fixture
+        .core
+        .origin_source(live.fixture.window, Feed::Plain)
+        .unwrap();
     assert_eq!(entry(&snapshot, live.session).panes[0].held, None);
 }

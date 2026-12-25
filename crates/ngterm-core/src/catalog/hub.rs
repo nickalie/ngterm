@@ -37,12 +37,15 @@ pub enum CloseReason {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum SubscribeError {
     UnsupportedVersion(i64),
+    /// The catalog went before the hello reached it.
+    NotServed,
 }
 
 impl fmt::Display for SubscribeError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
             Self::UnsupportedVersion(version) => write!(f, "unsupported catalog version {version}"),
+            Self::NotServed => f.write_str("the catalog is not served"),
         }
     }
 }
@@ -226,8 +229,7 @@ impl CatalogHub {
             version: hello.version.min(frames::VERSION),
             epoch: Some(self.epoch.clone()),
             versions: Some(versions),
-            page_rows: None,
-            window: None,
+            ..CatalogHello::default()
         };
         let Ok(snapshot) = frames::snapshot_frames(&state) else {
             self.drop_subscriber(id, CloseReason::Unsendable);

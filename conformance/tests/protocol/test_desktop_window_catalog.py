@@ -6,6 +6,7 @@ which the suite excludes, so the stream is driven here over the socket as a view
 import re
 
 import pytest
+from agterm_conformance import clock
 from agterm_conformance.client import NoResponse
 from agterm_conformance.match import active_session_id, assert_ok, find_session, session_ids, window_ids
 from agterm_conformance.plugin import Ctl
@@ -215,3 +216,119 @@ def test_a_receipt_outlives_an_app_restart(launch):
 
     looked_up = assert_ok(app.request("catalog.op", "t13-kept", window=window))["receipt"]
     assert (looked_up["opID"], looked_up["outcome"]) == ("t13-kept", "applied"), looked_up
+
+
+def _all_windows(stream):
+    """Opens `stream` for every window; the answer's versions and the window list."""
+    stream.send({"kind": "hello", "hello": {"version": 1, "windows": True}})
+    hello = stream.read()
+    assert hello["kind"] == "hello", hello
+    listed = _next(stream, lambda frame: frame["kind"] == "catalog.windows")
+    return hello["hello"], _names(listed)
+
+
+def _next(stream, wanted, timeout=30):
+    """The next frame `wanted` accepts; the pings are acked on the way, each where it came from."""
+    deadline = clock.monotonic() + timeout
+    seen = []
+    while (remaining := deadline - clock.monotonic()) > 0:
+        frame = stream.read(remaining)
+        if wanted(frame):
+            return frame
+        if frame["kind"] == "ping":
+            stream.send({"kind": "ack"})
+        elif frame["kind"] == "catalog.window" and frame["frame"]["kind"] == "ping":
+            stream.send({**frame, "frame": {"kind": "ack"}})
+        seen.append(frame)
+    pytest.fail(f"no such frame within {timeout}s; skipped {seen}")
+
+
+def _names(listed):
+    return {entry["id"].upper(): entry["name"] for entry in listed["windows"]}
+
+
+def _ask(stream, window):
+    """Asks an all-windows stream for `window` with its activity; the window's first frame."""
+    hello = {"kind": "hello", "hello": {"version": 1, "pageRows": True, "activity": True}}
+    stream.send({"kind": "catalog.window", "window": window, "frame": hello})
+    return _from(stream, window)
+
+
+def _from(stream, window, *kinds):
+    """The next frame of `window` on an all-windows stream, of one of `kinds` when given."""
+    def wanted(frame):
+        if frame["kind"] != "catalog.window" or frame["window"].upper() != window.upper():
+            return False
+        return frame["frame"]["kind"] in kinds if kinds else frame["frame"]["kind"] != "ping"
+    return _next(stream, wanted)["frame"]
+
+
+@pytest.mark.since("0.46.0")
+@pytest.mark.covers("catalog.subscribe", "window.new", "window.rename", "window.close", streams=("catalog.subscribe",))
+def test_one_stream_lists_every_window_again_when_one_opens_is_renamed_or_closes(live):
+    first = _window(live)
+    with live.stream("catalog.subscribe") as stream:
+        assert_ok(stream.reply)
+        hello, listed = _all_windows(stream)
+        assert hello["versions"]["windows"] is True and hello["versions"]["statusSince"] is True, hello
+        assert first.upper() in listed, listed
+
+        made = assert_ok(live.request("window.new", name="phone"))["id"]
+        try:
+            _next(stream, lambda f: f["kind"] == "catalog.windows" and _names(f).get(made.upper()) == "phone")
+            assert_ok(live.request("window.rename", made, name="renamed"))
+            _next(stream, lambda f: f["kind"] == "catalog.windows" and _names(f).get(made.upper()) == "renamed")
+            assert_ok(live.request("window.close", made))
+            left = _next(stream, lambda f: f["kind"] == "catalog.windows" and made.upper() not in _names(f))
+            assert first.upper() in _names(left), left
+        finally:
+            assert_ok(live.request("window.delete", made))
+
+
+@pytest.mark.since("0.46.0")
+@pytest.mark.covers("catalog.subscribe", streams=("catalog.subscribe",))
+def test_each_window_asked_for_comes_in_its_wrapper_and_a_refused_one_leaves_the_stream(live, second):
+    first = next(window for window in window_ids(live.request("window.list")) if window != second)
+    unknown = "00000000-0000-4000-8000-000000000000"
+    with live.stream("catalog.subscribe") as stream:
+        assert_ok(stream.reply)
+        _all_windows(stream)
+        refused = _ask(stream, unknown)
+        assert refused["kind"] == "refused" and refused["final"] is True, refused
+        assert re.fullmatch(rf".+ has no window {unknown}", refused["reason"]), refused
+        for window in (first, second):
+            hello = _ask(stream, window)
+            assert hello["kind"] == "hello", hello
+            snapshot = _from(stream, window, "snapshot")["snapshot"]
+            assert snapshot["catalogID"].upper() == window.upper(), snapshot
+            assert snapshot["epoch"] == hello["hello"]["epoch"], snapshot
+
+
+@pytest.mark.since("0.47.0")
+@pytest.mark.covers("catalog.subscribe", "session.status", streams=("catalog.subscribe",))
+def test_a_row_carries_its_activity_and_the_status_look_the_host_shows(launch):
+    app = launch(settings={"restoreMode": "live", "blockedStatusColorHex": "#102030", "blockedStatusShape": "diamond"})
+    window = _window(app)
+    sid = assert_ok(app.request("session.new", window=window))["id"]
+    wait_until(lambda: _listed(app, window, sid))
+    with app.stream("catalog.subscribe") as stream:
+        assert_ok(stream.reply)
+        _all_windows(stream)
+        assert _ask(stream, window)["kind"] == "hello"
+        _from(stream, window, "snapshot")
+
+        def row(status):
+            while True:
+                fields = _from(stream, window, "session.changed")["session"]
+                if fields["id"].upper() == sid.upper() and fields.get("status", {}).get("state") == status:
+                    return fields
+
+        assert_ok(app.request("session.status", sid, status="blocked", blink=True))
+        blocked = row("blocked")
+        look = {key: blocked["status"].get(key) for key in ("color", "shape", "blink")}
+        assert look == {"color": "#102030", "shape": "diamond", "blink": True}, blocked
+        assert_ok(app.request("session.status", sid, status="active", color="#aabbcc", shape="square"))
+        active = row("active")
+        look = {key: active["status"].get(key) for key in ("color", "shape", "blink")}
+        assert look == {"color": "#aabbcc", "shape": "square", "blink": None}, active
+        assert active["statusSince"] >= blocked["statusSince"], (blocked, active)

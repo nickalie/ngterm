@@ -254,7 +254,7 @@ impl CatalogStream {
                 }
             }
             CatalogFrame::Ping => received.reply = Some(CatalogFrame::Ack),
-            CatalogFrame::Ack => {}
+            CatalogFrame::Ack | CatalogFrame::Windows(_) | CatalogFrame::Window { .. } => {}
         }
         received
     }

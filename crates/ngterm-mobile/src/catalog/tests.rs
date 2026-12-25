@@ -30,6 +30,8 @@ pub(crate) fn versions() -> CatalogVersions {
         protocol: 1,
         catalog: 1,
         live: None,
+        status_since: None,
+        windows: None,
     }
 }
 
@@ -64,6 +66,10 @@ pub(crate) fn fields(n: u128, name: &str, parent: Option<u128>, primary: Uuid) -
         flagged: None,
         tint: None,
         tint_on: None,
+        context: None,
+        status: None,
+        status_since: None,
+        question: None,
     }
 }
 
@@ -125,11 +131,10 @@ pub(crate) fn workspace(n: u128, name: &str, sessions: Vec<CatalogSession>) -> C
 
 fn hello(versions: Option<CatalogVersions>) -> CatalogFrame {
     CatalogFrame::Hello(CatalogHello {
-        window: None,
         version: 1,
         epoch: Some(EPOCH.to_owned()),
         versions,
-        page_rows: None,
+        ..CatalogHello::default()
     })
 }
 

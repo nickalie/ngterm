@@ -30,6 +30,8 @@ pub(super) struct ParkedHello {
     serial: u64,
     wanted: u64,
     hello: CatalogHello,
+    /// The window an all-windows stream's viewer asked for.
+    wrapped: Option<Uuid>,
 }
 
 impl Core {
@@ -111,10 +113,18 @@ impl Core {
         self.catalog.origin.as_ref().is_some_and(|origin| origin.read_ok)
     }
 
-    /// Holds stream `serial`'s hello until the read counted `wanted` lands.
-    pub(super) fn park_origin_hello(&mut self, serial: u64, wanted: u64, hello: CatalogHello) {
+    /// Holds stream `serial`'s hello until the read counted `wanted` lands, in place of an earlier one still held.
+    pub(super) fn park_origin_hello(&mut self, serial: u64, wanted: u64, hello: CatalogHello, wrapped: Option<Uuid>) {
         if let Some(origin) = self.catalog.origin.as_mut() {
-            origin.parked.push(ParkedHello { serial, wanted, hello });
+            origin
+                .parked
+                .retain(|parked| (parked.serial, parked.wrapped) != (serial, wrapped));
+            origin.parked.push(ParkedHello {
+                serial,
+                wanted,
+                hello,
+                wrapped,
+            });
         }
     }
 
@@ -129,7 +139,7 @@ impl Core {
         origin.parked = waiting;
         for parked in ready {
             if let Some(channel) = self.catalog_stream_channel(parked.serial) {
-                self.serve_origin_hello(parked.serial, &channel, &parked.hello);
+                self.serve_origin_hello(parked.serial, &channel, &parked.hello, parked.wrapped);
             }
         }
     }

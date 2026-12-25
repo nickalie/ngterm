@@ -84,8 +84,7 @@ fn every_frame_round_trips() {
             version: 1,
             epoch: Some("e1".to_owned()),
             versions: Some(fixture::versions()),
-            page_rows: None,
-            window: None,
+            ..CatalogHello::default()
         }),
         CatalogFrame::Ping,
         CatalogFrame::Ack,
@@ -470,4 +469,144 @@ fn a_refusal_carries_its_kind_and_no_position() {
     let json: serde_json::Value = serde_json::from_slice(&line[..line.len() - 1]).unwrap();
     assert_eq!(json["kind"], "refused");
     assert!(json.get("epoch").is_none() && json.get("rev").is_none(), "{json}");
+}
+
+fn asked(message: usize, context: Option<&str>) -> CatalogSession {
+    let ask = serde_json::json!({
+        "id": "q", "title": "Pick", "message": "m".repeat(message), "style": "terminal", "align": "left",
+        "buttons": [{"id": "send", "label": "Send"}], "owner": 0,
+    });
+    let mut row = session("s");
+    row.fields.question = Some(CatalogQuestion {
+        ask: serde_json::from_value(ask).unwrap(),
+        pane: row.fields.primary,
+        expires: Some(1_700_000_000.5),
+        context: context.map(str::to_owned),
+    });
+    row
+}
+
+/// Upstream's `activityFieldsCrossTheWireAndAnOlderServersFieldsDecodeWithoutThem`.
+#[test]
+fn activity_fields_cross_the_wire_and_an_older_servers_fields_decode_without_them() {
+    let older: CatalogSessionFields =
+        serde_json::from_str(&serde_json::to_string(&session("s").fields).unwrap()).unwrap();
+    assert_eq!(
+        (older.context, older.status, older.status_since, older.question),
+        (None, None, None, None)
+    );
+    let mut row = asked(1, Some("why"));
+    row.fields.context = Some("refactor".to_owned());
+    row.fields.status_since = Some(1_700_000_000.25);
+    row.fields.status = Some(CatalogStatus {
+        state: AgentStatus::Blocked,
+        pane: PresentationPane::Scratch,
+        color: Some("#102030".to_owned()),
+        // a shape a later origin adds
+        shape: Some("hexagram".to_owned()),
+        blink: Some(true),
+    });
+    let frame = CatalogFrame::Delta {
+        epoch: "e1.activity".to_owned(),
+        rev: 1,
+        change: CatalogChange::SessionChanged(row.fields.clone()),
+    };
+    assert_eq!(round_trip(&frame), frame);
+    let value = serde_json::to_value(&row.fields).unwrap();
+    assert_eq!(
+        value["status"],
+        serde_json::json!({"state": "blocked", "pane": "scratch", "color": "#102030", "shape": "hexagram", "blink": true})
+    );
+    assert_eq!(value["statusSince"], serde_json::json!(1_700_000_000.25));
+}
+
+/// The all-windows frames of upstream's `everyFrameRoundTrips`, under upstream's names on the wire.
+#[test]
+fn all_windows_frames_round_trip() {
+    let window = Uuid::new_v4();
+    let hello = CatalogFrame::Hello(CatalogHello {
+        version: 1,
+        activity: Some(true),
+        windows: Some(true),
+        ..CatalogHello::default()
+    });
+    let list = CatalogFrame::Windows(vec![CatalogWindowEntry {
+        id: window,
+        name: "main".to_owned(),
+    }]);
+    let wrapped = CatalogFrame::Window {
+        window,
+        frame: Box::new(CatalogFrame::Delta {
+            epoch: "e1".to_owned(),
+            rev: 4,
+            change: CatalogChange::SessionRemoved(window),
+        }),
+    };
+    for frame in [&hello, &list, &wrapped] {
+        assert_eq!(round_trip(frame), *frame);
+    }
+    let id = window.to_string().to_uppercase();
+    let value = |frame: &CatalogFrame| -> Value { serde_json::from_slice(&encode(frame).unwrap()).unwrap() };
+    assert_eq!(
+        value(&list),
+        serde_json::json!({"kind": "catalog.windows", "windows": [{"id": id, "name": "main"}]})
+    );
+    assert_eq!(
+        value(&wrapped),
+        serde_json::json!({"kind": "catalog.window", "window": id,
+                           "frame": {"kind": "session.removed", "epoch": "e1", "rev": 4, "id": id}})
+    );
+    let bare = format!(r#"{{"kind":"catalog.window","window":"{id}"}}"#);
+    assert_eq!(decode(bare.as_bytes()), Err(malformed("no frame")));
+}
+
+/// Upstream's `statusTimesAreAdvertisedOnlyWhenSetAndOlderVersionsDecodeWithout` and
+/// `everyWindowsFlagIsAdvertisedOnlyWhenSetAndOlderVersionsDecodeWithout`.
+#[test]
+fn status_times_and_all_windows_are_advertised_only_when_set() {
+    let older = serde_json::to_string(&fixture::versions()).unwrap();
+    assert!(!older.contains("statusSince") && !older.contains("windows"), "{older}");
+    let served = CatalogVersions {
+        status_since: Some(true),
+        windows: Some(true),
+        ..fixture::versions()
+    };
+    let value = serde_json::to_value(&served).unwrap();
+    assert_eq!((&value["statusSince"], &value["windows"]), (&true.into(), &true.into()));
+    assert_eq!(serde_json::from_value::<CatalogVersions>(value).unwrap(), served);
+}
+
+/// Upstream's `aQuestionTooBigForOneFrameLosesItsContextThenItself`.
+#[test]
+fn a_question_too_large_for_one_frame_loses_its_context_then_itself() {
+    let wrapped_len = |row: CatalogSession| {
+        let added = CatalogFrame::Delta {
+            epoch: format!("{}.activity", Uuid::nil()),
+            rev: i64::MAX,
+            change: CatalogChange::SessionAdded {
+                session: row,
+                workspace: Uuid::nil(),
+                index: i64::MAX,
+            },
+        };
+        let wrapped = CatalogFrame::Window {
+            window: Uuid::nil(),
+            frame: Box::new(added),
+        };
+        encode(&wrapped).map(|line| line.len())
+    };
+    let room = MAX_FRAME_BYTES - wrapped_len(asked(0, None)).unwrap();
+    let context = "c".repeat(4096);
+
+    let small = asked(0, Some(&context));
+    assert_eq!(small.clone().fitted(), small);
+    let tight = asked(room - 1000, Some(&context)).fitted();
+    let question = tight.fields.question.clone().expect("the question stays");
+    assert_eq!(question.context, None);
+    assert!(wrapped_len(tight).is_ok());
+    let whole = asked(room, None);
+    assert_eq!(whole.clone().fitted(), whole);
+    let gone = asked(room + 1, Some(&context)).fitted();
+    assert_eq!(gone.fields.question, None);
+    assert_eq!(gone.fields.name, "s");
 }

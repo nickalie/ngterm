@@ -92,18 +92,18 @@ pub struct PresentationHello {
 }
 
 /// Serde for a status by its wire spelling.
-mod status_wire {
+pub(crate) mod status_wire {
     use super::{AgentStatus, Deserialize, Deserializer, Serializer, de};
 
     #[expect(
         clippy::trivially_copy_pass_by_ref,
         reason = "serde's `with` hands the field by reference"
     )]
-    pub(super) fn serialize<S: Serializer>(status: &AgentStatus, serializer: S) -> Result<S::Ok, S::Error> {
+    pub(crate) fn serialize<S: Serializer>(status: &AgentStatus, serializer: S) -> Result<S::Ok, S::Error> {
         serializer.serialize_str(status.wire_name())
     }
 
-    pub(super) fn deserialize<'de, D: Deserializer<'de>>(deserializer: D) -> Result<AgentStatus, D::Error> {
+    pub(crate) fn deserialize<'de, D: Deserializer<'de>>(deserializer: D) -> Result<AgentStatus, D::Error> {
         let raw = String::deserialize(deserializer)?;
         AgentStatus::from_wire(&raw).ok_or_else(|| de::Error::custom(format!("unknown status: {raw}")))
     }

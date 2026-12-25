@@ -786,7 +786,11 @@ impl AppStore {
             session.pane_activity.clear();
         }
         let previous = std::mem::replace(&mut session.agent_indicator, indicator);
-        session.status_changed_at = Some(SystemTime::now());
+        let now = Some(SystemTime::now());
+        session.status_changed_at = now;
+        if previous.status != session.agent_indicator.status {
+            session.status_since = now;
+        }
         if previous.status != AgentStatus::Blocked && session.agent_indicator.status == AgentStatus::Blocked {
             session.set_auto_follow_consumed(false);
         }

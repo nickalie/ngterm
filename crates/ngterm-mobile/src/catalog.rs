@@ -305,7 +305,7 @@ impl Mirror {
             CatalogFrame::Refused { reason, r#final: true } => self.refuse(reason),
             CatalogFrame::Refused { reason, r#final: false } => self.connection_lost(reason),
             CatalogFrame::Ping => received.reply = Some(CatalogFrame::Ack),
-            CatalogFrame::Ack => {}
+            CatalogFrame::Ack | CatalogFrame::Windows(_) | CatalogFrame::Window { .. } => {}
         }
         received
     }

@@ -227,6 +227,8 @@ pub struct Session {
     /// When the status was last set, repeats included; wall clock, since `tree` ships it as epoch seconds a client
     /// compares against event timestamps. Never persisted.
     pub status_changed_at: Option<SystemTime>,
+    /// When the status took its value, idle included and repeats left out; `None` is unchanged since launch.
+    pub status_since: Option<SystemTime>,
     /// When the session last became or stopped being its window's selection, on the clock of `status_changed_at`.
     /// Persisted.
     pub last_selected_at: Option<SystemTime>,
@@ -393,6 +395,7 @@ impl Session {
             agent_indicator: AgentIndicator::default(),
             pane_activity: super::status::PaneActivity::default(),
             status_changed_at: None,
+            status_since: None,
             last_selected_at: None,
             auto_follow: FollowMark::Fresh,
             remote_host: seed.remote_host,

@@ -9,10 +9,10 @@ use serde_json::{Map, Value};
 use serde_with::skip_serializing_none;
 use uuid::Uuid;
 
-use crate::model::{SidebarTint, TintPart, TintParts, TintValue};
+use crate::model::{AgentStatus, SidebarTint, TintPart, TintParts, TintValue};
 use crate::persist::upper;
 pub use crate::remote::frames::FrameError;
-use crate::remote::frames::MAX_FRAME_BYTES;
+use crate::remote::frames::{MAX_FRAME_BYTES, PresentationAsk, PresentationPane, status_wire};
 
 /// The catalog stream's version (upstream's `CatalogCodec.version`).
 pub const VERSION: i64 = ngterm_proto::CATALOG_VERSION;
@@ -59,9 +59,50 @@ pub struct CatalogPage {
     pub endpoint: ControlLiveEndpoint,
 }
 
-/// A session without its panes, which travel as their own changes.
+/// A session's agent status, absent while idle: its state, the pane that set it, and the glyph the origin draws for it,
+/// its color and shape resolved there; `None` is the built-in default.
 #[skip_serializing_none]
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct CatalogStatus {
+    #[serde(with = "status_wire")]
+    pub state: AgentStatus,
+    pub pane: PresentationPane,
+    #[serde(default)]
+    pub color: Option<String>,
+    /// A [`crate::model::StatusShape`]'s wire name, kept a string so a shape added later reaches an older viewer as
+    /// unknown instead of failing the frame.
+    #[serde(default)]
+    pub shape: Option<String>,
+    /// `true` or absent.
+    #[serde(default)]
+    pub blink: Option<bool>,
+}
+
+/// An agent's question held for the phone list (upstream's `CatalogQuestion`): the ask, the pane that asked, when it
+/// expires in epoch seconds, and the text around it.
+#[skip_serializing_none]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct CatalogQuestion {
+    pub ask: PresentationAsk,
+    #[serde(serialize_with = "upper::uuid")]
+    pub pane: Uuid,
+    #[serde(default)]
+    pub expires: Option<f64>,
+    #[serde(default)]
+    pub context: Option<String>,
+}
+
+/// One window a desktop app serves on its all-windows stream, listed in the app's window order.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct CatalogWindowEntry {
+    #[serde(serialize_with = "upper::uuid")]
+    pub id: Uuid,
+    pub name: String,
+}
+
+/// A session without its panes, which travel as their own changes.
+#[skip_serializing_none]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct CatalogSessionFields {
     #[serde(serialize_with = "upper::uuid")]
@@ -97,10 +138,20 @@ pub struct CatalogSessionFields {
     pub tint: Option<String>,
     #[serde(default)]
     pub tint_on: Option<Vec<String>>,
+    /// Sent, as every field below, only to a viewer whose hello asked for activity; `None` is also none.
+    #[serde(default)]
+    pub context: Option<String>,
+    #[serde(default)]
+    pub status: Option<CatalogStatus>,
+    /// When the status took its value, idle included, in epoch seconds; `None` is unchanged since the origin started.
+    #[serde(default)]
+    pub status_since: Option<f64>,
+    #[serde(default)]
+    pub question: Option<CatalogQuestion>,
 }
 
 /// A session with its panes, the primary pane first.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(from = "SessionWire")]
 pub struct CatalogSession {
     #[serde(flatten)]
@@ -143,10 +194,44 @@ impl CatalogSession {
             self.panes.insert(0, primary);
         }
     }
+
+    /// The row kept inside one frame, the largest it travels in being its addition wrapped for an all-windows stream:
+    /// without its question's context when the row is too large with it, and without the question when even that is.
+    #[must_use]
+    pub fn fitted(mut self) -> Self {
+        if self.fields.question.is_none() || self.fits_a_frame() {
+            return self;
+        }
+        if let Some(question) = self.fields.question.as_mut() {
+            question.context = None;
+        }
+        if !self.fits_a_frame() {
+            self.fields.question = None;
+        }
+        self
+    }
+
+    fn fits_a_frame(&self) -> bool {
+        let added = CatalogFrame::Delta {
+            // as long as an activity catalog's epoch
+            epoch: format!("{}.activity", Uuid::nil()),
+            rev: i64::MAX,
+            change: CatalogChange::SessionAdded {
+                session: self.clone(),
+                workspace: Uuid::nil(),
+                index: i64::MAX,
+            },
+        };
+        encode(&CatalogFrame::Window {
+            window: Uuid::nil(),
+            frame: Box::new(added),
+        })
+        .is_ok()
+    }
 }
 
 #[skip_serializing_none]
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct CatalogWorkspace {
     #[serde(serialize_with = "upper::uuid")]
@@ -287,6 +372,13 @@ pub struct CatalogHello {
     /// The desktop window a viewer's opening hello subscribes to; `ngterm-headless`'s catalog takes none.
     #[serde(default)]
     pub window: Option<String>,
+    /// Set on a viewer's opening hello to be sent each session's context and status.
+    #[serde(default)]
+    pub activity: Option<bool>,
+    /// Set on a viewer's opening hello to be served every window of a desktop app, each wrapped in
+    /// [`CatalogFrame::Window`].
+    #[serde(default)]
+    pub windows: Option<bool>,
 }
 
 /// One line of the catalog stream. A delta's kind is its change's kind; an unknown kind decodes as
@@ -320,6 +412,13 @@ pub enum CatalogFrame {
     Refused {
         reason: String,
         r#final: bool,
+    },
+    /// The windows an all-windows stream serves; one missing from it has no frames to come.
+    Windows(Vec<CatalogWindowEntry>),
+    /// One window's own catalog frame on an all-windows stream, in either direction.
+    Window {
+        window: Uuid,
+        frame: Box<CatalogFrame>,
     },
     Unknown {
         kind: String,
@@ -386,6 +485,15 @@ impl CatalogFrame {
                 put("reason", reason.as_str().into());
                 put("final", (*r#final).into());
             }
+            Self::Windows(windows) => {
+                put("kind", "catalog.windows".into());
+                put("windows", value_of(windows)?);
+            }
+            Self::Window { window, frame } => {
+                put("kind", "catalog.window".into());
+                put("window", uuid_value(*window));
+                put("frame", Value::Object(frame.object()?));
+            }
             Self::Unknown { kind, epoch, rev } => {
                 put("kind", kind.as_str().into());
                 if let Some(epoch) = epoch {
@@ -418,6 +526,14 @@ impl CatalogFrame {
             "refused" => Self::Refused {
                 reason: field(map, "reason")?,
                 r#final: field(map, "final")?,
+            },
+            "catalog.windows" => Self::Windows(field(map, "windows")?),
+            "catalog.window" => Self::Window {
+                window: field(map, "window")?,
+                frame: match map.get("frame") {
+                    Some(Value::Object(frame)) => Box::new(Self::from_object(frame)?),
+                    _ => return Err(malformed("no frame")),
+                },
             },
             other => match change_of(other, map)? {
                 Some(change) => Self::Delta {
@@ -589,6 +705,15 @@ pub fn snapshot_frames(snapshot: &CatalogSnapshot) -> Result<Vec<CatalogFrame>, 
     if encode(&whole).is_ok() {
         return Ok(vec![whole]);
     }
+    chunk_frames(snapshot)
+}
+
+/// The snapshot as chunks and a commit whatever its size, for a frame a wrapper pushed past the cap.
+///
+/// # Errors
+///
+/// The snapshot cannot be encoded.
+pub fn chunk_frames(snapshot: &CatalogSnapshot) -> Result<Vec<CatalogFrame>, FrameError> {
     let data = serde_json::to_vec(snapshot).map_err(malformed)?;
     let mut frames: Vec<CatalogFrame> = data
         .chunks(CHUNK_BYTES)

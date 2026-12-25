@@ -123,7 +123,7 @@ pub struct Core {
     installed: Option<InstalledSource>,
     capabilities: Vec<String>,
     pub(crate) library: WindowLibrary,
-    settings: AppSettings,
+    pub(crate) settings: AppSettings,
     pub(crate) persistence: Option<LibraryPersistence>,
     /// The app run's event ring, fed by every commit.
     pub(crate) events: ControlEvents,
@@ -903,6 +903,8 @@ impl Core {
             protocol: crate::remote::frames::VERSION,
             catalog: CATALOG_VERSION,
             live: None,
+            status_since: Some(true),
+            windows: None,
         }
     }
 

@@ -434,3 +434,40 @@ def _recent_list(stream, settled, timeout=30):
 def _recent_entry(stream, entry_id):
     recent = _recent_list(stream, lambda recent: any(item["id"] == entry_id for item in recent))
     return next(item for item in recent if item["id"] == entry_id)
+
+
+@pytest.mark.since("0.46.0")
+@pytest.mark.covers("catalog.subscribe", "session.status", streams=("catalog.subscribe",))
+def test_a_status_change_reaches_only_a_viewer_that_asked_for_activity(remote_origin):
+    origin = Ctl(remote_origin.instance)
+    sid = assert_ok(origin.request("session.new"))["id"]
+    with origin.stream("catalog.subscribe") as plain, origin.stream("catalog.subscribe") as watching:
+        plain.send({"kind": "hello", "hello": {"version": 1}})
+        watching.send({"kind": "hello", "hello": {"version": 1, "activity": True}})
+        before = _frame(plain, "snapshot")["snapshot"]
+        activity = _frame(watching, "snapshot")["snapshot"]
+        assert before["epoch"] != activity["epoch"], activity
+        assert "statusSince" not in _entry(activity, sid), activity
+
+        assert_ok(origin.request("session.status", sid, status="blocked"))
+        changed = _frame(watching, "session.changed")["session"]
+        assert changed["id"] == sid and changed["status"]["state"] == "blocked", changed
+        assert changed["statusSince"] > 0, changed
+        # the plain viewer's next change is the rename, one revision on: the status took none
+        assert_ok(origin.request("session.rename", sid, name="after"))
+        renamed = _frame(plain, "session.changed")
+        assert renamed["rev"] == before["rev"] + 1 and renamed["session"]["name"] == "after", renamed
+        assert "status" not in renamed["session"], renamed
+    assert_ok(origin.request("session.close", sid))
+
+
+@pytest.mark.since("0.46.0")
+@pytest.mark.covers("catalog.subscribe", streams=("catalog.subscribe",))
+def test_an_all_windows_hello_is_refused_for_good(remote_origin):
+    origin = Ctl(remote_origin.instance)
+    with origin.stream("catalog.subscribe") as stream:
+        assert stream.reply.ok, stream.reply.raw
+        stream.send({"kind": "hello", "hello": {"version": 1, "windows": True}})
+        refused = _frame(stream, "refused")
+        assert refused["final"] is True, refused
+        assert refused["reason"] == "this host serves one catalog, not windows", refused

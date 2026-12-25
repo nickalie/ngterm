@@ -722,6 +722,11 @@ and how this build does it where the OS matters:
   which window when there are several; `ngtermctl window remote open HOST --origin-window W` names one. File ▸ New
   Remote Session… and `session new --remote HOST` start a session there and attach it into the current workspace. The
   Android and iOS apps list a desktop's sessions and have no window picker.
+- The catalog stream for phones (v0.46): a hello with `windows` gets the desktop's window list, sent again when a
+  window opens, closes or gets a new name, and the rows of each window that it asks for in a `catalog.window` wrapper.
+  A hello with `activity` also gets the context, the status with the shape, color and blink that the host shows, and
+  `statusSince` of each row, from a catalog with its own epoch: a status change moves no revision of a remote window.
+  `ngterm-headless` serves `activity` and refuses `windows`. No app reads these fields yet.
 - Leads and presenters (v0.43 to v0.45): each viewer reports the panes it leads, and new and open asks and picks, pages,
   overlays and status sounds go to the viewer that leads their pane (`tree` `surfaces[].remote`, `presenters.viewers`,
   the CLI's "viewed by"). When the presenter leaves, the other viewers take its role. An attach after a dropped link, a

@@ -14,16 +14,18 @@ use uuid::Uuid;
 use super::overlay_page::fixture_with_host;
 use super::{Fixture, answered_id, args, wire};
 use crate::LineChannel;
+use crate::catalog::Feed;
 use crate::catalog::fixture::CATALOG;
 use crate::catalog::frames::{self, CatalogChange, CatalogFrame, CatalogSession, CatalogSnapshot};
+use crate::model::{AgentIndicator, AgentStatus};
 
 /// What the core sent a stream and whether it closed it.
 #[derive(Default)]
 pub(super) struct Wire {
     lines: RefCell<Vec<Vec<u8>>>,
-    shut: Cell<bool>,
+    pub(super) shut: Cell<bool>,
     /// The connection's queue is full: it takes no more lines.
-    full: Cell<bool>,
+    pub(super) full: Cell<bool>,
 }
 
 impl Wire {
@@ -132,7 +134,7 @@ fn a_subscriber_gets_hello_then_the_snapshot_of_every_session_and_pane() {
     assert_eq!(
         serde_json::to_value(hello).unwrap(),
         json!({"version": 1, "epoch": fixture.core.remote.respawns.epoch(),
-               "versions": {"server": "0.1.0", "protocol": 1, "catalog": 1}})
+               "versions": {"server": "0.1.0", "protocol": 1, "catalog": 1, "statusSince": true}})
     );
     let snapshot = stream.snapshot();
     // the split made before the hello is in the snapshot, at the revision it reached
@@ -499,7 +501,7 @@ fn an_app_with_windows_publishes_no_catalog() {
         .catalog_line(serial, br#"{"kind":"hello","hello":{"version":1}}"#);
     assert!(stream.shut.get());
     assert!(!fixture.core.catalog_heartbeat() || stream.frames().is_empty());
-    let snapshot: Value = serde_json::to_value(fixture.core.catalog_source(CATALOG)).unwrap();
+    let snapshot: Value = serde_json::to_value(fixture.core.catalog_source(CATALOG, Feed::Plain)).unwrap();
     assert_eq!(snapshot["catalogID"], json!(wire_id(CATALOG)));
 }
 
@@ -712,4 +714,90 @@ fn each_pane_lists_its_unacked_mail_and_a_count_change_is_a_delta() {
     let late = entry(&subscribed(&mut fixture, false).snapshot(), session);
     assert_eq!(late.panes[0].pending_messages, Some(1));
     assert_eq!(late.fields.scratch.unwrap().pane.pending_messages, Some(2));
+}
+
+fn opened(fixture: &mut Fixture, hello: &str) -> Rc<Wire> {
+    let (serial, stream) = adopt(fixture);
+    fixture.core.catalog_line(serial, hello.as_bytes());
+    stream
+}
+
+fn set_status(fixture: &mut Fixture, id: Uuid, status: AgentStatus) {
+    let indicator = AgentIndicator {
+        status,
+        blink: true,
+        ..AgentIndicator::default()
+    };
+    fixture.store_mut().unwrap().set_agent_indicator(indicator, id);
+    let _ = fixture.core.commit();
+}
+
+/// Upstream's `onlyAnActivityProjectionCarriesContextAndStatus`,
+/// `onlyAnActivityProjectionCarriesWhenTheStatusTookItsValueIdleIncluded` and the activity hub's own epoch.
+#[test]
+fn a_status_change_reaches_only_the_viewers_that_asked_for_activity() {
+    let mut fixture = served(0);
+    let id = fixture.sessions[0];
+    fixture.store_mut().unwrap().session_mut(id).unwrap().context = Some("refactor".to_owned());
+    let plain = subscribed(&mut fixture, true);
+    let watching = opened(
+        &mut fixture,
+        r#"{"kind":"hello","hello":{"version":1,"pageRows":true,"activity":true}}"#,
+    );
+    let (first, activity) = (plain.snapshot(), watching.snapshot());
+    assert_eq!(activity.epoch, format!("{}.activity", first.epoch));
+    assert_eq!(entry(&first, id).fields.context, None);
+    let fields = entry(&activity, id).fields;
+    assert_eq!(fields.context.as_deref(), Some("refactor"));
+    assert_eq!((fields.status, fields.status_since), (None, None));
+
+    set_status(&mut fixture, id, AgentStatus::Blocked);
+    assert!(plain.deltas().is_empty(), "a status moved a plain viewer's catalog");
+    let [(_, CatalogChange::SessionChanged(fields))] = &watching.deltas()[..] else {
+        panic!("{:?}", watching.deltas())
+    };
+    assert!(fields.status_since.is_some());
+    assert_eq!(
+        serde_json::to_value(&fields.status).unwrap(),
+        json!({"state": "blocked", "pane": entry(&first, id).panes[0].identity.to_string().to_uppercase(),
+               "shape": "circle", "blink": true})
+    );
+
+    set_status(&mut fixture, id, AgentStatus::Idle);
+    let Some((_, CatalogChange::SessionChanged(idle))) = watching.deltas().pop() else {
+        panic!("{:?}", watching.deltas())
+    };
+    assert_eq!(idle.status, None);
+    assert!(idle.status_since >= fields.status_since);
+}
+
+/// An ended session keeps its last status without the blink (upstream's #1226).
+#[test]
+fn an_ended_sessions_status_does_not_blink() {
+    let mut fixture = served(0);
+    let id = fixture.sessions[0];
+    set_status(&mut fixture, id, AgentStatus::Active);
+    let look = |fixture: &Fixture| {
+        let snapshot = fixture.core.catalog_source(CATALOG, Feed::Activity);
+        let status = entry(&snapshot, id).fields.status.unwrap();
+        (status.state, status.blink)
+    };
+    assert_eq!(look(&fixture), (AgentStatus::Active, Some(true)));
+    fixture.store_mut().unwrap().session_mut(id).unwrap().ended = true;
+    assert_eq!(look(&fixture), (AgentStatus::Active, None));
+}
+
+/// Upstream's default `catalogWindows`: a server has one catalog, so an all-windows hello is refused for good.
+#[test]
+fn an_all_windows_hello_is_refused_for_good() {
+    let mut fixture = served(0);
+    let stream = opened(&mut fixture, r#"{"kind":"hello","hello":{"version":1,"windows":true}}"#);
+    assert_eq!(
+        stream.frames(),
+        [CatalogFrame::Refused {
+            reason: "this host serves one catalog, not windows".to_owned(),
+            r#final: true,
+        }]
+    );
+    assert!(stream.shut.get());
 }

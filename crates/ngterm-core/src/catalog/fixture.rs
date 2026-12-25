@@ -22,6 +22,8 @@ pub(crate) fn versions() -> CatalogVersions {
         protocol: 1,
         catalog: 1,
         live: None,
+        status_since: None,
+        windows: None,
     }
 }
 
@@ -57,6 +59,10 @@ pub(crate) fn fields(id: Uuid, name: &str, primary: Uuid, split: bool) -> Catalo
         flagged: None,
         tint: None,
         tint_on: None,
+        context: None,
+        status: None,
+        status_since: None,
+        question: None,
     }
 }
 

@@ -725,11 +725,11 @@ what counts.
 field is normal). Backlog `the-catalog-stream-is-written-twice-for-desktop-and-mobile.md`: do not add a third copy.
 **Conformance:** protocol cases for a hello with `windows`, `catalog.windows` and `catalog.window`; `since("0.46.0")`.
 
-- [ ] One stream gives the window list and the rows of each window. It sends the list again when a window opens,
+- [x] One stream gives the window list and the rows of each window. It sends the list again when a window opens,
   closes or gets a new name.
-- [ ] A row can carry `activity`, `statusSince`, and the status shape, color and blink that the host shows.
-- [ ] A row that is too large for one frame loses the context of its question first, then the question.
-- [ ] Checks: `cargo test` and clippy for `ngterm-core`, `ngterm-headless`, `ngterm-ctl`; new tests for the new code,
+- [x] A row can carry `activity`, `statusSince`, and the status shape, color and blink that the host shows.
+- [x] A row that is too large for one frame loses the context of its question first, then the question.
+- [x] Checks: `cargo test` and clippy for `ngterm-core`, `ngterm-headless`, `ngterm-ctl`; new tests for the new code,
   with the Swift cases named above; the conformance cases of the Conformance line.
 
 ### Task 29: Phone keys and pairing: `ngtermctl phone` (#1179, #1204, #1224)

@@ -84,11 +84,10 @@ fn first_snapshot() -> CatalogFrame {
 
 fn hello() -> CatalogFrame {
     CatalogFrame::Hello(CatalogHello {
-        window: None,
         version: 1,
         epoch: Some(EPOCH.to_owned()),
         versions: Some(versions()),
-        page_rows: None,
+        ..CatalogHello::default()
     })
 }
 
@@ -1258,14 +1257,13 @@ fn an_unreadable_frame_subscribes_again_and_a_stream_hello_of_another_catalog_re
         assert!(written(&mut peer).1, "the old stream is closed");
         let fresh = stream(&actor).await;
         let newer = CatalogFrame::Hello(CatalogHello {
-            window: None,
             version: 1,
             epoch: Some(EPOCH.to_owned()),
             versions: Some(CatalogVersions {
                 catalog: 9,
                 ..versions()
             }),
-            page_rows: None,
+            ..CatalogHello::default()
         });
         send(&fresh, &newer).await;
         let events = actor.sink.take();

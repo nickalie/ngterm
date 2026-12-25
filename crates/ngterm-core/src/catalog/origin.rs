@@ -27,7 +27,8 @@ use super::frames::{
     CatalogFrame, CatalogHello, CatalogPane, CatalogSession, CatalogSnapshot, CatalogWorkspace, Lifecycle,
 };
 use super::hub::CatalogSink;
-use super::{ChannelSink, Served};
+use super::windows::{WindowSink, refuse_window};
+use super::{ChannelSink, Feed, Served};
 use crate::Core;
 use crate::LineChannel;
 use crate::dispatch::Dispatched;
@@ -252,6 +253,9 @@ impl Origin {
         }
         if session.ended || row.panes.iter().all(|pane| pane.held == Some(true)) {
             row.fields.lifecycle = Lifecycle::Ended;
+            if let Some(status) = row.fields.status.as_mut() {
+                status.blink = None;
+            }
         }
         Some(row)
     }
@@ -285,6 +289,7 @@ impl Core {
     pub(crate) fn origin_versions(&self) -> Option<CatalogVersions> {
         self.catalog.origin.as_ref().map(|_| CatalogVersions {
             live: Some(self.origin_live_active()),
+            windows: Some(true),
             ..self.catalog_versions()
         })
     }
@@ -400,8 +405,8 @@ impl Core {
             .collect()
     }
 
-    /// Window `window`'s catalog as of now; `None` while the window is closed.
-    pub(crate) fn origin_source(&mut self, window: Uuid) -> Option<CatalogSnapshot> {
+    /// Window `window`'s catalog as of now, as `feed`'s viewers are sent it; `None` while the window is closed.
+    pub(crate) fn origin_source(&mut self, window: Uuid, feed: Feed) -> Option<CatalogSnapshot> {
         let endpoint = self.catalog_endpoint();
         let versions = self.origin_versions()?;
         let store = self.library.store(window)?;
@@ -413,6 +418,7 @@ impl Core {
             .or_default()
             .retain(|id| present.contains(id));
         let messages = &self.library.messages;
+        let settings = &self.settings;
         let rows: Vec<(&crate::model::Workspace, Vec<CatalogSession>)> = store
             .workspaces()
             .iter()
@@ -421,13 +427,12 @@ impl Core {
                     .sessions
                     .iter()
                     .filter_map(|session| {
-                        let base = super::catalog_session(session, &endpoint, messages);
-                        origin.row(
-                            window,
-                            session,
-                            origin_panes(session, base, &endpoint, messages),
-                            &endpoint,
-                        )
+                        let mut base = super::catalog_session(session, &endpoint, messages);
+                        if feed == Feed::Activity {
+                            super::add_activity(&mut base, session, Some(settings));
+                        }
+                        let base = origin_panes(session, base, &endpoint, messages);
+                        origin.row(window, session, base, &endpoint).map(CatalogSession::fitted)
                     })
                     .collect();
                 (workspace, sessions)
@@ -502,6 +507,7 @@ impl Core {
         };
         let reason = self.origin_refusal(&OriginRefusal::Closed(name));
         served.hub.refuse_all(&reason, false);
+        served.activity.refuse_all(&reason, false);
         if let Some(origin) = self.catalog.origin.as_mut() {
             origin.listed.remove(&window);
             origin.signatures.remove(&window);
@@ -511,7 +517,7 @@ impl Core {
     /// Publishes what changed in window `window`'s catalog; a closed window ends its streams with a refusal the viewer
     /// retries.
     pub(crate) fn refresh_origin_catalog(&mut self, window: Uuid) {
-        let Some(source) = self.origin_source(window) else {
+        let Some(source) = self.origin_source(window, Feed::Plain) else {
             let name = self
                 .library
                 .windows()
@@ -521,69 +527,87 @@ impl Core {
             let reason = self.origin_refusal(&OriginRefusal::Closed(name));
             if let Some(served) = self.catalog.windows.get_mut(&window) {
                 served.hub.refuse_all(&reason, false);
+                served.activity.refuse_all(&reason, false);
             }
             return;
         };
-        if let Some(served) = self.catalog.windows.get_mut(&window) {
-            served.hub.refresh(source);
+        let Some(served) = self.catalog.windows.get_mut(&window) else {
+            return;
+        };
+        served.hub.refresh(source);
+        if served.activity_watched()
+            && let Some(source) = self.origin_source(window, Feed::Activity)
+            && let Some(served) = self.catalog.windows.get_mut(&window)
+        {
+            served.activity.refresh(source);
         }
     }
 
     /// A viewer's opening hello on a desktop app: the window it names subscribes it once a read of which panes run
     /// lands, so its snapshot lists every running row (upstream's `catalogSubscribe`, which reads before the stream
-    /// opens); else the stream ends with the refusal.
-    pub(super) fn origin_hello(&mut self, serial: u64, channel: &Rc<dyn LineChannel>, hello: &CatalogHello) {
+    /// opens); else the stream ends with the refusal. `wrapped` is the window an all-windows stream's viewer asked for,
+    /// whose answer or refusal travels in its wrapper.
+    pub(super) fn origin_hello(
+        &mut self,
+        serial: u64,
+        channel: &Rc<dyn LineChannel>,
+        hello: &CatalogHello,
+        wrapped: Option<Uuid>,
+    ) {
         if let Err(refusal) = self.origin_window(hello.window.as_deref()) {
-            refuse_stream(channel, &self.origin_refusal(&refusal), refusal.is_final());
+            refuse_hello(channel, wrapped, &self.origin_refusal(&refusal), refusal.is_final());
             return;
         }
         let wanted = self.request_origin_read();
         if self.origin_read_landed_by(wanted) {
-            self.serve_origin_hello(serial, channel, hello);
+            self.serve_origin_hello(serial, channel, hello, wrapped);
         } else {
-            self.park_origin_hello(serial, wanted, hello.clone());
+            self.park_origin_hello(serial, wanted, hello.clone(), wrapped);
         }
     }
 
     /// Subscribes stream `serial` to the window its hello names, after a read; a failed read is refused for the viewer
     /// to retry.
-    pub(super) fn serve_origin_hello(&mut self, serial: u64, channel: &Rc<dyn LineChannel>, hello: &CatalogHello) {
+    pub(super) fn serve_origin_hello(
+        &mut self,
+        serial: u64,
+        channel: &Rc<dyn LineChannel>,
+        hello: &CatalogHello,
+        wrapped: Option<Uuid>,
+    ) {
         let window = match self.origin_window(hello.window.as_deref()) {
             Ok(window) => window,
             Err(refusal) => {
-                refuse_stream(channel, &self.origin_refusal(&refusal), refusal.is_final());
+                refuse_hello(channel, wrapped, &self.origin_refusal(&refusal), refusal.is_final());
                 return;
             }
         };
         if !self.origin_read_ok() {
             let reason = format!("{} could not list its sessions", self.origin_host());
-            refuse_stream(channel, &reason, false);
+            refuse_hello(channel, wrapped, &reason, false);
             return;
         }
         self.ensure_origin_catalog(window);
-        let Some(source) = self.origin_source(window) else {
+        let Some(source) = self.origin_source(window, Feed::of(hello)) else {
             channel.shutdown();
             return;
         };
         let Some(versions) = self.origin_versions() else {
             return;
         };
-        let Some(served) = self.catalog.windows.get_mut(&window) else {
+        if wrapped.is_none() {
+            let sink = Box::new(ChannelSink(Rc::clone(channel)));
+            let subscribed = self.catalog.subscribe(Some(window), hello, sink, versions, source);
+            self.settle_stream(serial, channel, subscribed);
             return;
-        };
-        match served
-            .hub
-            .subscribe(hello, Box::new(ChannelSink(Rc::clone(channel))), versions, source)
-        {
-            Ok(id) => {
-                if let Some(stream) = self.catalog.streams.get_mut(&serial) {
-                    stream.subscriber = Some((Some(window), id));
-                }
-            }
-            Err(error) => {
-                tracing::warn!(%error, "refusing a catalog stream");
-                channel.shutdown();
-            }
+        }
+        let sink = Box::new(WindowSink {
+            window,
+            channel: Rc::clone(channel),
+        });
+        match self.catalog.subscribe(Some(window), hello, sink, versions, source) {
+            Ok(subscription) => self.keep_window(serial, window, subscription),
+            Err(error) => refuse_window(channel, window, &error.to_string(), true),
         }
     }
 
@@ -785,12 +809,20 @@ impl Core {
 }
 
 /// Ends a viewer's stream with `reason`, for good when `r#final`.
-fn refuse_stream(channel: &Rc<dyn LineChannel>, reason: &str, r#final: bool) {
+pub(super) fn refuse_stream(channel: &Rc<dyn LineChannel>, reason: &str, r#final: bool) {
     let frame = CatalogFrame::Refused {
         reason: reason.to_owned(),
         r#final,
     };
     ChannelSink(Rc::clone(channel)).offer_final(&frame);
+}
+
+/// Refuses a hello: the whole stream, or only the window an all-windows viewer asked for.
+fn refuse_hello(channel: &Rc<dyn LineChannel>, wrapped: Option<Uuid>, reason: &str, r#final: bool) {
+    match wrapped {
+        Some(window) => refuse_window(channel, window, reason, r#final),
+        None => refuse_stream(channel, reason, r#final),
+    }
 }
 
 fn result_response(result: &ControlResult) -> Response {

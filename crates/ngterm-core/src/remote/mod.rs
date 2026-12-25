@@ -452,7 +452,7 @@ fn presentation_status(session: &Session) -> Option<PresentationStatus> {
 /// A status owner as the stable identity a viewer can follow across a swap or promotion on either machine (upstream's
 /// `presentationStatusPane`). An unspecified owner is the primary pane, and a swap rewrites it to a role without
 /// publishing, so it travels as that pane's identity from the start; the right pane without a split is the primary.
-fn presentation_status_pane(pane: Option<StatusPane>, session: &Session) -> PresentationPane {
+pub(crate) fn presentation_status_pane(pane: Option<StatusPane>, session: &Session) -> PresentationPane {
     match pane {
         None | Some(StatusPane::Left) => PresentationPane::Identity(session.pane_identity),
         Some(StatusPane::Right) => {

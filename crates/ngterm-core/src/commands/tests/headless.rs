@@ -44,7 +44,7 @@ fn version_reports_headless_and_the_versions_only_from_a_headless_origin() {
     assert_eq!(reported["headless"], json!(true));
     assert_eq!(
         reported["versions"],
-        json!({"server": "0.1.0", "protocol": 1, "catalog": 1})
+        json!({"server": "0.1.0", "protocol": 1, "catalog": 1, "statusSince": true})
     );
 }
 

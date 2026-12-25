@@ -336,6 +336,28 @@ fn set_agent_indicator_stamps_and_refreshes_status_changed_at_on_idle() {
     }
 }
 
+/// Upstream's `statusSince`: only a change of the status moves it, idle included.
+#[test]
+fn status_since_moves_only_when_the_status_takes_another_value() {
+    let (mut store, _, sessions) = work_with(&["/a"]);
+    let a = sessions[0];
+    store.set_agent_indicator(AgentIndicator::default(), a);
+    assert_eq!(get(&store, a).status_since, None);
+    let past = Some(SystemTime::UNIX_EPOCH);
+    for status in [AgentStatus::Active, AgentStatus::Idle] {
+        store.session_mut(a).unwrap().status_since = past;
+        store.set_agent_indicator(indicator(status), a);
+        assert!(get(&store, a).status_since > past);
+        store.session_mut(a).unwrap().status_since = past;
+        let again = AgentIndicator {
+            blink: true,
+            ..indicator(status)
+        };
+        store.set_agent_indicator(again, a);
+        assert_eq!(get(&store, a).status_since, past, "{status:?} repeated");
+    }
+}
+
 #[test]
 fn set_agent_indicator_reasserting_non_idle_updates_status_changed_at() {
     let (mut store, _, sessions) = work_with(&["/a"]);

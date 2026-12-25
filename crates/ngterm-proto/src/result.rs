@@ -825,6 +825,12 @@ pub struct CatalogVersions {
     /// Whether a desktop app runs Live sessions, which serving its windows needs; `ngterm-headless` leaves it out.
     #[serde(default)]
     pub live: Option<bool>,
+    /// Set by an origin whose activity catalog says when each status took its value; `None` predates it.
+    #[serde(default, rename = "statusSince")]
+    pub status_since: Option<bool>,
+    /// Set by a desktop app that serves every window's catalog on one stream; `None` predates it.
+    #[serde(default)]
+    pub windows: Option<bool>,
 }
 
 /// The server a remote window mirrors and its connection (upstream's `ControlRemoteWindow`). `state` is `connecting`,
