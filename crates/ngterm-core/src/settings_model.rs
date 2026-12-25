@@ -71,6 +71,11 @@ pub enum SettingsChange {
     InputSourceMode(InputSourceMode),
     /// Key Mapping: the config directory, `None` for the default.
     ConfigDirectory(Option<String>),
+    /// Phones: whether they draw sessions in this machine's theme and cursor (upstream's `setPhonesUseTheme`).
+    PhonesUseTheme(bool),
+    /// Phones: the minutes without input after which this machine counts as not in use, `None` for no inactivity time
+    /// (upstream's `setMacIdleMinutes`).
+    IdleMinutes(Option<i64>),
     /// The first-run welcome was shown.
     WelcomeShown,
 }
@@ -234,6 +239,14 @@ impl SettingsChange {
             Self::ConfigDirectory(path) => {
                 settings.config_directory = directory(path);
                 Effect::ReloadConfigFiles
+            }
+            Self::PhonesUseTheme(on) => {
+                settings.phones_use_theme = default_off(on);
+                Effect::Live
+            }
+            Self::IdleMinutes(minutes) => {
+                settings.idle_minutes = minutes.filter(|minutes| crate::host_activity::IDLE_CHOICES.contains(minutes));
+                Effect::Live
             }
             Self::WelcomeShown => {
                 settings.welcome_shown = Some(true);

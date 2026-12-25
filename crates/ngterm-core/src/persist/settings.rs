@@ -491,6 +491,13 @@ pub struct AppSettings {
     pub session_name_from_terminal_title: Option<bool>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub welcome_shown: Option<bool>,
+    /// The minutes without input after which this machine counts as not in use, `None` for no inactivity time
+    /// (upstream's `macIdleMinutes`). Read it through [`Self::effective_idle_minutes`].
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub idle_minutes: Option<i64>,
+    /// Phones draw sessions in this machine's theme and cursor. `None` is off.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub phones_use_theme: Option<bool>,
 }
 
 impl AppSettings {
@@ -595,6 +602,15 @@ impl AppSettings {
             .as_deref()
             .and_then(SidebarDensity::from_raw)
             .unwrap_or_default()
+    }
+
+    /// The inactivity time in minutes; `None` for none, which a value outside [`crate::host_activity::IDLE_CHOICES`]
+    /// also reads as.
+    #[must_use]
+    pub fn effective_idle_minutes(&self) -> Option<u64> {
+        self.idle_minutes
+            .filter(|minutes| crate::host_activity::IDLE_CHOICES.contains(minutes))
+            .and_then(|minutes| u64::try_from(minutes).ok())
     }
 
     /// The weight of the sidebar's workspace names: a known `sidebarWorkspaceWeight`, else medium.

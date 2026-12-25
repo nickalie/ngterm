@@ -39,6 +39,7 @@ impl Stream {
             version: frames::VERSION,
             kinds: kinds.iter().map(|kind| (*kind).to_owned()).collect(),
             mode: PresentationMode::Mirror,
+            device: None,
         }));
         stream.deliver(Body::Snapshot(PresentationSnapshot::default()));
         stream

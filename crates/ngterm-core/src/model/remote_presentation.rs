@@ -7,7 +7,7 @@
 //! and is routed through the [`RemoteBinding`]. The stream's state is never persisted; the binding's origin, a name
 //! override, the origin companions a row handled and whether it took its baseline are saved with the row.
 
-use std::collections::{BTreeSet, HashMap, HashSet};
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 
 use ngterm_proto::ControlLiveEndpoint;
 use ngterm_proto::tree::ControlPresentationNode;
@@ -17,6 +17,7 @@ use super::naming::{sanitized, trimmed_or_none};
 use super::{
     AgentIndicator, AgentStatus, AppStore, OverlayPane, Session, SessionContent, StatusPane, validate_context,
 };
+use crate::remote::device::PresentationDevice;
 use crate::remote::frames::{
     Body, PresentationLayout, PresentationMode, PresentationName, PresentationPane, PresentationStatus,
 };
@@ -182,6 +183,8 @@ pub struct RemotePresentationState {
     /// The origin's unacked mail keyed by origin pane, as the stream last reported it; `None` while the origin sends
     /// none. A catalog-owned row reads its catalog instead.
     pub(crate) mail: Option<crate::remote::frames::PresentationMail>,
+    /// The devices that lead the session's panes, by origin pane, as the stream last reported them.
+    pub(crate) lead_devices: BTreeMap<Uuid, PresentationDevice>,
     /// What typing here already told the origin.
     pub(crate) typing: OriginTyping,
     /// The origin companions this row handled, by their canonical ids, so none attaches again by itself (upstream's
@@ -229,6 +232,7 @@ impl RemotePresentationState {
             active_panes: None,
             hud_generation: None,
             mail: None,
+            lead_devices: BTreeMap::new(),
             typing: OriginTyping::default(),
             followed_companions: BTreeSet::new(),
             companions_baselined: false,
@@ -779,6 +783,17 @@ impl AppStore {
         true
     }
 
+    pub(crate) fn apply_lead_devices(&mut self, devices: BTreeMap<Uuid, PresentationDevice>, id: Uuid) {
+        if let Some(state) = self
+            .session_mut(id)
+            .and_then(|session| session.remote_presentation.as_mut())
+            && state.lead_devices != devices
+        {
+            state.lead_devices = devices;
+            self.schedule_tree_changed();
+        }
+    }
+
     /// Takes down what the bridge put on row `id` (upstream's `withdrawRemoteReplicas`): the mirrored context and info,
     /// the mail counts, a bridged status, a bridged HUD and a replica ask, since the origin takes a handed-over ask
     /// back when the stream goes.
@@ -786,6 +801,7 @@ impl AppStore {
         self.apply_remote_context(None, id);
         self.apply_remote_info(None, id);
         self.apply_remote_mail(None, id);
+        self.apply_lead_devices(BTreeMap::new(), id);
         let bridged = self
             .session(id)
             .and_then(Session::remote_presentation)

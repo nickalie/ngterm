@@ -27,6 +27,16 @@ bool ngterm_reduce_transparency(void) {
 bool ngterm_reduce_motion(void) {
   return NSWorkspace.sharedWorkspace.accessibilityDisplayShouldReduceMotion;
 }
+// whether the main display sleeps, whether the login session is locked, and the
+// seconds since the last input (negative when unknown)
+void ngterm_activity(bool *asleep, bool *locked, double *idle) {
+  *asleep = CGDisplayIsAsleep(CGMainDisplayID());
+  NSDictionary *session =
+      CFBridgingRelease(CGSessionCopyCurrentDictionary());
+  *locked = [session[@"CGSSessionScreenIsLocked"] boolValue];
+  *idle = CGEventSourceSecondsSinceLastEventType(
+      kCGEventSourceStateCombinedSessionState, kCGAnyInputEventType);
+}
 bool ngterm_minimized(void *view) {
   return [(__bridge NSView *)view window].miniaturized;
 }

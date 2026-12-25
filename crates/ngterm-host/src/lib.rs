@@ -5,6 +5,7 @@
 //! - [`SessionHost`]: the daemons that keep live sessions alive across app restarts (the session server's).
 //! - [`ProcessLauncher`]: starts helper processes (overlay programs, hooks, custom commands).
 //! - [`ShellCommand`]: the shell a user's command line runs through, per OS ([`command_line`]).
+//! - [`ActivitySource`]: reads whether someone uses this machine (its display, its lock, its last input).
 //! - [`ProcessTable`]: reads the process table (a pane's foreground program for the tree and the restore capture).
 //!
 //! In-memory fakes of each live in [`fakes`] behind the `fakes` feature.
@@ -353,6 +354,20 @@ pub trait ProcessLauncher: Send + Sync {
     ///
     /// The process could not be started.
     fn launch(&self, spec: &LaunchSpec, on_exit: ExitHandler) -> io::Result<LaunchedProcess>;
+}
+
+/// What an [`ActivitySource`] knows of the use of this machine. The default, with nothing known, reads as in use.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct HostActivity {
+    pub display_asleep: bool,
+    pub locked: bool,
+    /// The time since the last keyboard or mouse input; `None` when the platform does not tell.
+    pub idle: Option<Duration>,
+}
+
+/// Reads the use of this machine. The core reads it on the main thread at each commit, so a read must not block.
+pub trait ActivitySource: fmt::Debug {
+    fn read(&self) -> HostActivity;
 }
 
 /// One process as the process table reports it: its id, its parent's, its process group's and its session's.

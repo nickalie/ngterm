@@ -115,3 +115,9 @@ fn unregistered_callbacks_child() {
     *HOTKEY_POSTER.get().unwrap().lock().unwrap() = None;
     hotkey_fired();
 }
+
+#[test]
+fn the_system_answers_a_reading_of_the_activity() {
+    let idle = activity().idle;
+    assert!(idle.is_some(), "{idle:?}");
+}

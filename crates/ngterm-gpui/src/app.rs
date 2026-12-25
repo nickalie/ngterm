@@ -461,6 +461,7 @@ fn launch_core(identity: AppIdentity, resources: Option<&Path>, poster: &Poster,
     core.write_settings_config();
     install_launch_hosts(&mut core, &runtime, poster, socket);
     core.set_hud_body_dir(paths::hud_body_dir(&ProcessEnv));
+    core.set_activity_source(crate::host_activity::source());
     core.set_cell_estimator(crate::hud::cell_estimator(Arc::clone(cx.text_system())));
     core
 }

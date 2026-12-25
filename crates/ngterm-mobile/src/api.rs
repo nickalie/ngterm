@@ -1312,6 +1312,7 @@ mod tests {
             version: frames::VERSION,
             kinds: Vec::new(),
             mode: PresentationMode::Presenter,
+            device: None,
         });
         let bodies = [
             hello,

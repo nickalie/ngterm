@@ -20,13 +20,13 @@ use super::frames::{
     PresentationFrame, PresentationHello, PresentationHud, PresentationInput, PresentationLayout,
     PresentationLeadReport, PresentationMode, PresentationName, PresentationNotify, PresentationOverlay,
     PresentationOverlayChange, PresentationPage, PresentationPageChange, PresentationPageCommand, PresentationPane,
-    PresentationRename, PresentationRespawns, PresentationSound, PresentationStatus,
+    PresentationRename, PresentationRespawns, PresentationSound, PresentationStatus, PresentationViewReport,
 };
 use super::hub::{
-    AGENT_KIND, COMPANION_PAGE_KIND, HELD_KINDS, LEAD_REPORT_KIND, LINK_CLICK_KIND, LINK_SNAPSHOT_KIND, NAME_KIND,
-    NO_OVERLAYS_KIND, OFFER_ID_KIND, OPT_IN_KINDS, PAGE_ACCEPT_KIND, PAGE_CONTENT_KIND, PAGE_DETACHED_KIND,
+    AGENT_KIND, COMPANION_PAGE_KIND, DESKTOP_KINDS, HELD_KINDS, LEAD_REPORT_KIND, LINK_CLICK_KIND, LINK_SNAPSHOT_KIND,
+    NAME_KIND, NO_OVERLAYS_KIND, OFFER_ID_KIND, OPT_IN_KINDS, PAGE_ACCEPT_KIND, PAGE_CONTENT_KIND, PAGE_DETACHED_KIND,
     PAGE_DOCUMENT_KIND, PAGE_EXPAND_KIND, PAGE_FILES_KIND, PAGE_KINDS, PAGE_LINKS_KIND, PAGE_PDF_KIND, PAGE_TEXT_KIND,
-    PANE_INPUT_KIND, PICK_KINDS, PROGRESS_KINDS, SUPPORTED_KINDS, URL_OPEN_KIND, URL_OPEN_NAMES_KIND,
+    PANE_INPUT_KIND, PICK_KINDS, PROGRESS_KINDS, SUPPORTED_KINDS, URL_OPEN_KIND, URL_OPEN_NAMES_KIND, VIEW_REPORT_KIND,
 };
 use super::origin_rename::{NOT_CONNECTED, NOT_PRESENTER, OriginRename, PendingRenames, TOO_LONG};
 use super::peer::RemotePeer;
@@ -37,6 +37,10 @@ use crate::model::{RemoteConnection, StatusKeystroke};
 
 /// The origin pings every ten seconds, so three missed is a dead link and not a quiet one.
 pub const STALE_AFTER: Duration = Duration::from_secs(30);
+
+/// How often a view report that names a pane or a machine in use is repeated (upstream's `viewRefresh`), inside the
+/// origin's [`super::hub::VIEW_LIFE`].
+pub const VIEW_REFRESH: Duration = Duration::from_secs(5);
 
 /// The reason a viewer that shows no handed-over pages refuses one with (upstream's `pagesUnsupported`).
 pub const PAGES_UNSUPPORTED: &str = "pages are not shown on this Mac";
@@ -60,14 +64,15 @@ pub const PAGES_UNSUPPORTED: &str = "pages are not shown on this Mac";
 /// origin held adds them ([`PresentationClient::set_shows_picks`], [`PresentationClient::set_takes_held`]); so is
 /// `offer.id` ([`OFFER_ID_KIND`]), which a viewer that echoes offers adds ([`PresentationClient::set_echoes_offers`]),
 /// the progress kinds ([`PROGRESS_KINDS`]), which a viewer that shows progress adds
-/// ([`PresentationClient::set_shows_progress`]), and `name` ([`NAME_KIND`]), which a viewer that tells a manual name from
+/// ([`PresentationClient::set_shows_progress`]), the kinds of a desktop ([`DESKTOP_KINDS`],
+/// [`PresentationClient::set_desktop`]), and `name` ([`NAME_KIND`]), which a viewer that tells a manual name from
 /// an automatic one adds ([`PresentationClient::set_takes_names`]).
 #[must_use]
 pub fn viewer_kinds(pages: bool) -> Vec<String> {
     SUPPORTED_KINDS
         .iter()
         .filter(|kind| !PICK_KINDS.contains(kind) && !HELD_KINDS.contains(kind) && !PROGRESS_KINDS.contains(kind))
-        .filter(|kind| ![OFFER_ID_KIND, NAME_KIND].contains(kind))
+        .filter(|kind| ![OFFER_ID_KIND, NAME_KIND].contains(kind) && !DESKTOP_KINDS.contains(kind))
         .filter(|kind| {
             pages
                 || !(PAGE_KINDS.contains(kind)
@@ -141,6 +146,8 @@ pub enum ClientEffect {
     Mail(Option<super::frames::PresentationMail>),
     /// The origin's companion membership of the session; `None` from a snapshot that carries none.
     Companions(Option<super::frames::PresentationCompanions>),
+    /// Replaces the devices that lead the session's panes, by origin pane; a snapshot without any clears them.
+    LeadDevices(super::device::PresentationLeadDevices),
     /// One of the origin's panes as a `session.progress` write left it; a snapshot reports each pane that holds one.
     Progress(super::frames::PresentationProgress),
     /// A `session.progress` write to an overlay job that this viewer shows.
@@ -240,7 +247,18 @@ pub struct PresentationClient {
     origin_kinds: Option<Vec<String>>,
     /// The lead set last reported on the current link, `None` until its first report.
     sent_leads: Option<BTreeSet<Uuid>>,
+    /// [`DESKTOP_KINDS`] while the hello lists them ([`PresentationClient::set_desktop`]), else empty.
+    desktop_kinds: &'static [&'static str],
+    /// The view report last sent on the current link.
+    sent_views: SentViews,
     role: StreamRole,
+}
+
+#[derive(Debug, Default)]
+struct SentViews {
+    panes: BTreeSet<Uuid>,
+    in_use: Option<bool>,
+    at: Option<Instant>,
 }
 
 /// What a client takes from its stream.
@@ -252,9 +270,9 @@ enum StreamRole {
     MembershipObserver,
 }
 
-/// All an observer's hello lists: the origin's companion membership and the session's end (upstream's
-/// `observerKinds`).
-pub const OBSERVER_KINDS: [&str; 2] = [super::hub::COMPANIONS_KIND, super::hub::ENDED_KIND];
+/// All an observer's hello lists: the origin's companion membership, the session's end, and the view report that says
+/// whether this machine is in use (upstream's `observerKinds`).
+pub const OBSERVER_KINDS: [&str; 3] = [super::hub::COMPANIONS_KIND, super::hub::ENDED_KIND, VIEW_REPORT_KIND];
 
 impl std::fmt::Debug for PresentationClient {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
@@ -300,6 +318,8 @@ impl PresentationClient {
             opt_in: Vec::new(),
             origin_kinds: None,
             sent_leads: None,
+            desktop_kinds: &[],
+            sent_views: SentViews::default(),
             role: StreamRole::Full,
         }
     }
@@ -347,6 +367,12 @@ impl PresentationClient {
     /// ([`PROGRESS_KINDS`]). Off by default: the mobile apps draw none yet.
     pub fn set_shows_progress(&mut self, shows_progress: bool) {
         self.progress_kinds = if shows_progress { &PROGRESS_KINDS } else { &[] };
+    }
+
+    /// Whether this viewer is a desktop, which shows the device that leads a pane and reports the panes it shows. The
+    /// next hello says so ([`DESKTOP_KINDS`]). Off by default.
+    pub fn set_desktop(&mut self, desktop: bool) {
+        self.desktop_kinds = if desktop { &DESKTOP_KINDS } else { &[] };
     }
 
     /// Whether this viewer takes the origin's manual name and renames the session there, which the next hello says
@@ -431,6 +457,7 @@ impl PresentationClient {
             kinds.push(OFFER_ID_KIND.to_owned());
         }
         kinds.extend(self.progress_kinds.iter().map(|kind| (*kind).to_owned()));
+        kinds.extend(self.desktop_kinds.iter().map(|kind| (*kind).to_owned()));
         if self.renames.is_some() {
             kinds.push(NAME_KIND.to_owned());
         }
@@ -551,6 +578,37 @@ impl PresentationClient {
         };
         self.send(Body::LeadReport(report), link);
         self.sent_leads = Some(leads);
+    }
+
+    /// Reports the origin panes this machine shows, and whether it is in use, to an origin that takes view reports
+    /// (upstream's `refreshViews`): on a change, and again each [`VIEW_REFRESH`] while it shows a pane or is in use. An
+    /// observer shows no pane of the session, so it reports only the use.
+    pub fn report_views(&mut self, panes: BTreeSet<Uuid>, in_use: Option<bool>, now: Instant) {
+        let panes = if self.observes() { BTreeSet::new() } else { panes };
+        let Some(link) = self.link.as_deref().filter(|_| self.generation.is_some()) else {
+            return;
+        };
+        if !self.origin_speaks(VIEW_REPORT_KIND) {
+            return;
+        }
+        let sent = &self.sent_views;
+        let due = sent
+            .at
+            .is_none_or(|at| now.saturating_duration_since(at) >= VIEW_REFRESH);
+        let repeats = (!panes.is_empty() || in_use == Some(true)) && due;
+        if panes == sent.panes && in_use == sent.in_use && !repeats {
+            return;
+        }
+        let report = PresentationViewReport {
+            panes: panes.iter().copied().collect(),
+            in_use,
+        };
+        self.send(Body::ViewReport(report), link);
+        self.sent_views = SentViews {
+            panes,
+            in_use,
+            at: Some(now),
+        };
     }
 
     /// Whether the origin knows this machine leads one of its panes (upstream's `claimsLead`), which lets a mirror send
@@ -677,6 +735,9 @@ impl PresentationClient {
         effects.push(ClientEffect::Info(snapshot.info));
         effects.push(ClientEffect::Mail(snapshot.mail));
         effects.push(ClientEffect::Companions(snapshot.companions));
+        effects.push(ClientEffect::LeadDevices(
+            snapshot.lead_devices.map(|devices| *devices).unwrap_or_default(),
+        ));
         if let Some(name) = snapshot.name {
             effects.push(self.named(PresentationName {
                 name,
@@ -726,6 +787,7 @@ impl PresentationClient {
             Body::Message(message) => effects.push(ClientEffect::Message(message)),
             Body::Mail(mail) => effects.push(ClientEffect::Mail(Some(mail))),
             Body::Companions(companions) => effects.push(ClientEffect::Companions(Some(companions))),
+            Body::LeadDevices(devices) => effects.push(ClientEffect::LeadDevices(devices)),
             Body::Progress(progress) => effects.push(ClientEffect::Progress(progress)),
             Body::JobProgress(progress) => effects.push(ClientEffect::JobProgress(progress)),
             Body::Sound(sound) => effects.push(ClientEffect::Sound(sound)),
@@ -739,10 +801,8 @@ impl PresentationClient {
             }
             Body::PresenterGranted => self.report_mode(PresentationMode::Presenter, effects),
             Body::PresenterRefused => self.report_mode(PresentationMode::Mirror, effects),
-            Body::PresenterVacant => {
-                if self.mode != Some(PresentationMode::Presenter) {
-                    self.answer(Body::PresenterAcquire);
-                }
+            Body::PresenterVacant if self.mode != Some(PresentationMode::Presenter) => {
+                self.answer(Body::PresenterAcquire);
             }
             Body::Ended => {
                 self.stop();
@@ -768,8 +828,10 @@ impl PresentationClient {
             Body::PendingChunk(chunk) => self.pending.add(&chunk),
             Body::PendingCommit => self.apply_pending(effects),
             Body::PresenterAcquire
+            | Body::PresenterVacant
             | Body::Rename(_)
             | Body::LeadReport(_)
+            | Body::ViewReport(_)
             | Body::LinkClick(_)
             | Body::StatusClear(_)
             | Body::StatusSeen(_)
@@ -788,6 +850,8 @@ impl PresentationClient {
             // listed only when this viewer shows agents or opens addresses, so never sent to another
             | Body::Agent(_)
             | Body::UrlOpen(_)
+            // only a phone lists it, and that end is not built yet
+            | Body::Appearance(_)
             | Body::Unknown(_) => {}
         }
     }
@@ -843,6 +907,7 @@ impl PresentationClient {
         self.revision = -1;
         self.pending = PendingBatch::default();
         self.sent_leads = None;
+        self.sent_views = SentViews::default();
         // A launch's first frame may also wait for ssh to connect.
         let connecting = self.host.as_deref().map_or(Duration::ZERO, |host| {
             super::tree::renew_connect_timeout(&mut self.argv, host);
@@ -865,6 +930,7 @@ impl PresentationClient {
             } else {
                 PresentationMode::Presenter
             },
+            device: None,
         };
         self.send(Body::Hello(hello), link.as_ref());
         self.link = Some(link);
@@ -885,6 +951,7 @@ impl PresentationClient {
 
     fn drop_link(&mut self) {
         self.sent_leads = None;
+        self.sent_views = SentViews::default();
         self.drop_renames();
         if let Some(link) = self.link.take() {
             link.stop();
@@ -1066,6 +1133,7 @@ mod tests {
                 version: 1,
                 kinds: vec!["status".to_owned(), "hud".to_owned(), "notify".to_owned()],
                 mode,
+                device: None,
             };
             self.deliver(&line(Body::Hello(hello), generation, 0));
             self.deliver(&line(Body::Snapshot(snapshot), generation, 1));
@@ -1133,6 +1201,7 @@ mod tests {
             version: 1,
             kinds: kinds.iter().map(|kind| (*kind).to_owned()).collect(),
             mode: PresentationMode::Mirror,
+            device: None,
         };
         harness.deliver(&line(Body::Hello(hello(&["status"])), 7, 0));
         assert!(
@@ -1168,6 +1237,7 @@ mod tests {
             version: 1,
             kinds: vec!["status".to_owned(), LINK_CLICK_KIND.to_owned()],
             mode: PresentationMode::Presenter,
+            device: None,
         };
         harness.deliver(&line(Body::Hello(hello), 7, 0));
         assert!(harness.client.link_speaks(LINK_CLICK_KIND));
@@ -1216,6 +1286,7 @@ mod tests {
                 version: frames::VERSION,
                 kinds: viewer_kinds(false),
                 mode: PresentationMode::Presenter,
+                device: None,
             })
         );
         assert!(
@@ -1439,6 +1510,7 @@ mod tests {
         harness.client.set_echoes_offers(true);
         harness.client.set_shows_progress(true);
         harness.client.set_takes_names(true);
+        harness.client.set_desktop(true);
         harness.start();
         let hello = harness.transport.link(0).0.borrow().sent[0].body.clone();
         let Body::Hello(hello) = hello else {
@@ -1449,6 +1521,7 @@ mod tests {
         expected.extend(HELD_KINDS.map(str::to_owned));
         expected.push(OFFER_ID_KIND.to_owned());
         expected.extend(PROGRESS_KINDS.map(str::to_owned));
+        expected.extend(DESKTOP_KINDS.map(str::to_owned));
         expected.push(NAME_KIND.to_owned());
         assert_eq!(hello.kinds, expected);
         assert_eq!(hello.kinds.len(), SUPPORTED_KINDS.len(), "every kind");
@@ -1701,6 +1774,7 @@ mod tests {
                 version: 1,
                 kinds: kinds.iter().map(|kind| (*kind).to_owned()).collect(),
                 mode: PresentationMode::Presenter,
+                device: None,
             }),
             7,
             0,
@@ -1717,9 +1791,13 @@ mod tests {
                 version: frames::VERSION,
                 kinds: OBSERVER_KINDS.map(str::to_owned).to_vec(),
                 mode: PresentationMode::Mirror,
+                device: None,
             })]
         );
-        assert_eq!(OBSERVER_KINDS, [super::super::hub::COMPANIONS_KIND, ENDED_KIND]);
+        assert_eq!(
+            OBSERVER_KINDS,
+            [super::super::hub::COMPANIONS_KIND, ENDED_KIND, VIEW_REPORT_KIND]
+        );
     }
 
     /// Upstream's `anObserverTakesOnlyTheMembershipAndAnswersNothingButPings`.
@@ -2114,6 +2192,7 @@ mod tests {
             version: 1,
             kinds: vec!["status".to_owned()],
             mode: PresentationMode::Mirror,
+            device: None,
         };
         let effects = harness.client.receive(1, &line(Body::Hello(hello), 7, 0), harness.now);
         assert!(effects.is_empty());
@@ -2153,5 +2232,106 @@ mod tests {
         harness.tick();
         assert_eq!(harness.transport.launched(), launched, "an ended row never reconnects");
         assert!(!harness.client.ping(), "a stopped client pings nothing");
+    }
+
+    // MARK: - lead devices and view reports
+
+    fn answered(kinds: &[&str], generation: i64) -> Vec<u8> {
+        line(
+            Body::Hello(PresentationHello {
+                version: 1,
+                kinds: kinds.iter().map(|kind| (*kind).to_owned()).collect(),
+                mode: PresentationMode::Mirror,
+                device: None,
+            }),
+            generation,
+            0,
+        )
+    }
+
+    fn view_reports(harness: &Harness) -> Vec<(Vec<Uuid>, Option<bool>)> {
+        sent_bodies(harness)
+            .into_iter()
+            .filter_map(|body| match body {
+                Body::ViewReport(report) => Some((report.panes, report.in_use)),
+                _ => None,
+            })
+            .collect()
+    }
+
+    #[test]
+    fn only_a_desktop_lists_the_lead_device_and_the_view_report() {
+        for desktop in [false, true] {
+            let mut client = PresentationClient::new(Uuid::new_v4(), 1, Vec::new(), Some(1));
+            client.set_desktop(desktop);
+            let kinds = client.hello_kinds();
+            for kind in DESKTOP_KINDS {
+                assert_eq!(kinds.iter().any(|listed| listed == kind), desktop, "{kind}");
+            }
+            for phone in [super::super::hub::ASKS_ONLY_KIND, super::super::hub::APPEARANCE_KIND] {
+                assert!(!kinds.iter().any(|listed| listed == phone), "{phone}");
+            }
+        }
+    }
+
+    #[test]
+    fn a_view_report_goes_on_a_change_and_repeats_only_while_there_is_a_view_or_a_use() {
+        let pane = Uuid::from_u128(7);
+        let shown = || BTreeSet::from([pane]);
+        let mut harness = Harness::started();
+        harness.client.report_views(shown(), Some(true), harness.now);
+        harness.deliver(&answered(&[VIEW_REPORT_KIND], 7));
+        let say = |harness: &mut Harness, panes: BTreeSet<Uuid>, in_use, after| {
+            harness.advance(after);
+            harness.client.report_views(panes, in_use, harness.now);
+        };
+        say(&mut harness, shown(), Some(true), 0);
+        say(&mut harness, shown(), Some(true), 4);
+        assert_eq!(
+            view_reports(&harness),
+            [(vec![pane], Some(true))],
+            "nothing before the hello"
+        );
+        say(&mut harness, shown(), Some(true), 1);
+        say(&mut harness, BTreeSet::new(), Some(true), 1);
+        say(&mut harness, BTreeSet::new(), Some(true), 5);
+        say(&mut harness, BTreeSet::new(), Some(false), 1);
+        say(&mut harness, BTreeSet::new(), Some(false), 60);
+        assert_eq!(
+            view_reports(&harness)[1..],
+            [
+                (vec![pane], Some(true)),
+                (vec![], Some(true)),
+                (vec![], Some(true)),
+                (vec![], Some(false)),
+            ]
+        );
+    }
+
+    #[test]
+    fn a_reconnect_reports_the_view_again_and_an_origin_without_the_kind_gets_none() {
+        let mut harness = Harness::started();
+        harness.deliver(&answered(&[VIEW_REPORT_KIND], 7));
+        harness.client.report_views(BTreeSet::new(), Some(true), harness.now);
+        harness.close("gone");
+        harness.wait_for_launch(60);
+        harness.deliver(&answered(&[VIEW_REPORT_KIND], 8));
+        harness.client.report_views(BTreeSet::new(), Some(true), harness.now);
+        let second = harness.transport.link(1).0.borrow().sent.last().unwrap().body.clone();
+        assert!(matches!(second, Body::ViewReport(_)), "{second:?}");
+
+        let mut older = Harness::started();
+        older.deliver(&answered(&["status"], 7));
+        older.client.report_views(BTreeSet::new(), Some(true), older.now);
+        assert!(view_reports(&older).is_empty());
+    }
+
+    #[test]
+    fn an_observer_reports_the_use_and_no_pane() {
+        let mut harness = observer();
+        harness.deliver(&observer_hello(&OBSERVER_KINDS));
+        let pane = BTreeSet::from([Uuid::from_u128(7)]);
+        harness.client.report_views(pane, Some(true), harness.now);
+        assert_eq!(view_reports(&harness), [(vec![], Some(true))]);
     }
 }

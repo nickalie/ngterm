@@ -183,6 +183,7 @@ pub(super) async fn deliver(peer: &ChannelPeer, bodies: Vec<Body>) {
         version: frames::VERSION,
         kinds: Vec::new(),
         mode: PresentationMode::Mirror,
+        device: None,
     });
     let frames = [hello, Body::Snapshot(PresentationSnapshot::default())]
         .into_iter()

@@ -1028,6 +1028,7 @@ async fn present_layout(peer: &ChannelPeer, panes: &[Uuid]) {
             version: remote_frames::VERSION,
             kinds: Vec::new(),
             mode: PresentationMode::Mirror,
+            device: None,
         }),
         Body::Snapshot(PresentationSnapshot {
             layout: Some(PresentationLayout {

@@ -282,6 +282,7 @@ fn apply_to_row(store: &mut crate::model::AppStore, effect: ClientEffect, sessio
         ClientEffect::Mode(mode) => store.set_remote_mode(mode, session),
         ClientEffect::Message(message) => store.emit_remote_message(&message, session),
         ClientEffect::Mail(mail) => store.apply_remote_mail(mail, session),
+        ClientEffect::LeadDevices(devices) => store.apply_lead_devices(devices.devices(), session),
         _ => {}
     }
 }
@@ -374,6 +375,7 @@ impl Core {
             };
             self.apply_client_effects(session, effects);
         }
+        self.report_origin_views(now);
         self.tick_catalogs(now);
         self.prune_respawn_book();
         self.prune_pane_ends();
@@ -640,6 +642,7 @@ impl Core {
         client.set_takes_held(true);
         client.set_echoes_offers(true);
         client.set_shows_progress(true);
+        client.set_desktop(true);
         client.set_takes_names(takes_names);
         // a headless viewer has no browser to open one in
         client.set_opens_urls(!self.presenter_only());
@@ -706,7 +709,8 @@ impl Core {
             | ClientEffect::Renamed(_)
             | ClientEffect::Mode(_)
             | ClientEffect::Message(_)
-            | ClientEffect::Mail(_)) => {
+            | ClientEffect::Mail(_)
+            | ClientEffect::LeadDevices(_)) => {
                 if let Some(store) = self.library_mut().store_for_session_mut(session) {
                     apply_to_row(store, effect, session);
                 }
@@ -817,6 +821,45 @@ impl Core {
             let leads = self.origin_leads(session);
             if let Some(client) = self.remote.viewer.clients.get_mut(&session) {
                 client.report_leads(leads);
+            }
+        }
+    }
+
+    /// The origin panes this machine shows in row `session` while it is in use (upstream's `viewed`), by their origin
+    /// twins.
+    fn origin_views(&self, session: Uuid) -> BTreeSet<Uuid> {
+        let Some(found) = self.presented_session(session) else {
+            return BTreeSet::new();
+        };
+        let Some(state) = found.remote_presentation() else {
+            return BTreeSet::new();
+        };
+        std::iter::once(found.pane_identity)
+            .chain(found.split_pane_identity)
+            .filter(|pane| self.pane_shown(found, *pane))
+            .filter_map(|pane| state.binding.remote_pane(pane))
+            .collect()
+    }
+
+    /// Reports to each attached row's origin what this machine shows of it and whether the machine is in use: on every
+    /// commit, and on the tick, which repeats a report before it gets old there.
+    pub(crate) fn report_origin_views(&mut self, now: Instant) {
+        let sessions: Vec<Uuid> = (self.remote.viewer.clients.iter())
+            .filter(|(_, client)| client.link_speaks(super::hub::VIEW_REPORT_KIND))
+            .map(|(session, _)| *session)
+            .collect();
+        if sessions.is_empty() {
+            return;
+        }
+        let in_use = self.machine_in_use();
+        for session in sessions {
+            let views = if in_use == Some(true) {
+                self.origin_views(session)
+            } else {
+                BTreeSet::new()
+            };
+            if let Some(client) = self.remote.viewer.clients.get_mut(&session) {
+                client.report_views(views, in_use, now);
             }
         }
     }

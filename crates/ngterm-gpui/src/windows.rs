@@ -158,6 +158,7 @@ impl Windows {
         let mut resettle = self.replace_panes(&mut state.core, cx);
         // before the views read the rows
         resettle |= state.core.set_progress_style(self.env.config.borrow().progress_style);
+        resettle |= state.core.set_terminal_look(&self.env.config.borrow().look);
         let built = self.open_and_close(&mut state.core, cx);
         for ui in self.shown.values() {
             let synced = ui

@@ -3,7 +3,8 @@
 use std::collections::{HashMap, HashSet};
 use std::fmt;
 use std::path::Path;
-use std::time::Duration;
+use std::rc::Rc;
+use std::time::{Duration, Instant};
 
 use ngterm_proto::command::{BrowserCmd, DebugCmd, EventsCmd, MsgCmd, SessionCmd};
 use ngterm_proto::{
@@ -199,6 +200,8 @@ pub struct Core {
     pub(crate) updates: commands::update::UpdateRuntime,
     /// The terminals' progress reports ([`commands::progress`]).
     pub(crate) progress: commands::progress::ProgressRuntime,
+    /// How the use of this machine is read ([`crate::host_activity`]).
+    pub(crate) activity: Option<Rc<dyn ngterm_host::ActivitySource>>,
 }
 
 /// The `tree` result: `{"tree": {...}}`.
@@ -302,6 +305,7 @@ impl Core {
             attach_intent_run: None,
             updates: commands::update::UpdateRuntime::default(),
             progress: commands::progress::ProgressRuntime::default(),
+            activity: None,
         };
         core.arm_restored_leads();
         core.sync_session_naming();
@@ -721,6 +725,7 @@ impl Core {
         self.follow_promoted_remote_rows();
         self.sync_remote_windows();
         self.report_origin_leads();
+        self.report_origin_views(Instant::now());
         self.run_hooks();
         self.refresh_catalog();
         self.record_pending_closes();

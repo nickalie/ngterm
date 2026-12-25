@@ -111,6 +111,11 @@ fn subscribe(core: &mut Core, session: Uuid, mode: &str) -> (u64, Viewer) {
 
 /// [`subscribe`] with a hello listing `kinds`.
 pub(super) fn subscribe_listing(core: &mut Core, session: Uuid, mode: &str, kinds: &[&str]) -> (u64, Viewer) {
+    subscribe_with(core, session, &hello(mode, kinds))
+}
+
+/// Opens `live.present` on `session`, adopts its stream and sends the line `hello`.
+pub(super) fn subscribe_with(core: &mut Core, session: Uuid, hello: &[u8]) -> (u64, Viewer) {
     let response = core.dispatch(&ngterm_proto::Request {
         cmd: Command::Live(LiveCmd::Present),
         target: Some(wire(session)),
@@ -119,7 +124,7 @@ pub(super) fn subscribe_listing(core: &mut Core, session: Uuid, mode: &str, kind
     assert_eq!(response.result, Some(json!({"id": wire(session)})), "{response:?}");
     let viewer = Viewer::default();
     let serial = core.adopt_presentation_stream(&wire(session), Box::new(viewer.clone()));
-    core.presentation_line(serial, &hello(mode, kinds));
+    core.presentation_line(serial, hello);
     core.commit();
     (serial, viewer)
 }
