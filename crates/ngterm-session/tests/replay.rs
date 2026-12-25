@@ -141,12 +141,14 @@ ps -o pgid= -o tpgid= -p $$ > \"$GROUP_FILE\"\n\
 sleep 60\n\
 printf 'survived\\n' >> \"$PAYLOAD_LOG\"\n";
 
-/// The replay's two forms, and the durable line as a list too, whose interruption bash drops the whole string for.
+/// The replay's two forms, and the durable line as a list too, whose interruption bash drops the whole string for, and as
+/// a pipeline that starts with a builtin, which fish keeps in its own process group.
 #[derive(Debug, Clone, Copy)]
 enum Form {
     Argv,
     Line,
     List,
+    BuiltinPipeline,
 }
 
 /// The session a live pane's daemon runs for `script` under `shell`, in `dir`'s throwaway home.
@@ -220,6 +222,7 @@ fn script(shell: &Shell, form: Form, payload: &Path, final_shell: &FinalShell<'_
             let line = format!("{} && printf 'list went on\\n' >> \"$PAYLOAD_LOG\"", quote(&payload));
             replay::render_command_line(&line, final_shell)
         }
+        Form::BuiltinPipeline => replay::render_command_line(&format!("echo x | {}", quote(&payload)), final_shell),
     }
 }
 
@@ -249,8 +252,9 @@ fn reports(client: &Client) -> Vec<String> {
         .collect()
 }
 
-/// Runs one interrupted replay of `form` under `shell` and checks it: the payload ran once, in a process group of its
-/// own that held the terminal's foreground, and the final shell was exec'd once with the integration re-armed.
+/// Runs one interrupted replay of `form` under `shell` and checks it: the payload ran once, in the process group that held
+/// the terminal's foreground, and the final shell was exec'd once with the integration re-armed. The group is the
+/// payload's own, but not in a pipeline that fish starts with a builtin.
 fn interrupted_replay(shell: &Shell, form: Form) -> TestResult {
     let dir = tempfile::tempdir()?;
     let payload = dir.path().join("interrupted payload");
@@ -283,7 +287,6 @@ fn interrupted_replay(shell: &Shell, form: Form) -> TestResult {
         "{what}: {status:?}"
     );
     assert_eq!(reports(&client), ["C", "D;130"], "{what}: {}", client.text());
-    // the payload was the pane's foreground job, in a group of its own, not the shell's
     let group = fs::read_to_string(dir.path().join("group"))?;
     let ids: Vec<u32> = group.split_whitespace().map(str::parse).collect::<Result<_, _>>()?;
     assert_eq!(ids.len(), 2, "{what}: {group:?}");
@@ -291,18 +294,20 @@ fn interrupted_replay(shell: &Shell, form: Form) -> TestResult {
         ids[0], ids[1],
         "{what}: the payload's group holds the foreground: {group:?}"
     );
-    assert_ne!(
-        ids[0],
-        pane.pid(),
-        "{what}: the payload has a group of its own: {group:?}"
-    );
+    if !(shell.kind.is_fish() && matches!(form, Form::BuiltinPipeline)) {
+        assert_ne!(
+            ids[0],
+            pane.pid(),
+            "{what}: the payload has a group of its own: {group:?}"
+        );
+    }
     Ok(())
 }
 
 #[test]
 fn an_interrupted_command_still_ends_at_the_rearmed_login_shell() -> TestResult {
     for shell in shells() {
-        for form in [Form::Argv, Form::Line, Form::List] {
+        for form in [Form::Argv, Form::Line, Form::List, Form::BuiltinPipeline] {
             interrupted_replay(&shell, form)?;
         }
     }
@@ -363,7 +368,7 @@ fn hung_up_replay(shell: &Shell, form: Form) -> TestResult {
 #[test]
 fn a_hangup_ends_the_session_without_starting_the_login_shell() -> TestResult {
     for shell in shells() {
-        for form in [Form::Argv, Form::Line, Form::List] {
+        for form in [Form::Argv, Form::Line, Form::List, Form::BuiltinPipeline] {
             hung_up_replay(&shell, form)?;
         }
     }

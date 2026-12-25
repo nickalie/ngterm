@@ -22,7 +22,9 @@
 //! fish has no aliases (its `alias` defines a function, which `builtin` bypasses, and `exec` is a reserved word no
 //! function can take), so its form is `builtin set -gx` and a plain `exec`, with fish's own quoting. The command runs
 //! through `builtin eval`, which confines an interruption to it, under `builtin status job-control full`, which also
-//! gives it a process group of its own in the pane's foreground (upstream's form). Its re-arm recomputes
+//! gives it a process group of its own in the pane's foreground (upstream's form). A pipeline that starts with a builtin
+//! stays in the group of fish, and an interrupt then ends a fish that has no handler for it. Thus the report of the
+//! status, the re-arm and the `exec` are one function, which also handles SIGINT. Its re-arm recomputes
 //! `XDG_DATA_DIRS` from the value the command left ([`Rearm::FishDataDirs`], upstream's `begin … end` block with
 //! `__ngterm_` names), so the final fish finds its integration and keeps what the command set.
 //!
@@ -135,6 +137,9 @@ const FISH_STARTED: &str = r"builtin printf '\033]133;C\007'";
 const POSIX_ENDED: &str = r#"'builtin' 'printf' '\033]133;D;%s\007' "$?""#;
 const FISH_ENDED: &str = r"builtin printf '\033]133;D;%s\007' $status";
 
+/// The fish function that ends a replay, after the command or on an interrupt.
+const FISH_END: &str = "__ngterm_end";
+
 fn render(statement: &str, shell: &FinalShell<'_>) -> String {
     match shell.kind {
         LoginShell::Pwsh => render_powershell(statement, shell),
@@ -185,13 +190,12 @@ fn posix_final_shell(shell: &FinalShell<'_>) -> String {
     steps.join(" ; ")
 }
 
-/// fish's replay: job control on, the statement evaluated, the integration re-armed and the final shell exec'd, joined
-/// with `; `.
+/// fish's replay: job control on, the statement evaluated, then the function that reports the status, re-arms the
+/// integration and execs the final shell, joined with `; `.
 fn render_fish(statement: &str, shell: &FinalShell<'_>) -> String {
     let mut steps = vec![
         "builtin status job-control full".to_owned(),
-        FISH_STARTED.to_owned(),
-        format!("builtin eval {}", fish_quoted(statement)),
+        format!("function {FISH_END} --on-signal INT"),
         FISH_ENDED.to_owned(),
     ];
     steps.extend(shell.rearm.iter().map(|step| match step {
@@ -204,6 +208,12 @@ fn render_fish(statement: &str, shell: &FinalShell<'_>) -> String {
         fish_quoted(shell.path),
         shell.kind.interactive_flags().join(" ")
     ));
+    steps.extend([
+        "end".to_owned(),
+        FISH_STARTED.to_owned(),
+        format!("builtin eval {}", fish_quoted(statement)),
+        FISH_END.to_owned(),
+    ]);
     steps.join("; ")
 }
 
@@ -358,7 +368,8 @@ mod tests {
             rearm: &rearm,
         };
         // upstream's re-arm block, its variables named `__ngterm_`
-        let tail = concat!(
+        let head = concat!(
+            "builtin status job-control full; function __ngterm_end --on-signal INT; ",
             r"builtin printf '\033]133;D;%s\007' $status; ",
             r"builtin set -gx GHOSTTY_SHELL_INTEGRATION_XDG_DIR '/res/it\'s'; ",
             "begin; builtin set --local __ngterm_xdg_source; ",
@@ -370,29 +381,29 @@ mod tests {
             r#"if builtin test -n "$__ngterm_xdg_data_dir"; and builtin test "$__ngterm_xdg_data_dir" != '/res/it\'s'; "#,
             r#"builtin set --append __ngterm_xdg_user_dirs "$__ngterm_xdg_data_dir"; end; end; "#,
             r"builtin set --global --export --path XDG_DATA_DIRS '/res/it\'s' $__ngterm_xdg_user_dirs; end; ",
-            "exec '/usr/bin/fish' -il",
+            "exec '/usr/bin/fish' -il; end; ",
+            r"builtin printf '\033]133;C\007'; builtin eval",
         );
-        let head = r"builtin status job-control full; builtin printf '\033]133;C\007'; builtin eval";
         // the captured words are quoted once as words, then again as the one word `eval` takes
         assert_eq!(
             render_argv(&["printf", r"a\b", "it's"], &shell),
-            format!(r"{head} '\'printf\' \'a\\\\b\' \'it\\\'s\''; {tail}")
+            format!(r"{head} '\'printf\' \'a\\\\b\' \'it\\\'s\''; __ngterm_end")
         );
         assert_eq!(
             render_command_line("a && b 'c'", &shell),
-            format!(r"{head} 'a && b \'c\''; {tail}")
+            format!(r"{head} 'a && b \'c\''; __ngterm_end")
         );
         let unset = [Rearm::Unset("X")];
         assert!(
             render_argv(&["top"], &FinalShell { rearm: &unset, ..shell })
-                .ends_with("; builtin set -e X; exec '/usr/bin/fish' -il")
+                .contains("; builtin set -e X; exec '/usr/bin/fish' -il; end; ")
         );
         // upstream's argv case: a dollar, a semicolon and a glob, spaces, a quote and an empty word
         let argv = ["/tmp/tool $name;*", "two words", "can't", ""];
         let statement = r"'/tmp/tool $name;*' 'two words' 'can\'t' ''";
         assert_eq!(
             render_argv(&argv, &shell),
-            format!("{head} {}; {tail}", fish_quoted(statement))
+            format!("{head} {}; __ngterm_end", fish_quoted(statement))
         );
     }
 
@@ -426,11 +437,11 @@ mod tests {
         };
         for (argument, expected) in cases {
             assert_eq!(fish_quoted(argument), expected, "{argument:?}");
-            let prefix = format!(
-                r"builtin status job-control full; builtin printf '\033]133;C\007'; builtin eval {}; ",
+            let command = format!(
+                r"; end; builtin printf '\033]133;C\007'; builtin eval {}; __ngterm_end",
                 fish_quoted(expected)
             );
-            assert!(render_argv(&[argument], &shell).starts_with(&prefix), "{argument:?}");
+            assert!(render_argv(&[argument], &shell).ends_with(&command), "{argument:?}");
         }
     }
 
