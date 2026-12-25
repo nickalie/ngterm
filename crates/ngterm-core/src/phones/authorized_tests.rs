@@ -188,6 +188,25 @@ fn a_file_keeps_its_mode() {
 }
 
 #[test]
+fn a_change_lands_while_a_reader_has_the_file_open() {
+    let home = Home::with("# mine\n");
+    let reader = fs::File::open(home.phones.file()).unwrap();
+    let phone = home.added(BLOB1, "phone");
+    assert_eq!(home.text(), format!("# mine\n{}", line(OPTIONS, BLOB1, &phone)));
+    assert_eq!(std::io::read_to_string(reader).unwrap(), "# mine\n");
+}
+
+#[test]
+fn a_replacement_that_fails_leaves_no_file_behind() {
+    let root = tempfile::tempdir().unwrap();
+    let target = root.path().join("authorized_keys");
+    fs::create_dir(&target).unwrap();
+    let failed = keys_file::replace(&target, b"key\n").unwrap_err().to_string();
+    assert!(failed.starts_with("cannot replace "), "{failed}");
+    assert_eq!(fs::read_dir(root.path()).unwrap().count(), 1);
+}
+
+#[test]
 fn removing_the_only_line_leaves_an_empty_file() {
     let home = Home::new();
     let phone = home.added(BLOB1, "phone");

@@ -77,6 +77,8 @@ pub(super) struct Context<'a> {
     pub(super) wait: &'a dyn Fn(),
     /// Installs what Ctrl-C and a hangup run.
     pub(super) interrupted: &'a dyn Fn(Cleanup) -> std::io::Result<()>,
+    /// Drops what was typed so far.
+    pub(super) discard_typed: &'a dyn Fn() -> std::io::Result<()>,
     /// One typed line within a time, or `None`.
     pub(super) answer: &'a dyn Fn(Duration) -> Option<String>,
 }
@@ -101,7 +103,8 @@ impl Pair {
 
     pub(super) fn execute(&self, identity: HostIdentity, phones: AuthorizedPhones) -> Result<(), Failure> {
         use std::io::IsTerminal as _;
-        if !std::io::stdin().is_terminal() {
+        let stdin = std::io::stdin();
+        if !stdin.is_terminal() || discard_typed(&stdin).is_err() {
             return Err(Failure::Local(
                 "phone pair asks you to confirm the phone, so it needs a terminal".to_owned(),
             ));
@@ -116,6 +119,7 @@ impl Pair {
             now: &now,
             wait: &|| std::thread::sleep(Duration::from_secs(1)),
             interrupted: &on_interrupt,
+            discard_typed: &|| discard_typed(&std::io::stdin()),
             answer: &|within| read_answer(std::io::stdin(), within),
         };
         self.pair(&context, &mut |line| print(vec![line]))
@@ -223,6 +227,8 @@ fn wait_for_phone(
 fn confirm(pending: &PendingPhone, context: &Context<'_>, output: &mut dyn FnMut(String)) -> Result<(), Failure> {
     let name = &pending.name;
     let (first, last) = pending.digits.split_at(3);
+    // an answer counts only from a user who could see the digits
+    (context.discard_typed)().map_err(|error| Failure::Local(format!("cannot ask to confirm {name}: {error}")))?;
     output(format!(
         "{name} asks to pair. Check that the phone shows {first} {last}."
     ));
@@ -245,6 +251,17 @@ fn confirm(pending: &PendingPhone, context: &Context<'_>, output: &mut dyn FnMut
         Addition::Added(phone) => output(format!("added {}", phone.name)),
         Addition::AlreadyAdded(phone) => output(format!("{} was already added", phone.name)),
         Addition::AwaitingConfirmation(_) => {}
+    }
+    Ok(())
+}
+
+/// Drops the input that `terminal` holds and nobody read.
+#[cfg(unix)]
+pub(super) fn discard_typed(terminal: &impl std::os::fd::AsFd) -> std::io::Result<()> {
+    use std::os::fd::AsRawFd as _;
+    // SAFETY: the descriptor is borrowed, so it is open for the call.
+    if unsafe { libc::tcflush(terminal.as_fd().as_raw_fd(), libc::TCIFLUSH) } != 0 {
+        return Err(std::io::Error::last_os_error());
     }
     Ok(())
 }
@@ -310,16 +327,17 @@ fn on_interrupt(cleanup: Cleanup) -> std::io::Result<()> {
 }
 
 #[cfg(windows)]
-use console::on_interrupt;
+use console::{discard_typed, on_interrupt};
 
 #[cfg(windows)]
 mod console {
+    use std::os::windows::io::{AsHandle, AsRawHandle as _};
     use std::sync::OnceLock;
 
     use windows_sys::Win32::Foundation::{FALSE, TRUE};
     use windows_sys::Win32::System::Console::{
-        ENABLE_PROCESSED_OUTPUT, ENABLE_VIRTUAL_TERMINAL_PROCESSING, GetConsoleMode, GetStdHandle, STD_OUTPUT_HANDLE,
-        SetConsoleCtrlHandler, SetConsoleMode,
+        ENABLE_PROCESSED_OUTPUT, ENABLE_VIRTUAL_TERMINAL_PROCESSING, FlushConsoleInputBuffer, GetConsoleMode,
+        GetStdHandle, STD_OUTPUT_HANDLE, SetConsoleCtrlHandler, SetConsoleMode,
     };
     use windows_sys::core::BOOL;
 
@@ -340,6 +358,15 @@ mod console {
         let _ = CLEANUP.set(cleanup);
         // SAFETY: the handler is a valid function for the process's whole life.
         if unsafe { SetConsoleCtrlHandler(Some(interrupted), TRUE) } == FALSE {
+            return Err(std::io::Error::last_os_error());
+        }
+        Ok(())
+    }
+
+    /// See the Unix form.
+    pub(super) fn discard_typed(terminal: &impl AsHandle) -> std::io::Result<()> {
+        // SAFETY: the handle is borrowed, so it is open for the call, which fails for one that is no console.
+        if unsafe { FlushConsoleInputBuffer(terminal.as_handle().as_raw_handle()) } == FALSE {
             return Err(std::io::Error::last_os_error());
         }
         Ok(())

@@ -8,11 +8,11 @@ import re
 
 import pytest
 from agterm_conformance.phone_host import Phone, PhoneFiles, PhoneHost, answers
+from agterm_conformance.ported_ahead import ported_ahead
 
-pytestmark = [
-    pytest.mark.since("0.46.0"),
-    pytest.mark.requires("phone-fixture", reason="upstream's release CLI edits the keys file of the account"),
-]
+pytestmark = pytest.mark.requires(
+    "phone-fixture", reason="upstream's release CLI edits the keys file of the account"
+)
 
 ID = "0F2C7A4E-9B1D-4C3A-8E5F-1A2B3C4D5E6F"
 OTHER_ID = "1F2C7A4E-9B1D-4C3A-8E5F-1A2B3C4D5E6F"
@@ -50,6 +50,7 @@ def _outcome(result):
 
 
 @pytest.mark.covers("cli:phone list")
+@pytest.mark.since("0.46.0")
 def test_list_shows_only_the_phones_that_ngterm_added(files):
     assert _outcome(files.phone("list")) == (0, "no phones\n", "")
     assert not files.keys.parent.exists()
@@ -60,6 +61,7 @@ def test_list_shows_only_the_phones_that_ngterm_added(files):
 
 
 @pytest.mark.covers("cli:phone remove")
+@pytest.mark.since("0.46.0")
 def test_remove_takes_one_line_and_keeps_every_other_byte(files):
     files.write(FOREIGN + _line("Twin") + _line("Twin", OTHER_KEY, OTHER_ID))
     ids = f"{ID.lower()}, {OTHER_ID.lower()}"
@@ -72,12 +74,14 @@ def test_remove_takes_one_line_and_keeps_every_other_byte(files):
 
 
 @pytest.mark.covers("cli:phone remove")
+@pytest.mark.since("0.46.0")
 def test_remove_says_when_the_key_stays_on_another_line(files):
     files.write(_line("Pocket") + f"{KEY} mine\n".encode())
     warning = f"its key is still in {files.keys} on a line ngterm did not write, so it can still log in"
     assert _outcome(files.phone("remove", "Pocket")) == (0, f"removed Pocket\n{warning}\n", "")
 
 
+@pytest.mark.since("0.46.0")
 def test_upgrade_gives_an_older_line_todays_options(files):
     files.write(FOREIGN + _line("Pocket", options="restrict,pty"))
     assert _outcome(files.phone("upgrade", "--key", KEY)) == (0, "changed\n", "")
@@ -88,12 +92,14 @@ def test_upgrade_gives_an_older_line_todays_options(files):
 
 
 @pytest.mark.covers("cli:phone pair")
+@pytest.mark.since("0.46.0")
 def test_pair_needs_a_terminal(files):
     refusal = "Error: phone pair asks you to confirm the phone, so it needs a terminal\n"
     assert _outcome(files.phone("pair", input="")) == (1, "", refusal)
 
 
 @pytest.mark.covers("cli:phone pair")
+@pytest.mark.since("0.46.0")
 def test_a_confirmed_phone_logs_in_until_it_is_removed(host, tmp_path):
     host.write(FOREIGN)
     phone = Phone(tmp_path, "Pocket")
@@ -129,6 +135,7 @@ def test_a_confirmed_phone_logs_in_until_it_is_removed(host, tmp_path):
 
 
 @pytest.mark.covers("cli:phone pair")
+@pytest.mark.since("0.46.0")
 def test_a_declined_phone_is_not_added(host, tmp_path):
     phone = Phone(tmp_path, "Pocket")
     with host.pair() as pairing:
@@ -143,6 +150,23 @@ def test_a_declined_phone_is_not_added(host, tmp_path):
 
 
 @pytest.mark.covers("cli:phone pair")
+@pytest.mark.since("0.46.0")
+def test_an_answer_typed_before_the_digits_show_does_not_count(host, tmp_path):
+    phone = Phone(tmp_path, "Pocket")
+    with host.pair() as pairing:
+        scanned = pairing.scan(tmp_path)
+        pairing.type("y\n")
+        phone.asks(host, scanned)
+        pairing.shows("any other answer declines")
+        assert _refused(host.run(phone.identity, "true"))
+        pairing.type("n\n")
+        pairing.shows("declined: Pocket was not added")
+        assert pairing.exit_code() == 0
+    assert host.keys.read_bytes() == b""
+
+
+@pytest.mark.covers("cli:phone pair")
+@pytest.mark.since("0.46.0")
 def test_ctrl_c_takes_the_code_back(host, tmp_path):
     host.write(FOREIGN)
     with host.pair() as pairing:
@@ -154,6 +178,7 @@ def test_ctrl_c_takes_the_code_back(host, tmp_path):
 
 
 @pytest.mark.covers("cli:phone pair")
+@pytest.mark.since("0.46.0")
 def test_no_code_shows_where_no_ssh_server_answers(host):
     host.stop()
     with host.pair() as pairing:
@@ -171,6 +196,17 @@ def test_no_code_shows_where_no_ssh_server_answers(host):
                      "this pairing code was already used or cancelled; show a new one", id="no-invite"),
     ],
 )
+@pytest.mark.since("0.46.0")
 def test_redeem_refuses_a_request_that_no_code_gave(files, input, error):
     assert _outcome(files.phone("redeem", ID, input=input)) == (1, "", f"Error: {error}\n")
     assert not files.keys.exists()
+
+
+test_a_confirmed_phone_logs_in_until_it_is_removed_below_the_level = ported_ahead(
+    test_a_confirmed_phone_logs_in_until_it_is_removed
+)
+test_a_declined_phone_is_not_added_below_the_level = ported_ahead(test_a_declined_phone_is_not_added)
+test_an_answer_typed_before_the_digits_show_does_not_count_below_the_level = ported_ahead(
+    test_an_answer_typed_before_the_digits_show_does_not_count
+)
+test_ctrl_c_takes_the_code_back_below_the_level = ported_ahead(test_ctrl_c_takes_the_code_back)
