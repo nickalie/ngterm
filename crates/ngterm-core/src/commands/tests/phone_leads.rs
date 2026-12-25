@@ -46,12 +46,20 @@ fn phone_listing(core: &mut crate::Core, session: Uuid, device: &str, kinds: &[&
     subscribe_with(core, session, &serde_json::to_vec(&hello).unwrap())
 }
 
-/// A phone of `origin`'s session that leads `leads`. It lists every kind that a pick and held work need, so only its
-/// `asks.only` keeps them from it.
+/// A phone of `origin`'s session that leads `leads`, with the kinds of a real one: no `job.token` and no pick kinds.
 fn phone(origin: &mut Origin, leads: &[Uuid]) -> (u64, Viewer) {
-    let session = origin.session();
+    leading_phone(origin, leads, &PHONE_KINDS)
+}
+
+/// A [`phone`] that also lists every kind that a pick and held work need, so only its `asks.only` keeps them from it.
+fn phone_listing_picks(origin: &mut Origin, leads: &[Uuid]) -> (u64, Viewer) {
     let kinds = [&PHONE_KINDS[..], &PICK_KINDS, &[JOB_TOKEN_KIND]].concat();
-    let (serial, viewer) = phone_listing(&mut origin.live.fixture.core, session, "iphone", &kinds);
+    leading_phone(origin, leads, &kinds)
+}
+
+fn leading_phone(origin: &mut Origin, leads: &[Uuid], kinds: &[&str]) -> (u64, Viewer) {
+    let session = origin.session();
+    let (serial, viewer) = phone_listing(&mut origin.live.fixture.core, session, "iphone", kinds);
     report(origin, serial, &viewer, leads);
     (serial, viewer)
 }
@@ -134,7 +142,7 @@ fn a_desktop_keeps_overlays_and_picks_and_hands_the_ask_to_the_phone_that_leads(
         let mut origin = Origin::new(false, &SUPPORTED_KINDS);
         let left = origin.live.left;
         let desktop = desktop_led_first.then(|| claimant(&mut origin, &[left]).1);
-        let (_, phone) = phone(&mut origin, &[left]);
+        let (_, phone) = phone_listing_picks(&mut origin, &[left]);
         assert_eq!(left_surface(&origin.node()).get("remote"), None, "no overlay goes out");
 
         program(&mut origin);
@@ -155,22 +163,29 @@ fn a_desktop_keeps_overlays_and_picks_and_hands_the_ask_to_the_phone_that_leads(
 }
 
 #[test]
+fn an_ask_that_a_desktop_viewer_shows_moves_to_a_phone_without_a_job_token() {
+    let mut origin = Origin::new(false, &SUPPORTED_KINDS);
+    let left = origin.live.left;
+    let (_, desktop) = claimant(&mut origin, &[left]);
+    let id = opened_id(&ask(&mut origin.live, "terminal", |_| {}));
+    assert!(desktop.last("ask.request").is_some());
+
+    let (_, phone) = phone(&mut origin, &[left]);
+
+    assert_eq!(phone.last("ask.request").unwrap()["ask"]["id"], json!(id));
+    assert!(desktop.last("ask.dismiss").is_some());
+}
+
+#[test]
 fn a_pick_that_a_desktop_viewer_shows_stays_there_when_a_phone_takes_the_lead() {
     let mut origin = Origin::new(false, &SUPPORTED_KINDS);
     let left = origin.live.left;
     let (_, desktop) = claimant(&mut origin, &[left]);
     pick(&mut origin.live);
-    let id = opened_id(&ask(&mut origin.live, "terminal", |_| {}));
     origin.live.fixture.core.commit();
 
-    let (_, phone) = phone(&mut origin, &[left]);
+    let (_, phone) = phone_listing_picks(&mut origin, &[left]);
 
-    assert_eq!(
-        phone.last("ask.request").unwrap()["ask"]["id"],
-        json!(id),
-        "the ask moves"
-    );
-    assert!(desktop.last("ask.dismiss").is_some());
     assert!(desktop.last("pick.request").is_some());
     assert!(desktop.last("pick.dismiss").is_none());
     assert!(phone.last("pick.request").is_none());
@@ -184,7 +199,7 @@ fn an_open_pick_of_a_headless_origin_moves_past_the_phone_to_the_older_desktop_t
     let (_, older) = claimant(&mut origin, &[left]);
     let (serial, holder) = claimant(&mut origin, &[left]);
     let id = pick(&mut origin.live);
-    let (_, phone) = phone(&mut origin, &[left]);
+    let (_, phone) = phone_listing_picks(&mut origin, &[left]);
     assert!(holder.last("pick.request").is_some() && holder.last("pick.dismiss").is_none());
     assert!(older.last("pick.request").is_none());
 
@@ -203,7 +218,7 @@ fn a_headless_origin_passes_the_phone_by_for_overlays_and_picks() {
     origin.live.fixture.core.set_presenter_only();
     let left = origin.live.left;
     let (_, older) = claimant(&mut origin, &[left]);
-    let (_, phone) = phone(&mut origin, &[left]);
+    let (_, phone) = phone_listing_picks(&mut origin, &[left]);
     program(&mut origin);
     pick(&mut origin.live);
     assert!(older.last("overlay.request").is_some());
@@ -214,7 +229,7 @@ fn a_headless_origin_passes_the_phone_by_for_overlays_and_picks() {
     let mut origin = Origin::new(false, &SUPPORTED_KINDS);
     origin.live.fixture.core.set_presenter_only();
     let left = origin.live.left;
-    self::phone(&mut origin, &[left]);
+    phone_listing_picks(&mut origin, &[left]);
     program(&mut origin);
     pick(&mut origin.live);
     assert!(origin.presenter.last("overlay.request").is_some());

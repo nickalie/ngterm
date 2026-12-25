@@ -36,7 +36,8 @@ impl Hints {
     }
 }
 
-/// The hints a thread follows. The machine reads as in use until logind answers, and again when its bus closes.
+/// The hints a thread follows. The machine reads as in use until logind answers, after a read that fails, and again when
+/// its bus closes.
 #[derive(Debug, Clone, Default)]
 pub struct Logind(Arc<Mutex<Hints>>);
 
@@ -88,10 +89,10 @@ fn follow_session(bus: &Connection, source: &Logind) -> zbus::Result<()> {
     let session = session_proxy(bus, &path, SESSION)?;
     source.set(hints(&session)?);
     for _ in changes {
-        match hints(&session) {
-            Ok(hints) => source.set(hints),
-            Err(error) => tracing::debug!(%error, "activity: unreadable session hints"),
-        }
+        source.set(hints(&session).unwrap_or_else(|error| {
+            tracing::debug!(%error, "activity: unreadable session hints; this machine reads as in use");
+            Hints::default()
+        }));
     }
     Ok(())
 }
