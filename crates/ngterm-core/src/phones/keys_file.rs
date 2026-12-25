@@ -6,6 +6,7 @@ use std::io::{ErrorKind, Write as _};
 use std::path::{Path, PathBuf};
 
 use super::Failure;
+use super::lines::Lines;
 use crate::state_lock::open_lock_file;
 
 fn io(what: &str, path: &Path, error: &std::io::Error) -> Failure {
@@ -82,18 +83,25 @@ pub(super) fn lock_path(target: &Path) -> PathBuf {
     path.into()
 }
 
-/// Runs `body` with the lock that every writer of `target` takes.
-pub(super) fn locked<T>(target: &Path, body: impl FnOnce() -> Result<T, Failure>) -> Result<T, Failure> {
+/// Runs `body` on the lines of `target`, none when there is no file, and writes what it changed, also when it then
+/// fails. Every writer of ngterm comes through here, one at a time.
+pub(super) fn change<T>(target: &Path, body: impl FnOnce(&mut Lines) -> Result<T, Failure>) -> Result<T, Failure> {
     let path = lock_path(target);
     let lock = open_lock_file(&path).map_err(|error| io("open", &path, &error))?;
     lock.lock().map_err(|error| io("lock", &path, &error))?;
-    let result = body();
-    let _ = lock.unlock();
+    let before = read(target)?;
+    let mut lines = Lines::new(before.as_deref().unwrap_or_default());
+    let result = body(&mut lines);
+    let after = lines.bytes();
+    if after != before.as_deref().unwrap_or_default() {
+        replace(target, before.as_deref(), &after)?;
+    }
     result
 }
 
-/// Puts `bytes` in place of `target`, private to this user when it is new.
-pub(super) fn replace(target: &Path, bytes: &[u8]) -> Result<(), Failure> {
+/// Puts `bytes` in place of `target`, private to this user when it is new. It is refused when `target` no longer holds
+/// `before`: other programs do not take the lock, and the rename would drop what they wrote.
+fn replace(target: &Path, before: Option<&[u8]>, bytes: &[u8]) -> Result<(), Failure> {
     let directory = target.parent().unwrap_or(target);
     let mut prefix = std::ffi::OsString::from(".");
     prefix.push(target.file_name().unwrap_or_default());
@@ -106,6 +114,9 @@ pub(super) fn replace(target: &Path, bytes: &[u8]) -> Result<(), Failure> {
         .and_then(|()| temporary.write_all(bytes))
         .and_then(|()| temporary.as_file().sync_all())
         .map_err(|error| io("write", temporary.path(), &error))?;
+    if read(target)?.as_deref() != before {
+        return Err(Failure::ChangedMeanwhile(target.to_owned()));
+    }
     let (file, path) = temporary
         .keep()
         .map_err(|failed| io("write beside", target, &failed.error))?;

@@ -338,10 +338,13 @@ mod tests {
         let file = dir.path().join("keys");
         std::fs::write(&file, "").unwrap();
         let before = sddl_of(&file).unwrap();
-        if restrict_to_administrators(&file).is_ok() {
+        let given = restrict_to_administrators(&file);
+        if crate::pipe_security::current_process_is_elevated().unwrap() {
+            given.unwrap();
             assert_eq!(sddl_of(&file).unwrap(), "O:BAD:P(A;;FA;;;SY)(A;;FA;;;BA)");
             assert!(is_administrator().unwrap());
         } else {
+            assert!(given.is_err());
             assert_eq!(sddl_of(&file).unwrap(), before);
         }
     }
