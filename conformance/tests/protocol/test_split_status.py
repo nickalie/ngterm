@@ -2,8 +2,13 @@
 when the other ends, a selection ends only the work the row shows, and an idle from a pane under the other pane's block
 ends only its own work. The module shares one instance; every test builds the sessions it needs."""
 
+import time
+
 import pytest
 from agterm_conformance.match import assert_ok, assert_subset, find_session, session_ids
+
+# Ghostty's abnormal-command-exit-runtime: on macOS the pane of a shell that ends sooner stays open with an error text.
+SHORTEST_SHELL = 0.25
 
 
 def _split(ctl):
@@ -94,8 +99,8 @@ def test_an_idle_from_the_pane_the_row_shows_falls_back_to_the_other_panes_work(
 def _promoted(ctl, sid):
     """Ends the left pane's shell, and waits until the right pane took its place."""
     survivor = next(s["paneID"] for s in _row(ctl, sid)["surfaces"] if s["kind"] == "right")
-    # input that comes before the shell's prompt can be lost
     ctl.wait_text(sid, r"\$", pane="left")
+    time.sleep(2 * SHORTEST_SHELL)
     assert_ok(ctl.request("session.type", sid, text="exit\n", pane="left"))
 
     def alone(tree):

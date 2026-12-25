@@ -162,9 +162,10 @@ def test_a_right_press_on_a_menu_button_leaves_the_keys_with_the_pane(ctl, ui):
 
 
 @pytest.mark.covers("behavior:pane.typing", "ui:add-session", "ui:session-row", "behavior:sidebar.row-context-menu")
-def test_menus_over_a_context_menu_give_the_keys_back_to_the_pane(ctl, ui):
+def test_menus_over_a_context_menu_give_the_keys_back_to_the_pane(ctl, ui, adapter):
     """A row's context menu and a menu button's menu replace each other in turn; once the last one closes, with no pick
-    or with an item that opens nothing, the keys go to the pane that had them before the first."""
+    or with an item that opens nothing, the keys go to the pane that had them before the first. Where an open menu takes
+    the click beside it (`open-menu-takes-the-click`), each closes before the next opens."""
     sid, row = _named_cat(ctl, ui, "qa-menu-row")
     try:
         typed = ""
@@ -175,7 +176,10 @@ def test_menus_over_a_context_menu_give_the_keys_back_to_the_pane(ctl, ui):
             ("row", "app"),
         )
         for round_, sequence in enumerate(sequences):
+            last = None
             for menu in sequence:
+                if last is not None and adapter.has("open-menu-takes-the-click"):
+                    ui.dismiss(last)
                 if menu == "row":
                     ui.mouse_click(row, button="right")
                     last = ui.menu_item("Flag")

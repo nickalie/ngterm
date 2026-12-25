@@ -367,12 +367,6 @@ def test_back_and_forward_step_through_the_visited_sessions(launch, ui_for):
     assert _history(ctl) == (True, True)
 
 
-def _menu_item_enabled(ctl, title):
-    items = assert_ok(ctl.request("keymap.list"))["keymap"]["menu"]
-    (item,) = [item for item in items if item["title"] == title]
-    return item.get("enabled", True)
-
-
 @pytest.mark.since("0.46.1")
 @pytest.mark.covers("field:tree.canGoBack", "field:tree.canGoForward")
 def test_the_navigate_menu_steps_back_and_forward(launch, ui_for):
@@ -382,8 +376,6 @@ def test_the_navigate_menu_steps_back_and_forward(launch, ui_for):
     second = _new(ctl)
     assert_ok(ctl.request("session.select", first))
     for title, reached in (("Next Session", second), ("Back", first), ("Forward", second)):
-        # the menu turns an item on after the tree reports the step, and a press of an item that is off does nothing
-        wait_until(lambda title=title: _menu_item_enabled(ctl, title))
         ui.menu("Navigate", title)
         wait_until(lambda reached=reached: active_session_id(ctl.tree()) == reached)
 

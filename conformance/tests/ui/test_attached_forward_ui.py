@@ -197,7 +197,9 @@ def test_the_sidebars_rename_names_the_session_on_its_origin_and_a_blank_name_fo
         # a rerun finds the folder of the attempt before it
         (remote_origin.instance.home / "ui-renamed-folder").mkdir(exist_ok=True)
         # the viewer leads the pane, and a live session drops what a pane that follows types
-        assert_ok(viewer.request("session.type", local, text="cd ~/ui-renamed-folder\n"))
+        # the shell reports its folder by OSC 7, as a shell integration does
+        report = "printf '\\033]7;file://localhost%s\\033\\\\' \"$PWD\""
+        assert_ok(viewer.request("session.type", local, text=f"cd ~/ui-renamed-folder && {report}\n"))
         _named(origin, sid, "ui-renamed-folder")
         _named(viewer, local, "ui-renamed-folder")
     finally:

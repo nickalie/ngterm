@@ -55,7 +55,12 @@ def test_edit_remotes_writes_a_starter_and_a_saved_host_turns_the_remote_items_o
     assert not _attention_enabled(ctl)
 
     remotes.write_text(starter + "studio.invalid Studio\n", encoding="utf-8")
-    wait_until(lambda: _attention_enabled(ctl))
+
+    def turned_on():
+        ui.refresh_menu("File")
+        return _attention_enabled(ctl)
+
+    wait_until(turned_on)
 
     ui.menu("File", "Edit Remotes…")
     _wait_edits_remotes(ctl, sid, adapter.app_dir_name)

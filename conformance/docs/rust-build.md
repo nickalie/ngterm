@@ -137,6 +137,7 @@ share is asserted directly, with no capability.
 | `window-minimize` | yes | `window.minimize` and `window.new --minimized` take effect and read back as `minimized` |
 | `sidebar-min-width` | yes | `sidebar.width` narrows the sidebar down to the 160-point floor and reads that back |
 | `settings-tabs-fit` | yes | each Settings tab fits its window, so the wheel scrolls none (upstream's settings rules) |
+| `open-menu-takes-the-click` | yes | a click on the sidebar's add button beside an open menu only closes that menu |
 | `hidden-split-holds-focus` |  | `session.focus` on a hidden split reads back as `splitFocused`; upstream's shown left pane takes the focus back while its window is key |
 | `posix-command-line` | yes | a command line (an overlay's program, a scratch pane's command, a hook, a custom command) runs through `/bin/sh -c`, so a test's POSIX line runs as written; Windows runs it through `cmd.exe` |
 | `posix-origin` | yes | `remote_origin` is a POSIX machine behind a real sshd, whose links a test cuts; a Windows host has one only with a guest origin (`CONFORMANCE_GUEST_ORIGIN`: `ngterm-headless` in WSL 2) |
@@ -210,6 +211,7 @@ It does not claim:
   tests branch, and the Rust build passes the other branch, on Windows too, where it claims neither;
 - `sidebar-min-width`: the GPUI frontend does not claim it; its test takes the other branch.
 - `settings-tabs-fit`: the GPUI frontend does not claim it: its Appearance tab is taller than the window and scrolls.
+- `open-menu-takes-the-click`: the GPUI frontend does not claim it: the click also opens the menu that it hits.
 - `ui-string-values`: AccessKit's AT-SPI mapping exposes no string value on a button, a popup, an image or a row, so on Linux
   the ui tests take the other branch: they find the element and read its state back through the protocol. The
   Linux branch leaves that state unread by assistive technology there: it is an open accessibility gap, not a parity
