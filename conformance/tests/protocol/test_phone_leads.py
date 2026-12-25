@@ -2,6 +2,8 @@
 panes that viewer leads a `device`, a viewer that lists `asks.only` takes asks but no overlay and no pick, and the look
 of the terminals goes out only to a viewer that lists `appearance`."""
 
+import base64
+import json
 from collections.abc import Iterator
 from contextlib import contextmanager
 from typing import Any
@@ -9,7 +11,7 @@ from typing import Any
 import pytest
 from agterm_conformance.match import assert_ok, find_session
 from agterm_conformance.plugin import Ctl
-from agterm_conformance.remote_origin import show_another, ssh_bound_request
+from agterm_conformance.remote_origin import headless_program, launch_headless, show_another, ssh_bound_request
 from agterm_conformance.wait import frames_before_context, wait_frame
 
 pytestmark = [
@@ -26,6 +28,8 @@ PRESENTATION_VERSION = 1
 OVER_SSH = 30.0
 KINDS = ["status", "context", "layout", "lead.report", "pending.snapshot", "offer.id", "ended"]
 PHONE_KINDS = [*KINDS, "asks.only", "appearance"]
+YES = [{"id": "yes", "label": "Yes"}]
+ITEMS = [{"id": "a", "label": "Alpha"}]
 PRESENTER_KINDS = [*KINDS, "lead.device", "job.token", "pick.request", "pick.resolve", "pick.rejected", "pick.dismiss"]
 
 
@@ -116,6 +120,20 @@ def test_a_pane_that_a_phone_leads_names_the_phone(live):
                 assert "device" not in _left(live.tree(), sid)
 
 
+@pytest.mark.parametrize("device", ["toaster", "iPhone", ""])
+@pytest.mark.covers("live.present", streams=("live.present",))
+def test_a_leader_with_an_unknown_device_name_leads_with_no_name(live, device):
+    with _followed_session(live) as (sid, pane):
+        watcher, _, _ = _viewer(live, sid, PRESENTER_KINDS)
+        phone, gen, _ = _viewer(live, sid, PHONE_KINDS, device=device)
+        with watcher, phone:
+            _report(phone, gen, [pane])
+            assert "device" not in _left(live.tree(), sid)
+            assert_ok(live.request("session.context", sid, mode="set", text="after the report"))
+            frames = frames_before_context(watcher, "after the report")
+            assert "lead.device" not in {frame["kind"] for frame in frames}, frames
+
+
 @pytest.mark.requires("desktop-origin", reason="the phone's stream and the other client reach the origin app itself")
 @pytest.mark.requires("posix-command-line", reason="the remote origin's sshd is POSIX only")
 @pytest.mark.covers("live.present", streams=("live.present",))
@@ -162,6 +180,106 @@ def test_a_viewer_that_takes_only_asks_gets_the_ask_and_no_overlay_or_pick(live)
             assert_ok(live.request("session.overlay.close", sid))
 
 
+def _ask_frames(stream, live: Ctl, sid: str, fence: str) -> list[dict[str, Any]]:
+    """The ask frames that `stream` got before a context that the origin sends now."""
+    assert_ok(live.request("session.context", sid, mode="set", text=fence))
+    return [frame for frame in frames_before_context(stream, fence) if frame["kind"].startswith("ask.")]
+
+
+@pytest.mark.requires("desktop-origin", reason="a headless origin has no window for an ask to come home to")
+@pytest.mark.covers("live.present", "ask.open", "ask.result", "pick.open", "field:tree.session.ask",
+                    "field:tree.session.pick", streams=("live.present",))
+def test_an_open_ask_moves_to_the_phone_and_comes_home_when_its_link_breaks_and_an_open_pick_stays(live):
+    with _followed_session(live) as (sid, pane):
+        ask_id = assert_ok(live.request("ask.open", sid, title="Proceed?", style="terminal", buttons=YES))["id"]
+        pick_id = assert_ok(live.request("pick.open", sid, items=ITEMS))["id"]
+        assert "remote" not in find_session(live.tree(), sid)["ask"]
+        offers = []
+        for turn in range(2):
+            phone, gen, _ = _viewer(live, sid, PHONE_KINDS, device="iphone")
+            with phone:
+                phone.send({"kind": "lead.report", "gen": gen, "rev": 1, "lead": {"leaders": [pane]}})
+                asked = wait_frame(phone.read, "ask.request", phone.send)["ask"]
+                assert asked["id"] == ask_id, asked
+                offers.append((asked["owner"], asked["offer"]))
+                assert _ask_frames(phone, live, sid, f"after the ask {turn}") == [], "the phone gets the ask one time"
+                session = find_session(live.tree(), sid)
+                assert session["ask"].get("remote") is True and session["pick"] == {"id": pick_id}, session
+            live.wait_tree(lambda tree: "remote" not in find_session(tree, sid)["ask"])
+            assert assert_ok(live.request("ask.result", ask_id))["ask"] == {"result": "pending"}
+            assert find_session(live.tree(), sid)["pick"] == {"id": pick_id}
+        assert offers[0] != offers[1], offers
+        assert_ok(live.request("ask.cancel", ask_id))
+        assert_ok(live.request("pick.cancel", pick_id))
+
+
+@pytest.mark.covers("live.present", "ask.open", "ask.result", streams=("live.present",))
+def test_an_ask_moves_between_two_phones_and_only_the_one_that_holds_it_answers(live):
+    with _followed_session(live) as (sid, pane):
+        first, first_gen, _ = _viewer(live, sid, PHONE_KINDS, device="iphone")
+        with first:
+            _report(first, first_gen, [pane])
+            ask_id = assert_ok(live.request("ask.open", sid, title="Proceed?", buttons=YES))["id"]
+            handed = wait_frame(first.read, "ask.request", first.send)["ask"]
+            second, second_gen, _ = _viewer(live, sid, PHONE_KINDS, device="android")
+            with second:
+                second.send({"kind": "lead.report", "gen": second_gen, "rev": 1, "lead": {"leaders": [pane]}})
+                moved = wait_frame(second.read, "ask.request", second.send)["ask"]
+                assert moved["id"] == ask_id and moved["offer"] != handed["offer"], (handed, moved)
+                wait_frame(first.read, "ask.dismiss", first.send)
+                live.wait_tree(lambda tree: _left(tree, sid).get("device") == "android")
+                for phone, gen, ask in ((first, first_gen, handed), (second, second_gen, moved)):
+                    assert assert_ok(live.request("ask.result", ask_id))["ask"] == {"result": "pending"}
+                    answer = {"id": ask_id, "owner": ask["owner"], "offer": ask["offer"], "button": "yes"}
+                    phone.send({"kind": "ask.resolve", "gen": gen, "rev": 3, "ask": answer})
+                    phone.send({"kind": "ping", "gen": gen, "rev": 4})
+                    wait_frame(phone.read, "ack", phone.send)
+                live.wait_response("ask.result", ask_id, lambda reply: assert_ok(reply)["ask"]["result"] == "answered")
+            live.wait_tree(lambda tree: _left(tree, sid).get("device") == "iphone")
+
+
+@pytest.fixture(scope="module")
+def headless(adapter):
+    program = headless_program(adapter)
+    if program is None:
+        pytest.skip("the stage has no ngterm-headless")
+    instance = launch_headless(adapter, program)
+    try:
+        yield Ctl(instance)
+    finally:
+        adapter.stop(instance)
+
+
+@pytest.mark.requires("live-any-shell", reason="ngterm-headless runs every session Live, in any login shell")
+@pytest.mark.covers("live.present", "ask.open", "pick.open", "session.overlay.open", streams=("live.present",))
+def test_a_headless_origin_gives_the_overlay_and_the_pick_to_the_desktop_behind_the_phone(headless):
+    sid = assert_ok(headless.request("session.new"))["id"]
+    headless.wait_mounted(sid, "left")
+    pane = _left(headless.tree(), sid)["paneID"]
+    desktop, desktop_gen, _ = _viewer(headless, sid, PRESENTER_KINDS)
+    phone, gen, _ = _viewer(headless, sid, PHONE_KINDS, device="iphone")
+    with desktop, phone:
+        _report(desktop, desktop_gen, [pane])
+        _report(phone, gen, [pane])
+        assert_ok(headless.request("session.overlay.open", sid, command="sleep 30"))
+        pick_id = assert_ok(headless.request("pick.open", sid, items=ITEMS))["id"]
+        ask_id = assert_ok(headless.request("ask.open", sid, title="Proceed?", buttons=YES))["id"]
+        assert_ok(headless.request("session.context", sid, mode="set", text="after the work"))
+        got = [
+            {frame["kind"] for frame in frames_before_context(stream, "after the work")}
+            & {"overlay.request", "pick.request", "ask.request"}
+            for stream in (desktop, phone)
+        ]
+        assert got == [{"overlay.request", "pick.request"}, {"ask.request"}], got
+        phone.close()
+        # work already open comes in a pending batch
+        batch = base64.b64decode(wait_frame(desktop.read, "pending.chunk", desktop.send)["pending"]["data"])
+        assert [(frame["kind"], frame["ask"]["id"]) for frame in json.loads(batch)] == [("ask.request", ask_id)], batch
+        assert_ok(headless.request("ask.cancel", ask_id))
+        assert_ok(headless.request("pick.cancel", pick_id))
+    assert_ok(headless.request("session.close", sid))
+
+
 @pytest.mark.since("0.47.2")
 @pytest.mark.requires("desktop-origin", reason="a headless origin draws no terminal, so it has no look to send")
 @pytest.mark.covers("live.present", streams=("live.present",))
@@ -182,3 +300,25 @@ def test_the_look_goes_only_to_a_viewer_that_lists_it_and_only_with_the_switch_o
     with phone:
         assert snapshot["appearance"] == {"palette": []}, snapshot
     assert_ok(live.request("session.close", sid))
+
+
+@pytest.mark.since("0.47.2")
+@pytest.mark.requires("desktop-origin", reason="a headless origin draws no terminal, so it has no look to send")
+@pytest.mark.covers("live.present", "theme.set", streams=("live.present",))
+def test_a_theme_change_sends_the_look_one_time_and_only_to_the_phone(themed):
+    sid = assert_ok(themed.request("session.new"))["id"]
+    phone, _, _ = _viewer(themed, sid, PHONE_KINDS, device="iphone")
+    desktop, _, _ = _viewer(themed, sid, PRESENTER_KINDS)
+    with phone, desktop:
+        assert_ok(themed.request("theme.set", name="Dracula"))
+        first = wait_frame(phone.read, "appearance", phone.send)["appearance"]
+        assert_ok(themed.request("theme.set", name="Dracula"))
+        assert_ok(themed.request("theme.set", name="Nord"))
+        # a second frame for the theme that did not change would come first
+        second = wait_frame(phone.read, "appearance", phone.send)["appearance"]
+        assert first["background"] != second["background"], (first, second)
+        assert_ok(themed.request("session.context", sid, mode="set", text="after the themes"))
+        for stream in (phone, desktop):
+            frames = frames_before_context(stream, "after the themes")
+            assert "appearance" not in {frame["kind"] for frame in frames}, frames
+    assert_ok(themed.request("session.close", sid))
