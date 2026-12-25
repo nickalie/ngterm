@@ -145,7 +145,7 @@ fn connect(endpoint: &Endpoint, which: &str) -> Option<Connection> {
 }
 
 /// Whether `name` has an owner on `bus` (a name nobody owns is absent: nothing is activated).
-pub(crate) fn has_owner(bus: &Connection, name: &str) -> bool {
+fn has_owner(bus: &Connection, name: &str) -> bool {
     let owned = zbus::names::BusName::try_from(name)
         .map_err(zbus::Error::from)
         .and_then(|name| Ok(zbus::blocking::fdo::DBusProxy::new(bus)?.name_has_owner(name)?));
@@ -155,7 +155,7 @@ pub(crate) fn has_owner(bus: &Connection, name: &str) -> bool {
     })
 }
 
-pub(crate) fn proxy(
+fn proxy(
     bus: &Connection,
     destination: &'static str,
     path: &'static str,

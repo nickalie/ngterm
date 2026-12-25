@@ -1,6 +1,6 @@
 //! Where the core reads the use of this machine ([`ngterm_host::ActivitySource`]):
 //!
-//! - **Linux** ([`logind`]): the session's `LockedHint` and `IdleHint`, followed on a thread of their own. Without
+//! - **Linux** ([`logind`]): the session's `LockedHint` and `IdleHint`, read on a thread of their own. Without
 //!   logind the machine reads as in use. A dark display is not told: no portable source has it.
 //! - **macOS**: the main display's sleep, the lock of the login session and the time since the last input.
 //! - **Windows** ([`windows`]): the console display's state, the lock of the session and the time since the last input.

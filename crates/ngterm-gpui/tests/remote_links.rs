@@ -21,7 +21,7 @@ use std::sync::mpsc;
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::{Duration, Instant};
 
-use ngterm_gpui::host_activity::logind::{Logind, SESSION, follow};
+use ngterm_gpui::host_activity::logind::follow;
 use ngterm_gpui::remote::dbus::{
     Endpoint, Endpoints, LOGIND, LOGIND_MANAGER, LOGIND_PATH, NETWORK_MANAGER, NETWORK_MANAGER_PATH, NETWORK_MONITOR,
     NetworkSource, PORTAL, PORTAL_PATH, Routes, Sources, start,
@@ -388,7 +388,7 @@ impl Session {
     }
 }
 
-fn until(source: &impl ActivitySource, what: &str, mut wanted: impl FnMut(HostActivity) -> bool) -> TestResult {
+fn until(source: &impl ActivitySource, what: &str, wanted: impl Fn(HostActivity) -> bool) -> TestResult {
     let started = Instant::now();
     while !wanted(source.read()) {
         if started.elapsed() > DEADLINE {
@@ -399,148 +399,76 @@ fn until(source: &impl ActivitySource, what: &str, mut wanted: impl FnMut(HostAc
     Ok(())
 }
 
-const UNLOCKED: SessionState = SessionState {
-    kind: "wayland",
-    locked: false,
-    idle_since: None,
-};
-const LOCKED: SessionState = SessionState {
-    locked: true,
-    ..UNLOCKED
-};
-
-/// A fake logind with one session, and the reads of it that failed.
-struct FakeSession {
-    logind: Connection,
-    state: Flaky<SessionState>,
-    failed_reads: mpsc::Receiver<()>,
-}
-
-impl FakeSession {
-    fn start(sandbox: &Sandbox, now: Option<SessionState>) -> TestResult<Self> {
-        let state = Arc::new(Mutex::new(now));
-        let (unreadable, failed_reads) = mpsc::channel();
-        let session = Session {
-            state: Arc::clone(&state),
-            unreadable,
-        };
-        let sessions = Sessions {
-            path: path(SESSION_PATH),
-        };
-        let logind = zbus::blocking::connection::Builder::address(sandbox.system_bus_address())?
-            .name(LOGIND)?
-            .serve_at(LOGIND_PATH, sessions)?
-            .serve_at(SESSION_PATH, session)?
-            .build()?;
-        Ok(Self {
-            logind,
-            state,
-            failed_reads,
-        })
-    }
-
-    fn set_silently(&self, now: Option<SessionState>) {
-        *self.state.lock().unwrap_or_else(PoisonError::into_inner) = now;
-    }
-
-    fn set(&self, now: Option<SessionState>) -> TestResult {
-        self.set_silently(now);
-        self.logind.emit_signal(
-            None::<zbus::names::BusName<'_>>,
-            SESSION_PATH,
-            "org.freedesktop.DBus.Properties",
-            "PropertiesChanged",
-            &(SESSION, HashMap::<&str, Value<'_>>::new(), Vec::<&str>::new()),
-        )?;
-        Ok(())
-    }
-}
-
-fn follow_logind(sandbox: &Sandbox) -> Logind {
-    follow(Endpoint::Address(sandbox.system_bus_address().to_owned()))
-}
-
-#[test]
-fn a_locked_session_is_found_after_a_failed_first_read_and_after_logind_comes_back() -> TestResult {
-    let sandbox = Sandbox::new()?;
-    let session = FakeSession::start(&sandbox, None)?;
-    let source = follow_logind(&sandbox);
-    session.failed_reads.recv_timeout(DEADLINE)?;
-    assert_eq!(
-        source.read(),
-        HostActivity::default(),
-        "in use while logind does not answer"
-    );
-    session.set_silently(Some(LOCKED));
-    until(&source, "locked, with no signal", |activity| activity.locked)?;
-    session.logind.release_name(LOGIND)?;
-    until(&source, "in use without logind", |activity| {
-        activity == HostActivity::default()
-    })?;
-    session.logind.request_name(LOGIND)?;
-    until(&source, "locked again", |activity| activity.locked)
-}
-
-#[test]
-fn a_burst_of_changes_does_not_hide_the_lock() -> TestResult {
-    let sandbox = Sandbox::new()?;
-    let session = FakeSession::start(&sandbox, Some(LOCKED))?;
-    let source = follow_logind(&sandbox);
-    until(&source, "locked", |activity| activity.locked)?;
-    // more than the signals zbus queues
-    for _ in 0..200 {
-        session.set(Some(LOCKED))?;
-    }
-    session.set(Some(SessionState {
-        idle_since: Some(1),
-        ..LOCKED
-    }))?;
-    let mut lock_lost = false;
-    until(&source, "idle after the burst", |activity| {
-        lock_lost |= !activity.locked;
-        activity.idle.is_some()
-    })?;
-    assert!(!lock_lost, "the machine read as in use during the burst");
-    Ok(())
+/// A fake logind with one session, and the reads of it that fail.
+fn logind_session(sandbox: &Sandbox, state: &Flaky<SessionState>) -> TestResult<(Connection, mpsc::Receiver<()>)> {
+    let (unreadable, failed_reads) = mpsc::channel();
+    let session = Session {
+        state: Arc::clone(state),
+        unreadable,
+    };
+    let sessions = Sessions {
+        path: path(SESSION_PATH),
+    };
+    let logind = zbus::blocking::connection::Builder::address(sandbox.system_bus_address())?
+        .name(LOGIND)?
+        .serve_at(LOGIND_PATH, sessions)?
+        .serve_at(SESSION_PATH, session)?
+        .build()?;
+    Ok((logind, failed_reads))
 }
 
 #[test]
 fn the_sessions_lock_and_idle_hints_say_whether_the_machine_is_in_use() -> TestResult {
     let sandbox = Sandbox::new()?;
-    let session = FakeSession::start(&sandbox, Some(LOCKED))?;
-    let source = follow_logind(&sandbox);
-    until(&source, "locked at the start", |activity| {
+    let unlocked = SessionState {
+        kind: "wayland",
+        locked: false,
+        idle_since: None,
+    };
+    let locked = SessionState {
+        locked: true,
+        ..unlocked
+    };
+    let state = Arc::new(Mutex::new(None));
+    let set = |now| *state.lock().unwrap_or_else(PoisonError::into_inner) = now;
+    let in_use = |activity| activity == HostActivity::default();
+    let (logind, failed_reads) = logind_session(&sandbox, &state)?;
+    let source = follow(Endpoint::Address(sandbox.system_bus_address().to_owned()));
+    failed_reads.recv_timeout(DEADLINE)?;
+    assert!(in_use(source.read()), "in use after a first read that fails");
+    set(Some(locked));
+    until(&source, "locked after the first read failed", |activity| {
         activity.locked && activity.idle.is_none()
     })?;
-    session.set(Some(UNLOCKED))?;
-    until(&source, "unlocked", |activity| activity == HostActivity::default())?;
+    set(Some(unlocked));
+    until(&source, "unlocked", in_use)?;
     let since = (std::time::SystemTime::now() - Duration::from_secs(300)).duration_since(std::time::UNIX_EPOCH)?;
     let idle = SessionState {
         idle_since: Some(u64::try_from(since.as_micros())?),
-        ..UNLOCKED
+        ..unlocked
     };
-    session.set(Some(idle))?;
+    set(Some(idle));
     until(&source, "idle", |activity| {
         activity.idle.is_some_and(|idle| idle >= Duration::from_secs(299))
     })?;
-    session.set(None)?;
-    until(&source, "in use after a read that fails", |activity| {
-        activity == HostActivity::default()
-    })?;
-    session.set(Some(SessionState {
+    set(None);
+    until(&source, "in use after a read that fails", in_use)?;
+    set(Some(SessionState {
         kind: "tty",
         locked: true,
         ..idle
-    }))?;
+    }));
     until(
         &source,
         "the idle time of a tty says nothing, its lock does",
         |activity| activity.locked && activity.idle.is_none(),
     )?;
+    logind.close()?;
+    until(&source, "in use when logind is gone", in_use)?;
+    let _logind = logind_session(&sandbox, &state)?;
+    until(&source, "locked when logind is back", |activity| activity.locked)?;
     drop(sandbox);
-    until(&source, "in use when the bus is gone", |activity| {
-        activity == HostActivity::default()
-    })
+    until(&source, "in use when the bus is gone", in_use)
 }
 
 /// The state a flaky service serves, `None` while it cannot be read.
