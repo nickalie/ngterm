@@ -106,10 +106,15 @@ pub(super) fn replace(target: &Path, bytes: &[u8]) -> Result<(), Failure> {
         .and_then(|()| temporary.write_all(bytes))
         .and_then(|()| temporary.as_file().sync_all())
         .map_err(|error| io("write", temporary.path(), &error))?;
-    temporary
-        .persist(target)
-        .map(drop)
-        .map_err(|failed| io("replace", target, &failed.error))
+    let (file, path) = temporary
+        .keep()
+        .map_err(|failed| io("write beside", target, &failed.error))?;
+    drop(file);
+    // not `persist`: on Windows only std's rename replaces a file that a reader has open
+    fs::rename(&path, target).map_err(|error| {
+        let _ = fs::remove_file(&path);
+        io("replace", target, &error)
+    })
 }
 
 /// The mode of the file replaced; a new file keeps the temporary file's 0600.

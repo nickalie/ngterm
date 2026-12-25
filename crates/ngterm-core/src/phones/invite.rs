@@ -80,7 +80,11 @@ impl HostIdentity {
     /// A fresh key from ssh-keygen, made in a private temporary directory; `None` when ssh-keygen fails or the directory
     /// that held the key cannot be removed. [`AuthorizedPhones::add_invite`] installs it.
     fn make_invite(&self, now: i64) -> Option<PairingInvite> {
-        let directory = tempfile::Builder::new().prefix("ngterm-invite-").tempdir().ok()?;
+        let mut builder = tempfile::Builder::new();
+        builder.prefix("ngterm-invite-");
+        #[cfg(unix)]
+        builder.permissions(std::os::unix::fs::PermissionsExt::from_mode(0o700));
+        let directory = builder.tempdir().ok()?;
         #[cfg(windows)]
         crate::owner_only::restrict(directory.path(), true).ok()?;
         let file = directory.path().join("key");
@@ -216,6 +220,12 @@ J4yJm96VJl6KMkRg==
         let path = Arc::clone(&written);
         let identity = HostIdentity::new("me", "/nonexistent", "/nonexistent").running(move |argv| {
             let file = PathBuf::from(argv.last()?);
+            #[cfg(unix)]
+            {
+                use std::os::unix::fs::PermissionsExt as _;
+                let directory = std::fs::metadata(file.parent()?).ok()?;
+                assert_eq!(directory.permissions().mode() & 0o777, 0o700);
+            }
             std::fs::write(&file, PRIVATE_KEY).ok()?;
             *path.lock().unwrap() = file;
             Some(exited(0))

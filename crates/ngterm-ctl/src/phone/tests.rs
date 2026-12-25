@@ -10,6 +10,8 @@ use ngterm_core::phones::{PairingCode, PairingInvite};
 use ngterm_core::remote::tree::RemoteCommandResult;
 use uuid::Uuid;
 
+#[cfg(unix)]
+use super::pair::discard_typed;
 use super::pair::{Context, read_answer, terminal_qr};
 use super::redeem::{Clock, read_request};
 use super::*;
@@ -155,6 +157,16 @@ impl Host {
         scene: &Scene<'_>,
         interrupted: &dyn Fn(Box<dyn Fn() + Send + Sync>) -> std::io::Result<()>,
     ) -> (Vec<String>, Result<(), String>) {
+        self.pair_discarding(identity, scene, interrupted, &|| Ok(()))
+    }
+
+    fn pair_discarding(
+        &self,
+        identity: HostIdentity,
+        scene: &Scene<'_>,
+        interrupted: &dyn Fn(Box<dyn Fn() + Send + Sync>) -> std::io::Result<()>,
+        discard_typed: &dyn Fn() -> std::io::Result<()>,
+    ) -> (Vec<String>, Result<(), String>) {
         let clock = Cell::new(START);
         let context = Context {
             identity,
@@ -163,6 +175,7 @@ impl Host {
             now: &|| clock.get(),
             wait: &|| (scene.during_wait)(&clock),
             interrupted,
+            discard_typed,
             answer: scene.answer,
         };
         let mut lines = Vec::new();
@@ -293,6 +306,73 @@ fn a_decline_and_no_answer_add_nothing() {
         assert_eq!((lines.last().unwrap().as_str(), result), (last, Ok(())));
         assert_eq!(host.text(), "");
     }
+}
+
+#[test]
+fn an_answer_typed_before_the_question_does_not_count() {
+    let host = Host::new();
+    let typed = RefCell::new(None);
+    let scene = Scene {
+        arguments: &[],
+        during_wait: &|clock| {
+            typed.replace(Some("y".to_owned()));
+            host.ask(host.invite_id(), KEY, "Pocket", clock.get());
+        },
+        answer: &|_| typed.take(),
+    };
+    let discard = || {
+        typed.take();
+        Ok(())
+    };
+    let (lines, result) = host.pair_discarding(host.identity(SSHD), &scene, &|_| Ok(()), &discard);
+    assert_eq!(
+        (lines.last().unwrap().as_str(), result),
+        ("no answer: Pocket was not added", Ok(()))
+    );
+    assert_eq!(host.text(), "");
+
+    let fails = || Err(std::io::Error::other("no console"));
+    let (_, result) = host.pair_discarding(host.identity(SSHD), &scene, &|_| Ok(()), &fails);
+    assert_eq!(result, Err("cannot ask to confirm Pocket: no console".to_owned()));
+    assert_eq!(host.text(), "");
+}
+
+#[cfg(unix)]
+#[test]
+fn a_terminal_drops_what_was_typed_and_keeps_what_comes_after() {
+    use std::io::Write as _;
+    use std::os::fd::{AsRawFd as _, FromRawFd as _};
+
+    let (mut master, mut slave) = (-1, -1);
+    // SAFETY: both descriptors are writable locals, and the optional name, modes and size are null.
+    let opened = unsafe {
+        libc::openpty(
+            &raw mut master,
+            &raw mut slave,
+            std::ptr::null_mut(),
+            std::ptr::null_mut(),
+            std::ptr::null_mut(),
+        )
+    };
+    assert_eq!(opened, 0);
+    // SAFETY: `openpty` gave this descriptor to this process alone.
+    let mut keyboard = unsafe { std::fs::File::from_raw_fd(master) };
+    // SAFETY: as above.
+    let terminal = unsafe { std::fs::File::from_raw_fd(slave) };
+
+    keyboard.write_all(b"y\n").unwrap();
+    let mut readable = libc::pollfd {
+        fd: terminal.as_raw_fd(),
+        events: libc::POLLIN,
+        revents: 0,
+    };
+    // SAFETY: the one entry is a live local.
+    assert_eq!(unsafe { libc::poll(&raw mut readable, 1, 10_000) }, 1);
+    discard_typed(&terminal).unwrap();
+    keyboard.write_all(b"n\n").unwrap();
+    assert_eq!(read_answer(terminal, Duration::from_secs(10)).as_deref(), Some("n"));
+
+    assert!(discard_typed(&tempfile::tempfile().unwrap()).is_err());
 }
 
 #[test]
@@ -553,6 +633,7 @@ fn a_failed_ssh_keygen_or_an_unusable_path_gives_no_code() {
         now: &|| START,
         wait: &|| {},
         interrupted: &|_| Ok(()),
+        discard_typed: &|| Ok(()),
         answer: &|_| None,
     };
     let result = pair(&[]).pair(&context, &mut |_| {}).map_err(message);

@@ -442,6 +442,11 @@ the painter's frame of that message is never left to timing. Its test is `test_h
 `tests/protocol/test_hud.py`, and the other tests there wait on it where the build claims it. The build claims it on
 every OS (`CAPABILITIES` in `ngterm-gpui`'s `app.rs`), and the three Linux legs run with `--must-pass hud-text`.
 
+`phone-fixture`: `NGTERM_SSH_FIXTURE` keeps `ngtermctl phone` off the account's own keys file, which upstream's release
+CLI would edit. Its tests are in `tests/cli/test_phone_cli.py`. Those that pair a phone run a private sshd and also run
+below the level (`ported_ahead`). The harness claims it on every OS. The three Linux legs run with `--must-pass
+phone-fixture`. Windows' `windows` job does not: a Windows host runs no unprivileged sshd, so the pairing tests skip there.
+
 `viewer-opens-urls`: a program on a remote origin that opens a web address (Claude Code on a click, `gh`, Python's
 `webbrowser`) runs `xdg-open` or `BROWSER` there, which has no display, so upstream's viewer never sees the address.
 This build's Linux panes get an opener script's directory last on `PATH`, so only a machine with no `xdg-open` runs
@@ -960,6 +965,7 @@ it no longer does:
 | `remote list` help: the entry `that is this Mac`, `reaches this Mac's own sshd`, and its line's `(this Mac)` | the same texts naming `this machine` (`ngterm-ctl`'s `remote.rs`) |
 | `phone` help: `the agterm iPhone app` | the same help naming `the ngterm phone app`, since ngterm has an Android app too (`ngterm-ctl`'s `phone.rs`) |
 | `phone pair`: `Scan this with the agterm app on your iPhone` | `Scan this with the ngterm app on your phone. It needs an app version after V.`: V is this build's own version, because no released app reads the code yet (`ngterm-ctl`'s `phone/pair.rs`) |
+| `phone pair`: a line typed before the digits show answers the question | input typed before the digits is dropped, so only an answer to the shown digits adds a phone (`ngterm-ctl`'s `phone/pair.rs`) |
 | `phone`: keys of the type `ecdsa-sha2-nistp256` only, and the code's scheme `agterm` | `ssh-ed25519` too, the type that the ngterm apps make, and the scheme `ngterm` (`ngterm-core`'s `phones/wire.rs` and `phones/code.rs`). The markers in `authorized_keys` are `ngterm-phone`, `ngterm-pairing` and `#ngterm-confirm`, so the two apps never change each other's lines |
 | `phone`: `AGTERM_SSH_FIXTURE` in a debug build only | `NGTERM_SSH_FIXTURE` in each build, because the suite tests the release build (`phone-fixture`, above) |
 | `phone` on macOS and Linux | on Windows too: an administrator's phones go into `%ProgramData%\ssh\administrators_authorized_keys`, the file that Windows' sshd reads for that account, with access for SYSTEM and the administrators alone (docs/development.md > Phones) |
