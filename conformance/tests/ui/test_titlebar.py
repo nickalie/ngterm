@@ -132,19 +132,24 @@ def _terminal_text_areas(ui):
 @pytest.mark.covers("ui:dashboard-cell", "dashboard")
 def test_a_dashboard_cell_exposes_no_terminal_text_area(ctl, ui):
     """#1158: a cell only shows its session, so assistive technology finds no "Terminal" text area while the grid is
-    open. The pane has its text area again when the grid closes."""
+    open, also after a member closes behind it. The pane has its text area again when the grid closes."""
+    other = _new(ctl)
     sid = _new(ctl)
     try:
         wait_until(lambda: len(_terminal_text_areas(ui)) == 1)
-        assert_ok(ctl.request("dashboard", targets=[sid]))
-        ui.find("dashboard-cell")
+        assert_ok(ctl.request("dashboard", targets=[sid, other]))
+        ui.count("dashboard-cell", 2)
         wait_until(lambda: not _terminal_text_areas(ui))
+        assert_ok(ctl.request("session.close", other))
+        ui.count("dashboard-cell", 1)
+        assert not _terminal_text_areas(ui), "the cell is a text area after the grid changed"
         assert_ok(ctl.request("dashboard", close=True))
         ui.absent("dashboard")
         wait_until(lambda: len(_terminal_text_areas(ui)) == 1)
     finally:
         ctl.request("dashboard", close=True)
-        ctl.request("session.close", sid)
+        for session in (sid, other):
+            ctl.request("session.close", session)
 
 
 test_a_dashboard_cell_exposes_no_terminal_text_area_below_the_level = ported_ahead(
