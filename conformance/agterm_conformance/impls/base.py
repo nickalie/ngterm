@@ -254,6 +254,7 @@ CAPABILITIES: Mapping[str, str] = {
     "window-geometry": "window x/y position is settable through `window.move`, read back as `geometry` and restored",
     "window-minimize": "`window.minimize` and `window.new --minimized` take effect and read back as `minimized`",
     "sidebar-min-width": "`sidebar.width` narrows the sidebar down to the 160-point floor and reads that back",
+    "settings-tabs-fit": "each Settings tab fits its window, so the wheel scrolls none (upstream's settings rules)",
     "hidden-split-holds-focus": "`session.focus` on a hidden split reads back as `splitFocused`; upstream's shown "
     "left pane takes the focus back while its window is key",
     "posix-command-line": "a command line (an overlay's program, a scratch pane's command, a hook, a custom command) "
@@ -416,7 +417,6 @@ OWN_VARIABLE_NAMES = (
     "CONTROL_SOCKET",
     "APP_ID",
     "UITEST_FORCE_SIDEBAR_VISIBLE",
-    "UITEST_SHOW_WELCOME",
     # The seconds between two saves of the running commands (`launch(autosave_seconds=...)`), which the Rust build reads.
     "UITEST_AUTOSAVE_SECONDS",
     # The Rust build's page worker fault (`launch(web_worker_fault=...)`), for the `web-worker-faults` tests alone.

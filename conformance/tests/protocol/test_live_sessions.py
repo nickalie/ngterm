@@ -2071,8 +2071,9 @@ def test_a_pdf_page_goes_only_to_a_presenter_listing_page_pdf(live, tmp_path):
             assert _transfer(helper, 3) == (None, b"", "not a pdf file")
             helper.send({"kind": "bridge", "id": 4, "request": json.dumps({"cmd": "tree"})})
             assert helper.read() == {"kind": "failure", "id": 4, "error": "this page has no bridge"}
-        assert_ok(live.request("session.overlay.close", sid))
-        wait_frame(presenter.read, "page.close", presenter.send)
+            # upstream ends a page whose helper went, so the close comes while the helper serves it
+            assert_ok(live.request("session.overlay.close", sid))
+            wait_frame(presenter.read, "page.close", presenter.send)
         paper.write_bytes(b"%PDF-1.7\npaper\n")
         _forward_click(presenter, gen, 2, str(fake), _pane_id(live, sid))
         refused = wait_frame(presenter.read, "link.refused", presenter.send)

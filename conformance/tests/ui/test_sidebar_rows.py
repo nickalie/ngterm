@@ -291,7 +291,11 @@ def test_a_programs_progress_draws_a_bar_under_its_name(ctl, ui, adapter):
         row = next(row for row in ui.all("session-row") if ui.text(row) == "ui-progress-session")
         left, top, width, height = ui.frame(row)
         bar_left, bar_top, bar_width, bar_height = ui.frame(bar)
-        assert top + height / 2 < bar_top and bar_top + bar_height <= top + height + 1, (ui.frame(row), ui.frame(bar))
+        # the reference's row element is the name's text alone, with the bar right under it
+        below = bar_height if row.role == "text" else 0
+        assert top + height / 2 < bar_top and bar_top + bar_height <= top + height + below + 1, (
+            ui.frame(row), ui.frame(bar)
+        )
         assert left <= bar_left and bar_left + bar_width <= left + width + 1, (ui.frame(row), ui.frame(bar))
         program.repeat("\x1b]9;4;3\x07")
         ui.find("session-progress", **_valued(adapter, "left: in progress"))

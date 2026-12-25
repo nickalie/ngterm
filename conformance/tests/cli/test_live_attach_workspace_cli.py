@@ -14,6 +14,12 @@ from agterm_conformance.plugin import Cli, Ctl
 pytestmark = pytest.mark.since("0.44.0")
 
 UNUSED_HOST = "unused.invalid"
+ATTACH_INTO_A_WORKSPACE_IS_REFUSED = pytest.mark.upstream_bug(
+    "attach-into-a-workspace-is-refused",
+    reason="since #1182 attachRemoteSession (ControlServer+Zmx.swift) and attachRemoteGroup "
+    "(ControlServer+RemoteGroup.swift) take a `recordsHistory` too, so neither is the ControlActions requirement with "
+    "a workspace, whose default in ControlActionsDefaults.swift refuses the option as not supported on this platform",
+)
 CONTRADICTIONS = [
     pytest.param(
         ["--workspace", "w", "--workspace-name", "api"],
@@ -76,6 +82,7 @@ def _workspace_named(tree: Any, name: str) -> Any:
 @pytest.mark.requires("posix-command-line", reason="the private sshd uses a POSIX shell")
 @pytest.mark.requires("live-sessions", "live-any-shell", any=True, reason="the origin's session must be Live")
 @pytest.mark.covers("cli:live attach", "field:tree.workspace.name")
+@ATTACH_INTO_A_WORKSPACE_IS_REFUSED
 def test_an_attach_lands_in_the_named_workspace_created_only_when_asked(adapter, remote_origin, remote_viewer):
     origin, viewer = Ctl(remote_origin.instance), remote_viewer
     cli = _cli(adapter, viewer)
@@ -156,6 +163,7 @@ def _delete_workspaces_named(viewer: Ctl, *names: str) -> None:
 @pytest.mark.requires("posix-command-line", reason="the private sshd uses a POSIX shell")
 @pytest.mark.requires("live-sessions", "live-any-shell", any=True, reason="the origin's session must be Live")
 @pytest.mark.covers("cli:live attach", "field:tree.workspace.root")
+@ATTACH_INTO_A_WORKSPACE_IS_REFUSED
 def test_an_attach_lands_in_the_workspace_an_id_or_root_names(adapter, remote_origin, remote_viewer):
     """Not the window's current workspace, which is the newest one here."""
     origin, viewer = Ctl(remote_origin.instance), remote_viewer
@@ -186,6 +194,7 @@ def test_an_attach_lands_in_the_workspace_an_id_or_root_names(adapter, remote_or
 @pytest.mark.requires("posix-command-line", reason="the private sshd uses a POSIX shell")
 @pytest.mark.requires("live-sessions", "live-any-shell", any=True, reason="the origin's session must be Live")
 @pytest.mark.covers("cli:live attach", "field:tree.workspace.name", "field:tree.session.parent")
+@ATTACH_INTO_A_WORKSPACE_IS_REFUSED
 def test_a_group_lands_in_the_named_workspace_and_a_late_companion_joins_it(adapter, remote_origin, remote_viewer):
     """The parent and its companion go into the new workspace. A companion that joins its parent's row stays in that
     workspace and adds none."""

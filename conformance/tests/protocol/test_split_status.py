@@ -94,6 +94,8 @@ def test_an_idle_from_the_pane_the_row_shows_falls_back_to_the_other_panes_work(
 def _promoted(ctl, sid):
     """Ends the left pane's shell, and waits until the right pane took its place."""
     survivor = next(s["paneID"] for s in _row(ctl, sid)["surfaces"] if s["kind"] == "right")
+    # input that comes before the shell's prompt can be lost
+    ctl.wait_text(sid, r"\$", pane="left")
     assert_ok(ctl.request("session.type", sid, text="exit\n", pane="left"))
 
     def alone(tree):

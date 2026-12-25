@@ -65,6 +65,16 @@ for _ in range(600):
     time.sleep(1)
 """
 BEHAVIORS = ("catches", "ignores")
+CLOSED_PANE_LEAVES_ITS_JOB_STOPPED = pytest.mark.upstream_bug(
+    "closed-pane-leaves-its-stopped-job-stopped",
+    reason="#1160 continues a stopped job only after zmx killed the pane's shell (ProcessSweeper in ZmxClient.swift): "
+    "the close of a pane outside Live frees its surface, which hangs the job up and never continues it",
+)
+LIVE_CLOSE_LEAVES_THE_JOB = pytest.mark.upstream_bug(
+    "live-close-leaves-a-job-that-ignores-the-hangup",
+    reason="only a restart ends such a job (ControlServer+Restart.swift programEnded, forceEnd): a Live close hangs "
+    "the job up and continues it (ZmxClient.swift, ProcessSweeper), so one that ignores the hangup outlives its pane",
+)
 # a forced end kills what is left after a grace of a quarter second, which a busy host can let pass before the handler
 FORCED_END_TRIES = 3
 
@@ -203,6 +213,7 @@ def _forced_end(ctl, new_job, end) -> str:
     pytest.fail(f"the job's hangup handler never ran in {FORCED_END_TRIES} forced ends")
 
 
+@CLOSED_PANE_LEAVES_ITS_JOB_STOPPED
 @pytest.mark.parametrize("new_job", BEHAVIORS, indirect=True)
 @pytest.mark.covers("session.close")
 def test_closing_a_pane_continues_its_stopped_job(launch, new_job):
@@ -217,7 +228,9 @@ def test_closing_a_pane_continues_its_stopped_job(launch, new_job):
 
 
 @LIVE_IN_ANY_SHELL
-@pytest.mark.parametrize("new_job", BEHAVIORS, indirect=True)
+@pytest.mark.parametrize(
+    "new_job", ["catches", pytest.param("ignores", marks=LIVE_CLOSE_LEAVES_THE_JOB)], indirect=True
+)
 @pytest.mark.covers("session.close")
 def test_closing_a_live_pane_lets_its_stopped_job_act_on_the_hangup_before_the_end(launch, new_job):
     ctl = launch(settings={"restoreMode": "live"})

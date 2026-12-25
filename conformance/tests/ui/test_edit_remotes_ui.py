@@ -29,17 +29,17 @@ def _editor(directory):
     return directory
 
 
-def _wait_edits_remotes(ctl, sid):
+def _wait_edits_remotes(ctl, sid, app):
     def named():
         assert find_session(ctl.tree(), sid).get("overlay") is True
         text = assert_ok(ctl.request("session.overlay.text", sid))["text"]
-        return "# ngterm remotes" in text
+        return f"# {app} remotes" in text
 
     wait_until(named)
 
 
 @pytest.mark.covers("field:tree.session.overlay", "keymap.list")
-def test_edit_remotes_writes_a_starter_and_a_saved_host_turns_the_remote_items_on(launch, ui_for, tmp_path):
+def test_edit_remotes_writes_a_starter_and_a_saved_host_turns_the_remote_items_on(launch, ui_for, adapter, tmp_path):
     ctl = launch(path_prefix=[_editor(tmp_path / "bin")])
     remotes = ctl.instance.state_dir / "config" / "remotes.conf"
     assert not remotes.exists(), "a launch writes no remotes.conf"
@@ -47,7 +47,7 @@ def test_edit_remotes_writes_a_starter_and_a_saved_host_turns_the_remote_items_o
     ctl.wait_mounted(sid, "left")
     ui = ui_for(ctl)
     ui.menu("File", "Edit Remotes…")
-    _wait_edits_remotes(ctl, sid)
+    _wait_edits_remotes(ctl, sid, adapter.app_dir_name)
     starter = remotes.read_text(encoding="utf-8")
     assert "destination [label]" in starter
     assert all(line.startswith("#") for line in starter.splitlines() if line.strip()), starter
@@ -58,5 +58,5 @@ def test_edit_remotes_writes_a_starter_and_a_saved_host_turns_the_remote_items_o
     wait_until(lambda: _attention_enabled(ctl))
 
     ui.menu("File", "Edit Remotes…")
-    _wait_edits_remotes(ctl, sid)
+    _wait_edits_remotes(ctl, sid, adapter.app_dir_name)
     assert remotes.read_text(encoding="utf-8") == starter + "studio.invalid Studio\n", "an existing file is kept"

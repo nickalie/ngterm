@@ -6,6 +6,7 @@ import time
 import uuid
 
 import pytest
+from agterm_conformance.client import NoResponse
 from agterm_conformance.match import (
     assert_error,
     assert_ok,
@@ -198,10 +199,7 @@ def test_a_closed_companion_reopens_the_entry_that_holds_its_parent_first(launch
     middle = _saved("middle", parentID=root["id"])
     leaf = _saved("leaf", parentID=middle["id"])
     workspace, *entries = _workspace_entry([parent]), *map(_session_entry, (child, leaf, middle, root))
-    one, other = _saved("one"), _saved("other")
-    one["parentID"], other["parentID"] = other["id"], one["id"]
-    loop = [_session_entry(one), _session_entry(other)]
-    ctl = _relaunched_on(launch, ctl, [*entries, workspace, *loop])
+    ctl = _relaunched_on(launch, ctl, [*entries, workspace])
 
     assert_ok(ctl.request("recent.open", entries[0]["id"]))
     tree = ctl.tree()
@@ -213,9 +211,28 @@ def test_a_closed_companion_reopens_the_entry_that_holds_its_parent_first(launch
     for row in (leaf, middle):
         assert find_session(tree, row["id"])["parent"] == root["id"]
     assert "parent" not in find_session(tree, root["id"])
+    assert _recent_ids(ctl) == []
 
-    # two entries that name each other hold no parent to start from
-    assert_error(ctl.request("recent.open", loop[0]["id"]), COMPANION_WITHOUT_PARENT)
+
+@pytest.mark.since("0.42.0")
+@pytest.mark.upstream_bug(
+    "reopen-of-a-parent-loop-ends-the-app",
+    reason="reopenRecentClosedUnrecorded (WindowLibrary+RecentClosed.swift) reopens the entry of a companion's parent "
+    "first and marks no entry as visited, so two entries that name each other recurse until the app's stack ends",
+)
+@pytest.mark.covers("recent.open", "recent.list")
+def test_two_closed_companions_that_name_each_other_as_parent_are_refused_by_name(launch):
+    ctl = launch()
+    one, other = _saved("one"), _saved("other")
+    one["parentID"], other["parentID"] = other["id"], one["id"]
+    loop = [_session_entry(one), _session_entry(other)]
+    ctl = _relaunched_on(launch, ctl, loop)
+
+    try:
+        refused = ctl.request("recent.open", loop[0]["id"])
+    except NoResponse as ended:
+        raise AssertionError(f"the app gave no answer: {ended}") from ended
+    assert_error(refused, COMPANION_WITHOUT_PARENT)
     assert _recent_ids(ctl) == [entry["id"] for entry in loop]
 
 

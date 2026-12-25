@@ -202,6 +202,11 @@ def _attached_split(origin, viewer, host, name):
 
 @BOTH_ORIGINS
 @pytest.mark.since("0.46.1")
+@pytest.mark.upstream_bug(
+    "layout-of-an-unrealized-pane-is-dropped",
+    reason="applyRemoteLayout (AppStore+RemoteLayout.swift) shows a split only while both panes have a terminal, and "
+    "the fresh attach of a hidden pane has none until it shows: a show that comes after the respawn is lost for good",
+)
 @pytest.mark.covers("session.restart", "session.split", "tree")
 def test_a_viewer_that_restarts_a_hidden_pane_takes_no_lead(remote_origin, remote_viewer):
     origin = Ctl(remote_origin.instance)

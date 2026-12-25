@@ -511,6 +511,11 @@ def test_esc_closes_a_pane_page_only_while_its_pane_has_the_focus(ctl, ui):
 
 
 @pytest.mark.since("0.46.1")
+@pytest.mark.upstream_bug(
+    "failed-page-panel-takes-the-press",
+    reason="HtmlOverlayView.swift draws its `failure` panel at full size over the web view with no gesture, so a press "
+    "never reaches HtmlOverlayWebView.mouseDown, which gives a page the keyboard",
+)
 @pytest.mark.covers(
     "ui:htmlOverlay.error", "session.overlay.reload", "field:tree.session.splitFocused", "field:tree.session.htmlOverlays"
 )

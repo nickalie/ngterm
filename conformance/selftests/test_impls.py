@@ -2035,15 +2035,13 @@ def test_swift_macos_launch_env(tmp_path: Path, mode: str, zmx: bool) -> None:
     check_launch_env(env, tmp_path, needs_app_id=False, vocabulary=UPSTREAM)
 
 
-@pytest.mark.parametrize(("mode", "welcome"), [("uitest", True), ("plain", False)])
-def test_swift_macos_first_run_asks_for_the_welcome_under_the_sentinel(
-    tmp_path: Path, mode: str, welcome: bool
-) -> None:
-    adapter = SwiftMacosAdapter(tmp_path / "agterm.app", launch_mode=mode)
+@pytest.mark.parametrize("mode", ["uitest", "plain"])
+def test_swift_macos_first_run_drops_the_sentinel_that_suppresses_the_welcome(tmp_path: Path, mode: str) -> None:
+    adapter = SwiftMacosAdapter(tmp_path / "agterm.app", launch_mode=mode, enable_zmx=mode == "uitest")
     env = adapter.build_env(tmp_path)
-    assert "AGTERM_UITEST_SHOW_WELCOME" not in env
     adapter.first_run_env(env)
-    assert ("AGTERM_UITEST_SHOW_WELCOME" in env) is welcome
+    assert not [name for name in env if name.startswith("AGTERM_UITEST_")]
+    check_launch_env(env, tmp_path, needs_app_id=False, vocabulary=UPSTREAM)
 
 
 def test_swift_macos_defaults_to_the_sentinel_with_zmx(zsh_login: Path, tmp_path: Path) -> None:

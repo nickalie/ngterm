@@ -359,6 +359,8 @@ def test_companions_of_two_parents_dragged_together_nest_under_a_third_and_leave
         assert _companions(tree, target) == [first, second, resident]
 
         _shown(ui, "ui-tp-target", 3)
+        # both rows stay selected after the drop, and a click with the modifier takes a selected row out
+        _select(ctl, ui, _row(ui, "ui-tp-one"), one)
         _select_two(ctl, ui, _companion_row(ui, "ui-tp-target"), _companion_row(ui, "ui-tp-target", 1), first)
         ui.drag(_companion_row(ui, "ui-tp-target", 1), _row(ui, "ui-tp-after"), dst_offset=TOP_EDGE, **ROW_DRAG)
         tree = ctl.wait_tree(lambda tree: "parent" not in find_session(tree, second))

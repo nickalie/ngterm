@@ -19,6 +19,7 @@ pytestmark = [
 ]
 
 HINT = "; if a split is hidden there, show it and attach that companion on its own"
+HELD_PROMPT = r"Process exited\. Press any key to close the terminal\."
 # A program that reports no directory, so only the origin's list can name one.
 SILENT = "sleep 600"
 # The viewer's launch, the ssh listing and a retry after an origin that did not answer, on a loaded host.
@@ -66,6 +67,14 @@ def test_an_unnamed_session_attaches_under_its_origin_folder(adapter, remote_ori
         origin.request("session.close", sid)
 
 
+def _saved_rows(window: dict[str, Any], origin_sid: str) -> list[dict[str, Any]]:
+    """The saved rows of `origin_sid`, in either build's window file: the Rust build lists them beside the workspaces,
+    upstream in each workspace's `attached`."""
+    ours = [row["row"] for row in window.get("remoteSessions") or [] if row["sessionID"] == origin_sid]
+    attached = [row for node in window.get("workspaces") or [] for row in node.get("attached") or []]
+    return ours + [row["session"] for row in attached if row["origin"]["sessionID"] == origin_sid]
+
+
 def _shows(viewer: Ctl, origin_sid: str, name: str, cwd: str) -> None:
     def shown(tree: dict[str, Any]) -> bool:
         rows = [(node["name"], node["cwd"]) for node in sessions(tree) if node.get("remoteSessionID") == origin_sid]
@@ -94,15 +103,14 @@ def test_a_relaunch_keeps_the_origin_folder_and_corrects_a_row_saved_with_the_vi
     def saved() -> Any:
         for path in windows.glob("*.json"):
             window = json.loads(path.read_text(encoding="utf-8"))
-            if any(row["sessionID"] == sid for row in window.get("remoteSessions") or []):
-                return path, window
+            if rows := _saved_rows(window, sid):
+                return path, window, rows
         return None
 
     def save_as_an_older_build() -> None:
-        path, window = wait_until(saved)
-        (row,) = window["remoteSessions"]
-        assert row["row"]["cwd"] == str(folder)
-        row["row"]["cwd"] = home
+        path, window, (row,) = wait_until(saved)
+        assert row["cwd"] == str(folder)
+        row["cwd"] = home
         path.write_text(json.dumps(window), encoding="utf-8")
 
     try:
@@ -136,6 +144,9 @@ def test_a_companion_the_origin_does_not_list_ends_the_error_with_the_hint(adapt
         companion = assert_ok(
             origin.request("session.companion.new", parent, name="hint-gone", command="true", wait=True, noSelect=True)
         )["id"]
+        origin.wait_mounted(companion, "left")
+        # the list also leaves out a companion whose program did not start yet, and an attach can still get that one
+        origin.wait_text(companion, HELD_PROMPT)
         origin.wait_response(
             origin.vocabulary.command("live.tree"), None,
             lambda response: any(

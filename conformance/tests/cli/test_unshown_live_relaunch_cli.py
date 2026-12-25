@@ -3,6 +3,7 @@ reads and the cursor column reach the programs of its main pane and of its shown
 sessions. The programs get exactly the typed bytes, the session starts no terminal, and a later click shows the
 output. Upstream starts every restored pane at launch; this build starts a pane only when its session is first shown."""
 
+import sys
 import uuid
 from pathlib import Path
 
@@ -91,6 +92,17 @@ def _wait_bytes(out: Path, expected: str):
     wait_until(written)
 
 
+def _wait_drawn(cli, *args):
+    """Polls a `session text` read until five in a row are equal: no more echo comes to the screen."""
+    reads = []
+
+    def still():
+        reads.append(_ok(cli("session", "text", *args)))
+        return len(reads) >= 5 and len(set(reads[-5:])) == 1
+
+    wait_until(still)
+
+
 def _wait_read(cli, needles, *args):
     """Polls a `session text` read until it holds each of `needles`: the screen parses the echo after cat writes it."""
     read = []
@@ -133,14 +145,20 @@ def test_ngtermctl_drives_the_programs_of_an_unshown_session_after_a_relaunch(la
     _ok(cli("session", "type", UNICODE + "\n", "--target", sid, "--pane-id", right))
     _wait_bytes(outs["right"], f"split {marker}\n{UNICODE}\n")
 
-    _wait_read(cli, ["0119 "], "--target", sid, "--pane", "left")
+    # macOS drops the echo of input that comes faster than its terminal's output is read, never the input
+    if sys.platform != "darwin":
+        _wait_read(cli, ["0119 "], "--target", sid, "--pane", "left")
+    _wait_drawn(cli, "--target", sid, "--pane", "left")
+    _ok(cli("session", "type", f"\nlast {marker}\n", "--target", sid))
+    _wait_bytes(outs["left"], f"{typed}{UNICODE}\n{LONG}\nlast {marker}\n")
+    _wait_read(cli, [f"last {marker}"], "--target", sid, "--pane", "left")
     _wait_read(cli, [f"first {marker}", UNICODE, "0000 "], "--target", sid, "--pane", "left", "--all")
     _wait_read(cli, [f"split {marker}"], "--target", sid, "--pane-id", right, "--all")
 
     _ok(cli("session", "type", "abc", "--target", sid))
     wait_until(lambda: _ok(cli("surface", "cursor", "--target", sid, "--pane-id", left)) == "3\n")
     tail = _ok(cli("session", "text", "--target", sid, "--pane", "left", "--lines", "2"))
-    assert tail.split() == ["0119", "x" * 90, "abc"], tail
+    assert tail.split() == ["last", marker, "abc"], tail
     assert _mounts(ctl, sid) == mounts, "the CLI did not start the session's terminals"
 
     assert_ok(ctl.request("session.select", sid))

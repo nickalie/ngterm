@@ -194,8 +194,10 @@ def test_the_sidebars_rename_names_the_session_on_its_origin_and_a_blank_name_fo
 
         _rename_row(ui, "ui-renamed-here", "")
         origin.wait_tree(lambda tree: find_session(tree, sid)["name"] != "ui-renamed-here", timeout=OVER_SSH)
-        (remote_origin.instance.home / "ui-renamed-folder").mkdir()
-        assert_ok(origin.request("session.type", sid, text="cd ~/ui-renamed-folder\n"))
+        # a rerun finds the folder of the attempt before it
+        (remote_origin.instance.home / "ui-renamed-folder").mkdir(exist_ok=True)
+        # the viewer leads the pane, and a live session drops what a pane that follows types
+        assert_ok(viewer.request("session.type", local, text="cd ~/ui-renamed-folder\n"))
         _named(origin, sid, "ui-renamed-folder")
         _named(viewer, local, "ui-renamed-folder")
     finally:

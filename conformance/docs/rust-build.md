@@ -136,6 +136,7 @@ share is asserted directly, with no capability.
 | `window-geometry` | yes | window x/y position is settable through `window.move`, read back as `geometry` and restored |
 | `window-minimize` | yes | `window.minimize` and `window.new --minimized` take effect and read back as `minimized` |
 | `sidebar-min-width` | yes | `sidebar.width` narrows the sidebar down to the 160-point floor and reads that back |
+| `settings-tabs-fit` | yes | each Settings tab fits its window, so the wheel scrolls none (upstream's settings rules) |
 | `hidden-split-holds-focus` |  | `session.focus` on a hidden split reads back as `splitFocused`; upstream's shown left pane takes the focus back while its window is key |
 | `posix-command-line` | yes | a command line (an overlay's program, a scratch pane's command, a hook, a custom command) runs through `/bin/sh -c`, so a test's POSIX line runs as written; Windows runs it through `cmd.exe` |
 | `posix-origin` | yes | `remote_origin` is a POSIX machine behind a real sshd, whose links a test cuts; a Windows host has one only with a guest origin (`CONFORMANCE_GUEST_ORIGIN`: `ngterm-headless` in WSL 2) |
@@ -208,6 +209,7 @@ It does not claim:
 - `window-geometry`, `window-minimize`: Wayland gives a client no window position and no minimized read-back; their
   tests branch, and the Rust build passes the other branch, on Windows too, where it claims neither;
 - `sidebar-min-width`: the GPUI frontend does not claim it; its test takes the other branch.
+- `settings-tabs-fit`: the GPUI frontend does not claim it: its Appearance tab is taller than the window and scrolls.
 - `ui-string-values`: AccessKit's AT-SPI mapping exposes no string value on a button, a popup, an image or a row, so on Linux
   the ui tests take the other branch: they find the element and read its state back through the protocol. The
   Linux branch leaves that state unread by assistive technology there: it is an open accessibility gap, not a parity
@@ -711,7 +713,10 @@ Recorded divergences:
   `attached-terminate-loses-to-ended`, `undo-close-chord-needs-a-local-pending-close`,
   `ended-leader-daemon-read-refused`, `reopened-pane-recreates-its-daemon-after-the-close`,
   `detach-waits-for-the-terminal`, `ended-attach-of-a-running-pane-closes-on-a-key`,
-  `info-attribute-in-a-link-label-is-not-read` and `a-plain-shells-exit-runs-the-held-exit`.
+  `info-attribute-in-a-link-label-is-not-read`, `a-plain-shells-exit-runs-the-held-exit`,
+  `failed-page-panel-takes-the-press`, `attach-into-a-workspace-is-refused`,
+  `layout-of-an-unrealized-pane-is-dropped`, `reopen-of-a-parent-loop-ends-the-app`,
+  `closed-pane-leaves-its-stopped-job-stopped` and `live-close-leaves-a-job-that-ignores-the-hangup`.
 
 ## Pane messaging identity
 

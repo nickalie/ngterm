@@ -43,7 +43,7 @@ PARITY_LEVEL = "0.47.2"
 BASE_CAPABILITIES = frozenset(
     {
         "posix-shell", "posix-command-line", "untitled-panes", "osc-answers", "window-geometry", "window-minimize",
-        "sidebar-min-width", "ui-string-values", "posix-origin", "desktop-origin",
+        "sidebar-min-width", "settings-tabs-fit", "ui-string-values", "posix-origin", "desktop-origin",
     }
 )  # fmt: skip
 LAUNCH_MODES = ("uitest", "plain")
@@ -298,9 +298,9 @@ class SwiftMacosAdapter(Adapter):
                 env[self.vocabulary.ui_test_opt_in] = "1"
 
     def first_run_env(self, env: dict[str, str]) -> None:
-        # The sentinel suppresses the welcome; this opts back in (upstream WelcomeUITests).
-        if self.launch_mode == "uitest":
-            env["AGTERM_UITEST_SHOW_WELCOME"] = "1"
+        # The sentinel suppresses the welcome, with no way to opt back in (upstream's WelcomeAlert.presentOnce).
+        env.pop("AGTERM_UITEST_FORCE_SIDEBAR_VISIBLE", None)
+        env.pop(self.vocabulary.ui_test_opt_in, None)
 
     def bundle(self) -> Path | None:
         if self.bin is None:

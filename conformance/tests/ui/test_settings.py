@@ -10,7 +10,7 @@ from agterm_conformance.match import assert_ok, find_session, session_ids
 from agterm_conformance.plugin import Ctl, launch_options
 from agterm_conformance.ported_ahead import ported_ahead
 from agterm_conformance.recording_program import RecordingProgram
-from agterm_conformance.wait import DEFAULT_TIMEOUT, wait_until
+from agterm_conformance.wait import DEFAULT_TIMEOUT, WaitTimeout, wait_until
 
 STATUSES = ("active", "blocked", "completed")
 INTERFACE_ELEMENTS = (
@@ -655,14 +655,20 @@ def _turn_until(ui, ticks, moved, turns=None):
 
 
 @pytest.mark.covers("ui:settings-font-family", "ui:settings-inactive-pane-mute")
-def test_the_wheel_scrolls_a_settings_tab(seeded, ui_for):
-    """Wheel ticks over the Appearance tab's rows move them up, and ticks back move them to where they were."""
+def test_the_wheel_scrolls_a_settings_tab(seeded, ui_for, adapter):
+    """Wheel ticks over the Appearance tab's rows move them up, and ticks back move them to where they were. A tab that
+    fits its window (`settings-tabs-fit`) keeps them in place."""
     ui = ui_for(seeded)
     _open(ui, "Appearance")
     first = ui.find("settings-font-family", role="popup")
     ui.find("settings-inactive-pane-mute", role="slider")
     top = ui.frame(first)[1]
     ui.move(first)
+    if adapter.has("settings-tabs-fit"):
+        ui.wheel(5)
+        with pytest.raises(WaitTimeout):
+            wait_until(lambda: abs(ui.frame("settings-font-family")[1] - top) > 1, timeout=WHEEL_MOVES)
+        return
     # The ticks back go where the first ones went: the tab's lower rows can be below the screen (reference-macos's
     # 768 px screen puts the slider at y 832).
     down = []
