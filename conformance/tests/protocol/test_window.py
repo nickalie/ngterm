@@ -4,7 +4,17 @@ every test opens the windows it needs and deletes them again, so each one starts
 import re
 
 import pytest
-from agterm_conformance.match import assert_absent, assert_error, assert_ok, assert_subset, named_workspaces, window_ids, workspaces
+from agterm_conformance.match import (
+    active_session_id,
+    assert_absent,
+    assert_error,
+    assert_ok,
+    assert_subset,
+    find_session,
+    named_workspaces,
+    window_ids,
+    workspaces,
+)
 from agterm_conformance.wait import WaitTimeout
 
 UNKNOWN = "zzz"
@@ -174,6 +184,40 @@ def test_fullscreen_toggles(ctl, second):
 
     for fullscreen in (True, False):
         _toggle_until(ctl, second, toggle, fullscreen=fullscreen)
+
+
+def _takes_requests(app, wid):
+    """The window system still serves the window: a full screen toggle comes back in both directions."""
+
+    def toggle():
+        assert_ok(app.request("window.fullscreen", wid))
+
+    for fullscreen in (True, False):
+        _toggle_until(app, wid, toggle, fullscreen=fullscreen)
+
+
+@pytest.mark.covers("session.rename", "session.select", "window.rename")
+@pytest.mark.parametrize("how", ["rename", "select", "window"])
+@pytest.mark.parametrize("name", [pytest.param("n" * 5000, id="ascii"), pytest.param("漢" * 1500, id="cjk")])
+def test_a_name_longer_than_a_window_system_message_keeps_the_app_and_its_next_start(launch, how, name):
+    app = launch()
+    wid = _first(app)
+    session = active_session_id(app.tree())
+    app.wait_mounted(session, "left")
+    if how == "select":
+        session = assert_ok(app.request("session.new", noSelect=True))["id"]
+    if how == "window":
+        assert_ok(app.request("window.rename", wid, name=name))
+    else:
+        assert_ok(app.request("session.rename", session, name=name))
+    if how == "select":
+        assert_ok(app.request("session.select", session))
+    _takes_requests(app, wid)
+
+    app = launch.relaunch(app)
+    _takes_requests(app, wid)
+    assert active_session_id(app.tree()) == session
+    assert (_window(app, wid) if how == "window" else find_session(app.tree(), session))["name"] == name
 
 
 @pytest.mark.covers("window.minimize", "field:window.minimized")

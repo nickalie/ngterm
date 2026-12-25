@@ -6,6 +6,12 @@
 
 use std::time::{Duration, Instant};
 
+use unicode_segmentation::UnicodeSegmentation as _;
+
+/// The longest title a write carries, in UTF-8 bytes. A Wayland message holds 4096 bytes and a longer one ends the
+/// connection; the limit is lower because a compositor sends the title on, with text of its own, to taskbars.
+pub const MAX_TITLE_BYTES: usize = 1024;
+
 /// The shortest time between two OS title writes (upstream's `titleWriteInterval`).
 pub const TITLE_WRITE_INTERVAL: Duration = Duration::from_millis(500);
 
@@ -53,8 +59,9 @@ impl TitleThrottle {
         &self.written
     }
 
-    /// `title` is the window's title as of `now`.
+    /// `title` is the window's title as of `now`, cut to [`MAX_TITLE_BYTES`].
     pub fn offer(&mut self, title: &str, now: Instant) -> TitleStep {
+        let title = cut(title);
         if self.latest != title {
             title.clone_into(&mut self.latest);
         }
@@ -86,6 +93,22 @@ impl TitleThrottle {
     }
 }
 
+/// The start of `title` that fits [`MAX_TITLE_BYTES`], cut before the grapheme cluster that does not fit.
+fn cut(title: &str) -> &str {
+    if title.len() <= MAX_TITLE_BYTES {
+        return title;
+    }
+    let end = title
+        .grapheme_indices(true)
+        .map(|(start, _)| start)
+        .take_while(|&start| start <= MAX_TITLE_BYTES)
+        .last()
+        .filter(|&end| end > 0)
+        // the first cluster alone is too long
+        .unwrap_or_else(|| title.floor_char_boundary(MAX_TITLE_BYTES));
+    &title[..end]
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -96,6 +119,61 @@ mod tests {
 
     fn write(title: &str) -> TitleStep {
         TitleStep::Write(title.to_owned())
+    }
+
+    /// What the window is given for `title`, at once and as a trailing write.
+    fn written_for(title: &str) -> String {
+        let t0 = Instant::now();
+        let mut throttle = TitleThrottle::new(ms(500), "");
+        let TitleStep::Write(at_once) = throttle.offer(title, t0) else {
+            panic!("the first title is written at once");
+        };
+        let mut throttle = TitleThrottle::new(ms(500), "");
+        assert_eq!(throttle.offer("first", t0), write("first"));
+        assert_eq!(throttle.offer(title, t0 + ms(1)), TitleStep::Wait(t0 + ms(500)));
+        assert_eq!(throttle.due(t0 + ms(500)).as_deref(), Some(at_once.as_str()));
+        at_once
+    }
+
+    #[test]
+    fn a_title_within_the_limit_is_written_whole() {
+        for title in ["n".repeat(MAX_TITLE_BYTES), "\u{e9}".repeat(MAX_TITLE_BYTES / 2)] {
+            assert_eq!(written_for(&title), title);
+        }
+    }
+
+    #[test]
+    fn a_long_title_is_cut_by_its_bytes_and_never_inside_a_character() {
+        assert_eq!(written_for(&"n".repeat(5000)), "n".repeat(1024));
+        assert_eq!(
+            written_for(&"\u{6f22}".repeat(1500)),
+            "\u{6f22}".repeat(341),
+            "the limit is in the middle of a character of three bytes"
+        );
+        assert_eq!(written_for(&"\u{1f600}".repeat(1500)), "\u{1f600}".repeat(256));
+    }
+
+    #[test]
+    fn a_long_title_is_cut_between_grapheme_clusters() {
+        let family = "\u{1f468}\u{200d}\u{1f469}\u{200d}\u{1f467}";
+        assert_eq!(written_for(&family.repeat(100)), family.repeat(1024 / family.len()));
+        let accented = format!("{}e\u{301}", "n".repeat(MAX_TITLE_BYTES - 1));
+        assert_eq!(written_for(&accented), "n".repeat(MAX_TITLE_BYTES - 1));
+    }
+
+    #[test]
+    fn a_grapheme_cluster_longer_than_the_limit_is_cut_between_characters() {
+        let stacked = format!("n{}", "\u{301}".repeat(1000));
+        assert_eq!(written_for(&stacked), format!("n{}", "\u{301}".repeat(511)));
+    }
+
+    #[test]
+    fn a_change_past_the_limit_writes_nothing() {
+        let mut throttle = TitleThrottle::new(ms(500), "");
+        let t0 = Instant::now();
+        let long = "n".repeat(MAX_TITLE_BYTES);
+        assert_eq!(throttle.offer(&format!("{long}a"), t0), write(&long));
+        assert_eq!(throttle.offer(&format!("{long}b"), t0 + ms(600)), TitleStep::Idle);
     }
 
     /// Upstream's `testRapidTitleChangesAreCoalescedIntoOneTrailingWrite`.
