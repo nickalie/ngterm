@@ -331,3 +331,6 @@ test_an_answer_typed_before_the_digits_show_does_not_count_below_the_level = por
     test_an_answer_typed_before_the_digits_show_does_not_count
 )
 test_ctrl_c_takes_the_code_back_below_the_level = ported_ahead(test_ctrl_c_takes_the_code_back)
+test_no_code_shows_where_no_ssh_server_answers_below_the_level = ported_ahead(
+    test_no_code_shows_where_no_ssh_server_answers
+)

@@ -33,9 +33,10 @@ const QUIET: i32 = 4;
                   phone is added only once you confirm it here, after checking that the phone shows the same six \
                   digits; any other answer, no answer within two minutes, or Ctrl-C declines it. Needs a terminal. \
                   Refused when sshd runs a ForceCommand for this user; a ForceCommand matching only some client \
-                  addresses cannot be seen here, so pair only through an sshd without one. Only the sshd on the \
-                  code's port is checked: any other sshd reading the same keys file must also honor the code's \
-                  command and refuse it tunnels. For an ssh server other than the system one, such as Homebrew's \
+                  addresses cannot be seen here, so pair only through an sshd without one. A rule for one local \
+                  address of this host counts only when --address is that IP address. Only the sshd on the code's port \
+                  is checked: any other sshd reading the same keys file must also honor the code's command and refuse \
+                  it tunnels. For an ssh server other than the system one, such as Homebrew's \
                   OpenSSH, name it with --sshd and, when it runs with -f, its --sshd-config; pass --port when its \
                   port comes from -p or a ListenAddress. Pairing checks the policy of the config named, so it must \
                   be the one the listener runs, with no -o overriding it. Where only an administrator can read that \

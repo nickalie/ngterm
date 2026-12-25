@@ -1723,9 +1723,10 @@ released phone app reads the code yet, and `phone pair` says so. Until an app do
   not take the lock. A key that is also on the line of another program is refused.
 - No code shows if sshd reports another keys file, a `ForceCommand` or permitted tunnels, or does not report the settings
   of the user. If only root can open a drop-in directory such as `sshd_config.d`, the report leaves out its files and does
-  not say so. Then a code shows, also if a `ForceCommand` or `PermitTunnel yes` is in one of them. Upstream does the
-  same. The report takes OpenSSH 9.3 (`sshd -G`). `--sshd`, `--sshd-config`, `--address` and `--port` name an sshd
-  that is not the system's.
+  not say so. Then a code shows, also if a `ForceCommand` or `PermitTunnel yes` is in one of them. sshd also skips a
+  `Match LocalAddress` rule without a word if the address is a name, as the default address usually is. Thus such a rule
+  counts only if `--address` is its IP address. Upstream does the same in both cases. The report takes OpenSSH 9.3
+  (`sshd -G`). `--sshd`, `--sshd-config`, `--address` and `--port` name an sshd that is not the system's.
 - The user must also be able to read sshd's config. Fedora, RHEL and openSUSE Tumbleweed let only root read it, so
   `phone pair` refuses there and prints the `sshd -G -T -C …` command to run as root. Write its output to a file and
   give that file to `--sshd-config`. The file holds the settings for one user, address and port, with the `Match` rules
@@ -1733,7 +1734,8 @@ released phone app reads the code yet, and `phone pair` says so. Until an app do
   `lport`, and the second run takes the port from the file. sshd refuses that command if a `Match LocalPort` rule is in
   the config: then give `--port`. Make a new file for another address or port, and after each change of sshd's config. An
   empty file is refused. sshd prints a value with a space without its quotes (`SetEnv A="b c"`) and cannot read it again:
-  put double quotes around the value in the file.
+  put double quotes around the value in the file. sshd also leaves `AuthorizedKeysFile none` out of its report. Then a
+  code shows, but the phone cannot log in. If the config has that line, no phone can pair with that sshd.
 - On Windows the logins of an administrator read `%ProgramData%\ssh\administrators_authorized_keys`, so the command edits
   that file and must run elevated. It gives the file to SYSTEM and the administrators alone, as sshd demands. sshd runs
   the redeem command through `cmd.exe` or PowerShell, and the two quote in different ways. Thus the line holds the path of
