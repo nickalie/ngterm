@@ -126,24 +126,22 @@ fn spawn<T: Send + 'static>(
     }
 }
 
-/// A connection to the bus at `endpoint`; `None` (logged) without one.
-pub(crate) fn connect(endpoint: &Endpoint, which: &str) -> Option<Connection> {
+/// A connection to the bus at `endpoint`.
+pub(crate) fn open(endpoint: &Endpoint, which: &str) -> zbus::Result<Connection> {
     let builder = match endpoint {
         Endpoint::Desktop if which == "system" => zbus::blocking::connection::Builder::system(),
         Endpoint::Desktop => zbus::blocking::connection::Builder::session(),
         Endpoint::Address(address) => zbus::blocking::connection::Builder::address(address.as_str()),
-        Endpoint::Absent => return None,
+        Endpoint::Absent => return Err(zbus::Error::Failure(format!("no {which} bus"))),
     };
-    match builder
-        .map(|builder| builder.method_timeout(CALL_TIMEOUT))
-        .and_then(zbus::blocking::connection::Builder::build)
-    {
-        Ok(connection) => Some(connection),
-        Err(error) => {
-            tracing::info!(%error, bus = which, "remote links: no bus");
-            None
-        }
-    }
+    builder?.method_timeout(CALL_TIMEOUT).build()
+}
+
+/// [`open`]'s connection; `None` (logged) without one.
+fn connect(endpoint: &Endpoint, which: &str) -> Option<Connection> {
+    open(endpoint, which)
+        .inspect_err(|error| tracing::info!(%error, bus = which, "remote links: no bus"))
+        .ok()
 }
 
 /// Whether `name` has an owner on `bus` (a name nobody owns is absent: nothing is activated).

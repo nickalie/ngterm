@@ -58,7 +58,7 @@ impl ActivitySource for Polled {
 #[must_use]
 pub fn source() -> Rc<dyn ActivitySource> {
     #[cfg(target_os = "linux")]
-    return Rc::new(logind::follow(crate::remote::dbus::Endpoint::Desktop).0);
+    return Rc::new(logind::follow(crate::remote::dbus::Endpoint::Desktop));
     #[cfg(target_os = "macos")]
     return Rc::new(Polled::new(crate::macos::activity));
     #[cfg(windows)]

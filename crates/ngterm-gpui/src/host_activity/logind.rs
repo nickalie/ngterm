@@ -2,11 +2,14 @@
 //! own time without input.
 
 use std::sync::{Arc, Mutex, PoisonError};
-use std::thread::JoinHandle;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use ngterm_host::{ActivitySource, HostActivity};
-use zbus::blocking::{Connection, Proxy};
+use zbus::MatchRule;
+use zbus::blocking::fdo::DBusProxy;
+use zbus::blocking::{Connection, MessageIterator, Proxy};
+use zbus::message::Type;
+use zbus::names::MemberName;
 use zbus::proxy::CacheProperties;
 use zbus::zvariant::OwnedObjectPath;
 
@@ -14,6 +17,12 @@ use crate::remote::dbus::{self, Endpoint, LOGIND, LOGIND_MANAGER, LOGIND_PATH};
 
 /// logind's interface of a session.
 pub const SESSION: &str = "org.freedesktop.login1.Session";
+
+const OWNER_CHANGED: &str = "NameOwnerChanged";
+const PROPERTIES_CHANGED: &str = "PropertiesChanged";
+
+/// The wait before the next try, after logind or its bus went away or did not answer.
+const RETRY: Duration = Duration::from_secs(10);
 
 /// The session types whose desktop sets `IdleHint`.
 const GRAPHICAL: [&str; 3] = ["x11", "wayland", "mir"];
@@ -36,8 +45,8 @@ impl Hints {
     }
 }
 
-/// The hints a thread follows. The machine reads as in use until logind answers, after a read that fails, and again when
-/// its bus closes.
+/// The hints a thread follows. The machine reads as in use while logind does not answer: before the first read, and from
+/// a read that fails or the end of logind or its bus until a later try reads the hints again.
 #[derive(Debug, Clone, Default)]
 pub struct Logind(Arc<Mutex<Hints>>);
 
@@ -54,47 +63,81 @@ impl ActivitySource for Logind {
     }
 }
 
-/// Follows the app's session on the system bus at `system`, and the thread that does it, which ends with the bus.
+/// Follows the app's session on the system bus at `system`, for the app's life.
 #[must_use]
-pub fn follow(system: Endpoint) -> (Logind, Option<JoinHandle<()>>) {
+pub fn follow(system: Endpoint) -> Logind {
     let source = Logind::default();
     let followed = source.clone();
     let thread = std::thread::Builder::new()
         .name("ngterm-activity".to_owned())
-        .spawn(move || {
-            let bus = dbus::connect(&system, "system").filter(|bus| dbus::has_owner(bus, LOGIND));
-            let Some(bus) = bus else {
-                tracing::info!("activity: no logind; this machine reads as in use");
-                return;
-            };
-            if let Err(error) = follow_session(&bus, &followed) {
-                tracing::info!(%error, "activity: logind has no session for the app; this machine reads as in use");
-            }
-            followed.set(Hints::default());
-        });
-    match thread {
-        Ok(thread) => (source, Some(thread)),
-        Err(error) => {
-            tracing::error!(%error, "activity: the thread did not start; this machine reads as in use");
-            (source, None)
+        .spawn(move || keep_following(&system, &followed));
+    if let Err(error) = thread {
+        tracing::error!(%error, "activity: the thread did not start; this machine reads as in use");
+    }
+    source
+}
+
+fn keep_following(system: &Endpoint, source: &Logind) -> ! {
+    let mut told = String::new();
+    loop {
+        let end = match follow_session(system, source) {
+            Ok(()) => "logind or its bus went away".to_owned(),
+            Err(error) => error.to_string(),
+        };
+        source.set(Hints::default());
+        // a machine without logind says so one time, not at every try
+        if end != told {
+            tracing::info!(reason = %end, "activity: no session hints; this machine reads as in use");
+            told = end;
         }
+        std::thread::sleep(RETRY);
     }
 }
 
-fn follow_session(bus: &Connection, source: &Logind) -> zbus::Result<()> {
-    let path = session_path(bus)?;
+/// Follows the session until logind or the bus goes away, or a read fails.
+fn follow_session(system: &Endpoint, source: &Logind) -> zbus::Result<()> {
+    // zbus stops reading a connection whose signal queue is full, so the calls have a connection of their own
+    let (signals, calls) = (dbus::open(system, "system")?, dbus::open(system, "system")?);
+    let changes = MessageIterator::from(&signals);
+    let bus = DBusProxy::new(&signals)?;
     // subscribed before the first read, so no change falls between the two
-    let changes = session_proxy(bus, &path, "org.freedesktop.DBus.Properties")?
-        .receive_signal_with_args("PropertiesChanged", &[(0, SESSION)])?;
-    let session = session_proxy(bus, &path, SESSION)?;
+    bus.add_match_rule(owner_changes()?)?;
+    if !dbus::has_owner(&calls, LOGIND) {
+        return Err(zbus::Error::Failure("no logind on the system bus".to_owned()));
+    }
+    let path = session_path(&calls)?;
+    bus.add_match_rule(property_changes(&path)?)?;
+    let session = session_proxy(&calls, &path)?;
     source.set(hints(&session)?);
-    for _ in changes {
-        source.set(hints(&session).unwrap_or_else(|error| {
-            tracing::debug!(%error, "activity: unreadable session hints; this machine reads as in use");
-            Hints::default()
-        }));
+    for change in changes {
+        match change?.header().member().map(MemberName::as_str) {
+            Some(OWNER_CHANGED) => break,
+            Some(PROPERTIES_CHANGED) => source.set(hints(&session)?),
+            _ => {}
+        }
     }
     Ok(())
+}
+
+fn owner_changes() -> zbus::Result<MatchRule<'static>> {
+    Ok(MatchRule::builder()
+        .msg_type(Type::Signal)
+        .sender("org.freedesktop.DBus")?
+        .interface("org.freedesktop.DBus")?
+        .member(OWNER_CHANGED)?
+        .arg(0, LOGIND)?
+        .build())
+}
+
+fn property_changes(session: &OwnedObjectPath) -> zbus::Result<MatchRule<'_>> {
+    Ok(MatchRule::builder()
+        .msg_type(Type::Signal)
+        .sender(LOGIND)?
+        .path(session.as_ref())?
+        .interface("org.freedesktop.DBus.Properties")?
+        .member(PROPERTIES_CHANGED)?
+        .arg(0, SESSION)?
+        .build())
 }
 
 /// The app's session: the caller's, or for an app that a user service started the one on the user's display.
@@ -105,11 +148,11 @@ fn session_path(bus: &Connection) -> zbus::Result<OwnedObjectPath> {
         .or_else(|_| manager.call("GetSessionByPID", &(std::process::id(),)))
 }
 
-fn session_proxy(bus: &Connection, path: &OwnedObjectPath, interface: &'static str) -> zbus::Result<Proxy<'static>> {
+fn session_proxy(bus: &Connection, path: &OwnedObjectPath) -> zbus::Result<Proxy<'static>> {
     zbus::blocking::proxy::Builder::new(bus)
         .destination(LOGIND)?
         .path(path.clone())?
-        .interface(interface)?
+        .interface(SESSION)?
         .cache_properties(CacheProperties::No)
         .build()
 }
@@ -144,12 +187,5 @@ mod tests {
             ..Hints::default()
         };
         assert!(locked.activity(now).locked);
-    }
-
-    #[test]
-    fn a_machine_without_a_system_bus_reads_as_in_use() {
-        let (source, thread) = follow(Endpoint::Absent);
-        thread.unwrap().join().unwrap();
-        assert_eq!(source.read(), HostActivity::default());
     }
 }
