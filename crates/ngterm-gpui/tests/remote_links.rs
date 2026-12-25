@@ -339,30 +339,43 @@ impl Sessions {
     }
 }
 
-/// logind's session, with its lock and the time its idle state started, in microseconds since the epoch.
-struct Session(Arc<Mutex<(bool, Option<u64>)>>);
+#[derive(Clone, Copy)]
+struct SessionState {
+    kind: &'static str,
+    locked: bool,
+    /// When the idle state started, in microseconds since the epoch.
+    idle_since: Option<u64>,
+}
+
+/// logind's session.
+struct Session(Arc<Mutex<SessionState>>);
 
 impl Session {
-    fn read(&self) -> (bool, Option<u64>) {
+    fn read(&self) -> SessionState {
         *self.0.lock().unwrap_or_else(PoisonError::into_inner)
     }
 }
 
 #[zbus::interface(name = "org.freedesktop.login1.Session")]
 impl Session {
+    #[zbus(property, name = "Type")]
+    fn kind(&self) -> &'static str {
+        self.read().kind
+    }
+
     #[zbus(property)]
     fn locked_hint(&self) -> bool {
-        self.read().0
+        self.read().locked
     }
 
     #[zbus(property)]
     fn idle_hint(&self) -> bool {
-        self.read().1.is_some()
+        self.read().idle_since.is_some()
     }
 
     #[zbus(property)]
     fn idle_since_hint(&self) -> u64 {
-        self.read().1.unwrap_or(1)
+        self.read().idle_since.unwrap_or(1)
     }
 }
 
@@ -380,7 +393,16 @@ fn until(source: &impl ActivitySource, what: &str, wanted: impl Fn(HostActivity)
 #[test]
 fn the_sessions_lock_and_idle_hints_say_whether_the_machine_is_in_use() -> TestResult {
     let sandbox = Sandbox::new()?;
-    let state = Arc::new(Mutex::new((true, None)));
+    let unlocked = SessionState {
+        kind: "wayland",
+        locked: false,
+        idle_since: None,
+    };
+    let locked = SessionState {
+        locked: true,
+        ..unlocked
+    };
+    let state = Arc::new(Mutex::new(locked));
     let logind = zbus::blocking::connection::Builder::address(sandbox.system_bus_address())?
         .name(LOGIND)?
         .serve_at(
@@ -391,7 +413,7 @@ fn the_sessions_lock_and_idle_hints_say_whether_the_machine_is_in_use() -> TestR
         )?
         .serve_at(SESSION_PATH, Session(Arc::clone(&state)))?
         .build()?;
-    let set = |now: (bool, Option<u64>)| -> TestResult {
+    let set = |now: SessionState| -> TestResult {
         *state.lock().unwrap_or_else(PoisonError::into_inner) = now;
         logind.emit_signal(
             None::<zbus::names::BusName<'_>>,
@@ -406,13 +428,27 @@ fn the_sessions_lock_and_idle_hints_say_whether_the_machine_is_in_use() -> TestR
     until(&source, "locked at the start", |activity| {
         activity.locked && activity.idle.is_none()
     })?;
-    set((false, None))?;
+    set(unlocked)?;
     until(&source, "unlocked", |activity| activity == HostActivity::default())?;
     let since = (std::time::SystemTime::now() - Duration::from_secs(300)).duration_since(std::time::UNIX_EPOCH)?;
-    set((false, Some(u64::try_from(since.as_micros())?)))?;
+    let idle = SessionState {
+        idle_since: Some(u64::try_from(since.as_micros())?),
+        ..unlocked
+    };
+    set(idle)?;
     until(&source, "idle", |activity| {
         activity.idle.is_some_and(|idle| idle >= Duration::from_secs(299))
     })?;
+    set(SessionState {
+        kind: "tty",
+        locked: true,
+        ..idle
+    })?;
+    until(
+        &source,
+        "the idle time of a tty says nothing, its lock does",
+        |activity| activity.locked && activity.idle.is_none(),
+    )?;
     drop(sandbox);
     ended(thread)?;
     assert_eq!(source.read(), HostActivity::default(), "in use when the bus is gone");

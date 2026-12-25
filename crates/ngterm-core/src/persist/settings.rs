@@ -493,7 +493,7 @@ pub struct AppSettings {
     pub welcome_shown: Option<bool>,
     /// The minutes without input after which this machine counts as not in use, `None` for no inactivity time
     /// (upstream's `macIdleMinutes`). Read it through [`Self::effective_idle_minutes`].
-    #[serde(skip_serializing_if = "Option::is_none")]
+    #[serde(rename = "macIdleMinutes", skip_serializing_if = "Option::is_none")]
     pub idle_minutes: Option<i64>,
     /// Phones draw sessions in this machine's theme and cursor. `None` is off.
     #[serde(skip_serializing_if = "Option::is_none")]

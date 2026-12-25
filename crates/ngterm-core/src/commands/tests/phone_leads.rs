@@ -17,8 +17,9 @@ use super::remote::{self, Viewer, ask_result, set_lead, subscribe_with};
 use super::remote_leads::{claimant, report};
 use super::remote_page::Origin;
 use super::{Fixture, args, viewer, wire};
+use crate::persist::settings::AppSettings;
 use crate::remote::frames::{Body, PresentationAppearance};
-use crate::remote::hub::{HELD_KINDS, SUPPORTED_KINDS, VIEW_REPORT_KIND};
+use crate::remote::hub::{HELD_KINDS, JOB_TOKEN_KIND, PICK_KINDS, SUPPORTED_KINDS, VIEW_REPORT_KIND};
 use crate::settings_model::SettingsChange;
 use crate::windows::WindowState;
 use crate::zoom::{SurfaceId, ZoomSurface};
@@ -45,10 +46,12 @@ fn phone_listing(core: &mut crate::Core, session: Uuid, device: &str, kinds: &[&
     subscribe_with(core, session, &serde_json::to_vec(&hello).unwrap())
 }
 
-/// A phone of `origin`'s session that leads `leads`.
+/// A phone of `origin`'s session that leads `leads`. It lists every kind that a pick and held work need, so only its
+/// `asks.only` keeps them from it.
 fn phone(origin: &mut Origin, leads: &[Uuid]) -> (u64, Viewer) {
     let session = origin.session();
-    let (serial, viewer) = phone_listing(&mut origin.live.fixture.core, session, "iphone", &PHONE_KINDS);
+    let kinds = [&PHONE_KINDS[..], &PICK_KINDS, &[JOB_TOKEN_KIND]].concat();
+    let (serial, viewer) = phone_listing(&mut origin.live.fixture.core, session, "iphone", &kinds);
     report(origin, serial, &viewer, leads);
     (serial, viewer)
 }
@@ -152,11 +155,10 @@ fn a_desktop_keeps_overlays_and_picks_and_hands_the_ask_to_the_phone_that_leads(
 }
 
 #[test]
-fn an_overlay_and_a_pick_that_a_desktop_viewer_shows_stay_there_when_a_phone_takes_the_lead() {
+fn a_pick_that_a_desktop_viewer_shows_stays_there_when_a_phone_takes_the_lead() {
     let mut origin = Origin::new(false, &SUPPORTED_KINDS);
     let left = origin.live.left;
     let (_, desktop) = claimant(&mut origin, &[left]);
-    program(&mut origin);
     pick(&mut origin.live);
     let id = opened_id(&ask(&mut origin.live, "terminal", |_| {}));
     origin.live.fixture.core.commit();
@@ -169,8 +171,28 @@ fn an_overlay_and_a_pick_that_a_desktop_viewer_shows_stay_there_when_a_phone_tak
         "the ask moves"
     );
     assert!(desktop.last("ask.dismiss").is_some());
-    assert!(desktop.last("overlay.close").is_none());
+    assert!(desktop.last("pick.request").is_some());
     assert!(desktop.last("pick.dismiss").is_none());
+    assert!(phone.last("pick.request").is_none());
+}
+
+#[test]
+fn an_open_pick_of_a_headless_origin_moves_past_the_phone_to_the_older_desktop_that_leads() {
+    let mut origin = Origin::new(false, &SUPPORTED_KINDS);
+    origin.live.fixture.core.set_presenter_only();
+    let left = origin.live.left;
+    let (_, older) = claimant(&mut origin, &[left]);
+    let (serial, holder) = claimant(&mut origin, &[left]);
+    let id = pick(&mut origin.live);
+    let (_, phone) = phone(&mut origin, &[left]);
+    assert!(holder.last("pick.request").is_some() && holder.last("pick.dismiss").is_none());
+    assert!(older.last("pick.request").is_none());
+
+    report(&mut origin, serial, &holder, &[]);
+
+    assert_eq!(older.last("pick.request").unwrap()["pick"]["id"], json!(id));
+    assert!(holder.last("pick.dismiss").is_some());
+    assert!(phone.last("pick.request").is_none());
 }
 
 /// A headless origin draws nothing, so what a phone cannot take goes to an older claimant, then to the presenter, and
@@ -384,6 +406,13 @@ fn the_inactivity_time_of_the_settings_decides_the_use() {
     }
     core.change_settings(SettingsChange::IdleMinutes(Some(3)));
     assert_eq!(core.settings().idle_minutes, None, "no choice of the list");
+}
+
+#[test]
+fn the_inactivity_time_has_upstreams_key_in_the_settings_file() {
+    let settings: AppSettings = serde_json::from_value(json!({"macIdleMinutes": 5})).unwrap();
+    assert_eq!(settings.effective_idle_minutes(), Some(5));
+    assert_eq!(serde_json::to_value(&settings).unwrap()["macIdleMinutes"], 5);
 }
 
 #[test]

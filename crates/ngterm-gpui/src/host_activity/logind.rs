@@ -15,6 +15,9 @@ use crate::remote::dbus::{self, Endpoint, LOGIND, LOGIND_MANAGER, LOGIND_PATH};
 /// logind's interface of a session.
 pub const SESSION: &str = "org.freedesktop.login1.Session";
 
+/// The session types whose desktop sets `IdleHint`.
+const GRAPHICAL: [&str; 3] = ["x11", "wayland", "mir"];
+
 /// The session's hints as logind last told them.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 struct Hints {
@@ -111,7 +114,9 @@ fn session_proxy(bus: &Connection, path: &OwnedObjectPath, interface: &'static s
 }
 
 fn hints(session: &Proxy<'_>) -> zbus::Result<Hints> {
-    let idle: bool = session.get_property("IdleHint")?;
+    let kind: String = session.get_property("Type")?;
+    // for a session of another type (startx from a console), logind reads the tty, which input in X never touches
+    let idle = GRAPHICAL.contains(&kind.as_str()) && session.get_property("IdleHint")?;
     let since: u64 = session.get_property("IdleSinceHint")?;
     Ok(Hints {
         locked: session.get_property("LockedHint")?,
