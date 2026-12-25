@@ -134,11 +134,14 @@ Linux build unless it names another OS.
   waits up to 500 ms (`REPORT_LIMIT`) if a saved program is gone and its shell did not report the end. Each other end,
   for example Ctrl-C or `exit`, clears the command as before, and so does no report. There is one exception: if the
   shell reported the start of the command line and then ends too while the quit waits, the command stays. The script that
-  replays a command in a live zsh, bash or fish pane reports its status itself (`live/replay.rs`). These limits stay:
+  replays a command in a live zsh, bash or fish pane reports its start and its status itself (`live/replay.rs`). These
+  limits stay:
   - `sh`, `cmd.exe`, the bash of macOS, a Windows pane without a session server and the replay in PowerShell report
     nothing. Neither does a shell that the user starts in the shell or in its place (`exec zsh`), except fish 4, which
     sends the marks itself. If the user ends a saved program in such a shell, and a shutdown ends that shell before the
     next autosave, the program can come back: what the first shell reported is about the inner shell.
+  - An app that starts while the live session already runs the program got no report of the start. If the shell ends
+    before it reports while that app quits, the program is forgotten.
   - The marks of a shell in the program (`docker exec -it box fish`) count as those of the pane's shell, and Ctrl-Z and
     `fg` start a new command line. If a shutdown ends such a program before the quit, it can be forgotten.
   - A program that handles the signal and exits with a different code before the quit is forgotten. On Windows an exit

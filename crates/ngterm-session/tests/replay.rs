@@ -238,6 +238,17 @@ fn spawn_replay(shell: &Shell, script: String, dir: &Path, what: &str) -> TestRe
     Ok((pane, Client::new(creator)))
 }
 
+/// The start and the end of the command (OSC 133;C and D) that `client` got.
+fn reports(client: &Client) -> Vec<String> {
+    String::from_utf8_lossy(&client.output)
+        .split("\u{1b}]133;")
+        .skip(1)
+        .filter_map(|rest| rest.split('\u{7}').next())
+        .filter(|report| report.starts_with(['C', 'D']))
+        .map(str::to_owned)
+        .collect()
+}
+
 /// Runs one interrupted replay of `form` under `shell` and checks it: the payload ran once, in a process group of its
 /// own that held the terminal's foreground, and the final shell was exec'd once with the integration re-armed.
 fn interrupted_replay(shell: &Shell, form: Form) -> TestResult {
@@ -271,6 +282,7 @@ fn interrupted_replay(shell: &Shell, form: Form) -> TestResult {
         matches!(status, ExitStatus::Exited { code: 0, .. }),
         "{what}: {status:?}"
     );
+    assert_eq!(reports(&client), ["C", "D;130"], "{what}: {}", client.text());
     // the payload was the pane's foreground job, in a group of its own, not the shell's
     let group = fs::read_to_string(dir.path().join("group"))?;
     let ids: Vec<u32> = group.split_whitespace().map(str::parse).collect::<Result<_, _>>()?;
@@ -327,6 +339,12 @@ fn hung_up_replay(shell: &Shell, form: Form) -> TestResult {
         client.text()
     );
     client.finish();
+    assert_eq!(
+        reports(&client),
+        ["C"],
+        "{what}: the shell ends before it reports: {}",
+        client.text()
+    );
     assert_eq!(
         fs::read_to_string(dir.path().join("result")).unwrap_or_default(),
         "",

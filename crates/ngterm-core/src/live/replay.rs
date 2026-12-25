@@ -26,8 +26,9 @@
 //! `XDG_DATA_DIRS` from the value the command left ([`Rearm::FishDataDirs`], upstream's `begin … end` block with
 //! `__ngterm_` names), so the final fish finds its integration and keeps what the command set.
 //!
-//! The hooks of the shell integration do not run in a script, so the forms above report the status of the command as the
-//! integration does (OSC 133;D), which upstream's do not: the quit capture asks how a restored program ended.
+//! The hooks of the shell integration do not run in a script, so the forms above report the start and the status of the
+//! command as the integration does (OSC 133;C and D), which upstream's do not: the quit capture asks how a restored
+//! program ended. bash's trap reports the status too: a final shell without the integration never does.
 //!
 //! PowerShell, a Rust-only extension, has no `exec`: its replay runs in the shell `-NoExit` keeps
 //! ([`LoginShell::script_flags`]), so the script re-arms the integration's variable and loads the integration first,
@@ -128,7 +129,9 @@ const PWSH_ENDING_EXIT: &str = "if ($?) { exit 0 } ; $__ngtermStatus = [int](Mic
                                 -Name LASTEXITCODE -Scope Global -ValueOnly -ErrorAction Ignore) ; \
                                 if ($__ngtermStatus) { exit $__ngtermStatus } ; exit 1";
 
-/// The report of the status, for zsh and bash and for fish, whose `printf` reads the octal escapes.
+/// The reports of the start and of the status, for zsh and bash and for fish, whose `printf` reads the octal escapes.
+const POSIX_STARTED: &str = r"'builtin' 'printf' '\033]133;C\007'";
+const FISH_STARTED: &str = r"builtin printf '\033]133;C\007'";
 const POSIX_ENDED: &str = r#"'builtin' 'printf' '\033]133;D;%s\007' "$?""#;
 const FISH_ENDED: &str = r"builtin printf '\033]133;D;%s\007' $status";
 
@@ -137,15 +140,17 @@ fn render(statement: &str, shell: &FinalShell<'_>) -> String {
         LoginShell::Pwsh => render_powershell(statement, shell),
         LoginShell::Fish => render_fish(statement, shell),
         LoginShell::Zsh => format!(
-            "{{ {statement} ; }} always {{ {POSIX_ENDED} ; {} ; }}",
+            "{{ {POSIX_STARTED} ; {statement} ; }} always {{ {POSIX_ENDED} ; {} ; }}",
             posix_final_shell(shell)
         ),
         LoginShell::Bash => {
             let final_shell = posix_final_shell(shell);
-            let on_interrupt =
-                format!("case \"${{PIPESTATUS[0]}}:$?\" in {INTERRUPTED}:{DROPPED}) {final_shell} ;; esac");
+            let on_interrupt = format!(
+                "case \"${{PIPESTATUS[0]}}:$?\" in {INTERRUPTED}:{DROPPED}) \
+                 'builtin' 'printf' '\\033]133;D;{INTERRUPTED}\\007' ; {final_shell} ;; esac"
+            );
             format!(
-                "'builtin' 'trap' -- {} EXIT\n{statement}\n{POSIX_ENDED}\n{final_shell}",
+                "'builtin' 'trap' -- {} EXIT\n{POSIX_STARTED}\n{statement}\n{POSIX_ENDED}\n{final_shell}",
                 quoted(&on_interrupt)
             )
         }
@@ -185,6 +190,7 @@ fn posix_final_shell(shell: &FinalShell<'_>) -> String {
 fn render_fish(statement: &str, shell: &FinalShell<'_>) -> String {
     let mut steps = vec![
         "builtin status job-control full".to_owned(),
+        FISH_STARTED.to_owned(),
         format!("builtin eval {}", fish_quoted(statement)),
         FISH_ENDED.to_owned(),
     ];
@@ -287,7 +293,8 @@ mod tests {
         let script = render_argv(&["printf", "a b"], &zsh(&rearm, "/bin/zsh"));
         assert_eq!(
             script,
-            "{ 'printf' 'a b' ; } always { 'builtin' 'printf' '\\033]133;D;%s\\007' \"$?\" ; \
+            "{ 'builtin' 'printf' '\\033]133;C\\007' ; 'printf' 'a b' ; } always { \
+             'builtin' 'printf' '\\033]133;D;%s\\007' \"$?\" ; \
              'builtin' 'export' ZDOTDIR='/Applications/ngterm resources/zsh' ; \
              'builtin' 'export' GHOSTTY_ZSH_ZDOTDIR='/Users/test/.config/zsh' ; 'builtin' 'exec' -- '/bin/zsh' -il ; }"
         );
@@ -298,7 +305,8 @@ mod tests {
         let rearm = zsh_rearm("/bundle/zsh", None);
         assert_eq!(
             render_argv(&["top"], &zsh(&rearm, "/bin/zsh")),
-            "{ 'top' ; } always { 'builtin' 'printf' '\\033]133;D;%s\\007' \"$?\" ; \
+            "{ 'builtin' 'printf' '\\033]133;C\\007' ; 'top' ; } always { \
+             'builtin' 'printf' '\\033]133;D;%s\\007' \"$?\" ; \
              'builtin' 'export' ZDOTDIR='/bundle/zsh' ; 'builtin' 'unset' GHOSTTY_ZSH_ZDOTDIR ; \
              'builtin' 'exec' -- '/bin/zsh' -il ; }"
         );
@@ -309,7 +317,7 @@ mod tests {
         let rearm = zsh_rearm("/z", None);
         assert_eq!(
             render_command_line("a && b 'c'", &zsh(&rearm, "/bin/zsh")),
-            r#"{ 'builtin' 'eval' -- 'a && b '\''c'\''' ; } always { 'builtin' 'printf' '\033]133;D;%s\007' "$?" ; 'builtin' 'export' ZDOTDIR='/z' ; 'builtin' 'unset' GHOSTTY_ZSH_ZDOTDIR ; 'builtin' 'exec' -- '/bin/zsh' -il ; }"#
+            r#"{ 'builtin' 'printf' '\033]133;C\007' ; 'builtin' 'eval' -- 'a && b '\''c'\''' ; } always { 'builtin' 'printf' '\033]133;D;%s\007' "$?" ; 'builtin' 'export' ZDOTDIR='/z' ; 'builtin' 'unset' GHOSTTY_ZSH_ZDOTDIR ; 'builtin' 'exec' -- '/bin/zsh' -il ; }"#
         );
     }
 
@@ -328,15 +336,16 @@ mod tests {
         let final_shell = "'builtin' 'export' ENV='/res/bash/ghostty.bash' ; 'builtin' 'export' \
                            GHOSTTY_BASH_INJECT='1' ; 'builtin' 'unset' GHOSTTY_BASH_ENV ; 'builtin' 'exec' -- \
                            '/bin/bash' --posix -il";
-        let trap = r#"'builtin' 'trap' -- 'case "${PIPESTATUS[0]}:$?" in 130:1) '\''builtin'\'' '\''export'\'' ENV='\''/res/bash/ghostty.bash'\'' ; '\''builtin'\'' '\''export'\'' GHOSTTY_BASH_INJECT='\''1'\'' ; '\''builtin'\'' '\''unset'\'' GHOSTTY_BASH_ENV ; '\''builtin'\'' '\''exec'\'' -- '\''/bin/bash'\'' --posix -il ;; esac' EXIT"#;
+        let trap = r#"'builtin' 'trap' -- 'case "${PIPESTATUS[0]}:$?" in 130:1) '\''builtin'\'' '\''printf'\'' '\''\033]133;D;130\007'\'' ; '\''builtin'\'' '\''export'\'' ENV='\''/res/bash/ghostty.bash'\'' ; '\''builtin'\'' '\''export'\'' GHOSTTY_BASH_INJECT='\''1'\'' ; '\''builtin'\'' '\''unset'\'' GHOSTTY_BASH_ENV ; '\''builtin'\'' '\''exec'\'' -- '\''/bin/bash'\'' --posix -il ;; esac' EXIT"#;
+        let started = r"'builtin' 'printf' '\033]133;C\007'";
         let ended = r#"'builtin' 'printf' '\033]133;D;%s\007' "$?""#;
         assert_eq!(
             render_argv(&["top"], &shell),
-            format!("{trap}\n'top'\n{ended}\n{final_shell}")
+            format!("{trap}\n{started}\n'top'\n{ended}\n{final_shell}")
         );
         assert_eq!(
             render_command_line("a; b", &shell),
-            format!("{trap}\n'builtin' 'eval' -- 'a; b'\n{ended}\n{final_shell}")
+            format!("{trap}\n{started}\n'builtin' 'eval' -- 'a; b'\n{ended}\n{final_shell}")
         );
     }
 
@@ -363,14 +372,15 @@ mod tests {
             r"builtin set --global --export --path XDG_DATA_DIRS '/res/it\'s' $__ngterm_xdg_user_dirs; end; ",
             "exec '/usr/bin/fish' -il",
         );
+        let head = r"builtin status job-control full; builtin printf '\033]133;C\007'; builtin eval";
         // the captured words are quoted once as words, then again as the one word `eval` takes
         assert_eq!(
             render_argv(&["printf", r"a\b", "it's"], &shell),
-            format!(r"builtin status job-control full; builtin eval '\'printf\' \'a\\\\b\' \'it\\\'s\''; {tail}")
+            format!(r"{head} '\'printf\' \'a\\\\b\' \'it\\\'s\''; {tail}")
         );
         assert_eq!(
             render_command_line("a && b 'c'", &shell),
-            format!(r"builtin status job-control full; builtin eval 'a && b \'c\''; {tail}")
+            format!(r"{head} 'a && b \'c\''; {tail}")
         );
         let unset = [Rearm::Unset("X")];
         assert!(
@@ -382,10 +392,7 @@ mod tests {
         let statement = r"'/tmp/tool $name;*' 'two words' 'can\'t' ''";
         assert_eq!(
             render_argv(&argv, &shell),
-            format!(
-                "builtin status job-control full; builtin eval {}; {tail}",
-                fish_quoted(statement)
-            )
+            format!("{head} {}; {tail}", fish_quoted(statement))
         );
     }
 
@@ -420,7 +427,7 @@ mod tests {
         for (argument, expected) in cases {
             assert_eq!(fish_quoted(argument), expected, "{argument:?}");
             let prefix = format!(
-                "builtin status job-control full; builtin eval {}; ",
+                r"builtin status job-control full; builtin printf '\033]133;C\007'; builtin eval {}; ",
                 fish_quoted(expected)
             );
             assert!(render_argv(&[argument], &shell).starts_with(&prefix), "{argument:?}");
@@ -573,7 +580,7 @@ mod tests {
         windows,
         ignore = "runs its script with POSIX shells and fish, which Windows has not"
     )]
-    fn a_replay_reports_the_status_of_its_command() {
+    fn a_replay_reports_the_start_and_the_status_of_its_command() {
         let home = tempfile::tempdir().unwrap();
         let script = |kind| {
             let shell = FinalShell {
@@ -593,7 +600,8 @@ mod tests {
         outputs.extend(fish().map(|path| (path, run_fish(path, &script(LoginShell::Fish), home.path(), None))));
         for (path, output) in outputs {
             let printed = String::from_utf8_lossy(&output.stdout);
-            assert!(printed.contains("ran\u{1b}]133;D;143\u{7}"), "{path}: {output:?}");
+            let reported = "\u{1b}]133;C\u{7}ran\u{1b}]133;D;143\u{7}";
+            assert!(printed.contains(reported), "{path}: {output:?}");
         }
     }
 
@@ -759,7 +767,7 @@ mod tests {
         assert_eq!(recorded(&result), expected);
         assert_eq!(
             String::from_utf8_lossy(&output.stdout),
-            "\u{1b}]133;D;0\u{7}/res/it's:/usr/share|/res/it's|-il\n"
+            "\u{1b}]133;C\u{7}\u{1b}]133;D;0\u{7}/res/it's:/usr/share|/res/it's|-il\n"
         );
         // a durable line keeps its operators and fish's word parsing
         let line_result = dir.path().join("line");
@@ -782,7 +790,10 @@ mod tests {
             assert!(output.status.success(), "{output:?}");
             assert_eq!(
                 String::from_utf8_lossy(&output.stdout),
-                format!("\u{1b}]133;D;{status}\u{7}/res/it's:/usr/local/share:/usr/share|/res/it's|-il\n"),
+                format!(
+                    "\u{1b}]133;C\u{7}\u{1b}]133;D;{status}\u{7}\
+                     /res/it's:/usr/local/share:/usr/share|/res/it's|-il\n"
+                ),
                 "{script}"
             );
         }
@@ -842,7 +853,7 @@ mod tests {
             assert!(output.status.success(), "{output:?}");
             assert_eq!(
                 String::from_utf8_lossy(&output.stdout),
-                format!("\u{1b}]133;D;0\u{7}{expected}|{root}\n"),
+                format!("\u{1b}]133;C\u{7}\u{1b}]133;D;0\u{7}{expected}|{root}\n"),
                 "{argv:?}"
             );
         }
