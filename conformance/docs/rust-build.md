@@ -443,9 +443,10 @@ the painter's frame of that message is never left to timing. Its test is `test_h
 every OS (`CAPABILITIES` in `ngterm-gpui`'s `app.rs`), and the three Linux legs run with `--must-pass hud-text`.
 
 `phone-fixture`: `NGTERM_SSH_FIXTURE` keeps `ngtermctl phone` off the account's own keys file, which upstream's release
-CLI would edit. Its tests are in `tests/cli/test_phone_cli.py`. Those that pair a phone run a private sshd and also run
-below the level (`ported_ahead`). The harness claims it on every OS. The three Linux legs run with `--must-pass
-phone-fixture`. Windows' `windows` job does not: a Windows host runs no unprivileged sshd, so the pairing tests skip there.
+CLI would edit. Its tests are in `tests/cli/test_phone_cli.py`. They also run below the level (`ported_ahead`).
+Those that pair a phone run a private sshd. The harness claims it on every OS. The three Linux legs run with
+`--must-pass phone-fixture`. Windows' `windows` job does not: a Windows host runs no unprivileged sshd, so the pairing
+tests skip there. The tests that need only a keys file run there too.
 
 `viewer-opens-urls`: a program on a remote origin that opens a web address (Claude Code on a click, `gh`, Python's
 `webbrowser`) runs `xdg-open` or `BROWSER` there, which has no display, so upstream's viewer never sees the address.
@@ -966,7 +967,7 @@ it no longer does:
 | `phone` help: `the agterm iPhone app` | the same help naming `the ngterm phone app`, since ngterm has an Android app too (`ngterm-ctl`'s `phone.rs`) |
 | `phone pair`: `Scan this with the agterm app on your iPhone` | `Scan this with the ngterm app on your phone. It needs an app version after V.`: V is this build's own version, because no released app reads the code yet (`ngterm-ctl`'s `phone/pair.rs`) |
 | `phone pair`: a line typed before the digits show answers the question | input typed before the digits is dropped, so only an answer to the shown digits adds a phone. If the terminal cannot do that, the command refuses: `phone pair cannot drop what was typed in this terminal (ERROR); run it in another one` before the code, `cannot ask to confirm NAME: ERROR` after it (`ngterm-ctl`'s `phone/pair.rs`) |
-| `phone pair`: `sshd did not report USER's settings for port PORT, …: ERROR` | the same text. If ERROR is a refused permission, it also gives the `sshd` command that an administrator can run for `--sshd-config`, because some Linux systems let only root read the config (`ngterm-core`'s `phones/invite.rs`). The help of `phone pair` and of `--sshd-config` names that report too (`ngterm-ctl`'s `phone/pair.rs`) |
+| `phone pair`: `sshd did not report USER's settings for port PORT, …: ERROR` | the same text. If ERROR is a refused permission, it also gives the `sshd` command that an administrator can run for `--sshd-config`, because some Linux systems let only root read the config. If nobody gave a port and sshd reports none, the text and the command name no port. If ERROR names a line of the `--sshd-config` file, the text says to put back the quotes that sshd leaves out of its report (`ngterm-core`'s `phones/host_identity.rs`). The help of `phone pair` and of `--sshd-config` names that report too (`ngterm-ctl`'s `phone/pair.rs`) |
 | `phone pair --sshd-config`: an empty file is a config with sshd's defaults | `--sshd-config: FILE is empty`, because a report that failed leaves such a file (`ngterm-core`'s `phones/sshd.rs`) |
 | `phone pair`: `It connects to HOST port PORT as USER.` | the same line. If HOST is this host's name with no domain and not from `--address`, a second line follows: `If the phone cannot find HOST, run this again with --address and an IP address of this host.` (`ngterm-ctl`'s `phone/pair.rs`) |
 | `phone redeem`: SIGALRM ends it, with no text, if the phone does not end its request in 15 seconds | `the phone did not end its request in time`, and exit status 1 (`ngterm-ctl`'s `phone/redeem.rs`) |

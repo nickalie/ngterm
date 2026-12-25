@@ -681,8 +681,8 @@ fn no_code_shows_where_its_login_could_do_more_or_a_phone_could_not_log_in() {
         "no pairing code: sshd did not report me's settings for port 2222, which pairing needs to confirm the code's \
          login can run only its own command: /etc/ssh/sshd_config.d/50-cloud-init.conf: Permission denied; run `sshd -G \
          -T -C user=me,lport=2222` with administrator rights and write what it prints to a file. Then run phone pair \
-         again with the same --address if you gave one, --port 2222, and that file as --sshd-config. Make a new file \
-         for another address or port, and after each change of sshd's config"
+         again with the same options, but with that file as --sshd-config. Make a new file for another address or port, \
+         and after each change of sshd's config"
     );
     assert_eq!(
         host.refusal(Sshd {
@@ -691,6 +691,40 @@ fn no_code_shows_where_its_login_could_do_more_or_a_phone_could_not_log_in() {
         }),
         "no pairing code: no ssh server answered at box.ts.net port 2222"
     );
+}
+
+#[test]
+fn a_config_that_nobody_here_can_read_gives_a_port_only_if_the_user_did() {
+    let host = Host::new();
+    let refusal = |arguments: &[&str]| {
+        let identity = host.identity(SSHD).running(|argv| match argv[0].as_str() {
+            "sshd" => Some(RemoteCommandResult {
+                status: 255,
+                stdout: String::new(),
+                stderr: "/etc/ssh/sshd_config: Permission denied\n".to_owned(),
+            }),
+            _ => SSHD.answer(argv),
+        });
+        let scene = Scene {
+            arguments,
+            during_wait: &|_| panic!("a code was shown"),
+            answer: &|_| None,
+        };
+        host.pair_with(identity, &scene, &|_| Ok(())).1.unwrap_err()
+    };
+    assert_eq!(
+        refusal(&[]),
+        "no pairing code: sshd did not report me's settings, which pairing needs to confirm the code's login can run \
+         only its own command: /etc/ssh/sshd_config: Permission denied; run `sshd -G -T -C user=me` with administrator \
+         rights and write what it prints to a file. If it says that lport is missing, run phone pair with --port and \
+         the port of sshd first, and use the command that it gives. Then run phone pair again with the same options, \
+         but with that file as --sshd-config. Make a new file for another address or port, and after each change of \
+         sshd's config"
+    );
+    let given = refusal(&["--port", "2200"]);
+    assert!(given.contains("settings for port 2200,"), "{given}");
+    assert!(given.contains("`sshd -G -T -C user=me,lport=2200`"), "{given}");
+    assert!(!given.contains("lport is missing"), "{given}");
 }
 
 #[test]

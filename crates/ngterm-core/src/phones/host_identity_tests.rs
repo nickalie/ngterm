@@ -147,7 +147,7 @@ fn a_refused_query_gives_what_sshd_said_before_its_usage() {
         ..Host::new()
     };
     assert_eq!(
-        host.identity().matched_config(None, 22),
+        host.identity().matched_config(None, Some(22)),
         Err(Some("a: Deprecated option; b: Permission denied".to_owned()))
     );
     assert_eq!(diagnostic("usage: sshd\n"), None);
@@ -157,11 +157,35 @@ fn a_refused_query_gives_what_sshd_said_before_its_usage() {
 #[test]
 fn a_shell_reads_the_query_for_the_administrator_as_sshds_own_arguments() {
     let identity = HostIdentity::new(r"CORP\jane", "/home/me", "/etc/ssh").serving(None, Some("/my ssh/it's"));
-    let script = format!("printf '%s\\n' {}", identity.matched_query(Some("::1"), 22));
+    let script = format!("printf '%s\\n' {}", identity.matched_query(Some("::1"), Some(22)));
     let output = std::process::Command::new("sh").args(["-c", &script]).output().unwrap();
     assert_eq!(
         String::from_utf8(output.stdout).unwrap(),
         "sshd\n-f\n/my ssh/it's\n-G\n-T\n-C\nuser=CORP\\jane,lport=22,laddr=::1\n"
+    );
+}
+
+#[test]
+fn a_refused_report_says_how_to_correct_it() {
+    let said = "/r line 83: Invalid environment.";
+    let refusal = |config, said| {
+        let identity = HostIdentity::new("me", "/home/me", "/etc/ssh").serving(None, config);
+        identity.unreported("h", Some(22), said)
+    };
+    let plain = "sshd did not report me's settings for port 22, which pairing needs to confirm the code's login can run \
+                 only its own command";
+    assert_eq!(refusal(None, None), plain);
+    assert_eq!(refusal(None, Some(said)), format!("{plain}: {said}"));
+    assert_eq!(
+        refusal(Some("/r"), Some("unknown option -- G")),
+        format!("{plain}: unknown option -- G")
+    );
+    assert_eq!(
+        refusal(Some("/r"), Some(said)),
+        format!(
+            "{plain}: {said}; if /r is a report that sshd printed, a value with a space has no quotes there. Put double \
+             quotes around the value in the line that sshd names, and run phone pair again"
+        )
     );
 }
 

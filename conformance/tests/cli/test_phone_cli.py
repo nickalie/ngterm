@@ -220,22 +220,30 @@ def test_no_code_shows_where_no_ssh_server_answers(host):
     assert not host.keys.exists()
 
 
-@pytest.mark.covers("cli:phone pair")
-@pytest.mark.since("0.46.0")
-def test_a_phone_pairs_with_the_report_of_a_config_that_only_root_reads(host, tmp_path):
-    """The refusal gives the command that an administrator runs, and its output serves as the config."""
-    options = ("--sshd", str(host.sshd_without_rights()), "--address", "127.0.0.1", "--port", str(host.port))
+def _administrators_report(host, tmp_path, options):
+    """sshd's report, saved with the command that the refusal of a config that only root reads gives."""
     with host.pair(*options, "--sshd-config", str(host.config)) as pairing:
         shown = pairing.shows("after each change of sshd's config")
         assert pairing.exit_code() == 1
     query = re.search(r"Permission denied; run `([^`]+)` with administrator rights", shown)
     assert query, shown
+    assert "lport=" not in query[1] and "for port" not in shown, shown
     assert not host.keys.exists()
-
     report = tmp_path / "report"
     report.write_text(host.as_administrator(shlex.split(query[1])))
+    return report
+
+
+@pytest.mark.covers("cli:phone pair")
+@pytest.mark.since("0.46.0")
+def test_a_phone_pairs_with_the_report_of_a_config_that_only_root_reads(host, tmp_path):
+    """The refusal gives the command that an administrator runs, and its output serves as the config. No option names
+    the port of sshd, which is not 22: the code has the port of the report."""
+    options = ("--sshd", str(host.sshd_without_rights()), "--address", "127.0.0.1")
+    report = _administrators_report(host, tmp_path, options)
     phone = Phone(tmp_path, "Pocket")
     with host.pair(*options, "--sshd-config", str(report)) as pairing:
+        assert pairing.code()["p"] == str(host.port)
         asking = phone.asks(host, pairing.scan(tmp_path))
         pairing.shows("any other answer declines")
         pairing.type("y\n")
@@ -244,6 +252,32 @@ def test_a_phone_pairs_with_the_report_of_a_config_that_only_root_reads(host, tm
     assert answers(asking)[1]["added"] is True
     login = host.run(phone.identity, "echo", "over ssh")
     assert (login.returncode, login.stdout) == (0, "over ssh\n"), login.stderr
+
+
+@pytest.mark.covers("cli:phone pair")
+@pytest.mark.since("0.46.0")
+def test_a_report_with_a_value_that_lost_its_quotes_says_how_to_correct_it(host, tmp_path):
+    """sshd prints a value with a space without its quotes, and then cannot read its own report."""
+    host.config.write_text(host.config.read_text().replace("SetEnv ", 'SetEnv SPACED="b c" ', 1))
+    options = ("--sshd", str(host.sshd_without_rights()), "--address", "127.0.0.1")
+    report = _administrators_report(host, tmp_path, options)
+    with host.pair(*options, "--sshd-config", str(report)) as pairing:
+        shown = pairing.shows("in the line that sshd names, and run phone pair again")
+        assert pairing.exit_code() == 1
+    named = re.search(rf"{re.escape(str(report))} line (\d+): ", shown)
+    assert named, shown
+    assert f"if {report} is a report that sshd printed" in shown
+    assert not host.keys.exists()
+
+    lines = report.read_text().splitlines()
+    keyword, value = lines[int(named[1]) - 1].split(" ", 1)
+    assert value == "SPACED=b c"
+    lines[int(named[1]) - 1] = f'{keyword} "{value}"'
+    report.write_text("\n".join([*lines, ""]))
+    with host.pair(*options, "--sshd-config", str(report)) as pairing:
+        assert pairing.code()["p"] == str(host.port)
+        pairing.interrupt()
+        assert pairing.exit_code() == 130
 
 
 @pytest.mark.parametrize(
@@ -285,6 +319,9 @@ test_redeem_refuses_a_request_that_no_code_gave_below_the_level = ported_ahead(
 )
 test_a_phone_pairs_with_the_report_of_a_config_that_only_root_reads_below_the_level = ported_ahead(
     test_a_phone_pairs_with_the_report_of_a_config_that_only_root_reads
+)
+test_a_report_with_a_value_that_lost_its_quotes_says_how_to_correct_it_below_the_level = ported_ahead(
+    test_a_report_with_a_value_that_lost_its_quotes_says_how_to_correct_it
 )
 test_a_confirmed_phone_logs_in_until_it_is_removed_below_the_level = ported_ahead(
     test_a_confirmed_phone_logs_in_until_it_is_removed

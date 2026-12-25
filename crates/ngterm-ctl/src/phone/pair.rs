@@ -49,7 +49,7 @@ pub struct Pair {
     )]
     address: Option<String>,
 
-    #[arg(long, help = "ssh port the phone dials. Default: the port sshd reports, else 22.")]
+    #[arg(long, help = "ssh port the phone dials. Default: the port sshd reports.")]
     port: Option<i64>,
 
     #[arg(
@@ -148,8 +148,7 @@ impl Pair {
         let port = self
             .port
             .and_then(|port| u16::try_from(port).ok())
-            .or_else(|| identity.config(Some(&address), None)?.ports.first().copied())
-            .unwrap_or(22);
+            .or_else(|| identity.config(Some(&address), None)?.ports.first().copied());
         let invitation = identity.invite(&address, port, &context.phones, &context.redeemer, (context.now)());
         let (code, invite) = match invitation {
             Invitation::Issued(code, invite) => (code, invite),

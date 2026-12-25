@@ -8,7 +8,7 @@ use uuid::Uuid;
 
 use super::authorized::AuthorizedPhones;
 use super::code::PairingCode;
-use super::host_identity::{HostIdentity, Pairing};
+use super::host_identity::{DEFAULT_PORT, HostIdentity, Pairing};
 use super::wire::{ED25519, Reader, strings};
 
 /// How long a code works, in seconds.
@@ -114,12 +114,19 @@ impl HostIdentity {
         })
     }
 
-    /// Issues a code for one phone at `address` and `port`: only where this host's key answers, sshd reports this
-    /// user's settings and reads `store`'s file, and neither a `ForceCommand` nor `PermitTunnel` lets the invite's login
-    /// do more than its own command. `redeemer` is the absolute path of the `ngtermctl` sshd runs for it. The phone is
-    /// added only once the host confirms its request.
+    /// Issues a code for one phone at `address` and `port`, by default the one that sshd reports: only where this host's
+    /// key answers, sshd reports this user's settings and reads `store`'s file, and neither a `ForceCommand` nor
+    /// `PermitTunnel` lets the invite's login do more than its own command. `redeemer` is the absolute path of the
+    /// `ngtermctl` sshd runs for it. The phone is added only once the host confirms its request.
     #[must_use]
-    pub fn invite(&self, address: &str, port: u16, store: &AuthorizedPhones, redeemer: &str, now: i64) -> Invitation {
+    pub fn invite(
+        &self,
+        address: &str,
+        port: Option<u16>,
+        store: &AuthorizedPhones,
+        redeemer: &str,
+        now: i64,
+    ) -> Invitation {
         self.issue(address, port, store)
             .map_or_else(Invitation::Refused, |mut code| {
                 let Some(invite) = self.make_invite(now) else {
@@ -134,27 +141,12 @@ impl HostIdentity {
             })
     }
 
-    fn issue(&self, address: &str, port: u16, store: &AuthorizedPhones) -> Result<PairingCode, String> {
+    fn issue(&self, address: &str, port: Option<u16>, store: &AuthorizedPhones) -> Result<PairingCode, String> {
         let user = self.user();
-        let config = self.matched_config(Some(address), port).map_err(|diagnostic| {
-            let unreadable = diagnostic.as_ref().is_some_and(|text| text.contains("Permission denied"));
-            let said = diagnostic.map(|text| format!(": {text}")).unwrap_or_default();
-            // Fedora, RHEL and openSUSE let root alone read sshd's config
-            let remedy = if unreadable {
-                let query = self.matched_query(Some(address), port);
-                format!(
-                    "; run `{query}` with administrator rights and write what it prints to a file. Then run phone pair \
-                     again with the same --address if you gave one, --port {port}, and that file as --sshd-config. Make a \
-                     new file for another address or port, and after each change of sshd's config"
-                )
-            } else {
-                String::new()
-            };
-            format!(
-                "sshd did not report {user}'s settings for port {port}, which pairing needs to confirm the code's login \
-                 can run only its own command{said}{remedy}"
-            )
-        })?;
+        let config = self
+            .matched_config(Some(address), port)
+            .map_err(|said| self.unreported(address, port, said.as_deref()))?;
+        let port = port.or(config.ports.first().copied()).unwrap_or(DEFAULT_PORT);
         if let Some(force) = &config.force_command {
             return Err(format!(
                 "sshd runs ForceCommand {force} for {user}, which would replace the pairing login's own command"
