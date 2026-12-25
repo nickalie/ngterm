@@ -238,7 +238,8 @@ fn window(snapshot: &Snapshot) -> Section {
                 .collect::<Vec<_>>(),
             &settings.effective_sidebar_workspace_weight(),
             |weight| change(AppearanceChange::SidebarWorkspaceWeight(weight)),
-        ),
+        )
+        .help("Font weight of workspace names; Regular matches session names"),
         stepper(
             "settings-interface-font-size",
             "Palette and switcher font size",
