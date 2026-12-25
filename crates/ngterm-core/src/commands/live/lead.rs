@@ -17,6 +17,7 @@ use crate::live::lead::{LeadAttachment, LeadNotice, LeadRole, LeadState};
 use crate::live::probe::DaemonProbe;
 use crate::live::{daemon_name, scratch_daemon_name};
 use crate::model::{Session, StatusPane};
+use crate::remote::device::PresentationDevice;
 
 /// Every pane's lead state, by pane identity.
 #[derive(Debug, Default)]
@@ -382,6 +383,8 @@ impl Core {
             "Taking over…"
         } else if leads.reattaching(identity) || leads.role(identity) == Some(LeadRole::Unowned) {
             "Reconnecting…"
+        } else if let Some(device) = self.lead_device(identity) {
+            device.cover_title()
         } else if self.pane_is_remote(identity) {
             "In use on the machine it runs on"
         } else {
@@ -393,6 +396,29 @@ impl Core {
             title,
             offers_takeover: !taking_over && !waiting,
         })
+    }
+
+    /// The device of the viewer that leads pane `identity` (upstream's `leadDevice(ofPane:)`): this origin's own viewer, or
+    /// for a remote row the one its origin named. `None` for a desktop, for no viewer, and while this machine leads.
+    pub(crate) fn lead_device(&self, identity: Uuid) -> Option<PresentationDevice> {
+        if self.live.leads.role(identity) == Some(LeadRole::Leader) {
+            return None;
+        }
+        let library = self.library();
+        let session = library
+            .open_ids()
+            .into_iter()
+            .filter_map(|window| library.store(window))
+            .flat_map(crate::model::AppStore::sessions)
+            .find(|session| {
+                session.pane_role_for_identity(identity).is_some() || session.live_scratch_identity == Some(identity)
+            })?;
+        let Some(state) = session.remote_presentation() else {
+            return self.remote.hub.lead_device(session.id(), identity);
+        };
+        // a catalog row's scratch keeps the origin's identity and is in no binding
+        let origin = state.binding.remote_pane(identity).unwrap_or(identity);
+        state.lead_devices.get(&origin).copied()
     }
 
     /// The lead the tree reports for the pane carrying `token`: `leader`, `follower` or `unowned`, absent until its

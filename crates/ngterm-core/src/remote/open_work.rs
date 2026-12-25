@@ -17,6 +17,7 @@ use std::collections::{BTreeSet, HashMap, HashSet};
 use uuid::Uuid;
 
 use super::frames::{Body, PresentationAsk, PresentationAskRef, PresentationPane};
+use super::handoff::RemoteWork;
 use super::hub::OFFER_ID_KIND;
 use super::pick::PresentationPick;
 use crate::Core;
@@ -127,7 +128,7 @@ impl Core {
     /// Where work for `pane` of `session`, or for the session as a whole, belongs now (upstream's `place`): on a desktop
     /// origin this machine when its pane leads; else the viewer newest leading the pane, when the pane follows a remote
     /// lead (always on a headless origin) and that viewer takes held work.
-    fn work_place(&self, session: &Session, pane: Option<Uuid>) -> Option<WorkPlace> {
+    fn work_place(&self, session: &Session, pane: Option<Uuid>, work: RemoteWork) -> Option<WorkPlace> {
         let pane = pane.unwrap_or(session.pane_identity);
         if !self.presenter_only() {
             match self.live.leads.role(pane) {
@@ -136,14 +137,7 @@ impl Core {
                 _ => return None,
             }
         }
-        let claimant = self.remote.hub.lead_claimant(session.id(), Some(pane))?;
-        self.takes_held_work(claimant).then_some(WorkPlace::Viewer(claimant))
-    }
-
-    /// Whether viewer `owner` can be handed work already open, which reaches it in a pending batch and may carry a job
-    /// token (upstream's `takesHeldWork`).
-    pub(crate) fn takes_held_work(&self, owner: i64) -> bool {
-        self.pending_recipient(Some(owner)).is_some()
+        self.lead_recipient(session.id(), pane, work).map(WorkPlace::Viewer)
     }
 
     // a desktop origin moves a shown GUI ask or pick only to a viewer that holds what it cannot show yet: an older one
@@ -181,7 +175,7 @@ impl Core {
             pending.remote_owner,
             pending.ask.style == AskStyle::Gui,
         );
-        let place = self.work_place(found, pane);
+        let place = self.work_place(found, pane, RemoteWork::Ask);
         let Some(owner) = owner else {
             // a headless origin offers what it holds through its own pending offer
             if !self.presenter_only()
@@ -220,7 +214,7 @@ impl Core {
             return;
         };
         let (ask, pane) = (pending.ask.clone(), pending.pane_identity);
-        if !self.takes_held_work(owner) || !self.may_hand_over(session, &ask.id, owner) {
+        if !self.takes_held_ask(owner) || !self.may_hand_over(session, &ask.id, owner) {
             return;
         }
         let mut request = PresentationAsk::new(&ask, pane.map(PresentationPane::Identity), owner);
@@ -244,7 +238,7 @@ impl Core {
         let Some(previous) = pending.remote_owner.filter(|previous| *previous != owner) else {
             return false;
         };
-        if !self.takes_held_work(owner) || !self.may_hand_over(session, &ask.id, owner) {
+        if !self.takes_held_ask(owner) || !self.may_hand_over(session, &ask.id, owner) {
             return false;
         }
         let mut request = PresentationAsk::new(&ask, pane.map(PresentationPane::Identity), owner);
@@ -328,7 +322,7 @@ impl Core {
         let Some(pending) = found.ask().filter(|pending| pending.remote_owner == Some(owner)) else {
             return false;
         };
-        let Some(next) = self.pending_recipient(self.remote_recipient(found, pending.pane_identity)) else {
+        let Some(next) = self.pending_recipient(found, pending.pane_identity, RemoteWork::Ask) else {
             return false;
         };
         // the lost viewer's stream is gone, so nothing tells it to take a copy down
@@ -353,7 +347,7 @@ impl Core {
         let Some(anchor) = shown.anchor.clone().filter(|anchor| anchor.session == session) else {
             return;
         };
-        let Some(WorkPlace::Viewer(next)) = self.work_place(found, anchor.pane_identity) else {
+        let Some(WorkPlace::Viewer(next)) = self.work_place(found, anchor.pane_identity, RemoteWork::Ask) else {
             return;
         };
         if !self.takes_work_from_holder(next)
@@ -394,7 +388,7 @@ impl Core {
         let Some(found) = self.presented_session(session) else {
             return;
         };
-        let place = self.work_place(found, None);
+        let place = self.work_place(found, None, RemoteWork::Pick);
         match placement {
             Placement::Presenter { owner } if self.remote.hub.is_connected(owner) => match place {
                 Some(WorkPlace::Viewer(next)) if next != owner && self.takes_work_from_holder(next) => {
@@ -462,7 +456,7 @@ impl Core {
         }
         let Some(next) = self
             .presented_session(session)
-            .and_then(|found| self.pending_recipient(self.remote_recipient(found, None)))
+            .and_then(|found| self.pending_recipient(found, None, RemoteWork::Pick))
         else {
             return false;
         };

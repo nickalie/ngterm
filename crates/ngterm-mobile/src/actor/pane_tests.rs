@@ -432,6 +432,7 @@ fn an_exit_is_reported_and_attaches_again_only_after_the_origin_respawned_the_pa
         version: frames::VERSION,
         kinds: Vec::new(),
         mode: PresentationMode::Mirror,
+        device: None,
     });
     let frame = |rev: i64, body: Body| {
         frames::encode(&PresentationFrame {
@@ -496,6 +497,7 @@ fn a_restart_respawn_published_after_its_reply_attaches_the_exited_pane_once() {
         version: frames::VERSION,
         kinds: Vec::new(),
         mode: PresentationMode::Mirror,
+        device: None,
     });
     let frame = |rev: i64, body: Body| {
         frames::encode(&PresentationFrame {
@@ -589,6 +591,7 @@ fn a_pane_shown_after_its_sessions_snapshot_finds_a_respawn_missed_while_the_str
         version: frames::VERSION,
         kinds: Vec::new(),
         mode: PresentationMode::Mirror,
+        device: None,
     });
     let frame = |rev: i64, body: Body| {
         frames::encode(&PresentationFrame {
@@ -660,6 +663,7 @@ fn two_machines_showing_one_origin_pane_each_attach_again_after_its_respawn() {
             version: frames::VERSION,
             kinds: Vec::new(),
             mode: PresentationMode::Mirror,
+            device: None,
         });
         send(&stream.peer, &frame(1, hello));
         let snapshot = PresentationSnapshot {
@@ -679,13 +683,8 @@ fn two_machines_showing_one_origin_pane_each_attach_again_after_its_respawn() {
         )
         .unwrap();
         let attach = fixture.opened(|opened| opened.machine_id == machine && opened.pty.is_some());
-        end(
-            attach.peer,
-            ChannelEnd::Exit {
-                code: Some(0),
-                signal: None,
-            },
-        );
+        let (code, signal) = (Some(0), None);
+        end(attach.peer, ChannelEnd::Exit { code, signal });
     }
     let exited = |events: &[MobileEvent], machine: &str| {
         events.iter().any(|event| {

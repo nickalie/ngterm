@@ -324,6 +324,9 @@ impl Core {
                     .pane_id
                     .as_deref()
                     .and_then(|token| uuid::Uuid::parse_str(token).ok());
+                surface.device = pane
+                    .and_then(|pane| self.lead_device(pane))
+                    .map(|device| device.wire_name().to_owned());
                 surface.reconnect = pane.and_then(|pane| self.reconnect_readback(pane));
                 surface.attach_ended = pane.and_then(|pane| self.attach_ended_readback(pane));
                 surface.remote = self.remote_readback(session, &surface.kind);

@@ -194,6 +194,7 @@ impl Harness {
             version: frames::VERSION,
             kinds: Vec::new(),
             mode,
+            device: None,
         }))
         .await;
         self.deliver(Body::Snapshot(snapshot)).await;
@@ -353,6 +354,7 @@ fn attaching_opens_the_stream_with_a_hello_listing_no_page_kinds_and_the_pick_he
                 version: frames::VERSION,
                 kinds,
                 mode: PresentationMode::Presenter,
+                device: None,
             })]
         );
         assert!(!received.closed);
@@ -415,6 +417,8 @@ fn the_snapshot_connects_and_its_status_is_no_change() {
                 generations: std::collections::BTreeMap::new(),
             }),
             mail: None,
+            lead_devices: None,
+            appearance: None,
             companions: None,
         };
         harness.connect(PresentationMode::Mirror, snapshot).await;
@@ -962,6 +966,7 @@ fn lines_are_split_across_chunks_and_a_partial_line_at_the_end_is_dropped() {
                 version: frames::VERSION,
                 kinds: Vec::new(),
                 mode: PresentationMode::Mirror,
+                device: None,
             }),
         })
         .unwrap();
@@ -1507,6 +1512,7 @@ fn hello(kinds: &[&str]) -> Body {
         version: frames::VERSION,
         kinds: kinds.iter().map(|kind| (*kind).to_owned()).collect(),
         mode: PresentationMode::Mirror,
+        device: None,
     })
 }
 

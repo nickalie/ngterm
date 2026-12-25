@@ -179,6 +179,7 @@ impl Fixture {
                 version: frames::VERSION,
                 kinds: Vec::new(),
                 mode: PresentationMode::Mirror,
+                device: None,
             }))
             .await;
         let snapshot = PresentationSnapshot {

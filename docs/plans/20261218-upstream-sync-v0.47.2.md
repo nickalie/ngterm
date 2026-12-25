@@ -804,12 +804,12 @@ show pages as refused.
 **Conformance:** protocol cases for `lead.device`, `asks.only`, `appearance`, and `view.report` with `inUse`;
 `since("0.46.0")` and `since("0.47.2")`.
 
-- [ ] The cover over a pane that a phone leads says "In use from" and the device name. ngterm adds `android` to
+- [x] The cover over a pane that a phone leads says "In use from" and the device name. ngterm adds `android` to
   upstream's `iphone`; an unknown device shows the general text.
-- [ ] A viewer that lists `asks.only` gets asks, but no overlay or pick.
-- [ ] The host sends its terminal look only to a phone, only while the switch is on, and only when it changed.
-- [ ] A desktop viewer reports `inUse` to the origin. An origin ignores it from a phone.
-- [ ] Checks: `cargo test` and clippy for `ngterm-core`, `ngterm-host`, `ngterm-gpui`, `ngterm-app`; new tests for the
+- [x] A viewer that lists `asks.only` gets asks, but no overlay or pick.
+- [x] The host sends its terminal look only to a phone, only while the switch is on, and only when it changed.
+- [x] A desktop viewer reports `inUse` to the origin. An origin ignores it from a phone.
+- [x] Checks: `cargo test` and clippy for `ngterm-core`, `ngterm-host`, `ngterm-gpui`, `ngterm-app`; new tests for the
   new code, with the Swift cases named above; the conformance cases of the Conformance line; the Windows and macOS
   jobs of CI for the code that is different on these OSes.
 

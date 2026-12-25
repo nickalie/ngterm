@@ -76,6 +76,7 @@ mod panes;
 mod paste_hud;
 mod pdf_pages;
 mod pending_journal;
+mod phone_leads;
 mod pick;
 mod progress;
 mod progress_write;

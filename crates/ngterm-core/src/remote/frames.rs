@@ -16,6 +16,7 @@ use serde::{Deserialize, Deserializer, Serialize, Serializer};
 use serde_json::{Map, Value};
 use uuid::Uuid;
 
+pub use super::device::PresentationLeadDevices;
 pub use super::pick::{PresentationPick, PresentationPickAnswer, PresentationPickRef};
 pub use super::presentation_link::{PresentationLinkClick, PresentationLinkRefusal, PresentationLinkSnapshot};
 use crate::html::HtmlLoadState;
@@ -89,6 +90,9 @@ pub struct PresentationHello {
     pub version: i64,
     pub kinds: Vec<String>,
     pub mode: PresentationMode,
+    /// What the viewer runs on ([`super::device::PresentationDevice`]), for display only; `None` from a desktop.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub device: Option<String>,
 }
 
 /// Serde for a status by its wire spelling.
@@ -1255,6 +1259,40 @@ pub struct PresentationLeadReport {
     pub leaders: Vec<Uuid>,
 }
 
+/// The whole set of the session's origin panes that a viewer shows on a machine in use (upstream's
+/// `PresentationViewReport`). Each report replaces the last, and the origin forgets one older than
+/// [`super::hub::VIEW_LIFE`].
+#[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
+pub struct PresentationViewReport {
+    #[serde(serialize_with = "serialize_uuids")]
+    pub panes: Vec<Uuid>,
+    /// Whether the viewer's machine is in use, whatever it shows; `None` from a viewer that does not say.
+    #[serde(default, rename = "inUse", skip_serializing_if = "Option::is_none")]
+    pub in_use: Option<bool>,
+}
+
+/// The origin's terminal look (upstream's `PresentationAppearance`). Each value stays raw, so a viewer uses its own
+/// default for one it cannot read.
+#[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct PresentationAppearance {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub foreground: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub background: Option<String>,
+    /// `None` when unset, or drawn in the colors of the cell.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub cursor: Option<String>,
+    /// The first 16 palette colors. An origin that does not share its look sends none.
+    pub palette: Vec<String>,
+    /// A ghostty `cursor-style` name.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub cursor_style: Option<String>,
+    /// `None` is ghostty's default: it blinks, and a program can change that.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub cursor_blink: Option<bool>,
+}
+
 fn serialize_uuids<S: Serializer>(ids: &[Uuid], serializer: S) -> Result<S::Ok, S::Error> {
     serializer.collect_seq(ids.iter().map(|id| uuid_string(*id)))
 }
@@ -1381,6 +1419,12 @@ pub struct PresentationSnapshot {
     /// Every pane that holds a report; `None` from an origin that predates mirrored progress.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub progress: Option<Vec<PresentationProgress>>,
+    /// `None` when no device leads a pane, and for a viewer that does not list the kind.
+    #[serde(default, rename = "leadDevices", skip_serializing_if = "Option::is_none")]
+    pub lead_devices: Option<Box<PresentationLeadDevices>>,
+    /// `None` for a viewer that does not list the kind.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub appearance: Option<Box<PresentationAppearance>>,
 }
 
 /// The most Unicode scalars of a session's manual name a frame carries (upstream's `maxNameScalars`): `session rename`
@@ -1481,6 +1525,12 @@ pub enum Body {
     PresenterVacant,
     /// A viewer tells the origin which of the session's panes it leads, so new work for them goes to it.
     LeadReport(PresentationLeadReport),
+    /// Replaces the devices that lead the session's panes; sent only to a viewer listing the kind.
+    LeadDevices(PresentationLeadDevices),
+    /// A viewer tells the origin which of the session's panes it shows, and whether its machine is in use.
+    ViewReport(PresentationViewReport),
+    /// Replaces the origin's terminal look; sent only to a viewer whose hello lists it.
+    Appearance(PresentationAppearance),
     /// The origin removed the session for good; the stream closes after it and is not retried
     /// ([`super::hub::ENDED_KIND`]).
     Ended,
@@ -1576,6 +1626,9 @@ impl Body {
             Self::PresenterRefused => "presenter.refused",
             Self::PresenterVacant => "presenter.vacant",
             Self::LeadReport(_) => super::hub::LEAD_REPORT_KIND,
+            Self::LeadDevices(_) => super::hub::LEAD_DEVICE_KIND,
+            Self::ViewReport(_) => super::hub::VIEW_REPORT_KIND,
+            Self::Appearance(_) => super::hub::APPEARANCE_KIND,
             Self::Ended => super::hub::ENDED_KIND,
             Self::AskRequest(_) => "ask.request",
             Self::AskResolve(_) => "ask.resolve",
@@ -1667,6 +1720,9 @@ impl Body {
             Self::PendingChunk(chunk) => entry("pending", serde_json::to_value(chunk)),
             Self::Input(input) => entry("input", serde_json::to_value(input)),
             Self::LeadReport(report) => entry("lead", serde_json::to_value(report)),
+            Self::LeadDevices(devices) => entry("devices", serde_json::to_value(devices)),
+            Self::ViewReport(report) => entry("view", serde_json::to_value(report)),
+            Self::Appearance(appearance) => entry("appearance", serde_json::to_value(appearance)),
             Self::Status(None)
             | Self::Context(None)
             | Self::Info(None)
@@ -1939,6 +1995,9 @@ fn body(kind: &str, object: &mut Map<String, Value>) -> Result<Body, FrameError>
         "presenter.refused" => Body::PresenterRefused,
         "presenter.vacant" => Body::PresenterVacant,
         super::hub::LEAD_REPORT_KIND => Body::LeadReport(required(object, "lead")?),
+        super::hub::LEAD_DEVICE_KIND => Body::LeadDevices(required(object, "devices")?),
+        super::hub::VIEW_REPORT_KIND => Body::ViewReport(required(object, "view")?),
+        super::hub::APPEARANCE_KIND => Body::Appearance(required(object, "appearance")?),
         super::hub::ENDED_KIND => Body::Ended,
         "ask.request" => Body::AskRequest(required(object, "ask")?),
         "ask.resolve" => Body::AskResolve(required(object, "ask")?),
@@ -2069,6 +2128,33 @@ mod tests {
         }
     }
 
+    #[test]
+    fn a_desktops_hello_names_no_device_on_the_wire_and_an_unknown_device_is_left_out_on_read() {
+        let hello = |device: Option<&str>| PresentationHello {
+            version: 1,
+            kinds: Vec::new(),
+            mode: PresentationMode::Mirror,
+            device: device.map(str::to_owned),
+        };
+        assert_eq!(
+            serde_json::to_value(hello(None)).unwrap(),
+            json!({"version": 1, "kinds": [], "mode": "mirror"})
+        );
+        assert_eq!(serde_json::to_value(hello(Some("iphone"))).unwrap()["device"], "iphone");
+        let pane = Uuid::from_u128(3);
+        let devices = PresentationLeadDevices {
+            panes: BTreeMap::from([
+                (uuid_string(pane), "android".to_owned()),
+                (uuid_string(Uuid::nil()), "toaster".to_owned()),
+                ("no uuid".to_owned(), "iphone".to_owned()),
+            ]),
+        };
+        assert_eq!(
+            devices.devices(),
+            BTreeMap::from([(pane, super::super::device::PresentationDevice::Android)])
+        );
+    }
+
     /// Upstream's `PresentationFramesTests.frames`.
     fn bodies() -> Vec<Body> {
         let mut bodies = state_bodies();
@@ -2085,6 +2171,21 @@ mod tests {
                 percent: Some(42),
                 remaining: 14.5,
             }),
+            Body::LeadDevices(PresentationLeadDevices {
+                panes: BTreeMap::from([(uuid_string(Uuid::nil()), "toaster".to_owned())]),
+            }),
+            Body::ViewReport(PresentationViewReport {
+                panes: vec![Uuid::nil()],
+                in_use: Some(false),
+            }),
+            Body::Appearance(PresentationAppearance {
+                foreground: Some("#ffffff".to_owned()),
+                background: Some("#000000".to_owned()),
+                cursor: Some("gold".to_owned()),
+                palette: vec!["#010203".to_owned()],
+                cursor_style: Some("bar".to_owned()),
+                cursor_blink: Some(false),
+            }),
             Body::JobProgress(PresentationJobProgress {
                 job: "J1".to_owned(),
                 state: None,
@@ -2095,6 +2196,7 @@ mod tests {
                 version: 1,
                 kinds: vec!["status".to_owned(), "hud".to_owned(), "notify".to_owned()],
                 mode: PresentationMode::Mirror,
+                device: None,
             }),
             Body::Ping,
             Body::Ack,
@@ -2149,6 +2251,7 @@ mod tests {
                 version: 1,
                 kinds: vec!["status".to_owned()],
                 mode: PresentationMode::Presenter,
+                device: None,
             }),
             Body::PresenterAcquire,
             Body::PresenterGranted,

@@ -114,6 +114,7 @@ fn stream(fixture: &mut Fixture, generation: i64) -> Opened {
         version: frames::VERSION,
         kinds: Vec::new(),
         mode: PresentationMode::Mirror,
+        device: None,
     });
     let snapshot = Body::Snapshot(PresentationSnapshot {
         respawns: Some(counts(generation)),

@@ -16,6 +16,7 @@ use ngterm_proto::{ControlInteraction, ControlTree};
 use uuid::Uuid;
 
 use super::frames;
+use super::handoff::RemoteWork;
 use crate::Core;
 use crate::html::HtmlSource;
 use crate::model::{RemoteOverlaySlot, Session};
@@ -152,7 +153,7 @@ impl Core {
         }
         if let Some(owner) = self
             .presented_session(session)
-            .and_then(|found| self.pending_recipient(self.remote_recipient(found, pane)))
+            .and_then(|found| self.pending_recipient(found, pane, RemoteWork::Ask))
         {
             self.offer_ask_to(session, owner);
         }

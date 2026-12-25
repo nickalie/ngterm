@@ -17,10 +17,11 @@ use std::time::{Duration, Instant};
 
 use uuid::Uuid;
 
+use super::device::{PresentationDevice, PresentationLeadDevices};
 use super::frames::{
-    self, Body, PresentationCompanions, PresentationFrame, PresentationHello, PresentationInput, PresentationLayout,
-    PresentationMail, PresentationMode, PresentationName, PresentationPageChange, PresentationRenameResult,
-    PresentationSnapshot, PresentationStatus, negotiated_version,
+    self, Body, PresentationAppearance, PresentationCompanions, PresentationFrame, PresentationHello,
+    PresentationInput, PresentationLayout, PresentationMail, PresentationMode, PresentationName,
+    PresentationPageChange, PresentationRenameResult, PresentationSnapshot, PresentationStatus, negotiated_version,
 };
 use super::origin_rename::NOT_PRESENTER;
 
@@ -135,6 +136,15 @@ struct Subscriber {
     /// The origin panes it last reported leading, and that report's place among every viewer's reports.
     leads: HashSet<Uuid>,
     leads_at: u64,
+    device: Option<PresentationDevice>,
+    /// Its hello named a device, known here or not, so it is no desktop.
+    names_device: bool,
+    /// The lead devices it last took, from its snapshot or a `lead.device` frame.
+    lead_devices: PresentationLeadDevices,
+    /// The origin panes it last reported showing, and whether it reported its machine in use.
+    views: HashSet<Uuid>,
+    in_use: bool,
+    views_at: Option<Instant>,
 }
 
 impl Subscriber {
@@ -341,11 +351,24 @@ pub const LEAD_REPORT_KIND: &str = "lead.report";
 /// listing it hands over and it cannot show yet, instead of refusing it.
 pub const OFFER_ID_KIND: &str = "offer.id";
 
+/// A viewer takes the devices that lead the session's panes ([`Body::LeadDevices`], upstream's `leadDeviceKind`).
+pub const LEAD_DEVICE_KIND: &str = "lead.device";
+
+/// A viewer reports the panes it shows on a machine in use ([`Body::ViewReport`], upstream's `viewReportKind`).
+pub const VIEW_REPORT_KIND: &str = "view.report";
+
+/// The kinds that only a desktop viewer adds to its hello.
+pub const DESKTOP_KINDS: [&str; 2] = [LEAD_DEVICE_KIND, VIEW_REPORT_KIND];
+
+/// How long a view report counts (upstream's `viewLife`). A viewer that still shows panes repeats it sooner, so one
+/// that slept or lost its link does not count any more.
+pub const VIEW_LIFE: Duration = Duration::from_secs(15);
+
 /// The frame kinds this origin produces, in upstream's order; a hello's kinds are filtered through it. Work handed to a
 /// viewer ([`PresentationHub::send_to_owner`]) is refused when its kind is listed here but missing from that viewer's
 /// hello, so an older viewer leaves that work on the origin. Published state ([`PresentationHub::publish`])
 /// goes to every viewer whatever its hello listed, as upstream's; this build's [`OPT_IN_KINDS`] are the exception.
-pub const SUPPORTED_KINDS: [&str; 51] = [
+pub const SUPPORTED_KINDS: [&str; 53] = [
     "status",
     "hud",
     "notify",
@@ -386,6 +409,8 @@ pub const SUPPORTED_KINDS: [&str; 51] = [
     COMPANIONS_KIND,
     PROGRESS_KIND,
     JOB_PROGRESS_KIND,
+    LEAD_DEVICE_KIND,
+    VIEW_REPORT_KIND,
     NAME_KIND,
     PAGE_KINDS[0],
     PAGE_KINDS[1],
@@ -459,11 +484,27 @@ pub const URL_OPEN_KIND: &str = "url.open";
 /// would open its own server. It names no frame body.
 pub const URL_OPEN_NAMES_KIND: &str = "url.open.names";
 
+/// A viewer takes no overlay and no pick (a phone, upstream's `asksOnlyKind`). It still takes asks, status sounds and
+/// the pages that its kinds show. It names no frame body.
+pub const ASKS_ONLY_KIND: &str = "asks.only";
+
+/// A viewer draws the origin's terminal look ([`Body::Appearance`], upstream's `appearanceKind`). Only a phone lists it:
+/// a desktop keeps its own look.
+pub const APPEARANCE_KIND: &str = "appearance";
+
 /// The kinds this build adds that a viewer's hello lists beside [`SUPPORTED_KINDS`], and the hub's answer echoes back
 /// when both sides speak them. A frame kind goes only to a viewer whose hello lists it, published state included, so a
 /// viewer that predates it (upstream's, an older desktop) gets the stream it always got; a frameless one
-/// ([`NO_OVERLAYS_KIND`], [`URL_OPEN_NAMES_KIND`]) only says what the viewer refuses or can do.
-pub const OPT_IN_KINDS: [&str; 4] = [AGENT_KIND, NO_OVERLAYS_KIND, URL_OPEN_KIND, URL_OPEN_NAMES_KIND];
+/// ([`NO_OVERLAYS_KIND`], [`URL_OPEN_NAMES_KIND`]) only says what the viewer refuses or can do. The last two are
+/// upstream's, which only a phone lists.
+pub const OPT_IN_KINDS: [&str; 6] = [
+    AGENT_KIND,
+    NO_OVERLAYS_KIND,
+    URL_OPEN_KIND,
+    URL_OPEN_NAMES_KIND,
+    ASKS_ONLY_KIND,
+    APPEARANCE_KIND,
+];
 
 /// Whether a hello's kinds decide whether `kind` reaches that viewer.
 fn negotiated(kind: &str) -> bool {
@@ -491,6 +532,7 @@ pub struct PresentationHub {
     batches: HashMap<SubscriberId, Vec<Body>>,
     last_lead_report: u64,
     last_offer: i64,
+    appearance: Option<PresentationAppearance>,
 }
 
 impl fmt::Debug for PresentationHub {
@@ -520,6 +562,7 @@ impl PresentationHub {
             batches: HashMap::new(),
             last_lead_report: 0,
             last_offer: 0,
+            appearance: None,
         }
     }
 
@@ -556,9 +599,25 @@ impl PresentationHub {
                 companions: None,
                 leads: HashSet::new(),
                 leads_at: 0,
+                device: hello.device.as_deref().and_then(PresentationDevice::from_wire),
+                names_device: hello.device.is_some(),
+                lead_devices: PresentationLeadDevices::default(),
+                views: HashSet::new(),
+                in_use: false,
+                views_at: None,
             },
         );
-        let state = snapshot(self);
+        let mut state = snapshot(self);
+        state.lead_devices = self
+            .holder_supports(id, LEAD_DEVICE_KIND)
+            .then(|| self.lead_devices(session))
+            .filter(|devices| !devices.panes.is_empty())
+            .map(Box::new);
+        state.appearance = self
+            .appearance
+            .clone()
+            .filter(|_| self.holder_supports(id, APPEARANCE_KIND))
+            .map(Box::new);
         if let Some(layout) = &state.layout {
             self.layouts.entry(session).or_insert_with(|| layout.clone());
         }
@@ -669,9 +728,30 @@ impl PresentationHub {
     /// its pages and overlays to the desktop beside it.
     #[must_use]
     pub fn route_surface(&self, surface: Surface, session: Uuid, pane: Option<Uuid>) -> Option<i64> {
-        self.claimant(session, pane)
-            .filter(|claimant| self.can_show(*claimant, surface))
-            .or_else(|| self.surfaces.holder(session, surface))
+        let shows = |id: &SubscriberId| self.can_show(*id, surface);
+        match self.claimant(session, pane).filter(|claimant| !shows(claimant)) {
+            Some(claimant) if surface == Surface::Overlays && self.holder_supports(claimant, ASKS_ONLY_KIND) => {
+                self.newest_claimant(session, pane, shows)
+            }
+            Some(_) => None,
+            None => self.claimant(session, pane),
+        }
+        .or_else(|| self.surfaces.holder(session, surface))
+        .filter(|id| surface != Surface::Overlays || !self.holder_supports(*id, ASKS_ONLY_KIND))
+        .map(SubscriberId::generation)
+    }
+
+    /// [`PresentationHub::route`] among the viewers `accept` takes, by token.
+    #[must_use]
+    pub fn route_among(&self, session: Uuid, pane: Option<Uuid>, accept: impl Fn(i64) -> bool) -> Option<i64> {
+        self.lead_claimant_among(session, pane, &accept)
+            .or_else(|| self.presenter(session).filter(|owner| accept(*owner)))
+    }
+
+    /// [`PresentationHub::lead_claimant`] among the viewers `accept` takes, by token.
+    #[must_use]
+    pub fn lead_claimant_among(&self, session: Uuid, pane: Option<Uuid>, accept: impl Fn(i64) -> bool) -> Option<i64> {
+        self.newest_claimant(session, pane, |id| accept(id.0))
             .map(SubscriberId::generation)
     }
 
@@ -694,12 +774,101 @@ impl PresentationHub {
 
     // the newest report still naming the pane wins, so withdrawing a claim hands the pane back to an older claimant
     fn claimant(&self, session: Uuid, pane: Option<Uuid>) -> Option<SubscriberId> {
+        self.newest_claimant(session, pane, |_| true)
+    }
+
+    fn newest_claimant(
+        &self,
+        session: Uuid,
+        pane: Option<Uuid>,
+        accept: impl Fn(&SubscriberId) -> bool,
+    ) -> Option<SubscriberId> {
         let pane = pane.or_else(|| self.layouts.get(&session).map(|layout| layout.primary))?;
         self.subscribers
             .iter()
             .filter(|(_, subscriber)| subscriber.session == session && subscriber.leads.contains(&pane))
+            .filter(|(id, _)| accept(id))
             .max_by_key(|(_, subscriber)| subscriber.leads_at)
             .map(|(id, _)| *id)
+    }
+
+    /// The device of the viewer that leads `pane` of `session`; `None` for a desktop, and for a pane no viewer leads.
+    #[must_use]
+    pub fn lead_device(&self, session: Uuid, pane: Uuid) -> Option<PresentationDevice> {
+        self.claimant(session, Some(pane))
+            .and_then(|id| self.subscribers.get(&id))
+            .and_then(|subscriber| subscriber.device)
+    }
+
+    fn lead_devices(&self, session: Uuid) -> PresentationLeadDevices {
+        let devices = self
+            .subscribers
+            .values()
+            .filter(|subscriber| subscriber.session == session)
+            .flat_map(|subscriber| &subscriber.leads)
+            .filter_map(|pane| Some((*pane, self.lead_device(session, *pane)?)))
+            .collect();
+        PresentationLeadDevices::new(&devices)
+    }
+
+    fn publish_lead_devices(&mut self, session: Uuid) {
+        for id in self.viewers(session) {
+            // a send can drop a stalled viewer and its claims, so each viewer gets the map as it is now
+            let devices = self.lead_devices(session);
+            let differs = self
+                .subscribers
+                .get(&id)
+                .is_some_and(|subscriber| subscriber.held.is_none() && subscriber.lead_devices != devices);
+            if differs && self.holder_supports(id, LEAD_DEVICE_KIND) {
+                self.send(Body::LeadDevices(devices), id);
+            }
+        }
+    }
+
+    /// Replaces the origin's terminal look, and sends a change to every viewer that lists [`APPEARANCE_KIND`] (upstream's
+    /// `publishAppearance`).
+    pub fn publish_appearance(&mut self, appearance: &PresentationAppearance) {
+        if self.appearance.as_ref() == Some(appearance) {
+            return;
+        }
+        self.appearance = Some(appearance.clone());
+        let ids = self
+            .subscribers
+            .keys()
+            .copied()
+            .filter(|id| self.holder_supports(*id, APPEARANCE_KIND))
+            .collect();
+        self.deliver(&Body::Appearance(appearance.clone()), ids);
+    }
+
+    /// Whether a viewer of `session` reported that it shows `pane` within [`VIEW_LIFE`] (upstream's `viewed`). A desktop
+    /// that leads the pane and sends no view reports counts as one that shows it.
+    #[must_use]
+    pub fn viewed(&self, session: Uuid, pane: Uuid) -> bool {
+        let leader = self
+            .claimant(session, Some(pane))
+            .and_then(|id| self.subscribers.get(&id));
+        if leader
+            .is_some_and(|leader| !leader.names_device && !leader.kinds.iter().any(|kind| kind == VIEW_REPORT_KIND))
+        {
+            return true;
+        }
+        self.subscribers.values().any(|subscriber| {
+            subscriber.session == session && subscriber.views.contains(&pane) && self.is_fresh(subscriber.views_at)
+        })
+    }
+
+    /// Whether a desktop that views any session reported itself in use within [`VIEW_LIFE`] (upstream's
+    /// `viewerInUse`).
+    #[must_use]
+    pub fn viewer_in_use(&self) -> bool {
+        self.subscribers
+            .values()
+            .any(|subscriber| subscriber.in_use && self.is_fresh(subscriber.views_at))
+    }
+
+    fn is_fresh(&self, at: Option<Instant>) -> bool {
+        at.is_some_and(|at| (self.now)().saturating_duration_since(at) < VIEW_LIFE)
     }
 
     /// Whether viewer `owner` is connected and its hello listed `kind` (upstream's `supports`). A hello's kinds are
@@ -741,12 +910,12 @@ impl PresentationHub {
         self.takes(id, body.kind()) && self.hand(body, id)
     }
 
-    /// Starts gathering what is handed to each viewer of `session` that lists [`HELD_KINDS`] (upstream's
+    /// Starts gathering what is handed to each viewer of `session` that lists [`PENDING_SNAPSHOT_KIND`] (upstream's
     /// `batch(session:)`), until [`PresentationHub::commit_batch`]; an older viewer cannot apply a batch, so it gets
     /// its frames as they come.
     pub fn open_batch(&mut self, session: Uuid) {
         for id in self.viewers(session) {
-            if HELD_KINDS.iter().all(|kind| self.holder_supports(id, kind)) {
+            if self.holder_supports(id, PENDING_SNAPSHOT_KIND) {
                 self.batches.insert(id, Vec::new());
             }
         }
@@ -969,6 +1138,14 @@ impl PresentationHub {
                     subscriber.leads = report.leaders.into_iter().collect();
                     subscriber.leads_at = self.last_lead_report;
                     self.events.push(HubEvent::LeadReport(session));
+                    self.publish_lead_devices(session);
+                }
+            }
+            Body::ViewReport(report) => {
+                if subscriber.kinds.iter().any(|kind| kind == VIEW_REPORT_KIND) {
+                    subscriber.views = report.panes.into_iter().collect();
+                    subscriber.in_use = !subscriber.names_device && report.in_use == Some(true);
+                    subscriber.views_at = Some((self.now)());
                 }
             }
             Body::Input(input) => self.events.push(HubEvent::Input(session, input)),
@@ -1098,9 +1275,11 @@ impl PresentationHub {
             Body::Snapshot(snapshot) => {
                 subscriber.mail = snapshot.mail;
                 subscriber.companions = snapshot.companions;
+                subscriber.lead_devices = snapshot.lead_devices.map(|devices| *devices).unwrap_or_default();
             }
             Body::Mail(mail) => subscriber.mail = Some(mail),
             Body::Companions(companions) => subscriber.companions = Some(companions),
+            Body::LeadDevices(devices) => subscriber.lead_devices = devices,
             _ => {}
         }
         true
@@ -1129,6 +1308,7 @@ impl PresentationHub {
             self.announce_vacancy(session);
         }
         self.reroute_surfaces(session);
+        self.publish_lead_devices(session);
     }
 
     // a refused mirror asks once per stream, so without this the role stays empty until a viewer reconnects
@@ -1152,7 +1332,9 @@ impl PresentationHub {
 
     fn can_show(&self, id: SubscriberId, surface: Surface) -> bool {
         match surface {
-            Surface::Overlays => !self.holder_supports(id, NO_OVERLAYS_KIND),
+            Surface::Overlays => {
+                !self.holder_supports(id, NO_OVERLAYS_KIND) && !self.holder_supports(id, ASKS_ONLY_KIND)
+            }
             Surface::Pages => PAGE_KINDS.iter().all(|kind| self.holder_supports(id, kind)),
         }
     }
@@ -1212,6 +1394,7 @@ fn answer_hello(hello: &PresentationHello) -> Result<PresentationHello, Subscrib
         version,
         kinds,
         mode: hello.mode,
+        device: None,
     })
 }
 
@@ -1269,6 +1452,7 @@ mod tests {
             version: 1,
             kinds: vec!["status".to_owned(), "hud".to_owned(), "notify".to_owned()],
             mode,
+            device: None,
         }
     }
 
@@ -1635,6 +1819,7 @@ mod tests {
             version: 1,
             kinds: vec!["notify".to_owned(), "overlay.request".to_owned(), "status".to_owned()],
             mode: PresentationMode::Presenter,
+            device: None,
         };
         hub.subscribe(Uuid::new_v4(), &asked, sink, |_| PresentationSnapshot::default())
             .unwrap();
@@ -1644,6 +1829,7 @@ mod tests {
                 version: 1,
                 kinds: vec!["status".to_owned(), "notify".to_owned()],
                 mode: PresentationMode::Presenter,
+                device: None,
             }))
         );
     }
@@ -1852,6 +2038,7 @@ mod tests {
                 version: 1,
                 kinds,
                 mode: PresentationMode::Presenter,
+                device: None,
             };
             let id = hub
                 .subscribe(session, &asked, sink, |_| PresentationSnapshot::default())
@@ -1899,6 +2086,7 @@ mod tests {
                 version: 1,
                 kinds: kinds.clone(),
                 mode: PresentationMode::Presenter,
+                device: None,
             };
             let id = hub
                 .subscribe(session, &asked, own_sink, |_| PresentationSnapshot::default())
@@ -1908,6 +2096,7 @@ mod tests {
                 version: 1,
                 kinds: vec!["status".to_owned(), ASK_FORM_KIND.to_owned()],
                 mode: PresentationMode::Presenter,
+                device: None,
             };
             let other = hub
                 .subscribe(session, &other_hello, other_sink, |_| PresentationSnapshot::default())
@@ -1921,6 +2110,7 @@ mod tests {
                     version: 1,
                     kinds,
                     mode: PresentationMode::Presenter,
+                    device: None,
                 }))
             );
         }
@@ -1931,6 +2121,7 @@ mod tests {
             version: 1,
             kinds: vec!["status".to_owned(), COMPANIONS_KIND.to_owned()],
             mode: PresentationMode::Mirror,
+            device: None,
         }
     }
 
@@ -2034,6 +2225,7 @@ mod tests {
             version: 1,
             kinds: crate::remote::client::OBSERVER_KINDS.map(str::to_owned).to_vec(),
             mode: PresentationMode::Mirror,
+            device: None,
         };
         hub.subscribe(session, &observer, own, |_| PresentationSnapshot::default())
             .unwrap();
@@ -2157,6 +2349,8 @@ mod tests {
                 "companions",
                 "progress",
                 "job.progress",
+                "lead.device",
+                "view.report",
                 "name",
                 "page.request",
                 "page.rejected",
@@ -2214,6 +2408,7 @@ mod tests {
             version: 1,
             kinds: vec![AGENT_KIND.to_owned(), "status".to_owned()],
             mode: PresentationMode::Mirror,
+            device: None,
         };
         let published = agent.clone();
         let id = hub
@@ -2255,6 +2450,7 @@ mod tests {
             version: 0,
             kinds: Vec::new(),
             mode: PresentationMode::Mirror,
+            device: None,
         };
         assert_eq!(
             hub.subscribe(Uuid::new_v4(), &old, sink, |_| PresentationSnapshot::default()),
@@ -2364,6 +2560,7 @@ mod tests {
             version: 1,
             kinds: vec!["status".to_owned(), PRESENTER_VACANT_KIND.to_owned()],
             mode: PresentationMode::Presenter,
+            device: None,
         }
     }
 
@@ -2633,6 +2830,7 @@ mod tests {
                 version: 1,
                 kinds,
                 mode: PresentationMode::Presenter,
+                device: None,
             };
             let id = hub
                 .subscribe(session, &asked, sink, |_| PresentationSnapshot::default())
@@ -2671,6 +2869,7 @@ mod tests {
             version: 1,
             kinds,
             mode,
+            device: None,
         };
         let id = hub
             .subscribe(session, &asked, sink, |_| PresentationSnapshot::default())
@@ -2895,6 +3094,7 @@ mod tests {
             version: 1,
             kinds: vec!["status".to_owned(), "sound".to_owned(), LEAD_REPORT_KIND.to_owned()],
             mode: PresentationMode::Presenter,
+            device: None,
         }
     }
 
@@ -3171,5 +3371,218 @@ mod tests {
             }
         }
         batch.commit().unwrap()
+    }
+
+    // MARK: - devices, view reports and the terminal look (upstream's `PresentationDeviceTests` and
+    // `PresentationHubTests`, #1179, #1186, #1250 and #1251)
+
+    fn device_hello(device: Option<&str>, kinds: &[&str]) -> PresentationHello {
+        let mut hello = lead_hello();
+        hello.device = device.map(str::to_owned);
+        hello.kinds.extend(kinds.iter().map(|kind| (*kind).to_owned()));
+        hello
+    }
+
+    fn device_maps(seen: &Rc<RefCell<Seen>>) -> Vec<Vec<(Uuid, PresentationDevice)>> {
+        bodies(seen)
+            .into_iter()
+            .filter_map(|body| match body {
+                Body::LeadDevices(devices) => Some(devices.devices().into_iter().collect()),
+                _ => None,
+            })
+            .collect()
+    }
+
+    fn snapshot_of(seen: &Rc<RefCell<Seen>>) -> PresentationSnapshot {
+        bodies(seen)
+            .into_iter()
+            .find_map(|body| match body {
+                Body::Snapshot(snapshot) => Some(snapshot),
+                _ => None,
+            })
+            .unwrap()
+    }
+
+    const IPHONE: PresentationDevice = PresentationDevice::Iphone;
+    const ANDROID: PresentationDevice = PresentationDevice::Android;
+
+    #[test]
+    fn a_report_names_the_device_one_time_to_the_viewers_that_list_the_kind() {
+        let (mut hub, _) = hub();
+        let (_, watcher) = viewer(&mut hub, &device_hello(None, &[LEAD_DEVICE_KIND]));
+        let (_, older) = viewer(&mut hub, &lead_hello());
+        let (phone, _) = viewer(&mut hub, &device_hello(Some("iphone"), &[]));
+        report(&mut hub, phone, &[LEFT]);
+        report(&mut hub, phone, &[LEFT]);
+        assert_eq!(hub.lead_device(LEAD_SESSION, LEFT), Some(IPHONE));
+        assert_eq!(hub.lead_device(LEAD_SESSION, RIGHT), None);
+        assert_eq!(device_maps(&watcher), [vec![(LEFT, IPHONE)]]);
+        assert!(device_maps(&older).is_empty());
+
+        let (_, joining) = viewer(&mut hub, &device_hello(None, &[LEAD_DEVICE_KIND]));
+        let devices = snapshot_of(&joining).lead_devices.unwrap().devices();
+        assert_eq!(devices.into_iter().collect::<Vec<_>>(), [(LEFT, IPHONE)]);
+        assert!(device_maps(&joining).is_empty(), "the snapshot had it");
+        let (_, late) = viewer(&mut hub, &lead_hello());
+        assert_eq!(snapshot_of(&late).lead_devices, None);
+
+        report(&mut hub, phone, &[]);
+        assert_eq!(device_maps(&watcher), [vec![(LEFT, IPHONE)], vec![]]);
+        assert_eq!(device_maps(&joining), [vec![]]);
+    }
+
+    #[test]
+    fn each_pane_names_its_newest_leaders_device_until_that_viewer_goes() {
+        let (mut hub, _) = hub();
+        let (desktop, watcher) = viewer(&mut hub, &device_hello(None, &[LEAD_DEVICE_KIND]));
+        let (iphone, _) = viewer(&mut hub, &device_hello(Some("iphone"), &[]));
+        let (android, _) = viewer(&mut hub, &device_hello(Some("android"), &[]));
+        report(&mut hub, iphone, &[LEFT]);
+        report(&mut hub, android, &[RIGHT]);
+        report(&mut hub, desktop, &[LEFT]);
+        report(&mut hub, desktop, &[]);
+        hub.unsubscribe(iphone);
+        assert_eq!(
+            device_maps(&watcher),
+            [
+                vec![(LEFT, IPHONE)],
+                vec![(LEFT, IPHONE), (RIGHT, ANDROID)],
+                vec![(RIGHT, ANDROID)],
+                vec![(LEFT, IPHONE), (RIGHT, ANDROID)],
+                vec![(RIGHT, ANDROID)],
+            ]
+        );
+    }
+
+    #[test]
+    fn a_stalled_viewer_dropped_by_the_map_leaves_the_others_on_the_final_one() {
+        let (mut hub, _) = hub();
+        let (stalled, stalled_seen) = viewer(&mut hub, &device_hello(Some("iphone"), &[LEAD_DEVICE_KIND]));
+        let (_, watcher) = viewer(&mut hub, &device_hello(None, &[LEAD_DEVICE_KIND]));
+        let (android, _) = viewer(&mut hub, &device_hello(Some("android"), &[]));
+        report(&mut hub, stalled, &[LEFT]);
+        let taken = stalled_seen.borrow().frames.len();
+        stalled_seen.borrow_mut().capacity = Some(taken);
+        report(&mut hub, android, &[RIGHT]);
+        assert_eq!(stalled_seen.borrow().closed, Some(CloseReason::Stalled));
+        assert_eq!(device_maps(&watcher).last(), Some(&vec![(RIGHT, ANDROID)]));
+    }
+
+    #[test]
+    fn an_unknown_device_and_a_desktop_name_none() {
+        let (mut hub, _) = hub();
+        let (_, watcher) = viewer(&mut hub, &device_hello(None, &[LEAD_DEVICE_KIND]));
+        for device in [None, Some("toaster")] {
+            let (id, _) = viewer(&mut hub, &device_hello(device, &[]));
+            report(&mut hub, id, &[LEFT]);
+            assert_eq!(hub.lead_device(LEAD_SESSION, LEFT), None);
+        }
+        assert!(device_maps(&watcher).is_empty());
+    }
+
+    fn view(hub: &mut PresentationHub, viewer: SubscriberId, panes: &[Uuid], in_use: Option<bool>) {
+        let report = crate::remote::frames::PresentationViewReport {
+            panes: panes.to_vec(),
+            in_use,
+        };
+        hub.receive(frame(viewer, Body::ViewReport(report)), viewer);
+    }
+
+    #[test]
+    fn a_view_report_counts_until_it_is_replaced_or_old() {
+        let (mut hub, clock) = hub();
+        let (id, _) = viewer(&mut hub, &device_hello(None, &[VIEW_REPORT_KIND]));
+        view(&mut hub, id, &[LEFT], Some(true));
+        assert!(hub.viewed(LEAD_SESSION, LEFT) && hub.viewer_in_use());
+        assert!(!hub.viewed(LEAD_SESSION, RIGHT) && !hub.viewed(Uuid::new_v4(), LEFT));
+        view(&mut hub, id, &[RIGHT], Some(false));
+        assert!(!hub.viewed(LEAD_SESSION, LEFT) && hub.viewed(LEAD_SESSION, RIGHT));
+        assert!(!hub.viewer_in_use());
+        view(&mut hub, id, &[RIGHT], Some(true));
+        advance(&clock, 14);
+        assert!(hub.viewed(LEAD_SESSION, RIGHT) && hub.viewer_in_use());
+        advance(&clock, 1);
+        assert!(!hub.viewed(LEAD_SESSION, RIGHT) && !hub.viewer_in_use());
+        view(&mut hub, id, &[], Some(true));
+        assert!(hub.viewer_in_use());
+        hub.unsubscribe(id);
+        assert!(!hub.viewer_in_use());
+    }
+
+    #[test]
+    fn a_view_report_of_a_viewer_that_did_not_list_the_kind_counts_for_nothing() {
+        let (mut hub, _) = hub();
+        let (id, _) = viewer(&mut hub, &lead_hello());
+        view(&mut hub, id, &[LEFT], Some(true));
+        assert!(!hub.viewed(LEAD_SESSION, LEFT) && !hub.viewer_in_use());
+    }
+
+    #[test]
+    fn a_device_never_reports_a_machine_in_use() {
+        let (mut hub, _) = hub();
+        for device in ["iphone", "android", "toaster"] {
+            let (id, _) = viewer(&mut hub, &device_hello(Some(device), &[VIEW_REPORT_KIND]));
+            view(&mut hub, id, &[LEFT], Some(true));
+            assert!(!hub.viewer_in_use(), "{device}");
+            assert!(hub.viewed(LEAD_SESSION, LEFT), "{device}");
+            hub.unsubscribe(id);
+        }
+    }
+
+    #[test]
+    fn a_lead_counts_as_a_view_only_for_a_desktop_that_sends_no_view_reports() {
+        for (hello, counts) in [
+            (device_hello(None, &[]), true),
+            (device_hello(None, &[VIEW_REPORT_KIND]), false),
+            (device_hello(Some("iphone"), &[]), false),
+        ] {
+            let (mut hub, _) = hub();
+            let (id, _) = viewer(&mut hub, &hello);
+            report(&mut hub, id, &[LEFT]);
+            assert_eq!(hub.viewed(LEAD_SESSION, LEFT), counts, "{hello:?}");
+        }
+    }
+
+    /// Upstream's `onlyAPhoneGetsTheOriginsLookFirstWithTheSnapshotAndThenOnEachChange`.
+    #[test]
+    fn only_a_phone_gets_the_origins_look_with_the_snapshot_and_then_on_each_change() {
+        let look = |background: &str| PresentationAppearance {
+            background: Some(background.to_owned()),
+            ..PresentationAppearance::default()
+        };
+        let (mut hub, _) = hub();
+        hub.publish_appearance(&look("#111111"));
+        let (_, phone) = viewer(&mut hub, &device_hello(Some("iphone"), &[APPEARANCE_KIND]));
+        let (_, desktop) = viewer(&mut hub, &lead_hello());
+        assert_eq!(snapshot_of(&phone).appearance, Some(Box::new(look("#111111"))));
+        assert_eq!(snapshot_of(&desktop).appearance, None);
+        hub.publish_appearance(&look("#111111"));
+        hub.publish_appearance(&look("#222222"));
+        let sent = |seen| {
+            bodies(seen)
+                .into_iter()
+                .filter(|body| matches!(body, Body::Appearance(_)))
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(sent(&phone), [Body::Appearance(look("#222222"))]);
+        assert!(sent(&desktop).is_empty());
+    }
+
+    #[test]
+    fn a_viewer_that_takes_only_asks_shows_no_overlay_and_an_older_leader_stands_in() {
+        let (mut hub, _) = hub();
+        let (phone, _) = viewer(&mut hub, &device_hello(Some("iphone"), &[ASKS_ONLY_KIND]));
+        hub.receive(frame(phone, Body::PresenterAcquire), phone);
+        assert_eq!(hub.route(LEAD_SESSION, Some(LEFT)), Some(phone.generation()));
+        assert_eq!(hub.route_surface(Surface::Overlays, LEAD_SESSION, Some(LEFT)), None);
+
+        let (older, _) = viewer(&mut hub, &lead_hello());
+        report(&mut hub, older, &[LEFT]);
+        report(&mut hub, phone, &[LEFT]);
+        assert_eq!(hub.route(LEAD_SESSION, Some(LEFT)), Some(phone.generation()));
+        assert_eq!(
+            hub.route_surface(Surface::Overlays, LEAD_SESSION, Some(LEFT)),
+            Some(older.generation())
+        );
     }
 }

@@ -19,7 +19,10 @@ use super::frames::{
     Body, MAX_FRAME_BYTES, PresentationAsk, PresentationAskRef, PresentationOverlay, PresentationOverlayChange,
     PresentationPageAction, PresentationPane, PresentationSound,
 };
-use super::hub::{ASK_FORM_KIND, ASK_OTHER_KIND, HELD_KINDS, JOB_TOKEN_KIND, PresentationHub, Surface};
+use super::hub::{
+    ASK_FORM_KIND, ASK_OTHER_KIND, ASKS_ONLY_KIND, HELD_KINDS, JOB_TOKEN_KIND, PENDING_SNAPSHOT_KIND, PresentationHub,
+    Surface,
+};
 use super::presentation_status_pane;
 use crate::Core;
 use crate::commands::Outcome;
@@ -36,6 +39,15 @@ use crate::pane_env::{self, SessionPane, uuid_string};
 
 /// The reason an ask carries when its presenter was lost and this instance could not show it.
 pub const PRESENTATION_LOST: &str = "presentation-lost";
+
+/// The kind of work an origin hands to a viewer, which decides the viewers that can take it (upstream's `RemoteWork`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum RemoteWork {
+    /// An ask, and what goes the same way: a status sound, a web address.
+    Ask,
+    Overlay,
+    Pick,
+}
 
 /// What [`open_remote_overlay`] did with a request (upstream's `RemoteOverlayOpen`).
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -72,19 +84,83 @@ impl Core {
         self.presenter_only() || self.follows_remotely(session, pane_identity)
     }
 
-    /// The token of the viewer new work for the pane `pane_identity` names, or for the whole session when `None`, goes
+    /// The token of the viewer new `work` for the pane `pane_identity` names, or for the whole session when `None`, goes
     /// to (upstream's `remoteRecipient`): the viewer leading that pane (the primary one for session-wide work), else the
     /// presenter. `None` keeps it here or, on a headless origin, holds it for a viewer to come.
-    pub(crate) fn remote_recipient(&self, session: &Session, pane_identity: Option<Uuid>) -> Option<i64> {
+    pub(crate) fn remote_recipient(
+        &self,
+        session: &Session,
+        pane_identity: Option<Uuid>,
+        work: RemoteWork,
+    ) -> Option<i64> {
+        self.recipient(session, pane_identity, work, false)
+    }
+
+    // a viewer that cannot take this work is passed over: a desktop origin keeps the work, and a headless one gives it
+    // to the next viewer that can take it
+    fn recipient(&self, session: &Session, pane_identity: Option<Uuid>, work: RemoteWork, held: bool) -> Option<i64> {
         if !self.presents_remotely(session, pane_identity) {
             return None;
         }
-        self.remote
-            .hub
-            .route(session.id(), Some(pane_identity.unwrap_or(session.pane_identity)))
+        let (id, pane) = (session.id(), Some(pane_identity.unwrap_or(session.pane_identity)));
+        let routed = self.remote.hub.route(id, pane)?;
+        if self.takes(work, routed) {
+            return Some(routed);
+        }
+        if !self.presenter_only() {
+            return None;
+        }
+        self.remote.hub.route_among(id, pane, |owner| {
+            self.takes_instead(work, owner) && (!held || self.takes_held(work, owner))
+        })
     }
 
-    /// [`Self::remote_recipient`] for work shown on `surface` ([`PresentationHub::route_surface`]).
+    /// The viewer newest leading `pane` that `work` already open moves to (upstream's `leadRecipient`); `None` when it
+    /// stays where it is.
+    pub(crate) fn lead_recipient(&self, session: Uuid, pane: Uuid, work: RemoteWork) -> Option<i64> {
+        let hub = &self.remote.hub;
+        let claimant = hub.lead_claimant(session, Some(pane))?;
+        if self.takes(work, claimant) {
+            return Some(claimant).filter(|owner| self.takes_held(work, *owner));
+        }
+        if !self.presenter_only() {
+            return None;
+        }
+        hub.lead_claimant_among(session, Some(pane), |owner| {
+            self.takes_instead(work, owner) && self.takes_held(work, owner)
+        })
+    }
+
+    /// Whether `work` may go to viewer `owner` at all: one that lists [`ASKS_ONLY_KIND`] takes no overlay and no pick.
+    fn takes(&self, work: RemoteWork, owner: i64) -> bool {
+        work == RemoteWork::Ask || !self.remote.hub.supports(ASKS_ONLY_KIND, owner)
+    }
+
+    fn takes_instead(&self, work: RemoteWork, owner: i64) -> bool {
+        self.takes(work, owner) && (work != RemoteWork::Pick || self.remote.hub.supports("pick.request", owner))
+    }
+
+    fn takes_held(&self, work: RemoteWork, owner: i64) -> bool {
+        match work {
+            RemoteWork::Ask => self.takes_held_ask(owner),
+            RemoteWork::Overlay | RemoteWork::Pick => self.takes_held_work(owner),
+        }
+    }
+
+    /// Whether viewer `owner` can be handed an ask already open, which carries no job token (upstream's
+    /// `takesHeldAsk`).
+    pub(crate) fn takes_held_ask(&self, owner: i64) -> bool {
+        self.remote.hub.supports(PENDING_SNAPSHOT_KIND, owner)
+    }
+
+    /// Whether viewer `owner` can be handed work already open, which reaches it in a pending batch and may carry a job
+    /// token (upstream's `takesHeldWork`).
+    pub(crate) fn takes_held_work(&self, owner: i64) -> bool {
+        HELD_KINDS.iter().all(|kind| self.remote.hub.supports(kind, owner))
+    }
+
+    /// [`Self::remote_recipient`] for work shown on `surface` ([`PresentationHub::route_surface`]). A desktop origin
+    /// keeps an overlay for a pane whose viewer takes only asks.
     pub(crate) fn surface_recipient(
         &self,
         surface: Surface,
@@ -94,11 +170,17 @@ impl Core {
         if !self.presents_remotely(session, pane_identity) {
             return None;
         }
-        self.remote.hub.route_surface(
-            surface,
-            session.id(),
-            Some(pane_identity.unwrap_or(session.pane_identity)),
-        )
+        let (id, pane) = (session.id(), Some(pane_identity.unwrap_or(session.pane_identity)));
+        let hub = &self.remote.hub;
+        let kept = surface == Surface::Overlays
+            && !self.presenter_only()
+            && hub
+                .route(id, pane)
+                .is_some_and(|routed| !self.takes(RemoteWork::Overlay, routed));
+        if kept {
+            return None;
+        }
+        hub.route_surface(surface, id, pane)
     }
 
     /// The `tree` read-back of whether the primary or split pane `kind` names hands its next work to an attached viewer
@@ -110,13 +192,20 @@ impl Core {
             Some(StatusPane::Right) => session.split_pane_identity?,
             _ => return None,
         };
-        self.remote_recipient(session, Some(identity)).map(|_| true)
+        self.remote_recipient(session, Some(identity), RemoteWork::Overlay)
+            .map(|_| true)
     }
 
-    /// The recipient of work a headless origin holds (upstream's `pendingRecipient`), `None` when that viewer does not
-    /// list [`HELD_KINDS`]: an older one sees only what opens while it is connected.
-    pub(crate) fn pending_recipient(&self, recipient: Option<i64>) -> Option<i64> {
-        recipient.filter(|owner| HELD_KINDS.iter().all(|kind| self.remote.hub.supports(kind, *owner)))
+    /// [`Self::remote_recipient`] for `work` already open (upstream's `pendingRecipient`), `None` when that viewer takes
+    /// no held work: an older one sees only what opens while it is connected.
+    pub(crate) fn pending_recipient(
+        &self,
+        session: &Session,
+        pane_identity: Option<Uuid>,
+        work: RemoteWork,
+    ) -> Option<i64> {
+        self.recipient(session, pane_identity, work, true)
+            .filter(|owner| self.takes_held(work, *owner))
     }
 
     /// Hands a status sound to the viewer leading the status pane instead of playing it here (upstream's
@@ -135,7 +224,7 @@ impl Core {
         let PresentationPane::Identity(identity) = presentation_status_pane(pane, found) else {
             return false;
         };
-        let Some(owner) = self.remote_recipient(found, Some(identity)) else {
+        let Some(owner) = self.remote_recipient(found, Some(identity), RemoteWork::Ask) else {
             return false;
         };
         self.remote.hub.send_to_owner(Body::Sound(sound), owner)
@@ -155,7 +244,7 @@ impl Core {
             PresentationPane::Identity(identity) => Some(identity),
             PresentationPane::Scratch => None,
         };
-        let Some(owner) = self.remote_recipient(found, identity) else {
+        let Some(owner) = self.remote_recipient(found, identity, RemoteWork::Ask) else {
             return false;
         };
         let reachable =
@@ -496,7 +585,7 @@ pub(crate) fn present_ask_remotely(
         Err(error) => return Some(Err(error)),
     };
     let identity = resolved.map(|(identity, _)| identity);
-    let owner = core.remote_recipient(found, identity)?;
+    let owner = core.remote_recipient(found, identity, RemoteWork::Ask)?;
     let mut request = PresentationAsk::new(ask, identity.map(PresentationPane::Identity), owner);
     if !presenter_can_show(&core.remote.hub, &request, owner) {
         return None;
@@ -684,7 +773,9 @@ impl Core {
                             Some(PresentationPane::Identity(identity)) => Some(identity),
                             _ => None,
                         };
-                        let owner = self.pending_recipient(self.surface_recipient(Surface::Overlays, found, identity));
+                        let owner = self
+                            .surface_recipient(Surface::Overlays, found, identity)
+                            .filter(|owner| self.takes_held_work(*owner));
                         Some((slot.clone(), request, owner))
                     })
                     .collect()

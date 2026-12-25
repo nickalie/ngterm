@@ -33,6 +33,7 @@ pub mod first_run;
 pub mod fuzzy;
 pub mod ghostty_config;
 pub mod hooks;
+pub mod host_activity;
 pub mod html;
 pub mod hud;
 pub mod identity;
