@@ -186,8 +186,15 @@ class AxDriver(Driver):
             enabled=None if enabled is None else bool(enabled),
             handle=handle,
             # AccessKit's description is AppKit's help
-            description=_plain(self.attribute(handle, "AXHelp")) or None,
+            description=_plain(self._help(handle)) or None,
         )
+
+    def _help(self, handle: Any) -> Any:
+        """Its own help, else that of the label it links to: SwiftUI leaves the help of a form row on its label."""
+        if own := self.attribute(handle, "AXHelp"):
+            return own
+        label = self.attribute(handle, "AXTitleUIElement")
+        return None if label is None else self.attribute(label, "AXHelp")
 
     def _name(self, handle: Any) -> Any:
         own = self.attribute(handle, "AXTitle") or self.attribute(handle, "AXDescription")
@@ -267,6 +274,23 @@ class AxDriver(Driver):
         return None
 
     def _menu_command(self, path: tuple[str, ...]) -> Element | None:
+        """The command. One that reads as off is read again once its menu opened: SwiftUI turns an item on only then."""
+        item = self._menu_bar_item(path)
+        if item is not None and item.enabled is False and len(path) > 1:
+            self._refresh_menu(path[0])
+            return self._menu_bar_item(path)
+        return item
+
+    def _refresh_menu(self, title: str) -> None:
+        self.activate()
+        top = self._menu_bar_item((title,))
+        if top is None:
+            return
+        self._press_element(top)
+        for menu in self.attribute(top.handle, "AXChildren") or ():
+            self.ax.AXUIElementPerformAction(menu, "AXCancel")
+
+    def _menu_bar_item(self, path: tuple[str, ...]) -> Element | None:
         """Down the menu bar by title; each level's items sit under its one AXMenu child."""
         level = self.attribute(self.app, "AXMenuBar")
         for depth, title in enumerate(path):

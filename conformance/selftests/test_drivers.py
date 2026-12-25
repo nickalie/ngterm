@@ -696,6 +696,60 @@ def test_ax_takes_no_detached_item_but_the_apps_own_of_that_title(
         fake_ax_driver(monkeypatch, bindings).menu_item(title, timeout=0.05)
 
 
+class LazyMenuAx(FakeAx):
+    """An app that turns its menu's item on only as the menu opens, when `ready`."""
+
+    def __init__(self, ready: bool = True) -> None:
+        super().__init__([])
+        self.ready, self.enabled, self.actions = ready, False, []
+        self.bar, self.top, self.menu, self.item = object(), object(), object(), object()
+
+    def AXUIElementCopyAttributeValue(self, handle: object, name: str, out: None) -> tuple[int, Any]:
+        nodes: dict[object, dict[str, Any]] = {
+            self.app: {"AXMenuBar": self.bar, "AXFrontmost": True},
+            self.bar: {"AXChildren": [self.top]},
+            self.top: {"AXTitle": "Navigate", "AXChildren": [self.menu]},
+            self.menu: {"AXChildren": [self.item]},
+            self.item: {"AXTitle": "Back", "AXEnabled": self.enabled},
+        }
+        value = nodes[handle].get(name)
+        return (ax.AX_SUCCESS, value) if value is not None else (ax.AX_NO_VALUE, None)
+
+    def AXUIElementPerformAction(self, handle: object, action: str) -> int:
+        self.actions.append((handle, action))
+        if handle is self.top:
+            self.enabled = self.ready
+        return ax.AX_SUCCESS
+
+
+@pytest.mark.parametrize("ready", [True, False])
+def test_ax_opens_the_menu_of_a_command_that_reads_as_off_before_it_presses_it(
+    monkeypatch: pytest.MonkeyPatch, ready: bool
+) -> None:
+    app = LazyMenuAx(ready)
+    driver = fake_ax_driver(monkeypatch, app)
+    driver.menu("Navigate", "Back")
+    assert app.actions == [(app.top, "AXPress"), (app.menu, "AXCancel"), (app.item, "AXPress")]
+    assert app.enabled is ready
+    if ready:
+        app.actions.clear()
+        driver.menu("Navigate", "Back")
+        assert app.actions == [(app.item, "AXPress")], "a command that is on needs no open menu"
+
+
+@pytest.mark.parametrize(
+    ("own", "label", "description"),
+    [({}, {"AXHelp": "Of the label"}, "Of the label"), ({"AXHelp": "Its own"}, {"AXHelp": "Of the label"}, "Its own"),
+     ({}, {}, None)],
+    ids=["label", "own", "none"],
+)
+def test_ax_describes_a_control_with_no_help_by_the_help_of_its_label(
+    monkeypatch: pytest.MonkeyPatch, own: dict[str, Any], label: dict[str, Any], description: str | None
+) -> None:
+    driver = fake_ax_driver(monkeypatch, FakeAx([], shown=own, label=label))
+    assert driver.find("add-session").description == description
+
+
 @pytest.mark.parametrize("read", [ax.AxDriver.tree_dump, ax.AxDriver._present])
 @pytest.mark.parametrize(
     ("gone", "attributes"), [("dialog", {"shown": SHOWN}), ("both", {"label": {"AXTitle": "Add session"}})]

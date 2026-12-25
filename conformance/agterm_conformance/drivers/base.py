@@ -250,6 +250,14 @@ class Driver(ABC):
         self._wait(lambda: self._menu_closed(item), f"closed menu of {' > '.join(path)!r}", timeout)
 
     @action
+    def refresh_menu(self, title: str) -> None:
+        """Have the app bring the items of a main menu up to date, where it does that only as the menu opens."""
+        self._refresh_menu(title)
+
+    def _refresh_menu(self, title: str) -> None:
+        """Nothing to do: the app's own menu state is always current."""
+
+    @action
     def choose(self, item: str | Element, timeout: float | None = None) -> None:
         """Run the open menu's `item` (its title, or the item a test already found) and wait for its menu to close:
         an app hit-tests a pointer against the frame it drew last, so a click that comes before that menu is gone from
