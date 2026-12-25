@@ -247,10 +247,14 @@ def _names(listed):
     return {entry["id"].upper(): entry["name"] for entry in listed["windows"]}
 
 
-def _ask(stream, window):
-    """Asks an all-windows stream for `window` with its activity; the window's first frame."""
+def _send_ask(stream, window):
     hello = {"kind": "hello", "hello": {"version": 1, "pageRows": True, "activity": True}}
     stream.send({"kind": "catalog.window", "window": window, "frame": hello})
+
+
+def _ask(stream, window):
+    """Asks an all-windows stream for `window` with its activity; the window's first frame."""
+    _send_ask(stream, window)
     return _from(stream, window)
 
 
@@ -302,6 +306,41 @@ def test_each_window_asked_for_comes_in_its_wrapper_and_a_refused_one_leaves_the
             snapshot = _from(stream, window, "snapshot")["snapshot"]
             assert snapshot["catalogID"].upper() == window.upper(), snapshot
             assert snapshot["epoch"] == hello["hello"]["epoch"], snapshot
+
+
+@pytest.mark.since("0.46.0")
+@pytest.mark.covers("catalog.subscribe", "window.close", streams=("catalog.subscribe",))
+def test_each_ask_for_a_window_gets_one_answer_also_when_the_window_closes(live, second):
+    """A viewer counts its asks and drops the frames of the window until each ask has its answer."""
+    def answers(until):
+        """The answers to the asks for `second` before the frame that `until` accepts."""
+        kinds = []
+
+        def wanted(frame):
+            if frame["kind"] == "catalog.window" and frame["window"].upper() == second.upper():
+                kinds.extend({frame["frame"]["kind"]} & {"hello", "refused"})
+            return until(frame, kinds)
+
+        _next(stream, wanted)
+        return kinds
+
+    def lists(name):
+        return lambda frame, _: frame["kind"] == "catalog.windows" and _names(frame).get(second.upper()) == name
+
+    with live.stream("catalog.subscribe") as stream:
+        assert_ok(stream.reply)
+        _all_windows(stream)
+        for _ in range(3):
+            _send_ask(stream, second)
+        assert answers(lambda _, kinds: len(kinds) == 3) == ["hello"] * 3
+        assert_ok(live.request("window.rename", second, name="asked"))
+        assert answers(lists("asked")) == []
+
+        for _ in range(2):
+            _send_ask(stream, second)
+        assert_ok(live.request("window.close", second))
+        assert len(answers(lambda _, kinds: len(kinds) == 2)) == 2
+        assert _ask(stream, second)["kind"] == "refused"
 
 
 @pytest.mark.since("0.47.0")
