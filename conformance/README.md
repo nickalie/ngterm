@@ -149,7 +149,8 @@ the reference gate excuses them; an unsupported capability is a recorded diverge
 
 - `ax` (macOS): the AX tree, AXPress, CGEvent keys and pointer (`conformance[ax]`; the run needs the Accessibility
   grant, a screenshot the Screen Recording one); an element's name is its AXTitle, else its AXDescription, else the
-  text its AXTitleUIElement links (a SwiftUI Form row's control);
+  text its AXTitleUIElement links (a SwiftUI Form row's control). Its description is its AXHelp, else the AXHelp of
+  that linked element, thus a match does not prove that the control itself has the help;
 - `atspi` (Linux): the AT-SPI tree of the app found by pid on the run's private a11y bus (libatspi through PyGObject),
   XTest input on the instance's own Xvfb (python-xlib);
 - `uia` (Windows): UI Automation over `UIAutomationCore` (comtypes), `SendInput` for keys, text and the pointer.
@@ -163,6 +164,9 @@ compiled regex; the waits dump the inventory on timeout) and act on snapshots:
   input; `text`, `set_text`, `focus`, `hover`, `menu`, `menu_item` and `tab` read, write and open what they name;
   `choose` presses an open menu's item and waits for its menu to close, so pointer input after it reaches the app;
   `dismiss` closes the open menu that holds an item with Escape and waits for it to close, as `choose` does;
+  `refresh_menu` brings the items of a main menu up to date before a test reads their state. On `ax` it brings the app
+  to the front, opens the menu and closes it, because SwiftUI updates an item only then. `menu` does the same on `ax`
+  for a command that reads as off. On `atspi` and `uia` it does nothing;
   `texts` reads the words an element and its descendants show, for a container whose words sit on an unnamed child;
 - pointer input has its own names: `move`, `mouse_click` (`button="left"|"right"`), `mouse_double_click`,
   `mouse_triple_click`, `drag`,

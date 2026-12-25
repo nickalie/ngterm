@@ -737,6 +737,48 @@ def test_ax_opens_the_menu_of_a_command_that_reads_as_off_before_it_presses_it(
         assert app.actions == [(app.item, "AXPress")], "a command that is on needs no open menu"
 
 
+class StayingMenuAx(LazyMenuAx):
+    """An app that refuses the cancel of its menu, whose window stays for `reads` reads after the menu opened."""
+
+    def __init__(self, reads: float) -> None:
+        super().__init__()
+        self.reads = reads
+
+    def CGWindowListCopyWindowInfo(self, option: int, window: int) -> list[dict[str, Any]]:
+        self.reads -= 1
+        box = {"X": 10.0, "Y": 20.0, "Width": 100.0, "Height": 40.0}
+        shown = {"kCGWindowOwnerPID": 4242, "kCGWindowLayer": ax.MENU_LAYER, "kCGWindowBounds": box}
+        return [shown] if self.reads >= 0 else []
+
+    def AXUIElementPerformAction(self, handle: object, action: str) -> int:
+        super().AXUIElementPerformAction(handle, action)
+        return ax.AX_FAILURE if action == "AXCancel" else ax.AX_SUCCESS
+
+
+def test_ax_a_menu_refresh_ends_only_once_the_menu_is_closed(monkeypatch: pytest.MonkeyPatch) -> None:
+    app = StayingMenuAx(reads=2)
+    fake_ax_driver(monkeypatch, app).refresh_menu("Navigate")
+    assert app.reads < 0, "it waited for the menu"
+
+    driver = fake_ax_driver(monkeypatch, StayingMenuAx(reads=float("inf")))
+    driver.timeout = 0.05
+    with pytest.raises(ElementNotFound, match=r"closed menu 'Navigate' \(AXCancel gave AXError \[-25200\]\)"):
+        driver.refresh_menu("Navigate")
+
+
+def test_ax_dismiss_waits_until_the_menu_is_off_the_screen(monkeypatch: pytest.MonkeyPatch) -> None:
+    app = StayingMenuAx(reads=2)
+    driver = fake_ax_driver(monkeypatch, app)
+    monkeypatch.setattr(driver, "_post_chord", lambda chord: None)
+    item = Element(None, "menu-item", "New Session")
+    driver.dismiss(item)
+    assert app.reads < 0, "it waited for the menu"
+
+    app.reads = float("inf")
+    with pytest.raises(ElementNotFound, match="closed menu of 'New Session'"):
+        driver.dismiss(item, timeout=0.05)
+
+
 @pytest.mark.parametrize(
     ("own", "label", "description"),
     [({}, {"AXHelp": "Of the label"}, "Of the label"), ({"AXHelp": "Its own"}, {"AXHelp": "Of the label"}, "Its own"),

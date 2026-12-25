@@ -149,16 +149,18 @@ def test_ngtermctl_drives_the_programs_of_an_unshown_session_after_a_relaunch(la
     if sys.platform != "darwin":
         _wait_read(cli, ["0119 "], "--target", sid, "--pane", "left")
     _wait_drawn(cli, "--target", sid, "--pane", "left")
-    _ok(cli("session", "type", f"\nlast {marker}\n", "--target", sid))
-    _wait_bytes(outs["left"], f"{typed}{UNICODE}\n{LONG}\nlast {marker}\n")
-    _wait_read(cli, [f"last {marker}"], "--target", sid, "--pane", "left")
+    # wider than the pane, which is half of the window: a read joins its rows and counts them as one line
+    last = f"last {marker} {'x' * 90}"
+    _ok(cli("session", "type", f"\n{last}\n", "--target", sid))
+    _wait_bytes(outs["left"], f"{typed}{UNICODE}\n{LONG}\n{last}\n")
+    _wait_read(cli, [last], "--target", sid, "--pane", "left")
     _wait_read(cli, [f"first {marker}", UNICODE, "0000 "], "--target", sid, "--pane", "left", "--all")
     _wait_read(cli, [f"split {marker}"], "--target", sid, "--pane-id", right, "--all")
 
     _ok(cli("session", "type", "abc", "--target", sid))
     wait_until(lambda: _ok(cli("surface", "cursor", "--target", sid, "--pane-id", left)) == "3\n")
     tail = _ok(cli("session", "text", "--target", sid, "--pane", "left", "--lines", "2"))
-    assert tail.split() == ["last", marker, "abc"], tail
+    assert tail.splitlines() == [last, "abc"], tail
     assert _mounts(ctl, sid) == mounts, "the CLI did not start the session's terminals"
 
     assert_ok(ctl.request("session.select", sid))

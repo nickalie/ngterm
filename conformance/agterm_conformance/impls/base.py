@@ -256,7 +256,8 @@ CAPABILITIES: Mapping[str, str] = {
     "sidebar-min-width": "`sidebar.width` narrows the sidebar down to the 160-point floor and reads that back",
     "settings-tabs-fit": "each Settings tab fits its window, so the wheel scrolls none (upstream's settings rules)",
     "settings-help-on-label": "the hover help of a setting can be on its label alone, not on its control",
-    "open-menu-takes-the-click": "a click on the sidebar's add button beside an open menu only closes that menu",
+    "open-menu-takes-the-click": "an open menu is modal: a click beside it only closes it, so a test closes it "
+    "before the next click or menu command",
     "hidden-split-holds-focus": "`session.focus` on a hidden split reads back as `splitFocused`; upstream's shown "
     "left pane takes the focus back while its window is key",
     "posix-command-line": "a command line (an overlay's program, a scratch pane's command, a hook, a custom command) "

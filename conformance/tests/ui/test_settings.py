@@ -2,6 +2,7 @@
 that live-applies. One instance for the module, relaunched once so the seed can name directories in its own root."""
 
 import json
+import time
 
 import pytest
 from agterm_conformance.command_line import read_written
@@ -10,7 +11,7 @@ from agterm_conformance.match import assert_ok, find_session, session_ids
 from agterm_conformance.plugin import Ctl, launch_options
 from agterm_conformance.ported_ahead import ported_ahead
 from agterm_conformance.recording_program import RecordingProgram
-from agterm_conformance.wait import DEFAULT_TIMEOUT, WaitTimeout, wait_until
+from agterm_conformance.wait import DEFAULT_TIMEOUT, wait_until
 
 STATUSES = ("active", "blocked", "completed")
 INTERFACE_ELEMENTS = (
@@ -641,11 +642,12 @@ def test_status_shape_picker_offers_the_checkmark(seeded, ui_for, adapter):
 
 # How long a wheel turn gets to move the tab before it counts as dropped.
 WHEEL_MOVES = 1.0
+TURNS_THAT_MOVE_NOTHING = 4
 
 
 def _turn_until(ui, ticks, moved, turns=None):
     """Turn the wheel where the pointer rests until `moved` holds, again after each turn that moved nothing in
-    WHEEL_MOVES: the reference can drop ticks sent right after a tab switch (reference-macos 48772914879: five ticks
+    WHEEL_MOVES: an app can drop ticks sent right after a tab switch (seen in reference-macos 48772914879: five ticks
     0.45 s after the Appearance click left the tab still for 10 s). Each turn sent is appended to `turns`."""
 
     def turned():
@@ -669,17 +671,18 @@ def test_the_wheel_scrolls_a_settings_tab(seeded, ui_for, adapter):
     top = ui.frame(first)[1]
     ui.move(first)
     if adapter.has("settings-tabs-fit"):
-        ui.wheel(5)
-        with pytest.raises(WaitTimeout):
-            wait_until(lambda: abs(ui.frame("settings-font-family")[1] - top) > 1, timeout=WHEEL_MOVES)
+        # more than one turn: an app can drop the ticks that come right after the tab switch (`_turn_until`)
+        for _ in range(TURNS_THAT_MOVE_NOTHING):
+            ui.wheel(5)
+            time.sleep(WHEEL_MOVES)
+            assert abs(ui.frame("settings-font-family")[1] - top) <= 1
         return
-    # The ticks back go where the first ones went: the tab's lower rows can be below the screen (reference-macos's
-    # 768 px screen puts the slider at y 832).
+    # The ticks back go where the first ones went: the tab's lower rows can be below the screen.
     down = []
     try:
         _turn_until(ui, 5, lambda: ui.frame("settings-font-family")[1] < top - 1, down)
     finally:
-        # 30 back for each turn down, in case the reference held the dropped ones: the tab stops at its top.
+        # 30 back for each turn down, in case the app held the dropped ones: the tab stops at its top.
         ui.wheel(-30 * max(1, len(down)))
     _turn_until(ui, -30, lambda: abs(ui.frame("settings-font-family")[1] - top) <= 1)
 

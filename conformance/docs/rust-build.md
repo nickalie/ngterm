@@ -138,7 +138,7 @@ share is asserted directly, with no capability.
 | `sidebar-min-width` | yes | `sidebar.width` narrows the sidebar down to the 160-point floor and reads that back |
 | `settings-tabs-fit` | yes | each Settings tab fits its window, so the wheel scrolls none (upstream's settings rules) |
 | `settings-help-on-label` | yes | the hover help of a setting can be on its label alone, not on its control |
-| `open-menu-takes-the-click` | yes | a click on the sidebar's add button beside an open menu only closes that menu |
+| `open-menu-takes-the-click` | yes | an open menu is modal: a click beside it only closes it, so a test closes it before the next click or menu command |
 | `hidden-split-holds-focus` |  | `session.focus` on a hidden split reads back as `splitFocused`; upstream's shown left pane takes the focus back while its window is key |
 | `posix-command-line` | yes | a command line (an overlay's program, a scratch pane's command, a hook, a custom command) runs through `/bin/sh -c`, so a test's POSIX line runs as written; Windows runs it through `cmd.exe` |
 | `posix-origin` | yes | `remote_origin` is a POSIX machine behind a real sshd, whose links a test cuts; a Windows host has one only with a guest origin (`CONFORMANCE_GUEST_ORIGIN`: `ngterm-headless` in WSL 2) |

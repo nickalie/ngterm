@@ -287,8 +287,15 @@ class AxDriver(Driver):
         if top is None:
             return
         self._press_element(top)
-        for menu in self.attribute(top.handle, "AXChildren") or ():
+        errors = [
             self.ax.AXUIElementPerformAction(menu, "AXCancel")
+            for menu in self.attribute(top.handle, "AXChildren") or ()
+        ]
+        self._wait(lambda: self._menu_closed(top), f"closed menu {title!r} (AXCancel gave AXError {errors})", None)
+
+    def _menu_closed(self, item: Element) -> bool:
+        """A menu's window shows its state: the tree keeps a closed main menu, and never lists a detached one."""
+        return not self._menu_middles()
 
     def _menu_bar_item(self, path: tuple[str, ...]) -> Element | None:
         """Down the menu bar by title; each level's items sit under its one AXMenu child."""
