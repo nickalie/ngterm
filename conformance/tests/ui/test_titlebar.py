@@ -9,6 +9,7 @@ import pytest
 from agterm_conformance.drivers.base import ElementNotFound
 from agterm_conformance.drivers.palette import first_row_reads
 from agterm_conformance.match import active_session_id, assert_ok, find_session, session_ids
+from agterm_conformance.ported_ahead import ported_ahead
 from agterm_conformance.wait import WaitTimeout, wait_until
 
 
@@ -120,6 +121,35 @@ def test_dashboard_button_opens_the_grid_and_exit_closes_it(ctl, ui):
         ctl.request("dashboard", close=True)
         for sid in sids:
             ctl.request("session.close", sid)
+
+
+def _terminal_text_areas(ui):
+    """The text areas that a dictation tool can type into: a pane's own, not a dashboard cell's."""
+    return [line for line in ui.tree_dump().splitlines() if "text-field" in line and "name='Terminal'" in line]
+
+
+@pytest.mark.since("0.46.0")
+@pytest.mark.covers("ui:dashboard-cell", "dashboard")
+def test_a_dashboard_cell_exposes_no_terminal_text_area(ctl, ui):
+    """#1158: a cell only shows its session, so assistive technology finds no "Terminal" text area while the grid is
+    open. The pane has its text area again when the grid closes."""
+    sid = _new(ctl)
+    try:
+        wait_until(lambda: len(_terminal_text_areas(ui)) == 1)
+        assert_ok(ctl.request("dashboard", targets=[sid]))
+        ui.find("dashboard-cell")
+        wait_until(lambda: not _terminal_text_areas(ui))
+        assert_ok(ctl.request("dashboard", close=True))
+        ui.absent("dashboard")
+        wait_until(lambda: len(_terminal_text_areas(ui)) == 1)
+    finally:
+        ctl.request("dashboard", close=True)
+        ctl.request("session.close", sid)
+
+
+test_a_dashboard_cell_exposes_no_terminal_text_area_below_the_level = ported_ahead(
+    test_a_dashboard_cell_exposes_no_terminal_text_area
+)
 
 
 @pytest.mark.since("0.47.0")
