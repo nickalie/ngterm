@@ -16,7 +16,7 @@ from agterm_conformance.match import assert_ok, assert_subset, find_session, ses
 from agterm_conformance.notification_server import NotificationServer
 from agterm_conformance.plugin import Ctl
 from agterm_conformance.ported_ahead import ported_ahead
-from agterm_conformance.remote_origin import BOTH_ORIGINS, ssh_bound_request
+from agterm_conformance.remote_origin import BOTH_ORIGINS, ssh_bound_request, wait_hands_over
 from agterm_conformance.x11_transfer import PNG, TEXT, URI_LIST, ClipboardOwner, drop_files, uri_list
 
 # Not a skip in a fixture: `--must-pass` excuses only a skip for a capability that the build lacks.
@@ -40,7 +40,9 @@ document.title = "ready";
 def _title(ctl, sid, wanted, timeout=20.0):
     """The title of `sid`'s page once `wanted(title)` holds."""
     def reached(tree):
-        (page,) = find_session(tree, sid)["htmlOverlays"]
+        pages = find_session(tree, sid).get("htmlOverlays", [])
+        assert len(pages) == 1, pages
+        (page,) = pages
         assert page["state"] == "loaded" and wanted(page.get("title") or ""), page
         return page["title"]
 
@@ -234,10 +236,7 @@ def test_a_page_of_another_machine_hears_the_paths_of_its_copies(remote_origin, 
     local = assert_ok(ssh_bound_request(remote_viewer, "live.attach", sid, host=remote_origin.host))["id"]
     try:
         remote_viewer.wait_mounted(local, "left", timeout=OVER_SSH)
-        remote_viewer.wait_tree(
-            lambda tree: (find_session(tree, local).get("presentation") or {}).get("state") == "connected",
-            timeout=OVER_SSH,
-        )
+        wait_hands_over(origin, sid)
         assert_ok(remote_viewer.request("session.select", local))
         page = origin.instance.root / "accept.html"
         page.write_text(PAGE, encoding="utf-8")
