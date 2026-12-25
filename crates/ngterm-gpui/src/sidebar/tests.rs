@@ -2179,6 +2179,25 @@ fn a_report_while_a_rename_is_open_keeps_the_edit(cx: &mut TestAppContext) {
     assert_eq!(editing(&h, cx), (Some(srv), Some("build".to_owned())));
 }
 
+/// A name far longer than the row draws only its start; assistive technology and the tooltip still get all of it.
+#[gpui_kit::test]
+fn a_very_long_name_stays_whole_for_assistive_technology(cx: &mut TestAppContext) {
+    let (library, _) = library();
+    let (mut h, cx) = harness(cx, library, AppSettings::default());
+    let srv = h.id_of("srv", cx);
+    let name = "漢".repeat(1000);
+    h.store_mut().rename_session(srv, &name);
+    h.settle(cx);
+    cx.activate_a11y();
+    let tree = cx.a11y_tree_update().expect("the window sent its accessibility tree");
+    assert!(
+        tree.nodes
+            .iter()
+            .any(|(_, node)| node.author_id() == Some("session-row") && node.label() == Some(name.as_str())),
+        "the row keeps its whole name"
+    );
+}
+
 #[test]
 fn a_shown_report_joins_the_names_tooltip() {
     let mut row = session_row(Uuid::new_v4(), false);

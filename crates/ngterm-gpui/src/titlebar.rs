@@ -35,10 +35,11 @@ use std::cell::Cell;
 use std::rc::Rc;
 
 use gpui_kit::assets::IconName;
+use gpui_kit::component::ActiveTheme as _;
 use gpui_kit::component::menu::PopupMenu;
 use gpui_kit::component::tooltip::Tooltip;
 use gpui_kit::{
-    AnyElement, AssetSource, Context, Decorations, Div, EntityId, EventEmitter, FontWeight, Hsla,
+    AnyElement, App, AssetSource, Context, Decorations, Div, EntityId, EventEmitter, Font, FontWeight, Hsla,
     InteractiveElement as _, IntoElement, MouseButton, MouseDownEvent, MouseMoveEvent, ParentElement as _, Pixels,
     Render, SharedString, Stateful, StatefulInteractiveElement as _, Styled as _, Window, WindowButton,
     WindowButtonLayout, WindowControlArea, WindowControls, div, prelude::FluentBuilder as _, px, svg,
@@ -55,6 +56,7 @@ use uuid::Uuid;
 use crate::app_menu::AppMenu;
 use crate::chrome::button::Button as ChromeButton;
 use crate::chrome::{self, DIM_ALPHA, DIVIDER_ALPHA};
+use crate::fitted_text::fitted;
 use crate::interface_glyph;
 use crate::state::{AppState, Poster, post};
 
@@ -80,6 +82,9 @@ const PILL_HALF_NORMAL: Pixels = px(22.);
 const PILL_HALF_COMPACT: Pixels = px(20.);
 const PILL_GLYPH: Pixels = px(14.);
 const PILL_TRAILING: Pixels = px(14.);
+/// The text sizes of the title's two lines.
+const TITLE_SIZE: f32 = 13.;
+const SUBTITLE_SIZE: f32 = 11.;
 /// The remote host's widest (upstream's `RemoteHostTextLayout.ceiling`).
 const HOST_CEILING: Pixels = px(240.);
 /// A window control's square.
@@ -511,6 +516,25 @@ pub fn middle_ellipsis(host: &str, limit: usize) -> String {
     format!("{start}…{end}")
 }
 
+/// `composition` with its long texts cut to what a line across the whole window can show.
+fn drawable(composition: TitlebarComposition, window: &Window, cx: &App) -> TitlebarComposition {
+    let width = f32::from(window.viewport_size().width);
+    let cut = |text: String, size, weight| {
+        let font = Font {
+            family: cx.theme().font_family.clone(),
+            weight,
+            ..window.text_style().font()
+        };
+        fitted(&text.into(), width, size, &font, window).to_string()
+    };
+    TitlebarComposition {
+        title: cut(composition.title, TITLE_SIZE, FontWeight::SEMIBOLD),
+        tail: cut(composition.tail, TITLE_SIZE, FontWeight::SEMIBOLD),
+        subtitle: cut(composition.subtitle, SUBTITLE_SIZE, FontWeight::NORMAL),
+        ..composition
+    }
+}
+
 /// The window's title bar.
 pub struct Titlebar {
     window: Uuid,
@@ -853,7 +877,7 @@ impl Titlebar {
         let subtitle = (!composition.subtitle.is_empty()).then(|| {
             div()
                 .id("titlebar-subtitle")
-                .text_size(px(11.))
+                .text_size(px(SUBTITLE_SIZE))
                 .text_color(dim)
                 .whitespace_nowrap()
                 .overflow_hidden()
@@ -868,7 +892,7 @@ impl Titlebar {
             .min_w(px(0.))
             .overflow_hidden()
             .gap(px(1.))
-            .text_size(px(13.))
+            .text_size(px(TITLE_SIZE))
             .text_color(ink)
             .child(
                 div()
@@ -1265,6 +1289,7 @@ impl Render for Titlebar {
             },
             _ => bar.model.label.clone(),
         };
+        let label = drawable(label, window, cx);
         let drawn = draws_controls(decorations);
         let leading = self.window_controls(controls(drawn, supported, layout, true), colors, window, cx);
         let trailing = self.window_controls(controls(drawn, supported, layout, false), colors, window, cx);

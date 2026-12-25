@@ -45,6 +45,7 @@ use super::{
     Sidebar, SidebarRow, context, empty_search_hint,
 };
 use super::{info, menu, progress};
+use crate::fitted_text::{fitted, visible_range};
 use crate::interface_glyph;
 use crate::row_icon::{self, Glyph, SLOT};
 use crate::status_glyph;
@@ -419,7 +420,13 @@ impl Sidebar {
         let workspace = row.is_workspace();
         let font = self.name_font(workspace, window, cx);
         let label: SharedString = row.label.clone().into();
-        let truncated = text_width(window, &label, self.look.font_size, font.clone()) > available;
+        let shown = fitted(&label, available, self.look.font_size, &font, window);
+        let truncated = shown != label || text_width(window, &shown, self.look.font_size, font.clone()) > available;
+        let matched = row
+            .search
+            .matched
+            .clone()
+            .and_then(|range| visible_range(range, &label, &shown));
         let row_id = if workspace { "workspace-row" } else { "session-row" };
         // a companion's name is the row's value, so its role goes in the label (upstream's accessibility label)
         let companion = matches!(row.group(), RowGroup::Companion { .. });
@@ -447,8 +454,8 @@ impl Sidebar {
             .text_ellipsis()
             .font(font)
             .text_color(ink)
-            .child(match row.search.matched.clone() {
-                Some(range) => StyledText::new(label.clone())
+            .child(match matched {
+                Some(range) => StyledText::new(shown)
                     .with_highlights([(
                         range,
                         HighlightStyle {
@@ -457,7 +464,7 @@ impl Sidebar {
                         },
                     )])
                     .into_any_element(),
-                None => label.clone().into_any_element(),
+                None => shown.into_any_element(),
             })
             .when_some(tooltip, |name, text| {
                 name.tooltip(move |window, cx| Tooltip::new(text.clone()).build(window, cx))

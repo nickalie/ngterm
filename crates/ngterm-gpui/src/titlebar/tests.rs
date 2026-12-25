@@ -674,6 +674,28 @@ fn a_remote_hosts_title_names_the_host_and_the_compact_bar_its_context(cx: &mut 
     assert_eq!(row.size.height, COMPACT_HEIGHT);
 }
 
+#[gpui_kit::test]
+fn only_a_text_longer_than_the_window_is_cut_for_drawing(cx: &mut gpui_kit::TestAppContext) {
+    let cx = cx.add_empty_window();
+    let long = "漢".repeat(1000);
+    let whole = TitlebarComposition {
+        title: long.clone(),
+        host: Some("me@host".to_owned()),
+        tail: " · context".to_owned(),
+        subtitle: long.clone(),
+        ..TitlebarComposition::default()
+    };
+    let drawn = cx.update(|window, cx| {
+        gpui_kit::init(cx);
+        drawable(whole.clone(), window, cx)
+    });
+    for text in [&drawn.title, &drawn.subtitle] {
+        let start = text.strip_suffix('…').expect("a cut text ends in an ellipsis");
+        assert!(long.starts_with(start) && start.len() < long.len());
+    }
+    assert_eq!((drawn.host, drawn.tail), (whole.host, whole.tail));
+}
+
 /// A row attached from an agterm Mac shows the destination with an `agterm` badge beside it, whose tooltip says what
 /// that Mac lacks; an ngterm row has none.
 #[gpui_kit::test]
