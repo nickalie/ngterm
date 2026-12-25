@@ -299,6 +299,7 @@ def test_linux_adapters_draw_headless_by_default(
     monkeypatch.setenv("DISPLAY", ":0")
     monkeypatch.setenv("GDK_BACKEND", "x11")
     monkeypatch.setenv("DBUS_SESSION_BUS_ADDRESS", "unix:path=/run/user/7/bus")
+    monkeypatch.setenv("DBUS_SYSTEM_BUS_ADDRESS", "unix:path=/run/dbus/system_bus_socket")
     monkeypatch.setenv("AT_SPI_BUS_ADDRESS", "unix:path=/run/user/7/at-spi/bus")
     adapter = adapter_class(tmp_path / "fake-app")
     assert adapter.headless
@@ -306,6 +307,7 @@ def test_linux_adapters_draw_headless_by_default(
     assert env["WAYLAND_DISPLAY"] == str(tmp_path / "run" / "wayland-0")
     assert "DISPLAY" not in env and env["GDK_BACKEND"] == "wayland"
     assert env["DBUS_SESSION_BUS_ADDRESS"] == f"unix:path={tmp_path / 'run' / 'bus'}"
+    assert env["DBUS_SYSTEM_BUS_ADDRESS"] == f"unix:path={tmp_path / 'run' / 'no-system-bus'}"
     assert "AT_SPI_BUS_ADDRESS" not in env
     check_launch_env(
         env, tmp_path, needs_app_id=True, needs_runtime_dir=True, headless=True, prefix=adapter_class.env_prefix

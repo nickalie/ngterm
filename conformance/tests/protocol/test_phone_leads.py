@@ -28,9 +28,12 @@ PRESENTATION_VERSION = 1
 OVER_SSH = 30.0
 KINDS = ["status", "context", "layout", "lead.report", "pending.snapshot", "offer.id", "ended"]
 PHONE_KINDS = [*KINDS, "asks.only", "appearance"]
+PICK_KINDS = ["job.token", "pick.request", "pick.resolve", "pick.rejected", "pick.dismiss"]
+# only `asks.only` keeps a pick from this phone
+PICKING_PHONE_KINDS = [*PHONE_KINDS, *PICK_KINDS]
 YES = [{"id": "yes", "label": "Yes"}]
 ITEMS = [{"id": "a", "label": "Alpha"}]
-PRESENTER_KINDS = [*KINDS, "lead.device", "job.token", "pick.request", "pick.resolve", "pick.rejected", "pick.dismiss"]
+PRESENTER_KINDS = [*KINDS, "lead.device", *PICK_KINDS]
 
 
 def _instance(adapter, **settings: Any) -> Iterator[Ctl]:
@@ -129,6 +132,9 @@ def test_a_leader_with_an_unknown_device_name_leads_with_no_name(live, device):
         with watcher, phone:
             _report(phone, gen, [pane])
             assert "device" not in _left(live.tree(), sid)
+            ask_id = assert_ok(live.request("ask.open", sid, title="Proceed?", buttons=YES))["id"]
+            assert wait_frame(phone.read, "ask.request", phone.send)["ask"]["id"] == ask_id, "the viewer leads"
+            assert_ok(live.request("ask.cancel", ask_id))
             assert_ok(live.request("session.context", sid, mode="set", text="after the report"))
             frames = frames_before_context(watcher, "after the report")
             assert "lead.device" not in {frame["kind"] for frame in frames}, frames
@@ -161,7 +167,7 @@ def test_an_attached_row_names_the_phone_that_leads_its_pane_at_the_origin(remot
 @pytest.mark.covers("live.present", "ask.open", "pick.open", "session.overlay.open", streams=("live.present",))
 def test_a_viewer_that_takes_only_asks_gets_the_ask_and_no_overlay_or_pick(live):
     with _followed_session(live) as (sid, pane):
-        phone, gen, _ = _viewer(live, sid, PHONE_KINDS, device="iphone")
+        phone, gen, _ = _viewer(live, sid, PICKING_PHONE_KINDS, device="iphone")
         with phone:
             _report(phone, gen, [pane])
             assert "remote" not in _left(live.tree(), sid)
@@ -196,12 +202,12 @@ def test_an_open_ask_moves_to_the_phone_and_comes_home_when_its_link_breaks_and_
         assert "remote" not in find_session(live.tree(), sid)["ask"]
         offers = []
         for turn in range(2):
-            phone, gen, _ = _viewer(live, sid, PHONE_KINDS, device="iphone")
+            phone, gen, _ = _viewer(live, sid, PICKING_PHONE_KINDS, device="iphone")
             with phone:
                 phone.send({"kind": "lead.report", "gen": gen, "rev": 1, "lead": {"leaders": [pane]}})
                 asked = wait_frame(phone.read, "ask.request", phone.send)["ask"]
                 assert asked["id"] == ask_id, asked
-                offers.append((asked["owner"], asked["offer"]))
+                offers.append(asked["offer"])
                 assert _ask_frames(phone, live, sid, f"after the ask {turn}") == [], "the phone gets the ask one time"
                 session = find_session(live.tree(), sid)
                 assert session["ask"].get("remote") is True and session["pick"] == {"id": pick_id}, session
@@ -221,13 +227,13 @@ def test_an_ask_moves_between_two_phones_and_only_the_one_that_holds_it_answers(
             _report(first, first_gen, [pane])
             ask_id = assert_ok(live.request("ask.open", sid, title="Proceed?", buttons=YES))["id"]
             handed = wait_frame(first.read, "ask.request", first.send)["ask"]
-            second, second_gen, _ = _viewer(live, sid, PHONE_KINDS, device="android")
+            second, second_gen, _ = _viewer(live, sid, PHONE_KINDS)
             with second:
                 second.send({"kind": "lead.report", "gen": second_gen, "rev": 1, "lead": {"leaders": [pane]}})
                 moved = wait_frame(second.read, "ask.request", second.send)["ask"]
                 assert moved["id"] == ask_id and moved["offer"] != handed["offer"], (handed, moved)
                 wait_frame(first.read, "ask.dismiss", first.send)
-                live.wait_tree(lambda tree: _left(tree, sid).get("device") == "android")
+                live.wait_tree(lambda tree: "device" not in _left(tree, sid))
                 for phone, gen, ask in ((first, first_gen, handed), (second, second_gen, moved)):
                     assert assert_ok(live.request("ask.result", ask_id))["ask"] == {"result": "pending"}
                     answer = {"id": ask_id, "owner": ask["owner"], "offer": ask["offer"], "button": "yes"}

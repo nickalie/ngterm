@@ -701,8 +701,8 @@ def test_the_viewer_reports_that_its_machine_is_in_use(viewer, vcli, view_taker)
     def views():
         return [f["view"] for f in view_taker.received(build["id"]) if f["kind"] == "view.report"]
 
-    # the headless desktop of a test run has no lock and no idle time, so the machine reads as in use; the report
-    # repeats while it is
+    # a headless Linux instance has no system bus, thus no logind that tells of a lock or an idle time, and the machine
+    # reads as in use; the report repeats while it is
     wait_until(lambda: len(views()) > 1, timeout=30)
     assert all(view["inUse"] is True for view in views()), views()
     wait_until(lambda: views()[-1]["panes"] == [pane], timeout=30)

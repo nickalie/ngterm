@@ -457,7 +457,8 @@ def isolated_runtime_env(
 
     Wayland accepts an absolute `WAYLAND_DISPLAY`; D-Bus (and through it the AT-SPI bus) takes an explicit
     address. X11 and an inherited `XAUTHORITY` are absolute already. `headless` points Wayland and D-Bus at the
-    instance's own weston and bus instead and drops X11, so nothing it starts falls back to the user's Xwayland.
+    instance's own weston and session bus instead, gives it no system bus and drops X11, so nothing it starts falls
+    back to the user's Xwayland.
     """
     parent_runtime = parent.get("XDG_RUNTIME_DIR")
     env["XDG_RUNTIME_DIR"] = runtime_dir
@@ -467,6 +468,8 @@ def isolated_runtime_env(
         env["GDK_BACKEND"] = "wayland"
         env.pop("DISPLAY", None)
         env["DBUS_SESSION_BUS_ADDRESS"] = f"unix:path={os.path.join(runtime_dir, DBUS_SOCKET)}"
+        # no bus listens there: the host's logind would tell the app of the user's lock and idle time
+        env["DBUS_SYSTEM_BUS_ADDRESS"] = f"unix:path={os.path.join(runtime_dir, 'no-system-bus')}"
         env.pop("AT_SPI_BUS_ADDRESS", None)  # an AT-SPI client would reach the user's bus directly
         return
     if not os.path.isabs(display):
