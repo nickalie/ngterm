@@ -153,6 +153,18 @@ fn a_refused_query_gives_what_sshd_said_before_its_usage() {
     assert_eq!(diagnostic("usage: sshd\n"), None);
 }
 
+#[cfg(unix)]
+#[test]
+fn a_shell_reads_the_query_for_the_administrator_as_sshds_own_arguments() {
+    let identity = HostIdentity::new(r"CORP\jane", "/home/me", "/etc/ssh").serving(None, Some("/my ssh/it's"));
+    let script = format!("printf '%s\\n' {}", identity.matched_query(Some("::1"), 22));
+    let output = std::process::Command::new("sh").args(["-c", &script]).output().unwrap();
+    assert_eq!(
+        String::from_utf8(output.stdout).unwrap(),
+        "sshd\n-f\n/my ssh/it's\n-G\n-T\n-C\nuser=CORP\\jane,lport=22,laddr=::1\n"
+    );
+}
+
 #[test]
 fn a_keys_file_that_sshd_does_not_read_is_refused() {
     let identity = Host::new().identity();

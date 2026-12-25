@@ -143,8 +143,9 @@ impl HostIdentity {
             let remedy = if unreadable {
                 let query = self.matched_query(Some(address), port);
                 format!(
-                    "; run `{query}` with administrator rights, write what it prints to a file, and name that file with \
-                     --sshd-config"
+                    "; run `{query}` with administrator rights and write what it prints to a file. Then run phone pair \
+                     again with the same --address if you gave one, --port {port}, and that file as --sshd-config. Make a \
+                     new file for another address or port, and after each change of sshd's config"
                 )
             } else {
                 String::new()

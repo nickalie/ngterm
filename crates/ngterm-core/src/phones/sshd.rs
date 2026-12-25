@@ -86,7 +86,8 @@ pub fn check_program(path: &str) -> Result<(), String> {
     Ok(())
 }
 
-/// Refuses a `path` that cannot be an sshd's config.
+/// Refuses a `path` that cannot be an sshd's config. An empty file is what a failed `sshd -G > FILE` leaves, and sshd
+/// would answer for it with its defaults.
 ///
 /// # Errors
 ///
@@ -96,6 +97,7 @@ pub fn check_config(path: &str) -> Result<(), String> {
         return Err("the sshd config must be an absolute path".to_owned());
     }
     match std::fs::read(path) {
+        Ok(bytes) if bytes.trim_ascii().is_empty() => Err(format!("{path} is empty")),
         Ok(_) => Ok(()),
         Err(_) => Err(format!("{path} cannot be read")),
     }
@@ -189,6 +191,7 @@ mod tests {
                 "the sshd config must be an absolute path".to_owned(),
             ),
             (program, &absent, "", format!("{absent} cannot be read")),
+            (program, &files.plain, "", format!("{} is empty", files.plain)),
             (program, "", "0", "the port must be 1 to 65535".to_owned()),
             (program, "", "65536", "the port must be 1 to 65535".to_owned()),
             (program, "", "22a", "the port must be 1 to 65535".to_owned()),

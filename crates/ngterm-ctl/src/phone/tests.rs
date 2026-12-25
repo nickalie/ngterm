@@ -680,8 +680,9 @@ fn no_code_shows_where_its_login_could_do_more_or_a_phone_could_not_log_in() {
         }),
         "no pairing code: sshd did not report me's settings for port 2222, which pairing needs to confirm the code's \
          login can run only its own command: /etc/ssh/sshd_config.d/50-cloud-init.conf: Permission denied; run `sshd -G \
-         -T -C user=me,lport=2222` with administrator rights, write what it prints to a file, and name that file with \
-         --sshd-config"
+         -T -C user=me,lport=2222` with administrator rights and write what it prints to a file. Then run phone pair \
+         again with the same --address if you gave one, --port 2222, and that file as --sshd-config. Make a new file \
+         for another address or port, and after each change of sshd's config"
     );
     assert_eq!(
         host.refusal(Sshd {
@@ -757,7 +758,7 @@ fn the_named_sshd_and_config_give_the_policy() {
     let host = Host::new();
     let path = |name: &str| -> PathBuf { host.root.path().join(name) };
     ngterm_host::fakes::write_executable(&path("sshd"), "").unwrap();
-    std::fs::write(path("sshd_config"), "").unwrap();
+    std::fs::write(path("sshd_config"), "Port 2222\n").unwrap();
     let (program, config) = (
         path("sshd").display().to_string(),
         path("sshd_config").display().to_string(),

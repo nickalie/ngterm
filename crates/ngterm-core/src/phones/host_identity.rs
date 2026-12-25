@@ -14,6 +14,7 @@ use sha2::{Digest as _, Sha256};
 use super::code::{PairingCode, is_dialable};
 use super::sshd::is_executable;
 use super::wire::typed_blob;
+use crate::command_restore::shell_quoted_line;
 use crate::paths::Env;
 use crate::remote::tree::{ProcessRemoteRunner, RemoteCommandResult, RemoteCommandRunner as _};
 
@@ -182,9 +183,23 @@ impl HostIdentity {
         self.query(&["-G", "-T", "-C", &self.connection(address, port)])
     }
 
-    /// The command line of [`Self::matched_config`], for somebody who can read what this user cannot.
+    /// The command line of [`Self::matched_config`] for the shell of somebody who can read what this user cannot.
     pub(super) fn matched_query(&self, address: Option<&str>, port: u16) -> String {
+        let plain = |word: &str| {
+            word.chars()
+                .all(|c| c.is_ascii_alphanumeric() || "_@%+=:,./-".contains(c))
+        };
         self.sshd_argv(&["-G", "-T", "-C", &self.connection(address, port)])
+            .into_iter()
+            .map(|word| {
+                // cmd.exe reads no single quotes
+                if cfg!(windows) || plain(word) {
+                    word.to_owned()
+                } else {
+                    shell_quoted_line(&[word])
+                }
+            })
+            .collect::<Vec<_>>()
             .join(" ")
     }
 
