@@ -90,7 +90,7 @@ impl StreamBridge {
         let (Ok(input), Ok(output)) = (self.input.try_clone(), self.output.try_clone()) else {
             return;
         };
-        // either side ending wakes the other: the shutdown alone does not reliably end the socket side's read on macOS
+        // the shutdown alone does not reliably end the socket side's read on macOS, so the input's end also wakes it
         let Ok(wake) = ReadWake::new() else {
             return;
         };
@@ -310,6 +310,7 @@ mod windows {
 #[cfg(test)]
 mod tests {
     use std::io::{BufRead, Read};
+    use std::sync::mpsc;
     use std::time::Duration;
 
     use ngterm_proto::Command;
@@ -402,6 +403,15 @@ mod tests {
         drop(viewer_in);
     }
 
+    /// Makes `pipe` hold 64 KiB, which is not the default where pages are larger than 4 KiB.
+    #[cfg(target_os = "linux")]
+    fn hold_64_kib(pipe: &io::PipeWriter) {
+        use std::os::fd::AsRawFd as _;
+        // SAFETY: the descriptor is the pipe's, borrowed for the call, which takes an integer.
+        let size = unsafe { libc::fcntl(pipe.as_raw_fd(), libc::F_SETPIPE_SZ, 64 * 1024) };
+        assert_eq!(size, 64 * 1024, "{}", io::Error::last_os_error());
+    }
+
     /// The app ends the stream while the viewer still writes: the bridge is held in a write to a full output, with the
     /// app's last frame unread in the socket, when the app refuses the viewer's frame.
     #[test]
@@ -414,7 +424,9 @@ mod tests {
             bridge,
             _ends: ends,
         } = rig();
-        let (closed, app_closed) = std::sync::mpsc::channel();
+        #[cfg(target_os = "linux")]
+        hold_64_kib(&ends.1);
+        let (closed, app_closed) = mpsc::channel();
         let app_side = thread::spawn(move || {
             app_line(&app);
             client::send_all(&app, b"{\"ok\":true}\n").unwrap();
@@ -429,9 +441,10 @@ mod tests {
             drop((bridge, ends));
         });
         let mut seen = Vec::new();
-        while app_closed.recv_timeout(Duration::from_millis(20)).is_err() {
+        while app_closed.recv_timeout(Duration::from_millis(20)) == Err(mpsc::RecvTimeoutError::Timeout) {
             let mut chunk = [0_u8; 4096];
             let count = viewer_out.get_mut().read(&mut chunk).unwrap();
+            assert!(count > 0, "the bridge ended before the app closed the stream");
             seen.extend_from_slice(&chunk[..count]);
         }
         viewer_in.write_all(b"{\"kind\":\"ping\"}\n").unwrap();
