@@ -1768,22 +1768,35 @@ fn the_workspace_weight_picker_persists_and_medium_removes_the_key(cx: &mut Test
     assert_eq!(h.item(cx, id), Some(Shown::Row(Some(2))));
 }
 
+/// `id`'s picker, which must start after the end of its row's label.
+fn picker_after_its_label(cx: &mut VisualTestContext, id: &'static str) -> Bounds<Pixels> {
+    let label = bounds(cx, Box::leak(format!("{id}-label").into_boxed_str()));
+    let picker = bounds(cx, id);
+    assert!(
+        label.size.width > px(0.) && picker.origin.x >= label.right(),
+        "{id} starts after its label: {picker:?}, label {label:?}"
+    );
+    picker
+}
+
 /// A long font or theme name truncates in its paired half: the row's label stays whole and the picker stays inside
-/// its half, short of the divider.
+/// its half, between the label and the divider.
 #[gpui_kit::test]
 fn a_long_picker_value_truncates_inside_its_half(cx: &mut TestAppContext) {
     let long = "An Unusually Long Monospaced Family Name Indeed";
     let settings = AppSettings {
         font_family: Some(long.to_owned()),
         theme: Some(format!("{long} Theme")),
+        dark_theme: Some(format!("{long} Dark Theme")),
+        follow_system_appearance: Some(true),
         ..AppSettings::default()
     };
     let (mut h, cx) = harness(cx, settings);
     h.tab(cx, Tab::Appearance);
     let page = bounds(cx, "settings-page");
     let half = page.origin.x + page.size.width / 2.0;
-    for id in ["settings-font-family", "settings-theme"] {
-        let picker = bounds(cx, id);
+    for id in ["settings-font-family", "settings-theme", "settings-theme-dark"] {
+        let picker = picker_after_its_label(cx, id);
         assert!(
             picker.right() < half,
             "{id} stays in its half: {picker:?}, page {page:?}"
@@ -1793,6 +1806,54 @@ fn a_long_picker_value_truncates_inside_its_half(cx: &mut TestAppContext) {
     let font_size = bounds(cx, "settings-font-size");
     assert_eq!(bounds(cx, "settings-font-family").center().y, font_size.center().y);
     assert_appearance_fits(&mut h, cx, "long names");
+}
+
+/// A short value's picker is as wide as its value and ends where a long one does.
+#[gpui_kit::test]
+fn a_short_picker_value_keeps_its_width_at_the_end_of_its_half(cx: &mut TestAppContext) {
+    let (mut h, cx) = harness(cx, AppSettings::default());
+    h.tab(cx, Tab::Appearance);
+    let short = picker_after_its_label(cx, "settings-font-family");
+    h.state
+        .core
+        .change_settings(SettingsChange::Appearance(AppearanceChange::FontFamily(Some(
+            "An Unusually Long Monospaced Family Name Indeed".to_owned(),
+        ))));
+    h.settle(cx);
+    let long = picker_after_its_label(cx, "settings-font-family");
+    assert!(short.size.width < long.size.width, "{short:?} {long:?}");
+    assert_eq!(short.right(), long.right());
+}
+
+/// Every other page's pickers use the same row, so none covers its label, not even one of an unavailable layout's long
+/// id in a row of its own.
+#[gpui_kit::test]
+fn no_picker_covers_its_label_on_any_page(cx: &mut TestAppContext) {
+    let settings = AppSettings {
+        terminal_input_source: Some("com.example.keylayout.".to_owned() + &"LongLayoutName".repeat(12)),
+        ..AppSettings::default()
+    };
+    let (mut h, cx) = harness(cx, settings);
+    let mut seen = 0;
+    for tab in Tab::ALL {
+        h.tab(cx, tab);
+        let page = bounds(cx, "settings-page");
+        let ids: Vec<String> = h.view.read_with(cx, |view, _| {
+            view.sections()
+                .iter()
+                .flat_map(Section::rows)
+                .filter(|item| matches!(item.control, Control::Picker(_)))
+                .map(|item| item.id.clone())
+                .collect()
+        });
+        for id in ids {
+            let id: &'static str = Box::leak(id.into_boxed_str());
+            let picker = picker_after_its_label(cx, id);
+            assert!(picker.right() < page.right(), "{id} stays on the page: {picker:?}");
+            seen += 1;
+        }
+    }
+    assert!(seen > 10, "the pages hold their pickers: {seen}");
 }
 
 /// The upstream Interface layout keeps the row toggles, the info picker and the multi-window toggle on screen

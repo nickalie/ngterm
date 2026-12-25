@@ -360,7 +360,12 @@ fn row(item: Item, view: &SettingsView, look: &Look) -> AnyElement {
             .min_w(px(0.))
             .flex()
             .justify_end()
-            .child(picker_button(&id, name, picker, enabled, look))
+            // the menu's own frame around the button never shrinks below its content, so this one does
+            .child(
+                div()
+                    .min_w(px(0.))
+                    .child(picker_button(&id, name, picker, enabled, look)),
+            )
             .into_any_element(),
         Control::Stepper { value, range, set } => stepper((&id, name), value, &range, enabled, &set, look),
         Control::Slider { key, value, readout } => slider(view, (key, value), name, readout, enabled, look),
