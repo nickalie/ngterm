@@ -5,6 +5,10 @@
 //! `ngtermctl live present` runs it on the origin under the viewer's ssh, so the output is what the viewer parses:
 //! only frames are ever written to it.
 //!
+//! An app that ends the stream refuses what the viewer still sends, with its last frames (`ended`) unread in the
+//! socket. A refused write thus stops only the reads of the input: the socket side copies what the app left and ends
+//! at its end, as upstream's does.
+//!
 //! On Unix the side reading the input waits in `poll` on it and on a cancel pipe, which the socket side ending
 //! wakes. Windows has no `poll` for pipes or consoles: the input is read on a thread of its own, which the socket
 //! side ending stops with `CancelSynchronousIo`. A console on either end is put in VT mode for the bridge's life
@@ -95,7 +99,8 @@ impl StreamBridge {
             let upstream = thread::Builder::new()
                 .name("ngtermctl.stream.upstream".to_owned())
                 .spawn_scoped(scope, || {
-                    if copy_until_woken(&wake, &input, |bytes| client::send_all(socket, bytes).is_ok()) {
+                    let end = copy_until_woken(&wake, &input, |bytes| client::send_all(socket, bytes).is_ok());
+                    if end == CopyEnd::Source {
                         let _ = socket.shutdown(Shutdown::Both);
                         wake.wake();
                     }
@@ -122,20 +127,30 @@ fn stdio_file(stream: &impl std::os::windows::io::AsHandle) -> io::Result<File> 
     stream.as_handle().try_clone_to_owned().map(File::from)
 }
 
-/// Hands what `source` reads to `sink` until `source` ends or fails or `sink` refuses, which returns `true`, or `wake`
-/// is woken, which returns `false`.
+/// What ended a [`copy_until_woken`].
 #[cfg(unix)]
-fn copy_until_woken(wake: &ReadWake, source: impl Source + Copy, mut sink: impl FnMut(&[u8]) -> bool) -> bool {
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum CopyEnd {
+    /// The source ended or failed.
+    Source,
+    /// The sink refused what was read.
+    Sink,
+    Woken,
+}
+
+/// Hands what `source` reads to `sink` until either ends or `wake` is woken.
+#[cfg(unix)]
+fn copy_until_woken(wake: &ReadWake, source: impl Source + Copy, mut sink: impl FnMut(&[u8]) -> bool) -> CopyEnd {
     let mut chunk = vec![0_u8; CHUNK_BYTES];
     loop {
         let count = match wake.read(source, &mut chunk) {
             Err(error) if error.kind() == ErrorKind::Interrupted => continue,
-            Ok(0) => return !wake.is_woken(),
+            Ok(0) if wake.is_woken() => return CopyEnd::Woken,
+            Ok(0) | Err(_) => return CopyEnd::Source,
             Ok(count) => count,
-            Err(_) => return true,
         };
         if !sink(&chunk[..count]) {
-            return true;
+            return CopyEnd::Sink;
         }
     }
 }
@@ -183,8 +198,8 @@ impl StreamBridge {
     }
 }
 
-/// Copies `source` to the socket until `source` ends, which shuts the socket down, or `stop` is set, which just
-/// stops; a read the stop cancelled ends it too.
+/// Copies `source` to the socket until `source` ends, which shuts the socket down, or the socket refuses a write or
+/// `stop` is set, which just stop; a read the stop cancelled ends it too.
 #[cfg(windows)]
 fn copy_until_stopped(mut source: File, socket: &Connection, stop: &std::sync::atomic::AtomicBool) {
     use std::sync::atomic::Ordering;
@@ -198,8 +213,11 @@ fn copy_until_stopped(mut source: File, socket: &Connection, stop: &std::sync::a
         if stop.load(Ordering::SeqCst) {
             return;
         }
-        if count == 0 || client::send_all(socket, &chunk[..count]).is_err() {
+        if count == 0 {
             let _ = socket.shutdown(Shutdown::Both);
+            return;
+        }
+        if client::send_all(socket, &chunk[..count]).is_err() {
             return;
         }
     }
@@ -381,6 +399,52 @@ mod tests {
         assert_eq!(from_viewer, "{\"kind\":\"ack\"}\n");
         // the app hanging up ends the bridge even though stdin stays open
         pumping.join().unwrap();
+        drop(viewer_in);
+    }
+
+    /// The app ends the stream while the viewer still writes: the bridge is held in a write to a full output, with the
+    /// app's last frame unread in the socket, when the app refuses the viewer's frame.
+    #[test]
+    fn a_frame_the_closed_app_refuses_does_not_lose_the_apps_last_frame() {
+        const LAST: &[u8] = b"{\"kind\":\"ended\"}\n";
+        let Rig {
+            app,
+            mut viewer_in,
+            mut viewer_out,
+            bridge,
+            _ends: ends,
+        } = rig();
+        let (closed, app_closed) = std::sync::mpsc::channel();
+        let app_side = thread::spawn(move || {
+            app_line(&app);
+            client::send_all(&app, b"{\"ok\":true}\n").unwrap();
+            client::send_all(&app, &vec![b'x'; 256 * 1024]).unwrap();
+            client::send_all(&app, LAST).unwrap();
+            drop(app);
+            closed.send(()).unwrap();
+        });
+        bridge.open(&present()).unwrap();
+        let pumping = thread::spawn(move || {
+            bridge.pump();
+            drop((bridge, ends));
+        });
+        let mut seen = Vec::new();
+        while app_closed.recv_timeout(Duration::from_millis(20)).is_err() {
+            let mut chunk = [0_u8; 4096];
+            let count = viewer_out.get_mut().read(&mut chunk).unwrap();
+            seen.extend_from_slice(&chunk[..count]);
+        }
+        viewer_in.write_all(b"{\"kind\":\"ping\"}\n").unwrap();
+        // the refusal shows nowhere outside the bridge
+        thread::sleep(Duration::from_millis(200));
+        viewer_out.read_to_end(&mut seen).unwrap();
+        assert!(
+            seen.ends_with(LAST),
+            "the last frame was lost after {} bytes",
+            seen.len()
+        );
+        pumping.join().unwrap();
+        app_side.join().unwrap();
         drop(viewer_in);
     }
 
