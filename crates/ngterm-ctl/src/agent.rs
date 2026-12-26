@@ -26,8 +26,11 @@ mod interrupted;
 mod mail;
 mod options;
 mod process;
+mod question;
 mod rerun;
 mod upload;
+
+pub use question::AgentQuestion;
 
 use std::io::{self, IsTerminal, Read};
 use std::path::Path;

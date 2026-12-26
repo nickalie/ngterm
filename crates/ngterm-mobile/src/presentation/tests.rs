@@ -418,6 +418,7 @@ fn the_snapshot_connects_and_its_status_is_no_change() {
             }),
             mail: None,
             lead_devices: None,
+            held_panes: None,
             appearance: None,
             companions: None,
         };

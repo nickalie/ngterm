@@ -386,6 +386,8 @@ pub struct Shared {
     live: Cell<bool>,
     /// While set, a key press runs this instead of reaching the program (a lead cover, a held exit).
     key_hold: RefCell<Option<KeyHold>>,
+    /// Hands back the agent's question that waits on the phones, on the first key ([`Self::hand_back_question`]).
+    question_hold: RefCell<Option<KeyHold>>,
     /// A paste's files or image are being copied: another paste is refused meanwhile.
     paste_copying: Cell<bool>,
     /// How each `session.paste` of this terminal stands.
@@ -770,6 +772,25 @@ impl Shared {
         }
     }
 
+    /// While `hold` is set, the pane holds an agent's question for the phones, and the next key runs `hold`.
+    pub fn hold_question(&self, hold: Option<KeyHold>) {
+        *self.question_hold.borrow_mut() = hold;
+    }
+
+    pub(super) fn holds_question(&self) -> bool {
+        self.question_hold.borrow().is_some()
+    }
+
+    /// The user typed in the pane: the question it holds goes back to its agent, and that input is consumed (`true`).
+    /// Sent on, an Esc would decline the question before the agent draws it.
+    pub(super) fn hand_back_question(&self) -> bool {
+        let hold = self.question_hold.borrow_mut().take();
+        hold.is_some_and(|hold| {
+            hold();
+            true
+        })
+    }
+
     /// Wakes the pump: the queued work runs and the views redraw.
     pub fn poke(&self) {
         let _ = self.wake.try_send(());
@@ -1008,6 +1029,7 @@ impl Terminal {
             ask: RefCell::new(ask),
             live: Cell::new(live),
             key_hold: RefCell::new(None),
+            question_hold: RefCell::new(None),
             paste_copying: Cell::new(false),
             paste_tickets: RefCell::new(paste::Tickets::default()),
             paste_sink: RefCell::new(None),

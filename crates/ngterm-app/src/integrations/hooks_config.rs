@@ -17,7 +17,8 @@ pub const CODEX_WRAPPER_NAME: &str = "ngterm-codex-status.sh";
 /// the firing agent owns the pane, then delegates to the generic wrapper.
 pub const CLAUDE_WRAPPER_NAME: &str = "ngterm-claude-status.sh";
 
-/// The adapter behind Claude Code's `AskUserQuestion` hook, installed but not registered yet.
+/// The adapter behind Claude Code's `AskUserQuestion` hook, which gives the question to a paired phone while nobody is at
+/// a computer.
 pub const CLAUDE_QUESTION_NAME: &str = "ngterm-claude-question.sh";
 
 /// The restore adapter (an ngterm extension beyond upstream, which ships it only as a cookbook recipe), wired to Claude
@@ -40,6 +41,7 @@ pub const WINDOWS_WRAPPER_NAME: &str = "ngterm-agent-status.ps1";
 pub const WINDOWS_CLAUDE_WRAPPER_NAME: &str = "ngterm-claude-status.ps1";
 pub const WINDOWS_RESTORE_WRAPPER_NAME: &str = "ngterm-agent-restore.ps1";
 pub const WINDOWS_MAIL_WRAPPER_NAME: &str = "ngterm-agent-mail.ps1";
+pub const WINDOWS_CLAUDE_QUESTION_NAME: &str = "ngterm-claude-question.ps1";
 
 /// The Antigravity CLI (`agy`) adapter every generated agy hook command invokes, and its Windows form.
 pub const AGY_WRAPPER_NAME: &str = "ngterm-agy-status.sh";
@@ -100,6 +102,15 @@ impl HookForm {
         match self {
             Self::Posix => format!("{script_dir}/{MAIL_WRAPPER_NAME}"),
             Self::Windows => format!("{script_dir}/{WINDOWS_MAIL_WRAPPER_NAME}"),
+        }
+    }
+
+    /// The question adapter in `script_dir`.
+    #[must_use]
+    pub fn question_adapter(self, script_dir: &str) -> String {
+        match self {
+            Self::Posix => format!("{script_dir}/{CLAUDE_QUESTION_NAME}"),
+            Self::Windows => format!("{script_dir}/{WINDOWS_CLAUDE_QUESTION_NAME}"),
         }
     }
 
@@ -281,6 +292,13 @@ const CLAUDE_MAIL_HOOKS: [(&str, &str, bool); 3] = [
 /// `Stop`; until then mail waits for the agent's next tool or turn end.
 const MAIL_WAIT_TIMEOUT_SECONDS: u64 = 86_400;
 
+/// The Claude Code event and tool of the question adapter.
+const CLAUDE_QUESTION_HOOK: (&str, &str) = ("PreToolUse", "AskUserQuestion");
+
+/// How long Claude Code waits for the question adapter, in seconds. It must be longer than the exchange of
+/// `ngtermctl agent-question`, which must have the time to take its question back from the phone.
+pub const CLAUDE_QUESTION_TIMEOUT_SECONDS: u64 = 3600;
+
 /// The seconds the agent (Claude Code's and agy's POSIX forms, Codex) gives one generated status hook before it cancels
 /// it (upstream's `statusHookTimeout`); the agent's step goes ahead either way. Without it Claude Code and Codex wait
 /// 600 s on a stalled control socket.
@@ -399,6 +417,7 @@ pub fn merge_claude_settings_in(
     }
     changed |= merge_claude_restore_hooks(&mut hooks, form, script_dir);
     changed |= merge_claude_mail_hooks(&mut hooks, form, script_dir);
+    changed |= merge_claude_question_hook(&mut hooks, form, script_dir);
     if !changed {
         return Ok((existing.unwrap_or_default().to_owned(), false));
     }
@@ -509,6 +528,37 @@ fn merge_claude_mail_hooks(hooks: &mut Map<String, Value>, form: HookForm, scrip
         changed = true;
     }
     changed
+}
+
+/// Adds the question adapter's entry when none calls it, returning whether anything changed (upstream's
+/// `addClaudeQuestionHook`). The Windows form moves a POSIX form's stock entry onto the PowerShell script.
+fn merge_claude_question_hook(hooks: &mut Map<String, Value>, form: HookForm, script_dir: &str) -> bool {
+    let (event, tool) = CLAUDE_QUESTION_HOOK;
+    let adapter = form.question_adapter(script_dir);
+    let command = form.command(&adapter).trim_end().to_owned();
+    let entries = hooks.entry(event).or_insert_with(|| Value::Array(Vec::new()));
+    let Value::Array(entries) = entries else {
+        return false; // the shape was checked when the hooks were read
+    };
+    let mut moved = false;
+    if form == HookForm::Windows {
+        let posix = HookForm::Posix.command(&HookForm::Posix.question_adapter(script_dir));
+        for entry in entries.iter_mut() {
+            moved |= migrate_entry(entry, posix.trim_end(), &[""], &command);
+        }
+    }
+    if entries
+        .iter()
+        .any(|entry| entry_calls(entry, std::slice::from_ref(&adapter)))
+    {
+        return moved;
+    }
+    let mut entry = hook_entry(&command, "", Some(tool));
+    if let Some(hook) = entry.pointer_mut("/hooks/0").and_then(Value::as_object_mut) {
+        hook.insert("timeout".to_owned(), Value::from(CLAUDE_QUESTION_TIMEOUT_SECONDS));
+    }
+    entries.push(entry);
+    true
 }
 
 /// Appends the marker-guarded `source` line for the shell integration to a shell rc file (upstream's
@@ -1014,7 +1064,8 @@ fn claude_hooks_object(
     };
     let events = claude_hooks(writes_interrupt)
         .map(|(event, _, _)| event)
-        .chain(CLAUDE_RESTORE_HOOKS.iter().map(|(event, _)| *event));
+        .chain(CLAUDE_RESTORE_HOOKS.iter().map(|(event, _)| *event))
+        .chain([CLAUDE_QUESTION_HOOK.0]);
     for event in events {
         if let Some(entries) = hooks.get(event)
             && !is_array_of_objects(entries)

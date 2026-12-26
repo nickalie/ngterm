@@ -2122,6 +2122,62 @@ fn agy_subagent_cases() -> Vec<(&'static str, String, &'static str)> {
     ]
 }
 
+/// The PowerShell form of the question adapter reads the payload only when `ngtermctl phone list` names a phone, and its
+/// output is the CLI's.
+#[cfg(windows)]
+#[test]
+fn the_powershell_question_adapter_asks_ngterm_only_with_a_paired_phone() {
+    let stub = Stub::new();
+    let ctl = stub.path("question-ctl.ps1");
+    fs::write(
+        &ctl,
+        "if ($args[0] -eq 'phone') { Write-Output $env:PHONES; exit 0 }\r\n\
+         [IO.File]::WriteAllText((Join-Path $PSScriptRoot 'question-argv'), ($args -join \"`t\"))\r\n\
+         [IO.File]::WriteAllText((Join-Path $PSScriptRoot 'question-stdin'), (@($input) -join ''))\r\n\
+         Write-Output 'decision'\r\nexit 0\r\n",
+    )
+    .unwrap();
+    let payload = r#"{"tool_name":"AskUserQuestion","q":"я"}"#;
+    let input = stub.path("payload.json");
+    fs::write(&input, payload).unwrap();
+    for shell in powershells() {
+        let run = |phones: &str, pane: &str| {
+            let _ = fs::remove_file(stub.path("question-argv"));
+            let mut command = powershell_file(shell, &resources().join("ngterm-claude-question.ps1"), &[]);
+            scrub(&mut command);
+            let output = command
+                .stdin(fs::File::open(&input).unwrap())
+                .env("PHONES", phones)
+                .env("NGTERMCTL", &ctl)
+                .env("NGTERM_SESSION_ID", "S")
+                .env("NGTERM_PANE_ID", pane)
+                .env("NGTERM_SOCKET", SOCKET)
+                .output()
+                .unwrap();
+            assert!(output.status.success(), "{shell}: {output:?}");
+            let argv = fs::read_to_string(stub.path("question-argv")).unwrap_or_default();
+            (String::from_utf8(output.stdout).unwrap().trim_end().to_owned(), argv)
+        };
+        assert_eq!(
+            run("Pocket  paired 2026-12-01  1", "P"),
+            ("decision".to_owned(), format!("agent-question\t--socket\t{SOCKET}")),
+            "{shell}"
+        );
+        assert_eq!(
+            fs::read_to_string(stub.path("question-stdin")).unwrap(),
+            payload,
+            "{shell}"
+        );
+        for (phones, pane) in [("no phones", "P"), ("Pocket  paired 2026-12-01  1", "")] {
+            assert_eq!(
+                run(phones, pane),
+                (String::new(), String::new()),
+                "{shell}: {phones} {pane}"
+            );
+        }
+    }
+}
+
 /// The question adapter run in the pane's Claude Code under `chain` with `keys` as the home's `authorized_keys`: its
 /// calls of `ngtermctl`.
 #[cfg(unix)]

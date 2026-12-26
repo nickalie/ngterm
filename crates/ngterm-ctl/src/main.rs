@@ -123,6 +123,7 @@ enum Command {
     Clipboard(clipboard::Clipboard),
     Update(update::Update),
     Agent(agent::Agent),
+    AgentQuestion(agent::AgentQuestion),
     Version(version::Version),
 }
 
@@ -159,7 +160,7 @@ impl Command {
             Self::Question(command) => command.check(),
             Self::Remote(command) => command.check(),
             Self::Phone(command) => command.check(),
-            Self::Paste(_) | Self::Server(_) | Self::Clipboard(_) | Self::Version(_) => Ok(()),
+            Self::Paste(_) | Self::Server(_) | Self::Clipboard(_) | Self::AgentQuestion(_) | Self::Version(_) => Ok(()),
         }
     }
 
@@ -197,6 +198,10 @@ impl Command {
             Self::Clipboard(command) => command.execute(),
             Self::Update(command) => command.execute(env),
             Self::Agent(command) => command.execute(env),
+            Self::AgentQuestion(command) => {
+                command.execute(env);
+                Ok(())
+            }
             Self::Version(command) => command.run(env),
         }
     }

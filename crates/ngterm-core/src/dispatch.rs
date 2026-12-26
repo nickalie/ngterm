@@ -202,6 +202,8 @@ pub struct Core {
     pub(crate) progress: commands::progress::ProgressRuntime,
     /// How the use of this machine is read ([`crate::host_activity`]).
     pub(crate) activity: Option<Rc<dyn ngterm_host::ActivitySource>>,
+    /// The agents' questions held for the phones ([`commands::question`]).
+    pub(crate) questions: Option<commands::question::Holding>,
 }
 
 /// The `tree` result: `{"tree": {...}}`.
@@ -306,6 +308,7 @@ impl Core {
             updates: commands::update::UpdateRuntime::default(),
             progress: commands::progress::ProgressRuntime::default(),
             activity: None,
+            questions: None,
         };
         core.arm_restored_leads();
         core.sync_session_naming();
@@ -693,6 +696,7 @@ impl Core {
         self.sync_presentation();
         self.sync_replica_overlays();
         self.sync_modals();
+        self.settle_held_questions();
         self.sync_pages();
         self.sync_replica_pages();
         self.end_presentations();
@@ -1033,6 +1037,7 @@ impl Core {
             Command::Dashboard => result_or_success(commands::dashboard::dispatch(self, request)?),
             Command::Sidebar(cmd) => result_or_success(commands::sidebar::dispatch(self, cmd, request)?),
             Command::Ask(cmd) => result_of(&commands::ask::dispatch(self, cmd, request)?),
+            Command::Question(cmd) => result_of(&commands::question::dispatch(self, cmd, request)?),
             Command::Font(cmd) => result_of(&commands::font::dispatch(self, cmd, request)?),
             Command::Theme(cmd) => result_of(&commands::theme::dispatch(self, cmd, request)?),
             Command::Pick(cmd) => result_of(&commands::pick::dispatch(self, cmd, request)?),
@@ -1056,7 +1061,6 @@ impl Core {
             | Command::Config(_)
             | Command::Live(_)
             | Command::Update(_)
-            | Command::Question(_)
             | Command::Remote(_)) => Err(ControlError::NotSupported(cmd)),
         }
     }

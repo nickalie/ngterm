@@ -11,7 +11,7 @@
 //! Where upstream's hub calls back into the server (`onOwnerLost`, `onPresenterFrame`), this one queues [`HubEvent`]s
 //! its owner takes after each call, so the hub never needs to reach the model it serves.
 
-use std::collections::{BTreeMap, HashMap, HashSet};
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::fmt;
 use std::time::{Duration, Instant};
 
@@ -19,8 +19,8 @@ use uuid::Uuid;
 
 use super::device::{PresentationDevice, PresentationLeadDevices};
 use super::frames::{
-    self, Body, PresentationAppearance, PresentationCompanions, PresentationFrame, PresentationHello,
-    PresentationInput, PresentationLayout, PresentationMail, PresentationMode, PresentationName,
+    self, Body, PresentationAppearance, PresentationCompanions, PresentationFrame, PresentationHeldPanes,
+    PresentationHello, PresentationInput, PresentationLayout, PresentationMail, PresentationMode, PresentationName,
     PresentationPageChange, PresentationRenameResult, PresentationSnapshot, PresentationStatus, negotiated_version,
 };
 use super::origin_rename::NOT_PRESENTER;
@@ -101,6 +101,8 @@ pub enum HubEvent {
     PresenterFrame { session: Uuid, from: i64, body: Box<Body> },
     /// A key any viewer of the session typed into one of its panes.
     Input(Uuid, PresentationInput),
+    /// A viewer's first key in a pane of its session that holds a question (upstream's `onHandBack`).
+    HandBack(Uuid),
 }
 
 /// What the origin hands a session's viewer to show besides the presenter's asks and sounds (this build's extension):
@@ -357,8 +359,12 @@ pub const LEAD_DEVICE_KIND: &str = "lead.device";
 /// A viewer reports the panes it shows on a machine in use ([`Body::ViewReport`], upstream's `viewReportKind`).
 pub const VIEW_REPORT_KIND: &str = "view.report";
 
+/// A viewer takes the panes whose question is held for the phones ([`Body::HeldPanes`]), and its first key in one hands
+/// that question back ([`Body::HandBack`], upstream's `heldQuestionKind`).
+pub const HELD_QUESTION_KIND: &str = "question.held";
+
 /// The kinds that only a desktop viewer adds to its hello.
-pub const DESKTOP_KINDS: [&str; 2] = [LEAD_DEVICE_KIND, VIEW_REPORT_KIND];
+pub const DESKTOP_KINDS: [&str; 3] = [LEAD_DEVICE_KIND, VIEW_REPORT_KIND, HELD_QUESTION_KIND];
 
 /// How long a view report counts (upstream's `viewLife`). A viewer that still shows panes repeats it sooner, so one
 /// that slept or lost its link does not count any more.
@@ -368,7 +374,7 @@ pub const VIEW_LIFE: Duration = Duration::from_secs(15);
 /// viewer ([`PresentationHub::send_to_owner`]) is refused when its kind is listed here but missing from that viewer's
 /// hello, so an older viewer leaves that work on the origin. Published state ([`PresentationHub::publish`])
 /// goes to every viewer whatever its hello listed, as upstream's; this build's [`OPT_IN_KINDS`] are the exception.
-pub const SUPPORTED_KINDS: [&str; 53] = [
+pub const SUPPORTED_KINDS: [&str; 54] = [
     "status",
     "hud",
     "notify",
@@ -411,6 +417,7 @@ pub const SUPPORTED_KINDS: [&str; 53] = [
     JOB_PROGRESS_KIND,
     LEAD_DEVICE_KIND,
     VIEW_REPORT_KIND,
+    HELD_QUESTION_KIND,
     NAME_KIND,
     PAGE_KINDS[0],
     PAGE_KINDS[1],
@@ -533,6 +540,8 @@ pub struct PresentationHub {
     last_lead_report: u64,
     last_offer: i64,
     appearance: Option<PresentationAppearance>,
+    /// The panes that hold a question for the phones, by session.
+    held_panes: BTreeMap<Uuid, BTreeSet<Uuid>>,
 }
 
 impl fmt::Debug for PresentationHub {
@@ -563,6 +572,7 @@ impl PresentationHub {
             last_lead_report: 0,
             last_offer: 0,
             appearance: None,
+            held_panes: BTreeMap::new(),
         }
     }
 
@@ -618,6 +628,12 @@ impl PresentationHub {
             .clone()
             .filter(|_| self.holder_supports(id, APPEARANCE_KIND))
             .map(Box::new);
+        state.held_panes = self
+            .held_panes
+            .get(&session)
+            .filter(|_| self.holder_supports(id, HELD_QUESTION_KIND))
+            .map(held_frame)
+            .map(Box::new);
         if let Some(layout) = &state.layout {
             self.layouts.entry(session).or_insert_with(|| layout.clone());
         }
@@ -666,6 +682,7 @@ impl PresentationHub {
         }
         for session in sessions {
             self.forget_layout_if_unwatched(*session);
+            self.held_panes.remove(session);
         }
     }
 
@@ -854,6 +871,20 @@ impl PresentationHub {
         self.deliver(&Body::Appearance(appearance.clone()), ids);
     }
 
+    /// Replaces the panes that hold a question for the phones, and tells the viewers of each session whose panes changed
+    /// (upstream's `publishHeld`).
+    pub fn publish_held(&mut self, panes: BTreeMap<Uuid, BTreeSet<Uuid>>) {
+        let previous = std::mem::replace(&mut self.held_panes, panes);
+        let sessions: BTreeSet<Uuid> = previous.keys().chain(self.held_panes.keys()).copied().collect();
+        for session in sessions {
+            let held = self.held_panes.get(&session);
+            if held != previous.get(&session) {
+                let body = Body::HeldPanes(held.map(held_frame).unwrap_or_default());
+                self.publish(&body, session);
+            }
+        }
+    }
+
     /// Whether a viewer of `session` reported that it shows `pane` within [`VIEW_LIFE`] (upstream's `viewed`). A desktop
     /// that leads the pane and sends no view reports counts as one that shows it.
     #[must_use]
@@ -994,10 +1025,11 @@ impl PresentationHub {
             .any(|subscriber| subscriber.session == session && subscriber.kinds.iter().any(|listed| listed == kind))
     }
 
-    /// Whether subscriber `id` takes a frame of `kind`: every kind but an opt-in one or a progress one that its hello
-    /// did not list.
+    /// Whether subscriber `id` takes a frame of `kind`: every kind but an opt-in one, a progress one or the held
+    /// questions that its hello did not list.
     fn takes(&self, id: SubscriberId, kind: &str) -> bool {
-        !(OPT_IN_KINDS.contains(&kind) || PROGRESS_KINDS.contains(&kind)) || self.holder_supports(id, kind)
+        !(OPT_IN_KINDS.contains(&kind) || PROGRESS_KINDS.contains(&kind) || kind == HELD_QUESTION_KIND)
+            || self.holder_supports(id, kind)
     }
 
     fn holder_supports(&self, holder: SubscriberId, kind: &str) -> bool {
@@ -1080,8 +1112,8 @@ impl PresentationHub {
         })
     }
 
-    /// Sends `body` to every viewer of `session`, or of an opt-in kind ([`OPT_IN_KINDS`]) or a progress one to those
-    /// whose hello listed it; one still taking its snapshot gets it after.
+    /// Sends `body` to every viewer of `session`, or of an opt-in kind ([`OPT_IN_KINDS`]), a progress one or
+    /// [`HELD_QUESTION_KIND`] to those whose hello listed it; one still taking its snapshot gets it after.
     pub fn publish(&mut self, body: &Body, session: Uuid) {
         let ids = self
             .viewers(session)
@@ -1162,6 +1194,7 @@ impl PresentationHub {
                 }
             }
             Body::Input(input) => self.events.push(HubEvent::Input(session, input)),
+            Body::HandBack(reference) => self.take_hand_back(session, from, reference.pane),
             Body::Rename(rename) => {
                 if !subscriber.kinds.iter().any(|kind| kind == NAME_KIND) {
                     return;
@@ -1191,6 +1224,17 @@ impl PresentationHub {
                     });
                 }
             }
+        }
+    }
+
+    /// Passes on a hand-back of the question held for `pane`, from a viewer that was told about it.
+    fn take_hand_back(&mut self, session: Uuid, from: SubscriberId, pane: Uuid) {
+        let told = self
+            .subscribers
+            .get(&from)
+            .is_some_and(|subscriber| subscriber.kinds.iter().any(|kind| kind == HELD_QUESTION_KIND));
+        if told && self.held_panes.get(&session).is_some_and(|panes| panes.contains(&pane)) {
+            self.events.push(HubEvent::HandBack(pane));
         }
     }
 
@@ -1389,6 +1433,12 @@ impl PresentationHub {
                 self.events.push(HubEvent::SurfaceGained(session, surface));
             }
         }
+    }
+}
+
+fn held_frame(panes: &BTreeSet<Uuid>) -> PresentationHeldPanes {
+    PresentationHeldPanes {
+        panes: panes.iter().copied().collect(),
     }
 }
 
@@ -2364,6 +2414,7 @@ mod tests {
                 "job.progress",
                 "lead.device",
                 "view.report",
+                "question.held",
                 "name",
                 "page.request",
                 "page.rejected",

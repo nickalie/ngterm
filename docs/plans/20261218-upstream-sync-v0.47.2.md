@@ -833,15 +833,15 @@ terminal and the chat view operates as before.
 **Conformance:** `ask.agent`, `question.answer`, `question.presence`, `result.token`, kinds `question.held` and
 `question.handback`; `since("0.46.0")`.
 
-- [ ] Nothing is held with no paired phone, while a machine is in use, while the pane is in view, or while a phone has
+- [x] Nothing is held with no paired phone, while a machine is in use, while the pane is in view, or while a phone has
   it open. The answer is then `not presented` and Claude asks in its own terminal.
-- [ ] A question goes back to Claude when the user comes to a machine, presses the first key in the pane (this key
+- [x] A question goes back to Claude when the user comes to a machine, presses the first key in the pane (this key
   does not reach the agent), opens the pane on a phone, closes the session or removes the last phone, at the deadline,
   and when the hook stops its polls.
-- [ ] The checks run again every 2 s. The token of an answer holds the next question of the same call.
-- [ ] Register the hook with a time limit of 3600 s. Without a `ngterm-phone:` line it exits before it does other
+- [x] The checks run again every 2 s. The token of an answer holds the next question of the same call.
+- [x] Register the hook with a time limit of 3600 s. Without a `ngterm-phone:` line it exits before it does other
   work.
-- [ ] Checks: `cargo test` and clippy for `ngterm-core`, `ngterm-ctl`, `ngterm-gpui`, `ngterm-headless`, `ngterm-app`;
+- [x] Checks: `cargo test` and clippy for `ngterm-core`, `ngterm-ctl`, `ngterm-gpui`, `ngterm-headless`, `ngterm-app`;
   new tests for the new code, with the Swift cases named above; the conformance cases of the Conformance line; the
   Windows and macOS jobs of CI for the code that is different on these OSes.
 

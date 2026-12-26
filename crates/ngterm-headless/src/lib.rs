@@ -287,6 +287,7 @@ fn launch_core(
     );
     core.set_presenter_only();
     core.serve_catalog(launch.catalog_id, Some(&paths::state_dir(env)));
+    ngterm_app::held_questions::install(&mut core, env);
     core.set_page_probe(Box::new(PageFiles));
     core.set_theme_paths(
         resources.map(|dir| dir.join("themes")),

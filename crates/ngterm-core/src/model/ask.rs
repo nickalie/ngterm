@@ -431,8 +431,10 @@ impl AppStore {
         }
     }
 
-    /// Cancels session `session`'s ask when it covers the pane `identity` names, before that identity goes or moves.
+    /// Cancels session `session`'s ask when it covers the pane `identity` names, before that identity goes or its program
+    /// is replaced. A question held for the phones goes back with it ([`AppStore::take_vacated_panes`]).
     pub(crate) fn cancel_ask_owned_by(&mut self, session: Uuid, identity: Option<Uuid>) {
+        self.vacated_panes.extend(identity);
         let owned = identity.is_some_and(|identity| {
             self.session(session)
                 .and_then(Session::ask)
@@ -460,6 +462,11 @@ impl AppStore {
         for id in ids {
             self.cancel_pending_ask(id);
         }
+    }
+
+    /// Takes the panes that ended, or whose program was replaced, since the last take.
+    pub(crate) fn take_vacated_panes(&mut self) -> Vec<Uuid> {
+        std::mem::take(&mut self.vacated_panes)
     }
 
     /// Takes the session asks that ended since the last take, in order.

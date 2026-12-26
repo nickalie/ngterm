@@ -484,6 +484,7 @@ pub const RUST_ONLY_CLI: &[&str] = &[
     "agent options",
     "agent rerun",
     "agent upload",
+    "agent-question",
     "browser open",
     "phone redeem",
     "phone upgrade",

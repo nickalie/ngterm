@@ -42,6 +42,7 @@ use self::hub::{CatalogHub, CatalogSink, CloseReason, SubscribeError, Subscriber
 use self::operations::CatalogOperationTable;
 use crate::Core;
 use crate::LineChannel;
+use crate::held_questions::HeldQuestions;
 use crate::html::HtmlSource;
 use crate::messages::MessageBus;
 use crate::model::{AgentStatus, Session, SessionContent, StatusShape};
@@ -325,11 +326,17 @@ fn catalog_status(session: &Session, settings: Option<&AppSettings>) -> Option<C
 }
 
 /// Adds to `row` what a [`Feed::Activity`] viewer is sent of `session`. `settings` are a desktop app's, whose glyphs
-/// they configure; `ngterm-headless` draws none.
-pub(crate) fn add_activity(row: &mut CatalogSession, session: &Session, settings: Option<&AppSettings>) {
+/// they configure; `ngterm-headless` draws none. `held` has the questions held for the phones.
+pub(crate) fn add_activity(
+    row: &mut CatalogSession,
+    session: &Session,
+    settings: Option<&AppSettings>,
+    held: Option<&HeldQuestions>,
+) {
     row.fields.context.clone_from(&session.context);
     row.fields.status = catalog_status(session, settings);
     row.fields.status_since = session.status_since.map(crate::projection::epoch_seconds);
+    row.fields.question = held.and_then(|held| held.catalog_question(session.id()));
 }
 
 /// `session`'s catalog entry, its panes reached through `endpoint` and their unacked mail counted on `messages`.
@@ -457,7 +464,7 @@ impl Core {
                     .map(|session| {
                         let mut row = catalog_session(session, &endpoint, &self.library.messages);
                         if feed == Feed::Activity {
-                            add_activity(&mut row, session, None);
+                            add_activity(&mut row, session, None, self.held_questions());
                         }
                         row.fitted()
                     })

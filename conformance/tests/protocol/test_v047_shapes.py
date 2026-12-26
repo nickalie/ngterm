@@ -471,3 +471,9 @@ def test_the_workspace_weight_is_set_and_read_back(ctl):
 test_the_workspace_weight_is_set_and_read_back_below_the_level = ported_ahead(
     test_the_workspace_weight_is_set_and_read_back
 )
+test_an_agent_question_checks_its_arguments_first_below_the_level = ported_ahead(
+    test_an_agent_question_checks_its_arguments_first
+)
+test_a_phones_question_command_checks_its_arguments_first_below_the_level = ported_ahead(
+    test_a_phones_question_command_checks_its_arguments_first
+)

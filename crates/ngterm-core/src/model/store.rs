@@ -221,6 +221,8 @@ pub struct AppStore {
     pub(crate) window: Option<Uuid>,
     /// Session asks that ended since the core last took them ([`AppStore::take_ended_asks`]).
     pub(crate) ended_asks: Vec<super::ask::EndedAsk>,
+    /// The panes that ended, or whose program was replaced, since the core last took them.
+    pub(crate) vacated_panes: Vec<Uuid>,
     /// Changes to the slots a viewer holds since the core last took them ([`AppStore::take_remote_overlay_changes`]).
     pub(crate) remote_overlay_changes: Vec<super::remote_overlay::RemoteOverlayChange>,
     /// Frames for attached rows' origins since the core last took them ([`AppStore::take_origin_frames`]).

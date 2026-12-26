@@ -864,6 +864,29 @@ impl Core {
         }
     }
 
+    /// Asks the origin of row `session` to hand back the question that it holds for the twin of `pane`. Whether it holds
+    /// one.
+    pub(crate) fn hand_back_to_origin(&mut self, session: Uuid, pane: Uuid) -> bool {
+        let twin = self.origin_twin(session, pane);
+        let client = self.remote.viewer.clients.get_mut(&session);
+        twin.zip(client).is_some_and(|(twin, client)| client.hand_back(twin))
+    }
+
+    /// Whether the origin of row `session` holds a question for the twin of `pane`.
+    pub(crate) fn origin_holds_question(&self, session: Uuid, pane: Uuid) -> bool {
+        self.origin_twin(session, pane)
+            .zip(self.remote.viewer.clients.get(&session))
+            .is_some_and(|(twin, client)| client.holds_question(twin))
+    }
+
+    /// The origin's pane that `pane` of row `session` shows.
+    fn origin_twin(&self, session: Uuid, pane: Uuid) -> Option<Uuid> {
+        self.presented_session(session)?
+            .remote_presentation()?
+            .binding
+            .remote_pane(pane)
+    }
+
     /// Whether `session`'s origin knows this machine leads one of its panes ([`PresentationClient::claims_lead`]).
     pub(crate) fn claims_origin_lead(&self, session: Uuid) -> bool {
         self.remote
