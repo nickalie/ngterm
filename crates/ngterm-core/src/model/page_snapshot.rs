@@ -12,7 +12,7 @@
 //! written too, marked `viewer`; a restore parks it again, its slot reserved for the next presenter rather than opened
 //! here. A page that belongs in its slot here ([`super::remote_overlay::PageHold::comes_home`]) is written without the
 //! mark, so a restore opens it here. A presenter-only origin (headless), which has no page surface of its own, parks
-//! every page a restore opened locally the same way and closes the ones no presenter can show ([`park_local_pages`]).
+//! every page a restore opened locally the same way ([`park_local_pages`]).
 
 use std::path::Path;
 use std::time::Instant;
@@ -231,10 +231,6 @@ pub(super) fn restore_pages(session: &mut Session, pages: &[PageSnapshot], home:
             .clone()
             .filter(|color| is_valid_color_hex(color));
         if snapshot.viewer {
-            // a log page is never handed to a presenter, so no viewer holds one
-            if restored.text_log.is_some() {
-                continue;
-            }
             let parked = ParkedPage {
                 pane,
                 size,
@@ -298,37 +294,14 @@ fn parked_slot(overlay: HtmlOverlay, parked: ParkedPage) -> RemoteOverlaySlot {
     }
 }
 
-/// What [`park_local_pages`] did with the pages a restore opened in a session's own slots.
-#[derive(Debug, Default)]
-pub(crate) struct LocalPagesSwept {
-    /// The pages parked for the next presenter.
-    pub(crate) parked: Vec<Uuid>,
-    /// Whether a page no presenter can show (a log page) was closed.
-    pub(crate) dropped: bool,
-}
-
-/// Parks every page open in `session`'s own slots that a presenter can show (any but a log page), in the slot it held
-/// with its size, background and visibility: what a presenter-only origin, which renders no page itself, does with
-/// the pages a restore opened (a log page is never one: a presenter would show it without its log state). They are parked in the order they were drawn, a pane page under the session-wide one
-/// before it and one holding it after, so the next presenter stacks them the same way. A page no presenter can show is
-/// closed, as nothing here would ever show it and it would hold its slot.
-pub(crate) fn park_local_pages(session: &mut Session) -> LocalPagesSwept {
-    // every page this machine opened can be handed over now, a picture probed once a presenter takes it and a content
-    // page waiting for one that builds it; a log page never is, as a presenter would show it without its log state
-    let unpresentable: Vec<Option<OverlayPane>> = session
-        .html_overlays()
-        .into_iter()
-        .filter(|(_, page)| page.persisted() && (!crate::remote::travels(&page.source) || page.text_log.is_some()))
-        .map(|(pane, _)| pane)
-        .collect();
-    for pane in &unpresentable {
-        close_local_page(session, *pane);
-    }
+/// Parks every page open in `session`'s own slots, in the slot it held with its size, background and visibility: what a
+/// presenter-only origin, which renders no page itself, does with the pages a restore opened. A page waits for a
+/// presenter that builds it, a log page for one that shows its log, and a picture is probed once a presenter takes it.
+/// They are parked in the order they were drawn, a pane page under the session-wide one before it and one holding it
+/// after, so the next presenter stacks them the same way. The pages parked.
+pub(crate) fn park_local_pages(session: &mut Session) -> Vec<Uuid> {
     let slots = own_page_slots(session);
-    LocalPagesSwept {
-        parked: park_own_pages(session, slots),
-        dropped: !unpresentable.is_empty(),
-    }
+    park_own_pages(session, slots)
 }
 
 /// The parked slot that each persisted page in `session`'s own slots gets when it goes to a viewer, with its size,

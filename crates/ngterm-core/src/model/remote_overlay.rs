@@ -744,12 +744,12 @@ impl AppStore {
         parked
     }
 
-    /// Records that the viewer that holds the page under `job` lost it and gets it again.
-    pub(crate) fn note_remote_page_retry(&mut self, session: Uuid, job: &str) {
+    /// Records that the viewer that holds the page under `job` lost it, and if it gets the page again (`retries`).
+    pub(crate) fn note_remote_page_loss(&mut self, session: Uuid, job: &str, retries: bool) {
         if let Some(found) = self.session_mut(session) {
             let owner = found.remote_overlays.slot_of_job(job).map(|slot| slot.owner);
             found.remote_overlays.update_page(job, |page| {
-                page.hold.retried_on = owner;
+                page.hold.retried_on = owner.filter(|_| retries);
                 page.hold.withdrawn = page.offer;
             });
         }

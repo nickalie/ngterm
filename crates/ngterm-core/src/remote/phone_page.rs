@@ -7,7 +7,8 @@
 //! at once, by the same check that the hand-on makes. A page that the phone refuses or cannot show goes to another
 //! viewer on a headless origin and into its slot here on a desktop. A page that left its slot here, or that a phone
 //! held, comes back into that slot when this machine leads the pane again, also from a desktop viewer that got it
-//! later. A page that only desktop viewers held keeps the rules of [`super::page`].
+//! later, and a desktop viewer that refuses it counts as a phone that does. A page that only desktop viewers held keeps
+//! the rules of [`super::page`].
 
 use std::collections::{HashMap, HashSet};
 
@@ -20,12 +21,13 @@ use crate::html::HtmlOverlay;
 use crate::live::lead::LeadRole;
 use crate::model::{OverlayPane, RemoteOverlaySlot, Session, SessionContent, own_page_slots};
 
-/// The sessions with a page that comes home or that a phone passed on, and the pages that a phone did not take.
+/// The sessions with a page that comes home or that a phone passed on, and the viewers that did not take a page.
 #[derive(Debug, Default)]
 pub(super) struct PhonePages {
     sessions: HashSet<Uuid>,
-    /// By page, the phone and the place of its lead report then: a newer report asks again (upstream's `PageRefusal`).
-    refused: HashMap<Uuid, (i64, u64)>,
+    /// By page and viewer, the place of the viewer's lead report when it refused the page: a newer report asks again
+    /// (upstream's `PageRefusal`).
+    refused: HashMap<(Uuid, i64), u64>,
 }
 
 impl PhonePages {
@@ -58,19 +60,23 @@ impl Core {
             && !unreachable_loopback(self, owner, needs.source)
     }
 
-    fn phone_takes(&self, phone: i64, page: &HtmlOverlay) -> bool {
-        let refused = self
-            .remote
-            .phone_pages
-            .refused
-            .get(&page.id)
-            .is_some_and(|refusal| *refusal == (phone, self.remote.hub.led_at(phone)));
-        !refused && self.can_show_page(phone, PageNeeds::of(page))
+    fn has_refused(&self, owner: i64, page: Uuid) -> bool {
+        let refusal = self.remote.phone_pages.refused.get(&(page, owner));
+        refusal.is_some_and(|led_at| *led_at == self.remote.hub.led_at(owner))
+    }
+
+    fn takes_page(&self, owner: i64, page: &HtmlOverlay) -> bool {
+        !self.has_refused(owner, page.id) && self.can_show_page(owner, PageNeeds::of(page))
+    }
+
+    /// Whether the page `opened` goes past viewer `owner`: it refused the page, or it is a phone that cannot show it.
+    fn passes_over(&self, owner: i64, opened: &HtmlOverlay) -> bool {
+        self.has_refused(owner, opened.id) || (self.is_phone(owner) && !self.takes_page(owner, opened))
     }
 
     /// The viewer that a page with `needs` for `pane` of `session` goes to: the one its pane routes to. A phone that
-    /// cannot show it, or does not take the page `opened`, is passed over: a desktop keeps the page, and a headless
-    /// origin gives it to the next viewer that can show it.
+    /// cannot show it, or a viewer that refused the page `opened`, is passed over: a desktop keeps the page, and a
+    /// headless origin gives it to the next viewer that takes it.
     pub(super) fn page_route(
         &self,
         session: Uuid,
@@ -81,10 +87,14 @@ impl Core {
         let hub = &self.remote.hub;
         let routed = hub.route_surface(Surface::Pages, session, Some(pane))?;
         let takes = |owner: i64| match opened {
-            Some(opened) if self.is_phone(owner) => self.phone_takes(owner, opened),
-            _ => self.can_show_page(owner, needs),
+            Some(opened) => self.takes_page(owner, opened),
+            None => self.can_show_page(owner, needs),
         };
-        if !self.is_phone(routed) || takes(routed) {
+        let passed_over = match opened {
+            Some(opened) => self.passes_over(routed, opened),
+            None => self.is_phone(routed) && !takes(routed),
+        };
+        if !passed_over {
             return Some(routed);
         }
         if !self.presenter_only() {
@@ -106,7 +116,7 @@ impl Core {
     }
 
     /// Whether viewer `owner` keeps the page `opened` of `pane`, which it shows, when it lost the session's pages: the
-    /// page still routes to it, or to a phone that cannot show the page.
+    /// page still routes to it, or to a viewer that is passed over.
     pub(super) fn page_stays_with(&self, session: Uuid, pane: Uuid, opened: &HtmlOverlay, owner: i64) -> bool {
         let hub = &self.remote.hub;
         match self.page_route(session, pane, PageNeeds::of(opened), Some(opened)) {
@@ -131,9 +141,10 @@ impl Core {
     pub(super) fn place_phone_pages(&mut self, session: Uuid) {
         let refused = &mut self.remote.phone_pages.refused;
         let hub = &self.remote.hub;
-        refused.retain(|_, (phone, _)| hub.is_connected(*phone));
+        refused.retain(|(_, owner), _| hub.is_connected(*owner));
         self.release_moving_pages(session);
-        if !self.remote.phone_pages.sessions.contains(&session) {
+        // taken out first: the hand-on adds the session again when a viewer cannot be sent a page
+        if !self.remote.phone_pages.sessions.remove(&session) {
             return;
         }
         self.bring_pages_home(session);
@@ -146,8 +157,8 @@ impl Core {
                 .filter_map(|slot| slot.page.as_ref());
             pages.any(|page| page.hold.comes_home)
         });
-        if !waits {
-            self.remote.phone_pages.sessions.remove(&session);
+        if waits {
+            self.remote.phone_pages.sessions.insert(session);
         }
     }
 
@@ -165,13 +176,12 @@ impl Core {
     fn page_moves_to(&self, session: &Session, slot: &RemoteOverlaySlot) -> Option<i64> {
         let next = self.page_leader(session, slot_identity(session, slot.pane).ok()?)?;
         let opened = slot.page.as_ref()?.as_opened();
-        let takes = if self.is_phone(next) {
-            let follows = opened.markdown_links.is_none() || self.remote.hub.supports(PAGE_LINKS_KIND, next);
-            follows && self.phone_takes(next, &opened)
+        let moves = if self.is_phone(next) {
+            opened.markdown_links.is_none() || self.remote.hub.supports(PAGE_LINKS_KIND, next)
         } else {
-            self.is_phone(slot.owner) && self.can_show_page(next, PageNeeds::of(&opened))
+            self.is_phone(slot.owner)
         };
-        (takes && next != slot.owner && page_ready(session, slot)).then_some(next)
+        (moves && self.takes_page(next, &opened) && next != slot.owner && page_ready(session, slot)).then_some(next)
     }
 
     /// Parks each page that moves to another viewer, one of the two a phone, for the hand-on that follows. A page that
@@ -224,8 +234,8 @@ impl Core {
         }
     }
 
-    /// Mounts here the pages that come home and that this machine shows now: its own pane leads, or the phone that
-    /// leads the pane does not take the parked page.
+    /// Mounts here the pages that come home and that this machine shows now: its own pane leads, or the viewer that
+    /// leads the pane is passed over for the parked page.
     fn bring_pages_home(&mut self, session: Uuid) {
         let web_views = self
             .html_host()
@@ -248,7 +258,7 @@ impl Core {
                 let passed_over = page.parked
                     && self
                         .page_leader(found, identity)
-                        .is_some_and(|next| self.is_phone(next) && !self.phone_takes(next, &page.as_opened()));
+                        .is_some_and(|next| self.passes_over(next, &page.as_opened()));
                 (role == Some(LeadRole::Leader) || passed_over).then(|| (slot.job.clone(), page.overlay.id, slot.owner))
             })
             .collect();
@@ -279,21 +289,22 @@ impl Core {
         }
     }
 
-    fn note_page_refusal(&mut self, page: Uuid, phone: i64) {
-        let refusal = (phone, self.remote.hub.led_at(phone));
-        self.remote.phone_pages.refused.insert(page, refusal);
+    fn note_page_refusal(&mut self, page: Uuid, owner: i64) {
+        let led_at = self.remote.hub.led_at(owner);
+        self.remote.phone_pages.refused.insert((page, owner), led_at);
     }
 
-    /// Phone `from` refused page `job`, which was open before it got it or which it lost one time: the page stays open
-    /// and goes where it can be shown (upstream's refusal of a candidate and of a `recovered` page). False when the
-    /// refusal ends the page.
-    pub(super) fn keep_page_refused_by_phone(&mut self, session: Uuid, job: &str, from: i64) -> bool {
+    /// Viewer `from` refused page `job`, which comes home and was open before `from` got it, or which the phone `from`
+    /// lost one time: the page stays open and goes where it can be shown (upstream's refusal of a candidate and of a
+    /// `recovered` page). False when the refusal ends the page.
+    pub(super) fn keep_refused_page(&mut self, session: Uuid, job: &str, from: i64) -> bool {
         let page = self
             .presented_session(session)
             .and_then(|found| found.remote_overlays().slot_of_job(job))
-            .filter(|slot| slot.owner == from && self.is_phone(from))
+            .filter(|slot| slot.owner == from)
             .and_then(|slot| slot.page.as_ref())
-            .filter(|page| !page.parked && (page.hold.arriving || page.hold.retried_on == Some(from)))
+            .filter(|page| !page.parked && page.hold.comes_home)
+            .filter(|page| page.hold.arriving || page.hold.retried_on == Some(from))
             .map(|page| page.overlay.id);
         let Some(page) = page else {
             return false;
@@ -338,21 +349,22 @@ impl Core {
 
     /// Takes page `page`, reserved under `job`, from viewer `owner`, which lost its connection ([`PageLoss`]).
     pub(super) fn lose_page(&mut self, session: Uuid, job: &str, page: Uuid, owner: i64) {
-        match self.page_loss(session, job) {
+        let loss = self.page_loss(session, job);
+        match loss {
             PageLoss::Parks => {
                 let store = self.library_mut().store_for_session_mut(session);
                 if store.is_some_and(|store| store.park_remote_page(session, job)) {
                     self.shut_page_serve_channel(page);
                 }
             }
-            PageLoss::Retries => {
-                if let Some(store) = self.library_mut().store_for_session_mut(session) {
-                    store.note_remote_page_retry(session, job);
+            PageLoss::Retries | PageLoss::GoesBack => {
+                let retries = loss == PageLoss::Retries;
+                if !retries {
+                    self.note_page_refusal(page, owner);
                 }
-                self.release_page(session, job, page);
-            }
-            PageLoss::GoesBack => {
-                self.note_page_refusal(page, owner);
+                if let Some(store) = self.library_mut().store_for_session_mut(session) {
+                    store.note_remote_page_loss(session, job, retries);
+                }
                 self.release_page(session, job, page);
             }
             PageLoss::Ends => self.end_reported_page(session, job, false),

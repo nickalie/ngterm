@@ -540,9 +540,9 @@ impl WindowLibrary {
         pages
     }
 
-    /// Parks every page a presenter can show that sits in an open window's own slots ([`park_local_pages`]): a
-    /// presenter-only origin's sweep over what a restore opened, closing what no presenter can show. A window that
-    /// parked or closed one asks for a save, so its file writes the page as the viewer's or no more. The pages parked.
+    /// Parks every page that sits in an open window's own slots ([`park_local_pages`]): a presenter-only origin's sweep
+    /// over what a restore opened. A window that parked one asks for a save, so its file writes the page as the
+    /// viewer's. The pages parked.
     pub(crate) fn park_local_pages(&mut self) -> Vec<Uuid> {
         let mut parked = Vec::new();
         for window in self.open_ids() {
@@ -551,9 +551,9 @@ impl WindowLibrary {
             let mut changed = false;
             for id in sessions {
                 if let Some(session) = store.session_mut(id) {
-                    let swept = park_local_pages(session);
-                    changed |= swept.dropped || !swept.parked.is_empty();
-                    parked.extend(swept.parked);
+                    let pages = park_local_pages(session);
+                    changed |= !pages.is_empty();
+                    parked.extend(pages);
                 }
             }
             if changed {

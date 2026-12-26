@@ -759,8 +759,7 @@ fn a_viewer_entry_needs_a_free_slot() {
 }
 
 /// A presenter-only origin parks the pages a restore opened in its own slots, with their size, background and
-/// visibility, a picture included now that a presenter builds one (#891); a page no presenter can show (a log page) is
-/// closed, as nothing there would ever show it.
+/// visibility, a picture and a log page included, which wait for a presenter that builds them.
 #[test]
 fn local_pages_park_for_a_presenter_only_origin() {
     let files = Files::new();
@@ -794,25 +793,20 @@ fn local_pages_park_for_a_presenter_only_origin() {
         path: files.path("app.log"),
         line: None,
     };
-    let log = page(log, HtmlPageFlags::default()).with_text_log(Some(TextLog { tail: 10, follow: true }));
-    open_in(&mut store, session, OverlayPane::Right, log);
+    let request = Some(TextLog { tail: 10, follow: true });
+    let log = page(log, HtmlPageFlags::default()).with_text_log(request);
+    let log = open_in(&mut store, session, OverlayPane::Right, log);
 
     let found = store.session_mut(session).unwrap();
-    let swept = crate::model::page_snapshot::park_local_pages(found);
-    assert_eq!(
-        (swept.parked, swept.dropped),
-        (vec![wide, picture], true),
-        "in drawing order"
-    );
+    let parked = crate::model::page_snapshot::park_local_pages(found);
+    assert_eq!(parked, [wide, picture, log], "in drawing order");
     let again = crate::model::page_snapshot::park_local_pages(found);
-    assert!(again.parked.is_empty() && !again.dropped, "once");
+    assert!(again.is_empty(), "once");
     let found = store.session(session).unwrap();
     assert!(!found.overlay.active);
-    assert!(shown(found).is_empty(), "the log page is closed and the rest parked");
-    assert!(
-        !found.local_overlay_holds(Some(OverlayPane::Right)),
-        "the log page's slot is free"
-    );
+    assert!(shown(found).is_empty(), "no page stays in a slot here");
+    let right = found.remote_overlays().slot(Some(OverlayPane::Right)).unwrap();
+    assert_eq!(right.page.as_ref().unwrap().overlay.text_log, request);
     let left = found.remote_overlays().slot(Some(OverlayPane::Left)).unwrap();
     let parked_picture = left.page.as_ref().unwrap();
     assert_eq!(parked_picture.overlay.source, image);
@@ -860,7 +854,7 @@ fn local_pages_park_in_drawing_order() {
     );
     let found = store.session_mut(session).unwrap();
     assert_eq!(
-        crate::model::page_snapshot::park_local_pages(found).parked,
+        crate::model::page_snapshot::park_local_pages(found),
         [under, wide, over]
     );
     let order: Vec<Option<OverlayPane>> = found.remote_overlays().slots().iter().map(|slot| slot.pane).collect();
@@ -959,7 +953,7 @@ fn a_log_page_round_trips_its_request_not_its_state() {
 }
 
 /// A log entry is checked again as `session.overlay.open` checks it: a tail in 1...100000 and no line beside it; a
-/// follow alone takes the default tail. A viewer entry never holds a log page, so one claiming to is dropped.
+/// follow alone takes the default tail. A viewer entry comes back parked with its log request.
 #[test]
 fn a_log_entry_rechecks_its_request_on_restore() {
     let files = Files::new();
@@ -979,17 +973,20 @@ fn a_log_entry_rechecks_its_request_on_restore() {
         );
         let session = crate::model::snapshot::session_from_snapshot(&snapshot, false, "/home/u");
         let local = session.html_overlays().first().map(|(_, page)| page.text_log);
-        let parked = session.remote_overlays().slot(None).is_some();
+        let slot = session.remote_overlays().slot(None);
+        let parked = slot
+            .and_then(|slot| slot.page.as_ref())
+            .map(|page| page.overlay.text_log);
         (local, parked)
     };
-    let opened = |tail, follow| (Some(Some(TextLog { tail, follow })), false);
+    let opened = |tail, follow| (Some(Some(TextLog { tail, follow })), None);
     assert_eq!(restored_log(log(None, Some(1), false), false), opened(1, false));
     assert_eq!(
         restored_log(log(None, Some(100_000), true), false),
         opened(100_000, true)
     );
     assert_eq!(restored_log(log(None, None, true), false), opened(5_000, true));
-    assert_eq!(restored_log(log(Some(3), None, false), false), (Some(None), false));
+    assert_eq!(restored_log(log(Some(3), None, false), false), (Some(None), None));
     for dropped in [
         log(None, Some(0), false),
         log(None, Some(100_001), true),
@@ -997,37 +994,13 @@ fn a_log_entry_rechecks_its_request_on_restore() {
         log(Some(3), Some(10), false),
         log(Some(3), None, true),
     ] {
-        assert_eq!(restored_log(dropped.clone(), false), (None, false), "{dropped:?}");
+        assert_eq!(restored_log(dropped.clone(), false), (None, None), "{dropped:?}");
+        assert_eq!(restored_log(dropped.clone(), true), (None, None), "{dropped:?}");
     }
     assert_eq!(
         restored_log(log(None, Some(10), true), true),
-        (None, false),
-        "no viewer log page"
+        (None, Some(Some(TextLog { tail: 10, follow: true }))),
     );
-}
-
-/// A presenter-only origin closes a log page a restore opened, as nothing there shows it and a presenter would get it
-/// without its log state.
-#[test]
-fn a_presenter_only_origin_closes_a_log_page() {
-    let files = Files::new();
-    let (mut store, session) = store_with_split();
-    let text = HtmlSource::Text {
-        path: files.path("main.go"),
-        line: None,
-    };
-    let log = Some(TextLog { tail: 10, follow: true });
-    open(
-        &mut store,
-        session,
-        None,
-        page(text, HtmlPageFlags::default()).with_text_log(log),
-        OverlaySize::default(),
-    );
-    let swept = crate::model::page_snapshot::park_local_pages(store.session_mut(session).unwrap());
-    assert!(swept.parked.is_empty() && swept.dropped);
-    let found = store.session(session).unwrap();
-    assert!(!found.overlay.active && found.remote_overlays().slot(None).is_none());
 }
 
 /// A Markdown page with navigation comes back with its navigation and its links judged again.
