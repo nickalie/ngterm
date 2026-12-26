@@ -22,6 +22,25 @@ fn a_file_that_another_writer_replaces_keeps_its_path() {
     );
 }
 
+/// Makes a link to a file. The answer is false when Windows does not permit links to this account. CI must permit them.
+fn link_to_file(target: &str, link: &Path) -> bool {
+    const ERROR_PRIVILEGE_NOT_HELD: i32 = 1314;
+    #[cfg(unix)]
+    let made = std::os::unix::fs::symlink(target, link);
+    #[cfg(windows)]
+    let made = std::os::windows::fs::symlink_file(target, link);
+    match made {
+        Err(error) if error.raw_os_error() == Some(ERROR_PRIVILEGE_NOT_HELD) && std::env::var_os("CI").is_none() => {
+            eprintln!("SKIPPED: no symlink privilege here ({error})");
+            false
+        }
+        made => {
+            made.unwrap();
+            true
+        }
+    }
+}
+
 #[cfg(unix)]
 #[test]
 fn a_linked_file_that_another_writer_replaces_keeps_the_path_of_its_target() {
@@ -50,7 +69,9 @@ fn a_relative_link_behind_a_junction_leads_to_the_file_that_windows_opens() {
     }
     fs::write(root.path().join("home/keys"), "home\n").unwrap();
     fs::write(root.path().join("real/keys"), "real\n").unwrap();
-    std::os::windows::fs::symlink_file("..\\keys", root.path().join("real/ssh/authorized_keys")).unwrap();
+    if !link_to_file("..\\keys", &root.path().join("real/ssh/authorized_keys")) {
+        return;
+    }
     let made = std::process::Command::new("cmd.exe")
         .args(["/d", "/c", "mklink", "/J", "home\\ssh", "real\\ssh"])
         .current_dir(root.path())
@@ -83,11 +104,9 @@ fn a_reader_finds_the_file_during_each_replacement() {
 fn a_reader_finds_a_linked_file_during_each_replacement() {
     let root = tempfile::tempdir().unwrap();
     let file = root.path().join("authorized_keys");
-    #[cfg(unix)]
-    std::os::unix::fs::symlink("keys", &file).unwrap();
-    #[cfg(windows)]
-    std::os::windows::fs::symlink_file("keys", &file).unwrap();
-    read_during_replacements(&file, &root.path().join("keys"));
+    if link_to_file("keys", &file) {
+        read_during_replacements(&file, &root.path().join("keys"));
+    }
 }
 
 fn read_during_replacements(file: &Path, target: &Path) {
