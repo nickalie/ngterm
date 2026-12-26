@@ -56,6 +56,19 @@ struct VisibilityRequest {
     seq: i64,
 }
 
+/// How the viewer that holds a page, or held it last, got it and what it did with it.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct PageHold {
+    /// The viewer is a phone.
+    pub on_phone: bool,
+    /// The page was open before the viewer got it, so a phone that refuses it does not end it.
+    pub moved: bool,
+    /// The viewer reported the page loaded since it got it.
+    pub loaded: bool,
+    /// The phone that lost the page and got it again.
+    pub retried_on: Option<i64>,
+}
+
 /// A page a reserved slot holds (upstream's `RemotePage`): the origin's record of what it opened, and what the
 /// presenter last reported it shows.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -81,6 +94,7 @@ pub struct RemotePage {
     /// The link grant the page was opened with (upstream's held request): each hand-on offers it again, so a presenter
     /// that follows links gets it back after one that did not.
     pub held_links: Option<MarkdownLinkGrant>,
+    pub hold: PageHold,
     requested: Option<VisibilityRequest>,
     last_seq: i64,
 }
@@ -99,6 +113,7 @@ impl RemotePage {
             parked: false,
             offer: None,
             image_pixels: None,
+            hold: PageHold::default(),
             requested: None,
             last_seq: 0,
         }
@@ -129,6 +144,8 @@ impl RemotePage {
     /// number of the hide to replay when it was hidden.
     pub(crate) fn hand_on(&mut self, token: String, claim_deadline: Instant) -> Option<i64> {
         self.parked = false;
+        self.hold.moved = true;
+        self.hold.loaded = false;
         self.token = token;
         self.claim_deadline = claim_deadline;
         self.claimed = false;
@@ -164,6 +181,7 @@ impl RemotePage {
     pub(crate) fn apply(&mut self, state: &PresentationPageState) -> bool {
         let was_hidden = self.hidden;
         self.overlay.load_state = state.load;
+        self.hold.loaded |= state.load == crate::html::HtmlLoadState::Loaded;
         self.overlay.load_error.clone_from(&state.error);
         self.overlay.current = state.address.as_ref().map(|address| HtmlPageInfo {
             page: address.clone(),
@@ -693,6 +711,85 @@ impl AppStore {
             self.schedule_tree_changed();
         }
         parked
+    }
+
+    /// Parks the page under `job` for any viewer, the one that shows it now included; whether it was shown.
+    pub(crate) fn release_remote_page(&mut self, session: Uuid, job: &str) -> bool {
+        let parked = self.park_remote_page(session, job);
+        if parked && let Some(found) = self.session_mut(session) {
+            found.remote_overlays.offer(job, 0, false);
+        }
+        parked
+    }
+
+    /// Records that the viewer that holds the page under `job` lost it and gets it again.
+    pub(crate) fn note_remote_page_retry(&mut self, session: Uuid, job: &str) {
+        if let Some(found) = self.session_mut(session) {
+            let owner = found.remote_overlays.slot_of_job(job).map(|slot| slot.owner);
+            found
+                .remote_overlays
+                .update_page(job, |page| page.hold.retried_on = owner);
+        }
+    }
+
+    /// Records whether the viewer that was just handed the page under `job` is a phone.
+    pub(crate) fn set_remote_page_on_phone(&mut self, session: Uuid, job: &str, phone: bool) {
+        if let Some(found) = self.session_mut(session) {
+            found
+                .remote_overlays
+                .update_page(job, |page| page.hold.on_phone = phone);
+        }
+    }
+
+    /// Moves `pages` from `session`'s own slots into parked ones for a viewer, with their size, background and
+    /// visibility; the pages moved.
+    pub(crate) fn park_own_pages(&mut self, session: Uuid, pages: &[Uuid]) -> Vec<Uuid> {
+        let parked = self
+            .session_mut(session)
+            .map(|found| super::page_snapshot::park_pages(found, pages))
+            .unwrap_or_default();
+        if !parked.is_empty() {
+            self.schedule_tree_changed();
+        }
+        parked
+    }
+
+    /// Moves the page under `job` into its slot of this machine's, which must be free, to load there anew (upstream's
+    /// `mountRemotePageHere`); false when it cannot open there, and the page stays reserved.
+    pub(crate) fn mount_remote_page(&mut self, session: Uuid, job: &str) -> bool {
+        let Some((slot, page)) = self
+            .session(session)
+            .and_then(|found| found.remote_overlays.slot_of_job(job))
+            .and_then(|slot| Some((slot.clone(), slot.page.clone()?)))
+        else {
+            return false;
+        };
+        let mut overlay = page.as_opened().into_owned();
+        overlay.load_state = crate::html::HtmlLoadState::Loading;
+        overlay.load_error = None;
+        overlay.current = None;
+        let size = super::OverlaySize {
+            percent: slot.size_percent,
+            points: slot.points,
+        };
+        let opened = self.open_html_overlay_sized(session, slot.pane, overlay, size, page.background_color.clone());
+        if opened.is_err() {
+            return false;
+        }
+        self.end_remote_page(session, job);
+        if page.effective_hidden()
+            && let Some(found) = self.session_mut(session)
+        {
+            match slot.pane {
+                None => found.overlay.hidden = true,
+                Some(over) => {
+                    if let Some(overlay) = found.pane_overlays.slot_mut(over).overlay.as_mut() {
+                        overlay.hidden = true;
+                    }
+                }
+            }
+        }
+        true
     }
 
     /// Hands the parked page under `job` to viewer `owner` under a fresh claim `token`; `None`

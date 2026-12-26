@@ -800,6 +800,19 @@ impl PresentationHub {
             .and_then(|subscriber| subscriber.device)
     }
 
+    /// The device that viewer `owner` named in its hello; `None` for a desktop and for a viewer that is gone.
+    #[must_use]
+    pub fn device(&self, owner: i64) -> Option<PresentationDevice> {
+        self.subscribers.get(&SubscriberId(owner))?.device
+    }
+
+    /// The place of viewer `owner`'s last lead report among all reports.
+    pub(crate) fn led_at(&self, owner: i64) -> u64 {
+        self.subscribers
+            .get(&SubscriberId(owner))
+            .map_or(0, |subscriber| subscriber.leads_at)
+    }
+
     fn lead_devices(&self, session: Uuid) -> PresentationLeadDevices {
         let devices = self
             .subscribers
