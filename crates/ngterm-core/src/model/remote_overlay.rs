@@ -735,46 +735,30 @@ impl AppStore {
         parked
     }
 
-    /// Parks the page under `job` for any viewer, the one that shows it now included; whether it was shown.
-    pub(crate) fn release_remote_page(&mut self, session: Uuid, job: &str) -> bool {
+    /// Parks the page under `job`, which comes home, for any viewer, also for the one that shows it now; whether it was
+    /// shown. `lost`: that viewer lost its connection.
+    pub(crate) fn release_remote_page(&mut self, session: Uuid, job: &str, lost: bool) -> bool {
         let parked = self.park_remote_page(session, job);
         if parked && let Some(found) = self.session_mut(session) {
-            found.remote_overlays.offer(job, 0, false);
-        }
-        parked
-    }
-
-    /// Records that the viewer that holds the page under `job` lost it, and if it gets the page again (`retries`).
-    pub(crate) fn note_remote_page_loss(&mut self, session: Uuid, job: &str, retries: bool) {
-        if let Some(found) = self.session_mut(session) {
             let owner = found.remote_overlays.slot_of_job(job).map(|slot| slot.owner);
+            found.remote_overlays.offer(job, 0, false);
             found.remote_overlays.update_page(job, |page| {
-                page.hold.retried_on = owner.filter(|_| retries);
-                page.hold.withdrawn = page.offer;
+                page.hold.comes_home = true;
+                page.hold.retried_on = owner.filter(|_| lost);
+                if lost {
+                    page.hold.withdrawn = page.offer;
+                }
             });
         }
+        parked
     }
 
-    /// Records that a phone was handed the page under `job`.
-    pub(crate) fn note_remote_page_on_phone(&mut self, session: Uuid, job: &str) {
+    /// Moves the page of `slot` ([`super::page_snapshot::own_page_slots`]) from `session`'s own slot into this one.
+    pub(crate) fn park_own_page(&mut self, session: Uuid, slot: RemoteOverlaySlot) {
         if let Some(found) = self.session_mut(session) {
-            found
-                .remote_overlays
-                .update_page(job, |page| page.hold.comes_home = true);
-        }
-    }
-
-    /// Moves the pages of `slots` ([`super::page_snapshot::own_page_slots`]) from `session`'s own slots into these
-    /// parked ones; the pages moved.
-    pub(crate) fn park_own_pages(&mut self, session: Uuid, slots: Vec<RemoteOverlaySlot>) -> Vec<Uuid> {
-        let parked = self
-            .session_mut(session)
-            .map(|found| super::page_snapshot::park_own_pages(found, slots))
-            .unwrap_or_default();
-        if !parked.is_empty() {
+            super::page_snapshot::park_own_page(found, slot);
             self.schedule_tree_changed();
         }
-        parked
     }
 
     /// Moves the page under `job` into its slot of this machine's, which must be free, to load there anew (upstream's
@@ -837,16 +821,18 @@ impl AppStore {
     }
 
     /// Sets the link grant and navigation of the page under `job` to those of `presented`, the page as its next holder
-    /// is handed it under `offer`, so its channel serves it as that holder shows it.
+    /// is handed it under `offer`, so its channel serves it as that holder shows it. A page `on_phone` comes home.
     pub(crate) fn present_remote_page(
         &mut self,
         session: Uuid,
         job: &str,
         presented: &HtmlOverlay,
         offer: Option<i64>,
+        on_phone: bool,
     ) {
         let present = |page: &mut RemotePage| {
             page.offer = offer;
+            page.hold.comes_home |= on_phone;
             page.overlay.markdown_links.clone_from(&presented.markdown_links);
             page.overlay.flags.navigation = presented.flags.navigation;
         };

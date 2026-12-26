@@ -300,8 +300,8 @@ fn parked_slot(overlay: HtmlOverlay, parked: ParkedPage) -> RemoteOverlaySlot {
 /// They are parked in the order they were drawn, a pane page under the session-wide one before it and one holding it
 /// after, so the next presenter stacks them the same way. The pages parked.
 pub(crate) fn park_local_pages(session: &mut Session) -> Vec<Uuid> {
-    let slots = own_page_slots(session);
-    park_own_pages(session, slots)
+    let slots = own_page_slots(session).into_iter();
+    slots.filter_map(|slot| park_own_page(session, slot)).collect()
 }
 
 /// The parked slot that each persisted page in `session`'s own slots gets when it goes to a viewer, with its size,
@@ -337,15 +337,12 @@ pub(crate) fn own_page_slots(session: &Session) -> Vec<RemoteOverlaySlot> {
     drawn.into_iter().map(|(_, slot)| slot).collect()
 }
 
-/// Moves the pages of `slots` from `session`'s own slots into these; the pages moved.
-pub(super) fn park_own_pages(session: &mut Session, slots: Vec<RemoteOverlaySlot>) -> Vec<Uuid> {
-    let mut parked = Vec::new();
-    for slot in slots {
-        close_local_page(session, slot.pane);
-        parked.extend(slot.page.as_ref().map(|page| page.overlay.id));
-        session.remote_overlays.reserve(slot);
-    }
-    parked
+/// Moves the page of `slot` from `session`'s own slot into this one; the page moved.
+pub(super) fn park_own_page(session: &mut Session, slot: RemoteOverlaySlot) -> Option<Uuid> {
+    close_local_page(session, slot.pane);
+    let page = slot.page.as_ref().map(|page| page.overlay.id);
+    session.remote_overlays.reserve(slot);
+    page
 }
 
 fn close_local_page(session: &mut Session, pane: Option<OverlayPane>) {
