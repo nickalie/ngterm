@@ -1972,8 +1972,10 @@ scripts/test-ios-e2e.sh [--profile release|debug] [--device phone|tablet] [--evi
   terminate", "does not have a process ID", "Timed out while evaluating UI query", "Timed out while acquiring
   background assertion"). A test that passed on its retry
   is named after the run with what failed it, red runs included: as a warning when its first attempt failed on those
-  alone, and otherwise as a flaky test that fails the run. CI keeps the result bundles and attachments of any run
-  that retried a test.
+  alone, and otherwise as a flaky test that fails the run. A crash of the app is a warning only if its crash report
+  shows that Apple's `AXBinaryMonitor` crashed on its own queue, with no frame of the app on that thread, and if each
+  other failure followed from the crash. Accessibility, which XCTest turns on, starts this monitor in the app. CI keeps
+  the result bundles and attachments (the crash reports among them) of any run that retried a test.
 - CI runs the plans as parallel jobs over one build of the core (`.github/workflows/ios.yml`): `--prebuilt-core`
   takes the XCFramework and bindings a `--no-xcode` run left in `Generated/`, `--device phone|tablet` keeps a plan
   to one simulator, and `--ui-shard K/N` to the K-th of N shares of the UI test classes (the last share skips what

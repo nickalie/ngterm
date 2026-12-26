@@ -865,20 +865,32 @@ if any(sum(times.values()) for _, times in slowest):
 # Only the timeout counts: with another reason, the app itself can be at fault. A retry that passed after one of those
 # alone is named as a warning; one whose first attempt failed for anything else is a flaky test, which fails the run
 # (exit 1) as any failure does.
+#
+# A crash of the app is a warning only when its crash report proves that the AXBinaryMonitor of Apple crashed. XCTest
+# turns accessibility on, and this monitor then reads the names of the loaded images on a queue of its own. At times it
+# reads a bad pointer there (nightly run 51931278405; other projects see the same crash, for example
+# https://github.com/ourostack/gatefold/issues/695). With no report, or a different one, the app can be at fault.
 report_retried_tests() {
   [[ -d "$1" ]] || return 0
-  local tests
+  local tests crashes="$BUILD_DIR/retried-crashes"
   tests="$(xcrun xcresulttool get test-results tests --path "$1" --compact)" ||
     die "couldn't read the UI tests' results from $1"
-  RETRIED_TESTS_FILE="$2" python3 -c "$RETRIED_TESTS_PY" <<<"$tests"
+  rm -rf "${crashes:?}"
+  if [[ "$tests" == *" crashed"* ]]; then
+    xcrun xcresulttool export attachments --path "$1" --output-path "$crashes" >/dev/null ||
+      echo "build-ios.sh: couldn't export the crash reports from $1" >&2
+  fi
+  RETRIED_TESTS_FILE="$2" CRASH_REPORTS_DIR="$crashes" python3 -c "$RETRIED_TESTS_PY" <<<"$tests"
 }
 
 # report_retried_tests' reading of `xcresulttool get test-results tests`: a test's attempts are its Repetition (or Test
 # Case Run) nodes, under its Test Case node, or under each of its Device nodes when the plan ran on several. Exit 1
-# when a retried test's first attempt failed for anything but XCTest's own lifecycle failures.
+# when a retried test's first attempt failed for anything but XCTest's own lifecycle failures or a crash of Apple's
+# AXBinaryMonitor. CRASH_REPORTS_DIR holds the attachments that `xcresulttool export attachments` wrote.
 RETRIED_TESTS_PY='
 import json
 import os
+import re
 import sys
 
 LIFECYCLE = (
@@ -887,6 +899,9 @@ LIFECYCLE = (
     "Timed out while evaluating UI query",
     "Timed out while acquiring background assertion",
 )
+CRASHED = "com.nickalie.ngterm.ios crashed"
+# what a test says when the app is gone: a wait that completed one read or more can have failed before the crash
+APP_GONE = re.compile(r"after 0 reads \([1-9]\d* failed\)|is not running|Lost connection to the application")
 ATTEMPTS = ("Repetition", "Test Case Run")
 github = os.environ.get("GITHUB_ACTIONS") == "true"
 flaky = False
@@ -900,6 +915,37 @@ def annotate(level, title, text):
         print("::" + level + " title=" + title + "::" + escaped)
     else:
         print("build-ios.sh: " + title + ": " + text)
+
+
+def crashed_in_monitor(path):
+    with open(path, encoding="utf-8") as file:
+        report = json.loads(file.read().split("\n", 1)[1])
+    thread = report["threads"][report["faultingThread"]]
+    frames = [(report["usedImages"][frame["imageIndex"]], frame.get("symbol", "")) for frame in thread["frames"]]
+    return (
+        thread.get("queue") == "AXBinaryMonitorQueue"
+        and any(image.get("name") == "AXCoreUtilities" and "AXBinaryMonitor" in symbol for image, symbol in frames)
+        and not any("/NgTerm.app/" in image.get("path", "") for image, _ in frames)
+    )
+
+
+def only_the_monitor_crashed(test, attempt, texts):
+    rest = [text for text in texts if CRASHED not in text]
+    if len(rest) == len(texts) or not all(APP_GONE.search(text) for text in rest):
+        return False
+    directory = os.environ.get("CRASH_REPORTS_DIR", "")
+    try:
+        with open(os.path.join(directory, "manifest.json"), encoding="utf-8") as file:
+            reports = [
+                os.path.join(directory, attachment["exportedFileName"])
+                for entry in json.load(file) if entry["testIdentifier"] == test
+                for attachment in entry["attachments"]
+                if attachment["exportedFileName"].endswith(".ips") and attachment["repetitionNumber"] == attempt
+            ]
+        return bool(reports) and all(crashed_in_monitor(report) for report in reports)
+    except (OSError, ValueError, LookupError, TypeError, AttributeError) as error:
+        print("build-ios.sh: no readable crash report of " + test + ": " + repr(error), file=sys.stderr)
+        return False
 
 
 def walk(nodes, test, device):
@@ -921,10 +967,16 @@ def walk(nodes, test, device):
             texts = [m.get("name", "") for m in failed[0].get("children", []) if m.get("nodeType") == "Failure Message"]
             where = here_test + (" on " + here_device if here_device else "")
             lifecycle = bool(texts) and all(any(mark in text for mark in LIFECYCLE) for text in texts)
-            flaky = flaky or not lifecycle
+            monitor = only_the_monitor_crashed(here_test, attempts.index(failed[0]) + 1, texts)
+            flaky = flaky or not (lifecycle or monitor)
             retried.append(where)
-            verdict = "XCTest lifecycle failure, passed on its retry" if lifecycle else "flaky: passed only on its retry"
-            annotate("warning" if lifecycle else "error", "UI test retried",
+            if lifecycle:
+                verdict = "XCTest lifecycle failure, passed on its retry"
+            elif monitor:
+                verdict = "the AXBinaryMonitor of Apple crashed in the app, passed on its retry"
+            else:
+                verdict = "flaky: passed only on its retry"
+            annotate("warning" if lifecycle or monitor else "error", "UI test retried",
                      where + ": " + verdict + ": " + "; ".join(texts)[:2000])
         walk(children, here_test, here_device)
 

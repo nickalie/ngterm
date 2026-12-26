@@ -45,8 +45,9 @@
 #   took the 7 GB Mac to 13% free memory, 1 GB of swap and a 220-244 s stall, and the runner lost its job (main run
 #   45143684401, both attempts). In each suite,
 #   a UI test that fails runs once more, and each that passed on its retry is named with what failed it: a warning
-#   when XCTest gave up on the app, as it now and then does on these virtual Macs, and otherwise a flaky test that
-#   fails the job (build-ios.sh's report_retried_tests);
+#   when XCTest gave up on the app, as it now and then does on these virtual Macs, or when the crash report shows a
+#   crash of Apple's AXBinaryMonitor, and otherwise a flaky test that fails the job (build-ios.sh's
+#   report_retried_tests);
 # - `results`: when a `unit-*` or `ui` job fails (or runs out of time, or retried a test:
 #   mobile/ios/build/retried-tests.txt) its result bundles are kept, and the failed snapshots' images
 #   (mobile/ios/build/snapshot-failures/) with the failed tests' attachments exported from the result bundles (each
