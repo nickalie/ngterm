@@ -298,14 +298,13 @@ impl Phones {
         mine: u64,
         cx: &mut Context<Self>,
     ) -> Option<Endpoint> {
-        let adding = self.adding.as_mut().filter(|_| self.attempt == mine)?;
         match found {
-            Ok(found) => {
+            Ok(found) => self.change(mine, cx, |adding| {
                 (adding.addresses, adding.port) = found;
                 adding.endpoint()
-            }
+            })?,
             Err(problem) => {
-                self.step(Step::Refused(problem), mine, cx);
+                self.step(Step::Refused(problem), mine, cx)?;
                 self.probe(None, cx);
                 None
             }
@@ -362,14 +361,12 @@ impl Phones {
                 }
             };
             let shown = phones.update(cx, |phones, cx| {
-                let current = phones.attempt == mine;
-                if let Some(adding) = phones.adding.as_mut().filter(|_| current) {
+                phones.change(mine, cx, |adding| {
                     adding.live = Some(invite.clone());
-                    phones.step(Step::Issued(code, invite.clone()), mine, cx);
-                }
-                current
+                    adding.step = Step::Issued(code, invite.clone());
+                })
             });
-            if shown.unwrap_or(false) {
+            if shown.ok().flatten().is_some() {
                 follow(phones, desk, invite, mine, cx).await;
             } else {
                 remove_code(desk, invite, clock, cx).await;
@@ -398,13 +395,15 @@ impl Phones {
         self.attempt == mine
     }
 
-    fn step(&mut self, step: Step, mine: u64, cx: &mut Context<Self>) {
-        if self.attempt == mine
-            && let Some(adding) = &mut self.adding
-        {
-            adding.step = step;
-            cx.notify();
-        }
+    fn step(&mut self, step: Step, mine: u64, cx: &mut Context<Self>) -> Option<()> {
+        self.change(mine, cx, |adding| adding.step = step)
+    }
+
+    /// Changes the dialog and draws it again; `None` when attempt `mine` is over.
+    fn change<T>(&mut self, mine: u64, cx: &mut Context<Self>, change: impl FnOnce(&mut AddPhone) -> T) -> Option<T> {
+        let adding = self.adding.as_mut().filter(|_| self.attempt == mine)?;
+        cx.notify();
+        Some(change(adding))
     }
 
     /// Closes the dialog and removes its code.
@@ -470,15 +469,13 @@ async fn follow(phones: WeakEntity<Phones>, desk: PhoneDesk, invite: PairingInvi
             let Some(step) = ended else {
                 return phones.attempt != mine;
             };
-            if phones.attempt == mine
-                && let Some(adding) = &mut phones.adding
-            {
-                adding.live = None;
-            }
             if matches!(step, Step::Added(_)) {
                 phones.check(None, cx);
             }
-            phones.step(step, mine, cx);
+            phones.change(mine, cx, |adding| {
+                adding.live = None;
+                adding.step = step;
+            });
             true
         });
         if over.unwrap_or(true) {
