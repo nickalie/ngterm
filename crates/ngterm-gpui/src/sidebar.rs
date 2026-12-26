@@ -859,6 +859,7 @@ impl Sidebar {
             title: "Choose a directory for the new session",
             accept: "Open",
             start: self.context.chooser_folder().map(PathBuf::from),
+            file: false,
         };
         let picked = crate::folder_chooser::choose(window.window_handle(), request, cx);
         let (poster, window) = (self.poster.clone(), self.window);

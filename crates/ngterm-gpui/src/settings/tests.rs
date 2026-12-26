@@ -1,4 +1,4 @@
-//! The Settings popup: upstream's six tabs and their controls (ported from the GTK build's tests), every control on
+//! The Settings popup: upstream's seven tabs and their controls (ported from the GTK build's tests), every control on
 //! every page writing through the core and reading back what the core then holds, and the popup's view in GPUI's test
 //! platform over a real core with a state directory of its own: the pointer on its tabs, toggles, steppers, picker
 //! menus and buttons, its sliders and color wells, a change made elsewhere showing in it, an edit the core leaves
@@ -26,10 +26,28 @@ use super::*;
 
 // MARK: - the pages
 
+/// A page with a phone and everything that can go wrong.
+fn phones_shown() -> phones::Shown {
+    phones::Shown {
+        phones: Some(vec![ngterm_core::phones::AuthorizedPhone {
+            id: uuid::Uuid::nil(),
+            paired: "2026-12-05".to_owned(),
+            name: "Pocket".to_owned(),
+        }]),
+        problem: Some("choose the sshd program".to_owned()),
+        unanswered: Some(ngterm_core::phones::desk::Endpoint {
+            address: "127.0.0.1".to_owned(),
+            port: 22,
+        }),
+        note: Some("A note.".to_owned()),
+    }
+}
+
 fn catalogs() -> Catalogs {
     Catalogs {
         fonts: vec!["Iosevka".to_owned(), "Mono".to_owned()].into(),
         themes: vec!["Builtin Light".to_owned(), "Nord".to_owned()].into(),
+        phones: Some(phones_shown()),
     }
 }
 
@@ -89,12 +107,18 @@ fn everything_shown() -> AppSettings {
         dark_theme: Some("Nord".to_owned()),
         follow_system_appearance: Some(true),
         config_directory: Some("/elsewhere".to_owned()),
+        pairing_sshd: Some(PairingSshd {
+            enabled: true,
+            program: "/opt/sshd".to_owned(),
+            config: "/opt/sshd_config".to_owned(),
+            port: String::new(),
+        }),
         ..AppSettings::default()
     }
 }
 
 #[test]
-fn the_window_has_upstreams_six_tabs_in_order() {
+fn the_window_has_upstreams_seven_tabs_in_order() {
     let titles: Vec<&str> = Tab::ALL.iter().map(|tab| tab.title()).collect();
     assert_eq!(
         titles,
@@ -104,7 +128,8 @@ fn the_window_has_upstreams_six_tabs_in_order() {
             "Interface",
             "Notifications",
             "Agent Status",
-            "Key Mapping"
+            "Key Mapping",
+            "Phones"
         ]
     );
     let names: Vec<&str> = Tab::ALL.iter().map(|tab| tab.name()).collect();
@@ -116,7 +141,8 @@ fn the_window_has_upstreams_six_tabs_in_order() {
             "interface",
             "notifications",
             "agent-status",
-            "key-mapping"
+            "key-mapping",
+            "phones"
         ]
     );
     for glyph in GLYPHS {
@@ -129,6 +155,22 @@ fn the_window_has_upstreams_six_tabs_in_order() {
         );
     }
 }
+
+const PHONES_IDS: [&str; 13] = [
+    "settings-phones-remove-00000000-0000-0000-0000-000000000000",
+    "settings-phones-add",
+    "settings-phones-note",
+    "settings-phones-theme",
+    "settings-phones-idle",
+    "settings-phones-sshd-enabled",
+    "settings-phones-sshd-program",
+    "settings-phones-sshd-program-reset",
+    "settings-phones-sshd-config",
+    "settings-phones-sshd-config-reset",
+    "settings-phones-sshd-port",
+    "settings-phones-sshd-problem",
+    "settings-phones-sshd-unanswered",
+];
 
 #[test]
 fn every_upstream_control_id_names_a_row() {
@@ -186,6 +228,7 @@ fn every_upstream_control_id_names_a_row() {
         "settings-hooks-reload",
     ]
     .into_iter()
+    .chain(PHONES_IDS)
     .map(str::to_owned)
     .collect::<Vec<_>>();
     ids.extend(
@@ -198,8 +241,15 @@ fn every_upstream_control_id_names_a_row() {
             .iter()
             .map(|status| format!("settings-status-shape-{}", status.wire_name())),
     );
+    let items = every_item(&shown);
+    let resets = |id: &str| {
+        items.iter().any(|(_, item)| match &item.control {
+            Control::Path { buttons, .. } => buttons.iter().any(|action| action.id == id),
+            _ => false,
+        })
+    };
     for id in &ids {
-        assert!(has(&shown, id), "{id}");
+        assert!(has(&shown, id) || resets(id), "{id}");
     }
 }
 
@@ -212,8 +262,13 @@ fn every_labelled_row_has_hover_help_of_its_own() {
     for (tab, item) in &items {
         let labelled = !matches!(
             item.control,
-            Control::Hint | Control::Path { .. } | Control::Diagnostics { .. } | Control::Button(_)
-        );
+            Control::Hint
+                | Control::Problem
+                | Control::Notice { .. }
+                | Control::Phone(_)
+                | Control::Diagnostics { .. }
+                | Control::Button(_)
+        ) && !item.title.is_empty();
         assert_eq!(item.help.is_some(), labelled, "{tab:?}: {}", item.id);
         if let Some(help) = item.help {
             assert!(seen.insert(help), "{}: another row says this too", item.id);
@@ -954,6 +1009,7 @@ fn the_buttons_reset_the_glyphs_drop_the_config_directory_and_reload() {
             }
             Run::Core(task) => task(core),
             Run::Choose { .. } => panic!("{id} chooses"),
+            Run::Phones(act) => panic!("{id} belongs to the Phones page: {act:?}"),
         }
     };
     run(&mut core, "settings-status-reset");
@@ -1004,14 +1060,23 @@ impl MainLoop<AppState> for Posted {
 }
 
 /// The window over a real core with a state directory of its own.
-struct Harness {
+pub(super) struct Harness {
     state: AppState,
     posted: Arc<Posted>,
-    view: Entity<SettingsView>,
+    pub(super) view: Entity<SettingsView>,
     dir: tempfile::TempDir,
 }
 
 fn harness(cx: &mut TestAppContext, settings: AppSettings) -> (Harness, &mut VisualTestContext) {
+    let nobody = ngterm_core::phones::HostIdentity::new("me", "/nonexistent", "/nonexistent").running(|_| None);
+    harness_with(cx, settings, PhoneDesk::new(nobody, Err("no ngtermctl".to_owned())))
+}
+
+pub(super) fn harness_with(
+    cx: &mut TestAppContext,
+    settings: AppSettings,
+    desk: PhoneDesk,
+) -> (Harness, &mut VisualTestContext) {
     cx.update(gpui_kit::init);
     let dir = tempfile::tempdir().unwrap();
     let posted = Arc::new(Posted::default());
@@ -1019,8 +1084,9 @@ fn harness(cx: &mut TestAppContext, settings: AppSettings) -> (Harness, &mut Vis
     let mut state = AppState::new(core_in(dir.path(), settings));
     state.attach(weak_loop);
     let opening = cx.update(|cx| Opening::of(&state, cx));
-    let (view, cx) = cx
-        .add_window_view(move |window, cx| SettingsView::new(opening.poster, opening.snapshot, catalogs(), window, cx));
+    let (view, cx) = cx.add_window_view(move |window, cx| {
+        SettingsView::new(opening.poster, opening.snapshot, catalogs(), Some(desk), window, cx)
+    });
     let (width, height) = PANEL_SIZE;
     cx.simulate_resize(size(px(width), px(height)));
     let mut harness = Harness {
@@ -1036,7 +1102,7 @@ fn harness(cx: &mut TestAppContext, settings: AppSettings) -> (Harness, &mut Vis
 impl Harness {
     /// Runs what the window posted against the app state and syncs the window after each round, as the windows' sync
     /// does after every task, until nothing more is posted.
-    fn settle(&mut self, cx: &mut VisualTestContext) {
+    pub(super) fn settle(&mut self, cx: &mut VisualTestContext) {
         for _ in 0..8 {
             cx.run_until_parked();
             let tasks: Vec<MainTask<AppState>> = std::mem::take(&mut *self.posted.0.lock().unwrap());
@@ -1053,7 +1119,7 @@ impl Harness {
         }
     }
 
-    fn settings(&self) -> &AppSettings {
+    pub(super) fn settings(&self) -> &AppSettings {
         self.state.core.settings()
     }
 
@@ -1072,7 +1138,7 @@ impl Harness {
         })
     }
 
-    fn tab(&mut self, cx: &mut VisualTestContext, tab: Tab) {
+    pub(super) fn tab(&mut self, cx: &mut VisualTestContext, tab: Tab) {
         let id: &'static str = Box::leak(format!("settings-tab-{}", tab.name()).into_boxed_str());
         click(cx, id);
         self.settle(cx);
@@ -1080,12 +1146,12 @@ impl Harness {
     }
 }
 
-fn bounds(cx: &mut VisualTestContext, selector: &'static str) -> Bounds<Pixels> {
+pub(super) fn bounds(cx: &mut VisualTestContext, selector: &'static str) -> Bounds<Pixels> {
     cx.debug_bounds(selector)
         .unwrap_or_else(|| panic!("{selector} is drawn"))
 }
 
-fn click(cx: &mut VisualTestContext, selector: &'static str) {
+pub(super) fn click(cx: &mut VisualTestContext, selector: &'static str) {
     let at = bounds(cx, selector).center();
     cx.simulate_click(at, Modifiers::default());
 }

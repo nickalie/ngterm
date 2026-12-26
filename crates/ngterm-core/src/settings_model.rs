@@ -76,8 +76,19 @@ pub enum SettingsChange {
     /// Phones: the minutes without input after which this machine counts as not in use, `None` for no inactivity time
     /// (upstream's `setMacIdleMinutes`).
     IdleMinutes(Option<i64>),
+    /// Phones: one field of the ssh server that pairing uses (upstream's `setPairingSshd`).
+    PairingSshd(PairingSshdChange),
     /// The first-run welcome was shown.
     WelcomeShown,
+}
+
+/// One field of [`crate::phones::PairingSshd`], stored as entered.
+#[derive(Debug, Clone, PartialEq)]
+pub enum PairingSshdChange {
+    Enabled(bool),
+    Program(String),
+    Config(String),
+    Port(String),
 }
 
 /// The General page: Mouse, Sessions and Updates.
@@ -246,6 +257,17 @@ impl SettingsChange {
             }
             Self::IdleMinutes(minutes) => {
                 settings.idle_minutes = minutes.filter(|minutes| crate::host_activity::IDLE_CHOICES.contains(minutes));
+                Effect::Live
+            }
+            Self::PairingSshd(change) => {
+                let mut server = settings.pairing_sshd.take().unwrap_or_default();
+                match change {
+                    PairingSshdChange::Enabled(on) => server.enabled = on,
+                    PairingSshdChange::Program(path) => server.program = path,
+                    PairingSshdChange::Config(path) => server.config = path,
+                    PairingSshdChange::Port(port) => server.port = port,
+                }
+                settings.pairing_sshd = (server != crate::phones::PairingSshd::default()).then_some(server);
                 Effect::Live
             }
             Self::WelcomeShown => {

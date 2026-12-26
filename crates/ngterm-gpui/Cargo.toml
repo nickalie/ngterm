@@ -51,6 +51,8 @@ tempfile.workspace = true
 thiserror.workspace = true
 tiny-skia.workspace = true
 tracing.workspace = true
+# the code of Settings > Phones
+qrcodegen.workspace = true
 url.workspace = true
 unicode-properties.workspace = true
 unicode-segmentation.workspace = true

@@ -87,6 +87,7 @@ fn directory(snapshot: &Snapshot) -> Vec<Item> {
                 title: "Choose a directory for keymap.conf",
                 accept: "Choose",
                 start: snapshot.chooser_start(Some(&snapshot.config_dir)),
+                file: false,
             },
             change: |path| SettingsChange::ConfigDirectory(Some(path)),
         },

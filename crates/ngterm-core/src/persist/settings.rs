@@ -498,6 +498,10 @@ pub struct AppSettings {
     /// Phones draw sessions in this machine's theme and cursor. `None` is off.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub phones_use_theme: Option<bool>,
+    /// The ssh server that Settings > Phones pairs through, `None` or disabled for the system's. The fields are stored
+    /// as entered; `ngtermctl phone pair` never reads them.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub pairing_sshd: Option<crate::phones::PairingSshd>,
 }
 
 impl AppSettings {

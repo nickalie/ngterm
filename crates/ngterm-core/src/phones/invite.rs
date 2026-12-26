@@ -76,6 +76,15 @@ fn read_private_key(text: &str) -> Option<(Seed, Vec<u8>)> {
     whole.then(|| (Seed(*seed), public_blob.to_vec()))
 }
 
+/// How the phone that scans a code is added.
+#[derive(Debug, Clone, Copy)]
+pub struct Redemption<'a> {
+    /// The absolute path of the `ngtermctl` that sshd runs.
+    pub redeemer: &'a str,
+    /// The phone is added only once the host confirms its request.
+    pub confirm: bool,
+}
+
 impl HostIdentity {
     /// A fresh key from ssh-keygen, made in a private temporary directory; `None` when ssh-keygen fails or the directory
     /// that held the key cannot be removed. [`AuthorizedPhones::add_invite`] installs it.
@@ -116,27 +125,28 @@ impl HostIdentity {
 
     /// Issues a code for one phone at `address` and `port`, by default the one that sshd reports: only where this host's
     /// key answers, sshd reports this user's settings and reads `store`'s file, and neither a `ForceCommand` nor
-    /// `PermitTunnel` lets the invite's login do more than its own command. `redeemer` is the absolute path of the
-    /// `ngtermctl` sshd runs for it. The phone is added only once the host confirms its request.
+    /// `PermitTunnel` lets the invite's login do more than its own command. `redemption` is what
+    /// sshd runs for it.
     #[must_use]
     pub fn invite(
         &self,
         address: &str,
         port: Option<u16>,
         store: &AuthorizedPhones,
-        redeemer: &str,
+        redemption: Redemption<'_>,
         now: i64,
     ) -> Invitation {
+        let Redemption { redeemer, confirm } = redemption;
         self.issue(address, port, store)
             .map_or_else(Invitation::Refused, |mut code| {
                 let Some(invite) = self.make_invite(now) else {
                     return Invitation::Refused("ssh-keygen could not make a pairing key".to_owned());
                 };
-                if let Err(failure) = store.add_invite(&invite, redeemer, true, now) {
+                if let Err(failure) = store.add_invite(&invite, redeemer, confirm, now) {
                     return Invitation::Refused(failure.to_string());
                 }
                 code.invite_seed = Some(invite.seed.clone());
-                code.confirm = true;
+                code.confirm = confirm;
                 Invitation::Issued(code, invite)
             })
     }
@@ -177,7 +187,7 @@ pub(super) mod tests {
 
     pub(in crate::phones) const PUBLIC_KEY: &str =
         "AAAAC3NzaC1lZDI1NTE5AAAAIDqzJaizPyIEuWSayJWZD6LFeesKbQXDdLlMfySgsrZC";
-    const PRIVATE_KEY: &str = "-----BEGIN OPENSSH PRIVATE KEY-----
+    pub(in crate::phones) const PRIVATE_KEY: &str = "-----BEGIN OPENSSH PRIVATE KEY-----
 b3BlbnNzaC1rZXktdjEAAAAABG5vbmUAAAAEbm9uZQAAAAAAAAABAAAAMwAAAAtzc2gtZW
 QyNTUxOQAAACA6syWosz8iBLlkmsiVmQ+ixXnrCm0Fw3S5TH8koLK2QgAAAIjIhbFIyIWx
 SAAAAAtzc2gtZWQyNTUxOQAAACA6syWosz8iBLlkmsiVmQ+ixXnrCm0Fw3S5TH8koLK2Qg
@@ -195,7 +205,7 @@ J4yJm96VJl6KMkRg==
 -----END OPENSSH PRIVATE KEY-----";
     const SEED: &str = "LQa4oAPPC14bwfu6I8L1TmTMyl1/etzP/ES++SbV1sQ=";
 
-    fn exited(status: i32) -> RemoteCommandResult {
+    pub(in crate::phones) fn exited(status: i32) -> RemoteCommandResult {
         RemoteCommandResult {
             status,
             stdout: String::new(),

@@ -103,6 +103,41 @@ pub(super) fn write_mimes(
     })
 }
 
+/// What asks clipboard managers and histories to keep no copy, by the name each system gives it: KDE's Klipper,
+/// nspasteboard.org's managers, Windows' history and its cloud clipboard.
+const CONCEALED: &[(&str, &[u8])] = if cfg!(target_os = "macos") {
+    &[("org.nspasteboard.ConcealedType", b"")]
+} else if cfg!(windows) {
+    &[
+        ("ExcludeClipboardContentFromMonitorProcessing", &[0; 4]),
+        ("CanIncludeInClipboardHistory", &[0; 4]),
+        ("CanUploadToCloudClipboard", &[0; 4]),
+    ]
+} else {
+    &[("x-kde-passwordManagerHint", b"secret")]
+};
+
+/// Puts a secret on the system clipboard, marked so that a clipboard history keeps no copy.
+pub(crate) fn copy_concealed(text: &str, cx: &mut App) {
+    let part = |mime: &str, data: &[u8]| ClipboardContent {
+        mime: mime.to_owned(),
+        data: data.to_vec(),
+    };
+    let mut contents = vec![part("text/plain", text.as_bytes())];
+    contents.extend(CONCEALED.iter().map(|(mark, data)| part(mark, data)));
+    if let Err(failure) = write_mimes(ClipboardLocation::Standard, contents, cx) {
+        tracing::warn!(?failure, "the clipboard took no concealed text");
+        cx.write_to_clipboard(ClipboardItem::new_string(text.to_owned()));
+    }
+}
+
+/// What a test's [`copy_concealed`] put on the system clipboard.
+#[cfg(test)]
+pub(crate) fn copied_mimes() -> Vec<(String, Vec<u8>)> {
+    let contents = fake::Fake::System.contents();
+    contents.into_iter().map(|part| (part.mime, part.data)).collect()
+}
+
 /// The shared write contract over a store's own `write`: the store receives its text as `text/plain` only, so it
 /// keeps real text (Windows's `CF_UNICODETEXT`, GPUI's text item and UTF-8 offers, the selection buffer's item)
 /// and a read under any text name finds it.

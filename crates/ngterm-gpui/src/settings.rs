@@ -1,7 +1,7 @@
 //! The Settings popup (upstream's `SettingsView.swift` over `SettingsModel.swift`; ported from the GTK build's
-//! `settings/`): upstream's six tabs in its order, General, Appearance, Interface, Notifications, Agent Status and Key
-//! Mapping, opening on General. Each tab is a page module ([`general`], [`appearance`], [`interface`],
-//! [`notifications`], [`agent_status`], [`key_mapping`]) that describes its sections and controls from a [`Snapshot`]
+//! `settings/`): upstream's seven tabs in its order, General, Appearance, Interface, Notifications, Agent Status, Key
+//! Mapping and Phones (where [`phones::install`] made it available), opening on General. Each tab is a page module
+//! ([`general`], [`appearance`], [`interface`], [`notifications`], [`agent_status`], [`key_mapping`], [`phones`]) that describes its sections and controls from a [`Snapshot`]
 //! of what the core holds; [`form`] draws them.
 //!
 //! Upstream's Settings scene is a window of its own; here, at the user's request, it is a modal popup inside the ngterm
@@ -33,6 +33,8 @@ mod general;
 mod interface;
 mod key_mapping;
 mod notifications;
+mod phone_dialog;
+pub mod phones;
 
 use std::cell::Cell;
 use std::rc::Rc;
@@ -40,6 +42,7 @@ use std::sync::OnceLock;
 
 use gpui_kit::assets::IconName;
 use gpui_kit::component::color_picker::{ColorPickerEvent, ColorPickerState};
+use gpui_kit::component::input::{InputEvent, InputState};
 use gpui_kit::component::slider::{SliderEvent, SliderState};
 use gpui_kit::{
     App, AppContext as _, Context, DismissEvent, Entity, EventEmitter, FocusHandle, Focusable, Hsla, IntoElement,
@@ -49,7 +52,8 @@ use ngterm_core::Core;
 use ngterm_core::keymap::KeymapDiagnostic;
 use ngterm_core::model::AgentStatus;
 use ngterm_core::persist::AppSettings;
-use ngterm_core::settings_model::SettingsChange;
+use ngterm_core::phones::{PairingSshd, PhoneDesk};
+use ngterm_core::settings_model::{PairingSshdChange, SettingsChange};
 
 pub use self::form::{Action, Control, Item, Picker, Run, Section, SliderKey};
 use crate::state::{self, AppState, Poster};
@@ -81,17 +85,19 @@ pub enum Tab {
     Notifications,
     AgentStatus,
     KeyMapping,
+    Phones,
 }
 
 impl Tab {
     /// Upstream's tab order.
-    pub const ALL: [Self; 6] = [
+    pub const ALL: [Self; 7] = [
         Self::General,
         Self::Appearance,
         Self::Interface,
         Self::Notifications,
         Self::AgentStatus,
         Self::KeyMapping,
+        Self::Phones,
     ];
 
     /// The tab's label.
@@ -104,6 +110,7 @@ impl Tab {
             Self::Notifications => "Notifications",
             Self::AgentStatus => "Agent Status",
             Self::KeyMapping => "Key Mapping",
+            Self::Phones => "Phones",
         }
     }
 
@@ -117,11 +124,12 @@ impl Tab {
             Self::Notifications => "notifications",
             Self::AgentStatus => "agent-status",
             Self::KeyMapping => "key-mapping",
+            Self::Phones => "phones",
         }
     }
 
     /// The tab's glyph, Lucide's closest to upstream's SF Symbols (`gearshape`, `paintbrush`, `macwindow`, `bell`,
-    /// `smallcircle.filled.circle`, `keyboard`).
+    /// `smallcircle.filled.circle`, `keyboard`, `iphone`).
     #[must_use]
     pub fn glyph(self) -> IconName {
         match self {
@@ -131,6 +139,7 @@ impl Tab {
             Self::Notifications => IconName::Bell,
             Self::AgentStatus => IconName::CircleDot,
             Self::KeyMapping => IconName::Keyboard,
+            Self::Phones => IconName::Smartphone,
         }
     }
 
@@ -144,20 +153,31 @@ impl Tab {
             Self::Notifications => notifications::sections(snapshot),
             Self::AgentStatus => agent_status::sections(snapshot),
             Self::KeyMapping => key_mapping::sections(snapshot),
+            Self::Phones => catalogs
+                .phones
+                .as_ref()
+                .map_or_else(Vec::new, |shown| phones::sections(snapshot, shown)),
         }
     }
 }
 
 /// The glyphs the tabs and the controls draw from Lucide's catalog beyond gpui-kit's own component icons, served with
 /// the app's assets (`crate::titlebar::Icons`).
-pub const GLYPHS: [IconName; 4] = [
+pub const GLYPHS: [IconName; 7] = [
     IconName::Paintbrush,
     IconName::AppWindowMac,
     IconName::CircleDot,
     IconName::Keyboard,
+    IconName::Smartphone,
+    // the Add Phone dialog's: no code to show, and a phone added
+    IconName::QrCode,
+    IconName::CircleCheck,
 ];
 
-gpui_kit::assets::icon_assets!(pub(crate) SettingsIcons, [Paintbrush, AppWindowMac, CircleDot, Keyboard]);
+gpui_kit::assets::icon_assets!(
+    pub(crate) SettingsIcons,
+    [Paintbrush, AppWindowMac, CircleDot, Keyboard, Smartphone, QrCode, CircleCheck]
+);
 
 /// What the popup's controls show: the settings and the few facts beside them, read from the core.
 #[derive(Debug, Clone, PartialEq, Default)]
@@ -248,13 +268,15 @@ pub fn diagnostic_line(diagnostic: &KeymapDiagnostic) -> String {
     }
 }
 
-/// What the pickers offer (upstream's `SettingsCatalog`, read at view construction).
+/// What the pickers offer (upstream's `SettingsCatalog`, read at view construction), and what the Phones page found.
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct Catalogs {
     /// The system's monospaced font families, sorted case-insensitively.
     pub fonts: Rc<[String]>,
     /// The bundled themes.
     pub themes: Rc<[String]>,
+    /// `None` where the Phones page is not available, which hides its tab.
+    pub phones: Option<phones::Shown>,
 }
 
 /// The system's monospaced font families, sorted case-insensitively without duplicates (upstream's
@@ -284,6 +306,7 @@ pub fn monospace_families() -> Vec<String> {
 pub struct Edits {
     poster: Poster,
     stale: Rc<Cell<bool>>,
+    phones: Option<WeakEntity<phones::Phones>>,
 }
 
 impl Edits {
@@ -292,6 +315,14 @@ impl Edits {
         Self {
             poster,
             stale: Rc::default(),
+            phones: None,
+        }
+    }
+
+    /// Runs `task` on the Phones page's state, while the popup holds one.
+    fn with_phones(&self, cx: &mut App, task: impl FnOnce(&mut phones::Phones, &mut Context<phones::Phones>)) {
+        if let Some(phones) = self.phones.as_ref().and_then(WeakEntity::upgrade) {
+            phones.update(cx, task);
         }
     }
 
@@ -318,17 +349,27 @@ impl Edits {
         match run {
             Run::Change(change) => self.send(change.clone()),
             Run::Core(task) => self.act(*task),
+            Run::Phones(act) => self.with_phones(cx, |phones, cx| phones.act(act, cx)),
             Run::Choose { request, change } => {
                 let picked = crate::folder_chooser::choose(window.window_handle(), request.clone(), cx);
                 let (edits, change) = (self.clone(), *change);
-                cx.spawn(async move |_| {
+                cx.spawn(async move |cx| {
                     if let Some(path) = picked.await {
-                        edits.send(change(path.to_string_lossy().into_owned()));
+                        cx.update(|cx| edits.picked(change(path.to_string_lossy().into_owned()), cx));
                     }
                 })
                 .detach();
             }
         }
+    }
+
+    /// The edit of a chooser's pick.
+    fn picked(&self, change: SettingsChange, cx: &mut App) {
+        if matches!(change, SettingsChange::PairingSshd(_)) {
+            // the same path again is no new setting, but its file can be a repaired one
+            self.with_phones(cx, phones::Phones::recheck);
+        }
+        self.send(change);
     }
 
     /// Whether an edit went out since the last call.
@@ -354,7 +395,19 @@ pub struct SettingsView {
     /// their rows' ids.
     selectables: std::collections::HashMap<String, crate::selectable::Selectable>,
     scroll: ScrollHandle,
+    phones: Option<PhonesPart>,
     _subscriptions: Vec<Subscription>,
+}
+
+/// What the popup keeps for its Phones page.
+struct PhonesPart {
+    state: Entity<phones::Phones>,
+    port: Entity<InputState>,
+    /// The field's last text, until the core holds it: an older one must not come back over newer typing.
+    sent_port: Option<String>,
+    /// Holds the keyboard while the Add Phone dialog is up.
+    dialog: FocusHandle,
+    dialog_shown: bool,
 }
 
 impl SettingsView {
@@ -362,11 +415,16 @@ impl SettingsView {
     pub fn new(
         poster: Poster,
         snapshot: Snapshot,
-        catalogs: Catalogs,
+        mut catalogs: Catalogs,
+        phones: Option<PhoneDesk>,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Self {
         let mut subscriptions = Vec::new();
+        catalogs.phones = phones.is_some().then(phones::Shown::default);
+        let phones = phones.map(|desk| Self::phones_part(desk, &snapshot, &mut subscriptions, window, cx));
+        let mut edits = Edits::new(poster);
+        edits.phones = phones.as_ref().map(|phones| phones.state.downgrade());
         let sliders = SliderKey::ALL
             .into_iter()
             .map(|key| {
@@ -404,7 +462,7 @@ impl SettingsView {
             .collect();
         Self {
             focus: cx.focus_handle(),
-            edits: Edits::new(poster),
+            edits,
             snapshot,
             catalogs,
             tab: Tab::General,
@@ -412,7 +470,97 @@ impl SettingsView {
             wells,
             selectables: std::collections::HashMap::new(),
             scroll: ScrollHandle::new(),
+            phones,
             _subscriptions: subscriptions,
+        }
+    }
+
+    fn phones_part(
+        desk: PhoneDesk,
+        snapshot: &Snapshot,
+        subscriptions: &mut Vec<Subscription>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> PhonesPart {
+        let state = phones::state(desk, Rc::new(ngterm_core::phones::now), cx);
+        subscriptions.push(cx.observe_in(&state, window, |view: &mut Self, state, window, cx| {
+            view.catalogs.phones = Some(state.read(cx).shown().clone());
+            view.focus_dialog(state.read(cx).adding().is_some(), window, cx);
+            cx.notify();
+        }));
+        let stored = pairing_sshd(snapshot).port;
+        let port = cx.new(|cx| {
+            InputState::new(window, cx)
+                .placeholder("from config")
+                .default_value(stored)
+        });
+        subscriptions.push(cx.subscribe(&port, |view: &mut Self, port, event: &InputEvent, cx| {
+            if matches!(event, InputEvent::Change) {
+                let text = port.read(cx).value().to_string();
+                if let Some(phones) = &mut view.phones {
+                    phones.sent_port = Some(text.clone());
+                }
+                view.edits
+                    .send(SettingsChange::PairingSshd(PairingSshdChange::Port(text)));
+            }
+        }));
+        PhonesPart {
+            state,
+            port,
+            sent_port: None,
+            dialog: cx.focus_handle(),
+            dialog_shown: false,
+        }
+    }
+
+    /// Gives the keyboard to the Add Phone dialog as it opens, and back to the popup as it closes.
+    fn focus_dialog(&mut self, shown: bool, window: &mut Window, cx: &mut App) {
+        if let Some(phones) = &mut self.phones
+            && phones.dialog_shown != shown
+        {
+            phones.dialog_shown = shown;
+            window.focus(if shown { &phones.dialog } else { &self.focus }, cx);
+        }
+    }
+
+    /// Closes the Add Phone dialog; whether it was up.
+    fn close_dialog(&self, cx: &mut App) -> bool {
+        let Some(phones) = self.phones().filter(|phones| phones.read(cx).adding().is_some()) else {
+            return false;
+        };
+        phones.update(cx, phones::Phones::close);
+        true
+    }
+
+    /// The Phones page's state, where the page is available.
+    #[must_use]
+    pub fn phones(&self) -> Option<&Entity<phones::Phones>> {
+        self.phones.as_ref().map(|phones| &phones.state)
+    }
+
+    /// The tabs of this popup.
+    pub fn tabs(&self) -> impl Iterator<Item = Tab> + use<> {
+        let phones = self.phones.is_some();
+        Tab::ALL.into_iter().filter(move |&tab| phones || tab != Tab::Phones)
+    }
+
+    /// Hands the Phones page the ssh server that the settings hold, which probes it.
+    fn select_sshd(&self, cx: &mut App) {
+        if let Some(phones) = self.phones() {
+            let server = pairing_sshd(&self.snapshot);
+            phones.update(cx, |phones, cx| phones.select(server, cx));
+        }
+    }
+
+    /// Shows the stored port in its field, unless the core has yet to take in what was typed there.
+    fn sync_port(&mut self, window: &mut Window, cx: &mut App) {
+        let stored = pairing_sshd(&self.snapshot).port;
+        let Some(phones) = &mut self.phones else { return };
+        if phones.sent_port.as_ref() == Some(&stored) {
+            phones.sent_port = None;
+        }
+        if phones.sent_port.is_none() && phones.port.read(cx).value().as_ref() != stored {
+            phones.port.update(cx, |port, cx| port.set_value(stored, window, cx));
         }
     }
 
@@ -422,12 +570,13 @@ impl SettingsView {
             snapshot,
             themes,
             poster,
+            phones,
         } = opening;
         let catalogs = Catalogs {
-            fonts: Rc::default(),
             themes,
+            ..Catalogs::default()
         };
-        let view = cx.new(|cx| Self::new(poster, snapshot, catalogs, window, cx));
+        let view = cx.new(|cx| Self::new(poster, snapshot, catalogs, phones, window, cx));
         load_fonts(view.downgrade(), cx);
         view
     }
@@ -519,6 +668,9 @@ impl SettingsView {
         if self.tab != tab {
             self.tab = tab;
             self.scroll.set_offset(gpui_kit::point(px(0.), px(0.)));
+            if tab == Tab::Phones {
+                self.select_sshd(cx);
+            }
             cx.notify();
         }
     }
@@ -538,7 +690,12 @@ impl SettingsView {
         if !stale && snapshot == self.snapshot {
             return;
         }
+        let sshd_changed = snapshot.settings.pairing_sshd != self.snapshot.settings.pairing_sshd;
         self.snapshot = snapshot;
+        self.sync_port(window, cx);
+        if sshd_changed && self.tab == Tab::Phones {
+            self.select_sshd(cx);
+        }
         let settings = &self.snapshot.settings;
         for (key, state) in &self.sliders {
             let value = narrow(key.value(settings));
@@ -568,8 +725,13 @@ impl Focusable for SettingsView {
 impl Render for SettingsView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         self.sync_selectables(window, cx);
-        draw::panel(self, cx)
+        draw::panel(self, window, cx)
     }
+}
+
+/// The ssh server that `snapshot` pairs through.
+fn pairing_sshd(snapshot: &Snapshot) -> PairingSshd {
+    snapshot.settings.pairing_sshd.clone().unwrap_or_default()
 }
 
 /// A slider position as the slider state takes it.
@@ -605,6 +767,8 @@ pub struct Opening {
     /// The bundled themes, read from their directory now.
     pub themes: Rc<[String]>,
     pub poster: Poster,
+    /// Where the Phones page is available.
+    pub phones: Option<PhoneDesk>,
 }
 
 impl Opening {
@@ -616,6 +780,7 @@ impl Opening {
             snapshot: Snapshot::of(&state.core, state.applied_dark()).with_frontend(cx),
             themes: state.core.theme_catalog().names().to_vec().into(),
             poster: state.poster().clone(),
+            phones: phones::desk(cx),
         }
     }
 }

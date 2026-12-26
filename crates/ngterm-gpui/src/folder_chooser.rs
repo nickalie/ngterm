@@ -1,7 +1,8 @@
 //! The desktop's folder chooser (upstream's `NSOpenPanel` for directories, the GTK build's `GtkFileDialog`): the
-//! sidebar's Open Directory… and the Settings popup's Choose… buttons. On Linux it is the file chooser portal, as
-//! GTK's `FileDialog` and GPUI's own prompt use it, modal over the asking window (an X11 id or an `xdg-foreign`
-//! export), titled and starting in a folder, which GPUI's prompt cannot do; elsewhere GPUI's platform prompt.
+//! sidebar's Open Directory… and the Settings popup's Choose… buttons, of which two pick a file. On Linux it is the
+//! file chooser portal, as GTK's `FileDialog` and GPUI's own prompt use it, modal over the asking window (an X11 id or
+//! an `xdg-foreign` export), titled and starting in a folder, which GPUI's prompt cannot do; elsewhere GPUI's platform
+//! prompt.
 
 use std::path::PathBuf;
 
@@ -21,6 +22,8 @@ pub struct FolderRequest {
     pub accept: &'static str,
     /// The folder it opens in; the desktop's choice when `None` or gone.
     pub start: Option<PathBuf>,
+    /// It picks a file, not a folder.
+    pub file: bool,
 }
 
 /// Opens the chooser modal over `parent`; the folder picked, `None` when cancelled or without a chooser (logged).
@@ -72,7 +75,7 @@ mod platform {
                 .accept_label(request.accept)
                 .modal(true)
                 .multiple(false)
-                .directory(true)
+                .directory(!request.file)
         };
         let start = request.start.clone().filter(|folder| folder.is_dir());
         let chooser = match start {
@@ -117,8 +120,8 @@ mod fallback {
     )]
     pub fn choose(_: AnyWindowHandle, request: FolderRequest, cx: &mut App) -> Task<Option<PathBuf>> {
         let picked = cx.prompt_for_paths(PathPromptOptions {
-            files: false,
-            directories: true,
+            files: request.file,
+            directories: !request.file,
             multiple: false,
             prompt: Some(request.accept.into()),
         });
@@ -146,6 +149,7 @@ mod macos {
             title: *const c_char,
             accept: *const c_char,
             directory: *const c_char,
+            file: bool,
             context: *mut c_void,
             reply: extern "C" fn(*mut c_void, *const c_char),
         );
@@ -176,6 +180,7 @@ mod macos {
                 title.as_ptr(),
                 accept.as_ptr(),
                 directory.as_ref().map_or(std::ptr::null(), |path| path.as_ptr()),
+                request.file,
                 Box::into_raw(Box::new(reply)).cast(),
                 chosen,
             );

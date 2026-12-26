@@ -19,6 +19,14 @@ fn request(start: Option<PathBuf>) -> FolderRequest {
         title: "Choose a folder",
         accept: "Open Directory",
         start,
+        file: false,
+    }
+}
+
+fn file_request() -> FolderRequest {
+    FolderRequest {
+        file: true,
+        ..request(None)
     }
 }
 
@@ -35,6 +43,7 @@ pub(super) mod portal {
 
     struct Portal {
         start: Option<PathBuf>,
+        file: bool,
         response: Result<Option<Vec<Uri>>, ashpd::Error>,
     }
 
@@ -53,7 +62,7 @@ pub(super) mod portal {
             "accept_label: Some(\"Open Directory\")",
             "modal: Some(true)",
             "multiple: Some(false)",
-            "directory: Some(true)",
+            &format!("directory: Some({})", !portal.file),
         ] {
             assert!(sent.contains(field), "{sent} lacks {field}");
         }
@@ -70,7 +79,11 @@ pub(super) mod portal {
 
     fn reply(start: Option<PathBuf>, uris: Option<&[&str]>) {
         let response = Ok(uris.map(|uris| uris.iter().map(|uri| Uri::parse(uri).unwrap()).collect()));
-        NEXT.set(Some(Portal { start, response }));
+        NEXT.set(Some(Portal {
+            start,
+            file: false,
+            response,
+        }));
     }
 
     #[gpui_kit::test]
@@ -83,6 +96,21 @@ pub(super) mod portal {
         let task = cx.update(|cx| choose(parent, request(Some(folder.path().to_owned())), cx));
         assert_eq!(task.await, Some(selected));
         assert!(NEXT.take().is_none(), "the transport was called");
+    }
+
+    #[gpui_kit::test]
+    async fn a_file_request_picks_a_file(cx: &mut TestAppContext) {
+        let folder = tempfile::tempdir().unwrap();
+        let selected = folder.path().join("sshd_config");
+        let uri = url::Url::from_file_path(&selected).unwrap();
+        NEXT.set(Some(Portal {
+            start: None,
+            file: true,
+            response: Ok(Some(vec![Uri::parse(uri.as_str()).unwrap()])),
+        }));
+        let parent = parent(cx);
+        let task = cx.update(|cx| choose(parent, file_request(), cx));
+        assert_eq!(task.await, Some(selected));
     }
 
     #[gpui_kit::test]
@@ -103,6 +131,7 @@ pub(super) mod portal {
     async fn a_portal_error_returns_no_folder(cx: &mut TestAppContext) {
         NEXT.set(Some(Portal {
             start: None,
+            file: false,
             response: Err(ashpd::Error::NoResponse),
         }));
         let parent = parent(cx);
@@ -150,6 +179,18 @@ async fn the_platform_prompt_accepts_one_directory(cx: &mut TestAppContext) {
 }
 
 #[gpui_kit::test]
+async fn the_platform_prompt_accepts_one_file(cx: &mut TestAppContext) {
+    let parent = parent(cx);
+    let task = cx.update(|cx| fallback::choose(parent, file_request(), cx));
+    cx.simulate_path_prompt_response(|options| {
+        assert!(options.files);
+        assert!(!options.directories);
+        Some(vec![PathBuf::from("sshd_config")])
+    });
+    assert_eq!(task.await, Some(PathBuf::from("sshd_config")));
+}
+
+#[gpui_kit::test]
 async fn the_platform_prompt_returns_no_folder_for_cancel_or_empty_selection(cx: &mut TestAppContext) {
     let parent = parent(cx);
     for response in [None, Some(vec![])] {
@@ -179,6 +220,7 @@ pub(super) mod macos {
         title: *const c_char,
         accept: *const c_char,
         directory: *const c_char,
+        file: bool,
         context: *mut c_void,
         reply: extern "C" fn(*mut c_void, *const c_char),
     ) {
@@ -189,6 +231,7 @@ pub(super) mod macos {
         let accept = unsafe { CStr::from_ptr(accept) };
         assert_eq!(title.to_bytes(), panel.request.title.as_bytes());
         assert_eq!(accept.to_bytes(), panel.request.accept.as_bytes());
+        assert_eq!(file, panel.request.file);
         if let Some(start) = panel.request.start {
             // SAFETY: a representable starting folder is a live C string too.
             let directory = unsafe { CStr::from_ptr(directory) };
@@ -216,6 +259,17 @@ pub(super) mod macos {
     }
 
     #[gpui_kit::test]
+    async fn the_native_panel_picks_a_file(cx: &mut TestAppContext) {
+        let parent = parent(cx);
+        NEXT.set(Some(Panel {
+            request: file_request(),
+            response: Some(CString::new("sshd_config").unwrap()),
+        }));
+        let task = cx.update(|cx| super::super::macos::choose(parent, file_request(), cx));
+        assert_eq!(task.await, Some(PathBuf::from("sshd_config")));
+    }
+
+    #[gpui_kit::test]
     async fn the_native_panel_returns_no_folder_for_cancel(cx: &mut TestAppContext) {
         let parent = parent(cx);
         NEXT.set(Some(Panel {
@@ -235,6 +289,7 @@ pub(super) mod macos {
                 title: "",
                 accept: "",
                 start: None,
+                file: false,
             },
             response: Some(CString::new(b"folder\xff".to_vec()).unwrap()),
         }));
@@ -242,6 +297,7 @@ pub(super) mod macos {
             title: "title\0suffix",
             accept: "accept\0suffix",
             start: Some("start\0suffix".into()),
+            file: false,
         };
         let task = cx.update(|cx| super::super::macos::choose(parent, request, cx));
         assert_eq!(task.await, Some(PathBuf::from("folder\u{fffd}")));

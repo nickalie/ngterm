@@ -40,6 +40,9 @@ mod mouse;
 pub mod paste;
 mod row_cache;
 mod selection_clipboard;
+#[cfg(test)]
+pub(crate) use selection_clipboard::copied_mimes;
+pub(crate) use selection_clipboard::copy_concealed;
 pub mod sprite;
 mod surface;
 

@@ -770,6 +770,54 @@ fn a_config_directory_change_reloads_the_keymap_from_there() {
 }
 
 #[test]
+fn the_phone_settings_store_nothing_at_their_defaults() {
+    let sshd = |change| SettingsChange::PairingSshd(change);
+    let set = applied([
+        SettingsChange::PhonesUseTheme(true),
+        SettingsChange::IdleMinutes(Some(10)),
+        sshd(PairingSshdChange::Enabled(true)),
+        sshd(PairingSshdChange::Program("/opt/sshd".to_owned())),
+        sshd(PairingSshdChange::Config("/opt/sshd_config".to_owned())),
+        sshd(PairingSshdChange::Port("22x".to_owned())),
+    ]);
+    assert_eq!(set.effective_idle_minutes(), Some(10));
+    assert_eq!(
+        serde_json::to_value(&set).unwrap(),
+        serde_json::json!({
+            "macIdleMinutes": 10,
+            "phonesUseTheme": true,
+            "pairingSshd": {"enabled": true, "program": "/opt/sshd", "config": "/opt/sshd_config", "port": "22x"},
+        }),
+        "the fields are stored as entered"
+    );
+
+    let mut cleared = set;
+    for change in [
+        SettingsChange::PhonesUseTheme(false),
+        SettingsChange::IdleMinutes(None),
+        sshd(PairingSshdChange::Enabled(false)),
+        sshd(PairingSshdChange::Program(String::new())),
+        sshd(PairingSshdChange::Config(String::new())),
+        sshd(PairingSshdChange::Port(String::new())),
+    ] {
+        change.apply_to(&mut cleared);
+    }
+    assert_eq!(cleared, AppSettings::default());
+}
+
+#[test]
+fn an_inactivity_time_that_the_page_does_not_offer_is_off() {
+    assert_eq!(applied([SettingsChange::IdleMinutes(Some(3))]).idle_minutes, None);
+    for minutes in [3, -2] {
+        let hand_edited = AppSettings {
+            idle_minutes: Some(minutes),
+            ..AppSettings::default()
+        };
+        assert_eq!(hand_edited.effective_idle_minutes(), None);
+    }
+}
+
+#[test]
 fn turning_auto_hide_on_hides_the_inactive_sidebars_at_once() {
     let dir = tempfile::tempdir().unwrap();
     let mut core = persisted_core(dir.path());

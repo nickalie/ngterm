@@ -150,6 +150,7 @@ class RustAdapter(Adapter):
         github_token: str | None = None,
         release_install: bool = False,
         web_engine: WebEngine | None = None,
+        ssh_home: Path | None = None,
     ) -> Instance:
         instance = super().launch(
             timeout,
@@ -166,6 +167,7 @@ class RustAdapter(Adapter):
             github_token=github_token,
             release_install=release_install,
             web_engine=web_engine,
+            ssh_home=ssh_home,
         )
         return instance if first_run else self._profiled(instance)
 

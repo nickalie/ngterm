@@ -12,8 +12,8 @@ use ngterm_core::local_time::{civil, offset_at};
 use ngterm_core::phones::code::is_dialable;
 use ngterm_core::phones::sshd::{check_config, check_program};
 use ngterm_core::phones::{
-    Addition, AuthorizedPhones, HostIdentity, Invitation, InviteState, PairingCode, PairingInvite, PendingPhone, now,
-    redeemer,
+    Addition, AuthorizedPhones, HostIdentity, Invitation, InviteState, PairingCode, PairingInvite, PendingPhone,
+    Redemption, now, redeemer,
 };
 use qrcodegen::{QrCode, QrCodeEcc};
 
@@ -150,7 +150,16 @@ impl Pair {
             .port
             .and_then(|port| u16::try_from(port).ok())
             .or_else(|| identity.config(Some(&address), None)?.ports.first().copied());
-        let invitation = identity.invite(&address, port, &context.phones, &context.redeemer, (context.now)());
+        let invitation = identity.invite(
+            &address,
+            port,
+            &context.phones,
+            Redemption {
+                redeemer: &context.redeemer,
+                confirm: true,
+            },
+            (context.now)(),
+        );
         let (code, invite) = match invitation {
             Invitation::Issued(code, invite) => (code, invite),
             Invitation::Refused(reason) => return Err(Failure::Local(format!("no pairing code: {reason}"))),
@@ -343,7 +352,7 @@ fn clock(seconds: i64) -> String {
 
 /// Runs `cleanup` and ends the process at Ctrl-C, a hangup or a stop, so a cancelled code stops working at once.
 #[cfg(unix)]
-fn on_interrupt(cleanup: Cleanup) -> std::io::Result<()> {
+pub(super) fn on_interrupt(cleanup: Cleanup) -> std::io::Result<()> {
     use signal_hook::consts::{SIGHUP, SIGINT, SIGTERM};
     let mut signals = signal_hook::iterator::Signals::new([SIGINT, SIGTERM, SIGHUP])?;
     std::thread::spawn(move || {

@@ -17,7 +17,7 @@ import struct
 import subprocess
 import sys
 import urllib.parse
-from collections.abc import Sequence
+from collections.abc import Mapping, Sequence
 from pathlib import Path
 
 import pytest
@@ -30,6 +30,11 @@ from agterm_conformance.wait import wait_until
 
 FIXTURE_VARIABLE = "NGTERM_SSH_FIXTURE"
 ANSWER_TIMEOUT = 30.0
+
+
+def code_fields(url: str) -> dict[str, str]:
+    """The fields of a pairing code."""
+    return dict(urllib.parse.parse_qsl(url.split("?", 1)[1], strict_parsing=True))
 
 
 class PhoneFiles:
@@ -124,6 +129,17 @@ class PhoneHost(PhoneFiles):
                            capture_output=True, text=True)
         return listed.stdout.split()[1]
 
+    def scanned(self, code: Mapping[str, str], directory: Path) -> Path:
+        """The identity file of the throwaway login that `code` carries."""
+        seed = base64.b64decode(code["k"])
+        (row,) = [line for line in self.keys.read_text(errors="replace").splitlines() if "ngterm-pairing:" in line]
+        encoded = re.search(r" ssh-ed25519 (\S+) ", row)
+        assert encoded, row
+        path = directory / "scanned"
+        path.write_text(_private_key(seed, base64.b64decode(encoded[1])))
+        path.chmod(0o600)
+        return path
+
     def pair(self, *args: str) -> Pairing:
         return Pairing(self, args)
 
@@ -179,18 +195,10 @@ class Pairing:
         """The fields of the code on the terminal."""
         url = re.search(r"^(ngterm://host\?\S+)$", self.shows("Ctrl-C cancels it."), re.MULTILINE)
         assert url, self._process.output()
-        return dict(urllib.parse.parse_qsl(url[1].split("?", 1)[1], strict_parsing=True))
+        return code_fields(url[1])
 
     def scan(self, directory: Path) -> Path:
-        """The identity file of the throwaway login that the code carries."""
-        seed = base64.b64decode(self.code()["k"])
-        (row,) = [line for line in self.host.keys.read_text(errors="replace").splitlines() if "ngterm-pairing:" in line]
-        encoded = re.search(r" ssh-ed25519 (\S+) ", row)
-        assert encoded, row
-        path = directory / "scanned"
-        path.write_text(_private_key(seed, base64.b64decode(encoded[1])))
-        path.chmod(0o600)
-        return path
+        return self.host.scanned(self.code(), directory)
 
 
 class Phone:
