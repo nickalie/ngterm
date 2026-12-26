@@ -209,7 +209,7 @@ fn osc_and_dcs_high_bytes_stay_inside_their_strings() {
 
 #[test]
 fn the_queries_the_server_answers_are_dropped_wherever_the_reads_cut_them() {
-    let queries: [&[u8]; 21] = [
+    let queries: [&[u8]; 32] = [
         b"\x1b[c",
         b"\x1b[0c",
         b"\x1b[>c",
@@ -218,7 +218,18 @@ fn the_queries_the_server_answers_are_dropped_wherever_the_reads_cut_them() {
         b"\x1b[5n",
         b"\x1b[6n",
         b"\x1b[?6n",
+        b"\x1b[?15n",
+        b"\x1b[?25n",
+        b"\x1b[?26n",
+        b"\x1b[?55n",
+        b"\x1b[?56n",
+        b"\x1b[?62n",
+        b"\x1b[?63;1n",
+        b"\x1b[?75n",
+        b"\x1b[?85n",
         b"\x1b[?996n",
+        b"\x1b[?4m",
+        b"\x1b[?m",
         b"\x1b[?2026$p",
         b"\x1b[4$p",
         b"\x1b[>q",
@@ -263,9 +274,10 @@ fn the_colour_and_clipboard_queries_are_dropped_with_either_terminator() {
 
 #[test]
 fn everything_else_passes_unchanged() {
-    let kept: [&[u8]; 16] = [
+    let kept: [&[u8]; 17] = [
         b"plain text \xe2\x82\xac\r\n",
         b"\x1b[1;31mred\x1b[0m",
+        b"\x1b[>4;2m\x1b[>4m",
         b"\x1b[2J\x1b[H",
         b"\x1b[?1049h\x1b[?25l",
         b"\x1b[22;0t",
@@ -300,6 +312,22 @@ fn decset_loses_the_modes_the_server_reports_and_win32_input() {
     assert_split_safe(b"\x1b[?9001h\x1b[?1004h", b"\x1b[?1004h");
     assert_split_safe(b"\x1b[?9001;1004l", b"\x1b[?1004l");
     assert_split_safe(b"\x1b[?1000h", b"\x1b[?1000h");
+}
+
+#[test]
+fn a_snapshot_restores_win32_input_mode_to_a_viewers_terminal_alone() {
+    use crate::server::snapshot::{Kind, capture};
+    let mut session = ngterm_ghostty_vt::Terminal::new(20, 4).unwrap();
+    session
+        .set_continuation_limit(crate::server::snapshot::CONTINUATION_LIMIT)
+        .unwrap();
+    session.vt_write(b"\x1b[?9001h\x1b[?2004hprompt");
+    let snapshot = capture(&mut session, Kind::Attach).unwrap();
+    let holds = |bytes: &[u8], mode: &[u8]| bytes.windows(mode.len()).any(|window| window == mode);
+    assert!(holds(&snapshot, b"\x1b[?9001h"));
+    let outer = filtered(&snapshot);
+    assert!(!holds(&outer, b"9001"), "{:?}", String::from_utf8_lossy(&outer));
+    assert!(holds(&outer, b"\x1b[?2004h"));
 }
 
 #[test]
