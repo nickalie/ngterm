@@ -299,6 +299,8 @@ def test_a_top_level_session_dragged_onto_the_center_of_another_becomes_its_firs
 
 
 def _select_two(ctl, ui, first, second, first_id):
+    """After a drop, `_select` another row first: the dropped rows stay selected, and a click with the modifier takes a
+    selected row out."""
     _select(ctl, ui, first, first_id)
     with ui.holding("cmd" if sys.platform == "darwin" else "ctrl"):
         ui.mouse_click(second)
@@ -326,6 +328,7 @@ def test_two_selected_sessions_dragged_onto_another_nest_in_order_and_leave_it_t
         assert _companions(tree, target) == [first, follower, second, resident]
 
         _shown(ui, "ui-bt-target", 4)
+        _select(ctl, ui, _row(ui, "ui-bt-target"), target)
         _select_two(ctl, ui, _companion_row(ui, "ui-bt-target"), _companion_row(ui, "ui-bt-target", 2), first)
         ui.drag(_companion_row(ui, "ui-bt-target", 2), _workspace_row(ui, "ui-batch-two"), dst_offset=CENTER,
                 **ROW_DRAG)
@@ -359,7 +362,6 @@ def test_companions_of_two_parents_dragged_together_nest_under_a_third_and_leave
         assert _companions(tree, target) == [first, second, resident]
 
         _shown(ui, "ui-tp-target", 3)
-        # both rows stay selected after the drop, and a click with the modifier takes a selected row out
         _select(ctl, ui, _row(ui, "ui-tp-one"), one)
         _select_two(ctl, ui, _companion_row(ui, "ui-tp-target"), _companion_row(ui, "ui-tp-target", 1), first)
         ui.drag(_companion_row(ui, "ui-tp-target", 1), _row(ui, "ui-tp-after"), dst_offset=TOP_EDGE, **ROW_DRAG)
