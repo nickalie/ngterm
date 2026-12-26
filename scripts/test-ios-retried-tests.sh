@@ -10,16 +10,20 @@ trap 'rm -rf "${work:?}"' EXIT
 
 sed -n "/^RETRIED_TESTS_PY='/,/^'\$/p" "$source_root/scripts/build-ios.sh" | sed -e '1d' -e '$d' >"$work/judge.py"
 
-# the results of one test whose first attempt failed with the messages $@ and whose retry passed
+# the results of one test whose first attempt failed with the messages $@ and whose retry passed, on the phone, or on
+# both simulators with BOTH=1
 results() {
   python3 -c '
-import json, sys
+import json, os, sys
 failures = [{"nodeType": "Failure Message", "name": text} for text in sys.argv[1:]]
-print(json.dumps({"testNodes": [{"nodeType": "Test Suite", "name": "FirstConnectTests", "children": [{
-    "nodeType": "Test Case", "name": "testA()", "children": [
-        {"nodeType": "Repetition", "result": "Failed", "children": failures},
-        {"nodeType": "Repetition", "result": "Passed", "children": []},
-    ]}]}]}))' "$@"
+attempts = [{"nodeType": "Repetition", "result": "Failed", "children": failures},
+            {"nodeType": "Repetition", "result": "Passed", "children": []}]
+devices = [{"deviceId": "PHONE", "deviceName": "ngterm-phone", "modelName": "iPhone 17"}]
+if os.environ.get("BOTH"):
+    devices.append({"deviceId": "TABLET", "deviceName": "ngterm-tablet", "modelName": "iPad (A16)"})
+    attempts = [{"nodeType": "Device", "name": device["modelName"], "children": attempts} for device in devices]
+print(json.dumps({"devices": devices, "testNodes": [{"nodeType": "Test Suite", "name": "FirstConnectTests",
+    "children": [{"nodeType": "Test Case", "name": "testA()", "children": attempts}]}]}))' "$@"
 }
 
 judge() {
@@ -27,14 +31,19 @@ judge() {
     RETRIED_TESTS_FILE="$work/retried.txt" CRASH_REPORTS_DIR="$work/crashes" python3 "$work/judge.py")
 }
 
-# exports a crash report as `xcresulttool export attachments` does: of the test $1's attempt $2, with the crashed
+# exports one crash report as `xcresulttool export attachments` does: of the test $1's attempt $2, with the crashed
 # thread on the queue $3 and its frames $4... as "image path|symbol"
 crash_report() {
   rm -rf "${work:?}/crashes"
   mkdir "$work/crashes"
+  add_crash_report PHONE "$@"
+}
+
+# adds a crash report on the simulator $1, with crash_report's arguments $2...
+add_crash_report() {
   python3 -c '
 import json, os, sys
-directory, test, attempt, queue, *frames = sys.argv[1:]
+directory, device, test, attempt, queue, *frames = sys.argv[1:]
 paths, symbols = zip(*(frame.split("|") for frame in frames))
 report = {
     "faultingThread": 1,
@@ -43,12 +52,19 @@ report = {
         for index, symbol in enumerate(symbols)]}],
     "usedImages": [{"name": os.path.basename(path), "path": path} for path in paths],
 }
-with open(os.path.join(directory, "C.ips"), "w", encoding="utf-8") as file:
+manifest = os.path.join(directory, "manifest.json")
+entries = []
+if os.path.exists(manifest):
+    with open(manifest, encoding="utf-8") as file:
+        entries = json.load(file)
+name = "C" + str(len(entries)) + ".ips"
+with open(os.path.join(directory, name), "w", encoding="utf-8") as file:
     file.write(json.dumps({"app_name": "NgTerm", "bug_type": "309"}) + "\n" + json.dumps(report, indent=2))
-with open(os.path.join(directory, "manifest.json"), "w", encoding="utf-8") as file:
-    json.dump([{"testIdentifier": test, "attachments": [
-        {"exportedFileName": "screen.png", "repetitionNumber": 1},
-        {"exportedFileName": "C.ips", "repetitionNumber": int(attempt)}]}], file)
+entries.append({"testIdentifier": test, "attachments": [
+    {"exportedFileName": "screen.png", "repetitionNumber": 1, "deviceId": device},
+    {"exportedFileName": name, "repetitionNumber": int(attempt), "deviceId": device}]})
+with open(manifest, "w", encoding="utf-8") as file:
+    json.dump(entries, file)
 ' "$work/crashes" "$@"
 }
 
@@ -120,37 +136,60 @@ check_flaky "a failed assertion beside a crash of Apple's monitor" "${gone[@]}" 
 check_flaky "a wait that read the screen before a crash of Apple's monitor" "$crashed" \
   "failed - no the reply after 40 reads (3 failed) in 20 s"
 check_flaky "an app that is gone with no crash" "${gone[@]:1}"
+check_flaky "a wait that gave up before a crash of Apple's monitor" \
+  "failed - no the reply after 0 reads (7 failed) in 600 s" "${gone[@]}"
+check_flaky "a second crash with no report" "${gone[@]}" "$crashed"
+add_crash_report PHONE "$test_a" 1 com.apple.main-thread "$objc" "$app"
+check_flaky "a different crash beside a crash of Apple's monitor" "${gone[@]}"
 crash_report "$test_a" 1 AXBinaryMonitorQueue "$app" "$monitor"
 check_flaky "a crash with a frame of the app" "${gone[@]}"
-crash_report "$test_a" 1 com.apple.main-thread "$objc" "$app"
-check_flaky "a crash of the app's main thread" "${gone[@]}"
+crash_report "$test_a" 1 com.apple.main-thread "$objc" "$monitor"
+check_flaky "a crash of Apple's monitor on a different queue" "${gone[@]}"
+crash_report "$test_a" 1 AXBinaryMonitorQueue "$objc"
+check_flaky "a crash on the monitor's queue outside the monitor" "${gone[@]}"
 crash_report "$test_a" 2 AXBinaryMonitorQueue "$objc" "$monitor"
 check_flaky "a crash report of a different attempt" "${gone[@]}"
 crash_report "FirstConnectTests/testB()" 1 AXBinaryMonitorQueue "$objc" "$monitor"
 check_flaky "a crash report of a different test" "${gone[@]}"
 crash_report "$test_a" 1 AXBinaryMonitorQueue "$objc" "$monitor"
-echo "not a report" >"$work/crashes/C.ips"
+echo "not a report" >"$work/crashes/C0.ips"
 check_flaky "a crash report that cannot be read" "${gone[@]}"
 rm -rf "${work:?}/crashes"
 check_flaky "a crash with no report" "${gone[@]}"
 
+mkdir "$work/crashes"
+add_crash_report TABLET "$test_a" 1 AXBinaryMonitorQueue "$objc" "$monitor"
+status=0
+out="$(BOTH=1 judge "${gone[@]}")" || status=$?
+check "a crash with a report of the other simulator only fails the run" test "$status" -eq 1
+check "the simulator with no report is flaky" grep -q 'on iPhone 17: flaky' <<<"$out"
+check "the simulator with the report is not" grep -qF 'on iPad (A16): the AXBinaryMonitor of Apple crashed' <<<"$out"
+
 # report_retried_tests itself, on an xcrun that gives the results and the attachments of a bundle
-sed -n '/^report_retried_tests() {/,/^}/p' "$source_root/scripts/build-ios.sh" >"$work/report.sh"
+sed -n -e '/^CRASH_EXPORT_SECONDS=/p' -e '/^report_retried_tests() {/,/^}/p' "$source_root/scripts/build-ios.sh" \
+  >"$work/report.sh"
 mkdir "$work/bin" "$work/build" "$work/build/UI.xcresult"
 cat >"$work/bin/xcrun" <<'EOF'
 #!/usr/bin/env bash
+[[ "$1" == -f ]] || exec "$@"
+command -v "$2"
+EOF
+cat >"$work/bin/xcresulttool" <<'EOF'
+#!/usr/bin/env bash
 set -euo pipefail
-case "$1 $2 $3" in
-"xcresulttool get test-results") cat "$FAKE_BUNDLE/results.json" ;;
-"xcresulttool export attachments")
+case "$1 $2" in
+"get test-results") cat "$FAKE_BUNDLE/results.json" ;;
+"export attachments")
   touch "$FAKE_BUNDLE/exported"
-  [[ "$4 $6" == "--path --output-path" && -d "$FAKE_BUNDLE/crashes" ]] || exit 1
-  cp -R "$FAKE_BUNDLE/crashes" "$7"
+  [[ "$3 $5" == "--path --output-path" && -d "$FAKE_BUNDLE/crashes" ]] || exit 1
+  cp -R "$FAKE_BUNDLE/crashes" "$6"
+  [[ -z "${STALLED:-}" ]] || exec sleep 30
   ;;
 *) exit 2 ;;
 esac
 EOF
-chmod +x "$work/bin/xcrun"
+chmod +x "$work/bin/xcrun" "$work/bin/xcresulttool"
+# with STALLED=1 the export writes its files and does not end
 report() {
   rm -f "$work/exported"
   results "$@" >"$work/results.json"
@@ -159,8 +198,10 @@ report() {
     export PATH="$work/bin:$PATH" FAKE_BUNDLE="$work"
     export BUILD_DIR="$work/build" RETRIED_TESTS_PY
     RETRIED_TESTS_PY="$(<"$work/judge.py")"
+    source "$source_root/scripts/lib/native.sh"
     # shellcheck source=/dev/null
     source "$work/report.sh"
+    [[ -z "${STALLED:-}" ]] || export CRASH_EXPORT_SECONDS=1
     report_retried_tests "$BUILD_DIR/UI.xcresult" "$work/retried.txt"
   ) 2>/dev/null
 }
@@ -169,6 +210,9 @@ status=0
 out="$(report "${gone[@]}")" || status=$?
 check "the bundle's crash report reaches the judge" test "$status" -eq 0
 check "the bundle's crash report is named" grep -q 'AXBinaryMonitor of Apple crashed' <<<"$out"
+status=0
+STALLED=1 report "${gone[@]}" >/dev/null || status=$?
+check "an export that does not end is stopped, and leaves the crash a flaky test" test "$status" -eq 1
 rm -rf "${work:?}/crashes"
 status=0
 report "${gone[@]}" >/dev/null || status=$?

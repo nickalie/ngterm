@@ -870,15 +870,22 @@ if any(sum(times.values()) for _, times in slowest):
 # turns accessibility on, and this monitor then reads the names of the loaded images on a queue of its own. At times it
 # reads a bad pointer there (nightly run 51931278405; other projects see the same crash, for example
 # https://github.com/ourostack/gatefold/issues/695). With no report, or a different one, the app can be at fault.
+#
+# The export has a limit of CRASH_EXPORT_SECONDS: on a Mac that stood still, this command ran to the end of the job
+# (run 50302808101).
+CRASH_EXPORT_SECONDS=300
 report_retried_tests() {
   [[ -d "$1" ]] || return 0
-  local tests crashes="$BUILD_DIR/retried-crashes"
+  local tests tool crashes="$BUILD_DIR/retried-crashes"
   tests="$(xcrun xcresulttool get test-results tests --path "$1" --compact)" ||
     die "couldn't read the UI tests' results from $1"
   rm -rf "${crashes:?}"
   if [[ "$tests" == *" crashed"* ]]; then
-    xcrun xcresulttool export attachments --path "$1" --output-path "$crashes" >/dev/null ||
+    if ! tool="$(xcrun -f xcresulttool)" ||
+      ! bounded "$CRASH_EXPORT_SECONDS" "$tool" export attachments --path "$1" --output-path "$crashes" >/dev/null; then
       echo "build-ios.sh: couldn't export the crash reports from $1" >&2
+      rm -rf "${crashes:?}"
+    fi
   fi
   RETRIED_TESTS_FILE="$2" CRASH_REPORTS_DIR="$crashes" python3 -c "$RETRIED_TESTS_PY" <<<"$tests"
 }
@@ -901,9 +908,10 @@ LIFECYCLE = (
 )
 CRASHED = "com.nickalie.ngterm.ios crashed"
 # what a test says when the app is gone: a wait that completed one read or more can have failed before the crash
-APP_GONE = re.compile(r"after 0 reads \([1-9]\d* failed\)|is not running|Lost connection to the application")
+APP_GONE = re.compile(r"after 0 reads \([1-9]\d* failed\)|is not running")
 ATTEMPTS = ("Repetition", "Test Case Run")
 github = os.environ.get("GITHUB_ACTIONS") == "true"
+results = json.load(sys.stdin)
 flaky = False
 retried = []
 
@@ -929,20 +937,28 @@ def crashed_in_monitor(path):
     )
 
 
-def only_the_monitor_crashed(test, attempt, texts):
-    rest = [text for text in texts if CRASHED not in text]
-    if len(rest) == len(texts) or not all(APP_GONE.search(text) for text in rest):
-        return False
+def crash_reports(test, device, attempt):
+    # a Device node has the name of its model, and an attachment has the id of its simulator
+    ids = [entry["deviceId"] for entry in results.get("devices", []) if entry["modelName"] == device]
     directory = os.environ.get("CRASH_REPORTS_DIR", "")
+    with open(os.path.join(directory, "manifest.json"), encoding="utf-8") as file:
+        return [
+            os.path.join(directory, attachment["exportedFileName"])
+            for entry in json.load(file) if entry["testIdentifier"] == test
+            for attachment in entry["attachments"]
+            if attachment["exportedFileName"].endswith(".ips") and attachment["repetitionNumber"] == attempt
+            and (not device or attachment["deviceId"] in ids)
+        ]
+
+
+def only_the_monitor_crashed(test, device, attempt, texts):
+    crashes = [text for text in texts if CRASHED in text]
+    # a failure before the first crash did not follow from it
+    if not crashes or texts[0] != crashes[0] or not all(text in crashes or APP_GONE.search(text) for text in texts):
+        return False
     try:
-        with open(os.path.join(directory, "manifest.json"), encoding="utf-8") as file:
-            reports = [
-                os.path.join(directory, attachment["exportedFileName"])
-                for entry in json.load(file) if entry["testIdentifier"] == test
-                for attachment in entry["attachments"]
-                if attachment["exportedFileName"].endswith(".ips") and attachment["repetitionNumber"] == attempt
-            ]
-        return bool(reports) and all(crashed_in_monitor(report) for report in reports)
+        reports = crash_reports(test, device, attempt)
+        return len(reports) >= len(crashes) and all(crashed_in_monitor(report) for report in reports)
     except (OSError, ValueError, LookupError, TypeError, AttributeError) as error:
         print("build-ios.sh: no readable crash report of " + test + ": " + repr(error), file=sys.stderr)
         return False
@@ -967,7 +983,7 @@ def walk(nodes, test, device):
             texts = [m.get("name", "") for m in failed[0].get("children", []) if m.get("nodeType") == "Failure Message"]
             where = here_test + (" on " + here_device if here_device else "")
             lifecycle = bool(texts) and all(any(mark in text for mark in LIFECYCLE) for text in texts)
-            monitor = only_the_monitor_crashed(here_test, attempts.index(failed[0]) + 1, texts)
+            monitor = only_the_monitor_crashed(here_test, here_device, attempts.index(failed[0]) + 1, texts)
             flaky = flaky or not (lifecycle or monitor)
             retried.append(where)
             if lifecycle:
@@ -981,7 +997,7 @@ def walk(nodes, test, device):
         walk(children, here_test, here_device)
 
 
-walk(json.load(sys.stdin).get("testNodes", []), "", "")
+walk(results.get("testNodes", []), "", "")
 if retried and os.environ.get("RETRIED_TESTS_FILE"):
     with open(os.environ["RETRIED_TESTS_FILE"], "w", encoding="utf-8") as listing:
         listing.write("\n".join(retried) + "\n")
