@@ -31,7 +31,9 @@
 
 ## Context
 
-- Ghostty: `.upstream/ghostty` at the target. Diff: `git -C .upstream/ghostty diff 83fb95624..58deb5fb9`.
+- Ghostty: the read-only clone `/home/nick/develop/projects/my/ngterm/.upstream/ghostty` at the target. A worktree has
+  no `.upstream`. Diff: `git -C <clone> diff 83fb95624..58deb5fb9`. With no clone, run
+  `bash .claude/skills/libghostty-sync/scripts/prepare-ghostty.sh`.
 - Pins that move (`bump-pins.py`): the revision and its sha256, and the theme package (819 themes become 1243).
   Zig stays 0.17.0. The fonts stay.
 - Patches (`patches-check.sh`): 0002 clean; 0003, 0004, 0005 and 0006 apply with an offset (rebase, no fuzz). No
@@ -57,8 +59,23 @@
   - a child gets no file descriptor above stderr: `vendor/portable-pty/src/unix.rs` (`close_random_fds_except`)
   - runs stop at the last cell with text (#15288): `crates/ngterm-gpui/src/terminal/row_cache.rs`
   - each raw key has its W3C name: `crates/ngterm-gpui/src/terminal/keycodes.rs`
+  - text that an input method commits at the release of a key (#15246): `replace_text_in_range` in
+    `crates/ngterm-gpui/src/terminal/keyboard.rs` sends it with no key event
+  - a font that has no file does not blank its row (#15216): GPUI loads the fonts
   - the text for screen readers on the phones: `TerminalView.kt` (`readAloud`) and `TerminalView+Reading.swift`
   - repeated spaces in a `direct:` command (#14950): `/bin/sh` and `command_shell` split them
+- Files of the review checklist and changed files of Ghostty that have no task of their own:
+  - Task 1 covers all files of `crates/ngterm-ghostty-vt` and `crates/ngterm-ghostty-vt-sys`: the wrapper, its tests,
+    and `zig_build.rs`, which builds the library. `crates/ngterm-session/src/server/snapshot.rs` changes only by the
+    pending wrap of a full row, which a test of Task 1 holds.
+  - `ghostty_config/binds.rs`: the only new action is in Task 14. `ghostty_config/launching.rs`: `path.zig` got only a
+    limit for the length of a path.
+  - Fonts and renderer (`SharedGrid.zig`, `discovery.zig`, `shaper/{coretext,harfbuzz}.zig`, `Metal.zig`,
+    `OpenGL.zig`, the shaders with #14967): GPUI has its own shaper, glyph atlas and shaders. Only `run.zig` has a rule
+    that ngterm must copy (Task 7).
+  - `apprt/{action,surface}.zig` and `input/command.zig`: `set_window_theme` (Task 14), and the mailbox of Ghostty's
+    app.
+  - `cli/*`, `os/{cf_release_thread,flatpak,i18n,passwd}.zig`, `termio/mailbox.zig`: ngterm does not have this code.
 - Deviations of ngterm that this sync meets:
   - `copy-on-select` on Windows stays `primary` (Ghostty: `none`). On macOS the deviation ends, because Ghostty now has
     the same default (Task 13).
@@ -66,6 +83,10 @@
   - Ghostty no longer installs its themes on Windows (#15149). ngterm keeps them there: its settings list them.
   - Upstream agterm owns tabs and window themes, so `window-close-tab-focus` and `set_window_theme` have no effect
     (Task 14).
+  - `selection-word-chars` with bytes that are not UTF-8 (#14879): Ghostty gives a diagnostic. ngterm reads the file
+    with replacement characters, so it gives none and does not stop. This was so before, and it stays.
+  - The recorded deviations in `docs/development.md`, `conformance/docs/rust-build.md` and
+    `build/patches/ghostty-vt/README.md` stay. A task can change only the ones that this plan names.
   - The user deferred the 49 keys of `docs/backlog/implement-deferred-ghostty-config-keys.md` on 2026-10-17. They stay
     deferred.
 - Backlog: Task 1 deletes `the-libghostty-vt-pin-trails-vt-1-0-0`, Task 10 deletes
@@ -93,6 +114,10 @@
 
 ### Task 1: Bump the Ghostty pin to vt-1.1.0
 
+This task cannot be divided. The pins, the patches, the bindings, the wrapper, the scrollback value and the attach
+filter are correct only together. Make one commit for each: pins with patches and generated files, wrapper, filter,
+tests, docs. The default target of the skill is in Task 15, because no code needs it.
+
 **Ghostty:** `include/ghostty/vt/*.h`, `src/terminal/c/*.zig`; #15068 to #15128, #15075, #15089, #15098, #15125
 **ngterm side:** `build/pins.env`, `build/patches/ghostty-vt/`, `scripts/gen-ghostty-vt-bindings.sh` (its list of
 types), `crates/ngterm-ghostty-vt-sys/{src/bindings.rs,tests/bindings.rs,tests/link.rs}`,
@@ -116,9 +141,9 @@ wrapper and the crates above it have no result yet. Each file is in `crates/ngte
 | `key.rs` | gone: `ghostty_key_encoder_setopt`, `ghostty_key_encoder_setopt_from_terminal`; the setters of the event return a result; `ghostty_key_event_set_utf8` takes a `GhosttyString`; `ghostty_key_encoder_encode` and `ghostty_focus_encode` write to `uint8_t *` |
 | `mouse.rs` | gone: `ghostty_mouse_encoder_setopt`, `ghostty_mouse_encoder_setopt_from_terminal`; the setters, `reset` and `encode` have new signatures |
 | `terminal.rs` | gone: `GhosttyTerminalCursorStyle` and its values, `GHOSTTY_SCROLL_VIEWPORT_*` (now `GHOSTTY_TERMINAL_SCROLL_VIEWPORT_*`); `ghostty_terminal_scroll_viewport` returns a result |
-| `render.rs` | gone: `GHOSTTY_RENDER_STATE_CURSOR_VISUAL_STYLE_*` (now `GhosttyCursorStyle`); new fields: `GhosttyRenderStateCursor` |
-| `render_images.rs` | gone: `GHOSTTY_RENDER_STATE_IMAGE_LAYER_*` (now masks of `GhosttyImageLayer`) |
-| `kitty.rs` | gone: `GHOSTTY_KITTY_IMAGE_DATA_*` (now `GHOSTTY_KITTY_GRAPHICS_IMAGE_DATA_*`) |
+| `render.rs` | gone: `GHOSTTY_RENDER_STATE_CURSOR_VISUAL_STYLE_*` (now `GhosttyCursorStyle`, same values); `GhosttyRenderStateCursor` keeps its fields, only the type of `visual_style` is new |
+| `render_images.rs` | gone: `GHOSTTY_RENDER_STATE_IMAGE_LAYER_*` (now `GHOSTTY_IMAGE_LAYER_*`, same values 0, 1, 2; do not use the `_MASK_` macros here) |
+| `kitty.rs` | gone: `GHOSTTY_KITTY_IMAGE_DATA_*` (now `GHOSTTY_KITTY_GRAPHICS_IMAGE_DATA_*`); `DATA_PTR` and `DATA_LEN` are one key, `PIXELS` |
 | `search.rs` | gone: `GHOSTTY_SEARCH_OPT_SELECT_NEXT` and `_PREV` (now `ghostty_search_select_next` and `_prev`) |
 | `effects.rs` | the callback payloads lost their `size` field: clipboard read and write, notification, progress, program status, semantic prompt |
 | `cell.rs` | `GhosttyStyle` has no `size` and no field for each attribute: it has the bits of `GhosttyStyleFlags`; the tag of `GhosttyStyleColor` is `u8` |
@@ -128,6 +153,24 @@ wrapper and the crates above it have no result yet. Each file is in `crates/ngte
 | `../../ngterm-ghostty-vt-sys/tests/bindings.rs` | gone: `GhosttyKittyPlacementLayer`; new signature: `ghostty_key_event_set_mods` |
 
 Each of the 81 C enums is `c_uint` now (it was `c_int`), and most option enums start with `*_INVALID = 0`.
+
+What changes with **no** compile error. A `void *` or a default hides each of these, so each one needs its item below:
+
+| subject | old revision | new revision | what the wrapper does |
+|---|---|---|---|
+| `GHOSTTY_TERMINAL_OPT_SCROLLBACK_MAX_BYTES`, null | no limit | 10,000 bytes | sends `usize::MAX` for `None` |
+| Kitty image `PIXELS` | a pointer and a length, two keys | one `GhosttyString` | reads into a `GhosttyString`; a `*const u8` output is a write past the variable |
+| a new formatter | the options struct had each value | trim is on, format is plain, unwrap is off | sets all five options on each formatter and checks each result |
+| `ghostty_key_event_set_utf8` | no copy of the text | no copy of the text | keeps the text until after the encode, then clears it |
+| device attributes, callback gives `false` | no answer | the default answer of the library | the text of `Effects::device_attributes` says it; each product handler gives `Some` |
+| an unknown option or data key, Kitty graphics not built | `INVALID_VALUE` or `NO_VALUE` | `GHOSTTY_UNSUPPORTED` (-8) | a new variant of `Error`; the `NO_VALUE` branches of `kitty.rs` |
+| a setter (events, encoders, `scroll_viewport`) | no result | a result | does not drop it |
+| a sized struct with bytes after its end that are not zero | accepted | refused | starts from zeroed memory, as now |
+| `CSI ? Ps m` (XTQMODKEYS) | no answer | an answer | the filter of the attach client (item below) |
+
+Compared and equal: the values of the mouse and key enums, the cursor styles, the image layers, `GhosttySgrUnderline`
+(which `cell.rs` copies as numbers) and the color tags; the null values of the colors, the palette, the terminfo name,
+the line limit of the scrollback and the temporary file medium.
 
 - [ ] Pins: `python3 -I .claude/skills/libghostty-sync/scripts/bump-pins.py --apply 58deb5fb9` and
   `bash .claude/skills/libghostty-sync/scripts/patches-check.sh --rebase 58deb5fb9`. Then
@@ -141,18 +184,21 @@ Each of the 81 C enums is `c_uint` now (it was `c_int`), and most option enums s
     colors
   - shell integration: v1.4.0's scripts with the nushell fix for an unset `GHOSTTY_SHELL_FEATURES` (#15495)
   - config keys: also keys that no Ghostty app release has yet (`window-close-tab-focus`, since 1.5.0)
-- [ ] The skill `libghostty-sync` with no target asks for the latest app release, which is now behind the pin. Make `vt`
-  (the newest `vt-*` tag) its default in `SKILL.md` and `resolve-rev.sh`.
 - [ ] The wrapper on the new C API, as the table lists. Keep the Rust API of `ngterm-ghostty-vt`.
 - [ ] Scrollback, which the compiler does not show: a null `GHOSTTY_TERMINAL_OPT_SCROLLBACK_MAX_BYTES` now gives the
   default of 10,000 bytes, not "no limit". `Terminal::set_scrollback_limits` sends `usize::MAX` for `None`.
-  `scrollback_limits_round_trip` (`tests/effects.rs`) is red without this. Compare each other null value that the
-  wrapper sends with the text of `terminal.h`.
+  `scrollback_limits_round_trip` (`tests/effects.rs`) is red without this.
+- [ ] Each other line of the table of silent changes, with a test that is red without the correction: the pixels of an
+  image (pointer and length), text with trailing blanks through each formatter of the wrapper, a key event after the
+  text of the one before it is gone, the name of the `GHOSTTY_UNSUPPORTED` error.
+- [ ] `render_images.rs`: a layer that the wrapper does not know is an error, not `AboveText`. That default hides a
+  wrong constant.
 - [ ] Patch 0005 appends `pw` and `origin` to the two clipboard payloads. Upstream froze these structs with no `size`,
   so the size check in `clipboard_write` and `clipboard_read` goes. `tests/bindings.rs` asserts the layout.
 - [ ] The attach client: the library now answers XTQMODKEYS (`CSI ? Ps m`), so the server answers it. Add this query to
-  `classify_csi` in `filter.rs`, else the outer terminal answers a second time. Add the new DECDSR questions and
-  XTQMODKEYS to the lists in the docs of `filter.rs` and `server/replies.rs`.
+  `classify_csi` in `filter.rs` (`m` with the prefix `?`), else the outer terminal answers a second time. This cannot
+  land before the bump: with the old library, nobody answers then. The filter drops each `CSI ? Ps n` already, so the
+  new DECDSR questions change only the lists in the docs of `filter.rs` and `server/replies.rs`.
 - [ ] The tests that follow Ghostty's new behavior: the triple click selects the whole row. In
   `test_selection.py` the line starts at column 4, so its copy starts with four spaces. Correct the module text there.
   Unit tests of `ngterm-term` and `ngterm-gpui` can change for the same reason.
@@ -180,10 +226,12 @@ Each of the 81 C enums is `c_uint` now (it was `c_int`), and most option enums s
 **Size:** S
 
 - [ ] `ghostty_mouse_encoder_set_from_terminal` keeps the last cell now. Sync the encoder before each event, and delete
-  the cache (`MOUSE_MODES`, `modes`, `geometry`) that prevented the sync.
+  the cache (`MOUSE_MODES`, `modes`, `geometry`) that prevented the sync. Keep
+  `GHOSTTY_MOUSE_ENCODER_OPT_TRACK_LAST_CELL` on, and keep `reset()`.
 - [ ] Tests: two motions in one cell give one report with a sync between them; a change of the tracking mode or of the
   grid size has an effect on the next event.
-- [ ] Checks: unit tests of `ngterm-ghostty-vt` and `ngterm-term`, the mouse cases of the conformance suite.
+- [ ] Checks: unit tests of `ngterm-ghostty-vt` and `ngterm-term`, `test_mouse_reports.py`, `test_pointer.py`,
+  `test_link_mouse_capture.py`.
 
 ### Task 3: Give Shift to the program that asks for it (XTSHIFTESCAPE)
 
@@ -201,10 +249,15 @@ Each of the 81 C enums is `c_uint` now (it was `c_int`), and most option enums s
 - [ ] The rule of Ghostty: `mouse-shift-capture = never` keeps Shift for the user, `always` gives it to the program.
   With `false` and `true`, the program's last `CSI > Ps s` decides. With no request, the config value decides.
   `shift_capture()` in `mouse.rs` reads only the config now.
+- [ ] `GHOSTTY_TERMINAL_DATA_MOUSE_SHIFT_CAPTURE` gives `NO_VALUE` if the program did not ask: the wrapper gives an
+  `Option<bool>`.
+- [ ] `shift_capture()` also decides about a link under mouse tracking (`mouseModsWithCapture`): the links follow the
+  same rule. `test_link_mouse_capture.py` stays green.
 - [ ] The phones have no config key: they take the rule of `false`. Today they always keep Shift for the user.
 - [ ] Tests: the four values with no request, with `CSI > 0 s` and with `CSI > 1 s`; a Shift click under tracking on
   each phone, with and without the request.
-- [ ] Checks: unit tests of the crates; the Kotlin and Swift tests of the two input files.
+- [ ] Checks: unit tests of the crates; the Kotlin and Swift tests of the two input files; `test_mouse_reports.py`,
+  `test_link_mouse_capture.py`.
 
 ### Task 4: The pointer shape follows the modifiers (f4686582e, #15318)
 
@@ -221,17 +274,21 @@ Each of the 81 C enums is `c_uint` now (it was `c_int`), and most option enums s
   of the program.
 - [ ] Over a link the hand stays. A release of the keys, or a mouse event with other modifiers, gives the shape of the
   program again.
-- [ ] `rectangle()` starts a block selection on macOS with Option alone, as Ghostty's `isRectangleSelectState`.
+- [ ] `rectangle()` starts a block selection on macOS with Option alone, as Ghostty's `isRectangleSelectState`. Ghostty
+  had this rule before the range too: ngterm takes Ctrl or Super with Alt on each OS. The chord that shows a path in
+  Finder (Super+Alt) and the link chords keep their meaning.
+- [ ] The shape uses only the Shift key, not the rule of Task 3: `surface_mouse.zig` does not read the capture state.
+  While the pointer is hidden, it stays hidden.
 - [ ] Tests: each case of the two Zig tests, on each form of the block keys.
-- [ ] Checks: unit tests of `ngterm-gpui`, `test_selection.py`.
+- [ ] Checks: unit tests of `ngterm-gpui`, `test_selection.py`, `test_pointer.py`.
 
 ### Task 5: win32-input-mode for a local Windows pane
 
 **Ghostty:** `src/input/win32.zig`, `src/input/key_encode.zig`, `include/ghostty/vt/key/encoder.h`
 (`GHOSTTY_KEY_ENCODER_OPT_WIN32_INPUT`), `key/event.h` (`ghostty_key_event_set_win32`)
-**ngterm side:** `crates/ngterm-ghostty-vt/src/key.rs`, `crates/ngterm-term/src/{input,pane}.rs`,
-`crates/ngterm-gpui/src/terminal/{input,keyboard}.rs`, `crates/ngterm-pty/src/windows/actor.rs`, `docs/development.md`
-(modify)
+**ngterm side:** `crates/ngterm-ghostty-vt/src/{key,terminal}.rs`, `crates/ngterm-term/src/{input,pane,launch}.rs`,
+`crates/ngterm-term/tests/{input,platform}.rs`, `crates/ngterm-gpui/src/terminal/{input,keyboard}.rs`,
+`crates/ngterm-pty/src/windows/actor.rs`, `docs/development.md` (modify)
 **Apps:** desktop. The phones and remote panes are Task 6.
 **Platforms:** Windows only; no change on macOS and Linux
 **Must have first:** Task 1
@@ -240,34 +297,84 @@ Each of the 81 C enums is `c_uint` now (it was `c_int`), and most option enums s
 - [ ] While the console host has mode 9001 set, each press, repeat and release goes as
   `CSI Vk ; Sc ; Uc ; Kd ; Cs ; Rc _`. A program that reads key records then gets the correct key, with its modifiers
   and its release. Today a pane sends legacy bytes (`PaneConfig::legacy_keys`), which lose these.
+- [ ] This is a choice of ngterm, as Windows Terminal does it. Ghostty's own app does not set the option, and its header
+  says that mode 9001 alone does not show if the program reads VT input. ngterm cannot read the console flags of the
+  program. Write the choice in `docs/development.md`.
+- [ ] Measure first, in the Windows VM: a program that reads VT input (vim in WSL and in MSYS) gets the same bytes from
+  records as it gets today from legacy bytes, for Esc, Alt+letter, the arrows, F keys, Ctrl+letter and Shift+Tab. If a
+  key is different, keep its legacy bytes and write that down.
 - [ ] Set the option after each `ghostty_key_encoder_set_from_terminal`, which resets it. The Kitty flags win over the
   option in the library, and ConPTY cannot parse them, so the pane still clears them.
 - [ ] The virtual key, the scan code, the extended bit and the character come from the native key event of GPUI
-  (`gpui_windows::NativeInput`), so a layout that is not US gives its own key.
-- [ ] `free_held_keys` and the key-up after a resize (`actor.rs`) stay for bytes that are no key event: pastes, IME text
-  and input of `session.type`. Delete what no path needs then.
+  (`gpui_windows::NativeInput`), so a layout that is not US gives its own key. `current_source` in
+  `terminal/input.rs` drops the first two now: carry them through `NativeKey`, `KeyInput` and `vt::KeyEvent`.
+  - GPUI gives the scan code as `0xE000 | code`. The library refuses a scan code above 0xFF: give the low byte, and set
+    `extended`.
+  - The left and right side of Ctrl and Alt are not in the event now. AltGr needs them.
+  - A key with the virtual key 0xE5 (`VK_PROCESSKEY`) belongs to the input method: send no record for it.
+- [ ] A modifier key alone (Ctrl, Shift, Alt) comes from GPUI as `ModifiersChanged`, not as a key event. Send a record
+  for it if the event names the key. Else write in `docs/development.md` that these records are absent.
+- [ ] The recorded behavior of the console host stays (4ed233cf6, issue #39). After it reads **one** record, the console
+  host holds a bare Esc, Alt+[, Alt+], Alt+Shift+O, P, X, ^, _ and Alt+Backspace at the end of a write. Until now only
+  the key-up of a resize was such a record. Now the first key press is one:
+  - `write_loop` in `actor.rs` starts `free_held_keys` at the first record in the input too, not only after the first
+    key-up of a resize (`sent_key_up`). Else the Esc of `session.type`, of a `text:` or `esc:` binding, or at the end of
+    a paste is lost.
+  - Do not delete `free_held_keys`, `held_key`, `KEY_UP` or the key-up at a resize. Input that is no key event needs
+    them.
+  - Alt+Esc: the console host drops the record of this key. Send two Esc, as `free_held_keys` does now.
+- [ ] A release sends bytes now, so `after_typing` in `ngterm-term` runs for it: it clears the selection and scrolls to
+  the bottom. Follow Ghostty. The press or the release of a modifier key does not do this. The release of a key whose
+  press was a binding sends nothing, so it does not do this either.
+- [ ] `session.type`, a paste and IME text stay plain text. `encode_typed` in `ngterm-session` (`server/api.rs`) stays
+  legacy.
 - [ ] A console host that does not set mode 9001 keeps the legacy bytes.
 - [ ] Tests: the Zig cases of `win32.zig` that go through the wrapper; in the VM a program that reads key records gets
   Esc, Shift+Tab, Ctrl+C, Alt+letter, a dead key and AltGr, with their releases; Git Bash after a resize.
+  - For the console host: one record and then a bare Esc, Alt+[ and Alt+Backspace as plain bytes, with no resize before
+    them; Alt+Esc as a key. The first group is red without the change in `write_loop`.
+  - For the selection: a copy binding keeps the selection after the release of its keys.
+  - `keys_reach_a_program_behind_the_pseudoconsole_that_pushed_the_kitty_flags` (`tests/platform.rs`) stays green.
 - [ ] Checks: unit tests on Linux; build, clippy, tests of `ngterm-pty` and `ngterm-term` in the Windows VM.
 
 ### Task 6: win32-input-mode for the viewers of a Windows origin
 
 **Ghostty:** the same files as Task 5
-**ngterm side:** `crates/ngterm-core/src/remote/origin.rs` (`needs_legacy_keys`),
-`crates/ngterm-session/src/attach_tty/filter.rs`, the attach protocol of `ngterm-session`,
-`crates/ngterm-gpui/src/{deck,overlay}.rs`, `crates/ngterm-mobile/src/pane.rs`, `docs/development.md` (modify)
+**ngterm side** (modify):
+
+- the capability: `crates/ngterm-core/src/attach_bridge.rs` (`Message`), `crates/ngterm-term/src/bridge.rs`,
+  `crates/ngterm-session/src/attach_tty/owner/bridge.rs`
+- the input of the client: `crates/ngterm-session/src/attach_tty/{windows,input,filter}.rs`
+- each user of `legacy_keys`: `crates/ngterm-core/src/remote/{origin,origin_scratch,viewer}.rs`,
+  `crates/ngterm-core/src/model/{session,overlay,pane_overlay}.rs`, `crates/ngterm-core/src/commands/live.rs`,
+  `crates/ngterm-core/src/restore/spawn_plan.rs`, `crates/ngterm-headless/src/panes.rs`,
+  `crates/ngterm-gpui/src/{deck,overlay}.rs`, `crates/ngterm-mobile/src/pane.rs`
+- `docs/development.md`
+
 **Apps:** desktop, Android, iOS as viewers; the session server and its attach client
 **Platforms:** a viewer on each OS; the origin is Windows
 **Must have first:** Task 5
 **Size:** L
 **Phones:** yes, overlap with 2170 to 2183
 
-- [ ] The attach client on the origin says after its Hello that its console reads key records, in the form of
-  `Message::ApcInput`. A viewer sends them only then. An older origin gets the legacy bytes, as now.
+- [ ] Measure first, in the Windows VM, because the way to the program has two console hosts. The one of sshd reads the
+  records and gives the attach client console events. That client asks for VT input
+  (`ENABLE_VIRTUAL_TERMINAL_INPUT`, `windows.rs`), keeps only the characters of presses (`key_input`), and sends plain
+  bytes to the server. Thus a record of a viewer does not reach the program today. Find which one works: the client sets
+  mode 9001 on its own console, or it makes the records from the console events. If none works, stop, keep the legacy
+  bytes, and report to the lead. Land no part of this task then.
+- [ ] The input of the client keeps its meaning with records: the detach key, the envelopes in an APC, a paste, the
+  answers of the outer terminal (`attach_tty/input.rs`). A release does not start a detach.
+- [ ] Only a client on a console that carries the records says so after its Hello, in the form of
+  `Message::ApcInput`. A viewer sends records only then. An older origin gets the legacy bytes, as now, and so does the
+  plain `ngtermctl live attach` in another terminal.
+- [ ] The rules of Task 5 are valid for the two console hosts: bytes that the first record makes the console host hold
+  (a bare Esc of an older viewer or of a second viewer), and Alt+Esc as two Esc.
 - [ ] A viewer that has no native key code (macOS, Linux, the phones) sends what the encoder derives from the key and
-  its text.
-- [ ] `filter.rs` still drops mode 9001 from what goes to the outer terminal of `ngtermctl live attach`.
+  its text. On macOS and iOS the library knows Option as AltGr if `macos-option-as-alt` is off: test Option+letter
+  there.
+- [ ] `filter.rs` still drops mode 9001 from what goes to the outer terminal of `ngtermctl live attach`. The reason in
+  its docs (the client reads VT, and the detach key) stays correct for that terminal.
 - [ ] Tests: the capability in both directions between an old and a new side; the bytes of Esc, Shift+Tab and Alt+letter
   from a viewer; the overlay of a job on a Windows origin.
 - [ ] Checks: unit tests of `ngterm-core`, `ngterm-session`, `ngterm-mobile`; one attach from Linux to the Windows VM.
@@ -284,12 +391,19 @@ red.
 **Must have first:** Task 1 (it makes the cluster two cells wide)
 **Size:** M
 
-- [ ] First a red test on Linux: a text font that has the base character comes before the color font in the fallback
-  list. No code of ngterm reads U+FE0E, U+FE0F or a skin tone modifier for the font now.
-- [ ] A cluster with U+FE0F or with a skin tone modifier (U+1F3FB to U+1F3FF) takes the color font. A cluster with
-  U+FE0E takes the text font.
-- [ ] With no color font on the system, the text font draws the cluster: no empty cell.
-- [ ] Checks: unit tests of `ngterm-gpui` and of the vendored crate, `scripts` that compare `vendor/` with its patches.
+- [ ] **First a red test on Linux, before any change of code.** Nobody saw this defect on a screen: the source shows it.
+  `pick_covering_slot` in `cosmic_text_system.rs` looks only at the first character of a cluster, and takes the primary
+  font if that font has it. The test has a text font with the base character before the color font, and uses the
+  characters of Ghostty's test: U+1F590 and U+270C with U+1F3FB, and U+2764 with U+FE0F. Test two cases: a list of
+  fallback fonts (`font-family` more than one time), and no list, where cosmic-text chooses.
+- [ ] If the test is green in the two cases, change no code. Land the test and tell the lead. If one case is red,
+  correct only that case.
+- [ ] The character directly after the base decides, as in `run.zig`: U+FE0F or a skin tone modifier (U+1F3FB to
+  U+1F3FF) asks for the color font, U+FE0E asks for the text font.
+- [ ] The modifier is only a preference. With no color font that has the cluster, search again with no preference: the
+  text font draws the cluster, and the cell is not empty.
+- [ ] Only a cluster changes its font. The order of the fallback fonts for all other text stays.
+- [ ] Checks: unit tests of `ngterm-gpui` and of the vendored crate, `scripts/vendor-gpui.sh --check`.
 
 ### Task 8: The matcher of URLs and paths (#15324, #14905)
 
@@ -302,7 +416,9 @@ red.
 
 - [ ] A path does not take a last `.`, `:`, `;`, `!` or `?`: `/etc/hosts.` gives `/etc/hosts`. The names `..`, `/tmp/..`
   and `~/.` stay whole. `see foo/bar.` gives no link.
-- [ ] The IPv6 part has no nested repeat, so a long bracket with no end costs no time.
+- [ ] A path with spaces also stops at `;`, `!` and `?`: `./foo bar! wow` gives `./foo bar`.
+- [ ] The IPv6 part has no nested repeat, so a long bracket with no end costs no time. `bounded()` has this form
+  already.
 - [ ] Both forms change: the constants from `url.zig` and ngterm's `bounded()` form.
 - [ ] Tests: the new and changed cases of `url regex` in `CASES` and `NO_MATCH`, for both forms.
 - [ ] Checks: unit tests of `ngterm-gpui`.
@@ -325,17 +441,23 @@ red.
   its row when the user scrolls back.
 - [ ] The selection of the terminal is the selection of the text.
 - [ ] `TerminalElement` gives the text with `a11y_role` and `a11y_synthetic_children`, one text run for each row. Build
-  it only when GPUI builds an accessibility tree, so that a busy program costs nothing with no screen reader.
-- [ ] Tests: the cases of `text.zig` and `offsets.zig` in `ngterm-term`; a conformance case that reads the text of a
-  pane through AT-SPI.
+  it only when GPUI builds an accessibility tree (`Window::is_a11y_active`), so that a busy program costs nothing with
+  no screen reader.
+- [ ] GPUI asks only an element that has an `id()`. `TerminalElement::id` gives `None` now: give it an id that is stable
+  for each pane.
+- [ ] Tests in `ngterm-term`: the 11 cases of `text.zig` and the `grid:` cases of `offsets.zig`. The other cases of that
+  file (`diff:`, `extents:`, `contents:`) are for the GTK interface. AccessKit does that work here, so do not port them.
+- [ ] A conformance case that reads the text of a pane through AT-SPI.
 - [ ] Checks: unit tests; the new case on Linux; the tree on macOS and on Windows with the inspector of each OS.
 
 ### Task 10: Click to move the cursor at a prompt (1cc29db48)
 
 **Ghostty:** `src/Surface.zig` (`maybePromptClick`), `src/terminal/Screen.zig` (`promptClickMove`, `promptClickLine`,
-`ignoreCellForPromptClick`; 20 tests `Screen: promptClickMove …`), `src/terminal/Terminal.zig` (`.prompt_start`)
+`ignoreCellForPromptClick`; 20 tests `Screen: promptClickMove …`), `src/terminal/Terminal.zig` (`semanticPrompt`,
+`.fresh_line_new_prompt`)
 **ngterm side:** `crates/ngterm-ghostty-vt/src/scan.rs`, `crates/ngterm-term/src/pane.rs`,
-`crates/ngterm-gpui/src/terminal/mouse.rs` (modify), `crates/ngterm-term/src/prompt_click.rs` (create)
+`crates/ngterm-gpui/src/terminal/mouse.rs`, `docs/development.md` (modify), `crates/ngterm-term/src/prompt_click.rs`
+(create)
 **Apps:** desktop. No config key reaches the phones, and a tap there opens the keyboard.
 **Platforms:** same on all three
 **Deviation:** the default of `cursor-click-to-move` stays `false`
@@ -343,16 +465,26 @@ red.
 **Size:** L
 
 - [ ] The C API of vt-1.1.0 has no click state of the prompt. The stream scanner, which already watches the clipboard
-  reads, keeps the options `click_events=1|2` and `cl=line|m|v|w` of the last OSC 133 prompt start for each screen.
-- [ ] The cell under the cursor replaces the pen of the cursor, which the C API does not give.
+  reads, keeps it for each screen. The state comes from the options `click_events=1|2` and `cl=line|m|v|w` of
+  `OSC 133 ; A` and `OSC 133 ; N` (`.fresh_line_new_prompt`, `.new_command`). `OSC 133 ; P` does not change it.
+  - `click_events` wins over `cl`. A value that is not known, and `click_events=0`, count as absent. A prompt with none
+    of the two options keeps the state of the one before it. A full reset (RIS) clears the state.
+- [ ] The pen of the cursor: the C API does not give it, and the cell under the cursor does **not** replace it. At the
+  end of the typed text that cell is empty and is no input cell, so the usual click would do nothing. Ghostty accepts
+  the pen or the cell. Keep the pen in the scanner too: `B` and `I` start input, `A`, `N` and `P` start the prompt, `C`
+  and `D` start output. After `I`, the next line feed ends the input.
+- [ ] After an attach to a live session, the scanner has no state before the next prompt, so a click does nothing until
+  then. The snapshot of the library has the state, but no C API gives it. Write this in `docs/development.md`.
 - [ ] `cl=line`: a click sends arrow keys, counted over the input cells of the prompt and its wrapped rows. A wide
-  character counts one time.
+  character counts one time. In application cursor mode (DECCKM) the keys are `ESC O C` and `ESC O D`. A click after the
+  end of the text goes to the end of the text.
 - [ ] `click_events`: a click sends one SGR press, absolute or relative to the prompt row.
 - [ ] No move for a drag, a selection, a click before the prompt, a cursor that is not at a prompt, or a release whose
-  press went to the program (#14710).
-- [ ] Tests: the 20 Zig cases; the tests of `input_tests.rs` with `cursor-click-to-move = true` stay green.
+  press went to the program (#14710). A click on a link opens the link and does not move the cursor.
+- [ ] Tests: the 20 Zig cases; the cases `OSC133A` of `Terminal.zig`; a click to the left with the cursor at the end of
+  the typed text; the tests of `input_tests.rs` with `cursor-click-to-move = true` stay green.
 - [ ] Delete `docs/backlog/cursor-click-to-move-needs-prompt-click-state.md` with the `workflow:backlog` skill.
-- [ ] Checks: unit tests of the three crates, the mouse cases of the conformance suite.
+- [ ] Checks: unit tests of the three crates, `test_mouse_reports.py`, `test_pointer.py`, `test_link_mouse_capture.py`.
 
 ### Task 11: The third tap or click selects the whole line on the phones (55ddc3b6c, #15113)
 
@@ -367,8 +499,13 @@ apps that expect a trimmed line (modify)
 **Phones:** yes, overlap with 2170 to 2183
 
 - [ ] `select_line` takes the line from column 0 to the last column, across soft wraps and inside its prompt marks, also
-  for a blank row. `ghostty_terminal_select_line` with a null list still trims, and it has no value for "no trim": use
-  the gesture API with three presses, as the desktop does.
+  for a blank row. `ghostty_terminal_select_line` with a null list still trims. An empty list is not "no trim": the
+  library then skips the cells with no text, so it loses an indentation from a tab, and a blank row gives no selection.
+  Use the gesture API with three presses, as the desktop does. Use a gesture of its own, so that the click count of a
+  mouse gesture stays.
+- [ ] What a phone user gets: the copied line has its indentation, and a third tap on a blank row selects that row.
+  Before, it selected nothing. `select_line` gives `true` there now: correct the docs of the function in the three
+  crates.
 - [ ] Tests: a line with indentation keeps it in the copied text; a blank row is selected.
 - [ ] Checks: unit tests of the three crates, the Kotlin and Swift selection tests.
 
@@ -384,15 +521,23 @@ apps that expect a trimmed line (modify)
 **Must have first:** none in code. After Task 1 is better, because the modules name the pin.
 **Size:** M
 
-- [ ] OSC 7: the host is the decoded text of the URI. Only a missing host or one of more than 255 bytes is refused, so a
-  computer whose name has an underscore reports its directory. The comparison with the local name stays.
+- [ ] OSC 7: the host is the decoded text of the URI. Only a missing host or one of more than 254 decoded bytes is
+  refused (`HostName.max_len` of Zig 0.17.0), so a computer whose name has an underscore, a space or an apostrophe
+  reports its directory. The comparison with the local name stays.
+- [ ] A host that is a MAC address (`12:34:56:78:90:ab`) is a correct host now, except on macOS, and `host_of` keeps it
+  whole (`src/os/uri.zig`, `mac_address`). On macOS Ghostty does not read it so, and the last part must be a port. The
+  tests in `pwd.rs` that refuse such a host, and the one that counts 254 bytes before the decode, change with this.
 - [ ] Clear at a prompt: `CSI 2 J`, then `CSI 3 J`. ED 2 at a prompt moves the screen into the history, so the history
   goes last. No row of the old screen stays in it.
-- [ ] A start directory that the user cannot search falls back to `working-directory`, else the program does not start.
-  A directory that the user can only search is correct, as now.
-- [ ] Tests: the Zig cases in `pwd.rs`; no history after `session.clear` at a prompt; a directory with mode 0600 (skip
-  the test for root).
-- [ ] Checks: unit tests of `ngterm-term` and `ngterm-core`, the clear and directory cases of the conformance suite.
+- [ ] A start directory that the user cannot search falls back to `working-directory`. Now `is_dir()` accepts it, the
+  `chdir` of the child fails, and the program does not start. A directory that the user can only search is correct, as
+  now. On macOS and Linux use `faccessat` with `X_OK` and `AT_EACCESS`; Windows keeps `is_dir()`.
+- [ ] One function in `ngterm-core` makes this check. `launch.rs` and `take_capture` in `spawn_plan.rs` use it, so that
+  a captured command does not start in another directory. Examine the other `is_dir()` checks of a start directory
+  (`commands/{session,keymap,restart_live,companion_duplicate}.rs`), and change those that lead to a `chdir`.
+- [ ] Tests: the Zig cases in `pwd.rs`; no history after a clear at a prompt; a directory with mode 0600 (skip the test
+  for root).
+- [ ] Checks: unit tests of `ngterm-term` and `ngterm-core`, `test_terminal_bindings.py`, `test_new_session_folder.py`.
 
 ### Task 13: `copy-on-select` on macOS follows Ghostty (#15147)
 
@@ -408,7 +553,8 @@ selection clipboard), `conformance/docs/rust-build.md`, `README.md` (modify)
 - [ ] `CopyOnSelect::default()` is `primary` on Linux and macOS, `none` elsewhere. The line that ngterm adds
   (`SELECTION_DEFAULT`) stays for Windows only.
 - [ ] `copy-on-select = true` is `primary` on Linux, FreeBSD and macOS, `clipboard` elsewhere. For a macOS user with an
-  explicit `true`, a selection no longer replaces the system clipboard.
+  explicit `true`, a selection no longer replaces the system clipboard. A macOS user with no line in the config sees no
+  change: ngterm sets `primary` there already. Put the change for `true` in the release text.
 - [ ] The documents: the difference from upstream agterm for `true` is now on Windows only.
 - [ ] Tests: the two Zig cases for each OS.
 - [ ] Checks: unit tests of `ngterm-core` on Linux; on macOS and Windows in CI.
@@ -428,6 +574,8 @@ selection clipboard), `conformance/docs/rust-build.md`, `README.md` (modify)
 
 - [ ] `\u{…}` in a list value: a letter digit counts 10 to 15. `skip_unicode_digits` copies the old fault of Ghostty,
   so it accepts values over U+10FFFF now. Correct its comment.
+- [ ] No change for #14879 (cut UTF-8 in `selection-word-chars`) and #14908 (output of a long `env` value): see Context,
+  and ngterm prints no config.
 - [ ] `command` and `initial-command` with `direct:` or `shell:` and nothing after it give a "value required"
   diagnostic. The two keys have no check of their value now (`Kind::Opaque`).
 - [ ] The action `set_window_theme` with `config`, `system`, `light` or `dark` is known and has no effect, as the other
@@ -440,7 +588,7 @@ selection clipboard), `conformance/docs/rust-build.md`, `README.md` (modify)
 ### Task 15: Record the new pin in the docs
 
 **ngterm side:** `docs/development.md`, `conformance/docs/rust-build.md`, `build/patches/ghostty-vt/README.md`,
-`docs/backlog/` (modify)
+`docs/backlog/`, `.claude/skills/libghostty-sync/{SKILL.md,scripts/resolve-rev.sh}` (modify)
 **Apps:** none
 **Must have first:** all tasks above
 **Size:** S
@@ -449,4 +597,6 @@ selection clipboard), `conformance/docs/rust-build.md`, `README.md` (modify)
   screen readers, prompt clicks, the Shift rule. Remove the texts about the legacy keys that are no longer correct.
 - [ ] `a-file-kitty-image-leaves-the-servers-cursor-behind.md` gets a line for the new check: the C API of vt-1.1.0
   still places no image that it could not load.
+- [ ] The skill `libghostty-sync` with no target asks for the latest app release, which is now behind the pin. Make `vt`
+  (the newest `vt-*` tag) its default in `SKILL.md` and `resolve-rev.sh`. This item needs only Task 1.
 - [ ] Each file of the review checklist had its review in a task above. The ones that name a revision name the new one.
