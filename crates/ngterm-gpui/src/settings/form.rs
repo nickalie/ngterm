@@ -166,6 +166,12 @@ impl Item {
     pub fn hint(id: impl Into<String>, text: impl Into<String>) -> Self {
         Self::new(id, text, Control::Hint)
     }
+
+    /// A caption that says what is wrong, in the destructive color.
+    #[must_use]
+    pub fn problem(id: impl Into<String>, text: impl Into<String>) -> Self {
+        Self::new(id, text, Control::Problem)
+    }
 }
 
 /// What a row's control is, and what it shows now.
@@ -187,7 +193,7 @@ pub enum Control {
         readout: String,
     },
     /// A path (upstream's monospaced, selectable `Text`: [`crate::selectable`]), dimmed when nothing is set, with buttons
-    /// after it.
+    /// after it, and the row's title before it when it has one.
     Path {
         text: String,
         unset: bool,
@@ -202,6 +208,14 @@ pub enum Control {
     Button(Action),
     /// A caption: the row's title is the text.
     Hint,
+    /// A caption in the destructive color.
+    Problem,
+    /// A line of text in a row of its own, with a button after it when there is something to do about it.
+    Notice { button: Option<Action> },
+    /// A paired phone: its name, the day it was paired and Remove, which carries the row's id.
+    Phone(ngterm_core::phones::AuthorizedPhone),
+    /// The port field of the Phones page; its text lives in the popup's field state.
+    Port,
 }
 
 /// A picker's rows and the one shown.
@@ -264,7 +278,9 @@ pub enum Run {
     Change(SettingsChange),
     /// A core call (the Reloads).
     Core(fn(&mut ngterm_core::Core)),
-    /// A directory chooser whose pick makes the edit.
+    /// What a button of the Phones page does.
+    Phones(super::phones::Act),
+    /// A file or directory chooser whose pick makes the edit.
     Choose {
         request: FolderRequest,
         change: fn(String) -> SettingsChange,

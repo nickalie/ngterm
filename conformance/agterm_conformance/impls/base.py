@@ -248,7 +248,7 @@ CAPABILITIES: Mapping[str, str] = {
     "leads the session opens it in its own browser, a loopback address through a forward to the origin",
     "hud-text": "Rust-only: `session.hud.text` reads back the text the HUD's painter drew on the panel's screen "
     "(`session.overlay.text` refuses a HUD, as upstream does), so a test can wait until the panel shows its message",
-    "phone-fixture": "Rust-only: `NGTERM_SSH_FIXTURE` gives `ngtermctl phone` a directory in place of the user's home and "
+    "phone-fixture": "Rust-only: `NGTERM_SSH_FIXTURE` gives `ngtermctl phone` and Settings > Phones a directory in place of the user's home and "
     "sshd's own, so a test pairs a phone with a private sshd; upstream's release CLI reads no such variable and would "
     "edit the account's keys file",
     "window-geometry": "window x/y position is settable through `window.move`, read back as `geometry` and restored",
@@ -427,6 +427,9 @@ OWN_VARIABLE_NAMES = (
     "E2E_UPDATE_KEY",
     "E2E_WEB_ENGINE_PINS",
     "WEB_ENGINE_URL",
+    # `ssh_home` of a launch: the directory in place of the home and of sshd's own, and the page that uses it
+    "SSH_FIXTURE",
+    "PHONES_PAGE",
     # The Rust build's log filter, set only by tools/ghostty_probe.py and tools/chrome_probe.py; an inherited one is
     # still scrubbed.
     "LOG",
@@ -771,6 +774,7 @@ class Adapter:
         github_token: str | None = None,
         release_install: bool = False,
         web_engine: WebEngine | None = None,
+        ssh_home: Path | None = None,
     ) -> Instance:
         """`settings` seeds `<state>/settings.json`, which every implementation reads at launch (`restoreMode`, ...).
         `ui` is the run-wide A11yRun selecting private Xvfb (headless only); Instance.ui keeps its X11Context.
@@ -790,6 +794,8 @@ class Adapter:
         gets no GitHub token of the run's, only `github_token` as `GH_TOKEN`, which the check must not send.
         `release_install` runs the instance from the tree of a release archive in its root (`release_root`), which an
         update replaces. `web_engine` is the runtime that such a build downloads in place of the system's engine.
+        `ssh_home` shows the Rust build's Phones page, over this directory in place of the user's home and sshd's own
+        (`agterm_conformance.phone_host`), kept by relaunches.
         """
         self.executable()  # refuses before anything exists
         headless = self.headless
@@ -812,6 +818,9 @@ class Adapter:
             if web_engine is not None:
                 env[self.variable("WEB_ENGINE_URL")] = web_engine.url
                 env[self.variable("E2E_WEB_ENGINE_PINS")] = web_engine.pins
+            if ssh_home is not None:
+                env[self.variable("SSH_FIXTURE")] = os.fspath(ssh_home)
+                env[self.variable("PHONES_PAGE")] = "1"
             if release_feed is not None:
                 env[self.variable("E2E_UPDATE_FEED")] = release_feed.url
                 env[self.variable("E2E_UPDATE_KEY")] = release_feed.key

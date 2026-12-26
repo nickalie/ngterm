@@ -1741,9 +1741,19 @@ released phone app reads the code yet, and `phone pair` says so. Until an app do
   the redeem command through `cmd.exe` or PowerShell, and the two quote in different ways. Thus the line holds the path of
   `ngtermctl` with no quotes, in its short (8.3) form if it has a space. With no short form there is no code. Bash as
   the `DefaultShell` of sshd does not work.
-- `NGTERM_SSH_FIXTURE=DIR` gives the commands `DIR` in place of the home and of sshd's directory. A relative `DIR` is
-  under the working directory. It is for tests:
+- `NGTERM_SSH_FIXTURE=DIR` gives the commands and the Settings page `DIR` in place of the home and of sshd's directory. A
+  relative `DIR` is under the working directory. It is for tests:
   `conformance/tests/cli/test_phone_cli.py` pairs a phone with a private sshd there.
+- Settings > Phones shows only with `NGTERM_PHONES_PAGE=1` in the environment of the app, until a phone app that reads
+  the code is released. The page lists and removes phones. Add Phone shows a code that adds one phone in one scan: unlike
+  `phone pair`, it asks for no digits, as upstream. The page is `crates/ngterm-gpui/src/settings/phones.rs`. What it does
+  on the host is `PhoneDesk` in `crates/ngterm-core/src/phones/desk.rs`.
+- The dialog removes its code when it closes. A code that cannot be removed stays in the note of the page, and the quit
+  tries it again. A crash leaves the line in `authorized_keys`, which sshd refuses after five minutes.
+- The page can pair through another sshd (`pairingSshd` in `settings.json`: program, config and port). `phone pair` does
+  not read this setting. The code runs the `ngtermctl` beside the app, so a build with none gives no code.
+- Copy Code marks the text for clipboard managers, so that they keep no copy: `org.nspasteboard.ConcealedType` on macOS,
+  the clipboard history formats on Windows, `x-kde-passwordManagerHint` on Linux. Not each manager obeys the mark.
 
 ## Android
 

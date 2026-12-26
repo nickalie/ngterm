@@ -199,6 +199,7 @@ fn custom_directory(snapshot: &Snapshot) -> Item {
                         title: "Choose a directory for new sessions",
                         accept: "Choose",
                         start,
+                        file: false,
                     },
                     change: |path| change(GeneralChange::NewSessionCustomDirectory(path)),
                 },

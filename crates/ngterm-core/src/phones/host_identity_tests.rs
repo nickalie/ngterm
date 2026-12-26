@@ -190,6 +190,27 @@ fn a_refused_report_says_how_to_correct_it() {
 }
 
 #[test]
+fn in_settings_a_refusal_names_the_fields_of_the_page() {
+    let refusal = |config, port, said| {
+        let identity = HostIdentity::new("me", "/home/me", "/etc/ssh").serving(None, config);
+        identity.in_settings().unreported("h", port, Some(said))
+    };
+    let denied = refusal(None, None, "/etc/ssh/sshd_config: Permission denied");
+    for part in [
+        "run `sshd -G -T -C user=me` with administrator rights",
+        "set the program and the port of sshd",
+        "that file as its config",
+    ] {
+        assert!(denied.contains(part), "{denied}");
+    }
+    let damaged = refusal(Some("/r"), Some(22), "/r line 83: Invalid environment.");
+    assert!(damaged.ends_with("and open Add Phone again"), "{damaged}");
+    for text in [denied, damaged] {
+        assert!(!text.contains("phone pair") && !text.contains("--"), "{text}");
+    }
+}
+
+#[test]
 fn a_keys_file_that_sshd_does_not_read_is_refused() {
     let identity = Host::new().identity();
     let file = identity.keys_file().to_owned();

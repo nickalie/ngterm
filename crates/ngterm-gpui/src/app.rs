@@ -350,6 +350,8 @@ fn start(cx: &mut App, launch: Launch, main_loop: Arc<GpuiMainLoop<AppState>>, p
         state
     });
     crate::updater::init(&state, poster.clone(), cx);
+    let bundled = ngterm_app::integrations::Environment::process().and_then(|found| found.bundled_cli);
+    crate::settings::phones::install(&ProcessEnv, bundled.as_deref(), cx);
     let tasks = main_loop.tasks();
     let shell = Rc::new(Shell {
         main_loop,
@@ -697,6 +699,7 @@ fn shut_down(shell: &Shell, cx: &mut App) {
     crate::html_overlay::mark_quitting();
     // the layout the keyboard-layout lock replaced comes back before anything else goes
     crate::input_source::stop(cx);
+    crate::settings::phones::close(cx);
     // the open windows' frames, as each window's close saves its own
     let known: Vec<uuid::Uuid> = shell
         .state

@@ -776,14 +776,14 @@ Today a user adds the public key of a phone by hand: that stays possible.
 **Conformance:** the `settings-phones-*` ids go off `PENDING`; a ui test with a private HOME; `since("0.46.0")` to
 `since("0.47.2")`.
 
-- [ ] The page lists the phones, adds one with a QR code and removes one. It copies the code and renews it.
-- [ ] The sshd port, program and config can be set; each has a reset button. A problem shows the reason that sshd
+- [x] The page lists the phones, adds one with a QR code and removes one. It copies the code and renews it.
+- [x] The sshd port, program and config can be set; each has a reset button. A problem shows the reason that sshd
   gave.
-- [ ] The inactivity timer (2, 5, 10, 30 minutes) is off by default. The switch "use this theme on phones" is off by
+- [x] The inactivity timer (2, 5, 10, 30 minutes) is off by default. The switch "use this theme on phones" is off by
   default.
-- [ ] The page stays behind a hidden flag until Task 36 or Task 37 lands, because no app can read the code before
+- [x] The page stays behind a hidden flag until Task 36 or Task 37 lands, because no app can read the code before
   that.
-- [ ] Checks: `cargo test` and clippy for `ngterm-gpui`, `ngterm-core`; new tests for the new code, with the Swift
+- [x] Checks: `cargo test` and clippy for `ngterm-gpui`, `ngterm-core`; new tests for the new code, with the Swift
   cases named above; the conformance cases of the Conformance line; the Windows and macOS jobs of CI for the code that
   is different on these OSes.
 

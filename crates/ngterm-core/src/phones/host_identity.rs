@@ -85,7 +85,15 @@ pub struct HostIdentity {
     sshd_config: Option<String>,
     /// A fixture offers only the addresses that its private sshd listens on.
     listened_only: bool,
+    remedies: Remedies,
     run: Run,
+}
+
+/// Where the user pairs, so what a refusal tells them to do.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Remedies {
+    Command,
+    Settings,
 }
 
 impl fmt::Debug for HostIdentity {
@@ -112,6 +120,7 @@ impl HostIdentity {
             sshd: "sshd".to_owned(),
             sshd_config: None,
             listened_only: false,
+            remedies: Remedies::Command,
             run: Arc::new(run_bounded),
         }
     }
@@ -128,6 +137,13 @@ impl HostIdentity {
     pub fn serving(mut self, sshd: Option<&str>, config: Option<&str>) -> Self {
         sshd.unwrap_or("sshd").clone_into(&mut self.sshd);
         self.sshd_config = config.map(str::to_owned);
+        self
+    }
+
+    /// The same host for Settings > Phones: a refusal names its fields, not the options of `phone pair`.
+    #[must_use]
+    pub fn in_settings(mut self) -> Self {
+        self.remedies = Remedies::Settings;
         self
     }
 
@@ -202,22 +218,32 @@ impl HostIdentity {
         // Fedora, RHEL and openSUSE let root alone read sshd's config
         if said.contains("Permission denied") {
             let query = self.matched_query(Some(address), port);
-            let ask_port = if port.is_none() {
-                " If it says that lport is missing, run phone pair with --port and the port of sshd first, and use the \
-                 command that it gives."
-            } else {
-                ""
+            let (ask_port, use_report) = match self.remedies {
+                Remedies::Command => (
+                    " If it says that lport is missing, run phone pair with --port and the port of sshd first, and use \
+                     the command that it gives.",
+                    "Then run phone pair again with the same options, but with that file as --sshd-config.",
+                ),
+                Remedies::Settings => (
+                    " If it says that lport is missing, turn on the non-standard ssh server, set the program and the \
+                     port of sshd, and use the command that this window then gives.",
+                    "Then turn on the non-standard ssh server, and set the program of sshd and that file as its config.",
+                ),
             };
+            let ask_port = if port.is_none() { ask_port } else { "" };
             return Some(format!(
-                "; run `{query}` with administrator rights and write what it prints to a file.{ask_port} Then run phone \
-                 pair again with the same options, but with that file as --sshd-config. Make a new file for another \
-                 address or port, and after each change of sshd's config"
+                "; run `{query}` with administrator rights and write what it prints to a file.{ask_port} {use_report} \
+                 Make a new file for another address or port, and after each change of sshd's config"
             ));
         }
         let config = self.sshd_config.as_ref().filter(|_| said.contains(" line "))?;
+        let again = match self.remedies {
+            Remedies::Command => "run phone pair again",
+            Remedies::Settings => "open Add Phone again",
+        };
         Some(format!(
             "; if {config} is a report that sshd printed, a value with a space has no quotes there. Put double quotes \
-             around the value in the line that sshd names, and run phone pair again"
+             around the value in the line that sshd names, and {again}"
         ))
     }
 

@@ -7,6 +7,7 @@
 
 pub mod authorized;
 pub mod code;
+pub mod desk;
 pub mod host_identity;
 pub mod invite;
 mod keys_file;
@@ -16,8 +17,9 @@ mod wire;
 
 pub use authorized::{Addition, AuthorizedPhones, Confirmation, Failure, InviteState, Removal, Upgrade};
 pub use code::PairingCode;
+pub use desk::PhoneDesk;
 pub use host_identity::HostIdentity;
-pub use invite::{Invitation, PairingInvite};
+pub use invite::{Invitation, PairingInvite, Redemption};
 pub use lines::{AuthorizedPhone, PendingPhone};
 pub use sshd::PairingSshd;
 pub use wire::{KeyRefusal, PhoneKey};
@@ -29,13 +31,21 @@ pub use wire::{KeyRefusal, PhoneKey};
 ///
 /// The system does not say where this program is.
 pub fn redeemer() -> std::io::Result<String> {
-    let program = std::env::current_exe()?;
+    redeemer_at(&std::env::current_exe()?)
+}
+
+/// [`redeemer`] for the `ngtermctl` at `program`.
+///
+/// # Errors
+///
+/// The path cannot be resolved.
+pub fn redeemer_at(program: &std::path::Path) -> std::io::Result<String> {
     #[cfg(unix)]
     let program = program.canonicalize()?;
     let path = program.to_string_lossy().into_owned();
     #[cfg(windows)]
     if !lines::is_windows_redeemer(&path) {
-        return Ok(short_path(&program).unwrap_or(path));
+        return Ok(short_path(program).unwrap_or(path));
     }
     Ok(path)
 }

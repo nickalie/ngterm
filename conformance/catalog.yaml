@@ -589,26 +589,3 @@ exemptions:
   ui:back-button: the title bar's history button; its ui case comes with the feature (Task 9 of the v0.47.2 sync), and
     field:tree.canGoBack is tested
   ui:forward-button: exempted with ui:back-button
-  ui:settings-phones-remote-login: on the Phones settings page, whose ui case needs a private HOME for the ssh files and comes with
-    the page (Task 30 of the v0.47.2 sync)
-  ui:settings-phones-remove-{phone}: exempted with ui:settings-phones-remote-login
-  ui:settings-phones-add: exempted with ui:settings-phones-remote-login
-  ui:settings-phones-note: exempted with ui:settings-phones-remote-login
-  ui:settings-phones-theme: exempted with ui:settings-phones-remote-login
-  ui:settings-phones-idle: exempted with ui:settings-phones-remote-login
-  ui:settings-phones-sshd-enabled: exempted with ui:settings-phones-remote-login
-  ui:settings-phones-sshd-port: exempted with ui:settings-phones-remote-login
-  ui:settings-phones-sshd-problem: exempted with ui:settings-phones-remote-login
-  ui:settings-phones-sshd-unanswered: exempted with ui:settings-phones-remote-login
-  ui:settings-phones-done: exempted with ui:settings-phones-remote-login
-  ui:settings-phones-copy: exempted with ui:settings-phones-remote-login
-  ui:settings-phones-address: exempted with ui:settings-phones-remote-login
-  ui:settings-phones-qr: exempted with ui:settings-phones-remote-login
-  ui:settings-phones-unconfirmed: exempted with ui:settings-phones-remote-login
-  ui:settings-phones-ended: exempted with ui:settings-phones-remote-login
-  ui:settings-phones-renew: exempted with ui:settings-phones-remote-login
-  ui:settings-phones-added: exempted with ui:settings-phones-remote-login
-  ui:settings-phones-sshd-program: exempted with ui:settings-phones-remote-login
-  ui:settings-phones-sshd-config: exempted with ui:settings-phones-remote-login
-  ui:settings-phones-sshd-program-reset: exempted with ui:settings-phones-remote-login
-  ui:settings-phones-sshd-config-reset: exempted with ui:settings-phones-remote-login

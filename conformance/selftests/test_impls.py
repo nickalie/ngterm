@@ -1939,6 +1939,19 @@ def test_a_release_feed_reaches_the_instance_with_only_the_fake_token(
         adapter.stop(instance)
 
 
+def test_an_ssh_home_reaches_the_instance_with_the_page_that_uses_it(
+    roots: list[Path], fake_bin: Path, tmp_path: Path
+) -> None:
+    adapter = UpstreamVocabularyAdapter(fake_bin)
+    for ssh_home, expected in ((tmp_path, (str(tmp_path), "1")), (None, (None, None))):
+        instance = adapter.launch(ssh_home=ssh_home)
+        try:
+            seen = json.loads((instance.state_dir / "fake-env.json").read_text())
+            assert (seen.get("AGTERM_SSH_FIXTURE"), seen.get("AGTERM_PHONES_PAGE")) == expected
+        finally:
+            adapter.stop(instance)
+
+
 def test_rust_runs_from_its_release_install(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     if sys.platform == "darwin":
         pytest.skip("no release install of the stage on macOS")

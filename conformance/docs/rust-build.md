@@ -132,7 +132,7 @@ share is asserted directly, with no capability.
 | `e2e-web-engine` |  | Rust-only, Linux: a build with `e2e-feed` whose pages download their web engine: a launch can give it a web engine fixture (`launch(web_engine=...)`) |
 | `viewer-opens-urls` |  | Rust-only, Linux: a program in a session of a remote origin opens a web address through the opener a pane gets (`BROWSER`, and an `xdg-open` last on `PATH`), which runs `browser.open`, and the viewer that leads the session opens it in its own browser, a loopback address through a forward to the origin |
 | `hud-text` |  | Rust-only: `session.hud.text` reads back the text the HUD's painter drew on the panel's screen (`session.overlay.text` refuses a HUD, as upstream does), so a test can wait until the panel shows its message |
-| `phone-fixture` |  | Rust-only: `NGTERM_SSH_FIXTURE` gives `ngtermctl phone` a directory in place of the user's home and sshd's own, so a test pairs a phone with a private sshd; upstream's release CLI reads no such variable and would edit the account's keys file |
+| `phone-fixture` |  | Rust-only: `NGTERM_SSH_FIXTURE` gives `ngtermctl phone` and Settings > Phones a directory in place of the user's home and sshd's own, so a test pairs a phone with a private sshd; upstream's release CLI reads no such variable and would edit the account's keys file |
 | `window-geometry` | yes | window x/y position is settable through `window.move`, read back as `geometry` and restored |
 | `window-minimize` | yes | `window.minimize` and `window.new --minimized` take effect and read back as `minimized` |
 | `sidebar-min-width` | yes | `sidebar.width` narrows the sidebar down to the 160-point floor and reads that back |
@@ -443,7 +443,9 @@ the painter's frame of that message is never left to timing. Its test is `test_h
 every OS (`CAPABILITIES` in `ngterm-gpui`'s `app.rs`), and the three Linux legs run with `--must-pass hud-text`.
 
 `phone-fixture`: `NGTERM_SSH_FIXTURE` keeps `ngtermctl phone` off the account's own keys file, which upstream's release
-CLI would edit. Its tests are in `tests/cli/test_phone_cli.py`. They also run below the level (`ported_ahead`).
+CLI would edit. Its tests are in `tests/cli/test_phone_cli.py` and `tests/ui/test_phones_settings_ui.py`. They also run
+below the level (`ported_ahead`). `launch(ssh_home=DIR)` gives the app that directory, and `NGTERM_PHONES_PAGE=1`, which
+shows the page.
 Those that pair a phone run a private sshd. The harness claims it on every OS. The three Linux legs run with
 `--must-pass phone-fixture`. Windows' `windows` job does not: a Windows host runs no unprivileged sshd, so the pairing
 tests skip there. The tests that need only a keys file run there too.
@@ -975,6 +977,9 @@ it no longer does:
 | `phone`: keys of the type `ecdsa-sha2-nistp256` only, and the code's scheme `agterm` | `ssh-ed25519` too, the type that the ngterm apps make, and the scheme `ngterm` (`ngterm-core`'s `phones/wire.rs` and `phones/code.rs`). The markers in `authorized_keys` are `ngterm-phone`, `ngterm-pairing` and `#ngterm-confirm`, so the two apps never change each other's lines |
 | `phone`: `AGTERM_SSH_FIXTURE` in a debug build only | `NGTERM_SSH_FIXTURE` in each build, because the suite tests the release build (`phone-fixture`, above). A relative path is under the working directory, where upstream ignores it |
 | `phone` on macOS and Linux | on Windows too: an administrator's phones go into `%ProgramData%\ssh\administrators_authorized_keys`, the file that Windows' sshd reads for that account, with access for SYSTEM and the administrators alone (docs/development.md > Phones) |
+| Settings > Phones: `this Mac`, `your iPhone`, `Open agterm` | `this computer`, `your phone`, `Open ngterm` (`ngterm-gpui`'s `settings/phones.rs` and `settings/phone_dialog.rs`) |
+| Settings > Phones: `No ssh server answers at ADDRESS port PORT.` with `Open Sharing Settings…` | the same text and how to turn the ssh server on for each OS; the button on macOS alone (`settings/phones.rs`) |
+| Settings > Phones: a refused code has the texts of upstream's `HostIdentity` | the remedy names the fields of the page, not the options of `phone pair` (`ngterm-core`'s `phones/host_identity.rs`) |
 | `ask --agent-question` help: `while nobody is at a Mac` | `while nobody is at a desktop` (`ngterm-ctl`'s `ask.rs`) |
 | `keymap check`: `could not read FILE: ` and Foundation's `localizedDescription` (#1163) | `could not read FILE: ` and the OS's own text for a file that cannot be read, `not UTF-8` for a file that is not UTF-8 (`ngterm-ctl`'s `keymap.rs`) |
 | `keymap.conf`: outside single quotes a backslash escapes the next character, so an escaped space keeps a `#` after it (#1163) | the same rule on every OS, so a Windows path that ends in `\` before a comment keeps the comment: `C:\dir\ # x` is the shell text `C:\dir\ # x`. Write `C:\dir\\ # x` (the shell gets `C:\dir\\`), `C:\dir # x`, or the comment on its own line (`ngterm-core`'s `keymap/parse/lines.rs`) |

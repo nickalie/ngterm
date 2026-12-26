@@ -934,7 +934,7 @@ bool ngterm_metal_available(void) {
   return MTLCreateSystemDefaultDevice() != nil;
 }
 void ngterm_choose_folder(const char *title, const char *accept,
-                          const char *directory, void *context,
+                          const char *directory, bool file, void *context,
                           void (*reply)(void *, const char *)) {
   NSString *message = @(title), *prompt = @(accept),
            *folder = directory ? @(directory) : nil;
@@ -942,8 +942,10 @@ void ngterm_choose_folder(const char *title, const char *accept,
   // released its borrow.
   dispatch_async(dispatch_get_main_queue(), ^{
     NSOpenPanel *panel = NSOpenPanel.openPanel;
-    panel.canChooseFiles = NO;
-    panel.canChooseDirectories = YES;
+    panel.canChooseFiles = file;
+    panel.canChooseDirectories = !file;
+    // a config or an sshd is often under a hidden directory
+    panel.showsHiddenFiles = file;
     panel.allowsMultipleSelection = NO;
     panel.message = message;
     panel.prompt = prompt;

@@ -7,6 +7,7 @@ use std::rc::Rc;
 use gpui_kit::assets::IconName;
 use gpui_kit::component::Disableable as _;
 use gpui_kit::component::color_picker::ColorPicker;
+use gpui_kit::component::input::Input;
 use gpui_kit::component::menu::{PopupMenu, PopupMenuItem};
 use gpui_kit::component::slider::Slider;
 use gpui_kit::component::switch::Switch;
@@ -33,6 +34,12 @@ const TEXT: f32 = 13.;
 const HINT: f32 = 11.;
 /// A path's or a diagnostic's size (upstream's `.system(size: 12).monospaced()`).
 const MONO: f32 = 12.;
+/// The space on each side of a tab's label: seven tabs fit the popup's width.
+const TAB_INSET: f32 = 7.;
+/// The width of a path's label, so the paths of two rows line up.
+const PATH_LABEL: f32 = 64.;
+/// The port field's width.
+const PORT_WIDTH: f32 = 120.;
 /// A row's least height.
 const ROW_HEIGHT: f32 = 34.;
 /// A slider's track width.
@@ -56,14 +63,14 @@ const DIM: f64 = 0.55;
 
 /// What drawing needs: the colors, and where edits go.
 #[derive(Clone)]
-struct Look {
-    colors: ngterm_core::chrome::ChromeColors,
+pub(super) struct Look {
+    pub(super) colors: ngterm_core::chrome::ChromeColors,
     edits: Edits,
 }
 
 impl Look {
     /// The chrome text at `alpha`.
-    fn ink(&self, alpha: f64) -> Hsla {
+    pub(super) fn ink(&self, alpha: f64) -> Hsla {
         crate::chrome::color(self.colors.foreground, alpha)
     }
 
@@ -93,7 +100,7 @@ impl Name<'_> {
 
 /// The whole popup: the native panel, which holds the keyboard in the popup's key context (Escape closes it) and
 /// keeps its clicks from the layer around it (which closes it on one outside).
-pub fn panel(view: &SettingsView, cx: &mut Context<SettingsView>) -> impl IntoElement {
+pub fn panel(view: &SettingsView, window: &Window, cx: &mut Context<SettingsView>) -> impl IntoElement {
     let look = Look {
         colors: crate::chrome::current(cx),
         edits: view.edits.clone(),
@@ -109,17 +116,21 @@ pub fn panel(view: &SettingsView, cx: &mut Context<SettingsView>) -> impl IntoEl
         .on_key_down(cx.listener(|view, event: &KeyDownEvent, _, cx| {
             if modal::nav_key(&event.keystroke) == Some(modal::NavKey::Cancel) {
                 cx.stop_propagation();
-                view.dismiss(cx);
+                if !view.close_dialog(cx) {
+                    view.dismiss(cx);
+                }
             }
         }))
         .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+        .relative()
         .size_full()
         .flex()
         .flex_col()
         .text_size(px(TEXT))
         .child(header(&look, cx))
-        .child(tabs(view.tab, &look, cx))
+        .child(tabs(view, &look, cx))
         .child(page(view, &look))
+        .children(super::phone_dialog::layer(view, &look, window, cx))
 }
 
 /// The title row: the title centered, the close button trailing.
@@ -152,7 +163,8 @@ fn header(look: &Look, cx: &mut Context<SettingsView>) -> Div {
 }
 
 /// The tab strip: every tab, the shown one washed.
-fn tabs(shown: Tab, look: &Look, cx: &mut Context<SettingsView>) -> Div {
+fn tabs(view: &SettingsView, look: &Look, cx: &mut Context<SettingsView>) -> Div {
+    let shown = view.tab;
     div()
         .flex()
         .flex_row()
@@ -162,7 +174,7 @@ fn tabs(shown: Tab, look: &Look, cx: &mut Context<SettingsView>) -> Div {
         .py(px(6.))
         .border_b_1()
         .border_color(crate::chrome::separator(&look.colors))
-        .children(Tab::ALL.into_iter().map(|tab| {
+        .children(view.tabs().map(|tab| {
             let id = SharedString::from(format!("settings-tab-{}", tab.name()));
             let selector = id.to_string();
             let selected = tab == shown;
@@ -179,7 +191,7 @@ fn tabs(shown: Tab, look: &Look, cx: &mut Context<SettingsView>) -> Div {
                 .flex_col()
                 .items_center()
                 .gap(px(2.))
-                .px(px(9.))
+                .px(px(TAB_INSET))
                 .py(px(4.))
                 .rounded(px(6.))
                 .when(selected, |tab| tab.bg(wash))
@@ -195,7 +207,7 @@ fn tabs(shown: Tab, look: &Look, cx: &mut Context<SettingsView>) -> Div {
 }
 
 /// A Lucide glyph in `ink` at `size`.
-fn glyph(name: IconName, ink: Hsla, size: Pixels) -> impl IntoElement {
+pub(super) fn glyph(name: IconName, ink: Hsla, size: Pixels) -> impl IntoElement {
     svg().path(name.path()).size(size).flex_shrink_0().text_color(ink)
 }
 
@@ -275,7 +287,7 @@ fn separated(line: bool, row: AnyElement, look: &Look) -> AnyElement {
 /// `items` one per row after `rows`, a hairline above each but a caption and the box's first row.
 fn singles(items: Vec<Item>, mut rows: Vec<AnyElement>, view: &SettingsView, look: &Look) -> Vec<AnyElement> {
     for item in items {
-        let line = !rows.is_empty() && !matches!(item.control, Control::Hint);
+        let line = !rows.is_empty() && !matches!(item.control, Control::Hint | Control::Problem);
         rows.push(separated(line, row(item, view, look), look));
     }
     rows
@@ -345,15 +357,20 @@ fn row(item: Item, view: &SettingsView, look: &Look) -> AnyElement {
     let label = help_label(&id, label, help, look);
     let name = Name { title: &title, help };
     let control = match control {
-        Control::Hint => return hint(id, title, look),
+        Control::Hint => return hint(id, title, look.ink(DIM)),
+        Control::Problem => return hint(id, title, crate::chrome::color(modal::DESTRUCTIVE, 1.0)),
+        Control::Notice { button } => return notice(id, title, button, look),
+        Control::Phone(phone) => return phone_row(id, phone, look),
         Control::Path { text, unset, buttons } => {
-            return path(&id, text, unset, buttons, view.selectable(&id), look);
+            let label = (!title.is_empty()).then_some(label);
+            return path(&id, (label, text), unset, buttons, view.selectable(&id), look);
         }
         Control::Diagnostics { lines } => {
             let selectable = view.selectable(&id).cloned();
             return diagnostics(id, lines, selectable.as_ref(), look);
         }
-        Control::Button(action) => return frame(div().child(push_button(action, look))),
+        Control::Button(action) => return frame(div().child(push_button(action, look).disabled(!enabled))),
+        Control::Port => port_field(view, &id, name, look),
         Control::Toggle { on, set } => toggle(&id, name, on, enabled, set, look).into_any_element(),
         Control::Picker(picker) => div()
             .flex_1()
@@ -417,7 +434,7 @@ fn frame(content: Div) -> AnyElement {
 }
 
 /// A caption under the row above it.
-fn hint(id: String, text: String, look: &Look) -> AnyElement {
+fn hint(id: String, text: String, ink: Hsla) -> AnyElement {
     div()
         .id(SharedString::from(id.clone()))
         .accessibility_id(SharedString::from(id.clone()))
@@ -429,8 +446,83 @@ fn hint(id: String, text: String, look: &Look) -> AnyElement {
         .px(px(12.))
         .pb(px(6.))
         .text_size(px(HINT))
-        .text_color(look.ink(DIM))
+        .text_color(ink)
         .child(text)
+        .into_any_element()
+}
+
+/// A line of text and what to do about it.
+fn notice(id: String, text: String, button: Option<Action>, look: &Look) -> AnyElement {
+    let selector = id.clone();
+    let ink = look.ink(if button.is_some() { 1.0 } else { DIM });
+    frame(
+        div()
+            .flex()
+            .flex_row()
+            .gap(px(12.))
+            .child(
+                div()
+                    .id(SharedString::from(id.clone()))
+                    .accessibility_id(SharedString::from(id))
+                    .role(Role::Label)
+                    .aria_label(SharedString::from(text.clone()))
+                    // a label's text is its value (AccessKit's label from value)
+                    .aria_value(SharedString::from(text.clone()))
+                    .debug_selector(move || selector.clone())
+                    .flex_1()
+                    .min_w(px(0.))
+                    .text_color(ink)
+                    .child(text),
+            )
+            .children(button.map(|action| push_button(action, look))),
+    )
+}
+
+/// A paired phone: a long name truncates before Remove does.
+fn phone_row(id: String, phone: ngterm_core::phones::AuthorizedPhone, look: &Look) -> AnyElement {
+    let paired = format!("paired {}", super::phones::paired_text(&phone.paired));
+    let name = SharedString::from(phone.name.clone());
+    let text = div()
+        .flex_1()
+        .min_w(px(0.))
+        .flex()
+        .flex_col()
+        .child(div().truncate().child(name.clone()))
+        .child(div().text_size(px(HINT)).text_color(look.ink(DIM)).child(paired));
+    let remove = plain_button(id, "Remove", look).aria_description(name);
+    let (edits, act) = (look.edits.clone(), super::phones::Act::Remove(phone));
+    frame(
+        div()
+            .flex()
+            .flex_row()
+            .gap(px(12.))
+            .child(text)
+            .child(remove.on_click(move |_, _, cx| edits.with_phones(cx, |phones, cx| phones.act(&act, cx)))),
+    )
+}
+
+/// The Phones page's port field.
+fn port_field(view: &SettingsView, id: &str, name: Name<'_>, look: &Look) -> AnyElement {
+    let Some(phones) = &view.phones else {
+        return div().into_any_element();
+    };
+    let selector = id.to_owned();
+    div()
+        .debug_selector(move || selector)
+        .w(px(PORT_WIDTH))
+        .child(
+            Input::new(&phones.port)
+                .accessibility_id(SharedString::from(id.to_owned()))
+                .aria_label(SharedString::from(name.title.to_owned()))
+                .appearance(false)
+                .text_size(px(TEXT))
+                .text_color(look.ink(1.0))
+                .px(px(8.))
+                .py(px(0.))
+                .rounded(px(6.))
+                .border_1()
+                .border_color(look.ink(0.15)),
+        )
         .into_any_element()
 }
 
@@ -705,7 +797,7 @@ fn slider_frame((key, value): (SliderKey, f64), name: Name<'_>, enabled: bool, e
 /// A path taking the row, dimmed while unset, then its buttons.
 fn path(
     id: &str,
-    text: String,
+    (label, text): (Option<Stateful<Div>>, String),
     unset: bool,
     buttons: Vec<Action>,
     selectable: Option<&crate::selectable::Selectable>,
@@ -726,6 +818,7 @@ fn path(
             .flex_row()
             .items_center()
             .gap(px(8.))
+            .children(label.map(|label| label.flex_none().w(px(PATH_LABEL))))
             .child(
                 div()
                     .id(SharedString::from(id.to_owned()))
@@ -795,9 +888,14 @@ fn diagnostics(
 /// A push button in the app's native look, running its action.
 fn push_button(action: Action, look: &Look) -> Button {
     let Action { id, label, run } = action;
+    let edits = look.edits.clone();
+    plain_button(id, label, look).on_click(move |_, window, cx| edits.run(&run, window, cx))
+}
+
+/// A push button in the app's native look.
+pub(super) fn plain_button(id: impl Into<SharedString>, label: &'static str, look: &Look) -> Button {
     let (fill, ink) = modal::button_colors(ButtonLook::Plain, look.colors);
     let hover = look.ink(0.16);
-    let edits = look.edits.clone();
     Button::new(id)
         .aria_label(label)
         .flex_shrink_0()
@@ -808,7 +906,6 @@ fn push_button(action: Action, look: &Look) -> Button {
         .text_color(ink)
         .hover_fill(hover)
         .child(label)
-        .on_click(move |_, window, cx| edits.run(&run, window, cx))
 }
 
 /// A glyph row's color well and shape picker, the picker in a fixed column so the wells line up.
