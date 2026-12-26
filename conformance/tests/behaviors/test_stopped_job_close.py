@@ -67,13 +67,15 @@ for _ in range(600):
 BEHAVIORS = ("catches", "ignores")
 CLOSED_PANE_LEAVES_ITS_JOB_STOPPED = pytest.mark.upstream_bug(
     "closed-pane-leaves-its-stopped-job-stopped",
-    reason="#1160 continues a stopped job only after zmx killed the pane's shell (ProcessSweeper in ZmxClient.swift): "
-    "the close of a pane outside Live frees its surface, which hangs the job up and never continues it",
+    reason="#1160 continues a stopped job (ProcessSweeper in ProcessTable.swift) only after zmx killed the pane's "
+    "shell (ZmxClient.swift): the close of a pane outside Live frees its surface, which hangs the job up and never "
+    "continues it",
 )
 LIVE_CLOSE_LEAVES_THE_JOB = pytest.mark.upstream_bug(
     "live-close-leaves-a-job-that-ignores-the-hangup",
     reason="only a restart ends such a job (ControlServer+Restart.swift programEnded, forceEnd): a Live close hangs "
-    "the job up and continues it (ZmxClient.swift, ProcessSweeper), so one that ignores the hangup outlives its pane",
+    "the job up and continues it (ZmxClient.swift, with ProcessSweeper in ProcessTable.swift), so one that ignores the "
+    "hangup outlives its pane",
 )
 # a forced end kills what is left after a grace of a quarter second, which a busy host can let pass before the handler
 FORCED_END_TRIES = 3
