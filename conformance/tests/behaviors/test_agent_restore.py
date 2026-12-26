@@ -33,6 +33,8 @@ pytestmark = [
 COMMANDS = {"claude": "claude", "codex": "codex --no-daemon", "pi": "pi"}
 SCRIPTS = ("claude", "codex", "pi.mjs", "typed")
 HOOKS = Path(__file__).resolve().parents[3] / "resources" / "agent-status"
+# Past `abnormal-command-exit-runtime` (250 ms): a pane whose shell fails before that stays open with a message.
+OUTLIVE_ABNORMAL_EXIT = 0.3
 
 # `exec -a python3 bash .../codex` reads in a process table as the script-hosted Codex that the hook looks for
 LAUNCHER = """#!/usr/bin/env bash
@@ -310,12 +312,15 @@ class Machine:
         return sid, self.shell_pid(sid)
 
     def shell_pid(self, sid, pane="left"):
+        """The pid of the shell of the pane, after the limit within which its failure keeps the pane open."""
+        seen = time.monotonic()
         file = self.directory / f"shell-{sid}-{pane}"
         # fish, which can be the login shell, has no `$$`
         line = f"sh -c 'echo $PPID' >{shlex.quote(str(file))}\n"
         assert_ok(self.ctl.request("session.type", sid, text=line, pane=pane))
         wait_until(lambda: _lines(file), timeout=10)
         self.at_shell(sid, pane)
+        time.sleep(max(0, seen + OUTLIVE_ABNORMAL_EXIT - time.monotonic()))
         return int(_lines(file)[0])
 
     def split_shell(self, sid):
@@ -1039,8 +1044,6 @@ def test_a_shell_that_the_user_left_with_the_code_1_stays_closed(hangup_machine)
     machine = hangup_machine
     failed, _ = machine.shell()
     typed, _ = machine.shell()
-    # a pane whose shell fails in its first 250 ms stays open with a message
-    time.sleep(0.5)
     machine.show(failed)
     assert_ok(machine.ctl.request("session.type", failed, text="false\n"))
 
@@ -1066,8 +1069,6 @@ def test_a_hangup_before_the_quit_keeps_the_row_in_each_state_of_its_shell(hangu
     shells = [pid for _, pid in rows]
     shells.append(machine.split_shell(double))
     machine.split_shell(single)
-    # a pane whose shell fails in its first 250 ms stays open with a message
-    time.sleep(0.5)
     assert_ok(machine.ctl.request("session.type", single, text="exit 1\n", pane="right"))
     machine.ctl.wait_tree(lambda tree: not find_session(tree, single).get("hasSplit"))
     machine.show(half)
@@ -1119,8 +1120,6 @@ def test_the_zsh_settings_of_the_user_change_nothing_at_a_hangup_and_at_an_exit(
         (home / ".zshrc").write_text(ZSH_SETTINGS)
         left, _ = machine.shell()
         busy, busy_pid = machine.shell()
-        # a pane whose shell fails in its first 250 ms stays open with a message
-        time.sleep(0.5)
         machine.show(left)
         assert_ok(machine.ctl.request("session.type", left, text="exit 1\n"))
         wait_until(lambda: left not in machine.rows(), timeout=4)
