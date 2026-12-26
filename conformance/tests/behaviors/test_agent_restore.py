@@ -309,23 +309,33 @@ class Machine:
         self.at_shell(sid)
         return sid, self.shell_pid(sid)
 
-    def shell_pid(self, sid):
-        file = self.directory / f"shell-{sid}"
+    def shell_pid(self, sid, pane="left"):
+        file = self.directory / f"shell-{sid}-{pane}"
         # fish, which can be the login shell, has no `$$`
-        assert_ok(self.ctl.request("session.type", sid, text=f"sh -c 'echo $PPID' >{shlex.quote(str(file))}\n"))
+        line = f"sh -c 'echo $PPID' >{shlex.quote(str(file))}\n"
+        assert_ok(self.ctl.request("session.type", sid, text=line, pane=pane))
         wait_until(lambda: _lines(file), timeout=10)
-        self.at_shell(sid)
+        self.at_shell(sid, pane)
         return int(_lines(file)[0])
 
-    def type_program(self, sid, pane="left"):
-        """Types the program of `typed` in the shell of the pane, and waits until it runs."""
+    def split_shell(self, sid):
+        """The pid of the shell in a new right pane of the session."""
+        self.show(sid)
+        assert_ok(self.ctl.request("session.split", sid, mode="on", axis="horizontal"))
+        if self.program is None:
+            self.ctl.wait_mounted(sid, "right")
+        self.at_shell(sid, "right")
+        return self.shell_pid(sid, "right")
+
+    def type_program(self, sid, pane="left", rest=""):
+        """Types the program of `typed` and the `rest` of its line in the shell of the pane, and waits until it runs."""
         running = self.directory / "running"
         script = self.directory / "agents" / "typed"
         if not script.exists():
             script.write_text(TYPED.format(running=shlex.quote(str(running))))
             script.chmod(0o755)
         count = len(_lines(running))
-        line = f"{shlex.quote(str(script))}\n"
+        line = f"{shlex.quote(str(script))}{rest}\n"
         assert_ok(self.ctl.request("session.type", sid, text=line, pane=pane))
         wait_until(lambda: len(_lines(running)) > count, timeout=15)
 
@@ -908,7 +918,7 @@ def test_a_parent_and_its_companion_that_a_shutdown_ended_come_back(machine):
 
 
 @contextmanager
-def shell_machine(kind, adapter, launch, directory, shell):
+def shell_machine(kind, adapter, launch, directory, shell, autosave_seconds=2):
     """A machine whose panes run a shell with its integration, which reports how each command ended. The panes of the
     kind `rerun` run `shell`, the others the login shell."""
     rerun = kind == "rerun"
@@ -916,7 +926,7 @@ def shell_machine(kind, adapter, launch, directory, shell):
     if rerun and program is None:
         pytest.skip(f"no {shell} on this host")
     mode = "rerun" if rerun else "live"
-    machine = Machine(adapter, launch, directory, kind == "headless", mode, autosave_seconds=2, pane_shell=program)
+    machine = Machine(adapter, launch, directory, kind == "headless", mode, autosave_seconds, pane_shell=program)
     try:
         yield machine
     finally:
@@ -1045,3 +1055,112 @@ def test_a_shell_that_the_user_left_with_the_code_1_stays_closed(hangup_machine)
     wait_until(lambda: typed not in machine.rows(), timeout=4)
     machine.reboot(signal.SIGTERM, server_last=True)
     assert machine.rows().isdisjoint((typed, failed))
+
+
+@pytest.mark.covers("session.restore", "session.split")
+def test_a_hangup_before_the_quit_keeps_the_row_in_each_state_of_its_shell(hangup_machine):
+    """The user left the right shell of `single` before that."""
+    machine = hangup_machine
+    rows = [machine.shell() for _ in range(5)]
+    half, piped, stopped, double, single = [sid for sid, _ in rows]
+    shells = [pid for _, pid in rows]
+    shells.append(machine.split_shell(double))
+    machine.split_shell(single)
+    # a pane whose shell fails in its first 250 ms stays open with a message
+    time.sleep(0.5)
+    assert_ok(machine.ctl.request("session.type", single, text="exit 1\n", pane="right"))
+    machine.ctl.wait_tree(lambda tree: not find_session(tree, single).get("hasSplit"))
+    machine.show(half)
+    assert_ok(machine.ctl.request("session.type", half, text="echo half a li"))
+    machine.show(piped)
+    machine.type_program(piped, rest=" | cat")
+    machine.show(stopped)
+    machine.type_program(stopped)
+    assert_ok(machine.ctl.request("session.type", stopped, text="\x1a"))
+    machine.at_shell(stopped)
+    machine.show(double)
+    machine.type_program(double)
+    machine.type_program(double, "right")
+    machine.saves_typed(piped, double)
+    wait_until(lambda: machine.saved()[double.upper()].get("splitForegroundCommand"), timeout=20)
+
+    machine.end(shells, signal.SIGHUP)
+    wait_until(lambda: machine.rows().isdisjoint(sid for sid, _ in rows), timeout=4)
+    before = machine.reboot(signal.SIGTERM, server_last=True)
+    assert machine.rows().issuperset(sid for sid, _ in rows)
+    tree = machine.ctl.tree()
+    assert [bool(find_session(tree, sid).get("hasSplit")) for sid in (double, single)] == [True, False]
+    for sid, _ in rows:
+        machine.show(sid)
+    machine.at_shell(half)
+    machine.at_shell(stopped)
+    expected = [(sid, pane, "typed", "-") for sid, pane in ((piped, "left"), (double, "left"), (double, "right"))]
+    wait_until(lambda: len(machine.running(before)) >= len(expected), timeout=30)
+    assert machine.running(before) == sorted(expected)
+
+
+# Each line can stop the report of the integration, or can show an error of it.
+ZSH_SETTINGS = """
+stty tostop
+setopt posix_traps err_return no_unset ksh_arrays
+alias builtin=nope exec=nope trap=nope emulate=nope
+trap 'echo $? >>~/failed' ZERR
+bye() { echo $? >>~/codes }
+zshexit_functions+=(bye)
+"""
+
+
+@pytest.mark.covers("session.restore")
+def test_the_zsh_settings_of_the_user_change_nothing_at_a_hangup_and_at_an_exit(adapter, launch, tmp_path):
+    """The hook of the integration runs before the one of the user, which must get the exit code of the shell. The panes
+    of the other modes run the login shell, which can be bash or fish."""
+    with shell_machine("rerun", adapter, launch, tmp_path, "zsh") as machine:
+        home = machine.ctl.instance.home
+        (home / ".zshrc").write_text(ZSH_SETTINGS)
+        left, _ = machine.shell()
+        busy, busy_pid = machine.shell()
+        # a pane whose shell fails in its first 250 ms stays open with a message
+        time.sleep(0.5)
+        machine.show(left)
+        assert_ok(machine.ctl.request("session.type", left, text="exit 1\n"))
+        wait_until(lambda: left not in machine.rows(), timeout=4)
+        assert _lines(home / "codes") == ["1"]
+        assert _lines(home / "failed") == []
+        machine.show(busy)
+        machine.type_program(busy)
+        machine.saves_typed(busy)
+        machine.end([busy_pid], signal.SIGHUP)
+        wait_until(lambda: busy not in machine.rows(), timeout=4)
+        before = machine.reboot(signal.SIGTERM, server_last=True)
+        assert left not in machine.rows()
+        assert busy in machine.rows()
+        machine.show(busy)
+        wait_until(lambda: machine.running(before), timeout=30)
+        assert machine.running(before) == [(busy, "left", "typed", "-")]
+
+
+@pytest.mark.covers("session.restore")
+@pytest.mark.parametrize("kind", ["desktop", "headless", "rerun"])
+def test_a_typed_program_that_ended_long_before_the_hangup_of_its_shell_stays_ended(kind, adapter, launch, tmp_path):
+    """No autosave comes between the end of the program and the quit: by default, one comes each 5 minutes."""
+    with shell_machine(kind, adapter, launch, tmp_path, "zsh", autosave_seconds=15) as machine:
+        ended, ended_pid = machine.shell()
+        busy, busy_pid = machine.shell()
+        for sid in (ended, busy):
+            machine.show(sid)
+            machine.type_program(sid)
+        machine.saves_typed(ended, busy)
+        machine.show(ended)
+        assert_ok(machine.ctl.request("session.type", ended, text="quit\n"))
+        # past the limit within which the end counts as the shutdown
+        time.sleep(6)
+        assert machine.saved()[ended.upper()].get("foregroundCommand"), "an autosave came first"
+        machine.end([ended_pid, busy_pid], signal.SIGHUP)
+        wait_until(lambda: machine.rows().isdisjoint((ended, busy)), timeout=4)
+        before = machine.reboot(signal.SIGTERM, server_last=True)
+        assert {ended, busy} <= machine.rows()
+        for sid in (ended, busy):
+            machine.show(sid)
+        machine.at_shell(ended)
+        wait_until(lambda: machine.running(before), timeout=30)
+        assert machine.running(before) == [(busy, "left", "typed", "-")]
