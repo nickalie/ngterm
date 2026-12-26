@@ -706,11 +706,11 @@ class LazyMenuAx(FakeAx):
 
     def AXUIElementCopyAttributeValue(self, handle: object, name: str, out: None) -> tuple[int, Any]:
         nodes: dict[object, dict[str, Any]] = {
-            self.app: {"AXMenuBar": self.bar, "AXFrontmost": True},
-            self.bar: {"AXChildren": [self.top]},
-            self.top: {"AXTitle": "Navigate", "AXChildren": [self.menu]},
-            self.menu: {"AXChildren": [self.item]},
-            self.item: {"AXTitle": "Back", "AXEnabled": self.enabled},
+            self.app: {"AXMenuBar": self.bar, "AXFrontmost": True, "AXChildren": [self.bar]},
+            self.bar: {"AXRole": "AXMenuBar", "AXParent": self.app, "AXChildren": [self.top]},
+            self.top: {"AXTitle": "Navigate", "AXParent": self.bar, "AXChildren": [self.menu]},
+            self.menu: {"AXRole": "AXMenu", "AXParent": self.top, "AXChildren": [self.item]},
+            self.item: {"AXTitle": "Back", "AXParent": self.menu, "AXEnabled": self.enabled},
         }
         value = nodes[handle].get(name)
         return (ax.AX_SUCCESS, value) if value is not None else (ax.AX_NO_VALUE, None)
@@ -777,6 +777,54 @@ def test_ax_dismiss_waits_until_the_menu_is_off_the_screen(monkeypatch: pytest.M
     app.reads = float("inf")
     with pytest.raises(ElementNotFound, match="closed menu of 'New Session'"):
         driver.dismiss(item, timeout=0.05)
+
+
+class InWindowMenuAx(FakeAx):
+    """An app that draws its menu in its own window, as ngterm does: no menu window, and the tree lists the menu until
+    `reads` more reads of the window's children. The app then drops the item, or (`kept`) still answers for it."""
+
+    def __init__(self, reads: float = float("inf"), kept: bool = False) -> None:
+        super().__init__([])
+        self.reads, self.kept, self.pressed = reads, kept, False
+        self.window, self.menu, self.item = object(), object(), object()
+
+    def AXUIElementCopyAttributeValue(self, handle: object, name: str, out: None) -> tuple[int, Any]:
+        if handle is self.window and name == "AXChildren" and self.pressed:
+            self.reads -= 1
+        listed = self.reads >= 0
+        if handle in (self.menu, self.item) and not listed and not self.kept:
+            return ax.AX_INVALID_ELEMENT, None
+        nodes: dict[object, dict[str, Any]] = {
+            self.app: {"AXRole": "AXApplication", "AXChildren": [self.window]},
+            self.window: {"AXRole": "AXWindow", "AXParent": self.app, "AXChildren": [self.menu] if listed else []},
+            self.menu: {"AXRole": "AXMenu", "AXParent": self.window, "AXChildren": [self.item]},
+            self.item: {"AXRole": "AXMenuItem", "AXTitle": "Flag", "AXParent": self.menu},
+        }
+        value = nodes[handle].get(name)
+        return (ax.AX_SUCCESS, value) if value is not None else (ax.AX_NO_VALUE, None)
+
+    def AXUIElementPerformAction(self, handle: object, action: str) -> int:
+        assert (handle, action) == (self.item, "AXPress")
+        self.pressed = True
+        return ax.AX_SUCCESS
+
+
+@pytest.mark.parametrize("kept", [False, True], ids=["item-dropped", "item-kept"])
+@pytest.mark.parametrize("close", ["choose", "dismiss"])
+def test_ax_waits_until_the_tree_drops_a_menu_that_the_app_draws_in_its_window(
+    monkeypatch: pytest.MonkeyPatch, close: str, kept: bool
+) -> None:
+    def driver_of(app: InWindowMenuAx) -> ax.AxDriver:
+        driver = fake_ax_driver(monkeypatch, app)
+        monkeypatch.setattr(driver, "_post_chord", lambda chord: setattr(app, "pressed", True))
+        return driver
+
+    app = InWindowMenuAx(reads=2, kept=kept)
+    getattr(driver_of(app), close)("Flag")
+    assert app.reads < 0, "it waited for the menu"
+
+    with pytest.raises(ElementNotFound, match="closed menu of 'Flag'"):
+        getattr(driver_of(InWindowMenuAx(kept=kept)), close)("Flag", timeout=0.05)
 
 
 @pytest.mark.parametrize(
