@@ -6,7 +6,7 @@
 //! ([`pane_env`]), what the core and the frontend exchange about on-screen windows ([`windows`]), and the Android chat
 //! view's agent side ([`agent_chat`]: Claude Code's, Codex's and Pi's transcripts as chat events, their hook payloads and
 //! slash-command catalogs, which `ngtermctl agent` serves), and the phones that may log in to this host over ssh
-//! ([`phones`], which `ngtermctl phone` serves). The command groups' handlers live in the private
+//! ([`phones`], for `ngtermctl phone` and Settings > Phones). The command groups' handlers live in the private
 //! `commands` module, the Rust-only `agent.*` group's in `commands::agent`: the per-pane agent record the hooks fill,
 //! kept in memory only and offered to the presentation stream's opt-in `agent` kind ([`remote`]).
 //!
