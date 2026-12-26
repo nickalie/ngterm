@@ -381,6 +381,30 @@ mod tests {
         assert_eq!((all.start.y, all.end.y), (0, 1));
     }
 
+    /// Ghostty `Selection.zig`, its `adjust` tests: only the end moves, whichever way.
+    #[test]
+    fn each_adjustment_moves_the_selections_end_its_own_way() {
+        let mut terminal = Terminal::new(10, 3).unwrap();
+        terminal.vt_write(["abcde"; 8].join("\r\n").as_bytes());
+        for (adjust, end) in [
+            (SelectionAdjust::Left, screen(1, 3)),
+            (SelectionAdjust::Right, screen(3, 3)),
+            (SelectionAdjust::Up, screen(2, 2)),
+            (SelectionAdjust::Down, screen(2, 4)),
+            (SelectionAdjust::Home, screen(0, 0)),
+            (SelectionAdjust::End, screen(9, 7)),
+            (SelectionAdjust::PageUp, screen(2, 0)),
+            (SelectionAdjust::PageDown, screen(2, 6)),
+            (SelectionAdjust::BeginningOfLine, screen(0, 3)),
+            (SelectionAdjust::EndOfLine, screen(9, 3)),
+        ] {
+            terminal.set_selection(screen(4, 1), screen(2, 3), false).unwrap();
+            assert!(terminal.adjust_selection(adjust).unwrap());
+            let selection = terminal.selection(PointTag::Screen).unwrap();
+            assert_eq!((selection.start, selection.end), (screen(4, 1), end), "{adjust:?}");
+        }
+    }
+
     /// Ghostty `PageList.zig`: tracked pins in erased history become garbage instead of moving to row zero.
     #[test]
     fn erasing_history_invalidates_its_tracked_ref_and_keeps_an_active_ref() {

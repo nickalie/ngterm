@@ -586,6 +586,26 @@ mod tests {
     }
 
     #[test]
+    fn the_cursor_has_a_color_only_while_a_program_sets_one() {
+        let mut terminal = Terminal::new(10, 2).unwrap();
+        let mut state = RenderState::new().unwrap();
+        let color = Rgb {
+            r: 0x11,
+            g: 0x22,
+            b: 0x33,
+        };
+        for (output, expected) in [
+            (&b""[..], None),
+            (b"\x1b]12;rgb:11/22/33\x07", Some(color)),
+            (b"\x1b]112\x07", None),
+        ] {
+            terminal.vt_write(output);
+            state.update(&mut terminal).unwrap();
+            assert_eq!(state.colors().unwrap().cursor, expected, "{output:?}");
+        }
+    }
+
+    #[test]
     fn an_update_captures_the_size_and_dirties_the_frame_until_clean() {
         let mut terminal = Terminal::new(20, 4).unwrap();
         let mut state = RenderState::new().unwrap();
