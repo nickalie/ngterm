@@ -10,8 +10,8 @@ use std::process::Command;
 
 use ngterm_core::live::replay::{FinalShell, render_argv};
 use ngterm_core::live::shell_integration::LoginShell;
-use ngterm_term::{Pane, PaneConfig, PaneEvent};
-use support::{SIZE, TestResult, isolated, wait_events, wait_frame, wait_text};
+use ngterm_term::{GridSize, Pane, PaneConfig, PaneEvent};
+use support::{SIZE, TestResult, isolated, wait_events, wait_file, wait_frame, wait_text};
 
 /// The integration under the prefix that `scripts/build-ghostty-vt.sh` prepared.
 fn integration() -> TestResult<PathBuf> {
@@ -76,7 +76,7 @@ fn wait_line(pane: &Pane, text: &str) {
     wait_frame(pane, |frame| frame.lines().iter().any(|line| line.trim() == text));
 }
 
-/// Whether the last report before the exit with 1 is the one of a hangup.
+/// Whether zsh reported a hangup before it exited with 1.
 fn hung_up(pane: &Pane) -> bool {
     let events = wait_events(pane, |events| {
         events.iter().any(|event| matches!(event, PaneEvent::Exited(_)))
@@ -157,6 +157,36 @@ fn a_zsh_that_gets_more_hangups_while_it_ends_reports_it() -> TestResult {
     Ok(())
 }
 
+/// The hook of the user runs after the report. It ends when zsh drew its prompt again: for a background job that ended
+/// then, and for a new size of the window.
+#[test]
+fn a_prompt_after_the_report_of_a_hangup_does_not_cancel_it() -> TestResult {
+    let Some(zsh) = zsh() else { return Ok(()) };
+    let integration = integration()?;
+    let job = "sh -c 'trap \"until test -s reported; do sleep 0.01; done; exit\" HUP; echo; echo RUNS; \
+               while :; do sleep 0.01; done' &\r";
+    for (typed, drawn) in [(job, "! kill -0 $! 2>/dev/null"), ("", "[[ -e resized ]]")] {
+        let home = tempfile::tempdir()?;
+        let rc = format!(
+            "TRAPWINCH() {{ : >resized }}; zmodload zsh/zselect
+            later() {{ rm -f resized; echo yes >reported; until {drawn}; do zselect -t 1; done }}
+            zshexit_functions+=(later)"
+        );
+        let pane = start(&zsh, &integration, home.path(), &rc, None)?;
+        if !typed.is_empty() {
+            pane.write(typed.as_bytes())?;
+            wait_line(&pane, "RUNS");
+        }
+        hang_up(&pane)?;
+        if typed.is_empty() {
+            wait_file(&home.path().join("reported"), 1);
+            pane.resize(GridSize { cols: 60, ..SIZE })?;
+        }
+        assert!(hung_up(&pane), "{typed:?}");
+    }
+    Ok(())
+}
+
 #[test]
 fn a_zsh_that_the_user_leaves_reports_no_hangup() -> TestResult {
     let Some(zsh) = zsh() else { return Ok(()) };
@@ -191,14 +221,17 @@ fn a_zsh_that_the_user_leaves_reports_no_hangup() -> TestResult {
         assert!(!hung_up(&pane), "{rc:?} {typed:?}");
     }
 
-    let home = tempfile::tempdir()?;
-    let pane = start(&zsh, &integration, home.path(), "", None)?;
-    pane.write(b"(exit 1)\r")?;
-    wait_frame(&pane, |frame| {
-        frame.lines().iter().filter(|line| line.contains("READY>")).count() == 2
-    });
-    pane.write(b"\x04")?;
-    assert!(!hung_up(&pane), "Ctrl-D after a failed command");
+    // Ctrl-D after a failed command, and a key binding after a program that a hangup ended
+    for (typed, key) in [("(exit 1)\r", "\x04"), ("sh -c 'kill -HUP $$'\r", "\x18")] {
+        let home = tempfile::tempdir()?;
+        let pane = start(&zsh, &integration, home.path(), "", None)?;
+        pane.write(typed.as_bytes())?;
+        wait_frame(&pane, |frame| {
+            frame.lines().iter().filter(|line| line.contains("READY>")).count() == 2
+        });
+        pane.write(key.as_bytes())?;
+        assert!(!hung_up(&pane), "{typed:?}");
+    }
     Ok(())
 }
 
