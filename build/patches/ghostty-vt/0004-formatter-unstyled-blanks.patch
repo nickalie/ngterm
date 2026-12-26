@@ -18,7 +18,7 @@ Applied by scripts/build-ghostty-vt.sh. No header changes.
 
 --- a/src/terminal/formatter.zig
 +++ b/src/terminal/formatter.zig
-@@ -1433,6 +1433,7 @@
+@@ -1452,6 +1452,7 @@
  
                      // Cells with no text are blank
                      if (!cell.hasText()) {
@@ -26,7 +26,7 @@ Applied by scripts/build-ghostty-vt.sh. No header changes.
                          blank_cells += 1;
                          continue;
                      }
-@@ -2236,6 +2237,23 @@
+@@ -2251,6 +2252,23 @@
          }
      }
  

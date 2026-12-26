@@ -6,7 +6,7 @@
 use super::validate::{Compat, KeySpec, Kind};
 
 /// The Ghostty revision the tables were generated from.
-pub const LIBGHOSTTY_VT_REV: &str = "83fb95624b0439ee660c2679b43b38c8b63769cd";
+pub const LIBGHOSTTY_VT_REV: &str = "58deb5fb92503433c9da25047f9e7932b0ef1a2c";
 
 /// Every key ghostty's config knows, sorted by name, with its Zig type and the kind its values are checked as.
 pub static KEYS: &[KeySpec] = &[
@@ -1006,6 +1006,11 @@ pub static KEYS: &[KeySpec] = &[
         name: "wait-after-command",
         zig: "bool",
         kind: Kind::Bool,
+    },
+    KeySpec {
+        name: "window-close-tab-focus",
+        zig: "WindowCloseTabFocus",
+        kind: Kind::Enum(&["right", "left"]),
     },
     KeySpec {
         name: "window-colorspace",
