@@ -785,9 +785,9 @@ fn a_pane_click_names_its_origin_and_pane() {
 
     let left = f.core.pane_click(session, "Left").unwrap();
     assert_eq!((left.origin, left.pane), (ClickOrigin::Pane(session), Some(identity)));
-    assert!(!left.scratch && !left.runs_remotely);
+    assert!(!left.runs_remotely);
     let scratch = f.core.pane_click(session, "Scratch").unwrap();
     assert_eq!((scratch.origin, scratch.pane), (ClickOrigin::Scratch(session), None));
-    assert!(scratch.scratch && !scratch.runs_remotely);
+    assert!(!scratch.runs_remotely);
     assert_eq!(f.core.pane_click(session, ""), None);
 }

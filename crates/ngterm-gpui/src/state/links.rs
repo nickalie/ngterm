@@ -124,7 +124,9 @@ impl AppState {
     }
 
     /// A link clicked in a session's pane or scratch terminal: a detected link (`LinkKind::Url`) resolves a relative
-    /// path against the local pane's reported directory, or the scratch's start or reported directory.
+    /// path against the directory the local terminal's shell reported, else the one the session holds for the pane
+    /// ([`ngterm_core::model::Session::cwd_for`], upstream's `linkClickCwd`): its start, or for a split without one of
+    /// its own the first pane's.
     /// An OSC 8 URI stays as written. A remote pane's paths name files on the origin, which opens them for this machine
     /// ([`ngterm_core::remote::link_click`]), and so do those of a scratch running on its row's server or origin, which
     /// its clicks name by that host's identity. A loopback web link clicked in a program on another host opens through
@@ -154,20 +156,12 @@ impl AppState {
         else {
             return;
         };
-        let scratch = click.scratch;
-        let cwd = (kind == crate::terminal::LinkKind::Url)
+        // the directories of a program on another host name nothing here
+        let cwd = (kind == crate::terminal::LinkKind::Url && !click.runs_remotely)
             .then(|| {
-                // The raw report, so the control-character guard of `locations` still applies; a scratch that has
-                // not reported yet uses its start directory.
+                // the raw report, so the control-character guard of `locations` still refuses it
                 let reported = self.link_directories.get(&(session, token.to_owned())).cloned();
-                if !scratch {
-                    reported
-                } else if found.catalog_scratch.is_some() {
-                    // a remote window's scratch runs on its server, whose directories name nothing here
-                    None
-                } else {
-                    reported.or_else(|| Some(found.cwd_for(ngterm_core::model::StatusPane::Scratch).to_owned()))
-                }
+                reported.or_else(|| Some(found.cwd_for(found.pane_role_for_token(token)?).to_owned()))
             })
             .flatten();
         let clicked = Clicked {

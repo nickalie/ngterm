@@ -70,8 +70,6 @@ pub struct PaneClick {
     pub origin: ClickOrigin,
     /// The clicked pane's identity: the origin's for a scratch running on its row's server or origin.
     pub pane: Option<Uuid>,
-    /// The pane is the session's scratch.
-    pub scratch: bool,
     /// The program runs on another machine, which resolves its paths and loopback links.
     pub runs_remotely: bool,
     /// The peer whose session links the pane may also print: an agterm origin's, in a pane attached from one.
@@ -120,7 +118,6 @@ impl Core {
         Some(PaneClick {
             origin,
             pane,
-            scratch,
             runs_remotely: if scratch { origin_scratch.is_some() } else { remote },
             peer,
         })

@@ -570,6 +570,9 @@ and how this build does it where the OS matters:
   highlighted page at that line on Linux and Windows (⌘-click on macOS; `session overlay open --text FILE [--line
   N]`, tree `htmlOverlays[].text`). A path that ends a sentence (`/tmp/review.md.`) opens without the punctuation; on
   Windows, which drops a name's trailing dots on open, the dotted spelling is not tried when the undotted one exists.
+  A relative path names a file in the directory that the shell of the pane reported (OSC 7). If the shell reported none,
+  the first pane uses its start directory. A split then uses the directory that it had before a relaunch, or else the
+  directory of the first pane. The quick terminal, HUDs and program overlays ignore a relative path.
   Revealing a path in the file manager moved to a chord of its own: Ctrl+Alt-click or Super+Alt-click on Linux and
   Windows (a Linux desktop may take one of the two for its window moves; AltGr counts as Ctrl+Alt on Windows
   layouts), ⌘⌥-click on macOS, with Shift added under mouse capture. A click over a hidden page an earlier click

@@ -1364,29 +1364,48 @@ fn scratch_relative_links_refuse_a_reported_directory_with_a_control_character()
     assert!(state.frontend.reveals.is_empty());
 }
 
+/// A state whose session starts in `directory`, with a terminal in its primary pane ("T") that reported no directory.
+fn state_started_in(directory: &std::path::Path) -> (AppState, Uuid) {
+    let mut library = WindowLibrary::seeded("/home/u");
+    let store = library.active_store_mut().unwrap();
+    let workspace = store.workspaces()[0].id();
+    let session = store
+        .add_session(workspace, NewSession::at_cwd(directory.to_string_lossy()))
+        .unwrap();
+    let found = store.session_mut(session).unwrap();
+    found.surface.replace(Box::new(FakeSurface::new("T")));
+    (AppState::new(core(library, None)), session)
+}
+
+/// Shows the split of `session` with a terminal ("S") that reported no directory.
+fn start_split(state: &mut AppState, session: Uuid) {
+    let store = state.core.library_mut().store_for_session_mut(session).unwrap();
+    store.set_split_visibility(session, true, None);
+    let found = store.session_mut(session).unwrap();
+    found.split_surface.replace(Box::new(FakeSurface::new("S")));
+}
+
+/// Directories that each hold a `notes.bin`, and the path of each file.
+fn directories_with_notes<const COUNT: usize>() -> [(tempfile::TempDir, std::path::PathBuf); COUNT] {
+    std::array::from_fn(|_| {
+        let directory = tempfile::tempdir().unwrap();
+        let file = directory.path().join("notes.bin");
+        std::fs::write(&file, "notes").unwrap();
+        (directory, file)
+    })
+}
+
+fn report_directory(state: &mut AppState, session: Uuid, token: &str, directory: &std::path::Path) {
+    let path = directory.to_string_lossy().into_owned();
+    state.report_pane(session, token, &PaneReport::Pwd(path));
+}
+
+/// Upstream's `linkClickCwd`: `effectiveCwd` is the reported directory, else the start directory.
 #[test]
-fn only_detected_existing_relative_links_with_an_osc7_directory_resolve() {
-    let (mut state, _, session) = state_with_terminal();
+fn a_relative_link_uses_the_start_directory_until_the_shell_reports_one() {
+    let [(start, in_start), (reported, in_reported)] = directories_with_notes();
+    let (mut state, session) = state_started_in(start.path());
     let (main_loop, _held) = record(&mut state);
-    let directory = tempfile::tempdir().unwrap();
-    let path = directory.path().join("notes.bin");
-    std::fs::write(&path, "notes").unwrap();
-    state
-        .core
-        .library_mut()
-        .store_for_session_mut(session)
-        .unwrap()
-        .session_mut(session)
-        .unwrap()
-        .set_current_cwd(&directory.path().to_string_lossy());
-    // Even an existing model cwd is not an OSC 7 report and cannot authorize relative resolution.
-    click(&mut state, &main_loop, "notes.bin", session, "T");
-    assert!(state.frontend.reveals.is_empty());
-    state.report_pane(
-        session,
-        "T",
-        &PaneReport::Pwd(directory.path().to_string_lossy().into_owned()),
-    );
     // OSC 8 links stay literal, even when their relative spelling names an existing local file.
     state.follow_pane_link(
         "notes.bin",
@@ -1398,8 +1417,94 @@ fn only_detected_existing_relative_links_with_an_osc7_directory_resolve() {
     finish_links(&mut state, &main_loop);
     click(&mut state, &main_loop, "missing.bin", session, "T");
     assert!(state.frontend.reveals.is_empty());
+    click(&mut state, &main_loop, "./notes.bin:12", session, "T");
+    assert_eq!(state.frontend.reveals, std::slice::from_ref(&in_start));
+    report_directory(&mut state, session, "T", reported.path());
     click(&mut state, &main_loop, "notes.bin", session, "T");
-    assert_eq!(state.frontend.reveals, [path]);
+    assert_eq!(state.frontend.reveals, [in_start, in_reported]);
+}
+
+/// Upstream's `cwd(for: .right)`: the split's own report, else the directory of the first pane.
+#[test]
+fn a_split_panes_relative_link_uses_the_first_panes_directory_until_its_shell_reports_one() {
+    let [(start, in_start), (moved, in_moved), (reported, in_reported)] = directories_with_notes();
+    let (mut state, session) = state_started_in(start.path());
+    let (main_loop, _held) = record(&mut state);
+    start_split(&mut state, session);
+    click(&mut state, &main_loop, "./notes.bin", session, "S");
+    report_directory(&mut state, session, "T", moved.path());
+    click(&mut state, &main_loop, "./notes.bin", session, "S");
+    report_directory(&mut state, session, "S", reported.path());
+    click(&mut state, &main_loop, "./notes.bin", session, "S");
+    click(&mut state, &main_loop, "./notes.bin", session, "T");
+    assert_eq!(
+        state.frontend.reveals,
+        [in_start, in_moved.clone(), in_reported, in_moved]
+    );
+}
+
+#[test]
+fn a_restored_panes_relative_link_uses_the_directory_the_pane_starts_in() {
+    let [(start, _), (left, in_left), (right, in_right)] = directories_with_notes();
+    let (mut state, session) = state_started_in(start.path());
+    start_split(&mut state, session);
+    report_directory(&mut state, session, "T", left.path());
+    report_directory(&mut state, session, "S", right.path());
+    let saved = state
+        .core
+        .library()
+        .store_for_session(session)
+        .unwrap()
+        .snapshot_with_leads(&std::collections::HashMap::new());
+
+    let mut library = WindowLibrary::seeded("/home/u");
+    let store = library.active_store_mut().unwrap();
+    store.restore(&saved, false);
+    let restored = store.session_mut(session).unwrap();
+    restored.surface.replace(Box::new(FakeSurface::new("T")));
+    restored.split_surface.replace(Box::new(FakeSurface::new("S")));
+    let mut state = AppState::new(core(library, None));
+    let (main_loop, _held) = record(&mut state);
+    for token in ["T", "S"] {
+        click(&mut state, &main_loop, "./notes.bin", session, token);
+    }
+    assert_eq!(state.frontend.reveals, [in_left, in_right]);
+}
+
+/// The model keeps the report without its control character, a directory the shell did not name.
+#[test]
+fn a_refused_report_is_not_replaced_by_the_start_directory() {
+    let [(start, _)] = directories_with_notes();
+    let stripped = start.path().join("ab");
+    std::fs::create_dir(&stripped).unwrap();
+    std::fs::write(stripped.join("notes.bin"), "notes").unwrap();
+    let (mut state, session) = state_started_in(start.path());
+    let (main_loop, _held) = record(&mut state);
+    start_split(&mut state, session);
+    for token in ["T", "S"] {
+        report_directory(&mut state, session, token, &start.path().join("a\nb"));
+        click(&mut state, &main_loop, "./notes.bin", session, token);
+        assert!(state.frontend.reveals.is_empty(), "{token}");
+    }
+}
+
+/// The quick terminal, a HUD and a program overlay have no directory that the app knows.
+#[test]
+fn a_relative_link_outside_the_session_panes_stays_ignored() {
+    let [(start, _)] = directories_with_notes();
+    let (mut state, session) = state_started_in(start.path());
+    let (main_loop, _held) = record(&mut state);
+    for origin in [ClickOrigin::Quick, ClickOrigin::Hud] {
+        state.follow_link("./notes.bin", origin, ClickIntent::Normal);
+    }
+    let owner = ngterm_core::keymap::SurfaceOwner::Pane {
+        session,
+        token: "T".to_owned(),
+    };
+    let detected = crate::terminal::LinkKind::Url;
+    state.follow_overlay_link("./notes.bin", owner, false, ClickIntent::Normal, detected);
+    finish_links(&mut state, &main_loop);
+    assert!(state.frontend.reveals.is_empty() && state.frontend.open_urls.is_empty());
 }
 
 #[test]

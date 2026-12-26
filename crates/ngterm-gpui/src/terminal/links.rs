@@ -10,7 +10,7 @@
 //! scheme URL branch, its rooted or dot-relative path branch and its bare relative path branch; session links added to
 //! its schemes, as upstream patches them in) over the soft-wrapped
 //! line under the pointer, in the frame's rows (within [`REACH`] of the pointer). A path is underlined under the pointer as libghostty underlines it;
-//! its click goes through the owning pane, which resolves a relative path against its reported local cwd before
+//! its click goes through the owning pane, which resolves a relative path against its reported or start directory before
 //! the link policy classifies it. Remote primary/split pane paths stay remote. An OSC 8
 //! link covers the run of hyperlinked cells around the pointer on its row.
 

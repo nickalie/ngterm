@@ -46,7 +46,7 @@ def keymap(ctl):
     assert_ok(ctl.request("keymap.reload"))
 
 
-def _fill(ctl, ui, sid, line, uri=None):
+def _fill(ctl, ui, sid, line, uri=None, pane="left"):
     """Fills the blank pane of `sid` with `line` on every row and waits until the window draws it: the click finds
     its link in the drawn frame, which comes after the text. With `uri`, each row is an OSC 8 hyperlink to it."""
     wait_until(lambda: not _row_shows_text(ui))
@@ -59,8 +59,8 @@ def _fill(ctl, ui, sid, line, uri=None):
         f"clear\ni=0\nwhile [ $i -lt {LINES} ]; do {row}; i=$((i+1)); done\n"
         f"printf 'filled-%s\\n' {stem}\n"
     )
-    assert_ok(ctl.request("session.type", sid, text=f"sh {script}\n"))
-    ctl.wait_text(sid, f"filled-{stem}")
+    assert_ok(ctl.request("session.type", sid, pane=pane, text=f"sh {script}\n"))
+    ctl.wait_text(sid, f"filled-{stem}", pane=pane)
     wait_until(lambda: _row_shows_text(ui))
 
 
@@ -224,6 +224,71 @@ def test_a_relative_path_in_a_compiler_message_gives_its_file_and_line_to_the_ru
         assert event["payload"]["path"] == os.fspath(source)
         written = wait_until(lambda: marker.exists() and read_written(marker))
         assert written.split("|") == [os.fspath(source), "12"]
+    finally:
+        ctl.request("session.close", sid)
+
+
+def _start_folder(ctl, tag, name):
+    """A folder for a pane, and the file that `src/main.go` names there."""
+    folder = ctl.instance.root / f"{name}-{tag}"
+    source = folder / "src" / "main.go"
+    source.parent.mkdir(parents=True)
+    source.write_text("package main\n")
+    return folder, source
+
+
+@pytest.mark.since("0.44.0")
+@pytest.mark.covers("keymap.reload", "session.new", "session.type", "event:opener.run")
+def test_a_relative_path_names_a_file_in_the_start_directory_of_a_silent_shell(ctl, ui, keymap, adapter):
+    lines = CommandLines.of(adapter, "the open rule")
+    tag = os.urandom(3).hex()
+    folder, source = _start_folder(ctl, tag, "start")
+    marker = ctl.instance.root / f"opener-{tag}.txt"
+    keymap.write_text(f"open *.go {lines.write(marker, lines.var('AGT_PATH'))}\n")
+    assert assert_ok(ctl.request("keymap.reload")) == {"count": 0}
+    # the harness's /bin/sh reports no directory
+    sid = assert_ok(ctl.request("session.new", cwd=os.fspath(folder)))["id"]
+    try:
+        ctl.wait_mounted(sid, "left")
+        _fill(ctl, ui, sid, "src/main.go:12:3: error: undefined: x")
+        cursor = events_baseline(ctl)
+        _ctrl_click(ui)
+        event = wait_event(ctl, cursor, "opener.run", {"session": sid})
+        assert event["payload"]["path"] == os.fspath(source)
+        assert wait_until(lambda: marker.exists() and read_written(marker)) == os.fspath(source)
+    finally:
+        ctl.request("session.close", sid)
+
+
+@pytest.mark.since("0.44.0")
+@pytest.mark.covers("keymap.reload", "session.new", "session.split", "session.type", "event:opener.run")
+def test_a_relative_path_in_a_silent_split_names_a_file_in_the_directory_of_the_first_pane(ctl, ui, keymap, adapter):
+    """The first pane reports another folder with a file of the same name after the split starts, and the split follows
+    it there (upstream's `Session.cwd(for:)`)."""
+    lines = CommandLines.of(adapter, "the open rule")
+    tag = os.urandom(3).hex()
+    folder, _ = _start_folder(ctl, tag, "start")
+    moved, source = _start_folder(ctl, tag, "moved")
+    marker = ctl.instance.root / f"opener-{tag}.txt"
+    keymap.write_text(f"open *.go {lines.write(marker, lines.var('AGT_PATH'), lines.var('AGT_PANE'))}\n")
+    assert assert_ok(ctl.request("keymap.reload")) == {"count": 0}
+    sid = assert_ok(ctl.request("session.new", cwd=os.fspath(folder)))["id"]
+    try:
+        ctl.wait_mounted(sid, "left")
+        assert_ok(ctl.request("session.split", sid, mode="on"))
+        ctl.wait_mounted(sid, "left", "right")
+        report = f"cd '{moved}'; printf '\\033]7;file://localhost%s\\007' '{moved}'"
+        assert_ok(ctl.request("session.type", sid, pane="left", text=f"{report}\n"))
+        ctl.wait_tree(lambda tree: find_session(tree, sid)["cwd"] == os.fspath(moved))
+        # hidden, the split leaves the focused right pane alone in the window, where the click lands
+        assert_ok(ctl.request("session.split", sid, mode="off"))
+        _fill(ctl, ui, sid, "src/main.go:12:3: error: undefined: x", pane="right")
+        cursor = events_baseline(ctl)
+        _ctrl_click(ui)
+        event = wait_event(ctl, cursor, "opener.run", {"session": sid})
+        assert (event["payload"]["path"], event["payload"]["pane"]) == (os.fspath(source), "right")
+        written = wait_until(lambda: marker.exists() and read_written(marker))
+        assert written.split("|") == [os.fspath(source), "right"]
     finally:
         ctl.request("session.close", sid)
 
