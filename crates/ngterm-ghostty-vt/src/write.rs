@@ -6,13 +6,13 @@ bitflags::bitflags! {
     /// Parser boundaries to stop at. Ground is a state: asking for it while there consumes zero bytes.
     #[derive(Debug, Clone, Copy, PartialEq, Eq)]
     pub struct Boundaries: u32 {
-        const GROUND = ffi::GHOSTTY_TERMINAL_BOUNDARY_GROUND as u32;
-        const APC_START = ffi::GHOSTTY_TERMINAL_BOUNDARY_APC_START as u32;
-        const APC_END = ffi::GHOSTTY_TERMINAL_BOUNDARY_APC_END as u32;
-        const DCS_START = ffi::GHOSTTY_TERMINAL_BOUNDARY_DCS_START as u32;
-        const DCS_END = ffi::GHOSTTY_TERMINAL_BOUNDARY_DCS_END as u32;
-        const OSC_START = ffi::GHOSTTY_TERMINAL_BOUNDARY_OSC_START as u32;
-        const OSC_END = ffi::GHOSTTY_TERMINAL_BOUNDARY_OSC_END as u32;
+        const GROUND = ffi::GHOSTTY_TERMINAL_BOUNDARY_GROUND;
+        const APC_START = ffi::GHOSTTY_TERMINAL_BOUNDARY_APC_START;
+        const APC_END = ffi::GHOSTTY_TERMINAL_BOUNDARY_APC_END;
+        const DCS_START = ffi::GHOSTTY_TERMINAL_BOUNDARY_DCS_START;
+        const DCS_END = ffi::GHOSTTY_TERMINAL_BOUNDARY_DCS_END;
+        const OSC_START = ffi::GHOSTTY_TERMINAL_BOUNDARY_OSC_START;
+        const OSC_END = ffi::GHOSTTY_TERMINAL_BOUNDARY_OSC_END;
     }
 }
 

@@ -318,9 +318,9 @@ impl RenderState {
             return None;
         }
         let style = match raw.visual_style {
-            ffi::GHOSTTY_RENDER_STATE_CURSOR_VISUAL_STYLE_BAR => CursorStyle::Bar,
-            ffi::GHOSTTY_RENDER_STATE_CURSOR_VISUAL_STYLE_UNDERLINE => CursorStyle::Underline,
-            ffi::GHOSTTY_RENDER_STATE_CURSOR_VISUAL_STYLE_BLOCK_HOLLOW => CursorStyle::BlockHollow,
+            ffi::GHOSTTY_CURSOR_STYLE_BAR => CursorStyle::Bar,
+            ffi::GHOSTTY_CURSOR_STYLE_UNDERLINE => CursorStyle::Underline,
+            ffi::GHOSTTY_CURSOR_STYLE_BLOCK_HOLLOW => CursorStyle::BlockHollow,
             _ => CursorStyle::Block,
         };
         Some(RenderCursor {
