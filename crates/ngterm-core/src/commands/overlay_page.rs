@@ -34,7 +34,9 @@ use crate::html::{
     HtmlHost, HtmlLoadState, HtmlNavigation, HtmlOverlay, HtmlPageFlags, HtmlPageInfo, HtmlPageOutcomes,
     HtmlReloadTarget, HtmlSource, PageProbe, errors, zoom,
 };
-use crate::model::{HtmlOverlayOpenFailure, HtmlPageSlot, OverlayPane, OverlayPointSize, OverlaySize, StatusPane};
+use crate::model::{
+    HtmlOverlayOpenFailure, HtmlPageSlot, OverlayPane, OverlayPointSize, OverlaySize, PersistedPage, StatusPane,
+};
 use crate::pane_env::uuid_string;
 use crate::persist::PageSnapshot;
 use crate::remote::hub::{PAGE_ACCEPT_KIND, PAGE_TEXT_KIND};
@@ -194,7 +196,7 @@ fn open_checked(
         PANE_ALREADY_OPEN
     };
     let mut links = None;
-    if core.opening_recipient(resolved.session, &opening).is_some() {
+    if core.opening_leaves(resolved.session, &opening) {
         image = read_for_hand_over(core, resolved.session, &mut opening, image, checked)?;
         links = markdown_links(core, &mut opening, checked);
         // a page kept here after all takes the same grant, as a checked click's
@@ -241,7 +243,7 @@ fn open_checked(
     }
     prepare_document(core, host.as_ref(), resolved, &mut opening, image, checked)?;
     // the store's own guard (upstream's `openHtmlOverlay`): a page placed on the presenting machine never renders here
-    if core.opening_recipient(id, &opening).is_some() {
+    if core.opening_leaves(id, &opening) {
         return Err(ControlError::rejected(PRESENTER));
     }
     let links = markdown_links(core, &mut opening, checked);
@@ -383,7 +385,7 @@ fn read_for_hand_over(
     let owner = opening
         .forwarded_to
         .or_else(|| core.opening_recipient(session, opening));
-    if opening.text_log.is_some() && !owner.is_some_and(|owner| core.remote.hub.supports(PAGE_TEXT_KIND, owner)) {
+    if opening.text_log.is_some() && owner.is_some_and(|owner| !core.remote.hub.supports(PAGE_TEXT_KIND, owner)) {
         return Err(ControlError::rejected(LOG_REMOTE));
     }
     if opening.flags.accept_files && owner.is_some_and(|owner| !core.remote.hub.supports(PAGE_ACCEPT_KIND, owner)) {
@@ -688,17 +690,18 @@ impl Core {
         self.pages.known.extend(unreadable);
     }
 
-    /// Follows the pages a window's snapshot writes, `pages` being each as (window, page, what the snapshot writes for
-    /// it). One in a slot that no open of this run put there is one a restore brought back (with a fresh id, so never
-    /// a page answered before): its outcome starts pending, as an open's does; a page the session's viewer holds is
-    /// followed apart from the local ones, as no web view here holds it. A persisted page that came, went, moved or
-    /// changed what its snapshot writes (its slot, visibility, size, background, cover hold or parking) asks the windows
-    /// it touched for a debounced save, so a crash neither loses an open page nor revives a closed one or its old state.
-    fn sync_persisted_pages(&mut self, pages: Vec<(Uuid, Uuid, PageSnapshot)>) {
+    /// Follows the pages a window's snapshot writes, each of `pages` with its window. One in a slot that no open of
+    /// this run put there is one a restore brought back (with a fresh id, so never a page answered before): its outcome
+    /// starts pending, as an open's does; a page reserved for a viewer is followed apart from the local ones, as no web
+    /// view here holds it. A persisted page that came, went, moved or changed what its snapshot writes (its slot,
+    /// visibility, size, background, cover hold or parking) asks the windows it touched for a debounced save, so a
+    /// crash neither loses an open page nor revives a closed one or its old state.
+    fn sync_persisted_pages(&mut self, pages: Vec<(Uuid, PersistedPage)>) {
         let mut before = std::mem::take(&mut self.pages.persisted);
         let mut dirty: HashSet<Uuid> = HashSet::new();
-        for (window, page, snapshot) in pages {
-            let restored = if snapshot.viewer {
+        for (window, persisted) in pages {
+            let (page, snapshot) = (persisted.id, persisted.written);
+            let restored = if persisted.reserved {
                 self.pages.viewer.insert(page)
             } else {
                 self.pages.known.insert(page)

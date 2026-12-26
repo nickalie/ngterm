@@ -13,7 +13,7 @@ use uuid::Uuid;
 
 use super::overlay::OverlayPane;
 use super::overlay_points::{OverlayPointSize, OverlaySize};
-use super::page_snapshot::{park_local_pages, persisted_pages};
+use super::page_snapshot::{PersistedPage, park_local_pages, persisted_pages};
 use super::pane::StatusPane;
 use super::pane_overlay::PaneOverlay;
 use super::session::Session;
@@ -21,7 +21,6 @@ use super::store::AppStore;
 use super::window_library::WindowLibrary;
 use crate::html::text_page::{self, TextChanges, TextFiles, TextLogReport, TextSearch};
 use crate::html::{HtmlLoadState, HtmlOverlay, HtmlPageInfo, HtmlPageKind, HtmlReloadTarget, SearchCount, errors};
-use crate::persist::PageSnapshot;
 
 /// Why [`AppStore::open_html_overlay`] refused (upstream's `HtmlOverlayOpenFailure`; its `presenter` case is the
 /// core's, which knows the presentation hub: `overlay_page::open` refuses before the store is asked).
@@ -526,19 +525,17 @@ impl WindowLibrary {
     }
 
     /// The pages of [`WindowLibrary::live_html_pages`] a window's snapshot writes ([`HtmlOverlay::persisted`]), each
-    /// as (window, page, what the snapshot writes for it).
+    /// with its window.
     #[must_use]
-    pub(crate) fn live_persisted_pages(&self) -> Vec<(Uuid, Uuid, PageSnapshot)> {
+    pub(crate) fn live_persisted_pages(&self) -> Vec<(Uuid, PersistedPage)> {
         let mut pages = Vec::new();
         for window in self.open_ids() {
             let Some(store) = self.store(window) else { continue };
             let pending = store.pending_close_members();
             let sessions = store.sessions().chain(pending.iter().map(|member| member.session));
-            pages.extend(sessions.flat_map(|session| {
-                persisted_pages(session)
-                    .into_iter()
-                    .map(move |(page, snapshot)| (window, page, snapshot))
-            }));
+            pages.extend(
+                sessions.flat_map(|session| persisted_pages(session).into_iter().map(move |page| (window, page))),
+            );
         }
         pages
     }
