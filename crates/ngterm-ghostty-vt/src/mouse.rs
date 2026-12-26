@@ -214,19 +214,23 @@ impl MouseEncoder {
             MouseAction::Release => ffi::GHOSTTY_MOUSE_ACTION_RELEASE,
             MouseAction::Motion => ffi::GHOSTTY_MOUSE_ACTION_MOTION,
         };
-        // SAFETY: the event is live and owned by `self`.
-        Error::check(unsafe { ffi::ghostty_mouse_event_set_action(raw, action) })?;
-        Error::check(match event.button {
-            // SAFETY: as above; `raw()` yields only values of the enum.
-            Some(button) => unsafe { ffi::ghostty_mouse_event_set_button(raw, button.raw()) },
-            // SAFETY: as above.
-            None => unsafe { ffi::ghostty_mouse_event_clear_button(raw) },
-        })?;
-        // SAFETY: as above.
-        Error::check(unsafe { ffi::ghostty_mouse_event_set_mods(raw, event.mods.bits()) })?;
         let position = ffi::GhosttyMousePosition { x: event.x, y: event.y };
-        // SAFETY: as above.
-        Error::check(unsafe { ffi::ghostty_mouse_event_set_position(raw, position) })
+        [
+            // SAFETY: the event is live and owned by `self`.
+            unsafe { ffi::ghostty_mouse_event_set_action(raw, action) },
+            match event.button {
+                // SAFETY: as above; `raw()` yields only values of the enum.
+                Some(button) => unsafe { ffi::ghostty_mouse_event_set_button(raw, button.raw()) },
+                // SAFETY: as above.
+                None => unsafe { ffi::ghostty_mouse_event_clear_button(raw) },
+            },
+            // SAFETY: as above.
+            unsafe { ffi::ghostty_mouse_event_set_mods(raw, event.mods.bits()) },
+            // SAFETY: as above.
+            unsafe { ffi::ghostty_mouse_event_set_position(raw, position) },
+        ]
+        .into_iter()
+        .try_for_each(Error::check)
     }
 }
 
@@ -264,6 +268,21 @@ mod tests {
                 .encode(&mut terminal, &GEOMETRY, true, &press(5.0, 5.0))
                 .unwrap()
                 .is_empty()
+        );
+    }
+
+    #[test]
+    fn a_cell_without_a_size_is_an_error() {
+        let mut terminal = Terminal::new(80, 24).unwrap();
+        let geometry = MouseGeometry {
+            cell_height: 0,
+            ..GEOMETRY
+        };
+        assert_eq!(
+            MouseEncoder::new()
+                .unwrap()
+                .encode(&mut terminal, &geometry, true, &press(5.0, 5.0)),
+            Err(Error::InvalidValue)
         );
     }
 

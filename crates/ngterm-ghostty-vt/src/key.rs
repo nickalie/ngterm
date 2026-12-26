@@ -2,6 +2,8 @@
 //! expects for it out, per the terminal's current modes (legacy, cursor/keypad application, modifyOtherKeys, the
 //! Kitty keyboard protocol).
 
+use std::ffi::c_void;
+
 use bitflags::bitflags;
 
 use crate::{Error, Handle, Terminal, ffi, library_string};
@@ -190,57 +192,58 @@ impl KeyEncoder {
                 )
             })?;
         }
-        self.fill(event)?;
-        let text = encodable_text(event.text);
-        // SAFETY: the event is live; the text is borrowed for this call only and reset below, before it can dangle.
-        Error::check(unsafe { ffi::ghostty_key_event_set_utf8(self.event.ptr(), library_string(text.as_bytes())) })?;
-        let encoded = encode_with(|buffer, len, written| {
-            // SAFETY: both handles are live; `buffer` is valid for `len` bytes of writes (or null with zero) and
-            // `written` is a valid out-pointer.
-            unsafe { ffi::ghostty_key_encoder_encode(self.encoder.ptr(), self.event.ptr(), buffer, len, written) }
+        let encoded = self.fill(event).and_then(|()| {
+            encode_with(|buffer, len, written| {
+                // SAFETY: both handles are live; `buffer` is valid for `len` bytes of writes (or null with zero) and
+                // `written` is a valid out-pointer.
+                unsafe { ffi::ghostty_key_encoder_encode(self.encoder.ptr(), self.event.ptr(), buffer, len, written) }
+            })
         });
-        // SAFETY: the event is live; a zero length is "no text", so the event keeps no pointer to `text`.
-        Error::check(unsafe { ffi::ghostty_key_event_set_utf8(self.event.ptr(), library_string(&[])) })?;
-        encoded
+        // SAFETY: the event is live; a zero length is "no text", so the event keeps no pointer to the caller's text.
+        Error::check(unsafe { ffi::ghostty_key_event_set_utf8(self.event.ptr(), library_string(&[])) }).and(encoded)
     }
 
     fn drop_extended_modes(&mut self) -> Result<(), Error> {
         let kitty: ffi::GhosttyKittyKeyFlags = 0;
-        // SAFETY: the option takes GhosttyKittyKeyFlags, borrowed for this setter call on a live encoder.
-        Error::check(unsafe {
-            ffi::ghostty_key_encoder_set(
-                self.encoder.ptr(),
-                ffi::GHOSTTY_KEY_ENCODER_OPT_KITTY_FLAGS,
-                (&raw const kitty).cast(),
-            )
-        })?;
         let modify_other_keys = false;
-        // SAFETY: the option takes a bool, borrowed for this setter call on a live encoder.
-        Error::check(unsafe {
-            ffi::ghostty_key_encoder_set(
-                self.encoder.ptr(),
+        [
+            (
+                ffi::GHOSTTY_KEY_ENCODER_OPT_KITTY_FLAGS,
+                (&raw const kitty).cast::<c_void>(),
+            ),
+            (
                 ffi::GHOSTTY_KEY_ENCODER_OPT_MODIFY_OTHER_KEYS_STATE_2,
                 (&raw const modify_other_keys).cast(),
-            )
+            ),
+        ]
+        .into_iter()
+        .try_for_each(|(option, value)| {
+            // SAFETY: the encoder is live; each value has its option's C type and outlives the call.
+            Error::check(unsafe { ffi::ghostty_key_encoder_set(self.encoder.ptr(), option, value) })
         })
     }
 
     fn fill(&mut self, event: &KeyEvent<'_>) -> Result<(), Error> {
         let raw = self.event.ptr();
-        // SAFETY: the event is live and owned by `self`.
-        Error::check(unsafe { ffi::ghostty_key_event_set_action(raw, event.action.raw()) })?;
-        // SAFETY: as above; `Key` only holds values of the enum.
-        Error::check(unsafe { ffi::ghostty_key_event_set_key(raw, event.key.0) })?;
-        // SAFETY: as above.
-        Error::check(unsafe { ffi::ghostty_key_event_set_mods(raw, event.mods.bits()) })?;
-        // SAFETY: as above.
-        Error::check(unsafe { ffi::ghostty_key_event_set_consumed_mods(raw, event.consumed_mods.bits()) })?;
-        // SAFETY: as above.
-        Error::check(unsafe { ffi::ghostty_key_event_set_composing(raw, event.composing) })?;
-        // SAFETY: as above; 0 is "none".
-        Error::check(unsafe {
-            ffi::ghostty_key_event_set_unshifted_codepoint(raw, event.unshifted.map_or(0, u32::from))
-        })
+        let text = library_string(encodable_text(event.text).as_bytes());
+        [
+            // SAFETY: the event is live and owned by `self`.
+            unsafe { ffi::ghostty_key_event_set_action(raw, event.action.raw()) },
+            // SAFETY: as above; `Key` only holds values of the enum.
+            unsafe { ffi::ghostty_key_event_set_key(raw, event.key.0) },
+            // SAFETY: as above.
+            unsafe { ffi::ghostty_key_event_set_mods(raw, event.mods.bits()) },
+            // SAFETY: as above.
+            unsafe { ffi::ghostty_key_event_set_consumed_mods(raw, event.consumed_mods.bits()) },
+            // SAFETY: as above.
+            unsafe { ffi::ghostty_key_event_set_composing(raw, event.composing) },
+            // SAFETY: as above; 0 is "none".
+            unsafe { ffi::ghostty_key_event_set_unshifted_codepoint(raw, event.unshifted.map_or(0, u32::from)) },
+            // SAFETY: as above; the caller clears the borrowed text before it can dangle.
+            unsafe { ffi::ghostty_key_event_set_utf8(raw, text) },
+        ]
+        .into_iter()
+        .try_for_each(Error::check)
     }
 }
 
