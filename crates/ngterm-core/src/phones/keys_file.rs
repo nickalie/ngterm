@@ -17,7 +17,7 @@ fn io(what: &str, path: &Path, error: &std::io::Error) -> Failure {
 /// this user owns, so the link stays; a link to nothing is refused.
 pub(super) fn resolve(file: &Path, creating: bool) -> Result<Option<PathBuf>, Failure> {
     match fs::symlink_metadata(file) {
-        Ok(found) => return existing(file, found.is_symlink()).map(Some),
+        Ok(found) => return existing(file, found.is_symlink(), Path::canonicalize).map(Some),
         Err(error) if error.kind() == ErrorKind::NotFound => {}
         Err(error) => return Err(io("read", file, &error)),
     }
@@ -37,8 +37,12 @@ pub(super) fn resolve(file: &Path, creating: bool) -> Result<Option<PathBuf>, Fa
     Ok(Some(parent.join(name)))
 }
 
-fn existing(file: &Path, link: bool) -> Result<PathBuf, Failure> {
-    let target = file.canonicalize().map_err(|error| {
+fn existing(
+    file: &Path,
+    link: bool,
+    real_path: impl Fn(&Path) -> std::io::Result<PathBuf>,
+) -> Result<PathBuf, Failure> {
+    let target = follow(file, real_path).map_err(|error| {
         if link && error.kind() == ErrorKind::NotFound {
             Failure::DanglingLink(file.to_owned())
         } else {
@@ -55,6 +59,25 @@ fn existing(file: &Path, link: bool) -> Result<PathBuf, Failure> {
         }
     }
     Ok(target)
+}
+
+/// The file that the links at `file` lead to. `real_path` gets directories only: Windows gives the path of a deleted file
+/// for a file that another writer replaces at that moment.
+fn follow(file: &Path, real_path: impl Fn(&Path) -> std::io::Result<PathBuf>) -> std::io::Result<PathBuf> {
+    let mut path = file.to_owned();
+    loop {
+        // it follows every link, so a loop of links ends here
+        fs::metadata(&path)?;
+        let (Some(parent), Some(name)) = (path.parent(), path.file_name()) else {
+            return real_path(&path);
+        };
+        let parent = real_path(parent)?;
+        let entry = parent.join(name);
+        if !fs::symlink_metadata(&entry)?.is_symlink() {
+            return Ok(entry);
+        }
+        path = parent.join(fs::read_link(&entry)?);
+    }
 }
 
 fn create_directory(path: &Path) -> std::io::Result<()> {
@@ -151,3 +174,7 @@ fn protect(_temporary: &File, path: &Path, target: &Path) -> std::io::Result<()>
         crate::owner_only::restrict(path, false)
     }
 }
+
+#[cfg(test)]
+#[path = "keys_file_tests.rs"]
+mod tests;
