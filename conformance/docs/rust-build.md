@@ -712,8 +712,14 @@ Recorded divergences:
   PowerShell forms on Windows get a 10 s timeout, where the other forms get upstream's 5 s.
 - The lead cover's titles say "In use from another machine" and "In use on the machine it runs on", where upstream says
   "another Mac" and "the Mac it runs on".
-- Open gaps: an open page does not follow the pane lead to another viewer, where upstream moves it as a candidate
-  (#1023; open asks and picks follow); the remote opener's file copy runs on the main loop; the Android and iOS apps'
+- Pages on a phone (sync v0.47.2, Task 34, upstream #1215): the origin parks an open page and hands it to the phone that
+  takes the lead, where upstream offers it as a candidate and keeps the page before it until the phone loads it. When
+  the phone leaves or loses the lead, a desktop origin shows the page in its slot again as soon as it leads the pane,
+  and before that the page stays parked, where upstream mounts it at once. A page that was open before the phone got it
+  stays open if the phone refuses it, and the phone does not get it again before its next lead report.
+- Open gaps: an open page does not follow the pane lead from one desktop viewer to another or from this machine to a
+  desktop viewer, where upstream moves it as a candidate (#1023; open asks and picks follow, and a page follows to and
+  from a phone); the remote opener's file copy runs on the main loop; the Android and iOS apps'
   End Session detaches a session that the origin attached from a third machine, where the desktop ends it.
 - Upstream bugs with a named reference-only allowance, which the tests keep on this build: `close-split-after-viewer-swap`,
   `attached-terminate-loses-to-ended`, `undo-close-chord-needs-a-local-pending-close`,

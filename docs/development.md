@@ -626,6 +626,10 @@ and how this build does it where the OS matters:
   its file over the page's channel; the origin's `session overlay follow|wrap|expand|search|changes|files` on such a
   page run on the presenter; a file jump goes there only when the viewer also lists `page.files`, an expand only when
   it lists `page.expand`. For a presenter that does not list `page.text`, a log page stays a local one.
+- Pages on a phone (v0.47): a phone (a viewer that lists `asks.only`) that leads a pane and lists the page kinds gets the
+  pane's pages, also one that was open before (`ngterm-core` `remote::phone_page`). A page that it cannot show opens on
+  a desktop origin itself, and a headless origin gives it to the next viewer that can show it. The page outlives the
+  phone. A page that the phone loses two times before it loads ends. Tree `remoteOverlays` names the phone in `device`.
 - Forwarded clicks (v0.42): a Ctrl/Super-click on a bare, relative or `file://` path in a pane attached from another
   machine goes to that machine as `link.click` while this one presents the session; the origin resolves it with the
   pane's directory and opens only a page, here. A refusal (`link.refused`, or a reason found here) shows a HUD that

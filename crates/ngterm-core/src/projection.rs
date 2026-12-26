@@ -266,6 +266,7 @@ fn apply_overlay(node: &mut ControlSessionNode, session: &Session) {
                 pane: slot.pane.map(|pane| pane.wire_name().to_owned()),
                 size_percent: slot.size_percent,
                 page_id: slot.page.as_ref().map(|page| uuid_string(page.overlay.id)),
+                device: None,
                 parked: slot.page.as_ref().is_some_and(|page| page.parked).then_some(true),
             })
             .collect()

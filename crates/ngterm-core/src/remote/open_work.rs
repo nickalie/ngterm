@@ -93,10 +93,15 @@ impl Core {
         !due.is_empty()
     }
 
-    /// Moves `session`'s open ask and pick to where they belong now (upstream's `reconcileOpenWork`). A session that
-    /// left its window, or has no viewer, keeps its work where it is.
+    /// Moves `session`'s open ask and pick, and the pages of a phone ([`super::phone_page`]), to where they belong now
+    /// (upstream's `reconcileOpenWork`). A session that left its window keeps its work where it is, and so do the ask and
+    /// the pick of one that has no viewer.
     pub(crate) fn reconcile_open_work(&mut self, session: Uuid) {
-        if self.remote.hub.subscriber_count(session) == 0 || self.presented_session(session).is_none() {
+        if self.presented_session(session).is_none() {
+            return;
+        }
+        self.place_phone_pages(session);
+        if self.remote.hub.subscriber_count(session) == 0 {
             return;
         }
         self.forget_given_up(session);

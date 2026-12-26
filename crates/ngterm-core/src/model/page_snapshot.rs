@@ -34,7 +34,19 @@ use crate::persist::{PageSlotSnapshot, PageSnapshot, PageSourceSnapshot};
 /// slots were reserved, the order a restore reserves them again and the next presenter is handed them, so the one
 /// opened last stays on top; `None` while it has none.
 pub(super) fn session_pages(session: &Session) -> Option<Vec<PageSnapshot>> {
-    let pages: Vec<PageSnapshot> = persisted_pages(session).into_iter().map(|(_, page)| page).collect();
+    let slots = session.remote_overlays.slots();
+    let on_phone = |id: Uuid| {
+        let mut pages = slots.iter().filter_map(|slot| slot.page.as_ref());
+        pages.any(|page| page.overlay.id == id && page.hold.on_phone)
+    };
+    let pages: Vec<PageSnapshot> = persisted_pages(session)
+        .into_iter()
+        .map(|(id, page)| PageSnapshot {
+            // a restore opens the page of a phone here, as the phone's leave does
+            viewer: page.viewer && !on_phone(id),
+            ..page
+        })
+        .collect();
     (!pages.is_empty()).then_some(pages)
 }
 
@@ -313,6 +325,23 @@ pub(crate) fn park_local_pages(session: &mut Session) -> LocalPagesSwept {
         close_local_page(session, pane);
         swept.dropped = true;
     }
+    swept.parked = park_drawn(session, local);
+    swept
+}
+
+/// Parks the pages `pages` of `session`'s own slots, as [`park_local_pages`] does; the pages parked.
+pub(super) fn park_pages(session: &mut Session, pages: &[Uuid]) -> Vec<Uuid> {
+    let local = session
+        .html_overlays()
+        .into_iter()
+        .filter(|(_, page)| pages.contains(&page.id))
+        .filter_map(|(pane, page)| Some((pane, page_snapshot(session, pane, page)?, page.clone())))
+        .collect();
+    park_drawn(session, local)
+}
+
+fn park_drawn(session: &mut Session, mut local: Vec<(Option<OverlayPane>, PageSnapshot, HtmlOverlay)>) -> Vec<Uuid> {
+    let mut ids = Vec::new();
     // drawing order: a pane page the cover is drawn over, the cover, a pane page drawn over the cover
     local.sort_by_key(|(pane, snapshot, _)| match pane {
         Some(_) if !snapshot.holds_cover => 0,
@@ -321,7 +350,7 @@ pub(crate) fn park_local_pages(session: &mut Session) -> LocalPagesSwept {
     });
     for (pane, snapshot, overlay) in local {
         close_local_page(session, pane);
-        swept.parked.push(overlay.id);
+        ids.push(overlay.id);
         let size = OverlaySize {
             percent: snapshot.size_percent,
             points: OverlayPointSize {
@@ -337,7 +366,7 @@ pub(crate) fn park_local_pages(session: &mut Session) -> LocalPagesSwept {
         };
         park_page(session, overlay, waiting);
     }
-    swept
+    ids
 }
 
 fn close_local_page(session: &mut Session, pane: Option<OverlayPane>) {

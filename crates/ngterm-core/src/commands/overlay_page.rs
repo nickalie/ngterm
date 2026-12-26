@@ -194,7 +194,7 @@ fn open_checked(
         PANE_ALREADY_OPEN
     };
     let mut links = None;
-    if core.page_belongs_remote(resolved.session, opening.pane) {
+    if core.opening_recipient(resolved.session, &opening).is_some() {
         image = read_for_hand_over(core, resolved.session, &mut opening, image, checked)?;
         links = markdown_links(core, &mut opening, checked);
         // a page kept here after all takes the same grant, as a checked click's
@@ -241,7 +241,7 @@ fn open_checked(
     }
     prepare_document(core, host.as_ref(), resolved, &mut opening, image, checked)?;
     // the store's own guard (upstream's `openHtmlOverlay`): a page placed on the presenting machine never renders here
-    if core.page_belongs_remote(id, opening.pane) {
+    if core.opening_recipient(id, &opening).is_some() {
         return Err(ControlError::rejected(PRESENTER));
     }
     let links = markdown_links(core, &mut opening, checked);
@@ -382,7 +382,7 @@ fn read_for_hand_over(
     opening.image_pixels = image.as_ref().map(ImageData::pixels);
     let owner = opening
         .forwarded_to
-        .or_else(|| core.page_recipient(session, opening.pane));
+        .or_else(|| core.opening_recipient(session, opening));
     if opening.text_log.is_some() && !owner.is_some_and(|owner| core.remote.hub.supports(PAGE_TEXT_KIND, owner)) {
         return Err(ControlError::rejected(LOG_REMOTE));
     }
@@ -745,6 +745,22 @@ impl Core {
     pub(crate) fn register_viewer_page_outcome(&mut self, page: Uuid) {
         self.pages.viewer.insert(page);
         self.register_page_outcome(page);
+    }
+
+    /// Page `page` left its slot here for a viewer, still open: its web view goes, its outcome stays pending.
+    pub(crate) fn page_left_for_viewer(&mut self, page: Uuid) {
+        self.pages.known.remove(&page);
+        self.pages.closes_handed_off.remove(&page);
+        self.pages.viewer.insert(page);
+        if self.pages.host.is_some() {
+            self.pages.released.push(page);
+        }
+    }
+
+    /// Page `page` came from a viewer into its slot here, still open.
+    pub(crate) fn page_came_home(&mut self, page: Uuid) {
+        self.pages.viewer.remove(&page);
+        self.pages.known.insert(page);
     }
 
     /// Whether page `page` is still open and unanswered.

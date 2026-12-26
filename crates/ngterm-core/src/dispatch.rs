@@ -943,6 +943,7 @@ impl Core {
         self.project_presenters(&mut tree);
         self.project_session_picks(&mut tree);
         self.project_interactions(&mut tree);
+        self.project_overlay_devices(&mut tree);
         // a headless origin has no window that visits a session
         if !self.presenter_only() {
             tree.can_go_back = Some(store.can_navigate_history(false));

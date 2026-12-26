@@ -884,11 +884,11 @@ of the open board task "pages follow the pane lead": that task keeps its scope, 
 **Conformance:** behavior cases with a fake phone viewer: lead taken, lead lost, a blocking page, a phone with no page
 kinds; `since("0.47.0")`.
 
-- [ ] A phone that lists page kinds gets a page when it leads the pane, also a page that was open before. A phone
+- [x] A phone that lists page kinds gets a page when it leads the pane, also a page that was open before. A phone
   without the kinds never gets one, so old ngterm apps see no change.
-- [ ] A blocking page stays open when the phone leaves. A page that the phone loses two times before it loads ends.
-- [ ] `remoteOverlays` names the device.
-- [ ] Checks: `cargo test` and clippy for `ngterm-core`; new tests for the new code, with the Swift cases named above;
+- [x] A blocking page stays open when the phone leaves. A page that the phone loses two times before it loads ends.
+- [x] `remoteOverlays` names the device.
+- [x] Checks: `cargo test` and clippy for `ngterm-core`; new tests for the new code, with the Swift cases named above;
   the conformance cases of the Conformance line.
 
 ### Task 35: `ngterm-mobile`: pairing, catalog, questions and looks

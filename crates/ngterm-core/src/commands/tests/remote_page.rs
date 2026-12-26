@@ -1311,6 +1311,7 @@ fn a_local_page_omits_the_remote_fields_and_a_replica_reports_its_origin_path() 
         pane: None,
         size_percent: Some(60),
         page_id: None,
+        device: None,
         parked: None,
     };
     assert_eq!(serde_json::to_value(&program).unwrap(), json!({"sizePercent": 60}));
@@ -1318,6 +1319,7 @@ fn a_local_page_omits_the_remote_fields_and_a_replica_reports_its_origin_path() 
         pane: Some("left".to_owned()),
         size_percent: None,
         page_id: Some("p1".to_owned()),
+        device: None,
         parked: None,
     };
     let encoded = serde_json::to_value(&page).unwrap();
