@@ -316,6 +316,35 @@ mod tests {
         assert_eq!(report(&mut encoder, &mut terminal, same_cell, false), b"\x1b[<35;6;3M");
     }
 
+    /// Ghostty `mouse_encode.zig` `buttonCode`: the last two buttons have no code.
+    #[test]
+    fn each_button_reports_its_own_code() {
+        let mut terminal = Terminal::new(80, 24).unwrap();
+        let mut encoder = MouseEncoder::new().unwrap();
+        terminal.vt_write(b"\x1b[?1000h\x1b[?1006h");
+        for (button, code) in [
+            (MouseButton::Left, Some(0)),
+            (MouseButton::Middle, Some(1)),
+            (MouseButton::Right, Some(2)),
+            (MouseButton::Four, Some(64)),
+            (MouseButton::Five, Some(65)),
+            (MouseButton::Six, Some(66)),
+            (MouseButton::Seven, Some(67)),
+            (MouseButton::Eight, Some(128)),
+            (MouseButton::Nine, Some(129)),
+            (MouseButton::Ten, None),
+            (MouseButton::Eleven, None),
+        ] {
+            let event = MouseEvent {
+                button: Some(button),
+                ..press(5.0, 5.0)
+            };
+            let bytes = encoder.encode(&mut terminal, &GEOMETRY, true, &event).unwrap();
+            let report = code.map_or(String::new(), |code| format!("\x1b[<{code};1;1M"));
+            assert_eq!(String::from_utf8_lossy(&bytes), report, "{button:?}");
+        }
+    }
+
     #[test]
     fn a_zero_cell_size_is_refused() {
         let mut terminal = Terminal::new(80, 24).unwrap();

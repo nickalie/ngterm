@@ -369,6 +369,25 @@ mod tests {
     }
 
     #[test]
+    fn the_kitty_protocol_tells_a_press_a_repeat_and_a_release_apart() {
+        let mut terminal = Terminal::new(80, 24).unwrap();
+        // push the disambiguate and the event type flags
+        terminal.vt_write(b"\x1b[>3u");
+        for (action, report) in [
+            (KeyAction::Press, "\x1b[1;1:1A"),
+            (KeyAction::Repeat, "\x1b[1;1:2A"),
+            (KeyAction::Release, "\x1b[1;1:3A"),
+        ] {
+            let event = KeyEvent {
+                action,
+                ..press(Key::ARROW_UP, KeyMods::empty(), "")
+            };
+            let bytes = encode(&mut terminal, &event);
+            assert_eq!(String::from_utf8_lossy(&bytes), report, "{action:?}");
+        }
+    }
+
+    #[test]
     fn legacy_only_ignores_the_kitty_flags_and_modify_other_keys() {
         let mut terminal = Terminal::new(80, 24).unwrap();
         terminal.vt_write(b"\x1b[>1u\x1b[>4;2m");

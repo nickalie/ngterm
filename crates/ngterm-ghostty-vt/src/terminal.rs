@@ -693,6 +693,19 @@ mod tests {
     const FAMILY: &[u8] = "\u{1F468}\u{200D}\u{1F469}\u{200D}\u{1F467}".as_bytes();
 
     #[test]
+    fn a_prompt_scroll_stops_at_the_marked_rows() {
+        let mut terminal = Terminal::new(10, 3).unwrap();
+        for _ in 0..3 {
+            terminal.vt_write(b"\x1b]133;A\x07$ \x1b]133;B\x07ls\x1b]133;C\x07\r\none\r\ntwo\r\n");
+        }
+        assert_eq!(terminal.viewport_top(), 7);
+        for (delta, top) in [(-1, 6), (-2, 0), (1, 3)] {
+            terminal.scroll_viewport(Scroll::Prompts(delta));
+            assert_eq!(terminal.viewport_top(), top, "{delta} prompts");
+        }
+    }
+
+    #[test]
     fn a_mode_default_holds_across_a_reset_and_a_plain_set_does_not() {
         let mut terminal = Terminal::new(80, 24).unwrap();
         assert!(
