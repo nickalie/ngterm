@@ -320,6 +320,39 @@ fn only_the_last_of_quick_edits_is_probed(cx: &mut TestAppContext) {
     assert_eq!(shown(&h, cx).unanswered.unwrap().port, 222);
 }
 
+#[gpui_kit::test(iterations = 20)]
+fn a_late_check_of_an_older_edit_is_dropped(cx: &mut TestAppContext) {
+    let host = Host::new();
+    let (h, cx) = host.page(cx, AppSettings::default());
+    phones(&h, cx).update(cx, |phones, cx| {
+        for port in ["22x", "22"] {
+            phones.select(other_sshd(&host, port).pairing_sshd.unwrap(), cx);
+        }
+    });
+    cx.run_until_parked();
+    assert_eq!(shown(&h, cx).problem, None);
+}
+
+#[gpui_kit::test(iterations = 20)]
+fn a_late_read_of_the_keys_file_is_dropped(cx: &mut TestAppContext) {
+    let host = Host::new();
+    let (h, cx) = host.page(cx, AppSettings::default());
+    click(cx, "settings-phones-add");
+    cx.run_until_parked();
+    let page = phones(&h, cx);
+    host.with_broken_keys_file(|| {
+        page.update(cx, Phones::show);
+        cx.run_until_parked();
+    });
+    page.update(cx, |phones, cx| {
+        phones.recheck(cx);
+        host.later(LIFETIME);
+        phones.recheck(cx);
+    });
+    cx.run_until_parked();
+    assert_eq!(notes(&h, cx), None, "the code that stayed is past its deadline");
+}
+
 #[gpui_kit::test]
 fn typing_a_port_stores_it_and_a_bad_one_turns_add_phone_off(cx: &mut TestAppContext) {
     let host = Host::new();
@@ -396,6 +429,19 @@ fn a_code_that_another_program_removed_is_closed(cx: &mut TestAppContext) {
     std::fs::write(host.keys_file(), "").unwrap();
     pass(cx, POLL);
     assert_eq!(step(&h, cx), Step::Closed);
+}
+
+#[gpui_kit::test]
+fn the_address_shows_while_its_code_is_prepared(cx: &mut TestAppContext) {
+    let host = Host::new();
+    let (h, cx) = host.page(cx, AppSettings::default());
+    phones(&h, cx).update(cx, |phones, cx| phones.act(&Act::Add, cx));
+    let width = |cx: &mut VisualTestContext| bounds(cx, "settings-phones-address").size.width;
+    let empty = width(cx);
+    while width(cx) == empty {
+        assert!(cx.executor().tick());
+        assert_eq!(step(&h, cx), Step::Preparing);
+    }
 }
 
 #[gpui_kit::test]
