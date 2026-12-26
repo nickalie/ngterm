@@ -49,10 +49,6 @@ impl Host {
         Self { root, listening, desk }
     }
 
-    fn system(&self) -> Route {
-        self.desk.route(&PairingSshd::default()).unwrap()
-    }
-
     fn other_sshd(&self, port: &str) -> PairingSshd {
         let program = self.root.path().join("sshd-other");
         ngterm_host::fakes::write_executable(&program, "").unwrap();
@@ -65,7 +61,10 @@ impl Host {
     }
 
     fn issue(&self) -> PairingInvite {
-        match self.desk.invite(&self.system(), &endpoint("mac.local", 22), NOW) {
+        match self
+            .desk
+            .invite(&PairingSshd::default(), &endpoint("mac.local", 22), NOW)
+        {
             Invitation::Issued(code, invite) => {
                 assert!(!code.confirm);
                 assert_eq!(code.host, "mac.local");
@@ -103,14 +102,10 @@ fn endpoint(address: &str, port: u16) -> Endpoint {
 #[test]
 fn the_systems_sshd_is_asked_on_loopback() {
     let host = Host::new();
-    let answered = Check {
-        problem: None,
-        unanswered: None,
-    };
-    assert_eq!(host.desk.check(&PairingSshd::default()), answered);
+    assert_eq!(host.desk.unanswered(&PairingSshd::default()), None);
 
     host.listening.store(false, Ordering::SeqCst);
-    let silent = host.desk.check(&PairingSshd::default()).unanswered.unwrap();
+    let silent = host.desk.unanswered(&PairingSshd::default()).unwrap();
     assert_eq!(silent.to_string(), "127.0.0.1 port 22");
 }
 
@@ -120,11 +115,8 @@ fn another_sshd_is_asked_where_the_dialog_starts_at_the_given_port_or_its_config
     host.listening.store(false, Ordering::SeqCst);
     for (typed, port) in [("", 2222), ("2200", 2200)] {
         let server = host.other_sshd(typed);
-        assert_eq!(
-            host.desk.check(&server).unanswered,
-            Some(endpoint("box.tail.net", port))
-        );
-        let (addresses, offered) = PhoneDesk::endpoints(&host.desk.route(&server).unwrap());
+        assert_eq!(host.desk.unanswered(&server), Some(endpoint("box.tail.net", port)));
+        let (addresses, offered) = host.desk.endpoints(&server).unwrap();
         assert_eq!((addresses[0].as_str(), offered), ("box.tail.net", port));
     }
 }
@@ -133,9 +125,12 @@ fn another_sshd_is_asked_where_the_dialog_starts_at_the_given_port_or_its_config
 fn an_sshd_that_cannot_be_used_says_why_and_is_not_asked() {
     let host = Host::new();
     host.listening.store(false, Ordering::SeqCst);
-    let check = host.desk.check(&host.other_sshd("0"));
-    assert_eq!(check.problem.as_deref(), Some("the port must be 1 to 65535"));
-    assert_eq!(check.unanswered, None);
+    let (server, problem) = (host.other_sshd("0"), "the port must be 1 to 65535".to_owned());
+    assert_eq!(host.desk.problem(&server), Some(problem.clone()));
+    assert_eq!(host.desk.unanswered(&server), None);
+    assert_eq!(host.desk.endpoints(&server), Err(problem.clone()));
+    let refused = host.desk.invite(&server, &endpoint("mac.local", 22), NOW);
+    assert_eq!(refused, Invitation::Refused(problem));
 }
 
 #[test]
@@ -202,7 +197,9 @@ fn a_code_whose_removal_failed_is_removed_at_the_quit() {
 fn no_code_outlives_the_quit() {
     let host = Host::new();
     host.desk.close();
-    let late = host.desk.invite(&host.system(), &endpoint("mac.local", 22), NOW);
+    let late = host
+        .desk
+        .invite(&PairingSshd::default(), &endpoint("mac.local", 22), NOW);
     assert!(matches!(late, Invitation::Refused(_)), "{late:?}");
     assert_eq!(host.invite_rows(), 0);
 }
@@ -213,7 +210,7 @@ fn a_build_without_ngtermctl_gives_no_code() {
     let absent = host.root.path().join("absent");
     for bundled in [None, Some(absent.as_path())] {
         let desk = PhoneDesk::bundling(host.desk.system.clone(), bundled);
-        let refused = desk.invite(&host.system(), &endpoint("mac.local", 22), NOW);
+        let refused = desk.invite(&PairingSshd::default(), &endpoint("mac.local", 22), NOW);
         assert_eq!(
             refused,
             Invitation::Refused("ngtermctl is not bundled in this build".to_owned())
