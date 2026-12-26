@@ -273,14 +273,17 @@ files:
 
 reason: zsh handles SIGHUP and exits with the status 1, where bash and fish end by the signal. The exit then looks like
 an `exit 1` of the user, and ngterm closed the row that a shutdown ended. Only the shell can tell the two apart. The
-patch adds a `zshexit` hook that reports `OSC 133;D;129` when zsh exits inside its handler of SIGHUP. The system
-blocks a signal while its handler runs, and a child inherits the block. Thus the hook starts a `/bin/sh` that sends
-SIGHUP to itself and then writes the report: only an `sh` with the block comes to the report. An error gives no report.
-An exit by the user does not block SIGHUP, except in a trap for SIGHUP. zsh
-has no part in the test or in the report: it can delay a signal that the system does not block, a trap for DEBUG or
-ZERR can change an answer that it reads, and a second SIGHUP stops the rest of a hook. A restricted zsh
-(`setopt restricted`) gives no report, because it cannot start `/bin/sh`. The hook starts with the integration, not at
-the first prompt, because the replay script of a live pane shows no prompt.
+patch adds a `zshexit` hook that reports `OSC 133;D;129` when zsh exits inside its handler of SIGHUP. The system blocks
+a signal while its handler runs, and a child inherits the block. Thus the hook starts a `/bin/sh` that sends SIGHUP to
+itself and then writes the report: only an `sh` with the block comes to the report. An error gives no report. An exit
+by the user does not block SIGHUP, except in a trap for SIGHUP. Nothing of the user or of zsh has a part in the test or
+in the report. zsh can delay a signal that the system does not block, and a second SIGHUP stops the rest of a hook,
+thus the `sh` does both. `exec` replaces the subshell with the `sh`, so no trap for DEBUG or ZERR runs after it.
+`emulate` turns off the aliases, because zsh reads the text of a command substitution when the hook runs. It also turns
+off POSIX_TRAPS, with which the `sh` ignores SIGHUP if zsh does. The `sh` ignores SIGTTOU, because after a foreground
+job it is in the background, and `stty tostop` refuses its write there. A restricted zsh (`setopt restricted`) gives no
+report, because it cannot start `/bin/sh`. The hook starts with the integration, not at the first prompt, because the
+replay script of a live pane shows no prompt.
 
 remove when: zsh ends by the signal, or Ghostty's integration reports the hangup itself.
 

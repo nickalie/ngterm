@@ -689,6 +689,10 @@ fn a_command_that_ended_long_before_an_unanswered_quit_does_not_stay_saved() {
     let mut running = typed();
     running.terminal.set_foreground_pid(None);
     assert_eq!(running.quits(SHUTDOWN_LIMIT), kept(true), "it did not end");
+    let mut remote = typed();
+    remote.ends(None);
+    remote.terminal.set_foreground_pid(None);
+    assert_eq!(remote.quits(SHUTDOWN_LIMIT), kept(true), "the prompt of a shell in it");
 }
 
 /// A key binding, or a shell in the program that sends its own reports: the last command line ended before the pass that
