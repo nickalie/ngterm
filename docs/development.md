@@ -1841,8 +1841,8 @@ phone (v0.46). No phone app shows the list yet. The rules are in `crates/ngterm-
   only while no terminal is attached to the pane.
 - The host checks these rules again every 2 s. A question also goes back when somebody presses a key in its pane, when
   its session or its program ends, at its deadline, and 10 s after the last read of the hook. That first key does not go
-  to the agent. Text that an input method or an XKB dead key starts there gives the question back too, and the finished
-  text goes to the agent, because the terminal cannot take the first key out of it.
+  to the agent. Text of an input method or an XKB dead key gives the question back too, at its first preedit or, with no
+  preedit, at its commit. That text goes to the agent in full, because the terminal cannot take the first key out of it.
 - A phone gets the question in the `question` field of the `activity` catalog, and answers with `question answer`. It
   sends `question presence` while it shows the pane, because each ssh command of a phone is a new connection.
 - A subagent, a worker agent and a background job of Claude Code always ask in the terminal.
