@@ -277,9 +277,11 @@ patch adds a `zshexit` hook that reports `OSC 133;D;129` when zsh exits inside i
 blocks a signal while its handler runs, and a child inherits the block. Thus the hook starts a `/bin/sh` that sends
 SIGHUP to itself: if the `sh` continues, the signal ended the shell. A subshell of zsh is no test, because zsh can delay a
 signal that the system does not block, for example in a trap for SIGINT after a job. An exit by the user does not block
-SIGHUP, except in a trap for SIGHUP. An error in the `sh` gives no report. The hook ignores SIGHUP while it runs,
-because zsh drops a hook at a second signal. It starts with the integration, not at the first prompt, because the replay
-script of a live pane shows no prompt.
+SIGHUP, except in a trap for SIGHUP. An error in the `sh` gives no report. The hook clears the DEBUG trap of the user
+while it runs, because that trap can print into the answer of the `sh`. It ignores SIGHUP while it runs, because zsh
+drops a hook at a second signal. zsh restores both traps at the end of the hook. A restricted zsh
+(`setopt restricted`) gives no report, because it does not permit the `exec` and the redirections. The hook starts
+with the integration, not at the first prompt, because the replay script of a live pane shows no prompt.
 
 remove when: zsh ends by the signal, or Ghostty's integration reports the hangup itself.
 

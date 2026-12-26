@@ -111,6 +111,7 @@ fn a_zsh_that_a_hangup_ends_reports_it() -> TestResult {
         ("job\r", "", None),
         ("job\r", late, None),
         ("job\r", "setopt ksharrays shwordsplit nounset errexit", None),
+        ("job\r", "trap 'echo dbg' DEBUG", None),
         ("sh -c 'echo RUNS; exec sleep 60' | cat\r", "", None),
         ("\x07", "", None),
         ("\x14", "", None),
@@ -177,6 +178,8 @@ fn a_zsh_that_the_user_leaves_reports_no_hangup() -> TestResult {
         "setopt no_check_jobs; sleep 60 & exit 1\r",
         "sh -c 'kill -HUP $$'; exit 1\r",
         "trap '' HUP; exit 1\r",
+        "trap 'echo dbg' DEBUG; exit 1\r",
+        "TRAPDEBUG() { echo dbg }; exit 1\r",
         "yes | while read line; do exit 1; done\r",
         "tail -f /dev/null | exit 1\r",
         "zmodload zsh/sched; sched +1 'exit 1'\r",
@@ -201,5 +204,34 @@ fn a_zsh_that_the_user_leaves_reports_no_hangup() -> TestResult {
     });
     pane.write(b"\x04")?;
     assert!(!hung_up(&pane), "Ctrl-D after a failed command");
+    Ok(())
+}
+
+/// A `zshexit` hook of the user runs after the one of the integration.
+#[test]
+fn the_hook_keeps_the_traps_of_the_user() -> TestResult {
+    let Some(zsh) = zsh() else { return Ok(()) };
+    let integration = integration()?;
+    let home = tempfile::tempdir()?;
+    let rc = "trap 'print HT' HUP; trap 'true DT' DEBUG; later() { echo; trap }; zshexit_functions+=(later)";
+    let pane = start(&zsh, &integration, home.path(), rc, None)?;
+    pane.write(b"exit 1\r")?;
+    assert!(!hung_up(&pane));
+    wait_text(&pane, "trap -- 'print HT' HUP");
+    wait_text(&pane, "trap -- 'true DT' DEBUG");
+    Ok(())
+}
+
+#[test]
+fn a_restricted_zsh_ends_without_an_error() -> TestResult {
+    let Some(zsh) = zsh() else { return Ok(()) };
+    let integration = integration()?;
+    let home = tempfile::tempdir()?;
+    let rc = "setopt restricted; later() { echo; echo LAST }; zshexit_functions+=(later)";
+    let pane = start(&zsh, &integration, home.path(), rc, None)?;
+    pane.write(b"exit 1\r")?;
+    assert!(!hung_up(&pane));
+    let shown = wait_text(&pane, "LAST").lines().join("\n");
+    assert!(!shown.contains("_ghostty"), "{shown}");
     Ok(())
 }

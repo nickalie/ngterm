@@ -128,8 +128,9 @@ Linux build unless it names another OS.
   reports the code 129 before such an end (`CommandLine::hung_up`), and only then the code 1 keeps the row. The proof is
   the signal handler: zsh exits inside it, and there the system blocks SIGHUP. An exit by the user does not block it. It
   makes no difference what zsh does at that time. These limits stay, and there the row closes as after an `exit 1`: zsh
-  with no integration, and a zsh whose own trap for SIGHUP exits with 1 at the prompt or during a foreground job. In a
-  builtin or a command substitution, such a trap runs inside the handler, and the row stays.
+  with no integration, a restricted zsh (`setopt restricted`), and a zsh whose own trap for SIGHUP exits with 1 at the
+  prompt or during a foreground job. In a builtin or a command substitution, such a trap runs inside the handler, and
+  the row stays.
 - The quit capture keeps the last saved command of a pane whose terminal does not answer, because a shutdown can end
   the session server before the app. A pane that the 500 ms limit of the capture leaves out keeps it too. That program
   can be one that ended after the last save. But if its shell reported the end 5 seconds (`SHUTDOWN_LIMIT`) or more
