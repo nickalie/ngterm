@@ -1,10 +1,7 @@
-"""What a build below 0.46.0 answers for the v0.46 and v0.47 commands and subcommands it registers ahead of their
-features: the CLI lists each, a run with valid arguments prints the app's refusal, a local subcommand says that the
-build lacks it, and nothing changes. These are the build's own interim answers, so the module skips on a build at that
-level (the reference too), which the since-marked tests hold instead (test_v047_cli.py and, in tests/protocol,
-test_v047_shapes.py). What `ngterm-headless` never serves is a permanent answer, in test_live_sessions.py. The task
-that builds a command removes its case here with its ids in the ratchet; the task that raises the build's level removes
-the module."""
+"""The v0.46 and v0.47 commands in the CLI of a build below 0.46.0: the help lists each one, and a local subcommand
+without its feature says that the build does not have it. The module skips on a build at that level (the reference too),
+because the since-marked tests hold the commands there (test_v047_cli.py). The task that raises the level of the build
+removes the module."""
 
 import re
 
