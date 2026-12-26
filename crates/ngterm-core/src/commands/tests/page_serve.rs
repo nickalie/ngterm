@@ -183,31 +183,17 @@ impl Served {
     }
 
     fn claim(&mut self, token: &str) -> ngterm_proto::Response {
-        let request = Request {
-            target: Some(token.to_owned()),
-            ..Request::new(Command::Session(SessionCmd::OverlayPageServe))
-        };
-        self.origin.fixture().core.dispatch(&request)
+        claim(&mut self.origin, token)
     }
 
-    /// Claims the last page's channel and adopts a fake connection for it, as the frontend does after an `ok`.
+    /// [`adopt`] for the last page.
     fn channel(&mut self, page: &str) -> Channel {
         self.channel_with(page, MAX_PENDING_LINES)
     }
 
     fn channel_with(&mut self, page: &str, capacity: usize) -> Channel {
         let token = self.token();
-        let claimed = self.claim(&token);
-        assert_eq!(claimed.result, Some(json!({"id": page})), "{claimed:?}");
-        let fake = FakeChannel::new(capacity);
-        let shared: Arc<dyn PageChannel> = fake.clone();
-        let stream = self
-            .origin
-            .fixture()
-            .core
-            .adopt_page_serve_stream(page, shared)
-            .unwrap();
-        Channel { fake, stream }
+        adopt(&mut self.origin, page, &token, capacity)
     }
 
     /// Hands `line` to the channel as its reader would, and runs what it leaves for the main loop.
@@ -230,9 +216,7 @@ impl Served {
 
     /// The connection closed, as the frontend reports it.
     fn close(&mut self, channel: &Channel) {
-        let core = &mut self.origin.fixture().core;
-        core.page_serve_closed(&channel.stream);
-        core.commit();
+        channel.close(&mut self.origin);
     }
 
     /// The pages the presenter was told to close, in order.
@@ -251,9 +235,36 @@ impl Served {
     }
 }
 
-struct Channel {
-    fake: Arc<FakeChannel>,
+pub(super) struct Channel {
+    pub(super) fake: Arc<FakeChannel>,
     stream: Arc<PageServeStream>,
+}
+
+impl Channel {
+    /// The connection closed, as the frontend reports it.
+    pub(super) fn close(&self, origin: &mut Origin) {
+        let core = &mut origin.fixture().core;
+        core.page_serve_closed(&self.stream);
+        core.commit();
+    }
+}
+
+fn claim(origin: &mut Origin, token: &str) -> ngterm_proto::Response {
+    let request = Request {
+        target: Some(token.to_owned()),
+        ..Request::new(Command::Session(SessionCmd::OverlayPageServe))
+    };
+    origin.fixture().core.dispatch(&request)
+}
+
+/// Claims the channel of `page` with `token` and adopts a fake connection for it, as the frontend does after an `ok`.
+pub(super) fn adopt(origin: &mut Origin, page: &str, token: &str, capacity: usize) -> Channel {
+    let claimed = claim(origin, token);
+    assert_eq!(claimed.result, Some(json!({"id": page})), "{claimed:?}");
+    let fake = FakeChannel::new(capacity);
+    let shared: Arc<dyn PageChannel> = fake.clone();
+    let stream = origin.fixture().core.adopt_page_serve_stream(page, shared).unwrap();
+    Channel { fake, stream }
 }
 
 fn text(path: &Path) -> String {

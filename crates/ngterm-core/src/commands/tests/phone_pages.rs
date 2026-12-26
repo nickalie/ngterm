@@ -9,14 +9,17 @@ use uuid::Uuid;
 
 use super::content_pages::{ContentHost, Files, open_content};
 use super::held_interactions::batch;
+use super::page_serve::{Channel, adopt};
 use super::remote::{Viewer, set_lead, subscribe_with};
 use super::remote_leads::{claimant, report, right, send};
 use super::remote_page::Origin;
+use super::remote_text_pages::{VIEWER_GONE, answered, begin, step};
 use crate::persist::LibraryPersistence;
 use crate::remote::frames::Body;
 use crate::remote::hub::{
     NO_OVERLAYS_KIND, PAGE_ACCEPT_KIND, PAGE_CONTENT_KIND, PAGE_KINDS, PAGE_LINKS_KIND, PAGE_TEXT_KIND, SUPPORTED_KINDS,
 };
+use crate::remote::page_serve::MAX_PENDING_LINES;
 
 const URL: &str = "https://example.com/";
 const FIRST_PHONE_KINDS: [&str; 7] = [
@@ -233,6 +236,95 @@ fn a_phone_without_the_page_kinds_gets_no_page() {
     assert_eq!(pages(&origin.presenter), [json!(page)]);
     assert!(origin.presenter.last("page.close").is_none());
     assert!(phone.pages().is_empty());
+}
+
+/// Upstream's `takesHeldPage`.
+#[test]
+fn an_open_page_stays_here_when_the_phone_takes_no_work_that_is_open_already() {
+    let mut origin = alone(false);
+    lead_here(&mut origin);
+    let page = open(&mut origin, |_| {});
+    let left = origin.live.left;
+    set_lead(&mut origin.live.fixture.core, left, "follower");
+    let mut kinds = page_kinds();
+    kinds.retain(|kind| *kind != "pending.snapshot");
+
+    let phone = Phone::listing(&mut origin, &kinds, &[left]);
+
+    assert!(phone.pages().is_empty());
+    assert!(is_here(&mut origin, &page));
+    assert!(released(&mut origin).is_empty(), "the web view here keeps the page");
+}
+
+#[test]
+fn a_page_stays_on_its_phone_when_a_phone_that_shows_no_pages_takes_the_lead() {
+    let mut origin = alone(false);
+    let left = origin.live.left;
+    let phone = Phone::leading(&mut origin);
+    let page = open(&mut origin, |_| {});
+
+    let second = Phone::listing(&mut origin, &FIRST_PHONE_KINDS, &[left]);
+
+    assert!(phone.viewer.last("page.close").is_none());
+    assert!(second.pages().is_empty());
+    assert_eq!(
+        origin.node()["remoteOverlays"],
+        json!([{"pageID": page, "device": "iphone"}])
+    );
+}
+
+/// The channel of `page` that the viewer with the page request `request` opens.
+fn channel(origin: &mut Origin, page: &str, request: &Value) -> Channel {
+    adopt(
+        origin,
+        page,
+        request["page"]["token"].as_str().unwrap(),
+        MAX_PENDING_LINES,
+    )
+}
+
+/// The end of the old connection, which arrives after the move, is no loss of the copy shown now.
+#[test]
+fn a_page_that_moves_leaves_the_channel_of_its_viewer_behind() {
+    let mut origin = origin(false);
+    let page = page_id(&origin.open("/tmp/docs/index.html", |_| {}));
+    let request = origin.presenter.last("page.request").unwrap();
+    let on_desktop = channel(&mut origin, &page, &request);
+
+    let phone = Phone::leading(&mut origin);
+
+    assert_eq!(phone.pages(), [json!(page)]);
+    assert!(on_desktop.fake.closed());
+    on_desktop.close(&mut origin);
+    assert_eq!(phone.pages().len(), 1, "the phone did not lose the page");
+    assert!(phone.viewer.last("page.close").is_none());
+
+    let on_phone = channel(&mut origin, &page, &phone.viewer.last("page.request").unwrap());
+    lead_here(&mut origin);
+
+    assert!(is_here(&mut origin, &page));
+    assert!(on_phone.fake.closed(), "the phone reads no more files of this machine");
+    on_phone.close(&mut origin);
+    assert!(is_here(&mut origin, &page) && pending(&mut origin, &page));
+}
+
+/// Upstream's `withdrawRemotePage` settles the waits of the page: the new copy never got the command.
+#[test]
+fn a_text_action_ends_when_the_phone_loses_the_page_and_gets_it_again() {
+    let files = Files::new();
+    let mut origin = Origin::build(false, &SUPPORTED_KINDS, false);
+    origin.live.fixture.core.set_html_host(Box::new(ContentHost));
+    origin.lose_presenter();
+    let phone = Phone::leading(&mut origin);
+    let page = page_id(&open_content(&mut origin, "text", &files.path("main.go"), |_| {}));
+    let waiting = begin(&mut origin, SessionCmd::OverlayWrap, |a| a.mode = Some("on".to_owned()));
+
+    phone.loses(&mut origin, &page);
+
+    assert_eq!(phone.pages().len(), 2);
+    let core = &mut origin.live.fixture.core;
+    assert_eq!(answered(step(core, waiting)), super::failure(VIEWER_GONE));
+    assert!(core.remote.text_waits_empty());
 }
 
 /// Upstream's `aPageAlreadyOpenMovesToThePhoneWhenItTakesTheLead`.
@@ -464,7 +556,7 @@ fn a_parked_picture_that_is_gone_stays_parked_between_two_phones() {
     assert!(pending(&mut origin, &page));
 }
 
-/// Upstream's refusal of a `recovered` page.
+/// Upstream's refusal of a `recovered` page, which it ends on a headless origin.
 #[test]
 fn a_page_that_the_phone_lost_one_time_and_then_refuses_stays_open() {
     for headless in [false, true] {

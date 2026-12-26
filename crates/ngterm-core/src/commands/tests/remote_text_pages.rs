@@ -21,7 +21,7 @@ use crate::dispatch::Dispatched;
 use crate::remote::frames::PresentationPageResult;
 use crate::remote::hub::{PAGE_EXPAND_KIND, PAGE_FILES_KIND, PAGE_TEXT_KIND, SUPPORTED_KINDS};
 
-const VIEWER_GONE: &str = "the viewer showing this overlay is gone";
+pub(super) const VIEWER_GONE: &str = "the viewer showing this overlay is gone";
 const SILENT: &str = "presenter did not answer";
 const SEARCH_REMOTE: &str = "remote page: search it on the Mac that shows it";
 
@@ -54,7 +54,7 @@ fn request(origin: &Origin, cmd: SessionCmd, edit: impl FnOnce(&mut Args)) -> Re
 }
 
 /// Starts `cmd` on the origin, which must wait for the presenter.
-fn begin(origin: &mut Origin, cmd: SessionCmd, edit: impl FnOnce(&mut Args)) -> Dispatched {
+pub(super) fn begin(origin: &mut Origin, cmd: SessionCmd, edit: impl FnOnce(&mut Args)) -> Dispatched {
     let request = request(origin, cmd, edit);
     let dispatched = origin.fixture().core.begin(&request);
     assert!(matches!(dispatched, Dispatched::Pending { .. }), "{dispatched:?}");
@@ -62,14 +62,14 @@ fn begin(origin: &mut Origin, cmd: SessionCmd, edit: impl FnOnce(&mut Args)) -> 
 }
 
 /// Runs one pending step.
-fn step(core: &mut Core, dispatched: Dispatched) -> Dispatched {
+pub(super) fn step(core: &mut Core, dispatched: Dispatched) -> Dispatched {
     match dispatched {
         Dispatched::Pending { resume, .. } => resume(core),
         done @ Dispatched::Done(_) => done,
     }
 }
 
-fn answered(dispatched: Dispatched) -> Response {
+pub(super) fn answered(dispatched: Dispatched) -> Response {
     match dispatched {
         Dispatched::Done(response) => response,
         Dispatched::Pending { .. } => panic!("still waiting"),

@@ -7,8 +7,8 @@
 //! numbered `page.command` and wait for its `page.result`, at most [`PresentationPageResult::DEADLINE`]. The presenter
 //! runs each as the local command and answers with the page's text state, which is mirrored into the page's record here
 //! before the caller gets the reply, so a `tree` read right after it already shows the change. A presenter that does
-//! not list the kind is sent nothing, and the local path's refusals answer. A page that ends, parks or goes to another
-//! presenter while an action waits answers [`super::page::VIEWER_GONE`].
+//! not list the kind is sent nothing, and the local path's refusals answer. A page that ends, parks or is handed over
+//! again, also to the same presenter, while an action waits answers [`super::page::VIEWER_GONE`].
 //!
 //! The presenter's `page.state` reports carry the same text state ([`mirror`]): a change of a log's following, the
 //! search query, the wrap or the expand emits `tree.changed`, the counts alone never do.
@@ -166,14 +166,14 @@ pub(crate) enum RemoteTextOutcome {
     Failed(&'static str),
 }
 
-/// One text action waiting for its result: the page's id on the wire, the command's number, the generation of the
-/// presenter it went to, and when it stops waiting.
+/// One text action waiting for its result: the page's id on the wire, the command's number, the claim token of the
+/// hand-over it went to, and when it stops waiting.
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub(crate) struct RemoteTextWait {
     job: String,
     seq: i64,
     session: Uuid,
-    owner: i64,
+    token: String,
     deadline: Instant,
 }
 
@@ -290,10 +290,10 @@ impl Core {
         pane: Option<OverlayPane>,
         action: &TextPageAction,
     ) -> RemoteTextOutcome {
-        let Some(slot) = self
+        let Some((slot, held)) = self
             .presented_session(session)
             .and_then(|found| found.remote_overlays().slot(pane))
-            .filter(|slot| slot.page.is_some())
+            .and_then(|slot| slot.page.as_ref().map(|page| (slot, page)))
         else {
             return RemoteTextOutcome::Local;
         };
@@ -309,6 +309,7 @@ impl Core {
         }
         let job = slot.job.clone();
         let owner = slot.owner;
+        let token = held.token.clone();
         let Some(seq) = self
             .library_mut()
             .store_for_session_mut(session)
@@ -322,7 +323,7 @@ impl Core {
             job,
             seq,
             session,
-            owner,
+            token,
             deadline: self.remote_now() + PresentationPageResult::DEADLINE,
         };
         let command = action.command(wait.job.clone(), seq);
@@ -333,7 +334,7 @@ impl Core {
         RemoteTextOutcome::Waiting(wait)
     }
 
-    /// What `wait` found: the presenter's answer, the page gone (ended, parked or handed to another presenter), its
+    /// What `wait` found: the presenter's answer, the page gone (ended, parked or handed over again), its
     /// wall-time deadline passed, or nothing yet. Every answer but the last drops the wait.
     pub(crate) fn remote_text_poll(&mut self, wait: &RemoteTextWait) -> RemoteTextPoll {
         let key = (wait.job.clone(), wait.seq);
@@ -357,12 +358,13 @@ impl Core {
         RemoteTextPoll::Failed(failure)
     }
 
-    /// Whether the page `wait` acts on is still shown by the presenter the action went to; a takeover or reattach hands
-    /// the page to a new generation that never got the command.
+    /// Whether the copy that `wait` acts on is still shown: each hand-over makes a new one, which never got the command.
     fn text_wait_held(&self, wait: &RemoteTextWait) -> bool {
         self.presented_session(wait.session)
             .and_then(|found| found.remote_overlays().slot_of_job(&wait.job))
-            .is_some_and(|slot| slot.owner == wait.owner && self.page_shown_by_owner(slot))
+            .filter(|slot| self.page_shown_by_owner(slot))
+            .and_then(|slot| slot.page.as_ref())
+            .is_some_and(|page| page.token == wait.token)
     }
 
     /// Applies the state a presenter's result carries, then hands the result to the action waiting for it (upstream's
