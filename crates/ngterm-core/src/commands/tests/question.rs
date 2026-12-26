@@ -14,11 +14,14 @@ use uuid::Uuid;
 
 use super::catalog_origin::origin;
 use super::held_interactions::headless;
-use super::live::Live;
+use super::live::{Live, live_with};
 use super::remote::{Viewer, ask_result, frame, node, set_lead, subscribe_listing};
 use super::{UNKNOWN, args, failure, viewer, wire};
 use crate::held_questions::{HeldQuestions, LEASE, POLL_GRACE};
 use crate::live::daemon_name;
+use crate::model::{AppStore, CompanionOptions, NewSession, PrimaryPaneExit, SessionContent, StatusPane};
+use crate::persist::RestoreMode;
+use crate::remote::frames::MAX_FRAME_BYTES;
 use crate::remote::hub::{HELD_QUESTION_KIND, SUPPORTED_KINDS, VIEW_REPORT_KIND};
 
 /// A host with a paired phone and nobody at the machine, so it holds each question.
@@ -229,6 +232,78 @@ fn a_question_stays_in_its_terminal_while_someone_can_answer_it_there() {
 }
 
 #[test]
+fn a_question_that_no_phone_can_list_stays_in_its_terminal() {
+    let refused = failure("not presented");
+    let mut unserved = Host::over(live_with(0, RestoreMode::Live));
+    assert_eq!(unserved.ask(|_| {}), refused, "the host does not serve its windows");
+    unserved.live.core().serve_origin_windows("box".to_owned(), None);
+    unserved.hold();
+
+    let mut fresh = live_with(0, RestoreMode::None);
+    fresh.core().serve_origin_windows("box".to_owned(), None);
+    assert_eq!(Host::over(fresh).ask(|_| {}), refused, "no live sessions");
+
+    let mut large = Host::desktop();
+    let session = large.live.session;
+    let context = |host: &mut Host, text: String| {
+        let store = host.live.fixture.store_mut().unwrap();
+        store.session_mut(session).unwrap().context = Some(text);
+    };
+    context(&mut large, "x".repeat(MAX_FRAME_BYTES));
+    assert_eq!(large.ask(|_| {}), refused, "the row is larger than a frame");
+    context(&mut large, "x".to_owned());
+    large.hold();
+}
+
+#[test]
+fn a_question_of_an_attached_row_or_a_page_is_not_held() {
+    let attached = NewSession {
+        remote_host: Some("far".to_owned()),
+        ..NewSession::at_cwd("/tmp")
+    };
+    let page = NewSession {
+        content: SessionContent::Page,
+        ..NewSession::at_cwd("/tmp")
+    };
+    for (kind, spec, refusal) in [
+        ("a local terminal", NewSession::at_cwd("/tmp"), None),
+        ("an attached row", attached, Some("not presented")),
+        ("a page", page, Some("ask.agent: not available on a page session")),
+    ] {
+        let mut host = Host::desktop();
+        let workspace = host.live.fixture.workspace;
+        let store = host.live.fixture.store_mut().unwrap();
+        let session = store.add_session(workspace, spec).unwrap();
+        host.live.left = store.session(session).unwrap().pane_identity;
+        host.live.session = session;
+        let response = host.ask(|a| (a.pane, a.pane_id) = (Some("left".to_owned()), None));
+        assert_eq!(response.error.as_deref(), refusal, "{kind}");
+        assert_eq!(host.row_question().is_some(), refusal.is_none(), "{kind}");
+    }
+}
+
+#[test]
+fn a_question_stays_in_its_terminal_while_a_connected_machine_shows_the_pane() {
+    let mut host = Host::desktop();
+    let (serial, viewer) = host.viewer(&SUPPORTED_KINDS);
+    let shows = |host: &mut Host, panes: &[Uuid]| {
+        let panes: Vec<String> = panes.iter().map(|pane| wire(*pane)).collect();
+        let report = json!({"kind": VIEW_REPORT_KIND, "view": {"panes": panes, "inUse": false}});
+        host.line(serial, &viewer, &report);
+    };
+    let pane = host.live.left;
+    shows(&mut host, &[pane]);
+    assert_eq!(host.ask(|_| {}), failure("not presented"));
+    shows(&mut host, &[]);
+    let (id, _) = host.hold();
+    host.sweep();
+    assert_eq!(host.state(&id), "pending");
+    shows(&mut host, &[pane]);
+    host.sweep();
+    assert_eq!(host.state(&id), "cancelled");
+}
+
+#[test]
 fn a_host_that_holds_none_refuses_the_question_and_does_not_serve_the_phone() {
     let mut live = origin(0);
     let (session, pane) = (wire(live.session), wire(live.left));
@@ -345,26 +420,53 @@ fn a_question_of_one_window_is_unknown_in_another() {
     assert!(!result(&mut host, other).ok);
 }
 
-/// Upstream's five `PaneEnd` cases: the hold of a pane goes back when the pane ends or its program is replaced, and the
-/// hold of the other pane stays.
+/// Upstream's five `PaneEnd` cases: which of the two panes gives its question back.
 #[test]
-fn a_pane_that_ends_hands_back_its_own_question() {
-    let split_on = |a: &mut Args| a.mode = Some("on".to_owned());
-    let split_off = |a: &mut Args| a.mode = Some("off".to_owned());
-    for in_split in [false, true] {
+fn a_pane_that_ends_or_restarts_hands_back_only_its_own_question() {
+    type End = fn(&mut AppStore, Uuid);
+    let cases: [(&str, End, [bool; 2]); 5] = [
+        ("close the split", AppStore::close_split, [false, true]),
+        (
+            "restart the split",
+            |store, id| store.clear_pane_owned_state(id, StatusPane::Right),
+            [false, true],
+        ),
+        (
+            "restart the primary",
+            |store, id| store.clear_pane_owned_state(id, StatusPane::Left),
+            [true, false],
+        ),
+        (
+            "promote the split",
+            |store, id| {
+                let split = store.session(id).unwrap().split_pane_identity.unwrap();
+                let slot = store.session_mut(id).unwrap().pane_slot_mut(StatusPane::Right);
+                slot.replace(Box::new(FakeSurface::new(wire(split))));
+                assert_eq!(store.close_primary_pane(id), PrimaryPaneExit::Promoted);
+            },
+            [true, false],
+        ),
+        (
+            "respawn the primary",
+            |store, id| {
+                store.add_companion(id, CompanionOptions::default(), "/tmp").unwrap();
+                assert_eq!(store.close_primary_pane(id), PrimaryPaneExit::Respawned);
+            },
+            [true, true],
+        ),
+    ];
+    for (name, end, ended) in cases {
         let mut host = Host::desktop();
-        host.session(SessionCmd::Split, split_on);
+        host.session(SessionCmd::Split, |a| a.mode = Some("on".to_owned()));
         let session = host.live.session;
         let split = host.live.fixture.store().session(session).unwrap().split_pane_identity;
-        if in_split {
-            host.live.left = split.unwrap();
-        }
-        let (id, _) = host.hold();
-        host.session(SessionCmd::Split, split_off);
-        host.live.fixture.store_mut().unwrap().close_split(session);
+        let (on_primary, _) = host.hold();
+        host.live.left = split.unwrap();
+        let (on_split, _) = host.hold();
+        end(host.live.fixture.store_mut().unwrap(), session);
         host.commit();
-        let expected = if in_split { "cancelled" } else { "pending" };
-        assert_eq!(host.state(&id), expected, "split {in_split}");
+        let states = [on_primary, on_split].map(|id| host.state(&id) == "cancelled");
+        assert_eq!(states, ended, "{name}");
     }
 }
 
@@ -534,7 +636,7 @@ fn a_headless_origin_without_its_own_terminal_expects_no_client() {
         .store_mut()
         .and_then(|store| store.session_mut(session))
         .unwrap()
-        .pane_slot_mut(crate::model::StatusPane::Left)
+        .pane_slot_mut(StatusPane::Left)
         .replace(Box::new(FakeSurface::new(token).with_realized(false)));
     assert_eq!(host.ask(|_| {}), failure("not presented"));
     host.attached(Some(0));
