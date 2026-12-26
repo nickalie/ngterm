@@ -100,10 +100,9 @@ fn cell(grid_ref: &ffi::GhosttyGridRef) -> Result<GridCell, Error> {
 
 /// The style of the cell at `grid_ref`.
 fn style(grid_ref: &ffi::GhosttyGridRef) -> Result<Style, Error> {
-    // SAFETY: an all-zero `GhosttyStyle` is a valid value (size 0, no colors, no flags), sized right below.
+    // SAFETY: an all-zero `GhosttyStyle` is a valid value (no colors, no flags).
     let mut raw: ffi::GhosttyStyle = unsafe { std::mem::zeroed() };
-    raw.size = std::mem::size_of::<ffi::GhosttyStyle>();
-    // SAFETY: the reference is live (see `cell`); `raw` is a sized out-struct the call fills.
+    // SAFETY: the reference is live (see `cell`); `raw` is an out-struct the call fills.
     Error::check(unsafe { ffi::ghostty_grid_ref_style(grid_ref, &raw mut raw) })?;
     Ok(Style::from_raw(&raw))
 }

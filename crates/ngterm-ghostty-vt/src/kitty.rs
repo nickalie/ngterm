@@ -243,29 +243,28 @@ impl KittyGraphics<'_> {
             return None;
         }
         let u32_of = |data| image_value::<u32>(image, data).unwrap_or(0);
-        let format = image_value::<ffi::GhosttyKittyImageFormat>(image, ffi::GHOSTTY_KITTY_IMAGE_DATA_FORMAT)
+        let format = image_value::<ffi::GhosttyKittyImageFormat>(image, ffi::GHOSTTY_KITTY_GRAPHICS_IMAGE_DATA_FORMAT)
             .and_then(KittyFormat::from_raw)?;
-        let mut pointer: *const u8 = std::ptr::null();
-        // SAFETY: the image handle is live; `DATA_DATA_PTR` writes a `const uint8_t *`, or reports no value while the
-        // payload is pending (leaving null).
-        unsafe {
+        let mut pixels = crate::library_string(&[]);
+        // SAFETY: the image handle is live; `DATA_PIXELS` writes a `GhosttyString`, or reports no value while the
+        // payload is pending.
+        let arrived = unsafe {
             ffi::ghostty_kitty_graphics_image_get(
                 image,
-                ffi::GHOSTTY_KITTY_IMAGE_DATA_DATA_PTR,
-                (&raw mut pointer).cast(),
+                ffi::GHOSTTY_KITTY_GRAPHICS_IMAGE_DATA_PIXELS,
+                (&raw mut pixels).cast(),
             )
-        };
-        let len = image_value::<usize>(image, ffi::GHOSTTY_KITTY_IMAGE_DATA_DATA_LEN).unwrap_or(0);
+        } == ffi::GHOSTTY_SUCCESS;
         Some(KittyImage {
-            id: u32_of(ffi::GHOSTTY_KITTY_IMAGE_DATA_ID),
-            number: u32_of(ffi::GHOSTTY_KITTY_IMAGE_DATA_NUMBER),
-            width: u32_of(ffi::GHOSTTY_KITTY_IMAGE_DATA_WIDTH),
-            height: u32_of(ffi::GHOSTTY_KITTY_IMAGE_DATA_HEIGHT),
+            id: u32_of(ffi::GHOSTTY_KITTY_GRAPHICS_IMAGE_DATA_ID),
+            number: u32_of(ffi::GHOSTTY_KITTY_GRAPHICS_IMAGE_DATA_NUMBER),
+            width: u32_of(ffi::GHOSTTY_KITTY_GRAPHICS_IMAGE_DATA_WIDTH),
+            height: u32_of(ffi::GHOSTTY_KITTY_GRAPHICS_IMAGE_DATA_HEIGHT),
             format,
-            generation: image_value::<u64>(image, ffi::GHOSTTY_KITTY_IMAGE_DATA_GENERATION).unwrap_or(0),
-            // SAFETY: `DATA_PTR` points at `DATA_LEN` bytes owned by the storage, valid while the terminal is not
-            // mutated, which the borrow of `self` (and so of the terminal) guarantees for `'_`.
-            pixels: (!pointer.is_null()).then(|| unsafe { crate::raw_slice(pointer, len) }),
+            generation: image_value::<u64>(image, ffi::GHOSTTY_KITTY_GRAPHICS_IMAGE_DATA_GENERATION).unwrap_or(0),
+            // SAFETY: the string points at bytes owned by the storage, valid while the terminal is not mutated, which
+            // the borrow of `self` (and so of the terminal) guarantees for `'_`.
+            pixels: arrived.then(|| unsafe { crate::string_bytes(pixels) }),
         })
     }
 

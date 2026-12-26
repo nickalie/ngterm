@@ -163,3 +163,19 @@ fn kitty_placement_generation_changes_only_with_the_resolved_list() {
     assert_ne!(state.image_placements_generation(), scrolled);
     assert!(images(&mut state).is_empty());
 }
+
+#[test]
+fn an_image_layer_the_wrapper_does_not_know_is_an_error() {
+    use super::layer_from_raw;
+    use crate::ffi;
+    for (raw, layer) in [
+        (ffi::GHOSTTY_IMAGE_LAYER_BELOW_BACKGROUND, KittyLayer::BelowBackground),
+        (ffi::GHOSTTY_IMAGE_LAYER_BELOW_TEXT, KittyLayer::BelowText),
+        (ffi::GHOSTTY_IMAGE_LAYER_ABOVE_TEXT, KittyLayer::AboveText),
+    ] {
+        assert_eq!(layer_from_raw(raw), Ok(layer));
+    }
+    for unknown in [3, ffi::GHOSTTY_IMAGE_LAYER_MAX_VALUE] {
+        assert_eq!(layer_from_raw(unknown), Err(Error::Unsupported));
+    }
+}

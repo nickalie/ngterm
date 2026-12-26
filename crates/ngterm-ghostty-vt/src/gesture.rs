@@ -424,7 +424,7 @@ mod tests {
             .unwrap();
         let line = gesture.apply(&mut terminal, &press(5, 0, 200 * MS), None).unwrap();
         assert_eq!(gesture.state(&terminal).click_count, 3);
-        assert_eq!(xs(line), Some((0, 12)));
+        assert_eq!(xs(line), Some((0, 19)), "the whole row, as Ghostty selects it");
         // a press long after starts over
         gesture
             .apply(&mut terminal, &GestureInput::Release(None), None)

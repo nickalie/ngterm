@@ -32,35 +32,35 @@ impl Format {
 }
 
 bitflags! {
-    /// The terminal state [`Format::Vt`] output carries besides the cells (`GhosttyFormatterTerminalExtra` and its
-    /// `GhosttyFormatterScreenExtra`). [`Format::Plain`] ignores them all; [`Format::Html`] takes only
-    /// [`Self::PALETTE`], as a `<style>` block of CSS variables (`--vt-palette-N`) ahead of the content.
+    /// The terminal state [`Format::Vt`] output carries besides the cells (`GhosttyFormatterExtras`).
+    /// [`Format::Plain`] ignores them all; [`Format::Html`] takes only [`Self::PALETTE`], as a `<style>` block of CSS
+    /// variables (`--vt-palette-N`) ahead of the content.
     #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Hash)]
-    pub struct FormatExtras: u16 {
+    pub struct FormatExtras: ffi::GhosttyFormatterExtras {
         /// The palette, as OSC 4 (in HTML, as CSS variables).
-        const PALETTE = 1;
+        const PALETTE = ffi::GHOSTTY_FORMATTER_EXTRA_PALETTE;
         /// The modes that differ from their defaults, as `CSI h` and `CSI l`.
-        const MODES = 1 << 1;
+        const MODES = ffi::GHOSTTY_FORMATTER_EXTRA_MODES;
         /// The scrolling region, as DECSTBM and DECSLRM.
-        const SCROLLING_REGION = 1 << 2;
+        const SCROLLING_REGION = ffi::GHOSTTY_FORMATTER_EXTRA_SCROLLING_REGION;
         /// The tab stops, all cleared and then set one by one.
-        const TABSTOPS = 1 << 3;
+        const TABSTOPS = ffi::GHOSTTY_FORMATTER_EXTRA_TABSTOPS;
         /// The working directory, as OSC 7.
-        const PWD = 1 << 4;
+        const PWD = ffi::GHOSTTY_FORMATTER_EXTRA_PWD;
         /// The keyboard modes, such as modifyOtherKeys.
-        const KEYBOARD = 1 << 5;
+        const KEYBOARD = ffi::GHOSTTY_FORMATTER_EXTRA_KEYBOARD;
         /// The cursor position, as CUP.
-        const CURSOR = 1 << 6;
+        const CURSOR = ffi::GHOSTTY_FORMATTER_EXTRA_CURSOR;
         /// The cursor's current SGR style.
-        const STYLE = 1 << 7;
+        const STYLE = ffi::GHOSTTY_FORMATTER_EXTRA_STYLE;
         /// The cursor's open hyperlink, as OSC 8. Cell hyperlinks are always included in VT output.
-        const HYPERLINK = 1 << 8;
+        const HYPERLINK = ffi::GHOSTTY_FORMATTER_EXTRA_HYPERLINK;
         /// Character protection, as DECSCA.
-        const PROTECTION = 1 << 9;
+        const PROTECTION = ffi::GHOSTTY_FORMATTER_EXTRA_PROTECTION;
         /// The Kitty keyboard protocol state, as `CSI > u` and `CSI = u`.
-        const KITTY_KEYBOARD = 1 << 10;
+        const KITTY_KEYBOARD = ffi::GHOSTTY_FORMATTER_EXTRA_KITTY_KEYBOARD;
         /// The character set designations and invocations.
-        const CHARSETS = 1 << 11;
+        const CHARSETS = ffi::GHOSTTY_FORMATTER_EXTRA_CHARSETS;
         /// Every screen-level extra: the cursor and what it carries.
         const SCREEN = Self::CURSOR.bits()
             | Self::STYLE.bits()
@@ -114,22 +114,14 @@ impl Terminal {
         let Some(selection) = self.region(region)? else {
             return Ok(None);
         };
-        let raw_options = ffi::GhosttyFormatterTerminalOptions {
-            size: std::mem::size_of::<ffi::GhosttyFormatterTerminalOptions>(),
-            emit: options.format.raw(),
-            unwrap: options.unwrap,
-            trim: options.trim,
-            extra: extras(options.extras),
-            selection: &raw const selection,
-        };
         let mut formatter: ffi::GhosttyFormatter = std::ptr::null_mut();
         // SAFETY: the terminal is live and borrowed mutably for the whole call, which frees the formatter (its
-        // borrower) before returning; the selection is a fresh snapshot of this terminal; `formatter` is a valid
-        // out-pointer.
+        // borrower) before returning; `formatter` is a valid out-pointer.
         Error::check(unsafe {
-            ffi::ghostty_formatter_terminal_new(std::ptr::null(), &raw mut formatter, self.as_raw(), raw_options)
+            ffi::ghostty_formatter_terminal_new(std::ptr::null(), &raw mut formatter, self.as_raw())
         })?;
         let formatter = Handle::new(formatter, ffi::ghostty_formatter_free)?;
+        configure(&formatter, options, &selection)?;
         let mut ptr: *mut u8 = std::ptr::null_mut();
         let mut len = 0;
         // SAFETY: the formatter is live and its terminal unchanged; the out-pointers are valid.
@@ -171,25 +163,29 @@ impl Terminal {
     }
 }
 
-fn extras(extras: FormatExtras) -> ffi::GhosttyFormatterTerminalExtra {
-    ffi::GhosttyFormatterTerminalExtra {
-        size: std::mem::size_of::<ffi::GhosttyFormatterTerminalExtra>(),
-        palette: extras.contains(FormatExtras::PALETTE),
-        modes: extras.contains(FormatExtras::MODES),
-        scrolling_region: extras.contains(FormatExtras::SCROLLING_REGION),
-        tabstops: extras.contains(FormatExtras::TABSTOPS),
-        pwd: extras.contains(FormatExtras::PWD),
-        keyboard: extras.contains(FormatExtras::KEYBOARD),
-        screen: ffi::GhosttyFormatterScreenExtra {
-            size: std::mem::size_of::<ffi::GhosttyFormatterScreenExtra>(),
-            cursor: extras.contains(FormatExtras::CURSOR),
-            style: extras.contains(FormatExtras::STYLE),
-            hyperlink: extras.contains(FormatExtras::HYPERLINK),
-            protection: extras.contains(FormatExtras::PROTECTION),
-            kitty_keyboard: extras.contains(FormatExtras::KITTY_KEYBOARD),
-            charsets: extras.contains(FormatExtras::CHARSETS),
-        },
+/// Set every option of a new formatter, whose own defaults (plain text, trimmed) are not [`FormatOptions`]'s.
+fn configure(
+    formatter: &Handle<ffi::GhosttyFormatterImpl>,
+    options: FormatOptions,
+    selection: &ffi::GhosttySelection,
+) -> Result<(), Error> {
+    let (emit, extras) = (options.format.raw(), options.extras.bits());
+    let values: [(ffi::GhosttyFormatterOption, *const std::ffi::c_void); 5] = [
+        (ffi::GHOSTTY_FORMATTER_OPT_EMIT, (&raw const emit).cast()),
+        (ffi::GHOSTTY_FORMATTER_OPT_UNWRAP, (&raw const options.unwrap).cast()),
+        (ffi::GHOSTTY_FORMATTER_OPT_TRIM, (&raw const options.trim).cast()),
+        (
+            ffi::GHOSTTY_FORMATTER_OPT_SELECTION,
+            std::ptr::from_ref(selection).cast(),
+        ),
+        (ffi::GHOSTTY_FORMATTER_OPT_EXTRAS, (&raw const extras).cast()),
+    ];
+    for (option, value) in values {
+        // SAFETY: the formatter is live; each value is live, has the type its option documents and is copied during
+        // the call; the selection is a snapshot of the formatter's terminal, which nothing has changed since.
+        Error::check(unsafe { ffi::ghostty_formatter_set(formatter.ptr(), option, value) })?;
     }
+    Ok(())
 }
 
 #[cfg(test)]
@@ -433,6 +429,42 @@ mod tests {
         terminal.vt_write(b"one");
         let output = text(&mut terminal, Region::Screen, FormatOptions { trim: false, ..VT }).unwrap();
         assert_eq!(output, format!("one{}", "\r\n".repeat(499)));
+    }
+
+    #[test]
+    fn trailing_blanks_stay_unless_the_caller_trims_them() {
+        let mut terminal = Terminal::new(10, 2).unwrap();
+        terminal.vt_write(b"ab  ");
+        for (format, untrimmed) in [
+            (Format::Plain, "ab  "),
+            (Format::Vt, "ab  \r\n"),
+            (
+                Format::Html,
+                "<div style=\"font-family: monospace; white-space: pre;\">ab  </div>",
+            ),
+        ] {
+            let options = FormatOptions { format, ..PLAIN };
+            assert_eq!(text(&mut terminal, Region::Viewport, options).unwrap(), untrimmed);
+        }
+        let trimmed = FormatOptions { trim: true, ..PLAIN };
+        assert_eq!(text(&mut terminal, Region::Viewport, trimmed).unwrap(), "ab");
+    }
+
+    #[test]
+    fn html_links_only_to_a_safe_scheme() {
+        for (target, linked) in [("https://example.com/a", true), ("javascript:alert(1)", false)] {
+            let mut terminal = Terminal::new(20, 1).unwrap();
+            terminal.vt_write(format!("\x1b]8;;{target}\x1b\\label\x1b]8;;\x1b\\").as_bytes());
+            let options = FormatOptions {
+                format: Format::Html,
+                ..PLAIN
+            };
+            let html = text(&mut terminal, Region::Viewport, options).unwrap();
+            assert!(html.contains("label"), "{html}");
+            let link = if linked { target } else { "#" };
+            assert!(html.contains(&format!("<a href=\"{link}\">label</a>")), "{html}");
+            assert_eq!(html.contains(target), linked, "{html}");
+        }
     }
 
     fn assert_cells_match(source: &Terminal, target: &Terminal) {

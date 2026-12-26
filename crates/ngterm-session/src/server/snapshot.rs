@@ -483,6 +483,23 @@ mod tests {
     }
 
     #[test]
+    fn a_full_row_keeps_its_pending_wrap() {
+        let full = "f".repeat(usize::from(COLS));
+        let mut session = tracked();
+        session.vt_write(full.as_bytes());
+        let mut client = client(&snapshot(&mut session));
+        client.vt_write(b"!");
+        assert_eq!(client.cursor(), (1, 1));
+        assert_eq!(plain(&mut client, Region::Screen), format!("{full}\n!"));
+        for (alternate, wrapping) in SCREENS_AND_AUTOWRAP {
+            assert_rows_come_back(&full, alternate, wrapping, false);
+            assert_rows_come_back(&format!("above\r\n\x1b[31m{full}"), alternate, wrapping, false);
+            // full up to the right margin (DECLRMM, DECSLRM), not to the last column
+            assert_rows_come_back("\x1b[?69h\x1b[3;6s\x1b[2;3Hfull", alternate, wrapping, false);
+        }
+    }
+
+    #[test]
     fn a_wrapped_row_whose_continuation_was_erased_keeps_its_rows() {
         let cols = usize::from(COLS);
         let contents = [
