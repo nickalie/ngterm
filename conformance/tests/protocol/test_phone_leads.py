@@ -11,18 +11,16 @@ from typing import Any
 import pytest
 from agterm_conformance.match import assert_ok, find_session
 from agterm_conformance.plugin import Ctl
+from agterm_conformance.ported_ahead import ported_ahead
 from agterm_conformance.remote_origin import headless_program, launch_headless, show_another, ssh_bound_request
 from agterm_conformance.wait import frames_before_context, wait_frame
 
-pytestmark = [
-    pytest.mark.since("0.46.0"),
-    pytest.mark.requires(
-        "live-sessions",
-        "live-any-shell",
-        any=True,
-        reason="needs panes in live sessions, which upstream creates only for a zsh or fish login shell",
-    ),
-]
+pytestmark = pytest.mark.requires(
+    "live-sessions",
+    "live-any-shell",
+    any=True,
+    reason="needs panes in live sessions, which upstream creates only for a zsh or fish login shell",
+)
 
 PRESENTATION_VERSION = 1
 OVER_SSH = 30.0
@@ -97,6 +95,7 @@ def _report(stream, gen: int, leaders: list[str]) -> None:
     wait_frame(stream.read, "ack", stream.send)
 
 
+@pytest.mark.since("0.46.0")
 @pytest.mark.covers("live.present", streams=("live.present",))
 def test_a_pane_that_a_phone_leads_names_the_phone(live):
     with _followed_session(live) as (sid, pane):
@@ -123,6 +122,7 @@ def test_a_pane_that_a_phone_leads_names_the_phone(live):
                 assert "device" not in _left(live.tree(), sid)
 
 
+@pytest.mark.since("0.46.0")
 @pytest.mark.parametrize("device", ["toaster", "iPhone", ""])
 @pytest.mark.covers("live.present", streams=("live.present",))
 def test_a_leader_with_an_unknown_device_name_leads_with_no_name(live, device):
@@ -140,6 +140,7 @@ def test_a_leader_with_an_unknown_device_name_leads_with_no_name(live, device):
             assert "lead.device" not in {frame["kind"] for frame in frames}, frames
 
 
+@pytest.mark.since("0.46.0")
 @pytest.mark.requires("desktop-origin", reason="the phone's stream and the other client reach the origin app itself")
 @pytest.mark.requires("posix-command-line", reason="the remote origin's sshd is POSIX only")
 @pytest.mark.covers("live.present", streams=("live.present",))
@@ -163,6 +164,7 @@ def test_an_attached_row_names_the_phone_that_leads_its_pane_at_the_origin(remot
     assert_ok(origin.request("session.close", sid))
 
 
+@pytest.mark.since("0.46.0")
 @pytest.mark.requires("desktop-origin", reason="a headless origin has no window to keep an overlay or a pick in")
 @pytest.mark.covers("live.present", "ask.open", "pick.open", "session.overlay.open", streams=("live.present",))
 def test_a_viewer_that_takes_only_asks_gets_the_ask_and_no_overlay_or_pick(live):
@@ -192,6 +194,7 @@ def _ask_frames(stream, live: Ctl, sid: str, fence: str) -> list[dict[str, Any]]
     return [frame for frame in frames_before_context(stream, fence) if frame["kind"].startswith("ask.")]
 
 
+@pytest.mark.since("0.46.0")
 @pytest.mark.requires("desktop-origin", reason="a headless origin has no window for an ask to come home to")
 @pytest.mark.covers("live.present", "ask.open", "ask.result", "pick.open", "field:tree.session.ask",
                     "field:tree.session.pick", streams=("live.present",))
@@ -219,6 +222,7 @@ def test_an_open_ask_moves_to_the_phone_and_comes_home_when_its_link_breaks_and_
         assert_ok(live.request("pick.cancel", pick_id))
 
 
+@pytest.mark.since("0.46.0")
 @pytest.mark.covers("live.present", "ask.open", "ask.result", streams=("live.present",))
 def test_an_ask_moves_between_two_phones_and_only_the_one_that_holds_it_answers(live):
     with _followed_session(live) as (sid, pane):
@@ -269,7 +273,6 @@ def _lose_page(phone, gen: int, request: dict[str, Any]) -> None:
 
 
 @pytest.mark.since("0.47.0")
-@pytest.mark.requires("desktop-origin", reason="a headless origin has no window to show the page in first")
 @pytest.mark.covers("live.present", "session.overlay.open", "session.overlay.result",
                     "field:tree.session.remoteOverlays", "field:tree.session.htmlOverlays", streams=("live.present",))
 def test_an_open_page_moves_to_the_phone_that_takes_the_lead_and_outlives_it(live):
@@ -292,7 +295,6 @@ def test_an_open_page_moves_to_the_phone_that_takes_the_lead_and_outlives_it(liv
 
 
 @pytest.mark.since("0.47.0")
-@pytest.mark.requires("desktop-origin", reason="a headless origin has no window for the page to come home to")
 @pytest.mark.covers("live.present", "session.overlay.open", "session.overlay.result",
                     "field:tree.session.remoteOverlays", "field:tree.session.htmlOverlays", streams=("live.present",))
 def test_a_page_comes_home_from_the_phone_when_this_machine_leads_again(live):
@@ -340,7 +342,6 @@ def test_a_page_that_the_phone_loses_two_times_before_it_loads_ends(live):
 
 
 @pytest.mark.since("0.47.0")
-@pytest.mark.requires("desktop-origin", reason="a headless origin has no window to keep the page in")
 @pytest.mark.covers("live.present", "session.overlay.open", "field:tree.session.htmlOverlays",
                     streams=("live.present",))
 def test_a_phone_without_the_page_kinds_gets_no_page(live):
@@ -371,6 +372,7 @@ def headless(adapter):
         adapter.stop(instance)
 
 
+@pytest.mark.since("0.46.0")
 @pytest.mark.requires("live-any-shell", reason="ngterm-headless runs every session Live, in any login shell")
 @pytest.mark.covers("live.present", "ask.open", "pick.open", "session.overlay.open", streams=("live.present",))
 def test_a_headless_origin_gives_the_overlay_and_the_pick_to_the_desktop_behind_the_phone(headless):
@@ -470,3 +472,20 @@ def test_a_theme_change_sends_the_look_one_time_and_only_to_the_phone(themed):
             frames = frames_before_context(stream, "after the themes")
             assert "appearance" not in {frame["kind"] for frame in frames}, frames
     assert_ok(themed.request("session.close", sid))
+
+
+test_an_open_page_moves_to_the_phone_that_takes_the_lead_and_outlives_it_below_the_level = ported_ahead(
+    test_an_open_page_moves_to_the_phone_that_takes_the_lead_and_outlives_it
+)
+test_a_page_comes_home_from_the_phone_when_this_machine_leads_again_below_the_level = ported_ahead(
+    test_a_page_comes_home_from_the_phone_when_this_machine_leads_again
+)
+test_a_page_that_the_phone_loses_two_times_before_it_loads_ends_below_the_level = ported_ahead(
+    test_a_page_that_the_phone_loses_two_times_before_it_loads_ends
+)
+test_a_phone_without_the_page_kinds_gets_no_page_below_the_level = ported_ahead(
+    test_a_phone_without_the_page_kinds_gets_no_page
+)
+test_a_headless_origin_moves_a_page_from_the_desktop_to_the_phone_and_holds_it_below_the_level = ported_ahead(
+    test_a_headless_origin_moves_a_page_from_the_desktop_to_the_phone_and_holds_it
+)
