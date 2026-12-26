@@ -12,7 +12,7 @@ use objc2::runtime::{AnyClass, AnyObject};
 use objc2_app_kit::{NSPasteboard, NSPasteboardTypeString};
 use objc2_foundation::{NSArray, NSData, NSString};
 
-use super::MimeFailure;
+use super::{CONCEALED_TYPE, MimeFailure};
 
 // `UTType` lives in UniformTypeIdentifiers, which AppKit loads; link it so the class is there in any binary.
 #[link(name = "UniformTypeIdentifiers", kind = "framework")]
@@ -62,6 +62,10 @@ fn ut_type_class() -> Option<&'static AnyClass> {
 pub fn pasteboard_type(mime: &str) -> Retained<NSString> {
     if mime == "text/plain" {
         return NSString::from_str(&string_type().to_string());
+    }
+    // `UTType` can make up a dynamic type for it, which no clipboard manager knows
+    if mime == CONCEALED_TYPE {
+        return NSString::from_str(mime);
     }
     let identifier = ut_type_class().and_then(|class| {
         let mime = NSString::from_str(mime);
@@ -213,6 +217,10 @@ mod tests {
         assert_eq!(pasteboard_type("text/plain").to_string(), "public.utf8-plain-text");
         assert_eq!(pasteboard_type("text/html").to_string(), "public.html");
         assert_eq!(pasteboard_type("image/png").to_string(), "public.png");
+        assert_eq!(
+            pasteboard_type("org.nspasteboard.ConcealedType").to_string(),
+            "org.nspasteboard.ConcealedType"
+        );
         assert_eq!(mime_of(&NSString::from_str("public.png")).as_deref(), Some("image/png"));
         assert_eq!(
             mime_of(&NSString::from_str("public.utf8-plain-text")).as_deref(),

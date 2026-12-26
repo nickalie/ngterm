@@ -103,10 +103,13 @@ pub(super) fn write_mimes(
     })
 }
 
+/// The mark of nspasteboard.org: a pasteboard type, not a MIME type.
+const CONCEALED_TYPE: &str = "org.nspasteboard.ConcealedType";
+
 /// What asks clipboard managers and histories to keep no copy, by the name each system gives it: KDE's Klipper,
 /// nspasteboard.org's managers, Windows' history and its cloud clipboard.
 const CONCEALED: &[(&str, &[u8])] = if cfg!(target_os = "macos") {
-    &[("org.nspasteboard.ConcealedType", b"")]
+    &[(CONCEALED_TYPE, b"")]
 } else if cfg!(windows) {
     &[
         ("ExcludeClipboardContentFromMonitorProcessing", &[0; 4]),
@@ -117,7 +120,8 @@ const CONCEALED: &[(&str, &[u8])] = if cfg!(target_os = "macos") {
     &[("x-kde-passwordManagerHint", b"secret")]
 };
 
-/// Puts a secret on the system clipboard, marked so that a clipboard history keeps no copy.
+/// Puts a secret on the system clipboard, marked so that a clipboard history keeps no copy. A clipboard that refuses
+/// the mark gets the text without it: the user asked for a copy.
 pub(crate) fn copy_concealed(text: &str, cx: &mut App) {
     let part = |mime: &str, data: &[u8]| ClipboardContent {
         mime: mime.to_owned(),
