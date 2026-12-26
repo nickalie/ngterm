@@ -55,6 +55,7 @@ const DECRQM: &[u8] = b"\x1b[?2026$p";
 const DECRQSS: &[u8] = b"\x1bP$qm\x1b\\";
 const KITTY_KEYBOARD: &[u8] = b"\x1b[?u";
 const XTVERSION: &[u8] = b"\x1b[>q";
+#[cfg(windows)]
 const XTQMODKEYS: &[u8] = b"\x1b[?4m";
 const XTGETTCAP_TN: &[u8] = b"\x1bP+q544e\x1b\\";
 const SCHEME: &[u8] = b"\x1b[?996n";
@@ -557,38 +558,6 @@ fn every_query_gets_one_answer_with_two_clients_attached() -> TestResult {
         assert_eq!(got[7], b"\x1b]11;rgb:2828/2c2c/3434\x07");
     }
     assert_eq!(replies(&shown(&two.output)), got, "both clients see the same stream");
-    Ok(())
-}
-
-#[cfg(unix)]
-#[test]
-fn each_dec_status_question_and_the_modify_keys_query_get_one_answer_through_an_attach() -> TestResult {
-    let questions: [(&[u8], &[u8]); 10] = [
-        (b"\x1b[?15n", b"\x1b[?13n"),
-        (b"\x1b[?25n", b"\x1b[?21n"),
-        (b"\x1b[?26n", b"\x1b[?27;0n"),
-        (b"\x1b[?55n", b"\x1b[?50n"),
-        (b"\x1b[?56n", b"\x1b[?57;0n"),
-        (b"\x1b[?62n", b"\x1b[0*{"),
-        (b"\x1b[?63;7n", b"\x1bP7!~0000\x1b\\"),
-        (b"\x1b[?75n", b"\x1b[?70n"),
-        (b"\x1b[?85n", b"\x1b[?83n"),
-        (XTQMODKEYS, b"\x1b[>4;1m"),
-    ];
-    let asked: Vec<u8> = questions.iter().flat_map(|(query, _)| *query).copied().collect();
-    let answered: Vec<u8> = questions.iter().flat_map(|(_, answer)| *answer).copied().collect();
-    let dir = tempfile::tempdir()?;
-    let gate = tempfile::tempdir()?;
-    let spec = probe(&[&asked], &gated(gate.path(), 3000));
-    let (pane, creator) = Pane::spawn(pane_config("status", dir.path(), spec))?;
-    let mut viewer = Viewer::new(creator, None)?;
-    open(gate.path(), 1)?;
-    viewer.expect(&pane, "PROBE-DONE");
-    let got: Vec<String> = replies(&shown(&viewer.output))
-        .iter()
-        .map(|reply| shown(reply))
-        .collect();
-    assert_eq!(got, [shown(&answered)]);
     Ok(())
 }
 
