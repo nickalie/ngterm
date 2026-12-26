@@ -155,6 +155,20 @@ fn a_zsh_that_gets_more_hangups_while_it_ends_reports_it() -> TestResult {
 fn a_zsh_that_the_user_leaves_reports_no_hangup() -> TestResult {
     let Some(zsh) = zsh() else { return Ok(()) };
     let integration = integration()?;
+    // Ctrl-C ends a job, then zsh runs the trap of the user
+    for (rc, typed) in [
+        ("trap 'exit 1' INT", "sh -c 'echo RUNS; exec sleep 60'\r"),
+        ("trap 'exit 1' INT", "sh -c 'echo RUNS; exec sleep 60' | cat\r"),
+        ("trap 'exit 1' INT", "echo RUNS; while :; do sleep 0.2; done\r"),
+        ("TRAPINT() { exit 1 }", "sh -c 'echo RUNS; exec sleep 60'\r"),
+    ] {
+        let home = tempfile::tempdir()?;
+        let pane = start(&zsh, &integration, home.path(), rc, None)?;
+        pane.write(typed.as_bytes())?;
+        support::wait_frame(&pane, |frame| frame.lines().iter().any(|line| line.trim() == "RUNS"));
+        pane.write(b"\x03")?;
+        assert!(!hung_up(&pane), "{rc:?} {typed:?}");
+    }
     for typed in [
         "exit 1\r",
         "false; exit\r",
