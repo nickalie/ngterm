@@ -5,10 +5,11 @@
 //!
 //! The page shows only with [`FLAG`] in the environment, until an app that reads the code is released.
 
+use std::path::Path;
 use std::rc::Rc;
 use std::time::Duration;
 
-use gpui_kit::{App, AppContext as _, AsyncApp, Context, Entity, Global, WeakEntity};
+use gpui_kit::{App, AsyncApp, Context, Global, WeakEntity};
 use ngterm_core::host_activity::IDLE_CHOICES;
 use ngterm_core::paths::Env;
 use ngterm_core::phones::desk::{Endpoint, Outcome, PhoneDesk, Route};
@@ -23,7 +24,7 @@ use crate::folder_chooser::FolderRequest;
 const FLAG: &str = "NGTERM_PHONES_PAGE";
 /// Each key in the port field is an edit, and a probe of each would dial ports that the user did not mean.
 const SETTLE: Duration = Duration::from_millis(400);
-/// The time between two looks at a code's state.
+/// The time between two looks at a code's state, and between two tries to remove it.
 const POLL: Duration = Duration::from_secs(1);
 
 /// The app's one desk: its codes outlive the popup when their removal fails, until the quit removes them.
@@ -32,7 +33,7 @@ struct Installed(PhoneDesk);
 impl Global for Installed {}
 
 /// Makes the page available when `env` asks for it.
-pub fn install(env: &dyn Env, bundled_cli: Option<&std::path::Path>, cx: &mut App) {
+pub fn install(env: &dyn Env, bundled_cli: Option<&Path>, cx: &mut App) {
     if env.var(FLAG).is_some_and(|value| value == "1") {
         let desk = PhoneDesk::bundling(HostIdentity::current(env), bundled_cli);
         cx.set_global(Installed(desk));
@@ -61,8 +62,18 @@ pub struct Shown {
     pub problem: Option<String>,
     /// Where no ssh server answered.
     pub unanswered: Option<Endpoint>,
-    /// The last failure or warning.
+    /// What the last read of the keys file found wrong: the file itself, or a code that could not be removed.
+    pub trouble: Vec<String>,
+    /// The failure or warning of the last Remove.
     pub note: Option<String>,
+}
+
+impl Shown {
+    fn notes(&self) -> Option<String> {
+        let note = self.note.iter().filter(|note| !self.trouble.contains(note));
+        let notes: Vec<&str> = self.trouble.iter().chain(note).map(String::as_str).collect();
+        (!notes.is_empty()).then(|| notes.join(" "))
+    }
 }
 
 /// What the page's own buttons do.
@@ -121,6 +132,7 @@ pub struct Phones {
     clock: Clock,
     server: PairingSshd,
     shown: Shown,
+    reads: u64,
     checks: u64,
     adding: Option<AddPhone>,
     /// Counts the codes asked for and the closes: a result for an older count is late.
@@ -130,20 +142,14 @@ pub struct Phones {
 impl Phones {
     pub fn new(desk: PhoneDesk, clock: Clock, cx: &mut Context<Self>) -> Self {
         // the popup goes with the dialog: its code must not stay
-        cx.on_release(|phones, cx| {
-            if let Some(invite) = phones.adding.take().and_then(|adding| adding.live) {
-                let desk = phones.desk.clone();
-                cx.background_executor()
-                    .spawn(async move { drop(desk.cancel(&invite)) })
-                    .detach();
-            }
-        })
-        .detach();
+        let page = cx.weak_entity();
+        cx.on_release(move |phones, cx| phones.retire(page, cx)).detach();
         Self {
             desk,
             clock,
             server: PairingSshd::default(),
             shown: Shown::default(),
+            reads: 0,
             checks: 0,
             adding: None,
             attempt: 0,
@@ -166,12 +172,11 @@ impl Phones {
         (invite.expires - (self.clock)()).max(0)
     }
 
-    /// Takes the ssh server that the settings hold: its problem shows at once, and it is probed when no newer edit
+    /// Takes the ssh server that the settings hold: its problem shows first, and it is probed when no newer edit
     /// follows.
     pub fn select(&mut self, server: PairingSshd, cx: &mut Context<Self>) {
         self.server = server;
         self.shown.unanswered = None;
-        self.shown.problem = self.desk.route(&self.server).err();
         self.check(Some(SETTLE), cx);
         cx.notify();
     }
@@ -182,16 +187,64 @@ impl Phones {
     }
 
     fn check(&mut self, delay: Option<Duration>, cx: &mut Context<Self>) {
+        // the file is read at once; the ssh server can take seconds to not answer
+        self.read(cx);
+        self.probe(delay, cx);
+    }
+
+    /// Reads the keys file, and again while a code that could not be removed is valid.
+    fn read(&mut self, cx: &mut Context<Self>) {
+        self.reads += 1;
+        let mine = self.reads;
+        let (desk, now) = (self.desk.clone(), (self.clock)());
+        cx.spawn(async move |phones, cx| {
+            let (listed, unremoved) = cx
+                .background_executor()
+                .spawn(async move { (desk.phones(), desk.unremoved(now)) })
+                .await;
+            let again = unremoved.is_some();
+            let _ = phones.update(cx, |phones, cx| {
+                if phones.reads == mine {
+                    phones.list(listed, unremoved);
+                    cx.notify();
+                }
+            });
+            if !again {
+                return;
+            }
+            cx.background_executor().timer(POLL).await;
+            if phones.read_with(cx, |phones, _| phones.reads == mine).unwrap_or(false) {
+                let _ = phones.update(cx, Self::read);
+            }
+        })
+        .detach();
+    }
+
+    fn list(&mut self, listed: Result<Vec<AuthorizedPhone>, String>, unremoved: Option<String>) {
+        let unread = match listed {
+            Ok(listed) => {
+                self.shown.phones = Some(listed);
+                None
+            }
+            Err(failure) => Some(failure),
+        };
+        let trouble = [unread, unremoved].into_iter().flatten();
+        self.shown.trouble = trouble.map(|failure| sentence(&failure)).collect();
+    }
+
+    fn probe(&mut self, delay: Option<Duration>, cx: &mut Context<Self>) {
         self.checks += 1;
         let mine = self.checks;
         let (desk, server) = (self.desk.clone(), self.server.clone());
         cx.spawn(async move |phones, cx| {
-            // the file is read at once; the ssh server can take seconds to not answer
-            let reading = desk.clone();
-            let listed = cx.background_executor().spawn(async move { reading.phones() }).await;
+            let (routing, picked) = (desk.clone(), server.clone());
+            let problem = cx
+                .background_executor()
+                .spawn(async move { routing.route(&picked).err() })
+                .await;
             let _ = phones.update(cx, |phones, cx| {
                 if phones.checks == mine {
-                    phones.list(listed);
+                    phones.shown.problem = problem;
                     cx.notify();
                 }
             });
@@ -212,13 +265,6 @@ impl Phones {
             });
         })
         .detach();
-    }
-
-    fn list(&mut self, listed: Result<Vec<AuthorizedPhone>, String>) {
-        match listed {
-            Ok(listed) => self.shown.phones = Some(listed),
-            Err(failure) => self.shown.note = Some(sentence(&failure)),
-        }
     }
 
     /// Runs what one of the page's buttons does.
@@ -245,26 +291,18 @@ impl Phones {
 
     /// Opens the Add Phone dialog, which shows a code for the first address.
     fn add(&mut self, cx: &mut Context<Self>) {
-        let route = match self.desk.route(&self.server) {
-            Ok(route) => route,
-            Err(problem) => {
-                self.shown.problem = Some(problem);
-                cx.notify();
-                return;
-            }
-        };
+        // assistive technology can press the button behind the dialog, whose code must keep its owner
+        if self.adding.is_some() {
+            return;
+        }
         self.attempt += 1;
         let mine = self.attempt;
-        self.adding = Some(AddPhone {
-            route: route.clone(),
-            addresses: Vec::new(),
-            address: 0,
-            port: 22,
-            step: Step::Preparing,
-            live: None,
-        });
-        cx.notify();
+        let (desk, server) = (self.desk.clone(), self.server.clone());
         cx.spawn(async move |phones, cx| {
+            let route = cx.background_executor().spawn(async move { desk.route(&server) }).await;
+            let Ok(Some(route)) = phones.update(cx, |phones, cx| phones.open(route, mine, cx)) else {
+                return;
+            };
             let (addresses, port) = cx
                 .background_executor()
                 .spawn(async move { PhoneDesk::endpoints(&route) })
@@ -280,6 +318,24 @@ impl Phones {
             });
         })
         .detach();
+    }
+
+    /// Shows the dialog over `route` for attempt `mine`.
+    fn open(&mut self, route: Result<Route, String>, mine: u64, cx: &mut Context<Self>) -> Option<Route> {
+        if self.attempt != mine {
+            return None;
+        }
+        cx.notify();
+        let route = route.map_err(|problem| self.shown.problem = Some(problem)).ok()?;
+        self.adding = Some(AddPhone {
+            route: route.clone(),
+            addresses: Vec::new(),
+            address: 0,
+            port: 22,
+            step: Step::Preparing,
+            live: None,
+        });
+        Some(route)
     }
 
     /// Shows a code for address `index` in place of the one shown.
@@ -340,7 +396,7 @@ impl Phones {
             if shown.unwrap_or(false) {
                 follow(phones, desk, invite, mine, cx).await;
             } else {
-                note_failure(&phones, cancel(&desk, invite, cx).await, cx);
+                remove_code(desk, invite, clock, phones, cx).await;
             }
         })
         .detach();
@@ -354,8 +410,8 @@ impl Phones {
         mine: u64,
         cx: &mut Context<Self>,
     ) -> bool {
+        self.read(cx);
         if let Err(failure) = removed {
-            self.note(&failure, cx);
             self.step(Step::Refused(failure), mine, cx);
             return false;
         }
@@ -376,23 +432,19 @@ impl Phones {
         }
     }
 
-    fn note(&mut self, failure: &str, cx: &mut Context<Self>) {
-        self.shown.note = Some(sentence(failure));
-        cx.notify();
-    }
-
     /// Closes the dialog and removes its code.
     pub fn close(&mut self, cx: &mut Context<Self>) {
         self.attempt += 1;
-        let live = self.adding.take().and_then(|adding| adding.live);
         cx.notify();
-        if let Some(invite) = live {
-            let desk = self.desk.clone();
-            cx.spawn(async move |phones, cx| {
-                let removed = cancel(&desk, invite, cx).await;
-                note_failure(&phones, removed, cx);
-            })
-            .detach();
+        self.retire(cx.weak_entity(), cx);
+    }
+
+    /// Ends the dialog with its code; `page` reads the keys file after it.
+    fn retire(&mut self, page: WeakEntity<Self>, cx: &mut App) {
+        if let Some(invite) = self.adding.take().and_then(|adding| adding.live) {
+            let (desk, clock) = (self.desk.clone(), Rc::clone(&self.clock));
+            cx.spawn(async move |cx| remove_code(desk, invite, clock, page, cx).await)
+                .detach();
         }
     }
 }
@@ -404,10 +456,22 @@ async fn cancel(desk: &PhoneDesk, invite: PairingInvite, cx: &AsyncApp) -> Resul
         .await
 }
 
-/// The page keeps a failure that the dialog can no longer show.
-fn note_failure(phones: &WeakEntity<Phones>, removed: Result<(), String>, cx: &mut AsyncApp) {
-    if let Err(failure) = removed {
-        let _ = phones.update(cx, |phones, cx| phones.note(&failure, cx));
+/// Removes a code that no dialog shows, with more tries until it expires. `phones` reads the keys file after each: it
+/// tells of a code that stays, and a phone can have used the code first.
+async fn remove_code(
+    desk: PhoneDesk,
+    invite: PairingInvite,
+    clock: Clock,
+    phones: WeakEntity<Phones>,
+    cx: &mut AsyncApp,
+) {
+    loop {
+        let removed = cancel(&desk, invite.clone(), cx).await;
+        let _ = phones.update(cx, Phones::read);
+        if removed.is_ok() || clock() >= invite.expires {
+            return;
+        }
+        cx.background_executor().timer(POLL).await;
     }
 }
 
@@ -512,7 +576,7 @@ pub fn sections(snapshot: &Snapshot, shown: &Shown) -> Vec<Section> {
     }
     sections.extend([
         Section::new("Phones", phones(shown)),
-        Section::new("Non-standard ssh server", ssh_server(snapshot, &server, shown)),
+        Section::new("Non-standard ssh server", ssh_server(&server, shown)),
         Section::new(
             "Appearance",
             vec![
@@ -565,8 +629,8 @@ fn phones(shown: &Shown) -> Vec<Item> {
         )
         .enabled(shown.problem.is_none()),
     );
-    if let Some(note) = &shown.note {
-        items.push(Item::problem("settings-phones-note", note.clone()));
+    if let Some(notes) = shown.notes() {
+        items.push(Item::problem("settings-phones-note", notes));
     }
     items.push(Item::hint(
         "settings-phones-remove-hint",
@@ -575,7 +639,7 @@ fn phones(shown: &Shown) -> Vec<Item> {
     items
 }
 
-fn ssh_server(snapshot: &Snapshot, server: &PairingSshd, shown: &Shown) -> Vec<Item> {
+fn ssh_server(server: &PairingSshd, shown: &Shown) -> Vec<Item> {
     let mut items = vec![
         toggle(
             "settings-phones-sshd-enabled",
@@ -603,7 +667,6 @@ fn ssh_server(snapshot: &Snapshot, server: &PairingSshd, shown: &Shown) -> Vec<I
                 change: |path| SettingsChange::PairingSshd(PairingSshdChange::Program(path)),
                 directories: PROGRAM_DIRECTORIES,
             },
-            snapshot,
         )
         .help("The sshd that serves the port phones dial"),
         file_row(
@@ -617,7 +680,6 @@ fn ssh_server(snapshot: &Snapshot, server: &PairingSshd, shown: &Shown) -> Vec<I
                 change: |path| SettingsChange::PairingSshd(PairingSshdChange::Config(path)),
                 directories: CONFIG_DIRECTORIES,
             },
-            snapshot,
         )
         .help("The config file that sshd runs with, if it is started with -f"),
         Item::new("settings-phones-sshd-port", "Port", Control::Port)
@@ -649,12 +711,19 @@ struct FileField {
     directories: &'static [&'static str],
 }
 
-fn file_row(id: &str, title: &str, path: &str, field: &FileField, snapshot: &Snapshot) -> Item {
-    let current = std::path::Path::new(path).parent().and_then(std::path::Path::to_str);
-    let start = current
-        .into_iter()
-        .chain(field.directories.iter().copied())
-        .find(|directory| std::path::Path::new(directory).is_dir());
+fn file_row(id: &str, title: &str, path: &str, field: &FileField) -> Item {
+    let usual = || {
+        field
+            .directories
+            .iter()
+            .map(Path::new)
+            .find(|directory| directory.is_dir())
+    };
+    // the directory of a picked file can be on a mount that does not answer: only the chooser looks at it
+    let start = Path::new(path)
+        .parent()
+        .filter(|parent| parent.is_absolute())
+        .or_else(usual);
     let mut buttons = vec![Action {
         id: field.choose.0,
         label: "Choose…",
@@ -662,7 +731,7 @@ fn file_row(id: &str, title: &str, path: &str, field: &FileField, snapshot: &Sna
             request: FolderRequest {
                 title: field.choose.1,
                 accept: "Choose",
-                start: snapshot.chooser_start(start),
+                start: start.map(Path::to_owned),
                 file: true,
             },
             change: field.change,
@@ -701,11 +770,6 @@ fn idle(snapshot: &Snapshot) -> Item {
     )
 }
 
-/// The page's state over `desk`.
-pub fn state(desk: PhoneDesk, clock: Clock, cx: &mut App) -> Entity<Phones> {
-    cx.new(|cx| Phones::new(desk, clock, cx))
-}
-
 #[cfg(test)]
 #[path = "phones_tests.rs"]
-pub(super) mod tests;
+pub(crate) mod tests;

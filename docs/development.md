@@ -1748,8 +1748,9 @@ released phone app reads the code yet, and `phone pair` says so. Until an app do
   the code is released. The page lists and removes phones. Add Phone shows a code that adds one phone in one scan: unlike
   `phone pair`, it asks for no digits, as upstream. The page is `crates/ngterm-gpui/src/settings/phones.rs`. What it does
   on the host is `PhoneDesk` in `crates/ngterm-core/src/phones/desk.rs`.
-- The dialog removes its code when it closes. A code that cannot be removed stays in the note of the page, and the quit
-  tries it again. A crash leaves the line in `authorized_keys`, which sshd refuses after five minutes.
+- The dialog removes its code when it closes. If that fails, the app tries again each second until the code expires, also
+  after Settings closes, and the quit tries one more time. Until then the note of the page says so, also in the next
+  Settings popup. A crash leaves the line in `authorized_keys`, which sshd refuses after five minutes.
 - The page can pair through another sshd (`pairingSshd` in `settings.json`: program, config and port). `phone pair` does
   not read this setting. The code runs the `ngtermctl` beside the app, so a build with none gives no code.
 - Copy Code marks the text for clipboard managers, so that they keep no copy: `org.nspasteboard.ConcealedType` on macOS,

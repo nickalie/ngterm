@@ -2,7 +2,7 @@ use std::path::PathBuf;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicI64, Ordering};
 
-use gpui_kit::{TestAppContext, VisualTestContext};
+use gpui_kit::{Entity, TestAppContext, VisualTestContext};
 use ngterm_core::paths::MapEnv;
 use ngterm_core::persist::AppSettings;
 use ngterm_core::phones::invite::LIFETIME;
@@ -27,14 +27,16 @@ eesKbQXDdLlMfySgsrZCAAAAAAECAwQF
 const NOW: i64 = 1_796_131_200;
 
 /// A host with an sshd that answers, and another one's program.
-pub(in crate::settings) struct Host {
+pub(crate) struct Host {
     root: tempfile::TempDir,
     listening: Arc<AtomicBool>,
     now: Arc<AtomicI64>,
+    /// The app's one desk, which each popup shares.
+    desk: PhoneDesk,
 }
 
 impl Host {
-    pub(in crate::settings) fn new() -> Self {
+    pub(crate) fn new() -> Self {
         let root = tempfile::tempdir().unwrap();
         std::fs::create_dir(root.path().join("keys")).unwrap();
         std::fs::write(
@@ -43,15 +45,16 @@ impl Host {
         )
         .unwrap();
         ngterm_host::fakes::write_executable(&root.path().join("sshd-other"), "").unwrap();
+        let listening = Arc::new(AtomicBool::new(true));
         Self {
+            desk: Self::desk(root.path(), Arc::clone(&listening)),
             root,
-            listening: Arc::new(AtomicBool::new(true)),
+            listening,
             now: Arc::new(AtomicI64::new(NOW)),
         }
     }
 
-    pub(in crate::settings) fn desk(&self) -> PhoneDesk {
-        let listening = Arc::clone(&self.listening);
+    fn desk(root: &Path, listening: Arc<AtomicBool>) -> PhoneDesk {
         let answer = |status, stdout: String| {
             Some(RemoteCommandResult {
                 status,
@@ -59,7 +62,7 @@ impl Host {
                 stderr: String::new(),
             })
         };
-        let identity = HostIdentity::new("me", self.root.path().join("home"), self.root.path().join("keys"));
+        let identity = HostIdentity::new("me", root.join("home"), root.join("keys"));
         let identity = identity.running(move |argv| match argv[0].as_str() {
             "ssh-keyscan" if listening.load(Ordering::SeqCst) => answer(0, format!("host {HOST_KEY}\n")),
             "ssh-keyscan" => answer(1, String::new()),
@@ -80,8 +83,24 @@ impl Host {
         self.root.path().join("home/.ssh/authorized_keys")
     }
 
+    /// Makes the page available over this host.
+    pub(crate) fn install(&self, cx: &mut App) {
+        cx.set_global(Installed(self.desk.clone()));
+    }
+
+    /// Issues a code that no page shows.
+    pub(crate) fn issue(&self) {
+        let route = self.desk.route(&PairingSshd::default()).unwrap();
+        let endpoint = Endpoint {
+            address: "box.tail.net".to_owned(),
+            port: 22,
+        };
+        let invitation = self.desk.invite(&route, &endpoint, NOW);
+        assert!(matches!(invitation, Invitation::Issued(..)), "{invitation:?}");
+    }
+
     /// The ids of the codes that sshd would accept.
-    fn codes(&self) -> Vec<uuid::Uuid> {
+    pub(crate) fn codes(&self) -> Vec<uuid::Uuid> {
         let text = std::fs::read_to_string(self.keys_file()).unwrap_or_default();
         text.lines()
             .filter_map(|line| line.split("ngterm-pairing:").nth(1))
@@ -90,7 +109,7 @@ impl Host {
     }
 
     /// A phone named `name` uses the only code.
-    pub(in crate::settings) fn scan(&self, name: &str) {
+    pub(crate) fn scan(&self, name: &str) {
         let codes = self.codes();
         assert_eq!(codes.len(), 1);
         AuthorizedPhones::new(self.keys_file())
@@ -120,7 +139,7 @@ impl Host {
         cx: &'a mut TestAppContext,
         settings: AppSettings,
     ) -> (Harness, &'a mut VisualTestContext) {
-        let (mut h, cx) = harness_with(cx, settings, self.desk());
+        let (mut h, cx) = harness_with(cx, settings, self.desk.clone());
         let now = Arc::clone(&self.now);
         phones(&h, cx).update(cx, |phones, _| {
             phones.clock = Rc::new(move || now.load(Ordering::SeqCst));
@@ -130,7 +149,7 @@ impl Host {
         (h, cx)
     }
 
-    pub(in crate::settings) fn later(&self, seconds: i64) {
+    pub(crate) fn later(&self, seconds: i64) {
         self.now.fetch_add(seconds, Ordering::SeqCst);
     }
 }
@@ -139,7 +158,7 @@ pub(in crate::settings) fn phones(h: &Harness, cx: &VisualTestContext) -> Entity
     h.view.read_with(cx, |view, _| view.phones().unwrap().clone())
 }
 
-pub(in crate::settings) fn pass(cx: &mut VisualTestContext, time: Duration) {
+pub(crate) fn pass(cx: &mut VisualTestContext, time: Duration) {
     cx.run_until_parked();
     cx.executor().advance_clock(time);
     cx.run_until_parked();
@@ -147,6 +166,10 @@ pub(in crate::settings) fn pass(cx: &mut VisualTestContext, time: Duration) {
 
 fn step(h: &Harness, cx: &VisualTestContext) -> Step {
     phones(h, cx).read_with(cx, |phones, _| phones.adding().expect("the dialog is up").step.clone())
+}
+
+fn notes(h: &Harness, cx: &VisualTestContext) -> Option<String> {
+    shown(h, cx).notes()
 }
 
 fn shown(h: &Harness, cx: &VisualTestContext) -> Shown {
@@ -209,7 +232,7 @@ fn the_texts_read_as_sentences_dates_and_a_clock() {
 }
 
 #[gpui_kit::test]
-fn the_tab_shows_only_where_the_flag_is_set(cx: &mut TestAppContext) {
+fn the_desk_is_installed_only_where_the_flag_is_set(cx: &mut TestAppContext) {
     for (value, available) in [(None, false), (Some("0"), false), (Some("1"), true)] {
         let env = value.map_or_else(MapEnv::new, |value| MapEnv::new().with(FLAG, value));
         cx.update(|cx| {
@@ -317,7 +340,7 @@ fn a_scanned_code_adds_the_phone_and_remove_takes_it_off(cx: &mut TestAppContext
     click(cx, remove);
     h.settle(cx);
     assert_eq!(shown(&h, cx).phones, Some(Vec::new()));
-    assert_eq!(shown(&h, cx).note, None);
+    assert_eq!(notes(&h, cx), None);
 }
 
 #[gpui_kit::test]
@@ -376,9 +399,10 @@ fn another_address_gets_a_code_of_its_own(cx: &mut TestAppContext) {
 fn a_late_code_of_an_older_attempt_is_removed_and_never_shown(cx: &mut TestAppContext) {
     let host = Host::new();
     let (h, cx) = host.page(cx, AppSettings::default());
+    click(cx, "settings-phones-add");
+    cx.run_until_parked();
     let page = phones(&h, cx);
     page.update(cx, |phones, cx| {
-        phones.act(&Act::Add, cx);
         let adding = phones.adding.as_mut().unwrap();
         adding.addresses = vec!["older".to_owned(), "newer".to_owned()];
         phones.show(cx);
@@ -390,6 +414,23 @@ fn a_late_code_of_an_older_attempt_is_removed_and_never_shown(cx: &mut TestAppCo
     };
     assert_eq!(code.host, "newer");
     assert_eq!(host.codes().len(), 1);
+}
+
+#[gpui_kit::test]
+fn add_phone_behind_the_dialog_leaves_its_code(cx: &mut TestAppContext) {
+    let host = Host::new();
+    let (h, cx) = host.page(cx, AppSettings::default());
+    let page = phones(&h, cx);
+    page.update(cx, |phones, cx| phones.act(&Act::Add, cx));
+    cx.run_until_parked();
+    let code = host.codes();
+    assert_eq!(code.len(), 1);
+    page.update(cx, |phones, cx| phones.act(&Act::Add, cx));
+    cx.run_until_parked();
+    assert_eq!(host.codes(), code);
+    page.update(cx, Phones::close);
+    cx.run_until_parked();
+    assert!(host.codes().is_empty());
 }
 
 #[gpui_kit::test]
@@ -447,13 +488,74 @@ fn a_code_that_cannot_be_removed_stops_the_next_and_leaves_a_note(cx: &mut TestA
         panic!("{:?}", step(&h, cx));
     };
     assert!(reason.starts_with("a pairing code could not be removed"), "{reason}");
-    assert_eq!(shown(&h, cx).note, Some(sentence(&reason)));
+    let said = notes(&h, cx).expect("a note");
+    assert!(said.ends_with(&sentence(&reason)), "{said}");
     assert_eq!(host.codes(), first);
 
     // the close tries it again
     phones(&h, cx).update(cx, Phones::close);
     cx.run_until_parked();
     assert!(host.codes().is_empty());
+    assert_eq!(notes(&h, cx), None);
+}
+
+#[gpui_kit::test]
+fn a_code_that_outlives_its_popup_shows_in_the_next_one_until_it_is_removed(cx: &mut TestAppContext) {
+    let host = Host::new();
+    let (h, popup) = host.page(cx, AppSettings::default());
+    click(popup, "settings-phones-add");
+    popup.run_until_parked();
+    let code = host.codes();
+    assert_eq!(code.len(), 1);
+    host.with_broken_keys_file(|| {
+        drop(h);
+        popup.update(|window, _| window.remove_window());
+        popup.run_until_parked();
+    });
+    assert_eq!(host.codes(), code);
+
+    let (h, cx) = host.page(cx, AppSettings::default());
+    let note = notes(&h, cx).expect("a note");
+    assert!(note.starts_with("A pairing code could not be removed ("), "{note}");
+    bounds(cx, "settings-phones-note");
+    pass(cx, POLL);
+    assert!(host.codes().is_empty(), "the app tries again with no popup of the code");
+    pass(cx, POLL);
+    assert_eq!(notes(&h, cx), None);
+}
+
+#[gpui_kit::test]
+fn a_phone_that_was_faster_than_the_end_of_its_code_is_listed(cx: &mut TestAppContext) {
+    for end in [Phones::close, |phones: &mut Phones, cx: &mut Context<Phones>| {
+        phones.adding.as_mut().unwrap().addresses = vec!["one".to_owned(), "two".to_owned()];
+        phones.pick_address(1, cx);
+    }] {
+        let host = Host::new();
+        let (h, cx) = host.page(cx, AppSettings::default());
+        click(cx, "settings-phones-add");
+        cx.run_until_parked();
+        host.scan("Pocket");
+        phones(&h, cx).update(cx, end);
+        cx.run_until_parked();
+        assert_eq!(shown(&h, cx).phones.unwrap().len(), 1);
+    }
+}
+
+#[gpui_kit::test]
+fn the_same_file_picked_again_after_its_repair_is_taken(cx: &mut TestAppContext) {
+    let host = Host::new();
+    let mut settings = other_sshd(&host, "");
+    let program = host.root.path().join("repaired").to_string_lossy().into_owned();
+    settings.pairing_sshd.as_mut().unwrap().program.clone_from(&program);
+    let (mut h, cx) = host.page(cx, settings);
+    bounds(cx, "settings-phones-sshd-problem");
+
+    ngterm_host::fakes::write_executable(Path::new(&program), "").unwrap();
+    let edits = h.view.read_with(cx, |view, _| view.edits().clone());
+    let pick = SettingsChange::PairingSshd(PairingSshdChange::Program(program));
+    cx.update(|_, cx| edits.picked(pick, cx));
+    h.settle(cx);
+    assert!(cx.debug_bounds("settings-phones-sshd-problem").is_none());
 }
 
 #[gpui_kit::test]
@@ -461,7 +563,7 @@ fn a_keys_file_that_cannot_be_read_says_so_in_the_note(cx: &mut TestAppContext) 
     let host = Host::new();
     std::fs::create_dir_all(host.keys_file()).unwrap();
     let (h, cx) = host.page(cx, AppSettings::default());
-    let note = shown(&h, cx).note.expect("a note");
+    let note = notes(&h, cx).expect("a note");
     assert!(note.starts_with("Cannot read ") && note.ends_with('.'), "{note}");
     bounds(cx, "settings-phones-note");
 }

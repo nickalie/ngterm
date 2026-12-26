@@ -482,7 +482,7 @@ impl SettingsView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> PhonesPart {
-        let state = phones::state(desk, Rc::new(ngterm_core::phones::now), cx);
+        let state = cx.new(|cx| phones::Phones::new(desk, Rc::new(ngterm_core::phones::now), cx));
         subscriptions.push(cx.observe_in(&state, window, |view: &mut Self, state, window, cx| {
             view.catalogs.phones = Some(state.read(cx).shown().clone());
             view.focus_dialog(state.read(cx).adding().is_some(), window, cx);
@@ -519,7 +519,7 @@ impl SettingsView {
             && phones.dialog_shown != shown
         {
             phones.dialog_shown = shown;
-            window.focus(if shown { &phones.dialog } else { &self.focus }, cx);
+            window.focus(&self.focus_handle(cx), cx);
         }
     }
 
@@ -726,7 +726,8 @@ impl EventEmitter<DismissEvent> for SettingsView {}
 
 impl Focusable for SettingsView {
     fn focus_handle(&self, _: &App) -> FocusHandle {
-        self.focus.clone()
+        let dialog = self.phones.as_ref().filter(|phones| phones.dialog_shown);
+        dialog.map_or(&self.focus, |phones| &phones.dialog).clone()
     }
 }
 

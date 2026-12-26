@@ -951,6 +951,21 @@ mod tests {
         });
     }
 
+    #[gpui_kit::test]
+    fn the_quit_removes_a_pairing_code_that_is_still_valid(cx: &mut gpui_kit::TestAppContext) {
+        let dir = tempfile::Builder::new()
+            .prefix("ngt")
+            .tempdir_in(std::env::temp_dir())
+            .unwrap();
+        let shell = cx.update(|cx| test_shell(dir.path(), cx));
+        let host = crate::settings::phones::tests::Host::new();
+        cx.update(|cx| host.install(cx));
+        host.issue();
+        assert_eq!(host.codes().len(), 1);
+        cx.update(|cx| shut_down(&shell, cx));
+        assert!(host.codes().is_empty());
+    }
+
     #[cfg(all(feature = "html", target_os = "linux"))]
     #[test]
     fn a_shut_down_past_the_quit_request_marks_the_quit_for_the_web_worker() {

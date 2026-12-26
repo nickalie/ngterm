@@ -39,6 +39,7 @@ fn phones_shown() -> phones::Shown {
             address: "127.0.0.1".to_owned(),
             port: 22,
         }),
+        trouble: Vec::new(),
         note: Some("A note.".to_owned()),
     }
 }
@@ -2049,4 +2050,21 @@ fn badge_reset_picker_applies_each_mode(cx: &mut TestAppContext) {
         assert_eq!(h.item(cx, "settings-badge-reset"), Some(Shown::Row(Some(row))));
     }
     assert_eq!(h.settings().badge_reset, None);
+}
+
+#[gpui_kit::test]
+fn a_port_that_the_core_has_yet_to_take_stays_in_its_field(cx: &mut TestAppContext) {
+    let (mut h, cx) = harness(cx, everything_shown());
+    h.tab(cx, Tab::Phones);
+    click(cx, "settings-phones-sshd-port");
+    cx.simulate_input("22");
+    cx.run_until_parked();
+    let first = h.posted.0.lock().unwrap().remove(0);
+    first(&mut h.state);
+    assert_eq!(h.settings().pairing_sshd.as_ref().unwrap().port, "2");
+    let older = Snapshot::of(&h.state.core, false);
+    h.view.update_in(cx, |view, window, cx| view.sync(older, window, cx));
+    cx.simulate_input("0");
+    h.settle(cx);
+    assert_eq!(h.settings().pairing_sshd.as_ref().unwrap().port, "220");
 }
