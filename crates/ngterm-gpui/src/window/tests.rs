@@ -1697,6 +1697,38 @@ fn the_settings_popup_opens_inside_its_window_holds_the_keyboard_and_escape_clos
 }
 
 #[gpui_kit::test]
+fn the_phones_tab_is_absent_where_its_page_is_not_available(cx: &mut TestAppContext) {
+    let mut s = shell(cx);
+    s.open_settings();
+    assert!(s.cx.debug_bounds("settings-tab-key-mapping").is_some());
+    assert!(s.cx.debug_bounds("settings-tab-phones").is_none());
+}
+
+#[gpui_kit::test]
+fn the_add_phone_dialog_keeps_the_keyboard_when_its_focused_control_goes(cx: &mut TestAppContext) {
+    let host = crate::settings::phones::tests::Host::new();
+    cx.update(|cx| host.install(cx));
+    let mut s = shell(cx);
+    s.open_settings();
+    s.click("settings-tab-phones");
+    s.settle();
+    s.click("settings-phones-add");
+    s.settle();
+    // the menu gives the keyboard back to the address button, which goes when the phone is added
+    s.click("settings-phones-address");
+    s.cx.simulate_keystrokes("escape");
+    s.settle();
+    host.scan("Pocket");
+    crate::settings::phones::tests::pass(s.cx, std::time::Duration::from_secs(1));
+    s.settle();
+    assert!(s.cx.debug_bounds("settings-phones-added").is_some());
+    s.cx.simulate_keystrokes("enter");
+    s.settle();
+    assert!(s.cx.debug_bounds("settings-phones-dialog").is_none());
+    assert!(s.settings_held(), "the popup has the keyboard back");
+}
+
+#[gpui_kit::test]
 fn a_click_outside_the_settings_popup_closes_it_and_one_inside_does_not(cx: &mut TestAppContext) {
     let mut s = shell(cx);
     s.open_settings();

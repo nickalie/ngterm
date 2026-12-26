@@ -2,7 +2,7 @@
 //! phones, checks the ssh server that the user picked, and issues and follows one-scan codes. Each call reads files or
 //! runs probes, so it can take seconds: a frontend calls it away from its main thread.
 
-use std::collections::HashSet;
+use std::collections::HashMap;
 use std::path::Path;
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
@@ -29,8 +29,15 @@ pub struct PhoneDesk {
 /// The codes issued and not yet seen used, ended or removed.
 #[derive(Debug, Default)]
 struct Live {
-    ids: HashSet<Uuid>,
+    codes: HashMap<Uuid, Held>,
     closed: bool,
+}
+
+#[derive(Debug)]
+struct Held {
+    expires: i64,
+    /// What to tell the user when its removal failed.
+    failure: Option<String>,
 }
 
 /// The ssh server that a pairing goes through; with no port, the one that sshd reports.
@@ -201,7 +208,11 @@ impl PhoneDesk {
         );
         if let Invitation::Issued(_, invite) = &invitation {
             let mut live = self.live();
-            live.ids.insert(invite.id);
+            let held = Held {
+                expires: invite.expires,
+                failure: None,
+            };
+            live.codes.insert(invite.id, held);
             if live.closed {
                 self.revoke(&mut live);
                 return Invitation::Refused("ngterm quits".to_owned());
@@ -210,7 +221,8 @@ impl PhoneDesk {
         invitation
     }
 
-    /// Removes a code that is still valid. A code that stays keeps its hold, so [`Self::close`] tries it again.
+    /// Removes a code that is still valid. A code that stays keeps its hold, so [`Self::unremoved`] tells of it and
+    /// [`Self::close`] tries it again.
     ///
     /// # Errors
     ///
@@ -223,12 +235,32 @@ impl PhoneDesk {
             }
             Err(failure) => {
                 let until = civil(invite.expires + offset_at(invite.expires));
-                Err(format!(
+                let failure = format!(
                     "a pairing code could not be removed ({failure}), so it stays valid until {:02}:{:02}",
                     until.hour, until.minute
-                ))
+                );
+                let held = Held {
+                    expires: invite.expires,
+                    failure: Some(failure.clone()),
+                };
+                let before = self.live().codes.insert(invite.id, held);
+                if before.is_none_or(|held| held.failure.is_none()) {
+                    tracing::warn!("{failure}");
+                }
+                Err(failure)
             }
         }
+    }
+
+    /// Why a code that nobody wants is still valid at `now`: the last to expire of those whose removal failed.
+    #[must_use]
+    pub fn unremoved(&self, now: i64) -> Option<String> {
+        let live = self.live();
+        let valid = live.codes.values().filter(|held| held.expires > now);
+        let failed = valid.filter_map(|held| Some((held.expires, held.failure.as_ref()?)));
+        failed
+            .max_by_key(|&(expires, _)| expires)
+            .map(|(_, failure)| failure.clone())
     }
 
     /// What became of `invite` at `now`. Past its deadline its row goes under the file lock before the state is read, so
@@ -260,7 +292,7 @@ impl PhoneDesk {
     }
 
     fn revoke(&self, live: &mut Live) {
-        live.ids.retain(|&id| {
+        live.codes.retain(|&id, _| {
             self.store
                 .remove_invite(id)
                 .inspect_err(|error| tracing::warn!(%error, "a pairing code could not be removed"))
@@ -269,7 +301,7 @@ impl PhoneDesk {
     }
 
     fn release(&self, id: Uuid) {
-        self.live().ids.remove(&id);
+        self.live().codes.remove(&id);
     }
 
     fn live(&self) -> MutexGuard<'_, Live> {

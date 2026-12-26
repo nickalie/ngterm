@@ -352,7 +352,7 @@ fn clock(seconds: i64) -> String {
 
 /// Runs `cleanup` and ends the process at Ctrl-C, a hangup or a stop, so a cancelled code stops working at once.
 #[cfg(unix)]
-pub(super) fn on_interrupt(cleanup: Cleanup) -> std::io::Result<()> {
+fn on_interrupt(cleanup: Cleanup) -> std::io::Result<()> {
     use signal_hook::consts::{SIGHUP, SIGINT, SIGTERM};
     let mut signals = signal_hook::iterator::Signals::new([SIGINT, SIGTERM, SIGHUP])?;
     std::thread::spawn(move || {

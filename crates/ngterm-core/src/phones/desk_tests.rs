@@ -180,7 +180,11 @@ fn a_code_whose_removal_failed_is_removed_at_the_quit() {
     let (file, aside) = (host.keys_file(), host.root.path().join("aside"));
     std::fs::rename(&file, &aside).unwrap();
     std::fs::create_dir(&file).unwrap();
+    assert_eq!(host.desk.unremoved(NOW), None);
     let failure = host.desk.cancel(&invite).unwrap_err();
+    // a later desk of the app tells of it too, until sshd refuses the code by itself
+    assert_eq!(host.desk.clone().unremoved(NOW), Some(failure.clone()));
+    assert_eq!(host.desk.unremoved(invite.expires), None);
     assert!(
         failure.starts_with("a pairing code could not be removed (") && failure.contains("so it stays valid until "),
         "{failure}"
@@ -191,6 +195,7 @@ fn a_code_whose_removal_failed_is_removed_at_the_quit() {
 
     host.desk.clone().close();
     assert_eq!(host.invite_rows(), 0);
+    assert_eq!(host.desk.unremoved(NOW), None);
 }
 
 #[test]

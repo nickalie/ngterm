@@ -118,7 +118,8 @@ pub struct Item {
     pub enabled: bool,
     /// A glyph slot before the label, empty or holding its control's glyph (upstream's Interface toggles, #810).
     pub leading: Option<GlyphSlot>,
-    /// The label's hover text (upstream's `.help(…)`); none for a caption, a path, diagnostics and a push button.
+    /// The label's hover text (upstream's `.help(…)`); none for a caption, a notice, a problem, a phone, a path with no
+    /// title, diagnostics and a push button.
     pub help: Option<&'static str>,
 }
 
