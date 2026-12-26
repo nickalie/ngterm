@@ -691,6 +691,17 @@ fn a_command_that_ended_long_before_an_unanswered_quit_does_not_stay_saved() {
     assert_eq!(running.quits(SHUTDOWN_LIMIT), kept(true), "it did not end");
 }
 
+/// A key binding, or a shell in the program that sends its own reports: the last command line ended before the pass that
+/// saw the program, so its end says nothing about the program.
+#[test]
+fn the_end_of_an_earlier_command_line_does_not_drop_a_program_that_a_later_pass_saw() {
+    let mut pane = typed();
+    pane.ends(Some(0));
+    pane.app.pass();
+    pane.terminal.set_foreground_pid(None);
+    assert_eq!(pane.quits(SHUTDOWN_LIMIT), kept(true));
+}
+
 /// The user ended the saved command, and the shutdown ended a later one. If no pass saw the later one, nothing is saved.
 #[test]
 fn the_end_of_a_later_command_line_does_not_bring_the_saved_command_back() {

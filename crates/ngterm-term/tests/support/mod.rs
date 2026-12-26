@@ -1,6 +1,7 @@
 //! Helpers for the real-PTY tests: a pane running `sh -c SCRIPT` in a private directory, isolated from any ngterm the
 //! tests run under (no `NGTERM_*` or `AGTERM_*` reaches the child), and waits bounded by a deadline.
 
+use std::ffi::OsString;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
@@ -29,17 +30,21 @@ impl Fixture {
     }
 }
 
-/// `sh -c script` with the inherited `NGTERM_*`/`AGTERM_*` variables removed and `DIR` set to a fresh
+/// `sh -c script` in the environment of [`isolated`] and `DIR` set to a fresh
 /// directory.
 pub fn command(script: &str, dir: &Path) -> PaneCommand {
-    let mut command = PaneCommand::new("/bin/sh")
-        .arg("-c")
-        .arg(script)
-        .cwd(dir)
-        .env("DIR", dir);
+    isolated("/bin/sh").arg("-c").arg(script).cwd(dir).env("DIR", dir)
+}
+
+/// `program` without the inherited variables of the terminal that the tests run in.
+pub fn isolated(program: impl Into<OsString>) -> PaneCommand {
+    let mut command = PaneCommand::new(program);
     for (key, _) in std::env::vars_os() {
         let name = key.to_string_lossy();
-        if name.starts_with("NGTERM_") || name.starts_with("AGTERM_") {
+        if ["NGTERM_", "AGTERM_", "GHOSTTY_"]
+            .iter()
+            .any(|prefix| name.starts_with(prefix))
+        {
             command = command.env_remove(key);
         }
     }

@@ -1,5 +1,6 @@
 //! Split and scratch panes, ported from upstream's `AppStorePaneTests` and `AppStorePaneSwapTests`.
 
+use ngterm_host::CommandLine;
 use ngterm_host::fakes::{FakeSurface, FakeSurfaceProbe};
 use ngterm_proto::EventKind;
 use uuid::Uuid;
@@ -539,7 +540,7 @@ fn seeded_swap() -> (AppStore, Uuid, FakeSurfaceProbe, FakeSurfaceProbe) {
         command: None,
         foreground: Some(vec!["left".to_owned(), "foreground".to_owned()]),
         sampled_in: Some("/live-left".to_owned()),
-        sampled_line: None,
+        sampled_line: CommandLine::default(),
         pending_command: Some("left pending restore".to_owned()),
         pending_foreground: Some(vec!["left".to_owned(), "pending".to_owned()]),
         started: true,
@@ -549,7 +550,7 @@ fn seeded_swap() -> (AppStore, Uuid, FakeSurfaceProbe, FakeSurfaceProbe) {
         command: Some("right restore".to_owned()),
         foreground: Some(vec!["right".to_owned(), "foreground".to_owned()]),
         sampled_in: Some("/live-right".to_owned()),
-        sampled_line: None,
+        sampled_line: CommandLine::default(),
         pending_command: None,
         pending_foreground: Some(vec!["right".to_owned(), "pending".to_owned()]),
         started: false,

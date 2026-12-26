@@ -143,7 +143,8 @@ fn pane_to_sample(session: &Session, role: StatusPane, live: bool) -> Option<Pan
         line: session
             .pane_slot(role)
             .get()
-            .and_then(|surface| surface.command_line().started),
+            .map(Surface::command_line)
+            .unwrap_or_default(),
     })
 }
 

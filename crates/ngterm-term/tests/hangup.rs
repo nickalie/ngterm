@@ -11,8 +11,8 @@ use std::time::Instant;
 
 use ngterm_core::live::replay::{FinalShell, render_argv};
 use ngterm_core::live::shell_integration::LoginShell;
-use ngterm_term::{Pane, PaneCommand, PaneConfig, PaneEvent};
-use support::{DEADLINE, SIZE, TestResult, wait_events, wait_text};
+use ngterm_term::{Pane, PaneConfig, PaneEvent};
+use support::{DEADLINE, SIZE, TestResult, isolated, wait_events, wait_text};
 
 /// The integration under the prefix that `scripts/build-ghostty-vt.sh` prepared.
 fn integration() -> TestResult<PathBuf> {
@@ -42,21 +42,27 @@ fn zsh() -> Option<PathBuf> {
     found
 }
 
-/// A zsh at its prompt, with `job` as a function that stays in the foreground.
-fn start(zsh: &Path, integration: &Path, home: &Path, script: Option<&str>) -> TestResult<Pane> {
+/// `job` stays in the foreground, and the keys run widgets.
+const ZSHRC: &str = "\
+PS1='READY> '
+job() { sh -c 'echo; echo RUNS; exec sleep 60' }
+ask() { echo; echo RUNS; read -k 1 }
+leave() { exit 1 }
+zle -N job; bindkey '^G' job
+zle -N ask; bindkey '^T' ask
+zle -N leave; bindkey '^X' leave
+";
+
+/// A zsh at its prompt, with the lines `rc` in its `.zshrc`.
+fn start(zsh: &Path, integration: &Path, home: &Path, rc: &str, script: Option<&str>) -> TestResult<Pane> {
     std::fs::write(home.join(".zshenv"), "unsetopt GLOBAL_RCS\n")?;
-    std::fs::write(
-        home.join(".zshrc"),
-        "PS1='READY> '\njob() { sh -c 'echo RUNS; exec sleep 60' }\nleave() { exit 1 }\n\
-         stop() { exit 1 }\nzle -N stop\nbindkey '^X' stop\n",
-    )?;
-    let mut command = PaneCommand::new(zsh)
+    std::fs::write(home.join(".zshrc"), format!("{ZSHRC}{rc}\n"))?;
+    let mut command = isolated(zsh)
         .arg("-l")
         .arg("-i")
         .cwd(home)
         .env("HOME", home)
-        .env("ZDOTDIR", integration)
-        .env_remove("GHOSTTY_ZSH_ZDOTDIR");
+        .env("ZDOTDIR", integration);
     if let Some(script) = script {
         command = command.arg("-c").arg(script);
     }
@@ -97,23 +103,50 @@ fn a_zsh_that_a_hangup_ends_reports_it() -> TestResult {
         rearm: &[],
     };
     let replay = render_argv(&["sh", "-c", "echo RUNS; exec sleep 60"], &last);
-    for (typed, script) in [
-        ("", None),
-        ("half a line", None),
-        ("job\r", None),
-        ("sh -c 'echo RUNS; exec sleep 60' | cat\r", None),
-        ("", Some(replay.as_str())),
+    // the job ends before the hook of the integration runs
+    let late = "late() { sleep 0.3 }; zshexit_functions=(late $zshexit_functions)";
+    for (typed, rc, script) in [
+        ("", "", None),
+        ("half a line", "", None),
+        ("job\r", "", None),
+        ("job\r", late, None),
+        ("job\r", "setopt ksharrays shwordsplit nounset errexit", None),
+        ("sh -c 'echo RUNS; exec sleep 60' | cat\r", "", None),
+        ("\x07", "", None),
+        ("\x14", "", None),
+        ("echo RUNS; read line\r", "", None),
+        ("line=$(echo RUNS >&2; sleep 60)\r", "", None),
+        ("", "", Some(replay.as_str())),
     ] {
         let home = tempfile::tempdir()?;
-        let pane = start(&zsh, &integration, home.path(), script)?;
+        let pane = start(&zsh, &integration, home.path(), rc, script)?;
         pane.write(typed.as_bytes())?;
-        if typed.ends_with('\r') || script.is_some() {
-            support::wait_frame(&pane, |frame| frame.lines().iter().any(|line| line.trim() == "RUNS"));
-        } else if !typed.is_empty() {
+        if typed == "half a line" {
             wait_text(&pane, typed);
+        } else if !typed.is_empty() || script.is_some() {
+            support::wait_frame(&pane, |frame| frame.lines().iter().any(|line| line.trim() == "RUNS"));
         }
         hang_up(&pane)?;
-        assert!(hung_up(&pane), "{typed:?} {script:?}");
+        assert!(hung_up(&pane), "{typed:?} {rc:?} {script:?}");
+    }
+    Ok(())
+}
+
+/// A logout can send SIGHUP more than one time: from the kernel, the login manager and the session server.
+#[test]
+fn a_zsh_that_gets_more_hangups_while_it_ends_reports_it() -> TestResult {
+    let Some(zsh) = zsh() else { return Ok(()) };
+    let integration = integration()?;
+    for _ in 0..8 {
+        let home = tempfile::tempdir()?;
+        let pane = start(&zsh, &integration, home.path(), "", None)?;
+        let pid = libc::pid_t::try_from(pane.pid().ok_or("no shell")?)?;
+        for _ in 0..20 {
+            // SAFETY: a plain `kill(2)` of the shell that this test started; after its end, no process has the pid.
+            unsafe { libc::kill(pid, libc::SIGHUP) };
+            std::thread::sleep(std::time::Duration::from_micros(500));
+        }
+        assert!(hung_up(&pane));
     }
     Ok(())
 }
@@ -129,15 +162,20 @@ fn a_zsh_that_the_user_leaves_reports_no_hangup() -> TestResult {
         "\x18",
         "setopt no_check_jobs; sleep 60 & exit 1\r",
         "sh -c 'kill -HUP $$'; exit 1\r",
+        "trap '' HUP; exit 1\r",
+        "yes | while read line; do exit 1; done\r",
+        "tail -f /dev/null | exit 1\r",
+        "zmodload zsh/sched; sched +1 'exit 1'\r",
+        "exec 9< <(echo ready); zle -F 9 leave\r",
     ] {
         let home = tempfile::tempdir()?;
-        let pane = start(&zsh, &integration, home.path(), None)?;
+        let pane = start(&zsh, &integration, home.path(), "", None)?;
         pane.write(typed.as_bytes())?;
         assert!(!hung_up(&pane), "{typed:?}");
     }
 
     let home = tempfile::tempdir()?;
-    let pane = start(&zsh, &integration, home.path(), None)?;
+    let pane = start(&zsh, &integration, home.path(), "", None)?;
     pane.write(b"(exit 1)\r")?;
     let deadline = Instant::now() + DEADLINE;
     while pane.command_line().end.and_then(|end| end.code) != Some(1) {
