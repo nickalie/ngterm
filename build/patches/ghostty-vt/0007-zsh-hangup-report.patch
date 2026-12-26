@@ -2,28 +2,29 @@ ngterm: report a hangup of zsh
 
 Original ngterm adaptation for LIBGHOSTTY_VT_REV (Ghostty v1.4.0).
 zsh handles SIGHUP and exits with the status 1, so its end looks like an
-`exit 1` of the user. A zshexit hook reports 129 (OSC 133;D) if the shell ends
+`exit 1` of the user. A zshexit hook reports 65665 (OSC 133;D) if the shell ends
 inside its handler of SIGHUP. The file keeps its license (GPLv3, from Kitty).
 Reason, upstream status and remove-when: build/patches/ghostty-vt/README.md.
 Applied by scripts/build-ghostty-vt.sh. No library or header change.
 
 --- a/src/shell-integration/zsh/ghostty-integration
 +++ b/src/shell-integration/zsh/ghostty-integration
-@@ -88,6 +88,20 @@
+@@ -88,6 +88,21 @@
      # the integration.
      builtin typeset -ag precmd_functions
      precmd_functions+=(_ghostty_deferred_init)
 +
 +    # After SIGHUP zsh exits with the status 1, as after `exit 1`. It does so inside its signal handler, where
-+    # the system blocks SIGHUP, and a child inherits that: an sh that its own SIGHUP does not end reports 129
-+    # (128 + SIGHUP). Traps and a second SIGHUP can change what zsh does after the sh, thus nothing is after it.
++    # the system blocks SIGHUP, and a child inherits that: an sh that its own SIGHUP does not end reports 65665
++    # (65536 + 128 + SIGHUP). No program has that exit code, so the terminal knows it also after one more prompt.
++    # Traps and a second SIGHUP can change what zsh does after the sh, thus nothing is after it.
 +    # The sh ignores SIGTTOU, because `stty tostop` stops a write from the background.
 +    _ghostty_zshexit() {
 +        builtin emulate -L zsh -o no_aliases
 +        # a restricted shell cannot start /bin/sh
 +        [[ $ZSH_SUBSHELL == 0 && ! -o restricted ]] || builtin return 0
 +        builtin : "$(builtin exec /bin/sh -c \
-+            'trap "" TTOU; kill -HUP $$ && printf "\033]133;D;129\a" >/dev/tty' 2>/dev/null)"
++            'trap "" TTOU; kill -HUP $$ && printf "\033]133;D;65665\a" >/dev/tty' 2>/dev/null)"
 +    }
 +    builtin typeset -ag zshexit_functions
 +    zshexit_functions+=(_ghostty_zshexit)

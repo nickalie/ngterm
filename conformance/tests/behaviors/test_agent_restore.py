@@ -1139,6 +1139,32 @@ def test_the_zsh_settings_of_the_user_change_nothing_at_a_hangup_and_at_an_exit(
         assert machine.running(before) == [(busy, "left", "typed", "-")]
 
 
+# The job ends after the report of the integration, and the hook of the user waits for that end: zsh draws its prompt then.
+LATE_JOB = """sh -c 'trap "until test -e ~/reported; do sleep 0.01; done; exit" HUP
+echo >~/started; while :; do sleep 0.01; done' &"""
+WAITS_FOR_THE_JOB = """
+zmodload zsh/zselect
+bye() { : >~/reported; while kill -0 $! 2>/dev/null; do zselect -t 1; done; echo >~/ended }
+zshexit_functions+=(bye)
+"""
+
+
+@pytest.mark.covers("session.restore")
+def test_a_background_job_that_ends_during_a_hangup_does_not_close_the_row(adapter, launch, tmp_path):
+    with shell_machine("rerun", adapter, launch, tmp_path, "zsh") as machine:
+        home = machine.ctl.instance.home
+        (home / ".zshrc").write_text(WAITS_FOR_THE_JOB)
+        sid, pid = machine.shell()
+        assert_ok(machine.ctl.request("session.type", sid, text=f"{LATE_JOB}\n"))
+        wait_until((home / "started").exists, timeout=10)
+        machine.at_shell(sid)
+        machine.end([pid], signal.SIGHUP)
+        wait_until(lambda: sid not in machine.rows(), timeout=4)
+        assert (home / "ended").exists()
+        machine.reboot(signal.SIGTERM, server_last=True)
+        assert sid in machine.rows()
+
+
 @pytest.mark.covers("session.restore")
 @pytest.mark.parametrize("kind", ["desktop", "headless", "rerun"])
 def test_a_typed_program_that_ended_long_before_the_hangup_of_its_shell_stays_ended(kind, adapter, launch, tmp_path):

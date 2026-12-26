@@ -86,7 +86,7 @@ fn a_surface_reads_the_command_line_that_its_shell_reported() {
 }
 
 #[test]
-fn a_shell_hung_up_only_if_that_was_its_last_report() {
+fn a_shell_hung_up_only_if_no_command_line_started_or_ended_after_that_report() {
     let at = Instant::now();
     let mut line = CommandLine::default();
     let mut report = |code| {
@@ -94,9 +94,20 @@ fn a_shell_hung_up_only_if_that_was_its_last_report() {
         line.hung_up
     };
     assert!(!report(Some(0)));
-    assert!(report(Some(129)), "at the prompt");
-    assert!(!report(None), "a program hung up, and the shell shows its prompt");
-    assert!(report(Some(129)));
+    assert!(!report(Some(129)), "a program hung up");
+    assert!(report(Some(HANGUP_REPORT)), "at the prompt");
+    assert!(report(None), "a zsh that exits draws its prompt again");
+    assert!(!report(Some(1)), "it was a shell in the shell");
+    assert!(report(Some(HANGUP_REPORT)));
     line.start(at);
     assert!(!line.hung_up);
+    line.finish(CommandEnd {
+        at,
+        code: Some(HANGUP_REPORT),
+    });
+    assert_eq!(
+        line.end.and_then(|end| end.code),
+        Some(129),
+        "the hangup ended the program too"
+    );
 }

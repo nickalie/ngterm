@@ -1,6 +1,7 @@
 # The conformance ratchet: pytest node ids the Rust build passes, one per line, verbatim and sorted.
 # tools/check_ratchet.py fails a run in which a listed id fails, errors or skips (a host-dependent skip excepted).
 # Add newly passing ids with `tools/check_ratchet.py --report <nodeid report> --add`.
+tests/behaviors/test_agent_restore.py::test_a_background_job_that_ends_during_a_hangup_does_not_close_the_row
 tests/behaviors/test_agent_restore.py::test_a_clear_in_codex_does_not_bring_back_the_claude_that_the_user_ended_before_it[desktop]
 tests/behaviors/test_agent_restore.py::test_a_clear_in_codex_does_not_bring_back_the_claude_that_the_user_ended_before_it[headless]
 tests/behaviors/test_agent_restore.py::test_a_hangup_before_the_quit_keeps_the_row_in_each_state_of_its_shell[desktop]

@@ -6,7 +6,7 @@ use std::sync::Arc;
 use std::time::Instant;
 
 use ngterm_host::fakes::{FakeSessionHost, FakeSurface};
-use ngterm_host::{CommandEnd, CommandLine};
+use ngterm_host::{CommandEnd, CommandLine, HANGUP_REPORT};
 use uuid::Uuid;
 
 use super::live::{begin_restart, finish_restart_as, install, live_with, resources};
@@ -189,20 +189,22 @@ fn reported(code: Option<i32>, at: Instant) -> CommandLine {
 #[test]
 fn a_zsh_that_exits_with_1_keeps_its_row_only_after_the_report_of_a_hangup() {
     let now = Instant::now();
-    let mut after_prompt = reported(Some(129), now);
-    after_prompt.finish(CommandEnd { at: now, code: None });
-    let mut at_prompt = reported(Some(0), now);
-    at_prompt.finish(CommandEnd {
-        at: now,
-        code: Some(129),
-    });
+    let then = |mut line: CommandLine, code| {
+        line.finish(CommandEnd { at: now, code });
+        line
+    };
+    let hung_up = reported(Some(HANGUP_REPORT), now);
+    let program_hung_up = reported(Some(129), now);
     for (line, code, kept) in [
-        (reported(Some(129), now), 1, true),
-        (at_prompt, 1, true),
+        (hung_up, 1, true),
+        (then(reported(Some(0), now), Some(HANGUP_REPORT)), 1, true),
+        (then(hung_up, None), 1, true),
         (CommandLine::default(), 1, false),
         (reported(Some(1), now), 1, false),
-        (after_prompt, 1, false),
-        (reported(Some(129), now), 0, false),
+        (program_hung_up, 1, false),
+        (then(program_hung_up, None), 1, false),
+        (then(hung_up, Some(1)), 1, false),
+        (hung_up, 0, false),
     ] {
         let mut run = Run::new();
         let id = run.agents[0];

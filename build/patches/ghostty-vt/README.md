@@ -273,7 +273,7 @@ files:
 
 reason: zsh handles SIGHUP and exits with the status 1, where bash and fish end by the signal. The exit then looks like
 an `exit 1` of the user, and ngterm closed the row that a shutdown ended. Only the shell can tell the two apart. The
-patch adds a `zshexit` hook that reports `OSC 133;D;129` when zsh exits inside its handler of SIGHUP. The system blocks
+patch adds a `zshexit` hook that reports `OSC 133;D;65665` when zsh exits inside its handler of SIGHUP. The system blocks
 a signal while its handler runs, and a child inherits the block. Thus the hook starts a `/bin/sh` that sends SIGHUP to
 itself and then writes the report: only an `sh` with the block comes to the report. An error gives no report. An exit
 by the user does not block SIGHUP, except in a trap for SIGHUP. Nothing of the user or of zsh has a part in the test or
@@ -284,6 +284,11 @@ off POSIX_TRAPS, with which the `sh` ignores SIGHUP if zsh does. The `sh` ignore
 job it is in the background, and `stty tostop` refuses its write there. A restricted zsh (`setopt restricted`) gives no
 report, because it cannot start `/bin/sh`. The hook starts with the integration, not at the first prompt, because the
 replay script of a live pane shows no prompt.
+
+The code is 65536 + 128 + SIGHUP. The exit code of a program is 255 or less, so no command makes this report, and a
+prompt after it does not cancel it (`CommandLine::finish`). That is necessary: a zsh that exits can draw its prompt
+again until its end. It does so when a background job ends (option `notify`), at SIGWINCH, and when a trap for SIGCHLD
+asks for it. A hook of the user with `emulate -LR` sets `notify` again, so the hook cannot prevent this with an option.
 
 remove when: zsh ends by the signal, or Ghostty's integration reports the hangup itself.
 

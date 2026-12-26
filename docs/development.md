@@ -125,9 +125,10 @@ Linux build unless it names another OS.
   in the last 5 seconds before a quit comes back. On Windows an exit has no signal, thus only the lost session server
   or one of these exit codes counts there.
 - zsh ends with the exit code 1 after SIGHUP, as after an `exit 1` of the user. Its integration (Ghostty patch 0007)
-  reports the code 129 before such an end (`CommandLine::hung_up`), and only then the code 1 keeps the row. The proof is
-  the signal handler: zsh exits inside it, and there the system blocks SIGHUP. An exit by the user does not block it. It
-  makes no difference what zsh does at that time. These limits stay, and there the row closes as after an `exit 1`: zsh
+  reports the code 65665 before such an end (`CommandLine::hung_up`), and only then the code 1 keeps the row. No program
+  has that code, and a prompt after the report does not cancel it: a zsh that exits can draw its prompt again, for
+  example when a background job ends. The proof is the signal handler: zsh exits inside it, and there the system blocks
+  SIGHUP. An exit by the user does not block it. It makes no difference what zsh does at that time. These limits stay, and there the row closes as after an `exit 1`: zsh
   with no integration, a restricted zsh (`setopt restricted`), and a zsh whose own trap for SIGHUP exits with 1 at the
   prompt or during a foreground job. In a builtin or a command substitution, such a trap runs inside the handler, and
   the row stays.
