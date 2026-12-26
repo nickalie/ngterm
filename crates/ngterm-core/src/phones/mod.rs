@@ -1,7 +1,8 @@
 //! The phones that may reach this host over ssh (upstream's `AuthorizedPhones`, `PairingInvite`, `PairingCode`,
 //! `PairingSshd` and `HostIdentity`): the keys ngterm installs in the `authorized_keys` file sshd reads
 //! ([`authorized`]), the throwaway login that installs one ([`invite`]), the code a phone scans ([`code`]), the sshd
-//! the user picked ([`sshd`]) and what this host's sshd says about itself ([`host_identity`]).
+//! the user picked ([`sshd`]), what this host's sshd says about itself ([`host_identity`]) and what Settings > Phones
+//! does with them ([`desk`]).
 //!
 //! Beyond upstream, whose phones have P-256 keys alone, a phone's key is ed25519 too, the type ngterm's apps make.
 
