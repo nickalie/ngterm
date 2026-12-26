@@ -1052,10 +1052,11 @@ Zig 0.17 hashes file inodes, so its object cache misses after an Actions restore
 The finished install store supplies the library across CI runs and across fresh Cargo output directories.
 libghostty-vt builds the same way on macOS and Windows ([macOS and Windows](#macos-and-windows)).
 The patches `scripts/build-ghostty-vt.sh` applies to the pinned source (`build/patches/ghostty-vt/`, in name order,
-with no fuzz) are recorded in [that directory's README](../build/patches/ghostty-vt/README.md): one exposes data the
-library stores as C API the app needs, the others change its logic for a fix or a parity behavior Rust cannot reach
-from outside, each with its reason, upstream status, remove-when condition and verification. A pin bump rebases them
-all and re-runs every verification, and drops a patch only once the pinned source has its behavior.
+with no fuzz) are recorded in [that directory's README](../build/patches/ghostty-vt/README.md): 0005 exposes data
+the library stores as C API the app needs, 0006 changes only its build, 0007 changes only the zsh integration, and the
+others change its logic for a fix or a parity behavior Rust cannot reach from outside, each with its reason, upstream
+status, remove-when condition and verification. A pin bump rebases them all and re-runs every verification, and drops
+a patch only once the pinned source has its behavior.
 The pin is Ghostty's `vt-1.1.0` tag (`LIBGHOSTTY_VT_REV` holds its commit), built with Zig 0.17.0, whose
 optimize names changed (the build passes `-Doptimize=fast`, Zig 0.16's `ReleaseFast`) and whose `zig build` takes
 the vendored global cache from `ZIG_GLOBAL_CACHE_DIR` only. Its patches: 0002 (hosted Wuffs builds, the
@@ -1077,7 +1078,8 @@ Ghostty's main between the app releases v1.4.0 and 1.5.0. Each resource comes fr
 - terminfo: the capabilities of v1.4.0, with the description `Ghostty terminal emulator`.
 - themes: the package that `build.zig.zon` names there, 1243 files. `Zenbones Light` is gone, and 20 themes have new
   colors.
-- shell integration: the scripts of v1.4.0, with the nushell fix for an unset `GHOSTTY_SHELL_FEATURES` (#15495).
+- shell integration: the scripts of v1.4.0, with the nushell fix for an unset `GHOSTTY_SHELL_FEATURES` (#15495). Patch
+  0007 adds the hangup report to the zsh script.
 - config keys: those of v1.4.0, and the keys that no Ghostty app release has yet (`window-close-tab-focus`, since
   1.5.0).
 

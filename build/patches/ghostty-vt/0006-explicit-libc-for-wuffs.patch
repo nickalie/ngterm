@@ -1,6 +1,6 @@
 ngterm: forward an explicit libc description to Wuffs under Zig 0.17
 
-Original ngterm build adaptation for LIBGHOSTTY_VT_REV (Ghostty v1.4.0).
+Original ngterm build adaptation for LIBGHOSTTY_VT_REV (Ghostty vt-1.1.0).
 Zig's configurer never sees --libc. Accept -Dlibc-file alongside it and
 forward the option through both Wuffs dependency sites to translate-c.
 Without the option, retain translate-c's existing SDK detection.
