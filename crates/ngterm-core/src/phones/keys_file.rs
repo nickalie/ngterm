@@ -42,13 +42,12 @@ fn existing(
     link: bool,
     real_path: impl Fn(&Path) -> std::io::Result<PathBuf>,
 ) -> Result<PathBuf, Failure> {
-    let target = follow(file, link, real_path).map_err(|error| {
-        if link && error.kind() == ErrorKind::NotFound {
-            Failure::DanglingLink(file.to_owned())
-        } else {
-            io("resolve", file, &error)
-        }
-    })?;
+    let target = match (link, file.parent(), file.file_name()) {
+        (false, Some(parent), Some(name)) => real_path(parent)
+            .map_err(|error| io("resolve", file, &error))?
+            .join(name),
+        _ => follow(file, real_path)?,
+    };
     #[cfg(unix)]
     {
         use std::os::unix::fs::MetadataExt as _;
@@ -61,19 +60,37 @@ fn existing(
     Ok(target)
 }
 
-/// The real path of `file`. The system follows a link, because Windows starts a relative target from the path of the
-/// link before a junction, not after it. A file that is no link gets the real path of its directory only.
-fn follow(file: &Path, link: bool, real_path: impl Fn(&Path) -> std::io::Result<PathBuf>) -> std::io::Result<PathBuf> {
-    if let (false, Some(parent), Some(name)) = (link, file.parent(), file.file_name()) {
-        return Ok(real_path(parent)?.join(name));
-    }
-    loop {
-        let path = real_path(file)?;
-        // Windows gives this path for a file that another writer replaced after the open; the next open gets the new file
-        if !path.parent().unwrap_or(&path).ends_with("$Extend/$Deleted") {
-            return Ok(path);
+/// How many times [`follow`] asks for the path of a file that other writers replace.
+const PATH_REQUESTS: usize = 100;
+
+/// The real path of the file that the link at `file` leads to. The system follows the link, because Windows starts a
+/// relative target from the path of the link before a junction, not after it. For a file that another writer replaces
+/// after the open, Windows gives the path of the deleted file or an error, so the code asks again.
+fn follow(file: &Path, real_path: impl Fn(&Path) -> std::io::Result<PathBuf>) -> Result<PathBuf, Failure> {
+    let failed = |error: std::io::Error| {
+        if error.kind() == ErrorKind::NotFound {
+            Failure::DanglingLink(file.to_owned())
+        } else {
+            io("resolve", file, &error)
+        }
+    };
+    let link = fs::read_link(file).ok();
+    let mut last = Failure::ChangedMeanwhile(file.to_owned());
+    for _ in 0..PATH_REQUESTS {
+        match real_path(file) {
+            Ok(path) if !path.parent().unwrap_or(&path).ends_with("$Extend/$Deleted") => return Ok(path),
+            Ok(_) => {}
+            Err(error) => {
+                // an open asks for no path, so its error is about the link and not about a replacement
+                fs::metadata(file).map_err(failed)?;
+                last = io("resolve", file, &error);
+            }
+        }
+        if fs::read_link(file).ok() != link {
+            return Err(Failure::ChangedMeanwhile(file.to_owned()));
         }
     }
+    Err(last)
 }
 
 fn create_directory(path: &Path) -> std::io::Result<()> {

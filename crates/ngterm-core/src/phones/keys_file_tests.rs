@@ -41,23 +41,83 @@ fn link_to_file(target: &str, link: &Path) -> bool {
     }
 }
 
-#[cfg(unix)]
+/// What Windows gives for a linked file while another writer replaces it: the path of the deleted file, or no path.
+const ANSWERS_DURING_A_REPLACEMENT: [fn(&Path) -> std::io::Result<PathBuf>; 2] =
+    [while_another_writer_replaces, |_| Err(ErrorKind::NotFound.into())];
+
 #[test]
 fn a_linked_file_that_another_writer_replaces_keeps_the_path_of_its_target() {
     let root = tempfile::tempdir().unwrap();
     let target = root.path().canonicalize().unwrap().join("keys");
     fs::write(&target, "x\n").unwrap();
     let file = root.path().join("authorized_keys");
-    std::os::unix::fs::symlink("keys", &file).unwrap();
-    let replacements = std::cell::Cell::new(2);
-    let real_path = |path: &Path| match replacements.get() {
-        0 => path.canonicalize(),
-        left => {
-            replacements.set(left - 1);
-            while_another_writer_replaces(path)
+    if !link_to_file("keys", &file) {
+        return;
+    }
+    for answer in ANSWERS_DURING_A_REPLACEMENT {
+        let replacements = std::cell::Cell::new(2);
+        let real_path = |path: &Path| match replacements.get() {
+            0 => path.canonicalize(),
+            left => {
+                replacements.set(left - 1);
+                answer(path)
+            }
+        };
+        assert_eq!(existing(&file, true, real_path), Ok(target.clone()));
+    }
+}
+
+#[test]
+fn a_linked_file_that_never_gets_a_path_is_no_link_to_nothing() {
+    let root = tempfile::tempdir().unwrap();
+    fs::write(root.path().join("keys"), "x\n").unwrap();
+    let file = root.path().join("authorized_keys");
+    if !link_to_file("keys", &file) {
+        return;
+    }
+    let [deleted, not_found] = ANSWERS_DURING_A_REPLACEMENT;
+    assert_eq!(
+        existing(&file, true, deleted),
+        Err(Failure::ChangedMeanwhile(file.clone()))
+    );
+    assert_eq!(
+        existing(&file, true, not_found),
+        Err(io("resolve", &file, &ErrorKind::NotFound.into()))
+    );
+}
+
+#[test]
+fn a_link_that_changes_during_a_replacement_is_not_followed() {
+    let root = tempfile::tempdir().unwrap();
+    for name in ["keys", "other"] {
+        fs::write(root.path().join(name), "x\n").unwrap();
+    }
+    let file = root.path().join("authorized_keys");
+    if !link_to_file("keys", &file) {
+        return;
+    }
+    let changed = std::cell::Cell::new(false);
+    let real_path = |path: &Path| {
+        if changed.replace(true) {
+            return path.canonicalize();
         }
+        fs::remove_file(&file).unwrap();
+        assert!(link_to_file("other", &file));
+        while_another_writer_replaces(path)
     };
-    assert_eq!(existing(&file, true, real_path), Ok(target));
+    assert_eq!(
+        existing(&file, true, real_path),
+        Err(Failure::ChangedMeanwhile(file.clone()))
+    );
+}
+
+#[test]
+fn a_link_to_nothing_is_refused() {
+    let root = tempfile::tempdir().unwrap();
+    let file = root.path().join("authorized_keys");
+    if link_to_file("keys", &file) {
+        assert_eq!(resolve(&file, false), Err(Failure::DanglingLink(file)));
+    }
 }
 
 #[cfg(windows)]
