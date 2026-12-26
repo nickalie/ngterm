@@ -7,12 +7,16 @@ use ngterm_proto::{Args, Response};
 use serde_json::{Value, json};
 use uuid::Uuid;
 
+use super::content_pages::{ContentHost, Files, open_content};
 use super::held_interactions::batch;
 use super::remote::{Viewer, set_lead, subscribe_with};
-use super::remote_leads::{claimant, report, send};
+use super::remote_leads::{claimant, report, right, send};
 use super::remote_page::Origin;
+use crate::persist::LibraryPersistence;
 use crate::remote::frames::Body;
-use crate::remote::hub::{PAGE_ACCEPT_KIND, PAGE_CONTENT_KIND, PAGE_KINDS, PAGE_TEXT_KIND, SUPPORTED_KINDS};
+use crate::remote::hub::{
+    NO_OVERLAYS_KIND, PAGE_ACCEPT_KIND, PAGE_CONTENT_KIND, PAGE_KINDS, PAGE_LINKS_KIND, PAGE_TEXT_KIND, SUPPORTED_KINDS,
+};
 
 const URL: &str = "https://example.com/";
 const FIRST_PHONE_KINDS: [&str; 7] = [
@@ -87,6 +91,18 @@ fn pages(viewer: &Viewer) -> Vec<Value> {
     requests.iter().map(|frame| frame["page"]["page"].clone()).collect()
 }
 
+/// [`pages`], or what the first batch of a new viewer hands it.
+fn handed(viewer: &Viewer) -> Vec<Value> {
+    if viewer.frames("pending.chunk").is_empty() {
+        return pages(viewer);
+    }
+    let page = |body: &Body| match body {
+        Body::PageRequest(request) => json!(request.page),
+        _ => json!(body.kind()),
+    };
+    batch(viewer).iter().map(page).collect()
+}
+
 /// An origin whose left pane follows a remote lead: a desktop without a viewer, or a headless one with a presenter.
 fn origin(headless: bool) -> Origin {
     let mut origin = Origin::new(false, &SUPPORTED_KINDS);
@@ -111,6 +127,27 @@ fn open(origin: &mut Origin, edit: impl FnOnce(&mut Args)) -> String {
     let opened = page_id(&origin.open(URL, edit));
     origin.live.fixture.core.commit();
     opened
+}
+
+/// A page that no phone here can show, as none lists [`PAGE_ACCEPT_KIND`].
+fn accepts_files(a: &mut Args) {
+    a.javascript = Some(true);
+    a.accept_files = Some(true);
+    a.html = a.url.take().map(|_| crate::html::os_path("/tmp/docs/index.html"));
+    a.cwd = Some(crate::html::os_path("/tmp/docs"));
+}
+
+/// The pages whose web views here went since the last call.
+fn released(origin: &mut Origin) -> Vec<String> {
+    let pages = origin.live.fixture.core.take_released_pages();
+    pages.into_iter().map(super::wire).collect()
+}
+
+/// The pane follows a remote lead, and the phone takes it.
+fn phone_takes_the_lead(origin: &mut Origin) -> Phone {
+    let left = origin.live.left;
+    set_lead(&mut origin.live.fixture.core, left, "follower");
+    Phone::leading(origin)
 }
 
 fn lead_here(origin: &mut Origin) {
@@ -160,16 +197,10 @@ fn a_page_opens_on_the_phone_that_leads_and_the_tree_names_the_phone() {
 #[test]
 fn a_page_that_the_phone_cannot_show_stays_here_or_goes_to_the_desktop_behind_it() {
     assert!(!page_kinds().contains(&PAGE_ACCEPT_KIND));
-    let accepts = |a: &mut Args| {
-        a.javascript = Some(true);
-        a.accept_files = Some(true);
-        a.html = a.url.take().map(|_| crate::html::os_path("/tmp/docs/index.html"));
-        a.cwd = Some(crate::html::os_path("/tmp/docs"));
-    };
     for headless in [false, true] {
         let mut origin = origin(headless);
         let phone = Phone::leading(&mut origin);
-        let page = open(&mut origin, accepts);
+        let page = open(&mut origin, accepts_files);
         assert!(phone.pages().is_empty());
         assert_eq!(pages(&origin.presenter).len(), usize::from(headless));
         assert_eq!(is_here(&mut origin, &page), !headless);
@@ -241,15 +272,11 @@ fn a_page_open_here_moves_to_the_phone_and_comes_back_when_this_machine_leads() 
     assert_eq!(phone.pages(), [json!(page)]);
     assert_eq!(phone.viewer.last("page.command").unwrap()["page"]["action"], "hide");
     assert_eq!(shown(&mut origin)["remote"], true);
-    let released: Vec<String> = origin
-        .live
-        .fixture
-        .core
-        .take_released_pages()
-        .into_iter()
-        .map(super::wire)
-        .collect();
-    assert_eq!(released, std::slice::from_ref(&page), "the web view here goes");
+    assert_eq!(
+        released(&mut origin),
+        std::slice::from_ref(&page),
+        "the web view here goes"
+    );
     assert!(pending(&mut origin, &page));
 
     lead_here(&mut origin);
@@ -283,19 +310,7 @@ fn a_page_outlives_the_phone_that_leaves() {
         assert_eq!(shown(&mut origin)["parked"], true);
         assert!(pending(&mut origin, &page));
         let again = Phone::leading(&mut origin);
-        let held = again.viewer.frames("pending.chunk");
-        let handed = if held.is_empty() {
-            again.pages()
-        } else {
-            batch(&again.viewer)
-                .iter()
-                .map(|body| match body {
-                    Body::PageRequest(request) => json!(request.page),
-                    _ => json!(body.kind()),
-                })
-                .collect()
-        };
-        assert_eq!(handed, [json!(page)]);
+        assert_eq!(handed(&again.viewer), [json!(page)]);
         again.leaves(&mut origin);
         lead_here(&mut origin);
         assert_eq!(is_here(&mut origin, &page), !headless);
@@ -395,6 +410,220 @@ fn a_page_too_large_for_a_frame_stays_here_when_the_phone_leads() {
     let phone = Phone::leading(&mut origin);
     assert!(phone.pages().is_empty());
     assert!(is_here(&mut origin, &page) && pending(&mut origin, &page));
+    assert!(released(&mut origin).is_empty(), "the web view here keeps the page");
+}
+
+/// The row of a page whose picture cannot be read any more, which no viewer can be sent.
+#[test]
+fn a_picture_that_is_gone_stays_here_when_the_phone_leads() {
+    let files = Files::new();
+    let mut origin = Origin::build(false, &SUPPORTED_KINDS, false);
+    origin.live.fixture.core.set_html_host(Box::new(ContentHost));
+    origin.lose_presenter();
+    lead_here(&mut origin);
+    let page = page_id(&open_content(&mut origin, "image", &files.path("shot.png"), |_| {}));
+    std::fs::remove_file(files.path("shot.png")).unwrap();
+
+    let phone = phone_takes_the_lead(&mut origin);
+
+    assert!(phone.pages().is_empty());
+    assert!(is_here(&mut origin, &page) && pending(&mut origin, &page));
+    assert!(released(&mut origin).is_empty());
+}
+
+#[test]
+fn a_pane_page_stays_on_the_desktop_viewer_while_its_pane_is_not_laid_out() {
+    let mut origin = Origin::new(true, &SUPPORTED_KINDS);
+    let page = origin.opened(URL, |a| a.pane = Some("right".to_owned()));
+    let session = origin.session();
+    let store = origin.fixture().store_mut().unwrap();
+    store.set_split_focus(session, false);
+    store.set_split_visibility(session, false, None);
+    let right = right(&origin);
+
+    let phone = Phone::listing(&mut origin, &page_kinds(), &[right]);
+
+    assert!(phone.pages().is_empty());
+    assert!(origin.presenter.last("page.close").is_none());
+    assert!(shown(&mut origin).get("parked").is_none());
+
+    let store = origin.fixture().store_mut().unwrap();
+    store.set_split_visibility(session, true, None);
+    origin.live.fixture.core.commit();
+    report(&mut origin, phone.serial, &phone.viewer, &[right]);
+    assert_eq!(phone.pages(), [json!(page)]);
+}
+
+/// Upstream's `offerPageCandidate` keeps a page with links from a viewer that would show it without them.
+#[test]
+fn a_page_with_links_moves_only_to_a_phone_that_follows_them() {
+    let files = Files::new();
+    for follows in [false, true] {
+        let mut origin = Origin::build(false, &SUPPORTED_KINDS, false);
+        origin.live.fixture.core.set_html_host(Box::new(ContentHost));
+        origin.lose_presenter();
+        lead_here(&mut origin);
+        let page = page_id(&open_content(&mut origin, "markdown", &files.path("README.md"), |a| {
+            a.navigation = Some(true);
+        }));
+        let left = origin.live.left;
+        set_lead(&mut origin.live.fixture.core, left, "follower");
+        let mut kinds = page_kinds();
+        kinds.extend(follows.then_some(PAGE_LINKS_KIND));
+        let phone = Phone::listing(&mut origin, &kinds, &[left]);
+        assert_eq!(phone.pages().len(), usize::from(follows));
+        assert_eq!(is_here(&mut origin, &page), !follows);
+    }
+}
+
+/// Upstream's `withdrawnOffer`: the end of the page's connection overtook its close.
+#[test]
+fn a_late_close_of_the_copy_that_the_phone_lost_ends_the_page() {
+    for headless in [false, true] {
+        let mut origin = alone(headless);
+        let phone = Phone::leading(&mut origin);
+        let page = open(&mut origin, |_| {});
+        let first = phone.viewer.last("page.request").unwrap()["page"]["offer"].clone();
+        phone.loses(&mut origin, &page);
+        assert_eq!(phone.pages().len(), 2);
+
+        phone.tell(&mut origin, "page.closed", &page, &json!({"offer": first}));
+
+        assert_eq!(origin.outcome(&page)["outcome"], "dismissed");
+        assert!(origin.slot_jobs().is_empty());
+        assert_eq!(phone.viewer.last("page.close").unwrap()["page"]["page"], json!(page));
+    }
+}
+
+#[test]
+fn a_page_open_before_that_the_phone_loses_two_times_before_it_loads_goes_back() {
+    let mut origin = alone(false);
+    lead_here(&mut origin);
+    let page = open(&mut origin, |_| {});
+    let phone = phone_takes_the_lead(&mut origin);
+    phone.loses(&mut origin, &page);
+    assert_eq!(phone.pages().len(), 2);
+    phone.loses(&mut origin, &page);
+    assert_eq!(phone.pages().len(), 2);
+    assert!(is_here(&mut origin, &page) && pending(&mut origin, &page));
+
+    let mut origin = self::origin(true);
+    let page = open(&mut origin, |_| {});
+    let phone = Phone::leading(&mut origin);
+    phone.loses(&mut origin, &page);
+    phone.loses(&mut origin, &page);
+    assert_eq!(phone.pages().len(), 2);
+    assert_eq!(pages(&origin.presenter), [json!(page), json!(page)]);
+    assert!(pending(&mut origin, &page));
+}
+
+#[test]
+fn a_page_from_here_comes_home_also_from_the_desktop_that_got_it_after_the_phone() {
+    let mut origin = alone(false);
+    lead_here(&mut origin);
+    let page = open(&mut origin, |_| {});
+    phone_takes_the_lead(&mut origin);
+    let left = origin.live.left;
+    let (_, desktop) = claimant(&mut origin, &[left]);
+    assert_eq!(pages(&desktop), [json!(page)]);
+
+    lead_here(&mut origin);
+
+    assert!(is_here(&mut origin, &page) && pending(&mut origin, &page));
+    assert_eq!(desktop.last("page.close").unwrap()["page"]["reason"], "channel-lost");
+}
+
+#[test]
+fn a_page_stays_on_the_phone_while_no_lead_of_this_machine_is_known() {
+    let mut origin = alone(false);
+    let left = origin.live.left;
+    let phone = Phone::leading(&mut origin);
+    let page = open(&mut origin, |_| {});
+    set_lead(&mut origin.live.fixture.core, left, "unowned");
+    origin.live.fixture.core.commit();
+    assert!(phone.viewer.last("page.close").is_none());
+    assert_eq!(origin.slot_jobs(), [page]);
+}
+
+/// Upstream's `aPageTakenHereAndOfferedOutAgainNeverReusesACommandSequence`.
+#[test]
+fn a_page_that_goes_to_the_phone_again_never_reuses_a_command_number() {
+    let mut origin = alone(false);
+    lead_here(&mut origin);
+    open(&mut origin, |_| {});
+    assert!(origin.overlay(SessionCmd::OverlayHide, |_| {}).ok);
+    let phone = phone_takes_the_lead(&mut origin);
+    lead_here(&mut origin);
+    let left = origin.live.left;
+    set_lead(&mut origin.live.fixture.core, left, "follower");
+    report(&mut origin, phone.serial, &phone.viewer, &[left]);
+
+    let commands = phone.viewer.frames("page.command");
+    let numbers: Vec<i64> = commands
+        .iter()
+        .map(|frame| frame["page"]["seq"].as_i64().unwrap())
+        .collect();
+    assert_eq!(numbers.len(), 2, "{commands:?}");
+    assert!(numbers[0] < numbers[1], "{numbers:?}");
+}
+
+/// A crash after the move finds the page where a restart must open it.
+#[test]
+fn a_page_that_moves_from_a_desktop_viewer_to_the_phone_asks_for_a_save() {
+    let dir = super::short_tempdir();
+    let mut origin = origin(false);
+    origin.live.fixture.core.persistence = Some(LibraryPersistence::new(dir.path()));
+    open(&mut origin, |_| {});
+    let left = origin.live.left;
+    let phone = Phone::listing(&mut origin, &page_kinds(), &[]);
+    let core = &mut origin.live.fixture.core;
+    for save in core.commit().debounced {
+        core.fire_debounced(save);
+    }
+    let leaders = json!({"kind": "lead.report", "lead": {"leaders": [super::wire(left)]}});
+    core.presentation_line(phone.serial, &super::remote::frame(&phone.viewer, &leaders));
+    let saves = core.commit().debounced.len() + core.commit().debounced.len();
+    assert_eq!(phone.pages().len(), 1);
+    assert_eq!(saves, 1);
+}
+
+/// The phone leads the pane but cannot show the page, so no other viewer has a claim to it.
+#[test]
+fn a_desktop_keeps_the_page_that_the_phone_cannot_show_when_the_surfaces_leave_it() {
+    let mut origin = Origin::new(
+        false,
+        &["status", "layout", "lead.report", "offer.id", NO_OVERLAYS_KIND],
+    );
+    let (_, desktop) = claimant(&mut origin, &[]);
+    let page = open(&mut origin, accepts_files);
+    assert_eq!(pages(&desktop), [json!(page)]);
+    let phone = Phone::leading(&mut origin);
+
+    origin.lose_presenter();
+
+    assert!(desktop.last("page.close").is_none());
+    assert_eq!(pages(&desktop).len(), 1);
+    assert!(phone.pages().is_empty());
+    let read = shown(&mut origin);
+    assert_eq!((&read["id"], read.get("parked")), (&json!(page), None), "{read}");
+}
+
+/// Upstream's `headlessAPageThePhoneCannotShowIsHeldWithNoMacViewer`.
+#[test]
+fn a_headless_origin_holds_a_page_that_the_phone_cannot_show_for_the_next_desktop() {
+    let mut origin = Origin::build(false, &SUPPORTED_KINDS, false);
+    origin.live.fixture.core.set_presenter_only();
+    origin.lose_presenter();
+    let phone = Phone::leading(&mut origin);
+
+    let page = open(&mut origin, accepts_files);
+
+    assert!(phone.pages().is_empty());
+    assert_eq!(shown(&mut origin)["parked"], true);
+    assert!(pending(&mut origin, &page));
+    origin.reattach(&SUPPORTED_KINDS);
+    assert_eq!(handed(&origin.presenter), [json!(page)]);
+    assert!(phone.pages().is_empty() && pending(&mut origin, &page));
 }
 
 #[test]
@@ -459,13 +688,7 @@ fn a_headless_origin_gives_a_page_that_the_phone_cannot_show_to_the_desktop_that
     origin.live.fixture.core.set_presenter_only();
     let (_, desktop) = claimant(&mut origin, &[]);
     let phone = Phone::leading(&mut origin);
-    let page = open(&mut origin, |a| {
-        a.javascript = Some(true);
-        a.accept_files = Some(true);
-        a.url = None;
-        a.html = Some(crate::html::os_path("/tmp/docs/index.html"));
-        a.cwd = Some(crate::html::os_path("/tmp/docs"));
-    });
+    let page = open(&mut origin, accepts_files);
     assert_eq!(pages(&desktop), [json!(page)]);
     assert!(phone.pages().is_empty() && pages(&origin.presenter).is_empty());
 }

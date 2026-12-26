@@ -90,6 +90,7 @@ pub use overlay_points::{
     POINTS_REMOTE, PanelSizing, content_size, panel_size,
 };
 pub use overlay_visibility::{OVERLAY_HIDDEN, OverlayVisibilityFailure, OverlayVisibilityMode, VisibleCover};
+pub(crate) use page_snapshot::{PersistedPage, own_page_slots};
 pub use pane::{PaneLaunch, PaneRestore, SplitAxis, SplitLayout, StatusPane, SurfaceSlot};
 pub use pane_overlay::{PaneOverlay, PaneOverlayOpenFailure, PaneOverlaySlot, PaneOverlays};
 pub use panes::SwapRefusal;
