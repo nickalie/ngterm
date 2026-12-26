@@ -777,13 +777,13 @@ impl Shared {
         *self.question_hold.borrow_mut() = hold;
     }
 
-    pub(super) fn holds_question(&self) -> bool {
-        self.question_hold.borrow().is_some()
-    }
-
-    /// The user typed in the pane: the question it holds goes back to its agent. `true` when it held one: then the caller
-    /// must consume a key, as an Esc sent on would decline the question before the agent draws it.
+    /// The user typed in the pane: the question it holds goes back to its agent, unless the terminal holds its keys.
+    /// `true` when it went back: then a key must be consumed, as an Esc sent on would decline the question before the
+    /// agent draws it. Text of an input method goes on to the program (upstream's `insertText`).
     pub(super) fn hand_back_question(&self) -> bool {
+        if self.holds_keys() {
+            return false;
+        }
         let hold = self.question_hold.borrow_mut().take();
         hold.is_some_and(|hold| {
             hold();
