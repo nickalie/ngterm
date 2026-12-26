@@ -70,6 +70,8 @@
     pending wrap of a full row, which a test of Task 1 holds.
   - `ghostty_config/binds.rs`: the only new action is in Task 14. `ghostty_config/launching.rs`: `path.zig` got only a
     limit for the length of a path.
+  - `crates/ngterm-gpui/src/terminal/background/tests.rs`: the shaders and the options of the background image are the
+    same at the two revisions.
   - Fonts and renderer (`SharedGrid.zig`, `discovery.zig`, `shaper/{coretext,harfbuzz}.zig`, `Metal.zig`,
     `OpenGL.zig`, the shaders with #14967): GPUI has its own shaper, glyph atlas and shaders. Only `run.zig` has a rule
     that ngterm must copy (Task 7).
