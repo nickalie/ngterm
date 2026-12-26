@@ -41,20 +41,13 @@ struct Held {
 }
 
 /// The ssh server that a pairing goes through; with no port, the one that sshd reports.
-#[derive(Debug, Clone)]
-pub struct Route {
+struct Route {
     identity: HostIdentity,
     port: Option<u16>,
     system: bool,
 }
 
 impl Route {
-    /// The account that the phone logs in to.
-    #[must_use]
-    pub fn user(&self) -> &str {
-        self.identity.user()
-    }
-
     fn port(&self) -> u16 {
         self.port
             .or_else(|| self.identity.config(None, None)?.ports.first().copied())
@@ -67,15 +60,6 @@ impl Route {
 pub struct Endpoint {
     pub address: String,
     pub port: u16,
-}
-
-/// What one check found of the ssh server.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct Check {
-    /// Why the picked ssh server cannot be used.
-    pub problem: Option<String>,
-    /// The checked endpoint where no ssh server answered.
-    pub unanswered: Option<Endpoint>,
 }
 
 /// What became of a code.
@@ -110,12 +94,13 @@ impl PhoneDesk {
         Self::new(system, redeemer)
     }
 
-    /// The route through `server`.
-    ///
-    /// # Errors
-    ///
-    /// Why the picked ssh server cannot be used.
-    pub fn route(&self, server: &PairingSshd) -> Result<Route, String> {
+    /// The account that a phone logs in to.
+    #[must_use]
+    pub fn user(&self) -> &str {
+        self.system.user()
+    }
+
+    fn route(&self, server: &PairingSshd) -> Result<Route, String> {
         match server.resolved() {
             Resolved::System => Ok(Route {
                 identity: self.system.clone(),
@@ -135,6 +120,12 @@ impl PhoneDesk {
         }
     }
 
+    /// Why `server` cannot be used.
+    #[must_use]
+    pub fn problem(&self, server: &PairingSshd) -> Option<String> {
+        self.route(server).err()
+    }
+
     /// The phones of the keys file.
     ///
     /// # Errors
@@ -144,27 +135,21 @@ impl PhoneDesk {
         self.store.list().map_err(|failure| failure.to_string())
     }
 
-    /// Asks whether `server` answers. The system's is asked on loopback, another one at the first
+    /// Where no ssh server answers for a usable `server`. The system's is asked on loopback, another one at the first
     /// address of the Add Phone dialog, which can be the only one it listens on.
     #[must_use]
-    pub fn check(&self, server: &PairingSshd) -> Check {
-        let (problem, unanswered) = match self.route(server) {
-            Err(problem) => (Some(problem), None),
-            Ok(route) => {
-                let address = if route.system {
-                    None
-                } else {
-                    route.identity.addresses().into_iter().next()
-                };
-                let endpoint = Endpoint {
-                    address: address.unwrap_or_else(|| LOOPBACK.to_owned()),
-                    port: route.port(),
-                };
-                let answers = route.identity.answers(&endpoint.address, endpoint.port);
-                (None, (!answers).then_some(endpoint))
-            }
+    pub fn unanswered(&self, server: &PairingSshd) -> Option<Endpoint> {
+        let route = self.route(server).ok()?;
+        let address = if route.system {
+            None
+        } else {
+            route.identity.addresses().into_iter().next()
         };
-        Check { problem, unanswered }
+        let endpoint = Endpoint {
+            address: address.unwrap_or_else(|| LOOPBACK.to_owned()),
+            port: route.port(),
+        };
+        (!route.identity.answers(&endpoint.address, endpoint.port)).then_some(endpoint)
     }
 
     /// Removes `phone`; the warning says when its key can still log in.
@@ -183,18 +168,26 @@ impl PhoneDesk {
         }))
     }
 
-    /// The addresses that a phone could dial through `route`, never none, and the port.
-    #[must_use]
-    pub fn endpoints(route: &Route) -> (Vec<String>, u16) {
-        (route.identity.addresses(), route.port())
+    /// The addresses that a phone could dial through `server`, never none, and the port.
+    ///
+    /// # Errors
+    ///
+    /// Why `server` cannot be used.
+    pub fn endpoints(&self, server: &PairingSshd) -> Result<(Vec<String>, u16), String> {
+        let route = self.route(server)?;
+        Ok((route.identity.addresses(), route.port()))
     }
 
     /// Issues a code that adds one phone in one scan, and holds it until [`Self::follow`] or [`Self::cancel`] ends it.
     #[must_use]
-    pub fn invite(&self, route: &Route, endpoint: &Endpoint, now: i64) -> Invitation {
+    pub fn invite(&self, server: &PairingSshd, endpoint: &Endpoint, now: i64) -> Invitation {
         let redeemer = match &self.redeemer {
             Ok(redeemer) => redeemer,
             Err(reason) => return Invitation::Refused(reason.clone()),
+        };
+        let route = match self.route(server) {
+            Ok(route) => route,
+            Err(problem) => return Invitation::Refused(problem),
         };
         let invitation = route.identity.invite(
             &endpoint.address,

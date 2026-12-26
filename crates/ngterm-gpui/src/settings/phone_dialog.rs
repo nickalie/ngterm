@@ -301,7 +301,7 @@ fn endpoint(adding: &AddPhone, actions: &Actions, look: &Look) -> Div {
         .child("Connects to")
         .child(div().min_w(px(0.)).max_w_full().child(picker))
         .when(!adding.addresses.is_empty(), |row| {
-            row.child(format!("port {} as {}", adding.port, adding.user()))
+            row.child(format!("port {} as {}", adding.port, adding.user))
         })
 }
 

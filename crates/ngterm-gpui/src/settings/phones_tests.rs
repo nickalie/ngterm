@@ -90,12 +90,11 @@ impl Host {
 
     /// Issues a code that no page shows.
     pub(crate) fn issue(&self) {
-        let route = self.desk.route(&PairingSshd::default()).unwrap();
         let endpoint = Endpoint {
             address: "box.tail.net".to_owned(),
             port: 22,
         };
-        let invitation = self.desk.invite(&route, &endpoint, NOW);
+        let invitation = self.desk.invite(&PairingSshd::default(), &endpoint, NOW);
         assert!(matches!(invitation, Invitation::Issued(..)), "{invitation:?}");
     }
 
@@ -217,6 +216,31 @@ fn the_ssh_server_that_does_not_answer_shows_in_one_place() {
     let other = row_ids(other_sshd(&host, ""), &silent);
     assert!(!other.iter().any(|id| id == "settings-phones-remote-login"));
     assert!(other.iter().any(|id| id == "settings-phones-sshd-unanswered"));
+}
+
+#[test]
+fn a_file_chooser_starts_beside_the_picked_file_else_at_the_usual_place() {
+    let start = |path: &str| {
+        let field = FileField {
+            unset: "",
+            choose: ("choose", ""),
+            reset: ("reset", ""),
+            change: |_| SettingsChange::PhonesUseTheme(true),
+            directory: "usual",
+        };
+        let Control::Path { buttons, .. } = file_row("file", "File", path, &field).control else {
+            panic!("a path row");
+        };
+        let Run::Choose { request, .. } = &buttons[0].run else {
+            panic!("a chooser");
+        };
+        request.start.clone()
+    };
+    let gone = std::env::temp_dir().join("gone");
+    assert_eq!(start(gone.join("sshd").to_str().unwrap()), Some(gone));
+    for path in ["", "sshd"] {
+        assert_eq!(start(path), Some("usual".into()), "{path:?}");
+    }
 }
 
 #[test]
