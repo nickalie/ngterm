@@ -1681,7 +1681,12 @@ fn the_paths_and_diagnostics_are_selectable_text(cx: &mut TestAppContext) {
         None,
         "No issues. is plain text"
     );
+    bounds(cx, "settings-keymap-directory-short");
     click(cx, "settings-keymap-directory");
+    assert!(
+        cx.debug_bounds("settings-keymap-directory-short").is_none(),
+        "the whole path shows while the user selects in it"
+    );
     cx.simulate_keystrokes(if cfg!(target_os = "macos") {
         "cmd-a cmd-c"
     } else {

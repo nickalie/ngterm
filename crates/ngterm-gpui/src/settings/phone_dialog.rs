@@ -23,6 +23,11 @@ use crate::modal;
 const WIDTH: f32 = 400.;
 /// The square's side with no code in it, and the least side of a code.
 const SQUARE: f32 = 200.;
+/// Below this window height the dialog is [`LOW_WIDTH`] wide, with its text beside a square of [`LOW_SQUARE`]: the user
+/// sees the code, its deadline and the warning together.
+const LOW: f32 = 600.;
+const LOW_WIDTH: f32 = 508.;
+const LOW_SQUARE: f32 = 150.;
 /// The light modules that a reader needs around a code.
 const QUIET: i32 = 4;
 const CAPTION: f32 = 11.;
@@ -38,9 +43,10 @@ pub(super) fn layer(view: &SettingsView, look: &Look, window: &Window, cx: &App)
         _ => 0,
     };
     let actions = Actions(part.state.downgrade());
+    let low = window.viewport_size().height < px(LOW);
     let content = match &adding.step {
         Step::Added(name) => vec![added(name)],
-        _ => code_view(adding, remaining, &actions, look, window.scale_factor()),
+        _ => code_view(adding, remaining, &actions, look, (low, window.scale_factor())),
     };
     let done = matches!(adding.step, Step::Added(_));
     let closing = actions.clone();
@@ -50,7 +56,7 @@ pub(super) fn layer(view: &SettingsView, look: &Look, window: &Window, cx: &App)
         .role(Role::Dialog)
         .aria_label("Add Phone")
         .debug_selector(|| "settings-phones-dialog".to_owned())
-        .w(px(WIDTH))
+        .w(px(if low { LOW_WIDTH } else { WIDTH }))
         .max_w_full()
         .max_h_full()
         .p(px(20.))
@@ -71,6 +77,7 @@ pub(super) fn layer(view: &SettingsView, look: &Look, window: &Window, cx: &App)
             // only the content scrolls: a low window keeps the buttons in sight
             div()
                 .id("settings-phones-content")
+                .debug_selector(|| "settings-phones-content".to_owned())
                 .w_full()
                 .min_h(px(0.))
                 .overflow_y_scroll()
@@ -112,13 +119,29 @@ impl Actions {
     }
 }
 
-fn code_view(adding: &AddPhone, remaining: i64, actions: &Actions, look: &Look, scale: f32) -> Vec<AnyElement> {
-    vec![
-        centered("Open ngterm on your phone, tap +, and point the camera at this code.").into_any_element(),
-        square(&adding.step, look, scale),
-        endpoint(adding, actions, look).into_any_element(),
-        status(&adding.step, remaining, actions, look),
-    ]
+fn code_view(
+    adding: &AddPhone,
+    remaining: i64,
+    actions: &Actions,
+    look: &Look,
+    (low, scale): (bool, f32),
+) -> Vec<AnyElement> {
+    let how = centered("Open ngterm on your phone, tap +, and point the camera at this code.").into_any_element();
+    let square = square(&adding.step, look, if low { LOW_SQUARE } else { SQUARE }, scale);
+    let endpoint = endpoint(adding, actions, look).into_any_element();
+    let status = status(&adding.step, remaining, actions, look);
+    if !low {
+        return vec![how, square, endpoint, status];
+    }
+    let beside = div()
+        .flex_1()
+        .min_w(px(0.))
+        .flex()
+        .flex_col()
+        .gap(px(10.))
+        .children([how, endpoint, status]);
+    let row = div().w_full().flex().flex_row().items_center().gap(px(16.));
+    vec![row.child(square).child(beside).into_any_element()]
 }
 
 fn centered(text: impl Into<SharedString>) -> Div {
@@ -141,9 +164,9 @@ fn line(id: &'static str, text: String, ink: Hsla) -> AnyElement {
 }
 
 /// The white square: the code while there is one, else a pale glyph.
-fn square(step: &Step, look: &Look, scale: f32) -> AnyElement {
+fn square(step: &Step, look: &Look, least: f32, scale: f32) -> AnyElement {
     let picture = match step {
-        Step::Issued(code, _) => Picture::of(code, scale),
+        Step::Issued(code, _) => Picture::of(code, least, scale),
         _ => None,
     };
     let frame = div()
@@ -168,7 +191,7 @@ fn square(step: &Step, look: &Look, scale: f32) -> AnyElement {
     frame
         .border_1()
         .border_color(look.ink(0.15))
-        .size(px(SQUARE))
+        .size(px(least))
         .child(glyph(
             IconName::QrCode,
             crate::chrome::color(Rgb::BLACK, shade),
@@ -185,9 +208,10 @@ struct Picture {
 }
 
 impl Picture {
-    fn of(code: &PairingCode, scale: f32) -> Option<Self> {
+    /// A code at least `least` wide.
+    fn of(code: &PairingCode, least: f32, scale: f32) -> Option<Self> {
         let code = QrCode::encode_text(&code.url(), QrCodeEcc::Medium).ok()?;
-        let device = (SQUARE * scale / modules(code.size() + 2 * QUIET)).ceil();
+        let device = (least * scale / modules(code.size() + 2 * QUIET)).ceil();
         Some(Self {
             code,
             module: px(device / scale),
@@ -300,6 +324,7 @@ fn status(step: &Step, remaining: i64, actions: &Actions, look: &Look) -> AnyEle
     match step {
         Step::Preparing => centered("Preparing the code…").text_color(dim).into_any_element(),
         Step::Issued(..) => div()
+            .debug_selector(|| "settings-phones-deadline".to_owned())
             .w_full()
             .flex()
             .flex_col()

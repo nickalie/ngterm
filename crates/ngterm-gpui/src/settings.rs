@@ -640,6 +640,14 @@ impl SettingsView {
         self.selectables.get(id)
     }
 
+    /// The row whose selectable text has the keyboard.
+    fn selecting(&self, window: &Window, cx: &App) -> Option<String> {
+        let mut texts = self.selectables.iter();
+        texts
+            .find(|(_, text)| text.is_focused(window, cx))
+            .map(|(id, _)| id.clone())
+    }
+
     /// Gives the shown page's paths and diagnostics their selectable texts, each holding what the row shows now.
     fn sync_selectables(&mut self, window: &mut Window, cx: &mut App) {
         use crate::selectable::Selectable;

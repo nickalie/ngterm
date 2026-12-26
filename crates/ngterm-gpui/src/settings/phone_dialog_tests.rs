@@ -18,11 +18,17 @@ fn code() -> PairingCode {
 
 #[test]
 fn a_code_draws_whole_device_pixels_with_a_quiet_zone() {
-    for scale in [1.0, 1.25, 1.5, 2.0] {
-        let picture = Picture::of(&code(), scale).unwrap();
+    for (scale, least) in [
+        (1.0, SQUARE),
+        (1.25, SQUARE),
+        (1.5, SQUARE),
+        (2.0, SQUARE),
+        (1.0, LOW_SQUARE),
+    ] {
+        let picture = Picture::of(&code(), least, scale).unwrap();
         let device = f32::from(picture.module) * scale;
         assert!((device - device.round()).abs() < 1e-3, "{scale}: {device}");
-        assert!(f32::from(picture.side()) >= SQUARE, "{scale}");
+        assert!(f32::from(picture.side()) >= least, "{scale}");
         let dark: i32 = picture.runs().iter().map(|(_, _, length)| length).sum();
         let expected = (0..picture.code.size())
             .flat_map(|y| (0..picture.code.size()).map(move |x| (x, y)))
@@ -61,20 +67,31 @@ fn the_dialog_fits_the_popup_and_copies_the_code_concealed(cx: &mut TestAppConte
 }
 
 #[gpui_kit::test]
-fn a_low_window_keeps_the_dialogs_buttons_in_sight(cx: &mut TestAppContext) {
+fn every_window_shows_the_code_its_deadline_and_the_buttons_together(cx: &mut TestAppContext) {
     let host = Host::new();
     let (_h, cx) = host.page(cx, AppSettings::default());
-    cx.simulate_resize(gpui_kit::size(px(640.), px(420.)));
     click(cx, "settings-phones-add");
-    cx.run_until_parked();
-    let dialog = bounds(cx, "settings-phones-dialog");
-    assert!(dialog.bottom() <= px(420.), "{dialog:?}");
-    for id in ["settings-phones-copy", "settings-phones-cancel"] {
-        let button = bounds(cx, id);
+    for height in [400., 520., LOW, 900.] {
+        cx.simulate_resize(gpui_kit::size(px(640.), px(height)));
+        cx.run_until_parked();
+        let content = bounds(cx, "settings-phones-content");
+        for id in [
+            "settings-phones-qr",
+            "settings-phones-address",
+            "settings-phones-deadline",
+        ] {
+            let part = bounds(cx, id);
+            assert!(
+                part.top() >= content.top() && part.bottom() <= content.bottom(),
+                "{id} at {height}: {part:?} in {content:?}"
+            );
+        }
+        let (dialog, copy) = (bounds(cx, "settings-phones-dialog"), bounds(cx, "settings-phones-copy"));
         assert!(
-            dialog.contains(&button.bottom_right()),
-            "{id}: {button:?} in {dialog:?}"
+            content.bottom() <= copy.top() && copy.bottom() <= dialog.bottom(),
+            "{height}"
         );
+        assert!(dialog.bottom() <= px(height), "{height}: {dialog:?}");
     }
 }
 
