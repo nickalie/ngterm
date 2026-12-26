@@ -123,7 +123,7 @@ pub(crate) use self::handoff::{
 use self::hub::{CloseReason, HubEvent, PresentationHub, PresentationSink, SubscriberId, Surface};
 pub use self::page::PAGE_CLAIM_WINDOW;
 pub(crate) use self::page::{
-    REMOTE_LOOPBACK, REMOTE_TOO_LARGE, RemotePageCommand, RemotePageOpen, VIEWER_GONE, open_remote_page, travels,
+    REMOTE_LOOPBACK, REMOTE_TOO_LARGE, RemotePageCommand, RemotePageOpen, VIEWER_GONE, open_remote_page,
 };
 use self::tree::{ProcessRemoteRunner, RemoteCommandResult, RemoteCommandRunner, RemoteWindowProjection};
 #[cfg(test)]

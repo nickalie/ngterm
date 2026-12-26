@@ -387,6 +387,102 @@ fn a_page_that_the_phone_refuses_goes_back_until_the_phone_reports_its_lead_agai
     assert!(pending(&mut origin, &page));
 }
 
+/// A viewer that leads the pane after the phone, with the offers of its own.
+fn desktop_takes_the_lead(origin: &mut Origin) -> Phone {
+    let left = origin.live.left;
+    let (serial, viewer) = claimant(origin, &[left]);
+    Phone { serial, viewer }
+}
+
+/// Upstream's `receiveCandidateFrame`: a refusal of the page's move never ends the page, also not one by a desktop.
+#[test]
+fn a_page_that_moved_from_the_phone_outlives_the_desktop_that_refuses_it() {
+    for headless in [false, true] {
+        let mut origin = alone(headless);
+        let phone = Phone::leading(&mut origin);
+        let page = open(&mut origin, |_| {});
+        let desktop = desktop_takes_the_lead(&mut origin);
+        assert_eq!(desktop.pages(), [json!(page)]);
+
+        desktop.tell(
+            &mut origin,
+            "page.rejected",
+            &page,
+            &json!({"reason": "pane not visible"}),
+        );
+
+        assert!(pending(&mut origin, &page));
+        assert_eq!(is_here(&mut origin, &page), !headless);
+        assert_eq!(phone.pages().len(), if headless { 2 } else { 1 });
+        origin.live.fixture.core.commit();
+        assert_eq!(desktop.pages().len(), 1, "not offered again");
+        if headless {
+            let left = origin.live.left;
+            report(&mut origin, desktop.serial, &desktop.viewer, &[left]);
+            assert_eq!(desktop.pages().len(), 2);
+        }
+    }
+}
+
+/// The desktop behind the two phones gets the page that both refuse.
+#[test]
+fn two_phones_that_refuse_a_page_do_not_get_it_in_turn() {
+    let mut origin = origin(true);
+    let page = open(&mut origin, |_| {});
+    let first = Phone::leading(&mut origin);
+    let second = Phone::leading(&mut origin);
+    assert_eq!(second.pages(), [json!(page)]);
+
+    second.tell(&mut origin, "page.rejected", &page, &json!({}));
+    assert_eq!(first.pages().len(), 2, "the other phone leads the pane too");
+    first.tell(&mut origin, "page.rejected", &page, &json!({}));
+
+    assert_eq!((first.pages().len(), second.pages().len()), (2, 1));
+    assert_eq!(pages(&origin.presenter), [json!(page), json!(page)]);
+    assert!(pending(&mut origin, &page));
+}
+
+/// A restore leaves the picture without its size, thus the hand-on reads the file.
+#[test]
+fn a_parked_picture_that_is_gone_stays_parked_between_two_phones() {
+    let files = Files::new();
+    let mut origin = Origin::build(false, &SUPPORTED_KINDS, false);
+    origin.live.fixture.core.set_html_host(Box::new(ContentHost));
+    origin.live.fixture.core.set_presenter_only();
+    let page = page_id(&open_content(&mut origin, "image", &files.path("shot.png"), |_| {}));
+    origin.lose_presenter();
+    let session = origin.session();
+    let store = origin.fixture().store_mut().unwrap();
+    let slots = store.session_mut(session).unwrap().remote_overlays.slots_mut();
+    slots[0].page.as_mut().unwrap().image_pixels = None;
+    std::fs::remove_file(files.path("shot.png")).unwrap();
+
+    let phones = [Phone::leading(&mut origin), Phone::leading(&mut origin)];
+
+    assert!(phones.iter().all(|phone| handed(&phone.viewer).is_empty()));
+    assert_eq!(shown(&mut origin)["parked"], true);
+    assert!(pending(&mut origin, &page));
+}
+
+/// Upstream's refusal of a `recovered` page.
+#[test]
+fn a_page_that_the_phone_lost_one_time_and_then_refuses_stays_open() {
+    for headless in [false, true] {
+        let mut origin = origin(headless);
+        let phone = Phone::leading(&mut origin);
+        let page = open(&mut origin, |_| {});
+        phone.loses(&mut origin, &page);
+        assert_eq!(phone.pages().len(), 2);
+
+        phone.tell(&mut origin, "page.rejected", &page, &json!({}));
+
+        assert!(pending(&mut origin, &page));
+        assert_eq!(phone.pages().len(), 2);
+        assert_eq!(is_here(&mut origin, &page), !headless);
+        assert_eq!(pages(&origin.presenter).len(), usize::from(headless));
+    }
+}
+
 #[test]
 fn a_new_page_that_the_phone_refuses_or_closes_ends() {
     for kind in ["page.rejected", "page.closed"] {
@@ -515,6 +611,18 @@ fn a_page_open_before_that_the_phone_loses_two_times_before_it_loads_goes_back()
     assert_eq!(phone.pages().len(), 2);
     assert_eq!(pages(&origin.presenter), [json!(page), json!(page)]);
     assert!(pending(&mut origin, &page));
+
+    phone.tell(&mut origin, "page.closed", &page, &json!({}));
+    assert_eq!(
+        origin.outcome(&page)["outcome"],
+        "dismissed",
+        "a close of the second copy too"
+    );
+    assert!(origin.slot_jobs().is_empty());
+    assert_eq!(
+        origin.presenter.last("page.close").unwrap()["page"],
+        json!({"page": page})
+    );
 }
 
 #[test]

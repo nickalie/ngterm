@@ -128,12 +128,6 @@ pub(crate) fn presentation_source(
     }
 }
 
-/// Whether a page of `source` can be handed to a presenter at all: every page this machine opened, never a replica or an
-/// unreadable page (an image once its size is probed).
-pub(crate) fn travels(source: &HtmlSource) -> bool {
-    !matches!(source, HtmlSource::Replica { .. } | HtmlSource::Unreadable { .. })
-}
-
 /// Whether viewer `owner` builds a page of `source`: a content page needs [`PAGE_CONTENT_KIND`] in its hello, a clicked
 /// document [`PAGE_DOCUMENT_KIND`] and a PDF file [`PAGE_PDF_KIND`] too, since an older viewer fails its whole stream on
 /// a source it cannot decode (upstream's guards in `openRemotePage`); a log page also needs [`PAGE_TEXT_KIND`], as an
@@ -652,7 +646,7 @@ impl Core {
     /// Applies what viewer `from` reported about one of `session`'s pages (upstream's `receiveRemotePageFrame`): a state
     /// is mirrored, a rejection or close ends the page, a loss (`page.detached`, or the `channel-lost` reason) takes it
     /// from the viewer ([`Self::lose_page`]). A parked page only ends. A phone's close of the copy it lost ends the
-    /// page also after it was offered again, and a page that was open before a phone refused it stays open.
+    /// page also after it was offered again, and a refusal does not end each page ([`Self::keep_refused_page`]).
     pub(super) fn receive_remote_page_frame(&mut self, session: Uuid, from: i64, body: &Body) {
         let (job, offer) = match body {
             Body::PageState(state) => (&state.page, state.offer),
@@ -691,7 +685,7 @@ impl Core {
                     reason = change.reason.as_deref().unwrap_or(""),
                     "the presenter refused a page"
                 );
-                if !self.keep_page_refused_by_phone(session, job, from) {
+                if !self.keep_refused_page(session, job, from) {
                     self.end_reported_page(session, job, parked);
                 }
             }
@@ -1087,7 +1081,6 @@ mod document_tests {
             })
         );
         assert_eq!(presentation_source(&image, None), None);
-        assert!(travels(&image));
         for (source, sent) in [
             (
                 HtmlSource::Markdown {
@@ -1132,12 +1125,10 @@ mod document_tests {
                 content,
             };
             assert_eq!(presentation_source(&replica, pixels), None);
-            assert!(!travels(&replica));
         }
         let unreadable = HtmlSource::Unreadable {
             reason: "unreadable".to_owned(),
         };
         assert_eq!(presentation_source(&unreadable, pixels), None);
-        assert!(!travels(&unreadable));
     }
 }
