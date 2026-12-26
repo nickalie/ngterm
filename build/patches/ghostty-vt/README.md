@@ -275,13 +275,12 @@ reason: zsh handles SIGHUP and exits with the status 1, where bash and fish end 
 an `exit 1` of the user, and ngterm closed the row that a shutdown ended. Only the shell can tell the two apart. The
 patch adds a `zshexit` hook that reports `OSC 133;D;129` when zsh exits inside its handler of SIGHUP. The system
 blocks a signal while its handler runs, and a child inherits the block. Thus the hook starts a `/bin/sh` that sends
-SIGHUP to itself: if the `sh` continues, the signal ended the shell. A subshell of zsh is no test, because zsh can delay a
-signal that the system does not block, for example in a trap for SIGINT after a job. An exit by the user does not block
-SIGHUP, except in a trap for SIGHUP. An error in the `sh` gives no report. The hook clears the DEBUG trap of the user
-while it runs, because that trap can print into the answer of the `sh`. It ignores SIGHUP while it runs, because zsh
-drops a hook at a second signal. zsh restores both traps at the end of the hook. A restricted zsh
-(`setopt restricted`) gives no report, because it does not permit the `exec` and the redirections. The hook starts
-with the integration, not at the first prompt, because the replay script of a live pane shows no prompt.
+SIGHUP to itself and then writes the report: only an `sh` with the block comes to the report. An error gives no report.
+An exit by the user does not block SIGHUP, except in a trap for SIGHUP. zsh
+has no part in the test or in the report: it can delay a signal that the system does not block, a trap for DEBUG or
+ZERR can change an answer that it reads, and a second SIGHUP stops the rest of a hook. A restricted zsh
+(`setopt restricted`) gives no report, because it cannot start `/bin/sh`. The hook starts with the integration, not at
+the first prompt, because the replay script of a live pane shows no prompt.
 
 remove when: zsh ends by the signal, or Ghostty's integration reports the hangup itself.
 

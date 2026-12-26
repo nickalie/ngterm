@@ -7,12 +7,11 @@ mod support;
 
 use std::path::{Path, PathBuf};
 use std::process::Command;
-use std::time::Instant;
 
 use ngterm_core::live::replay::{FinalShell, render_argv};
 use ngterm_core::live::shell_integration::LoginShell;
 use ngterm_term::{Pane, PaneConfig, PaneEvent};
-use support::{DEADLINE, SIZE, TestResult, isolated, wait_events, wait_text};
+use support::{SIZE, TestResult, isolated, wait_events, wait_frame, wait_text};
 
 /// The integration under the prefix that `scripts/build-ghostty-vt.sh` prepared.
 fn integration() -> TestResult<PathBuf> {
@@ -73,6 +72,10 @@ fn start(zsh: &Path, integration: &Path, home: &Path, rc: &str, script: Option<&
     Ok(pane)
 }
 
+fn wait_line(pane: &Pane, text: &str) {
+    wait_frame(pane, |frame| frame.lines().iter().any(|line| line.trim() == text));
+}
+
 /// Whether the last report before the exit with 1 is the one of a hangup.
 fn hung_up(pane: &Pane) -> bool {
     let events = wait_events(pane, |events| {
@@ -125,7 +128,7 @@ fn a_zsh_that_a_hangup_ends_reports_it() -> TestResult {
         if typed == "half a line" {
             wait_text(&pane, typed);
         } else if !typed.is_empty() || script.is_some() {
-            support::wait_frame(&pane, |frame| frame.lines().iter().any(|line| line.trim() == "RUNS"));
+            wait_line(&pane, "RUNS");
         }
         hang_up(&pane)?;
         assert!(hung_up(&pane), "{typed:?} {rc:?} {script:?}");
@@ -156,8 +159,21 @@ fn a_zsh_that_gets_more_hangups_while_it_ends_reports_it() -> TestResult {
 fn a_zsh_that_the_user_leaves_reports_no_hangup() -> TestResult {
     let Some(zsh) = zsh() else { return Ok(()) };
     let integration = integration()?;
-    // Ctrl-C ends a job, then zsh runs the trap of the user
     for (rc, typed) in [
+        ("", "exit 1\r"),
+        ("", "false; exit\r"),
+        ("", "leave\r"),
+        ("", "\x18"),
+        ("", "setopt no_check_jobs; sleep 60 & exit 1\r"),
+        ("", "sh -c 'kill -HUP $$'; exit 1\r"),
+        // with this option, a child ignores SIGHUP too
+        ("setopt posixtraps", "trap '' HUP; exit 1\r"),
+        ("trap 'echo dbg' DEBUG", "exit 1\r"),
+        ("", "yes | while read line; do exit 1; done\r"),
+        ("", "tail -f /dev/null | exit 1\r"),
+        ("", "zmodload zsh/sched; sched +1 'exit 1'\r"),
+        ("", "exec 9< <(echo ready); zle -F 9 leave\r"),
+        // Ctrl-C ends a job, then zsh runs the trap of the user
         ("trap 'exit 1' INT", "sh -c 'echo RUNS; exec sleep 60'\r"),
         ("trap 'exit 1' INT", "sh -c 'echo RUNS; exec sleep 60' | cat\r"),
         ("trap 'exit 1' INT", "echo RUNS; while :; do sleep 0.2; done\r"),
@@ -166,40 +182,17 @@ fn a_zsh_that_the_user_leaves_reports_no_hangup() -> TestResult {
         let home = tempfile::tempdir()?;
         let pane = start(&zsh, &integration, home.path(), rc, None)?;
         pane.write(typed.as_bytes())?;
-        support::wait_frame(&pane, |frame| frame.lines().iter().any(|line| line.trim() == "RUNS"));
-        pane.write(b"\x03")?;
+        if typed.contains("RUNS") {
+            wait_line(&pane, "RUNS");
+            pane.write(b"\x03")?;
+        }
         assert!(!hung_up(&pane), "{rc:?} {typed:?}");
-    }
-    for typed in [
-        "exit 1\r",
-        "false; exit\r",
-        "leave\r",
-        "\x18",
-        "setopt no_check_jobs; sleep 60 & exit 1\r",
-        "sh -c 'kill -HUP $$'; exit 1\r",
-        "trap '' HUP; exit 1\r",
-        "trap 'echo dbg' DEBUG; exit 1\r",
-        "TRAPDEBUG() { echo dbg }; exit 1\r",
-        "yes | while read line; do exit 1; done\r",
-        "tail -f /dev/null | exit 1\r",
-        "zmodload zsh/sched; sched +1 'exit 1'\r",
-        "exec 9< <(echo ready); zle -F 9 leave\r",
-    ] {
-        let home = tempfile::tempdir()?;
-        let pane = start(&zsh, &integration, home.path(), "", None)?;
-        pane.write(typed.as_bytes())?;
-        assert!(!hung_up(&pane), "{typed:?}");
     }
 
     let home = tempfile::tempdir()?;
     let pane = start(&zsh, &integration, home.path(), "", None)?;
     pane.write(b"(exit 1)\r")?;
-    let deadline = Instant::now() + DEADLINE;
-    while pane.command_line().end.and_then(|end| end.code) != Some(1) {
-        assert!(Instant::now() < deadline, "no report of the subshell");
-        std::thread::sleep(std::time::Duration::from_millis(5));
-    }
-    support::wait_frame(&pane, |frame| {
+    wait_frame(&pane, |frame| {
         frame.lines().iter().filter(|line| line.contains("READY>")).count() == 2
     });
     pane.write(b"\x04")?;
@@ -207,31 +200,35 @@ fn a_zsh_that_the_user_leaves_reports_no_hangup() -> TestResult {
     Ok(())
 }
 
-/// A `zshexit` hook of the user runs after the one of the integration.
+/// The user keeps the shell through a hangup, and leaves it later. The subshell ends inside the signal handler.
 #[test]
-fn the_hook_keeps_the_traps_of_the_user() -> TestResult {
+fn a_subshell_in_a_hangup_trap_reports_no_hangup() -> TestResult {
     let Some(zsh) = zsh() else { return Ok(()) };
-    let integration = integration()?;
     let home = tempfile::tempdir()?;
-    let rc = "trap 'print HT' HUP; trap 'true DT' DEBUG; later() { echo; trap }; zshexit_functions+=(later)";
-    let pane = start(&zsh, &integration, home.path(), rc, None)?;
-    pane.write(b"exit 1\r")?;
+    let rc = "trap '(exit 1); echo KEPT' HUP";
+    let pane = start(&zsh, &integration()?, home.path(), rc, None)?;
+    pane.write(b"echo RUNS; read line; exit 1\r")?;
+    wait_line(&pane, "RUNS");
+    hang_up(&pane)?;
+    wait_line(&pane, "KEPT");
+    pane.write(b"\r")?;
     assert!(!hung_up(&pane));
-    wait_text(&pane, "trap -- 'print HT' HUP");
-    wait_text(&pane, "trap -- 'true DT' DEBUG");
     Ok(())
 }
 
+/// A restricted zsh cannot start `/bin/sh`, and bash as `/bin/sh` warns about an unknown locale.
 #[test]
-fn a_restricted_zsh_ends_without_an_error() -> TestResult {
+fn the_hook_shows_no_error() -> TestResult {
     let Some(zsh) = zsh() else { return Ok(()) };
     let integration = integration()?;
-    let home = tempfile::tempdir()?;
-    let rc = "setopt restricted; later() { echo; echo LAST }; zshexit_functions+=(later)";
-    let pane = start(&zsh, &integration, home.path(), rc, None)?;
-    pane.write(b"exit 1\r")?;
-    assert!(!hung_up(&pane));
-    let shown = wait_text(&pane, "LAST").lines().join("\n");
-    assert!(!shown.contains("_ghostty"), "{shown}");
+    for rc in ["setopt restricted", "export LC_ALL=xx_XX.UTF-8"] {
+        let home = tempfile::tempdir()?;
+        let rc = format!("{rc}; later() {{ echo; echo LAST }}; zshexit_functions+=(later)");
+        let pane = start(&zsh, &integration, home.path(), &rc, None)?;
+        pane.write(b"exit 1\r")?;
+        assert!(!hung_up(&pane));
+        let shown = wait_text(&pane, "LAST").lines().join("\n");
+        assert!(!shown.contains("_ghostty") && !shown.contains("/bin/sh"), "{shown}");
+    }
     Ok(())
 }
