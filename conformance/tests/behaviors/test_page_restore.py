@@ -148,8 +148,8 @@ def test_a_saved_page_that_no_longer_checks_out_is_not_opened(launch):
     "field:tree.session.htmlOverlays",
 )
 def test_a_page_the_sessions_viewer_held_waits_parked_after_a_relaunch(launch):
-    """A saved page that a viewer showed is not opened here: its slot waits for the next viewer. A log page is never
-    handed over, so it is not kept."""
+    """A saved page that a viewer showed is not opened here: its slot waits for the next viewer. A log page waits too, with
+    its tail, for a viewer that lists `page.text`."""
     ctl = launch()
     page = _file(ctl.instance.root, "held.html", "<!doctype html><p>held</p>")
     log = _file(ctl.instance.root, "held.log", "one\n")
@@ -169,11 +169,15 @@ def test_a_page_the_sessions_viewer_held_waits_parked_after_a_relaunch(launch):
     assert held == {
         "whole": [{"sizePercent": 70, "parked": True}],
         "pane": [{"pane": "left", "parked": True}],
-        "log": None,
+        "log": [{"parked": True}],
     }
     for name, page_id in ids.items():
         (shown,) = find_session(tree, sessions[name])["htmlOverlays"]
-        assert_subset(shown, {"id": page_id, "file": page, "remote": True, "parked": True})
+        assert_subset(shown, {"id": page_id, "remote": True, "parked": True})
+        if name == "log":
+            assert_subset(shown["text"], {"file": log, "tail": 5, "following": False})
+        else:
+            assert shown["file"] == page
     assert find_session(tree, sessions["whole"])["overlay"] is False
     assert find_session(tree, sessions["whole"])["hiddenOverlays"] == ["session"]
     assert_ok(ctl.request("session.overlay.close", sessions["pane"], pane="left"))
