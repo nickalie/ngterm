@@ -128,10 +128,14 @@ Linux build unless it names another OS.
   reports the code 65665 before such an end (`CommandLine::hung_up`), and only then the code 1 keeps the row. No program
   has that code, and a prompt after the report does not cancel it: a zsh that exits can draw its prompt again, for
   example when a background job ends. The proof is the signal handler: zsh exits inside it, and there the system blocks
-  SIGHUP. An exit by the user does not block it. It makes no difference what zsh does at that time. These limits stay, and there the row closes as after an `exit 1`: zsh
-  with no integration, a restricted zsh (`setopt restricted`), and a zsh whose own trap for SIGHUP exits with 1 at the
-  prompt or during a foreground job. In a builtin or a command substitution, such a trap runs inside the handler, and
-  the row stays.
+  SIGHUP. An exit by the user does not block it. It makes no difference what zsh does at that time. These limits stay,
+  and there the row closes as after an `exit 1`: zsh with no integration, a restricted zsh (`setopt restricted`), and a
+  zsh whose own trap for SIGHUP exits with 1 at the prompt or during a foreground job. In a builtin or a command
+  substitution, such a trap runs inside the handler, and the row stays. In three more cases the row closes:
+  - A `.zshrc` that sets `zshexit_functions=(...)` removes the hook. `zshexit_functions+=(...)` and `add-zsh-hook` keep
+    it.
+  - A trap for EXIT or a `zshexit` function of the user that exits with a code other than 1: only the code 1 counts.
+  - `exec zsh`: the new zsh has no integration, if `.zshrc` does not load it.
 - The quit capture keeps the last saved command of a pane whose terminal does not answer, because a shutdown can end
   the session server before the app. A pane that the 500 ms limit of the capture leaves out keeps it too. That program
   can be one that ended after the last save. But if its shell reported the end 5 seconds (`SHUTDOWN_LIMIT`) or more
