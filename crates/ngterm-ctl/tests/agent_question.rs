@@ -88,7 +88,7 @@ fn the_answer_of_a_phone_is_the_hooks_output() -> TestResult {
 }
 
 #[test]
-fn a_question_with_no_paired_phone_or_no_pane_is_left_to_claude_with_nothing_sent() -> TestResult {
+fn a_question_with_no_paired_phone_no_pane_or_a_background_job_is_left_to_claude_with_nothing_sent() -> TestResult {
     let dir = short_dir()?;
     let socket = dir.path().join("ngterm.sock");
     let (_server, requests) = app(&socket, json!({"result": "pending"}))?;
@@ -102,7 +102,11 @@ fn a_question_with_no_paired_phone_or_no_pane_is_left_to_claude_with_nothing_sen
         command.env("NGTERM_SESSION_ID", "");
     })?
     .wait_with_output()?;
-    for output in [unpaired, outside, nameless] {
+    let job = hook(dir.path(), &socket, |command| {
+        command.env("CLAUDE_JOB_DIR", "/jobs/1");
+    })?
+    .wait_with_output()?;
+    for output in [unpaired, outside, nameless, job] {
         assert!(output.status.success(), "{output:?}");
         assert!(output.stdout.is_empty() && output.stderr.is_empty(), "{output:?}");
     }
