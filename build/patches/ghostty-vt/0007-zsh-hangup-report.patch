@@ -9,24 +9,23 @@ Applied by scripts/build-ghostty-vt.sh. No library or header change.
 
 --- a/src/shell-integration/zsh/ghostty-integration
 +++ b/src/shell-integration/zsh/ghostty-integration
-@@ -88,6 +88,24 @@
+@@ -88,6 +88,23 @@
      # the integration.
      builtin typeset -ag precmd_functions
      precmd_functions+=(_ghostty_deferred_init)
 +
 +    # After SIGHUP zsh exits with the status 1, as after `exit 1`. It does so inside its signal handler, where
-+    # the system blocks SIGHUP, and a child inherits that: if a child cannot trap SIGHUP, report 129 (128 + SIGHUP).
++    # the system blocks SIGHUP, and a child inherits that: if SIGHUP does not end a child, report 129 (128 + SIGHUP).
 +    _ghostty_zshexit() {
-+        builtin local -i cmd_status=$?
 +        builtin emulate -L zsh -o no_warn_create_global -o no_aliases
 +
-+        (( cmd_status == 1 && ZSH_SUBSHELL == 0 )) || builtin return 0
-+        builtin zmodload zsh/system 2>/dev/null || builtin return 0
++        # not only if $? is 1: a job that ends at this time can change it
++        (( ZSH_SUBSHELL == 0 )) || builtin return 0
 +        # a second SIGHUP would end this hook
 +        builtin trap '' HUP
-+        builtin local blocked=1
-+        [[ -n $(builtin trap 'blocked=' HUP && builtin kill -HUP $sysparams[pid] && builtin print $blocked) ]] \
-+            2>/dev/null || builtin return 0
++        # in sh, because zsh can delay a signal that the system does not block
++        [[ -n $(builtin trap - HUP && builtin exec /bin/sh -c 'kill -HUP $$ && echo blocked') ]] 2>/dev/null \
++            || builtin return 0
 +        builtin print -nu $_ghostty_fd '\e]133;D;129\a' 2>/dev/null
 +    }
 +    builtin typeset -ag zshexit_functions
