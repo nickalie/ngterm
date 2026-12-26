@@ -18,7 +18,7 @@ Applied by scripts/build-ghostty-vt.sh. No header changes.
  xcframework_target: XCFrameworkTarget = .universal,
  wasm_target: WasmTarget,
  
-@@ -181,6 +183,7 @@
+@@ -212,6 +214,7 @@
          .wasm_target = wasm_target,
          .is_dep = is_dep,
          .env = env,
@@ -28,7 +28,7 @@ Applied by scripts/build-ghostty-vt.sh. No header changes.
      //---------------------------------------------------------------
 --- a/src/build/GhosttyZig.zig
 +++ b/src/build/GhosttyZig.zig
-@@ -148,6 +148,7 @@
+@@ -202,6 +202,7 @@
          if (b.lazyDependency("wuffs", .{
              .target = cfg.target,
              .optimize = cfg.optimize,
@@ -38,7 +38,7 @@ Applied by scripts/build-ghostty-vt.sh. No header changes.
          }
 --- a/src/build/SharedDeps.zig
 +++ b/src/build/SharedDeps.zig
-@@ -523,6 +523,7 @@
+@@ -531,6 +531,7 @@
      if (b.lazyDependency("wuffs", .{
          .target = target,
          .optimize = optimize,
@@ -56,7 +56,7 @@ Applied by scripts/build-ghostty-vt.sh. No header changes.
  
      const module = b.addModule("wuffs", .{
          .root_source_file = b.path("src/main.zig"),
-@@ -87,6 +88,7 @@
+@@ -97,6 +98,7 @@
              .optimize = optimize,
              .include_paths = include_paths,
              .link_libc = windows,

@@ -6,7 +6,7 @@ its stamp, so a changed patch prepares a new tree and rebuilds the library. Each
 pristine tree (`a/` and `b/` labels), its header saying what it changes and where it comes from. A patch that changes a
 header is followed by `scripts/gen-ghostty-vt-bindings.sh` (its `--check` holds).
 
-At the pin (Ghostty `v1.4.0`, Zig 0.17.0, built `-Doptimize=fast`) six patches are carried. 0002 to 0004 change
+At the pin (Ghostty `vt-1.1.0`, Zig 0.17.0, built `-Doptimize=fast`) six patches are carried. 0002 to 0004 change
 library logic for fixes or parity behavior Rust cannot reach from outside; 0005 only exposes data the library already
 holds (the clipboard callback's effective password and protocol origin) as C API. 0006 forwards an explicit SDK
 description to Wuffs' C translator. 0007 changes only the zsh shell integration, not the library. Each records its reason, upstream status and remove-when verification, in the form of herdr's
@@ -33,7 +33,7 @@ Ghostty's own tests run there with a scratch cache, so the tree stays as the bui
 build's glibc target, `-Dtarget=x86_64-linux-gnu.2.39` (or `aarch64-…`), as the library build does. Zig 0.16's
 linker refused the distro's `crt1.o` (its `.sframe` relocations, `R_X86_64_PC64`, gcc 16) on the native target; Zig
 0.17's links it (a native `-Dtest-filter='placement_get'` run passed against gcc 16.2's `crt1.o` at this pin), but the glibc
-target stays, as the library's floor. The test filters below were run that way on the pin (`cursorAbsolute`: 38 of 38, herdr's two among them).
+target stays, as the library's floor. The test filters below were run that way on the pin (`cursorAbsolute`: 79 of 79, herdr's two among them).
 
 ## 0002 hosted Wuffs builds
 
@@ -51,7 +51,7 @@ upstream discussion: not opened
 
 upstream pr: not opened
 
-base: `LIBGHOSTTY_VT_REV` `83fb95624b0439ee660c2679b43b38c8b63769cd` (v1.4.0; herdr's: `44f2a44d`), still unpatched
+base: `LIBGHOSTTY_VT_REV` `58deb5fb92503433c9da25047f9e7932b0ef1a2c` (vt-1.1.0; herdr's: `44f2a44d`), still unpatched
 
 files:
 
@@ -103,7 +103,7 @@ upstream discussion: not opened
 
 upstream pr: not opened
 
-base: `LIBGHOSTTY_VT_REV` `83fb95624b0439ee660c2679b43b38c8b63769cd` (v1.4.0; herdr's: `44f2a44d`), still unpatched
+base: `LIBGHOSTTY_VT_REV` `58deb5fb92503433c9da25047f9e7932b0ef1a2c` (vt-1.1.0; herdr's: `44f2a44d`), still unpatched
 (`cursorChangePin`). v1.4.0's #14857 keeps the cursor's style and link across a `scrollClear` prune, a different path:
 it does not reach the page replacement or split inside `cursorChangePin` this patch fixes.
 
@@ -148,7 +148,7 @@ upstream discussion: not opened
 
 upstream pr: not opened
 
-base: `LIBGHOSTTY_VT_REV` `83fb95624b0439ee660c2679b43b38c8b63769cd` (v1.4.0): VT upstreamed in #14725, HTML still
+base: `LIBGHOSTTY_VT_REV` `58deb5fb92503433c9da25047f9e7932b0ef1a2c` (vt-1.1.0): VT upstreamed in #14725, HTML still
 needs it
 
 files:
@@ -181,14 +181,17 @@ patch: `build/patches/ghostty-vt/0005-clipboard-request-metadata.patch`
 
 origin: ngterm; upstream discussion and PR not opened
 
-base: `LIBGHOSTTY_VT_REV` `83fb95624b0439ee660c2679b43b38c8b63769cd`
+base: `LIBGHOSTTY_VT_REV` `58deb5fb92503433c9da25047f9e7932b0ef1a2c` (vt-1.1.0)
 
 reason: Native clipboard consent and writes complete outside the terminal lock. Rust copies each committed
 request, holds its acknowledgement, and owns the per-terminal grants. The callback must expose the effective
 password Ghostty checks, since a large multipart payload cannot be classified reliably by the bounded stream
-scanner. It must also identify the protocol independently of whether an acknowledgement was captured. Trailing
-fields extend the sized C read/write structs; internal origin fields carry OSC 1337 through the existing OSC 52
-path. Parsing, grants, callback lifetimes, reply statuses and acknowledgement generation are unchanged.
+scanner. It must also identify the protocol independently of whether an acknowledgement was captured. The two fields
+are after the last field of the C read and write structs. Ghostty froze these structs with no `size`, so nothing tells
+a callback whether they are there: ngterm links the library that it built with this patch, and
+`crates/ngterm-ghostty-vt-sys/tests/bindings.rs` asserts the layout. Internal origin fields carry OSC 1337 through the
+existing OSC 52 path. Parsing, grants, callback lifetimes, reply statuses and acknowledgement generation are
+unchanged.
 
 remove when: the official C callback exposes the effective token and protocol origin, or provides an owned async
 request API covering deferred completion and token consumption. Verify the multipart, missing-acknowledgement,
@@ -203,7 +206,7 @@ Reviewed against the pin and against what ngterm uses (herdr's `vendor/libghostt
 
 - **0002 expose modifyOtherKeys mode through terminal data**: herdr runs inside another terminal and must ask that
   outer terminal for printable key releases while an inner program has modifyOtherKeys 2 on. ngterm is the outermost
-  terminal: its key encoder reads the mode from the terminal itself (`ghostty_key_encoder_setopt_from_terminal`), so
+  terminal: its key encoder reads the mode from the terminal itself (`ghostty_key_encoder_set_from_terminal`), so
   nothing needs the scalar.
 - **0005 bounded word selection for wrapped link activation**: herdr's Ctrl+click resolves a wrapped token beyond the
   viewport through a new selection API. ngterm finds links in Rust with Ghostty's own matcher over the frame's rows
@@ -228,7 +231,7 @@ upstream discussion: not opened
 
 upstream pr: not opened
 
-base: `LIBGHOSTTY_VT_REV` `83fb95624b0439ee660c2679b43b38c8b63769cd` (v1.4.0)
+base: `LIBGHOSTTY_VT_REV` `58deb5fb92503433c9da25047f9e7932b0ef1a2c` (vt-1.1.0)
 
 files:
 

@@ -49,13 +49,14 @@ FUNCTIONS=(
 # Type families (`Ghostty<name>...`) reached through untyped `void*` option values and out-pointers, so no function
 # signature pulls them in.
 TYPES=(
-  Terminal RenderState ImageProtocol Key Mouse Selection Formatter Paste Search Kitty Snapshot Sys Osc
+  Terminal RenderState ImageProtocol ImageLayer Key Mouse Selection Formatter Paste Search Kitty Snapshot Sys Osc
   Cell Row GridRef Mode Focus Style Color String Buffer Point BuildInfo Optimize ClipboardRead ClipboardWrite
   OptionAsAlt SurfacePosition Codepoints
 )
 # `#define` families of those values: key modifiers (GhosttyMods), kitty keyboard flags, device attributes, named
-# colors. The function-like ones (GHOSTTY_MODE_*, GHOSTTY_COLOR_PALETTE_MASK_*) cannot be bound and are mirrored by hand.
-VARS=(MODS KITTY_KEY DA COLOR_NAMED)
+# colors, formatter extras. The function-like ones (GHOSTTY_MODE_*, GHOSTTY_COLOR_PALETTE_MASK_*) and the ones with a
+# cast (GHOSTTY_STYLE_FLAG_*) cannot be bound and are mirrored by hand.
+VARS=(MODS KITTY_KEY DA COLOR_NAMED FORMATTER_EXTRA)
 
 functions="$(IFS='|'; echo "${FUNCTIONS[*]}")"
 types="$(IFS='|'; echo "${TYPES[*]}")"
