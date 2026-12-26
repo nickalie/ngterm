@@ -115,6 +115,8 @@ fn a_zsh_that_a_hangup_ends_reports_it() -> TestResult {
         ("job\r", late, None),
         ("job\r", "setopt ksharrays shwordsplit nounset errexit", None),
         ("job\r", "trap 'echo dbg' DEBUG", None),
+        ("job\r", "stty tostop", None),
+        ("job\r", "alias builtin=nope", None),
         ("sh -c 'echo RUNS; exec sleep 60' | cat\r", "", None),
         ("\x07", "", None),
         ("\x14", "", None),
@@ -216,12 +218,17 @@ fn a_subshell_in_a_hangup_trap_reports_no_hangup() -> TestResult {
     Ok(())
 }
 
-/// A restricted zsh cannot start `/bin/sh`, and bash as `/bin/sh` warns about an unknown locale.
+/// A restricted zsh cannot start `/bin/sh`, and bash as `/bin/sh` warns about an unknown locale. A ZERR trap of
+/// the user does not apply to the hook.
 #[test]
 fn the_hook_shows_no_error() -> TestResult {
     let Some(zsh) = zsh() else { return Ok(()) };
     let integration = integration()?;
-    for rc in ["setopt restricted", "export LC_ALL=xx_XX.UTF-8"] {
+    for rc in [
+        "setopt restricted",
+        "export LC_ALL=xx_XX.UTF-8",
+        "trap 'echo _ghostty_zshexit failed >&2' ZERR",
+    ] {
         let home = tempfile::tempdir()?;
         let rc = format!("{rc}; later() {{ echo; echo LAST }}; zshexit_functions+=(later)");
         let pane = start(&zsh, &integration, home.path(), &rc, None)?;
