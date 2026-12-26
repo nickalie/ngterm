@@ -10,6 +10,7 @@ fn look() -> Look {
     Look {
         colors: crate::chrome::default_colors(),
         edits: Edits::new(crate::state::detached_poster()),
+        selecting: None,
     }
 }
 

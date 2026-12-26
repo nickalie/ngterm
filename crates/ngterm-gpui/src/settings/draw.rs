@@ -66,6 +66,8 @@ const DIM: f64 = 0.55;
 pub(super) struct Look {
     pub(super) colors: ngterm_core::chrome::ChromeColors,
     edits: Edits,
+    /// The row whose selectable text has the keyboard.
+    selecting: Option<String>,
 }
 
 impl Look {
@@ -104,6 +106,7 @@ pub fn panel(view: &SettingsView, window: &Window, cx: &mut Context<SettingsView
     let look = Look {
         colors: crate::chrome::current(cx),
         edits: view.edits.clone(),
+        selecting: view.selecting(window, cx),
     };
     modal::panel(look.colors)
         .id("settings")
@@ -808,9 +811,33 @@ fn path(
     // the selectable text carries the id for accessibility itself; the plain text's frame carries it
     let plain = selectable.is_none().then(|| SharedString::from(text.clone()));
     // upstream's monospaced, selectable `Text`; plain text until the popup made its field
+    let short = |text: String| {
+        div()
+            .overflow_hidden()
+            .whitespace_nowrap()
+            .text_ellipsis_middle()
+            .child(text)
+    };
     let shown = match selectable {
-        Some(selectable) => selectable.element(id, color, px(MONO), true),
-        None => div().truncate().child(text).into_any_element(),
+        Some(selectable) if look.selecting.as_deref() == Some(id) => selectable.element(id, color, px(MONO), true),
+        // a field cannot shorten its text: until the user selects in it, the short text covers it
+        Some(selectable) => {
+            let cover = format!("{id}-short");
+            div()
+                .relative()
+                .child(selectable.element(id, color.opacity(0.), px(MONO), true))
+                .child(
+                    div()
+                        .absolute()
+                        .inset_0()
+                        .flex()
+                        .items_center()
+                        .debug_selector(move || cover)
+                        .child(short(text).w_full()),
+                )
+                .into_any_element()
+        }
+        None => short(text).into_any_element(),
     };
     frame(
         div()
