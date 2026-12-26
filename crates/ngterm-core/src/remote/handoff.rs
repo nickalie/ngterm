@@ -47,6 +47,8 @@ pub(crate) enum RemoteWork {
     Ask,
     Overlay,
     Pick,
+    /// An open page. The viewers that can show it are [`super::phone_page`]'s to say.
+    Page,
 }
 
 /// What [`open_remote_overlay`] did with a request (upstream's `RemoteOverlayOpen`).
@@ -133,7 +135,7 @@ impl Core {
 
     /// Whether `work` may go to viewer `owner` at all: one that lists [`ASKS_ONLY_KIND`] takes no overlay and no pick.
     fn takes(&self, work: RemoteWork, owner: i64) -> bool {
-        work == RemoteWork::Ask || !self.remote.hub.supports(ASKS_ONLY_KIND, owner)
+        matches!(work, RemoteWork::Ask | RemoteWork::Page) || !self.remote.hub.supports(ASKS_ONLY_KIND, owner)
     }
 
     fn takes_instead(&self, work: RemoteWork, owner: i64) -> bool {
@@ -142,7 +144,7 @@ impl Core {
 
     fn takes_held(&self, work: RemoteWork, owner: i64) -> bool {
         match work {
-            RemoteWork::Ask => self.takes_held_ask(owner),
+            RemoteWork::Ask | RemoteWork::Page => self.takes_held_ask(owner),
             RemoteWork::Overlay | RemoteWork::Pick => self.takes_held_work(owner),
         }
     }

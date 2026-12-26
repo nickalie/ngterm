@@ -156,6 +156,8 @@ pub(super) fn presenter_builds(core: &Core, owner: i64, needs: PageNeeds<'_>) ->
 #[derive(Debug, Clone, Copy)]
 pub(crate) struct PageNeeds<'a> {
     pub(super) source: &'a HtmlSource,
+    /// The page, when it is open already.
+    pub(super) opened: Option<Uuid>,
     log: bool,
     accepts: bool,
 }
@@ -164,6 +166,7 @@ impl<'a> PageNeeds<'a> {
     pub(super) fn of(page: &'a HtmlOverlay) -> Self {
         Self {
             source: &page.source,
+            opened: Some(page.id),
             log: page.text_log.is_some(),
             accepts: page.flags.accept_files,
         }
@@ -172,6 +175,7 @@ impl<'a> PageNeeds<'a> {
     fn of_opening(opening: &'a PageOpening) -> Self {
         Self {
             source: &opening.source,
+            opened: None,
             log: opening.text_log.is_some(),
             accepts: opening.flags.accept_files,
         }
@@ -294,7 +298,7 @@ fn page_owner(core: &Core, found: &Session, identity: Option<Uuid>, opening: &Pa
     }
     opening.forwarded_to.or_else(|| {
         let pane = identity.unwrap_or(found.pane_identity);
-        core.page_route(found.id(), pane, PageNeeds::of_opening(opening), None)
+        core.page_route(found.id(), pane, PageNeeds::of_opening(opening))
     })
 }
 
@@ -344,6 +348,7 @@ pub(crate) fn open_remote_page(
     };
     let hud = found.overlay.hud_active();
     let mut request = page_request(&overlay, opening, source, identity, token.clone(), sent);
+    let on_phone = owner.is_some_and(|owner| core.is_phone(owner));
     let offer = owner.and_then(|owner| core.remote.hub.new_offer(owner));
     request.offer = offer;
     let request = Body::PageRequest(request);
@@ -366,13 +371,13 @@ pub(crate) fn open_remote_page(
     reserved.held_links = held_links;
     reserved.offer = offer;
     reserved.parked = owner.is_none();
+    reserved.hold.comes_home = on_phone;
     store.reserve_remote_overlay(
         session,
         opened_slot(reserved, slot, owner.unwrap_or_default(), size, presenter_sized),
     );
     core.register_viewer_page_outcome(page);
     if let Some(owner) = owner {
-        core.note_page_holder(session, &uuid_string(page), owner);
         core.remote.hub.send_to_owner(request, owner);
         core.arm_page_claim_expiry(channel);
     }
@@ -881,22 +886,29 @@ impl Core {
         let Some(found) = self.presented_session(session) else {
             return;
         };
-        let ready: Vec<(RemoteOverlaySlot, i64)> = found
-            .remote_overlays()
-            .slots()
-            .iter()
-            .filter(|slot| page_ready(found, slot))
-            .filter_map(|slot| {
-                let opened = slot.page.as_ref().filter(|page| page.parked)?.as_opened();
-                let identity = slot_identity(found, slot.pane).ok().flatten();
-                let pane = identity.unwrap_or(found.pane_identity);
-                let owner = self.page_route(session, pane, PageNeeds::of(&opened), Some(&opened))?;
-                (owner != slot.owner).then(|| (slot.clone(), owner))
-            })
+        let slots = found.remote_overlays().slots().iter();
+        let ready: Vec<RemoteOverlaySlot> = slots
+            .filter(|slot| slot.page.as_ref().is_some_and(|page| page.parked) && page_ready(found, slot))
+            .cloned()
             .collect();
-        for (slot, owner) in ready {
-            self.hand_on_parked_page(session, slot, owner);
+        for mut slot in ready {
+            while let Some((page, owner)) = self.next_page_holder(session, &slot)
+                && !self.hand_on_parked_page(session, &mut slot, owner)
+                && self.is_phone(owner)
+            {
+                self.note_page_refusal(page, owner);
+            }
         }
+    }
+
+    /// The parked page in `slot` and the viewer that it goes to now, which was not handed it yet.
+    fn next_page_holder(&self, session: Uuid, slot: &RemoteOverlaySlot) -> Option<(Uuid, i64)> {
+        let found = self.presented_session(session)?;
+        let opened = slot.page.as_ref()?.as_opened();
+        let identity = slot_identity(found, slot.pane).ok().flatten();
+        let pane = identity.unwrap_or(found.pane_identity);
+        let owner = self.page_route(session, pane, PageNeeds::of(&opened))?;
+        (owner != slot.owner).then_some((opened.id, owner))
     }
 
     /// Reads the size of the picture in `slot` that has none, as an open reads it: a page from a slot here or a
@@ -959,34 +971,33 @@ impl Core {
         fits_one_frame(&largest).then(|| (overlay.into_owned(), request))
     }
 
-    fn hand_on_parked_page(&mut self, session: Uuid, mut slot: RemoteOverlaySlot, owner: i64) {
-        self.read_page_pixels(&mut slot);
+    /// Hands the parked page in `slot` to viewer `owner`; false when that viewer cannot be sent it.
+    fn hand_on_parked_page(&mut self, session: Uuid, slot: &mut RemoteOverlaySlot, owner: i64) -> bool {
+        self.read_page_pixels(slot);
         let hand_over = self
             .presented_session(session)
-            .and_then(|found| self.page_hand_over(found, &slot, owner));
+            .and_then(|found| self.page_hand_over(found, slot, owner));
         let Some((overlay, mut request)) = hand_over else {
-            if let Some(page) = &slot.page {
-                self.page_not_sendable(session, page.overlay.id, owner);
-            }
-            return;
+            return false;
         };
+        let on_phone = self.is_phone(owner);
         let offer = self.remote.hub.new_offer(owner);
         request.offer = offer;
         let (token, channel) = (request.token.clone(), request.source.uses_channel());
         let deadline = Instant::now() + PAGE_CLAIM_WINDOW;
         let Some(handed) = self.library_mut().store_for_session_mut(session).and_then(|store| {
-            store.present_remote_page(session, &slot.job, &overlay, offer);
+            store.present_remote_page(session, &slot.job, &overlay, offer, on_phone);
             store.hand_on_remote_page(session, &slot.job, owner, token, deadline)
         }) else {
-            return;
+            return true;
         };
-        self.note_page_holder(session, &slot.job, owner);
         self.remote.hub.send_to_owner(Body::PageRequest(request), owner);
         if let HandedOn::Hidden(seq) = handed {
-            let command = hide_command(slot.job, seq);
+            let command = hide_command(slot.job.clone(), seq);
             self.remote.hub.send_to_owner(Body::PageCommand(command), owner);
         }
         self.arm_page_claim_expiry(channel);
+        true
     }
 
     /// Admits the page channel `token` names (upstream's `claimRemotePage`): unclaimed, inside its deadline at `now`,

@@ -78,7 +78,7 @@ impl OpenWorkState {
 
 /// Where a piece of open work belongs while its holder is connected (upstream's `WorkPlace`).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum WorkPlace {
+pub(super) enum WorkPlace {
     Viewer(i64),
     Origin,
 }
@@ -133,7 +133,7 @@ impl Core {
     /// Where work for `pane` of `session`, or for the session as a whole, belongs now (upstream's `place`): on a desktop
     /// origin this machine when its pane leads; else the viewer newest leading the pane, when the pane follows a remote
     /// lead (always on a headless origin) and that viewer takes held work.
-    fn work_place(&self, session: &Session, pane: Option<Uuid>, work: RemoteWork) -> Option<WorkPlace> {
+    pub(super) fn work_place(&self, session: &Session, pane: Option<Uuid>, work: RemoteWork) -> Option<WorkPlace> {
         let pane = pane.unwrap_or(session.pane_identity);
         if !self.presenter_only() {
             match self.live.leads.role(pane) {
