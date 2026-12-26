@@ -268,7 +268,7 @@ upstream discussion: not opened
 
 upstream pr: not opened
 
-base: `LIBGHOSTTY_VT_REV` `83fb95624b0439ee660c2679b43b38c8b63769cd` (v1.4.0)
+base: `LIBGHOSTTY_VT_REV` `58deb5fb92503433c9da25047f9e7932b0ef1a2c` (vt-1.1.0; the script is the same as in v1.4.0)
 
 files:
 
