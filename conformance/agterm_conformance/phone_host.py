@@ -8,6 +8,7 @@ that runs a phone command requires `phone-fixture`."""
 from __future__ import annotations
 
 import base64
+import contextlib
 import json
 import os
 import re
@@ -17,7 +18,7 @@ import struct
 import subprocess
 import sys
 import urllib.parse
-from collections.abc import Mapping, Sequence
+from collections.abc import Callable, Iterator, Mapping, Sequence
 from pathlib import Path
 
 import pytest
@@ -111,6 +112,10 @@ class PhoneHost(PhoneFiles):
         program.chmod(0o755)
         return program
 
+    def sshd_that_waits(self) -> SlowSshd:
+        """An sshd whose answers a test can hold back, as those of a slow host."""
+        return SlowSshd(self.directory, self._sshd, self.config, self.port)
+
     def as_administrator(self, command: Sequence[str]) -> str:
         """What `command`, a query of `sshd_without_rights`, prints for somebody who can read the config."""
         assert command[0] == os.fspath(self.directory / "sshd-without-rights"), command
@@ -154,6 +159,36 @@ class PhoneHost(PhoneFiles):
     def run(self, identity: Path, *command: str) -> subprocess.CompletedProcess[str]:
         """`command` in a login with `identity`, to its end."""
         return clock.run(self.login(identity, *command), 60, input="", capture_output=True, text=True)
+
+
+class SlowSshd:
+    """The program and the config of a host's sshd. It reports a second listen address, `127.1`, and each query
+    waits while `held()` runs."""
+
+    def __init__(self, directory: Path, sshd: str, config: Path, port: int) -> None:
+        self._hold = directory / "hold"
+        self._waiting = directory / "waiting"
+        program = directory / "slow-sshd"
+        hold, waiting = (shlex.quote(os.fspath(path)) for path in (self._hold, self._waiting))
+        program.write_text(
+            "#!/bin/sh\n"
+            f"if [ -e {hold} ]; then : > {waiting}; fi\n"
+            f"while [ -e {hold} ]; do sleep 0.05; done\n"
+            f'{shlex.quote(sshd)} "$@" || exit\n'
+            f"echo listenaddress 127.1:{port}\n"
+        )
+        program.chmod(0o755)
+        self.setting = {"enabled": True, "program": os.fspath(program), "config": os.fspath(config), "port": ""}
+
+    @contextlib.contextmanager
+    def held(self) -> Iterator[Callable[[], None]]:
+        """Holds the queries back until the block ends. It gives a wait for a query that is held."""
+        self._waiting.unlink(missing_ok=True)
+        self._hold.touch()
+        try:
+            yield lambda: wait_until(self._waiting.exists)
+        finally:
+            self._hold.unlink()
 
 
 class Pairing:

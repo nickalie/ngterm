@@ -4,6 +4,7 @@ account's keys file is never read or written. A pairing case runs a real sshd an
 
 import json
 import os
+import sys
 
 import pytest
 from agterm_conformance.command_line import read_written
@@ -191,6 +192,140 @@ def test_another_ssh_server_that_does_not_answer_says_so_in_its_section(launch, 
     ui.absent("settings-phones-remote-login")
 
 
+def _copied_code(ui, copied, after=None):
+    """The fields of the code that the dialog shows, through Copy Code; `after` is the text copied before."""
+
+    def fresh():
+        text = copied.text() or ""
+        return text if text.startswith("ngterm://host?") and text != after else None
+
+    ui.click("settings-phones-copy")
+    return code_fields(wait_until(fresh))
+
+
+@pytest.mark.clipboard
+@pytest.mark.covers("ui:settings-phones-add", "ui:settings-phones-qr", "ui:settings-phones-copy")
+@pytest.mark.since("0.47.2")
+def test_a_dialog_that_closes_early_leaves_no_code_and_never_changes_the_next(
+    launch, ui_for, host, clipboard, tmp_path
+):
+    slow = host.sshd_that_waits()
+    ctl = launch(ssh_home=host.directory, settings={"pairingSshd": slow.setting})
+    ui = ui_for(ctl)
+    _open_phones(ui)
+    with slow.held() as wait_for_query:
+        ui.click("settings-phones-add")
+        ui.find("settings-phones-copy", enabled=False)
+        wait_for_query()
+        ui.press("escape")
+        ui.absent("settings-phones-copy")
+        ui.click("settings-phones-add")
+        ui.find("settings-phones-copy", enabled=False)
+    ui.find("settings-phones-qr")
+    # the query of the closed dialog ends now too, and must give no second code
+    wait_until(lambda: _codes(host) == 1)
+    code = _copied_code(ui, clipboard(ctl))
+    phone = Phone(tmp_path, "Pocket")
+    (answer,) = answers(phone.asks(host, host.scanned(code, tmp_path)))
+    assert answer["added"] is True
+    assert ui.text("settings-phones-added").startswith("Pocket was added.")
+    ui.click("settings-phones-done")
+    ui.absent("settings-phones-done")
+    assert _codes(host) == 0
+
+
+@pytest.mark.clipboard
+@pytest.mark.covers("ui:settings-phones-address", "ui:settings-phones-qr")
+@pytest.mark.since("0.47.2")
+def test_another_address_during_the_preparation_gets_the_only_code(launch, ui_for, host, clipboard):
+    slow = host.sshd_that_waits()
+    ctl = launch(ssh_home=host.directory, settings={"pairingSshd": slow.setting})
+    ui = ui_for(ctl)
+    _open_phones(ui)
+
+    def pick(address):
+        ui.click(ui.find("settings-phones-address", role="popup", enabled=True))
+        ui.choose(address)
+
+    ui.click("settings-phones-add")
+    ui.find("settings-phones-qr")
+    copied = clipboard(ctl)
+    assert _copied_code(ui, copied)["h"] == "127.0.0.1"
+    before = copied.text()
+    with slow.held() as wait_for_query:
+        pick("127.1")
+        ui.absent("settings-phones-qr")
+        wait_for_query()
+        wait_until(lambda: _codes(host) == 0)
+        pick("127.0.0.1")
+        pick("127.1")
+    ui.find("settings-phones-qr")
+    code = _copied_code(ui, copied, after=before)
+    assert (code["h"], code["p"]) == ("127.1", str(host.port))
+    wait_until(lambda: _codes(host) == 1)
+    ui.press("escape")
+    wait_until(lambda: _codes(host) == 0)
+
+
+@pytest.mark.clipboard
+@pytest.mark.covers("ui:settings-phones-remove-{phone}", "ui:settings-phones-add")
+@pytest.mark.since("0.47.2")
+def test_remove_stops_the_login_and_the_quit_ends_a_code_and_neither_loses_a_line(
+    launch, ui_for, host, clipboard, tmp_path
+):
+    mine = f"# mine\n\n{KEY} laptop\n".encode() + b"# \xff\xfe\n"
+    host.write(mine)
+    host.keys.chmod(0o640)
+    ctl = launch(ssh_home=host.directory)
+    ui = ui_for(ctl)
+    _open_phones(ui)
+    ui.click("settings-phones-add")
+    ui.find("settings-phones-qr")
+    phone = Phone(tmp_path, "Pocket")
+    answers(phone.asks(host, host.scanned(_copied_code(ui, clipboard(ctl)), tmp_path)))
+    ui.click("settings-phones-done")
+    (listed,) = host.phone("list", "--json").json()
+    assert host.run(phone.identity, "echo", "in").stdout == "in\n"
+    ui.click(_remove(ui, listed["id"]))
+    ui.absent(_remove(ui, listed["id"]))
+    refused = host.run(phone.identity, "echo", "in")
+    assert (refused.returncode, refused.stdout) == (255, ""), refused.stderr
+    assert host.keys.read_bytes() == mine
+
+    ui.click("settings-phones-add")
+    ui.find("settings-phones-qr")
+    assert _codes(host) == 1
+    launch.stop(ctl)
+    assert host.keys.read_bytes() == mine
+    assert host.keys.stat().st_mode & 0o777 == 0o640
+
+
+@pytest.mark.covers("ui:settings-phones-sshd-port", "ui:settings-phones-sshd-problem", "ui:settings-phones-add")
+@pytest.mark.since("0.47.2")
+def test_a_wrong_port_turns_add_phone_off_until_it_is_right_and_stays_after_a_restart(launch, ui_for, tmp_path):
+    server = {"enabled": True, "program": sys.executable, "config": "", "port": ""}
+    ctl = launch(ssh_home=tmp_path, settings={"pairingSshd": server})
+    ui = ui_for(ctl)
+    _open_phones(ui)
+    ui.find("settings-phones-add", enabled=True)
+    ui.mouse_click("settings-phones-sshd-port")
+    ui.type_text("65536")
+    wait_until(lambda: _settings(ctl)["pairingSshd"]["port"] == "65536")
+    assert ui.text("settings-phones-sshd-problem") == "The port must be 1 to 65535."
+    ui.find("settings-phones-add", enabled=False)
+
+    ctl = launch.relaunch(ctl)
+    ui = ui_for(ctl)
+    _open_phones(ui)
+    ui.find("settings-phones-sshd-port", value="65536")
+    ui.find("settings-phones-add", enabled=False)
+    ui.mouse_click("settings-phones-sshd-port")
+    ui.press("end", "delete")
+    wait_until(lambda: _settings(ctl)["pairingSshd"]["port"] == "6553")
+    ui.absent("settings-phones-sshd-problem")
+    ui.find("settings-phones-add", enabled=True)
+
+
 test_the_page_removes_a_phone_and_warns_of_a_key_that_stays_below_the_level = ported_ahead(
     test_the_page_removes_a_phone_and_warns_of_a_key_that_stays
 )
@@ -206,4 +341,16 @@ test_an_ssh_server_that_does_not_answer_gives_no_code_below_the_level = ported_a
 )
 test_another_ssh_server_that_does_not_answer_says_so_in_its_section_below_the_level = ported_ahead(
     test_another_ssh_server_that_does_not_answer_says_so_in_its_section
+)
+test_a_dialog_that_closes_early_leaves_no_code_and_never_changes_the_next_below_the_level = ported_ahead(
+    test_a_dialog_that_closes_early_leaves_no_code_and_never_changes_the_next
+)
+test_another_address_during_the_preparation_gets_the_only_code_below_the_level = ported_ahead(
+    test_another_address_during_the_preparation_gets_the_only_code
+)
+test_remove_stops_the_login_and_the_quit_ends_a_code_and_neither_loses_a_line_below_the_level = ported_ahead(
+    test_remove_stops_the_login_and_the_quit_ends_a_code_and_neither_loses_a_line
+)
+test_a_wrong_port_turns_add_phone_off_until_it_is_right_and_stays_after_a_restart_below_the_level = ported_ahead(
+    test_a_wrong_port_turns_add_phone_off_until_it_is_right_and_stays_after_a_restart
 )
