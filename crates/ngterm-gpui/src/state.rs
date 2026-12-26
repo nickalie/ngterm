@@ -278,6 +278,7 @@ pub struct AppState {
     heartbeats: Heartbeats,
     /// The remote tick (the attached rows' clients, reconnects and attaches) is armed on the loop.
     remote_tick_armed: bool,
+    held_sweep_armed: bool,
     /// Panes the core seeded at their ask, waiting for the frontend to hand them the seed.
     seeded: Vec<PaneSpawn>,
     /// Trusted OSC7 directories by live pane token, including local scratch terminals.
@@ -345,6 +346,7 @@ impl AppState {
             frontend: FrontendWork::default(),
             heartbeats: Heartbeats::default(),
             remote_tick_armed: false,
+            held_sweep_armed: false,
             seeded: Vec::new(),
             link_directories: std::collections::HashMap::new(),
             #[cfg(test)]
@@ -582,6 +584,7 @@ impl AppState {
         self.arm_replica_text_steps();
         self.arm_interaction_expiries();
         self.arm_remote_tick();
+        self.arm_held_sweep();
     }
 
     /// Hands the frontend the status sounds and the banners the core queued; a batch posting banners sounds the
@@ -631,6 +634,28 @@ impl AppState {
         if main_loop.post_after(delay, task).is_ok() {
             self.remote_tick_armed = true;
         }
+    }
+
+    /// Arms the next check of the questions held for the phones while one is held (upstream's `startHeldSweep`).
+    fn arm_held_sweep(&mut self) {
+        if self.held_sweep_armed {
+            return;
+        }
+        let Some(delay) = self.core.held_question_wake() else {
+            return;
+        };
+        let Some(main_loop) = self.poster.upgrade() else {
+            return;
+        };
+        let task = Box::new(|state: &mut Self| {
+            state.held_sweep_armed = false;
+            if state.quitting {
+                return;
+            }
+            state.core.sweep_held_questions();
+            state.settle();
+        });
+        self.held_sweep_armed = main_loop.post_after(delay, task).is_ok();
     }
 
     /// The network came back or the machine woke ([`crate::remote::observe_links`]): every waiting remote pane and

@@ -101,7 +101,7 @@ pub mod tree;
 mod viewer;
 pub mod viewer_run;
 
-use std::collections::{BTreeMap, HashMap, HashSet};
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::fmt;
 use std::rc::Rc;
 use std::sync::Arc;
@@ -665,6 +665,7 @@ impl Core {
             progress: Some(progress::presentation_progress(found, Instant::now())),
             // the hub gives these, by what the viewer lists
             lead_devices: None,
+            held_panes: None,
             appearance: None,
         }
     }
@@ -937,6 +938,9 @@ impl Core {
                     HubEvent::Input(session, input) => {
                         self.clear_badge_on_viewer_input(session, input);
                     }
+                    HubEvent::HandBack(pane) => {
+                        self.hand_back_held_here(pane, "a key in its pane on another machine");
+                    }
                 }
             }
         }
@@ -984,6 +988,12 @@ impl Core {
             message_id: id,
         };
         self.remote.hub.publish(&Body::Message(message), session);
+        self.run_hub_events();
+    }
+
+    /// Tells the viewers which `panes` of each session hold a question for the phones.
+    pub(crate) fn publish_held_questions(&mut self, panes: BTreeMap<Uuid, BTreeSet<Uuid>>) {
+        self.remote.hub.publish_held(panes);
         self.run_hub_events();
     }
 

@@ -5,6 +5,8 @@
 mod pair;
 mod redeem;
 
+pub(crate) use pair::on_interrupt;
+
 use ngterm_core::paths::ProcessEnv;
 use ngterm_core::phones::{AuthorizedPhone, AuthorizedPhones, HostIdentity, PhoneKey, Upgrade as Upgraded, parse_id};
 use serde_json::{Value, json};

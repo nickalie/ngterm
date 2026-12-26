@@ -252,6 +252,8 @@ pub struct PaneTerminal {
     ran: RanCell,
     /// The key press that a lead cover or reconnect wait asks for, and whether a held exit closes on the next key.
     cover_holds: Rc<Cell<bool>>,
+    /// The pane holds an agent's question for the phones ([`Core::pane_holds_question`]).
+    question_held: Cell<bool>,
     exit_held: Arc<AtomicBool>,
     /// Taken when a replacement takes the pane: the exits this terminal posted are not the pane's any more.
     exit_claim: ExitClaim,
@@ -941,15 +943,10 @@ impl Deck {
     /// no terminal for are created and installed in their slots, and the layout follows the session and the zoom.
     fn sync_page(&mut self, core: &mut Core, sync: &PageSync, id: Uuid, window: &mut Window, cx: &mut Context<Self>) {
         let shown = sync.shown == Some(id);
-        let covers: Vec<(String, PaneCover)> = self
+        let covers = self
             .pages
             .get(&id)
-            .map(|page| {
-                page.panes
-                    .iter()
-                    .map(|pane| (pane.token().to_owned(), pane_lead::cover(core, pane.token())))
-                    .collect()
-            })
+            .map(|page| read_key_holds(core, page))
             .unwrap_or_default();
         let scratch = self
             .pages
@@ -1890,6 +1887,7 @@ fn mount_with(
         shared,
         ran,
         cover_holds: Rc::new(Cell::new(false)),
+        question_held: Cell::new(false),
         exit_held: Arc::default(),
         exit_claim: ExitClaim::default(),
         seeded,
@@ -2065,7 +2063,32 @@ fn hold_keys(page: &Page, poster: &Poster) {
         pane.shared
             .set_lead_covered(cover.is_some_and(|cover| cover.cover.is_some()));
         refresh_hold(pane, poster, page.session);
+        hold_question(pane, poster, page.session);
     }
+}
+
+/// Notes which panes of `page` hold a question for the phones, and returns the cover of each pane.
+fn read_key_holds(core: &Core, page: &Page) -> Vec<(String, PaneCover)> {
+    let read = |pane: &PaneTerminal| {
+        let token = pane.token();
+        pane.question_held.set(core.pane_holds_question(page.session, token));
+        (token.to_owned(), pane_lead::cover(core, token))
+    };
+    page.panes.iter().map(read).collect()
+}
+
+/// Sets what the next key on `pane` does while the pane holds a question for the phones.
+fn hold_question(pane: &PaneTerminal, poster: &Poster, session: Uuid) {
+    let (poster, token) = (poster.clone(), pane.token().to_owned());
+    let hold: KeyHold = Rc::new(move || {
+        let token = token.clone();
+        post(&poster, move |state: &mut AppState| {
+            if state.core.hand_back_question(session, &token) {
+                state.settle();
+            }
+        });
+    });
+    pane.shared.hold_question(pane.question_held.get().then_some(hold));
 }
 
 /// Sets `pane`'s key hold from its exit and its cover.

@@ -1127,8 +1127,8 @@ pub fn apply(plan: &HooksPlan) -> Result<HooksOutcome, InstallError> {
 }
 
 /// Copies the package over the script directory and bakes `ngtermctl` into every script that runs it: the generic and
-/// Codex wrappers, the restore adapter, the Claude status adapter (its `ngtermctl agent hook` call) and the mail
-/// adapter, in both their forms, and the question adapter.
+/// Codex wrappers, the restore adapter, the Claude status adapter (its `ngtermctl agent hook` call), the mail
+/// adapter and the question adapter, in both their forms.
 fn install_package(plan: &HooksPlan) -> Result<(), InstallError> {
     files::copy_tree(&plan.package, &plan.script_dir).map_err(failed("install the scripts into", &plan.script_dir))?;
     let Some(tool) = &plan.bake else {
@@ -1147,6 +1147,7 @@ fn install_package(plan: &HooksPlan) -> Result<(), InstallError> {
         (config::WINDOWS_RESTORE_WRAPPER_NAME, powershell),
         (config::WINDOWS_CLAUDE_WRAPPER_NAME, powershell),
         (config::WINDOWS_MAIL_WRAPPER_NAME, powershell),
+        (config::WINDOWS_CLAUDE_QUESTION_NAME, powershell),
     ] {
         let wrapper = plan.script_dir.join(name);
         let original = fs::read_to_string(&wrapper).map_err(failed("read", &wrapper))?;

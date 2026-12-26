@@ -26,7 +26,7 @@ use gpui_kit::{
     AnyWindowHandle, App, Bounds, Context, CursorHideMode, EntityInputHandler, FocusHandle, KeyUpEvent, Pixels,
     Subscription, UTF16Selection, WeakEntity, Window, point, px, size,
 };
-use ngterm_core::ghostty_config::binds::{Action, Entry, KeyEffect, Keyboard, Mods, Performer, Queued};
+use ngterm_core::ghostty_config::binds::{Action, Entry, KeyAction, KeyEffect, Keyboard, Mods, Performer, Queued};
 use ngterm_core::keymap::TypingSurface;
 use ngterm_term::{ClipboardLocation, Pane, SelectionText, Typing};
 
@@ -142,6 +142,8 @@ pub(super) struct KeyState {
     ime_bounds: Option<Bounds<Pixels>>,
     /// The dead key waiting for the next key (macOS).
     dead_keys: DeadKeys,
+    /// The key that handed a held question back, until its release: its repeats and its release stay off the program.
+    handed_back: Option<u32>,
     subscriptions: Vec<Subscription>,
 }
 
@@ -235,6 +237,10 @@ impl TerminalView {
         if stroke.composing {
             return false;
         }
+        if self.hands_back_question(stroke) {
+            cx.notify();
+            return true;
+        }
         let keystroke = super::input::status_keystroke(stroke);
         self.terminal
             .update(cx, |_, cx| cx.emit(super::TerminalEvent::Keystroke(keystroke)));
@@ -282,6 +288,23 @@ impl TerminalView {
         true
     }
 
+    /// Whether `stroke` is the first key in a pane that holds a question for the phones, or a repeat of it (upstream's
+    /// `HeldQuestionKey.consumes`). A press on a lead cover takes the pane over instead, and a chord with Command is the
+    /// app's.
+    fn hands_back_question(&mut self, stroke: &KeyStroke) -> bool {
+        if stroke.action == KeyAction::Repeat {
+            return self.keys.handed_back == Some(stroke.identity);
+        }
+        if self.keys.handed_back == Some(stroke.identity) {
+            self.keys.handed_back = None;
+        }
+        if stroke.mods.contains(Mods::SUPER) || self.shared.holds_keys() || !self.shared.hand_back_question() {
+            return false;
+        }
+        self.keys.handed_back = Some(stroke.identity);
+        true
+    }
+
     /// Whether `stroke` pastes the clipboard: a binding to `paste_from_clipboard`, or a Ctrl+V on a remote pane that
     /// no binding takes or whose binding can send it on to the encoder.
     fn pastes(&self, stroke: &KeyStroke) -> bool {
@@ -323,6 +346,9 @@ impl TerminalView {
             return;
         };
         let stroke = KeyStroke::new(&event.keystroke, &super::input::current_source(&event.keystroke), true);
+        if self.keys.handed_back.take_if(|key| *key == stroke.identity).is_some() {
+            return;
+        }
         let config = self.shared.config();
         let stroke = stroke.with_option_as_alt(config.macos_option_as_alt);
         let surface = TerminalSurface::new(Rc::clone(&self.shared));
@@ -466,7 +492,7 @@ impl TerminalView {
     }
 
     fn send_text(&self, text: &str) {
-        if text.is_empty() || self.shared.held_key() || self.shared.is_readonly() {
+        if text.is_empty() || self.shared.held_key() || self.shared.hand_back_question() || self.shared.is_readonly() {
             return;
         }
         let Some(pane) = self.shared.pane().filter(|_| self.shared.is_realized()) else {
@@ -574,7 +600,7 @@ impl EntityInputHandler for TerminalView {
         _window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        if !text.is_empty() {
+        if !text.is_empty() && !self.shared.holds_question() {
             self.terminal.update(cx, |_, cx| {
                 cx.emit(super::TerminalEvent::Keystroke(
                     ngterm_core::model::StatusKeystroke::Other,

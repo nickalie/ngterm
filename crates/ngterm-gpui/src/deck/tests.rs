@@ -12,6 +12,7 @@ use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use gpui_kit::{Entity, TestAppContext, VisualTestContext, px, size};
+use ngterm_core::held_questions::HeldQuestions;
 use ngterm_core::live::support::Inputs;
 use ngterm_core::model::NewSession;
 use ngterm_core::pane_env::uuid_string;
@@ -19,9 +20,9 @@ use ngterm_core::persist::RestoreMode;
 use ngterm_core::remote::tree::{RemoteCommandResult, RemoteCommandRunner};
 use ngterm_core::restore::mode::RestoreLaunchDecision;
 use ngterm_core::{CoreConfig, CoreState, LiveInstall};
-use ngterm_host::fakes::FakeSessionHost;
-use ngterm_host::{MainLoop, MainLoopClosed, MainTask, SessionHost};
-use ngterm_proto::command::SessionCmd;
+use ngterm_host::fakes::{FakeActivity, FakeSessionHost};
+use ngterm_host::{HostActivity, MainLoop, MainLoopClosed, MainTask, SessionHost};
+use ngterm_proto::command::{AskCmd, SessionCmd};
 use ngterm_proto::{AppIdentity, Args, Command, ControlLiveEndpoint, Request};
 use ngterm_term::{Launch, Pane, PaneCommand, PaneConfig};
 
@@ -1216,6 +1217,84 @@ fn a_held_exit_closes_its_pane_on_the_next_key(cx: &mut TestAppContext) {
     assert!(
         h.state.core.library().store(window).unwrap().session(session).is_none(),
         "the key closed the pane, and its session with it"
+    );
+}
+
+/// A started pane of a machine that nobody uses, which holds the question of its agent for a paired phone. The delayed
+/// tasks wait in `posted.1`.
+fn holding_pane<'a>(cx: &'a mut TestAppContext, resources: &Path) -> (Harness<'a>, Uuid, Rc<FakeActivity>, String) {
+    let library = WindowLibrary::seeded("/home/u");
+    let window = library.active_window_id().unwrap();
+    let session = library.store(window).unwrap().sessions().next().unwrap().id();
+    let mut core = live_core(library, resources);
+    let activity = Rc::new(FakeActivity::default());
+    activity.set(HostActivity {
+        locked: true,
+        ..HostActivity::default()
+    });
+    core.set_activity_source(activity.clone());
+    core.serve_origin_windows("this".to_owned(), None);
+    core.hold_questions(HeldQuestions::default(), Box::new(|| true));
+    let mut h = harness(cx, core, window);
+    h.until("the pane to start", |h| h.realized(session, StatusPane::Left));
+    *h.posted.1.lock().unwrap() = Some(Vec::new());
+    let token = h.token(session, StatusPane::Left);
+    let args = serde_json::json!({
+        "title": "Which one?", "paneID": token, "buttons": [{"id": "send", "label": "Send"}],
+    });
+    let asked = h.state.core.dispatch(&Request {
+        cmd: Command::Ask(AskCmd::Agent),
+        target: Some(uuid_string(session)),
+        args: Some(serde_json::from_value(args).unwrap()),
+    });
+    assert!(asked.ok, "{asked:?}");
+    let id = asked.result.unwrap()["id"].as_str().unwrap().to_owned();
+    h.state.settle();
+    h.turn();
+    (h, session, activity, id)
+}
+
+fn question_state(h: &mut Harness<'_>, id: &str) -> String {
+    let response = h.state.core.dispatch(&Request {
+        cmd: Command::Ask(AskCmd::Result),
+        target: Some(id.to_owned()),
+        args: None,
+    });
+    response.result.unwrap()["ask"]["result"].as_str().unwrap().to_owned()
+}
+
+#[gpui_kit::test]
+fn a_key_on_a_pane_that_holds_a_question_gives_it_back_to_the_agent(cx: &mut TestAppContext) {
+    let resources = live_resources();
+    let (mut h, session, _activity, id) = holding_pane(cx, resources.path());
+    let token = h.token(session, StatusPane::Left);
+    assert!(h.focused(session, &token));
+    assert_eq!(question_state(&mut h, &id), "pending");
+    h.cx.simulate_keystrokes("escape");
+    h.turn();
+    assert_eq!(question_state(&mut h, &id), "cancelled");
+}
+
+#[gpui_kit::test]
+fn a_held_question_is_checked_again_until_somebody_uses_the_machine(cx: &mut TestAppContext) {
+    let resources = live_resources();
+    let (mut h, _, activity, id) = holding_pane(cx, resources.path());
+    let sweep = |h: &mut Harness<'_>| {
+        let delayed = h.posted.1.lock().unwrap().replace(Vec::new()).unwrap();
+        for task in delayed {
+            task(&mut h.state);
+        }
+        h.turn();
+    };
+    sweep(&mut h);
+    assert_eq!(question_state(&mut h, &id), "pending");
+    activity.set(HostActivity::default());
+    sweep(&mut h);
+    assert_eq!(question_state(&mut h, &id), "cancelled");
+    sweep(&mut h);
+    assert!(
+        h.posted.1.lock().unwrap().as_ref().unwrap().is_empty(),
+        "no hold, no check"
     );
 }
 

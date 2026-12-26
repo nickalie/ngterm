@@ -766,6 +766,52 @@ fn remote_ticks_keep_an_attached_viewer_alive_and_quit_stops_its_transport() {
 }
 
 #[test]
+fn a_held_question_is_checked_again_until_a_terminal_attaches() {
+    let (mut state, main_loop, session) = fixture();
+    let host = Arc::new(ngterm_host::fakes::FakeSessionHost::new());
+    let core = &mut state.core;
+    core.set_presenter_only();
+    core.install_live_sessions(ngterm_core::LiveInstall {
+        host: host.clone(),
+        endpoint: ngterm_proto::ControlLiveEndpoint {
+            peer: None,
+            attach_bridge: None,
+            executable: "/bin/false".into(),
+            socket_directory: "unused".into(),
+        },
+        wrap: ngterm_core::live::support::Inputs::default(),
+        state_dir: "unused".into(),
+        outdated_before: None,
+    });
+    core.hold_questions(ngterm_core::held_questions::HeldQuestions::default(), Box::new(|| true));
+    let store = core.library().store_for_session(session).unwrap();
+    let pane = store.session(session).unwrap().pane_identity;
+    let name = ngterm_core::live::daemon_name(pane);
+    host.set_record(&name, Some(0), None, None);
+    let asked = state.handle_request(&request(
+        Command::Ask(ngterm_proto::command::AskCmd::Agent),
+        Some(session),
+        json!({"title": "Which one?", "pane": "left", "buttons": [{"id": "send", "label": "Send"}]}),
+    ));
+    assert!(asked.response.ok, "{asked:?}");
+    let id = asked.response.result.unwrap()["id"].as_str().unwrap().to_owned();
+    let outcome = |state: &mut HeadlessState| {
+        let result = Request {
+            cmd: Command::Ask(ngterm_proto::command::AskCmd::Result),
+            target: Some(id.clone()),
+            args: None,
+        };
+        state.handle_request(&result).response.result.unwrap()["ask"]["result"].clone()
+    };
+    main_loop.drain(&mut state);
+    assert_eq!(outcome(&mut state), "pending");
+    host.set_record(&name, Some(1), None, None);
+    main_loop.drain(&mut state);
+    assert_eq!(outcome(&mut state), "cancelled");
+    assert!(!state.armed.held_sweep, "no hold, no check");
+}
+
+#[test]
 fn a_viewers_reports_reach_the_core_only_until_the_quit() {
     let reports: [fn(&mut HeadlessState, ngterm_core::remote::LinkKey); 2] = [
         |state, key| state.viewer_line(key, b"not a frame"),

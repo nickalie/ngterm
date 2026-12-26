@@ -420,6 +420,7 @@ impl Core {
             .retain(|id| present.contains(id));
         let messages = &self.library.messages;
         let settings = &self.settings;
+        let held = self.questions.as_ref().map(|holding| &holding.book);
         let rows: Vec<(&crate::model::Workspace, Vec<CatalogSession>)> = store
             .workspaces()
             .iter()
@@ -430,7 +431,7 @@ impl Core {
                     .filter_map(|session| {
                         let mut base = super::catalog_session(session, &endpoint, messages);
                         if feed == Feed::Activity {
-                            super::add_activity(&mut base, session, Some(settings));
+                            super::add_activity(&mut base, session, Some(settings), held);
                         }
                         let base = origin_panes(session, base, &endpoint, messages);
                         origin.row(window, session, base, &endpoint).map(CatalogSession::fitted)

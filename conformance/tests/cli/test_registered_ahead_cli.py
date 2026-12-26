@@ -9,11 +9,8 @@ the module."""
 import re
 
 import pytest
-from agterm_conformance.match import assert_ok, find_session, session_ids, window_ids, workspace_ids
-from agterm_conformance.plugin import Cli, Ctl
 
 LEVEL = "0.46.0"
-ANSWER = '{"id":"q1","owner":0,"button":"send"}'
 
 LEAVES = [
     "session progress",
@@ -26,14 +23,6 @@ LEAVES = [
     "phone push",
 ]
 HIDDEN = ["question answer", "question presence"]
-# The commands that the desktop and `ngterm-headless` both serve once they are built.
-UNBUILT_EVERYWHERE = [
-    pytest.param(["ask", "Where?", "--button", "a=A", "--agent-question", "--target", "SESSION", "--pane", "left"],
-                 "ask.agent", None, id="agent-question"),
-    pytest.param(["question", "answer", "--pane-id", "PANE"], "question.answer", ANSWER, id="question-answer"),
-    pytest.param(["question", "presence", "--pane-id", "PANE", "--viewer", "v"], "question.presence", None,
-                 id="question-presence"),
-]
 
 
 @pytest.fixture(autouse=True, scope="module")
@@ -41,37 +30,6 @@ def _below_the_level(adapter):
     if adapter.profile.at_level(LEVEL):
         level = adapter.profile.parity_level
         pytest.skip(f"{adapter.name} is at {level}: the since-marked v0.46 and v0.47 tests hold these commands")
-
-
-@pytest.fixture
-def row(ctl):
-    """A workspace with one session, by the words the cases name them with."""
-    (window,) = window_ids(ctl.request("window.list"))
-    wid = assert_ok(ctl.request("workspace.new", name="registered ahead"))["id"]
-    sid = assert_ok(ctl.request("session.new", workspace=wid))["id"]
-    tree = ctl.wait_mounted(sid, "left")
-    yield {"SESSION": sid, "WINDOW": window, "PANE": _left_pane(tree, sid)}
-    assert_ok(ctl.request("workspace.delete", wid))
-
-
-def _left_pane(tree, sid):
-    (pane,) = [node["paneID"] for node in find_session(tree, sid)["surfaces"] if node["kind"] == "left"]
-    return pane
-
-
-def _refused(cli, argv, command, stdin):
-    refusal = f"{command} is not supported by this host"
-    plain = cli(*argv, input=stdin)
-    assert (plain.returncode, plain.stdout, plain.stderr) == (1, "", f"error: {refusal}\n"), plain.argv
-    raw = cli(*argv, "--json", input=stdin)
-    assert (raw.returncode, raw.stderr) == (1, ""), raw
-    assert raw.json() == {"ok": False, "error": refusal}
-
-
-def _holds(ctl):
-    tree = ctl.tree()
-    rows = [(node["id"], node["name"]) for node in (find_session(tree, sid) for sid in session_ids(tree))]
-    return workspace_ids(tree), rows, window_ids(ctl.request("window.list")), tree.get("askPending")
 
 
 def _own_help(cli, leaf):
@@ -101,32 +59,6 @@ def test_help_lists_the_v047_subcommands_and_options(cli):
         text = cli.local(*words, "--help").stdout
         for option in options:
             assert re.search(rf"^  {re.escape(option)}\s", text, re.MULTILINE), text
-
-
-@pytest.mark.parametrize(
-    ("argv", "command", "stdin"),
-    UNBUILT_EVERYWHERE,
-)
-def test_a_command_registered_ahead_of_its_feature_is_refused_by_name(cli, ctl, row, argv, command, stdin):
-    before = _holds(ctl)
-    _refused(cli, [row.get(word, word) for word in argv], command, stdin)
-    assert _holds(ctl) == before
-
-
-@pytest.mark.requires("live-any-shell", reason="ngterm-headless runs every session Live, in any login shell")
-@pytest.mark.parametrize("remote_origin", ["headless"], indirect=True)
-@pytest.mark.parametrize(("argv", "command", "stdin"), UNBUILT_EVERYWHERE)
-def test_a_server_with_no_window_refuses_a_command_registered_ahead_by_name(
-    adapter, remote_origin, argv, command, stdin
-):
-    """A script on a server runs the same commands against `ngterm-headless` and gets the desktop's answer."""
-    cli, origin = Cli(adapter.ctl_path, remote_origin.instance, adapter.ctl_name), Ctl(remote_origin.instance)
-    sid = assert_ok(origin.request("session.new"))["id"]
-    tree = origin.wait_mounted(sid, "left")
-    words = {"SESSION": sid, "PANE": _left_pane(tree, sid)}
-    _refused(cli, [words.get(word, word) for word in argv], command, stdin)
-    assert session_ids(origin.tree()) == session_ids(tree)
-    assert_ok(origin.request("session.close", sid))
 
 
 @pytest.mark.parametrize(

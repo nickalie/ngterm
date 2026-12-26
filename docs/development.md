@@ -863,7 +863,7 @@ and how this build does it where the OS matters:
   (`crates/ngterm-app/src/integrations/claude_version.rs`). The report says when the hook was not added: install again
   after an upgrade of Claude Code. An entry of an earlier install stays. An agy event with an empty `lastUserInput`
   comes from a subagent: its `active` changes only an idle row, but its finish still shows completed. The package also
-  holds `ngterm-claude-question.sh`, which no hook calls yet.
+  holds the adapter of the held questions ([Held questions](#held-questions)).
 - GitHub Copilot CLI status hooks (v0.45): when the Copilot root exists (`COPILOT_HOME`, from the process or the
   login-shell probe, else `~/.copilot`; a missing `COPILOT_HOME` gets no fallback), the installer writes the hooks
   file `hooks/ngterm-status.json` there (upstream's name is `agterm-status.json`). It rewrites that file only while
@@ -1805,6 +1805,29 @@ released phone app reads the code yet, and `phone pair` says so. Until an app do
   not read this setting. The code runs the `ngtermctl` beside the app, so a build with none gives no code.
 - Copy Code marks the text for clipboard managers, so that they keep no copy: `org.nspasteboard.ConcealedType` on macOS,
   the clipboard history formats on Windows, `x-kde-passwordManagerHint` on Linux. Not each manager obeys the mark.
+
+### Held questions
+
+When nobody can answer a question of Claude Code in its terminal, the host holds the question for the list of a paired
+phone (v0.46). No phone app shows the list yet. The rules are in `crates/ngterm-core/src/commands/question.rs`.
+
+- The installer adds a `PreToolUse` hook for `AskUserQuestion` with a time limit of 3600 s. The hook runs
+  `ngterm-claude-question.sh`, or on Windows `ngterm-claude-question.ps1`
+  (`build/patches/agent-status/0023-claude-question-windows.patch`). The adapter stops at once if no phone is paired.
+  Then it runs `ngtermctl agent-question` (`crates/ngterm-ctl/src/agent/question.rs`), a hidden command.
+- The command sends each question of the call as an `ask.agent` and reads its answer with `ask.result`. It prints the
+  answer as the decision of the hook. With no output, Claude Code asks in its terminal. The command always ends with
+  status 0 and gives up after 3500 s.
+- The host holds no question while no phone is paired, while this machine or one that shows its sessions is in use,
+  while a window shows the pane, or while a phone has the pane open. `ask.agent` then answers `not presented`, and the
+  log gives the reason. `ngterm-headless` knows no user at its machine: it holds a question only while no terminal is attached to the
+  pane.
+- The host checks these rules again every 2 s. A question also goes back when somebody presses a key in its pane, when
+  its session or its program ends, at its deadline, and 10 s after the last read of the hook. That first key does not go
+  to the agent.
+- A phone gets the question in the `question` field of the `activity` catalog, and answers with `question answer`. It
+  sends `question presence` while it shows the pane, because each ssh command of a phone is a new connection.
+- A subagent, a worker agent and a background job of Claude Code always ask in the terminal.
 
 ## Android
 
