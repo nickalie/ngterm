@@ -46,6 +46,9 @@
 //!   clears it (`build/patches/agent-status/0019-codex-restore.patch`);
 //! - both adapters repeat a fixed list of the options of the agent in the two commands of the pin, which they get from
 //!   `ngtermctl agent options` (`build/patches/agent-status/0021-agent-options.patch`);
+//! - the question adapter of Claude Code (`ngterm-claude-question.sh`) has a PowerShell form,
+//!   `ngterm-claude-question.ps1`, which asks `ngtermctl phone list` for the paired phones
+//!   (`build/patches/agent-status/0023-claude-question-windows.patch`);
 //! - on POSIX, the restore adapter preserves an ngswap Claude account through helper-prepared resume and fresh
 //!   commands, using stable session/pane descriptor slots and retaining the existing pin when preparation fails;
 //!   this optional integration needs python3 and the ngswap profile recipe (Windows keeps the ordinary pin form,

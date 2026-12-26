@@ -32,6 +32,7 @@ pub(crate) mod panes;
 pub(crate) mod pick;
 pub(crate) mod process;
 pub(crate) mod progress;
+pub(crate) mod question;
 pub(crate) mod quick;
 pub(crate) mod recent;
 pub(crate) mod relaunch;

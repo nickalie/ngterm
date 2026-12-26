@@ -47,6 +47,8 @@ windows-sys = { workspace = true, features = [
 
 [dev-dependencies]
 ngterm-host = { workspace = true, features = ["fakes"] }
+# the requests the held questions' test sends to a core
+ngterm-proto.workspace = true
 # a launched pane's foreground read through the process table (tests/pane_foreground.rs)
 ngterm-term.workspace = true
 tempfile.workspace = true
