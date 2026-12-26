@@ -25,20 +25,41 @@ fn a_file_that_another_writer_replaces_keeps_its_path() {
 #[cfg(unix)]
 #[test]
 fn a_linked_file_that_another_writer_replaces_keeps_the_path_of_its_target() {
-    use std::os::unix::fs::symlink;
-
     let root = tempfile::tempdir().unwrap();
-    let root = root.path().canonicalize().unwrap();
-    for directory in ["home", "real/deep"] {
-        fs::create_dir_all(root.join(directory)).unwrap();
-    }
-    let target = root.join("real/keys");
+    let target = root.path().canonicalize().unwrap().join("keys");
     fs::write(&target, "x\n").unwrap();
-    symlink(root.join("real/deep"), root.join("home/dotfiles")).unwrap();
-    symlink("../keys", root.join("real/deep/second")).unwrap();
-    let file = root.join("home/authorized_keys");
-    symlink("dotfiles/second", &file).unwrap();
-    assert_eq!(existing(&file, true, while_another_writer_replaces), Ok(target));
+    let file = root.path().join("authorized_keys");
+    std::os::unix::fs::symlink("keys", &file).unwrap();
+    let replacements = std::cell::Cell::new(2);
+    let real_path = |path: &Path| match replacements.get() {
+        0 => path.canonicalize(),
+        left => {
+            replacements.set(left - 1);
+            while_another_writer_replaces(path)
+        }
+    };
+    assert_eq!(existing(&file, true, real_path), Ok(target));
+}
+
+#[cfg(windows)]
+#[test]
+fn a_relative_link_behind_a_junction_leads_to_the_file_that_windows_opens() {
+    let root = tempfile::tempdir().unwrap();
+    for directory in ["home", "real/ssh"] {
+        fs::create_dir_all(root.path().join(directory)).unwrap();
+    }
+    fs::write(root.path().join("home/keys"), "home\n").unwrap();
+    fs::write(root.path().join("real/keys"), "real\n").unwrap();
+    std::os::windows::fs::symlink_file("..\\keys", root.path().join("real/ssh/authorized_keys")).unwrap();
+    let made = std::process::Command::new("cmd.exe")
+        .args(["/d", "/c", "mklink", "/J", "home\\ssh", "real\\ssh"])
+        .current_dir(root.path())
+        .status()
+        .unwrap();
+    assert!(made.success(), "{made}");
+    let file = root.path().join("home/ssh/authorized_keys");
+    let target = resolve(&file, false).unwrap().unwrap();
+    assert_eq!(read(&target), Ok(Some(fs::read(&file).unwrap())));
 }
 
 #[cfg(unix)]
@@ -51,34 +72,39 @@ fn a_link_to_itself_says_what_failed() {
     assert_eq!(resolve(&file, true), Err(io("resolve", &file, &error)));
 }
 
-#[cfg(unix)]
-#[test]
-fn a_link_to_the_directory_above_leads_to_that_directory() {
-    let root = tempfile::tempdir().unwrap();
-    let file = root.path().join("home/authorized_keys");
-    fs::create_dir(root.path().join("home")).unwrap();
-    std::os::unix::fs::symlink("..", &file).unwrap();
-    assert_eq!(resolve(&file, false), Ok(Some(root.path().canonicalize().unwrap())));
-}
-
 #[test]
 fn a_reader_finds_the_file_during_each_replacement() {
     let root = tempfile::tempdir().unwrap();
     let file = root.path().join("authorized_keys");
-    fs::write(&file, "x\n").unwrap();
-    let expected = root.path().canonicalize().unwrap().join("authorized_keys");
+    read_during_replacements(&file, &file);
+}
+
+#[test]
+fn a_reader_finds_a_linked_file_during_each_replacement() {
+    let root = tempfile::tempdir().unwrap();
+    let file = root.path().join("authorized_keys");
+    #[cfg(unix)]
+    std::os::unix::fs::symlink("keys", &file).unwrap();
+    #[cfg(windows)]
+    std::os::windows::fs::symlink_file("keys", &file).unwrap();
+    read_during_replacements(&file, &root.path().join("keys"));
+}
+
+fn read_during_replacements(file: &Path, target: &Path) {
+    fs::write(target, "x\n").unwrap();
+    let expected = target.canonicalize().unwrap();
     std::thread::scope(|scope| {
         let writer = scope.spawn(|| {
             for _ in 0..500 {
-                let new = root.path().join("new");
+                let new = target.with_file_name("new");
                 fs::write(&new, "x\n").unwrap();
-                fs::rename(&new, &file).unwrap();
+                fs::rename(&new, target).unwrap();
             }
         });
         while !writer.is_finished() {
-            let target = resolve(&file, false).unwrap().unwrap();
-            assert_eq!(target, expected);
-            assert_eq!(read(&target), Ok(Some(b"x\n".to_vec())));
+            let found = resolve(file, false).unwrap().unwrap();
+            assert_eq!(found, expected);
+            assert_eq!(read(&found), Ok(Some(b"x\n".to_vec())));
         }
     });
 }

@@ -42,7 +42,7 @@ fn existing(
     link: bool,
     real_path: impl Fn(&Path) -> std::io::Result<PathBuf>,
 ) -> Result<PathBuf, Failure> {
-    let target = follow(file, real_path).map_err(|error| {
+    let target = follow(file, link, real_path).map_err(|error| {
         if link && error.kind() == ErrorKind::NotFound {
             Failure::DanglingLink(file.to_owned())
         } else {
@@ -61,22 +61,18 @@ fn existing(
     Ok(target)
 }
 
-/// The file that the links at `file` lead to. `real_path` gets directories only: Windows gives the path of a deleted file
-/// for a file that another writer replaces at that moment.
-fn follow(file: &Path, real_path: impl Fn(&Path) -> std::io::Result<PathBuf>) -> std::io::Result<PathBuf> {
-    let mut path = file.to_owned();
+/// The real path of `file`. The system follows a link, because Windows starts a relative target from the path of the
+/// link before a junction, not after it. A file that is no link gets the real path of its directory only.
+fn follow(file: &Path, link: bool, real_path: impl Fn(&Path) -> std::io::Result<PathBuf>) -> std::io::Result<PathBuf> {
+    if let (false, Some(parent), Some(name)) = (link, file.parent(), file.file_name()) {
+        return Ok(real_path(parent)?.join(name));
+    }
     loop {
-        // it follows every link, so a loop of links ends here
-        fs::metadata(&path)?;
-        let (Some(parent), Some(name)) = (path.parent(), path.file_name()) else {
-            return real_path(&path);
-        };
-        let parent = real_path(parent)?;
-        let entry = parent.join(name);
-        if !fs::symlink_metadata(&entry)?.is_symlink() {
-            return Ok(entry);
+        let path = real_path(file)?;
+        // Windows gives this path for a file that another writer replaced after the open; the next open gets the new file
+        if !path.parent().unwrap_or(&path).ends_with("$Extend/$Deleted") {
+            return Ok(path);
         }
-        path = parent.join(fs::read_link(&entry)?);
     }
 }
 
