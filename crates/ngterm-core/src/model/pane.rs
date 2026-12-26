@@ -5,9 +5,8 @@
 //! module holds the state they act on and the bounds they share.
 
 use std::fmt;
-use std::time::Instant;
 
-use ngterm_host::Surface;
+use ngterm_host::{CommandLine, Surface};
 
 use super::progress::ProgressTracker;
 
@@ -122,8 +121,8 @@ pub struct PaneRestore {
     ///
     /// [`Session::record_foreground_sample`]: super::Session::record_foreground_sample
     pub(crate) sampled_in: Option<String>,
-    /// The start of the command line that a sample found `foreground` in, if the shell reported it.
-    pub(crate) sampled_line: Option<Instant>,
+    /// The last command line that the shell had reported when a sample found `foreground`.
+    pub(crate) sampled_line: CommandLine,
     /// The override an app-bootstrap restore armed.
     pub pending_command: Option<String>,
     /// The captured argv an app-bootstrap restore armed, or what the waiting pane's live session answered since.

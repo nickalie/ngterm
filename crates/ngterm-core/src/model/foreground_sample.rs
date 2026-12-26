@@ -61,10 +61,12 @@ impl Session {
     }
 
     /// The command line that pane `pane`'s sample found its program in (an extension beyond upstream, with
-    /// [`Session::sample_was_stopped`]). `None` if a later one started.
+    /// [`Session::sample_was_stopped`]). `None` if a later one started, or if that one had ended before the sample: a key
+    /// binding or a shell in the program ran it, and nothing reports its end.
     pub(crate) fn sample_line(&self, pane: StatusPane) -> Option<CommandLine> {
         let line = self.pane_slot(pane).get()?.command_line();
-        (self.pane_restore(pane)?.sampled_line == line.started).then_some(line)
+        let sampled = self.pane_restore(pane)?.sampled_line;
+        (sampled.started == line.started && sampled.end.is_none()).then_some(line)
     }
 
     /// Whether a shutdown can have ended the program of pane `pane`'s sample: a signal did, less than

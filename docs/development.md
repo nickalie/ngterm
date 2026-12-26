@@ -125,14 +125,15 @@ Linux build unless it names another OS.
   in the last 5 seconds before a quit comes back. On Windows an exit has no signal, thus only the lost session server
   or one of these exit codes counts there.
 - zsh ends with the exit code 1 after SIGHUP, as after an `exit 1` of the user. Its integration (Ghostty patch 0007)
-  reports the code 129 before such an end (`CommandLine::hung_up`), and only then the code 1 keeps the row. It reports it
-  in two states that only a signal can end: zsh reads a line, or a program of its own holds the terminal. These limits
-  stay, and there the row closes as after an `exit 1`: zsh with no integration, and a zsh that runs a builtin (`read`), a
-  command substitution, or the time between two programs of a loop.
+  reports the code 129 before such an end (`CommandLine::hung_up`), and only then the code 1 keeps the row. The proof is
+  the signal handler: zsh exits inside it, and there the system blocks SIGHUP. An exit by the user does not block it. It
+  makes no difference what zsh does at that time. These limits stay, and there the row closes as after an `exit 1`: zsh
+  with no integration or without its module `zsh/system`, and a zsh where the user set a trap for SIGHUP.
 - The quit capture keeps the last saved command of a pane whose terminal does not answer, because a shutdown can end
   the session server before the app. A pane that the 500 ms limit of the capture leaves out keeps it too. That program
   can be one that ended after the last save. But if its shell reported the end 5 seconds (`SHUTDOWN_LIMIT`) or more
-  before, the command goes, also from a row that stays in the file.
+  before, the command goes, also from a row that stays in the file. That end counts only if it came after the autosave
+  that saw the program: a program from a key binding has no command line of its own.
 - The quit capture also keeps the last autosaved command of a pane if a shutdown ended that program. Upstream forgets it.
   Only the shell knows how a program ended: its integration reports the exit code of each command line (OSC 133,
   `Surface::command_line`). The command stays if the shell reported the code 129, 137 or 143 less than 5 seconds

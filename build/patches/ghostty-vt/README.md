@@ -273,9 +273,12 @@ files:
 
 reason: zsh handles SIGHUP and exits with the status 1, where bash and fish end by the signal. The exit then looks like
 an `exit 1` of the user, and ngterm closed the row that a shutdown ended. Only the shell can tell the two apart. The
-patch adds a `zshexit` hook that reports `OSC 133;D;129` when zsh exits with 1 while ZLE reads a line, or while a job of
-its own holds the terminal (`ps` reads the two process groups). `exit` and Ctrl-D have neither state. The hook starts
-with the integration, not at the first prompt, because the replay script of a live pane shows no prompt.
+patch adds a `zshexit` hook that reports `OSC 133;D;129` when zsh exits with 1 inside its handler of SIGHUP. The system
+blocks a signal while its handler runs, and a child inherits the block. Thus the hook starts a subshell that sets a trap
+for SIGHUP and sends it to itself: if the trap does not run, the signal ended the shell. An exit by the user, from any
+place, does not block SIGHUP. An error in the subshell gives no report. The hook ignores SIGHUP while it runs, because zsh
+drops a hook at a second signal. It starts with the integration, not at the first prompt, because the replay script of a
+live pane shows no prompt.
 
 remove when: zsh ends by the signal, or Ghostty's integration reports the hangup itself.
 

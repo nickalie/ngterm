@@ -231,7 +231,7 @@ fn a_kept_row_has_no_typed_program_that_ended_long_before() {
         for pane in [StatusPane::Left, StatusPane::Right] {
             let directory = session.cwd_for(pane).to_owned();
             assert!(session.record_foreground_sample(Some(make.clone()), &directory, pane));
-            session.pane_restore_mut(pane).unwrap().sampled_line = line.started;
+            session.pane_restore_mut(pane).unwrap().sampled_line = CommandLine { end: None, ..line };
         }
         run.end(id, "R1", ProgramEnd::Stopped);
         run.end(id, "L1", ProgramEnd::Stopped);

@@ -14,9 +14,9 @@
 use std::collections::BTreeMap;
 use std::fmt;
 use std::sync::Arc;
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
-use ngterm_host::{ProcessTable, SessionHost};
+use ngterm_host::{CommandLine, ProcessTable, SessionHost};
 use uuid::Uuid;
 
 use super::capture::ForegroundReader;
@@ -56,8 +56,8 @@ pub(crate) struct PaneToSample {
     /// Where the next launch starts the pane.
     pub(crate) directory: String,
     pub(crate) source: SampleSource,
-    /// The start of its last command line.
-    pub(crate) line: Option<Instant>,
+    /// Its last command line.
+    pub(crate) line: CommandLine,
 }
 
 /// The panes of one pass, to read off the main thread.
@@ -93,7 +93,7 @@ pub(crate) struct PaneSample {
     pub(crate) pane: Uuid,
     pub(crate) directory: String,
     pub(crate) reading: Reading,
-    pub(crate) line: Option<Instant>,
+    pub(crate) line: CommandLine,
 }
 
 /// What a pass read.

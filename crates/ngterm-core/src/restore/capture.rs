@@ -236,7 +236,8 @@ fn directory_identity(path: &Path) -> Option<std::path::PathBuf> {
 pub enum CaptureKind {
     /// The quit and last-window-close captures: a slot no surface consumed keeps its armed argv, which would otherwise
     /// be destroyed by writing `None` over it (a fallback launch, a restored hidden split never shown). A pane whose
-    /// terminal does not answer, or that the time limit left out, keeps its last sample.
+    /// terminal does not answer, or that the time limit left out, keeps its last sample, if its shell did not report the
+    /// end of that program long before ([`Session::drop_ended_foreground_samples`]).
     Exit,
     /// `restore.capture`: only a pane that did not start yet keeps its armed argv, which its start takes off the file.
     OnDemand,

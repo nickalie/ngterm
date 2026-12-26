@@ -2,33 +2,31 @@ ngterm: report a hangup of zsh
 
 Original ngterm adaptation for LIBGHOSTTY_VT_REV (Ghostty v1.4.0).
 zsh handles SIGHUP and exits with the status 1, so its end looks like an
-`exit 1` of the user. A zshexit hook reports 129 (OSC 133;D) where only the
-signal can end the shell. The file keeps its license (GPLv3, from Kitty).
+`exit 1` of the user. A zshexit hook reports 129 (OSC 133;D) if the shell ends
+inside its handler of SIGHUP. The file keeps its license (GPLv3, from Kitty).
 Reason, upstream status and remove-when: build/patches/ghostty-vt/README.md.
 Applied by scripts/build-ghostty-vt.sh. No library or header change.
 
 --- a/src/shell-integration/zsh/ghostty-integration
 +++ b/src/shell-integration/zsh/ghostty-integration
-@@ -88,6 +88,26 @@
+@@ -88,6 +88,24 @@
      # the integration.
      builtin typeset -ag precmd_functions
      precmd_functions+=(_ghostty_deferred_init)
 +
-+    # After SIGHUP zsh exits with the status 1, as after `exit 1`. Report 129 (128 + SIGHUP)
-+    # where only the signal can end it: while it reads a line (Ctrl-D ends the read first, and
-+    # an `exit` in a widget runs no hook), or while a job of its own holds the terminal.
++    # After SIGHUP zsh exits with the status 1, as after `exit 1`. It does so inside its signal handler, where
++    # the system blocks SIGHUP, and a child inherits that: if a child cannot trap SIGHUP, report 129 (128 + SIGHUP).
 +    _ghostty_zshexit() {
 +        builtin local -i cmd_status=$?
 +        builtin emulate -L zsh -o no_warn_create_global -o no_aliases
 +
 +        (( cmd_status == 1 && ZSH_SUBSHELL == 0 )) || builtin return 0
-+        if builtin zle; then
-+            [[ -z ${WIDGET-} ]] || builtin return 0
-+        else
-+            builtin local -a tty_groups
-+            tty_groups=($(builtin command ps -o pgid= -o tpgid= -p $$ 2>/dev/null))
-+            (( $#tty_groups == 2 && tty_groups[2] > 0 && tty_groups[1] != tty_groups[2] )) || builtin return 0
-+        fi
++        builtin zmodload zsh/system 2>/dev/null || builtin return 0
++        # a second SIGHUP would end this hook
++        builtin trap '' HUP
++        builtin local blocked=1
++        [[ -n $(builtin trap 'blocked=' HUP && builtin kill -HUP $sysparams[pid] && builtin print $blocked) ]] \
++            2>/dev/null || builtin return 0
 +        builtin print -nu $_ghostty_fd '\e]133;D;129\a' 2>/dev/null
 +    }
 +    builtin typeset -ag zshexit_functions
