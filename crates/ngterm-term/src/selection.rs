@@ -122,8 +122,8 @@ impl Pane {
         });
     }
 
-    /// Select the line under `at`, across soft wraps, without surrounding blanks (Ghostty's triple click); `false`,
-    /// the selection unchanged, on a blank line.
+    /// Select the line under `at`, across soft wraps, without surrounding blanks (a triple click takes the whole row);
+    /// `false`, the selection unchanged, on a blank line.
     ///
     /// # Errors
     ///

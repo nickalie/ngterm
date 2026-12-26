@@ -174,10 +174,10 @@ Compared and equal: the values of the mouse and key enums, the cursor styles, th
 (which `cell.rs` copies as numbers) and the color tags; the null values of the colors, the palette, the terminfo name,
 the line limit of the scrollback and the temporary file medium.
 
-- [ ] Pins: `python3 -I .claude/skills/libghostty-sync/scripts/bump-pins.py --apply 58deb5fb9` and
+- [x] Pins: `python3 -I .claude/skills/libghostty-sync/scripts/bump-pins.py --apply 58deb5fb9` and
   `bash .claude/skills/libghostty-sync/scripts/patches-check.sh --rebase 58deb5fb9`. Then
   `scripts/build-ghostty-vt.sh`, `scripts/gen-ghostty-vt-bindings.sh`, `scripts/gen-ghostty-config-keys.sh`.
-- [ ] The text of the pin in `build/pins.env`, `docs/development.md` (Native dependencies) and
+- [x] The text of the pin in `build/pins.env`, `docs/development.md` (Native dependencies) and
   `conformance/docs/rust-build.md` says what it follows now: the newest `vt-*` tag, a release of the library, not the
   latest release of the Ghostty app. Say that the revision is on Ghostty's main between the app releases v1.4.0 and
   1.5.0, and what each resource gets from it:
@@ -186,31 +186,31 @@ the line limit of the scrollback and the temporary file medium.
     colors
   - shell integration: v1.4.0's scripts with the nushell fix for an unset `GHOSTTY_SHELL_FEATURES` (#15495)
   - config keys: also keys that no Ghostty app release has yet (`window-close-tab-focus`, since 1.5.0)
-- [ ] The wrapper on the new C API, as the table lists. Keep the Rust API of `ngterm-ghostty-vt`.
-- [ ] Scrollback, which the compiler does not show: a null `GHOSTTY_TERMINAL_OPT_SCROLLBACK_MAX_BYTES` now gives the
+- [x] The wrapper on the new C API, as the table lists. Keep the Rust API of `ngterm-ghostty-vt`.
+- [x] Scrollback, which the compiler does not show: a null `GHOSTTY_TERMINAL_OPT_SCROLLBACK_MAX_BYTES` now gives the
   default of 10,000 bytes, not "no limit". `Terminal::set_scrollback_limits` sends `usize::MAX` for `None`.
   `scrollback_limits_round_trip` (`tests/effects.rs`) is red without this.
-- [ ] Each other line of the table of silent changes, with a test that is red without the correction: the pixels of an
+- [x] Each other line of the table of silent changes, with a test that is red without the correction: the pixels of an
   image (pointer and length), text with trailing blanks through each formatter of the wrapper, a key event after the
   text of the one before it is gone, the name of the `GHOSTTY_UNSUPPORTED` error.
-- [ ] `render_images.rs`: a layer that the wrapper does not know is an error, not `AboveText`. That default hides a
+- [x] `render_images.rs`: a layer that the wrapper does not know is an error, not `AboveText`. That default hides a
   wrong constant.
-- [ ] Patch 0005 appends `pw` and `origin` to the two clipboard payloads. Upstream froze these structs with no `size`,
+- [x] Patch 0005 appends `pw` and `origin` to the two clipboard payloads. Upstream froze these structs with no `size`,
   so the size check in `clipboard_write` and `clipboard_read` goes. `tests/bindings.rs` asserts the layout.
-- [ ] The attach client: the library now answers XTQMODKEYS (`CSI ? Ps m`), so the server answers it. Add this query to
+- [x] The attach client: the library now answers XTQMODKEYS (`CSI ? Ps m`), so the server answers it. Add this query to
   `classify_csi` in `filter.rs` (`m` with the prefix `?`), else the outer terminal answers a second time. This cannot
   land before the bump: with the old library, nobody answers then. The filter drops each `CSI ? Ps n` already, so the
   new DECDSR questions change only the lists in the docs of `filter.rs` and `server/replies.rs`.
-- [ ] The tests that follow Ghostty's new behavior: the triple click selects the whole row. In
+- [x] The tests that follow Ghostty's new behavior: the triple click selects the whole row. In
   `test_selection.py` the line starts at column 4, so its copy starts with four spaces. Correct the module text there.
   Unit tests of `ngterm-term` and `ngterm-gpui` can change for the same reason.
-- [ ] Tests for new behavior that ngterm depends on: one answer to `CSI ? 4 m` and to each new DECDSR question through
+- [x] Tests for new behavior that ngterm depends on: one answer to `CSI ? 4 m` and to each new DECDSR question through
   an attach (`crates/ngterm-session/tests/replies.rs`); a snapshot of a full row keeps its pending wrap; HTML text gives
   no link for a `javascript:` target.
-- [ ] An update of a live session server from the old pin to the new one: the session keeps its screen, its history and
+- [x] An update of a live session server from the old pin to the new one: the session keeps its screen, its history and
   its modes. The snapshot of a pane in a ConPTY now has mode 9001: no viewer sends it to its outer terminal.
-- [ ] The patches README: the `base:` line of each patch, and each verification block again (0002 to 0007).
-- [ ] Delete `docs/backlog/the-libghostty-vt-pin-trails-vt-1-0-0.md` with the `workflow:backlog` skill. Each of its
+- [x] The patches README: the `base:` line of each patch, and each verification block again (0002 to 0007).
+- [x] Delete `docs/backlog/the-libghostty-vt-pin-trails-vt-1-0-0.md` with the `workflow:backlog` skill. Each of its
   statements is correct at the target.
 - [ ] Checks: the bindings with `--check`; `cargo test` and clippy of `ngterm-ghostty-vt-sys`, `ngterm-ghostty-vt`,
   `ngterm-core`, `ngterm-term`, `ngterm-session`, `ngterm-gpui`, `ngterm-mobile`, `ngterm-headless`; conformance:

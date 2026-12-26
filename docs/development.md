@@ -1056,22 +1056,33 @@ with no fuzz) are recorded in [that directory's README](../build/patches/ghostty
 library stores as C API the app needs, the others change its logic for a fix or a parity behavior Rust cannot reach
 from outside, each with its reason, upstream status, remove-when condition and verification. A pin bump rebases them
 all and re-runs every verification, and drops a patch only once the pinned source has its behavior.
-The pin is Ghostty's `v1.4.0` release (`LIBGHOSTTY_VT_REV` holds its commit), built with Zig 0.17.0, whose
+The pin is Ghostty's `vt-1.1.0` tag (`LIBGHOSTTY_VT_REV` holds its commit), built with Zig 0.17.0, whose
 optimize names changed (the build passes `-Doptimize=fast`, Zig 0.16's `ReleaseFast`) and whose `zig build` takes
 the vendored global cache from `ZIG_GLOBAL_CACHE_DIR` only. Its patches: 0002 (hosted Wuffs builds, the
 allocator-stub half), 0003 (the cursor hyperlink across a page replacement), 0004 (skipped cells unstyled, HTML only:
-the VT formatter steps over gaps itself since this release), 0005 (clipboard callback metadata), 0006 (the libc
-description for Wuffs) and 0007 (the hangup report of the zsh integration); 0001, the placement getters, is retired by
-the release's render-state image API. What this pin brought to the app: Kitty placements, placeholders included, are drawn from that render-state API; animations run on the library's
+the VT formatter steps over gaps itself), 0005 (clipboard callback metadata), 0006 (an explicit libc description
+for Wuffs) and 0007 (the hangup report of the zsh integration); 0001, the placement getters, is retired by the
+render-state image API. What the library gives the app: Kitty
+placements, placeholders included, are drawn from that render-state API; animations run on the library's
 `ghostty_kitty_graphics_animation_tick`; the session server cuts its Kitty reply barriers at `vt_write_until`
 boundaries, and cancelled or aborted APCs leave none; binary terminal snapshots carry Kitty images, placements and
 pixels, so an update handoff between builds of the same pin keeps them (the session server still loads no
 file/temp/shm media); and the Kitty clipboard protocol (OSC 5522) runs at full fidelity
 ([The selection clipboard](#the-selection-clipboard), [Live sessions](#live-sessions)).
-`LIBGHOSTTY_VT_*` is the one Ghostty pin (the source archive's sha256 and the theme package's included): it follows
-the latest Ghostty release, not upstream agterm's `GHOSTTY_REV`, whose vt API lacks what the app needs. libghostty-vt is linked
-statically; staging takes the prefix's `share/` (the resources) only. `.cargo/config.toml` makes `scripts/pkg-config.sh`
-the pkg-config of every cargo build (it picks the WPE WebKit, below).
+`LIBGHOSTTY_VT_*` is the one Ghostty pin (the source archive's sha256 and the theme package's included). It follows
+the newest `vt-*` tag, which is a release of the library with a stable C ABI. It does not follow the latest release of
+the Ghostty app, nor upstream agterm's `GHOSTTY_REV`, whose vt API lacks what the app needs. The revision is on
+Ghostty's main between the app releases v1.4.0 and 1.5.0. Each resource comes from the same revision:
+
+- terminfo: the capabilities of v1.4.0, with the description `Ghostty terminal emulator`.
+- themes: the package that `build.zig.zon` names there, 1243 files. `Zenbones Light` is gone, and 20 themes have new
+  colors.
+- shell integration: the scripts of v1.4.0, with the nushell fix for an unset `GHOSTTY_SHELL_FEATURES` (#15495).
+- config keys: those of v1.4.0, and the keys that no Ghostty app release has yet (`window-close-tab-focus`, since
+  1.5.0).
+
+libghostty-vt is linked statically; staging takes the prefix's `share/` (the resources) only. `.cargo/config.toml` makes
+`scripts/pkg-config.sh` the pkg-config of every cargo build (it picks the WPE WebKit, below).
 `scripts/gen-ghostty-vt-bindings.sh` regenerates the bindings of `ngterm-ghostty-vt-sys` (with bindgen's layout
 assertions; `--check` compares a regeneration with the checked-in file) after a `LIBGHOSTTY_VT_REV`
 or ghostty-vt patch change, `scripts/gen-ghostty-config-keys.sh` ngterm-core's ghostty config key table after a
