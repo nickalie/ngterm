@@ -343,7 +343,7 @@ fn clock(seconds: i64) -> String {
 
 /// Runs `cleanup` and ends the process at Ctrl-C, a hangup or a stop, so a cancelled code stops working at once.
 #[cfg(unix)]
-fn on_interrupt(cleanup: Cleanup) -> std::io::Result<()> {
+pub(crate) fn on_interrupt(cleanup: Cleanup) -> std::io::Result<()> {
     use signal_hook::consts::{SIGHUP, SIGINT, SIGTERM};
     let mut signals = signal_hook::iterator::Signals::new([SIGINT, SIGTERM, SIGHUP])?;
     std::thread::spawn(move || {
@@ -358,7 +358,7 @@ fn on_interrupt(cleanup: Cleanup) -> std::io::Result<()> {
 #[cfg(windows)]
 use console::discard_typed;
 #[cfg(windows)]
-pub(super) use console::on_interrupt;
+pub(crate) use console::on_interrupt;
 
 #[cfg(windows)]
 mod console {
@@ -385,7 +385,7 @@ mod console {
     }
 
     /// See the Unix form.
-    pub(in crate::phone) fn on_interrupt(cleanup: Cleanup) -> std::io::Result<()> {
+    pub(crate) fn on_interrupt(cleanup: Cleanup) -> std::io::Result<()> {
         let _ = CLEANUP.set(cleanup);
         // SAFETY: the handler is a valid function for the process's whole life.
         if unsafe { SetConsoleCtrlHandler(Some(interrupted), TRUE) } == FALSE {

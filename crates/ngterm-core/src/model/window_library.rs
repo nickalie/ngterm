@@ -628,6 +628,14 @@ impl WindowLibrary {
         ended
     }
 
+    /// Takes the panes that ended, or whose program was replaced, in the open windows since the last take.
+    pub(crate) fn take_vacated_panes(&mut self) -> Vec<Uuid> {
+        self.stores
+            .values_mut()
+            .flat_map(AppStore::take_vacated_panes)
+            .collect()
+    }
+
     /// Takes the sessions removed for good since the last take, from every open store and every store that closed.
     pub fn take_ended_sessions(&mut self) -> Vec<Uuid> {
         let mut ended = std::mem::take(&mut self.pending_ended_sessions);

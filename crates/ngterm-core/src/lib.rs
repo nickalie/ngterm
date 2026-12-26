@@ -32,6 +32,7 @@ pub mod events;
 pub mod first_run;
 pub mod fuzzy;
 pub mod ghostty_config;
+pub mod held_questions;
 pub mod hooks;
 pub mod host_activity;
 pub mod html;

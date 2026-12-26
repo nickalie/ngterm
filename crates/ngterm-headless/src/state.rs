@@ -138,10 +138,12 @@ enum Phase {
 
 /// The self-rearming timers that are queued now, so none is armed twice.
 #[derive(Debug, Default)]
+#[expect(clippy::struct_excessive_bools, reason = "one independent flag for each timer")]
 struct Armed {
     presentation: bool,
     catalog: bool,
     remote_tick: bool,
+    held_sweep: bool,
 }
 
 /// What the main loop owns.
@@ -290,6 +292,7 @@ impl HeadlessState {
         self.arm_page_claim_expiries();
         self.arm_interaction_expiries();
         self.arm_remote_tick();
+        self.arm_held_sweep();
     }
 
     /// After every task but a follower's poll ([`ngterm_core::settles_after`]): the terminals follow the model, and
@@ -676,6 +679,24 @@ impl HeadlessState {
                 return;
             }
             state.core.remote_tick(Instant::now());
+            state.settle();
+        });
+    }
+
+    /// The next check of the questions held for the phones, while one is held (upstream's `startHeldSweep`).
+    fn arm_held_sweep(&mut self) {
+        if self.armed.held_sweep {
+            return;
+        }
+        let Some(delay) = self.core.held_question_wake() else {
+            return;
+        };
+        self.armed.held_sweep = self.after(delay, "held question sweep", |state| {
+            state.armed.held_sweep = false;
+            if state.quitting() {
+                return;
+            }
+            state.core.sweep_held_questions();
             state.settle();
         });
     }

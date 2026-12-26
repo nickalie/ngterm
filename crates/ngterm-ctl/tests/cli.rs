@@ -1424,27 +1424,48 @@ fn keymap_check_reads_a_file_without_the_app() -> TestResult {
     Ok(())
 }
 
-/// The commands registered before their feature: a request reaches the app and prints its refusal, and a local one says
-/// that this build lacks it. Each exits 1.
+/// A core that holds no questions refuses each of their commands, and `phone push` says that this build lacks it. Each
+/// exits 1.
 #[test]
-fn a_command_registered_before_its_feature_says_so_and_exits_1() -> TestResult {
+fn a_command_that_the_host_does_not_serve_says_so_and_exits_1() -> TestResult {
     let dir = short_dir()?;
     let socket = dir.path().join("ngterm.sock");
-    let _server = serve_core(&socket)?;
+    let _server = serve_core_with(&socket, || CoreState {
+        library: WindowLibrary::seeded("/home/u"),
+        ..CoreState::default()
+    })?;
+    let tree = run_on(dir.path(), &socket, &["tree", "--json"])?;
+    let tree: serde_json::Value = serde_json::from_slice(&tree.stdout)?;
+    let session = tree["result"]["tree"]["workspaces"][0]["sessions"][0]["id"]
+        .as_str()
+        .ok_or("no session id")?;
     let refusals: [(&[&str], &str); 3] = [
         (
-            &["ask", "Where?", "--button", "a=A", "--agent-question", "--pane-id", "p"],
-            "ask.agent",
+            &[
+                "ask",
+                "Where?",
+                "--button",
+                "a=A",
+                "--agent-question",
+                "--target",
+                session,
+                "--pane",
+                "left",
+            ],
+            "not presented",
         ),
-        (&["question", "answer", "--pane-id", "p"], "question.answer"),
+        (
+            &["question", "answer", "--pane-id", "p"],
+            "question.answer is not served by this ngterm",
+        ),
         (
             &["question", "presence", "--pane-id", "p", "--viewer", "v"],
-            "question.presence",
+            "question.presence is not served by this ngterm",
         ),
     ];
-    for (argv, command) in refusals {
+    for (argv, refusal) in refusals {
         let output = run_with_input(dir.path(), &socket, argv, br#"{"id":"q","owner":0,"button":"send"}"#)?;
-        let error = format!("error: {command} is not supported by this host\n");
+        let error = format!("error: {refusal}\n");
         assert_eq!(outcome(&output), (Some(1), String::new(), error), "{argv:?}");
     }
     let push = run(dir.path(), &[], ["phone", "push", "--key", "k"])?;

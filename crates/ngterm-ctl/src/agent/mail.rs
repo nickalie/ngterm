@@ -492,7 +492,7 @@ fn file_stem(identity: &str) -> String {
 /// This process's parent, the agent that started the hook (the adapter `exec`s this command), which changes when that
 /// agent exits or dies and the waiter is re-parented.
 #[cfg(unix)]
-fn parent_pid() -> Option<u32> {
+pub(super) fn parent_pid() -> Option<u32> {
     // SAFETY: getppid has no preconditions and cannot fail.
     u32::try_from(unsafe { libc::getppid() }).ok()
 }
@@ -500,13 +500,13 @@ fn parent_pid() -> Option<u32> {
 /// Windows has no re-parenting to watch: a waiter there ends with its claim, its pane, its app, the process that
 /// `--agent-pid` names or the hook's timeout.
 #[cfg(not(unix))]
-fn parent_pid() -> Option<u32> {
+pub(super) fn parent_pid() -> Option<u32> {
     None
 }
 
 /// Whether the process `pid` still runs.
 #[cfg(unix)]
-fn process_alive(pid: u32) -> bool {
+pub(super) fn process_alive(pid: u32) -> bool {
     let Ok(pid) = libc::pid_t::try_from(pid) else {
         return false;
     };
@@ -519,7 +519,7 @@ fn process_alive(pid: u32) -> bool {
 
 /// Whether the process `pid` still runs.
 #[cfg(windows)]
-fn process_alive(pid: u32) -> bool {
+pub(super) fn process_alive(pid: u32) -> bool {
     use std::os::windows::io::{AsRawHandle as _, FromRawHandle as _, OwnedHandle};
     use windows_sys::Win32::Foundation::{FALSE, WAIT_TIMEOUT};
     use windows_sys::Win32::System::Threading::{OpenProcess, PROCESS_SYNCHRONIZE, WaitForSingleObject};

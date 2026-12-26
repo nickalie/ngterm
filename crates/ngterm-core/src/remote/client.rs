@@ -17,16 +17,18 @@ use uuid::Uuid;
 
 use super::frames::{
     self, Body, PendingBatch, PresentationAgent, PresentationAsk, PresentationAskRef, PresentationCompanion,
-    PresentationFrame, PresentationHello, PresentationHud, PresentationInput, PresentationLayout,
+    PresentationFrame, PresentationHandBack, PresentationHello, PresentationHud, PresentationInput, PresentationLayout,
     PresentationLeadReport, PresentationMode, PresentationName, PresentationNotify, PresentationOverlay,
     PresentationOverlayChange, PresentationPage, PresentationPageChange, PresentationPageCommand, PresentationPane,
-    PresentationRename, PresentationRespawns, PresentationSound, PresentationStatus, PresentationViewReport,
+    PresentationRename, PresentationRenameResult, PresentationRespawns, PresentationSound, PresentationStatus,
+    PresentationViewReport,
 };
 use super::hub::{
-    AGENT_KIND, COMPANION_PAGE_KIND, DESKTOP_KINDS, HELD_KINDS, LEAD_REPORT_KIND, LINK_CLICK_KIND, LINK_SNAPSHOT_KIND,
-    NAME_KIND, NO_OVERLAYS_KIND, OFFER_ID_KIND, OPT_IN_KINDS, PAGE_ACCEPT_KIND, PAGE_CONTENT_KIND, PAGE_DETACHED_KIND,
-    PAGE_DOCUMENT_KIND, PAGE_EXPAND_KIND, PAGE_FILES_KIND, PAGE_KINDS, PAGE_LINKS_KIND, PAGE_PDF_KIND, PAGE_TEXT_KIND,
-    PANE_INPUT_KIND, PICK_KINDS, PROGRESS_KINDS, SUPPORTED_KINDS, URL_OPEN_KIND, URL_OPEN_NAMES_KIND, VIEW_REPORT_KIND,
+    AGENT_KIND, COMPANION_PAGE_KIND, DESKTOP_KINDS, HELD_KINDS, HELD_QUESTION_KIND, LEAD_REPORT_KIND, LINK_CLICK_KIND,
+    LINK_SNAPSHOT_KIND, NAME_KIND, NO_OVERLAYS_KIND, OFFER_ID_KIND, OPT_IN_KINDS, PAGE_ACCEPT_KIND, PAGE_CONTENT_KIND,
+    PAGE_DETACHED_KIND, PAGE_DOCUMENT_KIND, PAGE_EXPAND_KIND, PAGE_FILES_KIND, PAGE_KINDS, PAGE_LINKS_KIND,
+    PAGE_PDF_KIND, PAGE_TEXT_KIND, PANE_INPUT_KIND, PICK_KINDS, PROGRESS_KINDS, SUPPORTED_KINDS, URL_OPEN_KIND,
+    URL_OPEN_NAMES_KIND, VIEW_REPORT_KIND,
 };
 use super::origin_rename::{NOT_CONNECTED, NOT_PRESENTER, OriginRename, PendingRenames, TOO_LONG};
 use super::peer::RemotePeer;
@@ -251,6 +253,8 @@ pub struct PresentationClient {
     desktop_kinds: &'static [&'static str],
     /// The view report last sent on the current link.
     sent_views: SentViews,
+    /// The origin panes whose question is held for the phones, as the current link last said.
+    held_panes: BTreeSet<Uuid>,
     role: StreamRole,
 }
 
@@ -320,6 +324,7 @@ impl PresentationClient {
             sent_leads: None,
             desktop_kinds: &[],
             sent_views: SentViews::default(),
+            held_panes: BTreeSet::new(),
             role: StreamRole::Full,
         }
     }
@@ -369,8 +374,8 @@ impl PresentationClient {
         self.progress_kinds = if shows_progress { &PROGRESS_KINDS } else { &[] };
     }
 
-    /// Whether this viewer is a desktop, which shows the device that leads a pane and reports the panes it shows. The
-    /// next hello says so ([`DESKTOP_KINDS`]). Off by default.
+    /// Whether this viewer is a desktop, which shows the device that leads a pane, reports the panes it shows and hands
+    /// back a held question. The next hello says so ([`DESKTOP_KINDS`]). Off by default.
     pub fn set_desktop(&mut self, desktop: bool) {
         self.desktop_kinds = if desktop { &DESKTOP_KINDS } else { &[] };
     }
@@ -561,6 +566,23 @@ impl PresentationClient {
         sends
     }
 
+    /// Whether the origin said on the current link that it holds a question for `pane`.
+    #[must_use]
+    pub fn holds_question(&self, pane: Uuid) -> bool {
+        self.link_speaks(HELD_QUESTION_KIND) && self.held_panes.contains(&pane)
+    }
+
+    /// Asks the origin to hand back the question that it holds for `pane` (upstream's `handBack`). False when the origin
+    /// did not say on the current link that the pane holds one.
+    pub fn hand_back(&mut self, pane: Uuid) -> bool {
+        if !self.holds_question(pane) {
+            return false;
+        }
+        self.held_panes.remove(&pane);
+        self.answer(Body::HandBack(PresentationHandBack { pane }));
+        true
+    }
+
     /// Reports `leads`, the origin panes this machine leads, to an origin that takes lead reports when they differ from
     /// what the current link last reported (upstream's `refreshLeads`); nothing before the origin's hello answer.
     pub fn report_leads(&mut self, leads: BTreeSet<Uuid>) {
@@ -726,6 +748,7 @@ impl PresentationClient {
         self.failures = 0;
         self.warned_reason = None;
         self.report(RemoteConnection::Connected, effects);
+        self.held_panes = snapshot.held_panes.into_iter().flat_map(|held| held.panes).collect();
         if let Some(layout) = snapshot.layout {
             apply_layout(layout, effects);
         }
@@ -777,10 +800,7 @@ impl PresentationClient {
             Body::Context(context) => effects.push(ClientEffect::Context(context)),
             Body::Info(info) => effects.push(ClientEffect::Info(info)),
             Body::Name(name) => effects.push(self.named(name)),
-            Body::RenameResult(result) => {
-                let renamed = self.renames.as_mut().and_then(|renames| renames.finish(result));
-                effects.extend(renamed.map(ClientEffect::Renamed));
-            }
+            Body::RenameResult(result) => self.finish_rename(result, effects),
             Body::Layout(layout) => apply_layout(layout, effects),
             Body::Hud(hud) => effects.push(ClientEffect::Hud(hud)),
             Body::Notify(notify) => effects.push(ClientEffect::Notify(notify)),
@@ -788,6 +808,7 @@ impl PresentationClient {
             Body::Mail(mail) => effects.push(ClientEffect::Mail(Some(mail))),
             Body::Companions(companions) => effects.push(ClientEffect::Companions(Some(companions))),
             Body::LeadDevices(devices) => effects.push(ClientEffect::LeadDevices(devices)),
+            Body::HeldPanes(held) => self.held_panes = held.panes.into_iter().collect(),
             Body::Progress(progress) => effects.push(ClientEffect::Progress(progress)),
             Body::JobProgress(progress) => effects.push(ClientEffect::JobProgress(progress)),
             Body::Sound(sound) => effects.push(ClientEffect::Sound(sound)),
@@ -832,6 +853,7 @@ impl PresentationClient {
             | Body::Rename(_)
             | Body::LeadReport(_)
             | Body::ViewReport(_)
+            | Body::HandBack(_)
             | Body::LinkClick(_)
             | Body::StatusClear(_)
             | Body::StatusSeen(_)
@@ -854,6 +876,11 @@ impl PresentationClient {
             | Body::Appearance(_)
             | Body::Unknown(_) => {}
         }
+    }
+
+    fn finish_rename(&mut self, result: PresentationRenameResult, effects: &mut Vec<ClientEffect>) {
+        let renamed = self.renames.as_mut().and_then(|renames| renames.finish(result));
+        effects.extend(renamed.map(ClientEffect::Renamed));
     }
 
     fn drop_renames(&mut self) {
@@ -950,6 +977,7 @@ impl PresentationClient {
     }
 
     fn drop_link(&mut self) {
+        self.held_panes.clear();
         self.sent_leads = None;
         self.sent_views = SentViews::default();
         self.drop_renames();

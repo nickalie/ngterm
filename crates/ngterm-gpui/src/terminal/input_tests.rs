@@ -734,6 +734,72 @@ fn a_paste_chord_on_a_covered_pane_refuses_and_keeps_the_lead(cx: &mut TestAppCo
     assert!(!f.painted().contains("never-pasted"));
 }
 
+/// Upstream's `testTheFirstKeyOnAHeldPaneHandsTheQuestionBackAndIsSwallowedUntilReleased`.
+#[gpui_kit::test]
+#[cfg_attr(windows, ignore = "drives its pane with a POSIX sh script")]
+fn the_first_key_on_a_pane_that_holds_a_question_hands_it_back_and_never_reaches_the_program(cx: &mut TestAppContext) {
+    // Kitty flags 3: a release that the program gets shows too
+    let script = "stty -echo -icanon; printf '\\033[>3uready\\r\\n'; exec cat -v";
+    let mut f = fixture(cx, script, config(""));
+    f.wait_painted("ready");
+    f.focus();
+    let shared = f.view.read_with(f.cx, |view, _| Rc::clone(view.shared()));
+    let handed_back = Rc::new(std::cell::Cell::new(0));
+    let hold = || {
+        let counted = Rc::clone(&handed_back);
+        shared.hold_question(Some(Rc::new(move || counted.set(counted.get() + 1))));
+    };
+    let press = |f: &mut Fixture<'_>, key: &str, repeat: bool| {
+        let mut stroke = KeyStroke::new(&keystroke(key), &Source::Keystroke, false);
+        if repeat {
+            stroke.action = ngterm_core::ghostty_config::binds::KeyAction::Repeat;
+        }
+        let view = f.view.clone();
+        f.cx.update(|window, cx| view.update(cx, |view, cx| view.key_down(&stroke, window, cx)))
+    };
+    let release = |f: &mut Fixture<'_>, key: &str| {
+        f.cx.simulate_event(gpui_kit::KeyUpEvent {
+            keystroke: keystroke(key),
+        });
+    };
+
+    hold();
+    f.events.borrow_mut().clear();
+    assert!(press(&mut f, "escape", false));
+    assert_eq!(handed_back.get(), 1);
+    assert!(press(&mut f, "escape", true));
+    release(&mut f, "escape");
+    let typed = f
+        .events
+        .borrow()
+        .iter()
+        .any(|event| matches!(event, TerminalEvent::Keystroke(_)));
+    assert!(!typed, "the key that hands back is no activity in the pane");
+    press(&mut f, "x", false);
+    release(&mut f, "x");
+    f.wait_painted("120;1:3u");
+    assert!(!f.painted().contains("^[[27"), "{}", f.painted());
+
+    press(&mut f, "escape", false);
+    release(&mut f, "escape");
+    f.wait_painted("27;1:3u");
+    assert_eq!(handed_back.get(), 1, "the next press is the program's");
+
+    hold();
+    press(&mut f, "super-j", false);
+    assert_eq!(handed_back.get(), 1, "a chord with Command is the app's");
+    shared.hold_keys(Some(Rc::new(|| {})));
+    press(&mut f, "j", false);
+    assert_eq!(handed_back.get(), 1, "a cover takes its key first");
+    shared.hold_keys(None);
+    let view = f.view.clone();
+    f.cx.update(|window, cx| view.update(cx, |view, cx| view.replace_text_in_range(None, "日本", window, cx)));
+    assert_eq!(handed_back.get(), 2, "text of an input method");
+    press(&mut f, "z", false);
+    f.wait_painted("z");
+    assert!(!f.painted().contains("日本"));
+}
+
 /// A Ctrl+V binding that lets its key through still pastes on a remote pane, so a covered one refuses it too; a
 /// binding that consumes it takes the pane over.
 #[gpui_kit::test]

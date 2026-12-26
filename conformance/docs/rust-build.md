@@ -976,6 +976,8 @@ it no longer does:
 | `phone`: `AGTERM_SSH_FIXTURE` in a debug build only | `NGTERM_SSH_FIXTURE` in each build, because the suite tests the release build (`phone-fixture`, above). A relative path is under the working directory, where upstream ignores it |
 | `phone` on macOS and Linux | on Windows too: an administrator's phones go into `%ProgramData%\ssh\administrators_authorized_keys`, the file that Windows' sshd reads for that account, with access for SYSTEM and the administrators alone (docs/development.md > Phones) |
 | `ask --agent-question` help: `while nobody is at a Mac` | `while nobody is at a desktop` (`ngterm-ctl`'s `ask.rs`) |
+| `question answer` and `question presence`: `COMMAND is not served by this agterm` | `COMMAND is not served by this ngterm` (`ngterm-core`'s `commands/question.rs`) |
+| `agent-question`, hidden: `while nobody is at a Mac`; the command and its hook run on macOS | `while nobody is at a computer`; on Windows and Linux too (`ngterm-ctl`'s `agent/question.rs`, `resources/agent-status/ngterm-claude-question.ps1`) |
 | `keymap check`: `could not read FILE: ` and Foundation's `localizedDescription` (#1163) | `could not read FILE: ` and the OS's own text for a file that cannot be read, `not UTF-8` for a file that is not UTF-8 (`ngterm-ctl`'s `keymap.rs`) |
 | `keymap.conf`: outside single quotes a backslash escapes the next character, so an escaped space keeps a `#` after it (#1163) | the same rule on every OS, so a Windows path that ends in `\` before a comment keeps the comment: `C:\dir\ # x` is the shell text `C:\dir\ # x`. Write `C:\dir\\ # x` (the shell gets `C:\dir\\`), `C:\dir # x`, or the comment on its own line (`ngterm-core`'s `keymap/parse/lines.rs`) |
 

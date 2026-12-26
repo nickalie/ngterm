@@ -63,8 +63,8 @@ fn a_fresh_merge_adds_all_seven_hooks_through_the_adapter() {
     let hooks = events(&json);
     assert_eq!(
         hooks.len(),
-        8,
-        "the seven status events and the restore adapter's SessionStart"
+        9,
+        "the seven status events, the restore adapter's SessionStart and the question adapter's PreToolUse"
     );
     let a = adapter();
     assert_eq!(
@@ -142,7 +142,10 @@ fn unrelated_hooks_and_keys_survive() {
     assert!(changed);
     let root: Value = serde_json::from_str(&json).unwrap();
     assert_eq!(root["model"], "opus");
-    assert_eq!(commands(&json, "PreToolUse"), ["/usr/bin/guard.sh"]);
+    assert_eq!(
+        commands(&json, "PreToolUse"),
+        ["/usr/bin/guard.sh".to_owned(), question()]
+    );
     let prompts = status_commands(&json, "UserPromptSubmit");
     assert_eq!(prompts.len(), 2);
     assert!(prompts.contains(&"/usr/bin/other-hook.sh".to_owned()));
@@ -202,8 +205,9 @@ fn a_four_event_adapter_install_gains_permission_request() {
     let (first, changed) = merge(Some(&existing));
     assert!(changed);
     let hooks = events(&first);
-    assert_eq!(hooks.len(), 8);
+    assert_eq!(hooks.len(), 9);
     for event in [
+        "PreToolUse",
         "UserPromptSubmit",
         "PostToolUse",
         "Stop",
@@ -428,7 +432,7 @@ fn a_users_command_calling_the_legacy_wrapper_is_repointed_and_kept() {
         [format!("my-notifier.sh && '{}' active --blink", wrapper())],
         "repointed in place and counted as ours: no stock entry beside it"
     );
-    assert_eq!(events(&json).len(), 8);
+    assert_eq!(events(&json).len(), 9);
 }
 
 #[test]
@@ -548,6 +552,7 @@ fn malformed_settings_are_refused_not_overwritten() {
         r#"{"hooks": {"Stop": "nope"}}"#,
         r#"{"hooks": {"Stop": [1, 2]}}"#,
         r#"{"hooks": {"Stop": {"command": "x"}}}"#,
+        r#"{"hooks": {"PreToolUse": "nope"}}"#,
     ] {
         assert_eq!(
             merge_claude_settings(Some(malformed), SCRIPT_DIR, &[LEGACY_DIR], true),
@@ -562,7 +567,7 @@ fn a_blank_settings_file_starts_fresh() {
     for blank in ["", "   \n\t\n"] {
         let (json, changed) = merge(Some(blank));
         assert!(changed);
-        assert_eq!(events(&json).len(), 8);
+        assert_eq!(events(&json).len(), 9);
     }
 }
 
@@ -1172,6 +1177,48 @@ fn the_windows_form_calls_the_powershell_mail_adapter() {
     assert_eq!(
         all_commands(&json, "PostToolUse").last(),
         Some(&format!("{WINDOWS_POWERSHELL_FILE} \"{script}\" claude"))
+    );
+}
+
+/// The question adapter's command.
+fn question() -> String {
+    format!("'{SCRIPT_DIR}/{CLAUDE_QUESTION_NAME}'")
+}
+
+/// The entry matches `AskUserQuestion` alone and gets the time of the whole exchange.
+#[test]
+fn a_fresh_merge_calls_the_question_adapter_for_claudes_questions() {
+    let (json, _) = merge(None);
+    assert_eq!(
+        events(&json)["PreToolUse"],
+        serde_json::json!([{
+            "matcher": "AskUserQuestion",
+            "hooks": [{"type": "command", "command": question(), "timeout": 3600}],
+        }])
+    );
+    assert_eq!(merge(Some(&json)), (json, false));
+}
+
+#[test]
+fn a_users_own_question_entry_stands_in() {
+    let customized = serde_json::json!([{
+        "matcher": "AskUserQuestion",
+        "hooks": [{"type": "command", "command": question(), "timeout": 60}],
+    }]);
+    let existing = serde_json::json!({"hooks": {"PreToolUse": customized}}).to_string();
+    let (json, changed) = merge(Some(&existing));
+    assert!(changed);
+    assert_eq!(events(&json)["PreToolUse"], customized);
+}
+
+#[test]
+fn the_windows_form_calls_the_powershell_question_adapter() {
+    let (json, _) = merge_claude_settings_in(HookForm::Windows, None, SCRIPT_DIR, &[], true).unwrap();
+    assert_eq!(
+        all_commands(&json, "PreToolUse"),
+        [format!(
+            "{WINDOWS_POWERSHELL_FILE} \"{SCRIPT_DIR}/{WINDOWS_CLAUDE_QUESTION_NAME}\""
+        )]
     );
 }
 

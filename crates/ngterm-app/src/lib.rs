@@ -3,6 +3,7 @@
 //!
 //! - [`coverage`]: the coverage profile of an instrumented build, written before an exit that skips its handlers.
 //! - [`documents`]: bounded local image and Markdown reads for document overlays.
+//! - [`held_questions`]: the paired phones that a host holds its agents' questions for.
 //! - [`hook_runner`]: the [`ngterm_host::ProcessLauncher`] for hooks and custom commands.
 //! - [`process_table`]: this OS's [`ngterm_host::ProcessTable`], `ngterm-session`'s.
 //! - [`restore_launch`]: the restore decision a launch takes before its first terminal.
@@ -17,6 +18,7 @@
 
 pub mod coverage;
 pub mod documents;
+pub mod held_questions;
 pub mod hook_runner;
 pub mod integrations;
 pub mod launch_trace;
