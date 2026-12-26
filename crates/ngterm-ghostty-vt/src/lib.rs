@@ -167,6 +167,14 @@ unsafe fn string_bytes<'a>(string: ffi::GhosttyString) -> &'a [u8] {
     unsafe { std::slice::from_raw_parts(string.ptr, string.len) }
 }
 
+/// A library string that borrows `bytes`: valid for as long as they are.
+fn library_string(bytes: &[u8]) -> ffi::GhosttyString {
+    ffi::GhosttyString {
+        ptr: bytes.as_ptr(),
+        len: bytes.len(),
+    }
+}
+
 /// A slice of `len` values at `ptr`, empty for a null pointer or a zero length.
 ///
 /// # Safety
@@ -197,6 +205,8 @@ pub enum Error {
     LimitExceeded,
     /// `GHOSTTY_REJECTED`: a safety check refused the operation.
     Rejected,
+    /// `GHOSTTY_UNSUPPORTED`: the library does not know the option or key, or was built without the feature.
+    Unsupported,
     /// A result code this binding does not know (a newer library).
     Unknown(i32),
 }
@@ -213,6 +223,7 @@ impl Error {
             ffi::GHOSTTY_IO_ERROR => Err(Self::Io),
             ffi::GHOSTTY_LIMIT_EXCEEDED => Err(Self::LimitExceeded),
             ffi::GHOSTTY_REJECTED => Err(Self::Rejected),
+            ffi::GHOSTTY_UNSUPPORTED => Err(Self::Unsupported),
             other => Err(Self::Unknown(other)),
         }
     }
@@ -228,12 +239,18 @@ impl std::fmt::Display for Error {
             Self::Io => f.write_str("libghostty-vt failed on external I/O"),
             Self::LimitExceeded => f.write_str("input for libghostty-vt exceeded a configured limit"),
             Self::Rejected => f.write_str("libghostty-vt rejected the operation on a safety check"),
+            Self::Unsupported => f.write_str("libghostty-vt does not support the request"),
             Self::Unknown(code) => write!(f, "libghostty-vt failed with unknown result {code}"),
         }
     }
 }
 
 impl std::error::Error for Error {}
+
+/// For a call that fails only on a null handle or a value outside its enum, which the wrapper never passes.
+fn expect_success(result: ffi::GhosttyResult) {
+    debug_assert_eq!(Error::check(result), Ok(()));
+}
 
 /// A library-allocated object owned by one wrapper value and released with its `*_free` function on drop.
 ///
@@ -290,9 +307,20 @@ mod tests {
             (ffi::GHOSTTY_IO_ERROR, Error::Io),
             (ffi::GHOSTTY_LIMIT_EXCEEDED, Error::LimitExceeded),
             (ffi::GHOSTTY_REJECTED, Error::Rejected),
+            (ffi::GHOSTTY_UNSUPPORTED, Error::Unsupported),
         ] {
             assert_eq!(Error::check(code), Err(error));
         }
+    }
+
+    #[test]
+    fn an_option_the_library_does_not_know_is_unsupported() {
+        let mut terminal = Terminal::new(2, 1).unwrap();
+        // SAFETY: the terminal is live; the library reads no value for an option it does not know.
+        let result = unsafe {
+            ffi::ghostty_terminal_set(terminal.as_raw(), ffi::GHOSTTY_TERMINAL_OPT_MAX_VALUE, std::ptr::null())
+        };
+        assert_eq!(Error::check(result), Err(Error::Unsupported));
     }
 
     #[test]
@@ -320,6 +348,7 @@ mod tests {
                 Error::Rejected,
                 "libghostty-vt rejected the operation on a safety check",
             ),
+            (Error::Unsupported, "libghostty-vt does not support the request"),
         ] {
             assert_eq!(error.to_string(), message);
             assert!(std::error::Error::source(&error).is_none());

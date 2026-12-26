@@ -151,7 +151,10 @@ mod tests {
             MouseShape::from_raw(ffi::GHOSTTY_MOUSE_SHAPE_ZOOM_OUT),
             MouseShape::ZoomOut
         );
-        assert_eq!(MouseShape::from_raw(-1), MouseShape::Default);
+        assert_eq!(
+            MouseShape::from_raw(ffi::GHOSTTY_MOUSE_SHAPE_MAX_VALUE),
+            MouseShape::Default
+        );
         assert_eq!(MouseShape::from_raw(34), MouseShape::Default);
     }
 

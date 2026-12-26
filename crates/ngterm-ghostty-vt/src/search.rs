@@ -168,13 +168,13 @@ impl Search {
         direction: SearchDirection,
     ) -> Result<Option<SearchResults>, Error> {
         self.bound(terminal)?;
-        let option = match direction {
-            SearchDirection::Older => ffi::GHOSTTY_SEARCH_OPT_SELECT_NEXT,
-            SearchDirection::Newer => ffi::GHOSTTY_SEARCH_OPT_SELECT_PREV,
+        let select = match direction {
+            SearchDirection::Older => ffi::ghostty_search_select_next,
+            SearchDirection::Newer => ffi::ghostty_search_select_prev,
         };
         // SAFETY: the search is live and its terminal borrowed mutably (selecting catches up with it and may scroll
-        // it); the select options take a null value.
-        match Error::check(unsafe { ffi::ghostty_search_set(self.raw, option, std::ptr::null()) }) {
+        // it).
+        match Error::check(unsafe { select(self.raw) }) {
             Ok(()) => self.results(terminal).map(Some),
             Err(Error::NoValue) => Ok(None),
             Err(err) => Err(err),

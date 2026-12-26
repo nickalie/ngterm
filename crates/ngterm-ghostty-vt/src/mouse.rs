@@ -109,13 +109,13 @@ impl MouseEncoder {
         let event = Handle::new(event, ffi::ghostty_mouse_event_free)?;
         let track = true;
         // SAFETY: the encoder is live; `TRACK_LAST_CELL` reads a `bool` during the call.
-        unsafe {
-            ffi::ghostty_mouse_encoder_setopt(
+        Error::check(unsafe {
+            ffi::ghostty_mouse_encoder_set(
                 encoder.ptr(),
                 ffi::GHOSTTY_MOUSE_ENCODER_OPT_TRACK_LAST_CELL,
                 (&raw const track).cast(),
-            );
-        };
+            )
+        })?;
         Ok(Self {
             event,
             encoder,
@@ -141,8 +141,8 @@ impl MouseEncoder {
         if geometry.cell_width == 0 || geometry.cell_height == 0 {
             return Err(Error::InvalidValue);
         }
-        self.configure(terminal, geometry, any_button_pressed);
-        self.fill(event);
+        self.configure(terminal, geometry, any_button_pressed)?;
+        self.fill(event)?;
         encode_with(|buffer, len, written| {
             // SAFETY: both handles are live; `buffer` is valid for `len` bytes of writes and `written` is a valid
             // out-pointer.
@@ -153,34 +153,39 @@ impl MouseEncoder {
     /// Forget the last reported cell, so the next motion reports even in the same cell (after a mode change).
     pub fn reset(&mut self) {
         // SAFETY: the encoder is live and owned by `self`.
-        unsafe { ffi::ghostty_mouse_encoder_reset(self.encoder.ptr()) };
+        crate::expect_success(unsafe { ffi::ghostty_mouse_encoder_reset(self.encoder.ptr()) });
     }
 
-    fn configure(&mut self, terminal: &mut Terminal, geometry: &MouseGeometry, any_button_pressed: bool) {
+    fn configure(
+        &mut self,
+        terminal: &mut Terminal,
+        geometry: &MouseGeometry,
+        any_button_pressed: bool,
+    ) -> Result<(), Error> {
         let encoder = self.encoder.ptr();
         let modes = MOUSE_MODES.iter().enumerate().fold(0_u8, |bits, (bit, &mode)| {
             bits | (u8::from(terminal.mode(Mode::dec(mode))) << bit)
         });
         if self.modes != Some(modes) {
-            self.modes = Some(modes);
             // SAFETY: the encoder is live; the `&mut` terminal borrow serializes the read of its modes.
-            unsafe { ffi::ghostty_mouse_encoder_setopt_from_terminal(encoder, terminal.as_raw()) };
+            Error::check(unsafe { ffi::ghostty_mouse_encoder_set_from_terminal(encoder, terminal.as_raw()) })?;
+            self.modes = Some(modes);
         }
         if self.geometry != Some(*geometry) {
+            self.set_size(geometry)?;
             self.geometry = Some(*geometry);
-            self.set_size(geometry);
         }
         // SAFETY: the encoder is live; `OPT_ANY_BUTTON_PRESSED` reads a `bool` during the call.
-        unsafe {
-            ffi::ghostty_mouse_encoder_setopt(
+        Error::check(unsafe {
+            ffi::ghostty_mouse_encoder_set(
                 encoder,
                 ffi::GHOSTTY_MOUSE_ENCODER_OPT_ANY_BUTTON_PRESSED,
                 (&raw const any_button_pressed).cast(),
-            );
-        };
+            )
+        })
     }
 
-    fn set_size(&mut self, geometry: &MouseGeometry) {
+    fn set_size(&mut self, geometry: &MouseGeometry) -> Result<(), Error> {
         let size = ffi::GhosttyMouseEncoderSize {
             size: std::mem::size_of::<ffi::GhosttyMouseEncoderSize>(),
             screen_width: geometry.screen_width,
@@ -193,16 +198,16 @@ impl MouseEncoder {
             padding_left: geometry.padding_left,
         };
         // SAFETY: the encoder is live; `OPT_SIZE` reads a `GhosttyMouseEncoderSize` during the call.
-        unsafe {
-            ffi::ghostty_mouse_encoder_setopt(
+        Error::check(unsafe {
+            ffi::ghostty_mouse_encoder_set(
                 self.encoder.ptr(),
                 ffi::GHOSTTY_MOUSE_ENCODER_OPT_SIZE,
                 (&raw const size).cast(),
-            );
-        };
+            )
+        })
     }
 
-    fn fill(&mut self, event: &MouseEvent) {
+    fn fill(&mut self, event: &MouseEvent) -> Result<(), Error> {
         let raw = self.event.ptr();
         let action = match event.action {
             MouseAction::Press => ffi::GHOSTTY_MOUSE_ACTION_PRESS,
@@ -210,18 +215,18 @@ impl MouseEncoder {
             MouseAction::Motion => ffi::GHOSTTY_MOUSE_ACTION_MOTION,
         };
         // SAFETY: the event is live and owned by `self`.
-        unsafe { ffi::ghostty_mouse_event_set_action(raw, action) };
-        match event.button {
+        Error::check(unsafe { ffi::ghostty_mouse_event_set_action(raw, action) })?;
+        Error::check(match event.button {
             // SAFETY: as above; `raw()` yields only values of the enum.
             Some(button) => unsafe { ffi::ghostty_mouse_event_set_button(raw, button.raw()) },
             // SAFETY: as above.
             None => unsafe { ffi::ghostty_mouse_event_clear_button(raw) },
-        }
+        })?;
         // SAFETY: as above.
-        unsafe { ffi::ghostty_mouse_event_set_mods(raw, event.mods.bits()) };
+        Error::check(unsafe { ffi::ghostty_mouse_event_set_mods(raw, event.mods.bits()) })?;
         let position = ffi::GhosttyMousePosition { x: event.x, y: event.y };
         // SAFETY: as above.
-        unsafe { ffi::ghostty_mouse_event_set_position(raw, position) };
+        Error::check(unsafe { ffi::ghostty_mouse_event_set_position(raw, position) })
     }
 }
 
