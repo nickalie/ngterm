@@ -327,6 +327,11 @@ def test_each_ask_for_a_window_gets_one_answer_also_when_the_window_closes(live,
     def lists(name):
         return lambda frame, _: frame["kind"] == "catalog.windows" and _names(frame).get(second.upper()) == name
 
+    def refuses(window):
+        return lambda frame, _: (frame["kind"] == "catalog.window" and frame["window"].upper() == window.upper()
+                                 and frame["frame"]["kind"] == "refused")
+
+    unknown = "00000000-0000-4000-8000-000000000000"
     with live.stream("catalog.subscribe") as stream:
         assert_ok(stream.reply)
         _all_windows(stream)
@@ -340,7 +345,10 @@ def test_each_ask_for_a_window_gets_one_answer_also_when_the_window_closes(live,
             _send_ask(stream, second)
         assert_ok(live.request("window.close", second))
         assert len(answers(lambda _, kinds: len(kinds) == 2)) == 2
-        assert _ask(stream, second)["kind"] == "refused"
+        # an old snapshot can still come first, thus the refusal of the unknown window ends the read
+        _send_ask(stream, second)
+        _send_ask(stream, unknown)
+        assert answers(refuses(unknown)) == ["refused"]
 
 
 @pytest.mark.since("0.47.0")
