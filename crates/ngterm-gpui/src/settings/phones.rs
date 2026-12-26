@@ -9,7 +9,7 @@ use std::path::Path;
 use std::rc::Rc;
 use std::time::Duration;
 
-use gpui_kit::{App, AsyncApp, Context, Global, WeakEntity};
+use gpui_kit::{App, AsyncApp, BorrowAppContext as _, Context, Global, WeakEntity};
 use ngterm_core::host_activity::IDLE_CHOICES;
 use ngterm_core::paths::Env;
 use ngterm_core::phones::desk::{Endpoint, Outcome, PhoneDesk, Route};
@@ -27,7 +27,8 @@ const SETTLE: Duration = Duration::from_millis(400);
 /// The time between two looks at a code's state, and between two tries to remove it.
 const POLL: Duration = Duration::from_secs(1);
 
-/// The app's one desk: its codes outlive the popup when their removal fails, until the quit removes them.
+/// The app's one desk, which each popup shares: a code whose removal failed outlives its popup, until a later try or
+/// the quit removes it. Its observers hear of each removal that no dialog waits for.
 struct Installed(PhoneDesk);
 
 impl Global for Installed {}
@@ -99,7 +100,8 @@ pub enum Step {
 /// The Add Phone dialog: one valid code at a time, for the picked address.
 #[derive(Debug, Clone)]
 pub struct AddPhone {
-    route: Route,
+    /// `None` until the ssh server of the click is resolved.
+    route: Option<Route>,
     pub addresses: Vec<String>,
     pub address: usize,
     pub port: u16,
@@ -109,17 +111,29 @@ pub struct AddPhone {
 }
 
 impl AddPhone {
+    fn preparing() -> Self {
+        Self {
+            route: None,
+            addresses: Vec::new(),
+            address: 0,
+            port: 22,
+            step: Step::Preparing,
+            live: None,
+        }
+    }
+
     /// The account that the phone logs in to.
     #[must_use]
     pub fn user(&self) -> &str {
-        self.route.user()
+        self.route.as_ref().map_or("", Route::user)
     }
 
-    fn endpoint(&self) -> Option<Endpoint> {
-        Some(Endpoint {
+    fn target(&self) -> Option<(Route, Endpoint)> {
+        let endpoint = Endpoint {
             address: self.addresses.get(self.address)?.clone(),
             port: self.port,
-        })
+        };
+        Some((self.route.clone()?, endpoint))
     }
 }
 
@@ -142,8 +156,8 @@ pub struct Phones {
 impl Phones {
     pub fn new(desk: PhoneDesk, clock: Clock, cx: &mut Context<Self>) -> Self {
         // the popup goes with the dialog: its code must not stay
-        let page = cx.weak_entity();
-        cx.on_release(move |phones, cx| phones.retire(page, cx)).detach();
+        cx.on_release(Self::retire).detach();
+        cx.observe_global::<Installed>(Self::read).detach();
         Self {
             desk,
             clock,
@@ -192,7 +206,7 @@ impl Phones {
         self.probe(delay, cx);
     }
 
-    /// Reads the keys file, and again while a code that could not be removed is valid.
+    /// Reads the keys file, and why a code that nobody wants is still valid.
     fn read(&mut self, cx: &mut Context<Self>) {
         self.reads += 1;
         let mine = self.reads;
@@ -202,20 +216,12 @@ impl Phones {
                 .background_executor()
                 .spawn(async move { (desk.phones(), desk.unremoved(now)) })
                 .await;
-            let again = unremoved.is_some();
             let _ = phones.update(cx, |phones, cx| {
                 if phones.reads == mine {
                     phones.list(listed, unremoved);
                     cx.notify();
                 }
             });
-            if !again {
-                return;
-            }
-            cx.background_executor().timer(POLL).await;
-            if phones.read_with(cx, |phones, _| phones.reads == mine).unwrap_or(false) {
-                let _ = phones.update(cx, Self::read);
-            }
         })
         .detach();
     }
@@ -289,53 +295,47 @@ impl Phones {
         .detach();
     }
 
-    /// Opens the Add Phone dialog, which shows a code for the first address.
+    /// Opens the Add Phone dialog, which shows a code for the first address. It is up from the click, so no edit of the
+    /// page comes between the click and the code.
     fn add(&mut self, cx: &mut Context<Self>) {
         // assistive technology can press the button behind the dialog, whose code must keep its owner
         if self.adding.is_some() {
             return;
         }
         self.attempt += 1;
+        self.adding = Some(AddPhone::preparing());
+        cx.notify();
         let mine = self.attempt;
         let (desk, server) = (self.desk.clone(), self.server.clone());
         cx.spawn(async move |phones, cx| {
-            let route = cx.background_executor().spawn(async move { desk.route(&server) }).await;
-            let Ok(Some(route)) = phones.update(cx, |phones, cx| phones.open(route, mine, cx)) else {
-                return;
-            };
-            let (addresses, port) = cx
+            let found = cx
                 .background_executor()
-                .spawn(async move { PhoneDesk::endpoints(&route) })
+                .spawn(async move {
+                    let route = desk.route(&server)?;
+                    let (addresses, port) = PhoneDesk::endpoints(&route);
+                    Ok((route, addresses, port))
+                })
                 .await;
-            let _ = phones.update(cx, |phones, cx| {
-                if phones.attempt != mine {
-                    return;
-                }
-                if let Some(adding) = &mut phones.adding {
-                    (adding.addresses, adding.port) = (addresses, port);
-                    phones.show(cx);
-                }
-            });
+            let _ = phones.update(cx, |phones, cx| phones.dial(found, mine, cx));
         })
         .detach();
     }
 
-    /// Shows the dialog over `route` for attempt `mine`.
-    fn open(&mut self, route: Result<Route, String>, mine: u64, cx: &mut Context<Self>) -> Option<Route> {
-        if self.attempt != mine {
-            return None;
+    /// Goes on with what attempt `mine` found of the ssh server: the route, its addresses and its port.
+    fn dial(&mut self, found: Result<(Route, Vec<String>, u16), String>, mine: u64, cx: &mut Context<Self>) {
+        let Some(adding) = self.adding.as_mut().filter(|_| self.attempt == mine) else {
+            return;
+        };
+        match found {
+            Ok((route, addresses, port)) => {
+                (adding.route, adding.addresses, adding.port) = (Some(route), addresses, port);
+                self.show(cx);
+            }
+            Err(problem) => {
+                self.step(Step::Refused(problem), mine, cx);
+                self.probe(None, cx);
+            }
         }
-        cx.notify();
-        let route = route.map_err(|problem| self.shown.problem = Some(problem)).ok()?;
-        self.adding = Some(AddPhone {
-            route: route.clone(),
-            addresses: Vec::new(),
-            address: 0,
-            port: 22,
-            step: Step::Preparing,
-            live: None,
-        });
-        Some(route)
     }
 
     /// Shows a code for address `index` in place of the one shown.
@@ -352,17 +352,14 @@ impl Phones {
     /// Issues a code for the picked address and follows it. The last code goes first: when it cannot be removed there
     /// is no new one, as two codes would then be valid.
     pub fn show(&mut self, cx: &mut Context<Self>) {
-        let Some((adding, endpoint)) = self
-            .adding
-            .as_mut()
-            .and_then(|adding| adding.endpoint().map(|endpoint| (adding, endpoint)))
-        else {
+        let Some(adding) = &mut self.adding else { return };
+        let Some((route, endpoint)) = adding.target() else {
             return;
         };
         self.attempt += 1;
         let mine = self.attempt;
         adding.step = Step::Preparing;
-        let (desk, route, previous) = (self.desk.clone(), adding.route.clone(), adding.live.clone());
+        let (desk, previous) = (self.desk.clone(), adding.live.clone());
         let clock = Rc::clone(&self.clock);
         cx.notify();
         cx.spawn(async move |phones, cx| {
@@ -396,7 +393,7 @@ impl Phones {
             if shown.unwrap_or(false) {
                 follow(phones, desk, invite, mine, cx).await;
             } else {
-                remove_code(desk, invite, clock, phones, cx).await;
+                remove_code(desk, invite, clock, cx).await;
             }
         })
         .detach();
@@ -436,14 +433,14 @@ impl Phones {
     pub fn close(&mut self, cx: &mut Context<Self>) {
         self.attempt += 1;
         cx.notify();
-        self.retire(cx.weak_entity(), cx);
+        self.retire(cx);
     }
 
-    /// Ends the dialog with its code; `page` reads the keys file after it.
-    fn retire(&mut self, page: WeakEntity<Self>, cx: &mut App) {
+    /// Ends the dialog with its code.
+    fn retire(&mut self, cx: &mut App) {
         if let Some(invite) = self.adding.take().and_then(|adding| adding.live) {
             let (desk, clock) = (self.desk.clone(), Rc::clone(&self.clock));
-            cx.spawn(async move |cx| remove_code(desk, invite, clock, page, cx).await)
+            cx.spawn(async move |cx| remove_code(desk, invite, clock, cx).await)
                 .detach();
         }
     }
@@ -456,19 +453,15 @@ async fn cancel(desk: &PhoneDesk, invite: PairingInvite, cx: &AsyncApp) -> Resul
         .await
 }
 
-/// Removes a code that no dialog shows, with more tries until it expires. `phones` reads the keys file after each: it
-/// tells of a code that stays, and a phone can have used the code first.
-async fn remove_code(
-    desk: PhoneDesk,
-    invite: PairingInvite,
-    clock: Clock,
-    phones: WeakEntity<Phones>,
-    cx: &mut AsyncApp,
-) {
+/// Removes a code that no dialog shows, with more tries until it expires. Each open page reads the keys file after each
+/// try: it tells of a code that stays, and a phone can have used the code first.
+async fn remove_code(desk: PhoneDesk, invite: PairingInvite, clock: Clock, cx: &mut AsyncApp) {
     loop {
+        // read before the try, so that the last read of a page is past the deadline
+        let expired = clock() >= invite.expires;
         let removed = cancel(&desk, invite.clone(), cx).await;
-        let _ = phones.update(cx, Phones::read);
-        if removed.is_ok() || clock() >= invite.expires {
+        cx.update(|cx| cx.update_global(|_: &mut Installed, _| ()));
+        if removed.is_ok() || expired {
             return;
         }
         cx.background_executor().timer(POLL).await;

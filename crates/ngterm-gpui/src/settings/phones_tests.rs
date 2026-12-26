@@ -139,6 +139,7 @@ impl Host {
         cx: &'a mut TestAppContext,
         settings: AppSettings,
     ) -> (Harness, &'a mut VisualTestContext) {
+        cx.update(|cx| self.install(cx));
         let (mut h, cx) = harness_with(cx, settings, self.desk.clone());
         let now = Arc::clone(&self.now);
         phones(&h, cx).update(cx, |phones, _| {
@@ -396,12 +397,19 @@ fn another_address_gets_a_code_of_its_own(cx: &mut TestAppContext) {
 }
 
 #[gpui_kit::test]
-fn a_late_code_of_an_older_attempt_is_removed_and_never_shown(cx: &mut TestAppContext) {
+fn a_code_that_comes_after_the_end_of_its_attempt_is_removed_and_never_shown(cx: &mut TestAppContext) {
     let host = Host::new();
     let (h, cx) = host.page(cx, AppSettings::default());
     click(cx, "settings-phones-add");
     cx.run_until_parked();
     let page = phones(&h, cx);
+    // with no code left to remove, the older attempt goes on to its invite
+    let expire = |cx: &mut VisualTestContext| {
+        host.later(LIFETIME);
+        pass(cx, POLL);
+        assert_eq!(step(&h, cx), Step::Expired);
+    };
+    expire(cx);
     page.update(cx, |phones, cx| {
         let adding = phones.adding.as_mut().unwrap();
         adding.addresses = vec!["older".to_owned(), "newer".to_owned()];
@@ -414,6 +422,45 @@ fn a_late_code_of_an_older_attempt_is_removed_and_never_shown(cx: &mut TestAppCo
     };
     assert_eq!(code.host, "newer");
     assert_eq!(host.codes().len(), 1);
+
+    expire(cx);
+    page.update(cx, |phones, cx| {
+        phones.show(cx);
+        phones.close(cx);
+    });
+    cx.run_until_parked();
+    assert!(host.codes().is_empty(), "Cancel came before the code");
+}
+
+#[gpui_kit::test]
+fn the_code_is_for_the_ssh_server_of_the_click(cx: &mut TestAppContext) {
+    let host = Host::new();
+    let (h, cx) = host.page(cx, other_sshd(&host, "2222"));
+    let page = phones(&h, cx);
+    page.update(cx, |phones, cx| {
+        phones.act(&Act::Add, cx);
+        assert!(phones.adding().is_some(), "the dialog covers the page at once");
+        phones.select(PairingSshd::default(), cx);
+    });
+    cx.run_until_parked();
+    let Step::Issued(code, _) = step(&h, cx) else {
+        panic!("{:?}", step(&h, cx));
+    };
+    assert_eq!(code.port, 2222);
+}
+
+#[gpui_kit::test]
+fn an_ssh_server_that_is_gone_at_the_click_shows_in_the_dialog_and_on_the_page(cx: &mut TestAppContext) {
+    let host = Host::new();
+    let (h, cx) = host.page(cx, other_sshd(&host, ""));
+    std::fs::remove_file(host.root.path().join("sshd-other")).unwrap();
+    click(cx, "settings-phones-add");
+    cx.run_until_parked();
+    let Step::Refused(reason) = step(&h, cx) else {
+        panic!("{:?}", step(&h, cx));
+    };
+    assert_eq!(shown(&h, cx).problem, Some(reason));
+    bounds(cx, "settings-phones-unconfirmed");
 }
 
 #[gpui_kit::test]
@@ -520,8 +567,43 @@ fn a_code_that_outlives_its_popup_shows_in_the_next_one_until_it_is_removed(cx: 
     bounds(cx, "settings-phones-note");
     pass(cx, POLL);
     assert!(host.codes().is_empty(), "the app tries again with no popup of the code");
-    pass(cx, POLL);
     assert_eq!(notes(&h, cx), None);
+}
+
+#[gpui_kit::test]
+fn a_removal_that_fails_after_the_next_popup_opened_shows_there(cx: &mut TestAppContext) {
+    let host = Host::new();
+    let (first, popup) = host.page(cx, AppSettings::default());
+    click(popup, "settings-phones-add");
+    popup.run_until_parked();
+    let (next, cx) = host.page(cx, AppSettings::default());
+    assert_eq!(notes(&next, cx), None);
+    host.with_broken_keys_file(|| {
+        phones(&first, cx).update(cx, Phones::close);
+        cx.run_until_parked();
+    });
+    let note = notes(&next, cx).expect("a note");
+    assert!(note.contains("A pairing code could not be removed ("), "{note}");
+}
+
+#[gpui_kit::test]
+fn the_tries_to_remove_a_code_end_when_it_expires(cx: &mut TestAppContext) {
+    let host = Host::new();
+    let (h, cx) = host.page(cx, AppSettings::default());
+    click(cx, "settings-phones-add");
+    cx.run_until_parked();
+    let code = host.codes();
+    assert_eq!(code.len(), 1);
+    host.with_broken_keys_file(|| {
+        phones(&h, cx).update(cx, Phones::close);
+        cx.run_until_parked();
+        host.later(LIFETIME);
+        pass(cx, POLL);
+    });
+    let note = notes(&h, cx).expect("the file cannot be read");
+    assert!(!note.contains("pairing code"), "{note}");
+    pass(cx, POLL);
+    assert_eq!(host.codes(), code, "sshd refuses the row, so it can stay");
 }
 
 #[gpui_kit::test]

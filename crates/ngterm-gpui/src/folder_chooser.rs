@@ -43,8 +43,14 @@ mod platform {
     #[cfg(test)]
     use super::tests::portal::send;
 
-    pub fn choose(parent: AnyWindowHandle, request: FolderRequest, cx: &mut App) -> Task<Option<PathBuf>> {
+    pub fn choose(parent: AnyWindowHandle, mut request: FolderRequest, cx: &mut App) -> Task<Option<PathBuf>> {
         cx.spawn(async move |cx| {
+            // the folder can be on a mount that does not answer
+            let start = request.start.take();
+            request.start = cx
+                .background_executor()
+                .spawn(async move { start.filter(|folder| folder.is_dir()) })
+                .await;
             // read from the live window as the chooser opens, so the handles never outlive it
             let handles = cx
                 .update_window(parent, |_, window, _| raw_handles(window))
@@ -77,8 +83,7 @@ mod platform {
                 .multiple(false)
                 .directory(!request.file)
         };
-        let start = request.start.clone().filter(|folder| folder.is_dir());
-        let chooser = match start {
+        let chooser = match request.start.clone() {
             Some(folder) => base().current_folder(folder).unwrap_or_else(|_| base()),
             None => base(),
         };
