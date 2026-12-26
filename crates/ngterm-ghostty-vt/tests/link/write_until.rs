@@ -134,7 +134,7 @@ fn result_contract_resets_fields_and_rejects_invalid_arguments_without_consuming
             ffi::GHOSTTY_INVALID_VALUE
         );
         stop = stale;
-        stop.size -= 1;
+        stop.size = std::mem::offset_of!(ffi::GhosttyTerminalWriteStop, byte);
         assert_eq!(
             // SAFETY: this contract probe passes valid storage or the deliberately invalid argument under test.
             unsafe { ffi::ghostty_terminal_vt_write_until(t, b"x".as_ptr(), 1, ground, &raw mut stop) },
