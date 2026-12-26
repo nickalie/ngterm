@@ -208,8 +208,8 @@ impl Core {
     }
 
     /// Viewer `from` refused page `job`, which comes home and was open before `from` got it, or which the phone `from`
-    /// lost one time: the page stays open and goes where it can be shown (upstream's refusal of a candidate and of a
-    /// `recovered` page). False when the refusal ends the page.
+    /// lost one time: the page stays open and goes where it can be shown (upstream's refusal of a candidate and, on a
+    /// desktop origin only, of a `recovered` page). False when the refusal ends the page.
     pub(super) fn keep_refused_page(&mut self, session: Uuid, job: &str, from: i64) -> bool {
         let page = self
             .presented_session(session)

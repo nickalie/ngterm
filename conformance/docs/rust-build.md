@@ -719,6 +719,8 @@ Recorded divergences:
   mounts it at once. A page that was open before the phone got it stays open if the phone refuses it, and the phone does
   not get it again before its next lead report. The same applies to a desktop viewer that refuses a page from the phone.
   The page then goes to its slot here, or to the next viewer on a headless origin, where upstream leaves it on the phone.
+  A page that the phone lost one time and then refuses also goes to the next viewer on a headless origin, where upstream
+  ends it.
 - Open gaps: an open page does not follow the pane lead from one desktop viewer to another or from this machine to a
   desktop viewer, where upstream moves it as a candidate (#1023; open asks and picks follow, and a page follows to and
   from a phone); the remote opener's file copy runs on the main loop; the Android and iOS apps'
