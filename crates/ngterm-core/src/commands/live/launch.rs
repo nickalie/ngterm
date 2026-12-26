@@ -17,6 +17,7 @@ use crate::live::support::{self, Configuration, LaunchDisposition, launch_dispos
 use crate::live::{daemon_name, pane_identity};
 use crate::model::{Session, StatusPane};
 use crate::persist::RestoreMode;
+use crate::projection::session_nodes;
 use crate::restore::mode::RestoreLaunchDecision;
 use crate::restore::spawn_plan::{LaunchSeed, LaunchSeedPolicy, resolve_live_seed, resolve_seed};
 
@@ -287,11 +288,7 @@ impl Core {
             listed = snapshot.is_some();
             self.live.leaders.borrow_mut().accept(snapshot);
         }
-        let nodes = tree
-            .workspaces
-            .iter_mut()
-            .flat_map(|workspace| workspace.sessions.iter_mut());
-        for (node, session) in nodes.zip(store.sessions()) {
+        for (node, session) in session_nodes(store, tree) {
             project_backing(self, session, node);
             if listed && session.remote_host().is_none() {
                 // Linux has no responsibility API to attribute a leader by (see `live_reset`)

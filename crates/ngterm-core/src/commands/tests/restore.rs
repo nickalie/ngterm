@@ -11,7 +11,10 @@ use ngterm_proto::{AppIdentity, Args, Command, Response};
 use serde_json::{Value, json};
 use uuid::Uuid;
 
+use super::remote::node;
 use super::{Fixture, answered_id, args, failure, send, wire};
+use crate::commands::relaunch::pane_key;
+use crate::model::StatusPane;
 use crate::persist::{AppSettings, LibraryPersistence, RestoreMode};
 use crate::restore::mode::RestoreLaunchDecision;
 use crate::restore::spawn_plan::LaunchSeed;
@@ -169,14 +172,18 @@ fn terminal(token: &str, pgid: Option<u32>) -> FakeSurface {
 }
 
 pub(super) fn install(core: &mut Core, session: Uuid, pgid: Option<u32>) -> String {
+    install_pane(core, session, StatusPane::Left, pgid)
+}
+
+fn install_pane(core: &mut Core, session: Uuid, role: StatusPane, pgid: Option<u32>) -> String {
     let window = core.library().window_holding_session(session).expect("a window");
     let target = core
         .library_mut()
         .store_mut(window)
         .and_then(|store| store.session_mut(session))
         .expect("the session");
-    let token = wire(target.pane_identity);
-    let _ = target.surface.replace(Box::new(terminal(&token, pgid)));
+    let token = wire(pane_key(target, role).expect("the pane"));
+    let _ = target.pane_slot_mut(role).replace(Box::new(terminal(&token, pgid)));
     token
 }
 
@@ -266,6 +273,48 @@ fn a_tree_lists_every_process_once_for_all_its_command_panes() {
         .collect();
     assert_eq!(foregrounds, vec![Some(vec!["cat".to_owned()]); 3]);
     assert_eq!(listings.get(), 1, "process listings for one tree of three panes");
+}
+
+/// The tree puts the top-level sessions last and the sidebar order puts them first.
+#[test]
+fn each_tree_row_reports_the_foreground_of_its_own_session() {
+    let mut fixture = Fixture::new(0);
+    let named = fixture.sessions[0];
+    let root = fixture.store().root_workspace_id().expect("the root");
+    let top = fixture.add_session(root);
+    let table = FakeProcessTable::default();
+    for shell in [100, 110, 200, 210] {
+        table.insert(stat(shell, 1, shell, shell), Some(&["sh"]));
+    }
+    table.insert(stat(101, 100, 101, 100), Some(&["vim", "named.txt"]));
+    table.insert(stat(211, 210, 211, 210), Some(&["tail", "-f", "top.log"]));
+    fixture.core.set_process_table(Box::new(table), Some("sh".to_owned()));
+    for (id, left, right) in [(named, 101, 110), (top, 200, 211)] {
+        fixture
+            .store_mut()
+            .expect("the store")
+            .set_split_visibility(id, true, None);
+        install_pane(&mut fixture.core, id, StatusPane::Left, Some(left));
+        install_pane(&mut fixture.core, id, StatusPane::Right, Some(right));
+    }
+    let mut row = |id| {
+        let node = node(&mut fixture, id);
+        [
+            "foreground",
+            "foregroundShell",
+            "splitForeground",
+            "splitForegroundShell",
+        ]
+        .map(|field| node[field].clone())
+    };
+    assert_eq!(
+        row(named),
+        [json!(["vim", "named.txt"]), Value::Null, Value::Null, json!("sh")]
+    );
+    assert_eq!(
+        row(top),
+        [Value::Null, json!("sh"), json!(["tail", "-f", "top.log"]), Value::Null]
+    );
 }
 
 pub(super) fn new_session(core: &mut Core, command: Option<&str>, wait: bool) -> Uuid {

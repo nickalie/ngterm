@@ -15,6 +15,7 @@ use crate::messages::{MAX_BATCH, MessageAddress, MessagePaneError, MessageRecipi
 use crate::model::AppStore;
 use crate::pane_env::uuid_string;
 use crate::persist::parse_uuid_string;
+use crate::projection::{session_nodes, surface_pane_identity};
 use crate::resolve::Resolver;
 
 pub(crate) fn dispatch(core: &mut Core, command: MsgCmd, request: &Request) -> Outcome {
@@ -170,14 +171,10 @@ impl Core {
     /// `livePanes(of:)` before its counts).
     pub(crate) fn project_mail_panes(&self, store: &AppStore, tree: &mut ControlTree) {
         let probes = self.daemon_probes();
-        let nodes = tree.workspaces.iter_mut().flat_map(|workspace| &mut workspace.sessions);
-        for node in nodes {
-            let Some(session) = parse_uuid_string(&node.id).and_then(|id| store.session(id)) else {
-                continue;
-            };
+        for (node, session) in session_nodes(store, tree) {
             let mail = store.mail_panes(session, &probes);
             for surface in node.surfaces.iter_mut().flatten() {
-                let pane = crate::projection::surface_pane_identity(session, &surface.kind);
+                let pane = surface_pane_identity(session, &surface.kind);
                 if surface.pane_id.is_none()
                     && let Some(pane) = pane.filter(|pane| mail.iter().any(|(_, mail)| mail == pane))
                 {

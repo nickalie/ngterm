@@ -14,7 +14,9 @@ use ngterm_proto::{Args, Command, ControlLiveEndpoint, Request, Response};
 use serde_json::{Value, json};
 use uuid::Uuid;
 
+use super::held_interactions::present;
 use super::recent::ReadOnly;
+use super::remote::{node, set_lead};
 use super::{Fixture, UNKNOWN, args, failure, logged, wire};
 use crate::commands::live::DAEMON_END_PROBE_TIMEOUT;
 use crate::dispatch::Dispatched;
@@ -23,6 +25,7 @@ use crate::live::support::Inputs;
 use crate::model::{CompanionOptions, NewSession, StatusPane};
 use crate::pane_env::uuid_string;
 use crate::persist::RestoreMode;
+use crate::remote::hub::SUPPORTED_KINDS;
 use crate::restore::mode::RestoreLaunchDecision;
 use crate::{Core, LiveInstall, PaneReplacement};
 
@@ -1482,6 +1485,69 @@ fn a_pane_on_a_server_of_an_earlier_login_reports_its_host_stale() {
     assert_eq!(stale(&mut live), (Some(true), Some(true)));
     live.host.fail_list("down");
     assert_eq!(stale(&mut live), (None, None), "no listing, no claim");
+}
+
+/// The tree puts the top-level sessions last and the sidebar order puts them first.
+#[test]
+fn each_tree_row_reports_the_live_fields_of_its_own_session() {
+    let mut live = live();
+    let top = live.session;
+    let moved = live.fixture.session(
+        SessionCmd::Move,
+        Some(&wire(top)),
+        args(|a| a.workspace = Some("root".to_owned())),
+    );
+    assert!(moved.ok, "{moved:?}");
+    let named = live.fixture.add_session(live.fixture.workspace);
+    let store = live.fixture.store_mut().unwrap();
+    store.set_split_visibility(named, true, None);
+    let split = store.session(named).unwrap().split_pane_identity.unwrap();
+    mount_realized(&mut live, top, StatusPane::Left, true);
+    mount_realized(&mut live, named, StatusPane::Left, false);
+    mount_realized(&mut live, named, StatusPane::Right, true);
+    for (pane, leader) in [(live.left, 100), (split, 200)] {
+        live.host
+            .set_record(&daemon_name(pane), Some(1), Some(leader), Some(50));
+        live.host.set_earlier_host(&daemon_name(pane), true);
+    }
+    let left = live.left;
+    set_lead(live.core(), left, "follower");
+    let _presenter = present(&mut live, &SUPPORTED_KINDS);
+
+    let mut row = |id| {
+        let node = node(&mut live.fixture, id);
+        let session = [
+            "backedByLive",
+            "liveAttribution",
+            "splitLiveAttribution",
+            "liveHostStale",
+            "splitLiveHostStale",
+        ]
+        .map(|field| node[field].clone());
+        let surfaces: Vec<_> = node["surfaces"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|surface| ["kind", "backedByLive", "remote"].map(|field| surface[field].clone()))
+            .collect();
+        (session, surfaces)
+    };
+    let (yes, no, none) = (json!(true), json!(false), Value::Null);
+    let unknown = json!("unknown");
+    assert_eq!(
+        row(top),
+        (
+            [yes.clone(), unknown.clone(), none.clone(), yes.clone(), none.clone()],
+            vec![[json!("left"), yes.clone(), yes.clone()]]
+        )
+    );
+    assert_eq!(
+        row(named),
+        (
+            [no.clone(), none.clone(), unknown, none.clone(), yes.clone()],
+            vec![[json!("left"), no, none.clone()], [json!("right"), yes, none]]
+        )
+    );
 }
 
 #[test]

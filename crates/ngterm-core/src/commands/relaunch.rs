@@ -35,6 +35,7 @@ use crate::command_restore::PaneForeground;
 use crate::commands::live::launch::{cached_foreground_group, live_foreground_group, pane_seed};
 use crate::model::{AppStore, Session, StatusPane, SurfaceSlot, WindowLibrary};
 use crate::persist::RestoreMode;
+use crate::projection::session_nodes;
 use crate::remote::ssh::ended_command;
 use crate::restore::capture::{
     CaptureKind, ForegroundReader, capture_foreground_commands, is_captured, waits_for_terminal,
@@ -620,11 +621,7 @@ impl Core {
         let live = |token: &str| live_foreground_group(&self.live, table, token);
         let reader = reader_with_live(table, self.restore.shell(), &live);
         let read = |slot: &SurfaceSlot| slot.get().and_then(|surface| reader.running_in(surface));
-        let nodes = tree
-            .workspaces
-            .iter_mut()
-            .flat_map(|workspace| workspace.sessions.iter_mut());
-        for (node, session) in nodes.zip(store.sessions()) {
+        for (node, session) in session_nodes(store, tree) {
             let main = read(&session.surface);
             node.foreground = main.as_ref().and_then(foreground_argv);
             node.foreground_shell = main.as_ref().and_then(foreground_shell);

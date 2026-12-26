@@ -23,7 +23,7 @@ use crate::model::{
     Workspace,
 };
 use crate::pane_env::uuid_string;
-use crate::persist::AppSettings;
+use crate::persist::{AppSettings, parse_uuid_string};
 use crate::remote::attached::AttachedOrigin;
 use crate::zoom::{SurfaceId, ZoomSurface};
 
@@ -40,6 +40,21 @@ pub struct TreeContext<'a> {
     pub snapshot_unsaved: bool,
     /// Whether the quick terminal is shown, app-wide.
     pub quick_visible: bool,
+}
+
+/// The session nodes of `tree`, each with its session in `store`, matched by id: the tree lists the workspaces in
+/// stored order, and [`AppStore::sessions`] starts with the top-level sessions.
+pub(crate) fn session_nodes<'a>(
+    store: &'a AppStore,
+    tree: &'a mut ControlTree,
+) -> impl Iterator<Item = (&'a mut ControlSessionNode, &'a Session)> {
+    tree.workspaces
+        .iter_mut()
+        .flat_map(|workspace| &mut workspace.sessions)
+        .filter_map(|node| {
+            let session = parse_uuid_string(&node.id).and_then(|id| store.session(id))?;
+            Some((node, session))
+        })
 }
 
 /// The tree of `store`.
