@@ -791,18 +791,11 @@ fn the_first_key_on_a_pane_that_holds_a_question_hands_it_back_and_never_reaches
     shared.hold_keys(Some(Rc::new(|| {})));
     press(&mut f, "j", false);
     assert_eq!(handed_back.get(), 1, "a cover takes its key first");
-    shared.hold_keys(None);
-    let view = f.view.clone();
-    f.cx.update(|window, cx| view.update(cx, |view, cx| view.replace_text_in_range(None, "日本", window, cx)));
-    assert_eq!(handed_back.get(), 2, "text of an input method");
-    press(&mut f, "z", false);
-    f.wait_painted("z");
-    assert!(!f.painted().contains("日本"));
 }
 
 #[gpui_kit::test]
 #[cfg_attr(windows, ignore = "drives its pane with a POSIX sh script")]
-fn the_start_of_a_composition_hands_a_held_question_back_and_loses_no_later_text(cx: &mut TestAppContext) {
+fn text_of_an_input_method_hands_a_held_question_back_and_reaches_the_program(cx: &mut TestAppContext) {
     let mut f = fixture(cx, "stty -echo -icanon; printf 'ready\\r\\n'; exec cat", config(""));
     f.focus();
     let shared = f.view.read_with(f.cx, |view, _| Rc::clone(view.shared()));
@@ -818,6 +811,10 @@ fn the_start_of_a_composition_hands_a_held_question_back_and_loses_no_later_text
                 view.replace_and_mark_text_in_range(None, text, None, window, cx);
             });
         });
+    };
+    let commit = |f: &mut Fixture<'_>, text: &str| {
+        let view = f.view.clone();
+        f.cx.update(|window, cx| view.update(cx, |view, cx| view.replace_text_in_range(None, text, window, cx)));
     };
 
     hold();
@@ -842,9 +839,26 @@ fn the_start_of_a_composition_hands_a_held_question_back_and_loses_no_later_text
     mark(&mut f, "に");
     assert_eq!(handed_back.get(), 2, "the first text of an input method");
     assert_eq!(shared.preedit().as_deref(), Some("に"));
-    f.cx.update(|window, cx| view.update(cx, |view, cx| view.replace_text_in_range(None, "日本", window, cx)));
+    commit(&mut f, "日本");
     f.wait_painted("e日本");
     assert_eq!(handed_back.get(), 2);
+
+    hold();
+    commit(&mut f, "");
+    shared.hold_keys(Some(Rc::new(|| {})));
+    commit(&mut f, "covered");
+    assert_eq!(handed_back.get(), 2, "no text, then a cover that takes its key first");
+    shared.hold_keys(None);
+    f.events.borrow_mut().clear();
+    commit(&mut f, "語学");
+    assert_eq!(handed_back.get(), 3, "text with no composition before it");
+    f.wait_painted("e日本語学");
+    let typed = f
+        .events
+        .borrow()
+        .iter()
+        .any(|event| matches!(event, TerminalEvent::Keystroke(_)));
+    assert!(typed, "text that the program gets is activity in the pane");
 }
 
 /// A Ctrl+V binding that lets its key through still pastes on a remote pane, so a covered one refuses it too; a

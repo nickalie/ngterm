@@ -299,7 +299,7 @@ impl TerminalView {
         if self.keys.handed_back == Some(stroke.identity) {
             self.keys.handed_back = None;
         }
-        if stroke.mods.contains(Mods::SUPER) || self.shared.holds_keys() || !self.shared.hand_back_question() {
+        if stroke.mods.contains(Mods::SUPER) || !self.shared.hand_back_question() {
             return false;
         }
         self.keys.handed_back = Some(stroke.identity);
@@ -493,7 +493,7 @@ impl TerminalView {
     }
 
     fn send_text(&self, text: &str) {
-        if text.is_empty() || self.shared.held_key() || self.shared.hand_back_question() || self.shared.is_readonly() {
+        if text.is_empty() || self.shared.held_key() || self.shared.is_readonly() {
             return;
         }
         let Some(pane) = self.shared.pane().filter(|_| self.shared.is_realized()) else {
@@ -601,7 +601,8 @@ impl EntityInputHandler for TerminalView {
         _window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        if !text.is_empty() && !self.shared.holds_question() {
+        if !text.is_empty() {
+            self.shared.hand_back_question();
             self.terminal.update(cx, |_, cx| {
                 cx.emit(super::TerminalEvent::Keystroke(
                     ngterm_core::model::StatusKeystroke::Other,
@@ -620,8 +621,8 @@ impl EntityInputHandler for TerminalView {
         _window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        // the input method keeps this text, so the question goes back now and the commit reaches the program
-        if !new_text.is_empty() && !self.shared.holds_keys() {
+        // the input method keeps this text, so the question goes back now, not at the commit
+        if !new_text.is_empty() {
             self.shared.hand_back_question();
         }
         self.shared.set_preedit(Some(new_text.to_owned()));
