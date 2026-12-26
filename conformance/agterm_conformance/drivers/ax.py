@@ -267,15 +267,11 @@ class AxDriver(Driver):
         error, handle = self.ax.AXUIElementCopyElementAtPosition(self.ax.AXUIElementCreateSystemWide(), x, y, None)
         if error != AX_SUCCESS:
             return None
-        return next((node for node in self._ancestry(handle) if self._walked(node, "AXRole") == "AXMenu"), None)
-
-    def _ancestry(self, handle: Any) -> Iterator[Any]:
-        """`handle` and what holds it, up to the application or to an element that the app dropped."""
         for _ in range(MAX_DEPTH):
-            if handle is None:
-                return
-            yield handle
+            if handle is None or self._walked(handle, "AXRole") == "AXMenu":
+                return handle
             handle = self._walked(handle, "AXParent")
+        return None
 
     def _menu_command(self, path: tuple[str, ...]) -> Element | None:
         """The command. One that reads as off is read again once its menu opened: SwiftUI turns an item on only then."""
@@ -291,20 +287,13 @@ class AxDriver(Driver):
         if top is None:
             return
         self._press_element(top)
-        errors = [
+        for menu in self.attribute(top.handle, "AXChildren") or ():
             self.ax.AXUIElementPerformAction(menu, "AXCancel")
-            for menu in self.attribute(top.handle, "AXChildren") or ()
-        ]
-        self._wait(lambda: self._menu_closed(top), f"closed menu {title!r} (AXCancel gave AXError {errors})", None)
+        self._wait(lambda: self._menu_closed(top), f"closed menu {title!r}", None)
 
     def _menu_closed(self, item: Element) -> bool:
-        """An open native menu has a window: the tree keeps a closed main menu, and never lists a detached one. The tree
-        shows the state of a menu that the app draws in its own window, as ngterm does."""
-        return not self._menu_middles() and not self._lists_menu_of(item)
-
-    def _lists_menu_of(self, item: Element) -> bool:
-        held = [handle for handle in self._ancestry(item.handle) if self._walked(handle, "AXRole") == "AXMenu"]
-        return bool(held) and any(handle in held for handle in self.walk())
+        """`_menu_item` finds an open menu's item in the tree or through a menu window, so a closed menu has neither."""
+        return not self._menu_middles() and item.handle not in self.walk()
 
     def _menu_bar_item(self, path: tuple[str, ...]) -> Element | None:
         """Down the menu bar by title; each level's items sit under its one AXMenu child."""
