@@ -99,7 +99,6 @@ impl SelectionAdjust {
 
 pub(crate) fn empty_ref() -> ffi::GhosttyGridRef {
     ffi::GhosttyGridRef {
-        size: std::mem::size_of::<ffi::GhosttyGridRef>(),
         node: std::ptr::null_mut(),
         x: 0,
         y: 0,
@@ -108,7 +107,6 @@ pub(crate) fn empty_ref() -> ffi::GhosttyGridRef {
 
 pub(crate) fn empty_selection() -> ffi::GhosttySelection {
     ffi::GhosttySelection {
-        size: std::mem::size_of::<ffi::GhosttySelection>(),
         start: empty_ref(),
         end: empty_ref(),
         rectangle: false,
@@ -119,7 +117,7 @@ impl Terminal {
     /// The grid reference of `point`, valid until the next mutating call.
     pub(crate) fn grid_ref(&self, point: Point) -> Result<ffi::GhosttyGridRef, Error> {
         let mut grid_ref = empty_ref();
-        // SAFETY: the terminal is live; `grid_ref` is a sized out-struct the call fills on success.
+        // SAFETY: the terminal is live; `grid_ref` is an out-struct the call fills on success.
         Error::check(unsafe { ffi::ghostty_terminal_grid_ref(self.raw_shared(), point.raw(), &raw mut grid_ref) })?;
         Ok(grid_ref)
     }
@@ -139,7 +137,6 @@ impl Terminal {
     /// The snapshot of the cells `start` to `end`, valid until the next mutating call.
     pub(crate) fn snapshot(&self, start: Point, end: Point, rectangle: bool) -> Result<ffi::GhosttySelection, Error> {
         Ok(ffi::GhosttySelection {
-            size: std::mem::size_of::<ffi::GhosttySelection>(),
             start: self.grid_ref(start)?,
             end: self.grid_ref(end)?,
             rectangle,
@@ -149,7 +146,7 @@ impl Terminal {
     /// The installed selection's snapshot, valid until the next mutating call; `None` with none.
     pub(crate) fn selection_snapshot(&self) -> Option<ffi::GhosttySelection> {
         let mut selection = empty_selection();
-        // SAFETY: the terminal is live; `DATA_SELECTION` fills a sized `GhosttySelection`, or reports no value.
+        // SAFETY: the terminal is live; `DATA_SELECTION` fills a `GhosttySelection`, or reports no value.
         let result = unsafe {
             ffi::ghostty_terminal_get(
                 self.raw_shared(),
@@ -208,14 +205,15 @@ impl Terminal {
             boundary_codepoints_len: len,
         };
         self.derive(|terminal, out| {
-            // SAFETY: the terminal is live and the reference is fresh (no mutation since); `out` is a valid sized
+            // SAFETY: the terminal is live and the reference is fresh (no mutation since); `out` is a valid
             // out-struct.
             unsafe { ffi::ghostty_terminal_select_word(terminal, &raw const options, out) }
         })
     }
 
     /// Select the line under `at`, across soft wraps, trimmed of surrounding whitespace and bounded by prompt marks
-    /// (Ghostty's triple click); `false`, with the selection unchanged, for a blank line.
+    /// (the triple click of [`SelectionGesture`](crate::SelectionGesture) takes the whole row); `false`, with the
+    /// selection unchanged, for a blank line.
     ///
     /// # Errors
     ///
@@ -242,7 +240,7 @@ impl Terminal {
     /// The library's result when it refuses.
     pub fn select_all(&mut self) -> Result<bool, Error> {
         self.derive(|terminal, out| {
-            // SAFETY: the terminal is live; `out` is a valid sized out-struct.
+            // SAFETY: the terminal is live; `out` is a valid out-struct.
             unsafe { ffi::ghostty_terminal_select_all(terminal, out) }
         })
     }
