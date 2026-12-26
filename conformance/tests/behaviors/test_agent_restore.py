@@ -1103,8 +1103,8 @@ def test_a_hangup_before_the_quit_keeps_the_row_in_each_state_of_its_shell(hangu
 ZSH_SETTINGS = """
 stty tostop
 setopt posix_traps err_return no_unset ksh_arrays
-alias builtin=nope exec=nope trap=nope emulate=nope
 trap 'echo $? >>~/failed' ZERR
+alias builtin=nope exec=nope trap=nope emulate=nope
 bye() { echo $? >>~/codes }
 zshexit_functions+=(bye)
 """
