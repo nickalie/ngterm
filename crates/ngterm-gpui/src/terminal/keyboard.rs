@@ -227,6 +227,11 @@ impl TerminalView {
     pub(super) fn key_down(&mut self, stroke: &KeyStroke, _window: &mut Window, cx: &mut Context<Self>) -> bool {
         let stroke = stroke.with_option_as_alt(self.shared.config().macos_option_as_alt);
         let stroke = stroke.as_ref();
+        // ahead of a composition, so a dead key is the first key too
+        if self.hands_back_question(stroke) {
+            cx.notify();
+            return true;
+        }
         #[cfg(target_os = "macos")]
         let Some(stroke) = self.compose(stroke) else {
             cx.notify();
@@ -236,10 +241,6 @@ impl TerminalView {
         let stroke = stroke.as_ref();
         if stroke.composing {
             return false;
-        }
-        if self.hands_back_question(stroke) {
-            cx.notify();
-            return true;
         }
         let keystroke = super::input::status_keystroke(stroke);
         self.terminal
@@ -619,6 +620,10 @@ impl EntityInputHandler for TerminalView {
         _window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        // the input method keeps this text, so the question goes back now and the commit reaches the program
+        if !new_text.is_empty() && !self.shared.holds_keys() {
+            self.shared.hand_back_question();
+        }
         self.shared.set_preedit(Some(new_text.to_owned()));
         cx.notify();
     }

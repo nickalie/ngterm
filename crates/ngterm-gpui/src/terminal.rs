@@ -781,8 +781,8 @@ impl Shared {
         self.question_hold.borrow().is_some()
     }
 
-    /// The user typed in the pane: the question it holds goes back to its agent, and that input is consumed (`true`).
-    /// Sent on, an Esc would decline the question before the agent draws it.
+    /// The user typed in the pane: the question it holds goes back to its agent. `true` when it held one: then the caller
+    /// must consume a key, as an Esc sent on would decline the question before the agent draws it.
     pub(super) fn hand_back_question(&self) -> bool {
         let hold = self.question_hold.borrow_mut().take();
         hold.is_some_and(|hold| {

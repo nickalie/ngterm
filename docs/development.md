@@ -1819,12 +1819,13 @@ phone (v0.46). No phone app shows the list yet. The rules are in `crates/ngterm-
   answer as the decision of the hook. With no output, Claude Code asks in its terminal. The command always ends with
   status 0 and gives up after 3500 s.
 - The host holds no question while no phone is paired, while this machine or one that shows its sessions is in use,
-  while a window shows the pane, or while a phone has the pane open. `ask.agent` then answers `not presented`, and the
-  log gives the reason. `ngterm-headless` knows no user at its machine: it holds a question only while no terminal is attached to the
-  pane.
+  while a connected machine reports that it shows the pane, or while a phone has the pane open. `ask.agent` then answers
+  `not presented`, and the log gives the reason. `ngterm-headless` knows no user at its machine: it holds a question
+  only while no terminal is attached to the pane.
 - The host checks these rules again every 2 s. A question also goes back when somebody presses a key in its pane, when
   its session or its program ends, at its deadline, and 10 s after the last read of the hook. That first key does not go
-  to the agent.
+  to the agent. Text that an input method or an XKB dead key starts there gives the question back too, and the finished
+  text goes to the agent, because the terminal cannot take the first key out of it.
 - A phone gets the question in the `question` field of the `activity` catalog, and answers with `question answer`. It
   sends `question presence` while it shows the pane, because each ssh command of a phone is a new connection.
 - A subagent, a worker agent and a background job of Claude Code always ask in the terminal.
