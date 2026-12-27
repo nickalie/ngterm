@@ -29,7 +29,7 @@ use gpui_kit::{
 };
 use ngterm_core::ghostty_config::PaddingColor;
 use ngterm_term::{CellWidth, Colors, Cursor, CursorStyle, Frame, KittyLayer, Row, Underline};
-use unicode_segmentation::UnicodeSegmentation as _;
+use unicode_segmentation::{GraphemeCursor, UnicodeSegmentation as _};
 
 use super::colors::{self, Palette, hsla};
 use super::font::Fonts;
@@ -610,35 +610,30 @@ fn shaped_parts(run: &TextRun, font_of: impl Fn(&str) -> Option<FontId>) -> Vec<
         .collect();
     let mut parts = Vec::new();
     let mut start = 0;
-    let mut starts = cluster_starts(text, start).peekable();
     for cell in cells.windows(3) {
         let (previous, this, next) = (cell[0], cell[1], cell[2]);
-        while starts.next_if(|byte| *byte < this).is_some() {}
-        if starts.peek() == Some(&this) {
+        let pair = &text[previous..next];
+        let middle = this - previous;
+        if !can_join(pair, middle) {
             continue;
         }
-        let tears_the_cell = starts.peek().is_some_and(|byte| *byte < next);
-        let font = font_of(&text[previous..next]);
-        let keeps_the_fonts =
-            font.is_some() && font == font_of(&text[previous..this]) && font == font_of(&text[this..next]);
+        let tears_the_cell = pair.grapheme_indices(true).any(|(byte, _)| byte > middle);
+        let font = font_of(pair);
+        let keeps_the_fonts = font.is_some() && font == font_of(&pair[..middle]) && font == font_of(&pair[middle..]);
         if tears_the_cell || !keeps_the_fonts {
             parts.push(start..this);
             start = this;
-            starts = cluster_starts(text, start).peekable();
         }
     }
     parts.push(start..text.len());
     parts
 }
 
-/// The bytes where the shaper starts a cluster when it gets `text` from `start`: it pairs regional indicators from
-/// there. No cluster starts after a U+200D, because the shaper joins an emoji to one that follows any character.
-fn cluster_starts(text: &str, start: usize) -> impl Iterator<Item = usize> {
-    let part = &text[start..];
-    part.grapheme_indices(true)
-        .map(|(byte, _)| byte)
-        .filter(|byte| !part[..*byte].ends_with('\u{200D}'))
-        .map(move |byte| start + byte)
+/// Whether one cluster can hold text of the two cells of `pair`, which meet at `middle`. After a U+200D the Unicode
+/// rules are not enough: the shaper joins an emoji to one that follows any character.
+fn can_join(pair: &str, middle: usize) -> bool {
+    pair[..middle].ends_with('\u{200D}')
+        || GraphemeCursor::new(middle, pair.len(), true).is_boundary(pair, 0) == Ok(false)
 }
 
 /// Which edges of a row's backgrounds reach into the padding (`window-padding-color`).
