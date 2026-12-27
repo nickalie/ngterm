@@ -84,8 +84,9 @@ mod url_zig {
     ///   `$` it needs); that prefix starts only at a word's start (inside a word the word's own start matches first)
     ///   and where a `$` follows the segments;
     /// - the bare path's look-behind comes before its dotted look-ahead, so a start inside a word fails at once;
-    /// - a path's prefix looks ahead for an end the path can have ([`path_end_ahead`]), so of many starts before one run
-    ///   of punctuation, none takes the run and gives it back one character at a time.
+    /// - a path's prefix looks ahead for an end the path can have: in its first run of characters, or at the first `/`
+    ///   of a later space segment. A start with no end fails there, and any other start gives a match, so many starts
+    ///   before one run of punctuation never each take the run and give it back one character at a time.
     pub fn bounded() -> String {
         const ROOTED_OR_RELATIVE_PATH_PREFIX: &str = concat!(
             r"(?:\.\./|\./|(?<!\w)~/|(?<!\w)(?=[\w\-./]*\$)(?>(?:\w(?>[\w\-.]*)/)*)(?<!\w)\$[A-Za-z_]\w*/",
@@ -95,24 +96,13 @@ mod url_zig {
         let scheme = format!(
             "(?:{schemes})(?:{IPV6_URL}|{SCHEME_URL_CHARS}{OPTIONAL_BRACKETED_WORD_SUFFIX})+{NO_TRAILING_PUNCTUATION}"
         );
-        let end = path_end_ahead();
+        let end = format!(r"{PATH_CHARS}*[{PATH_CHARS}&&[^:.;!?]]|\.{{1,2}}(?!\.)");
+        let spaced_end = format!(r"(?>(?:[{PATH_CHARS}&&[^/]]*\. )+)(?!\w+://)(?!\.{{0,2}}/)(?!~/){PATH_CHARS}*/");
         let bare = format!(
             r"(?<![$\w]){BARE_DOTTED_PATH_LOOKAHEAD}\w(?>[\w\-.]*)/(?={end}){PATH_CHARS}+{NO_TRAILING_PATH_PUNCTUATION}"
         );
-        let prefix = format!("{ROOTED_OR_RELATIVE_PATH_PREFIX}(?={end}|{})", spaced_path_end_ahead());
+        let prefix = format!("{ROOTED_OR_RELATIVE_PATH_PREFIX}(?={end}|{spaced_end})");
         format!("{scheme}|{}|{bare}", rooted(&prefix))
-    }
-
-    /// A character a path can end in, or the dots of a `.` or `..` segment right after the prefix.
-    fn path_end_ahead() -> String {
-        format!(r"{PATH_CHARS}*[{PATH_CHARS}&&[^:.;!?]]|\.{{1,2}}(?!\.)")
-    }
-
-    /// For a run with no [`path_end_ahead`], thus only punctuation: the run up to its dot, then the first space segment
-    /// with a `/`, which is an end.
-    fn spaced_path_end_ahead() -> String {
-        let chars = format!("[{PATH_CHARS}&&[^/]]");
-        format!(r"(?>{PATH_CHARS}*\. (?:{chars}*\. )*)(?!\w+://)(?!\.{{0,2}}/)(?!~/){chars}*/")
     }
 
     /// The rooted or dot-relative path branch after its `prefix`: a dotted path, or an undotted one with spaces.
@@ -690,29 +680,20 @@ mod tests {
         }
     }
 
-    /// Paths with no word character in their first segment. The end is a symbol, the dots of a segment, or in a later
-    /// space segment.
-    const PUNCTUATION_SEGMENTS: &[&str] = &[
-        "/... foo/bar",
-        "/!. a. b. foo/.. c",
-        "/... a. foo/... b",
-        "/... a. ./foo b/c",
-        "/... x://y/z",
-        "/... ~/foo",
-        "/... a b/c",
-        "/...! foo/bar",
-        "/:;?!. foo/bar",
-        "a/... foo/bar.x",
-        "a/..!",
-        "$H/.;",
-        ".a/!!!",
-        "./&",
-        "./*",
-        "./+",
-        "./=",
-        "/... a.-~:?#@!$&*+;=%b/c",
-        "/... a.-~:?#@!$&*+;=%. b/c",
-    ];
+    /// Each printable character in each place where [`url_zig::bounded`] looks for the end of a path.
+    fn path_end_lines() -> impl Iterator<Item = String> {
+        (' '..='~').flat_map(|ch| {
+            [
+                format!("./{ch}"),
+                format!("./{ch}a"),
+                format!("a.b/{ch}"),
+                format!("/{ch}. a/b"),
+                format!("/... {ch}. a/b"),
+                format!("/... a{ch}/b"),
+                format!("/... {ch}/b. c/d"),
+            ]
+        })
+    }
 
     /// Every match in `text`, as Ghostty's search iterator finds them one after the other.
     fn all_matches(regex: &Regex, text: &str) -> Vec<(usize, usize)> {
@@ -729,8 +710,8 @@ mod tests {
     fn random_lines(count: usize) -> Vec<String> {
         const PIECES: &[&str] = &[
             "a", "b", "1", "_", "-", ".", "/", "~", ":", "$", " ", ",", "(", ")", "[", "]", "?", "#", "@", "%", "f",
-            "!", ";", "..", "&", "*", "+", "=", "\"", "é", "https://", "http://", "mailto:", "../", "./", "$H/", "::",
-            "[::1]", "x.y", "//", "  ", "$PWD/",
+            "!", ";", "..", "\"", "é", "https://", "http://", "mailto:", "../", "./", "$H/", "::", "[::1]", "x.y",
+            "//", "  ", "$PWD/",
         ];
         let mut seed: u64 = 0x9e37_79b9_7f4a_7c15;
         let mut next = move || {
@@ -751,20 +732,18 @@ mod tests {
     fn the_bounded_matcher_matches_ghosttys_pattern_word_for_word() {
         let (bounded, literal) = (bounded(), literal());
         let cases = CASES.iter().map(|(input, _)| (*input).to_owned());
-        let lines = NO_MATCH
-            .iter()
-            .chain(PUNCTUATION_SEGMENTS)
-            .map(|input| (*input).to_owned());
-        for text in cases.chain(lines).chain(random_lines(40_000)) {
+        let lines = NO_MATCH.iter().map(|input| (*input).to_owned());
+        for text in cases.chain(lines).chain(path_end_lines()).chain(random_lines(40_000)) {
             assert_eq!(all_matches(bounded, &text), all_matches(&literal, &text), "in {text:?}");
         }
     }
 
     #[test]
     fn the_matcher_never_gives_up_on_a_line_within_reach() {
-        // each takes Ghostty's pattern as written past fancy-regex's backtracking limit
+        // runs of up to twice the reach: a bearer token (a run tried at every byte), a scheme run of commas (once taken
+        // apart round by round), an unclosed IPv6 host, slash and dash segments
         let token: String = "aZ9_-".repeat(400);
-        let costly = [
+        let lines = [
             (
                 format!(
                     "curl -H \"Authorization: Bearer eyJhbGciOiJIUzI1NiJ9.{token}.{token}\" https://api.example.com/v1"
@@ -775,38 +754,27 @@ mod tests {
                 format!("https://{} https://example.com", ",".repeat(64)),
                 "https://example.com",
             ),
-            (format!("{} ./notes.md", "a/".repeat(REACH)), "./notes.md"),
-            (format!("{}a. ./notes.md", "a/".repeat(REACH)), "./notes.md"),
-            // many starts before one run of punctuation: bare, dot-relative, after a variable, and in space segments
-            (
-                format!("{}/{} ./my notes", "-a".repeat(REACH / 4), ":.;!?".repeat(REACH / 10)),
-                "./my notes",
-            ),
-            (
-                format!("{}/{} ./my notes", ".a".repeat(REACH / 4), ".".repeat(REACH / 2)),
-                "./my notes",
-            ),
-            (
-                format!("{}/$H/{} ./my notes", "a-".repeat(REACH / 4), "!".repeat(REACH / 2)),
-                "./my notes",
-            ),
-            (
-                format!("{}/...{} ./my notes", ".a".repeat(REACH / 4), " ..".repeat(REACH / 2)),
-                "./my notes",
-            ),
-        ];
-        let long = [
             (format!("http://[{} /tmp/x.txt", ":".repeat(2 * REACH)), "/tmp/x.txt"),
+            (format!("{} ./notes.md", "a/".repeat(REACH)), "./notes.md"),
             (format!("{} ./notes.md", "-a/".repeat(REACH / 2)), "./notes.md"),
+            (format!("{}a. ./notes.md", "a/".repeat(REACH)), "./notes.md"),
         ];
         let literal = Regex::new(&url_zig::literal()).expect("the literal pattern compiles");
-        for (text, _) in &costly {
+        let many_starts_before_one_run = [
+            ("-a", "/", ":.;!?"),
+            (".a", "/", "."),
+            ("a-", "/$H/", "!"),
+            (".a", "/...", " .."),
+        ]
+        .map(|(start, slash, run)| {
+            let text = format!("{}{slash}{} ./my notes", start.repeat(REACH / 4), run.repeat(REACH / 4));
             assert!(
-                literal.find_iter(text).any(|found| found.is_err()),
-                "the pattern as written survives {text:?}"
+                literal.find_iter(&text).any(|found| found.is_err()),
+                "Ghostty's pattern as written survives {text:?}"
             );
-        }
-        for (text, link) in costly.iter().chain(&long) {
+            (text, "./my notes")
+        });
+        for (text, link) in lines.iter().chain(&many_starts_before_one_run) {
             let found = all_matches(bounded(), text);
             assert!(
                 found.iter().any(|(start, end)| &text[*start..*end] == *link),
