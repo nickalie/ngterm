@@ -6,8 +6,8 @@
 //!
 //! - **State and capability queries** (DA1/2/3, DSR and CPR, the DEC status questions `CSI ? 15/25/26/55/56/62/63/75/85
 //!   n`, DECRQM, DECRQSS, XTVERSION, XTGETTCAP with the session's `TERM` as its terminfo name, XTQMODKEYS `CSI ? 4 m`,
-//!   Kitty keyboard flags, the glyph protocol's glossary, `CSI 21 t`) come
-//!   from the terminal's state with Ghostty's identity, as `ngterm-term` answers a plain pane's ([`ServerEffects`]).
+//!   Kitty keyboard flags, `CSI 21 t`) come from the terminal's state with Ghostty's identity, as `ngterm-term` answers
+//!   a plain pane's ([`ServerEffects`]). The glyph protocol gets no answer: the library disables it by default.
 //! - **Frontend-dependent queries** (OSC 4/10/11/12 and Kitty's OSC 21 colours, XTWINOPS `14 t`/`16 t` pixel sizes,
 //!   mode 2048 reports, `CSI ? 996 n` and mode 2031 reports) come from the reply owner's
 //!   [`ReplyMetadata`], applied to the terminal as its defaults (a program's own OSC overrides stay theirs), and from
