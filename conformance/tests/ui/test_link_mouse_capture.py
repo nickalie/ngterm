@@ -20,8 +20,10 @@ tty.setraw(0)
 cols, rows = os.get_terminal_size()
 link = "\x1b]8;;" + sys.argv[1] + "\x1b\\"
 end = "\x1b]8;;\x1b\\"
-if sys.argv[3] == "capture":
+if sys.argv[3] != "none":
     os.write(1, b"\x1b[?1000h\x1b[?1006h")
+if sys.argv[3] == "capture-shift":
+    os.write(1, b"\x1b[>1s")
 os.write(1, b"\x1b[2J\x1b[H")
 for row in range(rows - 1):
     os.write(1, (link + "L" * (cols - 1) + end + "\r\n").encode())
@@ -59,15 +61,15 @@ def _click_at_rest(ui, window, shift):
         _post(ui, *(-key for key in reversed(keys)))
 
 
-def _start_probe(ctl, tmp_path, capture):
-    """A session link target, and a probe that fills its pane with links to it (mouse capture on or off) and records
-    its input. Returns (target, source, captured file)."""
+def _start_probe(ctl, tmp_path, capture, shift=False):
+    """A session link target, and a probe that fills its pane with links to it (mouse capture on or off, `shift`: asked
+    for with Shift held too) and records its input. Returns (target, source, captured file)."""
     target = assert_ok(ctl.request("session.new", noSelect=True))["id"]
     probe = tmp_path / "mouse_probe.py"
     captured = tmp_path / "mouse-input"
     probe.write_text(PROBE, encoding="utf-8")
     words = [sys.executable, "-I", os.fspath(probe), f"ngterm://session/{target}", os.fspath(captured),
-             "capture" if capture else "none"]
+             "capture-shift" if shift else "capture" if capture else "none"]
     assert all(" " not in word for word in words)
     try:
         source = assert_ok(ctl.request("session.new", command=" ".join(words)))["id"]
@@ -146,6 +148,23 @@ def test_a_shift_release_during_a_local_click_sends_the_program_no_report(ctl, u
         finally:
             _post(ui, -SHIFT, -CTRL)
         assert _marked_input(ui, captured, "x") == b"x"
+    finally:
+        _close(ctl, source, target)
+
+
+@pytest.mark.covers("session.new", "session.text", "tree")
+def test_a_program_that_asks_for_shift_gets_ctrl_shift_click_instead_of_the_link(ctl, ui, tmp_path):
+    """XTSHIFTESCAPE (CSI > 1 s): Shift no longer takes the mouse back from the program."""
+    target, source, captured = _start_probe(ctl, tmp_path, capture=True, shift=True)
+    try:
+        ctl.wait_mounted(source, "left")
+        ctl.wait_text(source, "probe-ready")
+        _click_at_rest(ui, ui.window(), shift=True)
+        reports = _marked_input(ui, captured, "x")
+        assert re.fullmatch(rb"\x1b\[<20;(\d+);(\d+)M\x1b\[<20;\1;\2mx", reports), reports
+        tree = ctl.tree()
+        assert find_session(tree, source).get("active") is True
+        assert find_session(tree, target).get("active") is not True
     finally:
         _close(ctl, source, target)
 
