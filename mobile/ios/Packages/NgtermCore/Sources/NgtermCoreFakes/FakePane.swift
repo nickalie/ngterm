@@ -33,6 +33,7 @@
             var onWake: (@Sendable () -> Void)?
             var onInput: (@Sendable (FakeInput) -> Void)?
             var tracking = false
+            var shiftCapture = false
             var wheelOutcome = PaneWheelOutcome.scrolled
             var selection: String?
             var sizes: [PaneSize] = []
@@ -74,6 +75,12 @@
         public var tracking: Bool {
             get { state.withLock { $0.tracking } }
             set { state.withLock { $0.tracking = newValue } }
+        }
+
+        /// Whether the program asked for the mouse with shift held too.
+        public var shiftCapture: Bool {
+            get { state.withLock { $0.shiftCapture } }
+            set { state.withLock { $0.shiftCapture = newValue } }
         }
 
         /// Where a wheel turn goes.
@@ -231,6 +238,11 @@
         /// Whether the program tracks the mouse: ``tracking``.
         public func mouseTracking() -> Bool {
             tracking
+        }
+
+        /// Whether the program asked for shift with the mouse: ``shiftCapture``.
+        public func mouseShiftCapture() -> Bool {
+            shiftCapture
         }
 
         /// Takes the wheel turn: it goes where ``wheelOutcome`` says.

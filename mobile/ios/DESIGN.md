@@ -295,9 +295,10 @@ recognizers; what is new to iOS is the system's: the edit menu, the text beam, t
   Its items are the standard edit actions, so the menu's Paste and ⌘V are the user's own paste, which iOS doesn't
   question; Copy lets the selection go.
 - **A pointer (iPad):** a text beam a row tall over the terminal, the system's pointer while a program takes the mouse;
-  under mouse tracking (shift held overrides it) the buttons, their drags and the motion go to the program; otherwise a
-  click lets the selection go, a drag selects, a double click the word, a triple click the line; the wheel and a
-  trackpad's two-finger scroll scroll it; a trackpad pinch zooms as a finger's does.
+  under mouse tracking (shift held overrides it, unless the program asked for shift too) the buttons, their drags and
+  the motion go to the program; otherwise a click lets the selection go, a drag selects, a double click the word, a
+  triple click the line; the wheel and a trackpad's two-finger scroll scroll it; a trackpad pinch zooms as a finger's
+  does.
 - **Paste confirmation:** a paste the pane refuses as able to run a command (a line break or a control character) asks
   first, in the system's alert: "Paste text that can run a command?", what it can do, and the text's first six lines
   as they are (cut at 60 characters, control characters as their symbols, ␛ for escape). **Cancel** is the safe

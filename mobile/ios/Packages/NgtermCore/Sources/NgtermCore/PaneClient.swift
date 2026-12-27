@@ -26,6 +26,10 @@ public protocol PaneClient: AnyObject, Sendable {
     /// Reports a pointer event to the program when it asked for the mouse; whether anything was reported.
     func mouse(mouse: PaneMouse) throws -> Bool
 
+    /// Whether the program gets the mouse with shift held too: only when it asked for it (XTSHIFTESCAPE). Otherwise
+    /// shift keeps the mouse for selecting.
+    func mouseShiftCapture() -> Bool
+
     /// Whether the program takes pointer events: while it does, a drag is the program's, not a selection.
     func mouseTracking() -> Bool
 

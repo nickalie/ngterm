@@ -113,6 +113,9 @@ open class FakePane(
     /** Whether the program takes pointer events. */
     @Volatile var tracking: Boolean = false
 
+    /** Whether the program asked for the mouse with shift held too. */
+    @Volatile var shiftCapture: Boolean = false
+
     /** Where a wheel turn goes. */
     @Volatile var wheelOutcome: PaneWheelOutcome = PaneWheelOutcome.SCROLLED
 
@@ -207,6 +210,8 @@ open class FakePane(
     }
 
     override fun mouseTracking(): Boolean = tracking
+
+    override fun mouseShiftCapture(): Boolean = shiftCapture
 
     override fun wheel(wheel: PaneWheel): PaneWheelOutcome {
         take(FakeInput.Wheel(wheel))
