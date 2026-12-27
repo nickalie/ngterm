@@ -2845,6 +2845,50 @@ fn a_button_released_over_another_page_ends_the_drag(cx: &mut TestAppContext) {
     assert_eq!(selected(), dragged);
 }
 
+/// A click is a press and a release on a link that shows: a release over another page opens nothing.
+#[gpui_kit::test]
+fn a_release_over_another_page_opens_no_link_of_the_hidden_one(cx: &mut TestAppContext) {
+    use gpui_kit::Modifiers;
+    let (library, window, ids) = three_sessions();
+    let mut h = harness(cx, core_of(library), window);
+    h.until("every pane to start", |h| {
+        ids.iter().all(|id| h.realized(*id, StatusPane::Left))
+    });
+    let token = h.token(ids[0], StatusPane::Left);
+    let (view, terminal) = h.deck.read_with(h.cx, |deck, _| {
+        let pane = deck.terminal(ids[0], &token).unwrap();
+        (pane.view.clone(), pane.terminal.clone())
+    });
+    let shared = h.shared(ids[0], &token);
+    print_link(&mut h, &view, &shared, "https://example.com/0123456789");
+    let opened = Rc::new(std::cell::Cell::new(0));
+    let count = Rc::clone(&opened);
+    h.cx.update(|_, cx| {
+        cx.subscribe(&terminal, move |_, event, _| {
+            if matches!(event, crate::terminal::TerminalEvent::OpenUrl { .. }) {
+                count.set(count.get() + 1);
+            }
+        })
+        .detach();
+    });
+    let held = Modifiers {
+        platform: cfg!(target_os = "macos"),
+        control: !cfg!(target_os = "macos"),
+        ..Modifiers::default()
+    };
+    for (over, opens) in [(ids[1], 0), (ids[0], 1)] {
+        hover_first_link(&mut h, &view, &shared);
+        let at = h.cx.update(|window, _| window.mouse_position());
+        h.cx.simulate_mouse_down(at, MouseButton::Left, held);
+        h.store().select_session(Some(over));
+        h.turn();
+        h.cx.simulate_mouse_up(at, MouseButton::Left, held);
+        assert_eq!(opened.get(), opens);
+        h.store().select_session(Some(ids[0]));
+        h.turn();
+    }
+}
+
 /// A pane that moves under a resting pointer has another cell there, so its link goes, and comes back with the pane.
 #[gpui_kit::test]
 fn a_pane_that_moves_under_the_pointer_lights_only_the_link_there_now(cx: &mut TestAppContext) {

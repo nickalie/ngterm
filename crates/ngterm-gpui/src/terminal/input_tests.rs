@@ -2590,6 +2590,61 @@ fn middle_click_follows_its_action_not_copy_on_select(cx: &mut TestAppContext) {
     );
 }
 
+/// The deck tells a hidden terminal of a release, which ends the press and does nothing that the user cannot see.
+#[gpui_kit::test]
+#[cfg_attr(windows, ignore = "drives its pane with a POSIX sh script")]
+fn a_release_on_a_hidden_terminal_copies_and_pastes_nothing(cx: &mut TestAppContext) {
+    let script = "stty -echo -icanon; printf 'ready\\r\\nhello world\\r\\n'; exec cat";
+    let mut f = fixture(cx, script, config("right-click-action = context-menu\n"));
+    f.wait_painted("hello world");
+    let set_primary = |f: &mut Fixture<'_>| {
+        f.cx.update(|_, cx| {
+            super::selection_clipboard::write(
+                ngterm_term::ClipboardLocation::Selection,
+                ClipboardItem::new_string("primary".into()),
+                cx,
+            );
+        });
+    };
+    set_primary(&mut f);
+    f.click(1, 1, Modifiers::default());
+    for (button, column, selection) in [
+        (MouseButton::Left, 1, "hello"),
+        (MouseButton::Middle, 1, "hello"),
+        (MouseButton::Right, 8, "world"),
+    ] {
+        let position = Fixture::at(column, 1);
+        f.cx.simulate_mouse_down(position, button, Modifiers::default());
+        run_queued(&f.terminal, f.cx);
+        set_primary(&mut f);
+        let up = gpui_kit::MouseUpEvent {
+            button,
+            position,
+            ..gpui_kit::MouseUpEvent::default()
+        };
+        f.view.update(f.cx, |view, cx| {
+            view.set_shown(false, cx);
+            view.mouse_up(&up, cx);
+            view.set_shown(true, cx);
+        });
+        run_queued(&f.terminal, f.cx);
+        let primary = f.cx.update(|_, cx| {
+            super::selection_clipboard::read(ngterm_term::ClipboardLocation::Selection, cx).and_then(|item| item.text())
+        });
+        assert_eq!(primary.as_deref(), Some("primary"), "{button:?}");
+        f.cx.simulate_mouse_move(Fixture::at(10, 1), None, Modifiers::default());
+        assert_eq!(f.selection().as_deref(), Some(selection), "{button:?}: the press ended");
+    }
+    f.wait_painted("primary");
+    f.pane().write(b"end\n").unwrap();
+    f.wait_painted("end");
+    assert_eq!(
+        f.painted().matches("primary").count(),
+        1,
+        "only the middle press pasted"
+    );
+}
+
 #[gpui_kit::test]
 #[cfg_attr(windows, ignore = "drives its pane with a POSIX sh script")]
 fn copy_on_select_false_leaves_the_primary_selection_alone(cx: &mut TestAppContext) {

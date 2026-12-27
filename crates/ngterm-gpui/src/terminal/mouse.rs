@@ -542,7 +542,8 @@ impl TerminalView {
         self.shared.config().link.url
     }
 
-    /// A button went up anywhere in the window. The deck tells a hidden view, which has no listener.
+    /// A button went up anywhere in the window. The deck tells a hidden view, which has no listener: there it only ends
+    /// the press, for the selection and for the program.
     pub(crate) fn mouse_up(&mut self, event: &MouseUpEvent, cx: &mut Context<Self>) {
         let Some(index) = button_index(event.button) else {
             return;
@@ -571,10 +572,14 @@ impl TerminalView {
         cx.notify();
     }
 
-    /// The left button released: update the gesture, copy the selection, and open a live link after a click.
+    /// The left button released: update the gesture. On a shown view, copy the selection, and open a live link after a
+    /// click.
     fn left_release(&mut self, pane: &Pane, (x, y): (f32, f32), cx: &mut Context<Self>) {
         let released = pane.gesture(GestureEvent::Release { x, y });
         self.pointer.autoscroll = None;
+        if !self.shown {
+            return;
+        }
         // the selection is copied once the drag ends, not on every move (Ghostty)
         self.shared.copy_on_select();
         let dragged = released.is_ok_and(|gesture| gesture.dragged);
