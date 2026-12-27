@@ -14,7 +14,7 @@ from agterm_conformance.pointer_shape import HIDDEN, OTHER, PointerShape
 from agterm_conformance.recording_program import RecordingProgram
 from agterm_conformance.wait import wait_until
 
-BEAM, BLOCK, OWN = "text", "crosshair", "ew-resize"
+BEAM, BLOCK, OWN, HAND = "text", "crosshair", "ew-resize", "pointer"
 # cells clear of the key, (column, row) from 0
 FROM, TO, REST = (8, 8), (12, 10), (12, 6)
 TITLE_BAR = (0.6, 0.02)
@@ -183,6 +183,34 @@ def test_a_button_that_goes_up_over_another_session_ends_the_drag(ctl, ui, progr
         assert assert_ok(ctl.request("session.copy", program.sid)) == {"text": selected}
         ui.mouse_click(ui.window(), offset=program.offset(*REST))
         ctl.wait_response("session.copy", program.sid, lambda response: assert_error(response, "no selection") or True)
+
+
+@pytest.mark.covers("session.select", "behavior:pane.session-links")
+def test_a_link_pressed_before_another_session_shows_does_not_open_at_the_release(ctl, ui, program):
+    pointer = PointerShape.of(program, [BEAM, HAND], REST)
+    with _running(ctl, ui) as target, _running(ctl, ui) as other:
+        _select(ctl, program.sid)
+        link = f"\x1b]8;;ngterm://session/{target.sid}\x1b\\{'L' * 12}\x1b]8;;\x1b\\"
+        program.show(f"{at(REST[0] - 4, REST[1])}{link}")
+        program.move(*REST)
+
+        def show_other():
+            _select(ctl, other.sid)
+            program.wait_inked([REST], [False])
+
+        with _holding(ui, "ctrl"):
+            pointer.wait(HAND)
+            ui.drag_by(ui.window(), 0, 0, offset=program.offset(*REST), steps=1, hold_until=show_other)
+        ui.press("x")
+        wait_until(lambda: other.received() + target.received())
+        shown = find_session(ctl.tree(), other.sid)["active"]
+        assert shown is True and target.received() == b"", "the link of the hidden session opened"
+        _select(ctl, program.sid)
+        program.move(*REST)
+        with _holding(ui, "ctrl"):
+            pointer.wait(HAND)
+            ui.mouse_click(ui.window(), offset=program.offset(*REST))
+        ctl.wait_tree(lambda tree: find_session(tree, target.sid).get("active") is True)
 
 
 @pytest.mark.covers("session.select", "behavior:pane.mouse-reports")
