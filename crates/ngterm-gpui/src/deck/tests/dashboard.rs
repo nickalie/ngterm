@@ -99,6 +99,26 @@ fn the_grid_hosts_each_member_terminal_in_its_cell_and_gives_it_back(cx: &mut Te
     assert!(!h.shown(two, &left), "the other member's page is hidden again");
 }
 
+/// A cell takes no hover: the link that the pointer rested on in the page goes when the grid opens.
+#[gpui_kit::test]
+fn a_terminal_that_moves_to_a_cell_lights_no_link(cx: &mut TestAppContext) {
+    let (library, window, ids) = three_sessions();
+    let mut h = harness(cx, core_of(library), window);
+    let [token, ..] = two_with_a_split(&mut h, &ids);
+    let view = h
+        .deck
+        .read_with(h.cx, |deck, _| deck.terminal(ids[0], &token).unwrap().view.clone());
+    let shared = h.shared(ids[0], &token);
+    print_link(&mut h, &view, &shared, "https://example.com/0123456789");
+    hover_first_link(&mut h, &view, &shared);
+    let lit = |h: &Harness<'_>| view.read_with(h.cx, |view, _| view.link_target().is_some());
+    assert!(lit(&h));
+    let targets = vec![uuid_string(ids[0]), uuid_string(ids[1])];
+    open_dashboard(&mut h, |args| args.targets = Some(targets));
+    assert!(h.shown(ids[0], &token));
+    assert!(!lit(&h));
+}
+
 /// Upstream's #1158: a cell is no place to type, so no terminal of the grid reads as an editable text area, the selected
 /// session's included, however often the deck syncs behind the grid; the shown page's terminal reads as one again after.
 #[gpui_kit::test]

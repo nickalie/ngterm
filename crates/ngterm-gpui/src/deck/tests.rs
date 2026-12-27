@@ -2902,11 +2902,84 @@ fn a_terminal_shown_again_lights_no_link_that_the_pointer_left(cx: &mut TestAppC
         hide(&mut h, true);
         hide(&mut h, false);
         assert!(lit(&h), "scratch {scratch}: the pointer did not move");
+        // X11 rounds the position it gives after a resize or an activation
+        h.cx.update(gpui_kit::Window::bounds_changed);
+        let deck = h.deck.clone();
+        for modifiers in [Modifiers::default(), held] {
+            h.cx.update(|window, cx| deck.update(cx, |deck, cx| deck.modifiers_changed(modifiers, window, cx)));
+        }
+        assert!(lit(&h), "scratch {scratch}: only the window changed");
 
         hide(&mut h, true);
         h.cx.simulate_mouse_move(point(px(400.), px(300.)), None, held);
         hide(&mut h, false);
         assert!(!lit(&h), "scratch {scratch}: the pointer is on no link");
+    }
+}
+
+/// A terminal that hides during a drag still hears the button go up: shown again, the pointer drags no selection.
+#[gpui_kit::test]
+fn a_button_released_over_another_page_ends_the_drag(cx: &mut TestAppContext) {
+    use gpui_kit::Modifiers;
+    let (library, window, ids) = three_sessions();
+    let mut h = harness(cx, core_of(library), window);
+    h.until("every pane to start", |h| {
+        ids.iter().all(|id| h.realized(*id, StatusPane::Left))
+    });
+    let token = h.token(ids[0], StatusPane::Left);
+    let view = h
+        .deck
+        .read_with(h.cx, |deck, _| deck.terminal(ids[0], &token).unwrap().view.clone());
+    let shared = h.shared(ids[0], &token);
+    print_link(&mut h, &view, &shared, "https://example.com/0123456789");
+    let at = |x: f32| point(px(x), px(10.));
+    let selected = || shared.pane().unwrap().selection();
+    let show = |h: &mut Harness<'_>, id: Uuid| {
+        h.store().select_session(Some(id));
+        h.turn();
+    };
+
+    h.cx.simulate_mouse_down(at(3.), MouseButton::Left, Modifiers::default());
+    h.cx.simulate_mouse_move(at(60.), Some(MouseButton::Left), Modifiers::default());
+    let dragged = selected();
+    assert!(dragged.is_some());
+    show(&mut h, ids[1]);
+    h.cx.simulate_mouse_up(at(60.), MouseButton::Left, Modifiers::default());
+    show(&mut h, ids[0]);
+    h.cx.simulate_mouse_move(at(150.), None, Modifiers::default());
+    assert_eq!(selected(), dragged);
+}
+
+/// A pane that moves under a resting pointer has another cell there, so its link goes, and comes back with the pane.
+#[gpui_kit::test]
+fn a_pane_that_moves_under_the_pointer_lights_only_the_link_there_now(cx: &mut TestAppContext) {
+    use gpui_kit::Modifiers;
+    let (library, window, ids) = three_sessions();
+    let mut h = harness(cx, core_of(library), window);
+    let session = ids[0];
+    h.until("the primary to start", |h| h.realized(session, StatusPane::Left));
+    h.dispatch(Command::Session(SessionCmd::Split), session, |_| {});
+    h.until("the split pane to start", |h| h.realized(session, StatusPane::Right));
+    let token = h.token(session, StatusPane::Right);
+    h.until("the even split", |h| h.cols(session, &token) == 39);
+    let view = h
+        .deck
+        .read_with(h.cx, |deck, _| deck.terminal(session, &token).unwrap().view.clone());
+    let shared = h.shared(session, &token);
+    print_link(&mut h, &view, &shared, "https://e.test");
+    let held = Modifiers {
+        platform: cfg!(target_os = "macos"),
+        control: !cfg!(target_os = "macos"),
+        ..Modifiers::default()
+    };
+    let lit = |h: &Harness<'_>| view.read_with(h.cx, |view, _| view.link_target().is_some());
+
+    h.cx.simulate_mouse_move(point(px(430.), px(10.)), None, held);
+    assert!(lit(&h));
+    for (ratio, cols, live) in [(0.25, 59, false), (0.5, 39, true)] {
+        h.state.set_split_ratio(session, ratio);
+        h.until("the moved divider", |h| h.cols(session, &token) == cols);
+        assert_eq!(lit(&h), live, "ratio {ratio}");
     }
 }
 
