@@ -45,8 +45,8 @@ use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::{
     AnyElement, App, AppContext as _, Bounds, Context, CursorStyle, Entity, FocusHandle, Focusable as _,
     InteractiveElement as _, IntoElement, Modifiers, MouseButton, MouseDownEvent, MouseExitEvent, MouseMoveEvent,
-    ParentElement as _, Pixels, Render, SharedString, StatefulInteractiveElement as _, Styled, Subscription, Window,
-    canvas, div, point, px, size,
+    ParentElement as _, Pixels, Point, Render, SharedString, StatefulInteractiveElement as _, Styled, Subscription,
+    Window, canvas, div, point, px, size,
 };
 use ngterm_core::Core;
 use ngterm_core::chrome::Rgb;
@@ -628,23 +628,26 @@ impl Deck {
         self.shown
     }
 
-    /// The modifiers changed, which GPUI tells only the focused view: the links under a resting pointer in every
-    /// terminal the shown page draws (its panes, its overlay terminals and its HUD) may come alive or go.
+    /// Gives the modifiers held now to every terminal the shown page draws (its panes, its overlay terminals and its
+    /// HUD), as GPUI tells only the focused view of a change: the shape of a resting pointer follows them, and the links
+    /// under it may come alive or go.
     pub fn modifiers_changed(&self, modifiers: Modifiers, window: &mut Window, cx: &mut App) {
         let Some(page) = self.shown.and_then(|id| self.pages.get(&id)) else {
             return;
         };
-        let inside = !self.pointer_out.is_out();
+        let pointer = self.pointer(window);
         for view in page.views() {
             view.update(cx, |view, cx| {
-                if !inside {
-                    view.pointer_left(cx);
-                }
+                view.pointer_rests(pointer, cx);
                 view.modifiers_changed(modifiers, cx);
             });
         }
-        let pointer = inside.then(|| window.mouse_position());
         page.hud.modifiers_changed(pointer, modifiers, window, cx);
+    }
+
+    /// Where the pointer rests in the window, none while it is outside.
+    fn pointer(&self, window: &Window) -> Option<Point<Pixels>> {
+        (!self.pointer_out.is_out()).then(|| window.mouse_position())
     }
 
     /// What the deck's terminals share: the config, the launcher, the poster.
@@ -1062,6 +1065,12 @@ impl Deck {
     ) -> Option<(Uuid, String)> {
         let changed = self.shown != shown;
         self.shown = shown;
+        if let Some(page) = shown.and_then(|id| self.pages.get(&id)) {
+            let pointer = self.pointer(window);
+            for view in page.views() {
+                view.update(cx, |view, cx| view.pointer_rests(pointer, cx));
+            }
+        }
         // a hidden page hears of no key; an inactive window can still name keys that went up
         if changed && window.is_window_active() {
             self.modifiers_changed(window.modifiers(), window, cx);

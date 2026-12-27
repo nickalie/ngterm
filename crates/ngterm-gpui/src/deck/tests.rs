@@ -2866,6 +2866,50 @@ fn a_page_shown_again_shapes_its_pointer_by_the_keys_held_now(cx: &mut TestAppCo
     assert_eq!(shape(&h), CursorStyle::IBeam, "an inactive window hears of no release");
 }
 
+/// A hidden terminal hears of no move: shown again while the link modifier is down, it lights the link of its old pointer
+/// position only if the pointer still rests there.
+#[gpui_kit::test]
+fn a_terminal_shown_again_lights_no_link_that_the_pointer_left(cx: &mut TestAppContext) {
+    use gpui_kit::{Modifiers, point};
+    let (library, window, ids) = three_sessions();
+    let mut h = harness(cx, core_of(library), window);
+    h.until("every pane to start", |h| {
+        ids.iter().all(|id| h.realized(*id, StatusPane::Left))
+    });
+    let token = h.token(ids[0], StatusPane::Left);
+    let view = h
+        .deck
+        .read_with(h.cx, |deck, _| deck.terminal(ids[0], &token).unwrap().view.clone());
+    let shared = h.shared(ids[0], &token);
+    print_link(&mut h, &view, &shared, "https://example.com/0123456789");
+    let held = Modifiers {
+        platform: cfg!(target_os = "macos"),
+        control: !cfg!(target_os = "macos"),
+        ..Modifiers::default()
+    };
+    let lit = |h: &Harness<'_>| view.read_with(h.cx, |view, _| view.link_target().is_some());
+    for scratch in [false, true] {
+        let hide = |h: &mut Harness<'_>, hidden: bool| {
+            if scratch {
+                h.dispatch(Command::Session(SessionCmd::Scratch), ids[0], |_| {});
+            } else {
+                h.store().select_session(Some(ids[usize::from(hidden)]));
+            }
+            h.turn();
+        };
+        hover_first_link(&mut h, &view, &shared);
+        assert!(lit(&h), "scratch {scratch}");
+        hide(&mut h, true);
+        hide(&mut h, false);
+        assert!(lit(&h), "scratch {scratch}: the pointer did not move");
+
+        hide(&mut h, true);
+        h.cx.simulate_mouse_move(point(px(400.), px(300.)), None, held);
+        hide(&mut h, false);
+        assert!(!lit(&h), "scratch {scratch}: the pointer is on no link");
+    }
+}
+
 #[test]
 fn a_hover_flag_change_moves_the_pointer_out_or_back_in() {
     let out = PointerOut::default();
