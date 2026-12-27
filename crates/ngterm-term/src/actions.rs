@@ -45,18 +45,12 @@ const FORM_FEED: u8 = 0x0C;
 const KITTY_DELETE_ALL: &[u8] = b"\x1b_Ga=d,d=A,q=2\x1b\\";
 
 impl Pane {
-    /// Ghostty's `reset`: a full reset of the terminal (RIS), the program untouched. Windows' console host asks for its
-    /// modes only at its start and does not see this reset, so they stay.
+    /// Ghostty's `reset`: a full reset of the terminal (RIS), the program untouched.
     pub fn reset(&self) {
         let shared = self.shared();
         let mut vt = lock(&shared.vt);
-        let host_modes = vt.input.console_host_modes(&vt.terminal);
-        vt.terminal.reset();
-        for mode in host_modes {
-            if let Err(err) = vt.terminal.set_mode(mode, true) {
-                tracing::warn!(%err, "the terminal did not take a mode of the console host back");
-            }
-        }
+        let Vt { terminal, input, .. } = &mut *vt;
+        input.reset(terminal);
         vt.changed();
         drop(vt);
         shared.touch_capture();

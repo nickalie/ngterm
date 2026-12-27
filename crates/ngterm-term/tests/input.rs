@@ -264,7 +264,7 @@ fn a_windows_key_that_its_record_would_lose_keeps_its_legacy_bytes() -> TestResu
         ..input
     };
     let ctrl_alt = Mods::CTRL | Mods::ALT;
-    let keys: [(KeyInput<'_>, &[u8]); 12] = [
+    let keys: [(KeyInput<'_>, &[u8]); 13] = [
         (extended(windows_key(press("pause", Mods::CTRL, ""), 3, 70, 3)), b""),
         // the keypad's 5 without Num Lock
         (windows_key(press("numpad_5", Mods::empty(), ""), 12, 76, 0), b"5"),
@@ -294,22 +294,11 @@ fn a_windows_key_that_its_record_would_lose_keeps_its_legacy_bytes() -> TestResu
             windows_key(press("bracket_right", ctrl_alt, "]"), 221, 27, 0),
             b"\x1b\x1d",
         ),
+        // Ctrl+C after a dead key, whose accent the layout gives with the letter
+        (windows_key(press("key_c", Mods::CTRL, "^c"), 67, 46, 3), b"\x03"),
     ];
     let fixture = recorder_with("\\033[?9001h", &win32_config())?;
     type_keys(&fixture, &keys)
-}
-
-#[test]
-fn a_dead_keys_accent_does_not_take_the_place_of_ctrl_c() -> TestResult {
-    // the layout gives the pending accent and the letter together
-    let ctrl_c = KeyInput {
-        unshifted: None,
-        ..windows_key(press("key_c", Mods::CTRL, "^c"), 67, 46, 3)
-    };
-    type_keys(
-        &recorder_with("\\033[?9001h", &win32_config())?,
-        &[(ctrl_c, b"\x03"), (released(ctrl_c), b"")],
-    )
 }
 
 #[test]

@@ -243,17 +243,19 @@ impl Performer for KeyPerformer<'_> {
     }
 }
 
-/// Encodes keys to the pane, in order; dropped in read-only mode (`toggle_readonly`), except the release of a Windows
-/// key, which the pane sends only to a program that already has the press.
+/// Encodes keys to the pane, in order; dropped in read-only mode (`toggle_readonly`).
 fn send(shared: &Shared, pane: &Pane, keys: impl IntoIterator<Item = KeyStroke>) {
-    let readonly = shared.is_readonly();
+    if shared.is_readonly() {
+        return;
+    }
     for key in keys {
-        if readonly && !(key.action == KeyAction::Release && key.win32.is_some()) {
-            continue;
-        }
-        if let Err(err) = pane.key(&key.input()) {
-            tracing::warn!(target: "ngterm::surface", %err, "a key did not reach the terminal");
-        }
+        encode(pane, &key);
+    }
+}
+
+fn encode(pane: &Pane, key: &KeyStroke) {
+    if let Err(err) = pane.key(&key.input()) {
+        tracing::warn!(target: "ngterm::surface", %err, "a key did not reach the terminal");
     }
 }
 
@@ -442,8 +444,10 @@ impl TerminalView {
         if position.is_some() && queued.iter().any(|held| held.input().windows_position() == position) {
             // its press still waits, and the program gets both or none
             queued.push(stroke.into_owned());
-        } else if result.effect == KeyEffect::Encode || pane.holds_key(&stroke.input()) {
-            // the binds remember a key that they took also after later presses of it went to the program
+        } else if pane.holds_key(&stroke.input()) {
+            // the program has the press, whatever the binds remember and read-only mode drops
+            encode(&pane, &stroke);
+        } else if result.effect == KeyEffect::Encode {
             send(&self.shared, &pane, [stroke.into_owned()]);
         }
     }

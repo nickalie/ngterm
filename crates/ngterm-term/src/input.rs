@@ -10,6 +10,8 @@
 //! keymap and ghostty's binds first ([`KeyInput::binds_event`], `ngterm_core::ghostty_config::binds::Keyboard`), and
 //! hands it to [`Pane::key`] when the binds let it through.
 
+use std::collections::HashSet;
+
 use bitflags::bitflags;
 use ngterm_core::ghostty_config::binds::{KeyAction, KeyEvent, Mods, PHYSICAL_KEYS, PhysicalKey};
 use ngterm_ghostty_vt as vt;
@@ -120,8 +122,6 @@ impl<'a> KeyInput<'a> {
 const WIN32_INPUT: vt::Mode = vt::Mode::dec(9001);
 /// The focus reports.
 const FOCUS_REPORTS: vt::Mode = vt::Mode::dec(1004);
-/// What Windows' console host asks the terminal for, only at its start.
-const CONSOLE_HOST_MODES: [vt::Mode; 2] = [WIN32_INPUT, FOCUS_REPORTS];
 
 /// Whether a program that reads virtual terminal input would lose `key` to its record: the console host turns the
 /// record into other bytes than `legacy`, or into none. docs/development.md has the measurement.
@@ -340,7 +340,7 @@ pub(crate) struct InputState {
     keys: vt::KeyEncoder,
     win32_input: bool,
     /// The keys the program holds down by a record ([`KeyInput::windows_position`]): only their releases follow as one.
-    recorded: Vec<(PhysicalKey, u8, bool)>,
+    recorded: HashSet<(PhysicalKey, u8, bool)>,
     mouse: vt::MouseEncoder,
     /// The buttons held, one bit per [`MouseButton`] (wheel steps never count).
     pressed: u16,
@@ -357,7 +357,7 @@ impl InputState {
         Ok(Self {
             keys,
             win32_input,
-            recorded: Vec::new(),
+            recorded: HashSet::new(),
             mouse: vt::MouseEncoder::new()?,
             pressed: 0,
             padding: Padding::default(),
@@ -368,41 +368,40 @@ impl InputState {
 
     /// The bytes `key` sends: a win32-input-mode record while the console host asks for them (mode 9001).
     fn encode_key(&mut self, terminal: &mut vt::Terminal, key: &KeyInput<'_>) -> Result<Vec<u8>, vt::Error> {
-        let mut options = vt::KeyOptions {
-            option_as_alt: key.macos_option_as_alt,
-            win32_input: false,
-        };
         let position = key.windows_position();
-        let held = position.is_some_and(|position| self.recorded.contains(&position));
         // a press starts the key again, also when its last release never came here
-        if key.action != KeyAction::Repeat {
-            self.recorded.retain(|known| Some(*known) != position);
-        }
-        let Some(native) = key.win32.filter(|_| self.asks_for_records(terminal)) else {
-            return self.keys.encode_with_options(terminal, &key.engine(), options);
+        let held = key.action != KeyAction::Repeat && position.is_some_and(|position| self.recorded.remove(&position));
+        let records = self.asks_for_records(terminal);
+        let mut encode = |key: &KeyInput<'_>, win32_input| {
+            let options = vt::KeyOptions {
+                option_as_alt: key.macos_option_as_alt,
+                win32_input,
+            };
+            self.keys.encode_with_options(terminal, &key.engine(), options)
+        };
+        let Some(native) = key.win32.filter(|_| records) else {
+            return encode(key, false);
         };
         if key.action == KeyAction::Release {
-            if !held {
-                return Ok(Vec::new());
-            }
-            options.win32_input = true;
-            return self.keys.encode_with_options(terminal, &key.engine(), options);
+            return if held { encode(key, true) } else { Ok(Vec::new()) };
         }
-        let legacy = self.keys.encode_with_options(terminal, &key.engine(), options)?;
-        // the text of an AltGr key is not a Ctrl+Alt key, as its legacy encoding takes it
-        let alt_gr = key.consumed.contains(Mods::CTRL | Mods::ALT);
-        if !alt_gr && stays_legacy(key, native, &legacy) {
+        // the Ctrl and Alt of AltGr only make its text
+        let alt_gr = key.consumed & (Mods::CTRL | Mods::ALT);
+        let typed = KeyInput {
+            mods: key.mods - alt_gr,
+            ..*key
+        };
+        let legacy = encode(&typed, false)?;
+        if stays_legacy(&typed, native, &legacy) {
             return Ok(legacy);
         }
-        options.win32_input = true;
-        let bytes = self.keys.encode_with_options(terminal, &key.engine(), options)?;
-        if !bytes.starts_with(b"\x1b[") {
+        let record = encode(key, true)?;
+        if !record.starts_with(b"\x1b[") {
             // no single key typed the text (a dead key's accent before it), so there is no record
-            return Ok(if alt_gr { bytes } else { legacy });
+            return Ok(legacy);
         }
-        self.recorded
-            .extend(position.filter(|position| !self.recorded.contains(position)));
-        Ok(bytes)
+        self.recorded.extend(position);
+        Ok(record)
     }
 
     /// Whether the console host asks for key records.
@@ -410,15 +409,18 @@ impl InputState {
         self.win32_input && terminal.mode(WIN32_INPUT)
     }
 
-    /// The modes the console host behind the terminal has set; none where no console host asks for key records.
-    pub(crate) fn console_host_modes(&self, terminal: &vt::Terminal) -> Vec<vt::Mode> {
-        if !self.asks_for_records(terminal) {
-            return Vec::new();
+    /// A full reset of `terminal`. Windows' console host asks for its modes only at its start and does not see this
+    /// reset, so they stay.
+    pub(crate) fn reset(&self, terminal: &mut vt::Terminal) {
+        let host = self.asks_for_records(terminal);
+        let mut kept = vec![WIN32_INPUT, FOCUS_REPORTS];
+        kept.retain(|mode| host && terminal.mode(*mode));
+        terminal.reset();
+        for mode in kept {
+            if let Err(err) = terminal.set_mode(mode, true) {
+                tracing::warn!(%err, "the terminal did not take a mode of the console host back");
+            }
         }
-        CONSOLE_HOST_MODES
-            .into_iter()
-            .filter(|mode| terminal.mode(*mode))
-            .collect()
     }
 
     /// The padding around the grid the pointer positions are measured with.
