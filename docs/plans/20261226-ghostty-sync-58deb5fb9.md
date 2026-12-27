@@ -228,12 +228,12 @@ the line limit of the scrollback and the temporary file medium.
 **Must have first:** Task 1
 **Size:** S
 
-- [ ] `ghostty_mouse_encoder_set_from_terminal` keeps the last cell now. Sync the encoder before each event, and delete
+- [x] `ghostty_mouse_encoder_set_from_terminal` keeps the last cell now. Sync the encoder before each event, and delete
   the cache (`MOUSE_MODES`, `modes`, `geometry`) that prevented the sync. Keep
   `GHOSTTY_MOUSE_ENCODER_OPT_TRACK_LAST_CELL` on, and keep `reset()`.
-- [ ] Tests: two motions in one cell give one report with a sync between them; a change of the tracking mode or of the
+- [x] Tests: two motions in one cell give one report with a sync between them; a change of the tracking mode or of the
   grid size has an effect on the next event.
-- [ ] Checks: unit tests of `ngterm-ghostty-vt` and `ngterm-term`, `test_mouse_reports.py`, `test_pointer.py`,
+- [x] Checks: unit tests of `ngterm-ghostty-vt` and `ngterm-term`, `test_mouse_reports.py`, `test_pointer.py`,
   `test_link_mouse_capture.py`.
 
 ### Task 3: Give Shift to the program that asks for it (XTSHIFTESCAPE)

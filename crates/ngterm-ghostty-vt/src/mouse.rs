@@ -2,11 +2,7 @@
 //! program asked for out (X10, normal, button or any-event tracking; X10, UTF-8, SGR, urxvt or SGR-pixel format).
 
 use crate::key::{KeyMods, encode_with};
-use crate::{Error, Handle, Mode, Terminal, ffi};
-
-/// The modes the encoder's tracking mode and format come from: X10 (9), normal (1000), button (1002) and any-event
-/// (1003) tracking; UTF-8 (1005), SGR (1006), urxvt (1015) and SGR-pixel (1016) format.
-const MOUSE_MODES: [u16; 8] = [9, 1000, 1002, 1003, 1005, 1006, 1015, 1016];
+use crate::{Error, Handle, Terminal, ffi};
 
 /// A pointer event's kind.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Hash)]
@@ -76,18 +72,11 @@ pub struct MouseGeometry {
 }
 
 /// A mouse encoder with its reusable event: owned handles, `Send` and not `Sync` (crate docs). Motion is reported
-/// once per cell, as Ghostty does.
-///
-/// Reading the terminal's mouse modes into the encoder, or a new geometry, forgets the last reported cell, so both
-/// are applied only when they change: the modes when one of [`MOUSE_MODES`] flips (a program re-setting a mode that
-/// is already set changes nothing here, where Ghostty's "last one set wins" could), the geometry when it differs.
+/// once per cell, as Ghostty does; a new tracking mode, format or geometry forgets the last reported cell.
 #[derive(Debug)]
 pub struct MouseEncoder {
     event: Handle<ffi::GhosttyMouseEventImpl>,
     encoder: Handle<ffi::GhosttyMouseEncoderImpl>,
-    /// The mouse modes last read into the encoder, one bit each.
-    modes: Option<u8>,
-    geometry: Option<MouseGeometry>,
 }
 
 // SAFETY: both handles are plain library allocations with no thread affinity (crate docs); `&mut self` serializes
@@ -116,12 +105,7 @@ impl MouseEncoder {
                 (&raw const track).cast(),
             )
         })?;
-        Ok(Self {
-            event,
-            encoder,
-            modes: None,
-            geometry: None,
-        })
+        Ok(Self { event, encoder })
     }
 
     /// The report `event` sends under `terminal`'s current mouse modes; empty when it reports nothing (tracking off,
@@ -163,18 +147,9 @@ impl MouseEncoder {
         any_button_pressed: bool,
     ) -> Result<(), Error> {
         let encoder = self.encoder.ptr();
-        let modes = MOUSE_MODES.iter().enumerate().fold(0_u8, |bits, (bit, &mode)| {
-            bits | (u8::from(terminal.mode(Mode::dec(mode))) << bit)
-        });
-        if self.modes != Some(modes) {
-            // SAFETY: the encoder is live; the `&mut` terminal borrow serializes the read of its modes.
-            Error::check(unsafe { ffi::ghostty_mouse_encoder_set_from_terminal(encoder, terminal.as_raw()) })?;
-            self.modes = Some(modes);
-        }
-        if self.geometry != Some(*geometry) {
-            self.set_size(geometry)?;
-            self.geometry = Some(*geometry);
-        }
+        // SAFETY: the encoder is live; the `&mut` terminal borrow serializes the read of its modes.
+        Error::check(unsafe { ffi::ghostty_mouse_encoder_set_from_terminal(encoder, terminal.as_raw()) })?;
+        self.set_size(geometry)?;
         // SAFETY: the encoder is live; `OPT_ANY_BUTTON_PRESSED` reads a `bool` during the call.
         Error::check(unsafe {
             ffi::ghostty_mouse_encoder_set(
@@ -314,6 +289,80 @@ mod tests {
         assert!(report(&mut encoder, &mut terminal, same_cell, false).is_empty());
         encoder.reset();
         assert_eq!(report(&mut encoder, &mut terminal, same_cell, false), b"\x1b[<35;6;3M");
+    }
+
+    fn hover(x: f32, y: f32) -> MouseEvent {
+        MouseEvent {
+            action: MouseAction::Motion,
+            button: None,
+            ..press(x, y)
+        }
+    }
+
+    /// Ghostty `mouse_encode.zig`: "encode: motion dedupe survives unchanged syncs".
+    #[test]
+    fn motions_in_one_cell_give_one_report() {
+        let mut terminal = Terminal::new(80, 24).unwrap();
+        let mut encoder = MouseEncoder::new().unwrap();
+        terminal.vt_write(b"\x1b[?1003h\x1b[?1006h");
+        let reports = [51.0, 55.0, 59.0].map(|x| encoder.encode(&mut terminal, &GEOMETRY, false, &hover(x, 130.0)));
+        assert_eq!(reports, [Ok(b"\x1b[<35;6;7M".to_vec()), Ok(vec![]), Ok(vec![])]);
+    }
+
+    /// Ghostty `mouse_encode.zig`: "encode: motion reported after a mode, format or size change".
+    #[test]
+    fn a_motion_in_the_same_cell_is_reported_after_a_mode_format_or_size_change() {
+        let narrower = MouseGeometry {
+            screen_width: 790,
+            ..GEOMETRY
+        };
+        let smaller_cells = MouseGeometry {
+            cell_width: 5,
+            cell_height: 10,
+            ..GEOMETRY
+        };
+        for (change, geometry, expected) in [
+            ("\x1b[?1002h", GEOMETRY, "\x1b[<32;6;7M"),
+            ("\x1b[?1006l", GEOMETRY, "\x1b[M@&'"),
+            ("", narrower, "\x1b[<32;6;7M"),
+            ("", smaller_cells, "\x1b[<32;12;14M"),
+        ] {
+            let mut terminal = Terminal::new(80, 24).unwrap();
+            let mut encoder = MouseEncoder::new().unwrap();
+            terminal.vt_write(b"\x1b[?1003h\x1b[?1006h");
+            let drag = MouseEvent {
+                button: Some(MouseButton::Left),
+                ..hover(55.0, 130.0)
+            };
+            let first = encoder.encode(&mut terminal, &GEOMETRY, true, &drag).unwrap();
+            assert_eq!(String::from_utf8_lossy(&first), "\x1b[<32;6;7M");
+            assert_eq!(encoder.encode(&mut terminal, &GEOMETRY, true, &drag), Ok(vec![]));
+            terminal.vt_write(change.as_bytes());
+            let after = encoder.encode(&mut terminal, &geometry, true, &drag).unwrap();
+            assert_eq!(
+                String::from_utf8_lossy(&after),
+                expected,
+                "after {change:?} in {geometry:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn a_mode_that_is_set_again_wins_over_the_one_set_after_it() {
+        let mut terminal = Terminal::new(80, 24).unwrap();
+        let mut encoder = MouseEncoder::new().unwrap();
+        terminal.vt_write(b"\x1b[?1000h\x1b[?1003h\x1b[?1006h");
+        let report = |encoder: &mut MouseEncoder, terminal: &mut Terminal, event: MouseEvent| {
+            let bytes = encoder.encode(terminal, &GEOMETRY, false, &event).unwrap();
+            String::from_utf8(bytes).unwrap()
+        };
+        assert_eq!(report(&mut encoder, &mut terminal, hover(5.0, 5.0)), "\x1b[<35;1;1M");
+        terminal.vt_write(b"\x1b[?1000h");
+        assert_eq!(report(&mut encoder, &mut terminal, hover(25.0, 5.0)), "");
+        terminal.vt_write(b"\x1b[?1015h");
+        assert_eq!(report(&mut encoder, &mut terminal, press(5.0, 5.0)), "\x1b[32;1;1M");
+        terminal.vt_write(b"\x1b[?1006h");
+        assert_eq!(report(&mut encoder, &mut terminal, press(5.0, 5.0)), "\x1b[<0;1;1M");
     }
 
     /// Ghostty `mouse_encode.zig` `buttonCode`: the last two buttons have no code.
