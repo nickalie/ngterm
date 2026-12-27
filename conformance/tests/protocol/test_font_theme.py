@@ -3,8 +3,14 @@
 font tests close the sessions they open and the theme tests put back the slots they found. Theme settings land in
 the instance's own state dir, never the account's config."""
 
+import re
+from pathlib import Path
+
 import pytest
+from agterm_conformance.ghostty_config import configured
 from agterm_conformance.match import active_session_id, assert_absent, assert_error, assert_ok, find_session
+from agterm_conformance.recording_program import RecordingProgram
+from agterm_conformance.wait import wait_until
 
 UNKNOWN = "zzz"
 SIZE_FIELD = {"left": "fontSize", "right": "splitFontSize", "scratch": "scratchFontSize"}
@@ -245,6 +251,59 @@ def test_a_theme_with_a_name_no_package_can_give_a_file_loads(adapter, ctl, them
     assert assert_ok(ctl.request("config.reload")) == {"count": 0}
     _set(ctl, (name, DARK), dark=DARK)
     assert assert_ok(ctl.request("config.reload")) == {"count": 0}
+
+
+def _background(program):
+    """The background that a program in the pane reads: the answer to OSC 11."""
+    seen = len(program.received())
+    program.write("\x1b]11;?\x1b\\")
+    return wait_until(lambda: re.search(rb"\]11;rgb:([\w/]+)", program.received()[seen:]))[1].decode()
+
+
+def _wait_background(program, holds):
+    return wait_until(lambda: (color := _background(program)) and holds(color) and color)
+
+
+@pytest.mark.requires(
+    "osc-answers", reason="the program reads its colors as OSC answers, which Windows' pseudoconsole drops"
+)
+@pytest.mark.covers("theme.set", "theme.list", "config.reload")
+def test_a_theme_with_a_name_no_package_can_give_a_file_colors_a_pane(adapter, launch):
+    """Each way to choose the theme, a restart, and the user's own file of the same name, which wins."""
+    accent, colon = "Monet — Nymphéas", "Paper Crane: Midnight Ink"
+    ctl = launch()
+    if adapter.name != "rust" and accent not in assert_ok(ctl.request("theme.list"))["themes"]:
+        pytest.skip("this build's Ghostty has no such theme")
+
+    def program():
+        recording = RecordingProgram(ctl, None)
+        ctl.wait_mounted(assert_ok(ctl.request("session.new", command=recording.command))["id"], "left")
+        return recording
+
+    pane = program()
+    builtin = _background(pane)
+    chosen = {}
+    for name in (accent, colon):
+        assert_ok(ctl.request("theme.set", name=name))
+        chosen[name] = _wait_background(pane, lambda color: color not in (builtin, *chosen.values()))
+
+    ctl = launch.relaunch(ctl)
+    assert assert_ok(ctl.request("theme.list"))["theme"] == colon
+    pane = program()
+    assert _background(pane) == chosen[colon]
+
+    assert_ok(ctl.request("theme.set"))
+    _wait_background(pane, builtin.__eq__)
+    with configured(ctl, f"theme = {accent}\n"):
+        _wait_background(pane, chosen[accent].__eq__)
+    with configured(ctl, f"theme = light:{colon},dark:{colon}\n"):
+        _wait_background(pane, chosen[colon].__eq__)
+
+    themes = Path(ctl.instance.env["XDG_CONFIG_HOME"]) / "ghostty" / "themes"
+    themes.mkdir(parents=True)
+    (themes / accent).write_text("background = #123456\n", encoding="utf-8")
+    with configured(ctl, f"theme = {accent}\n"):
+        _wait_background(pane, "1212/3434/5656".__eq__)
 
 
 @pytest.mark.covers("theme.set", "field:result.sync")

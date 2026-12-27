@@ -5,6 +5,7 @@ The selections are Ghostty's at the libghostty-vt pin: a drag takes the cells it
 dash is part of it), a triple click the whole row, so its copy keeps the blanks before the text. The copies are the
 default chord's."""
 
+import re
 import sys
 
 import pytest
@@ -93,6 +94,22 @@ def test_a_mouse_selection_goes_to_the_clipboard_when_it_is_copied(ctl, ui, prog
     ui.press(COPY)
     copied.wait_text(text)
     assert program.received_before_key() == b"", "the program got the mouse or the chord"
+
+
+def _link(target, text):
+    return f"\x1b]8;;{target}\x1b\\{text}\x1b]8;;\x1b\\"
+
+
+@pytest.mark.covers("behavior:pane.mouse-selection")
+def test_a_copy_as_html_gives_a_target_to_a_safe_link_alone(ctl, ui, program, clipboard):
+    program.show(f"{at(COL, ROW)}{_link('https://example.com/', 'safe')} {_link('javascript:alert(1)', 'unsafe')}")
+    program.drag((COL, ROW), (COL + len("safe unsafe") - 1, ROW))
+    _wait_selected(ctl, program.sid, "safe unsafe")
+    copied = clipboard(ctl)
+    ui.press(COPY)
+    copied.wait_text("safe unsafe")
+    links = re.findall(r'<a href="([^"]*)">([^<]*)</a>', copied.data("text/html").decode())
+    assert links == [("https://example.com/", "safe"), ("#", "unsafe")]
 
 
 @pytest.mark.covers("session.overlay.open", "session.overlay.copy", "cli:session overlay copy", "session.copy")

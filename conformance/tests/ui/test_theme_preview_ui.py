@@ -47,3 +47,20 @@ def test_a_setting_saved_mid_preview_keeps_the_committed_theme(launch, ui_for):
     saved = _saved(ctl)
     assert "sidebarDensity" not in saved, saved
     assert saved.get("theme") == COMMITTED, saved
+
+
+@pytest.mark.covers("theme.list", "ui:command-palette")
+def test_a_part_of_an_accented_name_finds_the_theme(adapter, launch, ui_for):
+    name = "Monet — Nymphéas"
+    ctl = launch()
+    ui = ui_for(ctl)
+    if adapter.name != "rust" and name not in assert_ok(ctl.request("theme.list"))["themes"]:
+        pytest.skip("this build's Ghostty has no such theme")
+    (sid,) = session_ids(ctl.tree())
+    ctl.wait_mounted(sid, "left")
+    ui.menu("View", "Select Theme…")
+    ui.set_text(ui.find("command-palette", role="text-field"), "Nymph")
+    wait_until(lambda: _live_theme(ctl) == name, timeout=ui.timeout)
+    ui.press("return")
+    ui.absent("command-palette")
+    wait_until(lambda: _saved(ctl).get("theme") == name)

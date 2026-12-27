@@ -4,6 +4,7 @@ restores the terminal's own mode. The Rust build also bounds the leave after the
 terminal. The viewer is the local stand-in for one attached over
 ssh (`live_client`); its terminal is a pty, so these need a POSIX build (`posix-command-line`)."""
 
+import re
 import shlex
 import signal
 import time
@@ -12,6 +13,7 @@ import pytest
 from agterm_conformance import llvm_profiles
 from agterm_conformance.match import assert_ok, find_session, session_ids
 from agterm_conformance.plugin import Ctl
+from agterm_conformance.recording_program import RecordingProgram
 from agterm_conformance.wait import wait_until
 
 # More output than the viewer's terminal and its connection hold at once.
@@ -164,3 +166,24 @@ def test_a_signalled_viewer_gives_its_terminal_back_and_leaves_the_live_session(
         assert find_session(live.tree(), sid)[live.vocabulary.backed_key] is True
     finally:
         assert_ok(live.request("session.close", sid))
+
+
+@pytest.mark.covers("session.new")
+def test_a_question_of_a_watched_program_gets_one_answer_and_stays_off_the_viewers_terminal(live):
+    program = RecordingProgram(live, None)
+    sid = assert_ok(live.request("session.new", command=program.command))["id"]
+    daemon = _daemon(live, sid)
+    program.write(READY)
+    questions = {"\x1b[?4m": rb"\x1b\[>4;\d+m", "\x1b[?26n": rb"\x1b\[\?27;[\d;]+n", "\x1b[c": rb"\x1b\[\?[\d;]+c"}
+    with _viewer(live, daemon) as viewer:
+        # the attach asks its own terminal some of these as it starts
+        seen = len(viewer.output())
+        program.write("".join(questions))
+        # the attributes are the last question, so their answer comes after all the others
+        program.wait_received(questions["\x1b[c"])
+        program.write("asked")
+        wait_until(lambda: "asked" in viewer.output())
+        answers = program.received()
+        assert [len(re.findall(answer, answers)) for answer in questions.values()] == [1, 1, 1], answers
+        assert [question for question in questions if question in viewer.output()[seen:]] == []
+    assert_ok(live.request("session.close", sid))
