@@ -31,7 +31,8 @@
 //!   block selection make it a crosshair and Shift an I-beam (Ghostty's `surface_mouse.zig`, [`modifier_shape`]).
 //!   Hiding it while typing (`mouse-hide-while-typing`) is GPUI's app-wide cursor hide mode, set from the config.
 //!
-//! Positions are device pixels from the view's top left (the pane's surface coordinates).
+//! The pointer is kept as a place in the window ([`PointerState::last`]). The pane gets device pixels from the view's top
+//! left (its surface coordinates, [`TerminalView::surface_position`]).
 
 use std::time::{Duration, Instant};
 
