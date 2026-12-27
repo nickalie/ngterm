@@ -4,21 +4,30 @@
 
 use std::sync::Arc;
 
-use gpui_kit::{Font, FontFallbacks, FontFeatures, FontId, LineLayout, TestAppContext, TextRun, font, px};
+use gpui_kit::{
+    Font, FontFallbacks, FontFeatures, FontId, GlyphId, LineLayout, PlatformTextSystem, RenderGlyphParams,
+    TestAppContext, TextRun, font, point, px,
+};
+use gpui_wgpu::CosmicTextSystem;
 
 use super::super::DEFAULT_FAMILY;
-use super::embedded_only;
+use super::{app_with, embedded_only};
 
 const TEXT: &[u8] = include_bytes!("../../../../tests/fonts/text.ttf");
 const COLOR: &[u8] = include_bytes!("../../../../tests/fonts/color.ttf");
+/// The color font with bitmaps (`CBDT`) and no `COLR` table.
+const COLOR_BITMAP: &[u8] = include_bytes!("../../../../tests/fonts/color-bitmap.ttf");
 /// The color font in the format that GPUI does not draw (`COLR` version 1).
 const COLOR_V1: &[u8] = include_bytes!("../../../../tests/fonts/color-v1.ttf");
 /// The text font under a name cosmic-text does not fall back to by itself.
 const OTHER_TEXT: &[u8] = include_bytes!("../../../../tests/fonts/other-text.ttf");
-/// A condensed face of the same family.
+/// A text font with no skin tone, under a name cosmic-text falls back to before the color font.
+const TONELESS_TEXT: &[u8] = include_bytes!("../../../../tests/fonts/toneless-text.ttf");
+/// A condensed face of the family of `OTHER_TEXT`.
 const CONDENSED_TEXT: &[u8] = include_bytes!("../../../../tests/fonts/condensed-text.ttf");
 const OTHER_TEXT_FAMILY: &str = "Emoji Test Text";
 const TEXT_FAMILY: &str = "Noto Sans Symbols2";
+const TONELESS_TEXT_FAMILY: &str = "DejaVu Sans";
 
 /// The raised hand and the victory hand with a light skin tone (Ghostty's cases), the heart with the emoji variation
 /// selector.
@@ -69,6 +78,21 @@ fn shape(cx: &mut TestAppContext, font: &Font, text: &str) -> Vec<Drawn> {
         .collect()
 }
 
+fn paint(system: &CosmicTextSystem, drawn: Drawn) -> Vec<u8> {
+    let params = RenderGlyphParams {
+        font_id: drawn.font,
+        glyph_id: GlyphId(drawn.glyph),
+        font_size: px(16.0),
+        subpixel_variant: point(0, 0),
+        scale_factor: 1.0,
+        is_emoji: drawn.color,
+        subpixel_rendering: false,
+        dilation: 0,
+    };
+    let bounds = system.glyph_raster_bounds(&params).expect("the glyph has bounds");
+    system.rasterize_glyph(&params, bounds).expect("the glyph is drawn").1
+}
+
 /// The default family with `fallback` as a second `font-family`.
 fn with_fallback(fallback: &str) -> Font {
     Font {
@@ -78,11 +102,11 @@ fn with_fallback(fallback: &str) -> Font {
 }
 
 /// Where the text font with the base character stands before the color font.
-fn text_font_first() -> [(&'static str, Font); 3] {
+fn text_font_first(family: &'static str) -> [(&'static str, Font); 3] {
     [
-        ("a list of fallback fonts", with_fallback(TEXT_FAMILY)),
+        ("a list of fallback fonts", with_fallback(family)),
         ("no list", font(DEFAULT_FAMILY)),
-        ("the primary font", font(TEXT_FAMILY)),
+        ("the primary font", font(family)),
     ]
 }
 
@@ -97,7 +121,7 @@ fn drawn_as_text(drawn: &[Drawn]) -> bool {
 #[test]
 fn a_cluster_that_asks_for_an_emoji_takes_the_color_font() {
     let mut cx = app(&[TEXT, COLOR]);
-    for (case, font) in text_font_first() {
+    for (case, font) in text_font_first(TEXT_FAMILY) {
         for font in [font.clone(), font.clone().bold(), font.italic()] {
             for cluster in EMOJI {
                 let drawn = shape(&mut cx, &font, cluster);
@@ -116,7 +140,7 @@ fn a_cluster_that_asks_for_an_emoji_takes_the_color_font() {
 #[test]
 fn with_no_color_font_the_text_font_draws_the_cluster() {
     let mut cx = app(&[TEXT]);
-    for (case, font) in text_font_first() {
+    for (case, font) in text_font_first(TEXT_FAMILY) {
         for cluster in EMOJI {
             let drawn = shape(&mut cx, &font, cluster);
             assert!(drawn_as_text(&drawn), "{case}, {}: {drawn:?}", cluster.escape_unicode());
@@ -124,15 +148,99 @@ fn with_no_color_font_the_text_font_draws_the_cluster() {
     }
 }
 
-#[test]
-fn a_color_font_that_gpui_cannot_draw_leaves_the_cluster_to_the_text_font() {
-    let mut cx = app(&[COLOR_V1, TEXT]);
-    for (case, font) in text_font_first() {
-        for cluster in EMOJI {
-            let drawn = shape(&mut cx, &font, cluster);
-            assert!(drawn_as_text(&drawn), "{case}, {}: {drawn:?}", cluster.escape_unicode());
+/// Shapes the clusters with `text_font`, with and without the color font that GPUI cannot draw.
+fn undrawable_color_font_changes_nothing(text_font: &'static [u8], family: &'static str, whole_clusters: &[&str]) {
+    let mut without = app(&[text_font]);
+    let mut with = app(&[COLOR_V1, text_font]);
+    for (case, font) in text_font_first(family) {
+        for font in [font.clone(), font.clone().bold(), font.italic()] {
+            for cluster in EMOJI {
+                let drawn = shape(&mut with, &font, cluster);
+                let context = format!("{case}, {}, {:?}", cluster.escape_unicode(), font.weight);
+                assert_eq!(drawn, shape(&mut without, &font, cluster), "{context}");
+                assert!(drawn.iter().all(|glyph| !glyph.color), "{context}: {drawn:?}");
+                if whole_clusters.contains(&cluster) {
+                    assert!(drawn_as_text(&drawn), "{context}: {drawn:?}");
+                }
+            }
         }
     }
+}
+
+#[test]
+fn a_color_font_that_gpui_cannot_draw_leaves_the_cluster_to_a_common_text_font() {
+    undrawable_color_font_changes_nothing(TEXT, TEXT_FAMILY, &EMOJI);
+}
+
+#[test]
+fn a_color_font_that_gpui_cannot_draw_leaves_the_cluster_to_a_text_font_of_another_name() {
+    undrawable_color_font_changes_nothing(OTHER_TEXT, OTHER_TEXT_FAMILY, &EMOJI);
+}
+
+#[test]
+fn a_color_font_that_gpui_cannot_draw_does_not_take_a_skin_tone_that_no_text_font_has() {
+    undrawable_color_font_changes_nothing(TONELESS_TEXT, TONELESS_TEXT_FAMILY, &EMOJI[2..]);
+}
+
+#[test]
+fn a_cluster_is_painted_in_the_colors_of_the_color_font() {
+    let is_red_bgra = |pixel: &[u8; 4]| matches!(pixel, [0, 0, 250..=255, 250..=255]);
+    for (case, faces) in [
+        ("layers", &[TEXT, COLOR][..]),
+        ("bitmaps", &[TEXT, COLOR_BITMAP]),
+        (
+            "a font of the same name that GPUI cannot draw",
+            &[COLOR_V1, TEXT, COLOR],
+        ),
+    ] {
+        let system = Arc::new(CosmicTextSystem::new_without_system_fonts(DEFAULT_FAMILY));
+        let mut cx = app_with(system.clone());
+        cx.text_system()
+            .add_fonts(faces.iter().map(|face| (*face).into()).collect())
+            .expect("the fonts load");
+        for cluster in EMOJI {
+            let drawn = shape(&mut cx, &font(DEFAULT_FAMILY), cluster);
+            assert!(
+                drawn_in_color(&drawn),
+                "{case}, {}: {drawn:?}",
+                cluster.escape_unicode()
+            );
+            let pixels = paint(&system, drawn[0]);
+            assert!(
+                pixels.as_chunks::<4>().0.iter().any(is_red_bgra),
+                "{case}, {}: {pixels:?}",
+                cluster.escape_unicode()
+            );
+        }
+    }
+}
+
+/// The search for system fonts reads the environment, so a child process does it.
+#[cfg(target_os = "linux")]
+#[test]
+fn an_installed_color_font_that_gpui_cannot_draw_is_not_a_font_of_the_system() {
+    const CHILD: &str = "GPUI_EMOJI_FONT_CHILD";
+    if std::env::var_os(CHILD).is_some() {
+        let names = CosmicTextSystem::new(DEFAULT_FAMILY).all_font_names();
+        assert_eq!(names, [OTHER_TEXT_FAMILY]);
+        return;
+    }
+    let dir = tempfile::tempdir().unwrap();
+    std::fs::write(dir.path().join("color.ttf"), COLOR_V1).unwrap();
+    std::fs::write(dir.path().join("text.ttf"), OTHER_TEXT).unwrap();
+    let config = dir.path().join("fonts.conf");
+    let fonts = format!("<fontconfig><dir>{}</dir></fontconfig>", dir.path().display());
+    std::fs::write(&config, fonts).unwrap();
+    let test =
+        "terminal::font::tests::emoji::an_installed_color_font_that_gpui_cannot_draw_is_not_a_font_of_the_system";
+    let output = std::process::Command::new(std::env::current_exe().unwrap())
+        .args(["--exact", test])
+        .env(CHILD, "1")
+        .env("FONTCONFIG_FILE", &config)
+        .output()
+        .unwrap();
+    let stdout = String::from_utf8_lossy(&output.stdout);
+    assert!(output.status.success() && stdout.contains("1 passed"), "{stdout}");
 }
 
 #[test]
@@ -187,7 +295,7 @@ fn a_text_font_of_the_system_keeps_the_width_and_the_features_of_the_run() {
 #[test]
 fn only_the_cluster_changes_its_font() {
     let mut cx = app(&[TEXT, COLOR]);
-    for (case, font) in text_font_first() {
+    for (case, font) in text_font_first(TEXT_FAMILY) {
         // a bare base, and a base before a character that asks for nothing
         for text in ["\u{2764}", "\u{270C}", "\u{2764}\u{20E3}"] {
             let drawn = shape(&mut cx, &font, text);
