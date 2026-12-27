@@ -25,6 +25,8 @@ const OTHER_TEXT: &[u8] = include_bytes!("../../../../tests/fonts/other-text.ttf
 const TONELESS_TEXT: &[u8] = include_bytes!("../../../../tests/fonts/toneless-text.ttf");
 /// A condensed face of the family of `OTHER_TEXT`.
 const CONDENSED_TEXT: &[u8] = include_bytes!("../../../../tests/fonts/condensed-text.ttf");
+/// The bold face of the family of `OTHER_TEXT`, with no emoji character.
+const BOLD_TEXT: &[u8] = include_bytes!("../../../../tests/fonts/bold-text.ttf");
 const OTHER_TEXT_FAMILY: &str = "Emoji Test Text";
 const TEXT_FAMILY: &str = "Noto Sans Symbols2";
 const TONELESS_TEXT_FAMILY: &str = "DejaVu Sans";
@@ -101,6 +103,10 @@ fn with_fallback(fallback: &str) -> Font {
     }
 }
 
+fn styles(font: &Font) -> [Font; 3] {
+    [font.clone(), font.clone().bold(), font.clone().italic()]
+}
+
 /// Where the text font with the base character stands before the color font.
 fn text_font_first(family: &'static str) -> [(&'static str, Font); 3] {
     [
@@ -122,7 +128,7 @@ fn drawn_as_text(drawn: &[Drawn]) -> bool {
 fn a_cluster_that_asks_for_an_emoji_takes_the_color_font() {
     let mut cx = app(&[TEXT, COLOR]);
     for (case, font) in text_font_first(TEXT_FAMILY) {
-        for font in [font.clone(), font.clone().bold(), font.italic()] {
+        for font in styles(&font) {
             for cluster in EMOJI {
                 let drawn = shape(&mut cx, &font, cluster);
                 assert!(
@@ -138,25 +144,19 @@ fn a_cluster_that_asks_for_an_emoji_takes_the_color_font() {
 }
 
 #[test]
-fn with_no_color_font_the_text_font_draws_the_cluster() {
-    let mut cx = app(&[TEXT]);
-    for (case, font) in text_font_first(TEXT_FAMILY) {
-        for cluster in EMOJI {
-            let drawn = shape(&mut cx, &font, cluster);
-            assert!(drawn_as_text(&drawn), "{case}, {}: {drawn:?}", cluster.escape_unicode());
-        }
-    }
-}
-
-/// Shapes the clusters with `text_font`, with and without the color font that GPUI cannot draw.
-fn undrawable_color_font_changes_nothing(text_font: &'static [u8], family: &'static str, whole_clusters: &[&str]) {
-    let mut without = app(&[text_font]);
-    let mut with = app(&[COLOR_V1, text_font]);
-    for (case, font) in text_font_first(family) {
-        for font in [font.clone(), font.clone().bold(), font.italic()] {
+fn with_no_color_font_that_gpui_can_draw_the_text_font_draws_the_cluster() {
+    for (text_font, family, whole_clusters) in [
+        (TEXT, TEXT_FAMILY, &EMOJI[..]),
+        (OTHER_TEXT, OTHER_TEXT_FAMILY, &EMOJI),
+        (TONELESS_TEXT, TONELESS_TEXT_FAMILY, &EMOJI[2..]),
+    ] {
+        let mut without = app(&[text_font]);
+        let mut with = app(&[COLOR_V1, text_font]);
+        let fonts = text_font_first(family).into_iter();
+        for (case, font) in fonts.flat_map(|(case, font)| styles(&font).map(|font| (case, font))) {
             for cluster in EMOJI {
+                let context = format!("{family}, {case}, {}, {:?}", cluster.escape_unicode(), font.weight);
                 let drawn = shape(&mut with, &font, cluster);
-                let context = format!("{case}, {}, {:?}", cluster.escape_unicode(), font.weight);
                 assert_eq!(drawn, shape(&mut without, &font, cluster), "{context}");
                 assert!(drawn.iter().all(|glyph| !glyph.color), "{context}: {drawn:?}");
                 if whole_clusters.contains(&cluster) {
@@ -165,21 +165,6 @@ fn undrawable_color_font_changes_nothing(text_font: &'static [u8], family: &'sta
             }
         }
     }
-}
-
-#[test]
-fn a_color_font_that_gpui_cannot_draw_leaves_the_cluster_to_a_common_text_font() {
-    undrawable_color_font_changes_nothing(TEXT, TEXT_FAMILY, &EMOJI);
-}
-
-#[test]
-fn a_color_font_that_gpui_cannot_draw_leaves_the_cluster_to_a_text_font_of_another_name() {
-    undrawable_color_font_changes_nothing(OTHER_TEXT, OTHER_TEXT_FAMILY, &EMOJI);
-}
-
-#[test]
-fn a_color_font_that_gpui_cannot_draw_does_not_take_a_skin_tone_that_no_text_font_has() {
-    undrawable_color_font_changes_nothing(TONELESS_TEXT, TONELESS_TEXT_FAMILY, &EMOJI[2..]);
 }
 
 #[test]
@@ -260,12 +245,14 @@ fn a_color_font_without_the_whole_cluster_leaves_it_to_the_configured_font() {
 #[test]
 fn a_cluster_that_asks_for_text_takes_the_text_font() {
     // the search in the system's fonts finds the other text font first
-    let mut cx = app(&[COLOR, TEXT, OTHER_TEXT]);
+    let mut cx = app(&[COLOR, TEXT, OTHER_TEXT, BOLD_TEXT]);
     for font in [with_fallback(OTHER_TEXT_FAMILY), font(OTHER_TEXT_FAMILY)] {
         let bare = shape(&mut cx, &font, "\u{2764}");
-        let drawn = shape(&mut cx, &font, "\u{2764}\u{FE0E}");
-        assert!(drawn_as_text(&drawn), "{drawn:?}");
-        assert_eq!(drawn[0].font, bare[0].font, "the configured font");
+        for font in styles(&font) {
+            let drawn = shape(&mut cx, &font, "\u{2764}\u{FE0E}");
+            assert!(drawn_as_text(&drawn), "{font:?}: {drawn:?}");
+            assert_eq!(drawn[0].font, bare[0].font, "the configured font");
+        }
     }
     let mut cx = app(&[COLOR, OTHER_TEXT]);
     let drawn = shape(&mut cx, &font(DEFAULT_FAMILY), "\u{2764}\u{FE0E}");
