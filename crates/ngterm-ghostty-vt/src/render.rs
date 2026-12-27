@@ -318,9 +318,9 @@ impl RenderState {
             return None;
         }
         let style = match raw.visual_style {
-            ffi::GHOSTTY_RENDER_STATE_CURSOR_VISUAL_STYLE_BAR => CursorStyle::Bar,
-            ffi::GHOSTTY_RENDER_STATE_CURSOR_VISUAL_STYLE_UNDERLINE => CursorStyle::Underline,
-            ffi::GHOSTTY_RENDER_STATE_CURSOR_VISUAL_STYLE_BLOCK_HOLLOW => CursorStyle::BlockHollow,
+            ffi::GHOSTTY_CURSOR_STYLE_BAR => CursorStyle::Bar,
+            ffi::GHOSTTY_CURSOR_STYLE_UNDERLINE => CursorStyle::Underline,
+            ffi::GHOSTTY_CURSOR_STYLE_BLOCK_HOLLOW => CursorStyle::BlockHollow,
             _ => CursorStyle::Block,
         };
         Some(RenderCursor {
@@ -583,6 +583,26 @@ mod tests {
         state.record(Err(Error::OutOfMemory)).unwrap_err();
         state.begin_update(&mut terminal).unwrap().end().unwrap();
         assert_eq!(screen(&mut state), ["kept", ""]);
+    }
+
+    #[test]
+    fn the_cursor_has_a_color_only_while_a_program_sets_one() {
+        let mut terminal = Terminal::new(10, 2).unwrap();
+        let mut state = RenderState::new().unwrap();
+        let color = Rgb {
+            r: 0x11,
+            g: 0x22,
+            b: 0x33,
+        };
+        for (output, expected) in [
+            (&b""[..], None),
+            (b"\x1b]12;rgb:11/22/33\x07", Some(color)),
+            (b"\x1b]112\x07", None),
+        ] {
+            terminal.vt_write(output);
+            state.update(&mut terminal).unwrap();
+            assert_eq!(state.colors().unwrap().cursor, expected, "{output:?}");
+        }
     }
 
     #[test]

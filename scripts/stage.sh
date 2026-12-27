@@ -115,4 +115,5 @@ cp -R "$NATIVE_ROOT/resources/markdown/." "$DEST/share/ngterm/markdown/"
 mkdir -p "$DEST/share/ngterm/skills"
 cp -R "$NATIVE_ROOT/resources/agent-status" "$DEST/share/ngterm/agent-status"
 cp -R "$NATIVE_ROOT/resources/skills/ngterm" "$DEST/share/ngterm/skills/ngterm"
+verify_portable_names "$DEST" || die "a release holds portable file names only (scripts/lib/native.sh)"
 echo "→ staged ${staged[*]:-no binaries} ($PROFILE) into $DEST" >&2

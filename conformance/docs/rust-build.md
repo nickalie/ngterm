@@ -1054,12 +1054,16 @@ the release workspace without what links WPE WebKit, `ngterm-gpui` with its defa
 `ngterm-wpe`'s `ngterm-web` worker, so the staged app shows HTML overlays and the worker needs WPE WebKit
 (docs/development.md > WPE WebKit; the CI's is Arch's `wpewebkit`). `--stage DIR` runs a tree staged elsewhere instead.
 
-Ghostty pin. `LIBGHOSTTY_VT_REV` is Ghostty's `v1.4.0`, built with Zig 0.17.0 (`-Doptimize=fast`) and patched with
-0002, 0003, 0004 (HTML only) and 0005 (`build/patches/ghostty-vt/README.md`; 0001 is retired by the render-state image
-API). What it brought to the build: Kitty images drawn from the render-state API and animated by the library's
-tick, the session server's Kitty reply barriers at `vt_write_until` boundaries, Kitty images kept across an equal-pin
-update handoff, and the Kitty clipboard protocol (OSC 5522) per MIME type (docs/development.md > Native dependencies,
-The selection clipboard). The session server's message protocol is version 5: API and attach connections need the
+Ghostty pin. `LIBGHOSTTY_VT_REV` is Ghostty's `vt-1.1.0`, built with Zig 0.17.0 (`-Doptimize=fast`) and patched with
+0002, 0003, 0004 (HTML only), 0005, 0006 and 0007 (the zsh integration only) (`build/patches/ghostty-vt/README.md`;
+0001 is retired by the render-state image API). The pin follows the newest `vt-*` tag, a release of the library, not
+the latest release of the Ghostty app.
+The revision is on Ghostty's main between the app releases v1.4.0 and 1.5.0, and the themes, the terminfo, the shell
+integration and the config keys come from it too (docs/development.md > Native dependencies). A triple click selects the
+whole row, with its indentation, where upstream's older libghostty trims the line. What the library gives the build:
+Kitty images drawn from the render-state API and animated by the library's tick, the session server's Kitty reply
+barriers at `vt_write_until` boundaries, Kitty images kept across an equal-pin update handoff, and the Kitty clipboard
+protocol (OSC 5522) per MIME type (docs/development.md > Native dependencies, The selection clipboard). The session server's message protocol is version 5: API and attach connections need the
 exact version, the JSON control layer (and with it the update handoff) takes any (docs/development.md > Live
 sessions).
 

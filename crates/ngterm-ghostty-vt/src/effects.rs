@@ -13,7 +13,7 @@ use std::ffi::c_void;
 use std::marker::PhantomData;
 use std::sync::{Arc, Mutex, PoisonError};
 
-use crate::{ffi, raw_slice, string_bytes};
+use crate::{ffi, library_string, raw_slice, string_bytes};
 
 /// A clipboard a program reads or writes.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -361,7 +361,7 @@ pub trait Effects: Send {
         Some(current)
     }
 
-    /// A device attributes query; `None` ignores it.
+    /// A device attributes query; `None` answers with the library's own attributes (a VT220 with ANSI color).
     fn device_attributes(&mut self) -> Option<DeviceAttributes> {
         None
     }
@@ -658,9 +658,6 @@ unsafe extern "C" fn clipboard_write(
     let Some(write) = (unsafe { write.as_ref() }) else {
         return;
     };
-    if write.size < std::mem::size_of::<ffi::GhosttyClipboardWrite>() {
-        return;
-    }
     // SAFETY: `contents` holds `contents_len` entries for the call.
     let entries = unsafe { raw_slice(write.contents, write.contents_len) };
     let contents = entries
@@ -719,9 +716,6 @@ unsafe extern "C" fn clipboard_read(
     let Some(read) = (unsafe { read.as_ref() }) else {
         return;
     };
-    if read.size < std::mem::size_of::<ffi::GhosttyClipboardRead>() {
-        return;
-    }
     // SAFETY: `mimes` holds `mimes_len` strings for the call.
     let mimes = unsafe { raw_slice(read.mimes, read.mimes_len) };
     // SAFETY: as for the other borrowed request strings.
@@ -783,14 +777,6 @@ unsafe extern "C" fn clipboard_read(
         // SAFETY: the request's own reply function, called inside the callback; the reply, its arrays and the
         // strings they point at (`answer`) live across the call.
         unsafe { respond(read, &raw const reply) };
-    }
-}
-
-/// A library string borrowing `bytes`.
-fn library_string(bytes: &[u8]) -> ffi::GhosttyString {
-    ffi::GhosttyString {
-        ptr: bytes.as_ptr(),
-        len: bytes.len(),
     }
 }
 

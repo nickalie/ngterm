@@ -55,6 +55,8 @@ const DECRQM: &[u8] = b"\x1b[?2026$p";
 const DECRQSS: &[u8] = b"\x1bP$qm\x1b\\";
 const KITTY_KEYBOARD: &[u8] = b"\x1b[?u";
 const XTVERSION: &[u8] = b"\x1b[>q";
+#[cfg(windows)]
+const XTQMODKEYS: &[u8] = b"\x1b[?4m";
 const XTGETTCAP_TN: &[u8] = b"\x1bP+q544e\x1b\\";
 const SCHEME: &[u8] = b"\x1b[?996n";
 const BACKGROUND: &[u8] = b"\x1b]11;?\x07";
@@ -1223,12 +1225,14 @@ fn kitty_barriers_and_clipboard_consent_keep_their_stream_order() -> TestResult 
 
 /// The queries [`windows_conhost_record`] records, by name.
 #[cfg(windows)]
-const RECORDED: [(&str, &[u8]); 19] = [
+const RECORDED: [(&str, &[u8]); 21] = [
     ("DA1", DA1),
     ("DA2", DA2),
     ("DA3", b"\x1b[=c"),
     ("DSR", DSR),
     ("CPR", b"\x1b[6n"),
+    ("DECDSR keyboard", b"\x1b[?26n"),
+    ("XTQMODKEYS", XTQMODKEYS),
     ("DECRQM 2026", DECRQM),
     ("DECRQSS SGR", DECRQSS),
     ("XTVERSION", XTVERSION),

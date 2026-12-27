@@ -227,6 +227,26 @@ def test_dark_slot_turns_appearance_sync_on_and_none_turns_it_off(ctl, theme_res
     _set(ctl, (DARK, None), name=DARK, dark="none")
 
 
+@pytest.mark.covers("theme.set", "theme.list", "config.reload")
+@pytest.mark.parametrize(
+    "name",
+    [
+        pytest.param("Monet — Nymphéas", id="accent"),
+        pytest.param("🇺🇸 U.S. Navy", id="flag"),
+        pytest.param("Paper Crane: Midnight Ink", id="colon"),
+    ],
+)
+def test_a_theme_with_a_name_no_package_can_give_a_file_loads(adapter, ctl, theme_restored, name):
+    """`config.reload` counts a diagnostic for a theme it cannot find or read, on the side of the desktop's appearance
+    alone."""
+    if adapter.name != "rust" and name not in theme_restored["themes"]:
+        pytest.skip("this build's Ghostty has no such theme")
+    _set(ctl, (name, None), name=name)
+    assert assert_ok(ctl.request("config.reload")) == {"count": 0}
+    _set(ctl, (name, DARK), dark=DARK)
+    assert assert_ok(ctl.request("config.reload")) == {"count": 0}
+
+
 @pytest.mark.covers("theme.set", "field:result.sync")
 def test_bare_set_returns_to_ghostty_builtin_colors(ctl, theme_restored):
     _set(ctl, (LIGHT, DARK), light=LIGHT, dark=DARK)

@@ -9,8 +9,9 @@
 //! dropped, passed on, or passed on rewritten. A sequence that cannot be a query is passed on as it comes. Held:
 //!
 //! - every CSI, up to [`CSI_LIMIT`] bytes (a longer one is passed on as it comes). Dropped: DA1, DA2 and DA3
-//!   (`CSI [>=] Ps c`), DSR and CPR (`CSI [?] Ps n`, `CSI ? 996 n` included), DECRQM (`CSI [?] Ps $ p`), XTVERSION
-//!   (`CSI > Ps q`), the Kitty keyboard flags query (`CSI ? u`) and the XTWINOPS reports Ghostty answers
+//!   (`CSI [>=] Ps c`), DSR and CPR (`CSI [?] Ps n`: the DEC status questions of printer, keyboard, locator, macros
+//!   and sessions and `CSI ? 996 n` included), DECRQM (`CSI [?] Ps $ p`), XTVERSION (`CSI > Ps q`), XTQMODKEYS
+//!   (`CSI ? Ps m`), the Kitty keyboard flags query (`CSI ? u`) and the XTWINOPS reports Ghostty answers
 //!   (`CSI 14/16/18/21 t`). Rewritten: DECSET and DECRST (`CSI ? Pm h|l`) lose modes 2031 and 2048, whose reports the
 //!   server sends from its own terminal (and the attach client keeps its own 2031 subscription on the outer terminal:
 //!   [`OutputFilter::after_reset`] puts it back after every RIS that passes, which turns it off),
@@ -688,7 +689,7 @@ fn classify_csi(sequence: &[u8]) -> Verdict {
             | (b'n', None | Some(b'?'), [])
             | (b'p', None | Some(b'?'), b"$")
             | (b'q', Some(b'>'), [])
-            | (b'u', Some(b'?'), [])
+            | (b'm' | b'u', Some(b'?'), [])
     ) || (matches!(shape, (b't', None, [])) && matches!(first, b"14" | b"16" | b"18" | b"21"));
     if query { Verdict::Drop } else { Verdict::Keep }
 }

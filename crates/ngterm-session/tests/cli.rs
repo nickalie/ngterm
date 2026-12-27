@@ -513,6 +513,39 @@ mod owner {
     }
 
     #[test]
+    fn each_dec_status_question_and_the_modify_keys_query_get_one_answer_through_an_attach() -> TestResult {
+        let questions = [
+            ("\x1b[?15n", "\x1b[?13n"),
+            ("\x1b[?25n", "\x1b[?21n"),
+            ("\x1b[?26n", "\x1b[?27;0n"),
+            ("\x1b[?55n", "\x1b[?50n"),
+            ("\x1b[?56n", "\x1b[?57;0n"),
+            ("\x1b[?62n", "\x1b[0*{"),
+            ("\x1b[?63;7n", "\x1bP7!~0000\x1b\\"),
+            ("\x1b[?75n", "\x1b[?70n"),
+            ("\x1b[?85n", "\x1b[?83n"),
+            ("\x1b[?4m", "\x1b[>4;1m"),
+        ];
+        let namespace = Namespace::new()?;
+        let writes = questions.map(|(query, _)| format!("printf '{}'", query.replace('\x1b', "\\033")));
+        let client = attach_probe(
+            &namespace,
+            "status",
+            &writes.each_ref().map(String::as_str),
+            &Answers::basic(),
+        )?;
+        client.type_line("go")?;
+        client.expect("DONE");
+        let output = String::from_utf8_lossy(&client.output()).into_owned();
+        for (index, (query, answer)) in questions.into_iter().enumerate() {
+            let got = reply(&client, index);
+            assert_eq!(String::from_utf8_lossy(&got), answer, "{query:?}");
+            assert!(!output.contains(query), "{query:?} reached the outer terminal");
+        }
+        Ok(())
+    }
+
+    #[test]
     fn the_outer_terminals_colours_answer_osc_10_and_11() -> TestResult {
         let namespace = Namespace::new()?;
         let answers = Answers {

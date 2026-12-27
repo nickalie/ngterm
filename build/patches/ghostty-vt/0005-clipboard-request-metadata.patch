@@ -5,14 +5,15 @@ No callback lifetime, parser, grant or acknowledgement logic changes.
 
 --- a/src/terminal/clipboard.zig
 +++ b/src/terminal/clipboard.zig
-@@ -1,4 +1,7 @@
+@@ -1,5 +1,8 @@
  const std = @import("std");
-+
+ 
 +/// The protocol that produced an external clipboard request.
 +pub const Origin = enum(c_int) { kitty = 0, osc52 = 1, osc1337 = 2 };
- 
++
  /// The clipboard destination for a write.
  pub const Location = enum(c_int) {
+     standard = 0,
 @@ -80,6 +83,8 @@
  /// Contents are borrowed and only valid for the duration of the callback.
  /// An empty contents slice clears the destination.
@@ -53,7 +54,7 @@ No callback lifetime, parser, grant or acknowledgement logic changes.
                  },
 --- a/src/terminal/stream.zig
 +++ b/src/terminal/stream.zig
-@@ -467,6 +467,7 @@
+@@ -523,6 +523,7 @@
      };
  
      pub const ClipboardContents = struct {
@@ -61,7 +62,7 @@ No callback lifetime, parser, grant or acknowledgement logic changes.
          kind: u8,
          data: []const u8,
          terminator: osc.Terminator,
-@@ -2874,6 +2875,7 @@
+@@ -3041,6 +3042,7 @@
  
                  .clipboard_contents => |clip| {
                      self.handler.vt(.clipboard_contents, .{
@@ -71,7 +72,7 @@ No callback lifetime, parser, grant or acknowledgement logic changes.
                          .terminator = clip.terminator,
 --- a/src/terminal/stream_terminal.zig
 +++ b/src/terminal/stream_terminal.zig
-@@ -789,6 +789,7 @@
+@@ -827,6 +827,7 @@
              .xtversion => self.reportXtversion(),
              .request_xt_checksum => self.reportXtChecksum(value),
              .clipboard_contents => self.clipboardContents(
@@ -79,7 +80,7 @@ No callback lifetime, parser, grant or acknowledgement logic changes.
                  value.kind,
                  value.data,
                  value.terminator,
-@@ -1007,6 +1008,7 @@
+@@ -1045,6 +1046,7 @@
  
      fn clipboardContents(
          self: *Handler,
@@ -87,7 +88,7 @@ No callback lifetime, parser, grant or acknowledgement logic changes.
          kind: u8,
          data: []const u8,
          terminator: osc.Terminator,
-@@ -1028,6 +1030,7 @@
+@@ -1066,6 +1068,7 @@
          // OSC 52 uses an empty payload to clear the selected clipboard.
          if (data.len == 0) {
              func(self, .{
@@ -95,7 +96,7 @@ No callback lifetime, parser, grant or acknowledgement logic changes.
                  .location = location,
                  .contents = &.{},
                  .name = "",
-@@ -1060,6 +1063,7 @@
+@@ -1098,6 +1101,7 @@
              .data = decoded,
          }};
          func(self, .{
@@ -103,7 +104,7 @@ No callback lifetime, parser, grant or acknowledgement logic changes.
              .location = location,
              .contents = &contents,
              .name = "",
-@@ -1278,6 +1282,8 @@
+@@ -1316,6 +1320,8 @@
              .name = meta.name,
              .granted = granted,
              .can_remember = pw.len > 0,
@@ -112,7 +113,7 @@ No callback lifetime, parser, grant or acknowledgement logic changes.
              .reply_ctx = &state,
              .reply_fn = &KittyClipboardReadState.reply,
          });
-@@ -1557,6 +1563,8 @@
+@@ -1595,6 +1601,8 @@
              .name = committed.name,
              .granted = granted,
              .can_remember = pw.len > 0,
@@ -132,7 +133,7 @@ No callback lifetime, parser, grant or acknowledgement logic changes.
  };
  
  /// The reply to a clipboard write request.
-@@ -165,6 +167,8 @@
+@@ -168,6 +170,8 @@
      /// Terminal-owned reply state; opaque to the embedder.
      ctx: *const anyopaque,
      reply: ClipboardReadReplyFn,
@@ -141,7 +142,7 @@ No callback lifetime, parser, grant or acknowledgement logic changes.
  };
  
  /// C function pointer type for replying to a clipboard read.
-@@ -514,6 +518,8 @@
+@@ -515,6 +519,8 @@
              .location = write.location,
              .contents = if (contents.len > 0) contents.ptr else null,
              .contents_len = contents.len,
@@ -150,7 +151,7 @@ No callback lifetime, parser, grant or acknowledgement logic changes.
              .name = .init(write.name),
              .granted = write.granted,
              .can_remember = write.can_remember,
-@@ -569,6 +575,8 @@
+@@ -570,6 +576,8 @@
              .mimes = if (mimes.len > 0) mimes.ptr else null,
              .mimes_len = mimes.len,
              .list = read.list,
@@ -161,7 +162,7 @@ No callback lifetime, parser, grant or acknowledgement logic changes.
              .can_remember = read.can_remember,
 --- a/include/ghostty/vt/terminal.h
 +++ b/include/ghostty/vt/terminal.h
-@@ -1020,6 +1020,12 @@
+@@ -830,6 +830,12 @@
    bool remember;
  } GhosttyClipboardWriteReply;
  
@@ -174,7 +175,7 @@ No callback lifetime, parser, grant or acknowledgement logic changes.
  typedef struct GhosttyClipboardWrite GhosttyClipboardWrite;
  
  /**
-@@ -1092,6 +1098,11 @@
+@@ -904,6 +910,11 @@
  
    /** Answer the write; see the struct documentation. */
    GhosttyClipboardWriteReplyFn reply;
@@ -186,7 +187,7 @@ No callback lifetime, parser, grant or acknowledgement logic changes.
  };
  
  /**
-@@ -1279,6 +1290,11 @@
+@@ -1095,6 +1106,11 @@
  
    /** Answer the read; see the struct documentation. */
    GhosttyClipboardReadReplyFn reply;

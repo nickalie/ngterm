@@ -63,12 +63,13 @@ impl RenderImages<'_> {
     ///
     /// # Errors
     ///
-    /// The library's error if any required geometry value cannot be read.
+    /// The library's error if any required geometry value cannot be read, [`Error::Unsupported`] for a layer this
+    /// binding does not know.
     pub fn next_image(&mut self) -> Result<Option<RenderImage>, Error> {
         // SAFETY: the iterator borrows its successful capture and is exclusively accessed here.
         while unsafe { ffi::ghostty_render_state_image_iterator_next(self.raw.as_ptr()) } {
-            let mut protocol = 0i32;
-            // SAFETY: the protocol output is a C enum (int); the iterator is on a live placement.
+            let mut protocol: ffi::GhosttyImageProtocol = 0;
+            // SAFETY: the protocol output is a `GhosttyImageProtocol`; the iterator is on a live placement.
             Error::check(unsafe {
                 ffi::ghostty_render_state_image_get(
                     self.raw.as_ptr(),
@@ -86,7 +87,7 @@ impl RenderImages<'_> {
 
     fn current(&self) -> Result<RenderImage, Error> {
         let mut image = RenderImage::default();
-        let mut layer = ffi::GHOSTTY_RENDER_STATE_IMAGE_LAYER_ABOVE_TEXT;
+        let mut layer: ffi::GhosttyImageLayer = ffi::GHOSTTY_IMAGE_LAYER_MAX_VALUE;
         let keys = [
             ffi::GHOSTTY_RENDER_STATE_IMAGE_DATA_IMAGE_ID,
             ffi::GHOSTTY_RENDER_STATE_IMAGE_DATA_IMAGE_GENERATION,
@@ -136,12 +137,17 @@ impl RenderImages<'_> {
                 std::ptr::null_mut(),
             )
         })?;
-        image.layer = match layer {
-            ffi::GHOSTTY_RENDER_STATE_IMAGE_LAYER_BELOW_BACKGROUND => KittyLayer::BelowBackground,
-            ffi::GHOSTTY_RENDER_STATE_IMAGE_LAYER_BELOW_TEXT => KittyLayer::BelowText,
-            _ => KittyLayer::AboveText,
-        };
+        image.layer = layer_from_raw(layer)?;
         Ok(image)
+    }
+}
+
+fn layer_from_raw(raw: ffi::GhosttyImageLayer) -> Result<KittyLayer, Error> {
+    match raw {
+        ffi::GHOSTTY_IMAGE_LAYER_BELOW_BACKGROUND => Ok(KittyLayer::BelowBackground),
+        ffi::GHOSTTY_IMAGE_LAYER_BELOW_TEXT => Ok(KittyLayer::BelowText),
+        ffi::GHOSTTY_IMAGE_LAYER_ABOVE_TEXT => Ok(KittyLayer::AboveText),
+        _ => Err(Error::Unsupported),
     }
 }
 

@@ -22,7 +22,7 @@ pub enum CellWidth {
 }
 
 bitflags! {
-    /// A cell's boolean text attributes (SGR).
+    /// A cell's boolean text attributes (SGR), with the bits of the library's `GHOSTTY_STYLE_FLAG_*`.
     #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Hash)]
     pub struct StyleFlags: u8 {
         const BOLD = 1;
@@ -67,29 +67,20 @@ pub struct Style {
     pub underline: Underline,
 }
 
-// `GhosttySgrUnderline` (`sgr.h`) is not among the bound type families; its values, mirrored.
-const SGR_UNDERLINE_SINGLE: i32 = 1;
-const SGR_UNDERLINE_DOUBLE: i32 = 2;
-const SGR_UNDERLINE_CURLY: i32 = 3;
-const SGR_UNDERLINE_DOTTED: i32 = 4;
-const SGR_UNDERLINE_DASHED: i32 = 5;
+// `GHOSTTY_STYLE_UNDERLINE_SHIFT` and its mask (`style.h`) have a cast that bindgen cannot bind, and
+// `GhosttySgrUnderline` (`sgr.h`) is not among the bound type families; their values, mirrored.
+const STYLE_UNDERLINE_SHIFT: u32 = 8;
+const STYLE_UNDERLINE_MASK: ffi::GhosttyStyleFlags = 0x7;
+const SGR_UNDERLINE_SINGLE: ffi::GhosttyStyleFlags = 1;
+const SGR_UNDERLINE_DOUBLE: ffi::GhosttyStyleFlags = 2;
+const SGR_UNDERLINE_CURLY: ffi::GhosttyStyleFlags = 3;
+const SGR_UNDERLINE_DOTTED: ffi::GhosttyStyleFlags = 4;
+const SGR_UNDERLINE_DASHED: ffi::GhosttyStyleFlags = 5;
 
 impl Style {
     pub(crate) fn from_raw(raw: &ffi::GhosttyStyle) -> Self {
-        let mut flags = StyleFlags::empty();
-        for (on, flag) in [
-            (raw.bold, StyleFlags::BOLD),
-            (raw.italic, StyleFlags::ITALIC),
-            (raw.faint, StyleFlags::FAINT),
-            (raw.blink, StyleFlags::BLINK),
-            (raw.inverse, StyleFlags::INVERSE),
-            (raw.invisible, StyleFlags::INVISIBLE),
-            (raw.strikethrough, StyleFlags::STRIKETHROUGH),
-            (raw.overline, StyleFlags::OVERLINE),
-        ] {
-            flags.set(flag, on);
-        }
-        let underline = match raw.underline {
+        let [attributes, _] = raw.flags.to_le_bytes();
+        let underline = match (raw.flags >> STYLE_UNDERLINE_SHIFT) & STYLE_UNDERLINE_MASK {
             SGR_UNDERLINE_SINGLE => Underline::Single,
             SGR_UNDERLINE_DOUBLE => Underline::Double,
             SGR_UNDERLINE_CURLY => Underline::Curly,
@@ -98,17 +89,17 @@ impl Style {
             _ => Underline::None,
         };
         Self {
-            foreground: style_color(&raw.fg_color),
-            background: style_color(&raw.bg_color),
-            underline_color: style_color(&raw.underline_color),
-            flags,
+            foreground: style_color(raw.fg_color),
+            background: style_color(raw.bg_color),
+            underline_color: style_color(raw.underline_color),
+            flags: StyleFlags::from_bits_retain(attributes),
             underline,
         }
     }
 }
 
-fn style_color(color: &ffi::GhosttyStyleColor) -> StyleColor {
-    match color.tag {
+fn style_color(color: ffi::GhosttyStyleColor) -> StyleColor {
+    match ffi::GhosttyStyleColorTag::from(color.tag) {
         // SAFETY: the tag says the union holds a palette index.
         ffi::GHOSTTY_STYLE_COLOR_PALETTE => StyleColor::Palette(unsafe { color.value.palette }),
         // SAFETY: the tag says the union holds an RGB value.
@@ -229,10 +220,9 @@ impl CellRef<'_> {
     /// The cell's style (the default style when it has none).
     #[must_use]
     pub fn style(&self) -> Style {
-        // SAFETY: an all-zero `GhosttyStyle` is a valid value (size 0, no colors, no flags), filled right below.
+        // SAFETY: an all-zero `GhosttyStyle` is a valid value (no colors, no flags).
         let mut raw: ffi::GhosttyStyle = unsafe { std::mem::zeroed() };
-        raw.size = std::mem::size_of::<ffi::GhosttyStyle>();
-        // SAFETY: `ROW_CELLS_DATA_STYLE` writes a sized `GhosttyStyle`; on failure the default stays.
+        // SAFETY: `ROW_CELLS_DATA_STYLE` writes a `GhosttyStyle`; on failure the default stays.
         let result = unsafe { self.get(ffi::GHOSTTY_RENDER_STATE_ROW_CELLS_DATA_STYLE, (&raw mut raw).cast()) };
         if result == ffi::GHOSTTY_SUCCESS {
             Style::from_raw(&raw)
@@ -350,6 +340,33 @@ mod tests {
         assert!(!plain.has_styling());
         assert_eq!(plain.style(), Style::default());
         assert_eq!((plain.foreground(), plain.background()), (None, None));
+    }
+
+    #[test]
+    fn each_attribute_is_captured_as_itself() {
+        let mut terminal = Terminal::new(8, 1).unwrap();
+        let attributes = [
+            (1, StyleFlags::BOLD),
+            (2, StyleFlags::FAINT),
+            (3, StyleFlags::ITALIC),
+            (5, StyleFlags::BLINK),
+            (7, StyleFlags::INVERSE),
+            (8, StyleFlags::INVISIBLE),
+            (9, StyleFlags::STRIKETHROUGH),
+            (53, StyleFlags::OVERLINE),
+        ];
+        for (sgr, _) in attributes {
+            terminal.vt_write(format!("\x1b[0;{sgr}mX").as_bytes());
+        }
+        let mut state = RenderState::new().unwrap();
+        state.update(&mut terminal).unwrap();
+        let mut rows = state.rows().unwrap();
+        let mut row = rows.next_row().unwrap();
+        let mut cells = row.cells().unwrap();
+        for (sgr, flags) in attributes {
+            let style = cells.next_cell().unwrap().unwrap().style();
+            assert_eq!((style.flags, style.underline), (flags, Underline::None), "SGR {sgr}");
+        }
     }
 
     #[test]

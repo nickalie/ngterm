@@ -105,11 +105,10 @@ impl Terminal {
             (ffi::GHOSTTY_TERMINAL_OPT_SCROLLBACK_MAX_BYTES, limits.max_bytes),
             (ffi::GHOSTTY_TERMINAL_OPT_SCROLLBACK_MAX_LINES, limits.max_lines),
         ] {
-            let value = limit
-                .as_ref()
-                .map_or(std::ptr::null(), |limit| std::ptr::from_ref(limit).cast());
-            // SAFETY: `self.raw` is live; both options take a `size_t *`, or null to remove the limit.
-            Error::check(unsafe { ffi::ghostty_terminal_set(self.raw.ptr(), option, value) })?;
+            // null is the library's default, for the bytes 10,000 of them: only the maximum is no limit
+            let value = limit.unwrap_or(usize::MAX);
+            // SAFETY: `self.raw` is live; both options read a `size_t` during the call.
+            Error::check(unsafe { ffi::ghostty_terminal_set(self.raw.ptr(), option, (&raw const value).cast()) })?;
         }
         Ok(())
     }
@@ -317,13 +316,13 @@ impl Terminal {
     ///
     /// The library's result when a value is refused.
     pub fn set_default_cursor(&mut self, style: CursorStyle, blink: bool) -> Result<(), Error> {
-        let style: ffi::GhosttyTerminalCursorStyle = match style {
-            CursorStyle::Bar => ffi::GHOSTTY_TERMINAL_CURSOR_STYLE_BAR,
-            CursorStyle::Block => ffi::GHOSTTY_TERMINAL_CURSOR_STYLE_BLOCK,
-            CursorStyle::Underline => ffi::GHOSTTY_TERMINAL_CURSOR_STYLE_UNDERLINE,
-            CursorStyle::BlockHollow => ffi::GHOSTTY_TERMINAL_CURSOR_STYLE_BLOCK_HOLLOW,
+        let style: ffi::GhosttyCursorStyle = match style {
+            CursorStyle::Bar => ffi::GHOSTTY_CURSOR_STYLE_BAR,
+            CursorStyle::Block => ffi::GHOSTTY_CURSOR_STYLE_BLOCK,
+            CursorStyle::Underline => ffi::GHOSTTY_CURSOR_STYLE_UNDERLINE,
+            CursorStyle::BlockHollow => ffi::GHOSTTY_CURSOR_STYLE_BLOCK_HOLLOW,
         };
-        // SAFETY: `self.raw` is live; `OPT_DEFAULT_CURSOR_STYLE` takes a `GhosttyTerminalCursorStyle *` read during the
+        // SAFETY: `self.raw` is live; `OPT_DEFAULT_CURSOR_STYLE` takes a `GhosttyCursorStyle *` read during the
         // call.
         let result = unsafe {
             ffi::ghostty_terminal_set(
@@ -531,29 +530,29 @@ impl Terminal {
     pub fn scroll_viewport(&mut self, scroll: Scroll) {
         let (tag, value) = match scroll {
             Scroll::Top => (
-                ffi::GHOSTTY_SCROLL_VIEWPORT_TOP,
+                ffi::GHOSTTY_TERMINAL_SCROLL_VIEWPORT_TOP,
                 ffi::GhosttyTerminalScrollViewportValue { delta: 0 },
             ),
             Scroll::Bottom => (
-                ffi::GHOSTTY_SCROLL_VIEWPORT_BOTTOM,
+                ffi::GHOSTTY_TERMINAL_SCROLL_VIEWPORT_BOTTOM,
                 ffi::GhosttyTerminalScrollViewportValue { delta: 0 },
             ),
             Scroll::Rows(delta) => (
-                ffi::GHOSTTY_SCROLL_VIEWPORT_DELTA,
+                ffi::GHOSTTY_TERMINAL_SCROLL_VIEWPORT_DELTA,
                 ffi::GhosttyTerminalScrollViewportValue { delta },
             ),
             Scroll::Prompts(delta) => (
-                ffi::GHOSTTY_SCROLL_VIEWPORT_DELTA_PROMPT,
+                ffi::GHOSTTY_TERMINAL_SCROLL_VIEWPORT_DELTA_PROMPT,
                 ffi::GhosttyTerminalScrollViewportValue { delta_prompt: delta },
             ),
             Scroll::Row(row) => (
-                ffi::GHOSTTY_SCROLL_VIEWPORT_ROW,
+                ffi::GHOSTTY_TERMINAL_SCROLL_VIEWPORT_ROW,
                 ffi::GhosttyTerminalScrollViewportValue { row },
             ),
         };
         let behavior = ffi::GhosttyTerminalScrollViewport { tag, value };
         // SAFETY: the terminal is live and `&mut self` serializes the call; the tag selects the union member set.
-        unsafe { ffi::ghostty_terminal_scroll_viewport(self.raw.ptr(), behavior) };
+        crate::expect_success(unsafe { ffi::ghostty_terminal_scroll_viewport(self.raw.ptr(), behavior) });
     }
 
     /// Allow or forbid loading Kitty images from files, from temporary files under `temp_dir` (`None` forbids) and
@@ -692,6 +691,19 @@ mod tests {
 
     /// The family emoji: man, ZWJ, woman, ZWJ, girl; one grapheme of width 2.
     const FAMILY: &[u8] = "\u{1F468}\u{200D}\u{1F469}\u{200D}\u{1F467}".as_bytes();
+
+    #[test]
+    fn a_prompt_scroll_stops_at_the_marked_rows() {
+        let mut terminal = Terminal::new(10, 3).unwrap();
+        for _ in 0..3 {
+            terminal.vt_write(b"\x1b]133;A\x07$ \x1b]133;B\x07ls\x1b]133;C\x07\r\none\r\ntwo\r\n");
+        }
+        assert_eq!(terminal.viewport_top(), 7);
+        for (delta, top) in [(-1, 6), (-2, 0), (1, 3)] {
+            terminal.scroll_viewport(Scroll::Prompts(delta));
+            assert_eq!(terminal.viewport_top(), top, "{delta} prompts");
+        }
+    }
 
     #[test]
     fn a_mode_default_holds_across_a_reset_and_a_plain_set_does_not() {

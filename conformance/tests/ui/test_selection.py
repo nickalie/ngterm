@@ -2,7 +2,8 @@
 program reads or fills (the `clipboard` fixture), and the bytes that the program in the terminal gets.
 
 The selections are Ghostty's at the libghostty-vt pin: a drag takes the cells it crosses, a double click the word (a
-dash is part of it), a triple click the line without its blank ends. The copies are the default chord's."""
+dash is part of it), a triple click the whole row, so its copy keeps the blanks before the text. The copies are the
+default chord's."""
 
 import sys
 
@@ -65,7 +66,7 @@ SELECTIONS = {
     "drag": (_drag_in_a_line, "beta-gamma"),
     "drag-over-lines": (_drag_over_two_lines, "delta\nepsilon"),
     "double-click": (_double_click, "beta-gamma"),
-    "triple-click": (_triple_click, LINE),
+    "triple-click": (_triple_click, " " * COL + LINE),
 }
 
 

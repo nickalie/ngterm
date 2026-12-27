@@ -64,6 +64,18 @@ pub const GHOSTTY_DA_DEVICE_TYPE_VT420: u32 = 41;
 pub const GHOSTTY_DA_DEVICE_TYPE_VT510: u32 = 61;
 pub const GHOSTTY_DA_DEVICE_TYPE_VT520: u32 = 64;
 pub const GHOSTTY_DA_DEVICE_TYPE_VT525: u32 = 65;
+pub const GHOSTTY_FORMATTER_EXTRA_PALETTE: u32 = 1;
+pub const GHOSTTY_FORMATTER_EXTRA_MODES: u32 = 2;
+pub const GHOSTTY_FORMATTER_EXTRA_SCROLLING_REGION: u32 = 4;
+pub const GHOSTTY_FORMATTER_EXTRA_TABSTOPS: u32 = 8;
+pub const GHOSTTY_FORMATTER_EXTRA_PWD: u32 = 16;
+pub const GHOSTTY_FORMATTER_EXTRA_KEYBOARD: u32 = 32;
+pub const GHOSTTY_FORMATTER_EXTRA_CURSOR: u32 = 64;
+pub const GHOSTTY_FORMATTER_EXTRA_STYLE: u32 = 128;
+pub const GHOSTTY_FORMATTER_EXTRA_HYPERLINK: u32 = 256;
+pub const GHOSTTY_FORMATTER_EXTRA_PROTECTION: u32 = 512;
+pub const GHOSTTY_FORMATTER_EXTRA_KITTY_KEYBOARD: u32 = 1024;
+pub const GHOSTTY_FORMATTER_EXTRA_CHARSETS: u32 = 2048;
 pub const GHOSTTY_MODS_SHIFT: u32 = 1;
 pub const GHOSTTY_MODS_CTRL: u32 = 2;
 pub const GHOSTTY_MODS_ALT: u32 = 4;
@@ -89,6 +101,7 @@ pub const GHOSTTY_NO_VALUE: GhosttyResult = -4;
 pub const GHOSTTY_IO_ERROR: GhosttyResult = -5;
 pub const GHOSTTY_LIMIT_EXCEEDED: GhosttyResult = -6;
 pub const GHOSTTY_REJECTED: GhosttyResult = -7;
+pub const GHOSTTY_UNSUPPORTED: GhosttyResult = -8;
 pub const GHOSTTY_RESULT_MAX_VALUE: GhosttyResult = 2147483647;
 pub type GhosttyResult = ::std::os::raw::c_int;
 #[repr(C)]
@@ -179,7 +192,18 @@ pub const GHOSTTY_FORMATTER_FORMAT_PLAIN: GhosttyFormatterFormat = 0;
 pub const GHOSTTY_FORMATTER_FORMAT_VT: GhosttyFormatterFormat = 1;
 pub const GHOSTTY_FORMATTER_FORMAT_HTML: GhosttyFormatterFormat = 2;
 pub const GHOSTTY_FORMATTER_FORMAT_MAX_VALUE: GhosttyFormatterFormat = 2147483647;
-pub type GhosttyFormatterFormat = ::std::os::raw::c_int;
+pub type GhosttyFormatterFormat = ::std::os::raw::c_uint;
+pub const GHOSTTY_CURSOR_STYLE_BAR: GhosttyCursorStyle = 0;
+pub const GHOSTTY_CURSOR_STYLE_BLOCK: GhosttyCursorStyle = 1;
+pub const GHOSTTY_CURSOR_STYLE_UNDERLINE: GhosttyCursorStyle = 2;
+pub const GHOSTTY_CURSOR_STYLE_BLOCK_HOLLOW: GhosttyCursorStyle = 3;
+pub const GHOSTTY_CURSOR_STYLE_MAX_VALUE: GhosttyCursorStyle = 2147483647;
+pub type GhosttyCursorStyle = ::std::os::raw::c_uint;
+pub const GHOSTTY_IMAGE_LAYER_BELOW_BACKGROUND: GhosttyImageLayer = 0;
+pub const GHOSTTY_IMAGE_LAYER_BELOW_TEXT: GhosttyImageLayer = 1;
+pub const GHOSTTY_IMAGE_LAYER_ABOVE_TEXT: GhosttyImageLayer = 2;
+pub const GHOSTTY_IMAGE_LAYER_MAX_VALUE: GhosttyImageLayer = 2147483647;
+pub type GhosttyImageLayer = ::std::os::raw::c_uint;
 #[repr(C)]
 #[derive(Debug, Copy, Clone)]
 pub struct GhosttyString {
@@ -234,56 +258,63 @@ const _: () = {
     ["Offset of field: GhosttyCodepoints::ptr"][::std::mem::offset_of!(GhosttyCodepoints, ptr) - 0usize];
     ["Offset of field: GhosttyCodepoints::len"][::std::mem::offset_of!(GhosttyCodepoints, len) - 8usize];
 };
+pub type GhosttyAllocatorAllocFn = ::std::option::Option<
+    unsafe extern "C" fn(
+        ctx: *mut ::std::os::raw::c_void,
+        len: usize,
+        alignment: u8,
+        ret_addr: usize,
+    ) -> *mut ::std::os::raw::c_void,
+>;
+pub type GhosttyAllocatorResizeFn = ::std::option::Option<
+    unsafe extern "C" fn(
+        ctx: *mut ::std::os::raw::c_void,
+        memory: *mut ::std::os::raw::c_void,
+        memory_len: usize,
+        alignment: u8,
+        new_len: usize,
+        ret_addr: usize,
+    ) -> bool,
+>;
+pub type GhosttyAllocatorRemapFn = ::std::option::Option<
+    unsafe extern "C" fn(
+        ctx: *mut ::std::os::raw::c_void,
+        memory: *mut ::std::os::raw::c_void,
+        memory_len: usize,
+        alignment: u8,
+        new_len: usize,
+        ret_addr: usize,
+    ) -> *mut ::std::os::raw::c_void,
+>;
+pub type GhosttyAllocatorFreeFn = ::std::option::Option<
+    unsafe extern "C" fn(
+        ctx: *mut ::std::os::raw::c_void,
+        memory: *mut ::std::os::raw::c_void,
+        memory_len: usize,
+        alignment: u8,
+        ret_addr: usize,
+    ),
+>;
 #[repr(C)]
 #[derive(Debug, Copy, Clone)]
 pub struct GhosttyAllocatorVtable {
-    pub alloc: ::std::option::Option<
-        unsafe extern "C" fn(
-            ctx: *mut ::std::os::raw::c_void,
-            len: usize,
-            alignment: u8,
-            ret_addr: usize,
-        ) -> *mut ::std::os::raw::c_void,
-    >,
-    pub resize: ::std::option::Option<
-        unsafe extern "C" fn(
-            ctx: *mut ::std::os::raw::c_void,
-            memory: *mut ::std::os::raw::c_void,
-            memory_len: usize,
-            alignment: u8,
-            new_len: usize,
-            ret_addr: usize,
-        ) -> bool,
-    >,
-    pub remap: ::std::option::Option<
-        unsafe extern "C" fn(
-            ctx: *mut ::std::os::raw::c_void,
-            memory: *mut ::std::os::raw::c_void,
-            memory_len: usize,
-            alignment: u8,
-            new_len: usize,
-            ret_addr: usize,
-        ) -> *mut ::std::os::raw::c_void,
-    >,
-    pub free: ::std::option::Option<
-        unsafe extern "C" fn(
-            ctx: *mut ::std::os::raw::c_void,
-            memory: *mut ::std::os::raw::c_void,
-            memory_len: usize,
-            alignment: u8,
-            ret_addr: usize,
-        ),
-    >,
+    pub alloc: GhosttyAllocatorAllocFn,
+    pub resize: GhosttyAllocatorResizeFn,
+    pub remap: GhosttyAllocatorRemapFn,
+    pub free: GhosttyAllocatorFreeFn,
+    pub reserved: [*mut ::std::os::raw::c_void; 4usize],
 }
 #[allow(clippy::unnecessary_operation, clippy::identity_op)]
 const _: () = {
-    ["Size of GhosttyAllocatorVtable"][::std::mem::size_of::<GhosttyAllocatorVtable>() - 32usize];
+    ["Size of GhosttyAllocatorVtable"][::std::mem::size_of::<GhosttyAllocatorVtable>() - 64usize];
     ["Alignment of GhosttyAllocatorVtable"][::std::mem::align_of::<GhosttyAllocatorVtable>() - 8usize];
     ["Offset of field: GhosttyAllocatorVtable::alloc"][::std::mem::offset_of!(GhosttyAllocatorVtable, alloc) - 0usize];
     ["Offset of field: GhosttyAllocatorVtable::resize"]
         [::std::mem::offset_of!(GhosttyAllocatorVtable, resize) - 8usize];
     ["Offset of field: GhosttyAllocatorVtable::remap"][::std::mem::offset_of!(GhosttyAllocatorVtable, remap) - 16usize];
     ["Offset of field: GhosttyAllocatorVtable::free"][::std::mem::offset_of!(GhosttyAllocatorVtable, free) - 24usize];
+    ["Offset of field: GhosttyAllocatorVtable::reserved"]
+        [::std::mem::offset_of!(GhosttyAllocatorVtable, reserved) - 32usize];
 };
 #[repr(C)]
 #[derive(Debug, Copy, Clone)]
@@ -309,7 +340,7 @@ pub const GHOSTTY_OPTIMIZE_RELEASE_SAFE: GhosttyOptimizeMode = 1;
 pub const GHOSTTY_OPTIMIZE_RELEASE_SMALL: GhosttyOptimizeMode = 2;
 pub const GHOSTTY_OPTIMIZE_RELEASE_FAST: GhosttyOptimizeMode = 3;
 pub const GHOSTTY_OPTIMIZE_MODE_MAX_VALUE: GhosttyOptimizeMode = 2147483647;
-pub type GhosttyOptimizeMode = ::std::os::raw::c_int;
+pub type GhosttyOptimizeMode = ::std::os::raw::c_uint;
 pub const GHOSTTY_BUILD_INFO_INVALID: GhosttyBuildInfo = 0;
 pub const GHOSTTY_BUILD_INFO_SIMD: GhosttyBuildInfo = 1;
 pub const GHOSTTY_BUILD_INFO_KITTY_GRAPHICS: GhosttyBuildInfo = 2;
@@ -321,8 +352,17 @@ pub const GHOSTTY_BUILD_INFO_VERSION_MINOR: GhosttyBuildInfo = 7;
 pub const GHOSTTY_BUILD_INFO_VERSION_PATCH: GhosttyBuildInfo = 8;
 pub const GHOSTTY_BUILD_INFO_VERSION_PRE: GhosttyBuildInfo = 9;
 pub const GHOSTTY_BUILD_INFO_VERSION_BUILD: GhosttyBuildInfo = 10;
+pub const GHOSTTY_BUILD_INFO_FEATURE_SNAPSHOT: GhosttyBuildInfo = 11;
+pub const GHOSTTY_BUILD_INFO_FEATURE_FORMATTER: GhosttyBuildInfo = 12;
+pub const GHOSTTY_BUILD_INFO_FEATURE_SELECTION: GhosttyBuildInfo = 13;
+pub const GHOSTTY_BUILD_INFO_FEATURE_SEARCH: GhosttyBuildInfo = 14;
+pub const GHOSTTY_BUILD_INFO_FEATURE_RENDER_STATE: GhosttyBuildInfo = 15;
+pub const GHOSTTY_BUILD_INFO_FEATURE_INPUT_ENCODE: GhosttyBuildInfo = 16;
+pub const GHOSTTY_BUILD_INFO_FEATURE_COLOR: GhosttyBuildInfo = 17;
+pub const GHOSTTY_BUILD_INFO_FEATURE_GRID_INTROSPECTION: GhosttyBuildInfo = 18;
+pub const GHOSTTY_BUILD_INFO_FEATURE_GLYPH_PROTOCOL: GhosttyBuildInfo = 19;
 pub const GHOSTTY_BUILD_INFO_MAX_VALUE: GhosttyBuildInfo = 2147483647;
-pub type GhosttyBuildInfo = ::std::os::raw::c_int;
+pub type GhosttyBuildInfo = ::std::os::raw::c_uint;
 unsafe extern "C" {
     pub fn ghostty_build_info(data: GhosttyBuildInfo, out: *mut ::std::os::raw::c_void) -> GhosttyResult;
 }
@@ -369,7 +409,7 @@ const _: () = {
 pub const GHOSTTY_COLOR_SCHEME_LIGHT: GhosttyColorScheme = 0;
 pub const GHOSTTY_COLOR_SCHEME_DARK: GhosttyColorScheme = 1;
 pub const GHOSTTY_COLOR_SCHEME_MAX_VALUE: GhosttyColorScheme = 2147483647;
-pub type GhosttyColorScheme = ::std::os::raw::c_int;
+pub type GhosttyColorScheme = ::std::os::raw::c_uint;
 #[repr(C)]
 #[derive(Debug, Copy, Clone)]
 pub struct GhosttyDeviceAttributesPrimary {
@@ -441,11 +481,11 @@ const _: () = {
 pub const GHOSTTY_FOCUS_GAINED: GhosttyFocusEvent = 0;
 pub const GHOSTTY_FOCUS_LOST: GhosttyFocusEvent = 1;
 pub const GHOSTTY_FOCUS_MAX_VALUE: GhosttyFocusEvent = 2147483647;
-pub type GhosttyFocusEvent = ::std::os::raw::c_int;
+pub type GhosttyFocusEvent = ::std::os::raw::c_uint;
 unsafe extern "C" {
     pub fn ghostty_focus_encode(
         event: GhosttyFocusEvent,
-        buf: *mut ::std::os::raw::c_char,
+        buf: *mut u8,
         buf_len: usize,
         out_written: *mut usize,
     ) -> GhosttyResult;
@@ -523,18 +563,18 @@ pub const GHOSTTY_CELL_CONTENT_CODEPOINT_GRAPHEME: GhosttyCellContentTag = 1;
 pub const GHOSTTY_CELL_CONTENT_BG_COLOR_PALETTE: GhosttyCellContentTag = 2;
 pub const GHOSTTY_CELL_CONTENT_BG_COLOR_RGB: GhosttyCellContentTag = 3;
 pub const GHOSTTY_CELL_CONTENT_TAG_MAX_VALUE: GhosttyCellContentTag = 2147483647;
-pub type GhosttyCellContentTag = ::std::os::raw::c_int;
+pub type GhosttyCellContentTag = ::std::os::raw::c_uint;
 pub const GHOSTTY_CELL_WIDE_NARROW: GhosttyCellWide = 0;
 pub const GHOSTTY_CELL_WIDE_WIDE: GhosttyCellWide = 1;
 pub const GHOSTTY_CELL_WIDE_SPACER_TAIL: GhosttyCellWide = 2;
 pub const GHOSTTY_CELL_WIDE_SPACER_HEAD: GhosttyCellWide = 3;
 pub const GHOSTTY_CELL_WIDE_MAX_VALUE: GhosttyCellWide = 2147483647;
-pub type GhosttyCellWide = ::std::os::raw::c_int;
+pub type GhosttyCellWide = ::std::os::raw::c_uint;
 pub const GHOSTTY_CELL_SEMANTIC_OUTPUT: GhosttyCellSemanticContent = 0;
 pub const GHOSTTY_CELL_SEMANTIC_INPUT: GhosttyCellSemanticContent = 1;
 pub const GHOSTTY_CELL_SEMANTIC_PROMPT: GhosttyCellSemanticContent = 2;
 pub const GHOSTTY_CELL_SEMANTIC_MAX_VALUE: GhosttyCellSemanticContent = 2147483647;
-pub type GhosttyCellSemanticContent = ::std::os::raw::c_int;
+pub type GhosttyCellSemanticContent = ::std::os::raw::c_uint;
 pub const GHOSTTY_CELL_DATA_INVALID: GhosttyCellData = 0;
 pub const GHOSTTY_CELL_DATA_CODEPOINT: GhosttyCellData = 1;
 pub const GHOSTTY_CELL_DATA_CONTENT_TAG: GhosttyCellData = 2;
@@ -548,12 +588,12 @@ pub const GHOSTTY_CELL_DATA_SEMANTIC_CONTENT: GhosttyCellData = 9;
 pub const GHOSTTY_CELL_DATA_COLOR_PALETTE: GhosttyCellData = 10;
 pub const GHOSTTY_CELL_DATA_COLOR_RGB: GhosttyCellData = 11;
 pub const GHOSTTY_CELL_DATA_MAX_VALUE: GhosttyCellData = 2147483647;
-pub type GhosttyCellData = ::std::os::raw::c_int;
+pub type GhosttyCellData = ::std::os::raw::c_uint;
 pub const GHOSTTY_ROW_SEMANTIC_NONE: GhosttyRowSemanticPrompt = 0;
 pub const GHOSTTY_ROW_SEMANTIC_PROMPT: GhosttyRowSemanticPrompt = 1;
 pub const GHOSTTY_ROW_SEMANTIC_PROMPT_CONTINUATION: GhosttyRowSemanticPrompt = 2;
 pub const GHOSTTY_ROW_SEMANTIC_MAX_VALUE: GhosttyRowSemanticPrompt = 2147483647;
-pub type GhosttyRowSemanticPrompt = ::std::os::raw::c_int;
+pub type GhosttyRowSemanticPrompt = ::std::os::raw::c_uint;
 pub const GHOSTTY_ROW_DATA_INVALID: GhosttyRowData = 0;
 pub const GHOSTTY_ROW_DATA_WRAP: GhosttyRowData = 1;
 pub const GHOSTTY_ROW_DATA_WRAP_CONTINUATION: GhosttyRowData = 2;
@@ -564,7 +604,7 @@ pub const GHOSTTY_ROW_DATA_SEMANTIC_PROMPT: GhosttyRowData = 6;
 pub const GHOSTTY_ROW_DATA_KITTY_VIRTUAL_PLACEHOLDER: GhosttyRowData = 7;
 pub const GHOSTTY_ROW_DATA_DIRTY: GhosttyRowData = 8;
 pub const GHOSTTY_ROW_DATA_MAX_VALUE: GhosttyRowData = 2147483647;
-pub type GhosttyRowData = ::std::os::raw::c_int;
+pub type GhosttyRowData = ::std::os::raw::c_uint;
 unsafe extern "C" {
     pub fn ghostty_cell_get(
         cell: GhosttyCell,
@@ -598,71 +638,53 @@ pub const GHOSTTY_STYLE_COLOR_NONE: GhosttyStyleColorTag = 0;
 pub const GHOSTTY_STYLE_COLOR_PALETTE: GhosttyStyleColorTag = 1;
 pub const GHOSTTY_STYLE_COLOR_RGB: GhosttyStyleColorTag = 2;
 pub const GHOSTTY_STYLE_COLOR_TAG_MAX_VALUE: GhosttyStyleColorTag = 2147483647;
-pub type GhosttyStyleColorTag = ::std::os::raw::c_int;
+pub type GhosttyStyleColorTag = ::std::os::raw::c_uint;
 #[repr(C)]
 #[derive(Copy, Clone)]
 pub union GhosttyStyleColorValue {
     pub palette: GhosttyColorPaletteIndex,
     pub rgb: GhosttyColorRgb,
-    pub _padding: u64,
 }
 #[allow(clippy::unnecessary_operation, clippy::identity_op)]
 const _: () = {
-    ["Size of GhosttyStyleColorValue"][::std::mem::size_of::<GhosttyStyleColorValue>() - 8usize];
-    ["Alignment of GhosttyStyleColorValue"][::std::mem::align_of::<GhosttyStyleColorValue>() - 8usize];
+    ["Size of GhosttyStyleColorValue"][::std::mem::size_of::<GhosttyStyleColorValue>() - 3usize];
+    ["Alignment of GhosttyStyleColorValue"][::std::mem::align_of::<GhosttyStyleColorValue>() - 1usize];
     ["Offset of field: GhosttyStyleColorValue::palette"]
         [::std::mem::offset_of!(GhosttyStyleColorValue, palette) - 0usize];
     ["Offset of field: GhosttyStyleColorValue::rgb"][::std::mem::offset_of!(GhosttyStyleColorValue, rgb) - 0usize];
-    ["Offset of field: GhosttyStyleColorValue::_padding"]
-        [::std::mem::offset_of!(GhosttyStyleColorValue, _padding) - 0usize];
 };
 #[repr(C)]
 #[derive(Copy, Clone)]
 pub struct GhosttyStyleColor {
-    pub tag: GhosttyStyleColorTag,
+    pub tag: u8,
     pub value: GhosttyStyleColorValue,
 }
 #[allow(clippy::unnecessary_operation, clippy::identity_op)]
 const _: () = {
-    ["Size of GhosttyStyleColor"][::std::mem::size_of::<GhosttyStyleColor>() - 16usize];
-    ["Alignment of GhosttyStyleColor"][::std::mem::align_of::<GhosttyStyleColor>() - 8usize];
+    ["Size of GhosttyStyleColor"][::std::mem::size_of::<GhosttyStyleColor>() - 4usize];
+    ["Alignment of GhosttyStyleColor"][::std::mem::align_of::<GhosttyStyleColor>() - 1usize];
     ["Offset of field: GhosttyStyleColor::tag"][::std::mem::offset_of!(GhosttyStyleColor, tag) - 0usize];
-    ["Offset of field: GhosttyStyleColor::value"][::std::mem::offset_of!(GhosttyStyleColor, value) - 8usize];
+    ["Offset of field: GhosttyStyleColor::value"][::std::mem::offset_of!(GhosttyStyleColor, value) - 1usize];
 };
+pub type GhosttyStyleFlags = u16;
 #[repr(C)]
 #[derive(Copy, Clone)]
 pub struct GhosttyStyle {
-    pub size: usize,
     pub fg_color: GhosttyStyleColor,
     pub bg_color: GhosttyStyleColor,
     pub underline_color: GhosttyStyleColor,
-    pub bold: bool,
-    pub italic: bool,
-    pub faint: bool,
-    pub blink: bool,
-    pub inverse: bool,
-    pub invisible: bool,
-    pub strikethrough: bool,
-    pub overline: bool,
-    pub underline: ::std::os::raw::c_int,
+    pub flags: GhosttyStyleFlags,
+    pub reserved: u16,
 }
 #[allow(clippy::unnecessary_operation, clippy::identity_op)]
 const _: () = {
-    ["Size of GhosttyStyle"][::std::mem::size_of::<GhosttyStyle>() - 72usize];
-    ["Alignment of GhosttyStyle"][::std::mem::align_of::<GhosttyStyle>() - 8usize];
-    ["Offset of field: GhosttyStyle::size"][::std::mem::offset_of!(GhosttyStyle, size) - 0usize];
-    ["Offset of field: GhosttyStyle::fg_color"][::std::mem::offset_of!(GhosttyStyle, fg_color) - 8usize];
-    ["Offset of field: GhosttyStyle::bg_color"][::std::mem::offset_of!(GhosttyStyle, bg_color) - 24usize];
-    ["Offset of field: GhosttyStyle::underline_color"][::std::mem::offset_of!(GhosttyStyle, underline_color) - 40usize];
-    ["Offset of field: GhosttyStyle::bold"][::std::mem::offset_of!(GhosttyStyle, bold) - 56usize];
-    ["Offset of field: GhosttyStyle::italic"][::std::mem::offset_of!(GhosttyStyle, italic) - 57usize];
-    ["Offset of field: GhosttyStyle::faint"][::std::mem::offset_of!(GhosttyStyle, faint) - 58usize];
-    ["Offset of field: GhosttyStyle::blink"][::std::mem::offset_of!(GhosttyStyle, blink) - 59usize];
-    ["Offset of field: GhosttyStyle::inverse"][::std::mem::offset_of!(GhosttyStyle, inverse) - 60usize];
-    ["Offset of field: GhosttyStyle::invisible"][::std::mem::offset_of!(GhosttyStyle, invisible) - 61usize];
-    ["Offset of field: GhosttyStyle::strikethrough"][::std::mem::offset_of!(GhosttyStyle, strikethrough) - 62usize];
-    ["Offset of field: GhosttyStyle::overline"][::std::mem::offset_of!(GhosttyStyle, overline) - 63usize];
-    ["Offset of field: GhosttyStyle::underline"][::std::mem::offset_of!(GhosttyStyle, underline) - 64usize];
+    ["Size of GhosttyStyle"][::std::mem::size_of::<GhosttyStyle>() - 16usize];
+    ["Alignment of GhosttyStyle"][::std::mem::align_of::<GhosttyStyle>() - 2usize];
+    ["Offset of field: GhosttyStyle::fg_color"][::std::mem::offset_of!(GhosttyStyle, fg_color) - 0usize];
+    ["Offset of field: GhosttyStyle::bg_color"][::std::mem::offset_of!(GhosttyStyle, bg_color) - 4usize];
+    ["Offset of field: GhosttyStyle::underline_color"][::std::mem::offset_of!(GhosttyStyle, underline_color) - 8usize];
+    ["Offset of field: GhosttyStyle::flags"][::std::mem::offset_of!(GhosttyStyle, flags) - 12usize];
+    ["Offset of field: GhosttyStyle::reserved"][::std::mem::offset_of!(GhosttyStyle, reserved) - 14usize];
 };
 unsafe extern "C" {
     pub fn ghostty_style_default(style: *mut GhosttyStyle);
@@ -670,19 +692,17 @@ unsafe extern "C" {
 #[repr(C)]
 #[derive(Debug, Copy, Clone)]
 pub struct GhosttyGridRef {
-    pub size: usize,
     pub node: *mut ::std::os::raw::c_void,
     pub x: u16,
     pub y: u16,
 }
 #[allow(clippy::unnecessary_operation, clippy::identity_op)]
 const _: () = {
-    ["Size of GhosttyGridRef"][::std::mem::size_of::<GhosttyGridRef>() - 24usize];
+    ["Size of GhosttyGridRef"][::std::mem::size_of::<GhosttyGridRef>() - 16usize];
     ["Alignment of GhosttyGridRef"][::std::mem::align_of::<GhosttyGridRef>() - 8usize];
-    ["Offset of field: GhosttyGridRef::size"][::std::mem::offset_of!(GhosttyGridRef, size) - 0usize];
-    ["Offset of field: GhosttyGridRef::node"][::std::mem::offset_of!(GhosttyGridRef, node) - 8usize];
-    ["Offset of field: GhosttyGridRef::x"][::std::mem::offset_of!(GhosttyGridRef, x) - 16usize];
-    ["Offset of field: GhosttyGridRef::y"][::std::mem::offset_of!(GhosttyGridRef, y) - 18usize];
+    ["Offset of field: GhosttyGridRef::node"][::std::mem::offset_of!(GhosttyGridRef, node) - 0usize];
+    ["Offset of field: GhosttyGridRef::x"][::std::mem::offset_of!(GhosttyGridRef, x) - 8usize];
+    ["Offset of field: GhosttyGridRef::y"][::std::mem::offset_of!(GhosttyGridRef, y) - 10usize];
 };
 unsafe extern "C" {
     pub fn ghostty_grid_ref_cell(ref_: *const GhosttyGridRef, out_cell: *mut GhosttyCell) -> GhosttyResult;
@@ -695,7 +715,7 @@ unsafe extern "C" {
         ref_: *const GhosttyGridRef,
         buf: *mut u32,
         buf_len: usize,
-        out_len: *mut usize,
+        out_written: *mut usize,
     ) -> GhosttyResult;
 }
 unsafe extern "C" {
@@ -703,7 +723,7 @@ unsafe extern "C" {
         ref_: *const GhosttyGridRef,
         buf: *mut u8,
         buf_len: usize,
-        out_len: *mut usize,
+        out_written: *mut usize,
     ) -> GhosttyResult;
 }
 unsafe extern "C" {
@@ -727,7 +747,7 @@ pub const GHOSTTY_POINT_TAG_VIEWPORT: GhosttyPointTag = 1;
 pub const GHOSTTY_POINT_TAG_SCREEN: GhosttyPointTag = 2;
 pub const GHOSTTY_POINT_TAG_HISTORY: GhosttyPointTag = 3;
 pub const GHOSTTY_POINT_TAG_MAX_VALUE: GhosttyPointTag = 2147483647;
-pub type GhosttyPointTag = ::std::os::raw::c_int;
+pub type GhosttyPointTag = ::std::os::raw::c_uint;
 #[repr(C)]
 #[derive(Copy, Clone)]
 pub union GhosttyPointValue {
@@ -769,19 +789,17 @@ pub type GhosttySelectionGestureEvent = *mut GhosttySelectionGestureEventImpl;
 #[repr(C)]
 #[derive(Debug, Copy, Clone)]
 pub struct GhosttySelection {
-    pub size: usize,
     pub start: GhosttyGridRef,
     pub end: GhosttyGridRef,
     pub rectangle: bool,
 }
 #[allow(clippy::unnecessary_operation, clippy::identity_op)]
 const _: () = {
-    ["Size of GhosttySelection"][::std::mem::size_of::<GhosttySelection>() - 64usize];
+    ["Size of GhosttySelection"][::std::mem::size_of::<GhosttySelection>() - 40usize];
     ["Alignment of GhosttySelection"][::std::mem::align_of::<GhosttySelection>() - 8usize];
-    ["Offset of field: GhosttySelection::size"][::std::mem::offset_of!(GhosttySelection, size) - 0usize];
-    ["Offset of field: GhosttySelection::start"][::std::mem::offset_of!(GhosttySelection, start) - 8usize];
-    ["Offset of field: GhosttySelection::end"][::std::mem::offset_of!(GhosttySelection, end) - 32usize];
-    ["Offset of field: GhosttySelection::rectangle"][::std::mem::offset_of!(GhosttySelection, rectangle) - 56usize];
+    ["Offset of field: GhosttySelection::start"][::std::mem::offset_of!(GhosttySelection, start) - 0usize];
+    ["Offset of field: GhosttySelection::end"][::std::mem::offset_of!(GhosttySelection, end) - 16usize];
+    ["Offset of field: GhosttySelection::rectangle"][::std::mem::offset_of!(GhosttySelection, rectangle) - 32usize];
 };
 #[repr(C)]
 #[derive(Debug, Copy, Clone)]
@@ -808,7 +826,7 @@ pub struct GhosttyTerminalSelectWordOptions {
 }
 #[allow(clippy::unnecessary_operation, clippy::identity_op)]
 const _: () = {
-    ["Size of GhosttyTerminalSelectWordOptions"][::std::mem::size_of::<GhosttyTerminalSelectWordOptions>() - 48usize];
+    ["Size of GhosttyTerminalSelectWordOptions"][::std::mem::size_of::<GhosttyTerminalSelectWordOptions>() - 40usize];
     ["Alignment of GhosttyTerminalSelectWordOptions"]
         [::std::mem::align_of::<GhosttyTerminalSelectWordOptions>() - 8usize];
     ["Offset of field: GhosttyTerminalSelectWordOptions::size"]
@@ -816,9 +834,9 @@ const _: () = {
     ["Offset of field: GhosttyTerminalSelectWordOptions::ref_"]
         [::std::mem::offset_of!(GhosttyTerminalSelectWordOptions, ref_) - 8usize];
     ["Offset of field: GhosttyTerminalSelectWordOptions::boundary_codepoints"]
-        [::std::mem::offset_of!(GhosttyTerminalSelectWordOptions, boundary_codepoints) - 32usize];
+        [::std::mem::offset_of!(GhosttyTerminalSelectWordOptions, boundary_codepoints) - 24usize];
     ["Offset of field: GhosttyTerminalSelectWordOptions::boundary_codepoints_len"]
-        [::std::mem::offset_of!(GhosttyTerminalSelectWordOptions, boundary_codepoints_len) - 40usize];
+        [::std::mem::offset_of!(GhosttyTerminalSelectWordOptions, boundary_codepoints_len) - 32usize];
 };
 #[repr(C)]
 #[derive(Debug, Copy, Clone)]
@@ -832,7 +850,7 @@ pub struct GhosttyTerminalSelectWordBetweenOptions {
 #[allow(clippy::unnecessary_operation, clippy::identity_op)]
 const _: () = {
     ["Size of GhosttyTerminalSelectWordBetweenOptions"]
-        [::std::mem::size_of::<GhosttyTerminalSelectWordBetweenOptions>() - 72usize];
+        [::std::mem::size_of::<GhosttyTerminalSelectWordBetweenOptions>() - 56usize];
     ["Alignment of GhosttyTerminalSelectWordBetweenOptions"]
         [::std::mem::align_of::<GhosttyTerminalSelectWordBetweenOptions>() - 8usize];
     ["Offset of field: GhosttyTerminalSelectWordBetweenOptions::size"]
@@ -840,11 +858,11 @@ const _: () = {
     ["Offset of field: GhosttyTerminalSelectWordBetweenOptions::start"]
         [::std::mem::offset_of!(GhosttyTerminalSelectWordBetweenOptions, start) - 8usize];
     ["Offset of field: GhosttyTerminalSelectWordBetweenOptions::end"]
-        [::std::mem::offset_of!(GhosttyTerminalSelectWordBetweenOptions, end) - 32usize];
+        [::std::mem::offset_of!(GhosttyTerminalSelectWordBetweenOptions, end) - 24usize];
     ["Offset of field: GhosttyTerminalSelectWordBetweenOptions::boundary_codepoints"]
-        [::std::mem::offset_of!(GhosttyTerminalSelectWordBetweenOptions, boundary_codepoints) - 56usize];
+        [::std::mem::offset_of!(GhosttyTerminalSelectWordBetweenOptions, boundary_codepoints) - 40usize];
     ["Offset of field: GhosttyTerminalSelectWordBetweenOptions::boundary_codepoints_len"]
-        [::std::mem::offset_of!(GhosttyTerminalSelectWordBetweenOptions, boundary_codepoints_len) - 64usize];
+        [::std::mem::offset_of!(GhosttyTerminalSelectWordBetweenOptions, boundary_codepoints_len) - 48usize];
 };
 #[repr(C)]
 #[derive(Debug, Copy, Clone)]
@@ -857,7 +875,7 @@ pub struct GhosttyTerminalSelectLineOptions {
 }
 #[allow(clippy::unnecessary_operation, clippy::identity_op)]
 const _: () = {
-    ["Size of GhosttyTerminalSelectLineOptions"][::std::mem::size_of::<GhosttyTerminalSelectLineOptions>() - 56usize];
+    ["Size of GhosttyTerminalSelectLineOptions"][::std::mem::size_of::<GhosttyTerminalSelectLineOptions>() - 48usize];
     ["Alignment of GhosttyTerminalSelectLineOptions"]
         [::std::mem::align_of::<GhosttyTerminalSelectLineOptions>() - 8usize];
     ["Offset of field: GhosttyTerminalSelectLineOptions::size"]
@@ -865,44 +883,18 @@ const _: () = {
     ["Offset of field: GhosttyTerminalSelectLineOptions::ref_"]
         [::std::mem::offset_of!(GhosttyTerminalSelectLineOptions, ref_) - 8usize];
     ["Offset of field: GhosttyTerminalSelectLineOptions::whitespace"]
-        [::std::mem::offset_of!(GhosttyTerminalSelectLineOptions, whitespace) - 32usize];
+        [::std::mem::offset_of!(GhosttyTerminalSelectLineOptions, whitespace) - 24usize];
     ["Offset of field: GhosttyTerminalSelectLineOptions::whitespace_len"]
-        [::std::mem::offset_of!(GhosttyTerminalSelectLineOptions, whitespace_len) - 40usize];
+        [::std::mem::offset_of!(GhosttyTerminalSelectLineOptions, whitespace_len) - 32usize];
     ["Offset of field: GhosttyTerminalSelectLineOptions::semantic_prompt_boundary"]
-        [::std::mem::offset_of!(GhosttyTerminalSelectLineOptions, semantic_prompt_boundary) - 48usize];
-};
-#[repr(C)]
-#[derive(Debug, Copy, Clone)]
-pub struct GhosttyTerminalSelectionFormatOptions {
-    pub size: usize,
-    pub emit: GhosttyFormatterFormat,
-    pub unwrap: bool,
-    pub trim: bool,
-    pub selection: *const GhosttySelection,
-}
-#[allow(clippy::unnecessary_operation, clippy::identity_op)]
-const _: () = {
-    ["Size of GhosttyTerminalSelectionFormatOptions"]
-        [::std::mem::size_of::<GhosttyTerminalSelectionFormatOptions>() - 24usize];
-    ["Alignment of GhosttyTerminalSelectionFormatOptions"]
-        [::std::mem::align_of::<GhosttyTerminalSelectionFormatOptions>() - 8usize];
-    ["Offset of field: GhosttyTerminalSelectionFormatOptions::size"]
-        [::std::mem::offset_of!(GhosttyTerminalSelectionFormatOptions, size) - 0usize];
-    ["Offset of field: GhosttyTerminalSelectionFormatOptions::emit"]
-        [::std::mem::offset_of!(GhosttyTerminalSelectionFormatOptions, emit) - 8usize];
-    ["Offset of field: GhosttyTerminalSelectionFormatOptions::unwrap"]
-        [::std::mem::offset_of!(GhosttyTerminalSelectionFormatOptions, unwrap) - 12usize];
-    ["Offset of field: GhosttyTerminalSelectionFormatOptions::trim"]
-        [::std::mem::offset_of!(GhosttyTerminalSelectionFormatOptions, trim) - 13usize];
-    ["Offset of field: GhosttyTerminalSelectionFormatOptions::selection"]
-        [::std::mem::offset_of!(GhosttyTerminalSelectionFormatOptions, selection) - 16usize];
+        [::std::mem::offset_of!(GhosttyTerminalSelectLineOptions, semantic_prompt_boundary) - 40usize];
 };
 pub const GHOSTTY_SELECTION_ORDER_FORWARD: GhosttySelectionOrder = 0;
 pub const GHOSTTY_SELECTION_ORDER_REVERSE: GhosttySelectionOrder = 1;
 pub const GHOSTTY_SELECTION_ORDER_MIRRORED_FORWARD: GhosttySelectionOrder = 2;
 pub const GHOSTTY_SELECTION_ORDER_MIRRORED_REVERSE: GhosttySelectionOrder = 3;
 pub const GHOSTTY_SELECTION_ORDER_MAX_VALUE: GhosttySelectionOrder = 2147483647;
-pub type GhosttySelectionOrder = ::std::os::raw::c_int;
+pub type GhosttySelectionOrder = ::std::os::raw::c_uint;
 pub const GHOSTTY_SELECTION_ADJUST_LEFT: GhosttySelectionAdjust = 0;
 pub const GHOSTTY_SELECTION_ADJUST_RIGHT: GhosttySelectionAdjust = 1;
 pub const GHOSTTY_SELECTION_ADJUST_UP: GhosttySelectionAdjust = 2;
@@ -914,13 +906,13 @@ pub const GHOSTTY_SELECTION_ADJUST_PAGE_DOWN: GhosttySelectionAdjust = 7;
 pub const GHOSTTY_SELECTION_ADJUST_BEGINNING_OF_LINE: GhosttySelectionAdjust = 8;
 pub const GHOSTTY_SELECTION_ADJUST_END_OF_LINE: GhosttySelectionAdjust = 9;
 pub const GHOSTTY_SELECTION_ADJUST_MAX_VALUE: GhosttySelectionAdjust = 2147483647;
-pub type GhosttySelectionAdjust = ::std::os::raw::c_int;
+pub type GhosttySelectionAdjust = ::std::os::raw::c_uint;
 pub const GHOSTTY_SELECTION_GESTURE_BEHAVIOR_CELL: GhosttySelectionGestureBehavior = 0;
 pub const GHOSTTY_SELECTION_GESTURE_BEHAVIOR_WORD: GhosttySelectionGestureBehavior = 1;
 pub const GHOSTTY_SELECTION_GESTURE_BEHAVIOR_LINE: GhosttySelectionGestureBehavior = 2;
 pub const GHOSTTY_SELECTION_GESTURE_BEHAVIOR_OUTPUT: GhosttySelectionGestureBehavior = 3;
 pub const GHOSTTY_SELECTION_GESTURE_BEHAVIOR_MAX_VALUE: GhosttySelectionGestureBehavior = 2147483647;
-pub type GhosttySelectionGestureBehavior = ::std::os::raw::c_int;
+pub type GhosttySelectionGestureBehavior = ::std::os::raw::c_uint;
 #[repr(C)]
 #[derive(Debug, Copy, Clone)]
 pub struct GhosttySelectionGestureBehaviors {
@@ -966,33 +958,35 @@ pub const GHOSTTY_SELECTION_GESTURE_AUTOSCROLL_NONE: GhosttySelectionGestureAuto
 pub const GHOSTTY_SELECTION_GESTURE_AUTOSCROLL_UP: GhosttySelectionGestureAutoscroll = 1;
 pub const GHOSTTY_SELECTION_GESTURE_AUTOSCROLL_DOWN: GhosttySelectionGestureAutoscroll = 2;
 pub const GHOSTTY_SELECTION_GESTURE_AUTOSCROLL_MAX_VALUE: GhosttySelectionGestureAutoscroll = 2147483647;
-pub type GhosttySelectionGestureAutoscroll = ::std::os::raw::c_int;
-pub const GHOSTTY_SELECTION_GESTURE_DATA_CLICK_COUNT: GhosttySelectionGestureData = 0;
-pub const GHOSTTY_SELECTION_GESTURE_DATA_DRAGGED: GhosttySelectionGestureData = 1;
-pub const GHOSTTY_SELECTION_GESTURE_DATA_AUTOSCROLL: GhosttySelectionGestureData = 2;
-pub const GHOSTTY_SELECTION_GESTURE_DATA_BEHAVIOR: GhosttySelectionGestureData = 3;
-pub const GHOSTTY_SELECTION_GESTURE_DATA_ANCHOR: GhosttySelectionGestureData = 4;
+pub type GhosttySelectionGestureAutoscroll = ::std::os::raw::c_uint;
+pub const GHOSTTY_SELECTION_GESTURE_DATA_INVALID: GhosttySelectionGestureData = 0;
+pub const GHOSTTY_SELECTION_GESTURE_DATA_CLICK_COUNT: GhosttySelectionGestureData = 1;
+pub const GHOSTTY_SELECTION_GESTURE_DATA_DRAGGED: GhosttySelectionGestureData = 2;
+pub const GHOSTTY_SELECTION_GESTURE_DATA_AUTOSCROLL: GhosttySelectionGestureData = 3;
+pub const GHOSTTY_SELECTION_GESTURE_DATA_BEHAVIOR: GhosttySelectionGestureData = 4;
+pub const GHOSTTY_SELECTION_GESTURE_DATA_ANCHOR: GhosttySelectionGestureData = 5;
 pub const GHOSTTY_SELECTION_GESTURE_DATA_MAX_VALUE: GhosttySelectionGestureData = 2147483647;
-pub type GhosttySelectionGestureData = ::std::os::raw::c_int;
+pub type GhosttySelectionGestureData = ::std::os::raw::c_uint;
 pub const GHOSTTY_SELECTION_GESTURE_EVENT_TYPE_PRESS: GhosttySelectionGestureEventType = 0;
 pub const GHOSTTY_SELECTION_GESTURE_EVENT_TYPE_RELEASE: GhosttySelectionGestureEventType = 1;
 pub const GHOSTTY_SELECTION_GESTURE_EVENT_TYPE_DRAG: GhosttySelectionGestureEventType = 2;
 pub const GHOSTTY_SELECTION_GESTURE_EVENT_TYPE_AUTOSCROLL_TICK: GhosttySelectionGestureEventType = 3;
 pub const GHOSTTY_SELECTION_GESTURE_EVENT_TYPE_DEEP_PRESS: GhosttySelectionGestureEventType = 4;
 pub const GHOSTTY_SELECTION_GESTURE_EVENT_TYPE_MAX_VALUE: GhosttySelectionGestureEventType = 2147483647;
-pub type GhosttySelectionGestureEventType = ::std::os::raw::c_int;
-pub const GHOSTTY_SELECTION_GESTURE_EVENT_OPT_REF: GhosttySelectionGestureEventOption = 0;
-pub const GHOSTTY_SELECTION_GESTURE_EVENT_OPT_POSITION: GhosttySelectionGestureEventOption = 1;
-pub const GHOSTTY_SELECTION_GESTURE_EVENT_OPT_REPEAT_DISTANCE: GhosttySelectionGestureEventOption = 2;
-pub const GHOSTTY_SELECTION_GESTURE_EVENT_OPT_TIME_NS: GhosttySelectionGestureEventOption = 3;
-pub const GHOSTTY_SELECTION_GESTURE_EVENT_OPT_REPEAT_INTERVAL_NS: GhosttySelectionGestureEventOption = 4;
-pub const GHOSTTY_SELECTION_GESTURE_EVENT_OPT_WORD_BOUNDARY_CODEPOINTS: GhosttySelectionGestureEventOption = 5;
-pub const GHOSTTY_SELECTION_GESTURE_EVENT_OPT_BEHAVIORS: GhosttySelectionGestureEventOption = 6;
-pub const GHOSTTY_SELECTION_GESTURE_EVENT_OPT_RECTANGLE: GhosttySelectionGestureEventOption = 7;
-pub const GHOSTTY_SELECTION_GESTURE_EVENT_OPT_GEOMETRY: GhosttySelectionGestureEventOption = 8;
-pub const GHOSTTY_SELECTION_GESTURE_EVENT_OPT_VIEWPORT: GhosttySelectionGestureEventOption = 9;
+pub type GhosttySelectionGestureEventType = ::std::os::raw::c_uint;
+pub const GHOSTTY_SELECTION_GESTURE_EVENT_OPT_INVALID: GhosttySelectionGestureEventOption = 0;
+pub const GHOSTTY_SELECTION_GESTURE_EVENT_OPT_REF: GhosttySelectionGestureEventOption = 1;
+pub const GHOSTTY_SELECTION_GESTURE_EVENT_OPT_POSITION: GhosttySelectionGestureEventOption = 2;
+pub const GHOSTTY_SELECTION_GESTURE_EVENT_OPT_REPEAT_DISTANCE: GhosttySelectionGestureEventOption = 3;
+pub const GHOSTTY_SELECTION_GESTURE_EVENT_OPT_TIME_NS: GhosttySelectionGestureEventOption = 4;
+pub const GHOSTTY_SELECTION_GESTURE_EVENT_OPT_REPEAT_INTERVAL_NS: GhosttySelectionGestureEventOption = 5;
+pub const GHOSTTY_SELECTION_GESTURE_EVENT_OPT_WORD_BOUNDARY_CODEPOINTS: GhosttySelectionGestureEventOption = 6;
+pub const GHOSTTY_SELECTION_GESTURE_EVENT_OPT_BEHAVIORS: GhosttySelectionGestureEventOption = 7;
+pub const GHOSTTY_SELECTION_GESTURE_EVENT_OPT_RECTANGLE: GhosttySelectionGestureEventOption = 8;
+pub const GHOSTTY_SELECTION_GESTURE_EVENT_OPT_GEOMETRY: GhosttySelectionGestureEventOption = 9;
+pub const GHOSTTY_SELECTION_GESTURE_EVENT_OPT_VIEWPORT: GhosttySelectionGestureEventOption = 10;
 pub const GHOSTTY_SELECTION_GESTURE_EVENT_OPT_MAX_VALUE: GhosttySelectionGestureEventOption = 2147483647;
-pub type GhosttySelectionGestureEventOption = ::std::os::raw::c_int;
+pub type GhosttySelectionGestureEventOption = ::std::os::raw::c_uint;
 unsafe extern "C" {
     pub fn ghostty_selection_gesture_event_new(
         allocator: *const GhosttyAllocator,
@@ -1078,26 +1072,8 @@ unsafe extern "C" {
 unsafe extern "C" {
     pub fn ghostty_terminal_select_output(
         terminal: GhosttyTerminal,
-        ref_: GhosttyGridRef,
+        ref_: *const GhosttyGridRef,
         out_selection: *mut GhosttySelection,
-    ) -> GhosttyResult;
-}
-unsafe extern "C" {
-    pub fn ghostty_terminal_selection_format_buf(
-        terminal: GhosttyTerminal,
-        options: GhosttyTerminalSelectionFormatOptions,
-        buf: *mut u8,
-        buf_len: usize,
-        out_written: *mut usize,
-    ) -> GhosttyResult;
-}
-unsafe extern "C" {
-    pub fn ghostty_terminal_selection_format_alloc(
-        terminal: GhosttyTerminal,
-        allocator: *const GhosttyAllocator,
-        options: GhosttyTerminalSelectionFormatOptions,
-        out_ptr: *mut *mut u8,
-        out_len: *mut usize,
     ) -> GhosttyResult;
 }
 unsafe extern "C" {
@@ -1145,12 +1121,12 @@ pub const GHOSTTY_MODE_REPORT_RESET: GhosttyModeReportState = 2;
 pub const GHOSTTY_MODE_REPORT_PERMANENTLY_SET: GhosttyModeReportState = 3;
 pub const GHOSTTY_MODE_REPORT_PERMANENTLY_RESET: GhosttyModeReportState = 4;
 pub const GHOSTTY_MODE_REPORT_MAX_VALUE: GhosttyModeReportState = 2147483647;
-pub type GhosttyModeReportState = ::std::os::raw::c_int;
+pub type GhosttyModeReportState = ::std::os::raw::c_uint;
 unsafe extern "C" {
     pub fn ghostty_mode_report_encode(
         mode: GhosttyMode,
         state: GhosttyModeReportState,
-        buf: *mut ::std::os::raw::c_char,
+        buf: *mut u8,
         buf_len: usize,
         out_written: *mut usize,
     ) -> GhosttyResult;
@@ -1185,21 +1161,22 @@ pub const GHOSTTY_OSC_COMMAND_KITTY_DESKTOP_NOTIFICATION: GhosttyOscCommandType 
 pub const GHOSTTY_OSC_COMMAND_UNKNOWN: GhosttyOscCommandType = 27;
 pub const GHOSTTY_OSC_COMMAND_PROGRAM_STATUS: GhosttyOscCommandType = 28;
 pub const GHOSTTY_OSC_COMMAND_TYPE_MAX_VALUE: GhosttyOscCommandType = 2147483647;
-pub type GhosttyOscCommandType = ::std::os::raw::c_int;
+pub type GhosttyOscCommandType = ::std::os::raw::c_uint;
 pub const GHOSTTY_OSC_TERMINATOR_ST: GhosttyOscTerminator = 0;
 pub const GHOSTTY_OSC_TERMINATOR_BEL: GhosttyOscTerminator = 1;
 pub const GHOSTTY_OSC_TERMINATOR_MAX_VALUE: GhosttyOscTerminator = 2147483647;
-pub type GhosttyOscTerminator = ::std::os::raw::c_int;
-pub const GHOSTTY_OSC_OPT_UNKNOWN_MAX_BYTES: GhosttyOscOption = 0;
+pub type GhosttyOscTerminator = ::std::os::raw::c_uint;
+pub const GHOSTTY_OSC_OPT_INVALID: GhosttyOscOption = 0;
+pub const GHOSTTY_OSC_OPT_UNKNOWN_MAX_BYTES: GhosttyOscOption = 1;
 pub const GHOSTTY_OSC_OPT_MAX_VALUE: GhosttyOscOption = 2147483647;
-pub type GhosttyOscOption = ::std::os::raw::c_int;
+pub type GhosttyOscOption = ::std::os::raw::c_uint;
 pub const GHOSTTY_OSC_DATA_INVALID: GhosttyOscCommandData = 0;
 pub const GHOSTTY_OSC_DATA_CHANGE_WINDOW_TITLE_STR: GhosttyOscCommandData = 1;
 pub const GHOSTTY_OSC_DATA_UNKNOWN_CONTENT: GhosttyOscCommandData = 2;
 pub const GHOSTTY_OSC_DATA_UNKNOWN_TRUNCATED: GhosttyOscCommandData = 3;
 pub const GHOSTTY_OSC_DATA_UNKNOWN_TERMINATOR: GhosttyOscCommandData = 4;
 pub const GHOSTTY_OSC_DATA_MAX_VALUE: GhosttyOscCommandData = 2147483647;
-pub type GhosttyOscCommandData = ::std::os::raw::c_int;
+pub type GhosttyOscCommandData = ::std::os::raw::c_uint;
 unsafe extern "C" {
     pub fn ghostty_osc_new(allocator: *const GhosttyAllocator, parser: *mut GhosttyOscParser) -> GhosttyResult;
 }
@@ -1230,7 +1207,7 @@ unsafe extern "C" {
         command: GhosttyOscCommand,
         data: GhosttyOscCommandData,
         out: *mut ::std::os::raw::c_void,
-    ) -> bool;
+    ) -> GhosttyResult;
 }
 #[repr(C)]
 #[derive(Debug, Copy, Clone)]
@@ -1256,7 +1233,7 @@ pub const GHOSTTY_KITTY_GRAPHICS_DATA_INVALID: GhosttyKittyGraphicsData = 0;
 pub const GHOSTTY_KITTY_GRAPHICS_DATA_PLACEMENT_ITERATOR: GhosttyKittyGraphicsData = 1;
 pub const GHOSTTY_KITTY_GRAPHICS_DATA_GENERATION: GhosttyKittyGraphicsData = 2;
 pub const GHOSTTY_KITTY_GRAPHICS_DATA_MAX_VALUE: GhosttyKittyGraphicsData = 2147483647;
-pub type GhosttyKittyGraphicsData = ::std::os::raw::c_int;
+pub type GhosttyKittyGraphicsData = ::std::os::raw::c_uint;
 pub const GHOSTTY_KITTY_GRAPHICS_PLACEMENT_DATA_INVALID: GhosttyKittyGraphicsPlacementData = 0;
 pub const GHOSTTY_KITTY_GRAPHICS_PLACEMENT_DATA_IMAGE_ID: GhosttyKittyGraphicsPlacementData = 1;
 pub const GHOSTTY_KITTY_GRAPHICS_PLACEMENT_DATA_PLACEMENT_ID: GhosttyKittyGraphicsPlacementData = 2;
@@ -1271,40 +1248,35 @@ pub const GHOSTTY_KITTY_GRAPHICS_PLACEMENT_DATA_COLUMNS: GhosttyKittyGraphicsPla
 pub const GHOSTTY_KITTY_GRAPHICS_PLACEMENT_DATA_ROWS: GhosttyKittyGraphicsPlacementData = 11;
 pub const GHOSTTY_KITTY_GRAPHICS_PLACEMENT_DATA_Z: GhosttyKittyGraphicsPlacementData = 12;
 pub const GHOSTTY_KITTY_GRAPHICS_PLACEMENT_DATA_MAX_VALUE: GhosttyKittyGraphicsPlacementData = 2147483647;
-pub type GhosttyKittyGraphicsPlacementData = ::std::os::raw::c_int;
-pub const GHOSTTY_KITTY_PLACEMENT_LAYER_ALL: GhosttyKittyPlacementLayer = 0;
-pub const GHOSTTY_KITTY_PLACEMENT_LAYER_BELOW_BG: GhosttyKittyPlacementLayer = 1;
-pub const GHOSTTY_KITTY_PLACEMENT_LAYER_BELOW_TEXT: GhosttyKittyPlacementLayer = 2;
-pub const GHOSTTY_KITTY_PLACEMENT_LAYER_ABOVE_TEXT: GhosttyKittyPlacementLayer = 3;
-pub const GHOSTTY_KITTY_PLACEMENT_LAYER_MAX_VALUE: GhosttyKittyPlacementLayer = 2147483647;
-pub type GhosttyKittyPlacementLayer = ::std::os::raw::c_int;
-pub const GHOSTTY_KITTY_GRAPHICS_PLACEMENT_ITERATOR_OPTION_LAYER: GhosttyKittyGraphicsPlacementIteratorOption = 0;
-pub const GHOSTTY_KITTY_GRAPHICS_PLACEMENT_ITERATOR_OPTION_MAX_VALUE: GhosttyKittyGraphicsPlacementIteratorOption =
+pub type GhosttyKittyGraphicsPlacementData = ::std::os::raw::c_uint;
+pub const GHOSTTY_KITTY_GRAPHICS_PLACEMENT_ITERATOR_OPT_INVALID: GhosttyKittyGraphicsPlacementIteratorOption = 0;
+pub const GHOSTTY_KITTY_GRAPHICS_PLACEMENT_ITERATOR_OPT_LAYER: GhosttyKittyGraphicsPlacementIteratorOption = 1;
+pub const GHOSTTY_KITTY_GRAPHICS_PLACEMENT_ITERATOR_OPT_MAX_VALUE: GhosttyKittyGraphicsPlacementIteratorOption =
     2147483647;
-pub type GhosttyKittyGraphicsPlacementIteratorOption = ::std::os::raw::c_int;
+pub type GhosttyKittyGraphicsPlacementIteratorOption = ::std::os::raw::c_uint;
 pub const GHOSTTY_KITTY_IMAGE_FORMAT_RGB: GhosttyKittyImageFormat = 0;
 pub const GHOSTTY_KITTY_IMAGE_FORMAT_RGBA: GhosttyKittyImageFormat = 1;
 pub const GHOSTTY_KITTY_IMAGE_FORMAT_PNG: GhosttyKittyImageFormat = 2;
 pub const GHOSTTY_KITTY_IMAGE_FORMAT_GRAY_ALPHA: GhosttyKittyImageFormat = 3;
 pub const GHOSTTY_KITTY_IMAGE_FORMAT_GRAY: GhosttyKittyImageFormat = 4;
 pub const GHOSTTY_KITTY_IMAGE_FORMAT_MAX_VALUE: GhosttyKittyImageFormat = 2147483647;
-pub type GhosttyKittyImageFormat = ::std::os::raw::c_int;
+pub type GhosttyKittyImageFormat = ::std::os::raw::c_uint;
 pub const GHOSTTY_KITTY_IMAGE_COMPRESSION_NONE: GhosttyKittyImageCompression = 0;
 pub const GHOSTTY_KITTY_IMAGE_COMPRESSION_ZLIB_DEFLATE: GhosttyKittyImageCompression = 1;
 pub const GHOSTTY_KITTY_IMAGE_COMPRESSION_MAX_VALUE: GhosttyKittyImageCompression = 2147483647;
-pub type GhosttyKittyImageCompression = ::std::os::raw::c_int;
-pub const GHOSTTY_KITTY_IMAGE_DATA_INVALID: GhosttyKittyGraphicsImageData = 0;
-pub const GHOSTTY_KITTY_IMAGE_DATA_ID: GhosttyKittyGraphicsImageData = 1;
-pub const GHOSTTY_KITTY_IMAGE_DATA_NUMBER: GhosttyKittyGraphicsImageData = 2;
-pub const GHOSTTY_KITTY_IMAGE_DATA_WIDTH: GhosttyKittyGraphicsImageData = 3;
-pub const GHOSTTY_KITTY_IMAGE_DATA_HEIGHT: GhosttyKittyGraphicsImageData = 4;
-pub const GHOSTTY_KITTY_IMAGE_DATA_FORMAT: GhosttyKittyGraphicsImageData = 5;
-pub const GHOSTTY_KITTY_IMAGE_DATA_COMPRESSION: GhosttyKittyGraphicsImageData = 6;
-pub const GHOSTTY_KITTY_IMAGE_DATA_DATA_PTR: GhosttyKittyGraphicsImageData = 7;
-pub const GHOSTTY_KITTY_IMAGE_DATA_DATA_LEN: GhosttyKittyGraphicsImageData = 8;
-pub const GHOSTTY_KITTY_IMAGE_DATA_GENERATION: GhosttyKittyGraphicsImageData = 9;
-pub const GHOSTTY_KITTY_IMAGE_DATA_MAX_VALUE: GhosttyKittyGraphicsImageData = 2147483647;
-pub type GhosttyKittyGraphicsImageData = ::std::os::raw::c_int;
+pub type GhosttyKittyImageCompression = ::std::os::raw::c_uint;
+pub const GHOSTTY_KITTY_GRAPHICS_IMAGE_DATA_INVALID: GhosttyKittyGraphicsImageData = 0;
+pub const GHOSTTY_KITTY_GRAPHICS_IMAGE_DATA_ID: GhosttyKittyGraphicsImageData = 1;
+pub const GHOSTTY_KITTY_GRAPHICS_IMAGE_DATA_NUMBER: GhosttyKittyGraphicsImageData = 2;
+pub const GHOSTTY_KITTY_GRAPHICS_IMAGE_DATA_WIDTH: GhosttyKittyGraphicsImageData = 3;
+pub const GHOSTTY_KITTY_GRAPHICS_IMAGE_DATA_HEIGHT: GhosttyKittyGraphicsImageData = 4;
+pub const GHOSTTY_KITTY_GRAPHICS_IMAGE_DATA_FORMAT: GhosttyKittyGraphicsImageData = 5;
+pub const GHOSTTY_KITTY_GRAPHICS_IMAGE_DATA_COMPRESSION: GhosttyKittyGraphicsImageData = 6;
+pub const GHOSTTY_KITTY_GRAPHICS_IMAGE_DATA_PIXELS: GhosttyKittyGraphicsImageData = 7;
+pub const GHOSTTY_KITTY_GRAPHICS_IMAGE_DATA_EXPECTED_LEN: GhosttyKittyGraphicsImageData = 8;
+pub const GHOSTTY_KITTY_GRAPHICS_IMAGE_DATA_GENERATION: GhosttyKittyGraphicsImageData = 9;
+pub const GHOSTTY_KITTY_GRAPHICS_IMAGE_DATA_MAX_VALUE: GhosttyKittyGraphicsImageData = 2147483647;
+pub type GhosttyKittyGraphicsImageData = ::std::os::raw::c_uint;
 #[repr(C)]
 #[derive(Debug, Copy, Clone)]
 pub struct GhosttyKittyGraphicsPlacementRenderInfo {
@@ -1476,19 +1448,19 @@ unsafe extern "C" {
 pub const GHOSTTY_TERMINAL_COMPRESSION_MODE_INCREMENTAL: GhosttyTerminalCompressionMode = 0;
 pub const GHOSTTY_TERMINAL_COMPRESSION_MODE_FULL: GhosttyTerminalCompressionMode = 1;
 pub const GHOSTTY_TERMINAL_COMPRESSION_MODE_MAX_VALUE: GhosttyTerminalCompressionMode = 2147483647;
-pub type GhosttyTerminalCompressionMode = ::std::os::raw::c_int;
+pub type GhosttyTerminalCompressionMode = ::std::os::raw::c_uint;
 pub const GHOSTTY_TERMINAL_COMPRESSION_RESULT_UNSUPPORTED: GhosttyTerminalCompressionResult = 0;
 pub const GHOSTTY_TERMINAL_COMPRESSION_RESULT_PENDING: GhosttyTerminalCompressionResult = 1;
 pub const GHOSTTY_TERMINAL_COMPRESSION_RESULT_COMPLETE: GhosttyTerminalCompressionResult = 2;
 pub const GHOSTTY_TERMINAL_COMPRESSION_RESULT_MAX_VALUE: GhosttyTerminalCompressionResult = 2147483647;
-pub type GhosttyTerminalCompressionResult = ::std::os::raw::c_int;
-pub const GHOSTTY_SCROLL_VIEWPORT_TOP: GhosttyTerminalScrollViewportTag = 0;
-pub const GHOSTTY_SCROLL_VIEWPORT_BOTTOM: GhosttyTerminalScrollViewportTag = 1;
-pub const GHOSTTY_SCROLL_VIEWPORT_DELTA: GhosttyTerminalScrollViewportTag = 2;
-pub const GHOSTTY_SCROLL_VIEWPORT_ROW: GhosttyTerminalScrollViewportTag = 3;
-pub const GHOSTTY_SCROLL_VIEWPORT_DELTA_PROMPT: GhosttyTerminalScrollViewportTag = 4;
-pub const GHOSTTY_SCROLL_VIEWPORT_MAX_VALUE: GhosttyTerminalScrollViewportTag = 2147483647;
-pub type GhosttyTerminalScrollViewportTag = ::std::os::raw::c_int;
+pub type GhosttyTerminalCompressionResult = ::std::os::raw::c_uint;
+pub const GHOSTTY_TERMINAL_SCROLL_VIEWPORT_TOP: GhosttyTerminalScrollViewportTag = 0;
+pub const GHOSTTY_TERMINAL_SCROLL_VIEWPORT_BOTTOM: GhosttyTerminalScrollViewportTag = 1;
+pub const GHOSTTY_TERMINAL_SCROLL_VIEWPORT_DELTA: GhosttyTerminalScrollViewportTag = 2;
+pub const GHOSTTY_TERMINAL_SCROLL_VIEWPORT_ROW: GhosttyTerminalScrollViewportTag = 3;
+pub const GHOSTTY_TERMINAL_SCROLL_VIEWPORT_DELTA_PROMPT: GhosttyTerminalScrollViewportTag = 4;
+pub const GHOSTTY_TERMINAL_SCROLL_VIEWPORT_MAX_VALUE: GhosttyTerminalScrollViewportTag = 2147483647;
+pub type GhosttyTerminalScrollViewportTag = ::std::os::raw::c_uint;
 #[repr(C)]
 #[derive(Copy, Clone)]
 pub union GhosttyTerminalScrollViewportValue {
@@ -1530,13 +1502,7 @@ const _: () = {
 pub const GHOSTTY_TERMINAL_SCREEN_PRIMARY: GhosttyTerminalScreen = 0;
 pub const GHOSTTY_TERMINAL_SCREEN_ALTERNATE: GhosttyTerminalScreen = 1;
 pub const GHOSTTY_TERMINAL_SCREEN_MAX_VALUE: GhosttyTerminalScreen = 2147483647;
-pub type GhosttyTerminalScreen = ::std::os::raw::c_int;
-pub const GHOSTTY_TERMINAL_CURSOR_STYLE_BAR: GhosttyTerminalCursorStyle = 0;
-pub const GHOSTTY_TERMINAL_CURSOR_STYLE_BLOCK: GhosttyTerminalCursorStyle = 1;
-pub const GHOSTTY_TERMINAL_CURSOR_STYLE_UNDERLINE: GhosttyTerminalCursorStyle = 2;
-pub const GHOSTTY_TERMINAL_CURSOR_STYLE_BLOCK_HOLLOW: GhosttyTerminalCursorStyle = 3;
-pub const GHOSTTY_TERMINAL_CURSOR_STYLE_MAX_VALUE: GhosttyTerminalCursorStyle = 2147483647;
-pub type GhosttyTerminalCursorStyle = ::std::os::raw::c_int;
+pub type GhosttyTerminalScreen = ::std::os::raw::c_uint;
 pub const GHOSTTY_TERMINAL_BOUNDARY_GROUND: GhosttyTerminalBoundary = 1;
 pub const GHOSTTY_TERMINAL_BOUNDARY_APC_START: GhosttyTerminalBoundary = 2;
 pub const GHOSTTY_TERMINAL_BOUNDARY_APC_END: GhosttyTerminalBoundary = 4;
@@ -1545,23 +1511,23 @@ pub const GHOSTTY_TERMINAL_BOUNDARY_DCS_END: GhosttyTerminalBoundary = 16;
 pub const GHOSTTY_TERMINAL_BOUNDARY_OSC_START: GhosttyTerminalBoundary = 32;
 pub const GHOSTTY_TERMINAL_BOUNDARY_OSC_END: GhosttyTerminalBoundary = 64;
 pub const GHOSTTY_TERMINAL_BOUNDARY_MAX_VALUE: GhosttyTerminalBoundary = 2147483647;
-pub type GhosttyTerminalBoundary = ::std::os::raw::c_int;
+pub type GhosttyTerminalBoundary = ::std::os::raw::c_uint;
 pub const GHOSTTY_TERMINAL_STRING_KIND_APC: GhosttyTerminalStringKind = 0;
 pub const GHOSTTY_TERMINAL_STRING_KIND_DCS: GhosttyTerminalStringKind = 1;
 pub const GHOSTTY_TERMINAL_STRING_KIND_OSC: GhosttyTerminalStringKind = 2;
 pub const GHOSTTY_TERMINAL_STRING_KIND_MAX_VALUE: GhosttyTerminalStringKind = 2147483647;
-pub type GhosttyTerminalStringKind = ::std::os::raw::c_int;
+pub type GhosttyTerminalStringKind = ::std::os::raw::c_uint;
 pub const GHOSTTY_TERMINAL_STRING_INTRODUCER_ESC: GhosttyTerminalStringIntroducer = 0;
 pub const GHOSTTY_TERMINAL_STRING_INTRODUCER_C1: GhosttyTerminalStringIntroducer = 1;
 pub const GHOSTTY_TERMINAL_STRING_INTRODUCER_MAX_VALUE: GhosttyTerminalStringIntroducer = 2147483647;
-pub type GhosttyTerminalStringIntroducer = ::std::os::raw::c_int;
+pub type GhosttyTerminalStringIntroducer = ::std::os::raw::c_uint;
 pub const GHOSTTY_TERMINAL_STRING_END_ST_ESC: GhosttyTerminalStringEnd = 0;
 pub const GHOSTTY_TERMINAL_STRING_END_ST_C1: GhosttyTerminalStringEnd = 1;
 pub const GHOSTTY_TERMINAL_STRING_END_CANCELLED: GhosttyTerminalStringEnd = 2;
 pub const GHOSTTY_TERMINAL_STRING_END_ABORTED: GhosttyTerminalStringEnd = 3;
 pub const GHOSTTY_TERMINAL_STRING_END_BEL: GhosttyTerminalStringEnd = 4;
 pub const GHOSTTY_TERMINAL_STRING_END_MAX_VALUE: GhosttyTerminalStringEnd = 2147483647;
-pub type GhosttyTerminalStringEnd = ::std::os::raw::c_int;
+pub type GhosttyTerminalStringEnd = ::std::os::raw::c_uint;
 #[repr(C)]
 #[derive(Debug, Copy, Clone)]
 pub struct GhosttyTerminalWriteStop {
@@ -1664,7 +1630,7 @@ pub type GhosttyTerminalBellFn =
 pub const GHOSTTY_TERMINAL_UNKNOWN_SEQUENCE_APC: GhosttyTerminalUnknownSequenceTag = 0;
 pub const GHOSTTY_TERMINAL_UNKNOWN_SEQUENCE_OSC: GhosttyTerminalUnknownSequenceTag = 1;
 pub const GHOSTTY_TERMINAL_UNKNOWN_SEQUENCE_MAX_VALUE: GhosttyTerminalUnknownSequenceTag = 2147483647;
-pub type GhosttyTerminalUnknownSequenceTag = ::std::os::raw::c_int;
+pub type GhosttyTerminalUnknownSequenceTag = ::std::os::raw::c_uint;
 #[repr(C)]
 #[derive(Debug, Copy, Clone)]
 pub struct GhosttyTerminalUnknownStringSequence {
@@ -1747,7 +1713,7 @@ pub const GHOSTTY_CLIPBOARD_LOCATION_STANDARD: GhosttyClipboardLocation = 0;
 pub const GHOSTTY_CLIPBOARD_LOCATION_SELECTION: GhosttyClipboardLocation = 1;
 pub const GHOSTTY_CLIPBOARD_LOCATION_PRIMARY: GhosttyClipboardLocation = 2;
 pub const GHOSTTY_CLIPBOARD_LOCATION_MAX_VALUE: GhosttyClipboardLocation = 2147483647;
-pub type GhosttyClipboardLocation = ::std::os::raw::c_int;
+pub type GhosttyClipboardLocation = ::std::os::raw::c_uint;
 #[repr(C)]
 #[derive(Debug, Copy, Clone)]
 pub struct GhosttyClipboardContent {
@@ -1768,7 +1734,7 @@ pub const GHOSTTY_CLIPBOARD_WRITE_RESULT_BUSY: GhosttyClipboardWriteResult = 3;
 pub const GHOSTTY_CLIPBOARD_WRITE_RESULT_INVALID_DATA: GhosttyClipboardWriteResult = 4;
 pub const GHOSTTY_CLIPBOARD_WRITE_RESULT_IO_ERROR: GhosttyClipboardWriteResult = 5;
 pub const GHOSTTY_CLIPBOARD_WRITE_RESULT_MAX_VALUE: GhosttyClipboardWriteResult = 2147483647;
-pub type GhosttyClipboardWriteResult = ::std::os::raw::c_int;
+pub type GhosttyClipboardWriteResult = ::std::os::raw::c_uint;
 #[repr(C)]
 #[derive(Debug, Copy, Clone)]
 pub struct GhosttyClipboardWriteReply {
@@ -1790,14 +1756,13 @@ const _: () = {
 pub const GHOSTTY_CLIPBOARD_ORIGIN_KITTY: GhosttyClipboardOrigin = 0;
 pub const GHOSTTY_CLIPBOARD_ORIGIN_OSC52: GhosttyClipboardOrigin = 1;
 pub const GHOSTTY_CLIPBOARD_ORIGIN_OSC1337: GhosttyClipboardOrigin = 2;
-pub type GhosttyClipboardOrigin = ::std::os::raw::c_int;
+pub type GhosttyClipboardOrigin = ::std::os::raw::c_uint;
 pub type GhosttyClipboardWriteReplyFn = ::std::option::Option<
     unsafe extern "C" fn(write: *const GhosttyClipboardWrite, reply: *const GhosttyClipboardWriteReply),
 >;
 #[repr(C)]
 #[derive(Debug, Copy, Clone)]
 pub struct GhosttyClipboardWrite {
-    pub size: usize,
     pub location: GhosttyClipboardLocation,
     pub contents: *const GhosttyClipboardContent,
     pub contents_len: usize,
@@ -1811,24 +1776,23 @@ pub struct GhosttyClipboardWrite {
 }
 #[allow(clippy::unnecessary_operation, clippy::identity_op)]
 const _: () = {
-    ["Size of GhosttyClipboardWrite"][::std::mem::size_of::<GhosttyClipboardWrite>() - 96usize];
+    ["Size of GhosttyClipboardWrite"][::std::mem::size_of::<GhosttyClipboardWrite>() - 88usize];
     ["Alignment of GhosttyClipboardWrite"][::std::mem::align_of::<GhosttyClipboardWrite>() - 8usize];
-    ["Offset of field: GhosttyClipboardWrite::size"][::std::mem::offset_of!(GhosttyClipboardWrite, size) - 0usize];
     ["Offset of field: GhosttyClipboardWrite::location"]
-        [::std::mem::offset_of!(GhosttyClipboardWrite, location) - 8usize];
+        [::std::mem::offset_of!(GhosttyClipboardWrite, location) - 0usize];
     ["Offset of field: GhosttyClipboardWrite::contents"]
-        [::std::mem::offset_of!(GhosttyClipboardWrite, contents) - 16usize];
+        [::std::mem::offset_of!(GhosttyClipboardWrite, contents) - 8usize];
     ["Offset of field: GhosttyClipboardWrite::contents_len"]
-        [::std::mem::offset_of!(GhosttyClipboardWrite, contents_len) - 24usize];
-    ["Offset of field: GhosttyClipboardWrite::name"][::std::mem::offset_of!(GhosttyClipboardWrite, name) - 32usize];
+        [::std::mem::offset_of!(GhosttyClipboardWrite, contents_len) - 16usize];
+    ["Offset of field: GhosttyClipboardWrite::name"][::std::mem::offset_of!(GhosttyClipboardWrite, name) - 24usize];
     ["Offset of field: GhosttyClipboardWrite::granted"]
-        [::std::mem::offset_of!(GhosttyClipboardWrite, granted) - 48usize];
+        [::std::mem::offset_of!(GhosttyClipboardWrite, granted) - 40usize];
     ["Offset of field: GhosttyClipboardWrite::can_remember"]
-        [::std::mem::offset_of!(GhosttyClipboardWrite, can_remember) - 49usize];
-    ["Offset of field: GhosttyClipboardWrite::ctx"][::std::mem::offset_of!(GhosttyClipboardWrite, ctx) - 56usize];
-    ["Offset of field: GhosttyClipboardWrite::reply"][::std::mem::offset_of!(GhosttyClipboardWrite, reply) - 64usize];
-    ["Offset of field: GhosttyClipboardWrite::pw"][::std::mem::offset_of!(GhosttyClipboardWrite, pw) - 72usize];
-    ["Offset of field: GhosttyClipboardWrite::origin"][::std::mem::offset_of!(GhosttyClipboardWrite, origin) - 88usize];
+        [::std::mem::offset_of!(GhosttyClipboardWrite, can_remember) - 41usize];
+    ["Offset of field: GhosttyClipboardWrite::ctx"][::std::mem::offset_of!(GhosttyClipboardWrite, ctx) - 48usize];
+    ["Offset of field: GhosttyClipboardWrite::reply"][::std::mem::offset_of!(GhosttyClipboardWrite, reply) - 56usize];
+    ["Offset of field: GhosttyClipboardWrite::pw"][::std::mem::offset_of!(GhosttyClipboardWrite, pw) - 64usize];
+    ["Offset of field: GhosttyClipboardWrite::origin"][::std::mem::offset_of!(GhosttyClipboardWrite, origin) - 80usize];
 };
 pub type GhosttyTerminalClipboardWriteFn = ::std::option::Option<
     unsafe extern "C" fn(
@@ -1843,7 +1807,7 @@ pub const GHOSTTY_CLIPBOARD_READ_RESULT_UNSUPPORTED: GhosttyClipboardReadResult 
 pub const GHOSTTY_CLIPBOARD_READ_RESULT_BUSY: GhosttyClipboardReadResult = 3;
 pub const GHOSTTY_CLIPBOARD_READ_RESULT_IO_ERROR: GhosttyClipboardReadResult = 4;
 pub const GHOSTTY_CLIPBOARD_READ_RESULT_MAX_VALUE: GhosttyClipboardReadResult = 2147483647;
-pub type GhosttyClipboardReadResult = ::std::os::raw::c_int;
+pub type GhosttyClipboardReadResult = ::std::os::raw::c_uint;
 #[repr(C)]
 #[derive(Debug, Copy, Clone)]
 pub struct GhosttyClipboardReadReply {
@@ -1880,7 +1844,6 @@ pub type GhosttyClipboardReadReplyFn = ::std::option::Option<
 #[repr(C)]
 #[derive(Debug, Copy, Clone)]
 pub struct GhosttyClipboardRead {
-    pub size: usize,
     pub location: GhosttyClipboardLocation,
     pub mimes: *const GhosttyString,
     pub mimes_len: usize,
@@ -1895,23 +1858,22 @@ pub struct GhosttyClipboardRead {
 }
 #[allow(clippy::unnecessary_operation, clippy::identity_op)]
 const _: () = {
-    ["Size of GhosttyClipboardRead"][::std::mem::size_of::<GhosttyClipboardRead>() - 104usize];
+    ["Size of GhosttyClipboardRead"][::std::mem::size_of::<GhosttyClipboardRead>() - 96usize];
     ["Alignment of GhosttyClipboardRead"][::std::mem::align_of::<GhosttyClipboardRead>() - 8usize];
-    ["Offset of field: GhosttyClipboardRead::size"][::std::mem::offset_of!(GhosttyClipboardRead, size) - 0usize];
     ["Offset of field: GhosttyClipboardRead::location"]
-        [::std::mem::offset_of!(GhosttyClipboardRead, location) - 8usize];
-    ["Offset of field: GhosttyClipboardRead::mimes"][::std::mem::offset_of!(GhosttyClipboardRead, mimes) - 16usize];
+        [::std::mem::offset_of!(GhosttyClipboardRead, location) - 0usize];
+    ["Offset of field: GhosttyClipboardRead::mimes"][::std::mem::offset_of!(GhosttyClipboardRead, mimes) - 8usize];
     ["Offset of field: GhosttyClipboardRead::mimes_len"]
-        [::std::mem::offset_of!(GhosttyClipboardRead, mimes_len) - 24usize];
-    ["Offset of field: GhosttyClipboardRead::list"][::std::mem::offset_of!(GhosttyClipboardRead, list) - 32usize];
-    ["Offset of field: GhosttyClipboardRead::name"][::std::mem::offset_of!(GhosttyClipboardRead, name) - 40usize];
-    ["Offset of field: GhosttyClipboardRead::granted"][::std::mem::offset_of!(GhosttyClipboardRead, granted) - 56usize];
+        [::std::mem::offset_of!(GhosttyClipboardRead, mimes_len) - 16usize];
+    ["Offset of field: GhosttyClipboardRead::list"][::std::mem::offset_of!(GhosttyClipboardRead, list) - 24usize];
+    ["Offset of field: GhosttyClipboardRead::name"][::std::mem::offset_of!(GhosttyClipboardRead, name) - 32usize];
+    ["Offset of field: GhosttyClipboardRead::granted"][::std::mem::offset_of!(GhosttyClipboardRead, granted) - 48usize];
     ["Offset of field: GhosttyClipboardRead::can_remember"]
-        [::std::mem::offset_of!(GhosttyClipboardRead, can_remember) - 57usize];
-    ["Offset of field: GhosttyClipboardRead::ctx"][::std::mem::offset_of!(GhosttyClipboardRead, ctx) - 64usize];
-    ["Offset of field: GhosttyClipboardRead::reply"][::std::mem::offset_of!(GhosttyClipboardRead, reply) - 72usize];
-    ["Offset of field: GhosttyClipboardRead::pw"][::std::mem::offset_of!(GhosttyClipboardRead, pw) - 80usize];
-    ["Offset of field: GhosttyClipboardRead::origin"][::std::mem::offset_of!(GhosttyClipboardRead, origin) - 96usize];
+        [::std::mem::offset_of!(GhosttyClipboardRead, can_remember) - 49usize];
+    ["Offset of field: GhosttyClipboardRead::ctx"][::std::mem::offset_of!(GhosttyClipboardRead, ctx) - 56usize];
+    ["Offset of field: GhosttyClipboardRead::reply"][::std::mem::offset_of!(GhosttyClipboardRead, reply) - 64usize];
+    ["Offset of field: GhosttyClipboardRead::pw"][::std::mem::offset_of!(GhosttyClipboardRead, pw) - 72usize];
+    ["Offset of field: GhosttyClipboardRead::origin"][::std::mem::offset_of!(GhosttyClipboardRead, origin) - 88usize];
 };
 pub type GhosttyTerminalClipboardReadFn = ::std::option::Option<
     unsafe extern "C" fn(
@@ -1923,22 +1885,19 @@ pub type GhosttyTerminalClipboardReadFn = ::std::option::Option<
 #[repr(C)]
 #[derive(Debug, Copy, Clone)]
 pub struct GhosttyTerminalDesktopNotification {
-    pub size: usize,
     pub title: GhosttyString,
     pub body: GhosttyString,
 }
 #[allow(clippy::unnecessary_operation, clippy::identity_op)]
 const _: () = {
     ["Size of GhosttyTerminalDesktopNotification"]
-        [::std::mem::size_of::<GhosttyTerminalDesktopNotification>() - 40usize];
+        [::std::mem::size_of::<GhosttyTerminalDesktopNotification>() - 32usize];
     ["Alignment of GhosttyTerminalDesktopNotification"]
         [::std::mem::align_of::<GhosttyTerminalDesktopNotification>() - 8usize];
-    ["Offset of field: GhosttyTerminalDesktopNotification::size"]
-        [::std::mem::offset_of!(GhosttyTerminalDesktopNotification, size) - 0usize];
     ["Offset of field: GhosttyTerminalDesktopNotification::title"]
-        [::std::mem::offset_of!(GhosttyTerminalDesktopNotification, title) - 8usize];
+        [::std::mem::offset_of!(GhosttyTerminalDesktopNotification, title) - 0usize];
     ["Offset of field: GhosttyTerminalDesktopNotification::body"]
-        [::std::mem::offset_of!(GhosttyTerminalDesktopNotification, body) - 24usize];
+        [::std::mem::offset_of!(GhosttyTerminalDesktopNotification, body) - 16usize];
 };
 pub type GhosttyTerminalDesktopNotificationFn = ::std::option::Option<
     unsafe extern "C" fn(
@@ -1953,24 +1912,21 @@ pub const GHOSTTY_TERMINAL_PROGRESS_STATE_ERROR: GhosttyTerminalProgressState = 
 pub const GHOSTTY_TERMINAL_PROGRESS_STATE_INDETERMINATE: GhosttyTerminalProgressState = 3;
 pub const GHOSTTY_TERMINAL_PROGRESS_STATE_PAUSE: GhosttyTerminalProgressState = 4;
 pub const GHOSTTY_TERMINAL_PROGRESS_STATE_MAX_VALUE: GhosttyTerminalProgressState = 2147483647;
-pub type GhosttyTerminalProgressState = ::std::os::raw::c_int;
+pub type GhosttyTerminalProgressState = ::std::os::raw::c_uint;
 #[repr(C)]
 #[derive(Debug, Copy, Clone)]
 pub struct GhosttyTerminalProgressReport {
-    pub size: usize,
     pub state: GhosttyTerminalProgressState,
     pub progress: i8,
 }
 #[allow(clippy::unnecessary_operation, clippy::identity_op)]
 const _: () = {
-    ["Size of GhosttyTerminalProgressReport"][::std::mem::size_of::<GhosttyTerminalProgressReport>() - 16usize];
-    ["Alignment of GhosttyTerminalProgressReport"][::std::mem::align_of::<GhosttyTerminalProgressReport>() - 8usize];
-    ["Offset of field: GhosttyTerminalProgressReport::size"]
-        [::std::mem::offset_of!(GhosttyTerminalProgressReport, size) - 0usize];
+    ["Size of GhosttyTerminalProgressReport"][::std::mem::size_of::<GhosttyTerminalProgressReport>() - 8usize];
+    ["Alignment of GhosttyTerminalProgressReport"][::std::mem::align_of::<GhosttyTerminalProgressReport>() - 4usize];
     ["Offset of field: GhosttyTerminalProgressReport::state"]
-        [::std::mem::offset_of!(GhosttyTerminalProgressReport, state) - 8usize];
+        [::std::mem::offset_of!(GhosttyTerminalProgressReport, state) - 0usize];
     ["Offset of field: GhosttyTerminalProgressReport::progress"]
-        [::std::mem::offset_of!(GhosttyTerminalProgressReport, progress) - 12usize];
+        [::std::mem::offset_of!(GhosttyTerminalProgressReport, progress) - 4usize];
 };
 pub type GhosttyTerminalProgressReportFn = ::std::option::Option<
     unsafe extern "C" fn(
@@ -1986,17 +1942,16 @@ pub const GHOSTTY_PROGRAM_STATUS_STATE_BLOCKED: GhosttyProgramStatusState = 3;
 pub const GHOSTTY_PROGRAM_STATUS_STATE_ERROR: GhosttyProgramStatusState = 4;
 pub const GHOSTTY_PROGRAM_STATUS_STATE_CLEAR: GhosttyProgramStatusState = 5;
 pub const GHOSTTY_PROGRAM_STATUS_STATE_MAX_VALUE: GhosttyProgramStatusState = 2147483647;
-pub type GhosttyProgramStatusState = ::std::os::raw::c_int;
+pub type GhosttyProgramStatusState = ::std::os::raw::c_uint;
 pub const GHOSTTY_PROGRAM_STATUS_KIND_NONE: GhosttyProgramStatusKind = 0;
 pub const GHOSTTY_PROGRAM_STATUS_KIND_PERMISSION: GhosttyProgramStatusKind = 1;
 pub const GHOSTTY_PROGRAM_STATUS_KIND_QUESTION: GhosttyProgramStatusKind = 2;
 pub const GHOSTTY_PROGRAM_STATUS_KIND_AUTH: GhosttyProgramStatusKind = 3;
 pub const GHOSTTY_PROGRAM_STATUS_KIND_MAX_VALUE: GhosttyProgramStatusKind = 2147483647;
-pub type GhosttyProgramStatusKind = ::std::os::raw::c_int;
+pub type GhosttyProgramStatusKind = ::std::os::raw::c_uint;
 #[repr(C)]
 #[derive(Debug, Copy, Clone)]
 pub struct GhosttyTerminalProgramStatus {
-    pub size: usize,
     pub state: GhosttyProgramStatusState,
     pub kind: GhosttyProgramStatusKind,
     pub progress: i8,
@@ -2007,24 +1962,22 @@ pub struct GhosttyTerminalProgramStatus {
 }
 #[allow(clippy::unnecessary_operation, clippy::identity_op)]
 const _: () = {
-    ["Size of GhosttyTerminalProgramStatus"][::std::mem::size_of::<GhosttyTerminalProgramStatus>() - 88usize];
+    ["Size of GhosttyTerminalProgramStatus"][::std::mem::size_of::<GhosttyTerminalProgramStatus>() - 80usize];
     ["Alignment of GhosttyTerminalProgramStatus"][::std::mem::align_of::<GhosttyTerminalProgramStatus>() - 8usize];
-    ["Offset of field: GhosttyTerminalProgramStatus::size"]
-        [::std::mem::offset_of!(GhosttyTerminalProgramStatus, size) - 0usize];
     ["Offset of field: GhosttyTerminalProgramStatus::state"]
-        [::std::mem::offset_of!(GhosttyTerminalProgramStatus, state) - 8usize];
+        [::std::mem::offset_of!(GhosttyTerminalProgramStatus, state) - 0usize];
     ["Offset of field: GhosttyTerminalProgramStatus::kind"]
-        [::std::mem::offset_of!(GhosttyTerminalProgramStatus, kind) - 12usize];
+        [::std::mem::offset_of!(GhosttyTerminalProgramStatus, kind) - 4usize];
     ["Offset of field: GhosttyTerminalProgramStatus::progress"]
-        [::std::mem::offset_of!(GhosttyTerminalProgramStatus, progress) - 16usize];
+        [::std::mem::offset_of!(GhosttyTerminalProgramStatus, progress) - 8usize];
     ["Offset of field: GhosttyTerminalProgramStatus::id"]
-        [::std::mem::offset_of!(GhosttyTerminalProgramStatus, id) - 24usize];
+        [::std::mem::offset_of!(GhosttyTerminalProgramStatus, id) - 16usize];
     ["Offset of field: GhosttyTerminalProgramStatus::app"]
-        [::std::mem::offset_of!(GhosttyTerminalProgramStatus, app) - 40usize];
+        [::std::mem::offset_of!(GhosttyTerminalProgramStatus, app) - 32usize];
     ["Offset of field: GhosttyTerminalProgramStatus::title"]
-        [::std::mem::offset_of!(GhosttyTerminalProgramStatus, title) - 56usize];
+        [::std::mem::offset_of!(GhosttyTerminalProgramStatus, title) - 48usize];
     ["Offset of field: GhosttyTerminalProgramStatus::message"]
-        [::std::mem::offset_of!(GhosttyTerminalProgramStatus, message) - 72usize];
+        [::std::mem::offset_of!(GhosttyTerminalProgramStatus, message) - 64usize];
 };
 pub type GhosttyTerminalProgramStatusFn = ::std::option::Option<
     unsafe extern "C" fn(
@@ -2039,17 +1992,16 @@ pub const GHOSTTY_SEMANTIC_PROMPT_INPUT_START: GhosttySemanticPromptKind = 2;
 pub const GHOSTTY_SEMANTIC_PROMPT_OUTPUT_START: GhosttySemanticPromptKind = 3;
 pub const GHOSTTY_SEMANTIC_PROMPT_COMMAND_END: GhosttySemanticPromptKind = 4;
 pub const GHOSTTY_SEMANTIC_PROMPT_MAX_VALUE: GhosttySemanticPromptKind = 2147483647;
-pub type GhosttySemanticPromptKind = ::std::os::raw::c_int;
+pub type GhosttySemanticPromptKind = ::std::os::raw::c_uint;
 pub const GHOSTTY_SEMANTIC_PROMPT_PROMPT_PRIMARY: GhosttySemanticPromptPromptKind = 0;
 pub const GHOSTTY_SEMANTIC_PROMPT_PROMPT_RIGHT: GhosttySemanticPromptPromptKind = 1;
 pub const GHOSTTY_SEMANTIC_PROMPT_PROMPT_CONTINUATION: GhosttySemanticPromptPromptKind = 2;
 pub const GHOSTTY_SEMANTIC_PROMPT_PROMPT_SECONDARY: GhosttySemanticPromptPromptKind = 3;
 pub const GHOSTTY_SEMANTIC_PROMPT_PROMPT_MAX_VALUE: GhosttySemanticPromptPromptKind = 2147483647;
-pub type GhosttySemanticPromptPromptKind = ::std::os::raw::c_int;
+pub type GhosttySemanticPromptPromptKind = ::std::os::raw::c_uint;
 #[repr(C)]
 #[derive(Debug, Copy, Clone)]
 pub struct GhosttyTerminalSemanticPrompt {
-    pub size: usize,
     pub kind: GhosttySemanticPromptKind,
     pub prompt_kind: GhosttySemanticPromptPromptKind,
     pub has_exit_code: bool,
@@ -2059,22 +2011,20 @@ pub struct GhosttyTerminalSemanticPrompt {
 }
 #[allow(clippy::unnecessary_operation, clippy::identity_op)]
 const _: () = {
-    ["Size of GhosttyTerminalSemanticPrompt"][::std::mem::size_of::<GhosttyTerminalSemanticPrompt>() - 56usize];
+    ["Size of GhosttyTerminalSemanticPrompt"][::std::mem::size_of::<GhosttyTerminalSemanticPrompt>() - 48usize];
     ["Alignment of GhosttyTerminalSemanticPrompt"][::std::mem::align_of::<GhosttyTerminalSemanticPrompt>() - 8usize];
-    ["Offset of field: GhosttyTerminalSemanticPrompt::size"]
-        [::std::mem::offset_of!(GhosttyTerminalSemanticPrompt, size) - 0usize];
     ["Offset of field: GhosttyTerminalSemanticPrompt::kind"]
-        [::std::mem::offset_of!(GhosttyTerminalSemanticPrompt, kind) - 8usize];
+        [::std::mem::offset_of!(GhosttyTerminalSemanticPrompt, kind) - 0usize];
     ["Offset of field: GhosttyTerminalSemanticPrompt::prompt_kind"]
-        [::std::mem::offset_of!(GhosttyTerminalSemanticPrompt, prompt_kind) - 12usize];
+        [::std::mem::offset_of!(GhosttyTerminalSemanticPrompt, prompt_kind) - 4usize];
     ["Offset of field: GhosttyTerminalSemanticPrompt::has_exit_code"]
-        [::std::mem::offset_of!(GhosttyTerminalSemanticPrompt, has_exit_code) - 16usize];
+        [::std::mem::offset_of!(GhosttyTerminalSemanticPrompt, has_exit_code) - 8usize];
     ["Offset of field: GhosttyTerminalSemanticPrompt::exit_code"]
-        [::std::mem::offset_of!(GhosttyTerminalSemanticPrompt, exit_code) - 20usize];
+        [::std::mem::offset_of!(GhosttyTerminalSemanticPrompt, exit_code) - 12usize];
     ["Offset of field: GhosttyTerminalSemanticPrompt::command"]
-        [::std::mem::offset_of!(GhosttyTerminalSemanticPrompt, command) - 24usize];
+        [::std::mem::offset_of!(GhosttyTerminalSemanticPrompt, command) - 16usize];
     ["Offset of field: GhosttyTerminalSemanticPrompt::error"]
-        [::std::mem::offset_of!(GhosttyTerminalSemanticPrompt, error) - 40usize];
+        [::std::mem::offset_of!(GhosttyTerminalSemanticPrompt, error) - 32usize];
 };
 pub type GhosttyTerminalSemanticPromptFn = ::std::option::Option<
     unsafe extern "C" fn(
@@ -2087,7 +2037,7 @@ pub type GhosttyTerminalResetFn =
     ::std::option::Option<unsafe extern "C" fn(terminal: GhosttyTerminal, userdata: *mut ::std::os::raw::c_void)>;
 pub const GHOSTTY_TERMINAL_RESIZE_WINDOW_GRID: GhosttyTerminalResizeWindowTag = 0;
 pub const GHOSTTY_TERMINAL_RESIZE_WINDOW_MAX_VALUE: GhosttyTerminalResizeWindowTag = 2147483647;
-pub type GhosttyTerminalResizeWindowTag = ::std::os::raw::c_int;
+pub type GhosttyTerminalResizeWindowTag = ::std::os::raw::c_uint;
 #[repr(C)]
 #[derive(Debug, Copy, Clone)]
 pub struct GhosttyTerminalResizeWindowGrid {
@@ -2194,56 +2144,57 @@ const _: () = {
     ["Offset of field: GhosttyTerminalModeConfig::value"]
         [::std::mem::offset_of!(GhosttyTerminalModeConfig, value) - 2usize];
 };
-pub const GHOSTTY_TERMINAL_OPT_USERDATA: GhosttyTerminalOption = 0;
-pub const GHOSTTY_TERMINAL_OPT_WRITE_PTY: GhosttyTerminalOption = 1;
-pub const GHOSTTY_TERMINAL_OPT_BELL: GhosttyTerminalOption = 2;
-pub const GHOSTTY_TERMINAL_OPT_ENQUIRY: GhosttyTerminalOption = 3;
-pub const GHOSTTY_TERMINAL_OPT_XTVERSION: GhosttyTerminalOption = 4;
-pub const GHOSTTY_TERMINAL_OPT_TITLE_CHANGED: GhosttyTerminalOption = 5;
-pub const GHOSTTY_TERMINAL_OPT_SIZE: GhosttyTerminalOption = 6;
-pub const GHOSTTY_TERMINAL_OPT_COLOR_SCHEME: GhosttyTerminalOption = 7;
-pub const GHOSTTY_TERMINAL_OPT_DEVICE_ATTRIBUTES: GhosttyTerminalOption = 8;
-pub const GHOSTTY_TERMINAL_OPT_TITLE: GhosttyTerminalOption = 9;
-pub const GHOSTTY_TERMINAL_OPT_PWD: GhosttyTerminalOption = 10;
-pub const GHOSTTY_TERMINAL_OPT_COLOR_FOREGROUND: GhosttyTerminalOption = 11;
-pub const GHOSTTY_TERMINAL_OPT_COLOR_BACKGROUND: GhosttyTerminalOption = 12;
-pub const GHOSTTY_TERMINAL_OPT_COLOR_CURSOR: GhosttyTerminalOption = 13;
-pub const GHOSTTY_TERMINAL_OPT_COLOR_PALETTE: GhosttyTerminalOption = 14;
-pub const GHOSTTY_TERMINAL_OPT_KITTY_IMAGE_STORAGE_LIMIT: GhosttyTerminalOption = 15;
-pub const GHOSTTY_TERMINAL_OPT_KITTY_IMAGE_MEDIUM_FILE: GhosttyTerminalOption = 16;
-pub const GHOSTTY_TERMINAL_OPT_KITTY_IMAGE_MEDIUM_TEMP_FILE: GhosttyTerminalOption = 17;
-pub const GHOSTTY_TERMINAL_OPT_KITTY_IMAGE_MEDIUM_SHARED_MEM: GhosttyTerminalOption = 18;
-pub const GHOSTTY_TERMINAL_OPT_APC_MAX_BYTES: GhosttyTerminalOption = 19;
-pub const GHOSTTY_TERMINAL_OPT_APC_MAX_BYTES_KITTY: GhosttyTerminalOption = 20;
-pub const GHOSTTY_TERMINAL_OPT_SELECTION: GhosttyTerminalOption = 21;
-pub const GHOSTTY_TERMINAL_OPT_DEFAULT_CURSOR_STYLE: GhosttyTerminalOption = 22;
-pub const GHOSTTY_TERMINAL_OPT_DEFAULT_CURSOR_BLINK: GhosttyTerminalOption = 23;
-pub const GHOSTTY_TERMINAL_OPT_GLYPH_PROTOCOL: GhosttyTerminalOption = 24;
-pub const GHOSTTY_TERMINAL_OPT_PWD_CHANGED: GhosttyTerminalOption = 25;
-pub const GHOSTTY_TERMINAL_OPT_CLIPBOARD_WRITE: GhosttyTerminalOption = 26;
-pub const GHOSTTY_TERMINAL_OPT_SCROLLBACK_MAX_BYTES: GhosttyTerminalOption = 27;
-pub const GHOSTTY_TERMINAL_OPT_SCROLLBACK_MAX_LINES: GhosttyTerminalOption = 28;
-pub const GHOSTTY_TERMINAL_OPT_DESKTOP_NOTIFICATION: GhosttyTerminalOption = 29;
-pub const GHOSTTY_TERMINAL_OPT_PROGRESS_REPORT: GhosttyTerminalOption = 30;
-pub const GHOSTTY_TERMINAL_OPT_CONTINUATION_MAX_BYTES: GhosttyTerminalOption = 31;
-pub const GHOSTTY_TERMINAL_OPT_TITLE_REPORT: GhosttyTerminalOption = 32;
-pub const GHOSTTY_TERMINAL_OPT_MODE_DEFAULT: GhosttyTerminalOption = 33;
-pub const GHOSTTY_TERMINAL_OPT_MODE: GhosttyTerminalOption = 34;
-pub const GHOSTTY_TERMINAL_OPT_UNKNOWN_SEQUENCE: GhosttyTerminalOption = 35;
-pub const GHOSTTY_TERMINAL_OPT_UNKNOWN_MAX_BYTES: GhosttyTerminalOption = 36;
-pub const GHOSTTY_TERMINAL_OPT_TERMINFO_NAME: GhosttyTerminalOption = 37;
-pub const GHOSTTY_TERMINAL_OPT_CLIPBOARD_READ: GhosttyTerminalOption = 38;
-pub const GHOSTTY_TERMINAL_OPT_CLIPBOARD_WRITE_MAX_BYTES: GhosttyTerminalOption = 39;
-pub const GHOSTTY_TERMINAL_OPT_RESIZE_PULL_SCROLLBACK: GhosttyTerminalOption = 40;
-pub const GHOSTTY_TERMINAL_OPT_RENDER_HOLD: GhosttyTerminalOption = 41;
-pub const GHOSTTY_TERMINAL_OPT_SEMANTIC_PROMPT: GhosttyTerminalOption = 42;
-pub const GHOSTTY_TERMINAL_OPT_RESET: GhosttyTerminalOption = 43;
-pub const GHOSTTY_TERMINAL_OPT_XT_CHECKSUM_REPORT: GhosttyTerminalOption = 44;
-pub const GHOSTTY_TERMINAL_OPT_XT_CHECKSUM_EXTENSION: GhosttyTerminalOption = 45;
-pub const GHOSTTY_TERMINAL_OPT_PROGRAM_STATUS: GhosttyTerminalOption = 46;
-pub const GHOSTTY_TERMINAL_OPT_RESIZE_WINDOW: GhosttyTerminalOption = 47;
+pub const GHOSTTY_TERMINAL_OPT_INVALID: GhosttyTerminalOption = 0;
+pub const GHOSTTY_TERMINAL_OPT_USERDATA: GhosttyTerminalOption = 1;
+pub const GHOSTTY_TERMINAL_OPT_WRITE_PTY: GhosttyTerminalOption = 2;
+pub const GHOSTTY_TERMINAL_OPT_BELL: GhosttyTerminalOption = 3;
+pub const GHOSTTY_TERMINAL_OPT_ENQUIRY: GhosttyTerminalOption = 4;
+pub const GHOSTTY_TERMINAL_OPT_XTVERSION: GhosttyTerminalOption = 5;
+pub const GHOSTTY_TERMINAL_OPT_TITLE_CHANGED: GhosttyTerminalOption = 6;
+pub const GHOSTTY_TERMINAL_OPT_SIZE: GhosttyTerminalOption = 7;
+pub const GHOSTTY_TERMINAL_OPT_COLOR_SCHEME: GhosttyTerminalOption = 8;
+pub const GHOSTTY_TERMINAL_OPT_DEVICE_ATTRIBUTES: GhosttyTerminalOption = 9;
+pub const GHOSTTY_TERMINAL_OPT_TITLE: GhosttyTerminalOption = 10;
+pub const GHOSTTY_TERMINAL_OPT_PWD: GhosttyTerminalOption = 11;
+pub const GHOSTTY_TERMINAL_OPT_COLOR_FOREGROUND: GhosttyTerminalOption = 12;
+pub const GHOSTTY_TERMINAL_OPT_COLOR_BACKGROUND: GhosttyTerminalOption = 13;
+pub const GHOSTTY_TERMINAL_OPT_COLOR_CURSOR: GhosttyTerminalOption = 14;
+pub const GHOSTTY_TERMINAL_OPT_COLOR_PALETTE: GhosttyTerminalOption = 15;
+pub const GHOSTTY_TERMINAL_OPT_KITTY_IMAGE_STORAGE_LIMIT: GhosttyTerminalOption = 16;
+pub const GHOSTTY_TERMINAL_OPT_KITTY_IMAGE_MEDIUM_FILE: GhosttyTerminalOption = 17;
+pub const GHOSTTY_TERMINAL_OPT_KITTY_IMAGE_MEDIUM_TEMP_FILE: GhosttyTerminalOption = 18;
+pub const GHOSTTY_TERMINAL_OPT_KITTY_IMAGE_MEDIUM_SHARED_MEM: GhosttyTerminalOption = 19;
+pub const GHOSTTY_TERMINAL_OPT_APC_MAX_BYTES: GhosttyTerminalOption = 20;
+pub const GHOSTTY_TERMINAL_OPT_APC_MAX_BYTES_KITTY: GhosttyTerminalOption = 21;
+pub const GHOSTTY_TERMINAL_OPT_SELECTION: GhosttyTerminalOption = 22;
+pub const GHOSTTY_TERMINAL_OPT_DEFAULT_CURSOR_STYLE: GhosttyTerminalOption = 23;
+pub const GHOSTTY_TERMINAL_OPT_DEFAULT_CURSOR_BLINK: GhosttyTerminalOption = 24;
+pub const GHOSTTY_TERMINAL_OPT_GLYPH_PROTOCOL: GhosttyTerminalOption = 25;
+pub const GHOSTTY_TERMINAL_OPT_PWD_CHANGED: GhosttyTerminalOption = 26;
+pub const GHOSTTY_TERMINAL_OPT_CLIPBOARD_WRITE: GhosttyTerminalOption = 27;
+pub const GHOSTTY_TERMINAL_OPT_SCROLLBACK_MAX_BYTES: GhosttyTerminalOption = 28;
+pub const GHOSTTY_TERMINAL_OPT_SCROLLBACK_MAX_LINES: GhosttyTerminalOption = 29;
+pub const GHOSTTY_TERMINAL_OPT_DESKTOP_NOTIFICATION: GhosttyTerminalOption = 30;
+pub const GHOSTTY_TERMINAL_OPT_PROGRESS_REPORT: GhosttyTerminalOption = 31;
+pub const GHOSTTY_TERMINAL_OPT_CONTINUATION_MAX_BYTES: GhosttyTerminalOption = 32;
+pub const GHOSTTY_TERMINAL_OPT_TITLE_REPORT: GhosttyTerminalOption = 33;
+pub const GHOSTTY_TERMINAL_OPT_MODE_DEFAULT: GhosttyTerminalOption = 34;
+pub const GHOSTTY_TERMINAL_OPT_MODE: GhosttyTerminalOption = 35;
+pub const GHOSTTY_TERMINAL_OPT_UNKNOWN_SEQUENCE: GhosttyTerminalOption = 36;
+pub const GHOSTTY_TERMINAL_OPT_UNKNOWN_MAX_BYTES: GhosttyTerminalOption = 37;
+pub const GHOSTTY_TERMINAL_OPT_TERMINFO_NAME: GhosttyTerminalOption = 38;
+pub const GHOSTTY_TERMINAL_OPT_CLIPBOARD_READ: GhosttyTerminalOption = 39;
+pub const GHOSTTY_TERMINAL_OPT_CLIPBOARD_WRITE_MAX_BYTES: GhosttyTerminalOption = 40;
+pub const GHOSTTY_TERMINAL_OPT_RESIZE_PULL_SCROLLBACK: GhosttyTerminalOption = 41;
+pub const GHOSTTY_TERMINAL_OPT_RENDER_HOLD: GhosttyTerminalOption = 42;
+pub const GHOSTTY_TERMINAL_OPT_SEMANTIC_PROMPT: GhosttyTerminalOption = 43;
+pub const GHOSTTY_TERMINAL_OPT_RESET: GhosttyTerminalOption = 44;
+pub const GHOSTTY_TERMINAL_OPT_XT_CHECKSUM_REPORT: GhosttyTerminalOption = 45;
+pub const GHOSTTY_TERMINAL_OPT_XT_CHECKSUM_EXTENSION: GhosttyTerminalOption = 46;
+pub const GHOSTTY_TERMINAL_OPT_PROGRAM_STATUS: GhosttyTerminalOption = 47;
+pub const GHOSTTY_TERMINAL_OPT_RESIZE_WINDOW: GhosttyTerminalOption = 48;
 pub const GHOSTTY_TERMINAL_OPT_MAX_VALUE: GhosttyTerminalOption = 2147483647;
-pub type GhosttyTerminalOption = ::std::os::raw::c_int;
+pub type GhosttyTerminalOption = ::std::os::raw::c_uint;
 pub const GHOSTTY_TERMINAL_DATA_INVALID: GhosttyTerminalData = 0;
 pub const GHOSTTY_TERMINAL_DATA_COLS: GhosttyTerminalData = 1;
 pub const GHOSTTY_TERMINAL_DATA_ROWS: GhosttyTerminalData = 2;
@@ -2254,7 +2205,7 @@ pub const GHOSTTY_TERMINAL_DATA_ACTIVE_SCREEN: GhosttyTerminalData = 6;
 pub const GHOSTTY_TERMINAL_DATA_CURSOR_VISIBLE: GhosttyTerminalData = 7;
 pub const GHOSTTY_TERMINAL_DATA_KITTY_KEYBOARD_FLAGS: GhosttyTerminalData = 8;
 pub const GHOSTTY_TERMINAL_DATA_SCROLLBAR: GhosttyTerminalData = 9;
-pub const GHOSTTY_TERMINAL_DATA_CURSOR_STYLE: GhosttyTerminalData = 10;
+pub const GHOSTTY_TERMINAL_DATA_CURSOR_SGR_STYLE: GhosttyTerminalData = 10;
 pub const GHOSTTY_TERMINAL_DATA_MOUSE_TRACKING: GhosttyTerminalData = 11;
 pub const GHOSTTY_TERMINAL_DATA_TITLE: GhosttyTerminalData = 12;
 pub const GHOSTTY_TERMINAL_DATA_PWD: GhosttyTerminalData = 13;
@@ -2287,8 +2238,10 @@ pub const GHOSTTY_TERMINAL_DATA_CURSOR_AT_PROMPT: GhosttyTerminalData = 39;
 pub const GHOSTTY_TERMINAL_DATA_CLIPBOARD_WRITE_MAX_BYTES: GhosttyTerminalData = 40;
 pub const GHOSTTY_TERMINAL_DATA_MOUSE_SHAPE: GhosttyTerminalData = 41;
 pub const GHOSTTY_TERMINAL_DATA_MEMORY_USAGE: GhosttyTerminalData = 42;
+pub const GHOSTTY_TERMINAL_DATA_MOUSE_SHIFT_CAPTURE: GhosttyTerminalData = 43;
+pub const GHOSTTY_TERMINAL_DATA_MODIFY_OTHER_KEYS_STATE_2: GhosttyTerminalData = 44;
 pub const GHOSTTY_TERMINAL_DATA_MAX_VALUE: GhosttyTerminalData = 2147483647;
-pub type GhosttyTerminalData = ::std::os::raw::c_int;
+pub type GhosttyTerminalData = ::std::os::raw::c_uint;
 unsafe extern "C" {
     pub fn ghostty_terminal_new(
         allocator: *const GhosttyAllocator,
@@ -2351,7 +2304,10 @@ unsafe extern "C" {
     ) -> GhosttyResult;
 }
 unsafe extern "C" {
-    pub fn ghostty_terminal_scroll_viewport(terminal: GhosttyTerminal, behavior: GhosttyTerminalScrollViewport);
+    pub fn ghostty_terminal_scroll_viewport(
+        terminal: GhosttyTerminal,
+        behavior: GhosttyTerminalScrollViewport,
+    ) -> GhosttyResult;
 }
 unsafe extern "C" {
     pub fn ghostty_terminal_compression_activity(terminal: GhosttyTerminal, out_activity: *mut u64) -> GhosttyResult;
@@ -2401,103 +2357,34 @@ unsafe extern "C" {
         out: *mut GhosttyPointCoordinate,
     ) -> GhosttyResult;
 }
-#[repr(C)]
-#[derive(Debug, Copy, Clone)]
-pub struct GhosttyFormatterScreenExtra {
-    pub size: usize,
-    pub cursor: bool,
-    pub style: bool,
-    pub hyperlink: bool,
-    pub protection: bool,
-    pub kitty_keyboard: bool,
-    pub charsets: bool,
-}
-#[allow(clippy::unnecessary_operation, clippy::identity_op)]
-const _: () = {
-    ["Size of GhosttyFormatterScreenExtra"][::std::mem::size_of::<GhosttyFormatterScreenExtra>() - 16usize];
-    ["Alignment of GhosttyFormatterScreenExtra"][::std::mem::align_of::<GhosttyFormatterScreenExtra>() - 8usize];
-    ["Offset of field: GhosttyFormatterScreenExtra::size"]
-        [::std::mem::offset_of!(GhosttyFormatterScreenExtra, size) - 0usize];
-    ["Offset of field: GhosttyFormatterScreenExtra::cursor"]
-        [::std::mem::offset_of!(GhosttyFormatterScreenExtra, cursor) - 8usize];
-    ["Offset of field: GhosttyFormatterScreenExtra::style"]
-        [::std::mem::offset_of!(GhosttyFormatterScreenExtra, style) - 9usize];
-    ["Offset of field: GhosttyFormatterScreenExtra::hyperlink"]
-        [::std::mem::offset_of!(GhosttyFormatterScreenExtra, hyperlink) - 10usize];
-    ["Offset of field: GhosttyFormatterScreenExtra::protection"]
-        [::std::mem::offset_of!(GhosttyFormatterScreenExtra, protection) - 11usize];
-    ["Offset of field: GhosttyFormatterScreenExtra::kitty_keyboard"]
-        [::std::mem::offset_of!(GhosttyFormatterScreenExtra, kitty_keyboard) - 12usize];
-    ["Offset of field: GhosttyFormatterScreenExtra::charsets"]
-        [::std::mem::offset_of!(GhosttyFormatterScreenExtra, charsets) - 13usize];
-};
-#[repr(C)]
-#[derive(Debug, Copy, Clone)]
-pub struct GhosttyFormatterTerminalExtra {
-    pub size: usize,
-    pub palette: bool,
-    pub modes: bool,
-    pub scrolling_region: bool,
-    pub tabstops: bool,
-    pub pwd: bool,
-    pub keyboard: bool,
-    pub screen: GhosttyFormatterScreenExtra,
-}
-#[allow(clippy::unnecessary_operation, clippy::identity_op)]
-const _: () = {
-    ["Size of GhosttyFormatterTerminalExtra"][::std::mem::size_of::<GhosttyFormatterTerminalExtra>() - 32usize];
-    ["Alignment of GhosttyFormatterTerminalExtra"][::std::mem::align_of::<GhosttyFormatterTerminalExtra>() - 8usize];
-    ["Offset of field: GhosttyFormatterTerminalExtra::size"]
-        [::std::mem::offset_of!(GhosttyFormatterTerminalExtra, size) - 0usize];
-    ["Offset of field: GhosttyFormatterTerminalExtra::palette"]
-        [::std::mem::offset_of!(GhosttyFormatterTerminalExtra, palette) - 8usize];
-    ["Offset of field: GhosttyFormatterTerminalExtra::modes"]
-        [::std::mem::offset_of!(GhosttyFormatterTerminalExtra, modes) - 9usize];
-    ["Offset of field: GhosttyFormatterTerminalExtra::scrolling_region"]
-        [::std::mem::offset_of!(GhosttyFormatterTerminalExtra, scrolling_region) - 10usize];
-    ["Offset of field: GhosttyFormatterTerminalExtra::tabstops"]
-        [::std::mem::offset_of!(GhosttyFormatterTerminalExtra, tabstops) - 11usize];
-    ["Offset of field: GhosttyFormatterTerminalExtra::pwd"]
-        [::std::mem::offset_of!(GhosttyFormatterTerminalExtra, pwd) - 12usize];
-    ["Offset of field: GhosttyFormatterTerminalExtra::keyboard"]
-        [::std::mem::offset_of!(GhosttyFormatterTerminalExtra, keyboard) - 13usize];
-    ["Offset of field: GhosttyFormatterTerminalExtra::screen"]
-        [::std::mem::offset_of!(GhosttyFormatterTerminalExtra, screen) - 16usize];
-};
-#[repr(C)]
-#[derive(Debug, Copy, Clone)]
-pub struct GhosttyFormatterTerminalOptions {
-    pub size: usize,
-    pub emit: GhosttyFormatterFormat,
-    pub unwrap: bool,
-    pub trim: bool,
-    pub extra: GhosttyFormatterTerminalExtra,
-    pub selection: *const GhosttySelection,
-}
-#[allow(clippy::unnecessary_operation, clippy::identity_op)]
-const _: () = {
-    ["Size of GhosttyFormatterTerminalOptions"][::std::mem::size_of::<GhosttyFormatterTerminalOptions>() - 56usize];
-    ["Alignment of GhosttyFormatterTerminalOptions"]
-        [::std::mem::align_of::<GhosttyFormatterTerminalOptions>() - 8usize];
-    ["Offset of field: GhosttyFormatterTerminalOptions::size"]
-        [::std::mem::offset_of!(GhosttyFormatterTerminalOptions, size) - 0usize];
-    ["Offset of field: GhosttyFormatterTerminalOptions::emit"]
-        [::std::mem::offset_of!(GhosttyFormatterTerminalOptions, emit) - 8usize];
-    ["Offset of field: GhosttyFormatterTerminalOptions::unwrap"]
-        [::std::mem::offset_of!(GhosttyFormatterTerminalOptions, unwrap) - 12usize];
-    ["Offset of field: GhosttyFormatterTerminalOptions::trim"]
-        [::std::mem::offset_of!(GhosttyFormatterTerminalOptions, trim) - 13usize];
-    ["Offset of field: GhosttyFormatterTerminalOptions::extra"]
-        [::std::mem::offset_of!(GhosttyFormatterTerminalOptions, extra) - 16usize];
-    ["Offset of field: GhosttyFormatterTerminalOptions::selection"]
-        [::std::mem::offset_of!(GhosttyFormatterTerminalOptions, selection) - 48usize];
-};
+pub type GhosttyFormatterExtras = u32;
+pub const GHOSTTY_FORMATTER_OPT_INVALID: GhosttyFormatterOption = 0;
+pub const GHOSTTY_FORMATTER_OPT_EMIT: GhosttyFormatterOption = 1;
+pub const GHOSTTY_FORMATTER_OPT_UNWRAP: GhosttyFormatterOption = 2;
+pub const GHOSTTY_FORMATTER_OPT_TRIM: GhosttyFormatterOption = 3;
+pub const GHOSTTY_FORMATTER_OPT_SELECTION: GhosttyFormatterOption = 4;
+pub const GHOSTTY_FORMATTER_OPT_EXTRAS: GhosttyFormatterOption = 5;
+pub const GHOSTTY_FORMATTER_OPT_MAX_VALUE: GhosttyFormatterOption = 2147483647;
+pub type GhosttyFormatterOption = ::std::os::raw::c_uint;
 unsafe extern "C" {
     pub fn ghostty_formatter_terminal_new(
         allocator: *const GhosttyAllocator,
         formatter: *mut GhosttyFormatter,
         terminal: GhosttyTerminal,
-        options: GhosttyFormatterTerminalOptions,
+    ) -> GhosttyResult;
+}
+unsafe extern "C" {
+    pub fn ghostty_formatter_set(
+        formatter: GhosttyFormatter,
+        option: GhosttyFormatterOption,
+        value: *const ::std::os::raw::c_void,
+    ) -> GhosttyResult;
+}
+unsafe extern "C" {
+    pub fn ghostty_formatter_get(
+        formatter: GhosttyFormatter,
+        option: GhosttyFormatterOption,
+        out: *mut ::std::os::raw::c_void,
     ) -> GhosttyResult;
 }
 unsafe extern "C" {
@@ -2526,13 +2413,7 @@ pub const GHOSTTY_RENDER_STATE_DIRTY_FALSE: GhosttyRenderStateDirty = 0;
 pub const GHOSTTY_RENDER_STATE_DIRTY_PARTIAL: GhosttyRenderStateDirty = 1;
 pub const GHOSTTY_RENDER_STATE_DIRTY_FULL: GhosttyRenderStateDirty = 2;
 pub const GHOSTTY_RENDER_STATE_DIRTY_MAX_VALUE: GhosttyRenderStateDirty = 2147483647;
-pub type GhosttyRenderStateDirty = ::std::os::raw::c_int;
-pub const GHOSTTY_RENDER_STATE_CURSOR_VISUAL_STYLE_BAR: GhosttyRenderStateCursorVisualStyle = 0;
-pub const GHOSTTY_RENDER_STATE_CURSOR_VISUAL_STYLE_BLOCK: GhosttyRenderStateCursorVisualStyle = 1;
-pub const GHOSTTY_RENDER_STATE_CURSOR_VISUAL_STYLE_UNDERLINE: GhosttyRenderStateCursorVisualStyle = 2;
-pub const GHOSTTY_RENDER_STATE_CURSOR_VISUAL_STYLE_BLOCK_HOLLOW: GhosttyRenderStateCursorVisualStyle = 3;
-pub const GHOSTTY_RENDER_STATE_CURSOR_VISUAL_STYLE_MAX_VALUE: GhosttyRenderStateCursorVisualStyle = 2147483647;
-pub type GhosttyRenderStateCursorVisualStyle = ::std::os::raw::c_int;
+pub type GhosttyRenderStateDirty = ::std::os::raw::c_uint;
 #[repr(C)]
 #[derive(Debug, Copy, Clone)]
 pub struct GhosttyRenderStateOverscan {
@@ -2584,24 +2465,20 @@ pub const GHOSTTY_RENDER_STATE_DATA_OVERSCAN_REQUEST: GhosttyRenderStateData = 2
 pub const GHOSTTY_RENDER_STATE_DATA_IMAGE_ITERATOR: GhosttyRenderStateData = 22;
 pub const GHOSTTY_RENDER_STATE_DATA_IMAGE_PLACEMENTS_GENERATION: GhosttyRenderStateData = 23;
 pub const GHOSTTY_RENDER_STATE_DATA_MAX_VALUE: GhosttyRenderStateData = 2147483647;
-pub type GhosttyRenderStateData = ::std::os::raw::c_int;
-pub const GHOSTTY_RENDER_STATE_OPTION_DIRTY: GhosttyRenderStateOption = 0;
-pub const GHOSTTY_RENDER_STATE_OPTION_OVERSCAN: GhosttyRenderStateOption = 1;
-pub const GHOSTTY_RENDER_STATE_OPTION_MAX_VALUE: GhosttyRenderStateOption = 2147483647;
-pub type GhosttyRenderStateOption = ::std::os::raw::c_int;
+pub type GhosttyRenderStateData = ::std::os::raw::c_uint;
+pub const GHOSTTY_RENDER_STATE_OPT_INVALID: GhosttyRenderStateOption = 0;
+pub const GHOSTTY_RENDER_STATE_OPT_DIRTY: GhosttyRenderStateOption = 1;
+pub const GHOSTTY_RENDER_STATE_OPT_OVERSCAN: GhosttyRenderStateOption = 2;
+pub const GHOSTTY_RENDER_STATE_OPT_MAX_VALUE: GhosttyRenderStateOption = 2147483647;
+pub type GhosttyRenderStateOption = ::std::os::raw::c_uint;
 pub const GHOSTTY_IMAGE_PROTOCOL_KITTY: GhosttyImageProtocol = 0;
 pub const GHOSTTY_IMAGE_PROTOCOL_MAX_VALUE: GhosttyImageProtocol = 2147483647;
-pub type GhosttyImageProtocol = ::std::os::raw::c_int;
-pub const GHOSTTY_RENDER_STATE_IMAGE_LAYER_BELOW_BACKGROUND: GhosttyRenderStateImageLayer = 0;
-pub const GHOSTTY_RENDER_STATE_IMAGE_LAYER_BELOW_TEXT: GhosttyRenderStateImageLayer = 1;
-pub const GHOSTTY_RENDER_STATE_IMAGE_LAYER_ABOVE_TEXT: GhosttyRenderStateImageLayer = 2;
-pub const GHOSTTY_RENDER_STATE_IMAGE_LAYER_MAX_VALUE: GhosttyRenderStateImageLayer = 2147483647;
-pub type GhosttyRenderStateImageLayer = ::std::os::raw::c_int;
+pub type GhosttyImageProtocol = ::std::os::raw::c_uint;
 pub const GHOSTTY_RENDER_STATE_KITTY_PLACEMENT_KIND_VIRTUAL: GhosttyRenderStateKittyPlacementKind = 0;
 pub const GHOSTTY_RENDER_STATE_KITTY_PLACEMENT_KIND_RELATIVE: GhosttyRenderStateKittyPlacementKind = 1;
 pub const GHOSTTY_RENDER_STATE_KITTY_PLACEMENT_KIND_FIXED: GhosttyRenderStateKittyPlacementKind = 2;
 pub const GHOSTTY_RENDER_STATE_KITTY_PLACEMENT_KIND_MAX_VALUE: GhosttyRenderStateKittyPlacementKind = 2147483647;
-pub type GhosttyRenderStateKittyPlacementKind = ::std::os::raw::c_int;
+pub type GhosttyRenderStateKittyPlacementKind = ::std::os::raw::c_uint;
 pub const GHOSTTY_RENDER_STATE_IMAGE_DATA_INVALID: GhosttyRenderStateImageData = 0;
 pub const GHOSTTY_RENDER_STATE_IMAGE_DATA_PROTOCOL: GhosttyRenderStateImageData = 1;
 pub const GHOSTTY_RENDER_STATE_IMAGE_DATA_IMAGE_ID: GhosttyRenderStateImageData = 2;
@@ -2623,7 +2500,7 @@ pub const GHOSTTY_RENDER_STATE_IMAGE_DATA_SOURCE_HEIGHT: GhosttyRenderStateImage
 pub const GHOSTTY_RENDER_STATE_IMAGE_DATA_KITTY_PLACEMENT_ID: GhosttyRenderStateImageData = 18;
 pub const GHOSTTY_RENDER_STATE_IMAGE_DATA_KITTY_KIND: GhosttyRenderStateImageData = 19;
 pub const GHOSTTY_RENDER_STATE_IMAGE_DATA_MAX_VALUE: GhosttyRenderStateImageData = 2147483647;
-pub type GhosttyRenderStateImageData = ::std::os::raw::c_int;
+pub type GhosttyRenderStateImageData = ::std::os::raw::c_uint;
 pub const GHOSTTY_RENDER_STATE_ROW_DATA_INVALID: GhosttyRenderStateRowData = 0;
 pub const GHOSTTY_RENDER_STATE_ROW_DATA_DIRTY: GhosttyRenderStateRowData = 1;
 pub const GHOSTTY_RENDER_STATE_ROW_DATA_RAW: GhosttyRenderStateRowData = 2;
@@ -2633,10 +2510,11 @@ pub const GHOSTTY_RENDER_STATE_ROW_DATA_CELLS_RAW: GhosttyRenderStateRowData = 5
 pub const GHOSTTY_RENDER_STATE_ROW_DATA_VIEWPORT_Y: GhosttyRenderStateRowData = 6;
 pub const GHOSTTY_RENDER_STATE_ROW_DATA_ID: GhosttyRenderStateRowData = 7;
 pub const GHOSTTY_RENDER_STATE_ROW_DATA_MAX_VALUE: GhosttyRenderStateRowData = 2147483647;
-pub type GhosttyRenderStateRowData = ::std::os::raw::c_int;
-pub const GHOSTTY_RENDER_STATE_ROW_OPTION_DIRTY: GhosttyRenderStateRowOption = 0;
-pub const GHOSTTY_RENDER_STATE_ROW_OPTION_MAX_VALUE: GhosttyRenderStateRowOption = 2147483647;
-pub type GhosttyRenderStateRowOption = ::std::os::raw::c_int;
+pub type GhosttyRenderStateRowData = ::std::os::raw::c_uint;
+pub const GHOSTTY_RENDER_STATE_ROW_OPT_INVALID: GhosttyRenderStateRowOption = 0;
+pub const GHOSTTY_RENDER_STATE_ROW_OPT_DIRTY: GhosttyRenderStateRowOption = 1;
+pub const GHOSTTY_RENDER_STATE_ROW_OPT_MAX_VALUE: GhosttyRenderStateRowOption = 2147483647;
+pub type GhosttyRenderStateRowOption = ::std::os::raw::c_uint;
 #[repr(C)]
 #[derive(Debug, Copy, Clone)]
 pub struct GhosttyRenderStateRowSelection {
@@ -2666,7 +2544,7 @@ pub struct GhosttyRenderStateCursor {
     pub visible: bool,
     pub blinking: bool,
     pub password_input: bool,
-    pub visual_style: GhosttyRenderStateCursorVisualStyle,
+    pub visual_style: GhosttyCursorStyle,
 }
 #[allow(clippy::unnecessary_operation, clippy::identity_op)]
 const _: () = {
@@ -2803,12 +2681,6 @@ unsafe extern "C" {
         value: *const ::std::os::raw::c_void,
     ) -> GhosttyResult;
 }
-unsafe extern "C" {
-    pub fn ghostty_render_state_row_cells_new(
-        allocator: *const GhosttyAllocator,
-        out_cells: *mut GhosttyRenderStateRowCells,
-    ) -> GhosttyResult;
-}
 pub const GHOSTTY_RENDER_STATE_ROW_CELLS_DATA_INVALID: GhosttyRenderStateRowCellsData = 0;
 pub const GHOSTTY_RENDER_STATE_ROW_CELLS_DATA_RAW: GhosttyRenderStateRowCellsData = 1;
 pub const GHOSTTY_RENDER_STATE_ROW_CELLS_DATA_STYLE: GhosttyRenderStateRowCellsData = 2;
@@ -2820,7 +2692,13 @@ pub const GHOSTTY_RENDER_STATE_ROW_CELLS_DATA_SELECTED: GhosttyRenderStateRowCel
 pub const GHOSTTY_RENDER_STATE_ROW_CELLS_DATA_HAS_STYLING: GhosttyRenderStateRowCellsData = 8;
 pub const GHOSTTY_RENDER_STATE_ROW_CELLS_DATA_GRAPHEMES_UTF8: GhosttyRenderStateRowCellsData = 9;
 pub const GHOSTTY_RENDER_STATE_ROW_CELLS_DATA_MAX_VALUE: GhosttyRenderStateRowCellsData = 2147483647;
-pub type GhosttyRenderStateRowCellsData = ::std::os::raw::c_int;
+pub type GhosttyRenderStateRowCellsData = ::std::os::raw::c_uint;
+unsafe extern "C" {
+    pub fn ghostty_render_state_row_cells_new(
+        allocator: *const GhosttyAllocator,
+        out_cells: *mut GhosttyRenderStateRowCells,
+    ) -> GhosttyResult;
+}
 unsafe extern "C" {
     pub fn ghostty_render_state_row_cells_next(cells: GhosttyRenderStateRowCells) -> bool;
 }
@@ -2922,7 +2800,7 @@ pub const GHOSTTY_SYS_LOG_LEVEL_WARNING: GhosttySysLogLevel = 1;
 pub const GHOSTTY_SYS_LOG_LEVEL_INFO: GhosttySysLogLevel = 2;
 pub const GHOSTTY_SYS_LOG_LEVEL_DEBUG: GhosttySysLogLevel = 3;
 pub const GHOSTTY_SYS_LOG_LEVEL_MAX_VALUE: GhosttySysLogLevel = 2147483647;
-pub type GhosttySysLogLevel = ::std::os::raw::c_int;
+pub type GhosttySysLogLevel = ::std::os::raw::c_uint;
 pub type GhosttySysLogFn = ::std::option::Option<
     unsafe extern "C" fn(
         userdata: *mut ::std::os::raw::c_void,
@@ -2945,12 +2823,13 @@ pub type GhosttySysDecodePngFn = ::std::option::Option<
 pub type GhosttySysRandomSecureFn = ::std::option::Option<
     unsafe extern "C" fn(userdata: *mut ::std::os::raw::c_void, buf: *mut u8, len: usize) -> bool,
 >;
-pub const GHOSTTY_SYS_OPT_USERDATA: GhosttySysOption = 0;
-pub const GHOSTTY_SYS_OPT_DECODE_PNG: GhosttySysOption = 1;
-pub const GHOSTTY_SYS_OPT_LOG: GhosttySysOption = 2;
-pub const GHOSTTY_SYS_OPT_RANDOM_SECURE: GhosttySysOption = 3;
+pub const GHOSTTY_SYS_OPT_INVALID: GhosttySysOption = 0;
+pub const GHOSTTY_SYS_OPT_USERDATA: GhosttySysOption = 1;
+pub const GHOSTTY_SYS_OPT_DECODE_PNG: GhosttySysOption = 2;
+pub const GHOSTTY_SYS_OPT_LOG: GhosttySysOption = 3;
+pub const GHOSTTY_SYS_OPT_RANDOM_SECURE: GhosttySysOption = 4;
 pub const GHOSTTY_SYS_OPT_MAX_VALUE: GhosttySysOption = 2147483647;
-pub type GhosttySysOption = ::std::os::raw::c_int;
+pub type GhosttySysOption = ::std::os::raw::c_uint;
 unsafe extern "C" {
     pub fn ghostty_sys_set(option: GhosttySysOption, value: *const ::std::os::raw::c_void) -> GhosttyResult;
 }
@@ -2974,7 +2853,31 @@ pub const GHOSTTY_KEY_ACTION_RELEASE: GhosttyKeyAction = 0;
 pub const GHOSTTY_KEY_ACTION_PRESS: GhosttyKeyAction = 1;
 pub const GHOSTTY_KEY_ACTION_REPEAT: GhosttyKeyAction = 2;
 pub const GHOSTTY_KEY_ACTION_MAX_VALUE: GhosttyKeyAction = 2147483647;
-pub type GhosttyKeyAction = ::std::os::raw::c_int;
+pub type GhosttyKeyAction = ::std::os::raw::c_uint;
+#[repr(C)]
+#[derive(Debug, Copy, Clone)]
+pub struct GhosttyKeyEventWin32 {
+    pub virtual_key: u16,
+    pub scan_code: u16,
+    pub extended: bool,
+    pub has_unicode_char: bool,
+    pub unicode_char: u16,
+}
+#[allow(clippy::unnecessary_operation, clippy::identity_op)]
+const _: () = {
+    ["Size of GhosttyKeyEventWin32"][::std::mem::size_of::<GhosttyKeyEventWin32>() - 8usize];
+    ["Alignment of GhosttyKeyEventWin32"][::std::mem::align_of::<GhosttyKeyEventWin32>() - 2usize];
+    ["Offset of field: GhosttyKeyEventWin32::virtual_key"]
+        [::std::mem::offset_of!(GhosttyKeyEventWin32, virtual_key) - 0usize];
+    ["Offset of field: GhosttyKeyEventWin32::scan_code"]
+        [::std::mem::offset_of!(GhosttyKeyEventWin32, scan_code) - 2usize];
+    ["Offset of field: GhosttyKeyEventWin32::extended"]
+        [::std::mem::offset_of!(GhosttyKeyEventWin32, extended) - 4usize];
+    ["Offset of field: GhosttyKeyEventWin32::has_unicode_char"]
+        [::std::mem::offset_of!(GhosttyKeyEventWin32, has_unicode_char) - 5usize];
+    ["Offset of field: GhosttyKeyEventWin32::unicode_char"]
+        [::std::mem::offset_of!(GhosttyKeyEventWin32, unicode_char) - 6usize];
+};
 pub type GhosttyMods = u16;
 pub const GHOSTTY_KEY_UNIDENTIFIED: GhosttyKey = 0;
 pub const GHOSTTY_KEY_BACKQUOTE: GhosttyKey = 1;
@@ -3153,7 +3056,7 @@ pub const GHOSTTY_KEY_COPY: GhosttyKey = 173;
 pub const GHOSTTY_KEY_CUT: GhosttyKey = 174;
 pub const GHOSTTY_KEY_PASTE: GhosttyKey = 175;
 pub const GHOSTTY_KEY_MAX_VALUE: GhosttyKey = 2147483647;
-pub type GhosttyKey = ::std::os::raw::c_int;
+pub type GhosttyKey = ::std::os::raw::c_uint;
 unsafe extern "C" {
     pub fn ghostty_key_event_new(allocator: *const GhosttyAllocator, event: *mut GhosttyKeyEvent) -> GhosttyResult;
 }
@@ -3161,46 +3064,52 @@ unsafe extern "C" {
     pub fn ghostty_key_event_free(event: GhosttyKeyEvent);
 }
 unsafe extern "C" {
-    pub fn ghostty_key_event_set_action(event: GhosttyKeyEvent, action: GhosttyKeyAction);
+    pub fn ghostty_key_event_set_action(event: GhosttyKeyEvent, action: GhosttyKeyAction) -> GhosttyResult;
 }
 unsafe extern "C" {
     pub fn ghostty_key_event_get_action(event: GhosttyKeyEvent) -> GhosttyKeyAction;
 }
 unsafe extern "C" {
-    pub fn ghostty_key_event_set_key(event: GhosttyKeyEvent, key: GhosttyKey);
+    pub fn ghostty_key_event_set_key(event: GhosttyKeyEvent, key: GhosttyKey) -> GhosttyResult;
 }
 unsafe extern "C" {
     pub fn ghostty_key_event_get_key(event: GhosttyKeyEvent) -> GhosttyKey;
 }
 unsafe extern "C" {
-    pub fn ghostty_key_event_set_mods(event: GhosttyKeyEvent, mods: GhosttyMods);
+    pub fn ghostty_key_event_set_mods(event: GhosttyKeyEvent, mods: GhosttyMods) -> GhosttyResult;
 }
 unsafe extern "C" {
     pub fn ghostty_key_event_get_mods(event: GhosttyKeyEvent) -> GhosttyMods;
 }
 unsafe extern "C" {
-    pub fn ghostty_key_event_set_consumed_mods(event: GhosttyKeyEvent, consumed_mods: GhosttyMods);
+    pub fn ghostty_key_event_set_consumed_mods(event: GhosttyKeyEvent, consumed_mods: GhosttyMods) -> GhosttyResult;
 }
 unsafe extern "C" {
     pub fn ghostty_key_event_get_consumed_mods(event: GhosttyKeyEvent) -> GhosttyMods;
 }
 unsafe extern "C" {
-    pub fn ghostty_key_event_set_composing(event: GhosttyKeyEvent, composing: bool);
+    pub fn ghostty_key_event_set_composing(event: GhosttyKeyEvent, composing: bool) -> GhosttyResult;
 }
 unsafe extern "C" {
     pub fn ghostty_key_event_get_composing(event: GhosttyKeyEvent) -> bool;
 }
 unsafe extern "C" {
-    pub fn ghostty_key_event_set_utf8(event: GhosttyKeyEvent, utf8: *const ::std::os::raw::c_char, len: usize);
+    pub fn ghostty_key_event_set_utf8(event: GhosttyKeyEvent, utf8: GhosttyString) -> GhosttyResult;
 }
 unsafe extern "C" {
-    pub fn ghostty_key_event_get_utf8(event: GhosttyKeyEvent, len: *mut usize) -> *const ::std::os::raw::c_char;
+    pub fn ghostty_key_event_get_utf8(event: GhosttyKeyEvent) -> GhosttyString;
 }
 unsafe extern "C" {
-    pub fn ghostty_key_event_set_unshifted_codepoint(event: GhosttyKeyEvent, codepoint: u32);
+    pub fn ghostty_key_event_set_unshifted_codepoint(event: GhosttyKeyEvent, codepoint: u32) -> GhosttyResult;
 }
 unsafe extern "C" {
     pub fn ghostty_key_event_get_unshifted_codepoint(event: GhosttyKeyEvent) -> u32;
+}
+unsafe extern "C" {
+    pub fn ghostty_key_event_set_win32(event: GhosttyKeyEvent, win32: GhosttyKeyEventWin32) -> GhosttyResult;
+}
+unsafe extern "C" {
+    pub fn ghostty_key_event_get_win32(event: GhosttyKeyEvent) -> GhosttyKeyEventWin32;
 }
 #[repr(C)]
 #[derive(Debug)]
@@ -3214,17 +3123,19 @@ pub const GHOSTTY_OPTION_AS_ALT_TRUE: GhosttyOptionAsAlt = 1;
 pub const GHOSTTY_OPTION_AS_ALT_LEFT: GhosttyOptionAsAlt = 2;
 pub const GHOSTTY_OPTION_AS_ALT_RIGHT: GhosttyOptionAsAlt = 3;
 pub const GHOSTTY_OPTION_AS_ALT_MAX_VALUE: GhosttyOptionAsAlt = 2147483647;
-pub type GhosttyOptionAsAlt = ::std::os::raw::c_int;
-pub const GHOSTTY_KEY_ENCODER_OPT_CURSOR_KEY_APPLICATION: GhosttyKeyEncoderOption = 0;
-pub const GHOSTTY_KEY_ENCODER_OPT_KEYPAD_KEY_APPLICATION: GhosttyKeyEncoderOption = 1;
-pub const GHOSTTY_KEY_ENCODER_OPT_IGNORE_KEYPAD_WITH_NUMLOCK: GhosttyKeyEncoderOption = 2;
-pub const GHOSTTY_KEY_ENCODER_OPT_ALT_ESC_PREFIX: GhosttyKeyEncoderOption = 3;
-pub const GHOSTTY_KEY_ENCODER_OPT_MODIFY_OTHER_KEYS_STATE_2: GhosttyKeyEncoderOption = 4;
-pub const GHOSTTY_KEY_ENCODER_OPT_KITTY_FLAGS: GhosttyKeyEncoderOption = 5;
-pub const GHOSTTY_KEY_ENCODER_OPT_MACOS_OPTION_AS_ALT: GhosttyKeyEncoderOption = 6;
-pub const GHOSTTY_KEY_ENCODER_OPT_BACKARROW_KEY_MODE: GhosttyKeyEncoderOption = 7;
+pub type GhosttyOptionAsAlt = ::std::os::raw::c_uint;
+pub const GHOSTTY_KEY_ENCODER_OPT_INVALID: GhosttyKeyEncoderOption = 0;
+pub const GHOSTTY_KEY_ENCODER_OPT_CURSOR_KEY_APPLICATION: GhosttyKeyEncoderOption = 1;
+pub const GHOSTTY_KEY_ENCODER_OPT_KEYPAD_KEY_APPLICATION: GhosttyKeyEncoderOption = 2;
+pub const GHOSTTY_KEY_ENCODER_OPT_IGNORE_KEYPAD_WITH_NUMLOCK: GhosttyKeyEncoderOption = 3;
+pub const GHOSTTY_KEY_ENCODER_OPT_ALT_ESC_PREFIX: GhosttyKeyEncoderOption = 4;
+pub const GHOSTTY_KEY_ENCODER_OPT_MODIFY_OTHER_KEYS_STATE_2: GhosttyKeyEncoderOption = 5;
+pub const GHOSTTY_KEY_ENCODER_OPT_KITTY_FLAGS: GhosttyKeyEncoderOption = 6;
+pub const GHOSTTY_KEY_ENCODER_OPT_MACOS_OPTION_AS_ALT: GhosttyKeyEncoderOption = 7;
+pub const GHOSTTY_KEY_ENCODER_OPT_BACKARROW_KEY_MODE: GhosttyKeyEncoderOption = 8;
+pub const GHOSTTY_KEY_ENCODER_OPT_WIN32_INPUT: GhosttyKeyEncoderOption = 9;
 pub const GHOSTTY_KEY_ENCODER_OPT_MAX_VALUE: GhosttyKeyEncoderOption = 2147483647;
-pub type GhosttyKeyEncoderOption = ::std::os::raw::c_int;
+pub type GhosttyKeyEncoderOption = ::std::os::raw::c_uint;
 unsafe extern "C" {
     pub fn ghostty_key_encoder_new(
         allocator: *const GhosttyAllocator,
@@ -3235,22 +3146,25 @@ unsafe extern "C" {
     pub fn ghostty_key_encoder_free(encoder: GhosttyKeyEncoder);
 }
 unsafe extern "C" {
-    pub fn ghostty_key_encoder_setopt(
+    pub fn ghostty_key_encoder_set(
         encoder: GhosttyKeyEncoder,
         option: GhosttyKeyEncoderOption,
         value: *const ::std::os::raw::c_void,
-    );
+    ) -> GhosttyResult;
 }
 unsafe extern "C" {
-    pub fn ghostty_key_encoder_setopt_from_terminal(encoder: GhosttyKeyEncoder, terminal: GhosttyTerminal);
+    pub fn ghostty_key_encoder_set_from_terminal(
+        encoder: GhosttyKeyEncoder,
+        terminal: GhosttyTerminal,
+    ) -> GhosttyResult;
 }
 unsafe extern "C" {
     pub fn ghostty_key_encoder_encode(
         encoder: GhosttyKeyEncoder,
         event: GhosttyKeyEvent,
-        out_buf: *mut ::std::os::raw::c_char,
-        out_buf_size: usize,
-        out_len: *mut usize,
+        buf: *mut u8,
+        buf_len: usize,
+        out_written: *mut usize,
     ) -> GhosttyResult;
 }
 #[repr(C)]
@@ -3263,7 +3177,7 @@ pub const GHOSTTY_MOUSE_ACTION_PRESS: GhosttyMouseAction = 0;
 pub const GHOSTTY_MOUSE_ACTION_RELEASE: GhosttyMouseAction = 1;
 pub const GHOSTTY_MOUSE_ACTION_MOTION: GhosttyMouseAction = 2;
 pub const GHOSTTY_MOUSE_ACTION_MAX_VALUE: GhosttyMouseAction = 2147483647;
-pub type GhosttyMouseAction = ::std::os::raw::c_int;
+pub type GhosttyMouseAction = ::std::os::raw::c_uint;
 pub const GHOSTTY_MOUSE_BUTTON_UNKNOWN: GhosttyMouseButton = 0;
 pub const GHOSTTY_MOUSE_BUTTON_LEFT: GhosttyMouseButton = 1;
 pub const GHOSTTY_MOUSE_BUTTON_RIGHT: GhosttyMouseButton = 2;
@@ -3277,7 +3191,7 @@ pub const GHOSTTY_MOUSE_BUTTON_NINE: GhosttyMouseButton = 9;
 pub const GHOSTTY_MOUSE_BUTTON_TEN: GhosttyMouseButton = 10;
 pub const GHOSTTY_MOUSE_BUTTON_ELEVEN: GhosttyMouseButton = 11;
 pub const GHOSTTY_MOUSE_BUTTON_MAX_VALUE: GhosttyMouseButton = 2147483647;
-pub type GhosttyMouseButton = ::std::os::raw::c_int;
+pub type GhosttyMouseButton = ::std::os::raw::c_uint;
 #[repr(C)]
 #[derive(Debug, Copy, Clone)]
 pub struct GhosttyMousePosition {
@@ -3298,28 +3212,31 @@ unsafe extern "C" {
     pub fn ghostty_mouse_event_free(event: GhosttyMouseEvent);
 }
 unsafe extern "C" {
-    pub fn ghostty_mouse_event_set_action(event: GhosttyMouseEvent, action: GhosttyMouseAction);
+    pub fn ghostty_mouse_event_set_action(event: GhosttyMouseEvent, action: GhosttyMouseAction) -> GhosttyResult;
 }
 unsafe extern "C" {
     pub fn ghostty_mouse_event_get_action(event: GhosttyMouseEvent) -> GhosttyMouseAction;
 }
 unsafe extern "C" {
-    pub fn ghostty_mouse_event_set_button(event: GhosttyMouseEvent, button: GhosttyMouseButton);
+    pub fn ghostty_mouse_event_set_button(event: GhosttyMouseEvent, button: GhosttyMouseButton) -> GhosttyResult;
 }
 unsafe extern "C" {
-    pub fn ghostty_mouse_event_clear_button(event: GhosttyMouseEvent);
+    pub fn ghostty_mouse_event_clear_button(event: GhosttyMouseEvent) -> GhosttyResult;
 }
 unsafe extern "C" {
-    pub fn ghostty_mouse_event_get_button(event: GhosttyMouseEvent, out_button: *mut GhosttyMouseButton) -> bool;
+    pub fn ghostty_mouse_event_get_button(
+        event: GhosttyMouseEvent,
+        out_button: *mut GhosttyMouseButton,
+    ) -> GhosttyResult;
 }
 unsafe extern "C" {
-    pub fn ghostty_mouse_event_set_mods(event: GhosttyMouseEvent, mods: GhosttyMods);
+    pub fn ghostty_mouse_event_set_mods(event: GhosttyMouseEvent, mods: GhosttyMods) -> GhosttyResult;
 }
 unsafe extern "C" {
     pub fn ghostty_mouse_event_get_mods(event: GhosttyMouseEvent) -> GhosttyMods;
 }
 unsafe extern "C" {
-    pub fn ghostty_mouse_event_set_position(event: GhosttyMouseEvent, position: GhosttyMousePosition);
+    pub fn ghostty_mouse_event_set_position(event: GhosttyMouseEvent, position: GhosttyMousePosition) -> GhosttyResult;
 }
 unsafe extern "C" {
     pub fn ghostty_mouse_event_get_position(event: GhosttyMouseEvent) -> GhosttyMousePosition;
@@ -3336,14 +3253,14 @@ pub const GHOSTTY_MOUSE_TRACKING_NORMAL: GhosttyMouseTrackingMode = 2;
 pub const GHOSTTY_MOUSE_TRACKING_BUTTON: GhosttyMouseTrackingMode = 3;
 pub const GHOSTTY_MOUSE_TRACKING_ANY: GhosttyMouseTrackingMode = 4;
 pub const GHOSTTY_MOUSE_TRACKING_MAX_VALUE: GhosttyMouseTrackingMode = 2147483647;
-pub type GhosttyMouseTrackingMode = ::std::os::raw::c_int;
+pub type GhosttyMouseTrackingMode = ::std::os::raw::c_uint;
 pub const GHOSTTY_MOUSE_FORMAT_X10: GhosttyMouseFormat = 0;
 pub const GHOSTTY_MOUSE_FORMAT_UTF8: GhosttyMouseFormat = 1;
 pub const GHOSTTY_MOUSE_FORMAT_SGR: GhosttyMouseFormat = 2;
 pub const GHOSTTY_MOUSE_FORMAT_URXVT: GhosttyMouseFormat = 3;
 pub const GHOSTTY_MOUSE_FORMAT_SGR_PIXELS: GhosttyMouseFormat = 4;
 pub const GHOSTTY_MOUSE_FORMAT_MAX_VALUE: GhosttyMouseFormat = 2147483647;
-pub type GhosttyMouseFormat = ::std::os::raw::c_int;
+pub type GhosttyMouseFormat = ::std::os::raw::c_uint;
 #[repr(C)]
 #[derive(Debug, Copy, Clone)]
 pub struct GhosttyMouseEncoderSize {
@@ -3379,13 +3296,14 @@ const _: () = {
     ["Offset of field: GhosttyMouseEncoderSize::padding_left"]
         [::std::mem::offset_of!(GhosttyMouseEncoderSize, padding_left) - 36usize];
 };
-pub const GHOSTTY_MOUSE_ENCODER_OPT_EVENT: GhosttyMouseEncoderOption = 0;
-pub const GHOSTTY_MOUSE_ENCODER_OPT_FORMAT: GhosttyMouseEncoderOption = 1;
-pub const GHOSTTY_MOUSE_ENCODER_OPT_SIZE: GhosttyMouseEncoderOption = 2;
-pub const GHOSTTY_MOUSE_ENCODER_OPT_ANY_BUTTON_PRESSED: GhosttyMouseEncoderOption = 3;
-pub const GHOSTTY_MOUSE_ENCODER_OPT_TRACK_LAST_CELL: GhosttyMouseEncoderOption = 4;
+pub const GHOSTTY_MOUSE_ENCODER_OPT_INVALID: GhosttyMouseEncoderOption = 0;
+pub const GHOSTTY_MOUSE_ENCODER_OPT_EVENT: GhosttyMouseEncoderOption = 1;
+pub const GHOSTTY_MOUSE_ENCODER_OPT_FORMAT: GhosttyMouseEncoderOption = 2;
+pub const GHOSTTY_MOUSE_ENCODER_OPT_SIZE: GhosttyMouseEncoderOption = 3;
+pub const GHOSTTY_MOUSE_ENCODER_OPT_ANY_BUTTON_PRESSED: GhosttyMouseEncoderOption = 4;
+pub const GHOSTTY_MOUSE_ENCODER_OPT_TRACK_LAST_CELL: GhosttyMouseEncoderOption = 5;
 pub const GHOSTTY_MOUSE_ENCODER_OPT_MAX_VALUE: GhosttyMouseEncoderOption = 2147483647;
-pub type GhosttyMouseEncoderOption = ::std::os::raw::c_int;
+pub type GhosttyMouseEncoderOption = ::std::os::raw::c_uint;
 unsafe extern "C" {
     pub fn ghostty_mouse_encoder_new(
         allocator: *const GhosttyAllocator,
@@ -3396,25 +3314,28 @@ unsafe extern "C" {
     pub fn ghostty_mouse_encoder_free(encoder: GhosttyMouseEncoder);
 }
 unsafe extern "C" {
-    pub fn ghostty_mouse_encoder_setopt(
+    pub fn ghostty_mouse_encoder_set(
         encoder: GhosttyMouseEncoder,
         option: GhosttyMouseEncoderOption,
         value: *const ::std::os::raw::c_void,
-    );
+    ) -> GhosttyResult;
 }
 unsafe extern "C" {
-    pub fn ghostty_mouse_encoder_setopt_from_terminal(encoder: GhosttyMouseEncoder, terminal: GhosttyTerminal);
+    pub fn ghostty_mouse_encoder_set_from_terminal(
+        encoder: GhosttyMouseEncoder,
+        terminal: GhosttyTerminal,
+    ) -> GhosttyResult;
 }
 unsafe extern "C" {
-    pub fn ghostty_mouse_encoder_reset(encoder: GhosttyMouseEncoder);
+    pub fn ghostty_mouse_encoder_reset(encoder: GhosttyMouseEncoder) -> GhosttyResult;
 }
 unsafe extern "C" {
     pub fn ghostty_mouse_encoder_encode(
         encoder: GhosttyMouseEncoder,
         event: GhosttyMouseEvent,
-        out_buf: *mut ::std::os::raw::c_char,
-        out_buf_size: usize,
-        out_len: *mut usize,
+        buf: *mut u8,
+        buf_len: usize,
+        out_written: *mut usize,
     ) -> GhosttyResult;
 }
 pub const GHOSTTY_MOUSE_SHAPE_DEFAULT: GhosttyMouseShape = 0;
@@ -3452,11 +3373,11 @@ pub const GHOSTTY_MOUSE_SHAPE_NWSE_RESIZE: GhosttyMouseShape = 31;
 pub const GHOSTTY_MOUSE_SHAPE_ZOOM_IN: GhosttyMouseShape = 32;
 pub const GHOSTTY_MOUSE_SHAPE_ZOOM_OUT: GhosttyMouseShape = 33;
 pub const GHOSTTY_MOUSE_SHAPE_MAX_VALUE: GhosttyMouseShape = 2147483647;
-pub type GhosttyMouseShape = ::std::os::raw::c_int;
+pub type GhosttyMouseShape = ::std::os::raw::c_uint;
 pub const GHOSTTY_PASTE_SOURCE_CLIPBOARD: GhosttyPasteSource = 0;
 pub const GHOSTTY_PASTE_SOURCE_TEXT: GhosttyPasteSource = 1;
 pub const GHOSTTY_PASTE_SOURCE_MAX_VALUE: GhosttyPasteSource = 2147483647;
-pub type GhosttyPasteSource = ::std::os::raw::c_int;
+pub type GhosttyPasteSource = ::std::os::raw::c_uint;
 #[repr(C)]
 #[derive(Debug, Copy, Clone)]
 pub struct GhosttyPaste {
@@ -3484,7 +3405,7 @@ unsafe extern "C" {
     pub fn ghostty_terminal_paste(
         terminal: GhosttyTerminal,
         paste: *const GhosttyPaste,
-        out_written: *mut bool,
+        out_pasted: *mut bool,
     ) -> GhosttyResult;
 }
 unsafe extern "C" {
@@ -3495,7 +3416,7 @@ unsafe extern "C" {
         data: *mut ::std::os::raw::c_char,
         data_len: usize,
         bracketed: bool,
-        buf: *mut ::std::os::raw::c_char,
+        buf: *mut u8,
         buf_len: usize,
         out_written: *mut usize,
     ) -> GhosttyResult;
@@ -3504,27 +3425,27 @@ pub const GHOSTTY_SEARCH_STATUS_RUNNING: GhosttySearchStatus = 0;
 pub const GHOSTTY_SEARCH_STATUS_FEED_REQUIRED: GhosttySearchStatus = 1;
 pub const GHOSTTY_SEARCH_STATUS_COMPLETE: GhosttySearchStatus = 2;
 pub const GHOSTTY_SEARCH_STATUS_MAX_VALUE: GhosttySearchStatus = 2147483647;
-pub type GhosttySearchStatus = ::std::os::raw::c_int;
+pub type GhosttySearchStatus = ::std::os::raw::c_uint;
 pub const GHOSTTY_SEARCH_SCROLL_IF_NEEDED: GhosttySearchScroll = 0;
 pub const GHOSTTY_SEARCH_SCROLL_NONE: GhosttySearchScroll = 1;
 pub const GHOSTTY_SEARCH_SCROLL_MAX_VALUE: GhosttySearchScroll = 2147483647;
-pub type GhosttySearchScroll = ::std::os::raw::c_int;
-pub const GHOSTTY_SEARCH_DATA_STATUS: GhosttySearchData = 0;
-pub const GHOSTTY_SEARCH_DATA_NEEDLE: GhosttySearchData = 1;
-pub const GHOSTTY_SEARCH_DATA_TOTAL_MATCHES: GhosttySearchData = 2;
-pub const GHOSTTY_SEARCH_DATA_SELECTED_INDEX: GhosttySearchData = 3;
-pub const GHOSTTY_SEARCH_DATA_SELECTED_MATCH: GhosttySearchData = 4;
-pub const GHOSTTY_SEARCH_DATA_MATCHES: GhosttySearchData = 5;
-pub const GHOSTTY_SEARCH_DATA_VIEWPORT_MATCHES: GhosttySearchData = 6;
-pub const GHOSTTY_SEARCH_DATA_SELECT_SCROLL: GhosttySearchData = 7;
+pub type GhosttySearchScroll = ::std::os::raw::c_uint;
+pub const GHOSTTY_SEARCH_DATA_INVALID: GhosttySearchData = 0;
+pub const GHOSTTY_SEARCH_DATA_STATUS: GhosttySearchData = 1;
+pub const GHOSTTY_SEARCH_DATA_NEEDLE: GhosttySearchData = 2;
+pub const GHOSTTY_SEARCH_DATA_TOTAL_MATCHES: GhosttySearchData = 3;
+pub const GHOSTTY_SEARCH_DATA_SELECTED_INDEX: GhosttySearchData = 4;
+pub const GHOSTTY_SEARCH_DATA_SELECTED_MATCH: GhosttySearchData = 5;
+pub const GHOSTTY_SEARCH_DATA_MATCHES: GhosttySearchData = 6;
+pub const GHOSTTY_SEARCH_DATA_VIEWPORT_MATCHES: GhosttySearchData = 7;
+pub const GHOSTTY_SEARCH_DATA_SELECT_SCROLL: GhosttySearchData = 8;
 pub const GHOSTTY_SEARCH_DATA_MAX_VALUE: GhosttySearchData = 2147483647;
-pub type GhosttySearchData = ::std::os::raw::c_int;
-pub const GHOSTTY_SEARCH_OPT_NEEDLE: GhosttySearchOption = 0;
-pub const GHOSTTY_SEARCH_OPT_SELECT_NEXT: GhosttySearchOption = 1;
-pub const GHOSTTY_SEARCH_OPT_SELECT_PREV: GhosttySearchOption = 2;
-pub const GHOSTTY_SEARCH_OPT_SELECT_SCROLL: GhosttySearchOption = 3;
+pub type GhosttySearchData = ::std::os::raw::c_uint;
+pub const GHOSTTY_SEARCH_OPT_INVALID: GhosttySearchOption = 0;
+pub const GHOSTTY_SEARCH_OPT_NEEDLE: GhosttySearchOption = 1;
+pub const GHOSTTY_SEARCH_OPT_SELECT_SCROLL: GhosttySearchOption = 4;
 pub const GHOSTTY_SEARCH_OPT_MAX_VALUE: GhosttySearchOption = 2147483647;
-pub type GhosttySearchOption = ::std::os::raw::c_int;
+pub type GhosttySearchOption = ::std::os::raw::c_uint;
 unsafe extern "C" {
     pub fn ghostty_search_new(
         allocator: *const GhosttyAllocator,
@@ -3543,6 +3464,12 @@ unsafe extern "C" {
 }
 unsafe extern "C" {
     pub fn ghostty_search_run(search: GhosttySearch) -> GhosttyResult;
+}
+unsafe extern "C" {
+    pub fn ghostty_search_select_next(search: GhosttySearch) -> GhosttyResult;
+}
+unsafe extern "C" {
+    pub fn ghostty_search_select_prev(search: GhosttySearch) -> GhosttyResult;
 }
 unsafe extern "C" {
     pub fn ghostty_search_set(
@@ -3567,16 +3494,17 @@ unsafe extern "C" {
         out_written: *mut usize,
     ) -> GhosttyResult;
 }
-pub const GHOSTTY_SNAPSHOT_DECODER_OPT_MAX_CONTINUATION_BYTES: GhosttySnapshotDecoderOption = 0;
-pub const GHOSTTY_SNAPSHOT_DECODER_OPT_RETAIN_CONTINUATION: GhosttySnapshotDecoderOption = 1;
-pub const GHOSTTY_SNAPSHOT_DECODER_OPT_COMPRESS_HISTORY: GhosttySnapshotDecoderOption = 2;
-pub const GHOSTTY_SNAPSHOT_DECODER_OPT_KITTY_IMAGE_STORAGE_LIMIT: GhosttySnapshotDecoderOption = 3;
+pub const GHOSTTY_SNAPSHOT_DECODER_OPT_INVALID: GhosttySnapshotDecoderOption = 0;
+pub const GHOSTTY_SNAPSHOT_DECODER_OPT_MAX_CONTINUATION_BYTES: GhosttySnapshotDecoderOption = 1;
+pub const GHOSTTY_SNAPSHOT_DECODER_OPT_RETAIN_CONTINUATION: GhosttySnapshotDecoderOption = 2;
+pub const GHOSTTY_SNAPSHOT_DECODER_OPT_COMPRESS_HISTORY: GhosttySnapshotDecoderOption = 3;
+pub const GHOSTTY_SNAPSHOT_DECODER_OPT_KITTY_IMAGE_STORAGE_LIMIT: GhosttySnapshotDecoderOption = 4;
 pub const GHOSTTY_SNAPSHOT_DECODER_OPT_MAX_VALUE: GhosttySnapshotDecoderOption = 2147483647;
-pub type GhosttySnapshotDecoderOption = ::std::os::raw::c_int;
+pub type GhosttySnapshotDecoderOption = ::std::os::raw::c_uint;
 pub const GHOSTTY_SNAPSHOT_DECODER_PROGRESS_KIND_PAGE: GhosttySnapshotDecoderProgressKind = 0;
 pub const GHOSTTY_SNAPSHOT_DECODER_PROGRESS_KIND_IMAGE: GhosttySnapshotDecoderProgressKind = 1;
 pub const GHOSTTY_SNAPSHOT_DECODER_PROGRESS_KIND_MAX_VALUE: GhosttySnapshotDecoderProgressKind = 2147483647;
-pub type GhosttySnapshotDecoderProgressKind = ::std::os::raw::c_int;
+pub type GhosttySnapshotDecoderProgressKind = ::std::os::raw::c_uint;
 pub const GHOSTTY_SNAPSHOT_DECODER_DATA_INVALID: GhosttySnapshotDecoderData = 0;
 pub const GHOSTTY_SNAPSHOT_DECODER_DATA_MAX_CONTINUATION_BYTES: GhosttySnapshotDecoderData = 1;
 pub const GHOSTTY_SNAPSHOT_DECODER_DATA_SOURCE_OFFSET: GhosttySnapshotDecoderData = 2;
@@ -3597,7 +3525,7 @@ pub const GHOSTTY_SNAPSHOT_DECODER_DATA_KITTY_IMAGES_ALTERNATE: GhosttySnapshotD
 pub const GHOSTTY_SNAPSHOT_DECODER_DATA_KITTY_PENDING_BYTES_PRIMARY: GhosttySnapshotDecoderData = 17;
 pub const GHOSTTY_SNAPSHOT_DECODER_DATA_KITTY_PENDING_BYTES_ALTERNATE: GhosttySnapshotDecoderData = 18;
 pub const GHOSTTY_SNAPSHOT_DECODER_DATA_MAX_VALUE: GhosttySnapshotDecoderData = 2147483647;
-pub type GhosttySnapshotDecoderData = ::std::os::raw::c_int;
+pub type GhosttySnapshotDecoderData = ::std::os::raw::c_uint;
 unsafe extern "C" {
     pub fn ghostty_snapshot_encode(terminal: GhosttyTerminal, writer: GhosttyWriter) -> GhosttyResult;
 }

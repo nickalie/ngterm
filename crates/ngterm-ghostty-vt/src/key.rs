@@ -2,9 +2,11 @@
 //! expects for it out, per the terminal's current modes (legacy, cursor/keypad application, modifyOtherKeys, the
 //! Kitty keyboard protocol).
 
+use std::ffi::c_void;
+
 use bitflags::bitflags;
 
-use crate::{Error, Handle, Terminal, ffi};
+use crate::{Error, Handle, Terminal, ffi, library_string};
 
 /// A physical key (`GhosttyKey`, W3C `KeyboardEvent.code` positions), layout-independent.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -175,87 +177,90 @@ impl KeyEncoder {
     ) -> Result<Vec<u8>, Error> {
         // SAFETY: both handles are live and `&mut` borrows serialize the call with the terminal's other users; the
         // call reads the terminal's modes into the encoder.
-        unsafe { ffi::ghostty_key_encoder_setopt_from_terminal(self.encoder.ptr(), terminal.as_raw()) };
+        Error::check(unsafe { ffi::ghostty_key_encoder_set_from_terminal(self.encoder.ptr(), terminal.as_raw()) })?;
         if self.legacy_only {
-            self.drop_extended_modes();
+            self.drop_extended_modes()?;
         }
         if enabled {
             let mode = ffi::GHOSTTY_OPTION_AS_ALT_TRUE;
             // SAFETY: the option takes GhosttyOptionAsAlt, borrowed for this setter call on a live encoder.
-            unsafe {
-                ffi::ghostty_key_encoder_setopt(
+            Error::check(unsafe {
+                ffi::ghostty_key_encoder_set(
                     self.encoder.ptr(),
                     ffi::GHOSTTY_KEY_ENCODER_OPT_MACOS_OPTION_AS_ALT,
                     (&raw const mode).cast(),
-                );
-            };
+                )
+            })?;
         }
-        self.fill(event);
-        let text = encodable_text(event.text);
-        // SAFETY: the event is live; the text is borrowed for this call only and reset below, before it can dangle.
-        unsafe { ffi::ghostty_key_event_set_utf8(self.event.ptr(), text.as_ptr().cast(), text.len()) };
-        let encoded = encode_with(|buffer, len, written| {
-            // SAFETY: both handles are live; `buffer` is valid for `len` bytes of writes (or null with zero) and
-            // `written` is a valid out-pointer.
-            unsafe { ffi::ghostty_key_encoder_encode(self.encoder.ptr(), self.event.ptr(), buffer, len, written) }
+        let encoded = self.fill(event).and_then(|()| {
+            encode_with(|buffer, len, written| {
+                // SAFETY: both handles are live; `buffer` is valid for `len` bytes of writes (or null with zero) and
+                // `written` is a valid out-pointer.
+                unsafe { ffi::ghostty_key_encoder_encode(self.encoder.ptr(), self.event.ptr(), buffer, len, written) }
+            })
         });
-        // SAFETY: the event is live; null with zero length is "no text", so the event keeps no pointer to `text`.
-        unsafe { ffi::ghostty_key_event_set_utf8(self.event.ptr(), std::ptr::null(), 0) };
-        encoded
+        // SAFETY: the event is live; a zero length is "no text", so the event keeps no pointer to the caller's text.
+        Error::check(unsafe { ffi::ghostty_key_event_set_utf8(self.event.ptr(), library_string(&[])) }).and(encoded)
     }
 
-    fn drop_extended_modes(&mut self) {
+    fn drop_extended_modes(&mut self) -> Result<(), Error> {
         let kitty: ffi::GhosttyKittyKeyFlags = 0;
-        // SAFETY: the option takes GhosttyKittyKeyFlags, borrowed for this setter call on a live encoder.
-        unsafe {
-            ffi::ghostty_key_encoder_setopt(
-                self.encoder.ptr(),
-                ffi::GHOSTTY_KEY_ENCODER_OPT_KITTY_FLAGS,
-                (&raw const kitty).cast(),
-            );
-        };
         let modify_other_keys = false;
-        // SAFETY: the option takes a bool, borrowed for this setter call on a live encoder.
-        unsafe {
-            ffi::ghostty_key_encoder_setopt(
-                self.encoder.ptr(),
+        [
+            (
+                ffi::GHOSTTY_KEY_ENCODER_OPT_KITTY_FLAGS,
+                (&raw const kitty).cast::<c_void>(),
+            ),
+            (
                 ffi::GHOSTTY_KEY_ENCODER_OPT_MODIFY_OTHER_KEYS_STATE_2,
                 (&raw const modify_other_keys).cast(),
-            );
-        };
+            ),
+        ]
+        .into_iter()
+        .try_for_each(|(option, value)| {
+            // SAFETY: the encoder is live; each value has its option's C type and outlives the call.
+            Error::check(unsafe { ffi::ghostty_key_encoder_set(self.encoder.ptr(), option, value) })
+        })
     }
 
-    fn fill(&mut self, event: &KeyEvent<'_>) {
+    fn fill(&mut self, event: &KeyEvent<'_>) -> Result<(), Error> {
         let raw = self.event.ptr();
-        // SAFETY: the event is live and owned by `self`.
-        unsafe { ffi::ghostty_key_event_set_action(raw, event.action.raw()) };
-        // SAFETY: as above; `Key` only holds values of the enum.
-        unsafe { ffi::ghostty_key_event_set_key(raw, event.key.0) };
-        // SAFETY: as above.
-        unsafe { ffi::ghostty_key_event_set_mods(raw, event.mods.bits()) };
-        // SAFETY: as above.
-        unsafe { ffi::ghostty_key_event_set_consumed_mods(raw, event.consumed_mods.bits()) };
-        // SAFETY: as above.
-        unsafe { ffi::ghostty_key_event_set_composing(raw, event.composing) };
-        // SAFETY: as above; 0 is "none".
-        unsafe { ffi::ghostty_key_event_set_unshifted_codepoint(raw, event.unshifted.map_or(0, u32::from)) };
+        let text = library_string(encodable_text(event.text).as_bytes());
+        [
+            // SAFETY: the event is live and owned by `self`.
+            unsafe { ffi::ghostty_key_event_set_action(raw, event.action.raw()) },
+            // SAFETY: as above; `Key` only holds values of the enum.
+            unsafe { ffi::ghostty_key_event_set_key(raw, event.key.0) },
+            // SAFETY: as above.
+            unsafe { ffi::ghostty_key_event_set_mods(raw, event.mods.bits()) },
+            // SAFETY: as above.
+            unsafe { ffi::ghostty_key_event_set_consumed_mods(raw, event.consumed_mods.bits()) },
+            // SAFETY: as above.
+            unsafe { ffi::ghostty_key_event_set_composing(raw, event.composing) },
+            // SAFETY: as above; 0 is "none".
+            unsafe { ffi::ghostty_key_event_set_unshifted_codepoint(raw, event.unshifted.map_or(0, u32::from)) },
+            // SAFETY: as above; the caller clears the borrowed text before it can dangle.
+            unsafe { ffi::ghostty_key_event_set_utf8(raw, text) },
+        ]
+        .into_iter()
+        .try_for_each(Error::check)
     }
 }
 
 /// Run an encoder call that writes into a caller buffer: a stack buffer first, then exactly the size it asked for.
 pub(crate) fn encode_with(
-    mut call: impl FnMut(*mut std::os::raw::c_char, usize, *mut usize) -> ffi::GhosttyResult,
+    mut call: impl FnMut(*mut u8, usize, *mut usize) -> ffi::GhosttyResult,
 ) -> Result<Vec<u8>, Error> {
     let mut buffer = [0_u8; 128];
     let mut written = 0;
-    match Error::check(call(buffer.as_mut_ptr().cast(), buffer.len(), &raw mut written)) {
+    match Error::check(call(buffer.as_mut_ptr(), buffer.len(), &raw mut written)) {
         Ok(()) => return Ok(buffer[..written.min(buffer.len())].to_vec()),
         Err(Error::OutOfSpace) => {}
         Err(err) => return Err(err),
     }
     let mut buffer = vec![0_u8; written];
     let mut written = 0;
-    Error::check(call(buffer.as_mut_ptr().cast(), buffer.len(), &raw mut written))?;
+    Error::check(call(buffer.as_mut_ptr(), buffer.len(), &raw mut written))?;
     buffer.truncate(written);
     Ok(buffer)
 }
@@ -316,7 +321,7 @@ mod tests {
         assert_eq!(encode(&mut terminal, &press(Key::A, KeyMods::empty(), "a")), b"a");
         assert_eq!(encode(&mut terminal, &press(Key::C, KeyMods::CTRL, "c")), b"\x03");
         // Alt prefixes ESC; on macOS Alt is Option, which sends its text as is unless `macos-option-as-alt` says
-        // otherwise (`GHOSTTY_KEY_ENCODER_OPT_MACOS_OPTION_AS_ALT`, which `setopt_from_terminal` resets to false)
+        // otherwise (`GHOSTTY_KEY_ENCODER_OPT_MACOS_OPTION_AS_ALT`, which `set_from_terminal` resets to false)
         let alt: &[u8] = if cfg!(target_os = "macos") { b"a" } else { b"\x1ba" };
         assert_eq!(encode(&mut terminal, &press(Key::A, KeyMods::ALT, "a")), alt);
         // a control character in the text is the encoder's to derive, never passed through
@@ -326,6 +331,24 @@ mod tests {
             ..press(Key::A, KeyMods::empty(), "a")
         };
         assert!(encode(&mut terminal, &release).is_empty());
+    }
+
+    #[test]
+    fn the_encoder_keeps_no_text_of_a_key_it_encoded() {
+        let mut terminal = Terminal::new(80, 24).unwrap();
+        let mut encoder = KeyEncoder::new().unwrap();
+        let text = "é".to_owned();
+        let bytes = encoder
+            .encode(&mut terminal, &press(Key::A, KeyMods::empty(), &text))
+            .unwrap();
+        drop(text);
+        assert_eq!(bytes, "é".as_bytes());
+        // SAFETY: the event is live; only the length of its text is read.
+        assert_eq!(unsafe { ffi::ghostty_key_event_get_utf8(encoder.event.ptr()) }.len, 0);
+        let next = encoder
+            .encode(&mut terminal, &press(Key::ENTER, KeyMods::empty(), ""))
+            .unwrap();
+        assert_eq!(next, b"\r");
     }
 
     #[test]
@@ -343,6 +366,25 @@ mod tests {
         };
         assert_eq!(encode(&mut terminal, &ctrl_c), b"\x1b[99;5u");
         assert!(!terminal.mode(Mode::dec(1)));
+    }
+
+    #[test]
+    fn the_kitty_protocol_tells_a_press_a_repeat_and_a_release_apart() {
+        let mut terminal = Terminal::new(80, 24).unwrap();
+        // push the disambiguate and the event type flags
+        terminal.vt_write(b"\x1b[>3u");
+        for (action, report) in [
+            (KeyAction::Press, "\x1b[1;1:1A"),
+            (KeyAction::Repeat, "\x1b[1;1:2A"),
+            (KeyAction::Release, "\x1b[1;1:3A"),
+        ] {
+            let event = KeyEvent {
+                action,
+                ..press(Key::ARROW_UP, KeyMods::empty(), "")
+            };
+            let bytes = encode(&mut terminal, &event);
+            assert_eq!(String::from_utf8_lossy(&bytes), report, "{action:?}");
+        }
     }
 
     #[test]

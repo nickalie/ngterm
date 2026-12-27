@@ -1,6 +1,6 @@
 ngterm: report a hangup of zsh
 
-Original ngterm adaptation for LIBGHOSTTY_VT_REV (Ghostty v1.4.0).
+Original ngterm adaptation for LIBGHOSTTY_VT_REV (Ghostty vt-1.1.0).
 zsh handles SIGHUP and exits with the status 1, so its end looks like an
 `exit 1` of the user. A zshexit hook reports 65665 (OSC 133;D) if the shell ends
 inside its handler of SIGHUP. The file keeps its license (GPLv3, from Kitty).
