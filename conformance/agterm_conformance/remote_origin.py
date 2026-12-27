@@ -238,11 +238,11 @@ def launch_headless(
     program: Path,
     path_prefix: Sequence[os.PathLike[str] | str] = (),
     autosave_seconds: int | None = None,
-    ssh_fixture: Path | None = None,
+    ssh_home: Path | None = None,
 ) -> Instance:
     """`program` (the staged `ngterm-headless`) on a private root laid out and isolated as `Adapter.launch` lays out an
     instance's, without a display, `path_prefix` and `autosave_seconds` as there; the adapter stops it as it stops any
-    instance. `ssh_fixture` is the directory whose keys file holds its paired phones (`phone_host.PhoneFiles`). On
+    instance. `ssh_home` is the directory whose keys file holds its paired phones (`phone_host.PhoneFiles`). On
     Windows it runs on a hidden console of its own, whose Ctrl+Break is its quit."""
     from agterm_conformance.impls import base
 
@@ -255,8 +255,8 @@ def launch_headless(
             env["PATH"] = os.pathsep.join([*map(os.fspath, path_prefix), env["PATH"]])
         if autosave_seconds is not None:
             env[adapter.variable("UITEST_AUTOSAVE_SECONDS")] = str(autosave_seconds)
-        if ssh_fixture is not None:
-            env[adapter.variable("SSH_FIXTURE")] = os.fspath(ssh_fixture)
+        if ssh_home is not None:
+            env[adapter.variable("SSH_FIXTURE")] = os.fspath(ssh_home)
         state, home = Path(env[adapter.variable("STATE_DIR")]), Path(env["HOME"])
         base._prepare_tree(root, home, state, adapter.ghostty_config())
         if adapter.needs_runtime_dir:
