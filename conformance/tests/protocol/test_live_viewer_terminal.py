@@ -168,6 +168,11 @@ def test_a_signalled_viewer_gives_its_terminal_back_and_leaves_the_live_session(
         assert_ok(live.request("session.close", sid))
 
 
+@pytest.mark.requires(
+    "live-any-shell",
+    reason="the Rust build's session server answers the program itself; upstream's zmx passes the questions to each "
+    "attached terminal",
+)
 @pytest.mark.covers("session.new")
 def test_a_question_of_a_watched_program_gets_one_answer_and_stays_off_the_viewers_terminal(live):
     program = RecordingProgram(live, None)
