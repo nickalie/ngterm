@@ -83,6 +83,7 @@ pub mod split_focus;
 pub mod state_lock;
 pub mod terminal_text;
 pub mod theme;
+pub mod theme_files;
 pub mod title_admission;
 pub mod title_throttle;
 pub mod titlebar;

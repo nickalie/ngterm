@@ -178,6 +178,7 @@ fi
 bundle_vc_runtime "$ROOT/bin"
 # an install keeps no nanosecond mtime, so a staged id never matches: the session server reports its built id
 rm -f "$ROOT/share/ngterm/session-BUILD"
+verify_portable_names "$ROOT" || die "a release holds portable file names only (scripts/lib/native.sh)"
 
 # The portable ZIP includes the MSI's binaries, app-local VC++ runtime and resources. Python preserves relative
 # paths.

@@ -306,7 +306,11 @@ tag matching the workspace version in `Cargo.toml` is pushed:
 
 The archives include `ngterm`, `ngtermctl`, `ngterm-session`, `ngterm-headless`, themes, terminfo, shell and agent
 integrations, license notices and, on Linux, the HTML overlays' worker `ngterm-web`. Extract the entire archive
-together. Linux archives start through `ngterm/AppRun`;
+together. A package holds only portable file names: printable ASCII with none of `<>:"\|?*`. An installed ngterm unpacks
+the `.zip` of its update with Windows' `tar.exe`, which fails on a name that the code page of the machine lacks, and the
+versions in use cannot get another command. `scripts/stage.sh`, `scripts/package-release.sh` and
+`scripts/build-msi.sh` stop at a name that is not portable (`verify_portable_names` in `scripts/lib/native.sh`).
+Linux archives start through `ngterm/AppRun`;
 Windows binaries are under `ngterm/bin`; the macOS binary archive has `bin` and `share`. Native Linux packages install
 under `/opt/ngterm` and put all four commands on `PATH`. Root's ncurses ignores `TERMINFO`, so the packages also
 give the system terminfo the `xterm-ghostty` entry, for `sudo -i` in a pane. The x86_64 Arch package depends on
@@ -1077,7 +1081,13 @@ Ghostty's main between the app releases v1.4.0 and 1.5.0. Each resource comes fr
 
 - terminfo: the capabilities of v1.4.0, with the description `Ghostty terminal emulator`.
 - themes: the package that `build.zig.zon` names there, 1243 files. `Zenbones Light` is gone, and 20 themes have new
-  colors.
+  colors. 78 names are not portable as file names (`Monet — Nymphéas`, `Paper Crane: Midnight Ink`).
+  `scripts/build-ghostty-vt.sh` gives these files other names (each byte that is not portable becomes a `_`) and writes
+  the index `themes/.ngterm-theme-names` with a line `FILE<tab>THEME` for each. `ngterm-core`'s `theme_files` reads the
+  index, so the lists, `theme set` and a `theme =` line take Ghostty's names. A Ghostty that starts in a pane of
+  ngterm gets ngterm's resources through `GHOSTTY_RESOURCES_DIR` and does not know the index: there, it does not find
+  these 78 themes. Ghostty reads a `:` in a `theme =` line as a `light:…,dark:…` pair, so the settings write such a
+  name as both sides of a pair, and so must a user.
 - shell integration: the scripts of v1.4.0, with the nushell fix for an unset `GHOSTTY_SHELL_FEATURES` (#15495). Patch
   0007 adds the hangup report to the zsh script.
 - config keys: those of v1.4.0, and the keys that no Ghostty app release has yet (`window-close-tab-focus`, since
