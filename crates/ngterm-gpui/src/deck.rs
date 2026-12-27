@@ -648,14 +648,6 @@ impl Deck {
         page.hud.modifiers_changed(pointer, modifiers, window, cx);
     }
 
-    /// Tells the shown page of the keys held now: a hidden page and a new terminal heard of no key.
-    fn tell_held_keys(&self, window: &mut Window, cx: &mut App) {
-        // an inactive window can still name keys that went up
-        if window.is_window_active() {
-            self.modifiers_changed(window.modifiers(), window, cx);
-        }
-    }
-
     /// Tells every hidden terminal of a pointer event: it is not painted, so it has no listener of its own.
     fn tell_hidden(&self, cx: &mut App, tell: impl Fn(&mut TerminalView, &mut Context<TerminalView>)) {
         for view in self.pages.values().flat_map(Page::views) {
@@ -1084,8 +1076,9 @@ impl Deck {
     ) -> Option<(Uuid, String)> {
         let changed = self.shown != shown;
         self.shown = shown;
-        if changed {
-            self.tell_held_keys(window, cx);
+        // a hidden page hears of no key; an inactive window can still name keys that went up
+        if changed && window.is_window_active() {
+            self.modifiers_changed(window.modifiers(), window, cx);
         }
         let Some(id) = shown else {
             self.set_focused(None);
@@ -1123,8 +1116,6 @@ impl Deck {
         }
         if let Some((_, handle)) = target {
             window.focus(&handle, cx);
-            // the terminal can be new
-            self.tell_held_keys(window, cx);
         }
         self.set_focused(desired.clone());
         // a dialog or an overlay the deck gave the keyboard is no pane focus the model hears of
@@ -1923,11 +1914,7 @@ fn mount_with(
         token: spec.token.clone(),
     }));
     shared.set_paste_sink(pane::paste_sink(&env.poster, spec.session));
-    let view = cx.new(|cx| {
-        let mut view = TerminalView::new(&terminal, ViewRole::Owner, cx);
-        view.set_shown(false, cx);
-        view
-    });
+    let view = owner_view(&terminal, window, cx);
     let (session, token) = (spec.session, spec.token.clone());
     let events = cx.subscribe_in(&terminal, window, move |deck, _, event: &TerminalEvent, window, cx| {
         deck.terminal_event(session, &token, event, window, cx);
@@ -1954,6 +1941,20 @@ fn mount_with(
         osc_background: RefCell::new(None),
         _subscriptions: vec![events, focus],
     }
+}
+
+/// The view of a new terminal of the deck: hidden until its page shows it, its pointer shaped by the keys held now, as
+/// it heard of none.
+pub(crate) fn owner_view(terminal: &Entity<Terminal>, window: &Window, cx: &mut App) -> Entity<TerminalView> {
+    cx.new(|cx| {
+        let mut view = TerminalView::new(terminal, ViewRole::Owner, cx);
+        view.set_shown(false, cx);
+        // an inactive window can still name keys that went up
+        if window.is_window_active() {
+            view.modifiers_changed(window.modifiers(), cx);
+        }
+        view
+    })
 }
 
 fn lead_nonce_of(launch: &ngterm_term::Launch) -> Option<String> {

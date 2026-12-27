@@ -2994,34 +2994,51 @@ fn a_release_over_another_page_opens_no_link_of_the_hidden_one(cx: &mut TestAppC
     }
 }
 
-/// A new terminal heard of no key: it opens under a resting pointer with the shape of the keys held then.
-#[gpui_kit::test]
-fn a_terminal_that_opens_shapes_its_pointer_by_the_keys_held_now(cx: &mut TestAppContext) {
-    use gpui_kit::{CursorStyle, Modifiers};
-    let block = Modifiers {
+/// The keys of a block selection, which make the pointer a crosshair.
+fn block_keys() -> gpui_kit::Modifiers {
+    gpui_kit::Modifiers {
         control: !cfg!(target_os = "macos"),
         alt: true,
-        ..Modifiers::default()
-    };
-    let (mut h, session, _) = overlay::overlay_harness(cx);
-    h.cx.simulate_modifiers_change(block);
+        ..gpui_kit::Modifiers::default()
+    }
+}
+
+/// A new terminal heard of no key: it opens under a resting pointer with the shape of the keys held then, also while the
+/// sidebar's search keeps the keyboard.
+#[gpui_kit::test]
+fn a_scratch_that_opens_shapes_its_pointer_by_the_keys_held_now(cx: &mut TestAppContext) {
+    use gpui_kit::CursorStyle;
+    let (library, window, ids) = three_sessions();
+    let mut h = harness(cx, core_of(library), window);
+    let session = ids[0];
+    h.until("the pane to start", |h| h.realized(session, StatusPane::Left));
+    let search = focus_elsewhere(&mut h);
+    h.deck
+        .update(h.cx, |deck, _| deck.set_fields(search.clone(), search.clone()));
+    h.cx.simulate_modifiers_change(block_keys());
     h.dispatch(Command::Session(SessionCmd::Scratch), session, |_| {});
     h.until("the scratch to start", |h| h.realized(session, StatusPane::Scratch));
-    let token = h.token(session, StatusPane::Scratch);
-    let scratch = h.deck.read_with(h.cx, |deck, cx| {
-        deck.terminal(session, &token).unwrap().view.read(cx).pointer_style()
-    });
-    assert_eq!(scratch, CursorStyle::Crosshair, "the scratch");
+    let shape = |h: &mut Harness<'_>, session: Uuid, pane: StatusPane| {
+        let token = h.token(session, pane);
+        assert!(h.shown(session, &token) && !h.focused(session, &token));
+        h.deck.read_with(h.cx, |deck, cx| {
+            deck.terminal(session, &token).unwrap().view.read(cx).pointer_style()
+        })
+    };
+    assert_eq!(shape(&mut h, session, StatusPane::Scratch), CursorStyle::Crosshair);
 
-    h.dispatch(Command::Session(SessionCmd::OverlayOpen), session, |args| {
-        args.command = Some("exec cat".to_owned());
-    });
+    h.store().select_session(Some(ids[1]));
     h.turn();
-    let overlay = h.deck.read_with(h.cx, |deck, cx| {
-        let program = deck.page(session).unwrap().overlays().program().unwrap();
-        program.view().read(cx).pointer_style()
-    });
-    assert_eq!(overlay, CursorStyle::Crosshair, "the overlay");
+    h.cx.deactivate_window();
+    // Wayland and X11 still give the keys of the last event
+    h.cx.update(|window, _| window.set_modifiers(block_keys()));
+    h.dispatch(Command::Session(SessionCmd::Scratch), ids[1], |_| {});
+    h.until("the scratch to start", |h| h.realized(ids[1], StatusPane::Scratch));
+    assert_eq!(
+        shape(&mut h, ids[1], StatusPane::Scratch),
+        CursorStyle::IBeam,
+        "an inactive window hears of no release"
+    );
 }
 
 /// A pane that moves under a resting pointer has another cell there, so its link goes, and comes back with the pane.
