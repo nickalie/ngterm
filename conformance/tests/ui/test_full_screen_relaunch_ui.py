@@ -9,7 +9,7 @@ import sys
 import pytest
 from agterm_conformance.drivers.pixels import Picture
 from agterm_conformance.match import assert_ok, find_session
-from agterm_conformance.painted_pane import KEYS, ground
+from agterm_conformance.painted_pane import KEYS, PAINT_TIMEOUT, ground
 from agterm_conformance.plugin import Ctl
 from agterm_conformance.recording_program import RecordingProgram
 from agterm_conformance.wait import wait_until
@@ -74,6 +74,9 @@ def test_the_end_of_a_full_screen_program_after_a_relaunch_shows_the_lines_befor
     any=True,
     reason="needs panes in live sessions, which upstream creates only for a zsh or fish login shell",
 )
+@pytest.mark.skipif(
+    sys.platform == "darwin", reason="the colors are found by their pixels; a macOS runner's screenshot needs a grant"
+)
 @pytest.mark.requires("posix-command-line", reason="a pseudoconsole draws the alternate screen of a program again")
 @pytest.mark.upstream_bug(
     "reattach-during-alternate-screen-loses-primary-screen",
@@ -89,7 +92,7 @@ def test_the_end_of_a_full_screen_program_after_a_relaunch_shows_the_lines_befor
 def test_the_colors_and_the_pen_from_before_an_older_full_screen_program_stay_after_two_relaunches(
     launch, ui_for, enter, leave
 ):
-    before, pen = KEYS[0], KEYS[2]
+    before, full_screen, pen = KEYS
     ctl = launch(settings={"restoreMode": "live"})
     program = RecordingProgram(ctl, None)
     sid = assert_ok(ctl.request("session.new", command=program.command))["id"]
@@ -98,7 +101,7 @@ def test_the_colors_and_the_pen_from_before_an_older_full_screen_program_stay_af
     ctl.wait_tree(lambda tree: find_session(tree, sid).get(backed) is True)
     lines = "".join(f"line-{n}\r\n" for n in range(60))
     program.write(f"{lines}{ground(before)}{' ' * 20}\x1b[0m\r\n{ground(pen)}")
-    program.write(f"{enter}\x1b[0m\x1b[H\x1b[2Jfull-screen")
+    program.write(f"{enter}\x1b[0m\x1b[H\x1b[2Jfull-screen\r\n{ground(full_screen)}{' ' * 20}\x1b[0m")
     ctl.wait_text(sid, r"\Afull-screen")
 
     for _ in range(2):
@@ -109,13 +112,13 @@ def test_the_colors_and_the_pen_from_before_an_older_full_screen_program_stay_af
 
     def painted(*expected):
         picture = Picture.of_window(ui)
-        shown = [color for color in (before, pen) if picture.solid(color)]
+        shown = [color for color in KEYS if picture.solid(color)]
         assert shown == list(expected), f"the window shows {shown}"
         return True
 
-    wait_until(painted)
+    wait_until(lambda: painted(full_screen), PAINT_TIMEOUT)
     assert "line-" not in _visible(ctl, sid)
     program.write(f"{leave}{' ' * 20}\x1b[0mafter")
     ctl.wait_text(sid, r"(?m)^line-59\s*$[\s\S]*after")
-    wait_until(lambda: painted(before, pen))
+    wait_until(lambda: painted(before, pen), PAINT_TIMEOUT)
     assert "full-screen" not in _visible(ctl, sid)
