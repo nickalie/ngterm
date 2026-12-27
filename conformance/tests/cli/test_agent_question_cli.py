@@ -8,9 +8,8 @@ import json
 import threading
 
 import pytest
-from agterm_conformance import clock, transport
+from agterm_conformance import transport
 from agterm_conformance.phone_host import PhoneFiles
-from agterm_conformance.piped_process import PipedProcess
 from agterm_conformance.ported_ahead import ported_ahead
 
 pytestmark = [
@@ -25,7 +24,6 @@ SESSION, PANE = "11111111-2222-4333-8444-555555555555", "6F1F3F0E-4A3B-4C58-9D0E
 WHERE = {"question": "Where?", "header": "Host", "multiSelect": False,
          "options": [{"label": "Mac", "description": "Here"}, {"label": "Linux"}]}
 CHECKS = {"question": "Which checks?", "multiSelect": True, "options": [{"label": "Unit"}, {"label": "E2E"}]}
-ENDS = 20.0
 
 
 def _answered(button, **answer):
@@ -94,12 +92,10 @@ def ask(cli, tmp_path):
         apps.append(app)
         env = {**files.env, "NGTERM_SESSION_ID": SESSION, "NGTERM_PANE_ID": PANE}
         call = {"hook_event_name": "PreToolUse", "tool_name": "AskUserQuestion", "tool_input": {"questions": questions}}
-        with PipedProcess([str(cli.ctl_path), "agent-question", "--socket", str(socket)], env) as hook:
-            hook.send(json.dumps(call).encode())
-            hook.process.stdin.close()
-            assert clock.wait_process(hook.process, ENDS) == 0
+        hook = cli.local("agent-question", "--socket", str(socket), env=env, input=json.dumps(call).encode())
         app.close()
-        return hook.output(), app
+        assert (hook.returncode, hook.stderr) == (0, ""), hook.argv
+        return hook.stdout, app
 
     yield run
     for app in apps:
