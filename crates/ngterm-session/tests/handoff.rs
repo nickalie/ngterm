@@ -3,12 +3,12 @@
 //! the wire. A handoff keeps the shell, its screen and its scrollback, and an attached client reattaches to the new
 //! server; a session on its alternate screen crosses with the primary one, to a libghostty-vt that reads no snapshot of
 //! the old one too; a failed one leaves the old server serving, a client does not ask for it again, and the server
-//! answers it asked again by another client at once, its clients left attached; an app that starts asks one more time
-//! when no client is attached; a client of another build hands the server over by
-//! itself, with the staged binary replaced while the server runs (on Windows, which cannot replace a running
-//! executable, the server runs a private copy); continuous output loses no byte across it; and a server that does not
-//! hand over refuses and keeps serving (on Windows, where the `ConPTY` layout gate refuses an unknown layout before any
-//! handle is read, as `server::handoff`'s unit tests show).
+//! answers it asked again by another client at once, its clients left attached; a replacement that ends at its start
+//! fails it without a wait; an app that starts asks one more time when no client is attached; a client of another build
+//! hands the server over by itself, with the staged binary replaced while the server runs (on Windows, which cannot
+//! replace a running executable, the server runs a private copy); continuous output loses no byte across it; and a
+//! server that does not hand over refuses and keeps serving (on Windows, where the `ConPTY` layout gate refuses an
+//! unknown layout before any handle is read, as `server::handoff`'s unit tests show).
 //!
 //! Every session gets the test's environment without the live ngterm's `NGTERM_*` and `AGTERM_*` variables,
 //! and every server is the test's own: no handoff here ever reaches another one.
@@ -32,7 +32,7 @@ use ngterm_session::protocol::{
     CAPABILITY_HANDOFF_REQUEST, Control, ErrorCode, GridSize, HandoffRequest, HandoffResult, Hello, PROTOCOL_VERSION,
     ReplyMetadata, Role, SessionSpec, read_frame, write_control, write_message,
 };
-use ngterm_session::server::handoff::Support;
+use ngterm_session::server::handoff::{STEP_TIMEOUT, Support};
 use ngterm_session::server::lifecycle::{Graces, StopReason};
 use ngterm_session::server::spawn::{Connected, HandoffAttempt, StartOptions, connect_existing, connect_or_start};
 use ngterm_session::server::{self, ServerConfig};
@@ -466,6 +466,28 @@ fn a_session_on_its_alternate_screen_crosses_to_another_libghostty_vt() -> TestR
 #[test]
 fn a_session_on_its_alternate_screen_crosses_to_the_same_libghostty_vt() -> TestResult {
     alternate_screen_crosses(&Namespace::new()?)
+}
+
+/// A replacement that ends before it connects fails the handoff at its end, not at the step's timeout.
+#[test]
+fn a_replacement_that_ends_at_its_start_fails_the_handoff_at_once() -> TestResult {
+    let namespace = Namespace::new()?;
+    let mut client = Client::attach(&namespace, &looking(), "stays", Some(shell()))?;
+    let (sessions, old) = namespace.sessions()?;
+    let ends_at_once = if cfg!(windows) {
+        std::path::PathBuf::from(std::env::var("SystemRoot")?).join(r"System32\hostname.exe")
+    } else {
+        std::path::PathBuf::from("/usr/bin/false")
+    };
+    let asked = Instant::now();
+    let failure = namespace.hand_over(&ends_at_once, "build-b")?.unwrap_err();
+    let took = asked.elapsed();
+    assert!(failure.message.contains("ended during its start"), "{failure:?}");
+    assert!(took < STEP_TIMEOUT / 2, "the old server waited {took:?}");
+    assert_eq!(namespace.sessions()?, (sessions, old));
+    namespace.type_line("stays", &support::tagged("still-attached"))?;
+    client.expect("got:still-attached")?;
+    Ok(())
 }
 
 /// A replacement that fails after it took the sessions (the socket file it adopts is gone): the old server takes them

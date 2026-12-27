@@ -1532,7 +1532,8 @@ panes keep a PTY of their own, and an instance with live sessions off starts no 
   that build with it. Thus the panes that ask disconnect nobody. When the app starts and no session has a client, it
   asks one more time (`Client::update`), because the cause can be gone. The request names the build with a mark of its
   own, so a server of any release runs it. A replacement that does not start, or that is of another build, fails the
-  handoff before a client is disconnected.
+  handoff before a client is disconnected. If the replacement ends before it connects, the handoff fails at once. A
+  server up to v0.2.18 waits 30 seconds then.
 - A refused attach: a server of another protocol that keeps its sessions refuses the panes of the new build. Their
   programs run on, so the rows stay. Each pane shows the reason, takes no input, and tries again (after 2 s, then at
   longer intervals up to 30 s) until it attaches. The same applies to a server that does not answer, and to one that

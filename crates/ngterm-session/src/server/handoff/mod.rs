@@ -110,6 +110,7 @@ use serde::{Deserialize, Serialize};
 
 use super::Shared;
 use super::pane::{Cut, Limits, Pane};
+use super::spawn::Exit;
 use crate::endpoint::{self, Endpoint, Listener, Stream};
 use crate::protocol::{ControlError, ErrorCode, GridSize, HandoffRequest, PROTOCOL_VERSION};
 
@@ -123,6 +124,8 @@ pub const OWNED_TIMEOUT: Duration = Duration::from_millis(500);
 const QUIESCE_TIMEOUT: Duration = Duration::from_secs(2);
 /// How long the exporter waits for the disconnected clients to leave the panes.
 const DETACH_WAIT: Duration = Duration::from_secs(2);
+/// How often the exporter looks if the replacement ended before it connected.
+const EXIT_POLL: Duration = Duration::from_millis(20);
 /// How long a rollback waits for the replacement it ended to be gone.
 const REAP_WAIT: Duration = Duration::from_secs(5);
 /// How long the exporter's steps up to its commit take at most, all of them: each step waits its own timeout or the
@@ -494,8 +497,9 @@ impl Exporter<'_> {
             )
         })?;
         let pid = replacement.pid();
-        self.replacement = Some(replacement);
-        let stream = Arc::new(accept_within(listener, &channel, self.step(STEP_TIMEOUT)?)?);
+        let timeout = self.step(STEP_TIMEOUT);
+        let replacement = self.replacement.insert(replacement);
+        let stream = Arc::new(accept_within(listener, &channel, timeout?, || replacement.try_exit())?);
         if let Some(peer) = sys::peer_pid(&stream)
             && peer != pid
         {
@@ -582,10 +586,16 @@ fn send_manifest(stream: &Stream, manifest: &Manifest, cuts: &[Cut]) -> Result<(
     sent.map_err(|err| format!("the manifest could not be sent: {err}"))
 }
 
-/// The replacement's connection on the channel `listener` listens on, within `timeout`. The accept runs on a thread
-/// of its own, which owns the listener and drops it once it accepted; past the timeout a connection made from here
-/// wakes it, and the channel is given up.
-fn accept_within(listener: Listener, channel: &Endpoint, timeout: Duration) -> Result<Stream, String> {
+/// The replacement's connection on the channel `listener` listens on, within `timeout` and while `exited` gives no
+/// exit of it. The accept runs on a thread of its own, which owns the listener and drops it once it accepted; when
+/// the wait ends without one, a connection made from here wakes it, and the channel is given up.
+fn accept_within(
+    listener: Listener,
+    channel: &Endpoint,
+    timeout: Duration,
+    mut exited: impl FnMut() -> Option<Exit>,
+) -> Result<Stream, String> {
+    let deadline = Instant::now() + timeout;
     let (done, accepted) = mpsc::channel();
     thread::Builder::new()
         .name("ngterm-session-handoff-accept".to_owned())
@@ -593,19 +603,31 @@ fn accept_within(listener: Listener, channel: &Endpoint, timeout: Duration) -> R
             let _ = done.send(listener.accept());
         })
         .map_err(|err| format!("no thread to accept the replacement on: {err}"))?;
-    match accepted.recv_timeout(timeout) {
-        Ok(Ok(stream)) => Ok(stream),
-        Ok(Err(err)) => Err(format!(
-            "accepting the replacement on the handoff channel failed: {err}"
-        )),
-        Err(_) => {
-            let _waker = channel.connect_timeout(Duration::from_secs(1));
-            Err(format!(
-                "the replacement did not connect to the handoff channel within {}s",
-                timeout.as_secs_f32()
-            ))
+    let failure = loop {
+        let left = deadline.saturating_duration_since(Instant::now());
+        match accepted.recv_timeout(left.min(EXIT_POLL)) {
+            Ok(Ok(stream)) => return Ok(stream),
+            Ok(Err(err)) => {
+                return Err(format!(
+                    "accepting the replacement on the handoff channel failed: {err}"
+                ));
+            }
+            Err(_) => {}
         }
-    }
+        match exited() {
+            Some(Exit::Status(status)) => break format!("the replacement ended during its start ({status})"),
+            Some(Exit::Unknown) => break "the replacement ended during its start".to_owned(),
+            None if left.is_zero() => {
+                break format!(
+                    "the replacement did not connect to the handoff channel within {}s",
+                    timeout.as_secs_f32()
+                );
+            }
+            None => {}
+        }
+    };
+    let _waker = channel.connect_timeout(Duration::from_secs(1));
+    Err(failure)
 }
 
 /// What the importer took over, inert until its commit; it answers `ready` once it can serve (`run_import`).
@@ -1212,22 +1234,31 @@ mod tests {
     }
 
     #[test]
-    fn the_replacement_is_accepted_on_the_channel_or_the_wait_ends_at_its_timeout() {
+    fn the_replacement_is_accepted_on_the_channel_or_the_wait_ends_at_its_timeout_or_its_end() {
         let directory = tempfile::tempdir().unwrap();
         let silent = Endpoint::new(directory.path().join("silent"));
         let listener = silent.bind().unwrap();
         let started = Instant::now();
         assert_eq!(
-            accept_within(listener, &silent, Duration::from_millis(500)).map(drop),
+            accept_within(listener, &silent, Duration::from_millis(500), || None).map(drop),
             Err("the replacement did not connect to the handoff channel within 0.5s".to_owned())
         );
         assert!(started.elapsed() < STEP_TIMEOUT, "{:?}", started.elapsed());
+
+        let gone = Endpoint::new(directory.path().join("gone"));
+        let listener = gone.bind().unwrap();
+        let started = Instant::now();
+        assert_eq!(
+            accept_within(listener, &gone, STEP_TIMEOUT, || Some(Exit::Unknown)).map(drop),
+            Err("the replacement ended during its start".to_owned())
+        );
+        assert!(started.elapsed() < STEP_TIMEOUT / 2, "{:?}", started.elapsed());
 
         let answered = Endpoint::new(directory.path().join("answered"));
         let listener = answered.bind().unwrap();
         let connecting = answered.clone();
         let replacement = thread::spawn(move || connecting.connect().unwrap());
-        let accepted = Arc::new(accept_within(listener, &answered, STEP_TIMEOUT).unwrap());
+        let accepted = Arc::new(accept_within(listener, &answered, STEP_TIMEOUT, || None).unwrap());
         let replacement = Arc::new(replacement.join().unwrap());
         write_line(&replacement, "token").unwrap();
         assert_eq!(read_line(&accepted, STEP_TIMEOUT).unwrap(), "token");
