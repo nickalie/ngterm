@@ -3,13 +3,15 @@ panes that viewer leads a `device`, a viewer that lists `asks.only` takes asks b
 of the terminals goes out only to a viewer that lists `appearance`."""
 
 import base64
+import concurrent.futures
 import json
 from collections.abc import Iterator
 from contextlib import contextmanager
 from typing import Any
 
 import pytest
-from agterm_conformance.match import assert_ok, find_session
+from agterm_conformance import clock
+from agterm_conformance.match import assert_error, assert_ok, assert_subset, find_session
 from agterm_conformance.plugin import Ctl
 from agterm_conformance.ported_ahead import ported_ahead
 from agterm_conformance.remote_origin import headless_program, launch_headless, show_another, ssh_bound_request
@@ -272,6 +274,64 @@ def _lose_page(phone, gen: int, request: dict[str, Any]) -> None:
     phone.send({"kind": "page.closed", "gen": gen, "rev": 3, "page": lost})
 
 
+# with these a phone shows the pages made from a file too, and the text actions on them
+CONTENT_PHONE_KINDS = [*PAGE_PHONE_KINDS, "page.content", "page.text"]
+TEXT_STATE = {"revision": 0, "wrap": False}
+
+
+def _text_file(tmp_path) -> str:
+    path = tmp_path / "notes.txt"
+    path.write_text("one\ntwo\nthree\n", encoding="utf-8")
+    return str(path)
+
+
+def _page_here(tree: dict[str, Any], sid: str, page: str) -> dict[str, Any] | None:
+    """The page `page` in its slot on the origin, when it is there one time, loaded, and at no viewer."""
+    session = find_session(tree, sid)
+    shown = session.get("htmlOverlays") or []
+    here = [one["id"] for one in shown] == [page] and "remoteOverlays" not in session
+    return shown[0] if here and shown[0]["state"] == "loaded" else None
+
+
+def _wait_page_here(ctl: Ctl, sid: str, page: str) -> dict[str, Any]:
+    shown = _page_here(ctl.wait_tree(lambda tree: _page_here(tree, sid, page)), sid, page)
+    assert shown is not None
+    return shown
+
+
+def _shown_query(tree: dict[str, Any], sid: str) -> str | None:
+    (shown,) = find_session(tree, sid)["htmlOverlays"]
+    return shown["text"].get("search", {}).get("query")
+
+
+def _takes_open_page(phone, gen: int, pane: str) -> dict[str, Any]:
+    """The request for the open page that `phone` gets when it reports the lead of `pane`: it can come before the ack
+    that `_report` waits for."""
+    phone.send({"kind": "lead.report", "gen": gen, "rev": 1, "lead": {"leaders": [pane]}})
+    return wait_frame(phone.read, "page.request", phone.send)["page"]
+
+
+def _phone_loads(phone, gen: int, request: dict[str, Any], text: dict[str, Any] | None = None) -> None:
+    state = {"page": request["page"], "offer": request["offer"], "load": "loaded", "canGoBack": False,
+             "canGoForward": False, "hidden": False, "appliedSeq": 0}
+    if text is not None:
+        state["text"] = {**TEXT_STATE, **text}
+    phone.send({"kind": "page.state", "gen": gen, "rev": 3, "page": state})
+
+
+def _sent_action(ctl: Ctl, phone, command: str, sid: str, **args: Any):
+    """`command` on the origin, whose caller waits: the page command that the phone got, and the reply to come."""
+    pool = concurrent.futures.ThreadPoolExecutor(max_workers=1)
+    reply = pool.submit(ctl.request, command, sid, **args)
+    pool.shutdown(wait=False)
+    return wait_frame(phone.read, "page.command", phone.send)["page"], reply
+
+
+def _phone_answers(phone, gen: int, command: dict[str, Any], request: dict[str, Any], text: str) -> None:
+    result = {"page": command["page"], "seq": command["seq"], "offer": request["offer"], "ok": True, "text": text}
+    phone.send({"kind": "page.result", "gen": gen, "rev": 3, "page": result})
+
+
 @pytest.mark.since("0.47.0")
 @pytest.mark.covers("live.present", "session.overlay.open", "session.overlay.result",
                     "field:tree.session.remoteOverlays", "field:tree.session.htmlOverlays", streams=("live.present",))
@@ -360,6 +420,140 @@ def test_a_phone_without_the_page_kinds_gets_no_page(live):
             assert_ok(live.request("session.overlay.close", sid))
 
 
+@pytest.mark.since("0.47.0")
+@pytest.mark.covers("live.present", "session.overlay.wrap", streams=("live.present",))
+def test_a_late_answer_of_the_copy_that_the_phone_lost_does_not_answer_a_text_action(live, tmp_path):
+    with _followed_session(live) as (sid, pane):
+        phone, gen, _ = _viewer(live, sid, CONTENT_PHONE_KINDS, device="iphone")
+        with phone:
+            _report(phone, gen, [pane])
+            page = assert_ok(live.request("session.overlay.open", sid, textFile=_text_file(tmp_path)))["pageID"]
+            first = wait_frame(phone.read, "page.request", phone.send)["page"]
+            _phone_loads(phone, gen, first)
+            command, reply = _sent_action(live, phone, "session.overlay.wrap", sid, mode="on")
+            assert_subset(command, {"page": page, "action": "wrap", "toggle": "on"})
+            _lose_page(phone, gen, first)
+            again = wait_frame(phone.read, "page.request", phone.send)["page"]
+            _phone_answers(phone, gen, command, first, "the lost copy")
+            assert_error(clock.result(reply, 10), "the viewer showing this overlay is gone")
+            _phone_loads(phone, gen, again)
+            later, reply = _sent_action(live, phone, "session.overlay.wrap", sid, mode="on")
+            assert later["seq"] > command["seq"], (command, later)
+            _phone_answers(phone, gen, command, first, "the lost copy")
+            _phone_answers(phone, gen, later, again, "the new copy")
+            assert assert_ok(clock.result(reply, 10)) == {"id": sid, "text": "the new copy"}
+
+
+@pytest.mark.since("0.47.0")
+@pytest.mark.requires("pages-survive", reason="upstream keeps the page in its slot until the phone loaded it")
+@pytest.mark.covers("live.present", "session.overlay.open", "session.overlay.result",
+                    "field:tree.session.remoteOverlays", "field:tree.session.htmlOverlays", streams=("live.present",))
+def test_a_refused_open_page_stays_here_until_the_phone_reports_its_lead_again(live, tmp_path):
+    with _followed_session(live) as (sid, pane):
+        page = assert_ok(live.request("session.overlay.open", sid, textFile=_text_file(tmp_path)))["pageID"]
+        _wait_page_here(live, sid, page)
+        phone, gen, _ = _viewer(live, sid, CONTENT_PHONE_KINDS, device="iphone")
+        with phone:
+            asked = _takes_open_page(phone, gen, pane)
+            refusal = {"page": page, "offer": asked["offer"], "reason": "unsupported"}
+            phone.send({"kind": "page.rejected", "gen": gen, "rev": 3, "page": refusal})
+            _wait_page_here(live, sid, page)
+            assert _page_requests(phone, live, sid, "after the refusal") == []
+            assert _page_outcome(live, page) == "pending"
+            again = _takes_open_page(phone, gen, pane)
+            assert again["page"] == page and again["offer"] != asked["offer"], (asked, again)
+
+
+@pytest.mark.since("0.47.0")
+@pytest.mark.covers("live.present", "session.overlay.open", "session.overlay.search", "session.overlay.wrap",
+                    "field:tree.session.htmlOverlays", streams=("live.present",))
+def test_a_text_page_keeps_its_search_and_its_wrap_to_the_phone_and_back(live, tmp_path):
+    sid = assert_ok(live.request("session.new"))["id"]
+    live.wait_mounted(sid, "left")
+    live.wait_tree(lambda tree: find_session(tree, sid).get(live.vocabulary.backed_key) is True)
+    live.wait_own_lead(sid, "left")
+    page = assert_ok(live.request("session.overlay.open", sid, textFile=_text_file(tmp_path)))["pageID"]
+    _wait_page_here(live, sid, page)
+    assert_ok(live.request("session.overlay.wrap", sid, mode="on"))
+    assert_ok(live.request("session.overlay.search", sid, text="two"))
+    pane = _left(live.tree(), sid)["paneID"]
+    endpoint = assert_ok(live.request(live.vocabulary.command("live.tree")))["remote"]["endpoint"]
+    phone, gen, _ = _viewer(live, sid, CONTENT_PHONE_KINDS, device="iphone")
+    with phone:
+        with live.vocabulary.leading_client(live.instance, endpoint, _daemon(live, sid)):
+            live.wait_tree(lambda tree: _left(tree, sid).get("lead") == "follower")
+            asked = _takes_open_page(phone, gen, pane)
+            assert asked["page"] == page, asked
+            assert_subset(asked["textSeed"], {"query": "two", "wrap": True})
+            _phone_loads(phone, gen, asked, {"query": "three", "revision": 5, "matches": 1, "current": 1})
+            live.wait_tree(lambda tree: _shown_query(tree, sid) == "three")
+        live.wait_own_lead(sid, "left")
+        text = _wait_page_here(live, sid, page)["text"]
+        assert text["search"]["query"] == "three" and "wrap" not in text, text
+    assert_ok(live.request("session.close", sid))
+
+
+@pytest.mark.since("0.47.0")
+@pytest.mark.covers("live.present", "session.overlay.open", "session.overlay.close", "session.overlay.result",
+                    "field:tree.session.remoteOverlays", streams=("live.present",))
+def test_a_page_goes_to_the_newest_of_two_phones_and_a_close_here_ends_it_there(live):
+    with _followed_session(live) as (sid, pane):
+        first, first_gen, _ = _viewer(live, sid, PAGE_PHONE_KINDS, device="iphone")
+        second, second_gen, _ = _viewer(live, sid, PAGE_PHONE_KINDS, device="android")
+        with first, second:
+            _report(first, first_gen, [pane])
+            page = _open_page(live, sid)
+            asked = wait_frame(first.read, "page.request", first.send)["page"]
+            assert _takes_open_page(second, second_gen, pane)["page"] == page
+            assert wait_frame(first.read, "page.close", first.send)["page"]["reason"] == "channel-lost"
+            assert find_session(live.tree(), sid)["remoteOverlays"] == [{"pageID": page, "device": "android"}]
+            # the first phone closes the copy that it had before
+            closed = {"page": page, "offer": asked["offer"]}
+            first.send({"kind": "page.closed", "gen": first_gen, "rev": 3, "page": closed})
+            assert _page_requests(first, live, sid, "after the move") == []
+            assert _page_outcome(live, page) == "pending"
+            assert_ok(live.request("session.overlay.close", sid))
+            assert wait_frame(second.read, "page.close", second.send)["page"] == {"page": page}
+            assert _page_outcome(live, page) == "dismissed"
+
+
+@pytest.mark.since("0.47.0")
+@pytest.mark.covers("live.present", "session.overlay.open", "field:tree.session.htmlOverlays",
+                    streams=("live.present",))
+def test_a_phone_gets_only_the_pages_that_its_kinds_show(live, tmp_path):
+    with _followed_session(live) as (sid, pane):
+        page = assert_ok(live.request("session.overlay.open", sid, textFile=_text_file(tmp_path)))["pageID"]
+        _wait_page_here(live, sid, page)
+        phone, gen, _ = _viewer(live, sid, PAGE_PHONE_KINDS, device="iphone")
+        with phone:
+            _report(phone, gen, [pane])
+            assert _page_requests(phone, live, sid, "after the lead") == []
+            _wait_page_here(live, sid, page)
+            assert_ok(live.request("session.overlay.close", sid))
+            web = _open_page(live, sid)
+            assert _page_requests(phone, live, sid, "after the address") == [web]
+
+
+@pytest.mark.since("0.47.0")
+@pytest.mark.requires("pages-survive", reason="upstream's overlay pages end with the app")
+@pytest.mark.covers("behavior:restore.relaunch-keeps-layout", "live.present", "session.overlay.open",
+                    "field:tree.session.remoteOverlays", "field:tree.session.htmlOverlays", streams=("live.present",))
+def test_a_page_that_the_phone_holds_opens_here_one_time_after_a_relaunch(launch, tmp_path):
+    ctl = launch(settings={"restoreMode": "live"})
+    file = _text_file(tmp_path)
+    with _followed_session(ctl) as (sid, pane):
+        phone, gen, _ = _viewer(ctl, sid, CONTENT_PHONE_KINDS, device="iphone")
+        with phone:
+            _report(phone, gen, [pane])
+            page = assert_ok(ctl.request("session.overlay.open", sid, textFile=file))["pageID"]
+            assert wait_frame(phone.read, "page.request", phone.send)["page"]["page"] == page
+            assert find_session(ctl.tree(), sid)["remoteOverlays"] == [{"pageID": page, "device": "iphone"}]
+            ctl = launch.relaunch(ctl)
+            session = find_session(ctl.wait_tree(lambda tree: find_session(tree, sid).get("htmlOverlays")), sid)
+            assert [shown["text"]["file"] for shown in session["htmlOverlays"]] == [file], session
+            assert "remoteOverlays" not in session, session
+
+
 @pytest.fixture(scope="module")
 def headless(adapter):
     program = headless_program(adapter)
@@ -430,6 +624,31 @@ def test_a_headless_origin_moves_a_page_from_the_desktop_to_the_phone_and_holds_
     assert_ok(headless.request("session.close", sid))
 
 
+@pytest.mark.since("0.47.0")
+@pytest.mark.requires("live-any-shell", reason="ngterm-headless runs every session Live, in any login shell")
+@pytest.mark.covers("live.present", "session.overlay.open", "session.overlay.result",
+                    "field:tree.session.remoteOverlays", streams=("live.present",))
+def test_a_headless_origin_gives_a_page_that_the_phone_refuses_to_the_desktop_behind_it(headless):
+    sid = assert_ok(headless.request("session.new"))["id"]
+    headless.wait_mounted(sid, "left")
+    pane = _left(headless.tree(), sid)["paneID"]
+    desktop, desktop_gen, _ = _viewer(headless, sid, [*PRESENTER_KINDS, *PAGE_KINDS])
+    phone, gen, _ = _viewer(headless, sid, PAGE_PHONE_KINDS, device="iphone")
+    with desktop, phone:
+        _report(desktop, desktop_gen, [pane])
+        page = _open_page(headless, sid)
+        shown = wait_frame(desktop.read, "page.request", desktop.send)["page"]
+        asked = _takes_open_page(phone, gen, pane)
+        assert asked["page"] == page, asked
+        phone.send({"kind": "page.rejected", "gen": gen, "rev": 3, "page": {"page": page, "offer": asked["offer"]}})
+        back = wait_frame(desktop.read, "page.request", desktop.send)["page"]
+        assert back["page"] == page and back["offer"] != shown["offer"], (shown, back)
+        assert find_session(headless.tree(), sid)["remoteOverlays"] == [{"pageID": page}]
+        assert _page_requests(phone, headless, sid, "after the refusal") == []
+        assert _page_outcome(headless, page) == "pending"
+    assert_ok(headless.request("session.close", sid))
+
+
 @pytest.mark.since("0.47.2")
 @pytest.mark.requires("desktop-origin", reason="a headless origin draws no terminal, so it has no look to send")
 @pytest.mark.covers("live.present", streams=("live.present",))
@@ -488,4 +707,25 @@ test_a_phone_without_the_page_kinds_gets_no_page_below_the_level = ported_ahead(
 )
 test_a_headless_origin_moves_a_page_from_the_desktop_to_the_phone_and_holds_it_below_the_level = ported_ahead(
     test_a_headless_origin_moves_a_page_from_the_desktop_to_the_phone_and_holds_it
+)
+test_a_late_answer_of_the_copy_that_the_phone_lost_does_not_answer_a_text_action_below_the_level = ported_ahead(
+    test_a_late_answer_of_the_copy_that_the_phone_lost_does_not_answer_a_text_action
+)
+test_a_refused_open_page_stays_here_until_the_phone_reports_its_lead_again_below_the_level = ported_ahead(
+    test_a_refused_open_page_stays_here_until_the_phone_reports_its_lead_again
+)
+test_a_text_page_keeps_its_search_and_its_wrap_to_the_phone_and_back_below_the_level = ported_ahead(
+    test_a_text_page_keeps_its_search_and_its_wrap_to_the_phone_and_back
+)
+test_a_page_goes_to_the_newest_of_two_phones_and_a_close_here_ends_it_there_below_the_level = ported_ahead(
+    test_a_page_goes_to_the_newest_of_two_phones_and_a_close_here_ends_it_there
+)
+test_a_phone_gets_only_the_pages_that_its_kinds_show_below_the_level = ported_ahead(
+    test_a_phone_gets_only_the_pages_that_its_kinds_show
+)
+test_a_page_that_the_phone_holds_opens_here_one_time_after_a_relaunch_below_the_level = ported_ahead(
+    test_a_page_that_the_phone_holds_opens_here_one_time_after_a_relaunch
+)
+test_a_headless_origin_gives_a_page_that_the_phone_refuses_to_the_desktop_behind_it_below_the_level = ported_ahead(
+    test_a_headless_origin_gives_a_page_that_the_phone_refuses_to_the_desktop_behind_it
 )
