@@ -1119,6 +1119,23 @@ def test_drag_paces_the_gesture_when_asked(monkeypatch):
     assert not [event for event in driver.events if event[0] == "sleep"]
 
 
+def test_drag_by_holds_the_button_until_the_callers_wait_ends():
+    driver = FakeDriver([Element("add-session", "button")])
+    driver.drag_by("add-session", 20, 0, steps=1, hold_until=lambda: driver.events.append("waited"))
+    assert driver.events == [("move", 60, 40), ("left", True), ("move", 80, 40), "waited", ("left", False)]
+
+
+def test_a_failed_wait_in_a_drag_releases_the_button_and_reaches_the_caller():
+    driver = FakeDriver([Element("add-session", "button")])
+
+    def fail():
+        raise AssertionError("never came")
+
+    with pytest.raises(AssertionError, match="never came"):
+        driver.drag_by("add-session", 20, 0, steps=1, hold_until=fail)
+    assert driver.events[-1] == ("left", False)
+
+
 @pytest.mark.parametrize("pacing", [{"press_for": -1}, {"duration": float("inf")}, {"hold_for": float("nan")}])
 def test_drag_pacing_must_be_finite_and_nonnegative(pacing):
     driver = FakeDriver([Element("add-session", "button")])

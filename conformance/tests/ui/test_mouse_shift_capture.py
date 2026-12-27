@@ -5,7 +5,6 @@ that attaches after it: the app's own after a relaunch, and a viewer's on anothe
 
 import re
 import sys
-import threading
 
 import pytest
 from agterm_conformance.ghostty_config import configured
@@ -14,6 +13,7 @@ from agterm_conformance.painted_pane import at
 from agterm_conformance.plugin import Ctl
 from agterm_conformance.recording_program import RecordingProgram
 from agterm_conformance.remote_origin import ssh_bound_request
+from agterm_conformance.shell_profiles import SHELL_START
 
 LIVE = pytest.mark.requires(
     "live-sessions",
@@ -26,6 +26,8 @@ HEADLESS = pytest.param(
     marks=pytest.mark.requires("live-any-shell", reason="ngterm-headless runs every session Live, in any login shell"),
 )
 OVER_SSH = 30.0
+# sh, bash, zsh, fish and PowerShell, as a user and as root
+PROMPT = r"[$#%>❯]\s*\Z"
 
 TRACK = "\x1b[?1002h\x1b[?1006h"
 NOTHING, ASKS, REFUSES = "", "\x1b[>1s", "\x1b[>0s"
@@ -41,6 +43,12 @@ SHIFT_DRAG = rb"\x1b\[<4;%d;%dM(?:\x1b\[<36;\d+;%dM)+\x1b\[<4;%d;%dm" % (FIRST +
 def _platform():
     if sys.platform == "darwin":
         pytest.skip("the cells are found by their pixels; a macOS runner's screenshot needs a grant")
+
+
+def _start_in_shell(ctl, sid, program, pane="left"):
+    # a line typed before the shell reads keys can be lost
+    ctl.wait_text(sid, PROMPT, timeout=SHELL_START, pane=pane)
+    assert_ok(ctl.request("session.type", sid, text=program.shell_line, pane=pane))
 
 
 def _shift_drag(program):
@@ -101,15 +109,14 @@ def test_a_program_that_refuses_shift_during_a_shift_drag_still_gets_the_release
 
         def refuse():
             program.wait_received(rb"\x1b\[<36;")
-            program.write(REFUSES)
+            program.write(f"{REFUSES}{at(COL, ROW + 2)}refused")
+            # the terminal reads in order, so the text on the screen says that the refusal applies
+            ctl.wait_text(sid, "refused")
 
-        refusal = threading.Thread(target=refuse)
-        refusal.start()
         width, _ = program.cell_size
         with ui.holding("shift"):
             start = program.offset(FIRST, ROW)
-            ui.drag_by(ui.window(), width * (LAST - FIRST), 0, offset=start, duration=0.3, hold_for=1.5)
-        refusal.join()
+            ui.drag_by(ui.window(), width * (LAST - FIRST), 0, offset=start, duration=0.3, hold_until=refuse)
         reports = re.findall(rb"\x1b\[<(\d+);\d+;\d+([Mm])", program.received_before_key())
         assert [report for report in reports if report[0] != b"36"] == [(b"4", b"M"), (b"4", b"m")], reports
         _assert_shift_drag_goes_to("selection", ctl, sid, program)
@@ -136,7 +143,7 @@ def test_a_live_programs_request_for_shift_outlives_a_relaunch(launch, ui_for, v
         assert_ok(ctl.request("session.split", sid, mode="on"))
         ctl.wait_mounted(sid, "right")
     program = RecordingProgram(ctl, ui_for(ctl))
-    assert_ok(ctl.request("session.type", sid, text=program.shell_line, pane=pane))
+    _start_in_shell(ctl, sid, program, pane)
     program.show(f"{TRACK}{request_}{SCREEN}")
 
     ctl = launch.relaunch(ctl)
@@ -160,7 +167,7 @@ def test_a_viewer_that_attaches_later_gives_shift_to_the_program_that_asked(remo
     local = None
     try:
         origin.wait_mounted(sid, "left")
-        assert_ok(origin.request("session.type", sid, text=program.shell_line))
+        _start_in_shell(origin, sid, program)
         program.write(f"{TRACK}{ASKS}")
         origin.wait_response(
             origin.vocabulary.command("live.tree"), None,

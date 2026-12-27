@@ -454,8 +454,10 @@ class Driver(ABC):
         if any(not isinstance(v, (int, float)) or not math.isfinite(v) or v < 0 for v in seconds):
             raise ValueError("drag pacing must be finite, nonnegative seconds")
 
-    def _drag_points(self, start, end, steps: int, press_for=0.0, duration=0.0, hold_for=0.0) -> None:
-        """Press at `start`, hold still `press_for`, move in `steps` spread over `duration`, hold `hold_for`, release.
+    def _drag_points(self, start, end, steps: int, press_for=0.0, duration=0.0, hold_for=0.0,
+                     hold_until: Callable[[], object] | None = None) -> None:
+        """Press at `start`, hold still `press_for`, move in `steps` spread over `duration`, hold `hold_for` and until
+        `hold_until` returns, release.
 
         A native drag source (an outline view's row) starts only from a press held a moment and moved at a human
         pace; zero pacing posts the events back to back.
@@ -472,6 +474,8 @@ class Driver(ABC):
                     time.sleep(duration / steps)
             if hold_for:
                 time.sleep(hold_for)
+            if hold_until:
+                hold_until()
         finally:
             self._pointer_button("left", False)
 
@@ -491,13 +495,13 @@ class Driver(ABC):
 
     @action
     def drag_by(self, target: str | Element, dx: float, dy: float, offset=(0.5, 0.5), steps=10,
-                press_for=0.0, duration=0.0, hold_for=0.0) -> None:
+                press_for=0.0, duration=0.0, hold_for=0.0, hold_until: Callable[[], object] | None = None) -> None:
         self._check_steps(steps)
         self._check_pacing(press_for, duration, hold_for)
         if not all(math.isfinite(v) for v in (dx, dy)):
             raise ValueError("drag distances must be finite")
         start = self._point(target, offset)
-        self._drag_points(start, (start[0] + dx, start[1] + dy), steps, press_for, duration, hold_for)
+        self._drag_points(start, (start[0] + dx, start[1] + dy), steps, press_for, duration, hold_for, hold_until)
 
     @action
     def scroll(self, target: str | Element, dy: int, dx: int = 0) -> None:
