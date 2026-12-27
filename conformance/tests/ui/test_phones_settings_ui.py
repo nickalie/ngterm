@@ -106,7 +106,8 @@ def test_another_ssh_server_is_checked_and_its_fields_reset(launch, ui_for, tmp_
     ui.find("settings-phones-add", enabled=False)
 
     ui.mouse_click("settings-phones-sshd-port")
-    ui.type_text("2222")
+    # not type_text: GPUI on Windows drops its text until the next frame gives the field the keyboard
+    ui.press(*"2222")
     wait_until(lambda: _settings(ctl)["pairingSshd"]["port"] == "2222")
     ui.click("settings-phones-sshd-config-reset")
     ui.absent("settings-phones-sshd-config-reset")
@@ -309,7 +310,7 @@ def test_a_wrong_port_turns_add_phone_off_until_it_is_right_and_stays_after_a_re
     _open_phones(ui)
     ui.find("settings-phones-add", enabled=True)
     ui.mouse_click("settings-phones-sshd-port")
-    ui.type_text("65536")
+    ui.press(*"65536")
     wait_until(lambda: _settings(ctl)["pairingSshd"]["port"] == "65536")
     assert ui.text("settings-phones-sshd-problem") == "The port must be 1 to 65535."
     ui.find("settings-phones-add", enabled=False)
