@@ -82,6 +82,26 @@ internal struct TerminalPointerGesturesTests {
         #expect(!rig.view.selection.isTouchSelection)
     }
 
+    @Test("a program that asked for shift gets a shift click; without the request the click selects")
+    internal func shiftCapture() {
+        let rig = TerminalRig(clipboard: nil)
+        rig.pane.tracking = true
+        let gestures = rig.view.pointerGestures
+        let point = rig.point(1, 0)
+        gestures.press(.began, at: point, buttons: .primary, mods: .shift, time: 1)
+        gestures.press(.ended, at: point, buttons: .primary, mods: .shift, time: 1)
+        #expect(rig.inputs == [.clearSelection])
+        rig.pane.shiftCapture = true
+        gestures.press(.began, at: point, buttons: .primary, mods: .shift, time: 5)
+        gestures.press(.ended, at: point, buttons: .primary, mods: .shift, time: 5)
+        #expect(
+            rig.inputs(after: 1) == [
+                Self.mouse(rig, .press, .left, at: point, mods: 1),
+                Self.mouse(rig, .release, .left, at: point, mods: 1),
+            ]
+        )
+    }
+
     @Test("the secondary button opens the edit menu where it clicked")
     internal func secondaryClick() {
         let rig = TerminalRig(clipboard: nil)

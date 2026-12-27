@@ -77,6 +77,9 @@ internal struct FakePaneTests {
         pane.tracking = true
         #expect(try pane.mouse(mouse: press))
         #expect(pane.mouseTracking())
+        #expect(!pane.mouseShiftCapture())
+        pane.shiftCapture = true
+        #expect(pane.mouseShiftCapture())
     }
 
     @Test("each input taken goes on to its listener once kept, and a refused one doesn't")

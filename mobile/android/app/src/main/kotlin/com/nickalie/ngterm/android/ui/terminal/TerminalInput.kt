@@ -74,6 +74,9 @@ class TerminalInput internal constructor(
     /** Whether the program takes pointer events: a click and a drag are then the program's. */
     val tracking: Boolean get() = state.pane.mouseTracking()
 
+    /** Whether the program asked for the mouse with shift held too: shift then no longer selects. */
+    val shiftCapture: Boolean get() = state.pane.mouseShiftCapture()
+
     /** The cell under [position] (view pixels), kept inside the grid; `null` before the view has a grid. */
     fun cell(position: Offset): CellPoint? {
         val font = font

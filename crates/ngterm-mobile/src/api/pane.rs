@@ -17,6 +17,7 @@ use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
 use tokio::sync::{mpsc, oneshot};
 
+use ngterm_core::ghostty_config::MouseShiftCapture;
 use ngterm_core::ghostty_config::binds::{KeyAction, Mods, PhysicalKey};
 use ngterm_core::interrupt;
 use ngterm_core::model::StatusKeystroke;
@@ -732,6 +733,14 @@ impl Pane {
     #[must_use]
     pub fn mouse_tracking(&self) -> bool {
         self.slot.terminal().is_some_and(|terminal| terminal.mouse_tracking())
+    }
+
+    /// Whether the program gets the mouse with shift held too: only when it asked for it (XTSHIFTESCAPE), as Ghostty's
+    /// default `mouse-shift-capture = false` has it. Otherwise shift keeps the mouse for selecting.
+    #[must_use]
+    pub fn mouse_shift_capture(&self) -> bool {
+        let asked = self.slot.terminal().and_then(|terminal| terminal.mouse_shift_capture());
+        MouseShiftCapture::False.captures(asked)
     }
 
     /// Routes a wheel turn or scroll gesture: to the program as buttons or cursor keys, or scrolling the view.

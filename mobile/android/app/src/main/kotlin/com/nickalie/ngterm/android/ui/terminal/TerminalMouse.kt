@@ -64,9 +64,9 @@ private fun isHover(
 }
 
 /**
- * A mouse button pressed on the terminal: under mouse tracking (shift held overrides it) the button, the drag and
- * the release go to the program; otherwise a left click lets the selection go, a double click selects the word and a
- * triple one the line, a left drag selects, and the right button opens the menu.
+ * A mouse button pressed on the terminal: under mouse tracking (shift held overrides it, unless the program asked for
+ * shift too) the button, the drag and the release go to the program; otherwise a left click lets the selection go, a
+ * double click selects the word and a triple one the line, a left drag selects, and the right button opens the menu.
  */
 internal suspend fun AwaitPointerEventScope.mouseGesture(
     input: TerminalInput,
@@ -83,7 +83,7 @@ internal suspend fun AwaitPointerEventScope.mouseGesture(
         }
     down.consume()
     when {
-        input.tracking && !mods.isShiftPressed -> {
+        input.tracking && (!mods.isShiftPressed || input.shiftCapture) -> {
             reportDrag(input, down, button, mods.bits())
         }
 

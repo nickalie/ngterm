@@ -168,6 +168,7 @@ fn a_handle_with_no_terminal_refuses_input_as_closed() {
     assert_eq!(pane.paste("a".to_owned(), false), Err(PaneInputError::Closed));
     assert_eq!(pane.focus(true), closed);
     assert!(!pane.mouse_tracking());
+    assert!(!pane.mouse_shift_capture());
     assert_eq!(PaneInputError::Closed.to_string(), "the pane is closed");
 }
 
@@ -372,6 +373,22 @@ fn pointer_events_reach_a_program_only_while_it_tracks_the_mouse() {
     assert_eq!(shown.sent(), b"\x1b[<1;4;3M\x1b[<2;4;3M");
     // button tracking reports no motion without a button
     assert_eq!(shown.pane.mouse(mouse(PaneMouseAction::Motion, None)), Ok(false));
+}
+
+#[test]
+fn a_program_gets_shift_with_the_mouse_only_while_it_asks_for_it() {
+    let shown = Shown::new();
+    assert!(!shown.pane.mouse_shift_capture());
+    shown.feed(b"\x1b[?1000h\x1b[?1006h\x1b[>1s");
+    assert!(shown.pane.mouse_shift_capture());
+    let press = PaneMouse {
+        mods: 1,
+        ..mouse(PaneMouseAction::Press, Some(PaneMouseButton::Left))
+    };
+    assert_eq!(shown.pane.mouse(press), Ok(true));
+    assert_eq!(shown.sent(), b"\x1b[<4;4;3M");
+    shown.feed(b"\x1b[>0s");
+    assert!(!shown.pane.mouse_shift_capture());
 }
 
 #[test]

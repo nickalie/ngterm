@@ -4,9 +4,10 @@ import UIKit
 /// A mouse's or trackpad's input on a ``TerminalView`` on an iPad, as mobile/android's `terminalMouse` and
 /// `mouseGesture` have it.
 ///
-/// - a button pressed gives the terminal the focus; under mouse tracking (shift held overrides it) the press, the drag
-///   and the release go to the program; otherwise a click lets the selection go, a double click selects the word and a
-///   triple one the line, a drag selects, and the secondary button opens the edit menu;
+/// - a button pressed gives the terminal the focus; under mouse tracking (shift held overrides it, unless the program
+///   asked for shift too) the press, the drag and the release go to the program; otherwise a click lets the selection
+///   go, a double click selects the word and a triple one the line, a drag selects, and the secondary button opens the
+///   edit menu;
 /// - the scroll wheel, or a trackpad's two-finger scroll, scrolls the pane, which reports it to a program that asked
 ///   for the mouse;
 /// - the pointer moving with no button down reports its motion to a program tracking it;
@@ -101,7 +102,7 @@ public final class TerminalPointerGestures: NSObject, UIPointerInteractionDelega
             } else {
                 .left
             }
-        if pointer.tracking, !mods.contains(.shift) {
+        if pointer.tracking, !mods.contains(.shift) || pointer.shiftCapture {
             pointer.mouse(.press, button: button, mods: mods.paneBits, at: point)
             press = .report(button, pointer.cell(at: point))
             return

@@ -23,6 +23,11 @@ public final class TerminalPointer {
         view.pane.mouseTracking()
     }
 
+    /// Whether the program asked for the mouse with shift held too: shift then no longer selects.
+    public var shiftCapture: Bool {
+        view.pane.mouseShiftCapture()
+    }
+
     /// Whether a fling is still scrolling.
     public var isFlinging: Bool {
         fling.isRunning

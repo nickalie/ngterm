@@ -7,6 +7,7 @@ import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.test.ExperimentalTestApi
 import androidx.compose.ui.test.click
 import androidx.compose.ui.test.doubleClick
@@ -16,6 +17,7 @@ import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performMouseInput
+import androidx.compose.ui.test.performMultiModalInput
 import androidx.compose.ui.test.performTouchInput
 import androidx.compose.ui.test.pinch
 import androidx.compose.ui.test.rightClick
@@ -330,6 +332,35 @@ class TerminalGesturesTest {
             inputs<FakeInput.Mouse>().any { it.mouse.button == null },
         )
         assertEquals("no selection for a tracked drag", emptyList<FakeInput.Select>(), inputs<FakeInput.Select>())
+    }
+
+    @Test
+    fun aShiftClickGoesOnlyToAProgramThatAskedForShift() {
+        show()
+        pane.tracking = true
+        terminal.performMouseInput { moveTo(cell(3, 2)) }
+        pane.inputs.clear()
+        terminal.performMultiModalInput {
+            key { keyDown(Key.ShiftLeft) }
+            mouse { click(cell(3, 2)) }
+        }
+        compose.waitForIdle()
+        assertEquals("shift selects", emptyList<FakeInput.Mouse>(), inputs<FakeInput.Mouse>())
+        assertEquals(listOf(FakeInput.ClearSelection), inputs<FakeInput.ClearSelection>())
+
+        pane.inputs.clear()
+        pane.shiftCapture = true
+        terminal.performMultiModalInput {
+            mouse { click(cell(3, 2)) }
+            key { keyUp(Key.ShiftLeft) }
+        }
+        compose.waitForIdle()
+        val shift: UByte = 1u
+        assertEquals(
+            listOf(PaneMouseAction.PRESS to shift, PaneMouseAction.RELEASE to shift),
+            inputs<FakeInput.Mouse>().map { it.mouse.action to it.mouse.mods },
+        )
+        assertEquals("no selection", emptyList<FakeInput.ClearSelection>(), inputs<FakeInput.ClearSelection>())
     }
 
     @Test
