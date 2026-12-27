@@ -9,6 +9,8 @@ use gpui_kit::{TestAppContext, TestDispatcher, TextRun, px};
 use super::super::metrics::{self, CellMetrics};
 use super::{DEFAULT_FAMILY, Fonts, SYMBOLS_FAMILY, embedded_faces, register_embedded};
 
+mod emoji;
+
 /// A test app whose text system knows only the embedded fonts.
 fn embedded_only() -> TestAppContext {
     let text_system = Arc::new(gpui_wgpu::CosmicTextSystem::new_without_system_fonts(DEFAULT_FAMILY));
