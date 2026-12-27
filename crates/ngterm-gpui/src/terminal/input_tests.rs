@@ -3334,3 +3334,44 @@ fn a_view_under_a_hud_with_the_pointer_shows_no_target_and_one_drawn_above_draws
     assert_eq!(label_node(&mut f), None, "another layer draws it");
     assert_eq!(link_label(&mut f).as_deref(), Some("https://example.com/p"));
 }
+
+/// The terminal as a screen reader finds it: the focused node, its text, its caret and the selected text.
+fn read_aloud(f: &mut Fixture<'_>) -> Option<(String, usize, String)> {
+    super::run_frame(f.cx);
+    let update = f.cx.a11y_tree_update().expect("the window's accessibility tree");
+    let tree = accesskit_consumer::Tree::new(update, true);
+    let terminal = tree.state().focus()?;
+    let caret = terminal.text_selection_focus()?.to_global_usv_index();
+    let selected = terminal.text_selection()?.text();
+    Some((terminal.document_range().text(), caret, selected))
+}
+
+#[gpui_kit::test]
+#[cfg_attr(windows, ignore = "drives its pane with a POSIX sh script")]
+fn a_screen_reader_reads_the_focused_terminals_text_caret_and_selection(cx: &mut TestAppContext) {
+    let mut f = fixture(
+        cx,
+        "printf 'ready\\r\\n$ ls '; read _; printf 'done'; exec cat",
+        config(""),
+    );
+    f.focus();
+    super::run_frame(f.cx);
+    assert!(
+        f.view.read_with(f.cx, |view, _| view.text_tree.take()).is_none(),
+        "a window that nobody reads builds no text"
+    );
+    f.cx.activate_a11y();
+    let (text, caret, selected) = read_aloud(&mut f).expect("the terminal has text");
+    let rows = f.pane().frame().frame.rows.len();
+    assert_eq!(text.trim_end_matches('\n'), "ready\n$ ls ");
+    assert_eq!(text.matches('\n').count(), rows - 1, "a line for each row");
+    assert_eq!((caret, selected.as_str()), ("ready\n$ ls ".len(), ""));
+
+    f.pane().select_all().unwrap();
+    f.settle(|f| read_aloud(f).is_some_and(|(_, _, selected)| selected == "ready\n$ ls"));
+
+    f.pane().write(b"\r").unwrap();
+    f.wait_painted("done");
+    let (text, _, _) = read_aloud(&mut f).unwrap();
+    assert!(text.contains("done"), "new output reaches the reader: {text:?}");
+}

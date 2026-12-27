@@ -439,21 +439,25 @@ red.
 **Must have first:** Task 1
 **Size:** L
 
-- [ ] The text of the viewport has one line for each row, also for a blank row. Trailing blanks go, spaces that the
+- [x] The text of the viewport has one line for each row, also for a blank row. Trailing blanks go, spaces that the
   program printed stay. Blanks inside a row are spaces.
-- [ ] Each character has its number of columns: two for a wide one, none for a combining mark.
-- [ ] The caret is at the character under the cursor. Past the end of the text it is at the end of its row. It follows
+- [x] Each character has its number of columns: two for a wide one, none for a combining mark.
+- [x] The caret is at the character under the cursor. Past the end of the text it is at the end of its row. It follows
   its row when the user scrolls back.
-- [ ] The selection of the terminal is the selection of the text.
-- [ ] `TerminalElement` gives the text with `a11y_role` and `a11y_synthetic_children`, one text run for each row. Build
+- [x] The selection of the terminal is the selection of the text.
+- [x] `TerminalElement` gives the text with `a11y_role` and `a11y_synthetic_children`, one text run for each row. Build
   it only when GPUI builds an accessibility tree (`Window::is_a11y_active`), so that a busy program costs nothing with
   no screen reader.
-- [ ] GPUI asks only an element that has an `id()`. `TerminalElement::id` gives `None` now: give it an id that is stable
+  Done on the `terminal` node of `TerminalView`, not on `TerminalElement`: that node holds the keyboard focus and is the
+  text area for dictation. AccessKit reports the caret of the focused node only.
+- [x] GPUI asks only an element that has an `id()`. `TerminalElement::id` gives `None` now: give it an id that is stable
   for each pane.
-- [ ] Tests in `ngterm-term`: the 11 cases of `text.zig` and the `grid:` cases of `offsets.zig`. The other cases of that
+  Not necessary: the `terminal` node has an id already, and the id of its view makes it different for each pane.
+- [x] Tests in `ngterm-term`: the 11 cases of `text.zig` and the `grid:` cases of `offsets.zig`. The other cases of that
   file (`diff:`, `extents:`, `contents:`) are for the GTK interface. AccessKit does that work here, so do not port them.
-- [ ] A conformance case that reads the text of a pane through AT-SPI.
-- [ ] Checks: unit tests; the new case on Linux; the tree on macOS and on Windows with the inspector of each OS.
+- [x] A conformance case that reads the text of a pane through AT-SPI.
+- [x] Checks: unit tests; the new case on Linux.
+- [ ] Checks: the tree on macOS and on Windows with the inspector of each OS.
 
 ### Task 10: Click to move the cursor at a prompt (1cc29db48)
 

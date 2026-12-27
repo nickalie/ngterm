@@ -15,6 +15,9 @@
 //!   surface on a tick once the area has a size) and resizes it; a [`ViewRole::Viewer`] (the dashboard's second
 //!   rendering) only draws, at its own font size, and never spawns, resizes or takes input.
 //!
+//! While assistive technology reads the window, the owner view's node carries the text it draws (`accessible.rs`). The
+//! node is the one that holds the keyboard focus, as AccessKit reports the caret of the focused node only.
+//!
 //! Teardown drops the pane (its child gets `SIGHUP`) and closes the pump, whatever views still hold the state.
 //!
 //! Input (plan > Task 14) is the owner view's: keys reach it from the app's keystroke interceptor
@@ -23,6 +26,7 @@
 //! (`mouse.rs`, `links.rs`), and the pump answers a program's clipboard access under `clipboard-read`/`-write` and
 //! the prompt (`clipboard.rs`).
 
+mod accessible;
 pub mod background;
 mod clipboard;
 pub mod clipboard_preview;
@@ -1285,6 +1289,9 @@ pub struct TerminalView {
     painted_layers: Vec<(element::Layer, usize)>,
     /// The hovered link's target at the view's bottom-left.
     link_label: link_label::LinkLabel,
+    /// The text of the frame being drawn, from the element's prepaint to the terminal's accessibility node; set only
+    /// while assistive technology reads the window.
+    text_tree: Rc<Cell<Option<accessible::TextTree>>>,
     _observe: Subscription,
 }
 
@@ -1320,6 +1327,7 @@ impl TerminalView {
             images: kitty::ViewImages::default(),
             painted_layers: Vec::new(),
             link_label: link_label::LinkLabel::default(),
+            text_tree: Rc::default(),
         }
     }
 
@@ -1356,6 +1364,11 @@ impl TerminalView {
             self.view_only = view_only;
             cx.notify();
         }
+    }
+
+    /// Whether assistive technology reads the view as a text area: the terminal that a person types into.
+    fn is_text_area(&self) -> bool {
+        self.role == ViewRole::Owner && !self.view_only
     }
 
     /// Whether the view is on screen.
@@ -1484,9 +1497,12 @@ impl Render for TerminalView {
             // build's text box labelled Terminal: dictation tools look for one to commit into.
             ViewRole::Owner => {
                 self.watch_input(window, cx);
+                let text = Rc::clone(&self.text_tree);
                 root.id("terminal")
-                    .when(!self.view_only, |root| {
-                        root.role(gpui_kit::Role::MultilineTextInput).aria_label("Terminal")
+                    .when(self.is_text_area(), |root| {
+                        root.role(gpui_kit::Role::MultilineTextInput)
+                            .aria_label("Terminal")
+                            .a11y_synthetic_children(move |builder| accessible::add_drawn(&text, builder))
                     })
                     .track_focus(&self.focus)
                     .on_key_up(cx.listener(Self::key_up))
