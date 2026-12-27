@@ -297,27 +297,27 @@ the line limit of the scrollback and the temporary file medium.
 **Must have first:** Task 1
 **Size:** L
 
-- [ ] While the console host has mode 9001 set, each press, repeat and release goes as
+- [x] While the console host has mode 9001 set, each press, repeat and release goes as
   `CSI Vk ; Sc ; Uc ; Kd ; Cs ; Rc _`. A program that reads key records then gets the correct key, with its modifiers
   and its release. Today a pane sends legacy bytes (`PaneConfig::legacy_keys`), which lose these.
-- [ ] This is a choice of ngterm, as Windows Terminal does it. Ghostty's own app does not set the option, and its header
+- [x] This is a choice of ngterm, as Windows Terminal does it. Ghostty's own app does not set the option, and its header
   says that mode 9001 alone does not show if the program reads VT input. ngterm cannot read the console flags of the
   program. Write the choice in `docs/development.md`.
-- [ ] Measure first, in the Windows VM: a program that reads VT input (vim in WSL and in MSYS) gets the same bytes from
+- [x] Measure first, in the Windows VM: a program that reads VT input (vim in WSL and in MSYS) gets the same bytes from
   records as it gets today from legacy bytes, for Esc, Alt+letter, the arrows, F keys, Ctrl+letter and Shift+Tab. If a
   key is different, keep its legacy bytes and write that down.
-- [ ] Set the option after each `ghostty_key_encoder_set_from_terminal`, which resets it. The Kitty flags win over the
+- [x] Set the option after each `ghostty_key_encoder_set_from_terminal`, which resets it. The Kitty flags win over the
   option in the library, and ConPTY cannot parse them, so the pane still clears them.
-- [ ] The virtual key, the scan code, the extended bit and the character come from the native key event of GPUI
+- [x] The virtual key, the scan code, the extended bit and the character come from the native key event of GPUI
   (`gpui_windows::NativeInput`), so a layout that is not US gives its own key. `current_source` in
   `terminal/input.rs` drops the first two now: carry them through `NativeKey`, `KeyInput` and `vt::KeyEvent`.
   - GPUI gives the scan code as `0xE000 | code`. The library refuses a scan code above 0xFF: give the low byte, and set
     `extended`.
   - The left and right side of Ctrl and Alt are not in the event now. AltGr needs them.
   - A key with the virtual key 0xE5 (`VK_PROCESSKEY`) belongs to the input method: send no record for it.
-- [ ] A modifier key alone (Ctrl, Shift, Alt) comes from GPUI as `ModifiersChanged`, not as a key event. Send a record
+- [x] A modifier key alone (Ctrl, Shift, Alt) comes from GPUI as `ModifiersChanged`, not as a key event. Send a record
   for it if the event names the key. Else write in `docs/development.md` that these records are absent.
-- [ ] The recorded behavior of the console host stays (4ed233cf6, issue #39). After it reads **one** record, the console
+- [x] The recorded behavior of the console host stays (4ed233cf6, issue #39). After it reads **one** record, the console
   host holds a bare Esc, Alt+[, Alt+], Alt+Shift+O, P, X, ^, _ and Alt+Backspace at the end of a write. Until now only
   the key-up of a resize was such a record. Now the first key press is one:
   - `write_loop` in `actor.rs` starts `free_held_keys` at the first record in the input too, not only after the first
@@ -326,19 +326,19 @@ the line limit of the scrollback and the temporary file medium.
   - Do not delete `free_held_keys`, `held_key`, `KEY_UP` or the key-up at a resize. Input that is no key event needs
     them.
   - Alt+Esc: the console host drops the record of this key. Send two Esc, as `free_held_keys` does now.
-- [ ] A release sends bytes now, so `after_typing` in `ngterm-term` runs for it: it clears the selection and scrolls to
+- [x] A release sends bytes now, so `after_typing` in `ngterm-term` runs for it: it clears the selection and scrolls to
   the bottom. Follow Ghostty. The press or the release of a modifier key does not do this. The release of a key whose
   press was a binding sends nothing, so it does not do this either.
-- [ ] `session.type`, a paste and IME text stay plain text. `encode_typed` in `ngterm-session` (`server/api.rs`) stays
+- [x] `session.type`, a paste and IME text stay plain text. `encode_typed` in `ngterm-session` (`server/api.rs`) stays
   legacy.
-- [ ] A console host that does not set mode 9001 keeps the legacy bytes.
-- [ ] Tests: the Zig cases of `win32.zig` that go through the wrapper; in the VM a program that reads key records gets
+- [x] A console host that does not set mode 9001 keeps the legacy bytes.
+- [x] Tests: the Zig cases of `win32.zig` that go through the wrapper; in the VM a program that reads key records gets
   Esc, Shift+Tab, Ctrl+C, Alt+letter, a dead key and AltGr, with their releases; Git Bash after a resize.
   - For the console host: one record and then a bare Esc, Alt+[ and Alt+Backspace as plain bytes, with no resize before
     them; Alt+Esc as a key. The first group is red without the change in `write_loop`.
   - For the selection: a copy binding keeps the selection after the release of its keys.
   - `keys_reach_a_program_behind_the_pseudoconsole_that_pushed_the_kitty_flags` (`tests/platform.rs`) stays green.
-- [ ] Checks: unit tests on Linux; build, clippy, tests of `ngterm-pty` and `ngterm-term` in the Windows VM.
+- [x] Checks: unit tests on Linux; build, clippy, tests of `ngterm-pty` and `ngterm-term` in the Windows VM.
 
 ### Task 6: win32-input-mode for the viewers of a Windows origin
 

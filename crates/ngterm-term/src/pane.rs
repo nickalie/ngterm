@@ -92,6 +92,10 @@ pub enum ImageMemory {
 }
 
 /// How a pane starts.
+#[expect(
+    clippy::struct_excessive_bools,
+    reason = "independent choices of the platform and the launch"
+)]
 #[derive(Clone)]
 pub struct PaneConfig {
     /// The expected per-launch nonce, only for viewers of a capability-advertising attach endpoint.
@@ -121,6 +125,11 @@ pub struct PaneConfig {
     /// Keys always take their legacy encodings, whatever the program asks for ([`vt::KeyEncoder::set_legacy_only`]):
     /// on by default on Windows, whose pseudoconsole drops the Kitty keyboard protocol's and `modifyOtherKeys`' keys.
     pub legacy_keys: bool,
+    /// The keys of a Windows keyboard go as win32-input-mode records while the program's side asks for them (mode
+    /// 9001), as Windows' pseudoconsole does: on by default there. A program that reads key records then gets the key
+    /// itself, with its modifiers and its release. Text, pastes and [`Pane::send`] stay plain bytes, and so does a key
+    /// whose record the pseudoconsole gives to a virtual terminal program as other bytes, or as none (Shift+Enter).
+    pub win32_input: bool,
     /// The pane's input carries an OSC to its program, so a viewer's attach bridge ([`PaneConfig::attach_bridge`]) may
     /// frame its envelopes to the origin as one. Off by default on Windows, whose pseudoconsole drops every OSC from its
     /// input. The bridge frames them as an APC once the origin says it reads one; without both, a paste goes as the
@@ -179,6 +188,7 @@ impl PaneConfig {
             grapheme_clusters: true,
             color_scheme: ColorScheme::default(),
             legacy_keys: cfg!(windows),
+            win32_input: cfg!(windows),
             bridge_osc_input: !cfg!(windows),
             held_input: None,
             wake: None,
@@ -202,6 +212,7 @@ impl std::fmt::Debug for PaneConfig {
             .field("grapheme_clusters", &self.grapheme_clusters)
             .field("color_scheme", &self.color_scheme)
             .field("legacy_keys", &self.legacy_keys)
+            .field("win32_input", &self.win32_input)
             .field("bridge_osc_input", &self.bridge_osc_input)
             .field("held_input", &self.held_input)
             .field("wake", &self.wake.is_some())
@@ -1144,7 +1155,7 @@ fn shared(config: &PaneConfig, events: Sender<PaneEvent>, mailbox: Arc<Mailbox>)
         }))
         .map_err(PaneError::terminal)?;
     let colors = terminal.colors();
-    let input = InputState::new(config.legacy_keys).map_err(PaneError::terminal)?;
+    let input = InputState::new(config.legacy_keys, config.win32_input).map_err(PaneError::terminal)?;
     Ok(Shared {
         bridge: Mutex::new(crate::bridge::Peer::expecting(config)),
         vt: Mutex::new(Vt {

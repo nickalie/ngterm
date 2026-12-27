@@ -878,6 +878,8 @@ impl Pane {
             // the queue is empty: it takes the input whole, even a 10 MB `input = path:` file
             write_limit: config.write_limit.max(input.len()),
             legacy_keys: config.legacy_keys || launch.legacy_keys,
+            // an origin's keys pass two console hosts, whose way for records is not known yet
+            win32_input: config.win32_input && !launch.remote && !launch.legacy_keys,
             ..config.clone()
         };
         let pane = match (&launch.painter, &launch.live) {

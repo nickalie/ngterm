@@ -50,8 +50,12 @@ tempfile.workspace = true
 uuid.workspace = true
 
 [target.'cfg(windows)'.dev-dependencies]
-# whether a killed child is gone (`OpenProcess`, `GetExitCodeProcess`)
-windows-sys = { workspace = true, features = ["Win32_Foundation", "Win32_System_Threading"] }
+# whether a killed child is gone (`OpenProcess`, `GetExitCodeProcess`), and the console input of the key tests' program
+windows-sys = { workspace = true, features = [
+    "Win32_Foundation",
+    "Win32_System_Console",
+    "Win32_System_Threading",
+] }
 
 [lints]
 workspace = true

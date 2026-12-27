@@ -30,6 +30,9 @@ pub struct NativeKey {
     pub virtual_key: u16,
     /// The modifiers held, Shift included.
     pub modifiers: Modifiers,
+    /// Which of the held Shift, Control, Alt and Windows modifiers are the right-hand key alone. AltGr is the right Alt
+    /// with a left Control.
+    pub right: Modifiers,
     /// The modifiers the layout used up producing the key's character: Shift where it changes what the key types,
     /// Control and Alt for an AltGr character.
     pub consumed: Modifiers,
@@ -40,6 +43,9 @@ pub struct NativeKey {
     /// What the key types under the layout before Ctrl transformations (an AltGr character included); empty for a dead
     /// key.
     pub text: String,
+    /// The first UTF-16 unit the key types with the modifiers held, control characters included, as a console's key
+    /// record carries it; 0 for none.
+    pub unit: u16,
     /// The key is a dead key waiting for the next one.
     pub composing: bool,
     /// An autorepeat of a held key.
@@ -126,6 +132,13 @@ fn native_key(virtual_key: u16, lparam: u32, keystroke: &Keystroke, repeat: bool
         scan_code,
         virtual_key,
         modifiers,
+        right: Modifiers {
+            shift: right_alone(&state, VK_LSHIFT.0, VK_RSHIFT.0),
+            control: right_alone(&state, VK_LCONTROL.0, VK_RCONTROL.0),
+            alt: right_alone(&state, VK_LMENU.0, VK_RMENU.0),
+            platform: right_alone(&state, VK_LWIN.0, VK_RWIN.0),
+            function: false,
+        },
         consumed: Modifiers {
             shift: modifiers.shift && shifted.printable().is_some() && shifted.text != base.text,
             control: alt_gr,
@@ -139,6 +152,7 @@ fn native_key(virtual_key: u16, lparam: u32, keystroke: &Keystroke, repeat: bool
         }),
         ascii_layout: ascii_layout(),
         text,
+        unit: if composing { 0 } else { typed.text.encode_utf16().next().unwrap_or(0) },
         composing,
         repeat,
         // SAFETY: plain reads of the lock keys' toggle state.
@@ -147,6 +161,10 @@ fn native_key(virtual_key: u16, lparam: u32, keystroke: &Keystroke, repeat: bool
         num_lock: unsafe { GetKeyState(i32::from(VK_NUMLOCK.0)) } & 1 != 0,
         keystroke: keystroke.clone(),
     }
+}
+
+fn right_alone(state: &[u8; 256], left: u16, right: u16) -> bool {
+    state[usize::from(left)] & 0x80 == 0 && state[usize::from(right)] & 0x80 != 0
 }
 
 fn cleared(state: &[u8; 256], keys: &[u16]) -> [u8; 256] {
