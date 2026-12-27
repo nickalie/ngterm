@@ -41,18 +41,29 @@ mod url_zig {
     }
     pub const IPV6_URL: &str = r"(?:\[[:0-9a-fA-F]+\](?::[0-9]+)?)";
     pub const SCHEME_URL_CHARS: &str = r"[\w\-.~:/?#@!$&*+,;=%]";
-    pub const PATH_CHARS: &str = r"[\w\-.~:/?#@!$&*+;=%]";
+    /// The one copy of the class of a path's characters, for each part that reads them.
+    macro_rules! path_chars {
+        () => {
+            r"[\w\-.~:/?#@!$&*+;=%]"
+        };
+    }
+    /// The space before a later segment of a path, with what cannot be on its two sides.
+    macro_rules! segment_space {
+        () => {
+            r"(?<![:;!?]) (?!\w+://)(?!\.{0,2}/)(?!~/)"
+        };
+    }
+    pub const PATH_CHARS: &str = path_chars!();
     pub const OPTIONAL_BRACKETED_WORD_SUFFIX: &str = r"(?:[\(\[]\w*[\)\]])?";
     pub const NO_TRAILING_PUNCTUATION: &str = r"(?<![,.])";
     /// No sentence punctuation at a path's end, but for the dots of a last `.` or `..` segment.
     pub const NO_TRAILING_PATH_PUNCTUATION: &str = r"(?:(?<![:.;!?])|(?<=/\.)(?!\.)|(?<=/\.\.)(?!\.))";
-    pub const DOTTED_PATH_LOOKAHEAD: &str = r"(?=[\w\-.~:/?#@!$&*+;=%]*\.)";
+    pub const DOTTED_PATH_LOOKAHEAD: &str = concat!("(?=", path_chars!(), r"*\.)");
     /// [`DOTTED_PATH_LOOKAHEAD`], but for a dot at the path's end.
-    pub const BARE_DOTTED_PATH_LOOKAHEAD: &str = r"(?=[\w\-.~:/?#@!$&*+;=%]*\.[\w\-.~:/?#@!$&*+;=%])";
-    pub const NON_DOTTED_PATH_LOOKAHEAD: &str = r"(?![\w\-.~:/?#@!$&*+;=%]*\.)";
-    pub const DOTTED_PATH_SPACE_SEGMENTS: &str =
-        r"(?:(?<![:;!?]) (?!\w+://)(?!\.{0,2}/)(?!~/)[\w\-.~:/?#@!$&*+;=%]*[/.])*";
-    pub const ANY_PATH_SPACE_SEGMENTS: &str = r"(?:(?<![:;!?]) (?!\w+://)(?!\.{0,2}/)(?!~/)[\w\-.~:/?#@!$&*+;=%]+)*";
+    pub const BARE_DOTTED_PATH_LOOKAHEAD: &str = concat!("(?=", path_chars!(), r"*\.", path_chars!(), ")");
+    pub const NON_DOTTED_PATH_LOOKAHEAD: &str = concat!("(?!", path_chars!(), r"*\.)");
+    pub const DOTTED_PATH_SPACE_SEGMENTS: &str = concat!("(?:", segment_space!(), path_chars!(), "*[/.])*");
+    pub const ANY_PATH_SPACE_SEGMENTS: &str = concat!("(?:", segment_space!(), path_chars!(), "+)*");
 
     /// Ghostty's matcher word for word (`scheme_url_branch | rooted_or_relative_path_branch |
     /// bare_relative_path_branch`): the tests hold [`bounded`] to it.
@@ -80,16 +91,16 @@ mod url_zig {
     ///   strings, without the ways of splitting a run into rounds that the trailing-punctuation look-behind made the
     ///   engine try one by one;
     /// - a `[\w\-.]*` run before the `/` that ends it is atomic (`/` is not in it, so giving some back never helps),
-    ///   and so is the `$VAR` prefix's run of such segments (with fewer segments a word character follows, never the
-    ///   `$` it needs); that prefix starts only at a word's start (inside a word the word's own start matches first)
-    ///   and where a `$` follows the segments;
+    ///   and so are the `$VAR` prefix's name and its run of such segments (with fewer segments a word character
+    ///   follows, never the `$` it needs); that prefix starts only at a word's start (inside a word the word's own
+    ///   start matches first) and where a `$` follows the segments;
     /// - the bare path's look-behind comes before its dotted look-ahead, so a start inside a word fails at once;
     /// - a path's prefix looks ahead for an end the path can have: in its first run of characters, or at the first `/`
     ///   of a later space segment. A start with no end fails there, and any other start gives a match, so many starts
     ///   before one run of punctuation never each take the run and give it back one character at a time.
     pub fn bounded() -> String {
         const ROOTED_OR_RELATIVE_PATH_PREFIX: &str = concat!(
-            r"(?:\.\./|\./|(?<!\w)~/|(?<!\w)(?=[\w\-./]*\$)(?>(?:\w(?>[\w\-.]*)/)*)(?<!\w)\$[A-Za-z_]\w*/",
+            r"(?:\.\./|\./|(?<!\w)~/|(?<!\w)(?=[\w\-./]*\$)(?>(?:\w(?>[\w\-.]*)/)*)(?<!\w)\$[A-Za-z_](?>\w*)/",
             r"|\.\w(?>[\w\-.]*)/|(?<![\w~/])/(?!/))"
         );
         let schemes = schemes();
@@ -656,7 +667,33 @@ mod tests {
             for input in NO_MATCH {
                 assert_eq!(first_match(regex, input), None, "{form} in {input:?}");
             }
+            for (input, expected) in path_character_lines() {
+                assert_eq!(first_match(regex, &input), Some(expected), "{form} in {input:?}");
+            }
         }
+    }
+
+    /// Each punctuation character of a path in each place where a branch reads one, and the link of the line.
+    fn path_character_lines() -> Vec<(String, String)> {
+        let mut lines = Vec::new();
+        for ch in "-.~:/?#@!$&*+;=%".chars() {
+            let whole = [
+                format!("a/{ch}b.c"),
+                format!("a/b.{ch}c"),
+                format!("./{ch}b.c"),
+                format!("./a.b x{ch}y/"),
+            ];
+            lines.extend(whole.map(|line| (line.clone(), line)));
+            if ch != '.' {
+                lines.push((format!("./a x{ch}y"), format!("./a x{ch}y")));
+            }
+        }
+        for ch in ":;!?".chars() {
+            lines.push((format!("a/b.{ch}"), "a/b".to_owned()));
+            lines.push((format!("./a.b{ch} c/"), "./a.b".to_owned()));
+        }
+        lines.push(("a/b..".to_owned(), "a/b".to_owned()));
+        lines
     }
 
     #[test]
@@ -741,7 +778,7 @@ mod tests {
     #[test]
     fn the_matcher_never_gives_up_on_a_line_within_reach() {
         // runs of up to twice the reach: a bearer token (a run tried at every byte), a scheme run of commas (once taken
-        // apart round by round), an unclosed IPv6 host, slash and dash segments
+        // apart round by round), an unclosed IPv6 host, slash and dash segments, word starts before a variable's name
         let token: String = "aZ9_-".repeat(400);
         let lines = [
             (
@@ -758,6 +795,10 @@ mod tests {
             (format!("{} ./notes.md", "a/".repeat(REACH)), "./notes.md"),
             (format!("{} ./notes.md", "-a/".repeat(REACH / 2)), "./notes.md"),
             (format!("{}a. ./notes.md", "a/".repeat(REACH)), "./notes.md"),
+            (
+                format!("{}/${} ./notes.md", "a-".repeat(REACH / 2), "A".repeat(REACH - 2)),
+                "./notes.md",
+            ),
         ];
         let literal = Regex::new(&url_zig::literal()).expect("the literal pattern compiles");
         let many_starts_before_one_run = [
