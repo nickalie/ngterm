@@ -171,7 +171,8 @@ compiled regex; the waits dump the inventory on timeout) and act on snapshots:
 - pointer input has its own names: `move`, `mouse_click` (`button="left"|"right"`), `mouse_double_click`,
   `mouse_triple_click`, `drag`,
   `drag_by`, `scroll`; all but `scroll` (which acts at the element's center) take an `offset` within the element,
-  `drag` one per end (`src_offset`, `dst_offset`); `wheel` turns the wheel where the pointer rests, with no move
+  `drag` one per end (`src_offset`, `dst_offset`); `drag_by` takes a `hold_until`, a wait that must end before the
+  button goes up; `wheel` turns the wheel where the pointer rests, with no move
   first (a move resets the app's mouse modality, so a wheel after typing needs it); `frame` reads an element's screen rectangle and
   `window` the app's first window, a target for points the protocol locates (a split divider);
 - a pointer action reads the element's bounds at action time and finds a stale element again once, by id and name
