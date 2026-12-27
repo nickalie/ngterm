@@ -8,7 +8,8 @@
 //! unavailable, [`SnapshotError::Unavailable`]), except in a session's last snapshot ([`Kind::Last`]); the palette the
 //! program set is carried too; a client that was already sent some of the session's output is fully reset first
 //! ([`RESYNC_RESET`]), rather than reset only for what a short burst of output before a first attach leaves; the
-//! visible rows' soft wraps are joined, where zmx writes each row as laid out (item 4); OSC 133 prompt marks are left
+//! primary screen under the alternate one is carried, where zmx carries the shown screen alone (item 2); the
+//! visible rows' soft wraps are joined, where zmx writes each row as laid out (item 5); OSC 133 prompt marks are left
 //! as the program wrote them (zmx's `redraw=0` rewrite is for an outer terminal, the attach CLI's to make).
 //!
 //! # The bytes
@@ -19,30 +20,33 @@
 //!    [`Kind::Last`]): it ends any sequence that output was cut in and puts the client's terminal back to a fresh
 //!    one's state, its scrollback and the colours a program set included, so whatever that output left on and the
 //!    session has since turned off (the alternate screen, mouse tracking, a hidden cursor, a colour) goes;
-//! 2. the program's colours (OSC 4 for the palette, OSC 10, 11, 12), where they differ from the terminal's defaults;
-//! 3. the scrollback, when there is any: its cells in VT, styles included, with no terminal state around them, then
+//! 2. on the alternate screen, the primary screen the program returns to: its scrollback and rows (as items 4 and 5),
+//!    its cursor with what that holds, and the switch to the alternate screen. Synchronized output (DECSET 2026) is on
+//!    from here to the end of item 6, so a client's terminal that knows it does not paint the primary screen;
+//! 3. the program's colours (OSC 4 for the palette, OSC 10, 11, 12), where they differ from the terminal's defaults;
+//! 4. the scrollback, when there is any: its cells in VT, styles included, with no terminal state around them, then
 //!    the pen reset and a line feed for each of its rows still on the client's screen and each visible row, so every
 //!    scrollback row scrolls into the client's scrollback and the visible rows start from a blank, homed screen (zmx's
 //!    two phases; zmx clears with `ESC [2J` instead, which a Ghostty client erases rather than scrolls away, losing
 //!    the scrollback's last screenful);
-//! 4. the visible rows, soft wraps joined so the client wraps them again (written with autowrap on), unless the joined
+//! 5. the visible rows, soft wraps joined so the client wraps them again (written with autowrap on), unless the joined
 //!    rows would not come back as the session's: then as laid out, as zmx writes them; with the terminal state that
 //!    restores them ([`FormatExtras::RESTORE`]: the modes, the scrolling region, the keyboard modes, the cursor with
 //!    its style, hyperlink, protection, Kitty keyboard flags and charsets; and [`FormatExtras::TABSTOPS`], which zmx
 //!    leaves out because the formatter it pins set them after the cursor, while the pinned one writes them ahead of
-//!    the cells), synchronized output (DECSET 2026) left out: replayed, it would hold off a new client's rendering
-//!    until its own timeout; then, when the program turned autowrap off, DECRST 7 after the restored cursor, so the
-//!    rows ahead of it still wrap on the client;
-//! 5. the program's wish for the mouse with Shift held (XTSHIFTESCAPE, when it said one), the working directory
+//!    the cells), the program's synchronized output (DECSET 2026) left out: replayed, it would hold off a new
+//!    client's rendering until its own timeout; the mode that item 2 switched with left out too, as xterm saves the
+//!    cursor and clears the screen at each DECSET 1049; then, when the program turned autowrap off, DECRST 7 after the
+//!    restored cursor, so the rows ahead of it still wrap on the client;
+//! 6. the program's wish for the mouse with Shift held (XTSHIFTESCAPE, when it said one), the working directory
 //!    (OSC 7) and the title (OSC 2), which the formatter does not write; after the reset the title is written even
 //!    when empty;
-//! 6. the stream continuation: the unfinished escape sequence or UTF-8 character the session's parser stands in, so
+//! 7. the stream continuation: the unfinished escape sequence or UTF-8 character the session's parser stands in, so
 //!    the client's parser takes the next output where the session's does.
 //!
 //! Skipped cells come back unstyled and empty, as upstream's re-attach writes them: the pinned formatter steps over
-//! them with CUF (Ghostty #14725, which replaced the VT half of patch `0004-formatter-unstyled-blanks`). On the
-//! alternate screen a client's snapshot is that screen's, as zmx's: the primary screen the program will return to is not
-//! carried. The update handoff carries both ([`capture_screens`]).
+//! them with CUF (Ghostty #14725, which replaced the VT half of patch `0004-formatter-unstyled-blanks`). The
+//! update handoff replays an attach's snapshot too, where the new server cannot read the library's own encoding.
 //!
 //! # Where to cut
 //!
@@ -78,12 +82,14 @@ pub const RESYNC_RESET: &[u8] = b"\x18\x1bc\x1b[3J\x1b]104\x1b\\\x1b]110\x1b\\\x
 /// Which snapshot a client is sent.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Kind {
-    /// A client's first, at its attach: it was sent none of the session's output, so its terminal is fresh.
+    /// A client's first, at its attach: it was sent none of the session's output, so its terminal is fresh. The
+    /// terminal that takes the session's place in an update handoff starts from it too.
     Attach,
     /// A resync's: the client was sent the session's output up to where it fell behind; led by [`RESYNC_RESET`].
     Resync,
     /// The last of a client that fell behind before the session ended, ahead of its exit: as a resync's, but nothing
-    /// follows it, so a continuation that is unavailable is left out rather than failing the snapshot.
+    /// follows it, so a continuation that is unavailable is left out rather than failing the snapshot, and the primary
+    /// screen under the alternate one with it (the library encodes no terminal without its continuation).
     Last,
 }
 
@@ -115,8 +121,8 @@ pub fn cut_available(terminal: &Terminal) -> bool {
 /// [`SnapshotError::Format`] when the formatter fails.
 pub fn capture(terminal: &mut Terminal, kind: Kind) -> Result<Vec<u8>, SnapshotError> {
     let continuation = match terminal.continuation() {
-        Ok(Continuation::Bytes(bytes)) => bytes,
-        Ok(Continuation::Unavailable) | Err(_) if kind == Kind::Last => Vec::new(),
+        Ok(Continuation::Bytes(bytes)) => Some(bytes),
+        Ok(Continuation::Unavailable) | Err(_) if kind == Kind::Last => None,
         Ok(Continuation::Unavailable) | Err(_) => return Err(SnapshotError::Unavailable),
     };
     let reset = kind != Kind::Attach;
@@ -124,16 +130,16 @@ pub fn capture(terminal: &mut Terminal, kind: Kind) -> Result<Vec<u8>, SnapshotE
     if reset {
         out.extend_from_slice(RESYNC_RESET);
     }
+    let switch = (terminal.alternate_screen() && continuation.is_some()).then(|| alternate_mode(terminal));
+    if let Some(mode) = switch {
+        out.extend_from_slice(HOLD);
+        primary_screen(terminal, mode, &mut out)?;
+    }
     color_overrides(terminal, &mut out);
-    let synchronized = terminal.mode(Mode::SYNC_OUTPUT);
-    if synchronized {
-        set_mode(terminal, Mode::SYNC_OUTPUT, false)?;
-    }
-    let cells = scrollback(terminal, &mut out).and_then(|()| visible(terminal, &mut out));
-    if synchronized {
-        set_mode(terminal, Mode::SYNC_OUTPUT, true)?;
-    }
-    cells?;
+    with_mode(terminal, Mode::SYNC_OUTPUT, false, |terminal| match switch {
+        Some(mode) => with_mode(terminal, Mode::dec(mode), false, |terminal| visible(terminal, &mut out)),
+        None => scrollback(terminal, &mut out).and_then(|()| visible(terminal, &mut out)),
+    })?;
     if let Some(asked) = terminal.mouse_shift_capture() {
         out.extend_from_slice(if asked { b"\x1b[>1s" } else { b"\x1b[>0s" });
     }
@@ -145,35 +151,36 @@ pub fn capture(terminal: &mut Terminal, kind: Kind) -> Result<Vec<u8>, SnapshotE
     if reset || !title.is_empty() {
         out.extend_from_slice(format!("\x1b]2;{title}\x07").as_bytes());
     }
-    out.extend_from_slice(&continuation);
+    if switch.is_some() {
+        out.extend_from_slice(RELEASE);
+    }
+    out.extend_from_slice(&continuation.unwrap_or_default());
     Ok(out)
 }
+
+/// Synchronized output on: the client's terminal keeps the screen it shows while the primary screen is written.
+const HOLD: &[u8] = b"\x1b[?2026h";
+
+/// The end of [`HOLD`].
+const RELEASE: &[u8] = b"\x1b[?2026l";
 
 /// The modes that show the alternate screen, the one most programs use first.
 const ALTERNATE_MODES: [u16; 3] = [1049, 1047, 47];
 
-/// The snapshot of `terminal` for a fresh terminal that takes its place, in the update handoff: [`capture`]'s, and on
-/// the alternate screen first the primary screen the program returns to, with its scrollback and the cursor it
-/// returns to. The terminal is left as it was.
-///
-/// # Errors
-///
-/// As [`capture`].
-pub fn capture_screens(terminal: &mut Terminal) -> Result<Vec<u8>, SnapshotError> {
-    let shown = capture(terminal, Kind::Attach)?;
-    if !terminal.alternate_screen() {
-        return Ok(shown);
-    }
-    let mut out = primary_screen(terminal)?;
-    out.extend_from_slice(&shown);
-    Ok(out)
+/// The mode `terminal` shows its alternate screen by.
+fn alternate_mode(terminal: &Terminal) -> u16 {
+    ALTERNATE_MODES
+        .into_iter()
+        .find(|mode| terminal.mode(Mode::dec(*mode)))
+        .unwrap_or(ALTERNATE_MODES[0])
 }
 
-/// What brings a fresh terminal to the primary screen under `terminal`'s alternate one, then to a blank alternate
-/// screen in a fresh one's state. The formatter reads the screen shown alone, so a copy of the terminal leaves its
-/// alternate screen for it. The copy leaves as `CSI ?1049l` does: its cursor is then the saved one, the only cursor of
-/// the primary screen a program can return to (`CSI ?47l` and `CSI ?1047l` bring the alternate screen's along).
-fn primary_screen(terminal: &Terminal) -> Result<Vec<u8>, SnapshotError> {
+/// What brings a fresh terminal to the primary screen under `terminal`'s alternate one, then by `mode` to a blank
+/// alternate screen in a fresh one's state. The formatter reads the screen shown alone, so a copy of the terminal
+/// leaves its alternate screen for it. The copy leaves as `CSI ?1049l` does: its cursor is then the saved one, the only
+/// cursor of the primary screen a program can return to (`CSI ?47l` and `CSI ?1047l` bring the alternate screen's
+/// along).
+fn primary_screen(terminal: &Terminal, mode: u16, out: &mut Vec<u8>) -> Result<(), SnapshotError> {
     let failed = |err: ngterm_ghostty_vt::Error| SnapshotError::Format(err.to_string());
     let options = SnapshotOptions {
         kitty_image_storage_limit: Some(0),
@@ -183,8 +190,7 @@ fn primary_screen(terminal: &Terminal) -> Result<Vec<u8>, SnapshotError> {
     let mut primary = Terminal::decode_snapshot(&bytes, options).map_err(failed)?;
     // CAN ends the sequence the session's parser stands in
     primary.vt_write(b"\x18\x1b[?1049l");
-    let mut out = Vec::new();
-    scrollback(&mut primary, &mut out)?;
+    scrollback(&mut primary, out)?;
     set_mode(&mut primary, Mode::dec(7), true)?;
     out.extend_from_slice(&joined_or_laid_out(
         &mut primary,
@@ -195,13 +201,9 @@ fn primary_screen(terminal: &Terminal) -> Result<Vec<u8>, SnapshotError> {
         let (column, row) = primary.cursor();
         out.extend_from_slice(format!("\x1b[?6h\x1b[{};{}H", row + 1, column + 1).as_bytes());
     }
-    let mode = ALTERNATE_MODES
-        .into_iter()
-        .find(|mode| terminal.mode(Mode::dec(*mode)))
-        .unwrap_or(ALTERNATE_MODES[0]);
     // the new screen has no saved cursor, so DECRC there gives the cursor of a fresh terminal
     out.extend_from_slice(format!("\x1b7\x1b[?{mode}h\x1b8").as_bytes());
-    Ok(out)
+    Ok(())
 }
 
 /// `bytes` put into `snapshot` right after its [`RESYNC_RESET`], ahead of everything the snapshot writes, its parser
@@ -218,6 +220,23 @@ fn set_mode(terminal: &mut Terminal, mode: Mode, value: bool) -> Result<(), Snap
     terminal
         .set_mode(mode, value)
         .map_err(|err| SnapshotError::Format(err.to_string()))
+}
+
+/// `read` of `terminal` with `mode` at `value`, the program's own value back after it.
+fn with_mode<T>(
+    terminal: &mut Terminal,
+    mode: Mode,
+    value: bool,
+    read: impl FnOnce(&mut Terminal) -> Result<T, SnapshotError>,
+) -> Result<T, SnapshotError> {
+    let own = terminal.mode(mode);
+    if own == value {
+        return read(terminal);
+    }
+    set_mode(terminal, mode, value)?;
+    let result = read(terminal);
+    set_mode(terminal, mode, own)?;
+    result
 }
 
 /// The palette entries (OSC 4) and the foreground, background and cursor colours (OSC 10, 11, 12) the program set,
@@ -284,14 +303,10 @@ fn visible(terminal: &mut Terminal, out: &mut Vec<u8>) -> Result<(), SnapshotErr
     // Cells can still wrap from before the program disabled autowrap. Replay them with wrapping enabled, then
     // restore the program's mode after the formatter has restored the cursor.
     let wrapping = terminal.mode(Mode::dec(7));
-    if !wrapping {
-        set_mode(terminal, Mode::dec(7), true)?;
-    }
-    let cells = joined_or_laid_out(terminal, region, FormatExtras::RESTORE | FormatExtras::TABSTOPS);
-    if !wrapping {
-        set_mode(terminal, Mode::dec(7), false)?;
-    }
-    out.extend_from_slice(&cells?);
+    let cells = with_mode(terminal, Mode::dec(7), true, |terminal| {
+        joined_or_laid_out(terminal, region, FormatExtras::RESTORE | FormatExtras::TABSTOPS)
+    })?;
+    out.extend_from_slice(&cells);
     if !wrapping {
         out.extend_from_slice(b"\x1b[?7l");
     }
@@ -475,12 +490,16 @@ mod tests {
         session.vt_write(b"typed");
         client.vt_write(b"typed");
         assert_eq!(state(&mut client), state(&mut session));
-        // its exit leaves it, to a primary screen the snapshot did not carry (zmx's limit too)
-        client.vt_write(b"\x1b[?1049l");
+        // its exit leaves it, to the primary screen as the session's
+        for terminal in [&mut session, &mut client] {
+            terminal.vt_write(b"\x1b[?1049l");
+        }
         assert!(!client.alternate_screen());
+        assert_eq!(state(&mut client), state(&mut session));
+        assert!(plain(&mut client, Region::Screen).starts_with("shell line\n$ vim"));
     }
 
-    /// A session on its alternate screen restored for the update handoff: both screens, then `leave` in both terminals.
+    /// A session on its alternate screen restored from its snapshot: both screens, then `leave` in both terminals.
     /// The two agree on the screen shown and on everything after the program left it, the scrollback included.
     fn assert_both_screens_come_back(shell: &str, enter: &str, leave: &str) {
         let case = format!("{shell:?}, {enter:?}, {leave:?}");
@@ -488,7 +507,7 @@ mod tests {
         session.vt_write(shell.as_bytes());
         session.vt_write(enter.as_bytes());
         session.vt_write(b"\x1b[2;5r\x1b[?1002h\x1b[?2004h\x1b[>5u\x1b[H\x1b[7mfile\x1b[0m\r\ntext\x1b[3;5H\x1b[31m");
-        let bytes = capture_screens(&mut session).unwrap();
+        let bytes = snapshot(&mut session);
         assert!(
             session.alternate_screen(),
             "{case}: the session's own terminal is untouched"
@@ -516,7 +535,7 @@ mod tests {
     }
 
     #[test]
-    fn a_handoff_carries_the_primary_screen_under_the_alternate_one() {
+    fn a_snapshot_carries_the_primary_screen_under_the_alternate_one() {
         let lines = (1..=20)
             .map(|line| format!("\x1b[3{}mline {line}\x1b[0m\r\n", line % 8))
             .collect::<Vec<_>>()
@@ -543,13 +562,13 @@ mod tests {
 
     /// The cursor the program saved on the primary screen keeps its origin mode, protection and character set.
     #[test]
-    fn a_handoff_carries_what_the_primary_screens_saved_cursor_holds() {
+    fn a_snapshot_carries_what_the_primary_screens_saved_cursor_holds() {
         for state_of in ["\x1b[?6h\x1b[4;9H", "\x1b(0", "\x1b[1\"q", "\x1b[1;3;4;38;5;99m"] {
             let mut session = tracked();
             session.vt_write(b"one\r\ntwo\r\n");
             session.vt_write(state_of.as_bytes());
             session.vt_write(b"\x1b[?1049h\x1b[?6l\x1b(B\x1b[0\"q\x1b[mfull screen");
-            let mut taken = client(&capture_screens(&mut session).unwrap());
+            let mut taken = client(&snapshot(&mut session));
             for terminal in [&mut session, &mut taken] {
                 terminal.vt_write(b"\x1b[?1049lqqq\x1b[1;1H\x1b[?2J");
             }
@@ -558,12 +577,12 @@ mod tests {
         }
     }
 
-    /// A handoff in the middle of a sequence the program writes to its alternate screen.
+    /// A snapshot in the middle of a sequence the program writes to its alternate screen.
     #[test]
-    fn a_handoff_carries_both_screens_from_inside_a_sequence() {
+    fn a_snapshot_carries_both_screens_from_inside_a_sequence() {
         let mut session = tracked();
         session.vt_write(b"$ vim\x1b[?1049h\x1b[Hfile\x1b]2;ti");
-        let mut taken = client(&capture_screens(&mut session).unwrap());
+        let mut taken = client(&snapshot(&mut session));
         for terminal in [&mut session, &mut taken] {
             terminal.vt_write(b"tle\x07text");
         }
@@ -576,11 +595,59 @@ mod tests {
         assert!(plain(&mut taken, Region::Screen).starts_with("$ vim"));
     }
 
+    /// A client that missed output starts over: what it showed, on either screen, is gone.
     #[test]
-    fn a_handoff_of_the_primary_screen_is_the_attach_snapshot() {
+    fn a_resync_and_the_last_snapshot_carry_both_screens() {
+        for kind in [Kind::Resync, Kind::Last] {
+            for behind in ["old\r\n".repeat(9), "old\x1b[?1049hold full screen".to_owned()] {
+                let mut session = tracked();
+                session.vt_write(b"1\r\n2\r\n3\r\n4\r\n5\r\n6\r\n7\r\n$ vim\x1b[?1049h\x1b[Hfile");
+                let mut client = client(behind.as_bytes());
+                client.vt_write(&capture(&mut session, kind).unwrap());
+                assert_eq!(state(&mut client), state(&mut session), "{kind:?}");
+                for terminal in [&mut session, &mut client] {
+                    terminal.vt_write(b"\x1b[?1049l");
+                }
+                assert_eq!(state(&mut client), state(&mut session), "{kind:?}");
+                assert_eq!(
+                    plain(&mut client, Region::Screen),
+                    plain(&mut session, Region::Screen),
+                    "{kind:?}"
+                );
+            }
+        }
+    }
+
+    /// With no cut, a session's last snapshot still shows the screen the session ended on.
+    #[test]
+    fn a_last_snapshot_without_a_cut_shows_the_alternate_screen() {
+        let mut session = Terminal::new(COLS, ROWS).unwrap();
+        session.vt_write(b"$ vim\x1b[?1049h\x1b[Hfile\x1b]2;ti");
+        assert!(!cut_available(&session));
+        let mut client = client(&capture(&mut session, Kind::Last).unwrap());
+        assert!(client.alternate_screen());
+        assert_eq!(plain(&mut client, Region::Viewport), "file");
+    }
+
+    /// Terminals other than Ghostty save the cursor and clear the screen at each DECSET 1049, and paint what no
+    /// synchronized output holds back.
+    #[test]
+    fn the_primary_screen_is_written_inside_one_hold_and_left_once() {
         let mut session = tracked();
-        session.vt_write(b"one\r\ntwo\x1b7");
-        assert_eq!(capture_screens(&mut session).unwrap(), snapshot(&mut session));
+        session.vt_write(b"shell\x1b[?1049h\x1b[Hfile\x1b[?2026h");
+        let bytes = String::from_utf8(snapshot(&mut session)).unwrap();
+        assert!(session.mode(Mode::SYNC_OUTPUT) && session.mode(Mode::dec(1049)));
+        let found = ["\x1b[?2026h", "shell", "\x1b[?1049h", "file", "\x1b[?2026l"].map(|needle| {
+            let places: Vec<_> = bytes.match_indices(needle).map(|(at, _)| at).collect();
+            assert_eq!(places.len(), 1, "{needle:?} in {bytes:?}");
+            places[0]
+        });
+        assert!(found.is_sorted(), "{bytes:?}");
+        assert!(!client(bytes.as_bytes()).mode(Mode::SYNC_OUTPUT));
+
+        let mut primary = tracked();
+        primary.vt_write(b"shell");
+        assert!(!String::from_utf8(snapshot(&mut primary)).unwrap().contains("2026"));
     }
 
     /// Whether each row of the active area soft-wraps.

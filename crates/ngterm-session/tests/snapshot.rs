@@ -136,8 +136,9 @@ fn a_session_with_no_output_yet_sends_an_empty_snapshot() -> TestResult {
 fn an_alternate_screen_app_comes_back_on_its_screen() -> TestResult {
     let dir = tempfile::tempdir()?;
     let app = script(
-        "printf 'before\\n'; printf '\\033[?1049h\\033[H\\033[2Jfull screen\\033[5;10H\\033[7mhere\\033[0m'; read x; \
-         printf '\\033[?1049l'",
+        "i=1; while [ $i -le 60 ]; do echo line-$i; i=$((i+1)); done; printf 'before> '; \
+         printf '\\033[?1049h\\033[H\\033[2Jfull screen\\033[5;10H\\033[7mhere\\033[0m'; read x; \
+         printf '\\033[?1049lafter'; read x",
     );
     let (pane, creator) = Pane::spawn(config("alternate", dir.path(), app))?;
     let mut first = Client::new(creator);
@@ -146,6 +147,14 @@ fn an_alternate_screen_app_comes_back_on_its_screen() -> TestResult {
     let shown = assert_converged(&pane, &mut later)?;
     assert!(shown.alternate, "the client is on the alternate screen");
     assert_eq!(shown.cursor, (13, 4));
+    // its exit shows the shell's screen again, and the scrollback above it
+    type_line(&pane, "")?;
+    later.expect("after");
+    let shown = assert_converged(&pane, &mut later)?;
+    assert!(!shown.alternate);
+    let plain = support::shown(shown.rows.as_bytes());
+    assert!(plain.contains("line-1\r\n") && plain.contains("line-60"), "{plain:?}");
+    assert!(plain.ends_with("before> after"), "{plain:?}");
     type_line(&pane, "")?;
     later.finish();
     Ok(())
