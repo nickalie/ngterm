@@ -272,18 +272,18 @@ the line limit of the scrollback and the temporary file medium.
 **Must have first:** Task 3 (it changes `shift_capture()` in the same file)
 **Size:** S
 
-- [ ] With no mouse tracking: the keys of a block selection give a crosshair, Shift gives the text beam.
-- [ ] With mouse tracking: Shift with these keys gives a crosshair, Shift gives the text beam, all else gives the shape
+- [x] With no mouse tracking: the keys of a block selection give a crosshair, Shift gives the text beam.
+- [x] With mouse tracking: Shift with these keys gives a crosshair, Shift gives the text beam, all else gives the shape
   of the program.
-- [ ] Over a link the hand stays. A release of the keys, or a mouse event with other modifiers, gives the shape of the
+- [x] Over a link the hand stays. A release of the keys, or a mouse event with other modifiers, gives the shape of the
   program again.
-- [ ] `rectangle()` starts a block selection on macOS with Option alone, as Ghostty's `isRectangleSelectState`. Ghostty
+- [x] `rectangle()` starts a block selection on macOS with Option alone, as Ghostty's `isRectangleSelectState`. Ghostty
   had this rule before the range too: ngterm takes Ctrl or Super with Alt on each OS. The chord that shows a path in
   Finder (Super+Alt) and the link chords keep their meaning.
-- [ ] The shape uses only the Shift key, not the rule of Task 3: `surface_mouse.zig` does not read the capture state.
+- [x] The shape uses only the Shift key, not the rule of Task 3: `surface_mouse.zig` does not read the capture state.
   While the pointer is hidden, it stays hidden.
-- [ ] Tests: each case of the two Zig tests, on each form of the block keys.
-- [ ] Checks: unit tests of `ngterm-gpui`, `test_selection.py`, `test_pointer.py`.
+- [x] Tests: each case of the two Zig tests, on each form of the block keys.
+- [x] Checks: unit tests of `ngterm-gpui`, `test_selection.py`, `test_pointer.py`.
 
 ### Task 5: win32-input-mode for a local Windows pane
 
