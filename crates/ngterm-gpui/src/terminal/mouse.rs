@@ -125,8 +125,8 @@ pub(super) struct PointerState {
     mods: Mods,
     /// The shape `mods` give the pointer in place of the program's.
     shape: Option<MouseShape>,
-    /// The pointer was over the grid at `last`, not under anything drawn on top.
-    over: bool,
+    /// Where in the window the pointer was over the grid at its last move, not under anything drawn on top.
+    over: Option<Point<Pixels>>,
     /// The live link under the pointer.
     pub(super) link: Option<Link>,
     /// What the link was looked up for, so a move inside one cell does not look again.
@@ -590,7 +590,7 @@ impl TerminalView {
         let position = self.surface_position(event.position, bounds);
         self.pointer.last = Some(position);
         self.hold(event.modifiers, cx);
-        self.pointer.over = hovered && bounds.contains(&event.position);
+        self.pointer.over = (hovered && bounds.contains(&event.position)).then_some(event.position);
         self.follow_focus(hovered, event.pressed_button.is_none(), window, cx);
         let Some(pane) = self.live_pane() else {
             return;
@@ -598,7 +598,7 @@ impl TerminalView {
         // read-only: the program never gets the mouse, which selects as it would without reporting
         let tracking = self.tracking(&pane);
         let shift_override = self.pointer.mods.contains(Mods::SHIFT) && !self.shift_capture(&pane);
-        let inside = self.pointer.over;
+        let inside = self.pointer.over.is_some();
         self.refresh_link(&pane, inside.then_some(position), cx);
         let button = self.pointer.held.iter().position(|held| *held).map(pane_button);
         // Shift keeps the mouse for selecting while a button is held (Kitty's rule); otherwise the program has it
@@ -734,7 +734,7 @@ impl TerminalView {
     /// the underline and the label show the new text (Ghostty finds the link cells in each frame it renders). This runs
     /// outside the draw, which never waits on the terminal's lock.
     pub(super) fn link_follows_output(&mut self, cx: &mut Context<Self>) {
-        let Some(position) = self.pointer.last.filter(|_| self.pointer.over) else {
+        let Some(position) = self.pointer.last.filter(|_| self.pointer.over.is_some()) else {
             return;
         };
         let Some(pane) = self.live_pane() else {
@@ -750,9 +750,17 @@ impl TerminalView {
         if !self.pointer.held.iter().any(|held| *held) {
             self.pointer.last = None;
         }
-        self.pointer.over = false;
+        self.pointer.over = None;
         if let Some(pane) = self.live_pane() {
             self.refresh_link(&pane, None, cx);
+        }
+    }
+
+    /// The pointer rests at `position` in the window (none: outside it). A view that last had it over its grid at another
+    /// place was hidden when it moved away.
+    pub(crate) fn pointer_rests(&mut self, position: Option<Point<Pixels>>, cx: &mut Context<Self>) {
+        if position.is_none() || self.pointer.over.is_some_and(|over| Some(over) != position) {
+            self.pointer_left(cx);
         }
     }
 
@@ -764,7 +772,7 @@ impl TerminalView {
         let Some(pane) = self.live_pane() else {
             return;
         };
-        let position = self.pointer.last.filter(|_| self.pointer.over);
+        let position = self.pointer.last.filter(|_| self.pointer.over.is_some());
         self.refresh_link(&pane, position, cx);
     }
 
