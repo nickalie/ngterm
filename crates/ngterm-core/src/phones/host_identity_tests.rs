@@ -336,6 +336,23 @@ fn a_code_relies_on_a_fresh_scan_and_a_check_asks_the_listener_again() {
 }
 
 #[test]
+fn a_check_that_finds_no_ssh_server_ends_the_kept_scans_of_its_port_alone() {
+    let (host, stopped) = (Host::scanning(&[ED25519]), Host::new());
+    let identity = host.identity();
+    let coded = |port| matches!(identity.pairing("box.local", port, None), Pairing::Code(_));
+    assert!(coded(22) && coded(2222));
+    let check = HostIdentity {
+        scans: Arc::clone(&identity.scans),
+        ..stopped.identity()
+    };
+    assert!(!check.answers("127.0.0.1", 22));
+    assert!(coded(2222));
+    assert_eq!(host.calls().len(), 2, "the scan of the other port stays");
+    assert!(coded(22));
+    assert_eq!(host.calls().len(), 3, "the scan of the checked port is gone");
+}
+
+#[test]
 fn a_code_after_a_refusal_asks_the_listener_again() {
     for shown in [&[][..], &[OTHER], &[RSA]] {
         let (wrong, right) = (Host::scanning(shown), Host::scanning(&[ED25519]));
