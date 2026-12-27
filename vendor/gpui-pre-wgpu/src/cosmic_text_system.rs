@@ -619,7 +619,7 @@ impl CosmicTextSystemState {
         primary: FontId,
         properties: &FontMatchProperties,
     ) -> Option<FontId> {
-        const CACHE_LIMIT: usize = 256;
+        const CACHE_LIMIT: usize = 2048;
 
         let key = (primary, cluster.to_string());
         if let Some(cached) = self.presentation_fonts.get(&key) {
