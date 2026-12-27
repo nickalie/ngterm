@@ -236,9 +236,10 @@ def test_dark_slot_turns_appearance_sync_on_and_none_turns_it_off(ctl, theme_res
         pytest.param("Paper Crane: Midnight Ink", id="colon"),
     ],
 )
-def test_a_theme_with_a_name_no_package_can_give_a_file_loads(ctl, theme_restored, name):
-    """The config counts a diagnostic for a theme it cannot find or read, in each slot."""
-    if name not in theme_restored["themes"]:
+def test_a_theme_with_a_name_no_package_can_give_a_file_loads(adapter, ctl, theme_restored, name):
+    """`config.reload` counts a diagnostic for a theme it cannot find or read, on the side of the desktop's appearance
+    alone."""
+    if adapter.name != "rust" and name not in theme_restored["themes"]:
         pytest.skip("this build's Ghostty has no such theme")
     _set(ctl, (name, None), name=name)
     assert assert_ok(ctl.request("config.reload")) == {"count": 0}
