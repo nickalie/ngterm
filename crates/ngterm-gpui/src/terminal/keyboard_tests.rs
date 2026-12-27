@@ -3,6 +3,7 @@
 use gpui_kit::{AppContext as _, Keystroke, TestAppContext};
 
 use super::super::input::{KeyStroke, NativeKey, Source, win32_key, xkb_keycode};
+use super::super::input_tests::holder;
 use super::super::surface::tests::{ECHO, Fixture, config};
 use super::super::{Terminal, TerminalConfig, TerminalSpec, ViewRole};
 use super::*;
@@ -359,4 +360,83 @@ fn a_key_held_into_read_only_mode_still_goes_up_and_no_other_key_goes(cx: &mut T
     f.shared().set_readonly(false);
     drive(&mut f, &[('x', false, true)]);
     assert_got(&mut f, &[A_DOWN, A_UP, X_DOWN].concat());
+}
+
+/// An autorepeat of the letter `key`.
+fn repeat(f: &mut Fixture<'_>, key: char, ctrl: bool) {
+    let mut stroke = windows_letter(key, ctrl, false);
+    stroke.action = KeyAction::Repeat;
+    let view = f.view.clone();
+    assert!(f.cx.update(|window, cx| view.update(cx, |view, cx| view.key_down(&stroke, window, cx))));
+}
+
+#[gpui_kit::test]
+#[cfg_attr(windows, ignore = "drives its pane with a POSIX sh script")]
+fn the_key_that_gives_a_question_back_sends_no_record_and_its_next_press_goes_up_too(cx: &mut TestAppContext) {
+    let mut f = windows_pane(cx, "");
+    let handed_back = Rc::default();
+    let hold = holder(&f.shared(), &handed_back);
+    let (down, up) = (('a', false, true), ('a', false, false));
+    hold();
+    drive(&mut f, &[down]);
+    repeat(&mut f, 'a', false);
+    drive(&mut f, &[up]);
+    assert_eq!(handed_back.get(), 1);
+    drive(&mut f, &[down, up]);
+    hold();
+    // the release after the first press went elsewhere
+    drive(&mut f, &[down, down, up]);
+    assert_eq!(handed_back.get(), 2);
+    drive(&mut f, &X);
+    assert_got(&mut f, &[A_DOWN, A_UP, A_DOWN, A_UP, X_DOWN, X_UP].concat());
+}
+
+#[gpui_kit::test]
+#[cfg_attr(windows, ignore = "drives its pane with a POSIX sh script")]
+fn a_key_held_from_before_a_question_goes_up_whichever_key_gives_the_question_back(cx: &mut TestAppContext) {
+    let mut f = windows_pane(cx, "");
+    let handed_back = Rc::default();
+    let hold = holder(&f.shared(), &handed_back);
+    drive(&mut f, &[('a', false, true)]);
+    hold();
+    drive(&mut f, &[('c', false, true), ('a', false, false), ('c', false, false)]);
+    assert_eq!(handed_back.get(), 1);
+    drive(&mut f, &[('a', false, true)]);
+    hold();
+    repeat(&mut f, 'a', false);
+    assert_eq!(handed_back.get(), 2, "its own autorepeat");
+    drive(&mut f, &[('a', false, false)]);
+    drive(&mut f, &X);
+    assert_got(&mut f, &[A_DOWN, A_UP, A_DOWN, A_UP, X_DOWN, X_UP].concat());
+}
+
+#[gpui_kit::test]
+#[cfg_attr(windows, ignore = "drives its pane with a POSIX sh script")]
+fn a_sequence_that_ends_in_a_question_sends_only_the_release_of_a_key_that_the_program_holds(cx: &mut TestAppContext) {
+    let mut f = windows_pane(cx, "keybind = ctrl+a>c=copy_to_clipboard\n");
+    let handed_back = Rc::default();
+    let hold = holder(&f.shared(), &handed_back);
+    let [leader_down, leader_up] = LEADER;
+    let [x_down, x_up] = X;
+    for (count, keys) in (1..).zip([
+        [leader_down, leader_up, x_down, x_up],
+        [leader_down, x_down, leader_up, x_up],
+    ]) {
+        hold();
+        drive(&mut f, &keys);
+        assert_eq!(handed_back.get(), count);
+    }
+    drive(&mut f, &X);
+    assert_got(&mut f, &[X_DOWN, X_UP].concat());
+
+    // the first autorepeat gives the program the leader, and the second starts the sequence again
+    drive(&mut f, &[leader_down]);
+    repeat(&mut f, 'a', true);
+    repeat(&mut f, 'a', true);
+    hold();
+    drive(&mut f, &[x_down, leader_up, x_up]);
+    assert_eq!(handed_back.get(), 3);
+    drive(&mut f, &X);
+    let sent = [X_DOWN, X_UP, CTRL_A_DOWN, CTRL_A_DOWN, A_UP, X_DOWN, X_UP];
+    assert_got(&mut f, &sent.concat());
 }

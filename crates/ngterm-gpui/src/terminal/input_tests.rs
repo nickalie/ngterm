@@ -772,7 +772,7 @@ fn a_paste_chord_on_a_covered_pane_refuses_and_keeps_the_lead(cx: &mut TestAppCo
 
 /// Holds a question on the terminal of `shared` at each call, as the core and the window's sync do; `handed_back` counts
 /// those that went back.
-fn holder(shared: &Rc<super::Shared>, handed_back: &Rc<std::cell::Cell<u32>>) -> impl Fn() + use<> {
+pub(super) fn holder(shared: &Rc<super::Shared>, handed_back: &Rc<std::cell::Cell<u32>>) -> impl Fn() + use<> {
     let book = Rc::new(std::cell::Cell::new(false));
     let (held, counted) = (Rc::clone(&book), Rc::clone(handed_back));
     shared.on_hand_back(Rc::new(move |_| {
