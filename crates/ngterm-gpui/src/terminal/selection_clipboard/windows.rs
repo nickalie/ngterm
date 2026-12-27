@@ -326,7 +326,7 @@ mod tests {
         let binary = include_bytes!("../../../../ngterm-ghostty-vt/tests/data/clipboard/arbitrary.bin");
         let parts = vec![
             part("text/plain", "héllo ✓".as_bytes()),
-            part("text/html", b"<b>hi</b>"),
+            part("text/html", "<b>héllo ✓ 🐈</b>".as_bytes()),
             part("image/png", png),
             part("application/x-ngterm-test", binary),
         ];

@@ -199,7 +199,7 @@ mod tests {
 
     #[test]
     fn html_round_trips_through_the_envelope_and_its_offsets_are_exact() {
-        let fragment = "<b>héllo</b>".as_bytes();
+        let fragment = "<a href=\"https://example.com/\">héllo ✓ 🐈</a>".as_bytes();
         let wrapped = wrap(fragment);
         let text = String::from_utf8(wrapped.clone()).unwrap();
         let field = |key: &str| -> usize {

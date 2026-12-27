@@ -135,6 +135,24 @@ pub(crate) fn copy_concealed(text: &str, cx: &mut App) {
     }
 }
 
+/// Puts a copy's `html` on the system clipboard, beside its `text` or alone. A clipboard that refuses it gets the text
+/// (or the markup) as plain text.
+#[cfg(any(windows, test))]
+pub(super) fn write_html(text: Option<String>, html: String, cx: &mut App) {
+    let part = |mime: &str, data: String| ClipboardContent {
+        mime: mime.to_owned(),
+        data: data.into_bytes(),
+    };
+    // Windows programs expect CRLF line ends in CF_UNICODETEXT, as GPUI's own text write gives them
+    let crlf = |text: &String| text.replace("\r\n", "\n").replace('\n', "\r\n");
+    let mut contents: Vec<_> = text.iter().map(|text| part("text/plain", crlf(text))).collect();
+    contents.push(part("text/html", html.clone()));
+    if let Err(failure) = write_mimes(ClipboardLocation::Standard, contents, cx) {
+        tracing::warn!(?failure, "the clipboard took no HTML");
+        cx.write_to_clipboard(ClipboardItem::new_string(text.unwrap_or(html)));
+    }
+}
+
 /// What a test's [`copy_concealed`] put on the system clipboard.
 #[cfg(test)]
 pub(crate) fn copied_mimes() -> Vec<(String, Vec<u8>)> {
