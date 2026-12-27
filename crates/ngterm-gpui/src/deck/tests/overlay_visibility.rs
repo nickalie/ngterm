@@ -291,6 +291,31 @@ fn the_keyboard_moves_only_when_the_visible_cover_changes(cx: &mut TestAppContex
     );
 }
 
+/// A new overlay heard of no key: its pointer has the shape of the keys held as it opens, with the keyboard or without.
+#[gpui_kit::test]
+#[cfg_attr(windows, ignore = "runs a POSIX sh command line as its overlay program")]
+fn an_overlay_that_opens_shapes_its_pointer_by_the_keys_held_now(cx: &mut TestAppContext) {
+    use gpui_kit::CursorStyle;
+    let (mut h, session, _) = overlay_harness(cx);
+    let (_, right) = split(&mut h, session);
+    h.cx.simulate_modifiers_change(block_keys());
+    open_pane_overlay(&mut h, session, OverlayPane::Left);
+    assert!(h.focused(session, &right), "the overlay covers the other pane");
+    h.dispatch(Command::Session(SessionCmd::OverlayOpen), session, |args| {
+        args.command = Some("exec cat".to_owned());
+    });
+    h.until("the program to start", |h| program_realized(h, session));
+    let shapes = h.deck.read_with(h.cx, |deck, cx| {
+        let overlays = deck.page(session).unwrap().overlays();
+        let shape = |view: &Entity<TerminalView>| view.read(cx).pointer_style();
+        (
+            shape(overlays.panes()[0].view()),
+            shape(overlays.program().unwrap().view()),
+        )
+    });
+    assert_eq!(shapes, (CursorStyle::Crosshair, CursorStyle::Crosshair));
+}
+
 #[gpui_kit::test]
 #[cfg_attr(windows, ignore = "runs a POSIX sh command line as its overlay program")]
 fn a_hidden_floating_program_drops_its_backdrop_and_keeps_its_size(cx: &mut TestAppContext) {
