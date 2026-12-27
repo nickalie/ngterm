@@ -10,13 +10,17 @@ use gpui_kit::{
 };
 use gpui_wgpu::CosmicTextSystem;
 
-use super::super::DEFAULT_FAMILY;
+use super::super::super::element::shape_row;
+use super::super::super::row_cache::{Cluster, RowLayout, TextRun as CellRun, TextStyle};
+use super::super::{DEFAULT_FAMILY, Fonts};
 use super::{app_with, embedded_only};
 
 const TEXT: &[u8] = include_bytes!("../../../../tests/fonts/text.ttf");
 const COLOR: &[u8] = include_bytes!("../../../../tests/fonts/color.ttf");
 /// The color font with bitmaps (`CBDT`) and no `COLR` table.
 const COLOR_BITMAP: &[u8] = include_bytes!("../../../../tests/fonts/color-bitmap.ttf");
+/// The color font with one glyph for each of some sequences, and with regional indicators and a waving hand.
+const COLOR_JOINED: &[u8] = include_bytes!("../../../../tests/fonts/color-joined.ttf");
 /// The color font in the format that GPUI does not draw (`COLR` version 1).
 const COLOR_V1: &[u8] = include_bytes!("../../../../tests/fonts/color-v1.ttf");
 /// The text font under a name cosmic-text does not fall back to by itself.
@@ -82,6 +86,44 @@ fn shape(cx: &mut TestAppContext, font: &Font, text: &str) -> Vec<Drawn> {
             })
         })
         .collect()
+}
+
+/// What each cell of a row draws. The cells have the texts of `cells`, two columns each.
+fn shape_cells(cx: &mut TestAppContext, font: &Font, cells: &[&str]) -> Vec<Vec<(FontId, u32, bool)>> {
+    let mut run = CellRun {
+        style: TextStyle {
+            bold: false,
+            italic: false,
+            color: ngterm_term::Rgb::default(),
+            alpha: 255,
+        },
+        text: String::new(),
+        clusters: Vec::new(),
+    };
+    for (col, cell) in (0..).step_by(2).zip(cells) {
+        run.clusters.push(Cluster {
+            byte: run.text.len(),
+            col,
+        });
+        run.text.push_str(cell);
+    }
+    let row = RowLayout {
+        runs: vec![run],
+        ..RowLayout::default()
+    };
+    let fonts = Fonts {
+        regular: font.clone(),
+        bold: font.clone(),
+        italic: font.clone(),
+        bold_italic: font.clone(),
+    };
+    let cx = cx.add_empty_window();
+    let shaped = cx.update(|window, _| shape_row(&row, &fonts, px(16.0), window.text_system()));
+    let mut drawn = vec![Vec::new(); cells.len()];
+    for glyph in shaped.glyphs {
+        drawn[usize::from(glyph.col / 2)].push((glyph.font_id, glyph.glyph_id.0, glyph.emoji));
+    }
+    drawn
 }
 
 fn paint(system: &CosmicTextSystem, drawn: Drawn) -> Vec<u8> {
@@ -348,4 +390,69 @@ fn a_color_font_that_comes_later_draws_the_next_cluster() {
     // another line, since GPUI keeps the layout of the first one
     let drawn = shape(&mut cx, &font, &format!("{} ", EMOJI[2]));
     assert!(drawn.iter().any(|glyph| glyph.color), "{drawn:?}");
+}
+
+#[test]
+fn a_joining_character_in_the_next_cell_changes_no_font() {
+    for faces in [&[TEXT, COLOR_JOINED][..], &[TONELESS_TEXT, COLOR_JOINED]] {
+        let mut cx = app(faces);
+        for (case, font) in text_font_first(TEXT_FAMILY) {
+            for cells in [
+                ["1", "\u{1F3FB}"],
+                ["\u{270C}", "\u{1F3FB}"],
+                ["\u{2764}", "\u{FE0F}"],
+                ["\u{2764}", "\u{FE0F}\u{200D}\u{1F44B}"],
+                ["1", "\u{20E3}"],
+                ["1", "\u{FE0F}\u{20E3}"],
+                ["\u{2764}\u{FE0F}\u{200D}", "\u{270C}"],
+                ["\u{270C}", "\u{200D}\u{1F44B}"],
+            ] {
+                let alone = cells.map(|cell| shape_cells(&mut cx, &font, &[cell]).remove(0));
+                let row = ["m", cells[0], cells[1], "m"];
+                let drawn = shape_cells(&mut cx, &font, &row);
+                // two cells of one font are one shaped cluster, whose glyphs all count to the first cell
+                assert_eq!(drawn[1..3].concat(), alone.concat(), "{case}, {cells:?}");
+                assert_eq!(drawn[0], drawn[3], "{case}, {cells:?}: the text around them");
+            }
+        }
+        let digit = shape_cells(&mut cx, &font(DEFAULT_FAMILY), &["1", "\u{1F3FB}"]).remove(0);
+        assert!(matches!(digit[..], [(_, 1.., false)]), "{digit:?}");
+    }
+}
+
+#[test]
+fn a_cluster_in_one_cell_stays_one_glyph_beside_joining_cells() {
+    let mut cx = app(&[TEXT, COLOR_JOINED]);
+    let font = font(DEFAULT_FAMILY);
+    for cluster in [
+        "\u{270C}\u{1F3FB}",
+        "\u{1F44B}\u{1F3FB}",
+        "1\u{FE0F}\u{20E3}",
+        "\u{1F1EB}\u{1F1F7}",
+    ] {
+        let alone = shape_cells(&mut cx, &font, &[cluster]).remove(0);
+        assert!(matches!(alone[..], [(_, 1.., true)]), "{cluster:?}: {alone:?}");
+        for (before, after) in [
+            ("m", "m"),
+            ("1", "\u{1F3FB}"),
+            ("\u{1F1E9}", "\u{1F1EA}"),
+            (cluster, cluster),
+        ] {
+            let drawn = shape_cells(&mut cx, &font, &[before, cluster, after]);
+            assert_eq!(drawn[1], alone, "{before:?}, {cluster:?}, {after:?}");
+        }
+    }
+}
+
+/// `grapheme-width-method = legacy` gives each character with a width its own cells.
+#[test]
+fn cells_of_one_font_still_join() {
+    let mut cx = app(&[TONELESS_TEXT, COLOR_JOINED]);
+    let font = font(DEFAULT_FAMILY);
+    for cells in [["\u{1F44B}", "\u{1F3FB}"], ["\u{1F1E9}", "\u{1F1EA}"]] {
+        let whole = shape_cells(&mut cx, &font, &[&cells.concat()]).remove(0);
+        assert_eq!(whole.len(), 1, "{cells:?}: {whole:?}");
+        let drawn = shape_cells(&mut cx, &font, &["m", cells[0], cells[1], "m"]);
+        assert_eq!(drawn[1..3], [whole, Vec::new()], "{cells:?}");
+    }
 }

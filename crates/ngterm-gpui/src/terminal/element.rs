@@ -16,23 +16,26 @@
 //! wide characters, grapheme clusters and ligatures stay on the grid. Decorations follow Ghostty's sprites
 //! (`src/font/sprite/draw/special.zig`, MIT) per cell.
 
+use std::iter;
+use std::ops::Range;
 use std::rc::Rc;
 use std::sync::Arc;
 
 use gpui_kit::{
     App, BorderStyle, Bounds, ContentMask, Context, DevicePixels, Element, ElementId, Entity, FontId, GlobalElementId,
-    GlyphId, Hitbox, HitboxBehavior, Hsla, InspectorElementId, LayoutId, PathBuilder, Pixels, Point,
+    GlyphId, Hitbox, HitboxBehavior, Hsla, InspectorElementId, LayoutId, LineLayout, PathBuilder, Pixels, Point,
     RenderAlphaMaskParams, Style, TextRun as GpuiRun, Window, WindowTextSystem, fill, outline, point, px, relative,
     size,
 };
 use ngterm_core::ghostty_config::PaddingColor;
 use ngterm_term::{CellWidth, Colors, Cursor, CursorStyle, Frame, KittyLayer, Row, Underline};
+use unicode_segmentation::UnicodeSegmentation as _;
 
 use super::colors::{self, Palette, hsla};
 use super::font::Fonts;
 use super::kitty::Images;
 use super::metrics::{CellMetrics, Geometry, Padding, points_to_px};
-use super::row_cache::{Decoration, Line, RowLayout, RowMarks, SpriteCell, search_marks};
+use super::row_cache::{Decoration, Line, RowLayout, RowMarks, SpriteCell, TextRun, search_marks};
 use super::sprite;
 use super::{Laid, Shared, TerminalView, ViewRole};
 
@@ -550,34 +553,79 @@ pub fn shape_row(layout: &RowLayout, fonts: &Fonts, font_size: Pixels, text: &Wi
     let mut glyphs = Vec::new();
     for run in &layout.runs {
         let color = hsla(run.style.color, run.style.alpha);
-        let gpui_run = GpuiRun {
-            len: run.text.len(),
-            font: fonts.style(run.style.bold, run.style.italic).clone(),
-            color,
-            background_color: None,
-            underline: None,
-            strikethrough: None,
+        let shape = |part: &str| {
+            let gpui_run = GpuiRun {
+                len: part.len(),
+                font: fonts.style(run.style.bold, run.style.italic).clone(),
+                color,
+                background_color: None,
+                underline: None,
+                strikethrough: None,
+            };
+            text.layout_line(part, font_size, &[gpui_run], None)
         };
-        let line = text.layout_line(&run.text, font_size, &[gpui_run], None);
         // the first glyph of each cluster anchors the others, across the shaped runs fallback fonts split it into
         let mut anchors: Vec<Option<Pixels>> = vec![None; run.clusters.len()];
-        for shaped in &line.runs {
-            for glyph in &shaped.glyphs {
-                let cluster = run.cluster_of(glyph.index);
-                let anchor = *anchors[cluster].get_or_insert(glyph.position.x);
-                glyphs.push(PlacedGlyph {
-                    col: run.clusters[cluster].col,
-                    x: glyph.position.x - anchor,
-                    y: glyph.position.y,
-                    font_id: shaped.font_id,
-                    glyph_id: glyph.id,
-                    emoji: glyph.is_emoji,
-                    color,
-                });
+        for part in shaped_parts(run, |text| only_font(&shape(text))) {
+            let start = part.start;
+            let line = shape(&run.text[part]);
+            for shaped in &line.runs {
+                for glyph in &shaped.glyphs {
+                    let cluster = run.cluster_of(start + glyph.index);
+                    let anchor = *anchors[cluster].get_or_insert(glyph.position.x);
+                    glyphs.push(PlacedGlyph {
+                        col: run.clusters[cluster].col,
+                        x: glyph.position.x - anchor,
+                        y: glyph.position.y,
+                        font_id: shaped.font_id,
+                        glyph_id: glyph.id,
+                        emoji: glyph.is_emoji,
+                        color,
+                    });
+                }
             }
         }
     }
     ShapedRow { glyphs }
+}
+
+fn only_font(line: &LineLayout) -> Option<FontId> {
+    let font = line.runs.first()?.font_id;
+    line.runs.iter().all(|run| run.font_id == font).then_some(font)
+}
+
+/// The parts of the text of `run` to shape apart. Ghostty finds the font of each cell alone and shapes neighbours
+/// together only in the same font (`src/font/shaper/run.zig`), so a joining character never changes another cell's font.
+fn shaped_parts(run: &TextRun, font_of: impl Fn(&str) -> Option<FontId>) -> Vec<Range<usize>> {
+    let text = run.text.as_str();
+    if text.is_ascii() {
+        return iter::once(0..text.len()).collect();
+    }
+    let graphemes: Vec<usize> = text.grapheme_indices(true).map(|(byte, _)| byte).collect();
+    let cells: Vec<usize> = run
+        .clusters
+        .iter()
+        .map(|cluster| cluster.byte)
+        .chain([text.len()])
+        .collect();
+    let mut parts = Vec::new();
+    let mut start = 0;
+    for cell in cells.windows(3) {
+        let (previous, this, next) = (cell[0], cell[1], cell[2]);
+        let Err(following) = graphemes.binary_search(&this) else {
+            continue;
+        };
+        let tears_the_cell = graphemes.get(following).is_some_and(|byte| *byte < next);
+        let font = font_of(&text[previous..next]);
+        let keeps_the_fonts =
+            font.is_some() && font == font_of(&text[previous..this]) && font == font_of(&text[this..next]);
+        if tears_the_cell || !keeps_the_fonts {
+            parts.push(start..this);
+            start = this;
+        }
+    }
+    parts.push(start..text.len());
+    parts
 }
 
 /// Which edges of a row's backgrounds reach into the padding (`window-padding-color`).

@@ -20,6 +20,8 @@ COL, ROW, SPAN = 4, 6, 4
 EMOJI = {"heart": "\u2764\ufe0f", "hand": "\U0001f590\U0001f3fb", "victory hand": "\u270c\U0001f3fb"}
 TEXT = {"text heart": "\u2764\ufe0e"}
 BARE = {"bare heart": "\u2764"}
+# a tone does not join these, so it takes the cells after them
+APART = {"digit": "1\U0001f3fb", "heart before a tone": "\u2764\U0001f3fb"}
 
 
 @pytest.fixture(autouse=True)
@@ -80,3 +82,17 @@ def test_a_color_font_that_the_app_cannot_draw_leaves_no_blank_cell(pane_with):
             _is_text(picture, box, name)
 
     pane.until("each cluster in the text font", check)
+
+
+@pytest.mark.covers("session.type")
+def test_a_skin_tone_in_the_next_cell_leaves_the_character_before_it_to_the_text_font(pane_with):
+    pane = pane_with("text.ttf", "color.ttf")
+    boxes = _show(pane, EMOJI | APART, "")
+
+    def check(picture):
+        for name in EMOJI:
+            assert picture.share(RED, boxes[name]) > 0.2, f"{name}: the color font does not draw it"
+        for index, name in enumerate(APART, len(EMOJI)):
+            _is_text(picture, pane.grid.box(COL + SPAN * index, ROW, 1), name)
+
+    pane.until("the digit and the heart in the text font", check)

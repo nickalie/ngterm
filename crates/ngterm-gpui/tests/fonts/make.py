@@ -1,4 +1,4 @@
-"""Writes the fonts of the emoji tests (src/terminal/font/tests/emoji.rs): boxes, six text fonts and four color
+"""Writes the fonts of the emoji tests (src/terminal/font/tests/emoji.rs): boxes, six text fonts and five color
 fonts.
 
 Usage: uv run --with fonttools==4.60.1 crates/ngterm-gpui/tests/fonts/make.py
@@ -17,6 +17,8 @@ HERE = Path(__file__).parent
 CHECK_MARK = 0x2714
 SKIN_TONE = 0x1F3FB
 EMOJI = [0x31, 0x20E3, 0x270C, 0x2764, SKIN_TONE, 0x1F590]
+WAVING_HAND = 0x1F44B
+D, E, F, R = 0x1F1E9, 0x1F1EA, 0x1F1EB, 0x1F1F7
 PPEM = 8
 
 
@@ -54,13 +56,16 @@ def bitmap_tables(first, last):
     return {"CBLC": struct.pack(">HHI", 3, 0, 1) + size + index, "CBDT": struct.pack(">HH", 3, 0) + glyph * count}
 
 
-def build(file, family, postscript, codepoints, colr=None, width=1000, weight=400, alternate=None, bitmaps=False):
+def build(
+    file, family, postscript, codepoints, colr=None, width=1000, weight=400, alternate=None, bitmaps=False, joined=()
+):
     cmap = {codepoint: f"u{codepoint:04X}" for codepoint in codepoints}
     layers = [f"{name}.layer" for name in cmap.values()] if colr is not None else []
     alternates = [f"u{alternate:04X}.alt"] if alternate else []
+    ligatures = {"_".join(cmap[code] for code in codes): " ".join(cmap[code] for code in codes) for codes in joined}
     empty = {"space", *(cmap.values() if colr == 1 or bitmaps else [])}
     # the space is glyph 3, as in Noto Color Emoji: GPUI drops that glyph of an emoji font
-    order = [".notdef", "null", "tab", "space", *cmap.values(), *layers, *alternates]
+    order = [".notdef", "null", "tab", "space", *cmap.values(), *layers, *alternates, *ligatures]
     font = FontBuilder(1000, isTTF=True)
     font.font.recalcTimestamp = False
     font.setupHead(unitsPerEm=1000, created=0, modified=0)
@@ -76,6 +81,9 @@ def build(file, family, postscript, codepoints, colr=None, width=1000, weight=40
     font.setupPost()
     if alternate:
         font.addOpenTypeFeatures(f"feature ss01 {{ sub u{alternate:04X} by {alternates[0]}; }} ss01;")
+    if ligatures:
+        rules = " ".join(f"sub {glyphs} by {name};" for name, glyphs in ligatures.items())
+        font.addOpenTypeFeatures(f"feature ccmp {{ {rules} }} ccmp;")
     if colr == 0:
         font.setupCOLR({name: [(f"{name}.layer", 0)] for name in cmap.values()})
     if colr == 1:
@@ -100,6 +108,10 @@ build("bold-text.ttf", "Emoji Test Text", "EmojiTestText-Bold", [ord("m")], weig
 build("plain-text.ttf", "Emoji Test Text", "EmojiTestText-Plain", [ord("m")])
 build("toneless-text.ttf", "DejaVu Sans", "DejaVuSans", [code for code in TEXT if code != SKIN_TONE])
 build("color.ttf", "Noto Color Emoji", "NotoColorEmoji", EMOJI, colr=0)
+SEQUENCES = [(WAVING_HAND, SKIN_TONE), (0x270C, SKIN_TONE), (0x31, 0x20E3), (D, E), (D, F), (F, R)]
+build(
+    "color-joined.ttf", "Noto Color Emoji", "NotoColorEmoji", [*EMOJI, WAVING_HAND, D, E, F, R], colr=0, joined=SEQUENCES
+)
 build("color-bitmap.ttf", "Noto Color Emoji", "NotoColorEmoji", EMOJI, bitmaps=True)
 build("other-color.ttf", "Emoji Test Color", "EmojiTestColor", EMOJI, bitmaps=True)
 # the format that GPUI does not draw: its outlines are empty
