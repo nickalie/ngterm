@@ -183,10 +183,10 @@ fn alternate_mode(terminal: &Terminal) -> u16 {
 }
 
 /// What brings a fresh terminal to the primary screen under `terminal`'s alternate one, then by `mode` to a blank
-/// alternate screen in a fresh one's state. The formatter reads the screen shown alone, so a copy of the terminal
-/// leaves its alternate screen for it. The copy leaves as `CSI ?1049l` does: its cursor is then the saved one, the only
-/// cursor of the primary screen a program can return to (`CSI ?47l` and `CSI ?1047l` bring the alternate screen's
-/// along).
+/// alternate screen with a fresh one's pen ([`visible`] sets the cursor home). The formatter reads the screen shown
+/// alone, so a copy of the terminal leaves its alternate screen for it. The copy leaves as `CSI ?1049l` does: its
+/// cursor is then the saved one, the only cursor of the primary screen a program can return to (`CSI ?47l` and
+/// `CSI ?1047l` bring the alternate screen's along).
 fn primary_screen(terminal: &Terminal, mode: u16, out: &mut Vec<u8>) -> Result<(), SnapshotError> {
     let failed = |err: ngterm_ghostty_vt::Error| SnapshotError::Format(err.to_string());
     let options = SnapshotOptions {
@@ -213,7 +213,7 @@ fn primary_screen(terminal: &Terminal, mode: u16, out: &mut Vec<u8>) -> Result<(
     if designates_charsets(&mut primary)? {
         out.extend_from_slice(FRESH_CHARSETS);
     }
-    out.extend_from_slice(b"\x1b[2J\x1b[H");
+    out.extend_from_slice(b"\x1b[2J");
     Ok(())
 }
 
@@ -318,9 +318,9 @@ fn scroll_away(history: usize, cells: &[u8], rows: u16) -> Vec<u8> {
 }
 
 /// The visible rows with the state that restores them, the tab stops included: the formatter writes those ahead of the
-/// cells, and the cursor goes back where it was after them. The rows are written with autowrap on, so joined soft
-/// wraps wrap again on the client; autowrap the program turned off goes off (`CSI ?7l`) only after the formatter's
-/// bytes, the restored cursor included.
+/// cells and sets the cursor home between the two, and the cursor goes back where it was after them. The rows are
+/// written with autowrap on, so joined soft wraps wrap again on the client; autowrap the program turned off goes off
+/// (`CSI ?7l`) only after the formatter's bytes, the restored cursor included.
 fn visible(terminal: &mut Terminal, out: &mut Vec<u8>) -> Result<(), SnapshotError> {
     let region = active(terminal);
     // Cells can still wrap from before the program disabled autowrap. Replay them with wrapping enabled, then
@@ -606,10 +606,10 @@ mod tests {
         }
     }
 
-    /// A terminal that shares one saved cursor between its screens, as tmux does, has the primary screen's pen after the
-    /// switch, whatever DECRC restores.
+    /// After the switch, a terminal can have the primary screen's pen, whatever DECRC restores (tmux shares one saved
+    /// cursor between the screens), and the cells of an earlier program (DECSET 47 and 1047 do not clear).
     #[test]
-    fn the_full_screen_program_is_written_with_a_fresh_pen_on_every_terminal() {
+    fn the_full_screen_program_is_written_on_a_blank_screen_with_a_fresh_pen_on_every_terminal() {
         for pen in ["\x1b[1;31;44m", "\x1b(0", "\x1b)0\x0e", "\x1b[1\"q", "\x1b[?6h"] {
             let mut session = tracked();
             session.vt_write(format!("$ vim{pen}").as_bytes());
@@ -617,10 +617,11 @@ mod tests {
             let bytes = String::from_utf8(snapshot(&mut session)).unwrap();
             let (_, program) = bytes.split_once("\x1b[?1049h").unwrap();
             assert!(!program.contains("\x1b8"), "{pen:?}: {program:?}");
-            let mut shared = client(format!("\x1b[?1049h{pen}\x1b[3;3H").as_bytes());
-            shared.vt_write(program.as_bytes());
-            assert_eq!(state(&mut shared), state(&mut session), "{pen:?}");
-            assert_replayed_cells(&mut session, &mut shared);
+            let mut used = client(b"\x1b[?1049h\x1b[42m\x1b[2J\x1b[Hearlier program\x1b[4;1Hearlier program\x1b[m");
+            used.vt_write(format!("{pen}\x1b[3;3H").as_bytes());
+            used.vt_write(program.as_bytes());
+            assert_eq!(state(&mut used), state(&mut session), "{pen:?}");
+            assert_replayed_cells(&mut session, &mut used);
         }
     }
 
