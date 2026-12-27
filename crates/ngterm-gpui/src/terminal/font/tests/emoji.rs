@@ -406,6 +406,8 @@ fn a_joining_character_in_the_next_cell_changes_no_font() {
                 ["1", "\u{FE0F}\u{20E3}"],
                 ["\u{2764}\u{FE0F}\u{200D}", "\u{270C}"],
                 ["\u{270C}", "\u{200D}\u{1F44B}"],
+                ["1\u{200D}", "\u{1F44B}"],
+                ["m\u{200D}", "\u{1F44B}"],
             ] {
                 let alone = cells.map(|cell| shape_cells(&mut cx, &font, &[cell]).remove(0));
                 let row = ["m", cells[0], cells[1], "m"];
@@ -438,8 +440,10 @@ fn a_cluster_in_one_cell_stays_one_glyph_beside_joining_cells() {
             ("\u{1F1E9}", "\u{1F1EA}"),
             (cluster, cluster),
         ] {
-            let drawn = shape_cells(&mut cx, &font, &[before, cluster, after]);
-            assert_eq!(drawn[1], alone, "{before:?}, {cluster:?}, {after:?}");
+            let drawn = shape_cells(&mut cx, &font, &[before, cluster, after, cluster]);
+            for col in [1, 3] {
+                assert_eq!(drawn[col], alone, "{before:?}, {cluster:?}, {after:?}, cell {col}");
+            }
         }
     }
 }
