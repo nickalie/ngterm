@@ -16,7 +16,6 @@
 //! wide characters, grapheme clusters and ligatures stay on the grid. Decorations follow Ghostty's sprites
 //! (`src/font/sprite/draw/special.zig`, MIT) per cell.
 
-use std::iter;
 use std::ops::Range;
 use std::rc::Rc;
 use std::sync::Arc;
@@ -29,7 +28,7 @@ use gpui_kit::{
 };
 use ngterm_core::ghostty_config::PaddingColor;
 use ngterm_term::{CellWidth, Colors, Cursor, CursorStyle, Frame, KittyLayer, Row, Underline};
-use unicode_segmentation::{GraphemeCursor, UnicodeSegmentation as _};
+use unicode_segmentation::GraphemeCursor;
 
 use super::colors::{self, Palette, hsla};
 use super::font::Fonts;
@@ -595,45 +594,41 @@ fn only_font(line: &LineLayout) -> Option<FontId> {
     line.runs.iter().all(|run| run.font_id == font).then_some(font)
 }
 
-/// The parts of the text of `run` to shape apart. Ghostty finds the font of each cell alone and shapes neighbours
-/// together only in the same font (`src/font/shaper/run.zig`), so a joining character never changes another cell's font.
+/// The parts of the text of `run` to shape apart: a part ends between two cells that must not share a cluster.
 fn shaped_parts(run: &TextRun, font_of: impl Fn(&str) -> Option<FontId>) -> Vec<Range<usize>> {
     let text = run.text.as_str();
-    if text.is_ascii() {
-        return iter::once(0..text.len()).collect();
-    }
-    let cells: Vec<usize> = run
-        .clusters
-        .iter()
-        .map(|cluster| cluster.byte)
-        .chain([text.len()])
-        .collect();
     let mut parts = Vec::new();
     let mut start = 0;
-    for cell in cells.windows(3) {
-        let (previous, this, next) = (cell[0], cell[1], cell[2]);
-        let pair = &text[previous..next];
-        let middle = this - previous;
-        if !can_join(pair, middle) {
-            continue;
-        }
-        let tears_the_cell = pair.grapheme_indices(true).any(|(byte, _)| byte > middle);
-        let font = font_of(pair);
-        let keeps_the_fonts = font.is_some() && font == font_of(&pair[..middle]) && font == font_of(&pair[middle..]);
-        if tears_the_cell || !keeps_the_fonts {
-            parts.push(start..this);
-            start = this;
+    if !text.is_ascii() {
+        let bytes = run.clusters.iter().map(|cluster| cluster.byte);
+        let cells: Vec<usize> = bytes.chain([text.len()]).collect();
+        for cell in cells.windows(3) {
+            if !shape_together(&text[cell[0]..cell[2]], cell[1] - cell[0], &font_of) {
+                parts.push(start..cell[1]);
+                start = cell[1];
+            }
         }
     }
     parts.push(start..text.len());
     parts
 }
 
-/// Whether one cluster can hold text of the two cells of `pair`, which meet at `middle`. After a U+200D the Unicode
-/// rules are not enough: the shaper joins an emoji to one that follows any character.
-fn can_join(pair: &str, middle: usize) -> bool {
-    pair[..middle].ends_with('\u{200D}')
-        || GraphemeCursor::new(middle, pair.len(), true).is_boundary(pair, 0) == Ok(false)
+/// Whether the shaper may get the two cells of `pair`, which meet at `middle`, as one text. Ghostty finds the font of
+/// each cell alone and shapes neighbours together only in the same font (`src/font/shaper/run.zig`), so a cluster over
+/// both cells must keep the font of each, and must not take only a piece of the second one.
+fn shape_together(pair: &str, middle: usize, font_of: impl Fn(&str) -> Option<FontId>) -> bool {
+    let (left, right) = pair.split_at(middle);
+    let mut cluster = GraphemeCursor::new(middle, pair.len(), true);
+    if cluster.is_boundary(pair, 0) == Ok(true) {
+        // the shaper joins an emoji to any U+200D, the Unicode rules only to one after an emoji
+        if !left.ends_with('\u{200D}') {
+            return true;
+        }
+    } else if cluster.next_boundary(pair, 0) != Ok(Some(pair.len())) {
+        return false;
+    }
+    let font = font_of(pair);
+    font.is_some() && font == font_of(left) && font == font_of(right)
 }
 
 /// Which edges of a row's backgrounds reach into the padding (`window-padding-color`).
@@ -1059,4 +1054,4 @@ fn paint_preedit(window: &mut Window, plan: &Plan, frame: &Frame, preedit: &str)
 
 #[cfg(test)]
 #[path = "element_tests.rs"]
-mod tests;
+pub(super) mod tests;
