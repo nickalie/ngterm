@@ -217,12 +217,12 @@ def test_a_sequence_of_two_keys_reaches_the_program_whole_or_not_at_all(ctl, rec
 def test_a_leader_that_stays_down_goes_up_one_time(ctl, records, keyboard, last):
     def repeat_breaks_the_sequence():
         keyboard.repeat("b")
-        # a repeat that Windows merged into the press shows nothing, and only then another one goes
-        return wait_until(lambda: len(records.records()) >= 2, timeout=2.0)
+        # another repeat is correct only if Windows merged this one into the press: a late record gets the full wait
+        return records.wait_records(2)
 
     with configured(ctl, "keybind = ctrl+b>c=select_all\n"):
         with keyboard.held("ctrl", "b"):
-            wait_until(repeat_breaks_the_sequence)
+            wait_until(repeat_breaks_the_sequence, timeout=30.0)
             # this one starts the sequence again, so the leader waits when it goes up
             keyboard.repeat("b")
         keyboard.tap(last)
