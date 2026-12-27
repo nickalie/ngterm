@@ -164,6 +164,13 @@ const HOLD: &[u8] = b"\x1b[?2026h";
 /// The end of [`HOLD`].
 const RELEASE: &[u8] = b"\x1b[?2026l";
 
+/// The origin mode, the style and the protection of a fresh terminal's cursor. The switch to the alternate screen brings
+/// the primary screen's along. DECRC cannot reset them: some terminals (tmux) share one saved cursor between the screens.
+const FRESH_PEN: &[u8] = b"\x1b[?6l\x1b[0m\x1b[0\"q";
+
+/// ASCII in G0 to G3, G0 in GL and G2 in GR.
+const FRESH_CHARSETS: &[u8] = b"\x1b(B\x1b)B\x1b*B\x1b+B\x0f\x1b}";
+
 /// The modes that show the alternate screen, the one most programs use first.
 const ALTERNATE_MODES: [u16; 3] = [1049, 1047, 47];
 
@@ -201,9 +208,25 @@ fn primary_screen(terminal: &Terminal, mode: u16, out: &mut Vec<u8>) -> Result<(
         let (column, row) = primary.cursor();
         out.extend_from_slice(format!("\x1b[?6h\x1b[{};{}H", row + 1, column + 1).as_bytes());
     }
-    // the new screen has no saved cursor, so DECRC there gives the cursor of a fresh terminal
-    out.extend_from_slice(format!("\x1b7\x1b[?{mode}h\x1b8").as_bytes());
+    out.extend_from_slice(format!("\x1b7\x1b[?{mode}h").as_bytes());
+    out.extend_from_slice(FRESH_PEN);
+    if designates_charsets(&mut primary)? {
+        out.extend_from_slice(FRESH_CHARSETS);
+    }
+    out.extend_from_slice(b"\x1b[2J\x1b[H");
     Ok(())
+}
+
+/// Whether the cursor of `terminal` holds character sets other than a fresh terminal's.
+fn designates_charsets(terminal: &mut Terminal) -> Result<bool, SnapshotError> {
+    let home = Point::new(PointTag::Active, 0, 0);
+    let cell = Region::Range {
+        start: home,
+        end: home,
+        rectangle: false,
+    };
+    let with = format(terminal, cell, FormatExtras::CHARSETS, false)?;
+    Ok(with != format(terminal, cell, FormatExtras::empty(), false)?)
 }
 
 /// `bytes` put into `snapshot` right after its [`RESYNC_RESET`], ahead of everything the snapshot writes, its parser
@@ -563,7 +586,13 @@ mod tests {
     /// The cursor the program saved on the primary screen keeps its origin mode, protection and character set.
     #[test]
     fn a_snapshot_carries_what_the_primary_screens_saved_cursor_holds() {
-        for state_of in ["\x1b[?6h\x1b[4;9H", "\x1b(0", "\x1b[1\"q", "\x1b[1;3;4;38;5;99m"] {
+        for state_of in [
+            "\x1b[?6h\x1b[4;9H",
+            "\x1b(0",
+            "\x1b[1\"q",
+            "\x1b[1;3;4;38;5;99m",
+            "\x1b[>5u",
+        ] {
             let mut session = tracked();
             session.vt_write(b"one\r\ntwo\r\n");
             session.vt_write(state_of.as_bytes());
@@ -574,6 +603,24 @@ mod tests {
             }
             assert_eq!(state(&mut taken), state(&mut session), "{state_of:?}");
             assert_eq!(taken.mode(Mode::dec(6)), session.mode(Mode::dec(6)), "{state_of:?}");
+        }
+    }
+
+    /// A terminal that shares one saved cursor between its screens, as tmux does, has the primary screen's pen after the
+    /// switch, whatever DECRC restores.
+    #[test]
+    fn the_full_screen_program_is_written_with_a_fresh_pen_on_every_terminal() {
+        for pen in ["\x1b[1;31;44m", "\x1b(0", "\x1b)0\x0e", "\x1b[1\"q", "\x1b[?6h"] {
+            let mut session = tracked();
+            session.vt_write(format!("$ vim{pen}").as_bytes());
+            session.vt_write(b"\x1b[?1049h\x1b[?6l\x1b(B\x1b)B\x1b*B\x1b+B\x0f\x1b[0\"q\x1b[m\x1b[Hqqq");
+            let bytes = String::from_utf8(snapshot(&mut session)).unwrap();
+            let (_, program) = bytes.split_once("\x1b[?1049h").unwrap();
+            assert!(!program.contains("\x1b8"), "{pen:?}: {program:?}");
+            let mut shared = client(format!("\x1b[?1049h{pen}\x1b[3;3H").as_bytes());
+            shared.vt_write(program.as_bytes());
+            assert_eq!(state(&mut shared), state(&mut session), "{pen:?}");
+            assert_replayed_cells(&mut session, &mut shared);
         }
     }
 
