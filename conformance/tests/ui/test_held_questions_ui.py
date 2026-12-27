@@ -202,6 +202,26 @@ def test_a_chord_of_the_app_keeps_its_function_and_leaves_the_question(pane):
 
 
 @pytest.mark.since("0.46.0")
+@pytest.mark.clipboard
+@pytest.mark.covers("ask.agent", "ask.result", "behavior:pane.mouse-selection", "behavior:pane.typing")
+def test_a_copy_and_a_paste_work_and_leave_the_question(pane, clipboard):
+    copied = clipboard(pane.ctl)
+    copied.set_text("copied-before")
+    question = pane.ask()
+    pane.program.drag((0, 0), (len("held") - 1, 0))
+    pane.ctl.wait_response("session.copy", pane.sid, lambda reply: assert_ok(reply) == {"text": "held"})
+    pane.ui.press("ctrl+shift+c")
+    copied.wait_text("held")
+    assert pane.state(question) == "pending"
+    pane.ui.press("ctrl+shift+v")
+    pane.program.wait_received(b"held")
+    assert pane.state(question) == "pending"
+    pane.ui.press("a")
+    pane.wait_back(question)
+    assert pane.program.received_before_key("x") == b"held"
+
+
+@pytest.mark.since("0.46.0")
 @pytest.mark.covers("ask.agent", "ask.result")
 def test_a_user_who_unlocks_the_screen_gets_the_question_back(desktop, pane):
     _, login = desktop
@@ -274,6 +294,9 @@ test_text_of_an_input_method_gives_the_question_back_and_reaches_the_agent_in_fu
 )
 test_a_chord_of_the_app_keeps_its_function_and_leaves_the_question_below_the_level = ported_ahead(
     test_a_chord_of_the_app_keeps_its_function_and_leaves_the_question
+)
+test_a_copy_and_a_paste_work_and_leave_the_question_below_the_level = ported_ahead(
+    test_a_copy_and_a_paste_work_and_leave_the_question
 )
 test_a_user_who_unlocks_the_screen_gets_the_question_back_below_the_level = ported_ahead(
     test_a_user_who_unlocks_the_screen_gets_the_question_back

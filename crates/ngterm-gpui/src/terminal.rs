@@ -235,6 +235,10 @@ pub type AskLaunch = Box<dyn FnOnce()>;
 /// What a key press on a terminal that holds its keys does instead of reaching the program ([`Shared::hold_keys`]).
 pub type KeyHold = Rc<dyn Fn()>;
 
+/// Gives the question that the pane holds for the phones back to its agent; whether the pane held one
+/// ([`Shared::on_hand_back`]).
+pub type HandBack = Rc<dyn Fn(&mut App) -> bool>;
+
 /// Where a paste's copy ends when its terminal went away during the copy, so the row's panel still closes
 /// ([`Shared::set_paste_sink`]): the copy and its end.
 pub type PasteSink = Rc<dyn Fn(u64, ngterm_core::paste_transfer::PasteNotice)>;
@@ -386,8 +390,9 @@ pub struct Shared {
     live: Cell<bool>,
     /// While set, a key press runs this instead of reaching the program (a lead cover, a held exit).
     key_hold: RefCell<Option<KeyHold>>,
-    /// Hands back the agent's question that waits on the phones, on the first key ([`Self::hand_back_question`]).
-    question_hold: RefCell<Option<KeyHold>>,
+    hand_back: RefCell<Option<HandBack>>,
+    /// The pane held a question for the phones at the last sync of its window.
+    question_held: Cell<bool>,
     /// A paste's files or image are being copied: another paste is refused meanwhile.
     paste_copying: Cell<bool>,
     /// How each `session.paste` of this terminal stands.
@@ -772,27 +777,32 @@ impl Shared {
         }
     }
 
-    /// While `hold` is set, the pane holds an agent's question for the phones, and the next key runs `hold`.
-    pub fn hold_question(&self, hold: Option<KeyHold>) {
-        *self.question_hold.borrow_mut() = hold;
+    /// Sets what gives the pane's question back to its agent.
+    pub fn on_hand_back(&self, hand_back: HandBack) {
+        *self.hand_back.borrow_mut() = Some(hand_back);
     }
 
-    /// Whether the next input gives an agent's question back: a terminal that holds its keys takes that input first.
+    /// Marks the pane as one that holds a question for the phones, or not.
+    pub fn set_question_held(&self, held: bool) {
+        self.question_held.set(held);
+    }
+
+    /// Whether the pane held a question at the last sync of its window. The core can know better by now
+    /// ([`Self::hand_back_question`]). A terminal that holds its keys takes the input first.
     pub(super) fn holds_question(&self) -> bool {
-        !self.holds_keys() && self.question_hold.borrow().is_some()
+        !self.holds_keys() && self.question_held.get()
     }
 
-    /// The user typed in the pane: the question it holds goes back to its agent. The caller consumes a key, as an Esc
-    /// sent on would decline the question before the agent draws it; text of an input method goes on to the program
-    /// (upstream's `insertText`).
-    pub(super) fn hand_back_question(&self) {
-        if !self.holds_question() {
-            return;
+    /// The user typed in the pane: the question that the core holds for it now goes back to its agent; whether one did.
+    /// The caller then consumes a key, as an Esc sent on would decline the question before the agent draws it; text of
+    /// an input method goes on to the program (upstream's `insertText`).
+    pub(super) fn hand_back_question(&self, cx: &mut App) -> bool {
+        if self.holds_keys() {
+            return false;
         }
-        let hold = self.question_hold.borrow_mut().take();
-        if let Some(hold) = hold {
-            hold();
-        }
+        self.question_held.set(false);
+        let hand_back = self.hand_back.borrow().clone();
+        hand_back.is_some_and(|hand_back| hand_back(cx))
     }
 
     /// Wakes the pump: the queued work runs and the views redraw.
@@ -1033,7 +1043,8 @@ impl Terminal {
             ask: RefCell::new(ask),
             live: Cell::new(live),
             key_hold: RefCell::new(None),
-            question_hold: RefCell::new(None),
+            hand_back: RefCell::new(None),
+            question_held: Cell::new(false),
             paste_copying: Cell::new(false),
             paste_tickets: RefCell::new(paste::Tickets::default()),
             paste_sink: RefCell::new(None),

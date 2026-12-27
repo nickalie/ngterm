@@ -16,6 +16,7 @@ use std::rc::Rc;
 use std::sync::Weak;
 use std::time::{Duration, Instant};
 
+use gpui_kit::{App, Entity, Global, WeakEntity};
 use ngterm_app::page_channel::{PageHelperOwner, PageHelperProcess};
 use ngterm_app::remote::{InboundGate, PresentationViewer, ProcessTransport};
 use ngterm_core::app_actions::{ActionEffect, ActionOrigin, FrontendAction};
@@ -159,6 +160,32 @@ pub fn post(poster: &Poster, task: impl FnOnce(&mut AppState) + Send + 'static) 
     if main_loop.post(Box::new(task)).is_err() {
         tracing::debug!("main-loop task dropped: the loop is closed");
     }
+}
+
+/// The app's state, for input that needs the core's answer at once.
+struct Running(WeakEntity<AppState>);
+
+impl Global for Running {}
+
+/// Makes `state` the one that [`hand_back_question`] asks.
+pub fn install(state: &Entity<AppState>, cx: &mut App) {
+    cx.set_global(Running(state.downgrade()));
+}
+
+/// Gives the question that pane `token` of `session` holds back to its agent; whether the core held one there
+/// ([`Core::hand_back_question`]). Input comes between two tasks of the loop, so the state is free. The commit is a
+/// task, as only a task brings the windows in line.
+pub fn hand_back_question(session: Uuid, token: &str, cx: &mut App) -> bool {
+    let running = cx.try_global::<Running>().and_then(|running| running.0.upgrade());
+    running.is_some_and(|state| {
+        state.update(cx, |state, _| {
+            let handed_back = state.core.hand_back_question(session, token);
+            if handed_back {
+                post(&state.poster, AppState::settle);
+            }
+            handed_back
+        })
+    })
 }
 
 /// Where the timers of a commit land when they fire.
