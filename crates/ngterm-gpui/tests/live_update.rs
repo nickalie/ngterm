@@ -13,6 +13,7 @@
 //!   (`OlderServer`, v0.2.14's). It hands its sessions over, or takes no handoff: then every row stays with the reason
 //!   on its screen while its program runs on, the launch reap keeps the session that Recent Closed holds, and a reset
 //!   gives each row a new session once the old server stopped.
+//! - **The next start after a failed handoff**: with the cause gone, it moves the row and the full-screen program in it.
 //! - **The reset**: with every session predating the build's record (seeded: a handoff that failed leaves sessions so),
 //!   `live.reset --force` quits the app, which reopens itself, and the reopened instance ends the old session and
 //!   starts the pane on a new one. After a handoff that failed at the same protocol, that session runs under a server
@@ -728,6 +729,67 @@ fn a_reset_after_a_failed_handoff_moves_the_row_to_the_new_build() -> TestResult
         "{refused}"
     );
     drop(reopened);
+    drop(sessions);
+    Ok(())
+}
+
+/// The server remembers a failed handoff, but the cause can go away: the next start of the app moves the row, with the
+/// full-screen program that runs in it and the primary screen to which the program returns.
+#[test]
+fn the_start_after_a_failed_handoff_moves_a_full_screen_program_when_the_cause_is_gone() -> TestResult {
+    let (lavapipe, resources) = match app_tools() {
+        Ok(tools) => tools,
+        Err(reason) => skip!("{reason}"),
+    };
+    let (id_a, id_b) = ("live-update-test build a", "live-update-test build b");
+    let executable = session_executable()?;
+    let mut sandbox = Sandbox::new()?;
+    let build_a = stage(&sandbox, &executable, "stage-a", Some(id_a))?;
+    let build_b = stage(&sandbox, &executable, "stage-b", Some(id_b))?;
+    let mut sessions = live_sandbox(&lavapipe, &resources, &build_a, &mut sandbox)?;
+    let first = sandbox.start_gpui_primary("first.log")?;
+    let sid = live_session(&sandbox, "first.log")?;
+    print_marker(&sandbox, &sid, "beforeupdate")?;
+    // a script: an interactive shell can close the quotes and brackets of a typed line by itself
+    let program = sandbox.path("full-screen.sh");
+    std::fs::write(
+        &program,
+        "printf '\\033[?1049h\\033[Hfullscreen\\n'; read x; printf '\\033[?1049l'\n",
+    )?;
+    let line = format!("sh {}\n", program.display());
+    call(&sandbox, "session.type", Some(&sid), json!({ "text": line }))?;
+    shows(&sandbox, &sid, "fullscreen")?;
+    let before = running_row(&sandbox, &sid)?;
+    quit(&mut sandbox, first, "first.log")?;
+
+    // a file where the server makes its handoff channel: the handoff fails
+    let (_, old_server) = server(&sessions.dir).ok_or("no server runs")?;
+    let obstacle = channel(Path::new(&sessions.dir), old_server);
+    std::fs::write(&obstacle, b"")?;
+    sandbox.set_env(ngterm_session::launch::EXECUTABLE_OVERRIDE, build_b.to_string_lossy());
+    sessions.executable.clone_from(&build_b);
+    let second = sandbox.start_gpui_primary("second.log")?;
+    sandbox.wait_log("second.log", "the live sessions stay with the older build")?;
+    backed(&sandbox, &sid)?;
+    assert_eq!(running_row(&sandbox, &sid)?["leaderPID"], before["leaderPID"]);
+    shows(&sandbox, &sid, "fullscreen")?;
+    assert_eq!(server(&sessions.dir), Some((id_a.to_owned(), old_server)));
+    quit(&mut sandbox, second, "second.log")?;
+
+    std::fs::remove_file(&obstacle)?;
+    let third = sandbox.start_gpui_primary("third.log")?;
+    backed(&sandbox, &sid)?;
+    assert_eq!(server(&sessions.dir).ok_or("no server runs")?.0, id_b);
+    let after = running_row(&sandbox, &sid)?;
+    assert_eq!(
+        (&after["leaderPID"], &after["outdated"]),
+        (&before["leaderPID"], &json!(null))
+    );
+    shows(&sandbox, &sid, "fullscreen")?;
+    call(&sandbox, "session.type", Some(&sid), json!({ "text": "\n" }))?;
+    shows(&sandbox, &sid, "beforeupdate")?;
+    print_marker(&sandbox, &sid, "afterupdate")?;
+    quit(&mut sandbox, third, "third.log")?;
     drop(sessions);
     Ok(())
 }
