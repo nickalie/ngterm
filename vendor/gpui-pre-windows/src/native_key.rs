@@ -43,9 +43,9 @@ pub struct NativeKey {
     /// What the key types under the layout before Ctrl transformations (an AltGr character included); empty for a dead
     /// key.
     pub text: String,
-    /// The first UTF-16 unit the key types with the modifiers held, control characters included, as a console's key
-    /// record carries it; 0 for none.
-    pub unit: u16,
+    /// What the key types with the modifiers held, control characters included, after the accent of a pending dead key
+    /// that does not combine with it; empty for a dead key. A console's key record carries a character of it.
+    pub typed: String,
     /// The key is a dead key waiting for the next one.
     pub composing: bool,
     /// An autorepeat of a held key.
@@ -152,7 +152,7 @@ fn native_key(virtual_key: u16, lparam: u32, keystroke: &Keystroke, repeat: bool
         }),
         ascii_layout: ascii_layout(),
         text,
-        unit: if composing { 0 } else { typed.text.encode_utf16().next().unwrap_or(0) },
+        typed: if composing { String::new() } else { typed.text },
         composing,
         repeat,
         // SAFETY: plain reads of the lock keys' toggle state.

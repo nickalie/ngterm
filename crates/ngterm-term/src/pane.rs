@@ -122,8 +122,9 @@ pub struct PaneConfig {
     pub grapheme_clusters: bool,
     /// The desktop's appearance the terminal answers color scheme queries with ([`Pane::set_color_scheme`]).
     pub color_scheme: ColorScheme,
-    /// Keys always take their legacy encodings, whatever the program asks for ([`vt::KeyEncoder::set_legacy_only`]):
-    /// on by default on Windows, whose pseudoconsole drops the Kitty keyboard protocol's and `modifyOtherKeys`' keys.
+    /// Keys never take the Kitty keyboard protocol's or `modifyOtherKeys`' encodings, whatever the program asks for
+    /// ([`vt::KeyEncoder::set_legacy_only`]): on by default on Windows, whose pseudoconsole drops them. A key is then
+    /// legacy unless [`PaneConfig::win32_input`] sends it as a record.
     pub legacy_keys: bool,
     /// The keys of a Windows keyboard go as win32-input-mode records while the program's side asks for them (mode
     /// 9001), as Windows' pseudoconsole does: on by default there. A program that reads key records then gets the key

@@ -147,7 +147,7 @@ pub fn current_source(keystroke: &Keystroke) -> Source {
             },
             without_option: None,
             posted_text: false,
-            win32: win32_key(native.virtual_key, native.scan_code, native.unit),
+            win32: win32_key(native.virtual_key, native.scan_code, &native.typed),
         }),
         _ => Source::Keystroke,
     }
@@ -409,11 +409,12 @@ pub fn extended_scan_code(code: u32, virtual_key: u16, native_scan_code: u32) ->
     }
 }
 
-/// The key of a win32-input-mode record: `scan_code` is `0xE000 |` the code for an extended key. `None` for a key that
-/// an input method used (`VK_PROCESSKEY`), whose text comes without a key.
+/// The key of a win32-input-mode record: `scan_code` is `0xE000 |` the code for an extended key, `typed` what the key
+/// types with the modifiers held. `None` for a key that an input method used (`VK_PROCESSKEY`), whose text comes
+/// without a key.
 #[cfg(any(windows, test))]
 #[must_use]
-pub fn win32_key(virtual_key: u16, scan_code: u32, character: u16) -> Option<ngterm_term::Win32Key> {
+pub fn win32_key(virtual_key: u16, scan_code: u32, typed: &str) -> Option<ngterm_term::Win32Key> {
     const VK_PROCESSKEY: u8 = 0xe5;
     let virtual_key = u8::try_from(virtual_key).ok().filter(|key| *key != VK_PROCESSKEY)?;
     let [scan_code, prefix, ..] = scan_code.to_le_bytes();
@@ -421,7 +422,8 @@ pub fn win32_key(virtual_key: u16, scan_code: u32, character: u16) -> Option<ngt
         virtual_key,
         scan_code,
         extended: prefix == 0xe0,
-        character: Some(character),
+        // the accent of a pending dead key that Enter or Escape does not take comes first
+        character: Some(typed.encode_utf16().last().unwrap_or(0)),
     })
 }
 
