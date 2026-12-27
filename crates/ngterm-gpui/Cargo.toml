@@ -217,6 +217,11 @@ harness = false
 name = "macos_key_event"
 harness = false
 
+# The font CoreText and DirectWrite choose for an emoji cluster (tests/emoji_font.rs).
+[[test]]
+name = "emoji_font"
+harness = false
+
 # Test-only real GPUI surface with nonzero decoration insets, driven by the private AT-SPI probe.
 [[example]]
 name = "a11y_inset_probe"

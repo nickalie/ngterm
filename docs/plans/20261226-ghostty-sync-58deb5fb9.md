@@ -394,19 +394,21 @@ red.
 **Must have first:** Task 1 (it makes the cluster two cells wide)
 **Size:** M
 
-- [ ] **First a red test on Linux, before any change of code.** Nobody saw this defect on a screen: the source shows it.
+- [x] **First a red test on Linux, before any change of code.** Nobody saw this defect on a screen: the source shows it.
   `pick_covering_slot` in `cosmic_text_system.rs` looks only at the first character of a cluster, and takes the primary
   font if that font has it. The test has a text font with the base character before the color font, and uses the
   characters of Ghostty's test: U+1F590 and U+270C with U+1F3FB, and U+2764 with U+FE0F. Test two cases: a list of
   fallback fonts (`font-family` more than one time), and no list, where cosmic-text chooses.
-- [ ] If the test is green in the two cases, change no code. Land the test and tell the lead. If one case is red,
+- [x] If the test is green in the two cases, change no code. Land the test and tell the lead. If one case is red,
   correct only that case.
-- [ ] The character directly after the base decides, as in `run.zig`: U+FE0F or a skin tone modifier (U+1F3FB to
+- [x] The character directly after the base decides, as in `run.zig`: U+FE0F or a skin tone modifier (U+1F3FB to
   U+1F3FF) asks for the color font, U+FE0E asks for the text font.
-- [ ] The modifier is only a preference. With no color font that has the cluster, search again with no preference: the
+- [x] The modifier is only a preference. With no color font that has the cluster, search again with no preference: the
   text font draws the cluster, and the cell is not empty.
-- [ ] Only a cluster changes its font. The order of the fallback fonts for all other text stays.
-- [ ] Checks: unit tests of `ngterm-gpui` and of the vendored crate, `scripts/vendor-gpui.sh --check`.
+- [x] Only a cluster changes its font. The order of the fallback fonts for all other text stays.
+- [x] Checks: unit tests of `ngterm-gpui` and of the vendored crate, `scripts/vendor-gpui.sh --check`. The own tests of
+  the vendored crate do not build here: its archive has no `naga` dependency and no fonts of Zed. The tests of this
+  task are thus in `ngterm-gpui`.
 
 ### Task 8: The matcher of URLs and paths (#15324, #14905)
 
