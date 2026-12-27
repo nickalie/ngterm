@@ -1,0 +1,82 @@
+"""Which font draws a character that has a text form and an emoji form, read back from the window's pixels.
+
+The app gets fonts of boxes (`crates/ngterm-gpui/tests/fonts`) in place of the machine's: a text font that has each base
+character, and a color font whose glyphs are red. The rules are Ghostty's (`src/font/shaper/run.zig`): U+FE0F or a skin
+tone after the base asks for the color font, U+FE0E for a text font."""
+
+import sys
+from pathlib import Path
+
+import pytest
+from agterm_conformance.drivers.pixels import LIT
+from agterm_conformance.match import assert_ok
+from agterm_conformance.painted_pane import PaintedPane, at, fill, ground, ink
+
+FONTS = Path(__file__).resolve().parents[3] / "crates/ngterm-gpui/tests/fonts"
+# GPUI does not start without a font for the interface, and DejaVu Sans, the family of this one, is on its list
+INTERFACE = "toneless-text.ttf"
+WHITE, BLACK, RED = (255, 255, 255), (0, 0, 0), (255, 0, 0)
+COL, ROW, SPAN = 4, 6, 4
+EMOJI = {"heart": "\u2764\ufe0f", "hand": "\U0001f590\U0001f3fb", "victory hand": "\u270c\U0001f3fb"}
+TEXT = {"text heart": "\u2764\ufe0e"}
+BARE = {"bare heart": "\u2764"}
+
+
+@pytest.fixture(autouse=True)
+def _platform():
+    if not sys.platform.startswith("linux"):
+        pytest.skip("only the app on Linux reads its fonts from the directories of a fontconfig file")
+
+
+@pytest.fixture
+def pane_with(launch, ui_for, monkeypatch, tmp_path):
+    def start(*fonts):
+        for font in (INTERFACE, *fonts):
+            (tmp_path / font).write_bytes((FONTS / font).read_bytes())
+        config = tmp_path / "fonts.conf"
+        config.write_text(f"<fontconfig><dir>{tmp_path}</dir></fontconfig>", encoding="utf-8")
+        monkeypatch.setenv("FONTCONFIG_FILE", str(config))
+        ctl = launch()
+        sid = assert_ok(ctl.request("session.new"))["id"]
+        return PaintedPane(ctl, ui_for(ctl), sid).start()
+
+    return start
+
+
+def _show(pane, clusters, style):
+    content = fill(COL, ROW, SPAN * len(clusters), 1, BLACK) + ink(WHITE) + ground(BLACK) + style
+    pane.show(content + "".join(at(COL + SPAN * index, ROW) + text for index, text in enumerate(clusters.values())))
+    return {name: pane.grid.box(COL + SPAN * index, ROW, 2) for index, name in enumerate(clusters)}
+
+
+def _is_text(picture, box, name):
+    assert picture.share(RED, box) == 0, f"{name}: the color font draws it"
+    # the green channel: white has it and red has not
+    assert picture.ink(box, (0, 255, 0), BLACK).most >= LIT, f"{name}: the cell is blank"
+
+
+@pytest.mark.covers("session.type")
+@pytest.mark.parametrize("style", ["", "\x1b[1m", "\x1b[3m"], ids=["regular", "bold", "italic"])
+def test_a_selector_or_a_skin_tone_decides_between_the_color_font_and_the_text_font(pane_with, style):
+    pane = pane_with("text.ttf", "color.ttf")
+    boxes = _show(pane, EMOJI | TEXT, style)
+
+    def check(picture):
+        for name in EMOJI:
+            assert picture.share(RED, boxes[name]) > 0.2, f"{name}: the color font does not draw it"
+        for name in TEXT:
+            _is_text(picture, boxes[name], name)
+
+    pane.until("each cluster in its presentation", check)
+
+
+@pytest.mark.covers("session.type")
+def test_a_color_font_that_the_app_cannot_draw_leaves_no_blank_cell(pane_with):
+    pane = pane_with("text.ttf", "color-v1.ttf")
+    boxes = _show(pane, EMOJI | TEXT | BARE, "")
+
+    def check(picture):
+        for name, box in boxes.items():
+            _is_text(picture, box, name)
+
+    pane.until("each cluster in the text font", check)
