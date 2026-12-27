@@ -602,7 +602,6 @@ fn shaped_parts(run: &TextRun, font_of: impl Fn(&str) -> Option<FontId>) -> Vec<
     if text.is_ascii() {
         return iter::once(0..text.len()).collect();
     }
-    let graphemes: Vec<usize> = text.grapheme_indices(true).map(|(byte, _)| byte).collect();
     let cells: Vec<usize> = run
         .clusters
         .iter()
@@ -611,22 +610,35 @@ fn shaped_parts(run: &TextRun, font_of: impl Fn(&str) -> Option<FontId>) -> Vec<
         .collect();
     let mut parts = Vec::new();
     let mut start = 0;
+    let mut starts = cluster_starts(text, start).peekable();
     for cell in cells.windows(3) {
         let (previous, this, next) = (cell[0], cell[1], cell[2]);
-        let Err(following) = graphemes.binary_search(&this) else {
+        while starts.next_if(|byte| *byte < this).is_some() {}
+        if starts.peek() == Some(&this) {
             continue;
-        };
-        let tears_the_cell = graphemes.get(following).is_some_and(|byte| *byte < next);
+        }
+        let tears_the_cell = starts.peek().is_some_and(|byte| *byte < next);
         let font = font_of(&text[previous..next]);
         let keeps_the_fonts =
             font.is_some() && font == font_of(&text[previous..this]) && font == font_of(&text[this..next]);
         if tears_the_cell || !keeps_the_fonts {
             parts.push(start..this);
             start = this;
+            starts = cluster_starts(text, start).peekable();
         }
     }
     parts.push(start..text.len());
     parts
+}
+
+/// The bytes where the shaper starts a cluster when it gets `text` from `start`: it pairs regional indicators from
+/// there. No cluster starts after a U+200D, because the shaper joins an emoji to one that follows any character.
+fn cluster_starts(text: &str, start: usize) -> impl Iterator<Item = usize> {
+    let part = &text[start..];
+    part.grapheme_indices(true)
+        .map(|(byte, _)| byte)
+        .filter(|byte| !part[..*byte].ends_with('\u{200D}'))
+        .map(move |byte| start + byte)
 }
 
 /// Which edges of a row's backgrounds reach into the padding (`window-padding-color`).
