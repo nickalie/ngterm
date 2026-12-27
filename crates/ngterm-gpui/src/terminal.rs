@@ -1352,8 +1352,6 @@ impl TerminalView {
             self.shown = shown;
             if shown {
                 self.link_follows_output(cx);
-            } else {
-                self.pointer.missed_keys = true;
             }
             cx.notify();
         }
