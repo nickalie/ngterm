@@ -223,8 +223,6 @@ fn a_zsh_that_the_user_leaves_reports_no_hangup() -> TestResult {
         ("", "leave\r"),
         ("", "\x18"),
         ("", "setopt no_check_jobs; sleep 60 & exit 1\r"),
-        // zsh before 5.9.2 crashes if the hook lets it delete this job
-        ("", "setopt no_check_jobs; sleep 60 | cat & exit 1\r"),
         ("", "sh -c 'kill -HUP $$'; exit 1\r"),
         // with this option, a child ignores SIGHUP too
         ("setopt posixtraps", "trap '' HUP; exit 1\r"),
@@ -260,6 +258,22 @@ fn a_zsh_that_the_user_leaves_reports_no_hangup() -> TestResult {
         });
         pane.write(key.as_bytes())?;
         assert!(!hung_up(&pane, typed), "{typed:?}");
+    }
+    Ok(())
+}
+
+/// zsh before 5.9.2 crashes if the hook lets it delete the job.
+#[test]
+fn an_exit_with_a_pipeline_in_the_background_does_not_crash_zsh() -> TestResult {
+    let Some(zsh) = zsh() else { return Ok(()) };
+    let integration = integration()?;
+    for round in ["first", "second", "third"] {
+        let home = tempfile::tempdir()?;
+        let pane = start(&zsh, &integration, home.path(), "setopt no_check_jobs", None)?;
+        pane.write(b"sh -c 'echo; echo RUNS; exec sleep 60' | cat &\r")?;
+        wait_line(&pane, "RUNS");
+        pane.write(b"exit 1\r")?;
+        assert!(!hung_up(&pane, round), "{round}");
     }
     Ok(())
 }
