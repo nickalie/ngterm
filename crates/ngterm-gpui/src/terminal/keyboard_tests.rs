@@ -6,7 +6,7 @@ use super::super::input::{KeyStroke, NativeKey, Source, win32_key, xkb_keycode};
 use super::super::surface::tests::{ECHO, Fixture, config};
 use super::super::{Terminal, TerminalConfig, TerminalSpec, ViewRole};
 use super::*;
-use ngterm_term::{GridPoint, PaneConfig};
+use ngterm_term::{GridPoint, GridSize, PaneConfig};
 
 #[gpui_kit::test]
 fn an_unstarted_view_refuses_keys_and_has_no_candidate_rectangle(cx: &mut TestAppContext) {
@@ -309,6 +309,44 @@ fn a_key_that_ended_a_sequence_goes_up_after_its_later_presses(cx: &mut TestAppC
     drive(&mut f, &[ctrl_a, ctrl_a, ctrl_a, X].concat());
     let ctrl_a_up = CTRL_A_DOWN.replace(";1;1;8;", ";1;0;8;");
     assert_got(&mut f, &[C_DOWN, C_UP, CTRL_A_DOWN, &ctrl_a_up, X_DOWN, X_UP].concat());
+}
+
+#[gpui_kit::test]
+#[cfg_attr(windows, ignore = "drives its pane with a POSIX sh script")]
+fn a_leader_held_into_its_autorepeat_goes_up_at_its_release(cx: &mut TestAppContext) {
+    let mut f = windows_pane(cx, "keybind = ctrl+a>c=copy_to_clipboard\n");
+    // the first autorepeat breaks the sequence, and the second starts it again
+    let held = [[('a', true, true); 3].as_slice(), &[('a', false, false)]].concat();
+    let sent = [CTRL_A_DOWN, CTRL_A_DOWN, A_UP].concat();
+    drive(&mut f, &held);
+    assert_got(&mut f, &sent);
+    drive(&mut f, &C);
+    assert_got(&mut f, &sent);
+    drive(&mut f, &[held.as_slice(), &X].concat());
+    assert_got(&mut f, &[&sent, &sent, X_DOWN, X_UP].concat());
+}
+
+#[gpui_kit::test]
+fn a_program_on_an_origin_gets_no_key_records(cx: &mut TestAppContext) {
+    const SIZE: GridSize = GridSize {
+        cols: 80,
+        rows: 24,
+        cell_width: 10,
+        cell_height: 20,
+    };
+    for (remote_host, records) in [(None, true), (Some("box".to_owned()), false)] {
+        let spec = TerminalSpec {
+            remote_host,
+            ..TerminalSpec::default()
+        };
+        let terminal = cx.new(|cx| Terminal::gated(spec, TerminalConfig::default(), Box::new(|| {}), cx));
+        let windows = PaneConfig {
+            win32_input: true,
+            ..PaneConfig::new(SIZE)
+        };
+        let config = terminal.read_with(cx, |terminal, _| terminal.shared().pane_config(windows));
+        assert_eq!(config.win32_input, records);
+    }
 }
 
 #[gpui_kit::test]
