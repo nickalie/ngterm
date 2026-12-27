@@ -86,7 +86,7 @@ fn end_of(pane: &Pane) -> ExitStatus {
         PaneEvent::Exited(status) => Some(status),
         _ => None,
     });
-    end.expect("the wait ends with the exit")
+    end.unwrap_or_else(|| unreachable!("waited for an exit"))
 }
 
 /// Whether zsh reported a hangup before it exited with 1. `case` names the shell in a failure.
