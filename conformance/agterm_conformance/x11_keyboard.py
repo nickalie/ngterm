@@ -16,6 +16,8 @@ def held_down(ui: Any, key: str) -> Iterator[None]:
     from Xlib import X, XK, display
     from Xlib.ext import xtest
 
+    # with no window manager, a key goes to the window below the pointer until something sets the focus
+    ui._activate()
     keyboard = display.Display(ui.instance.ui.display)
     code = keyboard.keysym_to_keycode(XK.string_to_keysym(key))
     xtest.fake_input(keyboard, X.KeyPress, code)
