@@ -4,7 +4,7 @@
 use std::cell::{Cell, RefCell};
 use std::collections::{HashMap, VecDeque};
 use std::rc::Rc;
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, Weak};
 use std::time::{Duration, Instant};
 
 use ngterm_proto::command::{LiveCmd, SessionCmd};
@@ -62,6 +62,15 @@ impl RemoteCommandRunner for Scripted {
             .unwrap()
             .pop_front()
             .unwrap_or_else(|| result(255, "", "unscripted call"))
+    }
+}
+
+/// The runner the core holds; each ssh thread holds it too until its answer is stored.
+struct Ssh(Arc<Scripted>);
+
+impl RemoteCommandRunner for Ssh {
+    fn run(&self, argv: &[String], deadline: Duration) -> RemoteCommandResult {
+        self.0.run(argv, deadline)
     }
 }
 
@@ -163,6 +172,7 @@ fn submitted() -> RemoteCommandResult {
 struct Remote {
     fixture: Fixture,
     runner: Arc<Scripted>,
+    ssh: Weak<Ssh>,
     row: Uuid,
     host: Host,
     launcher: Rc<Launcher>,
@@ -172,7 +182,8 @@ impl Remote {
     fn new(results: Vec<RemoteCommandResult>) -> Self {
         let mut fixture = Fixture::new(0);
         let runner = Scripted::new(results);
-        fixture.core.set_remote_runner(runner.clone());
+        let ssh = Arc::new(Ssh(runner.clone()));
+        fixture.core.set_remote_runner(ssh.clone());
         let host = Host::default();
         fixture.core.set_html_host(Box::new(host.clone()));
         let launcher = Rc::new(Launcher::default());
@@ -189,6 +200,7 @@ impl Remote {
         Self {
             fixture,
             runner,
+            ssh: Arc::downgrade(&ssh),
             row,
             host,
             launcher,
@@ -226,25 +238,47 @@ impl Remote {
             .collect()
     }
 
-    /// Runs the remote tick `count` more times, letting finished ssh calls settle.
+    /// Waits until every ssh call that runs has stored its answer.
+    #[track_caller]
+    fn calls_end(&self) {
+        // counts polls, not time: a stop of the whole process must not end the wait
+        for _ in 0..60_000 {
+            if self.ssh.strong_count() == 1 {
+                return;
+            }
+            std::thread::sleep(Duration::from_millis(1));
+        }
+        panic!("an ssh call never ended");
+    }
+
+    #[track_caller]
+    fn tick(&mut self, now: Instant) {
+        self.calls_end();
+        self.fixture.core.remote_tick(now);
+        self.fixture.core.commit();
+    }
+
+    /// Runs the remote tick `count` more times, each after the ssh calls before it ended.
+    #[track_caller]
     fn ticks(&mut self, count: usize) {
         for _ in 0..count {
-            std::thread::sleep(Duration::from_millis(10));
-            self.fixture.core.remote_tick(Instant::now() + Duration::from_secs(60));
-            self.fixture.core.commit();
+            self.tick(Instant::now() + Duration::from_secs(60));
         }
     }
 
-    /// Runs the remote tick on a fast clock until `done` or five seconds passed.
-    fn tick_until(&mut self, mut done: impl FnMut(&Self) -> bool) {
-        let deadline = Instant::now() + Duration::from_secs(5);
+    /// Runs the remote tick on a clock of its own until `done`, for a minute of that clock at most.
+    #[track_caller]
+    fn tick_until(&mut self, done: impl Fn(&Self) -> bool) {
         let mut now = Instant::now() + Duration::from_secs(60);
-        while !done(self) && Instant::now() < deadline {
-            std::thread::sleep(Duration::from_millis(10));
+        for _ in 0..600 {
+            self.calls_end();
+            if done(self) {
+                return;
+            }
             now += Duration::from_millis(100);
-            self.fixture.core.remote_tick(now);
-            self.fixture.core.commit();
+            self.tick(now);
         }
+        panic!("the remote tick never got there");
     }
 }
 
@@ -1305,10 +1339,10 @@ impl Remote {
     }
 
     /// Ticks until the first `live list` answer is applied: the next one is asked for only after that.
+    #[track_caller]
     fn listing_applied(&mut self) {
         let calls = self.runner.calls().len();
         self.tick_until(|remote| remote.runner.calls().len() > calls + 1);
-        assert!(self.runner.calls().len() > calls + 1, "the listing was never applied");
     }
 
     fn hold_primary(&mut self, row: Uuid) {
@@ -1352,20 +1386,13 @@ fn a_held_companion_a_terminate_closes_waits_for_its_reply_and_is_counted() {
     let runner = remote.runner.clone();
     let mut gate = runner.results.lock().unwrap();
     gate.extend([result(0, &closed, ""), inventory(&[ORIGIN])]);
-    let before = runner.calls().len();
     let mut step = remote.core().begin(&Request {
         target: Some(wire(companion)),
         args: Some(args(|_| {})),
         ..Request::new(Command::Session(SessionCmd::Terminate))
     });
-    let deadline = Instant::now() + Duration::from_secs(5);
-    while runner.calls().len() == before && Instant::now() < deadline {
-        std::thread::sleep(Duration::from_millis(5));
-    }
     drop(gate);
-    while runner.results.lock().unwrap().len() > 1 && Instant::now() < deadline {
-        std::thread::sleep(Duration::from_millis(5));
-    }
+    remote.calls_end();
 
     remote.hold_primary(companion);
     remote.ticks(5);
