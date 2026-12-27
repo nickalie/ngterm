@@ -1331,11 +1331,13 @@ to F12, the arrows also in the application cursor key mode.
   an input method.
 - The release of a key goes only after its last press went as a record (`Pane::holds_key`). A key that a binding took
   sends nothing, so it keeps the selection and the scroll position. A key held while the pane loses the keyboard sends
-  no release. The release of a key that waits in a half-typed sequence waits behind its press.
+  no release. The release of a key that waits in a half-typed sequence waits behind its press. If the program already
+  has the press, the release goes at once, and an autorepeat of the key that waits is dropped.
 - Ghostty's `reset` action keeps mode 9001 and the focus reports (mode 1004), because the console host does not see the
   reset and asks only at its start.
 - A key that the app takes ends a pending dead key. GPUI does not give such a key to `TranslateMessage`, which ends it
-  for the other keys (`drop_pending_accent` in `vendor/gpui-pre-windows/src/native_key.rs`).
+  for the other keys (`drop_pending_accent` in `vendor/gpui-pre-windows/src/native_key.rs`). A key that types text gives
+  the accent with it. A key that types none (Enter, Tab, Esc) discards the accent, as on macOS.
 - After the first record, the console host holds a bare Esc, or an Alt+[ in its legacy bytes, at the end of a write. The
   PTY writer sends such input as key records from then on (`free_held_keys` in
   `crates/ngterm-pty/src/windows/actor.rs`).
@@ -1348,6 +1350,10 @@ still reports the pushed flags to a program that queries them. A viewer's pane o
 desktop on any OS, Android, iOS) sends the legacy bytes and no records, as the origin's OpenSSH server runs the attach
 in a ConPTY too (`ngterm_core::remote::origin::needs_legacy_keys`). A desktop viewer's overlay that runs a job of a
 Windows origin (a replica overlay) does the same, for the same reason.
+
+A Windows desktop sends records only to a program on its own machine. A program on an origin of any OS (a pane, the
+origin's scratch, a replica overlay) gets the legacy bytes, because `ngtermctl viewer-run` and ssh run between the two
+(`Shared::pane_config` in `crates/ngterm-gpui/src/terminal.rs`).
 
 A Windows desktop's remote pane runs `ngtermctl viewer-run` and ssh in a ConPTY. ConPTY drops every OSC from its
 input, the attach bridge's OSC 777 envelopes too, but passes an APC. The origin's attach client reads an envelope
