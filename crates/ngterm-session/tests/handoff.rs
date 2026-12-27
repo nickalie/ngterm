@@ -411,18 +411,11 @@ fn serve_here(namespace: &Namespace, config: ServerConfig) -> TestResult<JoinHan
     Ok(server)
 }
 
-/// A server of `pin` with a session on its alternate screen and a plain one hands both over to this build's binary.
-fn alternate_screen_crosses_from(pin: &str) -> TestResult {
-    let namespace = Namespace::new()?;
-    let old = serve_here(
-        &namespace,
-        ServerConfig {
-            pin: pin.to_owned(),
-            ..ServerConfig::default()
-        },
-    )?;
+/// The server of `namespace` with a session on its alternate screen and a plain one hands both over to this build's
+/// binary.
+fn alternate_screen_crosses(namespace: &Namespace) -> TestResult {
     for name in ["editor", "plain"] {
-        drop(Client::attach(&namespace, &looking(), name, Some(shell()))?);
+        drop(Client::attach(namespace, &looking(), name, Some(shell()))?);
         namespace.type_line(name, &numbered(80))?;
         namespace.wait_screen(name, "line80")?;
         namespace.print(name, PRINTED)?;
@@ -431,13 +424,8 @@ fn alternate_screen_crosses_from(pin: &str) -> TestResult {
     }
     namespace.print("editor", "\x1b[?1049h\x1b[2J\x1b[Hfull screen")?;
     let (sessions, pid) = namespace.sessions()?;
-    assert_eq!(pid, std::process::id());
 
     assert_eq!(namespace.hand_over(Path::new(exe()), build_id::built())?, Ok(()));
-    assert_eq!(
-        old.join().map_err(|_| "the old server panicked")??,
-        StopReason::HandedOver
-    );
 
     let (after, new) = namespace.sessions()?;
     assert_ne!(new, pid);
@@ -449,7 +437,7 @@ fn alternate_screen_crosses_from(pin: &str) -> TestResult {
         namespace.type_line(name, &support::tagged("after"))?;
         let screen = namespace.wait_screen(name, "got:after")?;
         for line in ["line1\n", "line40\n", "line80", PRINTED] {
-            assert!(screen.contains(line), "{name}, {pin}: {line:?} lost: {screen}");
+            assert!(screen.contains(line), "{name}: {line:?} lost: {screen}");
         }
         assert!(!screen.contains("full screen"), "{screen}");
     }
@@ -458,12 +446,26 @@ fn alternate_screen_crosses_from(pin: &str) -> TestResult {
 
 #[test]
 fn a_session_on_its_alternate_screen_crosses_to_another_libghostty_vt() -> TestResult {
-    alternate_screen_crosses_from("a pin no build reads")
+    let namespace = Namespace::new()?;
+    let old = serve_here(
+        &namespace,
+        ServerConfig {
+            pin: "a pin no build reads".to_owned(),
+            ..ServerConfig::default()
+        },
+    )?;
+    assert_eq!(namespace.sessions()?.1, std::process::id());
+    alternate_screen_crosses(&namespace)?;
+    assert_eq!(
+        old.join().map_err(|_| "the old server panicked")??,
+        StopReason::HandedOver
+    );
+    Ok(())
 }
 
 #[test]
 fn a_session_on_its_alternate_screen_crosses_to_the_same_libghostty_vt() -> TestResult {
-    alternate_screen_crosses_from(ngterm_ghostty_vt::PIN)
+    alternate_screen_crosses(&Namespace::new()?)
 }
 
 /// A replacement that fails after it took the sessions (the socket file it adopts is gone): the old server takes them

@@ -35,8 +35,9 @@ use windows_sys::Win32::System::IO::CancelIoEx;
 use windows_sys::Win32::System::JobObjects::IsProcessInJob;
 use windows_sys::Win32::System::Threading::{
     CREATE_BREAKAWAY_FROM_JOB, CREATE_NEW_PROCESS_GROUP, CREATE_SUSPENDED, CREATE_UNICODE_ENVIRONMENT, CreateProcessW,
-    DETACHED_PROCESS, GetExitCodeProcess, OpenProcess, PROCESS_INFORMATION, PROCESS_QUERY_LIMITED_INFORMATION,
-    PROCESS_SYNCHRONIZE, PROCESS_TERMINATE, ResumeThread, STARTUPINFOW, TerminateProcess, WaitForSingleObject,
+    DETACHED_PROCESS, GetExitCodeProcess, OpenProcess, PROCESS_DUP_HANDLE, PROCESS_INFORMATION,
+    PROCESS_QUERY_LIMITED_INFORMATION, PROCESS_SYNCHRONIZE, PROCESS_TERMINATE, ResumeThread, STARTUPINFOW,
+    TerminateProcess, WaitForSingleObject,
 };
 
 use super::{Breakaway, Exit, ServerCommand, SpawnPath, quote_windows_arg, start_in_job};
@@ -62,7 +63,7 @@ const ERROR_INVALID_PARAMETER: i32 = 87;
 pub(super) struct Process(Option<OwnedHandle>);
 
 impl Process {
-    /// The process handle, when one was had (`CreateProcessW`'s has every access, `PROCESS_DUP_HANDLE` among them).
+    /// The process handle, when one was had; it has `PROCESS_DUP_HANDLE`, which an update handoff's replacement needs.
     pub(super) fn handle(&self) -> Option<std::os::windows::io::BorrowedHandle<'_>> {
         self.0.as_ref().map(|handle| handle.as_handle())
     }
@@ -352,7 +353,7 @@ fn wmi_call(input: &CreateInput) -> io::Result<u32> {
 }
 
 fn open_process(pid: u32) -> io::Result<OwnedHandle> {
-    let access = PROCESS_SYNCHRONIZE | PROCESS_QUERY_LIMITED_INFORMATION | PROCESS_TERMINATE;
+    let access = PROCESS_SYNCHRONIZE | PROCESS_QUERY_LIMITED_INFORMATION | PROCESS_TERMINATE | PROCESS_DUP_HANDLE;
     // SAFETY: OpenProcess takes no pointers; a null result is checked before the handle is owned.
     let handle = unsafe { OpenProcess(access, 0, pid) };
     if handle.is_null() {
@@ -442,6 +443,7 @@ mod tests {
     use super::*;
     use crate::endpoint::Endpoint;
     use crate::protocol::{Control, Hello, Role, read_frame, write_control};
+    use crate::server::handoff::duplicate_into;
 
     /// Set in the child the WMI and `CreateProcessW` tests start (this test binary again): where to write what it got.
     const CAPTURE: &str = "AGLS_TEST_CAPTURE";
@@ -684,6 +686,26 @@ mod tests {
             thread::sleep(Duration::from_millis(50));
         };
         assert_eq!(exit, Exit::Status(status));
+    }
+
+    #[test]
+    fn a_wmi_start_takes_the_handles_a_handoff_passes() {
+        let mut child = std::process::Command::new("ping.exe")
+            .args(["-n", "600", "127.0.0.1"])
+            .stdin(std::process::Stdio::null())
+            .stdout(std::process::Stdio::null())
+            .spawn()
+            .unwrap();
+        let passed = track(child.id()).and_then(|process| {
+            let file = tempfile::tempfile()?;
+            let target = process
+                .handle()
+                .ok_or_else(|| io::Error::other("the child has no handle"))?;
+            duplicate_into(file.as_raw_handle(), target)
+        });
+        child.kill().unwrap();
+        child.wait().unwrap();
+        assert_ne!(passed.unwrap(), 0);
     }
 
     #[test]

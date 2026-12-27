@@ -384,7 +384,7 @@ fn process_image(process: RawHandle) -> io::Result<PathBuf> {
 }
 
 /// `handle` duplicated into the process `target`, with the same access; its value there.
-fn duplicate_into(handle: RawHandle, target: BorrowedHandle<'_>) -> io::Result<u64> {
+pub(crate) fn duplicate_into(handle: RawHandle, target: BorrowedHandle<'_>) -> io::Result<u64> {
     let mut out: HANDLE = std::ptr::null_mut();
     // SAFETY: GetCurrentProcess returns a pseudo-handle that needs no closing and is always valid.
     let current = unsafe { GetCurrentProcess() };

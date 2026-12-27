@@ -90,10 +90,10 @@ mod windows;
 #[cfg(windows)]
 use windows as sys;
 
-#[cfg(all(windows, test))]
-pub(crate) use windows::pass_in_this_process;
 #[cfg(windows)]
 pub use windows::{SupportMatrix, gate};
+#[cfg(all(windows, test))]
+pub(crate) use windows::{duplicate_into, pass_in_this_process};
 
 use std::collections::HashSet;
 use std::io::{self, Read, Write};
