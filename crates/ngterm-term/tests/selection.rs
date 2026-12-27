@@ -41,7 +41,30 @@ fn a_word_and_a_line_select_and_show_in_the_frame() -> TestResult {
     assert!(pane.select_line(GridPoint::viewport(3, 1))?);
     assert_eq!(raw(pane).as_deref(), Some("second line"));
     wait_frame(pane, |frame| {
-        frame.rows[0].selection().is_none() && frame.rows[1].selection() == Some((0, 10))
+        frame.rows[0].selection().is_none() && frame.rows[1].selection() == Some((0, SIZE.cols - 1))
+    });
+    Ok(())
+}
+
+#[test]
+fn a_line_keeps_its_indentation_and_a_blank_row_is_a_line() -> TestResult {
+    let fixture = spawn("printf '    let x = 1;\\r\\n\\r\\nend'; exec sleep 30")?;
+    let pane = &fixture.pane;
+    wait_text(pane, "end");
+    assert!(pane.select_line(GridPoint::viewport(6, 0))?);
+    assert_eq!(
+        pane.selection_text(SelectionText::Copy).as_deref(),
+        Some("    let x = 1;")
+    );
+
+    assert!(pane.select_line(GridPoint::viewport(6, 1))?);
+    let selected = pane.selection().map(|line| (line.start, line.end));
+    assert_eq!(
+        selected,
+        Some((GridPoint::screen(0, 1), GridPoint::screen(SIZE.cols - 1, 1)))
+    );
+    wait_frame(pane, |frame| {
+        frame.rows[0].selection().is_none() && frame.rows[1].selection() == Some((0, SIZE.cols - 1))
     });
     Ok(())
 }

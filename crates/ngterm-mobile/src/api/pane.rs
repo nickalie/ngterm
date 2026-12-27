@@ -867,7 +867,7 @@ impl Pane {
         Ok(self.slot.current()?.select_word(at.into())?)
     }
 
-    /// Selects the line at `at`, across soft wraps; false on a blank line.
+    /// Selects the whole line at `at`, across soft wraps, its indentation included; true on a blank row too.
     ///
     /// # Errors
     ///
