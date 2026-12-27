@@ -2,15 +2,21 @@
 //! (its tests `shape emoji modifier implies emoji presentation` and `shape emoji modifier without a color font`), in
 //! GPUI's Linux text system (GPUI patch 0003). `tests/fonts/make.py` writes the fonts.
 
-use gpui_kit::{Font, FontFallbacks, FontId, TestAppContext, TextRun, font, px};
+use std::sync::Arc;
+
+use gpui_kit::{Font, FontFallbacks, FontFeatures, FontId, LineLayout, TestAppContext, TextRun, font, px};
 
 use super::super::DEFAULT_FAMILY;
 use super::embedded_only;
 
 const TEXT: &[u8] = include_bytes!("../../../../tests/fonts/text.ttf");
 const COLOR: &[u8] = include_bytes!("../../../../tests/fonts/color.ttf");
+/// The color font in the format that GPUI does not draw (`COLR` version 1).
+const COLOR_V1: &[u8] = include_bytes!("../../../../tests/fonts/color-v1.ttf");
 /// The text font under a name cosmic-text does not fall back to by itself.
 const OTHER_TEXT: &[u8] = include_bytes!("../../../../tests/fonts/other-text.ttf");
+/// A condensed face of the same family.
+const CONDENSED_TEXT: &[u8] = include_bytes!("../../../../tests/fonts/condensed-text.ttf");
 const OTHER_TEXT_FAMILY: &str = "Emoji Test Text";
 const TEXT_FAMILY: &str = "Noto Sans Symbols2";
 
@@ -35,7 +41,7 @@ fn app(faces: &[&'static [u8]]) -> TestAppContext {
     cx
 }
 
-fn shape(cx: &mut TestAppContext, font: &Font, text: &str) -> Vec<Drawn> {
+fn layout(cx: &mut TestAppContext, font: &Font, text: &str) -> Arc<LineLayout> {
     let run = TextRun {
         len: text.len(),
         font: font.clone(),
@@ -45,8 +51,12 @@ fn shape(cx: &mut TestAppContext, font: &Font, text: &str) -> Vec<Drawn> {
         strikethrough: None,
     };
     let cx = cx.add_empty_window();
-    let line = cx.update(|window, _| window.text_system().layout_line(text, px(16.0), &[run], None));
-    line.runs
+    cx.update(|window, _| window.text_system().layout_line(text, px(16.0), &[run], None))
+}
+
+fn shape(cx: &mut TestAppContext, font: &Font, text: &str) -> Vec<Drawn> {
+    layout(cx, font, text)
+        .runs
         .iter()
         .flat_map(|run| {
             run.glyphs.iter().map(|glyph| Drawn {
@@ -115,6 +125,17 @@ fn with_no_color_font_the_text_font_draws_the_cluster() {
 }
 
 #[test]
+fn a_color_font_that_gpui_cannot_draw_leaves_the_cluster_to_the_text_font() {
+    let mut cx = app(&[COLOR_V1, TEXT]);
+    for (case, font) in text_font_first() {
+        for cluster in EMOJI {
+            let drawn = shape(&mut cx, &font, cluster);
+            assert!(drawn_as_text(&drawn), "{case}, {}: {drawn:?}", cluster.escape_unicode());
+        }
+    }
+}
+
+#[test]
 fn a_color_font_without_the_whole_cluster_leaves_it_to_the_configured_font() {
     let mut cx = app(&[TEXT, OTHER_TEXT, COLOR]);
     let font = with_fallback(OTHER_TEXT_FAMILY);
@@ -130,11 +151,13 @@ fn a_color_font_without_the_whole_cluster_leaves_it_to_the_configured_font() {
 
 #[test]
 fn a_cluster_that_asks_for_text_takes_the_text_font() {
-    // the color font is the configured one, or the only one that cosmic-text knows by name
-    let mut cx = app(&[COLOR, TEXT]);
-    for (case, font) in text_font_first() {
+    // the search in the system's fonts finds the other text font first
+    let mut cx = app(&[COLOR, TEXT, OTHER_TEXT]);
+    for font in [with_fallback(OTHER_TEXT_FAMILY), font(OTHER_TEXT_FAMILY)] {
+        let bare = shape(&mut cx, &font, "\u{2764}");
         let drawn = shape(&mut cx, &font, "\u{2764}\u{FE0E}");
-        assert!(drawn_as_text(&drawn), "{case}: {drawn:?}");
+        assert!(drawn_as_text(&drawn), "{drawn:?}");
+        assert_eq!(drawn[0].font, bare[0].font, "the configured font");
     }
     let mut cx = app(&[COLOR, OTHER_TEXT]);
     let drawn = shape(&mut cx, &font(DEFAULT_FAMILY), "\u{2764}\u{FE0E}");
@@ -142,6 +165,23 @@ fn a_cluster_that_asks_for_text_takes_the_text_font() {
     let mut cx = app(&[COLOR]);
     let drawn = shape(&mut cx, &font(DEFAULT_FAMILY), "\u{2764}\u{FE0E}");
     assert!(drawn_in_color(&drawn), "no text font: {drawn:?}");
+}
+
+#[test]
+fn a_text_font_of_the_system_keeps_the_width_and_the_features_of_the_run() {
+    let mut cx = app(&[CONDENSED_TEXT, OTHER_TEXT]);
+    let plain = font(DEFAULT_FAMILY);
+    let width = layout(&mut cx, &plain, "\u{2764}\u{FE0E}").width;
+    assert_eq!(width, px(16.0), "the face of normal width");
+
+    let featured = Font {
+        features: FontFeatures(Arc::new(vec![("ss01".into(), 1)])),
+        ..plain.clone()
+    };
+    let normal = shape(&mut cx, &plain, "\u{2764}\u{FE0E}");
+    let alternate = shape(&mut cx, &featured, "\u{2764}\u{FE0E}");
+    assert_eq!(alternate[0].font, normal[0].font);
+    assert_ne!(alternate[0].glyph, normal[0].glyph, "ss01 has another heart");
 }
 
 #[test]
