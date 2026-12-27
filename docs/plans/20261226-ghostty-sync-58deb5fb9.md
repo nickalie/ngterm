@@ -249,17 +249,17 @@ the line limit of the scrollback and the temporary file medium.
 **Size:** M
 **Phones:** yes, overlap with 2170 to 2183
 
-- [ ] The rule of Ghostty: `mouse-shift-capture = never` keeps Shift for the user, `always` gives it to the program.
+- [x] The rule of Ghostty: `mouse-shift-capture = never` keeps Shift for the user, `always` gives it to the program.
   With `false` and `true`, the program's last `CSI > Ps s` decides. With no request, the config value decides.
   `shift_capture()` in `mouse.rs` reads only the config now.
-- [ ] `GHOSTTY_TERMINAL_DATA_MOUSE_SHIFT_CAPTURE` gives `NO_VALUE` if the program did not ask: the wrapper gives an
+- [x] `GHOSTTY_TERMINAL_DATA_MOUSE_SHIFT_CAPTURE` gives `NO_VALUE` if the program did not ask: the wrapper gives an
   `Option<bool>`.
-- [ ] `shift_capture()` also decides about a link under mouse tracking (`mouseModsWithCapture`): the links follow the
+- [x] `shift_capture()` also decides about a link under mouse tracking (`mouseModsWithCapture`): the links follow the
   same rule. `test_link_mouse_capture.py` stays green.
-- [ ] The phones have no config key: they take the rule of `false`. Today they always keep Shift for the user.
-- [ ] Tests: the four values with no request, with `CSI > 0 s` and with `CSI > 1 s`; a Shift click under tracking on
+- [x] The phones have no config key: they take the rule of `false`. Today they always keep Shift for the user.
+- [x] Tests: the four values with no request, with `CSI > 0 s` and with `CSI > 1 s`; a Shift click under tracking on
   each phone, with and without the request.
-- [ ] Checks: unit tests of the crates; the Kotlin and Swift tests of the two input files; `test_mouse_reports.py`,
+- [x] Checks: unit tests of the crates; the Kotlin and Swift tests of the two input files; `test_mouse_reports.py`,
   `test_link_mouse_capture.py`.
 
 ### Task 4: The pointer shape follows the modifiers (f4686582e, #15318)
