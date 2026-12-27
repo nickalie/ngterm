@@ -1143,7 +1143,7 @@ LATE_JOB = """sh -c 'trap "until test -e ~/reported; do sleep 0.01; done; exit" 
 echo >~/started; while :; do sleep 0.01; done' &"""
 WAITS_FOR_THE_JOB = """
 zmodload zsh/zselect
-bye() { : >~/reported; while kill -0 $! 2>/dev/null; do zselect -t 1; done; echo >~/ended }
+bye() { : >~/reported; while (( $! )) && kill -0 $! 2>/dev/null; do zselect -t 1; done; echo >~/ended }
 zshexit_functions+=(bye)
 """
 
