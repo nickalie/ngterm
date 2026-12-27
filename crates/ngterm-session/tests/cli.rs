@@ -159,6 +159,50 @@ fn attach_round_trips_resizes_detaches_and_reattaches_to_its_snapshot() -> TestR
     Ok(())
 }
 
+/// Another terminal that attaches under a full-screen program paints that program first and never the screen under it,
+/// which it shows when the program ends.
+#[cfg(unix)]
+#[test]
+fn an_attach_under_a_full_screen_program_shows_the_screen_below_only_after_its_end() -> TestResult {
+    use ngterm_ghostty_vt::{FormatOptions, Mode, Region, Terminal};
+
+    let shown = |terminal: &mut Terminal| -> TestResult<String> {
+        let text = terminal.format(Region::Viewport, FormatOptions::default())?;
+        Ok(String::from_utf8(text.unwrap_or_default())?)
+    };
+    let namespace = Namespace::new()?;
+    let program = "i=1; while [ $i -le 60 ]; do echo below-$i; i=$((i+1)); done; \
+                   printf '\\033[?1049h\\033[H\\033[2Jfull screen'; read x; printf '\\033[?1049lafter'; read x";
+    let mut first = namespace.attach(&["full", "/bin/sh", "-c", program], &[], &Answers::basic())?;
+    first.expect("full screen");
+    first.write(b"\x1c")?;
+    assert_eq!(first.wait()?, 0);
+
+    let mut second = namespace.attach(&["full"], &[], &Answers::basic())?;
+    second.expect("full screen");
+    let mut terminal = Terminal::new(COLS, ROWS)?;
+    let attached = second.output();
+    for bytes in attached.chunks(7) {
+        terminal.vt_write(bytes);
+        if !terminal.mode(Mode::SYNC_OUTPUT) {
+            let painted = shown(&mut terminal)?;
+            assert!(!painted.contains("below"), "{painted:?}");
+        }
+    }
+    second.type_line("")?;
+    second.expect("after");
+    terminal.vt_write(&second.output()[attached.len()..]);
+    assert!(!terminal.alternate_screen());
+    let left = shown(&mut terminal)?;
+    assert!(
+        left.contains("below-60\nafter") && !left.contains("full screen"),
+        "{left:?}"
+    );
+    second.type_line("")?;
+    assert_eq!(second.wait()?, 0);
+    Ok(())
+}
+
 /// Both ways of leaving use the same cleanup; only a validated managed nonce keeps the terminal's output.
 #[test]
 fn managed_cleanup_preserves_output_on_detach_and_program_exit() -> TestResult {
