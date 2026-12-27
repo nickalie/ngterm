@@ -72,6 +72,7 @@ $aumidKey = "HKCU:\Software\Classes\AppUserModelId\$AppId"
 $schemeKey = 'HKCU:\Software\Classes\ngterm'
 # the ops of a verbose msiexec log that remove an installed file or shortcut
 $removalPattern = 'Executing op: (FileRemove|ShortcutRemove)\('
+$themeCount = [int] (Select-String -Path (Join-Path $PSScriptRoot '..\build\pins.env') -Pattern '^LIBGHOSTTY_VT_THEME_COUNT=(\d+)').Matches[0].Groups[1].Value
 $failures = 0
 
 function Check([string] $what, [bool] $ok) {
@@ -142,8 +143,10 @@ function Test-Installed([string] $msi, [bool] $versioned) {
     }
     $terminfo = @('x', '78') | Where-Object { Test-Path -PathType Leaf (Join-Path $root "share\terminfo\$_\xterm-ghostty") }
     Check 'the compiled xterm-ghostty is installed' (@($terminfo).Count -gt 0)
-    $themes = @(Get-ChildItem -File (Join-Path $root 'share\ghostty\themes') -ErrorAction SilentlyContinue).Count
-    Check "Ghostty's themes are installed ($themes)" ($themes -gt 700)
+    $themesDir = Join-Path $root 'share\ghostty\themes'
+    $themes = @(Get-ChildItem -File $themesDir -ErrorAction SilentlyContinue | Where-Object { -not $_.Name.StartsWith('.') }).Count
+    Check "Ghostty's $themeCount themes are installed (got $themes)" ($themes -eq $themeCount)
+    Check "the index of the themes' names is installed" (Test-Path -PathType Leaf (Join-Path $themesDir '.ngterm-theme-names'))
     Check 'no session build id is installed' (-not (Test-Path (Join-Path $root 'share\ngterm\session-BUILD')))
 
     # the release ngterm.exe is a GUI program, which PowerShell neither waits for nor reads from a pipe

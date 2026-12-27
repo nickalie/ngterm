@@ -183,7 +183,8 @@ the line limit of the scrollback and the temporary file medium.
   1.5.0, and what each resource gets from it:
   - terminfo: the same capabilities as v1.4.0, with the description `Ghostty terminal emulator`
   - themes: the package that `build.zig.zon` names there (1243 files). `Zenbones Light` is gone, 20 themes have new
-    colors
+    colors. 78 names are not portable as file names: these files get other names, and an index gives the real ones
+    (`name_themes_portably` in `scripts/lib/native.sh`, `crates/ngterm-core/src/theme_files.rs`)
   - shell integration: v1.4.0's scripts with the nushell fix for an unset `GHOSTTY_SHELL_FEATURES` (#15495)
   - config keys: also keys that no Ghostty app release has yet (`window-close-tab-focus`, since 1.5.0)
 - [x] The wrapper on the new C API, as the table lists. Keep the Rust API of `ngterm-ghostty-vt`.

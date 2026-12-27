@@ -11,7 +11,9 @@ use std::cmp::Ordering;
 use std::io;
 use std::path::Path;
 
+use crate::ghostty_config::validate;
 use crate::persist::AppSettings;
+use crate::theme_files::ThemeFiles;
 
 /// The catalog entry for ghostty's built-in colors (no `theme` line).
 pub const DEFAULT_TITLE: &str = "default ghostty";
@@ -52,17 +54,20 @@ impl ThemeCatalog {
         Self { names }
     }
 
-    /// The catalog of the theme files in `directory` (one file per theme); empty when it is absent or empty. Hidden
-    /// entries are skipped: the staged directory carries the build's resource manifest as a dotfile, which is no theme.
+    /// The catalog of the theme files in `directory` (one file per theme, [`ThemeFiles`] gives its name); empty when it
+    /// is absent or empty. Hidden entries are skipped: the staged directory carries the build's resource manifest and
+    /// the index of the names as dotfiles, which are no themes.
     #[must_use]
     pub fn in_directory(directory: &Path) -> Self {
         let Ok(entries) = std::fs::read_dir(directory) else {
             return Self::default();
         };
+        let files = ThemeFiles::of(directory);
         let names = entries
             .filter_map(Result::ok)
             .filter_map(|entry| entry.file_name().into_string().ok())
-            .filter(|name| !name.starts_with('.'))
+            .filter(|file| !file.starts_with('.'))
+            .map(|file| files.theme(&file).to_owned())
             .collect();
         Self::new(names)
     }
@@ -259,7 +264,7 @@ impl AppSettings {
             }
             (light, dark) => {
                 if let Some(single) = light.or(dark) {
-                    lines.push(format!("theme = {single}"));
+                    lines.push(single_theme_line(single));
                 }
             }
         }
@@ -284,6 +289,16 @@ impl AppSettings {
         };
         lines.push(format!("right-click-action = {right_click}"));
         lines
+    }
+}
+
+/// The line for one theme. Ghostty reads a value with a `:` or `=` in it as a `light:…,dark:…` pair only, so a name such
+/// as `Paper Crane: Midnight Ink` is written as both sides of one.
+fn single_theme_line(name: &str) -> String {
+    if validate::parse_theme(name).is_ok() {
+        format!("theme = {name}")
+    } else {
+        format!("theme = light:{name},dark:{name}")
     }
 }
 
@@ -341,6 +356,38 @@ mod tests {
         );
         assert!(ThemeCatalog::in_directory(Path::new("/no/such/dir")).names().is_empty());
         Ok(())
+    }
+
+    #[test]
+    fn a_theme_in_a_file_of_another_name_is_listed_by_its_own() -> io::Result<()> {
+        let dir = tempfile::tempdir()?;
+        for file in ["Monet ___ Nymph__as", "Nord"] {
+            std::fs::write(dir.path().join(file), "")?;
+        }
+        std::fs::write(
+            dir.path().join(crate::theme_files::NAMES_FILE),
+            "Monet ___ Nymph__as\tMonet — Nymphéas\n",
+        )?;
+        assert_eq!(
+            ThemeCatalog::in_directory(dir.path()).names(),
+            names(&["Monet — Nymphéas", "Nord"])
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn a_name_ghostty_reads_as_a_pair_is_written_as_one() {
+        let name = "Paper Crane: Midnight Ink";
+        let lines = settings(Some(name), None, None).ghostty_config_lines();
+        let value = lines.iter().find_map(|line| line.strip_prefix("theme = "));
+        assert_eq!(
+            value.map(validate::parse_theme),
+            Some(Ok(validate::ThemeName {
+                light: name.to_owned(),
+                dark: name.to_owned()
+            })),
+            "{lines:?}"
+        );
     }
 
     #[test]

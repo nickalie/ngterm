@@ -1940,6 +1940,56 @@ fn each_side_of_a_home_relative_theme_loads_its_file() -> TestResult {
     Ok(())
 }
 
+/// A bundled theme whose file has another name (`theme_files`) loads by its own name alone, and the user's directory
+/// still comes first.
+#[test]
+fn a_theme_in_a_file_of_another_name_loads_by_its_own() -> TestResult {
+    let user = tempfile::tempdir()?;
+    let bundled = tempfile::tempdir()?;
+    let file = write(&bundled.path().join("Monet ___ Nymph__as"), "background = #010203\n")?;
+    write(
+        &bundled.path().join(crate::theme_files::NAMES_FILE),
+        "Monet ___ Nymph__as\tMonet — Nymphéas\n",
+    )?;
+    let dirs = [user.path().to_path_buf(), bundled.path().to_path_buf()];
+    let named = |name: &str| finalize_with(None, &format!("theme = {name}\n"), false, &dirs);
+
+    let found = named("Monet — Nymphéas");
+    assert_eq!(found.diagnostics, []);
+    assert_eq!(found.theme_path.as_deref(), Some(file.as_path()));
+    assert_eq!(found.config.colors.background, Rgb::new(1, 2, 3));
+
+    let by_file = named("Monet ___ Nymph__as");
+    assert_eq!(by_file.theme_path, None);
+    assert_eq!(by_file.diagnostics.len(), dirs.len());
+
+    let own = write(&user.path().join("Monet — Nymphéas"), "background = #040506\n")?;
+    assert_eq!(named("Monet — Nymphéas").theme_path.as_deref(), Some(own.as_path()));
+    Ok(())
+}
+
+/// Windows permits no file with a `:` in its name: the user's directory has no such theme there, and the bundled one
+/// still loads.
+#[test]
+fn a_theme_whose_name_no_windows_file_can_have_loads() -> TestResult {
+    let user = tempfile::tempdir()?;
+    let bundled = tempfile::tempdir()?;
+    write(
+        &bundled.path().join("Paper Crane_ Midnight Ink"),
+        "background = #010203\n",
+    )?;
+    write(
+        &bundled.path().join(crate::theme_files::NAMES_FILE),
+        "Paper Crane_ Midnight Ink\tPaper Crane: Midnight Ink\n",
+    )?;
+    let dirs = [user.path().to_path_buf(), bundled.path().to_path_buf()];
+    let text = "theme = light:Paper Crane: Midnight Ink,dark:Paper Crane: Midnight Ink\n";
+    let found = finalize_with(None, text, true, &dirs);
+    assert_eq!(found.diagnostics, []);
+    assert_eq!(found.config.colors.background, Rgb::new(1, 2, 3));
+    Ok(())
+}
+
 /// Only a leading `~/` is the home (upstream's `onlyALeadingTildeSlashIsExpanded`,
 /// `relativePathOrEmptyHasNoCandidates`): `~` alone is a bare name looked up in the theme directories, and `~user/…`
 /// or any other relative path is refused.

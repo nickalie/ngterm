@@ -12,6 +12,7 @@ use std::path::{Component, Path, PathBuf};
 
 use super::LoadedConfig;
 use super::validate::{self, Accepted, ConfigPath, Kind};
+use crate::theme_files::ThemeFiles;
 
 /// The longest line libghostty reads: its line buffer is 4096 bytes, two of them taken by a `--` prefix. A longer
 /// line stops the file there, with only a log line.
@@ -310,8 +311,9 @@ pub fn theme_settings(path: &Path, text: &str) -> Vec<Setting> {
         .collect()
 }
 
-/// `theme.open`: an absolute theme path as is; else a bare name looked up in `dirs` in order. `Err` carries the
-/// diagnostics: one per directory tried when the name is found nowhere.
+/// `theme.open`: an absolute theme path as is; else a bare name looked up in `dirs` in order, each with its own index
+/// of file names ([`ThemeFiles`]). `Err` carries the diagnostics: one per directory tried when the name is found
+/// nowhere.
 ///
 /// # Errors
 ///
@@ -331,9 +333,11 @@ pub fn open_theme(theme: &str, dirs: &[PathBuf]) -> Result<(PathBuf, String), Ve
         ));
     }
     for dir in dirs {
-        let candidate = dir.join(theme);
+        let files = ThemeFiles::of(dir);
+        let Some(file) = files.file(theme) else { continue };
+        let candidate = dir.join(file);
         match std::fs::metadata(&candidate) {
-            Err(err) if err.kind() == io::ErrorKind::NotFound => {}
+            Err(err) if is_absent(&err) => {}
             Err(err) => return refuse(open_failure(theme, Some(&candidate), &err)),
             Ok(meta) => return read_theme(theme, &candidate, true, &meta),
         }
@@ -347,6 +351,12 @@ pub fn open_theme(theme: &str, dirs: &[PathBuf]) -> Result<(PathBuf, String), Ve
             ))
         })
         .collect())
+}
+
+/// Whether no file has the name asked for, a name that Windows permits no file (`Paper Crane: Midnight Ink`) included.
+fn is_absent(err: &io::Error) -> bool {
+    const ERROR_INVALID_NAME: i32 = 123;
+    err.kind() == io::ErrorKind::NotFound || (cfg!(windows) && err.raw_os_error() == Some(ERROR_INVALID_NAME))
 }
 
 /// A found theme file's text, `by_name` when a bare name was looked up to `path`. Anything but a regular file is refused

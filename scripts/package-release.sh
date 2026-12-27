@@ -71,6 +71,7 @@ done
   || die "staged version does not match $version"
 # the binary's own --build-identity: a third line names the e2e suite's feature, whose updater trusts a local feed
 [[ -z "$(tail -n +3 "$stage/share/ngterm/app-BUILD")" ]] || die "the staged ngterm is a test build, not a release"
+verify_portable_names "$stage" || die "a release holds portable file names only (scripts/lib/native.sh)"
 cp -R "$stage" "$work/stage"
 stage="$work/stage"
 # an install keeps no nanosecond mtime, so a staged id never matches: the session server reports its built id
@@ -119,6 +120,7 @@ case "$(host_os)" in
     python3 "$NATIVE_ROOT/scripts/check-linux-package.py" --prepare "$root"
     "$root/usr/bin/ngterm" --build-identity
     "$root/usr/bin/ngtermctl" --help >/dev/null
+    verify_portable_names "$root" || die "a release holds portable file names only (scripts/lib/native.sh)"
     echo linux-archive > "$root/usr/share/ngterm/update-format"
     tar -C "$work" -czf "$dist/ngterm-$version-linux-$arch.tar.gz" ngterm
     export PACKAGE_ROOT="$root" PACKAGE_VERSION="$version"

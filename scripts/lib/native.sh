@@ -410,8 +410,9 @@ prefix_key() {
 }
 
 # libghostty-vt's key hashes the LIBGHOSTTY_VT_ pins, build/patches/ghostty-vt/ and the prefix's layout: 2 is the
-# patched source tree ngterm-ghostty-vt-sys/build.rs builds (the prebuilt library before it had no layout line).
-GHOSTTY_VT_PREFIX_LAYOUT=2
+# patched source tree ngterm-ghostty-vt-sys/build.rs builds (the prebuilt library before it had no layout line), 3 the
+# same with portable file names for the themes (name_themes_portably).
+GHOSTTY_VT_PREFIX_LAYOUT=3
 ghostty_vt_prefix() {
   echo "$VENDOR_ROOT/ghostty-vt-$(prefix_key --layout "$GHOSTTY_VT_PREFIX_LAYOUT" LIBGHOSTTY_VT \
     "$NATIVE_ROOT/build/patches/ghostty-vt")"
@@ -629,16 +630,66 @@ ghostty_terminfo_entry() {
   return 1
 }
 
+# The index of the themes whose files have another name, in the themes directory (crates/ngterm-core/src/theme_files.rs
+# reads it): a line `FILE<tab>THEME` for each.
+THEME_NAMES_FILE=.ngterm-theme-names
+
+# Give each theme file of the directory THEMES a portable name (verify_portable_names) and write the index of the real
+# names: each byte that is not portable becomes a `_`, and a name that is taken gets one more.
+name_themes_portably() {
+  local LC_ALL=C themes="$1" path theme file
+  : >"$themes/$THEME_NAMES_FILE" || return 1
+  for path in "$themes"/*; do
+    theme="${path##*/}"
+    file="${theme//[! -~]/_}"
+    file="${file//[<>:\"\\|?*]/_}"
+    [[ "$file" != "$theme" ]] || continue
+    while [[ -e "$themes/$file" ]]; do
+      file="${file}_"
+    done
+    mv "$path" "$themes/$file" || return 1
+    printf '%s\t%s\n' "$file" "$theme" >>"$themes/$THEME_NAMES_FILE" || return 1
+  done
+}
+
+# The file of THEME in the directory THEMES, by its index.
+theme_file() {
+  local themes="$1" theme="$2" file name
+  while IFS=$'\t' read -r file name; do
+    if [[ "$name" == "$theme" ]]; then
+      echo "$themes/$file"
+      return 0
+    fi
+  done <"$themes/$THEME_NAMES_FILE"
+  echo "$themes/$theme"
+}
+
+# Fail when a file or directory below DIR has a name that is not portable: a character outside printable ASCII, one of
+# <>:"\|?*, or a space or dot at the end. The tar.exe of Windows, which every released ngterm runs on the .zip of its
+# update, stops at a name that the machine's code page lacks, and Windows permits no file with the others: Git Bash
+# writes them with characters outside ASCII.
+verify_portable_names() {
+  local LC_ALL=C path name status=0
+  while IFS= read -r -d '' path; do
+    name="${path##*/}"
+    if [[ "$name" == *[!\ -~]* || "$name" == *[\<\>:\"\\\|?*]* || "$name" == *[\ .] ]]; then
+      echo "the name of a packaged file is not portable: $path" >&2
+      status=1
+    fi
+  done < <(find "$1" -mindepth 1 -print0)
+  return "$status"
+}
+
 # Verify the Ghostty resources below SHARE: the ones
 # build-ghostty-vt.sh vendors at LIBGHOSTTY_VT_REV. The terminfo source (`ghostty.terminfo`) is there on every OS; the
 # compiled entry is required, and read back with infocmp, where `tic` exists (build-ghostty-vt.sh compiles it then).
 verify_ghostty_resources() {
-  local share="$1" ghostty themes terminfo theme_count theme file
+  local share="$1" ghostty themes terminfo theme_count theme file known
   ghostty="$share/ghostty"
   themes="$ghostty/themes"
   terminfo="$share/terminfo"
   for file in "$ghostty/shell-integration/bash/ghostty.bash" "$ghostty/shell-integration/zsh/ghostty-integration" \
-    "$themes/.ngterm-resource-manifest" "$terminfo/ghostty.terminfo"; do
+    "$themes/.ngterm-resource-manifest" "$themes/$THEME_NAMES_FILE" "$terminfo/ghostty.terminfo"; do
     [[ -s "$file" ]] || { echo "missing or empty Ghostty resource: $file" >&2; return 1; }
   done
   if command -v tic >/dev/null; then
@@ -652,13 +703,18 @@ verify_ghostty_resources() {
     echo "Ghostty resource provenance does not match the LIBGHOSTTY_VT_ pins in $PINS" >&2
     return 1
   }
-  theme_count="$(find "$themes" -maxdepth 1 -type f ! -name '.ngterm-resource-manifest' | wc -l)"
+  verify_portable_names "$themes" || return 1
+  theme_count="$(find "$themes" -maxdepth 1 -type f ! -name '.ngterm-resource-manifest' ! -name "$THEME_NAMES_FILE" | wc -l)"
   if ((theme_count != LIBGHOSTTY_VT_THEME_COUNT)); then
     echo "Ghostty theme catalog has $theme_count files; expected $LIBGHOSTTY_VT_THEME_COUNT" >&2
     return 1
   fi
+  while IFS=$'\t' read -r file theme; do
+    [[ -s "$themes/$file" && -n "$theme" ]] || { echo "the index of the Ghostty themes is wrong: $file" >&2; return 1; }
+  done <"$themes/$THEME_NAMES_FILE"
   for theme in "${LIBGHOSTTY_VT_KNOWN_THEMES[@]}"; do
-    [[ -s "$themes/$theme" ]] || { echo "missing or empty Ghostty theme: $themes/$theme" >&2; return 1; }
+    known="$(theme_file "$themes" "$theme")"
+    [[ -s "$known" ]] || { echo "missing or empty Ghostty theme: $known" >&2; return 1; }
   done
   if command -v tic >/dev/null; then
     infocmp -A "$terminfo" xterm-ghostty >/dev/null || {

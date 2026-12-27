@@ -24,7 +24,8 @@
 #   (`version-string=`, the tree's build.zig.zon version, so the build never asks git) and each patch with its sha256;
 # - the resources scripts/stage.sh stages, as Ghostty's own build installs them (src/build/GhosttyResources.zig):
 #   share/ghostty/shell-integration from the source, share/ghostty/themes from the theme package the revision's
-#   build.zig.zon declares (LIBGHOSTTY_VT_THEMES_*, its sha256 checked), and share/terminfo: the xterm-ghostty entry
+#   build.zig.zon declares (LIBGHOSTTY_VT_THEMES_*, its sha256 checked), each in a file with a portable name and those
+#   with another name in an index (name_themes_portably), and share/terminfo: the xterm-ghostty entry
 #   Ghostty's terminfo source (src/terminfo/ghostty.zig) encodes, as source (ghostty.terminfo) on every OS and compiled
 #   with `tic` where it exists (Linux, macOS, Git Bash on Windows; the last two write the hashed layout, 78/, which
 #   every reader takes beside x/).
@@ -279,6 +280,7 @@ fi
 sha256_matches "$LIBGHOSTTY_VT_THEMES_SHA256" "$BUILD_DIR/ghostty-themes.tgz" \
   || die "Ghostty theme package sha256 mismatch"
 tar -xzf "$BUILD_DIR/ghostty-themes.tgz" -C "$STAGE/share/ghostty/themes" --strip-components=1
+name_themes_portably "$STAGE/share/ghostty/themes" || die "cannot give the Ghostty themes portable file names"
 pin_lines LIBGHOSTTY_VT >"$STAGE/share/ghostty/themes/.ngterm-resource-manifest"
 
 # What Ghostty's build-data tool runs for `+terminfo` (src/main_build_data.zig), alone: the entry's encoder needs
