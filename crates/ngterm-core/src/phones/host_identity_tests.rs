@@ -1,4 +1,5 @@
-use std::sync::Mutex;
+use std::sync::{Mutex, mpsc};
+use std::thread;
 
 use super::*;
 use crate::paths::MapEnv;
@@ -307,7 +308,7 @@ fn no_listener_and_a_foreign_one_give_the_fingerprints_to_check_by_hand() {
 }
 
 #[test]
-fn a_listener_answers_with_a_key_of_any_type() {
+fn a_listener_with_an_rsa_key_alone_answers() {
     assert!(Host::scanning(&[RSA]).identity().answers("127.0.0.1", 22));
     assert!(!Host::new().identity().answers("127.0.0.1", 22));
 }
@@ -327,11 +328,86 @@ fn a_code_relies_on_a_fresh_scan_and_a_check_asks_the_listener_again() {
 
     for last in identity.scans.lock().unwrap().values() {
         let mut last = last.lock().unwrap();
-        let (at, _) = last.as_mut().unwrap();
-        *at = at.checked_sub(FRESH).unwrap();
+        let ended = &mut last.as_mut().unwrap().ended;
+        *ended = ended.checked_sub(FRESH).unwrap();
     }
     assert!(coded(22));
     assert_eq!(scans(), 4, "an old scan is not enough");
+}
+
+#[test]
+fn a_code_after_a_refusal_asks_the_listener_again() {
+    for shown in [&[][..], &[OTHER], &[RSA]] {
+        let (wrong, right) = (Host::scanning(shown), Host::scanning(&[ED25519]));
+        let before = wrong.identity();
+        let refused = before.pairing("box.local", 22, None);
+        assert!(matches!(refused, Pairing::Unconfirmed(..)), "{refused:?}");
+        let after = HostIdentity {
+            scans: Arc::clone(&before.scans),
+            ..right.identity()
+        };
+        assert_eq!(
+            after.pairing("box.local", 22, None),
+            code("box.local", 22, vec![ED25519_PRINT.to_owned()]),
+            "{shown:?}"
+        );
+    }
+}
+
+#[test]
+fn codes_that_wait_for_a_silent_address_share_its_scan() {
+    const CODES: usize = 3;
+    let host = Host::new();
+    let (silent, identity) = (host.identity(), host.identity());
+    let scans = Arc::clone(&identity.scans);
+    let identity = identity.running(move |argv| {
+        let last = Arc::clone(&scans.lock().unwrap()[&("box.local".to_owned(), 22)]);
+        let started = Instant::now();
+        // the map, this probe and each code hold it
+        while Arc::strong_count(&last) < CODES + 2 && started.elapsed() < Duration::from_secs(5) {
+            thread::sleep(Duration::from_millis(1));
+        }
+        (silent.run)(argv)
+    });
+    let refused = || matches!(identity.pairing("box.local", 22, None), Pairing::Unconfirmed(..));
+    thread::scope(|scope| {
+        for code in [(); CODES].map(|()| scope.spawn(refused)) {
+            assert!(code.join().unwrap());
+        }
+    });
+    assert_eq!(
+        host.calls(),
+        [
+            "ssh-keyscan -T 3 -t ed25519,ecdsa -p 22 box.local",
+            "ssh-keyscan -T 3 -t rsa -p 22 box.local"
+        ]
+    );
+}
+
+#[test]
+fn a_code_does_not_wait_for_the_scan_of_another_address() {
+    let host = Host::scanning(&[ED25519]);
+    let answering = host.identity();
+    let (slow, slow_started) = mpsc::channel();
+    let (quick, quick_started) = mpsc::channel();
+    let quick_started = Mutex::new(quick_started);
+    let limit = Duration::from_secs(5);
+    let identity = host.identity().running(move |argv| {
+        if argv.last()? == "slow.local" {
+            slow.send(()).ok()?;
+            quick_started.lock().unwrap().recv_timeout(limit).ok()?;
+        } else {
+            quick.send(()).ok()?;
+        }
+        (answering.run)(argv)
+    });
+    let coded = |address| matches!(identity.pairing(address, 22, None), Pairing::Code(_));
+    thread::scope(|scope| {
+        let waiting = scope.spawn(|| coded("slow.local"));
+        slow_started.recv_timeout(limit).unwrap();
+        assert!(coded("quick.local"));
+        assert!(waiting.join().unwrap(), "the other address had to wait");
+    });
 }
 
 #[test]

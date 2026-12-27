@@ -100,36 +100,29 @@ fn endpoint(address: &str, port: u16) -> Endpoint {
     }
 }
 
-/// The desk of `host` with an ssh-keyscan that connects once for each type, for a while; the most connections open at
-/// one time, and all of them.
-fn counting_connections(host: &Host) -> (PhoneDesk, Arc<[AtomicUsize; 3]>) {
-    let (answering, counts) = (host.desk.system.clone(), Arc::<[AtomicUsize; 3]>::default());
-    let counted = Arc::clone(&counts);
+/// The desk of `host` with a slow ssh-keyscan that connects once for each type, and the number of its connections.
+fn counting_connections(host: &Host) -> (PhoneDesk, Arc<AtomicUsize>) {
+    let (answering, connections) = (host.desk.system.clone(), Arc::<AtomicUsize>::default());
+    let counted = Arc::clone(&connections);
     let mut desk = host.desk.clone();
     desk.system = desk.system.running(move |argv| {
         let argv: Vec<&str> = argv.iter().map(String::as_str).collect();
         if argv[0] != "ssh-keyscan" {
             return answering.run(&argv);
         }
-        let [open, most, all] = &*counted;
         let types = argv.iter().position(|&word| word == "-t");
-        let connections = types.map_or(5, |at| argv[at + 1].split(',').count());
-        all.fetch_add(connections, Ordering::SeqCst);
-        most.fetch_max(
-            open.fetch_add(connections, Ordering::SeqCst) + connections,
-            Ordering::SeqCst,
-        );
+        let types = types.map_or(5, |at| argv[at + 1].split(',').count());
+        counted.fetch_add(types, Ordering::SeqCst);
         std::thread::sleep(Duration::from_millis(100));
-        open.fetch_sub(connections, Ordering::SeqCst);
         answering.run(&argv)
     });
-    (desk, counts)
+    (desk, connections)
 }
 
 #[test]
 fn quick_changes_of_the_address_open_few_connections_to_the_ssh_server() {
     let host = Host::new();
-    let (desk, counts) = counting_connections(&host);
+    let (desk, connections) = counting_connections(&host);
     let code = &|address: &str| {
         let issued = desk.invite(&PairingSshd::default(), &endpoint(address, 22), NOW);
         assert!(matches!(issued, Invitation::Issued(..)), "{issued:?}");
@@ -143,27 +136,26 @@ fn quick_changes_of_the_address_open_few_connections_to_the_ssh_server() {
         code("mac.local");
         code("box.tail.net");
     }
-    let [_, most, all] = &*counts;
-    assert_eq!(all.load(Ordering::SeqCst), 4, "one scan of two types for each address");
-    assert!(most.load(Ordering::SeqCst) <= 4);
+    let connections = connections.load(Ordering::SeqCst);
+    assert_eq!(connections, 4, "one scan of two types for each address");
 }
 
 #[test]
-fn a_check_that_finds_no_ssh_server_ends_the_codes_for_its_address() {
+fn a_check_that_finds_no_ssh_server_ends_the_codes_for_the_addresses_of_the_dialog() {
     let host = Host::new();
     let server = PairingSshd::default();
-    let loopback = endpoint("127.0.0.1", 22);
-    assert_eq!(host.desk.unanswered(&server), None);
+    let (addresses, port) = host.desk.endpoints(&server).unwrap();
+    let offered = endpoint(&addresses[0], port);
     assert!(matches!(
-        host.desk.invite(&server, &loopback, NOW),
+        host.desk.invite(&server, &offered, NOW),
         Invitation::Issued(..)
     ));
 
     host.listening.store(false, Ordering::SeqCst);
-    assert_eq!(host.desk.unanswered(&server), Some(loopback.clone()));
+    assert_eq!(host.desk.unanswered(&server), Some(endpoint("127.0.0.1", 22)));
     assert_eq!(
-        host.desk.invite(&server, &loopback, NOW),
-        Invitation::Refused("no ssh server answered at 127.0.0.1 port 22".to_owned())
+        host.desk.invite(&server, &offered, NOW),
+        Invitation::Refused("no ssh server answered at box.tail.net port 22".to_owned())
     );
 }
 

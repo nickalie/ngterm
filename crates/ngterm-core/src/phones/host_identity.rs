@@ -27,7 +27,7 @@ const PROGRAM_DATA: &str = "__PROGRAMDATA__";
 /// edits the user's own keys file.
 const FIXTURE: &str = "NGTERM_SSH_FIXTURE";
 const PROBE_DEADLINE: Duration = Duration::from_secs(5);
-/// How long a code can rely on the last scan. sshd shuts out an address after about 15 s worth of scans
+/// How long codes can use a scan that shows a key of this host. sshd shuts out an address after about 15 s worth of scans
 /// (`PerSourcePenalties`), at one second for each connection.
 const FRESH: Duration = Duration::from_secs(15);
 /// The key types a phone checks.
@@ -75,8 +75,14 @@ pub enum Pairing {
     Unconfirmed(Unconfirmed, Vec<String>),
 }
 
-/// The usable keys that a listener presented, and when.
-type Presented = Arc<Mutex<Option<(Instant, Vec<Vec<u8>>)>>>;
+/// A scan that ended, with the usable keys that the listener presented; no list when none answered.
+struct Scan {
+    ended: Instant,
+    keys: Option<Vec<Vec<u8>>>,
+}
+
+/// The last scan of an address and port, locked while the next one runs.
+type LastScan = Arc<Mutex<Option<Scan>>>;
 
 /// See the module docs.
 #[derive(Clone)]
@@ -94,8 +100,8 @@ pub struct HostIdentity {
     listened_only: bool,
     remedies: Remedies,
     run: Run,
-    /// The last scan of each address and port, shared by all clones.
-    scans: Arc<Mutex<HashMap<(String, u16), Presented>>>,
+    /// Shared by all clones.
+    scans: Arc<Mutex<HashMap<(String, u16), LastScan>>>,
 }
 
 /// Where the user pairs, so what a refusal tells them to do.
@@ -350,10 +356,16 @@ impl HostIdentity {
         self.home.join(path)
     }
 
-    /// Whether an ssh server at `address` and `port` presented a host key of any type.
+    /// Whether an ssh server at `address` and `port` presents an ed25519, ECDSA or RSA host key. If none does, codes for
+    /// each address on `port` ask the server again.
     #[must_use]
     pub fn answers(&self, address: &str, port: u16) -> bool {
-        self.scan(address, port, Duration::ZERO).is_some()
+        let answered = self.scan(address, port, |_| false).is_some();
+        if !answered {
+            let mut scans = self.scans.lock().unwrap_or_else(PoisonError::into_inner);
+            scans.retain(|(_, scanned), _| *scanned != port);
+        }
+        answered
     }
 
     /// The code for `address` and `port` when an ssh server there presents one of this host's ed25519 or ECDSA keys. The
@@ -361,7 +373,9 @@ impl HostIdentity {
     #[must_use]
     pub fn pairing(&self, address: &str, port: u16, config: Option<&Config>) -> Pairing {
         // the scan goes first: macOS writes the host key files on the first connection after Remote Login is on
-        let scanned = self.scan(address, port, FRESH);
+        let scanned = self.scan(address, port, |shown| {
+            self.host_keys(config).iter().any(|key| shown.contains(key))
+        });
         let keys = self.host_keys(config);
         let all = || keys.iter().map(|key| fingerprint(key)).collect();
         if keys.is_empty() {
@@ -414,30 +428,31 @@ impl HostIdentity {
             .collect()
     }
 
-    /// The usable keys the listener presented, at most `age` ago; `None` when nothing answered with a key of any type.
-    fn scan(&self, address: &str, port: u16, age: Duration) -> Option<Vec<Vec<u8>>> {
+    /// The usable keys the listener presented; `None` when nothing answered with an ed25519, ECDSA or RSA key. A kept
+    /// scan is used again if it is [`FRESH`] and its keys are `enough`, or if it ended after this call began.
+    fn scan(&self, address: &str, port: u16, enough: impl Fn(&[Vec<u8>]) -> bool) -> Option<Vec<Vec<u8>>> {
         if !is_dialable(address) {
             return None;
         }
+        let asked = Instant::now();
         let last = {
             let mut scans = self.scans.lock().unwrap_or_else(PoisonError::into_inner);
             Arc::clone(scans.entry((address.to_owned(), port)).or_default())
         };
-        // held for the scan, so that a second code for the address waits for its result
         let mut last = last.lock().unwrap_or_else(PoisonError::into_inner);
-        if let Some((at, keys)) = &*last
-            && at.elapsed() < age
+        if let Some(Scan { ended, keys }) = &*last
+            && (*ended > asked || (ended.elapsed() < FRESH && keys.as_deref().is_some_and(enough)))
         {
-            return Some(keys.clone());
+            return keys.clone();
         }
         // ssh-keyscan connects once for each type, and sshd refuses a client with many connections
         let keys = self
             .presented(address, port, "ed25519,ecdsa")
             .or_else(|| self.presented(address, port, "rsa"));
-        *last = keys
-            .clone()
-            .filter(|keys| !keys.is_empty())
-            .map(|keys| (Instant::now(), keys));
+        *last = Some(Scan {
+            ended: Instant::now(),
+            keys: keys.clone(),
+        });
         keys
     }
 
