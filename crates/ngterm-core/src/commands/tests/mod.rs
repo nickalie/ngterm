@@ -77,6 +77,7 @@ mod paste_hud;
 mod pdf_pages;
 mod pending_journal;
 mod phone_leads;
+mod phone_pages;
 mod pick;
 mod progress;
 mod progress_write;

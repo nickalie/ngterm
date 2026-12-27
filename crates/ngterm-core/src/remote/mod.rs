@@ -78,6 +78,7 @@ pub mod page_tunnel;
 pub mod pane_end;
 mod paste_hud;
 pub mod peer;
+mod phone_page;
 pub mod pick;
 pub mod presentation_link;
 mod progress;
@@ -122,7 +123,7 @@ pub(crate) use self::handoff::{
 use self::hub::{CloseReason, HubEvent, PresentationHub, PresentationSink, SubscriberId, Surface};
 pub use self::page::PAGE_CLAIM_WINDOW;
 pub(crate) use self::page::{
-    REMOTE_LOOPBACK, REMOTE_TOO_LARGE, RemotePageCommand, RemotePageOpen, VIEWER_GONE, open_remote_page, travels,
+    REMOTE_LOOPBACK, REMOTE_TOO_LARGE, RemotePageCommand, RemotePageOpen, VIEWER_GONE, open_remote_page,
 };
 use self::tree::{ProcessRemoteRunner, RemoteCommandResult, RemoteCommandRunner, RemoteWindowProjection};
 #[cfg(test)]
@@ -266,6 +267,7 @@ pub(crate) struct PresentationRuntime {
     pub(crate) failed_huds: HashMap<Uuid, u64>,
     /// The open-work passes due, and who gave work up without echoing offers.
     pub(crate) open_work: open_work::OpenWorkState,
+    page_refusals: phone_page::PageRefusals,
     /// The look the terminals here render; `None` for a headless origin, which draws none.
     terminal_look: Option<frames::PresentationAppearance>,
 }
@@ -291,6 +293,7 @@ impl Default for PresentationRuntime {
             paste_huds: paste_hud::PasteHuds::default(),
             failed_huds: HashMap::new(),
             open_work: open_work::OpenWorkState::default(),
+            page_refusals: phone_page::PageRefusals::new(),
             terminal_look: None,
         }
     }
@@ -1055,6 +1058,9 @@ impl Core {
             self.publish_state(session);
             self.publish_agents(session);
             // the origin's own lead roles and what its windows can show now may place work elsewhere
+            self.remote.open_work.schedule(session);
+        }
+        for session in self.sessions_with_homing_pages() {
             self.remote.open_work.schedule(session);
         }
         self.run_hub_events();

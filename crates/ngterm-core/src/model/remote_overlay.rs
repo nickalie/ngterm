@@ -9,9 +9,11 @@
 //!
 //! A page whose presenter, or whose channel's helper here or there (`page.detached`), went is parked rather than ended
 //! (an extension beyond upstream, whose presenter loss ends every page): its slot stays reserved and its outcome pending until a later presenter that
-//! speaks pages is handed it again, or it is closed here.
+//! speaks pages is handed it again, it goes back into its slot here ([`AppStore::mount_remote_page`]), or it is closed
+//! here.
 
 use std::borrow::Cow;
+use std::collections::HashMap;
 use std::time::Instant;
 
 use uuid::Uuid;
@@ -56,6 +58,33 @@ struct VisibilityRequest {
     seq: i64,
 }
 
+/// Where a page was before the viewer that holds it, or held it last, and what became of it there.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct PageHold {
+    /// The page left its slot here or a phone held it, so it goes back into that slot, also after a restart.
+    pub comes_home: bool,
+    /// The page was open before the viewer got it, and the viewer did not load it yet.
+    pub arriving: bool,
+    /// The phone that lost the page, got it again and did not load it since.
+    pub retried_on: Option<i64>,
+    /// The offer of the last copy that a phone lost: a close of that copy can arrive after the page was offered again.
+    pub withdrawn: Option<i64>,
+}
+
+impl PageHold {
+    fn handed_to(&mut self, owner: i64) {
+        if self.retried_on != Some(owner) {
+            self.arriving = true;
+            self.retried_on = None;
+        }
+    }
+
+    fn loaded(&mut self) {
+        self.arriving = false;
+        self.retried_on = None;
+    }
+}
+
 /// A page a reserved slot holds (upstream's `RemotePage`): the origin's record of what it opened, and what the
 /// presenter last reported it shows.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -71,7 +100,7 @@ pub struct RemotePage {
     /// The page's own `#rrggbb` background, sent again when it is handed to a later presenter.
     pub background_color: Option<String>,
     /// No presenter shows the page: it waits, its slot reserved and its outcome pending, for the next presenter that
-    /// speaks pages.
+    /// speaks pages or for its slot here ([`PageHold::comes_home`]).
     pub parked: bool,
     /// The number of the last hand-over, which no other hand-over has: it alone ties a report to the page, also after
     /// the page was parked. `None` for a viewer without `offer.id`.
@@ -81,6 +110,7 @@ pub struct RemotePage {
     /// The link grant the page was opened with (upstream's held request): each hand-on offers it again, so a presenter
     /// that follows links gets it back after one that did not.
     pub held_links: Option<MarkdownLinkGrant>,
+    pub hold: PageHold,
     requested: Option<VisibilityRequest>,
     last_seq: i64,
 }
@@ -99,6 +129,7 @@ impl RemotePage {
             parked: false,
             offer: None,
             image_pixels: None,
+            hold: PageHold::default(),
             requested: None,
             last_seq: 0,
         }
@@ -164,6 +195,9 @@ impl RemotePage {
     pub(crate) fn apply(&mut self, state: &PresentationPageState) -> bool {
         let was_hidden = self.hidden;
         self.overlay.load_state = state.load;
+        if state.load == crate::html::HtmlLoadState::Loaded {
+            self.hold.loaded();
+        }
         self.overlay.load_error.clone_from(&state.error);
         self.overlay.current = state.address.as_ref().map(|address| HtmlPageInfo {
             page: address.clone(),
@@ -192,6 +226,9 @@ impl RemotePage {
 pub struct RemoteOverlays {
     slots: Vec<RemoteOverlaySlot>,
     failures: [Option<String>; 3],
+    /// By page taken back here, its last command number, so a page offered out again never reuses a number that a late
+    /// result of its earlier copy names (upstream's `seqFloors`).
+    seq_floors: HashMap<String, i64>,
 }
 
 /// The failure index of a slot: the session-wide one, then the panes.
@@ -265,8 +302,11 @@ impl RemoteOverlays {
         }
     }
 
-    pub(crate) fn reserve(&mut self, slot: RemoteOverlaySlot) {
+    pub(crate) fn reserve(&mut self, mut slot: RemoteOverlaySlot) {
         self.failures[failure_index(slot.pane)] = None;
+        if let (Some(page), Some(floor)) = (&mut slot.page, self.seq_floors.remove(&slot.job)) {
+            page.last_seq = floor;
+        }
         self.slots.push(slot);
     }
 
@@ -695,6 +735,64 @@ impl AppStore {
         parked
     }
 
+    /// Parks the page under `job`, which comes home, for any viewer, also for the one that shows it now; whether it was
+    /// shown. `lost`: that viewer lost its connection.
+    pub(crate) fn release_remote_page(&mut self, session: Uuid, job: &str, lost: bool) -> bool {
+        let parked = self.park_remote_page(session, job);
+        if parked && let Some(found) = self.session_mut(session) {
+            let owner = found.remote_overlays.slot_of_job(job).map(|slot| slot.owner);
+            found.remote_overlays.offer(job, 0, false);
+            found.remote_overlays.update_page(job, |page| {
+                page.hold.comes_home = true;
+                page.hold.retried_on = owner.filter(|_| lost);
+                if lost {
+                    page.hold.withdrawn = page.offer;
+                }
+            });
+        }
+        parked
+    }
+
+    /// Moves the page of `slot` ([`super::page_snapshot::own_page_slots`]) from `session`'s own slot into this one.
+    pub(crate) fn park_own_page(&mut self, session: Uuid, slot: RemoteOverlaySlot) {
+        if let Some(found) = self.session_mut(session) {
+            super::page_snapshot::park_own_page(found, slot);
+            self.schedule_tree_changed();
+        }
+    }
+
+    /// Moves the page under `job` into its slot of this machine's, which must be free, to load there anew (upstream's
+    /// `mountRemotePageHere`); false when it cannot open there, and the page stays reserved.
+    pub(crate) fn mount_remote_page(&mut self, session: Uuid, job: &str) -> bool {
+        let Some((slot, page)) = self
+            .session(session)
+            .and_then(|found| found.remote_overlays.slot_of_job(job))
+            .and_then(|slot| Some((slot.clone(), slot.page.clone()?)))
+        else {
+            return false;
+        };
+        let mut overlay = page.as_opened().into_owned();
+        overlay.load_state = crate::html::HtmlLoadState::Loading;
+        overlay.load_error = None;
+        overlay.current = None;
+        let size = super::OverlaySize {
+            percent: slot.size_percent,
+            points: slot.points,
+        };
+        let opened = self.open_html_overlay_sized(session, slot.pane, overlay, size, page.background_color.clone());
+        if opened.is_err() {
+            return false;
+        }
+        self.end_remote_page(session, job);
+        if let Some(found) = self.session_mut(session) {
+            found.remote_overlays.seq_floors.insert(job.to_owned(), page.last_seq);
+            if page.effective_hidden() {
+                found.set_overlay_hidden(true, slot.pane);
+            }
+        }
+        true
+    }
+
     /// Hands the parked page under `job` to viewer `owner` under a fresh claim `token`; `None`
     /// when no parked page is held there, else what follows its request.
     pub(crate) fn hand_on_remote_page(
@@ -712,7 +810,9 @@ impl AppStore {
             .iter_mut()
             .find(|slot| slot.job == job && slot.page.as_ref().is_some_and(|page| page.parked))?;
         slot.owner = owner;
-        let handed = match slot.page.as_mut()?.hand_on(token, claim_deadline) {
+        let page = slot.page.as_mut()?;
+        page.hold.handed_to(owner);
+        let handed = match page.hand_on(token, claim_deadline) {
             Some(seq) => HandedOn::Hidden(seq),
             None => HandedOn::Shown,
         };
@@ -721,16 +821,18 @@ impl AppStore {
     }
 
     /// Sets the link grant and navigation of the page under `job` to those of `presented`, the page as its next holder
-    /// is handed it under `offer`, so its channel serves it as that holder shows it.
+    /// is handed it under `offer`, so its channel serves it as that holder shows it. A page `on_phone` comes home.
     pub(crate) fn present_remote_page(
         &mut self,
         session: Uuid,
         job: &str,
         presented: &HtmlOverlay,
         offer: Option<i64>,
+        on_phone: bool,
     ) {
         let present = |page: &mut RemotePage| {
             page.offer = offer;
+            page.hold.comes_home |= on_phone;
             page.overlay.markdown_links.clone_from(&presented.markdown_links);
             page.overlay.flags.navigation = presented.flags.navigation;
         };

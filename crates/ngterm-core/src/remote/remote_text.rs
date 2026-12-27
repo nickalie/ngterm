@@ -7,8 +7,8 @@
 //! numbered `page.command` and wait for its `page.result`, at most [`PresentationPageResult::DEADLINE`]. The presenter
 //! runs each as the local command and answers with the page's text state, which is mirrored into the page's record here
 //! before the caller gets the reply, so a `tree` read right after it already shows the change. A presenter that does
-//! not list the kind is sent nothing, and the local path's refusals answer. A page that ends, parks or goes to another
-//! presenter while an action waits answers [`super::page::VIEWER_GONE`].
+//! not list the kind is sent nothing, and the local path's refusals answer. A page that ends, parks or is handed over
+//! again, also to the same presenter, while an action waits answers [`super::page::VIEWER_GONE`].
 //!
 //! The presenter's `page.state` reports carry the same text state ([`mirror`]): a change of a log's following, the
 //! search query, the wrap or the expand emits `tree.changed`, the counts alone never do.
@@ -28,7 +28,7 @@ use crate::Core;
 use crate::commands::ToggleMode;
 use crate::html::text_page::{self, TextFiles, TextSearch};
 use crate::html::{HtmlOverlay, HtmlSource, ReplicaContent};
-use crate::model::OverlayPane;
+use crate::model::{OverlayPane, RemotePage};
 
 /// Upstream's `OverlayResultError.presenterSilent`.
 pub(crate) const PRESENTER_SILENT: &str = "presenter did not answer";
@@ -166,14 +166,12 @@ pub(crate) enum RemoteTextOutcome {
     Failed(&'static str),
 }
 
-/// One text action waiting for its result: the page's id on the wire, the command's number, the generation of the
-/// presenter it went to, and when it stops waiting.
+/// One text action waiting for its result: the page's id on the wire, the command's number, and when it stops waiting.
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub(crate) struct RemoteTextWait {
     job: String,
     seq: i64,
     session: Uuid,
-    owner: i64,
     deadline: Instant,
 }
 
@@ -186,9 +184,18 @@ pub(crate) enum RemoteTextPoll {
     Pending,
 }
 
-/// The results of the text actions in flight, `None` until the presenter answers.
+/// The text actions in flight, by the page's id on the wire and the command's number.
 #[derive(Debug, Default)]
-pub(crate) struct TextWaits(HashMap<(String, i64), Option<PresentationPageResult>>);
+pub(crate) struct TextWaits(HashMap<(String, i64), SentTextAction>);
+
+/// A text action sent to one copy of a page: each hand-over makes a new copy, which never got the command.
+#[derive(Debug)]
+struct SentTextAction {
+    /// The claim token of that copy's hand-over.
+    token: String,
+    /// `None` until that copy answers.
+    result: Option<PresentationPageResult>,
+}
 
 /// The text state of `page`, a text page here or shown here for another machine (upstream's `textState`); `None` for
 /// any other page.
@@ -290,10 +297,10 @@ impl Core {
         pane: Option<OverlayPane>,
         action: &TextPageAction,
     ) -> RemoteTextOutcome {
-        let Some(slot) = self
+        let Some((slot, held)) = self
             .presented_session(session)
             .and_then(|found| found.remote_overlays().slot(pane))
-            .filter(|slot| slot.page.is_some())
+            .and_then(|slot| slot.page.as_ref().map(|page| (slot, page)))
         else {
             return RemoteTextOutcome::Local;
         };
@@ -309,6 +316,7 @@ impl Core {
         }
         let job = slot.job.clone();
         let owner = slot.owner;
+        let token = held.token.clone();
         let Some(seq) = self
             .library_mut()
             .store_for_session_mut(session)
@@ -317,12 +325,14 @@ impl Core {
             return RemoteTextOutcome::Local;
         };
         // registered before the send, which can drop a stalled presenter and end the page at once
-        self.remote.text_waits.0.insert((job.clone(), seq), None);
+        self.remote
+            .text_waits
+            .0
+            .insert((job.clone(), seq), SentTextAction { token, result: None });
         let wait = RemoteTextWait {
             job,
             seq,
             session,
-            owner,
             deadline: self.remote_now() + PresentationPageResult::DEADLINE,
         };
         let command = action.command(wait.job.clone(), seq);
@@ -333,11 +343,12 @@ impl Core {
         RemoteTextOutcome::Waiting(wait)
     }
 
-    /// What `wait` found: the presenter's answer, the page gone (ended, parked or handed to another presenter), its
+    /// What `wait` found: the presenter's answer, the page gone (ended, parked or handed over again), its
     /// wall-time deadline passed, or nothing yet. Every answer but the last drops the wait.
     pub(crate) fn remote_text_poll(&mut self, wait: &RemoteTextWait) -> RemoteTextPoll {
         let key = (wait.job.clone(), wait.seq);
-        if let Some(Some(result)) = self.remote.text_waits.0.get(&key) {
+        let sent = self.remote.text_waits.0.get(&key);
+        if let Some(result) = sent.and_then(|sent| sent.result.as_ref()) {
             let answer = if result.ok {
                 Ok(result.text.clone())
             } else {
@@ -346,7 +357,8 @@ impl Core {
             self.remote.text_waits.0.remove(&key);
             return RemoteTextPoll::Answered(answer);
         }
-        let failure = if !self.text_wait_held(wait) {
+        let shown = self.shown_copy(wait.session, &wait.job).map(|page| &page.token);
+        let failure = if shown.is_none() || shown != sent.map(|sent| &sent.token) {
             VIEWER_GONE
         } else if self.remote_now() >= wait.deadline {
             PRESENTER_SILENT
@@ -357,25 +369,22 @@ impl Core {
         RemoteTextPoll::Failed(failure)
     }
 
-    /// Whether the page `wait` acts on is still shown by the presenter the action went to; a takeover or reattach hands
-    /// the page to a new generation that never got the command.
-    fn text_wait_held(&self, wait: &RemoteTextWait) -> bool {
-        self.presented_session(wait.session)
-            .and_then(|found| found.remote_overlays().slot_of_job(&wait.job))
-            .is_some_and(|slot| slot.owner == wait.owner && self.page_shown_by_owner(slot))
+    /// The page under `job` while a connected presenter shows it.
+    fn shown_copy(&self, session: Uuid, job: &str) -> Option<&RemotePage> {
+        self.presented_session(session)
+            .and_then(|found| found.remote_overlays().slot_of_job(job))
+            .filter(|slot| self.page_shown_by_owner(slot))
+            .and_then(|slot| slot.page.as_ref())
     }
 
     /// Applies the state a presenter's result carries, then hands the result to the action waiting for it (upstream's
-    /// `receiveRemoteTextResult`). A result from a presenter that no longer holds the page is dropped, and the state of
-    /// an earlier hand-over is not mirrored.
+    /// `receiveRemoteTextResult`). A result from a presenter that no longer holds the page is dropped, the state of an
+    /// earlier hand-over is not mirrored, and an action that went to an earlier copy is not answered.
     pub(super) fn receive_remote_text_result(&mut self, session: Uuid, result: &PresentationPageResult) {
-        let held = self
-            .presented_session(session)
-            .and_then(|found| found.remote_overlays().slot_of_job(&result.page))
-            .filter(|slot| self.page_shown_by_owner(slot));
-        let Some(page) = held.and_then(|slot| slot.page.as_ref()) else {
+        let Some(page) = self.shown_copy(session, &result.page) else {
             return;
         };
+        let token = page.token.clone();
         let current = result.offer.is_none() || result.offer == page.offer;
         if current
             && let Some(state) = &result.state
@@ -383,8 +392,15 @@ impl Core {
         {
             store.mirror_remote_text(session, &result.page, state);
         }
-        if let Some(waiting) = self.remote.text_waits.0.get_mut(&(result.page.clone(), result.seq)) {
-            *waiting = Some(result.clone());
+        let key = (result.page.clone(), result.seq);
+        if let Some(sent) = self
+            .remote
+            .text_waits
+            .0
+            .get_mut(&key)
+            .filter(|sent| sent.token == token)
+        {
+            sent.result = Some(result.clone());
         }
     }
 }

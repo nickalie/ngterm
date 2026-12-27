@@ -1,6 +1,8 @@
 //! Pages handed to the viewer presenting a session, on the origin (upstream's `AppStore+RemotePage.swift` and the page
 //! arms of `ControlServer+SessionActions.swift`).
 //!
+//! A phone has rules of its own ([`super::phone_page`]).
+//!
 //! A page opened on a session another machine presents goes to that machine under the program overlay placement rule
 //! (always on a headless origin, which has no local page surface):
 //! the slot is reserved here (a [`RemotePage`] in its [`RemoteOverlaySlot`]), the page's outcome is registered pending
@@ -17,7 +19,7 @@
 //!
 //! "The presenter" here is the viewer a page goes to ([`Core::page_recipient`]): the viewer leading its pane, or for a
 //! forwarded click the viewer that clicked, else the viewer showing the session's pages ([`super::hub::Surface::Pages`]):
-//! the presenter, or when it shows no pages (a phone), a viewer beside it that does (this build's extension). That
+//! the presenter, or when it lists no page kinds, a viewer beside it that does (this build's extension). That
 //! viewer owns the page: its commands go to it and only its reports count.
 //!
 //! The presenter's loss, its page channel's helper going, an unclaimed channel page's claim window passing and the
@@ -126,32 +128,57 @@ pub(crate) fn presentation_source(
     }
 }
 
-/// Whether a page of `source` can be handed to a presenter at all: every page this machine opened, never a replica or an
-/// unreadable page (an image once its size is probed).
-pub(crate) fn travels(source: &HtmlSource) -> bool {
-    !matches!(source, HtmlSource::Replica { .. } | HtmlSource::Unreadable { .. })
-}
-
 /// Whether viewer `owner` builds a page of `source`: a content page needs [`PAGE_CONTENT_KIND`] in its hello, a clicked
 /// document [`PAGE_DOCUMENT_KIND`] and a PDF file [`PAGE_PDF_KIND`] too, since an older viewer fails its whole stream on
 /// a source it cannot decode (upstream's guards in `openRemotePage`); a log page also needs [`PAGE_TEXT_KIND`], as an
 /// older viewer would show it as a static page, and a page that accepts files [`PAGE_ACCEPT_KIND`] (upstream's
 /// `presenterShows`).
-fn presenter_builds(core: &Core, owner: i64, source: &PresentationPageSource, page: &HtmlOverlay) -> bool {
+pub(super) fn presenter_builds(core: &Core, owner: i64, needs: PageNeeds<'_>) -> bool {
     let hub = &core.remote.hub;
-    if page.flags.accept_files && !hub.supports(PAGE_ACCEPT_KIND, owner) {
+    if needs.accepts && !hub.supports(PAGE_ACCEPT_KIND, owner) {
         return false;
     }
-    if source.is_content() && !hub.supports(PAGE_CONTENT_KIND, owner) {
+    let content = !matches!(needs.source, HtmlSource::File { .. } | HtmlSource::Url(_));
+    if content && !hub.supports(PAGE_CONTENT_KIND, owner) {
         return false;
     }
-    if page.text_log.is_some() && !hub.supports(PAGE_TEXT_KIND, owner) {
+    if needs.log && !hub.supports(PAGE_TEXT_KIND, owner) {
         return false;
     }
-    match source {
-        PresentationPageSource::Document { .. } => hub.supports(PAGE_DOCUMENT_KIND, owner),
-        PresentationPageSource::Pdf { .. } => hub.supports(PAGE_PDF_KIND, owner),
+    match needs.source {
+        HtmlSource::Document { .. } => hub.supports(PAGE_DOCUMENT_KIND, owner),
+        HtmlSource::Pdf { .. } => hub.supports(PAGE_PDF_KIND, owner),
         _ => true,
+    }
+}
+
+/// What a page asks of the viewer that shows it (upstream's `RemotePageNeeds`).
+#[derive(Debug, Clone, Copy)]
+pub(crate) struct PageNeeds<'a> {
+    pub(super) source: &'a HtmlSource,
+    /// The page, when it is open already.
+    pub(super) opened: Option<Uuid>,
+    log: bool,
+    accepts: bool,
+}
+
+impl<'a> PageNeeds<'a> {
+    pub(super) fn of(page: &'a HtmlOverlay) -> Self {
+        Self {
+            source: &page.source,
+            opened: Some(page.id),
+            log: page.text_log.is_some(),
+            accepts: page.flags.accept_files,
+        }
+    }
+
+    fn of_opening(opening: &'a PageOpening) -> Self {
+        Self {
+            source: &opening.source,
+            opened: None,
+            log: opening.text_log.is_some(),
+            accepts: opening.flags.accept_files,
+        }
     }
 }
 
@@ -160,7 +187,7 @@ fn presenter_builds(core: &Core, owner: i64, source: &PresentationPageSource, pa
 /// # Errors
 ///
 /// [`RemotePageOpen::PaneMissing`] for a split pane the session does not have.
-fn slot_identity(session: &Session, pane: Option<OverlayPane>) -> Result<Option<Uuid>, RemotePageOpen> {
+pub(super) fn slot_identity(session: &Session, pane: Option<OverlayPane>) -> Result<Option<Uuid>, RemotePageOpen> {
     match pane {
         None => Ok(None),
         Some(OverlayPane::Left) => Ok(Some(session.pane_identity)),
@@ -200,6 +227,25 @@ fn page_request(
         offer: None,
         accept_files: flags.accept_files.then_some(true),
     }
+}
+
+/// Whether the page in `slot`, parked or about to be, can be handed on now: its pane is laid out, and no page reserved
+/// before it waits. The viewer stacks a pane page over the session-wide page open when it arrives and `page.request`
+/// carries no stacking of its own. So while a pane page waits for its pane, the session-wide page reserved after it
+/// waits too, and so does every page reserved after that one.
+pub(super) fn page_ready(session: &Session, slot: &RemoteOverlaySlot) -> bool {
+    let laid = |slot: &RemoteOverlaySlot| slot.pane.is_none_or(|pane| session.renders_overlay_pane(pane));
+    let mut pane_waits = false;
+    let slots = session.remote_overlays().slots().iter();
+    for before in slots.take_while(|before| before.job != slot.job) {
+        if before.page.as_ref().is_some_and(|page| page.parked) {
+            pane_waits |= !laid(before);
+            if pane_waits && before.pane.is_none() {
+                return false;
+            }
+        }
+    }
+    laid(slot) && !(pane_waits && slot.pane.is_none())
 }
 
 fn hide_command(page: String, seq: i64) -> PresentationPageCommand {
@@ -250,14 +296,15 @@ fn page_owner(core: &Core, found: &Session, identity: Option<Uuid>, opening: &Pa
     if !core.presents_remotely(found, identity) {
         return None;
     }
-    opening
-        .forwarded_to
-        .or_else(|| core.surface_recipient(Surface::Pages, found, identity))
+    opening.forwarded_to.or_else(|| {
+        let pane = identity.unwrap_or(found.pane_identity);
+        core.page_route(found.id(), pane, PageNeeds::of_opening(opening))
+    })
 }
 
 /// Hands `overlay` to the viewer leading its pane under the program overlay placement rule, or for a forwarded click to
 /// the viewer that clicked (upstream's `openRemotePage`): it reserves the slot, registers the page's outcome pending
-/// and asks that viewer to show it.
+/// and asks that viewer to show it. A headless origin parks a page that the phone with the route cannot show.
 /// Nothing is mounted here. The request is encoded before anything changes, as a frame over the cap would fail the
 /// offer and drop the presenter with every page it shows.
 pub(crate) fn open_remote_page(
@@ -282,32 +329,27 @@ pub(crate) fn open_remote_page(
         Ok(identity) => identity,
         Err(refusal) => return refusal,
     };
-    let Some(owner) = page_owner(core, found, identity, opening) else {
+    let owner = page_owner(core, found, identity, opening);
+    if owner.is_none() && !core.holds_new_page(found, identity) {
         return RemotePageOpen::Local;
-    };
-    if let Some(refusal) = presenter_refusal(core, owner, &source, overlay) {
+    }
+    if let Some(refusal) = owner.and_then(|owner| presenter_refusal(core, owner, overlay)) {
         return refusal;
     }
     let held_links = overlay.markdown_links.clone();
-    let overlay = as_presented(core, owner, overlay);
+    let overlay = owner.map_or(Cow::Borrowed(overlay), |owner| as_presented(core, owner, overlay));
     let token = uuid_string(Uuid::new_v4());
     let size = page_size(opening);
-    // the presenter sizes an unsized picture itself, as a floating panel at the base percent, so the slot records that
-    // percent: the tree then reads it floating and a point resize has a percent to keep
     let presenter_sized = presenter_fits(&source, slot, size.percent);
-    let reserved_percent = if presenter_sized {
-        Some(BASE_PERCENT)
-    } else {
-        size.percent
-    };
     let channel = source.uses_channel();
     let sent = OverlaySize {
-        points: core.presentable_points(owner, size.points),
+        points: owner.map_or(size.points, |owner| core.presentable_points(owner, size.points)),
         ..size
     };
     let hud = found.overlay.hud_active();
     let mut request = page_request(&overlay, opening, source, identity, token.clone(), sent);
-    let offer = core.remote.hub.new_offer(owner);
+    let on_phone = owner.is_some_and(|owner| core.is_phone(owner));
+    let offer = owner.and_then(|owner| core.remote.hub.new_offer(owner));
     request.offer = offer;
     let request = Body::PageRequest(request);
     if !fits_one_frame(&request) {
@@ -328,44 +370,59 @@ pub(crate) fn open_remote_page(
     reserved.image_pixels = opening.image_pixels;
     reserved.held_links = held_links;
     reserved.offer = offer;
+    reserved.parked = owner.is_none();
+    reserved.hold.comes_home = on_phone;
     store.reserve_remote_overlay(
         session,
-        RemoteOverlaySlot {
-            points: size.points,
-            job: uuid_string(page),
-            pane: slot,
-            owner,
-            size_percent: reserved_percent,
-            wait: false,
-            ended: false,
-            page: Some(reserved),
-            presenter_sized,
-            request: None,
-        },
+        opened_slot(reserved, slot, owner.unwrap_or_default(), size, presenter_sized),
     );
     core.register_viewer_page_outcome(page);
-    core.remote.hub.send_to_owner(request, owner);
-    core.arm_page_claim_expiry(channel);
+    if let Some(owner) = owner {
+        core.remote.hub.send_to_owner(request, owner);
+        core.arm_page_claim_expiry(channel);
+    }
     core.run_hub_events();
     RemotePageOpen::Opened
 }
 
-/// Why viewer `owner` cannot be handed a page of `source`: it lacks the page kinds or the kind this page needs, or the
-/// page is a loopback URL it cannot reach.
-fn presenter_refusal(
-    core: &Core,
+/// The slot of a page just opened. The presenter sizes an unsized picture itself, as a floating panel at the base
+/// percent, so the slot records that percent: the tree then reads it floating and a point resize has a percent to keep.
+fn opened_slot(
+    opened: RemotePage,
+    pane: Option<OverlayPane>,
     owner: i64,
-    source: &PresentationPageSource,
-    page: &HtmlOverlay,
-) -> Option<RemotePageOpen> {
-    if !shows_pages(core, owner) || !presenter_builds(core, owner, source, page) {
+    size: OverlaySize,
+    presenter_sized: bool,
+) -> RemoteOverlaySlot {
+    RemoteOverlaySlot {
+        points: size.points,
+        job: uuid_string(opened.overlay.id),
+        pane,
+        owner,
+        size_percent: if presenter_sized {
+            Some(BASE_PERCENT)
+        } else {
+            size.percent
+        },
+        wait: false,
+        ended: false,
+        page: Some(opened),
+        presenter_sized,
+        request: None,
+    }
+}
+
+/// Why viewer `owner` cannot be handed `page`: it lacks the page kinds or the kind this page needs, or the
+/// page is a loopback URL it cannot reach.
+fn presenter_refusal(core: &Core, owner: i64, page: &HtmlOverlay) -> Option<RemotePageOpen> {
+    if !shows_pages(core, owner) || !presenter_builds(core, owner, PageNeeds::of(page)) {
         return Some(RemotePageOpen::Unsupported);
     }
     unreachable_loopback(core, owner, &page.source).then_some(RemotePageOpen::Loopback)
 }
 
 /// Whether viewer `owner` speaks every [`PAGE_KINDS`].
-fn shows_pages(core: &Core, owner: i64) -> bool {
+pub(super) fn shows_pages(core: &Core, owner: i64) -> bool {
     PAGE_KINDS.iter().all(|kind| core.remote.hub.supports(kind, owner))
 }
 
@@ -409,7 +466,7 @@ fn fits_one_frame(body: &Body) -> bool {
 /// Whether `source` is a URL on this machine's loopback that viewer `owner` cannot reach: the address it would load, as
 /// the URL standard spells it, so a loopback alias counts too, unless that viewer forwards this machine's loopback to
 /// its own ([`super::page_tunnel`]).
-fn unreachable_loopback(core: &Core, owner: i64, source: &HtmlSource) -> bool {
+pub(super) fn unreachable_loopback(core: &Core, owner: i64, source: &HtmlSource) -> bool {
     let HtmlSource::Url(url) = source else {
         return false;
     };
@@ -433,8 +490,7 @@ pub(crate) struct RemotePagePlace {
 
 impl Core {
     /// Whether the placement rule hands a page in `pane`'s slot of `session` to a viewer (upstream's
-    /// `pageBelongsRemote`): one takes it ([`Self::page_recipient`]). A local open is refused then: it would render
-    /// where nobody looks.
+    /// `pageBelongsRemote`): one takes it ([`Self::page_recipient`]).
     pub(crate) fn page_belongs_remote(&self, session: Uuid, pane: Option<OverlayPane>) -> bool {
         self.page_recipient(session, pane).is_some()
     }
@@ -446,6 +502,28 @@ impl Core {
         let found = self.presented_session(session)?;
         let identity = slot_identity(found, pane).ok()?;
         self.surface_recipient(Surface::Pages, found, identity)
+    }
+
+    /// Whether the page that `opening` asks for is reserved for a viewer: one takes it ([`Self::opening_recipient`]),
+    /// or it waits for one. A local open is refused then: it would render where nobody looks.
+    pub(crate) fn opening_leaves(&self, session: Uuid, opening: &PageOpening) -> bool {
+        let held = || {
+            let found = self.presented_session(session)?;
+            let identity = slot_identity(found, opening.pane).ok()?;
+            Some(self.holds_new_page(found, identity))
+        };
+        self.opening_recipient(session, opening).is_some() || held().unwrap_or(false)
+    }
+
+    /// [`Self::page_recipient`] for the page that `opening` asks for, which a phone that cannot show it does not get. A
+    /// page of a forwarded click keeps the plain rule.
+    pub(crate) fn opening_recipient(&self, session: Uuid, opening: &PageOpening) -> Option<i64> {
+        if opening.forwarded_to.is_some() {
+            return self.page_recipient(session, opening.pane);
+        }
+        let found = self.presented_session(session)?;
+        let identity = slot_identity(found, opening.pane).ok()?;
+        page_owner(self, found, identity, opening)
     }
 
     /// The page in `pane`'s slot of `session` shown on the presenting machine, if one is.
@@ -571,8 +649,9 @@ impl Core {
     }
 
     /// Applies what viewer `from` reported about one of `session`'s pages (upstream's `receiveRemotePageFrame`): a state
-    /// is mirrored, a rejection or close ends the page, a loss (`page.detached`, or the `channel-lost` reason) parks it.
-    /// A parked page only ends.
+    /// is mirrored, a rejection or close ends the page, a loss (`page.detached`, or the `channel-lost` reason) takes it
+    /// from the viewer ([`Self::lose_page`]). A parked page only ends. A phone's close of the copy it lost ends the
+    /// page also after it was offered again, and a refusal does not end each page ([`Self::keep_refused_page`]).
     pub(super) fn receive_remote_page_frame(&mut self, session: Uuid, from: i64, body: &Body) {
         let (job, offer) = match body {
             Body::PageState(state) => (&state.page, state.offer),
@@ -581,6 +660,12 @@ impl Core {
             }
             _ => return,
         };
+        if let Body::PageClosed(change) = body
+            && let Some(page) = self.page_closed_after_loss(session, change)
+        {
+            self.end_remote_page_anywhere(page);
+            return;
+        }
         let parked = self
             .presented_session(session)
             .and_then(|found| found.remote_overlays().slot_of_job(job))
@@ -605,14 +690,28 @@ impl Core {
                     reason = change.reason.as_deref().unwrap_or(""),
                     "the presenter refused a page"
                 );
-                self.end_reported_page(session, job, parked);
+                if !self.keep_refused_page(session, job, from) {
+                    self.end_reported_page(session, job, parked);
+                }
             }
             Body::PageClosed(_) => self.end_reported_page(session, job, parked),
             _ => {}
         }
     }
 
-    fn end_reported_page(&mut self, session: Uuid, job: &str, parked: bool) {
+    /// The page that `change` closes by the copy a phone lost, when the end of that copy's channel overtook the close
+    /// and the page was offered again since (upstream's `withdrawnOffer`).
+    fn page_closed_after_loss(&self, session: Uuid, change: &PresentationPageChange) -> Option<Uuid> {
+        let offer = change.offer.filter(|_| !change.channel_lost())?;
+        let slot = self
+            .presented_session(session)?
+            .remote_overlays()
+            .slot_of_job(&change.page)?;
+        let page = slot.page.as_ref()?;
+        (page.hold.withdrawn == Some(offer) && page.offer != Some(offer)).then_some(page.overlay.id)
+    }
+
+    pub(super) fn end_reported_page(&mut self, session: Uuid, job: &str, parked: bool) {
         let ended = self
             .library_mut()
             .store_for_session_mut(session)
@@ -691,25 +790,21 @@ impl Core {
         }
     }
 
-    /// Parks page `page` wherever its reservation sits, its channel's helper gone or its claim expired, and tells the
-    /// presenter showing it to drop its replica; a page already parked is left as it is.
+    /// Takes page `page` from its viewer wherever its reservation sits, its channel's helper gone or its claim expired
+    /// ([`Self::lose_page`]), and tells that viewer to drop its replica; a page already parked is left as it is.
     pub(super) fn park_remote_page_anywhere(&mut self, page: Uuid) {
         let job = uuid_string(page);
-        let Some((session, owner)) = self.library().open_ids().into_iter().find_map(|window| {
-            self.library().store(window)?.sessions().find_map(|session| {
+        let library = self.library();
+        let found = library.open_ids().into_iter().find_map(|window| {
+            library.store(window)?.sessions().find_map(|session| {
                 let slot = session.remote_overlays().slot_of_job(&job)?;
-                Some((session.id(), slot.owner))
+                let shown = slot.page.as_ref().is_some_and(|page| !page.parked);
+                shown.then_some((session.id(), slot.owner))
             })
-        }) else {
-            return;
-        };
-        let parked = self
-            .library_mut()
-            .store_for_session_mut(session)
-            .is_some_and(|store| store.park_remote_page(session, &job));
-        if parked {
+        });
+        if let Some((session, owner)) = found {
+            self.lose_page(session, &job, page, owner);
             self.remote.hub.drop_page_replica(job, owner);
-            self.shut_page_serve_channel(page);
         }
     }
 
@@ -729,7 +824,8 @@ impl Core {
     }
 
     /// The jobs on `surface` that viewer `owner` holds in `session` and still takes, as it leads their pane
-    /// ([`super::hub::PresentationHub::route_surface`]): losing the session's surface does not take them back.
+    /// ([`super::hub::PresentationHub::route_surface`], for a page [`Self::page_stays_with`]): losing the session's
+    /// surface does not take them back.
     pub(crate) fn jobs_still_routed(&self, surface: Surface, session: Uuid, owner: i64) -> Vec<String> {
         let Some(found) = self.presented_session(session) else {
             return Vec::new();
@@ -741,35 +837,27 @@ impl Core {
             .filter(|slot| slot.owner == owner && slot.page.is_some() == (surface == Surface::Pages))
             .filter(|slot| {
                 let identity = slot_identity(found, slot.pane).ok().flatten();
-                self.remote
-                    .hub
-                    .route_surface(surface, session, Some(identity.unwrap_or(found.pane_identity)))
-                    == Some(owner)
+                let identity = identity.unwrap_or(found.pane_identity);
+                match &slot.page {
+                    Some(page) => self.page_stays_with(session, identity, &page.as_opened(), owner),
+                    None => self.remote.hub.route_surface(surface, session, Some(identity)) == Some(owner),
+                }
             })
             .map(|slot| slot.job.clone())
             .collect()
     }
 
-    /// The presenter of `session` let page `job` go without closing it (its helper ended there): a page
-    /// it shows is parked as for a helper lost here and its channel shut, telling the presenter nothing, as it holds no
-    /// replica any more. It waits for the next presenter; a page already parked, or handed to another presenter, is
-    /// left as it is.
+    /// The presenter of `session` let page `job` go without closing it (its helper ended there): a page it shows is
+    /// taken from it as for a helper lost here ([`Self::lose_page`]), telling the presenter nothing, as it holds no
+    /// replica any more; a page already parked, or handed to another presenter, is left as it is.
     pub(super) fn detach_remote_page(&mut self, session: Uuid, job: &str) {
-        let Some(page) = self
+        let shown = self
             .presented_session(session)
             .and_then(|found| found.remote_overlays().slot_of_job(job))
             .filter(|slot| self.page_shown_by_owner(slot))
-            .and_then(|slot| slot.page.as_ref())
-            .map(|page| page.overlay.id)
-        else {
-            return;
-        };
-        let parked = self
-            .library_mut()
-            .store_for_session_mut(session)
-            .is_some_and(|store| store.park_remote_page(session, job));
-        if parked {
-            self.shut_page_serve_channel(page);
+            .and_then(|slot| Some((slot.page.as_ref()?.overlay.id, slot.owner)));
+        if let Some((page, owner)) = shown {
+            self.lose_page(session, job, page, owner);
         }
     }
 
@@ -785,85 +873,72 @@ impl Core {
     }
 
     /// A viewer just took `session`'s pages, led a pane, or a pane of the session came into view: every page parked in
-    /// the session goes to the viewer its pane routes to ([`super::hub::PresentationHub::route_surface`], the placement
-    /// rule not run again) when that viewer speaks pages and was not handed it yet (an extension beyond upstream), each
-    /// as a fresh `page.request` under a new claim token and that viewer's token, never raising the session (`follow`
-    /// off), at the size the slot keeps, then a hide when it was hidden. A page parked while that viewer held it (its
-    /// helper gone or its claim expired) waits for another one; a page parked when its viewer let the pages go is held
-    /// for none and can go back to that viewer. A loopback URL page waits for a presenter that forwards this machine's
-    /// loopback, a pane page for its pane to be laid out (a presenter refuses a page for a pane it cannot show, which
-    /// would end it), and one whose request no longer fits a frame stays parked.
-    ///
-    /// Pages go in the order they were reserved, as the viewer stacks a pane page over the session-wide page open when
-    /// it arrives and `page.request` carries no stacking of its own. So while a pane page waits for its pane, the
-    /// session-wide page reserved after it waits too, and so does every page reserved after that one; they follow it
-    /// once the pane is laid out.
+    /// the session goes to the viewer its pane routes to ([`Self::page_route`], the placement rule not run again) when
+    /// that viewer speaks pages and was not handed it yet (an extension beyond upstream), each as a fresh
+    /// `page.request` under a new claim token and that viewer's token, never raising the session (`follow` off), at the
+    /// size the slot keeps, then a hide when it was hidden. A page parked while that viewer held it (its helper gone or
+    /// its claim expired) waits for another one; a page parked when its viewer let the pages go, or lost by a phone
+    /// that gets it again, is held for none and can go back to that viewer. A loopback URL page waits for a presenter
+    /// that forwards this machine's loopback, a pane page for its pane to be laid out (a presenter refuses a page for a
+    /// pane it cannot show, which would end it), and one whose request no longer fits a frame stays parked. They go in
+    /// the order they were reserved ([`page_ready`]).
     pub(crate) fn hand_on_parked_pages(&mut self, session: Uuid) {
-        let parked: Vec<(RemoteOverlaySlot, bool, Option<i64>)> = self
-            .presented_session(session)
-            .map(|found| {
-                found
-                    .remote_overlays()
-                    .slots()
-                    .iter()
-                    .filter(|slot| slot.page.as_ref().is_some_and(|page| page.parked))
-                    .map(|slot| {
-                        let unlaid = slot.pane.is_some_and(|pane| !found.renders_overlay_pane(pane));
-                        let identity = slot_identity(found, slot.pane).ok().flatten();
-                        let owner = self
-                            .remote
-                            .hub
-                            .route_surface(Surface::Pages, session, Some(identity.unwrap_or(found.pane_identity)))
-                            .filter(|owner| *owner != slot.owner && shows_pages(self, *owner));
-                        (slot.clone(), unlaid, owner)
-                    })
-                    .collect()
-            })
-            .unwrap_or_default();
-        let mut pane_waits = false;
-        for (slot, unlaid, owner) in &parked {
-            if *unlaid {
-                pane_waits = true;
-                continue;
-            }
-            if pane_waits && slot.pane.is_none() {
-                // the session-wide page and every page after it keep their place above the waiting pane page
-                return;
-            }
-            if let Some(owner) = owner {
-                self.hand_on_parked_page(session, slot, *owner);
+        let Some(found) = self.presented_session(session) else {
+            return;
+        };
+        let slots = found.remote_overlays().slots().iter();
+        let ready: Vec<RemoteOverlaySlot> = slots
+            .filter(|slot| slot.page.as_ref().is_some_and(|page| page.parked) && page_ready(found, slot))
+            .cloned()
+            .collect();
+        for mut slot in ready {
+            while let Some((page, owner)) = self.next_page_holder(session, &slot)
+                && !self.hand_on_parked_page(session, &mut slot, owner)
+                && self.is_phone(owner)
+            {
+                self.note_page_refusal(page, owner);
             }
         }
     }
 
-    fn hand_on_parked_page(&mut self, session: Uuid, slot: &RemoteOverlaySlot, owner: i64) {
-        let Some(page) = &slot.page else {
-            return;
-        };
+    /// The parked page in `slot` and the viewer that it goes to now, which was not handed it yet.
+    fn next_page_holder(&self, session: Uuid, slot: &RemoteOverlaySlot) -> Option<(Uuid, i64)> {
+        let found = self.presented_session(session)?;
+        let opened = slot.page.as_ref()?.as_opened();
+        let identity = slot_identity(found, slot.pane).ok().flatten();
+        let pane = identity.unwrap_or(found.pane_identity);
+        let owner = self.page_route(session, pane, PageNeeds::of(&opened))?;
+        (owner != slot.owner).then_some((opened.id, owner))
+    }
+
+    /// Reads the size of the picture in `slot` that has none, as an open reads it: a page from a slot here or a
+    /// restore.
+    pub(super) fn read_page_pixels(&self, slot: &mut RemoteOverlaySlot) {
+        if let Some(page) = &mut slot.page
+            && page.image_pixels.is_none()
+            && let HtmlSource::Image { path } = &page.overlay.source
+        {
+            page.image_pixels = self.probe_image_pixels(path);
+        }
+    }
+
+    /// The page in `slot` as viewer `owner` is handed it, and its request without an offer; `None` when that viewer
+    /// cannot show the page or the request does not fit a frame.
+    pub(super) fn page_hand_over(
+        &self,
+        session: &Session,
+        slot: &RemoteOverlaySlot,
+        owner: i64,
+    ) -> Option<(HtmlOverlay, PresentationPage)> {
+        let page = slot.page.as_ref()?;
         let opened = page.as_opened();
-        let overlay = opened.as_ref();
-        // a picture a restore parked again has no probed size: it is read now, as an open reads it
-        let pixels = page.image_pixels.or_else(|| match &overlay.source {
-            HtmlSource::Image { path } => self.probe_image_pixels(path),
-            _ => None,
-        });
-        let Some(source) = presentation_source(&overlay.source, pixels) else {
-            return;
-        };
+        let source = presentation_source(&opened.source, page.image_pixels)?;
         // a content page, a log page and a page that accepts files wait for a presenter that builds it
-        if !presenter_builds(self, owner, &source, overlay) {
-            return;
+        if !self.can_show_page(owner, PageNeeds::of(&opened)) {
+            return None;
         }
-        let Some(identity) = self
-            .presented_session(session)
-            .and_then(|found| slot_identity(found, slot.pane).ok())
-        else {
-            return;
-        };
-        if unreachable_loopback(self, owner, &overlay.source) {
-            return;
-        }
-        let overlay = as_presented(self, owner, overlay);
+        let identity = slot_identity(session, slot.pane).ok()?;
+        let overlay = as_presented(self, owner, &opened);
         // a picture the last presenter fitted itself is fitted again by the next one
         let fitted = slot.presenter_sized;
         let opening = PageOpening {
@@ -876,7 +951,7 @@ impl Core {
             follow: false,
             clicked: overlay.clicked,
             text_log: overlay.text_log,
-            image_pixels: pixels,
+            image_pixels: page.image_pixels,
             markdown_links: None,
             forwarded_to: None,
         };
@@ -886,29 +961,43 @@ impl Core {
             ..size
         };
         let token = uuid_string(Uuid::new_v4());
-        let channel = source.uses_channel();
-        let mut request = page_request(&overlay, &opening, source, identity, token.clone(), sent);
+        let mut request = page_request(&overlay, &opening, source, identity, token, sent);
         // the text state last mirrored here, never a step: the next presenter resumes with its following, query and wrap
         request.text_seed = super::remote_text::text_state(&overlay);
+        let largest = Body::PageRequest(PresentationPage {
+            offer: Some(i64::MAX),
+            ..request.clone()
+        });
+        fits_one_frame(&largest).then(|| (overlay.into_owned(), request))
+    }
+
+    /// Hands the parked page in `slot` to viewer `owner`; false when that viewer cannot be sent it.
+    fn hand_on_parked_page(&mut self, session: Uuid, slot: &mut RemoteOverlaySlot, owner: i64) -> bool {
+        self.read_page_pixels(slot);
+        let hand_over = self
+            .presented_session(session)
+            .and_then(|found| self.page_hand_over(found, slot, owner));
+        let Some((overlay, mut request)) = hand_over else {
+            return false;
+        };
+        let on_phone = self.is_phone(owner);
         let offer = self.remote.hub.new_offer(owner);
         request.offer = offer;
-        let request = Body::PageRequest(request);
-        if !fits_one_frame(&request) {
-            return;
-        }
+        let (token, channel) = (request.token.clone(), request.source.uses_channel());
         let deadline = Instant::now() + PAGE_CLAIM_WINDOW;
         let Some(handed) = self.library_mut().store_for_session_mut(session).and_then(|store| {
-            store.present_remote_page(session, &slot.job, &overlay, offer);
+            store.present_remote_page(session, &slot.job, &overlay, offer, on_phone);
             store.hand_on_remote_page(session, &slot.job, owner, token, deadline)
         }) else {
-            return;
+            return true;
         };
-        self.remote.hub.send_to_owner(request, owner);
+        self.remote.hub.send_to_owner(Body::PageRequest(request), owner);
         if let HandedOn::Hidden(seq) = handed {
             let command = hide_command(slot.job.clone(), seq);
             self.remote.hub.send_to_owner(Body::PageCommand(command), owner);
         }
         self.arm_page_claim_expiry(channel);
+        true
     }
 
     /// Admits the page channel `token` names (upstream's `claimRemotePage`): unclaimed, inside its deadline at `now`,
@@ -946,8 +1035,9 @@ impl Core {
         Some((page, served))
     }
 
-    /// Parks every channel page shown on a presenter whose channel was not claimed by `now` (upstream's
-    /// `expireRemotePageClaims`, which ends it); a URL page loads on the presenter with no channel and never expires.
+    /// Takes every channel page from the presenter whose channel was not claimed by `now` ([`Self::lose_page`];
+    /// upstream's `expireRemotePageClaims` ends it); a URL page loads on the presenter with no channel and never
+    /// expires.
     pub(crate) fn expire_remote_page_claims_at(&mut self, now: Instant) {
         let library = self.library();
         let expired: Vec<Uuid> = library
@@ -1002,7 +1092,6 @@ mod document_tests {
             })
         );
         assert_eq!(presentation_source(&image, None), None);
-        assert!(travels(&image));
         for (source, sent) in [
             (
                 HtmlSource::Markdown {
@@ -1047,12 +1136,10 @@ mod document_tests {
                 content,
             };
             assert_eq!(presentation_source(&replica, pixels), None);
-            assert!(!travels(&replica));
         }
         let unreadable = HtmlSource::Unreadable {
             reason: "unreadable".to_owned(),
         };
         assert_eq!(presentation_source(&unreadable, pixels), None);
-        assert!(!travels(&unreadable));
     }
 }

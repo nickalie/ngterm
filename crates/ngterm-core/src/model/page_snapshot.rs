@@ -10,8 +10,9 @@
 //!
 //! A page handed to the viewer presenting the session, shown there or parked waiting for one ([`RemotePage`]), is
 //! written too, marked `viewer`; a restore parks it again, its slot reserved for the next presenter rather than opened
-//! here. A presenter-only origin (headless), which has no page surface of its own, parks every page a restore opened
-//! locally the same way and closes the ones no presenter can show ([`park_local_pages`]).
+//! here. A page that belongs in its slot here ([`super::remote_overlay::PageHold::comes_home`]) is written without the
+//! mark, so a restore opens it here. A presenter-only origin (headless), which has no page surface of its own, parks
+//! every page a restore opened locally the same way ([`park_local_pages`]).
 
 use std::path::Path;
 use std::time::Instant;
@@ -34,21 +35,40 @@ use crate::persist::{PageSlotSnapshot, PageSnapshot, PageSourceSnapshot};
 /// slots were reserved, the order a restore reserves them again and the next presenter is handed them, so the one
 /// opened last stays on top; `None` while it has none.
 pub(super) fn session_pages(session: &Session) -> Option<Vec<PageSnapshot>> {
-    let pages: Vec<PageSnapshot> = persisted_pages(session).into_iter().map(|(_, page)| page).collect();
+    let pages: Vec<PageSnapshot> = persisted_pages(session).into_iter().map(|page| page.written).collect();
     (!pages.is_empty()).then_some(pages)
 }
 
-/// [`session_pages`] by page id, in the same order: what the core's page sync compares to tell a persisted page that
-/// changed what its snapshot writes.
-pub(super) fn persisted_pages(session: &Session) -> Vec<(Uuid, PageSnapshot)> {
+/// A page that its session's snapshot writes.
+#[derive(Debug)]
+pub(crate) struct PersistedPage {
+    pub(crate) id: Uuid,
+    /// The page is reserved for a viewer, so no web view here holds it.
+    pub(crate) reserved: bool,
+    pub(crate) written: PageSnapshot,
+}
+
+/// [`session_pages`] with each page's id and place, in the same order: what the core's page sync compares to tell a
+/// persisted page that changed what its snapshot writes.
+pub(super) fn persisted_pages(session: &Session) -> Vec<PersistedPage> {
     let local = session
         .html_overlays()
         .into_iter()
         .filter(|(pane, page)| page.persisted() || row_page(session, *pane, page))
-        .filter_map(|(pane, page)| Some((page.id, page_snapshot(session, pane, page)?)));
+        .filter_map(|(pane, page)| {
+            Some(PersistedPage {
+                id: page.id,
+                reserved: false,
+                written: page_snapshot(session, pane, page)?,
+            })
+        });
     let viewer = session.remote_overlays.slots().iter().filter_map(|slot| {
         let page = slot.page.as_ref()?;
-        Some((page.overlay.id, viewer_page_snapshot(slot, page)?))
+        Some(PersistedPage {
+            id: page.overlay.id,
+            reserved: true,
+            written: viewer_page_snapshot(slot, page)?,
+        })
     });
     local.chain(viewer).collect()
 }
@@ -114,7 +134,7 @@ fn viewer_page_snapshot(slot: &RemoteOverlaySlot, page: &RemotePage) -> Option<P
         background_color: page.background_color.clone(),
         hidden: page.effective_hidden(),
         holds_cover: false,
-        viewer: true,
+        viewer: !page.hold.comes_home,
     })
 }
 
@@ -211,17 +231,13 @@ pub(super) fn restore_pages(session: &mut Session, pages: &[PageSnapshot], home:
             .clone()
             .filter(|color| is_valid_color_hex(color));
         if snapshot.viewer {
-            // a log page is never handed to a presenter, so no viewer holds one
-            if restored.text_log.is_some() {
-                continue;
-            }
             let parked = ParkedPage {
                 pane,
                 size,
                 background_color,
                 hidden: snapshot.hidden,
             };
-            park_page(session, restored, parked);
+            session.remote_overlays.reserve(parked_slot(restored, parked));
             continue;
         }
         session.install_html_overlay(pane, restored, size, background_color);
@@ -246,9 +262,9 @@ struct ParkedPage {
     hidden: bool,
 }
 
-/// Reserves `parked.pane`'s slot of `session` for `overlay`, parked: no presenter shows it until one that speaks pages
-/// is handed it. A pane page is full; point axes only apply beside a session-wide page's share.
-fn park_page(session: &mut Session, overlay: HtmlOverlay, parked: ParkedPage) {
+/// The slot of `parked.pane` for `overlay`, parked: no presenter shows it until one that speaks pages is handed it. A
+/// pane page is full; point axes only apply beside a session-wide page's share.
+fn parked_slot(overlay: HtmlOverlay, parked: ParkedPage) -> RemoteOverlaySlot {
     let percent = parked
         .size
         .percent
@@ -264,7 +280,7 @@ fn park_page(session: &mut Session, overlay: HtmlOverlay, parked: ParkedPage) {
     page.background_color = parked.background_color;
     page.hidden = parked.hidden;
     page.parked = true;
-    session.remote_overlays.reserve(RemoteOverlaySlot {
+    RemoteOverlaySlot {
         job,
         pane: parked.pane,
         owner: 0,
@@ -275,69 +291,58 @@ fn park_page(session: &mut Session, overlay: HtmlOverlay, parked: ParkedPage) {
         page: Some(page),
         presenter_sized: false,
         request: None,
-    });
+    }
 }
 
-/// What [`park_local_pages`] did with the pages a restore opened in a session's own slots.
-#[derive(Debug, Default)]
-pub(crate) struct LocalPagesSwept {
-    /// The pages parked for the next presenter.
-    pub(crate) parked: Vec<Uuid>,
-    /// Whether a page no presenter can show (a log page) was closed.
-    pub(crate) dropped: bool,
+/// Parks every page open in `session`'s own slots, in the slot it held with its size, background and visibility: what a
+/// presenter-only origin, which renders no page itself, does with the pages a restore opened. A page waits for a
+/// presenter that builds it, a log page for one that shows its log, and a picture is probed once a presenter takes it.
+/// They are parked in the order they were drawn, a pane page under the session-wide one before it and one holding it
+/// after, so the next presenter stacks them the same way. The pages parked.
+pub(crate) fn park_local_pages(session: &mut Session) -> Vec<Uuid> {
+    let slots = own_page_slots(session).into_iter();
+    slots.filter_map(|slot| park_own_page(session, slot)).collect()
 }
 
-/// Parks every page open in `session`'s own slots that a presenter can show (any but a log page), in the slot it held
-/// with its size, background and visibility: what a presenter-only origin, which renders no page itself, does with
-/// the pages a restore opened (a log page is never one: a presenter would show it without its log state). They are parked in the order they were drawn, a pane page under the session-wide one
-/// before it and one holding it after, so the next presenter stacks them the same way. A page no presenter can show is
-/// closed, as nothing here would ever show it and it would hold its slot.
-pub(crate) fn park_local_pages(session: &mut Session) -> LocalPagesSwept {
-    let mut swept = LocalPagesSwept::default();
-    let mut local: Vec<(Option<OverlayPane>, PageSnapshot, HtmlOverlay)> = Vec::new();
-    let mut unpresentable: Vec<Option<OverlayPane>> = Vec::new();
-    for (pane, page) in session.html_overlays() {
-        if !page.persisted() {
-            continue;
-        }
-        // every page this machine opened can be handed over now, a picture probed once a presenter takes it and a
-        // content page waiting for one that builds it; a log page never is, as a presenter would show it without its
-        // log state
-        if !crate::remote::travels(&page.source) || page.text_log.is_some() {
-            unpresentable.push(pane);
-        } else if let Some(snapshot) = page_snapshot(session, pane, page) {
-            local.push((pane, snapshot, page.clone()));
-        }
-    }
-    for pane in unpresentable {
-        close_local_page(session, pane);
-        swept.dropped = true;
-    }
-    // drawing order: a pane page the cover is drawn over, the cover, a pane page drawn over the cover
-    local.sort_by_key(|(pane, snapshot, _)| match pane {
-        Some(_) if !snapshot.holds_cover => 0,
-        None => 1,
-        Some(_) => 2,
-    });
-    for (pane, snapshot, overlay) in local {
-        close_local_page(session, pane);
-        swept.parked.push(overlay.id);
-        let size = OverlaySize {
-            percent: snapshot.size_percent,
-            points: OverlayPointSize {
-                width: snapshot.width,
-                height: snapshot.height,
-            },
-        };
-        let waiting = ParkedPage {
-            pane,
-            size,
-            background_color: snapshot.background_color,
-            hidden: snapshot.hidden,
-        };
-        park_page(session, overlay, waiting);
-    }
-    swept
+/// The parked slot that each persisted page in `session`'s own slots gets when it goes to a viewer, with its size,
+/// background and visibility, in the order they are drawn: a pane page under the cover, the cover, a pane page over it.
+pub(crate) fn own_page_slots(session: &Session) -> Vec<RemoteOverlaySlot> {
+    let mut drawn: Vec<(u8, RemoteOverlaySlot)> = session
+        .html_overlays()
+        .into_iter()
+        .filter(|(_, page)| page.persisted())
+        .filter_map(|(pane, page)| {
+            let snapshot = page_snapshot(session, pane, page)?;
+            let layer = match pane {
+                Some(_) if !snapshot.holds_cover => 0,
+                None => 1,
+                Some(_) => 2,
+            };
+            let parked = ParkedPage {
+                pane,
+                size: OverlaySize {
+                    percent: snapshot.size_percent,
+                    points: OverlayPointSize {
+                        width: snapshot.width,
+                        height: snapshot.height,
+                    },
+                },
+                background_color: snapshot.background_color,
+                hidden: snapshot.hidden,
+            };
+            Some((layer, parked_slot(page.clone(), parked)))
+        })
+        .collect();
+    drawn.sort_by_key(|(layer, _)| *layer);
+    drawn.into_iter().map(|(_, slot)| slot).collect()
+}
+
+/// Moves the page of `slot` from `session`'s own slot into this one; the page moved.
+pub(super) fn park_own_page(session: &mut Session, slot: RemoteOverlaySlot) -> Option<Uuid> {
+    close_local_page(session, slot.pane);
+    let page = slot.page.as_ref().map(|page| page.overlay.id);
+    session.remote_overlays.reserve(slot);
+    page
 }
 
 fn close_local_page(session: &mut Session, pane: Option<OverlayPane>) {

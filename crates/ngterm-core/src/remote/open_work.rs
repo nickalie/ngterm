@@ -78,7 +78,7 @@ impl OpenWorkState {
 
 /// Where a piece of open work belongs while its holder is connected (upstream's `WorkPlace`).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum WorkPlace {
+pub(super) enum WorkPlace {
     Viewer(i64),
     Origin,
 }
@@ -93,10 +93,15 @@ impl Core {
         !due.is_empty()
     }
 
-    /// Moves `session`'s open ask and pick to where they belong now (upstream's `reconcileOpenWork`). A session that
-    /// left its window, or has no viewer, keeps its work where it is.
+    /// Moves `session`'s open ask and pick, and the pages of a phone ([`super::phone_page`]), to where they belong now
+    /// (upstream's `reconcileOpenWork`). A session that left its window keeps its work where it is, and so do the ask and
+    /// the pick of one that has no viewer.
     pub(crate) fn reconcile_open_work(&mut self, session: Uuid) {
-        if self.remote.hub.subscriber_count(session) == 0 || self.presented_session(session).is_none() {
+        if self.presented_session(session).is_none() {
+            return;
+        }
+        self.place_phone_pages(session);
+        if self.remote.hub.subscriber_count(session) == 0 {
             return;
         }
         self.forget_given_up(session);
@@ -128,7 +133,7 @@ impl Core {
     /// Where work for `pane` of `session`, or for the session as a whole, belongs now (upstream's `place`): on a desktop
     /// origin this machine when its pane leads; else the viewer newest leading the pane, when the pane follows a remote
     /// lead (always on a headless origin) and that viewer takes held work.
-    fn work_place(&self, session: &Session, pane: Option<Uuid>, work: RemoteWork) -> Option<WorkPlace> {
+    pub(super) fn work_place(&self, session: &Session, pane: Option<Uuid>, work: RemoteWork) -> Option<WorkPlace> {
         let pane = pane.unwrap_or(session.pane_identity);
         if !self.presenter_only() {
             match self.live.leads.role(pane) {

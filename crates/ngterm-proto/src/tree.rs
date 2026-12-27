@@ -684,6 +684,9 @@ pub struct ControlRemoteOverlayNode {
     /// The page the slot holds, the id `htmlOverlays` reports; absent for a program overlay.
     #[serde(default, rename = "pageID")]
     pub page_id: Option<String>,
+    /// The phone that holds the slot, `iphone` or `android`; absent for a desktop and for a slot that no viewer holds.
+    #[serde(default)]
+    pub device: Option<String>,
     /// `true` while the slot's page is parked: no presenter shows it, the next one is handed it (this build's
     /// addition); absent otherwise.
     #[serde(default)]
