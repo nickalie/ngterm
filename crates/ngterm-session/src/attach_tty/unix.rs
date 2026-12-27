@@ -170,9 +170,7 @@ fn interrupted() {
         return;
     };
     let deadline = Instant::now() + INTERRUPT_BUDGET;
-    interrupt.output.cut();
-    restore(&interrupt.saved, false);
-    super::discard_by(&interrupt.output, deadline, DISCARD_FLUSHES, flush_output);
+    super::cut_and_restore(&interrupt.output, deadline, || restore(&interrupt.saved, false));
     interrupt.output.write_last(interrupt.reset);
     if !(interrupt.output.drained_by(Some(deadline)) && taken_by(deadline)) {
         super::discard_by(&interrupt.output, deadline, DISCARD_FLUSHES, flush_output);
@@ -364,6 +362,13 @@ mod tests {
     }
 
     #[test]
+    fn a_discard_completes_a_write_that_waits_on_a_terminal_that_stopped_reading() {
+        let (status, line) = run_on_unread_terminal("waiting");
+        assert!(status.success(), "{status}");
+        assert!(line);
+    }
+
+    #[test]
     fn a_lost_connection_leaves_a_terminal_that_stopped_reading_by_the_close_budget() {
         let (status, line) = run_on_unread_terminal("lost");
         assert!(status.success(), "{status}");
@@ -432,6 +437,7 @@ mod tests {
             Ok("ended") => ended_case(),
             Ok("unread") => unread_case(),
             Ok("late") => late_case(),
+            Ok("waiting") => waiting_case(),
             Ok("lost") => lost_case(),
             Ok("signalled") => signalled_case(),
             Ok("watched") => {
@@ -553,6 +559,22 @@ mod tests {
         tty.output().write(&vec![b'x'; 4 * 1024 * 1024]).unwrap();
         thread::sleep(Duration::from_millis(200));
         tty.leave(Some(Instant::now()), b"reset");
+    }
+
+    /// A write that waits on a full terminal and looks at it again before the discard goes on: it completes all the same.
+    fn waiting_case() {
+        let mut tty = Tty::open();
+        let (send, _recv) = mpsc::channel::<TtyEvent>();
+        tty.start_threads(&send).unwrap();
+        tty.output().write(&vec![b'x'; 4 * 1024 * 1024]).unwrap();
+        thread::sleep(Duration::from_millis(200));
+        let raw = tty.raw.take().unwrap();
+        let deadline = Instant::now() + Duration::from_secs(5);
+        crate::attach_tty::cut_and_restore(tty.output(), deadline, || {
+            raw.restore(false);
+            thread::sleep(Duration::from_millis(100));
+        });
+        assert!(Instant::now() < deadline, "the write stayed in flight");
     }
 
     /// A lost connection while the terminal reads nothing: the leave has no session end, yet ends by the close budget.

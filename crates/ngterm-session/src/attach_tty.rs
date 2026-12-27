@@ -15,9 +15,10 @@
 //! close deadline, less [`RESET_SHARE`], to take the output. The close deadline is [`CLOSE_BUDGET`] after the session's
 //! exit, or after the leave when the client detached or lost its connection. When the terminal took the output, raw
 //! mode is restored with `TCSAFLUSH` and the reset written. What it did not take by then is flushed (`TCSAFLUSH`, and
-//! on macOS the exit's close of the tty, would wait for it), raw mode restored at once, and the reset given the rest. A
-//! flush is done again until the write in flight is complete: on macOS one flush frees less space than one write, so a
-//! write that stays in flight would fill the terminal again, and stop the reset and each later write of the process. A
+//! on macOS the exit's close of the tty, would wait for it), raw mode restored at once, and the reset given the rest.
+//! On Linux a flush does not wake a write that waits for space, but the change of the mode does. After it, a flush is
+//! done again until the write in flight is complete: on macOS one flush frees less space than one write, so a write
+//! that stays in flight would fill the terminal again, and stop the reset and each later write of the process. A
 //! process that got no processor time can come to the flush after the deadline, so on Unix a least number of flushes
 //! (`DISCARD_FLUSHES`) goes past it. A termination signal (`SIGHUP`, `SIGINT`, `SIGTERM`; Unix) flushes, restores at
 //! once and gives the reset [`INTERRUPT_BUDGET`], then ends the process by the signal: whoever sent it may have stopped
@@ -188,12 +189,11 @@ impl Tty {
         };
         let deadline = end.unwrap_or_else(|| Instant::now() + CLOSE_BUDGET);
         self.output.end_by(deadline);
-        let taken = self.taken_by(deadline.checked_sub(RESET_SHARE).unwrap_or(deadline));
-        if !taken {
-            self.output.cut();
-            discard_by(&self.output, deadline, sys::DISCARD_FLUSHES, sys::flush_output);
-        }
-        let _reset_mode = raw.restore(taken);
+        let _reset_mode = if self.taken_by(deadline.checked_sub(RESET_SHARE).unwrap_or(deadline)) {
+            raw.restore(true)
+        } else {
+            cut_and_restore(&self.output, deadline, || raw.restore(false))
+        };
         self.output.write_last(reset);
         if !self.taken_by(deadline) {
             discard_by(&self.output, deadline, sys::DISCARD_FLUSHES, sys::flush_output);
@@ -204,6 +204,16 @@ impl Tty {
     fn taken_by(&self, deadline: Instant) -> bool {
         self.output.drained_by(Some(deadline)) && sys::taken_by(deadline)
     }
+}
+
+/// Drops the output the terminal did not take, with the mode restored by `restore` between the first flush and the rest.
+fn cut_and_restore<R>(output: &Output, deadline: Instant, restore: impl FnOnce() -> R) -> R {
+    output.cut();
+    // on Linux only the mode change wakes a write that waits, and a terminal still full puts it back to sleep
+    sys::flush_output();
+    let restored = restore();
+    discard_by(output, deadline, sys::DISCARD_FLUSHES, sys::flush_output);
+    restored
 }
 
 /// Flushes what the terminal did not take with `flush` until the writer has no write in flight, or `deadline` passed and
@@ -283,5 +293,23 @@ mod tests {
         }));
         assert!(Instant::now() < deadline + Duration::from_secs(2));
         assert!(flushes.load(Ordering::Relaxed) >= 2);
+    }
+
+    #[test]
+    fn a_discard_past_its_deadline_ends_after_its_least_flushes_when_the_write_stays_in_flight() {
+        let (output, _taken, _flush) = unread();
+        output.write(b"never taken").unwrap();
+        let (done, ended) = mpsc::channel();
+        let discarding = output.clone();
+        thread::spawn(move || {
+            let flushes = AtomicUsize::new(0);
+            let drained = discard_by(&discarding, Instant::now(), 5, || {
+                flushes.fetch_add(1, Ordering::Relaxed);
+            });
+            let _ = done.send((drained, flushes.into_inner()));
+        });
+        let (drained, flushes) = ended.recv_timeout(Duration::from_secs(10)).unwrap();
+        assert!(!drained);
+        assert!(flushes >= 5, "{flushes}");
     }
 }
