@@ -1238,12 +1238,14 @@ mod tests {
         let directory = tempfile::tempdir().unwrap();
         let silent = Endpoint::new(directory.path().join("silent"));
         let listener = silent.bind().unwrap();
+        let timeout = Duration::from_millis(500);
         let started = Instant::now();
         assert_eq!(
-            accept_within(listener, &silent, Duration::from_millis(500), || None).map(drop),
+            accept_within(listener, &silent, timeout, || None).map(drop),
             Err("the replacement did not connect to the handoff channel within 0.5s".to_owned())
         );
-        assert!(started.elapsed() < STEP_TIMEOUT, "{:?}", started.elapsed());
+        let waited = started.elapsed();
+        assert!((timeout..STEP_TIMEOUT).contains(&waited), "{waited:?}");
 
         let gone = Endpoint::new(directory.path().join("gone"));
         let listener = gone.bind().unwrap();
