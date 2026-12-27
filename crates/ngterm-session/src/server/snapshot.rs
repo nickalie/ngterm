@@ -56,7 +56,8 @@
 //! can be taken now, and the pane waits for one within a deadline.
 
 use ngterm_ghostty_vt::{
-    Continuation, Format, FormatExtras, FormatOptions, Mode, Point, PointTag, Region, Rgb, SnapshotOptions, Terminal,
+    Continuation, Format, FormatExtras, FormatOptions, Mode, Point, PointTag, Region, Rgb, ScrollbackLimits,
+    SnapshotOptions, Terminal,
 };
 
 /// The longest unfinished sequence the session's terminal keeps for a snapshot: the largest default buffer of the
@@ -194,7 +195,12 @@ fn primary_screen(terminal: &Terminal, mode: u16, out: &mut Vec<u8>) -> Result<(
         ..SnapshotOptions::default()
     };
     let bytes = terminal.encode_snapshot().map_err(failed)?;
-    let mut primary = Terminal::decode_snapshot(&bytes, options).map_err(failed)?;
+    let mut primary = Terminal::restore_snapshot(bytes, options).map_err(failed)?;
+    // the decode skips each page of the history that goes above the limit
+    primary
+        .set_scrollback_limits(ScrollbackLimits::default())
+        .map_err(failed)?;
+    while primary.restore_history_page().map_err(failed)?.is_some() {}
     // CAN ends the sequence the session's parser stands in
     primary.vt_write(b"\x18\x1b[?1049l");
     scrollback(&mut primary, out)?;
@@ -581,6 +587,36 @@ mod tests {
                 assert_both_screens_come_back(shell, enter, leave);
             }
         }
+    }
+
+    /// Links and styles fill the pages of the history long before its rows do.
+    #[test]
+    fn the_history_under_a_full_screen_program_has_each_row_of_the_primary_screen() {
+        let mut session = tracked();
+        for line in 0..2500 {
+            session.vt_write(
+                format!(
+                    "\x1b]8;;https://example.com/{line}\x1b\\link {line}\x1b]8;;\x1b\\ \x1b[38;5;{}m{}\x1b[0m\r\n",
+                    line % 256,
+                    "wrapped ".repeat(line % 9)
+                )
+                .as_bytes(),
+            );
+        }
+        let attached = |session: &mut Terminal| {
+            let mut client = Terminal::new(COLS, ROWS).unwrap();
+            client.set_scrollback_limits(ScrollbackLimits::default()).unwrap();
+            client.vt_write(&snapshot(session));
+            client
+        };
+        let mut shell = attached(&mut session);
+        assert_eq!(shell.total_rows(), session.total_rows());
+
+        session.vt_write(b"\x1b[?1049hfull screen");
+        let mut under = attached(&mut session);
+        under.vt_write(b"\x1b[?1049l");
+        assert_eq!(under.total_rows(), shell.total_rows());
+        assert_eq!(plain(&mut under, Region::Screen), plain(&mut shell, Region::Screen));
     }
 
     /// The cursor the program saved on the primary screen keeps its origin mode, protection and character set.
