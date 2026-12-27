@@ -9,7 +9,7 @@ Applied by scripts/build-ghostty-vt.sh. No library or header change.
 
 --- a/src/shell-integration/zsh/ghostty-integration
 +++ b/src/shell-integration/zsh/ghostty-integration
-@@ -88,6 +88,21 @@
+@@ -88,6 +88,22 @@
      # the integration.
      builtin typeset -ag precmd_functions
      precmd_functions+=(_ghostty_deferred_init)
@@ -19,8 +19,9 @@ Applied by scripts/build-ghostty-vt.sh. No library or header change.
 +    # (65536 + 128 + SIGHUP). No program has that exit code, so the terminal knows it also after one more prompt.
 +    # Traps and a second SIGHUP can change what zsh does after the sh, thus nothing is after it.
 +    # The sh ignores SIGTTOU, because `stty tostop` stops a write from the background.
++    # Without no_notify, zsh 5.9 deletes a job that ends now, and frees its file list a second time: it crashes.
 +    _ghostty_zshexit() {
-+        builtin emulate -L zsh -o no_aliases
++        builtin emulate -L zsh -o no_aliases -o no_notify
 +        # a restricted shell cannot start /bin/sh
 +        [[ $ZSH_SUBSHELL == 0 && ! -o restricted ]] || builtin return 0
 +        builtin : "$(builtin exec /bin/sh -c \
