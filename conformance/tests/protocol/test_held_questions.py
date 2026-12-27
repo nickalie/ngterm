@@ -16,7 +16,7 @@ from agterm_conformance.phone_host import PhoneFiles
 from agterm_conformance.piped_process import PipedProcess
 from agterm_conformance.plugin import Cli, Ctl
 from agterm_conformance.ported_ahead import ported_ahead
-from agterm_conformance.remote_origin import headless_program, launch_headless
+from agterm_conformance.remote_origin import headless_program, launch_headless, relaunch_headless
 from agterm_conformance.wait import wait_frame, wait_until
 
 pytestmark = [
@@ -39,7 +39,7 @@ class Host:
 
     def __init__(self, adapter, program: Path, directory: Path) -> None:
         self.adapter = adapter
-        self.instance = launch_headless(adapter, program, ssh_fixture=directory)
+        self.instance = launch_headless(adapter, program, ssh_home=directory)
         self.ctl = Ctl(self.instance)
         self.cli = Cli(adapter.ctl_path, self.instance, adapter.ctl_name)
         self.files = PhoneFiles(self.cli, directory)
@@ -48,6 +48,12 @@ class Host:
         # an agent asks from inside its pane, so the pane's own client is attached by then
         tree = self.ctl.wait_own_lead(self.sid, "left")
         (self.pane,) = [node["paneID"] for node in find_session(tree, self.sid)["surfaces"] if node["kind"] == "left"]
+
+    def relaunch(self):
+        self.instance.process.terminate()
+        clock.wait_process(self.instance.process, SWEEP)
+        self.instance = relaunch_headless(self.adapter, self.instance, headless_program(self.adapter))
+        self.ctl = Ctl(self.instance)
 
     def ask(self, **changes):
         args = {"title": "Where?", "buttons": BUTTONS, "defaultButton": "send", "cancelButton": "agent",
@@ -68,10 +74,12 @@ class Host:
             stream.send({"kind": "hello", "hello": {"version": 1, "activity": True}})
             return _row(stream, "snapshot", self.sid).get("question")
 
-    def hook(self, *questions):
-        """Claude Code's hook in the pane, as it runs before an `AskUserQuestion` call with `questions`."""
-        env = {**self.files.env, "NGTERM_SESSION_ID": self.sid, "NGTERM_PANE_ID": self.pane}
-        call = {"hook_event_name": "PreToolUse", "tool_name": "AskUserQuestion", "tool_input": {"questions": questions}}
+    def hook(self, *questions, call=None, env=None):
+        """Claude Code's hook in the pane, as it runs before an `AskUserQuestion` call with `questions`. `call` and
+        `env` add to its payload and its environment."""
+        env = {**self.files.env, "NGTERM_SESSION_ID": self.sid, "NGTERM_PANE_ID": self.pane, **(env or {})}
+        call = {"hook_event_name": "PreToolUse", "tool_name": "AskUserQuestion",
+                "tool_input": {"questions": questions}, **(call or {})}
         hook = PipedProcess(self.cli.argv("agent-question"), env)
         hook.send(json.dumps(call).encode())
         hook.process.stdin.close()
@@ -230,6 +238,63 @@ def test_claudes_hook_takes_its_question_back_when_it_is_stopped(host):
     wait_until(lambda: host.shown() is None, timeout=SWEEP)
 
 
+@pytest.mark.since("0.46.0")
+@pytest.mark.covers("ask.agent")
+def test_a_question_ends_with_a_hook_that_was_killed(host):
+    with host.hook({"question": "Where?", "options": CHOICES}) as hook:
+        wait_until(host.shown, timeout=SWEEP)
+        hook.process.kill()
+    # nobody polls it now, so the host gives it up after 10 seconds
+    wait_until(lambda: host.shown() is None, timeout=SWEEP)
+
+
+@pytest.mark.since("0.46.0")
+@pytest.mark.covers("ask.agent", "session.close", "session.restart")
+@pytest.mark.parametrize("command", ["session.close", "session.restart"])
+def test_a_question_ends_with_the_program_that_asked_and_its_hook_prints_nothing(host, command):
+    args = {"paneID": host.pane, "command": "cat"} if command == "session.restart" else {}
+    with host.hook({"question": "Where?", "options": CHOICES}) as hook:
+        question = wait_until(host.shown, timeout=SWEEP)["ask"]["id"]
+        assert_ok(host.ctl.request(command, host.sid, **args))
+        assert clock.wait_process(hook.process, SWEEP) == 0
+    assert hook.output() == ""
+    late = host.ctl.request("question.answer", paneID=host.pane, question=question, button="send", selected=["1"])
+    assert_error(late, "question ended")
+
+
+@pytest.mark.since("0.46.0")
+@pytest.mark.requires("posix-command-line", reason="a headless host is started again on POSIX only")
+@pytest.mark.covers("ask.agent", "ask.result")
+def test_a_question_ends_with_its_host_and_its_hook_prints_nothing(host):
+    with host.hook({"question": "Where?", "options": CHOICES}) as hook:
+        wait_until(host.shown, timeout=SWEEP)
+        host.relaunch()
+        assert clock.wait_process(hook.process, SWEEP) == 0
+    assert hook.output() == ""
+    assert host.shown() is None
+
+
+@pytest.mark.since("0.46.0")
+@pytest.mark.covers("ask.agent", "question.answer")
+def test_a_question_ends_at_its_deadline(host):
+    question = assert_ok(host.ask(timeout=3))["id"]
+    host.handed_back(question)
+    late = host.ctl.request("question.answer", paneID=host.pane, question=question, button="send", selected=["1"])
+    assert_error(late, "question ended")
+    assert host.shown() is None
+
+
+@pytest.mark.since("0.46.0")
+@pytest.mark.covers("ask.agent")
+@pytest.mark.parametrize("call, env", [({"agent_id": "a1"}, {}), ({}, {"CLAUDE_JOB_DIR": "job"})],
+                         ids=["subagent", "background-job"])
+def test_a_subagent_and_a_background_job_ask_in_the_terminal(host, call, env):
+    with host.hook({"question": "Where?", "options": CHOICES}, call=call, env=env) as hook:
+        # a hook that held the question would wait for its answer
+        assert clock.wait_process(hook.process, SWEEP) == 0
+    assert hook.output() == ""
+
+
 test_the_phone_list_gets_a_held_question_and_its_answer_reaches_the_agent_below_the_level = ported_ahead(
     test_the_phone_list_gets_a_held_question_and_its_answer_reaches_the_agent
 )
@@ -250,4 +315,19 @@ test_claudes_hook_prints_nothing_for_a_question_that_the_phone_leaves_to_claude_
 )
 test_claudes_hook_takes_its_question_back_when_it_is_stopped_below_the_level = ported_ahead(
     test_claudes_hook_takes_its_question_back_when_it_is_stopped
+)
+test_a_question_ends_with_a_hook_that_was_killed_below_the_level = ported_ahead(
+    test_a_question_ends_with_a_hook_that_was_killed
+)
+test_a_question_ends_with_the_program_that_asked_and_its_hook_prints_nothing_below_the_level = ported_ahead(
+    test_a_question_ends_with_the_program_that_asked_and_its_hook_prints_nothing
+)
+test_a_question_ends_at_its_deadline_below_the_level = ported_ahead(
+    test_a_question_ends_at_its_deadline
+)
+test_a_subagent_and_a_background_job_ask_in_the_terminal_below_the_level = ported_ahead(
+    test_a_subagent_and_a_background_job_ask_in_the_terminal
+)
+test_a_question_ends_with_its_host_and_its_hook_prints_nothing_below_the_level = ported_ahead(
+    test_a_question_ends_with_its_host_and_its_hook_prints_nothing
 )
