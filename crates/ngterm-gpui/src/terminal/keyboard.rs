@@ -23,8 +23,8 @@ use std::ops::Range;
 use std::rc::{Rc, Weak};
 
 use gpui_kit::{
-    AnyWindowHandle, App, Bounds, Context, CursorHideMode, EntityInputHandler, FocusHandle, KeyUpEvent, Pixels,
-    Subscription, UTF16Selection, WeakEntity, Window, point, px, size,
+    AnyWindowHandle, App, Bounds, Context, CursorHideMode, EntityInputHandler, FocusHandle, KeyUpEvent, Keystroke,
+    Pixels, Subscription, UTF16Selection, WeakEntity, Window, point, px, size,
 };
 use ngterm_core::ghostty_config::binds::{Action, Entry, KeyAction, KeyEffect, Keyboard, Mods, Performer, Queued};
 use ngterm_core::keymap::TypingSurface;
@@ -292,18 +292,26 @@ impl TerminalView {
     /// Whether `stroke` is the first key in a pane that holds a question for the phones, or a repeat of it (upstream's
     /// `HeldQuestionKey.consumes`). A press on a lead cover takes the pane over instead, and a chord with Command is the
     /// app's.
-    fn hands_back_question(&mut self, stroke: &KeyStroke) -> bool {
+    fn question_takes(&self, stroke: &KeyStroke) -> bool {
         if stroke.action == KeyAction::Repeat {
             return self.keys.handed_back == Some(stroke.identity);
         }
-        if self.keys.handed_back == Some(stroke.identity) {
+        !stroke.mods.contains(Mods::SUPER) && self.shared.holds_question()
+    }
+
+    /// Gives the held question back if it takes `stroke` ([`Self::question_takes`]); whether it took it.
+    fn hands_back_question(&mut self, stroke: &KeyStroke) -> bool {
+        let taken = self.question_takes(stroke);
+        if stroke.action == KeyAction::Repeat {
+            return taken;
+        }
+        if taken {
+            self.shared.hand_back_question();
+            self.keys.handed_back = Some(stroke.identity);
+        } else if self.keys.handed_back == Some(stroke.identity) {
             self.keys.handed_back = None;
         }
-        if stroke.mods.contains(Mods::SUPER) || !self.shared.hand_back_question() {
-            return false;
-        }
-        self.keys.handed_back = Some(stroke.identity);
-        true
+        taken
     }
 
     /// Whether `stroke` pastes the clipboard: a binding to `paste_from_clipboard`, or a Ctrl+V on a remote pane that
@@ -592,6 +600,17 @@ impl EntityInputHandler for TerminalView {
         self.keys.dead_keys.clear();
         self.shared.set_preedit(None);
         cx.notify();
+    }
+
+    fn accepts_text_input(&self, _window: &mut Window, _cx: &mut Context<Self>) -> bool {
+        // GPUI on macOS gives a printable key to an active input method first, unless this is false at that key
+        let question = self.keys.handed_back.is_some() || self.shared.holds_question();
+        if !cfg!(target_os = "macos") || !question {
+            return true;
+        }
+        let keystroke = Keystroke::default();
+        let source = super::input::current_source(&keystroke);
+        !self.question_takes(&KeyStroke::new(&keystroke, &source, false))
     }
 
     fn replace_text_in_range(

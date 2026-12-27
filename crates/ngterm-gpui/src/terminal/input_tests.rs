@@ -793,6 +793,32 @@ fn the_first_key_on_a_pane_that_holds_a_question_hands_it_back_and_never_reaches
     assert_eq!(handed_back.get(), 1, "a cover takes its key first");
 }
 
+/// An input method that types a plain key itself would send the program the key that must only hand the question back.
+#[gpui_kit::test]
+#[cfg_attr(windows, ignore = "drives its pane with a POSIX sh script")]
+fn on_macos_the_key_that_hands_a_question_back_goes_to_no_input_method(cx: &mut TestAppContext) {
+    let mut f = fixture(cx, "stty -echo -icanon; printf 'ready\\r\\n'; exec cat", config(""));
+    f.focus();
+    let shared = f.view.read_with(f.cx, |view, _| Rc::clone(view.shared()));
+    let input_method_first = |f: &mut Fixture<'_>| {
+        let view = f.view.clone();
+        f.cx.update(|window, cx| view.update(cx, |view, cx| view.accepts_text_input(window, cx)))
+    };
+    assert!(input_method_first(&mut f));
+
+    shared.hold_question(Some(Rc::new(|| {})));
+    assert_eq!(input_method_first(&mut f), !cfg!(target_os = "macos"));
+    shared.hold_keys(Some(Rc::new(|| {})));
+    assert!(input_method_first(&mut f), "a cover takes its key first");
+    shared.hold_keys(None);
+
+    f.type_keys("1");
+    assert!(input_method_first(&mut f), "the next press can start a composition");
+    f.type_keys("2");
+    f.wait_painted("2");
+    assert!(!f.painted().contains('1'), "{}", f.painted());
+}
+
 #[gpui_kit::test]
 #[cfg_attr(windows, ignore = "drives its pane with a POSIX sh script")]
 fn text_of_an_input_method_hands_a_held_question_back_and_reaches_the_program(cx: &mut TestAppContext) {
