@@ -132,7 +132,8 @@ impl CosmicTextSystem {
     }
 
     pub fn new(system_font_fallback: &str) -> Self {
-        let font_system = FontSystem::new();
+        let mut font_system = FontSystem::new();
+        remove_undrawable_emoji_faces(font_system.db_mut());
 
         Self(RwLock::new(CosmicTextSystemState {
             font_system,
@@ -347,6 +348,7 @@ impl CosmicTextSystemState {
         for bytes in fonts {
             db.load_font_source(cosmic_text::fontdb::Source::Binary(Arc::new(bytes)));
         }
+        remove_undrawable_emoji_faces(db);
         Ok(())
     }
 
@@ -1178,7 +1180,7 @@ impl Presentation {
     /// Only a known emoji font is painted in its colors, so no other font counts as one.
     fn is_drawn_by(self, known_emoji: bool, font: &swash::FontRef<'_>) -> bool {
         match self {
-            Self::Emoji => known_emoji && has_drawable_color(font),
+            Self::Emoji => known_emoji,
             Self::Text => {
                 !known_emoji
                     && [b"CBDT", b"COLR", b"SVG ", b"sbix"]
@@ -1186,6 +1188,25 @@ impl Presentation {
                         .all(|tag| font.table(swash::tag_from_bytes(tag)).is_none())
             }
         }
+    }
+}
+
+/// Without its face in the database, no search of cosmic-text can give a cluster to a font that leaves the cell blank.
+fn remove_undrawable_emoji_faces(db: &mut cosmic_text::fontdb::Database) {
+    let undrawable = db
+        .faces()
+        .filter(|face| check_is_known_emoji_font(&face.post_script_name))
+        .map(|face| face.id)
+        .filter(|id| {
+            let drawable = db.with_face_data(*id, |data, index| {
+                swash::FontRef::from_index(data, index as usize)
+                    .is_some_and(|font| has_drawable_color(&font))
+            });
+            drawable != Some(true)
+        })
+        .collect_vec();
+    for id in undrawable {
+        db.remove_face(id);
     }
 }
 

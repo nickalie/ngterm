@@ -1,7 +1,9 @@
 The font of a cluster that asks for a presentation (Task 7 of docs/plans/20261226-ghostty-sync-58deb5fb9.md), as
 Ghostty's `src/font/shaper/run.zig` chooses it: U+FE0F or a skin tone directly after the base asks for the color font,
 U+FE0E for a text font. The primary font comes first, then its fallbacks, then the system's fonts. Each must have the
-whole cluster, and a color font must have colors that swash draws (not COLR version 1). When none has it, the cluster keeps the font it had without this patch, as does all other text.
+whole cluster. When none has it, the cluster keeps the font it had without this patch, as does all other text.
+A known emoji font with no colors that swash draws (COLR version 1) leaves the font database when the fonts load, so no
+search finds it.
 scripts/vendor-gpui.sh applies this after 0002.
 
 diff -ruN a/src/cosmic_text_system.rs b/src/cosmic_text_system.rs
@@ -28,7 +30,17 @@ diff -ruN a/src/cosmic_text_system.rs b/src/cosmic_text_system.rs
      system_font_fallback: String,
      missing_glyph_sink: Option<Arc<dyn MissingGlyphSink>>,
  }
-@@ -139,6 +142,7 @@
+@@ -129,7 +132,8 @@
+     }
+ 
+     pub fn new(system_font_fallback: &str) -> Self {
+-        let font_system = FontSystem::new();
++        let mut font_system = FontSystem::new();
++        remove_undrawable_emoji_faces(font_system.db_mut());
+ 
+         Self(RwLock::new(CosmicTextSystemState {
+             font_system,
+@@ -139,6 +143,7 @@
              loaded_fonts: Vec::new(),
              loaded_font_ids_by_key: HashMap::default(),
              font_ids_by_family_cache: HashMap::default(),
@@ -36,7 +48,7 @@ diff -ruN a/src/cosmic_text_system.rs b/src/cosmic_text_system.rs
              system_font_fallback: system_font_fallback.to_string(),
              missing_glyph_sink: None,
          }))
-@@ -158,6 +162,7 @@
+@@ -158,6 +163,7 @@
              loaded_fonts: Vec::new(),
              loaded_font_ids_by_key: HashMap::default(),
              font_ids_by_family_cache: HashMap::default(),
@@ -44,7 +56,7 @@ diff -ruN a/src/cosmic_text_system.rs b/src/cosmic_text_system.rs
              system_font_fallback: system_font_fallback.to_string(),
              missing_glyph_sink: None,
          }))
-@@ -337,6 +342,7 @@
+@@ -337,10 +343,12 @@
      #[profiling::function]
      fn add_fonts(&mut self, fonts: Vec<Cow<'static, [u8]>>) -> Result<()> {
          self.font_ids_by_family_cache.clear();
@@ -52,7 +64,12 @@ diff -ruN a/src/cosmic_text_system.rs b/src/cosmic_text_system.rs
          let db = self.font_system.db_mut();
          for bytes in fonts {
              db.load_font_source(cosmic_text::fontdb::Source::Binary(Arc::new(bytes)));
-@@ -602,6 +608,91 @@
+         }
++        remove_undrawable_emoji_faces(db);
+         Ok(())
+     }
+ 
+@@ -602,6 +610,91 @@
          }
      }
  
@@ -144,7 +161,7 @@ diff -ruN a/src/cosmic_text_system.rs b/src/cosmic_text_system.rs
      #[profiling::function]
      fn layout_line(&mut self, text: &str, font_size: Pixels, font_runs: &[FontRun]) -> LineLayout {
          if contains_paragraph_separator(text) {
-@@ -750,6 +841,27 @@
+@@ -750,6 +843,27 @@
                  };
                  attrs_list.add_span(span.start..span.end, attrs);
              }
@@ -172,7 +189,7 @@ diff -ruN a/src/cosmic_text_system.rs b/src/cosmic_text_system.rs
              offs = run_end;
          }
  
-@@ -1047,6 +1159,78 @@
+@@ -1047,6 +1161,97 @@
      Ok(best_index)
  }
  
@@ -195,7 +212,7 @@ diff -ruN a/src/cosmic_text_system.rs b/src/cosmic_text_system.rs
 +    /// Only a known emoji font is painted in its colors, so no other font counts as one.
 +    fn is_drawn_by(self, known_emoji: bool, font: &swash::FontRef<'_>) -> bool {
 +        match self {
-+            Self::Emoji => known_emoji && has_drawable_color(font),
++            Self::Emoji => known_emoji,
 +            Self::Text => {
 +                !known_emoji
 +                    && [b"CBDT", b"COLR", b"SVG ", b"sbix"]
@@ -203,6 +220,25 @@ diff -ruN a/src/cosmic_text_system.rs b/src/cosmic_text_system.rs
 +                        .all(|tag| font.table(swash::tag_from_bytes(tag)).is_none())
 +            }
 +        }
++    }
++}
++
++/// Without its face in the database, no search of cosmic-text can give a cluster to a font that leaves the cell blank.
++fn remove_undrawable_emoji_faces(db: &mut cosmic_text::fontdb::Database) {
++    let undrawable = db
++        .faces()
++        .filter(|face| check_is_known_emoji_font(&face.post_script_name))
++        .map(|face| face.id)
++        .filter(|id| {
++            let drawable = db.with_face_data(*id, |data, index| {
++                swash::FontRef::from_index(data, index as usize)
++                    .is_some_and(|font| has_drawable_color(&font))
++            });
++            drawable != Some(true)
++        })
++        .collect_vec();
++    for id in undrawable {
++        db.remove_face(id);
 +    }
 +}
 +
