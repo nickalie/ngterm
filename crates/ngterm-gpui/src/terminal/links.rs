@@ -39,21 +39,25 @@ mod url_zig {
             [RemotePeer::Ngterm, RemotePeer::Agterm].map(|peer| fancy_regex::escape(session_link_prefix(peer)));
         format!("{SCHEMES}|{}", session.join("|"))
     }
+    pub const IPV6_URL: &str = r"(?:\[[:0-9a-fA-F]+\](?::[0-9]+)?)";
     pub const SCHEME_URL_CHARS: &str = r"[\w\-.~:/?#@!$&*+,;=%]";
     pub const PATH_CHARS: &str = r"[\w\-.~:/?#@!$&*+;=%]";
     pub const OPTIONAL_BRACKETED_WORD_SUFFIX: &str = r"(?:[\(\[]\w*[\)\]])?";
     pub const NO_TRAILING_PUNCTUATION: &str = r"(?<![,.])";
-    pub const NO_TRAILING_COLON: &str = r"(?<!:)";
+    /// No sentence punctuation at a path's end, but for the dots of a last `.` or `..` segment.
+    pub const NO_TRAILING_PATH_PUNCTUATION: &str = r"(?:(?<![:.;!?])|(?<=/\.)(?!\.)|(?<=/\.\.)(?!\.))";
     pub const DOTTED_PATH_LOOKAHEAD: &str = r"(?=[\w\-.~:/?#@!$&*+;=%]*\.)";
+    /// [`DOTTED_PATH_LOOKAHEAD`], but for a dot at the path's end.
+    pub const BARE_DOTTED_PATH_LOOKAHEAD: &str = r"(?=[\w\-.~:/?#@!$&*+;=%]*\.[\w\-.~:/?#@!$&*+;=%])";
     pub const NON_DOTTED_PATH_LOOKAHEAD: &str = r"(?![\w\-.~:/?#@!$&*+;=%]*\.)";
-    pub const DOTTED_PATH_SPACE_SEGMENTS: &str = r"(?:(?<!:) (?!\w+://)(?!\.{0,2}/)(?!~/)[\w\-.~:/?#@!$&*+;=%]*[/.])*";
-    pub const ANY_PATH_SPACE_SEGMENTS: &str = r"(?:(?<!:) (?!\w+://)(?!\.{0,2}/)(?!~/)[\w\-.~:/?#@!$&*+;=%]+)*";
+    pub const DOTTED_PATH_SPACE_SEGMENTS: &str =
+        r"(?:(?<![:;!?]) (?!\w+://)(?!\.{0,2}/)(?!~/)[\w\-.~:/?#@!$&*+;=%]*[/.])*";
+    pub const ANY_PATH_SPACE_SEGMENTS: &str = r"(?:(?<![:;!?]) (?!\w+://)(?!\.{0,2}/)(?!~/)[\w\-.~:/?#@!$&*+;=%]+)*";
 
     /// Ghostty's matcher word for word (`scheme_url_branch | rooted_or_relative_path_branch |
     /// bare_relative_path_branch`): the tests hold [`bounded`] to it.
     #[cfg(test)]
     pub fn literal() -> String {
-        const IPV6_URL: &str = r"(?:\[[:0-9a-fA-F]+(?:[:0-9a-fA-F]*)+\](?::[0-9]+)?)";
         const ROOTED_OR_RELATIVE_PATH_PREFIX: &str =
             r"(?:\.\./|\./|(?<!\w)~/|(?:[\w][\w\-.]*/)*(?<!\w)\$[A-Za-z_]\w*/|\.[\w][\w\-.]*/|(?<![\w~/])/(?!/))";
         const BARE_RELATIVE_PATH_PREFIX: &str = r"(?<![$\w])[\w][\w\-.]*/";
@@ -61,7 +65,9 @@ mod url_zig {
         let scheme = format!(
             "(?:{schemes})(?:{IPV6_URL}|{SCHEME_URL_CHARS}+{OPTIONAL_BRACKETED_WORD_SUFFIX})+{NO_TRAILING_PUNCTUATION}"
         );
-        let bare = format!("{DOTTED_PATH_LOOKAHEAD}{BARE_RELATIVE_PATH_PREFIX}{PATH_CHARS}+{NO_TRAILING_COLON}");
+        let bare = format!(
+            "{BARE_DOTTED_PATH_LOOKAHEAD}{BARE_RELATIVE_PATH_PREFIX}{PATH_CHARS}+{NO_TRAILING_PATH_PUNCTUATION}"
+        );
         format!("{scheme}|{}|{bare}", rooted(ROOTED_OR_RELATIVE_PATH_PREFIX))
     }
 
@@ -70,7 +76,6 @@ mod url_zig {
     /// it to [`literal`] over url.zig's cases and many random lines), with each ambiguity that cost exponential or
     /// quadratic backtracking taken out:
     ///
-    /// - the IPv6 host's `[:0-9a-fA-F]+(?:[:0-9a-fA-F]*)+` is the `[:0-9a-fA-F]+` it spells;
     /// - the scheme URL's `(?:… | chars+ suffix?)+` takes one character a round, `(?:… | chars suffix?)+`: the same
     ///   strings, without the ways of splitting a run into rounds that the trailing-punctuation look-behind made the
     ///   engine try one by one;
@@ -80,7 +85,6 @@ mod url_zig {
     ///   and where a `$` follows the segments;
     /// - the bare path's look-behind comes before its dotted look-ahead, so a start inside a word fails at once.
     pub fn bounded() -> String {
-        const IPV6_URL: &str = r"(?:\[[:0-9a-fA-F]+\](?::[0-9]+)?)";
         const ROOTED_OR_RELATIVE_PATH_PREFIX: &str = concat!(
             r"(?:\.\./|\./|(?<!\w)~/|(?<!\w)(?=[\w\-./]*\$)(?>(?:\w(?>[\w\-.]*)/)*)(?<!\w)\$[A-Za-z_]\w*/",
             r"|\.\w(?>[\w\-.]*)/|(?<![\w~/])/(?!/))"
@@ -89,15 +93,17 @@ mod url_zig {
         let scheme = format!(
             "(?:{schemes})(?:{IPV6_URL}|{SCHEME_URL_CHARS}{OPTIONAL_BRACKETED_WORD_SUFFIX})+{NO_TRAILING_PUNCTUATION}"
         );
-        let bare = format!(r"(?<![$\w]){DOTTED_PATH_LOOKAHEAD}\w(?>[\w\-.]*)/{PATH_CHARS}+{NO_TRAILING_COLON}");
+        let bare = format!(
+            r"(?<![$\w]){BARE_DOTTED_PATH_LOOKAHEAD}\w(?>[\w\-.]*)/{PATH_CHARS}+{NO_TRAILING_PATH_PUNCTUATION}"
+        );
         format!("{scheme}|{}|{bare}", rooted(ROOTED_OR_RELATIVE_PATH_PREFIX))
     }
 
     /// The rooted or dot-relative path branch after its `prefix`: a dotted path, or an undotted one with spaces.
     fn rooted(prefix: &str) -> String {
         format!(
-            "{prefix}(?:{DOTTED_PATH_LOOKAHEAD}{PATH_CHARS}+{DOTTED_PATH_SPACE_SEGMENTS}{NO_TRAILING_COLON}\
-             |{NON_DOTTED_PATH_LOOKAHEAD}{PATH_CHARS}+{ANY_PATH_SPACE_SEGMENTS}{NO_TRAILING_COLON})"
+            "{prefix}(?:{DOTTED_PATH_LOOKAHEAD}{PATH_CHARS}+{DOTTED_PATH_SPACE_SEGMENTS}{NO_TRAILING_PATH_PUNCTUATION}\
+             |{NON_DOTTED_PATH_LOOKAHEAD}{PATH_CHARS}+{ANY_PATH_SPACE_SEGMENTS}{NO_TRAILING_PATH_PUNCTUATION})"
         )
     }
 }
@@ -414,8 +420,18 @@ pub fn follow_link(raw: &str, mode: LinkOpenMode, origin: ClickOrigin, cx: &App)
 mod tests {
     use super::*;
 
-    fn first_match(text: &str) -> Option<String> {
-        let regex = URL.as_ref().expect("the matcher compiles");
+    fn bounded() -> &'static Regex {
+        URL.as_ref().expect("the matcher compiles")
+    }
+
+    fn literal() -> Regex {
+        fancy_regex::RegexBuilder::new(&url_zig::literal())
+            .backtrack_limit(usize::MAX)
+            .build()
+            .expect("the literal pattern compiles")
+    }
+
+    fn first_match(regex: &Regex, text: &str) -> Option<String> {
         regex
             .find(text)
             .expect("the matcher runs")
@@ -544,7 +560,7 @@ mod tests {
             "IPv6 in markdown [link](http://[2001:db8::1]/docs)",
             "http://[2001:db8::1]/docs",
         ),
-        ("./spaces-end.   ", "./spaces-end."),
+        ("./spaces-end.   ", "./spaces-end"),
         ("./space middle", "./space middle"),
         ("../test folder/file.txt", "../test folder/file.txt"),
         ("/tmp/test folder/file.txt", "/tmp/test folder/file.txt"),
@@ -585,6 +601,23 @@ mod tests {
         ("/tmp/foo bar,baz", "/tmp/foo bar"),
         ("./.config/ghostty: Needs upstream (main)", "./.config/ghostty"),
         ("./Downloads: Operation not permitted", "./Downloads"),
+        ("See /etc/hosts.", "/etc/hosts"),
+        ("Wrote ./out/report.pdf.", "./out/report.pdf"),
+        ("Edit src/config/url.zig.", "src/config/url.zig"),
+        ("Loading /usr/share/foo...", "/usr/share/foo"),
+        (
+            "Shift+Cmd+click ~/.config/ghostty/config again.",
+            "~/.config/ghostty/config",
+        ),
+        ("Is it in /etc/hosts?", "/etc/hosts"),
+        ("Did you edit src/main.zig?", "src/main.zig"),
+        ("Edit ./config.toml!", "./config.toml"),
+        ("see /etc/hosts; then reload", "/etc/hosts"),
+        ("./foo bar! wow", "./foo bar"),
+        ("cd ../..", "../.."),
+        ("cd ../../..", "../../.."),
+        ("ls /tmp/..", "/tmp/.."),
+        ("ls ~/.", "~/."),
     ];
 
     /// Its `no_match_cases`.
@@ -599,16 +632,24 @@ mod tests {
         "foo~/bar.txt",
         "// foo bar",
         "//foo",
+        "see foo/bar.",
+        "http://[aaaaaaaaaaaaaaaaaaaaaaaaaaaa",
         "no link here",
     ];
 
     #[test]
     fn the_matcher_finds_ghosttys_urls_and_paths() {
-        for (input, expected) in CASES {
-            assert_eq!(first_match(input).as_deref(), Some(*expected), "in {input:?}");
-        }
-        for input in NO_MATCH {
-            assert_eq!(first_match(input), None, "in {input:?}");
+        for (form, regex) in [("bounded", bounded()), ("literal", &literal())] {
+            for (input, expected) in CASES {
+                assert_eq!(
+                    first_match(regex, input).as_deref(),
+                    Some(*expected),
+                    "{form} in {input:?}"
+                );
+            }
+            for input in NO_MATCH {
+                assert_eq!(first_match(regex, input), None, "{form} in {input:?}");
+            }
         }
     }
 
@@ -625,11 +666,11 @@ mod tests {
                 format!("{link}, then return"),
                 format!("- [api]({link})"),
             ] {
-                assert_eq!(first_match(&input).as_deref(), Some(link), "in {input:?}");
+                assert_eq!(first_match(bounded(), &input).as_deref(), Some(link), "in {input:?}");
             }
         }
         for input in ["ngterm://window/3B334BAA", "ngterm://other", "agterm://other"] {
-            assert_eq!(first_match(input), None, "in {input:?}");
+            assert_eq!(first_match(bounded(), input), None, "in {input:?}");
         }
     }
 
@@ -648,7 +689,8 @@ mod tests {
     fn random_lines(count: usize) -> Vec<String> {
         const PIECES: &[&str] = &[
             "a", "b", "1", "_", "-", ".", "/", "~", ":", "$", " ", ",", "(", ")", "[", "]", "?", "#", "@", "%", "f",
-            "\"", "é", "https://", "http://", "mailto:", "../", "./", "$H/", "::", "[::1]", "x.y", "//", "  ", "$PWD/",
+            "!", ";", "..", "\"", "é", "https://", "http://", "mailto:", "../", "./", "$H/", "::", "[::1]", "x.y",
+            "//", "  ", "$PWD/",
         ];
         let mut seed: u64 = 0x9e37_79b9_7f4a_7c15;
         let mut next = move || {
@@ -667,11 +709,7 @@ mod tests {
 
     #[test]
     fn the_bounded_matcher_matches_ghosttys_pattern_word_for_word() {
-        let literal = fancy_regex::RegexBuilder::new(&url_zig::literal())
-            .backtrack_limit(usize::MAX)
-            .build()
-            .expect("the literal pattern compiles");
-        let bounded = URL.as_ref().expect("the matcher compiles");
+        let (bounded, literal) = (bounded(), literal());
         let cases = CASES.iter().map(|(input, _)| (*input).to_owned());
         let lines = NO_MATCH.iter().map(|input| (*input).to_owned());
         for text in cases.chain(lines).chain(random_lines(40_000)) {
@@ -699,6 +737,10 @@ mod tests {
             (format!("http://[{} /tmp/x.txt", ":".repeat(2 * REACH)), "/tmp/x.txt"),
             (format!("{} ./notes.md", "a/".repeat(REACH)), "./notes.md"),
             (format!("{} ./notes.md", "-a/".repeat(REACH / 2)), "./notes.md"),
+            (format!("/{} ./notes.md", "!".repeat(2 * REACH)), "./notes.md"),
+            (format!("a/{} ./notes.md", ".".repeat(2 * REACH)), "./notes.md"),
+            (format!("{}a. ./notes.md", "a/".repeat(REACH)), "./notes.md"),
+            (format!("/x.y{} ./notes.md", " ..".repeat(REACH / 2)), "./notes.md"),
         ];
         let regex = URL.as_ref().expect("the matcher compiles");
         for (text, link) in &lines {
