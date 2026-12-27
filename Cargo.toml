@@ -158,6 +158,8 @@ gpui-kit = "=0.11.0"
 # ngterm-gpui's tests measure a real font through GPUI's Linux text system (`CosmicTextSystem`), the crate gpui-kit
 # already links at the version its `gpui-pre` pins.
 gpui-pre-wgpu = "=0.3.14"
+# ngterm-gpui's tests read the terminal's text as the platform adapters do, through the AccessKit consumer that they use.
+accesskit_consumer = "=0.38.0"
 # ngterm-gpui reads the native key behind a key event (`current_native_input`, a patch of ours) from GPUI's Linux
 # platform, the crate gpui-kit already links.
 gpui-pre-linux = { version = "=0.3.14", default-features = false }

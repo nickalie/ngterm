@@ -102,6 +102,22 @@ class Element:
         )
 
 
+@dataclass(frozen=True)
+class TerminalText:
+    """What assistive technology reads in the pane that a person types into."""
+
+    lines: list[str]
+    # the line and the character of the caret, from 0
+    caret: tuple[int, int]
+    selected: str
+
+    @classmethod
+    def of(cls, text: str, caret: int, selected: str) -> TerminalText:
+        """`caret` counts the characters before it in the whole text."""
+        before = text[:caret].split("\n")
+        return cls(text.split("\n"), (len(before) - 1, len(before[-1])), selected)
+
+
 class UiIds:
     """The identifiers ui tests may address: ui-ids.yaml `ids`, `manual` and `rust` keys, `{name}` parts as
     templates."""
@@ -300,6 +316,17 @@ class Driver(ABC):
         container that keeps its id on itself and its words on an unnamed child (a SwiftUI `.contain` group on macOS)
         the same as one that names itself, without telling a test the tree's shape."""
         return self._texts(self._resolve(target))
+
+    @action
+    def terminal_text(self, timeout: float | None = None) -> TerminalText:
+        """The text, the caret and the selection of the window's one terminal text area."""
+
+        def check() -> TerminalText:
+            areas = [el for el in self._all_elements() if el.role == "text-field" and el.name == "Terminal"]
+            assert len(areas) == 1, f"{len(areas)} terminal text areas"
+            return TerminalText.of(*self._read_text_area(areas[0]))
+
+        return self._wait(check, "terminal text area", timeout)
 
     @action
     def set_text(self, target: str | Element, text: str) -> None:
@@ -661,6 +688,10 @@ class Driver(ABC):
         """The element's own text alone; a driver that can walk an element's descendants adds theirs."""
         text = self._text(element)
         return [text] if text else []
+
+    def _read_text_area(self, element: Element) -> tuple[str, int, str]:
+        """A text area's text, the number of characters before its caret, and its selected text."""
+        raise DriverError(f"the {self.name} driver cannot read a caret")
 
     @abstractmethod
     def _post_chord(self, chord: Chord) -> None: ...

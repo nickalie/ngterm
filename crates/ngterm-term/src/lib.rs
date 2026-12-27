@@ -31,6 +31,8 @@
 //!   `Pane::active_screen` reads the program's screen itself (the active area, whatever the viewport shows) with
 //!   the screen generation that `Pane::key_if` and `Pane::paste_if` send under, so a key chosen from it reaches
 //!   only that screen.
+//! - Assistive technology: [`AccessibleText`] is a frame's text with the columns of its characters, the caret and the
+//!   selection.
 //! - The pointer: [`Pane::gesture`] runs Ghostty's selection gesture (click counts, drags, autoscroll),
 //!   [`Pane::cell_at`] and [`Pane::hyperlink`] say what lies under it.
 //! - Search: [`Pane::search`], [`Pane::navigate_search`], [`Pane::search_state`], with
@@ -48,6 +50,7 @@
 //! [`init`] installs libghostty-vt's process-global log sink into `tracing` beside its PNG decoder; every pane's
 //! constructor calls it, so a frontend need not.
 
+mod accessible_text;
 mod actions;
 #[cfg(feature = "screen-read")]
 mod active;
@@ -84,6 +87,7 @@ mod stream;
 mod text;
 mod wheel;
 
+pub use accessible_text::{AccessibleRow, AccessibleText, TextPosition};
 pub use actions::{FormatRegion, SelectionAdjust, TextFormat};
 #[cfg(feature = "screen-read")]
 pub use active::ActiveScreen;

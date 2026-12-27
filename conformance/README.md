@@ -169,6 +169,8 @@ compiled regex; the waits dump the inventory on timeout) and act on snapshots:
   to the front, opens the menu and closes it, because SwiftUI updates an item only then. `menu` does the same on `ax`
   for a command that reads as off. On `atspi` and `uia` it does nothing;
   `texts` reads the words an element and its descendants show, for a container whose words sit on an unnamed child;
+  `terminal_text` reads the lines, the caret and the selected text of the pane that a person types into (`atspi` and
+  `uia`);
 - pointer input has its own names: `move`, `mouse_click` (`button="left"|"right"`), `mouse_double_click`,
   `mouse_triple_click`, `drag`,
   `drag_by`, `scroll`; all but `scroll` (which acts at the element's center) take an `offset` within the element,
