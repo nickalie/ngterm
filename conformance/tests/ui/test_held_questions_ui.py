@@ -7,8 +7,10 @@ holds the question. The key comes before the host sees that the user is back. It
 import contextlib
 import sys
 import time
+from concurrent.futures import ThreadPoolExecutor
 
 import pytest
+from agterm_conformance.ghostty_config import configured
 from agterm_conformance.match import assert_error, assert_ok, find_session, session_ids
 from agterm_conformance.plugin import Ctl, launch_options
 from agterm_conformance.ported_ahead import ported_ahead
@@ -222,6 +224,77 @@ def test_a_copy_and_a_paste_work_and_leave_the_question(pane, clipboard):
 
 
 @pytest.mark.since("0.46.0")
+@pytest.mark.clipboard
+@pytest.mark.covers("ask.agent", "ask.result", "config.reload", "behavior:pane.binding-actions", "behavior:pane.typing")
+def test_a_binding_that_stays_down_gives_the_question_back_at_its_first_repeat_with_input(pane, clipboard):
+    copied = clipboard(pane.ctl)
+    copied.set_text("copied-before")
+    # the copy clears the selection, so the repeats of the key are input for the program
+    with configured(pane.ctl, "keybind = performable:ctrl+l=copy_to_clipboard\nselection-clear-on-copy = true\n"):
+        question = pane.ask()
+        pane.program.drag((0, 0), (len("held") - 1, 0))
+        pane.ctl.wait_response("session.copy", pane.sid, lambda reply: assert_ok(reply) == {"text": "held"})
+        with held_down(pane.ui, "Control_L"), held_down(pane.ui, "l"):
+            copied.wait_text("held")
+            pane.wait_back(question)
+            time.sleep(REPEATS)
+        pane.ui.press("ctrl+l")
+        assert pane.program.received_before_key("x") == b"\x0c"
+
+
+@pytest.mark.since("0.46.0")
+@pytest.mark.covers("ask.agent", "ask.result", "config.reload", "behavior:pane.binding-actions", "behavior:pane.typing")
+def test_a_key_sequence_gives_the_question_back_only_when_it_breaks_off(pane):
+    with configured(pane.ctl, "keybind = ctrl+b>c=select_all\n"):
+        question = pane.ask()
+        pane.ui.press("ctrl+b", "c")
+        pane.ctl.wait_response("session.copy", pane.sid, lambda reply: "held" in assert_ok(reply)["text"])
+        assert pane.state(question) == "pending"
+        pane.ui.press("ctrl+b", "1")
+        pane.wait_back(question)
+        pane.ui.press("ctrl+b", "1")
+        assert pane.program.received_before_key("x") == b"\x021"
+
+
+@pytest.mark.since("0.46.0")
+@pytest.mark.covers("ask.agent", "ask.result", "config.reload", "session.split", "behavior:pane.binding-actions")
+def test_a_key_that_ends_the_sequence_of_another_pane_gives_the_question_of_that_pane_back(pane):
+    def focus(chord, split):
+        pane.ui.press(chord)
+        pane.ctl.wait_tree(lambda tree: find_session(tree, pane.sid)["splitFocused"] is split)
+
+    assert_ok(pane.ctl.request("session.split", pane.sid, mode="on"))
+    pane.ctl.wait_own_lead(pane.sid, "right")
+    with configured(pane.ctl, "keybind = ctrl+b>c=select_all\nkeybind = all:ctrl+g=end_key_sequence\n"):
+        focus("ctrl+shift+left", False)
+        question = pane.held()
+        pane.ui.press("ctrl+b")
+        focus("ctrl+shift+right", True)
+        assert pane.state(question) == "pending"
+        pane.ui.press("ctrl+g")
+        pane.wait_back(question)
+        focus("ctrl+shift+left", False)
+        assert pane.program.received_before_key("x") == b""
+
+
+@pytest.mark.since("0.46.0")
+@pytest.mark.covers("ask.agent", "question.answer", "behavior:pane.typing")
+def test_a_key_at_the_moment_of_the_answer_reaches_the_agent_or_gives_the_question_back(pane):
+    for step in range(8):
+        question, before = pane.held(), len(pane.program.received())
+        with ThreadPoolExecutor(1) as phone:
+            answer = phone.submit(pane.ctl.request, "question.answer", paneID=pane.pane, question=question,
+                                  button="send")
+            time.sleep(step * 0.004)
+            pane.ui.press("k")
+            reply = answer.result()
+        if not reply.ok:
+            assert_error(reply, "question ended")
+        # the key is never lost: it is the agent's, or it ended the question that the phone then missed
+        assert pane.program.received_before_key("x")[before:] == (b"k" if reply.ok else b""), step
+
+
+@pytest.mark.since("0.46.0")
 @pytest.mark.covers("ask.agent", "ask.result")
 def test_a_user_who_unlocks_the_screen_gets_the_question_back(desktop, pane):
     _, login = desktop
@@ -297,6 +370,18 @@ test_a_chord_of_the_app_keeps_its_function_and_leaves_the_question_below_the_lev
 )
 test_a_copy_and_a_paste_work_and_leave_the_question_below_the_level = ported_ahead(
     test_a_copy_and_a_paste_work_and_leave_the_question
+)
+test_a_binding_that_stays_down_gives_the_question_back_at_its_first_repeat_with_input_below_the_level = ported_ahead(
+    test_a_binding_that_stays_down_gives_the_question_back_at_its_first_repeat_with_input
+)
+test_a_key_sequence_gives_the_question_back_only_when_it_breaks_off_below_the_level = ported_ahead(
+    test_a_key_sequence_gives_the_question_back_only_when_it_breaks_off
+)
+test_a_key_that_ends_the_sequence_of_another_pane_gives_the_question_of_that_pane_back_below_the_level = ported_ahead(
+    test_a_key_that_ends_the_sequence_of_another_pane_gives_the_question_of_that_pane_back
+)
+test_a_key_at_the_moment_of_the_answer_reaches_the_agent_or_gives_the_question_back_below_the_level = ported_ahead(
+    test_a_key_at_the_moment_of_the_answer_reaches_the_agent_or_gives_the_question_back
 )
 test_a_user_who_unlocks_the_screen_gets_the_question_back_below_the_level = ported_ahead(
     test_a_user_who_unlocks_the_screen_gets_the_question_back
