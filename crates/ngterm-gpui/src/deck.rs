@@ -648,6 +648,14 @@ impl Deck {
         page.hud.modifiers_changed(pointer, modifiers, window, cx);
     }
 
+    /// Tells the shown page of the keys held now: a hidden page and a new terminal heard of no key.
+    fn tell_held_keys(&self, window: &mut Window, cx: &mut App) {
+        // an inactive window can still name keys that went up
+        if window.is_window_active() {
+            self.modifiers_changed(window.modifiers(), window, cx);
+        }
+    }
+
     /// Tells every hidden terminal of a pointer event: it is not painted, so it has no listener of its own.
     fn tell_hidden(&self, cx: &mut App, tell: impl Fn(&mut TerminalView, &mut Context<TerminalView>)) {
         for view in self.pages.values().flat_map(Page::views) {
@@ -1076,9 +1084,8 @@ impl Deck {
     ) -> Option<(Uuid, String)> {
         let changed = self.shown != shown;
         self.shown = shown;
-        // a hidden page hears of no key; an inactive window can still name keys that went up
-        if changed && window.is_window_active() {
-            self.modifiers_changed(window.modifiers(), window, cx);
+        if changed {
+            self.tell_held_keys(window, cx);
         }
         let Some(id) = shown else {
             self.set_focused(None);
@@ -1116,6 +1123,8 @@ impl Deck {
         }
         if let Some((_, handle)) = target {
             window.focus(&handle, cx);
+            // the terminal can be new
+            self.tell_held_keys(window, cx);
         }
         self.set_focused(desired.clone());
         // a dialog or an overlay the deck gave the keyboard is no pane focus the model hears of
