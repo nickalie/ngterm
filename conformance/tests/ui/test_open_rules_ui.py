@@ -228,6 +228,93 @@ def test_a_relative_path_in_a_compiler_message_gives_its_file_and_line_to_the_ru
         ctl.request("session.close", sid)
 
 
+def _hover(ui, link, below=(0,)):
+    """Holds Ctrl over the row a third of the way down, or as many pixels under it as one of `below`, until its link
+    shows as `link`. The caller releases Ctrl."""
+    window = ui.window()
+    wx, wy, ww, wh = ui.frame(window)
+    x, y = _click_point(ui)
+    ui.move(window, offset=(0.9, 0.05))
+    _post(ui, CTRL)
+
+    def shown():
+        labels = []
+        for down in below:
+            ui.move(window, offset=(0.9, 0.05))
+            ui.move(window, offset=((x - wx) / ww, (y + down - wy) / wh))
+            labels += [element.name for element in ui.all("link-hover")]
+            if link in labels:
+                return True
+        raise AssertionError(f"the links under the pointer are {labels}, not {link!r}")
+
+    wait_until(shown)
+
+
+SENTENCES = {
+    "period": ("See {}.", ""),
+    "question": ("Is it {}?", ""),
+    "exclamation": ("Edit {}!", ""),
+    "semicolon": ("See {}; then go on", ""),
+    "ellipsis": ("Read {}...", ""),
+    "line-and-period": ("See {}:12:5.", "12"),
+}
+
+
+@pytest.mark.since("0.47.0")
+@pytest.mark.parametrize("case", list(SENTENCES))
+@pytest.mark.covers("keymap.reload", "session.new", "session.type", "event:opener.run")
+def test_a_path_in_a_sentence_links_without_the_punctuation_after_it(ctl, ui, keymap, adapter, case):
+    sentence, line = SENTENCES[case]
+    lines = CommandLines.of(adapter, "the open rule")
+    tag = os.urandom(3).hex()
+    folder, source = _start_folder(ctl, tag, "start")
+    marker = ctl.instance.root / f"opener-{tag}.txt"
+    keymap.write_text(f"open *.go {lines.write(marker, lines.var('AGT_PATH'), lines.var('AGT_LINE'))}\n")
+    assert assert_ok(ctl.request("keymap.reload")) == {"count": 0}
+    sid = assert_ok(ctl.request("session.new", cwd=os.fspath(folder)))["id"]
+    try:
+        ctl.wait_mounted(sid, "left")
+        _fill(ctl, ui, sid, sentence.format("./src/main.go"))
+        try:
+            _hover(ui, "./src/main.go:12:5" if line else "./src/main.go")
+            _post(ui, "down", "up")
+        finally:
+            _post(ui, -CTRL)
+        written = wait_until(lambda: marker.exists() and read_written(marker))
+        assert written.split("|") == [os.fspath(source), line]
+    finally:
+        ctl.request("session.close", sid)
+
+
+@pytest.mark.since("0.44.0")
+@pytest.mark.covers("keymap.reload", "session.new", "session.type", "event:opener.run")
+def test_a_path_over_the_end_of_a_row_links_whole_without_the_period_after_it(ctl, ui, keymap, adapter):
+    lines = CommandLines.of(adapter, "the open rule")
+    tag = os.urandom(3).hex()
+    folder, source = _start_folder(ctl, tag, "start")
+    marker = ctl.instance.root / f"opener-{tag}.txt"
+    size = ctl.instance.root / f"size-{tag}.txt"
+    keymap.write_text(f"open *.go {lines.write(marker, lines.var('AGT_PATH'))}\n")
+    assert assert_ok(ctl.request("keymap.reload")) == {"count": 0}
+    sid = assert_ok(ctl.request("session.new", cwd=os.fspath(folder)))["id"]
+    try:
+        ctl.wait_mounted(sid, "left")
+        assert_ok(ctl.request("session.type", sid, text=f"stty size > {size}; clear\n"))
+        columns = int(wait_until(lambda: size.exists() and size.read_text().split())[1])
+        # the row ends inside the first segment, and the click lands in what the next row holds of the path
+        path = "./src/" + "../src/" * 5 + "main.go"
+        _fill(ctl, ui, sid, "x" * (columns - 9) + f" {path}.")
+        try:
+            # a row is lower than 20 pixels: one of these points is on the second row of a line
+            _hover(ui, path, below=(0, 10, 20, 30))
+            _post(ui, "down", "up")
+        finally:
+            _post(ui, -CTRL)
+        assert wait_until(lambda: marker.exists() and read_written(marker)) == os.fspath(source)
+    finally:
+        ctl.request("session.close", sid)
+
+
 def _start_folder(ctl, tag, name):
     """A folder for a pane, and the file that `src/main.go` names there."""
     folder = ctl.instance.root / f"{name}-{tag}"
@@ -451,4 +538,7 @@ test_a_file_whose_name_ends_in_a_line_suffix_wins_over_the_line_below_the_level 
 )
 test_a_relative_path_in_a_compiler_message_gives_its_file_and_line_to_the_rule_below_the_level = ported_ahead(
     test_a_relative_path_in_a_compiler_message_gives_its_file_and_line_to_the_rule
+)
+test_a_path_in_a_sentence_links_without_the_punctuation_after_it_below_the_level = ported_ahead(
+    test_a_path_in_a_sentence_links_without_the_punctuation_after_it
 )
