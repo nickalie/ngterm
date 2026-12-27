@@ -647,23 +647,6 @@ impl Deck {
         page.hud.modifiers_changed(pointer, modifiers, window, cx);
     }
 
-    /// Tells the terminals the shown page draws again of the keys held now; an inactive window hears of no release.
-    fn catch_up_keys(&self, window: &Window, cx: &mut App) {
-        let held = if window.is_window_active() {
-            window.modifiers()
-        } else {
-            Modifiers::default()
-        };
-        let page = self.shown.and_then(|id| self.pages.get(&id));
-        for view in page.into_iter().flat_map(Page::views) {
-            view.update(cx, |view, cx| {
-                if view.is_shown() {
-                    view.catch_up_keys(held, cx);
-                }
-            });
-        }
-    }
-
     /// What the deck's terminals share: the config, the launcher, the poster.
     #[must_use]
     pub fn env(&self) -> &Rc<DeckEnv> {
@@ -1079,7 +1062,10 @@ impl Deck {
     ) -> Option<(Uuid, String)> {
         let changed = self.shown != shown;
         self.shown = shown;
-        self.catch_up_keys(window, cx);
+        // a hidden page hears of no key; an inactive window can still name keys that went up
+        if changed && window.is_window_active() {
+            self.modifiers_changed(window.modifiers(), window, cx);
+        }
         let Some(id) = shown else {
             self.set_focused(None);
             if changed && !modal && !self.held {
