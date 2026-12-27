@@ -2889,6 +2889,36 @@ fn a_release_over_another_page_opens_no_link_of_the_hidden_one(cx: &mut TestAppC
     }
 }
 
+/// A new terminal heard of no key: it opens under a resting pointer with the shape of the keys held then.
+#[gpui_kit::test]
+fn a_terminal_that_opens_shapes_its_pointer_by_the_keys_held_now(cx: &mut TestAppContext) {
+    use gpui_kit::{CursorStyle, Modifiers};
+    let block = Modifiers {
+        control: !cfg!(target_os = "macos"),
+        alt: true,
+        ..Modifiers::default()
+    };
+    let (mut h, session, _) = overlay::overlay_harness(cx);
+    h.cx.simulate_modifiers_change(block);
+    h.dispatch(Command::Session(SessionCmd::Scratch), session, |_| {});
+    h.until("the scratch to start", |h| h.realized(session, StatusPane::Scratch));
+    let token = h.token(session, StatusPane::Scratch);
+    let scratch = h.deck.read_with(h.cx, |deck, cx| {
+        deck.terminal(session, &token).unwrap().view.read(cx).pointer_style()
+    });
+    assert_eq!(scratch, CursorStyle::Crosshair, "the scratch");
+
+    h.dispatch(Command::Session(SessionCmd::OverlayOpen), session, |args| {
+        args.command = Some("exec cat".to_owned());
+    });
+    h.turn();
+    let overlay = h.deck.read_with(h.cx, |deck, cx| {
+        let program = deck.page(session).unwrap().overlays().program().unwrap();
+        program.view().read(cx).pointer_style()
+    });
+    assert_eq!(overlay, CursorStyle::Crosshair, "the overlay");
+}
+
 /// A pane that moves under a resting pointer has another cell there, so its link goes, and comes back with the pane.
 #[gpui_kit::test]
 fn a_pane_that_moves_under_the_pointer_lights_only_the_link_there_now(cx: &mut TestAppContext) {
