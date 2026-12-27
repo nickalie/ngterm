@@ -9,9 +9,9 @@
 //!   the pane's current setting read on each event).
 //! - Otherwise the left button selects through Ghostty's gesture (`Pane::gesture`: clicks counted within
 //!   `click-repeat-interval` and a cell's width, word and line clicks, Ctrl/Super triple-click for command output,
-//!   Ctrl+Alt for a block, autoscroll every 15 ms past an edge); Shift extends the selection; the release copies it
-//!   per `copy-on-select` (`Shared::copy_on_select`). ⚠️ `cursor-click-to-move = true` is not carried out (the C API
-//!   has no prompt-click state); ngterm's default is `false`.
+//!   Ctrl+Alt or Super+Alt for a block (Option alone on macOS), autoscroll every 15 ms past an edge); Shift extends
+//!   the selection; the release copies it per `copy-on-select` (`Shared::copy_on_select`). ⚠️ `cursor-click-to-move =
+//!   true` is not carried out (the C API has no prompt-click state); ngterm's default is `false`.
 //! - The middle button follows `middle-click-action` (`primary-paste`: the selection clipboard, `clipboard-paste`: the
 //!   system clipboard, as Ghostty reads them; `selection_clipboard.rs` says where each lives per OS); the right button
 //!   follows `right-click-action` (`paste`, `copy`, `copy-or-paste`, `ignore`, or `context-menu`: the word or link
@@ -27,8 +27,9 @@
 //!   manager, while a drag with it still draws a block selection.
 //! - The wheel goes to `Pane::wheel` (alternate scroll, a report, or the viewport) in whole steps: precise deltas
 //!   accumulate per cell height, `mouse-scroll-multiplier` (default `precision:1,discrete:3`) applies.
-//! - The pointer's shape is the program's (OSC 22; the I-beam by default), a hand over a live link. Hiding it while
-//!   typing (`mouse-hide-while-typing`) is GPUI's app-wide cursor hide mode, set from the config.
+//! - The pointer's shape is the program's (OSC 22; the I-beam by default), a hand over a live link. The keys of a
+//!   block selection make it a crosshair and Shift an I-beam (Ghostty's `surface_mouse.zig`, [`modifier_shape`]).
+//!   Hiding it while typing (`mouse-hide-while-typing`) is GPUI's app-wide cursor hide mode, set from the config.
 //!
 //! Positions are device pixels from the view's top left (the pane's surface coordinates).
 
@@ -122,6 +123,8 @@ pub(super) struct PointerState {
     last: Option<(f32, f32)>,
     /// The modifiers last seen with the pointer.
     mods: Mods,
+    /// The shape `mods` give the pointer in place of the program's.
+    shape: Option<MouseShape>,
     /// The pointer was over the grid at `last`, not under anything drawn on top.
     over: bool,
     /// The live link under the pointer.
@@ -186,6 +189,23 @@ pub fn cursor_style(shape: MouseShape) -> CursorStyle {
         MouseShape::Help | MouseShape::Progress | MouseShape::Wait | MouseShape::ZoomIn | MouseShape::ZoomOut => {
             CursorStyle::Arrow
         }
+    }
+}
+
+/// Whether a drag with `mods` selects a block (Ghostty's `isRectangleSelectState`): Option on macOS, Ctrl or Super with
+/// Alt elsewhere.
+fn selects_block(mods: Mods, macos: bool) -> bool {
+    mods.contains(Mods::ALT) && (macos || mods.intersects(Mods::CTRL | Mods::SUPER))
+}
+
+/// The shape `mods` give the pointer in place of the program's (Ghostty's `modsToMouseShape`), `None` for the
+/// program's own; `requested`: the program turned a mouse mode on. Shift counts whoever gets it with the mouse.
+fn modifier_shape(mods: Mods, macos: bool, requested: impl FnOnce() -> bool) -> Option<MouseShape> {
+    match (mods.contains(Mods::SHIFT), selects_block(mods, macos)) {
+        (true, true) => Some(MouseShape::Crosshair),
+        (true, false) => Some(MouseShape::Text),
+        (false, true) => (!requested()).then_some(MouseShape::Crosshair),
+        (false, false) => None,
     }
 }
 
@@ -295,9 +315,23 @@ impl TerminalView {
         if self.pointer.link.is_some() {
             return CursorStyle::PointingHand;
         }
-        self.painted
-            .as_ref()
-            .map_or(CursorStyle::IBeam, |frame| cursor_style(frame.mouse_shape))
+        self.pointer
+            .shape
+            .or_else(|| self.painted.as_ref().map(|frame| frame.mouse_shape))
+            .map_or(CursorStyle::IBeam, cursor_style)
+    }
+
+    /// The modifiers an event carries, and the shape they give the pointer. A mouse event tells of a key whose release
+    /// went to another window (Ghostty's `mouseModsChanged`).
+    fn hold(&mut self, modifiers: gpui_kit::Modifiers, cx: &mut Context<Self>) {
+        let shown = self.pointer_style();
+        self.pointer.mods = mods(&modifiers);
+        self.pointer.shape = modifier_shape(self.pointer.mods, cfg!(target_os = "macos"), || {
+            self.live_pane().is_some_and(|pane| pane.mouse_requested())
+        });
+        if self.pointer_style() != shown {
+            cx.notify();
+        }
     }
 
     pub(super) fn mouse_down(
@@ -316,8 +350,7 @@ impl TerminalView {
         }
         let position = self.surface_position(event.position, bounds);
         self.pointer.last = Some(position);
-        let held = mods(&event.modifiers);
-        self.pointer.mods = held;
+        self.hold(event.modifiers, cx);
         let Some(pane) = self.live_pane() else {
             return;
         };
@@ -503,7 +536,7 @@ impl TerminalView {
         let reported = std::mem::take(&mut self.pointer.reported[index]);
         let position = self.surface_position(event.position, bounds);
         self.pointer.last = Some(position);
-        self.pointer.mods = mods(&event.modifiers);
+        self.hold(event.modifiers, cx);
         let Some(pane) = self.live_pane() else {
             return;
         };
@@ -557,7 +590,7 @@ impl TerminalView {
     ) {
         let position = self.surface_position(event.position, bounds);
         self.pointer.last = Some(position);
-        self.pointer.mods = mods(&event.modifiers);
+        self.hold(event.modifiers, cx);
         self.pointer.over = hovered && bounds.contains(&event.position);
         self.follow_focus(hovered, event.pressed_button.is_none(), window, cx);
         let Some(pane) = self.live_pane() else {
@@ -622,9 +655,9 @@ impl TerminalView {
         cx.notify();
     }
 
-    /// Ghostty's block selection: Ctrl (or Super) and Alt held.
+    /// Whether the keys held now make a drag select a block.
     fn rectangle(&self) -> bool {
-        self.pointer.mods.intersects(Mods::CTRL | Mods::SUPER) && self.pointer.mods.contains(Mods::ALT)
+        selects_block(self.pointer.mods, cfg!(target_os = "macos"))
     }
 
     /// Ticks the gesture every 15 ms while it asks for autoscroll.
@@ -724,10 +757,11 @@ impl TerminalView {
         }
     }
 
-    /// The modifiers changed under a resting pointer: links over this view's grid may come alive or go. The focused
-    /// view hears of it itself; the deck tells the others ([`crate::deck::Deck::modifiers_changed`]).
+    /// The modifiers changed under a resting pointer: its shape follows them, and links over this view's grid may come
+    /// alive or go. The focused view hears of it itself; the deck tells the others
+    /// ([`crate::deck::Deck::modifiers_changed`]).
     pub fn modifiers_changed(&mut self, modifiers: gpui_kit::Modifiers, cx: &mut Context<Self>) {
-        self.pointer.mods = mods(&modifiers);
+        self.hold(modifiers, cx);
         let Some(pane) = self.live_pane() else {
             return;
         };

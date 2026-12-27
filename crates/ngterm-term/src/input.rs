@@ -713,6 +713,13 @@ impl Pane {
         vt.input.reporting(&vt.terminal)
     }
 
+    /// Whether the program turned a mouse mode on, `mouse-reporting` not considered (Ghostty's `flags.mouse_event`):
+    /// the pointer's shape follows this one.
+    #[must_use]
+    pub fn mouse_requested(&self) -> bool {
+        lock(&self.shared().vt).terminal.mouse_tracking()
+    }
+
     /// Whether the program asked for the mouse with Shift held (XTSHIFTESCAPE, `CSI > Ps s`); `None` when it did not
     /// say, and the frontend's setting decides.
     #[must_use]
