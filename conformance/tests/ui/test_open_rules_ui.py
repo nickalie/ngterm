@@ -228,26 +228,15 @@ def test_a_relative_path_in_a_compiler_message_gives_its_file_and_line_to_the_ru
         ctl.request("session.close", sid)
 
 
-def _hover(ui, link, below=(0,)):
-    """Holds Ctrl over the row a third of the way down, or as many pixels under it as one of `below`, until its link
-    shows as `link`. The caller releases Ctrl."""
+def _hover(ui, link):
+    """Holds Ctrl over the row a third of the way down until its link shows as `link`. The caller releases Ctrl."""
     window = ui.window()
     wx, wy, ww, wh = ui.frame(window)
     x, y = _click_point(ui)
     ui.move(window, offset=(0.9, 0.05))
     _post(ui, CTRL)
-
-    def shown():
-        labels = []
-        for down in below:
-            ui.move(window, offset=(0.9, 0.05))
-            ui.move(window, offset=((x - wx) / ww, (y + down - wy) / wh))
-            labels += [element.name for element in ui.all("link-hover")]
-            if link in labels:
-                return True
-        raise AssertionError(f"the links under the pointer are {labels}, not {link!r}")
-
-    wait_until(shown)
+    ui.move(window, offset=((x - wx) / ww, (y - wy) / wh))
+    ui.find("link-hover", name=link)
 
 
 SENTENCES = {
@@ -301,12 +290,11 @@ def test_a_path_over_the_end_of_a_row_links_whole_without_the_period_after_it(ct
         ctl.wait_mounted(sid, "left")
         assert_ok(ctl.request("session.type", sid, text=f"stty size > {size}; clear\n"))
         columns = int(wait_until(lambda: size.exists() and size.read_text().split())[1])
-        # the row ends inside the first segment, and the click lands in what the next row holds of the path
-        path = "./src/" + "../src/" * 5 + "main.go"
-        _fill(ctl, ui, sid, "x" * (columns - 9) + f" {path}.")
+        # the path fills the first row and 28 cells or more of the next, so the pointer is on it in each row
+        path = "./src/" + "../src/" * (columns // 7 + 3) + "main.go"
+        _fill(ctl, ui, sid, f"{path}.")
         try:
-            # a row is lower than 20 pixels: one of these points is on the second row of a line
-            _hover(ui, path, below=(0, 10, 20, 30))
+            _hover(ui, path)
             _post(ui, "down", "up")
         finally:
             _post(ui, -CTRL)
