@@ -158,9 +158,10 @@ fn win32_config() -> PaneConfig {
     }
 }
 
-/// `input` as a Windows keyboard makes it.
+/// `input` as a Windows keyboard makes it, whose Alt is Alt also when the test runs on macOS.
 fn windows_key(input: KeyInput<'_>, virtual_key: u8, scan_code: u8, character: u8) -> KeyInput<'_> {
     KeyInput {
+        macos_option_as_alt: true,
         win32: Some(Win32Key {
             virtual_key,
             scan_code,
