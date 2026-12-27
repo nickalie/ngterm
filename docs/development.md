@@ -1329,10 +1329,13 @@ to F12, the arrows also in the application cursor key mode.
   key.
 - Text without a key of its own stays plain text: `session type`, a paste, a `text:` or `esc:` binding, and the text of
   an input method.
-- The release of a key goes only after its last press went as a record. A key that a binding took sends nothing, so it
-  keeps the selection and the scroll position. A key held while the pane loses the keyboard sends no release. The
-  release of a key that waits in a half-typed sequence waits behind its press.
-- Ghostty's `reset` action keeps mode 9001, because the console host does not see the reset and asks only at its start.
+- The release of a key goes only after its last press went as a record (`Pane::holds_key`). A key that a binding took
+  sends nothing, so it keeps the selection and the scroll position. A key held while the pane loses the keyboard sends
+  no release. The release of a key that waits in a half-typed sequence waits behind its press.
+- Ghostty's `reset` action keeps mode 9001 and the focus reports (mode 1004), because the console host does not see the
+  reset and asks only at its start.
+- A key that the app takes ends a pending dead key. GPUI does not give such a key to `TranslateMessage`, which ends it
+  for the other keys (`drop_pending_accent` in `vendor/gpui-pre-windows/src/native_key.rs`).
 - After the first record, the console host holds a bare Esc, or an Alt+[ in its legacy bytes, at the end of a write. The
   PTY writer sends such input as key records from then on (`free_held_keys` in
   `crates/ngterm-pty/src/windows/actor.rs`).
