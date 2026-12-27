@@ -197,6 +197,15 @@ fn the_mouse_reports_only_once_a_program_asks() -> TestResult {
 }
 
 #[test]
+fn the_pane_tells_what_the_program_asked_about_shift() -> TestResult {
+    for (request, asked) in [("", None), ("\\033[>0s", Some(false)), ("\\033[>1s", Some(true))] {
+        let fixture = recorder(&format!("\\033[?1000h{request}"))?;
+        assert_eq!(fixture.pane.mouse_shift_capture(), asked, "{request:?}");
+    }
+    Ok(())
+}
+
+#[test]
 fn the_extra_buttons_report_the_codes_ghostty_gives_them() -> TestResult {
     let fixture = recorder("\\033[?1000h\\033[?1006h")?;
     let at = |action, button| MouseInput {

@@ -33,8 +33,9 @@
 //!    the cells), synchronized output (DECSET 2026) left out: replayed, it would hold off a new client's rendering
 //!    until its own timeout; then, when the program turned autowrap off, DECRST 7 after the restored cursor, so the
 //!    rows ahead of it still wrap on the client;
-//! 5. the working directory (OSC 7) and the title (OSC 2), which the formatter does not write; after the reset the
-//!    title is written even when empty;
+//! 5. the program's wish for the mouse with Shift held (XTSHIFTESCAPE, when it said one), the working directory
+//!    (OSC 7) and the title (OSC 2), which the formatter does not write; after the reset the title is written even
+//!    when empty;
 //! 6. the stream continuation: the unfinished escape sequence or UTF-8 character the session's parser stands in, so
 //!    the client's parser takes the next output where the session's does.
 //!
@@ -133,6 +134,9 @@ pub fn capture(terminal: &mut Terminal, kind: Kind) -> Result<Vec<u8>, SnapshotE
         set_mode(terminal, Mode::SYNC_OUTPUT, true)?;
     }
     cells?;
+    if let Some(asked) = terminal.mouse_shift_capture() {
+        out.extend_from_slice(if asked { b"\x1b[>1s" } else { b"\x1b[>0s" });
+    }
     let pwd = terminal.pwd();
     if !pwd.is_empty() {
         out.extend_from_slice(format!("\x1b]7;{pwd}\x1b\\").as_bytes());
@@ -1009,6 +1013,25 @@ mod tests {
             "{text:?}"
         );
         assert_eq!(full(&mut client(&snapshot(&mut session))), full(&mut session));
+    }
+
+    #[test]
+    fn a_snapshot_carries_the_programs_wish_for_shift() {
+        for (request, asked) in [
+            (b"".as_slice(), None),
+            (b"\x1b[>0s", Some(false)),
+            (b"\x1b[>1s", Some(true)),
+        ] {
+            let mut session = tracked();
+            session.vt_write(b"\x1b[?1000h");
+            session.vt_write(request);
+            let attached = client(&capture(&mut session, Kind::Attach).unwrap());
+            assert_eq!(attached.mouse_shift_capture(), asked);
+            // what the client was sent before it fell behind goes
+            let mut resynced = client(b"\x1b[>1s");
+            resynced.vt_write(&capture(&mut session, Kind::Resync).unwrap());
+            assert_eq!(resynced.mouse_shift_capture(), asked);
+        }
     }
 
     #[test]

@@ -867,6 +867,20 @@ fn scrollback_clipboard_and_mouse_keys() {
 }
 
 #[test]
+fn a_program_asks_for_shift_only_where_the_config_lets_it() {
+    // no request, `CSI > 0 s`, `CSI > 1 s`
+    let requests = [None, Some(false), Some(true)];
+    for (value, captures) in [
+        (MouseShiftCapture::False, [false, false, true]),
+        (MouseShiftCapture::True, [true, false, true]),
+        (MouseShiftCapture::Always, [true, true, true]),
+        (MouseShiftCapture::Never, [false, false, false]),
+    ] {
+        assert_eq!(requests.map(|asked| value.captures(asked)), captures, "{value:?}");
+    }
+}
+
+#[test]
 fn middle_click_takes_ghostty_1_4s_clipboard_paste() {
     assert_eq!(
         load("middle-click-action = clipboard-paste\n")

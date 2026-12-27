@@ -526,6 +526,22 @@ impl Terminal {
         self.get_bool(ffi::GHOSTTY_TERMINAL_DATA_MOUSE_TRACKING, false)
     }
 
+    /// Whether the program wants the mouse with Shift held, as its last XTSHIFTESCAPE (`CSI > Ps s`) said; `None` when
+    /// it did not say.
+    #[must_use]
+    pub fn mouse_shift_capture(&self) -> Option<bool> {
+        let mut value = false;
+        // SAFETY: the terminal is live; `DATA_MOUSE_SHIFT_CAPTURE` writes a `bool`.
+        let result = unsafe {
+            ffi::ghostty_terminal_get(
+                self.raw.ptr(),
+                ffi::GHOSTTY_TERMINAL_DATA_MOUSE_SHIFT_CAPTURE,
+                (&raw mut value).cast(),
+            )
+        };
+        Error::check(result).ok().map(|()| value)
+    }
+
     /// Scroll the viewport.
     pub fn scroll_viewport(&mut self, scroll: Scroll) {
         let (tag, value) = match scroll {
@@ -677,6 +693,23 @@ mod tests {
         assert!(terminal.alternate_screen());
         terminal.vt_write(b"\x1b[?1049l");
         assert!(!terminal.alternate_screen());
+    }
+
+    #[test]
+    fn the_programs_wish_for_shift_is_its_last_valid_request() {
+        let mut terminal = Terminal::new(80, 24).unwrap();
+        assert_eq!(terminal.mouse_shift_capture(), None);
+        for (request, asked) in [
+            (b"\x1b[>1s".as_slice(), Some(true)),
+            (b"\x1b[>0s", Some(false)),
+            (b"\x1b[>1s", Some(true)),
+            (b"\x1b[>2s", Some(true)),
+            (b"\x1b[>s", Some(false)),
+            (b"\x1bc", None),
+        ] {
+            terminal.vt_write(request);
+            assert_eq!(terminal.mouse_shift_capture(), asked, "{}", request.escape_ascii());
+        }
     }
 
     #[test]

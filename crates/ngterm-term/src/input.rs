@@ -501,6 +501,13 @@ impl Pane {
         vt.input.reporting(&vt.terminal)
     }
 
+    /// Whether the program asked for the mouse with Shift held (XTSHIFTESCAPE, `CSI > Ps s`); `None` when it did not
+    /// say, and the frontend's setting decides.
+    #[must_use]
+    pub fn mouse_shift_capture(&self) -> Option<bool> {
+        lock(&self.shared().vt).terminal.mouse_shift_capture()
+    }
+
     /// The config's `mouse-reporting` as set now (`toggle_mouse_reporting` flips it).
     #[must_use]
     pub fn mouse_reporting(&self) -> bool {
