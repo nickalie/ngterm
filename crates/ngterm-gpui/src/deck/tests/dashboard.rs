@@ -110,12 +110,21 @@ fn a_terminal_that_moves_to_a_cell_lights_no_link(cx: &mut TestAppContext) {
         .read_with(h.cx, |deck, _| deck.terminal(ids[0], &token).unwrap().view.clone());
     let shared = h.shared(ids[0], &token);
     print_link(&mut h, &view, &shared, "https://example.com/0123456789");
-    hover_first_link(&mut h, &view, &shared);
+    let held = gpui_kit::Modifiers {
+        platform: cfg!(target_os = "macos"),
+        control: !cfg!(target_os = "macos"),
+        ..gpui_kit::Modifiers::default()
+    };
+    // on the link's row in the page and in the cell
+    let at = gpui_kit::point(px(60.), px(20.));
+    h.cx.simulate_mouse_move(at, None, held);
     let lit = |h: &Harness<'_>| view.read_with(h.cx, |view, _| view.link_target().is_some());
     assert!(lit(&h));
     let targets = vec![uuid_string(ids[0]), uuid_string(ids[1])];
     open_dashboard(&mut h, |args| args.targets = Some(targets));
     assert!(h.shown(ids[0], &token));
+    let cell = h.cx.debug_bounds("dashboard-cell-0").expect("the cell is laid out");
+    assert!(cell.contains(&at), "{cell:?}");
     assert!(!lit(&h));
 }
 
