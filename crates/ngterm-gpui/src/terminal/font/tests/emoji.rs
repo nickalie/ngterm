@@ -10,8 +10,8 @@ use gpui_kit::{
 };
 use gpui_wgpu::CosmicTextSystem;
 
-use super::super::super::element::shape_row;
-use super::super::super::row_cache::{Cluster, RowLayout, TextRun as CellRun, TextStyle};
+use super::super::super::element::{shape_row, tests::run_of};
+use super::super::super::row_cache::RowLayout;
 use super::super::{DEFAULT_FAMILY, Fonts};
 use super::{app_with, embedded_only};
 
@@ -90,25 +90,8 @@ fn shape(cx: &mut TestAppContext, font: &Font, text: &str) -> Vec<Drawn> {
 
 /// What each cell of a row draws. The cells have the texts of `cells`, two columns each.
 fn shape_cells(cx: &mut TestAppContext, font: &Font, cells: &[&str]) -> Vec<Vec<(FontId, u32, bool)>> {
-    let mut run = CellRun {
-        style: TextStyle {
-            bold: false,
-            italic: false,
-            color: ngterm_term::Rgb::default(),
-            alpha: 255,
-        },
-        text: String::new(),
-        clusters: Vec::new(),
-    };
-    for (col, cell) in (0..).step_by(2).zip(cells) {
-        run.clusters.push(Cluster {
-            byte: run.text.len(),
-            col,
-        });
-        run.text.push_str(cell);
-    }
     let row = RowLayout {
-        runs: vec![run],
+        runs: vec![run_of(cells)],
         ..RowLayout::default()
     };
     let fonts = Fonts {

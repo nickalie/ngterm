@@ -138,40 +138,34 @@ fn pixel_conversion_floors_sizes_and_saturates_device_limits() {
     assert_eq!(device_pixels(u32::MAX), DevicePixels(i32::MAX));
 }
 
+/// A run of cells with the texts of `cells`, two columns each.
+pub fn run_of(cells: &[&str]) -> TextRun {
+    let mut run = TextRun {
+        style: TextStyle {
+            bold: false,
+            italic: false,
+            color: ngterm_term::Rgb::default(),
+            alpha: 255,
+        },
+        text: String::new(),
+        clusters: Vec::new(),
+    };
+    for (col, cell) in (0..).step_by(2).zip(cells) {
+        let byte = run.text.len();
+        run.clusters.push(Cluster { byte, col });
+        run.text.push_str(cell);
+    }
+    run
+}
+
 #[test]
 fn the_time_to_split_a_run_stays_low_when_each_cell_joins_the_next_in_another_font() {
-    const CELLS: usize = 20_000;
-
-    let one_font = |text: &str| {
-        let mut fonts = text.chars().filter(|c| *c != '\u{200D}').map(|c| FontId(c as usize));
-        let font = fonts.next()?;
-        fonts.all(|other| other == font).then_some(font)
-    };
-    for cells in [
-        ["1\u{200D}", "\u{1F44B}\u{200D}"],
-        ["\u{2764}\u{200D}", "\u{1F44B}\u{200D}"],
-    ] {
-        let mut run = TextRun {
-            style: TextStyle {
-                bold: false,
-                italic: false,
-                color: ngterm_term::Rgb::default(),
-                alpha: 255,
-            },
-            text: String::new(),
-            clusters: Vec::new(),
-        };
-        for cell in cells.iter().cycle().take(CELLS) {
-            run.clusters.push(Cluster {
-                byte: run.text.len(),
-                col: 0,
-            });
-            run.text.push_str(cell);
-        }
+    for base in ["1\u{200D}", "\u{2764}\u{200D}"] {
+        let run = run_of(&[base, "\u{1F44B}\u{200D}"].repeat(10_000));
         let start = Instant::now();
-        let parts = shaped_parts(&run, one_font);
+        let parts = shaped_parts(&run, |text| text.starts_with(base).then_some(FontId(0)));
         let time = start.elapsed();
-        assert_eq!(parts.len(), CELLS, "{cells:?}");
-        assert!(time < Duration::from_secs(2), "{cells:?}: {time:?}");
+        assert_eq!(parts.len(), 20_000, "{base:?}");
+        assert!(time < Duration::from_secs(2), "{base:?}: {time:?}");
     }
 }
