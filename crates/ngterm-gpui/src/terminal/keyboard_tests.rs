@@ -259,43 +259,56 @@ fn drive(f: &mut Fixture<'_>, keys: &[(char, bool, bool)]) {
     }
 }
 
-/// What the program got after `ready`.
-fn got(f: &mut Fixture<'_>, end: &str) -> String {
-    f.settle(|f| f.text().replace('\n', "").contains(end));
-    f.text().replace('\n', "").replacen("ready", "", 1)
+/// The program got exactly `expected` after `ready`.
+fn assert_got(f: &mut Fixture<'_>, expected: &str) {
+    let got = |f: &Fixture<'_>| f.text().replace('\n', "").replacen("ready", "", 1);
+    f.settle(|f| got(f).len() >= expected.len());
+    assert_eq!(got(f), expected);
 }
+
+const CTRL_A_DOWN: &str = "^[[65;30;1;1;8;1_";
+const A_DOWN: &str = "^[[65;30;97;1;0;1_";
+const A_UP: &str = "^[[65;30;97;0;0;1_";
+const C_DOWN: &str = "^[[67;46;99;1;0;1_";
+const C_UP: &str = "^[[67;46;99;0;0;1_";
+const X_DOWN: &str = "^[[88;45;120;1;0;1_";
+const X_UP: &str = "^[[88;45;120;0;0;1_";
+
+/// Ctrl+A, where Ctrl goes up before A.
+const LEADER: [(char, bool, bool); 2] = [('a', true, true), ('a', false, false)];
+const C: [(char, bool, bool); 2] = [('c', false, true), ('c', false, false)];
+const X: [(char, bool, bool); 2] = [('x', false, true), ('x', false, false)];
 
 #[gpui_kit::test]
 #[cfg_attr(windows, ignore = "drives its pane with a POSIX sh script")]
-fn a_broken_sequence_sends_each_release_after_its_press(cx: &mut TestAppContext) {
+fn a_sequence_sends_the_keys_and_the_releases_only_when_it_breaks(cx: &mut TestAppContext) {
     let mut f = windows_pane(cx, "keybind = ctrl+a>c=copy_to_clipboard\n");
-    // Ctrl goes up before A
-    drive(&mut f, &[('a', true, true), ('a', false, false), ('x', false, true)]);
-    assert_eq!(
-        got(&mut f, "^[[88;45;120;1;0;1_"),
-        "^[[65;30;1;1;8;1_^[[65;30;97;0;0;1_^[[88;45;120;1;0;1_"
-    );
-}
-
-#[gpui_kit::test]
-#[cfg_attr(windows, ignore = "drives its pane with a POSIX sh script")]
-fn a_complete_sequence_sends_no_release_and_keeps_the_selection(cx: &mut TestAppContext) {
-    let mut f = windows_pane(cx, "keybind = ctrl+a>c=copy_to_clipboard\n");
+    let broken = [CTRL_A_DOWN, A_UP, X_DOWN, X_UP].concat();
+    drive(&mut f, &[LEADER, X].concat());
+    assert_got(&mut f, &broken);
     f.pane()
         .select(GridPoint::viewport(0, 0), GridPoint::viewport(4, 0), false)
         .unwrap();
-    drive(
-        &mut f,
-        &[
-            ('a', true, true),
-            ('a', false, false),
-            ('c', false, true),
-            ('c', false, false),
-        ],
-    );
+    drive(&mut f, &[LEADER, C].concat());
     assert_eq!(f.selection().as_deref(), Some("ready"));
-    drive(&mut f, &[('x', false, true)]);
-    assert_eq!(got(&mut f, "1_"), "^[[88;45;120;1;0;1_");
+    drive(&mut f, &[LEADER, X].concat());
+    assert_got(&mut f, &broken.repeat(2));
+}
+
+#[gpui_kit::test]
+#[cfg_attr(windows, ignore = "drives its pane with a POSIX sh script")]
+fn a_key_that_ended_a_sequence_goes_up_after_its_later_presses(cx: &mut TestAppContext) {
+    let mut f = windows_pane(
+        cx,
+        "keybind = ctrl+a>c=copy_to_clipboard\nkeybind = ctrl+a>ctrl+a=copy_to_clipboard\n",
+    );
+    drive(&mut f, &[LEADER, C, C].concat());
+    assert_got(&mut f, &[C_DOWN, C_UP].concat());
+    // Ctrl stays down here, so the release is the one that the binding would take
+    let ctrl_a = [('a', true, true), ('a', true, false)];
+    drive(&mut f, &[ctrl_a, ctrl_a, ctrl_a, X].concat());
+    let ctrl_a_up = CTRL_A_DOWN.replace(";1;1;8;", ";1;0;8;");
+    assert_got(&mut f, &[C_DOWN, C_UP, CTRL_A_DOWN, &ctrl_a_up, X_DOWN, X_UP].concat());
 }
 
 #[gpui_kit::test]
@@ -307,8 +320,5 @@ fn a_key_held_into_read_only_mode_still_goes_up_and_no_other_key_goes(cx: &mut T
     drive(&mut f, &[('a', false, false), ('c', false, true), ('c', false, false)]);
     f.shared().set_readonly(false);
     drive(&mut f, &[('x', false, true)]);
-    assert_eq!(
-        got(&mut f, "^[[88;45;120;1;0;1_"),
-        "^[[65;30;97;1;0;1_^[[65;30;97;0;0;1_^[[88;45;120;1;0;1_"
-    );
+    assert_got(&mut f, &[A_DOWN, A_UP, X_DOWN].concat());
 }
