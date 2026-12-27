@@ -461,8 +461,10 @@ fn focus_is_reported_only_to_a_program_that_asked() {
 #[test]
 fn selections_take_words_lines_and_ranges_and_copy_their_text() {
     let shown = Shown::new();
-    shown.feed(b"hello world\r\nsecond line");
+    shown.feed(b"hello world\r\nsecond line\r\n    indented");
 
+    assert_eq!(shown.pane.select_line(at(6, 2)), Ok(true));
+    assert_eq!(shown.pane.selection_text().as_deref(), Some("    indented"));
     assert_eq!(shown.pane.select_word(at(7, 0)), Ok(true));
     assert_eq!(shown.pane.selection_text().as_deref(), Some("world"));
     assert_eq!(shown.pane.select_line(at(3, 1)), Ok(true));
@@ -478,7 +480,7 @@ fn selections_take_words_lines_and_ranges_and_copy_their_text() {
 }
 
 #[test]
-fn select_all_takes_every_line_and_blanks_select_nothing() {
+fn select_all_takes_every_line_and_a_blank_row_has_a_line_but_no_word() {
     let shown = Shown::new();
     assert_eq!(shown.pane.select_all(), Ok(false), "a blank screen");
     shown.feed(b"hello world\r\nsecond line");
@@ -488,7 +490,7 @@ fn select_all_takes_every_line_and_blanks_select_nothing() {
     assert_eq!(shown.pane.selection_text(), None);
 
     assert_eq!(shown.pane.select_word(at(20, 0)), Ok(false), "no word on a blank");
-    assert_eq!(shown.pane.select_line(at(0, 3)), Ok(false), "a blank line");
+    assert_eq!(shown.pane.select_line(at(0, 3)), Ok(true), "a blank row");
 }
 
 #[test]
