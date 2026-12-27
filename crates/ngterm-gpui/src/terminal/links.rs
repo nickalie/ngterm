@@ -84,14 +84,9 @@ mod url_zig {
     ///   `$` it needs); that prefix starts only at a word's start (inside a word the word's own start matches first)
     ///   and where a `$` follows the segments;
     /// - the bare path's look-behind comes before its dotted look-ahead, so a start inside a word fails at once;
-    /// - a path's prefix looks ahead for an end the path can have ([`PATH_END_AHEAD`]), so of many starts before one run
+    /// - a path's prefix looks ahead for an end the path can have ([`path_end_ahead`]), so of many starts before one run
     ///   of punctuation, none takes the run and gives it back one character at a time.
     pub fn bounded() -> String {
-        /// A character a path can end in, or the dots of a `.` or `..` segment right after the prefix.
-        const PATH_END_AHEAD: &str = r"[\w\-.~:/?#@!$&*+;=%]*[\w\-~/#@$&*+=%]|\.{1,2}(?!\.)";
-        /// Punctuation up to a dot, then the first space segment with a `/`, which is an end.
-        const SPACED_PATH_END_AHEAD: &str =
-            r"(?>[:.;!?]*\. (?:[\w\-.~:?#@!$&*+;=%]*\. )*)(?!\w+://)(?!\.{0,2}/)(?!~/)[\w\-.~:?#@!$&*+;=%]*/";
         const ROOTED_OR_RELATIVE_PATH_PREFIX: &str = concat!(
             r"(?:\.\./|\./|(?<!\w)~/|(?<!\w)(?=[\w\-./]*\$)(?>(?:\w(?>[\w\-.]*)/)*)(?<!\w)\$[A-Za-z_]\w*/",
             r"|\.\w(?>[\w\-.]*)/|(?<![\w~/])/(?!/))"
@@ -100,11 +95,23 @@ mod url_zig {
         let scheme = format!(
             "(?:{schemes})(?:{IPV6_URL}|{SCHEME_URL_CHARS}{OPTIONAL_BRACKETED_WORD_SUFFIX})+{NO_TRAILING_PUNCTUATION}"
         );
+        let end = path_end_ahead();
         let bare = format!(
-            r"(?<![$\w]){BARE_DOTTED_PATH_LOOKAHEAD}\w(?>[\w\-.]*)/(?={PATH_END_AHEAD}){PATH_CHARS}+{NO_TRAILING_PATH_PUNCTUATION}"
+            r"(?<![$\w]){BARE_DOTTED_PATH_LOOKAHEAD}\w(?>[\w\-.]*)/(?={end}){PATH_CHARS}+{NO_TRAILING_PATH_PUNCTUATION}"
         );
-        let prefix = format!("{ROOTED_OR_RELATIVE_PATH_PREFIX}(?={PATH_END_AHEAD}|{SPACED_PATH_END_AHEAD})");
+        let prefix = format!("{ROOTED_OR_RELATIVE_PATH_PREFIX}(?={end}|{})", spaced_path_end_ahead());
         format!("{scheme}|{}|{bare}", rooted(&prefix))
+    }
+
+    /// A character a path can end in, or the dots of a `.` or `..` segment right after the prefix.
+    fn path_end_ahead() -> String {
+        format!(r"{PATH_CHARS}*[{PATH_CHARS}&&[^:.;!?]]|\.{{1,2}}(?!\.)")
+    }
+
+    /// Punctuation up to a dot, then the first space segment with a `/`, which is an end.
+    fn spaced_path_end_ahead() -> String {
+        let chars = format!("[{PATH_CHARS}&&[^/]]");
+        format!(r"(?>[:.;!?]*\. (?:{chars}*\. )*)(?!\w+://)(?!\.{{0,2}}/)(?!~/){chars}*/")
     }
 
     /// The rooted or dot-relative path branch after its `prefix`: a dotted path, or an undotted one with spaces.
@@ -682,7 +689,8 @@ mod tests {
         }
     }
 
-    /// Paths whose first segment is only punctuation: the dots of a segment, or an end in a later space segment.
+    /// Paths with no word character in their first segment. The end is a symbol, the dots of a segment, or in a later
+    /// space segment.
     const PUNCTUATION_SEGMENTS: &[&str] = &[
         "/... foo/bar",
         "/!. a. b. foo/.. c",
@@ -696,6 +704,12 @@ mod tests {
         "a/..!",
         "$H/.;",
         ".a/!!!",
+        "./&",
+        "./*",
+        "./+",
+        "./=",
+        "/... a.-~:?#@!$&*+;=%b/c",
+        "/... a.-~:?#@!$&*+;=%. b/c",
     ];
 
     /// Every match in `text`, as Ghostty's search iterator finds them one after the other.
@@ -713,8 +727,8 @@ mod tests {
     fn random_lines(count: usize) -> Vec<String> {
         const PIECES: &[&str] = &[
             "a", "b", "1", "_", "-", ".", "/", "~", ":", "$", " ", ",", "(", ")", "[", "]", "?", "#", "@", "%", "f",
-            "!", ";", "..", "\"", "é", "https://", "http://", "mailto:", "../", "./", "$H/", "::", "[::1]", "x.y",
-            "//", "  ", "$PWD/",
+            "!", ";", "..", "&", "*", "+", "=", "\"", "é", "https://", "http://", "mailto:", "../", "./", "$H/", "::",
+            "[::1]", "x.y", "//", "  ", "$PWD/",
         ];
         let mut seed: u64 = 0x9e37_79b9_7f4a_7c15;
         let mut next = move || {
