@@ -171,6 +171,17 @@ fn windows_key(input: KeyInput<'_>, virtual_key: u8, scan_code: u8, character: u
     }
 }
 
+/// `input` from an extended key: the keypad's Enter, Pause with Ctrl, Menu.
+fn extended(input: KeyInput<'_>) -> KeyInput<'_> {
+    KeyInput {
+        win32: input.win32.map(|native| Win32Key {
+            extended: true,
+            ..native
+        }),
+        ..input
+    }
+}
+
 fn released(input: KeyInput<'_>) -> KeyInput<'_> {
     KeyInput {
         action: KeyAction::Release,
@@ -256,15 +267,8 @@ fn a_windows_key_goes_as_a_record_while_the_console_host_asks_for_it() -> TestRe
 
 #[test]
 fn a_windows_key_that_its_record_would_lose_keeps_its_legacy_bytes() -> TestResult {
-    let extended = |input: KeyInput<'static>| KeyInput {
-        win32: input.win32.map(|native| Win32Key {
-            extended: true,
-            ..native
-        }),
-        ..input
-    };
     let ctrl_alt = Mods::CTRL | Mods::ALT;
-    let keys: [(KeyInput<'_>, &[u8]); 13] = [
+    let keys: [(KeyInput<'_>, &[u8]); 15] = [
         (extended(windows_key(press("pause", Mods::CTRL, ""), 3, 70, 3)), b""),
         // the keypad's 5 without Num Lock
         (windows_key(press("numpad_5", Mods::empty(), ""), 12, 76, 0), b"5"),
@@ -272,6 +276,8 @@ fn a_windows_key_that_its_record_would_lose_keeps_its_legacy_bytes() -> TestResu
             extended(windows_key(press("context_menu", Mods::empty(), ""), 93, 93, 0)),
             b"\x1b[29~",
         ),
+        (windows_key(press("f3", Mods::SHIFT, ""), 114, 61, 0), b"\x1b[13;2~"),
+        (windows_key(press("f3", Mods::ALT, ""), 114, 61, 0), b"\x1b[13;3~"),
         (windows_key(press("numpad_1", Mods::CTRL, "1"), 97, 79, 0), b"1"),
         (windows_key(press("numpad_1", Mods::ALT, "1"), 97, 79, b'1'), b"1"),
         (windows_key(press("numpad_add", Mods::CTRL, "+"), 107, 78, 0), b"+"),
@@ -296,6 +302,56 @@ fn a_windows_key_that_its_record_would_lose_keeps_its_legacy_bytes() -> TestResu
         ),
         // Ctrl+C after a dead key, whose accent the layout gives with the letter
         (windows_key(press("key_c", Mods::CTRL, "^c"), 67, 46, 3), b"\x03"),
+    ];
+    let fixture = recorder_with("\\033[?9001h", &win32_config())?;
+    type_keys(&fixture, &keys)
+}
+
+#[test]
+fn a_windows_key_goes_as_a_record_with_the_modifiers_that_its_record_keeps() -> TestResult {
+    let none = Mods::empty();
+    let keys: [(KeyInput<'_>, &[u8]); 10] = [
+        (
+            windows_key(press("escape", none, ""), 27, 1, 27),
+            b"\x1b[27;1;27;1;0;1_",
+        ),
+        (
+            windows_key(press("digit_0", none, "0"), 48, 11, b'0'),
+            b"\x1b[48;11;48;1;0;1_",
+        ),
+        (
+            windows_key(press("backquote", none, "`"), 192, 41, b'`'),
+            b"\x1b[192;41;96;1;0;1_",
+        ),
+        (
+            windows_key(press("space", Mods::CTRL, " "), 32, 57, b' '),
+            b"\x1b[32;57;32;1;8;1_",
+        ),
+        (
+            windows_key(press("digit_1", Mods::ALT, "1"), 49, 2, b'1'),
+            b"\x1b[49;2;49;1;2;1_",
+        ),
+        (
+            windows_key(press("numpad_1", none, "1"), 97, 79, b'1'),
+            b"\x1b[97;79;49;1;32;1_",
+        ),
+        (
+            windows_key(press("numpad_add", none, "+"), 107, 78, b'+'),
+            b"\x1b[107;78;43;1;0;1_",
+        ),
+        // Alt with the operators and the Enter of the keypad, whose legacy bytes have no Alt
+        (
+            windows_key(press("numpad_add", Mods::ALT, "+"), 107, 78, b'+'),
+            b"\x1b[107;78;43;1;2;1_",
+        ),
+        (
+            extended(windows_key(press("numpad_enter", none, ""), 13, 28, b'\r')),
+            b"\x1b[13;28;13;1;256;1_",
+        ),
+        (
+            extended(windows_key(press("numpad_enter", Mods::ALT, ""), 13, 28, b'\r')),
+            b"\x1b[13;28;13;1;258;1_",
+        ),
     ];
     let fixture = recorder_with("\\033[?9001h", &win32_config())?;
     type_keys(&fixture, &keys)
@@ -351,6 +407,14 @@ fn a_reset_keeps_the_console_hosts_requests() -> TestResult {
     assert!(fixture.pane.key(&a)?);
     let expected = b"\x1b[I\x1b[65;30;97;1;0;1_";
     assert_eq!(received(&fixture, expected), expected);
+
+    // a request that the console host did not make stays off
+    let records = recorder_with("\\033[?9001h", &win32_config())?;
+    records.pane.reset();
+    assert!(!records.pane.focus(true)?);
+    assert!(records.pane.key(&a)?);
+    let expected = b"\x1b[65;30;97;1;0;1_";
+    assert_eq!(received(&records, expected), expected);
 
     // no console host: the program asked for the reports, and a reset ends them
     let program = recorder(modes)?;

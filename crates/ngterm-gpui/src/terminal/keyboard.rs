@@ -424,11 +424,21 @@ impl TerminalView {
         let Some(pane) = self.shared.pane().filter(|_| self.shared.is_realized()) else {
             return;
         };
-        if self.keys.handed_back.take_if(|key| *key == stroke.identity).is_some() {
-            return;
-        }
+        let handed_back = self.keys.handed_back.take_if(|key| *key == stroke.identity).is_some();
         let config = self.shared.config();
         let stroke = stroke.with_option_as_alt(config.macos_option_as_alt);
+        let position = stroke.input().windows_position();
+        if pane.holds_key(&stroke.input()) {
+            // whatever the binds remember and read-only mode drops; an autorepeat that waits would press the key again
+            self.keys
+                .queued
+                .retain(|held| held.input().windows_position() != position);
+            encode(&pane, &stroke);
+            return;
+        }
+        if handed_back {
+            return;
+        }
         let surface = TerminalSurface::new(Rc::clone(&self.shared));
         let KeyState { keyboard, queued, .. } = &mut self.keys;
         let mut performer = KeyPerformer {
@@ -440,13 +450,9 @@ impl TerminalView {
             handed_back: None,
         };
         let result = keyboard.handle(&config.keybinds, &stroke.input().binds_event(), &mut performer);
-        let position = stroke.input().windows_position();
         if position.is_some() && queued.iter().any(|held| held.input().windows_position() == position) {
             // its press still waits, and the program gets both or none
             queued.push(stroke.into_owned());
-        } else if pane.holds_key(&stroke.input()) {
-            // the program has the press, whatever the binds remember and read-only mode drops
-            encode(&pane, &stroke);
         } else if result.effect == KeyEffect::Encode {
             send(&self.shared, &pane, [stroke.into_owned()]);
         }
