@@ -1,5 +1,6 @@
 use std::path::PathBuf;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+use std::time::Duration;
 
 use super::*;
 use crate::phones::invite::LIFETIME;
@@ -97,6 +98,73 @@ fn endpoint(address: &str, port: u16) -> Endpoint {
         address: address.to_owned(),
         port,
     }
+}
+
+/// The desk of `host` with an ssh-keyscan that connects once for each type, for a while; the most connections open at
+/// one time, and all of them.
+fn counting_connections(host: &Host) -> (PhoneDesk, Arc<[AtomicUsize; 3]>) {
+    let (answering, counts) = (host.desk.system.clone(), Arc::<[AtomicUsize; 3]>::default());
+    let counted = Arc::clone(&counts);
+    let mut desk = host.desk.clone();
+    desk.system = desk.system.running(move |argv| {
+        let argv: Vec<&str> = argv.iter().map(String::as_str).collect();
+        if argv[0] != "ssh-keyscan" {
+            return answering.run(&argv);
+        }
+        let [open, most, all] = &*counted;
+        let types = argv.iter().position(|&word| word == "-t");
+        let connections = types.map_or(5, |at| argv[at + 1].split(',').count());
+        all.fetch_add(connections, Ordering::SeqCst);
+        most.fetch_max(
+            open.fetch_add(connections, Ordering::SeqCst) + connections,
+            Ordering::SeqCst,
+        );
+        std::thread::sleep(Duration::from_millis(100));
+        open.fetch_sub(connections, Ordering::SeqCst);
+        answering.run(&argv)
+    });
+    (desk, counts)
+}
+
+#[test]
+fn quick_changes_of_the_address_open_few_connections_to_the_ssh_server() {
+    let host = Host::new();
+    let (desk, counts) = counting_connections(&host);
+    let code = &|address: &str| {
+        let issued = desk.invite(&PairingSshd::default(), &endpoint(address, 22), NOW);
+        assert!(matches!(issued, Invitation::Issued(..)), "{issued:?}");
+    };
+    std::thread::scope(|scope| {
+        for address in ["mac.local", "box.tail.net", "mac.local"] {
+            scope.spawn(move || code(address));
+        }
+    });
+    for _ in 0..5 {
+        code("mac.local");
+        code("box.tail.net");
+    }
+    let [_, most, all] = &*counts;
+    assert_eq!(all.load(Ordering::SeqCst), 4, "one scan of two types for each address");
+    assert!(most.load(Ordering::SeqCst) <= 4);
+}
+
+#[test]
+fn a_check_that_finds_no_ssh_server_ends_the_codes_for_its_address() {
+    let host = Host::new();
+    let server = PairingSshd::default();
+    let loopback = endpoint("127.0.0.1", 22);
+    assert_eq!(host.desk.unanswered(&server), None);
+    assert!(matches!(
+        host.desk.invite(&server, &loopback, NOW),
+        Invitation::Issued(..)
+    ));
+
+    host.listening.store(false, Ordering::SeqCst);
+    assert_eq!(host.desk.unanswered(&server), Some(loopback.clone()));
+    assert_eq!(
+        host.desk.invite(&server, &loopback, NOW),
+        Invitation::Refused("no ssh server answered at 127.0.0.1 port 22".to_owned())
+    );
 }
 
 #[test]

@@ -65,12 +65,17 @@ impl Host {
 
     fn identity(&self) -> HostIdentity {
         let (global, matched, calls) = (self.global.clone(), self.matched.clone(), Arc::clone(&self.calls));
-        let scanned = format!("host {}\n", self.scanned.join("\nhost "));
+        let scanned = self.scanned.clone();
         let tailscale = self.tailscale;
         HostIdentity::new("me", "/home/me", self.keys.path()).running(move |argv| {
             calls.lock().unwrap().push(argv.join(" "));
             match argv[0].as_str() {
-                "ssh-keyscan" => printed(format!("# host:22 SSH-2.0\n{scanned}")),
+                "ssh-keyscan" => {
+                    let types: Vec<&str> = argv[4].split(',').collect();
+                    let shown = scanned.iter().filter(|key| types.iter().any(|kind| key.contains(kind)));
+                    let shown: Vec<String> = shown.map(|key| format!("host {key}\n")).collect();
+                    printed(format!("# host:22 SSH-2.0\n{}", shown.concat()))
+                }
                 "tailscale" => printed(tailscale?),
                 program if program.ends_with("sshd") => {
                     if argv.iter().any(|word| word == "-T") {
@@ -266,7 +271,7 @@ fn a_code_names_only_the_host_keys_the_listener_showed() {
         host.identity().pairing("100.64.1.2", 2222, None),
         code("100.64.1.2", 2222, vec![ED25519_PRINT.to_owned()])
     );
-    assert_eq!(host.calls(), ["ssh-keyscan -T 3 -p 2222 100.64.1.2"]);
+    assert_eq!(host.calls(), ["ssh-keyscan -T 3 -t ed25519,ecdsa -p 2222 100.64.1.2"]);
 
     let host = Host::scanning(&[ED25519, P256]);
     assert_eq!(
@@ -305,6 +310,28 @@ fn no_listener_and_a_foreign_one_give_the_fingerprints_to_check_by_hand() {
 fn a_listener_answers_with_a_key_of_any_type() {
     assert!(Host::scanning(&[RSA]).identity().answers("127.0.0.1", 22));
     assert!(!Host::new().identity().answers("127.0.0.1", 22));
+}
+
+#[test]
+fn a_code_relies_on_a_fresh_scan_and_a_check_asks_the_listener_again() {
+    let host = Host::scanning(&[ED25519]);
+    let identity = host.identity();
+    let scans = || host.calls().len();
+    let coded = |port| matches!(identity.pairing("box.local", port, None), Pairing::Code(_));
+    assert!(identity.answers("box.local", 22) && coded(22) && coded(22));
+    assert_eq!(scans(), 1);
+    assert!(coded(2222));
+    assert_eq!(scans(), 2, "another port is another listener");
+    assert!(identity.answers("box.local", 22));
+    assert_eq!(scans(), 3);
+
+    for last in identity.scans.lock().unwrap().values() {
+        let mut last = last.lock().unwrap();
+        let (at, _) = last.as_mut().unwrap();
+        *at = at.checked_sub(FRESH).unwrap();
+    }
+    assert!(coded(22));
+    assert_eq!(scans(), 4, "an old scan is not enough");
 }
 
 #[test]

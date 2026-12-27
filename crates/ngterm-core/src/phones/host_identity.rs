@@ -2,10 +2,11 @@
 //! addresses the phone could dial, and which of the host's own keys answer there. Each probe is a child process with a
 //! time limit, which a caller can replace.
 
+use std::collections::HashMap;
 use std::fmt;
 use std::path::{Path, PathBuf};
-use std::sync::Arc;
-use std::time::Duration;
+use std::sync::{Arc, Mutex, PoisonError};
+use std::time::{Duration, Instant};
 
 use base64::Engine as _;
 use base64::engine::general_purpose::STANDARD_NO_PAD;
@@ -26,6 +27,9 @@ const PROGRAM_DATA: &str = "__PROGRAMDATA__";
 /// edits the user's own keys file.
 const FIXTURE: &str = "NGTERM_SSH_FIXTURE";
 const PROBE_DEADLINE: Duration = Duration::from_secs(5);
+/// How long a code can rely on the last scan. sshd shuts out an address after about 15 s worth of scans
+/// (`PerSourcePenalties`), at one second for each connection.
+const FRESH: Duration = Duration::from_secs(15);
 /// The key types a phone checks.
 const HOST_KEY_TYPES: [&str; 4] = [
     "ssh-ed25519",
@@ -71,6 +75,9 @@ pub enum Pairing {
     Unconfirmed(Unconfirmed, Vec<String>),
 }
 
+/// The usable keys that a listener presented, and when.
+type Presented = Arc<Mutex<Option<(Instant, Vec<Vec<u8>>)>>>;
+
 /// See the module docs.
 #[derive(Clone)]
 pub struct HostIdentity {
@@ -87,6 +94,8 @@ pub struct HostIdentity {
     listened_only: bool,
     remedies: Remedies,
     run: Run,
+    /// The last scan of each address and port, shared by all clones.
+    scans: Arc<Mutex<HashMap<(String, u16), Presented>>>,
 }
 
 /// Where the user pairs, so what a refusal tells them to do.
@@ -122,6 +131,7 @@ impl HostIdentity {
             listened_only: false,
             remedies: Remedies::Command,
             run: Arc::new(run_bounded),
+            scans: Arc::default(),
         }
     }
 
@@ -343,7 +353,7 @@ impl HostIdentity {
     /// Whether an ssh server at `address` and `port` presented a host key of any type.
     #[must_use]
     pub fn answers(&self, address: &str, port: u16) -> bool {
-        self.scan(address, port).is_some()
+        self.scan(address, port, Duration::ZERO).is_some()
     }
 
     /// The code for `address` and `port` when an ssh server there presents one of this host's ed25519 or ECDSA keys. The
@@ -351,7 +361,7 @@ impl HostIdentity {
     #[must_use]
     pub fn pairing(&self, address: &str, port: u16, config: Option<&Config>) -> Pairing {
         // the scan goes first: macOS writes the host key files on the first connection after Remote Login is on
-        let scanned = self.scan(address, port);
+        let scanned = self.scan(address, port, FRESH);
         let keys = self.host_keys(config);
         let all = || keys.iter().map(|key| fingerprint(key)).collect();
         if keys.is_empty() {
@@ -404,12 +414,37 @@ impl HostIdentity {
             .collect()
     }
 
-    /// The usable keys the listener presented; `None` when nothing answered with a key of any type.
-    fn scan(&self, address: &str, port: u16) -> Option<Vec<Vec<u8>>> {
+    /// The usable keys the listener presented, at most `age` ago; `None` when nothing answered with a key of any type.
+    fn scan(&self, address: &str, port: u16, age: Duration) -> Option<Vec<Vec<u8>>> {
         if !is_dialable(address) {
             return None;
         }
-        let output = self.run(&["ssh-keyscan", "-T", "3", "-p", &port.to_string(), address])?;
+        let last = {
+            let mut scans = self.scans.lock().unwrap_or_else(PoisonError::into_inner);
+            Arc::clone(scans.entry((address.to_owned(), port)).or_default())
+        };
+        // held for the scan, so that a second code for the address waits for its result
+        let mut last = last.lock().unwrap_or_else(PoisonError::into_inner);
+        if let Some((at, keys)) = &*last
+            && at.elapsed() < age
+        {
+            return Some(keys.clone());
+        }
+        // ssh-keyscan connects once for each type, and sshd refuses a client with many connections
+        let keys = self
+            .presented(address, port, "ed25519,ecdsa")
+            .or_else(|| self.presented(address, port, "rsa"));
+        *last = keys
+            .clone()
+            .filter(|keys| !keys.is_empty())
+            .map(|keys| (Instant::now(), keys));
+        keys
+    }
+
+    /// The usable ones of the keys of `types` that the listener presents; `None` when it presents none of `types`.
+    fn presented(&self, address: &str, port: u16, types: &str) -> Option<Vec<Vec<u8>>> {
+        let port = port.to_string();
+        let output = self.run(&["ssh-keyscan", "-T", "3", "-t", types, "-p", &port, address])?;
         let presented: Vec<&str> = output
             .stdout
             .lines()
