@@ -561,13 +561,32 @@ mod tests {
         tty.leave(Some(Instant::now()), b"reset");
     }
 
+    /// Writes to the terminal until it stays full: Linux takes some of the output later, and does not wake a writer then.
+    fn fill_terminal() {
+        rustix::io::ioctl_fionbio(io::stdout(), true).unwrap();
+        let mut refused = 0;
+        while refused < 5 {
+            match rustix::io::write(io::stdout(), &[b'x'; 4 * 1024]) {
+                Ok(_) => refused = 0,
+                Err(rustix::io::Errno::AGAIN) => {
+                    refused += 1;
+                    thread::sleep(Duration::from_millis(30));
+                }
+                Err(error) => panic!("{error}"),
+            }
+        }
+        rustix::io::ioctl_fionbio(io::stdout(), false).unwrap();
+    }
+
     /// A write that waits on a full terminal and looks at it again before the discard goes on: it completes all the same.
     fn waiting_case() {
         let mut tty = Tty::open();
+        fill_terminal();
         let (send, _recv) = mpsc::channel::<TtyEvent>();
         tty.start_threads(&send).unwrap();
-        tty.output().write(&vec![b'x'; 4 * 1024 * 1024]).unwrap();
-        thread::sleep(Duration::from_millis(200));
+        tty.output().write(&[b'x'; 4 * 1024]).unwrap();
+        let waited = Instant::now() + Duration::from_millis(200);
+        assert!(!tty.output().drained_by(Some(waited)), "the terminal was not full");
         let raw = tty.raw.take().unwrap();
         let deadline = Instant::now() + Duration::from_secs(5);
         crate::attach_tty::cut_and_restore(tty.output(), deadline, || {
