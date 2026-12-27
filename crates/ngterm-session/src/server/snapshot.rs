@@ -1186,6 +1186,32 @@ mod tests {
     }
 
     #[test]
+    fn a_full_screen_programs_wish_for_shift_comes_along_with_the_screen_under_it() {
+        for (request, asked) in [("\x1b[>0s", false), ("\x1b[>1s", true)] {
+            for (kind, behind) in [(Kind::Attach, ""), (Kind::Resync, "old\x1b[?1049hold full screen")] {
+                let mut session = tracked();
+                session.vt_write(b"1\r\n2\r\n3\r\n4\r\n5\r\n6\r\n7\r\n$ vim\x1b[?1049h\x1b[?1000h\x1b[Hfile");
+                session.vt_write(request.as_bytes());
+                let bytes = String::from_utf8(capture(&mut session, kind).unwrap()).unwrap();
+                let (held, _) = bytes.split_once("\x1b[?2026l").unwrap();
+                let (_, after_cells) = held.split_once("file").unwrap();
+                assert!(after_cells.contains(request), "{kind:?}: {bytes:?}");
+                assert_eq!(bytes.matches(request).count(), 1, "{kind:?}: {bytes:?}");
+
+                let mut client = client(behind.as_bytes());
+                client.vt_write(bytes.as_bytes());
+                assert_eq!(client.mouse_shift_capture(), Some(asked), "{kind:?}");
+                assert_eq!(state(&mut client), state(&mut session), "{kind:?}");
+                for terminal in [&mut session, &mut client] {
+                    terminal.vt_write(b"\x1b[?1049l");
+                }
+                assert_eq!(state(&mut client), state(&mut session), "{kind:?}");
+                assert!(plain(&mut client, Region::Screen).ends_with("7\n$ vim"), "{kind:?}");
+            }
+        }
+    }
+
+    #[test]
     fn a_sessions_last_snapshot_needs_no_cut() {
         let mut session = Terminal::new(COLS, ROWS).unwrap();
         session.set_continuation_limit(16).unwrap();
