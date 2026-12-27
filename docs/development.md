@@ -1848,7 +1848,10 @@ phone (v0.46). No phone app shows the list yet. The rules are in `crates/ngterm-
 - Some keys do their action and leave the question: a chord of the keymap, a chord with Command, and a binding of the
   terminal that sends the program no bytes, for example copy and paste. The pasted text goes to the agent. A binding
   that sends text or an escape sequence gives the question back, as each other key. A key that stays down after such an
-  action gives the question back at its first repeat with input for the program.
+  action gives the question back at its first repeat with input for the program, but a chord with Command never does.
+- An open key sequence leaves the question, and so does one that completes an action with no input for the program. If
+  the sequence breaks off, or a binding in another pane ends it, its queued keys give the question back and do not reach
+  the agent. Queued keys that are all chords with Command leave the question.
 - The terminal asks the core at a key with input for the program, and consumes it only if a question went back. If the
   phone answered first, the key goes to the agent. A viewer decides from the last list of the origin, as upstream.
 - A phone gets the question in the `question` field of the `activity` catalog, and answers with `question answer`. It
