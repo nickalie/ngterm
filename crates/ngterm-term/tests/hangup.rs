@@ -7,14 +7,19 @@ mod support;
 
 use std::path::{Path, PathBuf};
 use std::process::Command;
+use std::time::{Duration, Instant};
 
 use ngterm_core::live::replay::{FinalShell, render_argv};
 use ngterm_core::live::shell_integration::LoginShell;
-use ngterm_term::{GridSize, Pane, PaneConfig, PaneEvent};
-use support::{SIZE, TestResult, isolated, wait_events, wait_file, wait_frame, wait_text};
+use ngterm_core::model::ProgramEnd;
+use ngterm_term::{ExitStatus, GridSize, Pane, PaneConfig, PaneEvent};
+use support::{DEADLINE, SIZE, TestResult, isolated, wait_events, wait_file, wait_frame, wait_text};
 
 /// The integration under the prefix that `scripts/build-ghostty-vt.sh` prepared.
 fn integration() -> TestResult<PathBuf> {
+    if let Some(given) = std::env::var_os("PROBE_INTEGRATION") {
+        return Ok(given.into());
+    }
     let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
     let output = Command::new("bash")
         .arg(root.join("scripts/build-ghostty-vt.sh"))
@@ -76,16 +81,21 @@ fn wait_line(pane: &Pane, text: &str) {
     wait_frame(pane, |frame| frame.lines().iter().any(|line| line.trim() == text));
 }
 
-/// Whether zsh reported a hangup before it exited with 1.
-fn hung_up(pane: &Pane) -> bool {
+fn end_of(pane: &Pane) -> ExitStatus {
     let events = wait_events(pane, |events| {
         events.iter().any(|event| matches!(event, PaneEvent::Exited(_)))
     });
-    let code = events.iter().find_map(|event| match event {
-        PaneEvent::Exited(status) => Some((status.code, status.signal.clone())),
+    let end = events.into_iter().find_map(|event| match event {
+        PaneEvent::Exited(status) => Some(status),
         _ => None,
     });
-    assert_eq!(code, Some((1, None)));
+    end.expect("the wait ends with the exit")
+}
+
+/// Whether zsh reported a hangup before it exited with 1. `case` names the shell in a failure.
+fn hung_up(pane: &Pane, case: &str) -> bool {
+    let end = end_of(pane);
+    assert_eq!((end.code, end.signal), (1, None), "{case}");
     pane.command_line().hung_up
 }
 
@@ -117,7 +127,6 @@ fn a_zsh_that_a_hangup_ends_reports_it() -> TestResult {
         ("job\r", "trap 'echo dbg' DEBUG", None),
         ("job\r", "stty tostop", None),
         ("job\r", "alias builtin=nope", None),
-        ("sh -c 'echo RUNS; exec sleep 60' | cat\r", "", None),
         ("\x07", "", None),
         ("\x14", "", None),
         ("echo RUNS; read line\r", "", None),
@@ -133,8 +142,57 @@ fn a_zsh_that_a_hangup_ends_reports_it() -> TestResult {
             wait_line(&pane, "RUNS");
         }
         hang_up(&pane)?;
-        assert!(hung_up(&pane), "{typed:?} {rc:?} {script:?}");
+        let case = format!("{typed:?} {rc:?} {script:?}");
+        assert!(hung_up(&pane, &case), "{case}");
     }
+    Ok(())
+}
+
+/// zsh before 5.9.2 can crash when a job with a pipe ends after the hangup, also before a hook runs. The end by that
+/// signal keeps the row too.
+#[test]
+fn a_hangup_during_a_pipeline_keeps_the_row() -> TestResult {
+    let Some(zsh) = zsh() else { return Ok(()) };
+    let integration = integration()?;
+    for rc in ["", "HISTFILE=$HOME/history; SAVEHIST=1000"] {
+        let home = tempfile::tempdir()?;
+        let pane = start(&zsh, &integration, home.path(), rc, None)?;
+        pane.write(b"sh -c 'echo RUNS; exec sleep 60' | cat\r")?;
+        wait_line(&pane, "RUNS");
+        hang_up(&pane)?;
+        let end = end_of(&pane);
+        let reported = end.program_end() == ProgramEnd::Exited(1) && pane.command_line().hung_up;
+        assert!(reported || end.program_end() == ProgramEnd::Stopped, "{rc:?} {end:?}");
+    }
+    Ok(())
+}
+
+/// Ctrl-S holds the report back until zsh knows that the pipeline ended.
+#[test]
+fn a_pipeline_that_ends_during_the_report_does_not_stop_it() -> TestResult {
+    let Some(zsh) = zsh() else { return Ok(()) };
+    let home = tempfile::tempdir()?;
+    let rc = "mark() { : >marked }; zshexit_functions=(mark $zshexit_functions)";
+    let pane = start(&zsh, &integration()?, home.path(), rc, None)?;
+    pane.write(
+        b"sh -c 'trap \"until test -e marked; do sleep 0.01; done; sleep 0.1; exit\" HUP; \
+          echo $$ >job; echo; echo RUNS; while :; do sleep 0.01; done' | cat\r",
+    )?;
+    wait_line(&pane, "RUNS");
+    let job = String::from_utf8(wait_file(&home.path().join("job"), 2))?;
+    let job: libc::pid_t = job.trim().parse()?;
+    pane.write(b"\x13")?;
+    hang_up(&pane)?;
+    let deadline = Instant::now() + DEADLINE;
+    // SAFETY: the signal 0 only asks if the process exists.
+    while unsafe { libc::kill(job, 0) } == 0 {
+        assert!(Instant::now() < deadline, "the job did not end");
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    pane.write(b"\x11")?;
+    assert!(hung_up(&pane, "a pipeline"));
+    let shown = wait_text(&pane, "RUNS").lines().join("\n");
+    assert!(!shown.contains("+ "), "zsh deleted the job: {shown}");
     Ok(())
 }
 
@@ -150,9 +208,9 @@ fn a_zsh_that_gets_more_hangups_while_it_ends_reports_it() -> TestResult {
         for _ in 0..20 {
             // SAFETY: a plain `kill(2)` of the shell that this test started; after its end, no process has the pid.
             unsafe { libc::kill(pid, libc::SIGHUP) };
-            std::thread::sleep(std::time::Duration::from_micros(500));
+            std::thread::sleep(Duration::from_micros(500));
         }
-        assert!(hung_up(&pane));
+        assert!(hung_up(&pane, "more hangups"));
     }
     Ok(())
 }
@@ -182,7 +240,7 @@ fn a_prompt_after_the_report_of_a_hangup_does_not_cancel_it() -> TestResult {
             wait_file(&home.path().join("reported"), 1);
             pane.resize(GridSize { cols: 60, ..SIZE })?;
         }
-        assert!(hung_up(&pane), "{typed:?}");
+        assert!(hung_up(&pane, typed), "{typed:?}");
     }
     Ok(())
 }
@@ -197,6 +255,7 @@ fn a_zsh_that_the_user_leaves_reports_no_hangup() -> TestResult {
         ("", "leave\r"),
         ("", "\x18"),
         ("", "setopt no_check_jobs; sleep 60 & exit 1\r"),
+        ("", "setopt no_check_jobs; sleep 60 | cat & exit 1\r"),
         ("", "sh -c 'kill -HUP $$'; exit 1\r"),
         // with this option, a child ignores SIGHUP too
         ("setopt posixtraps", "trap '' HUP; exit 1\r"),
@@ -218,7 +277,8 @@ fn a_zsh_that_the_user_leaves_reports_no_hangup() -> TestResult {
             wait_line(&pane, "RUNS");
             pane.write(b"\x03")?;
         }
-        assert!(!hung_up(&pane), "{rc:?} {typed:?}");
+        let case = format!("{rc:?} {typed:?}");
+        assert!(!hung_up(&pane, &case), "{case}");
     }
 
     // Ctrl-D after a failed command, and a key binding after a program that a hangup ended
@@ -230,7 +290,7 @@ fn a_zsh_that_the_user_leaves_reports_no_hangup() -> TestResult {
             frame.lines().iter().filter(|line| line.contains("READY>")).count() == 2
         });
         pane.write(key.as_bytes())?;
-        assert!(!hung_up(&pane), "{typed:?}");
+        assert!(!hung_up(&pane, typed), "{typed:?}");
     }
     Ok(())
 }
@@ -247,7 +307,7 @@ fn a_subshell_in_a_hangup_trap_reports_no_hangup() -> TestResult {
     hang_up(&pane)?;
     wait_line(&pane, "KEPT");
     pane.write(b"\r")?;
-    assert!(!hung_up(&pane));
+    assert!(!hung_up(&pane, rc));
     Ok(())
 }
 
@@ -266,7 +326,7 @@ fn the_hook_shows_no_error() -> TestResult {
         let rc = format!("{rc}; later() {{ echo; echo LAST }}; zshexit_functions+=(later)");
         let pane = start(&zsh, &integration, home.path(), &rc, None)?;
         pane.write(b"exit 1\r")?;
-        assert!(!hung_up(&pane));
+        assert!(!hung_up(&pane, &rc));
         let shown = wait_text(&pane, "LAST").lines().join("\n");
         assert!(!shown.contains("_ghostty") && !shown.contains("/bin/sh"), "{shown}");
     }

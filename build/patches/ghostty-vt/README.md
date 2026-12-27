@@ -282,7 +282,10 @@ thus the `sh` does both. `exec` replaces the subshell with the `sh`, so no trap 
 `emulate` turns off the aliases, because zsh reads the text of a command substitution when the hook runs. It also turns
 off POSIX_TRAPS, with which the `sh` ignores SIGHUP if zsh does. The `sh` ignores SIGTTOU, because after a foreground
 job it is in the background, and `stty tostop` refuses its write there. A restricted zsh (`setopt restricted`) gives no
-report, because it cannot start `/bin/sh`. The hook starts with the integration, not at the first prompt, because the
+report, because it cannot start `/bin/sh`. The hook turns off `notify`: zsh before 5.9.2 (macOS has 5.9) frees the file
+list of each job when it starts to exit, but keeps the pointer. With `notify`, a job that ends while the hook waits is
+deleted, its list is freed a second time, and zsh crashes. A pipeline has such a list, also in the background after an
+`exit`. The same can occur before the hook starts, and no hook can prevent that. The hook starts with the integration, not at the first prompt, because the
 replay script of a live pane shows no prompt.
 
 The code is 65536 + 128 + SIGHUP. The exit code of a program is 255 or less, so no command makes this report, and a
