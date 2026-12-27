@@ -462,6 +462,7 @@ fn the_mouse_reports_only_once_a_program_asks() -> TestResult {
         y: 4.0 + 16.0 + 1.0,
     };
     assert!(!quiet.pane.mouse_tracking());
+    assert!(!quiet.pane.mouse_requested());
     assert!(!quiet.pane.mouse(&click)?);
 
     let fixture = recorder("\\033[?1002h\\033[?1006h")?;
@@ -614,6 +615,7 @@ fn mouse_reporting_off_keeps_the_mouse_from_programs() -> TestResult {
     let pane = &fixture.pane;
     pane.set_mouse_reporting(false);
     assert!(!pane.mouse_tracking());
+    assert!(pane.mouse_requested(), "the program still has its mouse mode on");
     let click = MouseInput {
         action: MouseAction::Press,
         button: Some(MouseButton::Left),
