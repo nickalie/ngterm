@@ -1843,6 +1843,8 @@ phone (v0.46). No phone app shows the list yet. The rules are in `crates/ngterm-
   its session or its program ends, at its deadline, and 10 s after the last read of the hook. That first key does not go
   to the agent. Text of an input method or an XKB dead key gives the question back too, at its first preedit or, with no
   preedit, at its commit. That text goes to the agent in full, because the terminal cannot take the first key out of it.
+  On macOS the terminal gets the key before the input method while the pane holds a question, so there only text with no
+  key of its own, or a composition that is already open, goes to the agent.
 - A phone gets the question in the `question` field of the `activity` catalog, and answers with `question answer`. It
   sends `question presence` while it shows the pane, because each ssh command of a phone is a new connection.
 - A subagent, a worker agent and a background job of Claude Code always ask in the terminal.
