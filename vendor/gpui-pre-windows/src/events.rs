@@ -33,6 +33,24 @@ pub(crate) const WM_GPUI_SHOW_WINDOW_MENU: u32 = WM_USER + 11;
 
 const SIZE_MOVE_LOOP_TIMER_ID: usize = 1;
 
+/// Sends the `WM_SETCURSOR` of a mouse move, so a resting pointer over the window takes the cursor of its area.
+fn ask_for_cursor(handle: HWND) {
+    let mut point = POINT::default();
+    if unsafe { GetCursorPos(&mut point) }.log_err().is_none() {
+        return;
+    }
+    let at = LPARAM(((point.y as u16 as isize) << 16) | point.x as u16 as isize);
+    unsafe {
+        let area = SendMessageW(handle, WM_NCHITTEST, None, Some(at));
+        SendMessageW(
+            handle,
+            WM_SETCURSOR,
+            Some(WPARAM(handle.0 as usize)),
+            Some(LPARAM(((WM_MOUSEMOVE as isize) << 16) | (area.0 & 0xffff))),
+        );
+    }
+}
+
 /// Coordinates window draws on the UI thread. Owned by the platform and
 /// shared with every window (like `WindowsPlatformState::cursor_visible`),
 /// because the coordination is inherently cross-window: while window A is
@@ -1196,17 +1214,11 @@ impl WindowsWindowInner {
         None
     }
 
-    fn handle_cursor_changed(&self, lparam: LPARAM) -> Option<isize> {
-        let had_cursor = self.state.current_cursor.get().is_some();
-
-        self.state.current_cursor.set(if lparam.0 == 0 {
-            None
-        } else {
-            Some(HCURSOR(lparam.0 as _))
-        });
-
-        if had_cursor != self.state.current_cursor.get().is_some() {
-            unsafe { SetCursor(self.state.current_cursor.get()) };
+    fn handle_cursor_changed(&self, handle: HWND, lparam: LPARAM) -> Option<isize> {
+        let cursor = (lparam.0 != 0).then(|| HCURSOR(lparam.0 as _));
+        let changed = self.state.current_cursor.replace(cursor) != cursor;
+        if changed && self.state.hovered.get() {
+            ask_for_cursor(handle);
         }
 
         Some(0)
@@ -1344,7 +1356,7 @@ impl WindowsWindowInner {
             return None;
         }
         match message {
-            WM_GPUI_CURSOR_STYLE_CHANGED => self.handle_cursor_changed(lparam),
+            WM_GPUI_CURSOR_STYLE_CHANGED => self.handle_cursor_changed(handle, lparam),
             WM_GPUI_FORCE_UPDATE_WINDOW => self.draw_window(handle, true),
             WM_GPUI_GPU_DEVICE_LOST => self.handle_device_lost(lparam),
             WM_GPUI_SHOW_WINDOW_MENU => self.handle_show_window_menu(handle, lparam),
