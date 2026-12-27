@@ -7,7 +7,8 @@
 //! and its release carry [`NativeInput::Key`]; anything else (a test's simulated key, a replayed pending keystroke)
 //! carries nothing. A listener reads it with [`current_native_input`] while handling the event, and should check that
 //! the record's keystroke is the event's. Every translation asks `ToUnicode` not to change the keyboard's state
-//! (flag 4), as GPUI's own does, so a pending dead key stays pending.
+//! (flag 4), as GPUI's own does, so a pending dead key stays pending until a key takes its accent: `TranslateMessage`
+//! sees to that for a press the app leaves to the system, [`drop_pending_accent`] for one the app takes.
 
 use std::cell::RefCell;
 
@@ -15,7 +16,7 @@ use gpui::{Keystroke, Modifiers, PlatformInput};
 use windows::Win32::Foundation::{LPARAM, WPARAM};
 use windows::Win32::UI::Input::KeyboardAndMouse::{
     GetKeyState, GetKeyboardState, MAPVK_VSC_TO_VK, MapVirtualKeyW, ToUnicode, VK_CAPITAL, VK_CONTROL, VK_LCONTROL,
-    VK_LMENU, VK_LSHIFT, VK_LWIN, VK_MENU, VK_NUMLOCK, VK_RCONTROL, VK_RMENU, VK_RSHIFT, VK_RWIN, VK_SHIFT,
+    VK_LMENU, VK_LSHIFT, VK_LWIN, VK_MENU, VK_NUMLOCK, VK_RCONTROL, VK_RMENU, VK_RSHIFT, VK_RWIN, VK_SHIFT, VK_SPACE,
 };
 
 use crate::current_modifiers;
@@ -198,6 +199,14 @@ fn translate(virtual_key: u16, scan: u32, state: &[u8; 256]) -> Translation {
         text: String::from_utf16_lossy(&buffer[..length]),
         dead: written < 0,
     }
+}
+
+/// Ends the pending dead key, if any: a Space translated without flag 4 takes its accent along and leaves no state.
+pub(crate) fn drop_pending_accent() {
+    const SPACE_SCAN: u32 = 0x39;
+    let mut buffer = [0u16; 8];
+    // SAFETY: valid buffers for the call.
+    unsafe { ToUnicode(u32::from(VK_SPACE.0), SPACE_SCAN, Some(&[0; 256]), &mut buffer, 0) };
 }
 
 /// Whether the current layout types an ASCII letter at one of the Latin positions.
