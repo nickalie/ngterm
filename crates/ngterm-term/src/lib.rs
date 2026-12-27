@@ -120,7 +120,7 @@ pub use search::{Highlight, SearchState, SearchStep};
 pub use selection::{GridPoint, PointSpace, SelectionRange, SelectionText};
 pub use stream::{Outgoing, StreamFeed, StreamOut};
 pub use text::TextRegion;
-pub use vt::ReadScope;
+pub use vt::{ReadScope, Win32Key};
 pub use wheel::{Wheel, WheelInput};
 
 use ngterm_ghostty_vt as vt;
