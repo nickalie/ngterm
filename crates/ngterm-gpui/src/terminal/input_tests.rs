@@ -2028,6 +2028,52 @@ fn a_shift_click_goes_where_the_config_and_the_programs_request_say(cx: &mut Tes
     }
 }
 
+#[gpui_kit::test]
+#[cfg_attr(windows, ignore = "drives its pane with a POSIX sh script")]
+fn a_program_that_asks_for_shift_gets_the_motion_of_a_shift_drag(cx: &mut TestAppContext) {
+    let script =
+        "stty raw -echo; printf '\\033[?1002h\\033[?1006h\\033[>1sready\\r\\nhello world'; exec cat > mouse-input";
+    let mut f = fixture(cx, script, config(""));
+    f.wait_painted("hello world");
+    let captured = f.dir.path().join("mouse-input");
+    let shift = Modifiers::shift();
+    f.cx.simulate_mouse_down(Fixture::at(0, 1), MouseButton::Left, shift);
+    f.cx.simulate_mouse_move(Fixture::at(4, 1), Some(MouseButton::Left), shift);
+    f.cx.simulate_mouse_up(Fixture::at(4, 1), MouseButton::Left, shift);
+    assert_eq!(f.selection(), None);
+    f.type_keys("x");
+    f.settle(|_| std::fs::read(&captured).is_ok_and(|bytes| bytes.ends_with(b"x")));
+    assert_eq!(
+        std::fs::read(captured).unwrap().escape_ascii().to_string(),
+        b"\x1b[<4;1;2M\x1b[<36;5;2M\x1b[<4;5;2mx".escape_ascii().to_string()
+    );
+}
+
+#[gpui_kit::test]
+#[cfg_attr(windows, ignore = "drives its pane with a POSIX sh script")]
+fn a_program_that_asks_for_shift_gets_a_shift_click_over_an_older_selection(cx: &mut TestAppContext) {
+    let script =
+        "stty raw -echo; printf '\\033[?1000h\\033[?1006h\\033[>1sready\\r\\nhello world'; exec cat > mouse-input";
+    let mut f = fixture(cx, script, config(""));
+    f.wait_painted("hello world");
+    let captured = f.dir.path().join("mouse-input");
+    f.pane().set_mouse_reporting(false);
+    f.click(1, 1, Modifiers::default());
+    f.click(1, 1, Modifiers::default());
+    assert_eq!(f.selection().as_deref(), Some("hello"));
+    f.pane().set_mouse_reporting(true);
+    // past the repeat interval, where a Shift-click extends the selection
+    std::thread::sleep(Duration::from_millis(600));
+    f.click(8, 1, Modifiers::shift());
+    assert_eq!(f.selection(), None);
+    f.type_keys("x");
+    f.settle(|_| std::fs::read(&captured).is_ok_and(|bytes| bytes.ends_with(b"x")));
+    assert_eq!(
+        std::fs::read(captured).unwrap().escape_ascii().to_string(),
+        b"\x1b[<4;9;2M\x1b[<4;9;2mx".escape_ascii().to_string()
+    );
+}
+
 // the browser chord (upstream's ⌘⇧ link override, `GhosttySurfaceViewInputTests`)
 
 fn intent_of(browser: bool) -> ClickIntent {
