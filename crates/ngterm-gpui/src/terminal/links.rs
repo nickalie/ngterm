@@ -83,8 +83,15 @@ mod url_zig {
     ///   and so is the `$VAR` prefix's run of such segments (with fewer segments a word character follows, never the
     ///   `$` it needs); that prefix starts only at a word's start (inside a word the word's own start matches first)
     ///   and where a `$` follows the segments;
-    /// - the bare path's look-behind comes before its dotted look-ahead, so a start inside a word fails at once.
+    /// - the bare path's look-behind comes before its dotted look-ahead, so a start inside a word fails at once;
+    /// - a path's prefix looks ahead for an end the path can have ([`PATH_END_AHEAD`]), so of many starts before one run
+    ///   of punctuation, none takes the run and gives it back one character at a time.
     pub fn bounded() -> String {
+        /// A character a path can end in, or the dots of a `.` or `..` segment right after the prefix.
+        const PATH_END_AHEAD: &str = r"[\w\-.~:/?#@!$&*+;=%]*[\w\-~/#@$&*+=%]|\.{1,2}(?!\.)";
+        /// Punctuation up to a dot, then the first space segment with a `/`, which is an end.
+        const SPACED_PATH_END_AHEAD: &str =
+            r"(?>[:.;!?]*\. (?:[\w\-.~:?#@!$&*+;=%]*\. )*)(?!\w+://)(?!\.{0,2}/)(?!~/)[\w\-.~:?#@!$&*+;=%]*/";
         const ROOTED_OR_RELATIVE_PATH_PREFIX: &str = concat!(
             r"(?:\.\./|\./|(?<!\w)~/|(?<!\w)(?=[\w\-./]*\$)(?>(?:\w(?>[\w\-.]*)/)*)(?<!\w)\$[A-Za-z_]\w*/",
             r"|\.\w(?>[\w\-.]*)/|(?<![\w~/])/(?!/))"
@@ -94,9 +101,10 @@ mod url_zig {
             "(?:{schemes})(?:{IPV6_URL}|{SCHEME_URL_CHARS}{OPTIONAL_BRACKETED_WORD_SUFFIX})+{NO_TRAILING_PUNCTUATION}"
         );
         let bare = format!(
-            r"(?<![$\w]){BARE_DOTTED_PATH_LOOKAHEAD}\w(?>[\w\-.]*)/{PATH_CHARS}+{NO_TRAILING_PATH_PUNCTUATION}"
+            r"(?<![$\w]){BARE_DOTTED_PATH_LOOKAHEAD}\w(?>[\w\-.]*)/(?={PATH_END_AHEAD}){PATH_CHARS}+{NO_TRAILING_PATH_PUNCTUATION}"
         );
-        format!("{scheme}|{}|{bare}", rooted(ROOTED_OR_RELATIVE_PATH_PREFIX))
+        let prefix = format!("{ROOTED_OR_RELATIVE_PATH_PREFIX}(?={PATH_END_AHEAD}|{SPACED_PATH_END_AHEAD})");
+        format!("{scheme}|{}|{bare}", rooted(&prefix))
     }
 
     /// The rooted or dot-relative path branch after its `prefix`: a dotted path, or an undotted one with spaces.
@@ -674,6 +682,22 @@ mod tests {
         }
     }
 
+    /// Paths whose first segment is only punctuation: the dots of a segment, or an end in a later space segment.
+    const PUNCTUATION_SEGMENTS: &[&str] = &[
+        "/... foo/bar",
+        "/!. a. b. foo/.. c",
+        "/... a. foo/... b",
+        "/... a. ./foo b/c",
+        "/... x://y/z",
+        "/... ~/foo",
+        "/... a b/c",
+        "/...! foo/bar",
+        "a/... foo/bar.x",
+        "a/..!",
+        "$H/.;",
+        ".a/!!!",
+    ];
+
     /// Every match in `text`, as Ghostty's search iterator finds them one after the other.
     fn all_matches(regex: &Regex, text: &str) -> Vec<(usize, usize)> {
         regex
@@ -711,7 +735,10 @@ mod tests {
     fn the_bounded_matcher_matches_ghosttys_pattern_word_for_word() {
         let (bounded, literal) = (bounded(), literal());
         let cases = CASES.iter().map(|(input, _)| (*input).to_owned());
-        let lines = NO_MATCH.iter().map(|input| (*input).to_owned());
+        let lines = NO_MATCH
+            .iter()
+            .chain(PUNCTUATION_SEGMENTS)
+            .map(|input| (*input).to_owned());
         for text in cases.chain(lines).chain(random_lines(40_000)) {
             assert_eq!(all_matches(bounded, &text), all_matches(&literal, &text), "in {text:?}");
         }
@@ -719,11 +746,9 @@ mod tests {
 
     #[test]
     fn the_matcher_never_gives_up_on_a_line_within_reach() {
-        // runs of up to twice the reach, each of which takes Ghostty's pattern as written past fancy-regex's
-        // backtracking limit: a bearer token (a run tried at every byte), a scheme run of commas (once taken apart
-        // round by round), an unclosed IPv6 host, slash and dash segments
+        // each takes Ghostty's pattern as written past fancy-regex's backtracking limit
         let token: String = "aZ9_-".repeat(400);
-        let lines = [
+        let costly = [
             (
                 format!(
                     "curl -H \"Authorization: Bearer eyJhbGciOiJIUzI1NiJ9.{token}.{token}\" https://api.example.com/v1"
@@ -734,17 +759,39 @@ mod tests {
                 format!("https://{} https://example.com", ",".repeat(64)),
                 "https://example.com",
             ),
-            (format!("http://[{} /tmp/x.txt", ":".repeat(2 * REACH)), "/tmp/x.txt"),
             (format!("{} ./notes.md", "a/".repeat(REACH)), "./notes.md"),
-            (format!("{} ./notes.md", "-a/".repeat(REACH / 2)), "./notes.md"),
-            (format!("/{} ./notes.md", "!".repeat(2 * REACH)), "./notes.md"),
-            (format!("a/{} ./notes.md", ".".repeat(2 * REACH)), "./notes.md"),
             (format!("{}a. ./notes.md", "a/".repeat(REACH)), "./notes.md"),
-            (format!("/x.y{} ./notes.md", " ..".repeat(REACH / 2)), "./notes.md"),
+            // many starts before one run of punctuation: bare, dot-relative, after a variable, and in space segments
+            (
+                format!("{}/{} ./my notes", "-a".repeat(REACH / 4), ".".repeat(REACH / 2)),
+                "./my notes",
+            ),
+            (
+                format!("{}/{} ./my notes", ".a".repeat(REACH / 4), ".".repeat(REACH / 2)),
+                "./my notes",
+            ),
+            (
+                format!("{}/$H/{} ./my notes", "a-".repeat(REACH / 4), "!".repeat(REACH / 2)),
+                "./my notes",
+            ),
+            (
+                format!("{}/...{} ./my notes", ".a".repeat(REACH / 4), " ..".repeat(REACH / 2)),
+                "./my notes",
+            ),
         ];
-        let regex = URL.as_ref().expect("the matcher compiles");
-        for (text, link) in &lines {
-            let found = all_matches(regex, text);
+        let long = [
+            (format!("http://[{} /tmp/x.txt", ":".repeat(2 * REACH)), "/tmp/x.txt"),
+            (format!("{} ./notes.md", "-a/".repeat(REACH / 2)), "./notes.md"),
+        ];
+        let literal = Regex::new(&url_zig::literal()).expect("the literal pattern compiles");
+        for (text, _) in &costly {
+            assert!(
+                literal.find_iter(text).any(|found| found.is_err()),
+                "the pattern as written survives {text:?}"
+            );
+        }
+        for (text, link) in costly.iter().chain(&long) {
+            let found = all_matches(bounded(), text);
             assert!(
                 found.iter().any(|(start, end)| &text[*start..*end] == *link),
                 "{link} in {found:?}"
