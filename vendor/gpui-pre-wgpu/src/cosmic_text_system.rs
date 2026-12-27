@@ -675,6 +675,9 @@ impl CosmicTextSystemState {
                     rank,
                     face.style != properties.style,
                     face.weight.0.abs_diff(properties.weight.0),
+                    face.stretch
+                        .to_number()
+                        .abs_diff(properties.stretch.to_number()),
                 )
             })
             .find(|face| {
@@ -850,7 +853,9 @@ impl CosmicTextSystemState {
                     Some(PresentationFont::System(font_id)) => {
                         // the face's own weight and style: cosmic-text finds a family by them
                         if let Some(face) = self.font_match_properties(font_id) {
-                            let attrs = face.attributes(font_id, &face.primary_family_name);
+                            let attrs = face
+                                .attributes(font_id, &face.primary_family_name)
+                                .font_features(properties.features.clone());
                             attrs_list.add_span(range, &attrs);
                         }
                     }
@@ -1173,7 +1178,7 @@ impl Presentation {
     /// Only a known emoji font is painted in its colors, so no other font counts as one.
     fn is_drawn_by(self, known_emoji: bool, font: &swash::FontRef<'_>) -> bool {
         match self {
-            Self::Emoji => known_emoji,
+            Self::Emoji => known_emoji && has_drawable_color(font),
             Self::Text => {
                 !known_emoji
                     && [b"CBDT", b"COLR", b"SVG ", b"sbix"]
@@ -1182,6 +1187,15 @@ impl Presentation {
             }
         }
     }
+}
+
+/// swash draws color bitmaps and the layers of COLR version 0, but not the paints of version 1.
+fn has_drawable_color(font: &swash::FontRef<'_>) -> bool {
+    let has_layers = font
+        .table(swash::tag_from_bytes(b"COLR"))
+        .and_then(|table| table.get(2..4))
+        .is_some_and(|base_glyphs| base_glyphs != [0, 0]);
+    has_layers || font.color_strikes().next().is_some()
 }
 
 /// A slot of the run's own fonts, as in `RunSpan`, or a font of the system.
