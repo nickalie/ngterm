@@ -7,7 +7,7 @@ holds the question. The key comes before the host sees that the user is back. It
 import contextlib
 import sys
 import time
-from concurrent.futures import ThreadPoolExecutor
+from concurrent.futures import ThreadPoolExecutor, wait
 
 import pytest
 from agterm_conformance.ghostty_config import configured
@@ -280,18 +280,23 @@ def test_a_key_that_ends_the_sequence_of_another_pane_gives_the_question_of_that
 @pytest.mark.since("0.46.0")
 @pytest.mark.covers("ask.agent", "question.answer", "behavior:pane.typing")
 def test_a_key_at_the_moment_of_the_answer_reaches_the_agent_or_gives_the_question_back(pane):
-    for step in range(8):
+    accepted = 0
+    for step in range(100):
         question, before = pane.held(), len(pane.program.received())
         with ThreadPoolExecutor(1) as phone:
             answer = phone.submit(pane.ctl.request, "question.answer", paneID=pane.pane, question=question,
                                   button="send")
-            time.sleep(step * 0.004)
+            wait([answer], timeout=step * 0.004)
             pane.ui.press("k")
             reply = answer.result()
         if not reply.ok:
             assert_error(reply, "question ended")
         # the key is never lost: it is the agent's, or it ended the question that the phone then missed
         assert pane.program.received_before_key("x")[before:] == (b"k" if reply.ok else b""), step
+        accepted += reply.ok
+        if accepted == 2:
+            return
+    pytest.fail(f"the phone's answer came before the key in {accepted} steps: a lost key cannot show")
 
 
 @pytest.mark.since("0.46.0")
