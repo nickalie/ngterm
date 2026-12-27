@@ -125,6 +125,8 @@ pub(super) struct PointerState {
     mods: Mods,
     /// The shape `mods` give the pointer in place of the program's.
     shape: Option<MouseShape>,
+    /// The view was hidden, so `mods` can miss key changes ([`TerminalView::catch_up_keys`]).
+    pub(super) missed_keys: bool,
     /// The pointer was over the grid at `last`, not under anything drawn on top.
     over: bool,
     /// The live link under the pointer.
@@ -311,7 +313,7 @@ impl TerminalView {
     }
 
     /// The cursor the pointer shows over the grid.
-    pub(super) fn pointer_style(&self) -> CursorStyle {
+    pub(crate) fn pointer_style(&self) -> CursorStyle {
         if self.pointer.link.is_some() {
             return CursorStyle::PointingHand;
         }
@@ -767,6 +769,21 @@ impl TerminalView {
         };
         let position = self.pointer.last.filter(|_| self.pointer.over);
         self.refresh_link(&pane, position, cx);
+    }
+
+    /// The keys held now, for a view shown again: a hidden view hears of no key change.
+    pub(crate) fn catch_up_keys(&mut self, held: gpui_kit::Modifiers, cx: &mut Context<Self>) {
+        if std::mem::take(&mut self.pointer.missed_keys) {
+            self.modifiers_changed(held, cx);
+        }
+    }
+
+    /// The window lost the keyboard, so no release of a held key reaches it. A drag keeps its keys: its own events tell
+    /// of them.
+    pub(super) fn keyboard_lost(&mut self, cx: &mut Context<Self>) {
+        if !self.pointer.held.contains(&true) {
+            self.modifiers_changed(gpui_kit::Modifiers::default(), cx);
+        }
     }
 
     pub(super) fn scroll_wheel(&mut self, event: &ScrollEvent, bounds: Bounds<Pixels>, cx: &mut Context<Self>) {

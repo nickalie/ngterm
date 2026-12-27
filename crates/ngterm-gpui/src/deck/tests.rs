@@ -2822,6 +2822,48 @@ fn an_unfocused_panes_label_goes_with_the_modifier_or_under_the_hud_pointer(cx: 
     );
 }
 
+/// A hidden page hears of no key: shown again, its pointer has the shape of the keys held then.
+#[gpui_kit::test]
+fn a_page_shown_again_shapes_its_pointer_by_the_keys_held_now(cx: &mut TestAppContext) {
+    use gpui_kit::{CursorStyle, Modifiers};
+    let (library, window, ids) = three_sessions();
+    let mut h = harness(cx, core_of(library), window);
+    h.until("every pane to start", |h| {
+        ids.iter().all(|id| h.realized(*id, StatusPane::Left))
+    });
+    let token = h.token(ids[0], StatusPane::Left);
+    let view = h
+        .deck
+        .read_with(h.cx, |deck, _| deck.terminal(ids[0], &token).unwrap().view.clone());
+    let shape = |h: &Harness<'_>| view.read_with(h.cx, |view, _| view.pointer_style());
+    let show = |h: &mut Harness<'_>, id: Uuid| {
+        h.store().select_session(Some(id));
+        h.turn();
+    };
+    let block = Modifiers {
+        control: !cfg!(target_os = "macos"),
+        alt: true,
+        ..Modifiers::default()
+    };
+
+    h.cx.simulate_modifiers_change(block);
+    assert_eq!(shape(&h), CursorStyle::Crosshair);
+    show(&mut h, ids[1]);
+    h.cx.simulate_modifiers_change(Modifiers::default());
+    show(&mut h, ids[0]);
+    assert_eq!(shape(&h), CursorStyle::IBeam, "the keys went up over another page");
+
+    show(&mut h, ids[1]);
+    h.cx.simulate_modifiers_change(block);
+    show(&mut h, ids[0]);
+    assert_eq!(shape(&h), CursorStyle::Crosshair, "the keys are down");
+
+    show(&mut h, ids[1]);
+    h.cx.deactivate_window();
+    show(&mut h, ids[0]);
+    assert_eq!(shape(&h), CursorStyle::IBeam, "an inactive window hears of no release");
+}
+
 #[test]
 fn a_hover_flag_change_moves_the_pointer_out_or_back_in() {
     let out = PointerOut::default();

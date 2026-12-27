@@ -480,7 +480,12 @@ impl TerminalView {
         self.keys.subscriptions = vec![
             cx.on_focus_in(&focus, window, Self::sync_focus),
             cx.on_focus_out(&focus, window, |view, _, window, cx| view.sync_focus(window, cx)),
-            cx.observe_window_activation(window, Self::sync_focus),
+            cx.observe_window_activation(window, |view, window, cx| {
+                if !window.is_window_active() {
+                    view.keyboard_lost(cx);
+                }
+                view.sync_focus(window, cx);
+            }),
         ];
     }
 

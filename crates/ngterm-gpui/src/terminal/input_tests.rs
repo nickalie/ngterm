@@ -2428,6 +2428,29 @@ fn the_pointer_shows_what_a_drag_with_the_held_keys_does(cx: &mut TestAppContext
 
 #[gpui_kit::test]
 #[cfg_attr(windows, ignore = "drives its pane with a POSIX sh script")]
+fn a_window_that_loses_the_keyboard_drops_the_shape_of_the_keys(cx: &mut TestAppContext) {
+    let script = "printf '\\033]22;progress\\033\\\\ready'; exec sleep 30";
+    let mut f = fixture(cx, script, config(""));
+    f.settle(|f| pointer(f) == CursorStyle::Arrow);
+    f.cx.update(|window, _| window.activate_window());
+    f.focus();
+    f.cx.simulate_modifiers_change(BLOCK);
+    assert_eq!(pointer(&f), CursorStyle::Crosshair);
+    f.cx.deactivate_window();
+    assert_eq!(pointer(&f), CursorStyle::Arrow);
+
+    f.cx.update(|window, _| window.activate_window());
+    f.cx.run_until_parked();
+    let at = Fixture::at(2, 3);
+    f.cx.simulate_mouse_down(at, MouseButton::Left, BLOCK);
+    f.cx.deactivate_window();
+    assert_eq!(pointer(&f), CursorStyle::Crosshair, "a drag still selects a block");
+    f.cx.simulate_mouse_up(at, MouseButton::Left, Modifiers::default());
+    assert_eq!(pointer(&f), CursorStyle::Arrow);
+}
+
+#[gpui_kit::test]
+#[cfg_attr(windows, ignore = "drives its pane with a POSIX sh script")]
 fn a_live_link_keeps_the_hand_under_the_keys_of_a_selection(cx: &mut TestAppContext) {
     for (mode, held, beside) in [
         ("", CTRL_ALT, CursorStyle::Crosshair),
