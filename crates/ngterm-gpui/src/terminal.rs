@@ -777,18 +777,22 @@ impl Shared {
         *self.question_hold.borrow_mut() = hold;
     }
 
-    /// The user typed in the pane: the question it holds goes back to its agent, unless the terminal holds its keys.
-    /// `true` when it went back: then a key must be consumed, as an Esc sent on would decline the question before the
-    /// agent draws it. Text of an input method goes on to the program (upstream's `insertText`).
-    pub(super) fn hand_back_question(&self) -> bool {
-        if self.holds_keys() {
-            return false;
+    /// Whether the next input gives an agent's question back: a terminal that holds its keys takes that input first.
+    pub(super) fn holds_question(&self) -> bool {
+        !self.holds_keys() && self.question_hold.borrow().is_some()
+    }
+
+    /// The user typed in the pane: the question it holds goes back to its agent. The caller consumes a key, as an Esc
+    /// sent on would decline the question before the agent draws it; text of an input method goes on to the program
+    /// (upstream's `insertText`).
+    pub(super) fn hand_back_question(&self) {
+        if !self.holds_question() {
+            return;
         }
         let hold = self.question_hold.borrow_mut().take();
-        hold.is_some_and(|hold| {
+        if let Some(hold) = hold {
             hold();
-            true
-        })
+        }
     }
 
     /// Wakes the pump: the queued work runs and the views redraw.
