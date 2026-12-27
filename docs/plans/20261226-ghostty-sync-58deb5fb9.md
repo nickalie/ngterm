@@ -417,14 +417,14 @@ red.
 **Must have first:** none in code. After Task 1 is better, because the module names the pin.
 **Size:** S
 
-- [ ] A path does not take a last `.`, `:`, `;`, `!` or `?`: `/etc/hosts.` gives `/etc/hosts`. The names `..`, `/tmp/..`
+- [x] A path does not take a last `.`, `:`, `;`, `!` or `?`: `/etc/hosts.` gives `/etc/hosts`. The names `..`, `/tmp/..`
   and `~/.` stay whole. `see foo/bar.` gives no link.
-- [ ] A path with spaces also stops at `;`, `!` and `?`: `./foo bar! wow` gives `./foo bar`.
-- [ ] The IPv6 part has no nested repeat, so a long bracket with no end costs no time. `bounded()` has this form
+- [x] A path with spaces also stops at `;`, `!` and `?`: `./foo bar! wow` gives `./foo bar`.
+- [x] The IPv6 part has no nested repeat, so a long bracket with no end costs no time. `bounded()` has this form
   already.
-- [ ] Both forms change: the constants from `url.zig` and ngterm's `bounded()` form.
-- [ ] Tests: the new and changed cases of `url regex` in `CASES` and `NO_MATCH`, for both forms.
-- [ ] Checks: unit tests of `ngterm-gpui`.
+- [x] Both forms change: the constants from `url.zig` and ngterm's `bounded()` form.
+- [x] Tests: the new and changed cases of `url regex` in `CASES` and `NO_MATCH`, for both forms.
+- [x] Checks: unit tests of `ngterm-gpui`.
 
 ### Task 9: The text of the terminal for screen readers (#13779)
 
