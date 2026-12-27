@@ -2,6 +2,9 @@
 
 use gpui_kit::{TestAppContext, point};
 
+use std::time::{Duration, Instant};
+
+use super::super::row_cache::{Cluster, TextStyle};
 use super::super::surface::tests::Fixture;
 use super::*;
 
@@ -133,4 +136,42 @@ fn pixel_conversion_floors_sizes_and_saturates_device_limits() {
     assert_eq!(device_from(-4.0, 2.0), 0);
     assert!((device_to(9, 2.0) - 4.5).abs() < f32::EPSILON);
     assert_eq!(device_pixels(u32::MAX), DevicePixels(i32::MAX));
+}
+
+#[test]
+fn the_time_to_split_a_run_stays_low_when_each_cell_joins_the_next_in_another_font() {
+    const CELLS: usize = 20_000;
+
+    let one_font = |text: &str| {
+        let mut fonts = text.chars().filter(|c| *c != '\u{200D}').map(|c| FontId(c as usize));
+        let font = fonts.next()?;
+        fonts.all(|other| other == font).then_some(font)
+    };
+    for cells in [
+        ["1\u{200D}", "\u{1F44B}\u{200D}"],
+        ["\u{2764}\u{200D}", "\u{1F44B}\u{200D}"],
+    ] {
+        let mut run = TextRun {
+            style: TextStyle {
+                bold: false,
+                italic: false,
+                color: ngterm_term::Rgb::default(),
+                alpha: 255,
+            },
+            text: String::new(),
+            clusters: Vec::new(),
+        };
+        for cell in cells.iter().cycle().take(CELLS) {
+            run.clusters.push(Cluster {
+                byte: run.text.len(),
+                col: 0,
+            });
+            run.text.push_str(cell);
+        }
+        let start = Instant::now();
+        let parts = shaped_parts(&run, one_font);
+        let time = start.elapsed();
+        assert_eq!(parts.len(), CELLS, "{cells:?}");
+        assert!(time < Duration::from_secs(2), "{cells:?}: {time:?}");
+    }
 }

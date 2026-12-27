@@ -459,4 +459,8 @@ fn cells_of_one_font_still_join() {
         let drawn = shape_cells(&mut cx, &font, &["m", cells[0], cells[1], "m"]);
         assert_eq!(drawn[1..3], [whole, Vec::new()], "{cells:?}");
     }
+    let flags = ["\u{1F1E9}\u{1F1EA}", "\u{1F1EB}\u{1F1F7}"].map(|flag| shape_cells(&mut cx, &font, &[flag]).remove(0));
+    let drawn = shape_cells(&mut cx, &font, &["\u{1F1E9}", "\u{1F1EA}", "\u{1F1EB}", "\u{1F1F7}"]);
+    let [german, french] = flags;
+    assert_eq!(drawn, [german, Vec::new(), french, Vec::new()]);
 }
