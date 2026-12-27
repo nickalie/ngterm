@@ -168,4 +168,5 @@ def test_a_dead_key_puts_its_accent_on_the_next_letter_only(program):
             with held_down(program.ui, dead):
                 pass
             program.ui.press("e", "e")
-    assert program.received_before_key("x") == "éeée".encode()
+        # the app reads the keymap late: F9 stays the dead key until the program has the text
+        assert program.received_before_key("x") == "éeée".encode()

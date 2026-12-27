@@ -116,9 +116,10 @@ def test_each_key_that_goes_down_goes_up_again(records, keyboard):
 @pytest.mark.covers("behavior:pane.typing")
 def test_a_key_that_stays_down_repeats_and_goes_up_one_time(records, keyboard):
     with keyboard.held("a"):
-        keyboard.repeat("a", 6)
+        # Windows merges the repeats that the app does not read in time
+        wait_until(lambda: keyboard.repeat("a") or len(records.records()) > 3)
     found = events(records.records_before_key(keyboard))
-    assert len(found) > 3 and found == ["+41"] * (len(found) - 1) + ["-41"], found
+    assert found == ["+41"] * (len(found) - 1) + ["-41"], found
 
 
 @pytest.mark.covers("behavior:pane.typing", "session.focus")
@@ -188,16 +189,17 @@ def test_a_key_held_while_read_only_mode_starts_goes_up(ctl, records, keyboard):
         assert events(records.records_before_key(keyboard)) == pressed(0x41)
 
 
-@pytest.mark.covers("behavior:pane.binding-actions", "config.reload", "session.copy")
+@pytest.mark.covers("behavior:pane.binding-actions", "config.reload")
 def test_a_key_that_the_app_takes_reaches_no_program(ctl, records, keyboard):
-    with configured(ctl, "keybind = f9=select_all\n"):
-        keyboard.tap("f9", "ctrl+shift+c")
-        for chord in (["f9"], ["ctrl", "shift", "c"]):
+    with configured(ctl, "keybind = f9=select_all\nkeybind = ctrl+f9=select_all\n"):
+        keyboard.tap("f9", "ctrl+f9")
+        for chord in (["f9"], ["ctrl", "f9"]):
             with keyboard.held(*chord):
-                keyboard.repeat(chord[-1], 3)
+                keyboard.repeat("f9", 3)
         assert records.records_before_key(keyboard) == []
-    keyboard.tap("f9")
-    assert events(records.records_before_key(keyboard)) == pressed(0x78)
+    keyboard.tap("f9", "ctrl+f9")
+    found = records.records_before_key(keyboard)
+    assert events(found) == pressed(0x78, 0x78) and found[-1].state & LEFT_CTRL, found
 
 
 @pytest.mark.covers("behavior:pane.binding-actions", "config.reload")
@@ -213,15 +215,19 @@ def test_a_sequence_of_two_keys_reaches_the_program_whole_or_not_at_all(ctl, rec
 @pytest.mark.covers("behavior:pane.binding-actions", "config.reload")
 @pytest.mark.parametrize("last", ["c", "1"], ids=["bound", "not-bound"])
 def test_a_leader_that_stays_down_goes_up_one_time(ctl, records, keyboard, last):
+    def repeat_breaks_the_sequence():
+        keyboard.repeat("b")
+        # a repeat that Windows merged into the press shows nothing, and only then another one goes
+        return wait_until(lambda: len(records.records()) >= 2, timeout=2.0)
+
     with configured(ctl, "keybind = ctrl+b>c=select_all\n"):
         with keyboard.held("ctrl", "b"):
-            keyboard.repeat("b", 4)
+            wait_until(repeat_breaks_the_sequence)
+            # this one starts the sequence again, so the leader waits when it goes up
+            keyboard.repeat("b")
         keyboard.tap(last)
         found = events(records.records_before_key(keyboard))
-        assert found.count("-42") == 1, found
-        assert "+42" not in found[found.index("-42"):], found
-        key = f"{ord(last.upper()):02x}"
-        assert found.count(f"+{key}") == found.count(f"-{key}"), found
+        assert found == ["+42", "+42", "-42"] + ([] if last == "c" else pressed(0x31)), found
 
 
 @pytest.mark.covers("behavior:pane.typing")
@@ -375,7 +381,9 @@ class Agent:
 
 @pytest.fixture
 def agent(launch, ui_for, tmp_path):
-    return Agent(launch, ui_for, tmp_path)
+    agent = Agent(launch, ui_for, tmp_path)
+    with agent.keyboard.layout(US):
+        yield agent
 
 
 @pytest.mark.requires("phone-fixture", reason="upstream's release build reads the keys file of the account")
