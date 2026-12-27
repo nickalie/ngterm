@@ -299,7 +299,7 @@ impl Actions<'_> {
     }
 
     /// `copy_to_clipboard`: Ghostty's `copySelectionToClipboards`, performed whenever there is a selection: plain and
-    /// VT text as text, `html` as `text/html` alone, `mixed` as both (the HTML offer is our `gpui-pre-linux` patch).
+    /// VT text as text, `html` as `text/html` alone, `mixed` as both (`copy_html` offers it per OS).
     fn copy(&self, pane: &Pane, format: CopyFormat) -> bool {
         let trim = self.shared.config().copy_trim;
         let text_format = match format {

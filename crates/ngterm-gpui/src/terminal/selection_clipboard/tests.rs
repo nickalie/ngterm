@@ -331,3 +331,36 @@ fn an_alias_only_write_stores_text_that_every_text_name_and_a_paste_read(cx: &mu
         }
     });
 }
+
+#[gpui_kit::test]
+fn an_html_copy_offers_the_markup_beside_its_text_or_alone(cx: &mut TestAppContext) {
+    let html = "<a href=\"https://example.com/\">héllo 🐈</a>\nend";
+    cx.update(|cx| {
+        super::write_html(Some("héllo 🐈\nend".into()), html.into(), cx);
+        assert_eq!(
+            super::fake::Fake::System.contents(),
+            [
+                part("text/plain", "héllo 🐈\r\nend".as_bytes()),
+                part("text/html", html.as_bytes())
+            ]
+        );
+        super::write_html(None, html.into(), cx);
+        assert_eq!(
+            super::fake::Fake::System.contents(),
+            [part("text/html", html.as_bytes())]
+        );
+    });
+}
+
+#[gpui_kit::test]
+fn an_html_copy_that_the_clipboard_refuses_still_copies_text(cx: &mut TestAppContext) {
+    let refuse = || super::fake::Fake::System.fail(Some(super::MimeFailure::Io("in use".into())));
+    cx.update(|cx| {
+        for (copied, expected) in [(Some("plain"), "plain"), (None, "<b>x</b>")] {
+            refuse();
+            super::write_html(copied.map(str::to_owned), "<b>x</b>".into(), cx);
+            super::fake::Fake::System.fail(None);
+            assert_eq!(system(cx).as_deref(), Some(expected));
+        }
+    });
+}

@@ -43,6 +43,8 @@ mod selection_clipboard;
 #[cfg(test)]
 pub(crate) use selection_clipboard::copied_mimes;
 pub(crate) use selection_clipboard::copy_concealed;
+#[cfg(windows)]
+use selection_clipboard::write_html as copy_html;
 pub mod sprite;
 mod surface;
 
@@ -1190,8 +1192,9 @@ fn run_effect(shared: &Shared, effect: Effect, cx: &mut Context<Terminal>) {
 }
 
 /// Writes the clipboard with `html` offered as `text/html`, beside `text` or alone (Ghostty's `copy_to_clipboard:mixed`
-/// and `:html`): GPUI's Linux clipboard offers it through our `gpui-pre-linux` patch (`with_clipboard_html`); a
-/// platform without one gets the text (or the markup) as plain text.
+/// and `:html`): GPUI's Linux clipboard offers it through our `gpui-pre-linux` patch (`with_clipboard_html`), macOS's
+/// takes it as `NSPasteboardTypeHTML`, and Windows's as `HTML Format` (`selection_clipboard::write_html`).
+#[cfg(not(windows))]
 fn copy_html(text: Option<String>, html: String, cx: &mut App) {
     let with_text = text.is_some();
     let item = ClipboardItem::new_string(text.unwrap_or_else(|| html.clone()));
@@ -1221,7 +1224,7 @@ fn copy_html(text: Option<String>, html: String, cx: &mut App) {
         }
         let _ = cx;
     }
-    #[cfg(any(all(test, target_os = "macos"), not(any(target_os = "linux", target_os = "macos"))))]
+    #[cfg(all(test, target_os = "macos"))]
     {
         let _ = (html, with_text);
         cx.write_to_clipboard(item);
