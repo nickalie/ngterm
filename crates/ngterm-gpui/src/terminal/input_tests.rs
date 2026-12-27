@@ -734,6 +734,22 @@ fn a_paste_chord_on_a_covered_pane_refuses_and_keeps_the_lead(cx: &mut TestAppCo
     assert!(!f.painted().contains("never-pasted"));
 }
 
+/// Holds a question on the terminal of `shared` at each call, as the core and the window's sync do; `handed_back` counts
+/// those that went back.
+fn holder(shared: &Rc<super::Shared>, handed_back: &Rc<std::cell::Cell<u32>>) -> impl Fn() + use<> {
+    let book = Rc::new(std::cell::Cell::new(false));
+    let (held, counted) = (Rc::clone(&book), Rc::clone(handed_back));
+    shared.on_hand_back(Rc::new(move |_| {
+        counted.set(counted.get() + u32::from(held.get()));
+        held.replace(false)
+    }));
+    let shared = Rc::clone(shared);
+    move || {
+        book.set(true);
+        shared.set_question_held(true);
+    }
+}
+
 /// Upstream's `testTheFirstKeyOnAHeldPaneHandsTheQuestionBackAndIsSwallowedUntilReleased`.
 #[gpui_kit::test]
 #[cfg_attr(windows, ignore = "drives its pane with a POSIX sh script")]
@@ -745,10 +761,7 @@ fn the_first_key_on_a_pane_that_holds_a_question_hands_it_back_and_never_reaches
     f.focus();
     let shared = f.view.read_with(f.cx, |view, _| Rc::clone(view.shared()));
     let handed_back = Rc::new(std::cell::Cell::new(0));
-    let hold = || {
-        let counted = Rc::clone(&handed_back);
-        shared.hold_question(Some(Rc::new(move || counted.set(counted.get() + 1))));
-    };
+    let hold = holder(&shared, &handed_back);
     let press = |f: &mut Fixture<'_>, key: &str, repeat: bool| {
         let mut stroke = KeyStroke::new(&keystroke(key), &Source::Keystroke, false);
         if repeat {
@@ -793,6 +806,84 @@ fn the_first_key_on_a_pane_that_holds_a_question_hands_it_back_and_never_reaches
     assert_eq!(handed_back.get(), 1, "a cover takes its key first");
 }
 
+/// Upstream keeps the Command chords for the app; ngterm's copy and paste have other chords on Linux and Windows.
+#[gpui_kit::test]
+#[cfg_attr(windows, ignore = "drives its pane with a POSIX sh script")]
+fn a_binding_that_sends_the_program_nothing_works_and_leaves_the_question(cx: &mut TestAppContext) {
+    let binds = "keybind = ctrl+shift+c=copy_to_clipboard\nkeybind = ctrl+shift+v=paste_from_clipboard\n\
+                 keybind = ctrl+b>c=select_all\nkeybind = ctrl+j=ignore\n";
+    let mut f = fixture(cx, ECHO, config(binds));
+    f.focus();
+    let shared = f.view.read_with(f.cx, |view, _| Rc::clone(view.shared()));
+    let handed_back = Rc::default();
+    let hold = holder(&shared, &handed_back);
+
+    hold();
+    f.type_keys("ctrl-b c");
+    assert!(f.selection().is_some_and(|text| text.contains("ready")));
+    f.cx.write_to_clipboard(ClipboardItem::new_string("before".into()));
+    f.type_keys("ctrl-shift-c");
+    f.settle(|f| {
+        let copied = f.cx.read_from_clipboard().and_then(|item| item.text());
+        copied.is_some_and(|text| text.contains("ready"))
+    });
+    f.cx.write_to_clipboard(ClipboardItem::new_string("pasted".into()));
+    f.type_keys("ctrl-shift-v");
+    f.wait_painted("pasted");
+    f.type_keys("ctrl-j");
+    assert_eq!(handed_back.get(), 0, "each key was the app's");
+    f.type_keys("a");
+    assert_eq!(handed_back.get(), 1);
+    f.type_keys("z");
+    f.wait_painted("pastedz");
+}
+
+#[gpui_kit::test]
+#[cfg_attr(windows, ignore = "drives its pane with a POSIX sh script")]
+fn a_binding_that_has_input_for_the_program_gives_the_question_back_and_sends_nothing(cx: &mut TestAppContext) {
+    let binds = "keybind = ctrl+g=text:one\nkeybind = ctrl+h=csi:5~\nkeybind = all:ctrl+j=esc:all\n\
+                 keybind = unconsumed:ctrl+k=text:two\nkeybind = performable:ctrl+l=copy_to_clipboard\n\
+                 keybind = ctrl+b>c=select_all\n";
+    let mut f = fixture(cx, ECHO, config(binds));
+    f.focus();
+    let shared = f.view.read_with(f.cx, |view, _| Rc::clone(view.shared()));
+    let handed_back = Rc::default();
+    let hold = holder(&shared, &handed_back);
+
+    // the last one breaks a sequence off, whose keys are then input
+    for (count, keys) in (1..).zip(["ctrl-g", "ctrl-h", "ctrl-j", "ctrl-k", "ctrl-l", "ctrl-b x"]) {
+        hold();
+        f.type_keys(keys);
+        assert_eq!(handed_back.get(), count, "{keys}");
+    }
+    f.type_keys("ctrl-g z");
+    f.wait_painted("z");
+    assert_eq!(f.painted().split_whitespace().collect::<Vec<_>>(), ["ready", "onez"]);
+}
+
+/// The phone answered after the window's last sync, or the question came after it: only the core knows.
+#[gpui_kit::test]
+#[cfg_attr(windows, ignore = "drives its pane with a POSIX sh script")]
+fn a_key_is_consumed_only_if_a_question_really_went_back(cx: &mut TestAppContext) {
+    let mut f = fixture(cx, ECHO, config(""));
+    f.focus();
+    let shared = f.view.read_with(f.cx, |view, _| Rc::clone(view.shared()));
+    let handed_back = Rc::default();
+    let hold = holder(&shared, &handed_back);
+
+    shared.set_question_held(true);
+    f.type_keys("a");
+    f.wait_painted("a");
+    assert_eq!(handed_back.get(), 0);
+
+    hold();
+    shared.set_question_held(false);
+    f.type_keys("b c");
+    f.wait_painted("c");
+    assert_eq!(handed_back.get(), 1);
+    assert!(!f.painted().contains('b'), "{}", f.painted());
+}
+
 /// An input method that types a plain key itself would send the program the key that must only hand the question back.
 #[gpui_kit::test]
 #[cfg_attr(windows, ignore = "drives its pane with a POSIX sh script")]
@@ -806,7 +897,7 @@ fn on_macos_the_key_that_hands_a_question_back_goes_to_no_input_method(cx: &mut 
     };
     assert!(input_method_first(&mut f));
 
-    shared.hold_question(Some(Rc::new(|| {})));
+    holder(&shared, &Rc::default())();
     assert_eq!(input_method_first(&mut f), !cfg!(target_os = "macos"));
     shared.hold_keys(Some(Rc::new(|| {})));
     assert!(input_method_first(&mut f), "a cover takes its key first");
@@ -826,10 +917,7 @@ fn text_of_an_input_method_hands_a_held_question_back_and_reaches_the_program(cx
     f.focus();
     let shared = f.view.read_with(f.cx, |view, _| Rc::clone(view.shared()));
     let handed_back = Rc::new(std::cell::Cell::new(0));
-    let hold = || {
-        let counted = Rc::clone(&handed_back);
-        shared.hold_question(Some(Rc::new(move || counted.set(counted.get() + 1))));
-    };
+    let hold = holder(&shared, &handed_back);
     let mark = |f: &mut Fixture<'_>, text: &str| {
         let view = f.view.clone();
         f.cx.update(|window, cx| {

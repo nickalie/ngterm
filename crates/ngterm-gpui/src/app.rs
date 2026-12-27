@@ -349,6 +349,7 @@ fn start(cx: &mut App, launch: Launch, main_loop: Arc<GpuiMainLoop<AppState>>, p
         state.launched_on(dark);
         state
     });
+    crate::state::install(&state, cx);
     crate::updater::init(&state, poster.clone(), cx);
     let bundled = ngterm_app::integrations::Environment::process().and_then(|found| found.bundled_cli);
     crate::settings::phones::install(&ProcessEnv, bundled.as_deref(), cx);

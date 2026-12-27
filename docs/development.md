@@ -1828,6 +1828,11 @@ phone (v0.46). No phone app shows the list yet. The rules are in `crates/ngterm-
   preedit, at its commit. That text goes to the agent in full, because the terminal cannot take the first key out of it.
   On macOS the terminal gets the key before the input method while the pane holds a question, so there only text with no
   key of its own, or a composition that is already open, goes to the agent.
+- Some keys do their action and leave the question: a chord of the keymap, a chord with Command, and a binding of the
+  terminal that sends the program no bytes, for example copy and paste. The pasted text goes to the agent. A binding
+  that sends text or an escape sequence gives the question back, as each other key.
+- The terminal asks the core at a key with input for the program, and consumes it only if a question went back. If the
+  phone answered first, the key goes to the agent. A viewer decides from the last list of the origin, as upstream.
 - A phone gets the question in the `question` field of the `activity` catalog, and answers with `question answer`. It
   sends `question presence` while it shows the pane, because each ssh command of a phone is a new connection.
 - A subagent, a worker agent and a background job of Claude Code always ask in the terminal.

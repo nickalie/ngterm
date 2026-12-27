@@ -22,7 +22,7 @@ use ngterm_core::restore::mode::RestoreLaunchDecision;
 use ngterm_core::{CoreConfig, CoreState, LiveInstall};
 use ngterm_host::fakes::{FakeActivity, FakeSessionHost};
 use ngterm_host::{HostActivity, MainLoop, MainLoopClosed, MainTask, SessionHost};
-use ngterm_proto::command::{AskCmd, SessionCmd};
+use ngterm_proto::command::{AskCmd, QuestionCmd, SessionCmd};
 use ngterm_proto::{AppIdentity, Args, Command, ControlLiveEndpoint, Request};
 use ngterm_term::{Launch, Pane, PaneCommand, PaneConfig};
 
@@ -1263,6 +1263,17 @@ fn question_state(h: &mut Harness<'_>, id: &str) -> String {
     response.result.unwrap()["ask"]["result"].as_str().unwrap().to_owned()
 }
 
+/// Presses `keys` while the state is the running app's, as [`crate::app`] installs it.
+fn press_in_the_app(h: &mut Harness<'_>, keys: &str) {
+    let idle = AppState::new(core_of(WindowLibrary::seeded("/home/u")));
+    let running = std::mem::replace(&mut h.state, idle);
+    let state = h.cx.new(|_| running);
+    h.cx.update(|_, cx| crate::state::install(&state, cx));
+    h.cx.simulate_keystrokes(keys);
+    let running = &mut h.state;
+    h.cx.update(|_, cx| state.update(cx, |state, _| std::mem::swap(running, state)));
+}
+
 #[gpui_kit::test]
 fn a_key_on_a_pane_that_holds_a_question_gives_it_back_to_the_agent(cx: &mut TestAppContext) {
     let resources = live_resources();
@@ -1270,9 +1281,30 @@ fn a_key_on_a_pane_that_holds_a_question_gives_it_back_to_the_agent(cx: &mut Tes
     let token = h.token(session, StatusPane::Left);
     assert!(h.focused(session, &token));
     assert_eq!(question_state(&mut h, &id), "pending");
-    h.cx.simulate_keystrokes("escape");
+    press_in_the_app(&mut h, "escape");
     h.turn();
     assert_eq!(question_state(&mut h, &id), "cancelled");
+}
+
+/// The window drew no frame after the answer, so only the core knows that the question ended.
+#[gpui_kit::test]
+fn a_key_right_after_the_answer_of_the_phone_reaches_the_program(cx: &mut TestAppContext) {
+    let resources = live_resources();
+    let (mut h, session, _activity, id) = holding_pane(cx, resources.path());
+    let token = h.token(session, StatusPane::Left);
+    let answer = serde_json::json!({ "question": id, "paneID": token, "button": "send" });
+    let answered = h.state.core.dispatch(&Request {
+        cmd: Command::Question(QuestionCmd::Answer),
+        target: Some(uuid_string(session)),
+        args: Some(serde_json::from_value(answer).unwrap()),
+    });
+    assert!(answered.ok, "{answered:?}");
+    press_in_the_app(&mut h, "q");
+    h.until("the program's echo", |h| {
+        let pane = h.shared(session, &token).pane().expect("a pane");
+        pane.frame().frame.lines().join("\n").contains('q')
+    });
+    assert_eq!(question_state(&mut h, &id), "answered");
 }
 
 #[gpui_kit::test]

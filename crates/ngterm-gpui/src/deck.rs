@@ -66,7 +66,7 @@ use crate::overlay::{self, OverlayLayer};
 use crate::pane::{self, ExitClaim, PaneContext, PaneSpec, Ran, RanCell};
 use crate::pane_lead::{self, PaneCover};
 use crate::split::{self, AskScope, PageElement, PageState, PanePlan, Place, Slot};
-use crate::state::{AppState, NotifyFocus, Poster, post};
+use crate::state::{self, AppState, NotifyFocus, Poster, post};
 use crate::terminal::{KeyHold, Shared, Terminal, TerminalConfig, TerminalEvent, TerminalView, ViewRole};
 use crate::watermark;
 
@@ -2063,7 +2063,7 @@ fn hold_keys(page: &Page, poster: &Poster) {
         pane.shared
             .set_lead_covered(cover.is_some_and(|cover| cover.cover.is_some()));
         refresh_hold(pane, poster, page.session);
-        hold_question(pane, poster, page.session);
+        watch_question(pane, page.session);
     }
 }
 
@@ -2077,18 +2077,12 @@ fn read_key_holds(core: &Core, page: &Page) -> Vec<(String, PaneCover)> {
     page.panes.iter().map(read).collect()
 }
 
-/// Sets what the next key on `pane` does while the pane holds a question for the phones.
-fn hold_question(pane: &PaneTerminal, poster: &Poster, session: Uuid) {
-    let (poster, token) = (poster.clone(), pane.token().to_owned());
-    let hold: KeyHold = Rc::new(move || {
-        let token = token.clone();
-        post(&poster, move |state: &mut AppState| {
-            if state.core.hand_back_question(session, &token) {
-                state.settle();
-            }
-        });
-    });
-    pane.shared.hold_question(pane.question_held.get().then_some(hold));
+/// Tells `pane` if it holds a question for the phones, and how input there gives the question back.
+fn watch_question(pane: &PaneTerminal, session: Uuid) {
+    let token = pane.token().to_owned();
+    pane.shared.set_question_held(pane.question_held.get());
+    pane.shared
+        .on_hand_back(Rc::new(move |cx| state::hand_back_question(session, &token, cx)));
 }
 
 /// Sets `pane`'s key hold from its exit and its cover.

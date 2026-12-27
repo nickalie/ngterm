@@ -156,6 +156,55 @@ struct KeyPerformer<'a> {
     pane: &'a Pane,
     queued: &'a mut Vec<KeyStroke>,
     app: &'a mut App,
+    question: QuestionGate,
+}
+
+/// Whether input of this key gives a held question back instead of reaching the program.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum QuestionGate {
+    /// The core was not asked yet.
+    Ask,
+    /// The input is the program's.
+    Open,
+    /// The question went back: this key sends the program nothing.
+    HandedBack,
+}
+
+impl KeyPerformer<'_> {
+    /// Whether the program gets no input of this key, as the key gives the pane's question back. Asked only where the
+    /// key has input for the program, so a binding that sends none leaves the question.
+    fn hands_back(&mut self) -> bool {
+        if self.question == QuestionGate::Ask {
+            self.question = if self.surface.shared().hand_back_question(self.app) {
+                QuestionGate::HandedBack
+            } else {
+                QuestionGate::Open
+            };
+        }
+        self.question == QuestionGate::HandedBack
+    }
+
+    fn encode(&mut self, stroke: &KeyStroke) {
+        if !self.hands_back() {
+            send(self.surface.shared(), self.pane, [stroke.clone()]);
+        }
+    }
+}
+
+/// Whether `stroke` can be the first key in a pane that holds a question (upstream's `HeldQuestionKey.consumes`): a
+/// chord with Command is the app's.
+fn can_hand_back(stroke: &KeyStroke) -> bool {
+    stroke.action == KeyAction::Press && !stroke.mods.contains(Mods::SUPER)
+}
+
+/// Who took a key press.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum KeyTaker {
+    Terminal,
+    /// The terminal has no pane.
+    Window,
+    /// The question that the pane held for the phones.
+    Question,
 }
 
 /// Whether `action` belongs to a terminal's keyboard (`Keyboard::apply`), not to the terminal.
@@ -172,10 +221,13 @@ fn keyboard_action(action: &Action) -> bool {
 
 impl Performer for KeyPerformer<'_> {
     fn perform(&mut self, action: &Action) -> bool {
-        self.surface.perform(action)
+        (action.pty_bytes().is_some() && self.hands_back()) || self.surface.perform(action)
     }
 
     fn perform_all(&mut self, action: &Action) {
+        if action.pty_bytes().is_some() && self.hands_back() {
+            return;
+        }
         let this = self.surface.shared().key();
         if keyboard_action(action) {
             // this keyboard already applied it (`Keyboard::fire`)
@@ -191,6 +243,9 @@ impl Performer for KeyPerformer<'_> {
     }
 
     fn flush_sequence(&mut self) {
+        if !self.queued.is_empty() && self.hands_back() {
+            self.queued.clear();
+        }
         send(self.surface.shared(), self.pane, self.queued.drain(..));
     }
 }
@@ -227,8 +282,12 @@ impl TerminalView {
     pub(super) fn key_down(&mut self, stroke: &KeyStroke, _window: &mut Window, cx: &mut Context<Self>) -> bool {
         let stroke = stroke.with_option_as_alt(self.shared.config().macos_option_as_alt);
         let stroke = stroke.as_ref();
+        if self.repeats_handed_back(stroke) {
+            return true;
+        }
         // ahead of a composition, so a dead key is the first key too
-        if self.hands_back_question(stroke) {
+        if stroke.composing && can_hand_back(stroke) && self.shared.hand_back_question(cx) {
+            self.keys.handed_back = Some(stroke.identity);
             cx.notify();
             return true;
         }
@@ -242,20 +301,30 @@ impl TerminalView {
         if stroke.composing {
             return false;
         }
-        let keystroke = super::input::status_keystroke(stroke);
-        self.terminal
-            .update(cx, |_, cx| cx.emit(super::TerminalEvent::Keystroke(keystroke)));
+        let taker = self.take_key(stroke, cx);
+        if taker == KeyTaker::Question {
+            self.keys.handed_back = Some(stroke.identity);
+        } else {
+            let keystroke = super::input::status_keystroke(stroke);
+            self.terminal
+                .update(cx, |_, cx| cx.emit(super::TerminalEvent::Keystroke(keystroke)));
+        }
+        taker != KeyTaker::Window
+    }
+
+    /// Takes a key press that no composition keeps.
+    fn take_key(&mut self, stroke: &KeyStroke, cx: &mut Context<Self>) -> KeyTaker {
         // a paste on a covered pane is refused there and keeps the lead, as upstream's Edit ▸ Paste
         if self.shared.lead_covered() && self.pastes(stroke) {
             self.shared.queue(super::Effect::Paste(ClipboardLocation::Standard));
-            return true;
+            return KeyTaker::Terminal;
         }
         // a lead cover's takeover and a held exit's close run instead of the program's key
         if self.shared.held_key() {
-            return true;
+            return KeyTaker::Terminal;
         }
         let Some(pane) = self.shared.pane().filter(|_| self.shared.is_realized()) else {
-            return false;
+            return KeyTaker::Window;
         };
         // a key that types something ends a composition the platform left on screen (a completed dead key)
         if !stroke.text.is_empty() && self.shared.preedit().is_some() {
@@ -270,48 +339,45 @@ impl TerminalView {
             pane: &pane,
             queued,
             app: cx,
+            question: if can_hand_back(stroke) {
+                QuestionGate::Ask
+            } else {
+                QuestionGate::Open
+            },
         };
         let result = keyboard.handle(&config.keybinds, &stroke.input().binds_event(), &mut performer);
         match result.queued {
             Queued::Keep => {}
-            Queued::Flush => send(&self.shared, &pane, queued.drain(..)),
-            Queued::Drop => queued.clear(),
+            Queued::Flush => performer.flush_sequence(),
+            Queued::Drop => performer.queued.clear(),
         }
         match result.effect {
             KeyEffect::Encode if remote_ctrl_v(&self.shared, stroke) => {
                 self.shared.queue(super::Effect::Paste(ClipboardLocation::Standard));
             }
-            KeyEffect::Encode => send(&self.shared, &pane, [stroke.clone()]),
-            KeyEffect::Queue => queued.push(stroke.clone()),
+            KeyEffect::Encode => performer.encode(stroke),
+            KeyEffect::Queue => performer.queued.push(stroke.clone()),
             KeyEffect::Consumed | KeyEffect::Closed | KeyEffect::Ignored => {}
         }
+        let handed_back = performer.question == QuestionGate::HandedBack;
         cx.notify();
-        true
+        if handed_back {
+            KeyTaker::Question
+        } else {
+            KeyTaker::Terminal
+        }
     }
 
-    /// Whether `stroke` is the first key in a pane that holds a question for the phones, or a repeat of it (upstream's
-    /// `HeldQuestionKey.consumes`). A press on a lead cover takes the pane over instead, and a chord with Command is the
-    /// app's.
-    fn question_takes(&self, stroke: &KeyStroke) -> bool {
-        if stroke.action == KeyAction::Repeat {
-            return self.keys.handed_back == Some(stroke.identity);
+    /// Whether `stroke` is an autorepeat of the key that gave a held question back. A fresh press of that key is a new
+    /// one, whose release went elsewhere.
+    fn repeats_handed_back(&mut self, stroke: &KeyStroke) -> bool {
+        if self.keys.handed_back != Some(stroke.identity) {
+            return false;
         }
-        !stroke.mods.contains(Mods::SUPER) && self.shared.holds_question()
-    }
-
-    /// Gives the held question back if it takes `stroke` ([`Self::question_takes`]); whether it took it.
-    fn hands_back_question(&mut self, stroke: &KeyStroke) -> bool {
-        let taken = self.question_takes(stroke);
-        if stroke.action == KeyAction::Repeat {
-            return taken;
-        }
-        if taken {
-            self.shared.hand_back_question();
-            self.keys.handed_back = Some(stroke.identity);
-        } else if self.keys.handed_back == Some(stroke.identity) {
+        if stroke.action != KeyAction::Repeat {
             self.keys.handed_back = None;
         }
-        taken
+        stroke.action == KeyAction::Repeat
     }
 
     /// Whether `stroke` pastes the clipboard: a binding to `paste_from_clipboard`, or a Ctrl+V on a remote pane that
@@ -367,6 +433,7 @@ impl TerminalView {
             pane: &pane,
             queued,
             app: cx,
+            question: QuestionGate::Open,
         };
         let result = keyboard.handle(&config.keybinds, &stroke.input().binds_event(), &mut performer);
         if result.effect == KeyEffect::Encode {
@@ -610,7 +677,11 @@ impl EntityInputHandler for TerminalView {
         }
         let keystroke = Keystroke::default();
         let source = super::input::current_source(&keystroke);
-        !self.question_takes(&KeyStroke::new(&keystroke, &source, false))
+        let stroke = KeyStroke::new(&keystroke, &source, false);
+        if stroke.action == KeyAction::Repeat {
+            return self.keys.handed_back != Some(stroke.identity);
+        }
+        !(can_hand_back(&stroke) && self.shared.holds_question())
     }
 
     fn replace_text_in_range(
@@ -621,7 +692,7 @@ impl EntityInputHandler for TerminalView {
         cx: &mut Context<Self>,
     ) {
         if !text.is_empty() {
-            self.shared.hand_back_question();
+            self.shared.hand_back_question(cx);
             self.terminal.update(cx, |_, cx| {
                 cx.emit(super::TerminalEvent::Keystroke(
                     ngterm_core::model::StatusKeystroke::Other,
@@ -642,7 +713,7 @@ impl EntityInputHandler for TerminalView {
     ) {
         // the input method keeps this text, so the question goes back now, not at the commit
         if !new_text.is_empty() {
-            self.shared.hand_back_question();
+            self.shared.hand_back_question(cx);
         }
         self.shared.set_preedit(Some(new_text.to_owned()));
         cx.notify();
