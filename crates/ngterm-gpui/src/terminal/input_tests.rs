@@ -69,6 +69,33 @@ fn a_native_key_is_its_physical_key_with_the_layouts_character() {
 }
 
 #[test]
+fn a_windows_key_carries_its_record_to_the_terminal() {
+    // AltGr+Q on a German keyboard, then the Up arrow
+    let altgr_q = input::win32_key(0x51, 0x10, u16::from(b'@'));
+    let native = NativeKey {
+        keycode: 24,
+        modifiers: Modifiers {
+            control: true,
+            alt: true,
+            ..Modifiers::default()
+        },
+        text: "@".into(),
+        sides: ngterm_term::ModSides::ALT,
+        win32: altgr_q,
+        ..NativeKey::default()
+    };
+    let stroke = |release| KeyStroke::new(&keystroke("q"), &Source::Native(native.clone()), release);
+    let press = stroke(false);
+    assert_eq!(press.input().win32, altgr_q);
+    assert_eq!(press.input().sides, ngterm_term::ModSides::ALT);
+    let release = stroke(true).input().win32.map(|key| (key.virtual_key, key.character));
+    assert_eq!(release, Some((0x51, Some(0))), "a release under Alt types nothing");
+    let up = input::win32_key(0x26, 0xe048, 0).map(|key| (key.scan_code, key.extended));
+    assert_eq!(up, Some((0x48, true)));
+    assert_eq!(input::win32_key(0xe5, 0x1e, 0), None, "the input method's key");
+}
+
+#[test]
 fn a_windows_scan_code_is_the_same_physical_key_as_its_xkb_keycode() {
     // Windows reports set-1 scan codes, `0xE0`-prefixed for the extended keys
     for (scan_code, name) in [

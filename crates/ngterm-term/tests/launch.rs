@@ -17,7 +17,7 @@ use ngterm_core::command_restore::PaneInput;
 use ngterm_core::ghostty_config::GhosttyConfig;
 use ngterm_core::ghostty_config::binds::{Mods, PhysicalKey};
 use ngterm_core::shell_profiles::ShellProfile;
-use ngterm_term::{ExitStatus, Host, KeyInput, Launch, Pane, PaneConfig, PaneEvent, TextRegion};
+use ngterm_term::{ExitStatus, Host, KeyInput, Launch, Pane, PaneConfig, PaneEvent, TextRegion, Win32Key};
 use support::{DEADLINE, SIZE, TestResult, wait_events, wait_file, wait_text};
 
 /// The names of the inherited `NGTERM_*`/`AGTERM_*` variables, which no test pane may see.
@@ -80,6 +80,46 @@ fn exit_of(pane: &Pane) -> ExitStatus {
 /// The whole screen's text, scrollback included.
 fn screen(pane: &Pane) -> String {
     pane.read_text(TextRegion::All).unwrap_or_default()
+}
+
+#[test]
+fn only_a_launch_on_this_machine_sends_windows_keys_as_records() -> TestResult {
+    let dir = tempfile::tempdir()?;
+    let config = PaneConfig {
+        win32_input: true,
+        ..PaneConfig::new(SIZE)
+    };
+    let key = KeyInput {
+        win32: Some(Win32Key {
+            virtual_key: 65,
+            scan_code: 30,
+            extended: false,
+            character: Some(97),
+        }),
+        ..KeyInput::press(PhysicalKey::new("key_a").ok_or("key_a")?, Mods::empty(), "a")
+    };
+    let record: &[u8] = b"\x1b[65;30;97;1;0;1_";
+    for (name, remote, legacy_keys, expected) in [
+        ("local", false, false, record),
+        ("remote", true, false, b"a"),
+        ("origin-job", false, true, b"a"),
+    ] {
+        let recorded = dir.path().join(name);
+        let script = format!(
+            "stty raw -echo; printf '\\033[?9001h'; printf ready; exec cat > '{}'",
+            recorded.display()
+        );
+        let launch = Launch {
+            remote,
+            legacy_keys,
+            ..launch(Some(&script))
+        };
+        let pane = Pane::launch(&launch, &host("/bin/sh", None), &config)?;
+        wait_text(&pane, "ready");
+        assert!(pane.key(&key)?);
+        assert_eq!(wait_file(&recorded, expected.len()), expected, "{name}");
+    }
+    Ok(())
 }
 
 /// A launch with [`Launch::legacy_keys`] (a remote pane's attach to a Windows origin, whose pseudoconsole drops the

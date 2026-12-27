@@ -48,6 +48,11 @@ pub struct KeyInput<'a> {
     pub text: &'a str,
     /// The character the key types with no modifier, under the layout (the Kitty protocol's key code).
     pub unshifted: Option<char>,
+    /// The key as Windows reported it, which its win32-input-mode record carries ([`PaneConfig::win32_input`]); `None`
+    /// for input that no key of a Windows keyboard made, which goes as bytes.
+    ///
+    /// [`PaneConfig::win32_input`]: crate::PaneConfig::win32_input
+    pub win32: Option<vt::Win32Key>,
 }
 
 impl<'a> KeyInput<'a> {
@@ -70,6 +75,7 @@ impl<'a> KeyInput<'a> {
                 .next()
                 .filter(|_| text.chars().count() == 1)
                 .map(|c| c.to_lowercase().next().unwrap_or(c)),
+            win32: None,
         }
     }
 
@@ -98,8 +104,40 @@ impl<'a> KeyInput<'a> {
             composing: self.composing,
             text: self.text,
             unshifted: self.unshifted,
+            win32: self.win32.unwrap_or_default(),
         }
     }
+}
+
+/// Whether a program that reads virtual terminal input would lose `key` to its record: the console host turns the
+/// record into other bytes than `legacy`, or into none. docs/development.md has the measurement.
+fn stays_legacy(key: &KeyInput<'_>, native: vt::Win32Key, legacy: &[u8]) -> bool {
+    const CANCEL: u8 = 0x03;
+    const ENTER: u8 = 0x0d;
+    const CLEAR: u8 = 0x0c;
+    const PAUSE: u8 = 0x13;
+    const ESCAPE: u8 = 0x1b;
+    const MENU: u8 = 0x5d;
+    const F3: u8 = 0x72;
+    const F13: u8 = 0x7c;
+    const F24: u8 = 0x87;
+    const BACKQUOTE: u8 = 0xc0;
+    let (ctrl, alt) = (key.mods.contains(Mods::CTRL), key.mods.contains(Mods::ALT));
+    let held = key.mods.intersects(Mods::SHIFT | Mods::CTRL | Mods::ALT);
+    match native.virtual_key {
+        CANCEL | CLEAR | PAUSE | MENU | F13..=F24 => return true,
+        F3 if held => return true,
+        ESCAPE if alt => return true,
+        // the digits and the operators of the keypad
+        0x60..=0x69 if ctrl || alt => return true,
+        0x6a..=0x6f if ctrl => return true,
+        ENTER if ctrl && native.extended => return true,
+        b'0' | BACKQUOTE if ctrl => return true,
+        // Space, the digits and the punctuation keys
+        b' ' | b'1'..=b'9' | 0xba..=0xbf | 0xdb..=0xe2 if ctrl && alt => return true,
+        _ => {}
+    }
+    legacy.starts_with(b"\x1b[27;") || (legacy.starts_with(b"\x1b[") && legacy.ends_with(b"u"))
 }
 
 /// The engine's key for `key`: ghostty's key names and the C API's key enum list the keys in one order.
@@ -286,6 +324,9 @@ pub enum Scroll {
 /// The input side of the VT lock: the encoders and what the mouse encoder needs to know.
 pub(crate) struct InputState {
     keys: vt::KeyEncoder,
+    win32_input: bool,
+    /// The keys whose press went to the program as a record, by position: only their releases follow as one.
+    recorded: Vec<(PhysicalKey, u8, bool)>,
     mouse: vt::MouseEncoder,
     /// The buttons held, one bit per [`MouseButton`] (wheel steps never count).
     pressed: u16,
@@ -296,17 +337,56 @@ pub(crate) struct InputState {
 }
 
 impl InputState {
-    pub(crate) fn new(legacy_keys: bool) -> Result<Self, vt::Error> {
+    pub(crate) fn new(legacy_keys: bool, win32_input: bool) -> Result<Self, vt::Error> {
         let mut keys = vt::KeyEncoder::new()?;
         keys.set_legacy_only(legacy_keys);
         Ok(Self {
             keys,
+            win32_input,
+            recorded: Vec::new(),
             mouse: vt::MouseEncoder::new()?,
             pressed: 0,
             padding: Padding::default(),
             reporting: true,
             typing: Typing::default(),
         })
+    }
+
+    /// The bytes `key` sends: a win32-input-mode record while the console host asks for them (mode 9001).
+    fn encode_key(&mut self, terminal: &mut vt::Terminal, key: &KeyInput<'_>) -> Result<Vec<u8>, vt::Error> {
+        let mut options = vt::KeyOptions {
+            option_as_alt: key.macos_option_as_alt,
+            win32_input: false,
+        };
+        let Some(native) = key
+            .win32
+            .filter(|_| self.win32_input && terminal.mode(vt::Mode::dec(9001)))
+        else {
+            return self.keys.encode_with_options(terminal, &key.engine(), options);
+        };
+        let position = (key.key, native.scan_code, native.extended);
+        let recorded = self.recorded.iter().position(|known| *known == position);
+        if key.action == KeyAction::Release {
+            let Some(index) = recorded else {
+                return Ok(Vec::new());
+            };
+            self.recorded.swap_remove(index);
+        }
+        // the text of an AltGr key is not a Ctrl+Alt key, as its legacy encoding takes it
+        if key.action != KeyAction::Release && !key.consumed.contains(Mods::CTRL | Mods::ALT) {
+            let legacy = self.keys.encode_with_options(terminal, &key.engine(), options)?;
+            if stays_legacy(key, native, &legacy) {
+                return Ok(legacy);
+            }
+        }
+        options.win32_input = true;
+        let bytes = self.keys.encode_with_options(terminal, &key.engine(), options)?;
+        // text that no single key typed goes as it is, with no release
+        let record = bytes.starts_with(b"\x1b[");
+        if record && recorded.is_none() {
+            self.recorded.push(position);
+        }
+        Ok(bytes)
     }
 
     /// The padding around the grid the pointer positions are measured with.
@@ -359,9 +439,9 @@ impl InputState {
 }
 
 impl Pane {
-    /// Send a key to the program, encoded for the terminal's current keyboard modes. Whether it sent anything (a
-    /// lone modifier or a release outside the Kitty protocol's event reporting sends nothing). A key other than a
-    /// modifier that sent something then does what [`Typing`] says, as Ghostty's `keyCallback` does.
+    /// Send a key to the program, encoded for the terminal's current keyboard modes. Whether it sent anything (a lone
+    /// modifier sends nothing, nor does a release outside the Kitty protocol's event reporting and win32-input-mode). A
+    /// key other than a modifier that sent something then does what [`Typing`] says, as Ghostty's `keyCallback` does.
     ///
     /// # Errors
     ///
@@ -394,10 +474,7 @@ impl Pane {
         let Vt {
             terminal, input: state, ..
         } = &mut *vt;
-        let bytes = state
-            .keys
-            .encode_with_option_as_alt(terminal, &input.engine(), input.macos_option_as_alt)
-            .map_err(PaneError::terminal)?;
+        let bytes = state.encode_key(terminal, input).map_err(PaneError::terminal)?;
         let sent = self.queue(&bytes)?;
         self.after_typing(vt, sent && !input.key.is_modifier(), input.key.name() == "escape");
         Ok(sent)

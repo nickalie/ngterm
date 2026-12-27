@@ -66,6 +66,8 @@ pub struct NativeKey {
     pub without_option: Option<String>,
     /// The text is the string a process posted with the event, not what the layout types on its key (macOS).
     pub posted_text: bool,
+    /// What a win32-input-mode record of the key carries (Windows).
+    pub win32: Option<ngterm_term::Win32Key>,
 }
 
 /// Where a key event came from.
@@ -104,6 +106,7 @@ pub fn current_source(keystroke: &Keystroke) -> Source {
             sides: ngterm_term::ModSides::empty(),
             without_option: None,
             posted_text: false,
+            win32: None,
         }),
         Some(gpui_linux::NativeInput::Text) => Source::Text,
         _ => Source::Keystroke,
@@ -134,9 +137,17 @@ pub fn current_source(keystroke: &Keystroke) -> Source {
             },
             // `ToUnicodeEx` has no Command table (module docs)
             command: None,
-            sides: ngterm_term::ModSides::empty(),
+            sides: {
+                let mut sides = ngterm_term::ModSides::empty();
+                sides.set(ngterm_term::ModSides::SHIFT, native.right.shift);
+                sides.set(ngterm_term::ModSides::CTRL, native.right.control);
+                sides.set(ngterm_term::ModSides::ALT, native.right.alt);
+                sides.set(ngterm_term::ModSides::SUPER, native.right.platform);
+                sides
+            },
             without_option: None,
             posted_text: false,
+            win32: win32_key(native.virtual_key, native.scan_code, native.unit),
         }),
         _ => Source::Keystroke,
     }
@@ -255,6 +266,7 @@ fn decode_macos_key(
         },
         without_option: Some(without_option.to_string_lossy().into_owned()),
         posted_text: flags & 128 != 0,
+        win32: None,
     })
 }
 
@@ -397,6 +409,22 @@ pub fn extended_scan_code(code: u32, virtual_key: u16, native_scan_code: u32) ->
     }
 }
 
+/// The key of a win32-input-mode record: `scan_code` is `0xE000 |` the code for an extended key. `None` for a key that
+/// an input method used (`VK_PROCESSKEY`), whose text comes without a key.
+#[cfg(any(windows, test))]
+#[must_use]
+pub fn win32_key(virtual_key: u16, scan_code: u32, character: u16) -> Option<ngterm_term::Win32Key> {
+    const VK_PROCESSKEY: u8 = 0xe5;
+    let virtual_key = u8::try_from(virtual_key).ok().filter(|key| *key != VK_PROCESSKEY)?;
+    let [scan_code, prefix, ..] = scan_code.to_le_bytes();
+    Some(ngterm_term::Win32Key {
+        virtual_key,
+        scan_code,
+        extended: prefix == 0xe0,
+        character: Some(character),
+    })
+}
+
 /// The XKB keycode of the key at Windows scan code `scan_code` (`0xE000 |` the code for an extended key), through
 /// Ghostty's keycode table; `None` for a code it does not list.
 #[cfg(any(windows, test))]
@@ -435,6 +463,8 @@ pub struct KeyStroke {
     pub option_as_alt: bool,
     /// See [`NativeKey::posted_text`].
     pub posted_text: bool,
+    /// See [`NativeKey::win32`].
+    pub win32: Option<ngterm_term::Win32Key>,
 }
 
 impl KeyStroke {
@@ -451,6 +481,7 @@ impl KeyStroke {
             composing: self.composing,
             text: &self.text,
             unshifted: self.unshifted,
+            win32: self.win32,
         }
     }
 
@@ -513,6 +544,10 @@ impl KeyStroke {
         if release {
             stroke.action = KeyAction::Release;
             stroke.composing = false;
+            if let Some(key) = stroke.win32.as_mut().filter(|_| stroke.mods.contains(Mods::ALT)) {
+                // Windows gives the release of a key no character while Alt is held
+                key.character = Some(0);
+            }
         }
         stroke
     }
@@ -588,6 +623,7 @@ fn from_native(keystroke: &Keystroke, native: &NativeKey) -> KeyStroke {
         without_option: native.without_option.clone(),
         option_as_alt: false,
         posted_text: native.posted_text,
+        win32: native.win32,
         keycode: native.keycode,
         ascii_layout: native.ascii_layout,
         identity: if native.keycode == 0 {
@@ -612,6 +648,7 @@ fn from_text(keystroke: &Keystroke) -> KeyStroke {
         without_option: None,
         option_as_alt: false,
         posted_text: false,
+        win32: None,
         keycode: 0,
         ascii_layout: true,
         identity: identity(&keystroke.key),
@@ -663,6 +700,7 @@ fn from_keystroke(keystroke: &Keystroke) -> KeyStroke {
         without_option: None,
         option_as_alt: false,
         posted_text: false,
+        win32: None,
         keycode: 0,
         ascii_layout: true,
         identity: identity(&keystroke.key),

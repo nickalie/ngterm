@@ -16,8 +16,8 @@ use std::fmt::Write as _;
 
 use ngterm_core::ghostty_config::binds::{KeyAction, Mods, PhysicalKey};
 use ngterm_term::{
-    ClipboardLocation, GridPoint, KeyInput, MouseAction, MouseButton, MouseInput, Padding, PaneConfig, PaneError,
-    Paste, PasteSource, Scroll, TextRegion, Typing, Wheel, WheelInput,
+    ClipboardLocation, GridPoint, KeyInput, ModSides, MouseAction, MouseButton, MouseInput, Padding, PaneConfig,
+    PaneError, Paste, PasteSource, Scroll, TextRegion, Typing, Wheel, WheelInput, Win32Key,
 };
 use support::{Fixture, SIZE, TestResult, spawn, spawn_with, wait_file, wait_text};
 
@@ -148,6 +148,128 @@ fn legacy_keys_ignore_the_kitty_and_modify_other_keys_modes() -> TestResult {
             (press("key_a", Mods::empty(), "a"), b"a"),
         ],
     )
+}
+
+fn win32_config() -> PaneConfig {
+    PaneConfig {
+        legacy_keys: true,
+        win32_input: true,
+        ..PaneConfig::new(SIZE)
+    }
+}
+
+/// `input` as a Windows keyboard makes it.
+fn windows_key(input: KeyInput<'_>, virtual_key: u8, scan_code: u8, character: u8) -> KeyInput<'_> {
+    KeyInput {
+        win32: Some(Win32Key {
+            virtual_key,
+            scan_code,
+            extended: false,
+            character: Some(character.into()),
+        }),
+        ..input
+    }
+}
+
+fn released(input: KeyInput<'_>) -> KeyInput<'_> {
+    KeyInput {
+        action: KeyAction::Release,
+        ..input
+    }
+}
+
+#[test]
+fn a_windows_key_goes_as_a_record_while_the_console_host_asks_for_it() -> TestResult {
+    let fixture = recorder_with("\\033[?9001h\\033[>3u", &win32_config())?;
+    let a = windows_key(press("key_a", Mods::empty(), "a"), 65, 30, b'a');
+    let backtab = windows_key(press("tab", Mods::SHIFT, ""), 9, 15, b'\t');
+    let ctrl_c = windows_key(press("key_c", Mods::CTRL, "c"), 67, 46, 3);
+    let alt_esc = windows_key(press("escape", Mods::ALT, ""), 27, 1, 27);
+    let shift_enter = windows_key(press("enter", Mods::SHIFT, ""), 13, 28, 13);
+    let ctrl_shift_c = KeyInput {
+        unshifted: Some('c'),
+        consumed: Mods::SHIFT,
+        ..windows_key(press("key_c", Mods::CTRL | Mods::SHIFT, "C"), 67, 46, 3)
+    };
+    let f13 = windows_key(press("f13", Mods::empty(), ""), 124, 100, 0);
+    let f3 = windows_key(press("f3", Mods::empty(), ""), 114, 61, 0);
+    let ctrl_f3 = windows_key(press("f3", Mods::CTRL, ""), 114, 61, 0);
+    let ctrl_0 = windows_key(press("digit_0", Mods::CTRL, "0"), 48, 11, 0);
+    let pause = windows_key(press("pause", Mods::empty(), ""), 19, 69, 0);
+    let keypad_up = windows_key(press("numpad_8", Mods::empty(), ""), 38, 72, 0);
+    let alt_gr_8 = KeyInput {
+        unshifted: Some('8'),
+        consumed: Mods::CTRL | Mods::ALT,
+        sides: ModSides::ALT,
+        ..windows_key(press("digit_8", Mods::CTRL | Mods::ALT, "["), 56, 9, b'[')
+    };
+    let two_marks = windows_key(press("key_x", Mods::empty(), "^x"), 88, 45, b'^');
+    type_keys(
+        &fixture,
+        &[
+            (a, b"\x1b[65;30;97;1;0;1_"),
+            (
+                KeyInput {
+                    action: KeyAction::Repeat,
+                    ..a
+                },
+                b"\x1b[65;30;97;1;0;1_",
+            ),
+            (backtab, b"\x1b[9;15;9;1;16;1_"),
+            (released(a), b"\x1b[65;30;97;0;0;1_"),
+            (released(backtab), b"\x1b[9;15;9;0;16;1_"),
+            (ctrl_c, b"\x1b[67;46;3;1;8;1_"),
+            (released(ctrl_c), b"\x1b[67;46;3;0;8;1_"),
+            // each release goes one time, and only after its press went
+            (released(ctrl_c), b""),
+            // the console host has no virtual terminal encoding for the records of these
+            (alt_esc, b"\x1b\x1b"),
+            (released(alt_esc), b""),
+            (shift_enter, b"\x1b[27;2;13~"),
+            (released(shift_enter), b""),
+            (ctrl_shift_c, b"\x1b[99;6u"),
+            (released(ctrl_shift_c), b""),
+            (f13, b"\x1b[25~"),
+            (released(f13), b""),
+            (ctrl_f3, b"\x1b[13;5~"),
+            (f3, b"\x1b[114;61;0;1;0;1_"),
+            (ctrl_0, b"0"),
+            (pause, b""),
+            // the keypad's Up without Num Lock, whose legacy bytes are the digit
+            (keypad_up, b"\x1b[38;72;0;1;0;1_"),
+            (alt_gr_8, b"\x1b[56;9;91;1;9;1_"),
+            (two_marks, b"^x"),
+            (released(two_marks), b""),
+            // input that no Windows key made
+            (press("enter", Mods::empty(), ""), b"\r"),
+        ],
+    )
+}
+
+#[test]
+fn a_windows_key_keeps_its_legacy_bytes_where_no_console_host_asks() -> TestResult {
+    let a = windows_key(press("key_a", Mods::empty(), "a"), 65, 30, b'a');
+    let escape = windows_key(press("escape", Mods::empty(), ""), 27, 1, 27);
+    let keys: [(KeyInput<'_>, &[u8]); 3] = [(a, b"a"), (released(a), b""), (escape, b"\x1b")];
+    type_keys(&recorder_with("", &win32_config())?, &keys)?;
+    let off = PaneConfig {
+        win32_input: false,
+        ..win32_config()
+    };
+    type_keys(&recorder_with("\\033[?9001h", &off)?, &keys)
+}
+
+#[test]
+fn text_and_pastes_stay_plain_while_the_console_host_asks_for_records() -> TestResult {
+    let fixture = recorder_with("\\033[?9001h", &win32_config())?;
+    let pane = &fixture.pane;
+    assert!(pane.type_text("é\x1b")?);
+    let paste = pane.paste("ab", PasteSource::Clipboard, ClipboardLocation::Standard, false)?;
+    assert_eq!(paste, Paste::Written);
+    pane.send(b"\x1b[Z")?;
+    let expected = "é\x1bab\x1b[Z".as_bytes();
+    assert_eq!(received(&fixture, expected), expected);
+    Ok(())
 }
 
 #[test]
@@ -376,6 +498,30 @@ fn typing_scrolls_to_the_bottom_and_clears_the_selection() -> TestResult {
     assert!(!at_bottom(pane)?);
     assert_eq!(pane.selection(), None);
     assert_eq!(received(&fixture, b"ab\x1b"), b"ab\x1b");
+    Ok(())
+}
+
+#[test]
+fn a_windows_release_counts_as_typing_only_after_its_press_went_to_the_program() -> TestResult {
+    let script = "for i in $(seq 1 40); do printf 'row %s\\r\\n' $i; done; stty raw -echo; \
+                  printf '\\033[?9001hready'; exec cat > \"$DIR/in\"";
+    let fixture = spawn_with(script, &win32_config())?;
+    let pane = &fixture.pane;
+    wait_text(pane, "ready");
+    let c = windows_key(press("key_c", Mods::empty(), "c"), 67, 46, b'c');
+    back(pane)?;
+    // a binding took the press, and its modifiers went up first
+    assert!(!pane.key(&released(c))?);
+    assert!(!at_bottom(pane)? && pane.selection().is_some());
+
+    assert!(pane.key(&c)?);
+    back(pane)?;
+    let shift = windows_key(press("shift_left", Mods::SHIFT, ""), 16, 42, 0);
+    assert!(pane.key(&shift)? && pane.key(&released(shift))?);
+    assert!(!at_bottom(pane)? && pane.selection().is_some());
+    assert!(pane.key(&released(c))?);
+    assert!(at_bottom(pane)?);
+    assert_eq!(pane.selection(), None);
     Ok(())
 }
 
