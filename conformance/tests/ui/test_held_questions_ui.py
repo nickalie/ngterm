@@ -59,7 +59,7 @@ class Pane:
 
     def ask(self) -> str:
         question = self.held()
-        # the terminal knows of the question once the window drew a frame after it
+        # text to select, on a grid that the pointer can find
         self.program.show("held")
         assert self.state(question) == "pending"
         return question
@@ -242,13 +242,9 @@ def test_a_key_in_one_pane_of_a_split_leaves_the_question_of_the_other_pane(pane
     (other,) = [node["paneID"] for node in find_session(tree, pane.sid)["surfaces"] if node["kind"] == "right"]
     right = assert_ok(pane.request(paneID=other))["id"]
 
-    # each press before the window knows of the question goes to the shell of the pane
-    def back():
-        pane.ui.press("k")
-        assert pane.state(right) == "cancelled"
-        return True
-
-    wait_until(back)
+    # the first key counts, also before the window draws a frame after the question
+    pane.ui.press("k")
+    pane.wait_back(right)
     assert pane.state(left) == "pending"
     assert pane.program.received() == b""
 
@@ -274,6 +270,9 @@ def test_the_first_key_on_another_machine_gives_the_question_back_at_its_origin(
             viewer.wait_tree(lambda tree: find_session(tree, local).get("realized"))
             viewer.wait_own_lead(local, "left")
             question = pane.held()
+            # until the viewer has the list of held questions, a key goes to the agent; the context comes after the list
+            assert_ok(ctl.request("session.context", pane.sid, mode="set", text="fence"))
+            viewer.wait_tree(lambda tree: find_session(tree, local).get("context") == "fence")
             ui = ui_for(viewer)
             ui.press("k")
             pane.wait_back(question)
@@ -282,6 +281,7 @@ def test_the_first_key_on_another_machine_gives_the_question_back_at_its_origin(
             assert pane.program.received() == b"m"
     finally:
         origin.stop()
+
 
 test_the_first_key_gives_the_question_back_and_the_next_one_reaches_the_agent_below_the_level = ported_ahead(
     test_the_first_key_gives_the_question_back_and_the_next_one_reaches_the_agent

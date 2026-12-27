@@ -94,6 +94,28 @@ def test_an_agent_question_refuses_the_options_that_do_not_go_with_it(cli, extra
 
 
 @pytest.mark.since("0.46.0")
+@pytest.mark.covers("cli:ask", "cli:question answer", "cli:question presence", "ask.agent", "question.answer",
+                    "question.presence")
+def test_the_question_commands_print_the_answer_of_the_app(cli, ctl):
+    """No phone is paired, so the app holds no question."""
+    session = assert_ok(ctl.request("session.new"))["id"]
+    ctl.wait_mounted(session, "left")
+
+    def refused(result, error):
+        assert (result.returncode, result.stdout, result.stderr) == (1, "", f"error: {error}\n"), result.argv
+
+    asked = ["ask", "Where?", "--button", "a=A", "--agent-question", "--target", session, "--pane", "left"]
+    refused(cli(*asked), "not presented")
+    assert cli(*asked, "--json").json() == {"ok": False, "error": "not presented"}
+    answer = '{"id":"q1","owner":0,"button":"send"}'
+    refused(cli("question", "answer", "--pane-id", NEVER_ISSUED, input=answer), "question ended")
+    for extra in ([], ["--close"]):
+        marked = cli("question", "presence", "--pane-id", NEVER_ISSUED, "--viewer", "phone-1", *extra)
+        assert (marked.returncode, marked.stderr) == (0, ""), marked.argv
+    assert_ok(ctl.request("session.close", session))
+
+
+@pytest.mark.since("0.46.0")
 @pytest.mark.covers("cli:keymap check")
 def test_keymap_check_reads_a_file_without_the_app(cli, tmp_path):
     good, bad = tmp_path / "good.conf", tmp_path / "bad.conf"
@@ -272,4 +294,13 @@ test_the_phone_commands_are_local_and_need_their_arguments_below_the_level = por
 )
 test_phone_pair_refuses_what_no_phone_can_dial_below_the_level = ported_ahead(
     test_phone_pair_refuses_what_no_phone_can_dial
+)
+test_the_question_commands_refuse_before_sending_below_the_level = ported_ahead(
+    test_the_question_commands_refuse_before_sending
+)
+test_an_agent_question_refuses_the_options_that_do_not_go_with_it_below_the_level = ported_ahead(
+    test_an_agent_question_refuses_the_options_that_do_not_go_with_it
+)
+test_the_question_commands_print_the_answer_of_the_app_below_the_level = ported_ahead(
+    test_the_question_commands_print_the_answer_of_the_app
 )
