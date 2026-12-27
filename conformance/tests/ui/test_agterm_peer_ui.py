@@ -148,9 +148,10 @@ def test_a_page_companion_agterm_opens_later_shows_under_the_row_with_the_badge_
     def loaded(tree):
         row = next((s for s in sessions(tree) if s.get("remoteSessionID") == page["id"]), None)
         shown = (row or {}).get("htmlOverlays", [])
-        return row if shown and shown[0].get("state") == "loaded" else None
+        # WebKit can report the end of the load before the title
+        return row if shown and shown[0].get("state") == "loaded" and shown[0].get("title") else None
 
-    loaded.__qualname__ = f"the page companion {page['id']} loaded under {local}"
+    loaded.__qualname__ = f"the page companion {page['id']} loaded with a title under {local}"
     row = loaded(viewer.wait_tree(loaded, timeout=60))
     assert row.get("parent") == local, row
     assert row["htmlOverlays"][0].get("title") == studio.page_title("board"), row
