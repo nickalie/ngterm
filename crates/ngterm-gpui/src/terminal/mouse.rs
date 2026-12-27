@@ -79,7 +79,7 @@ impl TerminalView {
         let target = view.downgrade();
         window.on_mouse_event(move |event: &MouseUpEvent, phase, _, cx| {
             if phase == DispatchPhase::Bubble {
-                let _ = target.update(cx, |view, cx| view.mouse_up(event, bounds, cx));
+                let _ = target.update(cx, |view, cx| view.mouse_up(event, cx));
             }
         });
         let target = view.downgrade();
@@ -119,14 +119,16 @@ pub(super) struct PointerState {
     /// The buttons held, as this view saw them: left, middle, right.
     held: [bool; 3],
     reported: [bool; 3],
-    /// The last pointer position, device pixels from the view's top left.
-    last: Option<(f32, f32)>,
+    /// The last pointer position in the window.
+    last: Option<Point<Pixels>>,
+    /// Where the view was last laid out in the window.
+    bounds: Bounds<Pixels>,
     /// The modifiers last seen with the pointer.
     mods: Mods,
     /// The shape `mods` give the pointer in place of the program's.
     shape: Option<MouseShape>,
-    /// Where in the window the pointer was over the grid at its last move, not under anything drawn on top.
-    over: Option<Point<Pixels>>,
+    /// The pointer was over the grid at `last`, not under anything drawn on top.
+    over: bool,
     /// The live link under the pointer.
     pub(super) link: Option<Link>,
     /// What the link was looked up for, so a move inside one cell does not look again.
@@ -239,6 +241,22 @@ impl TerminalView {
         (f32::from(offset.x) * scale, f32::from(offset.y) * scale)
     }
 
+    /// The place on the grid, as laid out now, that the pointer rests over.
+    fn resting(&self) -> Option<(f32, f32)> {
+        let (over, bounds) = (self.pointer.over, self.pointer.bounds);
+        let last = self.pointer.last.filter(|last| over && bounds.contains(last))?;
+        Some(self.surface_position(last, bounds))
+    }
+
+    /// The view is laid out at `bounds`. If they moved under a resting pointer, it is over another cell now.
+    pub(super) fn laid_out(&mut self, bounds: Bounds<Pixels>, cx: &mut Context<Self>) {
+        let moved = std::mem::replace(&mut self.pointer.bounds, bounds) != bounds;
+        if moved && self.shown && self.pointer.over {
+            let view = cx.entity();
+            cx.defer(move |cx| view.update(cx, Self::link_follows_output));
+        }
+    }
+
     /// Whether the program may have Shift with the mouse (`mouse-shift-capture` and the program's own request).
     fn shift_capture(&self, pane: &Pane) -> bool {
         self.shared
@@ -349,7 +367,7 @@ impl TerminalView {
             window.focus(&self.focus, cx);
         }
         let position = self.surface_position(event.position, bounds);
-        self.pointer.last = Some(position);
+        self.pointer.last = Some(event.position);
         self.hold(event.modifiers, cx);
         let Some(pane) = self.live_pane() else {
             return;
@@ -524,7 +542,8 @@ impl TerminalView {
         self.shared.config().link.url
     }
 
-    pub(super) fn mouse_up(&mut self, event: &MouseUpEvent, bounds: Bounds<Pixels>, cx: &mut Context<Self>) {
+    /// A button went up anywhere in the window. The deck tells a hidden view, which has no listener.
+    pub(crate) fn mouse_up(&mut self, event: &MouseUpEvent, cx: &mut Context<Self>) {
         let Some(index) = button_index(event.button) else {
             return;
         };
@@ -533,8 +552,9 @@ impl TerminalView {
             return;
         }
         let reported = std::mem::take(&mut self.pointer.reported[index]);
+        let bounds = self.pointer.bounds;
         let position = self.surface_position(event.position, bounds);
-        self.pointer.last = Some(position);
+        self.pointer.last = Some(event.position);
         self.hold(event.modifiers, cx);
         let Some(pane) = self.live_pane() else {
             return;
@@ -588,9 +608,9 @@ impl TerminalView {
         cx: &mut Context<Self>,
     ) {
         let position = self.surface_position(event.position, bounds);
-        self.pointer.last = Some(position);
+        self.pointer.last = Some(event.position);
         self.hold(event.modifiers, cx);
-        self.pointer.over = (hovered && bounds.contains(&event.position)).then_some(event.position);
+        self.pointer.over = hovered && bounds.contains(&event.position);
         self.follow_focus(hovered, event.pressed_button.is_none(), window, cx);
         let Some(pane) = self.live_pane() else {
             return;
@@ -598,7 +618,7 @@ impl TerminalView {
         // read-only: the program never gets the mouse, which selects as it would without reporting
         let tracking = self.tracking(&pane);
         let shift_override = self.pointer.mods.contains(Mods::SHIFT) && !self.shift_capture(&pane);
-        let inside = self.pointer.over.is_some();
+        let inside = self.pointer.over;
         self.refresh_link(&pane, inside.then_some(position), cx);
         let button = self.pointer.held.iter().position(|held| *held).map(pane_button);
         // Shift keeps the mouse for selecting while a button is held (Kitty's rule); otherwise the program has it
@@ -675,10 +695,11 @@ impl TerminalView {
 
     /// One autoscroll step; whether to go on.
     fn autoscroll_tick(&mut self, cx: &mut Context<Self>) -> bool {
-        let (Some(pane), Some((x, y))) = (self.live_pane(), self.pointer.last) else {
+        let (Some(pane), Some(last)) = (self.live_pane(), self.pointer.last) else {
             self.pointer.autoscroll = None;
             return false;
         };
+        let (x, y) = self.surface_position(last, self.pointer.bounds);
         let rectangle = self.rectangle();
         let going = pane
             .gesture(GestureEvent::Tick { x, y, rectangle })
@@ -734,33 +755,25 @@ impl TerminalView {
     /// the underline and the label show the new text (Ghostty finds the link cells in each frame it renders). This runs
     /// outside the draw, which never waits on the terminal's lock.
     pub(super) fn link_follows_output(&mut self, cx: &mut Context<Self>) {
-        let Some(position) = self.pointer.last.filter(|_| self.pointer.over.is_some()) else {
+        if !self.pointer.over {
             return;
-        };
+        }
         let Some(pane) = self.live_pane() else {
             return;
         };
         self.pointer.link_key = None;
-        self.refresh_link(&pane, Some(position), cx);
+        self.refresh_link(&pane, self.resting(), cx);
     }
 
-    /// The pointer left the window: the hovered link goes (Ghostty's cursor position off the surface), and a modifier
-    /// pressed outside brings none back; a drag the view began keeps its last position.
+    /// The pointer left the window, or moved while the view was hidden: the hovered link goes (Ghostty's cursor position
+    /// off the surface), and a modifier pressed later brings none back; a drag the view began keeps its last position.
     pub(crate) fn pointer_left(&mut self, cx: &mut Context<Self>) {
         if !self.pointer.held.iter().any(|held| *held) {
             self.pointer.last = None;
         }
-        self.pointer.over = None;
+        self.pointer.over = false;
         if let Some(pane) = self.live_pane() {
             self.refresh_link(&pane, None, cx);
-        }
-    }
-
-    /// The pointer rests at `position` in the window (none: outside it). A view that last had it over its grid at another
-    /// place was hidden when it moved away.
-    pub(crate) fn pointer_rests(&mut self, position: Option<Point<Pixels>>, cx: &mut Context<Self>) {
-        if position.is_none() || self.pointer.over.is_some_and(|over| Some(over) != position) {
-            self.pointer_left(cx);
         }
     }
 
@@ -772,8 +785,7 @@ impl TerminalView {
         let Some(pane) = self.live_pane() else {
             return;
         };
-        let position = self.pointer.last.filter(|_| self.pointer.over.is_some());
-        self.refresh_link(&pane, position, cx);
+        self.refresh_link(&pane, self.resting(), cx);
     }
 
     /// The window lost the keyboard, so no release of a held key reaches it. A drag keeps its keys: its own events tell
