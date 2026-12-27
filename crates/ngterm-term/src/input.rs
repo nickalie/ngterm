@@ -79,6 +79,13 @@ impl<'a> KeyInput<'a> {
         }
     }
 
+    /// Which key of a Windows keyboard this is, the same for its press and its release whatever the modifiers do in
+    /// between; `None` for any other input.
+    #[must_use]
+    pub fn windows_position(&self) -> Option<(PhysicalKey, u8, bool)> {
+        self.win32.map(|native| (self.key, native.scan_code, native.extended))
+    }
+
     /// The event ghostty's binds look at (`binds::Keyboard::handle`).
     #[must_use]
     pub fn binds_event(&self) -> KeyEvent<'a> {
@@ -108,6 +115,9 @@ impl<'a> KeyInput<'a> {
         }
     }
 }
+
+/// win32-input-mode.
+pub(crate) const WIN32_INPUT: vt::Mode = vt::Mode::dec(9001);
 
 /// Whether a program that reads virtual terminal input would lose `key` to its record: the console host turns the
 /// record into other bytes than `legacy`, or into none. docs/development.md has the measurement.
@@ -325,7 +335,7 @@ pub enum Scroll {
 pub(crate) struct InputState {
     keys: vt::KeyEncoder,
     win32_input: bool,
-    /// The keys whose press went to the program as a record, by position: only their releases follow as one.
+    /// The keys the program holds down by a record ([`KeyInput::windows_position`]): only their releases follow as one.
     recorded: Vec<(PhysicalKey, u8, bool)>,
     mouse: vt::MouseEncoder,
     /// The buttons held, one bit per [`MouseButton`] (wheel steps never count).
@@ -358,35 +368,42 @@ impl InputState {
             option_as_alt: key.macos_option_as_alt,
             win32_input: false,
         };
-        let Some(native) = key
-            .win32
-            .filter(|_| self.win32_input && terminal.mode(vt::Mode::dec(9001)))
-        else {
+        let position = key.windows_position();
+        let held = position.is_some_and(|position| self.recorded.contains(&position));
+        // a press starts the key again, also when its last release never came here
+        if key.action != KeyAction::Repeat {
+            self.recorded.retain(|known| Some(*known) != position);
+        }
+        let Some(native) = key.win32.filter(|_| self.asks_for_records(terminal)) else {
             return self.keys.encode_with_options(terminal, &key.engine(), options);
         };
-        let position = (key.key, native.scan_code, native.extended);
-        let recorded = self.recorded.iter().position(|known| *known == position);
         if key.action == KeyAction::Release {
-            let Some(index) = recorded else {
+            if !held {
                 return Ok(Vec::new());
-            };
-            self.recorded.swap_remove(index);
-        }
-        // the text of an AltGr key is not a Ctrl+Alt key, as its legacy encoding takes it
-        if key.action != KeyAction::Release && !key.consumed.contains(Mods::CTRL | Mods::ALT) {
-            let legacy = self.keys.encode_with_options(terminal, &key.engine(), options)?;
-            if stays_legacy(key, native, &legacy) {
-                return Ok(legacy);
             }
+            options.win32_input = true;
+            return self.keys.encode_with_options(terminal, &key.engine(), options);
+        }
+        let legacy = self.keys.encode_with_options(terminal, &key.engine(), options)?;
+        // the text of an AltGr key is not a Ctrl+Alt key, as its legacy encoding takes it
+        let alt_gr = key.consumed.contains(Mods::CTRL | Mods::ALT);
+        if !alt_gr && stays_legacy(key, native, &legacy) {
+            return Ok(legacy);
         }
         options.win32_input = true;
         let bytes = self.keys.encode_with_options(terminal, &key.engine(), options)?;
-        // text that no single key typed goes as it is, with no release
-        let record = bytes.starts_with(b"\x1b[");
-        if record && recorded.is_none() {
-            self.recorded.push(position);
+        if !bytes.starts_with(b"\x1b[") {
+            // no single key typed the text (a dead key's accent before it), so there is no record
+            return Ok(if alt_gr { bytes } else { legacy });
         }
+        self.recorded
+            .extend(position.filter(|position| !self.recorded.contains(position)));
         Ok(bytes)
+    }
+
+    /// Whether the console host asks for key records.
+    pub(crate) fn asks_for_records(&self, terminal: &vt::Terminal) -> bool {
+        self.win32_input && terminal.mode(WIN32_INPUT)
     }
 
     /// The padding around the grid the pointer positions are measured with.
@@ -602,13 +619,14 @@ impl Pane {
     }
 
     /// The pane gained or lost keyboard focus: a program in focus-reporting mode (1004) gets `CSI I` / `CSI O`.
-    /// Whether a report was sent.
+    /// Whether a report was sent. A key held at the change goes up elsewhere: its release sends nothing here.
     ///
     /// # Errors
     ///
     /// [`PaneError::Backpressure`] or [`PaneError::Closed`] from the input queue.
     pub fn focus(&self, focused: bool) -> Result<bool, PaneError> {
-        let vt = lock(&self.shared().vt);
+        let mut vt = lock(&self.shared().vt);
+        vt.input.recorded.clear();
         if !vt.terminal.mode(vt::Mode::dec(1004)) {
             return Ok(false);
         }

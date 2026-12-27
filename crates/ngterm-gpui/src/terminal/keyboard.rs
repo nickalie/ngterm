@@ -2,14 +2,14 @@
 //! input method, and focus reports.
 //!
 //! - Keys: ghostty's binds first (`binds::Keyboard`, the half-typed sequence and the active key tables; actions
-//!   performed through [`TerminalSurface::perform`]), then `ngterm-term`'s encoder (legacy or Kitty per the
-//!   terminal's modes). Every key the terminal gets is the terminal's, an `ignore`d one too (the window's keymap
-//!   already passed it, and GPUI's input handler would otherwise type its text); only a key while the input method
-//!   composes, or a key for a terminal with no pane, goes back to the window. Ghostty's app, window and tab actions,
-//!   and its split actions except `goto_split` (the deck moves the pane focus), stay unperformed, as libghostty's
-//!   apprt callbacks left them in the GTK build.
+//!   performed through [`TerminalSurface::perform`]), then `ngterm-term`'s encoder (legacy, Kitty or
+//!   win32-input-mode per the terminal's modes). Every key the terminal gets is the terminal's, an `ignore`d one too
+//!   (the window's keymap already passed it, and GPUI's input handler would otherwise type its text); only a key while
+//!   the input method composes, or a key for a terminal with no pane, goes back to the window. Ghostty's app,
+//!   window and tab actions, and its split actions except `goto_split` (the deck moves the pane focus), stay
+//!   unperformed, as libghostty's apprt callbacks left them in the GTK build.
 //! - Releases come through the view's key-up listener: the binds consume the release of a press they consumed, the
-//!   encoder reports the rest only under the Kitty protocol's event reporting.
+//!   encoder reports the rest only under the Kitty protocol's event reporting and win32-input-mode.
 //! - The input method: the owner view is GPUI's input handler while focused. A composition is the terminal's preedit
 //!   (drawn at the cursor, never sent); a commit is typed, never pasted: one press of a key with no position that
 //!   carries the text ([`Pane::type_text`]), as upstream's `insertText` and Ghostty's committed text do. Windows
@@ -243,12 +243,14 @@ impl Performer for KeyPerformer<'_> {
     }
 }
 
-/// Encodes keys to the pane, in order; dropped in read-only mode (`toggle_readonly`).
+/// Encodes keys to the pane, in order; dropped in read-only mode (`toggle_readonly`), except the release of a Windows
+/// key, which the pane sends only to a program that already has the press.
 fn send(shared: &Shared, pane: &Pane, keys: impl IntoIterator<Item = KeyStroke>) {
-    if shared.is_readonly() {
-        return;
-    }
+    let readonly = shared.is_readonly();
     for key in keys {
+        if readonly && !(key.action == KeyAction::Release && key.win32.is_some()) {
+            continue;
+        }
         if let Err(err) = pane.key(&key.input()) {
             tracing::warn!(target: "ngterm::surface", %err, "a key did not reach the terminal");
         }
@@ -411,10 +413,15 @@ impl TerminalView {
             // the keymap took the press: its release never reaches the program
             return;
         }
+        let stroke = KeyStroke::new(&event.keystroke, &super::input::current_source(&event.keystroke), true);
+        self.release(&stroke, cx);
+    }
+
+    /// A key release no keymap took.
+    fn release(&mut self, stroke: &KeyStroke, cx: &mut Context<Self>) {
         let Some(pane) = self.shared.pane().filter(|_| self.shared.is_realized()) else {
             return;
         };
-        let stroke = KeyStroke::new(&event.keystroke, &super::input::current_source(&event.keystroke), true);
         if self.keys.handed_back.take_if(|key| *key == stroke.identity).is_some() {
             return;
         }
@@ -431,7 +438,14 @@ impl TerminalView {
             handed_back: None,
         };
         let result = keyboard.handle(&config.keybinds, &stroke.input().binds_event(), &mut performer);
-        if result.effect == KeyEffect::Encode {
+        if result.effect != KeyEffect::Encode {
+            return;
+        }
+        let position = stroke.input().windows_position();
+        if position.is_some() && queued.iter().any(|held| held.input().windows_position() == position) {
+            // its press still waits, and the program gets both or none
+            queued.push(stroke.into_owned());
+        } else {
             send(&self.shared, &pane, [stroke.into_owned()]);
         }
     }

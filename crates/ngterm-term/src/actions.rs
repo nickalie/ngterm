@@ -13,6 +13,7 @@
 
 use ngterm_ghostty_vt as vt;
 
+use crate::input::WIN32_INPUT;
 use crate::pane::{Pane, Shared, Vt, lock};
 
 /// Ghostty's `adjust_selection` directions.
@@ -45,11 +46,16 @@ const FORM_FEED: u8 = 0x0C;
 const KITTY_DELETE_ALL: &[u8] = b"\x1b_Ga=d,d=A,q=2\x1b\\";
 
 impl Pane {
-    /// Ghostty's `reset`: a full reset of the terminal (RIS), the program untouched.
+    /// Ghostty's `reset`: a full reset of the terminal (RIS), the program untouched. Windows' console host asks for key
+    /// records only at its start and does not see this reset, so its request stays.
     pub fn reset(&self) {
         let shared = self.shared();
         let mut vt = lock(&shared.vt);
+        let records = vt.input.asks_for_records(&vt.terminal);
         vt.terminal.reset();
+        if records && let Err(err) = vt.terminal.set_mode(WIN32_INPUT, true) {
+            tracing::warn!(%err, "the terminal did not take win32-input-mode back");
+        }
         vt.changed();
         drop(vt);
         shared.touch_capture();

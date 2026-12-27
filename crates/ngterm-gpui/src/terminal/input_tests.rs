@@ -71,7 +71,7 @@ fn a_native_key_is_its_physical_key_with_the_layouts_character() {
 #[test]
 fn a_windows_key_carries_its_record_to_the_terminal() {
     // AltGr+Q on a German keyboard, then the Up arrow
-    let altgr_q = input::win32_key(0x51, 0x10, u16::from(b'@'));
+    let altgr_q = input::win32_key(0x51, 0x10, "@");
     let native = NativeKey {
         keycode: 24,
         modifiers: Modifiers {
@@ -90,9 +90,17 @@ fn a_windows_key_carries_its_record_to_the_terminal() {
     assert_eq!(press.input().sides, ngterm_term::ModSides::ALT);
     let release = stroke(true).input().win32.map(|key| (key.virtual_key, key.character));
     assert_eq!(release, Some((0x51, Some(0))), "a release under Alt types nothing");
-    let up = input::win32_key(0x26, 0xe048, 0).map(|key| (key.scan_code, key.extended));
+    let up = input::win32_key(0x26, 0xe048, "").map(|key| (key.scan_code, key.extended));
     assert_eq!(up, Some((0x48, true)));
-    assert_eq!(input::win32_key(0xe5, 0x1e, 0), None, "the input method's key");
+    assert_eq!(input::win32_key(0xe5, 0x1e, ""), None, "the input method's key");
+}
+
+#[test]
+fn a_pending_dead_key_does_not_give_its_accent_to_the_record_of_enter() {
+    let character = |typed| input::win32_key(0x0d, 0x1c, typed).and_then(|key| key.character);
+    assert_eq!(character("~\r"), Some(13));
+    assert_eq!(character("\r"), Some(13));
+    assert_eq!(character(""), Some(0));
 }
 
 #[test]

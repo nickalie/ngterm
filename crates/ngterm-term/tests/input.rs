@@ -247,6 +247,112 @@ fn a_windows_key_goes_as_a_record_while_the_console_host_asks_for_it() -> TestRe
 }
 
 #[test]
+fn a_windows_key_that_its_record_would_lose_keeps_its_legacy_bytes() -> TestResult {
+    let extended = |input: KeyInput<'static>| KeyInput {
+        win32: input.win32.map(|native| Win32Key {
+            extended: true,
+            ..native
+        }),
+        ..input
+    };
+    let ctrl_alt = Mods::CTRL | Mods::ALT;
+    let keys: [(KeyInput<'_>, &[u8]); 12] = [
+        (extended(windows_key(press("pause", Mods::CTRL, ""), 3, 70, 3)), b""),
+        // the keypad's 5 without Num Lock
+        (windows_key(press("numpad_5", Mods::empty(), ""), 12, 76, 0), b"5"),
+        (
+            extended(windows_key(press("context_menu", Mods::empty(), ""), 93, 93, 0)),
+            b"\x1b[29~",
+        ),
+        (windows_key(press("numpad_1", Mods::CTRL, "1"), 97, 79, 0), b"1"),
+        (windows_key(press("numpad_1", Mods::ALT, "1"), 97, 79, b'1'), b"1"),
+        (windows_key(press("numpad_add", Mods::CTRL, "+"), 107, 78, 0), b"+"),
+        (
+            extended(windows_key(press("numpad_enter", Mods::CTRL, ""), 13, 28, b'\n')),
+            b"\r",
+        ),
+        (
+            KeyInput {
+                unshifted: Some('`'),
+                consumed: Mods::SHIFT,
+                ..windows_key(press("backquote", Mods::CTRL | Mods::SHIFT, "~"), 192, 41, 0)
+            },
+            b"\x1e",
+        ),
+        (windows_key(press("space", ctrl_alt, " "), 32, 57, 0), b"\x1b\0"),
+        (windows_key(press("digit_1", ctrl_alt, "1"), 49, 2, 0), b"\x1b1"),
+        (windows_key(press("slash", ctrl_alt, "/"), 191, 53, 0), b"\x1b\x1f"),
+        (
+            windows_key(press("bracket_right", ctrl_alt, "]"), 221, 27, 0),
+            b"\x1b\x1d",
+        ),
+    ];
+    let fixture = recorder_with("\\033[?9001h", &win32_config())?;
+    type_keys(&fixture, &keys)
+}
+
+#[test]
+fn a_dead_keys_accent_does_not_take_the_place_of_ctrl_c() -> TestResult {
+    // the layout gives the pending accent and the letter together
+    let ctrl_c = KeyInput {
+        unshifted: None,
+        ..windows_key(press("key_c", Mods::CTRL, "^c"), 67, 46, 3)
+    };
+    type_keys(
+        &recorder_with("\\033[?9001h", &win32_config())?,
+        &[(ctrl_c, b"\x03"), (released(ctrl_c), b"")],
+    )
+}
+
+#[test]
+fn a_windows_release_goes_only_after_the_last_press_of_its_key_went_as_a_record() -> TestResult {
+    let fixture = recorder_with("\\033[?9001h", &win32_config())?;
+    let enter = windows_key(press("enter", Mods::empty(), ""), 13, 28, 13);
+    let shift_enter = windows_key(press("enter", Mods::SHIFT, ""), 13, 28, 13);
+    let c = windows_key(press("key_c", Mods::empty(), "c"), 67, 46, b'c');
+    let enter_down: &[u8] = b"\x1b[13;28;13;1;0;1_";
+    let c_down: &[u8] = b"\x1b[67;46;99;1;0;1_";
+    let c_up: &[u8] = b"\x1b[67;46;99;0;0;1_";
+    let mut expected = Vec::new();
+    let mut key = |input: KeyInput<'_>, bytes: &[u8]| -> TestResult {
+        assert_eq!(fixture.pane.key(&input)?, !bytes.is_empty(), "{input:?}");
+        expected.extend_from_slice(bytes);
+        Ok(())
+    };
+    // the release of the first Enter is lost
+    key(enter, enter_down)?;
+    key(shift_enter, b"\x1b[27;2;13~")?;
+    key(released(shift_enter), b"")?;
+    // the keyboard goes away with the key down, and a binding takes the next press
+    key(c, c_down)?;
+    fixture.pane.focus(false)?;
+    fixture.pane.focus(true)?;
+    key(released(c), b"")?;
+    // an autorepeat keeps the key down
+    key(c, c_down)?;
+    key(
+        KeyInput {
+            action: KeyAction::Repeat,
+            ..c
+        },
+        c_down,
+    )?;
+    key(released(c), c_up)?;
+    key(released(c), b"")?;
+    let got = received(&fixture, &expected);
+    assert_eq!(String::from_utf8_lossy(&got), String::from_utf8_lossy(&expected));
+    Ok(())
+}
+
+#[test]
+fn a_reset_keeps_the_console_hosts_request_for_records() -> TestResult {
+    let fixture = recorder_with("\\033[?9001h", &win32_config())?;
+    fixture.pane.reset();
+    let a = windows_key(press("key_a", Mods::empty(), "a"), 65, 30, b'a');
+    type_keys(&fixture, &[(a, b"\x1b[65;30;97;1;0;1_")])
+}
+
+#[test]
 fn a_windows_key_keeps_its_legacy_bytes_where_no_console_host_asks() -> TestResult {
     let a = windows_key(press("key_a", Mods::empty(), "a"), 65, 30, b'a');
     let escape = windows_key(press("escape", Mods::empty(), ""), 27, 1, 27);

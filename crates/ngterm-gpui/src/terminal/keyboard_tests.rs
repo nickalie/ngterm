@@ -2,11 +2,11 @@
 
 use gpui_kit::{AppContext as _, Keystroke, TestAppContext};
 
-use super::super::input::{KeyStroke, Source};
+use super::super::input::{KeyStroke, NativeKey, Source, win32_key, xkb_keycode};
 use super::super::surface::tests::{ECHO, Fixture, config};
 use super::super::{Terminal, TerminalConfig, TerminalSpec, ViewRole};
 use super::*;
-use ngterm_term::GridPoint;
+use ngterm_term::{GridPoint, PaneConfig};
 
 #[gpui_kit::test]
 fn an_unstarted_view_refuses_keys_and_has_no_candidate_rectangle(cx: &mut TestAppContext) {
@@ -191,4 +191,124 @@ fn text_system_input_reports_other_and_empty_input_reports_nothing(cx: &mut Test
         })
         .collect();
     assert_eq!(keys, [ngterm_core::model::StatusKeystroke::Other]);
+}
+
+/// A pane that takes the keys of a Windows keyboard as records, as behind Windows' console host.
+fn windows_pane<'a>(cx: &'a mut TestAppContext, extra: &str) -> Fixture<'a> {
+    Fixture::with_pane(
+        cx,
+        TerminalSpec::default(),
+        "stty raw -echo; printf '\\033[?9001hready\\r\\n'; exec cat -v",
+        extra,
+        |config| PaneConfig {
+            legacy_keys: true,
+            win32_input: true,
+            ..config
+        },
+    )
+}
+
+/// The letter `key` of a Windows keyboard, with Ctrl held or not.
+fn windows_letter(key: char, ctrl: bool, release: bool) -> KeyStroke {
+    let (scan_code, code) = match key {
+        'a' => (30, "KeyA"),
+        'c' => (46, "KeyC"),
+        _ => (45, "KeyX"),
+    };
+    let virtual_key = u16::try_from(u32::from(key.to_ascii_uppercase())).unwrap();
+    let typed = if ctrl {
+        char::from_u32(u32::from(key) & 0x1f).unwrap()
+    } else {
+        key
+    };
+    let modifiers = gpui_kit::Modifiers {
+        control: ctrl,
+        ..gpui_kit::Modifiers::default()
+    };
+    let native = NativeKey {
+        keycode: xkb_keycode(code).unwrap(),
+        modifiers,
+        text: key.into(),
+        unshifted: Some(key),
+        ascii_layout: true,
+        win32: win32_key(virtual_key, scan_code, &typed.to_string()),
+        ..NativeKey::default()
+    };
+    let keystroke = Keystroke {
+        modifiers,
+        key: key.into(),
+        key_char: None,
+    };
+    KeyStroke::new(&keystroke, &Source::Native(native), release)
+}
+
+/// Presses (`true`) and releases each key, in order.
+fn drive(f: &mut Fixture<'_>, keys: &[(char, bool, bool)]) {
+    let view = f.view.clone();
+    for (key, ctrl, down) in keys {
+        let stroke = windows_letter(*key, *ctrl, !down);
+        f.cx.update(|window, cx| {
+            view.update(cx, |view, cx| {
+                if *down {
+                    assert!(view.key_down(&stroke, window, cx));
+                } else {
+                    view.release(&stroke, cx);
+                }
+            });
+        });
+    }
+}
+
+/// What the program got after `ready`.
+fn got(f: &mut Fixture<'_>, end: &str) -> String {
+    f.settle(|f| f.text().replace('\n', "").contains(end));
+    f.text().replace('\n', "").replacen("ready", "", 1)
+}
+
+#[gpui_kit::test]
+#[cfg_attr(windows, ignore = "drives its pane with a POSIX sh script")]
+fn a_broken_sequence_sends_each_release_after_its_press(cx: &mut TestAppContext) {
+    let mut f = windows_pane(cx, "keybind = ctrl+a>c=copy_to_clipboard\n");
+    // Ctrl goes up before A
+    drive(&mut f, &[('a', true, true), ('a', false, false), ('x', false, true)]);
+    assert_eq!(
+        got(&mut f, "^[[88;45;120;1;0;1_"),
+        "^[[65;30;1;1;8;1_^[[65;30;97;0;0;1_^[[88;45;120;1;0;1_"
+    );
+}
+
+#[gpui_kit::test]
+#[cfg_attr(windows, ignore = "drives its pane with a POSIX sh script")]
+fn a_complete_sequence_sends_no_release_and_keeps_the_selection(cx: &mut TestAppContext) {
+    let mut f = windows_pane(cx, "keybind = ctrl+a>c=copy_to_clipboard\n");
+    f.pane()
+        .select(GridPoint::viewport(0, 0), GridPoint::viewport(4, 0), false)
+        .unwrap();
+    drive(
+        &mut f,
+        &[
+            ('a', true, true),
+            ('a', false, false),
+            ('c', false, true),
+            ('c', false, false),
+        ],
+    );
+    assert_eq!(f.selection().as_deref(), Some("ready"));
+    drive(&mut f, &[('x', false, true)]);
+    assert_eq!(got(&mut f, "1_"), "^[[88;45;120;1;0;1_");
+}
+
+#[gpui_kit::test]
+#[cfg_attr(windows, ignore = "drives its pane with a POSIX sh script")]
+fn a_key_held_into_read_only_mode_still_goes_up_and_no_other_key_goes(cx: &mut TestAppContext) {
+    let mut f = windows_pane(cx, "");
+    drive(&mut f, &[('a', false, true)]);
+    f.shared().set_readonly(true);
+    drive(&mut f, &[('a', false, false), ('c', false, true), ('c', false, false)]);
+    f.shared().set_readonly(false);
+    drive(&mut f, &[('x', false, true)]);
+    assert_eq!(
+        got(&mut f, "^[[88;45;120;1;0;1_"),
+        "^[[65;30;97;1;0;1_^[[65;30;97;0;0;1_^[[88;45;120;1;0;1_"
+    );
 }
