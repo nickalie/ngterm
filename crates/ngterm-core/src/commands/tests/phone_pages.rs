@@ -318,10 +318,19 @@ fn a_text_action_ends_when_the_phone_loses_the_page_and_gets_it_again() {
     let phone = Phone::leading(&mut origin);
     let page = page_id(&open_content(&mut origin, "text", &files.path("main.go"), |_| {}));
     let waiting = begin(&mut origin, SessionCmd::OverlayWrap, |a| a.mode = Some("on".to_owned()));
+    let command = phone.viewer.last("page.command").unwrap()["page"].clone();
+    let offer = phone.viewer.last("page.request").unwrap()["page"]["offer"].clone();
 
     phone.loses(&mut origin, &page);
 
     assert_eq!(phone.pages().len(), 2);
+    let late = json!({"page": page, "seq": command["seq"], "offer": offer, "ok": true, "text": "wrapped"});
+    send(
+        &mut origin,
+        phone.serial,
+        &phone.viewer,
+        &json!({"kind": "page.result", "page": late}),
+    );
     let core = &mut origin.live.fixture.core;
     assert_eq!(answered(step(core, waiting)), super::failure(VIEWER_GONE));
     assert!(core.remote.text_waits_empty());
