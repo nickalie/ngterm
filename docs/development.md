@@ -1519,8 +1519,9 @@ panes keep a PTY of their own, and an instance with live sessions off starts no 
   `kill`, `screen`, `type`, `version`).
 - A snapshot under a full-screen program holds the screen of the shell too, with its scrollback, so the end of the
   program shows it on each client. The server writes that screen first, in synchronized output (DECSET 2026). A terminal
-  that knows this mode paints only the program. The pane ends such a hold after one second, so on a link that needs
-  longer for the snapshot, the screen of the shell can show briefly. Upstream sends the screen of the program alone.
+  that knows this mode paints only the program. The pane ends such a hold after one second, or when its grid changes.
+  Thus the screen of the shell can show briefly on a link that needs longer for the snapshot, or if the pane is resized
+  while the snapshot arrives. Upstream sends the screen of the program alone.
 - The update handoff: a launch that finds a server of another build than the staged one asks it to hand every
   session over to the staged binary. A build's id is the one in `share/ngterm/session-BUILD`, which `scripts/stage.sh`
   writes for the binary's size and modification time. Without that file it is the id the binary was built with: its
