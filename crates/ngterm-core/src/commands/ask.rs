@@ -1,20 +1,23 @@
-//! `ask.open`, `ask.result` and `ask.cancel`: validation and its messages as upstream's `ControlDispatcher+Ask.swift`,
-//! the effects as `agterm/Control/ControlServer+Ask.swift`.
+//! `ask.open`, `ask.agent`, `ask.result` and `ask.cancel`: validation and its messages as upstream's
+//! `ControlDispatcher+Ask.swift`, the effects as `agterm/Control/ControlServer+Ask.swift`.
 //!
 //! A terminal ask waits on its session, shown or not; a GUI ask holds its window's modal slot and, anchored to a
 //! session, needs that session on screen. The dialog itself is the frontend's: it answers through
-//! [`Core::answer_session_ask`] and [`Core::answer_window_ask`].
+//! [`Core::answer_session_ask`] and [`Core::answer_window_ask`]. An `ask.agent` is drawn nowhere: it is held for the
+//! phones or refused ([`super::question`]).
 
 use std::collections::HashSet;
+use std::time::Duration;
 
 use ngterm_proto::command::AskCmd;
-use ngterm_proto::{Args, AskButton, ControlAskOutcome, ControlAskResult, ControlResult, Request};
+use ngterm_proto::{Args, AskButton, Command, ControlAskOutcome, ControlAskResult, ControlResult, Request};
 use uuid::Uuid;
 
 use super::hud::resolve_pane_placement;
 use super::{Outcome, args_of};
 use crate::Core;
 use crate::error::ControlError;
+use crate::held_questions::{AgentAsk, MAX_CONTEXT_BYTES, is_context_char};
 use crate::modal::{AskOwner, TIMEOUT_ERROR, is_valid_timeout};
 use crate::model::{
     AskAlignment, AskAnchor, AskChoiceForm, AskForm, AskInputForm, AskInputMode, AskStyle, MAX_ASK_BUTTONS,
@@ -35,7 +38,7 @@ pub(crate) fn dispatch(core: &mut Core, cmd: AskCmd, request: &Request) -> Outco
     core.sync_modals();
     match cmd {
         AskCmd::Open => open(core, request.target.as_deref(), args),
-        AskCmd::Agent => Err(ControlError::NotSupported(request.cmd)),
+        AskCmd::Agent => open_agent(core, request.target.as_deref(), args),
         AskCmd::Result => {
             let id = request
                 .target
@@ -60,15 +63,19 @@ pub(crate) fn dispatch(core: &mut Core, cmd: AskCmd, request: &Request) -> Outco
 
 // MARK: - validation
 
-/// `args` checked as upstream's `dispatchAskOpen`, in its order, into the dialog to open and its pane selector.
-fn validated(target: Option<&str>, args: &Args) -> Result<(PendingAsk, Option<OverlayPane>), ControlError> {
+/// `args` checked as upstream's `parseAsk`, in its order, into the dialog that `cmd` opens and its pane selector.
+fn validated(
+    cmd: AskCmd,
+    target: Option<&str>,
+    args: &Args,
+) -> Result<(PendingAsk, Option<OverlayPane>), ControlError> {
     let title = args
         .title
         .as_deref()
         .filter(|title| !title.trim().is_empty())
-        .ok_or_else(|| ControlError::rejected("ask.open requires a title"))?;
+        .ok_or_else(|| ControlError::rejected(format!("{} requires a title", Command::Ask(cmd))))?;
     let form = parse_form(args)?;
-    let roles = validated_buttons(args, form.as_ref(), title)?;
+    let roles = validated_buttons(cmd, args, form.as_ref(), title)?;
     let style = AskStyle::from_wire(args.style.as_deref().unwrap_or("terminal"))
         .ok_or_else(|| ControlError::rejected("unknown style"))?;
     let align = AskAlignment::from_wire(args.align.as_deref().unwrap_or("right"))
@@ -135,12 +142,22 @@ struct ButtonRoles {
 
 /// The button list, generated for a form without caller buttons, checked with its roles: a generated pair defaults
 /// to `ok` and cancels with `cancel`, and an input form takes no hotkeys.
-fn validated_buttons(args: &Args, form: Option<&AskForm>, title: &str) -> Result<ButtonRoles, ControlError> {
+fn validated_buttons(
+    cmd: AskCmd,
+    args: &Args,
+    form: Option<&AskForm>,
+    title: &str,
+) -> Result<ButtonRoles, ControlError> {
     let generated = args.buttons.is_none() && form.is_some();
     let buttons = match &args.buttons {
         Some(buttons) => buttons.clone(),
         None if generated => form_buttons(),
-        None => return Err(ControlError::rejected("ask.open requires buttons")),
+        None => {
+            return Err(ControlError::rejected(format!(
+                "{} requires buttons",
+                Command::Ask(cmd)
+            )));
+        }
     };
     let default_id = args
         .default_button
@@ -150,7 +167,10 @@ fn validated_buttons(args: &Args, form: Option<&AskForm>, title: &str) -> Result
         .cancel_button
         .clone()
         .or_else(|| generated.then(|| "cancel".to_owned()));
-    validate_button_list(&buttons, title, args.message.as_deref())?;
+    validate_button_list(cmd, &buttons, title, args.message.as_deref())?;
+    if let Some(context) = &args.context {
+        validate_context(cmd, context)?;
+    }
     let ids: HashSet<&str> = buttons.iter().map(|button| button.id.as_str()).collect();
     for (role, id) in [
         ("default", &default_id),
@@ -178,9 +198,17 @@ fn validated_buttons(args: &Args, form: Option<&AskForm>, title: &str) -> Result
 
 /// The button list's own checks, then the control-character check over the dialog's title, message and labels, of which
 /// the message alone takes line feeds, up to its line cap.
-fn validate_button_list(buttons: &[AskButton], title: &str, message: Option<&str>) -> Result<(), ControlError> {
+fn validate_button_list(
+    cmd: AskCmd,
+    buttons: &[AskButton],
+    title: &str,
+    message: Option<&str>,
+) -> Result<(), ControlError> {
     if buttons.is_empty() {
-        return Err(ControlError::rejected("ask.open requires at least one button"));
+        return Err(ControlError::rejected(format!(
+            "{} requires at least one button",
+            Command::Ask(cmd)
+        )));
     }
     if buttons.len() > MAX_ASK_BUTTONS {
         return Err(ControlError::rejected(format!(
@@ -205,6 +233,24 @@ fn validate_button_list(buttons: &[AskButton], title: &str, message: Option<&str
         return Err(ControlError::rejected(format!(
             "ask message must be at most {MAX_ASK_MESSAGE_LINES} lines"
         )));
+    }
+    Ok(())
+}
+
+/// The agent's text that leads to its question (upstream's `contextRefusal`).
+fn validate_context(cmd: AskCmd, context: &str) -> Result<(), ControlError> {
+    if cmd != AskCmd::Agent {
+        return Err(ControlError::rejected("only ask.agent takes a context"));
+    }
+    if context.len() > MAX_CONTEXT_BYTES {
+        return Err(ControlError::rejected(format!(
+            "ask context must be at most {MAX_CONTEXT_BYTES} bytes"
+        )));
+    }
+    if !context.chars().all(is_context_char) {
+        return Err(ControlError::rejected(
+            "ask context must not contain control characters",
+        ));
     }
     Ok(())
 }
@@ -346,7 +392,7 @@ fn is_control(ch: char) -> bool {
 
 /// Opens a validated ask: a terminal one on its session, a GUI one in its window's slot.
 fn open(core: &mut Core, target: Option<&str>, args: &Args) -> Outcome {
-    let (ask, pane) = validated(target, args)?;
+    let (ask, pane) = validated(AskCmd::Open, target, args)?;
     let placement = Placement {
         pane,
         pane_id: args.pane_id.as_deref(),
@@ -375,6 +421,46 @@ fn open(core: &mut Core, target: Option<&str>, args: &Args) -> Outcome {
     }
     core.sync_modals();
     opened
+}
+
+/// Holds an agent's own question for the phones (upstream's `dispatchAgentAsk` and `openAgentAsk`), or refuses it, and
+/// the agent then asks it in its terminal.
+fn open_agent(core: &mut Core, target: Option<&str>, args: &Args) -> Outcome {
+    let (ask, pane) = validated(AskCmd::Agent, target, args)?;
+    if ask.style != AskStyle::Terminal {
+        return Err(ControlError::rejected("ask.agent takes only the terminal style"));
+    }
+    if pane.is_none() && args.pane_id.is_none() {
+        return Err(ControlError::rejected("ask.agent requires a pane"));
+    }
+    let resolved = Resolver::new(core.library()).session(target, args.window.as_deref())?;
+    let found = core
+        .library()
+        .store(resolved.window)
+        .and_then(|store| store.session(resolved.session))
+        .ok_or_else(no_such_session)?;
+    let placed = resolve_pane_placement(found, pane, args.pane_id.as_deref(), false, INVALID_PANE)?;
+    let identity = placed.map_or(found.pane_identity, |(identity, _)| identity);
+    let id = ask.id.clone();
+    let now = core
+        .held_questions()
+        .map_or_else(std::time::SystemTime::now, crate::held_questions::HeldQuestions::now);
+    let asked = AgentAsk {
+        ask,
+        deadline: args.timeout.map(|timeout| now + Duration::from_secs_f64(timeout)),
+        context: args.context.clone(),
+    };
+    let token = core.hold_agent_ask(
+        asked,
+        resolved.window,
+        resolved.session,
+        identity,
+        args.token.as_deref(),
+    )?;
+    Ok(ControlResult {
+        token: Some(token),
+        ..opened(id, placed.map(|(_, pane)| pane))
+    })
 }
 
 /// Where the caller asked the dialog to sit, and whether to raise its window.
@@ -516,12 +602,23 @@ fn unknown_ask(id: &str) -> ControlError {
 
 /// The pending or retained outcome of ask `id`, scoped to the `--window` window when one is named (upstream's
 /// `withAskResult`).
-fn ask_result(core: &Core, id: &str, window: Option<&str>) -> Result<ControlAskResult, ControlError> {
-    let (result, owner_window) = lookup(core, id).ok_or_else(|| unknown_ask(id))?;
-    if window.is_some() && Resolver::new(core.library()).window_id(window)? != owner_window {
+fn ask_result(core: &mut Core, id: &str, window: Option<&str>) -> Result<ControlAskResult, ControlError> {
+    if let Some(owner) = core.held_questions().and_then(|held| held.window(id)) {
+        in_window(core, id, owner, window)?;
+        let result = core.questions.as_mut().and_then(|holding| holding.book.result(id));
+        return result.ok_or_else(|| unknown_ask(id));
+    }
+    let (result, owner) = lookup(core, id).ok_or_else(|| unknown_ask(id))?;
+    in_window(core, id, owner, window)?;
+    Ok(result)
+}
+
+/// A named window other than `owner` does not know ask `id` (upstream's `inWindow`).
+fn in_window(core: &Core, id: &str, owner: Uuid, window: Option<&str>) -> Result<(), ControlError> {
+    if window.is_some() && Resolver::new(core.library()).window_id(window)? != owner {
         return Err(unknown_ask(id));
     }
-    Ok(result)
+    Ok(())
 }
 
 /// Ask `id`'s current outcome and its window: pending while its owner still holds it, else the retained outcome
@@ -545,7 +642,7 @@ fn lookup(core: &Core, id: &str) -> Option<(ControlAskResult, Uuid)> {
 /// Cancels ask `id` while it is pending; a finished one is a no-op that keeps its outcome.
 pub(crate) fn cancel(core: &mut Core, id: &str, window: Option<&str>) -> Result<(), ControlError> {
     let result = ask_result(core, id, window)?;
-    if result.result != ControlAskOutcome::Pending {
+    if result.result != ControlAskOutcome::Pending || core.end_held_question(id, "its agent took it back") {
         return Ok(());
     }
     let cancelled = ControlAskResult::outcome(ControlAskOutcome::Cancelled);

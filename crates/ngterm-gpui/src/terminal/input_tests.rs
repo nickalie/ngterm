@@ -734,6 +734,159 @@ fn a_paste_chord_on_a_covered_pane_refuses_and_keeps_the_lead(cx: &mut TestAppCo
     assert!(!f.painted().contains("never-pasted"));
 }
 
+/// Upstream's `testTheFirstKeyOnAHeldPaneHandsTheQuestionBackAndIsSwallowedUntilReleased`.
+#[gpui_kit::test]
+#[cfg_attr(windows, ignore = "drives its pane with a POSIX sh script")]
+fn the_first_key_on_a_pane_that_holds_a_question_hands_it_back_and_never_reaches_the_program(cx: &mut TestAppContext) {
+    // Kitty flags 3: a release that the program gets shows too
+    let script = "stty -echo -icanon; printf '\\033[>3uready\\r\\n'; exec cat -v";
+    let mut f = fixture(cx, script, config(""));
+    f.wait_painted("ready");
+    f.focus();
+    let shared = f.view.read_with(f.cx, |view, _| Rc::clone(view.shared()));
+    let handed_back = Rc::new(std::cell::Cell::new(0));
+    let hold = || {
+        let counted = Rc::clone(&handed_back);
+        shared.hold_question(Some(Rc::new(move || counted.set(counted.get() + 1))));
+    };
+    let press = |f: &mut Fixture<'_>, key: &str, repeat: bool| {
+        let mut stroke = KeyStroke::new(&keystroke(key), &Source::Keystroke, false);
+        if repeat {
+            stroke.action = ngterm_core::ghostty_config::binds::KeyAction::Repeat;
+        }
+        let view = f.view.clone();
+        f.cx.update(|window, cx| view.update(cx, |view, cx| view.key_down(&stroke, window, cx)))
+    };
+    let release = |f: &mut Fixture<'_>, key: &str| {
+        f.cx.simulate_event(gpui_kit::KeyUpEvent {
+            keystroke: keystroke(key),
+        });
+    };
+
+    hold();
+    f.events.borrow_mut().clear();
+    assert!(press(&mut f, "escape", false));
+    assert_eq!(handed_back.get(), 1);
+    assert!(press(&mut f, "escape", true));
+    release(&mut f, "escape");
+    let typed = f
+        .events
+        .borrow()
+        .iter()
+        .any(|event| matches!(event, TerminalEvent::Keystroke(_)));
+    assert!(!typed, "the key that hands back is no activity in the pane");
+    press(&mut f, "x", false);
+    release(&mut f, "x");
+    f.wait_painted("120;1:3u");
+    assert!(!f.painted().contains("^[[27"), "{}", f.painted());
+
+    press(&mut f, "escape", false);
+    release(&mut f, "escape");
+    f.wait_painted("27;1:3u");
+    assert_eq!(handed_back.get(), 1, "the next press is the program's");
+
+    hold();
+    press(&mut f, "super-j", false);
+    assert_eq!(handed_back.get(), 1, "a chord with Command is the app's");
+    shared.hold_keys(Some(Rc::new(|| {})));
+    press(&mut f, "j", false);
+    assert_eq!(handed_back.get(), 1, "a cover takes its key first");
+}
+
+/// An input method that types a plain key itself would send the program the key that must only hand the question back.
+#[gpui_kit::test]
+#[cfg_attr(windows, ignore = "drives its pane with a POSIX sh script")]
+fn on_macos_the_key_that_hands_a_question_back_goes_to_no_input_method(cx: &mut TestAppContext) {
+    let mut f = fixture(cx, "stty -echo -icanon; printf 'ready\\r\\n'; exec cat", config(""));
+    f.focus();
+    let shared = f.view.read_with(f.cx, |view, _| Rc::clone(view.shared()));
+    let input_method_first = |f: &mut Fixture<'_>| {
+        let view = f.view.clone();
+        f.cx.update(|window, cx| view.update(cx, |view, cx| view.accepts_text_input(window, cx)))
+    };
+    assert!(input_method_first(&mut f));
+
+    shared.hold_question(Some(Rc::new(|| {})));
+    assert_eq!(input_method_first(&mut f), !cfg!(target_os = "macos"));
+    shared.hold_keys(Some(Rc::new(|| {})));
+    assert!(input_method_first(&mut f), "a cover takes its key first");
+    shared.hold_keys(None);
+
+    f.type_keys("1");
+    assert!(input_method_first(&mut f), "the next press can start a composition");
+    f.type_keys("2");
+    f.wait_painted("2");
+    assert!(!f.painted().contains('1'), "{}", f.painted());
+}
+
+#[gpui_kit::test]
+#[cfg_attr(windows, ignore = "drives its pane with a POSIX sh script")]
+fn text_of_an_input_method_hands_a_held_question_back_and_reaches_the_program(cx: &mut TestAppContext) {
+    let mut f = fixture(cx, "stty -echo -icanon; printf 'ready\\r\\n'; exec cat", config(""));
+    f.focus();
+    let shared = f.view.read_with(f.cx, |view, _| Rc::clone(view.shared()));
+    let handed_back = Rc::new(std::cell::Cell::new(0));
+    let hold = || {
+        let counted = Rc::clone(&handed_back);
+        shared.hold_question(Some(Rc::new(move || counted.set(counted.get() + 1))));
+    };
+    let mark = |f: &mut Fixture<'_>, text: &str| {
+        let view = f.view.clone();
+        f.cx.update(|window, cx| {
+            view.update(cx, |view, cx| {
+                view.replace_and_mark_text_in_range(None, text, None, window, cx);
+            });
+        });
+    };
+    let commit = |f: &mut Fixture<'_>, text: &str| {
+        let view = f.view.clone();
+        f.cx.update(|window, cx| view.update(cx, |view, cx| view.replace_text_in_range(None, text, window, cx)));
+    };
+
+    hold();
+    let dead_key = dead_key_press("alt-e", 26, "´", true);
+    let view = f.view.clone();
+    assert!(f.cx.update(|window, cx| view.update(cx, |view, cx| view.key_down(&dead_key, window, cx))));
+    assert_eq!(handed_back.get(), 1, "a dead key is the first key");
+    assert_eq!(shared.preedit(), None, "its accent does not stay on the screen");
+    f.type_keys("e");
+    f.wait_painted("e");
+
+    hold();
+    mark(&mut f, "");
+    shared.hold_keys(Some(Rc::new(|| {})));
+    mark(&mut f, "に");
+    assert_eq!(
+        handed_back.get(),
+        1,
+        "no text yet, then a cover that takes its key first"
+    );
+    shared.hold_keys(None);
+    mark(&mut f, "に");
+    assert_eq!(handed_back.get(), 2, "the first text of an input method");
+    assert_eq!(shared.preedit().as_deref(), Some("に"));
+    commit(&mut f, "日本");
+    f.wait_painted("e日本");
+    assert_eq!(handed_back.get(), 2);
+
+    hold();
+    commit(&mut f, "");
+    shared.hold_keys(Some(Rc::new(|| {})));
+    commit(&mut f, "covered");
+    assert_eq!(handed_back.get(), 2, "no text, then a cover that takes its key first");
+    shared.hold_keys(None);
+    f.events.borrow_mut().clear();
+    commit(&mut f, "語学");
+    assert_eq!(handed_back.get(), 3, "text with no composition before it");
+    f.wait_painted("e日本語学");
+    let typed = f
+        .events
+        .borrow()
+        .iter()
+        .any(|event| matches!(event, TerminalEvent::Keystroke(_)));
+    assert!(typed, "text that the program gets is activity in the pane");
+}
+
 /// A Ctrl+V binding that lets its key through still pastes on a remote pane, so a covered one refuses it too; a
 /// binding that consumes it takes the pane over.
 #[gpui_kit::test]

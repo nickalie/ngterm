@@ -23,10 +23,10 @@ use std::ops::Range;
 use std::rc::{Rc, Weak};
 
 use gpui_kit::{
-    AnyWindowHandle, App, Bounds, Context, CursorHideMode, EntityInputHandler, FocusHandle, KeyUpEvent, Pixels,
-    Subscription, UTF16Selection, WeakEntity, Window, point, px, size,
+    AnyWindowHandle, App, Bounds, Context, CursorHideMode, EntityInputHandler, FocusHandle, KeyUpEvent, Keystroke,
+    Pixels, Subscription, UTF16Selection, WeakEntity, Window, point, px, size,
 };
-use ngterm_core::ghostty_config::binds::{Action, Entry, KeyEffect, Keyboard, Mods, Performer, Queued};
+use ngterm_core::ghostty_config::binds::{Action, Entry, KeyAction, KeyEffect, Keyboard, Mods, Performer, Queued};
 use ngterm_core::keymap::TypingSurface;
 use ngterm_term::{ClipboardLocation, Pane, SelectionText, Typing};
 
@@ -142,6 +142,8 @@ pub(super) struct KeyState {
     ime_bounds: Option<Bounds<Pixels>>,
     /// The dead key waiting for the next key (macOS).
     dead_keys: DeadKeys,
+    /// The key that handed a held question back, until its release: its repeats and its release stay off the program.
+    handed_back: Option<u32>,
     subscriptions: Vec<Subscription>,
 }
 
@@ -225,6 +227,11 @@ impl TerminalView {
     pub(super) fn key_down(&mut self, stroke: &KeyStroke, _window: &mut Window, cx: &mut Context<Self>) -> bool {
         let stroke = stroke.with_option_as_alt(self.shared.config().macos_option_as_alt);
         let stroke = stroke.as_ref();
+        // ahead of a composition, so a dead key is the first key too
+        if self.hands_back_question(stroke) {
+            cx.notify();
+            return true;
+        }
         #[cfg(target_os = "macos")]
         let Some(stroke) = self.compose(stroke) else {
             cx.notify();
@@ -282,6 +289,31 @@ impl TerminalView {
         true
     }
 
+    /// Whether `stroke` is the first key in a pane that holds a question for the phones, or a repeat of it (upstream's
+    /// `HeldQuestionKey.consumes`). A press on a lead cover takes the pane over instead, and a chord with Command is the
+    /// app's.
+    fn question_takes(&self, stroke: &KeyStroke) -> bool {
+        if stroke.action == KeyAction::Repeat {
+            return self.keys.handed_back == Some(stroke.identity);
+        }
+        !stroke.mods.contains(Mods::SUPER) && self.shared.holds_question()
+    }
+
+    /// Gives the held question back if it takes `stroke` ([`Self::question_takes`]); whether it took it.
+    fn hands_back_question(&mut self, stroke: &KeyStroke) -> bool {
+        let taken = self.question_takes(stroke);
+        if stroke.action == KeyAction::Repeat {
+            return taken;
+        }
+        if taken {
+            self.shared.hand_back_question();
+            self.keys.handed_back = Some(stroke.identity);
+        } else if self.keys.handed_back == Some(stroke.identity) {
+            self.keys.handed_back = None;
+        }
+        taken
+    }
+
     /// Whether `stroke` pastes the clipboard: a binding to `paste_from_clipboard`, or a Ctrl+V on a remote pane that
     /// no binding takes or whose binding can send it on to the encoder.
     fn pastes(&self, stroke: &KeyStroke) -> bool {
@@ -323,6 +355,9 @@ impl TerminalView {
             return;
         };
         let stroke = KeyStroke::new(&event.keystroke, &super::input::current_source(&event.keystroke), true);
+        if self.keys.handed_back.take_if(|key| *key == stroke.identity).is_some() {
+            return;
+        }
         let config = self.shared.config();
         let stroke = stroke.with_option_as_alt(config.macos_option_as_alt);
         let surface = TerminalSurface::new(Rc::clone(&self.shared));
@@ -567,6 +602,17 @@ impl EntityInputHandler for TerminalView {
         cx.notify();
     }
 
+    fn accepts_text_input(&self, _window: &mut Window, _cx: &mut Context<Self>) -> bool {
+        // GPUI on macOS gives a printable key to an active input method first, unless this is false at that key
+        let question = self.keys.handed_back.is_some() || self.shared.holds_question();
+        if !cfg!(target_os = "macos") || !question {
+            return true;
+        }
+        let keystroke = Keystroke::default();
+        let source = super::input::current_source(&keystroke);
+        !self.question_takes(&KeyStroke::new(&keystroke, &source, false))
+    }
+
     fn replace_text_in_range(
         &mut self,
         _range: Option<Range<usize>>,
@@ -575,6 +621,7 @@ impl EntityInputHandler for TerminalView {
         cx: &mut Context<Self>,
     ) {
         if !text.is_empty() {
+            self.shared.hand_back_question();
             self.terminal.update(cx, |_, cx| {
                 cx.emit(super::TerminalEvent::Keystroke(
                     ngterm_core::model::StatusKeystroke::Other,
@@ -593,6 +640,10 @@ impl EntityInputHandler for TerminalView {
         _window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        // the input method keeps this text, so the question goes back now, not at the commit
+        if !new_text.is_empty() {
+            self.shared.hand_back_question();
+        }
         self.shared.set_preedit(Some(new_text.to_owned()));
         cx.notify();
     }

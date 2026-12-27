@@ -386,6 +386,8 @@ pub struct Shared {
     live: Cell<bool>,
     /// While set, a key press runs this instead of reaching the program (a lead cover, a held exit).
     key_hold: RefCell<Option<KeyHold>>,
+    /// Hands back the agent's question that waits on the phones, on the first key ([`Self::hand_back_question`]).
+    question_hold: RefCell<Option<KeyHold>>,
     /// A paste's files or image are being copied: another paste is refused meanwhile.
     paste_copying: Cell<bool>,
     /// How each `session.paste` of this terminal stands.
@@ -770,6 +772,29 @@ impl Shared {
         }
     }
 
+    /// While `hold` is set, the pane holds an agent's question for the phones, and the next key runs `hold`.
+    pub fn hold_question(&self, hold: Option<KeyHold>) {
+        *self.question_hold.borrow_mut() = hold;
+    }
+
+    /// Whether the next input gives an agent's question back: a terminal that holds its keys takes that input first.
+    pub(super) fn holds_question(&self) -> bool {
+        !self.holds_keys() && self.question_hold.borrow().is_some()
+    }
+
+    /// The user typed in the pane: the question it holds goes back to its agent. The caller consumes a key, as an Esc
+    /// sent on would decline the question before the agent draws it; text of an input method goes on to the program
+    /// (upstream's `insertText`).
+    pub(super) fn hand_back_question(&self) {
+        if !self.holds_question() {
+            return;
+        }
+        let hold = self.question_hold.borrow_mut().take();
+        if let Some(hold) = hold {
+            hold();
+        }
+    }
+
     /// Wakes the pump: the queued work runs and the views redraw.
     pub fn poke(&self) {
         let _ = self.wake.try_send(());
@@ -1008,6 +1033,7 @@ impl Terminal {
             ask: RefCell::new(ask),
             live: Cell::new(live),
             key_hold: RefCell::new(None),
+            question_hold: RefCell::new(None),
             paste_copying: Cell::new(false),
             paste_tickets: RefCell::new(paste::Tickets::default()),
             paste_sink: RefCell::new(None),

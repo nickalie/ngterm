@@ -1271,6 +1271,21 @@ pub struct PresentationViewReport {
     pub in_use: Option<bool>,
 }
 
+/// The whole set of the session's origin panes whose question is held for the phones (upstream's
+/// `PresentationHeldPanes`): the first key in one of them hands it back.
+#[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
+pub struct PresentationHeldPanes {
+    #[serde(serialize_with = "serialize_uuids")]
+    pub panes: Vec<Uuid>,
+}
+
+/// Asks the origin to give the question held for `pane` back to its agent (upstream's `PresentationHandBack`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub struct PresentationHandBack {
+    #[serde(serialize_with = "crate::persist::upper::uuid")]
+    pub pane: Uuid,
+}
+
 /// The origin's terminal look (upstream's `PresentationAppearance`). Each value stays raw, so a viewer uses its own
 /// default for one it cannot read.
 #[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
@@ -1422,6 +1437,9 @@ pub struct PresentationSnapshot {
     /// `None` when no device leads a pane, and for a viewer that does not list the kind.
     #[serde(default, rename = "leadDevices", skip_serializing_if = "Option::is_none")]
     pub lead_devices: Option<Box<PresentationLeadDevices>>,
+    /// `None` when no question is held in the session, and for a viewer that does not list the kind.
+    #[serde(default, rename = "heldPanes", skip_serializing_if = "Option::is_none")]
+    pub held_panes: Option<Box<PresentationHeldPanes>>,
     /// `None` for a viewer that does not list the kind.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub appearance: Option<Box<PresentationAppearance>>,
@@ -1529,6 +1547,10 @@ pub enum Body {
     LeadDevices(PresentationLeadDevices),
     /// A viewer tells the origin which of the session's panes it shows, and whether its machine is in use.
     ViewReport(PresentationViewReport),
+    /// Replaces the panes whose question is held for the phones; sent only to a viewer whose hello lists it.
+    HeldPanes(PresentationHeldPanes),
+    /// The user pressed a key in a pane that holds a question.
+    HandBack(PresentationHandBack),
     /// Replaces the origin's terminal look; sent only to a viewer whose hello lists it.
     Appearance(PresentationAppearance),
     /// The origin removed the session for good; the stream closes after it and is not retried
@@ -1628,6 +1650,8 @@ impl Body {
             Self::LeadReport(_) => super::hub::LEAD_REPORT_KIND,
             Self::LeadDevices(_) => super::hub::LEAD_DEVICE_KIND,
             Self::ViewReport(_) => super::hub::VIEW_REPORT_KIND,
+            Self::HeldPanes(_) => super::hub::HELD_QUESTION_KIND,
+            Self::HandBack(_) => "question.handback",
             Self::Appearance(_) => super::hub::APPEARANCE_KIND,
             Self::Ended => super::hub::ENDED_KIND,
             Self::AskRequest(_) => "ask.request",
@@ -1722,6 +1746,8 @@ impl Body {
             Self::LeadReport(report) => entry("lead", serde_json::to_value(report)),
             Self::LeadDevices(devices) => entry("devices", serde_json::to_value(devices)),
             Self::ViewReport(report) => entry("view", serde_json::to_value(report)),
+            Self::HeldPanes(held) => entry("held", serde_json::to_value(held)),
+            Self::HandBack(reference) => entry("handback", serde_json::to_value(reference)),
             Self::Appearance(appearance) => entry("appearance", serde_json::to_value(appearance)),
             Self::Status(None)
             | Self::Context(None)
@@ -1997,6 +2023,8 @@ fn body(kind: &str, object: &mut Map<String, Value>) -> Result<Body, FrameError>
         super::hub::LEAD_REPORT_KIND => Body::LeadReport(required(object, "lead")?),
         super::hub::LEAD_DEVICE_KIND => Body::LeadDevices(required(object, "devices")?),
         super::hub::VIEW_REPORT_KIND => Body::ViewReport(required(object, "view")?),
+        super::hub::HELD_QUESTION_KIND => Body::HeldPanes(required(object, "held")?),
+        "question.handback" => Body::HandBack(required(object, "handback")?),
         super::hub::APPEARANCE_KIND => Body::Appearance(required(object, "appearance")?),
         super::hub::ENDED_KIND => Body::Ended,
         "ask.request" => Body::AskRequest(required(object, "ask")?),
@@ -2158,8 +2186,24 @@ mod tests {
     /// Upstream's `PresentationFramesTests.frames`.
     fn bodies() -> Vec<Body> {
         let mut bodies = state_bodies();
+        bodies.extend(held_question_bodies());
         bodies.extend(work_bodies());
         bodies
+    }
+
+    fn held_question_bodies() -> Vec<Body> {
+        let held = PresentationHeldPanes {
+            panes: vec![Uuid::nil()],
+        };
+        vec![
+            Body::HeldPanes(held.clone()),
+            Body::HeldPanes(PresentationHeldPanes::default()),
+            Body::HandBack(PresentationHandBack { pane: Uuid::nil() }),
+            Body::Snapshot(PresentationSnapshot {
+                held_panes: Some(Box::new(held)),
+                ..PresentationSnapshot::default()
+            }),
+        ]
     }
 
     /// The hello, keepalive and presentation-state frames.

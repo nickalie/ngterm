@@ -112,16 +112,18 @@ impl RequestCommand for Answer {
         if io::stdin().is_terminal() {
             return Err(Failure::Usage(NEEDS_STDIN.to_owned()));
         }
-        self.request_for_input(&whole_input(io::stdin(), INPUT_TIMEOUT)?)
+        let input = whole_input(io::stdin(), MAX_FRAME_BYTES, INPUT_TIMEOUT)
+            .ok_or_else(|| Failure::Usage(INCOMPLETE.to_owned()))?;
+        self.request_for_input(&input)
     }
 }
 
-/// `input` up to its end; refused past one frame, or when it has not ended after `timeout`.
-fn whole_input(input: impl Read + Send + 'static, timeout: Duration) -> Result<Vec<u8>, Failure> {
+/// `input` up to its end; `None` past `limit` bytes, or when it has not ended after `timeout`.
+pub fn whole_input(input: impl Read + Send + 'static, limit: usize, timeout: Duration) -> Option<Vec<u8>> {
     let (sender, receiver) = mpsc::channel();
     std::thread::spawn(move || {
         let mut bytes = Vec::new();
-        let read = input.take(MAX_FRAME_BYTES as u64 + 1).read_to_end(&mut bytes);
+        let read = input.take(limit as u64 + 1).read_to_end(&mut bytes);
         // the receiver is gone once the deadline passed
         let _ = sender.send(read.ok().map(|_| bytes));
     });
@@ -129,8 +131,7 @@ fn whole_input(input: impl Read + Send + 'static, timeout: Duration) -> Result<V
         .recv_timeout(timeout)
         .ok()
         .flatten()
-        .filter(|bytes| bytes.len() <= MAX_FRAME_BYTES)
-        .ok_or_else(|| Failure::Usage(INCOMPLETE.to_owned()))
+        .filter(|bytes| bytes.len() <= limit)
 }
 
 /// `ngtermctl question presence --pane-id P --viewer TOKEN [--close]`.
@@ -242,16 +243,12 @@ mod tests {
 
     #[test]
     fn an_input_is_taken_whole_or_refused() {
-        let incomplete =
-            |read: Result<Vec<u8>, Failure>| matches!(read, Err(Failure::Usage(text)) if text == INCOMPLETE);
-        let full = vec![b'a'; MAX_FRAME_BYTES];
-        let mut over = full.clone();
-        over.push(b'a');
-        assert_eq!(whole_input(io::Cursor::new(full.clone()), INPUT_TIMEOUT).unwrap(), full);
-        assert!(incomplete(whole_input(io::Cursor::new(over), INPUT_TIMEOUT)));
+        let read = |bytes: &'static [u8]| whole_input(io::Cursor::new(bytes), 4, INPUT_TIMEOUT);
+        assert_eq!(read(b"four"), Some(b"four".to_vec()));
+        assert_eq!(read(b"five5"), None);
 
         let (open, _writer) = io::pipe().unwrap();
-        assert!(incomplete(whole_input(open, Duration::from_millis(20))));
+        assert_eq!(whole_input(open, 4, Duration::from_millis(20)), None);
     }
 
     #[test]

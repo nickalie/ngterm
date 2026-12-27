@@ -367,14 +367,13 @@ fn the_interrupt_skip_is_reported_beside_a_users_hook_but_not_for_a_refused_file
     assert!(!outcome.interrupt_skipped);
 }
 
-/// The question adapter goes in with `ngtermctl` baked in, and nothing calls it yet.
+/// The question adapter goes in with `ngtermctl` baked in, and Claude Code's settings call it for `AskUserQuestion` alone.
 #[test]
-fn the_question_adapter_is_installed_but_not_registered() {
+fn the_question_adapter_is_installed_and_registered() {
     let home = Home::new();
     home.install_for_claude(Some("2.1.335 (Claude Code)"));
-    let script = home
-        .path(".config/ngterm/agent-status")
-        .join(config::CLAUDE_QUESTION_NAME);
+    let scripts = home.path(".config/ngterm/agent-status");
+    let script = scripts.join(config::CLAUDE_QUESTION_NAME);
     #[cfg(unix)]
     assert_eq!(files::posix_mode(&script).unwrap() & 0o111, 0o111);
     let tool = hooks::shell_path(&home.env.bundled_cli.clone().unwrap());
@@ -383,7 +382,21 @@ fn the_question_adapter_is_installed_but_not_registered() {
             .unwrap()
             .contains(&format!("  NGTERMCTL='{tool}'"))
     );
-    assert!(!home.read(".claude/settings.json").contains("claude-question"));
+    assert!(
+        fs::read_to_string(scripts.join(config::WINDOWS_CLAUDE_QUESTION_NAME))
+            .unwrap()
+            .contains(&format!("  $NgtermctlBaked = '{tool}'"))
+    );
+    let settings: serde_json::Value = serde_json::from_str(&home.read(".claude/settings.json")).unwrap();
+    let form = config::HookForm::HOST;
+    let command = form.command(&form.question_adapter(&hooks::shell_path(&scripts)));
+    assert_eq!(
+        settings["hooks"]["PreToolUse"],
+        serde_json::json!([{
+            "matcher": "AskUserQuestion",
+            "hooks": [{"type": "command", "command": command.trim_end(), "timeout": 3600}],
+        }])
+    );
 }
 
 /// Managed-marker idempotence: a second install finds its own markers and leaves every file as it was.
@@ -490,14 +503,21 @@ fn before_the_rename(text: &str) -> String {
         .replace("// ngterm-", "// agterm-")
 }
 
-/// Claude settings `json` without the restore and mail adapters' entries, which no install from before the rename wrote.
-fn without_restore_hooks(json: &str) -> String {
+/// Claude settings `json` without the restore, mail and question adapters' entries, which no install from before the
+/// rename wrote.
+fn without_later_hooks(json: &str) -> String {
     let mut root: serde_json::Value = serde_json::from_str(json).unwrap();
     let hooks = root["hooks"].as_object_mut().unwrap();
     for entries in hooks.values_mut() {
         entries.as_array_mut().unwrap().retain(|entry| {
             let entry = entry.to_string();
-            !entry.contains(config::RESTORE_WRAPPER_NAME) && !entry.contains(config::MAIL_WRAPPER_NAME)
+            ![
+                config::RESTORE_WRAPPER_NAME,
+                config::MAIL_WRAPPER_NAME,
+                config::CLAUDE_QUESTION_NAME,
+            ]
+            .iter()
+            .any(|later| entry.contains(later))
         });
     }
     hooks.retain(|_, entries| entries.as_array().is_some_and(|entries| !entries.is_empty()));
@@ -520,7 +540,7 @@ fn install_before_the_rename(home: &Home, dir: &Path) {
     .unwrap();
     home.write(
         ".claude/settings.json",
-        &before_the_rename(&without_restore_hooks(&claude)),
+        &before_the_rename(&without_later_hooks(&claude)),
     );
     let CodexMerge::Merged(codex) = config::merge_codex_config("model = \"gpt-5\"\n", &dir) else {
         panic!("the old Codex block");
