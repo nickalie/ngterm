@@ -2613,6 +2613,16 @@ fn an_all_end_key_sequence_flushes_each_terminals_keys_before_its_chained_action
     wait_view(&left, "X", cx);
     let text = wait_view(&right, "X", cx);
     assert!(text.contains("aX"), "{text}");
+
+    // the held `a` is the first key of a pane that holds a question, so only the question gets it
+    let shared = right.read_with(cx, |view, _| Rc::clone(view.shared()));
+    let handed_back = Rc::default();
+    holder(&shared, &handed_back)();
+    press(&right, "a", cx);
+    assert_eq!(handed_back.get(), 0, "the sequence is still open");
+    press(&left, "ctrl-t", cx);
+    assert_eq!(handed_back.get(), 1);
+    wait_view(&right, "aXX", cx);
 }
 
 /// A terminal with an opaque panel drawn over its top left corner, as an overlay covers it.

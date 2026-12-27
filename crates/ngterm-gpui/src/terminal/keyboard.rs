@@ -396,6 +396,10 @@ impl TerminalView {
             && *action == Action::EndKeySequence
             && let Some(pane) = self.shared.pane().filter(|_| self.shared.is_realized())
         {
+            // typed in this pane, so they give its question back as a sequence that breaks off here does
+            if self.keys.queued.iter().any(can_hand_back) && self.shared.hand_back_question(cx) {
+                self.keys.queued.clear();
+            }
             send(&self.shared, &pane, self.keys.queued.drain(..));
         }
         cx.notify();
