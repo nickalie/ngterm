@@ -220,6 +220,20 @@ pub enum MouseShiftCapture {
     Never,
 }
 
+impl MouseShiftCapture {
+    /// Whether the program gets the mouse with Shift held (Ghostty's `mouseShiftCapture`), `asked` being its last
+    /// XTSHIFTESCAPE request: it overrides `false` and `true`, never `always` and `never`.
+    #[must_use]
+    pub fn captures(self, asked: Option<bool>) -> bool {
+        match self {
+            Self::Never => false,
+            Self::Always => true,
+            Self::False => asked.unwrap_or(false),
+            Self::True => asked.unwrap_or(true),
+        }
+    }
+}
+
 bitflags! {
     /// `shell-integration-features`, in ghostty's field order.
     #[derive(Debug, Clone, Copy, PartialEq, Eq)]

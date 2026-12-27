@@ -1964,6 +1964,70 @@ fn mouse_capture_keeps_shift_when_the_config_sends_it_to_the_program(cx: &mut Te
     assert!(opened_links(&f).is_empty());
 }
 
+/// Ghostty's `mouseShiftCapture`: the config's four values against a program that asks nothing, `CSI > 0 s` or
+/// `CSI > 1 s`.
+#[gpui_kit::test]
+#[cfg_attr(windows, ignore = "drives its pane with a POSIX sh script")]
+fn a_shift_click_goes_where_the_config_and_the_programs_request_say(cx: &mut TestAppContext) {
+    for (request, captures) in [
+        (
+            "",
+            [("false", false), ("true", true), ("always", true), ("never", false)],
+        ),
+        (
+            "\\033[>0s",
+            [("false", false), ("true", false), ("always", true), ("never", false)],
+        ),
+        (
+            "\\033[>1s",
+            [("false", true), ("true", true), ("always", true), ("never", false)],
+        ),
+    ] {
+        let script = format!(
+            "stty raw -echo; printf '\\033[?1000h\\033[?1006h{request}ready\\r\\nhttps://example.com/p'; exec cat > mouse-input"
+        );
+        let mut f = fixture(cx, &script, config(""));
+        f.wait_painted("example.com/p");
+        let captured = f.dir.path().join("mouse-input");
+        let mut expected = Vec::new();
+        for (value, program) in captures {
+            let case = format!("{value} with {request:?}");
+            f.terminal.update(f.cx, |terminal, cx| {
+                terminal.set_config(config(&format!("mouse-shift-capture = {value}\n")), cx);
+            });
+            f.events.borrow_mut().clear();
+            f.click(
+                2,
+                1,
+                Modifiers {
+                    shift: true,
+                    ..Modifiers::default()
+                },
+            );
+            f.cx.simulate_mouse_move(Fixture::at(2, 1), None, CTRL_SHIFT);
+            let lit = f.view.read_with(f.cx, |view, _| view.hovered_link().is_some());
+            assert_eq!(lit, !program, "{case}: the link under Ctrl+Shift");
+            f.click(2, 1, CTRL_SHIFT);
+            f.cx.run_until_parked();
+            if program {
+                expected.extend_from_slice(b"\x1b[<4;3;2M\x1b[<4;3;2m\x1b[<20;3;2M\x1b[<20;3;2m");
+                assert!(opened_links(&f).is_empty(), "{case}");
+            } else {
+                assert_eq!(opened_links(&f), [open_url("https://example.com/p", false)], "{case}");
+            }
+        }
+        f.focus();
+        f.type_keys("x");
+        expected.push(b'x');
+        f.settle(|_| std::fs::read(&captured).is_ok_and(|bytes| bytes.ends_with(b"x")));
+        assert_eq!(
+            std::fs::read(captured).unwrap().escape_ascii().to_string(),
+            expected.escape_ascii().to_string(),
+            "{request:?}"
+        );
+    }
+}
+
 // the browser chord (upstream's ⌘⇧ link override, `GhosttySurfaceViewInputTests`)
 
 fn intent_of(browser: bool) -> ClickIntent {

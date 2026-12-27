@@ -2,7 +2,8 @@
 //! `scrollCallback`, `selectionScrollTick`), on the owner view only:
 //!
 //! - A program that turned mouse reporting on gets presses, releases and motion (Shift held keeps the mouse for
-//!   selecting unless `mouse-shift-capture` lets the program have Shift too); the selection then goes.
+//!   selecting unless `mouse-shift-capture` and the program's XTSHIFTESCAPE give the program Shift too); the
+//!   selection then goes.
 //!   Read-only mode (`toggle_readonly`) keeps the mouse from the program; `toggle_mouse_reporting` and
 //!   `mouse-reporting` decide whether it may have it (the config applied when the pane starts or the config changes,
 //!   the pane's current setting read on each event).
@@ -38,7 +39,7 @@ use gpui_kit::{
     MouseExitEvent, MouseMoveEvent, MouseUpEvent, Pixels, Point, ScrollDelta, ScrollEvent, Task, Window,
 };
 use ngterm_core::ghostty_config::binds::{Action, CopyFormat, Mods};
-use ngterm_core::ghostty_config::{MiddleClickAction, MouseShiftCapture, RightClickAction};
+use ngterm_core::ghostty_config::{MiddleClickAction, RightClickAction};
 use ngterm_core::keymap::SurfaceOwner;
 use ngterm_core::link_policy::{ClickIntent, ClickOrigin};
 use ngterm_term::{
@@ -218,17 +219,18 @@ impl TerminalView {
         (f32::from(offset.x) * scale, f32::from(offset.y) * scale)
     }
 
-    /// Whether the program may have Shift with the mouse (`mouse-shift-capture`).
-    fn shift_capture(&self) -> bool {
-        matches!(
-            self.shared.config().mouse.shift_capture,
-            MouseShiftCapture::True | MouseShiftCapture::Always
-        )
+    /// Whether the program may have Shift with the mouse (`mouse-shift-capture` and the program's own request).
+    fn shift_capture(&self, pane: &Pane) -> bool {
+        self.shared
+            .config()
+            .mouse
+            .shift_capture
+            .captures(pane.mouse_shift_capture())
     }
 
     /// Whether pointer events go to the program now, Shift's override considered.
     fn reporting(&self, pane: &Pane, mods: Mods) -> bool {
-        let shift_override = mods.contains(Mods::SHIFT) && !self.shift_capture();
+        let shift_override = mods.contains(Mods::SHIFT) && !self.shift_capture(pane);
         self.tracking(pane) && !shift_override
     }
 
@@ -268,7 +270,7 @@ impl TerminalView {
     /// Shift then only takes the mouse back.
     fn link_mods(&self, pane: &Pane, mods: Mods, cx: &App) -> Mods {
         let mods = self.chord_mods(pane, mods, cx);
-        if mods.contains(Mods::SHIFT) && !self.shift_capture() && self.tracking(pane) {
+        if mods.contains(Mods::SHIFT) && !self.shift_capture(pane) && self.tracking(pane) {
             mods - Mods::SHIFT
         } else {
             mods
@@ -333,7 +335,7 @@ impl TerminalView {
         // Shift-click extends the selection a single click made, past the repeat interval; the browser chord's Shift
         // does not
         let extends = self.pointer.link.is_none() && self.chord_mods(pane, held, cx).contains(Mods::SHIFT);
-        if index == 0 && extends && !self.shift_capture() && self.extends_selection(pane) {
+        if index == 0 && extends && !self.shift_capture(pane) && self.extends_selection(pane) {
             self.drag_selection(pane, (x, y), cx);
             return;
         }
@@ -562,7 +564,7 @@ impl TerminalView {
         };
         // read-only: the program never gets the mouse, which selects as it would without reporting
         let tracking = self.tracking(&pane);
-        let shift_override = self.pointer.mods.contains(Mods::SHIFT) && !self.shift_capture();
+        let shift_override = self.pointer.mods.contains(Mods::SHIFT) && !self.shift_capture(&pane);
         let inside = self.pointer.over;
         self.refresh_link(&pane, inside.then_some(position), cx);
         let button = self.pointer.held.iter().position(|held| *held).map(pane_button);
