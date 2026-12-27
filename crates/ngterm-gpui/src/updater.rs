@@ -393,14 +393,7 @@ fn sessions_probe(cx: &App) -> Option<impl FnOnce() -> Option<Obstacle> + Send +
     let endpoint = state.read(cx).core.live_endpoint()?;
     let build = StartOptions::new(&endpoint.executable).build;
     let client = Client::new(&endpoint.socket_directory).with_timeout(SESSIONS_TIMEOUT);
-    Some(move || {
-        handover::obstacle(
-            &client,
-            build.as_deref(),
-            release.protocol,
-            release.libghostty_vt.as_deref(),
-        )
-    })
+    Some(move || handover::obstacle(&client, build.as_deref(), release.protocol))
 }
 
 /// [`sessions_probe`] while an update is ready.
@@ -2055,7 +2048,8 @@ mod tests {
         assert!(fixture.stages().is_empty());
     }
 
-    /// A session server in the test process with one live session, as the app's live endpoint: the core to show it to.
+    /// A session server in the test process with one live session that runs a full-screen program, as the app's live
+    /// endpoint: the core to show it to.
     #[cfg(target_os = "linux")]
     struct LiveServer {
         _root: tempfile::TempDir,
@@ -2066,7 +2060,17 @@ mod tests {
 
     #[cfg(target_os = "linux")]
     impl LiveServer {
+        /// A server that takes handoff requests.
         fn start() -> Self {
+            Self::with(ngterm_session::server::handoff::Support::Supported)
+        }
+
+        /// A server that cannot hand its sessions over.
+        fn keeping() -> Self {
+            Self::with(ngterm_session::server::handoff::Support::Refused("a test".to_owned()))
+        }
+
+        fn with(handoff: ngterm_session::server::handoff::Support) -> Self {
             use ngterm_session::protocol::{AttachRequest, GridSize, ReplyMetadata, SessionSpec};
             use ngterm_session::server::{ServerConfig, lifecycle::Graces, run};
             let root = tempfile::Builder::new().prefix("agup-").tempdir_in("/tmp").unwrap();
@@ -2077,6 +2081,7 @@ mod tests {
                     startup: Duration::from_secs(20),
                     idle: Duration::from_millis(100),
                 },
+                handoff,
                 ..ServerConfig::default()
             };
             let serving = directory.clone();
@@ -2185,21 +2190,13 @@ mod tests {
     #[gpui_kit::test]
     #[cfg(target_os = "linux")]
     fn an_update_that_would_end_live_sessions_says_so_and_installs_only_from_its_alert(cx: &mut TestAppContext) {
-        let server = LiveServer::start();
-        let (fixture, _state, cx) = ready_beside_a_session(
-            "# session-protocol: 999\n# libghostty-vt: other\n",
-            &server.directory,
-            cx,
-        );
+        let server = LiveServer::keeping();
+        let (fixture, _state, cx) = ready_beside_a_session("# session-protocol: 999\n", &server.directory, cx);
         cx.update(press_button);
         cx.run_until_parked();
         let alert = front(cx).expect("the press asks first");
         assert_eq!(alert.heading.as_str(), "Update ends live sessions");
-        assert!(
-            alert.body.contains("one of them runs a full-screen program"),
-            "{}",
-            alert.body
-        );
+        assert!(alert.body.contains("cannot hand them over"), "{}", alert.body);
         assert_eq!(labels(&alert), ["Later", "Install Update", "Release Notes"]);
         press(cx, "Later");
         assert_eq!(fixture.stages().len(), 1, "the update still waits");
@@ -2232,7 +2229,7 @@ mod tests {
     #[gpui_kit::test]
     #[cfg(target_os = "linux")]
     fn the_alert_of_an_update_that_ends_live_sessions_still_installs_it(cx: &mut TestAppContext) {
-        let server = LiveServer::start();
+        let server = LiveServer::keeping();
         let (fixture, _state, cx) = ready_beside_a_session("", &server.directory, cx);
         std::fs::remove_dir_all(fixture.root()).unwrap();
         cx.update(show_status);
@@ -2248,9 +2245,10 @@ mod tests {
     #[gpui_kit::test]
     #[cfg(target_os = "linux")]
     fn an_update_that_the_live_sessions_continue_in_reads_as_before(cx: &mut TestAppContext) {
+        // another protocol and another libghostty-vt: the full-screen program crosses
         let server = LiveServer::start();
-        let facts = format!("# session-protocol: {}\n", ngterm_session::protocol::PROTOCOL_VERSION);
-        let (_fixture, _state, cx) = ready_beside_a_session(&facts, &server.directory, cx);
+        let facts = "# session-protocol: 999\n# libghostty-vt: other\n";
+        let (_fixture, _state, cx) = ready_beside_a_session(facts, &server.directory, cx);
         cx.update(show_status);
         cx.run_until_parked();
         assert_eq!(front(cx).expect("the status is up").heading.as_str(), "Update ready");

@@ -20,21 +20,27 @@
 //! in a process of its own) disconnects nobody by asking. Settled with Codex (the run's
 //! `discussions/task-25-handoff-retry-across-processes`).
 //!
+//! The cause of a failure can go away, and the server does not forget it. Thus an app that starts, and finds the
+//! failure remembered and no client attached, asks one more time ([`crate::client::Client::update`]). It asks for the
+//! same build under a name of its own ([`asked_again`]). A server of any release takes that name as another build and
+//! runs the handoff, and the replacement reads the build from it ([`Manifest::check`]).
+//!
 //! # The steps
 //!
 //! The old server (the exporter):
 //!
-//! 1. fences the api and attach connections (the server's operation lock, taken exclusively, and a new connection
-//!    generation, so no operation decoded before it runs after it), disconnects them, and drops new ones until the
-//!    handoff ends (their clients retry, and find whichever server serves then);
+//! 1. drops new connections until the handoff ends (their clients retry, and find whichever server serves then), and
+//!    makes sure that each pane has a cut now ([`Pane::can_cut`]);
 //! 2. binds a private channel (an owner-only endpoint under the namespace directory, `handoff-<pid>`) and starts the
 //!    replacement detached, as `ngterm-session server <namespace> --handoff-import <channel> <token>`;
 //! 3. accepts the replacement on the channel, checks its pid where the OS tells it and its token, and reads its
-//!    identity: build, protocol and libghostty-vt pin ([`Identity`]);
-//! 4. cuts every pane ([`Pane::freeze`], [`Pane::quiesce`], [`Pane::cut`]; a pane whose program is ending is left
-//!    out): the terminal goes as libghostty-vt's binary snapshot when both pins are equal, else as the formatter's VT
-//!    restoration ([`VtEncoding`]; a pane the formatter cannot carry fails the handoff, and the client offers the
-//!    reset);
+//!    identity: build, protocol and the libghostty-vt pins whose snapshots it reads ([`Identity`]). A replacement of
+//!    another build or protocol fails the handoff here. A failure up to this step disconnects nobody;
+//! 4. fences the api and attach connections (the server's operation lock, taken exclusively, and a new connection
+//!    generation, so no operation decoded before it runs after it) and disconnects them. Then it cuts every pane
+//!    ([`Pane::freeze`], [`Pane::quiesce`], [`Pane::cut`]; a pane whose program is ending is left out): the terminal
+//!    goes as libghostty-vt's binary snapshot when the replacement reads this server's pin, else as the formatter's VT
+//!    restoration ([`VtEncoding`]). The two carry the primary and the alternate screen;
 //! 5. sends the manifest ([`Manifest`], one JSON line) and each pane's terminal and replies as raw bytes after it;
 //!    the replacement answers `validated` once it checked the manifest against itself;
 //! 6. passes the endpoint and the PTYs (`unix.rs`: the listening socket, the locked lock file and the masters by
@@ -63,9 +69,16 @@
 //!
 //! Lost in a handoff, by design: the attached clients' streams (they reattach, from a snapshot) and their reply
 //! ownership; a clipboard read waiting for an answer (denied); the Kitty answers a barrier waited for (it ends
-//! empty). Equal-pin binary snapshots retain Kitty graphics. Across a pin change, the formatter loses images,
-//! placements and the saved cursor; neither encoding carries glyph glossary registrations. Reattaching clients also
-//! use formatter snapshots; see `pane/handoff.rs`.
+//! empty). Binary snapshots retain Kitty graphics. The formatter loses images, placements and a cursor the program
+//! saved (but not the cursor an alternate screen returns to); neither encoding carries glyph glossary registrations.
+//! Reattaching clients also use formatter snapshots; see `pane/handoff.rs`.
+//!
+//! # A server of a release up to v0.2.18
+//!
+//! Its code is fixed. It sends binary snapshots only to a replacement that reports its own pin, and refuses a session
+//! on its alternate screen otherwise, which keeps all sessions with it. Those from v0.2.4 on have one pin
+//! ([`RELEASED_PIN`]), and this libghostty-vt reads their snapshots. Thus a replacement reports that pin as its
+//! `pin`, and the pins it reads as `reads`, which only a later server looks at.
 
 #[cfg(unix)]
 mod unix;
@@ -123,6 +136,13 @@ const MAX_LINE: usize = 16 * 1024 * 1024;
 /// The most bytes one pane's terminal and replies take on the channel.
 const MAX_PANE_PAYLOAD: u64 = 1024 * 1024 * 1024;
 
+/// The libghostty-vt pin of the releases v0.2.4 to v0.2.18 ([`vt::PIN`]'s form).
+pub const RELEASED_PIN: &str = "83fb95624b0439ee660c2679b43b38c8b63769cd c7506eb587822f2d";
+
+/// The pins whose binary snapshots this build reads. The snapshot format gives no guarantee across pins, so each other
+/// pin here has a snapshot of its own in `testdata`, which the tests of `pane/handoff.rs` read.
+pub const READS: [&str; 2] = [vt::PIN, RELEASED_PIN];
+
 /// What a replacement that refuses the manifest answers in place of `validated`, followed by its reason.
 const REFUSED: &str = "refused: ";
 
@@ -150,12 +170,12 @@ impl Support {
 #[serde(rename_all = "snake_case")]
 pub enum VtEncoding {
     /// libghostty-vt's binary snapshot: screens, history, modes, unfinished sequence and Kitty graphics (including
-    /// chunked loads). Both servers must run the same libghostty-vt pin ([`vt::PIN`]); format version 1 has no
+    /// chunked loads). The replacement must read the source's libghostty-vt pin ([`READS`]); format version 1 has no
     /// cross-revision compatibility guarantee. Glyph glossary registrations are not carried.
     Binary,
-    /// The formatter's VT restoration with its extras and the unfinished sequence (the attach snapshot), replayed into
-    /// a fresh terminal: across a pin change, for a session on its primary screen. Neither the saved cursor nor Kitty
-    /// images pass.
+    /// The formatter's VT restoration with its extras and the unfinished sequence
+    /// ([`super::snapshot::capture_screens`]), replayed into a fresh terminal: across a pin change, both screens.
+    /// Neither a cursor the program saved nor Kitty images pass.
     Formatter,
 }
 
@@ -199,9 +219,12 @@ pub struct Manifest {
 pub struct Identity {
     pub build: String,
     pub protocol: u32,
-    /// Its libghostty-vt pin ([`vt::PIN`]).
+    /// The pin a server without `reads` compares with its own: [`RELEASED_PIN`] (module docs).
     pub pin: String,
     pub pid: u32,
+    /// The pins whose binary snapshots it reads ([`READS`]); empty from a build that knows only `pin`.
+    #[serde(default)]
+    pub reads: Vec<String>,
 }
 
 impl Identity {
@@ -211,15 +234,26 @@ impl Identity {
         Self {
             build: build.to_owned(),
             protocol: PROTOCOL_VERSION,
-            pin: vt::PIN.to_owned(),
+            pin: RELEASED_PIN.to_owned(),
             pid: std::process::id(),
+            reads: READS.map(str::to_owned).to_vec(),
+        }
+    }
+
+    /// Whether it reads the binary snapshots of libghostty-vt `pin`.
+    #[must_use]
+    pub fn reads(&self, pin: &str) -> bool {
+        if self.reads.is_empty() {
+            self.pin == pin
+        } else {
+            self.reads.iter().any(|read| read == pin)
         }
     }
 }
 
 impl Manifest {
     /// Whether the replacement `identity` takes this manifest: the version it reads, and the build and protocol the
-    /// request expected, and a binary snapshot only from its own pin.
+    /// request expected ([`asked_build`]), and a binary snapshot only of a pin it reads.
     ///
     /// # Errors
     ///
@@ -237,26 +271,45 @@ impl Manifest {
                 self.expected_protocol, identity.protocol
             ));
         }
-        if self.expected_build != identity.build {
+        if asked_build(&self.expected_build) != identity.build {
             return Err(format!(
                 "the handoff expected build {:?}, the replacement is {:?}",
                 self.expected_build, identity.build
             ));
         }
-        if self.panes.iter().any(|pane| pane.vt == VtEncoding::Binary) && self.source_pin != identity.pin {
+        if self.panes.iter().any(|pane| pane.vt == VtEncoding::Binary) && !identity.reads(&self.source_pin) {
             return Err(format!(
                 "binary terminal snapshots of libghostty-vt {} cannot be read by libghostty-vt {}",
-                self.source_pin, identity.pin
+                self.source_pin,
+                vt::PIN
             ));
         }
         Ok(())
     }
 }
 
-/// The encoding a source of pin `ours` sends to a replacement of pin `theirs`.
+/// What stands between a build and the mark of one more request for it ([`asked_again`]).
+const AGAIN: &str = " again ";
+
+/// The name to ask for the handoff to `build` under one more time, which no request had before (module docs).
 #[must_use]
-pub fn encoding_for(ours: &str, theirs: &str) -> VtEncoding {
-    if ours == theirs {
+pub fn asked_again(build: &str) -> String {
+    format!("{build}{AGAIN}{}", uuid::Uuid::new_v4().simple())
+}
+
+/// The build a request asked for as `expected` ([`asked_again`]).
+#[must_use]
+pub fn asked_build(expected: &str) -> &str {
+    expected
+        .rsplit_once(AGAIN)
+        .filter(|(_, mark)| uuid::Uuid::try_parse(mark).is_ok())
+        .map_or(expected, |(build, _)| build)
+}
+
+/// The encoding a source of pin `ours` sends to the replacement `theirs`.
+#[must_use]
+pub fn encoding_for(ours: &str, theirs: &Identity) -> VtEncoding {
+    if theirs.reads(ours) {
         VtEncoding::Binary
     } else {
         VtEncoding::Formatter
@@ -357,21 +410,26 @@ struct Exporter<'a> {
 impl Exporter<'_> {
     fn run(&mut self) -> Result<(), String> {
         let shared = self.shared;
-        let _fence = shared.fence();
-        wait_for_detach(&shared.panes.all(), self.step(DETACH_WAIT)?);
+        for pane in shared.panes.all() {
+            pane.can_cut()?;
+        }
         let stream = self.connect_replacement()?;
         let identity: Identity = read_json(&stream, self.step(STEP_TIMEOUT)?, "the replacement's identity")?;
-        let encoding = encoding_for(vt::PIN, &identity.pin);
-        let cuts = self.cut_panes(encoding)?;
-        let manifest = Manifest {
+        let mut manifest = Manifest {
             version: HANDOFF_VERSION,
             source_build: shared.identity.build.clone(),
             source_protocol: PROTOCOL_VERSION,
-            source_pin: vt::PIN.to_owned(),
+            source_pin: shared.pin.clone(),
             expected_build: self.request.expected_build.clone(),
             expected_protocol: self.request.expected_protocol,
-            panes: cuts.iter().map(|cut| cut.state.clone()).collect(),
+            panes: Vec::new(),
         };
+        manifest.check(&identity)?;
+        // nothing before this line disconnected a client
+        let _fence = shared.fence();
+        wait_for_detach(&shared.panes.all(), self.step(DETACH_WAIT)?);
+        let cuts = self.cut_panes(encoding_for(&shared.pin, &identity))?;
+        manifest.panes = cuts.iter().map(|cut| cut.state.clone()).collect();
         self.sending(&stream, || send_manifest(&stream, &manifest, &cuts))?;
         expect(&stream, "validated", self.step(STEP_TIMEOUT)?)?;
         let listener = shared
@@ -807,12 +865,14 @@ mod tests {
         }
     }
 
+    /// A replacement's identity from before it named the pins it reads.
     fn identity(pin: &str) -> Identity {
         Identity {
             build: "new".to_owned(),
             protocol: PROTOCOL_VERSION,
             pin: pin.to_owned(),
             pid: 9,
+            reads: Vec::new(),
         }
     }
 
@@ -837,10 +897,10 @@ mod tests {
         let binary = manifest(vec![pane("a", VtEncoding::Binary)]);
         assert_eq!(binary.check(&identity("rev a")), Ok(()));
         let pin = binary.check(&identity("rev b")).unwrap_err();
-        assert!(
-            pin.contains("libghostty-vt rev a cannot be read by libghostty-vt rev b"),
-            "{pin}"
-        );
+        assert!(pin.contains("libghostty-vt rev a cannot be read by"), "{pin}");
+        let mut reading = identity("rev b");
+        reading.reads = vec!["rev b".to_owned(), "rev a".to_owned()];
+        assert_eq!(binary.check(&reading), Ok(()));
         // the formatter crosses pins
         let formatter = manifest(vec![pane("a", VtEncoding::Formatter)]);
         assert_eq!(formatter.check(&identity("rev b")), Ok(()));
@@ -861,10 +921,48 @@ mod tests {
     }
 
     #[test]
-    fn the_binary_snapshot_goes_only_between_equal_pins() {
-        assert_eq!(encoding_for("rev a", "rev a"), VtEncoding::Binary);
-        assert_eq!(encoding_for("rev a", "rev b"), VtEncoding::Formatter);
-        assert_eq!(encoding_for(vt::PIN, vt::PIN), VtEncoding::Binary);
+    fn the_binary_snapshot_goes_only_to_a_replacement_that_reads_its_pin() {
+        assert_eq!(encoding_for("rev a", &identity("rev a")), VtEncoding::Binary);
+        assert_eq!(encoding_for("rev a", &identity("rev b")), VtEncoding::Formatter);
+        // a replacement of this build reads its own snapshots and a release's, and no other's
+        let ours = Identity::of_this_process("new");
+        assert_eq!(encoding_for(vt::PIN, &ours), VtEncoding::Binary);
+        assert_eq!(encoding_for(RELEASED_PIN, &ours), VtEncoding::Binary);
+        assert_eq!(encoding_for("rev a", &ours), VtEncoding::Formatter);
+    }
+
+    /// A server of a release up to v0.2.18 compares `pin` alone, and reads no other field.
+    #[test]
+    fn a_released_server_finds_its_own_pin_in_the_replacements_identity() {
+        let line = serde_json::to_value(Identity::of_this_process("new")).unwrap();
+        assert_eq!(line["pin"], "83fb95624b0439ee660c2679b43b38c8b63769cd c7506eb587822f2d");
+        assert_eq!(line["build"], "new");
+        // and what such a release says of itself, as a replacement for this build, is read
+        let mut older = line;
+        older.as_object_mut().unwrap().remove("reads");
+        let older: Identity = serde_json::from_value(older).unwrap();
+        assert_eq!(encoding_for(RELEASED_PIN, &older), VtEncoding::Binary);
+        assert_eq!(encoding_for(vt::PIN, &older), VtEncoding::Formatter);
+    }
+
+    #[test]
+    fn a_build_asked_for_again_has_a_new_name_each_time_and_is_the_same_build() {
+        let build = "ngterm-session 0.2.19 protocol 7 commit abc";
+        let (first, second) = (asked_again(build), asked_again(build));
+        assert_ne!(first, second);
+        for asked in [build, &first, &second] {
+            assert_eq!(asked_build(asked), build);
+            let sent = Manifest {
+                expected_build: asked.to_owned(),
+                ..manifest(vec![pane("a", VtEncoding::Formatter)])
+            };
+            let mut replacement = identity("rev b");
+            replacement.build = build.to_owned();
+            assert_eq!(sent.check(&replacement), Ok(()));
+            replacement.build = "another".to_owned();
+            assert!(sent.check(&replacement).is_err());
+        }
+        assert_eq!(asked_build("built again today"), "built again today");
     }
 
     #[test]

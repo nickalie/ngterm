@@ -80,6 +80,10 @@ const MIN_WAIT: Duration = Duration::from_millis(10);
 /// server reads what a client writes at once, so a write held longer is one a stuck server no longer reads.
 pub const DETACH_WAIT: Duration = Duration::from_secs(1);
 
+/// How long a server takes at most to answer with a handoff failure it remembers. A failure that took longer is a new
+/// one, which [`Client::update`] does not repeat.
+const REMEMBERED: Duration = Duration::from_secs(1);
+
 /// How often [`AttachWriter::detach`] looks whether the write in progress is done.
 const DETACH_POLL: Duration = Duration::from_millis(5);
 
@@ -258,6 +262,10 @@ impl Client {
     /// of the expected build, or `options` expects none; else how the handoff went
     /// ([`HandoffAttempt::Failed`]: the old server kept its sessions, predating the build).
     ///
+    /// A server remembers a handoff it failed and answers with that failure at once, but the cause can be gone since.
+    /// Thus one that answers so, and has no client attached whom a new failure could disconnect, is asked one more
+    /// time ([`StartOptions::again`]).
+    ///
     /// # Errors
     ///
     /// Connecting failed, or the server refused the protocol and could not hand over ([`StartError::HandoffFailed`]).
@@ -274,8 +282,31 @@ impl Client {
                 if error.code == ErrorCode::ProtocolMismatch && welcome.build != build => {}
             Err(error) => return Err(error),
         }
-        let connected = spawn::connect_or_start(&self.endpoint, &self.hello(Role::Api), options)?;
-        Ok(connected.handoff)
+        let hand_over = |options: &StartOptions| {
+            spawn::connect_or_start(&self.endpoint, &self.hello(Role::Api), options).map(|connected| connected.handoff)
+        };
+        let asked = Instant::now();
+        let first = hand_over(options);
+        let failed = matches!(
+            first,
+            Ok(Some(HandoffAttempt::Failed { .. })) | Err(StartError::HandoffFailed { .. })
+        );
+        if failed && asked.elapsed() < REMEMBERED && self.nobody_attached() {
+            tracing::info!("the live session server is asked again for a handoff that failed before");
+            return Ok(hand_over(&StartOptions {
+                again: true,
+                ..options.clone()
+            })?);
+        }
+        Ok(first?)
+    }
+
+    /// Whether the namespace's server lists its sessions and none has a client.
+    fn nobody_attached(&self) -> bool {
+        matches!(
+            self.call(ApiRequest::List),
+            Ok(Some(ApiResponse::Sessions(sessions))) if sessions.iter().all(|session| session.clients == 0)
+        )
     }
 
     /// The old name the namespace's server holds the app's daemon `name` under when it lists that and not `name`

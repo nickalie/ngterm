@@ -42,6 +42,7 @@ use ngterm_host::SessionHost as _;
 use ngterm_session::build_id::Staged;
 use ngterm_session::client::Client;
 use ngterm_session::protocol::{AttachRequest, GridSize, ReplyMetadata, SessionSpec};
+use ngterm_session::server::handoff::channel;
 use ngterm_session::server::spawn::{HandoffAttempt, StartOptions};
 use serde_json::{Value, json};
 use support::live::{Sessions, call, eventually, find, ghostty_resources, session_executable, session_host};
@@ -685,12 +686,10 @@ fn a_reset_after_a_failed_handoff_moves_the_row_to_the_new_build() -> TestResult
     let sid = live_session(&sandbox, "first.log")?;
     let before = running_row(&sandbox, &sid)?;
     quit(&mut sandbox, first, "first.log")?;
-    // the server answers the app's own request for this build with the failure of this one
-    let unstartable = StartOptions {
-        executable: sandbox.path("no-such-ngterm-session"),
-        ..StartOptions::new(&build_b)
-    };
-    let failed = Client::new(&sessions.dir).update(&unstartable)?;
+    // a file where the server makes its handoff channel: each handoff fails, the one the app asks for again too
+    let pid = server(&sessions.dir).ok_or("no server runs")?.1;
+    std::fs::write(channel(Path::new(&sessions.dir), pid), b"")?;
+    let failed = Client::new(&sessions.dir).update(&StartOptions::new(&build_b))?;
     assert!(matches!(failed, Some(HandoffAttempt::Failed { .. })), "{failed:?}");
     // the build record holds whole seconds: the session predates the launch by one
     std::thread::sleep(Duration::from_secs(1));

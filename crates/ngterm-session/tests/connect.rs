@@ -246,6 +246,7 @@ fn expecting_new(executable: &Path, timeout: Duration) -> StartOptions {
         handoff_timeout: PATIENCE,
         login: None,
         launchd: false,
+        again: false,
     }
 }
 
@@ -618,6 +619,7 @@ fn a_server_that_exits_before_it_is_ready_fails_the_start_or_is_started_again() 
         handoff_timeout: PATIENCE,
         login: None,
         launchd: false,
+        again: false,
     };
     let failing = script_executable(root.path(), "exit 1")?;
     let found = connect_or_start(&endpoint, &hello(Role::Api), &options(failing, PATIENCE));
@@ -669,6 +671,7 @@ fn a_server_started_here_that_is_not_detached_is_stopped() -> TestResult {
         handoff_timeout: PATIENCE,
         login: None,
         launchd: false,
+        again: false,
     };
     let starting = {
         let endpoint = endpoint.clone();

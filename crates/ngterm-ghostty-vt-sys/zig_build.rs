@@ -124,11 +124,11 @@ impl Stamp {
 }
 
 /// The library's pin as two builds compare it to tell whether their libghostty-vt is the same code (the session
-/// server's update handoff passes a terminal as the binary snapshot only between equal pins, `snapshot.h` promising
-/// no compatibility across revisions): `LIBGHOSTTY_VT_REV` from `pins_env` (`build/pins.env`), then the FNV-1a 64 of
-/// the stamp's `patch=` lines (each patch's name and sha256, in order), as 16 lower-case hex digits. No version string
-/// names a revision (the stamp's `version-string`, Ghostty's app version from `build.zig.zon` such as `1.4.0`, nor
-/// the library's own `0.1.0-dev` in `build.zig`), so neither can tell two pins apart.
+/// server's update handoff passes a terminal as the binary snapshot only to a server that reads the pin, `snapshot.h`
+/// promising no compatibility across revisions): `LIBGHOSTTY_VT_REV` from `pins_env` (`build/pins.env`), then the
+/// FNV-1a 64 of the stamp's `patch=` lines (each patch's name and sha256, in order), as 16 lower-case hex digits. No
+/// version string names a revision (the stamp's `version-string`, Ghostty's app version from `build.zig.zon` such as
+/// `1.4.0`, nor the library's own `0.1.0-dev` in `build.zig`), so neither can tell two pins apart.
 ///
 /// # Errors
 ///

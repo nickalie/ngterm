@@ -152,16 +152,12 @@ def session_facts():
     """Comment lines, which `sha256sum --check` and the updaters before them skip."""
     source = (REPO / "crates/ngterm-session/src/protocol.rs").read_text(encoding="utf-8")
     protocol = re.search(r"^pub const PROTOCOL_VERSION: u32 = (\d+);$", source, re.MULTILINE)
-    pins = (REPO / "build/pins.env").read_text(encoding="utf-8")
-    revision = re.search(r'^LIBGHOSTTY_VT_REV="([0-9a-f]+)"$', pins, re.MULTILINE)
-    if not protocol or not revision:
-        raise ArtifactError("no PROTOCOL_VERSION or no LIBGHOSTTY_VT_REV in the source")
-    # `ngterm_ghostty_vt_sys::PIN` (zig_build.rs): the revision, and an FNV-1a hash of the patches' stamp lines
-    patches = 14695981039346656037
-    for patch in sorted((REPO / "build/patches/ghostty-vt").glob("*.patch")):
-        for byte in f"patch={patch.name} {sha256(patch)}\n".encode():
-            patches = ((patches ^ byte) * 1099511628211) % 2**64
-    return f"# session-protocol: {protocol[1]}\n# libghostty-vt: {revision[1]} {patches:016x}\n"
+    # the apps v0.2.17 and v0.2.18 read this line: the pin that a new server reports to their servers
+    handoff = (REPO / "crates/ngterm-session/src/server/handoff/mod.rs").read_text(encoding="utf-8")
+    pin = re.search(r'^pub const RELEASED_PIN: &str = "([0-9a-f]{40} [0-9a-f]{16})";$', handoff, re.MULTILINE)
+    if not protocol or not pin:
+        raise ArtifactError("no PROTOCOL_VERSION or no RELEASED_PIN in the source")
+    return f"# session-protocol: {protocol[1]}\n# libghostty-vt: {pin[1]}\n"
 
 
 def sums(directory, manifests):

@@ -328,7 +328,8 @@ normal quit save and reopen ngterm. Ready updates also install on an ordinary qu
 Live sessions reconnect; other shells close and follow the configured restore
 mode. If the live sessions cannot continue in the release, its alert says so and why, the titlebar button opens that
 alert, and an ordinary quit does not install it (`crates/ngterm-session/src/handover.rs`). The release states its
-session protocol and libghostty-vt pin in comment lines of `SHA256SUMS` (`scripts/release-artifacts.py session-facts`).
+session protocol in a comment line of `SHA256SUMS` (`scripts/release-artifacts.py session-facts`). The line with a
+libghostty-vt pin is for the apps v0.2.17 and v0.2.18. It names the pin that a new server reports to their servers.
 A failed archive replacement restores the previous installation. Windows MSI updates use Windows Installer without
 forcing other ngterm processes to close; busy files can require closing those processes and retrying.
 Interrupted downloads are cleaned up on a later launch or check. Backups needed for recovery are retained.
@@ -1071,7 +1072,7 @@ render-state image API. What the library gives the app: Kitty
 placements, placeholders included, are drawn from that render-state API; animations run on the library's
 `ghostty_kitty_graphics_animation_tick`; the session server cuts its Kitty reply barriers at `vt_write_until`
 boundaries, and cancelled or aborted APCs leave none; binary terminal snapshots carry Kitty images, placements and
-pixels, so an update handoff between builds of the same pin keeps them (the session server still loads no
+pixels, so an update handoff by snapshot keeps them (the session server still loads no
 file/temp/shm media); and the Kitty clipboard protocol (OSC 5522) runs at full fidelity
 ([The selection clipboard](#the-selection-clipboard), [Live sessions](#live-sessions)).
 `LIBGHOSTTY_VT_*` is the one Ghostty pin (the source archive's sha256 and the theme package's included). It follows
@@ -1523,9 +1524,15 @@ panes keep a PTY of their own, and an instance with live sessions off starts no 
   carry no such file, because an install keeps no modification time to the nanosecond. Thus a release's id comes
   from its build, and an update from any earlier release hands the sessions over. The programs keep running
   with their terminals: the PTYs pass to the new server (descriptors on Linux and macOS; on Windows the ConPTY handles,
-  only on the Windows builds the handoff was proven on). A failed handoff rolls back, the sessions stay with the old
-  server, and the app offers the Live sessions reset. When that server holds no session, as after the reset, the next
-  start retires it, so the panes start on a server of the new build.
+  only on the Windows builds the handoff was proven on). A session with a full-screen program crosses with its two
+  screens. A failed handoff rolls back, the sessions stay with the old server, and the app offers the Live sessions
+  reset. When that server holds no session, as after the reset, the next start retires it, so the panes start on a
+  server of the new build.
+- A new try of a failed handoff: the server remembers the failure for its lifetime and answers each later request for
+  that build with it. Thus the panes that ask disconnect nobody. When the app starts and no session has a client, it
+  asks one more time (`Client::update`), because the cause can be gone. The request names the build with a mark of its
+  own, so a server of any release runs it. A replacement that does not start, or that is of another build, fails the
+  handoff before a client is disconnected.
 - A refused attach: a server of another protocol that keeps its sessions refuses the panes of the new build. Their
   programs run on, so the rows stay. Each pane shows the reason, takes no input, and tries again (after 2 s, then at
   longer intervals up to 30 s) until it attaches. The same applies to a server that does not answer, and to one that
@@ -1562,8 +1569,17 @@ panes keep a PTY of their own, and an instance with live sessions off starts no 
   bridge). A bump that changes the list or the kill request raises `LIST_AND_KILL_SINCE` too. API and attach
   connections need the exact version and refuse any other with `protocol_mismatch`, so a viewer or `ngterm-session
   attach` of another build upgrades to the server's; a control connection is taken at any version, which is how a new
-  build asks an older server for the handoff. The handoff sends binary terminal snapshots only between equal
-  libghostty-vt pins, else the formatter's VT replay.
+  build asks an older server for the handoff.
+- Terminals across a pin change: the handoff sends libghostty-vt's binary snapshot when the new server reads the pin of
+  the old one (`READS` in `crates/ngterm-session/src/server/handoff/mod.rs`), else the formatter's VT replay. The replay
+  has the two screens, the modes and the cursor. It does not have the images, a cursor that the program saved with
+  `ESC 7`, or the cursor shape. The snapshot format has no guarantee across pins. For each other pin in `READS`, a
+  snapshot from a server of that pin is in `crates/ngterm-session/testdata/handoff`, and a test reads it.
+- An update from v0.2.4 to v0.2.18: the code of these servers cannot change. They send a binary snapshot only to a
+  server that reports their own pin, and they refuse the replay of a full-screen program. All of them have one pin, and
+  this build reads their snapshots. Thus a new server reports that pin to them (`RELEASED_PIN`), and all sessions cross.
+  When a pin bump makes that snapshot unreadable, remove the pin from `READS` and report `PIN`, in
+  `scripts/release-artifacts.py session-facts` too.
 - Across the rename: a server from before the build took the name ngterm runs as `agterm-session`, its sessions named
   `agterm-<id>`; the handoff to `ngterm-session` renames them `ngterm-<id>`, so the panes find them. Their programs
   keep the environment they started with (`AGTERM_*`), and the shells among them keep reporting agent status

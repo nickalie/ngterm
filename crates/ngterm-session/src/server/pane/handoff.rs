@@ -4,7 +4,7 @@
 //! herdr: `src/pane.rs` (`begin_handoff`, `duplicate_handoff_fd`, `handoff_runtime_state`, `preserve_for_handoff`,
 //! `from_handoff_fd`, `assume_handoff_ownership`) and `src/handoff_runtime.rs` (`HandoffRuntimeState`) at `HERDR_REV`
 //! (`build/pins.env`), licensed under the Apache License 2.0, modified: the terminal passes (libghostty-vt's binary
-//! snapshot, or its formatter's VT restoration where the two servers' libghostty-vt differ; what neither carries is
+//! snapshot, or its formatter's VT restoration where the new server cannot read that snapshot; what neither carries is
 //! below) in place of herdr's 8 KiB of history seeded into a fresh terminal; the replies not yet written pass too;
 //! the cut is a freeze acknowledged by the replies' helper and fenced from the child's waiter; agent state, titles and
 //! input state are herdr's own and not here.
@@ -21,9 +21,10 @@
 //! 3. [`Pane::cut`]: a waiting clipboard read is denied and the Kitty barriers end, then the terminal's state, the
 //!    output offset, the revision and the replies ready to be written are taken, all under the pane's lock.
 //!
-//! Equal-pin binary snapshots retain Kitty images, placements and unfinished chunked loads. Across a pin change,
-//! the formatter carries neither Kitty graphics nor the saved cursor: a later placement by image id fails, and a
-//! restore (`ESC 8`) uses the default cursor until the program moves it. Attach/resync also use the formatter, so
+//! Both encodings carry the primary and the alternate screen. Binary snapshots retain Kitty images, placements and
+//! unfinished chunked loads. The formatter carries neither Kitty graphics nor a cursor the program saved: a later
+//! placement by image id fails, and a restore (`ESC 8`) uses the default cursor until the program moves it. It carries
+//! the cursor an alternate screen returns to (`CSI ?1049l`). Attach/resync also use the formatter, so
 //! reattaching viewers still lose images even when the server retained them through a binary handoff. Neither
 //! encoding carries glyph glossary registrations at this pin.
 //!
@@ -186,6 +187,22 @@ impl Pane {
         true
     }
 
+    /// Whether the terminal can be cut now, asked before a handoff disconnects a client.
+    ///
+    /// # Errors
+    ///
+    /// The terminal stands inside a sequence longer than it tracks, until that sequence ends.
+    pub(crate) fn can_cut(&self) -> Result<(), String> {
+        if snapshot::cut_available(&self.core.lock().terminal) {
+            return Ok(());
+        }
+        Err(format!(
+            "the live session {:?}: {}",
+            self.name,
+            snapshot::SnapshotError::Unavailable
+        ))
+    }
+
     /// Undo [`Pane::freeze`]: the helper writes what is ready, the waiter publishes an end it saw.
     pub(crate) fn thaw(&self) {
         self.core.lock().hold.frozen = false;
@@ -217,8 +234,7 @@ impl Pane {
     ///
     /// # Errors
     ///
-    /// The terminal could not be encoded: a formatter snapshot of a session on its alternate screen (it would lose
-    /// the primary screen), or one without a cut, or a binary snapshot the library refused.
+    /// The terminal could not be encoded: it has no cut now ([`Pane::can_cut`]), or the library refused.
     pub(crate) fn cut(&self, encoding: VtEncoding) -> Result<Cut, String> {
         let mut state = self.core.lock();
         state.settle_for_handoff();
@@ -229,14 +245,7 @@ impl Pane {
                     self.name
                 )
             })?,
-            VtEncoding::Formatter if state.terminal.alternate_screen() => {
-                return Err(format!(
-                    "the live session {:?} shows its alternate screen, whose primary screen the formatter cannot carry \
-                     to a server of another libghostty-vt",
-                    self.name
-                ));
-            }
-            VtEncoding::Formatter => super::capture(&mut state, snapshot::Kind::Attach)
+            VtEncoding::Formatter => snapshot::capture_screens(&mut state.terminal)
                 .map_err(|err| format!("the live session {:?}: {err}", self.name))?,
         };
         let replies = self.core.outlet.ready_replies().concat();
@@ -997,32 +1006,127 @@ mod tests {
         assert!(!pane.freeze());
     }
 
-    /// The formatter's restoration carries the primary screen only: a session on its alternate screen fails such a cut,
-    /// and the binary snapshot still carries it.
+    /// What the program of each snapshot in `testdata/handoff` printed, on 120 columns and 30 rows: lines, a title, a
+    /// link, wide and combined characters and an image, then a full-screen program with modes of its own.
+    fn recorded_output() -> Vec<u8> {
+        let lines = (1..=60)
+            .map(|line| format!("line{line}\r\n"))
+            .collect::<Vec<_>>()
+            .concat();
+        let editor = concat!(
+            "\x1b]2;the title\x07\x1b[1;32mprompt\x1b[0m \x1b]8;;https://example.com/a\x1b\\link\x1b]8;;\x1b\\ ",
+            "\u{65e5}\u{672c}\u{8a9e} e\u{301}\r\n\x1b[5 q\x1b[?2004h\x1b_Ga=T,f=32,s=1,v=1,i=1,p=1,q=2;AQID/w==\x1b\\",
+            "\x1b[4;9H\x1b[35m\x1b[?1049h\x1b[2J\x1b[H\x1b[?1002h\x1b[?1006h\x1b[>5u\x1b[2;20r",
+            "\x1b[7mfull screen\x1b[0m\x1b[3;5H",
+        );
+        format!("{lines}ready\r\n{editor}").into_bytes()
+    }
+
+    /// Each other pin this build says it reads has a snapshot that a server of that pin wrote, and it comes back as
+    /// the same output does here: both screens, the scrollback, the modes, the cursors and the image.
     #[test]
-    fn a_session_on_its_alternate_screen_crosses_only_by_the_binary_snapshot() {
+    fn the_snapshot_of_each_pin_this_build_reads_comes_back_whole() {
+        use crate::protocol::ReplyMetadata;
+        use crate::server::handoff::READS;
+        let size = GridSize { cols: 120, rows: 30 };
+        for pin in READS.into_iter().filter(|pin| *pin != vt::PIN) {
+            let file = format!(
+                "{}/testdata/handoff/{}.bin",
+                env!("CARGO_MANIFEST_DIR"),
+                pin.replace(' ', "-")
+            );
+            let bytes = std::fs::read(&file).unwrap_or_else(|error| panic!("{file}: {error}"));
+            let import = |vt: VtEncoding, bytes: &[u8]| {
+                let (core, _creator) = super::super::tests::core(ReplyMetadata::default());
+                let mut state = core.lock();
+                let manifest = PaneState {
+                    clipboard_alias_key: None,
+                    name: "recorded".to_owned(),
+                    pid: 0,
+                    created_at: 0,
+                    tracked_env: Vec::new(),
+                    term: None,
+                    size,
+                    offset: 0,
+                    revision: 0,
+                    vt,
+                    vt_len: bytes.len() as u64,
+                    replies_len: 0,
+                };
+                imported_terminal(
+                    &manifest,
+                    bytes,
+                    size,
+                    Limits::default(),
+                    &core.outlet,
+                    &mut state.replies,
+                )
+                .unwrap_or_else(|error| panic!("{pin}: {error}"))
+            };
+            let mut taken = import(VtEncoding::Binary, &bytes);
+            let mut fresh = import(VtEncoding::Formatter, &recorded_output());
+            assert!(taken.alternate_screen(), "{pin}");
+            for leave in ["", "typed\x1b[<u\x1b[r\x1b[?1049l", "next\r\n"] {
+                for terminal in [&mut taken, &mut fresh] {
+                    terminal.vt_write(leave.as_bytes());
+                }
+                assert_eq!(taken.cursor(), fresh.cursor(), "{pin}, {leave:?}");
+                assert_eq!(taken.total_rows(), fresh.total_rows(), "{pin}, {leave:?}");
+                assert_eq!(taken.title(), "the title", "{pin}");
+                assert_eq!(
+                    String::from_utf8_lossy(&snapshot::capture_screens(&mut taken).unwrap()),
+                    String::from_utf8_lossy(&snapshot::capture_screens(&mut fresh).unwrap()),
+                    "{pin}, {leave:?}"
+                );
+            }
+            assert!(taken.kitty_graphics().unwrap().image(1).is_some(), "{pin}");
+        }
+    }
+
+    /// A session on its alternate screen crosses in both encodings: the screen it shows, and the primary screen it
+    /// returns to.
+    fn crosses_on_the_alternate_screen(encoding: VtEncoding) {
         let namespace = tempfile::tempdir().unwrap();
         let config = PaneConfig::new("alternate", namespace.path(), shell(), GridSize { cols: 80, rows: 24 });
         let (pane, _creator) = Pane::spawn(config).unwrap();
+        print_on_screen(&pane);
         wait_prompt(&pane);
-        pane.print(b"\x1b[?1049h").unwrap();
-        assert!(pane.with_terminal(|terminal| terminal.alternate_screen()));
+        pane.print(b"\x1b[?1049h\x1b[Hfull screen").unwrap();
 
         assert!(pane.freeze());
         pane.quiesce(Duration::from_secs(5)).unwrap();
-        assert_eq!(
-            pane.cut(VtEncoding::Formatter),
-            Err(
-                "the live session \"alternate\" shows its alternate screen, whose primary screen the formatter cannot \
-                 carry to a server of another libghostty-vt"
-                    .to_owned()
-            )
+        let cut = pane.cut(encoding).unwrap();
+        assert_eq!(cut.state.vt, encoding);
+        let imported = Pane::import(
+            &cut.state,
+            &cut.vt,
+            &cut.replies,
+            taken_over(&pane, &cut.state),
+            Limits::default(),
+        )
+        .unwrap();
+        pane.hand_over();
+        imported.activate();
+        assert!(imported.with_terminal(|terminal| terminal.alternate_screen()));
+        let screen = wait_screen(&imported, "full screen");
+        assert!(!screen.contains(PRINTED), "{screen}");
+        imported.print(b"\x1b[?1049l").unwrap();
+        type_line(&imported, &tagged("after"));
+        let screen = wait_screen(&imported, "got:after");
+        assert!(
+            screen.contains(PRINTED),
+            "the primary screen did not cross by {encoding:?}: {screen}"
         );
-        assert_eq!(pane.cut(VtEncoding::Binary).unwrap().state.vt, VtEncoding::Binary);
-        pane.resume(true);
-        type_line(&pane, &tagged("resumed"));
-        wait_screen(&pane, "got:resumed");
-        assert!(pane.kill(true).unwrap());
+        assert!(!screen.contains("full screen"), "{screen}");
+        assert!(imported.kill(true).unwrap());
+        drop(pane);
+    }
+
+    #[test]
+    fn a_session_on_its_alternate_screen_crosses_with_the_primary_one() {
+        for encoding in [VtEncoding::Binary, VtEncoding::Formatter] {
+            crosses_on_the_alternate_screen(encoding);
+        }
     }
 
     /// The replies a cut held are the imported program's first input, and the imported terminal has the grid the
@@ -1080,7 +1184,13 @@ mod tests {
         wait_prompt(&pane);
         let mut title = b"\x1b]2;".to_vec();
         title.extend([b'x'; 100]);
+        assert_eq!(pane.can_cut(), Ok(()));
         pane.print(&title).unwrap();
+        let refused = pane.can_cut().unwrap_err();
+        assert!(
+            refused.starts_with("the live session \"long\": no consistent snapshot"),
+            "{refused}"
+        );
 
         assert!(pane.freeze());
         pane.quiesce(Duration::from_secs(5)).unwrap();
@@ -1098,6 +1208,7 @@ mod tests {
             "{binary}"
         );
         pane.resume(true);
+        // the cause goes away with the end of the sequence
         assert!(pane.kill(true).unwrap());
     }
 

@@ -25,9 +25,10 @@
 //! [`Connected::handoff`] says how that went, and a failed attempt is what the caller's reset offer stands on
 //! (`ngterm-core`'s `build_record`). A server whose protocol refuses the client's role is asked the same; when that
 //! fails the call fails ([`StartError::HandoffFailed`]). Once means once per process for that server and that expected
-//! build: a failed attempt is remembered, and later calls report it without asking again, since every attempt
-//! disconnects the server's clients (`attempts.rs`). Another client process asking again is answered at once by the
+//! build: a failed attempt is remembered, and later calls report it without asking again, since an attempt can
+//! disconnect the server's clients (`attempts.rs`). Another client process asking again is answered at once by the
 //! server, which does not run a handoff it failed again and disconnects nobody for it ([`crate::server::handoff`]).
+//! Only an app that starts asks for it again ([`StartOptions::again`], [`crate::client::Client::update`]).
 //!
 //! # Servers to retire
 //!
@@ -124,6 +125,9 @@ pub struct StartOptions {
     /// Whether a server may start as a launchd job where this OS starts one ([`job::supported`]); `false` keeps the
     /// spawn.
     pub launchd: bool,
+    /// Whether a server that remembers a failed handoff to `build` is asked one more time
+    /// ([`super::handoff::asked_again`]), which disconnects its clients if the handoff fails again.
+    pub again: bool,
 }
 
 impl StartOptions {
@@ -139,6 +143,7 @@ impl StartOptions {
             handoff_timeout: HANDOFF_TIMEOUT,
             login: crate::login::current(),
             launchd: true,
+            again: false,
         }
     }
 }
@@ -342,9 +347,14 @@ fn of_any_build(endpoint: &Endpoint, hello: &Hello, options: &StartOptions) -> R
     let Some(build) = options.build.as_deref() else {
         return start(endpoint, hello, options);
     };
+    let asked = if options.again {
+        super::handoff::asked_again(build)
+    } else {
+        build.to_owned()
+    };
     let mut spawned = Vec::new();
     loop {
-        if let Some(mut connected) = of_build(endpoint, hello, options, build, &mut spawned)? {
+        if let Some(mut connected) = of_build(endpoint, hello, options, (build, &asked), &mut spawned)? {
             connected.spawned = spawned.into_iter().chain(connected.spawned).collect();
             return Ok(connected);
         }
@@ -354,17 +364,17 @@ fn of_any_build(endpoint: &Endpoint, hello: &Hello, options: &StartOptions) -> R
 /// One look at the server for a client expecting `build`: the connection when the server is of that build, once a
 /// handoff was asked of it, or once an earlier attempt of this process on it failed (`attempts.rs`); `None` when
 /// another caller's attempt on it ran meanwhile, and the caller looks again. The servers started on the way are added
-/// to `spawned`.
+/// to `spawned`. The handoff to `build` goes under the name `asked` ([`StartOptions::again`]).
 fn of_build(
     endpoint: &Endpoint,
     hello: &Hello,
     options: &StartOptions,
-    build: &str,
+    (build, asked): (&str, &str),
     spawned: &mut Vec<Started>,
 ) -> Result<Option<Connected>, StartError> {
     match start(endpoint, hello, options) {
         Ok(connected) if connected.welcome.build == build => Ok(Some(connected)),
-        Ok(mut connected) => match ATTEMPTS.claim(attempt_key(endpoint, &connected.welcome, build)) {
+        Ok(mut connected) => match ATTEMPTS.claim(attempt_key(endpoint, &connected.welcome, asked)) {
             Claim::Failed(reason) => {
                 let from = connected.welcome.build.clone();
                 connected.handoff = Some(HandoffAttempt::Failed { from, reason });
@@ -376,7 +386,7 @@ fn of_build(
                 drop(connected.stream);
                 match claim {
                     Claim::Ask(ticket) => {
-                        hand_over(endpoint, hello, options, build, &connected.welcome, ticket).map(Some)
+                        hand_over(endpoint, hello, options, (build, asked), &connected.welcome, ticket).map(Some)
                     }
                     _ => Ok(None),
                 }
@@ -388,8 +398,8 @@ fn of_build(
             welcome,
             ..
         }) if error.code == ErrorCode::ProtocolMismatch && welcome.build != build => {
-            match ATTEMPTS.claim(attempt_key(endpoint, &welcome, build)) {
-                Claim::Ask(ticket) => hand_over(endpoint, hello, options, build, &welcome, ticket).map(Some),
+            match ATTEMPTS.claim(attempt_key(endpoint, &welcome, asked)) {
+                Claim::Ask(ticket) => hand_over(endpoint, hello, options, (build, asked), &welcome, ticket).map(Some),
                 Claim::Failed(reason) => Err(StartError::HandoffFailed {
                     endpoint: at,
                     from: welcome.build,
@@ -411,13 +421,13 @@ pub fn handoff_waiters(endpoint: &Endpoint) -> usize {
     ATTEMPTS.waiting(&endpoint.to_string())
 }
 
-/// The attempt to have the server of `welcome` at `endpoint` hand over to `build`.
-fn attempt_key(endpoint: &Endpoint, welcome: &Welcome, build: &str) -> AttemptKey {
+/// The attempt to have the server of `welcome` at `endpoint` hand over to the build named `asked`.
+fn attempt_key(endpoint: &Endpoint, welcome: &Welcome, asked: &str) -> AttemptKey {
     AttemptKey {
         endpoint: endpoint.to_string(),
         pid: welcome.pid,
         build: welcome.build.clone(),
-        expected: build.to_owned(),
+        expected: asked.to_owned(),
     }
 }
 
@@ -429,12 +439,12 @@ fn hand_over(
     endpoint: &Endpoint,
     hello: &Hello,
     options: &StartOptions,
-    build: &str,
+    (build, asked): (&str, &str),
     old: &Welcome,
     mut ticket: Ticket<'_>,
 ) -> Result<Connected, StartError> {
     let requested = if takes_handoff(old) {
-        request_handoff(endpoint, options, build)
+        request_handoff(endpoint, options, (build, asked))
     } else {
         Err(no_handoff())
     };
@@ -496,12 +506,12 @@ fn still_reports(build: &str) -> String {
 }
 
 /// Ask the server of `endpoint`, on a control connection, to hand its sessions over to `options.executable` of
-/// `build`, and wait up to [`StartOptions::handoff_timeout`] for its answer.
+/// `build`, named `asked` in the request, and wait up to [`StartOptions::handoff_timeout`] for its answer.
 ///
 /// # Errors
 ///
 /// The handoff failed before its commit, or its answer did not come (the outcome is unknown), with the reason.
-fn request_handoff(endpoint: &Endpoint, options: &StartOptions, build: &str) -> Result<(), String> {
+fn request_handoff(endpoint: &Endpoint, options: &StartOptions, (build, asked): (&str, &str)) -> Result<(), String> {
     let hello = Hello {
         role: Role::Control,
         build: build.to_owned(),
@@ -518,7 +528,7 @@ fn request_handoff(endpoint: &Endpoint, options: &StartOptions, build: &str) -> 
     };
     let request = HandoffRequest {
         import_exe: options.executable.to_string_lossy().into_owned(),
-        expected_build: build.to_owned(),
+        expected_build: asked.to_owned(),
         expected_protocol: PROTOCOL_VERSION,
     };
     write_control(&mut stream, &Control::HandoffRequest(request))

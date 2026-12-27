@@ -314,21 +314,15 @@ pub(crate) fn checksum(manifest: &str, name: &str) -> Result<String, Error> {
 pub struct SessionFacts {
     /// The protocol its clients speak.
     pub protocol: Option<u32>,
-    /// Its libghostty-vt pin.
-    pub libghostty_vt: Option<String>,
 }
 
 impl SessionFacts {
     pub(crate) fn read(manifest: &str) -> Self {
-        let fact = |name: &str| {
-            manifest
-                .lines()
-                .find_map(|line| line.strip_prefix("# ")?.strip_prefix(name)?.strip_prefix(": "))
-                .map(str::trim)
-        };
         Self {
-            protocol: fact("session-protocol").and_then(|protocol| protocol.parse().ok()),
-            libghostty_vt: fact("libghostty-vt").map(str::to_owned),
+            protocol: manifest
+                .lines()
+                .find_map(|line| line.strip_prefix("# session-protocol: "))
+                .and_then(|protocol| protocol.trim().parse().ok()),
         }
     }
 }

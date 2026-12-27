@@ -1,8 +1,10 @@
 //! The update handoff through the `ngterm-session` binary, on every OS: servers started detached from the test, as a
 //! client starts them ([`connect_or_start`]), each in a private namespace of its own, sessions created and read over
 //! the wire. A handoff keeps the shell, its screen and its scrollback, and an attached client reattaches to the new
-//! server; a failed one leaves the old server serving, a client does not ask for it again, and the server answers it
-//! asked again by another client at once, its clients left attached; a client of another build hands the server over by
+//! server; a session on its alternate screen crosses with the primary one, to a libghostty-vt that reads no snapshot of
+//! the old one too; a failed one leaves the old server serving, a client does not ask for it again, and the server
+//! answers it asked again by another client at once, its clients left attached; an app that starts asks one more time
+//! when no client is attached; a client of another build hands the server over by
 //! itself, with the staged binary replaced while the server runs (on Windows, which cannot replace a running
 //! executable, the server runs a private copy); continuous output loses no byte across it; and a server that does not
 //! hand over refuses and keeps serving (on Windows, where the `ConPTY` layout gate refuses an unknown layout before any
@@ -31,7 +33,7 @@ use ngterm_session::protocol::{
     ReplyMetadata, Role, SessionSpec, read_frame, write_control, write_message,
 };
 use ngterm_session::server::handoff::Support;
-use ngterm_session::server::lifecycle::Graces;
+use ngterm_session::server::lifecycle::{Graces, StopReason};
 use ngterm_session::server::spawn::{Connected, HandoffAttempt, StartOptions, connect_existing, connect_or_start};
 use ngterm_session::server::{self, ServerConfig};
 use support::{PATIENCE, SIZE, TestResult, exe, shell, spec, stage};
@@ -389,6 +391,166 @@ fn a_handoff_keeps_the_shell_its_screen_and_its_scrollback() -> TestResult {
     Ok(())
 }
 
+/// A server run in this process on `namespace`, once it listens. It stops with its last session.
+fn serve_here(namespace: &Namespace, config: ServerConfig) -> TestResult<JoinHandle<std::io::Result<StopReason>>> {
+    let directory = namespace.endpoint.directory().to_path_buf();
+    let config = ServerConfig {
+        graces: Graces {
+            startup: PATIENCE,
+            idle: Duration::from_millis(100),
+        },
+        ..config
+    };
+    let server = thread::spawn(move || server::run(&directory, &config));
+    // the test's own server listens before any client could start another
+    let deadline = Instant::now() + PATIENCE;
+    while connect_existing(&namespace.endpoint, &hello(Role::Control), PATIENCE)?.is_none() {
+        assert!(Instant::now() < deadline, "the test's server never listened");
+        thread::sleep(Duration::from_millis(20));
+    }
+    Ok(server)
+}
+
+/// A server of `pin` with a session on its alternate screen and a plain one hands both over to this build's binary.
+fn alternate_screen_crosses_from(pin: &str) -> TestResult {
+    let namespace = Namespace::new()?;
+    let old = serve_here(
+        &namespace,
+        ServerConfig {
+            pin: pin.to_owned(),
+            ..ServerConfig::default()
+        },
+    )?;
+    for name in ["editor", "plain"] {
+        drop(Client::attach(&namespace, &looking(), name, Some(shell()))?);
+        namespace.type_line(name, &numbered(80))?;
+        namespace.wait_screen(name, "line80")?;
+        namespace.print(name, PRINTED)?;
+        namespace.type_line(name, &support::tagged("printed"))?;
+        namespace.wait_screen(name, "got:printed")?;
+    }
+    namespace.print("editor", "\x1b[?1049h\x1b[2J\x1b[Hfull screen")?;
+    let (sessions, pid) = namespace.sessions()?;
+    assert_eq!(pid, std::process::id());
+
+    assert_eq!(namespace.hand_over(Path::new(exe()), build_id::built())?, Ok(()));
+    assert_eq!(
+        old.join().map_err(|_| "the old server panicked")??,
+        StopReason::HandedOver
+    );
+
+    let (after, new) = namespace.sessions()?;
+    assert_ne!(new, pid);
+    assert_eq!(after, sessions, "the same sessions, their shells the same processes");
+    let shown = namespace.wait_screen("editor", "full screen")?;
+    assert!(!shown.contains(PRINTED), "{shown}");
+    namespace.print("editor", "\x1b[?1049l")?;
+    for name in ["editor", "plain"] {
+        namespace.type_line(name, &support::tagged("after"))?;
+        let screen = namespace.wait_screen(name, "got:after")?;
+        for line in ["line1\n", "line40\n", "line80", PRINTED] {
+            assert!(screen.contains(line), "{name}, {pin}: {line:?} lost: {screen}");
+        }
+        assert!(!screen.contains("full screen"), "{screen}");
+    }
+    Ok(())
+}
+
+#[test]
+fn a_session_on_its_alternate_screen_crosses_to_another_libghostty_vt() -> TestResult {
+    alternate_screen_crosses_from("a pin no build reads")
+}
+
+#[test]
+fn a_session_on_its_alternate_screen_crosses_to_the_same_libghostty_vt() -> TestResult {
+    alternate_screen_crosses_from(ngterm_ghostty_vt::PIN)
+}
+
+/// A replacement that fails after it took the sessions (the socket file it adopts is gone): the old server takes them
+/// back, and its client attaches again.
+#[cfg(unix)]
+#[test]
+fn a_handoff_that_fails_at_its_last_step_gives_the_sessions_back() -> TestResult {
+    let namespace = Namespace::new()?;
+    let options = StartOptions::new(exe());
+    let mut before = Client::attach(&namespace, &options, "back", Some(shell()))?;
+    namespace.type_line("back", &set_variable("MARK", "given-back"))?;
+    let (sessions, old) = namespace.sessions()?;
+    let Connected { mut stream, .. } =
+        connect_existing(&namespace.endpoint, &hello(Role::Control), PATIENCE)?.ok_or("no server to hand over")?;
+    let socket = namespace.endpoint.socket_path();
+    let aside = socket.with_extension("aside");
+    std::fs::rename(socket, &aside)?;
+    let request = HandoffRequest {
+        import_exe: exe().to_owned(),
+        expected_build: build_id::built().to_owned(),
+        expected_protocol: PROTOCOL_VERSION,
+    };
+    write_control(&mut stream, &Control::HandoffRequest(request))?;
+    let answer = read_frame(&mut stream)?.control()?;
+    std::fs::rename(&aside, socket)?;
+    assert!(
+        matches!(&answer, Control::HandoffResult(HandoffResult(Err(_)))),
+        "{answer:?}"
+    );
+    before.closed()?;
+    assert_eq!(namespace.sessions()?, (sessions, old));
+    let mut again = Client::attach(&namespace, &options, "back", None)?;
+    namespace.type_line("back", &print_variable("MARK"))?;
+    again.expect("got:given-back")?;
+    Ok(())
+}
+
+/// An app that starts asks a server again for a handoff that failed when it was asked before, with no client to
+/// disconnect; with one attached it does not.
+#[test]
+fn an_app_that_starts_asks_again_for_a_failed_handoff_when_nobody_is_attached() -> TestResult {
+    let namespace = Namespace::new()?;
+    let staged = tempfile::tempdir()?;
+    let mut client = Client::attach(&namespace, &looking(), "again", Some(shell()))?;
+    let (sessions, old) = namespace.sessions()?;
+    let missing = staged.path().join("no-such-ngterm-session");
+    assert!(namespace.hand_over(&missing, "build-b")?.is_err());
+
+    let options = StartOptions::new(stage(staged.path(), "build-b")?);
+    let start =
+        |options: &StartOptions| ngterm_session::client::Client::new(namespace.endpoint.directory()).update(options);
+    let refused = start(&options)?;
+    assert!(
+        matches!(&refused, Some(HandoffAttempt::Failed { reason, .. }) if reason.contains("no-such-ngterm-session")),
+        "{refused:?}"
+    );
+    assert_eq!(namespace.sessions()?, (sessions.clone(), old));
+    namespace.type_line("again", &support::tagged("still-attached"))?;
+    client.expect("got:still-attached")?;
+    drop(client);
+
+    support::wait_for(
+        "the client gone",
+        || attached(&namespace).ok(),
+        |clients| *clients == Some(0),
+    );
+    assert_eq!(
+        start(&options)?,
+        Some(HandoffAttempt::Committed {
+            from: build_id::built().to_owned()
+        })
+    );
+    let (after, new) = namespace.sessions()?;
+    assert_eq!(after, sessions);
+    assert_ne!(new, old);
+    assert_eq!(start(&options)?, None, "the build it asked for serves");
+    Ok(())
+}
+
+/// The clients of all sessions.
+fn attached(namespace: &Namespace) -> TestResult<u32> {
+    match namespace.api(&looking(), ApiRequest::List)? {
+        (ApiResponse::Sessions(sessions), _) => Ok(sessions.iter().map(|session| session.clients).sum()),
+        (other, _) => Err(format!("a list answered {other:?}").into()),
+    }
+}
+
 #[test]
 fn a_failed_handoff_leaves_the_old_server_serving() -> TestResult {
     let namespace = Namespace::new()?;
@@ -418,7 +580,7 @@ fn a_failed_handoff_leaves_the_old_server_serving() -> TestResult {
 }
 
 /// A client of a build no replacement can be asks the server once: its failed attempt is reported again to a later
-/// call, without a second handoff that would disconnect the clients attached meanwhile.
+/// call. The replacement is refused before a client is disconnected.
 #[test]
 fn a_failed_handoff_is_not_asked_again_and_the_clients_stay_attached() -> TestResult {
     let namespace = Namespace::new()?;
@@ -435,18 +597,13 @@ fn a_failed_handoff_is_not_asked_again_and_the_clients_stay_attached() -> TestRe
     assert_eq!(from, build_id::built());
     assert!(reason.contains("expected build"), "{reason}");
     drop(first);
-    // the attempt disconnected the client attached before; it reattaches
-    before.closed()?;
-    let mut after = Client::attach(&namespace, &plain, "once", None)?;
-
     let second = connect_or_start(&namespace.endpoint, &hello(Role::Api), &unreachable)?;
     assert_eq!(second.handoff, Some(HandoffAttempt::Failed { from, reason }));
     let (_, pid) = namespace.sessions()?;
     assert_eq!(second.welcome.pid, pid, "the old server serves");
     drop(second);
-    // asked nothing, the server left the reattached client attached
     namespace.type_line("once", &support::tagged("still-attached"))?;
-    after.expect("got:still-attached")?;
+    before.expect("got:still-attached")?;
     Ok(())
 }
 
@@ -457,10 +614,9 @@ fn a_server_whose_handoff_failed_is_retired_once_it_holds_no_session() -> TestRe
     let namespace = Namespace::new()?;
     let staged = tempfile::tempdir()?;
     let old = StartOptions::new(exe());
-    let mut before = Client::attach(&namespace, &old, "reset", Some(shell()))?;
+    let _attached = Client::attach(&namespace, &old, "reset", Some(shell()))?;
     let missing = staged.path().join("no-such-ngterm-session");
     assert!(namespace.hand_over(&missing, "build-b")?.is_err());
-    before.closed()?;
 
     let new = StartOptions::new(stage(staged.path(), "build-b")?);
     let held = connect_or_start(&namespace.endpoint, &hello(Role::Api), &new)?;
@@ -489,26 +645,24 @@ fn a_server_whose_handoff_failed_is_retired_once_it_holds_no_session() -> TestRe
 }
 
 /// A handoff the server failed, asked for again by a client that never saw it (another process, each pane's attach
-/// one: no memo of its own), is answered at once with the same failure, and the client attached since stays attached;
-/// another protocol of that build is a handoff of its own, which disconnects it.
+/// one: no memo of its own), is answered at once with the same failure, and the client stays attached; another protocol
+/// of that build is a handoff of its own.
 #[test]
 fn a_server_answers_a_failed_handoff_asked_again_and_keeps_its_clients_attached() -> TestResult {
     const UNREACHABLE: &str = "a build no replacement is";
     let namespace = Namespace::new()?;
     let options = StartOptions::new(exe());
-    let mut before = Client::attach(&namespace, &options, "asked", Some(shell()))?;
+    let mut client = Client::attach(&namespace, &options, "asked", Some(shell()))?;
     let first = namespace.hand_over(Path::new(exe()), UNREACHABLE)?.unwrap_err();
     assert_eq!(first.code, ErrorCode::HandoffFailed);
-    before.closed()?;
-    let mut after = Client::attach(&namespace, &options, "asked", None)?;
 
-    assert_eq!(namespace.hand_over(Path::new(exe()), UNREACHABLE)?, Err(first));
+    assert_eq!(namespace.hand_over(Path::new(exe()), UNREACHABLE)?, Err(first.clone()));
+    let other = namespace
+        .hand_over_at(Path::new(exe()), UNREACHABLE, PROTOCOL_VERSION + 1)?
+        .unwrap_err();
+    assert_ne!(other, first, "asked for by itself");
     namespace.type_line("asked", &support::tagged("still-attached"))?;
-    after.expect("got:still-attached")?;
-
-    let other = namespace.hand_over_at(Path::new(exe()), UNREACHABLE, PROTOCOL_VERSION + 1)?;
-    assert!(other.is_err(), "no replacement is of that build either");
-    after.closed()?;
+    client.expect("got:still-attached")?;
     Ok(())
 }
 
@@ -655,22 +809,11 @@ fn continuous_output_across_a_handoff_loses_no_byte() -> TestResult {
 #[test]
 fn a_server_that_does_not_hand_over_refuses_and_keeps_serving() -> TestResult {
     let namespace = Namespace::new()?;
-    let directory = namespace.endpoint.directory().to_path_buf();
     let config = ServerConfig {
         handoff: Support::Refused("the test's server does not hand over".to_owned()),
-        graces: Graces {
-            startup: PATIENCE,
-            idle: Duration::from_millis(100),
-        },
         ..ServerConfig::default()
     };
-    let server = thread::spawn(move || server::run(&directory, &config));
-    // the test's own server listens before any client could start another
-    let deadline = Instant::now() + PATIENCE;
-    while connect_existing(&namespace.endpoint, &hello(Role::Control), PATIENCE)?.is_none() {
-        assert!(Instant::now() < deadline, "the test's server never listened");
-        thread::sleep(Duration::from_millis(20));
-    }
+    let server = serve_here(&namespace, config)?;
     let options = StartOptions::new(exe());
     let _created = Client::attach(&namespace, &options, "refuser", Some(shell()))?;
     let connected = connect_existing(&namespace.endpoint, &hello(Role::Control), PATIENCE)?.ok_or("no server")?;

@@ -39,8 +39,9 @@
 //!    the client's parser takes the next output where the session's does.
 //!
 //! Skipped cells come back unstyled and empty, as upstream's re-attach writes them: the pinned formatter steps over
-//! them with CUF (Ghostty #14725, which replaced the VT half of patch `0004-formatter-unstyled-blanks`). On the alternate screen the snapshot is that screen's, as zmx's: the primary screen the
-//! program will return to is not carried.
+//! them with CUF (Ghostty #14725, which replaced the VT half of patch `0004-formatter-unstyled-blanks`). On the
+//! alternate screen a client's snapshot is that screen's, as zmx's: the primary screen the program will return to is not
+//! carried. The update handoff carries both ([`capture_screens`]).
 //!
 //! # Where to cut
 //!
@@ -50,7 +51,7 @@
 //! can be taken now, and the pane waits for one within a deadline.
 
 use ngterm_ghostty_vt::{
-    Continuation, Format, FormatExtras, FormatOptions, Mode, Point, PointTag, Region, Rgb, Terminal,
+    Continuation, Format, FormatExtras, FormatOptions, Mode, Point, PointTag, Region, Rgb, SnapshotOptions, Terminal,
 };
 
 /// The longest unfinished sequence the session's terminal keeps for a snapshot: the largest default buffer of the
@@ -144,6 +145,61 @@ pub fn capture(terminal: &mut Terminal, kind: Kind) -> Result<Vec<u8>, SnapshotE
     Ok(out)
 }
 
+/// The modes that show the alternate screen, the one most programs use first.
+const ALTERNATE_MODES: [u16; 3] = [1049, 1047, 47];
+
+/// The snapshot of `terminal` for a fresh terminal that takes its place, in the update handoff: [`capture`]'s, and on
+/// the alternate screen first the primary screen the program returns to, with its scrollback and the cursor it
+/// returns to. The terminal is left as it was.
+///
+/// # Errors
+///
+/// As [`capture`].
+pub fn capture_screens(terminal: &mut Terminal) -> Result<Vec<u8>, SnapshotError> {
+    let shown = capture(terminal, Kind::Attach)?;
+    if !terminal.alternate_screen() {
+        return Ok(shown);
+    }
+    let mut out = primary_screen(terminal)?;
+    out.extend_from_slice(&shown);
+    Ok(out)
+}
+
+/// What brings a fresh terminal to the primary screen under `terminal`'s alternate one, then to a blank alternate
+/// screen in a fresh one's state. The formatter reads the screen shown alone, so a copy of the terminal leaves its
+/// alternate screen for it. The copy leaves as `CSI ?1049l` does: its cursor is then the saved one, the only cursor of
+/// the primary screen a program can return to (`CSI ?47l` and `CSI ?1047l` bring the alternate screen's along).
+fn primary_screen(terminal: &Terminal) -> Result<Vec<u8>, SnapshotError> {
+    let failed = |err: ngterm_ghostty_vt::Error| SnapshotError::Format(err.to_string());
+    let options = SnapshotOptions {
+        kitty_image_storage_limit: Some(0),
+        ..SnapshotOptions::default()
+    };
+    let bytes = terminal.encode_snapshot().map_err(failed)?;
+    let mut primary = Terminal::decode_snapshot(&bytes, options).map_err(failed)?;
+    // CAN ends the sequence the session's parser stands in
+    primary.vt_write(b"\x18\x1b[?1049l");
+    let mut out = Vec::new();
+    scrollback(&mut primary, &mut out)?;
+    set_mode(&mut primary, Mode::dec(7), true)?;
+    out.extend_from_slice(&joined_or_laid_out(
+        &mut primary,
+        active(terminal),
+        FormatExtras::SCREEN,
+    )?);
+    if primary.mode(Mode::dec(6)) {
+        let (column, row) = primary.cursor();
+        out.extend_from_slice(format!("\x1b[?6h\x1b[{};{}H", row + 1, column + 1).as_bytes());
+    }
+    let mode = ALTERNATE_MODES
+        .into_iter()
+        .find(|mode| terminal.mode(Mode::dec(*mode)))
+        .unwrap_or(ALTERNATE_MODES[0]);
+    // the new screen has no saved cursor, so DECRC there gives the cursor of a fresh terminal
+    out.extend_from_slice(format!("\x1b7\x1b[?{mode}h\x1b8").as_bytes());
+    Ok(out)
+}
+
 /// `bytes` put into `snapshot` right after its [`RESYNC_RESET`], ahead of everything the snapshot writes, its parser
 /// continuation included: what a client that fell behind gets back besides the session's state (the clipboard writes
 /// it missed, `super::recovery`). Nothing for an empty `bytes`, or a snapshot that does not start with the reset (a
@@ -220,15 +276,7 @@ fn scroll_away(history: usize, cells: &[u8], rows: u16) -> Vec<u8> {
 /// wraps wrap again on the client; autowrap the program turned off goes off (`CSI ?7l`) only after the formatter's
 /// bytes, the restored cursor included.
 fn visible(terminal: &mut Terminal, out: &mut Vec<u8>) -> Result<(), SnapshotError> {
-    let region = Region::Range {
-        start: Point::new(PointTag::Active, 0, 0),
-        end: Point::new(
-            PointTag::Active,
-            terminal.cols().saturating_sub(1),
-            u32::from(terminal.rows().saturating_sub(1)),
-        ),
-        rectangle: false,
-    };
+    let region = active(terminal);
     // Cells can still wrap from before the program disabled autowrap. Replay them with wrapping enabled, then
     // restore the program's mode after the formatter has restored the cursor.
     let wrapping = terminal.mode(Mode::dec(7));
@@ -244,6 +292,19 @@ fn visible(terminal: &mut Terminal, out: &mut Vec<u8>) -> Result<(), SnapshotErr
         out.extend_from_slice(b"\x1b[?7l");
     }
     Ok(())
+}
+
+/// The visible rows.
+fn active(terminal: &Terminal) -> Region {
+    Region::Range {
+        start: Point::new(PointTag::Active, 0, 0),
+        end: Point::new(
+            PointTag::Active,
+            terminal.cols().saturating_sub(1),
+            u32::from(terminal.rows().saturating_sub(1)),
+        ),
+        rectangle: false,
+    }
 }
 
 /// `region` in VT with `extras`, soft wraps joined, when a terminal of the session's grid that takes them shows the
@@ -413,6 +474,109 @@ mod tests {
         // its exit leaves it, to a primary screen the snapshot did not carry (zmx's limit too)
         client.vt_write(b"\x1b[?1049l");
         assert!(!client.alternate_screen());
+    }
+
+    /// A session on its alternate screen restored for the update handoff: both screens, then `leave` in both terminals.
+    /// The two agree on the screen shown and on everything after the program left it, the scrollback included.
+    fn assert_both_screens_come_back(shell: &str, enter: &str, leave: &str) {
+        let case = format!("{shell:?}, {enter:?}, {leave:?}");
+        let mut session = tracked();
+        session.vt_write(shell.as_bytes());
+        session.vt_write(enter.as_bytes());
+        session.vt_write(b"\x1b[2;5r\x1b[?1002h\x1b[?2004h\x1b[>5u\x1b[H\x1b[7mfile\x1b[0m\r\ntext\x1b[3;5H\x1b[31m");
+        let bytes = capture_screens(&mut session).unwrap();
+        assert!(
+            session.alternate_screen(),
+            "{case}: the session's own terminal is untouched"
+        );
+        let mut taken = client(&bytes);
+        assert!(taken.alternate_screen(), "{case}");
+        assert_eq!(state(&mut taken), state(&mut session), "{case}");
+        for terminal in [&mut session, &mut taken] {
+            terminal.vt_write(b"typed\x1b[<u\x1b[r");
+            terminal.vt_write(leave.as_bytes());
+        }
+        assert!(!taken.alternate_screen(), "{case}");
+        assert_eq!(state(&mut taken), state(&mut session), "left: {case}");
+        assert_eq!(taken.total_rows(), session.total_rows(), "left: {case}");
+        assert_replayed_cells(&mut session, &mut taken);
+        for terminal in [&mut session, &mut taken] {
+            terminal.vt_write("next界\r\n$ ".as_bytes());
+        }
+        assert_eq!(state(&mut taken), state(&mut session), "continued: {case}");
+        assert_eq!(
+            plain(&mut taken, Region::Screen),
+            plain(&mut session, Region::Screen),
+            "continued: {case}"
+        );
+    }
+
+    #[test]
+    fn a_handoff_carries_the_primary_screen_under_the_alternate_one() {
+        let lines = (1..=20)
+            .map(|line| format!("\x1b[3{}mline {line}\x1b[0m\r\n", line % 8))
+            .collect::<Vec<_>>()
+            .concat();
+        let shells = [
+            String::new(),
+            "$ vim".to_owned(),
+            format!("{lines}\x1b[1;32mprompt\x1b[0m $ vim"),
+            // the pen, a wrapped line, a cursor in the middle, and one with a wrap due
+            format!("{lines}\x1b[44m{}\x1b[3;7H\x1b[1;35m", "wrapped".repeat(12)),
+            format!("{lines}{}", "f".repeat(usize::from(COLS))),
+        ];
+        for shell in &shells {
+            for (enter, leave) in [
+                ("\x1b[?1049h", "\x1b[?1049l"),
+                ("\x1b7\x1b[?47h", "\x1b[2J\x1b[?47l\x1b8"),
+                ("\x1b[?1047h", "\x1b[?1047l"),
+                ("\x1b[?1049h\x1b[?1047h", "\x1b[?1049l"),
+            ] {
+                assert_both_screens_come_back(shell, enter, leave);
+            }
+        }
+    }
+
+    /// The cursor the program saved on the primary screen keeps its origin mode, protection and character set.
+    #[test]
+    fn a_handoff_carries_what_the_primary_screens_saved_cursor_holds() {
+        for state_of in ["\x1b[?6h\x1b[4;9H", "\x1b(0", "\x1b[1\"q", "\x1b[1;3;4;38;5;99m"] {
+            let mut session = tracked();
+            session.vt_write(b"one\r\ntwo\r\n");
+            session.vt_write(state_of.as_bytes());
+            session.vt_write(b"\x1b[?1049h\x1b[?6l\x1b(B\x1b[0\"q\x1b[mfull screen");
+            let mut taken = client(&capture_screens(&mut session).unwrap());
+            for terminal in [&mut session, &mut taken] {
+                terminal.vt_write(b"\x1b[?1049lqqq\x1b[1;1H\x1b[?2J");
+            }
+            assert_eq!(state(&mut taken), state(&mut session), "{state_of:?}");
+            assert_eq!(taken.mode(Mode::dec(6)), session.mode(Mode::dec(6)), "{state_of:?}");
+        }
+    }
+
+    /// A handoff in the middle of a sequence the program writes to its alternate screen.
+    #[test]
+    fn a_handoff_carries_both_screens_from_inside_a_sequence() {
+        let mut session = tracked();
+        session.vt_write(b"$ vim\x1b[?1049h\x1b[Hfile\x1b]2;ti");
+        let mut taken = client(&capture_screens(&mut session).unwrap());
+        for terminal in [&mut session, &mut taken] {
+            terminal.vt_write(b"tle\x07text");
+        }
+        assert_eq!(taken.title(), "title");
+        assert_eq!(state(&mut taken), state(&mut session));
+        for terminal in [&mut session, &mut taken] {
+            terminal.vt_write(b"\x1b[?1049l");
+        }
+        assert_eq!(state(&mut taken), state(&mut session));
+        assert!(plain(&mut taken, Region::Screen).starts_with("$ vim"));
+    }
+
+    #[test]
+    fn a_handoff_of_the_primary_screen_is_the_attach_snapshot() {
+        let mut session = tracked();
+        session.vt_write(b"one\r\ntwo\x1b7");
+        assert_eq!(capture_screens(&mut session).unwrap(), snapshot(&mut session));
     }
 
     /// Whether each row of the active area soft-wraps.

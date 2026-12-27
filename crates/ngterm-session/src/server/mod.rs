@@ -126,6 +126,8 @@ pub struct ServerConfig {
     pub login: Option<i64>,
     /// The launchd job it runs as, which its welcome reports ([`spawn::job`]).
     pub job: Option<String>,
+    /// The libghostty-vt pin of the terminals it hands over ([`ngterm_ghostty_vt::PIN`]; a test gives another).
+    pub pin: String,
 }
 
 impl Default for ServerConfig {
@@ -139,6 +141,7 @@ impl Default for ServerConfig {
             handoff: Support::of_this_host(),
             login: crate::login::current(),
             job: None,
+            pin: ngterm_ghostty_vt::PIN.to_owned(),
         }
     }
 }
@@ -440,6 +443,8 @@ struct Shared {
     kill_grace: Duration,
     /// Whether it hands its sessions over when asked.
     handoff: Support,
+    /// The libghostty-vt pin of the terminals it hands over.
+    pin: String,
     /// The operation lock (module docs): api and attach operations take it shared, a handoff exclusively.
     ops: RwLock<()>,
     /// The connection generation an operation must belong to (module docs).
@@ -506,6 +511,7 @@ impl Shared {
             resync_budget: config.resync_budget,
             kill_grace: config.kill_grace,
             handoff: config.handoff.clone(),
+            pin: config.pin.clone(),
             ops: RwLock::new(()),
             generation: AtomicU64::new(0),
             connections: Mutex::new(Connections::default()),
