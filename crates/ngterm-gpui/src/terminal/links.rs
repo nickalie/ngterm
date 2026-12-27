@@ -108,10 +108,11 @@ mod url_zig {
         format!(r"{PATH_CHARS}*[{PATH_CHARS}&&[^:.;!?]]|\.{{1,2}}(?!\.)")
     }
 
-    /// Punctuation up to a dot, then the first space segment with a `/`, which is an end.
+    /// For a run with no [`path_end_ahead`], thus only punctuation: the run up to its dot, then the first space segment
+    /// with a `/`, which is an end.
     fn spaced_path_end_ahead() -> String {
         let chars = format!("[{PATH_CHARS}&&[^/]]");
-        format!(r"(?>[:.;!?]*\. (?:{chars}*\. )*)(?!\w+://)(?!\.{{0,2}}/)(?!~/){chars}*/")
+        format!(r"(?>{PATH_CHARS}*\. (?:{chars}*\. )*)(?!\w+://)(?!\.{{0,2}}/)(?!~/){chars}*/")
     }
 
     /// The rooted or dot-relative path branch after its `prefix`: a dotted path, or an undotted one with spaces.
@@ -700,6 +701,7 @@ mod tests {
         "/... ~/foo",
         "/... a b/c",
         "/...! foo/bar",
+        "/:;?!. foo/bar",
         "a/... foo/bar.x",
         "a/..!",
         "$H/.;",
@@ -777,7 +779,7 @@ mod tests {
             (format!("{}a. ./notes.md", "a/".repeat(REACH)), "./notes.md"),
             // many starts before one run of punctuation: bare, dot-relative, after a variable, and in space segments
             (
-                format!("{}/{} ./my notes", "-a".repeat(REACH / 4), ".".repeat(REACH / 2)),
+                format!("{}/{} ./my notes", "-a".repeat(REACH / 4), ":.;!?".repeat(REACH / 10)),
                 "./my notes",
             ),
             (
