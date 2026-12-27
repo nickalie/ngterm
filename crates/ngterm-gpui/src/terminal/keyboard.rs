@@ -154,47 +154,40 @@ pub(super) struct KeyState {
 struct KeyPerformer<'a> {
     surface: &'a TerminalSurface,
     pane: &'a Pane,
+    stroke: &'a KeyStroke,
     queued: &'a mut Vec<KeyStroke>,
     app: &'a mut App,
-    question: QuestionGate,
-}
-
-/// Whether input of this key gives a held question back instead of reaching the program.
-#[derive(Clone, Copy, PartialEq, Eq)]
-enum QuestionGate {
-    /// The core was not asked yet.
-    Ask,
-    /// The input is the program's.
-    Open,
-    /// The question went back: this key sends the program nothing.
-    HandedBack,
+    /// Whether the pane's question went back, once this key asked the core.
+    handed_back: Option<bool>,
 }
 
 impl KeyPerformer<'_> {
     /// Whether the program gets no input of this key, as the key gives the pane's question back. Asked only where the
-    /// key has input for the program, so a binding that sends none leaves the question.
-    fn hands_back(&mut self) -> bool {
-        if self.question == QuestionGate::Ask {
-            self.question = if self.surface.shared().hand_back_question(self.app) {
-                QuestionGate::HandedBack
-            } else {
-                QuestionGate::Open
-            };
+    /// key has input for the program, so a binding that sends none leaves the question. `typed`: a key of that input
+    /// can be the first key ([`can_hand_back`]).
+    fn hands_back(&mut self, typed: bool) -> bool {
+        if typed && self.handed_back.is_none() {
+            self.handed_back = Some(self.surface.shared().hand_back_question(self.app));
         }
-        self.question == QuestionGate::HandedBack
+        self.handed_back == Some(true)
     }
 
-    fn encode(&mut self, stroke: &KeyStroke) {
-        if !self.hands_back() {
-            send(self.surface.shared(), self.pane, [stroke.clone()]);
+    /// As [`Self::hands_back`], for the input that `action` has.
+    fn action_hands_back(&mut self, action: &Action) -> bool {
+        action.pty_bytes().is_some() && self.hands_back(can_hand_back(self.stroke))
+    }
+
+    fn encode(&mut self) {
+        if !self.hands_back(can_hand_back(self.stroke)) {
+            send(self.surface.shared(), self.pane, [self.stroke.clone()]);
         }
     }
 }
 
 /// Whether `stroke` can be the first key in a pane that holds a question (upstream's `HeldQuestionKey.consumes`): a
-/// chord with Command is the app's.
+/// chord with Command is the app's. A repeat can too, as its press can be a binding that left the question.
 fn can_hand_back(stroke: &KeyStroke) -> bool {
-    stroke.action == KeyAction::Press && !stroke.mods.contains(Mods::SUPER)
+    stroke.action != KeyAction::Release && !stroke.mods.contains(Mods::SUPER)
 }
 
 /// Who took a key press.
@@ -221,11 +214,11 @@ fn keyboard_action(action: &Action) -> bool {
 
 impl Performer for KeyPerformer<'_> {
     fn perform(&mut self, action: &Action) -> bool {
-        (action.pty_bytes().is_some() && self.hands_back()) || self.surface.perform(action)
+        self.action_hands_back(action) || self.surface.perform(action)
     }
 
     fn perform_all(&mut self, action: &Action) {
-        if action.pty_bytes().is_some() && self.hands_back() {
+        if self.action_hands_back(action) {
             return;
         }
         let this = self.surface.shared().key();
@@ -243,7 +236,7 @@ impl Performer for KeyPerformer<'_> {
     }
 
     fn flush_sequence(&mut self) {
-        if !self.queued.is_empty() && self.hands_back() {
+        if self.hands_back(self.queued.iter().any(can_hand_back)) {
             self.queued.clear();
         }
         send(self.surface.shared(), self.pane, self.queued.drain(..));
@@ -337,13 +330,10 @@ impl TerminalView {
         let mut performer = KeyPerformer {
             surface: &surface,
             pane: &pane,
+            stroke,
             queued,
             app: cx,
-            question: if can_hand_back(stroke) {
-                QuestionGate::Ask
-            } else {
-                QuestionGate::Open
-            },
+            handed_back: None,
         };
         let result = keyboard.handle(&config.keybinds, &stroke.input().binds_event(), &mut performer);
         match result.queued {
@@ -355,11 +345,11 @@ impl TerminalView {
             KeyEffect::Encode if remote_ctrl_v(&self.shared, stroke) => {
                 self.shared.queue(super::Effect::Paste(ClipboardLocation::Standard));
             }
-            KeyEffect::Encode => performer.encode(stroke),
+            KeyEffect::Encode => performer.encode(),
             KeyEffect::Queue => performer.queued.push(stroke.clone()),
             KeyEffect::Consumed | KeyEffect::Closed | KeyEffect::Ignored => {}
         }
-        let handed_back = performer.question == QuestionGate::HandedBack;
+        let handed_back = performer.handed_back == Some(true);
         cx.notify();
         if handed_back {
             KeyTaker::Question
@@ -431,9 +421,10 @@ impl TerminalView {
         let mut performer = KeyPerformer {
             surface: &surface,
             pane: &pane,
+            stroke: &stroke,
             queued,
             app: cx,
-            question: QuestionGate::Open,
+            handed_back: None,
         };
         let result = keyboard.handle(&config.keybinds, &stroke.input().binds_event(), &mut performer);
         if result.effect == KeyEffect::Encode {
@@ -678,10 +669,8 @@ impl EntityInputHandler for TerminalView {
         let keystroke = Keystroke::default();
         let source = super::input::current_source(&keystroke);
         let stroke = KeyStroke::new(&keystroke, &source, false);
-        if stroke.action == KeyAction::Repeat {
-            return self.keys.handed_back != Some(stroke.identity);
-        }
-        !(can_hand_back(&stroke) && self.shared.holds_question())
+        let repeats = stroke.action == KeyAction::Repeat && self.keys.handed_back == Some(stroke.identity);
+        !(repeats || can_hand_back(&stroke) && self.shared.holds_question())
     }
 
     fn replace_text_in_range(

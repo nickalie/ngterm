@@ -16,6 +16,7 @@ use gpui_kit::{
     Styled as _, TestAppContext, VisualTestContext, Window, div, point, px, size,
 };
 use ngterm_core::clipboard_policy::{ClipboardAccess, ClipboardDecision};
+use ngterm_core::ghostty_config::binds::KeyAction;
 use ngterm_core::ghostty_config::{DEFAULTS, Loader};
 use ngterm_core::keymap::{CustomCommand, linux_defaults, parse_keymap};
 use ngterm_core::link_policy::{ClickIntent, ClickOrigin};
@@ -859,6 +860,48 @@ fn a_binding_that_has_input_for_the_program_gives_the_question_back_and_sends_no
     f.type_keys("ctrl-g z");
     f.wait_painted("z");
     assert_eq!(f.painted().split_whitespace().collect::<Vec<_>>(), ["ready", "onez"]);
+}
+
+/// A key that stays down after its action has input for the program, and so have the queued keys of a sequence.
+#[gpui_kit::test]
+#[cfg_attr(windows, ignore = "drives its pane with a POSIX sh script")]
+fn a_repeat_and_a_command_chord_that_send_input_give_the_question_back_and_send_nothing(cx: &mut TestAppContext) {
+    let binds = "keybind = ctrl+f=search:ready\nkeybind = performable:ctrl+l=end_search\n\
+                 keybind = ctrl+b>c=select_all\nkeybind = ctrl+g=ignore\n";
+    let script = "stty raw -echo; printf 'ready\\r\\n'; exec cat -v";
+    let mut f = fixture(cx, script, config(binds));
+    f.wait_painted("ready");
+    f.focus();
+    let shared = f.view.read_with(f.cx, |view, _| Rc::clone(view.shared()));
+    let handed_back = Rc::default();
+    let hold = holder(&shared, &handed_back);
+    let press = |f: &mut Fixture<'_>, key: &str, action: KeyAction| {
+        let mut stroke = KeyStroke::new(&keystroke(key), &Source::Keystroke, false);
+        stroke.action = action;
+        let view = f.view.clone();
+        assert!(f.cx.update(|window, cx| view.update(cx, |view, cx| view.key_down(&stroke, window, cx))));
+    };
+
+    f.type_keys("ctrl-f");
+    for (count, first, second, action) in [
+        (1, "ctrl-l", "ctrl-l", KeyAction::Repeat),
+        (2, "ctrl-b", "ctrl-b", KeyAction::Repeat),
+        (3, "ctrl-b", "super-j", KeyAction::Press),
+    ] {
+        hold();
+        press(&mut f, first, KeyAction::Press);
+        assert_eq!(handed_back.get(), count - 1, "{first} is the terminal's");
+        press(&mut f, second, action);
+        assert_eq!(handed_back.get(), count, "{first} {second}");
+        press(&mut f, second, KeyAction::Repeat);
+    }
+    hold();
+    press(&mut f, "ctrl-g", KeyAction::Press);
+    press(&mut f, "ctrl-g", KeyAction::Repeat);
+    assert_eq!(handed_back.get(), 3, "a repeat with no input leaves the question");
+    f.type_keys("a z");
+    f.wait_painted("z");
+    assert_eq!(f.painted().split_whitespace().collect::<Vec<_>>(), ["ready", "z"]);
 }
 
 /// The phone answered after the window's last sync, or the question came after it: only the core knows.
