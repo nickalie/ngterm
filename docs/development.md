@@ -1312,11 +1312,13 @@ keeps its legacy bytes (`stays_legacy` in `crates/ngterm-term/src/input.rs`):
 | F3 with Shift, Ctrl or Alt | `CSI 13;5~` for Ctrl | `CSI 1;5R`, the form of a cursor position report |
 | F13 to F24, Menu | `CSI 25~` for F13 | nothing |
 | Pause | nothing | `0x1A`, which is Ctrl+Z |
+| Ctrl+Pause (Break) | nothing | nothing in the vim of MSYS2, not measured for another program |
 
 The cost is that a program that reads key records gets these keys as before: most of them not at all. Three groups are
 different and go as records, because their legacy bytes are the wrong key: AltGr (the legacy bytes of AltGr+Q, `@` on a
 German keyboard, are a NUL), the keypad's arrows and editing keys without Num Lock (the legacy bytes are the digits),
-and Alt with an operator or the Enter of the keypad (the legacy bytes have no Alt).
+and Alt with an operator or the Enter of the keypad (the legacy bytes have no Alt). Ctrl+Pause sends nothing from a
+local pane, so it does not interrupt a console program. Ctrl+C does.
 
 Measured on Windows Server 2025 (10.0.26100), US layout: each key with each set of Shift, Ctrl and Alt for a native
 program, and the common keys for a raw terminal and vim, both in MSYS2 and in WSL 1. All other keys give the same bytes
@@ -1327,8 +1329,10 @@ to F12, the arrows also in the application cursor key mode.
   key.
 - Text without a key of its own stays plain text: `session type`, a paste, a `text:` or `esc:` binding, and the text of
   an input method.
-- The release of a key goes only after its press went. A key that a binding took sends nothing, so it keeps the
-  selection and the scroll position.
+- The release of a key goes only after its last press went as a record. A key that a binding took sends nothing, so it
+  keeps the selection and the scroll position. A key held while the pane loses the keyboard sends no release. The
+  release of a key that waits in a half-typed sequence waits behind its press.
+- Ghostty's `reset` action keeps mode 9001, because the console host does not see the reset and asks only at its start.
 - After the first record, the console host holds a bare Esc, or an Alt+[ in its legacy bytes, at the end of a write. The
   PTY writer sends such input as key records from then on (`free_held_keys` in
   `crates/ngterm-pty/src/windows/actor.rs`).
