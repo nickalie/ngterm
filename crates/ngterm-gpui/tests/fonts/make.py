@@ -1,4 +1,4 @@
-"""Writes the fonts of the emoji tests (src/terminal/font/tests/emoji.rs): boxes, five text fonts and three color
+"""Writes the fonts of the emoji tests (src/terminal/font/tests/emoji.rs): boxes, six text fonts and four color
 fonts.
 
 Usage: uv run --with fonttools==4.60.1 crates/ngterm-gpui/tests/fonts/make.py
@@ -97,8 +97,10 @@ build("text.ttf", "Noto Sans Symbols2", "NotoSansSymbols2-Regular", TEXT)
 build("other-text.ttf", "Emoji Test Text", "EmojiTestText-Regular", TEXT, alternate=0x2764)
 build("condensed-text.ttf", "Emoji Test Text", "EmojiTestText-Condensed", TEXT, width=500)
 build("bold-text.ttf", "Emoji Test Text", "EmojiTestText-Bold", [ord("m")], weight=700)
+build("plain-text.ttf", "Emoji Test Text", "EmojiTestText-Plain", [ord("m")])
 build("toneless-text.ttf", "DejaVu Sans", "DejaVuSans", [code for code in TEXT if code != SKIN_TONE])
 build("color.ttf", "Noto Color Emoji", "NotoColorEmoji", EMOJI, colr=0)
 build("color-bitmap.ttf", "Noto Color Emoji", "NotoColorEmoji", EMOJI, bitmaps=True)
+build("other-color.ttf", "Emoji Test Color", "EmojiTestColor", EMOJI, bitmaps=True)
 # the format that GPUI does not draw: its outlines are empty
 build("color-v1.ttf", "Noto Color Emoji", "NotoColorEmoji", EMOJI, colr=1)
