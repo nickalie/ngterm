@@ -27,6 +27,10 @@ const TONELESS_TEXT: &[u8] = include_bytes!("../../../../tests/fonts/toneless-te
 const CONDENSED_TEXT: &[u8] = include_bytes!("../../../../tests/fonts/condensed-text.ttf");
 /// The bold face of the family of `OTHER_TEXT`, with no emoji character.
 const BOLD_TEXT: &[u8] = include_bytes!("../../../../tests/fonts/bold-text.ttf");
+/// A face with the family, weight, style and width of `OTHER_TEXT`, and no emoji character.
+const PLAIN_TEXT: &[u8] = include_bytes!("../../../../tests/fonts/plain-text.ttf");
+/// A color font that is not Noto Color Emoji.
+const OTHER_COLOR: &[u8] = include_bytes!("../../../../tests/fonts/other-color.ttf");
 const OTHER_TEXT_FAMILY: &str = "Emoji Test Text";
 const TEXT_FAMILY: &str = "Noto Sans Symbols2";
 const TONELESS_TEXT_FAMILY: &str = "DejaVu Sans";
@@ -260,6 +264,36 @@ fn a_cluster_that_asks_for_text_takes_the_text_font() {
     let mut cx = app(&[COLOR]);
     let drawn = shape(&mut cx, &font(DEFAULT_FAMILY), "\u{2764}\u{FE0E}");
     assert!(drawn_in_color(&drawn), "no text font: {drawn:?}");
+}
+
+#[test]
+fn a_cluster_that_asks_for_text_does_not_take_a_color_font_of_another_name() {
+    // the search in the system's fonts finds the color font first
+    let mut cx = app(&[OTHER_COLOR, OTHER_TEXT]);
+    let expected = shape(&mut cx, &font(OTHER_TEXT_FAMILY), "\u{2764}");
+    let drawn = shape(&mut cx, &font(DEFAULT_FAMILY), "\u{2764}\u{FE0E}");
+    assert!(drawn_as_text(&drawn), "{drawn:?}");
+    assert_eq!(drawn[0].font, expected[0].font, "the text font");
+}
+
+#[test]
+fn a_face_behind_another_one_with_the_same_values_leaves_the_cluster_to_the_next_text_font() {
+    let mut cx = app(&[PLAIN_TEXT, OTHER_TEXT, CONDENSED_TEXT, COLOR]);
+    for font in [
+        with_fallback(OTHER_TEXT_FAMILY),
+        font(OTHER_TEXT_FAMILY),
+        font(DEFAULT_FAMILY),
+    ] {
+        let line = layout(&mut cx, &font, "\u{2764}\u{FE0E}");
+        assert!(
+            line.runs
+                .iter()
+                .flat_map(|run| &run.glyphs)
+                .all(|glyph| !glyph.is_emoji),
+            "{font:?}: {line:?}"
+        );
+        assert_eq!(line.width, px(8.0), "{font:?}: the condensed face");
+    }
 }
 
 #[test]

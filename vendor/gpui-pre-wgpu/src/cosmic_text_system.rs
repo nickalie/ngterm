@@ -669,7 +669,7 @@ impl CosmicTextSystemState {
             .find(|face| {
                 face_has(db, face.id, |font| {
                     (wants_emoji || !has_color_table(font)) && covers_cluster(font, cluster)
-                })
+                }) && is_found_by_its_values(db, face)
             })
             .map(|face| face.id)
     }
@@ -1173,6 +1173,23 @@ fn face_has(
         swash::FontRef::from_index(data, index as usize).is_some_and(|font| check(&font))
     })
     .unwrap_or(false)
+}
+
+/// cosmic-text gets a face by these values only, and takes the first of two faces that have the same ones.
+fn is_found_by_its_values(
+    db: &cosmic_text::fontdb::Database,
+    face: &cosmic_text::fontdb::FaceInfo,
+) -> bool {
+    let Some((family, _)) = face.families.first() else {
+        return false;
+    };
+    let query = cosmic_text::fontdb::Query {
+        families: &[Family::Name(family)],
+        weight: face.weight,
+        stretch: face.stretch,
+        style: face.style,
+    };
+    db.query(&query) == Some(face.id)
 }
 
 fn has_color_table(font: &swash::FontRef<'_>) -> bool {
