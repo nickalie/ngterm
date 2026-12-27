@@ -329,6 +329,7 @@ def test_a_key_in_one_pane_of_a_split_leaves_the_question_of_the_other_pane(pane
 
 @pytest.mark.since("0.46.0")
 @pytest.mark.requires("live-any-shell", reason="the origin's session must be Live in any login shell")
+@pytest.mark.requires("desktop-origin", reason="the origin is the desktop app, whose screen is locked")
 @pytest.mark.covers("ask.agent", "ask.result", "live.attach")
 def test_the_first_key_on_another_machine_gives_the_question_back_at_its_origin(
     adapter, request, launch, ui_for, phones, tmp_path

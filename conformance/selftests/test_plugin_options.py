@@ -5,6 +5,7 @@ from typing import Any
 
 import pytest
 
+from agterm_conformance.impls import base
 from agterm_conformance.impls.base import Profile
 from agterm_conformance.impls.rust import RustAdapter
 from agterm_conformance.plugin import ImplOptions, get_impl_options, scrub_environ
@@ -281,6 +282,41 @@ def test_on_windows_the_link_click_ui_cases_skip_as_a_divergence_without_posix_c
     assert skips
     assert all(reason.startswith("unsupported: rust lacks posix-command-line") for _, reason in skips)
     result.assert_outcomes(passed=1, skipped=sum(int(count) for count, _ in skips))
+    assert result.ret == pytest.ExitCode.OK
+
+
+@pytest.mark.parametrize("level", ["0.45.0", "999.0.0"], ids=["below-the-level", "at-the-level"])
+def test_on_windows_the_held_question_case_with_an_origin_skips_as_a_divergence_without_desktop_origin(
+    pytester: pytest.Pytester, monkeypatch: pytest.MonkeyPatch, bin_path: Path, level: str
+) -> None:
+    with monkeypatch.context() as patch:
+        patch.setattr(base, "WINDOWS", True)
+        origins = base.origin_capabilities({})
+    windows = Profile(parity_level=level, capabilities=origins | {"live-any-shell", "phone-fixture"})
+    monkeypatch.setattr(RustAdapter, "profile", property(lambda _: windows))
+    source = Path(__file__).resolve().parents[1] / "tests/ui/test_held_questions_ui.py"
+    pytester.makepyfile(test_held_questions_ui=source.read_text(encoding="utf-8"))
+    pytester.makepyfile(
+        test_live_any_shell="""
+        import pytest
+
+        @pytest.mark.requires("live-any-shell")
+        def test_live_any_shell(impl_options):
+            pass
+        """
+    )
+    result = pytester.runpytest(
+        "--impl", "rust", "--bin", str(bin_path), "--must-pass", "live-any-shell", "-rs",
+        "-k", "test_live_any_shell or on_another_machine", "--nodeid-report", "records.jsonl",
+    )
+    records = [json.loads(line) for line in (pytester.path / "records.jsonl").read_text().splitlines()[1:]]
+    skips = {record["nodeid"].partition("::")[2]: record["reason"] for record in records if record.get("skip")}
+    case = "test_the_first_key_on_another_machine_gives_the_question_back_at_its_origin"
+    assert set(skips) == {case, f"{case}_below_the_level"}
+    assert skips[f"{case}_below_the_level"].startswith("unsupported: rust lacks desktop-origin")
+    if level == "999.0.0":
+        assert skips[case].startswith("unsupported: rust lacks desktop-origin")
+    assert [record for record in records if record["kind"] == "must-pass"] == []
     assert result.ret == pytest.ExitCode.OK
 
 
