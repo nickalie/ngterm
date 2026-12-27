@@ -155,6 +155,9 @@ pub(super) fn taken_by(_deadline: std::time::Instant) -> bool {
     true
 }
 
+/// None past the deadline: the console has no output queue to flush.
+pub(super) const DISCARD_FLUSHES: usize = 0;
+
 /// The console has no output queue to flush.
 pub(super) fn flush_output() {}
 

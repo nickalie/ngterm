@@ -23,6 +23,9 @@ use crate::protocol::GridSize;
 /// How often a wait for the terminal to take its output looks again.
 const TAKEN_POLL: Duration = Duration::from_millis(5);
 
+/// The least flushes of a discard, about a second of them. A count, as a stall of the process would use up a time.
+pub(super) const DISCARD_FLUSHES: usize = 200;
+
 /// The signals that end the client by their default action, which it first leaves the terminal for.
 const TERMINATION: [i32; 3] = [SIGHUP, SIGINT, SIGTERM];
 
@@ -169,10 +172,10 @@ fn interrupted() {
     let deadline = Instant::now() + INTERRUPT_BUDGET;
     interrupt.output.cut();
     restore(&interrupt.saved, false);
-    super::discard_by(&interrupt.output, deadline, flush_output);
+    super::discard_by(&interrupt.output, deadline, DISCARD_FLUSHES, flush_output);
     interrupt.output.write_last(interrupt.reset);
     if !(interrupt.output.drained_by(Some(deadline)) && taken_by(deadline)) {
-        super::discard_by(&interrupt.output, deadline, flush_output);
+        super::discard_by(&interrupt.output, deadline, DISCARD_FLUSHES, flush_output);
     }
 }
 
@@ -354,6 +357,13 @@ mod tests {
     }
 
     #[test]
+    fn a_leave_after_its_deadline_leaves_a_terminal_that_stopped_reading() {
+        let (status, line) = run_on_unread_terminal("late");
+        assert!(status.success(), "{status}");
+        assert!(line);
+    }
+
+    #[test]
     fn a_lost_connection_leaves_a_terminal_that_stopped_reading_by_the_close_budget() {
         let (status, line) = run_on_unread_terminal("lost");
         assert!(status.success(), "{status}");
@@ -421,6 +431,7 @@ mod tests {
             Ok("pipe") => pipe_case(),
             Ok("ended") => ended_case(),
             Ok("unread") => unread_case(),
+            Ok("late") => late_case(),
             Ok("lost") => lost_case(),
             Ok("signalled") => signalled_case(),
             Ok("watched") => {
@@ -531,6 +542,17 @@ mod tests {
                 .local_modes
                 .contains(rustix::termios::LocalModes::ICANON)
         );
+    }
+
+    /// A client that comes to the leave when the close deadline is past, as after a stall of the process: nothing it
+    /// wrote keeps the terminal from the next write, here the test harness's own.
+    fn late_case() {
+        let tty = Tty::open();
+        let (send, _recv) = mpsc::channel::<TtyEvent>();
+        tty.start_threads(&send).unwrap();
+        tty.output().write(&vec![b'x'; 4 * 1024 * 1024]).unwrap();
+        thread::sleep(Duration::from_millis(200));
+        tty.leave(Some(Instant::now()), b"reset");
     }
 
     /// A lost connection while the terminal reads nothing: the leave has no session end, yet ends by the close budget.

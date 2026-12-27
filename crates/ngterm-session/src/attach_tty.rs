@@ -11,18 +11,19 @@
 //! - [`owner`]: the client's own sequences (role titles, its probe, fences) and its part as the session's reply owner.
 //! - [`output`]: what is written to the outer terminal, by a thread of its own.
 //!
-//! How the client leaves the outer terminal (upstream zmx patches 0007 and 0012 at v0.45.0): the terminal has until
-//! the close deadline, less [`RESET_SHARE`], to take the output. The close deadline is [`CLOSE_BUDGET`] after the
-//! session's exit, or after the leave when the client detached or lost its connection. When the terminal took the
-//! output, raw mode is restored with `TCSAFLUSH` and the reset written. What it did not take by then is flushed
-//! (`TCSAFLUSH`, and on macOS the exit's close of the tty, would wait for it), raw mode restored at once, and the reset
-//! given the rest. A flush is done again until the write in flight is complete: on macOS one flush frees less space
-//! than one write, so a write that stays in flight would fill the terminal again, and stop the reset and each later
-//! write of the process. A termination signal (`SIGHUP`, `SIGINT`, `SIGTERM`; Unix) flushes, restores at once and gives
-//! the reset [`INTERRUPT_BUDGET`], then ends the process by the signal: whoever sent it may have stopped reading the
-//! terminal. On Windows the console has no output queue to look at or flush: the deadlines bound
-//! the writes, the console's output keeps processing VT sequences until the reset is written or the close deadline
-//! passes, and a console's close ends the process itself.
+//! How the client leaves the outer terminal (upstream zmx patches 0007 and 0012 at v0.45.0): the terminal has until the
+//! close deadline, less [`RESET_SHARE`], to take the output. The close deadline is [`CLOSE_BUDGET`] after the session's
+//! exit, or after the leave when the client detached or lost its connection. When the terminal took the output, raw
+//! mode is restored with `TCSAFLUSH` and the reset written. What it did not take by then is flushed (`TCSAFLUSH`, and
+//! on macOS the exit's close of the tty, would wait for it), raw mode restored at once, and the reset given the rest. A
+//! flush is done again until the write in flight is complete: on macOS one flush frees less space than one write, so a
+//! write that stays in flight would fill the terminal again, and stop the reset and each later write of the process. A
+//! process that got no processor time can come to the flush after the deadline, so on Unix a least number of flushes
+//! (`DISCARD_FLUSHES`) goes past it. A termination signal (`SIGHUP`, `SIGINT`, `SIGTERM`; Unix) flushes, restores at
+//! once and gives the reset [`INTERRUPT_BUDGET`], then ends the process by the signal: whoever sent it may have stopped
+//! reading the terminal. On Windows the console has no output queue to look at or flush: the deadlines bound the
+//! writes, the console's output keeps processing VT sequences until the reset is written or the close deadline passes,
+//! and a console's close ends the process itself.
 //!
 //! herdr: `src/client/terminal_setup.rs` (raw mode, the Windows console's VT input and its restore),
 //! `src/client/input/windows_vti.rs` (`console_input_handle`, `windows_console_input_items`: console input records
@@ -190,12 +191,12 @@ impl Tty {
         let taken = self.taken_by(deadline.checked_sub(RESET_SHARE).unwrap_or(deadline));
         if !taken {
             self.output.cut();
-            discard_by(&self.output, deadline, sys::flush_output);
+            discard_by(&self.output, deadline, sys::DISCARD_FLUSHES, sys::flush_output);
         }
         let _reset_mode = raw.restore(taken);
         self.output.write_last(reset);
         if !self.taken_by(deadline) {
-            discard_by(&self.output, deadline, sys::flush_output);
+            discard_by(&self.output, deadline, sys::DISCARD_FLUSHES, sys::flush_output);
         }
     }
 
@@ -205,13 +206,15 @@ impl Tty {
     }
 }
 
-/// Flushes what the terminal did not take with `flush` until the writer has no write in flight, or `deadline` passes,
-/// then flushes once more (module docs); whether the writer was done.
-fn discard_by(output: &Output, deadline: Instant, flush: impl Fn()) -> bool {
+/// Flushes what the terminal did not take with `flush` until the writer has no write in flight, or `deadline` passed and
+/// `least` flushes did not complete it, then flushes once more (module docs); whether the writer was done.
+fn discard_by(output: &Output, deadline: Instant, least: usize, flush: impl Fn()) -> bool {
+    let mut flushes = 0;
     loop {
         flush();
-        let drained = output.drained_by(Some((Instant::now() + DISCARD_POLL).min(deadline)));
-        if drained || Instant::now() >= deadline {
+        flushes += 1;
+        let drained = output.drained_by(Some(Instant::now() + DISCARD_POLL));
+        if drained || (flushes >= least && Instant::now() >= deadline) {
             flush();
             return drained;
         }
@@ -258,7 +261,8 @@ mod tests {
             thread::sleep(Duration::from_millis(5));
         }
         output.cut();
-        assert!(discard_by(&output, Instant::now() + Duration::from_secs(5), &flush));
+        // the deadline is past, as after a stall of the process
+        assert!(discard_by(&output, Instant::now(), 200, &flush));
         output.write_last(b"reset");
         flush();
         assert!(output.drained_by(Some(Instant::now() + Duration::from_secs(5))));
@@ -274,7 +278,7 @@ mod tests {
         output.write(b"never taken").unwrap();
         let flushes = AtomicUsize::new(0);
         let deadline = Instant::now() + Duration::from_millis(50);
-        assert!(!discard_by(&output, deadline, || {
+        assert!(!discard_by(&output, deadline, 0, || {
             flushes.fetch_add(1, Ordering::Relaxed);
         }));
         assert!(Instant::now() < deadline + Duration::from_secs(2));
