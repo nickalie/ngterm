@@ -45,7 +45,8 @@ class Host:
         self.files = PhoneFiles(self.cli, directory)
         self.files.write(PHONE)
         self.sid = assert_ok(self.ctl.request("session.new"))["id"]
-        tree = self.ctl.wait_mounted(self.sid, "left")
+        # an agent asks from inside its pane, so the pane's own client is attached by then
+        tree = self.ctl.wait_own_lead(self.sid, "left")
         (self.pane,) = [node["paneID"] for node in find_session(tree, self.sid)["surfaces"] if node["kind"] == "left"]
 
     def ask(self, **changes):
@@ -60,6 +61,34 @@ class Host:
         """Polls as the hook does until the question ends, and holds that no phone answered it."""
         wait_until(lambda: self.result(question)["result"] != "pending", timeout=SWEEP)
         assert self.result(question)["result"] == "cancelled"
+
+    def shown(self):
+        """The question that a phone's list shows for the session; `None` without one."""
+        with self.ctl.stream("catalog.subscribe") as stream:
+            stream.send({"kind": "hello", "hello": {"version": 1, "activity": True}})
+            return _row(stream, "snapshot", self.sid).get("question")
+
+    def hook(self, *questions):
+        """Claude Code's hook in the pane, as it runs before an `AskUserQuestion` call with `questions`."""
+        env = {**self.files.env, "NGTERM_SESSION_ID": self.sid, "NGTERM_PANE_ID": self.pane}
+        call = {"hook_event_name": "PreToolUse", "tool_name": "AskUserQuestion", "tool_input": {"questions": questions}}
+        hook = PipedProcess(self.cli.argv("agent-question"), env)
+        hook.send(json.dumps(call).encode())
+        hook.process.stdin.close()
+        return hook
+
+    def reply(self, title, button, **answer):
+        """Waits until the phone's list shows the question `title`, and answers it as the phone does."""
+        def asked():
+            question = self.shown()
+            assert question and question["ask"]["title"] == title, question
+            return question["ask"]
+
+        ask = wait_until(asked, timeout=SWEEP)
+        sent = self.cli("question", "answer", "--pane-id", self.pane,
+                        input=json.dumps({"id": ask["id"], "owner": 0, "button": button, **answer}))
+        assert (sent.returncode, sent.stderr) == (0, ""), sent
+        return ask
 
 
 @pytest.fixture
@@ -119,13 +148,14 @@ def test_the_phone_list_gets_a_held_question_and_its_answer_reaches_the_agent(ho
 
 
 @pytest.mark.since("0.46.0")
-@pytest.mark.covers("ask.agent", "question.presence")
+@pytest.mark.covers("ask.agent", "question.presence", "cli:question presence")
 def test_a_phone_that_opens_the_pane_hands_the_question_back_until_it_closes_it(host):
+    presence = ["question", "presence", "--pane-id", host.pane, "--viewer", "phone-1"]
     question = assert_ok(host.ask())["id"]
-    assert_ok(host.ctl.request("question.presence", paneID=host.pane, viewer="phone-1"))
+    assert host.cli(*presence).returncode == 0
     host.handed_back(question)
     assert_error(host.ask(), "not presented")
-    assert_ok(host.ctl.request("question.presence", paneID=host.pane, viewer="phone-1", close=True))
+    assert host.cli(*presence, "--close").returncode == 0
     assert_ok(host.ask())
 
 
@@ -156,39 +186,48 @@ def test_a_viewer_learns_which_pane_holds_a_question_and_hands_it_back(host):
 
 
 @pytest.mark.since("0.46.0")
-@pytest.mark.requires("posix-command-line", reason="the stopped hook gets a SIGTERM")
-@pytest.mark.covers("ask.agent", "ask.cancel", "question.answer", "cli:question answer")
-def test_claudes_hook_prints_the_answer_of_the_phone_and_takes_its_question_back_when_it_is_stopped(host):
-    env = {**host.files.env, "NGTERM_SESSION_ID": host.sid, "NGTERM_PANE_ID": host.pane}
-    asked = {"question": "Where?", "header": "Host", "options": CHOICES, "multiSelect": False}
-    call = {"hook_event_name": "PreToolUse", "tool_name": "AskUserQuestion", "tool_input": {"questions": [asked]}}
-
-    def shown():
-        with host.ctl.stream("catalog.subscribe") as stream:
-            stream.send({"kind": "hello", "hello": {"version": 1, "activity": True}})
-            return _row(stream, "snapshot", host.sid).get("question")
-
-    def start():
-        hook = PipedProcess(host.cli.argv("agent-question"), env)
-        hook.send(json.dumps(call).encode())
-        hook.process.stdin.close()
-        wait_until(lambda: shown() is not None, timeout=SWEEP)
-        return hook
-
-    with start() as hook:
-        answer = {"id": shown()["ask"]["id"], "owner": 0, "button": "send", "selected": ["1"]}
-        sent = host.cli("question", "answer", "--pane-id", host.pane, input=json.dumps(answer))
-        assert sent.returncode == 0, sent
+@pytest.mark.covers("ask.agent", "ask.result", "question.answer", "cli:question answer")
+def test_claudes_hook_prints_the_answers_of_the_phone_after_a_review(host):
+    where = {"question": "Where?", "header": "Host", "options": CHOICES, "multiSelect": False}
+    checks = {"question": "Which checks?", "options": [{"label": "Unit", "description": "Fast"}, {"label": "E2E"}],
+              "multiSelect": True}
+    with host.hook(where, checks) as hook:
+        host.reply("Where?", "next", selected=["1"])
+        first = host.reply("Which checks?", "next", selected=[])
+        again = wait_until(lambda: (ask := (host.shown() or {}).get("ask")) and ask["id"] != first["id"] and ask,
+                           timeout=SWEEP)
+        assert again["message"].endswith("Pick at least one, or choose In Claude."), again
+        host.reply("Which checks?", "next", selected=["0", "1"], text="Smoke")
+        review = host.reply("Send both answers?", "send")
+        assert review["message"] == "Host: Linux\nWhich checks?: Unit, E2E, Smoke", review
         assert clock.wait_process(hook.process, SWEEP) == 0
     decision = json.loads(hook.output())["hookSpecificOutput"]
-    assert (decision["permissionDecision"], decision["updatedInput"]["answers"]) == ("allow", {"Where?": "Linux"})
-    assert decision["updatedInput"]["questions"] == [asked]
+    assert decision["permissionDecision"] == "allow", decision
+    assert decision["updatedInput"] == {
+        "questions": [where, checks], "answers": {"Where?": "Linux", "Which checks?": "Unit, E2E, Smoke"},
+    }
 
-    with start() as hook:
+
+@pytest.mark.since("0.46.0")
+@pytest.mark.covers("ask.agent", "question.answer", "cli:question answer")
+def test_claudes_hook_prints_nothing_for_a_question_that_the_phone_leaves_to_claude(host):
+    with host.hook({"question": "Where?", "options": CHOICES}) as hook:
+        host.reply("Where?", "agent")
+        assert clock.wait_process(hook.process, SWEEP) == 0
+    assert hook.output() == ""
+    assert host.shown() is None
+
+
+@pytest.mark.since("0.46.0")
+@pytest.mark.requires("posix-command-line", reason="the stopped hook gets a SIGTERM")
+@pytest.mark.covers("ask.agent", "ask.cancel")
+def test_claudes_hook_takes_its_question_back_when_it_is_stopped(host):
+    with host.hook({"question": "Where?", "options": CHOICES}) as hook:
+        wait_until(host.shown, timeout=SWEEP)
         hook.process.terminate()
         assert clock.wait_process(hook.process, SWEEP) == 0
     assert hook.output() == ""
-    wait_until(lambda: shown() is None, timeout=SWEEP)
+    wait_until(lambda: host.shown() is None, timeout=SWEEP)
 
 
 test_the_phone_list_gets_a_held_question_and_its_answer_reaches_the_agent_below_the_level = ported_ahead(
@@ -203,6 +242,12 @@ test_no_question_is_held_without_a_paired_phone_and_the_last_one_that_goes_hands
 test_a_viewer_learns_which_pane_holds_a_question_and_hands_it_back_below_the_level = ported_ahead(
     test_a_viewer_learns_which_pane_holds_a_question_and_hands_it_back
 )
-test_claudes_hook_prints_the_answer_of_the_phone_and_takes_its_question_back_when_it_is_stopped_below_the_level = (
-    ported_ahead(test_claudes_hook_prints_the_answer_of_the_phone_and_takes_its_question_back_when_it_is_stopped)
+test_claudes_hook_prints_the_answers_of_the_phone_after_a_review_below_the_level = ported_ahead(
+    test_claudes_hook_prints_the_answers_of_the_phone_after_a_review
+)
+test_claudes_hook_prints_nothing_for_a_question_that_the_phone_leaves_to_claude_below_the_level = ported_ahead(
+    test_claudes_hook_prints_nothing_for_a_question_that_the_phone_leaves_to_claude
+)
+test_claudes_hook_takes_its_question_back_when_it_is_stopped_below_the_level = ported_ahead(
+    test_claudes_hook_takes_its_question_back_when_it_is_stopped
 )
