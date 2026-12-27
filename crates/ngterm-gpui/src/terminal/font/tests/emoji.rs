@@ -436,11 +436,19 @@ fn a_cluster_in_one_cell_stays_one_glyph_beside_joining_cells() {
 fn cells_of_one_font_still_join() {
     let mut cx = app(&[TONELESS_TEXT, COLOR_JOINED]);
     let font = font(DEFAULT_FAMILY);
-    for cells in [["\u{1F44B}", "\u{1F3FB}"], ["\u{1F1E9}", "\u{1F1EA}"]] {
+    for cells in [
+        ["\u{1F44B}", "\u{1F3FB}"],
+        ["\u{1F1E9}", "\u{1F1EA}"],
+        // the terminal adds a character of no width to the cell before it
+        ["\u{1F44B}", "\u{1F3FB}\u{200B}"],
+        ["\u{1F1E9}", "\u{1F1EA}\u{200B}"],
+        ["\u{1780}", "\u{17B6}\u{200B}"],
+    ] {
         let whole = shape_cells(&mut cx, &font, &[&cells.concat()]).remove(0);
-        assert_eq!(whole.len(), 1, "{cells:?}: {whole:?}");
+        let alone = cells.map(|cell| shape_cells(&mut cx, &font, &[cell]).remove(0));
+        assert_ne!(whole, alone.concat(), "{cells:?}: the cells do not join");
         let drawn = shape_cells(&mut cx, &font, &["m", cells[0], cells[1], "m"]);
-        assert_eq!(drawn[1..3], [whole, Vec::new()], "{cells:?}");
+        assert_eq!(drawn[1..3].concat(), whole, "{cells:?}");
     }
     let flags = ["\u{1F1E9}\u{1F1EA}", "\u{1F1EB}\u{1F1F7}"].map(|flag| shape_cells(&mut cx, &font, &[flag]).remove(0));
     let drawn = shape_cells(&mut cx, &font, &["\u{1F1E9}", "\u{1F1EA}", "\u{1F1EB}", "\u{1F1F7}"]);

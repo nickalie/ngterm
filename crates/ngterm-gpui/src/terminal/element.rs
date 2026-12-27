@@ -615,20 +615,24 @@ fn shaped_parts(run: &TextRun, font_of: impl Fn(&str) -> Option<FontId>) -> Vec<
 
 /// Whether the shaper may get the two cells of `pair`, which meet at `middle`, as one text. Ghostty finds the font of
 /// each cell alone and shapes neighbours together only in the same font (`src/font/shaper/run.zig`), so a cluster over
-/// both cells must keep the font of each, and must not take only a piece of the second one.
+/// both cells must keep the font of each, and must not end inside a cluster of the second one.
 fn shape_together(pair: &str, middle: usize, font_of: impl Fn(&str) -> Option<FontId>) -> bool {
     let (left, right) = pair.split_at(middle);
     let mut cluster = GraphemeCursor::new(middle, pair.len(), true);
-    if cluster.is_boundary(pair, 0) == Ok(true) {
-        // the shaper joins an emoji to any U+200D, the Unicode rules only to one after an emoji
-        if !left.ends_with('\u{200D}') {
-            return true;
-        }
-    } else if cluster.next_boundary(pair, 0) != Ok(Some(pair.len())) {
+    // the shaper joins an emoji to any U+200D, the Unicode rules only to one after an emoji
+    if cluster.is_boundary(pair, 0) == Ok(true) && !left.ends_with('\u{200D}') {
+        return true;
+    }
+    let Ok(Some(end)) = cluster.next_boundary(pair, 0) else {
+        return false;
+    };
+    // the second cell can hold more after the cluster, such as a U+200B, in a font of its own
+    let joined = &right[..end - middle];
+    if GraphemeCursor::new(joined.len(), right.len(), true).is_boundary(right, 0) != Ok(true) {
         return false;
     }
-    let font = font_of(pair);
-    font.is_some() && font == font_of(left) && font == font_of(right)
+    let font = font_of(&pair[..end]);
+    font.is_some() && font == font_of(left) && font == font_of(joined)
 }
 
 /// Which edges of a row's backgrounds reach into the padding (`window-padding-color`).
