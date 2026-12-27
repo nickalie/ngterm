@@ -1,4 +1,4 @@
-"""Writes the fonts of the emoji tests (src/terminal/font/tests/emoji.rs): boxes, four text fonts and three color
+"""Writes the fonts of the emoji tests (src/terminal/font/tests/emoji.rs): boxes, five text fonts and three color
 fonts.
 
 Usage: uv run --with fonttools==4.60.1 crates/ngterm-gpui/tests/fonts/make.py
@@ -54,7 +54,7 @@ def bitmap_tables(first, last):
     return {"CBLC": struct.pack(">HHI", 3, 0, 1) + size + index, "CBDT": struct.pack(">HH", 3, 0) + glyph * count}
 
 
-def build(file, family, postscript, codepoints, colr=None, width=1000, alternate=None, bitmaps=False):
+def build(file, family, postscript, codepoints, colr=None, width=1000, weight=400, alternate=None, bitmaps=False):
     cmap = {codepoint: f"u{codepoint:04X}" for codepoint in codepoints}
     layers = [f"{name}.layer" for name in cmap.values()] if colr is not None else []
     alternates = [f"u{alternate:04X}.alt"] if alternate else []
@@ -71,7 +71,8 @@ def build(file, family, postscript, codepoints, colr=None, width=1000, alternate
     font.setupHorizontalHeader(ascent=800, descent=-200)
     font.setupNameTable({"familyName": family, "styleName": "Regular", "psName": postscript})
     width_class = 5 if width == 1000 else 3
-    font.setupOS2(sTypoAscender=800, sTypoDescender=-200, usWinAscent=800, usWinDescent=200, usWidthClass=width_class)
+    metrics = {"sTypoAscender": 800, "sTypoDescender": -200, "usWinAscent": 800, "usWinDescent": 200}
+    font.setupOS2(**metrics, usWidthClass=width_class, usWeightClass=weight)
     font.setupPost()
     if alternate:
         font.addOpenTypeFeatures(f"feature ss01 {{ sub u{alternate:04X} by {alternates[0]}; }} ss01;")
@@ -95,6 +96,7 @@ TEXT = [ord("m"), CHECK_MARK, *EMOJI]
 build("text.ttf", "Noto Sans Symbols2", "NotoSansSymbols2-Regular", TEXT)
 build("other-text.ttf", "Emoji Test Text", "EmojiTestText-Regular", TEXT, alternate=0x2764)
 build("condensed-text.ttf", "Emoji Test Text", "EmojiTestText-Condensed", TEXT, width=500)
+build("bold-text.ttf", "Emoji Test Text", "EmojiTestText-Bold", [ord("m")], weight=700)
 build("toneless-text.ttf", "DejaVu Sans", "DejaVuSans", [code for code in TEXT if code != SKIN_TONE])
 build("color.ttf", "Noto Color Emoji", "NotoColorEmoji", EMOJI, colr=0)
 build("color-bitmap.ttf", "Noto Color Emoji", "NotoColorEmoji", EMOJI, bitmaps=True)

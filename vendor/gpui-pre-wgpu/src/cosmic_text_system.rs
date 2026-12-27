@@ -59,7 +59,7 @@ struct CosmicTextSystemState {
     /// for every font face in a family.
     font_ids_by_family_cache: HashMap<FontKey, SmallVec<[FontId; 4]>>,
     /// The font of each cluster that asks for a presentation, by the primary font of its run.
-    presentation_fonts: HashMap<(FontId, String), Option<PresentationFont>>,
+    presentation_fonts: HashMap<(FontId, String), Option<FontId>>,
     system_font_fallback: String,
     missing_glyph_sink: Option<Arc<dyn MissingGlyphSink>>,
 }
@@ -610,43 +610,24 @@ impl CosmicTextSystemState {
         }
     }
 
-    /// The font that draws all of `cluster` in `presentation`: the primary font, then its fallbacks, then the
-    /// system's. `None` leaves the cluster to the choice of any other text.
+    /// The font that draws all of `cluster` in `presentation`. `None` leaves the cluster to the choice of any other
+    /// text.
     fn presentation_font(
         &mut self,
         cluster: &str,
         presentation: Presentation,
         primary: FontId,
         properties: &FontMatchProperties,
-    ) -> Option<PresentationFont> {
+    ) -> Option<FontId> {
         const CACHE_LIMIT: usize = 256;
 
         let key = (primary, cluster.to_string());
         if let Some(cached) = self.presentation_fonts.get(&key) {
             return *cached;
         }
-        let slots = std::iter::once((None, primary)).chain(
-            properties
-                .fallback_chain
-                .iter()
-                .enumerate()
-                .map(|(ix, (font_id, _))| (Some(ix), *font_id)),
-        );
-        let slot = slots
-            .filter(|(_, font_id)| {
-                let loaded = self.loaded_font(*font_id);
-                let font = loaded.font.as_swash();
-                presentation.is_drawn_by(loaded.is_known_emoji_font, &font)
-                    && covers_cluster(&font, cluster)
-            })
-            .map(|(slot, _)| PresentationFont::Slot(slot))
-            .next();
-        let font = slot.or_else(|| {
-            let id = self.system_presentation_face(cluster, presentation, properties)?;
-            self.font_id_for_cosmic_id(id)
-                .ok()
-                .map(PresentationFont::System)
-        });
+        let font = self
+            .presentation_face(cluster, presentation, properties)
+            .and_then(|id| self.font_id_for_cosmic_id(id).ok());
         if self.presentation_fonts.len() >= CACHE_LIMIT {
             self.presentation_fonts.clear();
         }
@@ -654,20 +635,23 @@ impl CosmicTextSystemState {
         font
     }
 
-    /// cosmic-text's own fallback families come first, in its order, then the faces nearest to the run's style.
-    fn system_presentation_face(
+    /// The families come in the order of any other text: the primary one, its fallbacks, those of cosmic-text, the
+    /// rest. In a family, the face nearest to the style of the run comes first.
+    fn presentation_face(
         &self,
         cluster: &str,
         presentation: Presentation,
         properties: &FontMatchProperties,
     ) -> Option<cosmic_text::fontdb::ID> {
         let db = self.font_system.db();
-        let families = PlatformFallback.common_fallback();
+        let fallbacks = properties.fallback_chain.iter().map(|(_, name)| &**name);
+        let families = std::iter::once(&*properties.primary_family_name)
+            .chain(fallbacks)
+            .chain(PlatformFallback.common_fallback().iter().copied())
+            .collect_vec();
+        let wants_emoji = presentation == Presentation::Emoji;
         db.faces()
-            .filter(|face| {
-                presentation == Presentation::Text
-                    || check_is_known_emoji_font(&face.post_script_name)
-            })
+            .filter(|face| check_is_known_emoji_font(&face.post_script_name) == wants_emoji)
             .sorted_by_key(|face| {
                 let rank = families
                     .iter()
@@ -683,14 +667,9 @@ impl CosmicTextSystemState {
                 )
             })
             .find(|face| {
-                db.with_face_data(face.id, |data, index| {
-                    swash::FontRef::from_index(data, index as usize).is_some_and(|font| {
-                        let known_emoji = check_is_known_emoji_font(&face.post_script_name);
-                        presentation.is_drawn_by(known_emoji, &font)
-                            && covers_cluster(&font, cluster)
-                    })
+                face_has(db, face.id, |font| {
+                    (wants_emoji || !has_color_table(font)) && covers_cluster(font, cluster)
                 })
-                .unwrap_or(false)
             })
             .map(|face| face.id)
     }
@@ -845,23 +824,17 @@ impl CosmicTextSystemState {
             }
             for (range, presentation) in presentation_clusters(text, offs..run_end) {
                 let cluster = &text[range.clone()];
-                match self.presentation_font(cluster, presentation, run.font_id, &properties) {
-                    Some(PresentationFont::Slot(None)) => {
-                        attrs_list.add_span(range, &primary_attrs);
-                    }
-                    Some(PresentationFont::Slot(Some(ix))) => {
-                        attrs_list.add_span(range, &fallback_attrs[ix]);
-                    }
-                    Some(PresentationFont::System(font_id)) => {
-                        // the face's own weight and style: cosmic-text finds a family by them
-                        if let Some(face) = self.font_match_properties(font_id) {
-                            let attrs = face
-                                .attributes(font_id, &face.primary_family_name)
-                                .font_features(properties.features.clone());
-                            attrs_list.add_span(range, &attrs);
-                        }
-                    }
-                    None => {}
+                let Some(font_id) =
+                    self.presentation_font(cluster, presentation, run.font_id, &properties)
+                else {
+                    continue;
+                };
+                // cosmic-text finds the face again by its family, weight and style, so these are the face's own
+                if let Some(face) = self.font_match_properties(font_id) {
+                    let attrs = face
+                        .attributes(font_id, &face.primary_family_name)
+                        .font_features(properties.features.clone());
+                    attrs_list.add_span(range, &attrs);
                 }
             }
             offs = run_end;
@@ -1176,19 +1149,6 @@ impl Presentation {
             _ => None,
         }
     }
-
-    /// Only a known emoji font is painted in its colors, so no other font counts as one.
-    fn is_drawn_by(self, known_emoji: bool, font: &swash::FontRef<'_>) -> bool {
-        match self {
-            Self::Emoji => known_emoji,
-            Self::Text => {
-                !known_emoji
-                    && [b"CBDT", b"COLR", b"SVG ", b"sbix"]
-                        .into_iter()
-                        .all(|tag| font.table(swash::tag_from_bytes(tag)).is_none())
-            }
-        }
-    }
 }
 
 /// Without its face in the database, no search of cosmic-text can give a cluster to a font that leaves the cell blank.
@@ -1196,18 +1156,29 @@ fn remove_undrawable_emoji_faces(db: &mut cosmic_text::fontdb::Database) {
     let undrawable = db
         .faces()
         .filter(|face| check_is_known_emoji_font(&face.post_script_name))
+        .filter(|face| !face_has(db, face.id, has_drawable_color))
         .map(|face| face.id)
-        .filter(|id| {
-            let drawable = db.with_face_data(*id, |data, index| {
-                swash::FontRef::from_index(data, index as usize)
-                    .is_some_and(|font| has_drawable_color(&font))
-            });
-            drawable != Some(true)
-        })
         .collect_vec();
     for id in undrawable {
         db.remove_face(id);
     }
+}
+
+fn face_has(
+    db: &cosmic_text::fontdb::Database,
+    id: cosmic_text::fontdb::ID,
+    check: impl FnOnce(&swash::FontRef<'_>) -> bool,
+) -> bool {
+    db.with_face_data(id, |data, index| {
+        swash::FontRef::from_index(data, index as usize).is_some_and(|font| check(&font))
+    })
+    .unwrap_or(false)
+}
+
+fn has_color_table(font: &swash::FontRef<'_>) -> bool {
+    [b"CBDT", b"COLR", b"SVG ", b"sbix"]
+        .into_iter()
+        .any(|tag| font.table(swash::tag_from_bytes(tag)).is_some())
 }
 
 /// swash draws color bitmaps and the layers of COLR version 0, but not the paints of version 1.
@@ -1217,13 +1188,6 @@ fn has_drawable_color(font: &swash::FontRef<'_>) -> bool {
         .and_then(|table| table.get(2..4))
         .is_some_and(|base_glyphs| base_glyphs != [0, 0]);
     has_layers || font.color_strikes().next().is_some()
-}
-
-/// A slot of the run's own fonts, as in `RunSpan`, or a font of the system.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum PresentationFont {
-    Slot(Option<usize>),
-    System(FontId),
 }
 
 fn presentation_clusters(
