@@ -27,9 +27,11 @@ use std::time::Duration;
 use ngterm_session::client::{Client, ClientError};
 use ngterm_session::endpoint::{Endpoint, Stream};
 use ngterm_session::protocol::{
-    CAPABILITY_HANDOFF_REQUEST, Control, ControlError, ErrorCode, HandoffRequest, HandoffResult, Hello,
-    PROTOCOL_VERSION, Role, Welcome, read_frame, write_control,
+    ApiCall, ApiReply, ApiRequest, ApiResponse, CAPABILITY_HANDOFF_REQUEST, Control, ControlError, ErrorCode,
+    HandoffRequest, HandoffResult, Hello, PROTOCOL_VERSION, Role, SessionRecord, Welcome, read_frame, write_control,
+    write_message,
 };
+use ngterm_session::server::handoff::asked_build;
 use ngterm_session::server::spawn::{
     HandoffAttempt, StartError, StartOptions, connect_existing, connect_or_start, handoff_waiters,
 };
@@ -85,6 +87,8 @@ struct Script {
 struct Seen {
     hellos: Vec<Hello>,
     requests: Vec<HandoffRequest>,
+    /// The clients of the one session it lists. A handoff request disconnects them, as in a server up to v0.2.18.
+    attached: u32,
 }
 
 /// A fake server on a private namespace's endpoint.
@@ -210,10 +214,11 @@ fn serve(mut stream: Stream, endpoint: &Endpoint, script: &Script, seen: &Mutex<
         let Ok(Control::HandoffRequest(request)) = read_frame(&mut stream).and_then(|frame| frame.control()) else {
             return;
         };
-        seen.lock()
-            .unwrap_or_else(PoisonError::into_inner)
-            .requests
-            .push(request);
+        {
+            let mut seen = seen.lock().unwrap_or_else(PoisonError::into_inner);
+            seen.requests.push(request);
+            seen.attached = 0;
+        }
         let _ = requested.send(());
         if let Some((answer, waiters)) = &script.answer {
             support::wait_for(
@@ -225,7 +230,22 @@ fn serve(mut stream: Stream, endpoint: &Endpoint, script: &Script, seen: &Mutex<
         }
     }
     // held open until the client goes
-    while read_frame(&mut stream).is_ok() {}
+    while let Ok(frame) = read_frame(&mut stream) {
+        if let Ok(ApiCall {
+            id,
+            request: ApiRequest::List,
+        }) = frame.message(PROTOCOL_VERSION)
+        {
+            let session = SessionRecord {
+                name: "listed".to_owned(),
+                clients: seen.lock().unwrap_or_else(PoisonError::into_inner).attached,
+                leader_pid: None,
+                created_at: 0,
+            };
+            let result = Ok(ApiResponse::Sessions(vec![session]));
+            let _ = write_message(&mut stream, &ApiReply { id, result });
+        }
+    }
 }
 
 fn hello(role: Role) -> Hello {
@@ -433,6 +453,67 @@ fn a_handoff_request_answered_with_something_else_fails_with_that_answer() -> Te
         )
     );
     assert!(refusing.requests().is_empty());
+    Ok(())
+}
+
+/// The builds that an update asks a server for, whose session has `attached` clients and whose handoff fails after
+/// `delay`.
+fn asked_by_a_failed_update(attached: u32, delay: Duration) -> TestResult<Vec<String>> {
+    let fake = Fake::start(Script {
+        greet: Box::new(move |hello| {
+            if hello.role == Role::Control {
+                thread::sleep(delay);
+            }
+            Greeting::Welcome {
+                build: "old",
+                capabilities: handoff_capability(),
+                refusal: None,
+            }
+        }),
+        answer: Some((
+            Control::HandoffResult(HandoffResult(Err(ControlError::new(
+                ErrorCode::HandoffFailed,
+                "refused by the fake",
+            )))),
+            0,
+        )),
+        once: false,
+    })?;
+    fake.seen.lock().unwrap_or_else(PoisonError::into_inner).attached = attached;
+    let update = Client::new(fake.endpoint.directory()).update(&expecting_new(&missing_executable(), PATIENCE))?;
+    assert!(matches!(update, Some(HandoffAttempt::Failed { .. })), "{update:?}");
+    Ok(fake
+        .requests()
+        .into_iter()
+        .map(|request| request.expected_build)
+        .collect())
+}
+
+/// A failure that comes at once can be one that the server remembers: with no client attached, the update asks one
+/// more time, under a name that the server does not know.
+#[test]
+fn an_update_asks_one_more_time_after_a_failure_that_comes_at_once() -> TestResult {
+    let asked = asked_by_a_failed_update(0, Duration::ZERO)?;
+    assert_eq!(
+        asked.iter().map(|name| asked_build(name)).collect::<Vec<_>>(),
+        ["new", "new"]
+    );
+    assert_eq!(asked[0], "new");
+    assert_ne!(asked[1], "new");
+    Ok(())
+}
+
+/// A failure that takes longer is a new one: a replacement that hangs does not hold the start of the app two times.
+#[test]
+fn an_update_does_not_repeat_a_failure_that_takes_long() -> TestResult {
+    assert_eq!(asked_by_a_failed_update(0, Duration::from_millis(1200))?, ["new"]);
+    Ok(())
+}
+
+/// The first request disconnected the client, which is not yet back: the update does not disconnect it again.
+#[test]
+fn an_update_does_not_ask_again_when_the_first_request_disconnected_a_client() -> TestResult {
+    assert_eq!(asked_by_a_failed_update(1, Duration::ZERO)?, ["new"]);
     Ok(())
 }
 

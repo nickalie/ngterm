@@ -286,9 +286,17 @@ pub enum StartError {
 ///
 /// Every [`StartError`]; a [`StartError::Refused`] carries the server's welcome.
 pub fn connect_or_start(endpoint: &Endpoint, hello: &Hello, options: &StartOptions) -> Result<Connected, StartError> {
+    // one name for all looks of the call: a look after the retire request finds the failed attempt and does not ask
+    let asked = options.build.as_deref().map(|build| {
+        if options.again {
+            super::handoff::asked_again(build)
+        } else {
+            build.to_owned()
+        }
+    });
     past_retired(
         options.login,
-        || of_any_build(endpoint, hello, options),
+        || of_any_build(endpoint, hello, options, asked.as_deref()),
         |pid| match request_retire(endpoint, options, pid) {
             Ok(()) => tracing::info!(
                 pid,
@@ -342,19 +350,19 @@ fn stays(connected: &Connected, retired: Option<u32>, own: Option<i64>) -> bool 
     retired == Some(connected.welcome.pid) || connected.started_here().is_some() || !replaceable
 }
 
-/// [`connect_or_start`] without the login check.
-fn of_any_build(endpoint: &Endpoint, hello: &Hello, options: &StartOptions) -> Result<Connected, StartError> {
-    let Some(build) = options.build.as_deref() else {
+/// [`connect_or_start`] without the login check, a handoff to the build of `options` asked for as `asked`.
+fn of_any_build(
+    endpoint: &Endpoint,
+    hello: &Hello,
+    options: &StartOptions,
+    asked: Option<&str>,
+) -> Result<Connected, StartError> {
+    let (Some(build), Some(asked)) = (options.build.as_deref(), asked) else {
         return start(endpoint, hello, options);
-    };
-    let asked = if options.again {
-        super::handoff::asked_again(build)
-    } else {
-        build.to_owned()
     };
     let mut spawned = Vec::new();
     loop {
-        if let Some(mut connected) = of_build(endpoint, hello, options, (build, &asked), &mut spawned)? {
+        if let Some(mut connected) = of_build(endpoint, hello, options, (build, asked), &mut spawned)? {
             connected.spawned = spawned.into_iter().chain(connected.spawned).collect();
             return Ok(connected);
         }

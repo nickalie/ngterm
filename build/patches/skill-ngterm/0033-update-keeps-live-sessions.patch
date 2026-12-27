@@ -12,7 +12,7 @@ index 970ab1f..4e8501d 100644
  primary and split panes reattach to the same processes after it, as after installing by hand, quitting and
 -reopening. `ngtermctl version` adds an
 +reopening. When the live sessions cannot continue in the release (their session server is from an older version,
-+cannot hand them over or does not answer, or a full-screen program runs under a different libghostty-vt), the alert
++cannot hand them over or does not answer), the alert
 +is "Update ends live sessions" and says why: the title bar's Install Update then opens that alert and does not
 +install, and a quit does not install the update. If you install it from that alert, those panes stay detached until
 +a live reset ends their programs. `ngtermctl version` adds an
