@@ -43,7 +43,8 @@
 #                  `start_window_move` and `show_window_menu` for the app's own title bar over the hidden system one
 #                  (0003); the clipboard opened again for a short time while another program holds it (0004); the side
 #                  of each held modifier and the character of a console key record on the native key (0005); the
-#                  accent of a pending dead key dropped when the app takes the next key (0006)
+#                  accent of a pending dead key dropped when the app takes the next key (0006); a new cursor style shown
+#                  under a resting pointer (0007)
 #   gpui-pre-macos the platform lock released for a menu item whose tag names no action, which deadlocked the main
 #                  thread on ngterm's own AppKit menu bar (0001); a pop-up window without a title bar opened as a
 #                  borderless panel with a shadow, the quick terminal's (0002), at the floating level (0003)
