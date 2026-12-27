@@ -204,6 +204,12 @@ fn a_windows_key_goes_as_a_record_while_the_console_host_asks_for_it() -> TestRe
         ..windows_key(press("digit_8", Mods::CTRL | Mods::ALT, "["), 56, 9, b'[')
     };
     let two_marks = windows_key(press("key_x", Mods::empty(), "^x"), 88, 45, b'^');
+    let accent_and_at = KeyInput {
+        unshifted: None,
+        consumed: Mods::CTRL | Mods::ALT,
+        sides: ModSides::ALT,
+        ..windows_key(press("key_q", Mods::CTRL | Mods::ALT, "^@"), 81, 16, b'@')
+    };
     type_keys(
         &fixture,
         &[
@@ -240,6 +246,8 @@ fn a_windows_key_goes_as_a_record_while_the_console_host_asks_for_it() -> TestRe
             (alt_gr_8, b"\x1b[56;9;91;1;9;1_"),
             (two_marks, b"^x"),
             (released(two_marks), b""),
+            (accent_and_at, b"^@"),
+            (released(accent_and_at), b""),
             // input that no Windows key made
             (press("enter", Mods::empty(), ""), b"\r"),
         ],
@@ -311,8 +319,8 @@ fn a_windows_release_goes_only_after_the_last_press_of_its_key_went_as_a_record(
     let shift_enter = windows_key(press("enter", Mods::SHIFT, ""), 13, 28, 13);
     let c = windows_key(press("key_c", Mods::empty(), "c"), 67, 46, b'c');
     let enter_down: &[u8] = b"\x1b[13;28;13;1;0;1_";
+    let enter_up: &[u8] = b"\x1b[13;28;13;0;0;1_";
     let c_down: &[u8] = b"\x1b[67;46;99;1;0;1_";
-    let c_up: &[u8] = b"\x1b[67;46;99;0;0;1_";
     let mut expected = Vec::new();
     let mut key = |input: KeyInput<'_>, bytes: &[u8]| -> TestResult {
         assert_eq!(fixture.pane.key(&input)?, !bytes.is_empty(), "{input:?}");
@@ -328,28 +336,38 @@ fn a_windows_release_goes_only_after_the_last_press_of_its_key_went_as_a_record(
     fixture.pane.focus(false)?;
     fixture.pane.focus(true)?;
     key(released(c), b"")?;
-    // an autorepeat keeps the key down
-    key(c, c_down)?;
+    // an autorepeat that goes as bytes keeps the key down
+    key(enter, enter_down)?;
     key(
         KeyInput {
             action: KeyAction::Repeat,
-            ..c
+            ..shift_enter
         },
-        c_down,
+        b"\x1b[27;2;13~",
     )?;
-    key(released(c), c_up)?;
-    key(released(c), b"")?;
+    key(released(enter), enter_up)?;
+    key(released(enter), b"")?;
     let got = received(&fixture, &expected);
     assert_eq!(String::from_utf8_lossy(&got), String::from_utf8_lossy(&expected));
     Ok(())
 }
 
 #[test]
-fn a_reset_keeps_the_console_hosts_request_for_records() -> TestResult {
-    let fixture = recorder_with("\\033[?9001h", &win32_config())?;
+fn a_reset_keeps_the_console_hosts_requests() -> TestResult {
+    let modes = "\\033[?9001h\\033[?1004h";
+    let fixture = recorder_with(modes, &win32_config())?;
     fixture.pane.reset();
     let a = windows_key(press("key_a", Mods::empty(), "a"), 65, 30, b'a');
-    type_keys(&fixture, &[(a, b"\x1b[65;30;97;1;0;1_")])
+    assert!(fixture.pane.focus(true)?);
+    assert!(fixture.pane.key(&a)?);
+    let expected = b"\x1b[I\x1b[65;30;97;1;0;1_";
+    assert_eq!(received(&fixture, expected), expected);
+
+    // no console host: the program asked for the reports, and a reset ends them
+    let program = recorder(modes)?;
+    program.pane.reset();
+    assert!(!program.pane.focus(true)?);
+    Ok(())
 }
 
 #[test]

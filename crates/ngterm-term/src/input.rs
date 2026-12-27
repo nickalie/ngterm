@@ -117,7 +117,11 @@ impl<'a> KeyInput<'a> {
 }
 
 /// win32-input-mode.
-pub(crate) const WIN32_INPUT: vt::Mode = vt::Mode::dec(9001);
+const WIN32_INPUT: vt::Mode = vt::Mode::dec(9001);
+/// The focus reports.
+const FOCUS_REPORTS: vt::Mode = vt::Mode::dec(1004);
+/// What Windows' console host asks the terminal for, only at its start.
+const CONSOLE_HOST_MODES: [vt::Mode; 2] = [WIN32_INPUT, FOCUS_REPORTS];
 
 /// Whether a program that reads virtual terminal input would lose `key` to its record: the console host turns the
 /// record into other bytes than `legacy`, or into none. docs/development.md has the measurement.
@@ -402,8 +406,19 @@ impl InputState {
     }
 
     /// Whether the console host asks for key records.
-    pub(crate) fn asks_for_records(&self, terminal: &vt::Terminal) -> bool {
+    fn asks_for_records(&self, terminal: &vt::Terminal) -> bool {
         self.win32_input && terminal.mode(WIN32_INPUT)
+    }
+
+    /// The modes the console host behind the terminal has set; none where no console host asks for key records.
+    pub(crate) fn console_host_modes(&self, terminal: &vt::Terminal) -> Vec<vt::Mode> {
+        if !self.asks_for_records(terminal) {
+            return Vec::new();
+        }
+        CONSOLE_HOST_MODES
+            .into_iter()
+            .filter(|mode| terminal.mode(*mode))
+            .collect()
     }
 
     /// The padding around the grid the pointer positions are measured with.
@@ -466,6 +481,15 @@ impl Pane {
     /// input queue.
     pub fn key(&self, input: &KeyInput<'_>) -> Result<bool, PaneError> {
         self.key_held(lock(&self.shared().vt), input)
+    }
+
+    /// Whether the program holds the key of `input` down: its press went as a record, and no release did yet. Always
+    /// `false` where the keys go as bytes.
+    #[must_use]
+    pub fn holds_key(&self, input: &KeyInput<'_>) -> bool {
+        input
+            .windows_position()
+            .is_some_and(|position| lock(&self.shared().vt).input.recorded.contains(&position))
     }
 
     /// [`Pane::key`], only while the program's screen is still the one read at `generation`
@@ -627,7 +651,7 @@ impl Pane {
     pub fn focus(&self, focused: bool) -> Result<bool, PaneError> {
         let mut vt = lock(&self.shared().vt);
         vt.input.recorded.clear();
-        if !vt.terminal.mode(vt::Mode::dec(1004)) {
+        if !vt.terminal.mode(FOCUS_REPORTS) {
             return Ok(false);
         }
         self.queue(&vt::encode_focus(focused))

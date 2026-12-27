@@ -438,14 +438,12 @@ impl TerminalView {
             handed_back: None,
         };
         let result = keyboard.handle(&config.keybinds, &stroke.input().binds_event(), &mut performer);
-        if result.effect != KeyEffect::Encode {
-            return;
-        }
         let position = stroke.input().windows_position();
         if position.is_some() && queued.iter().any(|held| held.input().windows_position() == position) {
             // its press still waits, and the program gets both or none
             queued.push(stroke.into_owned());
-        } else {
+        } else if result.effect == KeyEffect::Encode || pane.holds_key(&stroke.input()) {
+            // the binds remember a key that they took also after later presses of it went to the program
             send(&self.shared, &pane, [stroke.into_owned()]);
         }
     }
