@@ -2860,6 +2860,8 @@ fn a_page_shown_again_shapes_its_pointer_by_the_keys_held_now(cx: &mut TestAppCo
 
     show(&mut h, ids[1]);
     h.cx.deactivate_window();
+    // Wayland and X11 still give the keys of the last event
+    h.cx.update(|window, _| window.set_modifiers(block));
     show(&mut h, ids[0]);
     assert_eq!(shape(&h), CursorStyle::IBeam, "an inactive window hears of no release");
 }
