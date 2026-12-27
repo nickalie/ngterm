@@ -136,6 +136,10 @@ Linux build unless it names another OS.
     it.
   - A trap for EXIT or a `zshexit` function of the user that exits with a code other than 1: only the code 1 counts.
   - `exec zsh`: the new zsh has no integration, if `.zshrc` does not load it.
+
+  zsh before 5.9.2 (macOS has 5.9) has a fault: a job with a pipe that ends after the hangup can crash it, before a hook
+  can report. Thus an end by a signal of a crash (SIGSEGV, SIGABRT, SIGBUS, SIGTRAP, SIGILL) keeps the row too
+  (`ExitStatus::program_end`).
 - The quit capture keeps the last saved command of a pane whose terminal does not answer, because a shutdown can end
   the session server before the app. A pane that the 500 ms limit of the capture leaves out keeps it too. That program
   can be one that ended after the last save. But if its shell reported the end 5 seconds (`SHUTDOWN_LIMIT`) or more

@@ -228,14 +228,27 @@ pub struct ExitStatus {
     pub held: bool,
 }
 
+const SHUTDOWN_SIGNALS: [&str; 3] = ["Terminated", "Hangup", "Killed"];
+
+/// SIGSEGV, SIGABRT, SIGBUS, SIGTRAP and SIGILL as Linux and macOS name them.
+const CRASH_SIGNALS: [&str; 5] = [
+    "Segmentation fault",
+    "Abort",
+    "Bus error",
+    "Trace/",
+    "Illegal instruction",
+];
+
 impl ExitStatus {
     /// The end as the core reads it: a signal by its name, which macOS follows with its number. An unknown
-    /// end can be one of a shutdown: a lost agent is worse than a row that comes back.
+    /// end can be one of a shutdown: a lost agent is worse than a row that comes back. So can a crash: a hangup during a
+    /// pipeline crashes zsh before 5.9.2.
     #[must_use]
     pub fn program_end(&self) -> ngterm_core::model::ProgramEnd {
         let stopped = self.signal.as_deref().is_some_and(|signal| {
-            ["Terminated", "Hangup", "Killed"]
+            SHUTDOWN_SIGNALS
                 .iter()
+                .chain(&CRASH_SIGNALS)
                 .any(|name| signal.starts_with(name))
         });
         if stopped || self.unknown {
@@ -715,7 +728,7 @@ mod tests {
     }
 
     #[test]
-    fn a_shutdown_signal_stops_a_program_and_another_end_is_its_own() {
+    fn a_shutdown_or_a_crash_stops_a_program_and_another_end_is_its_own() {
         use ngterm_core::model::ProgramEnd;
 
         let end = |code, signal: Option<&str>| {
@@ -734,6 +747,13 @@ mod tests {
             "Hangup: 1",
             "Killed",
             "Killed: 9",
+            "Segmentation fault",
+            "Segmentation fault: 11",
+            "Aborted",
+            "Abort trap: 6",
+            "Bus error: 10",
+            "Trace/BPT trap: 5",
+            "Illegal instruction: 4",
         ] {
             assert_eq!(end(1, Some(signal)), ProgramEnd::Stopped, "{signal}");
         }
