@@ -71,11 +71,13 @@
 //!
 //! The api ([`super::api`]) reads and writes a session without attaching to it. [`Pane::observe`] reads its terminal
 //! together with its revision ([`Pane::revision`]), which counts the changes of the terminal's screen: every read of
-//! the PTY, every resize and every [`Pane::print`] moves it (zmx's `screen_revision`), nothing else does, so two reads
-//! with the same revision saw the same screen. [`Pane::write`] queues typing that bypasses the lead, and
+//! the PTY, every resize, every [`Pane::print`] and every clear moves it (zmx's `screen_revision`), nothing else does,
+//! so two reads with the same revision saw the same screen. [`Pane::write`] queues typing that bypasses the lead, and
 //! [`Pane::print`] writes bytes into the session's output as if its program had printed them (zmx's injected output,
 //! for `ngtermctl clipboard set`'s OSC 52 write): the terminal and every client take them at the next offset, once the
-//! program's output stands outside a sequence they could split.
+//! program's output stands outside a sequence they could split. A client's clear of the screen
+//! ([`Pane::clear_screen`]) goes into the output in the same way, so the server's terminal and every client's drop the
+//! same rows, and a later snapshot has none of them.
 //!
 //! # The end
 //!
@@ -341,7 +343,7 @@ pub(super) struct State {
     pub(super) replies: Replies,
     /// The session's output bytes so far: the offset of the next read.
     pub(super) offset: u64,
-    /// Counts the changes of the terminal's screen: reads, resizes and prints ([`Pane::revision`]).
+    /// Counts the changes of the terminal's screen: reads, resizes, prints and clears ([`Pane::revision`]).
     pub(super) revision: u64,
     pub(super) size: GridSize,
     /// The grid the terminal was last given ([`State::size_terminal`]).
@@ -973,6 +975,26 @@ impl Pane {
         Ok(true)
     }
 
+    /// The client `id` cleared the screen and its scrollback: the session's terminal and every client take the same
+    /// clear ([`vt::Terminal::clear_screen`]) at one offset of the output, and at a prompt the program is asked to
+    /// repaint it. While the program's output stands inside a sequence, the clear waits for its end. Nothing on the
+    /// alternate screen. Whether the client may clear: it leads, or takes the lead by it as by typing.
+    #[must_use]
+    pub fn clear_screen(&self, id: ClientId) -> bool {
+        let mut state = self.core.lock();
+        if state.exit.is_some() {
+            return false;
+        }
+        state.prune();
+        let input = state.lead.cleared(id);
+        self.apply_locked(&mut state, &input.change);
+        if input.forward {
+            state.clear_screen();
+        }
+        self.release(state);
+        input.forward
+    }
+
     /// Queue a client's `data` for the program after every reply made ready before it: behind the replies that wait
     /// for a Kitty barrier, else after the helper wrote those ready, through the PTY's admission rules. Lets go of
     /// the pane's lock.
@@ -1231,8 +1253,8 @@ impl Pane {
         Some(read(&mut state.terminal, revision))
     }
 
-    /// Counts the changes of the session's screen: it moves with every read of the PTY, every resize and every
-    /// [`Pane::print`], and with nothing else (it starts at zero and wraps).
+    /// Counts the changes of the session's screen: it moves with every read of the PTY, every resize, every
+    /// [`Pane::print`] and every clear, and with nothing else (it starts at zero and wraps).
     #[must_use]
     pub fn revision(&self) -> u64 {
         self.core.lock().revision

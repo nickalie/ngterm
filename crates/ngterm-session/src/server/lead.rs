@@ -233,6 +233,11 @@ impl Lead {
         Input { forward: true, change }
     }
 
+    /// The client `id` cleared the session's screen: counted as a key it typed.
+    pub fn cleared(&mut self, id: ClientId) -> Input {
+        self.input(id, b"\r")
+    }
+
     /// The client `id` pasted through the clipboard path, not as input: a use of its lead, as [`Lead::input`] counts.
     pub fn pasted(&mut self, id: ClientId) {
         if self.leader == Some(id) {

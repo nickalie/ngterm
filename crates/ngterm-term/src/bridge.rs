@@ -145,6 +145,8 @@ pub(crate) struct Peer {
     pub(crate) pastes: VecDeque<(String, Vec<crate::ClipboardContent>, Instant)>,
     pub(crate) next_id: u64,
     framing: Framing,
+    /// The origin's session server clears the screen for its viewers ([`Message::ClearsScreen`]).
+    clears_screen: bool,
     /// [`crate::PaneStats::bridged_pastes`].
     pub(crate) sent_pastes: u64,
     /// [`crate::PaneStats::bridged_replies`].
@@ -167,7 +169,7 @@ impl Peer {
         }
     }
 
-    /// Takes the connection's handshake (its Hello, then what envelopes the origin reads); whether the envelope is
+    /// Takes the connection's handshake (its Hello, then what the origin reads and does); whether the envelope is
     /// another message of the connection.
     fn handshake(&mut self, nonce: &str, message: &Message) -> bool {
         if self.expected_nonce.as_deref() != Some(nonce) {
@@ -178,9 +180,14 @@ impl Peer {
                 self.pastes.clear();
                 self.nonce = Some(nonce.to_owned());
                 self.framing.forget();
+                self.clears_screen = false;
                 false
             }
             _ if self.nonce.as_deref() != Some(nonce) => false,
+            Message::ClearsScreen => {
+                self.clears_screen = true;
+                false
+            }
             _ => !self.framing.learn(message),
         }
     }
@@ -189,6 +196,35 @@ impl Peer {
     /// the reply to the read after it too late.
     pub(crate) fn pastes_text(&self) -> bool {
         self.nonce.is_some() && self.framing.console
+    }
+
+    /// The nonce to send envelopes under, once the origin said Hello and reads one that this viewer can send.
+    fn sending(&self) -> Option<String> {
+        self.nonce.clone().filter(|_| self.framing.envelopes())
+    }
+
+    /// Sends an envelope in order with the input, which a pane holds until its program runs.
+    fn send(pane: &Pane, envelope: &[u8]) -> Result<(), crate::PaneError> {
+        if pane.shared().hold_typeahead(envelope)? {
+            return Ok(());
+        }
+        pane.shared().bridge_input(envelope)
+    }
+
+    /// Asks the origin's session server to clear the screen; false when it does not, or the request was not queued.
+    pub(crate) fn clear_screen(&self, pane: &Pane) -> bool {
+        let Some(nonce) = self.sending().filter(|_| self.clears_screen) else {
+            return false;
+        };
+        let envelope = Envelope {
+            version: VERSION,
+            nonce,
+            message: Message::ClearScreen,
+        };
+        match self.framing.framed(&envelope) {
+            Framed::Bytes(bytes) => Self::send(pane, &bytes).is_ok(),
+            Framed::TooLong | Framed::Lost => false,
+        }
     }
 
     /// Sends `contents` in an envelope, whole or not at all; `false` if the origin reads none that this viewer can send.
@@ -204,7 +240,7 @@ impl Peer {
             allow_unsafe,
             lazy,
         } = options;
-        let Some(nonce) = self.nonce.clone().filter(|_| self.framing.envelopes()) else {
+        let Some(nonce) = self.sending() else {
             return Ok(false);
         };
         self.next_id += 1;
@@ -243,9 +279,7 @@ impl Peer {
             Framed::TooLong => return Err(crate::PaneError::Backpressure),
             Framed::Lost => return Err(crate::PaneError::OlderOrigin),
         };
-        if !pane.shared().hold_typeahead(&bytes)? {
-            pane.shared().bridge_input(&bytes)?;
-        }
+        Self::send(pane, &bytes)?;
         self.sent_pastes += 1;
         if lazy && !text_source {
             while self.pastes.len() >= 32 {
