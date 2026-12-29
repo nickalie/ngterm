@@ -120,7 +120,8 @@ pub struct OutputFilter {
     clipboard_writes: ClipboardWrites,
     clipboard_osc: bool,
     mode: FilterMode,
-    /// The session set mode 9001 last, or reset it; `None` before either.
+    /// The session set mode 9001 last, or reset it; `None` when it did neither since
+    /// [`OutputFilter::forget_key_records`].
     key_records: Option<bool>,
 }
 
@@ -149,13 +150,14 @@ impl OutputFilter {
         }
     }
 
-    /// Whether the session's console host asks for win32-input-mode; `None` when it never said.
+    /// Whether the session's console host asks for win32-input-mode; `None` when it did not say so since
+    /// [`OutputFilter::forget_key_records`].
     #[must_use]
     pub fn key_records(&self) -> Option<bool> {
         self.key_records
     }
 
-    /// Forgets what the console host asked for: the snapshot of a new connection says it again.
+    /// Forgets what the console host asked for: a snapshot that begins says it again.
     pub fn forget_key_records(&mut self) {
         self.key_records = None;
     }

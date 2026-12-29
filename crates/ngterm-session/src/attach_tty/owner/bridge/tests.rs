@@ -508,14 +508,11 @@ fn a_client_on_windows_tells_the_viewer_once_when_the_console_host_asks_for_key_
     assert_eq!(announcements(true, false, &outputs), none, "the plain attach");
 }
 
-#[test]
-fn a_viewer_is_told_of_key_records_again_after_each_reattach() {
-    let mut relay = relay();
-    relay.read_key_records(true);
+/// The messages that the viewer gets while a snapshot starts, gives `snapshot` and ends; `reset`: it is the first one of
+/// a new connection.
+fn told_by_snapshot(relay: &mut Relay, reset: bool, snapshot: &[u8]) -> [Vec<Message>; 3] {
     let mut decoder = ngterm_core::attach_bridge::Decoder::default();
-    let mut messages = |relay: &mut Relay, output: &[u8]| {
-        let mut fx = Effects::default();
-        relay.output(output, &mut fx);
+    let mut messages = |fx: &Effects| {
         decoder
             .feed(&fx.stdout)
             .into_iter()
@@ -525,22 +522,56 @@ fn a_viewer_is_told_of_key_records_again_after_each_reattach() {
             })
             .collect::<Vec<_>>()
     };
-    let asked = b"\x1b[?9001hprompt";
-    let told = [Message::Hello, Message::ApcInput, Message::KeyRecords(true)];
-    assert_eq!(messages(&mut relay, asked), told);
+    let [mut begin, mut chunk, mut end] = [Effects::default(), Effects::default(), Effects::default()];
+    relay.snapshot_begin();
+    if reset {
+        relay.output(crate::server::snapshot::RESYNC_RESET, &mut begin);
+    }
+    relay.output(snapshot, &mut chunk);
+    relay.snapshot_end(Instant::now(), &mut end);
+    [&begin, &chunk, &end].map(&mut messages)
+}
+
+#[test]
+fn a_viewer_keeps_its_key_records_over_a_snapshot_until_its_end_says_otherwise() {
+    let mut relay = relay();
+    relay.read_key_records(true);
+    let (asks, silent) = (b"\x1b[?9001hprompt".as_slice(), b"prompt".as_slice());
+    let hello = vec![Message::Hello, Message::ApcInput];
+    let (on, off) = (vec![Message::KeyRecords(true)], vec![Message::KeyRecords(false)]);
+    let still_on = [hello.clone(), on.clone()].concat();
+    assert_eq!(
+        told_by_snapshot(&mut relay, true, asks),
+        [hello.clone(), on.clone(), vec![]]
+    );
     relay.reattached();
     assert_eq!(
-        messages(&mut relay, asked),
-        told,
+        told_by_snapshot(&mut relay, true, asks),
+        [still_on.clone(), vec![], vec![]],
         "the Hello stopped the viewer's records"
     );
     relay.reattached();
     assert_eq!(
-        messages(&mut relay, b"prompt"),
-        [Message::Hello, Message::ApcInput],
+        told_by_snapshot(&mut relay, true, silent),
+        [still_on, vec![], off.clone()],
         "the session asks for them no more"
     );
-    assert_eq!(messages(&mut relay, asked), [Message::KeyRecords(true)]);
+    relay.reattached();
+    assert_eq!(
+        told_by_snapshot(&mut relay, true, asks),
+        [hello, on, vec![]],
+        "the session asks for them again"
+    );
+    assert_eq!(
+        told_by_snapshot(&mut relay, false, asks),
+        [vec![], vec![], vec![]],
+        "a resync"
+    );
+    assert_eq!(
+        told_by_snapshot(&mut relay, false, silent),
+        [vec![], vec![], off],
+        "the output that a resync replaces stopped them"
+    );
 }
 
 #[test]

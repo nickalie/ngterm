@@ -512,12 +512,15 @@ impl Relay {
     /// A snapshot starts: a role that comes now waits for its end.
     pub fn snapshot_begin(&mut self) {
         self.role.snapshot_due = true;
+        self.filter.forget_key_records();
         self.unqueued();
     }
 
     /// The snapshot ended: the outer terminal has the session's state, and the role that waited is written.
     pub fn snapshot_end(&mut self, now: Instant, fx: &mut Effects) {
         self.role.snapshot_due = false;
+        // ahead of the role: a viewer that leads sends keys from the report on
+        self.bridge_key_records(fx);
         self.role_due(now, fx);
     }
 
@@ -721,7 +724,6 @@ impl Relay {
     pub fn reattached(&mut self) {
         self.bridge_pending = None;
         self.bridge_hello_sent = false;
-        self.filter.forget_key_records();
         self.program_decoder = ngterm_core::attach_bridge::Suppressor::default();
         self.filtered_decoder = ngterm_core::attach_bridge::Suppressor::default();
         self.native_clipboard.invalidate();
