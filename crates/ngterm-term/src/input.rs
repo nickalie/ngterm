@@ -103,6 +103,18 @@ impl<'a> KeyInput<'a> {
         }
     }
 
+    /// The Ctrl and Alt that only made the character of the key, as `AltGr` and a macOS Option do; none for a key that
+    /// typed no character with them. The keypad types its characters without them.
+    fn alt_gr(&self) -> Mods {
+        let typed = !vt::encodable_text(self.text).is_empty() && !self.key.name().starts_with("numpad_");
+        let chord = (self.mods - self.consumed).contains(Mods::CTRL);
+        if typed && !chord {
+            self.consumed & (Mods::CTRL | Mods::ALT)
+        } else {
+            Mods::empty()
+        }
+    }
+
     fn engine(&self) -> vt::KeyEvent<'a> {
         vt::KeyEvent {
             action: match self.action {
@@ -162,6 +174,10 @@ fn stays_legacy(key: &KeyInput<'_>, (virtual_key, extended): (u8, bool), legacy:
     const BACKQUOTE: u8 = 0xc0;
     let (ctrl, alt) = (key.mods.contains(Mods::CTRL), key.mods.contains(Mods::ALT));
     let held = key.mods.intersects(Mods::SHIFT | Mods::CTRL | Mods::ALT);
+    // a record has no bit for Super, so its reader would get the key without it
+    if key.win32.is_none() && key.mods.contains(Mods::SUPER) {
+        return true;
+    }
     match virtual_key {
         CANCEL | CLEAR | PAUSE | MENU | F13..=F24 => return true,
         F3 if held => return true,
@@ -415,9 +431,11 @@ impl InputState {
         // a press starts the key again, also when its last release never came here
         let held = key.action != KeyAction::Repeat && position.is_some_and(|position| self.recorded.remove(&position));
         let records = self.asks_for_records(terminal);
+        let alt_gr = key.alt_gr();
         let mut encode = |key: &KeyInput<'_>, win32_input| {
             let options = vt::KeyOptions {
-                option_as_alt: key.macos_option_as_alt,
+                // the library's records take each other Option of an Apple device for AltGr
+                option_as_alt: key.macos_option_as_alt || (win32_input && !alt_gr.contains(Mods::ALT)),
                 win32_input,
             };
             self.keys.encode_with_options(terminal, &key.engine(), options)
@@ -429,8 +447,6 @@ impl InputState {
             let record = if held { encode(key, true)? } else { Vec::new() };
             return Ok(self.record(record, false));
         }
-        // the Ctrl and Alt of AltGr only make its text
-        let alt_gr = key.consumed & (Mods::CTRL | Mods::ALT);
         let typed = KeyInput {
             mods: key.mods - alt_gr,
             ..*key

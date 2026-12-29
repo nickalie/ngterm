@@ -146,7 +146,8 @@ impl Default for Key {
 
 /// Text the encoder may be given: no C0 control characters or DEL (`event.h`: pass none and let the encoder use the
 /// logical key), and no platform function-key codes (`U+F700`–`U+F8FF`).
-fn encodable_text(text: &str) -> &str {
+#[must_use]
+pub fn encodable_text(text: &str) -> &str {
     let control = |c: char| c.is_ascii_control() || ('\u{f700}'..='\u{f8ff}').contains(&c);
     if text.chars().any(control) { "" } else { text }
 }
