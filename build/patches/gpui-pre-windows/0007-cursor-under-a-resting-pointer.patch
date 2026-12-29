@@ -1,0 +1,30 @@
+A new cursor style under a resting pointer (the terminal's pointer shape, which follows the modifiers): GPUI kept the new
+cursor for the next `WM_SETCURSOR`, which Windows sends only when the mouse moves. The hovered window now sets it at
+once in place of its old cursor. A cursor that typing hid, and the cursor of a sizing border, stay.
+scripts/vendor-gpui.sh applies this to the verified crates.io archive.
+
+diff -ruN a/src/events.rs b/src/events.rs
+--- a/src/events.rs
++++ b/src/events.rs
+@@ -1197,16 +1197,12 @@
+     }
+ 
+     fn handle_cursor_changed(&self, lparam: LPARAM) -> Option<isize> {
+-        let had_cursor = self.state.current_cursor.get().is_some();
++        let cursor = (lparam.0 != 0).then(|| HCURSOR(lparam.0 as _));
++        let previous = self.state.current_cursor.replace(cursor);
+ 
+-        self.state.current_cursor.set(if lparam.0 == 0 {
+-            None
+-        } else {
+-            Some(HCURSOR(lparam.0 as _))
+-        });
+-
+-        if had_cursor != self.state.current_cursor.get().is_some() {
+-            unsafe { SetCursor(self.state.current_cursor.get()) };
++        // a cursor hidden by typing, or that of a sizing border, is not `previous` and stays
++        if self.state.hovered.get() && Some(unsafe { GetCursor() }) == previous {
++            unsafe { SetCursor(cursor) };
+         }
+ 
+         Some(0)

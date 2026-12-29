@@ -1,18 +1,18 @@
 #![cfg(feature = "local")]
 //! The pointer over a pane fed by a real PTY: Ghostty's selection gesture (click counts, word and line clicks, drags,
-//! autoscroll past the bottom), the cell under a position, OSC 8 hyperlinks and soft-wrapped rows.
+//! autoscroll past the bottom), the cell under a position, OSC 8 hyperlinks, soft-wrapped rows and clicks at a prompt.
 //!
 //! Unix only: the children are POSIX shell scripts whose output the tests pin byte for byte, which Windows'
 //! pseudoconsole re-renders; `platform.rs` runs a pane's launch, echo, resize, exit, selection and search there.
 #![cfg(unix)]
 
-#[expect(dead_code, reason = "the file helpers serve the other test files")]
+#[expect(dead_code, reason = "the other file helpers serve the other test files")]
 mod support;
 
 use std::time::{Duration, Instant};
 
 use ngterm_term::{Autoscroll, Gesture, GestureEvent, GridPoint, Pane, SelectionText};
-use support::{SIZE, TestResult, spawn, wait_text};
+use support::{SIZE, TestResult, spawn, wait_file, wait_text};
 
 /// The surface position of the middle of viewport cell (`col`, `row`): [`SIZE`]'s 8x16 cells, no padding.
 fn at(col: u16, row: u16) -> (f32, f32) {
@@ -147,5 +147,52 @@ fn word_selections_take_the_configured_boundaries() -> TestResult {
     pane.set_word_boundaries(None);
     assert!(pane.select_word(GridPoint::viewport(5, 0))?);
     assert_eq!(raw(pane).as_deref(), Some("two"));
+    Ok(())
+}
+
+#[test]
+fn only_a_plain_click_at_a_prompt_moves_the_shells_cursor() -> TestResult {
+    let prompt = |options, text| format!("printf '\\033]133;A{options}\\007$ \\033]133;B\\007{text}'");
+    let (first, next) = (prompt(";cl=line", "hello"), prompt("", "again"));
+    let fixture = spawn(&format!(
+        "stty raw -echo; {first}; head -c 13 > \"$DIR/in\"; {next}; exec cat"
+    ))?;
+    let pane = &fixture.pane;
+    wait_text(pane, "hello");
+    let start = Instant::now();
+    let ms = Duration::from_millis;
+    let (x, y) = at(3, 0);
+    assert!(!pane.prompt_click(x, y)?, "no press");
+    click(pane, 3, 0, start)?;
+    assert!(pane.prompt_click(x, y)?);
+    // a double click selects a word
+    click(pane, 3, 0, start + ms(100))?;
+    assert!(!pane.prompt_click(x, y)?, "a selection");
+    // a drag, also when it comes back to its cell
+    pane.gesture(GestureEvent::Press {
+        x,
+        y,
+        time: start + ms(2000),
+        output: false,
+        repeat_interval: ngterm_term::CLICK_REPEAT_INTERVAL,
+    })?;
+    let (away, _) = at(6, 0);
+    for x in [away, x] {
+        pane.gesture(GestureEvent::Drag { x, y, rectangle: false })?;
+    }
+    pane.gesture(GestureEvent::Release { x, y })?;
+    pane.clear_selection()?;
+    assert!(!pane.prompt_click(x, y)?, "a drag");
+    // the program got the press
+    click(pane, 3, 0, start + ms(4000))?;
+    pane.reset_gesture();
+    assert!(!pane.prompt_click(x, y)?, "a reported press");
+    // a reset of the terminal forgets how the prompt takes a click
+    pane.reset();
+    pane.write(b"x")?;
+    wait_text(pane, "again");
+    click(pane, 3, 0, start + ms(6000))?;
+    assert!(!pane.prompt_click(x, y)?, "a reset");
+    assert_eq!(wait_file(&fixture.path("in"), 13), b"\x1b[D\x1b[D\x1b[D\x1b[Dx");
     Ok(())
 }

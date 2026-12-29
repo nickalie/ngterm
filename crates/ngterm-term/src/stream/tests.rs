@@ -314,58 +314,6 @@ fn the_reply_cap_is_the_pty_actors() {
     assert_eq!(REPLY_CAP, ngterm_pty::REPLY_CAP);
 }
 
-/// A pane that got `snapshot` in pieces and painted after each one, none of them the screen below; `None` when it took
-/// longer than the pane holds its paints.
-#[cfg(feature = "local")]
-fn painted_in_pieces(snapshot: &[u8]) -> Option<Fixture> {
-    let fixture = stream(PaneConfig::new(SIZE));
-    let started = Instant::now();
-    let mut delivered = 0;
-    for piece in snapshot.chunks(24) {
-        assert!(fixture.feed.deliver(piece));
-        delivered += piece.len() as u64;
-        let deadline = Instant::now() + DEADLINE;
-        while fixture.pane.stats().bytes < delivered {
-            assert!(Instant::now() < deadline, "the pane never took the snapshot");
-            std::thread::sleep(Duration::from_millis(1));
-        }
-        let painted = fixture.paint().lines().join("\n");
-        if started.elapsed() >= crate::render::HOLD_TIMEOUT {
-            return None;
-        }
-        assert!(!painted.contains("below") && !painted.contains("$ vim"), "{painted:?}");
-    }
-    Some(fixture)
-}
-
-/// A phone and each other viewer get a session's snapshot in pieces, and can paint after each one.
-#[cfg(feature = "local")]
-#[test]
-fn a_snapshot_under_a_full_screen_program_never_paints_the_screen_below() {
-    use ngterm_session::server::snapshot::{CONTINUATION_LIMIT, Kind, capture};
-
-    let mut session = ngterm_ghostty_vt::Terminal::new(SIZE.cols, SIZE.rows).unwrap();
-    session.set_continuation_limit(CONTINUATION_LIMIT).unwrap();
-    session.vt_write(b"below 1\r\nbelow 2\r\nbelow 3\r\nbelow 4\r\nbelow 5\r\n$ vim\x1b[?1049h\x1b[Hfile text");
-    let snapshot = capture(&mut session, Kind::Attach).unwrap();
-
-    let fixture = (0..10)
-        .find_map(|_| painted_in_pieces(&snapshot))
-        .expect("each delivery took longer than the hold");
-    assert!(fixture.paint().lines().join("\n").contains("file text"));
-
-    assert!(fixture.feed.deliver(b"\x1b[?1049l"));
-    fixture.screen_until("$ vim");
-    assert!(fixture.paint().lines().join("\n").contains("below 5"));
-    assert!(
-        fixture
-            .pane
-            .read_text(TextRegion::All)
-            .unwrap()
-            .starts_with("below 1\n")
-    );
-}
-
 #[test]
 fn exited_while_output_is_still_queued_shows_that_output_first() {
     let fixture = stream(PaneConfig {

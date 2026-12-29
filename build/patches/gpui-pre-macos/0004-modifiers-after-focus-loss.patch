@@ -1,0 +1,24 @@
+The last modifier event of a window goes when the window loses key status. GPUI drops a modifier event that equals the
+last one, but the releases go to the window that has the keyboard. Thus the first press of the same key after the window
+was key again told no view, and the terminal's pointer kept its shape. The Windows backend resets its record too.
+scripts/vendor-gpui.sh applies this to the verified crates.io archive.
+
+diff -ruN a/src/window.rs b/src/window.rs
+--- a/src/window.rs
++++ b/src/window.rs
+@@ -3419,9 +3419,14 @@
+ extern "C" fn window_did_change_key_status(this: &AnyObject, selector: Sel, _: *mut AnyObject) {
+     let signal_at = PlatformFrameSignal::capture(scheduler::Instant::now);
+     let window_state = unsafe { get_window_state(this) };
+-    let lock = window_state.lock();
++    let mut lock = window_state.lock();
+     let is_active = lock.native_window().isKeyWindow();
+ 
++    if !is_active {
++        // another window hears of the releases, so the next press can equal the last event
++        lock.previous_modifiers_changed_event = None;
++    }
++
+     // AppKit also unhides the cursor on activation changes, so mirror that here.
+     lock.cursor_visible.store(true, Ordering::Relaxed);
+ 

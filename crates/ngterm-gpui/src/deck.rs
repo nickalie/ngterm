@@ -43,10 +43,10 @@ use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::{
-    AnyElement, App, AppContext as _, Bounds, Context, CursorStyle, Entity, FocusHandle, Focusable as _,
+    AnyElement, App, AppContext as _, Bounds, Context, CursorStyle, DispatchPhase, Entity, FocusHandle, Focusable as _,
     InteractiveElement as _, IntoElement, Modifiers, MouseButton, MouseDownEvent, MouseExitEvent, MouseMoveEvent,
-    ParentElement as _, Pixels, Render, SharedString, StatefulInteractiveElement as _, Styled, Subscription, Window,
-    canvas, div, point, px, size,
+    MouseUpEvent, ParentElement as _, Pixels, Render, SharedString, StatefulInteractiveElement as _, Styled,
+    Subscription, WeakEntity, Window, canvas, div, point, px, size,
 };
 use ngterm_core::Core;
 use ngterm_core::chrome::Rgb;
@@ -628,8 +628,9 @@ impl Deck {
         self.shown
     }
 
-    /// The modifiers changed, which GPUI tells only the focused view: the links under a resting pointer in every
-    /// terminal the shown page draws (its panes, its overlay terminals and its HUD) may come alive or go.
+    /// Gives the modifiers held now to every terminal the shown page draws (its panes, its overlay terminals and its
+    /// HUD), as GPUI tells only the focused view of a change: the shape of a resting pointer follows them, and the links
+    /// under it may come alive or go.
     pub fn modifiers_changed(&self, modifiers: Modifiers, window: &mut Window, cx: &mut App) {
         let Some(page) = self.shown.and_then(|id| self.pages.get(&id)) else {
             return;
@@ -645,6 +646,15 @@ impl Deck {
         }
         let pointer = inside.then(|| window.mouse_position());
         page.hud.modifiers_changed(pointer, modifiers, window, cx);
+    }
+
+    /// Tells every hidden terminal of a pointer event: it is not painted, so it has no listener of its own.
+    fn tell_hidden(&self, cx: &mut App, tell: impl Fn(&mut TerminalView, &mut Context<TerminalView>)) {
+        for view in self.pages.values().flat_map(Page::views) {
+            if !view.read(cx).is_shown() {
+                view.update(cx, &tell);
+            }
+        }
     }
 
     /// What the deck's terminals share: the config, the launcher, the poster.
@@ -821,7 +831,11 @@ impl Deck {
         let mut members = Vec::new();
         for (session, token) in terminals.iter().flatten() {
             if let Some(pane) = self.terminal(*session, token) {
-                pane.view.update(cx, |view, cx| view.set_shown(true, cx));
+                pane.view.update(cx, |view, cx| {
+                    // a cell takes no hover
+                    view.pointer_left(cx);
+                    view.set_shown(true, cx);
+                });
                 members.push((token.clone(), Rc::clone(&pane.shared)));
             }
         }
@@ -1062,6 +1076,10 @@ impl Deck {
     ) -> Option<(Uuid, String)> {
         let changed = self.shown != shown;
         self.shown = shown;
+        // a hidden page hears of no key; an inactive window can still name keys that went up
+        if changed && window.is_window_active() {
+            self.modifiers_changed(window.modifiers(), window, cx);
+        }
         let Some(id) = shown else {
             self.set_focused(None);
             if changed && !modal && !self.held {
@@ -1478,6 +1496,7 @@ impl Render for Deck {
             })
             .collect();
         let (recorded, out) = (Rc::clone(&self.bounds), Rc::clone(&self.pointer_out));
+        let deck = cx.weak_entity();
         let anchor = canvas(
             move |bounds, window, _| {
                 if recorded.replace(Some(bounds)) != Some(bounds) {
@@ -1485,7 +1504,10 @@ impl Render for Deck {
                     window.refresh();
                 }
             },
-            move |_, (), window, _| track_pointer_out(&out, window),
+            move |_, (), window, _| {
+                track_pointer_out(&out, window);
+                listen_for_hidden(&deck, window);
+            },
         )
         .absolute()
         .size_full();
@@ -1577,6 +1599,31 @@ fn track_pointer_out(out: &Rc<PointerOut>, window: &mut Window) {
     window.on_mouse_event(move |_: &MouseMoveEvent, _, window, _| moved.moved(flag(window)));
     let left = Rc::clone(out);
     window.on_mouse_event(move |_: &MouseExitEvent, _, _, _| left.exited());
+}
+
+/// Passes the moves, exits and releases of the pointer to the hidden terminals: the pointer is no more where they last
+/// had it, and a release ends the press they saw.
+fn listen_for_hidden(deck: &WeakEntity<Deck>, window: &mut Window) {
+    let moved = deck.clone();
+    window.on_mouse_event(move |_: &MouseMoveEvent, phase, _, cx| {
+        if phase == DispatchPhase::Capture {
+            let _ = moved.update(cx, |deck, cx| deck.tell_hidden(cx, TerminalView::pointer_left));
+        }
+    });
+    let left = deck.clone();
+    window.on_mouse_event(move |_: &MouseExitEvent, phase, _, cx| {
+        if phase == DispatchPhase::Capture {
+            let _ = left.update(cx, |deck, cx| deck.tell_hidden(cx, TerminalView::pointer_left));
+        }
+    });
+    let released = deck.clone();
+    window.on_mouse_event(move |event: &MouseUpEvent, phase, _, cx| {
+        if phase == DispatchPhase::Capture {
+            let _ = released.update(cx, |deck, cx| {
+                deck.tell_hidden(cx, |view, cx| view.mouse_up(event, cx));
+            });
+        }
+    });
 }
 
 /// `element` with `page`'s pane overlays over the panes `plan` puts them on: a hidden one over its pane, undrawn, and
@@ -1866,11 +1913,7 @@ fn mount_with(
         token: spec.token.clone(),
     }));
     shared.set_paste_sink(pane::paste_sink(&env.poster, spec.session));
-    let view = cx.new(|cx| {
-        let mut view = TerminalView::new(&terminal, ViewRole::Owner, cx);
-        view.set_shown(false, cx);
-        view
-    });
+    let view = owner_view(&terminal, window, cx);
     let (session, token) = (spec.session, spec.token.clone());
     let events = cx.subscribe_in(&terminal, window, move |deck, _, event: &TerminalEvent, window, cx| {
         deck.terminal_event(session, &token, event, window, cx);
@@ -1897,6 +1940,20 @@ fn mount_with(
         osc_background: RefCell::new(None),
         _subscriptions: vec![events, focus],
     }
+}
+
+/// The view of a new terminal of the deck: hidden until its page shows it, its pointer shaped by the keys held now, as
+/// it heard of none.
+pub(crate) fn owner_view(terminal: &Entity<Terminal>, window: &Window, cx: &mut App) -> Entity<TerminalView> {
+    cx.new(|cx| {
+        let mut view = TerminalView::new(terminal, ViewRole::Owner, cx);
+        view.set_shown(false, cx);
+        // an inactive window can still name keys that went up
+        if window.is_window_active() {
+            view.modifiers_changed(window.modifiers(), cx);
+        }
+        view
+    })
 }
 
 fn lead_nonce_of(launch: &ngterm_term::Launch) -> Option<String> {

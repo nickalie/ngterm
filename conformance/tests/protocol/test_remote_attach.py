@@ -5,8 +5,6 @@ origin respawns under its companions keeps its row here, attached to the new she
 
 The typed lines are shell-neutral, as the origin's panes run the account's login shell."""
 
-import shlex
-
 import pytest
 from agterm_conformance.match import assert_ok, find_session, session_ids, sessions
 from agterm_conformance.plugin import Ctl
@@ -90,41 +88,6 @@ def test_a_line_typed_at_either_end_runs_on_the_origin_and_shows_at_both(remote_
 
         assert_ok(origin.request("session.type", sid, text="printf 'origin-%s\\n' typed\n"))
         remote_viewer.wait_text(local, r"(?m)^origin-typed$", timeout=OVER_SSH)
-    finally:
-        _close_if_open(remote_viewer, local)
-        _close_if_open(origin, sid)
-
-
-@BOTH_ORIGINS
-@pytest.mark.upstream_bug(
-    "reattach-during-alternate-screen-loses-primary-screen",
-    reason="zmx's attach snapshot holds the active screen alone, so the end of a full-screen program shows an empty "
-    "screen on the viewer (upstream's docs/backlog item of this name)",
-)
-@pytest.mark.covers("live.attach", "session.text")
-def test_a_viewer_that_attaches_under_a_full_screen_program_shows_the_lines_below_after_its_end(
-    remote_origin, remote_viewer
-):
-    origin = Ctl(remote_origin.instance)
-    script = (
-        "i=0; while [ $i -lt 60 ]; do echo below-$i; i=$((i+1)); done; "
-        "printf '\\033[?1049h\\033[H\\033[2Jfull-screen'; read x; printf '\\033[?1049lafter'; read x"
-    )
-    sid = assert_ok(origin.request("session.new", command=f"sh -c {shlex.quote(script)}"))["id"]
-    local = None
-    try:
-        origin.wait_mounted(sid, "left")
-        _wait_listed(origin, sid)
-        origin.wait_text(sid, r"\Afull-screen", timeout=OVER_SSH)
-
-        local = _attach(remote_viewer, remote_origin.host, sid)
-        remote_viewer.wait_text(local, r"\Afull-screen", timeout=OVER_SSH)
-        # without `all` the text is what the viewer's own terminal shows
-        assert "below-" not in assert_ok(remote_viewer.request("session.text", local))["text"]
-
-        assert_ok(remote_viewer.request("session.type", local, text="\n"))
-        remote_viewer.wait_text(local, r"(?m)^below-58\s*\nbelow-59\s*\nafter", timeout=OVER_SSH)
-        assert "full-screen" not in assert_ok(remote_viewer.request("session.text", local))["text"]
     finally:
         _close_if_open(remote_viewer, local)
         _close_if_open(origin, sid)

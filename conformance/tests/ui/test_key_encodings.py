@@ -10,10 +10,13 @@ on a path of its own, and can come before a mode that the program only wrote."""
 import sys
 
 import pytest
+from agterm_conformance.ghostty_config import configured
 from agterm_conformance.match import assert_ok
 from agterm_conformance.recording_program import RecordingProgram
+from agterm_conformance.x11_keyboard import dead_acute, held_down
 
 WINDOWS = sys.platform == "win32"
+X11 = pytest.mark.skipif(not sys.platform.startswith("linux"), reason="the keys of the instance's own X display")
 KITTY = pytest.mark.skipif(WINDOWS, reason="the pseudoconsole drops the Kitty keyboard protocol")
 
 
@@ -133,3 +136,37 @@ def test_modify_other_keys_reports_the_modifiers_of_a_letter(program):
     expected = {"ctrl+a": b"\x1b[27;5;97~", "alt+b": b"\x1b[27;3;98~", "a": b"a"}
     program.show("\x1b[>4;2m")
     assert program.keys_read(expected) == expected
+
+
+@pytest.mark.covers("config.reload", "behavior:pane.binding-actions", "behavior:pane.typing")
+def test_a_sequence_of_two_keys_reaches_the_program_whole_or_not_at_all(ctl, program):
+    program.write("ready")
+    with configured(ctl, "keybind = ctrl+b>c=scroll_to_bottom\n"):
+        program.ui.press("ctrl+b", "c")
+        assert program.received_before_key("x") == b""
+        program.ui.press("ctrl+b", "1")
+        assert program.received_before_key("y") == b"x\x021"
+
+
+@X11
+@pytest.mark.covers("behavior:pane.typing")
+def test_a_key_that_stays_down_repeats_until_it_goes_up(program):
+    program.write("ready")
+    with held_down(program.ui, "a"):
+        program.wait_received(b"aaaa")
+    typed = program.received_before_key("x")
+    assert set(typed) == set(b"a")
+    assert program.received_before_key("y") == typed + b"x"
+
+
+@X11
+@pytest.mark.covers("behavior:pane.typing")
+def test_a_dead_key_puts_its_accent_on_the_next_letter_only(program):
+    program.write("ready")
+    with dead_acute(program.ui) as dead:
+        for _ in range(2):
+            with held_down(program.ui, dead):
+                pass
+            program.ui.press("e", "e")
+        # the app reads the keymap late: F9 stays the dead key until the program has the text
+        assert program.received_before_key("x") == "éeée".encode()
