@@ -3,7 +3,7 @@
 
 use accesskit_consumer::{Node as Read, Tree};
 use gpui_kit::accesskit::{Point, TreeId, TreeUpdate};
-use ngterm_term::{GridSize, Pane, PaneConfig};
+use ngterm_term::{GridPoint, GridSize, Pane, PaneConfig};
 
 use super::*;
 
@@ -25,7 +25,7 @@ fn tree(cols: u16, rows: u16, output: &str, select: impl FnOnce(&Pane)) -> Tree 
         std::thread::sleep(std::time::Duration::from_millis(2));
     }
     select(&pane);
-    tree_of(AccessibleText::new(&pane.frame().frame))
+    tree_of(pane.accessible_text(&pane.frame().frame))
 }
 
 fn tree_of(text: AccessibleText) -> Tree {
@@ -105,6 +105,31 @@ fn the_selected_cells_are_the_selected_text() {
         assert!(pane.select_all().unwrap());
     });
     assert_eq!(selected(&tree.state().root()), "one two\nthree");
+}
+
+#[test]
+fn the_caret_is_at_the_end_of_the_selection_that_the_user_moves() {
+    let select = |from: (u16, u32), to: (u16, u32), block| {
+        tree(10, 2, "one two\r\nthree", |pane| {
+            pane.select(
+                GridPoint::viewport(from.0, from.1),
+                GridPoint::viewport(to.0, to.1),
+                block,
+            )
+            .unwrap();
+        })
+    };
+    for (from, to, block, at, text) in [
+        ((4, 0), (2, 1), false, 11, "two\nthr"),
+        ((2, 1), (4, 0), false, 4, "two\nthr"),
+        ((6, 0), (4, 0), false, 4, "two"),
+        ((4, 1), (2, 0), true, 2, "e two\nthree"),
+    ] {
+        let tree = select(from, to, block);
+        let terminal = tree.state().root();
+        assert_eq!(caret(&terminal), at, "{from:?} to {to:?}");
+        assert_eq!(selected(&terminal), text, "{from:?} to {to:?}");
+    }
 }
 
 #[test]

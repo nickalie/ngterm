@@ -7,6 +7,7 @@
 //! GTK: the difference between two texts, the extents, and the character at a point. The selection is ngterm's own:
 //! Ghostty gives GTK none.
 
+use crate::pane::Pane;
 use crate::render::{CellWidth, Frame, Row};
 
 /// The text of one viewport.
@@ -17,8 +18,9 @@ pub struct AccessibleText {
     /// The character under the cursor; the end of its row when the cursor is past the text, and the end of the text
     /// when the cursor is outside the viewport.
     pub caret: TextPosition,
-    /// The start and the end (exclusive) of the selected text that the viewport shows. A block selection gives all
-    /// the text between its first and its last cell, as assistive technology knows one range only.
+    /// The selected text that the viewport shows: the end that stays, then the end that the user moves. The first of
+    /// the two in the text is inclusive, the other exclusive. A block selection gives all the text between its first
+    /// and its last cell, as assistive technology knows one range only.
     pub selection: Option<(TextPosition, TextPosition)>,
 }
 
@@ -37,9 +39,23 @@ pub struct TextPosition {
     pub character: usize,
 }
 
-impl AccessibleText {
+impl Pane {
+    /// The text of `frame`, which is a frame of this pane.
     #[must_use]
-    pub fn new(frame: &Frame) -> Self {
+    pub fn accessible_text(&self, frame: &Frame) -> AccessibleText {
+        let mut text = AccessibleText::new(frame);
+        if let Some((start, end)) = text.selection
+            && self.selection().is_some_and(|selection| selection.is_backward())
+        {
+            text.selection = Some((end, start));
+        }
+        text
+    }
+}
+
+impl AccessibleText {
+    /// The text of `frame`, with a selection that goes forward: a frame does not hold the direction.
+    fn new(frame: &Frame) -> Self {
         let mut text = Self {
             rows: frame.rows.iter().map(|row| AccessibleRow::new(row)).collect(),
             ..Self::default()
