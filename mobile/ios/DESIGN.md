@@ -170,10 +170,14 @@ Screen titles, list headers, buttons and empty states use the system's own style
 
 ## Motion
 
-`Motion.swift`. Motion answers an action and shows what changed; nothing moves on its own, and nothing loops. 120 ms
-for a selection or a tint, 220 ms for a panel. With **Reduce Motion** on, every animation of the app's is a cut
+`Motion.swift`. Motion answers an action and shows what changed; nothing moves on its own but
+what a program asks to move (below). 120 ms for a selection or a tint, 220 ms for a panel. With **Reduce Motion** on, every animation of the app's is a cut
 (`Motion.animation(_:reduceMotion:)`); the system's own transitions follow the setting themselves. Nothing depends on
 an animation finishing.
+
+Two things loop, because a program says so: a status its origin blinks fades its glyph to 20% and back, 500 ms each way,
+as the desktop does (`Blinking`; its word stands still), and the `ProgressLine` of work with no known end sweeps along
+its track. With Reduce Motion on both stand still.
 
 **Reduce Transparency:** the app's translucent surfaces are system materials (`.regularMaterial`), which turn opaque
 by themselves.
@@ -189,7 +193,8 @@ by themselves.
 | `AgentStatusBadge` | an origin's agent status, its color lifted to read on every ground; a label may say more ("2 waiting") |
 | `MachineRow` | a machine: name (a heading), connection badge, mono address, what the state means with its one action (`RowAction`) at the line's end, and a slot for its sessions' statuses. At accessibility sizes the badge goes under the name and the action under the line. VoiceOver reads it as one element, with the action as its custom action |
 | `PeerBadge` | the app a machine runs, or a session is one of, when it isn't ngterm ("agterm"): the word in secondary ink inside a hairline 6 pt outline, so it reads as a fact about the machine, not a status or an action. It takes no tap; what that app lacks is its VoiceOver hint and, with a pointer, its tooltip, and the screen with room says it in full |
-| `SessionRow` | a session: name, its app's `PeerBadge` when its machine's own app is another (on a Mac that runs both; with it, the badge and the mark go under the name at accessibility sizes), the Attached mark (link glyph and "Attached" in verdigris), its line (context, working directory, or "Companion of …"), its status slot, or an `UnderWayLabel` while it is ended or duplicated; a companion is indented (a machine's list indents every companion; the machines' column, one more step, only one under its attached parent); a row that opens nothing here (a session that ended with no running scratch, a page row) is inert: its name in `secondaryText`, its line saying why |
+| `SessionRow` | a session: name, its app's `PeerBadge` when its machine's own app is another (on a Mac that runs both; with it, the badge and the mark go under the name at accessibility sizes), the Attached mark (link glyph and "Attached" in verdigris), its line (context, working directory, or "Companion of …"), its status slot, or an `UnderWayLabel` while it is ended or duplicated; a companion is indented (a machine's list indents every companion; the machines' column, one more step, only one under its attached parent); a row that opens nothing here (a session that ended with no running scratch, a page row) is inert: its name in `secondaryText`, its line saying why. Under the status, the title of a question it holds (`detail` in `attention`, two lines at most, read as "Asks: …") and its program's `ProgressLine` |
+| `ProgressLine` | a program's progress (OSC 9;4): a 3 pt line in the tint, as far as its percentage, or a part that sweeps when the program doesn't say; `failed` once it stopped with an error, `secondaryText` while paused. Read as "40 percent done", "Working", "Stopped with an error" or "Paused" |
 | `CompanionsToggle` | a session row's control over its companions, at the row's end: `chevron.down` while they show, `chevron.forward` while they are collapsed (the forward one mirrors right to left), in `secondaryText` at `statusWord`'s size, a 44 pt square, a borderless button so the row's selection stays the row's. VoiceOver reads what a tap does ("Hide the companions of api", "Show the 3 companions of api") and the state it leaves (Expanded, Collapsed); with Reduce Motion the change is a cut |
 | `CompanionsCount` | how many companions a collapsed session hides, under its status: "3 companions" (inflected: "1 companion"), `detail` in `secondaryText` |
 | `UnderWayLabel` | what is under way in a status's place: a mini spinner and its word ("Ending", "Duplicating") in `statusWord`, `secondaryText`; read as the word |
@@ -450,6 +455,10 @@ The first column: an inset grouped `List` of `MachineRow`s, its selection the ma
 - **A Mac running agterm** (its listing says so; one with no sessions listed yet says nothing) has a `PeerBadge`
   after its address; at accessibility sizes it goes under the address. A Mac that runs both apps is ngterm's and has
   no badge here: its agterm sessions carry their own (A machine's sessions, below).
+- **Needs you:** above the machines, while a connected one has them, the sessions that wait for the user (blocked, or
+  holding a question), under one header with their count: a `SessionRow` each, its line the machine, the window when the
+  machine has several, and the parent. A tap opens the question (below), or the session when it holds none, attached
+  first. With nothing waiting there is no header, and a search shows none.
 - **Attached sessions** under a machine (the column's role as the phone's Sessions page, and beside a session) follow
   the machine's tree: a parent with attached companions under it has their `CompanionsToggle`, the same kept choice
   as on the machine's own list. The column is then `.searchable` ("Search sessions"): the search of A machine's
@@ -528,6 +537,10 @@ session** is the toolbar's `+` while the machine is connected.
   session's name, working directory, context or status (case does not count); a companion that matches keeps its
   parents over it, and a collapsed family with a match inside opens while the search holds (its toggle steps aside
   meanwhile). A search that finds none shows the system's `ContentUnavailableView.search` over the list.
+- **Recent** (`RecentChoice`): over the groups, in the tint, how far back the list goes, with a menu of All sessions, Last
+  5 minutes, Last 15 minutes and Last hour: the sessions that are busy, wait for the user or changed in that time. One
+  choice serves every machine until the app's process ends, and the list is looked at again every 30 s. With none left:
+  "Nothing recent" with **All sessions**; it says so when the machine doesn't tell when its sessions changed.
 - **Collapse:** a session with companions starts open; its `CompanionsToggle` hides them, at every depth, and its row
   says how many (`CompanionsCount`). The choice is kept on the device across restarts (`CollapsedSessionsStore`), for
   the session on that machine, and holds in the machines' column too.
@@ -538,7 +551,8 @@ session** is the toolbar's `+` while the machine is connected.
   `FormHint` headings, not the system's grey. A row's line is the context, else the working directory; its status is
   the `AgentStatusBadge`; while its End or its Duplicate runs it says "Ending" or "Duplicating" with a spinner
   (`UnderWayLabel`). The Attached mark stays off the rows: the group's heading says it.
-- **Actions:** a tap attaches the session and opens it. The context menu has Attach or Detach, Duplicate session
+- **Actions:** a tap attaches the session and opens it; on a row that holds a question it opens the question, and Attach
+  in the menu still opens the session. The context menu has Attach or Detach, Duplicate session
   (below), Chat view (The session, below) and **End session**; the swipe actions (VoiceOver's row actions) End
   session and, when attached, Detach. End session confirms (`confirmingDestructive`: "End api?", "It stops on
   build-01, with everything running in it. This can't be undone."); Detach doesn't. The swipe's End has no
@@ -844,6 +858,22 @@ reaches the user and that a question can be answered from the notification, then
 app is open, for a short time after it, and from a refresh now and then: iOS keeps no connection up in the
 background). **Turn on notifications** (prominent) raises the system's question; **Not now** (quiet), or a swipe,
 leaves it for Settings.
+
+### A question from a list (`Questions/`)
+
+A desktop holds an agent's question for its phones when nobody is at it. The question is on its session in the
+machine's listing, so it is answered from Needs you or the session's row, with no pane attached.
+
+- **The sheet** is the ask's page (`AskQuestion`) under a navigation bar with **Close** ("Question"), with, over the
+  title, "From docs-site" (`plateLabel`) and the terminal's text around the question (`note` on a plate, ten lines at
+  most); over the buttons, one line on where it stands; and after them **Open session**, quiet.
+- **The line over the buttons** counts down to the question's return ("Goes back to the terminal in 4 min", then
+  seconds), says "Sending your answer" while the buttons rest, or, as an `InlineProblem`, that the answer wasn't taken.
+  What was typed stays, and a button sends it again.
+- **Over:** a question answered elsewhere, handed back or out of time gives way to one sentence with Open session. After
+  an answer with no reply it says that the machine didn't confirm it.
+- **Closing** answers nothing, by the button or a swipe: only the question's own buttons do, so a swipe can't answer an
+  agent by accident. Each window has its own question open (`MachinesModel.questions`).
 
 ### Settings (`Settings/`)
 

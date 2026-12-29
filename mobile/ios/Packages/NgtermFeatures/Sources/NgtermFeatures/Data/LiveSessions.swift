@@ -6,13 +6,14 @@ import Observation
 /// What the core tells the app about the attached sessions and their shown panes (mobile/android's `LiveSessions`).
 ///
 /// It keeps, per session in ``sessions``, the stream's state, status, context, layout and HUD, and each pane's role,
-/// cover, end and title. A shown pane's frames go to the ``PaneFrames`` ``route(_:to:)``d to it, and a program's
-/// clipboard write goes to the device's, whose status the program learns once the clipboard took it or refused it (the
-/// core answers writes to the selection or primary clipboard, which iOS has none of). A detached session's state is let
-/// go, and the attached set is written to the ``AttachedStore`` on every change, for a background refresh
-/// that starts with nothing attached. A stream that fails before the session was ever shown has the machine listed
-/// again, so a session ended elsewhere since its listing leaves. A session its machine removed for good (the stream's
-/// `ended`) goes into ``ended`` and is detached at once, with its machine listed again: the app closes it silently.
+/// cover, end and title, and the progress its program shows. A shown pane's frames go to the ``PaneFrames``
+/// ``route(_:to:)``d to it, and a program's clipboard write goes to the device's, whose status the program learns once
+/// the clipboard took it or refused it (the core answers writes to the selection or primary clipboard, which iOS has
+/// none of). A detached session's state is let go, and the attached set is written to the ``AttachedStore`` on every
+/// change, for a background refresh that starts with nothing attached. A stream that fails before the session was ever
+/// shown has the machine listed again, so a session ended elsewhere since its listing leaves. A session its machine
+/// removed for good (the stream's `ended`) goes into ``ended`` and is detached at once, with its machine listed again:
+/// the app closes it silently.
 @preconcurrency
 @MainActor
 @Observable
@@ -81,6 +82,9 @@ public final class LiveSessions {
 
         case .hud(let machineId, let sessionId, let hud):
             change(SessionKey(machineId: machineId, sessionId: sessionId)) { $0.hud = hud }
+
+        case .paneProgress(let machineId, let sessionId, let paneId, let progress):
+            change(SessionKey(machineId: machineId, sessionId: sessionId)) { $0.progresses[paneId] = progress }
 
         case .sessionEnded(let machineId, let sessionId):
             sessionEnded(SessionKey(machineId: machineId, sessionId: sessionId))

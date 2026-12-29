@@ -7,7 +7,8 @@ import Observation
 /// What the app's screens work with, made once per process: the machines, the settings, the keys, the pinned host
 /// keys, the connections over the mobile core, the session create under way, the attached sessions' live state, their
 /// shown panes and the agents' chats, the programs' clipboard reads, the asks and the notifications, the status
-/// baseline and the background refresh, whether the device is online, and the sessions collapsed on the session lists.
+/// baseline and the background refresh, whether the device is online, and the sessions collapsed on the session lists
+/// with how far back those go.
 ///
 /// The app makes it over the linked core, the Keychain, Application Support and the system's notifications, or over
 /// the fake core and memory for its UI tests; the tests make one over fakes. ``start()`` starts what runs on its own.
@@ -41,6 +42,8 @@ public final class AppGraph {
     public let exports: KeyExportServices
     /// What pairing with a machine needs beside the core.
     public let pairing: PairingServices
+    /// How far back the machines' session lists go.
+    public let recents = RecentSessions()
     /// The device's clipboard, which programs write and read.
     public let clipboard: any TerminalClipboard
     /// The programs' clipboard reads waiting for the user.
@@ -209,6 +212,7 @@ public final class AppGraph {
         isStarted = true
         readUnreadStores()
         network.start()
+        connections.showWindows()
         for machine in machines.machines {
             connections.connect(machine.core)
         }

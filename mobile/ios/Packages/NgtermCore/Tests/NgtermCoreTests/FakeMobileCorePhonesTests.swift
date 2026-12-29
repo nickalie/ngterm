@@ -85,6 +85,10 @@ internal struct FakeMobileCorePhonesTests {
             )
             #expect(outcome == expected)
         }
+        #expect(core.emitted.contains(.tree(machineId: "m1", sessions: [fakeSession(id: "s1")], hint: nil)))
+        core.questionOutcomes = [.unanswered]
+        let queued = try await core.answerQuestion(machineId: "m1", paneId: "P1", questionId: "q1", answer: Self.yes)
+        #expect(queued == .unanswered)
     }
 
     @Test("the phone's settings are recorded")

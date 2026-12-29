@@ -15,6 +15,9 @@ public enum SessionsBody: Hashable, Sendable {
     case missingCli(reason: String)
     /// The search for `query` finds no session; `failure` is why the last refresh failed, if it did.
     case noMatch(query: String, failure: String?)
+    /// No session is busy, waits or changed within `recent`; not `isTimed` when the machine doesn't say when its
+    /// sessions changed. `failure` is why the last refresh failed, if it did.
+    case noneRecent(recent: RecentSpan, isTimed: Bool, failure: String?)
     /// Not connected and not trying; `isDeviceOffline` when the device has no network either.
     case notConnected(isDeviceOffline: Bool)
     /// Connected; the first listing is on its way.
@@ -22,9 +25,9 @@ public enum SessionsBody: Hashable, Sendable {
     /// The connection dropped; the core tries again at `retryAt`.
     case reconnecting(retryAt: Date)
     /// The sessions by family (a parent, then its companions right under it), in the machine's order of parents: the
-    /// families with a session this app has `attached` (the top-level sessions' first), then the others: the
-    /// `topLevel` sessions' (in no workspace), then the rest (`others`). `failure` is why the last refresh failed, if
-    /// it did (the list is the one before). The search and the collapsed sessions leave out what they hide.
+    /// families with a session this app has `attached` (the top-level sessions' first), then the others: the `topLevel`
+    /// sessions' (in no workspace), then the rest (`others`). `failure` is why the last refresh failed, if it did (the
+    /// list is the one before). The search, the recent choice and the collapsed sessions leave out what they hide.
     case sessions(attached: [SessionLine], topLevel: [SessionLine], others: [SessionLine], failure: String?)
     /// The machine can't be reached, for `reason`.
     case unreachable(reason: String)
@@ -100,7 +103,8 @@ public enum SessionsBody: Hashable, Sendable {
                     host: state.machine.title,
                     companions: row.map { Int($0.companions) } ?? 0,
                     isCollapsed: row?.collapsed ?? false,
-                    isCollapsible: row?.collapsible ?? false
+                    isCollapsible: row?.collapsible ?? false,
+                    progress: state.progress[session.id]
                 )
             }
         }
@@ -109,7 +113,12 @@ public enum SessionsBody: Hashable, Sendable {
         let topLevel = kept(rest.filter(SessionFamilies.isTopLevel))
         let others = kept(rest.filter { !SessionFamilies.isTopLevel($0) })
         guard !mine.isEmpty || !topLevel.isEmpty || !others.isEmpty else {
-            return .noMatch(query: state.filter?.query ?? "", failure: state.failure)
+            let query = state.filter?.query ?? ""
+            guard state.recent != .all, query.allSatisfy(\.isWhitespace) else {
+                return .noMatch(query: query, failure: state.failure)
+            }
+            let isTimed = listed.contains { $0.statusSinceMs != nil }
+            return .noneRecent(recent: state.recent, isTimed: isTimed, failure: state.failure)
         }
         return .sessions(attached: mine, topLevel: topLevel, others: others, failure: state.failure)
     }

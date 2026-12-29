@@ -6,6 +6,9 @@ import SwiftUI
 /// pairing code, or the form), the form as a sheet, swipe to remove (with Undo), and each row's menu (Connect or
 /// Disconnect, Edit, Remove).
 ///
+/// Above the machines, "Needs you" has the sessions on any connected machine that wait for the user, when the caller
+/// asks for them (``needsYou(onReach:)``): a tap opens the question a session holds, or the session.
+///
 /// With no machines it invites the first; a banner says when the device is offline, and when a change failed. Each
 /// machine's attached sessions sit under it with their statuses, the one shown marked, when the caller asks for them
 /// (``attachedSessions(shown:onOpen:)``): the list then searches them (`.searchable`), showing only the machines with
@@ -19,6 +22,7 @@ public struct MachinesView: View {
     private let onOpen: @MainActor (String) -> Void
     private var shownSession: SessionKey?
     private var onOpenSession: (@MainActor (SessionKey) -> Void)?
+    private var onReach: (@MainActor (SessionKey) -> Void)?
     @State private var form: FormTarget?
     @State private var review: String?
 
@@ -185,6 +189,15 @@ public struct MachinesView: View {
         return copy
     }
 
+    /// The same list with the sessions that wait for the user above the machines; `onReach` opens one that may not be
+    /// attached yet.
+    @preconcurrency
+    public func needsYou(onReach: @escaping @MainActor (SessionKey) -> Void) -> Self {
+        var copy = self
+        copy.onReach = onReach
+        return copy
+    }
+
     // the attached sessions' search: the machines with a session it finds, or the system's no-results view
     @ViewBuilder
     private func searchedList(_ items: [MachineItem]) -> some View {
@@ -208,6 +221,9 @@ public struct MachinesView: View {
                         .listRowInsets(EdgeInsets())
                         .listRowBackground(Color.clear)
                 }
+            }
+            if let onReach, !model.isSearching {
+                waiting(onReach)
             }
             Section {
                 ForEach(items) { item in
@@ -238,6 +254,32 @@ public struct MachinesView: View {
             }
         }
         .listStyle(.insetGrouped)
+    }
+
+    @ViewBuilder
+    private func waiting(_ onReach: @escaping @MainActor (SessionKey) -> Void) -> some View {
+        let sessions = model.waiting
+        if !sessions.isEmpty {
+            Section {
+                ForEach(sessions, id: \.key) { waiting in
+                    WaitingSessionRow(waiting: waiting) {
+                        if waiting.session.question == nil {
+                            onReach(waiting.key)
+                        } else {
+                            model.questions.show(machineId: waiting.machineId, session: waiting.session)
+                        }
+                    }
+                }
+            } header: {
+                HStack {
+                    FormHint(String(localized: "Needs you"), .header)
+                    Spacer()
+                    FormHint("\(sessions.count)", .note)
+                }
+                .accessibilityElement(children: .combine)
+                .accessibilityIdentifier("needs-you")
+            }
+        }
     }
 
     @ViewBuilder

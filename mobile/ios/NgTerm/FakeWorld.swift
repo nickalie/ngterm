@@ -25,7 +25,8 @@
     /// when asked, a Mac running agterm beside ngterm, `duo` (``FakeAgtermWorld/seedBeside(_:core:keyId:)``); and, when
     /// asked, a headless machine whose catalog is refused, `edge-01` (``FakeCatalogWorld``); and, when asked, a
     /// headless machine with an ended session whose server scratch runs, `vault-01` (``FakeEndedScratchWorld``); and,
-    /// when asked, a machine to pair with, `build-02`, whose code the clipboard holds (``FakePairingWorld``).
+    /// when asked, a machine to pair with, `build-02`, whose code the clipboard holds (``FakePairingWorld``); and, when
+    /// asked, a machine whose session holds a question, `desk-01` (``FakeQuestionWorld``).
     ///
     /// The network is always online (``FakeNetwork``), whatever the simulator's is.
     ///
@@ -111,6 +112,9 @@
             }
             if arguments.contains(CoreChoice.fakeEndedScratchArgument) {
                 FakeEndedScratchWorld.seed(machines, core: core, keyId: key.id)
+            }
+            if arguments.contains(CoreChoice.fakeQuestionArgument) {
+                FakeQuestionWorld.seed(machines, core: core, keyId: key.id)
             }
             script(core, arguments: arguments, cue: cue)
             let stores = GraphStores(directory: directory)
