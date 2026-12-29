@@ -1,6 +1,7 @@
 //! A live pane's IO: its session on the session server, attached in process through `ngterm-session`'s client
 //! library, in place of a PTY and a child. The pane's terminal is fed the session's snapshot and output as it is fed a
-//! PTY's (the same mailbox, IO worker and VT slicing); its input, grid and reply facts go to the server.
+//! PTY's (the same mailbox, IO worker and VT slicing); its input, its clears of the screen, its
+//! grid and its reply facts go to the server.
 //!
 //! - **What it attaches to** ([`resolve`]): what `ngterm-session attach` would read when the pane ran it as its
 //!   command — the attach contract read from the environment the attach would be started in (the app's, under the
@@ -197,6 +198,7 @@ enum Message {
         allow_unsafe: bool,
     },
     Facts(Facts),
+    ClearScreen,
     Answer {
         request: Delegated,
         reply: DelegatedReply,
@@ -250,6 +252,8 @@ struct Outbox {
     closed: bool,
     /// The last attach was refused: input is refused until the next connection.
     refused: bool,
+    /// The last server attached to clears the session's screen for its clients.
+    clears_screen: bool,
 }
 
 impl Outbox {
@@ -370,6 +374,19 @@ impl Live {
     /// Queue bytes the pane itself sends the program (a clear's form feed), past the write limit as the PTY's replies.
     pub(crate) fn program_input(&self, data: &[u8]) {
         self.post(Message::Input(data.to_vec()));
+    }
+
+    /// Ask the server to clear the session's screen, in order with the input; false when the pane is to clear its own
+    /// terminal alone: the server cannot, or the pane has no session.
+    pub(crate) fn clear_screen(&self) -> bool {
+        let mut outbox = lock(&self.outbox);
+        if outbox.closed || outbox.refused || !outbox.clears_screen {
+            return false;
+        }
+        outbox.queue.push_back(Message::ClearScreen);
+        drop(outbox);
+        self.outbox_changed.notify_all();
+        true
     }
 
     pub(crate) fn paste(
@@ -541,6 +558,7 @@ impl Live {
             return;
         }
         outbox.refused = false;
+        outbox.clears_screen = writer.clears_screen();
         outbox.writer = Some((connection, writer));
         drop(outbox);
         self.outbox_changed.notify_all();
@@ -637,6 +655,7 @@ fn send(writer: &AttachWriter, connection: u64, message: Message) -> Result<(), 
             allow_unsafe,
         }),
         Message::Facts(facts) => facts.send(writer),
+        Message::ClearScreen => writer.clear_screen().map(drop),
         Message::Answer {
             request,
             reply,

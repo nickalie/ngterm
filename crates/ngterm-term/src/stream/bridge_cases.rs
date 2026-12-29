@@ -459,6 +459,29 @@ fn a_viewer_of_an_origin_that_reads_apc_frames_pastes_and_replies_as_apc() {
 }
 
 #[test]
+fn a_viewer_asks_its_origin_for_a_clear_and_clears_itself_when_the_origin_does_not() {
+    for osc_input in [true, false] {
+        let fixture = peer_framing(osc_input, true);
+        fixture
+            .feed
+            .deliver(&envelope("forged", Message::ClearsScreen).encode());
+        fixture.feed.deliver(b"\r\nolder");
+        fixture.screen_until("older");
+        assert!(fixture.pane.clear_screen());
+        assert_eq!(fixture.pane.frame().frame.lines()[0], "older", "cleared here");
+
+        fixture
+            .feed
+            .deliver(&envelope("connection", Message::ClearsScreen).encode());
+        fixture.feed.deliver(b"\r\nnewer");
+        fixture.screen_until("newer");
+        assert!(fixture.pane.clear_screen());
+        assert_eq!(outgoing_apc(&fixture).message, Message::ClearScreen);
+        assert_eq!(fixture.pane.frame().frame.lines()[0], "older", "the origin clears");
+    }
+}
+
+#[test]
 fn only_the_bridges_connection_turns_apc_on_and_a_new_hello_turns_it_off() {
     let fixture = peer_framing(false, false);
     fixture.feed.deliver(b"\x1b[?2004h");

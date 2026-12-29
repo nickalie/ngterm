@@ -110,7 +110,7 @@ pub use shape::{Mode, MouseShape, ScrollbackLimits, TerminalColors};
 pub use snapshot::{
     HistoryPage, SnapshotHistory, SnapshotImage, SnapshotImageStorage, SnapshotImages, SnapshotOptions, SnapshotStep,
 };
-pub use terminal::{Scroll, Terminal};
+pub use terminal::{ClearScreen, Scroll, Terminal};
 pub use write::{Boundaries, StringEnd, StringIntroducer, StringKind, WriteStop};
 
 use std::ptr::NonNull;

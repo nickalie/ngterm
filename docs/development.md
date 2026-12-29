@@ -1788,6 +1788,11 @@ panes keep a PTY of their own, and an instance with live sessions off starts no 
   that knows this mode paints only the program. The pane ends such a hold after one second, or when its grid changes.
   Thus the screen of the shell can show briefly on a link that needs longer for the snapshot, or if the pane is resized
   while the snapshot arrives. Upstream sends the screen of the program alone.
+- A clear of the screen (`clear_screen`) in a pane of a live session is done by the session server: it puts the clear
+  into the output of the session, so the server, each window and each viewer clear at the same point of the output, and
+  no cleared row comes back at a reattach. A pane asks a server that lists `clear.screen.v1`, and a desktop viewer asks
+  an origin that says so in the attach bridge (`Message::ClearsScreen`). With an older server or origin, the pane clears
+  only its own screen, as upstream does.
 - The update handoff: a launch that finds a server of another build than the staged one asks it to hand every
   session over to the staged binary. A build's id is the one in `share/ngterm/session-BUILD`, which `scripts/stage.sh`
   writes for the binary's size and modification time. Without that file it is the id the binary was built with: its

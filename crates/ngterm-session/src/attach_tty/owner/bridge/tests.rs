@@ -596,3 +596,47 @@ fn a_viewer_that_attaches_to_a_running_session_is_told_from_its_snapshot() {
         assert_eq!(end == [Message::KeyRecords(true)], asks, "{output:?}");
     }
 }
+
+fn told(relay: &mut Relay) -> Vec<Message> {
+    let mut fx = Effects::default();
+    relay.output(b"text", &mut fx);
+    ngterm_core::attach_bridge::Decoder::default()
+        .feed(&fx.stdout)
+        .into_iter()
+        .filter_map(|part| match part {
+            ngterm_core::attach_bridge::Part::Envelope(envelope) => Some(envelope.message),
+            ngterm_core::attach_bridge::Part::Bytes(_) => None,
+        })
+        .collect()
+}
+
+#[test]
+fn a_viewer_is_told_once_per_connection_that_the_server_clears_the_screen() {
+    let mut relay = relay();
+    relay.start(true, Instant::now(), &mut Effects::default());
+    relay.server_clears_screen(true);
+    assert_eq!(told(&mut relay), [Message::ClearsScreen]);
+    assert_eq!(told(&mut relay), []);
+    relay.reattached();
+    relay.server_clears_screen(false);
+    assert_eq!(told(&mut relay), hello());
+    relay.reattached();
+    relay.server_clears_screen(true);
+    assert_eq!(told(&mut relay), [hello(), vec![Message::ClearsScreen]].concat());
+}
+
+#[test]
+fn a_viewers_clear_goes_to_the_server_only_under_the_connections_nonce() {
+    let mut relay = relay();
+    for (nonce, clears) in [("forged", 0), ("connection", 1)] {
+        let mut fx = Effects::default();
+        let envelope = Envelope {
+            version: VERSION,
+            nonce: nonce.into(),
+            message: Message::ClearScreen,
+        };
+        relay.answer(Answer::Bridge(envelope), Instant::now(), &mut fx);
+        assert_eq!(fx.outgoing.len(), clears);
+        assert!(fx.outgoing.iter().all(|sent| matches!(sent, Outgoing::ClearScreen)));
+    }
+}

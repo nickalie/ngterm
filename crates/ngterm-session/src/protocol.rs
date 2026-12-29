@@ -76,8 +76,9 @@ pub const MAGIC: [u8; 4] = *b"AGLS";
 /// 4: binary MIME clipboard requests, native-write completions, and authoritative clipboard pastes;
 /// 5: lazy attach paste bridges and opaque native-terminal password aliases;
 /// 6: [`Managed::reclaim`];
-/// 7: [`SessionSpec::hold`], a created session's program held until another client leads). Only a message behind a
-/// capability ([`CAPABILITY_RESIZE_WITH_METADATA`]) keeps it.
+/// 7: [`SessionSpec::hold`], a created session's program held until another client leads). A new message at the end of
+/// its enum changes no other's layout: it takes a capability instead ([`CAPABILITY_RESIZE_WITH_METADATA`],
+/// [`CAPABILITY_CLEAR_SCREEN`]).
 pub const PROTOCOL_VERSION: u32 = 7;
 
 /// The oldest protocol whose [`ApiRequest::List`] and [`ApiRequest::Kill`], with their replies, have this build's
@@ -103,10 +104,12 @@ pub const MAX_CONTROL_SIZE: usize = 64 * 1024;
 /// The capability of a server that takes [`Control::HandoffRequest`].
 pub const CAPABILITY_HANDOFF_REQUEST: &str = "handoff.request.v1";
 
-/// The capability of a server that takes [`AttachClientMessage::ResizeWithMetadata`]. The message is the last variant, and
-/// no other server gets it, so [`PROTOCOL_VERSION`] stays. A new version ends the sessions of a server that cannot hand
-/// them over.
+/// The capability of a server that takes [`AttachClientMessage::ResizeWithMetadata`]. No other server gets the message, so
+/// [`PROTOCOL_VERSION`] stays. A new version ends the sessions of a server that cannot hand them over.
 pub const CAPABILITY_RESIZE_WITH_METADATA: &str = "attach.resize-with-metadata.v1";
+
+/// The capability of a server that takes [`AttachClientMessage::ClearScreen`]; one without it would close the attach.
+pub const CAPABILITY_CLEAR_SCREEN: &str = "clear.screen.v1";
 
 /// What a frame's payload is. The numbers are frozen.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -1079,6 +1082,10 @@ pub enum AttachClientMessage {
         metadata: ReplyMetadata,
         reload: bool,
     },
+    /// The client's user cleared the screen and its scrollback: the server clears the session's terminal and sends
+    /// every client the same clear in the output. Counts as typing, so a client whose input is dropped clears nothing.
+    /// Only to a server with [`CAPABILITY_CLEAR_SCREEN`].
+    ClearScreen,
 }
 
 /// Attach to the session `name`.

@@ -1,5 +1,5 @@
-//! Private attach-bridge envelopes on designated attach panes: clipboard delegation, and the role reports of an attach
-//! from a Windows origin. The attach relay suppresses this
+//! Private attach-bridge envelopes on designated attach panes: clipboard delegation, a viewer's clear of the screen,
+//! and the role reports of an attach from a Windows origin. The attach relay suppresses this
 //! reserved OSC on every program-output path before injecting its own envelopes. A viewer frames its envelopes to the
 //! origin as an APC instead once the origin says it reads one ([`Message::ApcInput`]), and as text where a console host is
 //! on the way ([`Message::TextInput`], [`Message::CompressedInput`]); a viewer never reads either.
@@ -93,6 +93,11 @@ pub enum Message {
     /// records ([`keys::frames`]). It holds until the next one, over another Hello too: that one comes from the same
     /// client. A viewer that gets no such message sends no records.
     KeyRecords(bool),
+    /// The origin's session server clears a session's screen for all its viewers, on [`Message::ClearScreen`]. It
+    /// follows the Hello; without it, a viewer clears its own terminal alone.
+    ClearsScreen,
+    /// From a viewer: clear the session's screen and scrollback, in order with the input.
+    ClearScreen,
 }
 impl Envelope {
     #[must_use]
