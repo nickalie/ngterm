@@ -115,6 +115,7 @@ use vt::{Boundaries, ReadCandidate, ReadScope, StringEnd};
 use super::clients::ClientId;
 use super::pane::State;
 use super::recovery::Written;
+use super::snapshot;
 use crate::protocol::{ColorScheme, DelegatedReply, DelegatedRequest, ReplyMetadata, Rgb};
 
 mod bridge;
@@ -995,59 +996,43 @@ impl State {
         self.replies.outlet.expire(now);
     }
 
-    /// Feed `bytes` to the terminal and the clients, a pending clear at the first ground point.
-    pub(super) fn feed(&mut self, bytes: &[u8], discard: bool) {
-        self.replies.feeding = true;
-        self.feed_chunks(bytes, discard);
-        let mut writes = lock(&self.replies.outlet.writes);
-        writes.finish_feed();
-        if discard {
-            self.replies.writes.extend(writes.take().into_iter().map(|mut write| {
-                write.discard_reply = true;
-                write
-            }));
-        }
-        drop(writes);
-        self.replies.feeding = false;
-        match self.terminal.bound_images() {
-            Ok(false) => {}
-            Ok(true) => tracing::warn!("too many images in a live session: all of them go"),
-            Err(err) => tracing::warn!(%err, "the images of a flood stay"),
-        }
-    }
-
     /// Clear the screen now, or at the next ground point of the output ([`super::pane::Pane::clear_screen`]).
     pub(super) fn clear_screen(&mut self) {
         self.replies.clear_due = true;
         self.feed(b"", false);
     }
 
-    /// The pending clear, with the parser at ground: into the output, and its input behind the replies made so far.
+    /// The pending clear, with the parser at ground; its input goes behind the replies made so far.
     fn clear_now(&mut self) {
         self.replies.clear_due = false;
-        let Some(clear) = self.terminal.clear_screen() else {
+        let Some(input) = self.terminal.clear_screen() else {
             return;
         };
-        self.feed_chunks(&clear.output, true);
-        self.resync_differing();
-        if !clear.input.is_empty() {
-            self.replies.outlet.push(clear.input);
+        let shown = snapshot::repaint(&mut self.terminal).unwrap_or_else(|err| {
+            tracing::warn!(%err, "a live session's clients show a blank screen after a clear");
+            snapshot::BLANK.to_vec()
+        });
+        self.advance(&shown);
+        if !input.is_empty() {
+            self.replies.outlet.push(input);
         }
     }
 
     /// Feed each prefix once, forwarding its output before opening its Kitty barrier. Ghostty alone decides the
-    /// boundaries and whether the command ran; the scanner only identifies its first payload byte.
+    /// boundaries and whether the command ran; the scanner only identifies its first payload byte. A pending clear is
+    /// done at the first ground point.
     #[expect(
         clippy::expect_used,
         reason = "live handle, slice and nonempty flags satisfy the C argument contract"
     )]
-    fn feed_chunks(&mut self, mut bytes: &[u8], discard: bool) {
+    pub(super) fn feed(&mut self, mut bytes: &[u8], discard: bool) {
+        self.replies.feeding = true;
         loop {
             if self.replies.clear_due && self.terminal.at_ground() {
                 self.clear_now();
             }
             if bytes.is_empty() {
-                return;
+                break;
             }
             let mut boundaries = Boundaries::APC_END;
             boundaries.set(Boundaries::GROUND, self.replies.clear_due);
@@ -1071,6 +1056,21 @@ impl State {
                 self.barrier(discard);
             }
             bytes = rest;
+        }
+        let mut writes = lock(&self.replies.outlet.writes);
+        writes.finish_feed();
+        if discard {
+            self.replies.writes.extend(writes.take().into_iter().map(|mut write| {
+                write.discard_reply = true;
+                write
+            }));
+        }
+        drop(writes);
+        self.replies.feeding = false;
+        match self.terminal.bound_images() {
+            Ok(false) => {}
+            Ok(true) => tracing::warn!("too many images in a live session: all of them go"),
+            Err(err) => tracing::warn!(%err, "the images of a flood stay"),
         }
     }
 
