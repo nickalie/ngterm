@@ -179,3 +179,56 @@ fn the_state_carries_across_writes_split_anywhere() {
         assert!(tracked.tracker.input(), "{split}");
     }
 }
+
+#[test]
+fn a_mark_counts_after_a_sequence_of_any_length() {
+    let start = b"\x1b]133;A;cl=line\x07".as_slice();
+    let mark = b"133;A;click_events=2\x07".as_slice();
+    for (open, close) in [
+        ("\x1b_G", b"\x1b\\\x1b]".as_slice()),
+        ("\x1b_G", b"\x18\x1b]"),
+        ("\x1b_G", b"\x9c\x1b]"),
+        ("\x1b_G", b"\x9d"),
+        ("\x1bPq", b"\x1b\\\x1b]"),
+        ("\x1bPq", b"\x1a\x1b]"),
+        ("\x1b]2;", b"\x07\x1b]"),
+        ("\x1b]13;", b"\x18\x1b]"),
+        ("\x1b[", b"m\x1b]"),
+        ("\x1b[", b"\x18\x1b]"),
+        ("\x1b[", b"\x9d"),
+    ] {
+        for length in [1, 63, 64, 65, 200] {
+            let stream = [start, open.as_bytes(), "1".repeat(length).as_bytes(), close, mark].concat();
+            assert_eq!(click(&stream), PromptClick::Relative, "{open:?} {length} {close:?}");
+        }
+    }
+}
+
+#[test]
+fn a_mark_inside_a_string_or_after_colors_is_read_as_the_terminal_reads_it() {
+    let line = b"$ \x1b]133;I\x07\x1b[1;32mls\x1b[0m".as_slice();
+    assert!(input(line));
+    assert!(!Tracked::new(line).input_after(b"\x1b[1;32m\n\x1b[0m"));
+    assert!(!Tracked::new(line).input_after(b"\x1b[0m \x1b[1;3\n2m"));
+    // the line feed counts only after the end of the string
+    for string in [
+        "\x1b]2;title\x07",
+        "\x1b_Gdata\x18",
+        "\x1bPqdata\x1a",
+        "\x1b_Gdata\u{9c}",
+    ] {
+        let string: Vec<u8> = string.chars().map(|char| char as u8).collect();
+        assert!(Tracked::new(line).input_after(&string), "{string:?}");
+        assert!(
+            !Tracked::new(line).input_after(&[string.as_slice(), b"\n"].concat()),
+            "{string:?}"
+        );
+    }
+    let payload = [b"\x1b_G".as_slice(), &[b'x'; 100], b"]133;A;click_events=1\x07\x1b\\"].concat();
+    assert_eq!(click(&payload), PromptClick::None);
+    // the `?` of a sequence that changes the screen comes first
+    assert_eq!(
+        click(b"\x1b]133;A;cl=line\x07\x1b[1?1049h\x1b[>1049h"),
+        PromptClick::Arrows
+    );
+}
