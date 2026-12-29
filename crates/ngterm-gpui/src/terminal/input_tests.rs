@@ -555,6 +555,7 @@ struct Fixture<'a> {
     events: Events,
     cx: &'a mut VisualTestContext,
     dir: tempfile::TempDir,
+    _end: super::QuitAtEnd,
 }
 
 impl Fixture<'_> {
@@ -680,6 +681,7 @@ fn fixture_host<'a>(
         live: false,
         font_size: None,
     };
+    let end = super::QuitAtEnd(cx.clone());
     let terminal = cx.new(|cx| Terminal::new(spec, config, spawn, cx));
     let events: Events = Rc::default();
     let seen = Rc::clone(&events);
@@ -698,6 +700,7 @@ fn fixture_host<'a>(
         events,
         cx,
         dir,
+        _end: end,
     };
     fixture.wait_painted("ready");
     fixture
