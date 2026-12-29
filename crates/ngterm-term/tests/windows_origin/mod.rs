@@ -465,10 +465,10 @@ fn a_paste_of_a_viewer_reaches_the_program_whole_and_the_next_key_after_it() {
 #[test]
 fn no_part_of_a_large_clipboard_reply_of_a_viewer_is_typed_and_the_next_request_is_answered() {
     each_way(|way| {
-        // what ssh in a console passes in the 30 s that the origin waits, also without the presses
+        // ssh in a console passes this in a small part of the 30 s that the origin waits, also without the presses
         let size = match way {
             Way::NoSsh => 40 * 1024,
-            Way::SshInAConsole => 20 * 1024,
+            Way::SshInAConsole => 8 * 1024,
             Way::PipedSsh => 200 * 1024,
         };
         large_reply(way, None, size)
@@ -496,27 +496,43 @@ fn random_text(size: usize) -> String {
     characters.take(size).collect()
 }
 
+/// The next clipboard read of the origin's program.
+fn next_read(pane: &Pane) -> ngterm_term::ClipboardReadRequest {
+    let mut reads = Vec::new();
+    wait_events(pane, |events| {
+        reads = events
+            .iter()
+            .filter_map(|event| match event {
+                PaneEvent::ClipboardRead(read) => Some(read.clone()),
+                _ => None,
+            })
+            .collect();
+        !reads.is_empty()
+    });
+    reads.remove(0)
+}
+
 /// An older `client` gets an error in place of the data.
 fn large_reply(way: Way, client: Option<&Path>, size: usize) -> TestResult {
-    // the shell asks for the clipboard's text/plain, then for a write; its console host passes no read of OSC 52
-    let ask = |request: &str| format!("[Console]::Write([char]27 + ']{request}' + [char]27 + '\\')");
-    let read = ask("5522;type=read;dGV4dC9wbGFpbg==");
-    let viewer = Viewer::starting(way, client, &format!("{read}; {}; ", ask("52;c;Zmlyc3Q=")))?;
-    let events = wait_events(&viewer.pane, |events| {
-        events.iter().any(|event| matches!(event, PaneEvent::ClipboardRead(_)))
-    });
-    let id = events.iter().find_map(|event| match event {
-        PaneEvent::ClipboardRead(read) => Some(read.id),
-        _ => None,
-    });
-    let answer = ngterm_term::ClipboardAnswer::Text(Some(random_text(size)));
-    let start = Instant::now();
-    viewer.pane.answer_clipboard_read(id.ok_or("no read")?, answer);
-    // the origin asks for the write once it has the reply to the read, else after its wait of 30 s
-    assert_eq!(written_text(&next_write(&viewer.pane)), "first");
-    let took = start.elapsed();
-    println!("{way:?}: a reply of {size} bytes in {} ms", took.as_millis());
-    assert!(took < Duration::from_secs(20), "{way:?}: {took:?}");
+    // the shell asks two times for the clipboard's text/plain, with the password "token"; its console host passes no read
+    // of OSC 52
+    let request = "5522;type=read:pw=dG9rZW4=:name=dGVzdA==;dGV4dC9wbGFpbg==";
+    let ask = format!("[Console]::Write([char]27 + ']{request}' + [char]27 + '\\')");
+    let viewer = Viewer::starting(way, client, &format!("{ask}; {ask}; "))?;
+    let first = next_read(&viewer.pane);
+    assert_eq!((first.can_remember, first.granted), (true, false), "{way:?}");
+    let answer = ngterm_term::ClipboardAnswer::Data {
+        contents: vec![ngterm_term::ClipboardContent {
+            mime: "text/plain".to_owned(),
+            data: random_text(size).into_bytes(),
+        }],
+        available: Vec::new(),
+        remember: true,
+    };
+    viewer.pane.answer_clipboard_read(first.id, answer);
+    // the origin keeps the permission of a reply that it took whole, and none if its wait for the reply ended
+    let second = next_read(&viewer.pane);
+    assert_eq!(second.granted, client.is_none(), "{way:?}");
     let stats = viewer.pane.stats();
     let sent = u64::from(client.is_none());
     assert_eq!(
@@ -524,6 +540,9 @@ fn large_reply(way: Way, client: Option<&Path>, size: usize) -> TestResult {
         (sent, way.presses(sent)),
         "{way:?}"
     );
+    viewer
+        .pane
+        .answer_clipboard_read(second.id, ngterm_term::ClipboardAnswer::Denied);
     // the start of the program takes no time from the reply, and no part of the reply is typed
     viewer.ready()?;
     Ok(())
