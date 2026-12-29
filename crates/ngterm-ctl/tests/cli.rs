@@ -1424,8 +1424,8 @@ fn keymap_check_reads_a_file_without_the_app() -> TestResult {
     Ok(())
 }
 
-/// A core that holds no questions refuses each of their commands, and `phone push` says that this build lacks it. Each
-/// exits 1.
+/// A core that holds no questions refuses each of their commands, and `phone push` says that this build sends no
+/// alerts. Each exits 1.
 #[test]
 fn a_command_that_the_host_does_not_serve_says_so_and_exits_1() -> TestResult {
     let dir = short_dir()?;
@@ -1469,7 +1469,7 @@ fn a_command_that_the_host_does_not_serve_says_so_and_exits_1() -> TestResult {
         assert_eq!(outcome(&output), (Some(1), String::new(), error), "{argv:?}");
     }
     let push = run(dir.path(), &[], ["phone", "push", "--key", "k"])?;
-    let error = "Error: phone push is not supported by this build\n".to_owned();
+    let error = "Error: phone alerts are not available in this build\n".to_owned();
     assert_eq!(outcome(&push), (Some(1), String::new(), error));
     let no_answer = run_with_input(dir.path(), &socket, &["question", "answer", "--pane-id", "p"], b"yes")?;
     let (code, _, stderr) = outcome(&no_answer);

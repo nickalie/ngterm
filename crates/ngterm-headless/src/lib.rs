@@ -288,6 +288,8 @@ fn launch_core(
     core.set_presenter_only();
     core.serve_catalog(launch.catalog_id, Some(&paths::state_dir(env)));
     ngterm_app::held_questions::install(&mut core, env);
+    let host_name = ngterm_core::update_host_name(ngterm_term::pwd::local_hostname());
+    ngterm_app::push_relay::install(&mut core, env, &host_name);
     core.set_page_probe(Box::new(PageFiles));
     core.set_theme_paths(
         resources.map(|dir| dir.join("themes")),

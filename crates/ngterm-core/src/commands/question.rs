@@ -182,6 +182,21 @@ impl Core {
             .then_some("a machine shows the pane")
     }
 
+    /// Whether nobody is at this machine, nor at one that shows a session of it (upstream's `macsAway`).
+    pub(crate) fn machines_away(&self) -> bool {
+        !self.remote.hub.viewer_in_use() && (self.presenter_only() || self.machine_in_use() == Some(false))
+    }
+
+    /// Whether a phone is paired and nobody has `pane` in view (upstream's `paneQuiet`). A client of a headless origin
+    /// alone does not count: a desktop keeps the live session of each attached row open.
+    pub(crate) fn nobody_views(&self, session: &Session, pane: Uuid) -> bool {
+        if !self.presenter_only() {
+            return self.questions.is_some() && self.terminal_answers(session, pane, None).is_none();
+        }
+        let paired = self.questions.as_ref().is_some_and(|holding| (holding.phone_paired)());
+        paired && !self.remote.hub.viewed(session.id(), pane)
+    }
+
     /// Whether the catalog that a phone subscribes to has the window of `session` (upstream's `servesWindow`).
     fn lists_for_phones(&self, session: Uuid) -> bool {
         self.serves_origin_windows()

@@ -17,6 +17,8 @@ use ngterm_core::live::support::Inputs;
 use ngterm_core::model::NewSession;
 use ngterm_core::pane_env::uuid_string;
 use ngterm_core::persist::RestoreMode;
+use ngterm_core::phones::push::{Alert, AlertSender, Answer, Delivery};
+use ngterm_core::phones::{AuthorizedPhones, PhoneKey, PhonePush, PushBook};
 use ngterm_core::remote::tree::{RemoteCommandResult, RemoteCommandRunner};
 use ngterm_core::restore::mode::RestoreLaunchDecision;
 use ngterm_core::{CoreConfig, CoreState, LiveInstall};
@@ -1328,6 +1330,79 @@ fn a_held_question_is_checked_again_until_somebody_uses_the_machine(cx: &mut Tes
         h.posted.1.lock().unwrap().as_ref().unwrap().is_empty(),
         "no hold, no check"
     );
+}
+
+/// A relay that tells the test of each alert and refuses it, so that the next episode is loud again.
+struct Refusing(std::sync::mpsc::Sender<Alert>);
+
+impl AlertSender for Refusing {
+    fn send(&self, alert: &Alert) -> Answer {
+        let _ = self.0.send(alert.clone());
+        Answer::Failed
+    }
+}
+
+/// Alerts one paired phone of `core` through a [`Refusing`] relay. `state_dir` gets the files of both.
+fn alert_a_phone(core: &mut Core, state_dir: &Path) -> std::sync::mpsc::Receiver<Alert> {
+    const KEY: &str = "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIMHCtnLre6AZ/zDNVPpJEoGvjh0pksTSeh0RvKT546El";
+    let keys = state_dir.join("authorized_keys");
+    let line = format!("restrict,pty {KEY} ngterm-phone:0f2c7a4e-9b1d-4c3a-8e5f-1a2b3c4d5e6f:2026-12-01:Pocket\n");
+    std::fs::write(&keys, line).unwrap();
+    let phones = AuthorizedPhones::new(keys);
+    let book = PushBook::new(state_dir);
+    book.set("reg_1", &PhoneKey::parse(KEY).unwrap(), &phones).unwrap();
+    let (sender, alerts) = std::sync::mpsc::channel();
+    let sender = Arc::new(Refusing(sender));
+    let delivery = Delivery { book, phones, sender };
+    core.alert_phones(PhonePush::new(delivery, "box", Box::new(std::time::SystemTime::now)));
+    alerts
+}
+
+#[gpui_kit::test]
+fn an_alert_waits_for_the_user_to_leave_and_its_outcome_reaches_the_core(cx: &mut TestAppContext) {
+    let resources = live_resources();
+    let (mut h, session, activity, _) = holding_pane(cx, resources.path());
+    let dir = tempfile::tempdir().unwrap();
+    let alerts = alert_a_phone(&mut h.state.core, dir.path());
+    let status = |h: &mut Harness<'_>, status: &str| {
+        let set = h.state.core.dispatch(&Request {
+            cmd: Command::Session(SessionCmd::Status),
+            target: Some(uuid_string(session)),
+            args: Some(serde_json::from_value(serde_json::json!({"status": status})).unwrap()),
+        });
+        assert!(set.ok, "{set:?}");
+        h.state.settle();
+        h.turn();
+    };
+    let later = |h: &mut Harness<'_>| {
+        let delayed = h.posted.1.lock().unwrap().replace(Vec::new()).unwrap();
+        for task in delayed {
+            task(&mut h.state);
+        }
+        h.turn();
+    };
+    activity.set(HostActivity::default());
+    status(&mut h, "blocked");
+    later(&mut h);
+    assert!(alerts.try_recv().is_err());
+    activity.set(HostActivity {
+        locked: true,
+        ..HostActivity::default()
+    });
+    later(&mut h);
+    let alert = alerts.recv_timeout(DEADLINE).unwrap();
+    assert_eq!((alert.session, alert.registration.as_str()), (session, "reg_1"));
+
+    // an alert on its way mutes the next episode, until its outcome comes back through the loop
+    let deadline = Instant::now() + DEADLINE;
+    loop {
+        status(&mut h, "active");
+        status(&mut h, "blocked");
+        if alerts.recv_timeout(Duration::from_millis(20)).is_ok() {
+            break;
+        }
+        assert!(Instant::now() < deadline, "the refused alert still mutes its session");
+    }
 }
 
 /// Counts the commands an origin was sent; it refuses each.

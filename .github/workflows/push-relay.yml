@@ -1,0 +1,37 @@
+# The push relay's tests (push-relay/, a Cloudflare Worker) under node. It deploys nothing and needs no secret.
+name: push-relay
+
+on:
+  pull_request:
+    paths: &paths
+      - push-relay/**
+      - .github/workflows/push-relay.yml
+  push:
+    branches: [main, "ci/**"]
+    paths: *paths
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: push-relay-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  test:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    defaults:
+      run:
+        working-directory: push-relay
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 26
+      # the tests import only @peculiar/x509 and reflect-metadata, so workerd's download script stays off
+      - run: npm ci --ignore-scripts
+      - run: npm test

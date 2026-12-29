@@ -1932,6 +1932,33 @@ phone (v0.46). The apps show it with the machines ("Needs you") and in the list 
   does not serve them keeps its plain listing.
 - A subagent, a worker agent and a background job of Claude Code always ask in the terminal.
 
+### Phone alerts
+
+A host can alert its paired phones when a session waits for the user (v0.46). **The alerts are off in each build of
+today**: ngterm has no Apple push key, no signed iPhone app and no relay. Without the address of a relay a host sends
+nothing, and `phone push` says `phone alerts are not available in this build`.
+
+- `NGTERM_PUSH_RELAY=https://…` in the environment of the build gives the address (`relay_address` in
+  `crates/ngterm-core/src/phones/push.rs`). It must be HTTPS. The apps and `ngtermctl` read it at compile time, never at
+  run time. No workflow sets it.
+- The phone app gets a registration from the relay and files it with `ngtermctl phone push --key KEY`, on standard input.
+  `--clear` drops it. `phone list --json` shows in `push` if a phone has one.
+- The registrations are in `phone-push.json` in the state directory. Who has one can alert the phone, so the file is
+  private to the user, on Windows through its DACL. Its writers share the lock `phone-push.json.lock` and replace the
+  file by a rename. Before each alert the host drops the registrations of the phones that are no longer paired.
+- An episode of a session starts with its first held question or its first `blocked`, and ends when it holds no question
+  and is not blocked. One episode gives one alert. For 10 minutes after an alert that the relay took, only a new held
+  question alerts again.
+- No alert goes out while this machine or one that shows its sessions is in use. The host tries again every 5 s while the
+  episode runs. `ngterm-headless` knows only the machines that are connected to it.
+- A pane that a connected machine shows or that a phone has open gives no alert, and neither does a scratch pane, a page
+  or a session of another machine.
+- The rules are in `crates/ngterm-core/src/phones/push.rs` and `commands/phone_alerts.rs`, the HTTP client is
+  `crates/ngterm-app/src/push_relay.rs`. The client follows no redirect and waits 15 s at most.
+- The relay is `push-relay/`, a Cloudflare Worker ported from upstream's, whose relay accepts only upstream's app. Its
+  README has the routes and the secrets. Nothing deploys it. Its tests need Node: `npm ci --ignore-scripts && npm test`
+  in `push-relay/`, as `push-relay.yml` runs them.
+
 ## Android
 
 `mobile/android` is a native Android app (Kotlin, Jetpack Compose, phones and tablets) over the Rust core
@@ -2657,6 +2684,7 @@ already holds changes no file, so the path-filtered workflows don't start on it.
   and shellcheck over `scripts/*.sh`, `scripts/lib/*.sh`, `.githooks/*`, the cookbook's scripts and every `run:` block,
   both pinned and checksum-verified, then the cookbook's layout check (`scripts/check-cookbook.sh`) and node runs, the
   scripts' self-tests and the pre-commit hook's test. Run it locally the same way.
+- `push-relay.yml` (path-filtered to `push-relay/`): the tests of the push relay under Node. It deploys nothing.
 - `conformance-gate.yml`: the suite's self-tests and catalog coverage gate.
 - `dependabot-lock-edges.yml` (Dependabot's cargo pull requests, which it opens for security updates): puts back the
   `Cargo.lock` edges the update moved, with no person involved. It runs the base branch's
@@ -2845,6 +2873,7 @@ The local runners run the whole suite unsharded, as before.
   AppArmor profile installer, the Windows installer's build and check, the Windows smoke checks.
 - `cookbook/`: installable `ngtermctl` recipes, one directory each, indexed in its README; its CONTRIBUTING.md has the
   rules `scripts/check-cookbook.sh` enforces.
+- `push-relay/`: the relay of the phone alerts ([Phone alerts](#phone-alerts)), a Cloudflare Worker.
 - `mobile/android`, `mobile/ios`: the mobile apps over `crates/ngterm-mobile`, each with its `DESIGN.md`.
 - `packaging/linux/apparmor/`: ngterm's AppArmor profile (WebKit's sandbox on Ubuntu).
 - `packaging/windows/`: the Windows installer's WiX source.

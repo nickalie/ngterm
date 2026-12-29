@@ -1,5 +1,7 @@
 //! The lines of an `authorized_keys` file, every byte kept, and which of them ngterm wrote.
 
+use base64::Engine as _;
+use base64::engine::general_purpose::STANDARD;
 use unicode_properties::{GeneralCategory, UnicodeGeneralCategory as _};
 use uuid::Uuid;
 
@@ -112,6 +114,14 @@ impl Lines {
 
     pub(super) fn phones(&self) -> Vec<AuthorizedPhone> {
         self.entries().into_iter().filter_map(|entry| entry.phone).collect()
+    }
+
+    /// The id and the key of each phone.
+    pub(super) fn phone_keys(&self) -> Vec<(Uuid, String)> {
+        let entries = self.entries().into_iter();
+        entries
+            .filter_map(|entry| Some((entry.phone?.id, STANDARD.encode(&entry.blob))))
+            .collect()
     }
 
     pub(super) fn with_key(&self, key: &PhoneKey) -> Vec<Entry> {

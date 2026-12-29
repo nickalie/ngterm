@@ -3,6 +3,8 @@ use std::path::Path;
 use std::sync::Mutex;
 
 use ngterm_core::model::WindowLibrary;
+use ngterm_core::phones::push::{Alert, AlertSender, Answer, Delivery};
+use ngterm_core::phones::{AuthorizedPhones, PhoneKey, PhonePush, PushBook};
 use ngterm_core::{CoreConfig, CoreState};
 use ngterm_host::{MainLoopClosed, MainTask};
 use ngterm_proto::{Args, command::SessionCmd};
@@ -809,6 +811,68 @@ fn a_held_question_is_checked_again_until_a_terminal_attaches() {
     main_loop.drain(&mut state);
     assert_eq!(outcome(&mut state), "cancelled");
     assert!(!state.armed.held_sweep, "no hold, no check");
+}
+
+/// A relay that tells the test of each alert and refuses it, so that the next episode is loud again.
+struct Refusing(std::sync::mpsc::Sender<Alert>);
+
+impl AlertSender for Refusing {
+    fn send(&self, alert: &Alert) -> Answer {
+        let _ = self.0.send(alert.clone());
+        Answer::Failed
+    }
+}
+
+/// Alerts one paired phone of `core` through a [`Refusing`] relay. `state_dir` gets the files of both.
+fn alert_a_phone(core: &mut Core, state_dir: &Path) -> std::sync::mpsc::Receiver<Alert> {
+    const KEY: &str = "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIMHCtnLre6AZ/zDNVPpJEoGvjh0pksTSeh0RvKT546El";
+    let keys = state_dir.join("authorized_keys");
+    let line = format!("restrict,pty {KEY} ngterm-phone:0f2c7a4e-9b1d-4c3a-8e5f-1a2b3c4d5e6f:2026-12-01:Pocket\n");
+    std::fs::write(&keys, line).unwrap();
+    let phones = AuthorizedPhones::new(keys);
+    let book = PushBook::new(state_dir);
+    book.set("reg_1", &PhoneKey::parse(KEY).unwrap(), &phones).unwrap();
+    let (sender, alerts) = std::sync::mpsc::channel();
+    let sender = Arc::new(Refusing(sender));
+    let delivery = Delivery { book, phones, sender };
+    core.alert_phones(PhonePush::new(delivery, "box", Box::new(std::time::SystemTime::now)));
+    alerts
+}
+
+#[test]
+fn an_alert_waits_for_the_user_to_leave_and_its_outcome_reaches_the_core() {
+    let (mut state, main_loop, session) = fixture();
+    let dir = tempfile::tempdir().unwrap();
+    state
+        .core
+        .hold_questions(ngterm_core::held_questions::HeldQuestions::default(), Box::new(|| true));
+    let alerts = alert_a_phone(&mut state.core, dir.path());
+    let status = |state: &mut HeadlessState, status: &str| {
+        let set = session_request(SessionCmd::Status, session, json!({"status": status}));
+        assert!(state.handle_request(&set).response.ok);
+    };
+    // a core that is not headless and cannot read the use of its machine counts it as in use
+    status(&mut state, "blocked");
+    main_loop.drain(&mut state);
+    assert!(state.armed.alert_retry);
+    assert!(alerts.try_recv().is_err());
+    state.core.set_presenter_only();
+    main_loop.drain(&mut state);
+    let alert = alerts.recv_timeout(Duration::from_secs(20)).unwrap();
+    assert_eq!((alert.session, alert.registration.as_str()), (session, "reg_1"));
+    assert!(!state.armed.alert_retry, "no alert waits, no check");
+
+    // an alert on its way mutes the next episode, until its outcome comes back through the loop
+    let deadline = Instant::now() + Duration::from_secs(20);
+    loop {
+        main_loop.drain(&mut state);
+        status(&mut state, "active");
+        status(&mut state, "blocked");
+        if alerts.recv_timeout(Duration::from_millis(20)).is_ok() {
+            break;
+        }
+        assert!(Instant::now() < deadline, "the refused alert still mutes its session");
+    }
 }
 
 #[test]

@@ -144,6 +144,7 @@ struct Armed {
     catalog: bool,
     remote_tick: bool,
     held_sweep: bool,
+    alert_retry: bool,
 }
 
 /// What the main loop owns.
@@ -293,6 +294,7 @@ impl HeadlessState {
         self.arm_interaction_expiries();
         self.arm_remote_tick();
         self.arm_held_sweep();
+        self.send_phone_alerts();
     }
 
     /// After every task but a follower's poll ([`ngterm_core::settles_after`]): the terminals follow the model, and
@@ -697,6 +699,28 @@ impl HeadlessState {
                 return;
             }
             state.core.sweep_held_questions();
+            state.settle();
+        });
+    }
+
+    /// Sends the phone alerts that are due, and arms the next try of those that wait for the user to leave.
+    fn send_phone_alerts(&mut self) {
+        let poster = self.poster.clone();
+        ngterm_app::push_relay::deliver(self.core.take_phone_alerts(), move |outcome| {
+            post(&poster, move |state| state.core.record_phone_alert(outcome));
+        });
+        if self.armed.alert_retry {
+            return;
+        }
+        let Some(delay) = self.core.phone_alert_wake() else {
+            return;
+        };
+        self.armed.alert_retry = self.after(delay, "phone alert retry", |state| {
+            state.armed.alert_retry = false;
+            if state.quitting() {
+                return;
+            }
+            state.core.retry_phone_alerts();
             state.settle();
         });
     }

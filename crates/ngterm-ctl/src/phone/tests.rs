@@ -216,7 +216,27 @@ impl Host {
     }
 
     fn list(&self, json: bool) -> Vec<String> {
-        List { json }.lines(&self.phones).unwrap()
+        List { json }.lines(&self.phones, Some(&self.book())).unwrap()
+    }
+
+    fn book(&self) -> PushBook {
+        PushBook::new(&self.root.path().join("state"))
+    }
+
+    fn push(&self, key: &str, clear: bool, input: &str) -> Result<String, String> {
+        let push = Push {
+            key: key.to_owned(),
+            clear,
+        };
+        let line = push.line(&self.phones, Some(&self.book()), input.as_bytes());
+        line.map_err(message)
+    }
+
+    /// What `phone list --json` says of the alerts of each phone.
+    fn alerted(&self) -> Vec<bool> {
+        let phones: Value = serde_json::from_str(&self.list(true)[0]).unwrap();
+        let phones = phones.as_array().unwrap().iter();
+        phones.map(|phone| phone["push"].as_bool().unwrap()).collect()
     }
 
     fn remove(&self, phone: &str) -> Result<Vec<String>, String> {
@@ -1108,6 +1128,57 @@ fn list_shows_names_days_and_ids() {
         .map(|phone| json!({"id": phone.id, "name": phone.name, "paired": phone.paired, "push": false}))
         .collect();
     assert_eq!(read, Value::from(expected));
+}
+
+#[test]
+fn push_files_the_registration_of_a_paired_phone_and_clear_drops_it() {
+    let host = Host::new();
+    host.add(KEY, "A");
+    host.add(OTHER_KEY, "B");
+    let registrations = || host.book().entries().unwrap().into_values().collect::<Vec<_>>();
+    assert_eq!(host.alerted(), [false, false]);
+    assert_eq!(host.push(KEY, false, "c2VhbGVk-reg_1\n").unwrap(), r#"{"push":true}"#);
+    assert_eq!(host.alerted(), [true, false]);
+    assert_eq!(registrations(), ["c2VhbGVk-reg_1"]);
+    assert_eq!(host.push(KEY, false, "c2VhbGVk-reg_2").unwrap(), r#"{"push":true}"#);
+    assert_eq!(registrations(), ["c2VhbGVk-reg_2"]);
+    assert_eq!(host.push(KEY, true, "").unwrap(), r#"{"push":false}"#);
+    assert_eq!(host.alerted(), [false, false]);
+}
+
+#[test]
+fn push_refuses_a_key_that_is_not_paired_and_an_input_that_is_no_registration() {
+    let host = Host::new();
+    host.add(KEY, "A");
+    let refused = |key: &str, input: &str| host.push(key, false, input).unwrap_err();
+    assert_eq!(refused(OTHER_KEY, "reg"), "no paired phone has this key");
+    assert_eq!(
+        refused(KEY, "not a registration"),
+        "the registration is not a relay registration"
+    );
+    assert_eq!(refused(KEY, &"x".repeat(4097)), "the registration is over 4096 bytes");
+    assert_eq!(
+        refused("ssh-ed25519", "reg"),
+        PhoneKey::parse("ssh-ed25519").unwrap_err().to_string()
+    );
+    assert!(host.book().entries().unwrap().is_empty());
+}
+
+#[test]
+fn a_build_that_sends_no_alerts_takes_no_registration_and_lists_none() {
+    let host = Host::new();
+    host.add(KEY, "A");
+    host.push(KEY, false, "reg").unwrap();
+    for clear in [false, true] {
+        let push = Push {
+            key: KEY.to_owned(),
+            clear,
+        };
+        let refusal = push.line(&host.phones, None, &b"reg"[..]).map_err(message);
+        assert_eq!(refusal.unwrap_err(), "phone alerts are not available in this build");
+    }
+    let list = List { json: true }.lines(&host.phones, None).unwrap();
+    assert!(list[0].contains(r#""push":false"#), "{list:?}");
 }
 
 #[test]

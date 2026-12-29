@@ -12,6 +12,7 @@
 //! - [`logging`]: `tracing` to stderr and to the state directory's log file.
 //! - [`quick_placement`]: the quick terminal's host and placement decisions.
 //! - [`integrations`]: the agent integrations' planners and installers.
+//! - [`push_relay`]: the alerts to the paired phones, sent through the push relay.
 //! - [`remote`]: the presentation bridge to an attached row's origin as a child process.
 //! - [`remotes_watcher`]: the watch on `remotes.conf`, which reads it again on every change.
 //! - [`page_channel`]: the helper carrying a handed-over page's channel to its origin as a child process.
@@ -26,6 +27,7 @@ pub mod log_follower;
 pub mod logging;
 pub mod page_channel;
 pub mod process_table;
+pub mod push_relay;
 pub mod quick_placement;
 pub mod remote;
 pub mod remotes_watcher;
