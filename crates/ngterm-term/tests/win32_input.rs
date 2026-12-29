@@ -20,6 +20,8 @@ const SIZE: GridSize = GridSize {
     cell_width: 8,
     cell_height: 16,
 };
+/// The key-up with no key that wakes a program after the last input, as [`key_probe`] logs it.
+const WAKE: &str = "0 0 0 0";
 const ALT_GR: Mods = Mods::CTRL.union(Mods::ALT);
 
 /// Not a test of its own: the program of the tests below, which logs `ready`, then each key record. A record's form is
@@ -53,10 +55,6 @@ fn key_probe() {
         let key = unsafe { record.Event.KeyEvent };
         // SAFETY: the console fills the UTF-16 member for the W API.
         let unit = unsafe { key.uChar.UnicodeChar };
-        // the key-up with no key that wakes a program after the last input
-        if key.bKeyDown == 0 && key.wVirtualKeyCode == 0 && unit == 0 {
-            continue;
-        }
         writeln!(
             log,
             "{} {} {unit} {}",
@@ -140,6 +138,11 @@ fn a_program_that_reads_key_records_gets_each_key_with_its_modifiers_and_its_rel
     let dir = tempfile::tempdir()?;
     let log = dir.path().join("keys");
     let pane = probe(&log, 0)?;
+    let keys = || {
+        let mut lines = lines(&log);
+        lines.retain(|line| line != WAKE);
+        lines.join("\n")
+    };
     let mut expected = vec!["ready"];
     for (key, records) in [
         (
@@ -165,8 +168,14 @@ fn a_program_that_reads_key_records_gets_each_key_with_its_modifiers_and_its_rel
             expected.extend(records);
         }
         let expected = expected.join("\n");
-        wait(&format!("{key:?}"), || lines(&log).join("\n"), |log| log == expected);
+        wait(&format!("{key:?}"), keys, |keys| keys == expected);
     }
+    wait(
+        "the wake",
+        || lines(&log).join("\n"),
+        |log| log.lines().next_back() == Some(WAKE),
+    );
+    assert_eq!(keys(), expected.join("\n"));
     Ok(())
 }
 
