@@ -8,8 +8,9 @@ use std::rc::Rc;
 use std::sync::Arc;
 
 use gpui_kit::{
-    AppContext as _, ClipboardItem, Context, Entity, InteractiveElement as _, IntoElement, Modifiers, MouseButton,
-    ParentElement as _, Render, Styled as _, TestAppContext, VisualTestContext, Window, div, point, px, size,
+    AppContext as _, ClipboardItem, Context, Entity, InputEvent as _, InteractiveElement as _, IntoElement, Modifiers,
+    MouseButton, MouseDownEvent, MouseUpEvent, ParentElement as _, Render, Styled as _, TestAppContext,
+    VisualTestContext, Window, div, point, px, size,
 };
 use ngterm_core::html::{HtmlOverlay, HtmlPageFlags, HtmlSource};
 use ngterm_wpe_client::worker::WorkerEnd;
@@ -619,6 +620,44 @@ fn the_context_menu_copies_a_link_and_pastes_after_handing_the_clipboard_over(cx
             Call::Editing(EditingCommand::Paste)
         ]
     );
+}
+
+/// GPUI gives a click to the listeners of the frame drawn last, whose page can be hidden by then.
+#[gpui_kit::test]
+fn a_click_on_the_menu_of_a_page_that_hid_pastes_nothing(cx: &mut TestAppContext) {
+    let (harness, cx) = harness(cx);
+    let view = harness.view(cx);
+    cx.write_to_clipboard(ClipboardItem::new_string("pasted".to_owned()));
+    harness.focus_page(cx);
+    let mut hit = context_hit(view);
+    if let Event::ContextMenu(menu) = &mut hit {
+        (menu.link, menu.editable) = (None, true);
+    }
+    Harness::dispatch(&hit, cx);
+    cx.update(|window, _| window.refresh());
+    cx.run_until_parked();
+    // Cut, Copy, Paste, Select All
+    let position = cx.debug_bounds("html-popup-row-2").expect("the field's menu").center();
+    harness.web.take();
+    cx.update(|window, cx| {
+        let down = MouseDownEvent {
+            button: MouseButton::Left,
+            position,
+            click_count: 1,
+            ..MouseDownEvent::default()
+        };
+        window.dispatch_event(down.to_platform_input(), cx);
+        registry::apply(&harness.overlay, None, false, cx);
+        let up = MouseUpEvent {
+            button: MouseButton::Left,
+            position,
+            click_count: 1,
+            ..MouseUpEvent::default()
+        };
+        window.dispatch_event(up.to_platform_input(), cx);
+    });
+    cx.run_until_parked();
+    assert_eq!(harness.web.take(), [Call::Visible(false)]);
 }
 
 #[gpui_kit::test]
