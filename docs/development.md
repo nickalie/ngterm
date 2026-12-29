@@ -1415,12 +1415,15 @@ envelopes too, so the same rules hold for them.
 - An older client says no `TextInput`. Behind a console host, the viewer then sends an envelope as an APC only up to 2000
   bytes. A longer paste goes as plain paste bytes, without the one-shot clipboard-read grant. An older client on Windows
   loses the symbols of these bytes, so the viewer refuses a paste with symbols and says why (`PaneError::OlderOrigin`). It
-  also refuses a line that starts with an escape command of ssh (`~.`, `~~`, `~?`), which ssh takes out of plain bytes. A
-  longer clipboard reply becomes an error reply, so the program does not wait for 30 s.
+  also refuses a line that starts with an escape command of ssh (`~.`, `~~`, `~?`), which ssh takes out of plain bytes. The
+  bracket marks count: with them, the first line of the paste is not the start of a line. A longer clipboard reply becomes
+  an error reply, so the program does not wait for 30 s.
 - The origin gives a clipboard request up 30 s after it. ssh in a console is slow, so a viewer on Windows sends an error
   reply at once if the reply cannot arrive before that (`Framing::in_time`, 1500 characters each second). The limit is
   about 50 KB of clipboard data, and less if the user answers the permission question late. A reply behind a large paste
   can still come too late: then the program gets a refusal after 30 s.
+- A program with Kitty paste events (mode 5522) reads the paste with such a request. If the reply cannot reach it whole
+  and in time, the viewer sends no event: the paste goes as text, as for a program without the mode.
 
 Measured on a CI runner (Windows Server 2025), 200 KB of text that the program gets complete:
 

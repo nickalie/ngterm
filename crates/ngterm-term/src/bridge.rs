@@ -11,6 +11,9 @@ use wire::{DelegatedReply, DelegatedRequest};
 
 pub(crate) mod framing;
 
+/// The time that a program has to read a paste event before its reply counts as late.
+const EVENT_READ: Duration = Duration::from_secs(1);
+
 pub(crate) fn delegated_event(id: u64, request: &DelegatedRequest) -> PaneEvent {
     let location = |selection: &str| match selection {
         "s" => ClipboardLocation::Selection,
@@ -147,6 +150,8 @@ pub(crate) struct Peer {
     framing: Framing,
     /// [`crate::PaneStats::bridged_pastes`].
     pub(crate) sent_pastes: u64,
+    /// [`crate::PaneStats::bridged_replies`].
+    pub(crate) sent_replies: u64,
 }
 #[derive(Clone, Copy)]
 pub(crate) struct PasteOptions<'a> {
@@ -183,6 +188,41 @@ impl Peer {
         }
     }
 
+    /// Whether the program gets the text of `contents` if it reads it after a paste event.
+    pub(crate) fn passes_event(&self, contents: &[crate::ClipboardContent]) -> bool {
+        let text = |part: &&crate::ClipboardContent| crate::clipboard_mime::text_source(&part.mime) == "text/plain";
+        let (Some(nonce), Some(text)) = (&self.nonce, contents.iter().find(text)) else {
+            return true;
+        };
+        let reply = Envelope {
+            version: VERSION,
+            nonce: nonce.clone(),
+            message: Message::Reply {
+                id: 0,
+                epoch: 0,
+                reply: DelegatedReply::ClipboardMime {
+                    contents: vec![wire::ClipboardRepresentation {
+                        mime: text.mime.clone(),
+                        data: text.data.clone(),
+                    }],
+                    available: Vec::new(),
+                    remember: false,
+                    status: wire::ClipboardStatus::Success,
+                },
+            },
+        };
+        matches!(self.framing.framed_reply(&reply, EVENT_READ), Framed::Bytes(_))
+    }
+
+    /// Refuses `bytes`, a paste as plain input, if the program would get only a part of them.
+    pub(crate) fn check_plain(&self, bytes: &[u8]) -> Result<(), crate::PaneError> {
+        if self.nonce.is_some() && !self.framing.passes_plain(bytes) {
+            return Err(crate::PaneError::OlderOrigin);
+        }
+        Ok(())
+    }
+
+    /// Sends `contents` in an envelope; `false` if none reaches the origin whole.
     pub fn paste(
         &mut self,
         pane: &Pane,
@@ -199,7 +239,7 @@ impl Peer {
             return Ok(false);
         };
         if !self.framing.envelopes() {
-            return self.framing.plain_paste(contents);
+            return Ok(false);
         }
         self.next_id += 1;
         let id = self.next_id.to_string();
@@ -235,7 +275,7 @@ impl Peer {
         let bytes = match self.framing.framed(&envelope) {
             Framed::Bytes(bytes) => bytes,
             Framed::TooLong => return Err(crate::PaneError::Backpressure),
-            Framed::Unsafe => return self.framing.plain_paste(contents),
+            Framed::Unsafe | Framed::Late => return Ok(false),
         };
         pane.write(&bytes)?;
         self.sent_pastes += 1;
@@ -361,24 +401,25 @@ impl Worker {
             nonce,
             message: Message::Reply { id, epoch, reply },
         };
-        let framed = |envelope: &Envelope| crate::pane::lock(&self.shared.bridge).framing.framed(envelope);
-        let in_time = |bytes: &[u8]| {
-            crate::pane::lock(&self.shared.bridge)
-                .framing
-                .in_time(bytes, asked.elapsed())
-        };
-        let status = match framed(&envelope) {
+        let framed = crate::pane::lock(&self.shared.bridge)
+            .framing
+            .framed_reply(&envelope, asked.elapsed());
+        let status = match framed {
             Framed::TooLong => Some(wire::ClipboardStatus::InvalidData),
             Framed::Unsafe => {
                 tracing::warn!("the clipboard reply is too long for an older origin");
                 Some(wire::ClipboardStatus::IoError)
             }
-            Framed::Bytes(bytes) if !in_time(&bytes) => {
+            Framed::Late => {
                 tracing::warn!("the clipboard reply is too long to arrive before the origin gives it up");
                 Some(wire::ClipboardStatus::IoError)
             }
-            Framed::Bytes(bytes) if self.shared.bridge_input(&bytes).is_err() => Some(wire::ClipboardStatus::Busy),
-            Framed::Bytes(_) => None,
+            Framed::Bytes(bytes) => {
+                let mut peer = crate::pane::lock(&self.shared.bridge);
+                let sent = self.shared.bridge_input(&bytes).is_ok();
+                peer.sent_replies += u64::from(sent);
+                (!sent).then_some(wire::ClipboardStatus::Busy)
+            }
         };
         if let Some(status) = status {
             let reply = match request {
@@ -395,7 +436,8 @@ impl Worker {
                 },
             };
             envelope.message = Message::Reply { id, epoch, reply };
-            if let Framed::Bytes(bytes) = framed(&envelope) {
+            let framed = crate::pane::lock(&self.shared.bridge).framing.framed(&envelope);
+            if let Framed::Bytes(bytes) = framed {
                 self.shared.push_reply(&bytes);
             }
         }

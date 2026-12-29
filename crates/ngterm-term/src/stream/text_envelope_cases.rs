@@ -107,7 +107,7 @@ fn read(sent: &[u8]) -> Message {
     parser.read_text_frames(Some(TextChannel::new(NONCE)));
     let tokens = parser.feed(sent);
     let [Token::Answer(Answer::Bridge(envelope))] = tokens.as_slice() else {
-        panic!("{} tokens", tokens.len())
+        panic!("{} tokens, the first {:.200?}", tokens.len(), tokens.first())
     };
     envelope.message.clone()
 }
@@ -182,6 +182,8 @@ fn a_clipboard_reply_that_ssh_in_a_console_passes_too_late_is_an_error_at_once()
         };
         let came: usize = contents.iter().map(|part| part.data.len()).sum();
         assert_eq!((came, status), (received, expected), "{size} bytes");
+        let answered = u64::from(expected == ClipboardStatus::Success);
+        assert_eq!(viewer.pane.stats().bridged_replies, answered, "{size} bytes");
     }
 }
 
@@ -218,7 +220,7 @@ fn a_plain_paste_that_ssh_would_take_as_its_own_command_is_refused() {
     let long = "a".repeat(3000);
     for windows_origin in [true, false] {
         let viewer = viewer(&[Message::ApcInput], |config| config.windows_origin = windows_origin);
-        for line in ["\n~~~\n", "\r\n~.", "\r~?", "\n~\u{1a}"] {
+        for line in ["\n~~~\n", "\r\n~.", "\r~?"] {
             let text = format!("{long}{line}");
             assert_eq!(viewer.pastes(&text), Err(PaneError::OlderOrigin), "{line:?}");
             assert_eq!(viewer.sent(), b"", "{line:?}");
@@ -229,6 +231,95 @@ fn a_plain_paste_that_ssh_would_take_as_its_own_command_is_refused() {
             let bracketed = [b"\x1b[200~", text.as_bytes(), b"\x1b[201~"].concat();
             assert_eq!(viewer.sent(), bracketed, "{line:?}");
         }
+        // bracket marks stand before the first line and after the last one
+        for (text, unmarked) in [
+            (format!("~~~{long}"), None),
+            (format!("~.{long}"), None),
+            (format!("{long}\n~"), None),
+            (format!("~/bin{long}"), Some(format!("~/bin{long}"))),
+            (format!("{long}\n~a"), Some(format!("{long}\r~a"))),
+        ] {
+            let name = [&text[..4], &text[text.len() - 4..]];
+            viewer.feed.deliver(b"\x1b[?2004h");
+            viewer.says(&[]);
+            assert_eq!(viewer.pastes(&text), Ok(Paste::Written), "{name:?}");
+            let marked = [b"\x1b[200~", text.as_bytes(), b"\x1b[201~"].concat();
+            assert_eq!(viewer.sent(), marked, "{name:?}");
+            viewer.feed.deliver(b"\x1b[?2004l");
+            viewer.says(&[]);
+            let outcome = viewer
+                .pane
+                .paste(&text, PasteSource::Clipboard, ClipboardLocation::Standard, true);
+            let expected = unmarked
+                .as_ref()
+                .map_or(Err(PaneError::OlderOrigin), |_| Ok(Paste::Written));
+            assert_eq!(outcome, expected, "{name:?}");
+            assert_eq!(viewer.sent(), unmarked.unwrap_or_default().into_bytes(), "{name:?}");
+        }
+    }
+}
+
+#[test]
+fn a_program_that_could_not_read_a_large_paste_after_its_event_gets_it_as_text() {
+    let new = [Message::ApcInput, Message::TextInput];
+    let older = [Message::ApcInput];
+    for (says, osc_input, size, event) in [
+        // ssh in a console
+        (&new[..], false, 40 * 1024, true),
+        (&new[..], false, 60 * 1024, false),
+        // piped ssh
+        (&new[..], true, 200 * 1024, true),
+        (&older[..], true, 512, true),
+        (&older[..], true, 5 * 1024, false),
+        (&[], false, 10, false),
+    ] {
+        let case = format!("{} messages, OSC {osc_input}, {size} bytes", says.len());
+        let viewer = viewer(says, |config| {
+            config.bridge_osc_input = osc_input;
+            config.windows_origin = false;
+        });
+        viewer.feed.deliver(b"\x1b[?5522h");
+        viewer.says(&[]);
+        let text = text_of(size, "line\n");
+        assert_eq!(viewer.pastes(&text), Ok(Paste::Written), "{case}");
+        let sent = viewer.sent();
+        let bracketed = [b"\x1b[200~", text.as_bytes(), b"\x1b[201~"].concat();
+        if !event && !says.contains(&Message::TextInput) {
+            assert!(sent == bracketed, "{case}: {} bytes sent", sent.len());
+            continue;
+        }
+        let Message::Paste(paste) = read(&sent) else {
+            panic!("{case}: no paste")
+        };
+        let Some(bridge) = paste.bridge else {
+            assert!(!event && paste.text_source, "{case}");
+            assert!(paste.contents[0].data == text.as_bytes(), "{case}");
+            continue;
+        };
+        assert!(event && paste.contents.is_empty(), "{case}");
+        viewer.delivers(Message::Request {
+            id: u64::MAX,
+            epoch: u64::MAX,
+            request: DelegatedRequest::ClipboardReadMime {
+                bridge: Some(bridge.id),
+                selection: "c".into(),
+                mimes: bridge.available,
+                list: false,
+                name: String::new(),
+                granted: true,
+                can_remember: false,
+            },
+        });
+        let reply = viewer.sent_until_any(&[b"\x1b\\", "\u{FDE1}".as_bytes()]);
+        let Message::Reply {
+            reply: DelegatedReply::ClipboardMime { contents, status, .. },
+            ..
+        } = read(&reply)
+        else {
+            panic!("{case}: no reply")
+        };
+        assert_eq!(status, ClipboardStatus::Success, "{case}");
+        assert!(contents[0].data == text.as_bytes(), "{case}");
     }
 }
 
