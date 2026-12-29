@@ -129,8 +129,8 @@ impl Pane {
         });
     }
 
-    /// Select the line under `at`, across soft wraps, without surrounding blanks (a triple click takes the whole row);
-    /// `false`, the selection unchanged, on a blank line.
+    /// Select the whole line under `at` (Ghostty's triple click): across soft wraps, its indentation included, and a
+    /// blank row too; `false`, the selection unchanged, where Ghostty finds no line.
     ///
     /// # Errors
     ///
