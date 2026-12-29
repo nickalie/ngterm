@@ -443,6 +443,8 @@ fn cells_of_one_font_still_join() {
         ["\u{1F44B}", "\u{1F3FB}\u{200B}"],
         ["\u{1F1E9}", "\u{1F1EA}\u{200B}"],
         ["\u{1780}", "\u{17B6}\u{200B}"],
+        ["\u{1F44B}", "\u{1F3FB}\u{200C}"],
+        ["\u{1F1E9}", "\u{1F1EA}\u{200C}"],
     ] {
         let whole = shape_cells(&mut cx, &font, &[&cells.concat()]).remove(0);
         let alone = cells.map(|cell| shape_cells(&mut cx, &font, &[cell]).remove(0));

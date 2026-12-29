@@ -565,7 +565,7 @@ pub fn shape_row(layout: &RowLayout, fonts: &Fonts, font_size: Pixels, text: &Wi
         };
         // the first glyph of each cluster anchors the others, across the shaped runs fallback fonts split it into
         let mut anchors: Vec<Option<Pixels>> = vec![None; run.clusters.len()];
-        for part in shaped_parts(run, |text| only_font(&shape(text))) {
+        for part in shaped_parts(run, |text| first_font(&shape(text))) {
             let start = part.start;
             let line = shape(&run.text[part]);
             for shaped in &line.runs {
@@ -588,9 +588,9 @@ pub fn shape_row(layout: &RowLayout, fonts: &Fonts, font_size: Pixels, text: &Wi
     ShapedRow { glyphs }
 }
 
-fn only_font(line: &LineLayout) -> Option<FontId> {
-    let font = line.runs.first()?.font_id;
-    line.runs.iter().all(|run| run.font_id == font).then_some(font)
+/// The font of the first glyph. An invisible character after it, such as a U+200C, can have a font of its own.
+fn first_font(line: &LineLayout) -> Option<FontId> {
+    line.runs.first().map(|run| run.font_id)
 }
 
 /// The parts of the text of `run` to shape apart: a part ends between two cells that must not share a cluster.
@@ -625,13 +625,11 @@ fn shape_together(pair: &str, middle: usize, font_of: impl Fn(&str) -> Option<Fo
     let Ok(Some(end)) = cluster.next_boundary(pair, 0) else {
         return false;
     };
-    // the second cell can hold more after the cluster, such as a U+200B, in a font of its own
-    let joined = &right[..end - middle];
-    if GraphemeCursor::new(joined.len(), right.len(), true).is_boundary(right, 0) != Ok(true) {
+    if GraphemeCursor::new(end - middle, right.len(), true).is_boundary(right, 0) != Ok(true) {
         return false;
     }
-    let font = font_of(&pair[..end]);
-    font.is_some() && font == font_of(left) && font == font_of(joined)
+    let font = font_of(pair);
+    font.is_some() && font == font_of(left) && font == font_of(right)
 }
 
 /// Which edges of a row's backgrounds reach into the padding (`window-padding-color`).
