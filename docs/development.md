@@ -1515,9 +1515,10 @@ leaving the selection clipboard (and so a middle-click's paste) as it was, and `
 - Windows, which has no selection clipboard: an app-wide buffer inside ngterm, so a middle-click pastes the last
   selection made in any of its terminals.
 
-Ghostty's own default copies nothing on select on macOS and Windows; ngterm's built-in defaults set
-`copy-on-select = primary` there, for upstream's behavior. A program's OSC 52 write to the primary selection (`p`)
-goes to the system clipboard on macOS, as upstream's, and to the selection clipboard on Linux and Windows.
+Ghostty's own default is `copy-on-select = primary` on Linux and macOS. On Windows it copies nothing on select, and
+ngterm's built-in defaults set `primary` there, for the same behavior on every OS. A program's OSC 52 write to the
+primary selection (`p`) goes to the system clipboard on macOS, as upstream's, and to the selection clipboard on Linux
+and Windows.
 
 A program using the Kitty clipboard protocol (OSC 5522) reaches the same clipboards per MIME type: text, HTML, images
 and any other type it writes land as themselves (the Wayland/X11 offer, `NSPasteboard` types, Win32 clipboard formats),
@@ -1537,11 +1538,11 @@ convention the copying app must follow) always asks, for that one read, whatever
 core's `clipboard_read_consent`. A sensitive copy without the mark reads as an ordinary clip. Each app's design system
 has the details (`mobile/android/DESIGN.md`, `mobile/ios/DESIGN.md`).
 
-The values mean what they mean in Ghostty at `LIBGHOSTTY_VT_REV`, not in the older libghostty upstream links, so two
-differ from upstream's: upstream's docs give `copy-on-select = clipboard` for "as well", which there meant both
-clipboards and here means the system clipboard only (`both` is the "as well"); and an explicit `copy-on-select = true`
-is taken by Ghostty's compatibility handler, the selection clipboard on Linux and the system clipboard only on macOS
-and Windows, where upstream's macOS meant its selection pasteboard (`primary` is that).
+The values mean what they mean in Ghostty at `LIBGHOSTTY_VT_REV`, not in the older libghostty upstream links, so one
+differs from upstream's: upstream's docs give `copy-on-select = clipboard` for "as well", which there meant both
+clipboards and here means the system clipboard only (`both` is the "as well"). Ghostty's compatibility handler takes an
+explicit `copy-on-select = true`: it is the selection clipboard on Linux and macOS, as upstream's selection pasteboard,
+and the system clipboard only on Windows (`primary` is the selection clipboard there).
 
 ### The terminal's text for screen readers
 

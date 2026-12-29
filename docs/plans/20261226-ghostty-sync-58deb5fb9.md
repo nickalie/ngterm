@@ -561,14 +561,14 @@ selection clipboard), `conformance/docs/rust-build.md`, `README.md` (modify)
 **Must have first:** Task 1
 **Size:** S
 
-- [ ] `CopyOnSelect::default()` is `primary` on Linux and macOS, `none` elsewhere. The line that ngterm adds
+- [x] `CopyOnSelect::default()` is `primary` on Linux and macOS, `none` elsewhere. The line that ngterm adds
   (`SELECTION_DEFAULT`) stays for Windows only.
-- [ ] `copy-on-select = true` is `primary` on Linux, FreeBSD and macOS, `clipboard` elsewhere. For a macOS user with an
+- [x] `copy-on-select = true` is `primary` on Linux, FreeBSD and macOS, `clipboard` elsewhere. For a macOS user with an
   explicit `true`, a selection no longer replaces the system clipboard. A macOS user with no line in the config sees no
   change: ngterm sets `primary` there already. Put the change for `true` in the release text.
-- [ ] The documents: the difference from upstream agterm for `true` is now on Windows only.
-- [ ] Tests: the two Zig cases for each OS.
-- [ ] Checks: unit tests of `ngterm-core` on Linux; on macOS and Windows in CI.
+- [x] The documents: the difference from upstream agterm for `true` is now on Windows only.
+- [x] Tests: the two Zig cases for each OS.
+- [x] Checks: unit tests of `ngterm-core` on Linux; on macOS and Windows in CI.
 
 ### Task 14: Config values, the new key and the new action
 

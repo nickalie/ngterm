@@ -46,6 +46,7 @@ mod counts_tests;
 #[cfg(test)]
 mod tests;
 
+use std::env::consts::OS;
 use std::path::{Path, PathBuf};
 
 pub use keys::LIBGHOSTTY_VT_REV;
@@ -74,23 +75,25 @@ pub fn known_keys() -> &'static [KeySpec] {
     keys::KEYS
 }
 
-/// The selection-clipboard default of macOS and Windows: Ghostty's default copies nothing on select there, while
-/// upstream's (its older libghostty's `copy-on-select = true`) copies a selection to its private selection
-/// pasteboard, which a middle-click pastes (#792); this build ships upstream's behavior. Linux needs no line: Ghostty's
-/// own default is the primary selection there.
-const SELECTION_DEFAULT: &str = if cfg!(any(target_os = "macos", windows)) {
-    "\ncopy-on-select = primary\n"
-} else {
-    ""
-};
+/// The selection-clipboard default of Windows: Ghostty's default copies nothing on select there, while this build
+/// copies a selection to its own buffer, which a middle-click pastes, as upstream does on macOS (#792). Linux and macOS
+/// need no line: Ghostty's own default is the selection clipboard there.
+fn selection_default_on(os: &str) -> &'static str {
+    if os == "windows" {
+        "\ncopy-on-select = primary\n"
+    } else {
+        ""
+    }
+}
 
 /// The built-in defaults; without ghostty's terminfo the terminal claims `xterm-256color` instead of its own.
 #[must_use]
 pub fn defaults_text(terminfo_resolved: bool) -> String {
+    let selection = selection_default_on(OS);
     if terminfo_resolved {
-        format!("{DEFAULTS}{SELECTION_DEFAULT}")
+        format!("{DEFAULTS}{selection}")
     } else {
-        format!("{DEFAULTS}{SELECTION_DEFAULT}\nterm = xterm-256color\n")
+        format!("{DEFAULTS}{selection}\nterm = xterm-256color\n")
     }
 }
 

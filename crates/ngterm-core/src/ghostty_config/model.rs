@@ -4,6 +4,7 @@
 //! at debug.
 
 use std::collections::BTreeMap;
+use std::env::consts::OS;
 
 use bitflags::bitflags;
 use strum::{EnumIter, EnumString, IntoStaticStr};
@@ -136,28 +137,37 @@ pub enum CopyOnSelect {
 }
 
 impl CopyOnSelect {
-    /// What Ghostty's `compatCopyOnSelect` makes of an old value: `true` the selection clipboard on Linux and FreeBSD,
-    /// the system clipboard elsewhere; `false` nothing.
+    /// What Ghostty's `compatCopyOnSelect` makes of an old value: `true` the selection clipboard on Linux, FreeBSD and
+    /// macOS, the system clipboard elsewhere; `false` nothing.
     #[must_use]
     pub fn from_compat(value: &str) -> Option<Self> {
         match value {
-            "true" if cfg!(any(target_os = "linux", target_os = "freebsd")) => Some(Self::Primary),
-            "true" => Some(Self::Clipboard),
+            "true" => Some(Self::compat_true_on(OS)),
             "false" => Some(Self::None),
             _ => None,
+        }
+    }
+
+    pub(super) fn compat_true_on(os: &str) -> Self {
+        match os {
+            "linux" | "freebsd" | "macos" => Self::Primary,
+            _ => Self::Clipboard,
+        }
+    }
+
+    pub(super) fn default_on(os: &str) -> Self {
+        match os {
+            "linux" | "macos" => Self::Primary,
+            _ => Self::None,
         }
     }
 }
 
 impl Default for CopyOnSelect {
-    /// Ghostty's default: the selection clipboard on Linux, nothing elsewhere (ngterm's built-in defaults set the
-    /// selection clipboard on macOS and Windows too, `defaults_text`).
+    /// Ghostty's default: the selection clipboard on Linux and macOS, nothing elsewhere (ngterm's built-in defaults set
+    /// the selection clipboard on Windows too, `defaults_text`).
     fn default() -> Self {
-        if cfg!(target_os = "linux") {
-            Self::Primary
-        } else {
-            Self::None
-        }
+        Self::default_on(OS)
     }
 }
 
