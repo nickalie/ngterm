@@ -35,4 +35,13 @@ class QuestionSheetTest {
             .onNodeWithText("The machine didn't confirm your answer", substring = true)
             .assertExists()
     }
+
+    @Test
+    fun anAcceptedAnswerIsSaidAsTaken() {
+        val held = HeldQuestion(ButtonAsk, "P1", null, null)
+        val question = OpenQuestion(SessionKey("m1", "s1"), "docs-site", held, Answering.Accepted)
+        compose.setContent { NgtermTheme { QuestionContent(question, { 0L }, {}, {}, {}) } }
+        compose.onNodeWithText("The machine took your answer.").assertExists()
+        compose.onNodeWithText(ButtonAsk.buttons.first().label).assertDoesNotExist()
+    }
 }

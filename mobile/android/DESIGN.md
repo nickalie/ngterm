@@ -866,9 +866,10 @@ listing, so it is answered from Needs you or the session's row, with no pane att
   seconds), says "Sending your answer" while the buttons rest, or, in the error color, that the answer wasn't taken.
   What was typed stays, and a button sends it again.
 - **Over:** a question answered elsewhere, handed back or out of time gives way to one sentence with Open session and
-  Close. After an answer with no reply it says that the machine did not confirm it.
+  Close. After an answer with no reply it says that the machine did not confirm it. The user's own answer, opened again
+  before the machine's next listing, reads as taken.
 - **Closing** the sheet answers nothing: only a button does, so a swipe can't answer an agent by accident. A question
-  opened again shows where its answer stands: on its way, or why it failed.
+  opened again shows where its answer stands: on its way, taken, or why it failed.
 
 #### Text for the terminal (`ui/terminal/ComposeSheet.kt`)
 

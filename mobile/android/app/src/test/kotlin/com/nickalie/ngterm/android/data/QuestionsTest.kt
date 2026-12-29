@@ -72,6 +72,12 @@ class QuestionsTest {
         assertEquals(unconfirmed, questions.open.value?.unconfirmed)
     }
 
+    // [session] as a second entry of the same computer lists it, and that entry's answers
+    private fun alsoListedBy(machine: String) {
+        core.sessions[machine] = mutableListOf(session)
+        connections.connect(testMachine(id = machine).toCore())
+    }
+
     private fun openAgain() {
         questions.close()
         questions.show("m1", session)
@@ -192,7 +198,40 @@ class QuestionsTest {
         questions.answer(deploy)
         questions.show("m1", session)
         questions.answer(deploy)
-        assertEquals(Answering.Over, questions.open.value?.answering)
+        assertEquals(Answering.Accepted, questions.open.value?.answering)
+        listed(session.copy(question = null))
+        assertEquals(Answering.Accepted, questions.open.value?.answering)
         assertEquals(1, answers().size)
+    }
+
+    @Test
+    fun anAcceptedAnswerConfirmsTheOneThatGotNoReply() {
+        outcomes += QuestionOutcome.Unanswered
+        core.sessions["m1"]?.add(session)
+        questions.answer(deploy)
+        questions.answer(deploy)
+        questions.show("m1", session)
+        assertEquals(Answering.Accepted, questions.open.value?.answering)
+        assertEquals(false, questions.open.value?.unconfirmed)
+    }
+
+    @Test
+    fun aQuestionOpenedFromAnotherEntryOfItsComputerIsAnsweredThroughThatEntry() {
+        alsoListedBy("m2")
+        outcomes += QuestionOutcome.Unanswered
+        questions.answer(deploy)
+        questions.close()
+        questions.show("m2", session)
+        assertEquals(
+            "m2",
+            questions.open.value
+                ?.session
+                ?.machineId,
+        )
+        assertEquals(Answering.Unsent(null), questions.open.value?.answering)
+        questions.answer(deploy)
+        assertEquals(listOf("m1", "m2"), answers().map { it.args.first() })
+        questions.show("m1", session)
+        assertEquals(Answering.Accepted, questions.open.value?.answering)
     }
 }
