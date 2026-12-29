@@ -5,6 +5,7 @@ use gpui_kit::{
     ClipboardItem, ExternalPaths, FileDropEvent, InputEvent as _, Modifiers, MouseMoveEvent, PlatformInput, Point,
     ScrollDelta, ScrollEvent,
 };
+use ngterm_term::TextRegion;
 
 use super::overlay::{overlay_harness, pane_overlays, program, program_realized};
 use super::*;
@@ -147,13 +148,13 @@ fn the_wheel_before_the_selected_session_draws_scrolls_nothing(cx: &mut TestAppC
     let (mut h, ids) = running(cx, "");
     let token = h.token(ids[0], StatusPane::Left);
     let pane = h.shared(ids[0], &token).pane().unwrap();
-    for line in 0..30 {
+    // the terminal echoes each line; when its copy comes depends on the program, which is another one on Windows
+    for line in 0..60 {
         let line = format!("line {line:02}");
         pane.write(format!("{line}\r").as_bytes()).unwrap();
-        h.until("the line and its copy", |h| {
-            screen(h, ids[0]).matches(&line).count() == 2
-        });
+        h.until("the line", |h| screen(h, ids[0]).contains(&line));
     }
+    let at_the_end = || pane.read_text(TextRegion::Viewport).unwrap().contains("line 59");
     let wheel = || {
         ScrollEvent {
             position: spot(),
@@ -162,14 +163,13 @@ fn the_wheel_before_the_selected_session_draws_scrolls_nothing(cx: &mut TestAppC
         }
         .to_platform_input()
     };
-    let end = screen(&mut h, ids[0]);
     select(&mut h, ids[1]);
     before_the_frame(&mut h, vec![wheel()]);
+    assert!(at_the_end(), "a hidden session does not scroll");
     select(&mut h, ids[0]);
     h.turn();
-    assert_eq!(screen(&mut h, ids[0]), end);
     before_the_frame(&mut h, vec![wheel()]);
-    assert_ne!(screen(&mut h, ids[0]), end, "a shown session scrolls");
+    assert!(!at_the_end(), "a shown session scrolls");
 }
 
 #[gpui_kit::test]
