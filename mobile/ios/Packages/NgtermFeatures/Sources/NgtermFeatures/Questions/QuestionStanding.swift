@@ -19,10 +19,10 @@ internal struct QuestionStanding: View {
 
         case .unsent(let reason):
             InlineProblem(Self.words(unsent: reason))
-            .accessibilityIdentifier("question-unsent")
-            .onAppear {
-                AccessibilityNotification.Announcement(Self.words(unsent: reason)).post()
-            }
+                .accessibilityIdentifier("question-unsent")
+                .onAppear {
+                    AccessibilityNotification.Announcement(Self.words(unsent: reason)).post()
+                }
 
         case .open, .over:
             if let secondsLeft {
