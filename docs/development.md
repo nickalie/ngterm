@@ -1338,8 +1338,12 @@ The console host reads 4096 bytes at a time (2048 behind piped ssh). If a read e
 first part and gives the client the rest as text. So a frame is plain text: a start mark, the tag of the connection, the
 kind, the payload and an end mark, all Unicode noncharacters (`U+FDD0` to `U+FDE1`). The tag comes from the nonce of the
 bridge, so noncharacters in the user's own text stay text. The client collects a frame that comes in parts, up to the
-limit of its kind, and drops a frame that breaks off. The console host gives a noncharacter on the release of Alt, as it
-does for each character that no key types, and the client reads it there (`attach_tty/windows.rs`).
+limit of its kind, and drops a frame that breaks off.
+
+The console host gives a character that no key of its layout types on the release of Alt: an emoji, a symbol, a
+noncharacter. A pair of surrogates comes as two such releases. The client on Windows takes the character of each release
+of Alt one time (`attach_tty/windows.rs`), so typed text of any viewer comes complete, and so does an Alt+digits entry
+at a console. A client of 0.2.18 or older ignores the releases and loses these characters.
 
 A Windows desktop's remote pane runs `ngtermctl viewer-run` and ssh in a ConPTY. ConPTY drops every OSC from its
 input, the attach bridge's OSC 777 envelopes too, but passes an APC. The origin's attach client reads an envelope

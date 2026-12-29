@@ -96,8 +96,6 @@ pub struct TtySize {
 pub struct Tty {
     raw: Option<sys::RawMode>,
     output: Output,
-    /// See [`Tty::read_key_records`].
-    key_records: bool,
 }
 
 impl Tty {
@@ -114,14 +112,7 @@ impl Tty {
         Self {
             raw,
             output: Output::new(sys::write_out),
-            key_records: false,
         }
-    }
-
-    /// Whether the input holds a viewer's key records, whose noncharacters a Windows console gives in a form of their
-    /// own. Set before the threads start.
-    pub fn read_key_records(&mut self, on: bool) {
-        self.key_records = on;
     }
 
     /// What is written to the terminal.
@@ -155,7 +146,7 @@ impl Tty {
     /// A thread or the signal watch could not be started.
     pub(crate) fn start_threads<E: From<TtyEvent> + Send + 'static>(&self, events: &Sender<E>) -> io::Result<()> {
         self.output.start()?;
-        sys::start_threads(self.raw.as_ref(), self.key_records, events)
+        sys::start_threads(self.raw.as_ref(), events)
     }
 
     /// Starts the writer of the output, the reader of the input and the watcher of size changes, with the outer
