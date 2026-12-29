@@ -3,7 +3,8 @@
 //!
 //! The user can update, downgrade or restart the desktop under a live connection. Thus each stream asks `version` first,
 //! and its answer replaces [`Follow::served`], the only thing kept of the desktop. A refusal empties it and ends the
-//! task. The next listing or connection asks again (upstream's `HostSessions.loadServed`).
+//! task. The next listing or connection asks again (upstream's `HostSessions.loadServed`), also a stream that waits for
+//! its next try.
 
 use std::collections::HashMap;
 use std::rc::{Rc, Weak};
@@ -11,6 +12,7 @@ use std::rc::{Rc, Weak};
 use ngterm_core::catalog::frames::{self, CatalogFrame, CatalogSession};
 use ngterm_core::remote::peer::RemotePeer;
 use ngterm_proto::ControlRemoteTree;
+use tokio::sync::Notify;
 use tokio::task::AbortHandle;
 use tokio::time::Instant;
 
@@ -36,6 +38,8 @@ struct Follow {
     /// `None` leaves the machine to its plain listing.
     served: Option<Served>,
     task: Option<AbortHandle>,
+    /// Ends the task's wait for its next try.
+    hurry: Rc<Notify>,
 }
 
 /// What a desktop that serves its windows gives.
@@ -79,8 +83,8 @@ pub(super) fn follow<T: Transport>(state: &Rc<State<T>>, wanted: bool) {
     }
 }
 
-/// `tree`, a listing of `machine_id`: a desktop ngterm in it is followed from now on, and one that refused is asked
-/// again.
+/// `tree`, a listing of `machine_id`: a desktop ngterm in it is followed from now on, and one that refused or that waits
+/// for its next try is asked again at once.
 pub(super) fn listed<T: Transport>(state: &Rc<State<T>>, machine_id: &str, tree: &ControlRemoteTree) {
     if desktop(tree).is_none() {
         return;
@@ -92,6 +96,8 @@ pub(super) fn listed<T: Transport>(state: &Rc<State<T>>, machine_id: &str, tree:
         }
         let follow = feeds.follows.entry(machine_id.to_owned()).or_default();
         if follow.task.as_ref().is_some_and(|task| !task.is_finished()) {
+            // unlike `notify_one`, this leaves nothing behind for a stream that is up
+            follow.hurry.notify_waiters();
             return;
         }
     }
@@ -117,7 +123,8 @@ pub(super) fn start<T: Transport>(state: &Rc<State<T>>, machine_id: &str) {
         return;
     };
     follow.stop();
-    let run = run(Rc::downgrade(state), machine_id.to_owned(), connection, host);
+    let hurry = Rc::clone(&follow.hurry);
+    let run = run(Rc::downgrade(state), machine_id.to_owned(), connection, host, hurry);
     follow.task = Some(tokio::task::spawn_local(run).abort_handle());
 }
 
@@ -285,7 +292,13 @@ fn refuse<T: Transport>(state: &State<T>, machine_id: &str, reason: String) {
     }
 }
 
-async fn run<T: Transport>(state: Weak<State<T>>, machine_id: String, connection: Rc<T::Connection>, host: String) {
+async fn run<T: Transport>(
+    state: Weak<State<T>>,
+    machine_id: String,
+    connection: Rc<T::Connection>,
+    host: String,
+    hurry: Rc<Notify>,
+) {
     let mut attempt = 0;
     loop {
         let ended = match serves(&state, &machine_id, &*connection, &host).await {
@@ -310,8 +323,8 @@ async fn run<T: Transport>(state: Weak<State<T>>, machine_id: String, connection
                     true
                 });
                 drop(live);
-                tokio::time::sleep(retry_delay(attempt)).await;
-                attempt += 1;
+                let hurried = tokio::time::timeout(retry_delay(attempt), hurry.notified()).await;
+                attempt = if hurried.is_ok() { 0 } else { attempt + 1 };
             }
         }
     }

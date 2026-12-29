@@ -344,6 +344,45 @@ fn a_desktop_that_refused_is_asked_again_at_a_refresh_and_on_a_new_connection() 
 }
 
 #[test]
+fn a_refresh_ends_the_wait_of_a_lost_stream_and_its_backoff() {
+    for followed_before in [true, false] {
+        local(async {
+            let actor = desktop().await;
+            let down = || Script::failing(1, "not running");
+            if followed_before {
+                actor.post(Command::FollowWindows(true));
+                let peer = stream(&actor).await;
+                serve(&peer, vec![(TWO, vec![terminal(2, "api old", None)])]).await;
+                answers(&actor, down());
+                peer.end(ChannelEnd::Lost("gone".to_owned())).await;
+            } else {
+                answers(&actor, down());
+                actor.post(Command::FollowWindows(true));
+            }
+            // past the tries after 1, 2, 5 and 10 s, thus inside a wait of 30 s
+            tokio::time::sleep(Duration::from_secs(20)).await;
+            answers(&actor, version("macCatalog", Some(true), None));
+            tokio::time::sleep(Duration::from_secs(5)).await;
+            assert!(opened(&actor).await.is_empty(), "it waits");
+
+            let refreshed = tokio::time::Instant::now();
+            actor.list().await;
+            let peer = stream(&actor).await;
+            assert!(refreshed.elapsed() < Duration::from_secs(1));
+            peer.end(ChannelEnd::Lost("gone".to_owned())).await;
+            tokio::time::sleep(Duration::from_millis(1200)).await;
+            let peer = stream(&actor).await;
+            reported(&actor);
+            serve(&peer, vec![(TWO, vec![terminal(2, "api new", None)])]).await;
+            assert_eq!(
+                places(&reported(&actor).0),
+                [("api new", "two", false), ("main", "listed", false)]
+            );
+        });
+    }
+}
+
+#[test]
 fn each_new_stream_asks_the_desktop_first_what_it_serves() {
     for new_connection in [true, false] {
         local(async {
