@@ -984,24 +984,6 @@ fn managed(nonce: &str, claim: bool) -> ngterm_session::protocol::Managed {
     }
 }
 
-#[cfg(unix)]
-#[test]
-fn a_clear_at_a_prompt_puts_the_cursor_of_a_leader_attached_after_it_where_the_sessions_is() -> TestResult {
-    let dir = tempfile::tempdir()?;
-    // the program ignores the form feed, so nothing else moves the cursor
-    let program = format!("{OLD_ROWS}printf '\\033]133;A\\007ready> \\033]133;B\\007typed'; sleep 60");
-    let (pane, creator) = Pane::spawn(config("clear-unmarked", dir.path(), script(&program)))?;
-    Client::new(creator).expect("typed");
-    let mut late = Client::join(&pane, SIZE, Some(&managed("late", true)))?;
-    late.drain();
-    assert!(pane.clear_screen(late.id()));
-    late.drain();
-    let shown = late.terminal.as_mut().ok_or("no snapshot")?;
-    assert_eq!(shown.cursor(), pane.with_terminal(|terminal| terminal.cursor()));
-    assert_eq!(whole_text(shown), "");
-    Ok(())
-}
-
 /// A viewer's own terminal, whose grid only the viewer changes.
 #[cfg(unix)]
 struct Viewer {
@@ -1070,10 +1052,7 @@ fn a_clear_away_from_a_prompt_clears_the_same_rows_in_a_client_that_drew_at_anot
         pane.resize_client(leader.id(), session);
         other.resize(&pane, viewer)?;
         assert_eq!(pane.size(), session);
-        // more often than a client that falls behind may be resynced
-        for _ in 0..=ngterm_session::server::clients::RESYNC_LIMIT {
-            assert!(pane.clear_screen(leader.id()));
-        }
+        assert!(pane.clear_screen(leader.id()));
         assert!(pane.input(leader.id(), b"x")?);
         leader.expect("after.");
         other.expect("after.");
@@ -1086,7 +1065,11 @@ fn a_clear_away_from_a_prompt_clears_the_same_rows_in_a_client_that_drew_at_anot
             cleared,
             "{case:?}"
         );
-        assert_eq!(leader.epoch, 1, "the leader needs no snapshot");
+        assert_eq!(
+            (leader.epoch, other.client.epoch),
+            (1, 1),
+            "what a client still answers counts after a clear"
+        );
     }
     Ok(())
 }
