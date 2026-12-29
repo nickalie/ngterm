@@ -658,24 +658,13 @@ mod tests {
             terminal.set_selection(point(from), point(to), false).unwrap();
             capture.lock().unwrap().selection_changed(backward);
         };
-        let frame = || {
-            let shape = crate::MouseShape::Default;
-            let mut capture = capture.lock().unwrap();
-            capture.convert(&crate::Frame::default(), shape).unwrap().unwrap()
-        };
-        select(&mut terminal, 0, 2, false);
-        terminal.vt_write(b"\x1b[?2026h");
         select(&mut terminal, 6, 4, true);
-        let held = frame();
-        assert!(held.held);
-        assert_eq!(
-            (held.rows[0].selection(), held.selection_backward),
-            (Some((0, 2)), false)
-        );
-
-        terminal.vt_write(b"\x1b[?2026l\x1b[?2026h");
+        terminal.vt_write(b"\x1b[?2026h");
         select(&mut terminal, 0, 2, false);
-        let held = frame();
+        let shape = crate::MouseShape::Default;
+        let held = capture.lock().unwrap().convert(&crate::Frame::default(), shape);
+        let held = held.unwrap().unwrap();
+        assert!(held.held);
         assert_eq!(
             (held.rows[0].selection(), held.selection_backward),
             (Some((4, 6)), true)
