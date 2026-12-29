@@ -16,23 +16,26 @@
 //! wide characters, grapheme clusters and ligatures stay on the grid. Decorations follow Ghostty's sprites
 //! (`src/font/sprite/draw/special.zig`, MIT) per cell.
 
+use std::ops::Range;
 use std::rc::Rc;
 use std::sync::Arc;
 
 use gpui_kit::{
     App, BorderStyle, Bounds, ContentMask, Context, DevicePixels, Element, ElementId, Entity, FontId, GlobalElementId,
-    GlyphId, Hitbox, HitboxBehavior, Hsla, InspectorElementId, LayoutId, PathBuilder, Pixels, Point,
+    GlyphId, Hitbox, HitboxBehavior, Hsla, InspectorElementId, LayoutId, LineLayout, PathBuilder, Pixels, Point,
     RenderAlphaMaskParams, Style, TextRun as GpuiRun, Window, WindowTextSystem, fill, outline, point, px, relative,
     size,
 };
 use ngterm_core::ghostty_config::PaddingColor;
 use ngterm_term::{CellWidth, Colors, Cursor, CursorStyle, Frame, KittyLayer, Row, Underline};
+use unicode_properties::{GeneralCategory, UnicodeGeneralCategory};
+use unicode_segmentation::GraphemeCursor;
 
 use super::colors::{self, Palette, hsla};
 use super::font::Fonts;
 use super::kitty::Images;
 use super::metrics::{CellMetrics, Geometry, Padding, points_to_px};
-use super::row_cache::{Decoration, Line, RowLayout, RowMarks, SpriteCell, search_marks};
+use super::row_cache::{Decoration, Line, RowLayout, RowMarks, SpriteCell, TextRun, search_marks};
 use super::sprite;
 use super::{Laid, Shared, TerminalView, ViewRole};
 
@@ -551,34 +554,114 @@ pub fn shape_row(layout: &RowLayout, fonts: &Fonts, font_size: Pixels, text: &Wi
     let mut glyphs = Vec::new();
     for run in &layout.runs {
         let color = hsla(run.style.color, run.style.alpha);
-        let gpui_run = GpuiRun {
-            len: run.text.len(),
-            font: fonts.style(run.style.bold, run.style.italic).clone(),
-            color,
-            background_color: None,
-            underline: None,
-            strikethrough: None,
+        let shape = |part: &str| {
+            let gpui_run = GpuiRun {
+                len: part.len(),
+                font: fonts.style(run.style.bold, run.style.italic).clone(),
+                color,
+                background_color: None,
+                underline: None,
+                strikethrough: None,
+            };
+            text.layout_line(part, font_size, &[gpui_run], None)
         };
-        let line = text.layout_line(&run.text, font_size, &[gpui_run], None);
-        // the first glyph of each cluster anchors the others, across the shaped runs fallback fonts split it into
-        let mut anchors: Vec<Option<Pixels>> = vec![None; run.clusters.len()];
-        for shaped in &line.runs {
-            for glyph in &shaped.glyphs {
-                let cluster = run.cluster_of(glyph.index);
-                let anchor = *anchors[cluster].get_or_insert(glyph.position.x);
-                glyphs.push(PlacedGlyph {
-                    col: run.clusters[cluster].col,
-                    x: glyph.position.x - anchor,
-                    y: glyph.position.y,
-                    font_id: shaped.font_id,
-                    glyph_id: glyph.id,
-                    emoji: glyph.is_emoji,
-                    color,
-                });
+        for part in shaped_parts(run, |text| first_font(&shape(text))) {
+            let start = part.start;
+            let first = run.cluster_of(start);
+            let line = shape(&run.text[part.clone()]);
+            let origins = cell_origins(&line, run, &part);
+            for shaped in &line.runs {
+                for glyph in &shaped.glyphs {
+                    let cluster = run.cluster_of(start + glyph.index);
+                    glyphs.push(PlacedGlyph {
+                        col: run.clusters[cluster].col,
+                        x: glyph.position.x - origins[cluster - first],
+                        y: glyph.position.y,
+                        font_id: shaped.font_id,
+                        glyph_id: glyph.id,
+                        emoji: glyph.is_emoji,
+                        color,
+                    });
+                }
             }
         }
     }
     ShapedRow { glyphs }
+}
+
+/// The left edge of each cell in the layout of `part`: its leftmost character with a width, because a layout can start at
+/// either end of the line. The first glyph of a character gives its place, and an accent can follow. A direction mark or
+/// a Hebrew vowel mark has no width, and its place is not the edge.
+fn cell_origins(line: &LineLayout, run: &TextRun, part: &Range<usize>) -> Vec<Pixels> {
+    let first = run.cluster_of(part.start);
+    let mut found: Vec<Option<(usize, bool, Pixels)>> = vec![None; run.cluster_of(part.end) - first + 1];
+    for glyph in line.runs.iter().flat_map(|run| &run.glyphs) {
+        let x = glyph.position.x;
+        let index = part.start + glyph.index;
+        let cluster = run.cluster_of(index);
+        let wide = index == run.clusters[cluster].byte || has_width(&run.text[index..]);
+        let cell = &mut found[cluster - first];
+        if cell.is_none_or(|(seen, was_wide, left)| index != seen && wide && (!was_wide || x < left)) {
+            *cell = Some((index, wide, x));
+        }
+    }
+    found.into_iter().map(|cell| cell.unwrap_or_default().2).collect()
+}
+
+/// Whether the character at the start of `text` takes a place of its own in the line.
+fn has_width(text: &str) -> bool {
+    use GeneralCategory::{EnclosingMark, Format, NonspacingMark};
+    let category = text.chars().next().map(UnicodeGeneralCategory::general_category);
+    !matches!(category, Some(EnclosingMark | Format | NonspacingMark))
+}
+
+/// The font of the glyph at the start of the text. An invisible character after it, such as a U+200C, can have a font
+/// of its own, and a U+200F can come before it in the layout.
+fn first_font(line: &LineLayout) -> Option<FontId> {
+    let fonts = line.runs.iter();
+    fonts
+        .flat_map(|run| run.glyphs.iter().map(|glyph| (glyph.index, run.font_id)))
+        .min_by_key(|(index, _)| *index)
+        .map(|(_, font)| font)
+}
+
+/// The parts of the text of `run` to shape apart: a part ends between two cells that must not share a cluster.
+fn shaped_parts(run: &TextRun, font_of: impl Fn(&str) -> Option<FontId>) -> Vec<Range<usize>> {
+    let text = run.text.as_str();
+    let mut parts = Vec::new();
+    let mut start = 0;
+    if !text.is_ascii() {
+        let bytes = run.clusters.iter().map(|cluster| cluster.byte);
+        let cells: Vec<usize> = bytes.chain([text.len()]).collect();
+        for cell in cells.windows(3) {
+            if !shape_together(&text[cell[0]..cell[2]], cell[1] - cell[0], &font_of) {
+                parts.push(start..cell[1]);
+                start = cell[1];
+            }
+        }
+    }
+    parts.push(start..text.len());
+    parts
+}
+
+/// Whether the shaper may get the two cells of `pair`, which meet at `middle`, as one text. Ghostty finds the font of
+/// each cell alone and shapes neighbours together only in the same font (`src/font/shaper/run.zig`), so a cluster over
+/// both cells must keep the font of each, and must not end inside a cluster of the second one.
+fn shape_together(pair: &str, middle: usize, font_of: impl Fn(&str) -> Option<FontId>) -> bool {
+    let (left, right) = pair.split_at(middle);
+    let mut cluster = GraphemeCursor::new(middle, pair.len(), true);
+    // the shaper joins an emoji to any U+200D, the Unicode rules only to one after an emoji
+    if cluster.is_boundary(pair, 0) == Ok(true) && !left.ends_with('\u{200D}') {
+        return true;
+    }
+    let Ok(Some(end)) = cluster.next_boundary(pair, 0) else {
+        return false;
+    };
+    if GraphemeCursor::new(end - middle, right.len(), true).is_boundary(right, 0) != Ok(true) {
+        return false;
+    }
+    let font = font_of(pair);
+    font.is_some() && font == font_of(left) && font == font_of(right)
 }
 
 /// Which edges of a row's backgrounds reach into the padding (`window-padding-color`).
@@ -1004,4 +1087,4 @@ fn paint_preedit(window: &mut Window, plan: &Plan, frame: &Frame, preedit: &str)
 
 #[cfg(test)]
 #[path = "element_tests.rs"]
-mod tests;
+pub(super) mod tests;

@@ -5,13 +5,19 @@
 use std::sync::Arc;
 
 use gpui_kit::{TestAppContext, TestDispatcher, TextRun, px};
+use gpui_wgpu::CosmicTextSystem;
 
 use super::super::metrics::{self, CellMetrics};
 use super::{DEFAULT_FAMILY, Fonts, SYMBOLS_FAMILY, embedded_faces, register_embedded};
 
+mod emoji;
+
 /// A test app whose text system knows only the embedded fonts.
 fn embedded_only() -> TestAppContext {
-    let text_system = Arc::new(gpui_wgpu::CosmicTextSystem::new_without_system_fonts(DEFAULT_FAMILY));
+    app_with(Arc::new(CosmicTextSystem::new_without_system_fonts(DEFAULT_FAMILY)))
+}
+
+fn app_with(text_system: Arc<CosmicTextSystem>) -> TestAppContext {
     let cx = TestAppContext::build_with_text_system(TestDispatcher::new(0), None, text_system);
     register_embedded(cx.text_system());
     cx
