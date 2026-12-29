@@ -54,7 +54,7 @@ fn key_probe() {
         // SAFETY: the console fills the UTF-16 member for the W API.
         let unit = unsafe { key.uChar.UnicodeChar };
         // the key-up with no key that wakes a program after the last input
-        if key.wVirtualKeyCode == 0 && unit == 0 {
+        if key.bKeyDown == 0 && key.wVirtualKeyCode == 0 && unit == 0 {
             continue;
         }
         writeln!(
