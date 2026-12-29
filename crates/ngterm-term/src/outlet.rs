@@ -14,14 +14,11 @@ fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
     mutex.lock().unwrap_or_else(PoisonError::into_inner)
 }
 
-/// The oldest Windows build whose console host was measured to keep a character above U+7FFF of a press. The ones from
-/// before microsoft/terminal#13667 (August 2022) make U+7FFF of it.
-#[cfg(any(windows, test))]
-const PRESSES_BUILD: u32 = 26100;
-
-#[cfg(any(windows, test))]
+/// Whether the console host of this Windows build keeps a character above U+7FFF of a press. 26100 is the oldest build
+/// that was measured. The ones from before microsoft/terminal#13667 (August 2022) make U+7FFF of it.
+#[cfg(any(all(windows, feature = "local"), test))]
 fn build_keeps_characters(build: u32) -> bool {
-    build >= PRESSES_BUILD
+    build >= 26100
 }
 
 /// The build of this Windows, which its console host comes with; 0 if it is not known.

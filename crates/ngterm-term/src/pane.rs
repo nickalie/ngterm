@@ -92,7 +92,9 @@ pub struct PaneConfig {
     pub colors: ThemeColors,
     /// The cursor the terminal starts with and returns to.
     pub cursor: CursorDefaults,
-    /// The most input bytes queued for the child before [`Pane::write`] refuses more.
+    /// The most input bytes queued for the child before [`Pane::write`] refuses more. The queue of a viewer
+    /// ([`PaneConfig::attach_bridge`]) in a console of its own takes four times as many, because a frame can go there as
+    /// key presses, which are four times longer.
     pub write_limit: usize,
     /// The Kitty image storage per screen in bytes; zero turns the Kitty graphics protocol off.
     pub kitty_image_limit: u64,
@@ -1417,7 +1419,7 @@ impl Parts {
 }
 
 /// The PTY's actor over `master`: every read goes to the pane's mailbox (the callback never waits), the actor's end
-/// ends the mailbox's output, and the input queue holds at most the pane's write limit ([`crate::bridge::Peer::input_limit`]).
+/// ends the mailbox's output, and the input queue holds at most [`crate::bridge::Peer::input_limit`].
 #[cfg(feature = "local")]
 fn start_actor(shared: &Shared, master: Master, read_pause: &ReadPause) -> Result<ActorHandle, PaneError> {
     #[cfg(test)]
