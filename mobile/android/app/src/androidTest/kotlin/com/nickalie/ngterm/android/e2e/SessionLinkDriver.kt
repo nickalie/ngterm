@@ -30,6 +30,7 @@ import org.junit.rules.RuleChain
 import org.junit.rules.TestWatcher
 import org.junit.runner.Description
 import java.io.File
+import java.net.Socket
 import java.util.UUID
 
 /**
@@ -116,6 +117,11 @@ internal class SessionLinkDriver {
         signIn()
         addMachine()
         compose.onNodeWithText(MACHINE).performClick()
+        startASession(name)
+    }
+
+    /** From a machine's list of sessions: a new session [name], open and with the focus. */
+    fun startASession(name: String) {
         awaitText(text(R.string.machine_sessions_new))
         compose.onAllNodesWithText(text(R.string.machine_sessions_new))[0].performTouchInput { longClick() }
         awaitText(text(R.string.new_session_create))
@@ -131,6 +137,18 @@ internal class SessionLinkDriver {
         compose.onNode(terminal()).performClick()
         compose.waitForIdle()
     }
+
+    /** A key made on the device, which no machine knows yet. */
+    fun makeAKey() {
+        awaitText(text(R.string.welcome_create))
+        compose.onNodeWithText(text(R.string.welcome_create)).performClick()
+        awaitText(text(R.string.key_done))
+        compose.onNodeWithText(text(R.string.key_done)).performScrollTo().performClick()
+        awaitText(text(R.string.machines_add))
+    }
+
+    /** A call at the desk of the machine that phones pair with (scripts/lib/pairing_desk.py). */
+    fun callTheDesk(): Socket = Socket("127.0.0.1", arguments.getString(DESK).orEmpty().toInt())
 
     private fun signIn() {
         val key = String(Base64.decode(arguments.getString(KEY), Base64.DEFAULT))
@@ -244,6 +262,7 @@ internal class SessionLinkDriver {
         private const val PORT = "e2ePort"
         private const val USER = "e2eUser"
         private const val KEY = "e2eKey"
+        private const val DESK = "e2eDeskPort"
 
         const val MACHINE = "qa-links"
         const val UNKNOWN = "0E2B7C1A-5D4F-4E3B-9A61-7C2D8F0B1A23"
