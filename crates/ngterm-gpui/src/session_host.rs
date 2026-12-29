@@ -211,12 +211,13 @@ impl AppConfig {
 }
 
 /// The last `command` line of `loaded`, without Ghostty's `shell:`/`direct:` prefix (a `direct:` command still runs
-/// through `/bin/sh -c` here); an empty value resets it.
+/// through `/bin/sh -c` here); an empty value resets it, and a refused line changes nothing.
 fn command_of(loaded: &LoadedConfig) -> Option<String> {
     let mut command = None;
     for step in loaded.steps() {
         if let Step::Setting(setting) = step
             && setting.key == "command"
+            && setting.accepted.is_ok()
         {
             command = setting
                 .value
@@ -298,6 +299,13 @@ mod tests {
             None,
             "an empty value resets it"
         );
+        for refused in ["command = direct:", "command = shell:", "command"] {
+            assert_eq!(
+                command_of(&loaded(&format!("command = /bin/sh\n{refused}\n"))).as_deref(),
+                Some("/bin/sh"),
+                "{refused}: a refused line changes nothing"
+            );
+        }
     }
 
     #[test]

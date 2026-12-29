@@ -38,7 +38,7 @@ use std::fmt;
 
 pub use action::{
     Action, ActionKind, CloseTabMode, CopyFormat, CrashThread, Direction, InspectorMode, OpenConfig, ResizeDirection,
-    Scope, SelectionAdjust, SplitDirection, SplitFocus, WriteAction, WriteFormat, WriteScreen,
+    Scope, SelectionAdjust, SplitDirection, SplitFocus, WindowTheme, WriteAction, WriteFormat, WriteScreen,
 };
 pub use keyboard::{KeyAction, KeyEffect, KeyEvent, KeyResult, KeyRoute, Keyboard, Performer, Queued};
 pub use set::{BindFlags, BindSet, BindingLine, Entry, Leaf};

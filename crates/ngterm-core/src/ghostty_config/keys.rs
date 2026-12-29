@@ -235,7 +235,7 @@ pub static KEYS: &[KeySpec] = &[
     KeySpec {
         name: "command",
         zig: "?Command",
-        kind: Kind::Opaque { needs_value: true },
+        kind: Kind::Command,
     },
     KeySpec {
         name: "command-palette-entry",
@@ -529,7 +529,7 @@ pub static KEYS: &[KeySpec] = &[
     KeySpec {
         name: "initial-command",
         zig: "?Command",
-        kind: Kind::Opaque { needs_value: true },
+        kind: Kind::Command,
     },
     KeySpec {
         name: "initial-window",
