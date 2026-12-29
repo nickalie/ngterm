@@ -58,6 +58,7 @@ import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
+import java.io.File
 
 private const val CODE = "ngterm://host?a-made-up-code"
 private const val HOST_KEY = "SHA256:q0Gm4d1Xb7pKc2yT9wVZ5eRj8sHnLfA3uMiO6tYvB1E"
@@ -86,10 +87,14 @@ class PairingRouteTest {
 
     @Before
     fun setUp() {
-        test = TestGraph(dir.root)
+        start(dir.root)
+        camera(present = true)
+    }
+
+    private fun start(files: File) {
+        test = TestGraph(files)
         test.seedKey()
         test.codes[CODE] = PairingOffer("build-01.lan", 2222u, "nick", listOf(HOST_KEY), confirms = true)
-        camera(present = true)
     }
 
     @After
@@ -448,6 +453,16 @@ class PairingRouteTest {
         page()
         paste("half \uD83D")
         compose.awaitText("That is not an ngterm pairing code. Use the code from Add Phone on the machine.")
+    }
+
+    @Test
+    fun unreadableSettingsPairUnderTheDevicesOwnName() {
+        test.close()
+        val files = dir.newFolder()
+        File(files, "settings.preferences_pb").writeBytes(byteArrayOf(0x7f, 0x01, 0x02, 0x03))
+        start(files)
+        page()
+        assertEquals("Pixel-9", held().deviceName)
     }
 
     @Test
