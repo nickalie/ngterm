@@ -1,7 +1,8 @@
 //! When this host alerts the paired phones that a session waits for the user (upstream's `AppStore.notePhoneWaiting` and
 //! the wiring of its `PhonePush` in `ControlServer+HeldQuestions.swift` and `ServerActions+HeldQuestions.swift`).
 //!
-//! The commit compares the sessions with the episodes of [`PhonePush`], so each way to end a status or a question counts.
+//! A `session.status` write notes a new block. The commit compares the sessions with the episodes of [`PhonePush`], so
+//! each way to end a status or a question counts.
 //! Without [`Core::alert_phones`], as in a build with no push relay, nothing here does any work.
 
 use std::time::Duration;
@@ -18,6 +19,13 @@ impl Core {
     /// Sends `push`'s alerts from here on. It needs [`Core::hold_questions`], which knows if a phone is paired.
     pub fn alert_phones(&mut self, push: PhonePush) {
         self.phone_push = Some(push);
+    }
+
+    /// A `session.status` write made `session` blocked.
+    pub(crate) fn note_phone_block(&mut self, session: Uuid) {
+        if let Some(push) = self.phone_push.as_mut() {
+            push.note_block(session);
+        }
     }
 
     /// The commit's part: starts and ends the waiting episodes, and queues the alerts that are due.

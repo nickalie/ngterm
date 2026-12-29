@@ -3,6 +3,9 @@
 //! waits, and it goes out when none is, if the episode still runs. For [`REPEAT_QUIET`] after an alert of a session, only
 //! a new held question alerts again.
 //!
+//! A block counts from the write of the status, and only in a pane that a phone can open. Thus the undo of a close
+//! starts no episode, and a block of the scratch pane neither starts one nor keeps one open.
+//!
 //! [`PhonePush`] is the book of the episodes. `crate::commands::phone_alerts` tells it what the sessions do, and a
 //! frontend runs the [`AlertJob`]s off its main thread, because each one waits for the push relay.
 
@@ -156,7 +159,7 @@ pub(crate) struct Target {
 pub(crate) struct Waits {
     pub(crate) session: Uuid,
     pub(crate) blocked: bool,
-    /// Whether a phone can open the blocked pane. Only such a block starts an episode.
+    /// Whether a phone can open the blocked pane.
     pub(crate) blocks_a_pane: bool,
     /// The ids of its held questions.
     pub(crate) questions: Vec<String>,
@@ -164,6 +167,8 @@ pub(crate) struct Waits {
 
 struct Episode {
     order: u64,
+    /// A block that a phone could open started it or came during it, and the session is still blocked.
+    blocked: bool,
     questions: Vec<String>,
     /// [`REPEAT_QUIET`] silenced it; a question that comes during it tries again.
     muted: bool,
@@ -189,6 +194,8 @@ pub struct PhonePush {
     host_name: String,
     now: Box<dyn Fn() -> SystemTime>,
     episodes: HashMap<Uuid, Episode>,
+    /// The sessions that got the status `blocked` since the last [`PhonePush::follow`].
+    new_blocks: HashSet<Uuid>,
     /// The last alert of each session that the relay took.
     last: HashMap<Uuid, LastAlert>,
     sending: HashMap<u64, Sending>,
@@ -214,11 +221,17 @@ impl PhonePush {
             host_name: clipped(host_name),
             now,
             episodes: HashMap::new(),
+            new_blocks: HashSet::new(),
             last: HashMap::new(),
             sending: HashMap::new(),
             jobs: Vec::new(),
             counter: 0,
         }
+    }
+
+    /// `session` got the status `blocked`. The next [`PhonePush::follow`] decides if that starts an episode.
+    pub(crate) fn note_block(&mut self, session: Uuid) {
+        self.new_blocks.insert(session);
     }
 
     /// Brings the episodes in line with `sessions`, all that the open windows have. Returns the sessions whose alert is
@@ -230,17 +243,22 @@ impl PhonePush {
         for sending in self.sending.values_mut() {
             sending.forgotten |= !present.contains(&sending.session);
         }
-        let due = sessions.iter().filter(|waits| self.follow_one(waits));
+        let new_blocks = std::mem::take(&mut self.new_blocks);
+        let due = sessions.iter().filter(|waits| {
+            let newly_blocked = waits.blocks_a_pane && new_blocks.contains(&waits.session);
+            self.follow_one(waits, newly_blocked)
+        });
         due.map(|waits| waits.session).collect::<Vec<_>>()
     }
 
-    fn follow_one(&mut self, waits: &Waits) -> bool {
+    fn follow_one(&mut self, waits: &Waits, newly_blocked: bool) -> bool {
         let Some(episode) = self.episodes.get_mut(&waits.session) else {
-            let starts = waits.blocks_a_pane || !waits.questions.is_empty();
+            let starts = newly_blocked || !waits.questions.is_empty();
             if starts {
                 self.counter += 1;
                 let episode = Episode {
                     order: self.counter,
+                    blocked: newly_blocked,
                     questions: waits.questions.clone(),
                     muted: false,
                     held_back: false,
@@ -249,7 +267,8 @@ impl PhonePush {
             }
             return starts;
         };
-        if !waits.blocked && waits.questions.is_empty() {
+        episode.blocked = waits.blocked && (episode.blocked || newly_blocked);
+        if !episode.blocked && waits.questions.is_empty() {
             self.episodes.remove(&waits.session);
             return false;
         }
