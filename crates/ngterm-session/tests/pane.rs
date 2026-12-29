@@ -910,6 +910,73 @@ fn a_clear_at_a_prompt_clears_the_session_and_every_client_and_asks_for_the_prom
 
 #[cfg(unix)]
 #[test]
+fn a_clear_at_a_prompt_puts_the_cursor_of_a_client_attached_after_it_where_the_sessions_is() -> TestResult {
+    let dir = tempfile::tempdir()?;
+    // the program ignores the form feed, so nothing else moves the cursor
+    let program = format!("{OLD_ROWS}printf '\\033]133;A\\007ready> \\033]133;B\\007typed'; sleep 60");
+    let (pane, creator) = Pane::spawn(config("clear-unmarked", dir.path(), script(&program)))?;
+    let mut leader = Client::new(creator);
+    leader.expect("typed");
+    let mut late = Client::attach(&pane)?;
+    late.drain();
+    assert!(pane.clear_screen(leader.id()));
+    late.drain();
+    let shown = late.terminal.as_mut().ok_or("no snapshot")?;
+    assert_eq!(shown.cursor(), pane.with_terminal(|terminal| terminal.cursor()));
+    assert_eq!(whole_text(shown), "");
+    Ok(())
+}
+
+/// What a client whose own terminal keeps the grid `size` shows of what it was sent.
+#[cfg(unix)]
+fn shown_at(client: &Client, size: GridSize) -> TestResult<String> {
+    let mut terminal = ngterm_ghostty_vt::Terminal::new(size.cols, size.rows)?;
+    for event in &client.events {
+        if let ClientEvent::Snapshot { data, .. } | ClientEvent::Output { data, .. } = event {
+            terminal.vt_write(data);
+        }
+    }
+    Ok(whole_text(&mut terminal))
+}
+
+#[cfg(unix)]
+#[test]
+fn a_clear_away_from_a_prompt_clears_the_same_rows_in_a_client_of_another_grid() -> TestResult {
+    let dir = tempfile::tempdir()?;
+    let grid = |cols, rows| GridSize { cols, rows };
+    let cases = [
+        (100, grid(SIZE.cols, 50)),
+        (100, grid(SIZE.cols, 10)),
+        // the old rows wrap in this client alone, so its cursor stands lower
+        (5, grid(20, SIZE.rows)),
+    ];
+    for (count, size) in cases {
+        let program = format!(
+            "stty raw -echo; i=0; while [ $i -lt {count} ]; do printf 'old-%040d\\r\\n' $i; i=$((i+1)); done; \
+             printf 'last'; dd bs=1 count=1 >/dev/null 2>&1; printf ' after.'; sleep 60"
+        );
+        let (pane, creator) = Pane::spawn(config("clear-grids", dir.path(), script(&program)))?;
+        let mut leader = Client::new(creator);
+        leader.expect("last");
+        let mut other = Client::join(&pane, size, None)?;
+        other.drain();
+        assert!(shown_at(&other, size)?.contains("last"));
+        // more often than a client that falls behind may be resynced
+        for _ in 0..=ngterm_session::server::clients::RESYNC_LIMIT {
+            assert!(pane.clear_screen(leader.id()));
+        }
+        assert!(pane.input(leader.id(), b"x")?);
+        leader.expect("after.");
+        other.expect("after.");
+        assert_eq!(screen(&pane), "last after.");
+        assert_eq!(shown_at(&other, size)?, "last after.", "{size:?}");
+        assert_eq!(leader.epoch, 1, "the leader has the session's grid");
+    }
+    Ok(())
+}
+
+#[cfg(unix)]
+#[test]
 fn a_clear_inside_a_sequence_waits_for_its_end_and_keeps_the_output_after_it() -> TestResult {
     let dir = tempfile::tempdir()?;
     let program = format!(

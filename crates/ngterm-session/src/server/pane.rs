@@ -75,8 +75,9 @@
 //! [`Pane::print`] writes bytes into the session's output as if its program had printed them (zmx's injected output,
 //! for `ngtermctl clipboard set`'s OSC 52 write): the terminal and every client take them at the next offset, once the
 //! program's output stands outside a sequence they could split. A client's clear of the screen
-//! ([`Pane::clear_screen`]) goes into the output in the same way, so the server's terminal and every client's drop the
-//! same rows, and a later snapshot has none of them.
+//! ([`Pane::clear_screen`]) goes into the output in the same way, so the server's terminal and that of each client with
+//! the session's grid drop the same rows. The clear counts rows of that grid, so a client with a different grid gets a
+//! snapshot of the cleared session right after it. A later snapshot has none of the rows.
 //!
 //! # The end
 //!
@@ -404,6 +405,26 @@ impl State {
             self.clients.role(notice.client, notice.role, notice.generation);
         }
         self.refresh_owner();
+    }
+
+    /// A snapshot now for each client whose grid is not the session's, with the parser at ground: the output so far
+    /// was made for the session's grid and left its terminal different. A client that fell behind gets its own
+    /// ([`Pane::resync`]).
+    pub(super) fn resync_other_grids(&mut self) {
+        let mut others = self.lead.other_grids(self.size);
+        others.retain(|id| self.clients.overflowed(*id) == Some(false));
+        if others.is_empty() {
+            return;
+        }
+        match capture(self, Kind::Resync) {
+            Ok(data) => {
+                for id in others {
+                    self.fell_behind(id);
+                    self.clients.snapshot(id, self.offset, self.size, data.clone());
+                }
+            }
+            Err(err) => tracing::warn!(%err, "a live session's clients with a different grid got no snapshot"),
+        }
     }
 
     /// Forget the clients whose subscription was dropped, and their part in the lead.
@@ -898,9 +919,10 @@ impl Pane {
     }
 
     /// The client `id` cleared the screen and its scrollback: the session's terminal and every client take the same
-    /// clear ([`vt::Terminal::clear_screen`]) at one offset of the output, and at a prompt the program is asked to
-    /// repaint it. While the program's output stands inside a sequence, the clear waits for its end. Nothing on the
-    /// alternate screen. Whether the client may clear: it leads, or takes the lead by it as by typing.
+    /// clear ([`vt::Terminal::clear_screen`]) at one offset of the output, followed by a snapshot for a client with a
+    /// different grid, and at a prompt the program is asked to repaint it. While the program's output stands inside a
+    /// sequence, the clear waits for its end. Nothing on the alternate screen. Whether the client may clear: it leads,
+    /// or takes the lead by it as by typing.
     #[must_use]
     pub fn clear_screen(&self, id: ClientId) -> bool {
         let mut state = self.core.lock();

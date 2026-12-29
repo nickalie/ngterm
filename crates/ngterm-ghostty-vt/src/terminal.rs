@@ -31,7 +31,7 @@ const KITTY_DELETE_ALL: &[u8] = b"\x1b_Ga=d,d=A,q=2\x1b\\";
 /// What clears a terminal's screen and scrollback ([`Terminal::clear_screen`]).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ClearScreen {
-    /// Written to the terminal, and to each copy of it, as output.
+    /// Written as output to the terminal, and to each copy of it that has the same grid.
     pub output: Vec<u8>,
     /// Sent to the program; empty for none.
     pub input: &'static [u8],
@@ -471,17 +471,19 @@ impl Terminal {
     /// The C API has no call for it, so it is VT sequences. Not at a prompt Ghostty removes the rows above the cursor
     /// (`eraseActive`, the cursor following its row to the top); here `CSI n S` moves them up (`scrollUp` keeps the
     /// cursor's place and pending wrap), `CSI 3 J` drops them with the scrollback, and `CSI n A` takes the cursor back
-    /// to its row. An approximation: the cursor move ends a pending wrap, a scroll region the program set limits the
-    /// scroll, and the new rows take the pen's background.
+    /// to its row. That row is the row in this grid: a copy with a different grid wraps and scrolls the same output to
+    /// a different row. An approximation: the cursor move ends a pending wrap, a scroll region the program set limits
+    /// the scroll, and the new rows take the pen's background.
     #[must_use]
     pub fn clear_screen(&self) -> Option<ClearScreen> {
         if self.alternate_screen() {
             return None;
         }
         if self.cursor_at_prompt() {
-            // at a prompt ED 2 moves the screen into the scrollback, so the scrollback goes last
+            // ED 2 moves the screen into the scrollback, so ED 3 comes after it. It moves the cursor home only in a
+            // terminal that got the prompt marks, so CUP does that for a copy without them
             return Some(ClearScreen {
-                output: b"\x1b[2J\x1b[3J".to_vec(),
+                output: b"\x1b[2J\x1b[3J\x1b[H".to_vec(),
                 input: FORM_FEED,
             });
         }
@@ -738,6 +740,15 @@ mod tests {
         let (terminal, clear) = cleared(b"1\r\n2\r\n3\r\n4\r\n\x1b]133;A\x07$ \x1b]133;B\x07typed");
         assert_eq!(clear.unwrap().input, b"\x0c");
         assert_eq!(terminal.total_rows(), 3);
+    }
+
+    #[test]
+    fn a_clear_at_a_prompt_moves_the_cursor_home_with_and_without_the_marks() {
+        let (marked, clear) = cleared(b"1\r\n\x1b]133;A\x07$ \x1b]133;B\x07typed");
+        let mut unmarked = Terminal::new(20, 3).unwrap();
+        unmarked.vt_write(b"1\r\n$ typed");
+        unmarked.vt_write(&clear.unwrap().output);
+        assert_eq!((marked.cursor(), unmarked.cursor()), ((0, 0), (0, 0)));
     }
 
     #[test]
