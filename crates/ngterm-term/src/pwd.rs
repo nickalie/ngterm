@@ -384,6 +384,9 @@ mod tests {
             ("zz:zz:zz:zz:zz:00", None, Some("zz:zz:zz:zz:zz")),
             ("12:34:56:78:90:5", None, Some("12:34:56:78:90")),
             ("12:34:56:78:90:100", Some("12:34:56:78:90"), Some("12:34:56:78:90")),
+            ("zz:zz:zz:zz:zz:99", None, Some("zz:zz:zz:zz:zz")),
+            ("my-workstation:22", Some("my-workstation"), Some("my-workstation")),
+            ("a:b:c:d:e:22", Some("a:b:c:d:e"), Some("a:b:c:d:e")),
             ("00:23:45:Xx:Yy:Zz", None, None),
             (
                 "01-23-45-67-89-Aa",
