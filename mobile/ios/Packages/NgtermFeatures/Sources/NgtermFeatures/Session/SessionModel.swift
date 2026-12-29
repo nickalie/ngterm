@@ -13,6 +13,7 @@ import Observation
 public final class SessionModel {
     /// An item of the session's More menu.
     public enum MenuItem: Hashable, Sendable {
+        case compose
         case detach
         case duplicate
         case newWindow
@@ -28,7 +29,9 @@ public final class SessionModel {
     public private(set) var notice: String?
     /// The keyboard every pane of the session types through.
     @ObservationIgnored public let keyboard: TerminalKeyboard
-    @ObservationIgnored private let graph: AppGraph
+    /// The draft open in the compose sheet.
+    internal var composer: Composer?
+    @ObservationIgnored internal let graph: AppGraph
     // a Duplicate opens its copy only while the view still shows, with no other session opened from it since it
     // began: otherwise the copy stays in the lists
     @ObservationIgnored private var isShowing = false
@@ -104,14 +107,16 @@ public final class SessionModel {
         self.keyboard = keyboard ?? TerminalKeyboard(hardware: graph.hardwareKeyboard())
     }
 
-    /// What the session's More menu offers, in order: Open in New Window only where the device has windows, and no
-    /// Duplicate session or Chat view for a session that ended (``isEnded``), as its row menu.
+    /// What the session's More menu offers, in order: Compose text while the selected pane shows a terminal
+    /// (``canCompose``), Open in New Window only where the device has windows, and no Duplicate session or Chat view
+    /// for a session that ended (``isEnded``), as its row menu.
     public func menu(hasWindows: Bool) -> [MenuItem] {
+        let compose: [MenuItem] = canCompose ? [.compose] : []
         let window: [MenuItem] = hasWindows ? [.newWindow] : []
         if isEnded {
-            return [.detach] + window + [.end]
+            return compose + [.detach] + window + [.end]
         }
-        return [.detach, .duplicate] + window + [.chatView, .end]
+        return compose + [.detach, .duplicate] + window + [.chatView, .end]
     }
 
     /// The panes of the session's layout, in its order, as the view places them, from what `session` says.

@@ -1,0 +1,23 @@
+/// Why a draft can't go into the terminal now (mobile/android's `ComposeBlock`).
+internal enum ComposeBlock: Equatable {
+    /// The program doesn't read its input.
+    case busy
+    /// Another pane is selected than the one it was written for.
+    case otherPane
+    /// Its pane takes no typing: its link dropped, or another device has control.
+    case paused
+
+    /// What the sheet says.
+    internal var words: String {
+        switch self {
+        case .busy:
+            String(localized: "The program doesn't read its input now. Try again.")
+
+        case .otherPane:
+            String(localized: "Written for another pane. Go back to that pane to insert it.")
+
+        case .paused:
+            String(localized: "Typing is paused on this pane. Your text stays here.")
+        }
+    }
+}

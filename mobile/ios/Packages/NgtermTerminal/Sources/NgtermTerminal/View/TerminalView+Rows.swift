@@ -61,10 +61,20 @@ extension TerminalView {
         redraw(rows: rowLayers.indices)
     }
 
+    /// Pastes the clipboard's text, asking first when it could run a command.
+    internal func pasteClipboard() {
+        if selection.pasteClipboard(), let text = selection.unsafePaste {
+            confirmPaste(text)
+        } else {
+            keyboard.pasted()
+        }
+    }
+
     // asks before pasting `text`, which could run a command, in an alert over whatever the window shows
     internal func confirmPaste(_ text: String) {
         let alert = PasteConfirmation.alert(for: text) { [weak self] in
             self?.selection.confirmPaste()
+            self?.keyboard.pasted()
         } onCancel: { [weak self] in
             self?.selection.cancelPaste()
         }

@@ -8,7 +8,7 @@ import Observation
 /// keys, the connections over the mobile core, the session create under way, the attached sessions' live state, their
 /// shown panes and the agents' chats, the programs' clipboard reads, the asks and the notifications, the status
 /// baseline and the background refresh, whether the device is online, and the sessions collapsed on the session lists
-/// with how far back those go.
+/// with how far back those go, and the text written for the terminals.
 ///
 /// The app makes it over the linked core, the Keychain, Application Support and the system's notifications, or over
 /// the fake core and memory for its UI tests; the tests make one over fakes. ``start()`` starts what runs on its own.
@@ -42,6 +42,8 @@ public final class AppGraph {
     public let exports: KeyExportServices
     /// What pairing with a machine needs beside the core.
     public let pairing: PairingServices
+    /// The text written for the terminals' panes and not sent yet.
+    public let drafts = ComposeDrafts()
     /// How far back the machines' session lists go.
     public let recents = RecentSessions()
     /// The device's clipboard, which programs write and read.

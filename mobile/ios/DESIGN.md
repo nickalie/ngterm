@@ -170,10 +170,10 @@ Screen titles, list headers, buttons and empty states use the system's own style
 
 ## Motion
 
-`Motion.swift`. Motion answers an action and shows what changed; nothing moves on its own but
-what a program asks to move (below). 120 ms for a selection or a tint, 220 ms for a panel. With **Reduce Motion** on, every animation of the app's is a cut
-(`Motion.animation(_:reduceMotion:)`); the system's own transitions follow the setting themselves. Nothing depends on
-an animation finishing.
+`Motion.swift`. Motion answers an action and shows what changed; nothing moves on its own but what a program asks to
+move (below). 120 ms for a selection or a tint, 220 ms for a panel. With **Reduce Motion** on, every animation of the
+app's is a cut (`Motion.animation(_:reduceMotion:)`); the system's own transitions follow the setting themselves.
+Nothing depends on an animation finishing.
 
 Two things loop, because a program says so: a status its origin blinks fades its glyph to 20% and back, 500 ms each way,
 as the desktop does (`Blinking`; its word stands still), and the `ProgressLine` of work with no known end sweeps along
@@ -399,7 +399,8 @@ iOS's own: the keyboard's accessory, on the keyboard's own ground, not a Materia
     | A lift where UIKit says "inside" sends the key | UIKit counts a touch about 70 pt off a control as inside, so a swipe across keys sent the first one | the key's own bounds, and a move past 10 pt loses the touch |
     | An arrow's first key on the lift too, like the others | a hold to move the cursor would wait for the repeat delay to move at all | its first key once held 100 ms, the repeat as before |
   - **Sticky Ctrl and Alt:** a tap holds the modifier for the next key, a second locks it, a third lets it go, each with
-    a selection tick. Shape carries the state, never color alone: an outline 1.5 pt in the tint holds for the next key,
+    a selection tick. A paste lets go of one held for the next key, and a held Ctrl swaps in a Latin layout, the only
+    letters it reaches. Shape carries the state, never color alone: an outline 1.5 pt in the tint holds for the next key,
     a tint fill (`onTint` legend) locks. VoiceOver reads "Off", "On for the next key" or "Locked on"; each key is a
     keyboard key with its name ("Escape", "Vertical bar", "Hide keyboard").
 - **A hardware keyboard:** what types plainly goes through the system's text input, so dead keys and input methods
@@ -464,9 +465,9 @@ The first column: an inset grouped `List` of `MachineRow`s, its selection the ma
   as on the machine's own list. The column is then `.searchable` ("Search sessions"): the search of A machine's
   sessions over the attached sessions, showing only the machines with a session it finds, or the system's
   `ContentUnavailableView.search` when none has one.
-- **Add machine** is the toolbar's `+`: it opens Pairing (below), and from there the form. A row's context menu has Connect or Disconnect, Edit, and Remove; swiping it
-  removes it at once, and a banner at the list's end offers **Undo** for 10 s (the machine comes back where it was,
-  with its pinned key). Removing doesn't confirm: Undo is the safety.
+- **Add machine** is the toolbar's `+`: it opens Pairing (below), and from there the form. A row's context menu has
+  Connect or Disconnect, Edit, and Remove; swiping it removes it at once, and a banner at the list's end offers **Undo**
+  for 10 s (the machine comes back where it was, with its pinned key). Removing doesn't confirm: Undo is the safety.
 - **States:** empty ("No machines yet", with Add machine), offline (a banner over the list or the empty state; the
   list stays usable), and error (a change the store couldn't write: a failed banner at the list's end, dismissible).
   The stores read at launch, so the list has no loading state.
@@ -510,8 +511,9 @@ Sheets over the app, one at a time (a host key first, then a sign-in), each a pa
 the tone's glyph, the question as a heading, the machine's mono address (read by VoiceOver in words: "nick at
 build-01.lan, port 22"), what it means, then its plates and actions.
 
-- **Trust build-01?** The fingerprint (in a pairing with "The pairing code names this key." under it), the command that prints the machine's own (with Copy), **Trust and connect**
-  and **Don't connect**. Swiping the sheet away is Don't connect.
+- **Trust build-01?** The fingerprint (in a pairing with "The pairing code names this key." under it), the command that
+  prints the machine's own (with Copy), **Trust and connect** and **Don't connect**. Swiping the sheet away is Don't
+  connect.
 - **build-01 asks you to sign in:** the machine's message with its link (tappable, and Copy link), "Waiting for you to
   sign in" with a spinner, **Open link** and **Don't connect**. The link opens in Safari's view inside the app
   (`SFSafariViewController`), so the app stays in the foreground while the user signs in; the sheet goes by itself
@@ -537,10 +539,10 @@ session** is the toolbar's `+` while the machine is connected.
   session's name, working directory, context or status (case does not count); a companion that matches keeps its
   parents over it, and a collapsed family with a match inside opens while the search holds (its toggle steps aside
   meanwhile). A search that finds none shows the system's `ContentUnavailableView.search` over the list.
-- **Recent** (`RecentChoice`): over the groups, in the tint, how far back the list goes, with a menu of All sessions, Last
-  5 minutes, Last 15 minutes and Last hour: the sessions that are busy, wait for the user or changed in that time. One
-  choice serves every machine until the app's process ends, and the list is looked at again every 30 s. With none left:
-  "Nothing recent" with **All sessions**; it says so when the machine doesn't tell when its sessions changed.
+- **Recent** (`RecentChoice`): over the groups, in the tint, how far back the list goes, with a menu of All sessions,
+  Last 5 minutes, Last 15 minutes and Last hour: the sessions that are busy, wait for the user or changed in that time.
+  One choice serves every machine until the app's process ends, and the list is looked at again every 30 s. With none
+  left: "Nothing recent" with **All sessions**; it says so when the machine doesn't tell when its sessions changed.
 - **Collapse:** a session with companions starts open; its `CompanionsToggle` hides them, at every depth, and its row
   says how many (`CompanionsCount`). The choice is kept on the device across restarts (`CollapsedSessionsStore`), for
   the session on that machine, and holds in the machines' column too.
@@ -652,10 +654,11 @@ compact: the selected pane alone                regular: the origin's split
   lifts it. When the agent ends, or its chat ends or can't open (an origin without the chat view), the pane shows its
   terminal and the switch offers the chat back while the agent is still announced. A pane without an agent, or every
   pane of a session with its chat view off, has no switch. Switching never resizes the pane or moves its lead.
-- **More** (`ellipsis`): Detach at once, Duplicate session (the copy opens in this view's place, or in a window of
-  its own from a session's window: Sessions, above), Open in New Window (where the device has windows), Chat view,
-  and End session, which confirms ("End api?", as the sessions list does). A session that ended has no Duplicate
-  session or Chat view, as its row menu, whether or not it shows a scratch.
+- **More** (`ellipsis`): Compose text (`square.and.pencil`, while the selected pane shows its terminal), Detach at once,
+  Duplicate session (the copy opens in this view's place, or in a window of its own from a session's window: Sessions,
+  above), Open in New Window (where the device has windows), Chat view, and End session, which confirms ("End api?", as
+  the sessions list does). A session that ended has no Duplicate session or Chat view, as its row menu, whether or not
+  it shows a scratch.
 - **Chat view** (`ChatViewToggle`, in every live session's menu: More, and a machine's list's context menu): the
   session's own Agent chat view, a toggle the system's menu draws with a checkmark while the session's panes running an
   agent show as a chat. It is there only while Settings' Agent chat view is on: off, no menu has it and every pane
@@ -707,6 +710,22 @@ compact: the selected pane alone                regular: the origin's split
   origin) closes with no word: no gone state, no exited cover; it is detached and leaves the lists. Detached some
   other way, the view closes (an iPad's session window too).
 - **Screen awake:** while a session shows and Settings' Keep screen on is set, the idle timer is off (across windows).
+
+### Text for the terminal (`Compose/`)
+
+Compose text leads the open session's More while its selected pane shows a terminal. It is a sheet over the session for
+text that is easier to write whole than to type into a program.
+
+- **Content:** a navigation bar ("Text for docs-site") with **Cancel** and **Insert**, and one text area in the
+  terminal's face on the raised grouped surface (12 pt corners), filling the sheet, the keyboard open on it. It is
+  UIKit's text view: a shell reads what was typed, so nothing corrects, capitalizes or makes quotes and dashes smart.
+  Dictation works as in any field.
+- **Insert** pastes the text with no Enter after it and closes the sheet. Text that could run a command asks first, in
+  the paste's own words (`PasteConfirmation`).
+- **The draft belongs to its pane.** While the pane takes no typing (its link dropped, another device has control) or
+  another pane is selected, one line under the text says why and Insert rests; the text stays.
+- **Closing** the sheet with a swipe keeps the draft for the next Compose text on that pane, while the app runs. Cancel
+  and Insert let it go. An ask or a pick takes the sheet's place while it is open, and the text comes back after it.
 
 ### The chat (`Chat/`)
 

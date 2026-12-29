@@ -3,7 +3,8 @@ import NgtermTerminal
 import SwiftUI
 
 /// An attached session, live (mobile/android's `SessionScreen`): its toolbar (name, state and context, the pane
-/// switcher, More: Detach, Duplicate session, Open in New Window, End session), the origin's HUD, and its panes.
+/// switcher, More: Compose text, Detach, Duplicate session, Open in New Window, End session), the origin's HUD, and its
+/// panes.
 ///
 /// Its Duplicate opens the copy in control through ``SessionActions/open``: in its place in the main window, in a
 /// window of its own from a session's window.
@@ -116,6 +117,7 @@ internal struct SessionLiveView: View {
             SessionMenu(
                 name: session.name,
                 items: model.menu(hasWindows: actions.openInNewWindow != nil),
+                onCompose: model.compose,
                 onDetach: model.detach,
                 canDuplicate: model.canDuplicate,
                 onDuplicate: duplicate,
