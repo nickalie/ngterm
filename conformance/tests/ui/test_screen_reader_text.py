@@ -97,11 +97,10 @@ def test_a_screen_reader_reads_the_rows_the_caret_and_the_selection_of_a_pane(ct
 
 @pytest.mark.covers("behavior:pane.mouse-selection")
 def test_a_screen_reader_hears_the_end_of_the_selection_that_moves(ui, program):
-    """A drag that goes back and forth over the point where it started, with the button down."""
+    """One drag that goes to the right, then back over the point where it started, with the button down."""
     words = "alpha beta-gamma delta"
     start, first = COL + words.index("gamma"), COL + words.index("beta")
     program.show(f"{at(COL, ROW)}{words}")
-    step = program.cell_size[0]
 
     def reads(selected, moved):
         # UI Automation does not say which end of a selection moves
@@ -109,19 +108,20 @@ def test_a_screen_reader_hears_the_end_of_the_selection_that_moves(ui, program):
         return _wait_read(ui, f"{selected!r}, moved at {moved}",
                           lambda text: text.selected == selected and caret in (None, text.caret))
 
-    program.drag((start, ROW), (start + 4, ROW))
-    reads("gamma", start + 5)
-    # from the right edge of the cell before `gamma` to the left edge of `beta`
-    ui.drag_by(ui.window(), -(start - 1 - first + 0.8) * step, 0, offset=program.offset(start - 1, ROW, 0.9), steps=8,
-               duration=0.3)
-    reads("beta-", first)
+    def back_over_the_start():
+        reads("gamma", start + 5)
+        ui.move(ui.window(), offset=program.offset(first, ROW, 0.1))
+        reads("beta-", first)
+
+    ui.drag_by(ui.window(), 4.8 * program.cell_size[0], 0, offset=program.offset(start, ROW, 0.1), steps=8,
+               duration=0.3, hold_until=back_over_the_start)
     program.write(f"{at(0, ROW + 2)}more output")
     text = _wait_read(ui, "new output", lambda text: text.lines[ROW + 2] == "more output")
     assert text.selected == "beta-"
     reads("beta-", first)
 
 
-@pytest.mark.covers("session.type", "behavior:pane.wheel-scroll")
+@pytest.mark.covers("session.new", "behavior:pane.wheel-scroll")
 def test_a_screen_reader_reads_the_rows_on_the_screen_alone(ui, program):
     _show_with_cursor(program, "")
     count = 200
@@ -132,7 +132,8 @@ def test_a_screen_reader_reads_the_rows_on_the_screen_alone(ui, program):
     assert bottom.lines == rows[-height:]
     assert bottom.caret == (height - 1, len(rows[-1]))
 
-    ui.scroll(ui.window(), -5)
+    # one notch: with more, a read can come between two of them
+    ui.scroll(ui.window(), -1)
     above = _wait_read(ui, "rows of the history", lambda text: text.lines[-1] != rows[-1]).lines
     top = rows.index(above[0])
     assert above == rows[top : top + height], "the viewport is a run of the rows"

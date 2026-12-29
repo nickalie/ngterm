@@ -42,7 +42,7 @@ RECONNECTING = "Reconnecting…"
 # A probe of an origin whose sshd does not answer fails at the viewer's ConnectTimeout (10 s); with room for a loaded
 # host.
 PROBE_TIMEOUT = 60.0
-# Time for a take to show on the cover: a claiming reattach changes it within a frame or two.
+# Time for a change to show in the window, which takes a frame or two: a claiming reattach on the cover, new output.
 TAKE_WINDOW = 2.0
 
 
@@ -63,15 +63,19 @@ def _words(ui, cover):
     return ui.find(cover).name or ""
 
 
-def _holds_reconnecting(ui, cover, duration):
-    """Fail at once when the cover goes away or stops reading Reconnecting within `duration`."""
+def _holds(check, duration):
+    """Fail at once when `check` does within `duration`."""
     deadline = time.monotonic() + duration
     while time.monotonic() < deadline:
-        covers = ui.all(cover)
-        assert covers, "the cover went away during the reattach"
-        words = covers[0].name or ""
-        assert RECONNECTING in words, words
+        check()
         time.sleep(0.1)
+
+
+def _reads_reconnecting(ui, cover):
+    covers = ui.all(cover)
+    assert covers, "the cover went away during the reattach"
+    words = covers[0].name or ""
+    assert RECONNECTING in words, words
 
 
 def _attach(remote_origin, viewer, name):
@@ -163,7 +167,7 @@ def test_a_reconnect_reads_reconnecting_and_a_take_during_it_leads_at_the_first_
                 assert "Taking over" not in words and HINT in words, words
                 _take(how, ui, cover, cli, local)
                 # the take waits for the first report of the attach under way: no claiming reattach ("Taking over…")
-                _holds_reconnecting(ui, cover, TAKE_WINDOW)
+                _holds(lambda: _reads_reconnecting(ui, cover), TAKE_WINDOW)
 
             if how == "nothing":
                 remote_viewer.wait_tree(lambda tree: _lead(tree, local) == "follower", timeout=PROBE_TIMEOUT)
@@ -220,6 +224,10 @@ def test_a_screen_reader_gets_no_text_from_below_the_cover(remote_origin, remote
         """Every text that the accessibility tree holds."""
         return "\n".join(ui.texts(ui.window()))
 
+    def holds_nothing():
+        text = held()
+        assert "the-cover" not in text, text
+
     try:
         assert_ok(origin.request("session.type", sid, text="echo before-the-cover\n"))
         wait_until(lambda: reads("\nbefore-the-cover"), timeout=30)
@@ -228,9 +236,11 @@ def test_a_screen_reader_gets_no_text_from_below_the_cover(remote_origin, remote
             remote_viewer.wait_tree(lambda tree: _lead(tree, local) == "follower", timeout=30)
             ui.find(cover)
             wait_until(lambda: "before-the-cover" not in held())
-            assert_ok(origin.request("session.type", sid, text="echo below-the-cover\n"))
-            origin.wait_text(sid, "\nbelow-the-cover", timeout=30)
-            assert "the-cover" not in held()
+            # the title comes after the text, so the viewer has the text too; `cat` keeps a prompt from setting its own
+            line = "echo below-the-cover; printf '\\033]0;%s-%s\\007' all here; cat\n"
+            assert_ok(origin.request("session.type", sid, text=line))
+            remote_viewer.wait_tree(lambda tree: find_session(tree, local).get("title") == "all-here", timeout=30)
+            _holds(holds_nothing, TAKE_WINDOW)
             _take("key", ui, cover, None, local)
             remote_viewer.wait_tree(lambda tree: _lead(tree, local) == "leader", timeout=PROBE_TIMEOUT)
             wait_until(lambda: reads("\nbelow-the-cover"), timeout=30)
