@@ -421,6 +421,27 @@ fn a_paste_that_an_older_windows_origin_would_get_cut_shows_its_reason(cx: &mut 
     assert!(!f.text().contains("aa"), "{}", f.text());
 }
 
+/// A held terminal keeps its pane after the program or the ssh of a remote pane ended.
+#[gpui_kit::test]
+#[cfg_attr(windows, ignore = "drives its pane with a POSIX sh script")]
+fn a_paste_into_a_pane_whose_program_ended_shows_its_reason(cx: &mut TestAppContext) {
+    let mut f = Fixture::new(cx, "printf 'ready\\r\\n'", "");
+    f.settle(|f| f.pane().send(b"x") == Err(ngterm_term::PaneError::Closed));
+    let reason = ngterm_term::PaneError::Closed.to_string();
+    f.cx.update(|_, cx| cx.write_to_clipboard(ClipboardItem::new_string("lost words".to_owned())));
+    assert!(f.perform("paste_from_clipboard"));
+    f.settle(|f| !notices(f).is_empty());
+    assert_eq!(notices(&f), [PasteNotice::Failed(reason.clone())]);
+
+    let ticket = ngterm_host::Surface::paste_clipboard(&mut surface(&f)).unwrap();
+    f.settle(|f| outcome_peek(f, ticket));
+    assert_eq!(outcome(&f, ticket), PasteOutcome::Refused(reason.clone()));
+    assert_eq!(
+        ngterm_host::Surface::paste_text(&mut surface(&f), "lost words"),
+        Err(reason)
+    );
+}
+
 /// A refused `session.paste` replies with the reason and shows no panel; a user's refused paste shows it over the row.
 #[gpui_kit::test]
 #[cfg_attr(windows, ignore = "drives its pane with a POSIX sh script")]
