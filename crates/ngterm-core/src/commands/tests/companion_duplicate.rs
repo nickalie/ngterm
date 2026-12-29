@@ -130,6 +130,23 @@ fn a_shell_copy_starts_in_its_reported_directory_on_windows() {
     assert_eq!(session.initial_split_cwd.as_deref(), Some(right.as_str()));
 }
 
+#[cfg(unix)]
+#[test]
+fn a_shell_in_a_directory_the_user_cannot_search_is_copied_into_the_panes_own() {
+    let Some(directory) = crate::paths::unsearchable_directory() else {
+        return;
+    };
+    let mut fixture = Fixture::new(0);
+    let source = fixture.sessions[0];
+    let table = idle_shell(directory.path().to_str().unwrap());
+    fixture.core.set_process_table(Box::new(table), Some("sh".to_owned()));
+    mount(&mut fixture, source, StatusPane::Left, 100);
+    let own = fixture.store().session(source).unwrap().initial_cwd().to_owned();
+
+    let copy = answered_id(&duplicate(&mut fixture, source, Args::default())).expect("a copy");
+    assert_eq!(fixture.store().session(copy).unwrap().initial_cwd(), own);
+}
+
 /// Upstream's `testDuplicateAsCompanionRefusesAPageOrUnrealizedSourceAndCreatesNothing`.
 #[test]
 fn a_page_or_unrealized_source_is_refused_and_nothing_is_created() {

@@ -525,8 +525,8 @@ fn an_old_macos_keymap_file_keeps_its_bindings_on_the_new_cmd_chords() {
 }
 
 /// Upstream's `testALocalSessionWhoseDirectoryIsNotThereRunsTheCommandInHome` (#740): a session whose reported
-/// directory is not a directory here (removed, or a plain file) runs its command in HOME, and `$AGT_SESSION_PWD`
-/// keeps the reported path.
+/// directory is not a directory here (removed, a plain file, or one that the user cannot search) runs its command in
+/// HOME, and `$AGT_SESSION_PWD` keeps the reported path.
 #[test]
 fn a_session_directory_that_is_not_a_directory_here_runs_the_command_in_home() {
     let mut host = Host::new(0);
@@ -537,7 +537,11 @@ fn a_session_directory_that_is_not_a_directory_here_runs_the_command_in_home() {
     let removed = host.dir.path().join("deleted");
     let session = host.fixture.selected().unwrap();
     let home = host.fixture.core.library().home().to_owned();
-    for reported in [removed, file] {
+    let unsearchable = crate::paths::unsearchable_directory();
+    let mut unusable = vec![removed, file];
+    unusable.extend(unsearchable.iter().map(|directory| directory.path().to_path_buf()));
+    let runs = unusable.len();
+    for reported in unusable {
         let reported = reported.to_string_lossy().into_owned();
         host.fixture
             .store_mut()
@@ -552,7 +556,7 @@ fn a_session_directory_that_is_not_a_directory_here_runs_the_command_in_home() {
         assert_eq!(launch.cwd.as_deref(), Some(std::path::Path::new(&home)), "{reported}");
         assert_eq!(last_env(&host, "AGT_SESSION_PWD"), Some(reported));
     }
-    assert_eq!(host.launcher.launches().len(), 2);
+    assert_eq!(host.launcher.launches().len(), runs);
 }
 
 /// Upstream's `testSpawnFailurePostsOnlyWhenOptedIn`: a command that does not start opens the failure panel only
