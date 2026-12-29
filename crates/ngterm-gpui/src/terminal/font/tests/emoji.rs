@@ -10,7 +10,7 @@ use gpui_kit::{
 };
 use gpui_wgpu::CosmicTextSystem;
 
-use super::super::super::element::{shape_row, tests::run_of};
+use super::super::super::element::{PlacedGlyph, shape_row, tests::run_of};
 use super::super::super::row_cache::RowLayout;
 use super::super::{DEFAULT_FAMILY, Fonts};
 use super::{app_with, embedded_only};
@@ -88,8 +88,8 @@ fn shape(cx: &mut TestAppContext, font: &Font, text: &str) -> Vec<Drawn> {
         .collect()
 }
 
-/// What each cell of a row draws. The cells have the texts of `cells`, two columns each.
-fn shape_cells(cx: &mut TestAppContext, font: &Font, cells: &[&str]) -> Vec<Vec<(FontId, u32, bool)>> {
+/// The glyphs of a row. The cells have the texts of `cells`, two columns each.
+fn place_cells(cx: &mut TestAppContext, font: &Font, cells: &[&str]) -> Vec<PlacedGlyph> {
     let row = RowLayout {
         runs: vec![run_of(cells)],
         ..RowLayout::default()
@@ -101,9 +101,14 @@ fn shape_cells(cx: &mut TestAppContext, font: &Font, cells: &[&str]) -> Vec<Vec<
         bold_italic: font.clone(),
     };
     let cx = cx.add_empty_window();
-    let shaped = cx.update(|window, _| shape_row(&row, &fonts, px(16.0), window.text_system()));
+    cx.update(|window, _| shape_row(&row, &fonts, px(16.0), window.text_system()))
+        .glyphs
+}
+
+/// What each cell of a row draws.
+fn shape_cells(cx: &mut TestAppContext, font: &Font, cells: &[&str]) -> Vec<Vec<(FontId, u32, bool)>> {
     let mut drawn = vec![Vec::new(); cells.len()];
-    for glyph in shaped.glyphs {
+    for glyph in place_cells(cx, font, cells) {
         drawn[usize::from(glyph.col / 2)].push((glyph.font_id, glyph.glyph_id.0, glyph.emoji));
     }
     drawn
@@ -456,4 +461,29 @@ fn cells_of_one_font_still_join() {
     let drawn = shape_cells(&mut cx, &font, &["\u{1F1E9}", "\u{1F1EA}", "\u{1F1EB}", "\u{1F1F7}"]);
     let [german, french] = flags;
     assert_eq!(drawn, [german, Vec::new(), french, Vec::new()]);
+}
+
+/// `grapheme-width-method = legacy` adds a direction mark to the cell before it.
+#[test]
+fn a_direction_mark_after_an_emoji_does_not_move_it_in_its_cell() {
+    let mut cx = app(&[TEXT, COLOR]);
+    let font = font(DEFAULT_FAMILY);
+    for emoji in ["\u{2764}\u{FE0F}", "\u{2764}\u{FE0E}"] {
+        let heart = place_cells(&mut cx, &font, &[emoji])[0];
+        assert_eq!(heart.x, px(0.0), "{emoji:?}");
+        for mark in ["\u{200F}", "\u{061C}", "\u{200E}"] {
+            let marked = format!("{emoji}{mark}");
+            for (cells, cols) in [
+                (&[marked.as_str()][..], &[0][..]),
+                (&[&marked, &marked], &[0, 2]),
+                (&["m", &marked, "m"], &[2]),
+            ] {
+                let mut drawn = place_cells(&mut cx, &font, cells);
+                drawn.retain(|glyph| (glyph.font_id, glyph.glyph_id) == (heart.font_id, heart.glyph_id));
+                drawn.sort_by_key(|glyph| glyph.col);
+                let expected: Vec<PlacedGlyph> = cols.iter().map(|&col| PlacedGlyph { col, ..heart }).collect();
+                assert_eq!(drawn, expected, "{cells:?}");
+            }
+        }
+    }
 }
