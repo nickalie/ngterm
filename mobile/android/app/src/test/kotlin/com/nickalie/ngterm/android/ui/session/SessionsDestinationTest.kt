@@ -108,6 +108,17 @@ class SessionsDestinationTest : SessionViewFixture() {
     }
 
     @Test
+    fun aSessionThatLeavesItsMachinesListWhileOpenSaysItIsGoneAndCloses() {
+        openSession()
+        test.core.sessions["m1"]?.clear()
+        runBlocking { test.connections.listSessions("m1") }
+        compose.awaitText("docs-site is gone")
+        compose.onNodeWithText("It ended on build-01, so there is nothing left to show.").assertExists()
+        compose.onNodeWithText("Close").performClick()
+        compose.awaitText("Nothing attached")
+    }
+
+    @Test
     fun endingFromTheBarConfirmsAndCancelKeepsTheSessionRunning() {
         openSession()
         menu()
