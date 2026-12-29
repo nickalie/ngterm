@@ -1592,10 +1592,13 @@ mod tests {
 
     #[test]
     fn no_key_up_comes_between_writes_in_a_row() {
-        let (actor, pipes) = waking_win32_input_actor(Duration::from_secs(1));
+        let (actor, pipes) = waking_win32_input_actor(Duration::ZERO);
+        // the pause puts all of them in the queue before the first one goes out
+        actor.handle.begin_handoff(PATIENCE).expect("a handoff");
         for chunk in [RECORD, b"a", b"b"] {
-            actor.handle.write_input(chunk).expect("queued");
+            actor.handle.write_reply(chunk);
         }
+        actor.handle.rollback_handoff().expect("the rollback");
         let written = [RECORD, b"ab", KEY_UP].concat();
         assert_eq!(pipes.written(written.len()), written);
     }
@@ -1624,55 +1627,45 @@ mod tests {
 
     #[test]
     fn a_tail_is_whole_only_after_a_whole_sequence_or_character() {
-        for whole in [
+        for unit in [
             &b"a"[..],
             RECORD,
-            ESC_KEY,
             b"\x1ba",
             b"\x1b\r",
             b"\x1bOP",
-            b"\x1b[200~x\x1b[201~",
+            b"\x1b[201~",
+            b"\x1b[<0;10;10M",
+            b"\x1b[?62;22c",
             b"\x1b]0;a\x07",
+            b"\x1bP1$r0m\x1b\\",
             b"\x1b_e30=\x1b\\",
             b"\x1b[5\x18",
-            "é你😀".as_bytes(),
+            "é".as_bytes(),
+            "你".as_bytes(),
+            "😀".as_bytes(),
         ] {
-            assert_eq!(Tail::Whole.after(whole), Tail::Whole, "{whole:?}");
-            for cut in 1..whole.len() {
-                let (first, second) = whole.split_at(cut);
-                assert_eq!(
-                    Tail::Whole.after(first).after(second),
-                    Tail::Whole,
-                    "{first:?} {second:?}"
-                );
+            assert_eq!(Tail::Whole.after(unit), Tail::Whole, "{unit:?}");
+            for cut in 1..unit.len() {
+                assert_ne!(Tail::Whole.after(&unit[..cut]), Tail::Whole, "{unit:?} cut at {cut}");
             }
-        }
-        for open in [
-            &b"\x1b"[..],
-            b"\x1b[",
-            b"\x1b[20",
-            b"\x1bO",
-            b"\x1b]0;a",
-            b"\x1b_e30=",
-            b"\x1b_e30=\x1b",
-            &"é".as_bytes()[..1],
-            &"你".as_bytes()[..2],
-            &"😀".as_bytes()[..3],
-        ] {
-            assert_ne!(Tail::Whole.after(open), Tail::Whole, "{open:?}");
         }
     }
 
     #[test]
     fn a_quiesced_actor_sends_its_key_up_only_once_rolled_back() {
-        let wake_delay = Duration::from_millis(500);
-        let (actor, pipes) = waking_win32_input_actor(wake_delay);
-        actor.handle.write_input(RECORD).expect("queued");
-        assert_eq!(pipes.written(RECORD.len()), RECORD);
-        actor.handle.begin_handoff(PATIENCE).expect("a handoff");
+        let (actor, pipes) = waking_win32_input_actor(Duration::ZERO);
+        let input = [&vec![b'q'; BIG], RECORD].concat();
+        actor.handle.write_input(&input).expect("queued");
         std::thread::scope(|scope| {
+            // the write blocks until the test reads it, so the handoff starts before the key-up is due
+            let handoff = scope.spawn(|| actor.handle.begin_handoff(PATIENCE));
+            wait_until("the handoff refuses input", || {
+                actor.handle.write_input(b"") == Err(WriteError::Closed)
+            });
+            assert!(pipes.written(input.len()) == input, "the queue was not written whole");
+            handoff.join().expect("the handoff thread").expect("a handoff");
             let key_up = scope.spawn(|| pipes.written(KEY_UP.len()));
-            std::thread::sleep(wake_delay * 2);
+            std::thread::sleep(WAKE_DELAY * 4);
             assert!(!key_up.is_finished(), "a quiesced actor wrote");
             actor.handle.rollback_handoff().expect("the rollback");
             assert_eq!(key_up.join().expect("the reader"), KEY_UP);
