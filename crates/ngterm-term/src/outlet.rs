@@ -14,31 +14,6 @@ fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
     mutex.lock().unwrap_or_else(PoisonError::into_inner)
 }
 
-/// Whether the console host of this Windows build keeps a character above U+7FFF of a press. 26100 is the oldest build
-/// that was measured. The ones from before microsoft/terminal#13667 (August 2022) make U+7FFF of it.
-#[cfg(any(all(windows, feature = "local"), test))]
-fn build_keeps_characters(build: u32) -> bool {
-    build >= 26100
-}
-
-/// The build of this Windows, which its console host comes with; 0 if it is not known.
-#[cfg(all(windows, feature = "local"))]
-fn windows_build() -> u32 {
-    use windows_sys::Wdk::System::SystemServices::RtlGetVersion;
-    use windows_sys::Win32::System::SystemInformation::OSVERSIONINFOW;
-
-    let mut version = OSVERSIONINFOW {
-        dwOSVersionInfoSize: u32::try_from(size_of::<OSVERSIONINFOW>()).unwrap_or(0),
-        ..Default::default()
-    };
-    // SAFETY: `version` is valid for writes, and its size field says how long it is.
-    if unsafe { RtlGetVersion(&raw mut version) } == 0 {
-        version.dwBuildNumber
-    } else {
-        0
-    }
-}
-
 /// Where the terminal's replies to the program go: the PTY actor's outbox, in the order they are made (never
 /// refused; the actor drops them past its hard cap, `ngterm_pty::REPLY_CAP`). Replies made before the actor runs
 /// (a terminal driven without a PTY) wait here, and none are taken once the pane closed it. A live pane's terminal
@@ -104,7 +79,11 @@ impl ReplyOutlet {
             Outlet::Actor(actor) => {
                 let actor = actor.clone();
                 drop(state);
-                actor.write_input(data).map_err(crate::PaneError::from)
+                let written = match std::str::from_utf8(data) {
+                    Ok(text) if crate::bridge::framing::is_text(data) => actor.write_characters(text),
+                    _ => actor.write_input(data),
+                };
+                written.map_err(crate::PaneError::from)
             }
             #[cfg(feature = "local")]
             Outlet::Live(_, live) => {
@@ -117,11 +96,11 @@ impl ReplyOutlet {
         }
     }
 
-    /// Whether the pane's own console host reads win32-input-mode records and keeps each character of a frame in them.
+    /// Whether a frame of text goes to the pane's own console host as key presses.
     pub(crate) fn takes_presses(&self) -> bool {
         match &*lock(&self.state) {
             #[cfg(all(windows, feature = "local"))]
-            Outlet::Actor(actor) => actor.win32_input_mode() && build_keeps_characters(windows_build()),
+            Outlet::Actor(actor) => actor.takes_presses(),
             _ => false,
         }
     }
@@ -220,13 +199,6 @@ mod tests {
         assert!(matches!(outlet.input(b"late"), Err(crate::PaneError::Closed)));
         outlet.push_reply(b"late");
         assert_eq!(outlet.queued(), 0);
-    }
-
-    #[test]
-    fn only_a_console_host_of_a_measured_build_takes_a_frame_as_presses() {
-        for (build, takes) in [(0, false), (20348, false), (22631, false), (26100, true), (26200, true)] {
-            assert_eq!(build_keeps_characters(build), takes, "build {build}");
-        }
     }
 
     #[test]

@@ -140,6 +140,63 @@ fn a_program_that_reads_vt_input_gets_the_bytes_of_each_key() -> TestResult {
     Ok(())
 }
 
+/// The build of this Windows, from what `ver` prints: `Microsoft Windows [Version 10.0.26100.1]`.
+fn windows_build() -> TestResult<u32> {
+    let output = std::process::Command::new("cmd.exe")
+        .args(["/d", "/c", "ver"])
+        .output()?;
+    let text = String::from_utf8_lossy(&output.stdout).into_owned();
+    Ok(text.split('.').nth(2).ok_or("no build")?.parse()?)
+}
+
+/// The console host makes two records of a plain character. ssh in a console is the program of a viewer, and its speed is
+/// one of records.
+#[test]
+fn a_paste_of_a_viewer_reaches_the_program_in_its_console_as_one_record_for_each_character() -> TestResult {
+    use ngterm_core::attach_bridge::{Envelope, Message, VERSION};
+    if windows_build()? < 26100 {
+        println!("skipped: an older console host gets plain characters");
+        return Ok(());
+    }
+    let nonce = "connection";
+    let dir = tempfile::tempdir()?;
+    let (log, says) = (dir.path().join("keys"), dir.path().join("says"));
+    let origin = [Message::Hello, Message::TextInput].map(|message| {
+        let (version, nonce) = (VERSION, nonce.into());
+        Envelope {
+            version,
+            nonce,
+            message,
+        }
+        .encode()
+    });
+    std::fs::write(&says, [&origin.concat()[..], b"said"].concat())?;
+    let program = std::env::current_exe()?.display().to_string();
+    let command = clean(PaneCommand::new("cmd.exe"))
+        .args(["/d", "/c", "type", "says", "&", &program])
+        .args(["--ignored", "--exact", PROBE, "--nocapture"])
+        .cwd(dir.path())
+        .env(LOG, &log)
+        .env(MODE, "0");
+    let config = PaneConfig {
+        attach_bridge: Some(nonce.into()),
+        ..PaneConfig::new(SIZE)
+    };
+    let pane = Pane::spawn(&command, &config)?;
+    let screen = || pane.read_text(TextRegion::Viewport).unwrap_or_default();
+    wait("the origin's words", screen, |screen| screen.contains("said"));
+    let records = || lines(&log).join("\n");
+    wait("the probe", records, |log| log == "ready");
+    let location = ngterm_term::ClipboardLocation::Standard;
+    let pasted = pane.paste("text", ngterm_term::PasteSource::Clipboard, location, false);
+    assert_eq!(pasted, Ok(ngterm_term::Paste::Written));
+    let end = format!(" {} ", 0xFDE1);
+    wait("the end of the frame", records, |log| log.contains(&end));
+    let releases = lines(&log).iter().filter(|line| line.starts_with("0 ")).count();
+    assert_eq!(releases, 0, "{}", records());
+    Ok(())
+}
+
 /// Git for Windows' `sh.exe`, found from `git --exec-path` (`<root>/mingw64/libexec/git-core`).
 fn msys_sh() -> TestResult<PathBuf> {
     let out = std::process::Command::new("git").arg("--exec-path").output()?;
