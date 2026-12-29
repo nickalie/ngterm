@@ -3,7 +3,8 @@
 //!
 //! - A program that turned mouse reporting on gets presses, releases and motion (Shift held keeps the mouse for
 //!   selecting unless `mouse-shift-capture` and the program's XTSHIFTESCAPE give the program Shift too); the
-//!   selection then goes.
+//!   selection then goes. The press decides who has the button until it goes up: ngterm's own rule, since in Ghostty each
+//!   event decides, so a program can get a motion without its press, or a press without its release.
 //!   Read-only mode (`toggle_readonly`) keeps the mouse from the program; `toggle_mouse_reporting` and
 //!   `mouse-reporting` decide whether it may have it (the config applied when the pane starts or the config changes,
 //!   the pane's current setting read on each event).
@@ -127,6 +128,7 @@ const GPUI_SCROLL_FACTOR: f64 = 3.0;
 pub(super) struct PointerState {
     /// The buttons held, as this view saw them: left, middle, right.
     held: [bool; 3],
+    /// Of the buttons held, those whose press went to the program. It has them until they go up; the others are ours.
     reported: [bool; 3],
     /// The last pointer position in the window.
     last: Option<Point<Pixels>>,
@@ -398,6 +400,7 @@ impl TerminalView {
         self.pointer.link_key = None;
         self.refresh_link(&pane, inside.then_some(position), cx);
         self.pointer.held[index] = true;
+        self.pointer.reported[index] = false;
         self.press(&pane, index, position, cx);
         cx.notify();
     }
@@ -657,18 +660,15 @@ impl TerminalView {
         };
         // read-only: the program never gets the mouse, which selects as it would without reporting
         let tracking = self.tracking(&pane);
-        let shift_override = self.pointer.mods.contains(Mods::SHIFT) && !self.shift_capture(&pane);
         let inside = self.pointer.over;
         self.refresh_link(&pane, inside.then_some(position), cx);
-        let button = self.pointer.held.iter().position(|held| *held).map(pane_button);
-        // Shift keeps the mouse for selecting while a button is held (Kitty's rule); otherwise the program has it
-        if tracking && !(shift_override && button.is_some()) {
-            if inside || button.is_some() {
-                self.report(&pane, MouseAction::Motion, button, position);
-            }
-            return;
+        let PointerState { held, reported, .. } = self.pointer;
+        let button = reported.iter().position(|reported| *reported).map(pane_button);
+        let hover = inside && !held.contains(&true);
+        if tracking && (button.is_some() || hover) {
+            self.report(&pane, MouseAction::Motion, button, position);
         }
-        if self.pointer.held[0] {
+        if held[0] && !reported[0] {
             self.drag_selection(&pane, position, cx);
         }
     }

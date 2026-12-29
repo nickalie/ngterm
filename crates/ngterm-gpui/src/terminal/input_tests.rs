@@ -662,6 +662,22 @@ impl Fixture<'_> {
         read()
     }
 
+    /// What the program wrote to the file `mouse-input`, escaped. A last key ends it.
+    fn mouse_input(&mut self) -> String {
+        self.focus();
+        self.type_keys("x");
+        let file = self.dir.path().join("mouse-input");
+        let read = || std::fs::read(&file).unwrap_or_default();
+        self.settle(|_| read().ends_with(b"x"));
+        read().strip_suffix(b"x").unwrap_or_default().escape_ascii().to_string()
+    }
+
+    /// Lets the program of [`drag_script`] write its change, and waits until the terminal has it.
+    fn change(&mut self) {
+        std::fs::write(self.dir.path().join("go"), "").unwrap();
+        self.settle(|f| f.pane().frame().frame.lines().join("\n").contains("changed"));
+    }
+
     /// Makes the test window the active one, as a window holding the keyboard is.
     fn activate(&mut self) {
         self.cx.update(|window, _| window.activate_window());
@@ -2311,6 +2327,167 @@ fn a_program_that_asks_for_shift_gets_a_shift_click_over_an_older_selection(cx: 
         std::fs::read(captured).unwrap().escape_ascii().to_string(),
         b"\x1b[<4;9;2M\x1b[<4;9;2mx".escape_ascii().to_string()
     );
+}
+
+/// A program over the line `hello world` that starts with `modes`. It writes `change` when the file `go` is there.
+fn drag_script(modes: &str, change: &str) -> String {
+    format!(
+        "stty raw -echo; printf '{modes}ready\\r\\nhello world'; \
+         (while [ ! -e go ]; do sleep 0.02; done; printf '{change}\\r\\nchanged') & exec cat > mouse-input"
+    )
+}
+
+/// The left edge of the first cell of `hello world`, and the right edge of its cell `last`.
+fn over_line(last: u16) -> (Point<Pixels>, Point<Pixels>) {
+    let (from, to) = (Fixture::at(0, 1), Fixture::at(last, 1));
+    (point(from.x - px(4.), from.y), point(to.x + px(3.), to.y))
+}
+
+const TRACKS: &str = "\\033[?1002h\\033[?1006h";
+const STOPS: &str = "\\033[?1002l";
+const ASKS: &str = "\\033[>1s";
+const REFUSES: &str = "\\033[>0s";
+const HELD: Option<MouseButton> = Some(MouseButton::Left);
+
+/// The press decides who has the button until it goes up. In Ghostty each event decides.
+#[gpui_kit::test]
+#[cfg_attr(windows, ignore = "drives its pane with a POSIX sh script")]
+fn a_drag_that_began_as_a_selection_stays_one_until_the_button_goes_up(cx: &mut TestAppContext) {
+    let (shift, plain) = (Modifiers::shift(), Modifiers::default());
+    for (modes, change, before, after) in [
+        (TRACKS, ASKS, shift, shift),
+        (TRACKS, "", shift, plain),
+        (TRACKS, STOPS, shift, plain),
+        ("", TRACKS, plain, plain),
+    ] {
+        let case = format!("{modes:?}, then {change:?}, Shift {} at the end", after.shift);
+        let mut f = fixture(cx, &drag_script(modes, change), config(""));
+        f.wait_painted("hello world");
+        let (from, to) = over_line(4);
+        f.cx.simulate_mouse_down(from, MouseButton::Left, before);
+        f.cx.simulate_mouse_move(to, HELD, before);
+        assert_eq!(f.selection().as_deref(), Some("hello"), "{case}");
+        f.change();
+        let (_, end) = over_line(10);
+        f.cx.simulate_mouse_move(end, HELD, after);
+        assert_eq!(f.selection().as_deref(), Some("hello world"), "{case}");
+        f.cx.simulate_mouse_up(end, MouseButton::Left, after);
+        assert_eq!(
+            f.selection().as_deref(),
+            Some("hello world"),
+            "{case}: the button is up"
+        );
+        run_queued(&f.terminal, f.cx);
+        let primary = f.cx.update(|_, cx| {
+            super::selection_clipboard::read(ngterm_term::ClipboardLocation::Selection, cx).and_then(|item| item.text())
+        });
+        assert_eq!(primary.as_deref(), Some("hello world"), "{case}");
+        assert_eq!(f.mouse_input(), "", "{case}");
+    }
+}
+
+#[gpui_kit::test]
+#[cfg_attr(windows, ignore = "drives its pane with a POSIX sh script")]
+fn a_drag_that_began_with_the_program_stays_with_it_until_the_button_goes_up(cx: &mut TestAppContext) {
+    let (shift, plain) = (Modifiers::shift(), Modifiers::default());
+    let asks = format!("{TRACKS}{ASKS}");
+    for (modes, change, before, after, reports) in [
+        (
+            asks.as_str(),
+            REFUSES,
+            shift,
+            shift,
+            r"\x1b[<4;1;2M\x1b[<36;5;2M\x1b[<36;8;2M\x1b[<4;8;2m",
+        ),
+        (
+            TRACKS,
+            "",
+            plain,
+            shift,
+            r"\x1b[<0;1;2M\x1b[<32;5;2M\x1b[<36;8;2M\x1b[<4;8;2m",
+        ),
+        (TRACKS, STOPS, plain, plain, r"\x1b[<0;1;2M\x1b[<32;5;2M"),
+    ] {
+        let case = format!("{modes:?}, then {change:?}, Shift {} at the end", after.shift);
+        let mut f = fixture(cx, &drag_script(modes, change), config(""));
+        f.wait_painted("hello world");
+        let (from, to) = over_line(4);
+        f.cx.simulate_mouse_down(from, MouseButton::Left, before);
+        f.cx.simulate_mouse_move(to, HELD, before);
+        f.change();
+        f.cx.simulate_mouse_move(Fixture::at(7, 1), HELD, after);
+        assert_eq!(f.selection(), None, "{case}");
+        f.cx.simulate_mouse_up(Fixture::at(7, 1), MouseButton::Left, after);
+        assert_eq!(f.selection(), None, "{case}: the button is up");
+        assert_eq!(f.mouse_input(), reports, "{case}");
+    }
+}
+
+/// Each button has its own owner, and the program gets the motion only for a button that it has.
+#[gpui_kit::test]
+#[cfg_attr(windows, ignore = "drives its pane with a POSIX sh script")]
+fn two_held_buttons_each_keep_their_owner(cx: &mut TestAppContext) {
+    let (shift, plain) = (Modifiers::shift(), Modifiers::default());
+    let (from, to) = over_line(4);
+    let over = Fixture::at(7, 1);
+    let ignore = "right-click-action = ignore\n";
+
+    // the program has the right button, and Shift selects with the left one
+    let mut f = fixture(cx, &drag_script(TRACKS, ""), config(ignore));
+    f.wait_painted("hello world");
+    f.cx.simulate_mouse_down(from, MouseButton::Right, plain);
+    f.cx.simulate_mouse_down(from, MouseButton::Left, shift);
+    f.cx.simulate_mouse_move(to, HELD, shift);
+    assert_eq!(f.selection().as_deref(), Some("hello"));
+    f.cx.simulate_mouse_up(to, MouseButton::Left, shift);
+    f.cx.simulate_mouse_up(to, MouseButton::Right, shift);
+    assert_eq!(f.selection().as_deref(), Some("hello"));
+    assert_eq!(f.mouse_input(), r"\x1b[<2;1;2M\x1b[<38;5;2M\x1b[<6;5;2m");
+
+    // a press that the program gets takes the selection of the left button away, as each such press does
+    let mut f = fixture(cx, &drag_script(TRACKS, ""), config(ignore));
+    f.wait_painted("hello world");
+    f.cx.simulate_mouse_down(from, MouseButton::Left, shift);
+    f.cx.simulate_mouse_move(to, HELD, shift);
+    f.cx.simulate_mouse_down(to, MouseButton::Right, plain);
+    f.cx.simulate_mouse_move(over, HELD, plain);
+    f.cx.simulate_mouse_up(over, MouseButton::Right, plain);
+    f.cx.simulate_mouse_move(to, HELD, plain);
+    f.cx.simulate_mouse_up(to, MouseButton::Left, plain);
+    assert_eq!(f.selection(), None);
+    assert_eq!(f.mouse_input(), r"\x1b[<2;5;2M\x1b[<34;8;2M\x1b[<2;8;2m");
+}
+
+#[gpui_kit::test]
+#[cfg_attr(windows, ignore = "drives its pane with a POSIX sh script")]
+fn autoscroll_of_a_shift_drag_goes_on_until_the_button_goes_up_or_the_program_gets_a_press(cx: &mut TestAppContext) {
+    const TICK: Duration = Duration::from_millis(15);
+    let (shift, plain) = (Modifiers::shift(), Modifiers::default());
+    let lines = |f: &Fixture<'_>| f.selection().unwrap_or_default().lines().count();
+    let top = |f: &Fixture<'_>| f.pane().read_text(ngterm_term::TextRegion::Viewport);
+    for end in [MouseButton::Left, MouseButton::Right] {
+        let script = format!("seq 1 80; {}", drag_script(TRACKS, ASKS));
+        let mut f = fixture(cx, &script, config(""));
+        f.wait_painted("hello world");
+        let outside = point(px(20.), px(-50.));
+        f.cx.simulate_mouse_down(Fixture::at(1, 3), MouseButton::Left, shift);
+        f.cx.simulate_mouse_move(outside, HELD, shift);
+        f.change();
+        f.cx.simulate_modifiers_change(plain);
+        f.cx.simulate_mouse_move(point(px(30.), px(-50.)), HELD, plain);
+        let taken = lines(&f);
+        f.cx.executor().advance_clock(TICK);
+        f.settle(|f| lines(f) > taken);
+        if end == MouseButton::Left {
+            f.cx.simulate_mouse_up(outside, end, plain);
+        } else {
+            f.cx.simulate_mouse_down(Fixture::at(1, 3), end, plain);
+        }
+        let stopped = top(&f);
+        f.cx.executor().advance_clock(TICK * 5);
+        f.cx.run_until_parked();
+        assert_eq!(top(&f), stopped, "{end:?}");
+    }
 }
 
 // the browser chord (upstream's ⌘⇧ link override, `GhosttySurfaceViewInputTests`)
