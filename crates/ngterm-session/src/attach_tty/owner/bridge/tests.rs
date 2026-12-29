@@ -455,3 +455,54 @@ fn a_client_in_a_posix_terminal_sends_its_role_as_the_title_only_after_the_snaps
         [SNAPSHOT, b"\x1b]2;ngterm-live-role;n1:leader:5\x1b\\"].concat()
     );
 }
+
+fn told(relay: &mut Relay) -> Vec<Message> {
+    let mut fx = Effects::default();
+    relay.output(b"text", &mut fx);
+    ngterm_core::attach_bridge::Decoder::default()
+        .feed(&fx.stdout)
+        .into_iter()
+        .filter_map(|part| match part {
+            ngterm_core::attach_bridge::Part::Envelope(envelope) => Some(envelope.message),
+            ngterm_core::attach_bridge::Part::Bytes(_) => None,
+        })
+        .collect()
+}
+
+#[test]
+fn a_viewer_is_told_once_per_connection_that_the_server_clears_the_screen() {
+    let mut relay = relay();
+    relay.start(true, Instant::now(), &mut Effects::default());
+    relay.server_clears_screen(true);
+    assert_eq!(told(&mut relay), [Message::ClearsScreen]);
+    assert_eq!(told(&mut relay), []);
+    relay.reattached();
+    relay.server_clears_screen(false);
+    assert_eq!(told(&mut relay), [Message::Hello, Message::ApcInput]);
+    relay.reattached();
+    relay.server_clears_screen(true);
+    assert_eq!(
+        told(&mut relay),
+        [Message::Hello, Message::ApcInput, Message::ClearsScreen]
+    );
+}
+
+#[test]
+fn a_viewers_clear_goes_to_the_server_only_under_the_connections_nonce() {
+    let mut relay = relay();
+    for (nonce, clears) in [("forged", 0), ("connection", 1)] {
+        let mut fx = Effects::default();
+        let envelope = Envelope {
+            version: VERSION,
+            nonce: nonce.into(),
+            message: Message::Clear(crate::protocol::Clear::Terminal),
+        };
+        relay.answer(Answer::Bridge(envelope), Instant::now(), &mut fx);
+        assert_eq!(fx.outgoing.len(), clears);
+        assert!(
+            fx.outgoing
+                .iter()
+                .all(|sent| matches!(sent, Outgoing::Clear(crate::protocol::Clear::Terminal)))
+        );
+    }
+}

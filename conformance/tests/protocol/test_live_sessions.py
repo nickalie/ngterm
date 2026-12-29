@@ -82,6 +82,8 @@ WAIT_OUTPUT_LOST = pytest.mark.upstream_bug(
 )
 # The line a `--wait` pane holds on once its command ended (Ghostty's `wait-after-command`).
 HELD_PROMPT = r"Process exited\. Press any key to close the terminal\."
+# The prompt of sh, bash, zsh and fish, as a user and as root.
+SHELL_PROMPT = r"[$#%>❯]\s*\Z"
 # A restart command any Live shell runs as a program of its own, and the foreground argv it shows: PowerShell's `cat`
 # is its own Get-Content, which starts no process.
 RESTART_COMMAND, RESTART_ARGV = (
@@ -546,6 +548,32 @@ def test_restart_without_a_command_starts_the_foreground_program_again(live):
     assert _entries(live, sid)["left"]["leaderPID"] == receipt["newPid"]
     assert_ok(live.request("session.close", sid))
     _gone(live, daemon)
+
+
+@LIVE_IN_ANY_SHELL
+@pytest.mark.requires("posix-command-line", reason="Windows does not remove a folder in use")
+@pytest.mark.covers("session.restart")
+def test_restart_replay_refuses_a_program_whose_folder_is_gone(live, tmp_path):
+    folder = tmp_path / "gone"
+    folder.mkdir()
+    sid = _live_session(live, cwd=str(folder))
+    live.wait_text(sid, SHELL_PROMPT)
+    assert_ok(live.request("session.type", sid, text="sleep 600\n"))
+
+    def runs(tree):
+        return program_argv(find_session(tree, sid).get("foreground")) == ["sleep", "600"]
+
+    live.wait_tree(runs)
+    before = _entries(live, sid)["left"]
+    folder.rmdir()
+    response = live.request("session.restart", sid, paneID=_pane_id(live, sid))
+    assert_error(response)
+    assert "the foreground program's working directory is unavailable" in response.error, response.error
+    # the refused restart ends nothing
+    assert runs(live.tree())
+    assert _entries(live, sid)["left"]["leaderPID"] == before["leaderPID"]
+    assert_ok(live.request("session.close", sid))
+    _gone(live, before["daemon"])
 
 
 @LIVE_IN_ANY_SHELL

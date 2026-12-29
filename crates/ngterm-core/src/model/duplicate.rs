@@ -12,6 +12,7 @@ use super::store::{AppStore, NewSession};
 use crate::duplicate_replay::rebind_arguments;
 use crate::live::daemon_name;
 use crate::pane_env::{StatusPane, uuid_string};
+use crate::paths::can_start_in;
 use crate::restore::spawn_plan::ORDINARY_DIALECT;
 
 /// One pane of a Duplicate as Companion copy: where it starts, and the creation command it ends with (`None` for a
@@ -59,11 +60,11 @@ pub struct CompanionCopy {
 
 impl Session {
     /// Where a local shell started for this session runs: `path` itself, except that a remote session's path names
-    /// a directory on its host, so it is used only when it exists here too, else `home` (upstream's
+    /// a directory on its host, so it is used only when a program can start in it here too, else `home` (upstream's
     /// `localWorkingDirectory`).
     #[must_use]
     pub fn local_working_directory(&self, path: &str, home: &str) -> String {
-        if self.remote_host().is_none() || Path::new(path).is_dir() {
+        if self.remote_host().is_none() || can_start_in(Path::new(path)) {
             path.to_owned()
         } else {
             home.to_owned()

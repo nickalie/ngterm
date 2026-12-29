@@ -1522,6 +1522,20 @@ panes keep a PTY of their own, and an instance with live sessions off starts no 
   that knows this mode paints only the program. The pane ends such a hold after one second, or when its grid changes.
   Thus the screen of the shell can show briefly on a link that needs longer for the snapshot, or if the pane is resized
   while the snapshot arrives. Upstream sends the screen of the program alone.
+- A clear of the screen (`clear_screen`) in a pane of a live session is done by the session server: it clears its own
+  terminal and puts a repaint of the rows that stay into the output of the session. Thus each window and each viewer
+  clears at the same point of the output, whatever its grid, and no cleared row comes back at a reattach. A pane asks a
+  server that lists `clear.screen.v1`, and a desktop viewer asks an origin that says so in the attach bridge
+  (`Message::ClearsScreen`). With an older server or origin, the pane clears only its own screen, as upstream does.
+- A reset of the terminal (`reset`) goes the same way, in the same message. The server resets its own terminal as Ghostty
+  does (`fullReset`) and puts a RIS into the output, which does the same in each client. It does not wait for the end of a
+  sequence: after the RIS it sends the start of that sequence again. Only a sequence longer than 65 MiB, whose start the
+  server does not keep, delays the reset until its end. The program reads nothing for a reset, so a shell
+  shows its prompt again only after the next key, and a full-screen program must paint again itself (often Ctrl+L). The
+  row in the sidebar keeps its title and its directory. A progress report ends.
+- The server keeps the last title and the last directory that the program reported. A reset, also a RIS from the program,
+  empties both in the terminal, so the server puts them back there. Thus a later attach, a relaunch, a new viewer and
+  the update handoff give them too. The reset itself reports no title.
 - The update handoff: a launch that finds a server of another build than the staged one asks it to hand every
   session over to the staged binary. A build's id is the one in `share/ngterm/session-BUILD`, which `scripts/stage.sh`
   writes for the binary's size and modification time. Without that file it is the id the binary was built with: its

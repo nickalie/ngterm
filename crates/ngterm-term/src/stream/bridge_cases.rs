@@ -2,7 +2,7 @@ use super::*;
 use crate::{
     ClipboardContent, ClipboardLocation, ClipboardPermissionScope, ClipboardWriteResult, PasteSource, WriteCompletion,
 };
-use ngterm_core::attach_bridge::{APC_PREFIX, Decoder, Envelope, Message, PREFIX, Part, VERSION};
+use ngterm_core::attach_bridge::{APC_PREFIX, Clear, Decoder, Envelope, Message, PREFIX, Part, VERSION};
 use ngterm_core::clipboard_wire::{ClipboardStatus, DelegatedReply, DelegatedRequest};
 
 fn envelope(nonce: &str, message: Message) -> Envelope {
@@ -454,6 +454,47 @@ fn a_viewer_of_an_origin_that_reads_apc_frames_pastes_and_replies_as_apc() {
             }
         ));
     }
+}
+
+#[test]
+fn a_viewer_asks_its_origin_for_a_clear_and_clears_itself_when_the_origin_does_not() {
+    for osc_input in [true, false] {
+        let fixture = peer_framing(osc_input, true);
+        fixture
+            .feed
+            .deliver(&envelope("forged", Message::ClearsScreen).encode());
+        fixture.feed.deliver(b"\r\nolder");
+        fixture.screen_until("older");
+        assert!(fixture.pane.clear_screen());
+        assert_eq!(fixture.paint().lines()[0], "older", "cleared here");
+
+        fixture
+            .feed
+            .deliver(&envelope("connection", Message::ClearsScreen).encode());
+        fixture.feed.deliver(b"\r\nnewer");
+        fixture.screen_until("newer");
+        assert!(fixture.pane.clear_screen());
+        assert_eq!(outgoing_apc(&fixture).message, Message::Clear(Clear::Screen));
+        assert_eq!(fixture.paint().lines()[0], "older", "the origin clears");
+    }
+}
+
+#[test]
+fn a_viewer_asks_its_origin_for_a_reset_and_resets_itself_when_the_origin_does_not() {
+    let fixture = peer_framing(false, true);
+    fixture.feed.deliver(b"\r\nolder");
+    fixture.screen_until("older");
+    fixture.pane.reset();
+    assert!(fixture.paint().lines().iter().all(String::is_empty), "reset here");
+
+    fixture
+        .feed
+        .deliver(&envelope("connection", Message::ClearsScreen).encode());
+    fixture.feed.deliver(b"newer");
+    fixture.screen_until("newer");
+    fixture.pane.reset();
+    assert_eq!(outgoing_apc(&fixture).message, Message::Clear(Clear::Terminal));
+    assert_eq!(fixture.paint().lines()[0], "newer", "the origin resets");
 }
 
 #[test]

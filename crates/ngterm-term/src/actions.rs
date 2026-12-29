@@ -2,15 +2,16 @@
 //! (`Surface.performBindingAction` and `Termio.clearScreen` at `LIBGHOSTTY_VT_REV`): `reset`, `clear_screen`,
 //! `adjust_selection`, `scroll_to_selection`, and the text of `copy_to_clipboard` and `write_*_file`.
 //!
-//! `clear_screen` has no counterpart in libghostty-vt's API, so it is written as VT sequences into the terminal (not
-//! the program), at a point where the parser is at ground: at once when it is, else by the IO thread at the next
-//! ground point of the program's output (`vt_write_until` with the ground boundary), so a sequence the program is in the middle of is
-//! never cut. Not at a prompt Ghostty removes the rows above the cursor (`eraseActive`, the cursor following its row
-//! to the top); here `CSI n S` moves them up (`scrollUp` keeps the cursor's place and pending wrap), `CSI 3 J` drops
-//! them with the scrollback, and `CSI n A` takes the cursor back to its row. A documented approximation (plan > Task
-//! 13 review fixes): the cursor move ends a pending wrap, a scroll region the program set limits the scroll, and the
-//! new rows take the pen's background.
+//! `clear_screen` ([`vt::Terminal::clear_screen`]) is written into the terminal (not the program) at a point where the
+//! parser is at ground: at once when it is, else by the IO thread at the next ground point of the program's output
+//! (`vt_write_until` with the ground boundary), so a sequence the program is in the middle of is never cut.
+//!
+//! A pane of a live session, here or on an origin, does not clear or reset its own terminal: it asks the session server,
+//! which puts the clear or the reset into the session's output. Thus the server's terminal and those of all viewers
+//! change at the same offset, and a reattach brings no old row back. A server or an origin too old to do so leaves it to
+//! the pane alone.
 
+use ngterm_core::attach_bridge::Clear;
 use ngterm_ghostty_vt as vt;
 
 use crate::pane::{Pane, Shared, Vt, lock};
@@ -39,14 +40,13 @@ pub enum FormatRegion {
     Selection,
 }
 
-/// Form feed: the shell repaints its prompt after a clear at the prompt.
-const FORM_FEED: u8 = 0x0C;
-/// Kitty graphics: delete every image and placement, quietly.
-const KITTY_DELETE_ALL: &[u8] = b"\x1b_Ga=d,d=A,q=2\x1b\\";
-
 impl Pane {
-    /// Ghostty's `reset`: a full reset of the terminal (RIS), the program untouched.
+    /// Ghostty's `reset`: a full reset of the terminal ([`vt::Terminal::reset`]), the program untouched; by the session
+    /// server when there is one (module docs).
     pub fn reset(&self) {
+        if self.clear_session(Clear::Terminal) {
+            return;
+        }
         let shared = self.shared();
         let mut vt = lock(&shared.vt);
         vt.terminal.reset();
@@ -56,14 +56,20 @@ impl Pane {
         shared.wake();
     }
 
-    /// Ghostty's `clear_screen`: `false`, nothing done, on the alternate screen; otherwise the clear is performed now
-    /// or at the program's output's next ground point (module docs).
+    /// Ghostty's `clear_screen`: `false`, nothing done, on the alternate screen; otherwise the clear is performed now,
+    /// at the program's output's next ground point, or by the session server (module docs).
     pub fn clear_screen(&self) -> bool {
-        let shared = self.shared();
-        let mut vt = lock(&shared.vt);
-        if vt.terminal.alternate_screen() {
+        if lock(&self.shared().vt).terminal.alternate_screen() {
             return false;
         }
+        if self.clear_session(Clear::Screen) {
+            if let Err(err) = self.clear_selection() {
+                tracing::warn!(%err, "clearing the selection failed");
+            }
+            return true;
+        }
+        let shared = self.shared();
+        let mut vt = lock(&shared.vt);
         vt.pending_clear = true;
         if vt.terminal.at_ground() {
             apply_clear(shared, &mut vt);
@@ -71,6 +77,15 @@ impl Pane {
         drop(vt);
         shared.wake();
         true
+    }
+
+    /// Asks the session server of a live pane, or of a viewer's origin, for the clear; false when none performs it.
+    fn clear_session(&self, clear: Clear) -> bool {
+        #[cfg(feature = "local")]
+        if let Some(live) = self.live_clipboard() {
+            return live.clear(clear);
+        }
+        lock(&self.shared().bridge).clear(self, clear)
     }
 
     /// Ghostty's `adjust_selection`: moves the selection's end and scrolls it into view; `false` with no selection.
@@ -180,19 +195,8 @@ pub(crate) fn apply_clear(shared: &Shared, vt: &mut Vt) {
     if let Err(err) = vt.terminal.clear_selection() {
         tracing::warn!(%err, "clearing the selection failed");
     }
-    if vt.terminal.cursor_at_prompt() {
-        // erase the scrollback, then the whole screen through Ghostty's own complete erase, and let the shell repaint
-        vt.terminal.vt_write(b"\x1b[3J\x1b[2J");
-        shared.push_input(&[FORM_FEED]);
-    } else {
-        let (_, row) = vt.terminal.cursor();
-        let sequence = if row > 0 {
-            format!("\x1b[{row}S\x1b[3J\x1b[{row}A")
-        } else {
-            "\x1b[3J".to_owned()
-        };
-        vt.terminal.vt_write(sequence.as_bytes());
-        vt.terminal.vt_write(KITTY_DELETE_ALL);
+    if let Some(input) = vt.terminal.clear_screen().filter(|input| !input.is_empty()) {
+        shared.push_input(input);
     }
     shared.touch_capture();
 }
@@ -244,7 +248,7 @@ mod tests {
         // the SGR ended first, then the clear, then the rest of the output at the cursor
         wait_line(&pane, 0, "twoafter");
         assert!(!lock(&pane.shared().vt).pending_clear);
-        let red = pane.frame().frame.rows[0].cells()[3].foreground;
+        let red = pane.fresh_frame().rows[0].cells()[3].foreground;
         assert!(red.is_some(), "the program's SGR 31 was applied whole");
     }
 
@@ -302,7 +306,7 @@ mod tests {
             pane.format(FormatRegion::Selection, TextFormat::Plain, true).as_deref(),
             Some("4\n5")
         );
-        assert_eq!(pane.frame().frame.lines()[0], "3", "the viewport did not move");
+        assert_eq!(pane.fresh_frame().lines()[0], "3", "the viewport did not move");
     }
 
     #[test]
@@ -318,12 +322,12 @@ mod tests {
         pane.write(b"\n").unwrap();
         // the clear reached its ground point on the alternate screen: nothing was cleared, and nothing waits
         wait_line(&pane, 2, "screen");
-        assert_eq!(pane.frame().frame.lines(), ["", "   alt", "screen", ""]);
+        assert_eq!(pane.fresh_frame().lines(), ["", "   alt", "screen", ""]);
         assert_eq!(lock(&pane.shared().vt).terminal.cursor(), (6, 2));
         assert!(!lock(&pane.shared().vt).pending_clear);
         pane.write(b"\n").unwrap();
         wait_line(&pane, 1, "two!");
-        assert_eq!(pane.frame().frame.lines()[0], "one");
+        assert_eq!(pane.fresh_frame().lines()[0], "one");
         assert!(!lock(&pane.shared().vt).pending_clear);
     }
 
@@ -339,7 +343,7 @@ mod tests {
             assert!(Instant::now() < deadline, "the scrollback stayed");
             std::thread::sleep(Duration::from_millis(5));
         }
-        assert_eq!(pane.frame().frame.lines(), ["top", "9", "10", ""]);
+        assert_eq!(pane.fresh_frame().lines(), ["top", "9", "10", ""]);
     }
 
     #[test]
@@ -372,7 +376,7 @@ mod tests {
         pane.select_all().unwrap();
         assert!(pane.format(FormatRegion::Selection, TextFormat::Plain, true).is_some());
         pane.reset();
-        let frame = pane.frame().frame;
+        let frame = pane.fresh_frame();
         assert!(frame.lines().iter().all(String::is_empty));
         assert!(frame.cursor.visible);
         assert_eq!(pane.format(FormatRegion::History, TextFormat::Plain, true), None);

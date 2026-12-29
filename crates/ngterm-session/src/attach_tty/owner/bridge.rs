@@ -9,6 +9,11 @@ pub(super) struct Pending {
     pub(super) deadline: Instant,
 }
 
+/// What each connection tells the viewer first.
+pub(super) fn hello() -> Vec<Message> {
+    vec![Message::Hello, Message::ApcInput]
+}
+
 impl Relay {
     pub fn enable_bridge(&mut self, nonce: Option<String>) {
         self.bridge_nonce = nonce;
@@ -39,15 +44,17 @@ impl Relay {
             .encode(),
         );
     }
+    /// Whether the server of the connection clears the screen for its clients, told to the viewer after the Hello.
+    pub fn server_clears_screen(&mut self, clears: bool) {
+        if clears {
+            self.bridge_due.push(Message::ClearsScreen);
+        }
+    }
     pub(super) fn bridge_hello(&mut self, fx: &mut Effects) {
         let Some(nonce) = &self.bridge_nonce else {
             return;
         };
-        if self.bridge_hello_sent {
-            return;
-        }
-        self.bridge_hello_sent = true;
-        for message in [Message::Hello, Message::ApcInput] {
+        for message in self.bridge_due.drain(..) {
             fx.stdout.extend(
                 Envelope {
                     version: VERSION,
@@ -115,6 +122,7 @@ impl Relay {
             Message::Paste(paste) => {
                 fx.outgoing.push(Outgoing::Paste(paste));
             }
+            Message::Clear(clear) => fx.outgoing.push(Outgoing::Clear(clear)),
             _ => {}
         }
     }

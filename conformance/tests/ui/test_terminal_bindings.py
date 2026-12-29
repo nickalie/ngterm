@@ -100,6 +100,38 @@ def test_clear_screen_drops_the_rows_above_the_cursor(ctl, ui, cat):
     _line(ctl, cat, "after-clear")
 
 
+@pytest.mark.requires("posix-command-line", reason="the pane's command is a bash with a POSIX prompt")
+@pytest.mark.upstream_bug(
+    "clear-at-a-prompt-keeps-the-screen-in-the-history",
+    reason="Ghostty at upstream's GHOSTTY_REV erases the history before the screen (`Termio.clearScreen`), and at a "
+    "prompt the erase of the screen moves its rows into the history; Ghostty b3210e27a changes the order",
+)
+@pytest.mark.covers("session.type", "session.text", "config.reload", "behavior:pane.binding-actions")
+def test_clear_screen_at_a_prompt_leaves_no_old_row_and_keeps_the_typed_command(ctl, ui):
+    with configured(ctl, BINDS):
+        sid = assert_ok(ctl.request("session.new", command="bash --noprofile --norc"))["id"]
+        try:
+            ctl.wait_mounted(sid, "left")
+            # a prompt first, then the marks of a shell integration around it
+            ctl.wait_text(sid, r"\$ $|# $|\$$|#$")
+            prompt = r"PS1='\[\e]133;A\a\]marked> \[\e]133;B\a\]'"
+            assert_ok(ctl.request("session.type", sid, text=f"{prompt}\n"))
+            ctl.wait_text(sid, r"(?m)^marked>")
+            assert_ok(ctl.request("session.type", sid, text="seq -f 'old-row-%g' 1 200\n"))
+            ctl.wait_text(sid, r"(?m)^old-row-200\s+marked>")
+            assert_ok(ctl.request("session.type", sid, text="echo half-typed"))
+            ctl.wait_text(sid, "marked> echo half-typed")
+
+            ui.press(CLEAR)
+            _gone(ctl, sid, "old-row")
+            ctl.wait_text(sid, r"(?m)^marked> echo half-typed", all=True)
+            assert_ok(ctl.request("session.type", sid, text="-command\n"))
+            ctl.wait_text(sid, r"(?m)^half-typed-command$", all=True)
+            assert "old-row" not in _text(ctl, sid)
+        finally:
+            ctl.request("session.close", sid)
+
+
 @pytest.mark.covers("session.type", "session.text", "config.reload", "behavior:pane.binding-actions")
 def test_reset_clears_the_terminal_and_keeps_the_program(ctl, ui, cat):
     _line(ctl, cat, "before-reset")
