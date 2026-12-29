@@ -7,7 +7,7 @@
 //! GTK: the extents, the character at a point, and the difference between two texts, where it does not find a scroll as
 //! Ghostty does. The selection is ngterm's own: Ghostty gives GTK none.
 
-use crate::render::{CellWidth, Frame, Row};
+use crate::render::{CellFlags, CellWidth, Frame, Row};
 
 /// The text of one viewport.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
@@ -23,7 +23,8 @@ pub struct AccessibleText {
     pub selection: Option<(TextPosition, TextPosition)>,
 }
 
-/// One row: its text with no line break, blank cells after the last character left out.
+/// One row: its text with no line break, blank cells after the last character left out. A concealed cell (SGR 8) is
+/// blank, as in the window.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct AccessibleRow {
     text: String,
@@ -94,20 +95,20 @@ impl AccessibleText {
 impl AccessibleRow {
     fn new(row: &Row) -> Self {
         let mut built = Self::default();
-        let mut blanks = 0;
+        let mut blanks: usize = 0;
         for (column, cell) in row.cells().iter().enumerate() {
             if matches!(cell.width, CellWidth::SpacerTail | CellWidth::SpacerHead) {
                 continue;
             }
+            let mut width = if cell.width == CellWidth::Wide { 2 } else { 1 };
             let text = row.text(column);
-            if text.is_empty() {
-                blanks += 1;
+            if text.is_empty() || cell.flags.contains(CellFlags::INVISIBLE) {
+                blanks += usize::from(width);
                 continue;
             }
             for _ in 0..std::mem::take(&mut blanks) {
                 built.push(' ', 1);
             }
-            let mut width = if cell.width == CellWidth::Wide { 2 } else { 1 };
             for character in text.chars() {
                 built.push(character, std::mem::take(&mut width));
             }
@@ -287,6 +288,12 @@ mod tests {
     }
 
     #[test]
+    fn a_wide_window_keeps_a_long_run_of_blanks() {
+        let text = Screen::new(400, 1, "a\x1b[1;400Hb").text();
+        assert_eq!(lines(&text), [format!("a{}b", " ".repeat(398))]);
+    }
+
+    #[test]
     fn past_the_text_the_caret_is_at_the_end_of_its_row() {
         let text = Screen::new(10, 3, "hi\r\nabc").text();
         assert_eq!(text.caret, at(1, 3));
@@ -330,6 +337,37 @@ mod tests {
         screen.text();
         screen.write("\x1b[2J\x1b[1;1H2nd");
         assert_eq!(lines(&screen.text()), ["2nd", ""]);
+    }
+
+    // ngterm's own: concealed text
+
+    #[test]
+    fn concealed_characters_are_as_many_blanks_as_their_columns() {
+        let text = Screen::new(20, 1, "a \x1b[8mx日e\u{301}\x1b[0m b\x1b[1;5H").text();
+        assert_eq!(lines(&text), ["a      b"]);
+        assert_eq!(text.rows[0].widths, [1; 8]);
+        assert_eq!(text.caret, at(0, 4), "on the second column of the wide character");
+    }
+
+    #[test]
+    fn concealed_characters_at_the_end_of_a_row_are_not_text() {
+        let text = Screen::new(20, 2, "ab\x1b[8m c日\r\nall").text();
+        assert_eq!(lines(&text), ["ab", ""]);
+        assert_eq!(text.caret, at(1, 0));
+    }
+
+    #[test]
+    fn a_selection_keeps_its_characters_around_concealed_ones() {
+        let screen = Screen::new(20, 1, "a \x1b[8mx日\x1b[0m b \x1b[8mend");
+        for (from, to, ends) in [
+            ((0, 0), (6, 0), Some((at(0, 0), at(0, 7)))),
+            ((3, 0), (6, 0), Some((at(0, 3), at(0, 7)))),
+            ((6, 0), (9, 0), Some((at(0, 6), at(0, 8)))),
+            ((8, 0), (10, 0), None),
+        ] {
+            screen.select(from, to, false);
+            assert_eq!(screen.text().selection, ends, "{from:?} to {to:?}");
+        }
     }
 
     // the `grid:` cases of `offsets.zig` that AccessKit leaves to this module
