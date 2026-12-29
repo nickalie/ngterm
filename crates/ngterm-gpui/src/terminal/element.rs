@@ -27,10 +27,11 @@ use gpui_kit::{
     size,
 };
 use ngterm_core::ghostty_config::PaddingColor;
-use ngterm_term::{CellWidth, Colors, Cursor, CursorStyle, Frame, KittyLayer, Row, Underline};
+use ngterm_term::{AccessibleText, CellWidth, Colors, Cursor, CursorStyle, Frame, KittyLayer, Row, Underline};
 use unicode_properties::{GeneralCategory, UnicodeGeneralCategory};
 use unicode_segmentation::GraphemeCursor;
 
+use super::accessible::TextTree;
 use super::colors::{self, Palette, hsla};
 use super::font::Fonts;
 use super::kitty::Images;
@@ -168,6 +169,16 @@ impl Plan {
             self.origin.y + self.cell_height() * row,
         )
     }
+
+    /// The drawn text for assistive technology; `None` before the pane has a frame.
+    fn text_tree(&self) -> Option<TextTree> {
+        let device = |logical: Pixels| f64::from(f32::from(logical) * self.scale);
+        Some(TextTree {
+            text: AccessibleText::new(self.frame.as_deref()?),
+            origin: (device(self.origin.x), device(self.origin.y)),
+            cell: (f64::from(self.metrics.cell_width), f64::from(self.metrics.cell_height)),
+        })
+    }
 }
 
 impl Element for TerminalElement {
@@ -209,7 +220,13 @@ impl Element for TerminalElement {
         let plan = self
             .view
             .update(cx, |view, cx| view.prepaint(bounds, focused, window, cx));
-        let owner = self.view.read(cx).role() == ViewRole::Owner;
+        let view = self.view.read(cx);
+        view.text_tree.set(
+            plan.as_ref()
+                .filter(|_| view.shows_text() && window.is_a11y_active())
+                .and_then(Plan::text_tree),
+        );
+        let owner = view.role() == ViewRole::Owner;
         let hitbox = owner.then(|| window.insert_hitbox(bounds, HitboxBehavior::Normal));
         (plan, hitbox)
     }

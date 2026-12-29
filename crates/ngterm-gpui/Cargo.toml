@@ -152,6 +152,8 @@ windows-core = { workspace = true, optional = true }
 embed-resource.workspace = true
 
 [dev-dependencies]
+# the terminal's text as a platform adapter reads it (src/terminal/accessible_tests.rs)
+accesskit_consumer.workspace = true
 # the Kitty clipboard tests' OSC 5522 requests and replies (src/terminal/clipboard_tests.rs)
 base64.workspace = true
 ngterm-host = { workspace = true, features = ["fakes"] }

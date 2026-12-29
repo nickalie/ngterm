@@ -59,8 +59,10 @@ CACHED_PROPERTIES = (
 # UIA pattern ids.
 INVOKE_PATTERN = 10000
 SELECTION_ITEM_PATTERN = 10010
+TEXT_PATTERN = 10014
 TOGGLE_PATTERN = 10015
 EXPAND_COLLAPSE_PATTERN = 10005
+TEXT_ENDPOINT_END = 1
 TREE_SCOPE_SUBTREE = 7
 TOGGLE_ON = 1
 EXPAND_COLLAPSE_COLLAPSED = 0
@@ -534,6 +536,21 @@ class UiaDriver(Driver):
         root = element.handle
         inside = [root, *(node for node in self._nodes() if root in node.ancestors())]
         return [text for text in (self._text(self.snapshot(node)) for node in inside) if text]
+
+    def _read_text_area(self, element: Element) -> tuple[str, int, str]:
+        try:
+            unknown = element.handle.element.GetCurrentPattern(TEXT_PATTERN)
+            assert unknown, f"{element} has no text"
+            pattern = unknown.QueryInterface(self.uia.IUIAutomationTextPattern)
+            document, selection = pattern.DocumentRange, pattern.GetSelection()
+            assert selection.Length, f"{element} has no caret"
+            chosen = selection.GetElement(0)
+            # UIA names no active end: the caret is the end of the selection, which has no length without one
+            before = document.Clone()
+            before.MoveEndpointByRange(TEXT_ENDPOINT_END, chosen, TEXT_ENDPOINT_END)
+            return document.GetText(-1), len(before.GetText(-1)), chosen.GetText(-1)
+        except self._com_error as error:
+            raise ReadFailed(f"uia read of {element} failed: {error}") from error
 
     def _set_text(self, element: Element, text: str) -> None:
         # GPUI handles no SetValue action: replace the field's text as a person does, through the keyboard on the

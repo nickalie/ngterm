@@ -76,6 +76,13 @@ pub struct SelectionRange {
     pub rectangle: bool,
 }
 
+/// Whether the selection's `end` comes before its `start` in the text.
+pub(crate) fn is_backward(terminal: &vt::Terminal) -> bool {
+    terminal
+        .selection(vt::PointTag::Screen)
+        .is_some_and(|selection| (selection.end.y, selection.end.x) < (selection.start.y, selection.start.x))
+}
+
 /// How [`Pane::selection_text`] lays the text out.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Hash)]
 pub enum SelectionText {
@@ -204,7 +211,7 @@ impl Pane {
         let changed = change(&mut vt.terminal).map_err(PaneError::terminal)?;
         if changed {
             // VT → capture, the pane's lock order
-            shared.touch_capture();
+            shared.selection_changed(is_backward(&vt.terminal));
         }
         drop(vt);
         if changed {

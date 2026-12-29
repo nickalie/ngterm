@@ -3,10 +3,19 @@
 import ctypes
 import subprocess
 import sys
+from types import SimpleNamespace
 
 import pytest
 from agterm_conformance.drivers import uia
-from agterm_conformance.drivers.base import NAMED_KEYS, PRINTABLE_KEYS, ROLES, Chord, DriverError, Element
+from agterm_conformance.drivers.base import (
+    NAMED_KEYS,
+    PRINTABLE_KEYS,
+    ROLES,
+    Chord,
+    DriverError,
+    Element,
+    TerminalText,
+)
 
 
 def test_lazy_import():
@@ -330,6 +339,40 @@ def test_texts_reads_the_container_and_its_descendants_only_leaving_out_blanks()
         "Disconnected: box.",
         "Retrying.",
     ]
+
+
+class _TextRange:
+    """A UIA text range over `content`, whose unit is a character."""
+
+    def __init__(self, content, start, end):
+        self.content, self.start, self.end = content, start, end
+
+    def Clone(self):  # noqa: N802
+        return _TextRange(self.content, self.start, self.end)
+
+    def MoveEndpointByRange(self, endpoint, other, other_endpoint):  # noqa: N802
+        assert (endpoint, other_endpoint) == (uia.TEXT_ENDPOINT_END, uia.TEXT_ENDPOINT_END)
+        self.end = other.end
+
+    def GetText(self, length):  # noqa: N802
+        assert length == -1
+        return self.content[self.start : self.end]
+
+
+@pytest.mark.parametrize(("chosen", "caret", "selected"), [((6, 6), (1, 2), ""), ((4, 6), (1, 2), "日本")])
+def test_the_terminal_text_is_lines_a_caret_and_the_selected_text(chosen, caret, selected):
+    content = "one\n日本 two\n"
+    pattern = SimpleNamespace(
+        DocumentRange=_TextRange(content, 0, len(content)),
+        GetSelection=lambda: SimpleNamespace(Length=1, GetElement=lambda index: _TextRange(content, *chosen)),
+    )
+    node = SimpleNamespace(GetCurrentPattern=lambda _: SimpleNamespace(QueryInterface=lambda interface: pattern))
+    terminal = Element(None, "text-field", "Terminal", handle=SimpleNamespace(element=node))
+    driver = _bare_driver(
+        uia=SimpleNamespace(IUIAutomationTextPattern=object()), timeout=0.05, _com_error=OSError,
+        _all_elements=lambda: [terminal],
+    )  # fmt: skip
+    assert driver.terminal_text() == TerminalText(["one", "日本 two", ""], caret, selected)
 
 
 class _Element:
