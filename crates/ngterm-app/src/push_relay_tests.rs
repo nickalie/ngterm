@@ -33,12 +33,13 @@ struct Request {
     body: serde_json::Value,
 }
 
-/// A relay on loopback that answers one request with `status` and `body`; its address, and the request.
+/// A relay on loopback that answers one request with `status`, which can bring headers, and `body`; its address, and
+/// the request.
 fn relay(status: &str, body: &str) -> (String, mpsc::Receiver<Request>) {
     let listener = TcpListener::bind("127.0.0.1:0").unwrap();
     let address = format!("http://{}", listener.local_addr().unwrap());
     let answer = format!(
-        "HTTP/1.1 {status}\r\nLocation: {address}/other\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+        "HTTP/1.1 {status}\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
         body.len()
     );
     let (sender, requests) = mpsc::channel();
@@ -59,12 +60,12 @@ fn relay(status: &str, body: &str) -> (String, mpsc::Receiver<Request>) {
         let length = headers
             .iter()
             .find_map(|header| header.strip_prefix("content-length: "))
-            .unwrap();
-        let mut body = vec![0; length.parse().unwrap()];
+            .map_or(0, |length| length.parse().unwrap());
+        let mut body = vec![0; length];
         reader.read_exact(&mut body).unwrap();
-        stream.write_all(answer.as_bytes()).unwrap();
-        let body = serde_json::from_slice(&body).unwrap();
+        let body = serde_json::from_slice(&body).unwrap_or_default();
         let _ = sender.send(Request { line, headers, body });
+        stream.write_all(answer.as_bytes()).unwrap();
     });
     (address, requests)
 }
@@ -90,7 +91,6 @@ fn only_the_words_of_the_relay_end_a_registration() {
         ("403 Forbidden", r#"{"error":"attestation refused"}"#, Answer::Failed),
         ("429 Too Many Requests", r#"{"error":"rate limited"}"#, Answer::Failed),
         ("502 Bad Gateway", "", Answer::Failed),
-        ("307 Temporary Redirect", "", Answer::Failed),
     ];
     for (status, body, expected) in cases {
         let (address, _requests) = relay(status, body);
@@ -99,12 +99,24 @@ fn only_the_words_of_the_relay_end_a_registration() {
 }
 
 #[test]
+fn an_alert_follows_the_relay_to_no_other_host() {
+    let (other, elsewhere) = relay("200 OK", "");
+    let (address, _requests) = relay(&format!("302 Found\r\nLocation: {other}/push"), "");
+    assert_eq!(Relay::new(&address).send(&alert()), Answer::Failed);
+    assert!(elsewhere.try_recv().is_err());
+}
+
+#[test]
 fn a_relay_that_does_not_answer_fails_the_alert() {
     let closed = TcpListener::bind("127.0.0.1:0").unwrap().local_addr().unwrap();
     assert_eq!(Relay::new(&format!("http://{closed}")).send(&alert()), Answer::Failed);
 }
 
-fn core_of(library: WindowLibrary) -> Core {
+/// A host that nobody uses, with a paired phone and the alerts of `start`, and its session, which is blocked now.
+fn blocked_host(start: impl FnOnce(&mut Core)) -> (Core, Uuid) {
+    let library = WindowLibrary::seeded("/");
+    let window = library.active_window_id().unwrap();
+    let session = library.store(window).unwrap().sessions().next().unwrap().id();
     let config = CoreConfig {
         app: AppIdentity::from_recorded("0.1.0", None),
         capabilities: Vec::new(),
@@ -113,7 +125,21 @@ fn core_of(library: WindowLibrary) -> Core {
         library,
         ..CoreState::default()
     };
-    Core::new(config, state)
+    let mut core = Core::new(config, state);
+    core.set_presenter_only();
+    core.hold_questions(HeldQuestions::default(), Box::new(|| true));
+    start(&mut core);
+    let blocked = core.dispatch(&ControlRequest {
+        cmd: Command::Session(SessionCmd::Status),
+        target: Some(session.to_string()),
+        args: Some(Args {
+            status: Some("blocked".to_owned()),
+            ..Args::default()
+        }),
+    });
+    assert!(blocked.ok, "{blocked:?}");
+    let _ = core.commit();
+    (core, session)
 }
 
 #[test]
@@ -133,23 +159,7 @@ fn a_blocked_session_reaches_the_relay_with_the_registration_of_the_paired_phone
         .unwrap();
     let (address, requests) = relay("200 OK", r#"{"sent":true}"#);
 
-    let library = WindowLibrary::seeded("/");
-    let window = library.active_window_id().unwrap();
-    let session = library.store(window).unwrap().sessions().next().unwrap().id();
-    let mut core = core_of(library);
-    core.set_presenter_only();
-    core.hold_questions(HeldQuestions::default(), Box::new(|| true));
-    core.alert_phones(alerts(&address, &env, "studio"));
-    let blocked = core.dispatch(&ControlRequest {
-        cmd: Command::Session(SessionCmd::Status),
-        target: Some(session.to_string()),
-        args: Some(Args {
-            status: Some("blocked".to_owned()),
-            ..Args::default()
-        }),
-    });
-    assert!(blocked.ok, "{blocked:?}");
-    let _ = core.commit();
+    let (mut core, session) = blocked_host(|core| core.alert_phones(alerts(&address, &env, "studio")));
     let (sender, outcomes) = mpsc::channel();
     deliver(core.take_phone_alerts(), move |outcome| sender.send(outcome).unwrap());
     core.record_phone_alert(outcomes.recv_timeout(Duration::from_secs(20)).unwrap());
@@ -163,15 +173,11 @@ fn a_blocked_session_reaches_the_relay_with_the_registration_of_the_paired_phone
     assert_eq!((&sent["session"], &sent["expiresIn"]), (&id, &600.into()));
 }
 
-/// No build of today has an address, so each host starts with nothing that could send.
+/// No build of today has an address, so an alert that is due goes nowhere.
 #[test]
 fn a_host_alerts_only_with_a_relay_address() {
     let home = tempfile::tempdir().unwrap();
     let env = MapEnv::new().with_passwd_home(home.path());
-    let mut core = core_of(WindowLibrary::seeded("/"));
-    install(&mut core, &env, "studio");
-    let _ = core.commit();
-    let jobs = core.take_phone_alerts();
-    assert!(jobs.is_empty());
-    deliver(jobs, |_| panic!("nothing was sent"));
+    let (mut core, _) = blocked_host(|core| install(core, &env, "studio"));
+    assert_eq!(!core.take_phone_alerts().is_empty(), relay_address().is_some());
 }
