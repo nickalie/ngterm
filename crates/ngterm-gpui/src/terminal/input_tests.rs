@@ -556,6 +556,7 @@ struct Fixture<'a> {
     events: Events,
     cx: &'a mut VisualTestContext,
     dir: tempfile::TempDir,
+    _end: super::QuitAtEnd,
 }
 
 impl Fixture<'_> {
@@ -690,6 +691,7 @@ fn fixture_host<'a>(
         live: false,
         font_size: None,
     };
+    let end = super::QuitAtEnd(cx.clone());
     let terminal = cx.new(|cx| Terminal::new(spec, config, spawn, cx));
     let events: Events = Rc::default();
     let seen = Rc::clone(&events);
@@ -708,6 +710,7 @@ fn fixture_host<'a>(
         events,
         cx,
         dir,
+        _end: end,
     };
     fixture.wait_painted("ready");
     fixture
@@ -1466,6 +1469,7 @@ fn a_click_that_gives_the_terminal_the_keyboard_leaves_the_shells_cursor(cx: &mu
     let dir = tempfile::tempdir().unwrap();
     let on = config("cursor-click-to-move = true\n");
     let terminal = new_terminal(cx, "over-menu", &prompt_script("cl=line"), dir.path(), on);
+    let end = super::QuitAtEnd(cx.clone());
     let (root, cx) = cx.add_window_view(|_, cx| OverMenuRow {
         view: cx.new(|cx| TerminalView::new(&terminal, ViewRole::Owner, cx)),
     });
@@ -1479,6 +1483,7 @@ fn a_click_that_gives_the_terminal_the_keyboard_leaves_the_shells_cursor(cx: &mu
         events,
         cx,
         dir,
+        _end: end,
     };
     f.wait_painted("hello");
     f.activate();

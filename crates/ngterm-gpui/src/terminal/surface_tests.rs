@@ -31,6 +31,7 @@ pub(crate) struct Fixture<'a> {
     pub(crate) events: Rc<RefCell<Vec<TerminalEvent>>>,
     pub(crate) cx: &'a mut VisualTestContext,
     _dir: tempfile::TempDir,
+    _end: super::super::QuitAtEnd,
 }
 
 impl<'a> Fixture<'a> {
@@ -60,6 +61,7 @@ impl<'a> Fixture<'a> {
             }
         }
         let spawn: super::super::Spawn = Box::new(move |config: PaneConfig| Pane::spawn(&command, &adapt(config)));
+        let end = super::super::QuitAtEnd(cx.clone());
         // settle the test platform's initial scale before the child can draw a full screen
         let terminal = cx.new(|cx| Terminal::gated(spec, config(extra), Box::new(|| {}), cx));
         let events = Rc::new(RefCell::new(Vec::new()));
@@ -84,6 +86,7 @@ impl<'a> Fixture<'a> {
             events,
             cx,
             _dir: dir,
+            _end: end,
         };
         fixture.wait("ready");
         fixture
