@@ -19,6 +19,14 @@ fn default_handlers_leave_terminal_state_and_queries_usable() {
     terminal.vt_write(b"\x1bcok");
     assert_eq!(terminal.title(), "");
     assert_eq!(terminal.pwd(), "");
+    terminal.set_title("title").unwrap();
+    terminal.set_pwd("file://host/tmp").unwrap();
+    assert_eq!(
+        (terminal.title(), terminal.pwd()),
+        ("title".into(), "file://host/tmp".into())
+    );
+    terminal.set_title("").unwrap();
+    assert_eq!(terminal.title(), "");
     assert_eq!(terminal.active_row(0).unwrap().cells[0].text, "o");
     assert_eq!(
         format!("{:?}", EffectsSlot::new(Box::new(Defaults))),

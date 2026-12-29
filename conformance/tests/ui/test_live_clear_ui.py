@@ -1,7 +1,8 @@
 """A clear of the screen in a Live pane: its rows are gone from the session too, so no reattach shows them again, also
 not from a new session server. A viewer of the session clears it for all its windows. A clear inside a sequence of
 the program waits for its end and keeps its place between the keys. An image goes with its rows. A reset of the
-terminal leaves no row in the session either, also from under a full-screen program."""
+terminal leaves no row in the session either, also from under a full-screen program, and the row of the session keeps
+the title and the folder that its program last reported."""
 
 import base64
 import os
@@ -119,6 +120,62 @@ def test_the_rows_before_a_reset_do_not_return_at_a_reattach(launch, ui_for):
     # the end of the full-screen program brings no row back either
     program.write("\x1b[?1049l\r\n-end")
     ctl.wait_text(sid, r"\A(?![\s\S]*(old-row|full))[\s\S]*-end\s*\Z", all=True)
+
+
+@LIVE
+@pytest.mark.requires("posix-command-line", reason="the program of the session is a POSIX one")
+@pytest.mark.upstream_bug(
+    "live-title-before-a-ris-is-gone-at-a-reattach",
+    reason="zmx takes the title for an attach from its own terminal (`getTitle` in `serializeTerminalState`), which a RIS "
+    "of the program empties (`Terminal.fullReset`), while the Ghostty surface keeps its title",
+)
+@pytest.mark.covers(
+    "field:tree.session.title",
+    "field:tree.session.cwd",
+    "behavior:pane.binding-actions",
+    "behavior:restore.live-session-survives-relaunch",
+)
+def test_a_reset_keeps_the_title_and_the_folder_of_a_row_at_a_relaunch(launch, ui_for):
+    ctl = launch(settings={"restoreMode": "live"})
+    folder = ctl.instance.root / "reported"
+    folder.mkdir()
+    by_the_action, by_the_program, emptied = (RecordingProgram(ctl, None) for _ in range(3))
+    rows = {}
+
+    def shown(sid):
+        row = find_session(ctl.tree(), sid)
+        return row.get("title") or "", row["cwd"]
+
+    def reported(sid, title):
+        ctl.wait_tree(lambda tree: (find_session(tree, sid).get("title") or "") == title)
+
+    with configured(ctl, f"keybind = {CLEAR}=reset\n"):
+        for program, title in ((by_the_program, "program"), (emptied, "emptied"), (by_the_action, "action")):
+            rows[title] = sid = _live_program(ctl, program)
+            program.write(f"\x1b]7;file://localhost{folder}\x07\x1b]2;{title}\x07before")
+            reported(sid, title)
+        ui_for(ctl).press(CLEAR, "a")
+        by_the_action.wait_received(b"a")
+        by_the_program.write("\x1bcafter")
+        emptied.write("\x1bc\x1b]2;\x07after")
+        for title in ("program", "emptied"):
+            ctl.wait_text(rows[title], r"\Aafter\s*\Z")
+        reported(rows["emptied"], "")
+        assert not _session_rows(ctl, rows["action"]).strip()
+        expected = {"program": "program", "emptied": "", "action": "action"}
+        for name, title in expected.items():
+            assert shown(rows[name]) == (title, str(folder)), name
+
+    ctl = launch.relaunch(ctl, user_quit=True)
+    for name, program in (("program", by_the_program), ("emptied", emptied), ("action", by_the_action)):
+        # a row attaches when it shows
+        assert_ok(ctl.request("session.select", rows[name]))
+        ctl.wait_mounted(rows[name], "left")
+        # the snapshot of the attach carries the title ahead of the output after it
+        program.write("-attached")
+        ctl.wait_text(rows[name], r"-attached\s*\Z")
+        reported(rows[name], expected[name])
+        assert shown(rows[name]) == (expected[name], str(folder)), name
 
 
 def _install_another_server(ctl):
