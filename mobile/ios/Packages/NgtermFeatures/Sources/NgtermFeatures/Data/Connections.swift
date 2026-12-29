@@ -36,6 +36,8 @@ public final class Connections {
     public internal(set) var catalogs: [String: CatalogState] = [:]
     // the edited machines whose old connection's catalog events still come, until the core has each edit: how many
     @ObservationIgnored internal var catalogHolds: [String: Int] = [:]
+    /// Where each pairing under way is, by the id its machine gets (``pair(_:)``).
+    public internal(set) var pairings: [String: PairingStep] = [:]
     /// The app each machine runs, by id, as its connection's last listing with a session named it.
     ///
     /// A machine not here runs ngterm or hasn't said. A machine that runs both apps is ngterm's: ``sessionPeers`` names
@@ -126,7 +128,8 @@ public final class Connections {
             .hostKeyChanged(let machineId, _, _),
             .signInRequested(let machineId, _, _),
             .tree(let machineId, _, _),
-            .catalog(let machineId, _):
+            .catalog(let machineId, _),
+            .pairing(let machineId, _):
             machineId
 
         default:
@@ -273,11 +276,13 @@ public final class Connections {
     /// An event about a machine with no record is dropped: it was told before a ``disconnect(machineId:)`` that the
     /// stream delivers after it (a Connected that would show a closed connection, a question about a cancelled
     /// connect). ``connect(_:)`` keeps the record before it calls the core, and a suspend keeps it, so every other
-    /// event finds one.
+    /// event finds one; those of a pairing under way are about a machine that has none yet.
     internal func receive(_ event: MobileEvent) {
         defer { handledEvents += 1 }
-        if let machineId = Self.machineId(of: event), records[machineId] == nil {
-            return
+        if let machineId = Self.machineId(of: event) {
+            guard records[machineId] != nil || pairings[machineId] != nil else {
+                return
+            }
         }
         switch event {
         case .machineState(let machineId, let state):
@@ -303,6 +308,12 @@ public final class Connections {
 
         case .catalog(let machineId, let state):
             receivedCatalog(machineId, state)
+
+        case .pairing(let machineId, let step):
+            // one the stream delivers after its pairing ended is stale
+            if pairings[machineId] != nil {
+                pairings[machineId] = step
+            }
 
         default:
             break
@@ -399,6 +410,13 @@ public final class Connections {
         for sessionId in (attached[machineId] ?? []).sorted() {
             detach(machineId: machineId, sessionId: sessionId)
         }
+    }
+
+    /// Forgets the pairing that made `machineId`, and the question about its host key.
+    internal func endPairing(_ machineId: String) {
+        pairings[machineId] = nil
+        declined.remove(machineId)
+        links[machineId] = nil
     }
 
     private func bump(_ machineId: String) {

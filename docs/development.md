@@ -2019,6 +2019,9 @@ as before, with no error. A Windows origin can't be reached at all yet, as above
 26 and later) over the same Rust core, which Swift reaches through UniFFI. It does what the Android app does (see
 [Android](#android) for the machines, the key and what isn't in v1), with these differences:
 
+- Add machine scans a [pairing code](#phones) with VisionKit's scanner, or takes it from the clipboard
+  (`Pairing/` in its features package). A simulator has no camera, so there the page has no Scan; the UI tests pair on
+  the fake core (`FakePairingWorld`).
 - Its [agent chat view](#agent-chat-view) is the same, in the session's toolbar (Show terminal / Show chat) and its More
   menu (Chat view); the paperclip offers the photo picker and the document picker, and a hardware keyboard sends with
   ⌘Return.

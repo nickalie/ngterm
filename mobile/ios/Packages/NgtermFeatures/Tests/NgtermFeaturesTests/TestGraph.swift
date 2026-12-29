@@ -8,8 +8,9 @@ import NgtermPlatform
 /// stores real ones in a directory of the test's own, the keys made by a ``FakeKeyMaker`` and kept in memory, the
 /// network a ``TestPathSource``, the clock a ``TestClock``, the clipboard a ``MemoryClipboard``, the notifications a
 /// ``RecordingNotices``, the diagnostic log a ``MemoryAppLog`` (``log``), the device's owner a ``FakeDeviceAuth``, an
-/// exported key's clipboard a ``MemoryKeyClipboard``, and the background refresh's core another ``FakeMobileCore``
-/// (``refreshCore``), which keeps the sessions of ``core``. ``remove()`` deletes the directory.
+/// exported key's clipboard a ``MemoryKeyClipboard``, the camera a ``FakeCamera`` with ``TestPairing``'s codes, and the
+/// background refresh's core another ``FakeMobileCore`` (``refreshCore``), which keeps the sessions of ``core``.
+/// ``remove()`` deletes the directory.
 ///
 /// A graph made over another's `directory` reads the files that one wrote, as a process started afresh does.
 @MainActor
@@ -24,6 +25,7 @@ internal final class TestGraph {
     internal let notices = RecordingNotices()
     internal let log = MemoryAppLog()
     internal let auth = FakeDeviceAuth()
+    internal let camera = FakeCamera()
     internal let keyClipboard = MemoryKeyClipboard()
     internal let core: FakeMobileCore
     internal let refreshCore: FakeMobileCore
@@ -66,6 +68,7 @@ internal final class TestGraph {
                 clipboard: keyClipboard,
                 files: KeyExportFiles(directory: Self.staging(in: directory))
             ),
+            pairing: TestPairing.services(camera: camera),
             clock: clock.read,
             log: log,
             logExports: directory.appending(path: "export")

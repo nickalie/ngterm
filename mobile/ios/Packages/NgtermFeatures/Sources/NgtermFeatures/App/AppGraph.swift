@@ -39,6 +39,8 @@ public final class AppGraph {
     public let screenAwake = ScreenAwake()
     /// What exporting a key needs of the platform.
     public let exports: KeyExportServices
+    /// What pairing with a machine needs beside the core.
+    public let pairing: PairingServices
     /// The device's clipboard, which programs write and read.
     public let clipboard: any TerminalClipboard
     /// The programs' clipboard reads waiting for the user.
@@ -96,6 +98,7 @@ public final class AppGraph {
         clipboard: (any TerminalClipboard)? = nil,
         refreshCore: (@MainActor () throws -> any MobileCoreClient)? = nil,
         exports: KeyExportServices? = nil,
+        pairing: PairingServices? = nil,
         clock: @escaping @Sendable () -> Date = { Date() },
         log: (any AppLogProtocol)? = nil,
         logExports: URL = FileManager.default.temporaryDirectory.appending(path: "logs-export"),
@@ -110,6 +113,7 @@ public final class AppGraph {
         self.keys = keys
         self.pins = pins
         self.exports = exports ?? KeyExportServices()
+        self.pairing = pairing ?? PairingServices()
         // a key an earlier run staged for the file screen stays there if that run ended before the screen did
         self.exports.files.discardAll()
         let made = Connections(core: core, clock: clock)

@@ -13,20 +13,10 @@ import SwiftUI
 /// field. While the app isn't in front (the app switcher's snapshot) or the screen is recorded or shared, a plain
 /// cover hides the page and Show goes off.
 internal struct ExportKeyView: View {
-    @Environment(\.scenePhase)
-    private var scenePhase
-    @Environment(\.isSceneCaptured)
-    private var isCaptured
-
     @Bindable internal var model: ExportKeyModel
     internal let key: AppKey
     @State private var isPassphraseShown: Bool
     @State private var isPlacing = false
-
-    // whether the page is hidden: what it shows could be seen where the user doesn't look
-    private var isCovered: Bool {
-        Self.isCovered(phase: scenePhase, captured: isCaptured)
-    }
 
     internal var body: some View {
         let work = model.work
@@ -56,17 +46,13 @@ internal struct ExportKeyView: View {
         .scrollDismissesKeyboard(.interactively)
         .background(Color(uiColor: .systemGroupedBackground))
         .disabled(work.isBusy)
-        .accessibilityHidden(isCovered)
-        .overlay {
-            if isCovered {
-                cover
+        .modifier(
+            SecretCover(identifier: "export-key-cover") { covered in
+                if covered {
+                    isPassphraseShown = false
+                }
             }
-        }
-        .onChange(of: isCovered, initial: true) { _, covered in
-            if covered {
-                isPassphraseShown = false
-            }
-        }
+        )
         .accessibilityIdentifier("export-key-page")
         .navigationTitle(String(localized: "Export private key"))
         .navigationBarTitleDisplayMode(.inline)
@@ -89,29 +75,6 @@ internal struct ExportKeyView: View {
         } onCancellation: {
             model.placingCancelled()
         }
-    }
-
-    // a plain ground over the page; a recording or a shared screen is told why it is blank
-    private var cover: some View {
-        ZStack {
-            Color(uiColor: .systemGroupedBackground)
-                .ignoresSafeArea()
-            if isCaptured {
-                VStack(spacing: Spacing.medium) {
-                    Image(systemName: "eye.slash")
-                        .font(.largeTitle)
-                        .foregroundStyle(.secondary)
-                        .accessibilityHidden(true)
-                    Text("Hidden while the screen is recorded or shared")
-                        .font(Typography.note)
-                        .foregroundStyle(Palette.secondaryText.color)
-                        .multilineTextAlignment(.center)
-                }
-                .frame(maxWidth: Spacing.textWidth)
-                .padding(Spacing.xLarge)
-            }
-        }
-        .accessibilityIdentifier("export-key-cover")
     }
 
     private var isConfirming: Binding<Bool> {
@@ -217,12 +180,6 @@ internal struct ExportKeyView: View {
         self.model = model
         self.key = key
         _isPassphraseShown = State(initialValue: isPassphraseShown)
-    }
-
-    /// Whether the page is hidden in `phase`, `captured` or not: whenever the app isn't in front, and while the screen
-    /// is recorded, mirrored or shared.
-    internal static func isCovered(phase: ScenePhase, captured: Bool) -> Bool {
-        phase != .active || captured
     }
 
     private func actions(_ work: ExportWork) -> some View {

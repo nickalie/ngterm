@@ -180,7 +180,7 @@ internal enum CatalogDriving {
     @MainActor
     internal static func addMachine(_ machine: E2EMachine, in app: XCUIApplication) {
         FakeApp.showMachines(in: app)
-        app.buttons["add-machine"].tap()
+        FakeApp.openMachineForm(in: app)
         E2EMachine.fill("machine-label", with: label, in: app)
         E2EMachine.fill("machine-host", with: machine.host, in: app)
         E2EMachine.fill("machine-port", with: machine.port, in: app)

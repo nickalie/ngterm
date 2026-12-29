@@ -8,7 +8,7 @@ internal struct KeyChoiceLabel: View {
 
     internal var body: some View {
         VStack(alignment: .leading, spacing: Spacing.xxSmall) {
-            Text(key.isImported ? String(localized: "Imported") : String(localized: "Created on this device"))
+            Text(key.origin)
             Text(verbatim: key.fingerprint)
                 .font(Typography.address)
                 .foregroundStyle(Palette.secondaryText.color)

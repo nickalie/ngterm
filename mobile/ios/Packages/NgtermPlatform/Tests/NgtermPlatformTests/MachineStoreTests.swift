@@ -37,6 +37,14 @@ internal struct MachineStoreTests {
         #expect(try directory.names() == [MachineStore.fileName])
     }
 
+    @Test("a machine the core paired with is kept as it came")
+    internal func paired() {
+        #expect(StoredMachine(Self.box.core) == Self.box)
+        var slow = Self.nas
+        slow.connectTimeout = 45
+        #expect(StoredMachine(slow.core) == slow)
+    }
+
     @Test("saving a machine with a known id replaces it in place")
     internal func saveReplaces() throws {
         let directory = try TemporaryDirectory()

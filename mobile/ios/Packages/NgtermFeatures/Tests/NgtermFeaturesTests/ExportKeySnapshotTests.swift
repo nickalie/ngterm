@@ -99,9 +99,9 @@ internal struct ExportKeySnapshotTests {
     @Test("the page is covered whenever the app isn't in front, and while the screen is captured")
     internal func coveredWhen() {
         defer { test.remove() }
-        #expect(!ExportKeyView.isCovered(phase: .active, captured: false))
-        #expect(ExportKeyView.isCovered(phase: .active, captured: true))
-        #expect(ExportKeyView.isCovered(phase: .inactive, captured: false))
-        #expect(ExportKeyView.isCovered(phase: .background, captured: false))
+        #expect(!SecretCover.isCovered(phase: .active, captured: false))
+        #expect(SecretCover.isCovered(phase: .active, captured: true))
+        #expect(SecretCover.isCovered(phase: .inactive, captured: false))
+        #expect(SecretCover.isCovered(phase: .background, captured: false))
     }
 }
