@@ -860,11 +860,11 @@ available (the inactive path). Question 1 of the report asks the user for the de
 **Conformance:** `phone push` on a private state dir; the episode rules as unit tests with a fake clock;
 `since("0.46.0")`.
 
-- [ ] One episode of a session gives one alert. A new alert needs a new question or 10 quiet minutes. No alert goes
+- [x] One episode of a session gives one alert. A new alert needs a new question or 10 quiet minutes. No alert goes
   out while a machine is in use.
-- [ ] The registration book is private, uses a lock, and loses the entry of a removed phone.
-- [ ] Port the relay worker and its tests with its license. Do not deploy it. No key goes into the repository.
-- [ ] Checks: `cargo test` and clippy for `ngterm-core`, `ngterm-app`, `ngterm-ctl`, `ngterm-headless`; new tests for
+- [x] The registration book is private, uses a lock, and loses the entry of a removed phone.
+- [x] Port the relay worker and its tests with its license. Do not deploy it. No key goes into the repository.
+- [x] Checks: `cargo test` and clippy for `ngterm-core`, `ngterm-app`, `ngterm-ctl`, `ngterm-headless`; new tests for
   the new code, with the Swift cases named above; the Windows and macOS jobs of CI for the code that is different on
   these OSes.
 

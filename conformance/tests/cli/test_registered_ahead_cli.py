@@ -1,7 +1,6 @@
-"""The v0.46 and v0.47 commands in the CLI of a build below 0.46.0: the help lists each one, and a local subcommand
-without its feature says that the build does not have it. The module skips on a build at that level (the reference too),
-because the since-marked tests hold the commands there (test_v047_cli.py). The task that raises the level of the build
-removes the module."""
+"""The v0.46 and v0.47 commands in the CLI of a build below 0.46.0: the help lists each one. The module skips on a
+build at that level (the reference too), because the since-marked tests hold the commands there (test_v047_cli.py).
+The task that raises the level of the build removes the module."""
 
 import re
 
@@ -56,13 +55,3 @@ def test_help_lists_the_v047_subcommands_and_options(cli):
         text = cli.local(*words, "--help").stdout
         for option in options:
             assert re.search(rf"^  {re.escape(option)}\s", text, re.MULTILINE), text
-
-
-@pytest.mark.parametrize(
-    "argv", [pytest.param(["phone", "push", "--key", "ssh-ed25519 AAAA"], id="phone-push")]
-)
-def test_a_local_subcommand_without_its_feature_says_that_the_build_lacks_it(cli, argv):
-    """Local-only: nothing is connected to."""
-    result = cli.local(*argv, input="")
-    error = f"Error: {argv[0]} {argv[1]} is not supported by this build\n"
-    assert (result.returncode, result.stdout, result.stderr) == (1, "", error), result.argv

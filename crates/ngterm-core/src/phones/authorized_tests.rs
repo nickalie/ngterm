@@ -7,13 +7,21 @@ use uuid::Uuid;
 use super::*;
 use crate::phones::invite::{Seed, tests::PUBLIC_KEY};
 
-pub(in crate::phones) const BLOB1: &str = "AAAAE2VjZHNhLXNoYTItbmlzdHAyNTYAAAAIbmlzdHAyNTYAAABBBB0YWn5nI3/jcOIN+av2gXa399urzWd1fBZRbanwNs2n2UVPMidCTr3W5gIQZZTSQXcqNM7FLTukswiL2udTvGI=";
-pub(in crate::phones) const BLOB2: &str = "AAAAE2VjZHNhLXNoYTItbmlzdHAyNTYAAAAIbmlzdHAyNTYAAABBBM5WeA4dtj5H4TbeSx+FRmhKUls9WK/PlvaiY8nGm3v48YqWoCW3ObHMW+/kQ2VYQT5aSH0epkUm2DkjKLIhEFQ=";
+pub(crate) const BLOB1: &str = "AAAAE2VjZHNhLXNoYTItbmlzdHAyNTYAAAAIbmlzdHAyNTYAAABBBB0YWn5nI3/jcOIN+av2gXa399urzWd1fBZRbanwNs2n2UVPMidCTr3W5gIQZZTSQXcqNM7FLTukswiL2udTvGI=";
+pub(crate) const BLOB2: &str = "AAAAE2VjZHNhLXNoYTItbmlzdHAyNTYAAAAIbmlzdHAyNTYAAABBBM5WeA4dtj5H4TbeSx+FRmhKUls9WK/PlvaiY8nGm3v48YqWoCW3ObHMW+/kQ2VYQT5aSH0epkUm2DkjKLIhEFQ=";
 pub(in crate::phones) const ED25519_BLOB: &str = "AAAAC3NzaC1lZDI1NTE5AAAAIMHCtnLre6AZ/zDNVPpJEoGvjh0pksTSeh0RvKT546El";
 const OPTIONS: &str = r#"restrict,pty,port-forwarding,permitopen="localhost:*",permitopen="127.0.0.1:*",permitopen="[::1]:*",permitlisten="localhost:*",permitlisten="127.0.0.1:*",permitlisten="[::1]:*""#;
 const DAY: i64 = 1_796_131_200;
 const REDEEMER: &str = "/opt/ngterm/bin/ngtermctl";
 const FOREIGN_ID: &str = "11111111-2222-3333-4444-555555555555";
+
+/// Installs the key `blob` in the file of `phones`, as a pairing does, and returns the phone's id.
+pub(crate) fn pair(phones: &AuthorizedPhones, blob: &str, name: &str) -> Uuid {
+    let invite = invite(DAY + 300);
+    phones.add_invite(&invite, REDEEMER, false, DAY).unwrap();
+    let digits = || "482913".to_owned();
+    added(phones.redeem(invite.id, &key(blob), name, || DAY, digits).unwrap()).id
+}
 
 struct Home {
     #[cfg_attr(windows, expect(dead_code, reason = "keeps the directory until the test ends"))]
@@ -74,7 +82,7 @@ impl Home {
     }
 }
 
-fn key(blob: &str) -> PhoneKey {
+pub(crate) fn key(blob: &str) -> PhoneKey {
     let kind = if blob == ED25519_BLOB {
         "ssh-ed25519"
     } else {

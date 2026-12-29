@@ -7,8 +7,13 @@ mod redeem;
 
 pub(crate) use pair::on_interrupt;
 
-use ngterm_core::paths::ProcessEnv;
-use ngterm_core::phones::{AuthorizedPhone, AuthorizedPhones, HostIdentity, PhoneKey, Upgrade as Upgraded, parse_id};
+use std::io::Read as _;
+
+use ngterm_core::paths::{self, ProcessEnv};
+use ngterm_core::phones::push::relay_address;
+use ngterm_core::phones::{
+    AuthorizedPhone, AuthorizedPhones, HostIdentity, PhoneKey, PushBook, Upgrade as Upgraded, parse_id,
+};
 use serde_json::{Value, json};
 
 use crate::Failure;
@@ -52,12 +57,19 @@ impl Phone {
         match &self.command {
             PhoneCommand::Pair(pair) => pair.execute(identity, phones),
             PhoneCommand::Redeem(redeem) => redeem.execute(&phones),
-            PhoneCommand::List(list) => list.lines(&phones).map(print),
+            PhoneCommand::List(list) => list.lines(&phones, alert_book().as_ref()).map(print),
             PhoneCommand::Remove(remove) => remove.lines(&phones).map(print),
-            PhoneCommand::Push(_) => Err(Failure::Local("phone push is not supported by this build".to_owned())),
+            PhoneCommand::Push(push) => push
+                .line(&phones, alert_book().as_ref(), std::io::stdin())
+                .map(|line| print(vec![line])),
             PhoneCommand::Upgrade(upgrade) => upgrade.line(&phones).map(|line| print(vec![line])),
         }
     }
+}
+
+/// The registrations of the phones; `None` in a build that sends no alerts.
+fn alert_book() -> Option<PushBook> {
+    relay_address().map(|_| PushBook::new(&paths::state_dir(&ProcessEnv)))
 }
 
 /// Prints each line at once, since a phone reads them as they come; a reader that is gone is no failure.
@@ -87,20 +99,11 @@ pub struct List {
 }
 
 impl List {
-    fn lines(&self, phones: &AuthorizedPhones) -> Result<Vec<String>, Failure> {
-        let phones = phones.list().map_err(local)?;
+    fn lines(&self, phones: &AuthorizedPhones, book: Option<&PushBook>) -> Result<Vec<String>, Failure> {
         if self.json {
-            let objects: Vec<Value> = phones
-                .iter()
-                .map(|phone| {
-                    let mut object = object(phone);
-                    // no phone can file a push registration with this build
-                    object["push"] = false.into();
-                    object
-                })
-                .collect();
-            return Ok(vec![Value::from(objects).to_string()]);
+            return Ok(vec![Self::json(phones, book)?.to_string()]);
         }
+        let phones = phones.list().map_err(local)?;
         if phones.is_empty() {
             return Ok(vec!["no phones".to_owned()]);
         }
@@ -108,6 +111,25 @@ impl List {
             .iter()
             .map(|phone| format!("{}  paired {}  {}", phone.name, phone.paired, phone.id))
             .collect())
+    }
+
+    fn json(phones: &AuthorizedPhones, book: Option<&PushBook>) -> Result<Value, Failure> {
+        let registered = book
+            .map(PushBook::entries)
+            .transpose()
+            .map_err(local)?
+            .unwrap_or_default();
+        let keys = phones.keys().map_err(local)?;
+        let alerted = |id| {
+            keys.iter()
+                .any(|(phone, key)| *phone == id && registered.contains_key(key))
+        };
+        let objects = phones.list().map_err(local)?.into_iter().map(|phone| {
+            let mut object = object(&phone);
+            object["push"] = alerted(phone.id).into();
+            object
+        });
+        Ok(objects.collect())
     }
 }
 
@@ -165,16 +187,48 @@ impl Remove {
                   so this host can alert that phone when a session waits on you; filing is refused for a key that is \
                   not a paired phone's. --clear drops the key's registration."
 )]
-#[expect(
-    dead_code,
-    reason = "the options parse, and the push book that reads them is not built yet"
-)]
 pub struct Push {
     #[arg(long, help = "The phone's public key line.")]
     key: String,
 
     #[arg(long, help = "Drop the phone's registration instead of filing one.")]
     clear: bool,
+}
+
+impl Push {
+    fn line(
+        &self,
+        phones: &AuthorizedPhones,
+        book: Option<&PushBook>,
+        input: impl std::io::Read,
+    ) -> Result<String, Failure> {
+        let book = book.ok_or_else(|| Failure::Local("phone alerts are not available in this build".to_owned()))?;
+        let key = PhoneKey::parse(&self.key).map_err(local)?;
+        if self.clear {
+            book.clear(&key.base64(), None).map_err(local)?;
+        } else {
+            let registration = read_registration(input)?;
+            book.set(registration.trim(), &key, phones).map_err(local)?;
+        }
+        Ok(json!({"push": !self.clear}).to_string())
+    }
+}
+
+/// The most bytes of the input of `phone push`.
+const PUSH_INPUT_LIMIT: u64 = 4096;
+
+fn read_registration(input: impl std::io::Read) -> Result<String, Failure> {
+    let mut bytes = Vec::new();
+    input
+        .take(PUSH_INPUT_LIMIT + 1)
+        .read_to_end(&mut bytes)
+        .map_err(local)?;
+    if bytes.len() as u64 > PUSH_INPUT_LIMIT {
+        return Err(Failure::Local(format!(
+            "the registration is over {PUSH_INPUT_LIMIT} bytes"
+        )));
+    }
+    Ok(String::from_utf8_lossy(&bytes).into_owned())
 }
 
 /// `ngtermctl phone upgrade`, hidden.

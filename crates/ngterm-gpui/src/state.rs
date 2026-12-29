@@ -289,6 +289,12 @@ enum Landing {
     Skip,
 }
 
+#[derive(Default)]
+struct HeldChecks {
+    sweep: bool,
+    alert_retry: bool,
+}
+
 /// What the main loop owns.
 pub struct AppState {
     pub core: Core,
@@ -305,7 +311,8 @@ pub struct AppState {
     heartbeats: Heartbeats,
     /// The remote tick (the attached rows' clients, reconnects and attaches) is armed on the loop.
     remote_tick_armed: bool,
-    held_sweep_armed: bool,
+    /// Which checks of the held questions are armed on the loop.
+    held_checks: HeldChecks,
     /// Panes the core seeded at their ask, waiting for the frontend to hand them the seed.
     seeded: Vec<PaneSpawn>,
     /// Trusted OSC7 directories by live pane token, including local scratch terminals.
@@ -373,7 +380,7 @@ impl AppState {
             frontend: FrontendWork::default(),
             heartbeats: Heartbeats::default(),
             remote_tick_armed: false,
-            held_sweep_armed: false,
+            held_checks: HeldChecks::default(),
             seeded: Vec::new(),
             link_directories: std::collections::HashMap::new(),
             #[cfg(test)]
@@ -612,6 +619,7 @@ impl AppState {
         self.arm_interaction_expiries();
         self.arm_remote_tick();
         self.arm_held_sweep();
+        self.send_phone_alerts();
     }
 
     /// Hands the frontend the status sounds and the banners the core queued; a batch posting banners sounds the
@@ -665,7 +673,7 @@ impl AppState {
 
     /// Arms the next check of the questions held for the phones while one is held (upstream's `startHeldSweep`).
     fn arm_held_sweep(&mut self) {
-        if self.held_sweep_armed {
+        if self.held_checks.sweep {
             return;
         }
         let Some(delay) = self.core.held_question_wake() else {
@@ -675,14 +683,40 @@ impl AppState {
             return;
         };
         let task = Box::new(|state: &mut Self| {
-            state.held_sweep_armed = false;
+            state.held_checks.sweep = false;
             if state.quitting {
                 return;
             }
             state.core.sweep_held_questions();
             state.settle();
         });
-        self.held_sweep_armed = main_loop.post_after(delay, task).is_ok();
+        self.held_checks.sweep = main_loop.post_after(delay, task).is_ok();
+    }
+
+    /// Sends the phone alerts that are due, and arms the next try of those that wait for the user to leave.
+    fn send_phone_alerts(&mut self) {
+        let poster = self.poster.clone();
+        ngterm_app::push_relay::deliver(self.core.take_phone_alerts(), move |outcome| {
+            post(&poster, move |state: &mut Self| state.core.record_phone_alert(outcome));
+        });
+        if self.held_checks.alert_retry {
+            return;
+        }
+        let Some(delay) = self.core.phone_alert_wake() else {
+            return;
+        };
+        let Some(main_loop) = self.poster.upgrade() else {
+            return;
+        };
+        let task = Box::new(|state: &mut Self| {
+            state.held_checks.alert_retry = false;
+            if state.quitting {
+                return;
+            }
+            state.core.retry_phone_alerts();
+            state.settle();
+        });
+        self.held_checks.alert_retry = main_loop.post_after(delay, task).is_ok();
     }
 
     /// The network came back or the machine woke ([`crate::remote::observe_links`]): every waiting remote pane and

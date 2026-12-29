@@ -204,6 +204,8 @@ pub struct Core {
     pub(crate) activity: Option<Rc<dyn ngterm_host::ActivitySource>>,
     /// The agents' questions held for the phones ([`commands::question`]).
     pub(crate) questions: Option<commands::question::Holding>,
+    /// The alerts to the paired phones ([`commands::phone_alerts`]).
+    pub(crate) phone_push: Option<crate::phones::PhonePush>,
 }
 
 /// The `tree` result: `{"tree": {...}}`.
@@ -309,6 +311,7 @@ impl Core {
             progress: commands::progress::ProgressRuntime::default(),
             activity: None,
             questions: None,
+            phone_push: None,
         };
         core.arm_restored_leads();
         core.sync_session_naming();
@@ -697,6 +700,7 @@ impl Core {
         self.sync_replica_overlays();
         self.sync_modals();
         self.settle_held_questions();
+        self.settle_phone_alerts();
         self.sync_pages();
         self.sync_replica_pages();
         self.end_presentations();

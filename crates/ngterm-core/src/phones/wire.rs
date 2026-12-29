@@ -59,10 +59,16 @@ impl PhoneKey {
         &self.blob
     }
 
+    /// The key alone, as its `authorized_keys` line has it.
+    #[must_use]
+    pub fn base64(&self) -> String {
+        STANDARD.encode(&self.blob)
+    }
+
     /// `TYPE BASE64`, encoded again, so nothing of the text a phone sent reaches the file but its decoded bytes.
     #[must_use]
     pub fn line(&self) -> String {
-        format!("{} {}", self.kind, STANDARD.encode(&self.blob))
+        format!("{} {}", self.kind, self.base64())
     }
 }
 

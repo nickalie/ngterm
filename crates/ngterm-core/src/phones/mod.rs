@@ -1,8 +1,8 @@
 //! The phones that may reach this host over ssh (upstream's `AuthorizedPhones`, `PairingInvite`, `PairingCode`,
 //! `PairingSshd` and `HostIdentity`): the keys ngterm installs in the `authorized_keys` file sshd reads
 //! ([`authorized`]), the throwaway login that installs one ([`invite`]), the code a phone scans ([`code`]), the sshd
-//! the user picked ([`sshd`]), what this host's sshd says about itself ([`host_identity`]) and what Settings > Phones
-//! does with them ([`desk`]).
+//! the user picked ([`sshd`]), what this host's sshd says about itself ([`host_identity`]), what Settings > Phones
+//! does with them ([`desk`]), and the alerts that a waiting session sends to them ([`push`], [`push_book`]).
 //!
 //! Beyond upstream, whose phones have P-256 keys alone, a phone's key is ed25519 too, the type ngterm's apps make.
 
@@ -13,6 +13,8 @@ pub mod host_identity;
 pub mod invite;
 mod keys_file;
 mod lines;
+pub mod push;
+pub mod push_book;
 pub mod sshd;
 mod wire;
 
@@ -22,6 +24,8 @@ pub use desk::PhoneDesk;
 pub use host_identity::HostIdentity;
 pub use invite::{Invitation, PairingInvite, Redemption};
 pub use lines::{AuthorizedPhone, PendingPhone};
+pub use push::PhonePush;
+pub use push_book::PushBook;
 pub use sshd::PairingSshd;
 pub use wire::{KeyRefusal, PhoneKey};
 

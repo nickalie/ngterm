@@ -466,6 +466,8 @@ fn launch_core(identity: AppIdentity, resources: Option<&Path>, poster: &Poster,
     core.set_hud_body_dir(paths::hud_body_dir(&ProcessEnv));
     core.set_activity_source(crate::host_activity::source());
     ngterm_app::held_questions::install(&mut core, &ProcessEnv);
+    let host_name = ngterm_core::update_host_name(ngterm_term::pwd::local_hostname());
+    ngterm_app::push_relay::install(&mut core, &ProcessEnv, &host_name);
     core.set_cell_estimator(crate::hud::cell_estimator(Arc::clone(cx.text_system())));
     core
 }

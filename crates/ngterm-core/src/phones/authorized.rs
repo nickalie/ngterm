@@ -112,6 +112,15 @@ impl AuthorizedPhones {
         Ok(self.lines()?.phones())
     }
 
+    /// The key of each phone ngterm installed, in base64, by the phone's id.
+    ///
+    /// # Errors
+    ///
+    /// The file cannot be read, or belongs to another user.
+    pub fn keys(&self) -> Result<Vec<(Uuid, String)>, Failure> {
+        Ok(self.lines()?.phone_keys())
+    }
+
     /// Whether `file` holds a phone ngterm installed; a file that cannot be read holds none.
     #[must_use]
     pub fn any_paired(file: PathBuf) -> bool {
@@ -371,4 +380,4 @@ pub fn random_digits() -> String {
 
 #[cfg(test)]
 #[path = "authorized_tests.rs"]
-pub(super) mod tests;
+pub(crate) mod tests;

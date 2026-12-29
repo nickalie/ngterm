@@ -29,6 +29,7 @@ pub(crate) mod overlay;
 pub(crate) mod overlay_page;
 pub(crate) mod overlay_text;
 pub(crate) mod panes;
+pub(crate) mod phone_alerts;
 pub(crate) mod pick;
 pub(crate) mod process;
 pub(crate) mod progress;

@@ -61,6 +61,17 @@ def test_list_shows_only_the_phones_that_ngterm_added(files):
     assert phones == [{"id": ID.lower(), "name": "Pocket", "paired": "2026-12-01", "push": False}]
 
 
+@pytest.mark.covers("cli:phone push", "cli:phone list")
+@pytest.mark.since("0.46.0")
+@pytest.mark.parametrize("options", [(), ("--clear",)], ids=["file", "clear"])
+def test_push_in_a_build_without_a_relay_says_that_alerts_are_not_available(files, options):
+    files.write(_line("Pocket"))
+    refusal = "Error: phone alerts are not available in this build\n"
+    assert _outcome(files.phone("push", "--key", KEY, *options, input="reg_1\n")) == (1, "", refusal)
+    assert files.keys.read_bytes() == _line("Pocket")
+    assert [phone["push"] for phone in files.phone("list", "--json").json()] == [False]
+
+
 @pytest.mark.covers("cli:phone remove")
 @pytest.mark.since("0.46.0")
 def test_remove_takes_one_line_and_keeps_every_other_byte(files):
@@ -297,6 +308,9 @@ def test_redeem_refuses_a_request_that_no_code_gave(files, input, error):
 
 test_list_shows_only_the_phones_that_ngterm_added_below_the_level = ported_ahead(
     test_list_shows_only_the_phones_that_ngterm_added
+)
+test_push_in_a_build_without_a_relay_says_that_alerts_are_not_available_below_the_level = ported_ahead(
+    test_push_in_a_build_without_a_relay_says_that_alerts_are_not_available
 )
 test_remove_takes_one_line_and_keeps_every_other_byte_below_the_level = ported_ahead(
     test_remove_takes_one_line_and_keeps_every_other_byte

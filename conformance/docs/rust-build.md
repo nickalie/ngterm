@@ -1008,8 +1008,8 @@ it no longer does:
 | `keymap.conf`: outside single quotes a backslash escapes the next character, so an escaped space keeps a `#` after it (#1163) | the same rule on every OS, so a Windows path that ends in `\` before a comment keeps the comment: `C:\dir\ # x` is the shell text `C:\dir\ # x`. Write `C:\dir\\ # x` (the shell gets `C:\dir\\`), `C:\dir # x`, or the comment on its own line (`ngterm-core`'s `keymap/parse/lines.rs`) |
 
 Texts with no upstream counterpart, each the build's own: `live.reset is not supported on this platform` (above),
-`phone push is not supported by this build` (until the feature
-lands; `test_registered_ahead_cli.py` asserts it), and on Windows an HTML page's refusal without the WebView2 Runtime,
+`phone alerts are not available in this build` (`phone push` in a build with no push relay address, which is each build of
+today; `test_phone_cli.py` asserts it), and on Windows an HTML page's refusal without the WebView2 Runtime,
 `the Microsoft Edge WebView2 Runtime is not installed; get it from <link>` (`ngterm-gpui`'s
 `html_overlay/webview2/runtime.rs`). No suite test asserts the other two.
 

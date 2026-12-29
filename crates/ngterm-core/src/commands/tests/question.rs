@@ -25,14 +25,14 @@ use crate::remote::frames::MAX_FRAME_BYTES;
 use crate::remote::hub::{HELD_QUESTION_KIND, SUPPORTED_KINDS, VIEW_REPORT_KIND};
 
 /// A host with a paired phone and nobody at the machine, so it holds each question.
-struct Host {
-    live: Live,
-    activity: Rc<FakeActivity>,
-    paired: Rc<Cell<bool>>,
-    now: Rc<Cell<SystemTime>>,
+pub(super) struct Host {
+    pub(super) live: Live,
+    pub(super) activity: Rc<FakeActivity>,
+    pub(super) paired: Rc<Cell<bool>>,
+    pub(super) now: Rc<Cell<SystemTime>>,
 }
 
-fn away() -> HostActivity {
+pub(super) fn away() -> HostActivity {
     HostActivity {
         locked: true,
         ..HostActivity::default()
@@ -40,12 +40,12 @@ fn away() -> HostActivity {
 }
 
 impl Host {
-    fn desktop() -> Self {
+    pub(super) fn desktop() -> Self {
         Self::over(origin(0))
     }
 
     /// `ngterm-headless`: its own terminal is the one client of the pane's live session.
-    fn headless() -> Self {
+    pub(super) fn headless() -> Self {
         let host = Self::over(headless());
         host.attached(Some(1));
         host
@@ -72,13 +72,13 @@ impl Host {
     }
 
     /// The clients that the live session of the pane has.
-    fn attached(&self, clients: Option<u32>) {
+    pub(super) fn attached(&self, clients: Option<u32>) {
         let name = daemon_name(self.live.left);
         self.live.host.insert(name.clone(), "");
         self.live.host.set_record(&name, clients, Some(7), None);
     }
 
-    fn ask(&mut self, edit: impl FnOnce(&mut Args)) -> Response {
+    pub(super) fn ask(&mut self, edit: impl FnOnce(&mut Args)) -> Response {
         let (session, pane) = (self.live.session, self.live.left);
         let response = self.live.fixture.send(
             Command::Ask(AskCmd::Agent),
@@ -97,7 +97,7 @@ impl Host {
     }
 
     /// The id and the token of a question that this host holds.
-    fn hold(&mut self) -> (String, String) {
+    pub(super) fn hold(&mut self) -> (String, String) {
         let response = self.ask(|_| {});
         assert!(response.ok, "{response:?}");
         let result = response.result.unwrap();
@@ -105,7 +105,7 @@ impl Host {
         (text("id"), text("token"))
     }
 
-    fn question(&mut self, cmd: QuestionCmd, edit: impl FnOnce(&mut Args)) -> Response {
+    pub(super) fn question(&mut self, cmd: QuestionCmd, edit: impl FnOnce(&mut Args)) -> Response {
         let pane = self.live.left;
         let response = self.live.fixture.send(
             Command::Question(cmd),
@@ -119,26 +119,26 @@ impl Host {
         response
     }
 
-    fn presence(&mut self, close: bool) -> Response {
+    pub(super) fn presence(&mut self, close: bool) -> Response {
         self.question(QuestionCmd::Presence, |a| {
             a.viewer = Some("phone".to_owned());
             a.close = close.then_some(true);
         })
     }
 
-    fn session(&mut self, cmd: SessionCmd, edit: impl FnOnce(&mut Args)) {
+    pub(super) fn session(&mut self, cmd: SessionCmd, edit: impl FnOnce(&mut Args)) {
         let target = wire(self.live.session);
         let response = self.live.fixture.session(cmd, Some(&target), args(edit));
         assert!(response.ok, "{response:?}");
         self.commit();
     }
 
-    fn sweep(&mut self) {
+    pub(super) fn sweep(&mut self) {
         self.live.fixture.core.sweep_held_questions();
         self.commit();
     }
 
-    fn commit(&mut self) {
+    pub(super) fn commit(&mut self) {
         let _ = self.live.fixture.core.commit();
     }
 
@@ -151,11 +151,11 @@ impl Host {
         held.catalog_question(self.live.session).map(|question| question.ask.id)
     }
 
-    fn viewer(&mut self, kinds: &[&str]) -> (u64, Viewer) {
+    pub(super) fn viewer(&mut self, kinds: &[&str]) -> (u64, Viewer) {
         subscribe_listing(&mut self.live.fixture.core, self.live.session, "mirror", kinds)
     }
 
-    fn line(&mut self, serial: u64, viewer: &Viewer, body: &Value) {
+    pub(super) fn line(&mut self, serial: u64, viewer: &Viewer, body: &Value) {
         let line = frame(viewer, body);
         self.live.fixture.core.presentation_line(serial, &line);
         self.commit();
@@ -178,7 +178,7 @@ fn choice(id: &str) -> AskChoice {
     }
 }
 
-fn send_first(a: &mut Args) {
+pub(super) fn send_first(a: &mut Args) {
     a.button = Some("send".to_owned());
     a.selected = Some(vec!["0".to_owned()]);
 }
