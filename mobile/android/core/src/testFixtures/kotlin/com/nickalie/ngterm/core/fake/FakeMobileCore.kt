@@ -15,10 +15,10 @@ import com.nickalie.ngterm.core.ffi.MobileCoreInterface
 import com.nickalie.ngterm.core.ffi.MobileEvent
 import com.nickalie.ngterm.core.ffi.MobileException
 import com.nickalie.ngterm.core.ffi.NoHandle
-import com.nickalie.ngterm.core.ffi.Pane
 import com.nickalie.ngterm.core.ffi.PairingOutcome
 import com.nickalie.ngterm.core.ffi.PairingRequest
 import com.nickalie.ngterm.core.ffi.PairingStep
+import com.nickalie.ngterm.core.ffi.Pane
 import com.nickalie.ngterm.core.ffi.PaneRef
 import com.nickalie.ngterm.core.ffi.PaneSize
 import com.nickalie.ngterm.core.ffi.PeerCapabilities
