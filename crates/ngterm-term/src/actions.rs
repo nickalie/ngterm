@@ -249,7 +249,7 @@ mod tests {
         // the SGR ended first, then the clear, then the rest of the output at the cursor
         wait_line(&pane, 0, "twoafter");
         assert!(!lock(&pane.shared().vt).pending_clear);
-        let red = pane.frame().frame.rows[0].cells()[3].foreground;
+        let red = pane.fresh_frame().rows[0].cells()[3].foreground;
         assert!(red.is_some(), "the program's SGR 31 was applied whole");
     }
 
@@ -307,7 +307,7 @@ mod tests {
             pane.format(FormatRegion::Selection, TextFormat::Plain, true).as_deref(),
             Some("4\n5")
         );
-        assert_eq!(pane.frame().frame.lines()[0], "3", "the viewport did not move");
+        assert_eq!(pane.fresh_frame().lines()[0], "3", "the viewport did not move");
     }
 
     #[test]
@@ -323,12 +323,12 @@ mod tests {
         pane.write(b"\n").unwrap();
         // the clear reached its ground point on the alternate screen: nothing was cleared, and nothing waits
         wait_line(&pane, 2, "screen");
-        assert_eq!(pane.frame().frame.lines(), ["", "   alt", "screen", ""]);
+        assert_eq!(pane.fresh_frame().lines(), ["", "   alt", "screen", ""]);
         assert_eq!(lock(&pane.shared().vt).terminal.cursor(), (6, 2));
         assert!(!lock(&pane.shared().vt).pending_clear);
         pane.write(b"\n").unwrap();
         wait_line(&pane, 1, "two!");
-        assert_eq!(pane.frame().frame.lines()[0], "one");
+        assert_eq!(pane.fresh_frame().lines()[0], "one");
         assert!(!lock(&pane.shared().vt).pending_clear);
     }
 
@@ -344,7 +344,7 @@ mod tests {
             assert!(Instant::now() < deadline, "the scrollback stayed");
             std::thread::sleep(Duration::from_millis(5));
         }
-        assert_eq!(pane.frame().frame.lines(), ["top", "9", "10", ""]);
+        assert_eq!(pane.fresh_frame().lines(), ["top", "9", "10", ""]);
     }
 
     #[test]
@@ -377,7 +377,7 @@ mod tests {
         pane.select_all().unwrap();
         assert!(pane.format(FormatRegion::Selection, TextFormat::Plain, true).is_some());
         pane.reset();
-        let frame = pane.frame().frame;
+        let frame = pane.fresh_frame();
         assert!(frame.lines().iter().all(String::is_empty));
         assert!(frame.cursor.visible);
         assert_eq!(pane.format(FormatRegion::History, TextFormat::Plain, true), None);

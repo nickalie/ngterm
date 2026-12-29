@@ -1168,7 +1168,7 @@ fn a_pane_of_a_server_that_does_not_clear_the_screen_clears_its_own() {
     let pane = crate::Pane::attach_live(Ok(server.prepared()), &crate::PaneConfig::new(SIZE)).unwrap();
     wait_screen(&pane, "last");
     assert!(pane.clear_screen());
-    let lines = pane.frame().frame.lines();
+    let lines = pane.fresh_frame().lines();
     assert!(!lines.iter().any(|line| line.contains("old")), "{lines:?}");
 }
 
@@ -1178,6 +1178,6 @@ fn a_pane_of_a_server_that_does_not_clear_the_screen_resets_its_own() {
     let pane = crate::Pane::attach_live(Ok(server.prepared()), &crate::PaneConfig::new(SIZE)).unwrap();
     wait_screen(&pane, "last");
     pane.reset();
-    let lines = pane.frame().frame.lines();
+    let lines = pane.fresh_frame().lines();
     assert!(lines.iter().all(String::is_empty), "{lines:?}");
 }
