@@ -39,12 +39,19 @@ public final class AttachedSessions {
     // the stream's word wins once it has said one, a clear included; the listing's stands in until then
     private static func status(stream: LiveSession, listing: RemoteSession?) -> AgentStatus? {
         if stream.isStatusSaid {
-            return stream.status.map { AgentStatus(text: $0.status, color: $0.color, shape: $0.shape) }
+            return stream.status.map { status in
+                AgentStatus(text: status.status, color: status.color, shape: status.shape, blinks: status.blink)
+            }
         }
         guard let listing, let status = listing.status.flatMap(unlessBlank) else {
             return nil
         }
-        return AgentStatus(text: status, color: listing.statusColor, shape: listing.statusShape)
+        return AgentStatus(
+            text: status,
+            color: listing.statusColor,
+            shape: listing.statusShape,
+            blinks: listing.statusBlink == true
+        )
     }
 
     private static func unlessBlank(_ text: String) -> String? {

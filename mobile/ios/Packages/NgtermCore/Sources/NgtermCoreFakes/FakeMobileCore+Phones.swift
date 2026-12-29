@@ -44,7 +44,7 @@
             try record("useHostLook", [usesLook])
         }
 
-        /// Takes one answer to a question that a session of ``sessions`` holds.
+        /// Takes one answer to a question that a session of ``sessions`` holds, after any ``questionOutcomes``.
         nonisolated(nonsending) public func answerQuestion(
             machineId: String,
             paneId: String,
@@ -54,18 +54,29 @@
             try await abandoningOnCancel { [self] in
                 let call = recordHeld("answerQuestion", [machineId, paneId, questionId, answer])
                 try await call.pass()
-                return try state.withLock { state throws(MobileError) in
+                let queued = state.withLock { state in
+                    state.questionOutcomes.isEmpty ? nil : state.questionOutcomes.removeFirst()
+                }
+                if let queued {
+                    return queued
+                }
+                typealias Answered = (outcome: QuestionOutcome, left: [RemoteSession])
+                let answered = try state.withLock { state throws(MobileError) -> Answered in
                     var sessions = try state.sessionsOf(machineId)
                     let asking = sessions.firstIndex { session in
                         session.question?.ask.id == questionId && session.question?.paneId == paneId
                     }
                     guard let asking else {
-                        return .ended
+                        return (.ended, sessions)
                     }
                     sessions[asking].question = nil
                     state.sessions[machineId] = sessions
-                    return .accepted
+                    return (.accepted, sessions)
                 }
+                if answered.outcome == .accepted {
+                    emit(.tree(machineId: machineId, sessions: answered.left, hint: nil))
+                }
+                return answered.outcome
             }
         }
     }

@@ -61,6 +61,9 @@ internal struct CoreChoice {
     /// With the fake core, the launch argument that puts a pairing code on the clipboard and scripts its pairing
     /// (``FakePairingWorld``).
     internal static let fakePairingArgument = "-ngterm-fake-pairing"
+    /// With the fake core, the launch argument that saves a machine whose session holds a question
+    /// (``FakeQuestionWorld``).
+    internal static let fakeQuestionArgument = "-ngterm-fake-question"
     /// With the fake core, the launch argument whose next argument is the directory the diagnostic log and its
     /// shared files go to (`log/` and `export/` in it), for a UI test to read them; else the launch's own.
     internal static let fakeLogArgument = "-ngterm-fake-log"

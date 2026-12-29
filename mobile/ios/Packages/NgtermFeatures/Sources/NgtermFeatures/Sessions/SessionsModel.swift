@@ -32,6 +32,14 @@ public final class SessionsModel {
     public internal(set) var notice: String?
     /// What the search field holds: the list shows the sessions it finds.
     public var query = ""
+    /// How far back the list goes, on every machine's.
+    public var recent: RecentSpan {
+        get { graph.recents.span }
+        set { graph.recents.span = newValue }
+    }
+    // how many times the recent list was looked at again: a session leaves it as time passes, with no word from its
+    // machine
+    internal var recentChecks = 0
     @ObservationIgnored internal let graph: AppGraph
     @ObservationIgnored private let windows: SessionWindows
     // which opening of the New session sheet is showing: a create answers only the sheet it began in
@@ -43,51 +51,21 @@ public final class SessionsModel {
     @ObservationIgnored private var isShowing = false
     @ObservationIgnored private var opens = 0
 
-    /// What the screen knows of the machine; `nil` once it is no longer saved (removed while its screen was open).
-    public var state: MachineSessions? {
-        guard let machine = graph.machines.machine(id: machineId) else {
-            return nil
-        }
-        let connections = graph.connections
-        let listing = connections.trees[machineId]
-        let create = graph.creates.underWay
-        return MachineSessions(
-            machine: machine,
-            link: connections.link(of: machineId),
-            isListed: listing != nil,
-            sessions: listing ?? [],
-            failure: connections.treeFailures[machineId],
-            attached: connections.attached[machineId] ?? [],
-            isOffline: !graph.network.isOnline,
-            isRefreshing: isRefreshing,
-            ending: ending,
-            peer: connections.peers[machineId],
-            sessionPeers: Dictionary(
-                uniqueKeysWithValues: connections.sessionPeers.compactMap { key, peer in
-                    key.machineId == machineId ? (key.sessionId, peer) : nil
-                }
-            ),
-            duplicating: create?.machineId == machineId ? create?.source : nil,
-            isCreating: create != nil,
-            hint: connections.hints[machineId],
-            catalog: connections.catalogs[machineId],
-            filter: listing.map { sessions in
-                let rows = shownSessions(
-                    machineId: machineId,
-                    sessions: sessions.map(\.listed),
-                    query: query,
-                    collapsed: graph.collapsedSessions.collapsed
-                )
-                return SessionsFilter(query: query, rows: rows)
-            }
-        )
-    }
-
     /// The sessions of the machine `machineId` over `graph`, whose sessions every window shows as `windows` says.
     public init(graph: AppGraph, machineId: String, windows: SessionWindows) {
         self.graph = graph
         self.machineId = machineId
         self.windows = windows
+    }
+
+    /// Drops from the recent list what is no longer recent.
+    public func checkRecent() {
+        recentChecks += 1
+    }
+
+    /// The listed session `sessionId`, if it holds a question for the user.
+    internal func asking(_ sessionId: String) -> RemoteSession? {
+        graph.connections.trees[machineId]?.first { $0.id == sessionId && $0.question != nil }
     }
 
     /// Hides the companions of `sessionId` (`collapsed`) or shows them again, on this list and the attached one.

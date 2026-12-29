@@ -1,4 +1,5 @@
 import Foundation
+import NgtermCore
 import NgtermPlatform
 import Observation
 
@@ -16,6 +17,8 @@ public final class MachinesModel {
     public internal(set) var failure: String?
     /// What the search over the attached sessions holds: each machine shows the ones it finds.
     public var query = ""
+    /// The held question the window has open over its lists.
+    @ObservationIgnored public let questions: Questions
     @ObservationIgnored private let graph: AppGraph
 
     /// The machines, in the order they were added, each with its link, listed sessions and the app it runs.
@@ -30,6 +33,21 @@ public final class MachinesModel {
                 peer: graph.connections.peers[machine.id]
             )
         }
+    }
+
+    /// The sessions on every connected machine that wait for the user, in the order of the machines and their lists.
+    ///
+    /// A machine out of reach may have had its questions answered since, so it names none.
+    public var waiting: [WaitingSession] {
+        waitingSessions(
+            items.filter { $0.link == .connected }.map { item in
+                NgtermCore.MachineSessions(
+                    machineId: item.id,
+                    machineLabel: item.machine.title,
+                    sessions: item.sessions
+                )
+            }
+        )
     }
 
     /// Whether the device has no network.
@@ -71,6 +89,7 @@ public final class MachinesModel {
     /// The list over `graph`.
     public init(graph: AppGraph) {
         self.graph = graph
+        questions = Questions(connections: graph.connections)
     }
 
     /// The attached sessions of the machine `machineId`, in its listing's order by family (``AttachedSessions``).

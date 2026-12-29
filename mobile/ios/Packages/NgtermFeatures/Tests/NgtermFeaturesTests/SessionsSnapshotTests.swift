@@ -142,6 +142,26 @@ internal struct SessionsSnapshotTests {
         ScreenSnapshot.check(screen(model), named: "top-level", variant: variant)
     }
 
+    @Test("a question a session holds, and an attached one's progress", arguments: ScreenVariant.allCases)
+    internal func work(variant: ScreenVariant) throws {
+        defer { test.remove() }
+        let asking = TestQuestions.plain(expiresMs: nil)
+        let model = try listed([asking, Self.sessions[1]], attached: ["s3"])
+        let progress = RemoteProgress(state: "set", percent: 40)
+        test.connections.receive(.paneProgress(machineId: "m1", sessionId: "s3", paneId: "P1", progress: progress))
+        ScreenSnapshot.check(screen(model), named: "sessions-work", variant: variant)
+    }
+
+    @Test("nothing recent", arguments: ScreenVariant.allCases)
+    internal func noneRecent(variant: ScreenVariant) throws {
+        defer { test.remove() }
+        var old = fakeSession(id: "s1", name: "docs-site")
+        old.statusSinceMs = 0
+        let model = try listed([old])
+        model.recent = .fifteenMinutes
+        ScreenSnapshot.check(screen(model), named: "sessions-none-recent", variant: variant)
+    }
+
     @Test("an agterm machine's sessions: its badge and what it lacks", arguments: ScreenVariant.allCases)
     internal func agterm(variant: ScreenVariant) throws {
         defer { test.remove() }

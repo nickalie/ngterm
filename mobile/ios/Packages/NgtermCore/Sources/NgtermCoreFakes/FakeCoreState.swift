@@ -23,6 +23,8 @@
         // what each pairing reports and how it ends, by machine id
         internal var pairingSteps: [String: [PairingStep]] = [:]
         internal var pairingOutcomes: [String: PairingOutcome] = [:]
+        // what the next answers to a held question get, before the fake's own rule
+        internal var questionOutcomes: [QuestionOutcome] = []
         // each machine's cancelled pairings so far: a pairing made before the latest one is cancelled
         internal var pairingCancels: [String: UInt64] = [:]
         internal var emitted: [MobileEvent] = []

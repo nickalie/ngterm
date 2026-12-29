@@ -137,6 +137,14 @@ public final class Connections {
         }
     }
 
+    /// Follows the sessions of a desktop's windows as they change, with the questions they hold, and tells each machine
+    /// that an iPhone or iPad answers them.
+    internal func showWindows() {
+        // a core that has stopped follows nothing
+        try? core.setDevice(.iphone)
+        try? core.followWindows(true)
+    }
+
     /// The link of `machineId`.
     public func link(of machineId: String) -> Link {
         links[machineId] ?? .offline

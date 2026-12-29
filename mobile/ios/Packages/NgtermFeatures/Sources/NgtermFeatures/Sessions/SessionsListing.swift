@@ -1,6 +1,6 @@
 /// What a machine's sessions screen shows while the machine is connected, from the first listing's reading on: the
-/// sessions, and the panel over them that says what is under way, that there are none, that the search finds none, or
-/// why the first listing failed.
+/// sessions, and the panel over them that says what is under way, that there are none, that the search finds none, that
+/// none is recent, or why the first listing failed.
 ///
 /// The list stays in place under the panel, so its scroll view keeps its identity from the reading or a failed first
 /// listing to the sessions (and between none and some): a scroll view put in its place builds the toolbar's items
@@ -18,6 +18,8 @@ internal struct SessionsListing {
         case problem(SessionsBody)
         /// The search for `query` finds no session.
         case noMatch(query: String)
+        /// No session is busy, waits or changed within `recent`; `failure` is why the last refresh failed, if it did.
+        case noneRecent(recent: RecentSpan, isTimed: Bool, failure: String?)
     }
 
     /// The sessions this app has attached, by family.
@@ -46,6 +48,10 @@ internal struct SessionsListing {
 
         case .noMatch(let query, let failure):
             self.init(attached: [], topLevel: [], others: [], failure: failure, panel: .noMatch(query: query))
+
+        case .noneRecent(let recent, let isTimed, let failure):
+            let shown = Panel.noneRecent(recent: recent, isTimed: isTimed, failure: failure)
+            self.init(attached: [], topLevel: [], others: [], failure: nil, panel: shown)
 
         case .sessions(let attached, let topLevel, let others, let failure):
             self.init(attached: attached, topLevel: topLevel, others: others, failure: failure, panel: nil)

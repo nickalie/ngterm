@@ -1,7 +1,7 @@
 import NgtermDesign
 import SwiftUI
 
-/// A pairing page's quieter action, as wide as the prominent one over it and at least 44 pt tall.
+/// A page's quieter action, as wide as the prominent one over it and at least 44 pt tall.
 internal struct WideButton: View {
     internal let title: String
     internal let action: @MainActor () -> Void
