@@ -115,6 +115,8 @@ pub struct TerminalConfig {
     /// `selection-clear-on-typing`.
     pub selection_clear_on_typing: bool,
     pub mouse: ghostty_config::Mouse,
+    /// `cursor-click-to-move`.
+    pub click_to_move: bool,
     pub link: ghostty_config::Link,
     pub clipboard: ghostty_config::Clipboard,
     /// `background-image*`, drawn behind the grid.
@@ -175,6 +177,7 @@ impl TerminalConfig {
             keybinds: SharedKeybinds(Arc::new(config.keybind.clone())),
             selection_clear_on_typing: config.selection.clear_on_typing,
             mouse: config.mouse.clone(),
+            click_to_move: config.cursor.click_to_move,
             link: config.link,
             clipboard: config.clipboard.clone(),
             background_image: config.background_image.clone(),

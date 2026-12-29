@@ -1543,6 +1543,20 @@ clipboards and here means the system clipboard only (`both` is the "as well"); a
 is taken by Ghostty's compatibility handler, the selection clipboard on Linux and the system clipboard only on macOS
 and Windows, where upstream's macOS meant its selection pasteboard (`primary` is that).
 
+### A click that moves the cursor at a prompt
+
+With `cursor-click-to-move = true`, a plain click at a shell prompt moves the shell's cursor to the click, as in Ghostty.
+Ghostty's default is `true`. ngterm's built-in defaults set `false`, as upstream's do, so that a double-click on a word of
+the command line does not move the cursor.
+
+- The shell must say how its prompt takes a click, in the options of its prompt mark (OSC 133, `A` or `N`).
+  `click_events=1` and `click_events=2` get one mouse press, `cl=line`, `m`, `v` and `w` get arrow keys.
+- libghostty-vt keeps this state, but its C API does not give it. `PromptTracker`
+  (`crates/ngterm-ghostty-vt/src/scan/prompt.rs`) reads it from the bytes that the terminal gets.
+  `crates/ngterm-term/src/prompt_click.rs` makes the keys.
+- A session snapshot does not have the state. After an attach to a live session, a click does nothing until the shell
+  writes its next prompt.
+
 ## Live sessions
 
 Under the restore mode `live` (Settings, or `ngtermctl restore mode`) each main and split pane runs its program in a

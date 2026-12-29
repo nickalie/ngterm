@@ -467,27 +467,27 @@ red.
 **Must have first:** Task 4 (same file)
 **Size:** L
 
-- [ ] The C API of vt-1.1.0 has no click state of the prompt. The stream scanner, which already watches the clipboard
+- [x] The C API of vt-1.1.0 has no click state of the prompt. The stream scanner, which already watches the clipboard
   reads, keeps it for each screen. The state comes from the options `click_events=1|2` and `cl=line|m|v|w` of
   `OSC 133 ; A` and `OSC 133 ; N` (`.fresh_line_new_prompt`, `.new_command`). `OSC 133 ; P` does not change it.
   - `click_events` wins over `cl`. A value that is not known, and `click_events=0`, count as absent. A prompt with none
     of the two options keeps the state of the one before it. A full reset (RIS) clears the state.
-- [ ] The pen of the cursor: the C API does not give it, and the cell under the cursor does **not** replace it. At the
+- [x] The pen of the cursor: the C API does not give it, and the cell under the cursor does **not** replace it. At the
   end of the typed text that cell is empty and is no input cell, so the usual click would do nothing. Ghostty accepts
   the pen or the cell. Keep the pen in the scanner too: `B` and `I` start input, `A`, `N` and `P` start the prompt, `C`
   and `D` start output. After `I`, the next line feed ends the input.
-- [ ] After an attach to a live session, the scanner has no state before the next prompt, so a click does nothing until
+- [x] After an attach to a live session, the scanner has no state before the next prompt, so a click does nothing until
   then. The snapshot of the library has the state, but no C API gives it. Write this in `docs/development.md`.
-- [ ] `cl=line`: a click sends arrow keys, counted over the input cells of the prompt and its wrapped rows. A wide
+- [x] `cl=line`: a click sends arrow keys, counted over the input cells of the prompt and its wrapped rows. A wide
   character counts one time. In application cursor mode (DECCKM) the keys are `ESC O C` and `ESC O D`. A click after the
   end of the text goes to the end of the text.
-- [ ] `click_events`: a click sends one SGR press, absolute or relative to the prompt row.
-- [ ] No move for a drag, a selection, a click before the prompt, a cursor that is not at a prompt, or a release whose
+- [x] `click_events`: a click sends one SGR press, absolute or relative to the prompt row.
+- [x] No move for a drag, a selection, a click before the prompt, a cursor that is not at a prompt, or a release whose
   press went to the program (#14710). A click on a link opens the link and does not move the cursor.
-- [ ] Tests: the 20 Zig cases; the cases `OSC133A` of `Terminal.zig`; a click to the left with the cursor at the end of
+- [x] Tests: the 20 Zig cases; the cases `OSC133A` of `Terminal.zig`; a click to the left with the cursor at the end of
   the typed text; the tests of `input_tests.rs` with `cursor-click-to-move = true` stay green.
-- [ ] Delete `docs/backlog/cursor-click-to-move-needs-prompt-click-state.md` with the `workflow:backlog` skill.
-- [ ] Checks: unit tests of the three crates, `test_mouse_reports.py`, `test_pointer.py`, `test_link_mouse_capture.py`.
+- [x] Delete `docs/backlog/cursor-click-to-move-needs-prompt-click-state.md` with the `workflow:backlog` skill.
+- [x] Checks: unit tests of the three crates, `test_mouse_reports.py`, `test_pointer.py`, `test_link_mouse_capture.py`.
 
 ### Task 11: The third tap or click selects the whole line on the phones (55ddc3b6c, #15113)
 
