@@ -2,6 +2,8 @@
 # separated by "|", as the tests of a viewer of a Windows origin read it (NGTERM_TEST_SSH, crates/ngterm-term/tests).
 # It replaces the machine's administrators_authorized_keys: run it on a throwaway machine only.
 $ErrorActionPreference = 'Stop'
+# a warning, as of a service that starts slowly, would become part of the line that this prints
+$WarningPreference = 'SilentlyContinue'
 if (-not $env:CI) { throw 'this script changes the OpenSSH server of the machine: it runs on a CI runner only' }
 if (-not (Get-Service sshd -ErrorAction SilentlyContinue)) {
     Add-WindowsCapability -Online -Name OpenSSH.Server~~~~0.0.1.0 | Out-Null

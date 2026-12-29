@@ -1093,12 +1093,15 @@ fn viewer_with(live: &Live, executable: &Path, configure: impl FnOnce(&mut PaneC
     Ok(pane)
 }
 
-/// A paste reaches the origin's program: in an envelope (as text through a pseudoconsole, else as an APC), or, by a
-/// viewer without OSC input of an older origin, as a plain bracketed paste.
-fn paste_reaches_the_origins_program(osc_input: bool) -> TestResult {
+/// A paste reaches the origin's program: in an envelope (as text past a console host, which `console` says, else as an
+/// APC), or, by a viewer whose envelopes an older origin cannot get, as a plain bracketed paste.
+fn paste_reaches_the_origins_program(osc_input: bool, console: bool) -> TestResult {
     let live = Live::new()?;
     let (executable, older) = origin_executable(&live);
-    let pane = viewer(&live, &executable, osc_input)?;
+    let pane = viewer_with(&live, &executable, |config| {
+        config.bridge_osc_input = osc_input;
+        config.legacy_keys = console;
+    })?;
     let pasted = pane.paste(
         if cfg!(windows) {
             "Write-Output ('pasted-' + 'text')"
@@ -1110,7 +1113,7 @@ fn paste_reaches_the_origins_program(osc_input: bool) -> TestResult {
         false,
     )?;
     assert_eq!(pasted, ngterm_term::Paste::Written);
-    assert_eq!(pane.stats().bridged_pastes, u64::from(!older || osc_input));
+    assert_eq!(pane.stats().bridged_pastes, u64::from(!older || osc_input && !console));
     pane.write(b"\r")?;
     wait_text(&pane, "pasted-text");
     Ok(())
@@ -1119,9 +1122,16 @@ fn paste_reaches_the_origins_program(osc_input: bool) -> TestResult {
 #[test]
 fn a_paste_into_a_viewer_pane_reaches_the_origins_program() -> TestResult {
     for osc_input in osc_inputs() {
-        paste_reaches_the_origins_program(osc_input)?;
+        paste_reaches_the_origins_program(osc_input, cfg!(windows))?;
     }
     Ok(())
+}
+
+/// The way of a viewer on Windows to an origin on Linux or macOS, whose client reads the envelopes as text too.
+#[cfg(unix)]
+#[test]
+fn a_paste_of_a_viewer_past_a_console_host_reaches_the_program_of_a_unix_origin() -> TestResult {
+    paste_reaches_the_origins_program(false, true)
 }
 
 /// A key's press and release: as a viewer on Windows has it with `native`, or from any other viewer.
