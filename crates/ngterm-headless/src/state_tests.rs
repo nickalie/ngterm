@@ -66,7 +66,7 @@ fn fixture() -> (HeadlessState, Arc<Loop>, Uuid) {
             host: ngterm_term::Host::new(&config, None, None, None),
             config,
             grid: (80, 24),
-            hostname: "box".into(),
+            hostname: || Some("box".into()),
         },
         Arc::new(|_, _| {}),
     );
@@ -930,7 +930,7 @@ fn a_terminal_that_cannot_start_leaves_its_session_ended() {
             config,
             // a terminal of no cells cannot be made
             grid: (0, 0),
-            hostname: "box".into(),
+            hostname: || Some("box".into()),
         },
         Arc::new(|_, _| {}),
     );
@@ -969,7 +969,7 @@ fn land_and_drain_deliver_real_terminal_reports_then_remove_closed_panes() {
             host: ngterm_term::Host::new(&config, Some("/bin/sh".into()), None, None),
             config,
             grid: (80, 24),
-            hostname: "box".into(),
+            hostname: || Some("box".into()),
         },
         Arc::new(move |session, token| {
             let _ = sender.send((session, token));
@@ -1021,7 +1021,7 @@ fn a_real_panes_progress_reaches_the_tree_and_goes_with_the_program() {
             host: ngterm_term::Host::new(&config, Some("/bin/sh".into()), None, None),
             config,
             grid: (80, 24),
-            hostname: "box".into(),
+            hostname: || Some("box".into()),
         },
         Arc::new(move |session, token| {
             let _ = sender.send((session, token));
@@ -1081,7 +1081,7 @@ fn a_followers_poll_leaves_the_terminals_to_the_next_task() {
                 host: ngterm_term::Host::new(&config, Some("/bin/sh".into()), None, None),
                 config,
                 grid: (80, 24),
-                hostname: "box".into(),
+                hostname: || Some("box".into()),
             },
             Arc::new(|_, _| {}),
         );

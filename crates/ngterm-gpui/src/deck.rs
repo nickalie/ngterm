@@ -162,8 +162,8 @@ pub struct DeckEnv {
     pub launcher: pane::Launcher,
     pub config: RefCell<Rc<TerminalConfig>>,
     pub poster: Poster,
-    /// This machine's name, which a working-directory report's host must match.
-    pub hostname: String,
+    /// Reads this machine's name, which a working-directory report's host must match: it can change while ngterm runs.
+    pub hostname: fn() -> Option<String>,
     pub watermarks: Watermarks,
 }
 
@@ -181,7 +181,7 @@ impl DeckEnv {
             launcher,
             config: RefCell::new(Rc::new(config)),
             poster,
-            hostname: ngterm_term::pwd::local_hostname().unwrap_or_default(),
+            hostname: ngterm_term::pwd::local_hostname,
             watermarks,
         }
     }
@@ -1251,7 +1251,8 @@ impl Deck {
         // the cover lasts until the takeover's sync, which runs after this event: the key asking for it is not reported
         let covered = pane.cover_holds.get();
         let lost = pane.shared.session_lost();
-        for report in pane::report(event, ran, &self.env.hostname, points, covered) {
+        let hostname = (self.env.hostname)().unwrap_or_default();
+        for report in pane::report(event, ran, &hostname, points, covered) {
             let report = if lost { report.of_lost_session() } else { report };
             pane::post_report(&self.env.poster, session, token, report, focus, &pane.exit_claim);
         }
