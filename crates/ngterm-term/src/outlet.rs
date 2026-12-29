@@ -92,6 +92,15 @@ impl ReplyOutlet {
         }
     }
 
+    /// Whether the pane's own console host reads win32-input-mode records.
+    pub(crate) fn reads_key_records(&self) -> bool {
+        match &*lock(&self.state) {
+            #[cfg(all(windows, feature = "local"))]
+            Outlet::Actor(actor) => actor.win32_input_mode(),
+            _ => false,
+        }
+    }
+
     /// Queue bytes the pane itself sends the program (a clear's form feed): a reply on a PTY or a stream, a live
     /// pane's input.
     pub(crate) fn push_input(&self, data: &[u8]) {

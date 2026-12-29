@@ -238,7 +238,7 @@ impl Peer {
                 allow_unsafe,
             }),
         };
-        let bytes = match self.framing.framed(&envelope) {
+        let bytes = match self.framing.sent(&envelope, pane.shared().reads_key_records()) {
             Framed::Bytes(bytes) => bytes,
             Framed::TooLong => return Err(crate::PaneError::Backpressure),
             Framed::Lost => return Err(crate::PaneError::OlderOrigin),
@@ -367,9 +367,11 @@ impl Worker {
             nonce,
             message: Message::Reply { id, epoch, reply },
         };
-        let framed = crate::pane::lock(&self.shared.bridge)
-            .framing
-            .framed_reply(&envelope, asked.elapsed());
+        let framed = crate::pane::lock(&self.shared.bridge).framing.sent_reply(
+            &envelope,
+            self.shared.reads_key_records(),
+            asked.elapsed(),
+        );
         let status = match framed {
             Framed::TooLong => Some(wire::ClipboardStatus::InvalidData),
             Framed::Lost => {

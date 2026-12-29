@@ -431,6 +431,11 @@ impl Shared {
         self.replies.input(bytes)
     }
 
+    /// Whether the pane's own console host reads win32-input-mode records.
+    pub(crate) fn reads_key_records(&self) -> bool {
+        self.replies.reads_key_records()
+    }
+
     /// Queue bytes the pane itself sends the program (never refused): a reply on a PTY, a live pane's input.
     pub(crate) fn push_input(&self, bytes: &[u8]) {
         self.replies.push_input(bytes);
