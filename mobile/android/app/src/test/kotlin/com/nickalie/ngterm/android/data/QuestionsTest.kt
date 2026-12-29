@@ -67,6 +67,16 @@ class QuestionsTest {
     private fun listed(vararg sessions: com.nickalie.ngterm.core.ffi.RemoteSession) =
         core.emit(MobileEvent.Tree("m1", sessions.toList(), null))
 
+    private fun assertOver(unconfirmed: Boolean) {
+        assertEquals(Answering.Over, questions.open.value?.answering)
+        assertEquals(unconfirmed, questions.open.value?.unconfirmed)
+    }
+
+    private fun openAgain() {
+        questions.close()
+        questions.show("m1", session)
+    }
+
     @Test
     fun anAcceptedAnswerClosesTheQuestion() {
         assertEquals("docs-site", questions.open.value?.sessionName)
@@ -94,7 +104,7 @@ class QuestionsTest {
     fun noAnswerGoesAfterTheDeadline() {
         now = NOW + 60_000
         questions.answer(deploy)
-        assertEquals(Answering.Over(unconfirmed = false), questions.open.value?.answering)
+        assertOver(unconfirmed = false)
         questions.answer(deploy)
         assertEquals(0, answers().size)
     }
@@ -106,7 +116,7 @@ class QuestionsTest {
         assertEquals(Answering.Unsent(null), questions.open.value?.answering)
         // the first one had arrived: the question is over, and maybe by this very answer
         questions.answer(deploy)
-        assertEquals(Answering.Over(unconfirmed = true), questions.open.value?.answering)
+        assertOver(unconfirmed = true)
     }
 
     @Test
@@ -123,7 +133,7 @@ class QuestionsTest {
     @Test
     fun aQuestionTheMachineNoLongerListsIsOver() {
         listed(session.copy(question = null))
-        assertEquals(Answering.Over(unconfirmed = false), questions.open.value?.answering)
+        assertOver(unconfirmed = false)
         questions.answer(deploy)
         assertEquals(0, answers().size)
     }
@@ -140,5 +150,49 @@ class QuestionsTest {
         assertNull(questions.open.value)
         questions.answer(deploy)
         assertEquals(0, answers().size)
+    }
+
+    @Test
+    fun anAnswerThatFailedIsNotTheOneThatEndedTheQuestion() {
+        outcomes += QuestionOutcome.Failed("no such button")
+        questions.answer(deploy)
+        listed(session.copy(question = null))
+        assertOver(unconfirmed = false)
+    }
+
+    @Test
+    fun anAnswerWithNoReplyStaysUnconfirmedAfterAFailure() {
+        outcomes += listOf(QuestionOutcome.Unanswered, QuestionOutcome.Failed("busy"))
+        questions.answer(deploy)
+        questions.answer(deploy)
+        assertEquals(Answering.Unsent("busy"), questions.open.value?.answering)
+        listed(session.copy(question = null))
+        assertOver(unconfirmed = true)
+    }
+
+    @Test
+    fun aQuestionOpenedAgainWaitsForTheAnswerOnItsWay() {
+        val gate = CompletableDeferred<Unit>()
+        core.holds["answerQuestion"] = gate
+        outcomes += QuestionOutcome.Failed("busy")
+        questions.answer(deploy)
+        openAgain()
+        assertEquals(Answering.Sending, questions.open.value?.answering)
+        questions.answer(EscapedReply)
+        assertEquals(1, answers().size)
+        questions.close()
+        gate.complete(Unit)
+        assertNull(questions.open.value)
+        questions.show("m1", session)
+        assertEquals(Answering.Unsent("busy"), questions.open.value?.answering)
+    }
+
+    @Test
+    fun aQuestionJustAnsweredTakesNoSecondAnswerBeforeItsMachineListsAgain() {
+        questions.answer(deploy)
+        questions.show("m1", session)
+        questions.answer(deploy)
+        assertEquals(Answering.Over, questions.open.value?.answering)
+        assertEquals(1, answers().size)
     }
 }
