@@ -410,8 +410,9 @@ impl TerminalView {
         let Some(text) = super::selection_clipboard::read(location, cx).and_then(|item| item.text()) else {
             return;
         };
-        if let Err(err) = pane.paste(&text, PasteSource::Clipboard, location, true) {
-            tracing::warn!(target: "ngterm::surface", %err, "the middle-click paste failed");
+        if let Some(reason) = super::paste::insert(&self.shared, pane, &text, PasteSource::Clipboard, location) {
+            self.terminal
+                .update(cx, |_, cx| super::paste::refuse(&self.shared, None, reason, cx));
         }
     }
 

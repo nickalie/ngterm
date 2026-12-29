@@ -395,7 +395,7 @@ fn a_paste_that_an_older_windows_origin_would_lose_shows_its_reason(cx: &mut Tes
         cx,
         TerminalSpec::default(),
         &format!("stty raw -echo; printf '%s' '{announced}'; printf 'ready\\r\\n'; exec cat -v"),
-        "",
+        "middle-click-action = clipboard-paste\n",
         |config| ngterm_term::PaneConfig {
             legacy_keys: true,
             windows_origin: true,
@@ -410,6 +410,11 @@ fn a_paste_that_an_older_windows_origin_would_lose_shows_its_reason(cx: &mut Tes
     assert!(f.perform("paste_from_clipboard"));
     f.settle(|f| !notices(f).is_empty());
     assert_eq!(notices(&f), [PasteNotice::Failed(reason.clone())]);
+    let middle = gpui_kit::MouseButton::Middle;
+    f.cx.simulate_mouse_down(Fixture::at(1, 0), middle, gpui_kit::Modifiers::default());
+    f.cx.simulate_mouse_up(Fixture::at(1, 0), middle, gpui_kit::Modifiers::default());
+    f.settle(|f| notices(f).len() > 1);
+    assert_eq!(notices(&f)[1], PasteNotice::Failed(reason.clone()));
 
     let ticket = ngterm_host::Surface::paste_clipboard(&mut surface(&f)).unwrap();
     f.settle(|f| outcome_peek(f, ticket));
