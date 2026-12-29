@@ -28,6 +28,7 @@ use gpui_kit::{
 };
 use ngterm_core::ghostty_config::PaddingColor;
 use ngterm_term::{CellWidth, Colors, Cursor, CursorStyle, Frame, KittyLayer, Row, Underline};
+use unicode_properties::{GeneralCategory, UnicodeGeneralCategory};
 use unicode_segmentation::GraphemeCursor;
 
 use super::colors::{self, Palette, hsla};
@@ -566,9 +567,8 @@ pub fn shape_row(layout: &RowLayout, fonts: &Fonts, font_size: Pixels, text: &Wi
         for part in shaped_parts(run, |text| first_font(&shape(text))) {
             let start = part.start;
             let first = run.cluster_of(start);
-            let cells = run.cluster_of(part.end) - first + 1;
-            let line = shape(&run.text[part]);
-            let origins = cell_origins(&line, cells, |index| run.cluster_of(start + index) - first);
+            let line = shape(&run.text[part.clone()]);
+            let origins = cell_origins(&line, run, &part);
             for shaped in &line.runs {
                 for glyph in &shaped.glyphs {
                     let cluster = run.cluster_of(start + glyph.index);
@@ -588,20 +588,30 @@ pub fn shape_row(layout: &RowLayout, fonts: &Fonts, font_size: Pixels, text: &Wi
     ShapedRow { glyphs }
 }
 
-/// The left edge of each cell in the layout: its first glyph, or the glyph at the start of its text if that one is further
-/// left. In CoreText, a Devanagari vowel sign can come before its consonant. An invisible U+200F after an emoji can come
-/// before it too, but at its right edge.
-fn cell_origins(line: &LineLayout, cells: usize, cell_of: impl Fn(usize) -> usize) -> Vec<Pixels> {
-    let mut found: Vec<Option<(Pixels, usize, Pixels)>> = vec![None; cells];
+/// The left edge of each cell in the layout of `part`: its leftmost character with a width, because a layout can start at
+/// either end of the line. The first glyph of a character gives its place, and an accent can follow. A direction mark or
+/// a Hebrew vowel mark has no width, and its place is not the edge.
+fn cell_origins(line: &LineLayout, run: &TextRun, part: &Range<usize>) -> Vec<Pixels> {
+    let first = run.cluster_of(part.start);
+    let mut found: Vec<Option<(usize, bool, Pixels)>> = vec![None; run.cluster_of(part.end) - first + 1];
     for glyph in line.runs.iter().flat_map(|run| &run.glyphs) {
         let x = glyph.position.x;
-        let (_, index, start) = found[cell_of(glyph.index)].get_or_insert((x, glyph.index, x));
-        if glyph.index < *index {
-            (*index, *start) = (glyph.index, x);
+        let index = part.start + glyph.index;
+        let cluster = run.cluster_of(index);
+        let wide = index == run.clusters[cluster].byte || has_width(&run.text[index..]);
+        let cell = &mut found[cluster - first];
+        if cell.is_none_or(|(seen, was_wide, left)| index != seen && wide && (!was_wide || x < left)) {
+            *cell = Some((index, wide, x));
         }
     }
-    let origin = |cell: Option<(Pixels, usize, Pixels)>| cell.map(|(first, _, start)| first.min(start));
-    found.into_iter().map(|cell| origin(cell).unwrap_or_default()).collect()
+    found.into_iter().map(|cell| cell.unwrap_or_default().2).collect()
+}
+
+/// Whether the character at the start of `text` takes a place of its own in the line.
+fn has_width(text: &str) -> bool {
+    use GeneralCategory::{EnclosingMark, Format, NonspacingMark};
+    let category = text.chars().next().map(UnicodeGeneralCategory::general_category);
+    !matches!(category, Some(EnclosingMark | Format | NonspacingMark))
 }
 
 /// The font of the glyph at the start of the text. An invisible character after it, such as a U+200C, can have a font
