@@ -233,6 +233,29 @@ fn primary_screen(terminal: &Terminal, mode: u16, out: &mut Vec<u8>) -> Result<(
     Ok(())
 }
 
+/// Resets `terminal` ([`Terminal::reset`]; its parser goes on) and returns what brings the terminal of each client to the
+/// same state, whatever it showed and whatever grid it has.
+///
+/// That is RIS, which every Ghostty performs as the same `fullReset`: the modes go back to the defaults of the client's
+/// own configuration, and the colours that OSC 10, 11 and 12 set stay, as on the server. [`RESYNC_RESET`] would drop
+/// those. No other sequences reach all of the state (the marks of a prompt, the content of the hidden screen). CAN goes
+/// first because the output can stand inside a sequence. RIS leaves the parser at ground, so the continuation then
+/// starts that sequence again.
+///
+/// # Errors
+///
+/// [`SnapshotError::Unavailable`], nothing reset, inside a sequence longer than [`CONTINUATION_LIMIT`].
+pub fn reset(terminal: &mut Terminal) -> Result<Vec<u8>, SnapshotError> {
+    let Ok(Continuation::Bytes(unfinished)) = terminal.continuation() else {
+        return Err(SnapshotError::Unavailable);
+    };
+    terminal.reset();
+    Ok([RESET, &unfinished].concat())
+}
+
+/// CAN, RIS, and ED 3 for a terminal whose RIS keeps its scrollback (xterm's).
+const RESET: &[u8] = b"\x18\x1bc\x1b[3J";
+
 /// What makes a client's terminal show the screen of `terminal`, just cleared ([`Terminal::clear_screen`]) at ground,
 /// and drops its scrollback.
 ///
@@ -554,6 +577,83 @@ mod tests {
         assert_eq!(render.cursor().unwrap().style, ngterm_ghostty_vt::CursorStyle::Bar);
         client.vt_write(b"\x1b8");
         assert_eq!(client.cursor(), (2, 1));
+    }
+
+    /// All that a reset changes, and what the terminal then makes of `probe`.
+    fn whole_state(terminal: &mut Terminal, probe: &[u8]) -> impl PartialEq + std::fmt::Debug + use<> {
+        terminal.vt_write(probe);
+        let mut render = ngterm_ghostty_vt::RenderState::new().unwrap();
+        render.update(terminal).unwrap();
+        (
+            state(terminal),
+            plain(terminal, Region::Screen),
+            terminal.total_rows(),
+            terminal.colors().palette,
+            (terminal.pwd(), terminal.mouse_shift_capture()),
+            render.cursor().unwrap().style,
+        )
+    }
+
+    #[test]
+    fn a_reset_leaves_the_session_and_each_client_as_a_fresh_terminal_in_the_same_sequence() {
+        let outputs = [
+            "\x1b]2;title\x07\x1b]7;file://h/tmp\x07\x1b[2;4r\x1b[?6h\x1b[4h\x1b[?7l\x1b[1;44m\x1b[1\"q\x1b[5 q\x1b(0\x1b[3g",
+            "\x1b[5;5H\x1b7\x1b[?1049h\x1b[Hfull\x1b[?1002h\x1b[?2004h\x1b[?25l\x1b[>5u\x1b[>1s\x1b[?2026h",
+            // rows on the hidden alternate screen, and a mark of a prompt
+            "\x1b[?47hfull\x1b[?47l\x1b]4;1;rgb:12/34/56\x07\x1b]133;A\x07$ \x1b]133;B\x07typed",
+        ];
+        // where the output is cut, and its end
+        let cuts: [(&[u8], &[u8]); 5] = [
+            (b"", b""),
+            (b"\x1b[3", b"1mred"),
+            (b"\x1b]2;ne", b"w\x07"),
+            (b"\xc3", b"\xa9"),
+            (b"\x1b", b"[4mline"),
+        ];
+        let probes: [&[u8]; 3] = [b"", b"\x1b8\tx\x1b[2b", b"\x1b[?47h"];
+        for (output, (cut, end), probe) in outputs
+            .iter()
+            .flat_map(|output| cuts.iter().map(move |cut| (output, *cut)))
+            .flat_map(|(output, cut)| probes.iter().map(move |probe| (output, cut, *probe)))
+        {
+            let written = ["old\r\n".repeat(20).as_bytes(), output.as_bytes(), cut].concat();
+            let mut session = tracked();
+            session.vt_write(&written);
+            let from_a_snapshot = client(&snapshot(&mut session));
+            let mut taller = Terminal::new(COLS, 30).unwrap();
+            taller.vt_write(&written);
+
+            let bytes = reset(&mut session).unwrap();
+            let mut fresh = client(cut);
+            fresh.vt_write(end);
+            let expected = whole_state(&mut fresh, probe);
+            session.vt_write(end);
+            assert_eq!(whole_state(&mut session, probe), expected, "{output:?} {cut:?}");
+            for mut client in [client(&written), from_a_snapshot, taller] {
+                client.vt_write(&bytes);
+                client.resize(COLS, ROWS, 0, 0).unwrap();
+                client.vt_write(end);
+                assert_eq!(whole_state(&mut client, probe), expected, "{output:?} {cut:?}");
+            }
+        }
+    }
+
+    #[test]
+    fn a_reset_keeps_the_colours_and_the_default_modes_that_ghostty_keeps() {
+        let output = b"\x1b]10;rgb:11/22/33\x07\x1b]11;rgb:12/34/56\x07\x1b]12;rgb:21/43/65\x07";
+        let mut session = tracked();
+        session.vt_write(output);
+        let mut client = client(b"");
+        client.set_mode_default(Mode::GRAPHEME_CLUSTER, true).unwrap();
+        client.vt_write(output);
+        client.vt_write(&reset(&mut session).unwrap());
+        for terminal in [&session, &client] {
+            let colors = terminal.colors();
+            assert_eq!(colors.foreground, Some(Rgb::new(0x11, 0x22, 0x33)));
+            assert_eq!(colors.background, Some(Rgb::new(0x12, 0x34, 0x56)));
+            assert_eq!(colors.cursor, Some(Rgb::new(0x21, 0x43, 0x65)));
+        }
+        assert!(client.mode(Mode::GRAPHEME_CLUSTER), "the client's own configuration");
     }
 
     /// A program that sets two of the modes of the alternate screen and leaves by one is on the primary screen, with

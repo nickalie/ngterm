@@ -25,9 +25,9 @@ use ngterm_session::client::{
     AttachEvent, AttachReader, Attachment, Barrier, Client, ClientError, DETACH_WAIT, Delegated,
 };
 use ngterm_session::protocol::{
-    ApiRequest, ApiResponse, AttachClientMessage, AttachRefusal, AttachRequest, AttachServerMessage, ColorScheme,
-    DelegatedReply, DelegatedRequest, ExitStatus, FramingError, GridSize, LeadRole, MAGIC, Managed, ReplyMetadata, Rgb,
-    SessionRecord, SessionSpec,
+    ApiRequest, ApiResponse, AttachClientMessage, AttachRefusal, AttachRequest, AttachServerMessage, Clear,
+    ColorScheme, DelegatedReply, DelegatedRequest, ExitStatus, FramingError, GridSize, LeadRole, MAGIC, Managed,
+    ReplyMetadata, Rgb, SessionRecord, SessionSpec,
 };
 use ngterm_session::server::lifecycle::StopReason;
 use peer::{Answer, Server, Step, api_peer, attach_peer, dropping_attach_peer, next_message};
@@ -926,7 +926,7 @@ fn a_clear_is_not_sent_to_a_server_that_does_not_know_it() -> TestResult {
     let Attachment { writer, .. } = Client::new(peer.directory()).attach(request("older", None))?;
     assert!(matches!(next_message(&received)?, AttachClientMessage::Attach(_)));
     assert!(!writer.clears_screen());
-    assert!(!writer.clear_screen()?);
+    assert!(!writer.clear(Clear::Terminal)?);
     writer.input(b"next")?;
     assert_eq!(
         next_message(&received)?,

@@ -225,7 +225,7 @@ pub enum Outgoing {
     Complete(Barrier, Vec<u8>),
     Metadata(ReplyMetadata),
     Paste(crate::protocol::ClipboardPaste),
-    ClearScreen,
+    Clear(crate::protocol::Clear),
 }
 
 /// What handling an event produced: bytes for the outer terminal and messages for the server, in order.

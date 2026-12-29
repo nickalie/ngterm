@@ -1,7 +1,7 @@
 //! The private attach bridge, enabled only on designated viewer panes.
 use crate::pane::{OpenRequest, Pane, Worker};
 use crate::{ClipboardAnswer, ClipboardLocation, ClipboardReadRequest, PaneEvent, ReadScope};
-use ngterm_core::attach_bridge::{Envelope, Message, VERSION};
+use ngterm_core::attach_bridge::{Clear, Envelope, Message, VERSION};
 use ngterm_core::clipboard_wire as wire;
 use ngterm_core::live::lead::LeadNotice;
 use std::collections::VecDeque;
@@ -145,7 +145,7 @@ pub(crate) struct Peer {
     pub(crate) osc_input: bool,
     /// The origin reads envelopes framed as an APC ([`Message::ApcInput`]), which a pseudoconsole passes.
     pub(crate) apc_input: bool,
-    /// The origin's session server clears the screen for its viewers ([`Message::ClearsScreen`]).
+    /// The origin's session server clears the terminal for its viewers ([`Message::ClearsScreen`]).
     clears_screen: bool,
     /// [`crate::PaneStats::bridged_pastes`].
     pub(crate) sent_pastes: u64,
@@ -208,15 +208,15 @@ impl Peer {
         self.nonce.clone().filter(|_| self.apc_input || self.osc_input)
     }
 
-    /// Asks the origin's session server to clear the screen; false when it does not, or the request was not queued.
-    pub(crate) fn clear_screen(&self, pane: &Pane) -> bool {
+    /// Asks the origin's session server for the clear; false when it does none, or the request was not queued.
+    pub(crate) fn clear(&self, pane: &Pane, clear: Clear) -> bool {
         let Some(nonce) = self.sending().filter(|_| self.clears_screen) else {
             return false;
         };
         let envelope = Envelope {
             version: VERSION,
             nonce,
-            message: Message::ClearScreen,
+            message: Message::Clear(clear),
         };
         pane.write(&Self::encode(self.apc_input, &envelope)).is_ok()
     }

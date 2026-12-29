@@ -102,7 +102,7 @@ pub const MAX_CONTROL_SIZE: usize = 64 * 1024;
 /// The capability of a server that takes [`Control::HandoffRequest`].
 pub const CAPABILITY_HANDOFF_REQUEST: &str = "handoff.request.v1";
 
-/// The capability of a server that takes [`AttachClientMessage::ClearScreen`]; one without it would close the attach.
+/// The capability of a server that takes [`AttachClientMessage::Clear`]; one without it would close the attach.
 pub const CAPABILITY_CLEAR_SCREEN: &str = "clear.screen.v1";
 
 /// What a frame's payload is. The numbers are frozen.
@@ -1068,10 +1068,10 @@ pub enum AttachClientMessage {
     /// The client applied its config. Replace its reply facts and, while it owns replies and mode 2031 is on,
     /// report the configured colour scheme once, even when the facts are unchanged.
     ConfigReload(ReplyMetadata),
-    /// The client's user cleared the screen and its scrollback: the server clears the session's terminal and sends
-    /// every client, in the output, what that still shows. Counts as typing, so a client whose input is dropped clears nothing.
-    /// Only to a server with [`CAPABILITY_CLEAR_SCREEN`].
-    ClearScreen,
+    /// The client's user cleared the screen and its scrollback, or reset the terminal: the server does it to the
+    /// session's terminal and sends every client, in the output, what brings its terminal to the same state. Counts as
+    /// typing, so a client whose input is dropped clears nothing. Only to a server with [`CAPABILITY_CLEAR_SCREEN`].
+    Clear(Clear),
 }
 
 /// Attach to the session `name`.
@@ -1226,6 +1226,7 @@ impl std::fmt::Debug for ClipboardAlias {
     }
 }
 
+pub use ngterm_core::attach_bridge::Clear;
 pub use ngterm_core::clipboard_wire::{
     ClipboardPaste, ClipboardPasteBridge, ClipboardRepresentation, ClipboardStatus, DelegatedReply, DelegatedRequest,
 };

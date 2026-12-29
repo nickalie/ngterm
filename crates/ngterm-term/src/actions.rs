@@ -6,11 +6,12 @@
 //! parser is at ground: at once when it is, else by the IO thread at the next ground point of the program's output
 //! (`vt_write_until` with the ground boundary), so a sequence the program is in the middle of is never cut.
 //!
-//! A pane of a live session, here or on an origin, does not clear its own terminal: it asks the session server, which
-//! puts the clear into the session's output. Thus the server's terminal and those of all viewers clear at the same
-//! offset, and a reattach brings no cleared row back. A server or an origin too old to do so leaves the clear to the
-//! pane alone.
+//! A pane of a live session, here or on an origin, does not clear or reset its own terminal: it asks the session server,
+//! which puts the clear or the reset into the session's output. Thus the server's terminal and those of all viewers
+//! change at the same offset, and a reattach brings no old row back. A server or an origin too old to do so leaves it to
+//! the pane alone.
 
+use ngterm_core::attach_bridge::Clear;
 use ngterm_ghostty_vt as vt;
 
 use crate::pane::{Pane, Shared, Vt, lock};
@@ -40,8 +41,12 @@ pub enum FormatRegion {
 }
 
 impl Pane {
-    /// Ghostty's `reset`: a full reset of the terminal (RIS), the program untouched.
+    /// Ghostty's `reset`: a full reset of the terminal ([`vt::Terminal::reset`]), the program untouched; by the session
+    /// server when there is one (module docs).
     pub fn reset(&self) {
+        if self.clear_session(Clear::Terminal) {
+            return;
+        }
         let shared = self.shared();
         let mut vt = lock(&shared.vt);
         vt.terminal.reset();
@@ -57,7 +62,7 @@ impl Pane {
         if lock(&self.shared().vt).terminal.alternate_screen() {
             return false;
         }
-        if self.clear_session() {
+        if self.clear_session(Clear::Screen) {
             if let Err(err) = self.clear_selection() {
                 tracing::warn!(%err, "clearing the selection failed");
             }
@@ -75,12 +80,12 @@ impl Pane {
     }
 
     /// Asks the session server of a live pane, or of a viewer's origin, for the clear; false when none performs it.
-    fn clear_session(&self) -> bool {
+    fn clear_session(&self, clear: Clear) -> bool {
         #[cfg(feature = "local")]
         if let Some(live) = self.live_clipboard() {
-            return live.clear_screen();
+            return live.clear(clear);
         }
-        lock(&self.shared().bridge).clear_screen(self)
+        lock(&self.shared().bridge).clear(self, clear)
     }
 
     /// Ghostty's `adjust_selection`: moves the selection's end and scrolls it into view; `false` with no selection.

@@ -495,10 +495,14 @@ fn a_viewers_clear_goes_to_the_server_only_under_the_connections_nonce() {
         let envelope = Envelope {
             version: VERSION,
             nonce: nonce.into(),
-            message: Message::ClearScreen,
+            message: Message::Clear(crate::protocol::Clear::Terminal),
         };
         relay.answer(Answer::Bridge(envelope), Instant::now(), &mut fx);
         assert_eq!(fx.outgoing.len(), clears);
-        assert!(fx.outgoing.iter().all(|sent| matches!(sent, Outgoing::ClearScreen)));
+        assert!(
+            fx.outgoing
+                .iter()
+                .all(|sent| matches!(sent, Outgoing::Clear(crate::protocol::Clear::Terminal)))
+        );
     }
 }

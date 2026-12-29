@@ -11,6 +11,8 @@ mod support;
 
 use std::time::{Duration, Instant};
 
+#[cfg(unix)]
+use ngterm_session::protocol::Clear;
 use ngterm_session::protocol::{ExitStatus, GridSize, SessionSpec};
 use ngterm_session::server::clients::{ClientEvent, RecvError};
 use ngterm_session::server::pane::{
@@ -895,7 +897,7 @@ fn a_clear_at_a_prompt_clears_the_session_and_every_client_and_asks_for_the_prom
     let mut other = Client::attach(&pane)?;
     leader.expect("typed");
     let revision = pane.revision();
-    assert!(pane.clear_screen(leader.id()));
+    assert!(pane.clear(leader.id(), Clear::Screen));
     assert_ne!(pane.revision(), revision);
     leader.expect("key:0c.");
     other.expect("key:0c.");
@@ -985,7 +987,7 @@ fn a_clear_away_from_a_prompt_clears_the_same_rows_in_a_client_that_drew_at_anot
         pane.resize_client(leader.id(), session);
         other.resize(&pane, viewer)?;
         assert_eq!(pane.size(), session);
-        assert!(pane.clear_screen(leader.id()));
+        assert!(pane.clear(leader.id(), Clear::Screen));
         assert!(pane.input(leader.id(), b"x")?);
         leader.expect("after.");
         other.expect("after.");
@@ -1023,7 +1025,7 @@ fn a_clear_inside_a_sequence_waits_for_its_end_and_keeps_the_output_after_it() -
         || pane.with_terminal(|t| t.at_ground()),
         |ground| !ground,
     );
-    assert!(pane.clear_screen(client.id()));
+    assert!(pane.clear(client.id(), Clear::Screen));
     assert!(
         screen(&pane).contains("old-99"),
         "the clear waits for the end of the sequence"
@@ -1052,11 +1054,11 @@ fn a_clear_under_a_full_screen_program_loses_no_row_and_one_before_it_stays_clea
         let mut client = Client::new(creator);
         client.expect("prompt");
         if clear_first {
-            assert!(pane.clear_screen(client.id()));
+            assert!(pane.clear(client.id(), Clear::Screen));
         }
         assert!(pane.input(client.id(), b"x")?);
         client.expect("full");
-        assert!(pane.clear_screen(client.id()));
+        assert!(pane.clear(client.id(), Clear::Screen));
         assert_eq!(screen(&pane), "full");
         let mut viewer = Client::attach(&pane)?;
         assert!(pane.input(client.id(), b"x")?);
@@ -1072,19 +1074,123 @@ fn a_clear_under_a_full_screen_program_loses_no_row_and_one_before_it_stays_clea
 #[cfg(unix)]
 #[test]
 fn a_client_whose_input_is_dropped_clears_nothing() -> TestResult {
+    for clear in [Clear::Screen, Clear::Terminal] {
+        let dir = tempfile::tempdir()?;
+        let mut config = config("clear-follower", dir.path(), script(&format!("{OLD_ROWS}sleep 60")));
+        config.managed = Some(managed("leader", true));
+        let (pane, creator) = Pane::spawn(config)?;
+        let mut leader = Client::new(creator);
+        leader.expect("old-99");
+        let follower = Client::join(&pane, SIZE, Some(&managed("follower", false)))?;
+        assert!(!pane.clear(follower.id(), clear));
+        assert!(screen(&pane).contains("old-0\n"));
+        // an unmanaged client takes the lead by a clear, as by typing
+        let typing = Client::attach(&pane)?;
+        assert!(pane.clear(typing.id(), clear));
+        assert_eq!(pane.leader(), Some(typing.id()));
+        assert_eq!(screen(&pane), "");
+    }
+    Ok(())
+}
+
+#[cfg(unix)]
+#[test]
+fn a_reset_reaches_the_session_and_every_client_and_the_program_reads_nothing_for_it() -> TestResult {
+    use ngterm_ghostty_vt::Mode;
     let dir = tempfile::tempdir()?;
-    let mut config = config("clear-follower", dir.path(), script(&format!("{OLD_ROWS}sleep 60")));
-    config.managed = Some(managed("leader", true));
-    let (pane, creator) = Pane::spawn(config)?;
+    let program = format!(
+        "{OLD_ROWS}printf '\\033]2;busy\\007\\033[?1049h\\033[?1002h\\033[?25l\\033[Hfull'; \
+         printf 'key:%s.' $(dd bs=1 count=1 2>/dev/null | od -An -tx1); sleep 60"
+    );
+    let (pane, creator) = Pane::spawn(config("reset", dir.path(), script(&program)))?;
     let mut leader = Client::new(creator);
-    leader.expect("old-99");
-    let follower = Client::join(&pane, SIZE, Some(&managed("follower", false)))?;
-    assert!(!pane.clear_screen(follower.id()));
-    assert!(screen(&pane).contains("old-0\n"));
-    // an unmanaged client takes the lead by a clear, as by typing
-    let typing = Client::attach(&pane)?;
-    assert!(pane.clear_screen(typing.id()));
-    assert_eq!(pane.leader(), Some(typing.id()));
+    leader.expect("full");
+    let mut attached = Client::attach(&pane)?;
+    let mut viewer = Viewer::join(&pane, GridSize { cols: 20, rows: 50 })?;
+    let revision = pane.revision();
+    assert!(pane.clear(leader.id(), Clear::Terminal));
+    assert_ne!(pane.revision(), revision);
     assert_eq!(screen(&pane), "");
+    let mut between = Client::attach(&pane)?;
+    assert!(pane.input(leader.id(), b"k")?);
+    leader.expect("key:6b.");
+    attached.expect("key:6b.");
+    between.expect("key:6b.");
+    viewer.expect("key:6b.");
+    let mut later = Client::attach(&pane)?;
+    later.drain();
+
+    let is_reset = |terminal: &mut ngterm_ghostty_vt::Terminal| {
+        assert_eq!(whole_text(terminal), "key:6b.");
+        assert!(!terminal.alternate_screen());
+        assert_eq!(terminal.title(), "");
+        assert!(!terminal.mode(Mode::dec(1002)) && terminal.mode(Mode::dec(25)));
+    };
+    pane.with_terminal(is_reset);
+    is_reset(&mut viewer.terminal);
+    for client in [&mut leader, &mut attached, &mut between, &mut later] {
+        is_reset(client.terminal.as_mut().ok_or("no client terminal")?);
+        assert_eq!(client.epoch, 1, "what a client still answers counts after a reset");
+    }
+    Ok(())
+}
+
+#[cfg(unix)]
+#[test]
+fn a_reset_inside_a_sequence_is_done_at_once_and_the_sequence_goes_on() -> TestResult {
+    let dir = tempfile::tempdir()?;
+    let program = format!(
+        "{OLD_ROWS}printf 'last\\033]2;ti'; dd bs=1 count=1 >/dev/null 2>&1; printf 'tle\\007after.'; sleep 60"
+    );
+    let (pane, creator) = Pane::spawn(config("reset-cut", dir.path(), script(&program)))?;
+    let mut client = Client::new(creator);
+    client.expect("last");
+    support::wait_for(
+        "the cut sequence",
+        || pane.with_terminal(|t| t.at_ground()),
+        |ground| !ground,
+    );
+    assert!(pane.clear(client.id(), Clear::Terminal));
+    assert_eq!(screen(&pane), "");
+    let mut between = Client::attach(&pane)?;
+    assert!(pane.input(client.id(), b"x")?);
+    support::wait_for("the output after it", || screen(&pane), |text| text == "after.");
+    assert_eq!(pane.with_terminal(|terminal| terminal.title()), "title");
+    for client in [&mut client, &mut between] {
+        client.drain();
+        let terminal = client.terminal.as_mut().ok_or("no client terminal")?;
+        assert_eq!(
+            (whole_text(terminal), terminal.title()),
+            ("after.".to_owned(), "title".to_owned())
+        );
+    }
+    Ok(())
+}
+
+#[cfg(unix)]
+#[test]
+fn a_reset_inside_a_sequence_that_no_client_can_be_told_waits_for_its_end() -> TestResult {
+    let dir = tempfile::tempdir()?;
+    let program = format!(
+        "{OLD_ROWS}printf 'last'; dd bs=1 count=1 >/dev/null 2>&1; printf '\\033]2;a long ti'; \
+         dd bs=1 count=1 >/dev/null 2>&1; printf 'tle\\007after.'; sleep 60"
+    );
+    let (pane, creator) = Pane::spawn(config("reset-long", dir.path(), script(&program)))?;
+    let mut client = Client::new(creator);
+    client.expect("last");
+    pane.with_terminal(|terminal| terminal.set_continuation_limit(4))?;
+    assert!(pane.input(client.id(), b"x")?);
+    support::wait_for(
+        "the long sequence",
+        || pane.with_terminal(|t| ngterm_session::server::snapshot::cut_available(t)),
+        |available| !available,
+    );
+    assert!(pane.clear(client.id(), Clear::Terminal));
+    assert!(pane.clear(client.id(), Clear::Screen));
+    assert!(screen(&pane).contains("old-99"));
+    assert!(pane.input(client.id(), b"x")?);
+    client.expect("after.");
+    assert_eq!(screen(&pane), "after.");
+    assert_eq!(whole_text(client.terminal.as_mut().ok_or("no terminal")?), "after.");
     Ok(())
 }
