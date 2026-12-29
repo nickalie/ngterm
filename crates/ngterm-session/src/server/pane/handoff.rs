@@ -245,7 +245,7 @@ impl Pane {
                     self.name
                 )
             })?,
-            VtEncoding::Formatter => snapshot::capture(&mut state.terminal, snapshot::Kind::Attach)
+            VtEncoding::Formatter => snapshot::capture_screens(&mut state.terminal)
                 .map_err(|err| format!("the live session {:?}: {err}", self.name))?,
         };
         let replies = self.core.outlet.ready_replies().concat();
@@ -1074,8 +1074,8 @@ mod tests {
                 assert_eq!(taken.total_rows(), fresh.total_rows(), "{pin}, {leave:?}");
                 assert_eq!(taken.title(), "the title", "{pin}");
                 assert_eq!(
-                    String::from_utf8_lossy(&snapshot::capture(&mut taken, snapshot::Kind::Attach).unwrap()),
-                    String::from_utf8_lossy(&snapshot::capture(&mut fresh, snapshot::Kind::Attach).unwrap()),
+                    String::from_utf8_lossy(&snapshot::capture_screens(&mut taken).unwrap()),
+                    String::from_utf8_lossy(&snapshot::capture_screens(&mut fresh).unwrap()),
                     "{pin}, {leave:?}"
                 );
             }

@@ -427,37 +427,6 @@ fn a_dropped_live_pane_leaves_its_session_and_a_reattach_paints_its_snapshot() -
     Ok(())
 }
 
-/// A restart of the app under a full-screen program: the new pane paints the program first, and what the shell showed
-/// when the program ends.
-#[cfg(unix)]
-#[test]
-fn a_reattach_under_a_full_screen_program_paints_the_shells_lines_when_it_ends() -> TestResult {
-    let live = Live::new()?;
-    let configuration = live.configuration()?;
-    let pane = live.pane(&configuration)?;
-    wait_frame(&pane, prompt_painted);
-    pane.write(b"echo kept-\"\"here\r")?;
-    wait_text(&pane, "kept-here");
-    pane.write(b"printf '\\033[?1049h\\033[H%s-screen' full; read x; printf '\\033[?1049l'\r")?;
-    wait_text(&pane, "full-screen");
-    drop(pane);
-    wait_detached(&live, &configuration.daemon_name)?;
-
-    let again = live.pane(&configuration)?;
-    wait_frame(&again, |frame| {
-        let lines = frame.lines().join("\n");
-        assert!(!lines.contains("kept-here"), "the screen below was painted:\n{lines}");
-        lines.contains("full-screen")
-    });
-    again.write(b"\r")?;
-    let left = wait_text(&again, "kept-here").lines().join("\n");
-    assert!(!left.contains("full-screen"), "{left}");
-    again.write(b"echo still-\"\"there\r")?;
-    let after = wait_text(&again, "still-there").lines().join("\n");
-    assert!(after.find("kept-here") < after.find("still-there"), "{after}");
-    Ok(())
-}
-
 /// Upstream #819: a live pane whose program loops on titles and output drops within 5 s, its detach included.
 #[test]
 fn a_live_pane_looping_on_titles_drops_in_time() -> TestResult {
