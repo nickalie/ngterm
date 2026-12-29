@@ -7,7 +7,7 @@ mod key_log;
 
 use std::path::{Path, PathBuf};
 
-use key_log::{LOG, MODE, PROBE, lines, wait};
+use key_log::{LOG, MODE, PROBE, lines, wait, windows_build};
 use ngterm_core::ghostty_config::binds::{KeyAction, Mods, PhysicalKey};
 use ngterm_term::{GridSize, KeyInput, ModSides, Pane, PaneCommand, PaneConfig, TextRegion, Win32Key};
 
@@ -138,15 +138,6 @@ fn a_program_that_reads_vt_input_gets_the_bytes_of_each_key() -> TestResult {
         wait(&format!("{key:?}"), typed, |typed| typed == expected);
     }
     Ok(())
-}
-
-/// The build of this Windows, from what `ver` prints: `Microsoft Windows [Version 10.0.26100.1]`.
-fn windows_build() -> TestResult<u32> {
-    let output = std::process::Command::new("cmd.exe")
-        .args(["/d", "/c", "ver"])
-        .output()?;
-    let text = String::from_utf8_lossy(&output.stdout).into_owned();
-    Ok(text.split('.').nth(2).ok_or("no build")?.parse()?)
 }
 
 /// The console host makes two records of a plain character. ssh in a console is the program of a viewer, and its speed is

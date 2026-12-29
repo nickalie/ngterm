@@ -414,9 +414,11 @@ fn a_paste_of_a_viewer_reaches_the_program_whole_and_the_next_key_after_it() {
 #[test]
 fn no_part_of_a_large_clipboard_reply_of_a_viewer_is_typed_and_the_next_request_is_answered() {
     each_way(|way| {
-        // ssh in a console passes this in a small part of the 30 s that the origin waits, also without the presses
         let size = match way {
+            // the viewer sends this only if it counts the presses: it expects 17 s with them, and 33 s without them
+            Way::NoSsh if key_log::windows_build()? >= 26100 => 64 * 1024,
             Way::NoSsh => 40 * 1024,
+            // ssh passes this in a small part of the 30 s that the origin waits, also without the presses
             Way::SshInAConsole => 8 * 1024,
             Way::PipedSsh => 200 * 1024,
         };
