@@ -113,7 +113,7 @@ class BothAppsE2eTest {
         addMachine()
 
         // one listing asked both apps: agterm's session is there before ngterm has any of this test's
-        compose.onNodeWithText(MACHINE).performClick()
+        compose.openMachineCard(MACHINE)
         awaitText(AGTERM_SESSION)
 
         // New session on a machine that runs both goes to ngterm: no badge on its bar, Chat view in its menu, and
@@ -135,7 +135,7 @@ class BothAppsE2eTest {
         screenshot("card")
 
         // its sessions screen lists both apps' sessions; the agterm one alone has the badge, in its own row
-        compose.onNodeWithText(MACHINE).performClick()
+        compose.openMachineCard(MACHINE)
         awaitText(AGTERM_SESSION)
         awaitText(NGTERM_SESSION)
         compose.waitUntil(CONNECT_WAIT_MS) { nodes(row(AGTERM_SESSION) and badge()) > 0 }
@@ -178,7 +178,7 @@ class BothAppsE2eTest {
 
         // agterm lists nothing now: the machine still lists its ngterm session, with no badge anywhere
         toMachines()
-        compose.onNodeWithText(MACHINE).performClick()
+        compose.openMachineCard(MACHINE)
         awaitText(NGTERM_SESSION)
         assertEquals("a session agterm ended is still listed", 0, nodes(hasText(AGTERM_SESSION)))
         assertEquals("an agterm badge stays with no agterm session listed", 0, badges())

@@ -109,7 +109,7 @@ class RecentFilterTest {
         fun progress(value: RemoteProgress?) = test.core.emit(MobileEvent.PaneProgress("m1", "s1", "P1", value))
         compose.runOnIdle { kotlinx.coroutines.runBlocking { test.connections.attach("m1", "s1") } }
         progress(RemoteProgress("set", 40u))
-        compose.waitUntil { described("40 percent done") }
+        compose.waitUntil { described("40% done") }
         progress(RemoteProgress("error", null))
         compose.waitUntil { described("Stopped with an error") }
         progress(RemoteProgress("pause", 70u))

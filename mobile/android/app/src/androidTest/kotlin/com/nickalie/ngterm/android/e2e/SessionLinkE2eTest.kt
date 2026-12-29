@@ -38,7 +38,7 @@ class SessionLinkE2eTest {
             compose.onNode(hasContentDescription(text(R.string.action_back))).performClick()
             compose.onAllNodesWithText(text(R.string.nav_machines))[0].performClick()
             awaitText(MACHINE)
-            compose.onNodeWithText(MACHINE).performClick()
+            compose.openMachineCard(MACHINE)
             awaitText(linked)
             screenshot("link-listed")
             compose.onAllNodesWithText(text(R.string.nav_sessions))[0].performClick()

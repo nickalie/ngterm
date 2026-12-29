@@ -39,7 +39,7 @@ class HeldPickE2eTest {
             leaveTheSessionView()
             compose.onAllNodesWithText(text(R.string.nav_machines))[0].performClick()
             awaitText(MACHINE)
-            compose.onNodeWithText(MACHINE).performClick()
+            compose.openMachineCard(MACHINE)
             awaitText(linked)
             compose.onAllNodesWithText(linked)[0].performClick()
             awaitText(PROMPT)

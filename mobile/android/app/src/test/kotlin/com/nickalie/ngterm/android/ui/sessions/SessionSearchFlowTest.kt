@@ -7,6 +7,8 @@ import androidx.compose.ui.test.hasSetTextAction
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.isSelectable
 import androidx.compose.ui.test.junit4.v2.createAndroidComposeRule
+import androidx.compose.ui.test.onAllNodesWithText
+import androidx.compose.ui.test.onLast
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
@@ -75,7 +77,7 @@ class SessionSearchFlowTest {
             NgtermTheme { NgtermApp(graph = test.graph, coreVersion = "1.2.3", layout = NavLayout.Bar) }
         }
         compose.waitUntil(WAIT_MS) { test.connections.trees.value["m1"] != null }
-        compose.onNodeWithText("build-01").performClick()
+        compose.onAllNodesWithText("build-01").onLast().performClick()
         compose.awaitText("docs-site")
     }
 

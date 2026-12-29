@@ -116,7 +116,7 @@ internal class SessionLinkDriver {
     fun openANewSession(name: String) {
         signIn()
         addMachine()
-        compose.onNodeWithText(MACHINE).performClick()
+        compose.openMachineCard(MACHINE)
         startASession(name)
     }
 

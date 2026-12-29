@@ -146,7 +146,7 @@
 
   <!-- what a session's program shows of its work, for TalkBack -->
   <string name="progress">Working</string>
-  <string name="progress_percent">%1$d percent done</string>
+  <string name="progress_percent">%1$d%% done</string>
   <string name="progress_failed">Stopped with an error</string>
   <string name="progress_paused">Paused</string>
 

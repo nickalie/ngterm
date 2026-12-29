@@ -22,6 +22,7 @@ import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
+import androidx.core.content.ContextCompat
 import androidx.lifecycle.LifecycleOwner
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import kotlinx.coroutines.CoroutineDispatcher
@@ -69,7 +70,7 @@ private suspend fun scan(
     reader: CoroutineDispatcher = Dispatchers.Default,
 ) {
     val provider = ProcessCameraProvider.awaitInstance(context)
-    val main = context.mainExecutor
+    val main = ContextCompat.getMainExecutor(context)
     val preview = Preview.Builder().build().apply { setSurfaceProvider(onPicture) }
     val analysis =
         ImageAnalysis
