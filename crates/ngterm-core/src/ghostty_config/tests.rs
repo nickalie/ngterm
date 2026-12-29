@@ -733,7 +733,9 @@ fn the_built_in_defaults_copy_a_selection_to_the_selection_clipboard_on_every_os
         assert_eq!(selection_default_on(os), "", "{os}: Ghostty's own default");
     }
     assert_eq!(
-        load(selection_default_on("windows")).config.copy_on_select,
+        load(&format!("copy-on-select = none\n{}", selection_default_on("windows")))
+            .config
+            .copy_on_select,
         CopyOnSelect::Primary
     );
 }
