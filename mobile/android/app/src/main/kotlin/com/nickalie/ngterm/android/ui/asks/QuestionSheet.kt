@@ -114,8 +114,8 @@ internal fun QuestionContent(
     var draft by rememberSaveable(ask.id, saver = draftSaver(ask)) { mutableStateOf(AskDraft.of(ask)) }
     val left = secondsLeft(question.held.expiresMs, now)
     val answering = question.answering
-    if (answering is Answering.Over || (left == 0L && answering != Answering.Sending)) {
-        Over(question, (answering as? Answering.Over)?.unconfirmed == true, onOpenSession, onClose, modifier)
+    if (answering == Answering.Over || (left == 0L && answering != Answering.Sending)) {
+        Over(question, onOpenSession, onClose, modifier)
         return
     }
     AskQuestion(
@@ -248,7 +248,6 @@ private fun timeLeft(seconds: Long): String =
 @Composable
 private fun Over(
     question: OpenQuestion,
-    unconfirmed: Boolean,
     onOpenSession: () -> Unit,
     onClose: () -> Unit,
     modifier: Modifier = Modifier,
@@ -271,7 +270,10 @@ private fun Over(
             modifier = Modifier.semantics { heading() },
         )
         Text(
-            text = stringResource(if (unconfirmed) R.string.question_over_unconfirmed else R.string.question_over),
+            text =
+                stringResource(
+                    if (question.unconfirmed) R.string.question_over_unconfirmed else R.string.question_over,
+                ),
             style = MaterialTheme.typography.bodyLarge,
             color = MaterialTheme.colorScheme.onSurface,
             modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite },

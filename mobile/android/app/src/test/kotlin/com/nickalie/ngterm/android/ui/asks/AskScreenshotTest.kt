@@ -165,7 +165,7 @@ class AskScreenshotTest(
     fun heldQuestionUnanswered() = question("question_unanswered", Answering.Unsent(null))
 
     @Test
-    fun heldQuestionOver() = question("question_over", Answering.Over(unconfirmed = false))
+    fun heldQuestionOver() = question("question_over", Answering.Over)
 
     @Test
     fun notificationPermission() =
