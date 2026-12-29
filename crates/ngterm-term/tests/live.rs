@@ -16,7 +16,7 @@
 //! A pane is also a remote viewer whose own program is the origin's `attach-bridge` client (ssh's place): a paste
 //! reaches the origin's program and the program's clipboard writes reach the viewer one after another, with the
 //! platform's OSC input and without it (Windows' pseudoconsole drops an OSC from its input). `NGTERM_TEST_OLDER_ORIGIN`
-//! names an older build's `ngterm-session` as that origin.
+//! names an older build's `ngterm-session` as that origin. `windows_origin` has the ways through an sshd on Windows.
 //!
 //! `NGTERM_TEST_LIVE_LAUNCHES` sets how many fresh live launches must all paint their prompt (default 50, 10 on
 //! Windows, whose PowerShell takes a second to start, then as many again in parallel).
@@ -1037,8 +1037,8 @@ fn a_live_panes_config_reload_reports_its_scheme_to_a_program_that_asked() -> Te
 // -- the pane as a remote viewer: its program is an origin's `ngterm-session attach-bridge`, run in the pane's own PTY
 // (a pseudoconsole on Windows) as ssh runs it there, with the viewer's launch nonce, against this build's origin or an
 // older one ([`OLDER_ORIGIN`]). Each case runs with the platform's `bridge_osc_input` and, where that is on, without
-// it, as on Windows: to this build's origin a viewer without it can paste only in an APC envelope, to an older origin
-// only as plain input; a viewer with it pastes in an OSC envelope only to an older origin
+// it, as on Windows: to this build's origin a viewer without it pastes in an envelope framed as text or as an APC, to an
+// older origin only as plain input; a viewer with it pastes in an OSC envelope only to an older origin
 
 /// The variable that names an older build's `ngterm-session` as the origin's (one from before the APC envelopes).
 const OLDER_ORIGIN: &str = "NGTERM_TEST_OLDER_ORIGIN";
@@ -1093,8 +1093,8 @@ fn viewer_with(live: &Live, executable: &Path, configure: impl FnOnce(&mut PaneC
     Ok(pane)
 }
 
-/// A paste reaches the origin's program: in an envelope (an APC to a new origin, which a pseudoconsole passes), or, by
-/// a viewer without OSC input of an older origin, as a plain bracketed paste.
+/// A paste reaches the origin's program: in an envelope (as text through a pseudoconsole, else as an APC), or, by a
+/// viewer without OSC input of an older origin, as a plain bracketed paste.
 fn paste_reaches_the_origins_program(osc_input: bool) -> TestResult {
     let live = Live::new()?;
     let (executable, older) = origin_executable(&live);

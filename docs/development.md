@@ -1345,13 +1345,42 @@ noncharacter. A pair of surrogates comes as two such releases. The client on Win
 of Alt one time (`attach_tty/windows.rs`), so typed text of any viewer comes complete, and so does an Alt+digits entry
 at a console. A client of 0.2.18 or older ignores the releases and loses these characters.
 
-A Windows desktop's remote pane runs `ngtermctl viewer-run` and ssh in a ConPTY. ConPTY drops every OSC from its
-input, the attach bridge's OSC 777 envelopes too, but passes an APC. The origin's attach client reads an envelope
-framed either way, and says so after its Hello (`Message::ApcInput`). A viewer then frames its envelopes (pastes,
-clipboard replies) as an APC. An older origin does not say so, and its viewers keep the OSC. A Windows viewer of such
-an origin pastes the plain paste bytes (`PaneConfig::bridge_osc_input`), so the origin gets no one-shot
-clipboard-read grant after a paste. Its replies still get lost: a clipboard write that the origin's program delegates
-to it waits the full 30 s.
+The envelopes of the bridge (a paste, a clipboard reply) go to the attach client in one of three forms
+(`crates/ngterm-term/src/bridge/framing.rs`). A console host drops each OSC from its input, and it breaks an APC that one
+of its reads cuts, also a short one that shares the read with other input. The Kitty replies and the OSC 52 replies are
+envelopes too, so the same rules hold for them.
+
+| Form | The viewer sends it |
+|---|---|
+| Text | A console host is on the way (`PaneConfig::legacy_keys`) and the client said `Message::TextInput` |
+| APC | No console host is on the way, and the client said `Message::ApcInput` |
+| OSC | The client said neither, and no console host of the viewer drops it (`PaneConfig::bridge_osc_input`) |
+
+- The text form is a frame of the kind `Envelope`. Its payload has two private use characters (`U+E000` to `U+EFFF`) for
+  three bytes of the envelope (`crates/ngterm-core/src/attach_bridge/text/body.rs`), up to 48 MiB. No key types these
+  characters, so a frame that never ends takes no typed text: the first other input ends it, and the client drops it and
+  writes a warning to its log. Nothing of a broken frame is typed.
+- `TextInput` is a message of its own, not a part of `KeyRecords`. A client on each OS says it at once after its Hello,
+  because the ConPTY of a Windows viewer cuts an APC to a Unix origin too. `KeyRecords` is the state of one session on
+  Windows, and it comes only with the snapshot.
+- An older client says no `TextInput`. Behind a console host, the viewer then sends an envelope as an APC only up to 2000
+  bytes. A longer paste goes as plain paste bytes, without the one-shot clipboard-read grant. An older client on Windows
+  loses the symbols of these bytes, so the viewer refuses a paste with symbols and says why (`PaneError::OlderOrigin`). A
+  longer clipboard reply becomes an error reply, so the program does not wait for 30 s.
+
+Measured on a CI runner (Windows Server 2025), 200 KB of text that the program gets complete:
+
+| Way | An envelope as text | Other forms of text, the characters alone |
+|---|---|---|
+| Piped ssh | 1.2 to 1.3 s with debug builds, 0.5 s for the characters alone | 0.3 s as 14 bits in a CJK character, 1.2 s as base64, 1.5 s as noncharacters |
+| ssh in a console | 53 s | ssh.exe passes 1600 to 3500 characters each second in each form, so more bits in a character are faster |
+
+The CJK form is faster, but the user can type its characters, so a frame that never ends could take typed text.
+
+`crates/ngterm-term/tests/windows_origin` sends keys, typed text, pastes and a clipboard reply on each way that the machine
+has. `NGTERM_TEST_SSH` gives the ssh command line to this machine, its words separated by `|`. On a CI runner,
+`scripts/ci-windows-sshd.ps1` starts sshd and prints that line. `NGTERM_TEST_APC_CLIENT` names an `ngterm-session` of a
+version from 0.2.11 to 0.2.18 for the tests of an older origin.
 
 Live CMD adds an OSC 7 directory report to `PROMPT`, preserving the inherited or profile-defined prompt text.
 Replacing `PROMPT` inside CMD replaces that integration too. This reports the directory at each prompt; it does
@@ -1798,7 +1827,8 @@ per host: a `live tree` in the POSIX form refused by a Windows shell, then a she
 say the same to an attach. `ngtermctl` must be on the PATH of that account's ssh logins: the MSI adds it, and a staged
 `ngterm-headless` adds its own folder to the user's PATH (not with a private `NGTERM_STATE_DIR`). A full-screen program
 reaches a viewer through the origin's ConPTY, which re-renders what it draws, as on any ssh login there. The keys go
-through that ConPTY too, as key records in frames of text (`PaneConfig::win32_input`).
+through that ConPTY too, as key records in frames of text (`PaneConfig::win32_input`), and so do the pastes and the
+clipboard replies.
 
 ### An agterm origin
 

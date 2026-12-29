@@ -1191,8 +1191,8 @@ fn run_effect(shared: &Shared, effect: Effect, cx: &mut Context<Terminal>) {
                 return;
             };
             // pasted as confirmed, as upstream and the GTK build complete libghostty's unsafe-paste confirmation
-            if let Err(err) = pane.paste(&text, PasteSource::Clipboard, location, true) {
-                tracing::warn!(target: "ngterm::surface", key = shared.key, %err, "paste failed");
+            if let Some(reason) = paste::insert(shared, &pane, &text, PasteSource::Clipboard, location) {
+                paste::refuse(shared, None, reason, cx);
             }
         }
     }

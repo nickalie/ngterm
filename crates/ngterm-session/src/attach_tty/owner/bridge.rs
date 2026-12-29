@@ -23,7 +23,7 @@ impl Relay {
         };
     }
     /// Tells the viewer when the session's console host asks for win32-input-mode, and when it stops: the viewer then
-    /// sends its keys as records, which `InputParser::read_key_records` reads.
+    /// sends its keys as records, which `InputParser::read_text_frames` reads.
     pub fn read_key_records(&mut self, on: bool) {
         self.viewer_records = on.then_some(false);
     }
@@ -72,7 +72,7 @@ impl Relay {
             return;
         }
         self.bridge_hello_sent = true;
-        for message in [Message::Hello, Message::ApcInput] {
+        for message in [Message::Hello, Message::ApcInput, Message::TextInput] {
             fx.stdout.extend(
                 Envelope {
                     version: VERSION,
