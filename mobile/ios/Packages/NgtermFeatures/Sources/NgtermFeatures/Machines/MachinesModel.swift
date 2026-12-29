@@ -96,6 +96,11 @@ public final class MachinesModel {
         try? graph.pins.fingerprint(machineId: machineId)
     }
 
+    /// A pairing with a machine by its code, for Add machine.
+    internal func makePairing() -> PairingModel {
+        PairingModel(graph: graph)
+    }
+
     /// Connects (or retries) the machine `machineId`.
     public func connect(machineId: String) {
         if let machine = graph.machines.machine(id: machineId) {

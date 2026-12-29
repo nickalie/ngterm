@@ -201,6 +201,7 @@ by themselves.
 | `ngtermTheme()` | the tint and the fonts on a view tree |
 | `ValuePlate` | a value compared character by character (a key's line, a fingerprint, a command) under its label, mono and selectable, with its actions under it, on the grouped ground's raised surface |
 | `CopyButton` | puts a value on the clipboard, then says Copied for 2 s (VoiceOver says it too), and tells its caller it copied |
+| `SecretCover` (features) | a plain ground over a page whose contents nobody but the user may see (an exported key's passphrases, a pairing), while the app isn't in front or its screen is recorded or shared, which it then says |
 | `InlineProblem` | what is wrong, said where it happened (under a field, under a step): the failed glyph and the fix, in `failed` |
 
 Rules the components hold to:
@@ -431,7 +432,8 @@ A full-screen cover while the app has no key (or can't read its keys), in a `Nav
   goes, iOS offers to keep the text of its secure fields in Passwords.
 - **Add this key to your machines:** the three numbered steps, the public key's plate with Copy and Share
   (`ShareLink`), the fingerprint, the plate of the command that appends it, and **Done**, which ends the first run.
-  The machine form pushes the same screen without Done.
+  Under the steps a note says that a pairing code does all of this. The machine form pushes the same screen without
+  the note and without Done.
 - **States:** the keys are read before the cover goes up, so there is no loading state. Keys that can't be read (the
   file is there, but not readable yet) are no first run: the cover says "Your keys couldn't be read" with the system's
   reason and **Retry** (`StatePanel.error`), never the welcome, so no second key is made over them. A retry that reads
@@ -453,12 +455,38 @@ The first column: an inset grouped `List` of `MachineRow`s, its selection the ma
   as on the machine's own list. The column is then `.searchable` ("Search sessions"): the search of A machine's
   sessions over the attached sessions, showing only the machines with a session it finds, or the system's
   `ContentUnavailableView.search` when none has one.
-- **Add machine** is the toolbar's `+`. A row's context menu has Connect or Disconnect, Edit, and Remove; swiping it
+- **Add machine** is the toolbar's `+`: it opens Pairing (below), and from there the form. A row's context menu has Connect or Disconnect, Edit, and Remove; swiping it
   removes it at once, and a banner at the list's end offers **Undo** for 10 s (the machine comes back where it was,
   with its pinned key). Removing doesn't confirm: Undo is the safety.
 - **States:** empty ("No machines yet", with Add machine), offline (a banner over the list or the empty state; the
   list stays usable), and error (a change the store couldn't write: a failed banner at the list's end, dismissible).
   The stores read at launch, so the list has no loading state.
+
+**Pairing** (`Pairing/`) is the sheet that Add machine opens, titled "Add machine", with **Close**. Each page is one
+scrolling column at most 520 pt wide, with the words, the order and the ways on of the Android app:
+
+- **The code's page** says where the code is ("On the machine, open ngterm's Settings, choose Phones, then Add
+  Phone."), shows `ngtermctl phone pair` on a plate for a machine with no desktop app, and holds this device's name on
+  the machine (mono; spaces and quotes go as they are typed, as the machine drops them) and the key when there is more
+  than one (a menu). Then three ways, one under the other: **Scan the code** (prominent), **Paste the code**, **Enter
+  the details by hand** (both quiet), which puts the form in this page's place in the same sheet. Scan and Paste wait
+  for a name and a key.
+- **The camera** is asked for only on the tap on Scan. A refused camera, or one that can't be opened, says so over the
+  ways (`InlineProblem`), with **Open settings** after a refusal. A device with no camera that scans shows no Scan.
+- **Scanning** is the system's scanner (VisionKit) in a square plate, with what to point it at, **Paste the code** and
+  **Stop scanning**. A text that is no pairing code says so under the picture, and the scan goes on.
+- **Paste the code** reads the clipboard as the terminal's paste does, so iOS may ask to allow it. The system's
+  `PasteButton` would not ask, but its one word can't say what it pastes.
+- **Under way:** "Pairing with build-01.lan", the mono address, a spinner with where the pairing is, and **Cancel**,
+  which goes back to the code's page. The host key's question takes the page's place (Trust build-01?, below, with
+  "The pairing code names this key."), not a sheet over the sheet. When the machine confirms each device, its six
+  digits stand in the mono face at the large title's size, in two groups of three, with "Check that build-01.lan shows
+  the same digits, and confirm there."; VoiceOver reads digit by digit. A swipe doesn't close the sheet meanwhile.
+- **Ended:** the check in the tint or the failed glyph, what happened and what to do, and the way on as the prominent
+  action: **Show its sessions**, **Retry** when the same code may still work, **Use another code** when it can't,
+  **Done** for a machine already in the list. A host key that the code doesn't name shows on a plate and has no way
+  past.
+- **What stays hidden:** the code never shows. `SecretCover` hides the camera's picture and a pairing under way.
 
 **Add machine / Edit machine** is a sheet with a `Form`: name, host, port and user (the last three mono), the key (a
 choice only when the app has more than one, each with where it came from and its fingerprint) with **Show public
@@ -473,7 +501,7 @@ Sheets over the app, one at a time (a host key first, then a sign-in), each a pa
 the tone's glyph, the question as a heading, the machine's mono address (read by VoiceOver in words: "nick at
 build-01.lan, port 22"), what it means, then its plates and actions.
 
-- **Trust build-01?** The fingerprint, the command that prints the machine's own (with Copy), **Trust and connect**
+- **Trust build-01?** The fingerprint (in a pairing with "The pairing code names this key." under it), the command that prints the machine's own (with Copy), **Trust and connect**
   and **Don't connect**. Swiping the sheet away is Don't connect.
 - **build-01 asks you to sign in:** the machine's message with its link (tappable, and Copy link), "Waiting for you to
   sign in" with a spinner, **Open link** and **Don't connect**. The link opens in Safari's view inside the app

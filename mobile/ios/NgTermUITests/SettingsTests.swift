@@ -72,7 +72,7 @@ internal final class SettingsTests: XCTestCase {
         XCTAssertEqual(timeout.value as? String, "3 seconds", "the timeout, again")
         app.buttons["settings-done"].tap()
 
-        app.buttons["add-machine"].tap()
+        FakeApp.openMachineForm(in: app)
         let own = app.textFields["machine-timeout"]
         FormScroll.scroll(to: own, in: app.collectionViews["machine-form"], swipes: Self.swipes)
         XCTAssertEqual(own.placeholderValue, "3 s from Settings")
@@ -83,7 +83,7 @@ internal final class SettingsTests: XCTestCase {
     internal func testAMachinesOwnTimeoutIsCheckedKeptAndCleared() throws {
         let app = FakeApp.launch(withKey: true, for: self)
         FakeApp.showMachines(in: app)
-        app.buttons["add-machine"].tap()
+        FakeApp.openMachineForm(in: app)
         E2EMachine.fill("machine-host", with: "build-01.lan", in: app)
         E2EMachine.fill("machine-user", with: "nick", in: app)
         // Return closes the keyboard, so the form scrolls to the timeout with nothing over it

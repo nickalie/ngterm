@@ -20,6 +20,7 @@ internal struct SettingsStoreTests {
         #expect(!settings.keepScreenOn)
         #expect(settings.agentChat)
         #expect(settings.connectTimeout == 10)
+        #expect(settings.phoneName.isEmpty)
     }
 
     @Test("the settings round-trip through the file, each choice by its name")
@@ -34,7 +35,8 @@ internal struct SettingsStoreTests {
             extraKeys: .twoLines,
             keepScreenOn: true,
             agentChat: false,
-            connectTimeout: 45
+            connectTimeout: 45,
+            phoneName: "pocket"
         )
         try SettingsStore(directory: directory.url).update { $0 = changed }
         #expect(SettingsStore(directory: directory.url).settings == changed)
@@ -47,6 +49,7 @@ internal struct SettingsStoreTests {
         #expect(fields["textSize"] as? Int == 17)
         #expect(fields["agentChat"] as? Bool == false)
         #expect(fields["connectTimeout"] as? Int == 45)
+        #expect(fields["phoneName"] as? String == "pocket")
     }
 
     @Test("the connect timeout stays within 3 to 60 seconds, whether set or stored")

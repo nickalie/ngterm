@@ -2,8 +2,9 @@ import NgtermDesign
 import NgtermPlatform
 import SwiftUI
 
-/// The Machines list: a row per machine with its link and its sessions' statuses, Add machine in the toolbar, the
-/// form as a sheet, swipe to remove (with Undo), and each row's menu (Connect or Disconnect, Edit, Remove).
+/// The Machines list: a row per machine with its link and its sessions' statuses, Add machine in the toolbar (a
+/// pairing code, or the form), the form as a sheet, swipe to remove (with Undo), and each row's menu (Connect or
+/// Disconnect, Edit, Remove).
 ///
 /// With no machines it invites the first; a banner says when the device is offline, and when a change failed. Each
 /// machine's attached sessions sit under it with their statuses, the one shown marked, when the caller asks for them
@@ -38,8 +39,16 @@ public struct MachinesView: View {
                 notices
             }
             .sheet(item: $form) { target in
-                MachineFormView(model: model, target: target, showsProblems: false)
-                    .ngtermTheme()
+                Group {
+                    switch target {
+                    case .add:
+                        AddMachineView(machines: model, onOpen: onOpen)
+
+                    case .edit:
+                        MachineFormView(model: model, target: target, showsProblems: false)
+                    }
+                }
+                .ngtermTheme()
             }
             .sheet(item: reviewed) { item in
                 HostKeyChangedSheet(model: model, item: item)

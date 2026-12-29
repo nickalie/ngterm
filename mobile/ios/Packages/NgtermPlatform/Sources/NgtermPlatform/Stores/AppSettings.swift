@@ -9,6 +9,7 @@ public struct AppSettings: Codable, Hashable, Sendable {
         case font
         case keepScreenOn
         case palette
+        case phoneName
         case textSize
         case theme
     }
@@ -40,6 +41,8 @@ public struct AppSettings: Codable, Hashable, Sendable {
     public var agentChat: Bool
     /// The seconds a connect may take to reach a machine that sets none of its own, within ``connectTimeouts``.
     public var connectTimeout: Int
+    /// The name the machines this device pairs with list it under; empty is the device's own (``PhoneName``).
+    public var phoneName: String
 
     /// The settings given, each defaulting to its default; the text size is held within ``textSizes``, and the connect
     /// timeout within ``connectTimeouts``.
@@ -51,7 +54,8 @@ public struct AppSettings: Codable, Hashable, Sendable {
         extraKeys: ExtraKeysChoice = .fit,
         keepScreenOn: Bool = false,
         agentChat: Bool = true,
-        connectTimeout: Int = Self.defaultConnectTimeout
+        connectTimeout: Int = Self.defaultConnectTimeout,
+        phoneName: String = ""
     ) {
         self.textSize = Self.clamped(textSize)
         self.font = font
@@ -61,6 +65,7 @@ public struct AppSettings: Codable, Hashable, Sendable {
         self.keepScreenOn = keepScreenOn
         self.agentChat = agentChat
         self.connectTimeout = Self.clampedTimeout(connectTimeout)
+        self.phoneName = phoneName
     }
 
     /// The settings as stored: a value missing, or one this build doesn't know, reads as its default, and the text
@@ -78,6 +83,7 @@ public struct AppSettings: Codable, Hashable, Sendable {
         connectTimeout = Self.clampedTimeout(
             (try? values.decodeIfPresent(Int.self, forKey: .connectTimeout)) ?? defaults.connectTimeout
         )
+        phoneName = (try? values.decodeIfPresent(String.self, forKey: .phoneName)) ?? defaults.phoneName
     }
 
     /// `size` held within ``textSizes``.
@@ -101,5 +107,6 @@ public struct AppSettings: Codable, Hashable, Sendable {
         try values.encode(keepScreenOn, forKey: .keepScreenOn)
         try values.encode(agentChat, forKey: .agentChat)
         try values.encode(connectTimeout, forKey: .connectTimeout)
+        try values.encode(phoneName, forKey: .phoneName)
     }
 }

@@ -5,6 +5,9 @@ internal enum FakeApp {
     internal static let stillArgument = "-ngterm-no-animations"
     internal static let textSizeArgument = "-ngterm-text-size-at-once"
 
+    /// The most swipes that bring a control of a page a little over one screen high into view.
+    internal static let pageSwipes = 5
+
     // how long a screen may take to come
     private static let wait: TimeInterval = 30
     // how long a list or the navigation bars' buttons are watched for, at most, before an audit: this many reads, this
@@ -171,11 +174,22 @@ internal enum FakeApp {
         expect(add, "Add machine")
     }
 
+    /// Opens Add machine's form, past the page that takes a pairing code.
+    @MainActor
+    internal static func openMachineForm(in app: XCUIApplication) {
+        app.buttons["add-machine"].tap()
+        let byHand = app.buttons["pairing-by-hand"]
+        expect(byHand, "Enter the details by hand")
+        FormScroll.scroll(to: byHand, in: app.scrollViews["pairing-page"], swipes: pageSwipes)
+        byHand.tap()
+        expect(app.collectionViews["machine-form"], "the machine form")
+    }
+
     /// Adds a machine at `host` signing in as `user`, through the form, auditing the form first when `audit`.
     @MainActor
     internal static func addMachine(host: String, user: String, in app: XCUIApplication, audit: Bool) throws {
         showMachines(in: app)
-        app.buttons["add-machine"].tap()
+        openMachineForm(in: app)
         let hostField = app.textFields["machine-host"]
         expect(hostField, "Host field")
         hostField.tap()
