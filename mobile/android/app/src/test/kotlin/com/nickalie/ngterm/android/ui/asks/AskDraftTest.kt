@@ -121,6 +121,18 @@ class AskDraftTest {
     }
 
     @Test
+    fun halfOfAnEmojiIsAnsweredAsAReplacementCharacter() {
+        val input = testAsk(input = RemoteAskInput(false, "", null))
+        assertEquals("a\uFFFD", askReply(input, "yes", AskDraft.of(input).withText("a\uD83D")).text)
+        val list = testAsk(choices = testChoices(other = "Other"))
+        assertEquals("\uFFFDb", askReply(list, "yes", AskDraft.of(list).withText("\uDE00b")).text)
+        assertEquals("a \uFFFD", fitAskText("a\n\uD83D", multiline = false))
+        // the replacement character is longer than the half, and the answer still keeps to the cap
+        val full = AskDraft.of(input).withText("\uD83D" + "x".repeat(ASK_TEXT_MAX_BYTES - 1))
+        assertEquals(ASK_TEXT_MAX_BYTES, askReply(input, "yes", full).text?.encodeToByteArray()?.size)
+    }
+
+    @Test
     fun textKeepsToItsFieldsRules() {
         assertTrue(hasForbiddenControls("a\nb", multiline = false))
         assertFalse(hasForbiddenControls("a\n\tb", multiline = true))
