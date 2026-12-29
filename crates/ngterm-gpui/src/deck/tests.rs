@@ -1148,6 +1148,32 @@ fn a_bound_chord_closes_a_held_exit_that_a_cover_hides(cx: &mut TestAppContext) 
     assert!(h.store().session(session).is_none());
 }
 
+/// What a screen reader reads in the focused terminal; `None` when the terminal gives no text.
+fn read_aloud(h: &mut Harness<'_>) -> Option<String> {
+    h.cx.update(|window, _| window.refresh());
+    h.cx.run_until_parked();
+    let update = h.cx.a11y_tree_update().expect("the window's accessibility tree");
+    let tree = accesskit_consumer::Tree::new(update, true);
+    let terminal = tree.state().focus().expect("a focused node");
+    assert_eq!(terminal.role(), gpui_kit::Role::MultilineTextInput);
+    terminal
+        .supports_text_ranges()
+        .then(|| terminal.document_range().text())
+}
+
+#[gpui_kit::test]
+fn a_screen_reader_gets_no_text_from_below_the_lead_cover(cx: &mut TestAppContext) {
+    let resources = live_resources();
+    let (mut h, session, token, shared) = covered_live_pane(cx, resources.path());
+    h.cx.activate_a11y();
+    assert_eq!(read_aloud(&mut h), None, "the cover hides the terminal");
+    let nonce = first_live_nonce(&h);
+    let report = ngterm_core::PaneReport::Title(format!("ngterm-live-role;{nonce}:leader:1"));
+    h.state.report_pane(session, &token, &report);
+    h.until("the cover to go", |_| !shared.lead_covered());
+    assert!(read_aloud(&mut h).is_some(), "the user sees the terminal again");
+}
+
 /// A lead mirror (the pane's copy in a second window) shares the pane's cover: the core cannot tell which client leads,
 /// so it holds its keys, and a key takes the pane over as on the pane's other terminal.
 #[gpui_kit::test]

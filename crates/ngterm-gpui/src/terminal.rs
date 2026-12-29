@@ -1430,6 +1430,11 @@ impl TerminalView {
         self.role == ViewRole::Owner && !self.view_only
     }
 
+    /// Whether assistive technology gets the text area's text: the opaque lead cover hides it from everyone.
+    fn shows_text(&self) -> bool {
+        self.is_text_area() && !self.shared.lead_covered()
+    }
+
     /// Whether the view is on screen.
     #[must_use]
     pub fn is_shown(&self) -> bool {
