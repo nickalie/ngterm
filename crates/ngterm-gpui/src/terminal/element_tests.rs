@@ -158,25 +158,63 @@ pub fn run_of(cells: &[&str]) -> TextRun {
     run
 }
 
-#[test]
-fn the_first_glyph_is_that_of_the_start_of_the_text_in_a_layout_from_right_to_left() {
-    let run = |font: usize, indices: &[usize]| ShapedRun {
-        font_id: FontId(font),
-        glyphs: indices
+/// Shaped runs: the font, then the text index and the position of each glyph.
+type Runs<'a> = &'a [(usize, &'a [(usize, f32)])];
+
+fn layout_of(runs: Runs) -> LineLayout {
+    let runs = runs.iter().map(|(font, glyphs)| ShapedRun {
+        font_id: FontId(*font),
+        glyphs: glyphs
             .iter()
-            .map(|&index| ShapedGlyph {
+            .map(|&(index, x)| ShapedGlyph {
                 id: GlyphId(1),
-                position: Point::default(),
+                position: point(px(x), px(0.0)),
                 index,
                 is_emoji: false,
             })
             .collect(),
-    };
-    let line = LineLayout {
-        runs: vec![run(1, &[8]), run(0, &[4, 0])],
+    });
+    LineLayout {
+        runs: runs.collect(),
         ..LineLayout::default()
-    };
+    }
+}
+
+#[test]
+fn the_first_glyph_is_that_of_the_start_of_the_text_in_a_layout_from_right_to_left() {
+    let line = layout_of(&[(1, &[(8, 0.0)]), (0, &[(4, 0.0), (0, 0.0)])]);
     assert_eq!(first_font(&line), Some(FontId(0)));
+}
+
+#[test]
+fn a_cell_starts_at_its_left_edge_in_each_order_of_its_glyphs() {
+    let cases: [(&str, Runs, [f32; 2]); 5] = [
+        (
+            "a vowel sign before its consonant",
+            &[(0, &[(3, 0.0), (0, 5.0), (9, 15.0), (6, 20.0)])],
+            [0.0, 15.0],
+        ),
+        (
+            "a mark at the right edge, in another font",
+            &[(1, &[(3, 16.0)]), (0, &[(0, 0.0)])],
+            [0.0, 0.0],
+        ),
+        (
+            "a mark at the right edge, in the same font",
+            &[(0, &[(3, 16.0), (0, 0.0)])],
+            [0.0, 0.0],
+        ),
+        (
+            "an accent to the left of its letter",
+            &[(0, &[(0, 0.0), (0, -2.0), (6, 8.0), (7, 6.0)])],
+            [0.0, 8.0],
+        ),
+        ("cells from right to left", &[(0, &[(6, 0.0), (0, 8.0)])], [8.0, 0.0]),
+    ];
+    for (name, runs, expected) in cases {
+        let origins = cell_origins(&layout_of(runs), 2, |index| index / 6);
+        assert_eq!(origins, expected.map(px), "{name}");
+    }
 }
 
 #[test]
