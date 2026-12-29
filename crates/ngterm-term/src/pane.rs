@@ -245,6 +245,8 @@ pub struct PaneStats {
     pub max_hold_nanos: u64,
     /// Pastes sent to the origin in an attach bridge envelope, not as plain input.
     pub bridged_pastes: u64,
+    /// Clipboard answers of the frontend sent to the origin, each error that replaces one left out.
+    pub bridged_replies: u64,
 }
 
 #[derive(Debug, Default)]
@@ -1045,13 +1047,15 @@ impl Pane {
     #[must_use]
     pub fn stats(&self) -> PaneStats {
         let counters = &self.shared.counters;
+        let bridge = lock(&self.shared.bridge);
         PaneStats {
             bytes: counters.bytes.load(Ordering::Relaxed),
             batches: counters.batches.load(Ordering::Relaxed),
             wakes: counters.wakes.load(Ordering::Relaxed),
             vt_nanos: counters.vt_nanos.load(Ordering::Relaxed),
             max_hold_nanos: counters.max_hold_nanos.load(Ordering::Relaxed),
-            bridged_pastes: lock(&self.shared.bridge).sent_pastes,
+            bridged_pastes: bridge.sent_pastes,
+            bridged_replies: bridge.sent_replies,
         }
     }
 }

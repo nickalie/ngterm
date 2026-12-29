@@ -10,8 +10,9 @@ const CONSOLE_APC_LIMIT: usize = 2000;
 pub(crate) const REPLY_WAIT: Duration = Duration::from_secs(30);
 /// How many characters ssh.exe in a console passes in a second at the least (docs/development.md).
 const CONSOLE_SSH_SPEED: u32 = 1500;
-/// What ssh reads as a command to itself after a `~` that starts a line (`man ssh`, ESCAPE CHARACTERS).
-const SSH_COMMANDS: &str = ".~?#&BCIRVv\u{1a}";
+/// What ssh reads as a command to itself after a `~` that starts a line (`man ssh`, ESCAPE CHARACTERS). Ctrl+Z is one
+/// too, but no paste has it.
+const SSH_COMMANDS: &str = ".~?#&BCIRVv";
 
 /// What stands on the way to the origin.
 #[derive(Debug, Clone, Copy, Default)]
@@ -41,6 +42,8 @@ pub(crate) enum Framed {
     TooLong,
     /// The way to this origin passes no such envelope whole.
     Unsafe,
+    /// The origin gives the request up before this reply arrives.
+    Late,
 }
 
 impl Framing {
@@ -99,6 +102,14 @@ impl Framing {
         }
     }
 
+    /// [`Framing::framed`] for the reply to a request, which is sent `waited` after it.
+    pub(crate) fn framed_reply(&self, envelope: &Envelope, waited: Duration) -> Framed {
+        match self.framed(envelope) {
+            Framed::Bytes(bytes) if !self.in_time(&bytes, waited) => Framed::Late,
+            framed => framed,
+        }
+    }
+
     /// Whether the origin still waits when a reply of `bytes` arrives that is sent `waited` after its request. Only ssh in
     /// a console, which is how a viewer on Windows runs it, is slow enough to miss that.
     pub(crate) fn in_time(&self, bytes: &[u8], waited: Duration) -> bool {
@@ -110,23 +121,21 @@ impl Framing {
         waited.saturating_add(passes) < REPLY_WAIT
     }
 
-    /// Leaves `contents` to the plain paste bytes (`false`), or refuses it if a part of them gets lost. An attach
-    /// client that reads no text envelopes gets a letter from its console host on Windows as a key press, but most
-    /// symbols on a release of Alt, which it ignores. ssh takes a `~` command at the start of a line, on any way.
-    pub(crate) fn plain_paste(&self, contents: &[crate::ClipboardContent]) -> Result<bool, crate::PaneError> {
+    /// Whether the program gets all of `bytes`, a paste as plain input. An attach client that reads no text envelopes
+    /// gets a letter from its console host on Windows as a key press, but most symbols on a release of Alt, which it
+    /// ignores.
+    pub(crate) fn passes_plain(&self, bytes: &[u8]) -> bool {
         let typed = |c: char| c.is_ascii() || c <= '\u{FFFF}' && c.is_alphabetic();
-        let whole = |text: &str| !commands_ssh(text) && (!self.way.windows_origin || text.chars().all(typed));
-        let mut texts = contents.iter().filter(|part| part.mime.starts_with("text/plain"));
-        if !texts.all(|part| whole(&String::from_utf8_lossy(&part.data))) {
-            return Err(crate::PaneError::OlderOrigin);
-        }
-        Ok(false)
+        let text = String::from_utf8_lossy(bytes);
+        !commands_ssh(&text) && (!self.way.windows_origin || text.chars().all(typed))
     }
 }
 
-fn commands_ssh(text: &str) -> bool {
-    text.split(['\r', '\n'])
-        .skip(1)
+/// Whether ssh takes a part of `input` for itself, if a line ended before it. It holds a `~` at the end for the next key.
+/// The connection of a phone takes nothing, but [`Way`] does not tell it from a desktop's.
+fn commands_ssh(input: &str) -> bool {
+    input
+        .split(['\r', '\n'])
         .filter_map(|line| line.strip_prefix('~'))
-        .any(|rest| rest.starts_with(|c| SSH_COMMANDS.contains(c)))
+        .any(|rest| rest.chars().next().is_none_or(|c| SSH_COMMANDS.contains(c)))
 }

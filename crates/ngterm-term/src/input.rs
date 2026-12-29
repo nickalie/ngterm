@@ -753,12 +753,14 @@ impl Pane {
 
     /// Paste `text` per the terminal's state: bracketed (mode 2004) or with its line endings as carriage returns,
     /// unsafe control bytes replaced; a Kitty paste event instead when the program asked for one (mode 5522) and the
-    /// paste came from a clipboard. Text that could run a command is refused unless `allow_unsafe`. A written paste
-    /// scrolls the viewport to the bottom, as Ghostty's always does.
+    /// paste came from a clipboard, unless the way to a remote program is too slow for its read. Text that could run a
+    /// command is refused unless `allow_unsafe`. A written paste scrolls the viewport to the bottom, as Ghostty's always
+    /// does.
     ///
     /// # Errors
     ///
-    /// [`PaneError::Terminal`] when the library fails the paste (nothing is written then);
+    /// [`PaneError::Terminal`] when the library fails the paste (nothing is written then); [`PaneError::OlderOrigin`]
+    /// when a part of it would get lost on the way;
     /// [`PaneError::Backpressure`] or [`PaneError::Closed`] from the input queue.
     pub fn paste(
         &self,
@@ -835,7 +837,10 @@ impl Pane {
         location: ClipboardLocation,
         allow_unsafe: bool,
     ) -> Result<Paste, PaneError> {
-        let lazy = source == PasteSource::Clipboard && vt.terminal.mode(vt::Mode::dec(5522));
+        let event = source == PasteSource::Clipboard && vt.terminal.mode(vt::Mode::dec(5522));
+        let lazy = event && lock(&self.shared().bridge).passes_event(contents);
+        // a program that cannot get the text after a paste event gets it typed
+        let source = if event && !lazy { PasteSource::Text } else { source };
         if lazy && self.queue_clipboard_bridge(contents, source, location, allow_unsafe, true)? {
             let moved = vt.scroll_to_bottom();
             drop(vt);
@@ -882,6 +887,7 @@ impl Pane {
             false
         };
         if !queued_remotely {
+            lock(&self.shared().bridge).check_plain(&bytes)?;
             self.queue(&bytes)?;
             vt.terminal
                 .clipboard_grants()
