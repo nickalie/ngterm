@@ -104,9 +104,8 @@ pub fn locations_for_hosts_and_home<S: BuildHasher>(
     found
 }
 
-/// What ends a sentence after a printed path; Ghostty's path rule keeps it in the link (upstream's
-/// `trailingPunctuation`). A comma or a closing bracket already ends the link, and a detected one never ends in a
-/// colon.
+/// What ends a sentence after a printed path (upstream's `trailingPunctuation`). A detected path never ends in one of
+/// these, but a hyperlink or a path that another program names can.
 const TRAILING_PUNCTUATION: [char; 4] = ['.', '?', '!', ';'];
 
 /// The most trailing punctuation characters [`trimmed_spellings`] removes, bounding what a click on a long run builds
