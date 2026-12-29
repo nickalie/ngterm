@@ -25,7 +25,7 @@ fn tree(cols: u16, rows: u16, output: &str, select: impl FnOnce(&Pane)) -> Tree 
         std::thread::sleep(std::time::Duration::from_millis(2));
     }
     select(&pane);
-    tree_of(pane.accessible_text(&pane.frame().frame))
+    tree_of(AccessibleText::new(&pane.frame().frame))
 }
 
 fn tree_of(text: AccessibleText) -> Tree {

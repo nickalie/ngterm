@@ -436,6 +436,8 @@ pub struct Frame {
     /// The frame that last changed what a view draws of `kitty`, the grid under the images included (a view's last
     /// drawn sequence, as a row's); 0 for no image yet.
     pub kitty_changed: u64,
+    /// The user moves the end of the selection that comes first in the text, and not the last one.
+    pub selection_backward: bool,
 }
 
 impl Frame {
@@ -469,6 +471,16 @@ pub(crate) struct Capture {
     kitty: Arc<KittyView>,
     /// A Kitty view captured with the state and not converted yet (`None`: unchanged since `kitty`).
     pending_kitty: Option<KittyView>,
+    backward: Backward,
+}
+
+/// [`Frame::selection_backward`], of two selections.
+#[derive(Debug, Default)]
+struct Backward {
+    /// The terminal's selection now.
+    live: bool,
+    /// The selection in the captured state.
+    captured: bool,
 }
 
 impl Capture {
@@ -481,6 +493,7 @@ impl Capture {
             seq: 0,
             kitty: Arc::default(),
             pending_kitty: None,
+            backward: Backward::default(),
         })
     }
 
@@ -489,6 +502,7 @@ impl Capture {
     pub(crate) fn begin_hold(&mut self, terminal: &mut vt::HeldTerminal<'_>) {
         self.ready = false;
         self.pending_kitty = None;
+        self.backward.captured = self.backward.live;
         let result = self.state.update_held(terminal).and_then(|()| {
             let generation = self.state.image_placements_generation().ok_or(vt::Error::NoValue)?;
             crate::kitty::capture(
@@ -516,6 +530,7 @@ impl Capture {
     ) -> Result<(vt::PendingUpdate<'a>, Option<KittyView>), vt::Error> {
         self.ready = false;
         self.pending_kitty = None;
+        self.backward.captured = self.backward.live;
         let mut pending = self.state.begin_update(terminal)?;
         let generation = pending.image_placements_generation().ok_or(vt::Error::NoValue)?;
         let kitty = crate::kitty::capture(
@@ -537,6 +552,12 @@ impl Capture {
     /// every row.
     pub(crate) fn touch(&mut self) {
         self.fresh = true;
+    }
+
+    /// The selection changed ([`Capture::touch`]); `backward` as [`Frame::selection_backward`].
+    pub(crate) fn selection_changed(&mut self, backward: bool) {
+        self.backward.live = backward;
+        self.touch();
     }
 
     pub(crate) fn end_hold(&mut self) {
@@ -631,6 +652,7 @@ impl Capture {
             held,
             kitty,
             kitty_changed,
+            selection_backward: self.backward.captured,
         }))
     }
 }

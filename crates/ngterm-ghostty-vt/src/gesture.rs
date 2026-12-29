@@ -246,6 +246,32 @@ impl SelectionGesture {
         }))
     }
 
+    /// Whether the cell `at` comes before the pressed one in the text; `false` with no press on this screen, or for a
+    /// point outside its space.
+    #[must_use]
+    pub fn is_before_press(&self, terminal: &Terminal, at: Point) -> bool {
+        let mut anchor = crate::selection::empty_ref();
+        // SAFETY: gesture and terminal are live (the terminal borrowed); `ANCHOR` writes a `GhosttyGridRef`, or reports
+        // no value.
+        let result = unsafe {
+            ffi::ghostty_selection_gesture_get(
+                self.raw,
+                terminal.raw_shared(),
+                ffi::GHOSTTY_SELECTION_GESTURE_DATA_ANCHOR,
+                (&raw mut anchor).cast(),
+            )
+        };
+        let place = |grid_ref| {
+            terminal
+                .point_of(&grid_ref, PointTag::Screen)
+                .map(|point| (point.y, point.x))
+        };
+        result == ffi::GHOSTTY_SUCCESS
+            && terminal
+                .grid_ref(at)
+                .is_ok_and(|at| place(at).zip(place(anchor)).is_some_and(|(at, anchor)| at < anchor))
+    }
+
     /// The gesture's click count, drag flag and autoscroll request.
     #[must_use]
     pub fn state(&self, terminal: &Terminal) -> GestureState {
@@ -474,12 +500,18 @@ mod tests {
         gesture.apply(&mut terminal, &press(1, 0, 0), None).unwrap();
         let dragged = gesture.apply(&mut terminal, &drag(7, 0), None).unwrap();
         assert_eq!(xs(dragged), Some((1, 7)));
+        let before = [0, 1, 7].map(|x| gesture.is_before_press(&terminal, viewport(x, 0)));
+        assert_eq!(before, [true, false, false]);
         gesture
             .apply(&mut terminal, &GestureInput::Release(Some(viewport(7, 0))), None)
             .unwrap();
         assert!(gesture.state(&terminal).dragged);
         gesture.reset(&mut terminal);
         assert_eq!(gesture.state(&terminal).click_count, 0);
+        assert!(
+            !gesture.is_before_press(&terminal, viewport(0, 0)),
+            "nothing is pressed"
+        );
         gesture.close(&mut terminal);
     }
 
