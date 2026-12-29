@@ -984,7 +984,8 @@ impl Pane {
     /// - [`Clear::Screen`] ([`vt::Terminal::clear_screen`]): at a prompt the program is asked to repaint it. While the
     ///   program's output stands inside a sequence, the clear waits for its end. Nothing on the alternate screen.
     /// - [`Clear::Terminal`] ([`vt::Terminal::reset`]): on either screen, and the program is told nothing. At once,
-    ///   also inside a sequence, but it waits for the end of one longer than [`snapshot::CONTINUATION_LIMIT`].
+    ///   also inside a sequence, but it waits for the end of one longer than [`snapshot::CONTINUATION_LIMIT`]. The
+    ///   title and the directory stay in the session's terminal alone ([`snapshot::reset`]).
     #[must_use]
     pub fn clear(&self, id: ClientId, clear: Clear) -> bool {
         let mut state = self.core.lock();

@@ -251,7 +251,8 @@ fn primary_screen(terminal: &Terminal, mode: u16, out: &mut Vec<u8>) -> Result<(
 /// own configuration, and the colours that OSC 10, 11 and 12 set stay, as on the server. [`RESYNC_RESET`] would drop
 /// those. No other sequences reach all of the state (the marks of a prompt, the content of the hidden screen). CAN goes
 /// first because the output can stand inside a sequence. RIS leaves the parser at ground, so the continuation then
-/// starts that sequence again. The title and the directory go too, which no client reports: the caller puts them back.
+/// starts that sequence again. The title and the directory go too, which no client reports. The caller puts them back
+/// into `terminal` alone, for later snapshots: the terminal of a client that got the reset stays without them.
 ///
 /// # Errors
 ///
@@ -270,8 +271,8 @@ const RESET: &[u8] = b"\x18\x1bc\x1b[3J";
 /// What makes a client's terminal show the screen of `terminal`, just cleared ([`Terminal::clear_screen`]) at ground,
 /// and drops its scrollback.
 ///
-/// The client got the session's output, so it has the session's modes, pen, colours and title. Its rows and cursor can
-/// be anywhere: it may have drawn that output at a grid of its own, or have started from a snapshot, which carries no
+/// The client got the session's output, so it has the session's modes, pen and colours. Its rows and cursor can be
+/// anywhere: it may have drawn that output at a grid of its own, or have started from a snapshot, which carries no
 /// prompt marks. Thus nothing here counts on them. There is no reset, which would lose what no snapshot restores (the
 /// cursor's shape, the saved cursor). Of the modes only those that [`BLANK`] changes are written: a mode that is set
 /// again can act again (1047 shows the alternate screen, 1048 saves the cursor, 2048 reports the size).

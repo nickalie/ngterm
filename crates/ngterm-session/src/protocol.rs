@@ -1083,8 +1083,9 @@ pub enum AttachClientMessage {
         reload: bool,
     },
     /// The client's user cleared the screen and its scrollback, or reset the terminal: the server does it to the
-    /// session's terminal and sends every client, in the output, what brings its terminal to the same state. Counts as
-    /// typing, so a client whose input is dropped clears nothing. Only to a server with [`CAPABILITY_CLEAR_SCREEN`].
+    /// session's terminal and sends every client, in the output, what brings its terminal to the same state (after a
+    /// reset without the title and the directory). Counts as typing, so a client whose input is dropped clears nothing.
+    /// Only to a server with [`CAPABILITY_CLEAR_SCREEN`].
     Clear(Clear),
 }
 
