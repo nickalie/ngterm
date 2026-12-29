@@ -2,14 +2,14 @@
 //! input method, and focus reports.
 //!
 //! - Keys: ghostty's binds first (`binds::Keyboard`, the half-typed sequence and the active key tables; actions
-//!   performed through [`TerminalSurface::perform`]), then `ngterm-term`'s encoder (legacy or Kitty per the
-//!   terminal's modes). Every key the terminal gets is the terminal's, an `ignore`d one too (the window's keymap
-//!   already passed it, and GPUI's input handler would otherwise type its text); only a key while the input method
-//!   composes, or a key for a terminal with no pane, goes back to the window. Ghostty's app, window and tab actions,
-//!   and its split actions except `goto_split` (the deck moves the pane focus), stay unperformed, as libghostty's
-//!   apprt callbacks left them in the GTK build.
+//!   performed through [`TerminalSurface::perform`]), then `ngterm-term`'s encoder (legacy, Kitty or
+//!   win32-input-mode per the terminal's modes). Every key the terminal gets is the terminal's, an `ignore`d one too
+//!   (the window's keymap already passed it, and GPUI's input handler would otherwise type its text); only a key while
+//!   the input method composes, or a key for a terminal with no pane, goes back to the window. Ghostty's app,
+//!   window and tab actions, and its split actions except `goto_split` (the deck moves the pane focus), stay
+//!   unperformed, as libghostty's apprt callbacks left them in the GTK build.
 //! - Releases come through the view's key-up listener: the binds consume the release of a press they consumed, the
-//!   encoder reports the rest only under the Kitty protocol's event reporting.
+//!   encoder reports the rest only under the Kitty protocol's event reporting and win32-input-mode.
 //! - The input method: the owner view is GPUI's input handler while focused. A composition is the terminal's preedit
 //!   (drawn at the cursor, never sent); a commit is typed, never pasted: one press of a key with no position that
 //!   carries the text ([`Pane::type_text`]), as upstream's `insertText` and Ghostty's committed text do. Windows
@@ -249,9 +249,13 @@ fn send(shared: &Shared, pane: &Pane, keys: impl IntoIterator<Item = KeyStroke>)
         return;
     }
     for key in keys {
-        if let Err(err) = pane.key(&key.input()) {
-            tracing::warn!(target: "ngterm::surface", %err, "a key did not reach the terminal");
-        }
+        encode(pane, &key);
+    }
+}
+
+fn encode(pane: &Pane, key: &KeyStroke) {
+    if let Err(err) = pane.key(&key.input()) {
+        tracing::warn!(target: "ngterm::surface", %err, "a key did not reach the terminal");
     }
 }
 
@@ -411,15 +415,30 @@ impl TerminalView {
             // the keymap took the press: its release never reaches the program
             return;
         }
+        let stroke = KeyStroke::new(&event.keystroke, &super::input::current_source(&event.keystroke), true);
+        self.release(&stroke, cx);
+    }
+
+    /// A key release no keymap took.
+    fn release(&mut self, stroke: &KeyStroke, cx: &mut Context<Self>) {
         let Some(pane) = self.shared.pane().filter(|_| self.shared.is_realized()) else {
             return;
         };
-        let stroke = KeyStroke::new(&event.keystroke, &super::input::current_source(&event.keystroke), true);
-        if self.keys.handed_back.take_if(|key| *key == stroke.identity).is_some() {
-            return;
-        }
+        let handed_back = self.keys.handed_back.take_if(|key| *key == stroke.identity).is_some();
         let config = self.shared.config();
         let stroke = stroke.with_option_as_alt(config.macos_option_as_alt);
+        let position = stroke.input().windows_position();
+        if pane.holds_key(&stroke.input()) {
+            // whatever the binds remember and read-only mode drops; an autorepeat that waits would press the key again
+            self.keys
+                .queued
+                .retain(|held| held.input().windows_position() != position);
+            encode(&pane, &stroke);
+            return;
+        }
+        if handed_back {
+            return;
+        }
         let surface = TerminalSurface::new(Rc::clone(&self.shared));
         let KeyState { keyboard, queued, .. } = &mut self.keys;
         let mut performer = KeyPerformer {
@@ -431,7 +450,10 @@ impl TerminalView {
             handed_back: None,
         };
         let result = keyboard.handle(&config.keybinds, &stroke.input().binds_event(), &mut performer);
-        if result.effect == KeyEffect::Encode {
+        if position.is_some() && queued.iter().any(|held| held.input().windows_position() == position) {
+            // its press still waits, and the program gets both or none
+            queued.push(stroke.into_owned());
+        } else if result.effect == KeyEffect::Encode {
             send(&self.shared, &pane, [stroke.into_owned()]);
         }
     }
@@ -460,7 +482,12 @@ impl TerminalView {
         self.keys.subscriptions = vec![
             cx.on_focus_in(&focus, window, Self::sync_focus),
             cx.on_focus_out(&focus, window, |view, _, window, cx| view.sync_focus(window, cx)),
-            cx.observe_window_activation(window, Self::sync_focus),
+            cx.observe_window_activation(window, |view, window, cx| {
+                if !window.is_window_active() {
+                    view.keyboard_lost(cx);
+                }
+                view.sync_focus(window, cx);
+            }),
         ];
     }
 

@@ -272,18 +272,18 @@ the line limit of the scrollback and the temporary file medium.
 **Must have first:** Task 3 (it changes `shift_capture()` in the same file)
 **Size:** S
 
-- [ ] With no mouse tracking: the keys of a block selection give a crosshair, Shift gives the text beam.
-- [ ] With mouse tracking: Shift with these keys gives a crosshair, Shift gives the text beam, all else gives the shape
+- [x] With no mouse tracking: the keys of a block selection give a crosshair, Shift gives the text beam.
+- [x] With mouse tracking: Shift with these keys gives a crosshair, Shift gives the text beam, all else gives the shape
   of the program.
-- [ ] Over a link the hand stays. A release of the keys, or a mouse event with other modifiers, gives the shape of the
+- [x] Over a link the hand stays. A release of the keys, or a mouse event with other modifiers, gives the shape of the
   program again.
-- [ ] `rectangle()` starts a block selection on macOS with Option alone, as Ghostty's `isRectangleSelectState`. Ghostty
+- [x] `rectangle()` starts a block selection on macOS with Option alone, as Ghostty's `isRectangleSelectState`. Ghostty
   had this rule before the range too: ngterm takes Ctrl or Super with Alt on each OS. The chord that shows a path in
   Finder (Super+Alt) and the link chords keep their meaning.
-- [ ] The shape uses only the Shift key, not the rule of Task 3: `surface_mouse.zig` does not read the capture state.
+- [x] The shape uses only the Shift key, not the rule of Task 3: `surface_mouse.zig` does not read the capture state.
   While the pointer is hidden, it stays hidden.
-- [ ] Tests: each case of the two Zig tests, on each form of the block keys.
-- [ ] Checks: unit tests of `ngterm-gpui`, `test_selection.py`, `test_pointer.py`.
+- [x] Tests: each case of the two Zig tests, on each form of the block keys.
+- [x] Checks: unit tests of `ngterm-gpui`, `test_selection.py`, `test_pointer.py`.
 
 ### Task 5: win32-input-mode for a local Windows pane
 
@@ -297,27 +297,27 @@ the line limit of the scrollback and the temporary file medium.
 **Must have first:** Task 1
 **Size:** L
 
-- [ ] While the console host has mode 9001 set, each press, repeat and release goes as
+- [x] While the console host has mode 9001 set, each press, repeat and release goes as
   `CSI Vk ; Sc ; Uc ; Kd ; Cs ; Rc _`. A program that reads key records then gets the correct key, with its modifiers
   and its release. Today a pane sends legacy bytes (`PaneConfig::legacy_keys`), which lose these.
-- [ ] This is a choice of ngterm, as Windows Terminal does it. Ghostty's own app does not set the option, and its header
+- [x] This is a choice of ngterm, as Windows Terminal does it. Ghostty's own app does not set the option, and its header
   says that mode 9001 alone does not show if the program reads VT input. ngterm cannot read the console flags of the
   program. Write the choice in `docs/development.md`.
-- [ ] Measure first, in the Windows VM: a program that reads VT input (vim in WSL and in MSYS) gets the same bytes from
+- [x] Measure first, in the Windows VM: a program that reads VT input (vim in WSL and in MSYS) gets the same bytes from
   records as it gets today from legacy bytes, for Esc, Alt+letter, the arrows, F keys, Ctrl+letter and Shift+Tab. If a
   key is different, keep its legacy bytes and write that down.
-- [ ] Set the option after each `ghostty_key_encoder_set_from_terminal`, which resets it. The Kitty flags win over the
+- [x] Set the option after each `ghostty_key_encoder_set_from_terminal`, which resets it. The Kitty flags win over the
   option in the library, and ConPTY cannot parse them, so the pane still clears them.
-- [ ] The virtual key, the scan code, the extended bit and the character come from the native key event of GPUI
+- [x] The virtual key, the scan code, the extended bit and the character come from the native key event of GPUI
   (`gpui_windows::NativeInput`), so a layout that is not US gives its own key. `current_source` in
   `terminal/input.rs` drops the first two now: carry them through `NativeKey`, `KeyInput` and `vt::KeyEvent`.
   - GPUI gives the scan code as `0xE000 | code`. The library refuses a scan code above 0xFF: give the low byte, and set
     `extended`.
   - The left and right side of Ctrl and Alt are not in the event now. AltGr needs them.
   - A key with the virtual key 0xE5 (`VK_PROCESSKEY`) belongs to the input method: send no record for it.
-- [ ] A modifier key alone (Ctrl, Shift, Alt) comes from GPUI as `ModifiersChanged`, not as a key event. Send a record
+- [x] A modifier key alone (Ctrl, Shift, Alt) comes from GPUI as `ModifiersChanged`, not as a key event. Send a record
   for it if the event names the key. Else write in `docs/development.md` that these records are absent.
-- [ ] The recorded behavior of the console host stays (4ed233cf6, issue #39). After it reads **one** record, the console
+- [x] The recorded behavior of the console host stays (4ed233cf6, issue #39). After it reads **one** record, the console
   host holds a bare Esc, Alt+[, Alt+], Alt+Shift+O, P, X, ^, _ and Alt+Backspace at the end of a write. Until now only
   the key-up of a resize was such a record. Now the first key press is one:
   - `write_loop` in `actor.rs` starts `free_held_keys` at the first record in the input too, not only after the first
@@ -326,19 +326,19 @@ the line limit of the scrollback and the temporary file medium.
   - Do not delete `free_held_keys`, `held_key`, `KEY_UP` or the key-up at a resize. Input that is no key event needs
     them.
   - Alt+Esc: the console host drops the record of this key. Send two Esc, as `free_held_keys` does now.
-- [ ] A release sends bytes now, so `after_typing` in `ngterm-term` runs for it: it clears the selection and scrolls to
+- [x] A release sends bytes now, so `after_typing` in `ngterm-term` runs for it: it clears the selection and scrolls to
   the bottom. Follow Ghostty. The press or the release of a modifier key does not do this. The release of a key whose
   press was a binding sends nothing, so it does not do this either.
-- [ ] `session.type`, a paste and IME text stay plain text. `encode_typed` in `ngterm-session` (`server/api.rs`) stays
+- [x] `session.type`, a paste and IME text stay plain text. `encode_typed` in `ngterm-session` (`server/api.rs`) stays
   legacy.
-- [ ] A console host that does not set mode 9001 keeps the legacy bytes.
-- [ ] Tests: the Zig cases of `win32.zig` that go through the wrapper; in the VM a program that reads key records gets
+- [x] A console host that does not set mode 9001 keeps the legacy bytes.
+- [x] Tests: the Zig cases of `win32.zig` that go through the wrapper; in the VM a program that reads key records gets
   Esc, Shift+Tab, Ctrl+C, Alt+letter, a dead key and AltGr, with their releases; Git Bash after a resize.
   - For the console host: one record and then a bare Esc, Alt+[ and Alt+Backspace as plain bytes, with no resize before
     them; Alt+Esc as a key. The first group is red without the change in `write_loop`.
   - For the selection: a copy binding keeps the selection after the release of its keys.
   - `keys_reach_a_program_behind_the_pseudoconsole_that_pushed_the_kitty_flags` (`tests/platform.rs`) stays green.
-- [ ] Checks: unit tests on Linux; build, clippy, tests of `ngterm-pty` and `ngterm-term` in the Windows VM.
+- [x] Checks: unit tests on Linux; build, clippy, tests of `ngterm-pty` and `ngterm-term` in the Windows VM.
 
 ### Task 6: win32-input-mode for the viewers of a Windows origin
 
@@ -467,27 +467,27 @@ red.
 **Must have first:** Task 4 (same file)
 **Size:** L
 
-- [ ] The C API of vt-1.1.0 has no click state of the prompt. The stream scanner, which already watches the clipboard
+- [x] The C API of vt-1.1.0 has no click state of the prompt. The stream scanner, which already watches the clipboard
   reads, keeps it for each screen. The state comes from the options `click_events=1|2` and `cl=line|m|v|w` of
   `OSC 133 ; A` and `OSC 133 ; N` (`.fresh_line_new_prompt`, `.new_command`). `OSC 133 ; P` does not change it.
   - `click_events` wins over `cl`. A value that is not known, and `click_events=0`, count as absent. A prompt with none
     of the two options keeps the state of the one before it. A full reset (RIS) clears the state.
-- [ ] The pen of the cursor: the C API does not give it, and the cell under the cursor does **not** replace it. At the
+- [x] The pen of the cursor: the C API does not give it, and the cell under the cursor does **not** replace it. At the
   end of the typed text that cell is empty and is no input cell, so the usual click would do nothing. Ghostty accepts
   the pen or the cell. Keep the pen in the scanner too: `B` and `I` start input, `A`, `N` and `P` start the prompt, `C`
   and `D` start output. After `I`, the next line feed ends the input.
-- [ ] After an attach to a live session, the scanner has no state before the next prompt, so a click does nothing until
+- [x] After an attach to a live session, the scanner has no state before the next prompt, so a click does nothing until
   then. The snapshot of the library has the state, but no C API gives it. Write this in `docs/development.md`.
-- [ ] `cl=line`: a click sends arrow keys, counted over the input cells of the prompt and its wrapped rows. A wide
+- [x] `cl=line`: a click sends arrow keys, counted over the input cells of the prompt and its wrapped rows. A wide
   character counts one time. In application cursor mode (DECCKM) the keys are `ESC O C` and `ESC O D`. A click after the
   end of the text goes to the end of the text.
-- [ ] `click_events`: a click sends one SGR press, absolute or relative to the prompt row.
-- [ ] No move for a drag, a selection, a click before the prompt, a cursor that is not at a prompt, or a release whose
+- [x] `click_events`: a click sends one SGR press, absolute or relative to the prompt row.
+- [x] No move for a drag, a selection, a click before the prompt, a cursor that is not at a prompt, or a release whose
   press went to the program (#14710). A click on a link opens the link and does not move the cursor.
-- [ ] Tests: the 20 Zig cases; the cases `OSC133A` of `Terminal.zig`; a click to the left with the cursor at the end of
+- [x] Tests: the 20 Zig cases; the cases `OSC133A` of `Terminal.zig`; a click to the left with the cursor at the end of
   the typed text; the tests of `input_tests.rs` with `cursor-click-to-move = true` stay green.
-- [ ] Delete `docs/backlog/cursor-click-to-move-needs-prompt-click-state.md` with the `workflow:backlog` skill.
-- [ ] Checks: unit tests of the three crates, `test_mouse_reports.py`, `test_pointer.py`, `test_link_mouse_capture.py`.
+- [x] Delete `docs/backlog/cursor-click-to-move-needs-prompt-click-state.md` with the `workflow:backlog` skill.
+- [x] Checks: unit tests of the three crates, `test_mouse_reports.py`, `test_pointer.py`, `test_link_mouse_capture.py`.
 
 ### Task 11: The third tap or click selects the whole line on the phones (55ddc3b6c, #15113)
 

@@ -1,12 +1,12 @@
 #![cfg(feature = "local")]
 //! Live panes attached in process to the cargo-built session server (`crate::session_io`), on every OS: a fresh
 //! session's prompt, typing and a resize reaching it, its environment and directory, the pane dropped leaving the
-//! session running and a reattach painting its snapshot, a pane looping on titles dropped in time, the role a managed
-//! pane is told (also when another client takes the lead, and when a reconnect cannot take back a lead the pane used),
-//! the session's end and an attach that cannot start ending the pane, and, as reply owner, the server answering the
-//! program with the pane's theme, a clipboard read and a Kitty query answered through the pane. Each test runs under
-//! its own state directory, so its own namespace and server, reaped through that server alone. A test of this crate
-//! alone builds the server first (`session_bin`).
+//! session running and a reattach painting its snapshot, clicks at a prompt, a pane looping on titles dropped in
+//! time, the role a managed pane is told (also when another client takes the lead, and when a reconnect cannot take
+//! back a lead the pane used), the session's end and an attach that cannot start ending the pane, and, as reply
+//! owner, the server answering the program with the pane's theme, a clipboard read and a Kitty query answered through
+//! the pane. Each test runs under its own state directory, so its own namespace and server, reaped through that
+//! server alone. A test of this crate alone builds the server first (`session_bin`).
 //!
 //! The session's shell is the OS's live shell with a stand-in integration that sets the prompt `live-ready$ `: bash
 //! on Linux; zsh on macOS, whose bash (3.2) never reads its integration and whose `/etc/profile` sets a prompt of its
@@ -427,34 +427,52 @@ fn a_dropped_live_pane_leaves_its_session_and_a_reattach_paints_its_snapshot() -
     Ok(())
 }
 
-/// A restart of the app under a full-screen program: the new pane paints the program first, and what the shell showed
-/// when the program ends.
+/// A click at the cell (`col`, 1) of a prompt that takes clicks; whether it moved the shell's cursor.
+#[cfg(unix)]
+fn prompt_click(pane: &Pane, col: u16) -> TestResult<bool> {
+    use ngterm_term::GestureEvent;
+    let (x, y) = (
+        (f32::from(col) + 0.5) * f32::from(u16::try_from(SIZE.cell_width)?),
+        1.5 * f32::from(u16::try_from(SIZE.cell_height)?),
+    );
+    pane.gesture(GestureEvent::Press {
+        x,
+        y,
+        time: Instant::now(),
+        output: false,
+        repeat_interval: Duration::ZERO,
+    })?;
+    pane.gesture(GestureEvent::Release { x, y })?;
+    Ok(pane.prompt_click(x, y)?)
+}
+
+/// The snapshot does not say how the prompt takes a click, so a new attach waits for the next prompt.
 #[cfg(unix)]
 #[test]
-fn a_reattach_under_a_full_screen_program_paints_the_shells_lines_when_it_ends() -> TestResult {
+fn a_live_panes_prompt_takes_clicks_and_a_reattached_ones_from_the_next_prompt() -> TestResult {
     let live = Live::new()?;
     let configuration = live.configuration()?;
     let pane = live.pane(&configuration)?;
     wait_frame(&pane, prompt_painted);
-    pane.write(b"echo kept-\"\"here\r")?;
-    wait_text(&pane, "kept-here");
-    pane.write(b"printf '\\033[?1049h\\033[H%s-screen' full; read x; printf '\\033[?1049l'\r")?;
-    wait_text(&pane, "full-screen");
+    let prompt = "printf '\\033[2J\\033[2H\\033]133;A;cl=line\\007$ \\033]133;B\\007typed-%s'";
+    // the first click sends seven keys, and one more byte ends the first prompt
+    let script =
+        format!("stty raw -echo; {prompt} 1; head -c 21 > in-1; head -c 1 > key; {prompt} 2; exec cat > in-2\r");
+    pane.write(script.as_bytes())?;
+    wait_text(&pane, "typed-1");
+    let input = |file: &str, len| support::wait_file(&live.home.path().join(file), len);
+    assert!(prompt_click(&pane, 2)?);
+    // a dropped pane drops the input that it did not send yet
+    assert_eq!(input("in-1", 21), b"\x1b[D".repeat(7));
     drop(pane);
     wait_detached(&live, &configuration.daemon_name)?;
-
     let again = live.pane(&configuration)?;
-    wait_frame(&again, |frame| {
-        let lines = frame.lines().join("\n");
-        assert!(!lines.contains("kept-here"), "the screen below was painted:\n{lines}");
-        lines.contains("full-screen")
-    });
-    again.write(b"\r")?;
-    let left = wait_text(&again, "kept-here").lines().join("\n");
-    assert!(!left.contains("full-screen"), "{left}");
-    again.write(b"echo still-\"\"there\r")?;
-    let after = wait_text(&again, "still-there").lines().join("\n");
-    assert!(after.find("kept-here") < after.find("still-there"), "{after}");
+    wait_text(&again, "typed-1");
+    assert!(!prompt_click(&again, 2)?);
+    again.write(b"x")?;
+    wait_text(&again, "typed-2");
+    assert!(prompt_click(&again, 8)?);
+    assert_eq!(input("in-2", 3), b"\x1b[D");
     Ok(())
 }
 

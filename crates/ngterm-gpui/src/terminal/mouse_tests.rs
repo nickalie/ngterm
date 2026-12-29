@@ -49,6 +49,52 @@ fn program_mouse_shapes_keep_their_platform_cursor_meaning() {
     assert_eq!(scroll_multiplier(Some(" precision : 2.5 , discrete : -5")), (2.5, 0.01));
 }
 
+/// Ghostty's tests `keyToMouseShape` and `modsToMouseShape` (`surface_mouse.zig`), on each form of the block keys.
+#[test]
+fn modifiers_shape_the_pointer_as_ghostty_does() {
+    use MouseShape::{Crosshair, Default, Progress, Text};
+    let none = Mods::empty();
+    let shift = Mods::SHIFT;
+    let all = Mods::CTRL | Mods::SUPER | Mods::ALT;
+    for macos in [false, true] {
+        let blocks: &[Mods] = if macos {
+            &[Mods::ALT, Mods::CTRL | Mods::ALT, Mods::SUPER | Mods::ALT, all]
+        } else {
+            &[Mods::CTRL | Mods::ALT, Mods::SUPER | Mods::ALT, all]
+        };
+        let check = |requested: bool, program: MouseShape, mods: Mods, expected: MouseShape| {
+            let shape = modifier_shape(mods, macos, || requested).unwrap_or(program);
+            assert_eq!(
+                shape, expected,
+                "macos {macos}, mouse mode {requested}, {program:?}, {mods:?}"
+            );
+        };
+        check(true, Default, none, Default);
+        check(true, Default, shift, Text);
+        check(true, Crosshair, shift, Text);
+        check(true, Crosshair, none, Crosshair);
+        check(false, Text, none, Text);
+        check(false, Crosshair, none, Crosshair);
+        check(false, Progress, shift, Text);
+        for &block in blocks {
+            check(true, Default, block | shift, Crosshair);
+            check(true, Text, block | shift, Crosshair);
+            check(true, Progress, block, Progress);
+            check(false, Text, block, Crosshair);
+            check(false, Text, block | shift, Crosshair);
+        }
+        for other in [Mods::CTRL, Mods::SUPER, Mods::CTRL | Mods::SUPER] {
+            check(false, Progress, other, Progress);
+            check(true, Progress, other, Progress);
+        }
+    }
+    assert_eq!(
+        modifier_shape(Mods::ALT, false, || false),
+        None,
+        "Alt alone selects no block off macOS"
+    );
+}
+
 #[gpui_kit::test]
 #[cfg_attr(windows, ignore = "drives its pane with a POSIX sh script")]
 fn passive_link_hover_and_click_require_a_modifier_and_in_bounds_position(cx: &mut TestAppContext) {

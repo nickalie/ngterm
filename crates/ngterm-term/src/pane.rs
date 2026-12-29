@@ -79,6 +79,10 @@ pub struct GridSize {
 pub type Wake = Arc<dyn Fn() + Send + Sync>;
 
 /// How a pane starts.
+#[expect(
+    clippy::struct_excessive_bools,
+    reason = "independent choices of the platform and the launch"
+)]
 #[derive(Clone)]
 pub struct PaneConfig {
     /// The expected per-launch nonce, only for viewers of a capability-advertising attach endpoint.
@@ -103,9 +107,15 @@ pub struct PaneConfig {
     pub grapheme_clusters: bool,
     /// The desktop's appearance the terminal answers color scheme queries with ([`Pane::set_color_scheme`]).
     pub color_scheme: ColorScheme,
-    /// Keys always take their legacy encodings, whatever the program asks for ([`vt::KeyEncoder::set_legacy_only`]):
-    /// on by default on Windows, whose pseudoconsole drops the Kitty keyboard protocol's and `modifyOtherKeys`' keys.
+    /// Keys never take the Kitty keyboard protocol's or `modifyOtherKeys`' encodings, whatever the program asks for
+    /// ([`vt::KeyEncoder::set_legacy_only`]): on by default on Windows, whose pseudoconsole drops them. A key is then
+    /// legacy unless [`PaneConfig::win32_input`] sends it as a record.
     pub legacy_keys: bool,
+    /// The keys of a Windows keyboard go as win32-input-mode records while the program's side asks for them (mode
+    /// 9001), as Windows' pseudoconsole does: on by default there. A program that reads key records then gets the key
+    /// itself, with its modifiers and its release. Text, pastes and [`Pane::send`] stay plain bytes, and so does a key
+    /// whose record the pseudoconsole gives to a virtual terminal program as other bytes, or as none (Shift+Enter).
+    pub win32_input: bool,
     /// The pane's input carries an OSC to its program, so a viewer's attach bridge ([`PaneConfig::attach_bridge`]) may
     /// frame its envelopes to the origin as one. Off by default on Windows, whose pseudoconsole drops every OSC from its
     /// input. The bridge frames them as an APC once the origin says it reads one; without both, a paste goes as the
@@ -163,6 +173,7 @@ impl PaneConfig {
             grapheme_clusters: true,
             color_scheme: ColorScheme::default(),
             legacy_keys: cfg!(windows),
+            win32_input: cfg!(windows),
             bridge_osc_input: !cfg!(windows),
             held_input: None,
             wake: None,
@@ -185,6 +196,7 @@ impl std::fmt::Debug for PaneConfig {
             .field("grapheme_clusters", &self.grapheme_clusters)
             .field("color_scheme", &self.color_scheme)
             .field("legacy_keys", &self.legacy_keys)
+            .field("win32_input", &self.win32_input)
             .field("bridge_osc_input", &self.bridge_osc_input)
             .field("held_input", &self.held_input)
             .field("wake", &self.wake.is_some())
@@ -231,6 +243,8 @@ struct Counters {
 /// What the VT lock guards.
 pub(crate) struct Vt {
     pub(crate) terminal: vt::Terminal,
+    /// The state of the shell's prompt, read from the bytes `terminal` gets ([`crate::prompt_click`]).
+    pub(crate) prompt: vt::PromptTracker,
     /// The key and mouse encoders.
     pub(crate) input: InputState,
     /// The grid and cell size the terminal was last resized to.
@@ -260,9 +274,38 @@ pub(crate) struct Vt {
 }
 
 impl Vt {
+    fn new(terminal: vt::Terminal, input: InputState, size: GridSize) -> Self {
+        Self {
+            prompt: vt::PromptTracker::default(),
+            input,
+            size,
+            cleared_selection: false,
+            colors: terminal.colors(),
+            terminal,
+            gesture: None,
+            word_boundaries: None,
+            pending_clear: false,
+            kitty: crate::kitty::Prefetch::default(),
+            kitty_animation: crate::kitty::Animation::new(Instant::now()),
+            generation: 0,
+            reflowed: false,
+        }
+    }
+
     /// The program's screen changed (or may have).
     pub(crate) fn changed(&mut self) {
         self.generation = self.generation.wrapping_add(1);
+    }
+
+    /// Hand the program's output to `write` in the parts that [`vt::PromptTracker`] asks for.
+    fn follow(&mut self, mut bytes: &[u8], mut write: impl FnMut(&mut Self, &[u8])) {
+        while let Some(end) = self.prompt.scan(bytes) {
+            write(self, &bytes[..end]);
+            self.prompt
+                .settle(self.terminal.alternate_screen(), self.terminal.cursor().0);
+            bytes = &bytes[end..];
+        }
+        write(self, bytes);
     }
 
     /// Whether an input path cleared the selection under this lock (taking the mark).
@@ -285,15 +328,17 @@ impl Vt {
 fn write_slice(shared: &Shared, vt: &mut Vt, slice: &[u8]) {
     vt.changed();
     vt.reflowed = false;
-    if !vt.pending_clear {
-        vt.terminal.vt_write(slice);
-        return;
-    }
-    // without a ground point the whole slice was in the middle of something: the clear waits for the next one
-    if let Some(consumed) = vt.terminal.vt_write_until_ground(slice) {
-        crate::actions::apply_clear(shared, vt);
-        vt.terminal.vt_write(&slice[consumed..]);
-    }
+    vt.follow(slice, |vt, part| {
+        if !vt.pending_clear {
+            vt.terminal.vt_write(part);
+            return;
+        }
+        // without a ground point the whole part was in the middle of something: the clear waits for the next one
+        if let Some(consumed) = vt.terminal.vt_write_until_ground(part) {
+            crate::actions::apply_clear(shared, vt);
+            vt.terminal.vt_write(&part[consumed..]);
+        }
+    });
 }
 
 /// State shared by the pane and its threads.
@@ -1120,24 +1165,10 @@ fn shared(config: &PaneConfig, events: Sender<PaneEvent>, mailbox: Arc<Mailbox>)
             scheme: Arc::clone(&scheme),
         }))
         .map_err(PaneError::terminal)?;
-    let colors = terminal.colors();
-    let input = InputState::new(config.legacy_keys).map_err(PaneError::terminal)?;
+    let input = InputState::new(config.legacy_keys, config.win32_input).map_err(PaneError::terminal)?;
     Ok(Shared {
         bridge: Mutex::new(crate::bridge::Peer::expecting(config)),
-        vt: Mutex::new(Vt {
-            terminal,
-            input,
-            size,
-            cleared_selection: false,
-            colors,
-            gesture: None,
-            word_boundaries: None,
-            pending_clear: false,
-            kitty: crate::kitty::Prefetch::default(),
-            kitty_animation: crate::kitty::Animation::new(Instant::now()),
-            generation: 0,
-            reflowed: false,
-        }),
+        vt: Mutex::new(Vt::new(terminal, input, size)),
         capture,
         published: Mutex::new(Arc::new(Frame::default())),
         armed,
@@ -1454,7 +1485,7 @@ pub(crate) fn report_exit(shared: &Shared, code: Option<u32>, signal: Option<Str
         let mut vt = lock(&shared.vt);
         let layout = Layout::of(&mut vt.terminal);
         let message = shared.exit.message(outcome, code, runtime, layout);
-        vt.terminal.vt_write(&message);
+        vt.follow(&message, |vt, part| vt.terminal.vt_write(part));
     }
     shared.send(PaneEvent::Exited(crate::ExitStatus {
         code: code.unwrap_or(0),
@@ -1479,7 +1510,7 @@ fn dispatch_token(shared: &Shared, byte: u8, read: ReadCandidate, answer: Clipbo
         answer,
         pw,
     });
-    vt.terminal.vt_write(&[byte]);
+    vt.follow(&[byte], |vt, part| vt.terminal.vt_write(part));
     vt.changed();
     if lock(&shared.armed).take().is_some() {
         tracing::debug!("a clipboard read candidate was not dispatched by the terminal; its answer is dropped");

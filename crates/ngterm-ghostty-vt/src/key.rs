@@ -2,8 +2,6 @@
 //! expects for it out, per the terminal's current modes (legacy, cursor/keypad application, modifyOtherKeys, the
 //! Kitty keyboard protocol).
 
-use std::ffi::c_void;
-
 use bitflags::bitflags;
 
 use crate::{Error, Handle, Terminal, ffi, library_string};
@@ -86,6 +84,41 @@ impl KeyAction {
     }
 }
 
+/// The key as Windows reported it (`GhosttyKeyEventWin32`), for a win32-input-mode record. The encoder works out what
+/// is zero or `None`, as a US keyboard has it.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Hash)]
+pub struct Win32Key {
+    /// The virtual key code, with Num Lock and Ctrl applied, as the window message has it.
+    pub virtual_key: u8,
+    /// The scan code without the `0xE0` prefix of an extended key.
+    pub scan_code: u8,
+    /// The key is an extended one (the arrows, the right Ctrl and Alt); read only with a `scan_code`.
+    pub extended: bool,
+    /// The UTF-16 unit that the key types with the modifiers held, control characters included; 0 for none.
+    pub character: Option<u16>,
+}
+
+impl Win32Key {
+    fn raw(self) -> ffi::GhosttyKeyEventWin32 {
+        ffi::GhosttyKeyEventWin32 {
+            virtual_key: self.virtual_key.into(),
+            scan_code: self.scan_code.into(),
+            extended: self.extended,
+            has_unicode_char: self.character.is_some(),
+            unicode_char: self.character.unwrap_or(0),
+        }
+    }
+}
+
+/// What the frontend decides about the encoding of one event, beside the terminal's modes.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct KeyOptions {
+    /// macOS's Option acts as Alt.
+    pub option_as_alt: bool,
+    /// Encode the event as a win32-input-mode record. The terminal's mode 9001 never turns this on by itself.
+    pub win32_input: bool,
+}
+
 /// A key event to encode.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub struct KeyEvent<'a> {
@@ -101,6 +134,8 @@ pub struct KeyEvent<'a> {
     pub text: &'a str,
     /// The character the key types with no modifier, under the current layout.
     pub unshifted: Option<char>,
+    /// What Windows reported for the key; used by [`KeyOptions::win32_input`] alone.
+    pub win32: Win32Key,
 }
 
 impl Default for Key {
@@ -162,18 +197,18 @@ impl KeyEncoder {
     ///
     /// The library's result when encoding fails.
     pub fn encode(&mut self, terminal: &mut Terminal, event: &KeyEvent<'_>) -> Result<Vec<u8>, Error> {
-        self.encode_with_option_as_alt(terminal, event, false)
+        self.encode_with_options(terminal, event, KeyOptions::default())
     }
 
-    /// Encode with the frontend's Option-as-Alt choice, applied after the terminal modes are refreshed.
+    /// Encode with the frontend's choices, applied after the terminal modes are refreshed, which resets them.
     ///
     /// # Errors
     /// The library's result when encoding fails.
-    pub fn encode_with_option_as_alt(
+    pub fn encode_with_options(
         &mut self,
         terminal: &mut Terminal,
         event: &KeyEvent<'_>,
-        enabled: bool,
+        options: KeyOptions,
     ) -> Result<Vec<u8>, Error> {
         // SAFETY: both handles are live and `&mut` borrows serialize the call with the terminal's other users; the
         // call reads the terminal's modes into the encoder.
@@ -181,16 +216,14 @@ impl KeyEncoder {
         if self.legacy_only {
             self.drop_extended_modes()?;
         }
-        if enabled {
+        if options.option_as_alt {
             let mode = ffi::GHOSTTY_OPTION_AS_ALT_TRUE;
-            // SAFETY: the option takes GhosttyOptionAsAlt, borrowed for this setter call on a live encoder.
-            Error::check(unsafe {
-                ffi::ghostty_key_encoder_set(
-                    self.encoder.ptr(),
-                    ffi::GHOSTTY_KEY_ENCODER_OPT_MACOS_OPTION_AS_ALT,
-                    (&raw const mode).cast(),
-                )
-            })?;
+            // SAFETY: the option takes a GhosttyOptionAsAlt.
+            unsafe { self.set(ffi::GHOSTTY_KEY_ENCODER_OPT_MACOS_OPTION_AS_ALT, &mode) }?;
+        }
+        if options.win32_input {
+            // SAFETY: the option takes a bool.
+            unsafe { self.set(ffi::GHOSTTY_KEY_ENCODER_OPT_WIN32_INPUT, &true) }?;
         }
         let encoded = self.fill(event).and_then(|()| {
             encode_with(|buffer, len, written| {
@@ -205,22 +238,18 @@ impl KeyEncoder {
 
     fn drop_extended_modes(&mut self) -> Result<(), Error> {
         let kitty: ffi::GhosttyKittyKeyFlags = 0;
-        let modify_other_keys = false;
-        [
-            (
-                ffi::GHOSTTY_KEY_ENCODER_OPT_KITTY_FLAGS,
-                (&raw const kitty).cast::<c_void>(),
-            ),
-            (
-                ffi::GHOSTTY_KEY_ENCODER_OPT_MODIFY_OTHER_KEYS_STATE_2,
-                (&raw const modify_other_keys).cast(),
-            ),
-        ]
-        .into_iter()
-        .try_for_each(|(option, value)| {
-            // SAFETY: the encoder is live; each value has its option's C type and outlives the call.
-            Error::check(unsafe { ffi::ghostty_key_encoder_set(self.encoder.ptr(), option, value) })
-        })
+        // SAFETY: the option takes a GhosttyKittyKeyFlags.
+        unsafe { self.set(ffi::GHOSTTY_KEY_ENCODER_OPT_KITTY_FLAGS, &kitty) }?;
+        // SAFETY: the option takes a bool.
+        unsafe { self.set(ffi::GHOSTTY_KEY_ENCODER_OPT_MODIFY_OTHER_KEYS_STATE_2, &false) }
+    }
+
+    /// # Safety
+    ///
+    /// `T` is the C type that `option` takes.
+    unsafe fn set<T>(&mut self, option: ffi::GhosttyKeyEncoderOption, value: &T) -> Result<(), Error> {
+        // SAFETY: the encoder is live, and the value outlives the call; its type is the caller's contract.
+        Error::check(unsafe { ffi::ghostty_key_encoder_set(self.encoder.ptr(), option, (&raw const *value).cast()) })
     }
 
     fn fill(&mut self, event: &KeyEvent<'_>) -> Result<(), Error> {
@@ -241,6 +270,8 @@ impl KeyEncoder {
             unsafe { ffi::ghostty_key_event_set_unshifted_codepoint(raw, event.unshifted.map_or(0, u32::from)) },
             // SAFETY: as above; the caller clears the borrowed text before it can dangle.
             unsafe { ffi::ghostty_key_event_set_utf8(raw, text) },
+            // SAFETY: as above; the struct is copied.
+            unsafe { ffi::ghostty_key_event_set_win32(raw, event.win32.raw()) },
         ]
         .into_iter()
         .try_for_each(Error::check)
@@ -279,6 +310,9 @@ pub fn encode_focus(gained: bool) -> Vec<u8> {
     })
     .unwrap_or_default()
 }
+
+#[cfg(test)]
+mod win32_tests;
 
 #[cfg(test)]
 mod tests {
@@ -425,8 +459,12 @@ mod tests {
         let mut terminal = Terminal::new(80, 24).unwrap();
         let mut encoder = KeyEncoder::new().unwrap();
         let event = press(Key::A, KeyMods::ALT, "a");
+        let options = KeyOptions {
+            option_as_alt: true,
+            ..KeyOptions::default()
+        };
         assert_eq!(
-            encoder.encode_with_option_as_alt(&mut terminal, &event, true).unwrap(),
+            encoder.encode_with_options(&mut terminal, &event, options).unwrap(),
             b"\x1ba"
         );
         let ordinary: &[u8] = if cfg!(target_os = "macos") { b"a" } else { b"\x1ba" };

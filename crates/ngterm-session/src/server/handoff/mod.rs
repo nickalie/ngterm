@@ -176,8 +176,8 @@ pub enum VtEncoding {
     /// chunked loads). The replacement must read the source's libghostty-vt pin ([`READS`]); format version 1 has no
     /// cross-revision compatibility guarantee. Glyph glossary registrations are not carried.
     Binary,
-    /// The formatter's VT restoration with its extras and the unfinished sequence, an attach's snapshot
-    /// ([`super::snapshot::capture`]), replayed into a fresh terminal: across a pin change, both screens.
+    /// The formatter's VT restoration with its extras and the unfinished sequence
+    /// ([`super::snapshot::capture_screens`]), replayed into a fresh terminal: across a pin change, both screens.
     /// Neither a cursor the program saved nor Kitty images pass.
     Formatter,
 }
