@@ -67,7 +67,7 @@ pub struct Step {
 pub enum End {
     /// It is opened again after a delay.
     Lost(String),
-    /// The desktop does not serve this app: nothing retries on this connection.
+    /// The desktop does not serve this app: only a new connection or a listing asks it again.
     Refused(String),
 }
 

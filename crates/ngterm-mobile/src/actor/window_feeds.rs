@@ -1,5 +1,8 @@
 //! The desktops' all-windows catalog streams on the actor ([`crate::catalog::windows`]), followed only while the app asks
 //! for it. A desktop that serves no windows keeps its plain listing, and the app hears nothing of it.
+//!
+//! The user can update, downgrade or restart the desktop under a live connection. Thus each stream asks `version` first,
+//! and a listing asks a desktop that refused again (upstream's `HostSessions.reload`).
 
 use std::collections::HashMap;
 use std::rc::{Rc, Weak};
@@ -70,7 +73,8 @@ pub(super) fn follow<T: Transport>(state: &Rc<State<T>>, wanted: bool) {
     }
 }
 
-/// `tree`, a listing of `machine_id`: a desktop ngterm in it is followed from now on.
+/// `tree`, a listing of `machine_id`: a desktop ngterm in it is followed from now on, and one that refused is asked
+/// again.
 pub(super) fn listed<T: Transport>(state: &Rc<State<T>>, machine_id: &str, tree: &ControlRemoteTree) {
     if desktop(tree).is_none() {
         return;
@@ -83,16 +87,18 @@ pub(super) fn listed<T: Transport>(state: &Rc<State<T>>, machine_id: &str, tree:
     let Some(host) = host else { return };
     {
         let mut feeds = state.windows.borrow_mut();
-        if !feeds.wanted || feeds.follows.contains_key(machine_id) {
+        if !feeds.wanted {
             return;
         }
-        let follow = Follow {
+        let follow = feeds.follows.entry(machine_id.to_owned()).or_insert_with(|| Follow {
             feed: WindowFeed::new(&host),
             served: None,
             holds_questions: false,
             task: None,
-        };
-        feeds.follows.insert(machine_id.to_owned(), follow);
+        });
+        if follow.task.as_ref().is_some_and(|task| !task.is_finished()) {
+            return;
+        }
     }
     start(state, machine_id);
 }
@@ -103,8 +109,7 @@ fn desktop(tree: &ControlRemoteTree) -> Option<&ControlRemoteTree> {
         .find(|app| app.headless != Some(true) && app.endpoint.peer() == RemotePeer::Ngterm)
 }
 
-/// Starts `machine_id`'s stream on its current connection. Each connection asks the desktop again whether it serves its
-/// windows, because the user can update or downgrade it between two of them.
+/// Starts `machine_id`'s stream on its current connection.
 pub(super) fn start<T: Transport>(state: &Rc<State<T>>, machine_id: &str) {
     let connection = state
         .connections
@@ -271,7 +276,6 @@ fn with_feed<T: Transport>(state: &State<T>, machine_id: &str, act: impl FnOnce(
 
 async fn run<T: Transport>(state: Weak<State<T>>, machine_id: String, connection: Rc<T::Connection>) {
     let mut attempt = 0;
-    let mut served = false;
     loop {
         let host = {
             let Some(state) = state.upgrade() else { return };
@@ -280,16 +284,8 @@ async fn run<T: Transport>(state: Weak<State<T>>, machine_id: String, connection
             };
             host
         };
-        let answer = if served {
-            Ok(true)
-        } else {
-            serves(&state, &machine_id, &*connection, &host).await
-        };
-        let ended = match answer {
-            Ok(true) => {
-                served = true;
-                subscribe(&state, &machine_id, &*connection, &host, &mut attempt).await
-            }
+        let ended = match serves(&state, &machine_id, &*connection, &host).await {
+            Ok(true) => subscribe(&state, &machine_id, &*connection, &host, &mut attempt).await,
             Ok(false) => return,
             Err(reason) => Ended::Lost(reason),
         };
