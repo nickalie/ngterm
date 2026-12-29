@@ -374,8 +374,14 @@ impl PageView {
         }
     }
 
-    /// The user picked row `index` of the popup.
+    /// The user picked row `index` of the popup. The popup of a page that hid is still hit until the next frame, and
+    /// closes unanswered.
     pub(super) fn pick(&mut self, index: usize, cx: &mut Context<Self>) {
+        if !self.page.on_screen() {
+            self.close_menu();
+            cx.notify();
+            return;
+        }
         let Some(menu) = self.menu.take() else { return };
         match menu {
             Menu::Options { token, .. } => {

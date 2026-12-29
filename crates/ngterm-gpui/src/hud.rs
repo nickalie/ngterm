@@ -318,6 +318,14 @@ impl HudLayer {
         self.visible
     }
 
+    /// Hides the panel: the page is held out of the tree.
+    pub fn hide(&mut self, cx: &mut App) {
+        self.visible = false;
+        if let Some(panel) = &self.panel {
+            panel.view.update(cx, |view, cx| view.set_shown(false, cx));
+        }
+    }
+
     /// Drops a terminal whose generation is not `live` (closed or replaced; the model tore it down already).
     fn retain(&mut self, live: Option<u64>) {
         if self.panel.as_ref().is_some_and(|panel| Some(panel.generation) != live)

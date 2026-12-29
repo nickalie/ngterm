@@ -6,7 +6,7 @@ use gpui_kit::{
     ScrollDelta, ScrollEvent,
 };
 
-use super::overlay::{overlay_harness, program, program_realized};
+use super::overlay::{overlay_harness, pane_overlays, program, program_realized};
 use super::*;
 
 /// A place in the first cells of the shown page, which is also in the left pane of a split.
@@ -286,6 +286,26 @@ fn a_press_on_an_overlay_that_went_leaves_the_keyboard_on_the_pane(cx: &mut Test
 }
 
 #[gpui_kit::test]
+#[cfg_attr(windows, ignore = "runs a POSIX sh command line as its overlay program")]
+fn a_press_on_a_pane_overlay_that_hid_leaves_the_keyboard_on_its_pane(cx: &mut TestAppContext) {
+    let (mut h, session, token) = overlay_harness(cx);
+    h.dispatch(Command::Session(SessionCmd::OverlayOpen), session, |args| {
+        args.command = Some("exec cat".to_owned());
+        args.pane = Some("left".to_owned());
+    });
+    h.turn();
+    assert!(
+        matches!(pane_overlays(&mut h, session)[..], [(_, true, true)]),
+        "the overlay shows with the keyboard"
+    );
+    h.dispatch(Command::Session(SessionCmd::OverlayHide), session, |args| {
+        args.pane = Some("left".to_owned());
+    });
+    before_the_frame(&mut h, vec![press(MouseButton::Left, spot())]);
+    assert!(h.focused(session, &token));
+}
+
+#[gpui_kit::test]
 fn a_press_on_the_cover_of_a_hidden_session_does_not_take_its_lead(cx: &mut TestAppContext) {
     let resources = live_resources();
     let (mut h, session, _, shared) = covered_live_pane(cx, resources.path());
@@ -298,6 +318,21 @@ fn a_press_on_the_cover_of_a_hidden_session_does_not_take_its_lead(cx: &mut Test
     );
     assert!(shared.lead_covered());
     assert_keyboard_on_screen(&mut h, "select");
+}
+
+#[gpui_kit::test]
+fn a_press_on_a_cover_under_a_scratch_that_opened_does_not_take_the_lead(cx: &mut TestAppContext) {
+    let resources = live_resources();
+    let (mut h, session, _, shared) = covered_live_pane(cx, resources.path());
+    h.dispatch(Command::Session(SessionCmd::Scratch), session, |_| {});
+    before_the_frame(&mut h, vec![press(MouseButton::Left, spot())]);
+    assert!(
+        h.state.core.take_pane_replacements().is_empty(),
+        "the press took the lead"
+    );
+    assert!(shared.lead_covered());
+    let scratch = h.token(session, StatusPane::Scratch);
+    assert!(h.focused(session, &scratch), "the scratch has the keyboard");
 }
 
 #[gpui_kit::test]
@@ -337,6 +372,12 @@ fn a_press_on_the_hud_link_of_a_hidden_session_opens_nothing(cx: &mut TestAppCon
         select(&mut h, ids[0]);
         h.turn();
     }
+    assert!(h.store().soft_close_session(ids[0]));
+    before_the_frame(&mut h, vec![click.to_platform_input()]);
+    assert!(
+        h.state.take_frontend_work().open_urls.is_empty(),
+        "the session is closed, with an undo"
+    );
 }
 
 #[cfg(all(feature = "html", target_os = "linux"))]
@@ -361,4 +402,24 @@ fn a_press_on_a_page_that_went_leaves_the_keyboard_on_the_shown_session(cx: &mut
         before_the_frame(&mut h, vec![press(MouseButton::Left, at)]);
         assert!(h.focused(session, &token), "{state:?}");
     }
+}
+
+#[cfg(all(feature = "html", target_os = "linux"))]
+#[gpui_kit::test]
+fn a_press_on_a_pane_page_that_hid_leaves_the_keyboard_on_its_pane(cx: &mut TestAppContext) {
+    use super::page_sessions::page_host;
+    cx.update(gpui_kit::init);
+    let (mut h, session, token) = overlay_harness(cx);
+    page_host(&mut h);
+    h.dispatch(Command::Session(SessionCmd::OverlayOpen), session, |args| {
+        args.url = Some("http://127.0.0.1:2/".to_owned());
+        args.pane = Some("left".to_owned());
+    });
+    h.turn();
+    assert!(!h.focused(session, &token), "the page shows with the keyboard");
+    h.dispatch(Command::Session(SessionCmd::OverlayHide), session, |args| {
+        args.pane = Some("left".to_owned());
+    });
+    before_the_frame(&mut h, vec![press(MouseButton::Left, point(px(400.), px(300.)))]);
+    assert!(h.focused(session, &token));
 }
