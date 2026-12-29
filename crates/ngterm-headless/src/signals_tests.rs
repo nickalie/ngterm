@@ -103,7 +103,7 @@ fn signal_child() {
             host: ngterm_term::Host::new(&config, None, None, None),
             config,
             grid: (80, 24),
-            hostname: "box".into(),
+            hostname: || Some("box".into()),
         },
         Arc::new(|_, _| {}),
     );

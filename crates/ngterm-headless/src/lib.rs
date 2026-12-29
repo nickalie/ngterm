@@ -379,7 +379,7 @@ pub fn run(options: &Options) -> i32 {
         host,
         config,
         grid: options.grid,
-        hostname: ngterm_term::pwd::local_hostname().unwrap_or_default(),
+        hostname: ngterm_term::pwd::local_hostname,
     };
     let draining = poster.clone();
     let drain: DrainPoster = Arc::new(move |session, token: String| {
