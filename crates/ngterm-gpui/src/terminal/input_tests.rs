@@ -10,6 +10,7 @@ use std::path::Path;
 use std::rc::Rc;
 use std::time::{Duration, Instant};
 
+use gpui_kit::component::menu::{ContextMenuExt as _, PopupMenuItem};
 use gpui_kit::{
     AppContext as _, ClipboardItem, Context, CursorStyle, Entity, EntityInputHandler as _, InteractiveElement as _,
     IntoElement, Keystroke, Modifiers, MouseButton, ParentElement as _, Pixels, Point, Render, ScrollDelta,
@@ -1451,6 +1452,70 @@ fn a_click_that_moves_the_focus_leaves_the_shells_cursor(cx: &mut TestAppContext
     let input = f.dir.path().join("input");
     f.settle(|_| std::fs::read(&input).is_ok_and(|bytes| bytes.ends_with(b"x")));
     assert_eq!(std::fs::read(&input).unwrap(), b"\x1b[D\x1b[D\x1b[D\x1b[Dx");
+}
+
+/// A terminal over a row with a context menu, as the sidebar's rows have.
+struct OverMenuRow {
+    view: Entity<TerminalView>,
+}
+
+impl Render for OverMenuRow {
+    fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+        let row = div().id("row").h(px(40.)).debug_selector(|| "row".to_owned());
+        div()
+            .size_full()
+            .child(div().h(px(200.)).child(self.view.clone()))
+            .child(row.context_menu(|menu, _, _| {
+                menu.item(PopupMenuItem::element(|_, _| {
+                    div().debug_selector(|| "item".to_owned()).child("item")
+                }))
+            }))
+    }
+}
+
+#[gpui_kit::test]
+#[cfg_attr(windows, ignore = "drives its pane with a POSIX sh script")]
+fn a_click_that_closes_a_menu_leaves_the_shells_cursor(cx: &mut TestAppContext) {
+    cx.update(gpui_kit::init);
+    cx.executor().allow_parking();
+    let dir = tempfile::tempdir().unwrap();
+    let on = config("cursor-click-to-move = true\n");
+    let terminal = new_terminal(cx, "over-menu", &prompt_script("cl=line"), dir.path(), on);
+    let (root, cx) = cx.add_window_view(|_, cx| OverMenuRow {
+        view: cx.new(|cx| TerminalView::new(&terminal, ViewRole::Owner, cx)),
+    });
+    cx.simulate_scale_factor_change(1.0);
+    cx.simulate_resize(size(px(640.), px(480.)));
+    let view = root.read_with(cx, |root, _| root.view.clone());
+    wait_view(&view, "hello", cx);
+    let focus = view.read_with(cx, |view, _| view.focus.clone());
+    cx.update(|window, cx| window.focus(&focus, cx));
+    let row = cx.debug_bounds("row").unwrap().center();
+    cx.simulate_mouse_down(row, MouseButton::Right, Modifiers::default());
+    cx.simulate_mouse_up(row, MouseButton::Right, Modifiers::default());
+    cx.run_until_parked();
+    assert!(cx.debug_bounds("item").is_some(), "the menu opened");
+    assert!(
+        !cx.update(|window, _| focus.is_focused(window)),
+        "the menu has the keyboard"
+    );
+    for (col, sent) in [(6, ""), (3, "\x1b[D\x1b[D\x1b[D\x1b[D")] {
+        cx.simulate_click(Fixture::at(col, 1), Modifiers::default());
+        cx.run_until_parked();
+        assert!(cx.debug_bounds("item").is_none(), "the menu closed");
+        // the byte after the click ends what the program got
+        view.read_with(cx, |view, _| view.shared().pane().unwrap().write(b"x").unwrap());
+        let (input, deadline) = (dir.path().join("input"), Instant::now() + DEADLINE);
+        let want = format!("{sent}x");
+        let read = || std::fs::read_to_string(&input).unwrap_or_default();
+        while !read().ends_with(&want) {
+            assert!(Instant::now() < deadline, "column {col}: {:?}", read());
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        if sent.is_empty() {
+            assert_eq!(read(), "x", "the click that closed the menu");
+        }
+    }
 }
 
 #[gpui_kit::test]
