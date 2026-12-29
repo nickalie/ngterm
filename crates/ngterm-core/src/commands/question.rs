@@ -22,7 +22,8 @@ use crate::pane_env::uuid_string;
 
 /// How often the frontend runs [`Core::sweep_held_questions`] while a question is held.
 pub const SWEEP_INTERVAL: Duration = Duration::from_secs(2);
-/// How long a read of the live sessions may hold the main loop. One that takes longer holds no question.
+/// How long a read of the live sessions may hold the main loop, in a core with no way back onto it. One that takes
+/// longer holds no question.
 const LISTING_TIMEOUT: Duration = Duration::from_secs(1);
 /// The refusal of a question that its agent must ask in its terminal.
 const NOT_PRESENTED: &str = "not presented";
@@ -32,6 +33,8 @@ const ENDED: &str = "question ended";
 pub(crate) struct Holding {
     pub(crate) book: HeldQuestions,
     phone_paired: Box<dyn Fn() -> bool>,
+    /// A sweep waits for its listing off the main loop.
+    sweeping: bool,
 }
 
 impl fmt::Debug for Holding {
@@ -94,7 +97,11 @@ impl Core {
     /// Holds the questions of agents for the phones from here on, in `book`. `phone_paired` tells whether a paired phone
     /// can log in to this machine. Without this call, each question stays in its terminal.
     pub fn hold_questions(&mut self, book: HeldQuestions, phone_paired: Box<dyn Fn() -> bool>) {
-        self.questions = Some(Holding { book, phone_paired });
+        self.questions = Some(Holding {
+            book,
+            phone_paired,
+            sweeping: false,
+        });
     }
 
     pub(crate) fn held_questions(&self) -> Option<&HeldQuestions> {
@@ -230,16 +237,41 @@ impl Core {
     }
 
     /// Hands back each held question whose hook went quiet, whose time ran out, or which this host would not hold now:
-    /// someone came to a machine, attached the pane or removed the last phone. Commit afterwards.
+    /// someone came to a machine, attached the pane or removed the last phone. A headless origin lists its live sessions
+    /// off the main loop first, one sweep at a time, and the end of the sweep comes back through the poster. Commit
+    /// afterwards.
     pub fn sweep_held_questions(&mut self) {
         let Some(holding) = self.questions.as_mut() else {
             return;
         };
         holding.book.sweep();
-        if holding.book.held().is_empty() {
+        if holding.book.held().is_empty() || holding.sweeping {
             return;
         }
-        let listed = self.list_attached();
+        let poster = self.processes.host.as_ref().map(|host| host.poster.clone());
+        let (Some(host), Some(poster), true) = (self.live.host(), poster, self.presenter_only()) else {
+            let listed = self.list_attached();
+            self.end_refused_questions(listed.as_deref());
+            return;
+        };
+        let wanted = self.live.listings.request(host);
+        if let Some(holding) = self.questions.as_mut() {
+            holding.sweeping = true;
+        }
+        self.live.listings.on_landed(wanted, move |_| {
+            poster(Box::new(move |core: &mut Core| core.finish_question_sweep(wanted)));
+        });
+    }
+
+    fn finish_question_sweep(&mut self, wanted: u64) {
+        if let Some(holding) = self.questions.as_mut() {
+            holding.sweeping = false;
+        }
+        let listed = self.live.listings.landed(wanted).and_then(Result::ok);
+        self.end_refused_questions(listed.as_deref());
+    }
+
+    fn end_refused_questions(&mut self, listed: Option<&[LiveSessionRecord]>) {
         let ended: Vec<(String, &'static str)> = self
             .held_questions()
             .map(HeldQuestions::held)
@@ -251,7 +283,7 @@ impl Core {
                     .store_for_session(hold.session)
                     .and_then(|store| store.session(hold.session));
                 let reason = session.map_or(Some("its session closed"), |session| {
-                    self.terminal_answers(session, hold.pane, listed.as_deref())
+                    self.terminal_answers(session, hold.pane, listed)
                 });
                 Some((hold.id().to_owned(), reason?))
             })
