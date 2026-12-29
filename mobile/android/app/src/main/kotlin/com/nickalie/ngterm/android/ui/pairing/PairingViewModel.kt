@@ -8,6 +8,8 @@ import com.nickalie.ngterm.android.data.Link
 import com.nickalie.ngterm.android.data.PhoneName
 import com.nickalie.ngterm.android.data.StoredMachine
 import com.nickalie.ngterm.android.data.reason
+import com.nickalie.ngterm.android.data.wellFormed
+import com.nickalie.ngterm.android.ui.onboarding.describe
 import com.nickalie.ngterm.core.ffi.Machine
 import com.nickalie.ngterm.core.ffi.MobileException
 import com.nickalie.ngterm.core.ffi.PairingOffer
@@ -24,6 +26,7 @@ import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import java.io.IOException
 import java.util.UUID
 
 /** Where the pairing page stands. */
@@ -159,13 +162,19 @@ class PairingViewModel(
     fun take(text: String) {
         val now = state.value
         if (stage.value !is Stage.Code || !now.ready) return
-        val code = text.trim()
+        val code = text.trim().wellFormed()
         val offer = graph.readCode(code)
         if (offer == null) {
             stage.value = Stage.Code(refused = true)
             return
         }
-        viewModelScope.launch { graph.settings.update { it.copy(phoneName = now.name) } }
+        viewModelScope.launch {
+            try {
+                graph.settings.update { it.copy(phoneName = now.name) }
+            } catch (_: IOException) {
+                // the pairing goes on under this name; the next one offers the last name kept
+            }
+        }
         pair(Attempt(code, offer, now.keyId, now.name))
     }
 
@@ -211,6 +220,9 @@ class PairingViewModel(
                     Stage.Code()
                 } catch (error: MobileException) {
                     Stage.Ended(attempt, PairingOutcome.Failed(error.reason()))
+                } catch (error: IOException) {
+                    // a retry saves the machine: one that accepts this device's key already pairs again by its code
+                    Stage.Ended(attempt, PairingOutcome.Failed(error.describe()))
                 }
             stage.compareAndSet(running, end)
         }

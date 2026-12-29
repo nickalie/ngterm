@@ -6,6 +6,7 @@ import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.pm.PackageManager
 import android.provider.Settings
+import android.view.WindowManager
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.LocalActivityResultRegistryOwner
 import androidx.activity.result.ActivityResultRegistry
@@ -14,10 +15,12 @@ import androidx.activity.result.contract.ActivityResultContract
 import androidx.compose.foundation.layout.Row
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
+import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.hasSetTextAction
 import androidx.compose.ui.test.isSelectable
+import androidx.compose.ui.test.junit4.StateRestorationTester
 import androidx.compose.ui.test.junit4.v2.createAndroidComposeRule
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
@@ -118,8 +121,14 @@ class PairingRouteTest {
                 }
         }
 
-    private fun page() {
-        compose.setContent {
+    private val secure: Boolean
+        get() {
+            compose.waitForIdle()
+            return compose.activity.window.attributes.flags and WindowManager.LayoutParams.FLAG_SECURE != 0
+        }
+
+    private fun page(restoration: StateRestorationTester? = null) {
+        val content: @Composable () -> Unit = {
             NgtermTheme {
                 CompositionLocalProvider(LocalActivityResultRegistryOwner provides answers) {
                     PairingRoute(
@@ -137,6 +146,7 @@ class PairingRouteTest {
                 }
             }
         }
+        if (restoration == null) compose.setContent(content) else restoration.setContent(content)
         compose.awaitText("Pixel-9")
     }
 
@@ -386,5 +396,78 @@ class PairingRouteTest {
                     .first()
             }.size,
         )
+    }
+
+    @Test
+    fun aCodePastedFromTheScanClosesTheCameraToo() {
+        page()
+        tap("Scan the code")
+        compose.awaitText("see a code")
+        held()
+        tap("Cancel")
+        compose.awaitText("Scan the code")
+        compose.onNodeWithText("see a code").assertDoesNotExist()
+    }
+
+    @Test
+    fun aScanBroughtBackWithoutThePermissionSaysSo() {
+        shadowOf(application).grantPermissions(Manifest.permission.CAMERA)
+        val restoration = StateRestorationTester(compose)
+        page(restoration)
+        tap("Scan the code")
+        compose.awaitText("see a code")
+        restoration.emulateSavedInstanceStateRestore()
+        compose.awaitText("see a code")
+        shadowOf(application).denyPermissions(Manifest.permission.CAMERA)
+        restoration.emulateSavedInstanceStateRestore()
+        compose.awaitText("ngterm may not use the camera. Allow it in the device's settings, or paste the code.")
+        compose.onNodeWithText("see a code").assertDoesNotExist()
+    }
+
+    @Test
+    fun theScanAndTheDigitsStayOutOfScreenshots() {
+        page()
+        assertFalse(secure)
+        tap("Scan the code")
+        compose.awaitText("see a code")
+        assertTrue(secure)
+        tap("Stop scanning")
+        compose.awaitText("Scan the code")
+        assertFalse(secure)
+        val request = held()
+        test.core.emit(MobileEvent.Pairing(request.machineId, PairingStep.Confirming("042917")))
+        compose.awaitText("042 917")
+        assertTrue(secure)
+        release(request, PairingOutcome.NotConfirmed)
+        compose.awaitText("Not paired")
+        assertFalse(secure)
+    }
+
+    @Test
+    fun aPastedTextCutInsideAnEmojiIsNoCode() {
+        page()
+        paste("half \uD83D")
+        compose.awaitText("That is not an ngterm pairing code. Use the code from Add Phone on the machine.")
+    }
+
+    @Test
+    fun aMachineThatCannotBeSavedIsSavedByARetry() {
+        page()
+        dir.root.setWritable(false)
+        try {
+            val request = held()
+            release(request, request.paired())
+            compose.awaitText("The pairing stopped:", substring = true)
+        } finally {
+            dir.root.setWritable(true)
+        }
+        tap("Retry")
+        compose.awaitText("Paired with build-01")
+        val saved =
+            runBlocking {
+                test.graph.machines.machines
+                    .first()
+            }
+        assertEquals(listOf("build-01"), saved.map { it.label })
     }
 }
