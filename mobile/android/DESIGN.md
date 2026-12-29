@@ -883,7 +883,7 @@ session** for text that is easier to write whole than to type into a program.
   the paste's own dialog.
 - **The draft belongs to its pane.** While the pane can't take text (its link dropped, another device has control) or
   another pane is selected, one line over the buttons says why and Insert rests; the text stays. An edit that makes the
-  text too long is refused whole, and the same line says so.
+  text too long is refused whole, and the same line says so until the next edit, before any other reason.
 - **Closing** the sheet (a swipe, Back) keeps the draft for the next Compose text on that pane, through a rotation and the
   process's death too. Cancel and Insert let it go.
 

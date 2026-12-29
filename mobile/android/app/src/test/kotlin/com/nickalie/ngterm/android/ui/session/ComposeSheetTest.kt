@@ -126,6 +126,18 @@ class ComposeSheetTest : SessionViewFixture() {
     }
 
     @Test
+    fun textPastTheLimitSaysSoWhileThePaneTakesNoText() {
+        compose("kept")
+        test.core.emit(MobileEvent.PaneNotice(p1, PaneNotice.Reconnecting("connection reset")))
+        waitFor { shows("Typing is paused on this pane. Your text stays here.") }
+        val field = compose.onNode(hasSetTextAction() and hasText("kept"))
+        field.performTextReplacement("x".repeat(DRAFT_CHARS + 1))
+        waitFor { shows("That makes the text too long. It stays as it was.") }
+        field.performTextReplacement("kept too")
+        waitFor { shows("Typing is paused on this pane. Your text stays here.") }
+    }
+
+    @Test
     fun halfOfAnEmojiGoesInAsAReplacementCharacter() {
         compose("a\uD83D")
         insert.performClick()
