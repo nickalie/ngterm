@@ -444,12 +444,14 @@ impl Page {
         self.terminal(plan.focus_token()?)
     }
 
-    /// Hides every terminal: the session is out of the tree, held by a pending close, or the page is not shown.
+    /// Hides every terminal, the HUD's too: the session is out of the tree, held by a pending close, or the page is not
+    /// shown.
     fn hide(&mut self, cx: &mut App) {
         for pane in &self.panes {
             pane.view.update(cx, |view, cx| view.set_shown(false, cx));
         }
         self.overlays.hide(cx);
+        self.hud.hide(cx);
         self.washes = Washes::default();
     }
 
