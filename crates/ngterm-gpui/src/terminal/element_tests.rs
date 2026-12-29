@@ -1,6 +1,6 @@
 //! Paint output for terminal decorations, padding, and cursor shapes.
 
-use gpui_kit::{TestAppContext, point};
+use gpui_kit::{ShapedGlyph, ShapedRun, TestAppContext, point};
 
 use std::time::{Duration, Instant};
 
@@ -156,6 +156,27 @@ pub fn run_of(cells: &[&str]) -> TextRun {
         run.text.push_str(cell);
     }
     run
+}
+
+#[test]
+fn the_first_glyph_is_that_of_the_start_of_the_text_in_a_layout_from_right_to_left() {
+    let run = |font: usize, indices: &[usize]| ShapedRun {
+        font_id: FontId(font),
+        glyphs: indices
+            .iter()
+            .map(|&index| ShapedGlyph {
+                id: GlyphId(1),
+                position: Point::default(),
+                index,
+                is_emoji: false,
+            })
+            .collect(),
+    };
+    let line = LineLayout {
+        runs: vec![run(1, &[8]), run(0, &[4, 0])],
+        ..LineLayout::default()
+    };
+    assert_eq!(first_font(&line), Some(FontId(0)));
 }
 
 #[test]

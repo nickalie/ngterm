@@ -588,9 +588,14 @@ pub fn shape_row(layout: &RowLayout, fonts: &Fonts, font_size: Pixels, text: &Wi
     ShapedRow { glyphs }
 }
 
-/// The font of the first glyph. An invisible character after it, such as a U+200C, can have a font of its own.
+/// The font of the glyph at the start of the text. An invisible character after it, such as a U+200C, can have a font
+/// of its own, and a U+200F can come before it in the layout.
 fn first_font(line: &LineLayout) -> Option<FontId> {
-    line.runs.first().map(|run| run.font_id)
+    let glyphs = line
+        .runs
+        .iter()
+        .flat_map(|run| run.glyphs.iter().map(|glyph| (glyph.index, run.font_id)));
+    glyphs.min_by_key(|(index, _)| *index).map(|(_, font)| font)
 }
 
 /// The parts of the text of `run` to shape apart: a part ends between two cells that must not share a cluster.
