@@ -12,11 +12,12 @@ Staging/*/Diagnostics/*/*/StandardOutputAndStandardError.txt, which xcodebuild r
 and ends nothing. In OUT it keeps:
 
 - summary.txt, once a wait timed out and again at each change: how many idle waits timed out, and in which tests;
-- at the first timed-out wait of each app process, what the app holds then (each best effort): the simulators'
-  states, the processes, a sample of the test runner and of the app, and the animations on the app's layers, read
-  through lldb. An animation that cannot end names the view: one on a layer with speed 0 never runs, so its
-  delegate (a UIViewAnimationState) is never told it stopped. lldb stops the app while it reads them, for some
-  seconds: a test that queries the app then waits that long too.
+- at the first timed-out wait of each app process, what the app holds then (each best effort): the simulators' states,
+  the processes, a sample of the test runner and of the app, and, read through lldb, whether view animations are on,
+  the state of UIKit's in-process animations and the animations on the app's layers. An animation that cannot end
+  names the view: one on a layer with speed 0 never runs, so its delegate (a UIViewAnimationState) is never told it
+  stopped. lldb stops the app while it reads them, for some seconds: a test that queries the app then waits that long
+  too.
 
 It examines only the apps of the simulator that the file SIMULATOR_FILE names (build-ios.sh writes the booted
 simulator's UDID into it), not an app of the same name in another simulator on the Mac. While that file names no
@@ -46,23 +47,35 @@ POLL = 5
 COMMAND_TIMEOUT = 120
 SUMMARY = "summary.txt"
 
-# every window of the app, the system's own included (the keyboard's), then each animation on a layer under them:
-# its key, itself, what it animates, its timing, its delegate, its layer (whose speed it runs at) and the layer's view
+# lldb stops at the first command that fails, and a private name can go from UIKit: the others still run
+KEEP_GOING = "settings set interpreter.stop-command-source-on-error false"
+
+# lldb reads one command per line and joins none: Python joins the lines here.
+#
+# First whether UIKit's view animations are on (the UI tests launch the app with them off) and what its in-process
+# animations, which are on no layer, hold. Then every window of the app, the system's own included (the keyboard's),
+# and each animation on a layer under them: its key, itself, what it animates, its timing, its delegate, its layer,
+# that layer's speed and view
 ANIMATIONS_LLDB = """\
 expr -l objc -- @import UIKit
-expr -l objc -O -- NSMutableArray *found = (NSMutableArray *)[NSMutableArray new]; \\
-NSMutableArray *st = (NSMutableArray *)[NSMutableArray new]; \\
-id ws = (id)[(id)NSClassFromString(@"UIWindow") \\
-performSelector:(SEL)NSSelectorFromString(@"allWindowsIncludingInternalWindows:onlyVisibleWindows:") \\
-withObject:(id)1 withObject:(id)0]; \\
-for (id w in (NSArray *)ws) { (void)[found addObject:w]; (void)[st addObject:(id)[w layer]]; } \\
-while ((unsigned long)[st count]) { id l = (id)[st lastObject]; (void)[st removeLastObject]; \\
-for (id k in (NSArray *)[l animationKeys]) { id a = (id)[l animationForKey:k]; \\
-(void)[found addObject:(id)[NSArray arrayWithObjects:@"animation", k, a, \\
-(id)[a valueForKey:@"keyPath"] ?: (id)@"-", (id)[a valueForKey:@"duration"], (id)[a valueForKey:@"repeatCount"], \\
-(id)[a valueForKey:@"repeatDuration"], (id)[a valueForKey:@"speed"], (id)[a valueForKey:@"removedOnCompletion"], \\
-(id)[a valueForKey:@"delegate"] ?: (id)@"no delegate", l, (id)[l delegate] ?: (id)@"no layer delegate", nil]]; } \\
-id subs = (id)[l sublayers]; if (subs) (void)[st addObjectsFromArray:(NSArray *)subs]; } \\
+expr -l objc -O -- (id)[NSString stringWithFormat:@"view animations enabled: %d", (int)[UIView areAnimationsEnabled]]
+expr -l objc -O -- (id)[(id)[(id)NSClassFromString(@"UIViewInProcessAnimationManager") \
+performSelector:(SEL)NSSelectorFromString(@"sharedManager")] \
+performSelector:(SEL)NSSelectorFromString(@"_ivarDescription")]
+expr -l objc -O -- NSMutableArray *found = (NSMutableArray *)[NSMutableArray new]; \
+NSMutableArray *st = (NSMutableArray *)[NSMutableArray new]; \
+id ws = (id)[(id)NSClassFromString(@"UIWindow") \
+performSelector:(SEL)NSSelectorFromString(@"allWindowsIncludingInternalWindows:onlyVisibleWindows:") \
+withObject:(id)1 withObject:(id)0]; \
+for (id w in (NSArray *)ws) { (void)[found addObject:w]; (void)[st addObject:(id)[w layer]]; } \
+while ((unsigned long)[st count]) { id l = (id)[st lastObject]; (void)[st removeLastObject]; \
+for (id k in (NSArray *)[l animationKeys]) { id a = (id)[l animationForKey:k]; \
+(void)[found addObject:(id)[NSArray arrayWithObjects:@"animation", k, a, \
+(id)[a valueForKey:@"keyPath"] ?: (id)@"-", (id)[a valueForKey:@"duration"], (id)[a valueForKey:@"repeatCount"], \
+(id)[a valueForKey:@"repeatDuration"], (id)[a valueForKey:@"speed"], (id)[a valueForKey:@"removedOnCompletion"], \
+(id)[a valueForKey:@"delegate"] ?: (id)@"no delegate", l, @"layer speed", (id)[l valueForKey:@"speed"], \
+(id)[l delegate] ?: (id)@"no layer delegate", nil]]; } \
+id subs = (id)[l sublayers]; if (subs) (void)[st addObjectsFromArray:(NSArray *)subs]; } \
 found
 detach
 """
@@ -170,7 +183,9 @@ def save(out, name, command, timeout=COMMAND_TIMEOUT):
     try:
         text = held(command, timeout)
     except (OSError, subprocess.SubprocessError) as error:
-        text = "couldn't run " + " ".join(command) + ": " + str(error) + "\n"
+        said = getattr(error, "output", None) or b""
+        text = said.decode("utf-8", "replace") if isinstance(said, bytes) else said
+        text += "couldn't run " + " ".join(command) + ": " + str(error) + "\n"
     with open(os.path.join(out, name), "w", encoding="utf-8") as report:
         report.write(text)
 
@@ -188,7 +203,7 @@ def diagnose(out, app, apps, running=pids):
         script = os.path.join(where, "animations.lldb")
         with open(script, "w", encoding="utf-8") as commands:
             commands.write(ANIMATIONS_LLDB)
-        save(where, "animations.txt", ["lldb", "--batch", "-p", str(pid), "-s", script])
+        save(where, "animations.txt", ["lldb", "--batch", "-O", KEEP_GOING, "-p", str(pid), "-s", script])
 
 
 def watch(bundles, out, parent_alive, app="NgTerm", poll=POLL, examine=diagnose, running=pids, read=read_stalls):
@@ -373,14 +388,21 @@ def self_test():
         found.clear()
         assert runners(None, find)[0]("NgTerm") == [1] and found == [("NgTerm", None)], found
 
-        # a command that runs too long ends, with what it started
+        # a command that runs too long ends, with what it started, and what it said until then is kept
         start = time.monotonic()
-        save(out, "slow.txt", ["sh", "-c", "sleep 30 & wait"], timeout=0.5)
+        save(out, "slow.txt", ["sh", "-c", "echo found so far; sleep 30 & wait"], timeout=0.5)
         assert time.monotonic() - start < 10
         with open(os.path.join(out, "slow.txt"), encoding="utf-8") as report:
-            assert "couldn't run" in report.read()
+            said = report.read()
+        assert said.startswith("found so far\ncouldn't run"), said
 
         sigterm_ends_what_the_watcher_runs(temp, udid, timed_out)
+
+        # lldb takes each line of its script as a whole command
+        for line in ANIMATIONS_LLDB.splitlines():
+            assert line.split(" ")[0] in ("expr", "detach") and not line.endswith("\\"), line
+            for opening, closing in ("()", "[]", "{}"):
+                assert line.count(opening) == line.count(closing), line
 
         # diagnose never fails, whatever tools the host lacks
         diagnose(out, "NoSuchAppOfThisName", [os.getpid()])
