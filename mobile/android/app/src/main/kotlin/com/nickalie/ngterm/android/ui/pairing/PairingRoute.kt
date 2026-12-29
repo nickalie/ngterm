@@ -11,10 +11,12 @@ import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.MutableState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.saveable.Saver
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
@@ -52,12 +54,17 @@ fun PairingRoute(
     val context = LocalContext.current
     val clipboard = LocalClipboard.current
     val scope = rememberCoroutineScope()
-    var camera by rememberSaveable { mutableStateOf(CameraUse.Off) }
+    var camera by rememberSaveable(saver = cameraSaver(context)) { mutableStateOf(CameraUse.Off) }
     val hasCamera = remember(context) { context.hasCamera() }
     val permission =
         rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
             camera = if (granted) CameraUse.Scanning else CameraUse.Refused
         }
+    val take = { text: String ->
+        viewModel.take(text)
+        // another code later starts from the page, not from a camera that is already open
+        if (viewModel.pairing) camera = CameraUse.Off
+    }
     BackHandler(enabled = camera == CameraUse.Scanning && state.stage is PairingStage.Code) { camera = CameraUse.Off }
     PairingScreen(
         state = state,
@@ -74,7 +81,7 @@ fun PairingRoute(
                     }
                 },
                 onStopScan = { camera = CameraUse.Off },
-                onPaste = { scope.launch { viewModel.take(clipboard.text(context)) } },
+                onPaste = { scope.launch { take(clipboard.text()) } },
                 onPermit = { context.openAppSettings() },
                 onRetry = viewModel::retry,
                 onRestart = viewModel::restart,
@@ -84,15 +91,7 @@ fun PairingRoute(
             ),
         modifier = modifier,
     ) { scanModifier ->
-        scanner(
-            {
-                viewModel.take(it)
-                // another code later starts from the page, not from a camera that is already open
-                if (viewModel.pairing) camera = CameraUse.Off
-            },
-            { camera = CameraUse.Failed },
-            scanModifier,
-        )
+        scanner(take, { camera = CameraUse.Failed }, scanModifier)
     }
     val running = state.stage as? PairingStage.Running
     val hostKey = running?.hostKey
@@ -106,6 +105,15 @@ fun PairingRoute(
         )
     }
 }
+
+// the system can take the permission back while the app is away, and a scan can't start again without it
+private fun cameraSaver(context: Context) =
+    Saver<MutableState<CameraUse>, CameraUse>(
+        save = { it.value },
+        restore = {
+            mutableStateOf(if (it == CameraUse.Scanning && !context.mayUseCamera()) CameraUse.Refused else it)
+        },
+    )
 
 private fun Context.hasCamera() = packageManager.hasSystemFeature(PackageManager.FEATURE_CAMERA_ANY)
 
@@ -122,11 +130,12 @@ private fun Context.openAppSettings() {
     }
 }
 
-private suspend fun Clipboard.text(context: Context): String =
+// a code is plain text: anything else on the clipboard is not read, which could take long
+private suspend fun Clipboard.text(): String =
     getClipEntry()
         ?.clipData
         ?.takeIf { it.itemCount > 0 }
         ?.getItemAt(0)
-        ?.coerceToText(context)
+        ?.text
         ?.toString()
         .orEmpty()

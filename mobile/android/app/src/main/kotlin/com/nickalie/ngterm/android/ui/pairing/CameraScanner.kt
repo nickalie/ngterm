@@ -5,6 +5,7 @@ import android.util.Size
 import androidx.camera.compose.CameraXViewfinder
 import androidx.camera.core.CameraInfoUnavailableException
 import androidx.camera.core.CameraSelector
+import androidx.camera.core.CameraState
 import androidx.camera.core.ImageAnalysis
 import androidx.camera.core.ImageProxy
 import androidx.camera.core.InitializationException
@@ -25,11 +26,13 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.core.content.ContextCompat
 import androidx.lifecycle.LifecycleOwner
+import androidx.lifecycle.LiveData
+import androidx.lifecycle.Observer
 import androidx.lifecycle.compose.LocalLifecycleOwner
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.asExecutor
-import kotlinx.coroutines.awaitCancellation
 
 // a code holds a key and several fingerprints, so its modules are small in the picture
 private val AnalysisSize = Size(1280, 960)
@@ -52,6 +55,7 @@ fun CameraScanner(
     LaunchedEffect(context, owner) {
         try {
             scan(context, owner, { picture = it }, { found(it) })
+            failed()
         } catch (_: InitializationException) {
             failed()
         } catch (_: CameraInfoUnavailableException) {
@@ -64,7 +68,7 @@ fun CameraScanner(
     picture?.let { CameraXViewfinder(surfaceRequest = it, modifier = modifier) }
 }
 
-// holds the camera until it is cancelled; the codes come on the main thread
+// holds the camera until it is cancelled or the camera can't be opened; the codes come on the main thread
 private suspend fun scan(
     context: Context,
     owner: LifecycleOwner,
@@ -94,11 +98,28 @@ private suspend fun scan(
     val back = CameraSelector.DEFAULT_BACK_CAMERA
     val camera = if (provider.hasCamera(back)) back else CameraSelector.DEFAULT_FRONT_CAMERA
     try {
-        provider.bindToLifecycle(owner, camera, preview, analysis)
-        awaitCancellation()
+        val bound = provider.bindToLifecycle(owner, camera, preview, analysis)
+        bound.cameraInfo.cameraState.awaitRefusal()
     } finally {
         analysis.clearAnalyzer()
         provider.unbind(preview, analysis)
+    }
+}
+
+// CameraX opens the camera after the bind and says only here that another app has it or a policy forbids it. It gets
+// past the one error left out by itself. Called on the main thread
+internal suspend fun LiveData<CameraState>.awaitRefusal() {
+    val refused = CompletableDeferred<Unit>()
+    val observer =
+        Observer<CameraState> { state ->
+            val code = state.error?.code
+            if (code != null && code != CameraState.ERROR_OTHER_RECOVERABLE_ERROR) refused.complete(Unit)
+        }
+    observeForever(observer)
+    try {
+        refused.await()
+    } finally {
+        removeObserver(observer)
     }
 }
 
