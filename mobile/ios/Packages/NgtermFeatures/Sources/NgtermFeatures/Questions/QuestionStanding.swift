@@ -36,13 +36,13 @@ internal struct QuestionStanding: View {
     }
 
     /// Why the last answer wasn't taken, for the machine's `reason` if it gave one.
-    internal static func words(unsent reason: String?) -> String {
+    nonisolated internal static func words(unsent reason: String?) -> String {
         reason.map { String(localized: "Your answer wasn't taken: \($0). Try again.") }
             ?? String(localized: "The machine didn't answer. Check the connection and try again.")
     }
 
     /// The time left of a question with `seconds` to go, in minutes while there are more than one.
-    internal static func words(_ seconds: Int) -> String {
+    nonisolated internal static func words(_ seconds: Int) -> String {
         guard seconds > minute else {
             return String(localized: "Goes back to the terminal in \(seconds) s")
         }
