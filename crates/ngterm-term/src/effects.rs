@@ -651,6 +651,43 @@ mod tests {
     }
 
     #[test]
+    fn a_held_screen_keeps_the_direction_of_its_own_selection() {
+        crate::init();
+        let effects = pane_effects(None);
+        let capture = Arc::clone(&effects.capture);
+        let mut terminal = vt::Terminal::new(10, 1).unwrap();
+        terminal.set_effects(Box::new(effects)).unwrap();
+        terminal.vt_write(b"one two");
+        let select = |terminal: &mut vt::Terminal, from, to, backward| {
+            let point = |column| vt::Point::new(vt::PointTag::Viewport, column, 0);
+            terminal.set_selection(point(from), point(to), false).unwrap();
+            capture.lock().unwrap().selection_changed(backward);
+        };
+        let frame = || {
+            let shape = crate::MouseShape::Default;
+            let mut capture = capture.lock().unwrap();
+            capture.convert(&crate::Frame::default(), shape).unwrap().unwrap()
+        };
+        select(&mut terminal, 0, 2, false);
+        terminal.vt_write(b"\x1b[?2026h");
+        select(&mut terminal, 6, 4, true);
+        let held = frame();
+        assert!(held.held);
+        assert_eq!(
+            (held.rows[0].selection(), held.selection_backward),
+            (Some((0, 2)), false)
+        );
+
+        terminal.vt_write(b"\x1b[?2026l\x1b[?2026h");
+        select(&mut terminal, 0, 2, false);
+        let held = frame();
+        assert_eq!(
+            (held.rows[0].selection(), held.selection_backward),
+            (Some((4, 6)), true)
+        );
+    }
+
+    #[test]
     fn nothing_armed_denies() {
         let effects = pane_effects(None);
         let reply = effects.answer(&request(vt::ClipboardLocation::Standard, &[b"text/plain"], false));

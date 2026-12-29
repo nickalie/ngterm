@@ -7,7 +7,6 @@
 //! GTK: the difference between two texts, the extents, and the character at a point. The selection is ngterm's own:
 //! Ghostty gives GTK none.
 
-use crate::pane::Pane;
 use crate::render::{CellWidth, Frame, Row};
 
 /// The text of one viewport.
@@ -39,23 +38,9 @@ pub struct TextPosition {
     pub character: usize,
 }
 
-impl Pane {
-    /// The text of `frame`, which is a frame of this pane.
-    #[must_use]
-    pub fn accessible_text(&self, frame: &Frame) -> AccessibleText {
-        let mut text = AccessibleText::new(frame);
-        if let Some((start, end)) = text.selection
-            && self.selection().is_some_and(|selection| selection.is_backward())
-        {
-            text.selection = Some((end, start));
-        }
-        text
-    }
-}
-
 impl AccessibleText {
-    /// The text of `frame`, with a selection that goes forward: a frame does not hold the direction.
-    fn new(frame: &Frame) -> Self {
+    #[must_use]
+    pub fn new(frame: &Frame) -> Self {
         let mut text = Self {
             rows: frame.rows.iter().map(|row| AccessibleRow::new(row)).collect(),
             ..Self::default()
@@ -97,7 +82,12 @@ impl AccessibleText {
             row: last_row,
             character: self.rows.get(last_row)?.character_after(usize::from(last)),
         };
-        (start < end).then_some((start, end))
+        let ends = if frame.selection_backward {
+            (end, start)
+        } else {
+            (start, end)
+        };
+        (start < end).then_some(ends)
     }
 }
 
@@ -178,7 +168,11 @@ impl AccessibleRow {
 mod tests {
     use super::*;
     use crate::render::{Capture, MouseShape};
+    use crate::{
+        CLICK_REPEAT_INTERVAL, GestureEvent, GridSize, Pane, PaneConfig, SelectionAdjust, StreamFeed, StreamOut,
+    };
     use ngterm_ghostty_vt as vt;
+    use std::time::{Duration, Instant};
 
     struct Screen {
         terminal: vt::Terminal,
@@ -377,6 +371,90 @@ mod tests {
             Some((at(0, 1), at(2, 2))),
             "a block, from its first cell to its last"
         );
+    }
+
+    /// A pane that shows `output`; its cells are 10 by 20 pixels.
+    fn pane(output: &str) -> (Pane, StreamFeed, StreamOut) {
+        let (pane, feed, out) = Pane::stream(&PaneConfig::new(GridSize {
+            cols: 10,
+            rows: 3,
+            cell_width: 10,
+            cell_height: 20,
+        }))
+        .unwrap();
+        assert!(feed.deliver(output.as_bytes()));
+        while !pane.io_idle() {
+            std::thread::sleep(Duration::from_millis(2));
+        }
+        (pane, feed, out)
+    }
+
+    fn selection(pane: &Pane) -> Option<(TextPosition, TextPosition)> {
+        AccessibleText::new(&pane.frame().frame).selection
+    }
+
+    /// Press the button `clicks` times on a cell, and hold it.
+    fn press(pane: &Pane, clicks: u8, (x, y): (f32, f32)) {
+        let time = Instant::now();
+        for click in 1..=clicks {
+            let gesture = pane
+                .gesture(GestureEvent::Press {
+                    x,
+                    y,
+                    time,
+                    output: false,
+                    repeat_interval: CLICK_REPEAT_INTERVAL,
+                })
+                .unwrap();
+            assert_eq!(gesture.click_count, click);
+        }
+    }
+
+    #[test]
+    fn the_end_that_a_drag_moves_is_the_second_one() {
+        let (pane, _feed, _out) = pane("one two\r\nthree\r\nfour five");
+        let (one, two, three, five) = ((15.0, 10.0), (55.0, 10.0), (25.0, 30.0), (65.0, 50.0));
+        for (clicks, from, to, ends) in [
+            (1, three, two, (at(1, 2), at(0, 5))),
+            (2, three, five, (at(1, 0), at(2, 9))),
+            (3, three, one, (at(1, 5), at(0, 0))),
+            (3, three, five, (at(1, 0), at(2, 9))),
+            (2, three, two, (at(1, 5), at(0, 4))),
+        ] {
+            pane.reset_gesture();
+            press(&pane, clicks, from);
+            let (x, y) = to;
+            pane.gesture(GestureEvent::Drag { x, y, rectangle: false }).unwrap();
+            assert_eq!(selection(&pane), Some(ends), "{clicks} clicks, {from:?} to {to:?}");
+        }
+        assert!(pane.adjust_selection(SelectionAdjust::Left));
+        assert_eq!(
+            selection(&pane),
+            Some((at(0, 4), at(1, 4))),
+            "a key moves the other end"
+        );
+    }
+
+    #[test]
+    fn a_word_drag_that_scrolls_up_moves_the_first_end() {
+        let (pane, _feed, _out) = pane("one\r\ntwo\r\nthree\r\nfour");
+        let (x, y) = (15.0, 10.0);
+        press(&pane, 2, (x, y));
+        assert_eq!(selection(&pane), Some((at(0, 0), at(0, 3))));
+        let above = -5.0;
+        pane.gesture(GestureEvent::Drag {
+            x,
+            y: above,
+            rectangle: false,
+        })
+        .unwrap();
+        pane.gesture(GestureEvent::Tick {
+            x,
+            y: above,
+            rectangle: false,
+        })
+        .unwrap();
+        assert_eq!(selection(&pane), Some((at(1, 3), at(0, 0))), "from two up to one");
     }
 
     #[test]
