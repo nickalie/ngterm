@@ -33,12 +33,14 @@ public final class TerminalKeyboard {
     public private(set) var alt = Sticky.off
     /// The terminal every key goes to: the one that became the first responder last, if it still is.
     ///
+    /// Its soft keyboard has a Latin layout while the sticky Ctrl is held, which reaches only those letters.
     /// No chat's field has the keyboard a terminal took (``chatField``), though its chat went before it could say so.
     public weak var target: TerminalView? {
         didSet {
             if target != nil {
                 chatField = nil
             }
+            offerLetters()
         }
     }
     /// Which chat's prompt field has the keyboard, if one does: the session view's chats say so, as a terminal says
@@ -183,6 +185,11 @@ public final class TerminalKeyboard {
             }
         }
         return bits
+    }
+
+    /// A paste went to the program: a modifier armed once was for a key, not for what comes after the paste.
+    public func pasted() {
+        _ = takeSticky()
     }
 
     /// The session view moves the selection to another pane, or builds the selected one anew (another layout).
@@ -343,10 +350,21 @@ public final class TerminalKeyboard {
         return nil
     }
 
+    // a held Ctrl swaps in a Latin layout for its key, and the user's own comes back after it
+    private func offerLetters() {
+        let type: UIKeyboardType = control == .off ? .default : .asciiCapable
+        guard let target, target.keyboardType != type else {
+            return
+        }
+        target.keyboardType = type
+        target.reloadInputViews()
+    }
+
     private func set(_ modifier: StickyModifier, _ state: Sticky) {
         switch modifier {
         case .control:
             control = state
+            offerLetters()
 
         case .alt:
             alt = state

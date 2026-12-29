@@ -42,6 +42,7 @@
             var links: [CellPoint: RemoteSession] = [:]
             var asked: [UInt64] = []
             var inputs: [FakeInput] = []
+            var inputError: PaneInputError?
             var outcome = AgentInputOutcome.sent
             var actionError: PaneInputError?
             var labels: [String] = []
@@ -69,6 +70,12 @@
         public var onInput: (@Sendable (FakeInput) -> Void)? {
             get { state.withLock { $0.onInput } }
             set { state.withLock { $0.onInput = newValue } }
+        }
+
+        /// What every input is refused with, while set: the program doesn't read its input, say.
+        public var inputError: PaneInputError? {
+            get { state.withLock { $0.inputError } }
+            set { state.withLock { $0.inputError = newValue } }
         }
 
         /// Whether the program takes pointer events.
@@ -352,6 +359,9 @@
         }
 
         private func take(_ input: FakeInput) throws(PaneInputError) {
+            if let inputError {
+                throw inputError
+            }
             let (open, listener): (Bool, (@Sendable (FakeInput) -> Void)?) = state.withLock { state in
                 guard state.frames != nil else {
                     return (false, nil)

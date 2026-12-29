@@ -56,6 +56,19 @@ internal struct TerminalSelectionTests {
         #expect(rig.inputs.count == 3)
     }
 
+    @Test("a paste lets go of a Ctrl armed once, not of a locked one")
+    internal func pasteLetsStickyGo() {
+        let rig = TerminalRig(clipboard: "word")
+        let keyboard = rig.view.keyboard
+        keyboard.toggle(.control)
+        rig.view.paste(nil)
+        #expect(keyboard.control == .off)
+        keyboard.toggle(.control)
+        keyboard.toggle(.control)
+        rig.view.paste(nil)
+        #expect(keyboard.control == .locked)
+    }
+
     @Test("a paste over a touch selection lets it go first")
     internal func pasteOverSelection() {
         let rig = TerminalRig(clipboard: "word")

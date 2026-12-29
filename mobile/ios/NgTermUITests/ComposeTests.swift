@@ -1,0 +1,69 @@
+import XCTest
+
+/// Text written whole for a session's terminal on the fake core: More's Compose text, more than one line, the paste
+/// confirmation, and the draft a closed sheet keeps.
+internal final class ComposeTests: XCTestCase {
+    // the terminal's screen after the prompt, once `text` went there
+    @MainActor
+    private static func screen(showing text: String, in app: XCUIApplication) -> XCUIElement {
+        app.textViews.matching(NSPredicate(format: "value CONTAINS %@", "$ \(text)")).firstMatch
+    }
+
+    // the app on `work`'s session view with the compose sheet open, and its text area
+    @MainActor
+    private static func compose(in app: XCUIApplication) -> XCUIElement {
+        let menu = app.buttons["session-menu"]
+        FakeApp.expect(menu, "the session's More")
+        menu.tap()
+        let item = app.buttons["Compose text"]
+        FakeApp.expect(item, "Compose text in More")
+        item.tap()
+        let area = app.textViews["compose-text"]
+        FakeApp.expect(area, "the compose sheet's text")
+        return area
+    }
+
+    @MainActor
+    private func openSession() -> XCUIApplication {
+        let app = FakeApp.launch(withKey: true, arguments: ["-ngterm-fake-session"], for: self)
+        FakeApp.showMachines(in: app)
+        FakeApp.expectRow("split", reads: "Connected", in: app)
+        app.descendants(matching: .any)["machine-row-split"].firstMatch.tap()
+        let row = app.descendants(matching: .any)["session-work"].firstMatch
+        FakeApp.expect(row, "the session's row")
+        row.tap()
+        return app
+    }
+
+    @MainActor
+    internal func testLinesOfTextGoToTheTerminalOnceConfirmed() throws {
+        let app = openSession()
+        let area = Self.compose(in: app)
+        XCTAssertFalse(app.buttons["compose-insert"].isEnabled, "nothing to insert yet")
+        try FakeApp.auditSheet(app)
+        area.typeText("make\nmake test")
+        app.buttons["compose-insert"].tap()
+        let paste = app.alerts.buttons["Paste"]
+        FakeApp.expect(paste, "the question about text that can run a command")
+        paste.tap()
+        FakeApp.expectGone(area, "the compose sheet")
+        FakeApp.expect(Self.screen(showing: "make make test", in: app), "the text in the terminal")
+    }
+
+    @MainActor
+    internal func testCancelGivesTheTextUp() {
+        let app = openSession()
+        Self.compose(in: app).typeText("ls")
+        app.buttons["compose-cancel"].tap()
+        FakeApp.expectGone(app.textViews["compose-text"], "the compose sheet")
+        let area = Self.compose(in: app)
+        XCTAssertEqual(area.value as? String, "", "a given up text is no draft")
+        area.typeText("pwd")
+        app.buttons["compose-insert"].tap()
+        FakeApp.expect(Self.screen(showing: "pwd", in: app), "the text in the terminal")
+    }
+
+    deinit {
+        // nothing to release: XCTest owns the app it launched
+    }
+}

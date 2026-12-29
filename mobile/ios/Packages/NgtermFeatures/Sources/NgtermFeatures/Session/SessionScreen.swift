@@ -7,9 +7,9 @@ import SwiftUI
 ///
 /// A compact width shows one pane at a time, a regular width the origin's split. Once the session is let go some other
 /// way (Detach, End session, a disconnect), the view asks its window to close it. While it shows, the screen stays
-/// awake when Settings asks for it, its extra keys lay out as Settings says, and the session's open asks show in a
-/// sheet over it (``AskPrompt``). A Duplicate opens its copy through `actions` only while the view still shows. Its
-/// caller gives it the session's identity (`.id`), so another session gets a view of its own.
+/// awake when Settings asks for it, its extra keys lay out as Settings says, and the session's open asks and its
+/// compose sheet show in a sheet over it (``AskPrompt``). A Duplicate opens its copy through `actions` only while the
+/// view still shows. Its caller gives it the session's identity (`.id`), so another session gets a view of its own.
 public struct SessionScreen: View {
     @Environment(\.colorScheme)
     private var colorScheme
@@ -39,7 +39,7 @@ public struct SessionScreen: View {
             .onChange(of: graph.settings.settings.extraKeys, initial: true) { _, choice in
                 model.keyboard.layout = ExtraKeysLayout(choice)
             }
-            .askPrompt(graph, session: key)
+            .sessionPrompts(graph, of: model)
     }
 
     @ViewBuilder private var content: some View {
