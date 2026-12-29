@@ -45,7 +45,7 @@ public protocol PaneClient: AnyObject, Sendable {
     /// Selects everything; false on a blank screen.
     func selectAll() throws -> Bool
 
-    /// Selects the line at `point`, across soft wraps; false on a blank line.
+    /// Selects the whole line at `point`, across soft wraps, its indentation included; true on a blank row too.
     func selectLine(at point: CellPoint) throws -> Bool
 
     /// Selects the word at `point`; false where there is none.

@@ -507,16 +507,16 @@ apps that expect a trimmed line (modify)
 **Size:** S
 **Phones:** yes, overlap with 2170 to 2183
 
-- [ ] `select_line` takes the line from column 0 to the last column, across soft wraps and inside its prompt marks, also
+- [x] `select_line` takes the line from column 0 to the last column, across soft wraps and inside its prompt marks, also
   for a blank row. `ghostty_terminal_select_line` with a null list still trims. An empty list is not "no trim": the
   library then skips the cells with no text, so it loses an indentation from a tab, and a blank row gives no selection.
   Use the gesture API with three presses, as the desktop does. Use a gesture of its own, so that the click count of a
   mouse gesture stays.
-- [ ] What a phone user gets: the copied line has its indentation, and a third tap on a blank row selects that row.
+- [x] What a phone user gets: the copied line has its indentation, and a third tap on a blank row selects that row.
   Before, it selected nothing. `select_line` gives `true` there now: correct the docs of the function in the three
   crates.
-- [ ] Tests: a line with indentation keeps it in the copied text; a blank row is selected.
-- [ ] Checks: unit tests of the three crates, the Kotlin and Swift selection tests.
+- [x] Tests: a line with indentation keeps it in the copied text; a blank row is selected.
+- [x] Checks: unit tests of the three crates, the Kotlin and Swift selection tests.
 
 ### Task 12: OSC 7 hosts, the order of a clear, the start directory
 
