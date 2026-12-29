@@ -929,18 +929,18 @@ reference. **Swift tests:** `ios/Tests/{ComposeSheetTests,PaneAskTests}.swift`.
 cards, top-level sessions first, the lead card.
 **Conformance:** unit, screenshot and e2e tests of the Android section in docs/development.md.
 
-- [ ] Scan a pairing code with the camera or paste it. The manual way stays.
-- [ ] The session list has the recent filter, "Needs you", progress, and the status shape, color and blink of the
+- [x] Scan a pairing code with the camera or paste it. The manual way stays.
+- [x] The session list has the recent filter, "Needs you", progress, and the status shape, color and blink of the
   host.
-- [ ] A held question opens as a sheet from the list. The pane is not necessary.
-- [ ] A compose sheet for terminal input: more than one line, the keyboard features of the system, and the text stays
+- [x] A held question opens as a sheet from the list. The pane is not necessary.
+- [x] A compose sheet for terminal input: more than one line, the keyboard features of the system, and the text stays
   when the link drops.
-- [ ] Confirm the small upstream corrections and add what is absent: Ctrl on any key (#1250), a drag that scrolls a
+- [x] Confirm the small upstream corrections and add what is absent: Ctrl on any key (#1250), a drag that scrolls a
   full-screen program and a keyboard switch (#1192), the phone name in the device list (#1246), a second try for the
   device key when the app comes to the front (#1242).
-- [ ] The first of Task 36 and Task 37 to land shows Settings > Phones on the desktop (Task 30).
-- [ ] UI work goes through the `frontend-design` skill and stays in DESIGN.md.
-- [ ] Checks: new tests for the new code, with the Swift cases named above; the conformance cases of the Conformance
+- [x] The first of Task 36 and Task 37 to land shows Settings > Phones on the desktop (Task 30).
+- [x] UI work goes through the `frontend-design` skill and stays in DESIGN.md.
+- [x] Checks: new tests for the new code, with the Swift cases named above; the conformance cases of the Conformance
   line; the Android unit tests, and the emulator for the screens.
 
 ### Task 37: iOS: pairing, questions, lists and compose
