@@ -187,33 +187,64 @@ fn the_first_glyph_is_that_of_the_start_of_the_text_in_a_layout_from_right_to_le
 }
 
 #[test]
-fn a_cell_starts_at_its_left_edge_in_each_order_of_its_glyphs() {
-    let cases: [(&str, Runs, [f32; 2]); 5] = [
+fn a_cell_starts_at_its_leftmost_character_with_a_width() {
+    let vowel_sign = "\u{0915}\u{093F}";
+    let heart = "\u{2764}\u{200F}";
+    let cases: [(&str, &[&str], Runs, &[f32]); 8] = [
         (
             "a vowel sign before its consonant",
+            &[vowel_sign, vowel_sign],
             &[(0, &[(3, 0.0), (0, 5.0), (9, 15.0), (6, 20.0)])],
-            [0.0, 15.0],
+            &[0.0, 15.0],
         ),
         (
-            "a mark at the right edge, in another font",
+            "a direction mark at the right edge, in another font",
+            &[heart],
             &[(1, &[(3, 16.0)]), (0, &[(0, 0.0)])],
-            [0.0, 0.0],
+            &[0.0],
         ),
         (
-            "a mark at the right edge, in the same font",
+            "a direction mark at the right edge, in the same font",
+            &[heart],
             &[(0, &[(3, 16.0), (0, 0.0)])],
-            [0.0, 0.0],
+            &[0.0],
         ),
         (
-            "an accent to the left of its letter",
-            &[(0, &[(0, 0.0), (0, -2.0), (6, 8.0), (7, 6.0)])],
-            [0.0, 8.0],
+            "a direction mark on the other side of the next cells",
+            &["\u{05D1}", "-\u{200E}", "G"],
+            &[(0, &[(3, 0.0), (6, 0.0), (2, 8.0), (0, 16.0)])],
+            &[16.0, 8.0, 0.0],
         ),
-        ("cells from right to left", &[(0, &[(6, 0.0), (0, 8.0)])], [8.0, 0.0]),
+        (
+            "a vowel mark before its letter, to the left of it",
+            &["\u{05D9}\u{05B8}", "\u{0627}\u{064E}"],
+            &[(0, &[(6, -1.0), (4, 0.0), (2, 6.0), (0, 8.0)])],
+            &[8.0, 0.0],
+        ),
+        (
+            "an accent after its letter, to the left of it",
+            &["e\u{0301}", "e\u{0301}"],
+            &[(0, &[(0, 0.0), (0, -2.0), (3, 8.0), (4, 6.0)])],
+            &[0.0, 8.0],
+        ),
+        (
+            "two emojis of one cell in a layout from the right edge",
+            &["\u{05D1}", "\u{1F469}\u{200D}\u{1F4BB}"],
+            &[(0, &[(0, 40.0), (9, 20.0), (2, 0.0)])],
+            &[40.0, 0.0],
+        ),
+        (
+            "a mark with no glyph of its letter",
+            &["\u{0644}", "\u{0627}\u{064E}"],
+            &[(0, &[(4, 3.0), (0, 0.0)])],
+            &[0.0, 3.0],
+        ),
     ];
-    for (name, runs, expected) in cases {
-        let origins = cell_origins(&layout_of(runs), 2, |index| index / 6);
-        assert_eq!(origins, expected.map(px), "{name}");
+    for (name, cells, runs, expected) in cases {
+        let run = run_of(cells);
+        let origins = cell_origins(&layout_of(runs), &run, &(0..run.text.len()));
+        let expected: Vec<Pixels> = expected.iter().copied().map(px).collect();
+        assert_eq!(origins, expected, "{name}");
     }
 }
 
