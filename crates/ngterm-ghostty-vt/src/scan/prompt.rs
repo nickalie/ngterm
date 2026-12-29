@@ -7,6 +7,9 @@
 
 use super::{BEL, ESC, Scanner, State};
 
+/// What the body of a mark starts with.
+const MARK: &[u8] = b"133;";
+
 /// The most bytes of a mark after `133;` (`osc.zig`'s `MAX_BUF`); Ghostty drops a longer one.
 const MAX_MARK: usize = 2048;
 /// The most bytes of a CSI sequence kept; a longer one counts as one that can change the screen.
@@ -60,8 +63,9 @@ impl PromptTracker {
     pub fn scan(&mut self, bytes: &[u8]) -> Option<usize> {
         let mut at = 0;
         while at < bytes.len() {
-            if self.parser.state == State::Ground && self.active().pen != Pen::InputLine {
-                at += memchr::memchr(ESC, &bytes[at..])?;
+            at += self.skip(&bytes[at..]);
+            if at == bytes.len() {
+                break;
             }
             at += 1;
             if self.step(bytes[at - 1]) {
@@ -108,6 +112,16 @@ impl PromptTracker {
 
     fn active_mut(&mut self) -> &mut Screen {
         &mut self.screens[usize::from(self.alternate)]
+    }
+
+    /// How many bytes at the start of `bytes` change neither the prompt state nor the state of the parser.
+    fn skip(&self, bytes: &[u8]) -> usize {
+        match self.parser.state {
+            State::Ground => skip_text(bytes, self.active().pen == Pen::InputLine),
+            State::DcsPassthrough | State::DcsIgnore | State::SosPmApc => skip_string(bytes),
+            State::Osc if !could_be_mark(&self.parser.body) => skip_string(bytes),
+            _ => 0,
+        }
     }
 
     /// One byte; whether it ended a sequence that can change the screen.
@@ -175,9 +189,59 @@ impl PromptTracker {
     }
 }
 
+/// The text and the whole CSI sequences without a `?` that `bytes` starts with, up to the first line feed when `lines`.
+fn skip_text(bytes: &[u8], lines: bool) -> usize {
+    let mut at = 0;
+    loop {
+        let rest = &bytes[at..];
+        let text = if lines {
+            rest.iter().position(|byte| matches!(*byte, ESC | 0x0A..=0x0C))
+        } else {
+            memchr::memchr(ESC, rest)
+        };
+        let Some(text) = text else {
+            return bytes.len();
+        };
+        at += text;
+        let Some(sequence) = plain_csi(&bytes[at..]) else {
+            return at;
+        };
+        at += sequence;
+    }
+}
+
+/// The length of the CSI sequence that `bytes` starts with, if it is whole, has no control byte in it, and is not one
+/// of those with a `?`, which can change the screen.
+fn plain_csi(bytes: &[u8]) -> Option<usize> {
+    let body = bytes
+        .strip_prefix(b"\x1b[")
+        .filter(|body| body.first() != Some(&b'?'))?;
+    let last = body.iter().position(|byte| !matches!(*byte, 0x20..=0x3F))?;
+    matches!(body[last], 0x40..=0x7E).then_some(last + 3)
+}
+
+/// The printable ASCII bytes at the start of `bytes`, none of which ends a string (OSC, DCS, APC, PM, SOS).
+fn skip_string(bytes: &[u8]) -> usize {
+    let printable = |byte: u8| matches!(byte, 0x20..=0x7E);
+    // no early exit in a block, so that the compiler can use SIMD
+    let blocks = bytes
+        .as_chunks::<64>()
+        .0
+        .iter()
+        .take_while(|block| block.iter().fold(true, |all, byte| all & printable(*byte)))
+        .count();
+    let rest = &bytes[blocks * 64..];
+    blocks * 64 + rest.iter().position(|byte| !printable(*byte)).unwrap_or(rest.len())
+}
+
+/// Whether an OSC body that starts with `body` can be a mark.
+fn could_be_mark(body: &[u8]) -> bool {
+    body.iter().zip(MARK).all(|(byte, mark)| byte == mark)
+}
+
 /// The action and the options of an OSC body that is a mark.
 fn parse_mark(body: &[u8]) -> Option<(u8, &[u8])> {
-    let mark = body.strip_prefix(b"133;").filter(|mark| mark.len() <= MAX_MARK)?;
+    let mark = body.strip_prefix(MARK).filter(|mark| mark.len() <= MAX_MARK)?;
     match mark {
         [action] => Some((*action, &[])),
         [action, b';', options @ ..] if *action != b'L' => Some((*action, options)),
