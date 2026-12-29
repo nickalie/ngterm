@@ -75,8 +75,8 @@ pub struct PaneEnvironment {
     /// The ghostty config the terminals start with.
     pub config: GhosttyConfig,
     pub grid: (u16, u16),
-    /// The local host's name, which a working directory report must name (or none).
-    pub hostname: String,
+    /// Reads the local host's name, which a working directory report must name: it can change while the host runs.
+    pub hostname: fn() -> Option<String>,
 }
 
 /// What a pane's terminal ran: a command rather than the login shell, held after it exits (`ngterm-gpui`'s `Ran`).
@@ -825,9 +825,10 @@ impl Panes {
                 _ => {}
             }
         }
+        let hostname = (self.environment.hostname)().unwrap_or_default();
         events
             .iter()
-            .filter_map(|event| report(event, ran, lost, &self.environment.hostname))
+            .filter_map(|event| report(event, ran, lost, &hostname))
             .collect()
     }
 

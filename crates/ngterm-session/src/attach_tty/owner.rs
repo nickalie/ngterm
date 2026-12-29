@@ -225,6 +225,7 @@ pub enum Outgoing {
     Complete(Barrier, Vec<u8>),
     Metadata(ReplyMetadata),
     Paste(crate::protocol::ClipboardPaste),
+    ClearScreen,
 }
 
 /// What handling an event produced: bytes for the outer terminal and messages for the server, in order.
@@ -313,7 +314,8 @@ pub struct Relay {
     bridge_nonce: Option<String>,
     /// Where role reports go besides the title ([`Relay::report_roles_in_bridge`]).
     role_channel: RoleChannel,
-    bridge_hello_sent: bool,
+    /// What the viewer is still to be told of the connection, its Hello first.
+    bridge_due: Vec<ngterm_core::attach_bridge::Message>,
     /// Viewer request ids remain unique across server handoffs, which restart server ids and epochs.
     bridge_next_id: u64,
     bridge_pending: Option<bridge::Pending>,
@@ -349,7 +351,7 @@ impl Relay {
             reply_owner: false,
             bridge_nonce: None,
             role_channel: RoleChannel::Title,
-            bridge_hello_sent: false,
+            bridge_due: bridge::hello(),
             bridge_next_id: 1,
             bridge_pending: None,
             draft: Draft {
@@ -715,7 +717,7 @@ impl Relay {
     /// answers nothing (one asked stays unresolved until its answer comes).
     pub fn reattached(&mut self) {
         self.bridge_pending = None;
-        self.bridge_hello_sent = false;
+        self.bridge_due = bridge::hello();
         self.program_decoder = ngterm_core::attach_bridge::Suppressor::default();
         self.filtered_decoder = ngterm_core::attach_bridge::Suppressor::default();
         self.native_clipboard.invalidate();

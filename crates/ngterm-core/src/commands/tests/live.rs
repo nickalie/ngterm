@@ -3337,6 +3337,17 @@ fn a_replay_is_refused_before_anything_is_killed() {
     }
 }
 
+#[cfg(unix)]
+#[test]
+fn a_replay_in_a_directory_the_user_cannot_search_is_refused() {
+    let Some(directory) = crate::paths::unsearchable_directory() else {
+        return;
+    };
+    let table = job_table(&["/bin/sleep", "300"], directory.path().to_str().unwrap());
+    let reason = "the foreground program's working directory is unavailable";
+    assert_replay_refused(&mut live(), table, &refused(reason));
+}
+
 #[test]
 fn a_denylisted_replay_is_refused_before_anything_is_killed() {
     let config = tempfile::tempdir().unwrap();

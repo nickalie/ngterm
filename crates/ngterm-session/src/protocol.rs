@@ -75,7 +75,8 @@ pub const MAGIC: [u8; 4] = *b"AGLS";
 /// 4: binary MIME clipboard requests, native-write completions, and authoritative clipboard pastes;
 /// 5: lazy attach paste bridges and opaque native-terminal password aliases;
 /// 6: [`Managed::reclaim`];
-/// 7: [`SessionSpec::hold`], a created session's program held until another client leads).
+/// 7: [`SessionSpec::hold`], a created session's program held until another client leads). A new message at the end of
+/// its enum changes no other's layout: it takes a capability instead ([`CAPABILITY_CLEAR_SCREEN`]).
 pub const PROTOCOL_VERSION: u32 = 7;
 
 /// The oldest protocol whose [`ApiRequest::List`] and [`ApiRequest::Kill`], with their replies, have this build's
@@ -100,6 +101,9 @@ pub const MAX_CONTROL_SIZE: usize = 64 * 1024;
 
 /// The capability of a server that takes [`Control::HandoffRequest`].
 pub const CAPABILITY_HANDOFF_REQUEST: &str = "handoff.request.v1";
+
+/// The capability of a server that takes [`AttachClientMessage::ClearScreen`]; one without it would close the attach.
+pub const CAPABILITY_CLEAR_SCREEN: &str = "clear.screen.v1";
 
 /// What a frame's payload is. The numbers are frozen.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -1064,6 +1068,10 @@ pub enum AttachClientMessage {
     /// The client applied its config. Replace its reply facts and, while it owns replies and mode 2031 is on,
     /// report the configured colour scheme once, even when the facts are unchanged.
     ConfigReload(ReplyMetadata),
+    /// The client's user cleared the screen and its scrollback: the server clears the session's terminal and sends
+    /// every client, in the output, what that still shows. Counts as typing, so a client whose input is dropped clears nothing.
+    /// Only to a server with [`CAPABILITY_CLEAR_SCREEN`].
+    ClearScreen,
 }
 
 /// Attach to the session `name`.

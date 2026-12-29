@@ -188,7 +188,7 @@ fn environment() -> PaneEnvironment {
         host: Host::new(&config, None, None, None),
         config,
         grid: DEFAULT_GRID,
-        hostname: "box".to_owned(),
+        hostname: || Some("box".to_owned()),
     }
 }
 
@@ -380,6 +380,55 @@ fn a_real_terminal_accepts_keys_bindings_and_reads_the_programs_output() {
     assert!(surface.read_text(TextScope::Screen).unwrap().contains("GOT:gamma"));
     Box::new(surface).teardown();
     assert!(cell.pane.borrow().is_none());
+}
+
+#[cfg(unix)]
+#[test]
+fn a_directory_report_follows_a_new_name_of_the_machine() {
+    thread_local!(static NAME: std::cell::Cell<&'static str> = const { std::cell::Cell::new("old") });
+    let (mut core, session, primary, _) = split_core();
+    let (sender, wake) = std::sync::mpsc::channel();
+    let mut env = shell_environment();
+    env.hostname = || Some(NAME.get().to_owned());
+    let mut panes = Panes::new(
+        env,
+        Arc::new(move |_, _| {
+            let _ = sender.send(());
+        }),
+    );
+    let spec = PaneSpec::of_token(&core, session, &primary).unwrap();
+    panes.mount(&mut core, &spec);
+    let command = r"printf '\033]7;file://old/a\007'; read -r _; printf '\033]7;file://old/b\007\033]7;file://new/c\007'; read -r _";
+    let replacement = PaneReplacement {
+        session,
+        token: primary.clone(),
+        command: command.into(),
+        attach: None,
+        env: Vec::new(),
+        cwd: Some("/".into()),
+        remote: false,
+        legacy_keys: false,
+    };
+    assert!(panes.replace_one(&mut core, &replacement));
+    let mut surface = HeadlessSurface(panes.cells.values().next().unwrap().clone());
+    let next_directory = || {
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
+        loop {
+            let reports = panes.drain(session, &primary);
+            if let Some(path) = reports.into_iter().find_map(|report| match report {
+                Report::Pane(PaneReport::Pwd(path)) => Some(path),
+                _ => None,
+            }) {
+                return path;
+            }
+            wake.recv_timeout(deadline.saturating_duration_since(std::time::Instant::now()))
+                .unwrap();
+        }
+    };
+    assert_eq!(next_directory(), "/a");
+    NAME.set("new");
+    assert!(surface.type_text("\n"));
+    assert_eq!(next_directory(), "/c", "the old name is a different machine now");
 }
 
 #[test]

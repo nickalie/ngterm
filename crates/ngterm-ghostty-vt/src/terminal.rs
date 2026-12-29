@@ -23,6 +23,11 @@ pub enum Scroll {
     Row(usize),
 }
 
+/// Form feed: the shell repaints its prompt after a clear at the prompt.
+const FORM_FEED: &[u8] = b"\x0c";
+/// Kitty graphics: delete every image and placement, quietly.
+pub const KITTY_DELETE_ALL: &[u8] = b"\x1b_Ga=d,d=A,q=2\x1b\\";
+
 /// One VT: parser, screens and scrollback, owned and freed on drop.
 ///
 /// Mutating calls take `&mut self`, which serializes them as the C API asks; the handle is `Send` and not `Sync`
@@ -451,6 +456,34 @@ impl Terminal {
         self.get_bool(ffi::GHOSTTY_TERMINAL_DATA_CURSOR_AT_PROMPT, false)
     }
 
+    /// Clears the screen and its scrollback as Ghostty's `Termio.clearScreen` does, with the parser at ground
+    /// ([`Terminal::at_ground`]); what to send the program, empty for nothing. `None`, nothing done, on the alternate
+    /// screen.
+    ///
+    /// The C API has no call for it, so it is VT sequences. Not at a prompt Ghostty removes the rows above the cursor
+    /// (`eraseActive`, the cursor following its row to the top); here `CSI n S` moves them up (`scrollUp` keeps the
+    /// cursor's place and pending wrap), `CSI 3 J` drops them with the scrollback, and `CSI n A` takes the cursor back
+    /// to its row. An approximation: the cursor move ends a pending wrap, a scroll region the program set limits the
+    /// scroll, and the new rows take the pen's background.
+    pub fn clear_screen(&mut self) -> Option<&'static [u8]> {
+        if self.alternate_screen() {
+            return None;
+        }
+        if self.cursor_at_prompt() {
+            // at a prompt ED 2 moves the screen into the scrollback, so the scrollback goes last
+            self.vt_write(b"\x1b[2J\x1b[3J");
+            return Some(FORM_FEED);
+        }
+        let (_, row) = self.cursor();
+        if row > 0 {
+            self.vt_write(format!("\x1b[{row}S\x1b[3J\x1b[{row}A").as_bytes());
+        } else {
+            self.vt_write(b"\x1b[3J");
+        }
+        self.vt_write(KITTY_DELETE_ALL);
+        Some(b"")
+    }
+
     /// Resize to `cols` x `rows` cells of `cell_width_px` x `cell_height_px` pixels: the primary screen reflows,
     /// synchronized output ends, and an in-band size report goes out when mode 2048 is on.
     ///
@@ -671,6 +704,32 @@ impl Terminal {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn cleared(output: &[u8]) -> (Terminal, Option<&'static [u8]>) {
+        let mut terminal = Terminal::new(20, 3).unwrap();
+        terminal.vt_write(output);
+        let input = terminal.clear_screen();
+        (terminal, input)
+    }
+
+    #[test]
+    fn a_clear_off_a_prompt_keeps_the_cursors_row_and_asks_the_program_nothing() {
+        let (terminal, input) = cleared(b"1\r\n2\r\n3\r\n4\r\nlast");
+        assert_eq!(input, Some(&b""[..]));
+        assert_eq!((terminal.total_rows(), terminal.cursor()), (3, (4, 0)));
+    }
+
+    #[test]
+    fn a_clear_at_a_prompt_leaves_no_row_and_asks_for_the_prompt_again() {
+        let (terminal, input) = cleared(b"1\r\n2\r\n3\r\n4\r\n\x1b]133;A\x07$ \x1b]133;B\x07typed");
+        assert_eq!(input, Some(&b"\x0c"[..]));
+        assert_eq!((terminal.total_rows(), terminal.cursor()), (3, (0, 0)));
+    }
+
+    #[test]
+    fn the_alternate_screen_is_not_cleared() {
+        assert_eq!(cleared(b"1\r\n2\x1b[?1049hfull").1, None);
+    }
 
     #[test]
     fn a_zero_dimension_is_refused() {
