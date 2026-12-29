@@ -19,14 +19,14 @@ internal struct PairingDigits: View {
     }
 
     /// `digits` in groups of three.
-    internal static func grouped(_ digits: String) -> String {
+    nonisolated internal static func grouped(_ digits: String) -> String {
         stride(from: 0, to: digits.count, by: group)
             .map { start in String(digits.dropFirst(start).prefix(group)) }
             .joined(separator: " ")
     }
 
     /// `digits` one by one, in words.
-    internal static func spoken(_ digits: String) -> String {
+    nonisolated internal static func spoken(_ digits: String) -> String {
         String(localized: "Digits \(digits.map(String.init).joined(separator: " "))")
     }
 }
