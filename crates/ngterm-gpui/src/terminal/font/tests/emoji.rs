@@ -145,9 +145,17 @@ fn styles(font: &Font) -> [Font; 3] {
 fn text_font_first(family: &'static str) -> [(&'static str, Font); 3] {
     [
         ("a list of fallback fonts", with_fallback(family)),
-        ("no list", font(DEFAULT_FAMILY)),
         ("the primary font", font(family)),
+        ("no list", font(DEFAULT_FAMILY)),
     ]
+}
+
+/// The cases of `text_font_first` for text that asks for no presentation. With no list, only the fallback names of
+/// cosmic-text for Linux put the text font before the color font.
+fn text_font_first_for_bare_text(family: &'static str) -> impl Iterator<Item = (&'static str, Font)> {
+    text_font_first(family)
+        .into_iter()
+        .filter(|(case, _)| cfg!(target_os = "linux") || *case != "no list")
 }
 
 fn drawn_in_color(drawn: &[Drawn]) -> bool {
@@ -346,7 +354,7 @@ fn a_text_font_of_the_system_keeps_the_width_and_the_features_of_the_run() {
 #[test]
 fn only_the_cluster_changes_its_font() {
     let mut cx = app(&[TEXT, COLOR]);
-    for (case, font) in text_font_first(TEXT_FAMILY) {
+    for (case, font) in text_font_first_for_bare_text(TEXT_FAMILY) {
         // a bare base, and a base before a character that asks for nothing
         for text in ["\u{2764}", "\u{270C}", "\u{2764}\u{20E3}"] {
             let drawn = shape(&mut cx, &font, text);
@@ -382,9 +390,9 @@ fn a_color_font_that_comes_later_draws_the_next_cluster() {
 
 #[test]
 fn a_joining_character_in_the_next_cell_changes_no_font() {
-    for faces in [&[TEXT, COLOR_JOINED][..], &[TONELESS_TEXT, COLOR_JOINED]] {
-        let mut cx = app(faces);
-        for (case, font) in text_font_first(TEXT_FAMILY) {
+    for (text_font, family) in [(TEXT, TEXT_FAMILY), (TONELESS_TEXT, TONELESS_TEXT_FAMILY)] {
+        let mut cx = app(&[text_font, COLOR_JOINED]);
+        for (case, font) in text_font_first_for_bare_text(family) {
             for cells in [
                 ["1", "\u{1F3FB}"],
                 ["\u{270C}", "\u{1F3FB}"],
@@ -401,8 +409,8 @@ fn a_joining_character_in_the_next_cell_changes_no_font() {
                 let row = ["m", cells[0], cells[1], "m"];
                 let drawn = shape_cells(&mut cx, &font, &row);
                 // two cells of one font are one shaped cluster, whose glyphs all count to the first cell
-                assert_eq!(drawn[1..3].concat(), alone.concat(), "{case}, {cells:?}");
-                assert_eq!(drawn[0], drawn[3], "{case}, {cells:?}: the text around them");
+                assert_eq!(drawn[1..3].concat(), alone.concat(), "{family}, {case}, {cells:?}");
+                assert_eq!(drawn[0], drawn[3], "{family}, {case}, {cells:?}: the text around them");
             }
         }
         let digit = shape_cells(&mut cx, &font(DEFAULT_FAMILY), &["1", "\u{1F3FB}"]).remove(0);
