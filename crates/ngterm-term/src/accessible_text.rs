@@ -4,8 +4,8 @@
 //! Ported from Ghostty's `src/a11y/text.zig` and the grid part of `src/a11y/offsets.zig` (MIT), over a [`Frame`] in
 //! place of the plain-text formatter. Ghostty's offsets count through the whole text; a [`TextPosition`] counts in its
 //! row, because AccessKit takes one text run for each row. AccessKit also does what the rest of `offsets.zig` does for
-//! GTK: the difference between two texts, the extents, and the character at a point. The selection is ngterm's own:
-//! Ghostty gives GTK none.
+//! GTK: the extents, the character at a point, and the difference between two texts, where it does not find a scroll as
+//! Ghostty does. The selection is ngterm's own: Ghostty gives GTK none.
 
 use crate::render::{CellWidth, Frame, Row};
 
@@ -167,47 +167,62 @@ impl AccessibleRow {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::render::{Capture, MouseShape};
     use crate::{
-        CLICK_REPEAT_INTERVAL, GestureEvent, GridSize, Pane, PaneConfig, SelectionAdjust, StreamFeed, StreamOut,
+        CLICK_REPEAT_INTERVAL, GestureEvent, GridPoint, GridSize, Pane, PaneConfig, Scroll, SelectionAdjust,
+        StreamFeed, StreamOut,
     };
-    use ngterm_ghostty_vt as vt;
     use std::time::{Duration, Instant};
 
+    /// A pane with no program; its cells are 10 by 20 pixels.
     struct Screen {
-        terminal: vt::Terminal,
-        capture: Capture,
-        frame: Frame,
+        pane: Pane,
+        feed: StreamFeed,
+        _out: StreamOut,
     }
 
     impl Screen {
         fn new(cols: u16, rows: u16, output: &str) -> Self {
-            crate::init();
-            let mut screen = Self {
-                terminal: vt::Terminal::new(cols, rows).unwrap(),
-                capture: Capture::new().unwrap(),
-                frame: Frame::default(),
-            };
+            let (pane, feed, out) = Pane::stream(&PaneConfig::new(GridSize {
+                cols,
+                rows,
+                cell_width: 10,
+                cell_height: 20,
+            }))
+            .unwrap();
+            let screen = Self { pane, feed, _out: out };
             screen.write(output);
             screen
         }
 
-        fn write(&mut self, output: &str) {
-            self.terminal.vt_write(output.as_bytes());
-        }
-
-        fn select(&mut self, from: (u16, u32), to: (u16, u32), block: bool) {
-            let point = |(column, row)| vt::Point::new(vt::PointTag::Viewport, column, row);
-            self.terminal.set_selection(point(from), point(to), block).unwrap();
-            self.capture.touch();
-        }
-
-        fn text(&mut self) -> AccessibleText {
-            self.capture.state.update(&mut self.terminal).unwrap();
-            if let Some(frame) = self.capture.convert(&self.frame, MouseShape::Default).unwrap() {
-                self.frame = frame;
+        fn write(&self, output: &str) {
+            assert!(self.feed.deliver(output.as_bytes()));
+            while !self.pane.io_idle() {
+                std::thread::sleep(Duration::from_millis(2));
             }
-            AccessibleText::new(&self.frame)
+        }
+
+        fn select(&self, from: (u16, u32), to: (u16, u32), block: bool) {
+            let point = |(column, row)| GridPoint::viewport(column, row);
+            self.pane.select(point(from), point(to), block).unwrap();
+        }
+
+        /// Press the button `clicks` times on a point, and hold it.
+        fn press(&self, clicks: u8, (x, y): (f32, f32)) {
+            let time = Instant::now();
+            for click in 1..=clicks {
+                let press = GestureEvent::Press {
+                    x,
+                    y,
+                    time,
+                    output: false,
+                    repeat_interval: CLICK_REPEAT_INTERVAL,
+                };
+                assert_eq!(self.pane.gesture(press).unwrap().click_count, click);
+            }
+        }
+
+        fn text(&self) -> AccessibleText {
+            AccessibleText::new(&self.pane.frame().frame)
         }
     }
 
@@ -295,15 +310,15 @@ mod tests {
 
     #[test]
     fn the_caret_follows_its_row_in_the_scrollback() {
-        let mut screen = Screen::new(10, 3, "1\r\n2\r\n3\r\n4\r\n5\x1b[2;1H");
+        let screen = Screen::new(10, 3, "1\r\n2\r\n3\r\n4\r\n5\x1b[2;1H");
         let text = screen.text();
         assert_eq!(lines(&text), ["3", "4", "5"]);
         assert_eq!(text.caret, at(1, 0));
-        screen.terminal.scroll_viewport(vt::Scroll::Rows(-1));
+        screen.pane.scroll(Scroll::Rows(-1));
         let text = screen.text();
         assert_eq!(lines(&text), ["2", "3", "4"]);
         assert_eq!(text.caret, at(2, 0));
-        screen.terminal.scroll_viewport(vt::Scroll::Rows(-1));
+        screen.pane.scroll(Scroll::Rows(-1));
         let text = screen.text();
         assert_eq!(lines(&text), ["1", "2", "3"]);
         assert_eq!(text.caret, text.end(), "the cursor's row is below the viewport");
@@ -311,7 +326,7 @@ mod tests {
 
     #[test]
     fn an_erased_screen_leaves_no_old_text() {
-        let mut screen = Screen::new(10, 2, "first");
+        let screen = Screen::new(10, 2, "first");
         screen.text();
         screen.write("\x1b[2J\x1b[1;1H2nd");
         assert_eq!(lines(&screen.text()), ["2nd", ""]);
@@ -359,60 +374,24 @@ mod tests {
 
     #[test]
     fn the_selection_of_the_terminal_is_the_selection_of_the_text() {
-        let mut screen = Screen::new(10, 3, "one 日e\u{301}\r\ntwo\r\nthree");
+        let screen = Screen::new(10, 3, "one 日e\u{301}\r\ntwo\r\nthree");
         assert_eq!(screen.text().selection, None);
-        screen.select((1, 0), (6, 0), false);
-        assert_eq!(screen.text().selection, Some((at(0, 1), at(0, 7))));
-        screen.select((4, 0), (2, 2), false);
-        assert_eq!(screen.text().selection, Some((at(0, 4), at(2, 3))));
-        screen.select((1, 0), (1, 2), true);
-        assert_eq!(
-            screen.text().selection,
-            Some((at(0, 1), at(2, 2))),
-            "a block, from its first cell to its last"
-        );
-    }
-
-    /// A pane that shows `output`; its cells are 10 by 20 pixels.
-    fn pane(output: &str) -> (Pane, StreamFeed, StreamOut) {
-        let (pane, feed, out) = Pane::stream(&PaneConfig::new(GridSize {
-            cols: 10,
-            rows: 3,
-            cell_width: 10,
-            cell_height: 20,
-        }))
-        .unwrap();
-        assert!(feed.deliver(output.as_bytes()));
-        while !pane.io_idle() {
-            std::thread::sleep(Duration::from_millis(2));
-        }
-        (pane, feed, out)
-    }
-
-    fn selection(pane: &Pane) -> Option<(TextPosition, TextPosition)> {
-        AccessibleText::new(&pane.frame().frame).selection
-    }
-
-    /// Press the button `clicks` times on a cell, and hold it.
-    fn press(pane: &Pane, clicks: u8, (x, y): (f32, f32)) {
-        let time = Instant::now();
-        for click in 1..=clicks {
-            let gesture = pane
-                .gesture(GestureEvent::Press {
-                    x,
-                    y,
-                    time,
-                    output: false,
-                    repeat_interval: CLICK_REPEAT_INTERVAL,
-                })
-                .unwrap();
-            assert_eq!(gesture.click_count, click);
+        for (from, to, block, ends) in [
+            ((1, 0), (6, 0), false, (at(0, 1), at(0, 7))),
+            ((6, 0), (1, 0), false, (at(0, 7), at(0, 1))),
+            ((4, 0), (2, 2), false, (at(0, 4), at(2, 3))),
+            // a block is the text from its first cell to its last
+            ((1, 0), (1, 2), true, (at(0, 1), at(2, 2))),
+            ((4, 2), (1, 0), true, (at(2, 5), at(0, 1))),
+        ] {
+            screen.select(from, to, block);
+            assert_eq!(screen.text().selection, Some(ends), "{from:?} to {to:?}");
         }
     }
 
     #[test]
     fn the_end_that_a_drag_moves_is_the_second_one() {
-        let (pane, _feed, _out) = pane("one two\r\nthree\r\nfour five");
+        let screen = Screen::new(10, 3, "one two\r\nthree\r\nfour five");
         let (one, two, three, five) = ((15.0, 10.0), (55.0, 10.0), (25.0, 30.0), (65.0, 50.0));
         for (clicks, from, to, ends) in [
             (1, three, two, (at(1, 2), at(0, 5))),
@@ -421,15 +400,20 @@ mod tests {
             (3, three, five, (at(1, 0), at(2, 9))),
             (2, three, two, (at(1, 5), at(0, 4))),
         ] {
-            pane.reset_gesture();
-            press(&pane, clicks, from);
+            screen.pane.reset_gesture();
+            screen.press(clicks, from);
             let (x, y) = to;
-            pane.gesture(GestureEvent::Drag { x, y, rectangle: false }).unwrap();
-            assert_eq!(selection(&pane), Some(ends), "{clicks} clicks, {from:?} to {to:?}");
+            let drag = GestureEvent::Drag { x, y, rectangle: false };
+            screen.pane.gesture(drag).unwrap();
+            assert_eq!(
+                screen.text().selection,
+                Some(ends),
+                "{clicks} clicks, {from:?} to {to:?}"
+            );
         }
-        assert!(pane.adjust_selection(SelectionAdjust::Left));
+        assert!(screen.pane.adjust_selection(SelectionAdjust::Left));
         assert_eq!(
-            selection(&pane),
+            screen.text().selection,
             Some((at(0, 4), at(1, 4))),
             "a key moves the other end"
         );
@@ -437,29 +421,27 @@ mod tests {
 
     #[test]
     fn a_word_drag_that_scrolls_up_moves_the_first_end() {
-        let (pane, _feed, _out) = pane("one\r\ntwo\r\nthree\r\nfour");
+        let screen = Screen::new(10, 3, "one\r\ntwo\r\nthree\r\nfour");
         let (x, y) = (15.0, 10.0);
-        press(&pane, 2, (x, y));
-        assert_eq!(selection(&pane), Some((at(0, 0), at(0, 3))));
-        let above = -5.0;
-        pane.gesture(GestureEvent::Drag {
-            x,
-            y: above,
-            rectangle: false,
-        })
-        .unwrap();
-        pane.gesture(GestureEvent::Tick {
-            x,
-            y: above,
-            rectangle: false,
-        })
-        .unwrap();
-        assert_eq!(selection(&pane), Some((at(1, 3), at(0, 0))), "from two up to one");
+        screen.press(2, (x, y));
+        assert_eq!(screen.text().selection, Some((at(0, 0), at(0, 3))));
+        let (y, rectangle) = (-5.0, false);
+        for event in [
+            GestureEvent::Drag { x, y, rectangle },
+            GestureEvent::Tick { x, y, rectangle },
+        ] {
+            screen.pane.gesture(event).unwrap();
+        }
+        assert_eq!(
+            screen.text().selection,
+            Some((at(1, 3), at(0, 0))),
+            "from two up to one"
+        );
     }
 
     #[test]
     fn a_selection_of_blank_cells_alone_selects_no_text() {
-        let mut screen = Screen::new(10, 2, "ab");
+        let screen = Screen::new(10, 2, "ab");
         screen.select((5, 0), (8, 0), false);
         assert_eq!(screen.text().selection, None);
     }

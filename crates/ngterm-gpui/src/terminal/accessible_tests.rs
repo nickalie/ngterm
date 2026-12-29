@@ -100,35 +100,15 @@ fn the_caret_at_the_end_of_a_row_is_before_its_line_break() {
 }
 
 #[test]
-fn the_selected_cells_are_the_selected_text() {
-    let tree = tree(10, 2, "one two\r\nthree", |pane| {
-        assert!(pane.select_all().unwrap());
-    });
-    assert_eq!(selected(&tree.state().root()), "one two\nthree");
-}
-
-#[test]
-fn the_caret_is_at_the_end_of_the_selection_that_the_user_moves() {
-    let select = |from: (u16, u32), to: (u16, u32), block| {
-        tree(10, 2, "one two\r\nthree", |pane| {
-            pane.select(
-                GridPoint::viewport(from.0, from.1),
-                GridPoint::viewport(to.0, to.1),
-                block,
-            )
-            .unwrap();
-        })
-    };
-    for (from, to, block, at, text) in [
-        ((4, 0), (2, 1), false, 11, "two\nthr"),
-        ((2, 1), (4, 0), false, 4, "two\nthr"),
-        ((6, 0), (4, 0), false, 4, "two"),
-        ((4, 1), (2, 0), true, 2, "e two\nthree"),
-    ] {
-        let tree = select(from, to, block);
+fn the_selected_cells_are_the_selected_text_and_the_caret_is_at_its_second_end() {
+    for (from, to, at) in [((4, 0), (2, 1), 11), ((2, 1), (4, 0), 4)] {
+        let point = |(column, row)| GridPoint::viewport(column, row);
+        let tree = tree(10, 2, "one two\r\nthree", |pane| {
+            pane.select(point(from), point(to), false).unwrap();
+        });
         let terminal = tree.state().root();
+        assert_eq!(selected(&terminal), "two\nthr");
         assert_eq!(caret(&terminal), at, "{from:?} to {to:?}");
-        assert_eq!(selected(&terminal), text, "{from:?} to {to:?}");
     }
 }
 
