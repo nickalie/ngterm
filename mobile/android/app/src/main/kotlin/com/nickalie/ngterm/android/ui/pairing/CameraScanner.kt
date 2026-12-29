@@ -3,10 +3,11 @@ package com.nickalie.ngterm.android.ui.pairing
 import android.content.Context
 import android.util.Size
 import androidx.camera.compose.CameraXViewfinder
+import androidx.camera.core.CameraInfoUnavailableException
 import androidx.camera.core.CameraSelector
-import androidx.camera.core.CameraUnavailableException
 import androidx.camera.core.ImageAnalysis
 import androidx.camera.core.ImageProxy
+import androidx.camera.core.InitializationException
 import androidx.camera.core.Preview
 import androidx.camera.core.SurfaceRequest
 import androidx.camera.core.resolutionselector.ResolutionSelector
@@ -51,7 +52,9 @@ fun CameraScanner(
     LaunchedEffect(context, owner) {
         try {
             scan(context, owner, { picture = it }, { found(it) })
-        } catch (_: CameraUnavailableException) {
+        } catch (_: InitializationException) {
+            failed()
+        } catch (_: CameraInfoUnavailableException) {
             failed()
         } catch (_: IllegalArgumentException) {
             // CameraX's word for a device with no camera to pick
@@ -100,7 +103,7 @@ private suspend fun scan(
 }
 
 // the picture's first plane is its luminance
-private fun readCode(image: ImageProxy): String? {
+internal fun readCode(image: ImageProxy): String? {
     val plane = image.planes.first()
     val bytes = ByteArray(plane.buffer.remaining()).also(plane.buffer::get)
     return QrReader.read(bytes, plane.rowStride, image.width, image.height)
