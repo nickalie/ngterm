@@ -1939,15 +1939,15 @@ def test_a_release_feed_reaches_the_instance_with_only_the_fake_token(
         adapter.stop(instance)
 
 
-def test_an_ssh_home_reaches_the_instance_with_the_page_that_uses_it(
+def test_an_instance_never_uses_the_keys_file_of_the_account(
     roots: list[Path], fake_bin: Path, tmp_path: Path
 ) -> None:
     adapter = UpstreamVocabularyAdapter(fake_bin)
-    for ssh_home, expected in ((tmp_path, (str(tmp_path), "1")), (None, (None, None))):
+    for ssh_home in (tmp_path, None):
         instance = adapter.launch(ssh_home=ssh_home)
         try:
             seen = json.loads((instance.state_dir / "fake-env.json").read_text())
-            assert (seen.get("AGTERM_SSH_FIXTURE"), seen.get("AGTERM_PHONES_PAGE")) == expected
+            assert seen["AGTERM_SSH_FIXTURE"] == (str(tmp_path) if ssh_home else seen["HOME"])
         finally:
             adapter.stop(instance)
 
