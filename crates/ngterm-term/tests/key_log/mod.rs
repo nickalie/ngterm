@@ -9,6 +9,9 @@ pub const MODE: &str = "NGTERM_TERM_KEY_MODE";
 /// The name of [`key_probe`] in the test binary that has this module.
 pub const PROBE: &str = "key_log::key_probe";
 
+/// The key-up with no key that wakes a program after the last input, as [`key_probe`] logs it.
+pub const WAKE: &str = "0 0 0 0";
+
 /// Not a test of its own: the program of the key tests, which logs `ready`, then each key record. A record's form is
 /// `<down> <key code> <character> <control key state>`.
 #[test]
@@ -42,10 +45,6 @@ fn key_probe() {
             let key = unsafe { record.Event.KeyEvent };
             // SAFETY: the console fills the UTF-16 member for the W API.
             let unit = unsafe { key.uChar.UnicodeChar };
-            // the key-up with no key that wakes a program after the last input
-            if key.bKeyDown == 0 && key.wVirtualKeyCode == 0 && unit == 0 {
-                continue;
-            }
             writeln!(
                 read,
                 "{} {} {unit} {}",
@@ -66,9 +65,10 @@ pub fn windows_build() -> Result<u32, Box<dyn std::error::Error>> {
     Ok(text.split('.').nth(2).ok_or("no build")?.parse()?)
 }
 
+/// The log without each [`WAKE`], which comes at a time that no test can tell.
 pub fn lines(log: &Path) -> Vec<String> {
     let text = std::fs::read_to_string(log).unwrap_or_default();
-    text.lines().map(str::to_owned).collect()
+    text.lines().filter(|line| *line != WAKE).map(str::to_owned).collect()
 }
 
 pub fn wait(what: &str, state: impl Fn() -> String, done: impl Fn(&str) -> bool) {
