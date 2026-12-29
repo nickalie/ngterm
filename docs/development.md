@@ -1354,27 +1354,27 @@ envelopes too, so the same rules hold for them.
 |---|---|
 | Text | A console host is on the way (`PaneConfig::legacy_keys`) and the client said `Message::TextInput` |
 | APC | No console host is on the way, and the client said `Message::ApcInput` |
-| OSC | The client said neither, and no console host of the viewer drops it (`PaneConfig::bridge_osc_input`) |
+| OSC | No console host is on the way, and the client said neither |
 
-- The text form is a frame of the kind `Envelope`. Its payload has two private use characters (`U+E000` to `U+EFFF`) for
-  three bytes of the envelope (`crates/ngterm-core/src/attach_bridge/text/body.rs`), up to 48 MiB. No key types these
-  characters, so a frame that never ends takes no typed text: the first other input ends it, and the client drops it and
-  writes a warning to its log. Nothing of a broken frame is typed.
+- The text form is a frame of the kind `ENVELOPE`. Its payload has two private use characters (`U+E000` to `U+EFFF`) for
+  three bytes of the envelope (`crates/ngterm-core/src/attach_bridge/text/body.rs`), up to 48 MiB. The first other input
+  ends a frame that never ends. The client then drops what it read of the frame and writes a warning to its log.
 - `TextInput` is a message of its own, not a part of `KeyRecords`. A client on each OS says it at once after its Hello,
   because the ConPTY of a Windows viewer cuts an APC to a Unix origin too. `KeyRecords` is the state of one session on
   Windows, and it comes only with the snapshot.
-- An older client says no `TextInput`. Behind a console host, the viewer then sends an envelope as an APC only up to 2000
-  bytes. A longer paste goes as plain paste bytes, without the one-shot clipboard-read grant. An older client on Windows
-  loses the symbols of these bytes, so the viewer refuses a paste with symbols and says why (`PaneError::OlderOrigin`). It
-  also refuses a line that starts with an escape command of ssh (`~.`, `~~`, `~?`), which ssh takes out of plain bytes. The
-  bracket marks count: with them, the first line of the paste is not the start of a line. A longer clipboard reply becomes
-  an error reply, so the program does not wait for 30 s.
+- An envelope goes whole or not at all. An older client (0.2.11 to 0.2.18) says no `TextInput`. Behind a console host, the
+  viewer then sends an envelope as an APC only up to 2000 bytes, which is about 1 KB of text. It refuses a longer paste
+  and says why (`PaneError::OlderOrigin`). It does not send such a paste as plain bytes, because these are not safe: an
+  older client on Windows loses the symbols and at times a bracket mark, and ssh takes a `~` at the start of a line. A
+  longer clipboard reply becomes an error reply, so the program does not wait for 30 s.
+- A client before 0.2.11 reads only the OSC. A viewer on Windows cannot send it, and pastes the plain paste bytes
+  (`PaneConfig::bridge_osc_input`).
+- Past a console host, a paste always carries its text and goes in as text, also for a program with Kitty paste events
+  (mode 5522). The console host of a Windows session drops such an event, and ssh in a console can be too slow for the
+  read that follows it.
 - The origin gives a clipboard request up 30 s after it. ssh in a console is slow, so a viewer on Windows sends an error
   reply at once if the reply cannot arrive before that (`Framing::in_time`, 1500 characters each second). The limit is
-  about 50 KB of clipboard data, and less if the user answers the permission question late. A reply behind a large paste
-  can still come too late: then the program gets a refusal after 30 s.
-- A program with Kitty paste events (mode 5522) reads the paste with such a request. If the reply cannot reach it whole
-  and in time, the viewer sends no event: the paste goes as text, as for a program without the mode.
+  about 50 KB of clipboard data, and less if the user answers the permission question late.
 
 Measured on a CI runner (Windows Server 2025), 200 KB of text that the program gets complete:
 

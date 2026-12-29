@@ -12,7 +12,6 @@ fn viewer(says: &[Message], configure: impl FnOnce(&mut PaneConfig)) -> Fixture 
     let mut config = PaneConfig::new(SIZE);
     config.attach_bridge = Some(NONCE.into());
     config.legacy_keys = true;
-    config.windows_origin = true;
     // no console host of the viewer
     config.bridge_osc_input = true;
     configure(&mut config);
@@ -131,7 +130,7 @@ fn a_paste_past_a_console_host_goes_as_text_that_no_read_cuts() {
             panic!("no paste")
         };
         assert!(paste.contents[0].data == text.as_bytes(), "{size} characters");
-        assert!(!paste.allow_unsafe && !paste.text_source);
+        assert!(!paste.allow_unsafe);
     }
     // the next connection is one of an older client
     viewer.says(&[Message::Hello, Message::ApcInput]);
@@ -143,7 +142,6 @@ fn a_paste_past_a_console_host_goes_as_text_that_no_read_cuts() {
 fn an_envelope_with_no_console_host_on_the_way_stays_an_apc() {
     let viewer = viewer(&[Message::ApcInput, Message::TextInput], |config| {
         config.legacy_keys = false;
-        config.windows_origin = false;
     });
     assert_eq!(viewer.pastes(&text_of(5 * 1024, "line\n")), Ok(Paste::Written));
     assert!(viewer.sent().starts_with(b"\x1b_"));
@@ -215,146 +213,46 @@ fn a_reply_is_in_time_if_it_passes_before_the_origin_gives_its_request_up() {
     }
 }
 
+/// A console host drops the event or is too slow for the read that follows it.
 #[test]
-fn a_plain_paste_that_ssh_would_take_as_its_own_command_is_refused() {
-    let long = "a".repeat(3000);
-    for windows_origin in [true, false] {
-        let viewer = viewer(&[Message::ApcInput], |config| config.windows_origin = windows_origin);
-        for line in ["\n~~~\n", "\r\n~.", "\r~?"] {
-            let text = format!("{long}{line}");
-            assert_eq!(viewer.pastes(&text), Err(PaneError::OlderOrigin), "{line:?}");
-            assert_eq!(viewer.sent(), b"", "{line:?}");
-        }
-        for line in ["\n~/bin\n", " ~~~\n", "\n~"] {
-            let text = format!("{long}{line}");
-            assert_eq!(viewer.pastes(&text), Ok(Paste::Written), "{line:?}");
-            let bracketed = [b"\x1b[200~", text.as_bytes(), b"\x1b[201~"].concat();
-            assert_eq!(viewer.sent(), bracketed, "{line:?}");
-        }
-        // bracket marks stand before the first line and after the last one
-        for (text, unmarked) in [
-            (format!("~~~{long}"), None),
-            (format!("~.{long}"), None),
-            (format!("{long}\n~"), None),
-            (format!("~/bin{long}"), Some(format!("~/bin{long}"))),
-            (format!("{long}\n~a"), Some(format!("{long}\r~a"))),
-        ] {
-            let name = [&text[..4], &text[text.len() - 4..]];
-            viewer.feed.deliver(b"\x1b[?2004h");
-            viewer.says(&[]);
-            assert_eq!(viewer.pastes(&text), Ok(Paste::Written), "{name:?}");
-            let marked = [b"\x1b[200~", text.as_bytes(), b"\x1b[201~"].concat();
-            assert_eq!(viewer.sent(), marked, "{name:?}");
-            viewer.feed.deliver(b"\x1b[?2004l");
-            viewer.says(&[]);
-            let outcome = viewer
-                .pane
-                .paste(&text, PasteSource::Clipboard, ClipboardLocation::Standard, true);
-            let expected = unmarked
-                .as_ref()
-                .map_or(Err(PaneError::OlderOrigin), |_| Ok(Paste::Written));
-            assert_eq!(outcome, expected, "{name:?}");
-            assert_eq!(viewer.sent(), unmarked.unwrap_or_default().into_bytes(), "{name:?}");
-        }
-    }
-}
-
-#[test]
-fn a_program_that_could_not_read_a_large_paste_after_its_event_gets_it_as_text() {
-    let new = [Message::ApcInput, Message::TextInput];
-    let older = [Message::ApcInput];
-    for (says, osc_input, size, event) in [
-        // ssh in a console
-        (&new[..], false, 40 * 1024, true),
-        (&new[..], false, 60 * 1024, false),
-        // piped ssh
-        (&new[..], true, 200 * 1024, true),
-        (&older[..], true, 512, true),
-        (&older[..], true, 5 * 1024, false),
-        (&[], false, 10, false),
-    ] {
-        let case = format!("{} messages, OSC {osc_input}, {size} bytes", says.len());
-        let viewer = viewer(says, |config| {
+fn a_program_with_paste_events_gets_the_text_itself_past_a_console_host() {
+    let says = [Message::ApcInput, Message::TextInput];
+    let text = text_of(60 * 1024, "line\n");
+    for (console, osc_input) in [(true, true), (true, false), (false, true)] {
+        let viewer = viewer(&says, |config| {
+            config.legacy_keys = console;
             config.bridge_osc_input = osc_input;
-            config.windows_origin = false;
         });
         viewer.feed.deliver(b"\x1b[?5522h");
         viewer.says(&[]);
-        let text = text_of(size, "line\n");
-        assert_eq!(viewer.pastes(&text), Ok(Paste::Written), "{case}");
-        let sent = viewer.sent();
-        let bracketed = [b"\x1b[200~", text.as_bytes(), b"\x1b[201~"].concat();
-        if !event && !says.contains(&Message::TextInput) {
-            assert!(sent == bracketed, "{case}: {} bytes sent", sent.len());
-            continue;
-        }
-        let Message::Paste(paste) = read(&sent) else {
-            panic!("{case}: no paste")
+        assert_eq!(viewer.pastes(&text), Ok(Paste::Written));
+        let Message::Paste(paste) = read(&viewer.sent()) else {
+            panic!("no paste")
         };
-        let Some(bridge) = paste.bridge else {
-            assert!(!event && paste.text_source, "{case}");
-            assert!(paste.contents[0].data == text.as_bytes(), "{case}");
-            continue;
-        };
-        assert!(event && paste.contents.is_empty(), "{case}");
-        viewer.delivers(Message::Request {
-            id: u64::MAX,
-            epoch: u64::MAX,
-            request: DelegatedRequest::ClipboardReadMime {
-                bridge: Some(bridge.id),
-                selection: "c".into(),
-                mimes: bridge.available,
-                list: false,
-                name: String::new(),
-                granted: true,
-                can_remember: false,
-            },
-        });
-        let reply = viewer.sent_until_any(&[b"\x1b\\", "\u{FDE1}".as_bytes()]);
-        let Message::Reply {
-            reply: DelegatedReply::ClipboardMime { contents, status, .. },
-            ..
-        } = read(&reply)
-        else {
-            panic!("{case}: no reply")
-        };
-        assert_eq!(status, ClipboardStatus::Success, "{case}");
-        assert!(contents[0].data == text.as_bytes(), "{case}");
+        let carried = paste.contents.first().map(|part| part.data.as_slice());
+        assert!(carried == console.then_some(text.as_bytes()), "console host: {console}");
+        assert_eq!((paste.text_source, paste.bridge.is_none()), (console, console));
     }
 }
 
 #[test]
-fn an_older_origin_past_a_console_host_gets_only_what_reaches_its_program_whole() {
-    let letters = text_of(5 * 1024, "a \u{E9} \u{416} \u{65E5};");
-    let symbols = text_of(5 * 1024, "a \u{20AC};");
-    let bracketed = |text: &str| [b"\x1b[200~", text.as_bytes(), b"\x1b[201~"].concat();
-    for (windows_origin, osc_input, says) in [
-        (true, true, vec![Message::ApcInput]),
-        (false, true, vec![Message::ApcInput]),
-        (true, true, vec![]),
-        (true, false, vec![]),
-    ] {
-        let apc = !says.is_empty();
-        let viewer = viewer(&says, |config| {
-            config.windows_origin = windows_origin;
-            config.bridge_osc_input = osc_input;
-        });
+fn a_paste_that_a_console_host_would_cut_on_the_way_to_an_older_origin_is_refused() {
+    let bracketed = b"\x1b[200~short\x1b[201~".as_slice();
+    for osc_input in [true, false] {
+        let viewer = viewer(&[Message::ApcInput], |config| config.bridge_osc_input = osc_input);
         assert_eq!(viewer.pastes("short"), Ok(Paste::Written));
         let short = viewer.sent();
-        if apc {
-            assert!(short.starts_with(b"\x1b_") && short.len() < 2048);
-        } else {
-            assert_eq!(short, bracketed("short"), "a console host drops the OSC");
-        }
-        assert_eq!(viewer.pastes(&letters), Ok(Paste::Written));
-        assert_eq!(viewer.sent(), bracketed(&letters));
-        // an older client on Windows drops each symbol
-        let (outcome, sent) = if windows_origin {
-            (Err(PaneError::OlderOrigin), Vec::new())
-        } else {
-            (Ok(Paste::Written), bracketed(&symbols))
-        };
-        assert_eq!(viewer.pastes(&symbols), outcome);
+        assert!(short.starts_with(b"\x1b_") && short.len() < 2048);
+        assert_eq!(viewer.pastes(&"a".repeat(5 * 1024)), Err(PaneError::OlderOrigin));
+        assert_eq!(viewer.sent(), b"");
+    }
+    // an origin that reads only the OSC, which a console host drops: a viewer on Windows never sends one
+    for (osc_input, outcome, sent) in [
+        (true, Err(PaneError::OlderOrigin), b"".as_slice()),
+        (false, Ok(Paste::Written), bracketed),
+    ] {
+        let viewer = viewer(&[], |config| config.bridge_osc_input = osc_input);
+        assert_eq!(viewer.pastes("short"), outcome);
         assert_eq!(viewer.sent(), sent);
     }
 }

@@ -140,7 +140,7 @@ pub enum PaneError {
     /// The write queue is full: the child is not reading its input.
     #[error("the pane's input queue is full")]
     Backpressure,
-    /// A paste that the consoles on the way to an older origin would lose a part of: nothing was written.
+    /// A paste that a console host on the way to an older origin would cut: nothing was written.
     #[error("the ngterm on the remote computer is too old for this paste: update it there")]
     OlderOrigin,
     /// The PTY ended or refused a write: the child side is gone.

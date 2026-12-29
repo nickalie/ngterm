@@ -64,7 +64,6 @@ impl Viewer {
         let mut config = PaneConfig::new(SIZE);
         // as the frontends set them for an attach to a Windows origin
         config.legacy_keys = true;
-        config.windows_origin = true;
         config.attach_bridge = Some(lead.nonce.clone());
         config.native_win32_keys = false;
         config.bridge_osc_input = way == Way::PipedSsh;
@@ -362,24 +361,18 @@ fn a_paste_reaches_an_older_origin_whole_or_is_refused() -> TestResult {
     let older = older_client()?;
     each_way(|way| {
         let viewer = Viewer::starting(way, Some(&older), "")?.ready()?;
-        for (size, word) in [
-            (300, "\u{1F600}"),
-            (5 * 1024, "\u{E9}\u{65E5}"),
-            (20 * 1024, "\u{416};"),
+        for (size, outcome) in [
+            (800, Ok(ngterm_term::Paste::Written)),
+            (5 * 1024, Err(ngterm_term::PaneError::OlderOrigin)),
         ] {
-            let pasted = numbered(size, word);
+            let pasted = numbered(size, "\u{E9}\u{1F600}");
             let got = viewer.text_of(|pane| {
-                assert_eq!(paste(pane, &pasted), Ok(ngterm_term::Paste::Written));
+                assert_eq!(paste(pane, &pasted), outcome);
                 Ok(())
             })?;
-            assert!(got == pasted, "{way:?}, {size} bytes: {} came", got.len());
+            let expected = if outcome.is_ok() { pasted } else { String::new() };
+            assert!(got == expected, "{way:?}, {size} bytes: {} came", got.len());
         }
-        let symbols = numbered(5 * 1024, "\u{1F600}");
-        let got = viewer.text_of(|pane| {
-            assert_eq!(paste(pane, &symbols), Err(ngterm_term::PaneError::OlderOrigin));
-            Ok(())
-        })?;
-        assert_eq!(got, "", "{way:?}");
         Ok(())
     });
     Ok(())
@@ -427,26 +420,20 @@ fn no_part_of_a_large_clipboard_reply_of_a_viewer_is_typed_and_the_next_request_
             Way::SshInAConsole => 5 * 1024,
             Way::PipedSsh => 200 * 1024,
         };
-        large_reply(way, None, size, true)
+        large_reply(way, None, size)
     });
-}
-
-/// ssh in a console needs more time for it than the origin waits.
-#[test]
-fn a_clipboard_reply_that_a_console_passes_too_slowly_does_not_hold_the_next_request() {
-    each_way(|way| large_reply(way, None, 200 * 1024, way == Way::PipedSsh));
 }
 
 #[test]
 #[ignore = "needs NGTERM_TEST_APC_CLIENT: an ngterm-session of a version from 0.2.11 to 0.2.18"]
 fn no_part_of_a_large_clipboard_reply_is_typed_at_an_older_origin() -> TestResult {
     let older = older_client()?;
-    each_way(|way| large_reply(way, Some(&older), 200 * 1024, false));
+    each_way(|way| large_reply(way, Some(&older), 200 * 1024));
     Ok(())
 }
 
-/// `whole` says if the viewer sends the data, not an error in its place.
-fn large_reply(way: Way, client: Option<&Path>, size: usize, whole: bool) -> TestResult {
+/// An older `client` gets an error in place of the data.
+fn large_reply(way: Way, client: Option<&Path>, size: usize) -> TestResult {
     // the shell asks for the clipboard's text/plain, then for a write; its console host passes no read of OSC 52
     let ask = |request: &str| format!("[Console]::Write([char]27 + ']{request}' + [char]27 + '\\')");
     let read = ask("5522;type=read;dGV4dC9wbGFpbg==");
@@ -466,7 +453,11 @@ fn large_reply(way: Way, client: Option<&Path>, size: usize, whole: bool) -> Tes
     let took = start.elapsed();
     println!("{way:?}: a reply of {size} bytes in {} ms", took.as_millis());
     assert!(took < Duration::from_secs(20), "{way:?}: {took:?}");
-    assert_eq!(viewer.pane.stats().bridged_replies, u64::from(whole), "{way:?}");
+    assert_eq!(
+        viewer.pane.stats().bridged_replies,
+        u64::from(client.is_none()),
+        "{way:?}"
+    );
     // the start of the program takes no time from the reply, and no part of the reply is typed
     viewer.ready()?;
     Ok(())

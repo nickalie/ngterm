@@ -17,7 +17,7 @@ use ngterm_core::command_restore::PaneInput;
 use ngterm_core::ghostty_config::GhosttyConfig;
 use ngterm_core::ghostty_config::binds::{Mods, PhysicalKey};
 use ngterm_core::shell_profiles::ShellProfile;
-use ngterm_term::{ExitStatus, Host, KeyInput, Launch, Pane, PaneConfig, PaneError, PaneEvent, TextRegion};
+use ngterm_term::{ExitStatus, Host, KeyInput, Launch, Pane, PaneConfig, PaneEvent, TextRegion};
 use support::{DEADLINE, SIZE, TestResult, wait_events, wait_file, wait_text};
 
 /// The names of the inherited `NGTERM_*`/`AGTERM_*` variables, which no test pane may see.
@@ -80,44 +80,6 @@ fn exit_of(pane: &Pane) -> ExitStatus {
 /// The whole screen's text, scrollback included.
 fn screen(pane: &Pane) -> String {
     pane.read_text(TextRegion::All).unwrap_or_default()
-}
-
-/// The attach client of the launch reads no envelope as text. On a Windows origin it loses the symbols of a plain
-/// paste, so the pane refuses them. On a Unix origin, which a viewer on Windows reaches through its own console host, they
-/// arrive.
-#[test]
-fn a_launch_to_an_older_windows_origin_refuses_a_paste_that_would_lose_symbols() -> TestResult {
-    use ngterm_core::attach_bridge::{Envelope, Message, VARIABLE, VERSION, variable};
-    use ngterm_term::{ClipboardLocation, Paste, PasteSource};
-    let nonce = "connection";
-    let announced = [Message::Hello, Message::ApcInput].map(|message| {
-        let envelope = Envelope {
-            version: VERSION,
-            nonce: nonce.to_owned(),
-            message,
-        };
-        String::from_utf8_lossy(&envelope.encode()).into_owned()
-    });
-    let script = format!(
-        "stty raw -echo; printf '%s' '{}'; printf ready; exec cat > /dev/null",
-        announced.concat()
-    );
-    for (windows_origin, outcome) in [(true, Err(PaneError::OlderOrigin)), (false, Ok(Paste::Written))] {
-        let mut launch = launch(Some(&script));
-        launch.legacy_keys = windows_origin;
-        launch.remote = true;
-        launch.env.push((VARIABLE.to_owned(), variable(nonce)));
-        let config = PaneConfig {
-            legacy_keys: !windows_origin,
-            ..PaneConfig::new(SIZE)
-        };
-        let pane = Pane::launch(&launch, &host("/bin/sh", None), &config)?;
-        wait_text(&pane, "ready");
-        let symbols = "\u{1F600}".repeat(1000);
-        let pasted = pane.paste(&symbols, PasteSource::Clipboard, ClipboardLocation::Standard, false);
-        assert_eq!(pasted, outcome, "Windows origin: {windows_origin}");
-    }
-    Ok(())
 }
 
 /// A launch with [`Launch::legacy_keys`] (a remote pane's attach to a Windows origin, whose pseudoconsole drops the

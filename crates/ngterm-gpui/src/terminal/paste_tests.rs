@@ -375,11 +375,10 @@ fn a_control_paste_runs_until_its_image_reached_the_origin(cx: &mut TestAppConte
     assert_eq!(walk(&runner.root).len(), 1);
 }
 
-/// A refused `session.paste` replies with the reason and shows no panel; a user's refused paste shows it over the row.
 /// A pane of a Windows origin whose attach client reads no envelope as text.
 #[gpui_kit::test]
 #[cfg_attr(windows, ignore = "drives its pane with a POSIX sh script")]
-fn a_paste_that_an_older_windows_origin_would_lose_shows_its_reason(cx: &mut TestAppContext) {
+fn a_paste_that_an_older_windows_origin_would_get_cut_shows_its_reason(cx: &mut TestAppContext) {
     use ngterm_core::attach_bridge::{Envelope, Message, VERSION};
     let announced: String = [Message::Hello, Message::ApcInput]
         .map(|message| {
@@ -398,15 +397,14 @@ fn a_paste_that_an_older_windows_origin_would_lose_shows_its_reason(cx: &mut Tes
         "middle-click-action = clipboard-paste\n",
         |config| ngterm_term::PaneConfig {
             legacy_keys: true,
-            windows_origin: true,
             attach_bridge: Some("connection".into()),
             ..config
         },
     );
     f.wait("ready");
     let reason = ngterm_term::PaneError::OlderOrigin.to_string();
-    let lost = "\u{1F600}".repeat(1000);
-    f.cx.update(|_, cx| cx.write_to_clipboard(ClipboardItem::new_string(lost.clone())));
+    let long = "a".repeat(3000);
+    f.cx.update(|_, cx| cx.write_to_clipboard(ClipboardItem::new_string(long.clone())));
     assert!(f.perform("paste_from_clipboard"));
     f.settle(|f| !notices(f).is_empty());
     assert_eq!(notices(&f), [PasteNotice::Failed(reason.clone())]);
@@ -419,13 +417,11 @@ fn a_paste_that_an_older_windows_origin_would_lose_shows_its_reason(cx: &mut Tes
     let ticket = ngterm_host::Surface::paste_clipboard(&mut surface(&f)).unwrap();
     f.settle(|f| outcome_peek(f, ticket));
     assert_eq!(outcome(&f, ticket), PasteOutcome::Refused(reason.clone()));
-    assert_eq!(paste_text(&f.shared(), &lost), Err(reason));
-
-    assert_eq!(paste_text(&f.shared(), &format!("{}end", "a".repeat(3000))), Ok(()));
-    f.wait("aend");
-    assert!(!f.text().contains("M-"), "{}", f.text());
+    assert_eq!(paste_text(&f.shared(), &long), Err(reason));
+    assert!(!f.text().contains("aa"), "{}", f.text());
 }
 
+/// A refused `session.paste` replies with the reason and shows no panel; a user's refused paste shows it over the row.
 #[gpui_kit::test]
 #[cfg_attr(windows, ignore = "drives its pane with a POSIX sh script")]
 fn a_refused_control_paste_replies_and_a_users_shows_its_reason(cx: &mut TestAppContext) {
