@@ -43,9 +43,10 @@ internal struct SessionsList: View {
             if !(attached.isEmpty && topLevel.isEmpty && others.isEmpty) {
                 Section {
                     RecentChoice(recent: $recent)
-                        .listRowInsets(EdgeInsets())
+                        .listRowInsets(EdgeInsets(top: 0, leading: Spacing.large, bottom: 0, trailing: Spacing.large))
                         .listRowBackground(Color.clear)
                 }
+                .listSectionSpacing(Spacing.xSmall)
             }
             group(String(localized: "Attached"), attached, note: topLevel.isEmpty && others.isEmpty ? note : nil)
             group(String(localized: "Top-level sessions"), topLevel, note: others.isEmpty ? note : nil)
