@@ -61,7 +61,7 @@ public final class Connections {
     /// The clock a reconnect counts down by.
     @ObservationIgnored public let clock: @Sendable () -> Date
     // the record each machine was last connected with: a connect with another replaces the connection
-    @ObservationIgnored private var records: [String: Machine] = [:]
+    @ObservationIgnored internal private(set) var records: [String: Machine] = [:]
     // each machine's listing generation, bumped by every listing that lands and every connection that goes: a listing
     // failure counts only while no newer listing or connection has overtaken the call that failed
     @ObservationIgnored private var generations: [String: UInt64] = [:]
