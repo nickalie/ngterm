@@ -10,6 +10,8 @@ fn session(id: &str, parent: Option<&str>) -> ListedSession {
         cwd: format!("/home/nick/{id}"),
         context: None,
         status: None,
+        status_since_ms: None,
+        waits: false,
     }
 }
 
@@ -51,6 +53,7 @@ fn shown_on(query: &str, collapsed: &[&str]) -> Vec<ShownSession> {
         family(),
         query.to_owned(),
         collapsed.iter().map(|id| kept(id)).collect(),
+        None,
     )
 }
 
@@ -96,7 +99,7 @@ fn another_machines_collapsed_session_does_not_count() {
         machine_id: "nas".to_owned(),
         session_id: "alpha".to_owned(),
     };
-    let rows = shown_sessions(MACHINE.to_owned(), family(), String::new(), vec![other]);
+    let rows = shown_sessions(MACHINE.to_owned(), family(), String::new(), vec![other], None);
     assert_eq!(rows.len(), 5);
 }
 
@@ -145,7 +148,7 @@ fn a_collapsed_session_that_matches_itself_stays_collapsed() {
 #[test]
 fn a_parent_the_list_does_not_hold_puts_the_session_at_the_top() {
     let sessions = vec![session("orphan", Some("gone")), session("solo", None)];
-    let rows = shown_sessions(MACHINE.to_owned(), sessions, String::new(), vec![kept("gone")]);
+    let rows = shown_sessions(MACHINE.to_owned(), sessions, String::new(), vec![kept("gone")], None);
     assert_eq!(ids(&rows), ["orphan", "solo"]);
 }
 
@@ -162,6 +165,7 @@ fn a_loop_of_parents_stands_at_the_top_and_hides_nothing() {
         sessions,
         String::new(),
         vec![kept("b"), kept("self")],
+        None,
     );
     assert_eq!(ids(&rows), ["a", "b", "c", "self"]);
     assert_eq!(rows[0].companions, 1);
@@ -184,4 +188,128 @@ fn the_kept_collapses_stop_at_the_newest_ones() {
     assert_eq!(after.len(), KEPT_COLLAPSED);
     assert_eq!(after.first(), Some(&kept("1")));
     assert_eq!(after.last(), Some(&kept("new")));
+}
+
+fn recent(sessions: Vec<ListedSession>, query: &str) -> Vec<String> {
+    let rows = shown_sessions(MACHINE.to_owned(), sessions, query.to_owned(), Vec::new(), Some(100));
+    rows.into_iter().map(|row| row.id).collect()
+}
+
+/// Upstream's `SessionListTests`: the recent filter.
+#[test]
+fn the_recent_filter_keeps_the_busy_the_waiting_and_the_lately_changed() {
+    let since = |id: &str, at| ListedSession {
+        status_since_ms: at,
+        ..session(id, None)
+    };
+    let sessions = vec![
+        ListedSession {
+            status: Some("active".to_owned()),
+            ..session("busy", None)
+        },
+        ListedSession {
+            waits: true,
+            ..session("asks", None)
+        },
+        since("at", Some(100)),
+        since("before", Some(99)),
+        since("unknown", None),
+    ];
+    assert_eq!(recent(sessions.clone(), ""), ["busy", "asks", "at"]);
+    assert_eq!(recent(sessions, "b"), ["busy"], "the search holds too");
+}
+
+#[test]
+fn a_companion_that_the_recent_filter_keeps_keeps_its_parents() {
+    let sessions = vec![
+        session("parent", None),
+        ListedSession {
+            waits: true,
+            ..session("child", Some("parent"))
+        },
+        session("other", Some("parent")),
+        session("quiet", None),
+    ];
+    assert_eq!(recent(sessions, ""), ["parent", "child"]);
+}
+
+fn row(id: &str, window: &str, status: Option<&str>) -> RemoteSession {
+    RemoteSession {
+        id: id.to_owned(),
+        name: format!("{id} name"),
+        window_name: format!("{window} name"),
+        workspace_name: "work".to_owned(),
+        context: None,
+        cwd: "/repo".to_owned(),
+        status: status.map(str::to_owned),
+        status_color: None,
+        status_shape: None,
+        parent: None,
+        pane_count: 1,
+        split_axis: None,
+        peer: None,
+        ended: false,
+        page: None,
+        scratch: None,
+        workspace_root: false,
+        window_id: Some(window.to_owned()),
+        status_blink: None,
+        status_since_ms: None,
+        question: None,
+        stale: false,
+    }
+}
+
+fn machine(id: &str, sessions: Vec<RemoteSession>) -> MachineSessions {
+    MachineSessions {
+        machine_id: id.to_owned(),
+        machine_label: format!("{id} label"),
+        sessions,
+    }
+}
+
+/// Upstream's `SessionListTests`: needs-you.
+#[test]
+fn the_sessions_that_wait_are_listed_from_all_machines() {
+    let question = crate::questions::HeldQuestion::from(&crate::questions::tests::question("q1"));
+    let waiting = waiting_sessions(vec![
+        machine(
+            "desk",
+            vec![
+                row("parent", "w1", Some("active")),
+                RemoteSession {
+                    parent: Some("parent".to_owned()),
+                    question: Some(question),
+                    ..row("child", "w1", None)
+                },
+                row("done", "w2", Some("completed")),
+                RemoteSession {
+                    ended: true,
+                    ..row("ended", "w2", Some("blocked"))
+                },
+            ],
+        ),
+        machine("server", vec![row("api", "", Some("blocked"))]),
+    ]);
+    let listed: Vec<_> = waiting
+        .iter()
+        .map(|row| {
+            (
+                row.machine_id.as_str(),
+                row.session.id.as_str(),
+                row.parent_name.as_deref(),
+                row.window_name.as_deref(),
+            )
+        })
+        .collect();
+    assert_eq!(
+        listed,
+        [
+            ("desk", "child", Some("parent name"), Some("w1 name")),
+            ("server", "api", None, None),
+        ]
+    );
+    assert_eq!(waiting[1].machine_label, "server label");
+    assert!(session_waits(waiting[0].session.clone()));
+    assert!(!session_waits(row("idle", "w1", None)));
 }

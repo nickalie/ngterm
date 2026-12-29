@@ -7,6 +7,9 @@
 //! - **Collapse:** a session with companions shows them until the user collapses it; then the companions under it, at
 //!   any depth, leave the list and the session's row gives their count. A search match inside a collapsed family
 //!   opens it while the search holds; the choice itself stays as it was.
+//! - **Recent:** the list can hold only the sessions that are busy, wait for the user or changed their status lately
+//!   (upstream's `ios/App/Sessions/SessionList.swift`). A companion kept so keeps its parents too.
+//! - **Waiting:** [`waiting_sessions`] is a second list, of the sessions on all machines that wait for the user.
 //! - **The kept choice:** the apps keep the collapsed sessions across restarts. [`keep_collapsed`] says what they keep
 //!   after a change: the newest [`KEPT_COLLAPSED`], so sessions ended long ago don't pile up.
 
@@ -14,6 +17,10 @@
 mod tests;
 
 use std::collections::{HashMap, HashSet};
+
+use ngterm_core::model::AgentStatus;
+
+use crate::sessions::RemoteSession;
 
 /// The most collapsed sessions [`keep_collapsed`] keeps.
 pub const KEPT_COLLAPSED: usize = 256;
@@ -29,6 +36,12 @@ pub struct ListedSession {
     pub context: Option<String>,
     /// The agent's status as the row shows it; `None` for an idle session.
     pub status: Option<String>,
+    /// When the status took its value ([`RemoteSession::status_since_ms`]).
+    #[uniffi(default = None)]
+    pub status_since_ms: Option<i64>,
+    /// It waits for the user ([`waits`]).
+    #[uniffi(default = false)]
+    pub waits: bool,
 }
 
 /// A row [`shown_sessions`] keeps, in the list's order.
@@ -51,8 +64,9 @@ pub struct CollapsedSession {
 }
 
 /// The rows of `sessions` (a list on `machine_id`, each parent before its companions) that the list shows for `query`
-/// with the `collapsed` sessions closed, in the list's order. A blank query shows every session.
-#[uniffi::export]
+/// with the `collapsed` sessions closed, in the list's order. A blank query shows every session. With `recent_since_ms`
+/// it shows only those that are busy, wait for the user, or took their status at that time or later, and their parents.
+#[uniffi::export(default(recent_since_ms = None))]
 #[must_use]
 #[expect(
     clippy::needless_pass_by_value,
@@ -63,13 +77,14 @@ pub fn shown_sessions(
     sessions: Vec<ListedSession>,
     query: String,
     collapsed: Vec<CollapsedSession>,
+    recent_since_ms: Option<i64>,
 ) -> Vec<ShownSession> {
     let closed: HashSet<&str> = collapsed
         .iter()
         .filter(|kept| kept.machine_id == machine_id)
         .map(|kept| kept.session_id.as_str())
         .collect();
-    shown(&sessions, &query, &closed)
+    shown(&sessions, &query, &closed, recent_since_ms)
 }
 
 /// What the app keeps after `session` was collapsed (`collapsed`) or opened again: `kept` without it, then with it
@@ -90,11 +105,19 @@ pub fn keep_collapsed(
     kept
 }
 
-fn shown(sessions: &[ListedSession], query: &str, closed: &HashSet<&str>) -> Vec<ShownSession> {
+fn shown(
+    sessions: &[ListedSession],
+    query: &str,
+    closed: &HashSet<&str>,
+    recent_since: Option<i64>,
+) -> Vec<ShownSession> {
     let tree = Tree::of(sessions);
     let terms: Vec<String> = query.split_whitespace().map(str::to_lowercase).collect();
     let searching = !terms.is_empty();
-    let matched: Vec<bool> = sessions.iter().map(|session| matches(session, &terms)).collect();
+    let matched: Vec<bool> = sessions
+        .iter()
+        .map(|session| matches(session, &terms) && recent_since.is_none_or(|since| is_recent(session, since)))
+        .collect();
     let mut companions = vec![0_u32; sessions.len()];
     let mut holds_match = vec![false; sessions.len()];
     for (index, &is_match) in matched.iter().enumerate() {
@@ -114,6 +137,79 @@ fn shown(sessions: &[ListedSession], query: &str, closed: &HashSet<&str>) -> Vec
             companions: companions[index],
             collapsed: closed_at(index),
             collapsible: companions[index] > 0 && !held_open(index),
+        })
+        .collect()
+}
+
+/// Whether `session` is busy, waits, or took its status at `since` or later; an unknown time is not recent.
+fn is_recent(session: &ListedSession, since: i64) -> bool {
+    session.waits || session.status.is_some() || session.status_since_ms.is_some_and(|at| at >= since)
+}
+
+/// A machine's sessions, for [`waiting_sessions`].
+#[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
+pub struct MachineSessions {
+    pub machine_id: String,
+    pub machine_label: String,
+    /// Its last [`crate::MobileEvent::Tree`].
+    pub sessions: Vec<RemoteSession>,
+}
+
+/// A session that waits for the user, listed apart from its machine's list.
+#[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
+pub struct WaitingSession {
+    pub machine_id: String,
+    pub machine_label: String,
+    pub session: RemoteSession,
+    /// The name of a companion's parent.
+    pub parent_name: Option<String>,
+    /// The name of its window, on a machine with more than one.
+    pub window_name: Option<String>,
+}
+
+/// Whether `session` waits for the user: it is live, and is blocked or has a held question.
+#[uniffi::export]
+#[must_use]
+#[expect(
+    clippy::needless_pass_by_value,
+    reason = "UniFFI passes the foreign side's arguments owned"
+)]
+pub fn session_waits(session: RemoteSession) -> bool {
+    waits(&session)
+}
+
+fn waits(session: &RemoteSession) -> bool {
+    !session.ended
+        && (session.question.is_some() || session.status.as_deref() == Some(AgentStatus::Blocked.wire_name()))
+}
+
+/// The sessions of all `machines` that wait for the user, in the order of the machines and of their lists.
+#[uniffi::export]
+#[must_use]
+pub fn waiting_sessions(machines: Vec<MachineSessions>) -> Vec<WaitingSession> {
+    machines.into_iter().flat_map(waiting_on).collect()
+}
+
+fn waiting_on(machine: MachineSessions) -> Vec<WaitingSession> {
+    let MachineSessions {
+        machine_id,
+        machine_label,
+        sessions,
+    } = machine;
+    let names: HashMap<String, String> = sessions
+        .iter()
+        .map(|session| (session.id.clone(), session.name.clone()))
+        .collect();
+    let windows: HashSet<Option<String>> = sessions.iter().map(|session| session.window_id.clone()).collect();
+    sessions
+        .into_iter()
+        .filter(waits)
+        .map(|session| WaitingSession {
+            machine_id: machine_id.clone(),
+            machine_label: machine_label.clone(),
+            parent_name: session.parent.as_ref().and_then(|parent| names.get(parent).cloned()),
+            window_name: (windows.len() > 1).then(|| session.window_name.clone()),
+            session,
         })
         .collect()
 }

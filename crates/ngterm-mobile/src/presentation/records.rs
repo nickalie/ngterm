@@ -5,11 +5,75 @@
 
 use ngterm_core::model::{AskAlignment, AskChoiceForm, AskInputForm, AskInputMode, AskStyle, RemoteConnection};
 use ngterm_core::pane_env::uuid_string;
+use ngterm_core::remote::device::PresentationDevice;
 use ngterm_core::remote::frames::{
-    PresentationAsk, PresentationHud, PresentationLayout, PresentationMode, PresentationNotify, PresentationPane,
-    PresentationPick, PresentationStatus,
+    PresentationAppearance, PresentationAsk, PresentationHud, PresentationLayout, PresentationMode, PresentationNotify,
+    PresentationPane, PresentationPick, PresentationStatus,
 };
 use ngterm_proto::PickItem;
+
+/// The phone's kind, which a desktop names on a pane that the phone leads.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, uniffi::Enum)]
+pub enum PhoneDevice {
+    Iphone,
+    Android,
+}
+
+impl From<PhoneDevice> for PresentationDevice {
+    fn from(device: PhoneDevice) -> Self {
+        match device {
+            PhoneDevice::Iphone => Self::Iphone,
+            PhoneDevice::Android => Self::Android,
+        }
+    }
+}
+
+/// The origin's terminal look. Colors are `0xAARRGGBB`, as [`crate::PaneColors`] takes them; the app keeps its own value
+/// for each `None`.
+#[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
+pub struct HostLook {
+    pub foreground: Option<u32>,
+    pub background: Option<u32>,
+    pub cursor: Option<u32>,
+    /// The first 16 palette colors.
+    pub palette: Vec<Option<u32>>,
+    /// A ghostty `cursor-style` name.
+    pub cursor_style: Option<String>,
+    /// `None` is ghostty's default: the cursor blinks, and a program can change that.
+    pub cursor_blink: Option<bool>,
+}
+
+impl HostLook {
+    /// `look` as the app takes it; `None` from an origin that does not share its look.
+    pub(crate) fn shared(look: PresentationAppearance) -> Option<Self> {
+        (look != PresentationAppearance::default()).then(|| Self {
+            foreground: look.foreground.as_deref().and_then(argb),
+            background: look.background.as_deref().and_then(argb),
+            cursor: look.cursor.as_deref().and_then(argb),
+            palette: look.palette.iter().take(16).map(|color| argb(color)).collect(),
+            cursor_style: look.cursor_style,
+            cursor_blink: look.cursor_blink,
+        })
+    }
+}
+
+/// `#rrggbb` as an opaque color.
+fn argb(text: &str) -> Option<u32> {
+    let digits = text.strip_prefix('#')?;
+    if digits.len() != 6 || !digits.bytes().all(|byte| byte.is_ascii_hexdigit()) {
+        return None;
+    }
+    u32::from_str_radix(digits, 16).ok().map(|rgb| 0xFF00_0000 | rgb)
+}
+
+/// The progress that a program reports in a pane.
+#[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
+pub struct RemoteProgress {
+    /// `set`, `error`, `indeterminate` or `pause`.
+    pub state: String,
+    /// 0 to 100.
+    pub percent: Option<u32>,
+}
 
 /// The state of an attached session's presentation stream.
 #[derive(Debug, Clone, PartialEq, Eq, uniffi::Enum)]
