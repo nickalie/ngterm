@@ -183,3 +183,13 @@ def test_a_screen_reader_gets_no_key_that_the_program_does_not_print(ui, program
     after = _wait_read(ui, "the answer", lambda text: text.lines[ROW + 1].strip() == "checked")
     assert after.lines[: ROW + 1] == before.lines[: ROW + 1]
     assert "hunter" not in "\n".join(after.lines)
+
+
+@pytest.mark.covers("session.new")
+def test_a_screen_reader_gets_a_gap_for_concealed_text(ui, program):
+    _show_with_cursor(program, f"{at(COL, ROW)}shown \x1b[8mhidden 日本\x1b[0m end\x1b[8mtail\x1b[0m")
+    line = " " * COL + "shown" + " " * len(" hidden ____ ") + "end"
+    end = line.index("end")
+    program.write(at(end, ROW))
+    text = _wait_read(ui, "the caret after the gap", lambda text: text.caret == (ROW, end))
+    assert text.lines[ROW] == line
