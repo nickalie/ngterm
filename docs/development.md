@@ -1778,9 +1778,9 @@ mobile core over its own ssh channels, and each only sends that Mac the command 
 ### Phones
 
 `ngtermctl phone` gives a phone an ssh login to this host. It is local: it edits the `authorized_keys` file of the user
-and opens no control socket. The code is in `crates/ngterm-core/src/phones/` and `crates/ngterm-ctl/src/phone/`. No
-released phone app reads the code yet, and `phone pair` says so. Until an app does, add the key that the app shows to
-`authorized_keys` by hand.
+and opens no control socket. The code is in `crates/ngterm-core/src/phones/` and `crates/ngterm-ctl/src/phone/`. The
+Android app reads the code (`mobile/android`, `ui/pairing`). An older app does not, and the iOS app does not yet: then
+add the key that the app shows to `authorized_keys` by hand. `phone pair` prints the app version that it needs.
 
 - `phone pair` makes a new key and adds a line for it to `authorized_keys`. The line lets that key run only
   `ngtermctl phone redeem ID`, and sshd refuses it after five minutes. The QR code holds the key, the address, the port,
@@ -1820,9 +1820,9 @@ released phone app reads the code yet, and `phone pair` says so. Until an app do
   sends its own key, reports the digits, and then logs in with its own key. Only after that login does it pin the host
   key. The code can only make the check of the host key stronger: a key that the code does not list stops the pairing,
   and a key that it lists still waits for the user, as at each first connection. The code is a credential, so no log and
-  no error text has it. No screen of the two apps uses this yet.
-- Settings > Phones shows only with `NGTERM_PHONES_PAGE=1` in the environment of the app, until a phone app that reads
-  the code is released. The page lists and removes phones. Add Phone shows a code that adds one phone in one scan: unlike
+  no error text has it. The Android app scans it with CameraX and ZXing, which use no Google Play services, or takes it
+  from the clipboard.
+- Settings > Phones lists and removes phones. Add Phone shows a code that adds one phone in one scan: unlike
   `phone pair`, it asks for no digits, as upstream. The page is `crates/ngterm-gpui/src/settings/phones.rs`. What it does
   on the host is `PhoneDesk` in `crates/ngterm-core/src/phones/desk.rs`.
 - The dialog removes its code when it closes. If that fails, the app tries again each second until the code expires, also

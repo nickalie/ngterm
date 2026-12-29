@@ -2,8 +2,6 @@
 //! inactivity timer (upstream's `PhonesSettingsView.swift`). [`Phones`] holds what the page found on this host. The
 //! host's files and probes ([`PhoneDesk`]) run on the background executor, and a result that a newer request replaced
 //! is dropped.
-//!
-//! The page shows only with [`FLAG`] in the environment, until an app that reads the code is released.
 
 use std::path::Path;
 use std::rc::Rc;
@@ -20,8 +18,6 @@ use super::Snapshot;
 use super::form::{Action, Control, Item, Run, Section, picker, toggle};
 use crate::folder_chooser::FolderRequest;
 
-/// The variable that shows the page, set to `1`.
-const FLAG: &str = "NGTERM_PHONES_PAGE";
 /// Each key in the port field is an edit, and a probe of each would dial ports that the user did not mean.
 const SETTLE: Duration = Duration::from_millis(400);
 /// The time between two looks at a code's state, and between two tries to remove it.
@@ -32,12 +28,10 @@ struct Installed(PhoneDesk);
 
 impl Global for Installed {}
 
-/// Makes the page available when `env` asks for it.
+/// Makes the page available, for the user and the keys file that `env` gives.
 pub fn install(env: &dyn Env, bundled_cli: Option<&Path>, cx: &mut App) {
-    if env.var(FLAG).is_some_and(|value| value == "1") {
-        let desk = PhoneDesk::bundling(HostIdentity::current(env), bundled_cli);
-        cx.set_global(Installed(desk));
-    }
+    let desk = PhoneDesk::bundling(HostIdentity::current(env), bundled_cli);
+    cx.set_global(Installed(desk));
 }
 
 /// The desk, where the page is available.

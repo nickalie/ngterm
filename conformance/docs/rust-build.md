@@ -450,8 +450,8 @@ every OS (`CAPABILITIES` in `ngterm-gpui`'s `app.rs`), and the three Linux legs 
 
 `phone-fixture`: `NGTERM_SSH_FIXTURE` keeps `ngtermctl phone` off the account's own keys file, which upstream's release
 CLI would edit. Its tests are in `tests/cli/test_phone_cli.py` and `tests/ui/test_phones_settings_ui.py`. They also run
-below the level (`ported_ahead`). `launch(ssh_home=DIR)` gives the app that directory, and `NGTERM_PHONES_PAGE=1`, which
-shows the page.
+below the level (`ported_ahead`). `launch(ssh_home=DIR)` gives the app that directory. With no `ssh_home`, the app
+gets its own private home, so no test reads the keys file of the account.
 Those that pair a phone run a private sshd. The harness claims it on every OS. The three Linux legs run with
 `--must-pass phone-fixture`. Windows' `windows` job does not: a Windows host runs no unprivileged sshd, so the pairing
 tests skip there. The tests that need only a keys file run there too.
@@ -987,7 +987,7 @@ it no longer does:
 | `session.close.checked is not available on agterm-server`, `remote.list is not available on agterm-server` | the same refusals naming `ngterm-headless` (`ngterm-core`'s `commands/headless.rs`) |
 | `remote list` help: the entry `that is this Mac`, `reaches this Mac's own sshd`, and its line's `(this Mac)` | the same texts naming `this machine` (`ngterm-ctl`'s `remote.rs`) |
 | `phone` help: `the agterm iPhone app` | the same help naming `the ngterm phone app`, since ngterm has an Android app too (`ngterm-ctl`'s `phone.rs`) |
-| `phone pair`: `Scan this with the agterm app on your iPhone` | `Scan this with the ngterm app on your phone. It needs an app version after V.`: V is this build's own version, because no released app reads the code yet (`ngterm-ctl`'s `phone/pair.rs`) |
+| `phone pair`: `Scan this with the agterm app on your iPhone` | `Scan this with the ngterm app on your phone. It needs version V or later of the app.`: V is this build's own version, as an older app does not read the code (`ngterm-ctl`'s `phone/pair.rs`) |
 | `phone pair`: a line typed before the digits show answers the question | input typed before the digits is dropped, so only an answer to the shown digits adds a phone. If the terminal cannot do that, the command refuses: `phone pair cannot drop what was typed in this terminal (ERROR); run it in another one` before the code, `cannot ask to confirm NAME: ERROR` after it (`ngterm-ctl`'s `phone/pair.rs`) |
 | `phone pair`: `sshd did not report USER's settings for port PORT, …: ERROR` | the same text. If ERROR is a refused permission, it also gives the `sshd` command that an administrator can run for `--sshd-config`, because some Linux systems let only root read the config. If nobody gave a port and sshd reports none, the text and the command name no port. If ERROR names a line of the `--sshd-config` file, the text says to put back the quotes that sshd leaves out of its report (`ngterm-core`'s `phones/host_identity.rs`). The help of `phone pair` and of `--sshd-config` names that report too. The help of `phone pair` also says that a rule for a local address counts only if `--address` is that IP address (`ngterm-ctl`'s `phone/pair.rs`) |
 | `phone pair --sshd-config`: an empty file is a config with sshd's defaults | `--sshd-config: FILE is empty`, because a report that failed leaves such a file (`ngterm-core`'s `phones/sshd.rs`) |
