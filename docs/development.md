@@ -1484,10 +1484,11 @@ and Windows, where upstream's macOS meant its selection pasteboard (`primary` is
 
 ### The terminal's text for screen readers
 
-While assistive technology reads the window, the accessibility node of the pane that a person types into holds the text
+While assistive technology reads the window, the accessibility node of each shown pane that takes input holds the text
 on screen: one line for each row, the caret and the selection. `AccessibleText` (`ngterm-term`) makes the text of a
 frame as Ghostty's `src/a11y/text.zig` does, and `crates/ngterm-gpui/src/terminal/accessible.rs` makes AccessKit's text
-runs from it. With no reader, the app builds no text. A dashboard cell and a HUD have no text here.
+runs from it. With no reader, the app builds no text. A dashboard cell, a HUD and a pane below the lead cover have no
+text here.
 
 ## Live sessions
 
