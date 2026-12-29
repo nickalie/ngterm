@@ -1,6 +1,7 @@
 """A clear of the screen in a Live pane: its rows are gone from the session too, so no reattach shows them again, also
 not from a new session server. A viewer of the session clears it for all its windows. A clear inside a sequence of
-the program waits for its end and keeps its place between the keys. An image goes with its rows."""
+the program waits for its end and keeps its place between the keys. An image goes with its rows. A reset of the
+terminal leaves no row in the session either, also from under a full-screen program."""
 
 import base64
 import os
@@ -88,6 +89,36 @@ def _live_program(ctl, program):
 
 def _old_rows(count=100):
     return "".join(f"old-row-{n}\r\n" for n in range(count))
+
+
+@LIVE
+@pytest.mark.requires("posix-command-line", reason="the program of the session is a POSIX one")
+@pytest.mark.upstream_bug(
+    "live-rows-before-a-reset-return-at-a-reattach",
+    reason="`reset` acts on the Ghostty surface alone (`Terminal.fullReset` in `Surface.zig`), so zmx keeps the rows and "
+    "the alternate screen for `session text --all` and shows them at its next attach",
+)
+@pytest.mark.covers("live.screen", "behavior:pane.binding-actions", "behavior:restore.live-session-survives-relaunch")
+def test_the_rows_before_a_reset_do_not_return_at_a_reattach(launch, ui_for):
+    ctl = launch(settings={"restoreMode": "live"})
+    program = RecordingProgram(ctl, None)
+    with configured(ctl, f"keybind = {CLEAR}=reset\n"):
+        sid = _live_program(ctl, program)
+        program.write(f"{_old_rows()}\x1b[?1049h\x1b[?1000h\x1b[Hfull screen")
+        ctl.wait_text(sid, r"\Afull screen\s*\Z")
+        ui_for(ctl).press(CLEAR, "a")
+        ctl.wait_text(sid, r"\A\s*\Z", all=True)
+        program.wait_received(b"a")
+        assert program.received() == b"a", "the program reads nothing for the reset"
+        assert not _session_rows(ctl, sid).strip()
+
+    ctl = launch.relaunch(ctl, user_quit=True)
+    ctl.wait_mounted(sid, "left")
+    program.write("after")
+    ctl.wait_text(sid, r"\Aafter\s*\Z")
+    # the end of the full-screen program brings no row back either
+    program.write("\x1b[?1049l\r\n-end")
+    ctl.wait_text(sid, r"\A(?![\s\S]*(old-row|full))[\s\S]*-end\s*\Z", all=True)
 
 
 def _install_another_server(ctl):
