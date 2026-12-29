@@ -669,3 +669,11 @@ mod clipboard_cases;
 
 #[path = "bridge_cases.rs"]
 mod bridge_cases;
+
+#[cfg(feature = "local")]
+#[path = "key_record_cases.rs"]
+mod key_record_cases;
+
+#[cfg(feature = "local")]
+#[path = "text_envelope_cases.rs"]
+mod text_envelope_cases;

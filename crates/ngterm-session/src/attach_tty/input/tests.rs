@@ -1,4 +1,5 @@
 use super::*;
+use ngterm_core::attach_bridge::keys::frames;
 
 fn input(bytes: &[u8]) -> Token {
     Token::Input(bytes.to_vec())
@@ -357,4 +358,239 @@ fn colours_parse_in_every_width() {
     assert_eq!(parse_color(b"rgb:12/34"), None);
     assert_eq!(parse_color(b"red"), None);
     assert_eq!(parse_color(b"rgb:12345/0/0"), None);
+}
+
+fn keys() -> TextChannel {
+    TextChannel::new("connection")
+}
+
+/// `records` as a viewer sends them.
+fn sent(records: &[u8]) -> Vec<u8> {
+    frames(&keys(), records).unwrap()
+}
+
+/// The parser of a client that asked for key records.
+fn key_parser(detach_key: bool) -> InputParser {
+    let mut parser = InputParser::new(detach_key);
+    parser.read_text_frames(Some(keys()));
+    parser
+}
+
+const PRESS_A: &[u8] = b"\x1b[65;30;97;1;0;1_";
+const RELEASE_A: &[u8] = b"\x1b[65;30;97;0;0;1_";
+
+#[test]
+fn a_key_record_reaches_the_program_as_its_sequence_wherever_it_is_cut() {
+    let whole = [b"x", sent(PRESS_A).as_slice(), b"y", &sent(RELEASE_A), b"\x1b[A"].concat();
+    let expected = [b"x", PRESS_A, b"y", RELEASE_A, b"\x1b[A"].concat();
+    for cut in 1..whole.len() {
+        let mut parser = key_parser(true);
+        let mut tokens = parser.feed(&whole[..cut]);
+        // quiet: a cut record waits for its rest and is never typed
+        if cut <= whole.len() - b"\x1b[A".len() {
+            assert_eq!(parser.held(), None, "cut at {cut}");
+            assert_eq!(parser.flush(false), [], "cut at {cut}");
+        }
+        tokens.extend(parser.feed(&whole[cut..]));
+        assert!(!parser.holding(), "cut at {cut}");
+        let typed: Vec<u8> = tokens
+            .into_iter()
+            .flat_map(|token| match token {
+                Token::Input(bytes) => bytes,
+                other => panic!("{other:?}"),
+            })
+            .collect();
+        assert_eq!(typed, expected, "cut at {cut}");
+    }
+}
+
+#[test]
+fn a_key_record_that_breaks_off_is_not_typed() {
+    let record = sent(PRESS_A);
+    let cut = &record[..record.len() - 6];
+    let mut parser = key_parser(true);
+    assert_eq!(parser.feed(cut), []);
+    assert!(parser.holding());
+    assert_eq!(parser.flush(false), []);
+    assert_eq!(parser.feed(b"\x1b[A"), [input(b"\x1b[A")]);
+    assert_eq!(parser.feed(&[cut, b"text"].concat()), [input(b"text")]);
+    assert_eq!(parser.feed(&[cut, &record].concat()), [input(PRESS_A)]);
+    assert_eq!(parser.feed(&[cut, b"\x1c"].concat()), [Token::Detach]);
+}
+
+#[test]
+fn a_key_record_that_never_ends_is_not_held_whole_and_blocks_nothing() {
+    let long = keys().frame(text::Kind::Key, &"7".repeat(10_000));
+    let (digits, end) = long.split_at(long.len() - "\u{FDE1}".len());
+    let mut parser = key_parser(true);
+    for read in digits.chunks(100) {
+        assert_eq!(parser.feed(read), []);
+        assert!(parser.held.len() < 100, "{} bytes held", parser.held.len());
+    }
+    assert_eq!(parser.feed(&[end, b"x"].concat()), [input(b"x")]);
+}
+
+#[test]
+fn text_with_noncharacters_is_no_key_record() {
+    let other = frames(&TextChannel::new("another"), PRESS_A).unwrap();
+    let pasted = [b"\x1b[200~", other.as_slice(), "\u{FDE0}".as_bytes(), b"\x1b[201~"].concat();
+    let mut parser = key_parser(true);
+    assert_eq!(parser.feed(&other), [input(&other)]);
+    assert_eq!(parser.feed(&pasted), [input(&pasted)]);
+    assert_eq!(parser.feed("\u{FDE0}\r".as_bytes()), [input("\u{FDE0}\r".as_bytes())]);
+    // it may be the start of a record, so it waits for the next input
+    assert_eq!(parser.feed("\u{FDE0}".as_bytes()), []);
+    assert_eq!(parser.feed(b"a"), [input("\u{FDE0}a".as_bytes())]);
+    // a client that asked for no records: the plain attach, and one on another system
+    let mut plain = InputParser::new(true);
+    let record = sent(PRESS_A);
+    assert_eq!(plain.feed(&record), [input(&record)]);
+}
+
+#[test]
+fn a_key_record_after_a_paste_that_lost_its_end_still_reaches_the_program() {
+    let record = sent(PRESS_A);
+    let mut parser = key_parser(true);
+    assert_eq!(parser.feed(b"\x1b[200~pasted"), [input(b"\x1b[200~pasted")]);
+    let (first, rest) = record.split_at(10);
+    assert_eq!(parser.feed(first), []);
+    assert_eq!(parser.feed(rest), [input(PRESS_A)]);
+    assert_eq!(parser.feed(b"\x1c"), [Token::Detach], "the paste is over");
+}
+
+#[test]
+fn the_press_of_the_detach_key_detaches_as_a_record_and_its_release_does_not() {
+    let press = b"\x1b[220;43;28;1;8;1_";
+    let release = b"\x1b[220;43;28;0;8;1_";
+    // the right Ctrl, with Caps Lock and Num Lock
+    let locked = b"\x1b[220;43;28;1;164;1_";
+    for key in [press.as_slice(), locked] {
+        let read = [b"x".as_slice(), &sent(key), b"y"].concat();
+        assert_eq!(key_parser(true).feed(&read), [input(b"x"), Token::Detach]);
+        assert_eq!(key_parser(false).feed(&sent(key)), [input(key)], "no detach key");
+    }
+    let ctrl_alt = b"\x1b[220;43;28;1;10;1_";
+    for key in [release.as_slice(), ctrl_alt] {
+        assert_eq!(key_parser(true).feed(&sent(key)), [input(key)]);
+    }
+}
+
+#[test]
+fn a_key_record_after_an_unfinished_sequence_reaches_the_program_wherever_it_is_cut() {
+    let record = sent(PRESS_A);
+    for typed in ["\x1b", "\x1b[", "\x1bO", "\x1b]", "\x1b[1;2", "\x1b[A", "\x1bx"] {
+        let whole = [typed.as_bytes(), &record].concat();
+        for cut in typed.len()..=whole.len() {
+            let mut parser = key_parser(true);
+            let mut tokens = parser.feed(&whole[..cut]);
+            if cut > typed.len() {
+                assert_eq!(parser.held(), None, "{typed:?} cut at {cut}");
+                assert_eq!(parser.flush(true), [], "{typed:?} cut at {cut}");
+            }
+            tokens.extend(parser.feed(&whole[cut..]));
+            let got: Vec<u8> = tokens
+                .into_iter()
+                .flat_map(|token| match token {
+                    Token::Input(bytes) => bytes,
+                    other => panic!("{other:?}"),
+                })
+                .collect();
+            assert_eq!(got, [typed.as_bytes(), PRESS_A].concat(), "{typed:?} cut at {cut}");
+        }
+    }
+}
+
+#[test]
+fn a_key_record_ends_a_bridge_envelope_that_lost_its_end() {
+    let record = sent(PRESS_A);
+    let envelope = [ngterm_core::attach_bridge::PREFIX, b"AAAA".as_slice()].concat();
+    for cut in 0..=record.len() {
+        let mut parser = key_parser(true);
+        let mut tokens = parser.feed(&[&envelope, &record[..cut]].concat());
+        tokens.extend(parser.feed(&record[cut..]));
+        assert_eq!(tokens, [input(PRESS_A)], "cut at {cut}");
+    }
+}
+
+/// A paste of a viewer that came whole, and the text frame that it came in.
+fn pasted(size: usize) -> (Token, Vec<u8>) {
+    use ngterm_core::attach_bridge::{Message, VERSION};
+    use ngterm_core::clipboard_wire::{ClipboardPaste, ClipboardRepresentation};
+    let envelope = Envelope {
+        version: VERSION,
+        nonce: "connection".into(),
+        message: Message::Paste(ClipboardPaste {
+            bridge: None,
+            contents: vec![ClipboardRepresentation {
+                mime: "text/plain".into(),
+                data: "line \u{1F600}\r\n".bytes().cycle().take(size).collect(),
+            }],
+            text_source: false,
+            selection: "c".into(),
+            allow_unsafe: true,
+        }),
+    };
+    let frame = envelope.encode_text(&keys());
+    (Token::Answer(Answer::Bridge(envelope)), frame)
+}
+
+#[test]
+fn an_envelope_as_text_is_read_whole_between_keys_wherever_it_is_cut() {
+    let (paste, frame) = pasted(20);
+    let whole = [b"x", frame.as_slice(), &sent(PRESS_A), b"y"].concat();
+    let expected = [input(b"x"), paste, input(&[PRESS_A, b"y"].concat())];
+    for cut in 1..=frame.len() {
+        let mut parser = key_parser(true);
+        let mut tokens = parser.feed(&whole[..cut]);
+        assert_eq!(tokens, [input(b"x")], "cut at {cut}");
+        assert_eq!(parser.holding(), cut > 1, "cut at {cut}");
+        assert_eq!(parser.flush(true), [], "cut at {cut}");
+        tokens.extend(parser.feed(&whole[cut..]));
+        assert_eq!(tokens, expected, "cut at {cut}");
+        assert!(!parser.holding(), "cut at {cut}");
+    }
+}
+
+#[test]
+fn a_large_envelope_in_the_small_reads_of_a_console_is_one_paste() {
+    let (paste, frame) = pasted(200 * 1024);
+    let mut parser = key_parser(true);
+    let mut tokens = Vec::new();
+    for read in frame.chunks(64) {
+        tokens.extend(parser.feed(read));
+        assert!(parser.held.len() < 3, "{} bytes held", parser.held.len());
+    }
+    assert!(tokens == [paste], "{} tokens", tokens.len());
+}
+
+#[test]
+fn an_envelope_that_never_ends_blocks_no_input_and_none_of_it_is_typed() {
+    let (paste, frame) = pasted(20);
+    let cut = &frame[..frame.len() - 10];
+    for (typed, expected) in [
+        (b"ls\r".as_slice(), input(b"ls\r")),
+        (b"\x1b[A", input(b"\x1b[A")),
+        ("\u{E9}".as_bytes(), input("\u{E9}".as_bytes())),
+        (&sent(PRESS_A), input(PRESS_A)),
+        (b"\x1c", Token::Detach),
+        (&frame, paste),
+    ] {
+        let mut parser = key_parser(true);
+        assert_eq!(parser.feed(cut), []);
+        assert_eq!(parser.feed(typed), [expected]);
+        assert!(!parser.holding());
+    }
+}
+
+#[test]
+fn an_envelope_as_text_of_another_connection_is_text() {
+    let (_, frame) = pasted(20);
+    let mut other = InputParser::new(true);
+    other.read_text_frames(Some(TextChannel::new("another")));
+    let mut plain = InputParser::new(true);
+    for parser in [&mut other, &mut plain] {
+        assert_eq!(parser.feed(&frame), [input(&frame)]);
+    }
+    let bracketed = [b"\x1b[200~", frame.as_slice(), b"\x1b[201~"].concat();
+    assert_eq!(other.feed(&bracketed), [input(&bracketed)]);
 }

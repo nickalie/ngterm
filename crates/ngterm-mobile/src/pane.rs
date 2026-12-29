@@ -160,6 +160,8 @@ pub(crate) fn config(size: GridSize, wake: Wake) -> PaneConfig {
     config.kitty_image_limit = 0;
     // keys and pastes reach the origin's program, not a pseudoconsole on this device
     config.legacy_keys = false;
+    config.win32_input = false;
+    config.native_win32_keys = false;
     config.bridge_osc_input = true;
     config.wake = Some(wake);
     config
@@ -724,6 +726,7 @@ impl<C: Connection> Panes<C> {
         config.attach_bridge = ngterm_core::attach_bridge::launch_nonce(&shown.endpoint, &lead).map(str::to_owned);
         // a Windows origin's sshd runs the attach in a pseudoconsole, which drops the other encodings
         config.legacy_keys = ngterm_core::remote::origin::needs_legacy_keys(&shown.endpoint);
+        config.windows_origin = config.legacy_keys;
         let (terminal, feed, out) = match ngterm_term::Pane::stream(&config) {
             Ok(made) => made,
             Err(error) => {

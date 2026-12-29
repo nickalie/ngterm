@@ -18,8 +18,10 @@
 //!   and mode 9001, win32-input-mode, which a Windows session's pseudoconsole asks of its terminal as it starts: an
 //!   outer terminal that took it would encode its input, its answers to the client and the detach key included, as
 //!   win32 key records the client does not read (`super::input` reads VT), and the session's pseudoconsole reads the
-//!   plain VT the client forwards as well. A C0 control inside a CSI executes in passing, as in Ghostty's parser: the
-//!   CSI is classified without it, and a dropped or rewritten one keeps its controls, ahead of what is written;
+//!   plain VT the client forwards as well. [`OutputFilter::key_records`] says what the session last asked for: a viewer
+//!   with the bridge then sends its records in a form of their own (`super::owner`). A C0 control inside a CSI executes
+//!   in passing, as in Ghostty's parser: the CSI is classified without it, and a dropped or rewritten one keeps its
+//!   controls, ahead of what is written;
 //! - every OSC, up to [`STRING_LIMIT`] bytes. Dropped: the colour queries (OSC 10 to 19 with a `?`, Kitty's OSC 21
 //!   with a `key=?`), clipboard reads (OSC 52 `?`, Kitty's OSC 5522 `type=read`); OSC 4 loses its `index;?` pairs.
 //!   Rewritten: a prompt mark `OSC 133;A` gets `redraw=0` (zmx's `rewritePromptRedraw`, `src/util.zig` at `8bab1f0`,
@@ -100,6 +102,10 @@ enum FilterMode {
 /// The output filter of one attach stream (module docs). Its state carries across reads and across snapshots, as the
 /// session's stream does.
 #[derive(Debug)]
+#[expect(
+    clippy::struct_excessive_bools,
+    reason = "independent facts of the stream, not a state machine"
+)]
 pub struct OutputFilter {
     state: State,
     fate: Fate,
@@ -118,6 +124,8 @@ pub struct OutputFilter {
     clipboard_writes: ClipboardWrites,
     clipboard_osc: bool,
     mode: FilterMode,
+    /// See [`OutputFilter::key_records`].
+    key_records: bool,
 }
 
 impl Default for OutputFilter {
@@ -141,7 +149,19 @@ impl OutputFilter {
             clipboard_writes: ClipboardWrites::Forward,
             clipboard_osc: false,
             mode: FilterMode::OuterTerminal,
+            key_records: false,
         }
+    }
+
+    /// Whether the session's console host asks for win32-input-mode (it set mode 9001 last, and did not reset it).
+    #[must_use]
+    pub fn key_records(&self) -> bool {
+        self.key_records
+    }
+
+    /// Forgets what the console host asked for: a snapshot that begins says it again.
+    pub fn forget_key_records(&mut self) {
+        self.key_records = false;
     }
 
     /// Filter delegated clipboard OSCs for a live VT without changing queries, modes or prompt marks.
@@ -404,6 +424,7 @@ impl OutputFilter {
                 let verdict = if self.fate == Fate::Hold && self.mode == FilterMode::OuterTerminal {
                     self.held.push(byte);
                     let verdict = classify_held_csi(&self.held);
+                    self.key_records = asked_key_records(&self.held).unwrap_or(self.key_records);
                     self.held.pop();
                     verdict
                 } else {
@@ -692,6 +713,20 @@ fn classify_csi(sequence: &[u8]) -> Verdict {
             | (b'm' | b'u', Some(b'?'), [])
     ) || (matches!(shape, (b't', None, [])) && matches!(first, b"14" | b"16" | b"18" | b"21"));
     if query { Verdict::Drop } else { Verdict::Keep }
+}
+
+/// Whether a complete CSI sets mode 9001 or resets it; `None` for any other.
+fn asked_key_records(sequence: &[u8]) -> Option<bool> {
+    let csi = parse_csi(sequence)?;
+    let set = match (csi.final_byte, csi.prefix, csi.intermediates) {
+        (b'h', Some(b'?'), []) => true,
+        (b'l', Some(b'?'), []) => false,
+        _ => return None,
+    };
+    csi.params
+        .split(|byte| *byte == b';')
+        .any(|mode| mode == b"9001")
+        .then_some(set)
 }
 
 /// DECSET or DECRST without modes 2031, 2048 and 9001 (module docs).

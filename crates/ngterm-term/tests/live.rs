@@ -16,14 +16,18 @@
 //! A pane is also a remote viewer whose own program is the origin's `attach-bridge` client (ssh's place): a paste
 //! reaches the origin's program and the program's clipboard writes reach the viewer one after another, with the
 //! platform's OSC input and without it (Windows' pseudoconsole drops an OSC from its input). `NGTERM_TEST_OLDER_ORIGIN`
-//! names an older build's `ngterm-session` as that origin.
+//! names an older build's `ngterm-session` as that origin. `windows_origin` has the ways through an sshd on Windows.
 //!
 //! `NGTERM_TEST_LIVE_LAUNCHES` sets how many fresh live launches must all paint their prompt (default 50, 10 on
 //! Windows, whose PowerShell takes a second to start, then as many again in parallel).
 
+#[cfg(windows)]
+mod key_log;
 mod session_bin;
 #[expect(dead_code, reason = "the file helpers serve the other test files")]
 mod support;
+#[cfg(windows)]
+mod windows_origin;
 
 use std::collections::BTreeMap;
 use std::path::Path;
@@ -1064,8 +1068,8 @@ fn a_live_panes_config_reload_reports_its_scheme_to_a_program_that_asked() -> Te
 // -- the pane as a remote viewer: its program is an origin's `ngterm-session attach-bridge`, run in the pane's own PTY
 // (a pseudoconsole on Windows) as ssh runs it there, with the viewer's launch nonce, against this build's origin or an
 // older one ([`OLDER_ORIGIN`]). Each case runs with the platform's `bridge_osc_input` and, where that is on, without
-// it, as on Windows: to this build's origin a viewer without it can paste only in an APC envelope, to an older origin
-// only as plain input; a viewer with it pastes in an OSC envelope only to an older origin
+// it, as on Windows: to this build's origin a viewer without it pastes in an envelope framed as text or as an APC, to an
+// older origin only as plain input; a viewer with it pastes in an OSC envelope only to an older origin
 
 /// The variable that names an older build's `ngterm-session` as the origin's (one from before the APC envelopes).
 const OLDER_ORIGIN: &str = "NGTERM_TEST_OLDER_ORIGIN";
@@ -1090,6 +1094,10 @@ fn osc_inputs() -> Vec<bool> {
 /// A viewer pane of a fresh session of `live`'s namespace, attached through the bridge by `executable`, its input
 /// carrying an OSC or not (`osc_input`), its prompt painted.
 fn viewer(live: &Live, executable: &Path, osc_input: bool) -> TestResult<Pane> {
+    viewer_with(live, executable, |config| config.bridge_osc_input = osc_input)
+}
+
+fn viewer_with(live: &Live, executable: &Path, configure: impl FnOnce(&mut PaneConfig)) -> TestResult<Pane> {
     let lead = LeadAttachment::new(true);
     let configuration = live.configuration_with(Some(lead.clone()))?;
     let attach = live_attach(&configuration, None, None, &[] as &[&str]);
@@ -1110,14 +1118,14 @@ fn viewer(live: &Live, executable: &Path, osc_input: bool) -> TestResult<Pane> {
     );
     let mut config = PaneConfig::new(SIZE);
     config.attach_bridge = Some(lead.nonce);
-    config.bridge_osc_input = osc_input;
+    configure(&mut config);
     let pane = Pane::spawn(&command, &config)?;
     wait_frame(&pane, prompt_painted);
     Ok(pane)
 }
 
-/// A paste reaches the origin's program: in an envelope (an APC to a new origin, which a pseudoconsole passes), or, by
-/// a viewer without OSC input of an older origin, as a plain bracketed paste.
+/// A paste reaches the origin's program: in an envelope (as text through a pseudoconsole, else as an APC), or, by a
+/// viewer without OSC input of an older origin, as a plain bracketed paste.
 fn paste_reaches_the_origins_program(osc_input: bool) -> TestResult {
     let live = Live::new()?;
     let (executable, older) = origin_executable(&live);
@@ -1143,6 +1151,86 @@ fn paste_reaches_the_origins_program(osc_input: bool) -> TestResult {
 fn a_paste_into_a_viewer_pane_reaches_the_origins_program() -> TestResult {
     for osc_input in osc_inputs() {
         paste_reaches_the_origins_program(osc_input)?;
+    }
+    Ok(())
+}
+
+/// A key's press and release: as a viewer on Windows has it with `native`, or from any other viewer.
+#[cfg(windows)]
+fn press_and_release(
+    pane: &Pane,
+    input: &ngterm_term::KeyInput<'_>,
+    native: Option<ngterm_term::Win32Key>,
+) -> TestResult {
+    use ngterm_core::ghostty_config::binds::KeyAction;
+    for action in [KeyAction::Press, KeyAction::Release] {
+        pane.key(&ngterm_term::KeyInput {
+            action,
+            win32: native,
+            ..*input
+        })?;
+    }
+    Ok(())
+}
+
+/// The keys of a viewer pass its console host, the attach client and the session's console host.
+#[cfg(windows)]
+#[test]
+fn a_program_on_a_windows_origin_gets_the_keys_of_a_viewer_with_their_modifiers_and_releases() -> TestResult {
+    use ngterm_core::ghostty_config::binds::{Mods, PhysicalKey};
+    use ngterm_term::KeyInput;
+    let (executable, older) = {
+        let live = Live::new()?;
+        origin_executable(&live)
+    };
+    if older {
+        return Ok(());
+    }
+    for native_keys in [false, true] {
+        let live = Live::new()?;
+        let pane = viewer_with(&live, &executable, |config| config.native_win32_keys = native_keys)?;
+        let log = live.home.path().join("keys");
+        let program = std::env::current_exe()?;
+        pane.write(
+            format!(
+                "$env:{}='{}'; $env:{}='0'; & '{}' --ignored --exact {} --nocapture\r",
+                key_log::LOG,
+                log.display(),
+                key_log::MODE,
+                program.display(),
+                key_log::PROBE
+            )
+            .as_bytes(),
+        )?;
+        let got = || key_log::lines(&log).join("\n");
+        key_log::wait("the probe", got, |log| log.starts_with("ready"));
+        let native = |virtual_key, scan_code, character| {
+            native_keys.then_some(ngterm_term::Win32Key {
+                virtual_key,
+                scan_code,
+                extended: false,
+                character: Some(character),
+            })
+        };
+        let key = |name: &str, mods, text| {
+            KeyInput::press(PhysicalKey::new(name).unwrap_or(PhysicalKey::UNIDENTIFIED), mods, text)
+        };
+        press_and_release(&pane, &key("escape", Mods::empty(), ""), native(27, 1, 27))?;
+        press_and_release(&pane, &key("tab", Mods::SHIFT, ""), native(9, 15, 9))?;
+        pane.write(b"x")?;
+        press_and_release(&pane, &key("key_c", Mods::CTRL, "c"), native(67, 46, 3))?;
+        let typed = [
+            "1 27 27 0",
+            "0 27 27 0",
+            "1 9 9 16",
+            "0 9 9 16",
+            "1 88 120 0",
+            "0 88 120 0",
+            "1 67 3 8",
+            "0 67 3 8",
+        ];
+        let expected = typed.join("\n");
+        key_log::wait(&format!("native {native_keys}"), got, |log| log.ends_with(&expected));
     }
     Ok(())
 }

@@ -6,6 +6,9 @@ use crate::clipboard_wire::{ClipboardPaste, DelegatedReply, DelegatedRequest};
 use base64::{Engine as _, engine::general_purpose::STANDARD};
 use serde::{Deserialize, Serialize};
 
+pub mod keys;
+pub mod text;
+
 pub const VERSION: u32 = 1;
 pub const VARIABLE: &str = "NGTERM_ATTACH_BRIDGE";
 pub const PREFIX: &[u8] = b"\x1b]777;ngterm-attach;";
@@ -77,6 +80,14 @@ pub enum Message {
     /// The origin's attach client also reads the viewer's envelopes framed as an APC ([`APC_PREFIX`]). It follows the
     /// Hello; a viewer too old to know it drops it as an envelope it cannot decode, and keeps the OSC.
     ApcInput,
+    /// The origin's attach client also reads the viewer's envelopes as frames of text ([`Envelope::encode_text`]),
+    /// which a Windows console host never cuts. It follows the Hello on each OS, as the console host may be the one
+    /// of the viewer; [`Message::KeyRecords`] comes later and says what the session asks for.
+    TextInput,
+    /// Whether the session's console host asks for win32-input-mode now, and the attach client reads the viewer's key
+    /// records ([`keys::frames`]). It holds until the next one, over another Hello too: that one comes from the same
+    /// client. A viewer that gets no such message sends no records.
+    KeyRecords(bool),
 }
 impl Envelope {
     #[must_use]
@@ -87,6 +98,11 @@ impl Envelope {
     #[must_use]
     pub fn encode_apc(&self) -> Vec<u8> {
         self.framed(APC_PREFIX)
+    }
+    /// The envelope as a frame of text on `channel`.
+    #[must_use]
+    pub fn encode_text(&self, channel: &text::TextChannel) -> Vec<u8> {
+        serde_json::to_vec(self).map_or_else(|_| Vec::new(), |json| channel.envelope(&json))
     }
     fn framed(&self, prefix: &[u8]) -> Vec<u8> {
         let Ok(json) = serde_json::to_vec(self) else {
@@ -99,8 +115,12 @@ impl Envelope {
         if body.len() > LIMIT {
             return None;
         }
-        let bytes = STANDARD.decode(body.strip_prefix(BODY_PREFIX)?).ok()?;
-        let envelope: Self = serde_json::from_slice(&bytes).ok()?;
+        Self::of_json(&STANDARD.decode(body.strip_prefix(BODY_PREFIX)?).ok()?)
+    }
+    /// The envelope of a frame of text.
+    #[must_use]
+    pub fn of_json(json: &[u8]) -> Option<Self> {
+        let envelope: Self = serde_json::from_slice(json).ok()?;
         (envelope.version == VERSION && !envelope.nonce.is_empty() && envelope.nonce.len() <= 128).then_some(envelope)
     }
 }
@@ -352,5 +372,27 @@ mod tests {
         assert_eq!(Envelope::decode(&apc[2..apc.len() - 2]), Some(envelope));
         let mut decoder = Decoder::default();
         assert!(matches!(decoder.feed(&apc).as_slice(), [Part::Bytes(bytes)] if *bytes == apc));
+    }
+
+    #[test]
+    fn an_envelope_as_text_is_the_same_envelope_and_no_console_host_sees_an_escape_in_it() {
+        let envelope = Envelope {
+            version: VERSION,
+            nonce: "connection".into(),
+            message: Message::TextInput,
+        };
+        let channel = text::TextChannel::new("connection");
+        let frame = envelope.encode_text(&channel);
+        assert!(frame.iter().all(|byte| *byte >= 0x80));
+        let text::Scan::Envelope(start) = channel.scan(&frame) else {
+            panic!("no envelope")
+        };
+        let text::body::Progress::End(length, Some(json)) = text::body::Body::default().read(&frame[start..]) else {
+            panic!("no end")
+        };
+        assert_eq!(
+            (start + length, Envelope::of_json(&json)),
+            (frame.len(), Some(envelope))
+        );
     }
 }

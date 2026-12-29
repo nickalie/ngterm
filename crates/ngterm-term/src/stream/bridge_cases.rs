@@ -20,6 +20,7 @@ fn peer_framing(osc_input: bool, apc_origin: bool) -> Fixture {
     let fixture = stream(PaneConfig {
         attach_bridge: Some("connection".into()),
         bridge_osc_input: osc_input,
+        legacy_keys: false,
         ..PaneConfig::new(SIZE)
     });
     fixture.feed.deliver(&envelope("connection", Message::Hello).encode());
@@ -290,6 +291,7 @@ fn only_designated_viewers_interpret_envelopes_and_old_clis_keep_native_clipboar
 fn a_viewer_reconnect_rejects_old_connection_requests() {
     let fixture = stream(PaneConfig {
         attach_bridge: Some("replacement".into()),
+        legacy_keys: false,
         ..PaneConfig::new(SIZE)
     });
     fixture.feed.deliver(&envelope("replacement", Message::Hello).encode());
@@ -500,6 +502,7 @@ fn an_origins_delegated_clipboard_write_completes_through_the_viewers_apc_reply(
     let fixture = stream(PaneConfig {
         attach_bridge: Some("connection".into()),
         bridge_osc_input: false,
+        legacy_keys: false,
         ..PaneConfig::new(SIZE)
     });
     let mut relay = Relay::new(None, ngterm_session::protocol::GridSize { cols: 20, rows: 4 }, None);
@@ -641,6 +644,7 @@ fn a_large_bridge_read_reply_uses_the_input_queue_and_reports_refusal() {
 fn expected_nonce_requires_a_matching_hello_before_requests_or_pastes_use_the_bridge() {
     let fixture = stream(PaneConfig {
         attach_bridge: Some("connection".into()),
+        legacy_keys: false,
         ..PaneConfig::new(SIZE)
     });
     for nonce in ["forged", "connection"] {
@@ -966,6 +970,7 @@ fn a_reply_the_full_input_queue_refuses_is_replaced_by_its_status() {
     let fixture = stream(PaneConfig {
         attach_bridge: Some("connection".into()),
         write_limit: 8,
+        legacy_keys: false,
         ..PaneConfig::new(SIZE)
     });
     fixture.feed.deliver(&envelope("connection", Message::Hello).encode());

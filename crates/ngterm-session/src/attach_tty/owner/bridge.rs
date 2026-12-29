@@ -22,6 +22,31 @@ impl Relay {
             RoleChannel::Title
         };
     }
+    /// Tells the viewer when the session's console host asks for win32-input-mode, and when it stops: the viewer then
+    /// sends its keys as records, which `InputParser::read_text_frames` reads.
+    pub fn read_key_records(&mut self, on: bool) {
+        self.viewer_records = on.then_some(false);
+    }
+    /// Announces a change of what the session asks for, where the output stands at ground. While a snapshot is due, the
+    /// filter does not know the session's mode, and the viewer keeps the last word, over a reattach too.
+    pub(super) fn bridge_key_records(&mut self, fx: &mut Effects) {
+        let (Some(nonce), Some(told)) = (&self.bridge_nonce, &mut self.viewer_records) else {
+            return;
+        };
+        let on = self.filter.key_records();
+        if self.role.snapshot_due || *told == on || !self.filter.can_inject() {
+            return;
+        }
+        *told = on;
+        fx.stdout.extend(
+            Envelope {
+                version: VERSION,
+                nonce: nonce.clone(),
+                message: Message::KeyRecords(on),
+            }
+            .encode(),
+        );
+    }
     pub(super) fn bridge_role(&mut self, report: String, fx: &mut Effects) {
         let Some(nonce) = self
             .bridge_nonce
@@ -47,7 +72,7 @@ impl Relay {
             return;
         }
         self.bridge_hello_sent = true;
-        for message in [Message::Hello, Message::ApcInput] {
+        for message in [Message::Hello, Message::ApcInput, Message::TextInput] {
             fx.stdout.extend(
                 Envelope {
                     version: VERSION,

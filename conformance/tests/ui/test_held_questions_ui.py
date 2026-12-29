@@ -4,7 +4,6 @@ question goes back to its agent, and the key does not reach the agent. The next 
 The host is a desktop whose screen is locked, as its login session says (`agterm_conformance.login_session`), so it
 holds the question. The key comes before the host sees that the user is back. Its keys file is the test's own."""
 
-import contextlib
 import sys
 import time
 from concurrent.futures import ThreadPoolExecutor, wait
@@ -17,6 +16,7 @@ from agterm_conformance.ported_ahead import ported_ahead
 from agterm_conformance.recording_program import RecordingProgram
 from agterm_conformance.remote_origin import RemoteOrigin, ssh_bound_request
 from agterm_conformance.wait import wait_until
+from agterm_conformance.x11_keyboard import dead_acute, held_down
 
 pytestmark = [
     pytest.mark.requires("phone-fixture", reason="upstream's release build reads the keys file of the account"),
@@ -71,24 +71,6 @@ class Pane:
 
     def wait_back(self, question: str) -> None:
         wait_until(lambda: self.state(question) == "cancelled")
-
-
-@contextlib.contextmanager
-def held_down(ui, key):
-    """`key` goes down at the start of the block and up at its end."""
-    from Xlib import X, XK, display
-    from Xlib.ext import xtest
-
-    keyboard = display.Display(ui.instance.ui.display)
-    code = keyboard.keysym_to_keycode(XK.string_to_keysym(key))
-    xtest.fake_input(keyboard, X.KeyPress, code)
-    keyboard.sync()
-    try:
-        yield
-    finally:
-        xtest.fake_input(keyboard, X.KeyRelease, code)
-        keyboard.sync()
-        keyboard.close()
 
 
 @pytest.fixture
@@ -177,20 +159,12 @@ def test_text_of_an_input_method_gives_the_question_back_and_reaches_the_agent_i
 @pytest.mark.since("0.46.0")
 @pytest.mark.covers("ask.agent", "ask.result", "behavior:pane.typing")
 def test_a_dead_key_gives_the_question_back_and_its_letter_reaches_the_agent_in_full(pane):
-    from Xlib import XK, display
-
-    XK.load_keysym_group("xkb")
-    keyboard = display.Display(pane.ui.instance.ui.display)
-    dead = XK.string_to_keysym("dead_acute")
-    code = keyboard.keysym_to_keycode(XK.string_to_keysym("F9"))
-    keyboard.change_keyboard_mapping(code, [(dead,) * 7])
-    keyboard.sync()
-    question = pane.ask()
-    with held_down(pane.ui, "dead_acute"):
-        pane.wait_back(question)
-    pane.ui.press("e")
-    assert pane.program.received_before_key("x") == "é".encode()
-    keyboard.close()
+    with dead_acute(pane.ui) as dead:
+        question = pane.ask()
+        with held_down(pane.ui, dead):
+            pane.wait_back(question)
+        pane.ui.press("e")
+        assert pane.program.received_before_key("x") == "é".encode()
 
 
 @pytest.mark.since("0.46.0")

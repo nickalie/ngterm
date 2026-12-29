@@ -313,6 +313,9 @@ pub struct Relay {
     bridge_nonce: Option<String>,
     /// Where role reports go besides the title ([`Relay::report_roles_in_bridge`]).
     role_channel: RoleChannel,
+    /// Whether the viewer sends key records, as it was told last; `None` when the client reads none
+    /// ([`Relay::read_key_records`]).
+    viewer_records: Option<bool>,
     bridge_hello_sent: bool,
     /// Viewer request ids remain unique across server handoffs, which restart server ids and epochs.
     bridge_next_id: u64,
@@ -349,6 +352,7 @@ impl Relay {
             reply_owner: false,
             bridge_nonce: None,
             role_channel: RoleChannel::Title,
+            viewer_records: None,
             bridge_hello_sent: false,
             bridge_next_id: 1,
             bridge_pending: None,
@@ -470,6 +474,7 @@ impl Relay {
         self.bridge_hello(fx);
         let bytes = self.program_decoder.feed(bytes);
         self.filtered_bytes(&bytes, fx);
+        self.bridge_key_records(fx);
     }
 
     fn filtered_bytes(&mut self, bytes: &[u8], fx: &mut Effects) {
@@ -507,12 +512,15 @@ impl Relay {
     /// A snapshot starts: a role that comes now waits for its end.
     pub fn snapshot_begin(&mut self) {
         self.role.snapshot_due = true;
+        self.filter.forget_key_records();
         self.unqueued();
     }
 
     /// The snapshot ended: the outer terminal has the session's state, and the role that waited is written.
     pub fn snapshot_end(&mut self, now: Instant, fx: &mut Effects) {
         self.role.snapshot_due = false;
+        // ahead of the role: a viewer that leads sends keys from the report on
+        self.bridge_key_records(fx);
         self.role_due(now, fx);
     }
 

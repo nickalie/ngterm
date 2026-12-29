@@ -40,8 +40,8 @@ fn negotiation_is_immediate_and_requests_preserve_consent_without_the_native_ali
         .collect();
     assert_eq!(
         messages,
-        [Message::Hello, Message::ApcInput],
-        "the Hello says APC envelopes are read"
+        [Message::Hello, Message::ApcInput, Message::TextInput],
+        "the Hello says which envelopes are read"
     );
     fx = Effects::default();
     let expected = request(1).request;
@@ -454,4 +454,134 @@ fn a_client_in_a_posix_terminal_sends_its_role_as_the_title_only_after_the_snaps
         role_written(false),
         [SNAPSHOT, b"\x1b]2;ngterm-live-role;n1:leader:5\x1b\\"].concat()
     );
+}
+
+/// What the viewer is told of key records while the session's console host writes each of `outputs`.
+fn announcements(windows: bool, bridge: bool, outputs: &[&[u8]]) -> Vec<Vec<bool>> {
+    let mut relay = Relay::new(None, GridSize { cols: 80, rows: 24 }, None);
+    relay.enable_bridge(bridge.then(|| "connection".into()));
+    relay.read_key_records(windows);
+    let mut decoder = ngterm_core::attach_bridge::Decoder::default();
+    let mut told = |stdout: &[u8]| {
+        decoder
+            .feed(stdout)
+            .into_iter()
+            .filter_map(|part| match part {
+                ngterm_core::attach_bridge::Part::Envelope(envelope) => match envelope.message {
+                    Message::KeyRecords(on) => Some(on),
+                    _ => None,
+                },
+                ngterm_core::attach_bridge::Part::Bytes(bytes) => {
+                    assert!(!bytes.windows(4).any(|part| part == b"9001"), "{bytes:?}");
+                    None
+                }
+            })
+            .collect::<Vec<_>>()
+    };
+    let mut fx = Effects::default();
+    relay.start(true, Instant::now(), &mut fx);
+    relay.snapshot_end(Instant::now(), &mut fx);
+    assert!(told(&fx.stdout).is_empty(), "the session did not ask yet");
+    outputs
+        .iter()
+        .map(|output| {
+            let mut fx = Effects::default();
+            relay.output(output, &mut fx);
+            told(&fx.stdout)
+        })
+        .collect()
+}
+
+#[test]
+fn a_client_on_windows_tells_the_viewer_once_when_the_console_host_asks_for_key_records() {
+    let outputs = [
+        b"\x1b[?9001h\x1b[?1004h".as_slice(),
+        b"\x1b[?9001hprompt",
+        b"\x1b[?25;9001l",
+        b"text",
+    ];
+    assert_eq!(
+        announcements(true, true, &outputs),
+        [vec![true], vec![], vec![false], vec![]]
+    );
+    let none = vec![Vec::<bool>::new(); outputs.len()];
+    assert_eq!(announcements(false, true, &outputs), none, "a client on another system");
+    assert_eq!(announcements(true, false, &outputs), none, "the plain attach");
+}
+
+/// The messages that the viewer gets while a snapshot starts, gives `snapshot` and ends; `reset`: it is the first one of
+/// a new connection.
+fn told_by_snapshot(relay: &mut Relay, reset: bool, snapshot: &[u8]) -> [Vec<Message>; 3] {
+    let mut decoder = ngterm_core::attach_bridge::Decoder::default();
+    let mut messages = |fx: &Effects| {
+        decoder
+            .feed(&fx.stdout)
+            .into_iter()
+            .filter_map(|part| match part {
+                ngterm_core::attach_bridge::Part::Envelope(envelope) => Some(envelope.message),
+                ngterm_core::attach_bridge::Part::Bytes(_) => None,
+            })
+            .collect::<Vec<_>>()
+    };
+    let [mut begin, mut chunk, mut end] = [Effects::default(), Effects::default(), Effects::default()];
+    relay.snapshot_begin();
+    if reset {
+        relay.output(crate::server::snapshot::RESYNC_RESET, &mut begin);
+    }
+    relay.output(snapshot, &mut chunk);
+    relay.snapshot_end(Instant::now(), &mut end);
+    [&begin, &chunk, &end].map(&mut messages)
+}
+
+#[test]
+fn a_viewer_keeps_its_key_records_over_a_snapshot_until_its_end_says_otherwise() {
+    let mut relay = relay();
+    relay.read_key_records(true);
+    let (asks, silent) = (b"\x1b[?9001hprompt".as_slice(), b"prompt".as_slice());
+    let (hello, none) = (vec![Message::Hello, Message::ApcInput, Message::TextInput], Vec::new());
+    let (on, off) = (vec![Message::KeyRecords(true)], vec![Message::KeyRecords(false)]);
+    for (connection, snapshot, word) in [
+        ("the first one", asks, &on),
+        ("the session still asks", asks, &none),
+        ("the session asks no more", silent, &off),
+        ("the session asks again", asks, &on),
+    ] {
+        assert_eq!(
+            told_by_snapshot(&mut relay, true, snapshot),
+            [hello.clone(), none.clone(), word.clone()],
+            "{connection}"
+        );
+        relay.reattached();
+    }
+    told_by_snapshot(&mut relay, true, asks);
+    for (snapshot, word) in [(asks, &none), (silent, &off)] {
+        let told = told_by_snapshot(&mut relay, false, snapshot);
+        assert_eq!(told, [none.clone(), none.clone(), word.clone()], "a resync");
+    }
+}
+
+#[test]
+fn the_word_on_key_records_waits_for_the_end_of_the_programs_sequence() {
+    let outputs = [b"\x1b[?9001h\x1b]0;ti".as_slice(), b"tle\x07"];
+    assert_eq!(announcements(true, true, &outputs), [vec![], vec![true]]);
+}
+
+#[test]
+fn a_viewer_that_attaches_to_a_running_session_is_told_from_its_snapshot() {
+    for (output, asks) in [
+        (b"\x1b[?9001h\x1b[?1004hprompt".as_slice(), true),
+        (b"\x1b[?9001hprompt\x1b[?9001l", false),
+        (b"prompt", false),
+    ] {
+        let mut session = ngterm_ghostty_vt::Terminal::new(80, 24).unwrap();
+        session
+            .set_continuation_limit(crate::server::snapshot::CONTINUATION_LIMIT)
+            .unwrap();
+        session.vt_write(output);
+        let snapshot = crate::server::snapshot::capture(&mut session, crate::server::snapshot::Kind::Attach).unwrap();
+        let mut relay = relay();
+        relay.read_key_records(true);
+        let [_, _, end] = told_by_snapshot(&mut relay, false, &snapshot);
+        assert_eq!(end == [Message::KeyRecords(true)], asks, "{output:?}");
+    }
 }
