@@ -33,7 +33,7 @@ internal object CatalogDriving {
         awaitText(text(R.string.nav_machines))
         compose.onAllNodesWithText(text(R.string.nav_machines))[0].performClick()
         awaitText(MACHINE)
-        compose.onNodeWithText(MACHINE).performClick()
+        compose.openMachineCard(MACHINE)
     }
 
     /**

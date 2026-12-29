@@ -141,7 +141,7 @@ class AgtermPeerE2eTest {
         screenshot("cards")
 
         // its sessions screen: the badge, whose tap and long press show what agterm lacks
-        compose.onNodeWithText(MACHINE).performClick()
+        compose.openMachineCard(MACHINE)
         awaitText(SESSION)
         showsTheNoteOnTapAndLongPress("agterm machine's sessions screen", heading = MACHINE)
 

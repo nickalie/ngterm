@@ -144,7 +144,7 @@ class AppLogsChatE2eTest {
     }
 
     private fun openANewSession() {
-        compose.onNodeWithText(MACHINE).performClick()
+        compose.openMachineCard(MACHINE)
         awaitText(text(R.string.machine_sessions_new))
         compose.onAllNodesWithText(text(R.string.machine_sessions_new))[0].performTouchInput { longClick() }
         awaitText(text(R.string.new_session_create))

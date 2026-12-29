@@ -139,7 +139,7 @@ class AppLogsE2eTest {
         awaitText(text(R.string.hostkey_trust))
         compose.onNodeWithText(text(R.string.hostkey_trust)).performClick()
         awaitText(MACHINE)
-        compose.onNodeWithText(MACHINE).performClick()
+        compose.openMachineCard(MACHINE)
         awaitText(text(R.string.machine_sessions_new))
     }
 

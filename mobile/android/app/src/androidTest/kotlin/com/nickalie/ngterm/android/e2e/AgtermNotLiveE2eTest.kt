@@ -84,7 +84,7 @@ class AgtermNotLiveE2eTest {
     fun anAgtermOutsideLiveSessionsModeSaysWhyItListsNothing() {
         signIn()
         addMachine(MACHINE, arguments.getString(OFF_PORT).orEmpty())
-        compose.onNodeWithText(MACHINE).performClick()
+        compose.openMachineCard(MACHINE)
 
         awaitText(text(R.string.machine_sessions_empty_title, MACHINE))
         awaitText(HINT)
