@@ -434,7 +434,7 @@ fn source_code(size: usize) -> TestResult<String> {
     Ok(line.take(size).collect())
 }
 
-/// ssh in a console passes only 1600 to 3500 characters each second: 200 KB of source code took 50 s and more as base64.
+/// ssh in a console is slow (docs/development.md): 200 KB took 50 s and more before the envelope was compressed.
 #[test]
 fn a_large_paste_of_source_code_passes_ssh_in_a_console_in_time() -> TestResult {
     let pasted = source_code(200 * 1024)?;
