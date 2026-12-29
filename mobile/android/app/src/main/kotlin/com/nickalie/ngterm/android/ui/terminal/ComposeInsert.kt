@@ -50,6 +50,9 @@ internal class ComposeInsert(
     var confirming by mutableStateOf(false)
         private set
 
+    /** The one line for the user: a refused edit first, as it is news, then what [block]s the draft now. */
+    fun note(block: ComposeBlock?): ComposeBlock? = refusal.takeIf { it == ComposeBlock.TooLong } ?: block ?: refusal
+
     fun write(text: String) {
         refusal = if (drafts.write(pane, text)) null else ComposeBlock.TooLong
     }
