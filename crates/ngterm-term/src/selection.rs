@@ -76,6 +76,14 @@ pub struct SelectionRange {
     pub rectangle: bool,
 }
 
+impl SelectionRange {
+    /// Whether `end` comes before `start` in the text.
+    #[must_use]
+    pub fn is_backward(&self) -> bool {
+        (self.end.y, self.end.x) < (self.start.y, self.start.x)
+    }
+}
+
 /// How [`Pane::selection_text`] lays the text out.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Hash)]
 pub enum SelectionText {
