@@ -68,19 +68,16 @@ impl TerminalView {
     ) {
         window.set_cursor_style(self.pointer_style(), hitbox);
         keyboard::painted_in(self.shared.key(), window.window_handle());
-        if self.focus.is_focused(window) {
+        let focused = self.focus.is_focused(window);
+        if focused {
             window.handle_input(&self.focus, ElementInputHandler::new(bounds, view.clone()), cx);
         }
         let target = view.downgrade();
         let over = hitbox.clone();
         window.on_mouse_event(move |event: &MouseDownEvent, phase, window, cx| {
-            if !over.is_hovered(window) {
-                return;
+            if phase == DispatchPhase::Bubble && over.is_hovered(window) {
+                let _ = target.update(cx, |view, cx| view.mouse_down(event, bounds, focused, window, cx));
             }
-            let _ = target.update(cx, |view, cx| match phase {
-                DispatchPhase::Capture => view.before_press(event, window),
-                DispatchPhase::Bubble => view.mouse_down(event, bounds, window, cx),
-            });
         });
         let target = view.downgrade();
         window.on_mouse_event(move |event: &MouseUpEvent, phase, _, cx| {
@@ -143,7 +140,7 @@ pub(super) struct PointerState {
     wheel: (f64, f64),
     /// When the left button last went down for a selection.
     last_click: Option<Instant>,
-    /// This view had the keyboard before the last press of the left button.
+    /// The view had the keyboard when the left button last went down.
     had_focus: bool,
     /// `focus-follows-mouse` asked for focus since the pointer entered or the focus changed.
     focus_asked: bool,
@@ -360,17 +357,12 @@ impl TerminalView {
         }
     }
 
-    /// A menu that the press closes gives the keyboard back later in the capture phase, thus the focus is read here.
-    fn before_press(&mut self, event: &MouseDownEvent, window: &Window) {
-        if event.button == MouseButton::Left {
-            self.pointer.had_focus = self.focus.is_focused(window);
-        }
-    }
-
+    /// `had_focus`: in the last frame. At the press, a menu that it closes may have given the keyboard back already.
     pub(super) fn mouse_down(
         &mut self,
         event: &MouseDownEvent,
         bounds: Bounds<Pixels>,
+        had_focus: bool,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
@@ -379,6 +371,7 @@ impl TerminalView {
         };
         // only the left button moves focus; right and middle act without it (upstream)
         if index == 0 {
+            self.pointer.had_focus = had_focus;
             window.focus(&self.focus, cx);
         }
         let position = self.surface_position(event.position, bounds);
@@ -600,8 +593,7 @@ impl TerminalView {
         if released.is_ok_and(|gesture| gesture.dragged) || self.open_link_at(pane, (x, y), cx) {
             return;
         }
-        // read-only: nothing goes to the program. Ghostty's frontends drop a click for the focus whole, here it only
-        // leaves the shell's cursor
+        // Ghostty's frontends drop the whole click that gives a terminal the keyboard; here only this part of it
         if self.shared.config().click_to_move
             && !self.shared.is_readonly()
             && self.pointer.had_focus
