@@ -191,7 +191,7 @@ fn end(shared: &Shared, ticket: Option<u64>, reason: Option<String>) {
 }
 
 /// Ends a paste that inserted nothing: `session.paste` replies with the reason, a user's paste shows it over the row.
-fn refuse(shared: &Shared, ticket: Option<u64>, reason: String, cx: &mut Context<Terminal>) {
+pub(super) fn refuse(shared: &Shared, ticket: Option<u64>, reason: String, cx: &mut Context<Terminal>) {
     if ticket.is_some() {
         end(shared, ticket, Some(reason));
     } else {
@@ -250,8 +250,10 @@ pub(super) fn paste(shared: &Shared, offer: &PasteOffer, drop: bool, ticket: Opt
                 refuse(shared, ticket, NOT_REALIZED.to_owned(), cx);
                 return;
             };
-            insert(shared, &pane, &text, source);
-            end(shared, ticket, None);
+            match insert(shared, &pane, &text, source, ClipboardLocation::Standard) {
+                Some(reason) => refuse(shared, ticket, reason, cx),
+                None => end(shared, ticket, None),
+            }
         }
         PasteRoute::StageHere | PasteRoute::SendToOrigin => copy(shared, offer.clone(), host, ticket, cx),
     }
@@ -268,17 +270,25 @@ pub(super) fn paste_text(shared: &Shared, text: &str) -> Result<(), String> {
         return Err(reason);
     }
     // libghostty drops a read-only terminal's paste without a word
-    if !shared.is_readonly() {
-        insert(shared, &pane, text, PasteSource::Text);
+    if shared.is_readonly() {
+        return Ok(());
     }
-    Ok(())
+    insert(shared, &pane, text, PasteSource::Text, ClipboardLocation::Standard).map_or(Ok(()), Err)
 }
 
-/// Inserts `text` as a confirmed paste, as upstream and the GTK build complete libghostty's unsafe-paste confirmation.
-fn insert(shared: &Shared, pane: &ngterm_term::Pane, text: &str, source: PasteSource) {
-    if let Err(error) = pane.paste(text, source, ClipboardLocation::Standard, true) {
-        tracing::warn!(target: "ngterm::surface", key = shared.key, %error, "paste failed");
-    }
+/// Inserts `text` as a confirmed paste, as upstream and the GTK build complete libghostty's unsafe-paste confirmation;
+/// the reason the pane took none of it.
+pub(super) fn insert(
+    shared: &Shared,
+    pane: &ngterm_term::Pane,
+    text: &str,
+    source: PasteSource,
+    location: ClipboardLocation,
+) -> Option<String> {
+    use ngterm_term::PaneError;
+    let error = pane.paste(text, source, location, true).err()?;
+    tracing::warn!(target: "ngterm::surface", key = shared.key, %error, "paste failed");
+    matches!(error, PaneError::OlderOrigin | PaneError::Backpressure).then(|| error.to_string())
 }
 
 /// Copies `offer` to where the pane's program runs (`host`, else here), then inserts the path text.
@@ -356,8 +366,7 @@ fn finish(
     if shared.lead_covered() {
         return Some(COVERED.to_owned());
     }
-    insert(shared, &current, &text, PasteSource::Text);
-    None
+    insert(shared, &current, &text, PasteSource::Text, ClipboardLocation::Standard)
 }
 
 #[cfg(test)]

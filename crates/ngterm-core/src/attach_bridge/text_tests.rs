@@ -15,11 +15,15 @@ fn read(reads: &[&[u8]]) -> (String, usize) {
         while let Some(at) = channel.find(&held, usize::MAX) {
             out.extend(held.drain(..at));
             match channel.scan(&held) {
-                Scan::Frame(Kind::Key, payload, length) => {
+                Scan::Frame(_, payload, length) => {
                     out.extend(format!("<{payload}>").into_bytes());
                     held.drain(..length);
                 }
                 Scan::Broken(length) => drop(held.drain(..length)),
+                Scan::Envelope(length) => {
+                    out.extend(b"<envelope>");
+                    held.drain(..length);
+                }
                 Scan::Cut(past) => {
                     held.drain(past);
                     break;
@@ -92,4 +96,14 @@ fn a_frame_of_an_unknown_kind_is_dropped() {
     chars[9] = '\u{FDD9}';
     let unknown: String = chars.into_iter().collect();
     assert_eq!(read(&[format!("a{unknown}b").as_bytes()]), ("ab".to_owned(), 0));
+}
+
+#[test]
+fn the_start_of_an_envelope_is_found_wherever_the_input_is_cut() {
+    let sent = channel().envelope(b"{}");
+    let start = sent.len() - 3 * UNIT;
+    for cut in 0..=start {
+        let (text, held) = read(&[b"a", &sent[..cut], &sent[cut..start], b"b"]);
+        assert_eq!((text.as_str(), held), ("a<envelope>b", 0), "cut at {cut}");
+    }
 }

@@ -135,7 +135,7 @@ jobs:
           if [[ "$(uname -s)" == Darwin ]]; then ulimit -n 8192; fi
           # shellcheck disable=SC2086 # PACKAGES is a list of cargo arguments, split on purpose
           cargo test --locked $PACKAGES --all-features
-      # The keys and the text of a viewer through a real sshd, with ssh in a console and with piped ssh
+      # The keys, the text and the pastes of a viewer through a real sshd, with ssh in a console and with piped ssh
       - name: a viewer of a Windows origin through sshd
         if: runner.os == 'Windows'
         run: |

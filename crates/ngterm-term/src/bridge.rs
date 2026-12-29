@@ -1,12 +1,15 @@
 //! The private attach bridge, enabled only on designated viewer panes.
 use crate::pane::{OpenRequest, Pane, Worker};
 use crate::{ClipboardAnswer, ClipboardLocation, ClipboardReadRequest, PaneEvent, ReadScope};
+use framing::{Framed, Framing};
 use ngterm_core::attach_bridge::{Envelope, Message, VERSION, text::TextChannel};
 use ngterm_core::clipboard_wire as wire;
 use ngterm_core::live::lead::LeadNotice;
 use std::collections::VecDeque;
 use std::time::{Duration, Instant};
 use wire::{DelegatedReply, DelegatedRequest};
+
+mod framing;
 
 pub(crate) fn delegated_event(id: u64, request: &DelegatedRequest) -> PaneEvent {
     let location = |selection: &str| match selection {
@@ -141,10 +144,7 @@ pub(crate) struct Peer {
     pub nonce: Option<String>,
     pub(crate) pastes: VecDeque<(String, Vec<crate::ClipboardContent>, Instant)>,
     pub(crate) next_id: u64,
-    /// [`crate::PaneConfig::bridge_osc_input`].
-    pub(crate) osc_input: bool,
-    /// The origin reads envelopes framed as an APC ([`Message::ApcInput`]), which a pseudoconsole passes.
-    pub(crate) apc_input: bool,
+    framing: Framing,
     /// [`crate::PaneStats::bridged_pastes`].
     pub(crate) sent_pastes: u64,
 }
@@ -160,13 +160,13 @@ impl Peer {
     pub(crate) fn expecting(config: &crate::PaneConfig) -> Self {
         Self {
             expected_nonce: config.attach_bridge.clone(),
-            osc_input: config.bridge_osc_input,
+            framing: Framing::new(config),
             ..Self::default()
         }
     }
 
-    /// Takes the connection's handshake (its Hello, then whether the origin reads APC envelopes); whether the envelope
-    /// is another message of the connection.
+    /// Takes the connection's handshake (its Hello, then what envelopes the origin reads); whether the envelope is
+    /// another message of the connection.
     fn handshake(&mut self, nonce: &str, message: &Message) -> bool {
         if self.expected_nonce.as_deref() != Some(nonce) {
             return false;
@@ -175,24 +175,11 @@ impl Peer {
             Message::Hello => {
                 self.pastes.clear();
                 self.nonce = Some(nonce.to_owned());
-                self.apc_input = false;
+                self.framing.forget();
                 false
             }
             _ if self.nonce.as_deref() != Some(nonce) => false,
-            Message::ApcInput => {
-                self.apc_input = true;
-                false
-            }
-            _ => true,
-        }
-    }
-
-    /// An envelope as the origin's input reads it: an APC when the origin takes one, else the OSC.
-    fn encode(apc_input: bool, envelope: &Envelope) -> Vec<u8> {
-        if apc_input {
-            envelope.encode_apc()
-        } else {
-            envelope.encode()
+            _ => !self.framing.learn(message),
         }
     }
 
@@ -208,9 +195,12 @@ impl Peer {
             allow_unsafe,
             lazy,
         } = options;
-        let Some(nonce) = self.nonce.clone().filter(|_| self.apc_input || self.osc_input) else {
+        let Some(nonce) = self.nonce.clone() else {
             return Ok(false);
         };
+        if !self.framing.envelopes() {
+            return self.framing.plain_paste(contents);
+        }
         self.next_id += 1;
         let id = self.next_id.to_string();
         let bridge = if lazy && !text_source {
@@ -242,10 +232,11 @@ impl Peer {
                 allow_unsafe,
             }),
         };
-        let bytes = Self::encode(self.apc_input, &envelope);
-        if bytes.len() > ngterm_core::attach_bridge::LIMIT {
-            return Err(crate::PaneError::Backpressure);
-        }
+        let bytes = match self.framing.framed(&envelope) {
+            Framed::Bytes(bytes) => bytes,
+            Framed::TooLong => return Err(crate::PaneError::Backpressure),
+            Framed::Unsafe => return self.framing.plain_paste(contents),
+        };
         pane.write(&bytes)?;
         self.sent_pastes += 1;
         if lazy && !text_source {
@@ -312,7 +303,6 @@ impl Worker {
         if !peer.handshake(&envelope.nonce, &envelope.message) {
             return true;
         }
-        let apc_input = peer.apc_input;
         let (id, epoch, request) = match envelope.message {
             Message::Request { id, epoch, request } => (id, epoch, request),
             Message::Role(report) => {
@@ -353,18 +343,26 @@ impl Worker {
             };
             answer_reply(answer)
         };
+        self.send_reply(envelope.nonce, (id, epoch), &request, reply);
+        true
+    }
+
+    /// Sends `reply` to `request`, or the reason that it cannot go.
+    fn send_reply(&self, nonce: String, (id, epoch): (u64, u64), request: &DelegatedRequest, reply: DelegatedReply) {
         let mut envelope = Envelope {
             version: VERSION,
-            nonce: envelope.nonce,
+            nonce,
             message: Message::Reply { id, epoch, reply },
         };
-        let bytes = Peer::encode(apc_input, &envelope);
-        let status = if bytes.len() > ngterm_core::attach_bridge::LIMIT {
-            Some(wire::ClipboardStatus::InvalidData)
-        } else if self.shared.bridge_input(&bytes).is_err() {
-            Some(wire::ClipboardStatus::Busy)
-        } else {
-            None
+        let framed = |envelope: &Envelope| crate::pane::lock(&self.shared.bridge).framing.framed(envelope);
+        let status = match framed(&envelope) {
+            Framed::TooLong => Some(wire::ClipboardStatus::InvalidData),
+            Framed::Unsafe => {
+                tracing::warn!("the clipboard reply is too long for an older origin");
+                Some(wire::ClipboardStatus::IoError)
+            }
+            Framed::Bytes(bytes) if self.shared.bridge_input(&bytes).is_err() => Some(wire::ClipboardStatus::Busy),
+            Framed::Bytes(_) => None,
         };
         if let Some(status) = status {
             let reply = match request {
@@ -381,8 +379,9 @@ impl Worker {
                 },
             };
             envelope.message = Message::Reply { id, epoch, reply };
-            self.shared.push_reply(&Peer::encode(apc_input, &envelope));
+            if let Framed::Bytes(bytes) = framed(&envelope) {
+                self.shared.push_reply(&bytes);
+            }
         }
-        true
     }
 }

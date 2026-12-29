@@ -126,6 +126,9 @@ pub struct PaneConfig {
     /// ([`vt::KeyEncoder::set_legacy_only`]): on by default on Windows, whose pseudoconsole drops them. A key is then
     /// legacy unless [`PaneConfig::win32_input`] sends it as a record.
     pub legacy_keys: bool,
+    /// The program is the attach client of an origin on Windows. An older client there loses each typed or pasted
+    /// character that no key of its keyboard layout types, unless it comes in an envelope.
+    pub windows_origin: bool,
     /// The keys of a Windows keyboard go as win32-input-mode records while the program's side asks for them (mode
     /// 9001), as Windows' pseudoconsole does: on by default there. A program that reads key records then gets the key
     /// itself, with its modifiers and its release. Text, pastes and [`Pane::send`] stay plain bytes, and so does a key
@@ -141,8 +144,9 @@ pub struct PaneConfig {
     pub native_win32_keys: bool,
     /// The pane's input carries an OSC to its program, so a viewer's attach bridge ([`PaneConfig::attach_bridge`]) may
     /// frame its envelopes to the origin as one. Off by default on Windows, whose pseudoconsole drops every OSC from its
-    /// input. The bridge frames them as an APC once the origin says it reads one; without both, a paste goes as the
-    /// plain paste bytes a local program gets.
+    /// input. The bridge frames them as an APC once the origin says it reads one, or as text where a console host is on
+    /// the way ([`PaneConfig::legacy_keys`]) and the origin reads that; without any of them, a paste goes as the plain
+    /// paste bytes a local program gets.
     pub bridge_osc_input: bool,
     /// Input held until the program reads a bracketed paste: a launch's input for a shell's line editor.
     pub held_input: Option<HeldInput>,
@@ -197,6 +201,7 @@ impl PaneConfig {
             grapheme_clusters: true,
             color_scheme: ColorScheme::default(),
             legacy_keys: cfg!(windows),
+            windows_origin: false,
             win32_input: cfg!(windows),
             native_win32_keys: cfg!(windows),
             bridge_osc_input: !cfg!(windows),
@@ -222,6 +227,7 @@ impl std::fmt::Debug for PaneConfig {
             .field("grapheme_clusters", &self.grapheme_clusters)
             .field("color_scheme", &self.color_scheme)
             .field("legacy_keys", &self.legacy_keys)
+            .field("windows_origin", &self.windows_origin)
             .field("win32_input", &self.win32_input)
             .field("native_win32_keys", &self.native_win32_keys)
             .field("bridge_osc_input", &self.bridge_osc_input)

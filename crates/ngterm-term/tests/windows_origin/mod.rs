@@ -8,6 +8,9 @@ use ngterm_term::KeyInput;
 
 /// The variable that has the ssh command line to this machine, its words separated by `|`.
 const SSH: &str = "NGTERM_TEST_SSH";
+/// The variable that names an `ngterm-session` of a version from 0.2.11 to 0.2.18, whose attach client reads envelopes
+/// as an APC but not as text.
+const APC_CLIENT: &str = "NGTERM_TEST_APC_CLIENT";
 /// The character that ends what a test sends; no `~`, which ssh holds after a line end.
 const END: char = '#';
 
@@ -49,12 +52,19 @@ struct Viewer {
 
 impl Viewer {
     fn new(way: Way) -> TestResult<Self> {
+        Self::after(way, None, "")
+    }
+
+    /// A viewer whose shell runs `before` in the line that starts the program, and whose attach client is `client`, if
+    /// not this build's.
+    fn after(way: Way, client: Option<&Path>, before: &str) -> TestResult<Self> {
         let live = Live::new()?;
         let lead = LeadAttachment::new(true);
         let configuration = live.configuration_with(Some(lead.clone()))?;
         let mut config = PaneConfig::new(SIZE);
         // as the frontends set them for an attach to a Windows origin
         config.legacy_keys = true;
+        config.windows_origin = true;
         config.attach_bridge = Some(lead.nonce.clone());
         config.native_win32_keys = false;
         config.bridge_osc_input = way == Way::PipedSsh;
@@ -63,29 +73,42 @@ impl Viewer {
             ngterm_core::attach_bridge::VARIABLE,
             ngterm_core::attach_bridge::variable(&lead.nonce),
         );
-        let argv = way.command(&attach_file(&live, &configuration, "attach-bridge", Some(bridge))?);
+        let client = client.unwrap_or(&live.runtime.executable);
+        let argv = way.command(&attach_file(
+            &live,
+            client,
+            &configuration,
+            "attach-bridge",
+            Some(bridge),
+        )?);
         let pane = if way == Way::PipedSsh {
             piped(&argv, &config)?
         } else {
             in_a_console(&live, &argv, &config)?
         };
-        Self::on(live, pane)
+        Self::on(live, pane, before)
     }
 
     /// `ngterm-session attach` in a console, without a viewer's bridge.
     fn plain() -> TestResult<Self> {
         let live = Live::new()?;
         let configuration = live.configuration()?;
-        let argv = Way::NoSsh.command(&attach_file(&live, &configuration, "attach", None)?);
+        let argv = Way::NoSsh.command(&attach_file(
+            &live,
+            &live.runtime.executable,
+            &configuration,
+            "attach",
+            None,
+        )?);
         let pane = in_a_console(&live, &argv, &PaneConfig::new(SIZE))?;
-        Self::on(live, pane)
+        Self::on(live, pane, "")
     }
 
-    fn on(live: Live, pane: Pane) -> TestResult<Self> {
+    fn on(live: Live, pane: Pane, before: &str) -> TestResult<Self> {
         wait_frame(&pane, prompt_painted);
         let log = live.home.path().join("keys");
         let program = format!(
-            "$env:{}='{}'; $env:{}='0'; & '{}' --ignored --exact {} --nocapture\r",
+            "{before}$env:{}='{}'; $env:{}='0'; & '{}' --ignored --exact {} --nocapture\r",
             key_log::LOG,
             log.display(),
             key_log::MODE,
@@ -156,6 +179,7 @@ fn each_way(case: impl Fn(Way) -> TestResult + Sync) {
 /// A command file that runs the attach client `command` for `configuration`, as ssh carries no environment.
 fn attach_file(
     live: &Live,
+    client: &Path,
     configuration: &Configuration,
     command: &str,
     variable: Option<(&str, String)>,
@@ -170,11 +194,7 @@ fn attach_file(
     );
     lines.push(format!("set \"HOME={}\"", live.home.path().display()));
     lines.extend(variable.map(|(key, value)| format!("set \"{key}={value}\"")));
-    let words = [
-        live.runtime.executable.display().to_string(),
-        command.to_owned(),
-        attach.session,
-    ];
+    let words = [client.display().to_string(), command.to_owned(), attach.session];
     let quoted: Vec<String> = words
         .iter()
         .chain(&attach.argv)
@@ -302,4 +322,129 @@ fn the_keys_of_a_viewer_keep_their_modifiers_and_their_place_in_the_text() {
         }
         Ok(())
     });
+}
+
+/// At most `size` bytes of numbers, each with `word`, so that a lost part shows its place.
+fn numbered(size: usize, word: &str) -> String {
+    let mut text = String::new();
+    for number in 0.. {
+        let next = format!("{number:07} {word} ");
+        if text.len() + next.len() > size {
+            break;
+        }
+        text.push_str(&next);
+    }
+    text
+}
+
+fn paste(pane: &Pane, text: &str) -> Result<ngterm_term::Paste, ngterm_term::PaneError> {
+    let location = ngterm_term::ClipboardLocation::Standard;
+    pane.paste(text, ngterm_term::PasteSource::Clipboard, location, false)
+}
+
+fn older_client() -> Option<std::path::PathBuf> {
+    std::env::var_os(APC_CLIENT).map(Into::into)
+}
+
+/// Runs only with an older attach client ([`APC_CLIENT`]).
+#[test]
+fn a_paste_reaches_an_older_origin_whole_or_is_refused() {
+    let Some(older) = older_client() else {
+        return;
+    };
+    each_way(|way| {
+        let viewer = Viewer::after(way, Some(&older), "")?;
+        for (size, word) in [
+            (300, "\u{1F600}"),
+            (5 * 1024, "\u{E9}\u{65E5}"),
+            (20 * 1024, "\u{416};"),
+        ] {
+            let pasted = numbered(size, word);
+            let got = viewer.text_of(|pane| {
+                assert_eq!(paste(pane, &pasted), Ok(ngterm_term::Paste::Written));
+                Ok(())
+            })?;
+            assert!(got == pasted, "{way:?}, {size} bytes: {} came", got.len());
+        }
+        let symbols = numbered(5 * 1024, "\u{1F600}");
+        let got = viewer.text_of(|pane| {
+            assert_eq!(paste(pane, &symbols), Err(ngterm_term::PaneError::OlderOrigin));
+            Ok(())
+        })?;
+        assert_eq!(got, "", "{way:?}");
+        Ok(())
+    });
+}
+
+#[test]
+fn a_paste_of_a_viewer_reaches_the_program_whole_and_the_next_key_after_it() {
+    each_way(|way| {
+        let viewer = Viewer::new(way)?;
+        // ssh in a console passes only 1600 to 3500 characters each second
+        let largest = if way == Way::SshInAConsole {
+            20 * 1024
+        } else {
+            200 * 1024
+        };
+        for size in [1024, 5 * 1024, largest] {
+            let pasted = numbered(size, "\u{E9}\u{1F600}");
+            let start = Instant::now();
+            let got = viewer.text_of(|pane| {
+                assert_eq!(paste(pane, &pasted), Ok(ngterm_term::Paste::Written));
+                Ok(())
+            })?;
+            println!("{way:?}: a paste of {size} bytes in {} ms", start.elapsed().as_millis());
+            let same = got
+                .chars()
+                .zip(pasted.chars())
+                .take_while(|(got, sent)| got == sent)
+                .count();
+            let lengths = (got.chars().count(), pasted.chars().count());
+            assert!(
+                got == pasted,
+                "{way:?}, {size} bytes: {lengths:?}, the same up to {same}"
+            );
+        }
+        assert_eq!(viewer.pane.stats().bridged_pastes, 3, "{way:?}");
+        Ok(())
+    });
+}
+
+#[test]
+fn no_part_of_a_large_clipboard_reply_of_a_viewer_is_typed_and_the_next_request_is_answered() {
+    each_way(|way| large_reply(way, None));
+    if let Some(older) = older_client() {
+        each_way(|way| large_reply(way, Some(&older)));
+    }
+}
+
+fn large_reply(way: Way, client: Option<&Path>) -> TestResult {
+    // the shell asks for the clipboard's text/plain, then for a write; its console host passes no read of OSC 52
+    let ask = |request: &str| format!("[Console]::Write([char]27 + ']{request}' + [char]27 + '\\')");
+    let read = ask("5522;type=read;dGV4dC9wbGFpbg==");
+    let viewer = Viewer::after(way, client, &format!("{read}; {}; ", ask("52;c;Zmlyc3Q=")))?;
+    let events = wait_events(&viewer.pane, |events| {
+        events.iter().any(|event| matches!(event, PaneEvent::ClipboardRead(_)))
+    });
+    let id = events.iter().find_map(|event| match event {
+        PaneEvent::ClipboardRead(read) => Some(read.id),
+        _ => None,
+    });
+    let size = if way == Way::SshInAConsole {
+        5 * 1024
+    } else {
+        200 * 1024
+    };
+    let answer = ngterm_term::ClipboardAnswer::Text(Some("clip".repeat(size / 4)));
+    let start = Instant::now();
+    viewer.pane.answer_clipboard_read(id.ok_or("no read")?, answer);
+    // the origin asks for the write once it has the reply to the read, else after its wait of 30 s
+    assert_eq!(written_text(&next_write(&viewer.pane)), "first");
+    let took = start.elapsed();
+    println!("{way:?}: a reply of {size} bytes in {} ms", took.as_millis());
+    assert!(took < Duration::from_secs(20), "{way:?}: {took:?}");
+    let typed = viewer.text_of(|_| Ok(()))?;
+    let head: String = typed.chars().take(80).collect();
+    assert_eq!((typed.len(), head.as_str()), (0, ""), "{way:?}");
+    Ok(())
 }

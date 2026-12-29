@@ -328,7 +328,7 @@ fn keys_a_paste_and_text_keep_their_order_from_the_viewer_to_the_session() {
     viewer.pane.send(b"text").unwrap();
     sent.extend(viewer.types(&[b]));
     let mut parser = InputParser::new(false);
-    parser.read_key_records(Some(TextChannel::new(NONCE)));
+    parser.read_text_frames(Some(TextChannel::new(NONCE)));
     let mut tokens = parser.feed(&sent);
     viewer
         .pane

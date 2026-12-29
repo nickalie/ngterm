@@ -1,11 +1,13 @@
-//! What a viewer sends the attach client of a Windows origin as plain text.
+//! What a viewer sends the attach client of an origin as plain text, where a Windows console host is on the way.
 //!
-//! The console host in front of that client drops the first part of any escape sequence that one of its reads cuts, and
-//! gives the client the rest as text. Plain text passes it complete. So a frame is text: a start mark, the tag of the
-//! connection, the kind of its payload, the payload and an end mark, each number in hexadecimal digits, and each mark
-//! and digit a Unicode noncharacter. Only the tag makes noncharacters a frame, so the user's own text stays text.
-//! docs/development.md has the measurement.
+//! A console host drops the first part of any escape sequence that one of its reads cuts, and gives its program the
+//! rest as text. Plain text passes it complete. So a frame is text: a start mark, the tag of the connection, the kind
+//! of its payload, the payload and an end mark. The marks, the tag, the kind and the payload of a key are Unicode
+//! noncharacters, each number in hexadecimal digits. The payload of an envelope is long, so [`body`] packs it. Only the
+//! tag makes characters a frame, so the user's own text stays text. docs/development.md has the measurement.
 use std::ops::Range;
+
+pub mod body;
 
 /// The digit 0; the digits up to 15 follow it (`U+FDD0` to `U+FDDF`).
 const DIGIT_0: u32 = 0xFDD0;
@@ -19,21 +21,25 @@ const UNIT: usize = 3;
 pub enum Kind {
     /// A [`super::keys::KeyRecord`].
     Key,
+    /// A [`super::Envelope`], its JSON in the characters of a [`body::Body`].
+    Envelope,
 }
 
 impl Kind {
-    const ALL: [Self; 1] = [Self::Key];
+    const ALL: [Self; 2] = [Self::Key, Self::Envelope];
 
     fn digit(self) -> u32 {
         match self {
             Self::Key => 0,
+            Self::Envelope => 1,
         }
     }
 
-    /// The most digits of its payload.
+    /// The most digits of its payload; none for an envelope, whose limit is [`body::LIMIT`].
     fn limit(self) -> usize {
         match self {
             Self::Key => super::keys::DIGITS,
+            Self::Envelope => 0,
         }
     }
 }
@@ -43,6 +49,8 @@ impl Kind {
 pub enum Scan {
     /// A whole frame: its kind, the hexadecimal digits of its payload, and its length.
     Frame(Kind, String, usize),
+    /// This many bytes that start the frame of an envelope: a [`body::Body`] reads what follows them.
+    Envelope(usize),
     /// The start of a frame, up to the end of the input. Its end did not come yet, and the bytes in the range are past
     /// the limit of the payload: the reader does not keep them.
     Cut(Range<usize>),
@@ -83,6 +91,21 @@ impl TextChannel {
         [self.head.as_slice(), body.as_bytes()].concat()
     }
 
+    /// A frame of the envelope whose JSON is `json`.
+    #[must_use]
+    pub fn envelope(&self, json: &[u8]) -> Vec<u8> {
+        let kind = char::from_u32(DIGIT_0 + Kind::Envelope.digit())
+            .map(String::from)
+            .unwrap_or_default();
+        [
+            &self.head,
+            kind.as_bytes(),
+            &body::packed(json),
+            END.to_string().as_bytes(),
+        ]
+        .concat()
+    }
+
     /// Where in the first `limit` bytes of `input` a frame of this channel starts: a whole tag, or what may be the
     /// start of one at the end of `input`.
     #[must_use]
@@ -110,7 +133,12 @@ impl TextChannel {
         for (index, unit) in body.chunks(UNIT).enumerate() {
             let at = self.head.len() + index * UNIT;
             match digit(unit) {
-                Some(digit) => digits.extend(char::from_digit(digit, 16)),
+                Some(digit) => {
+                    digits.extend(char::from_digit(digit, 16));
+                    if kind_of(&digits) == Some(Kind::Envelope) {
+                        return Scan::Envelope(at + UNIT);
+                    }
+                }
                 None if unit == END.to_string().as_bytes() => return frame_of(&digits, at + UNIT),
                 None if unit.len() < UNIT && END.to_string().as_bytes().starts_with(unit) => break,
                 None => return Scan::Broken(at),
