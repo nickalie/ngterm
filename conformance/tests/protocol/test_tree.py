@@ -16,6 +16,7 @@ from agterm_conformance.match import (
     session_ids,
     sessions,
 )
+from agterm_conformance.recording_program import RecordingProgram
 from agterm_conformance.wait import wait_until
 
 
@@ -354,3 +355,24 @@ def test_only_a_report_of_this_machine_moves_the_folder(app, ctl):
     # the title comes after each report, so a report that moves the folder shows by then
     tree = ctl.wait_tree(lambda tree: find_session(tree, sid).get("title") == "all reported")
     assert find_session(tree, sid)["cwd"] == str(local)
+
+
+@pytest.mark.requires("posix-command-line", reason="the program of the session is a POSIX one")
+@pytest.mark.covers("field:tree.session.title", "field:tree.session.cwd")
+def test_a_reset_by_the_program_keeps_the_title_and_the_folder_of_its_row(app, ctl):
+    first, second = ctl.instance.root / "before-reset", ctl.instance.root / "after-reset"
+    first.mkdir()
+    second.mkdir()
+    program = RecordingProgram(ctl, None)
+    sid = assert_ok(ctl.request("session.new", command=program.command))["id"]
+
+    def reported(title, folder):
+        ctl.wait_tree(lambda tree: (row := find_session(tree, sid)).get("title") == title and row["cwd"] == str(folder))
+
+    program.write(f"\x1b]2;one\x07\x1b]7;file://localhost{first}\x07")
+    reported("one", first)
+    # the report after each reset shows that the app is past it
+    program.write("\x1bc\x1b]2;two\x07")
+    reported("two", first)
+    program.write(f"\x1bc\x1b]7;file://localhost{second}\x07")
+    reported("two", second)
