@@ -1,6 +1,6 @@
 ---
 worth: maybe
-where: crates/ngterm-term/src/bridge/framing.rs:142
+where: crates/ngterm-term/src/bridge/framing.rs:155
 added: 2026-12-29
 ---
 # A clipboard reply behind a large paste comes too late from a Windows viewer

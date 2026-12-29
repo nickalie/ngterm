@@ -41,8 +41,14 @@ tracing.workspace = true
 libc.workspace = true
 
 [target.'cfg(windows)'.dependencies]
-# the hostname OSC 7 reports are matched against (`GetComputerNameW`, as Ghostty reads it)
-windows-sys = { workspace = true, features = ["Win32_System_WindowsProgramming"] }
+# the hostname OSC 7 reports are matched against (`GetComputerNameW`, as Ghostty reads it), and the build of the console
+# host (`RtlGetVersion`)
+windows-sys = { workspace = true, features = [
+    "Wdk_System_SystemServices",
+    "Win32_Foundation",
+    "Win32_System_SystemInformation",
+    "Win32_System_WindowsProgramming",
+] }
 
 [dev-dependencies]
 ngterm-host = { workspace = true, features = ["fakes"] }

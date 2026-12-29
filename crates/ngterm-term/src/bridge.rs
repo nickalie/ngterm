@@ -149,6 +149,8 @@ pub(crate) struct Peer {
     pub(crate) sent_pastes: u64,
     /// [`crate::PaneStats::bridged_replies`].
     pub(crate) sent_replies: u64,
+    /// [`crate::PaneStats::bridged_presses`].
+    pub(crate) sent_presses: u64,
 }
 #[derive(Clone, Copy)]
 pub(crate) struct PasteOptions<'a> {
@@ -182,6 +184,17 @@ impl Peer {
             }
             _ if self.nonce.as_deref() != Some(nonce) => false,
             _ => !self.framing.learn(message),
+        }
+    }
+
+    /// The limit of the pane's input queue. A frame as presses is longer than its characters, and the queue must take as
+    /// many of them as `write_limit` says, else a key typed behind two large pastes gets lost.
+    #[cfg(feature = "local")]
+    pub(crate) fn input_limit(&self, write_limit: usize) -> usize {
+        if self.expected_nonce.is_some() && self.framing.own_console() {
+            write_limit.saturating_mul(framing::PRESS_GROWTH)
+        } else {
+            write_limit
         }
     }
 
@@ -238,13 +251,14 @@ impl Peer {
                 allow_unsafe,
             }),
         };
-        let bytes = match self.framing.sent(&envelope, pane.shared().reads_key_records()) {
+        let bytes = match self.framing.sent(&envelope, pane.shared().takes_presses()) {
             Framed::Bytes(bytes) => bytes,
             Framed::TooLong => return Err(crate::PaneError::Backpressure),
             Framed::Lost => return Err(crate::PaneError::OlderOrigin),
         };
         pane.write(&bytes)?;
         self.sent_pastes += 1;
+        self.sent_presses += u64::from(framing::is_presses(&bytes));
         if lazy && !text_source {
             while self.pastes.len() >= 32 {
                 self.pastes.pop_front();
@@ -369,7 +383,7 @@ impl Worker {
         };
         let framed = crate::pane::lock(&self.shared.bridge).framing.sent_reply(
             &envelope,
-            self.shared.reads_key_records(),
+            self.shared.takes_presses(),
             asked.elapsed(),
         );
         let status = match framed {
@@ -382,6 +396,7 @@ impl Worker {
                 let mut peer = crate::pane::lock(&self.shared.bridge);
                 let sent = self.shared.bridge_input(&bytes).is_ok();
                 peer.sent_replies += u64::from(sent);
+                peer.sent_presses += u64::from(sent && framing::is_presses(&bytes));
                 (!sent).then_some(wire::ClipboardStatus::Busy)
             }
         };
