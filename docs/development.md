@@ -1420,8 +1420,9 @@ envelopes too, so the same rules hold for them.
   are the same. A console host from before microsoft/terminal#13667 (August 2022) makes `U+7FFF` of each character of a
   frame. No older build than 26100 was measured, so the frame goes there as plain characters
   (`ReplyOutlet::takes_presses`).
-- A press is four times longer than its character, so the input queue of such a viewer has four times the write limit
-  (`Peer::input_limit`). It thus refuses a typed key no earlier than with plain characters.
+- A press is four times longer than its character, so the input queue of each viewer in a console of its own has four
+  times the write limit (`Peer::input_limit`), also on an older build. It thus refuses a typed key no earlier than with
+  plain characters.
 - `TextInput` is a message of its own, not a part of `KeyRecords`. A client on each OS says it at once after its Hello,
   because the ConPTY of a Windows viewer cuts an APC to a Unix origin too. `KeyRecords` is the state of one session on
   Windows, and it comes only with the snapshot.
