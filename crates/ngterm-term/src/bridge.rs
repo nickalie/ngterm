@@ -148,15 +148,6 @@ pub(crate) struct Peer {
     /// [`crate::PaneStats::bridged_pastes`].
     pub(crate) sent_pastes: u64,
 }
-/// What an envelope is to the connection's handshake.
-enum Handshake {
-    /// Nothing more to do: a part of it, or an envelope of no connection of this pane.
-    Taken,
-    /// The origin reads key records from here on, or does not.
-    KeyRecords(bool),
-    /// Another message of the connection.
-    Other,
-}
 #[derive(Clone, Copy)]
 pub(crate) struct PasteOptions<'a> {
     pub text_source: bool,
@@ -174,25 +165,25 @@ impl Peer {
         }
     }
 
-    /// Takes the connection's handshake (its Hello, then whether the origin reads APC envelopes).
-    fn handshake(&mut self, nonce: &str, message: &Message) -> Handshake {
+    /// Takes the connection's handshake (its Hello, then whether the origin reads APC envelopes); whether the envelope
+    /// is another message of the connection.
+    fn handshake(&mut self, nonce: &str, message: &Message) -> bool {
         if self.expected_nonce.as_deref() != Some(nonce) {
-            return Handshake::Taken;
+            return false;
         }
         match message {
             Message::Hello => {
                 self.pastes.clear();
                 self.nonce = Some(nonce.to_owned());
                 self.apc_input = false;
-                Handshake::KeyRecords(false)
+                false
             }
-            _ if self.nonce.as_deref() != Some(nonce) => Handshake::Taken,
+            _ if self.nonce.as_deref() != Some(nonce) => false,
             Message::ApcInput => {
                 self.apc_input = true;
-                Handshake::Taken
+                false
             }
-            Message::KeyRecords(on) => Handshake::KeyRecords(*on),
-            _ => Handshake::Other,
+            _ => true,
         }
     }
 
@@ -318,16 +309,8 @@ impl Worker {
             .bridge
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner);
-        match peer.handshake(&envelope.nonce, &envelope.message) {
-            Handshake::Taken => return true,
-            Handshake::KeyRecords(on) => {
-                // a paste takes the two locks the other way round
-                drop(peer);
-                let channel = on.then(|| TextChannel::new(&envelope.nonce));
-                crate::pane::lock(&self.shared.vt).input.send_key_records(channel);
-                return true;
-            }
-            Handshake::Other => {}
+        if !peer.handshake(&envelope.nonce, &envelope.message) {
+            return true;
         }
         let apc_input = peer.apc_input;
         let (id, epoch, request) = match envelope.message {
@@ -335,6 +318,13 @@ impl Worker {
             Message::Role(report) => {
                 drop(peer);
                 return self.bridge_role(report);
+            }
+            Message::KeyRecords(on) => {
+                // a paste takes the two locks the other way round
+                drop(peer);
+                let channel = on.then(|| TextChannel::new(&envelope.nonce));
+                crate::pane::lock(&self.shared.vt).input.send_key_records(channel);
+                return true;
             }
             _ => return true,
         };

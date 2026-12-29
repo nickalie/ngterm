@@ -142,6 +142,11 @@ fn windows_key(key: &KeyInput<'_>, record: &[u8]) -> Option<(u8, bool)> {
     Some((virtual_key, state & EXTENDED != 0))
 }
 
+fn told_as_sent(bytes: Vec<u8>) -> (Vec<u8>, bool) {
+    let sent = !bytes.is_empty();
+    (bytes, sent)
+}
+
 /// Whether a program that reads virtual terminal input would lose `key` to its record: the console host turns the
 /// record into other bytes than `legacy`, or into none. docs/development.md has the measurement.
 fn stays_legacy(key: &KeyInput<'_>, (virtual_key, extended): (u8, bool), legacy: &[u8]) -> bool {
@@ -403,15 +408,9 @@ impl InputState {
             .or_else(|| derived.then_some((key.key, 0, false)))
     }
 
-    /// The bytes `key` sends: a win32-input-mode record while the console host asks for them (mode 9001), or a
-    /// record of the origin's channel.
-    fn encode_key(&mut self, terminal: &mut vt::Terminal, key: &KeyInput<'_>) -> Result<Vec<u8>, vt::Error> {
-        let bytes = self.encode_plain(terminal, key)?;
-        let records = self.origin_records.as_ref().and_then(|channel| frames(channel, &bytes));
-        Ok(records.unwrap_or(bytes))
-    }
-
-    fn encode_plain(&mut self, terminal: &mut vt::Terminal, key: &KeyInput<'_>) -> Result<Vec<u8>, vt::Error> {
+    /// The bytes `key` sends, and what [`Pane::key`] says of them: a win32-input-mode record while the console host asks
+    /// for them (mode 9001), or a record of the origin's channel.
+    fn encode_key(&mut self, terminal: &mut vt::Terminal, key: &KeyInput<'_>) -> Result<(Vec<u8>, bool), vt::Error> {
         let position = self.position(key);
         // a press starts the key again, also when its last release never came here
         let held = key.action != KeyAction::Repeat && position.is_some_and(|position| self.recorded.remove(&position));
@@ -424,10 +423,11 @@ impl InputState {
             self.keys.encode_with_options(terminal, &key.engine(), options)
         };
         if !records || position.is_none() {
-            return encode(key, false);
+            return encode(key, false).map(told_as_sent);
         }
         if key.action == KeyAction::Release {
-            return if held { encode(key, true) } else { Ok(Vec::new()) };
+            let record = if held { encode(key, true)? } else { Vec::new() };
+            return Ok(self.record(record, false));
         }
         // the Ctrl and Alt of AltGr only make its text
         let alt_gr = key.consumed & (Mods::CTRL | Mods::ALT);
@@ -440,10 +440,19 @@ impl InputState {
         // without a record, no single key typed the text (a dead key's accent before it)
         let native = windows_key(key, &record).filter(|_| record.starts_with(b"\x1b["));
         if native.is_none_or(|native| stays_legacy(&typed, native, &legacy)) {
-            return Ok(legacy);
+            return Ok(told_as_sent(legacy));
         }
         self.recorded.extend(position);
-        Ok(record)
+        Ok(self.record(record, !legacy.is_empty()))
+    }
+
+    /// `record` in the form that its reader takes. A viewer is told what the legacy bytes, which its key `typed` or not,
+    /// would tell it: a release and a key that types nothing (a lock key, Print Screen) are no input of its user.
+    fn record(&self, record: Vec<u8>, typed: bool) -> (Vec<u8>, bool) {
+        match &self.origin_records {
+            Some(channel) => (frames(channel, &record).unwrap_or(record), typed),
+            None => told_as_sent(record),
+        }
     }
 
     /// Whether the console host asks for key records.
@@ -517,7 +526,8 @@ impl InputState {
 impl Pane {
     /// Send a key to the program, encoded for the terminal's current keyboard modes. Whether it sent anything (a lone
     /// modifier sends nothing, nor does a release outside the Kitty protocol's event reporting and win32-input-mode). A
-    /// key other than a modifier that sent something then does what [`Typing`] says, as Ghostty's `keyCallback` does.
+    /// viewer's key records change only the bytes: the answer stays the one of the legacy encodings. A key other than a
+    /// modifier that sent something then does what [`Typing`] says, as Ghostty's `keyCallback` does.
     ///
     /// # Errors
     ///
@@ -547,23 +557,6 @@ impl Pane {
             .is_some_and(|position| vt.input.position(b) == Some(position))
     }
 
-    /// Whether `input` is typed input: the legacy encodings send bytes for it. Key records and the Kitty protocol also
-    /// send a release and a key that types nothing (a lone modifier, a lock key, Print Screen).
-    #[must_use]
-    pub fn types(&self, input: &KeyInput<'_>) -> bool {
-        let options = vt::KeyOptions {
-            option_as_alt: input.macos_option_as_alt,
-            win32_input: false,
-        };
-        let mut vt = lock(&self.shared().vt);
-        vt::KeyEncoder::new()
-            .and_then(|mut legacy| {
-                legacy.set_legacy_only(true);
-                legacy.encode_with_options(&mut vt.terminal, &input.engine(), options)
-            })
-            .is_ok_and(|bytes| !bytes.is_empty())
-    }
-
     /// [`Pane::key`], only while the program's screen is still the one read at `generation`
     /// ([`crate::ActiveScreen::generation`]): `None`, nothing sent, once the program's output, a resize, a reset or a
     /// clear changed it since. The check and the send are one step under the terminal's lock, so nothing the program
@@ -587,8 +580,8 @@ impl Pane {
         let Vt {
             terminal, input: state, ..
         } = &mut *vt;
-        let bytes = state.encode_key(terminal, input).map_err(PaneError::terminal)?;
-        let sent = self.queue(&bytes)?;
+        let (bytes, sent) = state.encode_key(terminal, input).map_err(PaneError::terminal)?;
+        self.queue(&bytes)?;
         self.after_typing(vt, sent && !input.key.is_modifier(), input.key.name() == "escape");
         Ok(sent)
     }
