@@ -909,17 +909,25 @@ fn a_clear_at_a_prompt_clears_the_session_and_every_client_and_asks_for_the_prom
 }
 
 #[cfg(unix)]
+fn managed(nonce: &str, claim: bool) -> ngterm_session::protocol::Managed {
+    ngterm_session::protocol::Managed {
+        nonce: nonce.to_owned(),
+        claim,
+        reclaim: None,
+    }
+}
+
+#[cfg(unix)]
 #[test]
-fn a_clear_at_a_prompt_puts_the_cursor_of_a_client_attached_after_it_where_the_sessions_is() -> TestResult {
+fn a_clear_at_a_prompt_puts_the_cursor_of_a_leader_attached_after_it_where_the_sessions_is() -> TestResult {
     let dir = tempfile::tempdir()?;
     // the program ignores the form feed, so nothing else moves the cursor
     let program = format!("{OLD_ROWS}printf '\\033]133;A\\007ready> \\033]133;B\\007typed'; sleep 60");
     let (pane, creator) = Pane::spawn(config("clear-unmarked", dir.path(), script(&program)))?;
-    let mut leader = Client::new(creator);
-    leader.expect("typed");
-    let mut late = Client::attach(&pane)?;
+    Client::new(creator).expect("typed");
+    let mut late = Client::join(&pane, SIZE, Some(&managed("late", true)))?;
     late.drain();
-    assert!(pane.clear_screen(leader.id()));
+    assert!(pane.clear_screen(late.id()));
     late.drain();
     let shown = late.terminal.as_mut().ok_or("no snapshot")?;
     assert_eq!(shown.cursor(), pane.with_terminal(|terminal| terminal.cursor()));
@@ -927,40 +935,74 @@ fn a_clear_at_a_prompt_puts_the_cursor_of_a_client_attached_after_it_where_the_s
     Ok(())
 }
 
-/// What a client whose own terminal keeps the grid `size` shows of what it was sent.
+/// A viewer's own terminal, whose grid only the viewer changes.
 #[cfg(unix)]
-fn shown_at(client: &Client, size: GridSize) -> TestResult<String> {
-    let mut terminal = ngterm_ghostty_vt::Terminal::new(size.cols, size.rows)?;
-    for event in &client.events {
-        if let ClientEvent::Snapshot { data, .. } | ClientEvent::Output { data, .. } = event {
-            terminal.vt_write(data);
-        }
+struct Viewer {
+    client: Client,
+    terminal: ngterm_ghostty_vt::Terminal,
+    drawn: usize,
+}
+
+#[cfg(unix)]
+impl Viewer {
+    fn join(pane: &Pane, size: GridSize) -> TestResult<Self> {
+        Ok(Self {
+            client: Client::join(pane, size, None)?,
+            terminal: ngterm_ghostty_vt::Terminal::new(size.cols, size.rows)?,
+            drawn: 0,
+        })
     }
-    Ok(whole_text(&mut terminal))
+
+    /// Draws the output up to `needle`.
+    fn expect(&mut self, needle: &str) {
+        self.client.expect(needle);
+        for event in &self.client.events[self.drawn..] {
+            if let ClientEvent::Snapshot { data, .. } | ClientEvent::Output { data, .. } = event {
+                self.terminal.vt_write(data);
+            }
+        }
+        self.drawn = self.client.events.len();
+    }
+
+    fn resize(&mut self, pane: &Pane, size: GridSize) -> TestResult {
+        self.terminal.resize(size.cols, size.rows, 0, 0)?;
+        pane.resize_client(self.client.id(), size);
+        Ok(())
+    }
 }
 
 #[cfg(unix)]
 #[test]
-fn a_clear_away_from_a_prompt_clears_the_same_rows_in_a_client_of_another_grid() -> TestResult {
+fn a_clear_away_from_a_prompt_clears_the_same_rows_in_a_client_that_drew_at_another_grid() -> TestResult {
     let dir = tempfile::tempdir()?;
     let grid = |cols, rows| GridSize { cols, rows };
+    let (tall, short, narrow) = (grid(SIZE.cols, 50), grid(SIZE.cols, 10), grid(20, SIZE.rows));
+    // rows printed, the viewer's grid while they are, then the session's and the viewer's at the clear
     let cases = [
-        (100, grid(SIZE.cols, 50)),
-        (100, grid(SIZE.cols, 10)),
-        // the old rows wrap in this client alone, so its cursor stands lower
-        (5, grid(20, SIZE.rows)),
+        (100, tall, SIZE, tall),
+        (100, short, SIZE, short),
+        // the old rows wrap in this viewer alone, so its cursor stands lower
+        (5, narrow, SIZE, narrow),
+        (100, tall, tall, tall),
+        (100, short, SIZE, SIZE),
     ];
-    for (count, size) in cases {
+    for case in cases {
+        let (count, drawn_at, session, viewer) = case;
         let program = format!(
-            "stty raw -echo; i=0; while [ $i -lt {count} ]; do printf 'old-%040d\\r\\n' $i; i=$((i+1)); done; \
-             printf 'last'; dd bs=1 count=1 >/dev/null 2>&1; printf ' after.'; sleep 60"
+            "stty raw -echo; printf 'ready'; dd bs=1 count=1 >/dev/null 2>&1; printf '\\r'; i=0; \
+             while [ $i -lt {count} ]; do printf 'old-%040d\\r\\n' $i; i=$((i+1)); done; \
+             printf '\\033[3A\\033[Klast'; dd bs=1 count=1 >/dev/null 2>&1; printf ' after.'; sleep 60"
         );
         let (pane, creator) = Pane::spawn(config("clear-grids", dir.path(), script(&program)))?;
         let mut leader = Client::new(creator);
+        leader.expect("ready");
+        let mut other = Viewer::join(&pane, drawn_at)?;
+        assert!(pane.input(leader.id(), b"x")?);
         leader.expect("last");
-        let mut other = Client::join(&pane, size, None)?;
-        other.drain();
-        assert!(shown_at(&other, size)?.contains("last"));
+        other.expect("last");
+        pane.resize_client(leader.id(), session);
+        other.resize(&pane, viewer)?;
+        assert_eq!(pane.size(), session);
         // more often than a client that falls behind may be resynced
         for _ in 0..=ngterm_session::server::clients::RESYNC_LIMIT {
             assert!(pane.clear_screen(leader.id()));
@@ -968,9 +1010,16 @@ fn a_clear_away_from_a_prompt_clears_the_same_rows_in_a_client_of_another_grid()
         assert!(pane.input(leader.id(), b"x")?);
         leader.expect("after.");
         other.expect("after.");
-        assert_eq!(screen(&pane), "last after.");
-        assert_eq!(shown_at(&other, size)?, "last after.", "{size:?}");
-        assert_eq!(leader.epoch, 1, "the leader has the session's grid");
+        let cleared = screen(&pane);
+        assert!(cleared.starts_with("last after.\nold-"), "{cleared}");
+        assert_eq!(cleared.lines().count(), 3, "{cleared}");
+        assert_eq!(whole_text(&mut other.terminal), cleared, "{case:?}");
+        assert_eq!(
+            whole_text(leader.terminal.as_mut().ok_or("no terminal")?),
+            cleared,
+            "{case:?}"
+        );
+        assert_eq!(leader.epoch, 1, "the leader needs no snapshot");
     }
     Ok(())
 }
@@ -1041,11 +1090,6 @@ fn a_clear_under_a_full_screen_program_loses_no_row_and_one_before_it_stays_clea
 #[test]
 fn a_client_whose_input_is_dropped_clears_nothing() -> TestResult {
     let dir = tempfile::tempdir()?;
-    let managed = |nonce: &str, claim| ngterm_session::protocol::Managed {
-        nonce: nonce.to_owned(),
-        claim,
-        reclaim: None,
-    };
     let mut config = config("clear-follower", dir.path(), script(&format!("{OLD_ROWS}sleep 60")));
     config.managed = Some(managed("leader", true));
     let (pane, creator) = Pane::spawn(config)?;
