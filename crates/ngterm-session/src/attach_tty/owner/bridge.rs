@@ -72,7 +72,12 @@ impl Relay {
             return;
         }
         self.bridge_hello_sent = true;
-        for message in [Message::Hello, Message::ApcInput, Message::TextInput] {
+        for message in [
+            Message::Hello,
+            Message::ApcInput,
+            Message::TextInput,
+            Message::CompressedInput,
+        ] {
             fx.stdout.extend(
                 Envelope {
                     version: VERSION,

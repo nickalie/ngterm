@@ -66,7 +66,7 @@ use base64::Engine as _;
 use ngterm_core::attach_bridge::Envelope;
 use ngterm_core::attach_bridge::keys::KeyRecord;
 use ngterm_core::attach_bridge::text::body::{Body, Progress};
-use ngterm_core::attach_bridge::text::{self, Scan, TextChannel};
+use ngterm_core::attach_bridge::text::{self, Payload, Scan, TextChannel};
 
 use crate::protocol::{ColorScheme, Rgb};
 
@@ -208,7 +208,7 @@ pub struct InputParser {
     /// See [`InputParser::read_text_frames`].
     frames: Option<TextChannel>,
     /// The envelope of the text frame being read.
-    envelope: Option<Body>,
+    envelope: Option<(Payload, Body)>,
 }
 
 impl InputParser {
@@ -365,8 +365,8 @@ impl InputParser {
                 Some(length)
             }
             Scan::Broken(length) => Some(length),
-            Scan::Envelope(length) => {
-                self.envelope = Some(Body::default());
+            Scan::Envelope(form, length) => {
+                self.envelope = Some((form, Body::default()));
                 Some(length)
             }
             Scan::Cut(past) => {
@@ -378,22 +378,23 @@ impl InputParser {
 
     /// The bytes of an envelope's text frame; how many it took. The start of a cut character is held.
     fn envelope_run(&mut self, bytes: &[u8], tokens: &mut Vec<Token>) -> usize {
-        let Some(envelope) = &mut self.envelope else {
+        let Some((form, body)) = &mut self.envelope else {
             return 0;
         };
-        let (length, json) = match envelope.read(bytes) {
+        let form = *form;
+        let (length, payload) = match body.read(bytes) {
             Progress::More(length) => {
                 self.held = bytes[length..].to_vec();
                 return bytes.len();
             }
-            Progress::End(length, json) => (length, json),
+            Progress::End(length, payload) => (length, payload),
             Progress::Broken(length) => (length, None),
         };
         self.envelope = None;
-        if let Some(envelope) = json.as_deref().and_then(Envelope::of_json) {
+        if let Some(envelope) = payload.and_then(|payload| Envelope::of_payload(form, &payload)) {
             tokens.push(Token::Answer(Answer::Bridge(envelope)));
         } else {
-            tracing::warn!("an envelope of the viewer came incomplete");
+            tracing::warn!("an envelope of the viewer came incomplete or damaged");
         }
         length
     }

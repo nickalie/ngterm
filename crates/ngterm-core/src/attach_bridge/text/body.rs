@@ -10,10 +10,11 @@ const LEAD: u8 = 0xEE;
 /// The most bytes that a reader keeps.
 pub const LIMIT: usize = super::super::LIMIT / 4 * 3;
 
-/// `json` as characters. Spaces fill its last three bytes, as JSON may end in them.
-pub(super) fn packed(json: &[u8]) -> Vec<u8> {
+/// `bytes` as characters. Spaces fill the last three bytes: JSON may end in them, and a compressed stream has its own end.
+pub(super) fn packed(bytes: &[u8]) -> Vec<u8> {
     let character = |high: u8, low: u8| [LEAD, 0x80 | high, 0x80 | low];
-    json.chunks(3)
+    bytes
+        .chunks(3)
         .flat_map(|chunk| {
             let [a, b, c] = std::array::from_fn(|at| chunk.get(at).copied().unwrap_or(b' '));
             [

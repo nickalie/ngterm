@@ -7,6 +7,10 @@ use ngterm_core::clipboard_wire::{ClipboardStatus, DelegatedReply, DelegatedRequ
 use ngterm_session::attach_tty::input::{Answer, InputParser, Token};
 
 const NONCE: &str = "connection";
+/// What an origin of 0.2.11 to 0.2.18 says, then one that reads text, then one of this build.
+const APC: &[Message] = &[Message::ApcInput];
+const TEXT: &[Message] = &[Message::ApcInput, Message::TextInput];
+const COMPRESSED: &[Message] = &[Message::ApcInput, Message::TextInput, Message::CompressedInput];
 
 fn viewer(says: &[Message], configure: impl FnOnce(&mut PaneConfig)) -> Fixture {
     let mut config = PaneConfig::new(SIZE);
@@ -117,58 +121,91 @@ fn text_of(size: usize, line: &str) -> String {
 
 #[test]
 fn a_paste_past_a_console_host_goes_as_text_that_no_read_cuts() {
-    let viewer = viewer(&[Message::ApcInput, Message::TextInput], |_| ());
-    for size in [1, 1024, 5 * 1024, 200 * 1024] {
-        let text = text_of(size, "line \u{1F600}\n");
+    for says in [TEXT, COMPRESSED] {
+        let viewer = viewer(says, |_| ());
+        for size in [1, 1024, 5 * 1024, 200 * 1024] {
+            let text = text_of(size, "line \u{1F600}\n");
+            assert_eq!(viewer.pastes(&text), Ok(Paste::Written));
+            let sent = viewer.sent();
+            assert!(
+                sent.iter().all(|byte| *byte >= 0x80),
+                "no escape sequence, {size} characters"
+            );
+            let Message::Paste(paste) = read(&sent) else {
+                panic!("no paste")
+            };
+            assert!(paste.contents[0].data == text.as_bytes(), "{size} characters");
+            assert!(!paste.allow_unsafe);
+        }
+        // the next connection is one of an older client
+        viewer.says(&[Message::Hello, Message::ApcInput]);
+        assert_eq!(viewer.pastes("x"), Ok(Paste::Written));
+        assert!(viewer.sent().starts_with(b"\x1b_"));
+    }
+}
+
+/// Which form each origin gets, by the kind in its frame.
+#[test]
+fn only_an_origin_that_says_so_gets_a_compressed_envelope() {
+    use ngterm_core::attach_bridge::text::{Payload, Scan};
+    let text = text_of(20 * 1024, "    let value = other.value();\n");
+    for (says, form, most) in [
+        (TEXT, Payload::Json, 20 * 1024),
+        (COMPRESSED, Payload::Compressed, 1024),
+        // the word of a newer origin comes in any order
+        (
+            &[Message::CompressedInput, Message::TextInput],
+            Payload::Compressed,
+            1024,
+        ),
+    ] {
+        let viewer = viewer(says, |_| ());
         assert_eq!(viewer.pastes(&text), Ok(Paste::Written));
         let sent = viewer.sent();
-        assert!(
-            sent.iter().all(|byte| *byte >= 0x80),
-            "no escape sequence, {size} characters"
-        );
-        let Message::Paste(paste) = read(&sent) else {
-            panic!("no paste")
+        let Scan::Envelope(sent_as, _) = TextChannel::new(NONCE).scan(&sent) else {
+            panic!("no envelope")
         };
-        assert!(paste.contents[0].data == text.as_bytes(), "{size} characters");
-        assert!(!paste.allow_unsafe);
+        assert_eq!(sent_as, form);
+        let characters = sent.len() / 3;
+        assert!(characters < most, "{form:?}: {characters} characters");
     }
-    // the next connection is one of an older client
-    viewer.says(&[Message::Hello, Message::ApcInput]);
-    assert_eq!(viewer.pastes("x"), Ok(Paste::Written));
-    assert!(viewer.sent().starts_with(b"\x1b_"));
 }
 
 #[test]
 fn an_envelope_with_no_console_host_on_the_way_stays_an_apc() {
-    let viewer = viewer(&[Message::ApcInput, Message::TextInput], |config| {
-        config.legacy_keys = false;
-    });
-    assert_eq!(viewer.pastes(&text_of(5 * 1024, "line\n")), Ok(Paste::Written));
-    assert!(viewer.sent().starts_with(b"\x1b_"));
+    for says in [TEXT, COMPRESSED] {
+        let viewer = viewer(says, |config| config.legacy_keys = false);
+        assert_eq!(viewer.pastes(&text_of(5 * 1024, "line\n")), Ok(Paste::Written));
+        assert!(viewer.sent().starts_with(b"\x1b_"));
+    }
 }
 
 #[test]
 fn a_large_clipboard_reply_past_a_console_host_goes_as_text() {
-    let viewer = viewer(&[Message::ApcInput, Message::TextInput], |_| ());
-    let sent = viewer.answers_a_read(200 * 1024);
-    assert!(sent.iter().all(|byte| *byte >= 0x80));
-    let Message::Reply {
-        reply: DelegatedReply::ClipboardMime { contents, status, .. },
-        ..
-    } = read(&sent)
-    else {
-        panic!("no reply")
-    };
-    assert_eq!((contents[0].data.len(), status), (200 * 1024, ClipboardStatus::Success));
+    for says in [TEXT, COMPRESSED] {
+        let viewer = viewer(says, |_| ());
+        let sent = viewer.answers_a_read(200 * 1024);
+        assert!(sent.iter().all(|byte| *byte >= 0x80));
+        let Message::Reply {
+            reply: DelegatedReply::ClipboardMime { contents, status, .. },
+            ..
+        } = read(&sent)
+        else {
+            panic!("no reply")
+        };
+        assert_eq!((contents[0].data.len(), status), (200 * 1024, ClipboardStatus::Success));
+    }
 }
 
 #[test]
 fn a_clipboard_reply_that_ssh_in_a_console_passes_too_late_is_an_error_at_once() {
-    for (size, received, expected) in [
-        (20 * 1024, 20 * 1024, ClipboardStatus::Success),
-        (200 * 1024, 0, ClipboardStatus::IoError),
+    // the reply is one byte value, so its compressed form passes in time
+    for (says, size, received, expected) in [
+        (TEXT, 20 * 1024, 20 * 1024, ClipboardStatus::Success),
+        (TEXT, 200 * 1024, 0, ClipboardStatus::IoError),
+        (COMPRESSED, 200 * 1024, 200 * 1024, ClipboardStatus::Success),
     ] {
-        let viewer = viewer(&[Message::ApcInput, Message::TextInput], |config| {
+        let viewer = viewer(says, |config| {
             config.bridge_osc_input = false;
         });
         let Message::Reply {
@@ -216,10 +253,9 @@ fn a_reply_is_in_time_if_it_passes_before_the_origin_gives_its_request_up() {
 /// A console host drops the event or is too slow for the read that follows it.
 #[test]
 fn a_program_with_paste_events_gets_the_text_itself_past_a_console_host() {
-    let says = [Message::ApcInput, Message::TextInput];
     let text = text_of(60 * 1024, "line\n");
     for (console, osc_input) in [(true, true), (true, false), (false, true)] {
-        let viewer = viewer(&says, |config| {
+        let viewer = viewer(COMPRESSED, |config| {
             config.legacy_keys = console;
             config.bridge_osc_input = osc_input;
         });
@@ -239,7 +275,7 @@ fn a_program_with_paste_events_gets_the_text_itself_past_a_console_host() {
 fn a_paste_that_a_console_host_would_cut_on_the_way_to_an_older_origin_is_refused() {
     let bracketed = b"\x1b[200~short\x1b[201~".as_slice();
     for osc_input in [true, false] {
-        let viewer = viewer(&[Message::ApcInput], |config| config.bridge_osc_input = osc_input);
+        let viewer = viewer(APC, |config| config.bridge_osc_input = osc_input);
         assert_eq!(viewer.pastes("short"), Ok(Paste::Written));
         let short = viewer.sent();
         assert!(short.starts_with(b"\x1b_") && short.len() < 2048);
@@ -260,7 +296,7 @@ fn a_paste_that_a_console_host_would_cut_on_the_way_to_an_older_origin_is_refuse
 /// One read of a console host behind piped ssh takes 2048 bytes.
 #[test]
 fn a_paste_to_an_older_origin_is_never_longer_than_one_read_of_a_console_host() {
-    let viewer = viewer(&[Message::ApcInput], |_| ());
+    let viewer = viewer(APC, |_| ());
     let mut outcomes = Vec::new();
     for size in (800..=1500).step_by(20) {
         let outcome = viewer.pastes(&"a".repeat(size));
@@ -278,7 +314,7 @@ fn a_paste_to_an_older_origin_is_never_longer_than_one_read_of_a_console_host() 
 
 #[test]
 fn a_large_clipboard_reply_to_an_older_origin_is_an_error_and_no_text() {
-    let viewer = viewer(&[Message::ApcInput], |_| ());
+    let viewer = viewer(APC, |_| ());
     let sent = viewer.answers_a_read(5 * 1024);
     assert!(sent.len() < 2048);
     let Message::Reply {

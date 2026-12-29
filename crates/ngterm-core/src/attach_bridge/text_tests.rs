@@ -20,7 +20,7 @@ fn read(reads: &[&[u8]]) -> (String, usize) {
                     held.drain(..length);
                 }
                 Scan::Broken(length) => drop(held.drain(..length)),
-                Scan::Envelope(length) => {
+                Scan::Envelope(_, length) => {
                     out.extend(b"<envelope>");
                     held.drain(..length);
                 }

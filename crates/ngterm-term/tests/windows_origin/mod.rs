@@ -141,6 +141,16 @@ impl Viewer {
         self.text_since(self.records(0).len(), send)
     }
 
+    /// What the program gets for a paste of `text`, and how long that took.
+    fn pasted(&self, text: &str) -> TestResult<(String, Duration)> {
+        let start = Instant::now();
+        let got = self.text_of(|pane| {
+            assert_eq!(paste(pane, text), Ok(ngterm_term::Paste::Written));
+            Ok(())
+        })?;
+        Ok((got, start.elapsed()))
+    }
+
     /// [`Viewer::text_of`] with the text after the first `before` records.
     fn text_since(&self, before: usize, send: impl FnOnce(&Pane) -> TestResult) -> TestResult<String> {
         send(&self.pane)?;
@@ -382,20 +392,10 @@ fn a_paste_reaches_an_older_origin_whole_or_is_refused() -> TestResult {
 fn a_paste_of_a_viewer_reaches_the_program_whole_and_the_next_key_after_it() {
     each_way(|way| {
         let viewer = Viewer::new(way)?;
-        // ssh in a console passes only 1600 to 3500 characters each second
-        let largest = if way == Way::SshInAConsole {
-            20 * 1024
-        } else {
-            200 * 1024
-        };
-        for size in [1024, 5 * 1024, largest] {
+        for size in [1024, 5 * 1024, 200 * 1024] {
             let pasted = numbered(size, "\u{E9}\u{1F600}");
-            let start = Instant::now();
-            let got = viewer.text_of(|pane| {
-                assert_eq!(paste(pane, &pasted), Ok(ngterm_term::Paste::Written));
-                Ok(())
-            })?;
-            println!("{way:?}: a paste of {size} bytes in {} ms", start.elapsed().as_millis());
+            let (got, took) = viewer.pasted(&pasted)?;
+            println!("{way:?}: a paste of {size} bytes in {} ms", took.as_millis());
             let same = got
                 .chars()
                 .zip(pasted.chars())
@@ -412,16 +412,46 @@ fn a_paste_of_a_viewer_reaches_the_program_whole_and_the_next_key_after_it() {
     });
 }
 
+/// `size` characters of this crate's own source, on one line and without [`END`].
+fn source_code(size: usize) -> TestResult<String> {
+    let mut files: Vec<_> = std::fs::read_dir(Path::new(env!("CARGO_MANIFEST_DIR")).join("src"))?
+        .map(|entry| entry.map(|entry| entry.path()))
+        .collect::<Result<_, _>>()?;
+    files.retain(|path| path.extension().is_some_and(|extension| extension == "rs"));
+    files.sort();
+    let mut text = String::new();
+    for file in files {
+        text.push_str(&std::fs::read_to_string(file)?);
+    }
+    let line = text.chars().filter(|character| *character != '\r');
+    let line = line.map(|character| {
+        if matches!(character, '\n' | END) {
+            ' '
+        } else {
+            character
+        }
+    });
+    Ok(line.take(size).collect())
+}
+
+/// ssh in a console passes only 1600 to 3500 characters each second: 200 KB of source code took 50 s and more as base64.
+#[test]
+fn a_large_paste_of_source_code_passes_ssh_in_a_console_in_time() -> TestResult {
+    let pasted = source_code(200 * 1024)?;
+    assert_eq!(pasted.chars().count(), 200 * 1024);
+    each_way(|way| {
+        let (got, took) = Viewer::new(way)?.pasted(&pasted)?;
+        println!("{way:?}: 200 KB of source code in {} ms", took.as_millis());
+        assert!(got == pasted, "{way:?}: {} characters came", got.chars().count());
+        assert!(took < Duration::from_secs(30), "{way:?}: {took:?}");
+        Ok(())
+    });
+    Ok(())
+}
+
 #[test]
 fn no_part_of_a_large_clipboard_reply_of_a_viewer_is_typed_and_the_next_request_is_answered() {
-    each_way(|way| {
-        let size = match way {
-            Way::NoSsh => 20 * 1024,
-            Way::SshInAConsole => 5 * 1024,
-            Way::PipedSsh => 200 * 1024,
-        };
-        large_reply(way, None, size)
-    });
+    each_way(|way| large_reply(way, None, 200 * 1024));
 }
 
 #[test]

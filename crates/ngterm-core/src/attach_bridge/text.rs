@@ -16,8 +16,26 @@ const END: char = '\u{FDE1}';
 /// A mark or a digit in UTF-8.
 const UNIT: usize = 3;
 
-/// The kind of a frame that carries a [`super::Envelope`]. Its payload is no digits but a [`body::Body`].
-const ENVELOPE: char = '\u{FDD1}';
+/// How the frame of a [`super::Envelope`] carries it. The payload is no digits but a [`body::Body`].
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Payload {
+    /// The JSON of the envelope.
+    Json,
+    /// [`super::compressed`].
+    Compressed,
+}
+
+impl Payload {
+    const ALL: [Self; 2] = [Self::Json, Self::Compressed];
+
+    /// The kind of its frame.
+    fn digit(self) -> u32 {
+        match self {
+            Self::Json => 1,
+            Self::Compressed => 2,
+        }
+    }
+}
 
 /// What a frame of digits carries.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -48,8 +66,8 @@ impl Kind {
 pub enum Scan {
     /// A whole frame of digits: its kind, the hexadecimal digits of its payload, and its length.
     Frame(Kind, String, usize),
-    /// This many bytes that start the frame of an envelope: a [`body::Body`] reads what follows them.
-    Envelope(usize),
+    /// The start of an envelope's frame, and its length: a [`body::Body`] reads what follows it.
+    Envelope(Payload, usize),
     /// The start of a frame, up to the end of the input. Its end did not come yet, and the bytes in the range are past
     /// the limit of the payload: the reader does not keep them.
     Cut(Range<usize>),
@@ -93,10 +111,20 @@ impl TextChannel {
     /// A frame of the envelope whose JSON is `json`.
     #[must_use]
     pub fn envelope(&self, json: &[u8]) -> Vec<u8> {
+        self.payload(Payload::Json, json)
+    }
+
+    /// A frame of the envelope whose compressed form is `stream`.
+    pub(super) fn compressed(&self, stream: &[u8]) -> Vec<u8> {
+        self.payload(Payload::Compressed, stream)
+    }
+
+    fn payload(&self, form: Payload, bytes: &[u8]) -> Vec<u8> {
+        let kind: String = char::from_u32(DIGIT_0 + form.digit()).into_iter().collect();
         [
             &self.head,
-            ENVELOPE.to_string().as_bytes(),
-            &body::packed(json),
+            kind.as_bytes(),
+            &body::packed(bytes),
             END.to_string().as_bytes(),
         ]
         .concat()
@@ -128,10 +156,13 @@ impl TextChannel {
         let mut digits = String::new();
         for (index, unit) in body.chunks(UNIT).enumerate() {
             let at = self.head.len() + index * UNIT;
-            match digit(unit) {
-                Some(digit) if index == 0 && DIGIT_0 + digit == u32::from(ENVELOPE) => {
-                    return Scan::Envelope(at + UNIT);
-                }
+            let digit = digit(unit);
+            if index == 0
+                && let Some(form) = Payload::ALL.into_iter().find(|form| Some(form.digit()) == digit)
+            {
+                return Scan::Envelope(form, at + UNIT);
+            }
+            match digit {
                 Some(digit) => digits.extend(char::from_digit(digit, 16)),
                 None if unit == END.to_string().as_bytes() => return frame_of(&digits, at + UNIT),
                 None if unit.len() < UNIT && END.to_string().as_bytes().starts_with(unit) => break,
