@@ -1302,6 +1302,10 @@ records (PowerShell, cmd, Far) gets the key itself, with its modifiers and its r
 and the character are those of the Windows message, so each keyboard layout gives its own keys, and AltGr is the right
 Alt.
 
+A key-up with no key (`CSI 0;0;0;0;0;1_`) follows the last input by 50 ms. The console host can lose the wake-up of a
+program that starts to wait at the moment a key comes (microsoft/terminal#18816), and this record wakes the program.
+Console programs ignore it.
+
 This is a choice of ngterm, and Windows Terminal does the same. Ghostty's app does not turn records on, and libghostty's
 header says why: mode 9001 does not show if the program reads virtual terminal input. The console host sets the mode for
 each program, and ngterm cannot read the console flags of the program. For a program that reads virtual terminal input,
