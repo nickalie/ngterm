@@ -24,6 +24,7 @@ use crate::keymap::{
 use crate::link_policy::LinkLocation;
 use crate::model::{OverlayPane, Session, StatusPane};
 use crate::pane_env::uuid_string;
+use crate::paths::can_start_in;
 use crate::resolve::Resolver;
 
 /// How long a failure panel stays up (upstream's `CustomCommandRunner.failureHudSeconds`).
@@ -162,15 +163,21 @@ impl Core {
     ) -> Option<String> {
         let context = self.command_context(window, session, pane, selection)?;
         let home = self.library().home();
-        // upstream's `spawn(_:for:in:selectionSurface:pane:)` (#740): the reported directory when it is a directory
-        // here, else HOME, on every session, so a deleted one does not stop the command; `$AGT_SESSION_PWD` keeps the
+        // upstream's `spawn(_:for:in:selectionSurface:pane:)` (#740): the reported directory when a program can start
+        // in it here, else HOME, on every session, so a deleted one does not stop the command; `$AGT_SESSION_PWD` keeps the
         // reported path
         let cwd = self
             .library()
             .store(window)
             .and_then(|store| store.session(session))
             .map(|state| state.local_working_directory(&context.session_pwd, home))
-            .map(|cwd| if Path::new(&cwd).is_dir() { cwd } else { home.to_owned() });
+            .map(|cwd| {
+                if can_start_in(Path::new(&cwd)) {
+                    cwd
+                } else {
+                    home.to_owned()
+                }
+            });
         self.spawn_custom_command(command, &context, cwd)
     }
 

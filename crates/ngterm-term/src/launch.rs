@@ -242,12 +242,13 @@ impl Host {
         for (key, value) in &launch.env {
             vars.set(key, value.clone());
         }
-        // `apprt/embedded.zig`: the launch's own directory when it is one, else `working-directory`'s
+        // `apprt/embedded.zig`: the launch's own directory when a program can start in it, else
+        // `working-directory`'s
         let cwd = launch
             .working_directory
             .clone()
-            .filter(|dir| dir.is_dir())
-            .or_else(|| self.default_directory(env).filter(|dir| dir.is_dir()));
+            .filter(|dir| paths::can_start_in(dir))
+            .or_else(|| self.default_directory(env).filter(|dir| paths::can_start_in(dir)));
         // Ghostty's `PWD` for the shell to adopt; not on Windows, where only an MSYS or Cygwin shell (Git Bash) reads
         // it and adopts the Windows spelling as is (`C:\Users/me` at its prompt), and none is left from the app's own
         if cfg!(windows) {

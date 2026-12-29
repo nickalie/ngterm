@@ -56,6 +56,23 @@ fn clear_screen_at_a_prompt_erases_everything_and_asks_the_shell_to_repaint() {
 }
 
 #[test]
+fn clear_screen_at_a_prompt_leaves_no_row_of_the_old_screen_in_the_history() {
+    // a shell-like program: it answers the form feed as readline does, with a clear and its prompt
+    let fixture = spawn(
+        "stty raw -echo; seq -f '%g\r' 1 40; printf '\\033]133;A\\007$ '; head -c1 > /dev/null; \
+         printf '\\033[H\\033[2J\\033]133;A\\007again$ '; exec sleep 5",
+    )
+    .unwrap();
+    wait_frame(&fixture.pane, |frame| frame.lines().iter().any(|line| line == "$"));
+    let history = || fixture.pane.format(FormatRegion::History, TextFormat::Plain, true);
+    assert!(history().is_some());
+    assert!(fixture.pane.clear_screen());
+    let frame = wait_frame(&fixture.pane, |frame| frame.lines()[0] == "again$");
+    assert!(frame.lines()[1..].iter().all(String::is_empty), "{:?}", frame.lines());
+    assert_eq!(history(), None);
+}
+
+#[test]
 fn clear_screen_does_nothing_on_the_alternate_screen() {
     let fixture = spawn("printf '\\033[?1049hfull screen'; exec sleep 5").unwrap();
     wait_text(&fixture.pane, "full screen");

@@ -104,6 +104,20 @@ fn a_remote_rows_panes_start_in_the_origins_directory_only_when_it_exists_here()
     }
 }
 
+#[cfg(unix)]
+#[test]
+fn a_remote_rows_panes_start_at_home_when_the_user_cannot_search_the_directory_here() {
+    let Some(directory) = crate::paths::unsearchable_directory() else {
+        return;
+    };
+    let row = Session::new(SessionSeed {
+        initial_cwd: directory.path().to_str().unwrap().to_owned(),
+        remote_host: Some("box".to_owned()),
+        ..SessionSeed::default()
+    });
+    assert_eq!(row.launch_directory(StatusPane::Left, HOME), HOME);
+}
+
 #[test]
 fn a_duplicate_follows_the_live_cwd() {
     let mut store = AppStore::new();

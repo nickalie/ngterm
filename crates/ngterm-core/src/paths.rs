@@ -169,6 +169,37 @@ pub fn join_relative(base: &Path, relative: &str) -> PathBuf {
         .fold(base.to_path_buf(), |path, component| path.join(component))
 }
 
+/// Whether a program can start in `directory`: a directory that this user can search. `chdir` asks for no more, so one
+/// that the user cannot read is correct (Ghostty's `validateWorkingDirectory`, `apprt/embedded.zig`).
+#[must_use]
+pub fn can_start_in(directory: &Path) -> bool {
+    directory.is_dir() && searchable(directory)
+}
+
+/// Whether the effective user has search permission on `directory`, as `chdir` checks it.
+#[cfg(any(target_os = "linux", target_os = "macos"))]
+fn searchable(directory: &Path) -> bool {
+    use std::os::unix::ffi::OsStrExt;
+
+    let Ok(path) = std::ffi::CString::new(directory.as_os_str().as_bytes()) else {
+        return false;
+    };
+    loop {
+        // SAFETY: `path` is a NUL-terminated string that outlives the call.
+        if unsafe { libc::faccessat(libc::AT_FDCWD, path.as_ptr(), libc::X_OK, libc::AT_EACCESS) } == 0 {
+            return true;
+        }
+        if std::io::Error::last_os_error().kind() != std::io::ErrorKind::Interrupted {
+            return false;
+        }
+    }
+}
+
+#[cfg(not(any(target_os = "linux", target_os = "macos")))]
+fn searchable(_directory: &Path) -> bool {
+    true
+}
+
 /// The user's home: `HOME` when set and non-empty, else (on Windows) the profile's known folder, else the password
 /// database ([`Env::passwd_home`]). `HOME` stays first on Windows, where it is seldom set, as the explicit override
 /// an isolated instance (the conformance harness) sets.
@@ -414,6 +445,26 @@ pub fn unavailable_socket_path(socket: &Path) -> PathBuf {
     with_suffix(socket, ".unavailable")
 }
 
+/// A directory whose mode lets its user read it but not search it, so no program can start in it; `None` as root, whom
+/// a mode does not stop, and on Windows, which has no modes.
+#[cfg(test)]
+pub(crate) fn unsearchable_directory() -> Option<tempfile::TempDir> {
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+
+        // SAFETY: `geteuid` takes nothing and cannot fail.
+        if unsafe { libc::geteuid() } == 0 {
+            return None;
+        }
+        let directory = tempfile::tempdir().unwrap();
+        std::fs::set_permissions(directory.path(), std::fs::Permissions::from_mode(0o600)).unwrap();
+        Some(directory)
+    }
+    #[cfg(not(unix))]
+    None
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -475,6 +526,35 @@ mod tests {
             Some(Path::new("/home/u/.config/ghostty")),
             "LOCALAPPDATA is Windows' alone"
         );
+    }
+
+    /// The cases of Ghostty's `validateWorkingDirectory` test.
+    #[cfg(unix)]
+    #[test]
+    fn a_program_starts_only_in_a_directory_that_the_user_can_search() {
+        use std::os::unix::fs::PermissionsExt;
+
+        let root = tempfile::tempdir().unwrap();
+        let directory = root.path().join("wd");
+        std::fs::create_dir(&directory).unwrap();
+        for mode in [0o100, 0o300, 0o500, 0o700] {
+            std::fs::set_permissions(&directory, std::fs::Permissions::from_mode(mode)).unwrap();
+            assert!(can_start_in(&directory), "{mode:o}");
+        }
+        if let Some(unsearchable) = unsearchable_directory() {
+            assert!(!can_start_in(unsearchable.path()));
+        }
+    }
+
+    #[test]
+    fn no_program_starts_in_a_file_or_a_missing_directory() {
+        let root = tempfile::tempdir().unwrap();
+        assert!(can_start_in(root.path()));
+        let file = root.path().join("file");
+        std::fs::write(&file, "").unwrap();
+        assert!(!can_start_in(&file));
+        assert!(!can_start_in(&root.path().join("missing")));
+        assert!(!can_start_in(Path::new("")));
     }
 
     /// Ghostty's `loadDefaultFiles` order on every OS: the legacy `config`, then `config.ghostty`, in one directory.

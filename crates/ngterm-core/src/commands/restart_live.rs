@@ -31,6 +31,7 @@ use crate::live::lead::{LeadAttachment, LeadState};
 use crate::live::support::{Creation, attach_line, live_attach};
 use crate::model::StatusPane;
 use crate::pane_env::uuid_string;
+use crate::paths::can_start_in;
 use crate::restart_replay::{self, Launch, Observation};
 use crate::restore::capture::ForegroundReader;
 
@@ -323,7 +324,7 @@ fn rebuild(core: &mut Core, mut job: Job, ending: &Ending) -> Dispatched {
     let cwd = store
         .session(job.session)
         .map(|session| session.cwd_for(job.pane).to_owned())
-        .filter(|cwd| Path::new(cwd).is_dir());
+        .filter(|cwd| can_start_in(Path::new(cwd)));
     // the denylist was applied before the kill: a rejection here would start a plain shell instead
     let none: [&str; 0] = [];
     let attach = live_attach(
@@ -516,7 +517,7 @@ fn replay_launch(core: &Core, job: &Job, old: i32) -> Result<Launch, String> {
     let working_directory = observed
         .as_ref()
         .and_then(|(pid, _)| table.working_directory(*pid))
-        .filter(|directory| Path::new(directory).is_dir());
+        .filter(|directory| can_start_in(Path::new(directory)));
     let observation = Observation {
         is_daemon_leader: observed.as_ref().is_some_and(|(pid, _)| *pid == old),
         foreground: observed.map(|(_, foreground)| foreground),
