@@ -32,7 +32,7 @@ const KITTY_DELETE_ALL: &[u8] = b"\x1b_Ga=d,d=A,q=2\x1b\\";
 /// What clears a terminal's screen and scrollback ([`Terminal::clear_screen`]).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ClearScreen {
-    /// Written as output to the terminal, and to each copy of it that has the same grid.
+    /// Written as output to the terminal, and to each copy of it that drew the same output at the same grid.
     pub output: Vec<u8>,
     /// Sent to the program; empty for none.
     pub input: &'static [u8],
