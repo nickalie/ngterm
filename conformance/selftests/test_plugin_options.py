@@ -394,6 +394,33 @@ def test_must_pass_excuses_only_the_installer_case_of_the_other_hosts(
     assert result.ret == pytest.ExitCode.OK
 
 
+@pytest.mark.parametrize("level", ["0.45.0", "999.0.0"], ids=["below-the-level", "at-the-level"])
+def test_must_pass_excuses_the_key_record_cases_of_a_phone_without_the_console_host_of_windows(
+    pytester: pytest.Pytester, monkeypatch: pytest.MonkeyPatch, bin_path: Path, level: str
+) -> None:
+    linux = Profile(parity_level=level, capabilities=frozenset({"phone-fixture", "posix-command-line"}))
+    monkeypatch.setattr(RustAdapter, "profile", property(lambda _: linux))
+    source = Path(__file__).resolve().parents[1] / "tests/ui/test_key_records_ui.py"
+    pytester.makepyfile(test_key_records_ui=source.read_text(encoding="utf-8"))
+    pytester.makepyfile(
+        test_phone="""
+        import pytest
+
+        @pytest.mark.requires("phone-fixture")
+        def test_phone(impl_options):
+            pass
+        """
+    )
+    result = pytester.runpytest(
+        "--impl", "rust", "--bin", str(bin_path), "--must-pass", "phone-fixture", "--nodeid-report", "records.jsonl"
+    )
+    outcomes = result.parseoutcomes()
+    assert outcomes["passed"] == 1 and set(outcomes) == {"passed", "skipped"}, outcomes
+    records = [json.loads(line) for line in (pytester.path / "records.jsonl").read_text().splitlines()[1:]]
+    assert [record for record in records if record["kind"] == "must-pass"] == []
+    assert result.ret == pytest.ExitCode.OK
+
+
 def test_only_requiring_runs_the_capabilitys_tests_and_reports_a_partial_run(pytester: pytest.Pytester) -> None:
     pytester.makepyfile(
         """
