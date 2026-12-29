@@ -506,6 +506,7 @@ fn link_input(view: Entity<TerminalView>, hover: Rc<PanelHover>, pointer: Rc<Cel
                     || event.button != MouseButton::Left
                     || !is_link_modifier(&event.modifiers)
                     || !over.is_hovered(window)
+                    || !pressing.read(cx).is_shown()
                 {
                     return;
                 }

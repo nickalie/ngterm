@@ -90,9 +90,13 @@ impl TerminalView {
         let target = view.downgrade();
         let over = hitbox.clone();
         window.on_mouse_event(move |event: &MouseMoveEvent, phase, window, cx| {
-            if phase == DispatchPhase::Bubble {
+            // the deck told a view that hid after this frame already
+            let shown = target.upgrade().filter(|view| view.read(cx).shown);
+            if phase == DispatchPhase::Bubble
+                && let Some(view) = shown
+            {
                 let hovered = over.is_hovered(window);
-                let _ = target.update(cx, |view, cx| view.mouse_move(event, bounds, hovered, window, cx));
+                view.update(cx, |view, cx| view.mouse_move(event, bounds, hovered, window, cx));
             }
         });
         let target = view.downgrade();
