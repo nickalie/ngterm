@@ -113,8 +113,9 @@ class ShellPane:
         return text
 
     def clear(self):
-        self.type("clear\n")
-        wait_until(lambda: self.shown() == PROMPT.rstrip())
+        # the word tells the new prompt from the one that is on the screen already
+        self.type("clear; say cleared\n")
+        self.wait_said()
 
     def type_words(self, text):
         self.clear()
