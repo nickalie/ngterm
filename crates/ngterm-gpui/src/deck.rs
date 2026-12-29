@@ -61,6 +61,7 @@ use uuid::Uuid;
 
 use crate::ask_dialog::{self, AskDialog, AskOpening, AskOwner};
 use crate::hud::{self, HudLayer};
+use crate::inert::Inert;
 use crate::mute::{self, Washes};
 use crate::overlay::{self, OverlayLayer};
 use crate::pane::{self, ExitClaim, PaneContext, PaneSpec, Ran, RanCell};
@@ -510,6 +511,46 @@ struct Grid {
     cells: Vec<crate::dashboard::ChromeCell>,
     /// The (session, token) of each cell's terminal, in cell order.
     terminals: Vec<Option<(Uuid, String)>>,
+}
+
+/// Asks the deck, at an event of the frame drawn last, if a layer of `session`'s page is still on screen.
+#[derive(Clone)]
+struct OnScreen {
+    deck: WeakEntity<Deck>,
+    session: Uuid,
+}
+
+impl OnScreen {
+    fn of(session: Uuid, cx: &Context<Deck>) -> Self {
+        Self {
+            deck: cx.weak_entity(),
+            session,
+        }
+    }
+
+    fn ask(&self, shows: impl Fn(&Page, &App) -> bool + 'static) -> impl Fn(&App) -> bool + 'static {
+        let Self { deck, session } = self.clone();
+        move |cx| {
+            let deck = deck.upgrade();
+            let deck = deck.as_ref().map(|deck| deck.read(cx));
+            deck.filter(|deck| deck.shown == Some(session))
+                .and_then(|deck| deck.page(session))
+                .is_some_and(|page| shows(page, cx))
+        }
+    }
+
+    fn pane(&self, pane: &PaneTerminal) -> impl Fn(&App) -> bool + 'static {
+        let view = pane.view.entity_id();
+        self.ask(move |page, cx| {
+            let mut views = page.panes.iter().map(|pane| &pane.view);
+            views.any(|now| now.entity_id() == view && now.read(cx).is_shown())
+        })
+    }
+
+    fn overlay(&self, key: &str) -> impl Fn(&App) -> bool + 'static {
+        let key = key.to_owned();
+        self.ask(move |page, cx| page.overlays.shows(&key, cx))
+    }
 }
 
 /// The deck's focus moves as its posted focus reports see them. A user focus report posted before a later move is
@@ -1353,6 +1394,7 @@ impl Deck {
             return div().into_any_element();
         };
         let session = page.session;
+        let on_screen = OnScreen::of(session, cx);
         let hosted = self.hosted(session);
         // a zoomed page shows its zoomed terminal alone (upstream's `terminal-zoom` layer)
         let zoomed = visible && self.zoomed == Some(session);
@@ -1365,7 +1407,7 @@ impl Deck {
         {
             let shown = pane.view.read(cx).is_shown();
             element = element.child(
-                terminal_wrapper(pane, shown, zoomed && shown),
+                terminal_wrapper(pane, shown, zoomed && shown).while_shown(on_screen.pane(pane)),
                 terminal_place(plan, pane.token()),
             );
         }
@@ -1382,7 +1424,7 @@ impl Deck {
                 .child(separator(self.look.divider), Place::Separator)
                 .child(Self::divider(session, plan.axis, cx), Place::Divider);
         }
-        element = with_pane_overlays(element, page, plan, cx);
+        element = with_pane_overlays(element, page, plan, &on_screen, cx);
         for slot in [Slot::Primary, Slot::Split] {
             if let Some((color, opacity)) = page.washes.wash(slot, true) {
                 element = element.child(wash(color, opacity), Place::Over(slot));
@@ -1391,7 +1433,7 @@ impl Deck {
         if let Some(scratch) = page.panes.iter().find(|pane| pane.spec.pane == StatusPane::Scratch) {
             let shown = scratch.view.read(cx).is_shown();
             element = element.child(
-                terminal_wrapper(scratch, shown, zoomed && shown),
+                terminal_wrapper(scratch, shown, zoomed && shown).while_shown(on_screen.pane(scratch)),
                 Place::Pane(Slot::Scratch),
             );
             // a Live scratch is led like a pane: its cover sits over it, above the panes it covers
@@ -1402,7 +1444,7 @@ impl Deck {
         if let Some((regions, opacity)) = page.washes.backdrop.clone() {
             element = element.child(backdrop(regions, opacity, plan, Rc::clone(&page.state)), Place::Full);
         }
-        element = with_program(element, page);
+        element = with_program(element, page, &on_screen);
         if let (Some(panel), Some(placement)) = (hud::element(&page.hud), page.hud.placement()) {
             element = element.child(panel, Place::Hud(placement));
             if let Some(label) = page.hud.link_label(cx) {
@@ -1439,6 +1481,7 @@ impl Deck {
         scratch: bool,
         cx: &mut Context<Self>,
     ) -> PageElement {
+        let on_screen = OnScreen::of(page.session, cx);
         for (token, cover) in &page.covers {
             let Some(slot) = plan
                 .slot_of(token)
@@ -1452,7 +1495,8 @@ impl Deck {
             let colors = (self.look.background, self.look.foreground);
             let target = (&handle, drop_into(&terminal.terminal));
             if let Some(cover) = pane_lead::element(cover, slot, colors, target, Some(clicks)) {
-                element = element.child(cover, Place::Over(slot));
+                let cover = crate::inert::hide(div().size_full().child(cover), false);
+                element = element.child(cover.while_shown(on_screen.pane(terminal)), Place::Over(slot));
             }
         }
         element
@@ -1489,10 +1533,12 @@ impl Render for Deck {
             .filter_map(|id| self.pages.get(id).map(|page| (*id, page)))
             .map(|(id, page)| {
                 let visible = Some(id) == self.shown;
+                let on_screen = OnScreen::of(id, cx);
                 crate::inert::hide(
                     div().absolute().inset_0().child(self.render_page(page, visible, cx)),
                     !visible,
                 )
+                .while_shown(on_screen.ask(|_, _| true))
                 .into_any_element()
             })
             .collect();
@@ -1629,28 +1675,37 @@ fn listen_for_hidden(deck: &WeakEntity<Deck>, window: &mut Window) {
 
 /// `element` with `page`'s pane overlays over the panes `plan` puts them on: a hidden one over its pane, undrawn, and
 /// one on a pane not laid out at the full page, undrawn.
-fn with_pane_overlays(mut element: PageElement, page: &Page, plan: &PanePlan, cx: &App) -> PageElement {
+fn with_pane_overlays(
+    mut element: PageElement,
+    page: &Page,
+    plan: &PanePlan,
+    on_screen: &OnScreen,
+    cx: &App,
+) -> PageElement {
     for pane_overlay in page.overlays.panes() {
         let place = overlay::frame_of(plan, pane_overlay.generation()).map_or(Place::Full, Place::Over);
-        element = element.child(overlay::pane_element(pane_overlay, cx), place);
+        let shown = on_screen.overlay(pane_overlay.key());
+        element = element.child(overlay::pane_element(pane_overlay, cx).while_shown(shown), place);
     }
     for pane_page in page.overlays.pane_pages() {
         let place = overlay::frame_of(plan, pane_page.generation()).map_or(Place::Full, Place::Over);
-        element = element.child(overlay::pane_page_element(pane_page), place);
+        let shown = on_screen.overlay(pane_page.key());
+        element = element.child(overlay::pane_page_element(pane_page).while_shown(shown), place);
     }
     element
 }
 
 /// `element` with `page`'s program panel, where it shows (hidden, where it would show, undrawn).
-fn with_program(element: PageElement, page: &Page) -> PageElement {
-    let Some(program) = overlay::program_element(&page.overlays) else {
+fn with_program(element: PageElement, page: &Page, on_screen: &OnScreen) -> PageElement {
+    let overlays = &page.overlays;
+    let (Some(program), Some(key)) = (overlay::program_element(overlays), overlays.program_key()) else {
         return element;
     };
     let placement = page
         .overlays
         .frame()
         .unwrap_or(overlay::ProgramPlacement { sizing: None });
-    element.child(program, Place::Program(placement))
+    element.child(program.while_shown(on_screen.overlay(key)), Place::Program(placement))
 }
 
 /// Where a page lays the terminal carrying `token` out: at its slot while the plan draws it, else at the full page,
@@ -1664,7 +1719,7 @@ fn terminal_place(plan: &PanePlan, token: &str) -> Place {
 
 /// A pane's terminal view inside a wrapper that is drawn only while the view shows. A key press on a terminal
 /// holding its keys (a lead cover, a held exit) runs its hold in the terminal's key path (`Shared::held_key`).
-fn terminal_wrapper(pane: &PaneTerminal, shown: bool, zoomed: bool) -> AnyElement {
+fn terminal_wrapper(pane: &PaneTerminal, shown: bool, zoomed: bool) -> Inert {
     let wrapper = div().size_full().child(pane.view.clone());
     if zoomed {
         // the zoomed terminal: upstream's accessibility identifier as its element id
@@ -1673,9 +1728,9 @@ fn terminal_wrapper(pane: &PaneTerminal, shown: bool, zoomed: bool) -> AnyElemen
             .debug_selector(|| "terminal-zoom".to_owned())
             .accessibility_id("terminal-zoom")
             .role(gpui_kit::Role::Group);
-        return crate::inert::hide(wrapper, !shown).into_any_element();
+        return crate::inert::hide(wrapper, !shown);
     }
-    crate::inert::hide(wrapper, !shown).into_any_element()
+    crate::inert::hide(wrapper, !shown)
 }
 
 /// A solid wash at `opacity` over the area it is laid out on; it takes nothing.

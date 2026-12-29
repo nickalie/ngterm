@@ -76,7 +76,7 @@ impl PageView {
     /// A press on the panel over the page gives the page the keyboard as one in the web view does. It runs before the
     /// error text's own press, which then keeps the keyboard for its selection.
     fn cover_pressed(&mut self, _: &MouseDownEvent, window: &mut Window, cx: &mut Context<Self>) {
-        if self.released {
+        if self.released || !self.page.on_screen() {
             return;
         }
         self.page.focused();

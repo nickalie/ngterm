@@ -2505,13 +2505,10 @@ fn a_hud_panel_mounts_passive_is_replaced_and_goes_with_the_slot(cx: &mut TestAp
     assert_eq!(hud_generation(&mut h, session), None, "a close drops it");
 }
 
-#[gpui_kit::test]
-fn the_platform_link_modifier_opens_a_hud_link_and_a_plain_click_reaches_the_pane(cx: &mut TestAppContext) {
-    let (library, window, ids) = three_sessions();
-    let mut h = harness(cx, core_of(library), window);
-    let session = ids[0];
-    h.until("the pane to start", |h| h.realized(session, StatusPane::Left));
-    install_hud(&mut h);
+/// Opens a HUD with a link over the pane of `session`, which is shown: a place on the link.
+#[expect(clippy::cast_possible_truncation, reason = "test coordinates")]
+fn hud_link(h: &mut Harness<'_>, session: Uuid) -> gpui_kit::Point<Pixels> {
+    install_hud(h);
     h.dispatch(Command::Session(SessionCmd::HudOpen), session, |args| {
         // wide enough for the link on one row
         args.message = Some("a panel as wide as this line of text, for its link".to_owned());
@@ -2544,11 +2541,19 @@ fn the_platform_link_modifier_opens_a_hud_link_and_a_plain_click_reaches_the_pan
     });
     let rect = placement.style.panel_frame(area);
     let (cell_x, cell_y) = terminal.read_with(h.cx, |terminal, _| terminal.shared().cell_size());
-    #[expect(clippy::cast_possible_truncation, reason = "test coordinates")]
-    let at = gpui_kit::point(
+    gpui_kit::point(
         px((f64::from(rect.x) + 8.0 + 5.5 * cell_x) as f32),
         px((f64::from(rect.y) + 6.0 + 0.75 * cell_y) as f32),
-    );
+    )
+}
+
+#[gpui_kit::test]
+fn the_platform_link_modifier_opens_a_hud_link_and_a_plain_click_reaches_the_pane(cx: &mut TestAppContext) {
+    let (library, window, ids) = three_sessions();
+    let mut h = harness(cx, core_of(library), window);
+    let session = ids[0];
+    h.until("the pane to start", |h| h.realized(session, StatusPane::Left));
+    let at = hud_link(&mut h, session);
     h.cx.simulate_click(
         at,
         gpui_kit::Modifiers {
@@ -2652,6 +2657,7 @@ mod ask_form;
 #[cfg(unix)]
 mod color_scheme;
 mod dashboard;
+mod last_frame;
 mod overlay;
 mod overlay_visibility;
 #[cfg(all(feature = "html", target_os = "linux"))]
