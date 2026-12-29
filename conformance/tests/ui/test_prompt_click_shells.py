@@ -10,6 +10,7 @@ import pytest
 from agterm_conformance.command_line import root_reads_no_ghostty_terminfo
 from agterm_conformance.drivers.pixels import Grid, Picture
 from agterm_conformance.match import assert_ok, find_session
+from agterm_conformance.other_app import OtherApp
 from agterm_conformance.painted_pane import KEY_AT, KEY_SPAN, KEYS, PAINT_TIMEOUT, fill
 from agterm_conformance.shell_profiles import SHELL_START
 from agterm_conformance.wait import wait_cursor, wait_until
@@ -126,10 +127,22 @@ class ShellPane:
         self.ui.press("return")
         return self.wait_said()
 
-    def click(self, col, row):
+    def _offset(self, col, row):
         left, top, right, bottom = self.grid.box(col, row)
         _, _, width, height = self.ui.frame(self.ui.window())
-        self.ui.mouse_click(self.ui.window(), offset=((left + right) / 2 / width, (top + bottom) / 2 / height))
+        return (left + right) / 2 / width, (top + bottom) / 2 / height
+
+    def click(self, col, row):
+        self.ui.mouse_click(self.ui.window(), offset=self._offset(col, row))
+
+    def click_on_from(self, other, text, index):
+        """Clicks while the window of the program `other` has the keyboard."""
+        # the driver activates the window for a move
+        self.ui.move(self.ui.window(), offset=self._offset(*self._cell(text, index)))
+        other.take_keyboard()
+        wait_until(other.has_keyboard)
+        self.ui._press("left")
+        self.ui._pointer_button("left", False)
 
     def _cell(self, text, index):
         """The cell of the character `index` of the words `text`."""
@@ -211,6 +224,19 @@ def test_a_click_that_gives_a_split_the_keyboard_leaves_the_cursor_of_a_real_she
     shell.mark(text, 2, "2")
     assert shell.runs() == "ab2cdef1"
     assert shell.shown("right") == PROMPT.rstrip()
+
+
+@pytest.mark.covers("session.new", "behavior:pane.prompt-click", "behavior:pane.typing")
+def test_a_click_that_activates_the_window_leaves_the_cursor_of_a_real_shell(launch, ui_for):
+    shell = ShellPane(launch, ui_for, "bash")
+    shell.type_words("abcdef")
+    with OtherApp(shell.ui) as other:
+        shell.click_on_from(other, "abcdef", 2)
+        # the key activates the window
+        text = shell.mark("abcdef", 6, "1")
+    shell.click_on(text, 2)
+    shell.mark(text, 2, "2")
+    assert shell.runs() == "ab2cdef1"
 
 
 @pytest.mark.requires("live-any-shell", reason="needs a live session in a shell that the config names")
