@@ -7,7 +7,7 @@ import SwiftUI
 internal struct QuestionPage: View {
     private static let millisecondsPerSecond = 1_000.0
 
-    internal let question: OpenQuestion
+    internal let question: ShownQuestion
     internal let now: Date
     @Binding internal var draft: AskDraft
     internal let onAnswer: @MainActor (AskReply) -> Void

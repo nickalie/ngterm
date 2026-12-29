@@ -11,11 +11,11 @@ import Observation
 @MainActor
 @Observable
 public final class Questions {
-    private var shown: OpenQuestion?
+    private var shown: ShownQuestion?
     @ObservationIgnored private let connections: Connections
 
     /// The question on screen, if any.
-    public var open: OpenQuestion? {
+    public var open: ShownQuestion? {
         guard var question = shown else {
             return nil
         }
@@ -34,7 +34,7 @@ public final class Questions {
             return
         }
         let key = SessionKey(machineId: machineId, sessionId: session.id)
-        shown = OpenQuestion(key: key, sessionName: session.name, held: held)
+        shown = ShownQuestion(key: key, sessionName: session.name, held: held)
     }
 
     /// Closes the question; it stays held on its machine.
@@ -81,11 +81,11 @@ public final class Questions {
         }
     }
 
-    private func isExpired(_ question: OpenQuestion) -> Bool {
+    private func isExpired(_ question: ShownQuestion) -> Bool {
         question.held.expiresMs.map { connections.clock().epochMilliseconds >= $0 } ?? false
     }
 
-    private func send(_ reply: AskReply, to question: OpenQuestion) async -> QuestionOutcome {
+    private func send(_ reply: AskReply, to question: ShownQuestion) async -> QuestionOutcome {
         do {
             return try await connections.core.answerQuestion(
                 machineId: question.key.machineId,
@@ -101,7 +101,7 @@ public final class Questions {
     }
 
     // a machine that is out of reach says nothing about its questions
-    private func standing(of question: OpenQuestion) -> Answering {
+    private func standing(of question: ShownQuestion) -> Answering {
         let now = question.answering
         guard now.takesAnswer, let listing = connections.trees[question.key.machineId] else {
             return now
@@ -112,7 +112,7 @@ public final class Questions {
         return isListed ? now : .over(isUnconfirmed: now != .open)
     }
 
-    private func became(_ answering: Answering, _ question: OpenQuestion) {
+    private func became(_ answering: Answering, _ question: ShownQuestion) {
         if shown?.id == question.id {
             shown?.answering = answering
         }

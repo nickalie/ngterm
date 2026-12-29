@@ -13,7 +13,7 @@ internal struct QuestionPrompt: ViewModifier {
     internal let questions: Questions
     internal let onOpenSession: @MainActor (SessionKey) -> Void
 
-    private var presented: Binding<OpenQuestion?> {
+    private var presented: Binding<ShownQuestion?> {
         Binding {
             questions.open
         } set: { question in
@@ -43,7 +43,7 @@ internal struct QuestionPrompt: ViewModifier {
     }
 
     @ViewBuilder
-    private func page(_ question: OpenQuestion) -> some View {
+    private func page(_ question: ShownQuestion) -> some View {
         if let fixedNow {
             page(question, at: fixedNow)
         } else {
@@ -53,7 +53,7 @@ internal struct QuestionPrompt: ViewModifier {
         }
     }
 
-    private func page(_ question: OpenQuestion, at now: Date) -> some View {
+    private func page(_ question: ShownQuestion, at now: Date) -> some View {
         QuestionPage(question: question, now: now, draft: draft(of: question)) { reply in
             questions.answer(reply)
         } onOpenSession: {
@@ -62,7 +62,7 @@ internal struct QuestionPrompt: ViewModifier {
         }
     }
 
-    private func draft(of question: OpenQuestion) -> Binding<AskDraft> {
+    private func draft(of question: ShownQuestion) -> Binding<AskDraft> {
         Binding {
             questions.open?.draft ?? question.draft
         } set: { draft in
