@@ -338,6 +338,42 @@ fn the_kitty_protocol_reports_the_unshifted_key_and_releases() {
     assert_eq!(shown.sent(), b"\x1b[97;2:3u");
 }
 
+/// A lone modifier or a release would clear the origin's badge, or submit a second time.
+#[test]
+fn only_a_press_or_repeat_of_a_key_other_than_a_modifier_is_told_as_typed() {
+    let (commands, mut told) = mpsc::unbounded_channel();
+    let reference = PaneRef {
+        machine_id: "machine".to_owned(),
+        session_id: "session".to_owned(),
+        pane_id: "B1".to_owned(),
+    };
+    let Shown { pane, feed, out, sized } = Shown::new();
+    let shown = Shown {
+        pane: pane.acting(reference, commands.downgrade()),
+        feed,
+        out,
+        sized,
+    };
+    // every key sends bytes, a lone modifier and a release too, as key records do
+    shown.feed(b"\x1b[>11u");
+    let mut kinds = |name: &str, mods: u8| {
+        [PaneKeyAction::Press, PaneKeyAction::Repeat, PaneKeyAction::Release].map(|action| {
+            let input = PaneKey {
+                action,
+                ..key(name, mods, "")
+            };
+            assert_eq!(shown.pane.key(input), Ok(true), "{name} {action:?}");
+            match told.try_recv() {
+                Ok(Command::Typed { key, .. }) => Some(key),
+                _ => None,
+            }
+        })
+    };
+    assert_eq!(kinds("shift_left", 1), [None; 3]);
+    let submit = Some(StatusKeystroke::Submit);
+    assert_eq!(kinds("enter", 0), [submit, submit, None]);
+}
+
 #[test]
 fn typed_text_goes_to_the_program_and_a_full_queue_pushes_back() {
     let shown = Shown::new();

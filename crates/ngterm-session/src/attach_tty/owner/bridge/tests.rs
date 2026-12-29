@@ -509,6 +509,41 @@ fn a_client_on_windows_tells_the_viewer_once_when_the_console_host_asks_for_key_
 }
 
 #[test]
+fn a_viewer_is_told_of_key_records_again_after_each_reattach() {
+    let mut relay = relay();
+    relay.read_key_records(true);
+    let mut decoder = ngterm_core::attach_bridge::Decoder::default();
+    let mut messages = |relay: &mut Relay, output: &[u8]| {
+        let mut fx = Effects::default();
+        relay.output(output, &mut fx);
+        decoder
+            .feed(&fx.stdout)
+            .into_iter()
+            .filter_map(|part| match part {
+                ngterm_core::attach_bridge::Part::Envelope(envelope) => Some(envelope.message),
+                ngterm_core::attach_bridge::Part::Bytes(_) => None,
+            })
+            .collect::<Vec<_>>()
+    };
+    let asked = b"\x1b[?9001hprompt";
+    let told = [Message::Hello, Message::ApcInput, Message::KeyRecords(true)];
+    assert_eq!(messages(&mut relay, asked), told);
+    relay.reattached();
+    assert_eq!(
+        messages(&mut relay, asked),
+        told,
+        "the Hello stopped the viewer's records"
+    );
+    relay.reattached();
+    assert_eq!(
+        messages(&mut relay, b"prompt"),
+        [Message::Hello, Message::ApcInput],
+        "the session asks for them no more"
+    );
+    assert_eq!(messages(&mut relay, asked), [Message::KeyRecords(true)]);
+}
+
+#[test]
 fn the_word_on_key_records_waits_for_the_end_of_the_programs_sequence() {
     let outputs = [b"\x1b[?9001h\x1b]0;ti".as_slice(), b"tle\x07"];
     assert_eq!(announcements(true, true, &outputs), [vec![], vec![true]]);
