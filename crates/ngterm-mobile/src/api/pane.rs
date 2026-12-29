@@ -692,11 +692,10 @@ impl Pane {
             .await
     }
 
-    /// Sends a key, encoded for the program's keyboard modes; whether anything was sent (a lone modifier and a release
-    /// send nothing in the legacy encodings). A Left arrow with no modifier is not sent to Claude Code's empty prompt,
-    /// where it would move the conversation to a background process ([`left_arrow_backgrounds`]): on a phone that key
-    /// comes from a brush of the extra keys or of the soft keyboard's cursor control far more often than from a wish to
-    /// leave.
+    /// Sends a key, encoded for the program's keyboard modes; whether anything was sent (a lone modifier sends
+    /// nothing). A Left arrow with no modifier is not sent to Claude Code's empty prompt, where it would move the
+    /// conversation to a background process ([`left_arrow_backgrounds`]): on a phone that key comes from a brush of
+    /// the extra keys or of the soft keyboard's cursor control far more often than from a wish to leave.
     ///
     /// # Errors
     ///
@@ -724,11 +723,11 @@ impl Pane {
             return Ok(false);
         }
         let sent = terminal.key(&input).map_err(PaneInputError::from);
-        // a key that sends nothing says nothing of delivery
+        // a key that sends nothing (a lone modifier, a release) says nothing of delivery
         if !matches!(sent, Ok(false)) {
             self.slot.delivered(&self.id, "key", Delivery::of(&sent));
         }
-        if matches!(sent, Ok(true)) && terminal.types(&input) {
+        if matches!(sent, Ok(true)) {
             self.typed(key_kind(&key));
         }
         sent

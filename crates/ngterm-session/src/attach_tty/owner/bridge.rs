@@ -27,18 +27,14 @@ impl Relay {
     pub fn read_key_records(&mut self, on: bool) {
         self.viewer_records = on.then_some(false);
     }
-    /// Announces the filter's newest answer, where the output stands at ground. A snapshot that does not set the mode
-    /// says so only at its end; the last answer stays until then.
+    /// Announces a change of what the session asks for, where the output stands at ground. While a snapshot is due, the
+    /// filter does not know the session's mode, and the viewer keeps the last word, over a reattach too.
     pub(super) fn bridge_key_records(&mut self, fx: &mut Effects) {
         let (Some(nonce), Some(told)) = (&self.bridge_nonce, &mut self.viewer_records) else {
             return;
         };
-        let on = match self.filter.key_records() {
-            Some(on) => on,
-            None if self.role.snapshot_due => return,
-            None => false,
-        };
-        if *told == on || !self.filter.can_inject() {
+        let on = self.filter.key_records();
+        if self.role.snapshot_due || *told == on || !self.filter.can_inject() {
             return;
         }
         *told = on;
@@ -76,9 +72,7 @@ impl Relay {
             return;
         }
         self.bridge_hello_sent = true;
-        // the viewer stops its key records at a Hello, and the snapshot can take long to say that they go on
-        let records = self.viewer_records.filter(|on| *on).map(Message::KeyRecords);
-        for message in [Message::Hello, Message::ApcInput].into_iter().chain(records) {
+        for message in [Message::Hello, Message::ApcInput] {
             fx.stdout.extend(
                 Envelope {
                     version: VERSION,

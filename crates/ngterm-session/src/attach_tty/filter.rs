@@ -102,6 +102,10 @@ enum FilterMode {
 /// The output filter of one attach stream (module docs). Its state carries across reads and across snapshots, as the
 /// session's stream does.
 #[derive(Debug)]
+#[expect(
+    clippy::struct_excessive_bools,
+    reason = "independent facts of the stream, not a state machine"
+)]
 pub struct OutputFilter {
     state: State,
     fate: Fate,
@@ -120,9 +124,8 @@ pub struct OutputFilter {
     clipboard_writes: ClipboardWrites,
     clipboard_osc: bool,
     mode: FilterMode,
-    /// The session set mode 9001 last, or reset it; `None` when it did neither since
-    /// [`OutputFilter::forget_key_records`].
-    key_records: Option<bool>,
+    /// See [`OutputFilter::key_records`].
+    key_records: bool,
 }
 
 impl Default for OutputFilter {
@@ -146,20 +149,19 @@ impl OutputFilter {
             clipboard_writes: ClipboardWrites::Forward,
             clipboard_osc: false,
             mode: FilterMode::OuterTerminal,
-            key_records: None,
+            key_records: false,
         }
     }
 
-    /// Whether the session's console host asks for win32-input-mode; `None` when it did not say so since
-    /// [`OutputFilter::forget_key_records`].
+    /// Whether the session's console host asks for win32-input-mode (it set mode 9001 last, and did not reset it).
     #[must_use]
-    pub fn key_records(&self) -> Option<bool> {
+    pub fn key_records(&self) -> bool {
         self.key_records
     }
 
     /// Forgets what the console host asked for: a snapshot that begins says it again.
     pub fn forget_key_records(&mut self) {
-        self.key_records = None;
+        self.key_records = false;
     }
 
     /// Filter delegated clipboard OSCs for a live VT without changing queries, modes or prompt marks.
@@ -422,7 +424,7 @@ impl OutputFilter {
                 let verdict = if self.fate == Fate::Hold && self.mode == FilterMode::OuterTerminal {
                     self.held.push(byte);
                     let verdict = classify_held_csi(&self.held);
-                    self.key_records = asked_key_records(&self.held).or(self.key_records);
+                    self.key_records = asked_key_records(&self.held).unwrap_or(self.key_records);
                     self.held.pop();
                     verdict
                 } else {

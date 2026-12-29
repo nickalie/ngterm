@@ -81,7 +81,8 @@ pub enum Message {
     /// Hello; a viewer too old to know it drops it as an envelope it cannot decode, and keeps the OSC.
     ApcInput,
     /// Whether the session's console host asks for win32-input-mode now, and the attach client reads the viewer's key
-    /// records ([`keys::frames`]). A viewer that gets no such message sends no records.
+    /// records ([`keys::frames`]). It holds until the next one, over another Hello too: that one comes from the same
+    /// client. A viewer that gets no such message sends no records.
     KeyRecords(bool),
 }
 impl Envelope {

@@ -1357,7 +1357,7 @@ third one, in front of its ssh.
 - The console host of the session sets mode 9001. The attach client keeps this mode from the outer terminal
   (`attach_tty/filter.rs`), and tells the viewer over the bridge, after its Hello (`Message::KeyRecords`). Only a client
   on Windows does this. The snapshot of a session that already runs has the mode, so a viewer that attaches later knows
-  it too. After a reattach, the Hello repeats the last answer, because a long snapshot gives the mode late.
+  it too, at the end of the snapshot. Over a reattach, the viewer keeps the last answer until the new snapshot ended.
 - The viewer then sends each key as a frame of text (`ngterm_core::attach_bridge::{text, keys}`). The attach client gives
   the session the win32-input-mode sequence of the key (`attach_tty/input.rs`). An older viewer drops the message, an
   older origin never sends it, and `ngtermctl live attach` in another terminal has no bridge. All of them keep the legacy

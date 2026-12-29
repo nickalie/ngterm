@@ -193,7 +193,7 @@ fn a_release_goes_only_for_a_key_that_the_program_holds() {
 }
 
 #[test]
-fn only_the_bridges_connection_asks_for_records_and_a_new_hello_ends_them() {
+fn only_the_bridges_connection_asks_for_records_and_a_new_hello_keeps_them() {
     let viewer = viewer(false);
     let escape = [press("escape", Mods::empty(), "")];
     // before the Hello, and from another connection
@@ -204,9 +204,9 @@ fn only_the_bridges_connection_asks_for_records_and_a_new_hello_ends_them() {
     assert_sent(&viewer.types(&escape), b"\x1b");
     viewer.announces(true);
     assert_sent(&viewer.types(&escape), &framed(b"\x1b[27;1;27;1;0;1_"));
-    // the reattach reached an older origin
+    // the attach client reattached to its session
     viewer.takes(&envelope(NONCE, Message::Hello));
-    assert_sent(&viewer.types(&escape), b"\x1b");
+    assert_sent(&viewer.types(&escape), &framed(b"\x1b[27;1;27;1;0;1_"));
 }
 
 #[test]
@@ -232,6 +232,7 @@ fn relay_writes(windows: bool, output: &[u8]) -> Vec<u8> {
     let mut fx = Effects::default();
     relay.start(false, Instant::now(), &mut fx);
     relay.output(output, &mut fx);
+    relay.snapshot_end(Instant::now(), &mut fx);
     fx.stdout
 }
 
@@ -257,7 +258,7 @@ fn a_key_held_over_a_reattach_gets_its_release_before_the_snapshot_came() {
 }
 
 #[test]
-fn a_record_of_a_key_that_types_nothing_is_no_typed_input() {
+fn a_viewers_record_is_told_as_sent_only_where_the_key_types() {
     let viewer = viewer(false);
     viewer.takes(&envelope(NONCE, Message::Hello));
     viewer.announces(true);
@@ -270,8 +271,8 @@ fn a_record_of_a_key_that_types_nothing_is_no_typed_input() {
         "convert",
     ] {
         let key = press(name, Mods::empty(), "");
-        assert_eq!(viewer.pane.key(&key), Ok(true), "{name} goes as a record");
-        assert!(!viewer.pane.types(&key), "{name}");
+        assert_eq!(viewer.pane.key(&key), Ok(false), "{name}");
+        assert!(viewer.pane.holds_key(&key), "{name} went as a record");
     }
     for key in [
         press("key_a", Mods::empty(), "a"),
@@ -279,13 +280,12 @@ fn a_record_of_a_key_that_types_nothing_is_no_typed_input() {
         press("enter", Mods::empty(), ""),
         press("arrow_up", Mods::empty(), ""),
     ] {
-        assert!(viewer.pane.types(&key), "{key:?}");
         let repeat = KeyInput {
             action: KeyAction::Repeat,
             ..key
         };
-        assert!(viewer.pane.types(&repeat), "{repeat:?}");
-        assert!(!viewer.pane.types(&release(key)), "{key:?}");
+        let told = [key, repeat, release(key)].map(|key| viewer.pane.key(&key));
+        assert_eq!(told, [Ok(true), Ok(true), Ok(false)], "{key:?}");
     }
 }
 

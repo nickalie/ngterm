@@ -1107,7 +1107,9 @@ fn keys_after(announced: &[ngterm_core::attach_bridge::Message]) -> (Vec<u8>, St
     };
     for (name, mods, text) in [("escape", 0, ""), ("tab", 1, ""), ("key_v", 4, "v"), ("key_a", 0, "a")] {
         for action in [crate::api::PaneKeyAction::Press, crate::api::PaneKeyAction::Release] {
-            pane.key(key(action, name, mods, text)).unwrap();
+            // a release that counted as typed input would clear the badge of the origin
+            let typed = action == crate::api::PaneKeyAction::Press;
+            assert_eq!(pane.key(key(action, name, mods, text)), Ok(typed), "{name}");
         }
     }
     pane.type_text("<end>".to_owned()).unwrap();
