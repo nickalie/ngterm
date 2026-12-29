@@ -52,12 +52,12 @@ struct Viewer {
 
 impl Viewer {
     fn new(way: Way) -> TestResult<Self> {
-        Self::after(way, None, "")
+        Self::starting(way, None, "")?.ready()
     }
 
     /// A viewer whose shell runs `before` in the line that starts the program, and whose attach client is `client`, if
-    /// not this build's.
-    fn after(way: Way, client: Option<&Path>, before: &str) -> TestResult<Self> {
+    /// not this build's. The program may not run yet.
+    fn starting(way: Way, client: Option<&Path>, before: &str) -> TestResult<Self> {
         let live = Live::new()?;
         let lead = LeadAttachment::new(true);
         let configuration = live.configuration_with(Some(lead.clone()))?;
@@ -89,6 +89,20 @@ impl Viewer {
         Self::on(live, pane, before)
     }
 
+    /// The viewer when its program runs. Nothing but the program's own line was typed until then, which the console keeps
+    /// for the program.
+    fn ready(self) -> TestResult<Self> {
+        key_log::wait(
+            "the probe",
+            || self.records(0).join("\n"),
+            |log| log.starts_with("ready"),
+        );
+        let typed = self.text_since(0, |_| Ok(()))?;
+        let head: String = typed.chars().take(80).collect();
+        assert_eq!((typed.chars().count(), head), (0, String::new()));
+        Ok(self)
+    }
+
     /// `ngterm-session attach` in a console, without a viewer's bridge.
     fn plain() -> TestResult<Self> {
         let live = Live::new()?;
@@ -101,7 +115,7 @@ impl Viewer {
             None,
         )?);
         let pane = in_a_console(&live, &argv, &PaneConfig::new(SIZE))?;
-        Self::on(live, pane, "")
+        Self::on(live, pane, "")?.ready()
     }
 
     fn on(live: Live, pane: Pane, before: &str) -> TestResult<Self> {
@@ -116,15 +130,7 @@ impl Viewer {
             key_log::PROBE
         );
         pane.write(program.as_bytes())?;
-        let viewer = Self { pane, log, _live: live };
-        key_log::wait(
-            "the probe",
-            || viewer.records(0).join("\n"),
-            |log| log.starts_with("ready"),
-        );
-        // the release of the Enter above, too
-        viewer.text_of(|_| Ok(()))?;
-        Ok(viewer)
+        Ok(Self { pane, log, _live: live })
     }
 
     fn records(&self, skipped: usize) -> Vec<String> {
@@ -133,7 +139,11 @@ impl Viewer {
 
     /// The text that the program gets for what `send` sends, up to an [`END`] typed after it.
     fn text_of(&self, send: impl FnOnce(&Pane) -> TestResult) -> TestResult<String> {
-        let before = self.records(0).len();
+        self.text_since(self.records(0).len(), send)
+    }
+
+    /// [`Viewer::text_of`] with the text after the first `before` records.
+    fn text_since(&self, before: usize, send: impl FnOnce(&Pane) -> TestResult) -> TestResult<String> {
         send(&self.pane)?;
         self.pane.type_text(&END.to_string())?;
         let deadline = Instant::now() + PATIENCE;
@@ -351,7 +361,7 @@ fn older_client() -> TestResult<std::path::PathBuf> {
 fn a_paste_reaches_an_older_origin_whole_or_is_refused() -> TestResult {
     let older = older_client()?;
     each_way(|way| {
-        let viewer = Viewer::after(way, Some(&older), "")?;
+        let viewer = Viewer::starting(way, Some(&older), "")?.ready()?;
         for (size, word) in [
             (300, "\u{1F600}"),
             (5 * 1024, "\u{E9}\u{65E5}"),
@@ -417,29 +427,30 @@ fn no_part_of_a_large_clipboard_reply_of_a_viewer_is_typed_and_the_next_request_
             Way::SshInAConsole => 5 * 1024,
             Way::PipedSsh => 200 * 1024,
         };
-        large_reply(way, None, size)
+        large_reply(way, None, size, true)
     });
 }
 
 /// ssh in a console needs more time for it than the origin waits.
 #[test]
 fn a_clipboard_reply_that_a_console_passes_too_slowly_does_not_hold_the_next_request() {
-    each_way(|way| large_reply(way, None, 200 * 1024));
+    each_way(|way| large_reply(way, None, 200 * 1024, way == Way::PipedSsh));
 }
 
 #[test]
 #[ignore = "needs NGTERM_TEST_APC_CLIENT: an ngterm-session of a version from 0.2.11 to 0.2.18"]
 fn no_part_of_a_large_clipboard_reply_is_typed_at_an_older_origin() -> TestResult {
     let older = older_client()?;
-    each_way(|way| large_reply(way, Some(&older), 200 * 1024));
+    each_way(|way| large_reply(way, Some(&older), 200 * 1024, false));
     Ok(())
 }
 
-fn large_reply(way: Way, client: Option<&Path>, size: usize) -> TestResult {
+/// `whole` says if the viewer sends the data, not an error in its place.
+fn large_reply(way: Way, client: Option<&Path>, size: usize, whole: bool) -> TestResult {
     // the shell asks for the clipboard's text/plain, then for a write; its console host passes no read of OSC 52
     let ask = |request: &str| format!("[Console]::Write([char]27 + ']{request}' + [char]27 + '\\')");
     let read = ask("5522;type=read;dGV4dC9wbGFpbg==");
-    let viewer = Viewer::after(way, client, &format!("{read}; {}; ", ask("52;c;Zmlyc3Q=")))?;
+    let viewer = Viewer::starting(way, client, &format!("{read}; {}; ", ask("52;c;Zmlyc3Q=")))?;
     let events = wait_events(&viewer.pane, |events| {
         events.iter().any(|event| matches!(event, PaneEvent::ClipboardRead(_)))
     });
@@ -447,7 +458,6 @@ fn large_reply(way: Way, client: Option<&Path>, size: usize) -> TestResult {
         PaneEvent::ClipboardRead(read) => Some(read.id),
         _ => None,
     });
-    let before = viewer.records(0).len();
     let answer = ngterm_term::ClipboardAnswer::Text(Some("clip".repeat(size / 4)));
     let start = Instant::now();
     viewer.pane.answer_clipboard_read(id.ok_or("no read")?, answer);
@@ -456,9 +466,8 @@ fn large_reply(way: Way, client: Option<&Path>, size: usize) -> TestResult {
     let took = start.elapsed();
     println!("{way:?}: a reply of {size} bytes in {} ms", took.as_millis());
     assert!(took < Duration::from_secs(20), "{way:?}: {took:?}");
-    viewer.text_of(|_| Ok(()))?;
-    let typed = text(&viewer.records(before));
-    let head: String = typed.chars().take(80).collect();
-    assert_eq!((typed.chars().count(), head), (1, END.to_string()), "{way:?}");
+    assert_eq!(viewer.pane.stats().bridged_replies, u64::from(whole), "{way:?}");
+    // the start of the program takes no time from the reply, and no part of the reply is typed
+    viewer.ready()?;
     Ok(())
 }
