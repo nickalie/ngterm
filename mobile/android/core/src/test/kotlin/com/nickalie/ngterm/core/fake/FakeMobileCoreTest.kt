@@ -2,16 +2,25 @@ package com.nickalie.ngterm.core.fake
 
 import com.nickalie.ngterm.core.ffi.AgentCommand
 import com.nickalie.ngterm.core.ffi.AgentCommandKind
+import com.nickalie.ngterm.core.ffi.AskReply
 import com.nickalie.ngterm.core.ffi.ChatBody
 import com.nickalie.ngterm.core.ffi.ChatEvent
 import com.nickalie.ngterm.core.ffi.EventSink
+import com.nickalie.ngterm.core.ffi.HeldQuestion
 import com.nickalie.ngterm.core.ffi.HostKeyStore
 import com.nickalie.ngterm.core.ffi.Machine
 import com.nickalie.ngterm.core.ffi.MachineState
 import com.nickalie.ngterm.core.ffi.MobileEvent
 import com.nickalie.ngterm.core.ffi.MobileException
+import com.nickalie.ngterm.core.ffi.PairingOutcome
+import com.nickalie.ngterm.core.ffi.PairingRequest
+import com.nickalie.ngterm.core.ffi.PairingStep
 import com.nickalie.ngterm.core.ffi.PaneRef
 import com.nickalie.ngterm.core.ffi.PaneSize
+import com.nickalie.ngterm.core.ffi.PhoneDevice
+import com.nickalie.ngterm.core.ffi.QuestionOutcome
+import com.nickalie.ngterm.core.ffi.RemoteAsk
+import com.nickalie.ngterm.core.ffi.RemoteAskButton
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.asCoroutineDispatcher
@@ -455,6 +464,92 @@ class FakeMobileCoreTest {
             }
             assertEquals(listOf("host keys", "host keys"), threads.map { it.substringBefore(" @") })
         }
+
+    private val pairing = PairingRequest("m1", "a code", "k1", "phone", emptyList())
+
+    @Test
+    fun aPairingReportsItsStepsAndEndsAsTheTestSays() =
+        runTest {
+            val events = mutableListOf<MobileEvent>()
+            val core = FakeMobileCore(sink = EventSinkOf(events))
+            assertEquals(PairingOutcome.NotACode, core.pair(pairing))
+            core.pairingSteps["m1"] = listOf(PairingStep.Connecting, PairingStep.Confirming("123456"))
+            core.pairingOutcomes["m1"] = PairingOutcome.Paired(machine)
+            assertEquals(PairingOutcome.Paired(machine), core.pair(pairing))
+            assertEquals(
+                listOf(
+                    MobileEvent.Pairing("m1", PairingStep.Connecting),
+                    MobileEvent.Pairing("m1", PairingStep.Confirming("123456")),
+                ),
+                events,
+            )
+        }
+
+    @Test
+    fun aCancelledPairingEndsAsCancelledAndTheNextOneGoesOn() =
+        runTest {
+            val core = FakeMobileCore()
+            core.pairingOutcomes["m1"] = PairingOutcome.Paired(machine)
+            val gate = CompletableDeferred<Unit>()
+            core.holds["pair"] = gate
+            val held = async { runCatching { core.pair(pairing) } }
+            runCurrent()
+            core.cancelPairing("m1")
+            gate.complete(Unit)
+            assertTrue(held.await().exceptionOrNull() is MobileException.Cancelled)
+            assertEquals(PairingOutcome.Paired(machine), core.pair(pairing))
+        }
+
+    @Test
+    fun aHeldQuestionTakesOneAnswer() =
+        runTest {
+            val core = FakeMobileCore()
+            core.connect(machine)
+            core.sessions["m1"] = mutableListOf(fakeSession("s1").copy(question = heldQuestion("q1")))
+            val yes = AskReply("yes", null, null)
+            assertEquals(QuestionOutcome.Ended, core.answerQuestion("m1", "P2", "q1", yes))
+            assertEquals(QuestionOutcome.Accepted, core.answerQuestion("m1", "P1", "q1", yes))
+            assertEquals(QuestionOutcome.Ended, core.answerQuestion("m1", "P1", "q1", yes))
+        }
+
+    @Test
+    fun thePhonesSettingsAreRecorded() {
+        val core = FakeMobileCore()
+        core.followWindows(true)
+        core.setDevice(PhoneDevice.ANDROID)
+        core.useHostLook(true)
+        assertEquals(
+            listOf(
+                FakeCall("followWindows", listOf(true)),
+                FakeCall("setDevice", listOf(PhoneDevice.ANDROID)),
+                FakeCall("useHostLook", listOf(true)),
+            ),
+            core.calls,
+        )
+    }
+
+    private fun heldQuestion(id: String) =
+        HeldQuestion(
+            ask =
+                RemoteAsk(
+                    id = id,
+                    title = "Run the tests?",
+                    message = null,
+                    buttons = listOf(RemoteAskButton("yes", "Yes", null)),
+                    defaultId = null,
+                    destructiveId = null,
+                    cancelId = null,
+                    style = "terminal",
+                    align = "left",
+                    width = null,
+                    pane = null,
+                    input = null,
+                    choices = null,
+                ),
+            paneId = "P1",
+            expiresMs = null,
+            context = null,
+        )
 
     private class MemoryHostKeys : HostKeyStore {
         val pins = mutableMapOf<String, String>()

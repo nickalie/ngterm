@@ -20,6 +20,11 @@
         }
 
         internal var recorded: [FakeCall] = []
+        // what each pairing reports and how it ends, by machine id
+        internal var pairingSteps: [String: [PairingStep]] = [:]
+        internal var pairingOutcomes: [String: PairingOutcome] = [:]
+        // each machine's cancelled pairings so far: a pairing made before the latest one is cancelled
+        internal var pairingCancels: [String: UInt64] = [:]
         internal var emitted: [MobileEvent] = []
         internal var failures: [String: MobileError] = [:]
         internal var holds: [String: FakeGate<Void>] = [:]
