@@ -1816,6 +1816,11 @@ released phone app reads the code yet, and `phone pair` says so. Until an app do
 - `NGTERM_SSH_FIXTURE=DIR` gives the commands and the Settings page `DIR` in place of the home and of sshd's directory. A
   relative `DIR` is under the working directory. It is for tests:
   `conformance/tests/cli/test_phone_cli.py` pairs a phone with a private sshd there.
+- The phone's side is `crates/ngterm-mobile/src/pairing.rs` (`MobileCore::pair`). It logs in with the key of the code,
+  sends its own key, reports the digits, and then logs in with its own key. Only after that login does it pin the host
+  key. The code can only make the check of the host key stronger: a key that the code does not list stops the pairing,
+  and a key that it lists still waits for the user, as at each first connection. The code is a credential, so no log and
+  no error text has it. No screen of the two apps uses this yet.
 - Settings > Phones shows only with `NGTERM_PHONES_PAGE=1` in the environment of the app, until a phone app that reads
   the code is released. The page lists and removes phones. Add Phone shows a code that adds one phone in one scan: unlike
   `phone pair`, it asks for no digits, as upstream. The page is `crates/ngterm-gpui/src/settings/phones.rs`. What it does
@@ -1831,7 +1836,8 @@ released phone app reads the code yet, and `phone pair` says so. Until an app do
 ### Held questions
 
 When nobody can answer a question of Claude Code in its terminal, the host holds the question for the list of a paired
-phone (v0.46). No phone app shows the list yet. The rules are in `crates/ngterm-core/src/commands/question.rs`.
+phone (v0.46). No screen of a phone app shows the list yet. The rules are in
+`crates/ngterm-core/src/commands/question.rs`.
 
 - The installer adds a `PreToolUse` hook for `AskUserQuestion` with a time limit of 3600 s. The hook runs
   `ngterm-claude-question.sh`, or on Windows `ngterm-claude-question.ps1`
@@ -1861,6 +1867,12 @@ phone (v0.46). No phone app shows the list yet. The rules are in `crates/ngterm-
   phone answered first, the key goes to the agent. A viewer decides from the last list of the origin, as upstream.
 - A phone gets the question in the `question` field of the `activity` catalog, and answers with `question answer`. It
   sends `question presence` while it shows the pane, because each ssh command of a phone is a new connection.
+- The core of the apps (`crates/ngterm-mobile/src/questions.rs` and `actor/presence.rs`) reads the field and answers
+  through `MobileCore::answer_question`. It marks each shown pane, also one whose chat is open, and renews the mark each
+  10 s: the host drops a mark after 30 s. It clears the mark when the pane is hidden and before the app suspends.
+- The list of the phone follows the `activity` catalog of a headless machine. `MobileCore::follow_windows` also follows
+  the catalogs of all windows of a desktop that serves them. It is off until the apps have a screen for it, and a desktop
+  that does not serve them keeps its plain listing.
 - A subagent, a worker agent and a background job of Claude Code always ask in the terminal.
 
 ## Android
