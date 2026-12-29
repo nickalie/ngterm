@@ -257,6 +257,25 @@ fn a_paste_that_a_console_host_would_cut_on_the_way_to_an_older_origin_is_refuse
     }
 }
 
+/// One read of a console host behind piped ssh takes 2048 bytes.
+#[test]
+fn a_paste_to_an_older_origin_is_never_longer_than_one_read_of_a_console_host() {
+    let viewer = viewer(&[Message::ApcInput], |_| ());
+    let mut outcomes = Vec::new();
+    for size in (800..=1500).step_by(20) {
+        let outcome = viewer.pastes(&"a".repeat(size));
+        let sent = viewer.sent().len();
+        match outcome {
+            Ok(Paste::Written) => assert!((1..=2048).contains(&sent), "{size} characters: {sent} bytes"),
+            Err(PaneError::OlderOrigin) => assert_eq!(sent, 0, "{size} characters"),
+            other => panic!("{size} characters: {other:?}"),
+        }
+        outcomes.push(outcome.is_ok());
+    }
+    assert_eq!((outcomes.first(), outcomes.last()), (Some(&true), Some(&false)));
+    assert!(outcomes.is_sorted_by(|a, b| a >= b), "{outcomes:?}");
+}
+
 #[test]
 fn a_large_clipboard_reply_to_an_older_origin_is_an_error_and_no_text() {
     let viewer = viewer(&[Message::ApcInput], |_| ());
