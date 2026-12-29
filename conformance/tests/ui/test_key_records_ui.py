@@ -7,8 +7,6 @@ bytes of the key. Each case runs in a pane of the app's own and in a Live one, w
 The keys are those of a real keyboard: scan codes, which Windows turns into the characters of the layout that the window
 has (`agterm_conformance.windows_keyboard`)."""
 
-import sys
-
 import pytest
 from agterm_conformance.ghostty_config import configured
 from agterm_conformance.key_record_program import LEFT_CTRL, RIGHT_ALT, SHIFT, KeyRecordProgram
@@ -20,7 +18,8 @@ from agterm_conformance.recording_program import RecordingProgram
 from agterm_conformance.wait import wait_until
 from agterm_conformance.windows_keyboard import GERMAN, US, US_INTERNATIONAL, WindowsKeyboard
 
-pytestmark = pytest.mark.skipif(sys.platform != "win32", reason="only Windows' console host asks for key records")
+# Not a skipif marker: those run before `requires`, and `--must-pass` excuses only a skip for a lacking capability.
+pytestmark = pytest.mark.requires("cmd-command-line", reason="only Windows' console host asks for key records")
 
 VK = {"a": 0x41, "return": 0x0D, "escape": 0x1B, "tab": 0x09, "delete": 0x08, "up": 0x26, "f5": 0x74, "space": 0x20}
 
