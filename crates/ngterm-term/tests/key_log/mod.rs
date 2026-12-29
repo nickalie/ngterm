@@ -42,6 +42,10 @@ fn key_probe() {
             let key = unsafe { record.Event.KeyEvent };
             // SAFETY: the console fills the UTF-16 member for the W API.
             let unit = unsafe { key.uChar.UnicodeChar };
+            // the key-up with no key that wakes a program after the last input
+            if key.wVirtualKeyCode == 0 && unit == 0 {
+                continue;
+            }
             writeln!(
                 read,
                 "{} {} {unit} {}",
