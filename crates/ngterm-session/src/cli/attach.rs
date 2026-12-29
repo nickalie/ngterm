@@ -115,8 +115,7 @@ pub(super) fn run(contract: &Contract, name: &str, argv: Vec<String>, bridge: bo
     });
     let outcome = outcome.map(|session| {
         let restore = restore(session.managed.as_ref());
-        let mut tty = Tty::open();
-        tty.read_key_records(cfg!(windows) && session.bridge_nonce.is_some());
+        let tty = Tty::open();
         if let Err(error) = tty.leave_on_signal(restore) {
             tracing::warn!(%error, "a termination signal will not restore the terminal");
         }

@@ -26,6 +26,8 @@ mod key_log;
 mod session_bin;
 #[expect(dead_code, reason = "the file helpers serve the other test files")]
 mod support;
+#[cfg(windows)]
+mod windows_origin;
 
 use std::collections::BTreeMap;
 use std::path::Path;

@@ -29,23 +29,27 @@ fn key_probe() {
     let set = unsafe { SetConsoleMode(input, mode) };
     assert_ne!(set, 0, "the console mode");
     writeln!(log, "ready").expect("the key log takes it");
-    let mut record = INPUT_RECORD::default();
+    let mut records = [INPUT_RECORD::default(); 256];
     let mut count = 0_u32;
-    // SAFETY: the console input handle and a buffer of one record.
-    while unsafe { ReadConsoleInputW(input, &raw mut record, 1, &raw mut count) } != 0 {
-        if u32::from(record.EventType) != KEY_EVENT {
-            continue;
+    // SAFETY: the console input handle and a buffer of 256 records.
+    while unsafe { ReadConsoleInputW(input, records.as_mut_ptr(), 256, &raw mut count) } != 0 {
+        let mut read = Vec::new();
+        for record in records.iter().take(count as usize) {
+            if u32::from(record.EventType) != KEY_EVENT {
+                continue;
+            }
+            // SAFETY: a key event's record holds the key member.
+            let key = unsafe { record.Event.KeyEvent };
+            // SAFETY: the console fills the UTF-16 member for the W API.
+            let unit = unsafe { key.uChar.UnicodeChar };
+            writeln!(
+                read,
+                "{} {} {unit} {}",
+                key.bKeyDown, key.wVirtualKeyCode, key.dwControlKeyState
+            )
+            .expect("a buffer takes it");
         }
-        // SAFETY: a key event's record holds the key member.
-        let key = unsafe { record.Event.KeyEvent };
-        // SAFETY: the console fills the UTF-16 member for the W API.
-        let unit = unsafe { key.uChar.UnicodeChar };
-        writeln!(
-            log,
-            "{} {} {unit} {}",
-            key.bKeyDown, key.wVirtualKeyCode, key.dwControlKeyState
-        )
-        .expect("the key log takes it");
+        log.write_all(&read).expect("the key log takes it");
     }
 }
 

@@ -135,6 +135,13 @@ jobs:
           if [[ "$(uname -s)" == Darwin ]]; then ulimit -n 8192; fi
           # shellcheck disable=SC2086 # PACKAGES is a list of cargo arguments, split on purpose
           cargo test --locked $PACKAGES --all-features
+      # The keys and the text of a viewer through a real sshd, with ssh in a console and with piped ssh
+      - name: a viewer of a Windows origin through sshd
+        if: runner.os == 'Windows'
+        run: |
+          NGTERM_TEST_SSH="$(pwsh -NoProfile -File scripts/ci-windows-sshd.ps1 | tr -d '\r')"
+          export NGTERM_TEST_SSH
+          cargo test --locked -p ngterm-term --all-features --test live windows_origin -- --test-threads=1
       # ngterm-term without `local` (stream panes only, a remote-only frontend's): its own invocation, as
       # --all-features turns the feature back on
       - name: ngterm-term without local panes
