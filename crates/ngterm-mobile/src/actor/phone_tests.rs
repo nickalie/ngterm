@@ -292,8 +292,7 @@ fn a_desktop_that_refuses_gets_its_listing_and_a_new_connection_asks_again() {
 
 /// The desktop answers `version` with `answer` from now on, and its connection is lost and comes back.
 async fn restarted(actor: &Actor, answer: Script) {
-    let command = control_tail(OriginShell::Posix, &["version"]);
-    actor.transport.script(&command, answer);
+    answers(actor, answer);
     actor.transport.drop_connections("m1");
     tokio::time::sleep(Duration::from_secs(10)).await;
 }
@@ -340,6 +339,98 @@ fn a_new_connection_asks_the_desktop_again_what_it_serves() {
                 .iter()
                 .all(|call| call.command != catalog_tail(OriginShell::Posix))
         );
+    });
+}
+
+/// The desktop answers `version` with `answer` from now on; its connection stays up.
+fn answers(actor: &Actor, answer: Script) {
+    let command = control_tail(OriginShell::Posix, &["version"]);
+    actor.transport.script(&command, answer);
+}
+
+#[test]
+fn a_refresh_asks_a_desktop_that_served_no_windows_again() {
+    local(async {
+        let sessions = [listed(1, "main", ONE), listed(2, "api", TWO)];
+        let actor = machine(listing(false, &sessions), version("macCatalog", None, None)).await;
+        actor.post(Command::FollowWindows(true));
+        assert!(opened(&actor).await.is_empty());
+
+        answers(&actor, version("macCatalog", Some(true), None));
+        actor.list().await;
+        let peer = stream(&actor).await;
+        serve(&peer, vec![(TWO, vec![terminal(2, "api live", None)])]).await;
+        assert_eq!(
+            places(&reported(&actor).0),
+            [("api live", "two", false), ("main", "listed", false)]
+        );
+
+        actor.list().await;
+        assert!(opened(&actor).await.is_empty(), "a live stream stays");
+        assert_eq!(
+            places(&reported(&actor).0),
+            [("api live", "two", false), ("main", "listed", false)]
+        );
+    });
+}
+
+#[test]
+fn a_refresh_asks_a_desktop_that_refused_its_stream_again() {
+    local(async {
+        let actor = desktop().await;
+        actor.post(Command::FollowWindows(true));
+        let refused = CatalogFrame::Refused {
+            reason: "Live sessions is off".to_owned(),
+            r#final: true,
+        };
+        send(&stream(&actor).await, &refused).await;
+        actor.list().await;
+        let peer = stream(&actor).await;
+        serve(&peer, vec![(TWO, vec![terminal(2, "api live", None)])]).await;
+        assert_eq!(
+            places(&reported(&actor).0),
+            [("api live", "two", false), ("main", "listed", false)]
+        );
+    });
+}
+
+#[test]
+fn a_desktop_restarted_under_a_live_connection_is_asked_again_what_it_serves() {
+    local(async {
+        let sessions = [listed(1, "main", ONE), listed(2, "api", TWO)];
+        let actor = machine(listing(false, &sessions), version("macCatalog", Some(true), None)).await;
+        actor.post(Command::FollowWindows(true));
+        show(&actor).await;
+        let peer = stream(&actor).await;
+        serve(&peer, vec![(TWO, vec![terminal(2, "api live", None)])]).await;
+        assert!(presence(&actor).await.is_empty());
+
+        answers(&actor, version("macCatalog", Some(true), Some(true)));
+        peer.end(ChannelEnd::Lost("gone".to_owned())).await;
+        tokio::time::sleep(Duration::from_secs(3)).await;
+        let mut calls = opened(&actor).await;
+        assert!(calls.iter().any(|call| call.command.contains("presence")));
+        let at = calls
+            .iter()
+            .position(|call| call.command == catalog_tail(OriginShell::Posix));
+        let peer = calls.remove(at.expect("a new stream")).peer;
+        serve(&peer, vec![(TWO, vec![terminal(2, "api live", None)])]).await;
+        reported(&actor);
+
+        answers(&actor, version("macCatalog", None, None));
+        peer.end(ChannelEnd::Lost("gone".to_owned())).await;
+        tokio::time::sleep(Duration::from_secs(3)).await;
+        let (rows, states) = reported(&actor);
+        assert_eq!(
+            places(&rows),
+            [("main", "listed", false), ("api", "listed", false)],
+            "a downgraded desktop shows its listing"
+        );
+        assert!(
+            matches!(states.last(), Some(CatalogState::Refused { .. })),
+            "{states:?}"
+        );
+        assert!(actor.transport.closed().is_empty(), "the connection stayed up");
     });
 }
 
