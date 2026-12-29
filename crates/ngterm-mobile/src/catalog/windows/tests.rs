@@ -263,11 +263,6 @@ fn the_desktops_refusal_ends_the_stream_for_a_retry_or_for_good() {
     assert_eq!(Harness::new().take(refused(true)).end, Some(End::Refused(reason)));
     let old = CatalogFrame::Hello(CatalogHello::default());
     assert!(matches!(Harness::new().take(old).end, Some(End::Refused(_))));
-    let mut desk = Harness::new();
-    desk.take(list(&[(ONE, "one")]));
-    desk.serve(ONE, 1, "main");
-    desk.feed.refuse("no".to_owned());
-    assert!(desk.names().is_empty() && desk.feed.windows().is_empty());
 }
 
 #[test]

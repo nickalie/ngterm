@@ -266,7 +266,7 @@ fn a_silent_or_lost_stream_opens_again_and_its_rows_are_stale_until_then() {
 }
 
 #[test]
-fn a_desktop_that_refuses_gets_its_listing_and_a_new_connection_asks_again() {
+fn a_desktop_that_refuses_gets_its_listing_and_nothing_retries() {
     local(async {
         let actor = desktop().await;
         actor.post(Command::FollowWindows(true));
@@ -283,155 +283,107 @@ fn a_desktop_that_refuses_gets_its_listing_and_a_new_connection_asks_again() {
         assert_eq!(places(&rows), [("main", "listed", false), ("api", "listed", false)]);
         tokio::time::sleep(Duration::from_secs(120)).await;
         assert!(opened(&actor).await.is_empty(), "nothing retries");
-
-        actor.transport.drop_connections("m1");
-        tokio::time::sleep(Duration::from_secs(10)).await;
-        stream(&actor).await;
     });
 }
 
-/// The desktop answers `version` with `answer` from now on, and its connection is lost and comes back.
-async fn restarted(actor: &Actor, answer: Script) {
-    answers(actor, answer);
-    actor.transport.drop_connections("m1");
-    tokio::time::sleep(Duration::from_secs(10)).await;
-}
-
-#[test]
-fn a_new_connection_asks_the_desktop_again_what_it_serves() {
-    local(async {
-        let sessions = [listed(1, "main", ONE), listed(2, "api", TWO)];
-        let actor = machine(listing(false, &sessions), version("macCatalog", None, None)).await;
-        actor.post(Command::FollowWindows(true));
-        show(&actor).await;
-        assert!(presence(&actor).await.is_empty());
-
-        restarted(&actor, version("macCatalog", Some(true), Some(true))).await;
-        let mut calls = opened(&actor).await;
-        assert!(calls.iter().any(|call| call.command.contains("presence")));
-        let at = calls
-            .iter()
-            .position(|call| call.command == catalog_tail(OriginShell::Posix));
-        let peer = calls.remove(at.expect("an updated desktop is followed")).peer;
-        serve(&peer, vec![(TWO, vec![terminal(2, "api live", None)])]).await;
-        assert_eq!(
-            places(&reported(&actor).0),
-            [("api live", "two", false), ("main", "listed", false)]
-        );
-
-        restarted(&actor, version("macCatalog", None, None)).await;
-        let (rows, states) = reported(&actor);
-        assert_eq!(
-            places(&rows),
-            [("main", "listed", false), ("api", "listed", false)],
-            "a downgraded desktop shows its listing"
-        );
-        assert!(
-            matches!(states.last(), Some(CatalogState::Refused { reason }) if reason.contains("does not serve")),
-            "{states:?}"
-        );
-        opened(&actor).await;
-        tokio::time::sleep(Duration::from_secs(60)).await;
-        let calls = opened(&actor).await;
-        assert!(calls.iter().all(|call| !call.command.contains("presence")));
-        assert!(
-            calls
-                .iter()
-                .all(|call| call.command != catalog_tail(OriginShell::Posix))
-        );
-    });
-}
-
-/// The desktop answers `version` with `answer` from now on; its connection stays up.
+/// The desktop answers `version` with `answer` from now on.
 fn answers(actor: &Actor, answer: Script) {
     let command = control_tail(OriginShell::Posix, &["version"]);
     actor.transport.script(&command, answer);
 }
 
-#[test]
-fn a_refresh_asks_a_desktop_that_served_no_windows_again() {
-    local(async {
-        let sessions = [listed(1, "main", ONE), listed(2, "api", TWO)];
-        let actor = machine(listing(false, &sessions), version("macCatalog", None, None)).await;
-        actor.post(Command::FollowWindows(true));
-        assert!(opened(&actor).await.is_empty());
+async fn reconnect(actor: &Actor) {
+    actor.transport.drop_connections("m1");
+    tokio::time::sleep(Duration::from_secs(10)).await;
+}
 
-        answers(&actor, version("macCatalog", Some(true), None));
-        actor.list().await;
-        let peer = stream(&actor).await;
-        serve(&peer, vec![(TWO, vec![terminal(2, "api live", None)])]).await;
-        assert_eq!(
-            places(&reported(&actor).0),
-            [("api live", "two", false), ("main", "listed", false)]
-        );
+fn marks(calls: &[Opened]) -> bool {
+    calls
+        .iter()
+        .any(|call| call.command.contains("presence") && !call.command.contains("--close"))
+}
 
-        actor.list().await;
-        assert!(opened(&actor).await.is_empty(), "a live stream stays");
-        assert_eq!(
-            places(&reported(&actor).0),
-            [("api live", "two", false), ("main", "listed", false)]
-        );
-    });
+fn no_windows() -> Script {
+    version("macCatalog", None, None)
 }
 
 #[test]
-fn a_refresh_asks_a_desktop_that_refused_its_stream_again() {
-    local(async {
-        let actor = desktop().await;
-        actor.post(Command::FollowWindows(true));
-        let refused = CatalogFrame::Refused {
-            reason: "Live sessions is off".to_owned(),
-            r#final: true,
-        };
-        send(&stream(&actor).await, &refused).await;
-        actor.list().await;
-        let peer = stream(&actor).await;
-        serve(&peer, vec![(TWO, vec![terminal(2, "api live", None)])]).await;
-        assert_eq!(
-            places(&reported(&actor).0),
-            [("api live", "two", false), ("main", "listed", false)]
-        );
-    });
+fn a_desktop_that_refused_is_asked_again_at_a_refresh_and_on_a_new_connection() {
+    for (by_version, refresh) in [(true, true), (true, false), (false, true), (false, false)] {
+        local(async {
+            let actor = desktop().await;
+            if by_version {
+                answers(&actor, no_windows());
+            }
+            actor.post(Command::FollowWindows(true));
+            if by_version {
+                assert!(opened(&actor).await.is_empty());
+            } else {
+                let refused = CatalogFrame::Refused {
+                    reason: "Live sessions is off".to_owned(),
+                    r#final: true,
+                };
+                send(&stream(&actor).await, &refused).await;
+            }
+
+            answers(&actor, version("macCatalog", Some(true), None));
+            if refresh {
+                actor.list().await;
+            } else {
+                reconnect(&actor).await;
+            }
+            let peer = stream(&actor).await;
+            serve(&peer, vec![(TWO, vec![terminal(2, "api live", None)])]).await;
+            let live = [("api live", "two", false), ("main", "listed", false)];
+            assert_eq!(places(&reported(&actor).0), live);
+            actor.list().await;
+            assert!(opened(&actor).await.is_empty(), "a refresh keeps a live stream");
+            assert_eq!(places(&reported(&actor).0), live);
+        });
+    }
 }
 
 #[test]
-fn a_desktop_restarted_under_a_live_connection_is_asked_again_what_it_serves() {
-    local(async {
-        let sessions = [listed(1, "main", ONE), listed(2, "api", TWO)];
-        let actor = machine(listing(false, &sessions), version("macCatalog", Some(true), None)).await;
-        actor.post(Command::FollowWindows(true));
-        show(&actor).await;
-        let peer = stream(&actor).await;
-        serve(&peer, vec![(TWO, vec![terminal(2, "api live", None)])]).await;
-        assert!(presence(&actor).await.is_empty());
-
-        answers(&actor, version("macCatalog", Some(true), Some(true)));
-        peer.end(ChannelEnd::Lost("gone".to_owned())).await;
-        tokio::time::sleep(Duration::from_secs(3)).await;
-        let mut calls = opened(&actor).await;
-        assert!(calls.iter().any(|call| call.command.contains("presence")));
-        let at = calls
-            .iter()
-            .position(|call| call.command == catalog_tail(OriginShell::Posix));
-        let peer = calls.remove(at.expect("a new stream")).peer;
-        serve(&peer, vec![(TWO, vec![terminal(2, "api live", None)])]).await;
-        reported(&actor);
-
-        answers(&actor, version("macCatalog", None, None));
-        peer.end(ChannelEnd::Lost("gone".to_owned())).await;
-        tokio::time::sleep(Duration::from_secs(3)).await;
-        let (rows, states) = reported(&actor);
-        assert_eq!(
-            places(&rows),
-            [("main", "listed", false), ("api", "listed", false)],
-            "a downgraded desktop shows its listing"
-        );
-        assert!(
-            matches!(states.last(), Some(CatalogState::Refused { .. })),
-            "{states:?}"
-        );
-        assert!(actor.transport.closed().is_empty(), "the connection stayed up");
-    });
+fn each_new_stream_asks_the_desktop_first_what_it_serves() {
+    for new_connection in [true, false] {
+        local(async {
+            let actor = desktop().await;
+            answers(&actor, version("macCatalog", Some(true), None));
+            actor.post(Command::FollowWindows(true));
+            show(&actor).await;
+            let mut calls = opened(&actor).await;
+            assert!(!marks(&calls));
+            for (answer, marked) in [
+                (version("macCatalog", Some(true), Some(true)), true),
+                (no_windows(), false),
+            ] {
+                let at = calls
+                    .iter()
+                    .position(|call| call.command == catalog_tail(OriginShell::Posix));
+                let peer = calls.remove(at.expect("a stream")).peer;
+                serve(&peer, vec![(TWO, vec![terminal(2, "api live", None)])]).await;
+                reported(&actor);
+                answers(&actor, answer);
+                if new_connection {
+                    reconnect(&actor).await;
+                } else {
+                    peer.end(ChannelEnd::Lost("gone".to_owned())).await;
+                    tokio::time::sleep(Duration::from_secs(3)).await;
+                }
+                calls = opened(&actor).await;
+                assert_eq!(marks(&calls), marked);
+            }
+            let (rows, states) = reported(&actor);
+            assert_eq!(places(&rows), [("main", "listed", false), ("api", "listed", false)]);
+            assert!(
+                matches!(states.last(), Some(CatalogState::Refused { reason }) if reason.contains("does not serve")),
+                "{states:?}"
+            );
+            assert!(actor.transport.closed().is_empty(), "the app closed no connection");
+            tokio::time::sleep(Duration::from_secs(60)).await;
+            assert!(opened(&actor).await.is_empty(), "nothing retries or marks");
+        });
+    }
 }
 
 #[test]
