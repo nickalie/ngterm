@@ -1836,7 +1836,8 @@ add the key that the app shows to `authorized_keys` by hand. `phone pair` prints
 ### Held questions
 
 When nobody can answer a question of Claude Code in its terminal, the host holds the question for the list of a paired
-phone (v0.46). No screen of a phone app shows the list yet. The rules are in
+phone (v0.46). The Android app shows it on the Machines home ("Needs you") and in the list of the machine. The rules
+are in
 `crates/ngterm-core/src/commands/question.rs`.
 
 - The installer adds a `PreToolUse` hook for `AskUserQuestion` with a time limit of 3600 s. The hook runs
@@ -1871,7 +1872,7 @@ phone (v0.46). No screen of a phone app shows the list yet. The rules are in
   through `MobileCore::answer_question`. It marks each shown pane, also one whose chat is open, and renews the mark each
   10 s: the host drops a mark after 30 s. It clears the mark when the pane is hidden and before the app suspends.
 - The list of the phone follows the `activity` catalog of a headless machine. `MobileCore::follow_windows` also follows
-  the catalogs of all windows of a desktop that serves them. It is off until the apps have a screen for it, and a desktop
+  the catalogs of all windows of a desktop that serves them. The Android app turns it on when it starts, and a desktop
   that does not serve them keeps its plain listing.
 - A subagent, a worker agent and a background job of Claude Code always ask in the terminal.
 

@@ -34,6 +34,7 @@ import com.nickalie.ngterm.android.data.SessionKey
 import com.nickalie.ngterm.android.ui.asks.AskPrompt
 import com.nickalie.ngterm.android.ui.asks.NotificationPermissionPrompt
 import com.nickalie.ngterm.android.ui.asks.PickPrompt
+import com.nickalie.ngterm.android.ui.asks.QuestionPrompt
 import com.nickalie.ngterm.android.ui.chat.ChatViewModel
 import com.nickalie.ngterm.android.ui.chat.KeepDrafts
 import com.nickalie.ngterm.android.ui.machines.HostKeySheet
@@ -90,7 +91,8 @@ private class SessionsUi(
 
 /**
  * The app over [graph]: the first run until it has a key, then [AdaptiveScaffold] over the top-level destinations,
- * with the host-key question, a program's clipboard read, the session on screen's ask, the notification permission and
+ * with the host-key question, a program's clipboard read, the session on screen's ask,
+ * a held question opened from a list, the notification permission and
  * the update sheet (an update notification's tap) as sheets over whichever is shown. Sessions holds the attached
  * sessions and the session view, and the rail and the sidebar list the attached sessions on every destination;
  * Settings sets them up and shows the loaded core's [coreVersion], and an open session keeps the screen on when
@@ -152,6 +154,10 @@ fun NgtermApp(
             ConnectPrompts(state, onAnswerHostKey = machines::answerHostKey, onCancelSignIn = machines::disconnect)
             ClipboardReadPrompt(graph)
             AskPrompt(graph)
+            QuestionPrompt(graph) { key ->
+                sessions.openLinked(key)
+                select(SESSIONS)
+            }
             PickPrompt(graph)
             NotificationPermissionPrompt(graph)
             UpdatePrompt(graph.updates)
@@ -248,10 +254,8 @@ private fun Frame(
     val settingsFlow = remember(graph) { graph.settings.settings.catch { emit(AppSettings()) } }
     val settings by settingsFlow.collectAsStateWithLifecycle(AppSettings())
     if (selected == SESSIONS && open is OpenSession.Live && settings.keepScreenOn) KeepScreenOn()
-    val openSession = { key: SessionKey ->
-        actions.onOpen(key)
-        onSelect(SESSIONS)
-    }
+    val then = { open: (SessionKey) -> Unit -> { key: SessionKey -> open(key).also { onSelect(SESSIONS) } } }
+    val openSession = then(actions.onOpen)
     val groups = sessions.state.groups
     // the sessions showing a pane alone, kept through a trip to another destination
     val alone = rememberAloneSessions()
@@ -279,7 +283,7 @@ private fun Frame(
         ) { destination ->
             when (destination) {
                 MACHINES -> {
-                    MachinesRoute(graph, onOpenSession = openSession)
+                    MachinesRoute(graph, onOpenSession = openSession, onReachSession = then(actions.onSessionLink))
                 }
 
                 SESSIONS -> {

@@ -43,7 +43,8 @@ import com.nickalie.ngterm.core.ffi.RemoteSession
  * status. An ended session says "Ended on build-01" and a page row its kind; neither takes a tap, and their menus hold
  * only Rename session and End session (and Detach while an ended session is still attached). An ended session whose
  * server scratch still runs takes a tap and opens on that scratch; its menu holds Attach (or Detach), Rename session
- * and End session.
+ * and End session. A session that holds a question for the user shows its title, and a tap opens the question; Attach
+ * in the menu opens the session.
  */
 @Composable
 internal fun SessionEntry(
@@ -54,20 +55,15 @@ internal fun SessionEntry(
     modifier: Modifier = Modifier,
 ) {
     val session = line.session
-    val page = session.page != null
+    val question = session.question?.ask?.title
     SessionRow(
         name = session.name,
-        onClick = { actions.onOpen(session.id) },
+        onClick = { if (question == null) actions.onOpen(session.id) else actions.onQuestion(session.id) },
         modifier = modifier,
-        context =
-            if (page) {
-                stringResource(R.string.machine_sessions_page_note)
-            } else {
-                session.context?.takeIf { it.isNotBlank() } ?: session.cwd.takeIf { it.isNotBlank() }
-            },
-        enabled = session.attachable,
-        // the Attached group's heading says it: the mark would only crowd the row
-        attached = false,
+        context = detail(session),
+        enabled = session.attachable || question != null,
+        progress = line.progress,
+        question = question,
         companionOf = line.companionOf,
         peer = line.peer,
         companions = line.companions,
@@ -93,29 +89,51 @@ internal fun SessionEntry(
             )
         },
     ) {
-        when {
-            line.ending -> {
-                UnderWay(stringResource(R.string.machine_sessions_ending))
-            }
+        Standing(line, machine)
+    }
+}
 
-            line.duplicating -> {
-                UnderWay(stringResource(R.string.machine_sessions_duplicating))
-            }
+@Composable
+private fun Standing(
+    line: SessionLine,
+    machine: String,
+) {
+    val session = line.session
+    when {
+        line.ending -> {
+            UnderWay(stringResource(R.string.machine_sessions_ending))
+        }
 
-            session.ended -> {
-                StatusBadge(StatusTone.Offline, label = stringResource(R.string.machine_sessions_ended, machine))
-            }
+        line.duplicating -> {
+            UnderWay(stringResource(R.string.machine_sessions_duplicating))
+        }
 
-            page -> {
-                OutlineTag(pageKind(session))
-            }
+        session.ended -> {
+            StatusBadge(StatusTone.Offline, label = stringResource(R.string.machine_sessions_ended, machine))
+        }
 
-            !session.status.isNullOrBlank() -> {
-                AgentStatusBadge(session.status.orEmpty(), session.statusColor, session.statusShape)
-            }
+        session.page != null -> {
+            OutlineTag(pageKind(session))
+        }
+
+        !session.status.isNullOrBlank() -> {
+            AgentStatusBadge(
+                session.status.orEmpty(),
+                session.statusColor,
+                session.statusShape,
+                blinks = session.statusBlink == true,
+            )
         }
     }
 }
+
+@Composable
+private fun detail(session: RemoteSession): String? =
+    if (session.page != null) {
+        stringResource(R.string.machine_sessions_page_note)
+    } else {
+        session.context?.takeIf { it.isNotBlank() } ?: session.cwd.takeIf { it.isNotBlank() }
+    }
 
 @Composable
 private fun pageKind(session: RemoteSession): String =

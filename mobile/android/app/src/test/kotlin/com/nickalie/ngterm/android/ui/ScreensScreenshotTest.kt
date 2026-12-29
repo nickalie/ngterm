@@ -115,6 +115,15 @@ class ScreensScreenshotTest(
     fun machines() = capture("machines") { MachinesSample(MachinesUiState.Ready(SampleMachines, offline = false)) }
 
     @Test
+    fun machinesWaiting() =
+        capture("machines_waiting") {
+            MachinesSample(MachinesUiState.Ready(SampleMachines.take(2), offline = false, SampleWaiting))
+        }
+
+    @Test
+    fun machineSessionsAtWork() = capture("machine_sessions_at_work") { SessionsSample(SampleWork) }
+
+    @Test
     fun machineSessions() = capture("machine_sessions") { SessionsSample(SampleSessions) }
 
     @Test

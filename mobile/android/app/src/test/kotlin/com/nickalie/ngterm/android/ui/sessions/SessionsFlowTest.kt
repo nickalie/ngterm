@@ -10,6 +10,7 @@ import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performTextClearance
 import androidx.compose.ui.test.performTextInput
 import androidx.compose.ui.test.performTouchInput
@@ -168,7 +169,7 @@ class SessionsFlowTest {
         compose.waitForIdle()
         assertEquals(null, test.connections.attached.value["m1"])
         assertEquals(0, test.core.calls.count { it.method == "attachSession" })
-        compose.onNodeWithContentDescription("More options for notes.md").performClick()
+        compose.onNodeWithContentDescription("More options for notes.md").performScrollTo().performClick()
         compose.onNodeWithText("Attach").assertDoesNotExist()
         compose.onNodeWithText("Duplicate session").assertDoesNotExist()
         compose.onNodeWithText("Rename session").assertExists()

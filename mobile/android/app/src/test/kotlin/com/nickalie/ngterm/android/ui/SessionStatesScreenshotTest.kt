@@ -64,7 +64,7 @@ class SessionStatesScreenshotTest {
         shown =
             showSessions(
                 "m1",
-                SampleSessions.sessions.orEmpty().map { it.listed },
+                SampleSessions.sessions.orEmpty().map { it.listed(waits = false) },
                 query,
                 listOfNotNull(CollapsedSession("m1", "s1").takeIf { collapsed }),
             ),

@@ -148,6 +148,7 @@ class MachinesRouteTest {
                 base.panes,
                 base.chats,
                 base.asks,
+                base.questions,
                 base.picks,
                 base.notificationPrefs,
                 base.settings,

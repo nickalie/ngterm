@@ -10,6 +10,7 @@ import com.nickalie.ngterm.android.data.NotificationPrefs
 import com.nickalie.ngterm.android.data.OpenRequests
 import com.nickalie.ngterm.android.data.PhoneName
 import com.nickalie.ngterm.android.data.Picks
+import com.nickalie.ngterm.android.data.Questions
 import com.nickalie.ngterm.android.data.SessionList
 import com.nickalie.ngterm.android.data.SettingsStore
 import com.nickalie.ngterm.android.platform.PinnedHostKeys
@@ -24,7 +25,8 @@ import kotlinx.coroutines.flow.StateFlow
 /**
  * What the app's screens work with, made once per process: the machines, the keys, the pinned host keys, the
  * connections over the mobile core, the attached sessions' live state and their shown panes, the panes' chat view
- * and their chats, the programs' clipboard reads, the origins' open asks and picks, the notification choices, the app's
+ * and their chats, the programs' clipboard reads, the origins' open asks, the held question on screen and
+ * the picks, the notification choices, the app's
  * settings, where a notification's tap asked the app to go, whether the device is online, the app's own updates
  * (the GitHub build's; none in Google Play's), the session create under way, the diagnostic log Settings shows, and
  * what the session lists show (their search and the collapsed sessions), the core's reader of a pairing code and the
@@ -41,6 +43,7 @@ class AppGraph(
     val panes: SessionPanes,
     val chats: PaneChats,
     val asks: Asks,
+    val questions: Questions,
     val picks: Picks,
     val notificationPrefs: NotificationPrefs,
     val settings: SettingsStore,
