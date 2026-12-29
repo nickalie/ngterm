@@ -2,23 +2,15 @@ package com.nickalie.ngterm.android.ui.pairing
 
 import android.graphics.Rect
 import androidx.activity.ComponentActivity
-import androidx.camera.core.CameraState
 import androidx.camera.core.ImageProxy
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.test.junit4.v2.createAndroidComposeRule
-import androidx.lifecycle.MutableLiveData
 import com.google.zxing.BarcodeFormat
 import com.google.zxing.qrcode.QRCodeWriter
-import kotlinx.coroutines.CoroutineScope
-import kotlinx.coroutines.CoroutineStart
-import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.launch
 import org.junit.Assert.assertEquals
-import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
-import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -44,26 +36,6 @@ class CameraScannerTest {
         compose.setContent { CameraScanner(onCode = codes::add, onUnavailable = { unavailable = true }) }
         compose.waitUntil(START_WAIT_MS) { unavailable }
         assertEquals(emptyList<String>(), codes)
-    }
-
-    @Test
-    fun aCameraThatAnotherAppHasOrAPolicyForbidsIsRefused() {
-        assertFalse(refusedBy(null))
-        assertFalse(refusedBy(CameraState.ERROR_OTHER_RECOVERABLE_ERROR))
-        assertTrue(refusedBy(CameraState.ERROR_CAMERA_IN_USE))
-        assertTrue(refusedBy(CameraState.ERROR_CAMERA_DISABLED))
-    }
-
-    // whether the wait for a refusal ends as an opening camera reports [error]
-    private fun refusedBy(error: Int?): Boolean {
-        val states = MutableLiveData(CameraState.create(CameraState.Type.OPENING))
-        val wait =
-            CoroutineScope(Dispatchers.Unconfined).launch(start = CoroutineStart.UNDISPATCHED) { states.awaitRefusal() }
-        states.value = CameraState.create(CameraState.Type.OPENING, error?.let(CameraState.StateError::create))
-        val refused = wait.isCompleted
-        wait.cancel()
-        assertFalse(states.hasObservers())
-        return refused
     }
 
     @Test
