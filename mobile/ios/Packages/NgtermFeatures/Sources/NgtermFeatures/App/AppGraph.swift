@@ -82,6 +82,8 @@ public final class AppGraph {
     private let clipboardTrust: ClipboardTrustStore
     private let sessionChatViews: SessionChatViewsStore
     private var followingTimeout: Task<Void, Never>?
+    private let lockedKeys: LockedKeys?
+    private var isSuspended = false
 
     /// The graph over its parts: `core` connects, `stores` keep the small state, and `notices` (the system's unless a
     /// test gives its own) takes the notifications; `pathSource` (the system's unless a test gives its own) tells the
@@ -89,7 +91,8 @@ public final class AppGraph {
     /// runs on a core `refreshCore` makes (none: it refreshes nothing); a key is exported through `exports` (the
     /// system's unless a test gives its own); a reconnect counts down by `clock`; and the app's own lines go to the
     /// diagnostic `log` (none: nowhere), whose shared files are written under `logExports`; the sessions' keyboards
-    /// follow the hardware keyboard `hardwareKeyboard` makes (the system's unless a test gives its own).
+    /// follow the hardware keyboard `hardwareKeyboard` makes (the system's unless a test gives its own); `core` reads
+    /// its keys through `lockedKeys`, if it does.
     @preconcurrency
     public init(
         machines: MachineStore,
@@ -107,8 +110,10 @@ public final class AppGraph {
         clock: @escaping @Sendable () -> Date = { Date() },
         log: (any AppLogProtocol)? = nil,
         logExports: URL = FileManager.default.temporaryDirectory.appending(path: "logs-export"),
-        hardwareKeyboard: @escaping @MainActor () -> HardwareKeyboard = { HardwareKeyboard() }
+        hardwareKeyboard: @escaping @MainActor () -> HardwareKeyboard = { HardwareKeyboard() },
+        lockedKeys: LockedKeys? = nil
     ) {
+        self.lockedKeys = lockedKeys
         self.hardwareKeyboard = hardwareKeyboard
         let lines = Diagnostics(log: log)
         diagnostics = lines
@@ -228,6 +233,7 @@ public final class AppGraph {
         asks.takeBack()
         picks.takeBack()
         connections.suspend()
+        isSuspended = true
     }
 
     /// The app is back: asks and picks open again, and the core connects again what ``suspend()`` closed (its
@@ -236,6 +242,16 @@ public final class AppGraph {
         asks.resume()
         picks.resume()
         connections.resume()
+        isSuspended = false
+        retryLockedKeys()
+    }
+
+    /// The app came to the front: the machines whose connect failed on a key the device would not open connect again,
+    /// as the device is unlocked by then.
+    internal func retryLockedKeys() {
+        if !isSuspended, let lockedKeys {
+            connections.retryKeys(lockedKeys.take())
+        }
     }
 
     // hands the core Settings' connect timeout now and after each change of the settings

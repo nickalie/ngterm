@@ -107,9 +107,10 @@ internal struct CoreChoice {
         // opened before the core, so the core's first lines are in it
         let log = AppLogs.open(in: .applicationSupportDirectory.appending(path: "logs", directoryHint: .isDirectory))
         let pins = KeychainHostKeys()
+        let vault = LockedKeys(KeychainKeyVault())
         let core: LiveMobileCore
         do {
-            core = try LiveMobileCore(vault: KeychainKeyVault(), hosts: pins)
+            core = try LiveMobileCore(vault: vault, hosts: pins)
         } catch {
             // the core's actor thread could not start: there is nothing the app can do without it
             fatalError("the mobile core could not start: \(error)")
@@ -126,7 +127,8 @@ internal struct CoreChoice {
                 try LiveMobileCore(vault: KeychainKeyVault(), hosts: pins)
             },
             log: log,
-            logExports: .temporaryDirectory.appending(path: "logs-export", directoryHint: .isDirectory)
+            logExports: .temporaryDirectory.appending(path: "logs-export", directoryHint: .isDirectory),
+            lockedKeys: vault
         )
     }
 }
