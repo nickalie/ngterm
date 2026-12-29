@@ -285,9 +285,10 @@ pub(super) fn insert(
     source: PasteSource,
     location: ClipboardLocation,
 ) -> Option<String> {
+    use ngterm_term::PaneError;
     let error = pane.paste(text, source, location, true).err()?;
     tracing::warn!(target: "ngterm::surface", key = shared.key, %error, "paste failed");
-    Some(error.to_string())
+    matches!(error, PaneError::OlderOrigin | PaneError::Backpressure).then(|| error.to_string())
 }
 
 /// Copies `offer` to where the pane's program runs (`host`, else here), then inserts the path text.
