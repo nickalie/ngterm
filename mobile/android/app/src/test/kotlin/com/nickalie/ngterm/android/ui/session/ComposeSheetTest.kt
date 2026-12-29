@@ -8,10 +8,13 @@ import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performTextInput
+import androidx.compose.ui.test.performTextReplacement
+import com.nickalie.ngterm.android.ui.terminal.DRAFT_CHARS
 import com.nickalie.ngterm.core.fake.FakeInput
 import com.nickalie.ngterm.core.ffi.MobileEvent
 import com.nickalie.ngterm.core.ffi.PaneInputException
 import com.nickalie.ngterm.core.ffi.PaneNotice
+import com.nickalie.ngterm.core.ffi.RemoteLayout
 import org.junit.Assert.assertEquals
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -93,5 +96,40 @@ class ComposeSheetTest : SessionViewFixture() {
         openCompose()
         insert.assertIsNotEnabled()
         assertEquals(emptyList<FakeInput.Paste>(), pastes)
+    }
+
+    @Test
+    fun aYesAfterThePaneWentPastesIntoNoOtherPane() {
+        compose("one\ntwo")
+        insert.performClick()
+        waitFor { shows("Paste") }
+        test.core.emit(MobileEvent.SessionLayout("m1", "s1", RemoteLayout(listOf("P2"), "P2", "vertical", true)))
+        waitFor { shows("Written for another pane. Go back to that pane to insert it.") && p2 in test.core.shownPanes }
+        compose.onNodeWithText("Paste").performClick()
+        waitFor { !shows("Paste") }
+        compose.onNode(hasSetTextAction() and hasText("one\ntwo")).assertExists()
+        assertEquals(emptyList<FakeInput>(), panes.getValue("P2").inputs.filterIsInstance<FakeInput.Paste>())
+        assertEquals(listOf(FakeInput.Paste("one\ntwo", false)), pastes)
+    }
+
+    @Test
+    fun textPastTheLimitSaysSoAndKeepsWhatWasThere() {
+        compose("kept")
+        val field = compose.onNode(hasSetTextAction() and hasText("kept"))
+        field.performTextReplacement("x".repeat(DRAFT_CHARS + 1))
+        waitFor { shows("That makes the text too long. It stays as it was.") }
+        field.performTextReplacement("kept too")
+        waitFor { !shows("That makes the text too long. It stays as it was.") }
+        insert.performClick()
+        waitFor { pastes.isNotEmpty() }
+        assertEquals("kept too", pastes.single().text)
+    }
+
+    @Test
+    fun halfOfAnEmojiGoesInAsAReplacementCharacter() {
+        compose("a\uD83D")
+        insert.performClick()
+        waitFor { pastes.isNotEmpty() }
+        assertEquals("a\uFFFD", pastes.single().text)
     }
 }

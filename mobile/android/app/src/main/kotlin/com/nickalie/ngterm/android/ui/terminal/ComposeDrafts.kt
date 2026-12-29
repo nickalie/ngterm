@@ -11,7 +11,7 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import com.nickalie.ngterm.core.ffi.PaneRef
 
-/** The most a draft holds: as an ask's text field. */
+/** The most a draft holds, in UTF-16 units. */
 internal const val DRAFT_CHARS = 64 * 1024
 
 // a saved state holds little: longer drafts live as long as the process
@@ -37,12 +37,14 @@ class ComposeDrafts {
         open = pane
     }
 
-    /** Changes [pane]'s draft; text past [DRAFT_CHARS] is refused whole. */
+    /** Changes [pane]'s draft; text past [DRAFT_CHARS] is refused whole. Whether it was taken. */
     fun write(
         pane: PaneRef,
         text: String,
-    ) {
-        if (text.length <= DRAFT_CHARS) texts[pane] = text
+    ): Boolean {
+        val fits = text.length <= DRAFT_CHARS
+        if (fits) texts[pane] = text
+        return fits
     }
 
     /** Closes the sheet; the draft waits for its pane. */
