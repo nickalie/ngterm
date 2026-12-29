@@ -1415,8 +1415,13 @@ envelopes too, so the same rules hold for them.
   ends a frame that never ends. The client then drops what it read of the frame and writes a warning to its log.
 - `CompressedInput` follows `TextInput`. If the viewer or the client does not know it, the envelope goes in the text form.
 - A viewer on Windows writes the characters of a frame into its own console as win32-input-mode presses without a release
-  (`CSI ;; Uc ; 1 _`, `Framing::sent`), if that console host asked for mode 9001. ssh.exe gets the same characters, but
-  the console host makes one record of each and not two. The bytes that ssh sends are the same.
+  (`CSI ;; Uc ; 1 _`, `Framing::sent`), if that console host asked for mode 9001 and the Windows build is 26100 or newer.
+  ssh.exe gets the same characters, but the console host makes one record of each and not two. The bytes that ssh sends
+  are the same. A console host from before microsoft/terminal#13667 (August 2022) makes `U+7FFF` of each character of a
+  frame. No older build than 26100 was measured, so the frame goes there as plain characters
+  (`ReplyOutlet::takes_presses`).
+- A press is four times longer than its character, so the input queue of such a viewer has four times the write limit
+  (`Peer::input_limit`). It thus refuses a typed key no earlier than with plain characters.
 - `TextInput` is a message of its own, not a part of `KeyRecords`. A client on each OS says it at once after its Hello,
   because the ConPTY of a Windows viewer cuts an APC to a Unix origin too. `KeyRecords` is the state of one session on
   Windows, and it comes only with the snapshot.
@@ -1432,7 +1437,8 @@ envelopes too, so the same rules hold for them.
   read that follows it.
 - The origin gives a clipboard request up 30 s after it. ssh in a console is slow, so a viewer on Windows sends an error
   reply at once if the reply cannot arrive before that (`Framing::in_time`, 2000 console records each second). The limit
-  is about 90 KB of clipboard data after the compression, and less if the user answers the permission question late.
+  is about 90 KB of clipboard data after the compression, half of it without the presses, and less if the user
+  answers the permission question late.
 
 Measured on a CI runner (Windows Server 2025, OpenSSH 9.5p2, debug builds), the middle one of three runs, until the
 program has the whole paste:

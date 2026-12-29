@@ -458,6 +458,27 @@ fn input_beyond_the_queue_limit_is_refused_while_the_child_does_not_read() {
     assert!(fixture.pane.queued_input() <= 4096);
 }
 
+#[test]
+fn a_viewer_in_a_console_of_its_own_queues_as_much_of_a_frame_as_key_presses() {
+    let config = PaneConfig {
+        write_limit: 4096,
+        attach_bridge: Some("connection".into()),
+        legacy_keys: true,
+        bridge_osc_input: false,
+        ..PaneConfig::new(SIZE)
+    };
+    let fixture = spawn_with("stty raw -echo; printf ready; exec sleep 30", &config).unwrap();
+    wait_text(&fixture.pane, "ready");
+    // the 3 KB of a frame, which are 12 KB as presses
+    let press = b"\x1b[;;57344;1_";
+    let deadline = Instant::now() + support::DEADLINE;
+    while fixture.pane.queued_input() < 1024 * press.len() {
+        assert!(Instant::now() < deadline, "the queue never filled");
+        fixture.pane.write(&press.repeat(64)).unwrap();
+    }
+    assert_eq!(fixture.pane.write(b"key"), Ok(()));
+}
+
 /// Polls `password_input` until it is `expected`.
 fn wait_password_input(fixture: &support::Fixture, expected: bool) {
     let deadline = Instant::now() + support::DEADLINE;

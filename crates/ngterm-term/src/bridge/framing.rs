@@ -11,7 +11,10 @@ pub(crate) const REPLY_WAIT: Duration = Duration::from_secs(30);
 /// How many console records ssh.exe takes in a second at the least (docs/development.md). The console host makes two of
 /// a character, and one of a press.
 const CONSOLE_SSH_SPEED: u32 = 2000;
-/// The most characters that go as presses, which are four times longer.
+/// How many times longer a character of a frame is as a press.
+#[cfg(feature = "local")]
+pub(crate) const PRESS_GROWTH: usize = 4;
+/// The most characters that go as presses.
 const PRESSES_LIMIT: usize = 1 << 20;
 /// The start of a win32-input-mode record that names no key, only a character.
 const PRESS: &[u8] = b"\x1b[;;";
@@ -39,7 +42,7 @@ pub(crate) struct Framing {
 }
 
 /// `frame`, a frame of text, with each character as a win32-input-mode press without its release: `CSI ;; Uc ; 1 _`. A
-/// console host that reads such records gives its program the same character in half of the records.
+/// console host that takes them gives its program the same character in half of the records.
 fn presses(frame: &[u8]) -> Option<Vec<u8>> {
     let frame = std::str::from_utf8(frame).ok()?;
     if frame.chars().count() > PRESSES_LIMIT {
@@ -51,6 +54,11 @@ fn presses(frame: &[u8]) -> Option<Vec<u8>> {
             .flat_map(|unit| [PRESS, format!("{unit};1_").as_bytes()].concat())
             .collect(),
     )
+}
+
+/// Whether `bytes` are a frame of [`presses`].
+pub(crate) fn is_presses(bytes: &[u8]) -> bool {
+    bytes.starts_with(PRESS)
 }
 
 /// An envelope as the origin's input reads it.
@@ -119,7 +127,7 @@ impl Framing {
         }
     }
 
-    /// [`Framing::framed`] for the pane's own input, whose console host reads win32-input-mode records if `records` is set.
+    /// [`Framing::framed`] for the pane's own input, whose console host takes a frame as presses if `records` is set.
     pub(crate) fn sent(&self, envelope: &Envelope, records: bool) -> Framed {
         match self.framed(envelope) {
             Framed::Bytes(bytes) if records && !bytes.starts_with(b"\x1b") => {
@@ -137,13 +145,18 @@ impl Framing {
         }
     }
 
+    /// Whether the console host on the way is the pane's own, as on Windows.
+    pub(crate) fn own_console(&self) -> bool {
+        self.console && !self.osc_input
+    }
+
     /// Whether the origin still waits when a reply of `bytes` arrives that is sent `waited` after its request. Only ssh in
     /// a console, which is how a viewer on Windows runs it, is slow enough to miss that.
     pub(crate) fn in_time(&self, bytes: &[u8], waited: Duration) -> bool {
-        if !self.console || self.osc_input {
+        if !self.own_console() {
             return true;
         }
-        let records = if bytes.starts_with(PRESS) {
+        let records = if is_presses(bytes) {
             bytes.split(|byte| *byte == b'_').skip(1).count()
         } else {
             2 * bytes.iter().filter(|byte| **byte & 0xC0 != 0x80).count()

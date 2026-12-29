@@ -131,7 +131,9 @@ pub struct PaneConfig {
     /// itself, with its modifiers and its release. Text, pastes and [`Pane::send`] stay plain bytes, and so does a key
     /// whose record the pseudoconsole gives to a virtual terminal program as other bytes, or as none (Shift+Enter).
     /// A viewer's keys go as records whatever this says once the origin's attach client asked for them over the bridge
-    /// ([`PaneConfig::attach_bridge`]), in a form that the consoles on the way pass.
+    /// ([`PaneConfig::attach_bridge`]), in a form that the consoles on the way pass. An envelope of the bridge (a paste, a
+    /// clipboard reply) also goes to the pane's own console host as records whatever this says, if that one keeps its
+    /// characters.
     pub win32_input: bool,
     /// The frontend gives each key of the keyboard as Windows reported it ([`KeyInput::win32`]), as Windows' does: a
     /// key without that data is then no key press and never a record. Elsewhere the encoder finds the record of a key
@@ -259,6 +261,8 @@ pub struct PaneStats {
     pub bridged_pastes: u64,
     /// Clipboard answers of the frontend sent to the origin, each error that replaces one left out.
     pub bridged_replies: u64,
+    /// The ones of both that went to the pane's own console host as key presses.
+    pub bridged_presses: u64,
 }
 
 #[derive(Debug, Default)]
@@ -431,9 +435,9 @@ impl Shared {
         self.replies.input(bytes)
     }
 
-    /// Whether the pane's own console host reads win32-input-mode records.
-    pub(crate) fn reads_key_records(&self) -> bool {
-        self.replies.reads_key_records()
+    /// Whether a frame of the bridge can go to the pane's own console host as presses.
+    pub(crate) fn takes_presses(&self) -> bool {
+        self.replies.takes_presses()
     }
 
     /// Queue bytes the pane itself sends the program (never refused): a reply on a PTY, a live pane's input.
@@ -1082,6 +1086,7 @@ impl Pane {
             max_hold_nanos: counters.max_hold_nanos.load(Ordering::Relaxed),
             bridged_pastes: bridge.sent_pastes,
             bridged_replies: bridge.sent_replies,
+            bridged_presses: bridge.sent_presses,
         }
     }
 }
@@ -1459,7 +1464,7 @@ impl Parts {
 }
 
 /// The PTY's actor over `master`: every read goes to the pane's mailbox (the callback never waits), the actor's end
-/// ends the mailbox's output, and the input queue holds at most the pane's write limit.
+/// ends the mailbox's output, and the input queue holds at most the pane's write limit ([`crate::bridge::Peer::input_limit`]).
 #[cfg(feature = "local")]
 fn start_actor(shared: &Shared, master: Master, read_pause: &ReadPause) -> Result<ActorHandle, PaneError> {
     #[cfg(test)]
@@ -1475,7 +1480,7 @@ fn start_actor(shared: &Shared, master: Master, read_pause: &ReadPause) -> Resul
             Vec::new()
         }),
     );
-    config.input_limit = shared.write_limit;
+    config.input_limit = lock(&shared.bridge).input_limit(shared.write_limit);
     config.read_pause = read_pause.actor();
     config.on_exit = Some(Box::new(move |reason| {
         tracing::debug!(?reason, "the pane's PTY ended");
