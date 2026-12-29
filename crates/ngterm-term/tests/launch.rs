@@ -14,8 +14,8 @@ use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
 use ngterm_core::command_restore::PaneInput;
-use ngterm_core::ghostty_config::GhosttyConfig;
 use ngterm_core::ghostty_config::binds::{Mods, PhysicalKey};
+use ngterm_core::ghostty_config::{GhosttyConfig, Loader};
 use ngterm_core::shell_profiles::ShellProfile;
 use ngterm_term::{ExitStatus, Host, KeyInput, Launch, Pane, PaneConfig, PaneEvent, TextRegion};
 use support::{DEADLINE, SIZE, TestResult, wait_events, wait_file, wait_text};
@@ -214,6 +214,37 @@ fn a_plain_pane_runs_its_command_in_its_directory_with_its_environment() -> Test
 }
 
 // upstream's per-surface config replaced the hold, so a background set mid-run or a reload closed the pane at exit
+#[test]
+fn a_directory_the_user_cannot_search_falls_back_to_the_configs_working_directory() -> TestResult {
+    use std::os::unix::fs::PermissionsExt;
+
+    // SAFETY: `geteuid` takes nothing and cannot fail.
+    if unsafe { libc::geteuid() } == 0 {
+        return Ok(());
+    }
+    let root = tempfile::tempdir()?;
+    let [closed, search_only, configured] =
+        ["closed", "search-only", "configured"].map(|name| root.path().canonicalize().unwrap().join(name));
+    for (directory, mode) in [(&closed, 0o600), (&search_only, 0o100), (&configured, 0o700)] {
+        std::fs::create_dir(directory)?;
+        std::fs::set_permissions(directory, std::fs::Permissions::from_mode(mode))?;
+    }
+    let mut loader = Loader::new(None);
+    loader.load_text("test.conf", &format!("working-directory = {}\n", configured.display()));
+    let config = loader.finish().finalize(false, &[]).config;
+    let host = Host::new(&config, Some("/bin/sh".to_owned()), None, None);
+    for (own, expected) in [(&closed, &configured), (&search_only, &search_only)] {
+        let mut launch = launch(Some("printf '%s\\n' \"started in ${PWD##*/}\"; exec sleep 5"));
+        launch.working_directory = Some(own.clone());
+        let pane = Pane::launch(&launch, &host, &PaneConfig::new(SIZE))?;
+        let name = expected.file_name().unwrap().to_string_lossy();
+        wait_text(&pane, &format!("started in {name}"));
+    }
+    // the cleanup of `root` reads each directory in it
+    std::fs::set_permissions(&search_only, std::fs::Permissions::from_mode(0o700))?;
+    Ok(())
+}
+
 #[test]
 fn a_wait_pane_keeps_its_prompt_through_a_background_change_and_a_reload() -> TestResult {
     let dir = tempfile::tempdir()?;

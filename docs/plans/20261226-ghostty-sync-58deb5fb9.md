@@ -524,23 +524,25 @@ apps that expect a trimmed line (modify)
 **Must have first:** none in code. After Task 1 is better, because the modules name the pin.
 **Size:** M
 
-- [ ] OSC 7: the host is the decoded text of the URI. Only a missing host or one of more than 254 decoded bytes is
+- [x] OSC 7: the host is the decoded text of the URI. Only a missing host or one of more than 254 decoded bytes is
   refused (`HostName.max_len` of Zig 0.17.0), so a computer whose name has an underscore, a space or an apostrophe
   reports its directory. The comparison with the local name stays.
-- [ ] A host that is a MAC address (`12:34:56:78:90:ab`) is a correct host now, except on macOS, and `host_of` keeps it
+  Correction at the port: `std.Uri.parse` of Zig 0.17.0 also refuses more than 254 bytes as written, so ngterm keeps
+  that count before the decode.
+- [x] A host that is a MAC address (`12:34:56:78:90:ab`) is a correct host now, except on macOS, and `host_of` keeps it
   whole (`src/os/uri.zig`, `mac_address`). On macOS Ghostty does not read it so, and the last part must be a port. The
   tests in `pwd.rs` that refuse such a host, and the one that counts 254 bytes before the decode, change with this.
-- [ ] Clear at a prompt: `CSI 2 J`, then `CSI 3 J`. ED 2 at a prompt moves the screen into the history, so the history
+- [x] Clear at a prompt: `CSI 2 J`, then `CSI 3 J`. ED 2 at a prompt moves the screen into the history, so the history
   goes last. No row of the old screen stays in it.
-- [ ] A start directory that the user cannot search falls back to `working-directory`. Now `is_dir()` accepts it, the
+- [x] A start directory that the user cannot search falls back to `working-directory`. Now `is_dir()` accepts it, the
   `chdir` of the child fails, and the program does not start. A directory that the user can only search is correct, as
   now. On macOS and Linux use `faccessat` with `X_OK` and `AT_EACCESS`; Windows keeps `is_dir()`.
-- [ ] One function in `ngterm-core` makes this check. `launch.rs` and `take_capture` in `spawn_plan.rs` use it, so that
+- [x] One function in `ngterm-core` makes this check. `launch.rs` and `take_capture` in `spawn_plan.rs` use it, so that
   a captured command does not start in another directory. Examine the other `is_dir()` checks of a start directory
   (`commands/{session,keymap,restart_live,companion_duplicate}.rs`), and change those that lead to a `chdir`.
-- [ ] Tests: the Zig cases in `pwd.rs`; no history after a clear at a prompt; a directory with mode 0600 (skip the test
+- [x] Tests: the Zig cases in `pwd.rs`; no history after a clear at a prompt; a directory with mode 0600 (skip the test
   for root).
-- [ ] Checks: unit tests of `ngterm-term` and `ngterm-core`, `test_terminal_bindings.py`, `test_new_session_folder.py`.
+- [x] Checks: unit tests of `ngterm-term` and `ngterm-core`, `test_terminal_bindings.py`, `test_new_session_folder.py`.
 
 ### Task 13: `copy-on-select` on macOS follows Ghostty (#15147)
 
