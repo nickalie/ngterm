@@ -364,7 +364,7 @@ impl InputParser {
                 }
                 Some(length)
             }
-            Scan::Frame(text::Kind::Envelope, _, length) | Scan::Broken(length) => Some(length),
+            Scan::Broken(length) => Some(length),
             Scan::Envelope(length) => {
                 self.envelope = Some(Body::default());
                 Some(length)

@@ -1,7 +1,8 @@
 //! The payload of an envelope's frame: three bytes in two characters of Unicode's private use area, twelve bits in each.
 //!
 //! A console host needs about the same time for each character, so a hexadecimal digit in each would be three times
-//! slower. Nobody types these characters, so the next input after a frame that never ends breaks it off.
+//! slower. The next other input after a frame that never ends breaks it off. No letter is one of these characters, but some
+//! symbol fonts use them.
 use super::{END, UNIT};
 
 /// The first byte in UTF-8 of `U+E000` to `U+EFFF`, and of no other character.
@@ -70,12 +71,6 @@ impl Body {
             }
         }
         Progress::More(input.len())
-    }
-
-    /// How many bytes it holds.
-    #[must_use]
-    pub fn held(&self) -> usize {
-        self.bytes.len()
     }
 
     fn take(&mut self, bits: [u8; 2]) {

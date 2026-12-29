@@ -1,7 +1,8 @@
 //! Private attach-bridge envelopes on designated attach panes: clipboard delegation, and the role reports of an attach
 //! from a Windows origin. The attach relay suppresses this
 //! reserved OSC on every program-output path before injecting its own envelopes. A viewer frames its envelopes to the
-//! origin as an APC instead once the origin says it reads one ([`Message::ApcInput`]); a viewer never reads an APC one.
+//! origin as an APC instead once the origin says it reads one ([`Message::ApcInput`]), and as text where a console host is
+//! on the way ([`Message::TextInput`]); a viewer never reads either.
 use crate::clipboard_wire::{ClipboardPaste, DelegatedReply, DelegatedRequest};
 use base64::{Engine as _, engine::general_purpose::STANDARD};
 use serde::{Deserialize, Serialize};

@@ -15,7 +15,7 @@ fn read(reads: &[&[u8]]) -> (String, usize) {
         while let Some(at) = channel.find(&held, usize::MAX) {
             out.extend(held.drain(..at));
             match channel.scan(&held) {
-                Scan::Frame(_, payload, length) => {
+                Scan::Frame(Kind::Key, payload, length) => {
                     out.extend(format!("<{payload}>").into_bytes());
                     held.drain(..length);
                 }

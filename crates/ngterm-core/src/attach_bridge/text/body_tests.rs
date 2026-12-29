@@ -97,8 +97,8 @@ fn a_payload_past_the_limit_is_read_to_its_end_and_not_kept() {
     let mut most = 0;
     for _ in 0..=LIMIT / (3 << 20) {
         assert_eq!(body.read(&part), Progress::More(part.len()));
-        most = most.max(body.held());
+        most = most.max(body.bytes.len());
     }
-    assert!(most <= LIMIT && body.held() == 0, "{} bytes held", body.held());
+    assert!(most <= LIMIT && body.bytes.is_empty(), "{most} bytes held");
     assert_eq!(body.read(END.to_string().as_bytes()), Progress::End(UNIT, None));
 }

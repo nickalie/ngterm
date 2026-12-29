@@ -16,30 +16,29 @@ const END: char = '\u{FDE1}';
 /// A mark or a digit in UTF-8.
 const UNIT: usize = 3;
 
-/// What a frame carries.
+/// The kind of a frame that carries a [`super::Envelope`]. Its payload is no digits but a [`body::Body`].
+const ENVELOPE: char = '\u{FDD1}';
+
+/// What a frame of digits carries.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Kind {
     /// A [`super::keys::KeyRecord`].
     Key,
-    /// A [`super::Envelope`], its JSON in the characters of a [`body::Body`].
-    Envelope,
 }
 
 impl Kind {
-    const ALL: [Self; 2] = [Self::Key, Self::Envelope];
+    const ALL: [Self; 1] = [Self::Key];
 
     fn digit(self) -> u32 {
         match self {
             Self::Key => 0,
-            Self::Envelope => 1,
         }
     }
 
-    /// The most digits of its payload; none for an envelope, whose limit is [`body::LIMIT`].
+    /// The most digits of its payload.
     fn limit(self) -> usize {
         match self {
             Self::Key => super::keys::DIGITS,
-            Self::Envelope => 0,
         }
     }
 }
@@ -47,7 +46,7 @@ impl Kind {
 /// What the input holds at a place that [`TextChannel::find`] gave.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Scan {
-    /// A whole frame: its kind, the hexadecimal digits of its payload, and its length.
+    /// A whole frame of digits: its kind, the hexadecimal digits of its payload, and its length.
     Frame(Kind, String, usize),
     /// This many bytes that start the frame of an envelope: a [`body::Body`] reads what follows them.
     Envelope(usize),
@@ -94,12 +93,9 @@ impl TextChannel {
     /// A frame of the envelope whose JSON is `json`.
     #[must_use]
     pub fn envelope(&self, json: &[u8]) -> Vec<u8> {
-        let kind = char::from_u32(DIGIT_0 + Kind::Envelope.digit())
-            .map(String::from)
-            .unwrap_or_default();
         [
             &self.head,
-            kind.as_bytes(),
+            ENVELOPE.to_string().as_bytes(),
             &body::packed(json),
             END.to_string().as_bytes(),
         ]
@@ -133,12 +129,10 @@ impl TextChannel {
         for (index, unit) in body.chunks(UNIT).enumerate() {
             let at = self.head.len() + index * UNIT;
             match digit(unit) {
-                Some(digit) => {
-                    digits.extend(char::from_digit(digit, 16));
-                    if kind_of(&digits) == Some(Kind::Envelope) {
-                        return Scan::Envelope(at + UNIT);
-                    }
+                Some(digit) if index == 0 && DIGIT_0 + digit == u32::from(ENVELOPE) => {
+                    return Scan::Envelope(at + UNIT);
                 }
+                Some(digit) => digits.extend(char::from_digit(digit, 16)),
                 None if unit == END.to_string().as_bytes() => return frame_of(&digits, at + UNIT),
                 None if unit.len() < UNIT && END.to_string().as_bytes().starts_with(unit) => break,
                 None => return Scan::Broken(at),
