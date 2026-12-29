@@ -223,7 +223,7 @@ impl Element for TerminalElement {
         let view = self.view.read(cx);
         view.text_tree.set(
             plan.as_ref()
-                .filter(|_| view.is_text_area() && window.is_a11y_active())
+                .filter(|_| view.shows_text() && window.is_a11y_active())
                 .and_then(Plan::text_tree),
         );
         let owner = view.role() == ViewRole::Owner;
