@@ -1405,6 +1405,67 @@ fn prompt_click_options_keep_tracked_releases_and_shift_selection(cx: &mut TestA
     }
 }
 
+/// A shell's prompt with `options` on row 1, `$ ` and the input `hello`, its own input going to the file `input`.
+fn prompt_script(options: &str) -> String {
+    format!(
+        "stty raw -echo; printf 'ready\\r\\n\\033]133;A;{options}\\007$ \\033]133;B\\007he\\033]8;;https://osc8.test/x\\033\\\\ll\\033]8;;\\033\\\\o'; \
+         exec cat > input"
+    )
+}
+
+#[gpui_kit::test]
+#[cfg_attr(windows, ignore = "drives its pane with a POSIX sh script")]
+fn a_click_at_a_prompt_moves_the_shells_cursor_when_the_config_says_so(cx: &mut TestAppContext) {
+    let on = "cursor-click-to-move = true\n";
+    for (options, extra, expected) in [
+        ("cl=line", on, b"\x1b[D\x1b[D\x1b[D\x1b[D".as_slice()),
+        ("click_events=1", on, b"\x1b[<0;4;2M"),
+        ("click_events=2", on, b"\x1b[<0;4;1M"),
+        ("cl=line", "", b""),
+    ] {
+        let mut f = fixture(cx, &prompt_script(options), config(extra));
+        f.wait_painted("hello");
+        f.focus();
+        f.click(3, 1, Modifiers::default());
+        // the key after the click ends what the program got
+        f.type_keys("x");
+        let input = f.dir.path().join("input");
+        f.settle(|_| std::fs::read(&input).is_ok_and(|bytes| bytes.ends_with(b"x")));
+        assert_eq!(
+            std::fs::read(&input).unwrap(),
+            [expected, b"x"].concat(),
+            "{options} {extra}"
+        );
+    }
+}
+
+#[gpui_kit::test]
+#[cfg_attr(windows, ignore = "drives its pane with a POSIX sh script")]
+fn a_drag_a_link_and_read_only_mode_leave_the_shells_cursor(cx: &mut TestAppContext) {
+    let mut f = fixture(cx, &prompt_script("cl=line"), config("cursor-click-to-move = true\n"));
+    f.wait_painted("hello");
+    f.focus();
+    let (from, to) = (
+        Fixture::at(2, 1),
+        point(Fixture::at(6, 1).x + px(4.), Fixture::at(6, 1).y),
+    );
+    f.cx.simulate_mouse_down(from, MouseButton::Left, Modifiers::default());
+    f.cx.simulate_mouse_move(to, Some(MouseButton::Left), Modifiers::default());
+    f.cx.simulate_mouse_up(to, MouseButton::Left, Modifiers::default());
+    assert_eq!(f.selection().as_deref(), Some("hello"));
+    f.click(4, 1, Modifiers::control());
+    f.cx.run_until_parked();
+    assert_eq!(opened_links(&f), [open_osc8("https://osc8.test/x", false)]);
+    let shared = f.view.read_with(f.cx, |view, _| Rc::clone(view.shared()));
+    shared.set_readonly(true);
+    f.click(2, 1, Modifiers::default());
+    shared.set_readonly(false);
+    f.type_keys("x");
+    let input = f.dir.path().join("input");
+    f.settle(|_| std::fs::read(&input).is_ok_and(|bytes| bytes.ends_with(b"x")));
+    assert_eq!(std::fs::read(&input).unwrap(), b"x");
+}
+
 #[gpui_kit::test]
 #[cfg_attr(windows, ignore = "drives its pane with a POSIX sh script")]
 fn the_wheel_scrolls_the_viewport_back(cx: &mut TestAppContext) {

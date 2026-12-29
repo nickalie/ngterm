@@ -30,7 +30,65 @@ pub struct GridRow {
     pub wrapped: bool,
 }
 
+/// What the shell's marks (OSC 133) say of a row.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Hash)]
+pub enum RowMark {
+    #[default]
+    None,
+    /// The first row of a prompt.
+    Prompt,
+    /// A later row of the prompt above it.
+    Continuation,
+}
+
+/// A cell as a prompt click counts it.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Hash)]
+pub struct PromptCell {
+    /// The user typed it at a prompt.
+    pub input: bool,
+    pub width: CellWidth,
+}
+
+/// A row as a prompt click reads it.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct PromptRow {
+    pub mark: RowMark,
+    /// The row soft-wraps onto the next one.
+    pub wrapped: bool,
+    /// The row is the rest of the one above it, which soft-wraps.
+    pub continues: bool,
+    /// Left to right, one per column.
+    pub cells: Vec<PromptCell>,
+}
+
 impl Terminal {
+    /// Row `y` of the screen (0 is the top of the scrollback) with the shell's marks.
+    ///
+    /// # Errors
+    ///
+    /// [`Error::InvalidValue`] for a row past the screen; the library's result when a cell cannot be read.
+    pub fn prompt_row(&self, y: u32) -> Result<PromptRow, Error> {
+        let cell = |x| self.grid_ref(Point::new(PointTag::Screen, x, y));
+        let first = cell(0)?;
+        Ok(PromptRow {
+            mark: mark(&first)?,
+            wrapped: row_flag(&first, ffi::GHOSTTY_ROW_DATA_WRAP)?,
+            continues: row_flag(&first, ffi::GHOSTTY_ROW_DATA_WRAP_CONTINUATION)?,
+            cells: (0..self.cols())
+                .map(|x| prompt_cell(&cell(x)?))
+                .collect::<Result<_, _>>()?,
+        })
+    }
+
+    /// The shell's mark of row `y` of the screen.
+    ///
+    /// # Errors
+    ///
+    /// As [`Self::prompt_row`].
+    pub fn row_mark(&self, y: u32) -> Result<RowMark, Error> {
+        mark(&self.grid_ref(Point::new(PointTag::Screen, 0, y))?)
+    }
+
     /// Row `y` of the active area (0 is its top row), as the program left it: the viewport's scroll position, the
     /// selection and a search play no part.
     ///
@@ -49,7 +107,7 @@ impl Terminal {
         for x in 0..cols {
             let grid_ref = self.grid_ref(Point::new(PointTag::Active, x, u32::from(y)))?;
             if x == 0 {
-                row.wrapped = wrapped(&grid_ref)?;
+                row.wrapped = row_flag(&grid_ref, ffi::GHOSTTY_ROW_DATA_WRAP)?;
             }
             row.cells.push(cell(&grid_ref)?);
         }
@@ -66,27 +124,77 @@ impl Terminal {
     }
 }
 
-/// Whether the row of `grid_ref` (just resolved, the terminal still borrowed) soft-wraps.
-fn wrapped(grid_ref: &ffi::GhosttyGridRef) -> Result<bool, Error> {
+/// The row of `grid_ref` (just resolved, the terminal still borrowed).
+fn row(grid_ref: &ffi::GhosttyGridRef) -> Result<ffi::GhosttyRow, Error> {
     let mut row: ffi::GhosttyRow = 0;
     // SAFETY: the reference was resolved under the caller's borrow of the terminal, with no mutation since; `row` is
     // a valid out-pointer.
     Error::check(unsafe { ffi::ghostty_grid_ref_row(grid_ref, &raw mut row) })?;
-    let mut wrap = false;
-    // SAFETY: `row` is a row value; `ROW_DATA_WRAP` writes a `bool`.
-    Error::check(unsafe { ffi::ghostty_row_get(row, ffi::GHOSTTY_ROW_DATA_WRAP, (&raw mut wrap).cast()) })?;
-    Ok(wrap)
+    Ok(row)
 }
 
-/// The cell at `grid_ref` (just resolved, the terminal still borrowed).
-fn cell(grid_ref: &ffi::GhosttyGridRef) -> Result<GridCell, Error> {
+/// The flag `data` (one of the `bool` data) of the row of `grid_ref`.
+fn row_flag(grid_ref: &ffi::GhosttyGridRef, data: ffi::GhosttyRowData) -> Result<bool, Error> {
+    let mut flag = false;
+    // SAFETY: `row` gives a row value; the callers pass data that write a `bool`.
+    Error::check(unsafe { ffi::ghostty_row_get(row(grid_ref)?, data, (&raw mut flag).cast()) })?;
+    Ok(flag)
+}
+
+fn mark(grid_ref: &ffi::GhosttyGridRef) -> Result<RowMark, Error> {
+    let mut mark: ffi::GhosttyRowSemanticPrompt = ffi::GHOSTTY_ROW_SEMANTIC_NONE;
+    // SAFETY: `row` gives a row value; `ROW_DATA_SEMANTIC_PROMPT` writes a `GhosttyRowSemanticPrompt`.
+    Error::check(unsafe {
+        ffi::ghostty_row_get(
+            row(grid_ref)?,
+            ffi::GHOSTTY_ROW_DATA_SEMANTIC_PROMPT,
+            (&raw mut mark).cast(),
+        )
+    })?;
+    Ok(match mark {
+        ffi::GHOSTTY_ROW_SEMANTIC_PROMPT => RowMark::Prompt,
+        ffi::GHOSTTY_ROW_SEMANTIC_PROMPT_CONTINUATION => RowMark::Continuation,
+        _ => RowMark::None,
+    })
+}
+
+/// The cell value at `grid_ref` (just resolved, the terminal still borrowed).
+fn raw_cell(grid_ref: &ffi::GhosttyGridRef) -> Result<ffi::GhosttyCell, Error> {
     let mut raw: ffi::GhosttyCell = 0;
     // SAFETY: the reference was resolved under the caller's borrow of the terminal, with no mutation since; `raw` is
     // a valid out-pointer.
     Error::check(unsafe { ffi::ghostty_grid_ref_cell(grid_ref, &raw mut raw) })?;
+    Ok(raw)
+}
+
+fn width(raw: ffi::GhosttyCell) -> Result<CellWidth, Error> {
     let mut wide: ffi::GhosttyCellWide = ffi::GHOSTTY_CELL_WIDE_NARROW;
     // SAFETY: `raw` is a cell value; `CELL_DATA_WIDE` writes a `GhosttyCellWide`.
     Error::check(unsafe { ffi::ghostty_cell_get(raw, ffi::GHOSTTY_CELL_DATA_WIDE, (&raw mut wide).cast()) })?;
+    Ok(match wide {
+        ffi::GHOSTTY_CELL_WIDE_WIDE => CellWidth::Wide,
+        ffi::GHOSTTY_CELL_WIDE_SPACER_TAIL => CellWidth::SpacerTail,
+        ffi::GHOSTTY_CELL_WIDE_SPACER_HEAD => CellWidth::SpacerHead,
+        _ => CellWidth::Narrow,
+    })
+}
+
+fn prompt_cell(grid_ref: &ffi::GhosttyGridRef) -> Result<PromptCell, Error> {
+    let raw = raw_cell(grid_ref)?;
+    let mut content: ffi::GhosttyCellSemanticContent = ffi::GHOSTTY_CELL_SEMANTIC_OUTPUT;
+    // SAFETY: `raw` is a cell value; `CELL_DATA_SEMANTIC_CONTENT` writes a `GhosttyCellSemanticContent`.
+    Error::check(unsafe {
+        ffi::ghostty_cell_get(raw, ffi::GHOSTTY_CELL_DATA_SEMANTIC_CONTENT, (&raw mut content).cast())
+    })?;
+    Ok(PromptCell {
+        input: content == ffi::GHOSTTY_CELL_SEMANTIC_INPUT,
+        width: width(raw)?,
+    })
+}
+
+/// The cell at `grid_ref` (just resolved, the terminal still borrowed).
+fn cell(grid_ref: &ffi::GhosttyGridRef) -> Result<GridCell, Error> {
+    let raw = raw_cell(grid_ref)?;
     let (mut styled, mut hyperlink) = (false, false);
     // SAFETY: `CELL_DATA_HAS_STYLING` and `CELL_DATA_HAS_HYPERLINK` each write a `bool`.
     Error::check(unsafe { ffi::ghostty_cell_get(raw, ffi::GHOSTTY_CELL_DATA_HAS_STYLING, (&raw mut styled).cast()) })?;
@@ -96,12 +204,7 @@ fn cell(grid_ref: &ffi::GhosttyGridRef) -> Result<GridCell, Error> {
     })?;
     Ok(GridCell {
         text: graphemes(grid_ref)?,
-        width: match wide {
-            ffi::GHOSTTY_CELL_WIDE_WIDE => CellWidth::Wide,
-            ffi::GHOSTTY_CELL_WIDE_SPACER_TAIL => CellWidth::SpacerTail,
-            ffi::GHOSTTY_CELL_WIDE_SPACER_HEAD => CellWidth::SpacerHead,
-            _ => CellWidth::Narrow,
-        },
+        width: width(raw)?,
         style: if styled { style(grid_ref)? } else { Style::default() },
         hyperlink,
     })
@@ -206,6 +309,59 @@ mod tests {
         let (first, second) = (terminal.active_row(0).unwrap(), terminal.active_row(1).unwrap());
         assert!(first.wrapped && !second.wrapped);
         assert_eq!((text(&first), text(&second)), ("abcd".to_owned(), "ef".to_owned()));
+    }
+
+    #[test]
+    fn a_prompts_rows_tell_their_marks_wraps_and_input() {
+        let mut terminal = Terminal::new(4, 3).unwrap();
+        terminal.vt_write("old\r\nout\r\n\x1b]133;A\x07$ \x1b]133;B\x07a中b".as_bytes());
+        // the scrollback's row, then the prompt with its spacer, then the rest of its input
+        assert_eq!(terminal.row_mark(0), Ok(RowMark::None));
+        let (prompt, rest) = (terminal.prompt_row(2).unwrap(), terminal.prompt_row(3).unwrap());
+        assert_eq!(
+            (prompt.mark, prompt.wrapped, prompt.continues),
+            (RowMark::Prompt, true, false)
+        );
+        assert_eq!(
+            (rest.mark, rest.wrapped, rest.continues),
+            (RowMark::Continuation, false, true)
+        );
+        let cells = |row: &PromptRow| {
+            row.cells
+                .iter()
+                .map(|cell| (cell.input, cell.width))
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(
+            cells(&prompt),
+            [
+                (false, CellWidth::Narrow),
+                (false, CellWidth::Narrow),
+                (true, CellWidth::Narrow),
+                (true, CellWidth::SpacerHead)
+            ]
+        );
+        assert_eq!(
+            cells(&rest),
+            [
+                (true, CellWidth::Wide),
+                (true, CellWidth::SpacerTail),
+                (true, CellWidth::Narrow),
+                (false, CellWidth::Narrow)
+            ]
+        );
+        assert_eq!(terminal.prompt_row(4), Err(Error::InvalidValue));
+    }
+
+    #[test]
+    fn a_reference_to_no_cell_reads_as_an_error() {
+        let nowhere = crate::selection::empty_ref();
+        assert_eq!(mark(&nowhere), Err(Error::InvalidValue));
+        assert_eq!(row_flag(&nowhere, ffi::GHOSTTY_ROW_DATA_WRAP), Err(Error::InvalidValue));
+        assert_eq!(prompt_cell(&nowhere), Err(Error::InvalidValue));
+        assert_eq!(cell(&nowhere), Err(Error::InvalidValue));
+        assert_eq!(style(&nowhere), Err(Error::InvalidValue));
+        assert_eq!(graphemes(&nowhere), Err(Error::InvalidValue));
     }
 
     #[test]

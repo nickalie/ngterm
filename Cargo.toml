@@ -51,6 +51,8 @@ async-channel = "2"
 futures-lite = "2.6"
 base64 = "0.23"
 bitflags = "2"
+# ngterm-ghostty-vt's prompt tracker skips plain output with it.
+memchr = "2"
 clap = { version = "4.6", features = ["derive"] }
 libc = "0.2"
 # A page-serve channel's MIME types by file extension (ngterm-core's `remote/page_serve.rs`), the standard crate.
