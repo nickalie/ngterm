@@ -5,7 +5,7 @@
 //! back to points within one borrow of the terminal. The terminal keeps its installed selection tracked across
 //! scrolling, reflow and pruning by itself.
 
-use crate::{Error, Terminal, ffi};
+use crate::{Error, GestureBehavior, GestureInput, GesturePress, SelectionGesture, Terminal, ffi};
 
 /// The coordinate space of a [`Point`].
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Hash)]
@@ -211,25 +211,31 @@ impl Terminal {
         })
     }
 
-    /// Select the line under `at`, across soft wraps, trimmed of surrounding whitespace and bounded by prompt marks
-    /// (the triple click of [`SelectionGesture`](crate::SelectionGesture) takes the whole row); `false`, with the
-    /// selection unchanged, for a blank line.
+    /// Select the whole line under `at`, as the triple click of [`SelectionGesture`] does: from the first column to
+    /// the last, across soft wraps and between prompt marks, its indentation included. A blank row is a line too.
+    /// `false`, with the selection unchanged, when Ghostty finds no line there.
     ///
     /// # Errors
     ///
     /// [`Error::InvalidValue`] for a point outside its space.
     pub fn select_line(&mut self, at: Point) -> Result<bool, Error> {
-        let options = ffi::GhosttyTerminalSelectLineOptions {
-            size: std::mem::size_of::<ffi::GhosttyTerminalSelectLineOptions>(),
-            ref_: self.grid_ref(at)?,
-            whitespace: std::ptr::null(),
-            whitespace_len: 0,
-            semantic_prompt_boundary: true,
+        // `ghostty_terminal_select_line` always trims, so a gesture of this call's own presses on the line
+        let press = GestureInput::Press(GesturePress {
+            at,
+            x: 0.0,
+            y: 0.0,
+            time_ns: 0,
+            repeat_interval_ns: 0,
+            repeat_distance: 0.0,
+            behaviors: [GestureBehavior::Line; 3],
+        });
+        let mut gesture = SelectionGesture::new()?;
+        let line = gesture.apply(self, &press, None);
+        gesture.close(self);
+        let Some(line) = line? else {
+            return Ok(false);
         };
-        self.derive(|terminal, out| {
-            // SAFETY: as in `select_word`.
-            unsafe { ffi::ghostty_terminal_select_line(terminal, &raw const options, out) }
-        })
+        self.set_selection(line.start, line.end, line.rectangle).map(|()| true)
     }
 
     /// Select everything selectable (Ghostty's `select_all`); `false`, with the selection unchanged, on a blank
@@ -371,14 +377,84 @@ mod tests {
         assert_eq!((word.start.x, word.end.x), (2, 6));
         assert!(terminal.select_line(viewport(9, 0)).unwrap());
         let line = terminal.selection(PointTag::Viewport).unwrap();
-        assert_eq!((line.start.x, line.end.x), (2, 12));
-        // a blank row has no word and no line: the selection stays
+        assert_eq!((line.start, line.end), (viewport(0, 0), viewport(19, 0)));
+        // a blank row has no word: the selection stays
         assert!(!terminal.select_word(viewport(0, 2), None).unwrap());
-        assert!(!terminal.select_line(viewport(0, 2)).unwrap());
         assert_eq!(terminal.selection(PointTag::Viewport), Some(line));
+        assert!(terminal.select_line(viewport(3, 2)).unwrap());
+        let blank = terminal.selection(PointTag::Viewport).unwrap();
+        assert_eq!((blank.start, blank.end), (viewport(0, 2), viewport(19, 2)));
         assert!(terminal.select_all().unwrap());
         let all = terminal.selection(PointTag::Viewport).unwrap();
         assert_eq!((all.start.y, all.end.y), (0, 1));
+    }
+
+    /// The ends and the copied text of the line at `(x, y)` on a screen of 20 columns that shows `output`.
+    fn line_at(output: &[u8], x: u16, y: u32) -> ((u16, u32), (u16, u32), String) {
+        let mut terminal = Terminal::new(20, 5).unwrap();
+        terminal.vt_write(output);
+        assert!(terminal.select_line(screen(x, y)).unwrap());
+        let line = terminal.selection(PointTag::Screen).unwrap();
+        let options = crate::FormatOptions {
+            unwrap: true,
+            trim: true,
+            ..crate::FormatOptions::default()
+        };
+        let text = terminal.format(crate::Region::Selection, options).unwrap().unwrap();
+        (
+            (line.start.x, line.start.y),
+            (line.end.x, line.end.y),
+            String::from_utf8(text).unwrap(),
+        )
+    }
+
+    /// Ghostty `SelectionGesture.zig`, its test `SelectionGesture triple-click keeps indentation`.
+    #[test]
+    fn a_line_keeps_its_indentation() {
+        assert_eq!(
+            line_at(b"    let x = 1;\r\n        y();", 6, 0),
+            ((0, 0), (19, 0), "    let x = 1;".to_owned())
+        );
+        assert_eq!(
+            line_at(b"\ty();", 9, 0),
+            ((0, 0), (19, 0), "        y();".to_owned()),
+            "a tab leaves cells with no text"
+        );
+    }
+
+    #[test]
+    fn a_line_goes_across_soft_wraps_and_stops_at_prompt_marks() {
+        assert_eq!(
+            line_at(b"  0123456789abcdefghijkl", 1, 1),
+            ((0, 0), (19, 1), "  0123456789abcdefghijkl".to_owned())
+        );
+        assert_eq!(
+            line_at(b"\x1b]133;A\x07$ \x1b]133;B\x07  cmd", 5, 0),
+            ((2, 0), (6, 0), "  cmd".to_owned())
+        );
+    }
+
+    #[test]
+    fn a_line_leaves_the_click_count_of_the_mouse() {
+        let mut terminal = Terminal::new(20, 3).unwrap();
+        terminal.vt_write(b"  one two");
+        let press = GestureInput::Press(GesturePress {
+            at: screen(3, 0),
+            x: 0.0,
+            y: 0.0,
+            time_ns: 0,
+            repeat_interval_ns: 1,
+            repeat_distance: 1.0,
+            behaviors: [GestureBehavior::Cell, GestureBehavior::Word, GestureBehavior::Line],
+        });
+        let mut mouse = SelectionGesture::new().unwrap();
+        mouse.apply(&mut terminal, &press, None).unwrap();
+        mouse.apply(&mut terminal, &press, None).unwrap();
+        assert!(terminal.select_line(screen(3, 0)).unwrap());
+        assert_eq!(mouse.state(&terminal).click_count, 2);
+        let third = mouse.apply(&mut terminal, &press, None).unwrap();
+        assert_eq!(third, terminal.selection(PointTag::Screen), "the same line");
+        mouse.close(&mut terminal);
     }
 
     /// Ghostty `Selection.zig`, its `adjust` tests: only the end moves, whichever way.
