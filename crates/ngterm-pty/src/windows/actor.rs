@@ -1667,8 +1667,10 @@ mod tests {
     fn one_key_up_follows_the_last_write_after_a_key_record() {
         let (actor, pipes) = waking_win32_input_actor(WAKE_DELAY);
         for chunk in [RECORD, b"a"] {
+            let queued = Instant::now();
             actor.handle.write_input(chunk).expect("queued");
             assert_eq!(pipes.written(chunk.len() + KEY_UP.len()), [chunk, KEY_UP].concat());
+            assert!(queued.elapsed() >= WAKE_DELAY, "the key-up came too early");
         }
         std::thread::sleep(WAKE_DELAY * 4);
         actor.handle.write_input(b"b").expect("queued");
@@ -1698,14 +1700,12 @@ mod tests {
     }
 
     #[test]
-    fn no_key_up_cuts_a_sequence_that_comes_in_two_writes() {
+    fn no_key_up_cuts_a_sequence_that_comes_in_three_writes() {
         let (actor, pipes) = waking_win32_input_actor(WAKE_DELAY);
-        actor
-            .handle
-            .write_input(&[RECORD, b"\x1b[20"].concat())
-            .expect("queued");
-        std::thread::sleep(WAKE_DELAY * 4);
-        actor.handle.write_input(b"1~").expect("queued");
+        for part in [&[RECORD, b"\x1b[2"].concat()[..], b"0", b"1~"] {
+            actor.handle.write_input(part).expect("queued");
+            std::thread::sleep(WAKE_DELAY * 4);
+        }
         let written = [RECORD, b"\x1b[201~", KEY_UP].concat();
         assert_eq!(pipes.written(written.len()), written);
     }
@@ -1750,6 +1750,8 @@ mod tests {
             assert!(pipes.written(input.len()) == input, "the queue was not written whole");
             handoff.join().expect("the handoff thread").expect("a handoff");
             let key_up = scope.spawn(|| pipes.written(KEY_UP.len()));
+            // the writer can wait since before the pause: make it look again
+            actor.handle.wake();
             std::thread::sleep(WAKE_DELAY * 4);
             assert!(!key_up.is_finished(), "a quiesced actor wrote");
             actor.handle.rollback_handoff().expect("the rollback");
