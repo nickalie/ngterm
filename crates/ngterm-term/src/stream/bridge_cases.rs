@@ -466,7 +466,7 @@ fn a_viewer_asks_its_origin_for_a_clear_and_clears_itself_when_the_origin_does_n
         fixture.feed.deliver(b"\r\nolder");
         fixture.screen_until("older");
         assert!(fixture.pane.clear_screen());
-        assert_eq!(fixture.pane.frame().frame.lines()[0], "older", "cleared here");
+        assert_eq!(fixture.paint().lines()[0], "older", "cleared here");
 
         fixture
             .feed
@@ -475,7 +475,7 @@ fn a_viewer_asks_its_origin_for_a_clear_and_clears_itself_when_the_origin_does_n
         fixture.screen_until("newer");
         assert!(fixture.pane.clear_screen());
         assert_eq!(outgoing_apc(&fixture).message, Message::Clear(Clear::Screen));
-        assert_eq!(fixture.pane.frame().frame.lines()[0], "older", "the origin clears");
+        assert_eq!(fixture.paint().lines()[0], "older", "the origin clears");
     }
 }
 
@@ -485,10 +485,7 @@ fn a_viewer_asks_its_origin_for_a_reset_and_resets_itself_when_the_origin_does_n
     fixture.feed.deliver(b"\r\nolder");
     fixture.screen_until("older");
     fixture.pane.reset();
-    assert!(
-        fixture.pane.frame().frame.lines().iter().all(String::is_empty),
-        "reset here"
-    );
+    assert!(fixture.paint().lines().iter().all(String::is_empty), "reset here");
 
     fixture
         .feed
@@ -497,7 +494,7 @@ fn a_viewer_asks_its_origin_for_a_reset_and_resets_itself_when_the_origin_does_n
     fixture.screen_until("newer");
     fixture.pane.reset();
     assert_eq!(outgoing_apc(&fixture).message, Message::Clear(Clear::Terminal));
-    assert_eq!(fixture.pane.frame().frame.lines()[0], "newer", "the origin resets");
+    assert_eq!(fixture.paint().lines()[0], "newer", "the origin resets");
 }
 
 #[test]
