@@ -1,6 +1,6 @@
 //! A live pane's IO: its session on the session server, attached in process through `ngterm-session`'s client
 //! library, in place of a PTY and a child. The pane's terminal is fed the session's snapshot and output as it is fed a
-//! PTY's (the same mailbox, IO worker and VT slicing); its input, its clears of the screen, its
+//! PTY's (the same mailbox, IO worker and VT slicing); its input, its clears and resets, its
 //! grid and its reply facts go to the server.
 //!
 //! - **What it attaches to** ([`resolve`]): what `ngterm-session attach` would read when the pane ran it as its
@@ -58,7 +58,7 @@ use ngterm_session::client::{
     AttachEvent, AttachReader, AttachWriter, Attachment, Barrier, Client, ClientError, Delegated,
 };
 use ngterm_session::protocol::{
-    self as wire, AttachRefusal, AttachRequest, DelegatedReply, ExitStatus, LeadRole, Managed, ReplyMetadata,
+    self as wire, AttachRefusal, AttachRequest, Clear, DelegatedReply, ExitStatus, LeadRole, Managed, ReplyMetadata,
     SessionSpec,
 };
 use ngterm_session::server::spawn::{StartError, StartOptions};
@@ -198,7 +198,7 @@ enum Message {
         allow_unsafe: bool,
     },
     Facts(Facts),
-    ClearScreen,
+    Clear(Clear),
     Answer {
         request: Delegated,
         reply: DelegatedReply,
@@ -252,7 +252,7 @@ struct Outbox {
     closed: bool,
     /// The last attach was refused: input is refused until the next connection.
     refused: bool,
-    /// The last server attached to clears the session's screen for its clients.
+    /// The last server attached to clears the session's terminal for its clients.
     clears_screen: bool,
 }
 
@@ -376,14 +376,14 @@ impl Live {
         self.post(Message::Input(data.to_vec()));
     }
 
-    /// Ask the server to clear the session's screen, in order with the input; false when the pane is to clear its own
-    /// terminal alone: the server cannot, or the pane has no session.
-    pub(crate) fn clear_screen(&self) -> bool {
+    /// Ask the server to clear the session's terminal, in order with the input; false when the pane is to clear its own
+    /// alone: the server cannot, or the pane has no session.
+    pub(crate) fn clear(&self, clear: Clear) -> bool {
         let mut outbox = lock(&self.outbox);
         if outbox.closed || outbox.refused || !outbox.clears_screen {
             return false;
         }
-        outbox.queue.push_back(Message::ClearScreen);
+        outbox.queue.push_back(Message::Clear(clear));
         drop(outbox);
         self.outbox_changed.notify_all();
         true
@@ -655,7 +655,7 @@ fn send(writer: &AttachWriter, connection: u64, message: Message) -> Result<(), 
             allow_unsafe,
         }),
         Message::Facts(facts) => facts.send(writer),
-        Message::ClearScreen => writer.clear_screen().map(drop),
+        Message::Clear(clear) => writer.clear(clear).map(drop),
         Message::Answer {
             request,
             reply,

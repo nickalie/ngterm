@@ -116,7 +116,7 @@ use super::clients::ClientId;
 use super::pane::State;
 use super::recovery::Written;
 use super::snapshot;
-use crate::protocol::{ColorScheme, DelegatedReply, DelegatedRequest, ReplyMetadata, Rgb};
+use crate::protocol::{Clear, ColorScheme, DelegatedReply, DelegatedRequest, ReplyMetadata, Rgb};
 
 mod bridge;
 
@@ -715,8 +715,8 @@ pub struct Replies {
     overflow_deadline: Option<Instant>,
     /// Owner pruning during a feed must not resume output or publish an unfinished write capture.
     feeding: bool,
-    /// A clear waits for the program's output to reach a ground point ([`super::pane::Pane::clear_screen`]).
-    clear_due: bool,
+    /// A clear waits for a point of the program's output where it can be done ([`super::pane::Pane::clear`]).
+    clear_due: Option<Clear>,
     /// The program ended: every read is denied without asking, and no Kitty barrier opens.
     denied: bool,
     /// How long a clipboard read waits for the owner's answer.
@@ -781,7 +781,7 @@ impl Replies {
             writes: VecDeque::new(),
             overflow_deadline: None,
             feeding: false,
-            clear_due: false,
+            clear_due: None,
             denied: false,
             wait,
             kitty_wait,
@@ -996,15 +996,31 @@ impl State {
         self.replies.outlet.expire(now);
     }
 
-    /// Clear the screen now, or at the next ground point of the output ([`super::pane::Pane::clear_screen`]).
-    pub(super) fn clear_screen(&mut self) {
-        self.replies.clear_due = true;
+    /// Clear the terminal now, or at the next point of the output where that can be done ([`super::pane::Pane::clear`]).
+    pub(super) fn clear(&mut self, clear: Clear) {
+        self.replies.clear_due = self.replies.clear_due.max(Some(clear));
         self.feed(b"", false);
     }
 
-    /// The pending clear, with the parser at ground; its input goes behind the replies made so far.
-    fn clear_now(&mut self) {
-        self.replies.clear_due = false;
+    /// The pending clear, where it can be done: that of the screen with the parser at ground, a reset wherever the
+    /// clients can be told the sequence the parser stands in.
+    fn clear_if_due(&mut self) {
+        match self.replies.clear_due {
+            Some(Clear::Screen) if self.terminal.at_ground() => self.clear_screen(),
+            Some(Clear::Terminal) => {
+                let Ok(reset) = snapshot::reset(&mut self.terminal) else {
+                    return;
+                };
+                self.replies.clear_due = None;
+                self.advance(&reset);
+            }
+            _ => {}
+        }
+    }
+
+    /// The clear of the screen, with the parser at ground; its input goes behind the replies made so far.
+    fn clear_screen(&mut self) {
+        self.replies.clear_due = None;
         let Some(input) = self.terminal.clear_screen() else {
             return;
         };
@@ -1020,7 +1036,7 @@ impl State {
 
     /// Feed each prefix once, forwarding its output before opening its Kitty barrier. Ghostty alone decides the
     /// boundaries and whether the command ran; the scanner only identifies its first payload byte. A pending clear is
-    /// done at the first ground point.
+    /// done at the first point where it can be.
     #[expect(
         clippy::expect_used,
         reason = "live handle, slice and nonempty flags satisfy the C argument contract"
@@ -1028,14 +1044,12 @@ impl State {
     pub(super) fn feed(&mut self, mut bytes: &[u8], discard: bool) {
         self.replies.feeding = true;
         loop {
-            if self.replies.clear_due && self.terminal.at_ground() {
-                self.clear_now();
-            }
+            self.clear_if_due();
             if bytes.is_empty() {
                 break;
             }
             let mut boundaries = Boundaries::APC_END;
-            boundaries.set(Boundaries::GROUND, self.replies.clear_due);
+            boundaries.set(Boundaries::GROUND, self.replies.clear_due.is_some());
             let stop = self
                 .terminal
                 .vt_write_more_until(bytes, boundaries)

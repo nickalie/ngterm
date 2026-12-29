@@ -243,8 +243,8 @@ fn take_message(pane: &Pane, id: u64, message: AttachClientMessage) -> Result<bo
         }
         AttachClientMessage::Metadata(metadata) => pane.set_metadata(id, metadata),
         AttachClientMessage::ConfigReload(metadata) => pane.config_reloaded(id, metadata),
-        AttachClientMessage::ClearScreen => {
-            if !pane.clear_screen(id) {
+        AttachClientMessage::Clear(clear) => {
+            if !pane.clear(id, clear) {
                 tracing::debug!("a clear of a client that does not lead was dropped");
             }
         }

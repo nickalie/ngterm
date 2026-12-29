@@ -54,7 +54,7 @@ use crate::attach_tty::owner::{Effects, Outgoing, Relay};
 use crate::attach_tty::{CLOSE_BUDGET, Output, Tty, TtyEvent, TtyEvents};
 use crate::client::{AttachEvent, AttachReader, AttachWriter, Attachment, Client, ClientError};
 use crate::protocol::{
-    AttachRefusal, AttachRequest, ClipboardPaste, ExitStatus, FramingError, LeadRole, Managed, SessionSpec,
+    AttachRefusal, AttachRequest, Clear, ClipboardPaste, ExitStatus, FramingError, LeadRole, Managed, SessionSpec,
 };
 use crate::server::spawn::StartOptions;
 use crate::server::{EXIT_FAILED, snapshot};
@@ -885,7 +885,7 @@ impl<'a> Loop<'a> {
                 }
                 Waiting::Paste(paste) => writer.clipboard_paste(paste),
                 Waiting::Input(bytes) => writer.input(&bytes),
-                Waiting::ClearScreen => writer.clear_screen().map(drop),
+                Waiting::Clear(clear) => writer.clear(clear).map(drop),
             };
         }
     }
@@ -991,8 +991,8 @@ impl<'a> Loop<'a> {
                     self.paste(paste);
                     continue;
                 }
-                Outgoing::ClearScreen => {
-                    self.waiting.push_back(Waiting::ClearScreen);
+                Outgoing::Clear(clear) => {
+                    self.waiting.push_back(Waiting::Clear(clear));
                     self.send_waiting();
                     continue;
                 }
@@ -1017,7 +1017,7 @@ impl Drop for Loop<'_> {
 enum Waiting {
     Input(Vec<u8>),
     Paste(ClipboardPaste),
-    ClearScreen,
+    Clear(Clear),
 }
 
 /// Drops the waiting pastes whose data stays with the outer terminal: a reattach invalidates their bridges, so the

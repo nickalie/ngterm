@@ -76,8 +76,9 @@
 //! [`Pane::print`] writes bytes into the session's output as if its program had printed them (zmx's injected output,
 //! for `ngtermctl clipboard set`'s OSC 52 write): the terminal and every client take them at the next offset, once the
 //! program's output stands outside a sequence they could split. A client's clear of the screen
-//! ([`Pane::clear_screen`]) waits for such a point too. It clears the server's terminal alone; at the next offset every
-//! client gets what that terminal still shows ([`super::snapshot::repaint`]), whatever its own showed.
+//! ([`Pane::clear`]) waits for such a point too. It clears the server's terminal alone; at the next offset every
+//! client gets what that terminal still shows ([`super::snapshot::repaint`]), whatever its own showed. A client's reset
+//! waits for nothing: what the clients get ([`super::snapshot::reset`]) starts an unfinished sequence again.
 //!
 //! # The end
 //!
@@ -112,7 +113,7 @@ use super::replies::{
 };
 use super::snapshot::{self, CURSOR_BLINKING, Kind, SnapshotError, UNCHOSEN_CURSOR};
 use crate::job::{Hangup, Signal, Sweeper};
-use crate::protocol::{DelegatedReply, ExitStatus, GridSize, LeadRole, Managed, ReplyMetadata, SessionSpec};
+use crate::protocol::{Clear, DelegatedReply, ExitStatus, GridSize, LeadRole, Managed, ReplyMetadata, SessionSpec};
 
 /// The variable naming a session in its program's environment.
 pub const SESSION_VARIABLE: &str = "NGTERM_LIVE_SESSION";
@@ -975,13 +976,14 @@ impl Pane {
         Ok(true)
     }
 
-    /// The client `id` cleared the screen and its scrollback: the session's terminal is cleared
-    /// ([`vt::Terminal::clear_screen`]), every client gets what it still shows at that offset of the output, and at a
-    /// prompt the program is asked to repaint it. While the program's output stands inside a sequence, the clear waits
-    /// for its end. Nothing on the alternate screen. Whether the client may clear: it leads, or takes the lead by it as
-    /// by typing.
+    /// The client `id` cleared the session's terminal; at that offset of the output every client gets what brings its own
+    /// to the same state. Whether the client may: it leads, or takes the lead by it as by typing.
+    ///
+    /// - [`Clear::Screen`] ([`vt::Terminal::clear_screen`]): at a prompt the program is asked to repaint it. While the
+    ///   program's output stands inside a sequence, the clear waits for its end. Nothing on the alternate screen.
+    /// - [`Clear::Terminal`] ([`vt::Terminal::reset`]): at once, on either screen, and the program is told nothing.
     #[must_use]
-    pub fn clear_screen(&self, id: ClientId) -> bool {
+    pub fn clear(&self, id: ClientId, clear: Clear) -> bool {
         let mut state = self.core.lock();
         if state.exit.is_some() {
             return false;
@@ -990,7 +992,7 @@ impl Pane {
         let input = state.lead.cleared(id);
         self.apply_locked(&mut state, &input.change);
         if input.forward {
-            state.clear_screen();
+            state.clear(clear);
         }
         self.release(state);
         input.forward

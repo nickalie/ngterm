@@ -226,7 +226,7 @@ pub enum Outgoing {
     /// Metadata with new colours, which the server reports to a program in mode 2031 (module docs).
     ConfigReload(ReplyMetadata),
     Paste(crate::protocol::ClipboardPaste),
-    ClearScreen,
+    Clear(crate::protocol::Clear),
 }
 
 /// What handling an event produced: bytes for the outer terminal and messages for the server, in order.
