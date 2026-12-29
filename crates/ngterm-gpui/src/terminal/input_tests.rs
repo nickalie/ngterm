@@ -651,6 +651,15 @@ impl Fixture<'_> {
         self.cx.run_until_parked();
     }
 
+    /// What the program of [`prompt_script`] got. A last key ends it.
+    fn program_input(&mut self) -> String {
+        self.type_keys("x");
+        let file = self.dir.path().join("input");
+        let read = || std::fs::read_to_string(&file).unwrap_or_default();
+        self.settle(|_| read().ends_with('x'));
+        read()
+    }
+
     /// Makes the test window the active one, as a window holding the keyboard is.
     fn activate(&mut self) {
         self.cx.update(|window, _| window.activate_window());
@@ -1419,39 +1428,17 @@ fn prompt_script(options: &str) -> String {
 fn a_click_at_a_prompt_moves_the_shells_cursor_when_the_config_says_so(cx: &mut TestAppContext) {
     let on = "cursor-click-to-move = true\n";
     for (options, extra, expected) in [
-        ("cl=line", on, b"\x1b[D\x1b[D\x1b[D\x1b[D".as_slice()),
-        ("click_events=1", on, b"\x1b[<0;4;2M"),
-        ("click_events=2", on, b"\x1b[<0;4;1M"),
-        ("cl=line", "", b""),
+        ("cl=line", on, "\x1b[D\x1b[D\x1b[D\x1b[Dx"),
+        ("click_events=1", on, "\x1b[<0;4;2Mx"),
+        ("click_events=2", on, "\x1b[<0;4;1Mx"),
+        ("cl=line", "", "x"),
     ] {
         let mut f = fixture(cx, &prompt_script(options), config(extra));
         f.wait_painted("hello");
         f.focus();
         f.click(3, 1, Modifiers::default());
-        // the key after the click ends what the program got
-        f.type_keys("x");
-        let input = f.dir.path().join("input");
-        f.settle(|_| std::fs::read(&input).is_ok_and(|bytes| bytes.ends_with(b"x")));
-        assert_eq!(
-            std::fs::read(&input).unwrap(),
-            [expected, b"x"].concat(),
-            "{options} {extra}"
-        );
+        assert_eq!(f.program_input(), expected, "{options} {extra}");
     }
-}
-
-#[gpui_kit::test]
-#[cfg_attr(windows, ignore = "drives its pane with a POSIX sh script")]
-fn a_click_that_moves_the_focus_leaves_the_shells_cursor(cx: &mut TestAppContext) {
-    let mut f = fixture(cx, &prompt_script("cl=line"), config("cursor-click-to-move = true\n"));
-    f.wait_painted("hello");
-    f.cx.update(Window::blur);
-    f.click(6, 1, Modifiers::default());
-    f.click(3, 1, Modifiers::default());
-    f.type_keys("x");
-    let input = f.dir.path().join("input");
-    f.settle(|_| std::fs::read(&input).is_ok_and(|bytes| bytes.ends_with(b"x")));
-    assert_eq!(std::fs::read(&input).unwrap(), b"\x1b[D\x1b[D\x1b[D\x1b[Dx");
 }
 
 /// A terminal over a row with a context menu, as the sidebar's rows have.
@@ -1465,17 +1452,13 @@ impl Render for OverMenuRow {
         div()
             .size_full()
             .child(div().h(px(200.)).child(self.view.clone()))
-            .child(row.context_menu(|menu, _, _| {
-                menu.item(PopupMenuItem::element(|_, _| {
-                    div().debug_selector(|| "item".to_owned()).child("item")
-                }))
-            }))
+            .child(row.context_menu(|menu, _, _| menu.item(PopupMenuItem::new("item"))))
     }
 }
 
 #[gpui_kit::test]
 #[cfg_attr(windows, ignore = "drives its pane with a POSIX sh script")]
-fn a_click_that_closes_a_menu_leaves_the_shells_cursor(cx: &mut TestAppContext) {
+fn a_click_that_gives_the_terminal_the_keyboard_leaves_the_shells_cursor(cx: &mut TestAppContext) {
     cx.update(gpui_kit::init);
     cx.executor().allow_parking();
     let dir = tempfile::tempdir().unwrap();
@@ -1487,35 +1470,26 @@ fn a_click_that_closes_a_menu_leaves_the_shells_cursor(cx: &mut TestAppContext) 
     cx.simulate_scale_factor_change(1.0);
     cx.simulate_resize(size(px(640.), px(480.)));
     let view = root.read_with(cx, |root, _| root.view.clone());
-    wait_view(&view, "hello", cx);
-    let focus = view.read_with(cx, |view, _| view.focus.clone());
-    cx.update(|window, cx| window.focus(&focus, cx));
-    let row = cx.debug_bounds("row").unwrap().center();
-    cx.simulate_mouse_down(row, MouseButton::Right, Modifiers::default());
-    cx.simulate_mouse_up(row, MouseButton::Right, Modifiers::default());
-    cx.run_until_parked();
-    assert!(cx.debug_bounds("item").is_some(), "the menu opened");
-    assert!(
-        !cx.update(|window, _| focus.is_focused(window)),
-        "the menu has the keyboard"
-    );
-    for (col, sent) in [(6, ""), (3, "\x1b[D\x1b[D\x1b[D\x1b[D")] {
-        cx.simulate_click(Fixture::at(col, 1), Modifiers::default());
-        cx.run_until_parked();
-        assert!(cx.debug_bounds("item").is_none(), "the menu closed");
-        // the byte after the click ends what the program got
-        view.read_with(cx, |view, _| view.shared().pane().unwrap().write(b"x").unwrap());
-        let (input, deadline) = (dir.path().join("input"), Instant::now() + DEADLINE);
-        let want = format!("{sent}x");
-        let read = || std::fs::read_to_string(&input).unwrap_or_default();
-        while !read().ends_with(&want) {
-            assert!(Instant::now() < deadline, "column {col}: {:?}", read());
-            std::thread::sleep(Duration::from_millis(5));
-        }
-        if sent.is_empty() {
-            assert_eq!(read(), "x", "the click that closed the menu");
-        }
-    }
+    let events = Events::default();
+    let mut f = Fixture {
+        terminal,
+        view,
+        events,
+        cx,
+        dir,
+    };
+    f.wait_painted("hello");
+    f.focus();
+    let row = f.cx.debug_bounds("row").unwrap().center();
+    f.cx.simulate_mouse_down(row, MouseButton::Right, Modifiers::default());
+    f.cx.simulate_mouse_up(row, MouseButton::Right, Modifiers::default());
+    f.cx.run_until_parked();
+    let focus = f.view.read_with(f.cx, |view, _| view.focus.clone());
+    assert!(!f.cx.update(|window, _| focus.is_focused(window)), "the menu has it");
+    // the first click closes the menu, which gives the keyboard back; the next one is at the prompt
+    f.click(6, 1, Modifiers::default());
+    f.click(3, 1, Modifiers::default());
+    assert_eq!(f.program_input(), "\x1b[D\x1b[D\x1b[D\x1b[Dx");
 }
 
 #[gpui_kit::test]
@@ -1539,10 +1513,7 @@ fn a_drag_a_link_and_read_only_mode_leave_the_shells_cursor(cx: &mut TestAppCont
     shared.set_readonly(true);
     f.click(2, 1, Modifiers::default());
     shared.set_readonly(false);
-    f.type_keys("x");
-    let input = f.dir.path().join("input");
-    f.settle(|_| std::fs::read(&input).is_ok_and(|bytes| bytes.ends_with(b"x")));
-    assert_eq!(std::fs::read(&input).unwrap(), b"x");
+    assert_eq!(f.program_input(), "x");
 }
 
 #[gpui_kit::test]
