@@ -139,6 +139,8 @@ pub(super) struct PointerState {
     wheel: (f64, f64),
     /// When the left button last went down for a selection.
     last_click: Option<Instant>,
+    /// The last press of the left button gave this view the keyboard.
+    took_focus: bool,
     /// `focus-follows-mouse` asked for focus since the pointer entered or the focus changed.
     focus_asked: bool,
     autoscroll: Option<Task<()>>,
@@ -366,6 +368,7 @@ impl TerminalView {
         };
         // only the left button moves focus; right and middle act without it (upstream)
         if index == 0 {
+            self.pointer.took_focus = !self.focus.is_focused(window);
             window.focus(&self.focus, cx);
         }
         let position = self.surface_position(event.position, bounds);
@@ -587,9 +590,10 @@ impl TerminalView {
         if released.is_ok_and(|gesture| gesture.dragged) || self.open_link_at(pane, (x, y), cx) {
             return;
         }
-        // read-only: nothing goes to the program
+        // read-only: nothing goes to the program. A click that moves the focus here does only that (Ghostty's frontends)
         if self.shared.config().click_to_move
             && !self.shared.is_readonly()
+            && !self.pointer.took_focus
             && let Err(err) = pane.prompt_click(x, y)
         {
             tracing::warn!(target: "ngterm::surface", %err, "the click at the prompt failed");

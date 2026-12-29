@@ -1441,6 +1441,20 @@ fn a_click_at_a_prompt_moves_the_shells_cursor_when_the_config_says_so(cx: &mut 
 
 #[gpui_kit::test]
 #[cfg_attr(windows, ignore = "drives its pane with a POSIX sh script")]
+fn a_click_that_moves_the_focus_leaves_the_shells_cursor(cx: &mut TestAppContext) {
+    let mut f = fixture(cx, &prompt_script("cl=line"), config("cursor-click-to-move = true\n"));
+    f.wait_painted("hello");
+    f.cx.update(Window::blur);
+    f.click(6, 1, Modifiers::default());
+    f.click(3, 1, Modifiers::default());
+    f.type_keys("x");
+    let input = f.dir.path().join("input");
+    f.settle(|_| std::fs::read(&input).is_ok_and(|bytes| bytes.ends_with(b"x")));
+    assert_eq!(std::fs::read(&input).unwrap(), b"\x1b[D\x1b[D\x1b[D\x1b[Dx");
+}
+
+#[gpui_kit::test]
+#[cfg_attr(windows, ignore = "drives its pane with a POSIX sh script")]
 fn a_drag_a_link_and_read_only_mode_leave_the_shells_cursor(cx: &mut TestAppContext) {
     let mut f = fixture(cx, &prompt_script("cl=line"), config("cursor-click-to-move = true\n"));
     f.wait_painted("hello");
