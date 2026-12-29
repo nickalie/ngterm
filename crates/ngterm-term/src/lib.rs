@@ -72,6 +72,7 @@ mod painted;
 mod pane;
 mod placeholder;
 mod png;
+mod prompt_click;
 #[cfg(feature = "local")]
 mod pty;
 pub mod pwd;

@@ -560,6 +560,7 @@ behaviors:
   pane.mouse-reports: {status: uncovered}
   pane.paste: {status: uncovered}
   pane.program-clipboard: {status: uncovered}
+  pane.prompt-click: {status: uncovered}
 exemptions:
   debug.appearance: refused outside UI-test mode; a UI-test-only hook with no CLI subcommand
   live.reset: a confirmed reset of the reference quits the app and starts it again through `open -n` outside the harness
