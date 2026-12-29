@@ -1,6 +1,7 @@
 package com.nickalie.ngterm.android.ui.asks
 
 import androidx.activity.ComponentActivity
+import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.hasSetTextAction
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.junit4.v2.createAndroidComposeRule
@@ -23,6 +24,7 @@ import com.nickalie.ngterm.core.ffi.HeldQuestion
 import com.nickalie.ngterm.core.ffi.MobileEvent
 import com.nickalie.ngterm.core.ffi.MobileException
 import com.nickalie.ngterm.core.ffi.RemoteSession
+import kotlinx.coroutines.CompletableDeferred
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
@@ -99,6 +101,27 @@ class QuestionFlowTest {
         tap(button)
         compose.awaitStore { answers().size == 2 }
         assertEquals(answers().first().args, answers().last().args)
+    }
+
+    @Test
+    fun anAnswerUnderWayIsSentOnce() {
+        val gate = CompletableDeferred<Unit>()
+        test.core.holds["answerQuestion"] = gate
+        openFromHome()
+        val button = InputAsk.buttons.first { it.id == InputAsk.defaultId }.label
+        tap(button)
+        compose.awaitText("Sending your answer")
+        compose.onNodeWithText(button).assertIsNotEnabled()
+        gate.complete(Unit)
+        compose.waitUntil { compose.onAllNodes(hasText("From docs-site")).fetchSemanticsNodes().isEmpty() }
+        assertEquals(1, answers().size)
+    }
+
+    @Test
+    fun theLastMinuteCountsInSeconds() {
+        test.wallClock += 200_000
+        openFromHome()
+        compose.onNodeWithText("Goes back to the terminal in 40 s").assertExists()
     }
 
     @Test
