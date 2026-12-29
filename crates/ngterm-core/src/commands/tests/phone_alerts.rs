@@ -11,22 +11,30 @@ use uuid::Uuid;
 
 use super::question::{Host, away, send_first};
 use super::wire;
+use crate::held_questions::POLL_GRACE;
 use crate::model::{NewSession, SessionContent};
 use crate::phones::PhonePush;
-use crate::phones::authorized::tests::{BLOB1, BLOB2};
+use crate::phones::authorized::tests::{BLOB1, BLOB2, key};
 use crate::phones::push::{Alert, AlertSender, Answer, Delivery, IN_FLIGHT_LIMIT, REPEAT_QUIET};
 use crate::phones::push_book::tests::Registry;
 use crate::remote::hub::{SUPPORTED_KINDS, VIEW_REPORT_KIND};
+
+type WhileItSends = Box<dyn FnOnce() + Send>;
 
 /// A relay that keeps what it gets, and gives each alert the same answer.
 struct Relay {
     alerts: Mutex<Vec<Alert>>,
     answer: Mutex<Answer>,
+    /// What happens on the host before the relay answers the first alert.
+    meanwhile: Mutex<Option<WhileItSends>>,
 }
 
 impl AlertSender for Relay {
     fn send(&self, alert: &Alert) -> Answer {
         self.alerts.lock().unwrap().push(alert.clone());
+        if let Some(change) = self.meanwhile.lock().unwrap().take() {
+            change();
+        }
         *self.answer.lock().unwrap()
     }
 }
@@ -44,6 +52,7 @@ impl Alerts {
         let relay = Arc::new(Relay {
             alerts: Mutex::default(),
             answer: Mutex::new(Answer::Sent),
+            meanwhile: Mutex::default(),
         });
         let delivery = Delivery {
             book: registry.book.clone(),
@@ -111,6 +120,10 @@ impl Alerts {
 
     fn answer(&self, answer: Answer) {
         *self.relay.answer.lock().unwrap() = answer;
+    }
+
+    fn while_the_first_sends(&self, change: impl FnOnce() + Send + 'static) {
+        *self.relay.meanwhile.lock().unwrap() = Some(Box::new(change));
     }
 
     fn later(&self, time: Duration) {
@@ -203,6 +216,8 @@ fn an_episode_ends_only_when_the_status_leaves_blocked_and_no_question_remains()
     alerts.flip();
     assert_eq!(alerts.count(), 1);
     alerts.later(REPEAT_QUIET);
+    alerts.flip();
+    assert_eq!(alerts.count(), 1, "the question of the episode is still held");
     let answered = alerts.host.question(QuestionCmd::Answer, |a| {
         a.question = Some(id);
         send_first(a);
@@ -214,6 +229,26 @@ fn an_episode_ends_only_when_the_status_leaves_blocked_and_no_question_remains()
     assert_eq!(alerts.count(), 1, "the block of the episode still runs");
     alerts.flip();
     assert_eq!(alerts.count(), 2);
+}
+
+/// The block of the scratch pane holds against the writes of the main pane, so the status stays `blocked`.
+#[test]
+fn a_block_of_the_scratch_pane_keeps_no_episode_open() {
+    let mut alerts = Alerts::desktop();
+    alerts.status("blocked", "scratch");
+    let mut asked = Vec::new();
+    for _ in 0..2 {
+        let (id, _) = alerts.host.hold();
+        alerts.status("active", "left");
+        asked.push(Some(id));
+        let sent: Vec<_> = alerts.sent().into_iter().map(|alert| alert.question).collect();
+        assert_eq!(sent, asked);
+        alerts.later(POLL_GRACE * 2);
+        alerts.host.sweep();
+    }
+    alerts.later(REPEAT_QUIET);
+    alerts.block();
+    assert_eq!(alerts.count(), 3, "the block of the main pane is a new episode");
 }
 
 /// Upstream's regression: a session that went to `blocked` and back made a sound on the phone each time.
@@ -340,13 +375,14 @@ fn a_row_of_another_machine_and_a_page_alert_nobody() {
         };
         let store = alerts.host.live.fixture.store_mut().unwrap();
         store.set_agent_indicator(blocked, session);
+        alerts.host.live.fixture.core.note_phone_block(session);
         alerts.host.commit();
         assert_eq!(alerts.count(), 0);
     }
 }
 
 #[test]
-fn a_session_that_comes_back_after_its_close_alerts_again() {
+fn a_session_that_comes_back_after_its_close_alerts_at_its_next_block() {
     let mut alerts = Alerts::desktop();
     let session = alerts.add_session();
     alerts.block();
@@ -357,6 +393,7 @@ fn a_session_that_comes_back_after_its_close_alerts_again() {
     let store = alerts.host.live.fixture.store_mut().unwrap();
     assert!(store.undo_pending_close(None));
     alerts.host.commit();
+    assert_eq!(alerts.count(), 1, "the undo is no new block");
     alerts.flip();
     assert_eq!(alerts.count(), 2);
 }
@@ -399,6 +436,31 @@ fn a_removed_phone_gets_no_alert() {
     alerts.block();
     assert_eq!(alerts.count(), 0);
     assert_eq!(alerts.registry.entries(), []);
+}
+
+#[test]
+fn a_phone_that_is_removed_while_an_earlier_send_waits_gets_no_alert() {
+    let mut alerts = Alerts::desktop();
+    let second = alerts.registry.enroll(BLOB2, "reg_2");
+    let phones = alerts.registry.phones.clone();
+    alerts.while_the_first_sends(move || {
+        phones.remove(second).unwrap();
+    });
+    alerts.block();
+    let sent: Vec<_> = alerts.sent().into_iter().map(|alert| alert.registration).collect();
+    assert_eq!(sent, ["reg_1"]);
+    assert_eq!(alerts.registry.entries(), [(BLOB1.to_owned(), "reg_1".to_owned())]);
+}
+
+#[test]
+fn a_registration_that_is_filed_while_the_old_one_is_refused_stays() {
+    let mut alerts = Alerts::desktop();
+    let (book, phones) = (alerts.registry.book.clone(), alerts.registry.phones.clone());
+    alerts.while_the_first_sends(move || book.set("reg_new", &key(BLOB1), &phones).unwrap());
+    alerts.answer(Answer::Unregistered);
+    alerts.block();
+    assert_eq!(alerts.count(), 1);
+    assert_eq!(alerts.registry.entries(), [(BLOB1.to_owned(), "reg_new".to_owned())]);
 }
 
 #[test]

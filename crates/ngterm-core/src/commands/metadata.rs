@@ -153,6 +153,9 @@ fn status(core: &mut Core, target: Option<&str>, args: &Args) -> Outcome {
     }
     // the pane's agent moved on, even when another pane's block keeps the row
     core.note_agent_status_write(writer, update.status);
+    if update.status == AgentStatus::Blocked {
+        core.note_phone_block(id);
+    }
     let entered_blocked = update.status == AgentStatus::Blocked && !was_blocked;
     if (update.sound.is_some() || entered_blocked)
         && core.present_status_sound_remotely(
