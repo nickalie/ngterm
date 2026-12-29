@@ -171,6 +171,10 @@ impl Pane {
         let shared = self.shared();
         let mut vt = lock(&shared.vt);
         let input = vt.engine_event(event);
+        let pointer = match event {
+            GestureEvent::Drag { x, y, .. } | GestureEvent::Tick { x, y, .. } => Some(vt.cell_at(x, y)),
+            GestureEvent::Press { .. } | GestureEvent::Release { .. } => None,
+        };
         if vt.gesture.is_none() {
             vt.gesture = Some(vt::SelectionGesture::new().map_err(PaneError::terminal)?);
         }
@@ -187,6 +191,9 @@ impl Pane {
             .apply(terminal, &input, word_boundaries.as_deref())
             .map_err(PaneError::terminal)?;
         let state = gesture.state(terminal);
+        // a word, line or output drag gives its ends in the order of the text: only the pointer has the direction
+        let backward = pointer
+            .is_some_and(|(x, y)| gesture.is_before_press(terminal, vt::Point::new(vt::PointTag::Viewport, x, y)));
         let had = terminal.selection(vt::PointTag::Screen).is_some();
         let install = match event {
             GestureEvent::Press { .. } => selection.is_some() || (state.click_count == 1 && had),
@@ -201,7 +208,7 @@ impl Pane {
             };
             installed.map_err(PaneError::terminal)?;
             // VT → capture
-            shared.touch_capture();
+            shared.selection_changed(backward);
         }
         drop(vt);
         if install || matches!(event, GestureEvent::Tick { .. }) {

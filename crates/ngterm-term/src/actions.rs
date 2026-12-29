@@ -100,7 +100,7 @@ impl Pane {
         });
         if adjusted {
             scroll_end_into_view(&mut vt.terminal);
-            shared.touch_capture();
+            shared.selection_changed(crate::selection::is_backward(&vt.terminal));
         }
         drop(vt);
         if adjusted {
