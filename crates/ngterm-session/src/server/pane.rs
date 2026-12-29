@@ -79,7 +79,8 @@
 //! ([`Pane::clear`]) waits for such a point too. It clears the server's terminal alone; at the next offset every
 //! client gets what that terminal still shows ([`super::snapshot::repaint`]), whatever its own showed. A client's reset
 //! is done inside a sequence too: what the clients get ([`super::snapshot::reset`]) starts that sequence again. Only a
-//! sequence longer than [`super::snapshot::CONTINUATION_LIMIT`] makes it wait for the end.
+//! sequence longer than [`super::snapshot::CONTINUATION_LIMIT`] makes it wait for the end. After a reset, also one by
+//! the program (RIS), the terminal gets the title and the directory that the program last reported back.
 //!
 //! # The end
 //!
@@ -2176,6 +2177,73 @@ mod tests {
         }
         let blocks = core.lock().terminal.allocated().unwrap().blocks;
         assert!(blocks <= vt::MAX_IMAGE_BLOCKS, "{blocks}");
+    }
+
+    /// The titles a client's terminal reports to its frontend.
+    #[derive(Debug, Clone, Default)]
+    struct Titles(Arc<Mutex<Vec<String>>>);
+
+    impl vt::Effects for Titles {
+        fn title_changed(&mut self, title: &str) {
+            self.0.lock().unwrap().push(title.to_owned());
+        }
+    }
+
+    #[test]
+    fn a_client_after_a_reset_gets_the_title_and_the_directory_that_the_program_last_reported() {
+        const REPORT: &str = "\x1b]2;one\x07\x1b]7;file://h/a\x07";
+        const EMPTY: &str = "\x1b]2;\x07";
+        const ROLE: &str = "\x1b]2;ngterm-live-role;n1:leader:1\x1b\\";
+        let link = format!(
+            "\x1b]2;{}\x07",
+            ngterm_core::remote::reconnect::RemoteLinkNotice::title("n1")
+        );
+        // what the program writes before the reset and after it, and the title then
+        let cases = [
+            (REPORT.to_owned(), String::new(), "one"),
+            (REPORT.to_owned(), "\x1b]2;two\x07".to_owned(), "two"),
+            (REPORT.to_owned(), EMPTY.to_owned(), ""),
+            (format!("{REPORT}{EMPTY}"), String::new(), ""),
+            (format!("{REPORT}{ROLE}"), String::new(), "one"),
+            (REPORT.to_owned(), ROLE.to_owned(), "one"),
+            (REPORT.to_owned(), link, "one"),
+        ];
+        for ((before, after, title), by_the_program) in cases
+            .iter()
+            .flat_map(|case| [true, false].map(|by_the_program| (case, by_the_program)))
+        {
+            let case = format!("{before:?} {after:?} {by_the_program}");
+            let (core, creator) = core(ReplyMetadata::default());
+            if by_the_program {
+                core.read(format!("{before}\x1bc{after}").as_bytes());
+            } else {
+                core.read(before.as_bytes());
+                core.lock().clear(Clear::Terminal);
+                core.read(after.as_bytes());
+            }
+
+            let titles = Titles::default();
+            let mut attached = vt::Terminal::new(80, 24).unwrap();
+            attached.set_effects(Box::new(titles.clone())).unwrap();
+            while let Ok(event) = creator.subscription.recv_timeout(Duration::ZERO) {
+                if let ClientEvent::Output { data, .. } = event {
+                    attached.vt_write(&data);
+                }
+            }
+            let written = format!("{before}{after}").matches("\x1b]2;").count();
+            assert_eq!(
+                titles.0.lock().unwrap().len(),
+                written,
+                "the reset reports no title: {case}"
+            );
+
+            for kind in [Kind::Attach, Kind::Resync, Kind::Last] {
+                let mut later = vt::Terminal::new(80, 24).unwrap();
+                later.vt_write(&capture(&mut core.lock(), kind).unwrap());
+                assert_eq!(later.title(), *title, "{kind:?} {case}");
+                assert_eq!(later.pwd(), "file://h/a", "{kind:?} {case}");
+            }
+        }
     }
 
     const HELD_PATIENCE: Duration = Duration::from_secs(60);
