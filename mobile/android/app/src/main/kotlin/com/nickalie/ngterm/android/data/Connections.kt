@@ -7,6 +7,9 @@ import com.nickalie.ngterm.core.ffi.MachineState
 import com.nickalie.ngterm.core.ffi.MobileCoreInterface
 import com.nickalie.ngterm.core.ffi.MobileEvent
 import com.nickalie.ngterm.core.ffi.MobileException
+import com.nickalie.ngterm.core.ffi.PairingOutcome
+import com.nickalie.ngterm.core.ffi.PairingRequest
+import com.nickalie.ngterm.core.ffi.PairingStep
 import com.nickalie.ngterm.core.ffi.PeerCapabilities
 import com.nickalie.ngterm.core.ffi.PeerKind
 import com.nickalie.ngterm.core.ffi.RemoteSession
@@ -97,6 +100,7 @@ class Connections(
     private val peerState = MutableStateFlow<Map<String, MachinePeer>>(emptyMap())
     private val sessionPeerState = MutableStateFlow<Map<SessionKey, MachinePeer>>(emptyMap())
     private val catalogState = MutableStateFlow<Map<String, CatalogState>>(emptyMap())
+    private val pairingState = MutableStateFlow<Map<String, PairingStep>>(emptyMap())
 
     // the record each machine was last connected with (main thread): a connect with another replaces the connection
     private val records = mutableMapOf<String, Machine>()
@@ -164,6 +168,9 @@ class Connections(
      */
     val catalogs: StateFlow<Map<String, CatalogState>> = catalogState.asStateFlow()
 
+    /** Where each pairing under way ([pair]) is, by the id its machine gets; its host key's question is in [links]. */
+    val pairings: StateFlow<Map<String, PairingStep>> = pairingState.asStateFlow()
+
     // the app's other parts that take the core's events (clipboard reads, panes), called on the core's thread
     private val listeners = CopyOnWriteArrayList<(MobileEvent) -> Unit>()
 
@@ -178,6 +185,7 @@ class Connections(
             is MobileEvent.SignInRequested -> signInRequested(event.machineId, event.message, event.url)
             is MobileEvent.Tree -> listed(event.machineId, event.sessions, event.hint)
             is MobileEvent.SessionName -> named(event.machineId, event.sessionId, event.name)
+            is MobileEvent.Pairing -> pairingState.update { it + (event.machineId to event.step) }
             is MobileEvent.Catalog -> catalogState.update { it + (event.machineId to event.state) }
             else -> Unit
         }
@@ -481,6 +489,26 @@ class Connections(
         renamed(machineId)
         guarded { core.detachSession(machineId, sessionId) }
     }
+
+    /**
+     * Pairs with the machine of [request]'s code: its steps show in [pairings] and its host key's question in [links],
+     * until this returns. The app saves the machine of a [PairingOutcome.Paired].
+     *
+     * @throws MobileException when it was cancelled ([cancelPairing]) or the core stopped.
+     */
+    suspend fun pair(request: PairingRequest): PairingOutcome {
+        val id = request.machineId
+        try {
+            return core.pair(request)
+        } finally {
+            pairingState.update { it - id }
+            declined.update { it - id }
+            linkState.update { it - id }
+        }
+    }
+
+    /** Cancels the pairing that makes [machineId], if it is under way. */
+    fun cancelPairing(machineId: String) = guarded { core.cancelPairing(machineId) }
 
     /** The user's answer about the unknown host key [fingerprint] of [machineId]. */
     fun answerHostKey(

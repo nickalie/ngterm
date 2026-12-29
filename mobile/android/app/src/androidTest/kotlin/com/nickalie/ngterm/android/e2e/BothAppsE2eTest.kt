@@ -198,7 +198,7 @@ class BothAppsE2eTest {
     }
 
     private fun addMachine() {
-        compose.onAllNodesWithText(text(R.string.machines_add))[0].performClick()
+        compose.openMachineForm()
         compose.onNodeWithText(text(R.string.form_label)).performTextInput(MACHINE)
         compose.onNodeWithText(text(R.string.form_host)).performTextInput(arguments.getString(HOST).orEmpty())
         val port = arguments.getString(BOTH_PORT).orEmpty()

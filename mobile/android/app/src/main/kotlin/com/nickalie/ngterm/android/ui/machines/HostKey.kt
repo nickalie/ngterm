@@ -42,7 +42,7 @@ const val FINGERPRINT_COMMAND = "ssh-keyscan localhost 2>/dev/null | ssh-keygen 
 /**
  * The first connection to [machine], reached at [address] (`user@host:port`, which tells apart machines that share a
  * name): it offered [fingerprint] and waits for the user. Trust pins it and connects; Don't connect, swiping the sheet
- * away or back refuses it.
+ * away or back refuses it. [listed] when it pairs by a code that names this key.
  */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -52,6 +52,7 @@ fun HostKeySheet(
     fingerprint: String,
     onAnswer: (trust: Boolean) -> Unit,
     modifier: Modifier = Modifier,
+    listed: Boolean = false,
 ) {
     val sheet = rememberModalBottomSheetState(skipPartiallyExpanded = true)
     ModalBottomSheet(
@@ -61,7 +62,7 @@ fun HostKeySheet(
         containerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
         shape = MaterialTheme.shapes.large,
     ) {
-        HostKeyQuestion(machine, address, fingerprint, onAnswer)
+        HostKeyQuestion(machine, address, fingerprint, onAnswer, listed = listed)
     }
 }
 
@@ -73,6 +74,7 @@ internal fun HostKeyQuestion(
     fingerprint: String,
     onAnswer: (trust: Boolean) -> Unit,
     modifier: Modifier = Modifier,
+    listed: Boolean = false,
 ) {
     val spacing = NgtermTheme.spacing
     Column(
@@ -103,6 +105,13 @@ internal fun HostKeyQuestion(
             color = MaterialTheme.colorScheme.onSurfaceVariant,
         )
         KeyPlate(text = fingerprint, label = stringResource(R.string.hostkey_fingerprint))
+        if (listed) {
+            Text(
+                text = stringResource(R.string.hostkey_listed),
+                style = MaterialTheme.typography.bodyMedium,
+                color = MaterialTheme.colorScheme.onSurface,
+            )
+        }
         KeyPlate(
             text = FINGERPRINT_COMMAND,
             label = stringResource(R.string.hostkey_check),

@@ -19,6 +19,7 @@ import com.nickalie.ngterm.android.data.MachineStore
 import com.nickalie.ngterm.android.data.NativeKeyMaker
 import com.nickalie.ngterm.android.data.NotificationPrefs
 import com.nickalie.ngterm.android.data.OpenRequests
+import com.nickalie.ngterm.android.data.PhoneName
 import com.nickalie.ngterm.android.data.Picks
 import com.nickalie.ngterm.android.data.SessionChatViews
 import com.nickalie.ngterm.android.data.SessionList
@@ -108,13 +109,7 @@ class NgtermApplication :
         )
         return AppGraph(
             machines = machines,
-            keys =
-                AppKeys(
-                    store = store("keys"),
-                    vault = vault,
-                    maker = NativeKeyMaker,
-                    comment = keyComment(),
-                ),
+            keys = AppKeys(store("keys"), vault, NativeKeyMaker, comment = "ngterm@${PhoneName.ofModel(Build.MODEL)}"),
             pins = pins,
             connections = connections,
             clipboardReads =
@@ -135,6 +130,7 @@ class NgtermApplication :
             online = network.online,
             logs = logs,
             updates = updates,
+            phoneName = PhoneName.ofModel(Build.MODEL),
         )
     }
 
@@ -167,15 +163,4 @@ class NgtermApplication :
     }
 
     private fun store(name: String) = PreferenceDataStoreFactory.create { preferencesDataStoreFile(name) }
-
-    // the public key's comment, which shows in a machine's authorized_keys: whose key it is
-    private fun keyComment(): String {
-        val device =
-            Build.MODEL
-                .orEmpty()
-                .replace(Regex("[^A-Za-z0-9._-]+"), "-")
-                .trim('-')
-                .ifEmpty { "android" }
-        return "ngterm@$device"
-    }
 }

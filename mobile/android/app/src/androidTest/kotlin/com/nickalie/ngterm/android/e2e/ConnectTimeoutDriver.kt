@@ -134,7 +134,7 @@ internal class ConnectTimeoutDriver(
         port: Int,
         timeout: String,
     ) {
-        compose.onAllNodesWithText(text(R.string.machines_add))[0].performClick()
+        compose.openMachineForm()
         awaitText(text(R.string.form_save))
         compose.onNodeWithText(text(R.string.form_label)).performTextInput(label)
         compose.onNodeWithText(text(R.string.form_host)).performTextInput(host)
@@ -241,7 +241,7 @@ internal class ConnectTimeoutDriver(
      * does; the slider's label shows a move before the store has it.
      */
     fun awaitStoredSettingsTimeout(seconds: Int) {
-        compose.onAllNodesWithText(text(R.string.machines_add))[0].performClick()
+        compose.openMachineForm()
         awaitText(text(R.string.form_save))
         timeoutField().performScrollTo()
         awaitText(text(R.string.form_timeout_hint, seconds))

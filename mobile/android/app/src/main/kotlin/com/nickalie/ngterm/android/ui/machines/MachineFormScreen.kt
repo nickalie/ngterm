@@ -238,13 +238,13 @@ private fun FormField(
 }
 
 @Composable
-private fun KeyChoice(
+internal fun KeyChoice(
     keys: List<AppKey>,
     selected: String,
     problem: FieldProblem?,
     onSelect: (String) -> Unit,
-    onShowKey: (String) -> Unit,
     modifier: Modifier = Modifier,
+    onShowKey: ((String) -> Unit)? = null,
 ) {
     val spacing = NgtermTheme.spacing
     Column(modifier = modifier, verticalArrangement = Arrangement.spacedBy(spacing.xs)) {
@@ -266,7 +266,7 @@ private fun KeyChoice(
                 color = MaterialTheme.colorScheme.error,
             )
         }
-        if (selected.isNotEmpty()) {
+        if (selected.isNotEmpty() && onShowKey != null) {
             TextButton(onClick = { onShowKey(selected) }) { Text(stringResource(R.string.form_show_key)) }
         }
     }
