@@ -1051,12 +1051,7 @@ fn a_phones_keys_go_to_a_windows_origin_as_key_records_once_its_attach_client_re
     assert_eq!(keys_after(&[]).0, legacy, "an older origin");
     let records = [
         b"\x1b[27;1;27;1;0;1_\x1b[27;1;27;0;0;1_\x1b[9;15;9;1;16;1_\x1b[9;15;9;0;16;1_".as_slice(),
-        // macOS runs this test too, and there the library takes Option for AltGr
-        if macos {
-            b"\x1b[86;47;118;1;9;1_\x1b[86;47;0;0;9;1_"
-        } else {
-            b"\x1b[86;47;118;1;2;1_\x1b[86;47;0;0;2;1_"
-        },
+        b"\x1b[86;47;118;1;2;1_\x1b[86;47;0;0;2;1_",
         b"\x1b[65;30;97;1;0;1_\x1b[65;30;97;0;0;1_",
     ]
     .concat();

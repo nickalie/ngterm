@@ -103,15 +103,35 @@ fn a_viewer_without_native_keys_sends_the_records_that_the_key_and_its_text_give
     assert_sent(&viewer.types(&keys), legacy);
 }
 
-#[cfg(not(target_os = "macos"))]
+/// A key held with Option as a macOS desktop gives it: Option counts as used up for each key.
+fn option<'a>(name: &str, mods: Mods, text: &'a str) -> KeyInput<'a> {
+    KeyInput {
+        consumed: Mods::ALT,
+        unshifted: None,
+        ..press(name, mods | Mods::ALT, text)
+    }
+}
+
 #[test]
-fn alt_and_a_letter_is_one_record_and_not_esc_and_the_letter() {
+fn alt_with_a_key_that_types_no_character_with_it_goes_as_alt() {
     let viewer = viewer(false);
     viewer.takes(&envelope(NONCE, Message::Hello));
-    let alt_v = press("key_v", Mods::ALT, "v");
-    assert_sent(&viewer.types(&[alt_v]), b"\x1bv");
     viewer.announces(true);
-    assert_sent(&viewer.types(&[alt_v]), &framed(b"\x1b[86;47;118;1;2;1_"));
+    let enter = "13;28;13;1;2;1_\x1b[13;28;0;0;2;1_";
+    let left = "37;75;0;1;258;1_\x1b[37;75;0;0;258;1_";
+    let backspace = "8;14;8;1;2;1_\x1b[8;14;0;0;2;1_";
+    for (key, records) in [
+        (press("key_v", Mods::ALT, "v"), "86;47;118;1;2;1_\x1b[86;47;0;0;2;1_"),
+        (press("enter", Mods::ALT, ""), enter),
+        (option("enter", Mods::empty(), "\r"), enter),
+        (press("arrow_left", Mods::ALT, ""), left),
+        (option("arrow_left", Mods::empty(), "\u{f702}"), left),
+        (press("backspace", Mods::ALT, ""), backspace),
+        (option("backspace", Mods::empty(), "\x7f"), backspace),
+    ] {
+        let sent = viewer.types(&[key, release(key)]);
+        assert_sent(&sent, &framed(format!("\x1b[{records}").as_bytes()));
+    }
 }
 
 /// Option types its character as `AltGr` does, unless `macos-option-as-alt` makes it Alt.
@@ -126,7 +146,10 @@ fn option_and_a_letter_types_its_character_unless_option_is_alt() {
         unshifted: Some('v'),
         ..press("key_v", Mods::ALT, "√")
     };
-    assert_sent(&viewer.types(&[option_v]), &framed(b"\x1b[86;47;8730;1;9;1_"));
+    assert_sent(
+        &viewer.types(&[option_v, release(option_v)]),
+        &framed(b"\x1b[86;47;8730;1;9;1_\x1b[86;47;0;0;9;1_"),
+    );
     let as_alt = KeyInput {
         macos_option_as_alt: true,
         ..press("key_v", Mods::ALT, "v")
@@ -165,6 +188,11 @@ fn a_key_that_its_record_would_lose_keeps_its_legacy_bytes_for_an_origin_too() {
         press("enter", Mods::SHIFT, ""),
         press("f3", Mods::CTRL, ""),
         press("f13", Mods::empty(), ""),
+        option("escape", Mods::empty(), "\x1b"),
+        option("numpad_1", Mods::empty(), "1"),
+        option("digit_1", Mods::CTRL, "¡"),
+        // Command with a key that no binding takes
+        press("key_b", Mods::SUPER, "b"),
     ]
     .iter()
     .flat_map(|key| [*key, release(*key)])
