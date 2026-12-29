@@ -2,9 +2,13 @@ use std::io::{BufRead as _, BufReader, Read as _, Write as _};
 use std::net::TcpListener;
 use std::sync::mpsc;
 
+use ngterm_core::held_questions::HeldQuestions;
+use ngterm_core::model::WindowLibrary;
 use ngterm_core::paths::MapEnv;
+use ngterm_core::phones::PhoneKey;
 use ngterm_core::{CoreConfig, CoreState};
-use ngterm_proto::AppIdentity;
+use ngterm_proto::command::SessionCmd;
+use ngterm_proto::{AppIdentity, Args, Command, Request as ControlRequest};
 use uuid::Uuid;
 
 use super::*;
@@ -100,16 +104,71 @@ fn a_relay_that_does_not_answer_fails_the_alert() {
     assert_eq!(Relay::new(&format!("http://{closed}")).send(&alert()), Answer::Failed);
 }
 
+fn core_of(library: WindowLibrary) -> Core {
+    let config = CoreConfig {
+        app: AppIdentity::from_recorded("0.1.0", None),
+        capabilities: Vec::new(),
+    };
+    let state = CoreState {
+        library,
+        ..CoreState::default()
+    };
+    Core::new(config, state)
+}
+
+#[test]
+fn a_blocked_session_reaches_the_relay_with_the_registration_of_the_paired_phone() {
+    const KEY: &str = "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIMHCtnLre6AZ/zDNVPpJEoGvjh0pksTSeh0RvKT546El";
+    let home = tempfile::tempdir().unwrap();
+    let env = MapEnv::new()
+        .with_passwd_home(home.path())
+        .with("NGTERM_SSH_FIXTURE", home.path())
+        .with("NGTERM_STATE_DIR", home.path().join("state"));
+    let keys = HostIdentity::current(&env).keys_file().to_owned();
+    std::fs::create_dir_all(keys.parent().unwrap()).unwrap();
+    let line = format!("restrict,pty {KEY} ngterm-phone:0f2c7a4e-9b1d-4c3a-8e5f-1a2b3c4d5e6f:2026-12-01:Pocket\n");
+    std::fs::write(&keys, line).unwrap();
+    PushBook::new(&paths::state_dir(&env))
+        .set("reg_1", &PhoneKey::parse(KEY).unwrap(), &AuthorizedPhones::new(keys))
+        .unwrap();
+    let (address, requests) = relay("200 OK", r#"{"sent":true}"#);
+
+    let library = WindowLibrary::seeded("/");
+    let window = library.active_window_id().unwrap();
+    let session = library.store(window).unwrap().sessions().next().unwrap().id();
+    let mut core = core_of(library);
+    core.set_presenter_only();
+    core.hold_questions(HeldQuestions::default(), Box::new(|| true));
+    core.alert_phones(alerts(&address, &env, "studio"));
+    let blocked = core.dispatch(&ControlRequest {
+        cmd: Command::Session(SessionCmd::Status),
+        target: Some(session.to_string()),
+        args: Some(Args {
+            status: Some("blocked".to_owned()),
+            ..Args::default()
+        }),
+    });
+    assert!(blocked.ok, "{blocked:?}");
+    let _ = core.commit();
+    let (sender, outcomes) = mpsc::channel();
+    deliver(core.take_phone_alerts(), move |outcome| sender.send(outcome).unwrap());
+    core.record_phone_alert(outcomes.recv_timeout(Duration::from_secs(20)).unwrap());
+
+    let sent = requests.recv_timeout(Duration::from_secs(20)).unwrap().body;
+    assert_eq!(
+        (&sent["registration"], &sent["hostName"]),
+        (&"reg_1".into(), &"studio".into())
+    );
+    let id = serde_json::to_value(session).unwrap();
+    assert_eq!((&sent["session"], &sent["expiresIn"]), (&id, &600.into()));
+}
+
 /// No build of today has an address, so each host starts with nothing that could send.
 #[test]
 fn a_host_alerts_only_with_a_relay_address() {
     let home = tempfile::tempdir().unwrap();
     let env = MapEnv::new().with_passwd_home(home.path());
-    let config = CoreConfig {
-        app: AppIdentity::from_recorded("0.1.0", None),
-        capabilities: Vec::new(),
-    };
-    let mut core = Core::new(config, CoreState::default());
+    let mut core = core_of(WindowLibrary::seeded("/"));
     install(&mut core, &env, "studio");
     let _ = core.commit();
     let jobs = core.take_phone_alerts();
