@@ -6,12 +6,13 @@
 //! - Otherwise the value must parse as a `file://` or `kitty-shell-cwd://` URI (the scheme as written, case and all)
 //!   whose authority `std.Uri.parseAfterScheme` (Ghostty's pinned Zig, 0.17) parses: it ends at the first `/`, `?`
 //!   or `#`, its host follows the last `@`, and a port after the host's last `:` must parse as Zig's
-//!   `parseInt(u16, _, 10)` takes it ([`is_port`]), or the report is ignored. The host has at most [`HOST_MAX_LEN`]
+//!   `parseInt(u16, _, 10)` takes it ([`port_number`]), or the report is ignored. The host has at most [`HOST_MAX_LEN`]
 //!   bytes as written, or the report is ignored. Percent-decoded, it must be local: `localhost` or this machine's
 //!   hostname exactly (`os/hostname.zig` `isLocal`). It does not have to be a valid RFC 1123 name (`osc7Host`),
 //!   because a hostname can have an underscore, a space or an apostrophe. An empty host (`file:///tmp`) is no host,
 //!   so Ghostty ignores it, and so does this. A MAC address (`12:34:56:78:90:ab`, the hostname that a private Wi-Fi
 //!   address gives) is a whole host, except on macOS, where its last part must be a port (`os/uri.zig` `mac_address`).
+//!   A host that only looks like one (`zz:zz:zz:zz:zz:00`) is refused where a MAC address is a whole host.
 //! - The path is percent-decoded and ends at a query or fragment, except for `kitty-shell-cwd://`, whose path is
 //!   everything after the host, raw (Ghostty's `raw_path`).
 //! - On Windows a path naming a drive as a URI spells it, `/C:/Users/me` (RFC 8089's form, which ngterm's
@@ -42,7 +43,7 @@ pub fn reported_path(raw: &str, hostname: &str) -> Option<String> {
     let authority_end = rest.find(['/', '?', '#']).unwrap_or(rest.len());
     let (authority, path) = rest.split_at(authority_end);
     let Some(host) = host_of(authority, MAC_ADDRESS_HOSTS) else {
-        tracing::debug!("OSC 7 uri has an invalid port");
+        tracing::debug!("OSC 7 uri has an invalid port or MAC address");
         return None;
     };
     if host.is_empty() {
@@ -136,17 +137,20 @@ const HOST_MAX_LEN: usize = 254;
 const MAC_ADDRESS_HOSTS: bool = !cfg!(target_os = "macos");
 
 /// The host of a URI's authority as Ghostty's `os/uri.zig` takes it: past any user info (after its last `@`), whole
-/// when it is a MAC address and `mac_address` is set, else before a port (after the host's last `:`); `None` when that
-/// port is no [`is_port`] (Zig's `error.InvalidPort`).
+/// when it is a MAC address and `mac_address` is set, else before a port (after the host's last `:`). `None` when that
+/// port is no [`port_number`] (Zig's `error.InvalidPort`), or when `mac_address` is set and Ghostty takes the name and
+/// the port for a MAC address that is not valid (`error.InvalidMacAddress`).
 fn host_of(authority: &str, mac_address: bool) -> Option<&str> {
     let host = authority.rsplit_once('@').map_or(authority, |(_, host)| host);
     if mac_address && is_mac_address(host) {
         return Some(host);
     }
-    match host.rsplit_once(':') {
-        Some((name, port)) => is_port(port).then_some(name),
-        None => Some(host),
-    }
+    let Some((name, port)) = host.rsplit_once(':') else {
+        return Some(host);
+    };
+    let port = port_number(port)?;
+    let like_mac_address = name.len() == 14 && name.matches(':').count() == 4 && port <= 99;
+    (!(mac_address && like_mac_address)).then_some(name)
 }
 
 /// Whether `text` is a MAC address, six pairs of hex digits with colons between them (`isValidMacAddress`).
@@ -161,9 +165,9 @@ fn is_mac_address(text: &str) -> bool {
         })
 }
 
-/// Whether `port` parses as Zig 0.17's `std.fmt.parseInt(u16, port, 10)` has it: an optional `+` or `-`, then decimal
-/// digits that `_` may separate but not start or end, at most 65535 (only zero with a `-`). Not empty.
-fn is_port(port: &str) -> bool {
+/// `port` as Zig 0.17's `std.fmt.parseInt(u16, port, 10)` parses it: an optional `+` or `-`, then decimal digits that
+/// `_` may separate but not start or end, at most 65535 (only zero with a `-`). Not empty.
+fn port_number(port: &str) -> Option<u16> {
     let (negative, digits) = match port.as_bytes().first() {
         Some(b'+') => (false, &port[1..]),
         Some(b'-') => (true, &port[1..]),
@@ -174,16 +178,13 @@ fn is_port(port: &str) -> bool {
         || digits.ends_with('_')
         || !digits.bytes().all(|byte| byte.is_ascii_digit() || byte == b'_')
     {
-        return false;
+        return None;
     }
-    let mut value = 0_u32;
+    let mut value = 0_u16;
     for digit in digits.bytes().filter(u8::is_ascii_digit) {
-        value = value * 10 + u32::from(digit - b'0');
-        if value > u32::from(u16::MAX) {
-            return false;
-        }
+        value = value.checked_mul(10)?.checked_add(u16::from(digit - b'0'))?;
     }
-    !negative || value == 0
+    (!negative || value == 0).then_some(value)
 }
 
 /// Percent-decodes `text`; a `%` not followed by two hex digits stays as it is.
@@ -380,6 +381,9 @@ mod tests {
                 Some("ab:cd:ef:ab:cd:ef"),
             ),
             ("zz:zz:zz:zz:zz:zz", None, None),
+            ("zz:zz:zz:zz:zz:00", None, Some("zz:zz:zz:zz:zz")),
+            ("12:34:56:78:90:5", None, Some("12:34:56:78:90")),
+            ("12:34:56:78:90:100", Some("12:34:56:78:90"), Some("12:34:56:78:90")),
             ("00:23:45:Xx:Yy:Zz", None, None),
             (
                 "01-23-45-67-89-Aa",
