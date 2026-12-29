@@ -1345,20 +1345,29 @@ noncharacter. A pair of surrogates comes as two such releases. The client on Win
 of Alt one time (`attach_tty/windows.rs`), so typed text of any viewer comes complete, and so does an Alt+digits entry
 at a console. A client of 0.2.18 or older ignores the releases and loses these characters.
 
-The envelopes of the bridge (a paste, a clipboard reply) go to the attach client in one of three forms
+The envelopes of the bridge (a paste, a clipboard reply) go to the attach client in one of four forms
 (`crates/ngterm-term/src/bridge/framing.rs`). A console host drops each OSC from its input, and it breaks an APC that one
 of its reads cuts, also a short one that shares the read with other input. The Kitty replies and the OSC 52 replies are
 envelopes too, so the same rules hold for them.
 
 | Form | The viewer sends it |
 |---|---|
-| Text | A console host is on the way (`PaneConfig::legacy_keys`) and the client said `Message::TextInput` |
+| Compressed text | A console host is on the way (`PaneConfig::legacy_keys`) and the client said `Message::CompressedInput` |
+| Text | A console host is on the way and the client said only `Message::TextInput` |
 | APC | No console host is on the way, and the client said `Message::ApcInput` |
 | OSC | No console host is on the way, and the client said neither |
 
-- The text form is a frame of the kind `ENVELOPE`. Its payload has two private use characters (`U+E000` to `U+EFFF`) for
-  three bytes of the envelope (`crates/ngterm-core/src/attach_bridge/text/body.rs`), up to 48 MiB. The first other input
+- The two text forms are frames of a kind of their own (`text::Payload`). The payload has two private use characters
+  (`U+E000` to `U+EFFF`) for three bytes (`crates/ngterm-core/src/attach_bridge/text/body.rs`), up to 48 MiB. In the text
+  form these bytes are the JSON of the envelope, which has the data as base64. In the compressed form they are one zlib
+  stream with the JSON on one line and the raw data after it (`attach_bridge/compressed.rs`). The stream always goes
+  through zlib: a part that does not get smaller goes as it is, and the checksum finds damage. The limit of 48 MiB holds
+  for the decompressed size too, and the decompression stops there. The first other input
   ends a frame that never ends. The client then drops what it read of the frame and writes a warning to its log.
+- `CompressedInput` follows `TextInput`. If the viewer or the client does not know it, the envelope goes in the text form.
+- A viewer on Windows writes the characters of a frame into its own console as win32-input-mode presses without a release
+  (`CSI ;; Uc ; 1 _`, `Framing::sent`), if that console host asked for mode 9001. ssh.exe gets the same characters, but
+  the console host makes one record of each and not two. The bytes that ssh sends are the same.
 - `TextInput` is a message of its own, not a part of `KeyRecords`. A client on each OS says it at once after its Hello,
   because the ConPTY of a Windows viewer cuts an APC to a Unix origin too. `KeyRecords` is the state of one session on
   Windows, and it comes only with the snapshot.
@@ -1373,17 +1382,26 @@ envelopes too, so the same rules hold for them.
   (mode 5522). The console host of a Windows session drops such an event, and ssh in a console can be too slow for the
   read that follows it.
 - The origin gives a clipboard request up 30 s after it. ssh in a console is slow, so a viewer on Windows sends an error
-  reply at once if the reply cannot arrive before that (`Framing::in_time`, 1500 characters each second). The limit is
-  about 50 KB of clipboard data, and less if the user answers the permission question late.
+  reply at once if the reply cannot arrive before that (`Framing::in_time`, 2000 console records each second). The limit
+  is about 90 KB of clipboard data after the compression, and less if the user answers the permission question late.
 
-Measured on a CI runner (Windows Server 2025), 200 KB of text that the program gets complete:
+Measured on a CI runner (Windows Server 2025, OpenSSH 9.5p2, debug builds), the middle one of three runs, until the
+program has the whole paste:
 
-| Way | An envelope as text | Other forms of text, the characters alone |
-|---|---|---|
-| Piped ssh | 1.2 to 1.3 s with debug builds, 0.5 s for the characters alone | 0.3 s as 14 bits in a CJK character, 1.2 s as base64, 1.5 s as noncharacters |
-| ssh in a console | 53 s | ssh.exe passes 1600 to 3500 characters each second in each form, so more bits in a character are faster |
+| 200 KB of | ssh in a console: text form | compressed | compressed, as presses | Piped ssh: text form | compressed |
+|---|---|---|---|---|---|
+| Source code | 76.9 s | 16.5 s | 8.9 s | 1.6 s | 1.0 s |
+| Log lines | 77.1 s | 12.9 s | 7.0 s | 1.6 s | 0.9 s |
+| Random base64 | 77.6 s | 45.1 s | 25.5 s | 1.7 s | 1.4 s |
+| Random Cyrillic letters | 75.0 s | 24.2 s | 12.7 s | 1.1 s | 0.7 s |
 
-The CJK form is faster, but the user can type its characters, so a frame that never ends could take typed text.
+20 KB of source code take 1.0 s through ssh in a console, and took 7.5 s in the text form.
+
+ssh.exe is the limit there. It reads at most 16 console records in one step, and makes a new thread for each step. The
+runners pass 2100 to 4700 records each second. These had no effect on the speed: the size of the writes into the console,
+a wait after them, and the ssh option `ObscureKeystrokeTiming`. A character outside the basic plane costs two characters.
+15 bits in a CJK character would save a fifth, but the user can type these characters, so a frame that never ends could
+take typed text. By its source, OpenSSH for Windows 9.8.2 and newer reads many more records in one step.
 
 `crates/ngterm-term/tests/windows_origin` sends keys, typed text, pastes and a clipboard reply on each way that the machine
 has. `NGTERM_TEST_SSH` gives the ssh command line to this machine, its words separated by `|`. On a CI runner,
