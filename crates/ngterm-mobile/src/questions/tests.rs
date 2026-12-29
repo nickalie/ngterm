@@ -60,7 +60,9 @@ fn a_reply_says_what_became_of_the_answer() {
         (0, r#"{"ok":true}"#, QuestionOutcome::Accepted),
         (1, r#"{"ok":false,"error":"question ended"}"#, QuestionOutcome::Ended),
         (-1, "", QuestionOutcome::Unanswered),
-        (-1, r#"{"ok":true}"#, QuestionOutcome::Unanswered),
+        (-1, r#"{"ok":true}"#, QuestionOutcome::Accepted),
+        (-1, r#"{"ok":false,"error":"question ended"}"#, QuestionOutcome::Ended),
+        (-1, r#"{"ok":false,"error":"busy"}"#, QuestionOutcome::Unanswered),
         (
             1,
             r#"{"ok":false,"error":"answer does not fit the question"}"#,

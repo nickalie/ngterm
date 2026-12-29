@@ -29,7 +29,7 @@ pub(super) struct Feeds {
 
 struct Follow {
     feed: WindowFeed,
-    /// Whether the desktop said that it serves its windows; `None` before it answered.
+    /// The desktop's last answer to whether it serves its windows; `None` before the first one.
     served: Option<bool>,
     holds_questions: bool,
     task: Option<AbortHandle>,
@@ -103,7 +103,8 @@ fn desktop(tree: &ControlRemoteTree) -> Option<&ControlRemoteTree> {
         .find(|app| app.headless != Some(true) && app.endpoint.peer() == RemotePeer::Ngterm)
 }
 
-/// Starts `machine_id`'s stream on its current connection. A new connection asks a desktop that refused again.
+/// Starts `machine_id`'s stream on its current connection. Each connection asks the desktop again whether it serves its
+/// windows, because the user can update or downgrade it between two of them.
 pub(super) fn start<T: Transport>(state: &Rc<State<T>>, machine_id: &str) {
     let connection = state
         .connections
@@ -270,6 +271,7 @@ fn with_feed<T: Transport>(state: &State<T>, machine_id: &str, act: impl FnOnce(
 
 async fn run<T: Transport>(state: Weak<State<T>>, machine_id: String, connection: Rc<T::Connection>) {
     let mut attempt = 0;
+    let mut served = false;
     loop {
         let host = {
             let Some(state) = state.upgrade() else { return };
@@ -278,8 +280,16 @@ async fn run<T: Transport>(state: Weak<State<T>>, machine_id: String, connection
             };
             host
         };
-        let ended = match serves(&state, &machine_id, &*connection, &host).await {
-            Ok(true) => subscribe(&state, &machine_id, &*connection, &host, &mut attempt).await,
+        let answer = if served {
+            Ok(true)
+        } else {
+            serves(&state, &machine_id, &*connection, &host).await
+        };
+        let ended = match answer {
+            Ok(true) => {
+                served = true;
+                subscribe(&state, &machine_id, &*connection, &host, &mut attempt).await
+            }
             Ok(false) => return,
             Err(reason) => Ended::Lost(reason),
         };
@@ -307,7 +317,8 @@ async fn run<T: Transport>(state: Weak<State<T>>, machine_id: String, connection
     }
 }
 
-/// Whether the desktop serves its windows, asked once for each follow.
+/// Asks the desktop whether it serves its windows and holds questions. One that stopped to serve them is refused, so
+/// its plain listing shows.
 ///
 /// # Errors
 ///
@@ -318,16 +329,13 @@ async fn serves<T: Transport>(
     connection: &T::Connection,
     host: &str,
 ) -> Result<bool, String> {
-    let known = state.upgrade().and_then(|state| {
-        let feeds = state.windows.borrow();
-        feeds.follows.get(machine_id)?.served
-    });
-    if let Some(served) = known {
-        return Ok(served);
-    }
     let versions = catalogs::version(connection, host).await?.mac_catalog;
-    let served = versions.as_ref().is_some_and(|versions| versions.windows == Some(true));
-    let served = served && catalog::version_refusal(host, versions.as_ref()).is_none();
+    let refusal = if versions.as_ref().is_some_and(|versions| versions.windows == Some(true)) {
+        catalog::version_refusal(host, versions.as_ref())
+    } else {
+        Some(format!("{host} does not serve its windows"))
+    };
+    let served = refusal.is_none();
     note!(
         INFO,
         tag::SESSIONS,
@@ -335,9 +343,17 @@ async fn serves<T: Transport>(
         machine = machine_id,
         served = served
     );
-    if let Some(state) = state.upgrade()
-        && let Some(follow) = state.windows.borrow_mut().follows.get_mut(machine_id)
-    {
+    let Some(state) = state.upgrade() else {
+        return Ok(false);
+    };
+    if let Some(reason) = refusal {
+        // before the new answer is kept: an app that followed the windows hears that they went
+        with_feed(&state, machine_id, |feed| {
+            feed.refuse(reason);
+            true
+        });
+    }
+    if let Some(follow) = state.windows.borrow_mut().follows.get_mut(machine_id) {
         follow.served = Some(served);
         follow.holds_questions = served && versions.is_some_and(|versions| versions.status_since == Some(true));
     }
@@ -432,7 +448,7 @@ fn take<T: Transport>(
     let known = with_feed(state, machine_id, |feed| {
         let step = feed.receive(frame, Instant::now());
         send(writer, &step.send);
-        if step.moved {
+        if step.followed {
             *attempt = 0;
         }
         end = step.end;

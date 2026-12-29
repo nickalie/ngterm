@@ -98,8 +98,9 @@ fn the_windows_are_asked_for_one_at_a_time_in_their_order() {
     assert_eq!(desk.take(hello()), Step::default());
     let step = desk.take(list(&[(TWO, "two"), (ONE, "one")]));
     assert_eq!(asked(&step), [id(TWO)]);
+    assert!(!step.followed, "the window list alone brings no catalog");
     let step = desk.serve(TWO, 2, "api");
-    assert!(step.moved);
+    assert!(step.moved && step.followed);
     assert_eq!(asked(&step), [id(ONE)], "the next window, after the first came");
     assert!(asked(&desk.serve(ONE, 1, "main")).is_empty());
     assert_eq!(desk.names(), ["api", "main"]);
@@ -160,9 +161,10 @@ fn a_window_whose_catalog_cannot_be_followed_is_given_up_and_the_others_still_lo
         assert_eq!(asked(&desk.window(ONE, bad.clone())), [id(ONE)], "asked again");
     }
     desk.window(ONE, hello());
-    let step = desk.window(ONE, bad);
+    let step = desk.window(ONE, bad.clone());
     assert_eq!(asked(&step), [id(TWO)], "given up, and the next one is asked for");
-    assert!(step.end.is_none());
+    assert!(step.end.is_none() && !step.followed);
+    assert_eq!(desk.window(ONE, bad), Step::default(), "its late frames move nothing");
     let mirror = desk.feed.mirror(id(ONE)).unwrap();
     let CatalogState::Refused { reason } = mirror.state() else {
         panic!("{:?}", mirror.state())
@@ -175,6 +177,10 @@ fn a_window_whose_catalog_cannot_be_followed_is_given_up_and_the_others_still_lo
         [wrapped(id(ONE), CatalogFrame::Ack)],
         "the desktop still serves it, and would close the stream"
     );
+    let step = desk.take(list(&[(ONE, "one"), (TWO, "two")]));
+    assert_eq!(asked(&step), [id(ONE)], "the next window list asks for it again");
+    desk.serve(ONE, 1, "main");
+    assert_eq!(desk.names(), ["main", "api"]);
 }
 
 #[test]

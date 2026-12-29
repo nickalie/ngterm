@@ -313,3 +313,31 @@ fn the_sessions_that_wait_are_listed_from_all_machines() {
     assert!(session_waits(waiting[0].session.clone()));
     assert!(!session_waits(row("idle", "w1", None)));
 }
+
+#[test]
+fn a_row_that_no_listing_has_yet_is_no_second_window() {
+    let unlisted = |id: &str, window: Option<&str>| RemoteSession {
+        window_id: window.map(str::to_owned),
+        window_name: String::new(),
+        ..row(id, "w1", Some("blocked"))
+    };
+    let names = |sessions| -> Vec<Option<String>> {
+        waiting_sessions(vec![machine("server", sessions)])
+            .into_iter()
+            .map(|row| row.window_name)
+            .collect()
+    };
+    let listed = || row("listed", "w1", Some("blocked"));
+    assert_eq!(
+        names(vec![listed(), unlisted("new", None), unlisted("blank", Some(""))]),
+        [None, None, None]
+    );
+    assert_eq!(
+        names(vec![
+            listed(),
+            unlisted("new", None),
+            row("other", "w2", Some("blocked"))
+        ]),
+        [Some("w1 name".to_owned()), None, Some("w2 name".to_owned())]
+    );
+}

@@ -349,6 +349,22 @@ fn a_machine_with_no_route_is_tried_for_a_short_time() {
         assert_eq!(pair(&actor, request(&code(false))).await.unwrap(), Ok(paired()));
         assert!(steps(&actor).contains(&PairingStep::WaitingForNetwork));
 
+        actor.transport.answer_logins([no_route(), verified(), verified()]);
+        let answer = pair(&actor, request(&code(false)));
+        tokio::time::sleep(Duration::from_secs(2)).await;
+        let (peer, _) = redeem(&actor).await;
+        assert_eq!(
+            steps(&actor),
+            [
+                PairingStep::Connecting,
+                PairingStep::WaitingForNetwork,
+                PairingStep::Connecting
+            ],
+            "the redeem runs on a machine that the phone reached"
+        );
+        exit(peer, 0).await;
+        assert_eq!(answer.await.unwrap(), Ok(paired()));
+
         actor.transport.answer_logins((0..60).map(|_| no_route()));
         let start = tokio::time::Instant::now();
         let outcome = pair(&actor, request(&code(true))).await.unwrap();

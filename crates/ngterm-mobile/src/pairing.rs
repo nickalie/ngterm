@@ -286,13 +286,20 @@ impl<T: Transport> Attempt<'_, T> {
     /// Logs in, and tries again for [`Timing::network`] while no network leads to the machine.
     async fn reach(&self, login: &Login) -> Result<LoggedIn<T::Connection>, LoginError> {
         let end = Instant::now() + self.timing.network;
+        let mut waited = false;
         loop {
             match self.transport.log_in(login).await {
                 Err(LoginError::NoRoute(_)) if Instant::now() + self.timing.pause < end => {
+                    waited = true;
                     (self.step)(PairingStep::WaitingForNetwork);
                     tokio::time::sleep(self.timing.pause).await;
                 }
-                answer => return answer,
+                answer => {
+                    if waited && answer.is_ok() {
+                        (self.step)(PairingStep::Connecting);
+                    }
+                    return answer;
+                }
             }
         }
     }
