@@ -6,6 +6,9 @@ use crate::clipboard_wire::{ClipboardPaste, DelegatedReply, DelegatedRequest};
 use base64::{Engine as _, engine::general_purpose::STANDARD};
 use serde::{Deserialize, Serialize};
 
+pub mod keys;
+pub mod text;
+
 pub const VERSION: u32 = 1;
 pub const VARIABLE: &str = "NGTERM_ATTACH_BRIDGE";
 pub const PREFIX: &[u8] = b"\x1b]777;ngterm-attach;";
@@ -77,6 +80,9 @@ pub enum Message {
     /// The origin's attach client also reads the viewer's envelopes framed as an APC ([`APC_PREFIX`]). It follows the
     /// Hello; a viewer too old to know it drops it as an envelope it cannot decode, and keeps the OSC.
     ApcInput,
+    /// Whether the session's console host asks for win32-input-mode now, and the attach client reads the viewer's key
+    /// records ([`keys::frames`]). A viewer that gets no such message sends no records.
+    KeyRecords(bool),
 }
 impl Envelope {
     #[must_use]

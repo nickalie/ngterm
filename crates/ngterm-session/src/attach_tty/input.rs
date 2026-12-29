@@ -44,6 +44,11 @@
 //! Shorter prefixes remain ordinary cut sequences with the quiet timeout above. A malformed or oversized
 //! native/bridge frame produces no answer; a malformed OSC 52 frame still completes its asked read with `None`.
 //!
+//! A viewer's key record (a [`TextChannel`] frame, once [`InputParser::read_key_records`] set the channel) goes to the
+//! program as its win32-input-mode sequence. It comes only from a viewer that was asked, so a cut one waits for its rest
+//! however long it takes, and one that breaks off is dropped: none of it is typed. A record ends a sequence or a
+//! bracketed paste that is still open: the viewer sent it whole before, so the console lost its end.
+//!
 //! What is left: a header cut before its `52` (`ESC ]`, a key, or `ESC ] 5`, answer-shaped) is held as any other cut
 //! sequence, so a pause there past its wait types it, and the rest of the answer after it; and a control that is
 //! garbage inside a real answer ends its framing, so the printable bytes after it are typed. The other way round,
@@ -53,9 +58,12 @@
 //! The detach key (zmx's `isCtrlBackslash`, `src/util.zig` at `8bab1f0`, MIT, NOTICE): Ctrl+\ typed (anywhere in a read
 //! outside a bracketed paste, where zmx looked at a read's first byte only: a console's reads do not follow the
 //! keys), or encoded by the Kitty keyboard protocol (`CSI 92 ; 5 u`, a press) or xterm's modifyOtherKeys
-//! (`CSI 27 ; 5 ; 92 ~`), lock modifiers tolerated. What came before it in the read goes to the program first.
+//! (`CSI 27 ; 5 ; 92 ~`), or the key record of its press, lock modifiers tolerated. What came before it in the read goes
+//! to the program first.
 
 use base64::Engine as _;
+use ngterm_core::attach_bridge::keys::KeyRecord;
+use ngterm_core::attach_bridge::text::{self, Scan, TextChannel};
 
 use crate::protocol::{ColorScheme, Rgb};
 
@@ -194,6 +202,8 @@ pub struct InputParser {
     clipboard_due: bool,
     /// The OSC 52, OSC 5522 or private bridge frame being read.
     clipboard: Option<ClipboardFrame>,
+    /// See [`InputParser::read_key_records`].
+    keys: Option<TextChannel>,
 }
 
 impl InputParser {
@@ -205,7 +215,13 @@ impl InputParser {
             detach_key,
             clipboard_due: false,
             clipboard: None,
+            keys: None,
         }
+    }
+
+    /// Reads the key records of `channel` from the input (module docs). Without this, they are text.
+    pub fn read_key_records(&mut self, channel: Option<TextChannel>) {
+        self.keys = channel;
     }
 
     /// Whether the reads from here on may hold an OSC 52 answer: a clipboard read was asked of the outer terminal and
@@ -221,10 +237,11 @@ impl InputParser {
     }
 
     /// What the cut sequence held may be; `None` for none, or for a cut end of a bracketed paste or of a framed clipboard
-    /// answer, which waits for the rest however long it takes.
+    /// answer, or a cut key record, which waits for the rest however long it takes.
     #[must_use]
     pub fn held(&self) -> Option<Held> {
-        if self.paste || self.clipboard.is_some() || self.held.is_empty() {
+        let key = self.find_key(&self.held, self.held.len());
+        if self.paste || self.clipboard.is_some() || self.held.first() != Some(&ESC) || key.is_some() {
             return None;
         }
         // what follows the ESC a cut sequence starts with
@@ -269,7 +286,15 @@ impl InputParser {
                     .iter()
                     .position(|byte| *byte == ESC || (detach_key && *byte == CTRL_BACKSLASH))
                     .unwrap_or(rest.len());
-                push_input(&mut tokens, &rest[..run]);
+                let text = self.find_key(rest, run);
+                push_input(&mut tokens, &rest[..text.unwrap_or(run)]);
+                if let Some(text) = text {
+                    match self.key_run(&rest[text..], &mut tokens) {
+                        Some(length) => at += text + length,
+                        None => break,
+                    }
+                    continue;
+                }
                 if rest.get(run) == Some(&CTRL_BACKSLASH) {
                     tokens.push(Token::Detach);
                     break;
@@ -281,10 +306,16 @@ impl InputParser {
                 at += consumed;
                 continue;
             }
-            match self.sequence(rest) {
+            let key = self.find_key(rest, rest.len());
+            match self.sequence(&rest[..key.unwrap_or(rest.len())]) {
                 Parsed::Complete(length, kind) => {
                     self.take(kind, &rest[..length], &mut tokens);
                     at += length;
+                }
+                Parsed::Incomplete if key.is_some_and(|key| self.starts_key(&rest[key..])) => {
+                    let key = key.unwrap_or_default();
+                    push_input(&mut tokens, &rest[..key]);
+                    at += key;
                 }
                 Parsed::Incomplete => {
                     self.held = rest.to_vec();
@@ -296,6 +327,39 @@ impl InputParser {
             }
         }
         tokens
+    }
+
+    /// Where a key record starts in the first `limit` bytes of `bytes`.
+    fn find_key(&self, bytes: &[u8], limit: usize) -> Option<usize> {
+        self.keys.as_ref()?.find(bytes, limit)
+    }
+
+    /// Whether `bytes` start with the whole tag of a key record, which ends whatever was cut before it.
+    fn starts_key(&self, bytes: &[u8]) -> bool {
+        self.keys.as_ref().is_some_and(|keys| keys.starts(bytes))
+    }
+
+    /// The key record that `bytes` start with; how many bytes it took, or `None` when nothing
+    /// after it is read: for a cut one, which is held, and for the detach key.
+    fn key_run(&mut self, bytes: &[u8], tokens: &mut Vec<Token>) -> Option<usize> {
+        match self.keys.as_ref()?.scan(bytes) {
+            Scan::Frame(text::Kind::Key, payload, length) => {
+                match KeyRecord::of_payload(&payload) {
+                    Some(record) if self.detach_key && is_detach_record(record) => {
+                        tokens.push(Token::Detach);
+                        return None;
+                    }
+                    Some(record) => push_input(tokens, &record.sequence()),
+                    None => {}
+                }
+                Some(length)
+            }
+            Scan::Broken(length) => Some(length),
+            Scan::Cut(past) => {
+                self.held = [&bytes[..past.start], &bytes[past.end..]].concat();
+                None
+            }
+        }
     }
 
     fn begin_clipboard(&mut self, bytes: &[u8]) -> Option<usize> {
@@ -336,7 +400,19 @@ impl InputParser {
 
     /// A paste's bytes up to its end, passed whole; how many it took. Bytes that may start the end marker are held.
     fn paste_run(&mut self, bytes: &[u8], tokens: &mut Vec<Token>) -> usize {
-        if let Some(end) = bytes.windows(PASTE_END.len()).position(|window| window == PASTE_END) {
+        let end = bytes.windows(PASTE_END.len()).position(|window| window == PASTE_END);
+        let key = self.find_key(bytes, end.unwrap_or(bytes.len()));
+        if let Some(at) = key {
+            push_input(tokens, &bytes[..at]);
+            // less than the whole tag may be the paste's own text
+            if !self.starts_key(&bytes[at..]) {
+                self.held = bytes[at..].to_vec();
+                return bytes.len();
+            }
+            self.paste = false;
+            return at;
+        }
+        if let Some(end) = end {
             push_input(tokens, &bytes[..end + PASTE_END.len()]);
             self.paste = false;
             return end + PASTE_END.len();
@@ -354,10 +430,19 @@ impl InputParser {
     /// bytes dropped, the control left to be read on its own); how many it took. An ESC at the end is held: the next
     /// byte says whether it starts the ST.
     fn clipboard_run(&mut self, bytes: &[u8], tokens: &mut Vec<Token>) -> usize {
+        let control = bytes.iter().position(|byte| matches!(byte, 0x00..=0x1F | 0x7F));
+        if let Some(key) = self.find_key(bytes, control.unwrap_or(bytes.len())) {
+            if self.starts_key(&bytes[key..]) {
+                self.clipboard = None;
+                return key;
+            }
+            self.held = bytes[key..].to_vec();
+            return bytes.len();
+        }
         let Some(frame) = &mut self.clipboard else {
             return 0;
         };
-        let Some(at) = bytes.iter().position(|byte| matches!(byte, 0x00..=0x1F | 0x7F)) else {
+        let Some(at) = control else {
             frame.extend(bytes);
             return bytes.len();
         };
@@ -514,6 +599,16 @@ fn is_detach(final_byte: u8, prefix: Option<u8>, params: &[u8]) -> bool {
         (b'~', [sentinel, modifiers, key]) => *sentinel == b"27" && *key == b"92" && ctrl(modifiers),
         _ => false,
     }
+}
+
+/// Whether `record` is Ctrl+\ pressed, the locks and the side of Ctrl ignored.
+fn is_detach_record(record: KeyRecord) -> bool {
+    const ALT_OR_SHIFT: u16 = 0x01 | 0x02 | 0x10;
+    const CTRL: u16 = 0x04 | 0x08;
+    record.down
+        && record.character == u16::from(CTRL_BACKSLASH)
+        && record.state & CTRL != 0
+        && record.state & ALT_OR_SHIFT == 0
 }
 
 /// A string sequence (OSC, DCS, APC, SOS, PM) at the front of `bytes`, up to its ST (or BEL, for an OSC). A control

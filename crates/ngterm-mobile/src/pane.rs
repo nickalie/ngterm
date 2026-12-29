@@ -161,6 +161,7 @@ pub(crate) fn config(size: GridSize, wake: Wake) -> PaneConfig {
     // keys and pastes reach the origin's program, not a pseudoconsole on this device
     config.legacy_keys = false;
     config.win32_input = false;
+    config.native_win32_keys = false;
     config.bridge_osc_input = true;
     config.wake = Some(wake);
     config

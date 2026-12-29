@@ -948,7 +948,7 @@ impl Shared {
             wake: Some(Arc::new(move || {
                 let _ = wake.try_send(());
             })),
-            // an origin's keys pass two console hosts, whose way for records is not known yet
+            // the console host of this side asks for records here; an origin asks over the bridge
             win32_input: platform.win32_input && self.spec.remote_host.is_none(),
             ..platform
         }

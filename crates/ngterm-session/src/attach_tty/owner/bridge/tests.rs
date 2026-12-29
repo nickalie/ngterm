@@ -455,3 +455,79 @@ fn a_client_in_a_posix_terminal_sends_its_role_as_the_title_only_after_the_snaps
         [SNAPSHOT, b"\x1b]2;ngterm-live-role;n1:leader:5\x1b\\"].concat()
     );
 }
+
+/// What the viewer is told of key records while the session's console host writes each of `outputs`.
+fn announcements(windows: bool, bridge: bool, outputs: &[&[u8]]) -> Vec<Vec<bool>> {
+    let mut relay = Relay::new(None, GridSize { cols: 80, rows: 24 }, None);
+    relay.enable_bridge(bridge.then(|| "connection".into()));
+    relay.read_key_records(windows);
+    let mut decoder = ngterm_core::attach_bridge::Decoder::default();
+    let mut told = |stdout: &[u8]| {
+        decoder
+            .feed(stdout)
+            .into_iter()
+            .filter_map(|part| match part {
+                ngterm_core::attach_bridge::Part::Envelope(envelope) => match envelope.message {
+                    Message::KeyRecords(on) => Some(on),
+                    _ => None,
+                },
+                ngterm_core::attach_bridge::Part::Bytes(bytes) => {
+                    assert!(!bytes.windows(4).any(|part| part == b"9001"), "{bytes:?}");
+                    None
+                }
+            })
+            .collect::<Vec<_>>()
+    };
+    let mut fx = Effects::default();
+    relay.start(true, Instant::now(), &mut fx);
+    assert!(told(&fx.stdout).is_empty(), "the session did not ask yet");
+    outputs
+        .iter()
+        .map(|output| {
+            let mut fx = Effects::default();
+            relay.output(output, &mut fx);
+            told(&fx.stdout)
+        })
+        .collect()
+}
+
+#[test]
+fn a_client_on_windows_tells_the_viewer_once_when_the_console_host_asks_for_key_records() {
+    let outputs = [
+        b"\x1b[?9001h\x1b[?1004h".as_slice(),
+        b"\x1b[?9001hprompt",
+        b"\x1b[?25;9001l",
+        b"text",
+    ];
+    assert_eq!(
+        announcements(true, true, &outputs),
+        [vec![true], vec![], vec![false], vec![]]
+    );
+    let none = vec![Vec::<bool>::new(); outputs.len()];
+    assert_eq!(announcements(false, true, &outputs), none, "a client on another system");
+    assert_eq!(announcements(true, false, &outputs), none, "the plain attach");
+}
+
+#[test]
+fn the_word_on_key_records_waits_for_the_end_of_the_programs_sequence() {
+    let outputs = [b"\x1b[?9001h\x1b]0;ti".as_slice(), b"tle\x07"];
+    assert_eq!(announcements(true, true, &outputs), [vec![], vec![true]]);
+}
+
+#[test]
+fn a_viewer_that_attaches_to_a_running_session_is_told_from_its_snapshot() {
+    for (output, asks) in [
+        (b"\x1b[?9001h\x1b[?1004hprompt".as_slice(), true),
+        (b"\x1b[?9001hprompt\x1b[?9001l", false),
+        (b"prompt", false),
+    ] {
+        let mut session = ngterm_ghostty_vt::Terminal::new(80, 24).unwrap();
+        session
+            .set_continuation_limit(crate::server::snapshot::CONTINUATION_LIMIT)
+            .unwrap();
+        session.vt_write(output);
+        let snapshot = crate::server::snapshot::capture(&mut session, crate::server::snapshot::Kind::Attach).unwrap();
+        let on = announcements(true, true, &[&snapshot]).remove(0);
+        assert_eq!(on.last().copied().unwrap_or_default(), asks, "{output:?}");
+    }
+}

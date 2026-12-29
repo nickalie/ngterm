@@ -41,6 +41,7 @@ use std::sync::{Arc, Condvar, Mutex, OnceLock, PoisonError};
 use std::thread;
 use std::time::{Duration, Instant};
 
+use ngterm_core::attach_bridge::text::TextChannel;
 use ngterm_core::live::shell_integration::{
     DATA_DIRS_VARIABLE, FISH_INTEGRATION_VARIABLE, LoginShell, merged_data_dirs,
 };
@@ -114,7 +115,8 @@ pub(super) fn run(contract: &Contract, name: &str, argv: Vec<String>, bridge: bo
     });
     let outcome = outcome.map(|session| {
         let restore = restore(session.managed.as_ref());
-        let tty = Tty::open();
+        let mut tty = Tty::open();
+        tty.read_key_records(cfg!(windows) && session.bridge_nonce.is_some());
         if let Err(error) = tty.leave_on_signal(restore) {
             tracing::warn!(%error, "a termination signal will not restore the terminal");
         }
@@ -594,6 +596,10 @@ impl<'a> Loop<'a> {
         let mut relay = Relay::new(nonce, size.grid, size.pixels);
         relay.enable_bridge(session.bridge_nonce.clone());
         relay.report_roles_in_bridge(cfg!(windows));
+        relay.read_key_records(cfg!(windows));
+        let mut keys = Keys::new(detach_key);
+        let channel = session.bridge_nonce.as_deref().filter(|_| cfg!(windows));
+        keys.parser.read_key_records(channel.map(TextChannel::new));
         let ending = Arc::new(Ending {
             output: tty.output().clone(),
             code: OnceLock::new(),
@@ -602,7 +608,7 @@ impl<'a> Loop<'a> {
         Self {
             tty,
             relay,
-            keys: Keys::new(detach_key),
+            keys,
             session,
             sender,
             events,

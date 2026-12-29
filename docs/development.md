@@ -1297,14 +1297,46 @@ to F12, the arrows also in the application cursor key mode.
 The legacy encoding also applies when the program pushes the Kitty keyboard flags or `modifyOtherKeys` (Claude Code
 pushes the flags). ConPTY turns the input into console key events, and a program that reads them never gets the `CSI u`
 and `CSI 27` keys, so Escape, Shift+Tab, Ctrl+C and Alt+<key> would not reach it (`PaneConfig::legacy_keys`). The pane
-still reports the pushed flags to a program that queries them. A viewer's pane of a session on a Windows origin (a
-desktop on any OS, Android, iOS) sends the legacy bytes and no records, as the origin's OpenSSH server runs the attach
-in a ConPTY too (`ngterm_core::remote::origin::needs_legacy_keys`). A desktop viewer's overlay that runs a job of a
-Windows origin (a replica overlay) does the same, for the same reason.
+still reports the pushed flags to a program that queries them. A viewer's pane of a session on a Windows origin does the
+same (`ngterm_core::remote::origin::needs_legacy_keys`), as the origin's OpenSSH server runs the attach in a ConPTY too.
 
-A Windows desktop sends records only to a program on its own machine. A program on an origin of any OS (a pane, the
-origin's scratch, a replica overlay) gets the legacy bytes, because `ngtermctl viewer-run` and ssh run between the two
-(`Shared::pane_config` in `crates/ngterm-gpui/src/terminal.rs`).
+A viewer on any OS (a desktop, Android, iOS) sends its keys as key records to a Windows origin, so a program there gets
+each key with its modifiers and its release. Two console hosts are on the way: the one of sshd, in front of the attach
+client (`ngtermctl live attach-bridge`), and the one of the session, in front of the program. A Windows desktop has a
+third one, in front of its ssh.
+
+- The console host of the session sets mode 9001. The attach client keeps this mode from the outer terminal
+  (`attach_tty/filter.rs`), and tells the viewer over the bridge, after its Hello (`Message::KeyRecords`). Only a client
+  on Windows does this. The snapshot of a session that already runs has the mode, so a viewer that attaches later knows
+  it too.
+- The viewer then sends each key as a frame of text (`ngterm_core::attach_bridge::{text, keys}`). The attach client gives
+  the session the win32-input-mode sequence of the key (`attach_tty/input.rs`). An older viewer drops the message, an
+  older origin never sends it, and `ngtermctl live attach` in another terminal has no bridge. All of them keep the legacy
+  bytes.
+- The rules of the local keys above stay: the keys that keep their legacy bytes, and a release only after a press that
+  went as a record.
+- A viewer on macOS, Linux or a phone has no Windows key code. The encoder derives the record from the position of the
+  key and its text (`PaneConfig::native_win32_keys` is false).
+- The job of a replica overlay gets the legacy bytes: ssh runs it without the attach client, so nothing reads a frame.
+
+Measured on Windows Server 2025 (10.0.26100) with a pseudoconsole alone, with ssh in a console (a Windows desktop) and
+with piped ssh (a Unix desktop or a phone). The three gave the same results, but 240 KB took 41 s through ssh in a console
+and 0.5 s through the other two:
+
+| Way | Result |
+|---|---|
+| A plain record, the client reads VT input | The client gets only the character of the press. After it, the console host holds a bare Esc |
+| The client sets mode 9001 on its own console | Records pass, but each other character is a record of 17 bytes or more: a paste of 156 KB is 5.5 million characters |
+| The client makes records from console events | Records pass, but the answers of the terminal, the envelopes, the paste marks and `CSI u` keys are lost |
+| An APC, a `CSI ?` or a `CSI >` sequence | Passes, unless a read of the console host cuts it |
+| Text of noncharacters | Passes complete at each cut, and in a burst of 240 KB |
+
+The console host reads 4096 bytes at a time (2048 behind piped ssh). If a read ends in an escape sequence, it drops the
+first part and gives the client the rest as text. So a frame is plain text: a start mark, the tag of the connection, the
+kind, the payload and an end mark, all Unicode noncharacters (`U+FDD0` to `U+FDE1`). The tag comes from the nonce of the
+bridge, so noncharacters in the user's own text stay text. The client collects a frame that comes in parts, up to the
+limit of its kind, and drops a frame that breaks off. The console host gives a noncharacter on the release of Alt, as it
+does for each character that no key types, and the client reads it there (`attach_tty/windows.rs`).
 
 A Windows desktop's remote pane runs `ngtermctl viewer-run` and ssh in a ConPTY. ConPTY drops every OSC from its
 input, the attach bridge's OSC 777 envelopes too, but passes an APC. The origin's attach client reads an envelope
@@ -1759,7 +1791,7 @@ per host: a `live tree` in the POSIX form refused by a Windows shell, then a she
 say the same to an attach. `ngtermctl` must be on the PATH of that account's ssh logins: the MSI adds it, and a staged
 `ngterm-headless` adds its own folder to the user's PATH (not with a private `NGTERM_STATE_DIR`). A full-screen program
 reaches a viewer through the origin's ConPTY, which re-renders what it draws, as on any ssh login there. The keys go
-through that ConPTY too, so the viewer sends them in their legacy encodings.
+through that ConPTY too, as key records in frames of text (`PaneConfig::win32_input`).
 
 ### An agterm origin
 

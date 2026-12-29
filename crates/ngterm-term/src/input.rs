@@ -13,6 +13,8 @@
 use std::collections::HashSet;
 
 use bitflags::bitflags;
+use ngterm_core::attach_bridge::keys::frames;
+use ngterm_core::attach_bridge::text::TextChannel;
 use ngterm_core::ghostty_config::binds::{KeyAction, KeyEvent, Mods, PHYSICAL_KEYS, PhysicalKey};
 use ngterm_ghostty_vt as vt;
 
@@ -51,9 +53,10 @@ pub struct KeyInput<'a> {
     /// The character the key types with no modifier, under the layout (the Kitty protocol's key code).
     pub unshifted: Option<char>,
     /// The key as Windows reported it, which its win32-input-mode record carries ([`PaneConfig::win32_input`]); `None`
-    /// for input that no key of a Windows keyboard made, which goes as bytes.
+    /// off Windows, and there for input that no key made, which goes as bytes ([`PaneConfig::native_win32_keys`]).
     ///
     /// [`PaneConfig::win32_input`]: crate::PaneConfig::win32_input
+    /// [`PaneConfig::native_win32_keys`]: crate::PaneConfig::native_win32_keys
     pub win32: Option<vt::Win32Key>,
 }
 
@@ -123,9 +126,25 @@ const WIN32_INPUT: vt::Mode = vt::Mode::dec(9001);
 /// The focus reports.
 const FOCUS_REPORTS: vt::Mode = vt::Mode::dec(1004);
 
+/// Which key of the keyboard a record is of, the same for its press and its release.
+type KeyPosition = (PhysicalKey, u8, bool);
+
+/// The virtual key and the extended flag of `key`'s `record`: what Windows reported, else the record's own.
+fn windows_key(key: &KeyInput<'_>, record: &[u8]) -> Option<(u8, bool)> {
+    const EXTENDED: u32 = 0x100;
+    if let Some(native) = key.win32 {
+        return Some((native.virtual_key, native.extended));
+    }
+    let fields = std::str::from_utf8(record.strip_prefix(b"\x1b[")?).ok()?;
+    let mut fields = fields.split(';');
+    let virtual_key = fields.next()?.parse().ok()?;
+    let state: u32 = fields.nth(3)?.parse().ok()?;
+    Some((virtual_key, state & EXTENDED != 0))
+}
+
 /// Whether a program that reads virtual terminal input would lose `key` to its record: the console host turns the
 /// record into other bytes than `legacy`, or into none. docs/development.md has the measurement.
-fn stays_legacy(key: &KeyInput<'_>, native: vt::Win32Key, legacy: &[u8]) -> bool {
+fn stays_legacy(key: &KeyInput<'_>, (virtual_key, extended): (u8, bool), legacy: &[u8]) -> bool {
     const CANCEL: u8 = 0x03;
     const ENTER: u8 = 0x0d;
     const CLEAR: u8 = 0x0c;
@@ -138,14 +157,14 @@ fn stays_legacy(key: &KeyInput<'_>, native: vt::Win32Key, legacy: &[u8]) -> bool
     const BACKQUOTE: u8 = 0xc0;
     let (ctrl, alt) = (key.mods.contains(Mods::CTRL), key.mods.contains(Mods::ALT));
     let held = key.mods.intersects(Mods::SHIFT | Mods::CTRL | Mods::ALT);
-    match native.virtual_key {
+    match virtual_key {
         CANCEL | CLEAR | PAUSE | MENU | F13..=F24 => return true,
         F3 if held => return true,
         ESCAPE if alt => return true,
         // the digits and the operators of the keypad
         0x60..=0x69 if ctrl || alt => return true,
         0x6a..=0x6f if ctrl => return true,
-        ENTER if ctrl && native.extended => return true,
+        ENTER if ctrl && extended => return true,
         b'0' | BACKQUOTE if ctrl => return true,
         // Space, the digits and the punctuation keys
         b' ' | b'1'..=b'9' | 0xba..=0xbf | 0xdb..=0xe2 if ctrl && alt => return true,
@@ -339,8 +358,12 @@ pub enum Scroll {
 pub(crate) struct InputState {
     keys: vt::KeyEncoder,
     win32_input: bool,
-    /// The keys the program holds down by a record ([`KeyInput::windows_position`]): only their releases follow as one.
-    recorded: HashSet<(PhysicalKey, u8, bool)>,
+    native_win32_keys: bool,
+    /// Where the keys go as records to the origin's attach client, which asked for them
+    /// ([`ngterm_core::attach_bridge::Message::KeyRecords`]).
+    origin_records: Option<TextChannel>,
+    /// The keys the program holds down by a record ([`InputState::position`]): only their releases follow as one.
+    recorded: HashSet<KeyPosition>,
     mouse: vt::MouseEncoder,
     /// The buttons held, one bit per [`MouseButton`] (wheel steps never count).
     pressed: u16,
@@ -351,12 +374,14 @@ pub(crate) struct InputState {
 }
 
 impl InputState {
-    pub(crate) fn new(legacy_keys: bool, win32_input: bool) -> Result<Self, vt::Error> {
+    pub(crate) fn new(config: &crate::PaneConfig) -> Result<Self, vt::Error> {
         let mut keys = vt::KeyEncoder::new()?;
-        keys.set_legacy_only(legacy_keys);
+        keys.set_legacy_only(config.legacy_keys);
         Ok(Self {
             keys,
-            win32_input,
+            win32_input: config.win32_input,
+            native_win32_keys: config.native_win32_keys,
+            origin_records: None,
             recorded: HashSet::new(),
             mouse: vt::MouseEncoder::new()?,
             pressed: 0,
@@ -366,9 +391,28 @@ impl InputState {
         })
     }
 
-    /// The bytes `key` sends: a win32-input-mode record while the console host asks for them (mode 9001).
+    /// The keys go as records of `channel` from here on, or not.
+    pub(crate) fn send_key_records(&mut self, channel: Option<TextChannel>) {
+        self.origin_records = channel;
+    }
+
+    /// Which key's press and release `key` is, where they can go as records; `None` for input that no key made.
+    fn position(&self, key: &KeyInput<'_>) -> Option<KeyPosition> {
+        let derived = self.origin_records.is_some() && !self.native_win32_keys && key.key != PhysicalKey::UNIDENTIFIED;
+        key.windows_position()
+            .or_else(|| derived.then_some((key.key, 0, false)))
+    }
+
+    /// The bytes `key` sends: a win32-input-mode record while the console host asks for them (mode 9001), or a
+    /// record of the origin's channel.
     fn encode_key(&mut self, terminal: &mut vt::Terminal, key: &KeyInput<'_>) -> Result<Vec<u8>, vt::Error> {
-        let position = key.windows_position();
+        let bytes = self.encode_plain(terminal, key)?;
+        let records = self.origin_records.as_ref().and_then(|channel| frames(channel, &bytes));
+        Ok(records.unwrap_or(bytes))
+    }
+
+    fn encode_plain(&mut self, terminal: &mut vt::Terminal, key: &KeyInput<'_>) -> Result<Vec<u8>, vt::Error> {
+        let position = self.position(key);
         // a press starts the key again, also when its last release never came here
         let held = key.action != KeyAction::Repeat && position.is_some_and(|position| self.recorded.remove(&position));
         let records = self.asks_for_records(terminal);
@@ -379,9 +423,9 @@ impl InputState {
             };
             self.keys.encode_with_options(terminal, &key.engine(), options)
         };
-        let Some(native) = key.win32.filter(|_| records) else {
+        if !records || position.is_none() {
             return encode(key, false);
-        };
+        }
         if key.action == KeyAction::Release {
             return if held { encode(key, true) } else { Ok(Vec::new()) };
         }
@@ -392,12 +436,10 @@ impl InputState {
             ..*key
         };
         let legacy = encode(&typed, false)?;
-        if stays_legacy(&typed, native, &legacy) {
-            return Ok(legacy);
-        }
         let record = encode(key, true)?;
-        if !record.starts_with(b"\x1b[") {
-            // no single key typed the text (a dead key's accent before it), so there is no record
+        // without a record, no single key typed the text (a dead key's accent before it)
+        let native = windows_key(key, &record).filter(|_| record.starts_with(b"\x1b["));
+        if native.is_none_or(|native| stays_legacy(&typed, native, &legacy)) {
             return Ok(legacy);
         }
         self.recorded.extend(position);
@@ -406,13 +448,13 @@ impl InputState {
 
     /// Whether the console host asks for key records.
     fn asks_for_records(&self, terminal: &vt::Terminal) -> bool {
-        self.win32_input && terminal.mode(WIN32_INPUT)
+        self.origin_records.is_some() || (self.win32_input && terminal.mode(WIN32_INPUT))
     }
 
     /// A full reset of `terminal`. Windows' console host asks for its modes only at its start and does not see this
     /// reset, so they stay.
     pub(crate) fn reset(&self, terminal: &mut vt::Terminal) {
-        let host = self.asks_for_records(terminal);
+        let host = self.win32_input && terminal.mode(WIN32_INPUT);
         let mut kept = vec![WIN32_INPUT, FOCUS_REPORTS];
         kept.retain(|mode| host && terminal.mode(*mode));
         terminal.reset();
@@ -489,9 +531,20 @@ impl Pane {
     /// `false` where the keys go as bytes.
     #[must_use]
     pub fn holds_key(&self, input: &KeyInput<'_>) -> bool {
-        input
-            .windows_position()
-            .is_some_and(|position| lock(&self.shared().vt).input.recorded.contains(&position))
+        let vt = lock(&self.shared().vt);
+        vt.input
+            .position(input)
+            .is_some_and(|position| vt.input.recorded.contains(&position))
+    }
+
+    /// Whether `a` and `b` are events of one key that goes to the program as records, which gets both its press and its
+    /// release, or none of them.
+    #[must_use]
+    pub fn records_same_key(&self, a: &KeyInput<'_>, b: &KeyInput<'_>) -> bool {
+        let vt = lock(&self.shared().vt);
+        vt.input
+            .position(a)
+            .is_some_and(|position| vt.input.position(b) == Some(position))
     }
 
     /// [`Pane::key`], only while the program's screen is still the one read at `generation`
