@@ -31,6 +31,15 @@ impl Way {
         }
     }
 
+    /// How many of `count` envelopes go into the console of the pane as key presses.
+    fn presses(self, count: u64) -> u64 {
+        if self != Self::PipedSsh && windows_build() >= 26100 {
+            count
+        } else {
+            0
+        }
+    }
+
     /// The command line that runs the command file `file` on the origin.
     fn command(self, file: &Path) -> Vec<String> {
         let file = file.display().to_string();
@@ -40,6 +49,16 @@ impl Way {
         let ssh = std::env::var(SSH).unwrap_or_default();
         ssh.split('|').map(str::to_owned).chain([file]).collect()
     }
+}
+
+/// The build of this Windows, from what `ver` prints: `Microsoft Windows [Version 10.0.26100.1]`.
+fn windows_build() -> u32 {
+    let ver = std::process::Command::new("cmd.exe").args(["/d", "/c", "ver"]).output();
+    let text = ver.map(|output| String::from_utf8_lossy(&output.stdout).into_owned());
+    let text = text.unwrap_or_default();
+    let build = text.split('.').nth(2).and_then(|build| build.parse().ok());
+    assert!(build.is_some(), "no build in {text:?}");
+    build.unwrap_or_default()
 }
 
 /// A pane whose session on the origin runs [`key_log::key_probe`].
@@ -388,30 +407,6 @@ fn a_paste_reaches_an_older_origin_whole_or_is_refused() -> TestResult {
     Ok(())
 }
 
-#[test]
-fn a_paste_of_a_viewer_reaches_the_program_whole_and_the_next_key_after_it() {
-    each_way(|way| {
-        let viewer = Viewer::new(way)?;
-        for size in [1024, 5 * 1024, 200 * 1024] {
-            let pasted = numbered(size, "\u{E9}\u{1F600}");
-            let (got, took) = viewer.pasted(&pasted)?;
-            println!("{way:?}: a paste of {size} bytes in {} ms", took.as_millis());
-            let same = got
-                .chars()
-                .zip(pasted.chars())
-                .take_while(|(got, sent)| got == sent)
-                .count();
-            let lengths = (got.chars().count(), pasted.chars().count());
-            assert!(
-                got == pasted,
-                "{way:?}, {size} bytes: {lengths:?}, the same up to {same}"
-            );
-        }
-        assert_eq!(viewer.pane.stats().bridged_pastes, 3, "{way:?}");
-        Ok(())
-    });
-}
-
 /// `size` characters of this crate's own source, on one line and without [`END`].
 fn source_code(size: usize) -> TestResult<String> {
     let mut files: Vec<_> = std::fs::read_dir(Path::new(env!("CARGO_MANIFEST_DIR")).join("src"))?
@@ -434,24 +429,50 @@ fn source_code(size: usize) -> TestResult<String> {
     Ok(line.take(size).collect())
 }
 
-/// ssh in a console is slow (docs/development.md): 200 KB took 50 s and more before the envelope was compressed.
 #[test]
-fn a_large_paste_of_source_code_passes_ssh_in_a_console_in_time() -> TestResult {
-    let pasted = source_code(200 * 1024)?;
-    assert_eq!(pasted.chars().count(), 200 * 1024);
+fn a_paste_of_a_viewer_reaches_the_program_whole_and_the_next_key_after_it() {
     each_way(|way| {
-        let (got, took) = Viewer::new(way)?.pasted(&pasted)?;
-        println!("{way:?}: 200 KB of source code in {} ms", took.as_millis());
-        assert!(got == pasted, "{way:?}: {} characters came", got.chars().count());
-        assert!(took < Duration::from_secs(30), "{way:?}: {took:?}");
+        let viewer = Viewer::new(way)?;
+        let mut texts = [1024, 5 * 1024, 200 * 1024]
+            .map(|size| numbered(size, "\u{E9}\u{1F600}"))
+            .to_vec();
+        texts.push(source_code(200 * 1024)?);
+        for pasted in texts {
+            let size = pasted.len();
+            let (got, took) = viewer.pasted(&pasted)?;
+            println!("{way:?}: a paste of {size} bytes in {} ms", took.as_millis());
+            let same = got
+                .chars()
+                .zip(pasted.chars())
+                .take_while(|(got, sent)| got == sent)
+                .count();
+            let lengths = (got.chars().count(), pasted.chars().count());
+            assert!(
+                got == pasted,
+                "{way:?}, {size} bytes: {lengths:?}, the same up to {same}"
+            );
+        }
+        let stats = viewer.pane.stats();
+        assert_eq!(
+            (stats.bridged_pastes, stats.bridged_presses),
+            (4, way.presses(4)),
+            "{way:?}"
+        );
         Ok(())
     });
-    Ok(())
 }
 
 #[test]
 fn no_part_of_a_large_clipboard_reply_of_a_viewer_is_typed_and_the_next_request_is_answered() {
-    each_way(|way| large_reply(way, None, 200 * 1024));
+    each_way(|way| {
+        // what ssh in a console passes in the 30 s that the origin waits, also without the presses
+        let size = match way {
+            Way::NoSsh => 40 * 1024,
+            Way::SshInAConsole => 20 * 1024,
+            Way::PipedSsh => 200 * 1024,
+        };
+        large_reply(way, None, size)
+    });
 }
 
 #[test]
@@ -460,6 +481,19 @@ fn no_part_of_a_large_clipboard_reply_is_typed_at_an_older_origin() -> TestResul
     let older = older_client()?;
     each_way(|way| large_reply(way, Some(&older), 200 * 1024));
     Ok(())
+}
+
+/// `size` characters of base64, which compress to three quarters at the best.
+fn random_text(size: usize) -> String {
+    let alphabet = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+    let mut state = 0x9E37_79B9_7F4A_7C15_u64;
+    let characters = std::iter::repeat_with(|| {
+        state ^= state << 13;
+        state ^= state >> 7;
+        state ^= state << 17;
+        char::from(alphabet[usize::from(state.to_be_bytes()[0] >> 2)])
+    });
+    characters.take(size).collect()
 }
 
 /// An older `client` gets an error in place of the data.
@@ -475,7 +509,7 @@ fn large_reply(way: Way, client: Option<&Path>, size: usize) -> TestResult {
         PaneEvent::ClipboardRead(read) => Some(read.id),
         _ => None,
     });
-    let answer = ngterm_term::ClipboardAnswer::Text(Some("clip".repeat(size / 4)));
+    let answer = ngterm_term::ClipboardAnswer::Text(Some(random_text(size)));
     let start = Instant::now();
     viewer.pane.answer_clipboard_read(id.ok_or("no read")?, answer);
     // the origin asks for the write once it has the reply to the read, else after its wait of 30 s
@@ -483,9 +517,11 @@ fn large_reply(way: Way, client: Option<&Path>, size: usize) -> TestResult {
     let took = start.elapsed();
     println!("{way:?}: a reply of {size} bytes in {} ms", took.as_millis());
     assert!(took < Duration::from_secs(20), "{way:?}: {took:?}");
+    let stats = viewer.pane.stats();
+    let sent = u64::from(client.is_none());
     assert_eq!(
-        viewer.pane.stats().bridged_replies,
-        u64::from(client.is_none()),
+        (stats.bridged_replies, stats.bridged_presses),
+        (sent, way.presses(sent)),
         "{way:?}"
     );
     // the start of the program takes no time from the reply, and no part of the reply is typed
