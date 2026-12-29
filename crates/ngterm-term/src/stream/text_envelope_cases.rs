@@ -233,17 +233,21 @@ fn a_reply_is_in_time_if_it_passes_before_the_origin_gives_its_request_up() {
         })
     };
     let characters = |count| "\u{E000}".repeat(count).into_bytes();
+    let ascii = |count| [b"\x1b_", "a".repeat(count).as_bytes()].concat();
+    let presses = |count| "\x1b[;;57344;1_".repeat(count).into_bytes();
     let ssh_in_a_console = framing(true, false);
     for (count, waited, in_time) in [
-        (44_000, 0, true),
-        (46_000, 0, false),
-        (22_000, 15, true),
-        (24_000, 15, false),
+        (29_000, 0, true),
+        (31_000, 0, false),
+        (14_000, 15, true),
+        (16_000, 15, false),
         (300, 29, true),
         (300, 30, false),
     ] {
-        let found = ssh_in_a_console.in_time(&characters(count), Duration::from_secs(waited));
-        assert_eq!(found, in_time, "{count} characters after {waited} s");
+        for input in [characters(count), ascii(count), presses(2 * count)] {
+            let found = ssh_in_a_console.in_time(&input, Duration::from_secs(waited));
+            assert_eq!(found, in_time, "{count} characters after {waited} s, {:?}", &input[..3]);
+        }
     }
     for fast in [framing(true, true), framing(false, true), framing(false, false)] {
         assert!(fast.in_time(&characters(1_000_000), Duration::from_secs(29)));
