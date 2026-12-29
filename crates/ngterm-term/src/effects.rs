@@ -262,9 +262,10 @@ impl ExitStatus {
 /// What a pane reports to its frontend, in stream order (drained on the main thread).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum PaneEvent {
-    /// OSC 0/2 (empty after a full reset).
+    /// OSC 0/2. A full reset empties the terminal's own title and reports nothing, as in Ghostty.
     Title(String),
-    /// OSC 7/9/1337 `CurrentDir`, raw (an OSC 7 `file://` URI or a bare path; empty after a full reset).
+    /// OSC 7/9/1337 `CurrentDir`, raw (an OSC 7 `file://` URI or a bare path), which a full reset does
+    /// not report either.
     Pwd(String),
     Bell,
     /// OSC 9 / OSC 777; the title is empty when the protocol has none.
@@ -589,12 +590,6 @@ impl vt::Effects for PaneEffects {
 
     fn color_scheme(&mut self) -> Option<vt::ColorScheme> {
         Some(scheme_of(&self.scheme).engine())
-    }
-
-    fn reset(&mut self) {
-        // a full reset clears the title and pwd without their own callbacks
-        self.send_title("");
-        self.send(PaneEvent::Pwd(String::new()));
     }
 }
 
