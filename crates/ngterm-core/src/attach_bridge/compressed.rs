@@ -4,7 +4,7 @@
 //! The JSON is one line, and the data of each representation follows it. The checksum of zlib finds a damaged stream.
 use super::text::body::LIMIT;
 use super::{Envelope, Message};
-use crate::clipboard_wire::{ClipboardRepresentation, DelegatedReply, DelegatedRequest};
+use crate::clipboard_wire::{ClipboardRepresentation, DelegatedReply};
 use flate2::{Compression, read::ZlibDecoder, write::ZlibEncoder};
 use serde::{Deserialize, Serialize};
 use std::io::{Read as _, Write as _};
@@ -16,15 +16,12 @@ struct Head {
     sizes: Vec<usize>,
 }
 
+/// The data that a viewer sends.
 fn contents(message: &mut Message) -> &mut [ClipboardRepresentation] {
     match message {
         Message::Paste(paste) => &mut paste.contents,
         Message::Reply {
             reply: DelegatedReply::ClipboardMime { contents, .. },
-            ..
-        }
-        | Message::Request {
-            request: DelegatedRequest::ClipboardWrite { contents, .. },
             ..
         } => contents,
         _ => &mut [],
