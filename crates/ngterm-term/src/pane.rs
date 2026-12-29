@@ -440,6 +440,11 @@ impl Shared {
         lock(&self.capture).touch();
     }
 
+    /// The selection changed: as [`Self::touch_capture`], and `backward` as [`Frame::selection_backward`].
+    pub(crate) fn selection_changed(&self, backward: bool) {
+        lock(&self.capture).selection_changed(backward);
+    }
+
     /// The frame last published by a paint (the bench's, which runs on Linux).
     #[cfg(test)]
     #[cfg(all(target_os = "linux", feature = "local"))]

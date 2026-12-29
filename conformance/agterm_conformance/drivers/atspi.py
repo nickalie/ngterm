@@ -370,6 +370,17 @@ class AtspiDriver(Driver):
             return texts
         return self._read(collect)
 
+    def _read_text_area(self, element):
+        def read():
+            text, handle = self.atspi.Text, element.handle
+            assert 'Text' in handle.get_interfaces(), f'{element} has no text'
+            selected = ''
+            if text.get_n_selections(handle):
+                chosen = text.get_selection(handle, 0)
+                selected = text.get_text(handle, chosen.start_offset, chosen.end_offset)
+            return text.get_text(handle, 0, -1), text.get_caret_offset(handle), selected
+        return self._read(read)
+
     def _set_text(self, element, text):
         handle = element.handle
         if 'EditableText' in self._read(handle.get_interfaces):

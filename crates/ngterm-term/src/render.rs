@@ -134,6 +134,18 @@ impl Row {
         })
     }
 
+    /// The part of [`Self::text`] that the window draws: empty for a concealed cell (SGR 8), and for a Kitty placeholder
+    /// cell, whose image is drawn there (Ghostty shapes it as a space, `font/shaper/run.zig`).
+    #[must_use]
+    pub fn shown_text(&self, column: usize) -> &str {
+        let concealed = |cell: &Cell| cell.flags.contains(CellFlags::INVISIBLE);
+        let text = self.text(column);
+        if text.starts_with(crate::PLACEHOLDER) || self.cells.get(column).is_some_and(concealed) {
+            return "";
+        }
+        text
+    }
+
     /// The row as the screen shows it: blank cells as spaces, spacer cells as nothing, trailing blanks trimmed.
     #[must_use]
     pub fn line(&self) -> String {
@@ -433,6 +445,8 @@ pub struct Frame {
     pub held: bool,
     /// The Kitty images and their placements on this screen.
     pub kitty: Arc<KittyView>,
+    /// The user moves the end of the selection that comes first in the text, and not the last one.
+    pub selection_backward: bool,
 }
 
 impl Frame {
@@ -466,6 +480,16 @@ pub(crate) struct Capture {
     kitty: Arc<KittyView>,
     /// A Kitty view captured with the state and not converted yet (`None`: unchanged since `kitty`).
     pending_kitty: Option<KittyView>,
+    backward: Backward,
+}
+
+/// [`Frame::selection_backward`], of two selections.
+#[derive(Debug, Default)]
+struct Backward {
+    /// The terminal's selection now.
+    live: bool,
+    /// The selection in the captured state.
+    captured: bool,
 }
 
 impl Capture {
@@ -478,6 +502,7 @@ impl Capture {
             seq: 0,
             kitty: Arc::default(),
             pending_kitty: None,
+            backward: Backward::default(),
         })
     }
 
@@ -486,6 +511,7 @@ impl Capture {
     pub(crate) fn begin_hold(&mut self, terminal: &mut vt::HeldTerminal<'_>) {
         self.ready = false;
         self.pending_kitty = None;
+        self.backward.captured = self.backward.live;
         let result = self.state.update_held(terminal).and_then(|()| {
             let generation = self.state.image_placements_generation().ok_or(vt::Error::NoValue)?;
             crate::kitty::capture(
@@ -513,6 +539,7 @@ impl Capture {
     ) -> Result<(vt::PendingUpdate<'a>, Option<KittyView>), vt::Error> {
         self.ready = false;
         self.pending_kitty = None;
+        self.backward.captured = self.backward.live;
         let mut pending = self.state.begin_update(terminal)?;
         let generation = pending.image_placements_generation().ok_or(vt::Error::NoValue)?;
         let kitty = crate::kitty::capture(
@@ -534,6 +561,12 @@ impl Capture {
     /// every row.
     pub(crate) fn touch(&mut self) {
         self.fresh = true;
+    }
+
+    /// The selection changed ([`Capture::touch`]); `backward` as [`Frame::selection_backward`].
+    pub(crate) fn selection_changed(&mut self, backward: bool) {
+        self.backward.live = backward;
+        self.touch();
     }
 
     pub(crate) fn end_hold(&mut self) {
@@ -626,6 +659,7 @@ impl Capture {
             mouse_shape,
             held,
             kitty,
+            selection_backward: self.backward.captured,
         }))
     }
 }

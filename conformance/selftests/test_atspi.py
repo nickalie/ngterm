@@ -980,3 +980,28 @@ def test_a_chosen_items_menu_counts_as_closed_only_once_that_popup_is_gone():
     def defunct(): raise OSError('defunct')
     item.get_parent = defunct
     assert driver._menu_closed(chosen)
+
+
+def test_the_terminal_text_is_lines_a_caret_and_the_selected_text():
+    from types import SimpleNamespace as NS
+    from agterm_conformance.drivers.atspi import AtspiDriver
+    from agterm_conformance.drivers.base import Element, ElementNotFound, TerminalText
+    driver = object.__new__(AtspiDriver)
+    driver.pid, driver.timeout, driver._native_error = 7, 0.05, OSError
+    content, selections = 'one\n日本 two\n', []
+    driver.atspi = NS(Text=NS(
+        get_text=lambda handle, start, end: content[start:None if end == -1 else end],
+        get_caret_offset=lambda handle: 6,
+        get_n_selections=lambda handle: len(selections),
+        get_selection=lambda handle, index: selections[index],
+    ))
+    terminal = Element(None, 'text-field', 'Terminal', handle=NS(get_interfaces=lambda: ['Text']))
+    elements = [Element('command-palette', 'text-field', 'Search'), terminal]
+    driver._all_elements = lambda: elements
+    driver._identified = lambda: []
+    assert driver.terminal_text() == TerminalText(['one', '日本 two', ''], (1, 2), '')
+    selections.append(NS(start_offset=4, end_offset=6))
+    assert driver.terminal_text().selected == '日本'
+    elements.append(terminal)
+    with pytest.raises(ElementNotFound, match='2 terminal text areas'):
+        driver.terminal_text()
