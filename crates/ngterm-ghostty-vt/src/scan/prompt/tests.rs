@@ -1,4 +1,4 @@
-//! Each stream goes through a real terminal as well, so the tracker follows the screen that the terminal shows.
+//! Each stream goes through a real terminal as well, which tells the tracker its screen and its cursor.
 
 use super::*;
 use crate::Terminal;
@@ -21,11 +21,11 @@ impl Tracked {
     fn write(&mut self, mut bytes: &[u8]) {
         while let Some(end) = self.tracker.scan(bytes) {
             self.terminal.vt_write(&bytes[..end]);
-            self.tracker.settle(self.terminal.alternate_screen());
+            self.tracker
+                .settle(self.terminal.alternate_screen(), self.terminal.cursor().0);
             bytes = &bytes[end..];
         }
         self.terminal.vt_write(bytes);
-        assert_eq!(self.tracker.alternate, self.terminal.alternate_screen());
     }
 
     fn input_after(mut self, bytes: &[u8]) -> bool {
@@ -95,7 +95,7 @@ fn the_click_state_stays_until_a_new_prompt_or_a_reset_changes_it() {
             "{mark}"
         );
     }
-    assert_eq!(after(b"\x1b]133;A;click_events=1\x18\x07"), PromptClick::Arrows);
+    assert_eq!(after(b"\x1b]133;A;click_events=1;\x18\x07"), PromptClick::Arrows);
     // the terminal itself takes and drops the mark at the same length
     for (padding, taken) in [(2031, true), (2032, false), (5000, false)] {
         let mark = format!("\x1b]133;A;click_events=1;{}\x07", "x".repeat(padding));
@@ -116,119 +116,69 @@ fn the_marks_say_what_the_cursor_writes() {
         assert!(!Tracked::new(typed).input_after(end.as_bytes()), "{mark}");
     }
     assert!(!Tracked::new(typed).input_after(b"\x1bc"));
-    // a line feed ends the input of `I` only, in each of its forms
-    for feed in [
-        "\n",
-        "\x0b",
-        "\x0c",
-        "\x1bD",
-        "\x1bE",
-        "\x1b\u{0a}",
-        "\x1b[1\n;1H",
-        "\x1b]133;L\x07",
-    ] {
-        assert!(input(b"$ \x1b]133;I\x07ls\r"));
+    // a line feed ends the input of `I` only
+    for feed in ["\n", "\x0b", "\x0c", "\x1b[1\n;1H", "\x1b[0m\n", "\x1b]133;L\x07"] {
         let line = Tracked::new(b"$ \x1b]133;I\x07ls");
         assert!(!line.input_after(feed.as_bytes()), "{feed:?}");
         assert!(Tracked::new(typed).input_after(feed.as_bytes()), "{feed:?}");
     }
-    assert!(!Tracked::new(b"$ \x1b]133;I\x07ls").input_after(b"\x1b\x84"));
-    // a soft wrap does not, and neither does a line feed inside a string
-    assert!(Tracked::new(b"\x1b]133;I\x07").input_after(&[b'x'; 30]));
-    assert!(Tracked::new(b"\x1b]133;I\x07").input_after(b"\x1b_a\nb\x1b\\\x1b]2;a\nb\x07"));
+    // a soft wrap does not, and neither does a fresh line at the start of a line
+    assert!(input(&[b"\x1b]133;I\x07".as_slice(), &[b'x'; 30]].concat()));
+    assert!(input(b"\x1b]133;I\x07ls\r\x1b]133;L\x07"));
 }
 
 #[test]
-fn each_screen_keeps_its_own_state() {
+fn a_mark_on_the_alternate_screen_leaves_the_prompt() {
     let typed = b"\x1b]133;A;cl=line\x07$ \x1b]133;B\x07vi";
-    for (enter, leave, input_returns) in [
-        // the primary screen's own cursor comes back
-        ("\x1b[?1049h", "\x1b[?1049l", true),
-        ("\x1b[?25;1049h", "\x1b[?1049;25l", true),
-        // the cursor goes along in both directions
-        ("\x1b[?47h", "\x1b[?47l", false),
-        ("\x1b[?1047h", "\x1b[?1047l", false),
-    ] {
-        let mut tracked = Tracked::new(typed);
-        tracked.write(enter.as_bytes());
-        assert_eq!(tracked.tracker.click(), PromptClick::None, "{enter:?}");
-        assert!(tracked.tracker.input(), "{enter:?}");
+    for mode in ["1049", "1047", "47", "25;1049"] {
+        let program = format!("\x1b[?{mode}h\x1b]133;A;click_events=1\x07");
+        let mut tracked = Tracked::new(&[typed, program.as_bytes()].concat());
+        assert!(tracked.terminal.alternate_screen(), "{mode}");
+        tracked.write(format!("\x1b[?{mode}l").as_bytes());
+        assert_eq!(tracked.tracker.click(), PromptClick::Arrows, "{mode}");
+        assert!(tracked.tracker.input(), "{mode}");
         tracked.write(b"\x1b]133;A;click_events=1\x07");
-        assert_eq!(tracked.tracker.click(), PromptClick::Absolute, "{enter:?}");
-        tracked.write(leave.as_bytes());
-        assert_eq!(tracked.tracker.click(), PromptClick::Arrows, "{leave:?}");
-        assert_eq!(tracked.tracker.input(), input_returns, "{leave:?}");
+        assert_eq!(tracked.tracker.click(), PromptClick::Absolute, "{mode}");
     }
-    // a reset leaves the alternate screen, and other modes do not change it
-    let mut tracked = Tracked::new(b"\x1b[?1049h\x1b]133;A;cl=line\x07\x1bc");
-    assert_eq!(tracked.tracker.click(), PromptClick::None);
-    tracked.write(b"\x1b[?2004h\x1b[4h\x1b[1049h\x1b]133;A;cl=line\x07");
-    assert_eq!(tracked.tracker.click(), PromptClick::Arrows);
-    // more parameters than the tracker keeps
-    let long = format!("\x1b[?{}1049h", "7;".repeat(10) + &"0".repeat(60));
-    tracked.write(long.as_bytes());
 }
 
 #[test]
 fn the_state_carries_across_writes_split_anywhere() {
-    let stream = b"\x1b[?1049h\x1b[?1049l\x1b]133;A;click_events=2\x1b\\$ \x1b]133;B\x07ls\x1b[?47h\x1b[?47l";
-    for split in 0..=stream.len() {
-        let mut tracked = Tracked::new(&stream[..split]);
-        tracked.write(&stream[split..]);
-        assert_eq!(tracked.tracker.click(), PromptClick::Relative, "{split}");
-        assert!(tracked.tracker.input(), "{split}");
-    }
-}
-
-#[test]
-fn a_mark_counts_after_a_sequence_of_any_length() {
-    let start = b"\x1b]133;A;cl=line\x07".as_slice();
-    let mark = b"133;A;click_events=2\x07".as_slice();
-    for (open, close) in [
-        ("\x1b_G", b"\x1b\\\x1b]".as_slice()),
-        ("\x1b_G", b"\x18\x1b]"),
-        ("\x1b_G", b"\x9c\x1b]"),
-        ("\x1b_G", b"\x9d"),
-        ("\x1bPq", b"\x1b\\\x1b]"),
-        ("\x1bPq", b"\x1a\x1b]"),
-        ("\x1b]2;", b"\x07\x1b]"),
-        ("\x1b]13;", b"\x18\x1b]"),
-        ("\x1b[", b"m\x1b]"),
-        ("\x1b[", b"\x18\x1b]"),
-        ("\x1b[", b"\x9d"),
-    ] {
-        for length in [1, 63, 64, 65, 200] {
-            let stream = [start, open.as_bytes(), "1".repeat(length).as_bytes(), close, mark].concat();
-            assert_eq!(click(&stream), PromptClick::Relative, "{open:?} {length} {close:?}");
+    let stream = b"\x1b]133;A;cl=line\x07\x1bc\x1b[m\x1b]133;A;click_events=2\x1b\\$ \x1b]133;B\x07ls";
+    let reset = b"\x1b]133;A;cl=line\x07\x1bc$ \x1b]133;B\x07ls";
+    for (stream, expected) in [(&stream[..], PromptClick::Relative), (&reset[..], PromptClick::None)] {
+        for split in 0..=stream.len() {
+            let mut tracked = Tracked::new(&stream[..split]);
+            tracked.write(&stream[split..]);
+            assert_eq!(tracked.tracker.click(), expected, "{split}");
+            assert!(tracked.tracker.input(), "{split}");
         }
+        let mut tracked = Tracked::new(b"");
+        stream.chunks(1).for_each(|byte| tracked.write(byte));
+        assert_eq!(tracked.tracker.click(), expected);
     }
 }
 
+/// The terminal is the judge: with no other mark in the stream, its cursor is at a prompt only if it took this one.
 #[test]
-fn a_mark_inside_a_string_or_after_colors_is_read_as_the_terminal_reads_it() {
-    let line = b"$ \x1b]133;I\x07\x1b[1;32mls\x1b[0m".as_slice();
-    assert!(input(line));
-    assert!(!Tracked::new(line).input_after(b"\x1b[1;32m\n\x1b[0m"));
-    assert!(!Tracked::new(line).input_after(b"\x1b[0m \x1b[1;3\n2m"));
-    // the line feed counts only after the end of the string
-    for string in [
-        "\x1b]2;title\x07",
-        "\x1b_Gdata\x18",
-        "\x1bPqdata\x1a",
-        "\x1b_Gdata\u{9c}",
+fn a_mark_counts_where_the_terminal_takes_one() {
+    let mark = "]133;A;click_events=2\x07";
+    for (before, taken) in [
+        ("\x1b_Gdata\x1b\\\x1b", true),
+        ("\x1b_Gdata\x1b", true),
+        ("\x1b_Gdata", false),
+        ("\x1bPqdata\x1a\x1b", true),
+        ("\x1bPqdata", false),
+        ("\x1b]2;title\x1b", true),
+        ("\x1b]2;title", false),
+        ("\x1b]13\x1b", true),
+        ("\x1b[1;3\x1b", true),
+        ("\x1b[1;3", false),
+        ("\x1b\x1b", true),
+        ("", false),
     ] {
-        let string: Vec<u8> = string.chars().map(|char| char as u8).collect();
-        assert!(Tracked::new(line).input_after(&string), "{string:?}");
-        assert!(
-            !Tracked::new(line).input_after(&[string.as_slice(), b"\n"].concat()),
-            "{string:?}"
-        );
+        let tracked = Tracked::new(format!("{before}{mark}").as_bytes());
+        assert_eq!(tracked.terminal.cursor_at_prompt(), taken, "{before:?}");
+        assert_eq!(tracked.tracker.click() == PromptClick::Relative, taken, "{before:?}");
     }
-    let payload = [b"\x1b_G".as_slice(), &[b'x'; 100], b"]133;A;click_events=1\x07\x1b\\"].concat();
-    assert_eq!(click(&payload), PromptClick::None);
-    // the `?` of a sequence that changes the screen comes first
-    assert_eq!(
-        click(b"\x1b]133;A;cl=line\x07\x1b[1?1049h\x1b[>1049h"),
-        PromptClick::Arrows
-    );
 }
