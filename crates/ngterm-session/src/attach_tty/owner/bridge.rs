@@ -27,12 +27,17 @@ impl Relay {
     pub fn read_key_records(&mut self, on: bool) {
         self.viewer_records = on.then_some(false);
     }
-    /// Announces the filter's newest answer, where the output stands at ground.
+    /// Announces the filter's newest answer, where the output stands at ground. A snapshot that does not set the mode
+    /// says so only at its end; the last answer stays until then.
     pub(super) fn bridge_key_records(&mut self, fx: &mut Effects) {
         let (Some(nonce), Some(told)) = (&self.bridge_nonce, &mut self.viewer_records) else {
             return;
         };
-        let on = self.filter.key_records().unwrap_or_default();
+        let on = match self.filter.key_records() {
+            Some(on) => on,
+            None if self.role.snapshot_due => return,
+            None => false,
+        };
         if *told == on || !self.filter.can_inject() {
             return;
         }
@@ -71,9 +76,9 @@ impl Relay {
             return;
         }
         self.bridge_hello_sent = true;
-        // the viewer stops its key records at a Hello
-        self.viewer_records = self.viewer_records.map(|_| false);
-        for message in [Message::Hello, Message::ApcInput] {
+        // the viewer stops its key records at a Hello, and the snapshot can take long to say that they go on
+        let records = self.viewer_records.filter(|on| *on).map(Message::KeyRecords);
+        for message in [Message::Hello, Message::ApcInput].into_iter().chain(records) {
             fx.stdout.extend(
                 Envelope {
                     version: VERSION,

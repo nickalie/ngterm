@@ -236,6 +236,60 @@ fn relay_writes(windows: bool, output: &[u8]) -> Vec<u8> {
 }
 
 #[test]
+fn a_key_held_over_a_reattach_gets_its_release_before_the_snapshot_came() {
+    let viewer = viewer(false);
+    let mut relay = Relay::new(None, ngterm_session::protocol::GridSize { cols: 20, rows: 4 }, None);
+    relay.enable_bridge(Some(NONCE.into()));
+    relay.read_key_records(true);
+    let mut fx = Effects::default();
+    relay.output(b"\x1b[?9001hprompt", &mut fx);
+    relay.snapshot_end(Instant::now(), &mut fx);
+    viewer.takes(&fx.stdout);
+    let a = press("key_a", Mods::empty(), "a");
+    assert_sent(&viewer.types(&[a]), &framed(b"\x1b[65;30;97;1;0;1_"));
+
+    relay.reattached();
+    relay.snapshot_begin();
+    let mut fx = Effects::default();
+    relay.output(ngterm_session::server::snapshot::RESYNC_RESET, &mut fx);
+    viewer.takes(&fx.stdout);
+    assert_sent(&viewer.types(&[release(a)]), &framed(b"\x1b[65;30;97;0;0;1_"));
+}
+
+#[test]
+fn a_record_of_a_key_that_types_nothing_is_no_typed_input() {
+    let viewer = viewer(false);
+    viewer.takes(&envelope(NONCE, Message::Hello));
+    viewer.announces(true);
+    for name in [
+        "shift_left",
+        "caps_lock",
+        "num_lock",
+        "scroll_lock",
+        "print_screen",
+        "convert",
+    ] {
+        let key = press(name, Mods::empty(), "");
+        assert_eq!(viewer.pane.key(&key), Ok(true), "{name} goes as a record");
+        assert!(!viewer.pane.types(&key), "{name}");
+    }
+    for key in [
+        press("key_a", Mods::empty(), "a"),
+        press("key_c", Mods::CTRL, "c"),
+        press("enter", Mods::empty(), ""),
+        press("arrow_up", Mods::empty(), ""),
+    ] {
+        assert!(viewer.pane.types(&key), "{key:?}");
+        let repeat = KeyInput {
+            action: KeyAction::Repeat,
+            ..key
+        };
+        assert!(viewer.pane.types(&repeat), "{repeat:?}");
+        assert!(!viewer.pane.types(&release(key)), "{key:?}");
+    }
+}
+
+#[test]
 fn keys_a_paste_and_text_keep_their_order_from_the_viewer_to_the_session() {
     let viewer = viewer(false);
     viewer.takes(&relay_writes(true, b"\x1b[?9001h\x1b[?2004hprompt"));

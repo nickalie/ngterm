@@ -547,6 +547,23 @@ impl Pane {
             .is_some_and(|position| vt.input.position(b) == Some(position))
     }
 
+    /// Whether `input` is typed input: the legacy encodings send bytes for it. Key records and the Kitty protocol also
+    /// send a release and a key that types nothing (a lone modifier, a lock key, Print Screen).
+    #[must_use]
+    pub fn types(&self, input: &KeyInput<'_>) -> bool {
+        let options = vt::KeyOptions {
+            option_as_alt: input.macos_option_as_alt,
+            win32_input: false,
+        };
+        let mut vt = lock(&self.shared().vt);
+        vt::KeyEncoder::new()
+            .and_then(|mut legacy| {
+                legacy.set_legacy_only(true);
+                legacy.encode_with_options(&mut vt.terminal, &input.engine(), options)
+            })
+            .is_ok_and(|bytes| !bytes.is_empty())
+    }
+
     /// [`Pane::key`], only while the program's screen is still the one read at `generation`
     /// ([`crate::ActiveScreen::generation`]): `None`, nothing sent, once the program's output, a resize, a reset or a
     /// clear changed it since. The check and the send are one step under the terminal's lock, so nothing the program

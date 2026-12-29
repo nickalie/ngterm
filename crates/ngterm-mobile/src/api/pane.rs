@@ -728,8 +728,7 @@ impl Pane {
         if !matches!(sent, Ok(false)) {
             self.slot.delivered(&self.id, "key", Delivery::of(&sent));
         }
-        // an encoding can send a lone modifier and a release too, and neither is typed input
-        if matches!(sent, Ok(true)) && input.action != KeyAction::Release && !input.key.is_modifier() {
+        if matches!(sent, Ok(true)) && terminal.types(&input) {
             self.typed(key_kind(&key));
         }
         sent
