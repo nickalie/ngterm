@@ -25,9 +25,9 @@ use ngterm_session::client::{
     AttachEvent, AttachReader, Attachment, Barrier, Client, ClientError, DETACH_WAIT, Delegated,
 };
 use ngterm_session::protocol::{
-    ApiRequest, ApiResponse, AttachClientMessage, AttachRefusal, AttachRequest, AttachServerMessage, ColorScheme,
-    DelegatedReply, DelegatedRequest, ExitStatus, FramingError, GridSize, LeadRole, MAGIC, Managed, ReplyMetadata, Rgb,
-    SessionRecord, SessionSpec,
+    ApiRequest, ApiResponse, AttachClientMessage, AttachRefusal, AttachRequest, AttachServerMessage, Clear,
+    ColorScheme, DelegatedReply, DelegatedRequest, ExitStatus, FramingError, GridSize, LeadRole, MAGIC, Managed,
+    ReplyMetadata, Rgb, SessionRecord, SessionSpec,
 };
 use ngterm_session::server::lifecycle::StopReason;
 use peer::{Answer, Server, Step, api_peer, attach_peer, dropping_attach_peer, next_message};
@@ -917,5 +917,20 @@ fn a_paste_and_a_config_reload_go_end_to_end_through_the_writer() -> TestResult 
     assert_eq!(printed(&text, "reload"), hex(b"\x1b[?997;1n"), "{text:?}");
     drop(writer);
     assert_eq!(server.stopped()?, StopReason::Idle);
+    Ok(())
+}
+
+#[test]
+fn a_clear_is_not_sent_to_a_server_that_does_not_know_it() -> TestResult {
+    let (peer, received) = attach_peer(vec![owner(), Step::Receive])?;
+    let Attachment { writer, .. } = Client::new(peer.directory()).attach(request("older", None))?;
+    assert!(matches!(next_message(&received)?, AttachClientMessage::Attach(_)));
+    assert!(!writer.clears_screen());
+    assert!(!writer.clear(Clear::Terminal)?);
+    writer.input(b"next")?;
+    assert_eq!(
+        next_message(&received)?,
+        AttachClientMessage::Input { data: b"next".to_vec() }
+    );
     Ok(())
 }

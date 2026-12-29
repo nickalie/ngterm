@@ -854,6 +854,34 @@ mod tests {
         crosses(VtEncoding::Formatter);
     }
 
+    #[test]
+    fn the_rows_before_a_reset_do_not_cross() {
+        for encoding in [VtEncoding::Binary, VtEncoding::Formatter] {
+            let namespace = tempfile::tempdir().unwrap();
+            let config = PaneConfig::new("reset", namespace.path(), shell(), GridSize { cols: 80, rows: 24 });
+            let (pane, creator) = Pane::spawn(config).unwrap();
+            type_line(&pane, &tagged("before"));
+            wait_screen(&pane, "got:before");
+            wait_prompt(&pane);
+            pane.print(b"\x1b[?1049hfull").unwrap();
+            assert!(pane.clear(creator.subscription.id(), crate::protocol::Clear::Terminal));
+
+            assert!(pane.freeze());
+            pane.quiesce(Duration::from_secs(5)).unwrap();
+            let cut = pane.cut(encoding).unwrap();
+            let taken = taken_over(&pane, &cut.state);
+            let imported = Pane::import(&cut.state, &cut.vt, &cut.replies, taken, Limits::default()).unwrap();
+            pane.hand_over();
+            imported.activate();
+            type_line(&imported, &tagged("after"));
+            let screen = wait_screen(&imported, "got:after");
+            assert!(!screen.contains("got:before") && !screen.contains("full"), "{screen}");
+            assert!(!imported.with_terminal(|terminal| terminal.alternate_screen()));
+            assert!(imported.kill(true).unwrap());
+            drop(pane);
+        }
+    }
+
     /// A pane rebuilt in a replacement that never commits, dropped there, and its cut rolled back: the import touched
     /// nothing of the PTY (on Windows no resize repainted over what `print` wrote), and the shell runs on.
     #[test]

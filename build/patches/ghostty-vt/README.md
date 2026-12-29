@@ -213,7 +213,7 @@ Reviewed against the pin and against what ngterm uses (herdr's `vendor/libghostt
   (`ngterm-gpui` `terminal/links.rs`), as Ghostty does, and needs no library API for it.
 - **0006 clear screen while preserving the cursor line**: a new C function for herdr's own "clear pane" feature.
   ngterm's `clear_screen` follows Ghostty's `Termio.clearScreen` and is written in Rust as VT sequences at a ground
-  point (`ngterm-term` `actions.rs`).
+  point (`ngterm-ghostty-vt` `Terminal::clear_screen`).
 - **0007 experimental encoded PNG and immutable source retention**: a default-off experiment for forwarding Kitty PNG
   uploads through a multiplexer without decoding. ngterm decodes and draws images itself (the frontend's PNG decoder
   through `sys.h`), and the session server's VT runs with image media off (plan Task 16), so nothing would retain or

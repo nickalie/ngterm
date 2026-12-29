@@ -23,6 +23,7 @@ use crate::command_restore::{PaneInput, RestoreInputs, restore_plan, runnable_pi
 use crate::live::lead::{CLAIM_VARIABLE, LeadAttachment, NONCE_VARIABLE, RECLAIM_VARIABLE};
 use crate::live::support::{Configuration, Creation, LiveAttach, attach_line, live_attach, settled};
 use crate::model::{PaneLaunch, Session, StatusPane};
+use crate::paths::can_start_in;
 use crate::shell_dialect::ShellDialect;
 
 /// The dialect a pane's command line is read in outside Live: `/bin/sh -c`'s, `cmd.exe /D /S /C`'s on Windows
@@ -248,18 +249,18 @@ fn agent_ended(session: &Session, pane: StatusPane) -> bool {
     session.pane_restore(pane).is_some_and(|restore| restore.agent_ended)
 }
 
-/// Takes the captured argv armed for pane `pane`, dropped when the pane's directory is gone (upstream's
-/// `dropCaptureWithoutDirectory`): the pane then starts in the home directory, where a captured `rm -rf build` must
-/// not run.
+/// Takes the captured argv armed for pane `pane`, dropped when the pane cannot start in its directory (upstream's
+/// `dropCaptureWithoutDirectory`, for one that is gone): the pane then starts in another directory, where a captured
+/// `rm -rf build` must not run.
 fn take_capture(session: &mut Session, pane: StatusPane) -> Option<Vec<String>> {
     let capture = session.take_pending_foreground(pane)?;
-    if Path::new(session.cwd_for(pane)).is_dir() {
+    if can_start_in(Path::new(session.cwd_for(pane))) {
         return Some(capture);
     }
     tracing::info!(
         session = %session.id(),
         pane = pane.as_str(),
-        "the captured program's directory is gone; it is not started again"
+        "the captured program cannot start in its directory; it is not started again"
     );
     None
 }
@@ -485,6 +486,22 @@ mod tests {
         let seed = resolve_live_seed(&mut gone, StatusPane::Left, &rerun, &wrapped());
         let command = seed.command.unwrap();
         assert!(command.contains("htop") && !command.contains("build"), "{command}");
+    }
+
+    // the pane falls back to another directory, where the captured command must not run
+    #[cfg(unix)]
+    #[test]
+    fn a_capture_is_dropped_when_the_user_cannot_search_its_directory() {
+        let Some(directory) = crate::paths::unsearchable_directory() else {
+            return;
+        };
+        let mut restored = session(None, false, true);
+        restored.set_current_cwd(directory.path().to_str().unwrap());
+        restored.restore.pending_foreground = Some(argv(&["rm", "-rf", "build"]));
+        assert_eq!(
+            resolve_seed(&mut restored, StatusPane::Left, &policy(true, &[])),
+            LaunchSeed::default()
+        );
     }
 
     #[test]

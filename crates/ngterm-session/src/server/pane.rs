@@ -70,11 +70,14 @@
 //!
 //! The api ([`super::api`]) reads and writes a session without attaching to it. [`Pane::observe`] reads its terminal
 //! together with its revision ([`Pane::revision`]), which counts the changes of the terminal's screen: every read of
-//! the PTY, every resize and every [`Pane::print`] moves it (zmx's `screen_revision`), nothing else does, so two reads
-//! with the same revision saw the same screen. [`Pane::write`] queues typing that bypasses the lead, and
+//! the PTY, every resize, every [`Pane::print`] and every clear moves it (zmx's `screen_revision`), nothing else does,
+//! so two reads with the same revision saw the same screen. [`Pane::write`] queues typing that bypasses the lead, and
 //! [`Pane::print`] writes bytes into the session's output as if its program had printed them (zmx's injected output,
 //! for `ngtermctl clipboard set`'s OSC 52 write): the terminal and every client take them at the next offset, once the
-//! program's output stands outside a sequence they could split.
+//! program's output stands outside a sequence they could split. A client's clear of the screen
+//! ([`Pane::clear`]) waits for such a point too. It clears the server's terminal alone; at the next offset every
+//! client gets what that terminal still shows ([`super::snapshot::repaint`]), whatever its own showed. A client's reset
+//! waits for nothing: what the clients get ([`super::snapshot::reset`]) starts an unfinished sequence again.
 //!
 //! # The end
 //!
@@ -108,7 +111,7 @@ use super::replies::{
     Answer, DELEGATION_WAIT, Facts, KITTY_STORAGE_LIMIT, KITTY_WAIT, Outlet, PARK_LOW, Replies, ServerEffects,
 };
 use super::snapshot::{self, Kind, SnapshotError};
-use crate::protocol::{DelegatedReply, ExitStatus, GridSize, LeadRole, Managed, ReplyMetadata, SessionSpec};
+use crate::protocol::{Clear, DelegatedReply, ExitStatus, GridSize, LeadRole, Managed, ReplyMetadata, SessionSpec};
 
 /// The variable naming a session in its program's environment.
 pub const SESSION_VARIABLE: &str = "NGTERM_LIVE_SESSION";
@@ -333,7 +336,7 @@ pub(super) struct State {
     pub(super) replies: Replies,
     /// The session's output bytes so far: the offset of the next read.
     pub(super) offset: u64,
-    /// Counts the changes of the terminal's screen: reads, resizes and prints ([`Pane::revision`]).
+    /// Counts the changes of the terminal's screen: reads, resizes, prints and clears ([`Pane::revision`]).
     pub(super) revision: u64,
     pub(super) size: GridSize,
     /// The PTY actor stopped.
@@ -895,6 +898,28 @@ impl Pane {
         Ok(true)
     }
 
+    /// The client `id` cleared the session's terminal; at that offset of the output every client gets what brings its own
+    /// to the same state. Whether the client may: it leads, or takes the lead by it as by typing.
+    ///
+    /// - [`Clear::Screen`] ([`vt::Terminal::clear_screen`]): at a prompt the program is asked to repaint it. While the
+    ///   program's output stands inside a sequence, the clear waits for its end. Nothing on the alternate screen.
+    /// - [`Clear::Terminal`] ([`vt::Terminal::reset`]): at once, on either screen, and the program is told nothing.
+    #[must_use]
+    pub fn clear(&self, id: ClientId, clear: Clear) -> bool {
+        let mut state = self.core.lock();
+        if state.exit.is_some() {
+            return false;
+        }
+        state.prune();
+        let input = state.lead.cleared(id);
+        self.apply_locked(&mut state, &input.change);
+        if input.forward {
+            state.clear(clear);
+        }
+        self.release(state);
+        input.forward
+    }
+
     /// Queue a client's `data` for the program after every reply made ready before it: behind the replies that wait
     /// for a Kitty barrier, else after the helper wrote those ready, through the PTY's admission rules. Lets go of
     /// the pane's lock.
@@ -1174,8 +1199,8 @@ impl Pane {
         Some(read(&mut state.terminal, revision))
     }
 
-    /// Counts the changes of the session's screen: it moves with every read of the PTY, every resize and every
-    /// [`Pane::print`], and with nothing else (it starts at zero and wraps).
+    /// Counts the changes of the session's screen: it moves with every read of the PTY, every resize, every
+    /// [`Pane::print`] and every clear, and with nothing else (it starts at zero and wraps).
     #[must_use]
     pub fn revision(&self) -> u64 {
         self.core.lock().revision

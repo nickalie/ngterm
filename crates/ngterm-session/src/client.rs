@@ -55,9 +55,9 @@ use ngterm_core::live;
 use crate::endpoint::{self, Endpoint, Stream, is_connection_closed_error};
 use crate::protocol::{
     ApiCall, ApiError, ApiReply, ApiRequest, ApiResponse, AttachClientMessage, AttachRefusal, AttachRequest,
-    AttachServerMessage, DelegatedReply, DelegatedRequest, ErrorCode, ExitStatus, FramingError, GridSize, Hello,
-    JobProcess, KillResult, LIST_AND_KILL_SINCE, LeadRole, PROTOCOL_VERSION, ReplyMetadata, Role, Screen,
-    SessionRecord, Welcome, read_frame, write_message, write_message_at,
+    AttachServerMessage, CAPABILITY_CLEAR_SCREEN, Clear, DelegatedReply, DelegatedRequest, ErrorCode, ExitStatus,
+    FramingError, GridSize, Hello, JobProcess, KillResult, LIST_AND_KILL_SINCE, LeadRole, PROTOCOL_VERSION,
+    ReplyMetadata, Role, Screen, SessionRecord, Welcome, read_frame, write_message, write_message_at,
 };
 use crate::server;
 use crate::server::spawn::{self, Connected, HandoffAttempt, StartError, StartOptions};
@@ -599,6 +599,8 @@ struct Shared {
     leaving: AtomicBool,
     /// The client closed the connection ([`AttachWriter::close`]): nothing is read or written on it any more.
     closed: AtomicBool,
+    /// The server has [`CAPABILITY_CLEAR_SCREEN`].
+    clears_screen: bool,
 }
 
 /// An attached session's stream: the server's welcome, the name the session was attached under (its old name for a
@@ -619,6 +621,7 @@ impl Attachment {
             epoch: AtomicU64::new(0),
             leaving: AtomicBool::new(false),
             closed: AtomicBool::new(false),
+            clears_screen: welcome.capabilities.iter().any(|name| name == CAPABILITY_CLEAR_SCREEN),
         });
         Self {
             welcome,
@@ -758,6 +761,25 @@ impl AttachWriter {
     /// The write failed.
     pub fn input(&self, data: &[u8]) -> Result<(), ClientError> {
         self.send(&AttachClientMessage::Input { data: data.to_vec() })
+    }
+
+    /// Whether the server clears the session's terminal for its clients ([`AttachWriter::clear`]).
+    #[must_use]
+    pub fn clears_screen(&self) -> bool {
+        self.shared.clears_screen
+    }
+
+    /// Clears the session's terminal, for every client; false, sending nothing, for a server that does not know the
+    /// message.
+    ///
+    /// # Errors
+    ///
+    /// The write failed.
+    pub fn clear(&self, clear: Clear) -> Result<bool, ClientError> {
+        if self.clears_screen() {
+            self.send(&AttachClientMessage::Clear(clear))?;
+        }
+        Ok(self.clears_screen())
     }
 
     /// Generate a paste on the server's terminal in this attach's epoch.
