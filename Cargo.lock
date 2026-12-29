@@ -5517,6 +5517,7 @@ dependencies = [
  "base64 0.23.1",
  "bitflags 2.13.2",
  "libc",
+ "memchr",
  "ngterm-ghostty-vt-sys",
  "png 0.18.1",
  "tempfile",

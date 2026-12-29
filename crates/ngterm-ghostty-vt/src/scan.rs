@@ -22,6 +22,8 @@ use base64::engine::{DecodePaddingMode, GeneralPurpose, GeneralPurposeConfig};
 
 use crate::effects::ClipboardLocation;
 
+pub(crate) mod prompt;
+
 /// The most OSC body bytes kept for classification; a longer OSC is never a read candidate (a read's selector,
 /// metadata and MIME list are far shorter).
 pub(crate) const MAX_BODY: usize = 4096;

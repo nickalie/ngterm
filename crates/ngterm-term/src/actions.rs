@@ -51,6 +51,7 @@ impl Pane {
         let mut vt = lock(&shared.vt);
         let Vt { terminal, input, .. } = &mut *vt;
         input.reset(terminal);
+        vt.prompt.reset();
         vt.changed();
         drop(vt);
         shared.touch_capture();

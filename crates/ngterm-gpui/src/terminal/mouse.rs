@@ -10,8 +10,9 @@
 //! - Otherwise the left button selects through Ghostty's gesture (`Pane::gesture`: clicks counted within
 //!   `click-repeat-interval` and a cell's width, word and line clicks, Ctrl/Super triple-click for command output,
 //!   Ctrl+Alt or Super+Alt for a block (Option alone on macOS), autoscroll every 15 ms past an edge); Shift extends
-//!   the selection; the release copies it per `copy-on-select` (`Shared::copy_on_select`). ⚠️ `cursor-click-to-move =
-//!   true` is not carried out (the C API has no prompt-click state); ngterm's default is `false`.
+//!   the selection; the release copies it per `copy-on-select` (`Shared::copy_on_select`). With
+//!   `cursor-click-to-move = true` (ngterm's default is `false`) a plain click at a shell prompt moves the shell's cursor
+//!   ([`Pane::prompt_click`]).
 //! - The middle button follows `middle-click-action` (`primary-paste`: the selection clipboard, `clipboard-paste`: the
 //!   system clipboard, as Ghostty reads them; `selection_clipboard.rs` says where each lives per OS); the right button
 //!   follows `right-click-action` (`paste`, `copy`, `copy-or-paste`, `ignore`, or `context-menu`: the word or link
@@ -574,8 +575,8 @@ impl TerminalView {
         cx.notify();
     }
 
-    /// The left button released: update the gesture. On a shown view, copy the selection, and open a live link after a
-    /// click.
+    /// The left button released: update the gesture. On a shown view, copy the selection, and after a click open a live
+    /// link or else move the shell's cursor.
     fn left_release(&mut self, pane: &Pane, (x, y): (f32, f32), cx: &mut Context<Self>) {
         let released = pane.gesture(GestureEvent::Release { x, y });
         self.pointer.autoscroll = None;
@@ -584,14 +585,25 @@ impl TerminalView {
         }
         // the selection is copied once the drag ends, not on every move (Ghostty)
         self.shared.copy_on_select();
-        let dragged = released.is_ok_and(|gesture| gesture.dragged);
-        let Some(link) = self.pointer.link.clone().filter(|_| !dragged) else {
-            return;
-        };
-        let at = pane.cell_at(x, y);
-        if !u16::try_from(at.y).is_ok_and(|row| link.covers(at.x, row)) {
+        if released.is_ok_and(|gesture| gesture.dragged) || self.open_link_at(pane, (x, y), cx) {
             return;
         }
+        // read-only: nothing goes to the program
+        if self.shared.config().click_to_move
+            && !self.shared.is_readonly()
+            && let Err(err) = pane.prompt_click(x, y)
+        {
+            tracing::warn!(target: "ngterm::surface", %err, "the click at the prompt failed");
+        }
+    }
+
+    /// Opens the live link at a surface position; whether there is one.
+    fn open_link_at(&self, pane: &Pane, (x, y): (f32, f32), cx: &mut Context<Self>) -> bool {
+        let at = pane.cell_at(x, y);
+        let covers = |link: &Link| u16::try_from(at.y).is_ok_and(|row| link.covers(at.x, row));
+        let Some(link) = self.pointer.link.clone().filter(covers) else {
+            return false;
+        };
         let intent = self.click_intent(pane, self.pointer.mods, cx);
         self.terminal.update(cx, |_, cx| {
             cx.emit(TerminalEvent::OpenUrl {
@@ -600,6 +612,7 @@ impl TerminalView {
                 kind: link.kind,
             });
         });
+        true
     }
 
     /// The pointer moved anywhere in the window; `hovered`: over this view's grid, not under anything drawn on top.

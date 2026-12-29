@@ -563,6 +563,7 @@ behaviors:
   pane.program-clipboard: {status: uncovered}
   pane.pointer-shape: {status: uncovered}
   pane.session-links: {status: uncovered}
+  pane.prompt-click: {status: uncovered}
 exemptions:
   debug.appearance: refused outside UI-test mode; a UI-test-only hook with no CLI subcommand
   live.reset: a confirmed reset of the reference quits the app and starts it again through `open -n` outside the harness

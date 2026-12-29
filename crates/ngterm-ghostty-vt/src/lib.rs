@@ -23,6 +23,8 @@
 //!   codec ([`Terminal::encode_snapshot`], [`Terminal::decode_snapshot`], [`Terminal::restore_snapshot`]).
 //! - [`Scanner`]: finds clipboard reads in a VT stream before the terminal parses them, so their synchronous callback
 //!   can be answered without waiting inside [`Terminal::vt_write`], and the ends of Kitty graphics commands.
+//! - [`PromptTracker`]: how a shell prompt takes a click, read from the stream because the C API does not give it, and
+//!   [`Terminal::prompt_row`], the marks and input cells of a row.
 //!
 //! Every handle is `Send` and not `Sync`: the library creates no threads and keeps no thread-local state, and asks
 //! callers to serialize access to a terminal from any thread (`render.h`, `terminal.h`). A handle may move to another
@@ -93,7 +95,7 @@ pub use gesture::{
     Autoscroll, GestureBehavior, GestureDrag, GestureGeometry, GestureInput, GesturePress, GestureState, GestureTick,
     SelectionGesture,
 };
-pub use grid::{GridCell, GridRow};
+pub use grid::{GridCell, GridRow, PromptCell, PromptRow, RowMark};
 pub use key::{Key, KeyAction, KeyEncoder, KeyEvent, KeyMods, KeyOptions, Win32Key, encodable_text, encode_focus};
 pub use kitty::{KittyFormat, KittyGraphics, KittyImage, KittyLayer, KittyPlacement, KittyRenderInfo, PixelRect};
 pub use memory::{Allocated, MAX_IMAGE_BLOCKS, MAX_IMAGE_PLACEMENTS, SESSION_IMAGE_STORAGE, WRITE_SLICE};
@@ -103,6 +105,7 @@ pub use render::{
     CursorPosition, CursorStyle, Dirty, PendingUpdate, RenderColors, RenderCursor, RenderState, RowId, RowRef, Rows,
 };
 pub use render_images::{RenderImage, RenderImages};
+pub use scan::prompt::{PromptClick, PromptTracker};
 pub use scan::{ClipboardReadDetails, ReadCandidate, ReadScope, Scanner};
 pub use search::{Match, Search, SearchDirection, SearchResults, SearchStatus};
 pub use selection::{Point, PointTag, Selection, SelectionAdjust};
