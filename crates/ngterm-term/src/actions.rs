@@ -181,8 +181,8 @@ pub(crate) fn apply_clear(shared: &Shared, vt: &mut Vt) {
         tracing::warn!(%err, "clearing the selection failed");
     }
     if vt.terminal.cursor_at_prompt() {
-        // erase the scrollback, then the whole screen through Ghostty's own complete erase, and let the shell repaint
-        vt.terminal.vt_write(b"\x1b[3J\x1b[2J");
+        // at a prompt ED 2 moves the screen into the scrollback, so the scrollback goes last
+        vt.terminal.vt_write(b"\x1b[2J\x1b[3J");
         shared.push_input(&[FORM_FEED]);
     } else {
         let (_, row) = vt.terminal.cursor();
