@@ -56,8 +56,8 @@
 //! can be taken now, and the pane waits for one within a deadline.
 
 use ngterm_ghostty_vt::{
-    Continuation, Format, FormatExtras, FormatOptions, Mode, Point, PointTag, Region, Rgb, ScrollbackLimits,
-    SnapshotOptions, Terminal,
+    Continuation, Format, FormatExtras, FormatOptions, KITTY_DELETE_ALL, Mode, Point, PointTag, Region, Rgb,
+    ScrollbackLimits, SnapshotOptions, Terminal,
 };
 
 /// The longest unfinished sequence the session's terminal keeps for a snapshot: the largest default buffer of the
@@ -222,6 +222,33 @@ fn primary_screen(terminal: &Terminal, mode: u16, out: &mut Vec<u8>) -> Result<(
     out.extend_from_slice(b"\x1b[2J");
     Ok(())
 }
+
+/// What makes a client's terminal show the screen of `terminal`, just cleared ([`Terminal::clear_screen`]) at ground,
+/// and drops its scrollback.
+///
+/// The client got the session's output, so it has the session's modes, pen, colours and title. Its rows and cursor can
+/// be anywhere: it may have drawn that output at a grid of its own, or have started from a snapshot, which carries no
+/// prompt marks. Thus nothing here counts on them. There is no reset, which would lose what no snapshot restores (the
+/// cursor's shape, the saved cursor).
+///
+/// # Errors
+///
+/// As [`capture`]; [`BLANK`] alone still drops the client's rows.
+pub fn repaint(terminal: &mut Terminal) -> Result<Vec<u8>, SnapshotError> {
+    let mut out = [BLANK, KITTY_DELETE_ALL].concat();
+    if designates_charsets(terminal)? {
+        out.extend_from_slice(FRESH_CHARSETS);
+    }
+    with_mode(terminal, Mode::SYNC_OUTPUT, false, |terminal| {
+        visible(terminal, &mut out)
+    })?;
+    Ok(out)
+}
+
+/// A blank screen without scrollback, the cursor home, with what [`visible`] counts on in a fresh terminal: no margins,
+/// no origin or insert mode, autowrap, no style, protection or hyperlink. ED 2 moves the rows of a prompt into the
+/// scrollback, so ED 3 comes after it.
+pub const BLANK: &[u8] = b"\x1b[?6l\x1b[?69l\x1b[r\x1b[4l\x1b[?7h\x1b[0m\x1b[0\"q\x1b]8;;\x1b\\\x1b[2J\x1b[3J\x1b[H";
 
 /// Whether the cursor of `terminal` holds character sets other than a fresh terminal's.
 fn designates_charsets(terminal: &mut Terminal) -> Result<bool, SnapshotError> {
@@ -447,6 +474,51 @@ mod tests {
 
     fn snapshot(terminal: &mut Terminal) -> Vec<u8> {
         capture(terminal, Kind::Attach).unwrap()
+    }
+
+    #[test]
+    fn a_repaint_shows_the_cleared_screen_whatever_the_client_showed() {
+        let rows = b"old\r\n".repeat(20);
+        // the output both got, then the grid the client drew it at
+        let cases: [(&[u8], (u16, u16)); 5] = [
+            (b"last\r\nbelow\x1b[A", (COLS, 30)),
+            (b"last\r\nbelow\x1b[A", (COLS, 3)),
+            // a resize drops the margins
+            (b"\x1b[2;4r\x1b[?6h\x1b[4h\x1b[?7l\x1b[1;44mlast", (COLS, ROWS)),
+            (
+                b"\x1b[1\"q\x1b]8;;http://a/\x1b\\\x1b)B\x1b*B\x1b+B\x1b(0last\x1b[?2004h",
+                (COLS, 30),
+            ),
+            (b"\x1b]133;A\x07$ \x1b]133;B\x07typed", (COLS, 30)),
+        ];
+        for (output, (cols, height)) in cases {
+            let mut session = tracked();
+            let mut client = Terminal::new(cols, height).unwrap();
+            for terminal in [&mut session, &mut client] {
+                terminal.vt_write(&rows);
+                terminal.vt_write(output);
+            }
+            session.clear_screen().unwrap();
+            client.vt_write(&repaint(&mut session).unwrap());
+            client.resize(COLS, ROWS, 0, 0).unwrap();
+            assert_eq!(state(&mut client), state(&mut session), "{cols}x{height}");
+            assert_eq!(plain(&mut client, Region::Screen), plain(&mut session, Region::Screen));
+            assert_eq!(client.total_rows(), usize::from(ROWS), "no scrollback");
+        }
+    }
+
+    #[test]
+    fn a_repaint_keeps_the_shape_and_the_saved_cursor_that_a_reset_loses() {
+        let mut session = tracked();
+        session.vt_write(b"\x1b[2;3H\x1b7\x1b[5 qlast");
+        let mut client = client(b"\x1b[2;3H\x1b7\x1b[5 qlast");
+        session.clear_screen().unwrap();
+        client.vt_write(&repaint(&mut session).unwrap());
+        let mut render = ngterm_ghostty_vt::RenderState::new().unwrap();
+        render.update(&mut client).unwrap();
+        assert_eq!(render.cursor().unwrap().style, ngterm_ghostty_vt::CursorStyle::Bar);
+        client.vt_write(b"\x1b8");
+        assert_eq!(client.cursor(), (2, 1));
     }
 
     #[test]

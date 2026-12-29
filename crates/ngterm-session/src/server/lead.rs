@@ -136,9 +136,6 @@ pub struct Lead {
     /// The leader filled the vacancy without a claim or a reclaim and was not used since, so a reclaiming attach may
     /// take its lead.
     leader_idle: bool,
-    /// The leader led from its attach on, so its terminal started from a snapshot at its own grid and drew all the
-    /// output since at the session's.
-    led_from_attach: bool,
     generation: u32,
     members: Vec<Member>,
 }
@@ -202,7 +199,6 @@ impl Lead {
         if vacant || claim || yields {
             self.set_leader(id, &mut change);
             self.leader_idle = vacant && !claim && reclaim.is_none();
-            self.led_from_attach = true;
         }
         self.notify(&mut change);
         change
@@ -266,18 +262,6 @@ impl Lead {
         change
     }
 
-    /// The clients whose terminal may differ from the session's: all but a leader that led from its attach on. They
-    /// followed for a time, so they drew output at a grid of their own, and an equal grid later does not undo that.
-    #[must_use]
-    pub fn may_differ(&self) -> Vec<ClientId> {
-        let same = self.leader.filter(|_| self.led_from_attach);
-        self.members
-            .iter()
-            .map(|member| member.id)
-            .filter(|id| Some(*id) != same)
-            .collect()
-    }
-
     /// The client `id` detached; when it led, the session is left unowned.
     pub fn detach(&mut self, id: ClientId) -> Change {
         let mut change = Change::default();
@@ -302,7 +286,6 @@ impl Lead {
     fn set_leader(&mut self, id: ClientId, change: &mut Change) {
         self.leader = Some(id);
         self.leader_idle = false;
-        self.led_from_attach = false;
         self.generation = self.generation.wrapping_add(1);
         change.resize = self.member(id).map(|member| member.size);
     }
@@ -959,24 +942,6 @@ mod tests {
         let next = lead.attach(2, SMALL, Some(&managed(false)));
         assert_eq!(next.resize, Some(SMALL));
         assert_eq!(next.notices, [notice(2, LeadRole::Leader, 3)]);
-    }
-
-    #[test]
-    fn only_a_leader_since_its_attach_surely_shows_what_the_session_does() {
-        let mut lead = Lead::new();
-        let _ = lead.attach(1, SMALL, None);
-        let _ = lead.attach(2, SMALL, None);
-        assert_eq!(lead.may_differ(), [2], "an equal grid is no proof");
-        let _ = lead.input(2, b"x");
-        assert_eq!(lead.may_differ(), [1, 2], "2 followed before it led");
-        let _ = lead.input(1, b"x");
-        assert_eq!(lead.may_differ(), [1, 2], "1 followed for a time");
-        let _ = lead.attach(3, TALL, Some(&managed(true)));
-        assert_eq!(lead.may_differ(), [1, 2]);
-        let _ = lead.detach(3);
-        assert_eq!(lead.may_differ(), [1, 2]);
-        let _ = lead.resize(2, TALL);
-        assert_eq!((lead.leader(), lead.may_differ()), (Some(2), vec![1, 2]));
     }
 
     #[test]

@@ -190,11 +190,8 @@ pub(crate) fn apply_clear(shared: &Shared, vt: &mut Vt) {
     if let Err(err) = vt.terminal.clear_selection() {
         tracing::warn!(%err, "clearing the selection failed");
     }
-    if let Some(clear) = vt.terminal.clear_screen() {
-        vt.terminal.vt_write(&clear.output);
-        if !clear.input.is_empty() {
-            shared.push_input(clear.input);
-        }
+    if let Some(input) = vt.terminal.clear_screen().filter(|input| !input.is_empty()) {
+        shared.push_input(input);
     }
     shared.touch_capture();
 }

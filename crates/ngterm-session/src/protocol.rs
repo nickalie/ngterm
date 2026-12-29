@@ -1069,7 +1069,7 @@ pub enum AttachClientMessage {
     /// report the configured colour scheme once, even when the facts are unchanged.
     ConfigReload(ReplyMetadata),
     /// The client's user cleared the screen and its scrollback: the server clears the session's terminal and sends
-    /// every client the same clear in the output. Counts as typing, so a client whose input is dropped clears nothing.
+    /// every client, in the output, what that still shows. Counts as typing, so a client whose input is dropped clears nothing.
     /// Only to a server with [`CAPABILITY_CLEAR_SCREEN`].
     ClearScreen,
 }

@@ -26,16 +26,7 @@ pub enum Scroll {
 /// Form feed: the shell repaints its prompt after a clear at the prompt.
 const FORM_FEED: &[u8] = b"\x0c";
 /// Kitty graphics: delete every image and placement, quietly.
-const KITTY_DELETE_ALL: &[u8] = b"\x1b_Ga=d,d=A,q=2\x1b\\";
-
-/// What clears a terminal's screen and scrollback ([`Terminal::clear_screen`]).
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct ClearScreen {
-    /// Written as output to the terminal, and to each copy of it that drew the same output at the same grid.
-    pub output: Vec<u8>,
-    /// Sent to the program; empty for none.
-    pub input: &'static [u8],
-}
+pub const KITTY_DELETE_ALL: &[u8] = b"\x1b_Ga=d,d=A,q=2\x1b\\";
 
 /// One VT: parser, screens and scrollback, owned and freed on drop.
 ///
@@ -465,36 +456,32 @@ impl Terminal {
         self.get_bool(ffi::GHOSTTY_TERMINAL_DATA_CURSOR_AT_PROMPT, false)
     }
 
-    /// What clears the screen and its scrollback now as Ghostty's `Termio.clearScreen` does, for a parser at ground
-    /// ([`Terminal::at_ground`]); `None` on the alternate screen, which it leaves alone.
+    /// Clears the screen and its scrollback as Ghostty's `Termio.clearScreen` does, with the parser at ground
+    /// ([`Terminal::at_ground`]); what to send the program, empty for nothing. `None`, nothing done, on the alternate
+    /// screen.
     ///
     /// The C API has no call for it, so it is VT sequences. Not at a prompt Ghostty removes the rows above the cursor
     /// (`eraseActive`, the cursor following its row to the top); here `CSI n S` moves them up (`scrollUp` keeps the
     /// cursor's place and pending wrap), `CSI 3 J` drops them with the scrollback, and `CSI n A` takes the cursor back
-    /// to its row. That row is the row in this grid: a copy with a different grid wraps and scrolls the same output to
-    /// a different row. An approximation: the cursor move ends a pending wrap, a scroll region the program set limits
-    /// the scroll, and the new rows take the pen's background.
-    #[must_use]
-    pub fn clear_screen(&self) -> Option<ClearScreen> {
+    /// to its row. An approximation: the cursor move ends a pending wrap, a scroll region the program set limits the
+    /// scroll, and the new rows take the pen's background.
+    pub fn clear_screen(&mut self) -> Option<&'static [u8]> {
         if self.alternate_screen() {
             return None;
         }
         if self.cursor_at_prompt() {
-            // ED 2 moves the screen into the scrollback, so ED 3 comes after it. It moves the cursor home only in a
-            // terminal that got the prompt marks, so CUP does that for a copy without them
-            return Some(ClearScreen {
-                output: b"\x1b[2J\x1b[3J\x1b[H".to_vec(),
-                input: FORM_FEED,
-            });
+            // at a prompt ED 2 moves the screen into the scrollback, so the scrollback goes last
+            self.vt_write(b"\x1b[2J\x1b[3J");
+            return Some(FORM_FEED);
         }
         let (_, row) = self.cursor();
-        let mut output = if row > 0 {
-            format!("\x1b[{row}S\x1b[3J\x1b[{row}A").into_bytes()
+        if row > 0 {
+            self.vt_write(format!("\x1b[{row}S\x1b[3J\x1b[{row}A").as_bytes());
         } else {
-            b"\x1b[3J".to_vec()
-        };
-        output.extend_from_slice(KITTY_DELETE_ALL);
-        Some(ClearScreen { output, input: b"" })
+            self.vt_write(b"\x1b[3J");
+        }
+        self.vt_write(KITTY_DELETE_ALL);
+        Some(b"")
     }
 
     /// Resize to `cols` x `rows` cells of `cell_width_px` x `cell_height_px` pixels: the primary screen reflows,
@@ -718,37 +705,25 @@ impl Terminal {
 mod tests {
     use super::*;
 
-    fn cleared(output: &[u8]) -> (Terminal, Option<ClearScreen>) {
+    fn cleared(output: &[u8]) -> (Terminal, Option<&'static [u8]>) {
         let mut terminal = Terminal::new(20, 3).unwrap();
         terminal.vt_write(output);
-        let clear = terminal.clear_screen();
-        if let Some(clear) = &clear {
-            terminal.vt_write(&clear.output);
-        }
-        (terminal, clear)
+        let input = terminal.clear_screen();
+        (terminal, input)
     }
 
     #[test]
     fn a_clear_off_a_prompt_keeps_the_cursors_row_and_asks_the_program_nothing() {
-        let (terminal, clear) = cleared(b"1\r\n2\r\n3\r\n4\r\nlast");
-        assert_eq!(clear.unwrap().input, b"");
+        let (terminal, input) = cleared(b"1\r\n2\r\n3\r\n4\r\nlast");
+        assert_eq!(input, Some(&b""[..]));
         assert_eq!((terminal.total_rows(), terminal.cursor()), (3, (4, 0)));
     }
 
     #[test]
     fn a_clear_at_a_prompt_leaves_no_row_and_asks_for_the_prompt_again() {
-        let (terminal, clear) = cleared(b"1\r\n2\r\n3\r\n4\r\n\x1b]133;A\x07$ \x1b]133;B\x07typed");
-        assert_eq!(clear.unwrap().input, b"\x0c");
-        assert_eq!(terminal.total_rows(), 3);
-    }
-
-    #[test]
-    fn a_clear_at_a_prompt_moves_the_cursor_home_with_and_without_the_marks() {
-        let (marked, clear) = cleared(b"1\r\n\x1b]133;A\x07$ \x1b]133;B\x07typed");
-        let mut unmarked = Terminal::new(20, 3).unwrap();
-        unmarked.vt_write(b"1\r\n$ typed");
-        unmarked.vt_write(&clear.unwrap().output);
-        assert_eq!((marked.cursor(), unmarked.cursor()), ((0, 0), (0, 0)));
+        let (terminal, input) = cleared(b"1\r\n2\r\n3\r\n4\r\n\x1b]133;A\x07$ \x1b]133;B\x07typed");
+        assert_eq!(input, Some(&b"\x0c"[..]));
+        assert_eq!((terminal.total_rows(), terminal.cursor()), (3, (0, 0)));
     }
 
     #[test]
