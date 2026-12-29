@@ -9,12 +9,16 @@
 //!   serve a catalog reads as [`CatalogState::Refused`], and its sessions stay on the plain listing.
 //! - [`rows`] is what the sessions screen lists from a catalog: its workspaces' order and names, each session's name,
 //!   ended sessions marked, page rows marked with their kind (a page companion has no row of its own, as in the plain
-//!   listing). What the catalog does not carry (agent status, context, window) comes from the machine's last listing.
+//!   listing). The hello asks for activity: each session's context, status and held question. What the catalog does not
+//!   carry (the window, and the activity of an older server) comes from the machine's last listing.
 //! - [`operations`] sends New Session, Rename Session and End Session with an operation id and reads the receipt.
+//! - [`windows`] follows a desktop app, which serves the catalogs of all its windows on one stream, once the app asks for
+//!   it ([`crate::MobileCore::follow_windows`]).
 //!
-//! Only a machine whose listing says it is headless gets a catalog: any other keeps the listing it has.
+//! Any other machine keeps the listing it has.
 
 pub mod operations;
+pub mod windows;
 
 #[cfg(test)]
 pub(crate) mod tests;
@@ -24,9 +28,13 @@ use std::time::Duration;
 use ngterm_core::catalog::frames::{
     self, CatalogChunks, CatalogFrame, CatalogHello, CatalogSession, CatalogSnapshot, CatalogWorkspace, Lifecycle,
 };
+use ngterm_core::model::AgentStatus;
+use ngterm_core::model::naming::{sanitized, trimmed_or_none};
 use ngterm_core::pane_env::uuid_string;
 use ngterm_proto::{CatalogVersions, ControlRemoteTree, RemotePeer};
 
+use self::operations::{Operation, Position};
+use crate::questions::{HeldQuestion, milliseconds};
 use crate::sessions::RemoteSession;
 
 /// The waits between a lost stream's retries (upstream's `RemoteCatalogClient.retryDelays`); the last one repeats.
@@ -100,15 +108,19 @@ pub fn version_refusal(host: &str, versions: Option<&CatalogVersions>) -> Option
     None
 }
 
-/// The hello this app opens a stream with: it shows page rows.
+/// What the epoch of a catalog with activity ends in. Its server counts that catalog's revisions apart, and its
+/// receipts name the catalog without activity.
+const ACTIVITY_EPOCH: &str = ".activity";
+
+/// The hello this app opens a stream with: it shows page rows, and each session's context, status and held question.
 #[must_use]
-pub fn hello_line() -> Vec<u8> {
-    let hello = CatalogFrame::Hello(CatalogHello {
+pub fn hello() -> CatalogFrame {
+    CatalogFrame::Hello(CatalogHello {
         version: frames::VERSION,
         page_rows: Some(true),
+        activity: Some(true),
         ..CatalogHello::default()
-    });
-    frames::encode(&hello).unwrap_or_default()
+    })
 }
 
 /// What one frame did to the mirror.
@@ -175,14 +187,41 @@ impl Mirror {
         matches!(self.state, CatalogState::Refused { .. })
     }
 
-    /// Whether the catalog is live at `epoch` and has reached revision `rev`.
+    /// Where an operation decided now stands, `None` unless the stream is up. A catalog with activity has no revision
+    /// that the server's receipts know: 0 is older than each of them, so the server never says that an operation it
+    /// forgot did not run.
     #[must_use]
-    pub fn reaches(&self, epoch: &str, rev: i64) -> bool {
-        self.state == CatalogState::Connected
-            && self
-                .catalog
-                .as_ref()
-                .is_some_and(|catalog| catalog.epoch == epoch && catalog.rev >= rev)
+    pub fn position(&self) -> Option<Position> {
+        let catalog = self.live()?;
+        Some(match catalog.epoch.strip_suffix(ACTIVITY_EPOCH) {
+            Some(epoch) => Position {
+                epoch: epoch.to_owned(),
+                rev: 0,
+            },
+            None => Position {
+                epoch: catalog.epoch.clone(),
+                rev: catalog.rev,
+            },
+        })
+    }
+
+    /// Whether the live catalog shows what `operation` changes.
+    #[must_use]
+    pub fn shows(&self, operation: &Operation) -> bool {
+        self.live().is_some_and(|catalog| match operation {
+            Operation::NewSession { .. } => true,
+            Operation::EndSession { id } => session(catalog, id).is_none(),
+            Operation::RenameSession { id, name } => session(catalog, id).is_none_or(|session| {
+                // the server's own rule: a blank name takes the custom one away
+                let name = trimmed_or_none(&sanitized(name)).unwrap_or_default();
+                let fields = &session.fields;
+                fields.name == name || fields.custom_name.as_deref().unwrap_or_default() == name
+            }),
+        })
+    }
+
+    fn live(&self) -> Option<&CatalogSnapshot> {
+        self.catalog.as_ref().filter(|_| self.state == CatalogState::Connected)
     }
 
     /// A new stream: Connecting, with the last rows kept, until its snapshot.
@@ -360,13 +399,19 @@ pub fn has_ended(session: &CatalogSession) -> bool {
     session.fields.lifecycle == Lifecycle::Ended && session.fields.scratch.is_none()
 }
 
-/// The rows the sessions screen lists from `catalog`: each workspace in order, each top-level row followed by its
-/// companions, then any companion whose parent is not a top-level row there. A page companion has no row. The status,
-/// context and window of a session come from `tree`, the machine's last listing, when it lists the session.
+/// The rows the sessions screen lists from `catalog`: the sessions in no workspace, then each workspace in order, each
+/// top-level row followed by its companions, then any companion whose parent is not a top-level row there. A page
+/// companion has no row. The window of a session comes from `tree`, the machine's last listing, when it lists the
+/// session; so do its status and context when the catalog has no activity.
 #[must_use]
 pub fn rows(catalog: &CatalogSnapshot, tree: Option<&ControlRemoteTree>) -> Vec<RemoteSession> {
     let mut rows = Vec::new();
-    for workspace in &catalog.workspaces {
+    let activity = catalog.epoch.ends_with(ACTIVITY_EPOCH);
+    let (root, named): (Vec<_>, Vec<_>) = catalog
+        .workspaces
+        .iter()
+        .partition(|workspace| workspace.root == Some(true));
+    for workspace in root.into_iter().chain(named) {
         let listed: Vec<&CatalogSession> = workspace
             .sessions
             .iter()
@@ -393,9 +438,36 @@ pub fn rows(catalog: &CatalogSnapshot, tree: Option<&ControlRemoteTree>) -> Vec<
             .filter(|session| !placed.iter().any(|kept| kept.id() == session.id()))
             .collect();
         placed.extend(orphans);
-        rows.extend(placed.into_iter().map(|session| row(session, workspace, tree)));
+        rows.extend(placed.into_iter().map(|session| {
+            let mut row = row(session, workspace, tree);
+            if activity {
+                show_activity(&mut row, session);
+            }
+            row
+        }));
     }
     rows
+}
+
+/// Gives `row` what a catalog with activity says of its session.
+fn show_activity(row: &mut RemoteSession, session: &CatalogSession) {
+    let fields = &session.fields;
+    let status = fields
+        .status
+        .as_ref()
+        .filter(|status| status.state != AgentStatus::Idle);
+    row.context = fields.context.clone().filter(|context| !context.is_empty());
+    row.status = status.map(|status| status.state.wire_name().to_owned());
+    row.status_color = status.and_then(|status| status.color.clone());
+    row.status_shape = status.and_then(|status| status.shape.clone());
+    row.status_blink = status.and_then(|status| status.blink);
+    row.status_since_ms = fields.status_since.map(milliseconds);
+    // an ended session can no longer be answered
+    row.question = fields
+        .question
+        .as_ref()
+        .filter(|_| fields.lifecycle == Lifecycle::Live)
+        .map(HeldQuestion::from);
 }
 
 fn row(session: &CatalogSession, workspace: &CatalogWorkspace, tree: Option<&ControlRemoteTree>) -> RemoteSession {
@@ -427,5 +499,10 @@ fn row(session: &CatalogSession, workspace: &CatalogWorkspace, tree: Option<&Con
             .as_ref()
             .map(|scratch| uuid_string(scratch.pane.identity)),
         id,
+        window_id: listed.map(|listed| listed.window_id.clone()),
+        status_blink: None,
+        status_since_ms: None,
+        question: None,
+        stale: false,
     }
 }

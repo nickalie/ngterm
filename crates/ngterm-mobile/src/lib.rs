@@ -17,10 +17,12 @@
 //!
 //! Module map: [`api`] (the facade, its records, events and callback interfaces), [`actor`] (the thread, its runtime
 //! and commands), [`transport`] (the ssh seam, its channels, the russh transport and the scripted fake behind the
-//! `fakes` feature), [`keys`] (generating, importing and loading the app's ssh keys), [`sessions`] (a machine's session
-//! list, New Session, Rename Session and End Session), [`session_list`] (the apps' search over a session list and the
-//! companions a collapsed session hides), [`catalog`] (a headless machine's catalog, followed live, and the
-//! actions sent to it under an operation id), [`presentation`] (attached sessions' presentation streams and what they
+//! `fakes` feature), [`keys`] (generating, importing and loading the app's ssh keys), [`pairing`] (pairing with a
+//! machine by its code), [`sessions`] (a machine's session list, New Session, Rename Session and End Session),
+//! [`session_list`] (the apps' search over a session list, the companions a collapsed session hides, and the sessions
+//! that wait for the user), [`catalog`] (the catalogs of a headless machine and of a desktop's windows, followed live,
+//! and the actions sent to a headless one under an operation id), [`questions`] (the agents' questions that a machine
+//! holds for its phones), [`presentation`] (attached sessions' presentation streams and what they
 //! show), [`pane`] (shown panes: their attach, terminal, leadership, ends and clipboard reads), [`reconnect`] (keeping
 //! machines connected: lost connections, network changes, suspend and resume), [`rows`] (the packed row buffer a pane
 //! is drawn from), [`applog`] (the diagnostic log the core and the apps write, and the apps show and export), [`release`] (verifying a GitHub release's checksums for the Android app's self-update), [`chat`] (the agent chat view: what each pane runs, the chat channels of the panes shown as a chat,
@@ -54,9 +56,11 @@ pub mod applog;
 pub mod catalog;
 pub mod chat;
 pub mod keys;
+pub mod pairing;
 pub mod pane;
 pub mod peer;
 pub mod presentation;
+pub mod questions;
 pub mod reconnect;
 pub mod release;
 pub mod rows;
@@ -76,15 +80,18 @@ pub use chat::{
     ChatQuestionOption, ChatState, ChatTool, ChatToolKind, ChatToolStatus, ChatUsage, UploadCancel, filter_commands,
 };
 pub use keys::{ExportProtection, KeyError, KeyPair};
+pub use pairing::{PairingOffer, PairingOutcome, PairingRequest, PairingStep, read_pairing_code};
 pub use pane::{
     ClipboardPart, ClipboardReadConsent, ClipboardReadFacts, ClipboardReply, ClipboardWriteStatus, PaneClipboard,
     PaneEnd, PaneNotice, PaneRef, PaneRole, clipboard_read_consent,
 };
 pub use peer::{PeerCapabilities, PeerKind, peer_capabilities};
 pub use presentation::{
-    AskReply, PickReply, PickRow, PresentationRole, RemoteAsk, RemoteAskButton, RemoteAskChoice, RemoteAskChoices,
-    RemoteAskInput, RemoteHud, RemoteLayout, RemoteNotice, RemotePick, RemotePickItem, RemoteStatus, StreamState,
-    pick_rows,
+    AskReply, HostLook, PhoneDevice, PickReply, PickRow, PresentationRole, RemoteAsk, RemoteAskButton, RemoteAskChoice,
+    RemoteAskChoices, RemoteAskInput, RemoteHud, RemoteLayout, RemoteNotice, RemotePick, RemotePickItem,
+    RemoteProgress, RemoteStatus, StreamState, pick_rows,
 };
+pub use questions::{HeldQuestion, QuestionOutcome};
 pub use release::{ReleaseError, release_checksum};
+pub use session_list::{MachineSessions, WaitingSession, session_waits, waiting_sessions};
 pub use sessions::RemoteSession;

@@ -95,6 +95,7 @@ fn log(event: &MobileEvent) {
         | MobileEvent::HostKeyUnknown { .. }
         | MobileEvent::HostKeyChanged { .. }
         | MobileEvent::SignInRequested { .. }
+        | MobileEvent::Pairing { .. }
         | MobileEvent::Tree { .. }
         | MobileEvent::Catalog { .. } => machine(event),
         MobileEvent::SessionConnection { .. }
@@ -106,7 +107,8 @@ fn log(event: &MobileEvent) {
         | MobileEvent::Pick { .. }
         | MobileEvent::PickDismiss { .. }
         | MobileEvent::SessionEnded { .. }
-        | MobileEvent::PaneAgent { .. } => session(event),
+        | MobileEvent::PaneAgent { .. }
+        | MobileEvent::SessionLook { .. } => session(event),
         MobileEvent::PaneAttached { .. }
         | MobileEvent::PaneLead { .. }
         | MobileEvent::PaneEnded { .. }
@@ -114,6 +116,14 @@ fn log(event: &MobileEvent) {
         | MobileEvent::ClipboardWrite { .. }
         | MobileEvent::ClipboardReadRequest { .. }
         | MobileEvent::ClipboardReadDismiss { .. } => pane(event),
+        MobileEvent::QuestionPresence { pane, kept } => note!(
+            INFO,
+            tag::PANE,
+            "question presence",
+            kept = kept,
+            session = pane.session_id.as_str(),
+            pane = pane.pane_id.as_str()
+        ),
         MobileEvent::Chat { pane, events } => chat(pane, events),
         MobileEvent::ChatState { pane, state } => note!(
             INFO,
@@ -132,6 +142,7 @@ fn log(event: &MobileEvent) {
         | MobileEvent::SessionContext { .. }
         | MobileEvent::SessionName { .. }
         | MobileEvent::Hud { .. }
+        | MobileEvent::PaneProgress { .. }
         | MobileEvent::Sound { .. } => {}
     }
 }
@@ -163,6 +174,14 @@ fn machine(event: &MobileEvent) {
                 machine = machine_id.as_str()
             );
         }
+        // the digits stay out
+        MobileEvent::Pairing { machine_id, step } => note!(
+            INFO,
+            tag::LINK,
+            "pairing step",
+            machine = machine_id.as_str(),
+            step = step.class()
+        ),
         MobileEvent::Tree {
             machine_id,
             sessions,
@@ -243,6 +262,13 @@ fn session(event: &MobileEvent) {
                 session = session_id.as_str()
             );
         }
+        MobileEvent::SessionLook { session_id, look, .. } => note!(
+            INFO,
+            tag::STREAM,
+            "session look",
+            shared = look.is_some(),
+            session = session_id.as_str()
+        ),
         MobileEvent::PaneAgent {
             session_id,
             pane_id,

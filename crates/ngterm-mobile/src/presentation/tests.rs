@@ -18,8 +18,8 @@ use ngterm_core::remote::frames::{
 };
 use ngterm_core::remote::frames::{PresentationInput, PresentationPane};
 use ngterm_core::remote::hub::{
-    AGENT_KIND, HELD_KINDS, NAME_KIND, NO_OVERLAYS_KIND, OFFER_ID_KIND, PANE_INPUT_KIND, PICK_KINDS,
-    STATUS_CHECKMARK_KIND,
+    AGENT_KIND, APPEARANCE_KIND, HELD_KINDS, NAME_KIND, NO_OVERLAYS_KIND, OFFER_ID_KIND, PANE_INPUT_KIND, PICK_KINDS,
+    PROGRESS_KINDS, STATUS_CHECKMARK_KIND,
 };
 use ngterm_core::remote::ssh::present_tail;
 use ngterm_proto::request::AskButton;
@@ -30,6 +30,7 @@ use crate::transport::fake::{FakeConnection, FakeTransport};
 use crate::transport::{ChannelEnd, ChannelInput, ChannelPeer, Transport};
 
 mod leads;
+mod looks;
 mod picks;
 
 const MACHINE: &str = "m1";
@@ -347,7 +348,8 @@ fn attaching_opens_the_stream_with_a_hello_listing_no_page_kinds_and_the_pick_he
         kinds.extend(PICK_KINDS.map(str::to_owned));
         kinds.extend(HELD_KINDS.map(str::to_owned));
         kinds.push(OFFER_ID_KIND.to_owned());
-        kinds.extend([AGENT_KIND, NO_OVERLAYS_KIND].map(str::to_owned));
+        kinds.extend(PROGRESS_KINDS.map(str::to_owned));
+        kinds.extend([AGENT_KIND, NO_OVERLAYS_KIND, APPEARANCE_KIND].map(str::to_owned));
         assert_eq!(
             received.bodies,
             [Body::Hello(PresentationHello {

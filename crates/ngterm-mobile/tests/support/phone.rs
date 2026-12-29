@@ -81,6 +81,8 @@ pub(crate) struct Seen {
     pub(crate) ended: Vec<String>,
     /// Every state an attached session's presentation stream took, in order, with its session.
     pub(crate) session_connections: Vec<(String, StreamState)>,
+    /// Each word of the machine on whether a shown pane keeps its questions ([`MobileEvent::QuestionPresence`]).
+    pub(crate) presence: Vec<bool>,
 }
 
 impl std::fmt::Debug for Seen {
@@ -117,6 +119,7 @@ impl std::fmt::Debug for Seen {
             .field("ends", &self.ends)
             .field("ended", &self.ended)
             .field("session_connections", &self.session_connections)
+            .field("presence", &self.presence)
             .finish()
     }
 }
@@ -171,6 +174,7 @@ impl Seen {
                 self.trees.push(sessions);
             }
             MobileEvent::Catalog { state, .. } => self.catalog.push(state),
+            MobileEvent::QuestionPresence { kept, .. } => self.presence.push(kept),
             MobileEvent::Ask { session_id, ask, .. } => self.asks.push((session_id, ask)),
             MobileEvent::AskDismiss { session_id, ask_id, .. } => self.ask_dismissals.push((session_id, ask_id)),
             MobileEvent::Pick { session_id, pick, .. } => self.picks.push((session_id, pick)),
@@ -219,13 +223,14 @@ impl Client {
 
     /// A phone holding `private_key`, with the machine's host key `fingerprint` pinned.
     pub(crate) fn with_keys(label: &'static str, private_key: &[u8], fingerprint: &str) -> Self {
+        let pinned = Arc::new(Pinned(fingerprint.to_owned()));
+        Self::with_stores(label, Vault::holding(private_key), pinned)
+    }
+
+    /// A phone with the keys of `vault` and the pins of `hosts`.
+    pub(crate) fn with_stores(label: &'static str, vault: Vault, hosts: Arc<dyn HostKeyStore>) -> Self {
         let (sender, events) = mpsc::channel();
-        let core = MobileCore::new(
-            Arc::new(Sink(Mutex::new(sender))),
-            Arc::new(Vault(private_key.to_vec())),
-            Arc::new(Pinned(fingerprint.to_owned())),
-        )
-        .expect("a core");
+        let core = MobileCore::new(Arc::new(Sink(Mutex::new(sender))), Arc::new(vault), hosts).expect("a core");
         Self {
             label,
             core,
@@ -383,6 +388,12 @@ impl EventSink for Sink {
 }
 
 pub(crate) struct Vault(Vec<u8>);
+
+impl Vault {
+    pub(crate) fn holding(private_key: &[u8]) -> Self {
+        Self(private_key.to_vec())
+    }
+}
 
 impl KeyVault for Vault {
     fn load(&self, key_id: String) -> Result<Vec<u8>, VaultError> {

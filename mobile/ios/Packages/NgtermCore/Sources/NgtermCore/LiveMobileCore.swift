@@ -22,6 +22,48 @@ public final class LiveMobileCore: MobileCoreClient {
         sink = feed
     }
 
+    /// Pairs with the machine of a pairing code (api.rs's `pair`).
+    nonisolated(nonsending) public func pair(request: PairingRequest) async throws -> PairingOutcome {
+        try await abandoningOnCancel { [core] in try await core.pair(request: request) }
+    }
+
+    /// Cancels the pairing of `machineId` (api.rs's `cancel_pairing`).
+    public func cancelPairing(machineId: String) throws {
+        try core.cancelPairing(machineId: machineId)
+    }
+
+    /// Follows the catalogs of a desktop's windows, or not (api.rs's `follow_windows`).
+    public func followWindows(_ follow: Bool) throws {
+        try core.followWindows(follow: follow)
+    }
+
+    /// Names this phone's kind (api.rs's `set_device`).
+    public func setDevice(_ device: PhoneDevice) throws {
+        try core.setDevice(device: device)
+    }
+
+    /// Takes the look of an attached session's machine, or not (api.rs's `use_host_look`).
+    public func useHostLook(_ usesLook: Bool) throws {
+        try core.useHostLook(usesLook: usesLook)
+    }
+
+    /// Answers a held question (api.rs's `answer_question`).
+    nonisolated(nonsending) public func answerQuestion(
+        machineId: String,
+        paneId: String,
+        questionId: String,
+        answer: AskReply
+    ) async throws -> QuestionOutcome {
+        try await abandoningOnCancel { [core] in
+            try await core.answerQuestion(
+                machineId: machineId,
+                paneId: paneId,
+                questionId: questionId,
+                answer: answer
+            )
+        }
+    }
+
     /// Connects `machine` (api.rs's `connect`).
     nonisolated(nonsending) public func connect(machine: Machine) async throws {
         try await abandoningOnCancel { [core] in try await core.connect(machine: machine) }
