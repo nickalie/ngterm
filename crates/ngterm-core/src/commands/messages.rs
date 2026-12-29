@@ -46,6 +46,17 @@ pub(crate) fn dispatch(core: &mut Core, command: MsgCmd, request: &Request) -> O
     }
 }
 
+/// Whether `request` reads the listing of the live sessions, for a pane it names that has no terminal here.
+pub(crate) fn lists(core: &Core, request: &Request) -> bool {
+    let args = args_of(request);
+    let probes = core.daemon_probes().dry();
+    if let Some(identity) = args.identity.as_deref() {
+        let _ = resolve(core, identity, true, &probes);
+    }
+    let _ = recipients(core, args, args.all == Some(true), &probes);
+    probes.asked()
+}
+
 fn message_ids(raw: &[String]) -> Result<Vec<Uuid>, ControlError> {
     raw.iter()
         .map(|id| parse_uuid_string(id).ok_or_else(|| ControlError::rejected(format!("invalid message id: {id}"))))
@@ -165,6 +176,15 @@ fn recipients(
 }
 
 impl Core {
+    /// Whether [`Core::project_mail_panes`] reads the listing of the live sessions for `store`.
+    pub(crate) fn mail_probes_daemons(&self, store: &AppStore) -> bool {
+        let probes = self.daemon_probes().dry();
+        store.sessions().any(|session| {
+            let _ = store.mail_panes(session, &probes);
+            probes.asked()
+        })
+    }
+
     /// Gives the tree's surface with no terminal token the identity of a pane mail reaches (upstream's daemon-based
     /// `paneID` fallback): a split or scratch hidden since a Live relaunch, while its live session runs. The counts are
     /// read after the probe, as it can drop the mail of a live session that ended or was replaced (upstream's

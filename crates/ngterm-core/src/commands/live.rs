@@ -12,6 +12,7 @@
 //! - [`launch`]: a pane's launch disposition and the live seed, the leader cache behind a live pane's foreground, and
 //!   the launch reap;
 //! - [`live_reset`]: `live.reset`, its marker at quit and its consumption at the next launch.
+//! - [`listing`]: the listings that commands and timers wait for, off the main loop;
 //! - [`main_loop_host`]: the installed host, whose main-loop listings no stalled server holds past a restart's reply.
 //! - [`scratch`]: the server's scratch as a live session of its own, its seed and its end.
 
@@ -20,6 +21,7 @@ mod inventory;
 pub(crate) mod launch;
 mod lead;
 mod lead_saves;
+pub(crate) mod listing;
 mod live_reset;
 pub(crate) mod main_loop_host;
 mod scratch;
@@ -29,6 +31,7 @@ use std::collections::{HashMap, HashSet};
 use std::fmt;
 use std::path::PathBuf;
 use std::sync::Arc;
+use std::sync::atomic::AtomicBool;
 use std::time::Instant;
 
 use ngterm_host::SessionHost;
@@ -36,7 +39,7 @@ use ngterm_proto::command::LiveCmd;
 use ngterm_proto::{Command, ControlLiveEndpoint};
 use uuid::Uuid;
 
-pub(crate) use self::inventory::{control_inventory, dispatch, kill_arguments, pin_refusal};
+pub(crate) use self::inventory::{begin_kill, begin_prune, control_inventory, dispatch, kill_arguments, pin_refusal};
 #[cfg(test)]
 pub(crate) use self::lead::DAEMON_END_PROBE_TIMEOUT;
 pub use self::lead::LeadCover;
@@ -109,6 +112,10 @@ pub(crate) struct LiveRuntime {
     pub(crate) leads: LeadBook,
     /// The daemons' leader pids behind the live panes' foreground reads.
     pub(crate) leaders: RefCell<launch::LeaderCache>,
+    /// The listings that run off the main loop.
+    pub(crate) listings: Arc<listing::Listings>,
+    /// A refresh of `leaders` runs off the main loop.
+    leaders_refresh: Arc<AtomicBool>,
     walk_faults: RefCell<claims::WalkFaults>,
     /// The Live sessions reset confirmed this run, and the outcome the launch's consumption left.
     pub(crate) reset: live_reset::ResetState,
@@ -178,6 +185,7 @@ impl Core {
         self.live.host = Some(Arc::new(main_loop_host::MainLoopHost::new(
             install.host,
             Arc::clone(&self.live.restarting),
+            Arc::clone(&self.live.listings),
         )));
         self.live.endpoint = Some(install.endpoint);
         self.live.wrap = Some(install.wrap);
@@ -310,19 +318,10 @@ impl Core {
     }
 }
 
-/// The commands of the `live.*` group this build answers at once; `live.tree` starts through `deferred`, and
-/// `live.attach` comes with the viewer side of remote sessions.
+/// The commands of the `live.*` group this build routes here; `live.tree`, `live.prune` and `live.kill` start through
+/// `deferred`, and `live.attach` comes with the viewer side of remote sessions.
 pub(crate) fn answers(cmd: LiveCmd) -> bool {
-    matches!(
-        cmd,
-        LiveCmd::List
-            | LiveCmd::Prune
-            | LiveCmd::Kill
-            | LiveCmd::KillPane
-            | LiveCmd::Screen
-            | LiveCmd::Reset
-            | LiveCmd::Present
-    )
+    matches!(cmd, LiveCmd::List | LiveCmd::Screen | LiveCmd::Reset | LiveCmd::Present)
 }
 
 /// The refusal of a `live.*` command this build does not answer yet.

@@ -13,8 +13,9 @@ use ngterm_proto::{ControlResult, Request, Response};
 use uuid::Uuid;
 
 use super::live::PaneSource;
+use super::live::listing::after_listing;
 use super::surface::{POLL_INTERVAL, missing_split, no_scratch, not_realized};
-use super::{Outcome, args_of, parse_surface_pane, session_store, unknown_pane_id, with_id};
+use super::{Outcome, args_of, parse_surface_pane, session_store, session_store_ref, unknown_pane_id, with_id};
 use crate::Core;
 use crate::dispatch::Dispatched;
 use crate::error::ControlError;
@@ -36,8 +37,39 @@ struct TypeJob {
 }
 
 /// Starts `session.type`: answers at once unless the main pane has no terminal yet, or the server's scratch no live
-/// session yet.
+/// session yet. A pane with no terminal types through its live session when one runs, which a listing off the main loop
+/// tells.
 pub(crate) fn begin(core: &mut Core, request: &Request) -> Dispatched {
+    if source_lists(core, request) {
+        let request = request.clone();
+        return after_listing(core, move |core, _served| begin_listed(core, &request));
+    }
+    begin_listed(core, request)
+}
+
+/// Whether finding where `request` types reads the listing of the live sessions.
+fn source_lists(core: &Core, request: &Request) -> bool {
+    let args = args_of(request);
+    let (Ok(named), Ok((store, id))) = (
+        parse_surface_pane(args.pane.as_deref()),
+        session_store_ref(core, request.target.as_deref(), args.window.as_deref()),
+    ) else {
+        return false;
+    };
+    let Some(session) = store.session(id) else {
+        return false;
+    };
+    let pane = match session.pane_address(args.pane_id.as_deref(), named) {
+        PaneAddress::Pane(Some(StatusPane::Right)) if session.split_surface.is_present() => StatusPane::Right,
+        PaneAddress::Pane(None | Some(StatusPane::Left)) => StatusPane::Left,
+        _ => return false,
+    };
+    let trial = core.live.listings.trial();
+    let _ = source_of(core, id, pane);
+    trial.asked()
+}
+
+fn begin_listed(core: &mut Core, request: &Request) -> Dispatched {
     start(core, request).unwrap_or_else(|error| Dispatched::Done(Response::from(error)))
 }
 
@@ -160,20 +192,7 @@ fn type_into(
     text: &str,
     reset: StatusReset,
 ) -> Result<bool, ControlError> {
-    let source = {
-        let core: &Core = core;
-        let session = core.library().store_for_session(id).and_then(|store| store.session(id));
-        let surface = session
-            .and_then(|session| session.pane_slot(pane).get())
-            .filter(|surface| surface.is_realized());
-        match surface {
-            Some(surface) => Some(core.pane_source(surface, false)),
-            None => session
-                .and_then(|session| core.unshown_daemon(session, pane))
-                .map(PaneSource::Daemon),
-        }
-    };
-    let typed = match source {
+    let typed = match source_of(core, id, pane) {
         Some(PaneSource::Refused(reason)) => return Err(ControlError::rejected(reason)),
         Some(PaneSource::Daemon(name)) => {
             type_through_daemon(core, &name, text)?;
@@ -190,6 +209,18 @@ fn type_into(
         store.note_typed_input(id, pane, text, reset);
     }
     Ok(typed)
+}
+
+/// Where text for pane `pane` of session `id` goes; `None` when the pane has neither a terminal nor a live session.
+fn source_of(core: &Core, id: Uuid, pane: StatusPane) -> Option<PaneSource> {
+    let session = core
+        .library()
+        .store_for_session(id)
+        .and_then(|store| store.session(id))?;
+    match session.pane_slot(pane).get().filter(|surface| surface.is_realized()) {
+        Some(surface) => Some(core.pane_source(surface, false)),
+        None => core.unshown_daemon(session, pane).map(PaneSource::Daemon),
+    }
 }
 
 /// Types `text` into daemon `name`: the head at once, the final Return of a submitted line after
@@ -232,7 +263,19 @@ fn wait(job: TypeJob, attempt: u32) -> Dispatched {
 }
 
 fn probe(core: &mut Core, job: TypeJob, attempt: u32) -> Dispatched {
-    match try_type(core, &job) {
+    let trial = core.live.listings.trial();
+    let tried = try_type(core, &job);
+    if trial.asked() && tried.is_none() {
+        return after_listing(core, move |core, _served| {
+            let tried = try_type(core, &job);
+            settle_probe(tried, job, attempt)
+        });
+    }
+    settle_probe(tried, job, attempt)
+}
+
+fn settle_probe(tried: Option<Outcome>, job: TypeJob, attempt: u32) -> Dispatched {
+    match tried {
         Some(outcome) => Dispatched::done(outcome),
         None if attempt + 1 < ATTEMPTS => wait(job, attempt + 1),
         None => Dispatched::done(Err(not_realized())),

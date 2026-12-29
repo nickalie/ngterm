@@ -3929,6 +3929,30 @@ fn a_followers_poll_leaves_the_windows_alone_and_a_command_does_not() {
 }
 
 #[test]
+fn a_followers_poll_that_waits_for_a_listing_leaves_the_windows_alone_at_each_step() {
+    let (mut state, session, _presenter, _dir) = presented_state();
+    let store = state.core.library_mut().store_for_session_mut(session).unwrap();
+    let found = store.session_mut(session).unwrap();
+    let mailbox = format!("{session}:{}", found.pane_identity).to_uppercase();
+    found.surface.take();
+    let (main_loop, _held) = record(&mut state);
+    let mut poll = Request::new(Command::Msg(ngterm_proto::command::MsgCmd::Read));
+    poll.args = Some(serde_json::from_value(serde_json::json!({"identity": mailbox})).unwrap());
+
+    let reply = state.handle_request(&poll);
+    assert!(state.take_unchanged(), "the poll that waits");
+    let mut steps = main_loop.take();
+    assert_eq!(steps.len(), 1, "the poll waits for a listing");
+    while let Some((pause, step)) = steps.pop() {
+        std::thread::sleep(pause.unwrap_or_default());
+        step(&mut state);
+        assert!(state.take_unchanged(), "a step of the poll");
+        steps = main_loop.take();
+    }
+    assert!(!reply.settled().response.ok, "no live session runs for the pane");
+}
+
+#[test]
 fn a_remote_close_lands_the_detach_or_terminate_question_once() {
     use ngterm_core::sidebar_actions::SidebarAction;
     let mut library = WindowLibrary::seeded("/home/u");

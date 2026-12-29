@@ -44,6 +44,21 @@ impl Loop {
     }
 }
 
+/// What `wait` returns on its own thread while the main loop runs its steps, as a connection's thread waits for an
+/// answer.
+fn driven<T: Send + 'static>(
+    main_loop: &Loop,
+    state: &mut HeadlessState,
+    wait: impl FnOnce() -> T + Send + 'static,
+) -> T {
+    let waiting = std::thread::spawn(wait);
+    while !waiting.is_finished() {
+        main_loop.drain(state);
+        std::thread::sleep(Duration::from_millis(1));
+    }
+    waiting.join().unwrap()
+}
+
 fn fixture() -> (HeadlessState, Arc<Loop>, Uuid) {
     let library = WindowLibrary::seeded("/");
     let window = library.active_window_id().unwrap();
@@ -486,11 +501,12 @@ fn page_channels_answer_bridge_calls_and_park_on_disconnect() {
     client
         .write_all(&ngterm_core::remote::page_serve::encode(&frame).unwrap())
         .unwrap();
-    pump(&main_loop, &mut state);
-    let mut text = String::new();
-    BufReader::new(client.try_clone().unwrap())
-        .read_line(&mut text)
-        .unwrap();
+    let mut answers = BufReader::new(client.try_clone().unwrap());
+    let text = driven(&main_loop, &mut state, move || {
+        let mut text = String::new();
+        answers.read_line(&mut text).map(|_| text)
+    })
+    .unwrap();
     let frame = ngterm_core::remote::page_serve::decode(text.as_bytes()).unwrap();
     let ngterm_core::remote::page_serve::PageServeFrame::Reply { id, response } = frame else {
         panic!("{frame:?}");
@@ -795,6 +811,7 @@ fn a_held_question_is_checked_again_until_a_terminal_attaches() {
         Some(session),
         json!({"title": "Which one?", "pane": "left", "buttons": [{"id": "send", "label": "Send"}]}),
     ));
+    let asked = driven(&main_loop, &mut state, move || asked.settled());
     assert!(asked.response.ok, "{asked:?}");
     let id = asked.response.result.unwrap()["id"].as_str().unwrap().to_owned();
     let outcome = |state: &mut HeadlessState| {
@@ -1093,6 +1110,41 @@ fn a_followers_poll_leaves_the_terminals_to_the_next_task() {
         assert_eq!(state.terminals(), 1, "{:?}", poll.cmd);
         state.teardown();
     }
+}
+
+#[cfg(unix)]
+#[test]
+fn a_followers_poll_that_waits_for_a_listing_leaves_the_terminals_to_the_next_task() {
+    let (mut state, main_loop, session, _lines, _serial, _dir) = presented();
+    state.land();
+    main_loop.drain(&mut state);
+    let store = state.core.library_mut().store_for_session_mut(session).unwrap();
+    let found = store.session_mut(session).unwrap();
+    let mailbox = format!("{session}:{}", found.pane_identity).to_uppercase();
+    found.surface.take();
+    main_loop.tasks.lock().unwrap().clear();
+
+    let poll = request(
+        Command::Msg(ngterm_proto::command::MsgCmd::Read),
+        None,
+        json!({"identity": mailbox}),
+    );
+    let reply = state.handle_request(&poll);
+    assert!(state.unchanged, "the poll that waits");
+    state.land();
+    let deadline = Instant::now() + Duration::from_secs(10);
+    let mut steps = 0;
+    while !main_loop.tasks.lock().unwrap().is_empty() {
+        assert!(Instant::now() < deadline, "the poll gets no answer");
+        std::thread::sleep(Duration::from_millis(2));
+        main_loop.drain(&mut state);
+        assert!(state.unchanged, "a step of the poll");
+        state.land();
+        steps += 1;
+    }
+    assert!(steps > 0, "the poll waits for a listing");
+    assert!(!reply.settled().response.ok, "no live session runs for the pane");
+    state.teardown();
 }
 
 #[test]

@@ -12,9 +12,10 @@ use ngterm_proto::{Args, AskButton, AskChoice, Command, Response};
 use serde_json::{Value, json};
 use uuid::Uuid;
 
-use super::catalog_origin::origin;
+use super::catalog_origin::{land, origin, posting};
 use super::held_interactions::headless;
 use super::live::{Live, live_with};
+use super::live_listing::{record, stall};
 use super::remote::{Viewer, ask_result, frame, node, set_lead, subscribe_listing};
 use super::{UNKNOWN, args, failure, viewer, wire};
 use crate::held_questions::{HeldQuestions, LEASE, POLL_GRACE};
@@ -699,4 +700,29 @@ fn an_agent_question_needs_a_pane_the_terminal_style_and_a_clean_context() {
     });
     let opened = host.live.fixture.send(Command::Ask(AskCmd::Open), Some(&session), open);
     assert_eq!(opened, failure("only ask.agent takes a context"));
+}
+
+/// The sweep of a headless origin lists its live sessions each time while a question is held. A session server that
+/// stalls holds one listing, not the main loop, and what the listing tells comes back through the poster.
+#[test]
+fn a_sweep_waits_for_its_listing_off_the_main_loop() {
+    let mut host = Host::headless();
+    let (id, _) = host.hold();
+    let stall = stall(&mut host.live);
+    let posted = posting(&mut host.live);
+    host.sweep();
+    stall.started();
+    host.sweep();
+    assert_eq!(host.state(&id), "pending");
+    stall.answer(Ok(vec![record(host.live.left, 1, 7)]));
+    land(&mut host.live, &posted);
+    assert_eq!(host.state(&id), "pending", "only this host is attached");
+
+    host.sweep();
+    stall.started();
+    stall.answer(Ok(vec![record(host.live.left, 2, 7)]));
+    land(&mut host.live, &posted);
+    host.commit();
+    assert_eq!(host.row_question(), None, "a terminal is attached to the pane");
+    assert_eq!(stall.host.held_the_loop.load(std::sync::atomic::Ordering::Relaxed), 0);
 }

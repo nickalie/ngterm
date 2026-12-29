@@ -354,7 +354,7 @@ pub(crate) fn begin_tree(core: &mut Core, request: &Request) -> Dispatched {
         .and_then(|args| trimmed(args.host.as_deref()))
         .map(str::to_owned);
     let Some(host) = host else {
-        return Dispatched::done(local_tree(core));
+        return crate::commands::live::listing::after_listing(core, |core, _served| Dispatched::done(local_tree(core)));
     };
     match attach::start_listing_read(core, &host) {
         Ok(answer) => poll_tree(answer, host),
