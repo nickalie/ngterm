@@ -1529,7 +1529,8 @@ panes keep a PTY of their own, and an instance with live sessions off starts no 
   (`Message::ClearsScreen`). With an older server or origin, the pane clears only its own screen, as upstream does.
 - A reset of the terminal (`reset`) goes the same way, in the same message. The server resets its own terminal as Ghostty
   does (`fullReset`) and puts a RIS into the output, which does the same in each client. It does not wait for the end of a
-  sequence: after the RIS it sends the start of that sequence again. The program reads nothing for a reset, so a shell
+  sequence: after the RIS it sends the start of that sequence again. Only a sequence longer than 65 MiB, whose start the
+  server does not keep, delays the reset until its end. The program reads nothing for a reset, so a shell
   shows its prompt again only after the next key, and a full-screen program must paint again itself (often Ctrl+L). The
   row in the sidebar keeps its title and its directory. A progress report ends.
 - The update handoff: a launch that finds a server of another build than the staged one asks it to hand every

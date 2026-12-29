@@ -77,7 +77,8 @@
 //! program's output stands outside a sequence they could split. A client's clear of the screen
 //! ([`Pane::clear`]) waits for such a point too. It clears the server's terminal alone; at the next offset every
 //! client gets what that terminal still shows ([`super::snapshot::repaint`]), whatever its own showed. A client's reset
-//! waits for nothing: what the clients get ([`super::snapshot::reset`]) starts an unfinished sequence again.
+//! is done inside a sequence too: what the clients get ([`super::snapshot::reset`]) starts that sequence again. Only a
+//! sequence longer than [`super::snapshot::CONTINUATION_LIMIT`] makes it wait for the end.
 //!
 //! # The end
 //!
@@ -903,7 +904,8 @@ impl Pane {
     ///
     /// - [`Clear::Screen`] ([`vt::Terminal::clear_screen`]): at a prompt the program is asked to repaint it. While the
     ///   program's output stands inside a sequence, the clear waits for its end. Nothing on the alternate screen.
-    /// - [`Clear::Terminal`] ([`vt::Terminal::reset`]): at once, on either screen, and the program is told nothing.
+    /// - [`Clear::Terminal`] ([`vt::Terminal::reset`]): on either screen, and the program is told nothing. At once,
+    ///   also inside a sequence, but it waits for the end of one longer than [`snapshot::CONTINUATION_LIMIT`].
     #[must_use]
     pub fn clear(&self, id: ClientId, clear: Clear) -> bool {
         let mut state = self.core.lock();

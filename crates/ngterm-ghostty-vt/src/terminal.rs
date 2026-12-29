@@ -380,8 +380,8 @@ impl Terminal {
     }
 
     /// Full reset (RIS) from the embedder's side. Only the render-hold callback runs (when a hold was on): unlike a
-    /// program's RIS, this reports no [`Effects::reset`], progress removal or status clear, so the embedder reports the
-    /// cleared title, pwd, progress and status itself.
+    /// program's RIS, this reports no [`Effects::reset`], progress removal or status clear. The title and pwd become
+    /// empty in the terminal alone: as in Ghostty, the embedder does not report them.
     pub fn reset(&mut self) {
         // SAFETY: `self.raw` is live and `&mut self` serializes the call.
         unsafe { ffi::ghostty_terminal_reset(self.raw.ptr()) };
