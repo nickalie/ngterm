@@ -40,7 +40,12 @@ fn negotiation_is_immediate_and_requests_preserve_consent_without_the_native_ali
         .collect();
     assert_eq!(
         messages,
-        [Message::Hello, Message::ApcInput, Message::TextInput],
+        [
+            Message::Hello,
+            Message::ApcInput,
+            Message::TextInput,
+            Message::CompressedInput
+        ],
         "the Hello says which envelopes are read"
     );
     fx = Effects::default();
@@ -538,7 +543,13 @@ fn a_viewer_keeps_its_key_records_over_a_snapshot_until_its_end_says_otherwise()
     let mut relay = relay();
     relay.read_key_records(true);
     let (asks, silent) = (b"\x1b[?9001hprompt".as_slice(), b"prompt".as_slice());
-    let (hello, none) = (vec![Message::Hello, Message::ApcInput, Message::TextInput], Vec::new());
+    let hello = vec![
+        Message::Hello,
+        Message::ApcInput,
+        Message::TextInput,
+        Message::CompressedInput,
+    ];
+    let none = Vec::new();
     let (on, off) = (vec![Message::KeyRecords(true)], vec![Message::KeyRecords(false)]);
     for (connection, snapshot, word) in [
         ("the first one", asks, &on),

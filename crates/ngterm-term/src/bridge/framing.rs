@@ -20,6 +20,8 @@ enum Form {
     Apc,
     /// [`Message::TextInput`].
     Text,
+    /// [`Message::CompressedInput`].
+    Compressed,
 }
 
 #[derive(Debug, Default)]
@@ -59,6 +61,7 @@ impl Framing {
         let form = match message {
             Message::ApcInput => Form::Apc,
             Message::TextInput => Form::Text,
+            Message::CompressedInput => Form::Compressed,
             _ => return false,
         };
         self.origin = self.origin.max(form);
@@ -70,17 +73,21 @@ impl Framing {
         self.origin > Form::Osc || self.osc_input
     }
 
-    /// `envelope` as text where a console host is on the way, else as an APC, and as the OSC for an origin that reads
-    /// neither.
+    /// `envelope` as text where a console host is on the way, compressed if the origin reads that. Else as an APC, and
+    /// as the OSC for an origin that reads neither.
     pub(crate) fn framed(&self, envelope: &Envelope) -> Framed {
         // `whole` is the longest that a console host passes
         let (bytes, limit, whole) = match self.origin {
+            Form::Compressed if self.console => {
+                let bytes = envelope.encode_compressed(&TextChannel::new(&envelope.nonce));
+                return bytes.map_or(Framed::TooLong, Framed::Bytes);
+            }
             Form::Text if self.console => {
                 let bytes = envelope.encode_text(&TextChannel::new(&envelope.nonce));
                 // three bytes of the payload are two characters of three bytes
                 (bytes, body::LIMIT * 2, usize::MAX)
             }
-            Form::Text | Form::Apc => (envelope.encode_apc(), LIMIT, CONSOLE_APC_LIMIT),
+            Form::Compressed | Form::Text | Form::Apc => (envelope.encode_apc(), LIMIT, CONSOLE_APC_LIMIT),
             Form::Osc => (envelope.encode(), LIMIT, 0),
         };
         if bytes.len() > limit {

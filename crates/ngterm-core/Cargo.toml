@@ -13,6 +13,8 @@ ngterm-host.workspace = true
 bitflags.workspace = true
 # a page-serve channel's chunk bodies (remote/page_serve.rs), as Foundation encodes `Data`
 base64.workspace = true
+# a large envelope on the way through ssh in a Windows console (attach_bridge/compressed.rs)
+flate2.workspace = true
 # a page-serve channel's MIME types by extension (remote/page_serve.rs)
 mime_guess.workspace = true
 # the installed identity of a macOS app bundle (identity.rs)

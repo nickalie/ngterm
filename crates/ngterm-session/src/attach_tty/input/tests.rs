@@ -512,8 +512,8 @@ fn a_key_record_ends_a_bridge_envelope_that_lost_its_end() {
     }
 }
 
-/// A paste of a viewer that came whole, and the text frame that it came in.
-fn pasted(size: usize) -> (Token, Vec<u8>) {
+/// A paste of a viewer that came whole, and the text frames that it can come in: with the JSON, and compressed.
+fn pasted(size: usize) -> (Token, [Vec<u8>; 2]) {
     use ngterm_core::attach_bridge::{Message, VERSION};
     use ngterm_core::clipboard_wire::{ClipboardPaste, ClipboardRepresentation};
     let envelope = Envelope {
@@ -530,67 +530,101 @@ fn pasted(size: usize) -> (Token, Vec<u8>) {
             allow_unsafe: true,
         }),
     };
-    let frame = envelope.encode_text(&keys());
-    (Token::Answer(Answer::Bridge(envelope)), frame)
+    let frames = [
+        envelope.encode_text(&keys()),
+        envelope.encode_compressed(&keys()).unwrap(),
+    ];
+    (Token::Answer(Answer::Bridge(envelope)), frames)
 }
 
 #[test]
 fn an_envelope_as_text_is_read_whole_between_keys_wherever_it_is_cut() {
-    let (paste, frame) = pasted(20);
-    let whole = [b"x", frame.as_slice(), &sent(PRESS_A), b"y"].concat();
+    let (paste, frames) = pasted(20);
     let expected = [input(b"x"), paste, input(&[PRESS_A, b"y"].concat())];
-    for cut in 1..=frame.len() {
-        let mut parser = key_parser(true);
-        let mut tokens = parser.feed(&whole[..cut]);
-        assert_eq!(tokens, [input(b"x")], "cut at {cut}");
-        assert_eq!(parser.holding(), cut > 1, "cut at {cut}");
-        assert_eq!(parser.flush(true), [], "cut at {cut}");
-        tokens.extend(parser.feed(&whole[cut..]));
-        assert_eq!(tokens, expected, "cut at {cut}");
-        assert!(!parser.holding(), "cut at {cut}");
+    for frame in frames {
+        let whole = [b"x", frame.as_slice(), &sent(PRESS_A), b"y"].concat();
+        for cut in 1..=frame.len() {
+            let mut parser = key_parser(true);
+            let mut tokens = parser.feed(&whole[..cut]);
+            assert_eq!(tokens, [input(b"x")], "cut at {cut}");
+            assert_eq!(parser.holding(), cut > 1, "cut at {cut}");
+            assert_eq!(parser.flush(true), [], "cut at {cut}");
+            tokens.extend(parser.feed(&whole[cut..]));
+            assert_eq!(tokens, expected, "cut at {cut}");
+            assert!(!parser.holding(), "cut at {cut}");
+        }
     }
 }
 
 #[test]
-fn a_large_envelope_in_the_small_reads_of_a_console_is_one_paste() {
-    let (paste, frame) = pasted(200 * 1024);
-    let mut parser = key_parser(true);
-    let mut tokens = Vec::new();
-    for read in frame.chunks(64) {
-        tokens.extend(parser.feed(read));
-        assert!(parser.held.len() < 3, "{} bytes held", parser.held.len());
+fn a_large_envelope_in_the_reads_of_a_console_is_one_paste() {
+    let (paste, frames) = pasted(200 * 1024);
+    for frame in frames {
+        for sizes in [&[64][..], &[1, 700, 13, 4096, 2, 255]] {
+            let mut parser = key_parser(true);
+            let mut tokens = Vec::new();
+            let mut rest = frame.as_slice();
+            for size in sizes.iter().cycle() {
+                let (read, after) = rest.split_at(rest.len().min(*size));
+                tokens.extend(parser.feed(read));
+                assert!(parser.held.len() < 3, "{} bytes held", parser.held.len());
+                rest = after;
+                if rest.is_empty() {
+                    break;
+                }
+            }
+            assert!(tokens == [paste.clone()], "{} tokens", tokens.len());
+        }
     }
-    assert!(tokens == [paste], "{} tokens", tokens.len());
 }
 
 #[test]
 fn an_envelope_that_never_ends_blocks_no_input_and_none_of_it_is_typed() {
-    let (paste, frame) = pasted(20);
-    let cut = &frame[..frame.len() - 10];
-    for (typed, expected) in [
-        (b"ls\r".as_slice(), input(b"ls\r")),
-        (b"\x1b[A", input(b"\x1b[A")),
-        ("\u{E9}".as_bytes(), input("\u{E9}".as_bytes())),
-        (&sent(PRESS_A), input(PRESS_A)),
-        (b"\x1c", Token::Detach),
-        (&frame, paste),
-    ] {
+    let (paste, frames) = pasted(20);
+    for frame in frames {
+        let cut = &frame[..frame.len() - 10];
+        for (typed, expected) in [
+            (b"ls\r".as_slice(), input(b"ls\r")),
+            (b"\x1b[A", input(b"\x1b[A")),
+            ("\u{E9}".as_bytes(), input("\u{E9}".as_bytes())),
+            (&sent(PRESS_A), input(PRESS_A)),
+            (b"\x1c", Token::Detach),
+            (&frame, paste.clone()),
+        ] {
+            let mut parser = key_parser(true);
+            assert_eq!(parser.feed(cut), []);
+            assert_eq!(parser.feed(typed), [expected]);
+            assert!(!parser.holding());
+        }
+    }
+}
+
+#[test]
+fn a_damaged_compressed_envelope_is_dropped_and_the_next_keys_are_typed() {
+    let (_, [_, frame]) = pasted(2000);
+    // from the end of the header of zlib to the last bits of the data, where some bits say nothing
+    let characters = 12..frame.len() / 3 - 7;
+    assert!(characters.len() > 100);
+    for at in characters {
+        let mut damaged = frame.clone();
+        damaged[at * 3 + 2] ^= 0x10;
         let mut parser = key_parser(true);
-        assert_eq!(parser.feed(cut), []);
-        assert_eq!(parser.feed(typed), [expected]);
-        assert!(!parser.holding());
+        let tokens = parser.feed(&[&damaged, b"ls\r".as_slice()].concat());
+        assert_eq!(tokens, [input(b"ls\r")], "character {at}");
     }
 }
 
 #[test]
 fn an_envelope_as_text_of_another_connection_is_text() {
-    let (_, frame) = pasted(20);
-    let mut other = InputParser::new(true);
-    other.read_text_frames(Some(TextChannel::new("another")));
-    let mut plain = InputParser::new(true);
-    for parser in [&mut other, &mut plain] {
-        assert_eq!(parser.feed(&frame), [input(&frame)]);
+    let (_, frames) = pasted(20);
+    for frame in frames {
+        let mut other = InputParser::new(true);
+        other.read_text_frames(Some(TextChannel::new("another")));
+        let mut plain = InputParser::new(true);
+        for parser in [&mut other, &mut plain] {
+            assert_eq!(parser.feed(&frame), [input(&frame)]);
+        }
+        let bracketed = [b"\x1b[200~", frame.as_slice(), b"\x1b[201~"].concat();
+        assert_eq!(other.feed(&bracketed), [input(&bracketed)]);
     }
-    let bracketed = [b"\x1b[200~", frame.as_slice(), b"\x1b[201~"].concat();
-    assert_eq!(other.feed(&bracketed), [input(&bracketed)]);
 }

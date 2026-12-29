@@ -1130,25 +1130,32 @@ fn keys_after(announced: &[ngterm_core::attach_bridge::Message]) -> (Vec<u8>, St
 
 #[test]
 fn a_phones_large_paste_goes_to_a_windows_origin_as_text_or_is_refused() {
-    use ngterm_core::attach_bridge::text::{Scan, TextChannel, body};
+    use ngterm_core::attach_bridge::text::{Payload, Scan, TextChannel, body};
     use ngterm_core::attach_bridge::{Envelope, Message};
     let text = "line \u{1F600}\n".repeat(1000);
     let paste = |outcome| {
         let text = text.clone();
         move |pane: &crate::api::Pane| assert_eq!(pane.paste(text, true), outcome)
     };
-    let (sent, nonce) = typed_at_a_windows_origin(&[Message::TextInput], paste(Ok(crate::PaneSendOutcome::Written)));
-    let Scan::Envelope(start) = TextChannel::new(&nonce).scan(&sent) else {
-        panic!("no envelope in {} bytes", sent.len())
-    };
-    let body::Progress::End(length, Some(json)) = body::Body::default().read(&sent[start..]) else {
-        panic!("no end")
-    };
-    assert_eq!(start + length, sent.len());
-    let Some(Message::Paste(paste_of)) = Envelope::of_json(&json).map(|envelope| envelope.message) else {
-        panic!("no paste")
-    };
-    assert_eq!(paste_of.contents[0].data, text.as_bytes());
+    for (announced, expected) in [
+        (&[Message::TextInput][..], Payload::Json),
+        (&[Message::TextInput, Message::CompressedInput], Payload::Compressed),
+    ] {
+        let (sent, nonce) = typed_at_a_windows_origin(announced, paste(Ok(crate::PaneSendOutcome::Written)));
+        let Scan::Envelope(form, start) = TextChannel::new(&nonce).scan(&sent) else {
+            panic!("no envelope in {} bytes", sent.len())
+        };
+        assert_eq!(form, expected);
+        let body::Progress::End(length, Some(payload)) = body::Body::default().read(&sent[start..]) else {
+            panic!("no end")
+        };
+        assert_eq!(start + length, sent.len());
+        let envelope = Envelope::of_payload(form, &payload).map(|envelope| envelope.message);
+        let Some(Message::Paste(paste_of)) = envelope else {
+            panic!("no paste")
+        };
+        assert_eq!(paste_of.contents[0].data, text.as_bytes());
+    }
 
     let reason = ngterm_term::PaneError::OlderOrigin.to_string();
     let (sent, _) = typed_at_a_windows_origin(&[], paste(Err(PaneInputError::Refused { reason })));

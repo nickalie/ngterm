@@ -8,7 +8,7 @@ fn channel() -> TextChannel {
 /// The frame of `payload` after its start.
 fn body_of(payload: &[u8]) -> Vec<u8> {
     let frame = channel().envelope(payload);
-    let Scan::Envelope(start) = channel().scan(&frame) else {
+    let Scan::Envelope(_, start) = channel().scan(&frame) else {
         panic!("no start of an envelope")
     };
     frame[start..].to_vec()
