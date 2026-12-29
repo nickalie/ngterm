@@ -1,6 +1,9 @@
 """The text of a pane as a screen reader reads it (Ghostty's `src/a11y/text.zig` at the libghostty-vt pin): one line for
 each row, with no blanks after the last character, the caret at the character under the cursor, and the selected text.
 
+A reader gets only what the window shows: no row above the viewport, no other screen of the program, no other session,
+and no key that the program does not print.
+
 The read goes through the platform's accessibility API: AT-SPI's Text interface on Linux, UI Automation's text pattern
 on Windows."""
 
@@ -25,6 +28,35 @@ def _platform():
         pytest.skip("the ax driver reads no caret; upstream's Ghostty has a different text on macOS")
 
 
+@pytest.fixture
+def program(ctl, ui):
+    """A selected session that runs the recording program."""
+    recording = RecordingProgram(ctl, ui)
+    recording.sid = assert_ok(ctl.request("session.new", command=recording.command))["id"]
+    try:
+        ctl.wait_mounted(recording.sid, "left")
+        yield recording
+    finally:
+        ctl.request("session.close", recording.sid)
+
+
+def _show_with_cursor(program, content):
+    program.show(content)
+    # ConPTY passes on no move of a hidden cursor
+    program.write("\x1b[?25h")
+
+
+def _wait_read(ui, what, check):
+    """Until `check` holds for the text that a reader gets."""
+
+    def read():
+        text = ui.terminal_text()
+        assert check(text), f"{what}: {text}"
+        return text
+
+    return wait_until(read, ui.timeout)
+
+
 @pytest.mark.covers("session.new", "behavior:pane.mouse-selection")
 def test_a_screen_reader_reads_the_rows_the_caret_and_the_selection_of_a_pane(ctl, ui):
     program = RecordingProgram(ctl, ui)
@@ -40,7 +72,7 @@ def test_a_screen_reader_reads_the_rows_the_caret_and_the_selection_of_a_pane(ct
 
     try:
         ctl.wait_mounted(sid, "left")
-        program.show(f"{at(COL, ROW)}{LINE}{at(COL, ROW + 1)}{NEXT_LINE}")
+        _show_with_cursor(program, f"{at(COL, ROW)}{LINE}{at(COL, ROW + 1)}{NEXT_LINE}")
         shown = [" " * COL + LINE, " " * COL + NEXT_LINE]
         text = wait_read(lambda text: text.lines[ROW : ROW + 2] == shown, "the printed rows")
         assert (text.lines[0], text.lines[3:ROW]) == ("", [""] * (ROW - 3)), "a blank row is a line"
@@ -61,3 +93,93 @@ def test_a_screen_reader_reads_the_rows_the_caret_and_the_selection_of_a_pane(ct
         wait_read(lambda text: text.lines[ROW + 1] == f"{shown[1]} -la", "new output")
     finally:
         ctl.request("session.close", sid)
+
+
+@pytest.mark.covers("behavior:pane.mouse-selection")
+def test_a_screen_reader_hears_the_end_of_the_selection_that_moves(ui, program):
+    """A drag that goes back and forth over the point where it started, with the button down."""
+    words = "alpha beta-gamma delta"
+    start, first = COL + words.index("gamma"), COL + words.index("beta")
+    program.show(f"{at(COL, ROW)}{words}")
+    step = program.cell_size[0]
+
+    def reads(selected, moved):
+        # UI Automation does not say which end of a selection moves
+        caret = None if sys.platform == "win32" else (ROW, moved)
+        return _wait_read(ui, f"{selected!r}, moved at {moved}",
+                          lambda text: text.selected == selected and caret in (None, text.caret))
+
+    program.drag((start, ROW), (start + 4, ROW))
+    reads("gamma", start + 5)
+    # from the right edge of the cell before `gamma` to the left edge of `beta`
+    ui.drag_by(ui.window(), -(start - 1 - first + 0.8) * step, 0, offset=program.offset(start - 1, ROW, 0.9), steps=8,
+               duration=0.3)
+    reads("beta-", first)
+    program.write(f"{at(0, ROW + 2)}more output")
+    text = _wait_read(ui, "new output", lambda text: text.lines[ROW + 2] == "more output")
+    assert text.selected == "beta-"
+    reads("beta-", first)
+
+
+@pytest.mark.covers("session.type", "behavior:pane.wheel-scroll")
+def test_a_screen_reader_reads_the_rows_on_the_screen_alone(ui, program):
+    _show_with_cursor(program, "")
+    count = 200
+    rows = [f"row-{index:03}" for index in range(count)]
+    program.write("\x1b[H\x1b[2J\x1b[3J" + "\r\n".join(rows))
+    bottom = _wait_read(ui, "the last rows", lambda text: text.lines[-1] == rows[-1])
+    height = len(bottom.lines)
+    assert bottom.lines == rows[-height:]
+    assert bottom.caret == (height - 1, len(rows[-1]))
+
+    ui.scroll(ui.window(), -5)
+    above = _wait_read(ui, "rows of the history", lambda text: text.lines[-1] != rows[-1]).lines
+    top = rows.index(above[0])
+    assert above == rows[top : top + height], "the viewport is a run of the rows"
+
+    program.write(f"\x1b[?1049h\x1b[2J{at(0, 1)}the other screen{at(3, 1)}")
+    text = _wait_read(ui, "the other screen", lambda text: text.lines[1] == "the other screen")
+    assert not any(line for index, line in enumerate(text.lines) if index != 1), "a row of the first screen"
+    assert text.caret == (1, 3)
+    program.write("\x1b[?1049l")
+    _wait_read(ui, "the first screen again", lambda text: text.lines == above)
+    ui.scroll(ui.window(), 60)
+    _wait_read(ui, "the last rows again", lambda text: (text.lines, text.caret) == (bottom.lines, bottom.caret))
+
+
+@pytest.mark.covers("session.new", "session.select")
+def test_a_screen_reader_gets_no_text_of_a_session_that_is_not_shown(ctl, ui, program):
+    program.show(f"{at(COL, ROW)}of the first session")
+    _wait_read(ui, "the first session", lambda text: text.lines[ROW].strip() == "of the first session")
+    second = RecordingProgram(ctl, ui)
+    sid = assert_ok(ctl.request("session.new", command=second.command))["id"]
+    try:
+        ctl.wait_mounted(sid, "left")
+        second.show(f"{at(COL, ROW + 2)}of the second session")
+        text = _wait_read(ui, "the second session", lambda text: text.lines[ROW + 2].strip() == "of the second session")
+        assert "first" not in "\n".join(text.lines)
+        program.write(f"{at(COL, ROW + 1)}more of the first session")
+        ctl.wait_text(program.sid, "more of the first session")
+        second.write(f"{at(COL, ROW + 3)}and more")
+        text = _wait_read(ui, "new output", lambda text: text.lines[ROW + 3].strip() == "and more")
+        assert "first" not in "\n".join(text.lines)
+        assert_ok(ctl.request("session.select", program.sid))
+        text = _wait_read(ui, "the first session again",
+                          lambda text: text.lines[ROW + 1].strip() == "more of the first session")
+        assert "second" not in "\n".join(text.lines)
+    finally:
+        ctl.request("session.close", sid)
+
+
+@pytest.mark.covers("behavior:pane.typing")
+def test_a_screen_reader_gets_no_key_that_the_program_does_not_print(ui, program):
+    prompt = "Password:"
+    _show_with_cursor(program, f"{at(COL, ROW)}{prompt}")
+    program.write(at(COL + len(prompt), ROW))
+    before = _wait_read(ui, "the prompt", lambda text: text.caret == (ROW, COL + len(prompt)))
+    ui.press(*"hunter")
+    program.wait_received(b"hunter")
+    program.write(f"{at(COL, ROW + 1)}checked{at(COL + len(prompt), ROW)}")
+    after = _wait_read(ui, "the answer", lambda text: text.lines[ROW + 1].strip() == "checked")
+    assert after.lines[: ROW + 1] == before.lines[: ROW + 1]
+    assert "hunter" not in "\n".join(after.lines)
