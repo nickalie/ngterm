@@ -31,8 +31,14 @@ impl Shell {
     }
 
     fn write(&mut self, stream: &str) {
-        assert_eq!(self.tracker.scan(stream.as_bytes()), None);
-        self.terminal.vt_write(stream.as_bytes());
+        let mut bytes = stream.as_bytes();
+        while let Some(end) = self.tracker.scan(bytes) {
+            self.terminal.vt_write(&bytes[..end]);
+            self.tracker
+                .settle(self.terminal.alternate_screen(), self.terminal.cursor().0);
+            bytes = &bytes[end..];
+        }
+        self.terminal.vt_write(bytes);
     }
 
     /// Put the cursor on a cell of the window.
