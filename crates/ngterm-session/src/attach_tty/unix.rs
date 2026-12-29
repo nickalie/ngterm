@@ -192,6 +192,7 @@ pub(super) fn size() -> Option<TtySize> {
 
 pub(super) fn start_threads<E: From<TtyEvent> + Send + 'static>(
     raw: Option<&RawMode>,
+    _key_records: bool,
     events: &Sender<E>,
 ) -> io::Result<()> {
     let input = events.clone();

@@ -21,6 +21,8 @@
 //! `NGTERM_TEST_LIVE_LAUNCHES` sets how many fresh live launches must all paint their prompt (default 50, 10 on
 //! Windows, whose PowerShell takes a second to start, then as many again in parallel).
 
+#[cfg(windows)]
+mod key_log;
 mod session_bin;
 #[expect(dead_code, reason = "the file helpers serve the other test files")]
 mod support;
@@ -1090,6 +1092,10 @@ fn osc_inputs() -> Vec<bool> {
 /// A viewer pane of a fresh session of `live`'s namespace, attached through the bridge by `executable`, its input
 /// carrying an OSC or not (`osc_input`), its prompt painted.
 fn viewer(live: &Live, executable: &Path, osc_input: bool) -> TestResult<Pane> {
+    viewer_with(live, executable, |config| config.bridge_osc_input = osc_input)
+}
+
+fn viewer_with(live: &Live, executable: &Path, configure: impl FnOnce(&mut PaneConfig)) -> TestResult<Pane> {
     let lead = LeadAttachment::new(true);
     let configuration = live.configuration_with(Some(lead.clone()))?;
     let attach = live_attach(&configuration, None, None, &[] as &[&str]);
@@ -1110,7 +1116,7 @@ fn viewer(live: &Live, executable: &Path, osc_input: bool) -> TestResult<Pane> {
     );
     let mut config = PaneConfig::new(SIZE);
     config.attach_bridge = Some(lead.nonce);
-    config.bridge_osc_input = osc_input;
+    configure(&mut config);
     let pane = Pane::spawn(&command, &config)?;
     wait_frame(&pane, prompt_painted);
     Ok(pane)
@@ -1143,6 +1149,86 @@ fn paste_reaches_the_origins_program(osc_input: bool) -> TestResult {
 fn a_paste_into_a_viewer_pane_reaches_the_origins_program() -> TestResult {
     for osc_input in osc_inputs() {
         paste_reaches_the_origins_program(osc_input)?;
+    }
+    Ok(())
+}
+
+/// A key's press and release: as a viewer on Windows has it with `native`, or from any other viewer.
+#[cfg(windows)]
+fn press_and_release(
+    pane: &Pane,
+    input: &ngterm_term::KeyInput<'_>,
+    native: Option<ngterm_term::Win32Key>,
+) -> TestResult {
+    use ngterm_core::ghostty_config::binds::KeyAction;
+    for action in [KeyAction::Press, KeyAction::Release] {
+        pane.key(&ngterm_term::KeyInput {
+            action,
+            win32: native,
+            ..*input
+        })?;
+    }
+    Ok(())
+}
+
+/// The keys of a viewer pass its console host, the attach client and the session's console host.
+#[cfg(windows)]
+#[test]
+fn a_program_on_a_windows_origin_gets_the_keys_of_a_viewer_with_their_modifiers_and_releases() -> TestResult {
+    use ngterm_core::ghostty_config::binds::{Mods, PhysicalKey};
+    use ngterm_term::KeyInput;
+    let (executable, older) = {
+        let live = Live::new()?;
+        origin_executable(&live)
+    };
+    if older {
+        return Ok(());
+    }
+    for native_keys in [false, true] {
+        let live = Live::new()?;
+        let pane = viewer_with(&live, &executable, |config| config.native_win32_keys = native_keys)?;
+        let log = live.home.path().join("keys");
+        let program = std::env::current_exe()?;
+        pane.write(
+            format!(
+                "$env:{}='{}'; $env:{}='0'; & '{}' --ignored --exact {} --nocapture\r",
+                key_log::LOG,
+                log.display(),
+                key_log::MODE,
+                program.display(),
+                key_log::PROBE
+            )
+            .as_bytes(),
+        )?;
+        let got = || key_log::lines(&log).join("\n");
+        key_log::wait("the probe", got, |log| log.starts_with("ready"));
+        let native = |virtual_key, scan_code, character| {
+            native_keys.then_some(ngterm_term::Win32Key {
+                virtual_key,
+                scan_code,
+                extended: false,
+                character: Some(character),
+            })
+        };
+        let key = |name: &str, mods, text| {
+            KeyInput::press(PhysicalKey::new(name).unwrap_or(PhysicalKey::UNIDENTIFIED), mods, text)
+        };
+        press_and_release(&pane, &key("escape", Mods::empty(), ""), native(27, 1, 27))?;
+        press_and_release(&pane, &key("tab", Mods::SHIFT, ""), native(9, 15, 9))?;
+        pane.write(b"x")?;
+        press_and_release(&pane, &key("key_c", Mods::CTRL, "c"), native(67, 46, 3))?;
+        let typed = [
+            "1 27 27 0",
+            "0 27 27 0",
+            "1 9 9 16",
+            "0 9 9 16",
+            "1 88 120 0",
+            "0 88 120 0",
+            "1 67 3 8",
+            "0 67 3 8",
+        ];
+        let expected = typed.join("\n");
+        key_log::wait(&format!("native {native_keys}"), got, |log| log.ends_with(&expected));
     }
     Ok(())
 }

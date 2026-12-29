@@ -447,9 +447,14 @@ impl WindowsWindowInner {
             return Some(1);
         };
 
+        let is_key = matches!(input, PlatformInput::KeyDown(_));
         let native = crate::native_key::NativeScope::enter(crate::native_key::native_input(&input, wparam, lparam));
         let handled = !func(input).propagate;
         drop(native);
+        if handled && is_key {
+            // no TranslateMessage follows, which would take the accent of a pending dead key
+            crate::native_key::drop_pending_accent();
+        }
 
         self.state.callbacks.input.set(Some(func));
 

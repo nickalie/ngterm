@@ -1237,13 +1237,109 @@ its Linux starting directory; otherwise WSL translates the Windows launch direct
 one-shot commands or management options (for example CMD `/C` or WSL `--shutdown`) open ordinary sessions,
 as the menu/settings indicate, rather than silently dropping their options.
 
-A Windows pane sends each key in its legacy encoding, also when its program pushes the Kitty keyboard flags or
-`modifyOtherKeys` (Claude Code pushes the flags). ConPTY turns the input into console key events and drops the `CSI u`
-and `CSI 27` keys that it cannot parse, so Escape, Shift+Tab, Ctrl+C and Alt+<key> would not reach the program
-(`PaneConfig::legacy_keys`). The pane still reports the pushed flags to a program that queries them. A viewer's pane
-of a session on a Windows origin (a desktop on any OS, Android, iOS) does the same, as the origin's OpenSSH server
-runs the attach in a ConPTY too (`ngterm_core::remote::origin::needs_legacy_keys`). A desktop viewer's overlay that
-runs a job of a Windows origin (a replica overlay) does the same, for the same reason.
+A local Windows pane sends its keys as win32-input-mode records while the console host asks for them (mode 9001): `CSI
+Vk ; Sc ; Uc ; Kd ; Cs ; Rc _` for each press, repeat and release (`PaneConfig::win32_input`). A program that reads key
+records (PowerShell, cmd, Far) gets the key itself, with its modifiers and its release. The virtual key, the scan code
+and the character are those of the Windows message, so each keyboard layout gives its own keys, and AltGr is the right
+Alt.
+
+This is a choice of ngterm, and Windows Terminal does the same. Ghostty's app does not turn records on, and libghostty's
+header says why: mode 9001 does not show if the program reads virtual terminal input. The console host sets the mode for
+each program, and ngterm cannot read the console flags of the program. For a program that reads virtual terminal input,
+the console host turns each record back into bytes. Where those bytes lose a key that the legacy bytes give, the key
+keeps its legacy bytes (`stays_legacy` in `crates/ngterm-term/src/input.rs`):
+
+| key | legacy bytes | bytes from the record |
+|---|---|---|
+| Shift, Ctrl or Ctrl+Alt with Enter, Shift+Alt+Enter | `CSI 27;2;13~` for Shift | CR or LF, or nothing with Ctrl+Alt |
+| Ctrl or Shift+Alt with Tab | `CSI 27;5;9~` for Ctrl | Tab |
+| Shift, Ctrl or Alt with Esc | `CSI 27;2;27~` for Shift, `ESC ESC` for Alt | Esc for Shift, else nothing |
+| Ctrl+Shift+letter, Ctrl+I, Ctrl+M | `CSI 97;6u` for Ctrl+Shift+A | the byte of Ctrl+letter |
+| Ctrl with `[ - = ; ' , .` or a backquote, Ctrl+Shift with most digits and symbols | `CSI 45;5u` for Ctrl+- | another control character, or nothing |
+| Ctrl+Alt with Space, a digit or a symbol | `ESC 1` for Ctrl+Alt+1 | nothing |
+| Ctrl+0 | `0` | `0x10` |
+| Ctrl with a key of the keypad | the character of the key | a control character, or nothing |
+| Alt with a digit of the keypad, the keypad's 5 without Num Lock | the digit | nothing |
+| F3 with Shift, Ctrl or Alt | `CSI 13;5~` for Ctrl | `CSI 1;5R`, the form of a cursor position report |
+| F13 to F24, Menu | `CSI 25~` for F13 | nothing |
+| Pause | nothing | `0x1A`, which is Ctrl+Z |
+| Ctrl+Pause (Break) | nothing | nothing in the vim of MSYS2, not measured for another program |
+
+The cost is that a program that reads key records gets these keys as before: most of them not at all. Three groups are
+different and go as records, because their legacy bytes are the wrong key: AltGr (the legacy bytes of AltGr+Q, `@` on a
+German keyboard, are a NUL), the keypad's arrows and editing keys without Num Lock (the legacy bytes are the digits),
+and Alt with an operator or the Enter of the keypad (the legacy bytes have no Alt). Ctrl+Pause sends nothing from a
+local pane, so it does not interrupt a console program. Ctrl+C does.
+
+Measured on Windows Server 2025 (10.0.26100), US layout: each key with each set of Shift, Ctrl and Alt for a native
+program, and the common keys for a raw terminal and vim, both in MSYS2 and in WSL 1. All other keys give the same bytes
+from records as from the legacy encoding: Esc, Shift+Tab, Ctrl+letter, Alt+letter, the arrows, the editing keys and F1
+to F12, the arrows also in the application cursor key mode.
+
+- A modifier key alone (Ctrl, Shift, Alt) sends no record: GPUI reports it as a change of the modifiers, without the
+  key.
+- Text without a key of its own stays plain text: `session type`, a paste, a `text:` or `esc:` binding, and the text of
+  an input method.
+- The release of a key goes only after its last press went as a record (`Pane::holds_key`). A key that a binding took
+  sends nothing, so it keeps the selection and the scroll position. A key held while the pane loses the keyboard sends
+  no release. The release of a key that waits in a half-typed sequence waits behind its press. If the program already
+  has the press, the release goes at once, and an autorepeat of the key that waits is dropped.
+- Ghostty's `reset` action keeps mode 9001 and the focus reports (mode 1004), because the console host does not see the
+  reset and asks only at its start.
+- A key that the app takes ends a pending dead key. GPUI does not give such a key to `TranslateMessage`, which ends it
+  for the other keys (`drop_pending_accent` in `vendor/gpui-pre-windows/src/native_key.rs`). A key that types text gives
+  the accent with it. A key that types none (Enter, Tab, Esc) discards the accent, as on macOS.
+- After the first record, the console host holds a bare Esc, or an Alt+[ in its legacy bytes, at the end of a write. The
+  PTY writer sends such input as key records from then on (`free_held_keys` in
+  `crates/ngterm-pty/src/windows/actor.rs`).
+- A console host that does not set mode 9001 gets the legacy bytes for all keys.
+
+The legacy encoding also applies when the program pushes the Kitty keyboard flags or `modifyOtherKeys` (Claude Code
+pushes the flags). ConPTY turns the input into console key events, and a program that reads them never gets the `CSI u`
+and `CSI 27` keys, so Escape, Shift+Tab, Ctrl+C and Alt+<key> would not reach it (`PaneConfig::legacy_keys`). The pane
+still reports the pushed flags to a program that queries them. A viewer's pane of a session on a Windows origin does the
+same (`ngterm_core::remote::origin::needs_legacy_keys`), as the origin's OpenSSH server runs the attach in a ConPTY too.
+
+A viewer on any OS (a desktop, Android, iOS) sends its keys as key records to a Windows origin, so a program there gets
+each key with its modifiers and its release. Two console hosts are on the way: the one of sshd, in front of the attach
+client (`ngtermctl live attach-bridge`), and the one of the session, in front of the program. A Windows desktop has a
+third one, in front of its ssh.
+
+- The console host of the session sets mode 9001. The attach client keeps this mode from the outer terminal
+  (`attach_tty/filter.rs`), and tells the viewer over the bridge, after its Hello (`Message::KeyRecords`). Only a client
+  on Windows does this. The snapshot of a session that already runs has the mode, so a viewer that attaches later knows
+  it too, at the end of the snapshot. Over a reattach, the viewer keeps the last answer until the new snapshot ended.
+- The viewer then sends each key as a frame of text (`ngterm_core::attach_bridge::{text, keys}`). The attach client gives
+  the session the win32-input-mode sequence of the key (`attach_tty/input.rs`). An older viewer drops the message, an
+  older origin never sends it, and `ngtermctl live attach` in another terminal has no bridge. All of them keep the legacy
+  bytes.
+- The rules of the local keys above stay: the keys that keep their legacy bytes, and a release only after a press that
+  went as a record.
+- A viewer on macOS, Linux or a phone has no Windows key code. The encoder derives the record from the position of the
+  key and its text (`PaneConfig::native_win32_keys` is false). Alt (Option on an Apple device, AltGr on an Android
+  keyboard) is AltGr in a record only if it made the character of the key: the right Alt with the left Ctrl, as Windows
+  reports it. With each other key it is Alt. A key with Super (Command) keeps its legacy bytes, because a record cannot
+  carry Super.
+- The job of a replica overlay gets the legacy bytes: ssh runs it without the attach client, so nothing reads a frame.
+
+Measured on Windows Server 2025 (10.0.26100) with a pseudoconsole alone, with ssh in a console (a Windows desktop) and
+with piped ssh (a Unix desktop or a phone). The three gave the same results, but 240 KB took 41 s through ssh in a console
+and 0.5 s through the other two:
+
+| Way | Result |
+|---|---|
+| A plain record, the client reads VT input | The client gets only the character of the press. After it, the console host holds a bare Esc |
+| The client sets mode 9001 on its own console | Records pass, but each other character is a record of 17 bytes or more: a paste of 156 KB is 5.5 million characters |
+| The client makes records from console events | Records pass, but the answers of the terminal, the envelopes, the paste marks and `CSI u` keys are lost |
+| An APC, a `CSI ?` or a `CSI >` sequence | Passes, unless a read of the console host cuts it |
+| Text of noncharacters | Passes complete at each cut, and in a burst of 240 KB |
+
+The console host reads 4096 bytes at a time (2048 behind piped ssh). If a read ends in an escape sequence, it drops the
+first part and gives the client the rest as text. So a frame is plain text: a start mark, the tag of the connection, the
+kind, the payload and an end mark, all Unicode noncharacters (`U+FDD0` to `U+FDE1`). The tag comes from the nonce of the
+bridge, so noncharacters in the user's own text stay text. The client collects a frame that comes in parts, up to the
+limit of its kind, and drops a frame that breaks off. The console host gives a noncharacter on the release of Alt, as it
+does for each character that no key types, and the client reads it there (`attach_tty/windows.rs`).
 
 A Windows desktop's remote pane runs `ngtermctl viewer-run` and ssh in a ConPTY. ConPTY drops every OSC from its
 input, the attach bridge's OSC 777 envelopes too, but passes an APC. The origin's attach client reads an envelope
@@ -1703,7 +1799,7 @@ per host: a `live tree` in the POSIX form refused by a Windows shell, then a she
 say the same to an attach. `ngtermctl` must be on the PATH of that account's ssh logins: the MSI adds it, and a staged
 `ngterm-headless` adds its own folder to the user's PATH (not with a private `NGTERM_STATE_DIR`). A full-screen program
 reaches a viewer through the origin's ConPTY, which re-renders what it draws, as on any ssh login there. The keys go
-through that ConPTY too, so the viewer sends them in their legacy encodings, as a local Windows pane does.
+through that ConPTY too, as key records in frames of text (`PaneConfig::win32_input`).
 
 ### An agterm origin
 

@@ -1,7 +1,7 @@
 //! The private attach bridge, enabled only on designated viewer panes.
 use crate::pane::{OpenRequest, Pane, Worker};
 use crate::{ClipboardAnswer, ClipboardLocation, ClipboardReadRequest, PaneEvent, ReadScope};
-use ngterm_core::attach_bridge::{Envelope, Message, VERSION};
+use ngterm_core::attach_bridge::{Envelope, Message, VERSION, text::TextChannel};
 use ngterm_core::clipboard_wire as wire;
 use ngterm_core::live::lead::LeadNotice;
 use std::collections::VecDeque;
@@ -318,6 +318,13 @@ impl Worker {
             Message::Role(report) => {
                 drop(peer);
                 return self.bridge_role(report);
+            }
+            Message::KeyRecords(on) => {
+                // a paste takes the two locks the other way round
+                drop(peer);
+                let channel = on.then(|| TextChannel::new(&envelope.nonce));
+                crate::pane::lock(&self.shared.vt).input.send_key_records(channel);
+                return true;
             }
             _ => return true,
         };
