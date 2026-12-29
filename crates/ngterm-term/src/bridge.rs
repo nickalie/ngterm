@@ -9,7 +9,7 @@ use std::collections::VecDeque;
 use std::time::{Duration, Instant};
 use wire::{DelegatedReply, DelegatedRequest};
 
-mod framing;
+pub(crate) mod framing;
 
 pub(crate) fn delegated_event(id: u64, request: &DelegatedRequest) -> PaneEvent {
     let location = |selection: &str| match selection {
@@ -295,6 +295,7 @@ impl Worker {
     }
 
     pub(crate) fn bridge_envelope(&mut self, envelope: Envelope) -> bool {
+        let asked = Instant::now();
         let mut peer = self
             .shared
             .bridge
@@ -343,22 +344,37 @@ impl Worker {
             };
             answer_reply(answer)
         };
-        self.send_reply(envelope.nonce, (id, epoch), &request, reply);
+        self.send_reply(envelope.nonce, (id, epoch), (&request, asked), reply);
         true
     }
 
-    /// Sends `reply` to `request`, or the reason that it cannot go.
-    fn send_reply(&self, nonce: String, (id, epoch): (u64, u64), request: &DelegatedRequest, reply: DelegatedReply) {
+    /// Sends `reply` to `request`, which came at `asked`, or the reason that it cannot go.
+    fn send_reply(
+        &self,
+        nonce: String,
+        (id, epoch): (u64, u64),
+        (request, asked): (&DelegatedRequest, Instant),
+        reply: DelegatedReply,
+    ) {
         let mut envelope = Envelope {
             version: VERSION,
             nonce,
             message: Message::Reply { id, epoch, reply },
         };
         let framed = |envelope: &Envelope| crate::pane::lock(&self.shared.bridge).framing.framed(envelope);
+        let in_time = |bytes: &[u8]| {
+            crate::pane::lock(&self.shared.bridge)
+                .framing
+                .in_time(bytes, asked.elapsed())
+        };
         let status = match framed(&envelope) {
             Framed::TooLong => Some(wire::ClipboardStatus::InvalidData),
             Framed::Unsafe => {
                 tracing::warn!("the clipboard reply is too long for an older origin");
+                Some(wire::ClipboardStatus::IoError)
+            }
+            Framed::Bytes(bytes) if !in_time(&bytes) => {
+                tracing::warn!("the clipboard reply is too long to arrive before the origin gives it up");
                 Some(wire::ClipboardStatus::IoError)
             }
             Framed::Bytes(bytes) if self.shared.bridge_input(&bytes).is_err() => Some(wire::ClipboardStatus::Busy),

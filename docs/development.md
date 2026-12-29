@@ -1365,8 +1365,13 @@ envelopes too, so the same rules hold for them.
   Windows, and it comes only with the snapshot.
 - An older client says no `TextInput`. Behind a console host, the viewer then sends an envelope as an APC only up to 2000
   bytes. A longer paste goes as plain paste bytes, without the one-shot clipboard-read grant. An older client on Windows
-  loses the symbols of these bytes, so the viewer refuses a paste with symbols and says why (`PaneError::OlderOrigin`). A
+  loses the symbols of these bytes, so the viewer refuses a paste with symbols and says why (`PaneError::OlderOrigin`). It
+  also refuses a line that starts with an escape command of ssh (`~.`, `~~`, `~?`), which ssh takes out of plain bytes. A
   longer clipboard reply becomes an error reply, so the program does not wait for 30 s.
+- The origin gives a clipboard request up 30 s after it. ssh in a console is slow, so a viewer on Windows sends an error
+  reply at once if the reply cannot arrive before that (`Framing::in_time`, 1500 characters each second). The limit is
+  about 50 KB of clipboard data, and less if the user answers the permission question late. A reply behind a large paste
+  can still come too late: then the program gets a refusal after 30 s.
 
 Measured on a CI runner (Windows Server 2025), 200 KB of text that the program gets complete:
 
@@ -1379,8 +1384,8 @@ The CJK form is faster, but the user can type its characters, so a frame that ne
 
 `crates/ngterm-term/tests/windows_origin` sends keys, typed text, pastes and a clipboard reply on each way that the machine
 has. `NGTERM_TEST_SSH` gives the ssh command line to this machine, its words separated by `|`. On a CI runner,
-`scripts/ci-windows-sshd.ps1` starts sshd and prints that line. `NGTERM_TEST_APC_CLIENT` names an `ngterm-session` of a
-version from 0.2.11 to 0.2.18 for the tests of an older origin.
+`scripts/ci-windows-sshd.ps1` starts sshd and prints that line. The tests of an older origin run only with `--ignored`:
+`NGTERM_TEST_APC_CLIENT` names an `ngterm-session` of a version from 0.2.11 to 0.2.18 for them. CI does not run them.
 
 Live CMD adds an OSC 7 directory report to `PROMPT`, preserving the inherited or profile-defined prompt text.
 Replacing `PROMPT` inside CMD replaces that integration too. This reports the directory at each prompt; it does

@@ -1,5 +1,6 @@
 //! The envelopes of a viewer where a Windows console host is on the way to the origin's attach client.
 use super::*;
+use crate::bridge::framing::{Framing, REPLY_WAIT};
 use crate::{ClipboardContent, ClipboardLocation, PaneError, Paste, PasteSource};
 use ngterm_core::attach_bridge::{Envelope, Message, VERSION, text::TextChannel};
 use ngterm_core::clipboard_wire::{ClipboardStatus, DelegatedReply, DelegatedRequest};
@@ -12,6 +13,8 @@ fn viewer(says: &[Message], configure: impl FnOnce(&mut PaneConfig)) -> Fixture 
     config.attach_bridge = Some(NONCE.into());
     config.legacy_keys = true;
     config.windows_origin = true;
+    // no console host of the viewer
+    config.bridge_osc_input = true;
     configure(&mut config);
     let fixture = stream(config);
     fixture.says(&[&[Message::Hello], says].concat());
@@ -159,6 +162,74 @@ fn a_large_clipboard_reply_past_a_console_host_goes_as_text() {
         panic!("no reply")
     };
     assert_eq!((contents[0].data.len(), status), (200 * 1024, ClipboardStatus::Success));
+}
+
+#[test]
+fn a_clipboard_reply_that_ssh_in_a_console_passes_too_late_is_an_error_at_once() {
+    for (size, received, expected) in [
+        (20 * 1024, 20 * 1024, ClipboardStatus::Success),
+        (200 * 1024, 0, ClipboardStatus::IoError),
+    ] {
+        let viewer = viewer(&[Message::ApcInput, Message::TextInput], |config| {
+            config.bridge_osc_input = false;
+        });
+        let Message::Reply {
+            reply: DelegatedReply::ClipboardMime { contents, status, .. },
+            ..
+        } = read(&viewer.answers_a_read(size))
+        else {
+            panic!("no reply")
+        };
+        let came: usize = contents.iter().map(|part| part.data.len()).sum();
+        assert_eq!((came, status), (received, expected), "{size} bytes");
+    }
+}
+
+#[test]
+fn a_reply_is_in_time_if_it_passes_before_the_origin_gives_its_request_up() {
+    assert_eq!(REPLY_WAIT, ngterm_session::server::replies::DELEGATION_WAIT);
+    let framing = |legacy_keys, bridge_osc_input| {
+        Framing::new(&PaneConfig {
+            legacy_keys,
+            bridge_osc_input,
+            ..PaneConfig::new(SIZE)
+        })
+    };
+    let characters = |count| "\u{E000}".repeat(count).into_bytes();
+    let ssh_in_a_console = framing(true, false);
+    for (count, waited, in_time) in [
+        (44_000, 0, true),
+        (46_000, 0, false),
+        (22_000, 15, true),
+        (24_000, 15, false),
+        (300, 29, true),
+        (300, 30, false),
+    ] {
+        let found = ssh_in_a_console.in_time(&characters(count), Duration::from_secs(waited));
+        assert_eq!(found, in_time, "{count} characters after {waited} s");
+    }
+    for fast in [framing(true, true), framing(false, true), framing(false, false)] {
+        assert!(fast.in_time(&characters(1_000_000), Duration::from_secs(29)));
+    }
+}
+
+#[test]
+fn a_plain_paste_that_ssh_would_take_as_its_own_command_is_refused() {
+    let long = "a".repeat(3000);
+    for windows_origin in [true, false] {
+        let viewer = viewer(&[Message::ApcInput], |config| config.windows_origin = windows_origin);
+        for line in ["\n~~~\n", "\r\n~.", "\r~?", "\n~\u{1a}"] {
+            let text = format!("{long}{line}");
+            assert_eq!(viewer.pastes(&text), Err(PaneError::OlderOrigin), "{line:?}");
+            assert_eq!(viewer.sent(), b"", "{line:?}");
+        }
+        for line in ["\n~/bin\n", " ~~~\n", "\n~"] {
+            let text = format!("{long}{line}");
+            assert_eq!(viewer.pastes(&text), Ok(Paste::Written), "{line:?}");
+            let bracketed = [b"\x1b[200~", text.as_bytes(), b"\x1b[201~"].concat();
+            assert_eq!(viewer.sent(), bracketed, "{line:?}");
+        }
+    }
 }
 
 #[test]
