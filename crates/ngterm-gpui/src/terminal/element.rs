@@ -255,6 +255,7 @@ impl TerminalView {
             self.release_images(window);
             return None;
         }
+        self.laid_out(bounds, cx);
         let scale = window.scale_factor();
         let points = self.font_points();
         let metrics = shared.metrics_at(points, scale);

@@ -1197,16 +1197,12 @@ impl WindowsWindowInner {
     }
 
     fn handle_cursor_changed(&self, lparam: LPARAM) -> Option<isize> {
-        let had_cursor = self.state.current_cursor.get().is_some();
+        let cursor = (lparam.0 != 0).then(|| HCURSOR(lparam.0 as _));
+        let previous = self.state.current_cursor.replace(cursor);
 
-        self.state.current_cursor.set(if lparam.0 == 0 {
-            None
-        } else {
-            Some(HCURSOR(lparam.0 as _))
-        });
-
-        if had_cursor != self.state.current_cursor.get().is_some() {
-            unsafe { SetCursor(self.state.current_cursor.get()) };
+        // a cursor hidden by typing, or that of a sizing border, is not `previous` and stays
+        if self.state.hovered.get() && Some(unsafe { GetCursor() }) == previous {
+            unsafe { SetCursor(cursor) };
         }
 
         Some(0)
