@@ -4,6 +4,7 @@ import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.nickalie.ngterm.android.AppGraph
 import com.nickalie.ngterm.android.data.AppKey
+import com.nickalie.ngterm.android.data.AppSettings
 import com.nickalie.ngterm.android.data.Link
 import com.nickalie.ngterm.android.data.PhoneName
 import com.nickalie.ngterm.android.data.StoredMachine
@@ -114,7 +115,7 @@ class PairingViewModel(
         viewModelScope.launch {
             val kept =
                 graph.settings.settings
-                    .catch { }
+                    .catch { emit(AppSettings()) }
                     .first()
                     .phoneName
             name.compareAndSet(null, kept.ifEmpty { graph.phoneName })
