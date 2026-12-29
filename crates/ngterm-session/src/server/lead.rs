@@ -262,6 +262,16 @@ impl Lead {
         change
     }
 
+    /// The clients whose last reported grid is not `size`.
+    #[must_use]
+    pub fn other_grids(&self, size: GridSize) -> Vec<ClientId> {
+        self.members
+            .iter()
+            .filter(|member| member.size != size)
+            .map(|member| member.id)
+            .collect()
+    }
+
     /// The client `id` detached; when it led, the session is left unowned.
     pub fn detach(&mut self, id: ClientId) -> Change {
         let mut change = Change::default();

@@ -1029,6 +1029,7 @@ impl State {
             return;
         };
         self.feed_chunks(&clear.output, true);
+        self.resync_other_grids();
         if !clear.input.is_empty() {
             self.replies.outlet.push(clear.input);
         }
